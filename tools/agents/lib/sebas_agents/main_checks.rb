@@ -58,6 +58,11 @@ module SebasAgents
     def evaluate(required:, check_runs:, statuses:, merged_at: nil, now: Time.now.utc,
       timeout: TIMEOUT_SECONDS)
       entries = normalize_required(required)
+      if entries.nil?
+        return Result.new(state: "failed",
+          reason: "必检清单含非法项（空名/未知形状），拒绝整份清单，不缩小必检集合",
+          pending: [], failed: [], missing: [])
+      end
       if entries.empty?
         return Result.new(state: "failed",
           reason: "必检清单为空或未取到（分支保护读取失败即拒绝合并）",
@@ -102,18 +107,26 @@ module SebasAgents
     end
 
     # 归一必检清单：字符串 → {"context" => 名}；哈希取 context/app_id。
-    # 未知形状的条目丢弃（由空清单的 failed 分支兜底）。
+    # 任何非法项（空名/未知形状）→ nil：调用方拒绝**整份**清单，不得缩小
+    # 必检集合（#336 review round 5——跳过非法项会对部分损坏清单假绿）。
     def normalize_required(required)
-      Array(required).filter_map do |item|
+      entries = []
+      Array(required).each do |item|
         case item
-        when String then {"context" => item, "app_id" => nil} unless item.empty?
+        when String
+          return nil if item.empty?
+
+          entries << {"context" => item, "app_id" => nil}
         when Hash
           name = item["context"] || item["name"]
-          next unless name.is_a?(String) && !name.empty?
+          return nil unless name.is_a?(String) && !name.empty?
 
-          {"context" => name, "app_id" => item["app_id"]}
+          entries << {"context" => name, "app_id" => item["app_id"]}
+        else
+          return nil
         end
       end
+      entries
     end
 
     # 一个必检条目的候选事实：先按绑定 App 筛选同名 check run（#336 review

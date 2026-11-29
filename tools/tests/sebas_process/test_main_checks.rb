@@ -299,6 +299,20 @@ class MainChecksTest < Minitest::Test
     assert_includes result.reason, "分支保护"
   end
 
+  # 清单含非法项（空名/未知形状）→ 拒绝整份清单（round 5）：
+  # 合法项已成功也不得缩小集合后放行。
+  def test_malformed_entry_rejects_whole_list
+    result = run_check(required: ["ameba", ""])
+    assert_equal "failed", result.state
+    assert_includes result.reason, "拒绝整份清单"
+
+    result = run_check(required: ["ameba", 42])
+    assert_equal "failed", result.state
+
+    result = run_check(required: ["ameba", {"app_id" => 1}])
+    assert_equal "failed", result.state
+  end
+
   # 数据形状非法（非对象、缺数组键、节点缺 name）按缺失处理，不产出假绿。
   def test_malformed_payloads_fail_closed
     result = SebasAgents::MainChecks.evaluate(
