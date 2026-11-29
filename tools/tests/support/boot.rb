@@ -23,3 +23,6 @@ require_relative "cli_helpers"
 require_relative "gateway_stubs"
 require_relative "path_checks_helpers"
 require_relative "ref_lock_stub"
+
+# 写路径身份（#333）：测试统一注入默认 id（显式用例自行覆盖）。
+ENV["SEBAS_COORDINATOR_ID"] ||= "ShiningRay"

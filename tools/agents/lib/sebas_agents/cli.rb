@@ -78,9 +78,31 @@ module SebasAgents
       File.expand_path(options[:root] || Dir.pwd)
     end
 
-    def runner(options)
-      CommandRunner.new(dry_run: !options[:apply])
-    end
+  def runner(options)
+    CommandRunner.new(dry_run: !options[:apply])
+  end
+
+  # coordinator 身份（#333）：写路径必须显式配置 SEBAS_COORDINATOR_ID——
+  # 同机 hostname 不得隐式分桶；缺失/空值 fail-closed。
+  def coordinator_id!
+    id = ENV["SEBAS_COORDINATOR_ID"]
+    raise UsageError, "SEBAS_COORDINATOR_ID 未设置（#333）：写操作必须显式配置唯一 coordinator id，同机 hostname 不得隐式分桶" if id.nil? || id.empty?
+
+    id
+  end
+
+  # 读路径可选：未设置时候选不做 assignee 分区（单人旧语义）。
+  def coordinator_id_opt
+    ENV["SEBAS_COORDINATOR_ID"]
+  end
+
+  # 显式 id 无映射 → fail-closed（错误映射不得静默放行）。
+  def coordinator_login!(snap, id)
+    login = snap.login_for(id)
+    raise UsageError, "coordinator_id #{id.inspect} 在 .github/agents.yml coordinators 无 github_login 映射（#333）" if login.nil? || login.empty?
+
+    login
+  end
 
     def snapshot(options, proposal_issue: nil, verified_pr: nil)
       snap = load_snapshot(options[:snapshot]) if options[:snapshot]
@@ -180,7 +202,8 @@ module SebasAgents
     def run_next(argv)
       options, = Argv.parse(argv)
       records = active_records_for(options)
-      action = Policy::Selection.select_action(snapshot(options), record: records.first, records: records)
+      action = Policy::Selection.select_action(snapshot(options), record: records.first, records: records,
+        coordinator_id: coordinator_id_opt)
       Output.emit({"ok" => action.action != "invalid_plan"}.merge(action.to_h), out: @out)
       action.action == "invalid_plan" ? EXIT_REFUSED : EXIT_OK
     end
@@ -194,7 +217,8 @@ module SebasAgents
     options, = Argv.parse(argv)
     snap = snapshot(options)
     records = active_records_for(options)
-    view = Policy::Selection.plan(snap, record: records.first, records: records)
+    view = Policy::Selection.plan(snap, record: records.first, records: records,
+      coordinator_id: coordinator_id_opt)
     queue = build_merge_queue(snap, options, view, records)
     head_entry = queue.entries.first
     candidates = view.ready.map.with_index do |issue, index|
@@ -351,7 +375,8 @@ end
       options, = Argv.parse(argv)
       snap = snapshot(options)
       records = active_records_for(options)
-      view = Policy::Selection.plan(snap, record: records.first, records: records)
+      view = Policy::Selection.plan(snap, record: records.first, records: records,
+        coordinator_id: coordinator_id_opt)
       queue = build_merge_queue(snap, options, view, records)
 
       payload = {
@@ -1039,6 +1064,13 @@ end
       snap = snapshot(options)
       issue = snap.issue(target)
       raise UsageError, "issue ##{number} 不在快照内" unless issue
+
+      # 写路径身份门（#333）：显式 SEBAS_COORDINATOR_ID 必须，且在
+      # coordinators 映射中有 github_login（错误映射 fail-closed）。
+      if options[:apply]
+        id = coordinator_id!
+        raise UsageError, "coordinator_id #{id.inspect} 在 .github/agents.yml coordinators 无 github_login 映射（#333）" if snap.login_for(id).nil?
+      end
 
       result = claimability(issue, snap)
       payload = {
@@ -1852,7 +1884,11 @@ end
       issue = snap.issue(issue_number)
       raise UsageError, "issue ##{number} 不在快照内" unless issue
 
-      plan = Triager.plan(issue, snap, verdict: verdict)
+      # 指派目标（#333）：本 coordinator 映射的 github_login，映射缺失回退
+      # maintainers 首位（bug/工作卡都指派给人类 Maintainer 的既有语义）。
+      assignee = snap.login_for(coordinator_id_opt)
+      assignee = snap.maintainers.first if assignee.nil? || assignee.empty?
+      plan = Triager.plan(issue, snap, verdict: verdict, assignee: assignee)
       payload = plan.merge("dry_run" => !options[:apply])
       payload["comment_preview"] = plan["comment"] if plan["comment"]
       Output.emit(payload, out: @out)

@@ -328,10 +328,13 @@ module SebasAgents
     # ---- 凭据与远端原语 ----
 
     def new_credential(purpose:, issue:)
+      # 写锁凭据必须显式身份（#333）：hostname 隐式分桶废除，缺失 fail-closed。
+      id = ENV["SEBAS_COORDINATOR_ID"]
+      raise InvalidPlan, "SEBAS_COORDINATOR_ID 未设置（#333）：写锁必须显式配置唯一 coordinator id" if id.nil? || id.empty?
       {
         "purpose" => purpose,
         "issue" => issue,
-        "coordinator_id" => ENV["SEBAS_COORDINATOR_ID"] || Socket.gethostname,
+        "coordinator_id" => id,
         "host" => Socket.gethostname,
         "pid" => Process.pid,
         "created_at" => Time.now.utc.iso8601,

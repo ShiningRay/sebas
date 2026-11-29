@@ -198,6 +198,7 @@ end
         issues: issues,
         pull_requests: pull_requests_thread.value,
         maintainers: maintainers,
+        coordinators: coordinator_entries,
         proposal_evidence: proposal_evidence,
         capacity: capacity
       )
@@ -1000,16 +1001,35 @@ end
 
     # 授权可发/改租约评论的 coordinator 身份（M4x-WP2，#220 §5.2）。
     # 缺省为空：未显式授权时任何租约凭据都判作者越权，仍是 fail-closed。
-    def coordinators
-      @coordinators ||= begin
+    # coordinators 键（#333）：字符串旧形态折叠为 id == login；哈希形态
+    # {coordinator_id:, github_login:} 为显式映射。返回结构化条目数组。
+    def coordinator_entries
+      @coordinator_entries ||= begin
         path = File.join(Dir.pwd, ".github", "agents.yml")
-        return [] unless File.exist?(path)
+        if File.exist?(path)
+          require "yaml"
+          data = YAML.safe_load_file(path)
+          Array(data && data["coordinators"]).filter_map do |item|
+            case item
+            when String then {"coordinator_id" => item, "github_login" => item} unless item.empty?
+            when Hash
+              id = item["coordinator_id"].to_s
+              login = item["github_login"].to_s
+              next if id.empty? || login.empty?
 
-        require "yaml"
-        data = YAML.safe_load_file(path)
-        Array(data && data["coordinators"]).map(&:to_s).reject(&:empty?)
+              {"coordinator_id" => id, "github_login" => login}
+            end
+          end
+        else
+          []
+        end
       end
     end
+
+# 租约评论作者白名单：全部 github_login（含旧形态折叠值）。
+def coordinators
+  @coordinators ||= coordinator_entries.map { |item| item["github_login"] }.uniq
+end
 
     # 合并队列自动触发开关（M4x-WP4，#222）：.github/agents.yml 的
     # `auto_merge_enabled` 键。缺键即 false——关着时自动路径整体拒绝，

@@ -54,11 +54,11 @@ module SebasAgents
         owned_records = normalize_records(record, records)
         in_progress = snapshot.in_progress_issues
 
-        # 容量（recovery §5 / Q3）：执行中卡数超过快照容量即冲突。容量 1 时
-        # 语义与单卡不变；容量 >1 允许多卡并行，所有权由各自 lease 凭据管理。
-        if in_progress.length > snapshot.capacity
-          return Routing.new(observed: observed, milestones: milestones, leases: [],
-            action: invalid(observed, "存在 #{in_progress.length} 张执行中 issue，超过容量 #{snapshot.capacity}（status 为 In progress/In review）：#{in_progress.map(&:number).join("、")}"))
+        # 容量（recovery §5 / Q3；#333 起按 coordinator 分桶）：容量只约束本
+        # coordinator 的在途卡（本机 runs/ 记录即所有权事实源），其他
+        # coordinator 的合法在途卡不占我的容量、也不再构成 invalid_plan。
+        my_issues = in_progress.select do |issue|
+          owned_records.any? { |data| data["issue"].to_i == issue.number }
         end
 
         # F15 先于 settled 判定：merging 记录即使 PR 已合并也要走自己的对账
@@ -138,18 +138,10 @@ module SebasAgents
               issue: chosen.issue, milestone: target&.milestone))
         end
 
-        # 没有本机可推进的租约，且容量已满 → wait。
-        if in_progress.length >= snapshot.capacity
-          if mine.empty?
-            # 全部是他人租约（F6）：不接管、占着容量。不判 F7 invalid——快照
-            # 只有 status 事实，不足证明「GitHub 侧无有效凭据」，那由 claim 预检做。
-            return Routing.new(observed: observed, milestones: milestones, leases: leases,
-              action: action("wait", observed,
-                "在途认领 #{in_progress.map(&:number).join("、")} 非本 coordinator 持有（无本地记录），容量 #{snapshot.capacity} 已满，等待其收口",
-                issue: in_progress.first.number))
-          end
-
-          waiting = mine.first
+        # 本 coordinator 配额已满 → wait（#333：超额是排队不是配置错误；
+        # 其他 coordinator 的在途卡不占我的配额，不触发此分支）。
+        if my_issues.length >= snapshot.capacity
+          waiting = leases.select(&:owned).min_by { |lease| ACTION_PRIORITY.fetch(lease.action, 99) }
           return Routing.new(observed: observed, milestones: milestones, leases: leases,
             action: action("wait", observed, waiting.reason, issue: waiting.issue))
         end

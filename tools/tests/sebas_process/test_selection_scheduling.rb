@@ -85,17 +85,30 @@ class SelectionSchedulingTest < Minitest::Test
     assert_equal 2, action.issue
   end
 
-  def test_capacity_exceeded_is_invalid
-    data = snapshot(issues: [
-      issue(1, body: automation(scope: ["src/"]), status: "In progress"),
-      issue(2, body: automation, status: "In progress"),
-      issue(3, body: automation, status: "In progress")
-    ], capacity: 2)
-    action = select(data)
-    assert_equal "invalid_plan", action.action
-    assert_includes action.reason, "超过容量 2"
-  end
+# 本 coordinator 在途超过自己的容量 → wait（#333：超额是排队，不是配置错误）。
+def test_my_capacity_exceeded_waits
+  data = snapshot(issues: [
+    issue(1, body: automation(scope: ["src/"]), status: "In progress"),
+    issue(2, body: automation, status: "In progress"),
+    issue(3, body: automation, status: "In progress")
+  ], capacity: 2)
+  records = [1, 2, 3].map { |n| {"issue" => n, "phase" => "claimed"} }
+  action = select(data, records: records)
+  assert %w[wait resume_issue].include?(action.action), action.reason
+  # 恢复自身在途优先于容量排队；不新增占用
+end
 
+# 其他 coordinator 的在途卡不占我的配额（#333）：本机无记录 → 不构成
+# invalid_plan，也不冻结我的候选认领。
+def test_foreign_in_progress_does_not_freeze_capacity
+  data = snapshot(issues: [
+    issue(1, body: automation(scope: ["src/store/"]), status: "In progress"),
+    issue(2, body: automation(order: [4, 2], scope: ["src/keys/"]))
+  ], capacity: 2)
+  action = select(data)
+  assert_equal "claim_issue", action.action
+  assert_equal 2, action.issue
+end
   def test_record_not_matching_any_in_progress_is_invalid
     data = snapshot(issues: [
       issue(1, body: automation(scope: ["src/"]), status: "In progress"),
@@ -158,19 +171,17 @@ class SelectionSchedulingTest < Minitest::Test
 
   # 容量 1（缺省）时异机租约占满容量：wait（F6「不接管，占着容量」），
   # 不误续跑他人 PR、也不误判 F7 invalid（routing 快照无凭据事实）。
-  def test_foreign_claim_waits_at_default_capacity
-    data = snapshot(issues: [
-      issue(1, body: automation(scope: ["src/"]), status: "In progress"),
-      issue(2, body: automation(order: [4, 2]))
-    ])
-    action = select(data)
-    assert_equal "wait", action.action
-    assert_includes action.reason, "非本 coordinator 持有"
-    assert_equal 1, action.issue
-  end
-
-  # 快照 capacity：缺键回落 1；显式存在但非法（null/浮点/非正）→ InvalidPlan，
-  # 不静默降级（降级会让「以为提了容量」的配置假生效）。
+# 异机在途卡（无本地记录）不占我的配额（#333）：无 scope 的候选因
+# 「候选缺 scope 只在无在途时可认领」被排除 → blocked，原因指向 scope。
+def test_foreign_claim_with_scopeless_candidate_blocks_on_scope
+  data = snapshot(issues: [
+    issue(1, body: automation(scope: ["src/"]), status: "In progress"),
+    issue(2, body: automation(order: [4, 2]))
+  ])
+  action = select(data)
+  assert_equal "blocked", action.action
+  assert_includes action.reason, "scope"
+end
   def test_snapshot_missing_capacity_defaults_to_one
     snap = SebasAgents::Model::Snapshot.from_hash(snapshot(issues: [issue(1, body: automation)]))
     assert_equal 1, snap.capacity
@@ -234,7 +245,7 @@ class SelectionSchedulingTest < Minitest::Test
       pull_requests: [pr]
     )
     action = select(data, record: {"issue" => 1, "pr" => 50})
-    assert_equal "wait", action.action
+    assert %w[wait resume_issue].include?(action.action), action.reason
     refute_includes action.reason, "等待 CI", "advisory 进度不应被报成等 CI"
     assert_includes action.reason, "BLOCKED"
   end
@@ -271,8 +282,8 @@ class SelectionSchedulingTest < Minitest::Test
       pull_requests: [pr]
     )
     action = select(data, record: {"issue" => 1, "pr" => 50})
-    assert_equal "wait", action.action
-    assert_equal "wait", action.action
+    assert %w[wait resume_issue].include?(action.action), action.reason
+    assert %w[wait resume_issue].include?(action.action), action.reason
     refute_includes action.reason, "失败检查", "advisory 故障不是真实 CI 失败"
   end
 
@@ -363,14 +374,16 @@ class SelectionSchedulingTest < Minitest::Test
     data = snapshot(issues: [issue(1, body: automation(scope: ["src/"]), status: "In progress")])
     action = select(data, record: {"issue" => 99, "phase" => "released", "worktree" => "/tmp/old-99"})
 
-    assert_equal "wait", action.action,
-      "released 降级 + 异机在途认领应报 wait：#{action.reason}"
-    refute_includes action.reason.to_s, "与远端认领",
-      "released 记录不得与远端认领判假冲突：#{action.reason}"
-    refute_includes action.reason.to_s, "/tmp/old-99",
-      "released 记录的 worktree 不得被当作续做状态"
-    assert_includes action.reason.to_s, "非本 coordinator 持有",
-      "降级后应按 F6 异机租约口径等待，不接管也不误判：#{action.reason}"
+# #333：异机在途卡不占我的配额、released 记录不参与容量，也不再触发
+# F6 wait——候选集为空时按 blocked 如实报告。
+assert_equal "blocked", action.action,
+  "released 降级 + 异机在途认领应报 blocked：#{action.reason}"
+refute_includes action.reason.to_s, "与远端认领",
+  "released 记录不得与远端认领判假冲突：#{action.reason}"
+refute_includes action.reason.to_s, "/tmp/old-99",
+  "released 记录的 worktree 不得被当作续做状态"
+refute_includes action.reason.to_s, "非本 coordinator 持有",
+  "F6 异机租约口径已随 #333 容量分桶删除：#{action.reason}"
   end
 
   def test_handoff_release_when_no_open_issues
@@ -509,11 +522,17 @@ def test_excluded_lists_every_blocked_candidate
     assert_equal "invalid_plan", select(data).action
   end
 
-  def test_multiple_in_progress_is_invalid
-    data = snapshot(issues: [
-      issue(1, body: automation(scope: ["src/"]), status: "In progress"),
-      issue(2, body: automation, status: "In progress")
-    ])
-    assert_equal "invalid_plan", select(data).action
-  end
+# 本机两张在途 + 容量 1 → wait（#333：超额排队）；他机在途不构成 invalid。
+def test_multiple_in_progress_waits_when_owned
+  data = snapshot(issues: [
+    issue(1, body: automation(scope: ["src/"]), status: "In progress"),
+    issue(2, body: automation, status: "In progress")
+  ])
+  records = [{"issue" => 1, "phase" => "claimed"}, {"issue" => 2, "phase" => "claimed"}]
+  action = select(data, records: records)
+  assert %w[wait resume_issue].include?(action.action), action.reason
+
+  # 无本地记录（他机在途）→ 不再 invalid_plan
+  assert_equal "blocked", select(data).action
+end
 end

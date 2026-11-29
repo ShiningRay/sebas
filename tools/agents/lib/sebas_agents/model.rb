@@ -274,8 +274,12 @@ module SebasAgents
     # Snapshot 只承载调度事实；proposal_evidence 是 Proposal 裁决回读，与
     # Evidence 状态机无关。
     # capacity 为在途租约上限（recovery §5 / Q3）：缺省 1，与单卡容量行为一致。
+    # coordinators：显式身份映射（#333）——coordinator_id → github_login。
+    # 由 .github/agents.yml 的 coordinators 键承载（字符串旧形态折叠为
+    # id == login）；离线快照缺省按 maintainers 派生（id == login），
+    # 保持单人语义不退化。
     Snapshot = Data.define(:repo, :main_sha, :milestones, :issues, :pull_requests, :maintainers,
-      :proposal_evidence, :capacity) do
+      :coordinators, :proposal_evidence, :capacity) do
       DEFAULT_CAPACITY = 1
 
       def self.from_hash(hash)
@@ -286,6 +290,11 @@ module SebasAgents
           issues: Array(hash["issues"]).map { |item| Issue.from_hash(item) },
           pull_requests: Array(hash["pull_requests"]).map { |item| PullRequest.from_hash(item) },
           maintainers: Array(hash["maintainers"]).map(&:to_s),
+          # 旧快照无 coordinators 键：按 maintainers 派生（id == login），
+          # 单人语义与迁移前一致。
+          coordinators: (hash["coordinators"] || Array(hash["maintainers"]).map(&:to_s).map do |m|
+            {"coordinator_id" => m, "github_login" => m}
+          end),
           # Proposal 裁决单独存真实作者、正文与父对象，缺省视为不可核验。
           proposal_evidence: hash["proposal_evidence"] || {},
           capacity: parse_capacity(hash, hash["capacity"])
@@ -321,6 +330,14 @@ module SebasAgents
 
       def with(**changes)
         self.class.new(**to_h.merge(changes))
+      end
+
+      # coordinator_id → github_login；映射缺失返回 nil（调用方 fail-closed）。
+      def login_for(coordinator_id)
+        return nil if coordinator_id.nil? || coordinator_id.to_s.empty?
+
+        entry = coordinators.find { |item| item["coordinator_id"] == coordinator_id }
+        entry && entry["github_login"]
       end
     end
 
