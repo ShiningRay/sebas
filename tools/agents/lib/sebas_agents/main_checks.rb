@@ -23,7 +23,15 @@ module SebasAgents
   module MainChecks
     # 缺项宽限窗口：merge commit 刚落 main 时 workflow 触发有秒级延迟，
     # 「必检一项都不在」不能立即判死。超过该窗口仍凑不齐必检即 timeout。
-    TIMEOUT_SECONDS = 1800    # 分支保护对必检失败态的口径：这些结论不再可能变绿。
+    TIMEOUT_SECONDS = 1800
+
+    # 同一必检在 main push 侧的别名（ci.yml 矩阵：macos 的 runner 名按事件
+    # 切换——PR 事件叫 spec / macos-latest（分支保护名单即此），push 事件
+    # 用自托管 runner 叫 spec / macos-ci。等待器核的是 main merge commit
+    # （push 侧），两个名字是同一必检的两种落名；实测 main tip 只有 macos-ci。
+    CONTEXT_ALIASES = {
+      "spec / macos-latest" => ["spec / macos-latest", "spec / macos-ci"]
+    }.freeze    # 分支保护对必检失败态的口径：这些结论不再可能变绿。
     # check runs 写 conclusion，commit status 写 state，统一小写比对。
     FAILED_CONCLUSIONS = %w[
       failure error cancelled timed_out action_required startup_failure stale
@@ -135,22 +143,32 @@ module SebasAgents
     # 绑定 App 的必检不得由 status 替代（round 4 安全项）。未绑定时 status
     # 照常参与，与分支保护自身口径一致。
     def candidates_for(entry, runs, stats)
-      name = entry["context"]
-      run = pick_latest(Array(runs[name]).select { |node| candidate_app?(entry, node) })
-      # status 组与 run 组同走 pick_latest：index 现按名分组保留全部节点。
-      status = pick_latest(stats[name])
-      facts = [run]
-      facts << status unless entry["app_id"]
+      facts = [pick_run(entry, runs)]
+      facts << pick_status(entry, stats) unless entry["app_id"]
       facts.compact
     end
 
     def candidates_present?(entry, runs, stats)
-      name = entry["context"]
-      own_runs = Array(runs[name]).select { |node| candidate_app?(entry, node) }
-      return true unless own_runs.empty?
+      return true if pick_run(entry, runs)
       return false if entry["app_id"] # 绑定项没有本 App 运行即事实缺失
 
-      stats.key?(name)
+      pick_status(entry, stats) ? true : false
+    end
+
+    # 跨别名取该必检的运行：别名集合里所有同名运行合并后再按 App 筛选、
+    # 取最新（pick_latest），别名只是同一个必检的不同落名。
+    def pick_run(entry, runs)
+      list = names_for(entry["context"]).flat_map { |name| Array(runs[name]) }
+      pick_latest(list.select { |node| candidate_app?(entry, node) })
+    end
+
+    def pick_status(entry, stats)
+      list = names_for(entry["context"]).flat_map { |name| Array(stats[name]) }
+      pick_latest(list)
+    end
+
+    def names_for(context)
+      CONTEXT_ALIASES.fetch(context, [context])
     end
 
     def candidate_app?(entry, node)
