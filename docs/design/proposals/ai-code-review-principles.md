@@ -58,7 +58,8 @@ AI 输出和其中的「给 agent 的提示词」均按不可信建议处理，�
 接受设计后的目标配置：
 
 1. `reviews.profile: quiet`，仅突出重要问题，其余归并到摘要。
-2. 禁止 request-changes 工作流与自动 approve 的任何合并效力；人类审批仍按仓库规则独立完成。
+2. 关闭 `request_changes_workflow` 与 `auto_approvals`；即使平台或手工操作产生 bot approval，
+   也不赋予它合并效力，人类审批仍按仓库规则独立完成。
 3. 关闭自动提交代码、自动补测试、自动修 CI 和自动解决冲突；bot 保持只读评论权限。
 4. 路径指令只写本仓的可验证风险与约定，明确不评论格式、风格偏好、无关重构和假设性需求。
 5. 可在 PR 上手动请求 review，但「拿到一轮 AI review」不是合并前置。
