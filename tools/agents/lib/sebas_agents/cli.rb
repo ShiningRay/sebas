@@ -338,11 +338,11 @@ end
       end
     end
 
-    # 合并队列（M4x-Parallel-WP3，#221；Proposal §7.2）。
+    # 合并队列（M4x-Parallel-WP3，#221；Proposal §7.2；#326 起串行点为 main 必需检查）。
     # 默认只读规划：算出队首 PR 与它在链上的下一步。
     # `--apply` 才推进队首一步（且只推进「合并」这一步）：
     #   核验归属与目标分支 → verify merge --pre → 绑定 head squash 合并 → 远端复核。
-    # 不循环、不等 Evidence：那两件事各需要一次独立决策，
+    # 不循环、不等 main 检查：那两件事各需要一次独立决策，
     # 由 coordinator 重跑队列决定（§7.2 的串行单位）。
     # `--auto`（M4x-WP4，#222）：自动触发，见 run_queue_auto。
     def run_queue(argv)
@@ -411,12 +411,24 @@ end
       code
     end
 
+    # pending_main_checks 的抓取通道（#326）：离线快照（--snapshot）没有
+    # 在线事实源，nil 表示「不取 commit 检查」，等待器按 unfetched 阻塞。
+    def checks_gateway(snap, options)
+      return nil if options[:snapshot]
+
+      GithubGateway.new(runner(options), repo: claim_write_repo(snap, options))
+    end
+
     # 队列规划的唯一构造点：run_queue / run_queue_auto / run_plan 三处共用，
     # 保证「plan 里看到的队列」与「queue 实际执行的队列」同源（口径分叉会让
     # 观察与执行互相矛盾）。
+    #
+    # pending_main_checks 只为「确有已合并待确认」的记录抓取 commit 检查
+    # （#326）：常态空队列为零额外请求。抓取失败按未知处理入列（fail-closed），
+    # 不静默放行。
     def build_merge_queue(snap, options, view, records)
       MergeQueue.plan(view.leases, snap,
-        pending_evidence: pending_evidence_issues(snap, records),
+        pending_main_checks: pending_main_checks(snap, records, gateway: checks_gateway(snap, options)),
         verified_heads: verified_heads(records))
     end
 
@@ -431,8 +443,8 @@ end
     # 同一轮内只接续 verify_pre → 下一步：它不改 head、不清核验记录，且下一步
     # 在锁内全量复核。update_branch 会作废已核验 head（重核验是异步的，发生在
     # 两轮调用之间）；CHANGELOG 核验只读（#309），核验失败停轮、通过则下一步
-    # 直接是 merge；merge 之后是等 Evidence 升级的串行单位——都停轮，等待发生
-    # 在两次调用之间。
+    # 直接是 merge；merge 之后是等 main 必需检查的串行单位（#326）——都停轮，
+    # 等待发生在两次调用之间。
     #
     # 失败回退（fail-closed）：本卡自动失败计入运行记录，达
     # AutoMerge::MAX_FAILURES（初次 + 一次重试）后自动路径拒绝，人工
@@ -458,8 +470,8 @@ end
           if queue.head.nil?
             payload["status"] = "empty"
           else
-            # 队首在链上被异步条件挡住（Evidence 背压等）：这是正常等待，
-            # 不是失败——按 wait 报告，等待发生在两次调用之间。
+            # 队首在链上被异步条件挡住（main 必需检查串行点等，#326）：这是
+            # 正常等待，不是失败——按 wait 报告，等待发生在两次调用之间。
             payload["status"] = "wait"
             payload["reasons"] = [queue.blocked_by].compact
           end
@@ -750,17 +762,18 @@ end
         return EXIT_REFUSED
       end
 
-      # 合并门禁的仓库级复核（#307 review 整改）：Evidence 背压不能只看本机
-      # 记录——另一台机器合并的卡在本机 runs/ 里没有记录，锁前快照也看不到
-      # 锁后发生的合并。锁内取全仓新快照，扫「已合并但 Evidence 未升级」的
-      # 卡，存在即停：main 侧 CI 的 pending 位只有一位，先升级再合下一张。
-      backlog = repo_pending_evidence!(merge_gateway.snapshot, skip_issue: entry.issue)
-      unless backlog.empty?
+      # 合并门禁的仓库级复核（#307 review 整改；#326 起串行点为 main 必需检查）：
+      # 串行点不能只看本机记录——另一台机器合并的卡在本机 runs/ 里没有记录，
+      # 锁前快照也看不到锁后发生的合并。锁内取全仓新快照，检查**当前 main tip**
+      # 的必需检查：未全绿即停（含 pending/失败/超时/未知），main 侧 CI 的
+      # pending 位只有一位，先确认再合下一张。
+      tip = main_tip_checks!(merge_gateway)
+      payload["main_tip_checks"] = {"sha" => tip[:sha], "state" => tip[:result]&.state}
+      unless tip[:result]&.green?
         payload["status"] = "blocked"
         payload["ok"] = false
-        payload["reasons"] = ["仓库级 Evidence 背压：" +
-                              backlog.map { |n| "##{n}" }.join("、") +
-                              " 已合并但 Evidence 未升级（merged_into_main != true），按串行单位先等升级完成（含未知/缺失）"]
+        payload["reasons"] = ["仓库级串行点（main 必需检查，#326）：tip #{tip[:sha][0, 8]} " +
+          (tip[:result]&.reason || "检查不可判定（fail-closed）")]
         return EXIT_REFUSED
       end
 
@@ -783,6 +796,16 @@ end
         return EXIT_REFUSED
       end
 
+      # 串行点凭据（#326）：merge commit 与合并时刻落进运行记录，队列据此
+      # 轮询 main 必需检查。快照缺 mergeCommit 时如实记空——pending_main_checks
+      # 会按「无法匹配 commit」fail-closed，不猜 sha。写不进记录（他机租约或
+      # 记录缺失）不得静默：上报，串行点由快照 merge_commit 兜底。
+      merge_commit = merged.merge_commit.to_s
+      payload["merge_commit"] = merge_commit
+      saved = with_record_retry { save_merge_commit(options, entry.issue, merge_commit) }
+      payload["merge_commit_note"] =
+        "merge_commit 未写入运行记录（#{saved}）：等待器将从快照回退读取" if saved != :ok
+
       payload["status"] = "merged"
       payload["pr"] = pr.number
       payload["issue"] = entry.issue
@@ -790,29 +813,29 @@ end
       EXIT_OK
     end
 
-    # 仓库级 Evidence 背压（#307 review 整改）：快照（state=all）里所有已合并
-    # PR 的关联卡，凡 Evidence 的 merged_into_main != true（含缺失/解析失败，
-    # 未知按未完成处理，口径同 pending_evidence_issues）即入列。
-    # skip_issue 是本轮正要合并的卡自身——它的 PR 还没合并，不构成背压。
-    # proposal 卡排除（#307 二轮 review）：登记脚本明确跳过 proposal，其
-    # Evidence 永远不会升级；历史设计 PR 合并后不得永久阻塞队列。
-    # 异仓编号（#307 五轮 review）：`Fixes owner/repo#N` 命中的异仓 issue
-    # 由 gateway 按 nameWithOwner 拆进 foreign_issues，closing_issues 恒为
-    # 本仓编号——本方法只扫 closing_issues，不做减法（同号异仓不得删除
-    # 本仓关联，#307 六轮 review）。
-    # 缺卡不排除（#307 三轮 review）：state=all 快照缺卡即分页/引用异常，
-    # snap_evidence_merged? 对缺卡返回 nil（未知），编号保留继续阻塞——
-    # 不静默放行。
-    def repo_pending_evidence!(fresh_snap, skip_issue: nil)
-      fresh_snap.pull_requests.select(&:merged?)
-        .flat_map(&:closing_issues)
-        .uniq.reject { |n| n == skip_issue }
-        .filter_map do |number|
-          issue = fresh_snap.issue(number)
-          next if issue&.proposal?
+    # merge commit / merged_at 写入运行记录（锁内单字段更新，口径同
+    # set_verified_head）。返回 :ok / :mismatch / :missing / :locked。
+    def save_merge_commit(options, issue_number, sha)
+      record = options[:record] ? RunRecord.new(path: options[:record], issue: issue_number) : RunRecord.new(issue: issue_number)
+      record.set_merge_commit!(sha)
+    end
 
-          number unless snap_evidence_merged?(fresh_snap, number) == true
-        end
+    # 锁内 main tip 必需检查（#326 仓库级串行点）：tip 即最近一次合并落在
+    # main 上的 commit。读不到 tip、必检清单或检查结论时 fail-closed。
+    # tip 必须现读（fetch_main_sha 不走缓存）：同一 gateway 此前已为快照
+    # 读过 main，两次读取之间 main 可能已前进——检查旧 tip 会让串行点失效
+    # （#336 review）。等待起点用 commit 的 committer date（稳定、跨调用一致）。
+    def main_tip_checks!(merge_gateway)
+      sha = merge_gateway.fetch_main_sha.to_s
+      unless sha.match?(/\A[0-9a-f]{40}\z/i)
+        return {sha: sha, result: nil,
+                reason: "main tip 不可判定（#{sha.inspect}），拒绝合并"}
+      end
+
+      data = merge_gateway.fetch_commit_required_checks(sha)
+      {sha: sha, result: MainChecks.evaluate(
+        required: data["required"], check_runs: data["check_runs"],
+        statuses: data["statuses"], merged_at: data["commit_date"])}
     end
 
     # 记录某卡当前 head 已通过 verify merge --pre。只动本卡记录，不碰远端。
@@ -845,11 +868,14 @@ end
       end
     end
 
-    # 「PR 已合并但 Evidence 还没升级」的 issue 列表（§7.2 的串行单位）。
-    # 判据只看本机记录里的卡：记录里仍有 PR、快照显示该 PR 已合并，且快照里
-    # 该 issue 的 Evidence 还没有 merged_into_main=true。缺 Evidence 事实时
-    # 不猜——不列入，交由 verify merge --pre 在合并前拦。
-    def pending_evidence_issues(snap, records)
+    # 「PR 已合并但 main 必需检查未全绿」的待确认表（§7.2 的串行单位，#326）。
+    # 判据只看本机记录里的卡：记录仍有 PR、快照显示该 PR 已合并，且该 PR 的
+    # merge commit 的分支保护必检尚未全绿（pending/失败/超时/缺 sha 均算）。
+    #
+    # gateway 缺省（离线快照）时不发请求：commit 检查不可得，一律按
+    # unfetched 入列（fail-closed）——队列执行本来就是在线操作，离线规划
+    # 如实报告「无法确认」，绝不假绿。
+    def pending_main_checks(snap, records, gateway: nil)
       Array(records).filter_map do |record|
         next if record["phase"].to_s == "released"
         pr_number = record["pr"].to_i
@@ -857,31 +883,36 @@ end
 
         pr = snap.pull_request(pr_number)
         next unless pr&.merged?
+        next unless pr.closing_issues.include?(record["issue"].to_i)
 
-        issue = snap.issue(record["issue"].to_i)
-        next unless issue
+        issue_number = record["issue"].to_i
+        sha = record["merge_commit"].to_s
+        sha = pr.merge_commit.to_s if sha.empty?
 
-        merged_into_main = snap_evidence_merged?(snap, issue.number)
-        # 未知（nil）同样按未完成处理：串行单位宁可多等一轮，也不抢先合下一张。
-        issue.number unless merged_into_main == true
+        if sha.empty?
+          next {issue: issue_number, pr: pr_number, merge_commit: "", state: "unknown_commit",
+                reason: "##{issue_number} 的 PR 已合并但无法匹配 merge commit" \
+                "（记录与快照均缺），按串行点阻塞，须人工核对"}
+        end
+
+        unless gateway
+          next {issue: issue_number, pr: pr_number, merge_commit: sha, state: "unfetched",
+                reason: "##{issue_number} 的 merge commit #{sha[0, 8]} 的必检不可取（离线快照），" \
+                "按串行点阻塞"}
+        end
+
+        data = gateway.fetch_commit_required_checks(sha)
+        # 等待起点：运行记录的 merged_at 优先；缺（旧记录/写段失败）用 commit
+        # 自身的 committer date 兜底——起点必须稳定存在，否则缺项永不超时、
+        # 串行点失去人工恢复出口（#336 review）。
+        result = MainChecks.evaluate(required: data["required"], check_runs: data["check_runs"],
+          statuses: data["statuses"],
+          merged_at: record["merged_at"].to_s.empty? ? data["commit_date"] : record["merged_at"])
+        next if result.green?
+
+        {issue: issue_number, pr: pr_number, merge_commit: sha, state: result.state,
+         reason: "##{issue_number} 的 merge commit #{sha[0, 8]}：#{result.reason}"}
       end
-    end
-
-    # 从快照读 issue 自己正文里的 Evidence 块（与 Policy::Evidence 同源；
-    # gates/externals 只存 gate:/external: 登记，不能混用）。
-    # 未登记或解析失败返回 nil（未知），调用方按「未升级」处理。
-    def snap_evidence_merged?(snap, issue_number)
-      issue = snap.issue(issue_number)
-      return nil unless issue
-
-      block = begin
-        JsonBlock.one(issue.body, "evidence", subject: "issue ##{issue_number}")
-      rescue InvalidPlan
-        nil
-      end
-      return nil unless block.is_a?(Hash)
-
-      block["merged_into_main"]
     end
 
     # 队列的 `verify_pre` 步骤：跑 `verify merge --pre`，通过才把 head 记进运行

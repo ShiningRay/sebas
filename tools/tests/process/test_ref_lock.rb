@@ -588,62 +588,67 @@ class RefLockTest < Minitest::Test
     end
   end
 
-  # ---- repo_pending_evidence! 直测（#307 四轮 review）----
+  # ---- main_tip_checks! 直测（#326：仓库级串行点改为 main 必需检查）----
 
-  # 直测夹具：Model::Snapshot + 一张已合并 PR（from_hash 收原始 Hash）。
-  def fresh_snapshot(issues, closing_issues, foreign_issues: [])
-    SebasAgents::Model::Snapshot.from_hash(
-      "repo" => "o/r", "main_sha" => "deadbeef", "milestones" => [], "issues" => issues,
-      "pull_requests" => [{"number" => 9, "state" => "MERGED", "head_sha" => "abc",
-                           "closing_issues" => closing_issues,
-                           "foreign_issues" => foreign_issues}],
-      "maintainers" => [], "source_authors" => {}, "gates" => {},
-      "externals" => {}, "trusted_bots" => [], "source_bodies" => {}
-    )
+  SHA = ("a" * 8 + "b" * 32).freeze
+
+  # 假 gateway：fetch_main_sha 与 fetch_commit_required_checks 按夹具返回
+  # （与真实 gateway 一致走公开方法，#336 review 的可见性回归在此同口径）。
+  FakeTipGateway = Data.define(:main_sha, :data) do
+    def fetch_main_sha
+      main_sha
+    end
+
+    def fetch_commit_required_checks(_sha)
+      data
+    end
   end
 
-  def evidence_body(subject:, merged:)
-    "```json evidence\n#{JSON.pretty_generate({"schema" => 1, "subject" => subject, "status" => "accepted",
-      "source" => "maintainer", "source_ref" => "u", "pr" => 9, "merge_commit" => "abc",
-      "checks" => nil, "gate_status" => nil, "evidence_path" => nil, "untested" => [],
-      "ready" => nil, "merged_into_main" => merged})}\n```"
+  def tip_data(required: ["ameba", "verify"], runs: nil, statuses: [],
+    commit_date: Time.now.utc.iso8601)
+    runs ||= ["ameba", "verify"].map do |name|
+      {"name" => name, "status" => "COMPLETED", "conclusion" => "SUCCESS"}
+    end
+    {"required" => required, "check_runs" => {"check_runs" => runs},
+     "statuses" => {"statuses" => statuses}, "commit_date" => commit_date}
   end
 
-  def plain_issue(number, labels: [], type: "Task")
-    {"number" => number, "state" => "CLOSED", "state_reason" => "completed",
-     "labels" => labels, "type" => type, "milestone" => nil,
-     "body" => "## 说明\n", "blocked_by" => [], "status" => "Done"}
-  end
-
-  def test_repo_pending_evidence_branches
+  def test_main_tip_checks_branches
     cli = SebasAgents::CLI.new(out: StringIO.new, err: StringIO.new)
 
-    # proposal 卡（标签或 type 命中）排除：登记脚本跳过 proposal，Evidence
-    # 永不升级，不得永久阻塞队列。
-    proposal_snap = fresh_snapshot([plain_issue(11, labels: ["proposal"])], [11])
-    assert_empty cli.send(:repo_pending_evidence!, proposal_snap)
+    # tip sha 形状非法（空/短哈希/缺失）：不可判定，result 为 nil，调用方 blocked。
+    bad = FakeTipGateway.new("short", tip_data)
+    result = cli.send(:main_tip_checks!, bad)
+    assert_nil result[:result]
+    assert_equal "short", result[:sha]
 
-    # 普通卡未升级（merged_into_main != true）保留。
-    plain = plain_issue(11)
-    plain["body"] = evidence_body(subject: "issue #11", merged: false)
-    assert_equal [11], cli.send(:repo_pending_evidence!, fresh_snapshot([plain], [11]))
+    # 全部必检成功：green，放行。
+    ok = FakeTipGateway.new(SHA, tip_data)
+    assert cli.send(:main_tip_checks!, ok)[:result].green?
 
-    # 已升级（merged_into_main == true）排除。
-    upgraded = plain_issue(11)
-    upgraded["body"] = evidence_body(subject: "issue #11", merged: true)
-    assert_empty cli.send(:repo_pending_evidence!, fresh_snapshot([upgraded], [11]))
+    # 必检失败：failed，停队。
+    failing = tip_data(runs: [{"name" => "ameba", "status" => "COMPLETED", "conclusion" => "FAILURE"},
+      {"name" => "verify", "status" => "COMPLETED", "conclusion" => "SUCCESS"}])
+    verdict = cli.send(:main_tip_checks!, FakeTipGateway.new(SHA, failing))[:result]
+    assert_equal "failed", verdict.state
+    assert_includes verdict.failed, "ameba"
 
-    # 缺卡编号保留（fail-closed）：state=all 快照缺卡即引用/数据异常，
-    # snap_evidence_merged? 返回 nil（未知按未完成），不静默放行。
-    assert_equal [99], cli.send(:repo_pending_evidence!, fresh_snapshot([], [99]))
+    # 必检缺项：pending 等待（起点新鲜，未超时）。
+    missing = tip_data(runs: [{"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SUCCESS"}])
+    verdict = cli.send(:main_tip_checks!, FakeTipGateway.new(SHA, missing))[:result]
+    assert_equal "pending", verdict.state
+    assert_includes verdict.missing, "verify"
 
-    # 异仓编号（#307 五轮 review）：gateway 把 `Fixes owner/repo#N` 命中的
-    # 异仓 issue 拆进 foreign_issues，closing_issues 恒本仓。扫描只认
-    # closing_issues：同号异仓**不得**删除本仓关联（#307 六轮 review），
-    # 仅异仓关联时为空集。
-    assert_equal [99], cli.send(:repo_pending_evidence!,
-      fresh_snapshot([plain_issue(99)], [99], foreign_issues: [99]))
-    assert_empty cli.send(:repo_pending_evidence!, fresh_snapshot([], [], foreign_issues: [99]))
+    # 必检缺项且起点已过超时窗口：timeout，交人工恢复。
+    stale = tip_data(runs: [{"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SUCCESS"}],
+      commit_date: (Time.now.utc - (SebasAgents::MainChecks::TIMEOUT_SECONDS + 300)).iso8601)
+    verdict = cli.send(:main_tip_checks!, FakeTipGateway.new(SHA, stale))[:result]
+    assert_equal "timeout", verdict.state
+
+    # 必检清单取不到（空）：fail-closed，判 failed。
+    empty = tip_data(required: [])
+    verdict = cli.send(:main_tip_checks!, FakeTipGateway.new(SHA, empty))[:result]
+    assert_equal "failed", verdict.state
   end
 
   # 场景 8：mark-review 的状态迁移写段受同一把逐卡锁保护（正常路径不受影响）。

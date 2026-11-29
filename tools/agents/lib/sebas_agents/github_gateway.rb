@@ -34,6 +34,7 @@ module SebasAgents
               baseRefName
               headRefOid
               mergeStateStatus
+              mergeCommit { oid }
               url
               isCrossRepository
               closingIssuesReferences(first: 10) { pageInfo { hasNextPage } nodes { number repository { nameWithOwner } } }
@@ -770,7 +771,8 @@ end
           "review_threads" => threads,
           "closing_issues" => closing.map(&:first),
           "foreign_issues" => foreign.map(&:first),
-          "url" => item["url"]
+          "url" => item["url"],
+          "merge_commit" => item["merge_commit"]
         ).merge_pr_details(details)
       end
     end
@@ -822,6 +824,93 @@ end
       normalize_checks(nodes)
     end
 
+    # main 必需检查等待器的数据抓取（#326）：分支保护必检清单 + commit 的
+    # check runs、commit statuses 与 committer date（等待起点，#336 review：
+    # 运行记录缺 merged_at 或非本机合并时，用 commit 自身的落点时间兜底，
+    # 跨调用稳定），四路 REST。任一路失败或形状非法即抛错——等待器只认
+    # 「拿到了才判」，缺数据当绿灯等于拆掉串行点。
+    # SHA 形状先校验：40 位十六进制，防把空串/编号当 commit 发请求。
+    # 本段上方 573 行起为 private：以下两个方法供 CLI 跨对象调用，显式回到
+    # public，方法后恢复 private 不影响相邻方法可见性（#336 review）。
+    public
+
+    def fetch_commit_required_checks(sha)
+      unless sha.match?(/\A[0-9a-f]{40}\z/i)
+        raise CommandError.new("commit sha 非法（须为 40 位十六进制）：#{sha.inspect}",
+          command: ["gh", "api"])
+      end
+
+      required = @runner.json!("gh", "api",
+        "repos/#{@repo}/branches/main/protection/required_status_checks")
+      unless required.is_a?(Hash) && required["contexts"].is_a?(Array)
+        raise CommandError.new("main 分支保护必检清单结构非法：#{required.inspect[0, 120]}",
+          command: ["gh", "api", "branches/main/protection"])
+      end
+
+      # App 绑定（#336 review round 3）：较新 API 形状的 checks 数组带
+      # context + app_id；绑定项只认该 App 的 check run。缺省（纯 contexts）
+      # 时 MainChecks 按无绑定处理，与分支保护自身口径一致。
+      checks = Array(required["checks"]).filter_map do |item|
+        next unless item.is_a?(Hash) && item["context"].is_a?(String) && !item["context"].empty?
+
+        {"context" => item["context"], "app_id" => item["app_id"]}
+      end
+
+      check_runs = fetch_commit_checks_page(sha, "check-runs?per_page=100", "check_runs")
+      statuses = fetch_commit_checks_page(sha, "status?per_page=100", "statuses")
+      commit = @runner.json!("gh", "api", "repos/#{@repo}/commits/#{sha}")
+      commit_date = commit.is_a?(Hash) ? commit.dig("commit", "committer", "date").to_s : ""
+      {"required" => checks.empty? ? required["contexts"].map(&:to_s) : checks,
+       "check_runs" => {"check_runs" => check_runs},
+       "statuses" => {"statuses" => statuses},
+       "commit_date" => commit_date}
+    end
+
+    # 收齐检查集合的全部页（#336 review round 2：单页截断会假绿——某必检的
+    # 失败结果落在第二页时，第一页索引把它当缺失，串行点被错误解除）。
+    # 两个端点都是 total_count + 数组的包装结构：逐页 per_page=100 收集，
+    # 收完以 total_count 对账，对不上即抛错拒绝判定（fail-closed，不产出
+    # 不完整清单）。
+    def fetch_commit_checks_page(sha, suffix, key)
+      separator = suffix.include?("?") ? "&" : "?"
+      items = []
+      total = nil
+      page = 1
+      loop do
+        payload = @runner.json!("gh", "api",
+          "repos/#{@repo}/commits/#{sha}/#{suffix}#{separator}page=#{page}")
+        unless payload.is_a?(Hash) && payload[key].is_a?(Array) && payload["total_count"].is_a?(Integer)
+          raise CommandError.new("commit 检查集合（#{key}）第 #{page} 页缺 total_count 或结构非法：#{payload.inspect[0, 160]}",
+            command: ["gh", "api", "commits/#{sha}/#{suffix}"])
+        end
+
+        items.concat(payload[key])
+        total = payload["total_count"]
+        break if payload[key].length < 100
+        break if items.length >= total
+
+        page += 1
+        if page > MAX_PAGES
+          raise CommandError.new("commit 检查集合（#{key}）分页超过 #{MAX_PAGES} 页",
+            command: ["gh", "api", "commits/#{sha}/#{suffix}"])
+        end
+      end
+      unless items.length == total
+        raise CommandError.new("commit 检查集合（#{key}）收齐 #{items.length} 项与 total_count=#{total} 不符，拒绝产出不完整清单",
+          command: ["gh", "api", "commits/#{sha}/#{suffix}"])
+      end
+      items
+    end
+
+    # 合并门禁专用 main tip 读取（#336 review）：main_sha 走缓存（快照语义
+    # 要求同快照同基准），锁内的串行点复核必须读调用时刻的 tip，不复用缓存
+    # 的旧 SHA——两次读取之间 main 前进时，检查旧提交会让串行点失效。
+    def fetch_main_sha
+      @runner.json!("gh", "api", "repos/#{@repo}/commits/main").fetch("sha")
+    end
+
+    private
+
     # GraphQL 节点映射回 gh pr list 的 item 形状，下游转换零改动：
     # - closingIssuesReferences 取 nodes 数组（gh pr list 输出即数组）；
     # - statusCheckRollup 取 contexts.nodes（normalize_checks 已兼容 StatusContext 的
@@ -866,6 +955,10 @@ end
         "headRefOid" => node["headRefOid"],
         "state" => node["state"],
         "mergeStateStatus" => node["mergeStateStatus"],
+        # merge commit（#326）：合并队列的 main 必需检查等待器按它轮询。
+        # 节点缺该字段按空串处理（未合并/未取），由调用方按「无法匹配 commit」
+        # fail-closed，不产出假 sha。
+        "merge_commit" => node.dig("mergeCommit", "oid").to_s,
         # repository{nameWithOwner} 必须透传：下游按它拆分本仓/异仓关联
         # （#307 五轮 review）。剥离会让本仓编号全判异仓。
         "closingIssuesReferences" => closing_nodes.map { |n| { "number" => n["number"], "repository" => n["repository"] } },

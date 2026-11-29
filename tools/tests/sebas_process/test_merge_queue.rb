@@ -12,7 +12,8 @@ class MergeQueueTest < Minitest::Test
   include SnapshotHelpers
 
   def pr(number:, issue:, state: "OPEN", merge_state: "CLEAN", checks: [], threads: [],
-    base: "main", head: "sha#{number}", body: nil, merged: false, files: nil)
+    base: "main", head: "sha#{number}", body: nil, merged: false, files: nil,
+    merge_commit: nil)
     {
       "number" => number,
       "head_ref_name" => "feat/#{issue}",
@@ -30,7 +31,8 @@ class MergeQueueTest < Minitest::Test
       "closing_issues" => [issue],
       "review_threads" => threads,
       "body" => body,
-      "files" => files
+      "files" => files,
+      "merge_commit" => merge_commit
     }
   end
 
@@ -157,11 +159,11 @@ class MergeQueueTest < Minitest::Test
     assert_includes queue.blocked_by, "人工裁决"
   end
 
-  def test_merged_pr_awaits_evidence_then_release
+  def test_merged_pr_releases_after_main_checks_confirmed
     prs = [pr(number: 50, issue: 1, state: "MERGED", merged: true)]
     queue = plan([lease(issue: 1, pr: 50)], prs)
     assert_equal "release", queue.step
-    assert_includes queue.blocked_by, "Evidence"
+    assert_includes queue.blocked_by, "unclaim"
   end
 
   # --- CHANGELOG 核验（#309 方案 A：worker 携带、队列只读核验）---
@@ -265,5 +267,46 @@ class MergeQueueTest < Minitest::Test
     assert_equal 1, queue.head
     # 与输入顺序无关：同样的集合再规划一次结果相同
     assert_equal queue.entries.map(&:issue), plan(leases.reverse, prs).entries.map(&:issue)
+  end
+
+  # --- 串行点：main 必需检查（#326，Evidence 退场后的新串行单位）---
+
+  def plan_with_checks(leases, prs, pending_main_checks:)
+    heads = prs.to_h { |item| [item["number"], item["head_sha"]] }
+      .then { |by_pr| leases.to_h { |item| [item.issue, by_pr[item.pr]] } }
+    SebasAgents::MergeQueue.plan(leases, snap_with(prs),
+      pending_main_checks: pending_main_checks, verified_heads: heads)
+  end
+
+  def test_pending_main_checks_block_whole_queue
+    prs = [pr(number: 50, issue: 1, state: "MERGED", merged: true),
+           pr(number: 51, issue: 2)]
+    queue = plan_with_checks([lease(issue: 1, pr: 50), lease(issue: 2, pr: 51)], prs,
+      pending_main_checks: [{issue: 1, pr: 50, merge_commit: "abc123", state: "pending",
+                             reason: "#1 的 merge commit abc123：等待 main 必检完成：ameba"}])
+    assert_equal [], queue.entries.map(&:issue)
+    assert_equal 1, queue.head
+    assert_equal "main_checks", queue.step
+    assert_includes queue.blocked_by, "merge commit abc123"
+  end
+
+  def test_main_checks_block_reason_defaults
+    prs = []
+    queue = plan_with_checks([], prs,
+      pending_main_checks: [{issue: 7, pr: 60, state: "unfetched"}])
+    assert_equal "main_checks", queue.step
+    assert_equal 7, queue.head
+    assert_includes queue.blocked_by, "main 必需检查未全绿"
+  end
+
+  def test_cleared_main_checks_let_queue_merge
+    prs = [pr(number: 50, issue: 1)]
+    queue = plan_with_checks([lease(issue: 1, pr: 50)], prs, pending_main_checks: [])
+    assert_equal "merge", queue.step
+  end
+
+  def test_steps_chain_has_main_checks_in_order
+    assert_equal %w[update_branch verify_pre changelog merge main_checks release],
+      SebasAgents::MergeQueue::STEPS
   end
 end

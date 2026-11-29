@@ -12,6 +12,10 @@ name: Evidence register
 #   - untested 只从 issue 正文的「未实测」小节搬运，不自行编造；
 #   - 幂等：已有有效 Evidence 时跳过；结构非法时 fail-closed 报错；
 #   - 回滚前先核对远端正文，避免留下悬空 source_ref。
+#
+# 【已停用（#313 / WP #326，2026-11-29）】Evidence 退出阻塞链：本 workflow
+# 永久短路，不再登记任何新 Evidence；本包不得留下仍能写新 Evidence 的自动路径。
+# 文件与配套工具的死代码清退由后续包执行（#328）。
 
 on:
   workflow_run:
@@ -43,11 +47,16 @@ jobs:
     name: register evidence
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # 停用守卫（#313 / WP #326）：Evidence 已退出阻塞链，任务永久短路，
+    # 不再登记任何新 Evidence。删除文件前保持占位，便于回滚审计（死代码
+    # 与本文件的清退在 #328）。
+    if: false
     # 只处理成功的 CI。push 事件下 pull_requests[] 为空，
     # PR 由脚本用 head_sha 反查，所以这里不要求 pull_requests 非空。
-    if: |
-      github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'success'
+    # （原条件保留备查：workflow_dispatch 或 workflow_run conclusion == success。）
+    # if: |
+    #   github.event_name == 'workflow_dispatch' ||
+    #   github.event.workflow_run.conclusion == 'success'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

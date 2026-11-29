@@ -288,9 +288,15 @@ module SebasAgents
         when /\A(\d+)\z/
           evaluate_issue_dependency(Regexp.last_match(1).to_i, issue, snapshot)
         when /\Agate:(.+)\z/
-          Evidence.evaluate_gate(snapshot.gates[dependency], Regexp.last_match(1), snapshot)
+          # gate 机制随 Evidence 退场（#326）：历史上零使用，残留声明不再读
+          # Evidence，一律阻塞并给出迁移提示，由声明卡移除该前置。
+          Model::Evaluation.new(status: "blocked",
+            reasons: ["##{issue.number} 的 #{dependency} 已停止判定（gate 机制已废除，#326）：请移除该前置"])
         when /\Aexternal:(.+)\z/
-          Evidence.evaluate_external(snapshot.externals[dependency], Regexp.last_match(1), snapshot)
+          # external 随 Evidence 退场（#326）：不再读 Evidence 登记。真实引用
+          # 由 #315/#332 迁移为 blocked_by 的真实前置，迁移完成前保持阻塞。
+          Model::Evaluation.new(status: "blocked",
+            reasons: ["##{issue.number} 的 #{dependency} 已停止判定（Evidence 退出阻塞链，#326）：须迁移为真实前置（#315/#332）"])
         else
           Model::Evaluation.new(status: "invalid", reasons: ["##{issue.number} 的依赖格式非法：#{dependency.inspect}"])
         end
@@ -301,6 +307,9 @@ module SebasAgents
         # 快照缺前置是“未知/未满足”，不是元数据冲突（§2.3 最后一句）。
         return Model::Evaluation.new(status: "blocked", reasons: ["前置 ##{number} 不在快照内"]) unless target
 
+        # 完成语义只看 GitHub 原生状态（#326）：state=CLOSED 且
+        # state_reason=COMPLETED。不再读 Evidence 块——历史 Evidence 只是
+        # 不可变档案，缺块不阻塞；not_planned 冒充完成仍被拒绝。
         unless target.completed?
           detail = target.closed? ? "state_reason=#{target.state_reason.inspect}" : "仍 open"
           return Model::Evaluation.new(status: "blocked", reasons: ["前置 ##{number} #{detail}"])
@@ -312,8 +321,7 @@ module SebasAgents
             reasons: ["前置 ##{number} 已关闭但仍为 status=#{target.status}"])
         end
 
-        block = Evidence.from_issue(target)
-        Evidence.evaluate_issue(block, number, snapshot)
+        Model::Evaluation.new(status: "ready", reasons: ["前置 ##{number} 已完成"])
       rescue InvalidPlan => e
         Model::Evaluation.new(status: "invalid", reasons: [e.message])
       end

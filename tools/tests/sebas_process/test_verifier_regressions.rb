@@ -114,8 +114,8 @@ class VerifierRegressionTest < Minitest::Test
     assert(report.blockers.any? { |b| b.message.include?("已关闭") }, report.items.map(&:message).inspect)
   end
 
-  # #107 核心：合并前自检必须覆盖 Evidence 与 review thread。
-  def test_verify_merge_pre_blocks_without_evidence
+  # #326：Evidence 已退出阻塞链——缺 Evidence 块不再是合并前置。
+  def test_verify_merge_pre_passes_without_evidence
     data = snapshot(
       issues: [issue(39, body: automation, state: "OPEN")],
       pull_requests: [{
@@ -124,8 +124,7 @@ class VerifierRegressionTest < Minitest::Test
       }]
     )
     report = SebasAgents::Verifier.verify_merge(10, 39, SebasAgents::Model::Snapshot.from_hash(data), pre: true)
-    refute report.pass?
-    assert(report.blockers.any? { |b| b.message.include?("缺 Evidence") }, report.items.map(&:message).inspect)
+    assert report.pass?, report.items.map(&:message).inspect
   end
 
   def test_verify_merge_pre_blocks_with_unresolved_threads
@@ -143,7 +142,8 @@ class VerifierRegressionTest < Minitest::Test
     assert(report.blockers.any? { |b| b.message.include?("未解决 review thread") }, report.items.map(&:message).inspect)
   end
 
-  def test_verify_merge_pre_blocks_on_untested_items
+  # #326：Evidence 是不可变档案，未实测声明不再进入合并前判定。
+  def test_verify_merge_pre_ignores_untested_items_in_evidence
     body = automation + evidence(subject: "issue:39", untested: ["真机 round-trip"])
     data = snapshot(
       issues: [issue(39, body: body, state: "OPEN")],
@@ -153,8 +153,7 @@ class VerifierRegressionTest < Minitest::Test
       }]
     )
     report = SebasAgents::Verifier.verify_merge(10, 39, SebasAgents::Model::Snapshot.from_hash(data), pre: true)
-    refute report.pass?
-    assert(report.blockers.any? { |b| b.message.include?("未实测") }, report.items.map(&:message).inspect)
+    assert report.pass?, "历史 untested 声明不得阻塞：#{report.items.map(&:message).inspect}"
   end
 
   def test_verify_merge_pre_passes_with_evidence_and_clean_threads
@@ -186,8 +185,9 @@ class VerifierRegressionTest < Minitest::Test
       report.items.map(&:message).inspect)
   end
 
-  # CR 安全项：--pre 不能只看 status 字段，必须走 trusted? 授权校验。
-  def test_verify_merge_pre_blocks_on_untrusted_evidence_source
+  # CR 安全项（#326 更新）：Evidence 登记人校验已随阻塞链退场——历史块上
+  # 的「不可信登记」不再影响合并判定（历史块只作档案）。
+  def test_verify_merge_pre_ignores_untrusted_evidence_source
     body = automation + evidence(subject: "issue:39", merged: false)
     data = snapshot(
       issues: [issue(39, body: body, state: "OPEN")],
@@ -198,8 +198,6 @@ class VerifierRegressionTest < Minitest::Test
       source_authors: {"https://github.com/o/r/issues/1#issuecomment-1" => "random-user"}
     )
     report = SebasAgents::Verifier.verify_merge(10, 39, SebasAgents::Model::Snapshot.from_hash(data), pre: true)
-    refute report.pass?
-    assert(report.blockers.any? { |b| b.message.include?("未由 Maintainer 或受信 bot 登记") },
-      report.items.map(&:message).inspect)
+    assert report.pass?, "不可信登记的历史块不得阻塞：#{report.items.map(&:message).inspect}"
   end
 end

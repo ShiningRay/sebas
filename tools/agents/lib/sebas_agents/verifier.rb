@@ -129,7 +129,7 @@ module SebasAgents
     #            并核对 merge commit 进入 main。这是收口时的完整性核验。
     #   pre: true（合并前自检）：合并与关闭在结构上还不可能成立，故跳过这两条，
     #            只核验可提前判定的项——关联 issue、CI 全绿、无未完成检查、
-    #            Evidence 已 accepted、review thread 全部解决。
+    #            review thread 全部解决（Evidence 已退出阻塞链，#326）。
     #            不能整段复用合并后口径：那会让「合并前必须退出码 0」永远失败。
     def verify_merge(pr_number, issue_number, snapshot, expected_head: nil, pre: false)
       report = VerificationReport.new
@@ -177,28 +177,10 @@ module SebasAgents
       elsif pre
         report.blocker("issue ##{issue_number} 已关闭，不能再作为合并前自检对象") unless issue.open?
 
-        # 合并前门禁必须覆盖 Evidence 与 review thread，否则可带着未验收结论合并。
+        # 合并前门禁覆盖 review thread；Evidence 已退出阻塞链（#326），
+        # 不再作为合并前置。独立核验、路径联动与安全检查保持不变。
         if pr.unresolved_threads.any?
           report.blocker("PR ##{pr_number} 仍有 #{pr.unresolved_threads.length} 条未解决 review thread")
-        end
-        evidence = Policy::Evidence.from_issue(issue)
-        if evidence.nil?
-          report.blocker("issue ##{issue_number} 缺 Evidence 块")
-        elsif !Policy::Evidence.trusted?(evidence, snapshot)
-          # 只查 status 字段不够：issue 正文可被任意有写权限者编辑，
-          # 必须与依赖判定同口径校验登记人身份与评论内容。
-          report.blocker("issue ##{issue_number} 的 Evidence 未由 Maintainer 或受信 bot 登记")
-        else
-          # 合并前不可能有 merged_into_main，只判 accepted + 无未实测。
-          # 反过来：若已声称 true，说明证据已被篡改，必须阻断而非放行。
-          if evidence["merged_into_main"] == true
-            report.blocker("issue ##{issue_number} 的 Evidence 声称 merged_into_main=true，但 PR ##{pr_number} 未合并")
-          end
-          unless evidence["status"] == "accepted"
-            report.blocker("issue ##{issue_number} 的 Evidence status 必须为 accepted")
-          end
-          untested = Array(evidence["untested"])
-          report.blocker("issue ##{issue_number} 仍有未实测必需项：#{untested.join("、")}") unless untested.empty?
         end
 
         # #125：路径联动 + 安全不变量 + CWE 汇总。快照未提供变更文件时
