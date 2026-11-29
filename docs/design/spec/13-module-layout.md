@@ -51,6 +51,9 @@ src/admin/
   tui/                     # TUI（termisu 或自写，避开 AGPL 的 crysterm——旁证 §一.8）
 src/plugins/               # 可选脚本层（§12）：manifest/包校验/registry、进程 runner、JSON-like 协议、
                            # 白名单 capability、精确 hook 索引、watchdog、版本生命周期 service
+                           # M3-WP6（#18）：zip（流式限额读写）、package（白名单/穿越拒绝）、
+                           # installer（状态机/原子指针/registry.json）、migration（排空/检查点不变量）、
+                           # service（CLI+管理面统一命令面）、dev_watch（开发目录 watch）
 ```
 
 **autobot 可复用件承接表**（A1-A10，autobot 笔记 §10）：

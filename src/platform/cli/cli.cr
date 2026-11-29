@@ -26,6 +26,8 @@ module Sebas
           0
         when "gateway"
           run_gateway(args[1..])
+        when "plugin"
+          run_plugin(args[1..])
         when "crashwrite"
           run_crashwrite(args[1..])
         else
@@ -128,6 +130,7 @@ module Sebas
         puts "  sebas help                          Show this help"
         puts "  sebas version                       Show version"
         puts "  sebas gateway [--config config.yaml]  Run the resident gateway (-c is an alias)"
+        puts "  sebas plugin <subcommand>           Plugin lifecycle (help: sebas plugin)"
         puts "  sebas crashwrite <store-path>       Crash-drill writer (test aid)"
         puts
         puts "Home root: default ~/.sebas, overridden by SEBAS_HOME; default config <home>/config.yaml."
