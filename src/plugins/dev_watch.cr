@@ -44,7 +44,7 @@ module Sebas
               info = File.info(p)
               acc[p.to_s] = info.modification_time.to_unix_ms ^ info.size
             end
-          rescue File::NotFoundError
+          rescue File::Error
             # 条目在检查后被删：只跳过该条目，不中断同级遍历
           end
         end
