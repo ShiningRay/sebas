@@ -132,8 +132,8 @@ class CiWorkflowTest < Minitest::Test
     end
   end
 
-  # verified_before 守卫（#335 review Major）：只查上一个 head 的成功 CI
-  # 记录；步骤只在增量纯文档时运行（增量含 code 时守卫无关紧要，矩阵必跑）。
+  # verified_before 守卫（#335 review 两轮 Major）：查上一个 head 的成功 CI
+  # 记录 + base 未变（main 侧无更新运行）；步骤只在增量纯文档时运行。
   def test_verify_prev_guard_wiring
     outputs = jobs.dig("changes", "outputs")
     assert_equal "${{ steps.verify_prev.outputs.verified_before }}", outputs["verified_before"]
@@ -142,8 +142,13 @@ class CiWorkflowTest < Minitest::Test
     refute_nil step, "changes 必须有 verify_prev 守卫步"
     assert_equal "steps.detect.outputs.code_incremental == 'false'", step["if"]
     assert_includes step["env"].keys, "GH_TOKEN"
+    assert_includes step["env"].keys, "EVENT_NAME"
     assert_includes step["run"], "head_sha=$EVENT_BEFORE"
     assert_includes step["run"], '"success"'
+    # base 未变判据：main 侧最近运行晚于成功记录即 fail-closed 跑矩阵。
+    assert_includes step["run"], "branch=main"
+    assert_includes step["run"], "pull_request"
+    assert_includes step["run"], 'Base may have advanced'
   end
 
   # 守卫需要读 Actions 运行记录：changes job 必须显式声明 actions: read

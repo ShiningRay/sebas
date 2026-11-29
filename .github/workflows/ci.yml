@@ -68,28 +68,42 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: bash .github/scripts/changes_detect.sh
 
-      # Skip 的前置守卫（#335 review Major）：增量纯文档时，上一个 head 的
-      # 构建必须已被验证（存在名为 CI 且 conclusion=success 的 run）。
-      # 查询失败 / 无记录 / 未完成 / 被取消一律 fail-closed 置 false 跑矩阵；
-      # 被取消意味着上一轮没跑完，文档 push 也不得借用旧结论。
-      - name: Check previous head had successful CI
+      # Skip 的前置守卫（#335 review 两轮 Major）：增量纯文档时，上一个 head
+      # 的构建必须已被验证，且验证时 base 未变——
+      # ① 存在名为 CI 且 conclusion=success 的 run（针对 EVENT_BEFORE）；
+      # ② main 侧最近一次运行不晚于该成功记录（main 每次推进必触发 CI，
+      #    有更新运行即 base 已变，当前合并结果不是被验证的那个）；
+      #    push 事件构建的就是被推提交本身，无 base 概念，不做此判。
+      # 任一查询失败 / 无记录 / 未完成 / 被取消 / base 已变 → fail-closed 跑矩阵。
+      - name: Check previous head had successful CI on the same base
         id: verify_prev
         if: steps.detect.outputs.code_incremental == 'false'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
           EVENT_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$EVENT_BEFORE&per_page=20" \
-            --jq '[.workflow_runs[] | select(.name == "CI" and .conclusion == "success")] | length' \
-            2>/dev/null || echo 0)
-          if [ "${count:-0}" -gt 0 ]; then
-            echo "verified_before=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "verified_before=false" >> "$GITHUB_OUTPUT"
+          repo="$GITHUB_REPOSITORY"
+          success_created=$(gh api "repos/$repo/actions/runs?head_sha=$EVENT_BEFORE&per_page=20" \
+            --jq '[.workflow_runs[] | select(.name == "CI" and .conclusion == "success")] | sort_by(.created_at) | last | .created_at // ""' \
+            2>/dev/null || echo "")
+          if [ -z "$success_created" ]; then
             echo "No successful CI record on previous head ($EVENT_BEFORE); running the full matrix."
+            echo "verified_before=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            main_last=$(gh api "repos/$repo/actions/runs?branch=main&per_page=1" \
+              --jq '.workflow_runs[0].created_at // ""' 2>/dev/null || echo "")
+            if [ -z "$main_last" ] || [ "$main_last" \> "$success_created" ]; then
+              echo "Base may have advanced (latest main CI at ${main_last:-unknown}); running the full matrix."
+              echo "verified_before=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "verified_before=true" >> "$GITHUB_OUTPUT"
 
   # spec 与 CodeRabbit 等第三方 review 并行（#317 Q2=A）。
   # 模型建议不进入 needs，也不影响确定性 CI 的触发和结论。
