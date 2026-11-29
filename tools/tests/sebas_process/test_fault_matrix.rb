@@ -153,21 +153,21 @@ class FaultMatrixTest < Minitest::Test
     assert_includes result.invalid_reason, "人工核对"
   end
 
-  # 队列自己追加 CHANGELOG.md 后，该文件出现在 pr.files 里不算 worker 越界——
-  # 否则合法 PR 会被队列自己的动作挡成 needs_human。
-  def test_queue_owned_changelog_does_not_count_as_violation
+  # worker 按流程自带 CHANGELOG.md（#309 方案 A）后，该文件出现在 pr.files 里
+  # 不算越界——scope 声明的是卡的功能面，流程固定件不进 scope 预算。
+  def test_carried_changelog_does_not_count_as_violation
     snapshot = snap(
       issues: [issue(1, body: automation(scope: ["src/"]), status: "In progress")],
       prs: [pr(files: [{"filename" => "src/x.cr"}, {"filename" => "CHANGELOG.md"}])],
       capacity: 2
     )
     result = view(snapshot, [{"issue" => 1, "phase" => "claimed", "branch" => "feat/1", "pr" => 50}])
-    assert_equal "merge_ready", result.next_action, "队列追加的 CHANGELOG.md 不是越界"
+    assert_equal "merge_ready", result.next_action, "流程固定件 CHANGELOG.md 不是越界"
   end
 
-  # 解析不出路径的条目不能被剔除过滤器当成队列自有文件删掉——
+  # 解析不出路径的条目不能被剔除过滤器当成流程固定件删掉——
   # `[].all?` 恒真会删掉它，剩下的空清单被当成「零变更」放行。
-  def test_unparsable_entry_survives_queue_owned_filter
+  def test_unparsable_entry_survives_shared_path_filter
     snapshot = snap(
       issues: [issue(1, body: automation(scope: ["src/"]), status: "In progress")],
       prs: [pr(files: [{"filename" => "src/x.cr"}, {}])],
@@ -178,8 +178,8 @@ class FaultMatrixTest < Minitest::Test
     assert_includes result.excluded.first["reason"], "解析不出路径"
   end
 
-  # scope 外的**其他**文件仍然算越界：剔除只针对队列自有路径。
-  def test_foreign_file_still_counts_outside_queue_owned
+  # scope 外的**其他**文件仍然算越界：剔除只针对流程固定件路径。
+  def test_foreign_file_still_counts_outside_shared_paths
     snapshot = snap(
       issues: [issue(1, body: automation(scope: ["src/"]), status: "In progress")],
       prs: [pr(files: [{"filename" => "src/x.cr"}, {"filename" => "Makefile"}])],

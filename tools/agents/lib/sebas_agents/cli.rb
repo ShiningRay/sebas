@@ -195,8 +195,7 @@ module SebasAgents
     snap = snapshot(options)
     records = active_records_for(options)
     view = Policy::Selection.plan(snap, record: records.first, records: records)
-    changelog = read_changelog(options)
-    queue = build_merge_queue(snap, options, view, records, changelog)
+    queue = build_merge_queue(snap, options, view, records)
     head_entry = queue.entries.first
     candidates = view.ready.map.with_index do |issue, index|
     {
@@ -343,10 +342,9 @@ end
     # 默认只读规划：算出队首 PR 与它在链上的下一步。
     # `--apply` 才推进队首一步（且只推进「合并」这一步）：
     #   核验归属与目标分支 → verify merge --pre → 绑定 head squash 合并 → 远端复核。
-    # 不循环、不追加 CHANGELOG、不等 Evidence：那三件事各需要一次独立决策，
+    # 不循环、不等 Evidence：那两件事各需要一次独立决策，
     # 由 coordinator 重跑队列决定（§7.2 的串行单位）。
     # `--auto`（M4x-WP4，#222）：自动触发，见 run_queue_auto。
-    # `--changelog <path>` 提供 CHANGELOG.md 正文，缺省读仓库根。
     def run_queue(argv)
       return help if argv.include?("--help") || argv.include?("-h")
 
@@ -354,8 +352,7 @@ end
       snap = snapshot(options)
       records = active_records_for(options)
       view = Policy::Selection.plan(snap, record: records.first, records: records)
-      changelog = read_changelog(options)
-      queue = build_merge_queue(snap, options, view, records, changelog)
+      queue = build_merge_queue(snap, options, view, records)
 
       payload = {
         "ok" => true,
@@ -367,11 +364,10 @@ end
         # 验收背压口径见 MergeQueue.verifier_queue_depth：只数待核验的 merge_ready。
         "verifier_queue_depth" => MergeQueue.verifier_queue_depth(view.leases),
         "observed_main" => snap.main_sha,
-        "changelog_loaded" => !changelog.nil?,
         "queue" => queue.to_h
       }
 
-      return run_queue_auto(snap, options, payload, queue, records, changelog, view) if options[:auto]
+      return run_queue_auto(snap, options, payload, queue, records, view) if options[:auto]
 
       unless options[:apply]
         Output.emit(payload, out: @out)
@@ -418,8 +414,8 @@ end
     # 队列规划的唯一构造点：run_queue / run_queue_auto / run_plan 三处共用，
     # 保证「plan 里看到的队列」与「queue 实际执行的队列」同源（口径分叉会让
     # 观察与执行互相矛盾）。
-    def build_merge_queue(snap, options, view, records, changelog)
-      MergeQueue.plan(view.leases, snap, changelog: changelog,
+    def build_merge_queue(snap, options, view, records)
+      MergeQueue.plan(view.leases, snap,
         pending_evidence: pending_evidence_issues(snap, records),
         verified_heads: verified_heads(records))
     end
@@ -433,14 +429,15 @@ end
     # disabled，--apply 拒绝执行），行为与阶段 3 完全一致。
     #
     # 同一轮内只接续 verify_pre → 下一步：它不改 head、不清核验记录，且下一步
-    # 在锁内全量复核。update_branch / changelog 会作废已核验 head（重核验是
-    # 异步的，发生在两轮调用之间），merge 之后是等 Evidence 升级的串行单位——
-    # 三者都停轮，等待发生在两次调用之间。
+    # 在锁内全量复核。update_branch 会作废已核验 head（重核验是异步的，发生在
+    # 两轮调用之间）；CHANGELOG 核验只读（#309），核验失败停轮、通过则下一步
+    # 直接是 merge；merge 之后是等 Evidence 升级的串行单位——都停轮，等待发生
+    # 在两次调用之间。
     #
     # 失败回退（fail-closed）：本卡自动失败计入运行记录，达
     # AutoMerge::MAX_FAILURES（初次 + 一次重试）后自动路径拒绝，人工
     # `queue --apply` 成功一步即重置。
-    def run_queue_auto(snap, options, payload, queue, records, changelog, view)
+    def run_queue_auto(snap, options, payload, queue, records, view)
       merge_gateway = GithubGateway.new(runner(options), repo: claim_write_repo(snap, options))
 
       unless merge_gateway.auto_merge_enabled?
@@ -594,7 +591,7 @@ end
         # verify_pre 成功 → 用新记录重新规划：核验写入后队列应给出下一步。
         # 快照不重取：verify_pre 与其后续步骤之间没有异步事件。
         records = active_records_for(options)
-        queue = build_merge_queue(snap, options, view, records, changelog)
+        queue = build_merge_queue(snap, options, view, records)
       end
       unless emitted
         payload["auto_steps"] = steps unless steps.empty?
@@ -669,21 +666,15 @@ end
       data ? data["auto_merge_failures"].to_i : 0
     end
 
-    # 队列单步推进（--apply）：changelog / update_branch / verify_pre / merge 各
-    # 一轮一步。单步内的读改写（verify → 记 head → 复核 → 合并 → 回读）是
+    # 队列单步推进（--apply）：update_branch / verify_pre / merge 各一轮一步。
+    # changelog 步（#309 起为只读核验）没有可执行动作：核验不过时队列停在
+    # changelog 报 blocked，由 worker 补提交，队列不再向任何分支写文件。
+    # 单步内的读改写（verify → 记 head → 复核 → 合并 → 回读）是
     # 临界区，由调用方的 merge 锁串行化。只填 payload、返回退出码，输出由
     # 调用方在锁释放后统一进行（review 整改：释放失败不得被业务结果掩盖）。
     def queue_apply_step!(snap, options, payload, queue, merge_gateway)
       entry = queue.entries.first
       pr = snap.pull_request(entry.pr)
-
-      # CHANGELOG 追加是队列自己的一步（§6.3 裁决）：否则带 marker 的 PR 会
-      # 永远停在 changelog，重跑队列仍是同一步。追加后再走一次标准合并路径。
-      if entry.step == "changelog"
-        result = append_changelog!(options, entry, snap)
-        payload.update(result)
-        return result["ok"] ? EXIT_OK : EXIT_REFUSED
-      end
 
       # BEHIND 是队列自己的第二步（#221 §3）：只推进 update-branch 一次，
       # 不接着合并。理由：update-branch 改 head，旧 head 的核验结论全部作废，
@@ -1001,58 +992,6 @@ end
       payload["reasons"] = ["PR ##{pr_number} 已更新到 main（#{old_head[0, 8]} → #{after.head_sha[0, 8]}）；" \
                             "旧核验结论作废，必须重跑 verify merge --pre 与独立核验"]
       payload
-    end
-
-    # 把 PR 正文携带的条目追加进 CHANGELOG 并推到租约分支。
-    # 幂等：已有本 PR 引用时跳过（重跑队列不会重复追加）。
-    def append_changelog!(options, entry, snap)
-      entries = entry.changelog_pending
-      payload = {"ok" => false, "status" => "aborted", "step" => "changelog"}
-      if entries.nil? || entries.empty?
-        payload["reasons"] = ["PR ##{entry.pr} 声明了待追加条目但解析为空，需人工补正文"]
-        return payload
-      end
-
-      path = File.join(root(options), "CHANGELOG.md")
-      unless File.exist?(path)
-        payload["reasons"] = ["找不到 #{path}"]
-        return payload
-      end
-
-      content = File.read(path, encoding: "UTF-8")
-      if MergeQueue.changelog_recorded?(content, entry.pr)
-        payload["ok"] = true
-        payload["status"] = "skipped"
-        payload["reasons"] = ["CHANGELOG 已有本 PR 条目，跳过追加（幂等）"]
-        return payload
-      end
-
-      updated = begin
-        MergeQueue.append_entries(content, entries, entry.pr)
-      rescue InvalidPlan => e
-        payload["reasons"] = [e.message]
-        return payload
-      end
-
-      File.write(path, updated, encoding: "UTF-8")
-      record = RunRecord.new(issue: entry.issue)
-      current = record.load || {}
-      # CHANGELOG 追加会改 head（同 update_branch）：清掉核验记录，下一轮必须重核验。
-      # 同时也把 phase 记成 merging，供 F15 对账识别「合并链已开始」。
-      record.save(current.merge("phase" => "merging", "changelog_appended" => true,
-        "verified_head" => nil)) if current["issue"]
-
-      payload["ok"] = true
-      payload["status"] = "changelog_appended"
-      payload["appended"] = entries
-      payload
-    end
-
-    def read_changelog(options)
-      path = options[:changelog] || File.join(root(options), "CHANGELOG.md")
-      File.read(path, encoding: "UTF-8")
-    rescue Errno::ENOENT, Errno::EISDIR
-      nil
     end
 
     def run_claim(argv)

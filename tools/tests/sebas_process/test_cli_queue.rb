@@ -46,15 +46,13 @@ class QueueCommandTest < Minitest::Test
   def test_empty_queue_reports_no_head
     data = snapshot(issues: [], pull_requests: [])
     Dir.mktmpdir do |dir|
-      status, out, = run_cli(["queue", "--snapshot", write_snapshot(dir, data),
-                              "--changelog", File.join(dir, "CHANGELOG.md")])
+      status, out, = run_cli(["queue", "--snapshot", write_snapshot(dir, data)])
       assert_equal 0, status
       payload = JSON.parse(out)
       assert payload["ok"]
       assert_equal true, payload["dry_run"], "默认必须只读"
       assert_empty payload["queue"]["entries"]
       assert_nil payload["queue"]["head"]
-      assert_equal false, payload["changelog_loaded"]
     end
   end
 
@@ -67,8 +65,6 @@ class QueueCommandTest < Minitest::Test
     )
     Dir.mktmpdir do |dir|
       snap_path = write_snapshot(dir, data)
-      changelog = File.join(dir, "CHANGELOG.md")
-      File.write(changelog, "## [Unreleased]\n", encoding: "UTF-8")
 
       # queue 的路由需要本地记录才认为租约属于本机
       runs = File.join(dir, ".sebas-agent", "runs")
@@ -81,7 +77,7 @@ class QueueCommandTest < Minitest::Test
       }), encoding: "UTF-8")
 
       Dir.chdir(dir) do
-        status, out, = run_cli(["queue", "--snapshot", snap_path, "--changelog", changelog])
+        status, out, = run_cli(["queue", "--snapshot", snap_path])
         assert_equal 0, status
         payload = JSON.parse(out)
         assert_equal 1, payload["queue"]["head"]
@@ -155,8 +151,6 @@ class QueueCommandTest < Minitest::Test
       }), encoding: "UTF-8")
 
       snap_path = write_snapshot(dir, data)
-      changelog = File.join(dir, "CHANGELOG.md")
-      File.write(changelog, "## [Unreleased]\n", encoding: "UTF-8")
 
       Dir.chdir(dir) do
         # --apply 会先拿跨机 ref 锁（#306）：注入带 ref 路由的替身 runner，
@@ -181,7 +175,7 @@ class QueueCommandTest < Minitest::Test
         out = StringIO.new
         cli = SebasAgents::CLI.new(out: out, err: StringIO.new)
         cli.define_singleton_method(:runner) { |_options| fake.new(dry_run: false) }
-        status = cli.run(["queue", "--snapshot", snap_path, "--changelog", changelog, "--apply"])
+        status = cli.run(["queue", "--snapshot", snap_path, "--apply"])
         payload = JSON.parse(out.string)
         # 规划阶段给出 verify_pre（尚无核验记录）
         assert_equal "verify_pre", payload["queue"]["step"]
@@ -195,7 +189,7 @@ class QueueCommandTest < Minitest::Test
           "queue --apply 走过 verify_pre 后必须把 head 写进运行记录"
 
         # 再规划一次：核验记录已就位，应能进入 merge
-        _, out2, = run_cli(["queue", "--snapshot", snap_path, "--changelog", changelog])
+        _, out2, = run_cli(["queue", "--snapshot", snap_path])
         assert_equal "merge", JSON.parse(out2)["queue"]["step"],
           "核验记录写入后队列必须能推进到 merge"
       end

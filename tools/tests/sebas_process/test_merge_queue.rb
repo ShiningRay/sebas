@@ -12,7 +12,7 @@ class MergeQueueTest < Minitest::Test
   include SnapshotHelpers
 
   def pr(number:, issue:, state: "OPEN", merge_state: "CLEAN", checks: [], threads: [],
-    base: "main", head: "sha#{number}", body: nil, merged: false)
+    base: "main", head: "sha#{number}", body: nil, merged: false, files: nil)
     {
       "number" => number,
       "head_ref_name" => "feat/#{issue}",
@@ -29,7 +29,8 @@ class MergeQueueTest < Minitest::Test
       end + checks.reject { |check| SebasAgents::AdvisoryChecks::REQUIRED_CONTEXTS.include?(check["name"]) },
       "closing_issues" => [issue],
       "review_threads" => threads,
-      "body" => body
+      "body" => body,
+      "files" => files
     }
   end
 
@@ -44,11 +45,17 @@ class MergeQueueTest < Minitest::Test
 
   # 默认把所有 PR 的当前 head 视为「已核验」：本文件的用例大多在测链上其他
   # 环节，不该每条都重述核验绑定。需要测核验绑定的用例显式传 verified_heads。
-  def plan(leases, prs, changelog: nil, verified_heads: nil)
+  def plan(leases, prs, verified_heads: nil)
     heads = verified_heads || prs.to_h { |item| [item["number"], item["head_sha"]] }
       .then { |by_pr| leases.to_h { |item| [item.issue, by_pr[item.pr]] } }
-    SebasAgents::MergeQueue.plan(leases, snap_with(prs), changelog: changelog,
-      verified_heads: heads)
+    SebasAgents::MergeQueue.plan(leases, snap_with(prs), verified_heads: heads)
+  end
+
+  # CHANGELOG.md 变更的 fixture：REST /pulls/N/files 的形状（filename + patch）。
+  # 带 hunk 头与一行上下文，证明它们不会被当成增行参与核验。
+  def changelog_file(*added)
+    patch = "@@ -1,3 +1,5 @@\n## [Unreleased]\n" + added.map { |line| "+#{line}" }.join("\n")
+    [{"filename" => "CHANGELOG.md", "patch" => patch}]
   end
 
   # --- 链上步骤 ---
@@ -157,71 +164,95 @@ class MergeQueueTest < Minitest::Test
     assert_includes queue.blocked_by, "Evidence"
   end
 
-  # --- CHANGELOG 队列追加（scribe.md §5 修订）---
+  # --- CHANGELOG 核验（#309 方案 A：worker 携带、队列只读核验）---
 
-  def test_changelog_block_requires_append_before_merge
-    body = <<~MD
-      正文
-      #{SebasAgents::MergeQueue::CHANGELOG_MARKER}
-      ```
-      - **条目一**
-      - **条目二**
-      ```
-    MD
-    prs = [pr(number: 50, issue: 1, body: body)]
-    queue = plan([lease(issue: 1, pr: 50)], prs, changelog: "## [Unreleased]\n")
-    assert_equal "changelog", queue.step
-    assert_equal 2, queue.entries.first.changelog_pending.length
+  def marker_body(*entries)
+    "#{SebasAgents::MergeQueue::CHANGELOG_MARKER}\n```\n#{entries.join("\n")}\n```\n"
   end
 
-  def test_changelog_already_recorded_lets_queue_merge
-    body = "#{SebasAgents::MergeQueue::CHANGELOG_MARKER}\n```\n- 条目 (#50)\n```\n"
-    prs = [pr(number: 50, issue: 1, body: body)]
-    queue = plan([lease(issue: 1, pr: 50)], prs, changelog: "## [Unreleased]\n\n- 条目 (#50)\n")
+  # 验收用例 1·核验通过：marker 条目以 diff 增行出现在 PR 的 CHANGELOG.md
+  # 变更里 → 直接落到 merge。hunk 头与上下文行不参与比对。
+  def test_changelog_verified_lets_queue_merge
+    prs = [pr(number: 50, issue: 1, body: marker_body("- **新功能**（M5）：说明 (#50)"),
+      files: changelog_file("- **新功能**（M5）：说明 (#50)"))]
+    queue = plan([lease(issue: 1, pr: 50)], prs)
     assert_equal "merge", queue.step
   end
 
-  # 幂等：追加过的内容再算一次仍是 merge，不会要求重复追加。
-  def test_changelog_append_is_idempotent
-    body = "#{SebasAgents::MergeQueue::CHANGELOG_MARKER}\n```\n- 其它条目 (#50)\n```\n"
-    prs = [pr(number: 50, issue: 1, body: body)]
-    content = "## [Unreleased]\n\n- 其它条目 (#50)\n"
-    assert_equal "merge", plan([lease(issue: 1, pr: 50)], prs, changelog: content).step
-    assert_equal "merge", plan([lease(issue: 1, pr: 50)], prs, changelog: content).step
-  end
-
-  # 文本相同的不同 PR 各写各的引用行，互不吞并。
-  def test_same_text_from_other_pr_does_not_count
-    body = "#{SebasAgents::MergeQueue::CHANGELOG_MARKER}\n```\n- 条目 (#50)\n```\n"
-    prs = [pr(number: 50, issue: 1, body: body)]
-    queue = plan([lease(issue: 1, pr: 50)], prs, changelog: "## [Unreleased]\n\n- 条目 (#49)\n")
+  # 验收用例 2·条目缺失：PR 改了 CHANGELOG.md 但 diff 里没有本 PR 的引用行。
+  def test_missing_changelog_entry_blocks_merge
+    prs = [pr(number: 50, issue: 1, body: marker_body("- **条目一** (#50)", "- **条目二** (#50)"),
+      files: changelog_file("- 别的条目 (#49)"))]
+    queue = plan([lease(issue: 1, pr: 50)], prs)
     assert_equal "changelog", queue.step
+    assert_includes queue.blocked_by, "缺少"
+    assert_equal 2, queue.entries.first.changelog_pending.length
   end
 
-  # 没有 marker（旧路径：worker 自己写 CHANGELOG）→ 不要求队列追加。
-  def test_pr_without_marker_needs_no_append
-    prs = [pr(number: 50, issue: 1, body: "普通正文，无 marker")]
-    queue = plan([lease(issue: 1, pr: 50)], prs, changelog: "## [Unreleased]\n")
+  # 完全没带 CHANGELOG.md 变更也算缺失：条目不会随合并进入 main。
+  def test_pr_without_changelog_change_blocks_merge
+    prs = [pr(number: 50, issue: 1, body: marker_body("- 条目 (#50)"),
+      files: [{"filename" => "src/bus/x.cr", "patch" => "@@ -1 +1,2 @@\n+code"}])]
+    queue = plan([lease(issue: 1, pr: 50)], prs)
+    assert_equal "changelog", queue.step
+    assert_includes queue.blocked_by, "未携带"
+  end
+
+  # 验收用例 3·文本不一致：diff 里有本 PR 的引用行，但文本与声明不同。
+  def test_inconsistent_changelog_entry_blocks_merge
+    prs = [pr(number: 50, issue: 1, body: marker_body("- **新功能**：说明 (#50)"),
+      files: changelog_file("- **新功能**：另一套说明 (#50)"))]
+    queue = plan([lease(issue: 1, pr: 50)], prs)
+    assert_equal "changelog", queue.step
+    assert_includes queue.blocked_by, "不一致"
+  end
+
+  # 验收用例 4·全角括号归一化：marker 半角、diff 全角（或反之）按同一条目算。
+  def test_fullwidth_parens_normalize_to_halfwidth
+    prs = [pr(number: 50, issue: 1, body: marker_body("- **条目**（#50）"),
+      files: changelog_file("- **条目** (#50)"))]
+    assert_equal "merge", plan([lease(issue: 1, pr: 50)], prs).step
+
+    mirrored = [pr(number: 50, issue: 1, body: marker_body("- **条目** (#50)"),
+      files: changelog_file("- **条目**（#50）"))]
+    assert_equal "merge", plan([lease(issue: 1, pr: 50)], mirrored).step
+  end
+
+  # 验收用例 5·无 marker 块：不声明条目就不核验，直接放行（流程文档改为
+  # 「每张 PR 都携带」，但队列只对声明了的 PR 把关——漏声明靠 review 拦）。
+  def test_pr_without_marker_needs_no_verification
+    prs = [pr(number: 50, issue: 1, body: "普通正文，无 marker", files: changelog_file("- 条目 (#49)"))]
+    queue = plan([lease(issue: 1, pr: 50)], prs)
     assert_equal "merge", queue.step
     assert_nil queue.entries.first.changelog_pending
   end
 
-  # 声明了 marker 但条目为空：仍按 pending 处理，不静默放行。
+  # 声明了 marker 但条目为空：仍卡住，空块不能当作「已完成」静默放行。
   def test_empty_changelog_block_still_pending
     body = "#{SebasAgents::MergeQueue::CHANGELOG_MARKER}\n```\n```\n"
-    prs = [pr(number: 50, issue: 1, body: body)]
-    queue = plan([lease(issue: 1, pr: 50)], prs, changelog: "## [Unreleased]\n")
+    prs = [pr(number: 50, issue: 1, body: body, files: changelog_file("- 条目 (#50)"))]
+    queue = plan([lease(issue: 1, pr: 50)], prs)
     assert_equal "changelog", queue.step
     assert_equal [], queue.entries.first.changelog_pending
+    assert_includes queue.blocked_by, "空块"
   end
 
-  # 读不到 CHANGELOG 时按未核验处理，不当作已写入。
-  def test_unknown_changelog_is_not_treated_as_written
-    body = "#{SebasAgents::MergeQueue::CHANGELOG_MARKER}\n```\n- 条目 (#50)\n```\n"
+  # files 未取回（快照缺详情）按不可判定处理，不得当通过。
+  def test_unfetched_files_fail_closed
+    body = marker_body("- 条目 (#50)")
     prs = [pr(number: 50, issue: 1, body: body)]
-    queue = plan([lease(issue: 1, pr: 50)], prs, changelog: nil)
+    queue = plan([lease(issue: 1, pr: 50)], prs)
     assert_equal "changelog", queue.step
-    assert_includes queue.blocked_by, "未读到"
+    assert_includes queue.blocked_by, "未取回"
+  end
+
+  # 其它文件的变更不影响核验：CHANGELOG 增行存在即通过。
+  def test_other_files_do_not_disturb_verification
+    body = marker_body("- 条目 (#50)")
+    files = [{"filename" => "src/bus/x.cr", "patch" => "@@ -1 +1,2 @@\n+code"}] +
+      changelog_file("- 条目 (#50)")
+    prs = [pr(number: 50, issue: 1, body: body, files: files)]
+    assert_equal "merge", plan([lease(issue: 1, pr: 50)], prs).step
   end
 
   # --- 串行：队首按 issue 号稳定排序，一次只处理一张 ---

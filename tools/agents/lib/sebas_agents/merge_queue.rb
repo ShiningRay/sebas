@@ -106,11 +106,18 @@ module SebasAgents
 
     # 入口标识：条目必须自带 PR 引用，幂等与核验都按它判（Proposal §7.2）。
     # 两种写法都要求编号后是边界：`(#50)` / 行尾 / 非数字，否则
-    # `/pull/501` 会被当成 `#50` 的条目，导致漏追加。
+    # `/pull/501` 会被当成 `#50` 的条目，导致漏判。
     def entry_for?(line, pr_number)
-      text = line.to_s
+      text = normalize_entry(line)
       text.match?(/\(##{pr_number}\)/) ||
         text.match?(%r{/pull/#{pr_number}(?!\d)})
+    end
+
+    # 条目归一化（#309）：PR 引用括号折算成半角 `(#N)` 并吞掉括号前空白
+    # （`**（#50）` 与 `** (#50)` 是同一写法的两种排版），去首尾空白。
+    # 实测存量两种括号宽度都有（#304 全角导致幂等失效），比对必须兼容两者。
+    def normalize_entry(line)
+      line.to_s.strip.gsub(/\s*[(（]#(\d+)[）)]/, '(#\1)')
     end
 
     # CHANGELOG 内容里是否已写入本 PR 的条目。
@@ -121,28 +128,59 @@ module SebasAgents
       text.lines.any? { |line| entry_for?(line, pr_number) }
     end
 
-    UNRELEASED = "## [Unreleased]"
+    CHANGELOG_PATH_SUFFIX = "CHANGELOG.md"
 
-    # 把条目追加进 `[Unreleased]` 段，返回新正文。纯函数，不做 IO。
-    # - 已有本 PR 引用（幂等）→ 原样返回
-    # - 找不到 `[Unreleased]` 段 → 抛 InvalidPlan（结构坏了不能猜位置）
-    # - 条目插在该段标题之后的第一行（紧邻标题、在既有条目之前），
-    #   与「最新在上」的惯例一致
-    def append_entries(content, entries, pr_number)
-      text = content.to_s
-      lines = Array(entries).map(&:rstrip).reject(&:empty?)
-      return text if lines.empty? || changelog_recorded?(text, pr_number)
+    # 从 PR 变更清单的 CHANGELOG.md patch 里取**新增行**（剥掉 `+` 前缀，
+    # 跳过 `+++` 文件头）。核验只认 diff 增行：条目必须由本 PR 带进
+    # CHANGELOG，main 上或本地文件里已有该行都不算数。没有 CHANGELOG.md
+    # 变更返回 nil（与「有变更但零增行」区分开）。
+    def changelog_added_lines(files)
+      changelog = Array(files).find do |file|
+        file.is_a?(Hash) &&
+          [file["filename"], file[:path]].compact.any? { |path| path.to_s.end_with?(CHANGELOG_PATH_SUFFIX) }
+      end
+      return nil unless changelog
 
-      rows = text.lines
-      index = rows.index { |row| row.strip == UNRELEASED }
-      raise InvalidPlan, "CHANGELOG.md 缺 `#{UNRELEASED}` 段，无法追加" if index.nil?
+      changelog["patch"].to_s.lines.filter_map do |line|
+        line.chomp.sub(/\A\+/, "") if line.start_with?("+") && !line.start_with?("+++")
+      end
+    end
 
-      # 标题后先空一行再写条目，保持 Keep a Changelog 的段落格式。
-      insert_at = index + 1
-      insert_at += 1 while insert_at < rows.length && rows[insert_at].strip.empty?
-      payload = lines.map { |line| "#{line}\n" }
-      payload = ["\n"] + payload if insert_at == index + 1
-      (rows[0...insert_at] + payload + rows[insert_at..].to_a).join
+    # CHANGELOG 核验（#309 方案 A）：PR 正文 marker 块声明的每条条目，
+    # 都必须以 diff 增行的形式出现在本 PR 的 CHANGELOG.md 变更里——
+    # 队列只读核验，缺了或对不上由 worker 补提交。数据形状不对一律
+    # fail-closed（口径同 Scope.violations：未取回/非数组不等于没问题）。
+    # 返回 [true, nil] 或 [false, 原因]。
+    def verify_changelog(files, entries, pr_number)
+      unless files.is_a?(Array)
+        return [false, "PR 变更文件未取回或形状非法，无法核验 CHANGELOG 条目"]
+      end
+
+      added = changelog_added_lines(files)
+      if added.nil?
+        return [false, "PR 未携带 CHANGELOG.md 变更：声明的 #{Array(entries).length} 条条目不会随合并进入 main"]
+      end
+
+      referenced = added.any? { |line| entry_for?(line, pr_number) }
+      missing = []
+      inconsistent = []
+      Array(entries).each do |entry|
+        wanted = normalize_entry(entry)
+        matched = added.any? { |line| entry_for?(line, pr_number) && normalize_entry(line) == wanted }
+        next if matched
+
+        # 有行引用了本 PR 但文本对不上 → 不一致；整段都没引用 → 缺失。
+        # 两种都阻塞，但给 worker 的修复提示不同：改文本 vs 补变更。
+        (referenced ? inconsistent : missing) << entry
+      end
+      unless missing.empty?
+        return [false, "CHANGELOG 缺少 #{missing.length} 条已声明条目（diff 里没有对应增行）：#{missing.first(3).join('；')}"]
+      end
+      unless inconsistent.empty?
+        return [false, "CHANGELOG 增行与 PR 正文声明不一致（引用了本 PR 但文本不同）：#{inconsistent.first(3).join('；')}"]
+      end
+
+      [true, nil]
     end
 
     # 验收背压（#221 §4 / Proposal §7.4）：队列要处理的 PR 数量。
@@ -164,8 +202,8 @@ module SebasAgents
     # 规划合并队列。
     #
     # leases 为逐租约动作表（Policy::Selection::LeaseAction）；只取 merge_ready。
-    # snapshot 提供 PR 的 head/thread/check 事实；changelog 为 CHANGELOG.md 正文
-    # （nil 表示调用方没读，队列按「未核验」处理而不是当作已写入）。
+    # snapshot 提供 PR 的 head/thread/check/files 事实：CHANGELOG 核验（#309）
+    # 直接读 open PR 自带的 files（gateway 已取，含 patch），不另发请求。
     #
     # pending_evidence 为本机记录里「PR 已合并但 Evidence 尚未升级」的 issue 列表
     # （由调用方从本地记录与快照算出）。非空时整队阻塞：串行单位是
@@ -175,7 +213,7 @@ module SebasAgents
     # 的 head」，由调用方从运行记录读（`verified_head` 字段）。队列据此判断
     # 「当前 head 是否已核验」——没有它，`update_branch` 改完 head 后只要 CI
     # 绿、Evidence 仍是 accepted，队列就会直接给 merge，把旧结论用到新 head 上。
-    def plan(leases, snapshot, changelog: nil, pending_evidence: [], verified_heads: {})
+    def plan(leases, snapshot, pending_evidence: [], verified_heads: {})
       blocking = Array(pending_evidence)
       unless blocking.empty?
         head = blocking.first
@@ -189,7 +227,7 @@ module SebasAgents
         pr = snapshot.pull_request(lease.pr.to_i)
         body = pr&.body
         pending_entries = changelog_entries(body)
-        step, blocked = next_step(pr, pending_entries, changelog,
+        step, blocked = next_step(pr, pending_entries,
           verified_head: verified_heads[lease.issue.to_i])
         QueueEntry.new(
           issue: lease.issue,
@@ -211,8 +249,10 @@ module SebasAgents
     end
 
     # 单张 PR 的下一步。顺序与 §7.2 的链一致：核对归属 → verify --pre →
-    # CHANGELOG 追加 → 合并 → 等 Evidence 升级 → 释放租约。
-    def next_step(pr, pending_entries, changelog, verified_head: nil)
+    # CHANGELOG 核验（只读，#309）→ 合并 → 等 Evidence 升级 → 释放租约。
+    # CHANGELOG 核验吃快照里 PR 自带的 files（gateway 对 open PR 已取，
+    # 含 patch），规划全程零额外请求。
+    def next_step(pr, pending_entries, verified_head: nil)
       return ["verify_pre", "PR 不在快照内或已不是 open，先重新取快照"] if pr.nil?
 
       unless pr.open?
@@ -263,10 +303,11 @@ module SebasAgents
           "（DIRTY=有冲突需先解决；BLOCKED=缺审批或分支保护未满足）"]
       end
 
-      # head 必须已有核验记录。这是 update_branch / changelog 追加的直接后果：
-      # 两者都改 head，旧 head 上的 `verify merge --pre` 结论随之作废。没有这道
-      # 判定，「CI 全绿 + Evidence 仍 accepted」就能把新 head 直接合并——
+      # head 必须已有核验记录。这是 update_branch 的直接后果：它改 head，
+      # 旧 head 上的 `verify merge --pre` 结论随之作废。没有这道判定，
+      # 「CI 全绿 + Evidence 仍 accepted」就能把新 head 直接合并——
       # 而 Evidence 是 issue 级的，不绑定 head，拦不住这件事。
+      # （#309 起 CHANGELOG 核验是只读比对，不再改 head、不清核验记录。）
       #
       # 无核验记录（nil）同样不放行：合并前必须有一次针对这个 head 的核验。
       if verified_head.nil? || verified_head != pr.head_sha
@@ -274,14 +315,17 @@ module SebasAgents
         return ["verify_pre", "PR ##{pr.number} 的 head 需要重新核验（#{detail}）：跑 verify merge --pre 与独立核验"]
       end
 
-      # 「先 verify 再追加 CHANGELOG」：追加会改 head，追加之后的提交必须重新核验，
-      # 所以顺序固定为 verify_pre → changelog → merge。
+      # CHANGELOG 核验（#309）：声明了 marker 块的 PR 必须自带一致的
+      # CHANGELOG.md 变更，核验不过卡在本步、由 worker 补提交。声明了块但
+      # 条目为空也卡住——空块不能当作「已完成」静默放行。核验只读不改
+      # head，通过即直接落到 merge。
       if pending_entries
-        return ["changelog", "PR 正文声明了待追加条目，但 CHANGELOG 未读到"] if changelog.nil?
-
-        unless changelog_recorded?(changelog, pr.number)
-          return ["changelog", "等合并队列把 #{pending_entries.length} 条 CHANGELOG 条目追加到 [Unreleased]"]
+        if pending_entries.empty?
+          return ["changelog", "PR 正文声明了 sebas-changelog 块但没有条目：空块不算完成，补条目或删块"]
         end
+
+        ok, reason = verify_changelog(pr.files, pending_entries, pr.number)
+        return ["changelog", reason] unless ok
       end
 
       ["merge", "可执行 gh pr merge --squash --match-head-commit #{pr.head_sha}"]

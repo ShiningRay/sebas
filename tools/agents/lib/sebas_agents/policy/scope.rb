@@ -97,22 +97,23 @@ module SebasAgents
         {issue: issue.number, scope: scope}
       end
 
-      # 合并队列自己会往租约分支追加这些文件（§6.3 Q3=B：worker 不写
-      # CHANGELOG，由队列统一追加）。它们出现在 pr.files 里不是 worker 越界，
-      # 若一并判越界，合法 PR 会在追加后被自己的队列动作挡成 needs_human。
-      QUEUE_OWNED_PATHS = ["CHANGELOG.md"].freeze
+      # 每张工作包 PR 都必须携带这些文件（#309 方案 A：worker 开 PR 时自带
+      # CHANGELOG.md 条目变更，队列只读核验）。它们出现在 pr.files 里不是
+      # worker 越界——scope 声明的是卡的功能面，流程固定件不进 scope 预算；
+      # 若一并判越界，合规 PR 会被自己的越界检测挡成 needs_human。
+      SHARED_PROCESS_PATHS = ["CHANGELOG.md"].freeze
 
-      # 从变更清单里剔掉队列自有的路径。非数组原样返回，让 violations 自己报
+      # 从变更清单里剔掉流程固定件的路径。非数组原样返回，让 violations 自己报
       # 「形状不对」——这里不替它兜底。
-      def without_queue_owned(files)
+      def without_shared_process_paths(files)
         return files unless files.is_a?(Array)
 
         files.reject do |file|
           paths = candidate_paths(file)
-          # 空候选路径必须留下——`[].all?` 恒真，会把它当队列自有文件删掉，
+          # 空候选路径必须留下——`[].all?` 恒真，会把它当流程固定件删掉，
           # 于是 `violations([])` 返回 nil（零变更）静默放行。留下它，
           # violations 会按「解析不出路径」拒绝。
-          !paths.empty? && paths.all? { |path| QUEUE_OWNED_PATHS.include?(path) }
+          !paths.empty? && paths.all? { |path| SHARED_PROCESS_PATHS.include?(path) }
         end
       end
 

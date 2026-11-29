@@ -15,7 +15,7 @@ class QueueRegressionsTest < Minitest::Test
 
   # --- CHANGELOG 引用匹配的编号边界 ---
 
-  # `/pull/501` 不能被当成 `#50` 的条目，否则 PR 50 会漏追加直接合并。
+  # `/pull/501` 不能被当成 `#50` 的条目，否则 PR 50 会漏核验直接合并。
   def test_pull_url_needs_number_boundary
     refute MQ.entry_for?("- 条目 (https://github.com/o/r/pull/501)", 50)
     assert MQ.entry_for?("- 条目 (https://github.com/o/r/pull/50)", 50)
@@ -25,28 +25,21 @@ class QueueRegressionsTest < Minitest::Test
     assert MQ.entry_for?("- 见 /pull/50。", 50)
   end
 
-  # --- 追加是幂等的，且位置在 [Unreleased] 段内 ---
-
-  def test_append_entries_inserts_under_unreleased
-    base = "# Title\n\n## [Unreleased]\n\n- 旧条目 (#10)\n\n## [0.2.0]\n"
-    out = MQ.append_entries(base, ["- 新条目 (#50)"], 50)
-    assert_includes out, "- 新条目 (#50)"
-    # 新条目必须落在 [Unreleased] 与 [0.2.0] 之间
-    assert_operator out.index("- 新条目 (#50)"), :<, out.index("## [0.2.0]")
-    assert_operator out.index("## [Unreleased]"), :<, out.index("- 新条目 (#50)")
+  # 全角括号（#309）：`（#50）` 与半角 `( #50 )` 混排版都按同一引用识别——
+  # 实测全角曾使幂等失效（#304），比对前必须归一。
+  def test_fullwidth_parens_match_as_reference
+    assert MQ.entry_for?("- 条目（#50）", 50)
+    assert MQ.entry_for?("- 条目 （#50）", 50)
+    assert MQ.entry_for?("- 条目 (#50)", 50)
+    assert_equal "- 条目(#50)", MQ.normalize_entry("- 条目 （#50） ")
+    # 括号前空白差异也归一：`**（#50）` 与 `** (#50)` 是同一写法的两种排版。
+    assert_equal MQ.normalize_entry("- **条目**（#50）"), MQ.normalize_entry("- **条目** (#50)")
   end
 
-  def test_append_entries_is_idempotent
-    base = "## [Unreleased]\n\n- 旧条目 (#10)\n"
-    once = MQ.append_entries(base, ["- 新条目 (#50)"], 50)
-    twice = MQ.append_entries(once, ["- 新条目 (#50)"], 50)
-    assert_equal once, twice
-  end
-
-  def test_append_entries_requires_unreleased_section
-    assert_raises(SebasAgents::InvalidPlan) do
-      MQ.append_entries("# Title\n\n## [0.2.0]\n", ["- 新条目 (#50)"], 50)
-    end
+  # changelog_recorded? 对全角条目同样幂等（不因括号宽度漏判重复）。
+  def test_changelog_recorded_matches_fullwidth_entry
+    content = "## [Unreleased]\n\n- 条目（#50）\n"
+    assert MQ.changelog_recorded?(content, 50)
   end
 
   # --- scope 归一的重复前缀 ---
@@ -130,7 +123,7 @@ class QueueRegressionsTest < Minitest::Test
       "head_sha" => "abc12345", "base_ref_name" => "main",
       "checks" => successful_required_checks, "review_threads" => [], "closing_issues" => [1]
     )
-    step, reason = MQ.next_step(pr, nil, "## [Unreleased]\n")
+    step, reason = MQ.next_step(pr, nil,)
     assert_equal "update_branch", step
     assert_includes reason, "update-branch"
     assert_includes reason, "重跑 verify merge --pre", "更新后必须声明要重新核验"
@@ -144,7 +137,7 @@ class QueueRegressionsTest < Minitest::Test
         "head_sha" => "abc12345", "base_ref_name" => "main",
         "checks" => successful_required_checks, "review_threads" => [], "closing_issues" => [1]
       )
-      step, reason = MQ.next_step(pr, nil, "## [Unreleased]\n")
+      step, reason = MQ.next_step(pr, nil,)
       assert_equal "verify_pre", step, "#{state} 不能判成可合并"
       assert_includes reason, state
     end
@@ -156,7 +149,7 @@ class QueueRegressionsTest < Minitest::Test
       "head_sha" => "abc12345", "base_ref_name" => "main",
       "checks" => successful_required_checks, "review_threads" => [], "closing_issues" => [1]
     )
-    step, = MQ.next_step(pr, nil, "## [Unreleased]\n", verified_head: pr.head_sha)
+    step, = MQ.next_step(pr, nil, verified_head: pr.head_sha)
     assert_equal "merge", step
   end
 
@@ -166,7 +159,7 @@ class QueueRegressionsTest < Minitest::Test
       "number" => 50, "state" => "OPEN", "merge_state_status" => "CLEAN",
       "head_sha" => "abc12345", "checks" => [], "review_threads" => [], "closing_issues" => [1]
     )
-    step, reason = MQ.next_step(pr, nil, "## [Unreleased]\n")
+    step, reason = MQ.next_step(pr, nil,)
     assert_equal "verify_pre", step
     assert_includes reason, "不可判定"
   end
@@ -179,7 +172,7 @@ class QueueRegressionsTest < Minitest::Test
       "head_sha" => "new12345", "base_ref_name" => "main",
       "checks" => successful_required_checks, "review_threads" => [], "closing_issues" => [1]
     )
-    step, reason = MQ.next_step(pr, nil, "## [Unreleased]\n", verified_head: nil)
+    step, reason = MQ.next_step(pr, nil, verified_head: nil)
     assert_equal "verify_pre", step
     assert_includes reason, "尚无核验记录"
   end
@@ -191,7 +184,7 @@ class QueueRegressionsTest < Minitest::Test
       "head_sha" => "new12345", "base_ref_name" => "main",
       "checks" => successful_required_checks, "review_threads" => [], "closing_issues" => [1]
     )
-    step, reason = MQ.next_step(pr, nil, "## [Unreleased]\n", verified_head: "old12345")
+    step, reason = MQ.next_step(pr, nil, verified_head: "old12345")
     assert_equal "verify_pre", step
     assert_includes reason, "需要重新核验"
   end
@@ -203,7 +196,7 @@ class QueueRegressionsTest < Minitest::Test
       "head_sha" => "same1234", "base_ref_name" => "main",
       "checks" => successful_required_checks, "review_threads" => [], "closing_issues" => [1]
     )
-    step, = MQ.next_step(pr, nil, "## [Unreleased]\n", verified_head: "same1234")
+    step, = MQ.next_step(pr, nil, verified_head: "same1234")
     assert_equal "merge", step
   end
 
@@ -227,8 +220,7 @@ class QueueRegressionsTest < Minitest::Test
     view = plan(data, records: [{"issue" => 1, "phase" => "claimed", "branch" => "feat/1", "pr" => 50}])
     assert_equal "merge_ready", view.next_action, "routing 必须把 BEHIND 交给队列"
 
-    queue = MQ.plan(view.leases, SebasAgents::Model::Snapshot.from_hash(data),
-      changelog: "## [Unreleased]\n")
+    queue = MQ.plan(view.leases, SebasAgents::Model::Snapshot.from_hash(data))
     assert_equal "update_branch", queue.step, "队列必须给出 update_branch 步骤"
     assert_equal 1, queue.head
   end
@@ -243,9 +235,9 @@ class QueueRegressionsTest < Minitest::Test
       "head_sha" => "sha50", "base_ref_name" => "main",
       "checks" => successful_required_checks, "review_threads" => [], "closing_issues" => [1]
     )
-    step, = MQ.next_step(pr, nil, "## [Unreleased]\n", verified_head: nil)
+    step, = MQ.next_step(pr, nil, verified_head: nil)
     assert_equal "verify_pre", step
-    step2, = MQ.next_step(pr, nil, "## [Unreleased]\n", verified_head: "sha50")
+    step2, = MQ.next_step(pr, nil, verified_head: "sha50")
     assert_equal "merge", step2
   end
 

@@ -237,7 +237,7 @@ module SebasAgents
           # 「没取到就等于没违规」上。代价是快照缺 files 的在途 PR 会停下来——
           # 这是有意的，让 coordinator 去补取，而不是默默放行。
           lease_scope = Policy::Scope.lease_of(issue)[:scope]
-          violation = Policy::Scope.violations(Policy::Scope.without_queue_owned(pr.files), lease_scope)
+          violation = Policy::Scope.violations(Policy::Scope.without_shared_process_paths(pr.files), lease_scope)
           if violation
             return LeaseAction.new(issue: number, action: "needs_human", pr: pr.number,
               owned: owned, reason: "##{number} 越界（#{violation}）：本租约暂停，等 Maintainer 裁决")
