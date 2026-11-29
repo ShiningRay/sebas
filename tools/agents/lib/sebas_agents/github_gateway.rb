@@ -847,11 +847,20 @@ end
           command: ["gh", "api", "branches/main/protection"])
       end
 
+      # App 绑定（#336 review round 3）：较新 API 形状的 checks 数组带
+      # context + app_id；绑定项只认该 App 的 check run。缺省（纯 contexts）
+      # 时 MainChecks 按无绑定处理，与分支保护自身口径一致。
+      checks = Array(required["checks"]).filter_map do |item|
+        next unless item.is_a?(Hash) && item["context"].is_a?(String) && !item["context"].empty?
+
+        {"context" => item["context"], "app_id" => item["app_id"]}
+      end
+
       check_runs = fetch_commit_checks_page(sha, "check-runs?per_page=100", "check_runs")
       statuses = fetch_commit_checks_page(sha, "status?per_page=100", "statuses")
       commit = @runner.json!("gh", "api", "repos/#{@repo}/commits/#{sha}")
       commit_date = commit.is_a?(Hash) ? commit.dig("commit", "committer", "date").to_s : ""
-      {"required" => required["contexts"].map(&:to_s),
+      {"required" => checks.empty? ? required["contexts"].map(&:to_s) : checks,
        "check_runs" => {"check_runs" => check_runs},
        "statuses" => {"statuses" => statuses},
        "commit_date" => commit_date}

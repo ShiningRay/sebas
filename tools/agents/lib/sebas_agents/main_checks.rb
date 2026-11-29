@@ -54,7 +54,9 @@ module SebasAgents
 
     module_function
 
-    # 纯判定入口。required 为分支保护必检 context 名单（字符串数组）；
+    # 纯判定入口。required 为分支保护必检清单：字符串（context 名）或
+    # {"context" => 名, "app_id" => n}（绑定了提供方 App 的条目，#336 review
+    # round 3：绑定项只认该 App 的 check run，其他 App 的同名成功项不得放行）。
     # check_runs / statuses 分别是 REST commits/:sha/check-runs 与 /status
     # 的结果（形状非法按不可判定处理，不产出假绿）。
     # merged_at 是等待起点（合并时刻或 commit 的 committer date，#336 review：
@@ -62,8 +64,8 @@ module SebasAgents
     # 无法解析时不判超时——宁可多等也不误判，起点由抓取层保证存在。
     def evaluate(required:, check_runs:, statuses:, merged_at: nil, now: Time.now.utc,
       timeout: TIMEOUT_SECONDS)
-      names = Array(required).map(&:to_s)
-      if names.empty?
+      entries = normalize_required(required)
+      if entries.empty?
         return Result.new(state: "failed",
           reason: "必检清单为空或未取到（分支保护读取失败即拒绝合并）",
           pending: [], failed: [], missing: [])
@@ -72,21 +74,22 @@ module SebasAgents
       runs = index(check_runs, "check_runs", "name")
       stats = index(statuses, "statuses", "context")
 
-      failed = names.select do |name|
-        [runs[name], stats[name]].compact.any? do |entry|
-          FAILED_CONCLUSIONS.include?(conclusion_of(entry))
+      failed = entries.select do |entry|
+        candidates_for(entry, runs, stats).any? do |node|
+          FAILED_CONCLUSIONS.include?(conclusion_of(node))
         end
       end
       unless failed.empty?
-        return Result.new(state: "failed", reason: "main 必检已失败：#{failed.join('、')}。" \
+        names = failed.map { |entry| entry["context"] }
+        return Result.new(state: "failed", reason: "main 必检已失败：#{names.join('、')}。" \
           "停队等人工恢复（重跑通过或回退后重试，不得直接合下一张）",
-          pending: [], failed: failed, missing: [])
+          pending: [], failed: names, missing: [])
       end
 
-      pending = names.select do |name|
-        [runs[name], stats[name]].compact.any? { |entry| !success?(entry) }
+      pending = entries.select do |entry|
+        candidates_for(entry, runs, stats).any? { |node| !success?(node) }
       end
-      missing = names.reject { |name| runs.key?(name) || stats.key?(name) }
+      missing = entries.reject { |entry| candidates_present?(entry, runs, stats) }
 
       if pending.empty? && missing.empty?
         return Result.new(state: "green", reason: "main 必检全部通过",
@@ -94,15 +97,51 @@ module SebasAgents
       end
 
       overdue = timeout_exceeded?(merged_at, now: now, timeout: timeout)
-      detail = (pending + missing).join("、")
+      detail = (pending.map { |e| e["context"] } + missing.map { |e| e["context"] }).join("、")
       if overdue
         Result.new(state: "timeout", reason: "main 必检超 #{timeout} 秒未全绿（#{detail}）。" \
           "停队等人工核对：重跑 workflow、检查 runner 或人工确认后释放记录恢复队列",
-          pending: pending, failed: [], missing: missing)
+          pending: pending.map { |e| e["context"] }, failed: [], missing: missing.map { |e| e["context"] })
       else
         Result.new(state: "pending", reason: "等待 main 必检完成：#{detail}",
-          pending: pending, failed: [], missing: missing)
+          pending: pending.map { |e| e["context"] }, failed: [],
+          missing: missing.map { |e| e["context"] })
       end
+    end
+
+    # 归一必检清单：字符串 → {"context" => 名}；哈希取 context/app_id。
+    # 未知形状的条目丢弃（由空清单的 failed 分支兜底）。
+    def normalize_required(required)
+      Array(required).filter_map do |item|
+        case item
+        when String then {"context" => item, "app_id" => nil} unless item.empty?
+        when Hash
+          name = item["context"] || item["name"]
+          next unless name.is_a?(String) && !name.empty?
+
+          {"context" => name, "app_id" => item["app_id"]}
+        end
+      end
+    end
+
+    # 一个必检条目的候选事实：同名 check run（app 绑定时再按 app_id 过滤，
+    # 无绑定则任何 App 的同名 run 都参与，与分支保护自身口径一致）与同名
+    # commit status。两路并存时都须通过（GitHub 对同名要求双路通过）。
+    def candidates_for(entry, runs, stats)
+      name = entry["context"]
+      run = runs[name]
+      run = nil if run && entry["app_id"] && run["app_id"] != entry["app_id"]
+      status = stats[name]
+      [run, status].compact
+    end
+
+    def candidates_present?(entry, runs, stats)
+      name = entry["context"]
+      present = runs.key?(name) || stats.key?(name)
+      return false unless present
+
+      run = runs[name]
+      !run || !entry["app_id"] || run["app_id"] == entry["app_id"]
     end
 
     # 数据形状守卫：响应必须给出数组，节点必须有非空标识（check runs 认
@@ -128,14 +167,15 @@ module SebasAgents
 
     # 比较两份同名运行，返回较新者。时间戳来源：check runs 认
     # completed_at/started_at，commit status 认 updated_at/created_at。
+    # AMBIGUOUS 粘滞（#336 review round 3）：一旦无法定序即保持，不得被
+    # 更旧的第三份运行覆盖——否则结论依赖数组顺序。
     def newer_of(current, node)
       return node if current.nil?
+      return AMBIGUOUS if current.equal?(AMBIGUOUS)
 
       a = stamp_of(current)
       b = stamp_of(node)
-      return AMBIGUOUS if a.nil? && b.nil?
-      return current if b.nil?
-      return node if a.nil?
+      return AMBIGUOUS if a.nil? || b.nil?
       return node if b > a
       return current if a > b
 
@@ -153,23 +193,31 @@ module SebasAgents
       nil
     end
 
-    # check runs 写 conclusion，commit status 写 state；统一小写返回。
+    # 结论取值：check runs 认 conclusion，commit status 认 state。
     def conclusion_of(entry)
       return nil unless entry.is_a?(Hash)
 
-      value = entry["conclusion"] || entry["state"]
+      value = check_run?(entry) ? entry["conclusion"] : entry["state"]
       value.to_s.downcase
     end
 
-    # check runs 用 status/conclusion；commit status 无 status 字段，
-    # state 直接表达终态。非 completed 的 check run 一律不算成功。
+    # 节点类型分派（#336 review round 3）：check run 以 status/conclusion
+    # 表达进度与结论，commit status 以 state 表达终态。按字段存在性判型，
+    # 缺失元数据的节点不算成功——不得把「没写 status」当成已完成。
+    def check_run?(entry)
+      entry.key?("conclusion") || entry.key?("status")
+    end
+
+    # check run：必须显式 status=COMPLETED 且 conclusion=success；
+    # commit status：必须显式 state=success。缺失字段一律不算通过。
     def success?(entry)
       return false unless entry.is_a?(Hash)
 
-      status = entry["status"].to_s.upcase
-      return false if !status.empty? && status != "COMPLETED"
-
-      conclusion_of(entry) == "success"
+      if check_run?(entry)
+        entry["status"].to_s.upcase == "COMPLETED" && entry["conclusion"].to_s.downcase == "success"
+      else
+        entry["state"].to_s.downcase == "success"
+      end
     end
 
     def timeout_exceeded?(merged_at, now:, timeout:)

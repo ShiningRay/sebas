@@ -138,6 +138,62 @@ class MainChecksTest < Minitest::Test
     assert_equal "pending", tied.state
   end
 
+  # AMBIGUOUS 粘滞（#336 review round 3）：并列之后到达的更旧运行不得翻案。
+  # 三个运行的全部排列结论一致为 pending，不随数组顺序变化。
+  def test_ambiguous_is_sticky_across_permutations
+    runs = [
+      {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "FAILURE",
+       "completed_at" => "2026-11-29T11:00:00Z"},
+      {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SUCCESS",
+       "completed_at" => "2026-11-29T11:00:00Z"},
+      {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SUCCESS",
+       "completed_at" => "2026-11-29T10:00:00Z"}
+    ]
+    runs.permutation.to_a.each do |order|
+      result = run_check(
+        runs: REQUIRED.map do |name|
+          next {"name" => name, "status" => "COMPLETED", "conclusion" => "SUCCESS",
+                "completed_at" => "2026-11-29T09:00:00Z"} unless name == "ameba"
+
+          order
+        end.flatten)
+      assert_equal "pending", result.state,
+        "排列 #{order.map { |r| r['conclusion'] }.join('/')} 不得翻案为 #{result.state}"
+    end
+  end
+
+  # 缺 status 字段的 check run 不是成功（#336 review round 3）：元数据缺失
+  # 必须保持未放行，不得静默当已完成。
+  def test_check_run_without_status_field_is_not_success
+    result = run_check(runs: [{"name" => "ameba", "conclusion" => "success"}])
+    assert_equal "pending", result.state
+    assert_includes result.pending, "ameba"
+
+    result = run_check(runs: [{"name" => "ameba", "status" => "COMPLETED"}])
+    assert_equal "pending", result.state
+  end
+
+  # App 绑定（#336 review round 3）：绑定 App 的必检只认该 App 的 check run，
+  # 其他 App 的同名成功项不放行。
+  def test_app_pinned_required_check_ignores_foreign_app_run
+    entries = [{"context" => "ameba", "app_id" => 1}]
+    result = SebasAgents::MainChecks.evaluate(
+      required: entries,
+      check_runs: {"check_runs" => [{"name" => "ameba", "status" => "COMPLETED",
+                                     "conclusion" => "success", "app_id" => 999}]},
+      statuses: {"statuses" => []},
+      merged_at: nil, now: NOW)
+    assert_equal "pending", result.state
+
+    own = SebasAgents::MainChecks.evaluate(
+      required: entries,
+      check_runs: {"check_runs" => [{"name" => "ameba", "status" => "COMPLETED",
+                                     "conclusion" => "success", "app_id" => 1}]},
+      statuses: {"statuses" => []},
+      merged_at: nil, now: NOW)
+    assert own.green?
+  end
+
   # 同名 context 的两路并存时「都须完成」：check run 未完成即 pending，
   # 即使另一路 status 已成功（#336 review：GitHub 要求两路都通过）。
   def test_pending_check_run_keeps_waiting_despite_successful_status
