@@ -114,13 +114,6 @@ class PathChecksTest < Minitest::Test
     assert report.must_fix_items.empty?
   end
 
-  # evidence.rb 触碰 SOURCES → blocker。
-  def test_evidence_sources_touch_blocks
-    report = run_check([change("tools/agents/lib/sebas_agents/policy/evidence.rb",
-      "+      SOURCES = {\"workflow\" => ...}\n")])
-    assert report.blockers.any? { |i| i.message.include?("SOURCES") }
-  end
-
   # workflow 中的 force-push / 分支保护写入 → blocker。
   def test_force_push_and_branch_protection_block
     report = run_check([change(".github/workflows/rel.yml", "+      git push --force origin main\n")])

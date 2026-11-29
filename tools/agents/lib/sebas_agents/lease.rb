@@ -9,7 +9,7 @@ module SebasAgents
   # GitHub 侧凭据（Q1=B 裁决）：带 marker 的协调评论，comment id 即 lease_id。
   # 唯一性判据：同一 issue 的 `state != released` 有效租约评论恰有一条，
   # 多于一条即 invalid_plan（F9）；作者必须在 .github/agents.yml 的
-  # coordinators 白名单内（作者绑定，口径同 Evidence 的 source_ref 回查）。
+  # coordinators 白名单内（作者绑定）。
   # `agent:in-progress` 标签只是人类可见信号：有标签而无有效凭据即
   # invalid_plan（F7 孤儿标签），标签永不作为所有权证明。
   module Lease

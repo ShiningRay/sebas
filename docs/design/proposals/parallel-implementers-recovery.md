@@ -50,7 +50,7 @@
 | F14 | worker 越界写 | PR 的变更文件不在租约 `scope` 内 | 本租约转 `needs_human`，停止新认领 | 新增 |
 | F15 | coordinator 在合并步骤中途崩溃 | 记录 `merging` | 重读远端。已合并：目标分支不是 `main` 就转人工；Evidence 未升级就先续等 main CI 成功与升级，必要时按 F13 补救，升级后才走 F12。仍 open：从归属校验与 `verify merge --pre` 重来。读不到：`invalid_plan` | 新增 |
 
-F13 是从 [ci.yml](../../../.github/workflows/ci.yml) 的 `cancel-in-progress: true` 与 [evidence-register.yml](../../../.github/workflows/evidence-register.yml) 的成功条件推出来的。
+F13 是从 [ci.yml](../../../.github/workflows/ci.yml) 的 `cancel-in-progress: true` 与 evidence-register 登记的成功条件推出来的（该 workflow 与登记脚本已随 Evidence 状态机清退，见 [remove-evidence-state-machine.md](remove-evidence-state-machine.md)；本节保留为历史依据）。
 登记脚本的 `resolve_checks_url` 只认 merge commit 自己的成功 CI run，所以 dispatch 不能代替重跑。处置栏里的补偿路径还没有实测。
 
 ## 4. 单 coordinator 与防双实例：Q2

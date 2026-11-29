@@ -53,10 +53,6 @@ module SebasAgents
       @issue_cache = {}
       @blocked_cache = {}
       @thread_cache = {}
-      @author_cache = {}
-      @body_cache = {}
-      @issue_comment_index = nil
-      @issue_comment_index_lock = Mutex.new
     end
 
     # 认领/暂停所需的写操作：只碰标签，不碰 issue 内容。
@@ -172,7 +168,7 @@ end
       raw.dig("type", "name")
     end
 
-    def snapshot(gate_records: {}, external_records: {}, proposal_issue: nil, verified_pr: nil)
+    def snapshot(proposal_issue: nil, verified_pr: nil)
       # 顶层读取互不依赖：milestone / issue 清单 / PR 清单 / main sha 并发发起。
       # 异常统一由 #value 取出后原样抛出，整体 fail-closed，不产出部分快照。
       readers = []
@@ -187,17 +183,13 @@ end
       main_sha_thread = spawn_reader(readers) { main_sha }
 
       raw_issues = issues_thread.value
-      # 评论索引只依赖 issue 清单（内容与后续步骤无关），可与 blocked_by 批量并发；
-      # 无 evidence 块时不预热，避免白白多打 4 页请求。
-      index_thread = evidence_blocks?(raw_issues) ? spawn_reader(readers) { issue_comment_index } : nil
+      # 评论索引已随 Evidence 清退删除（#328）：Proposal 裁决回读走 fetch_ref
+      # 直取，不再有全仓评论分页预热。
       blocked_thread = spawn_reader(readers) { attach_blocked_by(raw_issues) }
 
       issues = blocked_thread.value
       issues = close_over_dependencies(issues)
-      index_thread&.value
 
-      blocks = issues.filter_map { |issue| JsonBlock.one(issue.body, "evidence", subject: "issue ##{issue.number}") }
-      discovered = discover_records(blocks)
       proposal_evidence = proposal_issue ? proposal_decision_evidence(issues, proposal_issue) : empty_proposal_evidence
       Model::Snapshot.new(
         repo: @repo,
@@ -206,11 +198,6 @@ end
         issues: issues,
         pull_requests: pull_requests_thread.value,
         maintainers: maintainers,
-        source_authors: resolve_authors(blocks),
-        gates: discovered["gates"].merge(gate_records),
-        externals: discovered["externals"].merge(external_records),
-        trusted_bots: trusted_bots,
-        source_bodies: resolve_bodies(blocks),
         proposal_evidence: proposal_evidence,
         capacity: capacity
       )
@@ -228,11 +215,6 @@ end
         nil
       end
       raise
-    end
-
-    # 只要有任意一张卡带 evidence 块，评论索引就会派上用场。
-    def evidence_blocks?(issues)
-      issues.any? { |issue| JsonBlock.present?(issue.body, "evidence") }
     end
 
     # 并发读取的异常由调用方的 #value 取回并抛出；这里关掉线程自带的
@@ -381,21 +363,6 @@ end
       paginate("repos/#{@repo}/issues?state=open").reject { |item| item.key?("pull_request") }.map { |raw| build_issue(raw) }
     end
 
-    # gate:/external: 登记既可在 issue body，也可在 risks.md 等登记表；此处从 issues 内抽取。
-    def discover_records(blocks)
-      gates = {}
-      externals = {}
-      blocks.each do |block|
-        subject = block["subject"].to_s
-        if subject.start_with?("gate:")
-          gates[subject] = block
-        elsif subject.start_with?("external:")
-          externals[subject] = block
-        end
-      end
-      {"gates" => gates, "externals" => externals}
-    end
-
     # 沿 Automation.depends_on 数字引用补齐 closed 前置。
     def close_over_dependencies(issues)
       known = issues.to_h { |issue| [issue.number, issue] }
@@ -471,144 +438,6 @@ end
       @runner.json!("gh", "api", path)
     rescue CommandError
       nil
-    end
-
-    def resolve_authors(blocks)
-      blocks.each_with_object({}) do |block, memo|
-        ref = block["source_ref"].to_s
-        next if ref.empty? || memo.key?(ref)
-
-        memo[ref] = ref_author(ref)
-      end
-    end
-
-    # 被引用评论的正文。用于把授权绑定到「登记内容」而不只是「评论作者」：
-    # 只证明 bot/maintainer 写过某条评论，不能证明该评论登记了当前结论。
-    def resolve_bodies(blocks)
-      blocks.each_with_object({}) do |block, memo|
-        ref = block["source_ref"].to_s
-        next if ref.empty? || memo.key?(ref)
-
-        memo[ref] = ref_body(ref)
-      end
-    end
-
-    # 全仓 issue 评论的本地索引：key 是评论 database id。
-    #
-    # 每个 source_ref 原本要两次独立请求（author + body），49 个引用就是 98 次；
-    # 而本仓评论总数只有 4 页。一次全量分页把这段从 210.6s 降到 2.2s。
-    #
-    # 索引仅供命中，不作为缺失的兜底：ref 不在索引里必须回退单条请求，
-    # 否则「评论已被删除/超出一页」会变成空正文——而 Evidence 校验对空正文是
-    # 放行作者校验的，那等于 fail-open。
-    def issue_comment_index
-      # 预热线程与主线程都可能首次进入，加锁避免重复翻页。
-      @issue_comment_index_lock.synchronize do
-        @issue_comment_index ||= build_issue_comment_index
-      end
-    end
-
-    def build_issue_comment_index
-      index = {}
-      page = 1
-      loop do
-        batch = @runner.json!("gh", "api",
-          "repos/#{@repo}/issues/comments?per_page=#{PAGE_SIZE}&page=#{page}")
-        unless batch.is_a?(Array)
-          raise CommandError.new("issue comments 分页返回非数组：#{batch.inspect[0, 200]}",
-            command: ["gh", "api", "repos/#{@repo}/issues/comments"])
-        end
-        batch.each do |comment|
-          id = comment.is_a?(Hash) ? comment["id"] : nil
-          unless id.is_a?(Integer)
-            raise CommandError.new("issue 评论缺 id：#{comment.inspect[0, 120]}",
-              command: ["gh", "api", "repos/#{@repo}/issues/comments"])
-          end
-          index[id] = comment
-        end
-        break if batch.length < PAGE_SIZE
-
-        page += 1
-        if page > MAX_PAGES
-          raise CommandError.new("issue comments 分页超过 #{MAX_PAGES} 页：#{@repo}",
-            command: ["gh", "api", "repos/#{@repo}/issues/comments"])
-        end
-      end
-      index
-    end
-
-    def ref_body(ref)
-      @body_cache[ref] ||= begin
-        if (match = ref.match(%r{/issues/(\d+)#issuecomment-(\d+)})) ||
-            (match = ref.match(%r{/pull/(\d+)#issuecomment-(\d+)}))
-          comment = indexed_comment(match[2])
-          # 未命中必须回退单条：评论可能超出分页范围或已被删除，
-          # 空正文会让 Evidence 校验退化成「只验作者」。
-          comment.nil? ? fetch_body("repos/#{@repo}/issues/comments/#{match[2]}") : indexed_body(comment, match[2])
-        elsif (match = ref.match(%r{/pull/(\d+)#discussion_r(\d+)}))
-          fetch_body("repos/#{@repo}/pulls/comments/#{match[2]}")
-        elsif (match = ref.match(%r{/pull/(\d+)#pullrequestreview-(\d+)}))
-          fetch_body("repos/#{@repo}/pulls/#{match[1]}/reviews/#{match[2]}")
-        else
-          raise CommandError.new("无法识别的 source_ref：#{ref}", command: ["gh", "api"])
-        end
-      end
-    end
-
-    def ref_author(ref)
-      @author_cache[ref] ||= begin
-        if (match = ref.match(%r{/issues/(\d+)#issuecomment-(\d+)})) ||
-            (match = ref.match(%r{/pull/(\d+)#issuecomment-(\d+)}))
-          indexed_author(match[2]) || fetch_login("repos/#{@repo}/issues/comments/#{match[2]}")
-        elsif (match = ref.match(%r{/pull/(\d+)#discussion_r(\d+)}))
-          fetch_login("repos/#{@repo}/pulls/comments/#{match[2]}")
-        elsif (match = ref.match(%r{/pull/(\d+)#pullrequestreview-(\d+)}))
-          fetch_login("repos/#{@repo}/pulls/#{match[1]}/reviews/#{match[2]}")
-        else
-          raise CommandError.new("无法识别的 source_ref：#{ref}", command: ["gh", "api"])
-        end
-      end
-    end
-
-    private
-
-    # 全量索引命中则直接返回，未命中返回 nil 交给调用方回退单条请求。
-    def indexed_comment(id)
-      issue_comment_index[id.to_i]
-    end
-
-    def indexed_author(id)
-      comment = indexed_comment(id)
-      return nil if comment.nil?
-
-      login = comment.dig("user", "login")
-      # 索引里存在但缺作者：结构非法，不能当「无人登记」放过去。
-      raise CommandError.new("issue 评论 #{id} 缺 user.login：#{comment.inspect[0, 120]}",
-        command: ["gh", "api", "repos/#{@repo}/issues/comments"]) if login.to_s.empty?
-
-      login
-    end
-
-    # 命中记录的正文必须是字符串：缺失时 to_s 会静默变 ""，
-    # 而空正文会让 Evidence 校验只验作者——那正是本索引要防的 fail-open。
-    # 合法的空字符串正文照常放行（评论内容本身可以为空）。
-    def indexed_body(comment, id)
-      body = comment["body"]
-      unless body.is_a?(String)
-        raise CommandError.new("issue 评论 #{id} 的 body 缺失或非字符串：#{body.inspect}",
-          command: ["gh", "api", "repos/#{@repo}/issues/comments"])
-      end
-
-      body
-    end
-
-    def fetch_login(path)
-      @runner.json!("gh", "api", path).dig("user", "login")
-    end
-
-    def fetch_body(path)
-      raw = @runner.json!("gh", "api", path)
-      raw["body"].to_s
     end
 
     def attach_blocked_by(issues)

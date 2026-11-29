@@ -8,7 +8,7 @@
 #   ruby tools/tests/run.rb --list     # 只列会跑的文件（可带域）
 #   ruby tools/tests/run.rb docs --list
 #
-# 域：docs / evidence / legacy / process / sebas_process / workflows
+# 域：docs / legacy / process / sebas_process / workflows
 #
 # 以前 Makefile 与 ci.yml 各自维护一份文件清单，新增测试要改三处，
 # 漏改一处就静默不跑。现在清单由目录推导，门禁只需调用本入口。
@@ -19,7 +19,7 @@
 require "rbconfig"
 
 ROOT = File.expand_path("../..", __dir__)
-DOMAINS = %w[docs evidence legacy process sebas_process workflows].freeze
+DOMAINS = %w[docs legacy process sebas_process workflows].freeze
 
 # 布局约定：tools/test_*.rb（legacy）或 tools/tests/<域>/test_*.rb，只认一层域目录。
 # 域目录再往下嵌套、或把测试直接放在 tools/tests/ 根下，都会被下面的
@@ -80,8 +80,8 @@ unless legacy.empty?
   legacy.each { |f| warn "  - #{relative(f)}" }
 end
 
-# 逐文件起子进程：evidence 测试会改写模块级 runner/git_runner 注入点，
-# 同进程串跑会把彼此的残留注入串到一起；独立进程也便于定位失败文件。
+# 逐文件起子进程：部分测试改写模块级 runner 注入点，同进程串跑会把彼此的
+# 残留注入串到一起；独立进程也便于定位失败文件。
 failures = []
 files.each do |file|
   puts "\n== #{relative(file)}"

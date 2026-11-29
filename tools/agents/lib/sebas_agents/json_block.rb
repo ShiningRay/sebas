@@ -4,7 +4,7 @@ require "json"
 
 module SebasAgents
   # 解析 issue / PR body 中带 info string 的 JSON 代码块。
-  # 约定：```json automation / ```json evidence
+  # 约定：```json automation（evidence 块为历史档案，#328 起无读者）
   #
   # body 可能来自 Windows 客户端（CRLF），因此统一按 LF 匹配；
   # 否则换行差异会让所有元数据"看起来不存在"。

@@ -13,7 +13,6 @@ module SebasAgents
     # 摘要评论自身必须被所有自动化识别并丢弃，否则每写一次摘要就触发一轮研判。
     CIRCUIT_BREAKER = "<!-- proposal-digest:auto -->"
     STATUS_PATTERN = /\A<!--\s*status:\s*([a-z-]+)\s*-->\s*$/
-    EVIDENCE_MARKER = "<!-- evidence-register:bot -->"
 
     module_function
 
@@ -32,8 +31,9 @@ module SebasAgents
     end
 
     def machine?(comment)
-      body = comment["body"].to_s
-      body.include?(EVIDENCE_MARKER) || comment.dig("user", "type") == "Bot"
+      # Evidence 登记的 marker 判别随登记 workflow 清退（#328）：
+      # 机器评论只按 GitHub 身份判，不再认特定 marker。
+      comment.dig("user", "type") == "Bot"
     end
 
     # 已有置顶索引里人工写的部分：标记行之后原样保留。

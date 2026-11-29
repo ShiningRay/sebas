@@ -51,10 +51,6 @@ class DigestTest < Minitest::Test
     refute D.jarvis?("<!-- status: needs-design -->\n正文")
   end
 
-  def test_machine_comment_detected_by_evidence_marker
-    assert D.machine?(comment("<!-- evidence-register:bot -->\n\n## Evidence 登记"))
-  end
-
   def test_machine_comment_detected_by_bot_author
     assert D.machine?(comment("正常文本", type: "Bot"))
   end
