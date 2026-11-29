@@ -177,18 +177,18 @@ module Sebas
         Dir.each_child(dir.to_s) do |child|
           p = dir / child
           begin
-            next if File.info(p, follow_symlinks: false).type.symlink?
+            next if File.symlink?(p)
             if Dir.exists?(p)
               each_yaml_under(p, acc, visited)
             elsif child.ends_with?(".yaml") && File.file?(p)
               acc << p
             end
-          rescue File::NotFoundError
-            # 读间隙被删：只跳过该条目
+          rescue File::Error
+            # 读间隙被删/瞬时占用：只跳过该条目
           end
         end
-      rescue File::NotFoundError
-        # 子树在读间隙被删：跳过（同「服务只认可见文件」口径）
+      rescue File::Error
+        # 子树在读间隙被删/瞬时占用：跳过（同「服务只认可见文件」口径）
       end
 
       def list : Array(NamedTuple(id: String, versions: Array(String), active: String?, enabled: Bool,
