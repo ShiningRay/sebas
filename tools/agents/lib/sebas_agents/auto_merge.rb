@@ -57,9 +57,10 @@ module SebasAgents
     end
 
     # 该步成功后是否允许同一轮内接续下一步。只有 verify_pre 可以：它不改 head、
-    # 不清核验记录，且下一步（merge）会在锁内全量复核。update_branch 与 changelog
-    # 都会使已核验 head 作废（异步的 CI / 重核验在两轮调用之间发生），merge 之后
-    # 是「等 Evidence 升级」的串行单位——三者都必须停轮。
+    # 不清核验记录，且下一步（merge 或只读的 changelog 核验）会在锁内全量复核。
+    # update_branch 会使已核验 head 作废（异步的 CI / 重核验在两轮调用之间发生）；
+    # CHANGELOG 核验只读（#309），失败即停轮、通过则下一步直接是 merge；merge
+    # 之后是「等 Evidence 升级」的串行单位——都必须停轮。
     def continue_after?(step)
       step == "verify_pre"
     end

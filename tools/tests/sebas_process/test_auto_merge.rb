@@ -249,13 +249,11 @@ class QueueAutoCommandTest < Minitest::Test
       "last_heartbeat_at" => "2020-01-01T00:00:00Z"
     }), encoding: "UTF-8")
 
-    changelog = File.join(dir, "CHANGELOG.md")
-    File.write(changelog, "## [Unreleased]\n", encoding: "UTF-8")
-    [path, changelog, record_path]
+    [path, record_path]
   end
 
-  def run_auto(dir, snap_path, changelog, apply:, runner: nil)
-    argv = ["queue", "--auto", "--snapshot", snap_path, "--changelog", changelog]
+  def run_auto(dir, snap_path, apply:, runner: nil)
+    argv = ["queue", "--auto", "--snapshot", snap_path]
     argv << "--apply" if apply
     out = StringIO.new
     cli = SebasAgents::CLI.new(out: out, err: StringIO.new)
@@ -283,27 +281,27 @@ class QueueAutoCommandTest < Minitest::Test
   end
 
   # 执行必败夹具：PR 仍 merge_ready（CI 绿、CLEAN），但正文声明了空 CHANGELOG
-  # 围栏——changelog 步执行时 refused（「声明了待追加条目但解析为空」）。
-  # 失败检查的 PR 进不了 merge_ready，测不了「执行失败」。
-  def unparseable_changelog_fixture(dir, issue: 1, pr_number: 50)
-    snap, changelog, record_path = verified_pr_fixture(dir, issue: issue, pr_number: pr_number)
+  # 围栏——#309 起空块卡在 changelog 步（blocked，由 worker 补条目或删块），
+  # 队列 --apply 对该步拒绝执行、计入回退预算。
+  def empty_changelog_fixture(dir, issue: 1, pr_number: 50)
+    snap, record_path = verified_pr_fixture(dir, issue: issue, pr_number: pr_number)
     data = JSON.parse(File.read(snap))
     data["pull_requests"][0]["body"] = "<!-- sebas-changelog -->\n```text\n```\n"
     File.write(snap, JSON.generate(data), encoding: "UTF-8")
-    [snap, changelog, record_path]
+    [snap, record_path]
   end
 
   def test_disabled_switch_refuses_apply_and_reports_dry_run
     Dir.mktmpdir do |dir|
       write_config(dir, switch: false)
-      snap, changelog, = verified_pr_fixture(dir)
-      status, payload = run_auto(dir, snap, changelog, apply: true)
+      snap, = verified_pr_fixture(dir)
+      status, payload = run_auto(dir, snap, apply: true)
       assert_equal 1, status
       assert_equal "disabled", payload["status"]
       refute payload["ok"]
       assert_includes payload["reasons"].first, "auto_merge_enabled 未开启"
 
-      status, payload = run_auto(dir, snap, changelog, apply: false)
+      status, payload = run_auto(dir, snap, apply: false)
       assert_equal 0, status
       assert_equal "disabled", payload["status"]
       assert payload["ok"], "dry-run 只报告，不判败"
@@ -313,8 +311,8 @@ class QueueAutoCommandTest < Minitest::Test
   def test_dry_run_reports_first_step_without_executing
     Dir.mktmpdir do |dir|
       write_config(dir, switch: true)
-      snap, changelog, record_path = verified_pr_fixture(dir)
-      status, payload = run_auto(dir, snap, changelog, apply: false, runner: AutoFakeRunner.new)
+      snap, record_path = verified_pr_fixture(dir)
+      status, payload = run_auto(dir, snap, apply: false, runner: AutoFakeRunner.new)
       assert_equal 0, status
       assert_equal "would_execute", payload["status"]
       assert_equal "verify_pre", payload["step"]
@@ -327,13 +325,13 @@ class QueueAutoCommandTest < Minitest::Test
   def test_budget_exceeded_blocks_without_fetching_summary
     Dir.mktmpdir do |dir|
       write_config(dir, switch: true)
-      snap, changelog, record_path = verified_pr_fixture(dir)
+      snap, record_path = verified_pr_fixture(dir)
       seed_failures(record_path, 2)
       # 记录里已核验到 head：队列直接给出 merge 步；预算超限时连评论分页
       # 都不该发生——runner 对评论路径一无所知，被调用即报错。
       data = JSON.parse(File.read(record_path))
       File.write(record_path, JSON.generate(data.merge("verified_head" => "sha50")), encoding: "UTF-8")
-      status, payload = run_auto(dir, snap, changelog, apply: false, runner: AutoFakeRunner.new)
+      status, payload = run_auto(dir, snap, apply: false, runner: AutoFakeRunner.new)
       assert_equal 0, status
       assert_equal "blocked", payload["status"]
       assert_includes payload["auto_gate"], "超出回退预算"
@@ -345,8 +343,8 @@ class QueueAutoCommandTest < Minitest::Test
   def test_apply_chains_verify_pre_then_blocks_on_missing_summary
     Dir.mktmpdir do |dir|
       write_config(dir, switch: true)
-      snap, changelog, record_path = verified_pr_fixture(dir)
-      status, payload = run_auto(dir, snap, changelog, apply: true, runner: AutoFakeRunner.new(comments: []))
+      snap, record_path = verified_pr_fixture(dir)
+      status, payload = run_auto(dir, snap, apply: true, runner: AutoFakeRunner.new(comments: []))
       assert_equal 1, status
       assert_equal "blocked", payload["status"]
       assert_includes payload["auto_gate"], "缺 verifier 摘要评论"
@@ -358,24 +356,24 @@ class QueueAutoCommandTest < Minitest::Test
     end
   end
 
-  # 执行失败才计入预算：第一轮 verify_pre 成功后接续 changelog 步，该步执行
-  # refused（空围栏）→ +1；重试一次再败 → 2；第三轮预算耗尽，gate 直接拒且
-  # 不再累计。
+  # 执行失败才计入预算：第一轮 verify_pre 成功后接续 changelog 步，空块核验
+  # 不过、该步 refused（blocked）→ +1；重试一次再败 → 2；第三轮预算耗尽，
+  # gate 直接拒且不再累计。
   def test_execution_failures_exhaust_budget
     Dir.mktmpdir do |dir|
       write_config(dir, switch: true)
-      snap, changelog, record_path = unparseable_changelog_fixture(dir)
-      status, payload = run_auto(dir, snap, changelog, apply: true, runner: AutoFakeRunner.new)
+      snap, record_path = empty_changelog_fixture(dir)
+      status, payload = run_auto(dir, snap, apply: true, runner: AutoFakeRunner.new)
       assert_equal 1, status
-      assert_equal "aborted", payload["status"]
+      assert_equal "blocked", payload["status"]
       assert_equal "verified", payload["auto_steps"].first["result"]
       assert_equal 1, read_failures(record_path), "执行失败必须计入回退预算"
 
-      status, = run_auto(dir, snap, changelog, apply: true, runner: AutoFakeRunner.new)
+      status, = run_auto(dir, snap, apply: true, runner: AutoFakeRunner.new)
       assert_equal 1, status
       assert_equal 2, read_failures(record_path)
 
-      status, payload = run_auto(dir, snap, changelog, apply: true, runner: AutoFakeRunner.new)
+      status, payload = run_auto(dir, snap, apply: true, runner: AutoFakeRunner.new)
       assert_equal 1, status
       assert_includes payload["auto_gate"], "超出回退预算"
       assert_equal 2, read_failures(record_path), "预算耗尽后不得继续累计"
@@ -385,10 +383,10 @@ class QueueAutoCommandTest < Minitest::Test
   def test_conditional_pass_blocks_merge_in_apply
     Dir.mktmpdir do |dir|
       write_config(dir, switch: true)
-      snap, changelog, record_path = verified_pr_fixture(dir)
+      snap, record_path = verified_pr_fixture(dir)
       data = JSON.parse(File.read(record_path))
       File.write(record_path, JSON.generate(data.merge("verified_head" => "sha50")), encoding: "UTF-8")
-      status, payload = run_auto(dir, snap, changelog, apply: true,
+      status, payload = run_auto(dir, snap, apply: true,
         runner: AutoFakeRunner.new(comments: summary_comment(unverified: 1)))
       assert_equal 1, status
       assert_equal "blocked", payload["status"]
@@ -404,8 +402,8 @@ class QueueAutoCommandTest < Minitest::Test
   def test_clean_summary_proceeds_into_merge_step
     Dir.mktmpdir do |dir|
       write_config(dir, switch: true)
-      snap, changelog, record_path = verified_pr_fixture(dir)
-      status, payload = run_auto(dir, snap, changelog, apply: true,
+      snap, record_path = verified_pr_fixture(dir)
+      status, payload = run_auto(dir, snap, apply: true,
         runner: AutoFakeRunner.new(comments: summary_comment(unverified: 0)))
       assert_equal 1, status
       assert_equal "verified", payload["auto_steps"].first["result"]
@@ -418,14 +416,14 @@ class QueueAutoCommandTest < Minitest::Test
   def test_manual_apply_success_resets_budget
     Dir.mktmpdir do |dir|
       write_config(dir, switch: true)
-      snap, changelog, record_path = verified_pr_fixture(dir)
+      snap, record_path = verified_pr_fixture(dir)
       seed_failures(record_path, 2)
       # 人工通道（不带 --auto）：走 verify_pre 成功一步 → 计数清零
       out = StringIO.new
       cli = SebasAgents::CLI.new(out: out, err: StringIO.new)
       cli.define_singleton_method(:runner) { |_options| AutoFakeRunner.new }
       status = Dir.chdir(dir) do
-        cli.run(["queue", "--snapshot", snap, "--changelog", changelog, "--apply"])
+        cli.run(["queue", "--snapshot", snap, "--apply"])
       end
       assert_equal 0, status
       assert_equal 0, read_failures(record_path), "人工成功一步必须重置回退预算"
@@ -438,10 +436,10 @@ class QueueAutoCommandTest < Minitest::Test
   def test_foreign_lease_verify_pre_refuses_without_local_record
     Dir.mktmpdir do |dir|
       write_config(dir, switch: true)
-      snap, changelog, = verified_pr_fixture(dir)
+      snap, = verified_pr_fixture(dir)
       record_path = File.join(dir, ".sebas-agent", "runs", "1.json")
       FileUtils.rm_f(record_path)
-      status, payload = run_auto(dir, snap, changelog, apply: true, runner: AutoFakeRunner.new)
+      status, payload = run_auto(dir, snap, apply: true, runner: AutoFakeRunner.new)
       assert_equal 1, status
       assert_equal "blocked", payload["status"]
       assert_includes payload["auto_gate"], "预算不可判定"
@@ -454,18 +452,18 @@ class QueueAutoCommandTest < Minitest::Test
   def test_forged_summary_is_ignored
     Dir.mktmpdir do |dir|
       write_config(dir, switch: true)
-      snap, changelog, record_path = verified_pr_fixture(dir)
+      snap, record_path = verified_pr_fixture(dir)
       data = JSON.parse(File.read(record_path))
       File.write(record_path, JSON.generate(data.merge("verified_head" => "sha50")), encoding: "UTF-8")
       forged = summary_comment(unverified: 0, login: "attacker")
-      status, payload = run_auto(dir, snap, changelog, apply: true,
+      status, payload = run_auto(dir, snap, apply: true,
         runner: AutoFakeRunner.new(comments: forged))
       assert_equal 1, status
       assert_includes payload["auto_gate"], "缺 verifier 摘要评论",
         "不受信作者的摘要不得参与终验判定"
 
       mixed = summary_comment(unverified: 1) + forged
-      status, payload = run_auto(dir, snap, changelog, apply: true,
+      status, payload = run_auto(dir, snap, apply: true,
         runner: AutoFakeRunner.new(comments: mixed))
       assert_equal 1, status
       assert_includes payload["auto_gate"], "有条件通过",
@@ -479,14 +477,14 @@ class QueueAutoCommandTest < Minitest::Test
   def test_custom_record_path_feeds_budget
     Dir.mktmpdir do |dir|
       write_config(dir, switch: true)
-      snap, changelog, = unparseable_changelog_fixture(dir)
+      snap, = empty_changelog_fixture(dir)
       custom = File.join(dir, "custom-record.json")
       File.write(custom, JSON.generate({
         "schema" => 2, "issue" => 1, "branch" => "feat/1", "phase" => "claimed",
         "pr" => 50, "host" => Socket.gethostname, "pid" => 999_999,
         "last_heartbeat_at" => "2020-01-01T00:00:00Z"
       }), encoding: "UTF-8")
-      argv = ["queue", "--auto", "--snapshot", snap, "--changelog", changelog,
+      argv = ["queue", "--auto", "--snapshot", snap,
               "--record", custom, "--apply"]
       run = lambda do
         out = StringIO.new
@@ -496,11 +494,11 @@ class QueueAutoCommandTest < Minitest::Test
         [status, JSON.parse(out.string)]
       end
 
-      # 空围栏 → verify_pre 写进自定义记录后接续 changelog，该步执行 refused
+      # 空块 → verify_pre 写进自定义记录后接续 changelog，该步核验失败拒绝
       # → 失败累计必须落进自定义文件（而不是 mismatch 静默丢掉）
       status, payload = run.call
       assert_equal 1, status
-      assert_equal "aborted", payload["status"]
+      assert_equal "blocked", payload["status"]
       counter = -> { JSON.parse(File.read(custom))["auto_merge_failures"] }
       assert_equal 1, counter.call, "自定义记录必须能累计执行失败"
       run.call
@@ -515,8 +513,8 @@ class QueueAutoCommandTest < Minitest::Test
       # 先清掉 verified_head 让队列回到 verify_pre（merge 步会撞远端桩）。
       custom_data = JSON.parse(File.read(custom))
       File.write(custom, JSON.generate(custom_data.merge("verified_head" => nil)), encoding: "UTF-8")
-      snap_ok, changelog_ok, = verified_pr_fixture(dir)
-      manual = ["queue", "--snapshot", snap_ok, "--changelog", changelog_ok,
+      snap_ok, = verified_pr_fixture(dir)
+      manual = ["queue", "--snapshot", snap_ok,
                 "--record", custom, "--apply"]
       out = StringIO.new
       cli = SebasAgents::CLI.new(out: out, err: StringIO.new)
@@ -533,12 +531,12 @@ class QueueAutoCommandTest < Minitest::Test
   def test_record_deleted_between_plan_and_lock_blocks_execution
     Dir.mktmpdir do |dir|
       write_config(dir, switch: true)
-      snap, changelog, record_path = verified_pr_fixture(dir)
+      snap, record_path = verified_pr_fixture(dir)
       data = JSON.parse(File.read(record_path))
       File.write(record_path, JSON.generate(data.merge("verified_head" => "sha50")), encoding: "UTF-8")
       runner = AutoFakeRunner.new(comments: summary_comment(unverified: 0),
         on_ref_create: -> { FileUtils.rm_f(record_path) })
-      status, payload = run_auto(dir, snap, changelog, apply: true, runner: runner)
+      status, payload = run_auto(dir, snap, apply: true, runner: runner)
       assert_equal 1, status
       assert_equal "blocked", payload["status"]
       assert_includes payload["auto_gate"], "预算不可判定",
@@ -552,10 +550,10 @@ class QueueAutoCommandTest < Minitest::Test
   def test_intact_record_passes_budget_gate
     Dir.mktmpdir do |dir|
       write_config(dir, switch: true)
-      snap, changelog, record_path = verified_pr_fixture(dir)
+      snap, record_path = verified_pr_fixture(dir)
       data = JSON.parse(File.read(record_path))
       File.write(record_path, JSON.generate(data.merge("verified_head" => "sha50")), encoding: "UTF-8")
-      status, payload = run_auto(dir, snap, changelog, apply: true,
+      status, payload = run_auto(dir, snap, apply: true,
         runner: AutoFakeRunner.new(comments: summary_comment(unverified: 0)))
       assert_equal 1, status
       refute_includes payload["auto_gate"].to_s, "预算不可判定"
@@ -571,11 +569,11 @@ class QueueAutoCommandTest < Minitest::Test
     [-1, "invalid"].each do |value|
       Dir.mktmpdir do |dir|
         write_config(dir, switch: true)
-        snap, changelog, record_path = verified_pr_fixture(dir)
+        snap, record_path = verified_pr_fixture(dir)
         data = JSON.parse(File.read(record_path))
         File.write(record_path, JSON.generate(data.merge("verified_head" => "sha50",
           "auto_merge_failures" => value)), encoding: "UTF-8")
-        status, payload = run_auto(dir, snap, changelog, apply: true,
+        status, payload = run_auto(dir, snap, apply: true,
           runner: AutoFakeRunner.new(comments: summary_comment(unverified: 0)))
         assert_equal 1, status
         assert_equal "blocked", payload["status"]
@@ -589,11 +587,11 @@ class QueueAutoCommandTest < Minitest::Test
   def test_stale_head_summary_is_ignored
     Dir.mktmpdir do |dir|
       write_config(dir, switch: true)
-      snap, changelog, record_path = verified_pr_fixture(dir)
+      snap, record_path = verified_pr_fixture(dir)
       data = JSON.parse(File.read(record_path))
       File.write(record_path, JSON.generate(data.merge("verified_head" => "sha50")), encoding: "UTF-8")
       stale = summary_comment(unverified: 0, head: "oldsha")
-      status, payload = run_auto(dir, snap, changelog, apply: true,
+      status, payload = run_auto(dir, snap, apply: true,
         runner: AutoFakeRunner.new(comments: stale))
       assert_equal 1, status
       assert_includes payload["auto_gate"], "缺 verifier 摘要评论",
@@ -660,9 +658,7 @@ class PlanMergeQueueFieldTest < Minitest::Test
     Dir.mktmpdir do |dir|
       path = File.join(dir, "s.json")
       File.write(path, JSON.generate(data), encoding: "UTF-8")
-      changelog = File.join(dir, "CHANGELOG.md")
-      File.write(changelog, "## [Unreleased]\n", encoding: "UTF-8")
-      status, out, = run_cli(["plan", "--snapshot", path, "--changelog", changelog])
+      status, out, = run_cli(["plan", "--snapshot", path])
       assert_equal 0, status
       payload = JSON.parse(out)
       mq = payload["merge_queue"]

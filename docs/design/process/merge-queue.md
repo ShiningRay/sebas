@@ -37,10 +37,13 @@
 - 在途任一租约缺 scope → 不认领任何新卡（无从判定是否重叠）；
 - 候选缺 scope → 只在没有任何在途租约时可认领。
 
-共享文件（`CHANGELOG.md`、`src/store/schema.cr`、`.github/workflows/`）靠**声明进 scope**
-进入预算：谁要改谁写进自己的 scope，于是改同一文件的卡自然不并行。这条不依赖人的记性
+共享文件（`src/store/schema.cr`、`.github/workflows/` 等）靠**声明进 scope** 进入预算：
+谁要改谁写进自己的 scope，于是改同一文件的卡自然不并行。这条不依赖人的记性
 之外的机制——漏写仍会漏报，所以另有事后检测（worker 推送前自查 diff，coordinator 进
-合并队列前用 `pr.files` 复查）。
+合并队列前用 `pr.files` 复查）。`CHANGELOG.md` 是例外（#309）：它是每张工作包 PR 都
+必须携带的流程固定件，不进 scope 预算、由 `Scope.without_shared_process_paths` 从越界
+检测里剔除；并行卡都在 `[Unreleased]` 同一位置插条目，后合并者照常 BEHIND 一轮，
+冲突面不因此恶化。
 
 `claim` 与 `plan` 用同一套判定：人工 `claim` 不能成为绕过 scope 预算的后门。
 
@@ -48,7 +51,7 @@
 
 ```sh
 ruby tools/sebas-process queue              # 只读：entries / head / step / blocked_by
-ruby tools/sebas-process queue --apply      # 推进队首一步（update-branch / 追加 CHANGELOG / 合并）
+ruby tools/sebas-process queue --apply      # 推进队首一步（update-branch / verify_pre / merge）
 ```
 
 ### 3.1 链上步骤
@@ -59,15 +62,15 @@ ruby tools/sebas-process queue --apply      # 推进队首一步（update-branch
 |---|---|---|
 | `update_branch` | `merge_state_status=BEHIND` | main 前进后旧 base 上的核验结论全部作废，必须先 `gh pr update-branch`；它改 head，所以之后必须重跑 `verify merge --pre` 与独立核验 |
 | `verify_pre` | 归属、目标分支（必须明确 `main`）、失败检查、未完成检查、未解决 thread、五项必检实际成功、当前 head 已有核验记录 | `verify merge --pre` 是合并前唯一能判定的门禁；CLEAN 或仅非必检失败的 UNSTABLE 可继续，DIRTY/BLOCKED/UNKNOWN 不能进入合并 |
-| `changelog` | PR 正文声明了条目而 `[Unreleased]` 还没有本 PR 的引用行 | 追加会改 head，必须排在核验之后、合并之前 |
+| `changelog` | PR 正文声明了条目而 PR 的 diff 里没有与声明一致的 CHANGELOG.md 增行（#309 起为只读核验） | 条目由 worker 随 PR 携带；核验不过卡在本步，由 worker 补提交，通过即直接落 merge |
 | `merge` | `gh pr merge --squash --match-head-commit <head>` | head 绑定让 GitHub 拒绝合并未核验的提交 |
 
-**head 核验绑定**：`update_branch` 与 `changelog` 都改 head，旧 head 上的
-`verify merge --pre` 结论随之作废。本机运行记录的 `verified_head` 存「上一次
-通过 `--pre` 的 head」，队列要求它与 PR 当前 head 一致才进入 `merge`；两者都在
-改 head 之后把 `verified_head` 清空。没有这道判定，「CI 全绿 + Evidence 仍
-accepted」就能把新 head 直接合掉——Evidence 是 issue 级的，不绑定 head，
-拦不住这件事。
+**head 核验绑定**：`update_branch` 改 head，旧 head 上的 `verify merge --pre`
+结论随之作废。本机运行记录的 `verified_head` 存「上一次通过 `--pre` 的 head」，
+队列要求它与 PR 当前 head 一致才进入 `merge`；update_branch 在改 head 之后把
+`verified_head` 清空。没有这道判定，「CI 全绿 + Evidence 仍 accepted」就能把
+新 head 直接合掉——Evidence 是 issue 级的，不绑定 head，拦不住这件事。
+（`changelog` 步自 #309 起是只读比对，不再改 head。）
 | `evidence` | merge commit 的 CI 成功、`merged_into_main: true` | 异步，由 `evidence-register.yml` 写 |
 | `release` | 释放租约（`unclaim`） | 收口，要求 PR 已合并且 issue completed |
 
@@ -76,7 +79,7 @@ accepted」就能把新 head 直接合掉——Evidence 是 issue 级的，不�
 | 队首 step | `--apply` 做什么 |
 |---|---|
 | `update_branch` | 只做 `gh pr update-branch`；改 head 后强制要求重跑核验，不接着合并 |
-| `changelog` | 把 PR 正文的条目追加进 `[Unreleased]`（幂等） |
+| `changelog` | 无可执行动作（#309 起只读核验）：核验不过报 blocked，由 worker 补提交；队列不向任何分支写文件 |
 | `merge` | 先 `verify merge --pre`，再绑定 head squash 合并，合并后复核 |
 | `verify_pre` | 跑 `verify merge --pre`；通过则把当前 head 写进运行记录的 `verified_head`，之后才能进 `merge` |
 | `evidence` | 不做写：Evidence 升级由 workflows 完成，重跑 `queue` 看是否已解锁 |
@@ -94,8 +97,9 @@ coordinator **按队列队首逐张发起**，不并行。理由：核验与终�
 `queue` 直接以 `step=evidence` 报队首，不给出任何可合并项。持续等到 `merged_into_main`
 为 `true` 才回到正常队列——这就是「等 Evidence 升级完再处理下一张」的落地。
 
-CHANGELOG 追加由**队列**执行（§6.3 裁决的唯一执行者），不是 worker：worker 不改
-`CHANGELOG.md`，只把条目写进 PR 正文。
+CHANGELOG 条目由 **worker 随初始 PR 携带**（#309 方案 A，取代 §6.3「队列追加」裁决），
+队列只做只读核验：worker 在 PR 里同时改 `CHANGELOG.md`，并在 PR 正文用 marker 块
+声明同文条目。
 
 ### 3.2 三次核对目标分支
 
@@ -103,9 +107,10 @@ CHANGELOG 追加由**队列**执行（§6.3 裁决的唯一执行者），不是
 照合，合进去的分支不触发 main 的 CI。所以 base 要读三次：规划时（快照）、合并前（重读）、
 合并后（复核）。这只能缩小窗口，关不掉它。
 
-### 3.3 CHANGELOG 由队列追加
+### 3.3 CHANGELOG 由 worker 携带、队列核验
 
-worker 不再改 `CHANGELOG.md`。PR 正文用 marker 块携带待追加条目：
+worker 开 PR 时**自带** `CHANGELOG.md` 条目变更（`[Unreleased]` 段内），并在 PR 正文用
+marker 块声明同文条目：
 
 ````markdown
 <!-- sebas-changelog -->
@@ -114,9 +119,17 @@ worker 不再改 `CHANGELOG.md`。PR 正文用 marker 块携带待追加条目�
 ```
 ````
 
-幂等与核验都按条目里的 PR 引用识别，不按文本比较：同一 PR 重跑不会重复追加；文本相同的
-不同 PR 各写各的引用行，互不吞并。声明了 marker 但条目为空也算 pending——避免「空块 =
-已完成」的静默放行。没有 marker 的 PR 走旧路径，队列不要求追加。
+队列核验（`MergeQueue.verify_changelog`）读快照里 PR 自带 files 的 CHANGELOG.md patch
+**增行**，逐条与 marker 条目比对：全部一致 → 直接落 `merge`；有条目没有对应增行 →
+报缺失；有本 PR 引用行但文本对不上 → 报不一致。两种都卡在 `changelog` 步，由 worker
+补提交后重走核验链（head 变了会先回 `verify_pre`）。比对前做归一化：全角括号
+`（#N）` 折算半角、吞掉括号前空白——实测全角写法曾使幂等失效（#304）。
+
+引用识别按条目里的 PR 引用（`(#N)` 或 `/pull/N` 边界），不按纯文本：文本相同的不同 PR
+各写各的引用行，互不吞并。声明了 marker 但条目为空也算 pending，卡住不放——避免
+「空块 = 已完成」的静默放行。没有 marker 的 PR 队列不核验（漏声明的卡靠 review 拦）。
+CHANGELOG 条目随初始 PR 提交，享受本来就要跑的那轮 CI/review，不再产生追加 commit
+触发的全量重跑（收益见 #309）。
 
 ### 3.4 故障矩阵覆盖
 
@@ -130,7 +143,7 @@ worker 不再改 `CHANGELOG.md`。PR 正文用 marker 块携带待追加条目�
 | F10 | PR 已建、记录未回填 | `lease_action` 按 `closing_issues` 找 PR；`branch` 与记录一致才续做，不一致 `invalid_plan` | `test_lease_actions.rb` |
 | F11 | 别的 PR 关联了本卡 / 一个 PR 关联多张卡 | `lease_action` 的归属校验（多卡、base、分支三项） | `test_lease_actions.rb`、`test_fault_matrix.rb` |
 | F12 | 合并后 unclaim 失败 | `unclaim` 幂等 + `release_lease_comment!` | `test_lease_coordinator.rb` |
-| F14 | worker 越界写 | `Scope.violations`：非数组 / 缺清单 / 解析不出路径一律不可判定即 `needs_human`；重命名同时查原路径与新路径。**租约缺 scope 不算越界**（那属认领侧的独占容量，见 §2）。队列自有的 `CHANGELOG.md` 先由 `Scope.without_queue_owned` 剔除 | `test_fault_matrix.rb` |
+| F14 | worker 越界写 | `Scope.violations`：非数组 / 缺清单 / 解析不出路径一律不可判定即 `needs_human`；重命名同时查原路径与新路径。**租约缺 scope 不算越界**（那属认领侧的独占容量，见 §2）。流程固定件 `CHANGELOG.md`（worker 按 #309 自带）先由 `Scope.without_shared_process_paths` 剔除 | `test_fault_matrix.rb` |
 | F15 | 合并中途崩溃（`phase=merging`） | `reconcile_merging` 逐条对账：已合并且 base 明确为 main → `release_ready`（base 缺失即不可判定）；仍 open → 重核验，但卡已 completed 时属矛盾态 → `invalid_plan`；其余异常 → `invalid_plan` | `test_fault_matrix.rb` |
 
 **F13（main CI 被取消）不在上表**：它的处置是重跑被取消的 CI run 或补登记，属人工动作，
@@ -169,9 +182,9 @@ worker 不再改 `CHANGELOG.md`。PR 正文用 marker 块携带待追加条目�
    行为与阶段 3 完全一致；启停操作见 [maintainer.md](maintainer.md)）。
 
 「有条件通过」（`unverified > 0`）与摘要缺失恒交 Maintainer，不自动合并。同一轮只允许
-`verify_pre` 成功后接续下一步（merge 在锁内全量复核）；`update_branch` 与 CHANGELOG
-追加作废已核验 head（重核验是异步的），merge 之后是等 Evidence 升级的串行单位——
-三者都停轮，等待发生在两次调用之间。失败回退 fail-closed：执行失败计入
+`verify_pre` 成功后接续下一步（merge 在锁内全量复核）；`update_branch` 作废已核验 head
+（重核验是异步的），CHANGELOG 核验只读（#309）失败即停轮，merge 之后是等 Evidence
+升级的串行单位——都停轮，等待发生在两次调用之间。失败回退 fail-closed：执行失败计入
 `auto_merge_failures`，达 2 次（初次 + 一次重试）自动路径对本卡拒绝，人工
 `queue --apply` 成功一步即重置；门拒判（有条件通过、缺摘要）是交人工的正常停轮，
 不计入预算。`plan` 输出追加 `merge_queue`（队首 PR、队列长度、阻塞原因），与

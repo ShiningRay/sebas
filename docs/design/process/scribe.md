@@ -124,12 +124,14 @@ ruby tools/sebas-process claim <新卡号>
 
 ### 5. CHANGELOG 维护
 
-- **CHANGELOG 由合并队列统一追加**（#221 起）：worker 不改 `CHANGELOG.md`，
-  PR 正文用 marker 块携带待追加条目（格式见
-  [merge-queue.md](merge-queue.md) §3.3），队列在核验后、合并前写进 `[Unreleased]`。
-  条目必须以 `(#<PR号>)` 结尾——幂等与核验都按它识别，不按文本比较。
-  拒绝并行的根因正是这个文件：任意两张 PR 都要改它，留在 scope 预算里等于取消并行。
-- 没声明 marker 的 PR 仍按旧路径处理：worker 自己往 `[Unreleased]` 写一行，队列不追加。
+- **CHANGELOG 条目由 worker 随初始 PR 携带**（#309 起，取代 #221 的「队列追加」）：
+  worker 开 PR 时同时改 `[Unreleased]` 段，并在 PR 正文用 marker 块声明同文条目
+  （格式见 [merge-queue.md](merge-queue.md) §3.3），合并队列只读核验两者一致
+  （比对前做全角括号归一化）。条目必须以 `(#<PR号>)` 结尾——幂等与核验都按它
+  识别，不按文本比较。条目随初始 PR 提交，不再产生追加 commit 触发的全量
+  CI/review 重跑；`CHANGELOG.md` 是流程固定件，不进 scope 预算。
+- 没声明 marker 的 PR 队列不核验（漏声明的卡靠 review 拦）；声明了 marker 但
+  条目为空会卡在队列的 `changelog` 步，补条目或删块。
 - 发版时转正：`[Unreleased]` → `[X.Y.Z] - 日期`
 - 遵循 Keep a Changelog 格式 + semver
 - **`[Unreleased]` 只能人工/Agent 手写**：`auto-release.yml` 的 Promote 步骤只做转正，

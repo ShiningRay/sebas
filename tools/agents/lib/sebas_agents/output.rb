@@ -32,8 +32,6 @@ module SebasAgents
         opts.on("--fixes PATH") { |value| options[:fixes] = value }
         opts.on("--report PATH") { |value| options[:report] = value }
         opts.on("--verdict PATH") { |value| options[:verdict] = value }
-        # 合并队列（#221）：CHANGELOG 正文来源，缺省读仓库根的 CHANGELOG.md。
-        opts.on("--changelog PATH") { |value| options[:changelog] = value }
         # 心跳（#221 §5 F5）：TTL（秒）只用于附带过期判定，不写进记录——
         # 阈值属全局策略，按卡配置会变成「谁喊得久谁不死」。
         opts.on("--ttl SECONDS") { |value| options[:ttl] = value }

@@ -53,7 +53,8 @@ ruby tools/sebas-process next              # 确定唯一动作，别自己挑
   → 读 issue 的「目标 / 契约来源 / 验收」三节
   → 从 main 拉分支 feat/… 或 fix/… 或 docs/…
   → 实现，跑本地三门禁（crystal spec / format --check / ameba）
-  → 提 PR，body 写 "Fixes #<issue号>"
+  → 提 PR，body 写 "Fixes #<issue号>"，并自带 CHANGELOG.md 条目
+    （[Unreleased] 段内，与正文 sebas-changelog marker 块同文；#309）
   → 按证据处理 CodeRabbit 建议（修复 / 驳回 / 转后续）→ reply → resolve
   → CI 与 review 并行；逐项核对必检实际成功，不等 bot 出结论
   → Verifier 核验 + Verifier 终验（独立进程阶段） + Evidence 回填（缺一不合并）
