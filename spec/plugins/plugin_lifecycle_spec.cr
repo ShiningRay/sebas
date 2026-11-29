@@ -224,6 +224,10 @@ describe "M3-WP6 验收行" do
       report.ok?.should be_true
       in_flight_script.should eq("puts 'v1'")
       File.read(dir / "plugin.rb", encoding: "UTF-8").should eq("puts 'v2'")
+      # 符号链接条目整体跳过（目录链接成环、文件链接越界）：
+      # 快照必须正常完成且不把链接目标内容计入
+      File.symlink((tmp / "data").to_s, tmp / "dev" / "loop")
+      File.symlink((tmp / "data" / "state.db").to_s, tmp / "dev" / "leak.rb")
       # watch 语义：DevWatch 能探测到变更
       watch = ::Sebas::Plugins::DevWatch.new(tmp / "dev", interval: 10.milliseconds)
       before = watch.snapshot
@@ -356,6 +360,14 @@ describe "M3-WP6 验收行" do
       File.write(cfg_root / "agents.yaml", "memory.backend: plugin:remote-memory", encoding: "UTF-8")
       ex = expect_raises(::Sebas::Plugins::InstallError) { svc.uninstall("remote-memory", config_root: cfg_root) }
       ex.message.to_s.should contain("plugin:remote-memory")
+      # 引用扫描的符号链接环：loop -> cfg_root 不得使扫描异常退出
+      # （卸载前置检查走受控路径），真实引用仍被列出
+      File.symlink(cfg_root.to_s, cfg_root / "loop")
+      File.symlink((tmp / "data").to_s, cfg_root / "outer")
+      ex2 = expect_raises(::Sebas::Plugins::InstallError) { svc.uninstall("remote-memory", config_root: cfg_root) }
+      ex2.message.to_s.should contain("plugin:remote-memory")
+      File.delete(cfg_root / "loop")
+      File.delete(cfg_root / "outer")
       # 默认卸载保留配置/数据
       svc.uninstall("remote-memory")
       File.exists?(config_file).should be_true

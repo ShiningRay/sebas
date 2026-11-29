@@ -167,13 +167,24 @@ module Sebas
       # 字面递归收集 yaml（#314 review）：root 不进 glob 模式——POSIX
       # 目录名中的反斜杠/元字符与 Windows UNC 根都会被 glob 改写语义，
       # 漏检等于引用守卫失效后误删插件代码。
-      private def each_yaml_under(dir : Path, acc : Array(Path)) : Nil
+      private def each_yaml_under(dir : Path, acc : Array(Path),
+                                  visited : Set(String) = Set(String).new) : Nil
+        # 按实际目录身份去重：loop -> . 这类符号链接环在 ELOOP 前终止
+        #（卸载引用扫描异常退出会变成不受控退出而非受控结果）
+        key = File.realpath(dir.to_s)
+        return if visited.includes?(key)
+        visited << key
         Dir.each_child(dir.to_s) do |child|
           p = dir / child
-          if Dir.exists?(p)
-            each_yaml_under(p, acc)
-          elsif child.ends_with?(".yaml") && File.file?(p)
-            acc << p
+          begin
+            next if File.info(p, follow_symlinks: false).type.symlink?
+            if Dir.exists?(p)
+              each_yaml_under(p, acc, visited)
+            elsif child.ends_with?(".yaml") && File.file?(p)
+              acc << p
+            end
+          rescue File::NotFoundError
+            # 读间隙被删：只跳过该条目
           end
         end
       rescue File::NotFoundError
