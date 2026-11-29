@@ -46,10 +46,27 @@ module SebasAgents
     end
 
     # 终验可复跑命令模板：checker 在仓库根（root）下执行。
-# 路径必须 Shellwords.escape：checker 用 Shellwords.split 解析，
-# 含空格/引号的路径不转义会被拆错甚至解析失败（CodeRabbit）。
+    # 路径必须 Shellwords.escape：checker 用 Shellwords.split 解析，
+    # 含空格/引号的路径不转义会被拆错甚至解析失败（CodeRabbit）。
     RERUN_LINE_COUNT = "ruby -e 'exit(File.readlines(ARGV.fetch(0), encoding: \"UTF-8\").length <= %d ? 0 : 1)' %s"
     RERUN_DOCS_CHECK = "ruby tools/sebas-process verify docs %s"
+
+    # 合并前缺必检阻断；合并后历史快照缺 context 记未实测，不伪称已证实失败。
+    def verify_required_checks(report, pr, number, pre:)
+      return unless pr.checks_loaded?
+
+      skipped = AdvisoryChecks.skipped_required(pr.gate_checks)
+      unless skipped.empty?
+        report.blocker("PR ##{number} 的确定性必检被跳过：#{skipped.join("、")}")
+      end
+      # 同一事实只按最具体的分类报告一次：pending 已单列，不再跨级重复。
+      reported = skipped + (pr.failing_checks + pr.pending_checks).map { |check| check["name"].to_s }
+      unsatisfied = AdvisoryChecks.unsatisfied_required(pr.gate_checks) - reported
+      return if unsatisfied.empty?
+
+      level = pre ? :blocker : :unverified
+      report.public_send(level, "PR ##{number} 缺确定性必检结果，无法确认已成功：#{unsatisfied.join("、")}")
+    end
 
     # 核验代码锚点：docs 声称的 file:line 片段必须与源码一致。
     # anchors 形如 [{"file" => "src/x.cr", "line" => 12, "content" => "..."}]
@@ -147,6 +164,9 @@ module SebasAgents
       if pre && pr.gate_checks.empty?
         report.blocker("PR ##{pr_number} 没有任何 CI 检查记录，无法确认全绿")
       end
+      # 合并前是门禁阻断；合并后若历史快照缺 context，保留「未实测」而非
+      # 把未取数升级为已证实失败。两种模式都不会把缺失当成通过。
+      verify_required_checks(report, pr, pr_number, pre: pre)
       if expected_head && pr.head_sha != expected_head
         report.must_fix("PR ##{pr_number} head #{pr.head_sha} 与记录的 #{expected_head} 不符")
       end

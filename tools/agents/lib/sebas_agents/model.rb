@@ -221,17 +221,15 @@ module SebasAgents
       end
 
       def failing_checks
-        loaded_checks.select do |check|
+        gate_checks.select do |check|
           %w[FAILURE ERROR CANCELLED TIMED_OUT ACTION_REQUIRED].include?(check["conclusion"].to_s.upcase)
         end
       end
 
-      # 第三方审阅的 check run 只表示「本轮审阅进行中」，不进分支保护的必需检查。
-      # 把它算作 pending 会让选择器 wait、Evidence 预登记失败，等一个不影响
-      # 合并条件的读数（详见 AdvisoryChecks 的边界说明）。
-      # 只豁免状态明确的未完成态：未知取值留在 pending 里，宁可多等一轮。
+      # 第三方审阅完全 advisory（#317）：任何状态或结论都不进 CI 判定。
+      # pending 只看门禁类检查，不能让 bot 缺席或故障阻塞选卡。
       def pending_checks
-        loaded_checks.select { |check| AdvisoryChecks.pending?(check) && !AdvisoryChecks.exempt?(check) }
+        gate_checks.select { |check| AdvisoryChecks.pending?(check) }
       end
 
       # 只统计门禁类检查；「只有 advisory」不能算有 CI 结果。

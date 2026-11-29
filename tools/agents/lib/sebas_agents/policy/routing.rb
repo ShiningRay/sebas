@@ -329,12 +329,11 @@ module SebasAgents
         if pr.pending_checks.any?
           return action("wait", observed, "在途 PR ##{pr.number} 等待 CI", issue: number)
         end
-        if pr.merge_state_status == "CLEAN"
-          # §4.1：CLEAN 且 thread 清零 = 合并就绪，进合并队列（不再是 resume_pr）。
-          # 「进入队列」不等于「可以合并」：verify merge --pre、独立 Verifier 两关
-          # 与 Evidence 仍必须过，队列只是把它们串起来（§7.2）。
+        if pr.merge_state_status == "CLEAN" || pr.merge_state_status == "UNSTABLE"
+          # UNSTABLE 可来自非必检 CodeRabbit；队列仍会逐项验证五项必检，
+          # 且其他确定性检查失败/未完成不会通过。真正放行仍需 --pre 与独立核验。
           return action("merge_ready", observed,
-            "在途 PR ##{pr.number} 已 CLEAN 且 thread 清零，进入合并队列（仍需 verify merge --pre 与独立核验）",
+            "在途 PR ##{pr.number} 为 #{pr.merge_state_status} 且 thread 清零，进入合并队列核对真实必检（仍需 verify merge --pre 与独立核验）",
             issue: number)
         end
 

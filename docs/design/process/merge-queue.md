@@ -16,7 +16,7 @@
 | 失败检查 / 未解决 thread | `resume_pr` | 与单卡时一致 |
 | BEHIND | `merge_ready` | **不是** `resume_pr`：sync main 是合并队列的 `update_branch` 步骤，归队列就保证「update 后必重核验」；判成 `resume_pr` 会让队列看不到这张 PR（队列只收 `merge_ready`），update 永远不执行 |
 | 检查未完成 | `wait` | 本卡等，**释放算力**：容量有空位就补位认领 |
-| CLEAN 且 thread 清零 | `merge_ready` | 进合并队列；仍需 `--pre` 与独立核验 |
+| CLEAN，或仅非必检 CodeRabbit 导致的 UNSTABLE 且 thread 清零 | `merge_ready` | 进合并队列逐项核对真实必检；仍需 `--pre` 与独立核验 |
 | 本卡带 `needs:human` | `needs_human` | 只停本卡，不阻塞其他租约（Q9） |
 | 记录 `phase=merging` | 按 PR 状态对账（F15） | 已合并 → `release_ready`；仍 open → 重新核验；异常 → `invalid_plan` |
 | PR 变更文件越出 scope | `needs_human` | 越界即停（F14），交 Maintainer |
@@ -58,7 +58,7 @@ ruby tools/sebas-process queue --apply      # 推进队首一步（update-branch
 | 步骤 | 判定 | 为什么在这一步 |
 |---|---|---|
 | `update_branch` | `merge_state_status=BEHIND` | main 前进后旧 base 上的核验结论全部作废，必须先 `gh pr update-branch`；它改 head，所以之后必须重跑 `verify merge --pre` 与独立核验 |
-| `verify_pre` | 归属、目标分支（必须明确 `main`）、失败检查、未完成检查、未解决 thread、`merge_state_status=CLEAN`、**当前 head 已有核验记录** | `verify merge --pre` 是合并前唯一能判定的门禁；DIRTY/BLOCKED/UNKNOWN 一律不能进入合并 |
+| `verify_pre` | 归属、目标分支（必须明确 `main`）、失败检查、未完成检查、未解决 thread、五项必检实际成功、当前 head 已有核验记录 | `verify merge --pre` 是合并前唯一能判定的门禁；CLEAN 或仅非必检失败的 UNSTABLE 可继续，DIRTY/BLOCKED/UNKNOWN 不能进入合并 |
 | `changelog` | PR 正文声明了条目而 `[Unreleased]` 还没有本 PR 的引用行 | 追加会改 head，必须排在核验之后、合并之前 |
 | `merge` | `gh pr merge --squash --match-head-commit <head>` | head 绑定让 GitHub 拒绝合并未核验的提交 |
 
@@ -157,8 +157,8 @@ worker 不再改 `CHANGELOG.md`。PR 正文用 marker 块携带待追加条目�
 
 触发条件（全满足才执行，任一不满足停在队外，不强推）：
 
-1. 队首 PR 下一步就绪：CI 全绿、`mergeStateStatus=CLEAN`、thread 清零、head 已核验
-   （`next_step` 的既有判定）；
+1. 队首 PR 下一步就绪：五项必检实际成功、其他确定性检查无失败或未完成、thread 清零、head 已核验
+   （`next_step` 的既有判定；CLEAN 或仅非必检 CodeRabbit 导致的 UNSTABLE 都可继续）；
 2. `verify merge --pre` 退出码 0（含 Evidence 预登记已就位）；
 3. 独立核验与终验两关结论为「通过」——终验 check 对「通过」与「有条件通过」同为绿，
    以 verifier 摘要评论（`<!-- verify-pr:summary -->`）的 `unverified` 计数区分；

@@ -128,7 +128,7 @@ class QueueRegressionsTest < Minitest::Test
     pr = SebasAgents::Model::PullRequest.from_hash(
       "number" => 50, "state" => "OPEN", "merge_state_status" => "BEHIND",
       "head_sha" => "abc12345", "base_ref_name" => "main",
-      "checks" => [], "review_threads" => [], "closing_issues" => [1]
+      "checks" => successful_required_checks, "review_threads" => [], "closing_issues" => [1]
     )
     step, reason = MQ.next_step(pr, nil, "## [Unreleased]\n")
     assert_equal "update_branch", step
@@ -142,7 +142,7 @@ class QueueRegressionsTest < Minitest::Test
       pr = SebasAgents::Model::PullRequest.from_hash(
         "number" => 50, "state" => "OPEN", "merge_state_status" => state,
         "head_sha" => "abc12345", "base_ref_name" => "main",
-        "checks" => [], "review_threads" => [], "closing_issues" => [1]
+        "checks" => successful_required_checks, "review_threads" => [], "closing_issues" => [1]
       )
       step, reason = MQ.next_step(pr, nil, "## [Unreleased]\n")
       assert_equal "verify_pre", step, "#{state} 不能判成可合并"
@@ -154,7 +154,7 @@ class QueueRegressionsTest < Minitest::Test
     pr = SebasAgents::Model::PullRequest.from_hash(
       "number" => 50, "state" => "OPEN", "merge_state_status" => "CLEAN",
       "head_sha" => "abc12345", "base_ref_name" => "main",
-      "checks" => [], "review_threads" => [], "closing_issues" => [1]
+      "checks" => successful_required_checks, "review_threads" => [], "closing_issues" => [1]
     )
     step, = MQ.next_step(pr, nil, "## [Unreleased]\n", verified_head: pr.head_sha)
     assert_equal "merge", step
@@ -177,7 +177,7 @@ class QueueRegressionsTest < Minitest::Test
     pr = SebasAgents::Model::PullRequest.from_hash(
       "number" => 50, "state" => "OPEN", "merge_state_status" => "CLEAN",
       "head_sha" => "new12345", "base_ref_name" => "main",
-      "checks" => [], "review_threads" => [], "closing_issues" => [1]
+      "checks" => successful_required_checks, "review_threads" => [], "closing_issues" => [1]
     )
     step, reason = MQ.next_step(pr, nil, "## [Unreleased]\n", verified_head: nil)
     assert_equal "verify_pre", step
@@ -189,7 +189,7 @@ class QueueRegressionsTest < Minitest::Test
     pr = SebasAgents::Model::PullRequest.from_hash(
       "number" => 50, "state" => "OPEN", "merge_state_status" => "CLEAN",
       "head_sha" => "new12345", "base_ref_name" => "main",
-      "checks" => [], "review_threads" => [], "closing_issues" => [1]
+      "checks" => successful_required_checks, "review_threads" => [], "closing_issues" => [1]
     )
     step, reason = MQ.next_step(pr, nil, "## [Unreleased]\n", verified_head: "old12345")
     assert_equal "verify_pre", step
@@ -201,7 +201,7 @@ class QueueRegressionsTest < Minitest::Test
     pr = SebasAgents::Model::PullRequest.from_hash(
       "number" => 50, "state" => "OPEN", "merge_state_status" => "CLEAN",
       "head_sha" => "same1234", "base_ref_name" => "main",
-      "checks" => [], "review_threads" => [], "closing_issues" => [1]
+      "checks" => successful_required_checks, "review_threads" => [], "closing_issues" => [1]
     )
     step, = MQ.next_step(pr, nil, "## [Unreleased]\n", verified_head: "same1234")
     assert_equal "merge", step
@@ -219,7 +219,7 @@ class QueueRegressionsTest < Minitest::Test
       pull_requests: [{
         "number" => 50, "head_ref_name" => "feat/1", "state" => "OPEN",
         "merge_state_status" => "BEHIND", "matches" => nil,
-        "head_sha" => "sha50", "base_ref_name" => "main", "checks" => [],
+        "head_sha" => "sha50", "base_ref_name" => "main", "checks" => successful_required_checks,
         "closing_issues" => [1], "review_threads" => [], "files" => [{"filename" => "src/x.cr"}]
       }],
       capacity: 2
@@ -241,7 +241,7 @@ class QueueRegressionsTest < Minitest::Test
     pr = SebasAgents::Model::PullRequest.from_hash(
       "number" => 50, "state" => "OPEN", "merge_state_status" => "CLEAN",
       "head_sha" => "sha50", "base_ref_name" => "main",
-      "checks" => [], "review_threads" => [], "closing_issues" => [1]
+      "checks" => successful_required_checks, "review_threads" => [], "closing_issues" => [1]
     )
     step, = MQ.next_step(pr, nil, "## [Unreleased]\n", verified_head: nil)
     assert_equal "verify_pre", step

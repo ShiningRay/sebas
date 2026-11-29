@@ -59,6 +59,10 @@ module Sebas
       # WP4 既有 manifest 形状向后兼容。
       getter hook_priorities : Hash(String, Int64)?
 
+      # 插件数据 schema 版本（M3-WP6，#18；§12.8：schema 变化须声明迁移
+      # 版本）。缺省 0——首装无历史数据；升级目标版本声明更大值即需迁移。
+      getter data_schema : Int32?
+
       # 宿主支持的插件 API 主版本（§12.6：api_version 为主版本兼容契约）。
       SUPPORTED_API_MAJOR = "1"
 

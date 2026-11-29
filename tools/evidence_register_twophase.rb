@@ -18,10 +18,14 @@
 
 module EvidenceRegister
   module TwoPhase
+    # 非必检可以 neutral/skipped；确定性必检另行要求 completed/success。
     SUCCESSFUL_CONCLUSIONS = %w[success neutral skipped].freeze
+    REQUIRED_CONTEXTS = [
+      "spec / ubuntu-latest", "spec / macos-latest", "spec / windows-latest", "ameba", "verify"
+    ].freeze
     COMMENT_ID = /#issuecomment-(\d+)\z/
 
-    # 非门禁的第三方审阅 check（如 CodeRabbit）：只表示「本轮审阅进行中」。
+    # 非门禁的第三方审阅 check（如 CodeRabbit）：任何状态和结论都不进门禁。
     # 本文件被 evidence-register.yml 以 `ruby tools/evidence_register.rb` 直接加载，
     # 不经过 agents 库，因此这里保留一份名单；由
     # tools/tests/evidence/test_evidence_pre_register.rb 的
@@ -109,7 +113,7 @@ module EvidenceRegister
       payload = EvidenceRegister.gh_json("repos/#{repo}/commits/#{sha}/check-runs?per_page=100")
       raw = Array(payload["check_runs"])
 
-      # 先校验元数据完整性，再按名排除自身（CodeRabbit）：
+      # 先校验元数据完整性，再按名排除本 workflow 自身：
       # 若先过滤名称，一条 `{"name":"register evidence"}`（缺 status）会被静默跳过；
       # 缺元数据的记录本身可疑，必须 fail-closed 而不是当作可忽略项。
       malformed = raw.reject do |run|
@@ -138,14 +142,9 @@ module EvidenceRegister
         return :failed
       end
 
-      # 第三方审阅 check（如 CodeRabbit）在轮次进行中是 in_progress，一轮 4-8 分钟。
-      # 它不在分支保护的必需检查里，等它只会让预登记反复失败（实测 PR #237 连续
-      # 5 次同因失败）；审阅意见的权威载体是未解决 review thread，由
-      # `verify merge --pre` 单独校验。
-      #
-      # 门禁类检查要排除**全部** advisory（不分状态），否则「只剩一条已完成的
-      # CodeRabbit success」会留在 gate_runs 里，把「没看见 CI」判成全绿。
-      # 已完成而结论不是成功时仍按失败处理：服务故障 CANCELLED 需人工裁决。
+      # 第三方审阅完全 advisory（#317）：任何状态或结论都不进 pending/failing。
+      # 但仍须排除它后再要求至少一个门禁类检查，防止「只有 bot success」被当作 CI 全绿。
+      # 未解决 review thread 由 `verify merge --pre` 独立校验。
       gate_runs = runs.reject { |run| ADVISORY_CHECK_NAMES.include?(run["name"].to_s) }
       if gate_runs.empty?
         out.puts "fail: PR ##{pr_number} 除第三方审阅外没有任何 CI 检查记录，无法确认全绿"
@@ -164,13 +163,17 @@ module EvidenceRegister
         return :failed
       end
 
-      failed_advisory = runs.select do |run|
-        ADVISORY_CHECK_NAMES.include?(run["name"].to_s) &&
-          run["status"].to_s == "completed" &&
-          !SUCCESSFUL_CONCLUSIONS.include?(run["conclusion"].to_s)
+      required_runs = gate_runs.select { |run| REQUIRED_CONTEXTS.include?(run["name"].to_s) }
+      missing = REQUIRED_CONTEXTS - required_runs.map { |run| run["name"].to_s }
+      unless missing.empty?
+        out.puts "fail: PR ##{pr_number} 缺确定性必检结果：#{missing.join("、")}"
+        return :failed
       end
-      unless failed_advisory.empty?
-        out.puts "fail: PR ##{pr_number} 的第三方审阅检查失败：#{failed_advisory.map { |r| r["name"] }.join("、")}"
+      unsuccessful = required_runs.reject do |run|
+        run["status"].to_s == "completed" && run["conclusion"].to_s == "success"
+      end
+      unless unsuccessful.empty?
+        out.puts "fail: PR ##{pr_number} 的确定性必检未实际成功：#{unsuccessful.map { |r| r["name"] }.join("、")}"
         return :failed
       end
 

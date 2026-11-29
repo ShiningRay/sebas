@@ -233,7 +233,7 @@ class PathChecksIntegrationTest < Minitest::Test
       issues: [issue(39, body: issue_body)],
       pull_requests: [{
         "number" => 10, "state" => "OPEN", "closing_issues" => [39],
-        "checks" => [{"name" => "spec", "status" => "COMPLETED", "conclusion" => "SUCCESS"}],
+        "checks" => successful_required_checks,
         "review_threads" => []
       }.merge(pr_extra)],
       trusted_bots: ["github-actions[bot]"],

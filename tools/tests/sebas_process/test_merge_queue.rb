@@ -21,7 +21,12 @@ class MergeQueueTest < Minitest::Test
       "state" => state,
       "merged" => merged,
       "merge_state_status" => merge_state,
-      "checks" => checks,
+      # 同一 head/context 在 GitHub 只有一条结果；按 name 覆盖，不能同时给
+      # SKIPPED 与 SUCCESS 两份同名记录，否则测试会把「旧记录被取代」误写成通过。
+      "checks" => SebasAgents::AdvisoryChecks::REQUIRED_CONTEXTS.map do |name|
+        checks.find { |check| check["name"] == name } ||
+          {"name" => name, "status" => "COMPLETED", "conclusion" => "SUCCESS"}
+      end + checks.reject { |check| SebasAgents::AdvisoryChecks::REQUIRED_CONTEXTS.include?(check["name"]) },
       "closing_issues" => [issue],
       "review_threads" => threads,
       "body" => body
@@ -85,6 +90,43 @@ class MergeQueueTest < Minitest::Test
     queue = plan([lease(issue: 1, pr: 50)], prs)
     assert_equal "verify_pre", queue.step
     assert_includes queue.blocked_by, "未完成的检查"
+  end
+
+  def test_skipped_required_checks_block_before_merge_state
+    prs = [pr(number: 50, issue: 1, merge_state: "BLOCKED",
+      checks: [{"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SKIPPED"}])]
+    queue = plan([lease(issue: 1, pr: 50)], prs)
+    assert_equal "verify_pre", queue.step
+    assert_includes queue.blocked_by, "必检被跳过"
+  end
+
+  def test_missing_required_checks_block_before_merge_state
+    checks = SebasAgents::AdvisoryChecks::REQUIRED_CONTEXTS.reject { |name| name == "verify" }
+      .map { |name| {"name" => name, "status" => "COMPLETED", "conclusion" => "SUCCESS"} }
+    prs = [pr(number: 50, issue: 1, merge_state: "CLEAN")]
+    prs.first["checks"] = checks
+    queue = plan([lease(issue: 1, pr: 50)], prs)
+    assert_equal "verify_pre", queue.step
+    assert_includes queue.blocked_by, "必检未实际成功：verify"
+  end
+
+  def test_unstable_from_advisory_does_not_block_merge_queue
+    checks = [
+      {"name" => "CodeRabbit", "status" => "COMPLETED", "conclusion" => "CANCELLED"},
+      {"name" => "docs", "status" => "COMPLETED", "conclusion" => "SUCCESS"}
+    ]
+    prs = [pr(number: 50, issue: 1, merge_state: "UNSTABLE", checks: checks)]
+    queue = plan([lease(issue: 1, pr: 50)], prs)
+    assert_equal "merge", queue.step
+  end
+
+  def test_behind_pr_updates_before_assessing_stale_required_results
+    skipped = {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SKIPPED"}
+    prs = [pr(number: 50, issue: 1, merge_state: "BEHIND", checks: [skipped])]
+    prs.first["checks"].reject! { |check| check["name"] == "verify" }
+    queue = plan([lease(issue: 1, pr: 50)], prs)
+    assert_equal "update_branch", queue.step
+    assert_includes queue.blocked_by, "重跑 verify merge --pre"
   end
 
   def test_unresolved_threads_block_at_verify

@@ -258,9 +258,8 @@ class SelectionSchedulingTest < Minitest::Test
     assert_includes select(data, record: {"issue" => 1, "pr" => 50}).reason, "等待 CI"
   end
 
-  # 只豁免「进行中」：advisory 已完成却是失败结论时仍按失败处理
-  # （历史 CodeRabbit 服务故障 CANCELLED 需人工裁决，不能静默放过）。
-  def test_failed_advisory_check_still_blocks_merge
+  # #317：CodeRabbit 的失败或取消只表示 bot 服务结论，不是代码或 CI 失败。
+  def test_failed_advisory_check_does_not_block_merge
     pr = {
       "number" => 50, "state" => "OPEN", "merge_state_status" => "UNKNOWN",
       "checks" => [
@@ -274,13 +273,13 @@ class SelectionSchedulingTest < Minitest::Test
       pull_requests: [pr]
     )
     action = select(data, record: {"issue" => 1, "pr" => 50})
-    assert_equal "resume_pr", action.action
-    assert_includes action.reason, "失败检查"
+    assert_equal "wait", action.action
+    assert_equal "wait", action.action
+    refute_includes action.reason, "失败检查", "advisory 故障不是真实 CI 失败"
   end
 
-  # advisory 的未知状态不豁免：豁免只认 queued/in_progress，其余留在 pending 里
-  # 继续按「等待 CI」处理，而不是因为落不进任何分支就静默放行。
-  def test_unknown_advisory_status_still_reported_as_ci_wait
+  # advisory 的未知状态同样不进入 CI 判定；不能把它翻译成「等待 CI」。
+  def test_unknown_advisory_status_is_not_reported_as_ci_wait
     pr = {
       "number" => 50, "state" => "OPEN", "merge_state_status" => "BLOCKED",
       "checks" => [
@@ -288,6 +287,21 @@ class SelectionSchedulingTest < Minitest::Test
         {"name" => "CodeRabbit", "status" => "BOGUS", "conclusion" => nil}
       ],
       "base_ref_name" => "main", "base_ref_name" => "main", "base_ref_name" => "main", "closing_issues" => [1], "review_threads" => [], "files" => [{"filename" => "src/x.cr"}]
+    }
+    data = snapshot(
+      issues: [issue(1, body: automation(scope: ["src/"]), status: "In progress")],
+      pull_requests: [pr]
+    )
+    action = select(data, record: {"issue" => 1, "pr" => 50})
+    refute_includes action.reason, "等待 CI"
+    assert_includes action.reason, "BLOCKED"
+  end
+
+  def test_unknown_gate_status_is_reported_as_ci_wait
+    pr = {
+      "number" => 50, "state" => "OPEN", "merge_state_status" => "BLOCKED",
+      "checks" => [{"name" => "spec / ubuntu-latest", "status" => "BOGUS", "conclusion" => nil}],
+      "base_ref_name" => "main", "closing_issues" => [1], "review_threads" => [], "files" => [{"filename" => "src/x.cr"}]
     }
     data = snapshot(
       issues: [issue(1, body: automation(scope: ["src/"]), status: "In progress")],
