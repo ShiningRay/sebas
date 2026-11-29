@@ -207,9 +207,8 @@ class EvidencePreRegisterTest < Minitest::Test
     assert_includes calls, ["POST", "repos/o/r/issues/42/comments"]
   end
 
-  # advisory 已完成但结论不是成功（服务故障 CANCELLED）时必须拒绝登记：
-  # 这类情况要人工裁决，不能静默放过。
-  def test_pre_register_still_blocks_on_failed_advisory_check
+  # #317：CodeRabbit 的任何结论都不改变确定性 CI 与登记结果。
+  def test_pre_register_ignores_failed_advisory_check
     fake = pre_fake("GET repos/o/r/commits/head123/check-runs?per_page=100" => {
       "check_runs" => [
         {"name" => "spec", "status" => "completed", "conclusion" => "success"},
@@ -217,8 +216,7 @@ class EvidencePreRegisterTest < Minitest::Test
       ]
     })
     code, _calls, out = run_pre(fake)
-    assert_equal 1, code, "advisory 失败结论仍须阻塞，out=#{out}"
-    assert_includes out, "第三方审阅检查失败"
+    assert_equal 0, code, "advisory 故障不得阻塞确定性登记，out=#{out}"
   end
 
   # 只剩一条「已完成的 CodeRabbit success」也必须拒绝：

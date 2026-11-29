@@ -1,15 +1,16 @@
 # AI code review 使用原则：建议、验证与裁决分离（Proposal）
 
 > 状态：**accepted**（2026-11-29 定稿）；实施范围为独立小修，不挂 milestone。
-> Tracking：[#317](https://github.com/ShiningRay/sebas/issues/317)。
+> 修订记录：2026-11-29 初稿（PR #318）；2026-11-29 登记 Q1–Q3 裁决并实施（#319）。
+> Tracking：[#317](https://github.com/ShiningRay/sebas/issues/317)；实施卡：[#319](https://github.com/ShiningRay/sebas/issues/319)。
 > 裁决：[Maintainer accepted-design](https://github.com/ShiningRay/sebas/issues/317#issuecomment-7250714481)。
 > 关联：[PR 门闸现状](../process/pr-gate.md)、[Verifier](../process/verifier.md)、[Maintainer](../process/maintainer.md)。
 
 ## 1. 问题
 
-`.coderabbit.yaml` 的注释说「配置不构成门禁」，但现行 `await-review` 读取 CodeRabbit 的
+`.coderabbit.yaml` 的注释曾写「配置不构成门禁」，但改造前 `await-review` 读取 CodeRabbit 的
 `Actionable comments posted: N`，N>0 时阻止三平台 spec 与 ameba 起跑；分支保护又把它列为必检。
-为补判迟到的 review，另有 `await-review-rerun.yml`。因此，模型的原始评论实际拥有流程否决权，
+当时为补判迟到的 review，另有 `await-review-rerun.yml`。因此，模型的原始评论实际拥有流程否决权，
 其服务状态、文案格式、评论时序也成了我们要维护的调度状态。
 
 这与两条既有原则冲突：
