@@ -22,16 +22,27 @@ module Sebas
       # 单次扫描：返回 (路径 → 状态指纹) 快照。指纹组合 mtime 与 size——
       # 同毫秒内的连续写入只靠 mtime 分不出（粒度碰撞会漏报变更）。
       def snapshot : Hash(String, Int64)
-        out = {} of String => Int64
-        # Windows 路径的反斜杠在 glob 模式里是转义符——统一正斜杠
-        glob_root = @dir.to_s.tr("\\", "/")
-        Dir.glob("#{glob_root}/**/*").each do |file|
-          next unless File.file?(file)
-          next unless WATCHED_SUFFIX.any? { |suffix| file.ends_with?(suffix) }
-          info = File.info(file)
-          out[file] = info.modification_time.to_unix_ms ^ info.size
+        acc = {} of String => Int64
+        collect(@dir, acc)
+        acc
+      end
+
+      # 字面递归遍历（#314 review）：不用 Dir.glob——模式串里反斜杠是
+      # 转义符（Windows 路径整树匹配为空），目录名中的 [1]、* 等还会被
+      # 当成字符集/通配。each_child 保留原始路径，跨平台（含 UNC）语义
+      # 一致：给定的就是字面目录，不是模式。
+      private def collect(dir : Path, acc : Hash(String, Int64)) : Nil
+        Dir.each_child(dir.to_s) do |child|
+          p = dir / child
+          if Dir.exists?(p)
+            collect(p, acc)
+          elsif WATCHED_SUFFIX.any? { |suffix| child.ends_with?(suffix) } && File.file?(p)
+            info = File.info(p)
+            acc[p.to_s] = info.modification_time.to_unix_ms ^ info.size
+          end
         end
-        out
+      rescue File::NotFoundError
+        # 子树在读间隙被删：跳过（快照反映当前可见状态）
       end
 
       # 对比两次快照，返回变更（新增/修改/删除）的相对路径列表。

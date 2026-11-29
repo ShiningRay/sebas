@@ -152,17 +152,32 @@ module Sebas
         return [] of String unless Dir.exists?(root)
         refs = [] of String
         tokens = ["plugin:#{id}", "plugins.#{id}"]
-        # Windows 路径的反斜杠在 glob 模式里是转义符——统一正斜杠
-        glob_root = root.to_s.tr("\\", "/")
-        Dir.glob("#{glob_root}/**/*.yaml").each do |file|
-          next unless File.file?(file)
+        yaml_files = [] of Path
+        each_yaml_under(root, yaml_files)
+        yaml_files.each do |file|
           text = File.read(file, encoding: "UTF-8")
           next unless tokens.any? { |token| text.includes?(token) }
           text.each_line do |line|
-            refs << "#{Path[file].relative_to(root)}: #{line.strip[0, 80]}" if tokens.any? { |token| line.includes?(token) }
+            refs << "#{file.relative_to(root)}: #{line.strip[0, 80]}" if tokens.any? { |token2| line.includes?(token2) }
           end
         end
         refs.first(10)
+      end
+
+      # 字面递归收集 yaml（#314 review）：root 不进 glob 模式——POSIX
+      # 目录名中的反斜杠/元字符与 Windows UNC 根都会被 glob 改写语义，
+      # 漏检等于引用守卫失效后误删插件代码。
+      private def each_yaml_under(dir : Path, acc : Array(Path)) : Nil
+        Dir.each_child(dir.to_s) do |child|
+          p = dir / child
+          if Dir.exists?(p)
+            each_yaml_under(p, acc)
+          elsif child.ends_with?(".yaml") && File.file?(p)
+            acc << p
+          end
+        end
+      rescue File::NotFoundError
+        # 子树在读间隙被删：跳过（同「服务只认可见文件」口径）
       end
 
       def list : Array(NamedTuple(id: String, versions: Array(String), active: String?, enabled: Bool,
