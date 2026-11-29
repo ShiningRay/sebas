@@ -232,24 +232,34 @@ module SebasAgents
         return ["verify_pre", "有 #{pr.unresolved_threads.length} 条未解决 review thread"]
       end
 
-      # BEHIND 必须先 update-branch 再核验（#221 §3）：main 前进后 PR 的 CI 与
-      # 独立核验跑的都是旧 base，直接合并等于把未在新 base 上验证过的结论合进去。
-      # `gh pr update-branch` 会改写 head，所以这一步之后必须重跑 `verify merge --pre`
-      # 与独立核验——新 head 在下一轮快照里自然落到 verify_pre，不复用旧结论。
+      # BEHIND 的旧 base 结果不能阻塞 update_branch；更新后新 head 会重新
+      # 跑必检与独立核验，旧 SKIPPED 不会因此变成通过。
       if pr.merge_state_status == "BEHIND"
         return ["update_branch", "PR ##{pr.number} 落后于 main，先 gh pr update-branch，之后必须重跑 verify merge --pre 与独立核验"]
       end
 
+      # 先区分真实失败/未完成，再检查缺失或 SKIPPED：后者不能替代前者，
+      # 也不能把「spec 没跑」笼统降级为 mergeStateStatus 非 CLEAN。
       if pr.pending_checks.any?
         return ["verify_pre", "仍有未完成的检查"]
       end
 
-      # 只有 CLEAN 才能合并。BEHIND 已在上方分流；DIRTY（有冲突）、BLOCKED
-      # （缺必需审批或分支保护未满足）、UNKNOWN（GitHub 还在算）都不能当成
-      # 「可合并」——放过去等于让 `queue --apply` 去碰一个必然失败的合并。
-      unless pr.merge_state_status == "CLEAN"
+      # 必检 SKIPPED 不是通过，尤其旧 await-review 失败导致 spec/ameba 未跑时。
+      # 必须先于 mergeStateStatus 判断，避免把「测试根本没跑」写成非 CLEAN。
+      skipped = AdvisoryChecks.skipped_required(pr.gate_checks)
+      unless skipped.empty?
+        return ["verify_pre", "确定性必检被跳过，未实际执行：#{skipped.join("、")}"]
+      end
+      unsatisfied = AdvisoryChecks.unsatisfied_required(pr.gate_checks)
+      unless unsatisfied.empty?
+        return ["verify_pre", "确定性必检未实际成功：#{unsatisfied.join("、")}"]
+      end
+
+      # UNSTABLE 只表示有非必检失败；前面已逐项验证真实必检，不能因此
+      # 等 CodeRabbit。BEHIND/DIRTY/BLOCKED/UNKNOWN 仍须各自处理。
+      unless AdvisoryChecks.merge_state_gate_open?(pr)
         return ["verify_pre",
-          "PR ##{pr.number} 的合并状态是 #{pr.merge_state_status.inspect}，只有 CLEAN 才可合并" \
+          "PR ##{pr.number} 的合并状态是 #{pr.merge_state_status.inspect}，仅 CLEAN 或必检全部成功的 UNSTABLE 可继续" \
           "（DIRTY=有冲突需先解决；BLOCKED=缺审批或分支保护未满足）"]
       end
 

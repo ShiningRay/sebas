@@ -27,8 +27,24 @@ class CoderabbitConfigTest < Minitest::Test
     assert_equal "zh-CN", config["language"]
   end
 
-  def test_review_profile_is_valid
-    assert_includes %w[quiet chill assertive], config.dig("reviews", "profile")
+  def test_review_profile_is_quiet
+    assert_equal "quiet", config.dig("reviews", "profile")
+  end
+
+  def test_review_is_advisory_and_cannot_write_changes
+    reviews = config["reviews"]
+    assert_equal false, reviews["request_changes_workflow"]
+    assert_equal false, reviews.dig("auto_approvals", "enabled")
+    %w[docstrings unit_tests simplify autofix fix_ci resolve_merge_conflict].each do |feature|
+      assert_equal false, reviews.dig("finishing_touches", feature, "enabled"),
+        "#{feature} 不得自动修改 PR"
+    end
+  end
+
+  def test_prompt_forbids_style_noise_and_gate_claims
+    tone = config["tone_instructions"]
+    assert_match(/不评论格式/, tone)
+    assert_match(/不得声称它能阻断 CI 或合并/, tone)
   end
 
   def test_path_instructions_cover_critical_dirs
@@ -73,12 +89,12 @@ class CoderabbitConfigTest < Minitest::Test
   end
 
   def test_incremental_review_enabled
-    # 仓库流程依赖每推一个 commit 重新审来收敛 thread。
+    # 每个新 commit 都可得到建议，但不构成 CI 依赖。
     assert_equal true, config.dig("reviews", "auto_review", "auto_incremental_review")
   end
 
   def test_auto_pause_threshold_disabled
-    # 默认 5 会在达到阈值后暂停自动审阅，与「push 后等再扫」冲突。
+    # 0 表示不按 commit 数自动暂停；仍不影响合并条件。
     assert_equal 0, config.dig("reviews", "auto_review", "auto_pause_after_reviewed_commits")
   end
 

@@ -32,7 +32,7 @@
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
-| [ai-code-review-principles.md](proposals/ai-code-review-principles.md) | 117 | AI code review：建议、确定性验证与人工裁决分离（#317 draft，未改变现行门禁） |
+| [ai-code-review-principles.md](proposals/ai-code-review-principles.md) | 124 | AI code review：建议、确定性验证与人工裁决分离（#317 accepted，#319 实施中） |
 | [sebas-home.md](proposals/sebas-home.md) | 109 | `~/.sebas` / `SEBAS_HOME` 应用根目录与测试主目录隔离（#274 accepted-design，M5 待实现） |
 | [interactive-setup.md](proposals/interactive-setup.md) | 228 | 交互式初始化：Provider + Agent + 本地 TUI 首次配置（#145） |
 | [tui-conversational-console.md](proposals/tui-conversational-console.md) | — | 对话式 TUI：本地 channel、控制命令与审批交互（M6.5） |

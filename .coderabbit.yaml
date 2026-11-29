@@ -4,20 +4,9 @@
 # 依据：AGENTS.md（代码约定 / 质量门禁 / 安全红线）、
 #       docs/design/process/implementer-loop.md（验收契约）。
 #
-# 注意：本文件只影响 review 的**提示质量**，不构成门禁。
-# 真正的门禁是 CI 六项必检（spec×3 / ameba / verify / await-review）+ `verify merge --pre`。
-#
-# 门闸约定：CI 的 `await-review` 会等本 App 在 PR head 上的 check run 收尾；
-# 收尾后读本轮 review 正文里的 `Actionable comments posted: N`，N>0 就判整改、
-# 矩阵不跑、job 变红（见 docs/design/process/development-workflow.md §4）。
-# 因此这里的行为会直接影响 PR 的等待与放行：
-#   - `reviews.auto_review.drafts: false` —— draft PR 永远等不到审查，
-#     门闸靠 fail-open 放行（tools/await_review.rb 先判 draft 再等）。
-#   - 若把某项检查从 App 侧配成 skip，对应 PR 会等到超时才放行。
-#   - `path_filters` 把改动全排除时同样不会产生 check run，走超时放行。
-#   - **本文件改掉了 actionable 文案措辞**（如不再写 `Actionable comments posted: N`），
-#     门闸会当作「无整改项」放行——改措辞时请同步 tools/await_review.rb 的正则。
-#   - 用 thread 手动 resolve 不会绕开门闸：判定看的是 review 正文，不是 thread 状态。
+# 本文件只提供 advisory review（#317）：不影响 CI 触发、必检或合并条件。
+# 确定性质量门仍为 spec×3 / ameba / verify / docs-check 与 `verify merge --pre`。
+# bot 不出结果、超时、故障或评论数量均不改变上述判定；不得自动写代码或批准合并。
 version: 2
 
 language: zh-CN
@@ -26,10 +15,29 @@ language: zh-CN
 tone_instructions: |
   本仓库的约定优先于通用最佳实践。遇到与仓库约定冲突的建议时不要提。
   同一类问题的多个实例请合并成一条意见，不要分散成多条。
+  不评论格式、缩进、引号、换行或孤立命名；不提出无关重构或假设性需求。
+  只报告能定位到具体行为、边界条件、安全缺陷或测试缺口的问题。
+  你的意见仅作建议，不得声称它能阻断 CI 或合并。
 
 reviews:
-  # chill：只报值得改的，不做无差别挑刺。
-  profile: chill
+  # quiet：重要问题行内提示，其余归并到摘要，避免制造合并噪声。
+  profile: quiet
+  request_changes_workflow: false
+  auto_approvals:
+    enabled: false
+  finishing_touches:
+    docstrings:
+      enabled: false
+    unit_tests:
+      enabled: false
+    simplify:
+      enabled: false
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
 
   high_level_summary: true
   review_status: true
@@ -37,10 +45,9 @@ reviews:
 
   auto_review:
     enabled: true
-    # 每推一个新 commit 重新审。仓库流程依赖这一点来收敛 review thread。
+    # 每个新 commit 都可获得建议；CI 与合并不等待它。
     auto_incremental_review: true
-    # 默认值是 5：达到阈值后自动暂停，与「push 后等再扫」的流程冲突。
-    # 0 表示不自动暂停。
+    # 默认值是 5：达到阈值后自动暂停，0 表示不自动暂停。
     auto_pause_after_reviewed_commits: 0
     drafts: false
 
@@ -91,12 +98,7 @@ reviews:
       instructions: |
         这是 Agent 流程工具，与角色契约强绑定。请特别关注：
         1. **fail-closed**：元数据缺失、身份不可信、结构非法时必须拒绝执行，
-           不得静默放行或降级为「跳过」。**例外**：`tools/await_review.rb` 是
-           CI 门闸，按 development-workflow.md §4 分两段：排序阶段故意 fail-open
-           （缺环境变量、读接口失败、审查方不出结果、读不到 review 时返回 0 并打
-           warning 是**预期行为**）；整改阶段是真判定（review 里
-           `Actionable comments posted: N` 且 N>0 时返回 1，矩阵不跑）。
-           **不要**把它改成全程 fail-closed，也不要建议去掉整改判定。
+           不得静默放行或降级为「跳过」。
         2. **幂等**：重复运行不得产生重复写入（评论、正文块、标签）。
         3. **测试**：新增分支应有对应用例；断言要能真正区分行为差异。
         4. 注释用中文，且解释「为什么」而非复述代码。
