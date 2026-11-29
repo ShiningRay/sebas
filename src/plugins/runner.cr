@@ -109,13 +109,14 @@ module Sebas
         multi = plugin.manifest.features.try(&.includes?(MultiFile::MULTI_FILE_FEATURE))
         return Prelude.compose(source) unless multi
 
-        files = {"plugin.rb" => source} of String => String
-        lib_root = plugin.dir / MultiFile::LIB_DIR
-        if Dir.exists?(lib_root)
-          walk_lib(lib_root, lib_root, files)
-        end
-        order = MultiFile.closure(files, MultiFile::ENTRY, Path["."])
-        libs = order.reject { |file_name| file_name == MultiFile::ENTRY }
+        # 键空间 = 包根相对 posix 路径（与安装期闭包、resolve_require 一致）。
+        # 入口取 manifest.entrypoint 的相对键；非入口键的内容从盘读。
+        entry_rel = ::Sebas::Plugins::MultiFile.posix_key(
+          plugin.entry_file.relative_to(plugin.dir).to_s)
+        files = {entry_rel => source} of String => String
+        walk_lib(plugin.dir, plugin.dir, files)
+        order = MultiFile.closure(files, entry_rel, Path["."])
+        libs = order.reject { |file_name| file_name == entry_rel }
           .map { |file_name| {file_name, MultiFile.strip_requires(files[file_name])} }
         Prelude.compose(MultiFile.strip_requires(source), libs)
       end

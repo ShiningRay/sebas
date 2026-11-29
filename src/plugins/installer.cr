@@ -147,7 +147,8 @@ module Sebas
           names.each do |name|
             files[name] = File.read(staging / name, encoding: "UTF-8")
           end
-          MultiFile.closure(files, "plugin.rb", Path["."])
+          entry_name = manifest.entrypoint || MultiFile::ENTRY
+          MultiFile.closure(files, entry_name, Path["."])
         end
 
         versions_dir = @root / "installed" / manifest.id / "versions"

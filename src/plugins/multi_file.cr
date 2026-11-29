@@ -147,7 +147,9 @@ module Sebas
       # 合成前剥离入口的 require_relative 行：依赖已由宿主按闭包序内联，
       # mruby 侧无 require_relative 语义。
       def strip_requires(source : String) : String
-        source.lines.reject(&.strip.starts_with?("require_relative")).join("\n") + "\n"
+        # 只剥「字面量加载语句」（与 parse_requires 同口径）：同前缀的
+        # 变量赋值（require_relative_options = 1）不是加载语句，必须保留
+        source.lines.reject(&.strip.match(/\Arequire_relative\s+["']/)).join("\n") + "\n"
       end
     end
   end

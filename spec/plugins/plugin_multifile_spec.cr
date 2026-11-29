@@ -137,11 +137,10 @@ describe "Package 多文件门控（演进 P1）" do
       write_file(src, "lib/util.rb", "UTIL")
       write_file(src, "lib/notes.txt", "TXT")
       pkg = tmp / "m.sebas-plugin"
-      ::Sebas::Plugins::Package.pack(src, pkg)
-      names = ::Sebas::Plugins::Package.validate_names(pkg, multi_file: true)
-      names.any?(&.starts_with?("lib/")).should be_true
-      names.any?(&.ends_with?(".txt")).should be_false
+      ex_txt = expect_raises(::Sebas::Plugins::PackageError) { ::Sebas::Plugins::Package.pack(src, pkg) }
+      ex_txt.message.to_s.should contain("lib/notes.txt")
 
+      # 未知特性 fail-closed：pack 与 install 两侧都拒（一致性，#324 七轮）
       manifest_bad = {
         schema_version: 1,
         id:             "multi",
@@ -152,7 +151,21 @@ describe "Package 多文件门控（演进 P1）" do
       }.to_json
       write_file(src, "manifest.json", manifest_bad)
       pkg_bad = tmp / "bad.sebas-plugin"
-      ::Sebas::Plugins::Package.pack(src, pkg_bad)
+      ex_bad = expect_raises(::Sebas::Plugins::PackageError) { ::Sebas::Plugins::Package.pack(src, pkg_bad) }
+      ex_bad.message.to_s.should contain("unsupported package features")
+      # install 侧防线（纵深）：手工绕过 pack 构造带未知特性的包，安装仍拒
+      manifest_bad = {
+        schema_version: 1,
+        id:             "multi",
+        version:        "1.0.0",
+        api_version:    "1",
+        entrypoint:     "plugin.rb",
+        features:       ["multi-file-v1", "native-ext-v9"],
+      }.to_json
+      Compress::Zip::Writer.open(pkg_bad) do |zip|
+        zip.add("manifest.json", manifest_bad.to_slice)
+        zip.add("plugin.rb", "ENTRY".to_slice)
+      end
       ex = expect_raises(::Sebas::Plugins::InstallError) { svc.install(pkg_bad.to_s) }
       ex.message.to_s.should contain("unsupported package features")
     end

@@ -37,6 +37,7 @@ module Sebas
           raise PackageError.new("absolute path rejected: #{name.inspect}") if name.starts_with?('/') || name.starts_with?('\\')
           raise PackageError.new("path traversal rejected: #{name.inspect}") if name.includes?("..")
           raise PackageError.new("path separator rejected: #{name.inspect}") if name.includes?('\\')
+          raise PackageError.new("dot segment rejected: #{name.inspect}") if name.split("/")[1..].includes?(".")
           # 白名单大小写变体（PLUGIN.RB 之于 plugin.rb）优先按大小写变体
           # 拒绝——大小写不敏感文件系统上它是同一文件的双重条目。
           if !WHITELIST.includes?(name) && WHITELIST.any? { |whitelisted| whitelisted.downcase == name.downcase }
@@ -135,6 +136,10 @@ module Sebas
         manifest_text = File.read(dir / MANIFEST_ENTRY)
         manifest = Manifest.parse(manifest_text)
         multi_file = (manifest.features || [] of String).includes?(MultiFile::MULTI_FILE_FEATURE)
+        # 未知特性在 pack 期即拒绝（否则产物对所有宿主都不可用，开发者
+        # 要到安装期才发现错误）
+        unknown_features = (manifest.features || [] of String) - MultiFile::SUPPORTED_FEATURES
+        raise PackageError.new("unsupported package features: #{unknown_features.join(", ")}") if unknown_features.present?
         # §2.4：开发目录出现 lib/ 但 manifest 未声明多文件特性 → 拒绝打包
         # （静默丢弃 lib 后只执行入口 = 旧宿主忽略 lib 的禁止语义）
         if !multi_file && present.any? { |candidate| lib_rb?(candidate) }
@@ -145,7 +150,7 @@ module Sebas
         dev_only = ->(file_name : String) { file_name.starts_with?("spec/") || file_name.starts_with?("examples/") }
         unknown = present.reject do |file_name|
           WHITELIST.includes?(file_name) || dev_only.call(file_name) ||
-            (multi_file && file_name.starts_with?("lib/"))
+            (multi_file && lib_rb?(file_name))
         end
         raise PackageError.new("non-whitelist files rejected: #{unknown.join(", ").inspect}") unless unknown.empty?
         packable = present.select do |file_name|
