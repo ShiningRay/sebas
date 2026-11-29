@@ -177,7 +177,7 @@ module Sebas
         Dir.each_child(dir.to_s) do |child|
           p = dir / child
           begin
-            next if File.info(p, follow_symlinks: false).type.symlink?
+            next if File.symlink?(p)
             if Dir.exists?(p)
               each_yaml_under(p, acc, visited)
             elsif child.ends_with?(".yaml") && File.file?(p)
