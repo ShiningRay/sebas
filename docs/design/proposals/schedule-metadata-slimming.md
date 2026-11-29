@@ -62,6 +62,24 @@ Verifier 不变；per-coordinator capacity 与 assignee 分区归 #333，本文�
 - 同机双 coordinator 实测（2026-11-30，离线快照）：分区隔离（alice 看到自己的卡、
   bob 被排除并选无主卡）、错误映射与缺 env 的 claim 均 fail-closed。
 
+## 3.5 收口审计（#334，2026-11-30 回填）
+
+- **全仓只读扫描**：open 卡带 Automation 的 59 张——51 张 work_package（零 kind
+  label）、8 张恰一个 kind label；多 label、legacy `kind`/`depends_on` 残留、
+  非空 `external` 残留均为 **0**。policy/lib 无整数 `depends_on`、`gate:`、
+  `external:` 活跃读取（枚举码字符串与提示文案除外）。
+- **行为实证**：M5 单源链真实合并七轮（#336/#337/#338/#339/#342/#343/#344）
+  全部经新队列与 main 必需检查等待器；`not_planned` 负向（#331 临时卡实测，
+  验证对象已清理留回执）；跨期闭包（M6 卡 ← M5 卡的 blocked_by 边随 #332
+  回填并回读）；容量隔离与 scope 冲突（#333 同机双 coordinator 离线实测）。
+- **分流复核（live）**：`next` 排除 tracking（`kind=tracking`）、proposal
+  （`proposal 不进入 Implementer 选卡`）；`claim 77` 正确阻塞于在途 #334。
+- **未验证项**：M6/M7/M8 各期的边在各自 milestone 激活前未经真实调度验证
+  （激活前应跑 `tools/check_card_metadata.rb` 逐卡自检）；assignee 分区的
+  双人真实并行尚未发生（单 coordinator 环境，逻辑由固定快照测试锁定）。
+- **迁移清单**：#331 审计 JSON（168 张卡双读结果）与 #332 回填记录在
+  PR #342/#343/#344 描述留档；本节数字为终态复核。
+
 ## 4. 与其他工作包的边界
 
 - **#332**：#70 的 `external:8` 迁为真实前置 #4/#5；M6/M7/M8 欠账盘点与建卡硬校验。

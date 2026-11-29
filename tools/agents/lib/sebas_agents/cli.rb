@@ -1474,7 +1474,7 @@ end
       claimable = issue.with(automation: automation)
       unless claimable.scheduled? || claimable.small_fix?
         return Model::Evaluation.new(status: "invalid",
-          reasons: ["##{issue.number} 无 milestone 且不是独立小修（需 type=Task、kind=work_package、depends_on=[]），不可认领"])
+          reasons: ["##{issue.number} 无 milestone 且不是独立小修（需 type=Task、无 kind label、原生无前置），不可认领"])
       end
 
       nil
