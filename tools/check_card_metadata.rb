@@ -33,13 +33,26 @@ class CheckCardMetadata
     labels = @raw.fetch("labels").map { |item| item["name"] }
     kind_labels = labels.select { |item| item.start_with?("kind:") }
 
+    # Proposal 分流前置（#343 review）：proposal 卡不得携带 work_package
+    # Automation；无 Automation 的 proposal 卡是合法形态，不算缺块。
+    if labels.include?("proposal")
+      block = extract_automation(@raw["body"].to_s)
+      if block && !block.key?("kind")
+        @problems << "proposal 卡不得携带 work_package Automation 块"
+      elsif block && block["kind"] == "work_package"
+        @problems << "proposal 卡不得携带 work_package Automation 块"
+      end
+      puts JSON.pretty_generate({"issue" => @number, "ok" => @problems.empty?,
+        "kind" => kind_labels, "problems" => @problems})
+      return @problems.empty? ? 0 : 1
+    end
+
     block = extract_automation(@raw["body"].to_s)
     if block.nil?
       @problems << "缺 Automation 块（工作包必须携带 order/external 元数据）"
     else
       check_shape(block)
       check_kind(kind_labels, owner, name)
-      check_proposal分流(labels)
       check_edges(owner, name)
     end
 
@@ -88,12 +101,6 @@ class CheckCardMetadata
     @problems << "kind label #{label} 未在仓库 label 清单中定义" unless repo_labels.include?(label)
   end
 
-  def check_proposal分流(labels)
-    return unless labels.include?("proposal")
-
-    block = extract_automation(@raw["body"].to_s)
-    @problems << "proposal 卡不得携带 work_package Automation 块" if block && !block.key?("kind")
-  end
 
   # 正文「依赖卡：」声明与原生 blocked_by 双向一致（写边回读的落地检查）。
   # 正文里没有依赖卡声明而原生有边 → 提示补正文；反之 → 提示补边。
@@ -152,7 +159,7 @@ class CheckCardMetadata
 
     JSON.parse(match[1])
   rescue JSON::ParserError
-    @problems << "automation 块 JSON 解析失败"
+    @problems << "automation 块存在但 JSON 非法：须人工修复（不能当缺块处理）"
     nil
   end
 

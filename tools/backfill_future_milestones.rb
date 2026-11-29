@@ -75,12 +75,17 @@ class BackfillFutureMilestones
     block = extract_automation(body)
 
     if block && !block.key?("depends_on") && !block.key?("kind")
-      # 已是新形态：校验一致即可。
+      # 已是新形态：order/external/kind label 全部校验后才算 unchanged
+      # （#343 review：只对 order 会漏掉缺 kind label 的期父卡与非空 external 残留）。
       unless block["order"] == order
         raise "已迁移卡 order 与目标不一致：##{number} 现为 #{block["order"].inspect}，目标 #{order.inspect}"
       end
+      if Array(block["external"]).any?
+        raise "已迁移卡仍含非空 external：##{number} #{block["external"].inspect}（#332 起字段退场）"
+      end
+      verify_kind_label(number, kind, owner: owner, name: name)
       verify_edges(number, deps, owner: owner, name: name)
-      @results << Result.new(number, "unchanged", "已是新形态，边已回读一致")
+      @results << Result.new(number, "unchanged", "已是新形态，kind label 与边均一致")
       return
     end
 
@@ -118,13 +123,15 @@ class BackfillFutureMilestones
     JSON.parse(gh(args))
   end
 
+  # 缺块返回 nil；有块但 JSON 非法抛错——两者语义不同：非法块走「无块」分支
+  # 会先写边再追加第二块，且重跑永远无法恢复（#343 review）。
   def extract_automation(body)
     match = body.match(/^```json automation[ \t]*\n(.*?)^```[ \t]*$/m)
     return nil unless match
 
     JSON.parse(match[1])
   rescue JSON::ParserError
-    nil
+    raise "automation 块存在但 JSON 非法：须人工修复后再回填"
   end
 
   def replace_automation_block(body, new_block)
@@ -176,6 +183,18 @@ class BackfillFutureMilestones
 
     extra = after - deps
     raise "边回读多出：##{number} 多 #{extra.inspect}" unless extra.empty?
+  end
+
+  # kind label 终态校验：目标 label 恰在且无其他 kind label。
+  def verify_kind_label(number, kind, owner:, name:)
+    label = "kind:#{kind}"
+    present = gh_json(["api", "repos/#{owner}/#{name}/issues/#{number}"])
+      .fetch("labels").map { |item| item["name"] }.select { |item| item.start_with?("kind:") }
+    if kind == "work_package"
+      raise "work_package 卡不得带 kind label：##{number} 有 #{present.inspect}" unless present.empty?
+    elsif present != [label]
+      raise "kind label 不符：##{number} 现有 #{present.inspect}，目标 [#{label.inspect}]"
+    end
   end
 
   def add_kind_label(number, kind, owner:, name:)
