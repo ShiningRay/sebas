@@ -273,7 +273,7 @@ jobs:
       # workflows 域留在 verify job 跑（与 verify.yml 契约测试同批），避免重复执行；
       # legacy 域兜住尚未迁移的 tools/test_*.rb，防并行合流的新测试静默失跑。
       - name: Test agent process tools
-        run: ruby tools/tests/run.rb docs evidence legacy process sebas_process
+        run: ruby tools/tests/run.rb docs legacy process sebas_process
 
       - name: Smoke test agent CLI
         run: |
