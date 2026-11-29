@@ -15,8 +15,8 @@
 | 5 | 调度轨 issue #9 WP1/WP2 已合或 admission/envelope 接口冻结（PR #32 已定型 policy/envelope/Store 单事务 admission；fork 入队为调度输入类型扩展——无渠道入站消息、无 sender/peer，Q5 迁就其接口）。注：WP1（contract+migration+纯函数状态机）已随 185e37b 合入 main，开工条件余 WP2 部分待满足 | M4.1 全期（ForkEnvelope 派发路径） | M4.1 开工前 |
 | 6 | M4 语义/架构两提案文档评审（用户过目：fork-join-semantics.md + fork-join-shadow-clone-architecture.md） | M4.0-WP1 定稿 → M4.0-WP2 吸收回写 | M4.0 期内 |
 | 7 | 插件演进 issue #24 启动条件（**引用不并卡**：见 [review/plugin-evolution.md](../review/plugin-evolution.md)；其 P3 常驻 Worker 与模板库仅留交叉引用） | M4.4-WP2 模板库 | 无等待（非阻塞） |
-| 8 | 调度轨 #4/#5 完成或 `admit_session_input`/envelope 接口冻结（现状：store 侧 DDL 与函数已存在但**全仓零调用者**，gateway 未接线 [来源: 仓库:src/platform/store/store.cr:453]；与 E.1#5 同源，此处按提醒投递视角复列） | M5.2-WP2（提醒与工作输入共用 admission） | M5.2 开工前（M5-W4） |
-| 9 | 真实只读测试账户：Google Calendar（OAuth 只读 scope）、Microsoft 365 租户（Graph Calendars.Read + Tasks.Read）、一个 CalDAV 服务端（如 Fastmail/Nextcloud 测试账号） | M6.2 真机段 / M6.4 验收 | **M6 开工前两周**（M6-W1 前） |
+| 8 | 调度轨 #4/#5 完成或 `admit_session_input`/envelope 接口冻结（现状：store 侧 DDL 与函数已存在但**全仓零调用者**，gateway 未接线 [来源: 仓库:src/platform/store/store.cr:453]；与 E.1#5 同源，此处按提醒投递视角复列）。**完成条件（#332，2026-11-30）**：#4/#5 均已 `CLOSED+COMPLETED`，E.1-8 的「调度轨完成」分支按实际引用迁移为 #70 的真实前置 `blocked_by`（原 `automation.external:8` 声明删除）；`admission` 接口冻结分支不再单独跟踪 | M5.2-WP2（提醒与工作输入共用 admission）；**#70（M5.1-WP2）** | 已满足（#4/#5 completed，2026-11-30 核验） |
+| 9 | 真实只读测试账户：Google Calendar（OAuth 只读 scope）、Microsoft 365 租户（Graph Calendars.Read + Tasks.Read）、一个 CalDAV 服务端（如 Fastmail/Nextcloud 测试账号）。**#332（2026-11-30）**：不建调度卡、不写 blocked_by 边；#86 正文已标注「激活本卡前由 Maintainer 确认」 | M6.2 真机段 / M6.4 验收（**#86**） | **M6 开工前两周**（M6-W1 前） |
 | 10 | 承诺与日历语义文档评审（M5.0-WP1 产出 `commitments-calendar-semantics.md`，用户过目） | M5.0-WP2 起全部包 | M5-W1 期内 |
 | 11 | **写权限日历账户**（M7 用，与 E.1#9 的只读账户不通用）：一个专门的 Sebas 日历（Google 或 CalDAV 新建，不复用主日历）+ 该集合写 scope + 一个可清理的撤销验证日历 | M7.1-WP1 真机段 / M7.2 门禁 | **M7 开工前两周**（M7-W1 前） |
 | 12 | Telegram BotFather 注册 2 个 bot（2026-11-26 由 M8 迁入 M3 轨道；尚无独立 issue） | **M3-WP8** | M3-WP8 开工前 |

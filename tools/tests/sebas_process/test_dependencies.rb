@@ -94,14 +94,14 @@ class DependencyReconciliationTest < Minitest::Test
     assert_equal "claim_issue", select(data).action
   end
 
-  # 迁移期 external：数组自身为唯一声明，停止判定并阻塞（#315/#332 迁移）。
-  def test_external_declaration_blocks_pending_migration
+  # external 非空残留判结构非法（#332 起字段退场）。
+  def test_non_empty_external_is_invalid
     data = snapshot(issues: [
       issue(1, body: automation(order: [4, 1], external: ["8"]))
     ])
     action = select(data)
-    assert_equal "blocked", action.action
-    assert_includes action.excluded.map { |e| e["reason"] }.join("；"), "external:8"
+    assert_equal "invalid_plan", action.action
+    assert_includes action.reason, "external 已废除"
   end
 
   # 单卡前置上限 100：超过即依赖图非法（fail-closed）。

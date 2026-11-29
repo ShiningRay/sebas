@@ -108,15 +108,19 @@ class EvidenceGateTest < Minitest::Test
     assert_equal "claim_issue", select(data).action
   end
 
-  # external: 前置声明在迁移（#315/#332）完成前保持阻塞，不再读 Evidence。
-  def test_external_dependency_is_blocked_pending_migration
+  # external 字段已随 #70 迁移退场（#332）：非空残留判结构非法；
+  # 空数组（迁移期历史形态）照常接受。
+  def test_non_empty_external_is_invalid
     data = snapshot(issues: [
       issue(1, body: automation(order: [1], external: ["8"]))
     ])
     action = select(data)
-    assert_equal "blocked", action.action
-    reasons = action.excluded.map { |e| e["reason"] }.join("；")
-    assert_includes reasons, "external:8"
-    assert_includes reasons, "#315/#332"
+    assert_equal "invalid_plan", action.action
+    assert_includes action.reason, "external 已废除"
+  end
+
+  def test_empty_external_is_accepted
+    data = snapshot(issues: [issue(1, body: automation(order: [1], external: []))])
+    assert_equal "claim_issue", select(data).action
   end
 end
