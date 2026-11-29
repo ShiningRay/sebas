@@ -169,9 +169,11 @@ module EvidenceRegister
         out.puts "fail: PR ##{pr_number} 缺确定性必检结果：#{missing.join("、")}"
         return :failed
       end
-      skipped = required_runs.select { |run| run["conclusion"].to_s == "skipped" }
-      unless skipped.empty?
-        out.puts "fail: PR ##{pr_number} 的确定性必检被跳过：#{skipped.map { |r| r["name"] }.join("、")}"
+      unsuccessful = required_runs.reject do |run|
+        run["status"].to_s == "completed" && run["conclusion"].to_s == "success"
+      end
+      unless unsuccessful.empty?
+        out.puts "fail: PR ##{pr_number} 的确定性必检未实际成功：#{unsuccessful.map { |r| r["name"] }.join("、")}"
         return :failed
       end
 

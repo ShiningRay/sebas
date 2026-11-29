@@ -120,6 +120,15 @@ class MergeQueueTest < Minitest::Test
     assert_equal "merge", queue.step
   end
 
+  def test_behind_pr_updates_before_assessing_stale_required_results
+    skipped = {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SKIPPED"}
+    prs = [pr(number: 50, issue: 1, merge_state: "BEHIND", checks: [skipped])]
+    prs.first["checks"].reject! { |check| check["name"] == "verify" }
+    queue = plan([lease(issue: 1, pr: 50)], prs)
+    assert_equal "update_branch", queue.step
+    assert_includes queue.blocked_by, "重跑 verify merge --pre"
+  end
+
   def test_unresolved_threads_block_at_verify
     prs = [pr(number: 50, issue: 1, threads: [{"isResolved" => false}])]
     queue = plan([lease(issue: 1, pr: 50)], prs)

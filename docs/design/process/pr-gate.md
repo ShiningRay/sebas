@@ -44,7 +44,8 @@ CodeRabbit：独立给出 advisory 评论，不进入依赖图
 文档与锚点检查不跳过。CodeRabbit 不再决定这些 job 是否启动。
 
 分支保护必检由 Maintainer 在仓库设置中维护，当前为 spec×3、ameba、verify；
-`await-review` 已移除。其他保护（strict、squash-only、conversation resolution、enforce admins）不因本文放宽。
+`await-review` 已移除。仓库允许 squash / rebase，流程默认 squash；strict、squash/rebase、
+conversation resolution、enforce admins 等保护不因本文放宽。
 
 **合并前必须逐项确认必检实际 `SUCCESS`，不能只看 `mergeStateStatus`。** CodeRabbit 的进行中或失败
 可能让 GitHub 返回 `UNSTABLE`，这不等于必检失败；反过来，旧 workflow 里 `await-review` 失败

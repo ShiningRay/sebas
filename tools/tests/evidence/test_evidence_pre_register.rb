@@ -212,7 +212,17 @@ class EvidencePreRegisterTest < Minitest::Test
     fake = pre_fake("GET repos/o/r/commits/head123/check-runs?per_page=100" => skipped)
     code, calls, out = run_pre(fake)
     assert_equal 1, code
-    assert_includes out, "必检被跳过"
+    assert_includes out, "必检未实际成功"
+    assert(calls.none? { |m, _| m == "POST" })
+  end
+
+  def test_pre_register_rejects_neutral_required_check
+    neutral = green_checks
+    neutral["check_runs"].find { |run| run["name"] == "ameba" }["conclusion"] = "neutral"
+    fake = pre_fake("GET repos/o/r/commits/head123/check-runs?per_page=100" => neutral)
+    code, calls, out = run_pre(fake)
+    assert_equal 1, code
+    assert_includes out, "必检未实际成功"
     assert(calls.none? { |m, _| m == "POST" })
   end
 
