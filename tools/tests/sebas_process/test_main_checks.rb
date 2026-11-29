@@ -89,6 +89,55 @@ class MainChecksTest < Minitest::Test
     assert result.green?
   end
 
+  # 同名多份运行取最新（#336 review round 2）：旧失败在前、新成功在后 → green。
+  def test_same_name_latest_run_wins_regardless_of_order_success
+    result = run_check(
+      runs: REQUIRED.map do |name|
+        {"name" => name, "status" => "COMPLETED", "conclusion" => "SUCCESS",
+         "completed_at" => "2026-11-29T09:00:00Z"}
+      end + [
+        {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "FAILURE",
+         "completed_at" => "2026-11-29T10:00:00Z"},
+        {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SUCCESS",
+         "completed_at" => "2026-11-29T11:00:00Z"}
+      ])
+    assert result.green?
+  end
+
+  # 旧成功在前、新失败在后 → failed（顺序反转结论随之反转，不靠数组位置）。
+  def test_same_name_latest_run_wins_regardless_of_order_failure
+    result = run_check(
+      runs: [
+        {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SUCCESS",
+         "completed_at" => "2026-11-29T10:00:00Z"},
+        {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "FAILURE",
+         "completed_at" => "2026-11-29T11:00:00Z"}
+      ])
+    assert_equal "failed", result.state
+    assert_includes result.failed, "ameba"
+  end
+
+  # 时间戳缺失或相同无法定序 → 该必检保持未放行（pending），绝不假绿。
+  def test_same_name_unorderable_timestamps_stay_pending
+    result = run_check(
+      runs: [
+        {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "FAILURE"},
+        {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SUCCESS"}
+      ])
+    assert_equal "pending", result.state
+    assert_includes result.pending, "ameba"
+    refute_includes result.failed, "ameba"
+
+    tied = run_check(
+      runs: [
+        {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "FAILURE",
+         "completed_at" => "2026-11-29T10:00:00Z"},
+        {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SUCCESS",
+         "completed_at" => "2026-11-29T10:00:00Z"}
+      ])
+    assert_equal "pending", tied.state
+  end
+
   # 同名 context 的两路并存时「都须完成」：check run 未完成即 pending，
   # 即使另一路 status 已成功（#336 review：GitHub 要求两路都通过）。
   def test_pending_check_run_keeps_waiting_despite_successful_status
@@ -314,15 +363,43 @@ class GatewayMainChecksVisibilityTest < Minitest::Test
 
   def test_fetch_commit_required_checks_is_public_on_real_gateway
     gateway = SebasAgents::GithubGateway.new(ScriptRunner.new([
-      {"contexts" => ["ameba"]},                      # 分支保护必检
-      {"check_runs" => []},                           # check-runs
-      {"statuses" => []},                             # combined status
+      {"contexts" => ["ameba"]},                                        # 分支保护必检
+      {"total_count" => 1, "check_runs" => [{"name" => "ameba"}]},      # check-runs 第 1 页
+      {"total_count" => 0, "statuses" => []},                           # combined status 第 1 页
       {"commit" => {"committer" => {"date" => "2026-11-29T11:00:00Z"}}} # commit
     ]), repo: "o/r")
 
     data = gateway.fetch_commit_required_checks(SHA)
     assert_equal ["ameba"], data["required"]
     assert_equal "2026-11-29T11:00:00Z", data["commit_date"]
+    assert_equal 1, data["check_runs"]["check_runs"].length
+  end
+
+  # 分页收齐（#336 review round 2）：两页 check-runs 全量收集。
+  def test_fetch_collects_all_pages
+    page1 = {"total_count" => 101, "check_runs" => Array.new(100) { |i| {"name" => "c#{i}"} }}
+    page2 = {"total_count" => 101, "check_runs" => [{"name" => "c100"}]}
+    gateway = SebasAgents::GithubGateway.new(ScriptRunner.new([
+      {"contexts" => ["ameba"]}, page1, page2,
+      {"total_count" => 0, "statuses" => []},
+      {"commit" => {"committer" => {"date" => ""}}}
+    ]), repo: "o/r")
+
+    data = gateway.fetch_commit_required_checks(SHA)
+    assert_equal 101, data["check_runs"]["check_runs"].length
+  end
+
+  # 收齐数量与 total_count 不符 → 拒绝判定（fail-closed，不产出不完整清单）。
+  def test_truncated_collection_is_refused
+    gateway = SebasAgents::GithubGateway.new(ScriptRunner.new([
+      {"contexts" => ["ameba"]},
+      {"total_count" => 3, "check_runs" => [{"name" => "a"}]}, # 声称 3 项实给 1 项且未满页
+      {"commit" => {"committer" => {"date" => ""}}}
+    ]), repo: "o/r")
+
+    assert_raises SebasAgents::CommandError do
+      gateway.fetch_commit_required_checks(SHA)
+    end
   end
 
   def test_fetch_main_sha_is_public_and_fresh

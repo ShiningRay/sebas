@@ -31,6 +31,11 @@ module SebasAgents
       failure error cancelled timed_out action_required startup_failure stale
     ].freeze
 
+    # 无法定序的哨兵（同名多份运行时间戳缺失/相同，#336 review round 2）：
+    # 结论与成功判定都不成立，必检停在 pending（可观察、可超时、可人工
+    # 恢复），绝不产出假绿。
+    AMBIGUOUS = {"ambiguous" => true}.freeze
+
     Result = Data.define(:state, :reason, :pending, :failed, :missing) do
       def green?
         state == "green"
@@ -103,16 +108,49 @@ module SebasAgents
     # 数据形状守卫：响应必须给出数组，节点必须有非空标识（check runs 认
     # `name`，commit statuses 认 `context`），否则丢弃该节点。整体形状非法时
     # 返回空表——全部必检视为 missing，走 pending/timeout 分支。
+    #
+    # 同名多份运行（重跑/旧 suite 残留，#336 review round 2）：按时间戳取
+    # 最新，不依赖数组顺序；时间戳缺失或相同无法定序时用 AMBIGUOUS 哨兵
+    # 占位（既非成功也非终败），该必检保持未放行状态。
     def index(payload, key, id_field)
       nodes = payload.is_a?(Hash) ? payload[key] : nil
-      Array(nodes).filter_map do |node|
+      return {} unless nodes.is_a?(Array)
+
+      nodes.each_with_object({}) do |node, by_id|
         id = node.is_a?(Hash) ? node[id_field] : nil
         next unless id.is_a?(String) && !id.empty?
 
-        [id, node]
-      end.to_h
+        by_id[id] = newer_of(by_id[id], node)
+      end
     rescue StandardError
       {}
+    end
+
+    # 比较两份同名运行，返回较新者。时间戳来源：check runs 认
+    # completed_at/started_at，commit status 认 updated_at/created_at。
+    def newer_of(current, node)
+      return node if current.nil?
+
+      a = stamp_of(current)
+      b = stamp_of(node)
+      return AMBIGUOUS if a.nil? && b.nil?
+      return current if b.nil?
+      return node if a.nil?
+      return node if b > a
+      return current if a > b
+
+      AMBIGUOUS # 时间戳相同无法定序：保持未放行
+    end
+
+    def stamp_of(entry)
+      return nil unless entry.is_a?(Hash)
+
+      raw = entry["completed_at"] || entry["updated_at"] || entry["started_at"] || entry["created_at"]
+      return nil if raw.nil? || raw.to_s.empty?
+
+      Time.iso8601(raw.to_s)
+    rescue ArgumentError
+      nil
     end
 
     # check runs 写 conclusion，commit status 写 state；统一小写返回。

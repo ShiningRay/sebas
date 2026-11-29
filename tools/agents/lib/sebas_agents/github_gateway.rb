@@ -847,14 +847,50 @@ end
           command: ["gh", "api", "branches/main/protection"])
       end
 
-      check_runs = @runner.json!("gh", "api", "repos/#{@repo}/commits/#{sha}/check-runs?per_page=100")
-      statuses = @runner.json!("gh", "api", "repos/#{@repo}/commits/#{sha}/status")
+      check_runs = fetch_commit_checks_page(sha, "check-runs?per_page=100", "check_runs")
+      statuses = fetch_commit_checks_page(sha, "status?per_page=100", "statuses")
       commit = @runner.json!("gh", "api", "repos/#{@repo}/commits/#{sha}")
       commit_date = commit.is_a?(Hash) ? commit.dig("commit", "committer", "date").to_s : ""
       {"required" => required["contexts"].map(&:to_s),
-       "check_runs" => check_runs,
-       "statuses" => statuses,
+       "check_runs" => {"check_runs" => check_runs},
+       "statuses" => {"statuses" => statuses},
        "commit_date" => commit_date}
+    end
+
+    # 收齐检查集合的全部页（#336 review round 2：单页截断会假绿——某必检的
+    # 失败结果落在第二页时，第一页索引把它当缺失，串行点被错误解除）。
+    # 两个端点都是 total_count + 数组的包装结构：逐页 per_page=100 收集，
+    # 收完以 total_count 对账，对不上即抛错拒绝判定（fail-closed，不产出
+    # 不完整清单）。
+    def fetch_commit_checks_page(sha, suffix, key)
+      separator = suffix.include?("?") ? "&" : "?"
+      items = []
+      total = nil
+      page = 1
+      loop do
+        payload = @runner.json!("gh", "api",
+          "repos/#{@repo}/commits/#{sha}/#{suffix}#{separator}page=#{page}")
+        unless payload.is_a?(Hash) && payload[key].is_a?(Array) && payload["total_count"].is_a?(Integer)
+          raise CommandError.new("commit 检查集合（#{key}）第 #{page} 页缺 total_count 或结构非法：#{payload.inspect[0, 160]}",
+            command: ["gh", "api", "commits/#{sha}/#{suffix}"])
+        end
+
+        items.concat(payload[key])
+        total = payload["total_count"]
+        break if payload[key].length < 100
+        break if items.length >= total
+
+        page += 1
+        if page > MAX_PAGES
+          raise CommandError.new("commit 检查集合（#{key}）分页超过 #{MAX_PAGES} 页",
+            command: ["gh", "api", "commits/#{sha}/#{suffix}"])
+        end
+      end
+      unless items.length == total
+        raise CommandError.new("commit 检查集合（#{key}）收齐 #{items.length} 项与 total_count=#{total} 不符，拒绝产出不完整清单",
+          command: ["gh", "api", "commits/#{sha}/#{suffix}"])
+      end
+      items
     end
 
     # 合并门禁专用 main tip 读取（#336 review）：main_sha 走缓存（快照语义
