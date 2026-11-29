@@ -5,6 +5,7 @@
 
 ## [Unreleased]
 
+- **受控多文件包（插件演进 P1）**（M4x，[#25](https://github.com/ShiningRay/sebas/issues/25)）：manifest 声明 `features: ["multi-file-v1"]` 后包根白名单扩展 `lib/**/*.rb`；静态 require_relative 闭包安装期校验（缺失/成环/越界/动态加载 fail-closed）；运行时宿主按闭包序内联、剥离 require_relative（mruby 无该语义）；lib/ 未声明特性与未知特性均拒绝；开发仓库 spec/、examples/ 不进包。(#25)
 - **`.sebas-plugin` 包格式与插件生命周期产品化**（M3-WP6，[#18](https://github.com/ShiningRay/sebas/issues/18)）：ZIP 包白名单（manifest.json/plugin.rb/README.md，路径穿越/符号链接/大小写变体/额外套件拒绝）、压缩炸弹随解压流式限额、`installed/<id>/versions/` + `current.json` 原子版本指针与 `registry.json`、安装默认禁用（同版本异摘要拒绝、重复安装幂等）、升级只增版本不动指针且保留配置/数据（api 主版本不兼容拒绝、新增 capability 未批准不激活）、不兼容迁移关闸排空在途调用后取检查点（失败恢复检查点解封，不要求 activate）、被引用卸载 fail-closed、默认卸载保留配置/数据、purge 需显式确认；`sebas plugin validate/pack/dev/install/enable/disable/upgrade/activate/rollback/uninstall/list/get` 与管理面共用 PluginService。(#18)
 - **合并队列自动触发（阶段 4）**（M4x-Parallel-WP4，[#222](https://github.com/ShiningRay/sebas/issues/222)）：`queue --auto` 在条件齐备（CI 全绿且 CLEAN、`verify merge --pre` 通过、终验结论为「通过」、Evidence 预登记就位）时自动推进合并链，沿用既有权限模型与合并锁；终验「有条件通过」（verifier 摘要 `unverified>0` 或摘要缺失）恒交 Maintainer；执行失败按 fail-closed 回退，同一张卡自动失败达 2 次停轮，人工成功一步重置；`.github/agents.yml` 新键 `auto_merge_enabled`（缺省 false，关停时行为与阶段 3 一致）；`plan` 输出追加 `merge_queue` 状态。(#222)
 - **修复 Crash-recovery drill 编译在 CI 三平台失败**（[#308](https://github.com/ShiningRay/sebas/issues/308)）：drill 单文件编译子集缺 `plugins/capabilities` 显式 require，gateway_plugins 的类型注解引用未定义类型；补 require、加编译期守卫，release 构建另加 `--error-trace`。(#311)

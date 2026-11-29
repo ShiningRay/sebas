@@ -63,6 +63,11 @@ module Sebas
       # 版本）。缺省 0——首装无历史数据；升级目标版本声明更大值即需迁移。
       getter data_schema : Int32?
 
+      # 包格式能力标识（演进 P1，#25；plugin-evolution §2.4）：多文件包
+      # 必须显式声明 ["multi-file-v1"]，安装器不得按 lib/ 是否出现静默
+      # 猜测；宿主不认识的特性 fail-closed。
+      getter features : Array(String)?
+
       # 宿主支持的插件 API 主版本（§12.6：api_version 为主版本兼容契约）。
       SUPPORTED_API_MAJOR = "1"
 

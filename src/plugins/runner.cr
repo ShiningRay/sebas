@@ -94,12 +94,43 @@ module Sebas
         rescue ex : ::Exception
           raise RunnerError.new("plugin entry not readable: #{plugin.entry_file} (#{ex.message})")
         end
-        program = Prelude.compose(source)
+        program = compose_program(plugin, source)
         program_path = Path[Dir.tempdir] / "sebas-plugin-#{Random::Secure.hex(8)}.rb"
         File.write(program_path, program)
         run_plugin(plugin, request, program_path, started)
       ensure
         File.delete(program_path) if program_path && File.exists?(program_path)
+      end
+
+      # 多文件组装（演进 P1，#25）：manifest 声明 multi-file-v1 时按安装
+      # 期同款静态闭包从版本目录读 lib 文件，拓扑序内联；入口的
+      # require_relative 行剥离（mruby 无该语义）。单文件插件走原路径。
+      private def compose_program(plugin : LoadedPlugin, source : String) : String
+        multi = plugin.manifest.features.try(&.includes?(MultiFile::MULTI_FILE_FEATURE))
+        return Prelude.compose(source) unless multi
+
+        # 键空间 = 包根相对 posix 路径（与安装期闭包、resolve_require 一致）。
+        # 入口取 manifest.entrypoint 的相对键；非入口键的内容从盘读。
+        entry_rel = ::Sebas::Plugins::MultiFile.posix_key(
+          plugin.entry_file.relative_to(plugin.dir).to_s)
+        files = {entry_rel => source} of String => String
+        walk_lib(plugin.dir, plugin.dir, files)
+        order = MultiFile.closure(files, entry_rel, Path["."])
+        libs = order.reject { |file_name| file_name == entry_rel }
+          .map { |file_name| {file_name, MultiFile.strip_requires(files[file_name])} }
+        Prelude.compose(MultiFile.strip_requires(source), libs)
+      end
+
+      private def walk_lib(root : Path, dir : Path, files : Hash(String, String)) : Nil
+        Dir.each_child(dir.to_s) do |child|
+          p = dir / child
+          if Dir.exists?(p)
+            walk_lib(root, p, files)
+          elsif child.ends_with?(".rb")
+            # 键 posix 化：与 multi_file 闭包键空间一致（Windows 防反斜杠错位）
+            files[p.relative_to(root).to_s.gsub('\\', "/")] = File.read(p, encoding: "UTF-8")
+          end
+        end
       end
 
       private def timeout_ms_for(plugin : LoadedPlugin) : Int64
