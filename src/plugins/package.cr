@@ -83,6 +83,10 @@ module Sebas
       private def walk_packable(root : Path, dir : Path, acc : Array(String)) : Nil
         Dir.each_child(dir.to_s) do |child|
           p = dir / child
+          # 符号链接拒绝（CWE-59，#324 九轮）：Dir.exists?/File.file? 均跟随
+          # 链接，指向包外的内容会以普通条目进包（打包输出无链接元数据，
+          # 安装期 entry.symlink 检查覆盖不到）——遍历时即拒
+          raise PackageError.new("symlink rejected: #{p.relative_to(root).to_s.inspect}") if File.symlink?(p)
           if Dir.exists?(p)
             next if child.starts_with?(".")
             walk_packable(root, p, acc)

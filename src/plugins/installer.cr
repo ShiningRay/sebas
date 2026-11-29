@@ -142,13 +142,18 @@ module Sebas
         end
         if multi
           # §2.5：全包静态依赖闭包在安装时可见——缺失/成环/动态加载/
-          # 越界 require 在此 fail-closed，不进版本目录
+          # 越界 require 在此 fail-closed，不进版本目录。入口与运行期
+          # 一致（manifest.entrypoint，缺省 plugin.rb）。
           files = {} of String => String
           names.each do |name|
             files[name] = File.read(staging / name, encoding: "UTF-8")
           end
           entry_name = manifest.entrypoint || MultiFile::ENTRY
-          MultiFile.closure(files, entry_name, Path["."])
+          begin
+            MultiFile.closure(files, entry_name, Path["."])
+          rescue e : MultiFileError
+            raise InstallError.new(e.message.to_s)
+          end
         end
 
         versions_dir = @root / "installed" / manifest.id / "versions"

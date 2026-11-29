@@ -194,7 +194,7 @@ describe "Installer 多文件（演进 P1）" do
       write_file(src2, "plugin.rb", "require_relative \"lib/ghost\"")
       pkg2 = tmp / "m2.sebas-plugin"
       ::Sebas::Plugins::Package.pack(src2, pkg2)
-      ex = expect_raises(::Sebas::Plugins::MultiFileError) { svc.install(pkg2.to_s) }
+      ex = expect_raises(::Sebas::Plugins::InstallError) { svc.install(pkg2.to_s) }
       ex.message.to_s.should contain("missing from package")
     end
   end
