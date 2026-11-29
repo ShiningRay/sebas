@@ -86,11 +86,11 @@ class CiWorkflowTest < Minitest::Test
     assert triggers.key?("workflow_dispatch")
   end
 
-  # --- 增量粒度判定（#310）---
+  # --- 增量粒度判定（#310 + #335 review 守卫）---
 
   SCRIPT = ".github/scripts/changes_detect.sh"
-  BUILD_GATE = "needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental != 'false'"
-  SKIP_GATE = "needs.changes.outputs.code != 'true' || needs.changes.outputs.code_incremental == 'false'"
+  SKIP_GATE = "needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental == 'false' && needs.changes.outputs.verified_before == 'true'"
+  BUILD_GATE = "${{ !(#{SKIP_GATE}) }}"
 
   def detect_step
     jobs.dig("changes", "steps").find { |step| step["id"] == "detect" }
@@ -108,28 +108,51 @@ class CiWorkflowTest < Minitest::Test
     assert_equal "${{ steps.detect.outputs.code_incremental }}", outputs["code_incremental"]
   end
 
-  # 构建步门禁：code 且增量都含 build-relevant 才真跑；增量纯文档跳过。
-  # Checkout 步无条件（不进断言）；任何带 if 的非 Skip 步都必须是组合门禁。
-  def test_build_steps_require_code_and_incremental
+  # 构建步门禁：Skip 三条件（code 且增量纯文档且上一 head 已验证）全成立才
+  # 跳过，其否定式真跑。任一证据缺失（查无记录/未完成/被取消）都跑矩阵。
+  def test_build_steps_require_code_and_incremental_and_verified_head
     %w[spec lint].each do |job|
       steps = jobs.dig(job, "steps")
       build = steps.select { |step| step["if"] && !step["name"].to_s.start_with?("Skip") }
       assert_operator build.length, :>, 0, "#{job} 必须有构建步"
       build.each do |step|
         assert_equal BUILD_GATE, step["if"],
-          "#{job}/#{step["name"]} 的门禁必须是 code && code_incremental 组合"
+          "#{job}/#{step["name"]} 的门禁必须是 Skip 三条件的否定式"
       end
     end
   end
 
-  # 必检占位：Skip 步在「纯文档 PR」与「增量纯文档」两种情况下都要置绿，
-  # 分支保护看到的仍是成功，不阻塞也不伪造。
-  def test_skip_steps_cover_both_skip_paths
+  # 必检占位：Skip 步只在三条件全成立时置绿——占位不伪造（src 失败后补
+  # 文档不得借 Skip 漂绿），分支保护看到的仍是成功、不阻塞。
+  def test_skip_steps_only_on_verified_head
     %w[spec lint].each do |job|
       skip_step = jobs.dig(job, "steps").find { |step| step["name"].start_with?("Skip") }
       refute_nil skip_step, "#{job} 必须保留占位 Skip 步"
       assert_equal SKIP_GATE, skip_step["if"]
     end
+  end
+
+  # verified_before 守卫（#335 review Major）：只查上一个 head 的成功 CI
+  # 记录；步骤只在增量纯文档时运行（增量含 code 时守卫无关紧要，矩阵必跑）。
+  def test_verify_prev_guard_wiring
+    outputs = jobs.dig("changes", "outputs")
+    assert_equal "${{ steps.verify_prev.outputs.verified_before }}", outputs["verified_before"]
+
+    step = jobs.dig("changes", "steps").find { |s| s["id"] == "verify_prev" }
+    refute_nil step, "changes 必须有 verify_prev 守卫步"
+    assert_equal "steps.detect.outputs.code_incremental == 'false'", step["if"]
+    assert_includes step["env"].keys, "GH_TOKEN"
+    assert_includes step["run"], "head_sha=$EVENT_BEFORE"
+    assert_includes step["run"], '"success"'
+  end
+
+  # 守卫需要读 Actions 运行记录：changes job 必须显式声明 actions: read
+  #（最小权限；contents: read 显式保留，避免 job 级声明顶掉顶层默认）。
+  def test_changes_job_permissions_are_minimal
+    perms = jobs.dig("changes", "permissions")
+    assert_equal "read", perms["contents"]
+    assert_equal "read", perms["actions"]
+    assert_nil perms["pull-requests"]
   end
 
   def test_concurrency_cancels_only_pull_requests
