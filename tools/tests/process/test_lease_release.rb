@@ -141,6 +141,34 @@ class LeaseReleaseTest < Minitest::Test
     end
   end
 
+  # 回退内按凭据 lease_id 找承载评论失败（无法绑定）：fail-closed 置
+  # aborted——不发 PATCH，卡上凭据原样保留待人工核对。该分支对同一
+  # comments 数组纯数据不可达（active_lease 与 find_by_lease_id 共用
+  # 同一 parse+authorize 路径，必能互相绑定），故在测试内替换方法强制命中。
+  def test_fallback_unbindable_lease_id_aborts_without_patch
+    with_coordinator_repo do
+      store = ReleaseStore.new
+      store.manual_post(63, active_body)
+      record = {"schema" => 2, "issue" => 63, "phase" => "claimed",
+                "lease_id" => "another-lease-uuid"}
+
+      original = SebasAgents::Lease.method(:find_by_lease_id)
+      SebasAgents::Lease.define_singleton_method(:find_by_lease_id) do |*_args, **_kw|
+        nil
+      end
+      begin
+        payload = release(store, record)
+      ensure
+        SebasAgents::Lease.define_singleton_method(:find_by_lease_id, original)
+      end
+
+      assert_equal "aborted", payload["status"], payload.inspect
+      assert_includes payload["reasons"].last, "需人工核对"
+      assert_empty store.patched_endpoints, "aborted 分支不得发送 PATCH"
+      assert_equal 1, store.active_lease_count(63), "aborted 后凭据须原样保留"
+    end
+  end
+
   # 卡上本无凭据（从未认领或已释放）：放行收尾，不发 PATCH、不 aborted。
   def test_no_remote_lease_passes_through_without_write
     with_coordinator_repo do
