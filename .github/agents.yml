@@ -1,21 +1,21 @@
-# Evidence 登记人白名单：sebas-process 用它校验验收证据的实际登记身份。
-# 两个段位分离，不可混用：
-#   maintainers  —— 人类（source="maintainer"），最终裁决权所在
-#   trusted_bots —— 自动化身份（source="workflow"），仅限受信的 workflow 登记
-# JSON 里写 source 字符串本身不是凭据；工具会回查 source_ref 评论的真实作者 login。
+# 身份白名单：
+#   maintainers  —— 人类维护者（快照携带，供 triage 等身份判断）
+#   trusted_bots —— 受信自动化身份。Evidence 登记路径已随状态机清退（#328），
+#     本键现仅供合并队列自动路径的 verifier 摘要身份门（#312，CWE-863）使用：
+#     摘要评论只认此名单内身份发布，伪造的同 marker 评论一律无视。
+#   coordinators —— 租约评论身份白名单（见下节）
+# 注意：授予 trusted_bots 仍等于授予「以受信身份写入合并凭据」的能力——
+# 能改本仓库 workflow 的人即可伪造，必须与 .github/ 审核红线配套。
 maintainers:
   - ShiningRay
 
-# 允许代写 Evidence 的自动化身份。未列入者一律 invalid（fail-closed）。
-# 注意：授予此权限等于授予「写入验收结论」的能力——
-# 能改本仓库 workflow 的人即可伪造 Evidence，必须与 .github/ 审核红线配套。
 trusted_bots:
   - github-actions[bot]
 
 # coordinator 身份白名单（M4x-Parallel-WP2，#220；Proposal parallel-implementers.md §5.2）：
 # 允许发/改带 <!-- sebas-lease --> marker 的租约评论。租约凭据是「谁持有这张卡」
 # 的 GitHub 侧事实源——授予此权限等于授予「写入认领所有权」的能力，
-# 口径同 trusted_bots：必须与 .github/ 审核红线配套；未列入者一律 invalid（fail-closed）。
+# 必须与 .github/ 审核红线配套；未列入者一律 invalid（fail-closed）。
 coordinators:
   - ShiningRay
 

@@ -255,14 +255,12 @@ module SebasAgents
       end
     end
 
-    # 快照：GitHub 事实源的不可变副本。source_authors 为 source_ref → 登录名。
-    # gates / externals 为 subject → Evidence 块，供依赖判定读取。
-    # trusted_bots 为 .github/agents.yml 授权的 bot 身份（如 "github-actions[bot]"），
-    # 供 Evidence 的 workflow 登记路径校验；人类 Maintainer 仍走 maintainers。
+    # 快照：GitHub 事实源的不可变副本。Evidence 字段已随状态机清退（#328），
+    # Snapshot 只承载调度事实；proposal_evidence 是 Proposal 裁决回读，与
+    # Evidence 状态机无关。
     # capacity 为在途租约上限（recovery §5 / Q3）：缺省 1，与单卡容量行为一致。
     Snapshot = Data.define(:repo, :main_sha, :milestones, :issues, :pull_requests, :maintainers,
-      :source_authors, :gates, :externals, :trusted_bots, :source_bodies, :proposal_evidence,
-      :capacity) do
+      :proposal_evidence, :capacity) do
       DEFAULT_CAPACITY = 1
 
       def self.from_hash(hash)
@@ -273,12 +271,6 @@ module SebasAgents
           issues: Array(hash["issues"]).map { |item| Issue.from_hash(item) },
           pull_requests: Array(hash["pull_requests"]).map { |item| PullRequest.from_hash(item) },
           maintainers: Array(hash["maintainers"]).map(&:to_s),
-          source_authors: hash["source_authors"] || {},
-          gates: hash["gates"] || {},
-          externals: hash["externals"] || {},
-          trusted_bots: Array(hash["trusted_bots"]).map(&:to_s),
-          # source_ref → 被引用评论正文。用于校验「登记内容」而非仅「作者身份」。
-          source_bodies: hash["source_bodies"] || {},
           # Proposal 裁决单独存真实作者、正文与父对象，缺省视为不可核验。
           proposal_evidence: hash["proposal_evidence"] || {},
           capacity: parse_capacity(hash, hash["capacity"])

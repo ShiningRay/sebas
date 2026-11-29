@@ -93,7 +93,6 @@ jobs:
           for path in tools/sebas-process \
                       tools/agents/lib/sebas_agents/verifier.rb \
                       tools/agents/lib/sebas_agents/verification_report.rb \
-                      tools/agents/lib/sebas_agents/policy/evidence.rb \
                       tools/agents/lib/sebas_agents/model.rb \
                       tools/anchors_extract.rb \
                       tools/verify_merge_reports.rb \

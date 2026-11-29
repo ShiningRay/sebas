@@ -11,7 +11,7 @@ ruby tools/tests/run.rb --list              # 列出会跑的文件
 make agents-check                           # 等价于全量
 ```
 
-`run.rb` 逐文件起子进程：evidence 测试会改写 `EvidenceRegister.runner`、
+`run.rb` 逐文件起子进程：部分域会改写模块级 runner 注入点、
 `git_runner` 这类模块级注入点，同进程串跑会把残留状态串到一起。
 
 `legacy` 域兜住尚未迁到本目录的 `tools/test_*.rb`。并行分支先合入的新测试
@@ -23,7 +23,6 @@ make agents-check                           # 等价于全量
 | 目录 | 覆盖对象 |
 |---|---|
 | `sebas_process/` | `tools/sebas-process` 的选卡（含 capacity）、依赖对账、证据闸、Verifier、终验、CLI、gateway PR/checks 读取 |
-| `evidence/` | `tools/evidence_register.rb` 的块读写、前置解析、两阶段登记 |
 | `workflows/` | `.github/workflows/*.yml` 与 `.github/actions/setup` 的契约、CodeRabbit advisory 配置、锚点抽取器、verify 汇总 |
 | `docs/` | `tools/check_docs.rb` 与文档示例一致性 |
 | `process/` | `tools/accept-proposal`、digest、backfill 脚本、版本守卫、Proposal 路径守卫、lease/scope/run_record |
@@ -35,7 +34,7 @@ make agents-check                           # 等价于全量
 |---|---|
 | `support/boot.rb` | 统一 require 标准库 + 装载列出的共用夹具；每个测试文件 require 它即可。`setup_action_helpers.rb` 不在其中，用到它的测试需额外 require |
 | `support/repo_paths.rb` | `RepoPaths::ROOT` / `RepoPaths.join(...)`，避免各文件重复算 `__dir__` 深度 |
-| `support/snapshot_helpers.rb` | `automation` / `evidence` / `issue` / `milestone` / `snapshot` / `select` / `plan` |
+| `support/snapshot_helpers.rb` | `automation` / `evidence`（历史块夹具） / `issue` / `milestone` / `snapshot` / `select` / `plan` |
 | `support/cli_helpers.rb` | `run_cli` / `with_snapshot` / `write_json` |
 | `support/gateway_stubs.rb` | `GatewayStubs::SequenceRunner`（按序吐响应、记录 argv） |
 | `support/path_checks_helpers.rb` | `change` / `run_check` |

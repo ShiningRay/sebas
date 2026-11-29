@@ -97,15 +97,11 @@ module SnapshotHelpers
       ],
       "issues" => issues,
       "pull_requests" => pull_requests,
-      "maintainers" => maintainers,
-      "source_authors" => source_authors || {
-        "https://github.com/o/r/issues/1#issuecomment-1" => "ShiningRay"
-      },
-      "gates" => gates,
-      "externals" => externals,
-      "trusted_bots" => trusted_bots,
-      "source_bodies" => source_bodies
+      "maintainers" => maintainers
     }
+    # source_authors/gates/externals/trusted_bots/source_bodies 形参仅为兼容
+    # 旧调用点：Evidence 字段已随状态机清退（#328），快照不再携带——
+    # 卡面历史 evidence 块是正文文本，不进快照字段。
     # 缺省容量省略字段：from_hash 按缺键回落 1，不依赖非法值降级路径。
     data["capacity"] = capacity if capacity
     data

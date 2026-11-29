@@ -25,7 +25,6 @@ module SebasAgents
     # tools/tests/ 是测试套件的家：夹具里写 token 之类的字面量是常态。
     RULE_FILE_PREFIXES = %w[tools/tests/ tools/test_ tools/agents/lib/sebas_agents/path_checks.rb].freeze
 
-    EVIDENCE_SOURCES_TOUCH = /^\+.*SOURCES/
     # git push 的长/短 force 参数都要拦（-f 须带词边界，避免误伤 -file 类参数）。
     FORCE_PUSH_LINE = /^\+.*\bgit\s+push\b.*(\s--force\b|\s--force-with-lease\b|\s-f\b)/
     # 分支保护仅拦显式写方法（PUT/POST/DELETE）；读取保护配置不是写。
@@ -125,11 +124,6 @@ module SebasAgents
             report.must_fix("疑似凭据进入输出语句（正则近似，误报可走可留复核）：#{change.path}：#{line.strip[0, 120]}")
           end
         end
-      end
-
-      evidence_file = changes.find { |c| c.path.end_with?("policy/evidence.rb") }
-      if evidence_file && (evidence_file.patch || "").match?(EVIDENCE_SOURCES_TOUCH)
-        report.blocker("policy/evidence.rb 触碰 SOURCES（Evidence 授权段位变更须人工审）")
       end
     end
 

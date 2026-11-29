@@ -13,7 +13,6 @@ require_relative "sebas_agents/verification_report"
 require_relative "sebas_agents/role_prompts"
 
 require_relative "sebas_agents/policy/milestones"
-require_relative "sebas_agents/policy/evidence"
 require_relative "sebas_agents/policy/dependencies"
 require_relative "sebas_agents/lease"
 require_relative "sebas_agents/ref_lock"
