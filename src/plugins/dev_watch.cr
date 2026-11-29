@@ -23,7 +23,9 @@ module Sebas
       # 同毫秒内的连续写入只靠 mtime 分不出（粒度碰撞会漏报变更）。
       def snapshot : Hash(String, Int64)
         out = {} of String => Int64
-        Dir.glob("#{@dir}/**/*").each do |file|
+        # Windows 路径的反斜杠在 glob 模式里是转义符——统一正斜杠
+        glob_root = @dir.to_s.tr("\\", "/")
+        Dir.glob("#{glob_root}/**/*").each do |file|
           next unless File.file?(file)
           next unless WATCHED_SUFFIX.any? { |suffix| file.ends_with?(suffix) }
           info = File.info(file)

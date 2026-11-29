@@ -152,7 +152,9 @@ module Sebas
         return [] of String unless Dir.exists?(root)
         refs = [] of String
         tokens = ["plugin:#{id}", "plugins.#{id}"]
-        Dir.glob("#{root}/**/*.yaml").each do |file|
+        # Windows 路径的反斜杠在 glob 模式里是转义符——统一正斜杠
+        glob_root = root.to_s.tr("\\", "/")
+        Dir.glob("#{glob_root}/**/*.yaml").each do |file|
           next unless File.file?(file)
           text = File.read(file, encoding: "UTF-8")
           next unless tokens.any? { |token| text.includes?(token) }
