@@ -48,6 +48,15 @@ class CheckCardMetadata
       return @problems.empty? ? 0 : 1
     end
 
+    # 先按 kind 分流（#343 review 三轮）：tracking/manual/design 不进实现调度，
+    # 不要求工作包 Automation；只有 work_package（零 kind label）才需要块。
+    if kind_labels.any?
+      check_kind(kind_labels, owner, name)
+      puts JSON.pretty_generate({"issue" => @number, "ok" => @problems.empty?,
+        "kind" => kind_labels, "problems" => @problems})
+      return @problems.empty? ? 0 : 1
+    end
+
     block = extract_automation(@raw["body"].to_s)
     if block.nil?
       @problems << "缺 Automation 块（工作包必须携带 order/external 元数据）"
