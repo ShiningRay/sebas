@@ -126,7 +126,7 @@ class BackfillFutureMilestones
   # 缺块返回 nil；有块但 JSON 非法抛错——两者语义不同：非法块走「无块」分支
   # 会先写边再追加第二块，且重跑永远无法恢复（#343 review）。
   def extract_automation(body)
-    match = normalize_body(body).match(/^```json automation[ \t]*\n(.*?)^```[ \t]*$/m)
+    match = normalize_body(body).match(/^```json[ \t]+automation[ \t]*\n(.*?)^```[ \t]*$/m)
     return nil unless match
 
     JSON.parse(match[1])
@@ -143,7 +143,7 @@ class BackfillFutureMilestones
   def replace_automation_block(body, new_block)
     regenerated = JSON.pretty_generate(new_block)
     count = 0
-    out = normalize_body(body).gsub(/^```json automation[ \t]*\n(.*?)^```[ \t]*$/m) do
+    out = normalize_body(body).gsub(/^```json[ \t]+automation[ \t]*\n(.*?)^```[ \t]*$/m) do
       count += 1
       "```json automation\n#{regenerated}\n```"
     end
@@ -227,7 +227,7 @@ class BackfillFutureMilestones
     return if existing.include?(label)
 
     repo_labels = all_repo_labels(owner, name)
-    unless repo_labels.any? { |item| item["name"] == label }
+    unless repo_labels.any? { |item| item == label }
       gh(["api", "--method", "POST", "repos/#{owner}/#{name}/labels",
           "-f", "name=#{label}", "-f", "color=ededed", "-f", "description=工作包类型（#331）：#{kind}"])
     end

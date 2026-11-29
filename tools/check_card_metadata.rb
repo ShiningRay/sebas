@@ -172,7 +172,7 @@ class CheckCardMetadata
 
   def extract_automation(body)
     body = normalize_body(body)
-    matches = body.scan(/^```json automation[ \t]*\n(.*?)^```[ \t]*$/m)
+    matches = body.scan(/^```json[ \t]+automation[ \t]*\n(.*?)^```[ \t]*$/m)
     # 多块会让公共 JsonBlock.one 判结构非法（自检必须同口径，不能只看首块）。
     @problems << "automation 块多于一个（公共解析器会拒绝该卡）" if matches.length > 1
     return nil if matches.empty?
