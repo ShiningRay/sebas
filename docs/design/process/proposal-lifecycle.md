@@ -142,8 +142,9 @@ ruby tools/sebas-process digest <proposal> --apply    # 写入并置顶
 形成「摘要 → 研判 → 摘要」的循环。`Digest.status_of` 对首行含 `proposal-digest` 的评论返回 nil，
 这条规则有测试锁定。
 
-**机器评论不进 Proposal。** `evidence-register` workflow 遇到带 `proposal` 标签的 issue 直接跳过，
-避免 bot 评论混入讨论区。
+**机器评论不进 Proposal。** Evidence 自动登记 workflow 已停用（#326，触发守卫 `if: false`，
+文件随 #328 清退）；其历史上遇到带 `proposal` 标签的 issue 直接跳过。现行无任何向
+issue 写机器评论的登记路径；未来引入自动化评论时必须保留「不进 Proposal」约束。
 
 ## 7. 文档由谁写、谁提 PR
 

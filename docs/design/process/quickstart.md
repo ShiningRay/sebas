@@ -83,7 +83,7 @@ ruby tools/setup_process_labels.rb          # 先看缺哪些
 ruby tools/setup_process_labels.rb --apply   # 实际创建
 ```
 
-`.github/agents.yml` 已提交，列出可校验 Evidence 的 Maintainer。
+`.github/agents.yml` 已提交，列出 Maintainer 与 coordinator 白名单。
 
 ## 2. 一条命令拿到角色提示词
 
@@ -163,15 +163,19 @@ ruby tools/sebas-process plan                 # 只读多候选视图（#218）�
 ruby tools/sebas-process claim 39 --dry-run   # 校验是否可认领
 ruby tools/sebas-process claim 39 --apply     # 认领：写本地记录 + status=In progress 并回读
 ruby tools/sebas-process resume 39            # 续跑本机已认领卡
-ruby tools/sebas-process verify merge 95 39 --pre  # 合并前自检（CI + 关联 issue + Evidence）
+ruby tools/sebas-process verify merge 95 39 --pre  # 合并前自检（CI + 关联 issue + review thread）
 ruby tools/sebas-process mark-review 39 --apply  # 提 PR 后：status → In review
 ruby tools/sebas-process unclaim 39 --apply   # 收口后释放认领（要求已合并 + completed；已完成卡保持 Done）
 ```
 
-合并前还需让 issue 带有可机读 Evidence。两阶段登记（#126）由
-[`evidence-register`](../../../.github/workflows/evidence-register.yml) 自动完成：
-PR 的 CI 成功后先写 `merged_into_main: false`，合并后升级为 `true`。
-手工补登记可用 `gh workflow run "Evidence register" -f pr=<n>`。
+合并前置不止 GitHub 原生事实这一层。`verify merge --pre` 机器校验的只有
+CI 必检全绿、关联 issue 正确、review thread 清零（Evidence 已退出阻塞链，见
+[remove-evidence-state-machine.md](../proposals/remove-evidence-state-machine.md)）。
+独立 Verifier 核验与终验也是完整合并前置（结论无 blocker/must_fix、终验「通过」），
+但它由流程角色承担——队列代码不读核验结论，人工路径靠 Implementer/Verifier 循环
+保证先核验后合并；`queue --auto` 才额外要求 verifier 摘要结论为「通过」。
+完整清单见 [implementer.md](implementer.md) §「Review 意见修复」的合并前置清单。
+「跑了什么」写在 PR 描述里作为软证据，不设格式、不阻塞合并。
 
 `next` 返回 `claim_issue` / `resume_pr` / `wait` / `blocked` / `needs_human` /
 `invalid_plan` / `handoff_release` / `idle` 之一，见
@@ -240,13 +244,13 @@ ruby tools/sebas-process queue --apply        # 推进队首一步（只做「�
 ```
 
 只读输出 `queue.head`（队首 issue）、`queue.step`
-（`verify_pre` / `changelog` / `merge` / `evidence` / `release`）与 `blocked_by`。
+（`verify_pre` / `changelog` / `merge` / `main_checks` / `release`）与 `blocked_by`。
 `--apply` 会先跑 `verify merge --pre`，再重读一次 PR 的 base 与 head，
 然后用 `gh pr merge --squash --match-head-commit <已核验 head>` 合并，最后复核 MERGED。
-只做一张、一步：`changelog` 步追加条目，`merge` 步先 `--pre` 再绑 head 合并；
-`verify_pre`/`evidence`/`release` 三步不做写（只报原因）。不循环——下一张由 coordinator
-重跑 `queue` 决定。只要本机有「PR 已合并但 Evidence 未升级」的记录，队列会以
-`step=evidence` 阻塞，不给可合并项。
+只做一张、一步：`merge` 步先 `--pre` 再绑 head 合并；
+`main_checks`/`release` 两步不做写（只报原因）。不循环——下一张由 coordinator
+重跑 `queue` 决定。只要本机有「PR 已合并但 main 必需检查未全绿」的记录，队列会以
+`step=main_checks` 阻塞，不给可合并项（#326）。
 
 写守卫：`:merge_pr` 与 `:update_branch` 是两条独立写意图，合并命令必须同时带
 `--repo`、`--squash`、`--match-head-commit`；多余参数（如 `--admin`）一律不匹配。

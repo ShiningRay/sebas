@@ -73,14 +73,15 @@ concurrency:
 ```
 
 - **PR 侧要取消**：新推送只保留最新一轮确定性检查。
-- **main 侧不能取消**：`evidence-register.yml` 只在 CI 结论为 `success` 时把
-  Evidence 升级为 `merged_into_main: true`，`resolve_checks_url` 还要求触发的提交就是 merge commit。
-  下一次 push 顶掉正在跑的 main CI，那一轮 Evidence 停在 `false`，后继卡永久 `blocked`。
+- **main 侧不能取消**：合并队列的串行单位是「上一张 merge commit 的 main 必需检查
+  全绿」（#326，`MainChecks` 等待器）。下一次 push 顶掉正在跑的 main CI，那一轮
+  结论永远出不来，串行点停队——后继卡合不下去，等价于旧口径里「后继卡永久阻塞」。
+  main 侧 CI 一旦被顶掉只能人工恢复（见 §5）。
 
 2026-11-27 实测 main 侧 100 次 run 有 5 次 cancelled，其中 2 次是已跑 30 / 53 分钟后
 被下一次 push 顶掉。按 PR 量级换算，加速合并会放大这个比例。
 
-## 5. main CI 漏跑后的 Evidence 恢复
+## 5. main CI 漏跑后的恢复
 
 **边界一：待跑位只有一个。** GitHub 每个并发组只保留一个 running + 一个 pending，
 第三个进入时 pending 被替换。本机制不能承诺「每张合并提交都拿到成功 CI」；
@@ -88,41 +89,54 @@ concurrency:
 
 **边界二：排队中的提交也可能被顶掉。** 上一轮 main CI 还在跑时，下一张卡的合并提交
 可以进入 pending；再来一次 main push（含手动 `workflow_dispatch` 选 main）就替换掉
-这个 pending 位——被替换的提交从此没有成功 CI，Evidence 依然停在 `false`，队列会一直等它。
-要真正闭合这条路径，串行单位必须限制「同一时刻只有一个 main 运行」，或对少了成功 CI 的提交补跑。
+这个 pending 位——被替换的提交从此没有可结论的 CI，等待器对它停在 pending/timeout
+（fail-closed），队列不会合下一张。要真正闭合这条路径，串行单位必须限制
+「同一时刻只有一个 main 运行」，或对少了结论 CI 的提交补跑。
 这是合并队列本体（[parallel-implementers.md](../proposals/parallel-implementers.md) §7.2）的职责。
 
-**边界三：测试失败是另一回事。** CI 跑完但结论为 `failure` 时，Evidence 同样停在 `false`。
-本机制只防止「后续 main 运行取消正在跑的那一轮」，不承诺 CI 一定成功，也不改变失败语义。
+**边界三：测试失败是另一回事。** CI 跑完但结论为 `failure` 时，等待器同样判 failed
+停队。本机制只防止「后续 main 运行取消正在跑的那一轮」，不承诺 CI 一定成功，
+也不改变失败语义。
 
-失败或漏跑后的恢复路径有两条，都是**人工触发**：
+漏跑或被顶掉后的恢复路径，都是**人工触发**：
 
-1. **对同一个 merge commit 重跑 CI。** `gh run rerun <run-id>`（或 Actions 页面 Re-run all jobs）。
-   CI 成功后 `workflow_run` 自动触发 `evidence-register.yml`，按 `head_sha` 反查 PR 并升级 Evidence，
-   无需其它动作。限制：重跑须在原始运行后 **30 天内**，且每个 run 累计最多 **50 次**。
-2. **直接补登记。** `gh workflow run evidence-register.yml -f pr=<PR号>`。
-   `resolve_pr` 接受 dispatch 输入的 PR 号。已合并 PR 会复核「merge commit 在 main 上」，不满足即跳过；
-   未合并 PR 则进入 `pre_register`：满足预登记条件时会写评论和 `merged_into_main: false` 的 Evidence，
-   不是零写入。已合并前的写入不能宣称已合并，恢复命令也不能把失败测试洗成通过。
+1. **对同一个 merge commit 重跑 CI。** `gh run rerun <run-id>`（或 Actions 页面
+   Re-run all jobs）。重跑出绿后串行点自动解除，无需其它动作。
+   限制：重跑须在原始运行后 **30 天内**，且每个 run 累计最多 **50 次**。
+2. **临时分支重跑**：从该 merge commit 拉临时分支（如 `recovery/<sha前8位>`）推上去。
+   `ci.yml` 的 `push` 只监听 `main`，推 recovery 分支不会触发 CI，必须手动指定分支运行：
+   `gh workflow run ci.yml --ref recovery/<sha前8位>`。用完删分支。
 
 两种方式都要先确认原因：被取消就重跑；测试真的失败必须先修代码并重新合并，
-补登记不能把失败洗成通过（脚本 `merged_into_main?` 用 `git merge-base --is-ancestor` 证实，
-且缺 `success` 的 CI 时 `resolve_checks_url` 会失败）。
+重跑不能把失败洗成通过（等待器读的是该 merge commit 自己的结论，
+失败结论判 failed 停队）。
 
-**超过 30 天或 50 次上限时**，第 1 条失效。剩下三条路由 Maintainer 决定：
+**测试真实失败时的完整恢复路径**（失败是终态：该 merge commit 的结论不会变绿，
+队列会一直停在锁内 tip 检查——修复 PR 也进不来）：
 
-- **临时分支重跑**：从该 merge commit 拉临时分支（如 `recovery/<sha前8位>`）推上去。
-  `ci.yml` 的 `push` 只监听 `main`，推 recovery 分支不会触发 CI，必须手动指定分支运行：
-  `gh workflow run ci.yml --ref recovery/<sha前8位>`。若测试可通过，新 run 成功即产生
-  `head_sha = merge commit` 的成功记录；随后走第 2 条补登记。用完删分支。
-- **走第 2 条补登记**：要求该 merge commit 已有可查的成功 CI，否则脚本必然拒绝，不能降格放行。
-- **人工裁决该卡不可自动解锁**：在 issue 上记 `needs:human` 并写明原因，由 Maintainer 决定重新实现
-  （新分支新 PR，旧卡关闭为 not planned）还是维持阻塞。下游卡随之停在 `blocked`，这是正确语义。
+1. **留证**：记录失败 run URL、失败检查名与结论到对应 issue 或 revert PR 描述；
+   失败 run 不删除、不重跑掩盖。
+2. **回退**：Maintainer 执行 `git revert -m 1 <merge-commit-sha>` 并推送 revert PR
+   （目标 main）。revert 合并后成为新 tip，其 CI 出绿即解除串行点——队列恢复流动。
+3. **修复**：按常规工作包流程开修复 PR（引用失败证据与 revert PR），走完整
+   `verify merge --pre` + 独立核验后由队列合并。
+4. 不可回退时（如 revert 波及过多），由 Maintainer 在锁内人工裁决放行下一张
+   （记录释放 + 在 issue 留痕失败结论未消），风险自担并保留失败证据。
+
+回退不改变原 merge commit 的失败结论——等待器读的是历史事实，revert 之后队列看的是
+新 tip 的事实；不存在「重跑覆盖或伪装失败」的路径。
+
+**超过 30 天或 50 次上限时**，重跑失效。剩下路由 Maintainer 决定：
+
+- **人工确认放行**：核对失败原因确属环境噪声后，按串行点的恢复路径人工处理
+  （释放对应运行记录恢复队列），并在 issue/评论留痕。
+- **人工裁决该卡不可自动放行**：在 issue 上记 `needs:human` 并写明原因，由 Maintainer 决定
+  重新实现（新分支新 PR，旧卡关闭为 not planned）还是维持阻塞。下游卡随之停在
+  `blocked`，这是正确语义。
 
 测试确实失败时，任何一条都不能把失败洗成通过——必须先修代码并重新合并。
 
-角色归属：这类残留目前没有自动巡检，需要人发现。合并队列落地后由 coordinator 的串行单位兜住
-（等 Evidence 升级完再合下一张，超时转人工，见
-[parallel-implementers.md](../proposals/parallel-implementers.md) §7.2）；在此之前，
-发现与处置责任落在 Maintainer 与当轮 Implementer——`plan` 的 `verifier_queue_depth`
-（待核验的 `merge_ready` 数）与 issue 上缺失的 `merged_into_main: true` 是唯一的信号源。
+角色归属：这类残留目前没有自动巡检，需要人发现。合并队列的串行单位兜住
+「等上一张 main 必需检查全绿再合下一张，超时转人工」（#326）；发现与处置
+责任落在 Maintainer 与当轮 Implementer——`queue` 的 `main_checks` 步骤原因
+与 `pending_main_checks` 状态是唯一的信号源。

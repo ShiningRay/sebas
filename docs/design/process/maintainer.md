@@ -22,8 +22,8 @@
 - 在途租约上限由 `.github/agents.yml` 的 `capacity` 键决定，缺键即 1；提升后
   `plan` 与 `claim` 都按新容量判定（迁移窗口内仍钳回 1）。
 - 提升容量前先确认要并行的卡都写了 `scope`：缺 scope 的卡独占容量，等于没提。
-- 合并由 `queue --apply` 逐张推进；Evidence 升级是异步的，串行单位到升级完成。
-  卡住（verify 不通过、CHANGELOG 未就绪、Evidence 超时）时停下来由 Maintainer 裁决，
+- 合并由 `queue --apply` 逐张推进；main 必需检查是异步的，串行单位到全绿为止（#326）。
+  卡住（verify 不通过、CHANGELOG 未就绪、main 检查超时/失败）时停下来由 Maintainer 裁决，
   不要让 coordinator 自行重试。
 
 ### 指令格式
@@ -109,7 +109,7 @@ Maintainer 不主动执行任务，而是**响应两种输入**：
 都会整体拒绝。
 
 - **启用**：把该键置 `true` 并合入 main。启用前自检三件事：分支保护规则未被放宽、
-  `trusted_bots` / `coordinators` 白名单未扩、近一周无未收口的 Evidence 链异常。
+  `trusted_bots` / `coordinators` 白名单未扩、近一周无未收口的 main 必需检查异常。
   启用后 coordinator 在条件齐备时自动推进合并队列（触发条件与接续边界见
   [implementer-loop.md §3.8](implementer-loop.md)）。
 - **关停**：置回 `false` 即回到阶段 3 行为，进行中的自动链在下一步自然停轮；

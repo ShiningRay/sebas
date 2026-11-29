@@ -27,7 +27,7 @@ ruby tools/sebas-process next
 | `resume_issue` | 续做已认领、尚无 PR 的卡 | 沿用本地记录里的 worktree |
 | `resume_pr` | 自己的在途 PR 需要推进 | 修 review / CI / BEHIND |
 | `merge_ready` | 必检实际成功且 thread 清零，进合并队列 | `queue --apply`（先 `--pre`） |
-| `release_ready` | PR 已合并、Evidence 待升级 | 升级后 `unclaim <issue> --apply` |
+| `release_ready` | PR 已合并，等 main 必需检查确认（#326） | 确认后 `unclaim <issue> --apply` |
 | `wait` | 等确定性 CI 或其他真实前置 | 不做新卡，等下次运行 |
 | `blocked` | 无就绪卡 | 停，把 `excluded` 原因报告 Maintainer |
 | `needs_human` | 需要人决策 | 停，报告 Maintainer |
@@ -57,9 +57,9 @@ ruby tools/sebas-process next              # 确定唯一动作，别自己挑
     （[Unreleased] 段内，与正文 sebas-changelog marker 块同文；#309）
   → 按证据处理 CodeRabbit 建议（修复 / 驳回 / 转后续）→ reply → resolve
   → CI 与 review 并行；逐项核对必检实际成功，不等 bot 出结论
-  → Verifier 核验 + Verifier 终验（独立进程阶段） + Evidence 回填（缺一不合并）
+  → Verifier 核验 + Verifier 终验（独立进程阶段，缺一不合并）
   → squash 合并
-  → 回 issue 填「证据」节
+  → PR 描述保留「跑了什么」软证据（验证命令、结果、未实测项），不做其他回填
 ```
 
 ### 2. Review 意见修复
@@ -167,18 +167,15 @@ ruby tools/sebas-process verify merge <pr> <issue> --pre   # 退出码 0 才允�
 ```
 
 `--pre` 在合并前就能判定，因此它核验的是：关联 issue 正确、CI 全绿且无未完成检查、
-Evidence `status=accepted` 且无未实测项、review thread 全部解决。必须同时满足：
+review thread 全部解决（Evidence 已退出合并前置，#326）。必须同时满足：
 
 1. `verify merge --pre` 返回 `ok: true` 且退出码 0。
 2. Verifier 核验结论无 `blocker` / `must_fix`。
 3. Verifier 终验阶段结论为 `通过`（`有条件通过` 需 Maintainer 裁决，Implementer 不得自行合并）。
    终验用 `verify merge <pr> <issue> --final --fixes <fixes.json>`，must_fix 由 checker 逐项复跑。
-4. issue 有有效 `Evidence` 块（`source` 为 `maintainer` 或 `workflow`），`status=accepted`。
-   两阶段登记（#126）下合并前的块是 `merged_into_main: false`、`merge_commit: null`，
-   门禁接受这种形态；若块已声称 `merged_into_main: true` 而 PR 未合并，一律判伪造并阻断。
-5. spec×3、ameba、verify 均实际 `SUCCESS`，且未解决 review thread 为 0。
+4. spec×3、ameba、verify 均实际 `SUCCESS`，且未解决 review thread 为 0。
    不以 `CLEAN` 或 `UNSTABLE` 统称代替逐项检查；必检 `SKIPPED` 视为未执行，不予放行。
-6. CodeRabbit 的任何状态或结论均不进入上述判定。未解决 thread 仍须处理；
+5. CodeRabbit 的任何状态或结论均不进入上述判定。未解决 thread 仍须处理；
    bot 缺席、故障、取消或失败不能替代确定性 CI，也不能阻塞它。
 
 Implementer **不能自己验收**：核验与终验两阶段必须在与实现者不同的独立上下文中运行（#124 起 Reviewer 并入 Verifier，两阶段分离进程）。
@@ -190,10 +187,10 @@ Implementer **不能自己验收**：核验与终验两阶段必须在与实现�
 ### 非典型合并路径
 
 用 ZCode / 其他自动化 workflow 推进 PR 时，这条门禁同样适用：
-`mergeStateStatus=CLEAN` 只说明 GitHub 侧条件满足，不代表验收证据齐全。
+`mergeStateStatus=CLEAN` 只说明 GitHub 侧条件满足，不代表验收齐全。
 workflow 在 `gh pr merge` 之前必须调用 `verify merge --pre` 并检查退出码；
-门禁拒绝时不得合并——`缺 Evidence` 或 `Evidence 未授权` 属于机器无法自愈的情形，
-应转为 `needs_human` 而不是重试。
+门禁拒绝时不得合并——机器无法自愈的情形（CI 红、thread 未清）应转为
+`needs_human` 而不是重试。
 
 ## 合并后核验
 
