@@ -18,6 +18,14 @@ module Sebas
 
     module MultiFile
       extend self
+
+      # 相对键统一 posix 化：闭包/白名单的键空间是逻辑相对路径（zip CEN
+      # 名与 spec Hash 均为正斜杠），Windows Path#normalize 输出的反斜杠
+      # 会与键空间错位（#324 windows CI 实证）。
+      def posix_key(path : String) : String
+        path.gsub('\\', '/')
+      end
+
       SUPPORTED_FEATURES = ["multi-file-v1"]
       MULTI_FILE_FEATURE = "multi-file-v1"
       LIB_DIR            = "lib"
@@ -85,15 +93,17 @@ module Sebas
       def resolve_require(requiring_file : String, target : String,
                           root : Path) : String
         raise MultiFileError.new("#{requiring_file}: absolute require path forbidden: #{target.inspect}") if target.starts_with?("/")
-        combined = Path[requiring_file].parent / target
+        combined = Path[posix_key(requiring_file)].parent / target
         # Ruby require_relative 语义：无扩展名时补 .rb
         normalized = if combined.normalize.to_s.ends_with?(".rb")
                        combined.normalize
                      else
                        Path[combined.normalize.to_s + ".rb"]
                      end
-        root_s = root.normalize.to_s
-        norm_s = normalized.to_s
+        # 键 posix 化：Windows Path#normalize 输出反斜杠，会与闭包/白名单
+        # 的正斜杠键空间错位（#324 windows CI 实证）
+        root_s = posix_key(root.to_s)
+        norm_s = posix_key(normalized.to_s)
         # 根为 "."（包根相对键空间）时不做前缀限定，只禁越界与绝对
         ok = if root_s == "." || root_s.empty?
                !norm_s.starts_with?("..") && !norm_s.starts_with?("/")

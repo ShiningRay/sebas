@@ -86,7 +86,8 @@ module Sebas
             next if child.starts_with?(".")
             walk_packable(root, p, acc)
           elsif File.file?(p) && !child.starts_with?(".")
-            acc << p.relative_to(root).to_s
+            # 键 posix 化：Windows relative_to 输出反斜杠会错位白名单判定
+            acc << p.relative_to(root).to_s.gsub('\\', "/")
           end
         end
       end

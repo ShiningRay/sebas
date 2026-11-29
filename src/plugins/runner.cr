@@ -126,7 +126,8 @@ module Sebas
           if Dir.exists?(p)
             walk_lib(root, p, files)
           elsif child.ends_with?(".rb")
-            files[p.relative_to(root).to_s] = File.read(p, encoding: "UTF-8")
+            # 键 posix 化：与 multi_file 闭包键空间一致（Windows 防反斜杠错位）
+            files[p.relative_to(root).to_s.gsub('\\', "/")] = File.read(p, encoding: "UTF-8")
           end
         end
       end
