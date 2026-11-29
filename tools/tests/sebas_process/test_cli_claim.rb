@@ -108,6 +108,7 @@ def test_claim_rejects_milestone_less_feature
     status, out, = run_cli(["claim", "904", "--snapshot", path, "--record", File.join(dir, "run.json")])
     assert_equal 1, status
     assert_includes JSON.parse(out)["reasons"].join, "不是独立小修"
+    assert_includes JSON.parse(out)["reasons"].join, "无 kind label、原生无前置" # #331 新口径文案
   end
 end
 
