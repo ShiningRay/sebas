@@ -13,7 +13,9 @@ class VerifierPreTest < Minitest::Test
       issues: [issue(39, body: issue_body, state: issue_state)],
       pull_requests: [{
         "number" => 10, "state" => "OPEN", "closing_issues" => [39],
-        "checks" => [{"name" => "spec", "status" => "COMPLETED", "conclusion" => "SUCCESS"}],
+        "checks" => SebasAgents::AdvisoryChecks::REQUIRED_CONTEXTS.map do |name|
+          {"name" => name, "status" => "COMPLETED", "conclusion" => "SUCCESS"}
+        end,
         "review_threads" => []
       }.merge(pr_extra)],
       trusted_bots: ["github-actions[bot]"],
@@ -93,17 +95,33 @@ class VerifierPreTest < Minitest::Test
     assert(report.blockers.map(&:message).any? { |m| m.include?("没有任何 CI 检查记录") })
   end
 
-  # advisory 进行中不拦合并前门禁：权威是未解决 review thread（上一条测试），
-  # 而不是第三方 check 的进度。
-  def test_pre_passes_with_pending_advisory_check
+  # 必检被旧 workflow 判为 SKIPPED 时不能冒充成功（#316 的切换窗口）。
+  def test_pre_blocks_when_required_check_was_skipped
+    body = automation + evidence(subject: "issue:39", merged: false, source: "workflow")
+    data = pre_data(issue_body: body)
+    skipped = data["pull_requests"].first["checks"].find { |c| c["name"] == "ameba" }
+    skipped["conclusion"] = "SKIPPED"
+    report = run_pre(data)
+    refute report.pass?
+    assert(report.blockers.map(&:message).any? { |m| m.include?("必检被跳过") && m.include?("ameba") })
+  end
+
+  # advisory 进行中或失败都不拦合并前门禁；真实必检仍须实际成功。
+  def test_pre_passes_with_pending_or_failed_advisory_check
     body = automation + evidence(subject: "issue:39", merged: false, source: "workflow")
     data = pre_data(issue_body: body, pr_extra: {
-      "checks" => [
-        {"name" => "spec / ubuntu-latest", "status" => "COMPLETED", "conclusion" => "SUCCESS"},
+      "checks" => SebasAgents::AdvisoryChecks::REQUIRED_CONTEXTS.map do |name|
+        {"name" => name, "status" => "COMPLETED", "conclusion" => "SUCCESS"}
+      end + [
         {"name" => "CodeRabbit", "status" => "IN_PROGRESS", "conclusion" => nil}
       ]
     })
     report = run_pre(data)
     assert report.pass?, "advisory pending 应通过，实际 blocked: #{report.blockers.map(&:message)}"
+
+    data["pull_requests"].first["checks"].last["status"] = "COMPLETED"
+    data["pull_requests"].first["checks"].last["conclusion"] = "CANCELLED"
+    report = run_pre(data)
+    assert report.pass?, "advisory cancelled 不得阻断，实际 blocked: #{report.blockers.map(&:message)}"
   end
 end

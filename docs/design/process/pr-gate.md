@@ -46,6 +46,15 @@ CodeRabbit：独立给出 advisory 评论，不进入依赖图
 分支保护必检由 Maintainer 在仓库设置中维护，当前为 spec×3、ameba、verify；
 `await-review` 已移除。其他保护（strict、squash-only、conversation resolution、enforce admins）不因本文放宽。
 
+**合并前必须逐项确认必检实际 `SUCCESS`，不能只看 `mergeStateStatus`。** CodeRabbit 的进行中或失败
+可能让 GitHub 返回 `UNSTABLE`，这不等于必检失败；反过来，旧 workflow 里 `await-review` 失败
+可能让 spec/ameba 显示 `SKIPPED`，这也不等于测试通过。`verify merge --pre` 与合并队列据此
+拒绝缺失、未完成或未实际成功的必检，不因 bot 的状态单独放行或拒绝。
+
+**切换与回滚窗口不得合并真实测试缺失的 PR。** 撤掉旧必检后，仍在旧 workflow 上的 PR 可能因
+`await-review` 失败而跳过 spec/ameba。此类 PR 必须先更新到新 workflow 并跑出真实成功结果；
+若回滚旧 workflow，必须同时恢复与其匹配的保护和实现，不得只恢复其中一个。
+
 ## 4. 并发语义：PR 可取消，main 必须跑完
 
 `ci.yml` 的 concurrency 组名沿用 `ci-<ref>`，不按事件改写：PR 事件的 ref 是
@@ -91,8 +100,9 @@ concurrency:
    CI 成功后 `workflow_run` 自动触发 `evidence-register.yml`，按 `head_sha` 反查 PR 并升级 Evidence，
    无需其它动作。限制：重跑须在原始运行后 **30 天内**，且每个 run 累计最多 **50 次**。
 2. **直接补登记。** `gh workflow run evidence-register.yml -f pr=<PR号>`。
-   `resolve_pr` 接受 dispatch 输入的 PR 号，脚本自己复核「已合并 + merge commit 在 main 上」，
-   条件不满足即跳过、零写入。
+   `resolve_pr` 接受 dispatch 输入的 PR 号。已合并 PR 会复核「merge commit 在 main 上」，不满足即跳过；
+   未合并 PR 则进入 `pre_register`：满足预登记条件时会写评论和 `merged_into_main: false` 的 Evidence，
+   不是零写入。已合并前的写入不能宣称已合并，恢复命令也不能把失败测试洗成通过。
 
 两种方式都要先确认原因：被取消就重跑；测试真的失败必须先修代码并重新合并，
 补登记不能把失败洗成通过（脚本 `merged_into_main?` 用 `git merge-base --is-ancestor` 证实，

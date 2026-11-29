@@ -36,6 +36,24 @@ class AdvisoryChecksTest < Minitest::Test
     assert_empty pr.gate_checks
   end
 
+  def test_required_checks_must_be_actually_successful
+    checks = SebasAgents::AdvisoryChecks::REQUIRED_CONTEXTS.map do |name|
+      {"name" => name, "status" => "COMPLETED", "conclusion" => "SUCCESS"}
+    end
+    assert_empty SebasAgents::AdvisoryChecks.unsatisfied_required(checks)
+
+    checks[3]["conclusion"] = "SKIPPED"
+    assert_equal ["ameba"], SebasAgents::AdvisoryChecks.unsatisfied_required(checks)
+  end
+
+  def test_advisory_does_not_relax_required_check_assessment
+    checks = SebasAgents::AdvisoryChecks::REQUIRED_CONTEXTS.map do |name|
+      {"name" => name, "status" => "COMPLETED", "conclusion" => "SUCCESS"}
+    end
+    checks << rabbit(status: "completed", conclusion: "cancelled")
+    assert_empty SebasAgents::AdvisoryChecks.unsatisfied_required(checks)
+  end
+
   def test_real_pending_and_failure_remain_blocking
     pending = pr_with(spec(status: "in_progress"),
       rabbit(status: "completed", conclusion: "cancelled"))

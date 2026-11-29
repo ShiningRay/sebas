@@ -26,7 +26,7 @@ ruby tools/sebas-process next
 | `claim_issue` | 认领新卡 | `claim <issue> --dry-run` → `--apply`，再启动 Harness |
 | `resume_issue` | 续做已认领、尚无 PR 的卡 | 沿用本地记录里的 worktree |
 | `resume_pr` | 自己的在途 PR 需要推进 | 修 review / CI / BEHIND |
-| `merge_ready` | PR 已 CLEAN 且 thread 清零 | 进合并队列：`queue --apply`（先 `--pre`） |
+| `merge_ready` | 必检实际成功且 thread 清零，进合并队列 | `queue --apply`（先 `--pre`） |
 | `release_ready` | PR 已合并、Evidence 待升级 | 升级后 `unclaim <issue> --apply` |
 | `wait` | 等确定性 CI 或其他真实前置 | 不做新卡，等下次运行 |
 | `blocked` | 无就绪卡 | 停，把 `excluded` 原因报告 Maintainer |
@@ -55,7 +55,7 @@ ruby tools/sebas-process next              # 确定唯一动作，别自己挑
   → 实现，跑本地三门禁（crystal spec / format --check / ameba）
   → 提 PR，body 写 "Fixes #<issue号>"
   → 按证据处理 CodeRabbit 建议（修复 / 驳回 / 转后续）→ reply → resolve
-  → CI 与 review 并行推进到 mergeStateStatus 绿，不等待 bot 才允许合并
+  → CI 与 review 并行；逐项核对必检实际成功，不等 bot 出结论
   → Verifier 核验 + Verifier 终验（独立进程阶段） + Evidence 回填（缺一不合并）
   → squash 合并
   → 回 issue 填「证据」节
@@ -81,8 +81,9 @@ bug → 修代码 + 跑相关测试 + reply 说明改了什么 + resolve
 重复/风格意见若已有 formatter、linter 或仓库约定覆盖，不必展开讨论。
 
 同一轮有多条实质修改时，先批量改完再 push 一个 commit，避免无意义地多次触发审查。
-收尾以确定性 CI、独立核验、证据、`mergeStateStatus=CLEAN` 与未解决 thread 为 0 为准，
-不等待 `await-review` 或补推「拒判空 commit」。
+收尾核对 spec×3、ameba、verify 的实际 `SUCCESS`、独立核验与证据，并处理未解决 thread。
+不把 `mergeStateStatus=CLEAN` 或 bot 出结果作为必要条件：GitHub 可因非必检 CodeRabbit 的
+进行中或失败返回 `UNSTABLE`，这不改变确定性检查结论；反之，`SKIPPED` 也不能冒充测试成功。
 
 review 的提示质量由仓库根的 [`.coderabbit.yaml`](../../../.coderabbit.yaml) 决定：quiet、
 按路径注入可验证约定、过滤历史存档，并关闭 request-changes、自动 approve 与自动写代码。
@@ -174,7 +175,8 @@ Evidence `status=accepted` 且无未实测项、review thread 全部解决。必
 4. issue 有有效 `Evidence` 块（`source` 为 `maintainer` 或 `workflow`），`status=accepted`。
    两阶段登记（#126）下合并前的块是 `merged_into_main: false`、`merge_commit: null`，
    门禁接受这种形态；若块已声称 `merged_into_main: true` 而 PR 未合并，一律判伪造并阻断。
-5. `mergeStateStatus=CLEAN` 且未解决 review thread 为 0。
+5. spec×3、ameba、verify 均实际 `SUCCESS`，且未解决 review thread 为 0。
+   不以 `CLEAN` 或 `UNSTABLE` 统称代替逐项检查；必检 `SKIPPED` 视为未执行，不予放行。
 6. CodeRabbit 的任何状态或结论均不进入上述判定。未解决 thread 仍须处理；
    bot 缺席、故障、取消或失败不能替代确定性 CI，也不能阻塞它。
 

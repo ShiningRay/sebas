@@ -147,6 +147,26 @@ module SebasAgents
       if pre && pr.gate_checks.empty?
         report.blocker("PR ##{pr_number} 没有任何 CI 检查记录，无法确认全绿")
       end
+      if pre
+        # 必检 SKIPPED 表示旧 workflow 未真正执行，不得当作已通过。
+        skipped = AdvisoryChecks.skipped_required(pr.gate_checks)
+        unless skipped.empty?
+          report.blocker("PR ##{pr_number} 的确定性必检被跳过：#{skipped.join("、")}")
+        end
+        unsatisfied = AdvisoryChecks.unsatisfied_required(pr.gate_checks)
+        unless unsatisfied.empty?
+          report.blocker("PR ##{pr_number} 的确定性必检未实际成功：#{unsatisfied.join("、")}")
+        end
+      end
+      # 合并后也不允许旧 workflow 的 SKIPPED 被当成 spec 已跑过。
+      skipped = AdvisoryChecks.skipped_required(pr.gate_checks)
+      unless skipped.empty?
+        report.blocker("PR ##{pr_number} 的确定性必检被跳过：#{skipped.join("、")}")
+      end
+      unsatisfied = AdvisoryChecks.unsatisfied_required(pr.gate_checks)
+      unless unsatisfied.empty?
+        report.blocker("PR ##{pr_number} 的确定性必检未实际成功：#{unsatisfied.join("、")}")
+      end
       if expected_head && pr.head_sha != expected_head
         report.must_fix("PR ##{pr_number} head #{pr.head_sha} 与记录的 #{expected_head} 不符")
       end

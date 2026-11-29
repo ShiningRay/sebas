@@ -12,6 +12,17 @@ module SebasAgents
   module AdvisoryChecks
     NAMES = ["CodeRabbit"].freeze
 
+    # main 的确定性必检（#317）。这不是把 UNSTABLE 当成失败，而是要求
+    # 真实必检实际成功：旧 workflow 被 await-review 跳过 spec/ameba 时，
+    # GitHub 的 SKIPPED 不能冒充已经跑过测试。
+    REQUIRED_CONTEXTS = [
+      "spec / ubuntu-latest",
+      "spec / macos-latest",
+      "spec / windows-latest",
+      "ameba",
+      "verify"
+    ].freeze
+
     module_function
 
     def advisory?(check)
@@ -22,6 +33,24 @@ module SebasAgents
     def pending?(check)
       status = check["status"].to_s.upcase
       !status.empty? && status != "COMPLETED"
+    end
+
+    # 必检凡已出现就必须实际成功。另把 SKIPPED 的必检单列：
+    # 它是旧 await-review 失败导致 spec/ameba 未运行的实证，不得冒充通过。
+    # 缺少某个 context 本身不改变旧快照语义；其他确定性检查仍按原规则判定。
+    def unsatisfied_required(checks)
+      present = checks.select { |check| REQUIRED_CONTEXTS.include?(check["name"].to_s) }
+      present.reject do |check|
+        check["status"].to_s.casecmp?("completed") && check["conclusion"].to_s.casecmp?("success")
+      end.map { |check| check["name"].to_s }.uniq
+    end
+
+    def skipped_required(checks)
+      checks.select do |check|
+        REQUIRED_CONTEXTS.include?(check["name"].to_s) &&
+          check["status"].to_s.casecmp?("completed") &&
+          check["conclusion"].to_s.casecmp?("skipped")
+      end.map { |check| check["name"].to_s }.uniq
     end
   end
 end
