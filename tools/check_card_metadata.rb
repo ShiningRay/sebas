@@ -33,9 +33,10 @@ class CheckCardMetadata
     labels = @raw.fetch("labels").map { |item| item["name"] }
     kind_labels = labels.select { |item| item.start_with?("kind:") }
 
-    # Proposal 分流前置（#343 review）：proposal 卡不得携带 work_package
-    # Automation；无 Automation 的 proposal 卡是合法形态，不算缺块。
-    if labels.include?("proposal")
+    # Proposal 分流前置（#343 review）：proposal 标签或原生 type=Proposal 任一命中
+    # 即按 proposal 处理（与 Model::Issue#proposal? 同口径）；proposal 卡不得携带
+    # work_package Automation，无 Automation 是合法形态。
+    if labels.include?("proposal") || @raw.dig("type", "name").to_s.casecmp?("Proposal")
       block = extract_automation(@raw["body"].to_s)
       if block && !block.key?("kind")
         @problems << "proposal 卡不得携带 work_package Automation 块"
@@ -97,7 +98,7 @@ class CheckCardMetadata
     return unless kind_labels.length == 1
 
     label = kind_labels.first
-    repo_labels = gh_json(["api", "repos/#{owner}/#{name}/labels"]).map { |item| item["name"] }
+    repo_labels = all_repo_labels(owner, name)
     @problems << "kind label #{label} 未在仓库 label 清单中定义" unless repo_labels.include?(label)
   end
 
@@ -110,7 +111,8 @@ class CheckCardMetadata
 
     # tracking/manual/design 卡不进实现调度：正文「依赖」节是背景引用，
     # 不做边对账（缺边/多边不算问题）。
-    return if @raw.fetch("labels").map { |item| item["name"] }.include?("kind:tracking")
+    kinds = @raw.fetch("labels").map { |item| item["name"] }.select { |item| item.start_with?("kind:") }
+    return if kinds.any?
 
     declared = dependency_section_numbers(@raw["body"].to_s)
     missing = declared - native
@@ -137,6 +139,21 @@ class CheckCardMetadata
     section.join.scan(/(?:^|[^\w.])#(\d+)/).flatten.map(&:to_i).uniq.sort
   end
 
+  def all_repo_labels(owner, name)
+    labels = []
+    page = 1
+    loop do
+      batch = gh_json(["api", "repos/#{owner}/#{name}/labels?per_page=100&page=#{page}"])
+      raise "labels 返回非数组" unless batch.is_a?(Array)
+
+      labels.concat(batch.map { |item| item["name"] })
+      break if batch.length < 100
+
+      page += 1
+    end
+    labels
+  end
+
   def read_edges(owner, name)
     items = []
     page = 1
@@ -154,13 +171,21 @@ class CheckCardMetadata
   end
 
   def extract_automation(body)
-    match = body.match(/^```json automation[ \t]*\n(.*?)^```[ \t]*$/m)
-    return nil unless match
+    body = normalize_body(body)
+    matches = body.scan(/^```json automation[ \t]*\n(.*?)^```[ \t]*$/m)
+    # 多块会让公共 JsonBlock.one 判结构非法（自检必须同口径，不能只看首块）。
+    @problems << "automation 块多于一个（公共解析器会拒绝该卡）" if matches.length > 1
+    return nil if matches.empty?
 
-    JSON.parse(match[1])
+    JSON.parse(matches.first.first)
   rescue JSON::ParserError
     @problems << "automation 块存在但 JSON 非法：须人工修复（不能当缺块处理）"
     nil
+  end
+
+  # Windows 正文（CRLF）与公共 JsonBlock 同口径归一（#343 review 二轮）。
+  def normalize_body(body)
+    body.to_s.gsub("\r\n", "\n").gsub("\r", "\n")
   end
 
   def gh(args)

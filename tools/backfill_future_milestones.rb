@@ -126,7 +126,7 @@ class BackfillFutureMilestones
   # 缺块返回 nil；有块但 JSON 非法抛错——两者语义不同：非法块走「无块」分支
   # 会先写边再追加第二块，且重跑永远无法恢复（#343 review）。
   def extract_automation(body)
-    match = body.match(/^```json automation[ \t]*\n(.*?)^```[ \t]*$/m)
+    match = normalize_body(body).match(/^```json automation[ \t]*\n(.*?)^```[ \t]*$/m)
     return nil unless match
 
     JSON.parse(match[1])
@@ -134,14 +134,36 @@ class BackfillFutureMilestones
     raise "automation 块存在但 JSON 非法：须人工修复后再回填"
   end
 
+  # Windows 正文（CRLF）会同时骗过缺块判定与替换回读（#343 review 二轮）：
+  # 与公共 JsonBlock 同口径，先归一换行再匹配。
+  def normalize_body(body)
+    body.to_s.gsub("\r\n", "\n").gsub("\r", "\n")
+  end
+
   def replace_automation_block(body, new_block)
     regenerated = JSON.pretty_generate(new_block)
     count = 0
-    out = body.gsub(/^```json automation[ \t]*\n(.*?)^```[ \t]*$/m) do
+    out = normalize_body(body).gsub(/^```json automation[ \t]*\n(.*?)^```[ \t]*$/m) do
       count += 1
       "```json automation\n#{regenerated}\n```"
     end
     count == 1 ? out : nil
+  end
+
+  # 仓库标签分页收齐（默认每页 30，kind:* 在后续页会被误判缺失而重复创建）。
+  def all_repo_labels(owner, name)
+    labels = []
+    page = 1
+    loop do
+      batch = gh_json(["api", "repos/#{owner}/#{name}/labels?per_page=100&page=#{page}"])
+      raise "labels 返回非数组" unless batch.is_a?(Array)
+
+      labels.concat(batch.map { |item| item["name"] })
+      break if batch.length < 100
+
+      page += 1
+    end
+    labels
   end
 
   def issue_database_id(number, owner:, name:)
@@ -204,7 +226,7 @@ class BackfillFutureMilestones
     raise "kind label 冲突：##{number} 已有 #{existing.inspect}，目标 #{label}" if existing.any? && !existing.include?(label)
     return if existing.include?(label)
 
-    repo_labels = gh_json(["api", "repos/#{owner}/#{name}/labels"])
+    repo_labels = all_repo_labels(owner, name)
     unless repo_labels.any? { |item| item["name"] == label }
       gh(["api", "--method", "POST", "repos/#{owner}/#{name}/labels",
           "-f", "name=#{label}", "-f", "color=ededed", "-f", "description=工作包类型（#331）：#{kind}"])
