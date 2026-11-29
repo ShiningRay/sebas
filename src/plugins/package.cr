@@ -37,7 +37,7 @@ module Sebas
           raise PackageError.new("absolute path rejected: #{name.inspect}") if name.starts_with?('/') || name.starts_with?('\\')
           raise PackageError.new("path traversal rejected: #{name.inspect}") if name.includes?("..")
           raise PackageError.new("path separator rejected: #{name.inspect}") if name.includes?('\\')
-          raise PackageError.new("dot segment rejected: #{name.inspect}") if name.split("/")[1..].includes?(".")
+          raise PackageError.new("dot segment rejected: #{name.inspect}") if name.split("/").includes?(".")
           # 白名单大小写变体（PLUGIN.RB 之于 plugin.rb）优先按大小写变体
           # 拒绝——大小写不敏感文件系统上它是同一文件的双重条目。
           if !WHITELIST.includes?(name) && WHITELIST.any? { |whitelisted| whitelisted.downcase == name.downcase }

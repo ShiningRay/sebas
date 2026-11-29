@@ -1,0 +1,585 @@
+....................................F...............................................................................................................................................................................................2026-11-29T09:30:40.029161Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:40.033947Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/assembly-b1d83c35/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.034495Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/assembly-b1d83c35/master.key
+2026-11-29T09:30:40.034528Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.034809Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+.2026-11-29T09:30:40.041033Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:40.046399Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/assembly-keys-cc9fb5bf/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.047168Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/assembly-keys-cc9fb5bf/master.key
+2026-11-29T09:30:40.047224Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.047574Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.047973Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58266 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/assembly-keys-cc9fb5bf/ipc/discovery.json)
+2026-11-29T09:30:40.048001Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:58267 (auth=token)
+2026-11-29T09:30:40.048052Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.048135Z   INFO - sebas.gateway: bus consumer started
+2026-11-29T09:30:40.048147Z   INFO - sebas.gateway: gateway running (data_dir=/var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/assembly-keys-cc9fb5bf; config reload disabled: no config path)
+2026-11-29T09:30:40.048245Z   INFO - sebas.supervisor: account test-acc health: offline
+2026-11-29T09:30:40.048816Z   INFO - sebas.gateway: admitted (session=agent:main:test-acc:email:dave@example.com event=evt-asm-1 batch=agent:main:test-acc:email:dave@example.com:batch:1 position=0)
+2026-11-29T09:30:40.049512Z   INFO - sebas.tools.executor: tool message.send args={"channel":"email","peer":"dave@example.com","content":"ack"} ctx=agent:main:test-acc:email:dave@example.com
+2026-11-29T09:30:40.049700Z  ERROR - sebas.channels.email: imap connect failed (account=test-acc): imap connect failed: Error connecting to '127.0.0.1:993': Connection refused; backoff 00:00:05
+2026-11-29T09:30:40.051305Z   INFO - sebas.channels.email: email sent to dave@example.com (account=test-acc, key=none)
+2026-11-29T09:30:40.066724Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/assembly-keys-cc9fb5bf/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:40.073484Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/fork-keys-c281f9ef/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:40.079448Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/join-writer-add7916a/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:40.082946Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:40.082971Z   WARN - sebas.config.loader: migration hint: agents.main.api_key is deprecated: move it to providers.<name>.api_key (one key shared by all referencing agents; migrated to vault at gateway start)
+2026-11-29T09:30:40.087007Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/secrets-migrate-e11fbb1c/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.087518Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/secrets-migrate-e11fbb1c/master.key
+2026-11-29T09:30:40.089039Z   INFO - sebas.cli: credential migrated to vault for agent main (plaintext removed from config tree)
+2026-11-29T09:30:40.089071Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.089353Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.093314Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/secrets-migrate-e11fbb1c/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.093425Z   INFO - sebas.keys: master key restored from fallback file /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/secrets-migrate-e11fbb1c/master.key
+2026-11-29T09:30:40.093513Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.093774Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+.2026-11-29T09:30:40.097380Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:40.097396Z   WARN - sebas.config.loader: migration hint: agents.main.api_key is deprecated: move it to providers.<name>.api_key (one key shared by all referencing agents; migrated to vault at gateway start)
+2026-11-29T09:30:40.101787Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/secrets-factory-6d059bb7/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.102329Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/secrets-factory-6d059bb7/master.key
+2026-11-29T09:30:40.102457Z   INFO - sebas.cli: credential migrated to vault for agent main (plaintext removed from config tree)
+2026-11-29T09:30:40.102506Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.103035Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.103384Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:40.103401Z   WARN - sebas.config.loader: migration hint: agents.main.api_key is deprecated: move it to providers.<name>.api_key (one key shared by all referencing agents; migrated to vault at gateway start)
+2026-11-29T09:30:40.103515Z   INFO - sebas.cli: credential migrated to vault for agent main (plaintext removed from config tree)
+2026-11-29T09:30:40.103530Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.103545Z   INFO - sebas.config.reload: config reloaded (path=/var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/secrets-factory-6d059bb7/config.yaml)
+.2026-11-29T09:30:40.108880Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:40.113191Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/secrets-hotreload-86f7fab9/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.113634Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/secrets-hotreload-86f7fab9/master.key
+2026-11-29T09:30:40.113665Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.113920Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.114256Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:40.114265Z   WARN - sebas.config.loader: migration hint: agents.main.api_key is deprecated: move it to providers.<name>.api_key (one key shared by all referencing agents; migrated to vault at gateway start)
+2026-11-29T09:30:40.114383Z   INFO - sebas.cli: credential migrated to vault for agent main (plaintext removed from config tree)
+2026-11-29T09:30:40.114395Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.114408Z   INFO - sebas.config.reload: config reloaded (path=/var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/secrets-hotreload-86f7fab9/config.yaml)
+.2026-11-29T09:30:40.122107Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/provider-vault-09d322eb/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.122594Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/provider-vault-09d322eb/master.key
+2026-11-29T09:30:40.122720Z   INFO - sebas.cli: credential migrated to vault for provider deepseek (plaintext removed from config tree)
+2026-11-29T09:30:40.122744Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.123016Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+.2026-11-29T09:30:40.133976Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/provider-shared-fc1f4643/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.134535Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/provider-shared-fc1f4643/master.key
+2026-11-29T09:30:40.134671Z   INFO - sebas.cli: credential migrated to vault for provider deepseek (plaintext removed from config tree)
+2026-11-29T09:30:40.134697Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.134986Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.135392Z   INFO - sebas.cli: credential migrated to vault for provider deepseek (plaintext removed from config tree)
+2026-11-29T09:30:40.135407Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.135421Z   INFO - sebas.config.reload: config reloaded (path=/var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/provider-shared-fc1f4643/config.yaml)
+.2026-11-29T09:30:40.143008Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/provider-rotate-77658d64/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.143482Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/provider-rotate-77658d64/master.key
+2026-11-29T09:30:40.143630Z   INFO - sebas.cli: credential migrated to vault for provider deepseek (plaintext removed from config tree)
+2026-11-29T09:30:40.143655Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.143937Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.144573Z   INFO - sebas.cli: credential migrated to vault for provider deepseek (plaintext removed from config tree)
+2026-11-29T09:30:40.144596Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.144616Z   INFO - sebas.config.reload: config reloaded (path=/var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/provider-rotate-77658d64/config.yaml)
+2026-11-29T09:30:40.144935Z   INFO - sebas.cli: credential migrated to vault for provider deepseek (plaintext removed from config tree)
+2026-11-29T09:30:40.144950Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.144963Z   INFO - sebas.config.reload: config reloaded (path=/var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/provider-rotate-77658d64/config.yaml)
+.2026-11-29T09:30:40.150197Z   WARN - sebas.config.loader: migration hint: agents.main.api_key is deprecated: move it to providers.<name>.api_key (one key shared by all referencing agents; migrated to vault at gateway start)
+2026-11-29T09:30:40.153368Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/provider-legacy-fallback-d42993c9/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.153833Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/provider-legacy-fallback-d42993c9/master.key
+2026-11-29T09:30:40.154056Z   INFO - sebas.cli: credential migrated to vault for agent main (plaintext removed from config tree)
+2026-11-29T09:30:40.154099Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.154451Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.154743Z   WARN - sebas.config.loader: migration hint: agents.main.api_key is deprecated: move it to providers.<name>.api_key (one key shared by all referencing agents; migrated to vault at gateway start)
+2026-11-29T09:30:40.154850Z   INFO - sebas.cli: credential migrated to vault for agent main (plaintext removed from config tree)
+2026-11-29T09:30:40.154861Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.154874Z   INFO - sebas.config.reload: config reloaded (path=/var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/provider-legacy-fallback-d42993c9/config.yaml)
+.2026-11-29T09:30:40.157474Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:40.160905Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/e2e-d5414db7/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.161489Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/e2e-d5414db7/master.key
+2026-11-29T09:30:40.161530Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.161818Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.162153Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58272 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/e2e-d5414db7/ipc/discovery.json)
+2026-11-29T09:30:40.162182Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:58273 (auth=token)
+2026-11-29T09:30:40.162234Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.162314Z   INFO - sebas.gateway: bus consumer started
+2026-11-29T09:30:40.162323Z   INFO - sebas.gateway: gateway running (data_dir=/var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/e2e-d5414db7; config reload disabled: no config path)
+2026-11-29T09:30:40.162426Z   INFO - sebas.supervisor: account test-acc health: offline
+2026-11-29T09:30:40.162943Z   INFO - sebas.gateway: admitted (session=agent:main:test-acc:email:alice@example.com event=evt-e2e-1 batch=agent:main:test-acc:email:alice@example.com:batch:1 position=0)
+2026-11-29T09:30:40.163558Z   INFO - sebas.tools.executor: tool message.send args={"channel":"email","peer":"alice@example.com","content":"status: all green"} ctx=agent:main:test-acc:email:alice@example.com
+2026-11-29T09:30:40.163716Z  ERROR - sebas.channels.email: imap connect failed (account=test-acc): imap connect failed: Error connecting to '127.0.0.1:993': Connection refused; backoff 00:00:05
+2026-11-29T09:30:40.163981Z   INFO - sebas.channels.email: email sent to alice@example.com (account=test-acc, key=none)
+2026-11-29T09:30:40.178470Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/e2e-d5414db7/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:40.179959Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:40.183986Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/idem-1cae7f39/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.184469Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/idem-1cae7f39/master.key
+2026-11-29T09:30:40.184499Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.184739Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.185044Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58277 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/idem-1cae7f39/ipc/discovery.json)
+2026-11-29T09:30:40.185066Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:58278 (auth=token)
+2026-11-29T09:30:40.185110Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.185176Z   INFO - sebas.gateway: bus consumer started
+2026-11-29T09:30:40.185185Z   INFO - sebas.gateway: gateway running (data_dir=/var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/idem-1cae7f39; config reload disabled: no config path)
+2026-11-29T09:30:40.185277Z   INFO - sebas.supervisor: account test-acc health: offline
+2026-11-29T09:30:40.185824Z   INFO - sebas.gateway: admitted (session=agent:main:test-acc:email:bob@example.com event=evt-dup-1 batch=agent:main:test-acc:email:bob@example.com:batch:1 position=0)
+2026-11-29T09:30:40.186670Z   INFO - sebas.tools.executor: tool message.send args={"channel":"email","peer":"bob@example.com","content":"reply A"} ctx=agent:main:test-acc:email:bob@example.com
+2026-11-29T09:30:40.186887Z  ERROR - sebas.channels.email: imap connect failed (account=test-acc): imap connect failed: Error connecting to '127.0.0.1:993': Connection refused; backoff 00:00:05
+2026-11-29T09:30:40.187775Z   INFO - sebas.channels.email: email sent to bob@example.com (account=test-acc, key=none)
+.2026-11-29T09:30:40.208364Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/recovery-ac8a52f2/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.210985Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:40.211873Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/recovery-ac8a52f2/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.212301Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/recovery-ac8a52f2/master.key
+2026-11-29T09:30:40.212331Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.212610Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.212941Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58282 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/recovery-ac8a52f2/ipc/discovery.json)
+2026-11-29T09:30:40.212969Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:58283 (auth=token)
+2026-11-29T09:30:40.213025Z   INFO - sebas.gateway: replaying unfinished intent evt-crash-1 (dispatched)
+2026-11-29T09:30:40.214895Z   INFO - sebas.tools.executor: tool message.send args={"channel":"email","peer":"carol@example.com","content":"recovered reply"} ctx=agent:main:test-acc:email:carol@example.com
+2026-11-29T09:30:40.215140Z   INFO - sebas.supervisor: account test-acc health: offline
+2026-11-29T09:30:40.215286Z  ERROR - sebas.channels.email: imap connect failed (account=test-acc): imap connect failed: Error connecting to '127.0.0.1:993': Connection refused; backoff 00:00:05
+2026-11-29T09:30:40.215916Z   INFO - sebas.channels.email: email sent to carol@example.com (account=test-acc, key=none)
+2026-11-29T09:30:40.216214Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.216300Z   INFO - sebas.gateway: bus consumer started
+2026-11-29T09:30:40.216311Z   INFO - sebas.gateway: gateway running (data_dir=/var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/recovery-ac8a52f2; config reload disabled: no config path)
+2026-11-29T09:30:40.219323Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/recovery-ac8a52f2/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:40.219835Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:40.223927Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/failclosed-f18f34b2/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.224441Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/failclosed-f18f34b2/master.key
+2026-11-29T09:30:40.224471Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.225542Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.225778Z   WARN - sebas.gateway: audit: inbound dropped without matching binding (channel=email account=unknown-acc peer=x@y.z event=evt-nobind-1)
+2026-11-29T09:30:40.226345Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/failclosed-f18f34b2/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:40.230161Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:40.233750Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/scheduling-2a135561/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.234282Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/scheduling-2a135561/master.key
+2026-11-29T09:30:40.234358Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.234869Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.235310Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58287 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/scheduling-2a135561/ipc/discovery.json)
+2026-11-29T09:30:40.235337Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:58288 (auth=token)
+2026-11-29T09:30:40.235417Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.235502Z   INFO - sebas.gateway: bus consumer started
+2026-11-29T09:30:40.235512Z   INFO - sebas.gateway: gateway running (data_dir=/var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/scheduling-2a135561; config reload disabled: no config path)
+2026-11-29T09:30:40.235615Z   INFO - sebas.supervisor: account test-acc health: offline
+2026-11-29T09:30:40.236161Z   INFO - sebas.gateway: admitted (session=agent:main:test-acc:email:carol@example.com event=evt-sch-1 batch=agent:main:test-acc:email:carol@example.com:batch:1 position=0)
+2026-11-29T09:30:40.236422Z   INFO - sebas.gateway: admitted (session=agent:main:test-acc:email:carol@example.com event=evt-sch-2 batch=agent:main:test-acc:email:carol@example.com:batch:2 position=0)
+2026-11-29T09:30:40.237080Z   INFO - sebas.tools.executor: tool message.send args={"channel":"email","peer":"carol@example.com","content":"reply A"} ctx=agent:main:test-acc:email:carol@example.com
+2026-11-29T09:30:40.237249Z  ERROR - sebas.channels.email: imap connect failed (account=test-acc): imap connect failed: Error connecting to '127.0.0.1:993': Connection refused; backoff 00:00:05
+2026-11-29T09:30:40.238036Z   INFO - sebas.channels.email: email sent to carol@example.com (account=test-acc, key=none)
+2026-11-29T09:30:40.239122Z   INFO - sebas.tools.executor: tool message.send args={"channel":"email","peer":"carol@example.com","content":"reply B"} ctx=agent:main:test-acc:email:carol@example.com
+2026-11-29T09:30:40.240138Z   INFO - sebas.channels.email: email sent to carol@example.com (account=test-acc, key=none)
+2026-11-29T09:30:40.249948Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/scheduling-2a135561/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:40.251040Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:40.254930Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/noadmit-198aba94/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.255513Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/noadmit-198aba94/master.key
+2026-11-29T09:30:40.255557Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.255850Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.256181Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58293 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/noadmit-198aba94/ipc/discovery.json)
+2026-11-29T09:30:40.256207Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:58294 (auth=token)
+2026-11-29T09:30:40.256254Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.256330Z   INFO - sebas.gateway: bus consumer started
+2026-11-29T09:30:40.256341Z   INFO - sebas.gateway: gateway running (data_dir=/var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/noadmit-198aba94; config reload disabled: no config path)
+2026-11-29T09:30:40.256433Z   INFO - sebas.supervisor: account test-acc health: offline
+2026-11-29T09:30:40.256447Z   WARN - sebas.gateway: audit: inbound dropped without matching binding (channel=email account=unknown-acc peer=x@y.z event=evt-noadmit-1)
+2026-11-29T09:30:40.256966Z   INFO - sebas.gateway: admitted (session=agent:main:test-acc:email:dave@example.com event=evt-noadmit-2 batch=agent:main:test-acc:email:dave@example.com:batch:1 position=0)
+2026-11-29T09:30:40.257681Z   INFO - sebas.tools.executor: tool message.send args={"channel":"email","peer":"dave@example.com","content":"routed reply"} ctx=agent:main:test-acc:email:dave@example.com
+2026-11-29T09:30:40.257877Z  ERROR - sebas.channels.email: imap connect failed (account=test-acc): imap connect failed: Error connecting to '127.0.0.1:993': Connection refused; backoff 00:00:05
+2026-11-29T09:30:40.258687Z   INFO - sebas.channels.email: email sent to dave@example.com (account=test-acc, key=none)
+2026-11-29T09:30:40.270721Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/noadmit-198aba94/sebas.db (journal_mode=wal)
+.*2026-11-29T09:30:40.272298Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:40.276526Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/steer-e2e-fbcb83aa/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.277062Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/steer-e2e-fbcb83aa/master.key
+2026-11-29T09:30:40.277102Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.277368Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.277667Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58297 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/steer-e2e-fbcb83aa/ipc/discovery.json)
+2026-11-29T09:30:40.277693Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:58298 (auth=token)
+2026-11-29T09:30:40.277740Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.277836Z   INFO - sebas.gateway: bus consumer started
+2026-11-29T09:30:40.277845Z   INFO - sebas.gateway: gateway running (data_dir=/var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/steer-e2e-fbcb83aa; config reload disabled: no config path)
+2026-11-29T09:30:40.277950Z   INFO - sebas.supervisor: account test-acc health: offline
+2026-11-29T09:30:40.278142Z   INFO - sebas.gateway: steer submitted (event=evt-steer-1 id=steer-evt-steer-1 status=queued reason=no_active_turn)
+2026-11-29T09:30:40.278225Z  ERROR - sebas.channels.email: imap connect failed (account=test-acc): imap connect failed: Error connecting to '127.0.0.1:993': Connection refused; backoff 00:00:05
+2026-11-29T09:30:40.380430Z   INFO - sebas.gateway: queued steer group dispatched (session=agent:main:test-acc:email:alice@example.com count=1 admission=accepted)
+2026-11-29T09:30:40.381404Z   INFO - sebas.tools.executor: tool message.send args={"channel":"email","peer":"alice@example.com","content":"ok"} ctx=agent:main:test-acc:email:alice@example.com
+2026-11-29T09:30:40.381746Z  ERROR - sebas.channels.email: email send failed: smtp connect failed: Error connecting to '127.0.0.1:2525': Connection refused
+.2026-11-29T09:30:40.403562Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:40.409918Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/steer-inject-7897d583/sebas.db (journal_mode=wal)
+2026-11-29T09:30:40.410702Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/steer-inject-7897d583/master.key
+2026-11-29T09:30:40.410749Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:40.411096Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.411491Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58304 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/steer-inject-7897d583/ipc/discovery.json)
+2026-11-29T09:30:40.411538Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:58305 (auth=token)
+2026-11-29T09:30:40.411597Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:40.411732Z   INFO - sebas.gateway: bus consumer started
+2026-11-29T09:30:40.411763Z   INFO - sebas.gateway: gateway running (data_dir=/var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/steer-inject-7897d583; config reload disabled: no config path)
+2026-11-29T09:30:40.411899Z   INFO - sebas.supervisor: account test-acc health: offline
+2026-11-29T09:30:40.412849Z   INFO - sebas.gateway: admitted (session=agent:main:test-acc:email:carol@example.com event=evt-inject-1 batch=agent:main:test-acc:email:carol@example.com:batch:1 position=0)
+2026-11-29T09:30:40.413819Z  ERROR - sebas.channels.email: imap connect failed (account=test-acc): imap connect failed: Error connecting to '127.0.0.1:993': Connection refused; backoff 00:00:05
+2026-11-29T09:30:40.426246Z   INFO - sebas.gateway: steer submitted (event=evt-inject-2 id=steer-evt-inject-2 status=accepted reason=)
+2026-11-29T09:30:40.815154Z   INFO - sebas.tools.executor: tool memory.save args={"key":"st","body":"r1"} ctx=agent:main:test-acc:email:carol@example.com
+2026-11-29T09:30:40.815683Z   INFO - sebas.agents.runtime: react round 1: memory.save -> ok
+2026-11-29T09:30:41.217030Z   INFO - sebas.tools.executor: tool message.send args={"channel":"email","peer":"carol@example.com","content":"final after steer"} ctx=agent:main:test-acc:email:carol@example.com
+2026-11-29T09:30:41.218156Z   INFO - sebas.channels.email: email sent to carol@example.com (account=test-acc, key=none)
+.2026-11-29T09:30:41.230138Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:41.235832Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/steer-consume-d2a78641/sebas.db (journal_mode=wal)
+2026-11-29T09:30:41.236334Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/steer-consume-d2a78641/master.key
+2026-11-29T09:30:41.236370Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:41.236627Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:41.236961Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58315 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/steer-consume-d2a78641/ipc/discovery.json)
+2026-11-29T09:30:41.236985Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:58316 (auth=token)
+2026-11-29T09:30:41.237030Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:41.237102Z   INFO - sebas.gateway: bus consumer started
+2026-11-29T09:30:41.237112Z   INFO - sebas.gateway: gateway running (data_dir=/var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/steer-consume-d2a78641; config reload disabled: no config path)
+2026-11-29T09:30:41.237212Z   INFO - sebas.supervisor: account test-acc health: offline
+2026-11-29T09:30:41.237766Z   INFO - sebas.gateway: admitted (session=agent:main:test-acc:email:dave@example.com event=evt-cons-1 batch=agent:main:test-acc:email:dave@example.com:batch:1 position=0)
+2026-11-29T09:30:41.237957Z   INFO - sebas.gateway: steer submitted (event=evt-cons-2 id=steer-evt-cons-2 status=queued reason=no_active_turn)
+2026-11-29T09:30:41.238639Z   INFO - sebas.tools.executor: tool message.send args={"channel":"email","peer":"dave@example.com","content":"ok"} ctx=agent:main:test-acc:email:dave@example.com
+2026-11-29T09:30:41.238805Z  ERROR - sebas.channels.email: imap connect failed (account=test-acc): imap connect failed: Error connecting to '127.0.0.1:993': Connection refused; backoff 00:00:05
+2026-11-29T09:30:41.239694Z   INFO - sebas.channels.email: email sent to dave@example.com (account=test-acc, key=none)
+2026-11-29T09:30:41.338553Z   INFO - sebas.gateway: queued steer group dispatched (session=agent:main:test-acc:email:dave@example.com count=1 admission=accepted)
+2026-11-29T09:30:41.339104Z   INFO - sebas.tools.executor: tool message.send args={"channel":"email","peer":"dave@example.com","content":"ok"} ctx=agent:main:test-acc:email:dave@example.com
+2026-11-29T09:30:41.340417Z   INFO - sebas.channels.email: email sent to dave@example.com (account=test-acc, key=none)
+.2026-11-29T09:30:41.348760Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:41.353565Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/steer-disabled-e4330f25/sebas.db (journal_mode=wal)
+2026-11-29T09:30:41.354037Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/steer-disabled-e4330f25/master.key
+2026-11-29T09:30:41.354075Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-11-29T09:30:41.354335Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:41.354669Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58321 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/steer-disabled-e4330f25/ipc/discovery.json)
+2026-11-29T09:30:41.354693Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:58322 (auth=token)
+2026-11-29T09:30:41.354738Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:41.354811Z   INFO - sebas.gateway: bus consumer started
+2026-11-29T09:30:41.354820Z   INFO - sebas.gateway: gateway running (data_dir=/var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-gateway-spec/steer-disabled-e4330f25; config reload disabled: no config path)
+2026-11-29T09:30:41.354925Z   INFO - sebas.supervisor: account test-acc health: offline
+2026-11-29T09:30:41.355114Z   INFO - sebas.gateway: steer submitted (event=evt-steer-2 id=steer-evt-steer-2 status=rejected reason=steer disabled)
+2026-11-29T09:30:41.355650Z   INFO - sebas.gateway: admitted (session=agent:main:test-acc:email:bob@example.com event=evt-steer-3 batch=agent:main:test-acc:email:bob@example.com:batch:1 position=0)
+2026-11-29T09:30:41.356359Z   INFO - sebas.tools.executor: tool message.send args={"channel":"email","peer":"bob@example.com","content":"ok"} ctx=agent:main:test-acc:email:bob@example.com
+2026-11-29T09:30:41.356548Z  ERROR - sebas.channels.email: imap connect failed (account=test-acc): imap connect failed: Error connecting to '127.0.0.1:993': Connection refused; backoff 00:00:05
+2026-11-29T09:30:41.357400Z   INFO - sebas.channels.email: email sent to bob@example.com (account=test-acc, key=none)
+......................2026-11-29T09:30:41.377674Z   WARN - sebas.keys: OS keyring unavailable; master key file fallback at /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-keys-spec/fallback-0008761a/master.key
+.2026-11-29T09:30:41.378035Z   INFO - sebas.supervisor: account acc-1 health: online
+2026-11-29T09:30:43.381064Z   INFO - sebas.supervisor: account acc-1 health: backoff
+.2026-11-29T09:30:43.381170Z   WARN - sebas.supervisor: duplicate credentials parked (account=acc-b duplicates=acc-a)
+..2026-11-29T09:30:43.391149Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-sched-spec/migration-idem/store.db (journal_mode=wal)
+2026-11-29T09:30:43.396553Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-sched-spec/migration-idem/store.db (journal_mode=wal)
+.2026-11-29T09:30:43.403410Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-sched-spec/old-db/store.db (journal_mode=wal)
+2026-11-29T09:30:43.407170Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-sched-spec/old-db/store.db (journal_mode=wal)
+.2026-11-29T09:30:43.412988Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-sched-spec/admit-dedup/store.db (journal_mode=wal)
+.2026-11-29T09:30:43.421452Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-sched-spec/member-unique/store.db (journal_mode=wal)
+.2026-11-29T09:30:43.431659Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-sched-spec/member-order/store.db (journal_mode=wal)
+.2026-11-29T09:30:43.441068Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-sched-spec/seal-guard/store.db (journal_mode=wal)
+.2026-11-29T09:30:43.453514Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-sched-spec/seal-twice/store.db (journal_mode=wal)
+.2026-11-29T09:30:43.463693Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-sched-spec/admit-not-collecting/store.db (journal_mode=wal)
+.2026-11-29T09:30:43.472511Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-sched-spec/dup-sealed-batch/store.db (journal_mode=wal)
+.2026-11-29T09:30:43.484936Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-sched-spec/batch-seq-range/store.db (journal_mode=wal)
+.2026-11-29T09:30:43.494911Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-sched-spec/seal-then-next/store.db (journal_mode=wal)
+.2026-11-29T09:30:43.506559Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-sched-spec/recover-collecting/store.db (journal_mode=wal)
+.2026-11-29T09:30:43.516790Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-sched-spec/recover-sealed/store.db (journal_mode=wal)
+.2026-11-29T09:30:43.526180Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-sched-spec/steer-state/store.db (journal_mode=wal)
+.2026-11-29T09:30:43.541103Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-sched-spec/steer-recovery/store.db (journal_mode=wal)
+.2026-11-29T09:30:43.547139Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-store-spec/wal/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:43.554454Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-store-spec/requestid/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:43.561621Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-store-spec/sandwich/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:43.572167Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-store-spec/recover/sebas.db (journal_mode=wal)
+2026-11-29T09:30:43.578848Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-store-spec/recover/sebas.db (journal_mode=wal)
+2026-11-29T09:30:43.580098Z   INFO - sebas: recover: 2 interrupted task(s) resumable
+2026-11-29T09:30:43.580212Z   INFO - sebas: recover: 2 interrupted task(s) resumable
+2026-11-29T09:30:43.580398Z   INFO - sebas: recover: 2 interrupted task(s) resumable
+2026-11-29T09:30:43.580467Z   INFO - sebas: recover: 2 interrupted task(s) resumable
+2026-11-29T09:30:43.580545Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-11-29T09:30:43.580571Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+.2026-11-29T09:30:43.589573Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-store-spec/memos/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:43.595785Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-store-spec/transcripts/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:43.606554Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-store-spec/fts/sebas.db (journal_mode=wal)
+2026-11-29T09:30:43.606960Z   WARN - sebas: fts query rejected: fts5: syntax error near "'"
+.2026-11-29T09:30:43.615604Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ipc-spec/ed0a4d96/sebas.db (journal_mode=wal)
+2026-11-29T09:30:43.618275Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58329 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ipc-spec/1fc7e30e/ipc/discovery.json)
+.2026-11-29T09:30:43.633855Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ipc-spec/fd6bc5ff/sebas.db (journal_mode=wal)
+2026-11-29T09:30:43.634972Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58332 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ipc-spec/d04deed0/ipc/discovery.json)
+.2026-11-29T09:30:43.650215Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ipc-spec/80502579/sebas.db (journal_mode=wal)
+2026-11-29T09:30:43.652687Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58334 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ipc-spec/4464c0fb/ipc/discovery.json)
+.2026-11-29T09:30:43.660854Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ipc-spec/5ee25268/sebas.db (journal_mode=wal)
+2026-11-29T09:30:43.663120Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58336 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ipc-spec/4dfa4a52/ipc/discovery.json)
+.2026-11-29T09:30:43.674385Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ipc-spec/2926a3e7/sebas.db (journal_mode=wal)
+2026-11-29T09:30:43.674928Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58338 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ipc-spec/fc3b7e17/ipc/discovery.json)
+.2026-11-29T09:30:43.683315Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ipc-spec/c854db40/sebas.db (journal_mode=wal)
+2026-11-29T09:30:43.685938Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58340 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ipc-spec/35c63613/ipc/discovery.json)
+.2026-11-29T09:30:43.695197Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ipc-spec/14656480/sebas.db (journal_mode=wal)
+2026-11-29T09:30:43.696868Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58342 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ipc-spec/f1c7cb9a/ipc/discovery.json)
+2026-11-29T09:30:43.696963Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.worker.provider: fake with a bare model name
+2026-11-29T09:30:43.696974Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+.2026-11-29T09:30:43.704266Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ipc-spec/cdd81cf2/sebas.db (journal_mode=wal)
+2026-11-29T09:30:43.705085Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58344 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ipc-spec/30e1d3f8/ipc/discovery.json)
+2026-11-29T09:30:43.705193Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-11-29T09:30:43.705521Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+.2026-11-29T09:30:43.707479Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:58346 (auth=token)
+.2026-11-29T09:30:43.707781Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:58348 (auth=token)
+.2026-11-29T09:30:43.708238Z   WARN - sebas.admin.http: http auth=token but no token configured; API routes disabled (callbacks still served)
+2026-11-29T09:30:43.708258Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:58353 (auth=token)
+.2026-11-29T09:30:43.708577Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:58357 (auth=token)
+.2026-11-29T09:30:43.708750Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:58359 (auth=token)
+2026-11-29T09:30:43.712787Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-http-wp4-spec/9d02571d/sebas.db (journal_mode=wal)
+.......2026-11-29T09:30:43.732519Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-m3-spec/8313f2f8/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:43.844268Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-m3-spec/f06a1eaa/sebas.db (journal_mode=wal)
+2026-11-29T09:30:43.845982Z   WARN - sebas.collaboration: message_agent: max_hops=4 exceeded (from=a to=b hops=4)
+.2026-11-29T09:30:43.855025Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-m3-spec/1bf679dc/sebas.db (journal_mode=wal)
+2026-11-29T09:30:43.856419Z   INFO - sebas.tools.executor: tool message_agent args={"agent":"bob","content":"hi"} ctx=agent:alice:internal:collaboration:carol
+.2026-11-29T09:30:43.865114Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-m3-spec/f5cab5f5/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:43.875907Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-m3-spec/d110e50b/sebas.db (journal_mode=wal)
+2026-11-29T09:30:43.880186Z   INFO - sebas.tools.executor: tool message_agent args={"agent":"bob","content":"a2b"} ctx=agent:alice:internal:collaboration:carol
+2026-11-29T09:30:43.880635Z   INFO - sebas.tools.executor: tool message_agent args={"agent":"carol","content":"b2c"} ctx=agent:bob:internal:collaboration:alice
+2026-11-29T09:30:43.881138Z   INFO - sebas.tools.executor: tool message_agent args={"agent":"dave","content":"c2d"} ctx=agent:carol:internal:collaboration:bob
+2026-11-29T09:30:43.881577Z   INFO - sebas.tools.executor: tool message_agent args={"agent":"alice","content":"d2a"} ctx=agent:dave:internal:collaboration:carol
+2026-11-29T09:30:43.881618Z   WARN - sebas.collaboration: message_agent: max_hops=3 exceeded (from=dave to=alice hops=3)
+.2026-11-29T09:30:43.993715Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-m3-spec/4ddebbd6/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:44.318217Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-m3-spec/566f91d8/sebas.db (journal_mode=wal)
+2026-11-29T09:30:44.318512Z   INFO - sebas: recover: 1 interrupted task(s) resumable
+2026-11-29T09:30:44.318539Z   INFO - sebas.agents.subagent: subtask recovered: sub:recover-1 (owner=owner-9)
+....2026-11-29T09:30:44.340994Z   WARN - sebas.config.loader: migration hint: agents.alpha.model 'fake/a' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.alpha.provider: fake with a bare model name
+2026-11-29T09:30:44.341023Z   WARN - sebas.config.loader: migration hint: agents.beta.model 'fake/b' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.beta.provider: fake with a bare model name
+..2026-11-29T09:30:44.343758Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/a' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+.2026-11-29T09:30:44.343852Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/a' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+.2026-11-29T09:30:44.350801Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-runtime-spec/1eecd136/sebas.db (journal_mode=wal)
+2026-11-29T09:30:44.351020Z   INFO - sebas.tools.executor: tool memory.save args={"key":"rt","body":"r1"} ctx=agent:main:acc:email:rt@example.com
+2026-11-29T09:30:44.351241Z   INFO - sebas.agents.runtime: react round 1: memory.save -> ok
+.2026-11-29T09:30:44.356978Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-runtime-spec/8420a866/sebas.db (journal_mode=wal)
+........................................2026-11-29T09:30:44.920392Z   WARN - sebas.config.loader: migration hint: agents.main.model 'deepseek/chat' encodes the vendor as a prefix (legacy): define providers.deepseek { api_key, base_url, protocol } and set agents.main.provider: deepseek with a bare model name
+.2026-11-29T09:30:44.926200Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-debounce-spec/93ef7aca/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:44.935837Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-debounce-spec/ff84a666/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:44.944410Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-debounce-spec/e977e5c2/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:44.955701Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-debounce-spec/f2caf117/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:44.964154Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-debounce-spec/51c1fd69/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:44.973086Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-debounce-spec/9d4ad592/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:44.981643Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-debounce-spec/b4d9f30a/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:44.989673Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-debounce-spec/6001fbc2/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:44.997230Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-debounce-spec/24a6d268/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.005930Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-debounce-spec/de3a0742/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.014731Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-debounce-spec/d13793df/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.023592Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-debounce-spec/95d89869/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.032801Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-debounce-spec/660bdc4a/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.042534Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/admit-7ab4e91b/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.051791Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/dup-997aa9ec/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.063836Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/guard-5f3459ba/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.071413Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/fifo-f34b4d11/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.080530Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/cap-8b485a80/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.081212Z  ERROR - sebas.scheduling.scheduler: admission rejected (event dropped): session backlog at capacity (session=agent:main:acc:email:alice event=evt-3 pending_batches=1/1 pending_bytes=112/262144)
+.2026-11-29T09:30:45.088630Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/bytes-0ca80b85/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.088752Z  ERROR - sebas.scheduling.scheduler: admission rejected (event dropped): input exceeds batch max_bytes (session=agent:main:acc:email:alice event=evt-big bytes=213 limit=64)
+.2026-11-29T09:30:45.095968Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/fail-c66cf295/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.110507Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/stale2-7892e9c8/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.110987Z   WARN - sebas.scheduling.scheduler: stale completion callback ignored (session=agent:main:acc:email:alice batch=agent:main:acc:email:alice:batch:1)
+.2026-11-29T09:30:45.118014Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/handoff-3dc29f38/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.118554Z  ERROR - sebas.scheduling.scheduler: dispatch handoff failed, batch requeued (session=agent:main:acc:email:alice batch=agent:main:acc:email:alice:batch:1)
+pool closed (Exception)
+  from spec/sessions/scheduling/scheduler_spec.cr:212:9 in '->'
+  from src/sessions/scheduling/registry.cr:111:19 in 'dispatch_to_pool'
+  from src/sessions/scheduling/registry.cr:77:54 in '->'
+  from src/sessions/scheduling/scheduler.cr:417:23 in 'dispatch_locked'
+  from src/sessions/scheduling/scheduler.cr:129:26 in 'admit'
+  from src/sessions/scheduling/registry.cr:38:11 in 'admit'
+  from spec/sessions/scheduling/scheduler_spec.cr:215:17 in '->'
+  from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/spec/example.cr:50:13 in 'internal_run'
+  from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/spec/example.cr:38:16 in 'run'
+  from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/spec/context.cr:20:23 in 'internal_run'
+  from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/spec/context.cr:364:14 in 'run'
+  from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/spec/context.cr:20:23 in 'internal_run'
+  from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/spec/context.cr:173:7 in 'run'
+  from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/spec/dsl.cr:219:7 in 'execute_examples'
+  from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/spec/dsl.cr:194:13 in '->'
+  from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/crystal/at_exit_handlers.cr:26:17 in 'run'
+  from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/crystal/main.cr:109:14 in 'exit'
+  from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/crystal/main.cr:94:5 in 'main'
+  from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/crystal/system/unix/main.cr:9:12 in 'main'
+
+.2026-11-29T09:30:45.310320Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/stop-e7c42721/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.336104Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/dupcap-8f1d11a3/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.347339Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/stale-90b0659e/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.347875Z   WARN - sebas.scheduling.scheduler: stale completion callback ignored (session=agent:main:acc:email:alice batch=agent:main:acc:email:alice:batch:1)
+.2026-11-29T09:30:45.358745Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/collecting-944dd17e/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.359183Z   INFO - sebas.scheduling.recovery: recovery: sealed=1 requeued=0 settled=0 failed=0
+.2026-11-29T09:30:45.370916Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/running-81cc4f3c/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.371429Z   WARN - sebas.scheduling.recovery: recovery: running batch fail-closed to failed (batch=agent:main:acc:email:alice:batch:1 session=agent:main:acc:email:alice); message follows existing intent replay rules
+2026-11-29T09:30:45.371439Z   INFO - sebas.scheduling.recovery: recovery: sealed=0 requeued=0 settled=0 failed=1
+.2026-11-29T09:30:45.379727Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/settled-be0a6205/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.380374Z   INFO - sebas.scheduling.recovery: recovery: running batch settled done (work completed, callback lost) (batch=agent:main:acc:email:alice:batch:1)
+2026-11-29T09:30:45.380396Z   INFO - sebas.scheduling.recovery: recovery: sealed=0 requeued=0 settled=1 failed=0
+.2026-11-29T09:30:45.389863Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/requeue-fe721fb7/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.390352Z   INFO - sebas.scheduling.recovery: recovery: running batch requeued (turn never started) (batch=agent:main:acc:email:alice:batch:1 session=agent:main:acc:email:alice)
+2026-11-29T09:30:45.390372Z   INFO - sebas.scheduling.recovery: recovery: sealed=0 requeued=1 settled=0 failed=0
+.2026-11-29T09:30:45.398744Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/empty-b6d2938e/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.398925Z   INFO - sebas.scheduling.recovery: recovery: sealed=0 requeued=0 settled=0 failed=1
+.2026-11-29T09:30:45.408550Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-scheduler-spec/pending-b58bf97a/sebas.db (journal_mode=wal)
+.........................2026-11-29T09:30:45.424764Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-steer-spec/d5843864/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.429740Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-steer-spec/f6e35cb9/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.437470Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-steer-spec/d280f7ce/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.454559Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-steer-spec/6102f44b/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.468671Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-steer-spec/74d08359/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.483211Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-steer-spec/399df9aa/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.493040Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-steer-spec/29c19e4c/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.508853Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-steer-spec/aebba941/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.509761Z   WARN - sebas.scheduling.steer: steer steer-f447460b0ef1 downgraded to queued (unknown_not_injected)
+.2026-11-29T09:30:45.520068Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-lifecycle-spec/8e68bd16/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.528277Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-lifecycle-spec/c88f655d/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.534382Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-lifecycle-spec/69648c91/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.535344Z   INFO - sebas.sessions.lifecycle: archived session collected: agent:main:acc:email:carol@example.com -> /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-lifecycle-spec/69648c91/archive/agent_main_acc_email_carol_example.com-eb7754d2.json
+.2026-11-29T09:30:45.544083Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-lifecycle-spec/4cf7e208/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.555284Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-lifecycle-spec/76316f8e/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.563433Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-lifecycle-spec/932e4161/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.564876Z   INFO - sebas.sessions.lifecycle: archived session collected: agent:main:acc:email:erin@example.com -> /private/var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-lifecycle-spec/03d14a5a/archive/agent_main_acc_email_erin_example.com-37fc5fe9.json
+.2026-11-29T09:30:45.575637Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-lifecycle-spec/821f9a3b/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.585882Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-compact-3887cf9e/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.603413Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-compact-066f93f3/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.610350Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-expectations-spec/2e894817/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.619990Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-expectations-spec/0f1040a5/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.626451Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-expectations-spec/a959b265/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.631881Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-expectations-spec/115a075c/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.637704Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-expectations-spec/a539828c/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.643793Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-expectations-spec/52230a5a/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.653753Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-expectations-spec/4502bc60/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.660605Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-expectations-spec/7e7f589e/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.668970Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-expectations-settling/8c221dfb/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.678744Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-expectations-any/96cf98c1/sebas.db (journal_mode=wal)
+........2026-11-29T09:30:45.689606Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-fork-e2e/fe10ce2e/sebas.db (journal_mode=wal)
+..2026-11-29T09:30:45.704719Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-l3gate-spec/f72efe20/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.704763Z   INFO - sebas.tools.executor: tool deploy.prod args={"env":"prod"} ctx=agent:main:s:e:p
+.2026-11-29T09:30:45.717885Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-l3gate-spec/8d8d7076/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.717922Z   INFO - sebas.tools.executor: tool deploy.prod args={"env":"rm -rf /"} ctx=agent:main:s:e:p
+.2026-11-29T09:30:45.723549Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-l3noasm-spec/08fe96ee/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.723576Z   INFO - sebas.tools.executor: tool deploy.prod args={"env":"prod"} ctx=agent:main:s:e:p
+.2026-11-29T09:30:45.728648Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-l3gate-spec/224c046e/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.728733Z   INFO - sebas.tools.executor: tool deploy.prod args={"env":"prod"} ctx=agent:main:s:e:p
+2026-11-29T09:30:45.728775Z   INFO - sebas.tools.executor: L3 approved: deploy.prod (memo: approved by operator)
+.2026-11-29T09:30:45.734899Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-l3report-spec/feaabba0/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.735782Z   INFO - sebas.tools.executor: tool deploy.prod args={"env":"prod"} ctx=agent:main:internal:fork:fork:e5faee42:1
+2026-11-29T09:30:45.735826Z   INFO - sebas.tools.executor: L3 approved: deploy.prod (memo: approved by operator)
+..2026-11-29T09:30:45.749618Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ledger-spec/fd07bbbb/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.749659Z   INFO - sebas.tools.executor: tool file.write args={"path":"work.txt","content":"B"} ctx=agent:main:s:e:p
+2026-11-29T09:30:45.750095Z   INFO - sebas.tools.executor: tool session.read args={"session":"agent:main:s:e:p"} ctx=agent:main:s:e:p
+.2026-11-29T09:30:45.757726Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-conflict-spec/d9964bc7/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.758909Z   INFO - sebas.tools.executor: tool file.write args={"path":"f.txt","content":"B"} ctx=agent:main:internal:fork:fork:f83293f3:1
+.2026-11-29T09:30:45.767227Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-preconflict-spec/2f7cc3be/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.768214Z   INFO - sebas.tools.executor: tool file.write args={"path":"h.txt","content":"B"} ctx=agent:main:internal:fork:fork:a696b487:1
+.2026-11-29T09:30:45.778611Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-nodeclare-spec/d48edf30/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.779612Z   INFO - sebas.tools.executor: tool file.write args={"path":"k.txt","content":"B"} ctx=agent:main:internal:fork:fork:3c645735:1
+.2026-11-29T09:30:45.788382Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-chainbreak-spec/736fc3fa/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.789198Z   INFO - sebas.tools.executor: tool file.write args={"path":"m.txt","content":"B"} ctx=agent:main:internal:fork:fork:ccf4f1d4:1
+2026-11-29T09:30:45.789497Z   INFO - sebas.tools.executor: tool file.write args={"path":"m.txt","content":"D"} ctx=agent:main:internal:fork:fork:ccf4f1d4:1
+.2026-11-29T09:30:45.797976Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-noconflict-spec/65df7ef5/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.798908Z   INFO - sebas.tools.executor: tool file.write args={"path":"g.txt","content":"B"} ctx=agent:main:internal:fork:fork:96325e18:1
+.2026-11-29T09:30:45.807864Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-fork-snap-spec/19ade4c0/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.816485Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-fork-snap-spec/19ade4c0/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.817374Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-fork-snap-spec/19ade4c0/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.826300Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-fork-exec-spec/7cec2b82/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.835579Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-fork-exec-spec/dcbb8510/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.846169Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-joinwriter-spec/93e797eb/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.854210Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-joinwriter-spec/cb902681/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.863511Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-joinwriter-spec/620e1eb1/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.871499Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-joinwriter-spec/362120d5/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.888432Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-joinwriter-spec/45a4ba00/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.898635Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-joinwriter-spec/1c973228/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.906717Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ledger-spec/45a8ddf5/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:45.913448Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ledger-spec/9294ef3b/sebas.db (journal_mode=wal)
+2026-11-29T09:30:45.913570Z   WARN - sebas.orchestration.budget: budget exceeded: run=run:b1 spent=90+20 > limit=100
+.2026-11-29T09:30:45.920609Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-ledger-spec/32c80524/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:46.088070Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-runs-spec/1e89251b/sebas.db (journal_mode=wal)
+2026-11-29T09:30:46.088398Z   INFO - sebas.tools.executor: tool noop.hit args={} ctx=agent:main:engine:orchestration
+.2026-11-29T09:30:46.100037Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-runs-spec/720789bd/sebas.db (journal_mode=wal)
+2026-11-29T09:30:46.100298Z   INFO - sebas.tools.executor: tool noop.hit args={} ctx=agent:main:engine:orchestration
+2026-11-29T09:30:46.100565Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:58376 (auth=token)
+.2026-11-29T09:30:46.106460Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-runs-spec/36b17c11/sebas.db (journal_mode=wal)
+2026-11-29T09:30:46.106738Z   INFO - sebas.tools.executor: tool noop.hit args={} ctx=agent:main:engine:orchestration
+2026-11-29T09:30:46.108770Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:58380 (discovery: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-runs-spec/f92a10ca/ipc/discovery.json)
+.2026-11-29T09:30:46.118190Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-engine-spec/c8e6abe8/sebas.db (journal_mode=wal)
+2026-11-29T09:30:46.118386Z   INFO - sebas.tools.executor: tool counter.hit args={"label":"wf-ok-a0"} ctx=agent:main:engine:orchestration
+2026-11-29T09:30:46.118535Z   INFO - sebas.tools.executor: tool counter.hit args={"label":"wf-ok-a1"} ctx=agent:main:engine:orchestration
+2026-11-29T09:30:46.118664Z   INFO - sebas.tools.executor: tool counter.hit args={"label":"wf-ok-a2"} ctx=agent:main:engine:orchestration
+.2026-11-29T09:30:46.126873Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-engine-spec/9dad1523/sebas.db (journal_mode=wal)
+2026-11-29T09:30:46.127050Z   INFO - sebas.tools.executor: tool counter.hit args={"label":"wf-crash-a0"} ctx=agent:main:engine:orchestration
+2026-11-29T09:30:46.127195Z   INFO - sebas.tools.executor: tool counter.hit args={"label":"wf-crash-a1"} ctx=agent:main:engine:orchestration
+2026-11-29T09:30:46.127319Z   INFO - sebas.tools.executor: tool counter.hit args={"label":"wf-crash-a2"} ctx=agent:main:engine:orchestration
+2026-11-29T09:30:46.130750Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-engine-spec/9dad1523/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:46.135245Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-engine-spec/9309ce63/sebas.db (journal_mode=wal)
+2026-11-29T09:30:46.136054Z   INFO - sebas: recover: 1 interrupted task(s) resumable
+2026-11-29T09:30:46.136181Z   INFO - sebas.tools.executor: tool counter.hit args={"label":"wf-resume-a2"} ctx=agent:main:engine:orchestration
+.2026-11-29T09:30:46.145145Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-engine-spec/244919ec/sebas.db (journal_mode=wal)
+.......2026-11-29T09:30:46.148639Z   INFO - sebas.approvals: approval requested: message.send (run=run:t1 deadline=2026-11-19 12:10:00 UTC)
+2026-11-29T09:30:47.164942Z   WARN - sebas.approvals: approval timeout -> deny (fail-closed): approval:run:t1:message.send:290f595f475c5ed19d70efc307d0f305a935042d
+.2026-11-29T09:30:47.170834Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-approval-spec/4f06b005/sebas.db (journal_mode=wal)
+2026-11-29T09:30:47.170917Z   INFO - sebas.approvals: approval requested: memory.save (run=run:t2 deadline=2026-11-29 09:35:47 UTC)
+2026-11-29T09:30:47.225463Z   INFO - sebas.approvals: approval decided: approval:run:t2:memory.save:2c1bbd9e8e0d3e7747e4cb1f69aeb58c58d2d4a7 -> approved by boss
+.2026-11-29T09:30:47.237484Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-approval-spec/188ba986/sebas.db (journal_mode=wal)
+2026-11-29T09:30:47.237572Z   INFO - sebas.approvals: approval requested: message.send (run=run:t3 deadline=2026-11-29 09:35:47 UTC)
+2026-11-29T09:30:47.292524Z   INFO - sebas.approvals: approval decided: approval:run:t3:message.send:55b47bd29b2fab43e1687d24205c4f5479b8820f -> denied by boss
+....2026-11-29T09:30:47.300717Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-approval-spec/8937cbf3/sebas.db (journal_mode=wal)
+2026-11-29T09:30:47.300798Z   INFO - sebas.approvals: approval requested: memory.save (run=run:t8 deadline=2026-11-29 09:30:48 UTC)
+2026-11-29T09:30:48.327887Z   WARN - sebas.approvals: approval timeout -> deny (fail-closed): approval:run:t8:memory.save:ecbce2e32c2f285a51a867a1f299450b5cc8fa41
+..2026-11-29T09:30:48.413514Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-trig-spec/703eb1b6/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:49.449274Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-trig-spec/ba5ba174/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:49.458628Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-trig-spec/2d898cac/sebas.db (journal_mode=wal)
+2026-11-29T09:30:49.458672Z   INFO - sebas.orchestration.triggers: cron registered: wf-cron (* * * * *) next=2026-11-29 09:29:49 UTC
+2026-11-29T09:30:49.458719Z   INFO - sebas.orchestration.triggers: cron registered: wf-cron (* * * * *) next=2026-11-29 09:31:00 UTC
+2026-11-29T09:30:49.458765Z   INFO - sebas.orchestration.triggers: cron fired: wf-cron
+................2026-11-29T09:30:49.849878Z   INFO - sebas.channels.email: skip self-sent mail (account=test-mailbox, uid=1, subject=Sebas)
+.2026-11-29T09:30:49.861693Z   WARN - sebas.channels.email: imap session error (account=test-mailbox): imap connection closed; backoff 00:00:00.050000000
+.2026-11-29T09:30:49.925330Z   WARN - sebas.channels.email: imap session error (account=test-mailbox): imap connection closed; backoff 00:00:00.050000000
+2026-11-29T09:30:49.977055Z   WARN - sebas.channels.email: uidvalidity changed (1 -> 2); resetting cursor (account=test-mailbox)
+.2026-11-29T09:30:50.081770Z   WARN - sebas.channels.email: imap session error (account=test-mailbox): write (#<TCPSocket:0x12b6a4280>): Broken pipe; backoff 00:00:00.050000000
+2026-11-29T09:30:50.133238Z   WARN - sebas.channels.email: uidvalidity changed (1 -> 2); resetting cursor (account=test-mailbox)
+.2026-11-29T09:30:50.186638Z   WARN - sebas.channels.email: no UIDNEXT baseline; skip fetch this session (account=test-mailbox)
+2026-11-29T09:30:50.239545Z   WARN - sebas.channels.email: no UIDNEXT baseline; skip fetch this session (account=test-mailbox)
+.2026-11-29T09:30:50.400736Z   INFO - sebas.channels.email: email sent to friend@example.com (account=test-mailbox, key=send:acc1:m1)
+.2026-11-29T09:30:50.401000Z  ERROR - sebas.channels.email: email send failed: smtp connect failed: Error connecting to '127.0.0.1:1': Connection refused
+.2026-11-29T09:30:50.408271Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-lark-spec/814775fd/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:50.416794Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-lark-spec/0e0079b5/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:50.725583Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-lark-spec/3dd09a2f/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:50.939557Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-lark-spec/79b8a4a5/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:50.946963Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-lark-spec/8c4cc18f/sebas.db (journal_mode=wal)
+....2026-11-29T09:30:50.955670Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-wecom-spec/07389bf5/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:50.962823Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-wecom-spec/e1610f0e/sebas.db (journal_mode=wal)
+.2026-11-29T09:30:51.273907Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-wecom-spec/ce3b31e5/sebas.db (journal_mode=wal)
+....2026-11-29T09:30:51.493138Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-tg-spec-active-0a99dde6 (journal_mode=wal)
+.2026-11-29T09:30:51.506052Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-tg-spec-emptyresp-b1aadb02 (journal_mode=wal)
+.2026-11-29T09:30:51.514159Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-tg-spec-mono-ae32b3ec (journal_mode=wal)
+.2026-11-29T09:30:51.632145Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-tg-spec-windowa-dfc3ea71 (journal_mode=wal)
+.2026-11-29T09:30:51.646560Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-tg-spec-windowad-44b74678 (journal_mode=wal)
+.2026-11-29T09:30:51.864851Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-tg-spec-reset-867e09da (journal_mode=wal)
+2026-11-29T09:30:51.865882Z   INFO - sebas.channels.telegram.longpoll: telegram reset mode exited (account=acct, offset=3)
+.2026-11-29T09:30:51.876555Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-tg-spec-resetempty-5cfb94d1 (journal_mode=wal)
+.2026-11-29T09:30:51.890643Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-tg-spec-resetpersist-cdd695a5 (journal_mode=wal)
+.2026-11-29T09:30:51.903632Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-tg-spec-adapter-a76dd3f7 (journal_mode=wal)
+2026-11-29T09:30:51.919878Z   INFO - sebas.channels.telegram: telegram sent (account=acct, chat=555, key=idem-1)
+.2026-11-29T09:30:51.929424Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-tg-spec-ratelimited-8a232500 (journal_mode=wal)
+2026-11-29T09:30:51.947835Z  ERROR - sebas.channels.telegram: telegram send failed: sendMessage transport error: Error connecting to '127.0.0.1:1': Connection refused
+.2026-11-29T09:30:51.958652Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-tg-spec-chunk-9f123bae (journal_mode=wal)
+2026-11-29T09:30:52.971958Z   INFO - sebas.channels.telegram: telegram sent (account=acct, chat=555, key=none)
+2026-11-29T09:30:53.974819Z   INFO - sebas.channels.telegram: telegram sent (account=acct, chat=555, key=none)
+.2026-11-29T09:30:53.991102Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-tg-spec-startloop-2fb2645f (journal_mode=wal)
+.2026-11-29T09:30:54.004653Z   WARN - sebas.channels.telegram.longpoll: getUpdates failed (account=acct): getUpdates transport error: Error connecting to '127.0.0.1:58501': Connection reset by peer; backoff 00:00:00.010000000
+.2026-11-29T09:30:54.017132Z   WARN - sebas.channels.telegram.longpoll: getUpdates failed (account=acct): getUpdates transport error: Error connecting to '127.0.0.1:58501': Connection refused; backoff 00:00:00.020000000
+2026-11-29T09:30:54.042517Z   WARN - sebas.channels.telegram.longpoll: getUpdates failed (account=acct): getUpdates transport error: Error connecting to '127.0.0.1:58501': Connection refused; backoff 00:00:00.040000000
+2026-11-29T09:30:54.087878Z   WARN - sebas.channels.telegram.longpoll: getUpdates failed (account=acct): getUpdates transport error: Error connecting to '127.0.0.1:58501': Connection refused; backoff 00:00:00.080000000
+2026-11-29T09:30:54.172748Z   WARN - sebas.channels.telegram.longpoll: getUpdates failed (account=acct): getUpdates transport error: Error connecting to '127.0.0.1:58501': Connection refused; backoff 00:00:00.160000000
+2026-11-29T09:30:54.336816Z   WARN - sebas.channels.telegram.longpoll: getUpdates failed (account=acct): getUpdates transport error: Error connecting to '127.0.0.1:58501': Connection refused; backoff 00:00:00.320000000
+..2026-11-29T09:30:54.506806Z   WARN - sebas.channels.ratelimit: rate limiter cooling down (account=acc target=peer for 00:00:00.300000000)
+2026-11-29T09:30:54.659257Z   WARN - sebas.channels.telegram.longpoll: getUpdates failed (account=acct): getUpdates transport error: Error connecting to '127.0.0.1:58501': Connection refused; backoff 00:00:00.640000000
+.2026-11-29T09:30:54.807074Z   WARN - sebas.channels.ratelimit: rate limiter cooling down (account=acc target=peer for 00:00:05)
+........2026-11-29T09:30:54.815932Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-tg-spec-recover-e0a59aae (journal_mode=wal)
+2026-11-29T09:30:55.025861Z   INFO - sebas.channels.telegram.longpoll: telegram recover scan re-published 1 pending updates (account=acct)
+.2026-11-29T09:30:55.037350Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-tg-spec-nonmsg-88df5b1e (journal_mode=wal)
+.2026-11-29T09:30:55.248482Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-tg-spec-confirm-efc22193 (journal_mode=wal)
+.2026-11-29T09:30:55.260585Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-tg-spec-confirmall-d9f0f5e6 (journal_mode=wal)
+.2026-11-29T09:30:55.276906Z   INFO - sebas: store opened: /var/folders/hg/34gbx6jd5975c53kj6sck8_m0000gn/T/sebas-tg-spec-multiacct-39afb1e9 (journal_mode=wal)
+2026-11-29T09:30:55.300523Z   WARN - sebas.channels.telegram.longpoll: getUpdates failed (account=acct): getUpdates transport error: Error connecting to '127.0.0.1:58501': Connection refused; backoff 00:00:01.280000000
+.
+
+Pending:
+  gateway M0 gate drill (M0-WP8) survives a real process kill and resumes from checkpoint (taskkill /F / SIGKILL 口径)
+
+Failures:
+
+  1) M3-WP6 验收行 1: 改开发目录脚本仅影响新调用，在途调用不受干扰
+     Failure/Error: detected.should be_true
+
+       Expected: true
+            got: false
+
+     # spec/plugins/plugin_lifecycle_spec.cr:243
+
+Finished in 35.0 seconds
+572 examples, 1 failures, 0 errors, 1 pending
+
+Failed examples:
+
+crystal spec spec/plugins/plugin_lifecycle_spec.cr:216 # M3-WP6 验收行 1: 改开发目录脚本仅影响新调用，在途调用不受干扰
