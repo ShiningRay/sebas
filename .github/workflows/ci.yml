@@ -134,15 +134,15 @@ jobs:
       # PR 级含 code、增量纯文档、且上一构建相关 head 已有成功 CI 记录。
       # 任一不成立（含查无记录/被取消）都跑矩阵，必检占位不伪造。
       - name: Skip (documentation-only change)
-        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental == 'false' && needs.changes.outputs.verified_before == 'true'
+        if: needs.changes.outputs.code != 'true' || (needs.changes.outputs.code_incremental == 'false' && needs.changes.outputs.verified_before == 'true')
         run: echo "Docs-only increment on a verified head; skipping specs."
 
       - name: Setup toolchain
-        if: ${{ !(needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental == 'false' && needs.changes.outputs.verified_before == 'true') }}
+        if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
         uses: ./.github/actions/setup
 
       - name: Cache shards
-        if: ${{ !(needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental == 'false' && needs.changes.outputs.verified_before == 'true') }}
+        if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
@@ -152,15 +152,15 @@ jobs:
           restore-keys: shards-${{ runner.os }}-
 
       - name: Install shards
-        if: ${{ !(needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental == 'false' && needs.changes.outputs.verified_before == 'true') }}
+        if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
         run: shards install --frozen
 
       - name: Format check
-        if: ${{ !(needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental == 'false' && needs.changes.outputs.verified_before == 'true') }}
+        if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
         run: crystal tool format --check
 
       - name: Spec
-        if: ${{ !(needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental == 'false' && needs.changes.outputs.verified_before == 'true') }}
+        if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
         run: crystal spec --no-color
 
   lint:
@@ -176,15 +176,15 @@ jobs:
 
       # 门禁（#310 + #335 review）：与 spec 矩阵同口径，缺成功记录不跳过。
       - name: Skip (documentation-only change)
-        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental == 'false' && needs.changes.outputs.verified_before == 'true'
+        if: needs.changes.outputs.code != 'true' || (needs.changes.outputs.code_incremental == 'false' && needs.changes.outputs.verified_before == 'true')
         run: echo "Docs-only increment on a verified head; skipping lint."
 
       - name: Setup toolchain
-        if: ${{ !(needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental == 'false' && needs.changes.outputs.verified_before == 'true') }}
+        if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
         uses: ./.github/actions/setup
 
       - name: Cache shards
-        if: ${{ !(needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental == 'false' && needs.changes.outputs.verified_before == 'true') }}
+        if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
@@ -194,11 +194,11 @@ jobs:
           restore-keys: shards-${{ runner.os }}-
 
       - name: Install shards
-        if: ${{ !(needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental == 'false' && needs.changes.outputs.verified_before == 'true') }}
+        if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
         run: shards install --frozen
 
       - name: Lint
-        if: ${{ !(needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental == 'false' && needs.changes.outputs.verified_before == 'true') }}
+        if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
         run: make lint
 
   # 文档自检：死链、失效行号锚、单文件体量。不依赖 changes——纯文档改动恰恰是

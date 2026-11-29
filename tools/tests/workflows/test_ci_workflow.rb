@@ -89,8 +89,11 @@ class CiWorkflowTest < Minitest::Test
   # --- 增量粒度判定（#310 + #335 review 守卫）---
 
   SCRIPT = ".github/scripts/changes_detect.sh"
-  SKIP_GATE = "needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental == 'false' && needs.changes.outputs.verified_before == 'true'"
-  BUILD_GATE = "${{ !(#{SKIP_GATE}) }}"
+  # 双臂 Skip（#335 review 三轮）：code=false（整 PR 纯文档）直通占位——原
+  # 快速路径，无构建面即无需守卫；code=true 时才看「增量纯文档且上一 head
+  # 已验证」三条件。构建步是其否定式（正写：code 且「增量含 code 或缺证」）。
+  SKIP_GATE = "needs.changes.outputs.code != 'true' || (needs.changes.outputs.code_incremental == 'false' && needs.changes.outputs.verified_before == 'true')"
+  BUILD_GATE = "needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')"
 
   def detect_step
     jobs.dig("changes", "steps").find { |step| step["id"] == "detect" }
@@ -108,8 +111,8 @@ class CiWorkflowTest < Minitest::Test
     assert_equal "${{ steps.detect.outputs.code_incremental }}", outputs["code_incremental"]
   end
 
-  # 构建步门禁：Skip 三条件（code 且增量纯文档且上一 head 已验证）全成立才
-  # 跳过，其否定式真跑。任一证据缺失（查无记录/未完成/被取消）都跑矩阵。
+  # 构建步门禁（正写）：code=true 且「增量含 code 或上一 head 缺证」才真跑；
+  # code=false 沿用原快速路径直接占位。缺证 = 查无记录/未完成/被取消。
   def test_build_steps_require_code_and_incremental_and_verified_head
     %w[spec lint].each do |job|
       steps = jobs.dig(job, "steps")
@@ -117,13 +120,13 @@ class CiWorkflowTest < Minitest::Test
       assert_operator build.length, :>, 0, "#{job} 必须有构建步"
       build.each do |step|
         assert_equal BUILD_GATE, step["if"],
-          "#{job}/#{step["name"]} 的门禁必须是 Skip 三条件的否定式"
+          "#{job}/#{step["name"]} 的门禁必须是双臂条件的否定式"
       end
     end
   end
 
-  # 必检占位：Skip 步只在三条件全成立时置绿——占位不伪造（src 失败后补
-  # 文档不得借 Skip 漂绿），分支保护看到的仍是成功、不阻塞。
+  # 必检占位：code=false 直通；code=true 时只有「增量纯文档且上一 head 已
+  # 验证」才置绿——src 失败后补文档不得借 Skip 漂绿，分支保护不受阻塞。
   def test_skip_steps_only_on_verified_head
     %w[spec lint].each do |job|
       skip_step = jobs.dig(job, "steps").find { |step| step["name"].start_with?("Skip") }
