@@ -1311,7 +1311,16 @@ end
         credential = Lease.active_lease(comments, author_whitelist: gateway.coordinators)
         if credential
           lease_id = credential["lease_id"]
-          found = [credential["lease_id"], credential]
+          # 评论 id 永远是数字，凭据 body 里的 lease_id（UUID）只是内容字段：
+          # 必须按 lease_id 找回承载凭据的评论取其数字 id，否则 PATCH
+          # repos/.../comments/<uuid> → 404，凭据残留 active（#285）。
+          found = Lease.find_by_lease_id(comments, lease_id,
+            author_whitelist: gateway.coordinators)
+          unless found
+            payload["reasons"] = ["active 凭据 lease_id=#{lease_id} 无法绑定到承载评论，需人工核对"]
+            payload["status"] = "aborted"
+            return payload
+          end
         else
           return payload
         end
