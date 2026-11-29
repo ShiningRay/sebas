@@ -1,5 +1,6 @@
 require "db"
 require "sqlite3"
+require "../../log"
 
 module Sebas
   module Platform
@@ -27,8 +28,24 @@ module Sebas
           applied = [] of Int32
           migrations.each do |migration|
             next unless migration.version > current
-            db.transaction do |tx|
-              connection = tx.connection
+            apply_one(db, migration)
+            applied << migration.version
+          end
+          applied
+        end
+
+        # 单版本迁移：BEGIN → 逐条语句 → 写新 user_version → COMMIT。
+        # 用 checkout + 显式 begin_transaction 管理，不用 db.transaction——
+        # crystal-db 把 tx.commit 放在 ensure（db 0.15.0 begin_transaction.cr），
+        # COMMIT 自身抛错（如 SQLITE_BUSY / 提交期约束违约）不会走 rescue 回滚
+        # 分支，事务对象滞留连接上：后续语句会在未决事务里执行，同连接读到
+        # 未提交版本号，重试迁移可能被错误跳过。故提交失败须显式回滚再抛
+        # （#346 review minor）。
+        private def self.apply_one(db : ::DB::Database, migration : Migration) : Nil
+          connection = db.checkout
+          begin
+            tx = connection.begin_transaction
+            begin
               migration.statements.each do |sql|
                 connection.exec(sql)
               rescue ex : ::SQLite3::Exception
@@ -44,10 +61,19 @@ module Sebas
               end
               # PRAGMA 赋值不支持绑定参数；version 是代码内 Int32，内插无注入面
               connection.exec("PRAGMA user_version = #{migration.version}")
+              tx.commit
+            rescue e
+              begin
+                tx.rollback unless tx.closed?
+              rescue ex
+                # 回滚失败不掩盖原始错误，降级告警留痕后仍抛原始错误
+                Sebas::Log.warn { "schema v#{migration.version} 回滚也失败: #{ex.message}" }
+              end
+              raise e
             end
-            applied << migration.version
+          ensure
+            connection.release
           end
-          applied
         end
 
         # 当前 schema 版本（0 = 未初始化）

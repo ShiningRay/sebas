@@ -12,6 +12,9 @@ src/platform/
   bus/                     # 事件总线：有界 Channel + 账号上下文路由
   supervisor/              # 账号监督器：fiber-per-account、退避重连、健康上报
   store/                   # SQLite(WAL) 持久层：会话/任务/账本/审批 + FTS5
+                           # store.cr：SCHEMA 幂等建表 DDL；schema_migrations.cr：SchemaMigrator
+                           # schema 版本化迁移（PRAGMA user_version 有序前推，每版本单事务回滚，
+                           # M5.1-WP1；契约 time-semantics-storage.md §6）
   keys/                    # 凭据 keyring / 静态加密（§10.2）
 src/channels/
   base.cr                  # abstract ChannelAdapter（start/stop/send + account 维度）

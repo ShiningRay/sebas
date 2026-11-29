@@ -166,6 +166,32 @@ module Sebas
           db.close
         end
 
+        it "rolls back and releases the transaction when commit itself fails (提交失败显式回滚)" do
+          # crystal-db 把 commit 放在 ensure——提交异常不经其 rescue 回滚分支。
+          # 本迁移器显式管理事务：COMMIT 失败（以延迟外键在提交期违约确定性注入，
+          # 不依赖锁时序）必须回滚且连接无残留事务，否则后续语句会在未决事务里
+          # 执行、同连接读到未提交版本号，重试迁移可能被错误跳过
+          db = raw_db("commit-fk")
+          # SQLite 外键默认 OFF：先在连接上开启，延迟外键违约才会推迟到 COMMIT 期暴露
+          db.exec("PRAGMA foreign_keys = ON")
+          deferred_fk = [
+            Migration.new(1, [
+              "CREATE TABLE parent_p (id INTEGER PRIMARY KEY)",
+              "CREATE TABLE child_c (id INTEGER, ref INTEGER REFERENCES parent_p(id) DEFERRABLE INITIALLY DEFERRED)",
+              "INSERT INTO child_c (id, ref) VALUES (1, 99)",
+            ]),
+          ]
+          # DEFERRABLE INITIALLY DEFERRED 语义（SQLite 文档）：语句期不检查、
+          # COMMIT 期统一检查——失败点在提交而非语句（语句期失败另有独立用例）
+          expect_raises(::SQLite3::Exception, "FOREIGN KEY") { SchemaMigrator.migrate(db, deferred_fk) }
+          SchemaMigrator.current_version(db).should eq(0)
+          db.scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('parent_p', 'child_c')").should eq(0)
+          # 连接残留事务探针：存在未决事务时 BEGIN IMMEDIATE 会报 within a transaction
+          db.exec("BEGIN IMMEDIATE")
+          db.exec("ROLLBACK")
+          db.close
+        end
+
         it "rejects duplicate or descending versions fail-closed (计划错误不静默兜底)" do
           db = raw_db("validate")
           expect_raises(StoreError, "严格升序且唯一") do
