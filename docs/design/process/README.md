@@ -16,7 +16,8 @@
 | [implementer-loop.md](implementer-loop.md) | 单 Implementer 的选卡、续跑与收口契约（可执行实现见 `tools/sebas-process`） |
 | [merge-queue.md](merge-queue.md) | 逐租约动作、scope 冲突预算、合并队列与 CHANGELOG 队列追加（#221） |
 | [evidence-registration.md](evidence-registration.md) | Evidence 自动登记：两阶段、幂等、fail-closed 与防伪造（原 implementer-loop §2.5） |
-| [pr-gate.md](pr-gate.md) | PR 门闸：先 review 再跑 CI；并发语义与 Evidence 漏跑后的恢复路径 |
+| [pr-gate.md](pr-gate.md) | PR 门闸：先 review 再跑 CI；并发语义与 Evidence 漏跑后的恢复路径（#317 提议改为完全 advisory，未定稿） |
+| [../proposals/ai-code-review-principles.md](../proposals/ai-code-review-principles.md) | AI code review 原则定稿候选：建议、验证与裁决分离（#317 draft，未改变现行门禁） |
 | [llm-semantic-verification-evaluation.md](llm-semantic-verification-evaluation.md) | #123 评估：LLM 语义核验为什么不做（含可复查的重新评估条件） |
 
 ## Agent 角色
