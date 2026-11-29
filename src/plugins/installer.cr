@@ -2,6 +2,7 @@ require "file_utils"
 require "digest"
 require "semantic_version"
 require "json"
+require "./multi_file"
 require "./package"
 
 # 插件安装器与注册表（M3-WP6，#18；§12.6/§12.7）。
@@ -45,11 +46,13 @@ module Sebas
       property manifest_sha256 : String
       property api_version : String
       property capabilities : Array(String) = [] of String
+      property features : Array(String) = [] of String
       property installed_at : String
 
       def initialize(@sha256 : String, @manifest_sha256 : String,
                      @api_version : String, @capabilities : Array(String),
-                     @installed_at : String = Time.utc.to_rfc3339)
+                     @installed_at : String = Time.utc.to_rfc3339,
+                     @features : Array(String) = [] of String)
       end
     end
 
@@ -106,9 +109,18 @@ module Sebas
       # 注册表登记（enabled=false，指针不动）。
       # 同 ID 同版本同摘要：幂等返回已安装；同版本不同摘要：拒绝覆盖
       # （必须递增版本）。返回 {id, version, sha256, installed?(false=幂等)}。
+      # ameba:disable Metrics/CyclomaticComplexity — 安装闸闭集，分支即语义
       def install(path : String | Path) : {String, String, String, Bool}
-        names = Package.validate_names(path)
         manifest = Package.read_manifest(path)
+        features = manifest.features || [] of String
+        multi = features.includes?(MultiFile::MULTI_FILE_FEATURE)
+        unknown = features - MultiFile::SUPPORTED_FEATURES
+        raise InstallError.new("unsupported package features: #{unknown.join(", ")}; host supports #{MultiFile::SUPPORTED_FEATURES.join(", ")}") if unknown.present?
+        names = Package.validate_names(path, multi_file: multi)
+        # §2.4：出现 lib/ 必须显式声明多文件特性，安装器不得静默猜测；
+        # 声明了特性但包内无 lib/ 属声明冗余，放行（无行为差异）。
+        has_lib = Zip.scan(path).any?(&.name.starts_with?("lib/"))
+        MultiFile.validate_features(features, has_lib)
         validate_semver(manifest.version)
         package_sha = Digest::SHA256.hexdigest(File.read(path.to_s))
         record = registry[manifest.id]?
@@ -122,11 +134,20 @@ module Sebas
 
         staging = @root / "staging" / "#{manifest.id}-#{manifest.version}-#{Time.utc.to_unix_ms}"
         FileUtils.mkdir_p(staging)
-        Package.extract_to(path, staging)
+        Package.extract_to(path, staging, multi_file: multi)
         extracted_manifest = Manifest.parse(File.read(staging / Package::MANIFEST_ENTRY, encoding: "UTF-8"))
         raise InstallError.new("manifest drift between package and staging") if extracted_manifest.id != manifest.id || extracted_manifest.version != manifest.version
         names.each do |name|
           raise InstallError.new("staging missing #{name}") unless File.exists?(staging / name)
+        end
+        if multi
+          # §2.5：全包静态依赖闭包在安装时可见——缺失/成环/动态加载/
+          # 越界 require 在此 fail-closed，不进版本目录
+          files = {} of String => String
+          names.each do |name|
+            files[name] = File.read(staging / name, encoding: "UTF-8")
+          end
+          MultiFile.closure(files, "plugin.rb", Path["."])
         end
 
         versions_dir = @root / "installed" / manifest.id / "versions"
@@ -141,7 +162,8 @@ module Sebas
           sha256: package_sha,
           manifest_sha256: Digest::SHA256.hexdigest(Package.entry_body(path, Package::MANIFEST_ENTRY)),
           api_version: manifest.api_version,
-          capabilities: manifest.capabilities_list)
+          capabilities: manifest.capabilities_list,
+          features: features)
         reg[manifest.id] = rec
         save_registry(reg)
         {manifest.id, manifest.version, package_sha, true}

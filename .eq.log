@@ -1,0 +1,33 @@
+E
+
+Failures:
+
+  1) 多文件 vs 单文件协议等价（§2.5） 相同请求得到相同协议结果（真实 CRuby 执行合成程序）
+
+       unexpected token '<EOF>' at line 1, column 1 (JSON::ParseException)
+         from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/json/parser.cr:125:5 in 'parse_exception'
+         from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/json/parser.cr:121:5 in 'unexpected_token'
+         from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/json/parser.cr:37:7 in 'parse_value'
+         from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/json/parser.cr:13:12 in 'parse'
+         from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/json.cr:164:5 in 'parse'
+         from spec/plugins/plugin_multifile_spec.cr:274:17 in '->'
+         from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/spec/example.cr:50:13 in 'internal_run'
+         from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/spec/example.cr:38:16 in 'run'
+         from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/spec/context.cr:20:23 in 'internal_run'
+         from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/spec/context.cr:364:14 in 'run'
+         from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/spec/context.cr:20:23 in 'internal_run'
+         from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/spec/context.cr:173:7 in 'run'
+         from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/spec/dsl.cr:219:7 in 'execute_examples'
+         from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/spec/dsl.cr:194:13 in '->'
+         from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/crystal/at_exit_handlers.cr:26:17 in 'run'
+         from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/crystal/main.cr:109:14 in 'exit'
+         from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/crystal/main.cr:94:5 in 'main'
+         from /Users/shiningray/.local/share/mise/installs/crystal/1.22.3/src/crystal/system/unix/main.cr:9:12 in 'main'
+       
+
+Finished in 116.75 milliseconds
+1 examples, 0 failures, 1 errors, 0 pending
+
+Failed examples:
+
+crystal spec spec/plugins/plugin_multifile_spec.cr:225 # 多文件 vs 单文件协议等价（§2.5） 相同请求得到相同协议结果（真实 CRuby 执行合成程序）

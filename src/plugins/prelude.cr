@@ -208,10 +208,23 @@ module Sebas
       end
 
       # 合成程序：静态 DSL + 请求引导 + 插件源码（装载包装）+ 派发尾段。
-      def self.compose(plugin_source : String) : String
+      def self.compose(plugin_source : String,
+                       libs : Array(Tuple(String, String)) = [] of Tuple(String, String)) : String
         String.build do |io|
           io << STATIC_PRELUDE << "\n" << REQUEST_BOOTSTRAP
           io << "\n" << PLUGIN_WRAPPER
+          unless libs.empty?
+            # 演进 P1（#25）：lib 文件按安装期校验的 require 闭包序内联，
+            # require_relative 行已剥离——mruby 无 require_relative 语义，
+            # 运行时也不存在未声明文件读取（§2.5）。
+            io << "# == lib files (inlined in require order; host-validated closure) ==\n"
+            libs.each do |name, code|
+              io << "# --- #{name} ---\n"
+              io << code
+              io << "\n"
+            end
+            io << "# == lib files (end) ==\n"
+          end
           io << "# == plugin source (begin) ==\n"
           io << plugin_source
           io << "\n# == plugin source (end) ==\n"

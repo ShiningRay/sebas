@@ -21,9 +21,12 @@ module Sebas
       MANIFEST_ENTRY = "manifest.json"
 
       # 包级安全校验：中央目录扫描（符号链接/重复/大小写冲突/白名单外
-      # 名字/路径形态）全部在解压前判定。返回扫描到的合法名字数组。
+      # 名字/路径形态）全部在解压前判定。multi_file=true（manifest 声明
+      # multi-file-v1，演进 P1 #25）时白名单扩展为 lib/**/*.rb——仅 .rb，
+      # 其余扩展名/位置仍拒绝。返回扫描到的合法名字数组。
       # ameba:disable Metrics/CyclomaticComplexity — 包安全校验闭集，每条拒绝规则一个分支
-      def validate_names(path : String | Path, limits : Zip::Limits = Zip::Limits.new) : Array(String)
+      def validate_names(path : String | Path, limits : Zip::Limits = Zip::Limits.new,
+                         multi_file : Bool = false) : Array(String)
         scanned = Zip.scan(path)
         raise PackageError.new("entry count #{scanned.size} exceeds #{limits.max_entries}") if scanned.size > limits.max_entries
         seen_lower = Set(String).new
@@ -39,7 +42,9 @@ module Sebas
           if !WHITELIST.includes?(name) && WHITELIST.any? { |whitelisted| whitelisted.downcase == name.downcase }
             raise PackageError.new("case variant of whitelisted entry rejected: #{name.inspect}")
           end
-          raise PackageError.new("extra entry rejected (whitelist is #{WHITELIST.join(", ")}): #{name.inspect}") unless WHITELIST.includes?(name)
+          allowed = WHITELIST.includes?(name) ||
+                    (multi_file && lib_rb?(name))
+          raise PackageError.new("extra entry rejected (whitelist is manifest.json, plugin.rb, README.md#{", lib/**/*.rb" if multi_file}): #{name.inspect}") unless allowed
           lower = name.downcase
           raise PackageError.new("case-conflict/duplicate entry: #{name.inspect}") if seen_lower.includes?(lower)
           seen_lower << lower
@@ -48,6 +53,14 @@ module Sebas
           raise PackageError.new("missing required entry: #{req}") unless seen_lower.includes?(req)
         end
         scanned.map(&.name)
+      end
+
+      # lib/**/*.rb 判定：必须 lib/ 前缀、.rb 结尾（lib/x.txt、lib/x.rb.bak
+      # 拒绝；嵌套子目录 lib/a/b.rb 允许；无前导点文件）。
+      def lib_rb?(name : String) : Bool
+        return false unless name.starts_with?("lib/")
+        return false unless name.ends_with?(".rb")
+        Path[name].parts.size >= 2
       end
 
       # 解析包内 manifest（fail-closed 复用 Manifest.parse 的全部校验）。
@@ -59,6 +72,25 @@ module Sebas
       end
 
       # 单条目内容（限 manifest 读取等小文件；读取本身仍走流式限额）。
+      # 开发目录的可打包文件清单（含 lib/ 递归；排除点开头目录/文件）。
+      private def collect_packable(dir : Path) : Array(String)
+        acc = [] of String
+        walk_packable(dir, dir, acc)
+        acc.sort
+      end
+
+      private def walk_packable(root : Path, dir : Path, acc : Array(String)) : Nil
+        Dir.each_child(dir.to_s) do |child|
+          p = dir / child
+          if Dir.exists?(p)
+            next if child.starts_with?(".")
+            walk_packable(root, p, acc)
+          elsif File.file?(p) && !child.starts_with?(".")
+            acc << p.relative_to(root).to_s
+          end
+        end
+      end
+
       def entry_body(path : String | Path, name : String,
                      limits : Zip::Limits = Zip::Limits.new) : String
         buffer = IO::Memory.new
@@ -71,12 +103,14 @@ module Sebas
       # 解压全部白名单文件到 staging 目录（流式：字节超限即中止抛错，
       # 调用方负责清理 staging——失败不留半成品版本目录）。
       def extract_to(path : String | Path, dir : Path,
-                     limits : Zip::Limits = Zip::Limits.new) : Array(String)
-        names = validate_names(path, limits)
+                     limits : Zip::Limits = Zip::Limits.new,
+                     multi_file : Bool = false) : Array(String)
+        names = validate_names(path, limits, multi_file: multi_file)
         FileUtils.mkdir_p(dir)
         extracted = [] of String
         Zip.extract_streaming(path, names, limits) do |entry, input|
           target = dir / entry
+          FileUtils.mkdir_p(target.parent)
           File.open(target, "wb") do |out_io|
             IO.copy(input, out_io)
           end
@@ -85,21 +119,40 @@ module Sebas
         extracted
       end
 
-      # pack：只收录白名单文件（§12.6：禁止包安装脚本、post-install hook、
-      # 包内原生扩展与自动依赖解析）。目录里缺必需文件或混入白名单外文件
-      # 都拒绝——pack 是离线开发命令，产物不携带任何执行期逻辑。
+      # pack：只收录白名单文件（§12.6/演进 P1 §2.3：开发仓库的 spec/、
+      # examples/ 不进包；禁止包安装脚本、post-install hook、包内原生
+      # 扩展与自动依赖解析）。目录里缺必需文件或混入白名单外文件都拒绝
+      # ——pack 是离线开发命令，产物不携带任何执行期逻辑。
+      # ameba:disable Metrics/CyclomaticComplexity — 打包闸闭集，分支即语义
       def pack(dir : Path, output_path : String | Path,
                limits : Zip::Limits = Zip::Limits.new) : {String, String}
         raise PackageError.new("source dir not found: #{dir}") unless Dir.exists?(dir)
-        present = Dir.children(dir).sort
+        present = collect_packable(dir)
         REQUIRED.each do |req|
           raise PackageError.new("missing required file: #{req}") unless present.includes?(req)
         end
-        extra = present.reject { |file_name| WHITELIST.includes?(file_name) }
-        raise PackageError.new("non-whitelist files rejected: #{extra.join(", ").inspect}") unless extra.empty?
         manifest_text = File.read(dir / MANIFEST_ENTRY)
         manifest = Manifest.parse(manifest_text)
-        files = present.compact_map do |file_name|
+        multi_file = (manifest.features || [] of String).includes?(MultiFile::MULTI_FILE_FEATURE)
+        # §2.4：开发目录出现 lib/ 但 manifest 未声明多文件特性 → 拒绝打包
+        # （静默丢弃 lib 后只执行入口 = 旧宿主忽略 lib 的禁止语义）
+        if !multi_file && present.any? { |candidate| lib_rb?(candidate) }
+          raise PackageError.new("lib/ present but manifest.features does not declare #{MultiFile::MULTI_FILE_FEATURE.inspect}; bump features (§2.4)")
+        end
+        # 开发目录合法存在（§2.3）：spec/、examples/ 留在仓库、不进包；
+        # 除白名单/lib(rb)/开发目录之外的内容才拒绝
+        dev_only = ->(file_name : String) { file_name.starts_with?("spec/") || file_name.starts_with?("examples/") }
+        unknown = present.reject do |file_name|
+          WHITELIST.includes?(file_name) || dev_only.call(file_name) ||
+            (multi_file && file_name.starts_with?("lib/"))
+        end
+        raise PackageError.new("non-whitelist files rejected: #{unknown.join(", ").inspect}") unless unknown.empty?
+        packable = present.select do |file_name|
+          next true if WHITELIST.includes?(file_name)
+          next false unless multi_file
+          lib_rb?(file_name)
+        end
+        files = packable.sort.map do |file_name|
           bytes = File.read(dir / file_name).to_slice
           {file_name, bytes}
         end

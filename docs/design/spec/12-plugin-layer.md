@@ -66,7 +66,7 @@
 
 ### 12.6 包格式与安装布局
 
-**分发单元**是 ZIP 格式、扩展名为 `.sebas-plugin` 的单文件；扩展名不是安全边界。首版包根只允许：
+**分发单元**是 ZIP 格式、扩展名为 `.sebas-plugin` 的单文件；扩展名不是安全边界。首版包根只允许（多文件扩展见下方「受控多文件包」，演进 P1 #25）：
 
 ```text
 remote-memory-1.2.0.sebas-plugin
@@ -110,6 +110,10 @@ data/
 ```
 
 注册表原子持久化 `schema_version`、各版本摘要、`active_version`、`enabled`、`approved_capabilities`、来源摘要和安装/激活时间。运行时仅从 registry 选定的 active 版本加载。
+
+#### 受控多文件包（演进 P1，#25）
+
+manifest 声明 `features: ["multi-file-v1"]` 后，包根白名单扩展为 `lib/**/*.rb`（仅 .rb；出现 lib/ 而未声明、声明了宿主不支持的特性均 fail-closed，安装器不静默猜测）。加载白名单（§2.2 口径）：`require_relative` 仅允许字面量静态解析，规范化后留在包根内；裸 `require`、`load`、`eval`、非字面量参数一律拒绝。安装期从 plugin.rb 起做静态依赖闭包校验（缺失/成环即拒绝），运行时由宿主按闭包序内联 lib 文件并剥离 require_relative 行（mruby 无该语义），插件代码无运行时文件读取。开发仓库的 spec/、examples/ 不进包；出现 lib/ 而未声明特性的开发目录 pack 时拒绝。
 
 ### 12.7 开发、分发与安装
 
