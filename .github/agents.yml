@@ -21,6 +21,9 @@ trusted_bots:
 # 同机 hostname 不得隐式分桶；写路径（claim/heartbeat/queue --apply）缺失即 fail-closed。
 coordinators:
   - ShiningRay
+  # 本机显式映射（#333）：hostname 的 coordinator_id → Maintainer 的 github_login。
+  - coordinator_id: 192.168.2.181
+    github_login: ShiningRay
 
 # 在途租约容量上限（recovery §5 / Q3；Maintainer 2026-11-27 指令提升为 2）。
 # 缺键即 1，行为与单卡容量一致；非法值 fail-closed 拒绝启动。
