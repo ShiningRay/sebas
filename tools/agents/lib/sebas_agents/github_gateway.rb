@@ -1003,15 +1003,16 @@ end
     # 缺省为空：未显式授权时任何租约凭据都判作者越权，仍是 fail-closed。
     # coordinators 键（#333）：字符串旧形态折叠为 id == login；哈希形态
     # {coordinator_id:, github_login:} 为显式映射。返回结构化条目数组。
+    # 同机分桶（#333）：结构化身份映射（#344 review 二轮：重复 coordinator_id
+    # 拒绝整份配置；非法条目拒绝整份配置）。
     def coordinator_entries
       @coordinator_entries ||= begin
         path = File.join(Dir.pwd, ".github", "agents.yml")
+        entries = []
         if File.exist?(path)
           require "yaml"
           data = YAML.safe_load_file(path)
-          # 非法条目拒绝整份配置（#344 review）：静默丢弃会把「少了一个
-          # 开发者」伪装成配置成功；非字符串字段也不得经 to_s 洗白。
-          Array(data && data["coordinators"]).map do |item|
+          entries = Array(data && data["coordinators"]).map do |item|
             case item
             when String
               raise InvalidPlan, "agents.yml coordinators 含空字符串条目" if item.empty?
@@ -1029,16 +1030,18 @@ end
               raise InvalidPlan, "agents.yml coordinators 条目类型非法：#{item.inspect[0, 120]}"
             end
           end
-        else
-          []
+          ids = entries.map { |entry| entry["coordinator_id"] }
+          dup = ids.uniq.select { |id| ids.count(id) > 1 }
+          raise InvalidPlan, "agents.yml coordinators 存在重复 coordinator_id：#{dup.inspect}" unless dup.empty?
         end
+        entries
       end
     end
 
-# 租约评论作者白名单：全部 github_login（含旧形态折叠值）。
-def coordinators
-  @coordinators ||= coordinator_entries.map { |item| item["github_login"] }.uniq
-end
+    # 租约评论作者白名单：全部 github_login（含旧形态折叠值）。
+    def coordinators
+      @coordinators ||= coordinator_entries.map { |item| item["github_login"] }.uniq
+    end
 
     # 合并队列自动触发开关（M4x-WP4，#222）：.github/agents.yml 的
     # `auto_merge_enabled` 键。缺键即 false——关着时自动路径整体拒绝，
