@@ -107,9 +107,25 @@ Evidence 状态机（issue 正文 `evidence` JSON 块 + 登记评论 + `merged_i
 
 ### 9.1 历史分布与完成分流
 
-- 含 ` ```json evidence ` 正文块的 issue 共 **81** 张（REST 分页全量扫
-  `issues?state=all` 4 页），其中 open 仅 **1** 张（#162——历史上被误预登记的
-  Proposal 卡，保持 open 归档，未被批量关闭）。
+复跑命令（2026-11-30 实测口径）：
+
+```sh
+# 含历史 evidence 块的 issue（4 页全量，去掉 jq 可看原始）：
+for p in 1 2 3 4; do
+  gh api "repos/ShiningRay/sebas/issues?state=all&per_page=100&page=$p" \
+    --jq '.[] | select(.body != null and (.body | contains("\x60\x60\x60json evidence"))) | .number'
+done | sort -u | tee /tmp/evidence_issues.txt | wc -l   # => 81
+
+# open / closed 分流：
+while read n; do gh api repos/ShiningRay/sebas/issues/$n --jq .state; done \
+  < /tmp/evidence_issues.txt | sort | uniq -c             # => 1 open / 80 closed
+gh issue list --state closed --limit 400 --json stateReason \
+  --jq 'group_by(.stateReason) | map({reason: .[0].stateReason, count: length})'
+  # => [{"reason":"COMPLETED","count":94}]（无 NOT_PLANNED）
+```
+
+- 含 ` ```json evidence ` 正文块的 issue 共 **81** 张，其中 open 仅 **1** 张
+  （#162——历史上被误预登记的 Proposal 卡，保持 open 归档，未被批量关闭）。
 - closed issue 分流：`COMPLETED` 94 张、`NOT_PLANNED` 0 张；无「因缺 Evidence 被
   批量关闭或伪造 done」的情况。
 
@@ -124,12 +140,14 @@ Evidence 状态机（issue 正文 `evidence` JSON 块 + 登记评论 + `merged_i
 - **真实合并轮次**：#336（merge commit f1035d0）、#337（4f89a84）、#338（3d296df）
   三轮均经 `queue --apply` 完成，锁内 `main_tip_checks` 逐轮 green；等待器读历史
   tip、现读 `fetch_main_sha`，合并成功后 `merge_commit`/`merged_at` 落运行记录。
-- **活跃引用面**：`evidence-register|EvidenceRegister|policy/evidence|evidence_register`
-  在 tools/、.github/、docs/（除 review/ 存档与勘误性提及）零残留；登记入口不存在
-  （workflow 文件与登记脚本已删）。
+- **活跃引用面**（复跑：`grep -rEn "evidence-register|EvidenceRegister|policy/evidence|evidence_register" tools/ .github/ docs/ AGENTS.md | grep -v review/`，
+  输出仅剩勘误性/清退注记）：登记入口不存在（workflow 文件与登记脚本已删）。
 
 ### 9.3 质量观察基线（未验证声明）
 
+复跑：`git log --since=2026-10-04 --oneline origin/main | wc -l`（196）、
+`git log --since=2026-10-04 --oneline --grep="Revert\|revert" origin/main | wc -l`（2）、
+`git log --since=2026-10-04 --oneline origin/main | grep -oE "#[0-9]+" | sort | uniq -c | awk '$1>1'`（同 issue 多 PR）。
 近八周（2026-10-04 起）main 共 **196** 个 commit，revert 关键字命中 **2**；同一
 issue 多个 PR 的近似计数存在（#221 9 个、#190/#298/#299/#34/#56 各 2 个）——该口径
 混入渐进交付，不能等同「二次修复率」，只作基线留档。**「删除 Evidence 后质量改善」
