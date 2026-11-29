@@ -111,6 +111,21 @@ concurrency:
 重跑不能把失败洗成通过（等待器读的是该 merge commit 自己的结论，
 失败结论判 failed 停队）。
 
+**测试真实失败时的完整恢复路径**（失败是终态：该 merge commit 的结论不会变绿，
+队列会一直停在锁内 tip 检查——修复 PR 也进不来）：
+
+1. **留证**：记录失败 run URL、失败检查名与结论到对应 issue 或 revert PR 描述；
+   失败 run 不删除、不重跑掩盖。
+2. **回退**：Maintainer 执行 `git revert -m 1 <merge-commit-sha>` 并推送 revert PR
+   （目标 main）。revert 合并后成为新 tip，其 CI 出绿即解除串行点——队列恢复流动。
+3. **修复**：按常规工作包流程开修复 PR（引用失败证据与 revert PR），走完整
+   `verify merge --pre` + 独立核验后由队列合并。
+4. 不可回退时（如 revert 波及过多），由 Maintainer 在锁内人工裁决放行下一张
+   （记录释放 + 在 issue 留痕失败结论未消），风险自担并保留失败证据。
+
+回退不改变原 merge commit 的失败结论——等待器读的是历史事实，revert 之后队列看的是
+新 tip 的事实；不存在「重跑覆盖或伪装失败」的路径。
+
 **超过 30 天或 50 次上限时**，重跑失效。剩下路由 Maintainer 决定：
 
 - **人工确认放行**：核对失败原因确属环境噪声后，按串行点的恢复路径人工处理
