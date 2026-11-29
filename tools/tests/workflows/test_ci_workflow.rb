@@ -86,6 +86,52 @@ class CiWorkflowTest < Minitest::Test
     assert triggers.key?("workflow_dispatch")
   end
 
+  # --- 增量粒度判定（#310）---
+
+  SCRIPT = ".github/scripts/changes_detect.sh"
+  BUILD_GATE = "needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental != 'false'"
+  SKIP_GATE = "needs.changes.outputs.code != 'true' || needs.changes.outputs.code_incremental == 'false'"
+
+  def detect_step
+    jobs.dig("changes", "steps").find { |step| step["id"] == "detect" }
+  end
+
+  # 判定逻辑只活在脚本里：workflow 内联副本会漂移，行为矩阵测试只测脚本一份。
+  def test_detect_logic_lives_in_the_script
+    assert File.exist?(File.join(ROOT, SCRIPT)), "#{SCRIPT} 必须存在"
+    assert_includes detect_step["run"], SCRIPT, "detect 步必须调用脚本而不是内联逻辑"
+  end
+
+  def test_changes_exposes_incremental_output
+    outputs = jobs.dig("changes", "outputs")
+    assert_equal "${{ steps.detect.outputs.code }}", outputs["code"]
+    assert_equal "${{ steps.detect.outputs.code_incremental }}", outputs["code_incremental"]
+  end
+
+  # 构建步门禁：code 且增量都含 build-relevant 才真跑；增量纯文档跳过。
+  # Checkout 步无条件（不进断言）；任何带 if 的非 Skip 步都必须是组合门禁。
+  def test_build_steps_require_code_and_incremental
+    %w[spec lint].each do |job|
+      steps = jobs.dig(job, "steps")
+      build = steps.select { |step| step["if"] && !step["name"].to_s.start_with?("Skip") }
+      assert_operator build.length, :>, 0, "#{job} 必须有构建步"
+      build.each do |step|
+        assert_equal BUILD_GATE, step["if"],
+          "#{job}/#{step["name"]} 的门禁必须是 code && code_incremental 组合"
+      end
+    end
+  end
+
+  # 必检占位：Skip 步在「纯文档 PR」与「增量纯文档」两种情况下都要置绿，
+  # 分支保护看到的仍是成功，不阻塞也不伪造。
+  def test_skip_steps_cover_both_skip_paths
+    %w[spec lint].each do |job|
+      skip_step = jobs.dig(job, "steps").find { |step| step["name"].start_with?("Skip") }
+      refute_nil skip_step, "#{job} 必须保留占位 Skip 步"
+      assert_equal SKIP_GATE, skip_step["if"]
+    end
+  end
+
   def test_concurrency_cancels_only_pull_requests
     concurrency = workflow["concurrency"]
     assert_equal "ci-${{ github.ref }}", concurrency["group"]

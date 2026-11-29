@@ -40,6 +40,11 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.detect.outputs.code }}
+      # 本次 push 粒度（before..after 两点）的 build-relevant 判定（#310）。
+      # 基线不可用时 fail-open 置 true；矩阵门禁要求
+      # code == 'true' && code_incremental != 'false'——changelog/docs-only
+      # 的增量 push 由此跳过 spec×3+ameba，必检占位由 job 内 Skip 步置绿。
+      code_incremental: ${{ steps.detect.outputs.code_incremental }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -55,55 +60,7 @@ jobs:
           EVENT_BEFORE: ${{ github.event.before }}
           EVENT_AFTER: ${{ github.event.after }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-
-          # 手动触发一律跑完整门禁。
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # 基线：PR 用 merge-base 三点比较；push 比较前后两个快照（两点）。
-          # push 若用三点，强推回退会因 merge-base 落在旧提交上而误报「无改动」。
-          base=""
-          range_args=()
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            base="$PR_BASE_SHA"
-            range_args=("${base}...${EVENT_AFTER}")
-          elif [ "$EVENT_NAME" = "push" ]; then
-            # 新建分支/强推时 before 为全 0，没有可比较的基线。
-            case "$EVENT_BEFORE" in
-              0000000000000000000000000000000000000000) base="" ;;
-              *) base="$EVENT_BEFORE" ;;
-            esac
-            range_args=("$base" "$EVENT_AFTER")
-          fi
-
-          if [ -z "$base" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            echo "No usable diff base ($base); running the full gate."
-            exit 0
-          fi
-
-          # -z 关闭路径引号转义：中文/空格文件名默认会被 quotePath 转义成带引号的
-          # 转义串，锚定正则就匹配不上。--no-renames 让改名同时报告旧、新两个路径，
-          # src/ 被搬走或移出时也不会漏判。
-          changed=$(git diff --name-only -z --no-renames "${range_args[@]}" | tr '\0' '\n')
-
-          # 影响编译、测试或 CI 行为的路径。docs/、*.md、LICENSE 与
-          # examples/ 下的插件示例都不参与构建，因此纯文档改动会跳过门禁。
-          build_relevant='^(src/|spec/|\.github/|shard\.yml|shard\.lock|Makefile|\.ameba\.yml|\.editorconfig|\.gitattributes|\.gitignore)'
-
-          # 用 here-string 而非管道：`printf | grep -q` 在 pipefail 下，grep 提前
-          # 退出会让 printf 收到 SIGPIPE，整条管道返回 141，反而把「命中」判成未命中。
-          if grep -qE "$build_relevant" <<< "$changed"; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          fi
-
-          echo "Changed files:" && printf '%s\n' "$changed"
+        run: bash .github/scripts/changes_detect.sh
 
   # spec 与 CodeRabbit 等第三方 review 并行（#317 Q2=A）。
   # 模型建议不进入 needs，也不影响确定性 CI 的触发和结论。
@@ -130,16 +87,18 @@ jobs:
         with:
           persist-credentials: false
 
+      # 门禁（#310）：PR 级含 code 且本次 push 的增量也含 code 才真跑；
+      # changelog/docs-only 的增量 push 走 Skip 步占位置绿（分支保护仍见成功）。
       - name: Skip (documentation-only change)
-        if: needs.changes.outputs.code != 'true'
-        run: echo "No build-relevant changes; skipping specs."
+        if: needs.changes.outputs.code != 'true' || needs.changes.outputs.code_incremental == 'false'
+        run: echo "No build-relevant changes in this push; skipping specs."
 
       - name: Setup toolchain
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental != 'false'
         uses: ./.github/actions/setup
 
       - name: Cache shards
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental != 'false'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
@@ -149,15 +108,15 @@ jobs:
           restore-keys: shards-${{ runner.os }}-
 
       - name: Install shards
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental != 'false'
         run: shards install --frozen
 
       - name: Format check
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental != 'false'
         run: crystal tool format --check
 
       - name: Spec
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental != 'false'
         run: crystal spec --no-color
 
   lint:
@@ -171,16 +130,17 @@ jobs:
         with:
           persist-credentials: false
 
+      # 门禁（#310）：与 spec 矩阵同口径，增量纯文档跳过、Skip 步占位置绿。
       - name: Skip (documentation-only change)
-        if: needs.changes.outputs.code != 'true'
-        run: echo "No build-relevant changes; skipping lint."
+        if: needs.changes.outputs.code != 'true' || needs.changes.outputs.code_incremental == 'false'
+        run: echo "No build-relevant changes in this push; skipping lint."
 
       - name: Setup toolchain
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental != 'false'
         uses: ./.github/actions/setup
 
       - name: Cache shards
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental != 'false'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
@@ -190,11 +150,11 @@ jobs:
           restore-keys: shards-${{ runner.os }}-
 
       - name: Install shards
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental != 'false'
         run: shards install --frozen
 
       - name: Lint
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.code_incremental != 'false'
         run: make lint
 
   # 文档自检：死链、失效行号锚、单文件体量。不依赖 changes——纯文档改动恰恰是
