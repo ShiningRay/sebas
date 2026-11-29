@@ -154,8 +154,8 @@ class RefLockTest < Minitest::Test
   end
 
   def docs_issue(number, status: nil)
-    automation = {"schema" => 1, "kind" => "work_package", "order" => [4, 6, 1],
-                  "depends_on" => [], "external" => [], "scope" => ["docs/"]}
+    automation = {"schema" => 1, "order" => [4, 6, 1],
+                  "external" => [], "scope" => ["docs/"]}
     body = "## 目标\n测试\n\n```json automation\n#{JSON.pretty_generate(automation)}\n```\n"
     {"number" => number, "title" => "docs card #{number}", "state" => "OPEN",
      "state_reason" => nil, "body" => body, "labels" => [], "milestone" => 1,

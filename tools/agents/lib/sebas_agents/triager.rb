@@ -41,7 +41,7 @@ module SebasAgents
         actions = []
         # 用同一份已校验的块推断 type，不另读 issue.kind：离线快照可显式覆盖
         # automation 字段，两处读不同来源会得出不一致结论。
-        actions << {"action" => "set_type", "type" => inferred_type(automation)} if issue.type.nil?
+        actions << {"action" => "set_type", "type" => inferred_type(issue)} if issue.type.nil?
         actions << {"action" => "add_assignee", "login" => MAINTAINER} if issue.assignees.empty?
         # 挂了 milestone 即已排期；新建 issue 默认 Backlog，需要推进到 Todo。
         # 未排期的工作包卡保持 Backlog，等 Maintainer 决定归宿。
@@ -226,10 +226,11 @@ module SebasAgents
       Policy::Dependencies.automation_for(issue)
     end
 
-    # type 由已校验的块推断：work_package 是 Feature，其余（tracking/manual/design）是 Task。
-    def inferred_type(automation)
-      automation["kind"] == "work_package" ? Model::TYPE_FEATURE : Model::TYPE_TASK
-    end
+# type 由 kind label 推断（#331）：work_package（无 kind label）是 Feature，
+# 其余（tracking/manual/design）是 Task。
+def inferred_type(issue)
+  issue.kind == "work_package" ? Model::TYPE_FEATURE : Model::TYPE_TASK
+end
 
     def comment_for(decision, verdict)
       body = verdict["body"].to_s

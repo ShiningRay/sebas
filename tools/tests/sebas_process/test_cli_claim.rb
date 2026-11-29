@@ -114,7 +114,7 @@ end
 # 自称小修却带前置：无 milestone 约束 + 声明依赖属矛盾状态，不得豁免。
 def test_claim_rejects_small_fix_with_dependencies
   data = snapshot(issues: [
-    issue(905, body: automation(order: [4, 1], depends_on: [7]), milestone: nil, type: "Task"),
+    issue(905, body: automation(order: [4, 1]), milestone: nil, type: "Task", blocked_by: [7]),
     issue(7, body: automation(order: [4, 2]), blocked_by: [])
   ])
   Dir.mktmpdir do |dir|

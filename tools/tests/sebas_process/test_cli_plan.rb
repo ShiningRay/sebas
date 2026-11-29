@@ -99,7 +99,7 @@ class PlanCommandTest < Minitest::Test
   def test_parallel_fallback_candidates_identical_to_next
     data = snapshot(
       issues: [
-        issue(1, body: automation(kind: "tracking", order: [4, 1])),
+        issue(1, labels: ["kind:tracking"], body: automation(order: [4, 1])),
         issue(9, milestone: 1, body: automation(order: [4, 1]))
       ],
       milestones: [

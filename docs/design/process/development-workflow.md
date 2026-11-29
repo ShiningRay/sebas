@@ -174,8 +174,8 @@ Maintainer 显式给出 issue 号，执行者用 `tools/sebas-process claim <iss
 不带 `--apply` 只做预检（输出 `ready` 不等于已认领，不写运行记录）。
 
 小修卡仍需带 `Automation` 块：`kind=work_package`、`order` 给一个组内唯一值、
-`depends_on` 显式为 `[]`。这是认领的前置，也是「它确实是一个可独立完成的工作单元」的声明。
-`claim` 会拒绝「无 milestone 却不是小修」的卡（如无 milestone 的 Feature，或 `depends_on` 非空），
+原生 `blocked_by` 为空（依赖唯一事实源，#331）。这是认领的前置，也是「它确实是一个可独立完成的工作单元」的声明。
+`claim` 会拒绝「无 milestone 却不是小修」的卡（如无 milestone 的 Feature，或 `blocked_by` 非空），
 以免绕开 milestone 容量与 DAG 检查。
 它不出现在 `next` 的候选里，也不进 `metadata_gaps` 的缺口提示——无 milestone 是它的正常形态，不是缺元数据。
 

@@ -220,10 +220,11 @@ class CliRobustnessTest < Minitest::Test
   end
 
   def test_claim_rejects_tracking_kind
-    data = snapshot(issues: [issue(1, body: automation(kind: "tracking"))])
+    data = snapshot(issues: [issue(1, labels: ["kind:tracking"], body: automation())])
     with_snapshot(data) do |path, dir|
-      status, _out, = run_cli(["claim", "1", "--snapshot", path, "--record", File.join(dir, "r.json")])
+      status, out, = run_cli(["claim", "1", "--snapshot", path, "--record", File.join(dir, "r.json")])
       assert_equal 1, status
+      assert_includes out, "kind=tracking，不可认领"
     end
   end
 

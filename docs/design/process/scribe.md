@@ -46,46 +46,31 @@ Scribe 仅在收到 Maintainer 明确排期指令后执行机械落地。实现�
 5. 建立 Proposal ↔ 设计文档 ↔ 工作包回链；父卡只做分组，不能代替依赖声明。
 6. 回报任务卡链接、未决外部依赖和开工三闸；**不直接指令 Implementer 开工**。
 
-只允许 `kind=work_package` 的卡在条件齐备后由 Implementer 经既有选卡流程认领；
-`kind=tracking` 父卡与 `kind=design` 设计卡都不进入实现选卡。挂了 milestone 也不代表可执行，
+只允许无 kind label（即 work_package）的卡在条件齐备后由 Implementer 经既有选卡流程认领；
+`kind:tracking` 父卡与 `kind:design` 设计卡（label 表达，#331）都不进入实现选卡。挂了 milestone 也不代表可执行，
 也不豁免开工三闸。`kind=design` 的卡由 Scribe 执行，交付物是设计定稿候选，
 不创建实现子卡、不指令 Implementer 开工。
 需要改变版本、范围、依赖、容量或提前开工时，Scribe 停止并交回 Maintainer 裁决。
 
-#### 依赖字段格式约定
+#### 依赖写边约定（#331 单源化）
 
-正文「依赖」节是三方核对的一方（另两方是 `Automation.depends_on` 与原生 `blocked_by`），
-任一方不一致都会让 `next` 返回 `invalid_plan`。建卡按四条写：
+依赖唯一事实源是 GitHub 原生 `blocked_by`；正文「依赖」节与 `Automation.depends_on`
+已废除（写了也不读，残留 `depends_on`/`kind` 字段的 Automation 块判结构非法）。
+kind 由互斥 label 表达：`kind:design` / `kind:manual` / `kind:tracking`，
+无 label 即 `work_package`。
 
-1. **节标题文字必须精确**为「依赖」或「前置依赖」（约定用 `## 依赖`）。写成「依赖关系」
-   「依赖（前置）」等变体时解析器取不到该节，正文核对被整段跳过；工作包遇到这种写法会报
-   `invalid` 并列出变体标题，别的 `kind` 不查。
-2. **真实前置写 `#N`**，一行一条，例如 `- 前置：#218 完成（阶段 1 交付后才可开工）`。
-   行内可并列多个（`#218、#220`），也可换成子列表逐行列出；`#N` 是正文侧唯一可识别的写法，
-   光写裸数字（`depends_on: [218]`）读不出来。
-3. **只放真实前置**。Proposal 编号、已合并 PR 编号、注释链接等背景引用一律写进「关联」节，
-   并标注「前置事实（非前置）」。依赖节里出现任何未进 `depends_on` 的编号都判分叉。
-4. **依赖节里不插小节标题**。扫描到下一个标题即停（标题文字恰为依赖节的除外）；
-   `### 外部依赖` 之类的子标题会让其下编号全部读不到，前置统一写成列表项。
+原生 `blocked_by` 只能走依赖专用端点；用 `PATCH` 改 issue 上的 `blocked_by`
+会被静默忽略（返回 200，回读仍为空）。增删都要传前置 issue 的 database id
+（不是 issue 编号），**写完必须回读**，不一致即失败：
 
-`Automation.depends_on` 用裸整数（`218`）、`gate:<名称>`、`external:<编号>`，写成 `"#218"`
-会判依赖格式非法；正文侧只对整数前置（写成 `#N`）双向核对，`gate:` 与 `external:` 无需在正文重复。
-
-三个陷阱：
-
-- **数字型 URL 片段会被当依赖**：`https://example.com/doc#123` 读出 `123`。
-  `…/issues/190#issuecomment-717…` 这类片段不是数字，读不出编号，但仍别把外部链接放进依赖节。
-- 引用短语会吞掉同行后文：`详见 #35 后：#218 完成` 读不出 `218`。引用说明用括号收尾
-  （`（见 #35）`），也不要把它排在真实前置之前。
-- 原生 `blocked_by` 只能走依赖专用端点；用 `PATCH` 改 issue 上的 `blocked_by` 会被静默忽略
-  （返回 200，回读仍为空）。增删都要传前置 issue 的 database id（不是 issue 编号）：
-
-  ```sh
-  # 新增：body 传 issue_id
-  gh api -X POST repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by -F issue_id=<前置的 database id>
-  # 删除：database id 作为路径参数
-  gh api -X DELETE repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by/<前置的 database id>
-  ```
+```sh
+# 新增：body 传 issue_id
+gh api -X POST repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by -F issue_id=<前置的 database id>
+# 删除：database id 作为路径参数
+gh api -X DELETE repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by/<前置的 database id>
+# 回读
+gh api repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by
+```
 
 建卡后单卡自检（默认 dry-run，不写远端）：
 
@@ -95,22 +80,17 @@ ruby tools/sebas-process claim <新卡号>
 
 读结果的边界：
 
-**`claim` 只做单卡检查，不是开工许可。** 卡挂没挂 milestone 它只分两种情况——挂了就放行
-（不比较 milestone 的排期顺序，后续主线的卡也会返回 `ready`），没挂则仅当该卡是独立小修
-（`type=Task` + `kind=work_package` + `depends_on=[]`）时放行。能不能开工仍由 `next` 决定。
+**`claim` 只做单卡检查，不是开工许可。** 卡挂没挂 milestone 它只分两种情况——挂了就
+放行（不比较排期顺序，后续主线的卡也会返回 `ready`），没挂则仅当该卡是独立小修
+（`type=Task` + 无 kind label + 原生无前置）时放行。能不能开工仍由 `next` 决定。
 
 逐个状态的含义：
 
-- `status=ready` → `depends_on` 与 `blocked_by` 一致、前置已满足，单卡检查通过。
-- `status=blocked` 且 reason 指向真实前置（`前置 #N 仍 open`）→ 已声明的依赖一致，只是前置没完成。
-- `status=invalid` → 有分叉，但未必是依赖：`external` 未进 `depends_on`、`depends_on` 写成
-  `"#N"`、缺 Automation 块、`blocked_by` 与 `depends_on` 不一致、依赖节标题不合规都会报 `invalid`。
-  按 reason 逐条核对，不要一律当成三方不一致。
-
-依赖节标题写成「依赖关系」「外部依赖」这类变体时，`prose_dependencies` 取不到该节，正文核对
-本会被整段跳过。现在工作包遇到这种情况会直接报 `invalid` 并列出变体标题，不再静默放过；
-`kind` 非 `work_package` 的卡不做这项检查（它们不进 Implementer 选卡）。变体节里没有 `#N`
-引用时也不报——那只是说明文字，不是依赖声明。
+- `status=ready` → 前置已满足（`blocked_by` 上的前置均已 completed），单卡检查通过。
+- `status=blocked` 且 reason 指向真实前置（`前置 #N 仍 open`）→ 依赖一致，只是前置没完成；
+  `external:` 残留声明在迁移（#315/#332）完成前也报 `blocked`。
+- `status=invalid` → 元数据冲突：Automation 残留 `depends_on`/`kind`、order 非法、
+  scope 非法、单卡前置超 100、kind label 多于一个等。按 reason 逐条核对。
 
 ### 4. 记忆库管理
 

@@ -65,6 +65,11 @@ module SebasAgents
       end
     end
 
+    # kind 由互斥 label 表达（#315/#331）：kind:design / kind:manual /
+    # kind:tracking；无 kind label 即 work_package（默认可执行工作包）。
+    KIND_LABELS = %w[kind:design kind:manual kind:tracking].freeze
+    KIND_LABEL_PREFIX = "kind:"
+
     Issue = Data.define(:number, :title, :state, :state_reason, :body, :labels, :milestone,
       :assignees, :blocked_by, :automation, :url, :type, :status) do
       def self.from_hash(hash)
@@ -128,8 +133,18 @@ module SebasAgents
         closed? && state_reason.to_s.casecmp?("COMPLETED")
       end
 
+      def kind_labels
+        Array(labels).select { |item| item.to_s.start_with?(KIND_LABEL_PREFIX) }
+      end
+
+      # 恰一个 kind label → 后缀名；零个 → work_package；多个 → nil（歧义，
+      # 由调用方判 invalid，不静默取其一）。
       def kind
-        automation && automation["kind"]
+        selected = kind_labels
+        return "work_package" if selected.empty?
+        return nil if selected.length > 1
+
+        selected.first.delete_prefix(KIND_LABEL_PREFIX)
       end
 
       # 已排期：挂了 milestone。plan 标签退出历史舞台，排期只看 milestone。
@@ -140,12 +155,12 @@ module SebasAgents
       # 独立小修：Task、无 milestone、声明为可执行工作包、且显式声明「无前置」。
       # 它是唯一合法的「无 milestone 却可开工」形态，只走人工 claim，不进自动选卡。
       #
-      # 必须要求 depends_on 显式为 []：带依赖却无 milestone 的卡既没有容量与 DAG 约束，
-      # 又自称有前置，是矛盾状态，不能借「小修」名义绕过缺口检查。
+      # 「无前置」以原生 blocked_by 为准（#331 单源化）：带依赖却无 milestone 的卡
+      # 既没有容量与 DAG 约束，又自称有前置，是矛盾状态，不能借「小修」名义绕过缺口检查。
       def small_fix?
         return false if scheduled? || type != TYPE_TASK || kind != "work_package"
 
-        automation["depends_on"].is_a?(Array) && automation["depends_on"].empty?
+        blocked_by.empty?
       end
 
       # 执行中：In progress / In review。认领锁改由 status 承担。
