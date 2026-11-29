@@ -86,6 +86,83 @@ class CiWorkflowTest < Minitest::Test
     assert triggers.key?("workflow_dispatch")
   end
 
+  # --- 增量粒度判定（#310 + #335 review 守卫）---
+
+  SCRIPT = ".github/scripts/changes_detect.sh"
+  # 双臂 Skip（#335 review 三轮）：code=false（整 PR 纯文档）直通占位——原
+  # 快速路径，无构建面即无需守卫；code=true 时才看「增量纯文档且上一 head
+  # 已验证」三条件。构建步是其否定式（正写：code 且「增量含 code 或缺证」）。
+  SKIP_GATE = "needs.changes.outputs.code != 'true' || (needs.changes.outputs.code_incremental == 'false' && needs.changes.outputs.verified_before == 'true')"
+  BUILD_GATE = "needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')"
+
+  def detect_step
+    jobs.dig("changes", "steps").find { |step| step["id"] == "detect" }
+  end
+
+  # 判定逻辑只活在脚本里：workflow 内联副本会漂移，行为矩阵测试只测脚本一份。
+  def test_detect_logic_lives_in_the_script
+    assert File.exist?(File.join(ROOT, SCRIPT)), "#{SCRIPT} 必须存在"
+    assert_includes detect_step["run"], SCRIPT, "detect 步必须调用脚本而不是内联逻辑"
+  end
+
+  def test_changes_exposes_incremental_output
+    outputs = jobs.dig("changes", "outputs")
+    assert_equal "${{ steps.detect.outputs.code }}", outputs["code"]
+    assert_equal "${{ steps.detect.outputs.code_incremental }}", outputs["code_incremental"]
+  end
+
+  # 构建步门禁（正写）：code=true 且「增量含 code 或上一 head 缺证」才真跑；
+  # code=false 沿用原快速路径直接占位。缺证 = 查无记录/未完成/被取消。
+  def test_build_steps_require_code_and_incremental_and_verified_head
+    %w[spec lint].each do |job|
+      steps = jobs.dig(job, "steps")
+      build = steps.select { |step| step["if"] && !step["name"].to_s.start_with?("Skip") }
+      assert_operator build.length, :>, 0, "#{job} 必须有构建步"
+      build.each do |step|
+        assert_equal BUILD_GATE, step["if"],
+          "#{job}/#{step["name"]} 的门禁必须是双臂条件的否定式"
+      end
+    end
+  end
+
+  # 必检占位：code=false 直通；code=true 时只有「增量纯文档且上一 head 已
+  # 验证」才置绿——src 失败后补文档不得借 Skip 漂绿，分支保护不受阻塞。
+  def test_skip_steps_only_on_verified_head
+    %w[spec lint].each do |job|
+      skip_step = jobs.dig(job, "steps").find { |step| step["name"].start_with?("Skip") }
+      refute_nil skip_step, "#{job} 必须保留占位 Skip 步"
+      assert_equal SKIP_GATE, skip_step["if"]
+    end
+  end
+
+  # verified_before 守卫（#335 review 两轮 Major）：查上一个 head 的成功 CI
+  # 记录 + base 未变（main 侧无更新运行）；步骤只在增量纯文档时运行。
+  def test_verify_prev_guard_wiring
+    outputs = jobs.dig("changes", "outputs")
+    assert_equal "${{ steps.verify_prev.outputs.verified_before }}", outputs["verified_before"]
+
+    step = jobs.dig("changes", "steps").find { |s| s["id"] == "verify_prev" }
+    refute_nil step, "changes 必须有 verify_prev 守卫步"
+    assert_equal "steps.detect.outputs.code_incremental == 'false'", step["if"]
+    assert_includes step["env"].keys, "GH_TOKEN"
+    assert_includes step["env"].keys, "EVENT_NAME"
+    assert_includes step["run"], "head_sha=$EVENT_BEFORE"
+    assert_includes step["run"], '"success"'
+    # base 未变判据：main 侧最近运行晚于成功记录即 fail-closed 跑矩阵。
+    assert_includes step["run"], "branch=main"
+    assert_includes step["run"], "pull_request"
+    assert_includes step["run"], 'Base may have advanced'
+  end
+
+  # 守卫需要读 Actions 运行记录：changes job 必须显式声明 actions: read
+  #（最小权限；contents: read 显式保留，避免 job 级声明顶掉顶层默认）。
+  def test_changes_job_permissions_are_minimal
+    perms = jobs.dig("changes", "permissions")
+    assert_equal "read", perms["contents"]
+    assert_equal "read", perms["actions"]
+    assert_nil perms["pull-requests"]
+  end
+
   def test_concurrency_cancels_only_pull_requests
     concurrency = workflow["concurrency"]
     assert_equal "ci-${{ github.ref }}", concurrency["group"]
