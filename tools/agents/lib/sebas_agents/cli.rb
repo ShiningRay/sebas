@@ -78,9 +78,31 @@ module SebasAgents
       File.expand_path(options[:root] || Dir.pwd)
     end
 
-    def runner(options)
-      CommandRunner.new(dry_run: !options[:apply])
-    end
+  def runner(options)
+    CommandRunner.new(dry_run: !options[:apply])
+  end
+
+  # coordinator 身份（#333）：写路径必须显式配置 SEBAS_COORDINATOR_ID——
+  # 同机 hostname 不得隐式分桶；缺失/空值 fail-closed。
+  def coordinator_id!
+    id = ENV["SEBAS_COORDINATOR_ID"]
+    raise UsageError, "SEBAS_COORDINATOR_ID 未设置（#333）：写操作必须显式配置唯一 coordinator id，同机 hostname 不得隐式分桶" if id.nil? || id.empty?
+
+    id
+  end
+
+  # 读路径可选：未设置时候选不做 assignee 分区（单人旧语义）。
+  def coordinator_id_opt
+    ENV["SEBAS_COORDINATOR_ID"]
+  end
+
+  # 显式 id 无映射 → fail-closed（错误映射不得静默放行）。
+  def coordinator_login!(snap, id)
+    login = snap.login_for(id)
+    raise UsageError, "coordinator_id #{id.inspect} 在 .github/agents.yml coordinators 无 github_login 映射（#333）" if login.nil? || login.empty?
+
+    login
+  end
 
     def snapshot(options, proposal_issue: nil, verified_pr: nil)
       snap = load_snapshot(options[:snapshot]) if options[:snapshot]
@@ -154,6 +176,14 @@ module SebasAgents
       end
 
       active = RunRecord.active_records
+      # 同机分桶（#344 review）：runs/ 里其他 coordinator 的记录不是「我的」
+      # 在途——按显式 id 过滤。无 coordinator_id 字段的记录视为旧版本机记录，
+      # 归我（迁移窗口容量检查依赖它们不被滤掉）。
+      if ENV["SEBAS_COORDINATOR_ID"]
+        active = active.select do |data|
+          data["coordinator_id"].nil? || data["coordinator_id"] == ENV["SEBAS_COORDINATOR_ID"]
+        end
+      end
       migration_window = File.exist?(RunRecord::DEFAULT_PATH)
       if active.length > 1 && migration_window
         raise InvalidPlan, "迁移窗口内存在 #{active.length} 份活动运行记录（迁移期容量 1），需人工确认迁移"
@@ -180,7 +210,8 @@ module SebasAgents
     def run_next(argv)
       options, = Argv.parse(argv)
       records = active_records_for(options)
-      action = Policy::Selection.select_action(snapshot(options), record: records.first, records: records)
+      action = Policy::Selection.select_action(snapshot(options), record: records.first, records: records,
+        coordinator_id: coordinator_id_opt)
       Output.emit({"ok" => action.action != "invalid_plan"}.merge(action.to_h), out: @out)
       action.action == "invalid_plan" ? EXIT_REFUSED : EXIT_OK
     end
@@ -194,7 +225,8 @@ module SebasAgents
     options, = Argv.parse(argv)
     snap = snapshot(options)
     records = active_records_for(options)
-    view = Policy::Selection.plan(snap, record: records.first, records: records)
+    view = Policy::Selection.plan(snap, record: records.first, records: records,
+      coordinator_id: coordinator_id_opt)
     queue = build_merge_queue(snap, options, view, records)
     head_entry = queue.entries.first
     candidates = view.ready.map.with_index do |issue, index|
@@ -254,6 +286,8 @@ end
       return help if argv.include?("--help") || argv.include?("-h")
 
       options, (number,) = Argv.parse(argv, required: ["issue"])
+      # 写路径身份门（#333，#344 review）：heartbeat 写活动记录必须显式身份。
+      coordinator_id! if options[:apply]
       target = parse_number(number, "issue")
       ttl = options[:ttl] ? parse_number(options[:ttl], "ttl") : nil
 
@@ -351,7 +385,8 @@ end
       options, = Argv.parse(argv)
       snap = snapshot(options)
       records = active_records_for(options)
-      view = Policy::Selection.plan(snap, record: records.first, records: records)
+      view = Policy::Selection.plan(snap, record: records.first, records: records,
+        coordinator_id: coordinator_id_opt)
       queue = build_merge_queue(snap, options, view, records)
 
       payload = {
@@ -383,6 +418,11 @@ end
       # 合并链全局锁（#306 / §7.2 合并串行）：run_queue 每轮只推进一步并立即
       # 返回（CI 等待发生在两轮调用之间），锁只包住本轮一步的执行段。
       merge_gateway = GithubGateway.new(runner(options), repo: claim_write_repo(snap, options))
+      # 合并锁凭据身份映射校验（#344 review）：未登记 id 不得写合并锁。
+      if options[:apply]
+        id = coordinator_id!
+        raise UsageError, "coordinator_id #{id.inspect} 在 .github/agents.yml coordinators 无 github_login 映射（#333）" if snap.login_for(id).nil?
+      end
       merge_lock = acquire_ref_lock!(merge_gateway, ref: RefLock.merge_ref, purpose: "merge", payload: payload)
       return EXIT_LOCKED if merge_lock.held?
       payload["lock_takeover"] = merge_lock.previous if merge_lock.previous
@@ -451,6 +491,10 @@ end
     # `queue --apply` 成功一步即重置。
     def run_queue_auto(snap, options, payload, queue, records, view)
       merge_gateway = GithubGateway.new(runner(options), repo: claim_write_repo(snap, options))
+      if options[:apply]
+        id = coordinator_id!
+        raise UsageError, "coordinator_id #{id.inspect} 在 .github/agents.yml coordinators 无 github_login 映射（#333）" if snap.login_for(id).nil?
+      end
 
       unless merge_gateway.auto_merge_enabled?
         payload["status"] = "disabled"
@@ -1040,6 +1084,20 @@ end
       issue = snap.issue(target)
       raise UsageError, "issue ##{number} 不在快照内" unless issue
 
+      # 写路径身份门（#333）：显式 SEBAS_COORDINATOR_ID 必须，且在
+      # coordinators 映射中有 github_login（错误映射 fail-closed）。
+      if options[:apply]
+        id = coordinator_id!
+        raise UsageError, "coordinator_id #{id.inspect} 在 .github/agents.yml coordinators 无 github_login 映射（#333）" if snap.login_for(id).nil?
+      end
+
+      # assignee 分区（#333，#344 review）：非空且不含我的 login 的卡不认领——
+      # 分区虽不作认领锁，但认领别人的分区卡等于抢工作，写段前拒绝。
+      my_login = options[:apply] ? snap.login_for(ENV["SEBAS_COORDINATOR_ID"]) : nil
+      if my_login && !issue.assignees.empty? && !issue.assignees.include?(my_login)
+        raise UsageError, "issue ##{issue.number} 的 assignee 分区给 #{issue.assignees.join("、")}，非本 coordinator（#{my_login}），拒绝认领"
+      end
+
       result = claimability(issue, snap)
       payload = {
         "ok" => result.ready?,
@@ -1519,8 +1577,10 @@ end
       if options[:apply]
         repo = claim_write_repo(snap, options)
         gateway = GithubGateway.new(runner(options), repo: repo)
-        # 收口写段同样受跨机 ref 锁保护（#306）：与 claim/mark-review 串行，
-        # 防止两台机器同时对同一张卡做收口与状态迁移。
+        # 收口写段同样受跨机 ref 锁保护（#306）；身份映射校验同其他写路径（#344 review）。
+        id = coordinator_id!
+        raise UsageError, "coordinator_id #{id.inspect} 在 .github/agents.yml coordinators 无 github_login 映射（#333）" if snap.login_for(id).nil?
+        # 与 claim/mark-review 串行，防止两台机器同时对同一张卡做收口与状态迁移。
         ref = RefLock.lease_ref(issue.number)
         lock = acquire_ref_lock!(gateway, ref: ref, purpose: "lease", issue: issue.number, payload: payload)
         return EXIT_LOCKED if lock.held?
@@ -1852,7 +1912,11 @@ end
       issue = snap.issue(issue_number)
       raise UsageError, "issue ##{number} 不在快照内" unless issue
 
-      plan = Triager.plan(issue, snap, verdict: verdict)
+      # 指派目标（#333）：本 coordinator 映射的 github_login，映射缺失回退
+      # maintainers 首位（bug/工作卡都指派给人类 Maintainer 的既有语义）。
+      assignee = snap.login_for(coordinator_id_opt)
+      assignee = snap.maintainers.first if assignee.nil? || assignee.empty?
+      plan = Triager.plan(issue, snap, verdict: verdict, assignee: assignee)
       payload = plan.merge("dry_run" => !options[:apply])
       payload["comment_preview"] = plan["comment"] if plan["comment"]
       Output.emit(payload, out: @out)

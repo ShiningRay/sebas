@@ -9,10 +9,13 @@
 
 首版坚持以下不变量：
 
-1. **同一时刻在途工作卡不超过配置容量（`capacity`，缺省 1），每卡一个分支、一个 PR、
-   一个写入 worktree。** 容量 1 时即单卡语义；提升只能由 Maintainer 经
-   `.github/agents.yml` 的 `capacity` 键显式配置
-   （[Proposal recovery §5](../proposals/parallel-implementers-recovery.md)）。
+1. **同一时刻在途工作卡不超过配置容量（`capacity`，缺省 1；#333 起按 coordinator 分桶），
+   每卡一个分支、一个 PR、一个写入 worktree。** 容量只约束本 coordinator 的在途卡
+   （本机 runs/ 记录），其他 coordinator 的在途卡不占配额；本 coordinator 超额 → wait
+   （排队，不是 invalid）。写操作必须显式 `SEBAS_COORDINATOR_ID`（hostname 隐式分桶废除），
+   且在 `.github/agents.yml` coordinators 有 github_login 映射（缺失/错误映射 fail-closed）。
+   候选按 assignee 分区：assignee 为空任何人可做，非空且不含本 coordinator 映射的
+   github_login 则排除（分区只作候选过滤，不作认领锁）。
    Verifier 和 Reviewer 的只读独立核验不属于另一个 Implementer。
    在途多卡时每张卡各自求值动作（§3.6.1）：等 CI 的那张不拖住另一张，`needs:human` 只停本卡。
 2. **GitHub 是当前事实源，本地运行记录只保存执行上下文。**每次选择都重新读取 milestone、issue、依赖和 PR，不使用本地游标猜下一张卡。

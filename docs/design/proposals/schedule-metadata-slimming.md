@@ -45,6 +45,23 @@ Verifier 不变；per-coordinator capacity 与 assignee 分区归 #333，本文�
   后续期欠账，归 #332 盘点。
 - 迁移工具幂等：已迁移卡（无 depends_on/kind）记 skipped 不重复比对。
 
+## 3.5 per-coordinator 容量与显式身份（#333 交付记录）
+
+- **容量分桶**：`capacity` 只约束本 coordinator 的在途卡（本机 runs/ 记录为准）。
+  本 coordinator 超额 → `wait`（排队）；其他 coordinator 的合法在途卡不占配额、
+  不构成 `invalid_plan`。恢复自己的在途（resume）优先于容量排队——它不新增占用。
+- **显式身份**：写路径（claim/heartbeat/queue --apply 与全部 ref 锁凭据）必须显式
+  `SEBAS_COORDINATOR_ID`；hostname 隐式分桶废除，缺失/空值 fail-closed。id 必须在
+  `.github/agents.yml` coordinators 有 `github_login` 映射（哈希新形态；字符串旧形态
+  折叠为 id == login），错误映射 fail-closed。
+- **assignee 分区**：`next`/`plan` 候选过滤 = assignee 为空或含本 coordinator 映射的
+  github_login；分区只作候选过滤，不作认领锁——所有权仍由租约评论 + Status 承担。
+  读路径未设置 env 时候选不过滤（单人旧语义）；第二开发者必须显式配置。
+- **Triager 指派**：`MAINTAINER` 硬编码废除，指派目标 = 本 coordinator 映射的
+  github_login（缺失回退 maintainers 首位）。
+- 同机双 coordinator 实测（2026-11-30，离线快照）：分区隔离（alice 看到自己的卡、
+  bob 被排除并选无主卡）、错误映射与缺 env 的 claim 均 fail-closed。
+
 ## 4. 与其他工作包的边界
 
 - **#332**：#70 的 `external:8` 迁为真实前置 #4/#5；M6/M7/M8 欠账盘点与建卡硬校验。

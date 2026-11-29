@@ -33,7 +33,7 @@ module SebasAgents
 
       # ---- 入口一：单一动作（§4 输出契约）----
 
-      def select_action(snapshot, record: nil, records: [])
+      def select_action(snapshot, record: nil, records: [], coordinator_id: nil)
         routing = Routing.routing(snapshot, record, records: records)
         return routing.action if routing.action
 
@@ -51,12 +51,14 @@ module SebasAgents
 
         active_leases = Scope.leases_of(snapshot.in_progress_issues)
         main_action = milestone_action(
-          evaluate_milestone(milestone, snapshot, "active 主线", active_leases: active_leases), observed)
+          evaluate_milestone(milestone, snapshot, "active 主线", active_leases: active_leases,
+            coordinator_login: login_for(snapshot, coordinator_id)), observed)
         # 只有「暂时没有就绪卡」才允许并行轨补位。
         # invalid_plan 是配置错误，必须暴露给 Maintainer，不能靠换轨掩盖。
         return main_action unless main_action.action == "blocked"
 
-        select_parallel(snapshot, milestones, observed, active_leases: active_leases) || main_action
+        select_parallel(snapshot, milestones, observed, active_leases: active_leases,
+          coordinator_id: coordinator_id) || main_action
       end
 
       # ---- 入口二：只读多候选视图（M4x-Parallel-WP1，#218）----
@@ -66,7 +68,7 @@ module SebasAgents
       # excluded 条目 {issue:, reason: 枚举码, detail: 与 next 一致的原因文本}。
       # 路由与 milestone 解析和 select_action 逐分支一致：首选恒等由共用
       # evaluate_milestone 结果构造保证。
-      def plan(snapshot, record: nil, records: [])
+      def plan(snapshot, record: nil, records: [], coordinator_id: nil)
         routing = Routing.routing(snapshot, record, records: records)
         if routing.action
           return PlanView.new(next_action: routing.action.action,
@@ -91,7 +93,8 @@ module SebasAgents
         end
 
         active_leases = Scope.leases_of(snapshot.in_progress_issues)
-        main = evaluate_milestone(milestone, snapshot, "active 主线", active_leases: active_leases)
+        main = evaluate_milestone(milestone, snapshot, "active 主线", active_leases: active_leases,
+          coordinator_login: login_for(snapshot, coordinator_id))
         if main.invalid_reason
           return PlanView.new(next_action: "invalid_plan", next_issue: nil, ready: [], excluded: [],
             invalid_reason: main.invalid_reason, milestone: milestone&.number, leases: routing.leases)
@@ -107,7 +110,8 @@ module SebasAgents
         # invalid_plan 不换轨掩盖，全部 blocked 时维持 main 的 excluded）。
         excluded = main.excluded
         Milestones.parallel_tracks(milestones, open_issue_counts: open_counts(snapshot, milestones)).each do |track|
-          outcome = evaluate_milestone(track, snapshot, "并行轨", active_leases: active_leases)
+          outcome = evaluate_milestone(track, snapshot, "并行轨", active_leases: active_leases,
+            coordinator_login: login_for(snapshot, coordinator_id))
           if outcome.invalid_reason
             return PlanView.new(next_action: "invalid_plan", next_issue: nil, ready: [],
               excluded: excluded, invalid_reason: outcome.invalid_reason,
@@ -158,10 +162,11 @@ module SebasAgents
       # 都无就绪卡则返回 nil，交给调用方决定。
       # blocked 可以继续试下一轨（只是这条轨暂无可做卡），
       # 但 invalid_plan 是配置错误，必须立即上报——跳过它会掩盖非法依赖图。
-      def select_parallel(snapshot, milestones, observed, active_leases: [])
+      def select_parallel(snapshot, milestones, observed, active_leases: [], coordinator_id: nil)
         Milestones.parallel_tracks(milestones, open_issue_counts: open_counts(snapshot, milestones)).each do |track|
           outcome = milestone_action(
-            evaluate_milestone(track, snapshot, "并行轨", active_leases: active_leases), observed)
+            evaluate_milestone(track, snapshot, "并行轨", active_leases: active_leases,
+              coordinator_login: login_for(snapshot, coordinator_id)), observed)
           return outcome unless outcome.action == "blocked"
         end
 
@@ -181,7 +186,13 @@ module SebasAgents
 
       # 返回 MilestoneOutcome：ready 按计划顺序升序；excluded 条目带枚举码；
       # invalid_reason 非空表示依赖图/候选证据非法（覆盖一切就绪语义）。
-      def evaluate_milestone(milestone, snapshot, label, active_leases: [])
+      # coordinator_id → github_login；显式 id 无映射即 nil——调用方按
+      # 无分区处理（离线夹具保持旧语义）；映射错误由 CLI 侧 fail-closed。
+      def login_for(snapshot, coordinator_id)
+        snapshot.login_for(coordinator_id)
+      end
+
+      def evaluate_milestone(milestone, snapshot, label, active_leases: [], coordinator_login: nil)
         excluded = []
         candidates = []
         # 已被任意 open PR 关联的卡不得再认领（§3.3 第 2 步）。
@@ -191,6 +202,16 @@ module SebasAgents
           if pr_issue_numbers.include?(issue.number)
             excluded << {"issue" => issue.number, "reason" => "已有 open PR 关联，禁止重复开工",
                          "code" => "has_pr"}
+            next
+          end
+
+          # assignee 工作分区（#333）：只作候选过滤，不作认领锁——认领所有权
+          # 仍由租约凭据承担。assignee 为空任何人可做；非空且不含我的
+          # github_login 则排除（coordinator_login 为 nil 时不过滤，离线旧语义）。
+          if coordinator_login && !issue.assignees.empty? && !issue.assignees.include?(coordinator_login)
+            excluded << {"issue" => issue.number,
+                         "reason" => "assignee 分区给 #{issue.assignees.join("、")}，非本 coordinator（#{coordinator_login}）",
+                         "code" => "assignee_partition"}
             next
           end
 

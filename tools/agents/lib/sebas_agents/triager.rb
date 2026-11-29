@@ -4,7 +4,8 @@ module SebasAgents
   # Triager 的确定性部分：先判是否已排期卡，再给元数据动作建议。
   # 需要模型判断的"是否重复/是否已修复"由调用方注入结果；缺失即 needs-info。
   module Triager
-    MAINTAINER = "ShiningRay"
+    # 指派目标（#333）：由调用方按 coordinators 映射解析传入；
+    # 不再硬编码 Maintainer 登录名。
     MARKER = "<!-- arch: issue-arch -->"
 
     module_function
@@ -30,7 +31,7 @@ module SebasAgents
     # 返回结构：
     #   ok、decision、actions[]、comment、needs_model[]
     # verdict 来自 --verdict JSON（字符串键），也接受符号键。
-    def plan(issue, snapshot, verdict: nil)
+    def plan(issue, snapshot, verdict: nil, assignee: nil)
       unless verdict.nil?
         raise UsageError, "verdict 必须是对象" unless verdict.is_a?(Hash)
 
@@ -42,7 +43,8 @@ module SebasAgents
         # 用同一份已校验的块推断 type，不另读 issue.kind：离线快照可显式覆盖
         # automation 字段，两处读不同来源会得出不一致结论。
         actions << {"action" => "set_type", "type" => inferred_type(issue)} if issue.type.nil?
-        actions << {"action" => "add_assignee", "login" => MAINTAINER} if issue.assignees.empty?
+        actions << {"action" => "add_assignee", "login" => assignee} if issue.assignees.empty?
+        actions << {"action" => "comment", "evidence" => "指派目标未配置（coordinators 映射缺失）"} if assignee.nil? && issue.assignees.empty?
         # 挂了 milestone 即已排期；新建 issue 默认 Backlog，需要推进到 Todo。
         # 未排期的工作包卡保持 Backlog，等 Maintainer 决定归宿。
         if issue.scheduled? && (issue.status.nil? || issue.backlog?)
@@ -83,7 +85,7 @@ module SebasAgents
         raise UsageError, "未知 triage 判定 #{decision.inspect}；允许：#{DECISIONS.join("、")}"
       end
 
-      actions = actions_for(decision, verdict, issue: issue)
+      actions = actions_for(decision, verdict, issue: issue, assignee: assignee)
       {
         "ok" => decision != "escalate",
         "issue" => issue.number,
@@ -174,13 +176,13 @@ module SebasAgents
         body.match?(%r{https://github\.com/#{Regexp.escape(repo)}/issues/#{number}(?:[/?#]|\z)})
     end
 
-    def actions_for(decision, verdict, issue: nil)
+    def actions_for(decision, verdict, issue: nil, assignee: nil)
       case decision
       when "bug-confirmed"
         [
           {"action" => "set_type", "type" => Model::TYPE_BUG},
           {"action" => "add_label", "name" => "bug"},
-          {"action" => "add_assignee", "login" => MAINTAINER},
+          {"action" => "add_assignee", "login" => assignee},
           {"action" => "suggest_milestone", "milestone" => verdict["milestone"] || "active"}
         ]
       when "needs-info"
@@ -198,7 +200,7 @@ module SebasAgents
         [
           {"action" => "set_type", "type" => type},
           {"action" => "add_label", "name" => "enhancement"},
-          {"action" => "add_assignee", "login" => MAINTAINER}
+          {"action" => "add_assignee", "login" => assignee}
         ]
       when "rejected"
         [{"action" => "add_label", "name" => "invalid"}]

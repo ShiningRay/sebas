@@ -16,8 +16,14 @@ trusted_bots:
 # 允许发/改带 <!-- sebas-lease --> marker 的租约评论。租约凭据是「谁持有这张卡」
 # 的 GitHub 侧事实源——授予此权限等于授予「写入认领所有权」的能力，
 # 必须与 .github/ 审核红线配套；未列入者一律 invalid（fail-closed）。
+# coordinator 身份映射（#333）：coordinator_id（SEBAS_COORDINATOR_ID）→ github_login。
+# 字符串旧形态折叠为 id == login；第二开发者必须追加显式映射（含唯一 id），
+# 同机 hostname 不得隐式分桶；写路径（claim/heartbeat/queue --apply）缺失即 fail-closed。
 coordinators:
   - ShiningRay
+  # 本机显式映射（#333）：hostname 的 coordinator_id → Maintainer 的 github_login。
+  - coordinator_id: 192.168.2.181
+    github_login: ShiningRay
 
 # 在途租约容量上限（recovery §5 / Q3；Maintainer 2026-11-27 指令提升为 2）。
 # 缺键即 1，行为与单卡容量一致；非法值 fail-closed 拒绝启动。

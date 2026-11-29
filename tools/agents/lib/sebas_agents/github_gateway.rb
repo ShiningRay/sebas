@@ -198,6 +198,7 @@ end
         issues: issues,
         pull_requests: pull_requests_thread.value,
         maintainers: maintainers,
+        coordinators: coordinator_entries,
         proposal_evidence: proposal_evidence,
         capacity: capacity
       )
@@ -1000,15 +1001,46 @@ end
 
     # 授权可发/改租约评论的 coordinator 身份（M4x-WP2，#220 §5.2）。
     # 缺省为空：未显式授权时任何租约凭据都判作者越权，仍是 fail-closed。
-    def coordinators
-      @coordinators ||= begin
+    # coordinators 键（#333）：字符串旧形态折叠为 id == login；哈希形态
+    # {coordinator_id:, github_login:} 为显式映射。返回结构化条目数组。
+    # 同机分桶（#333）：结构化身份映射（#344 review 二轮：重复 coordinator_id
+    # 拒绝整份配置；非法条目拒绝整份配置）。
+    def coordinator_entries
+      @coordinator_entries ||= begin
         path = File.join(Dir.pwd, ".github", "agents.yml")
-        return [] unless File.exist?(path)
+        entries = []
+        if File.exist?(path)
+          require "yaml"
+          data = YAML.safe_load_file(path)
+          entries = Array(data && data["coordinators"]).map do |item|
+            case item
+            when String
+              raise InvalidPlan, "agents.yml coordinators 含空字符串条目" if item.empty?
 
-        require "yaml"
-        data = YAML.safe_load_file(path)
-        Array(data && data["coordinators"]).map(&:to_s).reject(&:empty?)
+              {"coordinator_id" => item, "github_login" => item}
+            when Hash
+              id = item["coordinator_id"]
+              login = item["github_login"]
+              unless id.is_a?(String) && !id.empty? && login.is_a?(String) && !login.empty?
+                raise InvalidPlan, "agents.yml coordinators 条目非法（须为字符串或 {coordinator_id:, github_login:} 字符串字段）：#{item.inspect[0, 120]}"
+              end
+
+              {"coordinator_id" => id, "github_login" => login}
+            else
+              raise InvalidPlan, "agents.yml coordinators 条目类型非法：#{item.inspect[0, 120]}"
+            end
+          end
+          ids = entries.map { |entry| entry["coordinator_id"] }
+          dup = ids.uniq.select { |id| ids.count(id) > 1 }
+          raise InvalidPlan, "agents.yml coordinators 存在重复 coordinator_id：#{dup.inspect}" unless dup.empty?
+        end
+        entries
       end
+    end
+
+    # 租约评论作者白名单：全部 github_login（含旧形态折叠值）。
+    def coordinators
+      @coordinators ||= coordinator_entries.map { |item| item["github_login"] }.uniq
     end
 
     # 合并队列自动触发开关（M4x-WP4，#222）：.github/agents.yml 的
