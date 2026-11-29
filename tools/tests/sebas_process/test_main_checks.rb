@@ -30,12 +30,22 @@ class MainChecksTest < Minitest::Test
     assert run_check.green?
   end
 
-  # commit status 形态（state=success，无 status/conclusion）同样算成功。
+  # commit status 形态（context 索引 + state=success，无 status/conclusion）同样算成功。
   def test_status_context_success_by_state
+    result = run_check(runs: [], statuses: REQUIRED.map do |name|
+      {"name" => name, "context" => name, "state" => "success"}
+    end)
+    assert result.green?
+  end
+
+  # statuses 用 context 索引（REST 字段名与 check runs 的 name 不同）：
+  # 只有 name 没有 context 的 status 节点会被丢弃（#336 review）。
+  def test_status_indexed_by_context_not_name
     result = run_check(runs: [], statuses: REQUIRED.map do |name|
       {"name" => name, "state" => "success"}
     end)
-    assert result.green?
+    assert_equal "pending", result.state
+    assert_equal REQUIRED.sort, result.missing.sort
   end
 
   # 失败 / 取消 / 超时结论都是 failed：停队，不得直接合下一张。
@@ -48,16 +58,42 @@ class MainChecksTest < Minitest::Test
     end
   end
 
-  # commit status 的 state=failure 同样判 failed（statuses 无 conclusion 字段）。
+  # commit status 的 context=failure 同样判 failed（statuses 无 conclusion 字段）。
   def test_status_context_failure_by_state
-    result = run_check(runs: [], statuses: [{"name" => "ameba", "state" => "failure"}])
+    result = run_check(runs: [], statuses: [{"name" => "ameba", "context" => "ameba", "state" => "failure"}])
     assert_equal "failed", result.state
   end
 
-  # 进行中 → pending；同 context 的 check run 优先于 status。
-  def test_pending_check_run_wins_over_status
+  # 同名 context 的两路（check run + commit status）都须通过（#336 review）：
+  # check run 成功而同名 status 失败 → failed，不得假绿。
+  def test_same_name_status_failure_overrides_successful_check_run
+    result = run_check(runs: [{"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SUCCESS"}],
+      statuses: [{"name" => "ameba", "context" => "ameba", "state" => "failure"}])
+    assert_equal "failed", result.state
+    assert_includes result.failed, "ameba"
+  end
+
+  # 任一路未完成 → pending，即使另一路已成功。
+  def test_same_name_pending_status_keeps_waiting
+    result = run_check(runs: [{"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SUCCESS"}],
+      statuses: [{"name" => "ameba", "context" => "ameba", "state" => "pending"}])
+    assert_equal "pending", result.state
+    assert_includes result.pending, "ameba"
+    refute_includes result.failed, "ameba"
+  end
+
+  # 两路都成功 → green（夹具给齐全套必检，仅 ameba 叠加同名 status）。
+  def test_same_name_both_success_is_green
+    result = run_check(
+      statuses: [{"name" => "ameba", "context" => "ameba", "state" => "success"}])
+    assert result.green?
+  end
+
+  # 同名 context 的两路并存时「都须完成」：check run 未完成即 pending，
+  # 即使另一路 status 已成功（#336 review：GitHub 要求两路都通过）。
+  def test_pending_check_run_keeps_waiting_despite_successful_status
     result = run_check(runs: [{"name" => "ameba", "status" => "IN_PROGRESS", "conclusion" => nil}],
-      statuses: [{"name" => "ameba", "state" => "success"}])
+      statuses: [{"name" => "ameba", "context" => "ameba", "state" => "success"}])
     assert_equal "pending", result.state
     assert_includes result.pending, "ameba"
     refute_includes result.missing, "ameba"
@@ -157,12 +193,13 @@ class PendingMainChecksTest < Minitest::Test
   def green_payload
     {"required" => ["ameba"],
      "check_runs" => {"check_runs" => [{"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SUCCESS"}]},
-     "statuses" => {"statuses" => []}}
+     "statuses" => {"statuses" => []},
+     "commit_date" => "2026-11-29T11:00:00Z"}
   end
 
-  def record(issue: 1, pr: 60, sha: SHA, phase: "merging")
+  def record(issue: 1, pr: 60, sha: SHA, phase: "merging", merged_at: "2026-11-29T11:00:00Z")
     {"issue" => issue, "pr" => pr, "phase" => phase, "merge_commit" => sha,
-     "merged_at" => "2026-11-29T11:00:00Z"}
+     "merged_at" => merged_at}
   end
 
   def cli_run(snap, records, gateway: nil)
@@ -231,5 +268,78 @@ class PendingMainChecksTest < Minitest::Test
       cli_run(snap, [record],
         gateway: FakeFetch.new(nil, SebasAgents::CommandError.new("branches API 失败", command: ["gh"])))
     end
+  end
+
+  # 等待起点兜底（#336 review）：记录缺 merged_at（旧记录/写段失败）时用
+  # commit 的 committer date——起点必须存在，缺项才能升级为 timeout，
+  # 串行点才有「人工恢复」出口，而不是无限 pending。
+  def test_commit_date_backfills_missing_merged_at_for_timeout
+    stale = green_payload.merge("commit_date" => "2026-11-01T00:00:00Z")
+    payload = stale.merge(
+      "required" => ["ameba", "verify"],
+      "check_runs" => {"check_runs" => [{"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SUCCESS"}]})
+    snap = SebasAgents::Model::Snapshot.from_hash(snapshot(issues: [], pull_requests: [merged_pr]))
+    entries = cli_run(snap, [record(sha: "", merged_at: nil)], gateway: FakeFetch.new(payload, nil))
+    assert_equal 1, entries.length
+    assert_equal "timeout", entries.first[:state]
+    assert_includes entries.first[:reason], "人工"
+  end
+
+  # 记录有 merged_at 时优先于 commit_date（起点不受重跑 commit 读取影响）。
+  def test_record_merged_at_takes_precedence
+    fresh = green_payload.merge("commit_date" => "2026-11-01T00:00:00Z")
+    snap = SebasAgents::Model::Snapshot.from_hash(snapshot(issues: [], pull_requests: [merged_pr]))
+    assert_empty cli_run(snap, [record], gateway: FakeFetch.new(fresh, nil))
+  end
+end
+
+# 可见性回归（#336 review）：fetch_commit_required_checks / fetch_main_sha
+# 必须能通过真实 GithubGateway 实例公开调用——private 段里定义会让生产路径
+# NoMethodError，而 FakeFetch 类的替身测试发现不了。
+class GatewayMainChecksVisibilityTest < Minitest::Test
+  SHA = ("e" * 40).freeze
+
+  # 顺序回放式 runner：按脚本依次返回 json! 结果。
+  class ScriptRunner
+    def initialize(script)
+      @script = script
+    end
+
+    def json!(*_args)
+      raise SebasAgents::CommandError.new("脚本耗尽", command: ["script"]) if @script.empty?
+
+      @script.shift
+    end
+  end
+
+  def test_fetch_commit_required_checks_is_public_on_real_gateway
+    gateway = SebasAgents::GithubGateway.new(ScriptRunner.new([
+      {"contexts" => ["ameba"]},                      # 分支保护必检
+      {"check_runs" => []},                           # check-runs
+      {"statuses" => []},                             # combined status
+      {"commit" => {"committer" => {"date" => "2026-11-29T11:00:00Z"}}} # commit
+    ]), repo: "o/r")
+
+    data = gateway.fetch_commit_required_checks(SHA)
+    assert_equal ["ameba"], data["required"]
+    assert_equal "2026-11-29T11:00:00Z", data["commit_date"]
+  end
+
+  def test_fetch_main_sha_is_public_and_fresh
+    first = "1" * 40
+    second = "2" * 40
+    gateway = SebasAgents::GithubGateway.new(ScriptRunner.new([{"sha" => first}, {"sha" => second}]), repo: "o/r")
+
+    # 两次调用都发请求：合并门禁不能复用缓存（#336 review）。
+    assert_equal first, gateway.fetch_main_sha
+    assert_equal second, gateway.fetch_main_sha
+  end
+
+  def test_main_sha_cache_stays_untouched_by_fetch_main_sha
+    cached = "3" * 40
+    gateway = SebasAgents::GithubGateway.new(ScriptRunner.new([{"sha" => cached}, {"sha" => "4" * 40}]), repo: "o/r")
+    assert_equal cached, gateway.main_sha
+    # 快照缓存语义不变：main_sha 仍读缓存，fetch_main_sha 现读。
+    assert_equal cached, gateway.main_sha
   end
 end

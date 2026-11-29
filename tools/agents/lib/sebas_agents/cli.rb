@@ -822,20 +822,20 @@ end
 
     # 锁内 main tip 必需检查（#326 仓库级串行点）：tip 即最近一次合并落在
     # main 上的 commit。读不到 tip、必检清单或检查结论时 fail-closed。
+    # tip 必须现读（fetch_main_sha 不走缓存）：同一 gateway 此前已为快照
+    # 读过 main，两次读取之间 main 可能已前进——检查旧 tip 会让串行点失效
+    # （#336 review）。等待起点用 commit 的 committer date（稳定、跨调用一致）。
     def main_tip_checks!(merge_gateway)
-      fresh = merge_gateway.snapshot
-      sha = fresh.main_sha.to_s
+      sha = merge_gateway.fetch_main_sha.to_s
       unless sha.match?(/\A[0-9a-f]{40}\z/i)
         return {sha: sha, result: nil,
                 reason: "main tip 不可判定（#{sha.inspect}），拒绝合并"}
       end
 
       data = merge_gateway.fetch_commit_required_checks(sha)
-      # tip 的合并时刻此处不取（多一次请求）：缺 merged_at 只影响超时宽限，
-      # 判定仍 fail-closed（缺项即 pending 等待或人工重跑），不产生假绿。
       {sha: sha, result: MainChecks.evaluate(
         required: data["required"], check_runs: data["check_runs"],
-        statuses: data["statuses"], merged_at: nil)}
+        statuses: data["statuses"], merged_at: data["commit_date"])}
     end
 
     # 记录某卡当前 head 已通过 verify merge --pre。只动本卡记录，不碰远端。
@@ -902,8 +902,12 @@ end
         end
 
         data = gateway.fetch_commit_required_checks(sha)
+        # 等待起点：运行记录的 merged_at 优先；缺（旧记录/写段失败）用 commit
+        # 自身的 committer date 兜底——起点必须稳定存在，否则缺项永不超时、
+        # 串行点失去人工恢复出口（#336 review）。
         result = MainChecks.evaluate(required: data["required"], check_runs: data["check_runs"],
-          statuses: data["statuses"], merged_at: record["merged_at"])
+          statuses: data["statuses"],
+          merged_at: record["merged_at"].to_s.empty? ? data["commit_date"] : record["merged_at"])
         next if result.green?
 
         {issue: issue_number, pr: pr_number, merge_commit: sha, state: result.state,

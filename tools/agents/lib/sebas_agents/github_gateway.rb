@@ -825,9 +825,15 @@ end
     end
 
     # main 必需检查等待器的数据抓取（#326）：分支保护必检清单 + commit 的
-    # check runs 与 commit statuses，三路 REST。任一路失败或形状非法即抛错——
-    # 等待器只认「拿到了才判」，缺数据当绿灯等于拆掉串行点。
+    # check runs、commit statuses 与 committer date（等待起点，#336 review：
+    # 运行记录缺 merged_at 或非本机合并时，用 commit 自身的落点时间兜底，
+    # 跨调用稳定），四路 REST。任一路失败或形状非法即抛错——等待器只认
+    # 「拿到了才判」，缺数据当绿灯等于拆掉串行点。
     # SHA 形状先校验：40 位十六进制，防把空串/编号当 commit 发请求。
+    # 本段上方 573 行起为 private：以下两个方法供 CLI 跨对象调用，显式回到
+    # public，方法后恢复 private 不影响相邻方法可见性（#336 review）。
+    public
+
     def fetch_commit_required_checks(sha)
       unless sha.match?(/\A[0-9a-f]{40}\z/i)
         raise CommandError.new("commit sha 非法（须为 40 位十六进制）：#{sha.inspect}",
@@ -843,10 +849,22 @@ end
 
       check_runs = @runner.json!("gh", "api", "repos/#{@repo}/commits/#{sha}/check-runs?per_page=100")
       statuses = @runner.json!("gh", "api", "repos/#{@repo}/commits/#{sha}/status")
+      commit = @runner.json!("gh", "api", "repos/#{@repo}/commits/#{sha}")
+      commit_date = commit.is_a?(Hash) ? commit.dig("commit", "committer", "date").to_s : ""
       {"required" => required["contexts"].map(&:to_s),
        "check_runs" => check_runs,
-       "statuses" => statuses}
+       "statuses" => statuses,
+       "commit_date" => commit_date}
     end
+
+    # 合并门禁专用 main tip 读取（#336 review）：main_sha 走缓存（快照语义
+    # 要求同快照同基准），锁内的串行点复核必须读调用时刻的 tip，不复用缓存
+    # 的旧 SHA——两次读取之间 main 前进时，检查旧提交会让串行点失效。
+    def fetch_main_sha
+      @runner.json!("gh", "api", "repos/#{@repo}/commits/main").fetch("sha")
+    end
+
+    private
 
     # GraphQL 节点映射回 gh pr list 的 item 形状，下游转换零改动：
     # - closingIssuesReferences 取 nodes 数组（gh pr list 输出即数组）；

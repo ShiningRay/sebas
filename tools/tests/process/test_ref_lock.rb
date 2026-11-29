@@ -592,24 +592,25 @@ class RefLockTest < Minitest::Test
 
   SHA = ("a" * 8 + "b" * 32).freeze
 
-  # 假 gateway：snapshot.main_sha 与 fetch_commit_required_checks 按夹具返回。
+  # 假 gateway：fetch_main_sha 与 fetch_commit_required_checks 按夹具返回
+  # （与真实 gateway 一致走公开方法，#336 review 的可见性回归在此同口径）。
   FakeTipGateway = Data.define(:main_sha, :data) do
-    def snapshot
-      ModelSnapshot.new(main_sha)
+    def fetch_main_sha
+      main_sha
     end
 
     def fetch_commit_required_checks(_sha)
       data
     end
-
-    ModelSnapshot = Data.define(:main_sha)
   end
 
-  def tip_data(required: ["ameba", "verify"], runs: nil, statuses: [])
+  def tip_data(required: ["ameba", "verify"], runs: nil, statuses: [],
+    commit_date: Time.now.utc.iso8601)
     runs ||= ["ameba", "verify"].map do |name|
       {"name" => name, "status" => "COMPLETED", "conclusion" => "SUCCESS"}
     end
-    {"required" => required, "check_runs" => {"check_runs" => runs}, "statuses" => {"statuses" => statuses}}
+    {"required" => required, "check_runs" => {"check_runs" => runs},
+     "statuses" => {"statuses" => statuses}, "commit_date" => commit_date}
   end
 
   def test_main_tip_checks_branches
@@ -632,11 +633,17 @@ class RefLockTest < Minitest::Test
     assert_equal "failed", verdict.state
     assert_includes verdict.failed, "ameba"
 
-    # 必检缺项：pending 等待（未超时）。
+    # 必检缺项：pending 等待（起点新鲜，未超时）。
     missing = tip_data(runs: [{"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SUCCESS"}])
     verdict = cli.send(:main_tip_checks!, FakeTipGateway.new(SHA, missing))[:result]
     assert_equal "pending", verdict.state
     assert_includes verdict.missing, "verify"
+
+    # 必检缺项且起点已过超时窗口：timeout，交人工恢复。
+    stale = tip_data(runs: [{"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SUCCESS"}],
+      commit_date: (Time.now.utc - (SebasAgents::MainChecks::TIMEOUT_SECONDS + 300)).iso8601)
+    verdict = cli.send(:main_tip_checks!, FakeTipGateway.new(SHA, stale))[:result]
+    assert_equal "timeout", verdict.state
 
     # 必检清单取不到（空）：fail-closed，判 failed。
     empty = tip_data(required: [])
