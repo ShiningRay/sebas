@@ -113,7 +113,7 @@ Evidence 状态机（issue 正文 `evidence` JSON 块 + 登记评论 + `merged_i
 # 含历史 evidence 块的 issue（4 页全量，去掉 jq 可看原始）：
 for p in 1 2 3 4; do
   gh api "repos/ShiningRay/sebas/issues?state=all&per_page=100&page=$p" \
-    --jq '.[] | select(.body != null and (.body | contains("\x60\x60\x60json evidence"))) | .number'
+    --jq '.[] | select(.body != null and (.body | contains("\u0060\u0060\u0060json evidence"))) | .number'
 done | sort -u | tee /tmp/evidence_issues.txt | wc -l   # => 81
 
 # open / closed 分流：
@@ -148,7 +148,9 @@ gh issue list --state closed --limit 400 --json stateReason \
 复跑：`git log --since=2026-10-04 --oneline origin/main | wc -l`（196）、
 `git log --since=2026-10-04 --oneline --grep="Revert\|revert" origin/main | wc -l`（2）、
 `git log --since=2026-10-04 --oneline origin/main | grep -oE "#[0-9]+" | sort | uniq -c | awk '$1>1'`（同 issue 多 PR）。
-近八周（2026-10-04 起）main 共 **196** 个 commit，revert 关键字命中 **2**；同一
+基线窗口固定为 **2026-10-04 至 2026-11-30**（本文合并日），八周；后续对照窗为
+**2026-11-30 至 2027-01-25**（满八周后重跑，起止写死，不滚动），两窗同口径可比。
+基线窗内 main 共 **196** 个 commit，revert 关键字命中 **2**；同一
 issue 多个 PR 的近似计数存在（#221 9 个、#190/#298/#299/#34/#56 各 2 个）——该口径
 混入渐进交付，不能等同「二次修复率」，只作基线留档。**「删除 Evidence 后质量改善」
 当前无观察期数据，明确标未验证**；复查方式：#329 合入满八周后重跑同一口径对照本节
