@@ -6,8 +6,8 @@ module SebasAgents
     # kind 由互斥 label 表达；正文里的链接、数字、标题与自然语言不改变调度结果。
     #
     # Automation 块只剩两件元数据：order（数组，字典序）与 scope（可选预算）；
-    # 迁移期 external 数组自身为唯一声明（不再要求复制进 depends_on，
-    # 也不再存在 depends_on 字段）。gate: 前置已废除。
+    # external 字段已随 #70 迁移退场（#332）：非空残留判结构非法。
+    # gate: 前置已废除。
     module Dependencies
       ARRAY_FIELDS = %w[external].freeze
 
@@ -65,12 +65,11 @@ module SebasAgents
           status = "invalid"
         end
 
-        # 迁移期 external：数组自身为唯一声明；随 Evidence 退场停止判定，
-        # 由 #315/#332 迁移为真实前置，迁移完成前保持阻塞。
-        Array(automation["external"]).each do |item|
-          key = "external:#{item.to_s.delete_prefix("external:")}"
-          reasons << "##{issue.number} 的 #{key} 已停止判定（Evidence 退出阻塞链，#326）：须迁移为真实前置（#315/#332）"
-          status = "blocked" if status == "ready"
+        # external 字段已随 #70 迁移退场（#332）：残留非空声明判结构非法，
+        # 不静默忽略也不伪造判定；空数组为迁移期历史形态，照常接受。
+        if Array(automation["external"]).any?
+          reasons << "##{issue.number} 的 automation.external 已废除（#332）：真实前置请写入原生 blocked_by"
+          status = "invalid"
         end
 
         declared.each do |number|

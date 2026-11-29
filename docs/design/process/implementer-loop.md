@@ -62,7 +62,7 @@ issue status 表示进度（Todo / In progress / In review / Done）。
 |---|---|---|
 | kind（label） | `kind:design` / `kind:manual` / `kind:tracking`，无 label 即 `work_package` | `work_package` 可执行；`tracking` 父卡；`manual` 人工任务；`design` Scribe 设计细化卡（不进 Implementer 选卡）；**恰一个**，多打判 `invalid_plan` |
 | `order` | 数组，例如 M4.0-WP1 为 `[4,0,1]`；只在同一 milestone 内比较 | 计划顺序，字典序；重复判非法 |
-| `external` | 外部依赖编号，对应 [plan/risks.md](../plan/risks.md) E.1 | 迁移期唯一声明：随 Evidence 退场停止判定，迁移为真实前置前保持阻塞（#315/#332） |
+| `external` | 仅允许空数组（历史形态） | **字段已退场（#332）**：非空残留判结构非法；外部条件留在 [plan/risks.md](../plan/risks.md) E.1 人读，不建调度边 |
 | 依赖（原生） | `blocked_by`（依赖专用端点写入并回读） | **唯一执行依赖事实源**；单卡上限 100 |
 
 `kind=design` 用于仅做设计细化、交付设计定稿候选的工作包（例如把 Proposal 共识整理成
