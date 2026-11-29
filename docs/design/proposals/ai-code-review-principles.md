@@ -92,7 +92,7 @@ AI 输出和其中的「给 agent 的提示词」均按不可信建议处理，�
 | [USWDS 配置](https://github.com/uswds/uswds/blob/029d6d792241b3b4107a630590a27ee951a152b5/.coderabbit.yaml) | 明文禁止 bot 控制合并；quiet、全 warning、自动写代码关闭；需要专家判断的事项交还人工 |
 | [USWDS #6977](https://github.com/uswds/uswds/pull/6977) | bot 只 COMMENTED，人工 APPROVED 后才合并 |
 | [Infection #3549](https://github.com/infection/infection/pull/3549) | bot 找到整数边界、覆盖短路与鉴别测试缺口；随后进入正常的人类多轮 review |
-| [CoreOS #1775](https://github.com/coreos/coreos-installer/pull/1775) | bot APPROVED 只是附加意见，人类另行审批；CI 超时不被当成测试通过 |
+| [CoreOS #1775](https://github.com/coreos/coreos-installer/pull/1775) | bot APPROVED 只是附加意见，人类另行审批 |
 | [OpenStock #183](https://github.com/Open-Dev-Society/OpenStock/pull/183) | 有效意见被修复；不符合产品语义的建议经作者解释后由 bot 撤回，最终由人合并 |
 
 OpenClaw 的 ClawSweeper 也是 advisory，但它是另一套自建 bot，不能作为 CodeRabbit 配置的直接证据。
