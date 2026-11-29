@@ -35,7 +35,7 @@ module SebasAgents
         if pr.open?
           # 矛盾状态：卡已被人工以 completed 关闭，但 PR 还开着。若就此返回 nil，
           # settled 判定会因 issue.completed? 放行并给出 release_ready——而 PR
-          # 没合并，Evidence 与 unclaim 都完不成，F15 的重新核验也被跳过。
+          # 没合并，unclaim 完不成，F15 的重新核验也被跳过。
           return action_builder.call("invalid_plan", observed,
             "## #{number} 已以 completed 关闭但 PR ##{pr_number} 仍 open：合并未完成，" \
             "须人工裁决（是重开卡还是关闭 PR）",
@@ -58,7 +58,7 @@ module SebasAgents
         end
 
         action_builder.call("release_ready", observed,
-          "## #{number} 的 PR ##{pr_number} 已合并（崩溃前已完成）：等 Evidence 升级后跑 unclaim",
+          "## #{number} 的 PR ##{pr_number} 已合并（崩溃前已完成）：main 必需检查确认后跑 unclaim（#326）",
           issue: number)
       end
     end

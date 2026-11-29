@@ -51,19 +51,19 @@ class VerifierPreTest < Minitest::Test
     assert report.pass?, "合并前块应通过，实际 blocked: #{report.blockers.map(&:message)}"
   end
 
-  # 未合并却声称 merged_into_main=true：伪造，必须阻断。
-  def test_pre_blocks_when_block_claims_merged
-    body = automation + evidence(subject: "issue:39", merged: true, source: "workflow")
-    report = run_pre(pre_data(issue_body: body))
-    refute report.pass?
-    messages = report.blockers.map(&:message).join("\n")
-    assert_includes messages, "声称 merged_into_main=true"
+  # Evidence 已退出阻塞链（#326）：没有 Evidence 块不再是合并前置。
+  def test_pre_passes_without_evidence
+    report = run_pre(pre_data(issue_body: automation))
+    assert report.pass?, "缺 Evidence 不得阻塞：#{report.blockers.map(&:message)}"
   end
 
-  def test_pre_blocks_without_evidence
-    report = run_pre(pre_data(issue_body: automation))
-    refute report.pass?
-    assert(report.blockers.map(&:message).any? { |m| m.include?("缺 Evidence") })
+  # Evidence 是不可变档案（#326）：正文里即使有伪造的 merged_into_main=true
+  # 或缺 untested 声明，合并前自检也不再读它——历史块不改变任何判定。
+  def test_pre_ignores_evidence_claims
+    body = automation + evidence(subject: "issue:39", merged: true, source: "workflow", untested: ["x"])
+    report = run_pre(pre_data(issue_body: body))
+    assert report.pass?, "历史 Evidence 声明不得阻塞：#{report.blockers.map(&:message)}"
+    assert report.blockers.empty?
   end
 
   def test_pre_blocks_on_unresolved_thread

@@ -25,7 +25,7 @@ module SebasAgents
     FIELDS = %w[
       issue branch worktree pr base_sha phase attempts status_written label_written
       worker_id coordinator_id lease_id scope host claimed_at last_heartbeat_at pid
-      verified_head auto_merge_failures auto_failed_step
+      verified_head auto_merge_failures auto_failed_step merge_commit merged_at
     ].freeze
     # 活动 phase（续篇 §7）：这些记录代表持有中的租约，缺 v2 字段不能自动搬。
     ACTIVE_PHASES = %w[claiming claimed pr_open merging paused].freeze
@@ -271,6 +271,19 @@ module SebasAgents
         next :mismatch unless data["issue"].to_i == @issue.to_i
 
         save(data.merge("verified_head" => head_sha))
+        :ok
+      end
+      normalize_mutate_result(result)
+    end
+
+    # 串行点凭据写入（#326）：merge commit 与合并时刻。队列的 main 必需
+    # 检查等待器据此轮询；写不进时调用方按快照 merge_commit 兜底并上报。
+    def set_merge_commit!(sha)
+      result = mutate_record! do |data|
+        next :mismatch unless data["issue"].to_i == @issue.to_i
+
+        save(data.merge("merge_commit" => sha.to_s,
+          "merged_at" => Time.now.utc.iso8601))
         :ok
       end
       normalize_mutate_result(result)

@@ -1,0 +1,137 @@
+# frozen_string_literal: true
+
+module SebasAgents
+  # main 必需检查等待器（#313 / WP #326）：Evidence 串行点退场后，合并队列的
+  # 串行单位改为「上一张 merge commit 的 main 必需检查全绿」。
+  #
+  # 本模块是纯判定：给足分支保护必检清单、commit 的 check runs 与 commit
+  # statuses、合并时刻与当前时间，产出四态结论，不发任何请求。
+  # 数据由 gateway 抓取（fetch_commit_required_checks），CLI 只为「确有
+  # 待确认合并」的 commit 调用，规划路径不为常态多付请求。
+  #
+  # 四态语义（全部 fail-closed，只有 green 放行）：
+  #   - green   ：全部必检已完成且成功。串行点解除。
+  #   - pending ：仍有必检未完成，或缺项但未超时。轮询等待，原因可观察。
+  #   - failed  ：有必检已确定失败/取消。停队，等人工恢复（重跑或回退后，
+  #               重跑出绿即自动解除；记录释放同样解除）。
+  #   - timeout ：缺项或未完成且已超时。停队等人工，绝不静默放行。
+  module MainChecks
+    # 缺项宽限窗口：merge commit 刚落 main 时 workflow 触发有秒级延迟，
+    # 「必检一项都不在」不能立即判死。超过该窗口仍凑不齐必检即 timeout。
+    TIMEOUT_SECONDS = 1800
+
+    # 分支保护对必检失败态的口径：这些结论不再可能变绿。
+    # check runs 写 conclusion，commit status 写 state，统一小写比对。
+    FAILED_CONCLUSIONS = %w[
+      failure error cancelled timed_out action_required startup_failure stale
+    ].freeze
+
+    Result = Data.define(:state, :reason, :pending, :failed, :missing) do
+      def green?
+        state == "green"
+      end
+
+      def to_h
+        {
+          "state" => state,
+          "reason" => reason,
+          "pending" => pending,
+          "failed" => failed,
+          "missing" => missing
+        }.compact
+      end
+    end
+
+    module_function
+
+    # 纯判定入口。required 为分支保护必检 context 名单（字符串数组）；
+    # check_runs / statuses 分别是 REST commits/:sha/check-runs 与 /status
+    # 的结果（形状非法按不可判定处理，不产出假绿）。
+    def evaluate(required:, check_runs:, statuses:, merged_at: nil, now: Time.now.utc,
+      timeout: TIMEOUT_SECONDS)
+      names = Array(required).map(&:to_s)
+      if names.empty?
+        return Result.new(state: "failed",
+          reason: "必检清单为空或未取到（分支保护读取失败即拒绝合并）",
+          pending: [], failed: [], missing: [])
+      end
+
+      runs = by_name(check_runs, "check_runs")
+      stats = by_name(statuses, "statuses")
+
+      failed = names.select do |name|
+        FAILED_CONCLUSIONS.include?(conclusion_of(runs[name] || stats[name]))
+      end
+      unless failed.empty?
+        return Result.new(state: "failed", reason: "main 必检已失败：#{failed.join('、')}。" \
+          "停队等人工恢复（重跑通过或回退后重试，不得直接合下一张）",
+          pending: [], failed: failed, missing: [])
+      end
+
+      pending = names.select do |name|
+        entry = runs[name] || stats[name]
+        entry && !success?(entry)
+      end
+      missing = names.reject { |name| runs.key?(name) || stats.key?(name) }
+
+      if pending.empty? && missing.empty?
+        return Result.new(state: "green", reason: "main 必检全部通过",
+          pending: [], failed: [], missing: [])
+      end
+
+      overdue = timeout_exceeded?(merged_at, now: now, timeout: timeout)
+      detail = (pending + missing).join("、")
+      if overdue
+        Result.new(state: "timeout", reason: "main 必检超 #{timeout} 秒未全绿（#{detail}）。" \
+          "停队等人工核对：重跑 workflow、检查 runner 或人工确认后释放记录恢复队列",
+          pending: pending, failed: [], missing: missing)
+      else
+        Result.new(state: "pending", reason: "等待 main 必检完成：#{detail}",
+          pending: pending, failed: [], missing: missing)
+      end
+    end
+
+    # 数据形状守卫：响应必须给出数组，节点必须有非空 name，否则丢弃该节点。
+    # 整体形状非法时返回空表——全部必检视为 missing，走 pending/timeout 分支。
+    def by_name(payload, key)
+      nodes = payload.is_a?(Hash) ? payload[key] : nil
+      Array(nodes).filter_map do |node|
+        next unless node.is_a?(Hash) && node["name"].is_a?(String) && !node["name"].to_s.empty?
+
+        [node["name"].to_s, node]
+      end.to_h
+    rescue StandardError
+      {}
+    end
+
+    # 同一 context 同时有 check run 与 commit status 时，check run 优先
+    # （Actions workflow 的结论落在 check run；status 是 push 事件的补充口径）。
+    def conclusion_of(entry)
+      return nil unless entry.is_a?(Hash)
+
+      value = entry["conclusion"] || entry["state"]
+      value.to_s.downcase
+    end
+
+    # check runs 用 status/conclusion；commit status 无 status 字段，
+    # state 直接表达终态。非 completed 的 check run 一律不算成功。
+    def success?(entry)
+      return false unless entry.is_a?(Hash)
+
+      status = entry["status"].to_s.upcase
+      return false if !status.empty? && status != "COMPLETED"
+
+      conclusion_of(entry) == "success"
+    end
+
+    def timeout_exceeded?(merged_at, now:, timeout:)
+      return false if merged_at.nil? || merged_at.to_s.empty?
+
+      stamp = merged_at.is_a?(Time) ? merged_at : Time.iso8601(merged_at.to_s)
+      stamp < now - timeout
+    rescue ArgumentError
+      # 时间戳读不出来按未超时处理：等待（可观察、可人工恢复）优于误判死锁。
+      false
+    end
+  end
+end

@@ -3,16 +3,16 @@
 require "json"
 
 module SebasAgents
-  # 合并队列（M4x-Parallel-WP3，#221；Proposal §7.2）。
+  # 合并队列（M4x-Parallel-WP3，#221；Proposal §7.2；#326 起串行点改为 main 必需检查）。
   #
   # 队列是**确定性规划层**：给定快照 + 本地记录，算出「下一个该处理哪张 PR、
   # 它卡在链上的哪一步」。执行仍由 coordinator 逐条跑命令完成，本模块不发任何写。
   #
-  # 为什么串行单位要延到 Evidence 升级完成：`evidence-register.yml` 只在
-  # merge commit 自己的 CI 结论为 success 时把 `merged_into_main` 置 true；
-  # main 侧 CI 一旦被下一次 push 顶掉，该卡 Evidence 停在 false，后继卡永久
-  # blocked。`ci.yml` 已于 #289 停止在 main 侧取消，但每个并发组仍只有一个
-  # pending 位，所以「合并—等 Evidence—下一张」仍是唯一安全顺序。
+  # 为什么串行单位是 main 必需检查（#326）：Evidence 升级曾是串行点，其退出后
+  # 改为「上一张 merge commit 的 main 必需检查全绿」。main 侧每个并发组只有
+  # 一个 pending 位，merge commit 的 CI 结论没落地就合下一张，会顶掉上一张
+  # 的检查（cancel-in-progress 落空问题重演）。「合并—等 main 检查全绿—下一张」
+  # 是唯一安全顺序。
   module MergeQueue
     # 链上步骤，按执行顺序。queue_step 返回其中一项。
     STEPS = %w[
@@ -20,7 +20,7 @@ module SebasAgents
       verify_pre
       changelog
       merge
-      evidence
+      main_checks
       release
     ].freeze
 
@@ -205,21 +205,23 @@ module SebasAgents
     # snapshot 提供 PR 的 head/thread/check/files 事实：CHANGELOG 核验（#309）
     # 直接读 open PR 自带的 files（gateway 已取，含 patch），不另发请求。
     #
-    # pending_evidence 为本机记录里「PR 已合并但 Evidence 尚未升级」的 issue 列表
-    # （由调用方从本地记录与快照算出）。非空时整队阻塞：串行单位是
-    # 「合并 → 等 Evidence 升级 → 下一张」，前一张没升级就不许后一张合。
+    # pending_main_checks 为「已合并但 main 必需检查未全绿」的待确认表
+    # （#326 的串行单位；由调用方从本地记录与 gateway 算出，元素带 issue/pr/
+    # merge_commit/state/reason）。非空时整队阻塞：串行单位是
+    # 「合并 → 等 main 必需检查全绿 → 下一张」，前一张没确认就不许后一张合。
     #
     # `verified_heads` 是「本机记录里这张卡的 PR 上一次通过 verify merge --pre
     # 的 head」，由调用方从运行记录读（`verified_head` 字段）。队列据此判断
     # 「当前 head 是否已核验」——没有它，`update_branch` 改完 head 后只要 CI
-    # 绿、Evidence 仍是 accepted，队列就会直接给 merge，把旧结论用到新 head 上。
-    def plan(leases, snapshot, pending_evidence: [], verified_heads: {})
-      blocking = Array(pending_evidence)
+    # 绿，队列就会直接给 merge，把旧结论用到新 head 上。
+    def plan(leases, snapshot, pending_main_checks: [], verified_heads: {})
+      blocking = Array(pending_main_checks)
       unless blocking.empty?
         head = blocking.first
-        return QueuePlan.new(entries: [], head: head, step: "evidence",
-          blocked_by: "## #{head} 的 PR 已合并但 Evidence 未升级（merged_into_main != true），" \
-            "队列按串行单位等它完成再处理下一张")
+        return QueuePlan.new(entries: [], head: head[:issue] || head["issue"],
+          step: "main_checks",
+          blocked_by: head[:reason] || head["reason"] ||
+            "已合并的 merge commit 的 main 必需检查未全绿，队列按串行单位等它确认再处理下一张")
       end
 
       ready = Array(leases).select { |lease| lease.action == "merge_ready" }
@@ -249,14 +251,14 @@ module SebasAgents
     end
 
     # 单张 PR 的下一步。顺序与 §7.2 的链一致：核对归属 → verify --pre →
-    # CHANGELOG 核验（只读，#309）→ 合并 → 等 Evidence 升级 → 释放租约。
+    # CHANGELOG 核验（只读，#309）→ 合并 → 等 main 必需检查全绿（#326）→ 释放租约。
     # CHANGELOG 核验吃快照里 PR 自带的 files（gateway 对 open PR 已取，
     # 含 patch），规划全程零额外请求。
     def next_step(pr, pending_entries, verified_head: nil)
       return ["verify_pre", "PR 不在快照内或已不是 open，先重新取快照"] if pr.nil?
 
       unless pr.open?
-        return ["release", "PR 已合并，等 Evidence 升级后释放租约"] if pr.merged?
+        return ["release", "PR 已合并，main 必需检查确认后跑 unclaim 释放租约"] if pr.merged?
 
         return ["verify_pre", "PR 已关闭但未合并，需人工裁决"]
       end
@@ -305,9 +307,9 @@ module SebasAgents
 
       # head 必须已有核验记录。这是 update_branch 的直接后果：它改 head，
       # 旧 head 上的 `verify merge --pre` 结论随之作废。没有这道判定，
-      # 「CI 全绿 + Evidence 仍 accepted」就能把新 head 直接合并——
-      # 而 Evidence 是 issue 级的，不绑定 head，拦不住这件事。
-      # （#309 起 CHANGELOG 核验是只读比对，不再改 head、不清核验记录。）
+      # 「CI 全绿」就能把新 head 直接合并——而核验结论绑定的是被核验的
+      # head 本身，不绑定 issue。（#309 起 CHANGELOG 核验是只读比对，
+      # 不再改 head、不清核验记录。）
       #
       # 无核验记录（nil）同样不放行：合并前必须有一次针对这个 head 的核验。
       if verified_head.nil? || verified_head != pr.head_sha

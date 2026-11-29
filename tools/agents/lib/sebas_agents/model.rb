@@ -168,7 +168,7 @@ module SebasAgents
 
     PullRequest = Data.define(:number, :branch, :base, :head_sha, :state, :merged,
       :merge_state_status, :checks, :review_threads, :closing_issues, :foreign_issues,
-      :url, :files, :body) do
+      :url, :files, :body, :merge_commit) do
       def self.from_hash(hash)
         new(
           number: hash.fetch("number").to_i,
@@ -191,7 +191,10 @@ module SebasAgents
           # #125：变更文件与正文由 gateway 对 open PR 填充；离线快照缺省为 nil 时
           # 路径联动/安全/CWE 检查不可判定，verify_merge 按未执行留痕。
           files: hash.key?("files") ? hash["files"] : nil,
-          body: hash.key?("body") ? hash["body"].to_s : nil
+          body: hash.key?("body") ? hash["body"].to_s : nil,
+          # merge commit（#326）：已合并 PR 在 main 上的落点，main 必需检查
+          # 等待器按它轮询。未取/未合并为空串；离线快照缺键同样为空串。
+          merge_commit: hash["merge_commit"].to_s
         )
       end
 

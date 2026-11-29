@@ -34,6 +34,7 @@ module SebasAgents
               baseRefName
               headRefOid
               mergeStateStatus
+              mergeCommit { oid }
               url
               isCrossRepository
               closingIssuesReferences(first: 10) { pageInfo { hasNextPage } nodes { number repository { nameWithOwner } } }
@@ -770,7 +771,8 @@ end
           "review_threads" => threads,
           "closing_issues" => closing.map(&:first),
           "foreign_issues" => foreign.map(&:first),
-          "url" => item["url"]
+          "url" => item["url"],
+          "merge_commit" => item["merge_commit"]
         ).merge_pr_details(details)
       end
     end
@@ -822,6 +824,30 @@ end
       normalize_checks(nodes)
     end
 
+    # main 必需检查等待器的数据抓取（#326）：分支保护必检清单 + commit 的
+    # check runs 与 commit statuses，三路 REST。任一路失败或形状非法即抛错——
+    # 等待器只认「拿到了才判」，缺数据当绿灯等于拆掉串行点。
+    # SHA 形状先校验：40 位十六进制，防把空串/编号当 commit 发请求。
+    def fetch_commit_required_checks(sha)
+      unless sha.match?(/\A[0-9a-f]{40}\z/i)
+        raise CommandError.new("commit sha 非法（须为 40 位十六进制）：#{sha.inspect}",
+          command: ["gh", "api"])
+      end
+
+      required = @runner.json!("gh", "api",
+        "repos/#{@repo}/branches/main/protection/required_status_checks")
+      unless required.is_a?(Hash) && required["contexts"].is_a?(Array)
+        raise CommandError.new("main 分支保护必检清单结构非法：#{required.inspect[0, 120]}",
+          command: ["gh", "api", "branches/main/protection"])
+      end
+
+      check_runs = @runner.json!("gh", "api", "repos/#{@repo}/commits/#{sha}/check-runs?per_page=100")
+      statuses = @runner.json!("gh", "api", "repos/#{@repo}/commits/#{sha}/status")
+      {"required" => required["contexts"].map(&:to_s),
+       "check_runs" => check_runs,
+       "statuses" => statuses}
+    end
+
     # GraphQL 节点映射回 gh pr list 的 item 形状，下游转换零改动：
     # - closingIssuesReferences 取 nodes 数组（gh pr list 输出即数组）；
     # - statusCheckRollup 取 contexts.nodes（normalize_checks 已兼容 StatusContext 的
@@ -866,6 +892,10 @@ end
         "headRefOid" => node["headRefOid"],
         "state" => node["state"],
         "mergeStateStatus" => node["mergeStateStatus"],
+        # merge commit（#326）：合并队列的 main 必需检查等待器按它轮询。
+        # 节点缺该字段按空串处理（未合并/未取），由调用方按「无法匹配 commit」
+        # fail-closed，不产出假 sha。
+        "merge_commit" => node.dig("mergeCommit", "oid").to_s,
         # repository{nameWithOwner} 必须透传：下游按它拆分本仓/异仓关联
         # （#307 五轮 review）。剥离会让本仓编号全判异仓。
         "closingIssuesReferences" => closing_nodes.map { |n| { "number" => n["number"], "repository" => n["repository"] } },

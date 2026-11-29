@@ -1,6 +1,10 @@
 # frozen_string_literal: true
 
-# 证据闸：Evidence 的 source 段位、trusted bot、正文一致性与 untested 冻结。
+# Evidence 退出依赖判定（#313 / WP #326）：完成语义只看 GitHub 原生状态，
+# 历史 Evidence 块（无论可信、伪造、缺失）都不再改变解锁结论。
+#
+# 迁移前的旧语义（登记人白名单、正文一致性、untested 冻结）由 #328 连同
+# policy/evidence.rb 一起删除；本文件固化的是退场后的行为契约。
 
 require_relative "../support/boot"
 require_relative "../../agents/lib/sebas_agents"
@@ -8,15 +12,46 @@ require_relative "../../agents/lib/sebas_agents"
 class EvidenceGateTest < Minitest::Test
   include SnapshotHelpers
 
-  def test_completed_dependency_without_evidence_blocks
+  # 缺 Evidence 的合法前置：closed completed 即解锁，可直接认领。
+  def test_completed_dependency_without_evidence_unlocks
     data = snapshot(issues: [
       issue(1, body: automation(depends_on: [9]), blocked_by: [9]),
       issue(9, body: "", state: "CLOSED", state_reason: "COMPLETED")
     ])
+    action = select(data)
+    assert_equal "claim_issue", action.action
+    assert_equal 1, action.issue
+  end
+
+  # not_planned 冒充完成不得解锁。
+  def test_not_planned_dependency_still_blocks
+    data = snapshot(issues: [
+      issue(1, body: automation(depends_on: [9]), blocked_by: [9]),
+      issue(9, body: "", state: "CLOSED", state_reason: "NOT_PLANNED")
+    ])
     assert_equal "blocked", select(data).action
   end
 
-  def test_evidence_from_non_maintainer_is_invalid
+  # open 前置继续阻塞。
+  def test_open_dependency_still_blocks
+    data = snapshot(issues: [
+      issue(1, body: automation(depends_on: [9]), blocked_by: [9]),
+      issue(9, body: "", state: "OPEN")
+    ])
+    assert_equal "blocked", select(data).action
+  end
+
+  # closed 但 state_reason 不是 COMPLETED（如 REOPENED 缺省）同样阻塞。
+  def test_closed_without_completed_reason_blocks
+    data = snapshot(issues: [
+      issue(1, body: automation(depends_on: [9]), blocked_by: [9]),
+      issue(9, body: "", state: "CLOSED", state_reason: nil)
+    ])
+    assert_equal "blocked", select(data).action
+  end
+
+  # 历史 Evidence 不可信登记：只作档案，不改变解锁结论。
+  def test_untrusted_evidence_record_does_not_disturb_unlock
     data = snapshot(
       issues: [
         issue(1, body: automation(depends_on: [9]), blocked_by: [9]),
@@ -24,133 +59,11 @@ class EvidenceGateTest < Minitest::Test
       ],
       source_authors: {"https://github.com/o/r/issues/1#issuecomment-1" => "random-user"}
     )
-    assert_equal "invalid_plan", select(data).action
-  end
-
-  def test_evidence_from_trusted_bot_unlocks
-    data = snapshot(
-      issues: [
-        issue(1, body: automation(depends_on: [9]), blocked_by: [9]),
-        issue(9, body: evidence(subject: "issue:9", source: "workflow"),
-          state: "CLOSED", state_reason: "COMPLETED")
-      ],
-      source_authors: {"https://github.com/o/r/issues/1#issuecomment-1" => "github-actions[bot]"},
-      trusted_bots: ["github-actions[bot]"]
-    )
-    action = select(data)
-    assert_equal "claim_issue", action.action
-    assert_equal 1, action.issue
-  end
-
-  def test_evidence_from_bot_not_in_trusted_list_is_invalid
-    data = snapshot(
-      issues: [
-        issue(1, body: automation(depends_on: [9]), blocked_by: [9]),
-        issue(9, body: evidence(subject: "issue:9", source: "workflow"),
-          state: "CLOSED", state_reason: "COMPLETED")
-      ],
-      source_authors: {"https://github.com/o/r/issues/1#issuecomment-1" => "evil-bot[bot]"},
-      trusted_bots: ["github-actions[bot]"]
-    )
-    assert_equal "invalid_plan", select(data).action
-  end
-
-  def test_bot_cannot_forge_maintainer_source
-    data = snapshot(
-      issues: [
-        issue(1, body: automation(depends_on: [9]), blocked_by: [9]),
-        issue(9, body: evidence(subject: "issue:9", source: "maintainer"),
-          state: "CLOSED", state_reason: "COMPLETED")
-      ],
-      source_authors: {"https://github.com/o/r/issues/1#issuecomment-1" => "github-actions[bot]"},
-      trusted_bots: ["github-actions[bot]"]
-    )
-    assert_equal "invalid_plan", select(data).action
-  end
-
-  def test_workflow_source_without_trusted_bots_is_invalid
-    data = snapshot(
-      issues: [
-        issue(1, body: automation(depends_on: [9]), blocked_by: [9]),
-        issue(9, body: evidence(subject: "issue:9", source: "workflow"),
-          state: "CLOSED", state_reason: "COMPLETED")
-      ],
-      source_authors: {"https://github.com/o/r/issues/1#issuecomment-1" => "github-actions[bot]"},
-      trusted_bots: []
-    )
-    assert_equal "invalid_plan", select(data).action
-  end
-
-  def test_unknown_source_value_is_invalid
-    data = snapshot(
-      issues: [
-        issue(1, body: automation(depends_on: [9]), blocked_by: [9]),
-        issue(9, body: evidence(subject: "issue:9", source: "root"),
-          state: "CLOSED", state_reason: "COMPLETED")
-      ]
-    )
-    assert_equal "invalid_plan", select(data).action
-  end
-
-  # CR 安全项：作者合法但评论正文没有登记本结论时，不能放行。
-  def test_trusted_bot_with_unrelated_comment_body_is_invalid
-    data = snapshot(
-      issues: [
-        issue(1, body: automation(depends_on: [9]), blocked_by: [9]),
-        issue(9, body: evidence(subject: "issue:9", source: "workflow"),
-          state: "CLOSED", state_reason: "COMPLETED")
-      ],
-      source_authors: {"https://github.com/o/r/issues/1#issuecomment-1" => "github-actions[bot]"},
-      source_bodies: {"https://github.com/o/r/issues/1#issuecomment-1" => "LGTM, merging soon."},
-      trusted_bots: ["github-actions[bot]"]
-    )
-    assert_equal "invalid_plan", select(data).action
-  end
-
-  def test_trusted_bot_with_matching_evidence_body_unlocks
-    registered = evidence(subject: "issue:9", source: "workflow")
-    data = snapshot(
-      issues: [
-        issue(1, body: automation(depends_on: [9]), blocked_by: [9]),
-        issue(9, body: evidence(subject: "issue:9", source: "workflow"),
-          state: "CLOSED", state_reason: "COMPLETED")
-      ],
-      source_authors: {"https://github.com/o/r/issues/1#issuecomment-1" => "github-actions[bot]"},
-      source_bodies: {"https://github.com/o/r/issues/1#issuecomment-1" => registered},
-      trusted_bots: ["github-actions[bot]"]
-    )
     assert_equal "claim_issue", select(data).action
   end
 
-  def test_evidence_body_with_different_subject_is_invalid
-    registered = evidence(subject: "issue:99")
-    data = snapshot(
-      issues: [
-        issue(1, body: automation(depends_on: [9]), blocked_by: [9]),
-        issue(9, body: evidence(subject: "issue:9"),
-          state: "CLOSED", state_reason: "COMPLETED")
-      ],
-      source_bodies: {"https://github.com/o/r/issues/1#issuecomment-1" => registered}
-    )
-    assert_equal "invalid_plan", select(data).action
-  end
-
-  # CR：issue 正文把 untested 改成 [] 不能绕过门禁——必须与登记评论一致。
-  def test_evidence_untested_mismatch_is_invalid
-    registered = evidence(subject: "issue:9", untested: ["真机 round-trip"])
-    data = snapshot(
-      issues: [
-        issue(1, body: automation(depends_on: [9]), blocked_by: [9]),
-        # issue 正文宣称无未实测项
-        issue(9, body: evidence(subject: "issue:9", untested: []),
-          state: "CLOSED", state_reason: "COMPLETED")
-      ],
-      source_bodies: {"https://github.com/o/r/issues/1#issuecomment-1" => registered}
-    )
-    assert_equal "invalid_plan", select(data).action
-  end
-
-  def test_evidence_untested_match_passes
+  # 历史 Evidence 声称有未实测项：不再读它，不阻塞。
+  def test_untested_claims_in_history_do_not_block
     registered = evidence(subject: "issue:9", untested: ["真机 round-trip"])
     data = snapshot(
       issues: [
@@ -160,7 +73,52 @@ class EvidenceGateTest < Minitest::Test
       ],
       source_bodies: {"https://github.com/o/r/issues/1#issuecomment-1" => registered}
     )
-    # 登记与正文一致，但仍有未实测项 → 依赖不满足（blocked，而非 invalid）。
-    assert_equal "blocked", select(data).action
+    assert_equal "claim_issue", select(data).action
+  end
+
+  # 历史 Evidence 的伪造声明（merged_into_main=true）同样不参与判定。
+  def test_forged_merged_claim_in_history_is_ignored
+    data = snapshot(
+      issues: [
+        issue(1, body: automation(depends_on: [9]), blocked_by: [9]),
+        issue(9, body: evidence(subject: "issue:9", merged: true),
+          state: "CLOSED", state_reason: "COMPLETED")
+      ]
+    )
+    assert_equal "claim_issue", select(data).action
+  end
+
+  # completed 前置若仍是执行中 status：状态迁移未收口，属矛盾态 invalid_plan
+  # （与 Evidence 无关的既有口径，保留）。
+  def test_completed_dependency_still_working_status_is_invalid
+    data = snapshot(issues: [
+      issue(1, body: automation(depends_on: [9]), blocked_by: [9]),
+      issue(9, body: "", state: "CLOSED", state_reason: "COMPLETED",
+        status: "In progress")
+    ])
+    assert_equal "invalid_plan", select(data).action
+  end
+
+  # gate: 前置声明随 Evidence 废除：残留声明阻塞并提示迁移，不再读登记。
+  def test_gate_dependency_is_blocked_pending_removal
+    data = snapshot(issues: [
+      issue(1, body: automation(depends_on: ["gate:m5"])),
+      issue(9, body: "", state: "CLOSED", state_reason: "COMPLETED")
+    ])
+    action = select(data)
+    assert_equal "blocked", action.action
+    assert_includes action.excluded.map { |e| e["reason"] }.join("；"), "gate 机制已废除"
+  end
+
+  # external: 前置声明在迁移（#315/#332）完成前保持阻塞，不再读 Evidence。
+  def test_external_dependency_is_blocked_pending_migration
+    data = snapshot(issues: [
+      issue(1, body: automation(depends_on: ["external:8"], external: ["8"]))
+    ])
+    action = select(data)
+    assert_equal "blocked", action.action
+    reasons = action.excluded.map { |e| e["reason"] }.join("；")
+    assert_includes reasons, "external:8"
+    assert_includes reasons, "#315/#332"
   end
 end

@@ -64,7 +64,7 @@ module SebasAgents
         # F15 先于 settled 判定：merging 记录即使 PR 已合并也要走自己的对账
         # （要抓目标分支被改写、PR 关闭未合并这两种），否则会被 settled 静默吞掉。
         # 记录停在 merging 说明 coordinator 在合并步骤中途崩溃：
-        # - PR 已合并：目标分支不是 main → 人工；否则等 Evidence 升级后 unclaim
+        # - PR 已合并：目标分支不是 main → 人工；否则 main 必需检查确认后 unclaim（#326）
         # - PR 仍 open：从归属校验与 --pre 重来（不沿用崩溃前的核验结论）
         # 逐条对账：只取第一条会漏掉后面的 merging 记录（多租约并行下常见）。
         # 首个能判定的结果立即返回；nil 表示该记录尚不自洽，交给下一条。
@@ -160,7 +160,7 @@ module SebasAgents
           pending = settled.first
           return Routing.new(observed: observed, milestones: milestones, leases: leases,
             action: action("release_ready", observed,
-              "## #{pending["issue"]} 的 PR 已合并、Evidence 待升级；升级后跑 unclaim 释放租约",
+              "## #{pending["issue"]} 的 PR 已合并，main 必需检查确认后跑 unclaim 释放租约（#326）",
               issue: pending["issue"].to_i))
         end
 

@@ -87,7 +87,7 @@ module SebasAgents
         "`kind=design` / `tracking` / `manual` 卡不进选卡，不要认领设计细化卡；" \
         "invalid_plan / needs_human / blocked 立即停并报告 Maintainer，不要自己改选卡；" \
         "长任务期间用 `heartbeat <issue> --apply --pid <worker pid>` 续心跳（F5 判失联靠它；别用 shell 的 $$）；" \
-        "认领用 `claim`（status→In progress），提 PR 后用 `mark-review`（status→In review）；工作包 PR 必须自带 CHANGELOG.md 条目并与正文 sebas-changelog marker 块同文（#309，队列只读核验）；合并前必须 `ruby tools/sebas-process verify merge <pr> <issue> --pre` 退出码 0，且 Verifier 核验（含终验）与 Evidence 两关齐全；" \
+        "认领用 `claim`（status→In progress），提 PR 后用 `mark-review`（status→In review）；工作包 PR 必须自带 CHANGELOG.md 条目并与正文 sebas-changelog marker 块同文（#309，队列只读核验）；合并前必须 `ruby tools/sebas-process verify merge <pr> <issue> --pre` 退出码 0，且 Verifier 核验（含终验）齐全（Evidence 已退出阻塞链，#326）；" \
         "禁 force-push、禁直接写 main、禁自验自合。",
       "verifier" =>
         "你是 sebas 仓库的 Verifier（只读，禁改任何文件 / issue / milestone）。" \
@@ -189,7 +189,7 @@ module SebasAgents
         "## 停止条件",
         "- 返回 `invalid_plan`、`needs_human`、`blocked` 时停止推进，把原因回报给 Maintainer。",
         "- 元数据缺失或状态冲突时不要猜，不要绕过门禁。",
-        "- 合并前必须过 `verify merge --pre`（退出码 0）且 Verifier 核验（含终验）与 Evidence 两关齐全；缺一停。"
+        "- 合并前必须过 `verify merge --pre`（退出码 0）且 Verifier 核验（含终验）齐全；Evidence 已退出阻塞链（#326），缺一停。"
       ]
       lines.join("\n")
     end

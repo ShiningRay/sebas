@@ -52,19 +52,20 @@ class QueueRegressionsTest < Minitest::Test
     refute_nil scope.blocking_lease(scope.normalize(["././src/"]), [{issue: 9, scope: ["src/"]}])
   end
 
-  # --- Evidence 未升级时队列不许提前合下一张 ---
+  # --- main 必需检查未全绿时队列不许提前合下一张（#326）---
 
-  def test_pending_evidence_blocks_queue
+  def test_pending_main_checks_blocks_queue
     queue = MQ.plan([], SebasAgents::Model::Snapshot.from_hash(snapshot(issues: [], pull_requests: [])),
-      pending_evidence: [7])
+      pending_main_checks: [{issue: 7, pr: 60, merge_commit: "a" * 40, state: "failed",
+                             reason: "#7 的 merge commit：main 必检已失败：spec / ubuntu-latest"}])
     assert_equal 7, queue.head
-    assert_equal "evidence", queue.step
-    assert_includes queue.blocked_by, "Evidence 未升级"
+    assert_equal "main_checks", queue.step
+    assert_includes queue.blocked_by, "必检已失败"
   end
 
-  def test_no_pending_evidence_keeps_queue_moving
+  def test_no_pending_main_checks_keeps_queue_moving
     queue = MQ.plan([], SebasAgents::Model::Snapshot.from_hash(snapshot(issues: [], pull_requests: [])),
-      pending_evidence: [])
+      pending_main_checks: [])
     assert queue.empty?
   end
 
