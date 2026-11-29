@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
-# 依赖对账：blocked_by、Automation 块与正文依赖节必须三方一致。
-# 引用说明（「另见 #35」）不算依赖，条件说明不算引用。
-# 标题变体与代码围栏等 CommonMark 边界见 test_dependency_markdown.rb。
+# 依赖单源（#315 / WP #331）：执行依赖只认 GitHub 原生 blocked_by；
+# 正文里的链接、数字、标题与自然语言不改变调度结果；
+# Automation 的 depends_on / kind 残留按结构非法拒绝；gate: 前置废除。
 
 require_relative "../support/boot"
 require_relative "../../agents/lib/sebas_agents"
@@ -10,21 +10,10 @@ require_relative "../../agents/lib/sebas_agents"
 class DependencyReconciliationTest < Minitest::Test
   include SnapshotHelpers
 
-  def test_blocked_by_conflicting_with_automation_is_invalid
+  def test_completed_dependency_unlocks
     data = snapshot(issues: [
-      issue(1, body: automation(depends_on: [], order: [4, 1]), blocked_by: [9]),
-      issue(9, body: automation(order: [4, 2]))
-    ])
-    action = select(data)
-    assert_equal "invalid_plan", action.action
-    assert_includes action.reason, "blocked_by"
-  end
-
-  def test_completed_dependency_with_evidence_unlocks
-    body = automation(depends_on: [9]) + evidence(subject: "issue:9")
-    data = snapshot(issues: [
-      issue(1, body: body, blocked_by: [9]),
-      issue(9, body: evidence(subject: "issue:9"), state: "CLOSED", state_reason: "COMPLETED")
+      issue(1, body: automation(order: [4, 1]), blocked_by: [9]),
+      issue(9, body: "", state: "CLOSED", state_reason: "COMPLETED")
     ])
     action = select(data)
     assert_equal "claim_issue", action.action
@@ -33,94 +22,103 @@ class DependencyReconciliationTest < Minitest::Test
 
   def test_closed_not_planned_does_not_unlock
     data = snapshot(issues: [
-      issue(1, body: automation(depends_on: [9]), blocked_by: [9]),
-      issue(9, body: evidence(subject: "issue:9"), state: "CLOSED", state_reason: "NOT_PLANNED")
+      issue(1, body: automation(order: [4, 1]), blocked_by: [9]),
+      issue(9, body: "", state: "CLOSED", state_reason: "NOT_PLANNED")
     ])
     assert_equal "blocked", select(data).action
   end
 
-  # #108 问题 2：前置已关闭时，正文依赖字段与 Automation 分叉仍要被检出。
-  def test_prose_dependency_missing_from_automation_is_invalid
-    body = automation(depends_on: [], prose: "WP1（#3）。")
+  def test_open_dependency_blocks
+    data = snapshot(issues: [
+      issue(1, body: automation(order: [4, 1]), blocked_by: [9]),
+      issue(9, body: "", state: "OPEN")
+    ])
+    assert_equal "blocked", select(data).action
+  end
+
+  # 正文里的 #N 不再参与任何判定（单源化核心契约）：
+  # prose 写了 #3 而原生 blocked_by 为空 → 照常就绪，不产生 invalid_plan。
+  def test_prose_issue_numbers_do_not_affect_scheduling
+    body = automation(order: [4, 1]) + "\n## 依赖\n\nWP1（#3）。另见 #35 开工条件。\n"
     data = snapshot(issues: [
       issue(4, body: body, blocked_by: []),
-      issue(3, body: evidence(subject: "issue:3"), state: "CLOSED", state_reason: "COMPLETED")
+      issue(3, body: "", state: "CLOSED", state_reason: "COMPLETED")
     ])
+    assert_equal "claim_issue", select(data).action
+  end
+
+  # 任意编辑正文（含增删 #N、改标题、写自然语言）不改变依赖闭包与就绪集。
+  def test_body_edits_do_not_change_dependencies
+    base = {issues: [
+      issue(4, body: automation(order: [4, 1]), blocked_by: [3]),
+      issue(3, body: "", state: "OPEN")
+    ]}
+    assert_equal "blocked", select(snapshot(**base)).action
+
+    edited = {issues: [
+      issue(4, body: automation(order: [4, 1]) + "\n## 依赖\n\n前置 #9 与 #12 已就绪（另见 #35）。\n",
+        blocked_by: [3]),
+      issue(3, body: "", state: "OPEN")
+    ]}
+    assert_equal "blocked", select(snapshot(**edited)).action
+  end
+
+  # Automation 残留 depends_on：结构非法（旧卡未迁移不得装作已迁移）。
+  def test_legacy_depends_on_is_invalid
+    body = "```json automation\n#{JSON.pretty_generate({"schema" => 1, "order" => [4, 1], "depends_on" => [9], "external" => []})}\n```\n"
+    data = snapshot(issues: [
+      issue(1, body: body, blocked_by: [9]),
+      issue(9, body: "", state: "CLOSED", state_reason: "COMPLETED")
+    ])
+    action = select(data)
+    assert_equal "blocked", action.action
+    row = action.excluded.find { |item| item["issue"] == 1 }
+    assert_includes row["reason"], "depends_on 已废除"
+  end
+
+  # Automation 残留 kind：结构非法（kind 走互斥 label）。
+  def test_legacy_kind_is_invalid
+    body = "```json automation\n#{JSON.pretty_generate({"schema" => 1, "kind" => "work_package", "order" => [4, 1], "external" => []})}\n```\n"
+    data = snapshot(issues: [issue(1, body: body)])
+    action = select(data)
+    assert_equal "blocked", action.action
+    row = action.excluded.find { |item| item["issue"] == 1 }
+    assert_includes row["reason"], "kind 已废除"
+  end
+
+  # gate: 前置废除：原生 blocked_by 只可能是整数编号，残留 gate 声明无处安放——
+  # 正文写 gate: 字样不产生任何调度效果。
+  def test_gate_mention_in_body_has_no_scheduling_effect
+    body = automation(order: [4, 1]) + "\n前置：gate:m5（已废除）。\n"
+    data = snapshot(issues: [issue(1, body: body)])
+    assert_equal "claim_issue", select(data).action
+  end
+
+  # 迁移期 external：数组自身为唯一声明，停止判定并阻塞（#315/#332 迁移）。
+  def test_external_declaration_blocks_pending_migration
+    data = snapshot(issues: [
+      issue(1, body: automation(order: [4, 1], external: ["8"]))
+    ])
+    action = select(data)
+    assert_equal "blocked", action.action
+    assert_includes action.excluded.map { |e| e["reason"] }.join("；"), "external:8"
+  end
+
+  # 单卡前置上限 100：超过即依赖图非法（fail-closed）。
+  def test_dependency_cap_is_invalid
+    deps = (2..102).to_a
+    issues = deps.map { |n| issue(n, body: "", state: "CLOSED", state_reason: "COMPLETED") }
+    data = snapshot(issues: issues + [issue(1, body: automation(order: [1]), blocked_by: deps)])
     action = select(data)
     assert_equal "invalid_plan", action.action
-    assert(action.reason.include?("正文依赖字段"), action.reason)
+    assert_includes action.reason, "超过上限"
   end
 
-  def test_automation_dependency_missing_from_prose_is_invalid
-    body = automation(depends_on: [3], prose: "无。")
-    data = snapshot(issues: [
-      issue(4, body: body, blocked_by: [3]),
-      issue(3, body: evidence(subject: "issue:3"), state: "CLOSED", state_reason: "COMPLETED")
-    ])
-    action = select(data)
-    assert_equal "invalid_plan", action.action
-    assert(action.reason.include?("未出现在正文依赖字段"), action.reason)
+  # 上限内的大依赖集正常工作。
+  def test_dependencies_at_cap_are_legal
+    deps = (2..101).to_a
+    issues = deps.map { |n| issue(n, body: "", state: "CLOSED", state_reason: "COMPLETED") }
+    data = snapshot(issues: issues + [issue(1, body: automation(order: [1]), blocked_by: deps)])
+    assert_equal "claim_issue", select(data).action
   end
-
-  def test_consistent_prose_and_automation_passes
-    body = automation(depends_on: [3], prose: "WP1（#3）。")
-    data = snapshot(issues: [
-      issue(4, body: body, blocked_by: [3]),
-      issue(3, body: evidence(subject: "issue:3"), state: "CLOSED", state_reason: "COMPLETED")
-    ])
-    action = select(data)
-    assert_equal "claim_issue", action.action
-  end
-
-  def test_prose_without_issue_numbers_is_not_checked
-    body = automation(depends_on: [], prose: "M4.0-WP1 定稿。")
-    data = snapshot(issues: [
-      issue(4, body: body, blocked_by: [])
-    ])
-    action = select(data)
-    assert_equal "claim_issue", action.action
-  end
-
-  # 卡面常写「另需外部依赖 E.5（见 #35 开工条件）」这类引用说明，
-  # 其中的 #35 不是依赖，不能被当成 depends_on 缺失。
-  def test_reference_only_issue_number_is_not_a_dependency
-    body = automation(depends_on: [3], prose: "WP1（#3）完成；另需外部依赖 E.5（见 #35 开工条件）")
-    data = snapshot(issues: [
-      issue(4, body: body, blocked_by: [3]),
-      issue(3, body: evidence(subject: "issue:3"), state: "CLOSED", state_reason: "COMPLETED")
-    ])
-    action = select(data)
-    assert_equal "claim_issue", action.action, action.reason
-  end
-
-  # CR：括号里带条件说明但仍是依赖，不能被整段剥掉。
-  def test_dependency_paren_with_condition_note_is_kept
-    body = automation(depends_on: [3], prose: "WP1（#3，开工条件已满足）")
-    data = snapshot(issues: [
-      issue(4, body: body, blocked_by: [3]),
-      issue(3, body: evidence(subject: "issue:3"), state: "CLOSED", state_reason: "COMPLETED")
-    ])
-    action = select(data)
-    assert_equal "claim_issue", action.action, action.reason
-  end
-
-  # CR：同一行既有依赖又有引用说明时，只剥引用说明。
-  def test_dependency_and_reference_on_same_line
-    body = automation(depends_on: [3], prose: "WP1（#3）完成；另见 #35 开工条件")
-    data = snapshot(issues: [
-      issue(4, body: body, blocked_by: [3]),
-      issue(3, body: evidence(subject: "issue:3"), state: "CLOSED", state_reason: "COMPLETED")
-    ])
-    action = select(data)
-    assert_equal "claim_issue", action.action, action.reason
-  end
-
-  def test_external_not_ready_blocks
-    data = snapshot(
-      issues: [issue(1, body: automation(depends_on: ["external:11"], external: ["11"]), blocked_by: [])],
-      externals: {"external:11" => JSON.parse(evidence(subject: "external:11", status: "ready", ready: nil).scan(/\{.*\}/m).first)}
-    )
-    assert_equal "blocked", select(data).action
-  end
-
 end

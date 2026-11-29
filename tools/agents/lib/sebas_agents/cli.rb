@@ -1403,10 +1403,13 @@ end
       scope_blocker = scope_conflict_blocker(issue.with(automation: automation), snap)
       return scope_blocker if scope_blocker
 
-      if %w[tracking manual].include?(automation["kind"])
-        return Model::Evaluation.new(status: "invalid",
-          reasons: ["##{issue.number} 的 kind=#{automation["kind"]}，不可认领"])
-      end
+# kind 由互斥 label 表达（#331）：tracking/manual 不进认领；歧义拒绝。
+kinds = issue.kind_labels.map { |item| item.delete_prefix(Model::KIND_LABEL_PREFIX) }
+if kinds.length > 1 || kinds.any? { |name| %w[tracking manual].include?(name) }
+  detail = kinds.length > 1 ? kinds.sort.inspect : kinds.first
+  return Model::Evaluation.new(status: "invalid",
+    reasons: ["##{issue.number} 的 kind=#{detail}，不可认领"])
+end
 
       # 无 milestone 的卡只有独立小修可以认领。否则等于绕开 milestone 容量与 DAG 检查。
       # 必须用已解析的 automation 构造，快照里 issue.kind 可能尚未回填。
@@ -1459,7 +1462,7 @@ end
     def docs_only_card?(card)
       automation = Policy::Dependencies.automation_for(card)
       return false unless automation
-      return false if %w[tracking manual design].include?(automation["kind"])
+      return false unless card.kind == "work_package"
 
       scope = automation["scope"]
       scope.is_a?(Array) && !scope.empty? && scope.all? { |prefix| prefix.start_with?("docs/") }

@@ -128,8 +128,8 @@ class ScopeTest < Minitest::Test
   def make_candidate(number, scope)
     require "ostruct"
     automation = {
-      "schema" => 1, "kind" => "work_package", "order" => [4, 1],
-      "depends_on" => [], "external" => []
+      "schema" => 1, "order" => [4, 1],
+      "external" => []
     }
     automation["scope"] = scope unless scope.nil?
     OpenStruct.new(number: number, automation: automation)

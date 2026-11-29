@@ -100,20 +100,18 @@ class EvidenceGateTest < Minitest::Test
   end
 
   # gate: 前置声明随 Evidence 废除：残留声明阻塞并提示迁移，不再读登记。
-  def test_gate_dependency_is_blocked_pending_removal
-    data = snapshot(issues: [
-      issue(1, body: automation(depends_on: ["gate:m5"])),
-      issue(9, body: "", state: "CLOSED", state_reason: "COMPLETED")
-    ])
-    action = select(data)
-    assert_equal "blocked", action.action
-    assert_includes action.excluded.map { |e| e["reason"] }.join("；"), "gate 机制已废除"
+  # gate: 前置废除（#331）：原生 blocked_by 只承载整数编号；正文里的 gate:
+  # 字样不产生任何调度效果（依赖单源，正文不可影响调度）。
+  def test_gate_mention_has_no_scheduling_effect
+    body = automation(order: [1]) + "\n前置：gate:m5（已废除）。\n"
+    data = snapshot(issues: [issue(1, body: body)])
+    assert_equal "claim_issue", select(data).action
   end
 
   # external: 前置声明在迁移（#315/#332）完成前保持阻塞，不再读 Evidence。
   def test_external_dependency_is_blocked_pending_migration
     data = snapshot(issues: [
-      issue(1, body: automation(depends_on: ["external:8"], external: ["8"]))
+      issue(1, body: automation(order: [1], external: ["8"]))
     ])
     action = select(data)
     assert_equal "blocked", action.action

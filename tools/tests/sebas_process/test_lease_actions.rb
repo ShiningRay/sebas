@@ -225,7 +225,8 @@ class LeaseActionsTest < Minitest::Test
     assert_equal 1, action.issue
   end
 
-  # 在途卡 scope 声明非法：按未声明处理（独占容量），不静默当成不冲突。
+  # 在途卡 scope 声明非法：按未声明处理——不再冻结其他候选（#331 修订）：
+  # 非法声明的在途卡不参与冲突比较，scope 合法的候选照常可认领。
   def test_invalid_active_scope_is_treated_as_undeclared
     the_issue = in_progress_issue(1)
     the_issue["body"] = automation(scope: ["../escape"])
@@ -234,8 +235,7 @@ class LeaseActionsTest < Minitest::Test
       capacity: 2
     )
     action = select(data)
-    assert_equal "blocked", action.action
-    row = action.excluded.find { |item| item["issue"] == 2 }
-    assert_includes row["reason"], "未声明 scope"
+    assert_equal "claim_issue", action.action
+    assert_equal 2, action.issue
   end
 end

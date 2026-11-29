@@ -35,9 +35,9 @@ class SelectionSchedulingTest < Minitest::Test
 
   def test_tracking_manual_and_design_excluded
     data = snapshot(issues: [
-      issue(1, body: automation(kind: "tracking")),
-      issue(2, body: automation(kind: "manual")),
-      issue(4, body: automation(kind: "design", order: [0])),
+      issue(1, labels: ["kind:tracking"], body: automation()),
+      issue(2, labels: ["kind:manual"], body: automation()),
+      issue(4, labels: ["kind:design"], body: automation(order: [0])),
       issue(3, body: automation(order: [4]))
     ])
     action = select(data)
@@ -120,18 +120,16 @@ class SelectionSchedulingTest < Minitest::Test
     assert_equal 2, action.issue
   end
 
-  # Q4=A 强制：在途租约缺 scope 时无法判定重叠 → 不认领新卡，即使容量有空位。
-  def test_missing_scope_on_active_lease_blocks_new_claims
+  # 在途卡缺 scope：不再冻结其他候选（#331 修订）——scope 合法的候选照常就绪。
+  def test_missing_scope_on_active_lease_does_not_block_new_claims
     data = snapshot(issues: [
-      # 在途卡故意不声明 scope：缺 scope 独占容量，这才是本用例要测的语义
+      # 在途卡故意不声明 scope：本卡不参与并行，但不阻塞他人
       issue(1, body: automation, status: "In progress"),
       issue(2, body: automation(order: [4, 2], scope: ["src/bus/"]))
     ], capacity: 2)
     action = select(data)
-    assert_equal "blocked", action.action
-    row = action.excluded.find { |item| item["issue"] == 2 }
-    refute_nil row
-    assert_includes row["reason"], "未声明 scope"
+    assert_equal "claim_issue", action.action
+    assert_equal 2, action.issue
   end
 
   # 两个 scope 前缀互相包含 → 冲突，候选不可并行认领。
@@ -388,7 +386,7 @@ track: main
     data = snapshot(
       issues: [
         # 主线只有 tracking 卡（不可认领）→ main 评估为 blocked
-        issue(1, body: automation(kind: "tracking", order: [4, 1])),
+        issue(1, labels: ["kind:tracking"], body: automation(order: [4, 1])),
         # 并行轨有可执行卡
         issue(9, milestone: 1, body: automation(order: [4, 1]))
       ],
@@ -437,7 +435,7 @@ track: main
   # 并行轨也无卡可做时，仍报主线的 blocked，不吞掉原始原因。
   def test_blocked_reported_when_parallel_track_also_empty
     data = snapshot(
-      issues: [issue(1, body: automation(kind: "manual", order: [4, 1]))],
+      issues: [issue(1, labels: ["kind:manual"], body: automation(order: [4, 1]))],
       milestones: [
         milestone(number: 2, order: "4", track: "main", open_issues: 1),
         milestone(number: 1, order: "4x", track: "parallel", open_issues: 1)
@@ -469,7 +467,7 @@ track: main
 def test_invalid_parallel_track_is_reported_not_skipped
   data = snapshot(
     issues: [
-      issue(1, body: automation(kind: "manual", order: [4, 1])),
+      issue(1, labels: ["kind:manual"], body: automation(order: [4, 1])),
       # 并行轨依赖快照外的前置 → validate_graph 判非法
       issue(9, milestone: 1, body: automation(order: [4, 1]), blocked_by: [99])
     ],

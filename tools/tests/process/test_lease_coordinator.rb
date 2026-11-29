@@ -143,8 +143,8 @@ class CoordinatorClaimTest < Minitest::Test
   end
 
   def docs_issue(number)
-    automation = {"schema" => 1, "kind" => "work_package", "order" => [4, 6, 1],
-                  "depends_on" => [], "external" => [], "scope" => ["docs/"]}
+    automation = {"schema" => 1, "order" => [4, 6, 1],
+                  "external" => [], "scope" => ["docs/"]}
     body = "## 目标\n测试\n\n```json automation\n#{JSON.pretty_generate(automation)}\n```\n"
     {"number" => number, "title" => "docs card #{number}", "state" => "OPEN",
      "state_reason" => nil, "body" => body, "labels" => [], "milestone" => 1,
@@ -266,8 +266,8 @@ class PilotExemptionTest < Minitest::Test
   # --- docs-only 并行豁免 ---
 
   def docs_issue(number, status: nil, scope: ["docs/guide/"])
-    automation = {"schema" => 1, "kind" => "work_package", "order" => [4, 6, 1],
-                  "depends_on" => [], "external" => [], "scope" => scope}
+    automation = {"schema" => 1, "order" => [4, 6, 1],
+                  "external" => [], "scope" => scope}
     body = "## 目标\n测试\n\n```json automation\n#{JSON.pretty_generate(automation)}\n```\n"
     {"number" => number, "title" => "docs card #{number}", "state" => "OPEN",
      "state_reason" => nil, "body" => body, "labels" => [], "milestone" => 1,
@@ -276,8 +276,8 @@ class PilotExemptionTest < Minitest::Test
 
   def code_issue(number, status: nil)
     body = "## 目标\n测试\n\n```json automation\n" +
-      JSON.pretty_generate({"schema" => 1, "kind" => "work_package", "order" => [4, 6, 2],
-                            "depends_on" => [], "external" => []}) + "\n```\n"
+      JSON.pretty_generate({"schema" => 1, "order" => [4, 6, 2],
+                            "external" => []}) + "\n```\n"
     {"number" => number, "title" => "code card #{number}", "state" => "OPEN",
      "state_reason" => nil, "body" => body, "labels" => [], "milestone" => 1,
      "status" => status, "blocked_by" => []}

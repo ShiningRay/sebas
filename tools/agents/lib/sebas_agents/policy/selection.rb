@@ -14,6 +14,7 @@ module SebasAgents
       require "set"
 
       # design 卡由 Scribe 执行，与 tracking / manual 一样不进 Implementer 选卡。
+      # kind 由互斥 label 表达（#331）：无 kind label 即 work_package。
       NON_WORK_KINDS = %w[tracking manual design].freeze
 
       # 兼容别名：逐租约动作与动作构造器的定义在 Routing（#221 拆分）。
@@ -211,8 +212,15 @@ module SebasAgents
                          "code" => "missing_automation"}
             next
           end
-          if NON_WORK_KINDS.include?(automation["kind"])
-            excluded << {"issue" => issue.number, "reason" => "kind=#{automation["kind"]}",
+          if issue.kind_labels.length > 1
+            excluded << {"issue" => issue.number,
+                         "reason" => "kind label 必须恰一个：#{issue.kind_labels.sort.inspect}",
+                         "code" => "invalid_plan"}
+            next
+          end
+          kind = issue.kind
+          if NON_WORK_KINDS.include?(kind)
+            excluded << {"issue" => issue.number, "reason" => "kind=#{kind}",
                          "code" => "non_work_kind"}
             next
           end
@@ -307,47 +315,16 @@ module SebasAgents
         end
       end
 
-      # 「看起来是工作包」的判据（任一成立）：
-      #   1. 有 Automation 块（但可能有其它字段问题）；
-      #   2. 正文依赖节里出现任何 #N 引用——包括「另见 #35」这类引用说明。
+      # 「看起来是工作包」的判据（#331 起单一判据）：
+      # 有 Automation 块且不是 non-work kind label。正文依赖节启发式已随
+      # 单源化删除——正文里的 #N 不再参与任何调度判定（正文不可影响调度）。
       # plan 标签已废弃：排期只看 milestone，未排期的工作包本来就不该出现在缺口清单里。
-      # 第 2 条刻意不复用 prose_dependencies：那个解析器会剥掉引用说明以得到
-      # 「真正的前置」，而这里只关心「作者是否按工作包格式写了依赖节」。
       def work_package_like?(issue)
         # design / tracking / manual 明确不归 Implementer，不能进缺口提示。
-        kind = issue.automation && issue.automation["kind"]
-        return false if NON_WORK_KINDS.include?(kind)
-        return true if issue.automation
+        kinds = issue.kind_labels
+        return false if kinds.length == 1 && NON_WORK_KINDS.include?(kinds.first.delete_prefix(Model::KIND_LABEL_PREFIX))
 
-        section = dependency_section(issue.body)
-        !section.nil? && section.match?(/#\d+/)
-      end
-
-      # 取「前置依赖」/「依赖」节的正文。
-      # 节结束于**同级或更高级**标题：依赖节下常有 "### 内部依赖" 这类子标题，
-      # 若在任意 # 处截断会漏掉其后的内容。
-      #
-      # 判定标题必须要求 `#` 后跟空白：`#3` 是 issue 引用，不是标题，
-      # 否则「## 前置依赖 / #3」这条依赖会被当成标题而丢失。
-      HEADING = /\A(#+)\s+\S/
-
-      def dependency_section(body)
-        text = body.to_s.gsub("\r\n", "\n").gsub("\r", "\n")
-        lines = text.lines
-        start = lines.index { |line| line.match?(/^#+\s*(前置依赖|依赖)\s*$/) }
-        return nil unless start
-
-        level = lines[start][/\A#+/].length
-        collected = []
-        lines[(start + 1)..].to_a.each do |line|
-          # 用捕获组取 # 串，不能直接用 match 结果（那是整段 "## 文本"）。
-          if (m = line.match(HEADING)) && m[1].length <= level
-            break
-          end
-
-          collected << line
-        end
-        collected.join
+        !issue.automation.nil?
       end
 
       # 返回 [原因文本, 枚举码]：文本与 next 的 excluded 逐字一致；

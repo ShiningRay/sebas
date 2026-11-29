@@ -253,7 +253,11 @@ end
     def fetch_issue(number)
       @issue_cache[number] ||= begin
         raw = @runner.json!("gh", "api", "repos/#{@repo}/issues/#{number}")
-        build_issue(raw)
+        # 闭包（close_over_dependencies）沿 blocked_by 展开：按需补取的前置
+        # 必须带自己的 blocked_by，否则跨期闭包在第二层就断（#331 单源化）。
+        built = build_issue(raw)
+        built = built.with(blocked_by: fetch_blocked_by(number))
+        built
       end
     end
 
@@ -363,17 +367,17 @@ end
       paginate("repos/#{@repo}/issues?state=open").reject { |item| item.key?("pull_request") }.map { |raw| build_issue(raw) }
     end
 
-    # 沿 Automation.depends_on 数字引用补齐 closed 前置。
+    # 沿原生 blocked_by 引用补齐 closed 前置（#331 单源化：正文与 Automation
+    # 不再是依赖来源）。
     def close_over_dependencies(issues)
       known = issues.to_h { |issue| [issue.number, issue] }
       queue = issues.dup
       fetched = 0
       until queue.empty?
         issue = queue.shift
-        block = JsonBlock.one(issue.body, "automation", subject: "issue ##{issue.number}")
-        next unless block
+        next if issue.blocked_by.empty?
 
-        Array(block["depends_on"]).map(&:to_s).grep(/\A\d+\z/).map(&:to_i).each do |number|
+        issue.blocked_by.each do |number|
           next if known.key?(number)
 
           fetched += 1

@@ -7,26 +7,19 @@ require "json"
 require "socket"
 
 module SnapshotHelpers
-  # 工作包卡面：automation 块前放可选的前置依赖散文，供 prose↔automation 对账用例使用。
-  def automation(kind: "work_package", order: [1], depends_on: [], external: [], prose: nil, scope: nil)
-    prose_section = prose ? "\n## 前置依赖\n\n#{prose}\n" : ""
-    body = <<~MD
-      ## 目标
-      测试
-      #{prose_section}
-      ```json automation
-      #{" "}
-      MD
-    block = {
-      "schema" => 1,
-      "kind" => kind,
-      "order" => order,
-      "depends_on" => depends_on,
-      "external" => external
-    }
-    block["scope"] = scope unless scope.nil?
-    body.sub("#{" "}\n", "") + JSON.pretty_generate(block) + "\n```\n"
-  end
+# 工作包卡面（#331 新形态）：Automation 只剩 order/external/scope；
+# kind 由 issue() 的 labels（kind:*）表达，依赖由 issue() 的 blocked_by 表达。
+# kind:/depends_on:/prose: 形参仅为兼容旧调用点——kind 已由调用点转换为
+# labels，depends_on 不再进卡面（依赖单源 blocked_by），prose 不参与任何判定。
+def automation(kind: "work_package", order: [1], depends_on: nil, external: [], prose: nil, scope: nil)
+  block = {
+    "schema" => 1,
+    "order" => order,
+    "external" => external
+  }
+  block["scope"] = scope unless scope.nil?
+  "```json automation\n#{JSON.pretty_generate(block)}\n```\n"
+end
 
   def evidence(subject:, status: "accepted", ready: nil, merged: true, untested: [],
     gate_status: nil, evidence_path: nil, source: "maintainer")

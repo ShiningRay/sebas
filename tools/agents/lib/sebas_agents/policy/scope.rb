@@ -10,10 +10,10 @@ module SebasAgents
     # `src/` 与 `src/bus/x.cr` 冲突，`src/bus/` 与 `src/keys/` 不冲突；
     # 不猜测「同目录不同文件能否共存」。
     #
-    # 缺 scope 的独占语义（Proposal §6.2 Q4=A 强制）：
-    # - 在途任一租约缺 scope → 不认领任何新卡（无从判定是否重叠）；
-    # - 候选缺 scope → 只在没有任何在途租约时可认领。
-    # 两条合起来是「缺 scope 的卡独占全部容量」。
+    # 缺 scope 语义（#315/#331 修订）：scope 缺省只表示**本卡**不参与并行——
+    # 候选缺 scope 仍只在没有任何在途租约时可认领；在途租约缺 scope 不再冻结
+    # 其他候选（旧口径「一张卡的元数据遗漏让整个 active milestone 停摆」废除）。
+    # 候选与缺 scope 在途卡之间无从判定重叠，按不冲突处理，越界靠事后检测兜底。
     module Scope
       module_function
 
@@ -44,18 +44,17 @@ module SebasAgents
       end
 
       # 冲突判定：归一化后任一路径前缀互相包含即冲突。
-      # 空数组/nil（未声明）不参与冲突判定——缺 scope 的独占语义由 blocking_lease 处理。
+      # 空数组/nil（未声明）不参与冲突判定——缺 scope 语义由 blocking_lease 处理。
       def conflict?(scope_a, scope_b)
         return false if scope_a.nil? || scope_b.nil?
 
         scope_a.any? { |a| scope_b.any? { |b| a.start_with?(b) || b.start_with?(a) } }
       end
 
-      # 候选与在途租约之间的阻断判定（§6.2 Q4=A）。
-      # 返回 [原因文本, 对方 issue 号] 或 nil（可并行）。三条规则按序：
-      #   1. 候选缺 scope：只有在没有任何在途租约时才放行；
-      #   2. 任一在途租约缺 scope：不认领新卡（无从判定重叠）；
-      #   3. 前缀包含即冲突。
+      # 候选与在途租约之间的阻断判定（§6.2 Q4=A；#331 修订）。
+      # 返回 [原因文本, 对方 issue 号] 或 nil（可并行）。两条规则按序：
+      #   1. 候选缺 scope：只有在没有任何在途租约时才放行（本卡不参与并行）；
+      #   2. 前缀包含即冲突（缺 scope 的在途卡不参与比较，不再冻结候选）。
       # 原因文本直接进 excluded.detail，保持与 next 的措辞一致口径。
       def blocking_lease(candidate_scope, active_leases)
         return nil if active_leases.empty?
@@ -63,11 +62,6 @@ module SebasAgents
         if candidate_scope.nil?
           other = active_leases.first
           return ["候选缺 scope，只能在无其他在途租约时认领（在途 ##{other[:issue]}）", other[:issue]]
-        end
-
-        missing = active_leases.find { |lease| lease[:scope].nil? }
-        if missing
-          return ["在途 ##{missing[:issue]} 未声明 scope，无法判定冲突，暂停新认领", missing[:issue]]
         end
 
         hit = active_leases.find { |lease| conflict?(candidate_scope, lease[:scope]) }
@@ -85,8 +79,8 @@ module SebasAgents
       end
 
       # 把在途 issue 转成 budget 输入。scope 归一失败按未声明处理：
-      # 在途卡的声明非法不该静默变成「不冲突」，而 blocking_lease 的
-      # 「在途缺 scope」分支会让它独占容量——保守方向正确。
+      # 在途卡的声明非法不该静默变成「不冲突」；缺 scope 在途卡不再冻结
+      # 其他候选（#331），按不冲突处理。
       def lease_of(issue)
         raw = issue.automation.is_a?(Hash) ? issue.automation["scope"] : nil
         scope = begin

@@ -45,32 +45,31 @@ track: main
 三个维度全部用 GitHub 原生字段：milestone 表示已排期、`Automation.kind` 表示可认领、
 issue status 表示进度（Todo / In progress / In review / Done）。
 
-每张卡增加一个可见的 `Automation` 小节，使用 ` ```json automation ` 代码块：
+每张工作包卡带一个可见的 `Automation` 小节，使用 ` ```json automation ` 代码块
+（#331 起只剩 order/external；kind 走互斥 label，依赖走原生 blocked_by）：
 
 ```json automation
 {
   "schema": 1,
-  "kind": "work_package",
   "order": [4, 0, 1],
-  "depends_on": [],
   "external": []
 }
 ```
 
 字段定义：
 
-| 字段 | 含义 |
-|---|---|
-| `kind` | `work_package` 可执行；`tracking` 父卡；`manual` 人工任务；`design` Scribe 设计细化卡（不进 Implementer 选卡） |
-| `order` | 计划顺序数组，例如 M4.0-WP1 为 `[4,0,1]`；只在同一 milestone 内比较 |
-| `depends_on` | issue 编号、`gate:<名称>` 和 `external:<编号>` 前置；默认空数组也必须显式写出 |
-| `external` | 外部依赖编号，对应 [plan/risks.md](../plan/risks.md) E.1；每项同时进入 `depends_on` |
+| 维度 | 表达 | 含义 |
+|---|---|---|
+| kind（label） | `kind:design` / `kind:manual` / `kind:tracking`，无 label 即 `work_package` | `work_package` 可执行；`tracking` 父卡；`manual` 人工任务；`design` Scribe 设计细化卡（不进 Implementer 选卡）；**恰一个**，多打判 `invalid_plan` |
+| `order` | 数组，例如 M4.0-WP1 为 `[4,0,1]`；只在同一 milestone 内比较 | 计划顺序，字典序；重复判非法 |
+| `external` | 外部依赖编号，对应 [plan/risks.md](../plan/risks.md) E.1 | 迁移期唯一声明：随 Evidence 退场停止判定，迁移为真实前置前保持阻塞（#315/#332） |
+| 依赖（原生） | `blocked_by`（依赖专用端点写入并回读） | **唯一执行依赖事实源**；单卡上限 100 |
 
 `kind=design` 用于仅做设计细化、交付设计定稿候选的工作包（例如把 Proposal 共识整理成
 `docs/design/proposals/` 文档）。它由 Scribe 执行，不进 Implementer 选卡，也不触发开工三闸；
 文档 PR 合入只代表设计快照入库，设计定稿与实现排期仍是 Maintainer 的独立裁决。
 
-硬依赖以 WP 的「依赖」字段为权威。由该字段生成或逐条核对 Automation，再与 GitHub 原生 `blocked_by` 核对 issue 编号部分；三者不一致即 `invalid_plan`。B.1 DAG 图只用于排期展示，不作为另一套独立真值。首版只做一致性检查，不自动改依赖关系。建卡时依赖节怎么写见 [scribe.md](scribe.md) 的「依赖字段格式约定」；节标题写成「依赖关系」这类变体时，工作包直接判 `invalid_plan`，不再静默跳过正文核对。
+硬依赖唯一事实源是 GitHub 原生 `blocked_by`（#331 单源化）：正文里的链接、数字、标题与自然语言**不改变调度结果**，Automation 也不承载依赖；`depends_on`/`gate:` 残留声明判结构非法。B.1 DAG 图只用于排期展示，不作为独立真值。写边约定见 [scribe.md](scribe.md) 的「依赖写边约定」与 [schedule-metadata-slimming.md](../proposals/schedule-metadata-slimming.md)。
 
 流程标签只剩暂停与元数据两类（`ruby tools/setup_process_labels.rb --apply` 创建）：
 `needs:human`（等待人工决策）、`agent:resume`（允许恢复）、`metadata:invalid`（禁止自动开工）。
@@ -163,7 +162,7 @@ issue status 表示进度（Todo / In progress / In review / Done）。
 1. 计算唯一 active 主线 milestone。
 2. 取该 milestone 的 open issues，排除 `tracking`、`manual`、`needs:human`、`metadata:invalid` 和已有活动 PR 的卡。
 3. 校验所有候选的元数据与依赖声明，检查引用存在、无环、顺序合法。
-4. 逐张计算 `depends_on` 和 `external`，过滤未满足项。
+4. 逐张核验 `blocked_by` 前置完成语义与 `external` 残留声明，过滤未满足项。
 5. 对剩余卡按 `order` 字典序升序排列；完全相同的顺序视为计划错误，不用 issue 编号掩盖。
 6. 选择第一张，重新读取该 issue 和全部前置，确认状态未变化后认领。
 
@@ -350,7 +349,7 @@ Harness 输入至少包含：issue URL 与完整契约、验收清单、允许�
 
 ## 7. 推荐启用顺序
 
-1. **补齐元数据**：先为 active milestone 的工作卡登记 `kind/order/depends_on/external`，同步原生依赖；不启动编码。
+1. **补齐元数据**：先为 active milestone 的工作卡登记 Automation（`order/external`）、kind label 与原生 `blocked_by`；不启动编码。
 2. **只读 dry-run**：只输出动作和排除原因，与人工排期对照。
 3. **shadow 运行**：连续运行多次，验证结果稳定、无 GitHub 写入、无重复 PR。
 4. **单卡试运行**：选择一张低风险文档卡，由 Maintainer 明确批准后允许认领和调用 Harness。
