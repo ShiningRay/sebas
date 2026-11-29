@@ -162,6 +162,8 @@ module Sebas
           next false unless multi_file
           lib_rb?(file_name)
         end
+        # 条目数限额在打包侧同样强制：生成的包不会因超限而无法通过校验
+        raise PackageError.new("entry count #{packable.size} exceeds #{limits.max_entries}") if packable.size > limits.max_entries
         files = packable.sort.map do |file_name|
           bytes = File.read(dir / file_name).to_slice
           {file_name, bytes}
