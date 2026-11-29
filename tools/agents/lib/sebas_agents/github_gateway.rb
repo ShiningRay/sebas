@@ -1009,15 +1009,24 @@ end
         if File.exist?(path)
           require "yaml"
           data = YAML.safe_load_file(path)
-          Array(data && data["coordinators"]).filter_map do |item|
+          # 非法条目拒绝整份配置（#344 review）：静默丢弃会把「少了一个
+          # 开发者」伪装成配置成功；非字符串字段也不得经 to_s 洗白。
+          Array(data && data["coordinators"]).map do |item|
             case item
-            when String then {"coordinator_id" => item, "github_login" => item} unless item.empty?
+            when String
+              raise InvalidPlan, "agents.yml coordinators 含空字符串条目" if item.empty?
+
+              {"coordinator_id" => item, "github_login" => item}
             when Hash
-              id = item["coordinator_id"].to_s
-              login = item["github_login"].to_s
-              next if id.empty? || login.empty?
+              id = item["coordinator_id"]
+              login = item["github_login"]
+              unless id.is_a?(String) && !id.empty? && login.is_a?(String) && !login.empty?
+                raise InvalidPlan, "agents.yml coordinators 条目非法（须为字符串或 {coordinator_id:, github_login:} 字符串字段）：#{item.inspect[0, 120]}"
+              end
 
               {"coordinator_id" => id, "github_login" => login}
+            else
+              raise InvalidPlan, "agents.yml coordinators 条目类型非法：#{item.inspect[0, 120]}"
             end
           end
         else

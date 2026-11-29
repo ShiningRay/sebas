@@ -54,12 +54,6 @@ module SebasAgents
         owned_records = normalize_records(record, records)
         in_progress = snapshot.in_progress_issues
 
-        # 容量（recovery §5 / Q3；#333 起按 coordinator 分桶）：容量只约束本
-        # coordinator 的在途卡（本机 runs/ 记录即所有权事实源），其他
-        # coordinator 的合法在途卡不占我的容量、也不再构成 invalid_plan。
-        my_issues = in_progress.select do |issue|
-          owned_records.any? { |data| data["issue"].to_i == issue.number }
-        end
 
         # F15 先于 settled 判定：merging 记录即使 PR 已合并也要走自己的对账
         # （要抓目标分支被改写、PR 关闭未合并这两种），否则会被 settled 静默吞掉。
@@ -82,6 +76,14 @@ module SebasAgents
         # 判成 orphan 会让另一张在途卡（B）连带 invalid_plan。
         settled = owned_records.select { |data| settled_record?(data, snapshot) }
         owned_records -= settled
+
+        # 容量（recovery §5 / Q3；#333 起按 coordinator 分桶）：容量只约束本
+        # coordinator 的**活动**在途卡（settled 已剔除，#344 review——
+        # 已合并待释放的记录不占配额，也不触发容量 wait）。其他 coordinator
+        # 的合法在途卡不占我的容量、也不再构成 invalid_plan。
+        my_issues = in_progress.select do |issue|
+          owned_records.any? { |data| data["issue"].to_i == issue.number }
+        end
 
         # 本地记录与远端冲突：只在远端**确实有**认领时判。远端无认领说明
         # 卡被释放或从未确认，那是 aborted 与续做分支的事，不是所有权冲突。
@@ -141,7 +143,10 @@ module SebasAgents
         # 本 coordinator 配额已满 → wait（#333：超额是排队不是配置错误；
         # 其他 coordinator 的在途卡不占我的配额，不触发此分支）。
         if my_issues.length >= snapshot.capacity
-          waiting = leases.select(&:owned).min_by { |lease| ACTION_PRIORITY.fetch(lease.action, 99) }
+          owned_lease = leases.select(&:owned).min_by { |lease| ACTION_PRIORITY.fetch(lease.action, 99) }
+          waiting = owned_lease ||
+            leases.first ||
+            LeaseAction.new(issue: my_issues.first.number, action: "wait", reason: "本 coordinator 在途 #{my_issues.map(&:number).join("、")} 已达容量 #{snapshot.capacity}，等待其收口", owned: true)
           return Routing.new(observed: observed, milestones: milestones, leases: leases,
             action: action("wait", observed, waiting.reason, issue: waiting.issue))
         end
