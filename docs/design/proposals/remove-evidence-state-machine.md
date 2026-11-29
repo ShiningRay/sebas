@@ -100,3 +100,47 @@ Evidence 状态机（issue 正文 `evidence` JSON 块 + 登记评论 + `merged_i
 - **#328**：删除代码与文件后回滚需恢复文件本体；恢复后行为与 #326 前不完全等价
   （main 必需检查等待器为新增能力，回退后由 Evidence 串行点替代），须按包重新评估。
 - **#329**：审计结论回滚即重跑审计，无代码影响。
+
+## 9. 实施审计（#329，2026-11-30 回填）
+
+以下为迁移完成时的只读复核记录，命令与出处可复跑。
+
+### 9.1 历史分布与完成分流
+
+- 含 ` ```json evidence ` 正文块的 issue 共 **81** 张（REST 分页全量扫
+  `issues?state=all` 4 页），其中 open 仅 **1** 张（#162——历史上被误预登记的
+  Proposal 卡，保持 open 归档，未被批量关闭）。
+- closed issue 分流：`COMPLETED` 94 张、`NOT_PLANNED` 0 张；无「因缺 Evidence 被
+  批量关闭或伪造 done」的情况。
+
+### 9.2 行为复核（真实事件）
+
+- **依赖解锁**：#326 合并关闭后，#327 `claim --apply` 直接通过（历史无 Evidence 块
+  的合法前置正常解锁）。
+- **串行点 fail-closed 实证**：#336 的合并复核中，等待器在锁内拦截——分支保护名单
+  为 PR 侧 `spec / macos-latest` 而 main push 落名 `spec / macos-ci`，缺别名时判
+  timeout 停队；补别名后同一路径放行。失败/取消/无法匹配 commit 的分支由单元与
+  CLI 级测试覆盖（`test_main_checks.rb`、`test_gateway_concurrency.rb`）。
+- **真实合并轮次**：#336（merge commit f1035d0）、#337（4f89a84）、#338（3d296df）
+  三轮均经 `queue --apply` 完成，锁内 `main_tip_checks` 逐轮 green；等待器读历史
+  tip、现读 `fetch_main_sha`，合并成功后 `merge_commit`/`merged_at` 落运行记录。
+- **活跃引用面**：`evidence-register|EvidenceRegister|policy/evidence|evidence_register`
+  在 tools/、.github/、docs/（除 review/ 存档与勘误性提及）零残留；登记入口不存在
+  （workflow 文件与登记脚本已删）。
+
+### 9.3 质量观察基线（未验证声明）
+
+近八周（2026-10-04 起）main 共 **196** 个 commit，revert 关键字命中 **2**；同一
+issue 多个 PR 的近似计数存在（#221 9 个、#190/#298/#299/#34/#56 各 2 个）——该口径
+混入渐进交付，不能等同「二次修复率」，只作基线留档。**「删除 Evidence 后质量改善」
+当前无观察期数据，明确标未验证**；复查方式：#329 合入满八周后重跑同一口径对照本节
+数字，由 Maintainer 或后续审计卡发起，本文不设自动任务。
+
+### 9.4 回滚补充（替代 §8 的单包视角）
+
+三轮真实合并已落在新串行点上；若 revert #336（恢复 Evidence 串行点），需同时确认
+各运行记录 `merge_commit` 字段与 Evidence 的 `merged_into_main` 判定兼容——历史
+merged 卡无 Evidence 升级路径（登记工具已删），直接 revert 会把队列重新锁死在
+「等升级」上。因此 **#328 合入后，#336–#338 的整体回退不再是安全操作**；逐包回滚
+边界仅在 #326–#327 阶段成立。这是有意为之的不归路：回退需求应转为「在新串行点上
+修缺陷」，而不是恢复状态机。
