@@ -170,7 +170,7 @@ module Sebas
       private def each_yaml_under(dir : Path, acc : Array(Path),
                                   visited : Set(String) = Set(String).new) : Nil
         # 按实际目录身份去重：loop -> . 这类符号链接环在 ELOOP 前终止
-        #（卸载引用扫描异常退出会变成不受控退出而非受控结果）
+        # （卸载引用扫描异常退出会变成不受控退出而非受控结果）
         key = File.realpath(dir.to_s)
         return if visited.includes?(key)
         visited << key
