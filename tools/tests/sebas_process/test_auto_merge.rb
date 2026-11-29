@@ -222,7 +222,7 @@ class QueueAutoCommandTest < Minitest::Test
       "number" => pr_number, "head_ref_name" => "feat/#{issue}", "base_ref_name" => "main",
       "head_sha" => "sha#{pr_number}", "state" => "OPEN", "merged" => false,
       "merge_state_status" => "CLEAN",
-      "checks" => [{"name" => "spec / ubuntu-latest", "status" => "COMPLETED", "conclusion" => "SUCCESS"}],
+      "checks" => successful_required_checks,
       "closing_issues" => [issue], "review_threads" => [], "body" => nil,
       "files" => [
         {"filename" => "src/x.cr", "patch" => "@@ -1 +1 @@"},

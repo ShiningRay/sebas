@@ -100,6 +100,16 @@ class MergeQueueTest < Minitest::Test
     assert_includes queue.blocked_by, "必检被跳过"
   end
 
+  def test_missing_required_checks_block_before_merge_state
+    checks = SebasAgents::AdvisoryChecks::REQUIRED_CONTEXTS.reject { |name| name == "verify" }
+      .map { |name| {"name" => name, "status" => "COMPLETED", "conclusion" => "SUCCESS"} }
+    prs = [pr(number: 50, issue: 1, merge_state: "CLEAN")]
+    prs.first["checks"] = checks
+    queue = plan([lease(issue: 1, pr: 50)], prs)
+    assert_equal "verify_pre", queue.step
+    assert_includes queue.blocked_by, "必检未实际成功：verify"
+  end
+
   def test_advisory_failure_does_not_count_as_unsatisfied_required_check
     prs = [pr(number: 50, issue: 1, merge_state: "UNSTABLE",
       checks: [{"name" => "CodeRabbit", "status" => "COMPLETED", "conclusion" => "CANCELLED"}])]

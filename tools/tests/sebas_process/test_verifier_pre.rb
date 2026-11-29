@@ -103,7 +103,21 @@ class VerifierPreTest < Minitest::Test
     skipped["conclusion"] = "SKIPPED"
     report = run_pre(data)
     refute report.pass?
-    assert(report.blockers.map(&:message).any? { |m| m.include?("必检被跳过") && m.include?("ameba") })
+    messages = report.blockers.map(&:message)
+    assert(messages.any? { |m| m.include?("必检被跳过") && m.include?("ameba") })
+    assert_equal 1, messages.count { |m| m.include?("ameba") },
+      "同一必检只报告一次，不能在 pre 分支与公共分支各报一次"
+  end
+
+  def test_pre_blocks_when_required_check_context_is_missing
+    body = automation + evidence(subject: "issue:39", merged: false, source: "workflow")
+    data = pre_data(issue_body: body)
+    data["pull_requests"].first["checks"].reject! { |c| c["name"] == "spec / windows-latest" }
+    report = run_pre(data)
+    refute report.pass?
+    assert(report.blockers.map(&:message).any? do |m|
+      m.include?("必检未实际成功") && m.include?("spec / windows-latest")
+    end)
   end
 
   # advisory 进行中或失败都不拦合并前门禁；真实必检仍须实际成功。

@@ -35,14 +35,16 @@ module SebasAgents
       !status.empty? && status != "COMPLETED"
     end
 
-    # 必检凡已出现就必须实际成功。另把 SKIPPED 的必检单列：
-    # 它是旧 await-review 失败导致 spec/ameba 未运行的实证，不得冒充通过。
-    # 缺少某个 context 本身不改变旧快照语义；其他确定性检查仍按原规则判定。
+    # 必检必须逐项实际成功。context 缺失不是「没有反证」，而是无法确认已运行，
+    # 与 pending/failure/SKIPPED 一样拒绝放行；旧快照也须补齐完整五项夹具。
     def unsatisfied_required(checks)
-      present = checks.select { |check| REQUIRED_CONTEXTS.include?(check["name"].to_s) }
-      present.reject do |check|
-        check["status"].to_s.casecmp?("completed") && check["conclusion"].to_s.casecmp?("success")
-      end.map { |check| check["name"].to_s }.uniq
+      by_name = checks.select { |check| REQUIRED_CONTEXTS.include?(check["name"].to_s) }
+        .group_by { |check| check["name"].to_s }
+      REQUIRED_CONTEXTS.reject do |name|
+        by_name.fetch(name, []).any? do |check|
+          check["status"].to_s.casecmp?("completed") && check["conclusion"].to_s.casecmp?("success")
+        end
+      end
     end
 
     def skipped_required(checks)

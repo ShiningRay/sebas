@@ -65,7 +65,7 @@ class VerifierRegressionTest < Minitest::Test
       issues: [issue(39, body: body, state: "OPEN")],
       pull_requests: [{
         "number" => 10, "state" => "OPEN", "closing_issues" => [39], "review_threads" => [],
-        "checks" => [{"name" => "spec", "status" => "COMPLETED", "conclusion" => "SUCCESS"}]
+        "checks" => successful_required_checks
       }]
     )
     report = SebasAgents::Verifier.verify_merge(10, 39, SebasAgents::Model::Snapshot.from_hash(data), pre: true)
@@ -77,7 +77,7 @@ class VerifierRegressionTest < Minitest::Test
       issues: [issue(39, body: automation, state: "OPEN")],
       pull_requests: [{
         "number" => 10, "state" => "OPEN", "closing_issues" => [39],
-        "checks" => [{"name" => "spec", "status" => "COMPLETED", "conclusion" => "SUCCESS"}]
+        "checks" => successful_required_checks
       }]
     )
     report = SebasAgents::Verifier.verify_merge(10, 39, SebasAgents::Model::Snapshot.from_hash(data))
@@ -106,7 +106,7 @@ class VerifierRegressionTest < Minitest::Test
       issues: [issue(39, body: automation, state: "CLOSED", state_reason: "COMPLETED")],
       pull_requests: [{
         "number" => 10, "state" => "OPEN", "closing_issues" => [39],
-        "checks" => [{"name" => "spec", "status" => "COMPLETED", "conclusion" => "SUCCESS"}]
+        "checks" => successful_required_checks
       }]
     )
     report = SebasAgents::Verifier.verify_merge(10, 39, SebasAgents::Model::Snapshot.from_hash(data), pre: true)
@@ -120,7 +120,7 @@ class VerifierRegressionTest < Minitest::Test
       issues: [issue(39, body: automation, state: "OPEN")],
       pull_requests: [{
         "number" => 10, "state" => "OPEN", "closing_issues" => [39], "review_threads" => [],
-        "checks" => [{"name" => "spec", "status" => "COMPLETED", "conclusion" => "SUCCESS"}]
+        "checks" => successful_required_checks
       }]
     )
     report = SebasAgents::Verifier.verify_merge(10, 39, SebasAgents::Model::Snapshot.from_hash(data), pre: true)
@@ -135,7 +135,7 @@ class VerifierRegressionTest < Minitest::Test
       pull_requests: [{
         "number" => 10, "state" => "OPEN", "closing_issues" => [39],
         "review_threads" => [{"id" => "t1", "is_resolved" => false}],
-        "checks" => [{"name" => "spec", "status" => "COMPLETED", "conclusion" => "SUCCESS"}]
+        "checks" => successful_required_checks
       }]
     )
     report = SebasAgents::Verifier.verify_merge(10, 39, SebasAgents::Model::Snapshot.from_hash(data), pre: true)
@@ -149,7 +149,7 @@ class VerifierRegressionTest < Minitest::Test
       issues: [issue(39, body: body, state: "OPEN")],
       pull_requests: [{
         "number" => 10, "state" => "OPEN", "closing_issues" => [39], "review_threads" => [],
-        "checks" => [{"name" => "spec", "status" => "COMPLETED", "conclusion" => "SUCCESS"}]
+        "checks" => successful_required_checks
       }]
     )
     report = SebasAgents::Verifier.verify_merge(10, 39, SebasAgents::Model::Snapshot.from_hash(data), pre: true)
@@ -163,7 +163,7 @@ class VerifierRegressionTest < Minitest::Test
       issues: [issue(39, body: body, state: "OPEN")],
       pull_requests: [{
         "number" => 10, "state" => "OPEN", "closing_issues" => [39], "review_threads" => [],
-        "checks" => [{"name" => "spec", "status" => "COMPLETED", "conclusion" => "SUCCESS"}]
+        "checks" => successful_required_checks
       }]
     )
     report = SebasAgents::Verifier.verify_merge(10, 39, SebasAgents::Model::Snapshot.from_hash(data), pre: true)
@@ -193,7 +193,7 @@ class VerifierRegressionTest < Minitest::Test
       issues: [issue(39, body: body, state: "OPEN")],
       pull_requests: [{
         "number" => 10, "state" => "OPEN", "closing_issues" => [39], "review_threads" => [],
-        "checks" => [{"name" => "spec", "status" => "COMPLETED", "conclusion" => "SUCCESS"}]
+        "checks" => successful_required_checks
       }],
       source_authors: {"https://github.com/o/r/issues/1#issuecomment-1" => "random-user"}
     )

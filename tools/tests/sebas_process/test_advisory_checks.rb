@@ -36,12 +36,15 @@ class AdvisoryChecksTest < Minitest::Test
     assert_empty pr.gate_checks
   end
 
-  def test_required_checks_must_be_actually_successful
+  def test_required_contexts_missing_or_unsuccessful_are_blocking
     checks = SebasAgents::AdvisoryChecks::REQUIRED_CONTEXTS.map do |name|
       {"name" => name, "status" => "COMPLETED", "conclusion" => "SUCCESS"}
     end
     assert_empty SebasAgents::AdvisoryChecks.unsatisfied_required(checks)
 
+    assert_equal ["spec / macos-latest"], SebasAgents::AdvisoryChecks.unsatisfied_required(
+      checks.reject { |check| check["name"] == "spec / macos-latest" }
+    )
     checks[3]["conclusion"] = "SKIPPED"
     assert_equal ["ameba"], SebasAgents::AdvisoryChecks.unsatisfied_required(checks)
   end

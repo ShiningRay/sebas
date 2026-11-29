@@ -31,7 +31,7 @@ class QueueCommandTest < Minitest::Test
     {
       "number" => number, "head_ref_name" => "feat/#{issue}", "base_ref_name" => "main",
       "head_sha" => "sha#{number}", "state" => "OPEN", "merged" => false,
-      "merge_state_status" => "CLEAN", "checks" => [],
+      "merge_state_status" => "CLEAN", "checks" => successful_required_checks,
       "closing_issues" => [issue], "review_threads" => [], "body" => body,
       "files" => [{"filename" => "src/x.cr"}]
     }
@@ -127,7 +127,7 @@ class QueueCommandTest < Minitest::Test
       # - 有 CI 检查记录（否则「没看见」不能当通过）
       # - 变更文件带 patch（否则路径联动不可判定）
       # - src/ 改动需配 spec/ 与 docs/ 变更，或 PR 正文声明「无行为变更」
-      pr_data["checks"] = [{"name" => "spec / ubuntu-latest", "status" => "COMPLETED", "conclusion" => "SUCCESS"}]
+      pr_data["checks"] = successful_required_checks
       pr_data["files"] = [
         {"filename" => "src/x.cr", "patch" => "@@ -1 +1 @@"},
         {"filename" => "spec/x_spec.cr", "patch" => "@@ -1 +1 @@"},

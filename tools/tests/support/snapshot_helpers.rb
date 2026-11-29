@@ -77,6 +77,14 @@ module SnapshotHelpers
     }
   end
 
+  # 「可合并」夹具显式具备当前五项必检；nil（未取回）与 []（取回但缺失）
+  # 仍由具体测试显式给出，不在通用 snapshot 中自动补全。
+  def successful_required_checks
+    SebasAgents::AdvisoryChecks::REQUIRED_CONTEXTS.map do |name|
+      {"name" => name, "status" => "COMPLETED", "conclusion" => "SUCCESS"}
+    end
+  end
+
   def snapshot(issues:, milestones: nil, pull_requests: [], maintainers: ["ShiningRay"],
     source_authors: nil, gates: {}, externals: {}, trusted_bots: [], source_bodies: {},
     capacity: nil)
