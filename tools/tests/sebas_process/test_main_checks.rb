@@ -138,8 +138,8 @@ class MainChecksTest < Minitest::Test
     assert_equal "pending", tied.state
   end
 
-  # AMBIGUOUS 粘滞（#336 review round 3）：并列之后到达的更旧运行不得翻案。
-  # 三个运行的全部排列结论一致为 pending，不随数组顺序变化。
+  # AMBIGUOUS 粘滞（#336 review round 3/4）：并列之后的更旧运行不得翻案；
+  # 但唯一更新的运行可以替换歧义。三组排列各自结论一致。
   def test_ambiguous_is_sticky_across_permutations
     runs = [
       {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "FAILURE",
@@ -158,7 +158,31 @@ class MainChecksTest < Minitest::Test
           order
         end.flatten)
       assert_equal "pending", result.state,
-        "排列 #{order.map { |r| r['conclusion'] }.join('/')} 不得翻案为 #{result.state}"
+        "最大时间并列的排列 #{order.map { |r| r['conclusion'] }.join('/')} 不得翻案为 #{result.state}"
+    end
+  end
+
+  # 历史并列 + 唯一最新成功（round 4 反例）：歧义只属于最大时间戳，
+  # 更新的唯一运行替换歧义——两种输入顺序结论一致为 green。
+  def test_older_tie_resolved_by_unique_newer_run
+    runs = [
+      {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "FAILURE",
+       "completed_at" => "2026-11-29T10:00:00Z"},
+      {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SUCCESS",
+       "completed_at" => "2026-11-29T10:00:00Z"},
+      {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SUCCESS",
+       "completed_at" => "2026-11-29T11:00:00Z"}
+    ]
+    runs.permutation.to_a.each do |order|
+      result = run_check(
+        runs: REQUIRED.map do |name|
+          next {"name" => name, "status" => "COMPLETED", "conclusion" => "SUCCESS",
+                "completed_at" => "2026-11-29T09:00:00Z"} unless name == "ameba"
+
+          order
+        end.flatten)
+      assert result.green?,
+        "唯一最新成功应放行：排列 #{order.map { |r| r['conclusion'] }.join('/')} 得 #{result.state}"
     end
   end
 
@@ -173,14 +197,15 @@ class MainChecksTest < Minitest::Test
     assert_equal "pending", result.state
   end
 
-  # App 绑定（#336 review round 3）：绑定 App 的必检只认该 App 的 check run，
-  # 其他 App 的同名成功项不放行。
+  # App 绑定（#336 review round 3/4）：绑定 App 的必检只认该 App 的 check
+  # run（真实 REST 形状 app.id 嵌套），其他 App 的同名成功项不放行；
+  # 筛选发生在取最新之前——绑定 App 的较早成功不被较新外来运行遮蔽。
   def test_app_pinned_required_check_ignores_foreign_app_run
     entries = [{"context" => "ameba", "app_id" => 1}]
     result = SebasAgents::MainChecks.evaluate(
       required: entries,
       check_runs: {"check_runs" => [{"name" => "ameba", "status" => "COMPLETED",
-                                     "conclusion" => "success", "app_id" => 999}]},
+                                     "conclusion" => "success", "app" => {"id" => 999}}]},
       statuses: {"statuses" => []},
       merged_at: nil, now: NOW)
     assert_equal "pending", result.state
@@ -188,10 +213,35 @@ class MainChecksTest < Minitest::Test
     own = SebasAgents::MainChecks.evaluate(
       required: entries,
       check_runs: {"check_runs" => [{"name" => "ameba", "status" => "COMPLETED",
-                                     "conclusion" => "success", "app_id" => 1}]},
+                                     "conclusion" => "success", "app" => {"id" => 1}}]},
       statuses: {"statuses" => []},
       merged_at: nil, now: NOW)
     assert own.green?
+  end
+
+  # 绑定 App 的较早成功 + 外来较新成功并存 → 以绑定 App 的运行为准 → green。
+  def test_app_pinned_own_success_not_shadowed_by_newer_foreign_run
+    result = SebasAgents::MainChecks.evaluate(
+      required: [{"context" => "ameba", "app_id" => 1}],
+      check_runs: {"check_runs" => [
+        {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "success",
+         "app" => {"id" => 1}, "completed_at" => "2026-11-29T10:00:00Z"},
+        {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "success",
+         "app" => {"id" => 999}, "completed_at" => "2026-11-29T11:00:00Z"}
+      ]},
+      statuses: {"statuses" => []},
+      merged_at: nil, now: NOW)
+    assert result.green?, "外来较新运行不得遮蔽绑定 App 的成功：#{result.to_h}"
+  end
+
+  # 绑定 App 的必检不得由无来源的 commit status 满足（round 4 安全项）。
+  def test_app_pinned_required_check_not_satisfied_by_status
+    result = SebasAgents::MainChecks.evaluate(
+      required: [{"context" => "ameba", "app_id" => 1}],
+      check_runs: {"check_runs" => []},
+      statuses: {"statuses" => [{"name" => "ameba", "context" => "ameba", "state" => "success"}]},
+      merged_at: nil, now: NOW)
+    assert_equal "pending", result.state
   end
 
   # 同名 context 的两路并存时「都须完成」：check run 未完成即 pending，

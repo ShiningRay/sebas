@@ -23,18 +23,11 @@ module SebasAgents
   module MainChecks
     # 缺项宽限窗口：merge commit 刚落 main 时 workflow 触发有秒级延迟，
     # 「必检一项都不在」不能立即判死。超过该窗口仍凑不齐必检即 timeout。
-    TIMEOUT_SECONDS = 1800
-
-    # 分支保护对必检失败态的口径：这些结论不再可能变绿。
+    TIMEOUT_SECONDS = 1800    # 分支保护对必检失败态的口径：这些结论不再可能变绿。
     # check runs 写 conclusion，commit status 写 state，统一小写比对。
     FAILED_CONCLUSIONS = %w[
       failure error cancelled timed_out action_required startup_failure stale
     ].freeze
-
-    # 无法定序的哨兵（同名多份运行时间戳缺失/相同，#336 review round 2）：
-    # 结论与成功判定都不成立，必检停在 pending（可观察、可超时、可人工
-    # 恢复），绝不产出假绿。
-    AMBIGUOUS = {"ambiguous" => true}.freeze
 
     Result = Data.define(:state, :reason, :pending, :failed, :missing) do
       def green?
@@ -90,7 +83,6 @@ module SebasAgents
         candidates_for(entry, runs, stats).any? { |node| !success?(node) }
       end
       missing = entries.reject { |entry| candidates_present?(entry, runs, stats) }
-
       if pending.empty? && missing.empty?
         return Result.new(state: "green", reason: "main 必检全部通过",
           pending: [], failed: [], missing: [])
@@ -124,66 +116,95 @@ module SebasAgents
       end
     end
 
-    # 一个必检条目的候选事实：同名 check run（app 绑定时再按 app_id 过滤，
-    # 无绑定则任何 App 的同名 run 都参与，与分支保护自身口径一致）与同名
-    # commit status。两路并存时都须通过（GitHub 对同名要求双路通过）。
+    # 一个必检条目的候选事实：先按绑定 App 筛选同名 check run（#336 review
+    # round 4：筛选必须发生在同名折叠**之前**，否则较新的外来运行会遮蔽绑定
+    # App 的较早成功运行），再在筛选结果里取最新；commit status 无提供方身份，
+    # 绑定 App 的必检不得由 status 替代（round 4 安全项）。未绑定时 status
+    # 照常参与，与分支保护自身口径一致。
     def candidates_for(entry, runs, stats)
       name = entry["context"]
-      run = runs[name]
-      run = nil if run && entry["app_id"] && run["app_id"] != entry["app_id"]
-      status = stats[name]
-      [run, status].compact
+      run = pick_latest(Array(runs[name]).select { |node| candidate_app?(entry, node) })
+      # status 组与 run 组同走 pick_latest：index 现按名分组保留全部节点。
+      status = pick_latest(stats[name])
+      facts = [run]
+      facts << status unless entry["app_id"]
+      facts.compact
     end
 
     def candidates_present?(entry, runs, stats)
       name = entry["context"]
-      present = runs.key?(name) || stats.key?(name)
-      return false unless present
+      own_runs = Array(runs[name]).select { |node| candidate_app?(entry, node) }
+      return true unless own_runs.empty?
+      return false if entry["app_id"] # 绑定项没有本 App 运行即事实缺失
 
-      run = runs[name]
-      !run || !entry["app_id"] || run["app_id"] == entry["app_id"]
+      stats.key?(name)
+    end
+
+    def candidate_app?(entry, node)
+      return true unless entry["app_id"]
+
+      app_id_of(node) == entry["app_id"]
+    end
+
+    # 提供方 ID：REST check run 的真实形状是嵌套 app.id（#336 review
+    # round 4）；兼容顶层 app_id 的归一化形状。
+    def app_id_of(node)
+      return nil unless node.is_a?(Hash)
+
+      node.dig("app", "id") || node["app_id"]
     end
 
     # 数据形状守卫：响应必须给出数组，节点必须有非空标识（check runs 认
     # `name`，commit statuses 认 `context`），否则丢弃该节点。整体形状非法时
     # 返回空表——全部必检视为 missing，走 pending/timeout 分支。
     #
-    # 同名多份运行（重跑/旧 suite 残留，#336 review round 2）：按时间戳取
-    # 最新，不依赖数组顺序；时间戳缺失或相同无法定序时用 AMBIGUOUS 哨兵
-    # 占位（既非成功也非终败），该必检保持未放行状态。
+    # 同名节点不在此处折叠（#336 review round 4）：按名分组保留全部运行，
+    # App 筛选发生在取最新之前（candidates_for → pick_latest）。
     def index(payload, key, id_field)
       nodes = payload.is_a?(Hash) ? payload[key] : nil
       return {} unless nodes.is_a?(Array)
 
-      nodes.each_with_object({}) do |node, by_id|
+      by_id = {}
+      nodes.each do |node|
         id = node.is_a?(Hash) ? node[id_field] : nil
         next unless id.is_a?(String) && !id.empty?
 
-        by_id[id] = newer_of(by_id[id], node)
+        # 不用 Hash.new([])：共享的默认数组会让 << 把所有节点灌进同一个
+        # 对象，各名字互相串台（经典 Ruby 坑）。
+        by_id[id] = (by_id[id] || []) + [node]
       end
+      by_id
     rescue StandardError
       {}
     end
 
-    # 比较两份同名运行，返回较新者。时间戳来源：check runs 认
-    # completed_at/started_at，commit status 认 updated_at/created_at。
-    # AMBIGUOUS 粘滞（#336 review round 3）：一旦无法定序即保持，不得被
-    # 更旧的第三份运行覆盖——否则结论依赖数组顺序。
-    def newer_of(current, node)
-      return node if current.nil?
-      return AMBIGUOUS if current.equal?(AMBIGUOUS)
+    # 同名多份运行取最新（重跑/旧 suite 残留，#336 review round 2/3/4）：
+    # 按时间戳取最大者；最大时间并列 → 携带该时间戳的歧义哨兵（后续更新的
+    # 唯一运行可以替换它，历史并列不随数组顺序翻案）；任一运行缺时间戳同样
+    # 歧义（无法排除它才是最新）。两种歧义都保持未放行，绝不产出假绿。
+    def pick_latest(list)
+      return nil if list.nil? || list.empty?
+      # 单份运行无需定序：时间戳缺失不构成歧义（真实 API 恒带时间戳，
+      # 测试/离线夹具常缺——单节点没有「谁是最新」的问题）。
+      return list.first if list.length == 1
 
-      a = stamp_of(current)
-      b = stamp_of(node)
-      return AMBIGUOUS if a.nil? || b.nil?
-      return node if b > a
-      return current if a > b
+      stamps = list.map { |node| [node, stamp_of(node)] }
+      max = stamps.map { |_, stamp| stamp }.max
+      return ambiguous_at(max) if stamps.any? { |_, stamp| stamp.nil? }
 
-      AMBIGUOUS # 时间戳相同无法定序：保持未放行
+      winners = stamps.select { |_, stamp| stamp == max }
+      winners.length == 1 ? winners.first.first : ambiguous_at(max)
+    end
+
+    # 歧义哨兵携带发生歧义的时间戳：更晚的唯一运行可替换，不更晚则保持。
+    def ambiguous_at(timestamp)
+      {"ambiguous" => true, "stamp" => timestamp}
     end
 
     def stamp_of(entry)
       return nil unless entry.is_a?(Hash)
+      # 歧义哨兵自带发生歧义的时间戳：唯一更新的运行可据此替换它。
+      return entry["stamp"] if entry["ambiguous"]
 
       raw = entry["completed_at"] || entry["updated_at"] || entry["started_at"] || entry["created_at"]
       return nil if raw.nil? || raw.to_s.empty?
