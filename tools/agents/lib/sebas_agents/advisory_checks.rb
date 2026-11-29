@@ -47,6 +47,15 @@ module SebasAgents
       end
     end
 
+    # #317：非必检的失败会让 GitHub 标 UNSTABLE；确定性必检实际成功后，
+    # 该状态不表示代码或测试失败。BEHIND/DIRTY/BLOCKED/UNKNOWN 仍按原规则拒绝。
+    def merge_state_gate_open?(pr)
+      return true if pr.merge_state_status == "CLEAN"
+      return false unless pr.merge_state_status == "UNSTABLE"
+
+      pr.gate_checks.any? && pr.failing_checks.empty? && pr.pending_checks.empty? &&
+        unsatisfied_required(pr.gate_checks).empty?
+    end
     def skipped_required(checks)
       checks.select do |check|
         REQUIRED_CONTEXTS.include?(check["name"].to_s) &&

@@ -18,7 +18,11 @@
 
 module EvidenceRegister
   module TwoPhase
+    # 非必检可以 neutral/skipped；确定性必检另行要求 completed/success。
     SUCCESSFUL_CONCLUSIONS = %w[success neutral skipped].freeze
+    REQUIRED_CONTEXTS = [
+      "spec / ubuntu-latest", "spec / macos-latest", "spec / windows-latest", "ameba", "verify"
+    ].freeze
     COMMENT_ID = /#issuecomment-(\d+)\z/
 
     # 非门禁的第三方审阅 check（如 CodeRabbit）：任何状态和结论都不进门禁。
@@ -156,6 +160,18 @@ module EvidenceRegister
       bad = gate_runs.reject { |run| SUCCESSFUL_CONCLUSIONS.include?(run["conclusion"].to_s) }
       unless bad.empty?
         out.puts "fail: PR ##{pr_number} 存在失败的检查：#{bad.map { |r| r["name"] }.join("、")}"
+        return :failed
+      end
+
+      required_runs = gate_runs.select { |run| REQUIRED_CONTEXTS.include?(run["name"].to_s) }
+      missing = REQUIRED_CONTEXTS - required_runs.map { |run| run["name"].to_s }
+      unless missing.empty?
+        out.puts "fail: PR ##{pr_number} 缺确定性必检结果：#{missing.join("、")}"
+        return :failed
+      end
+      skipped = required_runs.select { |run| run["conclusion"].to_s == "skipped" }
+      unless skipped.empty?
+        out.puts "fail: PR ##{pr_number} 的确定性必检被跳过：#{skipped.map { |r| r["name"] }.join("、")}"
         return :failed
       end
 

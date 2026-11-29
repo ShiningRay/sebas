@@ -116,8 +116,27 @@ class VerifierPreTest < Minitest::Test
     report = run_pre(data)
     refute report.pass?
     assert(report.blockers.map(&:message).any? do |m|
-      m.include?("必检未实际成功") && m.include?("spec / windows-latest")
+      m.include?("缺确定性必检结果") && m.include?("spec / windows-latest")
     end)
+  end
+
+  def test_required_pending_is_reported_once_in_each_mode
+    body = automation + evidence(subject: "issue:39", merged: false, source: "workflow")
+    data = pre_data(issue_body: body)
+    pending = data["pull_requests"].first["checks"].find { |c| c["name"] == "ameba" }
+    pending["status"] = "IN_PROGRESS"
+    pending["conclusion"] = nil
+    report = run_pre(data)
+    assert_equal 1, report.items.count { |item| item.message.include?("未完成的检查") }
+    assert(report.items.none? { |item| item.message.include?("缺确定性必检结果") })
+
+    data["pull_requests"].first["state"] = "MERGED"
+    data["pull_requests"].first["merged"] = true
+    data["issues"].first["state"] = "CLOSED"
+    data["issues"].first["state_reason"] = "COMPLETED"
+    report = SebasAgents::Verifier.verify_merge(10, 39, SebasAgents::Model::Snapshot.from_hash(data))
+    assert_equal 1, report.items.count { |item| item.message.include?("未完成的检查") }
+    assert(report.items.none? { |item| item.message.include?("缺确定性必检结果") })
   end
 
   # advisory 进行中或失败都不拦合并前门禁；真实必检仍须实际成功。

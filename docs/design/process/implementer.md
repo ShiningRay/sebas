@@ -126,7 +126,7 @@ git log --oneline HEAD..origin/<branch>  # 远端是否有别人的新提交
 
 ### 每 PR 最多 5 轮
 
-连续 5 轮修复仍未 CLEAN，或连续 2 轮无实质进展，停止并上报 needsHuman。
+连续 5 轮修复后必检仍未实际成功或合并条件仍不满足，或连续 2 轮无实质进展，停止并上报 needsHuman。
 
 ### 会诊机制
 
@@ -139,7 +139,7 @@ git log --oneline HEAD..origin/<branch>  # 远端是否有别人的新提交
 |---|---|
 | 在 feat/fix/docs 分支上写代码 | force-push 到任何分支 |
 | 提 PR、回复 review、resolve thread | 直接 push 到 main |
-| squash 合并 CLEAN 的 PR | 修改分支保护规则 |
+| squash 合并满足 `--pre` 与实际合并条件的 PR | 修改分支保护规则 |
 | 在独立 worktree 里工作 | 在用户工作目录里直接改文件 |
 | dependabot 分支评论 @dependabot rebase | push 到 fork PR 的分支 |
 

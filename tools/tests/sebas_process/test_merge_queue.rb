@@ -110,12 +110,14 @@ class MergeQueueTest < Minitest::Test
     assert_includes queue.blocked_by, "必检未实际成功：verify"
   end
 
-  def test_advisory_failure_does_not_count_as_unsatisfied_required_check
-    prs = [pr(number: 50, issue: 1, merge_state: "UNSTABLE",
-      checks: [{"name" => "CodeRabbit", "status" => "COMPLETED", "conclusion" => "CANCELLED"}])]
+  def test_unstable_from_advisory_does_not_block_merge_queue
+    checks = [
+      {"name" => "CodeRabbit", "status" => "COMPLETED", "conclusion" => "CANCELLED"},
+      {"name" => "docs", "status" => "COMPLETED", "conclusion" => "SUCCESS"}
+    ]
+    prs = [pr(number: 50, issue: 1, merge_state: "UNSTABLE", checks: checks)]
     queue = plan([lease(issue: 1, pr: 50)], prs)
-    assert_equal "verify_pre", queue.step
-    refute_includes queue.blocked_by, "必检被跳过"
+    assert_equal "merge", queue.step
   end
 
   def test_unresolved_threads_block_at_verify

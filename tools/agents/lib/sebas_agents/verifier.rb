@@ -59,13 +59,13 @@ module SebasAgents
       unless skipped.empty?
         report.blocker("PR ##{number} 的确定性必检被跳过：#{skipped.join("、")}")
       end
-      # 同一事实只按最具体的分类报告一次。
-      reported = skipped + pr.failing_checks.map { |check| check["name"].to_s }
+      # 同一事实只按最具体的分类报告一次：pending 已单列，不再跨级重复。
+      reported = skipped + (pr.failing_checks + pr.pending_checks).map { |check| check["name"].to_s }
       unsatisfied = AdvisoryChecks.unsatisfied_required(pr.gate_checks) - reported
       return if unsatisfied.empty?
 
       level = pre ? :blocker : :unverified
-      report.public_send(level, "PR ##{number} 的确定性必检未实际成功：#{unsatisfied.join("、")}")
+      report.public_send(level, "PR ##{number} 缺确定性必检结果，无法确认已成功：#{unsatisfied.join("、")}")
     end
 
     # 核验代码锚点：docs 声称的 file:line 片段必须与源码一致。

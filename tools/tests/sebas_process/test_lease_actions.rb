@@ -80,6 +80,22 @@ class LeaseActionsTest < Minitest::Test
     assert_includes action.reason, "verify merge --pre"
   end
 
+  def test_unstable_from_advisory_alone_can_enter_merge_queue
+    %w[IN_PROGRESS CANCELLED FAILURE TIMED_OUT SKIPPED].each do |result|
+      status = result == "IN_PROGRESS" ? result : "COMPLETED"
+      checks = successful_required_checks + [
+        {"name" => "CodeRabbit", "status" => status, "conclusion" => status == "COMPLETED" ? result : nil}
+      ]
+      data = snapshot(
+        issues: [in_progress_issue(1, scope: ["src/"])], capacity: 2,
+        pull_requests: [open_pr(number: 50, issue: 1, state: "UNSTABLE", checks: checks)]
+      )
+      action = select(data, record: {"issue" => 1, "phase" => "claimed", "branch" => "feat/1", "pr" => 50})
+      assert_equal "merge_ready", action.action, result
+      assert_includes action.reason, "真实必检"
+    end
+  end
+
   # 一个 PR 关联多张卡：归属不清，fail-closed。
   def test_pr_with_multiple_closing_issues_is_invalid
     data = snapshot(

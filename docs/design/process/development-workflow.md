@@ -219,7 +219,7 @@ issue 开工（status: Todo → In progress，tools/sebas-process claim）
 
 ### 仓库保护配置（实测）
 
-- squash-only（`allow_merge_commit=false`，`allow_squash_merge=true`）
+- squash / rebase（`allow_merge_commit=false`，`allow_squash_merge=true`，`allow_rebase_merge=true`）；流程默认 squash
 - `delete_branch_on_merge=true`
 - 必检 contexts：`spec / ubuntu-latest`、`spec / macos-latest`、`spec / windows-latest`、`ameba`、`verify`
 - `strict=true`（要求 PR 与 main 同步）

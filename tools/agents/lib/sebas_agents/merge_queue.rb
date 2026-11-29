@@ -257,10 +257,9 @@ module SebasAgents
         return ["update_branch", "PR ##{pr.number} 落后于 main，先 gh pr update-branch，之后必须重跑 verify merge --pre 与独立核验"]
       end
 
-      # 只有 CLEAN 才能合并。BEHIND 已在上方分流；DIRTY（有冲突）、BLOCKED
-      # （缺必需审批或分支保护未满足）、UNKNOWN（GitHub 还在算）都不能当成
-      # 「可合并」——放过去等于让 `queue --apply` 去碰一个必然失败的合并。
-      unless pr.merge_state_status == "CLEAN"
+      # UNSTABLE 只表示有非必检失败；前面已逐项验证真实必检，不能因此
+      # 等 CodeRabbit。BEHIND/DIRTY/BLOCKED/UNKNOWN 仍须各自处理。
+      unless AdvisoryChecks.merge_state_gate_open?(pr)
         return ["verify_pre",
           "PR ##{pr.number} 的合并状态是 #{pr.merge_state_status.inspect}，只有 CLEAN 才可合并" \
           "（DIRTY=有冲突需先解决；BLOCKED=缺审批或分支保护未满足）"]

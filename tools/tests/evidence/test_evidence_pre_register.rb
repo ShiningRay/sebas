@@ -5,6 +5,7 @@
 
 require_relative "../support/boot"
 require_relative "../../evidence_register"
+require_relative "../../agents/lib/sebas_agents"
 
 class EvidencePreRegisterTest < Minitest::Test
   ER = EvidenceRegister
@@ -40,7 +41,15 @@ class EvidencePreRegisterTest < Minitest::Test
     "html_url" => "https://github.com/o/r/pull/99"
   }.freeze
 
+  # 合并前登记需要完整五项必检；CodeRabbit 的状态另行忽略。
   def green_checks
+    {"check_runs" => SebasAgents::AdvisoryChecks::REQUIRED_CONTEXTS.map do |name|
+      {"name" => name, "status" => "completed", "conclusion" => "success"}
+    end}
+  end
+
+  # 用旧局部夹具测其它确定性失败、状态与自排除规则，避免无关用例重复五项声明。
+  def incomplete_green_checks
     {"check_runs" => [
       {"name" => "spec", "status" => "completed", "conclusion" => "success"},
       {"name" => "ameba", "status" => "completed", "conclusion" => "success"}
@@ -161,8 +170,7 @@ class EvidencePreRegisterTest < Minitest::Test
   # 是 in_progress、失败时是 failure，不排除会自我阻塞且永远无法通过。
   def test_pre_register_ignores_own_check_run
     fake = pre_fake("GET repos/o/r/commits/head123/check-runs?per_page=100" => {
-      "check_runs" => [
-        {"name" => "spec", "status" => "completed", "conclusion" => "success"},
+      "check_runs" => green_checks["check_runs"] + [
         {"name" => "register evidence", "status" => "in_progress", "conclusion" => nil}
       ]
     })
@@ -173,8 +181,7 @@ class EvidencePreRegisterTest < Minitest::Test
 
   def test_pre_register_ignores_own_failed_check_run
     fake = pre_fake("GET repos/o/r/commits/head123/check-runs?per_page=100" => {
-      "check_runs" => [
-        {"name" => "spec", "status" => "completed", "conclusion" => "success"},
+      "check_runs" => green_checks["check_runs"] + [
         {"name" => "register evidence", "status" => "completed", "conclusion" => "failure"}
       ]
     })
@@ -192,13 +199,28 @@ class EvidencePreRegisterTest < Minitest::Test
     assert_includes out, "没有任何 CI 检查记录"
   end
 
+  def test_pre_register_rejects_missing_and_skipped_required_checks
+    missing = incomplete_green_checks
+    fake = pre_fake("GET repos/o/r/commits/head123/check-runs?per_page=100" => missing)
+    code, calls, out = run_pre(fake)
+    assert_equal 1, code
+    assert_includes out, "缺确定性必检结果"
+    assert(calls.none? { |m, _| m == "POST" })
+
+    skipped = green_checks
+    skipped["check_runs"].first["conclusion"] = "skipped"
+    fake = pre_fake("GET repos/o/r/commits/head123/check-runs?per_page=100" => skipped)
+    code, calls, out = run_pre(fake)
+    assert_equal 1, code
+    assert_includes out, "必检被跳过"
+    assert(calls.none? { |m, _| m == "POST" })
+  end
+
   # 第三方审阅进行中不得阻塞预登记：CodeRabbit 一轮 4-8 分钟，
   # 而它不在分支保护的必需检查里，等它只会让预登记反复失败（PR #237 实测 5 次）。
   def test_pre_register_ignores_pending_advisory_check
     fake = pre_fake("GET repos/o/r/commits/head123/check-runs?per_page=100" => {
-      "check_runs" => [
-        {"name" => "spec", "status" => "completed", "conclusion" => "success"},
-        {"name" => "ameba", "status" => "completed", "conclusion" => "success"},
+      "check_runs" => green_checks["check_runs"] + [
         {"name" => "CodeRabbit", "status" => "in_progress", "conclusion" => nil}
       ]
     })
@@ -210,8 +232,7 @@ class EvidencePreRegisterTest < Minitest::Test
   # #317：CodeRabbit 的任何结论都不改变确定性 CI 与登记结果。
   def test_pre_register_ignores_failed_advisory_check
     fake = pre_fake("GET repos/o/r/commits/head123/check-runs?per_page=100" => {
-      "check_runs" => [
-        {"name" => "spec", "status" => "completed", "conclusion" => "success"},
+      "check_runs" => green_checks["check_runs"] + [
         {"name" => "CodeRabbit", "status" => "completed", "conclusion" => "cancelled"}
       ]
     })
@@ -253,7 +274,7 @@ class EvidencePreRegisterTest < Minitest::Test
   def test_pre_register_blocks_on_unknown_advisory_status
     fake = pre_fake("GET repos/o/r/commits/head123/check-runs?per_page=100" => {
       "check_runs" => [
-        {"name" => "spec", "status" => "completed", "conclusion" => "success"},
+        {"name" => "spec / ubuntu-latest", "status" => "completed", "conclusion" => "success"},
         {"name" => "CodeRabbit", "status" => "bogus", "conclusion" => nil}
       ]
     })
@@ -282,13 +303,15 @@ class EvidencePreRegisterTest < Minitest::Test
     require_relative "../../agents/lib/sebas_agents"
     assert_equal SebasAgents::AdvisoryChecks::NAMES,
       EvidenceRegister::TwoPhase::ADVISORY_CHECK_NAMES
+    assert_equal SebasAgents::AdvisoryChecks::REQUIRED_CONTEXTS,
+      EvidenceRegister::TwoPhase::REQUIRED_CONTEXTS
   end
 
   # 缺 status 的记录不能被名称过滤静默跳过（CodeRabbit）：先校验元数据、再排除自身。
   def test_pre_register_blocks_on_metadata_incomplete_own_check
     fake = pre_fake("GET repos/o/r/commits/head123/check-runs?per_page=100" => {
       "check_runs" => [
-        {"name" => "spec", "status" => "completed", "conclusion" => "success"},
+        {"name" => "spec / ubuntu-latest", "status" => "completed", "conclusion" => "success"},
         {"name" => "register evidence"}
       ]
     })
@@ -301,7 +324,7 @@ class EvidencePreRegisterTest < Minitest::Test
   def test_pre_register_blocks_on_metadata_incomplete_other_check
     fake = pre_fake("GET repos/o/r/commits/head123/check-runs?per_page=100" => {
       "check_runs" => [
-        {"name" => "spec", "status" => "completed", "conclusion" => "success"},
+        {"name" => "spec / ubuntu-latest", "status" => "completed", "conclusion" => "success"},
         {"name" => "another", "conclusion" => "success"}
       ]
     })
