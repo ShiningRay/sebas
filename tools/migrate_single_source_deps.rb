@@ -69,7 +69,13 @@ class MigrateSingleSourceDeps
     end
 
     legacy_deps = Array(block["depends_on"]).map(&:to_i).sort
-    native = fetch_blocked_by(number, owner: owner, name: name).sort
+    begin
+      native = fetch_blocked_by(number, owner: owner, name: name).sort
+    rescue StandardError => e
+      @results << Result.new(number, raw["state"], "divergent",
+        "依赖读取失败（拒绝迁移，不当作无前置）：#{e.class}: #{e.message}")
+      return
+    end
     unless legacy_deps.length <= MAX_DEPS_PER_CARD
       @results << Result.new(number, raw["state"], "divergent", "前置 #{legacy_deps.length} 条超过上限 #{MAX_DEPS_PER_CARD}")
       return
@@ -129,13 +135,24 @@ class MigrateSingleSourceDeps
     issues
   end
 
+  # 分页收齐（#342 review：端点默认每页 30，截断会把对齐卡误判分叉）；
+  # 读失败向上抛，由 migrate_one 记为读取失败并拒绝迁移——
+  # 「读不到」绝不等价于「没有前置」。
   def fetch_blocked_by(number, owner:, name:)
-    gh_json(["api", "repos/#{owner}/#{name}/issues/#{number}/dependencies/blocked_by"])
-      .map { |item| item.fetch("number") }
-  rescue StandardError
-    # 端点不可用/无数据：按空集处理。分叉审计据此判 depends_on 非空卡为分叉，
-    # 不会把「读不到」当成「没有前置」（审计方向 fail-closed）。
-    []
+    items = []
+    page = 1
+    loop do
+      batch = gh_json(["api",
+        "repos/#{owner}/#{name}/issues/#{number}/dependencies/blocked_by?per_page=100&page=#{page}"])
+      raise "blocked_by 返回非数组：##{number}" unless batch.is_a?(Array)
+
+      items.concat(batch.map { |item| item.fetch("number") })
+      break if batch.length < 100
+      break if items.length >= MAX_DEPS_PER_CARD
+
+      page += 1
+    end
+    items
   end
 
   def extract_automation(body)
@@ -159,6 +176,13 @@ class MigrateSingleSourceDeps
 
   def add_kind_label(number, kind, owner:, name:)
     label = "kind:#{kind}"
+    existing = gh_json(["api", "repos/#{owner}/#{name}/issues/#{number}"])
+      .fetch("labels").map { |item| item["name"] }.select { |item| item.start_with?("kind:") }
+    # 目标 label 已在 → 幂等跳过；持有其他 kind label → 冲突拒绝
+    # （再加一个会让 Issue#kind 歧义、卡变非法，#342 review）。
+    raise "kind label 冲突：##{number} 已有 #{existing.inspect}，目标 #{label}" if existing.any? && !existing.include?(label)
+    return if existing.include?(label)
+
     labels_now = gh_json(["api", "repos/#{owner}/#{name}/labels"])
     unless labels_now.any? { |item| item["name"] == label }
       gh(["api", "--method", "POST", "repos/#{owner}/#{name}/labels",
@@ -169,6 +193,8 @@ class MigrateSingleSourceDeps
     after = gh_json(["api", "repos/#{owner}/#{name}/issues/#{number}"])
       .fetch("labels").map { |item| item["name"] }
     raise "kind label 回读缺失：##{number} 无 #{label}" unless after.include?(label)
+    kinds_after = after.select { |item| item.start_with?("kind:") }
+    raise "kind label 回读多值：##{number} 有 #{kinds_after.inspect}" if kinds_after.length > 1
   end
 
   def update_body(number, new_body, new_block:, owner:, name:)
