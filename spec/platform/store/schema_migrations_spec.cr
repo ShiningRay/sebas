@@ -141,6 +141,31 @@ module Sebas
           db.close
         end
 
+        it "raises on duplicate-column defects outside baseline column ALTERs (#346 review major)" do
+          # 非 ALTER TABLE 语句的 duplicate column 是结构缺陷（如 CREATE TABLE
+          # 重复列定义），必须照常抛出回滚——吞掉会让版本号照推而结构缺口
+          # 永不可修复（后续迁移因版本已跳过不再执行）
+          db = raw_db("dup-defect")
+          defective = [
+            Migration.new(1, ["CREATE TABLE mig_ok (id INTEGER PRIMARY KEY)"]),
+            Migration.new(2, [
+              "CREATE TABLE mig_bad (id INTEGER, id INTEGER)",
+            ]),
+          ]
+          expect_raises(::SQLite3::Exception, "duplicate column") { SchemaMigrator.migrate(db, defective) }
+          SchemaMigrator.current_version(db).should eq(1)
+          db.scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = 'mig_ok'").should eq(1)
+          db.scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = 'mig_bad'").should eq(0)
+          # v1 成功后补的同缺陷用例（版本 >1 时同样严格）
+          expect_raises(::SQLite3::Exception, "duplicate column") do
+            SchemaMigrator.migrate(db, [Migration.new(2, [
+              "CREATE TABLE mig_bad (id INTEGER, id INTEGER)",
+            ])])
+          end
+          SchemaMigrator.current_version(db).should eq(1)
+          db.close
+        end
+
         it "rejects duplicate or descending versions fail-closed (计划错误不静默兜底)" do
           db = raw_db("validate")
           expect_raises(StoreError, "严格升序且唯一") do

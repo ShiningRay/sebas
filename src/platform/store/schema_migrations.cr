@@ -6,7 +6,9 @@ module Sebas
     module Store
       # 单个 schema 版本：version 严格升序且唯一；statements 为单语句数组
       # （crystal-sqlite3 prepared statement 一次只接受一条语句，逐条 exec）。
-      record Migration, version : Int32, statements : Array(String)
+      # baseline_snapshot 仅 v1 基线快照置 true：基线的 CREATE 已含全部列，
+      # 其后的存量补列 ALTER 在新库/已补库撞 duplicate column 属预期幂等跳过。
+      record Migration, version : Int32, statements : Array(String), baseline_snapshot : Bool = false
 
       # Schema 迁移器（M5.1-WP1；契约 time-semantics-storage.md §6）：
       # 版本承载 SQLite `PRAGMA user_version`（0=未初始化）。启动时读当前版本，
@@ -30,10 +32,15 @@ module Sebas
               migration.statements.each do |sql|
                 connection.exec(sql)
               rescue ex : ::SQLite3::Exception
-                # 存量列补齐 ALTER 对已含该列的库（新库基线已建 / 旧库已补）撞
-                # duplicate column 属预期幂等跳过（与旧 initialize 内联迁移同口径）；
-                # 其余错误照常抛出，触发本版本整体回滚。
-                raise ex unless ex.message.to_s.includes?("duplicate column")
+                # duplicate column 容忍收窄到基线快照的 ALTER TABLE 补列：v1 的
+                # CREATE 已含全部列，其后的补列 ALTER 在新库/已补库撞 duplicate
+                # column 属预期幂等跳过（与旧 initialize 内联迁移同口径）。
+                # 其余任何语句的 duplicate column（如 CREATE TABLE 重复列定义、
+                # 后续版本的 ALTER）都是结构缺陷，照常抛出触发整体回滚——
+                # 吞掉会让版本号照推而结构缺口永不可修复（#346 review major）。
+                is_column_alters = migration.baseline_snapshot &&
+                                   sql.lstrip.upcase.starts_with?("ALTER TABLE")
+                raise ex unless is_column_alters && ex.message.to_s.includes?("duplicate column")
               end
               # PRAGMA 赋值不支持绑定参数；version 是代码内 Int32，内插无注入面
               connection.exec("PRAGMA user_version = #{migration.version}")

@@ -251,7 +251,7 @@ module Sebas
         Migration.new(1, SCHEMA + [
           "ALTER TABLE expectations ADD COLUMN members_final INTEGER NOT NULL DEFAULT 0",
           "ALTER TABLE session_steers ADD COLUMN dispatch_event_id TEXT",
-        ]),
+        ], baseline_snapshot: true),
       ]
 
       class Store
