@@ -56,7 +56,8 @@ ruby tools/sebas-process queue --apply      # 推进队首一步（update-branch
 
 ### 3.1 链上步骤
 
-顺序固定为 **update_branch → verify_pre → changelog → merge → evidence → release**：
+顺序固定为 **update_branch → verify_pre → changelog → merge → main_checks → release**
+（#326 起 Evidence 串行点被 main 必需检查等待器取代）：
 
 | 步骤 | 判定 | 为什么在这一步 |
 |---|---|---|
@@ -64,15 +65,15 @@ ruby tools/sebas-process queue --apply      # 推进队首一步（update-branch
 | `verify_pre` | 归属、目标分支（必须明确 `main`）、失败检查、未完成检查、未解决 thread、五项必检实际成功、当前 head 已有核验记录 | `verify merge --pre` 是合并前唯一能判定的门禁；CLEAN 或仅非必检失败的 UNSTABLE 可继续，DIRTY/BLOCKED/UNKNOWN 不能进入合并 |
 | `changelog` | PR 正文声明了条目而 PR 的 diff 里没有与声明一致的 CHANGELOG.md 增行（#309 起为只读核验） | 条目由 worker 随 PR 携带；核验不过卡在本步，由 worker 补提交，通过即直接落 merge |
 | `merge` | `gh pr merge --squash --match-head-commit <head>` | head 绑定让 GitHub 拒绝合并未核验的提交 |
+| `main_checks` | 上一张 merge commit 的 main 必需检查全绿（`MainChecks` 等待器：green/pending/failed/timeout 四态全 fail-closed） | main 侧每个并发组只有一个 pending 位；前一张的 CI 结论没落地就合下一张会顶掉它 |
+| `release` | 释放租约（`unclaim`） | 收口，要求 PR 已合并且 issue completed |
 
 **head 核验绑定**：`update_branch` 改 head，旧 head 上的 `verify merge --pre`
 结论随之作废。本机运行记录的 `verified_head` 存「上一次通过 `--pre` 的 head」，
 队列要求它与 PR 当前 head 一致才进入 `merge`；update_branch 在改 head 之后把
-`verified_head` 清空。没有这道判定，「CI 全绿 + Evidence 仍 accepted」就能把
-新 head 直接合掉——Evidence 是 issue 级的，不绑定 head，拦不住这件事。
+`verified_head` 清空。没有这道判定，「CI 全绿」就能把新 head 直接合掉——
+核验结论绑定的是被核验的 head 本身，不绑定 issue。
 （`changelog` 步自 #309 起是只读比对，不再改 head。）
-| `evidence` | merge commit 的 CI 成功、`merged_into_main: true` | 异步，由 `evidence-register.yml` 写 |
-| `release` | 释放租约（`unclaim`） | 收口，要求 PR 已合并且 issue completed |
 
 `--apply` 只做**一张、一步**，且只推进队列自己能完成的那两步：
 
@@ -82,7 +83,7 @@ ruby tools/sebas-process queue --apply      # 推进队首一步（update-branch
 | `changelog` | 无可执行动作（#309 起只读核验）：核验不过报 blocked，由 worker 补提交；队列不向任何分支写文件 |
 | `merge` | 先 `verify merge --pre`，再绑定 head squash 合并，合并后复核 |
 | `verify_pre` | 跑 `verify merge --pre`；通过则把当前 head 写进运行记录的 `verified_head`，之后才能进 `merge` |
-| `evidence` | 不做写：Evidence 升级由 workflows 完成，重跑 `queue` 看是否已解锁 |
+| `main_checks` | 不做写：等待器轮询上一张 merge commit 的 main 必需检查，全绿后重跑 `queue` 即解锁 |
 | `release` | 不做写：`unclaim` 是收口动作，需 PR 已合并 + issue completed |
 
 **验收串行**（#221 §4 / Proposal §7.4，Q7/Q8=A）：独立 Verifier 的核验与终验由
@@ -93,9 +94,13 @@ coordinator **按队列队首逐张发起**，不并行。理由：核验与终�
 「已 CLEAN 的 PR 数」：**BEHIND 的 PR 同样计入**（它要先 `update_branch`，之后还得
 重核验，确实占验收通道）。`wait`（等 CI）与 `needs_human` 不计入。
 
-**串行单位**由 `evidence` 这一步表达：只要有本机记录处于「PR 已合并、Evidence 未升级」，
-`queue` 直接以 `step=evidence` 报队首，不给出任何可合并项。持续等到 `merged_into_main`
-为 `true` 才回到正常队列——这就是「等 Evidence 升级完再处理下一张」的落地。
+**串行单位**由 `main_checks` 这一步表达（#326）：只要有本机记录处于「PR 已合并、
+main 必需检查未全绿」，`queue` 直接以 `step=main_checks` 报队首，不给出任何可合并项。
+等待器以分支保护必检清单 + merge commit 的 check runs 与 commit statuses 为事实源，
+green/pending/failed/timeout 四态全 fail-closed：缺项超 30 分钟、结论失败/取消、
+commit 无法匹配、数据形状非法均停队，轮询可观察、可超时、可人工恢复
+（重跑 workflow 出绿即自动解除，或人工确认后释放记录）。等价于「等上一张的
+main CI 落地完再处理下一张」的落地。
 
 CHANGELOG 条目由 **worker 随初始 PR 携带**（#309 方案 A，取代 §6.3「队列追加」裁决），
 队列只做只读核验：worker 在 PR 里同时改 `CHANGELOG.md`，并在 PR 正文用 marker 块
@@ -172,7 +177,7 @@ CHANGELOG 条目随初始 PR 提交，享受本来就要跑的那轮 CI/review�
 
 1. 队首 PR 下一步就绪：五项必检实际成功、其他确定性检查无失败或未完成、thread 清零、head 已核验
    （`next_step` 的既有判定；CLEAN 或仅非必检 CodeRabbit 导致的 UNSTABLE 都可继续）；
-2. `verify merge --pre` 退出码 0（含 Evidence 预登记已就位）；
+2. `verify merge --pre` 退出码 0；
 3. 独立核验与终验两关结论为「通过」——终验 check 对「通过」与「有条件通过」同为绿，
    以 verifier 摘要评论（`<!-- verify-pr:summary -->`）的 `unverified` 计数区分；
    该评论只认受信自动化身份（`trusted_bots`）发布的，伪造的同 marker 评论一律无视
@@ -183,8 +188,8 @@ CHANGELOG 条目随初始 PR 提交，享受本来就要跑的那轮 CI/review�
 
 「有条件通过」（`unverified > 0`）与摘要缺失恒交 Maintainer，不自动合并。同一轮只允许
 `verify_pre` 成功后接续下一步（merge 在锁内全量复核）；`update_branch` 作废已核验 head
-（重核验是异步的），CHANGELOG 核验只读（#309）失败即停轮，merge 之后是等 Evidence
-升级的串行单位——都停轮，等待发生在两次调用之间。失败回退 fail-closed：执行失败计入
+（重核验是异步的），CHANGELOG 核验只读（#309）失败即停轮，merge 之后是等 main
+必需检查的串行单位（#326）——都停轮，等待发生在两次调用之间。失败回退 fail-closed：执行失败计入
 `auto_merge_failures`，达 2 次（初次 + 一次重试）自动路径对本卡拒绝，人工
 `queue --apply` 成功一步即重置；门拒判（有条件通过、缺摘要）是交人工的正常停轮，
 不计入预算。`plan` 输出追加 `merge_queue`（队首 PR、队列长度、阻塞原因），与

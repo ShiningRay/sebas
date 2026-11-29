@@ -88,69 +88,34 @@ issue status 表示进度（Todo / In progress / In review / Done）。
 
 ### 2.3 前置完成的标准
 
-不同类型前置分别判断：
+依赖判定只看 GitHub 原生完成语义（Evidence 已退出阻塞链，[remove-evidence-state-machine.md](../proposals/remove-evidence-state-machine.md)）：
 
-- **issue 前置**：必须是 `CLOSED + state_reason=completed`；`not planned` 不算完成。
-- **代码工作包前置**：还须有已合并 PR、merge commit 已进入 `main`、验收证据已回填；装配类工作包另须含**生产可调用性与端到端可达证据**——spec 通过不等于生产可达（M3-WP3 教训：构件 spec 验收而生产装配未接线，#187 立此条款；[roadmap §14](../spec/14-roadmap.md) 同步承载）。
-- **纯文档工作包前置**：须有所需评审通过的证据；仅文件存在或仅开 PR 不算完成。
-- **期门禁前置**：按 M-gate 证据与 Go/No-Go 结论判断，不由子卡关闭数量代替。
-- **外部依赖前置**：须有待办 issue 的完成证据或明确的就绪标记；Agent 不猜账号、凭据或接口已经可用。
+- **issue 前置**：必须是 `CLOSED + state_reason=COMPLETED`；`not planned` 不算完成。
+- **代码工作包前置**：完成即满足依赖判定（PR 已合并且 issue 自动关闭时自然达成）；
+  装配类工作包的**生产可调用性与端到端可达**仍是过程要求——spec 通过不等于生产可达
+  （M3-WP3 教训：构件 spec 验收而生产装配未接线，#187 立此条款；
+  [roadmap §14](../spec/14-roadmap.md) 同步承载），由实现者在 PR 描述里如实交代。
+- **纯文档工作包前置**：PR 合入即完成判定；要求的评审由 Maintainer 在流程上把关。
+- **期门禁前置**：按 M-gate 结论判断，不由子卡关闭数量代替。
+- **外部依赖前置**：须有待办 issue 完成或明确的就绪标记；Agent 不猜账号、凭据或接口已经可用。
 
-依赖查询失败、返回不可信或验收证据缺失时，结果是“未知/未满足”，不是“可开工”。
+依赖查询失败或返回不可信时，结果是“未知/未满足”，不是“可开工”。`gate:` / `external:`
+残留声明随 Evidence 退场停止判定（阻塞并提示迁移，归 #315/#331–#332 处理）。
 
-### 2.4 可机读证据契约
+### 2.4 三层证据体系
 
-模型可以起草验收材料，但选择器只接受固定位置、经过授权角色登记的结构化结果：
+验收证据分三层（契约见 [remove-evidence-state-machine.md](../proposals/remove-evidence-state-machine.md)）：
 
-| 前置类型 | 证据位置 | 通过条件 |
+| 层 | 内容 | 谁负责 |
 |---|---|---|
-| 代码工作包 | 前置 issue 的 `Evidence` JSON 块 | PR 已合并、merge commit 属于 `main`、验收状态为 `accepted`、没有未实测的必需项 |
-| 纯文档工作包 | 同上 | 文档 PR 已合入、要求的评审已由 Maintainer 明确通过 |
-| 期门禁 | `gate:<名称>` 对应的 `Evidence` 记录 | M-gate 为 `Go`、证据文件已合入、必要终审已完成 |
-| 外部依赖 | `external:<E.1 编号>` 对应的 `Evidence` 记录 | Maintainer 登记 `ready=true`；不把凭据写入证据 |
+| 硬证据 | CI 必检结论、合并状态、issue `CLOSED + state_reason=COMPLETED`——GitHub 原生事实，无需登记 | 机器强制；选卡、依赖、verify 与合并只认这一层 |
+| 软证据 | PR 描述「跑了什么」：验证命令、结果摘要、未实测项 | 实现者自愿书写；写了 review 更容易过，不写不阻塞 |
+| 复盘证据 | 教训沉淀（二次修复 / 验证过薄 / 不该合并） | 人写复盘，不进门禁；夜间自动化未实现，不得引用为已上线 |
 
-统一证据结构（`source` 取 `maintainer` 或 `workflow`；登记人身份必须由 `.github/agents.yml` 对应白名单佐证，JSON 里的字符串本身不算凭据）：
-
-| `source` | 可接受 `source_ref` 作者 | 白名单段位 |
-|---|---|---|
-| `maintainer` | 人类维护者 | `maintainers` |
-| `workflow` | 受信自动化身份（如 `github-actions[bot]`） | `trusted_bots` |
-
-两段位互相隔离：bot 身份不能以 `source="maintainer"` 登记；未列入 `trusted_bots` 的 bot 以 `source="workflow"` 登记一律 `invalid`（fail-closed）。
-
-**授权绑定的是评论内容，不只是作者。** `source_ref` 指向的评论正文必须本身包含 `evidence` 代码块，且其
-`subject`、`status`、`gate_status`、`evidence_path` 与 issue 上的块一致。因此「bot 恰好在这条 issue 下留过
-某条普通评论」不能拿来做登记——作者身份只证明这个人/这个 bot 写过该评论，不证明该评论登记了当前结论。
-
-```json evidence
-{
-  "schema": 1,
-  "subject": "issue:39",
-  "status": "accepted",
-  "source": "maintainer",
-  "source_ref": "<issue-comment-or-review-url>",
-  "pr": 123,
-  "merge_commit": "<commit-sha>",
-  "checks": "<ci-run-url>",
-  "gate_status": null,
-  "evidence_path": null,
-  "untested": [],
-  "ready": null
-}
-```
-
-- 每个 `subject` 最多一条有效 Evidence，写在对应 issue 的唯一 `Evidence` 小节；发现多条、多个代码块或重复登记即 `invalid_plan`，不按时间、URL 或 SHA 猜测取最新。
-- issue 与期门禁的 `status` 必须为 `accepted`、`ready` 必须为 `null`；期门禁另要求 `gate_status="go"` 和已合入的证据文件路径。
-- 外部依赖的 `status` 必须为 `ready`、`ready` 必须为 `true`；登记在 [plan/risks.md](../plan/risks.md) E.1 对应编号的唯一 `evidence` 块中，`subject=external:<编号>`。
-- 期门禁登记在该期门禁 issue 的唯一 Evidence 块中，`subject=gate:<名称>`；`source_ref` 指向 Maintainer 的评论或 review，含已合入 gate 文档的 PR 与 merge commit。
-- `maintainer` 与 `workflow` 两段位各自独立校验：`maintainer` 的作者须在 `maintainers`，`workflow` 的作者须在 `trusted_bots`；跨段位冒用（bot 以 `maintainer` 登记）一律 `invalid`。普通 Agent 的自报不能直接解锁；Selector 回查 `source_ref` 的实际作者 login，不信任 JSON 中的字符串。
-- 授予 `trusted_bots` 等于授予「写入验收结论」的能力——因此能改本仓库 workflow 的人即可伪造 Evidence。该白名单的维护必须与 `.github/` 审核红线配套，新增条目属于安全边界变更。
-- `subject` 必须与前置完全匹配；`source_ref` 用于追溯登记人及原始意见。Selector 校验字段和状态，Reviewer/Verifier 按既有角色验证实际证据。缺块、非法 JSON、状态不符、对象不匹配、提交未进入 `main` 或必需项未实测均返回未满足。`needs:human`、`invalid_plan` 等状态不得用一段自然语言评论代替。
-
-### 2.5 自动登记（workflow 段位）
-
-合并前后的两阶段自动登记、幂等与防伪造口径见
-[evidence-registration.md](evidence-registration.md)。
+- 选择器、依赖判定、`verify merge --pre`、合并队列与自动接续**不读取任何 Evidence 块**；
+  历史 issue 正文里的 Evidence 块是不可变档案，不改变任何调度行为。
+- 软证据不设格式校验：没有固定位置、没有登记人白名单、没有双写一致性要求。
+- 独立 Verifier 与人工 review 仍是完整验收的一部分，与三层证据并行不悖。
 
 ## 3. 每次运行的完整流程
 
@@ -187,7 +152,7 @@ issue status 表示进度（Todo / In progress / In review / Done）。
 - **需要人工决策**：先记 `needs:human` 和人工暂停记录；若已有 PR，保持原 PR 和分支归属，等待人工指令，不启动其他工作包。若尚未创建 PR，则保存原 worktree/branch 的暂停记录并释放活动认领，之后可按计划顺序选择其他就绪卡，不并发执行。
 - **人工恢复**：仅 Maintainer 在 issue 中写明解决事项并加 `agent:resume` 后，才移除 `needs:human`。已建 PR 的卡恢复原 PR；未建 PR 的卡若暂停记录仍匹配，且当前没有其他活动工作，则恢复原 worktree；否则按普通就绪卡重新认领。`agent:resume` 不表示批准合并或绕过原验收。
 - **暂停恢复**：对同时带 `needs:human` 和 `agent:resume` 的卡，先核验 Maintainer 的解决说明与 `source_ref`，再在同一动作中移除两个标签并保留原归属。已建 PR 的卡恢复该 PR；未建 PR 且暂停记录匹配的卡恢复其 worktree；若其他活动工作占用中，则返回 `wait` 而不是换卡。标签状态歧义或说明缺失均返回 `invalid_plan`。
-- **PR 已合并**：远端确认 `MERGED`，验证关联 issue 已关闭且证据完整，再重新扫描；不能直接按本地记忆递增 WP 编号。
+- **PR 已合并**：远端确认 `MERGED`，验证关联 issue 已以 `completed` 关闭，再重新扫描；不能直接按本地记忆递增 WP 编号。
 
 无关 PR 由 Maintainer 或专门流程处理，不得仅因“存在 open PR”永久阻塞工作包选择。
 
@@ -215,7 +180,7 @@ issue status 表示进度（Todo / In progress / In review / Done）。
 → PR 创建并可追踪
 → review / CI / 独立验收完成
 → PR 合入 main 并远端复核
-→ issue 关闭且证据回填
+→ issue 随 PR 合并自动关闭（completed）
 → 确认父卡已随流程同步更新
 → 删除活动认领（`ruby tools/sebas-process unclaim <issue> --apply`）
 → 重新读取 GitHub，重新选卡
@@ -239,12 +204,12 @@ issue status 表示进度（Todo / In progress / In review / Done）。
 
 | 模式 | 命令 | 结构要求 | 用途 |
 |---|---|---|---|
-| 合并前自检 | `verify merge <pr> <issue> --pre` | PR 仍 open、issue 仍 open；校验关联 issue、CI 全绿且无未完成检查、Evidence `status=accepted` 且无未实测项、review thread 全部解决 | 合并动作前的门禁 |
+| 合并前自检 | `verify merge <pr> <issue> --pre` | PR 仍 open、issue 仍 open；校验关联 issue、CI 全绿且无未完成检查、review thread 全部解决 | 合并动作前的门禁 |
 | 合并后核验 | `verify merge <pr> <issue>` | PR 已合并、issue `completed` | 收口时的完整性核验 |
 
 `--pre` **不能**复用合并后口径：后者要求 `merged?` 与 `completed`，合并前必然 blocker。反之，合并后再跑 `--pre` 会因 issue 已关闭而拒绝执行。
 
-`--pre` 之所以要查 Evidence 与 thread，是因为这两项在合并前就已确定，且无法在合并后补救——带着未验收结论合并，事后再核验只能发现错误，不能撤销。第三方审阅（`CodeRabbit`）的进行中状态不参与「未完成检查」判定，见 [implementer.md](implementer.md) §2。
+`--pre` 之所以要查 thread，是因为它在合并前就已确定，且无法在合并后补救——带着未解决意见合并，事后再核验只能发现错误，不能撤销（Evidence 已退出合并前置，#326）。第三方审阅（`CodeRabbit`）的进行中状态不参与「未完成检查」判定，见 [implementer.md](implementer.md) §2。
 
 §4.1 的逐租约动作、scope 冲突预算与合并队列见 [merge-queue.md](merge-queue.md)。
 
@@ -270,7 +235,7 @@ issue status 表示进度（Todo / In progress / In review / Done）。
 | `resume_pr` | 修复或推进自己的在途 PR | 按需 |
 | `claim_issue` | 认领一张新的就绪卡 | 认领成功后启动 |
 | `merge_ready` | 在途 PR 为 CLEAN，或仅非必检 CodeRabbit 导致 UNSTABLE，且 thread 清零，进合并队列核对真实必检 | 否（队列推进） |
-| `release_ready` | PR 已合并、等 Evidence 升级后释放租约 | 否 |
+| `release_ready` | PR 已合并，等 main 必需检查确认后释放租约（#326） | 否 |
 | `wait` | 等 CI、review 或其他正常异步事件 | 否 |
 | `blocked` | 当前没有就绪卡；列出前置与依赖原因，并在 `metadata_gaps` 列出挂不到 active milestone 的工作包 | 否 |
 | `needs_human` | 需要 Maintainer 决策或外部输入 | 否 |
@@ -347,7 +312,7 @@ F5 就永远判不出来。判失联看两个证据——心跳过期 **且** �
 - PR：清单走 GraphQL 游标分页，只取身份与关联字段；`statusCheckRollup` 按需单查（open PR 与 `verify merge` 的目标 PR），其余留「未取」，不得当成「没有检查」；单查 checks 必须回读 `headRefOid` 并与快照 head 比对，不一致即拒绝（避免混合快照）。
 - 未解决 review threads：GraphQL 分页读取 `reviewThreads(first: 100, after: ...) { nodes { isResolved } pageInfo { hasNextPage endCursor } }`，再在本地过滤未解决项；该连接没有 `isResolved` 查询参数。
 
-所有列表处理分页和空值。evidence 的 `source_ref` 作者与正文从一次全仓 issue 评论分页中取，命中即用、未命中回退单条请求（不得以空正文放行）。`gh` 非零退出、JSON 解析失败、缺字段均 fail-closed；凭据只由运行环境注入，不写日志、运行记录或文档。
+所有列表处理分页和空值。评论索引现仅服务于 Proposal 裁决回读（triage），不用于任何验收判定。`gh` 非零退出、JSON 解析失败、缺字段均 fail-closed；凭据只由运行环境注入，不写日志、运行记录或文档。
 
 ### Harness 适配
 
@@ -373,7 +338,7 @@ Harness 输入至少包含：issue URL 与完整契约、验收清单、允许�
 2. 并行轨回退：主线 blocked 时补位、主线有就绪卡时不抢位、`handoff_release` 不被截走、
    `invalid_plan` 不被掩盖、并行轨也空时报主线 blocked。
 3. 父卡、人工卡、无依赖首卡、多前置、跨 milestone 前置和依赖环；前置 open、completed、
-   not planned、缺证据和外部依赖未就绪。
+   not planned、状态矛盾与 `gate:`/`external:` 残留声明阻塞。
 4. 多张就绪卡按 `order` 稳定选择；同顺序和 issue/PR 关系歧义被拒绝；自己的 PR 优先续跑、
    无关 PR 不被接管、pending CI 返回 `wait`。
 5. 重复运行不重复认领、不重复建分支或 PR；合并后依据新快照解锁后继；milestone 清零但未发版时

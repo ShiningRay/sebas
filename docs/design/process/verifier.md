@@ -101,12 +101,12 @@ Verifier 的只读实现在 `tools/agents/lib/sebas_agents/verifier.rb`：
 ruby tools/sebas-process verify docs docs/design/process/*.md
 ruby tools/sebas-process verify anchors anchors.json
 ruby tools/sebas-process verify merge <pr> <issue>        # 合并后核验：要求已合并 + completed
-ruby tools/sebas-process verify merge <pr> <issue> --pre  # 合并前自检：CI + Evidence + thread
+ruby tools/sebas-process verify merge <pr> <issue> --pre  # 合并前自检：CI + 关联 issue + thread
 ```
 
 两种模式不可互换：合并后口径要求 `merged?` 与 `issue completed`，合并前跑必然 blocker；
-`--pre` 反之要求 PR 与 issue 仍 open，合并后跑会被拒绝。`--pre` 额外核验 Evidence
-`status=accepted`、无未实测项、review thread 全部解决。见
+`--pre` 反之要求 PR 与 issue 仍 open，合并后跑会被拒绝。`--pre` 额外核验
+review thread 全部解决（Evidence 已退出合并前置，#326）。见
 [implementer-loop.md](implementer-loop.md) §3.6。
 
 ```ruby
@@ -167,7 +167,7 @@ result = SebasAgents::VerifyChecks.rerun(item, fix, root: Dir.pwd) # {passed:, r
 | `tools/**` 实质改动而 `tools/tests/<域>/test_*.rb` 无变更 | blocker |
 | workflow `uses:` 未钉 40 位 SHA / force-push / 分支保护写入 | blocker |
 | 新增行疑似凭据进输出语句（正则近似，误报走可留复核） | must_fix |
-| `policy/evidence.rb` 触碰 `SOURCES`（授权段位变更） | blocker |
+| `policy/evidence.rb` 触碰 `SOURCES`（授权段位变更；文件随 #328 清退时本行一并移除） | blocker |
 | 未 resolve 的 CWE 安全意见（已 resolve 的计入已处理） | blocker |
 
 边界：本检查**不承诺「证明没有漏洞」**——不做覆盖率统计、不判断「测试是否测对了需求」
