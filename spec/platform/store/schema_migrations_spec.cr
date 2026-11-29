@@ -26,7 +26,7 @@ module Sebas
         it "takes a fresh database straight to the latest version (新库直达最新)" do
           db = raw_db("fresh")
           applied = SchemaMigrator.migrate(db)
-          applied.should eq([1])
+          applied.should eq((1..MIGRATIONS.last.version).to_a)
           SchemaMigrator.current_version(db).should eq(MIGRATIONS.last.version)
           # 基线结构抽查：幂等建表语句与存量列补齐 ALTER 都已生效
           db.scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'intents'").should eq(1)

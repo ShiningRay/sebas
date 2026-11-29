@@ -1,0 +1,314 @@
+require "db"
+require "sqlite3"
+require "json"
+
+# commitments/checkpoints/reminders/notification_deliveries 仓储（M5.1-WP2）：
+# Store 的 reopen 拆分——DDL 在 store.cr 的 COMMITMENTS_SCHEMA_V2（唯一定义处），
+# 本文件只承载读写方法与状态机入口（循 expectations_store.cr 同款拆分约定）。
+#
+# 状态机纪律（卡面风险条款）：九态迁移只允许经 `transition_commitment!` 单一
+# 入口（转移合法性按 commitments-calendar-semantics.md §3.2 转移矩阵的
+# from→to 对判定；触发/拒绝条件的语义校验属评估器层，不在存储层复判）。
+# 字段更新经 `update_commitment`——不触碰 state 列，state 只经 transition!。
+# 不变式 1（同一意图最多一个未决通知）由 DB 级部分唯一索引 + 触发器强制
+# （§5）；仓储插入第二条未决投递会收到 SQLite3::Exception，不做应用层复检。
+module Sebas
+  module Platform
+    module Store
+      # ---- 行记录（Store 模块级：调用方以 Store::CommitmentRow 引用）----
+
+      record CommitmentRow,
+        id : String, outcome : String, source : String, owner : String, state : String,
+        due_at : String?, prepare_window : String?, due_wall : String?, due_tz : String?,
+        completion_condition : String?, followup_policy : String?, remind_policy : String?,
+        plan_version : Int32, paused : Bool, missing_fields : String?, clarify_by : String?,
+        next_wake_at : String?, wake_anchor_stale : Bool, ambiguous_local_time : Bool,
+        created_at : String, updated_at : String
+
+      record CheckpointRow,
+        id : String, commitment_id : String, reason : String, condition : String?,
+        context_version : Int64, result : String, next_action : String?, evaluated_at : String
+
+      record ReminderRow,
+        id : String, commitment_id : String, why : String, escalate_budget : Int32,
+        due_at : String?, state : String, created_at : String
+
+      record DeliveryRow,
+        id : String, reminder_id : String, commitment_id : String, trigger_reason : String,
+        plan_version : Int64, channel : String, state : String, supersedes : String?,
+        sent_at : String?, created_at : String
+
+      # Store include 本 module 获得承诺与提醒四表读写方法（include 行在 store.cr class Store 内）。
+      module CommitmentStoreMethods
+        # 九态（§3.1）
+        COMMITMENT_STATES = ["dormant", "needs_clarification", "waiting_condition", "ready",
+                             "active", "at_risk", "overdue", "completed", "cancelled"]
+
+        # 转移矩阵 from→to 合法对（§3.2 T01–T28；T01–T04 是创建入口的初始态选择，
+        # 由调用方定初始 state，不在本表）。T26 静默续眠 = 活跃态自环；
+        # completed/cancelled 为终态，无出边（completed→active 越权在矩阵级拒绝）。
+        COMMITMENT_TRANSITIONS = {
+          "dormant"             => ["ready", "cancelled", "overdue", "dormant"],
+          "needs_clarification" => ["dormant", "waiting_condition", "ready", "cancelled"],
+          "waiting_condition"   => ["ready", "dormant", "cancelled", "overdue", "waiting_condition"],
+          "ready"               => ["active", "at_risk", "overdue", "cancelled", "ready"],
+          "active"              => ["completed", "at_risk", "overdue", "cancelled", "active"],
+          "at_risk"             => ["active", "overdue", "completed", "cancelled", "at_risk"],
+          "overdue"             => ["completed", "cancelled", "overdue"],
+        }
+
+        # 时间窗/唤醒查询参与的状态：completed/cancelled 终态不再唤醒；
+        # needs_clarification 参与是 T09 clarify_by 到期取消与 T07 补全重判的唤醒底座
+        WAKABLE_STATES = ["dormant", "needs_clarification", "waiting_condition", "ready",
+                          "active", "at_risk", "overdue"]
+
+        # ---- commitments：创建 / 读取 / 字段更新 / 状态迁移 ----
+
+        def insert_commitment(row : CommitmentRow) : Nil
+          @db.exec(
+            "INSERT INTO commitments (id, outcome, source, owner, state, due_at, prepare_window, due_wall, due_tz, " \
+            "completion_condition, followup_policy, remind_policy, plan_version, paused, missing_fields, clarify_by, " \
+            "next_wake_at, wake_anchor_stale, ambiguous_local_time, created_at, updated_at) " \
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            row.id, row.outcome, row.source, row.owner, row.state, row.due_at, row.prepare_window,
+            row.due_wall, row.due_tz, row.completion_condition, row.followup_policy, row.remind_policy,
+            row.plan_version, row.paused ? 1 : 0, row.missing_fields, row.clarify_by,
+            row.next_wake_at, row.wake_anchor_stale ? 1 : 0, row.ambiguous_local_time ? 1 : 0,
+            row.created_at, row.updated_at
+          )
+        end
+
+        def commitment(id : String) : CommitmentRow
+          c = commitment?(id)
+          raise ::Sebas::Platform::Store::StoreError.new("unknown commitment #{id}") if c.nil?
+          c
+        end
+
+        def commitment?(id : String) : CommitmentRow?
+          row = @db.query_one?(
+            "SELECT #{COMMITMENT_COLUMNS} FROM commitments WHERE id = ?", id
+          ) { |result_set| read_commitment(result_set) }
+          row
+        end
+
+        # 字段更新：全列写回但**不含 state**——状态只经 transition_commitment!
+        # 迁移（卡面风险条款）；行不存在或并发删除时报错（rows_affected 守卫）。
+        def update_commitment(row : CommitmentRow) : Nil
+          changed = @db.exec(
+            "UPDATE commitments SET outcome = ?, source = ?, owner = ?, due_at = ?, prepare_window = ?, " \
+            "due_wall = ?, due_tz = ?, completion_condition = ?, followup_policy = ?, remind_policy = ?, " \
+            "plan_version = ?, paused = ?, missing_fields = ?, clarify_by = ?, next_wake_at = ?, " \
+            "wake_anchor_stale = ?, ambiguous_local_time = ?, updated_at = ? WHERE id = ?",
+            row.outcome, row.source, row.owner, row.due_at, row.prepare_window,
+            row.due_wall, row.due_tz, row.completion_condition, row.followup_policy, row.remind_policy,
+            row.plan_version, row.paused ? 1 : 0, row.missing_fields, row.clarify_by,
+            row.next_wake_at, row.wake_anchor_stale ? 1 : 0, row.ambiguous_local_time ? 1 : 0,
+            now, row.id
+          ).rows_affected
+          raise ::Sebas::Platform::Store::StoreError.new("unknown commitment #{row.id}") if changed == 0
+        end
+
+        # 状态迁移唯一入口（卡面风险条款）：from→to 合法性先按转移矩阵判定
+        # （越权对直接拒绝并说明矩阵依据），再以 guarded UPDATE（WHERE state = from）
+        # 落库——并发下状态已变同样拒绝，矩阵判定与行级守卫双保险。
+        def transition_commitment!(id : String, to : String) : CommitmentRow
+          current = commitment(id)
+          allowed = COMMITMENT_TRANSITIONS[current.state]?
+          unless allowed && allowed.includes?(to)
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "承诺 #{id} 状态迁移越权：#{current.state} → #{to} 不在转移矩阵（§3.2）")
+          end
+          changed = @db.exec(
+            "UPDATE commitments SET state = ?, updated_at = ? WHERE id = ? AND state = ?",
+            to, now, id, current.state
+          ).rows_affected
+          raise ::Sebas::Platform::Store::StoreError.new(
+            "承诺 #{id} 状态迁移失败：#{current.state} → #{to}，行已被他处迁移") if changed == 0
+          commitment(id)
+        end
+
+        # 按时间窗查询（§3 存储层排序约定）：以 UTC instant 为排序键取下一批唤醒，
+        # 过滤待重算锚（wake_anchor_stale）与暂停行（paused），终态行不参与。
+        def commitments_due(before_utc : String, limit : Int32 = 100) : Array(CommitmentRow)
+          rows = [] of CommitmentRow
+          states = WAKABLE_STATES.map { |state| "'#{state}'" }.join(", ")
+          @db.query(
+            "SELECT #{COMMITMENT_COLUMNS} FROM commitments " \
+            "WHERE state IN (#{states}) " \
+            "AND next_wake_at IS NOT NULL AND next_wake_at <= ? " \
+            "AND wake_anchor_stale = 0 AND paused = 0 ORDER BY next_wake_at LIMIT ?",
+            before_utc, limit
+          ) do |result_set|
+            result_set.each { rows << read_commitment(result_set) }
+          end
+          rows
+        end
+
+        # 按 owner 列举（可选 state 过滤），created_at 升序
+        def commitments_by_owner(owner : String, state : String? = nil) : Array(CommitmentRow)
+          rows = [] of CommitmentRow
+          if state
+            @db.query(
+              "SELECT #{COMMITMENT_COLUMNS} FROM commitments WHERE owner = ? AND state = ? ORDER BY created_at",
+              owner, state
+            ) do |result_set|
+              result_set.each { rows << read_commitment(result_set) }
+            end
+          else
+            @db.query(
+              "SELECT #{COMMITMENT_COLUMNS} FROM commitments WHERE owner = ? ORDER BY created_at",
+              owner
+            ) do |result_set|
+              result_set.each { rows << read_commitment(result_set) }
+            end
+          end
+          rows
+        end
+
+        # ---- checkpoints：一次时间或条件评估的持久记录 ----
+
+        def insert_checkpoint(row : CheckpointRow) : Nil
+          @db.exec(
+            "INSERT INTO checkpoints (id, commitment_id, reason, condition, context_version, result, next_action, evaluated_at) " \
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            row.id, row.commitment_id, row.reason, row.condition, row.context_version,
+            row.result, row.next_action, row.evaluated_at
+          )
+        end
+
+        def checkpoints_for(commitment_id : String) : Array(CheckpointRow)
+          rows = [] of CheckpointRow
+          @db.query(
+            "SELECT id, commitment_id, reason, condition, context_version, result, next_action, evaluated_at " \
+            "FROM checkpoints WHERE commitment_id = ? ORDER BY evaluated_at", commitment_id
+          ) do |result_set|
+            result_set.each do
+              rows << CheckpointRow.new(
+                result_set.read(String), result_set.read(String), result_set.read(String), result_set.read(String?),
+                result_set.read(Int64), result_set.read(String), result_set.read(String?), result_set.read(String)
+              )
+            end
+          end
+          rows
+        end
+
+        # ---- reminders：提醒意图 ----
+
+        def insert_reminder(row : ReminderRow) : Nil
+          @db.exec(
+            "INSERT INTO reminders (id, commitment_id, why, escalate_budget, due_at, state, created_at) " \
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            row.id, row.commitment_id, row.why, row.escalate_budget, row.due_at, row.state, row.created_at
+          )
+        end
+
+        def reminder?(id : String) : ReminderRow?
+          @db.query_one?(
+            "SELECT id, commitment_id, why, escalate_budget, due_at, state, created_at " \
+            "FROM reminders WHERE id = ?", id
+          ) do |result_set|
+            ReminderRow.new(
+              result_set.read(String), result_set.read(String), result_set.read(String),
+              result_set.read(Int64).to_i32, result_set.read(String?), result_set.read(String),
+              result_set.read(String)
+            )
+          end
+        end
+
+        # ---- notification_deliveries：一次渠道投递 ----
+        #
+        # 不变式 1 由 DB 强制：插入第二条未决投递（scheduled 直撞部分唯一索引；
+        # sent/seen 撞触发器）抛 SQLite3::Exception——仓储不做应用层复检（§5 口径）。
+
+        def insert_delivery(row : DeliveryRow) : Nil
+          @db.exec(
+            "INSERT INTO notification_deliveries (id, reminder_id, commitment_id, trigger_reason, plan_version, channel, state, supersedes, sent_at, created_at) " \
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            row.id, row.reminder_id, row.commitment_id, row.trigger_reason, row.plan_version,
+            row.channel, row.state, row.supersedes, row.sent_at, row.created_at
+          )
+        end
+
+        def delivery(id : String) : DeliveryRow
+          d = delivery?(id)
+          raise ::Sebas::Platform::Store::StoreError.new("unknown delivery #{id}") if d.nil?
+          d
+        end
+
+        def delivery?(id : String) : DeliveryRow?
+          @db.query_one?(
+            "SELECT #{DELIVERY_COLUMNS} FROM notification_deliveries WHERE id = ?", id
+          ) { |result_set| read_delivery(result_set) }
+        end
+
+        # 投递状态迁移（guarded：from 不符即拒绝）。不变式 1 的触发器在 DB 级
+        # 拦截越权进入未决态（如已有替代者的行转 sent）。
+        def transition_delivery!(id : String, from : String, to : String, sent_at : String? = nil) : Nil
+          changed = @db.exec(
+            "UPDATE notification_deliveries SET state = ?, " \
+            "sent_at = CASE WHEN ? IS NULL THEN sent_at ELSE ? END WHERE id = ? AND state = ?",
+            to, sent_at, sent_at, id, from
+          ).rows_affected
+          raise ::Sebas::Platform::Store::StoreError.new(
+            "投递 #{id} 状态迁移失败：期望 from=#{from}，当前非该状态") if changed == 0
+        end
+
+        # 替代：旧投递置 superseded 与新投递（supersedes=旧）插入同事务——
+        # 分开提交会在两步间留「新行已建、旧行未收口」中间态（§4.5 墓碑教训同源）。
+        # 次序必须是先置旧再插新：uq_deliveries_scheduled 快路径对 scheduled 无
+        # supersedes 豁免（§5 注），旧 scheduled 行不先收口则新 scheduled 插入直撞
+        # 唯一索引；sent/seen 旧行的 supersedes 豁免由触发器承担，先置后插对其
+        # 同样成立。同事务保证回滚不留半替代状态。
+        def supersede_delivery!(old_id : String, new_row : DeliveryRow) : Nil
+          old = delivery(old_id)
+          unless {"scheduled", "sent", "seen"}.includes?(old.state)
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "投递 #{old_id} 处于 #{old.state}，仅未决态（scheduled/sent/seen）可被替代")
+          end
+          @db.transaction do |tx|
+            connection = tx.connection
+            connection.exec(
+              "UPDATE notification_deliveries SET state = 'superseded' WHERE id = ? AND state = ?",
+              old_id, old.state
+            )
+            connection.exec(
+              "INSERT INTO notification_deliveries (id, reminder_id, commitment_id, trigger_reason, plan_version, channel, state, supersedes, sent_at, created_at) " \
+              "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              new_row.id, new_row.reminder_id, new_row.commitment_id, new_row.trigger_reason,
+              new_row.plan_version, new_row.channel, new_row.state, old_id, new_row.sent_at, new_row.created_at
+            )
+          end
+        end
+
+        # ---- 列常量与行读取 ----
+
+        private COMMITMENT_COLUMNS = "id, outcome, source, owner, state, due_at, prepare_window, " \
+                                     "due_wall, due_tz, completion_condition, followup_policy, remind_policy, " \
+                                     "plan_version, paused, missing_fields, clarify_by, next_wake_at, " \
+                                     "wake_anchor_stale, ambiguous_local_time, created_at, updated_at"
+
+        private DELIVERY_COLUMNS = "id, reminder_id, commitment_id, trigger_reason, plan_version, " \
+                                   "channel, state, supersedes, sent_at, created_at"
+
+        private def read_commitment(rs) : CommitmentRow
+          CommitmentRow.new(
+            rs.read(String), rs.read(String), rs.read(String), rs.read(String), rs.read(String),
+            rs.read(String?), rs.read(String?), rs.read(String?), rs.read(String?),
+            rs.read(String?), rs.read(String?), rs.read(String?),
+            rs.read(Int64).to_i32, rs.read(Int64) != 0, rs.read(String?), rs.read(String?),
+            rs.read(String?), rs.read(Int64) != 0, rs.read(Int64) != 0,
+            rs.read(String), rs.read(String)
+          )
+        end
+
+        private def read_delivery(rs) : DeliveryRow
+          DeliveryRow.new(
+            rs.read(String), rs.read(String), rs.read(String), rs.read(String),
+            rs.read(Int64), rs.read(String), rs.read(String), rs.read(String?),
+            rs.read(String?), rs.read(String)
+          )
+        end
+      end
+    end
+  end
+end

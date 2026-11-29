@@ -2,6 +2,7 @@ require "db"
 require "sqlite3"
 require "json"
 require "./schema_migrations"
+require "./commitments_store"
 require "./expectations_store"
 require "./task_effects_store"
 require "./steer_store"
@@ -240,6 +241,149 @@ module Sebas
         "CREATE INDEX IF NOT EXISTS idx_telegram_updates_pending ON telegram_updates(account_id, status, update_id)",
       ]
 
+      # ---- M5.1-WP2 承诺与提醒四表（DDL 唯一定义处同 SCHEMA 约定）----
+      #
+      # time-semantics-storage.md §5 草案前四表（wake_schedules/occurrences 归
+      # M5.1-WP3），字段与约束逐条对应；不变式 1（同一意图最多一个未决通知）
+      # 由部分唯一索引快路径 + 三个触发器 DB 级强制（「已被 supersedes 豁免」
+      # 无法用纯部分唯一索引表达，见 §5 注）。每条语句均为单语句（crystal-sqlite3
+      # prepared statement 一次只接受一条）。
+      COMMITMENTS_SCHEMA_V2 = [
+        <<-SQL,
+          CREATE TABLE IF NOT EXISTS commitments (
+            id                  TEXT PRIMARY KEY,
+            outcome             TEXT NOT NULL,
+            source              TEXT NOT NULL,
+            owner               TEXT NOT NULL,
+            state               TEXT NOT NULL CHECK (state IN
+                                  ('dormant','needs_clarification','waiting_condition','ready',
+                                   'active','at_risk','overdue','completed','cancelled')),
+            due_at              TEXT,
+            prepare_window      TEXT,
+            due_wall            TEXT,
+            due_tz              TEXT,
+            completion_condition TEXT,
+            followup_policy     TEXT,
+            remind_policy       TEXT,
+            plan_version        INTEGER NOT NULL DEFAULT 1,
+            paused              INTEGER NOT NULL DEFAULT 0,
+            missing_fields      TEXT,
+            clarify_by          TEXT,
+            next_wake_at        TEXT,
+            wake_anchor_stale   INTEGER NOT NULL DEFAULT 0,
+            ambiguous_local_time INTEGER NOT NULL DEFAULT 0,
+            created_at          TEXT NOT NULL,
+            updated_at          TEXT NOT NULL,
+            CHECK (state != 'needs_clarification' OR
+                   (missing_fields IS NOT NULL AND missing_fields != '[]' AND clarify_by IS NOT NULL)),
+            CHECK ((due_wall IS NULL) = (due_tz IS NULL)),
+            CHECK (NOT (due_wall IS NOT NULL AND due_at IS NOT NULL))
+          )
+          SQL
+        "CREATE INDEX IF NOT EXISTS idx_commitments_owner_state ON commitments (owner, state)",
+        "CREATE INDEX IF NOT EXISTS idx_commitments_next_wake ON commitments (next_wake_at) WHERE next_wake_at IS NOT NULL",
+        <<-SQL,
+          CREATE TABLE IF NOT EXISTS checkpoints (
+            id              TEXT PRIMARY KEY,
+            commitment_id   TEXT NOT NULL REFERENCES commitments(id),
+            reason          TEXT NOT NULL CHECK (reason IN
+                              ('time_due','condition_check','external_change','manual')),
+            condition       TEXT,
+            context_version INTEGER NOT NULL,
+            result          TEXT NOT NULL CHECK (result IN
+                              ('silent','notified','action_required','condition_met','condition_failed')),
+            next_action     TEXT CHECK (next_action IN ('reschedule','escalate','none')),
+            evaluated_at    TEXT NOT NULL
+          )
+          SQL
+        "CREATE INDEX IF NOT EXISTS idx_checkpoints_commitment ON checkpoints (commitment_id, evaluated_at)",
+        <<-SQL,
+          CREATE TABLE IF NOT EXISTS reminders (
+            id              TEXT PRIMARY KEY,
+            commitment_id   TEXT NOT NULL REFERENCES commitments(id),
+            why             TEXT NOT NULL,
+            escalate_budget INTEGER NOT NULL DEFAULT 0,
+            due_at          TEXT,
+            state           TEXT NOT NULL DEFAULT 'pending'
+                              CHECK (state IN ('pending','delivered','cancelled')),
+            created_at      TEXT NOT NULL
+          )
+          SQL
+        "CREATE INDEX IF NOT EXISTS idx_reminders_commitment ON reminders (commitment_id, state)",
+        <<-SQL,
+          CREATE TABLE IF NOT EXISTS notification_deliveries (
+            id             TEXT PRIMARY KEY,
+            reminder_id    TEXT NOT NULL REFERENCES reminders(id),
+            commitment_id  TEXT NOT NULL REFERENCES commitments(id),
+            trigger_reason TEXT NOT NULL,
+            plan_version   INTEGER NOT NULL,
+            channel        TEXT NOT NULL,
+            state          TEXT NOT NULL CHECK (state IN
+                             ('scheduled','sent','seen','actioned','superseded','expired','unknown')),
+            supersedes     TEXT REFERENCES notification_deliveries(id),
+            sent_at        TEXT,
+            created_at     TEXT NOT NULL
+          )
+          SQL
+        # 不变式 1 快路径：scheduled 永远至多一条；sent/seen 与 supersedes 豁免
+        # 由下方触发器判定（纯部分唯一索引无法表达豁免，见 §5 注）
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_deliveries_scheduled " \
+        "ON notification_deliveries (commitment_id) WHERE state = 'scheduled'",
+        <<-SQL,
+          CREATE TRIGGER IF NOT EXISTS trg_deliveries_invariant1_insert
+          BEFORE INSERT ON notification_deliveries
+          WHEN NEW.state IN ('scheduled','sent','seen') AND EXISTS (
+            SELECT 1 FROM notification_deliveries d
+            WHERE d.commitment_id = NEW.commitment_id
+              AND d.state IN ('scheduled','sent','seen')
+              AND d.id IS NOT NEW.supersedes
+              AND NOT EXISTS (SELECT 1 FROM notification_deliveries s
+                              WHERE s.supersedes = d.id)
+          )
+          BEGIN
+            SELECT RAISE(ABORT, '不变式 1：同一意图已存在未决投递（scheduled/sent/seen 且无替代者）');
+          END;
+          SQL
+        # 触发器 2a：从非未决态转入未决态时，NEW 自身已有替代者则拒绝。独立触发器
+        # 而非 invariant1_update 的 WHEN 条件——放进 WHEN 只会「抑制触发」（条件为
+        # 假 → 不检查 → 更新照常成功），而这里需要的是「拒绝更新」。
+        <<-SQL,
+          CREATE TRIGGER IF NOT EXISTS trg_deliveries_no_pending_with_successor
+          BEFORE UPDATE OF state, supersedes, commitment_id ON notification_deliveries
+          WHEN NEW.state IN ('scheduled','sent','seen')
+            AND OLD.state NOT IN ('scheduled','sent','seen')
+            AND EXISTS (SELECT 1 FROM notification_deliveries s
+                        WHERE s.supersedes = NEW.id)
+          BEGIN
+            SELECT RAISE(ABORT, '不变式 1：该投递已有替代者，不得转入未决态');
+          END;
+          SQL
+        # 触发器 2b：进入未决态/替代关系或归属变化时，同意图不得已存在其他未决投递
+        <<-SQL,
+          CREATE TRIGGER IF NOT EXISTS trg_deliveries_invariant1_update
+          BEFORE UPDATE OF state, supersedes, commitment_id ON notification_deliveries
+          WHEN NEW.state IN ('scheduled','sent','seen')
+            AND (
+              OLD.state NOT IN ('scheduled','sent','seen')
+              OR OLD.supersedes IS NOT NEW.supersedes
+              OR OLD.commitment_id IS NOT NEW.commitment_id
+            )
+            AND EXISTS (
+            SELECT 1 FROM notification_deliveries d
+            WHERE d.commitment_id = NEW.commitment_id AND d.id != NEW.id
+              AND d.state IN ('scheduled','sent','seen')
+              AND d.id IS NOT NEW.supersedes
+              AND NOT EXISTS (SELECT 1 FROM notification_deliveries s
+                              WHERE s.supersedes = d.id
+                                AND s.id IS NOT NEW.id)
+          )
+          BEGIN
+            SELECT RAISE(ABORT, '不变式 1：同一意图已存在未决投递（scheduled/sent/seen 且无替代者）');
+          END;
+          SQL
+        "CREATE INDEX IF NOT EXISTS idx_deliveries_reminder ON notification_deliveries (reminder_id, state)",
+      ]
+
       # ---- schema 版本化迁移（time-semantics-storage.md §6；M5.1-WP1）----
       #
       # v1 基线快照 = 上述幂等建表 SCHEMA + 两条存量列补齐 ALTER（原内联 MIGRATIONS）。
@@ -247,11 +391,13 @@ module Sebas
       # no-op、ALTER 按需真正补列（新库撞 duplicate column 幂等跳过）——零手工
       # 动作直达基线；新库直达最新。执行与回滚语义见 SchemaMigrator。
       # 后续表结构变更只追加新版本条目，禁改已发布版本的语句（§6.6）。
+      # v2（M5.1-WP2）：承诺与提醒四表（COMMITMENTS_SCHEMA_V2）。
       MIGRATIONS = [
         Migration.new(1, SCHEMA + [
           "ALTER TABLE expectations ADD COLUMN members_final INTEGER NOT NULL DEFAULT 0",
           "ALTER TABLE session_steers ADD COLUMN dispatch_event_id TEXT",
         ], baseline_snapshot: true),
+        Migration.new(2, COMMITMENTS_SCHEMA_V2),
       ]
 
       class Store
@@ -260,6 +406,7 @@ module Sebas
         include ::Sebas::Platform::SchedulingOverlayStoreMethods
         include ::Sebas::Platform::ExpectationStoreMethods
         include ::Sebas::Platform::TelegramStoreMethods
+        include ::Sebas::Platform::Store::CommitmentStoreMethods
 
         getter db : ::DB::Database
         getter path : Path
