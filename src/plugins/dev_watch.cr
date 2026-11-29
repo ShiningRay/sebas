@@ -37,7 +37,7 @@ module Sebas
           begin
             # 符号链接整体跳过：目录链接成环（ELOOP 会中断整个快照），
             # 文件链接超出开发目录边界（§12.5 dev 只服务显式目录）
-            next if File.info(p, follow_symlinks: false).type.symlink?
+            next if File.symlink?(p)
             if Dir.exists?(p)
               collect(p, acc)
             elsif WATCHED_SUFFIX.any? { |suffix| child.ends_with?(suffix) } && File.file?(p)
@@ -48,7 +48,7 @@ module Sebas
             # 条目在检查后被删：只跳过该条目，不中断同级遍历
           end
         end
-      rescue File::NotFoundError
+      rescue File::Error
         # 目录本身在打开前消失：快照反映当前可见状态
       end
 
