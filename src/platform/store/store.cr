@@ -1,6 +1,7 @@
 require "db"
 require "sqlite3"
 require "json"
+require "./schema_migrations"
 require "./expectations_store"
 require "./task_effects_store"
 require "./steer_store"
@@ -32,13 +33,6 @@ module Sebas
       record TranscriptRow, id : Int64, session_key : String, role : String, content : String, created_at : String
 
       record SearchRow, kind : String, key : String, body : String
-
-      # 存量库列迁移：CREATE TABLE IF NOT EXISTS 不改既有表——members_final
-      # 为基线后新增列，ALTER TABLE 幂等补列（duplicate column 静默忽略，见 initialize）
-      MIGRATIONS = [
-        "ALTER TABLE expectations ADD COLUMN members_final INTEGER NOT NULL DEFAULT 0",
-        "ALTER TABLE session_steers ADD COLUMN dispatch_event_id TEXT",
-      ]
 
       # 逐条执行（crystal-sqlite3 prepared statement 一次只接受一条语句）
       SCHEMA = [
@@ -246,6 +240,20 @@ module Sebas
         "CREATE INDEX IF NOT EXISTS idx_telegram_updates_pending ON telegram_updates(account_id, status, update_id)",
       ]
 
+      # ---- schema 版本化迁移（time-semantics-storage.md §6；M5.1-WP1）----
+      #
+      # v1 基线快照 = 上述幂等建表 SCHEMA + 两条存量列补齐 ALTER（原内联 MIGRATIONS）。
+      # 存量旧库（user_version=0 但表已存在）应用 v1：CREATE IF NOT EXISTS 全部
+      # no-op、ALTER 按需真正补列（新库撞 duplicate column 幂等跳过）——零手工
+      # 动作直达基线；新库直达最新。执行与回滚语义见 SchemaMigrator。
+      # 后续表结构变更只追加新版本条目，禁改已发布版本的语句（§6.6）。
+      MIGRATIONS = [
+        Migration.new(1, SCHEMA + [
+          "ALTER TABLE expectations ADD COLUMN members_final INTEGER NOT NULL DEFAULT 0",
+          "ALTER TABLE session_steers ADD COLUMN dispatch_event_id TEXT",
+        ]),
+      ]
+
       class Store
         include ::Sebas::Platform::TaskEffectsStoreMethods
         include ::Sebas::Platform::SteerStoreMethods
@@ -270,17 +278,14 @@ module Sebas
           @db.exec("PRAGMA journal_mode=WAL")
           @db.exec("PRAGMA synchronous=NORMAL")
           @db.exec("PRAGMA busy_timeout=5000")
-          SCHEMA.each { |ddl| @db.exec(ddl) }
-          # 存量库列迁移：CREATE TABLE IF NOT EXISTS 不改既有表。新库 SCHEMA 已含
-          # 全部列，ALTER 撞 duplicate 属预期（幂等静默）；只有存量旧库会真正补列。
-          MIGRATIONS.each do |sql|
-            @db.exec(sql)
-          rescue ex : SQLite3::Exception
-            # do-end 块后不能直接挂 rescue；SQLite3::Exception 不继承 DB::Error，
-            # 必须显式捕获该类型。duplicate = 列已在（新库 SCHEMA 建过），幂等跳过。
-            raise ex unless ex.message.to_s.includes?("duplicate column")
+          # schema 版本化迁移（time-semantics-storage.md §6）：读 user_version 逐版本
+          # 前推，每版本单事务、失败整体回滚——存量库零手工动作，新库直达最新
+          applied = SchemaMigrator.migrate(@db)
+          applied_note = applied.empty? ? "" : ", applied #{applied.join(",")}"
+          Sebas::Log.info do
+            "store opened: #{@path} (journal_mode=#{@db.scalar("PRAGMA journal_mode")}, " \
+            "schema v#{SchemaMigrator.current_version(@db)}#{applied_note})"
           end
-          Sebas::Log.info { "store opened: #{@path} (journal_mode=#{@db.scalar("PRAGMA journal_mode")})" }
         end
 
         def close : Nil
