@@ -170,10 +170,11 @@ ruby tools/sebas-process unclaim 39 --apply   # 收口后释放认领（要求�
 
 合并前置不止 GitHub 原生事实这一层。`verify merge --pre` 机器校验的只有
 CI 必检全绿、关联 issue 正确、review thread 清零（Evidence 已退出阻塞链，见
-[remove-evidence-state-machine.md](../proposals/remove-evidence-state-machine.md)）；
-但独立 Verifier 核验与终验仍是完整合并前置（结论无 blocker/must_fix、终验「通过」），
-合并一律走队列（`queue --apply`）由它把关。完整清单见
-[implementer.md](implementer.md) §「Review 意见修复」的合并前置清单。
+[remove-evidence-state-machine.md](../proposals/remove-evidence-state-machine.md)）。
+独立 Verifier 核验与终验也是完整合并前置（结论无 blocker/must_fix、终验「通过」），
+但它由流程角色承担——队列代码不读核验结论，人工路径靠 Implementer/Verifier 循环
+保证先核验后合并；`queue --auto` 才额外要求 verifier 摘要结论为「通过」。
+完整清单见 [implementer.md](implementer.md) §「Review 意见修复」的合并前置清单。
 「跑了什么」写在 PR 描述里作为软证据，不设格式、不阻塞合并。
 
 `next` 返回 `claim_issue` / `resume_pr` / `wait` / `blocked` / `needs_human` /
