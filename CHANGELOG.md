@@ -5,6 +5,11 @@
 
 ## [Unreleased]
 
+- **一句话捕获与 needs_clarification**（M5.3-WP1，[#73](https://github.com/ShiningRay/sebas/issues/73)）：新增 `src/orchestration/capture*.cr` 三文件——确定性中文文法五话术族（远期日期提醒→dormant T01、会前准备缺事件时间→needs_clarification T02、等回复→waiting_condition T03 条件优先 + N 天轮询兜底、周期检查至成功→dormant+周期 followup、立即行动→ready T04）；outcome 始终必填（解析不出行动子句即 Rejected 不入库），澄清态必带 missing_fields + clarify_by（DB CHECK 同源）；时间换算复用 TimeSemantics（DST 缺口拒绝转澄清不平移、秋季歧义取较早者并标 ambiguous_local_time）；T07 补全重判（clarify_by 过期拒走 T09、关注时间晚于硬截止拒、目标态越矩阵 fail-closed）+ event_at 行截止/准备窗/关注时间三件齐补全；store 增 `clarify_complete!` 原子补全入口（迁移+清缺单语句提交）与 dormant→waiting_condition 边（T07/T08 暂缓路径）、`time_semantics.valid_wall?` 扫描预检非法日历日期。(#374)
+- **承诺与提醒管理面**（M5.3-WP2，[#74](https://github.com/ShiningRay/sebas/issues/74)）：新增 `src/admin/commitment_admin.cr`——命令闭集 commitments.list/get/create/update/pause/snooze/complete/cancel、checkpoints.list、deliveries.list、today.view/dayend；IPC（读命令匿名、写命令 hello 认证）与 HTTP（/api/v1 token 闸 401 fail-closed）双入口同一语义实现（scheduling_admin 同款注入）；状态迁移只经转移矩阵唯一入口（越权 409）、update 无改态与改期/唤醒可写面（唯一入口分别是 today.dayend reschedule / snooze）、snooze 必须形成新时间（未来校验）或条件，不接受隐藏；today.view/dayend 渲染与语义全走 #72 TodayView 与 day_end_operation!（卡面归属边界），延期历史只读展示；store 增 commitments_list/deliveries_for/deliveries_recent 查询。(#375)
+- **cron 归位回归锁**（M5.3-WP3，[#75](https://github.com/ShiningRay/sebas/issues/75)）：映射层（workflow cron trigger → `sched:cron:<wf>` upsert、cron_loop 持久调度驱动）已随 M5.1-WP3 落地，本包补 `spec/orchestration/cron_wake_regression_spec.cr` 四例回归锁——重复装载与热更收敛不产生双调度行（workflow 表达式为真相源）、重启后 cron 不丢（跨连接存活、新实例装载即可展开触发）、重叠扫描不漏不重（starts_at 钉窗三 pass：同 slot 恰一次、漏扫 slot 补触发）、触发不建 Commitment（纯例行脚本不建意图对象，提案 §5 定位）；event_id 形状全量比对 `run:<wf>:cron:<wf>:<slot 毫秒>`（等价旧 cron:<workflow>:<next_at_ms> 口径，M2 幂等语义不退化）。卡面灰度开关条款不适用：旧内存扫描已随 M5.1-WP3 移除，无二选一态可灰度。(#376)
+- **文档收敛与端到端主线**（M5.3-WP4，[#76](https://github.com/ShiningRay/sebas/issues/76)）：新增 `spec/orchestration/commitment_e2e_spec.cr` 全链主线（创建→唤醒→提醒→静默→完成→关闭未来唤醒：DeadlineNear 升级提醒、同因同版本静默三轮零投递、T05/T13 转移、met 收口、迟到提醒为零）+ Today 六段渲染例；[14-roadmap.md](https://github.com/ShiningRay/sebas/blob/main/docs/design/spec/14-roadmap.md) 补 M5.3 落点注记、[06-session-memory.md](https://github.com/ShiningRay/sebas/blob/main/docs/design/spec/06-session-memory.md) 新增 §6.4 时间上下文（承诺与提醒）、README Features 追加 Commitments & reminders；CHANGELOG [Unreleased] 收敛为 [0.3.0]。(#378)
+
 ## [0.3.0]
 
 - **Today 视图与 Projection/WorkSession 投影、日终四操作与延期历史**（M5.2-WP4，[#72](https://github.com/ShiningRay/sebas/issues/72)）：迁移 v5 延期历史表 `commitment_transitions`（op 文法 complete/reschedule/narrow/to_inbox；前后状态/旧新计划时间/原因/操作时刻）；`day_end_operation!` 原子日终操作——同事务 guarded 状态迁移 + reschedule 改期 + 延期历史写入（崩溃不留「已迁移未记录」半状态），**改期唯一路径**：due_at 变更仅经 reschedule 操作，且显式拒绝 overdue（T25 口径：如改期则新开 Commitment——矩阵 overdue 自环 T26 续眠合法但改期语义在本层拒绝，不擅自延后硬期限）；`commitment_history(commitment_id)` 延期历史唯一读取接口（#74 today.view 消费，归属裁断：不得另实现取数口径）；新增 `src/orchestration/today.cr` 纯函数六段视图（当前事项/下一固定承诺——排除今日任务段避免同项两段重复/今日任务/Projection——不落外部日历、计划与实际分列 actual 首版 nil/WorkSession——与 Projection 分别查询首版空集，Pin 写路径归管理面/Inbox）；**容量缺口显式化**——超容量任务按 due_at 序可指认列出并附四操作选项（不静默超载、不自动改期），风险段列 overdue/at_risk。spec 9 例：六段取数、容量缺口、风险段、四操作各留一条可指认历史、改期唯一路径与越权拒绝，及四项 review 整改（to_inbox 后今日任务候选排除 Inbox 态、T29 退回 Inbox 状态边 ready/active/at_risk→dormant——语义文档 §3.2 同步补行、操作↔目标态配对校验防假收口、墙钟截止承诺 reschedule 冻结拒绝 due_wall/due_at 互斥 + 并发守卫含计划时间比较）。按卡面风险条款不交付 UI（渲染与命令接线归 #74）。(#363)
@@ -216,8 +221,4 @@
 ### Documentation
 
 - 设计与开发计划：`docs/design/design.md`、`docs/design/development-plan.md`。
-- 里程碑门禁证据：`docs/design/review/m0-gate.md` ~ `m3-gate.md`。
-
-[Unreleased]: https://github.com/ShiningRay/sebas/compare/v0.2.0...HEAD
-[0.1.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.1.0
-[0.2.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.2.0
+- 里程碑门禁证据：`docs/design/review/m0-gate.md
