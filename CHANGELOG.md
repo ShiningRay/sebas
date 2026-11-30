@@ -5,7 +5,7 @@
 
 ## [Unreleased]
 
-- **承诺与提醒闭环 M5.3 落地：一句话捕获、管理面命令闭集、cron 归位回归锁、文档与端到端主线**（M5.3-WP1–WP4，[#76](https://github.com/ShiningRay/sebas/issues/76)）：一句话捕获（`src/orchestration/capture*.cr`，确定性中文文法五话术族；outcome 缺失即 Rejected 不入库；澄清态必带 missing_fields+clarify_by；T07 补全重判 + `clarify_complete!` 原子补全与 dormant→waiting_condition 矩阵边）——承诺与提醒管理面（`src/admin/commitment_admin.cr`，命令闭集 commitments/checkpoints/deliveries/today.*，IPC 读匿名写认证与 HTTP token 闸 401 双入口同一语义；状态迁移只经矩阵入口越权 409；snooze 必须形成新时间或条件）——cron 归位回归锁（`spec/orchestration/cron_wake_regression_spec.cr` 四例：无双调度/重启不丢/不漏不重/event_id 口径等价旧 cron:<wf>:<next_at_ms>）——端到端主线（`spec/orchestration/commitment_e2e_spec.cr`：创建→唤醒→提醒→静默→完成→关闭未来唤醒，迟到提醒为零）+ 文档落点注记（14-roadmap、06-session-memory §6.4、README）。
+- **承诺与提醒闭环 M5.3 落地：一句话捕获、管理面命令闭集、cron 归位回归锁、文档与端到端主线**（M5.3-WP1–WP4，[#76](https://github.com/ShiningRay/sebas/issues/76)）：一句话捕获（`src/orchestration/capture*.cr`，确定性中文文法五话术族；outcome 缺失即 Rejected 不入库；澄清态必带 missing_fields+clarify_by；T07 补全重判 + `clarify_complete!` 原子补全与 dormant→waiting_condition 矩阵边）——承诺与提醒管理面（`src/admin/commitment_admin.cr`，命令闭集 commitments/checkpoints/deliveries/today.*，IPC 读匿名写认证与 HTTP token 闸 401 双入口同一语义；状态迁移只经矩阵入口越权 409；snooze 必须形成新时间或条件）——cron 归位回归锁（`spec/orchestration/cron_wake_regression_spec.cr` 四例：无双调度/重启不丢/不漏不重/event_id 口径等价旧 cron:<wf>:<next_at_ms>）——端到端主线（`spec/orchestration/commitment_e2e_spec.cr`：创建→唤醒→提醒→静默→完成→关闭未来唤醒，迟到提醒为零）+ 文档落点注记（14-roadmap、06-session-memory §6.4、README）。(#378)
 
 
 ## [0.3.0]
