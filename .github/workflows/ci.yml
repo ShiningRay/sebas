@@ -335,6 +335,9 @@ jobs:
 
       # 全量 docs 跑 verify docs：不限改动文件，防止旧文档劣化。
       # acceptable 级（存档行号锚）不算失败；blocker/must_fix 让退出码非 0。
+      # 位置参数上限 100（Argv.parse optional: 100）——文档总数已破百，一次性
+      # 全传会返回用法错误（无 items，误判通过），分批跑（每批 80 ≤ 上限；
+      # 分批口径与 verify.yml 的 docs gate 同源）。
       - name: Verify docs gate
         shell: bash
         run: |
@@ -344,7 +347,17 @@ jobs:
             echo "::error::docs/ 下没有 markdown 文件，核验无对象"
             exit 1
           fi
-          ruby tools/sebas-process verify docs "${files[@]}"
+          batch=()
+          flush() {
+            [ "${#batch[@]}" -eq 0 ] && return 0
+            ruby tools/sebas-process verify docs "${batch[@]}"
+            batch=()
+          }
+          for file in "${files[@]}"; do
+            batch+=("$file")
+            [ "${#batch[@]}" -eq 80 ] && flush
+          done
+          flush
 
       - name: Verify doc code anchors against source
         shell: bash
