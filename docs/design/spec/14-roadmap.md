@@ -24,6 +24,8 @@
 >
 > **2026-11-30 调整**：M6 追加 M6.6 运行性能基线（#349，7 包 8–16 pd），首批持久 admission 与 FakeProvider 端到端，后续恢复、容量扫描和 fork/join 均纳入 v0.4.0 完成边界。契约见 [runtime-benchmark.md](../proposals/runtime-benchmark.md)，WBS 见 [m6-runtime-benchmark.md](../plan/wbs/m6-runtime-benchmark.md)。
 >
+> **2026-12-01 落地**：M5.3 四包（#73–#76）完成——一句话捕获与 needs_clarification（#374）、承诺与提醒管理面命令闭集 IPC/HTTP 双入口（#375）、cron 归位回归锁（映射层已随 M5.1-WP3 承载，#376）、文档收敛与端到端主线（本包）；CHANGELOG [Unreleased] 收敛为 [0.3.0]，v0.3.0 发版闸在 M5.4-WP1（#77）。端到端主线：`spec/orchestration/commitment_e2e_spec.cr`（创建→唤醒→提醒→静默→完成→关闭未来唤醒）。
+>
 > **2026-11-27 M5 路径追加**：#274 将 `~/.sebas` / `SEBAS_HOME` 纳入 v0.3.0，见 [sebas-home.md](../proposals/sebas-home.md)。验收覆盖默认路径、显式优先级、旧 CWD 配置受限回退、热更新不换数据根，以及三平台测试对真实主目录的隔离；实现承载为 M5.0-WP3，发版门禁为 M5.4-WP1。`persona_file` 当前只有 loader 校验、没有运行期读取消费者，本项只统一校验基准。
 
 排期依据：热更新排 **M1**——「加账号」本身就是热更新组件矩阵的一行（账号增删=监督体 fiber 启停，§11.3），M1 核心验收要求账号数组「加了就生效」，四正交件必须同期落地（Hermes 无热重载的教训是「账号体系与重载割裂则用户必烦」）。插件层排 **M3**——可选模块后置：M0-M2 的扩展需求由 SKILL.md（A7）承接（§12.1 分工），主链路先稳。fork/join 排 **M4**——依赖 §8 协作层既有件（subagent 键先例、信号量、busy-interrupt 取消通道）与调度输入接口冻结（M4.1 开工条件 = 调度 WP1/WP2 已合或 admission/envelope 接口冻结，Q5 裁断）；语义定稿已随 M4.0 完成（[fork-join-semantics.md](../proposals/fork-join-semantics.md) 九问裁断 Q1–Q9）。

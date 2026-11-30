@@ -58,6 +58,7 @@ Sebas takes the opposite stance:
 - **Credentials** — AES-256-GCM vault; master key in the Windows Credential Manager with a
   file fallback on other platforms.
 - **Admin surfaces** — Local HTTP + IPC admin API and a terminal UI (NDJSON).
+- **Commitments & reminders** — One-sentence capture of long-lived intents (dormant / waiting-condition / clarification states); persistent wake schedules with catch-up policies, silent-until-changed checkpoint evaluation, deadline-escalating reminders; admin command set over IPC/HTTP.
 
 ## Requirements
 
