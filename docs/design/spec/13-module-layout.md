@@ -73,8 +73,13 @@ bench/                     # 运行基准 harness 与场景（M6.6，新增目�
   results/                 # 经验收的摘要 JSON；逐事件样本只在固定基准机产物目录，不进 Git
   schema/                  # 版本化结果 schema 与验证入口（具体形状由 WP1 交付）
 src/admin/
+  commitment_admin.cr      # 承诺与提醒管理面（M5.3-WP2）：命令闭集
+                           # commitments.list/get/create/update/pause/snooze/
+                           # complete/cancel、checkpoints/deliveries.list、
+                           # today.view/dayend——IPC/HTTP 双入口同一语义实现；
+                           # 状态迁移只经矩阵入口，snooze 必须形成新时间或条件
   ipc/                     # NDJSON 协议（hello/caps/8MiB 帧，autobot 713ed632 模式）+ reload 命令【§11】
-  http/                    # HTTP API + 回调面 + SSE
+  http/                    # HTTP API + 回调面 + SSE；commitment_http.cr 承诺命令路由（token 闸后）
   tui/                     # TUI（termisu 或自写，避开 AGPL 的 crysterm——旁证 §一.8）
 src/plugins/               # 可选脚本层（§12）：manifest/包校验/registry、进程 runner、JSON-like 协议、
                            # 白名单 capability、精确 hook 索引、watchdog、版本生命周期 service

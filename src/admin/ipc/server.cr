@@ -218,6 +218,10 @@ module Sebas
             io.puts(scheduling_dispatch(io, frame)) # 读命令匿名（语义与 HTTP 一致）
           when "sessions.queue.flush", "config.scheduling.update", "config.scheduling.reset"
             io.puts(authenticated_response(io, frame) { scheduling_dispatch(io, frame) })
+          when "commitments.list", "commitments.get", "checkpoints.list", "deliveries.list",
+               "today.view", "commitments.create", "commitments.update", "commitments.pause",
+               "commitments.snooze", "commitments.complete", "commitments.cancel", "today.dayend"
+            io.puts(commitment_dispatch(io, frame)) # 读写分流在 commitment_dispatch 内（读匿名/写认证）
           when "ping"
             io.puts(ok_response(frame.id, {"pong" => JSON::Any.new(Time.utc.to_rfc3339)}))
           when "system.health"

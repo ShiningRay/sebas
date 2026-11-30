@@ -1,5 +1,7 @@
 require "http/server"
 require "./scheduling_http"
+require "./commitment_http"
+require "../commitment_admin"
 require "json"
 require "../../log"
 require "../../platform/bus/bus"
@@ -14,6 +16,7 @@ module Sebas
     module HTTP
       class Server
         include ::Sebas::Admin::HTTP::SchedulingHTTPMethods
+        include ::Sebas::Admin::HTTP::CommitmentHTTPMethods
         Log = Sebas::Log.for("admin.http")
 
         getter port : Int32
@@ -22,6 +25,8 @@ module Sebas
         setter steer_center : ::Sebas::Sessions::Scheduling::SteerCenter?
         setter hook_handler : (String, String, String? -> Tuple(Int32, String))?
         setter scheduling_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
+        # 承诺与提醒管理面（M5.3-WP2 #74）：语义实现注入（IPC 同一份）
+        setter commitment_admin : ::Sebas::Admin::CommitmentAdmin?
 
         @server : ::HTTP::Server?
         @running = Atomic(Bool).new(false)
@@ -76,6 +81,7 @@ module Sebas
           end
         end
 
+        # ameba:disable Metrics/CyclomaticComplexity — 回调/API/管理面路由分流，分支即入口本身
         private def route(ctx : ::HTTP::Server::Context) : Nil
           path = ctx.request.path
           if path.starts_with?("/hooks/") && ctx.request.method == "POST"
@@ -126,6 +132,7 @@ module Sebas
             return
           end
           return if scheduling_routes(ctx) # 调度管理面（/api/v1 闸后——token 统一，CWE-862）
+          return if commitment_routes(ctx) # 承诺与提醒管理面（同闸后，401 统一）
           route_api(ctx, path)
         end
 

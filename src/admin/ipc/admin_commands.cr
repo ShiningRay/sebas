@@ -2,6 +2,7 @@ require "json"
 require "socket"
 require "./protocol"
 require "../../log"
+require "../commitment_admin"
 
 module Sebas
   module Admin
@@ -213,6 +214,22 @@ module Sebas
           run_id = frame.field("run_id").try(&.as_s?) || ""
           result = @runs_view.try(&.get(run_id))
           result ? ok_response(frame.id, result) : error_response(frame.id, "run not found")
+        end
+
+        # 承诺与提醒管理面（M5.3-WP2 #74）：读命令匿名（语义与 HTTP /api/v1
+        # token 闸后的读一致），写命令认证强制（CWE-306 同口径）；语义实现在
+        # CommitmentAdmin（gateway 注入，IPC/HTTP 双入口同一份）
+        setter commitment_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
+
+        private def commitment_dispatch(io : TCPSocket, frame : Frame) : String
+          if ::Sebas::Admin::CommitmentAdmin::WRITE_COMMANDS.includes?(frame.type.to_s) &&
+             !caller_authenticated?(io)
+            return error_response(frame.id, "#{frame.type} requires an authenticated hello handshake")
+          end
+          handler = @commitment_admin_handler
+          return error_response(frame.id, "#{frame.type} not available: commitment admin 未装配") unless handler
+          code, body = handler.call(frame.type.to_s, ::JSON::Any.new(frame.data))
+          code == 200 || code == 202 ? ok_response(frame.id, JSON.parse(body).as_h) : error_response(frame.id, body)
         end
 
         private def ok_response(id : String?, payload : Hash(String, JSON::Any)) : String
