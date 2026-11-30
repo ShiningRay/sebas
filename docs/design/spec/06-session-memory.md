@@ -40,7 +40,7 @@
   - reset 删 overlay 恢复上一层继承。
   - 在途批次固定 admission 快照，overlay 仅对新批次生效（不重启）。
 - **SSE 事件**（tap 可观测，事件流非权威存储——管理面重连后以持久状态为准）：`batch.collecting/sealed/started/settled/queued`、`steer.accepted/injected/queued/rejected/expired/dispatched`、`config.scheduling.applied/rejected/validated`。
-- **指标**：`metrics.scheduling` 聚合 scheduler 内存计数器（admitted/dispatched/completed/rejected_capacity…）、steer 按状态计数、recovery 批次数；批次时长/静默时长由 session_batches 时间窗与 events 可关联。
+- **指标**：`metrics.scheduling` 聚合 scheduler 内存计数器（admitted/dispatched/completed/rejected_capacity…）、steer 按状态计数、recovery 批次数；SSE tap 只提供可丢弃事件流，不是权威存储。批次阶段墙钟由 `session_batches` 时间窗提供；当前缺 dispatched/settled 字段，精确段耗时由 [runtime-benchmark.md](../proposals/runtime-benchmark.md) 的单调时钟采样补齐。
 - **debounce→queue 一次性收敛**：`sessions.queue.flush` 强制封冻 collecting 桶并立即派发（管理操作，非持久配置）。
 - 执行状态与 WP 拆分：[tracking issue #9](https://github.com/ShiningRay/sebas/issues/9)（WP 子卡 #3–#8）。
 - 本节仅作指针，不复制契约正文；契约变更先改 proposal 文档走 PR，实现合入后由 WP6 同步回写本文。

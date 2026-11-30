@@ -19,19 +19,20 @@
 
 [spec/README.md](spec/README.md) 是章节索引。章号与 `§锚` 保持不变——`design.md §12.11` 指向 [spec/12-plugin-layer.md](spec/12-plugin-layer.md) 的对应小节；**行号锚已全部废弃**。
 
-## 开发计划 `plan/`（18 篇，按节拆自 development-plan.md）
+## 开发计划 `plan/`（19 篇，按节拆自 development-plan.md）
 
 [plan/README.md](plan/README.md) 是总入口，四组：
 
 - `plan/00-baseline.md`：输入与证据基线。
-- `plan/wbs/`：M0–M7 工作包分解，一期一文件。
+- `plan/wbs/`：M0–M8 工作包分解，一期一文件；M6.6 运行基线单列扩展分册。
 - `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
 - 顶层四篇：首迭代、覆盖矩阵、外部依赖。
 
-## 提案 `proposals/`（16 篇）
+## 提案 `proposals/`（17 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
+| [runtime-benchmark.md](proposals/runtime-benchmark.md) | — | 运行性能基线：调度、持久化、恢复、容量与 fork/join（#349 accepted，M6.6） |
 | [ai-code-review-principles.md](proposals/ai-code-review-principles.md) | 124 | AI code review：建议、确定性验证与人工裁决分离（#317 accepted，#319 实施中） |
 | [sebas-home.md](proposals/sebas-home.md) | 109 | `~/.sebas` / `SEBAS_HOME` 应用根目录与测试主目录隔离（#274 accepted-design，M5 待实现） |
 | [interactive-setup.md](proposals/interactive-setup.md) | 228 | 交互式初始化：Provider + Agent + 本地 TUI 首次配置（#145） |
