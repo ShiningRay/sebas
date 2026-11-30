@@ -4,6 +4,7 @@ require "json"
 require "./schema_migrations"
 require "./commitments_store"
 require "./wake_store"
+require "./run_recovery_store"
 require "./expectations_store"
 require "./task_effects_store"
 require "./steer_store"
@@ -464,6 +465,7 @@ module Sebas
         include ::Sebas::Platform::TelegramStoreMethods
         include ::Sebas::Platform::Store::CommitmentStoreMethods
         include ::Sebas::Platform::Store::WakeStoreMethods
+        include ::Sebas::Platform::Store::RunRecoveryStoreMethods
 
         getter db : ::DB::Database
         getter path : Path
