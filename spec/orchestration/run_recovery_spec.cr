@@ -230,6 +230,37 @@ module Sebas
         store.task_result("t-open").to_s.should contain("outcome_unknown")
         store.close
       end
+
+      it "memo 原子认领恰一胜（#350 review 意见①：接管竞态执行权封口）" do
+        store = rr_tmp_store
+        store.memo_insert?("claim:k", "running").should be_true
+        store.memo_insert?("claim:k", "running").should be_false # 已有键：认领失败
+        store.memo_get("claim:k").should eq("running")
+        store.close
+      end
+
+      it "failed memo 拒绝恢复重跑，不重复副作用（#350 review 意见②：崩溃窗口封口）" do
+        store = rr_tmp_store
+        wf = rr_workflow("wf-refuse", [{id: "a0", replay: ""}])
+        run_id = "run:wf-refuse:evt-refuse-1"
+        store.record_intent(run_id, "workflow_run", "wf-refuse")
+        store.finish_intent(run_id, "dispatched")
+        store.create_task(run_id, "run")
+        # 崩溃窗口现场：memo_replace(failed) 已落、fail_task 未及——恢复不得重跑
+        store.memo_put("action:#{run_id}:a0", "failed:boom")
+
+        reopened = ::Sebas::Platform::Store::Store.new(store.path)
+        tool2 = RecoverySideEffectTool.new
+        engine2 = rr_engine(reopened, tool2, ::Sebas::Orchestration::Ledger.new(reopened))
+        engine2.register(wf)
+
+        engine2.resume_interrupted
+        tool2.count.should eq(0) # failed memo 不重跑：副作用零投递
+        reopened.task(run_id).status.should eq("failed")
+        reopened.ledger_replay(run_id).map(&.kind).should contain("action.retry_refused")
+        reopened.close
+        store.close
+      end
     end
   end
 end
