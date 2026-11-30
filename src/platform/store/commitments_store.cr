@@ -202,6 +202,52 @@ module Sebas
           rows
         end
 
+        # 管理面全量列举（M5.3-WP2 #74，可选 state 过滤）：跨 owner 单用户期
+        # 口径，created_at 升序，limit 防全量拖尾
+        def commitments_list(state : String? = nil, limit : Int32 = 200) : Array(CommitmentRow)
+          rows = [] of CommitmentRow
+          if state
+            @db.query(
+              "SELECT #{COMMITMENT_COLUMNS} FROM commitments WHERE state = ? ORDER BY created_at LIMIT ?",
+              state, limit
+            ) do |result_set|
+              result_set.each { rows << read_commitment(result_set) }
+            end
+          else
+            @db.query(
+              "SELECT #{COMMITMENT_COLUMNS} FROM commitments ORDER BY created_at LIMIT ?",
+              limit
+            ) do |result_set|
+              result_set.each { rows << read_commitment(result_set) }
+            end
+          end
+          rows
+        end
+
+        # 意图的投递历史（管理面 deliveries.list 过滤口径），created_at 升序
+        def deliveries_for(commitment_id : String) : Array(DeliveryRow)
+          rows = [] of DeliveryRow
+          @db.query(
+            "SELECT #{DELIVERY_COLUMNS} FROM notification_deliveries WHERE commitment_id = ? ORDER BY created_at",
+            commitment_id
+          ) do |result_set|
+            result_set.each { rows << read_delivery(result_set) }
+          end
+          rows
+        end
+
+        # 投递清单（管理面 deliveries.list 无过滤口径），created_at 升序带上限
+        def deliveries_recent(limit : Int32 = 200) : Array(DeliveryRow)
+          rows = [] of DeliveryRow
+          @db.query(
+            "SELECT #{DELIVERY_COLUMNS} FROM notification_deliveries ORDER BY created_at LIMIT ?",
+            limit
+          ) do |result_set|
+            result_set.each { rows << read_delivery(result_set) }
+          end
+          rows
+        end
+
         # 按 owner 列举（可选 state 过滤），created_at 升序
         def commitments_by_owner(owner : String, state : String? = nil) : Array(CommitmentRow)
           rows = [] of CommitmentRow

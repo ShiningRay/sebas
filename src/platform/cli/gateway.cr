@@ -9,6 +9,7 @@ require "./gateway_secrets"
 require "./gateway_telegram"
 require "../../channels/email/adapter"
 require "../../admin/http/server"
+require "../../admin/commitment_admin"
 require "../bus/bus"
 require "../store/store"
 require "../../agents/pool"
@@ -69,6 +70,7 @@ module Sebas
 
         Log = Sebas::Log.for("gateway")
 
+        getter commitment_admin : Admin::CommitmentAdmin
         getter config : Config::Config
         getter store : Store::Store
         getter bus : Bus::Bus
@@ -154,6 +156,10 @@ module Sebas
             &->trigger_reload)
           @ipc.approvals_center = @approvals
           @ipc.fork_handler = ->(payload : JSON::Any) { handle_fork_command(payload) }
+          # 承诺与提醒管理面（M5.3-WP2 #74）：IPC/HTTP 双入口同一语义实现
+          commitment_admin = Admin::CommitmentAdmin.new(@store)
+          @commitment_admin = commitment_admin
+          @ipc.commitment_admin_handler = ->(command : String, params : JSON::Any) { commitment_admin.handle(command, params) }
           wire_steer_handler
           http_cfg = @config.gateway.http
           @http = Admin::HTTP::Server.new(@channels, @ipc.tap,
@@ -161,6 +167,7 @@ module Sebas
             http_cfg.try(&.auth) || "token", ENV["SEBAS_HTTP_TOKEN"]?,
             lifecycle: @lifecycle_store,
             &->trigger_reload)
+          @http.commitment_admin = @commitment_admin
           @store.recover!
           Sessions::Scheduling::Recovery.recover_stale(@store)
           @steer_center.recover_unconfirmed

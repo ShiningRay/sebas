@@ -1,0 +1,330 @@
+require "json"
+require "../log"
+require "../platform/store/store"
+require "../orchestration/capture"
+require "../orchestration/capture_clarification"
+require "../orchestration/today"
+
+# 承诺与提醒管理面（M5.3-WP2 #74，commitments-calendar-integration.md §1–§5、§9）：
+# IPC 与 HTTP 双入口**同一语义实现**（scheduling_admin 同款注入模式）——
+# 本类只产 (code, body)，两个入口各自负责认证闸与传输封装。
+#
+# 命令集闭集（卡面风险条款：新增走后续包）：
+#   读：commitments.list/get、checkpoints.list、deliveries.list、today.view
+#   写：commitments.create/update/pause/snooze/complete/cancel、today.dayend
+#
+# 归属边界（卡面）：Today 取数/排序/容量缺口与四操作语义归 #72（TodayView +
+# store.day_end_operation!），本类只做命令暴露与渲染接线；延期历史读
+# commitment_history 只读展示。状态迁移一律走转移矩阵唯一入口
+# transition_commitment!/day_end_operation!——越权迁移自然被拒（卡面验收）。
+#
+# 纪律：snooze 必须形成新时间或条件（§3.3「不是暂时隐藏」）——两者皆缺即拒；
+# next_wake_at 必须可解析且在未来。update 不触碰 state（状态只经矩阵入口）。
+module Sebas
+  module Admin
+    class CommitmentAdmin
+      Log = ::Sebas::Log.for("admin.commitments")
+
+      READ_COMMANDS = %w[commitments.list commitments.get checkpoints.list
+        deliveries.list today.view]
+      WRITE_COMMANDS = %w[commitments.create commitments.update commitments.pause
+        commitments.snooze commitments.complete commitments.cancel
+        today.dayend]
+      # 创建入口四态（语义 §3.2 T01–T04）
+      CREATE_STATES = %w[dormant needs_clarification waiting_condition ready]
+
+      getter store : ::Sebas::Platform::Store::Store
+
+      def initialize(@store : ::Sebas::Platform::Store::Store)
+      end
+
+      # 统一入口：返回 (HTTP 语义状态码, JSON body)；IPC 侧 200/202 → ok_response
+      # 命令表分发，分支即命令本身（同 IPC dispatch 口径）
+      # ameba:disable Metrics/CyclomaticComplexity
+      def handle(command : String, params : JSON::Any) : Tuple(Int32, String)
+        case command
+        when "commitments.list"   then list(params)
+        when "commitments.get"    then get(params)
+        when "commitments.create" then create(params)
+        when "commitments.update" then update(params)
+        when "commitments.pause"  then set_paused(params, true)
+        when "commitments.snooze" then snooze(params)
+        when "commitments.complete", "commitments.cancel"
+          finish(params, command == "commitments.complete" ? "completed" : "cancelled")
+        when "checkpoints.list" then checkpoints(params)
+        when "deliveries.list"  then deliveries(params)
+        when "today.view"       then today_view(params)
+        when "today.dayend"     then dayend(params)
+        else
+          {400, %({"error": "unknown command: #{command}"})}
+        end
+      rescue ex : ::Sebas::Platform::Store::StoreError
+        {409, %({"error": #{ex.message.to_s.inspect}})}
+      rescue ex : ArgumentError
+        {400, %({"error": #{ex.message.to_s.inspect}})}
+      end
+
+      # ---- 读命令 ----
+
+      private def list(params : JSON::Any) : Tuple(Int32, String)
+        state = param_s(params, "state")
+        rows = store.commitments_list(state)
+        {200, {commitments: rows.map { |row| row_json(row) }}.to_json}
+      end
+
+      private def get(params : JSON::Any) : Tuple(Int32, String)
+        row = store.commitment?(param_s(params, "id").to_s)
+        row ? {200, {commitment: row_json(row)}.to_json} : {404, %({"error": "commitment not found"})}
+      end
+
+      private def checkpoints(params : JSON::Any) : Tuple(Int32, String)
+        id = param_s(params, "commitment_id").to_s
+        store.commitment?(id) || return {404, %({"error": "commitment not found"})}
+        rows = store.checkpoints_for(id).map { |chk| checkpoint_json(chk) }
+        {200, {checkpoints: rows}.to_json}
+      end
+
+      private def deliveries(params : JSON::Any) : Tuple(Int32, String)
+        id = param_s(params, "commitment_id")
+        rows = id ? store.deliveries_for(id) : store.deliveries_recent
+        {200, {deliveries: rows.map { |dlv| delivery_json(dlv) }}.to_json}
+      end
+
+      private def today_view(params : JSON::Any) : Tuple(Int32, String)
+        owner = param_s(params, "owner") || "user"
+        capacity = param_i(params, "capacity") || 1
+        view = ::Sebas::Orchestration::TodayView.build(store.commitments_by_owner(owner), Time.utc, capacity)
+        fixed = view.next_fixed
+        {200, {
+          current:       view.current.map { |row| row_json(row) },
+          next_fixed:    fixed ? row_json(fixed) : JSON::Any.new(nil),
+          tasks:         view.tasks.map { |row| row_json(row) },
+          projections:   view.projections.map { |proj| JSON::Any.new({commitment_id: proj.commitment_id, planned_window: proj.planned_window, actual: proj.actual}.to_json) },
+          work_sessions: view.work_sessions.map { |proj| JSON::Any.new({commitment_id: proj.commitment_id, planned_window: proj.planned_window, actual: proj.actual}.to_json) },
+          inbox:         view.inbox.map { |row| row_json(row) },
+          risks:         view.risks.map { |risk| JSON::Any.new(risk) },
+        }.to_json}
+      end
+
+      # ---- 写命令 ----
+
+      private def create(params : JSON::Any) : Tuple(Int32, String)
+        outcome = param_s(params, "outcome")
+        return {400, %({"error": "outcome is required"})} if outcome.nil? || outcome.empty?
+        state = param_s(params, "state") || "dormant"
+        return {400, %({"error": "state must be a creation state (#{CREATE_STATES.join("/")})"})} unless CREATE_STATES.includes?(state)
+        wake = param_s(params, "next_wake_at")
+        if wake
+          parsed = parse_instant(wake)
+          return {400, %({"error": "next_wake_at must be an RFC3339 instant"})} unless parsed
+        end
+        draft = ::Sebas::Orchestration::CommitmentCapture::Draft.new(
+          outcome: outcome, source: param_s(params, "source") || "管理面手工创建",
+          owner: param_s(params, "owner") || "user", state: state,
+          due_at: param_s(params, "due_at"), prepare_window: param_s(params, "prepare_window"),
+          completion_condition: param_s(params, "completion_condition"),
+          followup_policy: param_s(params, "followup_policy"),
+          missing_fields: nil, clarify_by: nil,
+          next_wake_at: wake, ambiguous_local_time: false
+        )
+        applier = ::Sebas::Orchestration::CommitmentCapture::Applier.new(store)
+        row = applier.capture(draft, "cmt:#{Random::Secure.hex(8)}", Time.utc)
+        {200, {commitment: row_json(row)}.to_json}
+      rescue ex : ArgumentError
+        {400, %({"error": #{ex.message.to_s.inspect}})}
+      end
+
+      # 字段更新（不触碰 state 列——状态只经矩阵入口，卡面验收「越权状态迁移被拒」
+      # 的对偶：无 update 改态路径）。paused 允许显式回 false（解除暂停）。
+      private def update(params : JSON::Any) : Tuple(Int32, String)
+        row = store.commitment?(param_s(params, "id").to_s)
+        row || return {404, %({"error": "commitment not found"})}
+        merged = row.class.new(
+          id: row.id,
+          outcome: param_s(params, "outcome") || row.outcome,
+          source: param_s(params, "source") || row.source,
+          owner: row.owner, state: row.state,
+          due_at: params["due_at"]?.try(&.as_s?) || row.due_at,
+          prepare_window: params["prepare_window"]?.try(&.as_s?) || row.prepare_window,
+          due_wall: row.due_wall, due_tz: row.due_tz,
+          completion_condition: params["completion_condition"]?.try(&.as_s?) || row.completion_condition,
+          followup_policy: params["followup_policy"]?.try(&.as_s?) || row.followup_policy,
+          remind_policy: params["remind_policy"]?.try(&.as_s?) || row.remind_policy,
+          plan_version: row.plan_version,
+          paused: params["paused"]?.try(&.as_bool?) || row.paused,
+          missing_fields: row.missing_fields, clarify_by: row.clarify_by,
+          next_wake_at: params["next_wake_at"]?.try(&.as_s?) || row.next_wake_at,
+          wake_anchor_stale: row.wake_anchor_stale, ambiguous_local_time: row.ambiguous_local_time,
+          created_at: row.created_at, updated_at: Time.utc.to_rfc3339
+        )
+        store.update_commitment(merged)
+        {200, {commitment: row_json(store.commitment(row.id))}.to_json}
+      end
+
+      private def set_paused(params : JSON::Any, paused : Bool) : Tuple(Int32, String)
+        row = store.commitment?(param_s(params, "id").to_s)
+        row || return {404, %({"error": "commitment not found"})}
+        store.update_commitment(rebuilt(row, state: row.state, paused: paused))
+        {200, {commitment: row_json(store.commitment(row.id))}.to_json}
+      end
+
+      # snooze（§3.3）：必须形成新时间或条件，不接受「隐藏」——两者皆缺 400；
+      # next_wake_at 须可解析且在未来（过去的时刻不是「新时间」）
+      private def snooze(params : JSON::Any) : Tuple(Int32, String)
+        row = store.commitment?(param_s(params, "id").to_s)
+        row || return {404, %({"error": "commitment not found"})}
+        wake_raw = param_s(params, "next_wake_at")
+        condition = param_s(params, "condition")
+        return {400, %({"error": "snooze requires next_wake_at (future) or condition; hiding is not allowed"})} if wake_raw.nil? && condition.nil?
+        wake = wake_raw.try { |raw| parse_instant(raw) }
+        return {400, %({"error": "next_wake_at must be an RFC3339 instant"})} if wake_raw && wake.nil?
+        return {400, %({"error": "next_wake_at must be in the future"})} if wake && wake <= Time.utc
+        store.update_commitment(rebuilt(row, state: row.state, paused: row.paused,
+          next_wake_at: wake.try(&.to_rfc3339) || row.next_wake_at,
+          followup_policy: merge_condition(row.followup_policy, condition)))
+        {200, {commitment: row_json(store.commitment(row.id))}.to_json}
+      end
+
+      private def finish(params : JSON::Any, to_state : String) : Tuple(Int32, String)
+        id = param_s(params, "id").to_s
+        store.commitment?(id) || return {404, %({"error": "commitment not found"})}
+        row = store.transition_commitment!(id, to_state)
+        {200, {commitment: row_json(row)}.to_json}
+      end
+
+      # 日终四操作入口（语义归 #72 的 day_end_operation!；narrow 的范围语义按
+      # 其口径先经 update_commitment 承载新 completion_condition，再记历史）
+      private def dayend(params : JSON::Any) : Tuple(Int32, String)
+        id = param_s(params, "id").to_s
+        op = param_s(params, "op").to_s
+        current = store.commitment?(id)
+        current || return {404, %({"error": "commitment not found"})}
+        return {400, %({"error": "op must be one of complete/reschedule/narrow/to_inbox"})} unless {"complete", "reschedule", "narrow", "to_inbox"}.includes?(op)
+        # 目标态按 day_end_operation! 的 expected_target 配对口径：complete→
+        # completed、to_inbox→dormant、narrow/reschedule 自环保活（当前态）
+        live = current || raise ::Sebas::Platform::Store::StoreError.new("unknown commitment #{id}")
+        target = case op
+                 when "complete" then "completed"
+                 when "to_inbox" then "dormant"
+                 else                 live.state
+                 end
+        if op == "narrow" && (cond = param_s(params, "completion_condition"))
+          store.update_commitment(rebuilt(live, state: live.state,
+            paused: live.paused, completion_condition: cond))
+        end
+        updated = store.day_end_operation!(id, op, target,
+          new_planned_at: param_s(params, "new_planned_at"), reason: param_s(params, "reason"))
+        {200, {commitment: row_json(updated), history: store.commitment_history(id).map { |transition| transition_json(transition) }}.to_json}
+      end
+
+      # ---- JSON 形状 ----
+
+      private def row_json(row : ::Sebas::Platform::Store::CommitmentRow) : JSON::Any
+        JSON::Any.new({
+          "id"                   => JSON::Any.new(row.id),
+          "outcome"              => JSON::Any.new(row.outcome),
+          "source"               => JSON::Any.new(row.source),
+          "owner"                => JSON::Any.new(row.owner),
+          "state"                => JSON::Any.new(row.state),
+          "due_at"               => JSON::Any.new(row.due_at),
+          "prepare_window"       => JSON::Any.new(row.prepare_window),
+          "completion_condition" => JSON::Any.new(row.completion_condition),
+          "followup_policy"      => JSON::Any.new(row.followup_policy),
+          "paused"               => JSON::Any.new(row.paused),
+          "missing_fields"       => JSON::Any.new(row.missing_fields),
+          "clarify_by"           => JSON::Any.new(row.clarify_by),
+          "next_wake_at"         => JSON::Any.new(row.next_wake_at),
+          "created_at"           => JSON::Any.new(row.created_at),
+          "updated_at"           => JSON::Any.new(row.updated_at),
+        }.as(Hash(String, JSON::Any)))
+      end
+
+      private def checkpoint_json(c : ::Sebas::Platform::Store::CheckpointRow) : JSON::Any
+        JSON::Any.new({
+          "id"              => JSON::Any.new(c.id),
+          "commitment_id"   => JSON::Any.new(c.commitment_id),
+          "reason"          => JSON::Any.new(c.reason),
+          "condition"       => JSON::Any.new(c.condition),
+          "context_version" => JSON::Any.new(c.context_version),
+          "result"          => JSON::Any.new(c.result),
+          "next_action"     => JSON::Any.new(c.next_action),
+          "evaluated_at"    => JSON::Any.new(c.evaluated_at),
+        }.as(Hash(String, JSON::Any)))
+      end
+
+      private def delivery_json(d : ::Sebas::Platform::Store::DeliveryRow) : JSON::Any
+        JSON::Any.new({
+          "id"             => JSON::Any.new(d.id),
+          "reminder_id"    => JSON::Any.new(d.reminder_id),
+          "commitment_id"  => JSON::Any.new(d.commitment_id),
+          "trigger_reason" => JSON::Any.new(d.trigger_reason),
+          "plan_version"   => JSON::Any.new(d.plan_version),
+          "channel"        => JSON::Any.new(d.channel),
+          "state"          => JSON::Any.new(d.state),
+          "sent_at"        => JSON::Any.new(d.sent_at),
+          "created_at"     => JSON::Any.new(d.created_at),
+        }.as(Hash(String, JSON::Any)))
+      end
+
+      private def transition_json(t : ::Sebas::Platform::Store::CommitmentTransitionRow) : JSON::Any
+        JSON::Any.new({
+          "op"             => JSON::Any.new(t.op),
+          "from_state"     => JSON::Any.new(t.from_state),
+          "to_state"       => JSON::Any.new(t.to_state),
+          "old_planned_at" => JSON::Any.new(t.old_planned_at),
+          "new_planned_at" => JSON::Any.new(t.new_planned_at),
+          "reason"         => JSON::Any.new(t.reason),
+          "operated_at"    => JSON::Any.new(t.operated_at),
+        }.as(Hash(String, JSON::Any)))
+      end
+
+      # ---- 参数与小工具 ----
+
+      private def param_s(params : JSON::Any, key : String) : String?
+        return unless params.as_h?
+        params[key]?.try(&.as_s?)
+      end
+
+      private def param_i(params : JSON::Any, key : String) : Int32?
+        return unless params.as_h?
+        params[key]?.try(&.as_i?).try(&.to_i32)
+      end
+
+      private def parse_instant(s : String) : Time?
+        Time.parse_rfc3339(s)
+      rescue
+        nil
+      end
+
+      # CommitmentRow 不可变 record 的字段覆写（record 无 copy-with）：显式全列
+      # 重建，state 恒由调用方显式给（本类不提供经 update 的改态路径）
+      private def rebuilt(row : ::Sebas::Platform::Store::CommitmentRow, state : String,
+                          paused : Bool, next_wake_at : String? = row.next_wake_at,
+                          followup_policy : String? = row.followup_policy,
+                          completion_condition : String? = row.completion_condition,
+                          due_at : String? = row.due_at,
+                          prepare_window : String? = row.prepare_window) : ::Sebas::Platform::Store::CommitmentRow
+        ::Sebas::Platform::Store::CommitmentRow.new(
+          id: row.id, outcome: row.outcome, source: row.source, owner: row.owner,
+          state: state, due_at: due_at, prepare_window: prepare_window,
+          due_wall: row.due_wall, due_tz: row.due_tz,
+          completion_condition: completion_condition,
+          followup_policy: followup_policy, remind_policy: row.remind_policy,
+          plan_version: row.plan_version, paused: paused,
+          missing_fields: row.missing_fields, clarify_by: row.clarify_by,
+          next_wake_at: next_wake_at, wake_anchor_stale: row.wake_anchor_stale,
+          ambiguous_local_time: row.ambiguous_local_time,
+          created_at: row.created_at, updated_at: Time.utc.to_rfc3339
+        )
+      end
+
+      private def merge_condition(policy : String?, condition : String?) : String?
+        return policy if condition.nil?
+        h = policy ? JSON.parse(policy).as_h : Hash(String, JSON::Any).new
+        h["condition"] = JSON::Any.new(condition)
+        h["kind"] = JSON::Any.new("wait") unless h.has_key?("kind")
+        h.to_json
+      end
+    end
+  end
+end
