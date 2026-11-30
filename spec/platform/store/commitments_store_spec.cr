@@ -220,5 +220,43 @@ module Sebas
         end
       end
     end
+
+    it "clarify_complete! 原子迁移+清缺：from 守卫与矩阵越权拒绝（#73）" do
+      store = commitment_store("clarify-complete")
+      row = commitment_row("cs-cl1", "needs_clarification",
+        missing_fields: ["followup_basis"].to_json, clarify_by: "2026-12-07T12:00:00Z")
+      store.insert_commitment(row)
+      done = commitment_row("cs-cl1", "dormant",
+        missing_fields: nil, clarify_by: nil, next_wake_at: "2026-12-15T09:00:00Z",
+        updated_at: "2026-11-30T01:00:00Z")
+      updated = store.clarify_complete!("needs_clarification", done)
+      updated.state.should eq("dormant")
+      updated.missing_fields.should be_nil
+      updated.clarify_by.should be_nil
+      updated.next_wake_at.should eq("2026-12-15T09:00:00Z")
+      # from 不符 → 拒（guarded UPDATE：行已迁移）
+      expect_raises(::Sebas::Platform::Store::StoreError, "已被他处迁移") do
+        store.clarify_complete!("needs_clarification", done)
+      end
+      # 矩阵越权 → 拒（needs_clarification → active 无此边）
+      bad = commitment_row("cs-cl2", "needs_clarification",
+        missing_fields: ["followup_basis"].to_json, clarify_by: "2026-12-07T12:00:00Z")
+      store.insert_commitment(bad)
+      bad_done = commitment_row("cs-cl2", "active",
+        missing_fields: nil, clarify_by: nil, updated_at: "2026-11-30T01:00:00Z")
+      expect_raises(::Sebas::Platform::Store::StoreError, "不在转移矩阵") do
+        store.clarify_complete!("needs_clarification", bad_done)
+      end
+      store.close
+    end
+
+    it "转移矩阵补 dormant → waiting_condition 边（T07/T08 暂缓路径，#374 review ③）" do
+      store = commitment_store("t07-edge")
+      row = commitment_row("cs-t07", "dormant")
+      store.insert_commitment(row)
+      updated = store.transition_commitment!("cs-t07", "waiting_condition")
+      updated.state.should eq("waiting_condition")
+      store.close
+    end
   end
 end

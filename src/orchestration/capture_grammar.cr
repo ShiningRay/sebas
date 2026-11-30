@@ -50,7 +50,9 @@ module Sebas
         m = first_date_match(text)
         return unless m
         local = tz ? now.in(tz) : now
-        ScannedDate.new(build_wall(m, local), Range.new(m.begin(0), m.end(0)))
+        wall = build_wall(m, local)
+        raise ArgumentError.new("日历日期不存在：#{m[0]}") unless ::Sebas::Platform::TimeSemantics.valid_wall?(wall)
+        ScannedDate.new(wall, Range.new(m.begin(0), m.end(0)))
       rescue ArgumentError
         nil
       end
@@ -59,7 +61,9 @@ module Sebas
       private def self.scan_date(text : String, now : Time, tz : Time::Location?) : ::Sebas::Platform::TimeSemantics::LocalWall?
         m = first_date_match(text)
         return unless m
-        build_wall(m, tz ? now.in(tz) : now)
+        wall = build_wall(m, tz ? now.in(tz) : now)
+        raise ArgumentError.new("日历日期不存在：#{m[0]}") unless ::Sebas::Platform::TimeSemantics.valid_wall?(wall)
+        wall
       rescue ArgumentError
         nil
       end
@@ -95,9 +99,9 @@ module Sebas
           year, month, day = infer_year(local, cn!(m[1], text), 1)
           wall(year, month, day)
         elsif text.starts_with?("下周") && m[1]?
-          shift_wall(local, 7 + wd!(m[1], text) - 1)
+          shift_wall(next_monday(local), wd!(m[1], text) - 1)
         elsif text.starts_with?("下周")
-          shift_wall(local, 7)
+          shift_wall(next_monday(local), 0)
         else
           off = RELATIVE_OFFSETS[text]? || raise ArgumentError.new("相对日期无法解析：#{text}")
           shift_wall(local, off)
@@ -123,9 +127,18 @@ module Sebas
         {year, month, day}
       end
 
+      # 日历推进：以当地日期字段的 UTC 正午为锚平移整天数——DST 变迁日
+      # instant 加 24h 会落到次日 00:30 等错位墙钟（#374 review ⑨）
       private def self.shift_wall(local : Time, days : Int32) : ::Sebas::Platform::TimeSemantics::LocalWall
-        t = local + days.days
+        t = ::Time.utc(local.year, local.month, local.day, 12) + days.days
         wall(t.year, t.month, t.day)
+      end
+
+      # 本地日所在周的下一周一（周一为一周起点）：同样走 UTC 正午锚，
+      # 回退到本周一再整周推进，DST 变迁不错日
+      private def self.next_monday(local : Time) : Time
+        back_to_monday = 1 - local.day_of_week.to_i
+        ::Time.utc(local.year, local.month, local.day, 12) + (back_to_monday + 7).days
       end
 
       private def self.wall(year : Int32, month : Int32, day : Int32) : ::Sebas::Platform::TimeSemantics::LocalWall

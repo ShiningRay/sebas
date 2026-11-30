@@ -135,6 +135,16 @@ module Sebas
         primary
       end
 
+      # 字段合法性快速判定（不解析时区）：供捕获扫描边界提前拒绝非法日历日期
+      # （如 2月30日），避免错误迟至 resolve_wall 的 validate! 才暴露、逃出
+      # 调用方扫描 rescue（#374 review ④）。
+      def self.valid_wall?(w : LocalWall) : Bool
+        validate!(w)
+        true
+      rescue ArgumentError
+        false
+      end
+
       # 全天 DATE 的当日开始锚：归属时区当日语义下的 00:00（严格解析——
       # 午夜恰逢缺口的时区同样拒绝并要求用户选择，不平移）。
       def self.day_anchor(d : LocalDate, tz : Time::Location) : Time

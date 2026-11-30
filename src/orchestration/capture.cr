@@ -122,12 +122,14 @@ module Sebas
         policy = {"kind": "weekly", "weekday": weekday}.to_json
         if tz.nil?
           return clarify_result(text, target, ["timezone"], owner, now,
-            "周期检查需时区换算下一检查点，无法定时区")
+            "周期检查需时区换算下一检查点，无法定时区",
+            followup_policy: policy, completion_condition: completion)
         end
         resolved = resolve_wake(next_weekday_wall(now, tz, weekday), tz)
         if resolved.nil?
           return clarify_result(text, target, ["attention_at"], owner, now,
-            "下一检查点恰逢 DST 缺口，需用户选择时刻")
+            "下一检查点恰逢 DST 缺口，需用户选择时刻",
+            followup_policy: policy, completion_condition: completion)
         end
         draft = Draft.new(
           outcome: target, source: text, owner: owner, state: "dormant",
@@ -186,7 +188,12 @@ module Sebas
       # due_wall（提醒日期非硬截止，见模块注）；文法覆盖 明年/后年/今年X月X日、
       # X月（年推断：已过则取明年）、下周W、下周、明天/后天/大后天。
       def self.date_rule(text : String, now : Time, tz : Time::Location?, owner : String) : Result?
-        scanned = scan_date_full(text, now, tz)
+        # 提醒日期优先取首个行动标记之前的短语——行动子句内的日期
+        # （「明天提醒我预约明年三月的体检」中的明年三月）不得覆盖提醒日期；
+        # 标记前无日期再全文扫描（「提醒我明天喝水」形态）
+        first_marker = MARKERS.compact_map { |marker| text.index(marker) }.min?
+        scanned = first_marker ? scan_date_full(text[0, first_marker], now, tz) : nil
+        scanned ||= scan_date_full(text, now, tz)
         return unless scanned
         outcome = outcome_from(text[scanned.range.end..])
         return unless outcome
@@ -213,7 +220,14 @@ module Sebas
       def self.immediate_rule(text : String, now : Time, owner : String) : Result?
         m = text.match(/(?:现在|马上|立即)[^。，；]{0,6}?(提醒我|帮我|开始|执行|行动)/)
         return unless m
-        outcome = outcome_from(text) || m[1]
+        outcome = outcome_from(text)
+        unless outcome
+          # 标记本身不是 outcome（outcome 是期望结果不是提示词）：从命中
+          # 标记之后提取行动子句（「现在开始整理账单」→ 整理账单）；
+          # 子句为空（「现在提醒我。」）落兜底 Rejected
+          outcome = text[m.end(1)..].split(/[。，,；!！?？]/).first?.to_s.strip.presence
+        end
+        return unless outcome
         draft = Draft.new(
           outcome: outcome, source: text, owner: owner, state: "ready",
           due_at: nil, prepare_window: nil, completion_condition: nil,
@@ -240,11 +254,14 @@ module Sebas
       # T02 澄清草稿：state=needs_clarification，missing_fields + clarify_by
       # 必带（DB CHECK 同源）；不排唤醒（补全后经 T07 重判再定）。
       def self.clarify_result(text : String, outcome : String, missing : Array(String),
-                              owner : String, now : Time, reason : String) : Result
+                              owner : String, now : Time, reason : String,
+                              followup_policy : String? = nil,
+                              completion_condition : String? = nil) : Result
         clarify_by = (now + DEFAULT_CLARIFY_DAYS.days).to_rfc3339
         draft = Draft.new(
           outcome: outcome, source: text, owner: owner, state: "needs_clarification",
-          due_at: nil, prepare_window: nil, completion_condition: nil, followup_policy: nil,
+          due_at: nil, prepare_window: nil,
+          completion_condition: completion_condition, followup_policy: followup_policy,
           missing_fields: missing, clarify_by: clarify_by,
           next_wake_at: nil, ambiguous_local_time: false
         )

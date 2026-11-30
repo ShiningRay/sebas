@@ -187,9 +187,12 @@ module Sebas
       applier.capture(cap_draft(r), "cmt:u1", CAP_NOW)
       row = store.commitment("cmt:u1")
       updated = applier.complete_clarification(row,
-        CAP_BASIS.new(attention_at: ::Time.utc(2026, 12, 15, 9), condition: nil), CAP_NOW + 1.days)
+        CAP_BASIS.new(attention_at: ::Time.utc(2026, 12, 15, 9), condition: nil,
+          due_at: "2026-12-20T01:00:00Z", prepare_window: "1209600"), CAP_NOW + 1.days)
       updated.state.should eq("dormant")
       updated.next_wake_at.should eq("2026-12-15T09:00:00Z")
+      updated.due_at.should eq("2026-12-20T01:00:00Z")
+      updated.prepare_window.should eq("1209600")
       updated.missing_fields.should be_nil
       updated.clarify_by.should be_nil
       # 不新建：仍是一行
@@ -199,15 +202,16 @@ module Sebas
     it "T07 补全：条件给出 → waiting_condition 优先；关注时间已到 → ready" do
       store = cap_tmp_store
       applier = CAP_APPLIER.new(store)
-      r = cap_parse("会议前两周帮我检查材料。")
-      applier.capture(cap_draft(r), "cmt:u2", CAP_NOW)
-      row = store.commitment("cmt:u2")
-      updated = applier.complete_clarification(row,
+      row = cap_commitment("cmt:u2", missing: ["followup_basis"].to_json,
+        clarify_by: "2026-12-07T12:00:00Z")
+      store.insert_commitment(row)
+      updated = applier.complete_clarification(store.commitment("cmt:u2"),
         CAP_BASIS.new(attention_at: nil, condition: "会议日程已发出"), CAP_NOW + 1.days)
       updated.state.should eq("waiting_condition")
       # 另一张澄清卡，关注时间已到（≤ now）= 立即可行动 → ready（T04）
-      r2 = cap_parse("会议前两周帮我检查材料。")
-      applier.capture(cap_draft(r2), "cmt:u2b", CAP_NOW)
+      row2 = cap_commitment("cmt:u2b", missing: ["followup_basis"].to_json,
+        clarify_by: "2026-12-07T12:00:00Z")
+      store.insert_commitment(row2)
       now_ready = applier.complete_clarification(store.commitment("cmt:u2b"),
         CAP_BASIS.new(attention_at: ::Time.utc(2026, 12, 1, 9), condition: nil), CAP_NOW + 1.days)
       now_ready.state.should eq("ready")
@@ -225,7 +229,7 @@ module Sebas
           CAP_BASIS.new(attention_at: ::Time.utc(2026, 12, 20, 9), condition: nil), CAP_NOW + 8.days)
       end
       # 关注时间晚于硬截止 → 拒（兜底一致性）
-      overdue_row = cap_commitment("cmt:u4", missing: ["event_at"].to_json,
+      overdue_row = cap_commitment("cmt:u4", missing: ["followup_basis"].to_json,
         clarify_by: "2026-12-07T12:00:00Z", due_at: "2026-12-10T01:00:00Z")
       store.insert_commitment(overdue_row)
       expect_raises(ArgumentError, "晚于硬截止") do
@@ -244,16 +248,100 @@ module Sebas
     end
 
     it "T07 重判不越转移矩阵（fail-closed）" do
-      c = cap_commitment("cmt:u6", missing: ["event_at"].to_json,
+      c = cap_commitment("cmt:u6", missing: ["followup_basis"].to_json,
         clarify_by: "2026-12-07T12:00:00Z")
       d = CAPTURE.clarify_target(c, CAP_BASIS.new(attention_at: ::Time.utc(2026, 12, 15, 9), condition: nil), CAP_NOW)
       d.ok.should be_true
       d.state.should eq("dormant")
       # clarify_by 缺失的澄清态行：无期限可拒，仍按依据重判（首版不猜期限）
-      no_cb = cap_commitment("cmt:u7", missing: ["event_at"].to_json, clarify_by: nil)
+      no_cb = cap_commitment("cmt:u7", missing: ["followup_basis"].to_json, clarify_by: nil)
       d2 = CAPTURE.clarify_target(no_cb, CAP_BASIS.new(attention_at: nil, condition: nil, immediate: true), CAP_NOW)
       d2.ok.should be_true
       d2.state.should eq("ready")
+    end
+
+    it "条件优先前先做硬截止校验（review ②）" do
+      c = cap_commitment("cmt:t2", missing: ["followup_basis"].to_json,
+        clarify_by: "2026-12-07T12:00:00Z", due_at: "2026-12-10T01:00:00Z")
+      d = CAPTURE.clarify_target(c,
+        CAP_BASIS.new(attention_at: ::Time.utc(2026, 12, 11, 9), condition: "报价已收到"), CAP_NOW)
+      d.ok.should be_false
+      d.reason.should contain("晚于硬截止")
+    end
+
+    it "日期短语在行动子句内时以标记前提醒日期为准（review ⑦）" do
+      d = cap_draft(cap_parse("明天提醒我预约明年三月的体检。"))
+      d.state.should eq("dormant")
+      d.outcome.should eq("预约明年三月的体检")
+      d.next_wake_at.should eq("2026-12-01T01:00:00Z") # 明天，而非行动子句里的明年三月
+    end
+
+    it "下周X 以下一自然周为基准：周中捕获落次周同几（review ⑧）" do
+      tue = ::Time.utc(2026, 12, 1, 3, 0, 0) # 上海周二 11:00
+      cap_draft(cap_parse("下周五提醒我还书。", CAP_TZ, tue)).next_wake_at
+        .should eq("2026-12-11T01:00:00Z") # 次周五 12-11，而非 12-12
+    end
+
+    it "DST 变迁日按当地日历推进次日（review ⑨）" do
+      ny = ::Time::Location.load("America/New_York")
+      before = ::Time.utc(2025, 3, 9, 4, 30) # 当地 3月8日 23:30 EST，凌晨切 EDT
+      cap_draft(cap_parse("明天提醒我喝水。", ny, before)).next_wake_at
+        .should eq("2025-03-09T13:00:00Z") # 3月9日 09:00 EDT，而非 3月10日
+    end
+
+    it "非法日历日期转澄清而非抛错（review ⑩）" do
+      r = cap_parse("明年二月三十日提醒我体检。")
+      r.status.should eq(CAP_CLARIFY)
+      r.draft.should_not be_nil
+    end
+
+    it "weekly 澄清携带已解析周期与停止条件（review ⑪）" do
+      r = cap_parse("每周五检查订阅是否取消，成功就停止。", tz: nil)
+      r.status.should eq(CAP_CLARIFY)
+      d = cap_draft(r)
+      JSON.parse(d.followup_policy.to_s)["kind"].should eq("weekly")
+      d.completion_condition.should eq("订阅取消已达成")
+    end
+
+    it "立即行动子句提取：无子句 Rejected、标记后子句为 outcome（review ⑫）" do
+      cap_parse("现在提醒我。").status.should eq(CAP_REJECT)
+      r = cap_parse("现在开始整理账单。")
+      cap_draft(r).state.should eq("ready")
+      cap_draft(r).outcome.should eq("整理账单")
+    end
+
+    it "event_at 行补全须截止+准备窗+关注时间三件齐（review ①）" do
+      store = cap_tmp_store
+      applier = CAP_APPLIER.new(store)
+      r = cap_parse("会议前两周帮我检查材料。")
+      applier.capture(cap_draft(r), "cmt:ev1", CAP_NOW)
+      row = store.commitment("cmt:ev1")
+      expect_raises(ArgumentError, "event_at") do
+        applier.complete_clarification(row,
+          CAP_BASIS.new(attention_at: ::Time.utc(2026, 12, 15, 9), condition: nil), CAP_NOW + 1.days)
+      end
+      done = applier.complete_clarification(store.commitment("cmt:ev1"),
+        CAP_BASIS.new(attention_at: ::Time.utc(2026, 12, 6, 1), condition: nil,
+          due_at: "2026-12-20T01:00:00Z", prepare_window: "1209600"), CAP_NOW + 1.days)
+      done.state.should eq("dormant")
+      done.due_at.should eq("2026-12-20T01:00:00Z")
+      done.prepare_window.should eq("1209600")
+      done.next_wake_at.should eq("2026-12-06T01:00:00Z")
+      done.missing_fields.should be_nil
+    end
+
+    it "暂缓行条件补全直达 waiting_condition：条件入 followup_policy、轮询兜底、completion 不动（review ③⑤⑥）" do
+      store = cap_tmp_store
+      applier = CAP_APPLIER.new(store)
+      paused_row = cap_commitment("cmt:t3", state: "dormant",
+        missing: ["followup_basis"].to_json, clarify_by: "2026-12-07T12:00:00Z")
+      store.insert_commitment(paused_row)
+      done = applier.complete_clarification(store.commitment("cmt:t3"),
+        CAP_BASIS.new(attention_at: nil, condition: "会议日程已发出"), CAP_NOW + 1.days)
+      done.state.should eq("waiting_condition") # 矩阵 dormant→waiting_condition 已补（T07/T08）
+      JSON.parse(done.followup_policy.to_s)["condition"].should eq("会议日程已发出")
+      done.next_wake_at.should eq("2026-12-04T12:00:00Z") # 仅条件：+3 天轮询兜底
+      done.completion_condition.should be_nil             # 等待条件不是完成条件
     end
   end
 end
