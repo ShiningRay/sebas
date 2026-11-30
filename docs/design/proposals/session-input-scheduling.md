@@ -131,6 +131,7 @@ workflows:
 - 新输入的去重、原文持久化、加入当前批次在**一个 SQLite 事务**内完成，成功后才对渠道 ACK。
 - seal 操作与「创建下一 collecting 批次」原子化；seal 后新消息只能进入下一批。
 - `batch_id` 由 session 与持久序号生成，不依赖拼接文本 hash；以本地持久接收序号保序，外部时间戳仅作元数据。
+- **统一 admission 注入入口**（M5.2-WP2 #70）：提醒投递与工作输入与用户消息走同一 `Scheduler#admit`——同一批次聚合、同一字节预算（SealThenNew/Reject）、同一去重与容量守卫，不得出现第二条旁路（[commitments-calendar-integration.md §5.4](commitments-calendar-integration.md)）。入口为 `Registry.inject_reminder`/`inject_work`/通用 `inject`（`src/sessions/scheduling/registry.cr`）；source 仅接受保留注入值 `reminder`/`work`（`INJECTABLE_SOURCES`，调度面保留 source 文法见 `envelope.cr` `RESERVED_SOURCES`），渠道 source 冒充注入 fail-closed 拒绝并留 `admission.inject_rejected` 审计；注入成功留 `admission.inject` 账本条目（`run_id=admission:<session>`）——绕过入口的直写无该条目即审计差异，且撞批次状态守卫被拒（sealed 批次 `admit_session_input` 拒绝）。桶键含 source（§4.3 聚合隔离）：提醒与用户消息同体系不同桶，不混桶。
 
 ### 4.3 Debounce 批次形成
 

@@ -38,6 +38,50 @@ module Sebas
           scheduler_for(env.session_key).admit(env)
         end
 
+        # ---- 统一 admission 注入入口（M5.2-WP2 #70）----
+        #
+        # 提醒投递与工作输入与用户消息走同一 Scheduler#admit：同一批次聚合、
+        # 同一字节预算（SealThenNew/Reject）、同一去重与容量守卫（§5.4「通知
+        # 与工作输入不得绕过统一 admission」）。source 仅接受保留注入值
+        # （reminder/work），渠道输入不得冒充——fail-closed 拒绝并审计。
+        # 主循环接线（Delivery 面 → 本入口）归 M5.2 后续包，本卡先冻结口径。
+        def inject_reminder(session_key : String, event_id : String, payload : String,
+                            policy_snapshot : PolicySnapshot, sender : String = "sebas",
+                            source_occurred_at : String? = nil) : AdmissionReceipt
+          inject("reminder", session_key, event_id, payload, policy_snapshot, sender, source_occurred_at)
+        end
+
+        def inject_work(session_key : String, event_id : String, payload : String,
+                        policy_snapshot : PolicySnapshot, sender : String = "sebas",
+                        source_occurred_at : String? = nil) : AdmissionReceipt
+          inject("work", session_key, event_id, payload, policy_snapshot, sender, source_occurred_at)
+        end
+
+        # 通用注入入口（公开）：source 须为保留注入值——后续注入面（M5.3 管理
+        # 面等）一律经此进入，渠道 source 冒充注入在入口即拒（fail-closed）。
+        def inject(source : String, session_key : String, event_id : String,
+                   payload : String, policy_snapshot : PolicySnapshot,
+                   sender : String = "sebas", source_occurred_at : String? = nil) : AdmissionReceipt
+          unless ::Sebas::Sessions::Scheduling.injectable_source?(source)
+            # 旁路冻结断言（卡面验收②）：非保留注入值的「注入」直接拒绝并留审计
+            @store.ledger_append("admission:#{session_key}", "admission.inject_rejected",
+              %({"source": #{source.to_json}, "event_id": #{event_id.to_json}, "reason": "source_not_injectable"}))
+            Log.error { "inject rejected: source #{source} 不在保留注入值集（session=#{session_key} event=#{event_id}）" }
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "inject source 非保留注入值（#{source}）：提醒与工作输入必须经 reminder/work 统一 admission")
+          end
+          envelope = InputEnvelope.new(
+            event_id, session_key, source, sender, 0,
+            ::Time.utc.to_rfc3339, source_occurred_at, payload, policy_snapshot
+          )
+          receipt = admit(envelope)
+          # 审计（卡面验收②「被拒并有审计」的写入侧）：注入路径留账本痕迹；
+          # 绕过本入口的直写不产生该条目（审计差异即旁路证据）
+          @store.ledger_append("admission:#{session_key}", "admission.inject",
+            %({"source": #{source.to_json}, "event_id": #{event_id.to_json}, "batch_id": #{receipt.batch_id.to_json}, "status": #{receipt.status.to_json}}))
+          receipt
+        end
+
         def batch_done(session_key : String, batch_id : String, failed_event_ids : Array(String) = [] of String) : Nil
           scheduler_for(session_key).batch_done(batch_id, failed_event_ids)
         end
