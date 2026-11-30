@@ -36,7 +36,27 @@ module Sebas
       record DeliveryRow,
         id : String, reminder_id : String, commitment_id : String, trigger_reason : String,
         plan_version : Int64, channel : String, state : String, supersedes : String?,
-        sent_at : String?, created_at : String
+        sent_at : String?, created_at : String, message_id : String? = nil
+
+      # Delivery 七态合法迁移（M5.2-WP3，提案 §3.3「sent/seen/actioned 都是
+      # Delivery 状态，不能自动关闭 Commitment」+ §6.4 失败口径）：
+      #   scheduled → sent        渠道发送成功（落 message_id/sent_at）
+      #   scheduled → superseded  被新投递替代（supersede_delivery! 专用路径）
+      #   scheduled → expired     重试预算耗尽或期限已过
+      #   scheduled → unknown     发送后结果不确定（无 adapter / 渠道异常）
+      #   sent/seen → seen/actioned  用户已读/已处理（渠道回执或管理面）
+      #   unknown  → expired      不确定结果经人工/回执确认为过期
+      # 不存在 completed 态：投递结果不反推 Commitment 完成（§3.3），
+      # 完成判定归评估器（M5.2-WP1）。
+      DELIVERY_TRANSITIONS = {
+        "scheduled"  => ["sent", "superseded", "expired", "unknown"],
+        "sent"       => ["seen", "actioned"],
+        "seen"       => ["actioned"],
+        "unknown"    => ["expired"],
+        "actioned"   => [] of String,
+        "superseded" => [] of String,
+        "expired"    => [] of String,
+      }
 
       # Store include 本 module 获得承诺与提醒四表读写方法（include 行在 store.cr class Store 内）。
       module CommitmentStoreMethods
@@ -271,10 +291,10 @@ module Sebas
 
         def insert_delivery(row : DeliveryRow) : Nil
           @db.exec(
-            "INSERT INTO notification_deliveries (id, reminder_id, commitment_id, trigger_reason, plan_version, channel, state, supersedes, sent_at, created_at) " \
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO notification_deliveries (id, reminder_id, commitment_id, trigger_reason, plan_version, channel, state, supersedes, sent_at, created_at, message_id) " \
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             row.id, row.reminder_id, row.commitment_id, row.trigger_reason, row.plan_version,
-            row.channel, row.state, row.supersedes, row.sent_at, row.created_at
+            row.channel, row.state, row.supersedes, row.sent_at, row.created_at, row.message_id
           )
         end
 
@@ -290,9 +310,17 @@ module Sebas
           ) { |result_set| read_delivery(result_set) }
         end
 
+        # 七态迁移合法性（DELIVERY_TRANSITIONS 表驱动，纯函数；迁移本身经
+        # transition_delivery! 的 guarded UPDATE）
+        def valid_delivery_transition?(from : String, to : String) : Bool
+          (DELIVERY_TRANSITIONS[from]? || [] of String).includes?(to)
+        end
+
         # 投递状态迁移（guarded：from 不符即拒绝）。不变式 1 的触发器在 DB 级
         # 拦截越权进入未决态（如已有替代者的行转 sent）。
         def transition_delivery!(id : String, from : String, to : String, sent_at : String? = nil) : Nil
+          raise ::Sebas::Platform::Store::StoreError.new(
+            "投递 #{id} 迁移 #{from}→#{to} 不在七态迁移表（§3.3）") unless valid_delivery_transition?(from, to)
           changed = @db.exec(
             "UPDATE notification_deliveries SET state = ?, " \
             "sent_at = CASE WHEN ? IS NULL THEN sent_at ELSE ? END WHERE id = ? AND state = ?",
@@ -300,6 +328,28 @@ module Sebas
           ).rows_affected
           raise ::Sebas::Platform::Store::StoreError.new(
             "投递 #{id} 状态迁移失败：期望 from=#{from}，当前非该状态") if changed == 0
+        end
+
+        # 渠道发送成功收口（M5.2-WP3）：scheduled → sent，同语句落 message_id
+        # 与 sent_at（v4 列；渠道回执的持久落点，卡面「接线 send 并落 message_id」）。
+        def mark_delivery_sent!(id : String, message_id : String?, sent_at : String) : Nil
+          changed = @db.exec(
+            "UPDATE notification_deliveries SET state = 'sent', message_id = ?, sent_at = ? " \
+            "WHERE id = ? AND state = 'scheduled'",
+            message_id, sent_at, id
+          ).rows_affected
+          raise ::Sebas::Platform::Store::StoreError.new(
+            "投递 #{id} 发送收口失败：当前非 scheduled 态") if changed == 0
+        end
+
+        # 提醒预算递减（重试口径）：escalate_budget 下探到 0 为止，返回剩余值；
+        # 仅 pending 提醒可耗（收口后的提醒不参与重试）。
+        def consume_reminder_budget!(id : String) : Int32
+          @db.exec(
+            "UPDATE reminders SET escalate_budget = MAX(escalate_budget - 1, 0) WHERE id = ? AND state = 'pending'",
+            id
+          )
+          reminder?(id).try(&.escalate_budget) || 0
         end
 
         # 替代：旧投递置 superseded 与新投递（supersedes=旧）插入同事务——
@@ -321,10 +371,10 @@ module Sebas
               old_id, old.state
             )
             connection.exec(
-              "INSERT INTO notification_deliveries (id, reminder_id, commitment_id, trigger_reason, plan_version, channel, state, supersedes, sent_at, created_at) " \
-              "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              "INSERT INTO notification_deliveries (id, reminder_id, commitment_id, trigger_reason, plan_version, channel, state, supersedes, sent_at, created_at, message_id) " \
+              "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
               new_row.id, new_row.reminder_id, new_row.commitment_id, new_row.trigger_reason,
-              new_row.plan_version, new_row.channel, new_row.state, old_id, new_row.sent_at, new_row.created_at
+              new_row.plan_version, new_row.channel, new_row.state, old_id, new_row.sent_at, new_row.created_at, new_row.message_id
             )
           end
         end
@@ -337,7 +387,7 @@ module Sebas
                                      "wake_anchor_stale, ambiguous_local_time, created_at, updated_at"
 
         private DELIVERY_COLUMNS = "id, reminder_id, commitment_id, trigger_reason, plan_version, " \
-                                   "channel, state, supersedes, sent_at, created_at"
+                                   "channel, state, supersedes, sent_at, created_at, message_id"
 
         private def read_commitment(rs) : CommitmentRow
           CommitmentRow.new(
@@ -354,7 +404,7 @@ module Sebas
           DeliveryRow.new(
             rs.read(String), rs.read(String), rs.read(String), rs.read(String),
             rs.read(Int64), rs.read(String), rs.read(String), rs.read(String?),
-            rs.read(String?), rs.read(String)
+            rs.read(String?), rs.read(String), rs.read(String?)
           )
         end
       end

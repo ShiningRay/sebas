@@ -186,8 +186,9 @@ module Sebas
           store.supersede_delivery!("d-1", delivery_row("d-3", "c-inv", "scheduled"))
           store.delivery("d-1").state.should eq("superseded")
           store.delivery("d-3").supersedes.should eq("d-1")
-          # 已有替代者的行转 sent：触发器 2a 拒绝
-          expect_raises(::SQLite3::Exception) do
+          # 已有替代者的行转 sent：M5.2-WP3 起七态迁移表前置拦截（superseded
+          # 无出边）；触发器 2a 仍在 DB 级兜底（防御绕过应用层的直写）
+          expect_raises(::Sebas::Platform::Store::StoreError, "七态迁移表") do
             store.transition_delivery!("d-1", "superseded", "sent")
           end
           # 新行发送：scheduled → sent 携 sent_at

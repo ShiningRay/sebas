@@ -448,6 +448,8 @@ module Sebas
       # 后续表结构变更只追加新版本条目，禁改已发布版本的语句（§6.6）。
       # v2（M5.1-WP2）：承诺与提醒四表（COMMITMENTS_SCHEMA_V2）。
       # v3（M5.1-WP3）：持久调度两表（WAKE_SCHEMA_V3）。
+      # v4（M5.2-WP3）：notification_deliveries 追加 message_id 列（卡面「接线
+      # ChannelAdapter#send 并落 message_id」的持久落点；渠道投递回执）。
       MIGRATIONS = [
         Migration.new(1, SCHEMA + [
           "ALTER TABLE expectations ADD COLUMN members_final INTEGER NOT NULL DEFAULT 0",
@@ -455,6 +457,9 @@ module Sebas
         ], baseline_snapshot: true),
         Migration.new(2, COMMITMENTS_SCHEMA_V2),
         Migration.new(3, WAKE_SCHEMA_V3),
+        Migration.new(4, [
+          "ALTER TABLE notification_deliveries ADD COLUMN message_id TEXT",
+        ]),
       ]
 
       class Store
