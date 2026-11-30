@@ -192,6 +192,7 @@ completion_condition——完成 Task 不会自动完成 Commitment（后者单�
 | T12 | waiting_condition → cancelled | 条件永久失效或用户取消 | 存在未撤销的 scheduled Delivery 且失效撤销对账失败（同失效撤销规则对账不上时不得直接取消） |
 | T12b | waiting_condition → overdue | 截止已过且所等条件仍未满足。判定：有 due_at 时按 due_at（UTC）；仅有墙钟截止时按 due_wall + due_tz 换算的当地日期末尾（23:59:59 当地）与当地当前时刻比较，过当日即逾期 | 无 due_at 且无墙钟截止（无从判逾期；此时仅继续等待条件） |
 | T28 | dormant → overdue | 经 T11 转入 dormant 后硬截止到达且用户未改期/未取消；到达前有效截止提醒照常投递（提醒用户期限已到） | 无硬截止；或用户已改期（新开 Commitment 并链接旧卡） |
+| T29 | ready/active/at_risk → dormant | 用户日终「退回 Inbox」（提案 §3.4 日终四操作之一；M5.2-WP4 #72 `day_end_operation!` to_inbox）——暂不跟进，意图保留入 Inbox 段 | 逾期承诺不走 to_inbox（overdue→cancelled 或新开 Commitment，T25 口径）；操作与目标态必须配对（to_inbox 须落 dormant） |
 | T13 | ready → active | 用户或 agent 开始执行 | 容量不足（保持 ready 并提示，见提案 §3.4） |
 | T14 | ready → at_risk | 剩余时长 < estimate 且未开始，或容量判定不足 | 无硬截止且无容量约束（无从判 risk） |
 | T15 | ready → overdue | 硬截止已过仍未开始 | 无硬截止的卡不得 overdue |

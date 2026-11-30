@@ -116,5 +116,67 @@ module Sebas
       store.commitment_history("late").should be_empty # 越权操作不留历史
       store.close
     end
+
+    it "整改①：to_inbox 后今日任务候选排除 Inbox 态（退回即出容量与 Projection）" do
+      store = td_tmp_store
+      due = TD_NOW.shift(hours: 1).to_rfc3339
+      store.insert_commitment(td_commitment("ib1", "waiting_condition", due_at: due))
+      store.day_end_operation!("ib1", "to_inbox", "dormant", reason: "退回 Inbox")
+      row = store.commitment("ib1")
+      row.state.should eq("dormant")
+      row.due_at.should_not be_nil # due_at 保留（历史可查）
+
+      view = ::Sebas::Orchestration::TodayView.build([row], TD_NOW, capacity: 5)
+      view.tasks.map(&.id).should be_empty    # 不再占今日任务段
+      view.projections.should be_empty        # 不再出 Projection
+      view.inbox.map(&.id).should eq(["ib1"]) # 落 Inbox 段
+      store.close
+    end
+
+    it "整改②：to_inbox 状态边 T29——ready/active/at_risk 均可退回 dormant" do
+      store = td_tmp_store
+      {"r1" => "ready", "a1" => "active", "k1" => "at_risk"}.each do |id, state|
+        store.insert_commitment(td_commitment(id, state))
+        store.day_end_operation!(id, "to_inbox", "dormant", reason: "退回 Inbox")
+        store.commitment(id).state.should eq("dormant")
+      end
+      store.close
+    end
+
+    it "整改③：操作↔目标态配对校验——complete 落 active 的假收口被拒" do
+      store = td_tmp_store
+      store.insert_commitment(td_commitment("pair1", "active"))
+      expect_raises(::Sebas::Platform::Store::StoreError, "目标态不配对") do
+        store.day_end_operation!("pair1", "complete", "active") # complete 须落 completed
+      end
+      expect_raises(::Sebas::Platform::Store::StoreError, "目标态不配对") do
+        store.day_end_operation!("pair1", "to_inbox", "active") # to_inbox 须落 dormant
+      end
+      expect_raises(::Sebas::Platform::Store::StoreError, "目标态不配对") do
+        store.day_end_operation!("pair1", "narrow", "completed") # narrow 须自环保活
+      end
+      store.commitment("pair1").state.should eq("active") # 未被假操作污染
+      store.commitment_history("pair1").should be_empty
+      store.close
+    end
+
+    it "整改④：墙钟截止承诺 reschedule 冻结拒绝（due_wall 与 due_at 互斥 CHECK）" do
+      store = td_tmp_store
+      row = td_commitment("wall1", "ready", due_at: TD_NOW.shift(days: 1).to_rfc3339)
+      wall_row = ::Sebas::Platform::Store::CommitmentRow.new(
+        id: row.id, outcome: row.outcome, source: row.source, owner: row.owner, state: row.state,
+        due_at: nil, prepare_window: nil, due_wall: "2026-12-05T09:00:00", due_tz: "Asia/Shanghai",
+        completion_condition: nil, followup_policy: nil, remind_policy: nil,
+        plan_version: 1, paused: false, missing_fields: nil, clarify_by: nil,
+        next_wake_at: nil, wake_anchor_stale: false, ambiguous_local_time: false,
+        created_at: TD_NOW.to_rfc3339, updated_at: TD_NOW.to_rfc3339
+      )
+      store.insert_commitment(wall_row)
+      expect_raises(::Sebas::Platform::Store::StoreError, "墙钟截止") do
+        store.day_end_operation!("wall1", "reschedule", "ready",
+          new_planned_at: TD_NOW.shift(days: 2).to_rfc3339, reason: "墙钟承诺改期冻结")
+      end
+      store.close
+    end
   end
 end

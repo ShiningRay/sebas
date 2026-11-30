@@ -51,8 +51,10 @@ module Sebas
         day_start = now.at_beginning_of_day
         day_end = day_start + 1.day
         tasks = rest.select do |row|
-          due = row.due_at
-          due && (day_start..day_end).covers?(::Time.parse_rfc3339(due))
+          # Inbox 态（dormant/needs_clarification）不进今日任务候选：to_inbox
+          # 保留 due_at，退回后不得继续占容量/出 Projection（CodeRabbit #363）
+          !{"dormant", "needs_clarification"}.includes?(row.state) &&
+            (due = row.due_at) && (day_start..day_end).covers?(::Time.parse_rfc3339(due))
         end
         task_ids = tasks.map(&.id)
         # 下一固定承诺：due_at 最近的非 active 且**不在今日任务段**的项

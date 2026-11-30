@@ -72,13 +72,15 @@ module Sebas
         # 转移矩阵 from→to 合法对（§3.2 T01–T28；T01–T04 是创建入口的初始态选择，
         # 由调用方定初始 state，不在本表）。T26 静默续眠 = 活跃态自环；
         # completed/cancelled 为终态，无出边（completed→active 越权在矩阵级拒绝）。
+        # T29 退回 Inbox（M5.2-WP4 #72，语义文档 §3.2 同步）：ready/active/
+        # at_risk → dormant——日终「退回 Inbox」的状态边（§3.4 四操作）。
         COMMITMENT_TRANSITIONS = {
           "dormant"             => ["ready", "cancelled", "overdue", "dormant"],
           "needs_clarification" => ["dormant", "waiting_condition", "ready", "cancelled"],
           "waiting_condition"   => ["ready", "dormant", "cancelled", "overdue", "waiting_condition"],
-          "ready"               => ["active", "at_risk", "overdue", "cancelled", "ready"],
-          "active"              => ["completed", "at_risk", "overdue", "cancelled", "active"],
-          "at_risk"             => ["active", "overdue", "completed", "cancelled", "at_risk"],
+          "ready"               => ["active", "at_risk", "overdue", "cancelled", "ready", "dormant"],
+          "active"              => ["completed", "at_risk", "overdue", "cancelled", "active", "dormant"],
+          "at_risk"             => ["active", "overdue", "completed", "cancelled", "at_risk", "dormant"],
           "overdue"             => ["completed", "cancelled", "overdue"],
         }
 
@@ -375,18 +377,36 @@ module Sebas
         #               随新 completion_condition 经 update_commitment 承载），
         #               历史记录缩范围事实
         #   to_inbox  → dormant（退回暂候，§3.4 Inbox）
+        # ameba:disable Metrics/CyclomaticComplexity — 四操作语义直译，拆分割裂配对/越权/预算口径阅读顺序
         def day_end_operation!(id : String, op : String, to_state : String,
                                new_planned_at : String? = nil, reason : String? = nil,
                                operated_at : String = ::Time.utc.to_rfc3339) : CommitmentRow
           raise ::Sebas::Platform::Store::StoreError.new(
             "日终操作 #{op} 不在四操作文法") unless {"complete", "reschedule", "narrow", "to_inbox"}.includes?(op)
           current = commitment(id)
+          # 操作↔目标态配对（#360 review ③ 同源口径，CodeRabbit #363）：op 的
+          # 效果必须与 to_state 一致，防「complete 但仍 active」的假收口
+          expected_target = case op
+                            when "complete" then "completed"
+                            when "to_inbox" then "dormant"
+                            else                 current.state # narrow/reschedule 自环保活
+                            end
+          unless to_state == expected_target
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "承诺 #{id} 日终 #{op} 目标态不配对：期望 #{expected_target}，得到 #{to_state}")
+          end
           # 逾期承诺不擅自延后硬期限（提案 §3.2 T25：如改期则新开 Commitment）
           # ——矩阵 overdue 自环（T26 续眠）合法，但 reschedule 的改期语义在此
           # 语义层显式拒绝（触发/拒绝条件的语义校验属本层，存储层不复判）。
           if op == "reschedule" && current.state == "overdue"
             raise ::Sebas::Platform::Store::StoreError.new(
               "承诺 #{id} 已逾期：reschedule 拒绝（T25 口径——如改期则新开 Commitment）")
+          end
+          # 墙钟截止承诺不支持 instant 改期：due_wall 与 due_at 互斥（DB CHECK），
+          # 直接改 due_at 会撞约束——fail-closed 冻结（改期须新开承诺或经管理面）
+          if op == "reschedule" && current.due_wall
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "承诺 #{id} 为墙钟截止（due_wall=#{current.due_wall}）：reschedule 首版不支持，须新开承诺或经管理面改期")
           end
           allowed = COMMITMENT_TRANSITIONS[current.state]?
           unless allowed && allowed.includes?(to_state)
@@ -396,12 +416,15 @@ module Sebas
 
           @db.transaction do |tx|
             connection = tx.connection
+            # 守卫含计划时间（CodeRabbit #363）：两个并发 reschedule 读到同一
+            # ready/T0 时仅守 state 会让第二调用覆写计划时间——due_at 一并比较
+            # （SQLite IS 对 NULL 安全），历史行随之互斥可指认
             changed = connection.exec(
-              "UPDATE commitments SET state = ?, updated_at = ? WHERE id = ? AND state = ?",
-              to_state, operated_at, id, current.state
+              "UPDATE commitments SET state = ?, updated_at = ? WHERE id = ? AND state = ? AND due_at IS ?",
+              to_state, operated_at, id, current.state, current.due_at
             ).rows_affected
             raise ::Sebas::Platform::Store::StoreError.new(
-              "承诺 #{id} 状态已被他处迁移") if changed == 0
+              "承诺 #{id} 状态或计划时间已被他处迁移") if changed == 0
             if op == "reschedule"
               raise ::Sebas::Platform::Store::StoreError.new(
                 "reschedule 须携带新计划时间 new_planned_at") if new_planned_at.nil?
