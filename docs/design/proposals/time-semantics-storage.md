@@ -286,6 +286,8 @@ CREATE INDEX IF NOT EXISTS idx_occurrences_due ON occurrences (state, due_at);
 5. **与 `make release` 兼容**：迁移只动 `data_dir` 下的库文件，不写配置目录（M5.0-WP3 应用根契约：数据根启动时固定，热更新不迁移）。
 6. **版本与代码同步**：`MIGRATIONS` 尾版本号与发布版本无关，只随表结构变更递增；禁止修改已发布版本的语句（只追加）。
 
+**已发布版本序列（实现注记）**：v1 基线快照 + 存量列补齐（M5.1-WP1）；v2 承诺与提醒四表（M5.1-WP2）；v3 持久调度两表 `WAKE_SCHEMA_V3`（M5.1-WP3）；v4 `notification_deliveries` 追加 `message_id` 列——渠道投递回执的持久落点（M5.2-WP3：`ChannelAdapter#send` 成功后随 `scheduled→sent` 迁移同语句写入）。Delivery 七态迁移表（`DELIVERY_TRANSITIONS`，提案 §3.3）随 v4 交付：迁移合法性在应用层表驱动前置校验，不变式 1 触发器仍在 DB 级兜底防御直写。
+
 ## 7. 模块交付与验收对照（issue #64）
 
 | 验收项 | 交付物 | 证据 |
