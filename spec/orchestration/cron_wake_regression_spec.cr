@@ -83,8 +83,15 @@ module Sebas
       enabled = store2.wake_schedules(enabled_only: true).map(&.id)
       enabled.should eq(["sched:cron:wf-restart"])
 
-      # 到期触发走产线窗口展开 + 原子 claim（时钟注入，锚整分避免边界抖动）
+      # created_at 与扫描钟一起钉死（register_cron 写真实时钟，调度器拿它当
+      # 展开下界——真实日期越过固定扫描钟后窗口反向，触发数断言会腐坏，#376 review）
       now = Time.utc(2026, 12, 1, 10, 7, 0)
+      schedule_row = store2.wake_schedule("sched:cron:wf-restart") || raise "schedule row missing"
+      store2.upsert_wake_schedule(::Sebas::Platform::Store::WakeScheduleRow.new(
+        id: schedule_row.id, kind: schedule_row.kind, spec: schedule_row.spec, tz: schedule_row.tz,
+        starts_at: schedule_row.starts_at, ends_at: schedule_row.ends_at, enabled: schedule_row.enabled,
+        catch_up_policy: schedule_row.catch_up_policy, created_at: Time.utc(2026, 12, 1, 10, 0, 0).to_rfc3339
+      ))
       ::Sebas::Orchestration::Scheduler.expand_all(store2, now)
       fired = 0
       ::Sebas::Orchestration::Scheduler.fire_due(store2, now, ::Sebas::Orchestration::Scheduler.worker_id) do |schedule, occurrence|
@@ -166,6 +173,12 @@ module Sebas
       manager.register_cron("wf-plain", "main", "*/5 * * * *")
       manager.load_from_registry
       now = Time.utc(2026, 12, 1, 10, 6, 0)
+      schedule_row = store.wake_schedule("sched:cron:wf-plain") || raise "schedule row missing"
+      store.upsert_wake_schedule(::Sebas::Platform::Store::WakeScheduleRow.new(
+        id: schedule_row.id, kind: schedule_row.kind, spec: schedule_row.spec, tz: schedule_row.tz,
+        starts_at: schedule_row.starts_at, ends_at: schedule_row.ends_at, enabled: schedule_row.enabled,
+        catch_up_policy: schedule_row.catch_up_policy, created_at: Time.utc(2026, 12, 1, 10, 0, 0).to_rfc3339
+      ))
       ::Sebas::Orchestration::Scheduler.expand_all(store, now)
       ::Sebas::Orchestration::Scheduler.fire_due(store, now, ::Sebas::Orchestration::Scheduler.worker_id) do |schedule, occurrence|
         wf_id = schedule.id.sub("sched:cron:", "")
