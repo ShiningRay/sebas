@@ -46,6 +46,13 @@ src/orchestration/
                            # （休眠/重排/提醒/审批/行动）+ 完成收口；同因同版本不重推、
                            # 升级四条件、跨版本 supersede（不变式 1）；
                            # 纯函数 evaluate + Applier 副作用面
+  capture.cr               # 一句话捕获解析器（M5.3-WP1）：Outcome/Source/跟进依据
+                           # 三件套，创建入口 T01–T04 定初始态（话术规则面）；
+                           # capture_grammar.cr：确定性中文文法与墙钟换算底座
+                           # （不接 LLM；DST 缺口拒绝转澄清不平移）；
+                           # capture_clarification.cr：T07 补全重判 + Applier
+                           # 入库/补全（needs_clarification 必带缺失字段与
+                           # clarify_by，补全走 update 不新建）
   scheduler/               # persistent_scheduler.cr：持久调度器——窗口展开（稳定身份
                            # slot=inst:<utc>/gap:<wall>@<tz> 去重）、原子 claim、补跑策略
                            # skip/coalesce/catch_up（M5.1-WP3；替换进程内 cron 内存表）
