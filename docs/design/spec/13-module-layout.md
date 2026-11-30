@@ -58,6 +58,9 @@ src/tools/
 src/providers/             # Provider 实例池 + 规格表【A1/A2】；crystal_llm_provider.cr 为
                            # crystal_llm 适配层（每实例复制独立 CrystalLLM::Context，多 agent
                            # 的 api_key/base_url 互不污染，LLM 异常统一转 Completion.error）
+bench/                     # 运行基准 harness 与场景（M6.6，新增目录由 WP1 落地；不进入生产 DSL）
+  results/                 # 经验收的摘要 JSON；逐事件样本只在固定基准机产物目录，不进 Git
+  schema/                  # 版本化结果 schema 与验证入口（具体形状由 WP1 交付）
 src/admin/
   ipc/                     # NDJSON 协议（hello/caps/8MiB 帧，autobot 713ed632 模式）+ reload 命令【§11】
   http/                    # HTTP API + 回调面 + SSE
