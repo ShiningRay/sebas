@@ -87,6 +87,30 @@ module Sebas
       store.close
     end
 
+    # 回归（#348 review ③）：workflow 移除 cron 或改型后，持久化的旧计划
+    # 在装载期对账停用——保留行与历史实例，不再展开/认领
+    it "disables persisted cron schedules whose workflow is gone or re-typed (装载期对账)" do
+      store = trig_tmp_store
+      registry = ::Sebas::Tools::Registry.new
+      engine = ::Sebas::Orchestration::Engine.new(store, ::Sebas::Tools::Executor.new(registry, ::Sebas::Channels::Registry.new))
+      engine.register(trig_workflow("wf-gone", "cron", "0 9 * * *"))
+      engine.register(trig_workflow("wf-retyped", "cron", "0 10 * * *"))
+      engine.register(trig_workflow("wf-live", "cron", "0 11 * * *"))
+      manager = ::Sebas::Orchestration::TriggerManager.new(engine, ::Sebas::Platform::Bus::Bus.new(16))
+      manager.load_from_registry
+      # 改型：wf-retyped 改 webhook；移除：wf-gone 下线；wf-live 不动
+      engine.register(trig_workflow("wf-retyped", "webhook", "hooks/x"))
+      engine.workflows.delete("wf-gone")
+      manager2 = ::Sebas::Orchestration::TriggerManager.new(engine, ::Sebas::Platform::Bus::Bus.new(16))
+      manager2.load_from_registry
+      enabled = store.wake_schedules(enabled_only: true).map(&.id)
+      enabled.should eq(["sched:cron:wf-live"])
+      # 停用行与历史实例保留
+      store.wake_schedule("sched:cron:wf-gone").should_not be_nil
+      store.wake_schedule("sched:cron:wf-retyped").should_not be_nil
+      store.close
+    end
+
     it "cron trigger fires on schedule and reschedules (到期触发 + 重排)" do
       store = trig_tmp_store
       registry = ::Sebas::Tools::Registry.new

@@ -387,9 +387,11 @@ module Sebas
 
       # ---- M5.1-WP3 持久调度两表（time-semantics-storage.md §5 草案收尾两表）----
       #
-      # 与草案的唯一偏差：wake_schedules 增 `catch_up_policy` 列——卡面验收②
-      # 要求「按配置策略（skip/coalesce/catch-up）补跑可指认」，草案无该配置
-      # 落点；v3 尚未发布（本卡新增），趁未发布入列不违反「禁改已发布版本」。
+      # 与草案的偏差（v3 未发布，趁未发布入列不违反「禁改已发布版本」§6.6）：
+      # ① `catch_up_policy` 列——卡面验收②要求「按配置策略补跑可指认」而草案
+      #    无配置落点；② `expanded_to` 列——coalesce/skip 的错过簇在代表行之外
+      #    不落行，展开进度须独立于「代表行 due_at」持久化（#348 review：代表
+      #    行被认领转终态后，以 MAX(due_at) 作进度锚会把整个簇降级为逐条唤醒）。
       # 其余字段与约束逐条对应草案。occurrences 的 slot 唯一约束即去重契约
       # （重叠窗口重展开映射同一 slot 不重复入库，§4.4 稳定身份）。
       WAKE_SCHEMA_V3 = [
@@ -404,6 +406,7 @@ module Sebas
             enabled       INTEGER NOT NULL DEFAULT 1,
             catch_up_policy TEXT NOT NULL DEFAULT 'coalesce'
                             CHECK (catch_up_policy IN ('skip','coalesce','catch_up')),
+            expanded_to   TEXT,
             created_at    TEXT NOT NULL
           )
           SQL

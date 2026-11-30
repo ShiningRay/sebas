@@ -36,12 +36,12 @@ module Sebas
       winner_a = store.claim_occurrence(occ.id, "worker-a", 60.seconds, now)
       winner_b = store2.claim_occurrence(occ.id, "worker-b", 60.seconds, now)
       (winner_a && !winner_b || !winner_a && winner_b).should be_true
-      claimed = store.occurrence(occ.id) || raise "spec 前置缺失"
+      claimed = store.occurrence(occ.id) || raise("spec 前置缺失")
       claimed.state.should eq("claimed")
       # 租约过期回收：过期 claimed 行可被另一 worker 接管（F 口径）
       reclaimed = store2.claim_occurrence(occ.id, "worker-b", 60.seconds, now + 61.seconds)
       reclaimed.should be_true
-      (store2.occurrence(occ.id) || raise "spec 前置缺失").claimed_by.should eq("worker-b")
+      (store2.occurrence(occ.id) || raise("spec 前置缺失")).claimed_by.should eq("worker-b")
       store.close
       store2.close
     end
@@ -90,8 +90,8 @@ module Sebas
         created_at: t0.to_rfc3339))
       store.upsert_wake_schedule(wake_schedule("sched-int", "interval", "3600",
         starts_at: "2026-12-01T08:00:30Z", created_at: t0.to_rfc3339))
-      sched_once = store.wake_schedule("sched-once") || raise "spec 前置缺失"
-      sched_int = store.wake_schedule("sched-int") || raise "spec 前置缺失"
+      sched_once = store.wake_schedule("sched-once") || raise("spec 前置缺失")
+      sched_int = store.wake_schedule("sched-int") || raise("spec 前置缺失")
       # 多轮重叠窗口展开（时钟逐秒推进，窗口 [lower, now+ahead] 反复覆盖同一实例）
       (0..5).each do |i|
         now_i = t0 + i.seconds
@@ -103,7 +103,7 @@ module Sebas
       occ_all.map(&.schedule_id).tally["sched-once"].should eq(1)
       occ_all.map(&.schedule_id).tally["sched-int"].should eq(1)
       # slot 稳定身份：重展开命中同一行（INSERT OR IGNORE 去重）
-      occ = occ_all.find { |row| row.schedule_id == "sched-once" } || raise "spec 前置缺失"
+      occ = occ_all.find { |row| row.schedule_id == "sched-once" } || raise("spec 前置缺失")
       occ.slot.should eq("inst:2026-12-01T08:01:00Z")
       # 认领后 fire 计数恰一（不漏不重的消费面）
       fired = ::Sebas::Orchestration::Scheduler.fire_due(store, t0 + 2.minutes, "worker-x") { |_sched, _occ| }
@@ -149,7 +149,7 @@ module Sebas
       store.due_occurrences(::Time.utc(2026, 3, 9).to_rfc3339).size.should eq(0) # invalid 不进唤醒
       row = store.occurrence("#{sched_id}:gap:2026-03-08T02:30:00@America/New_York")
       row.should_not be_nil
-      gap_row = row || raise "spec 前置缺失"
+      gap_row = row || raise("spec 前置缺失")
       gap_row.state.should eq("invalid")
       gap_row.due_at.should be_nil
       gap_row.original_wall.should eq("2026-03-08T02:30:00")
@@ -178,11 +178,93 @@ module Sebas
       t0 = ::Time.utc(2026, 12, 1, 9, 0, 30)
       store.upsert_wake_schedule(wake_schedule("sched-b", "cron", "* * * * *",
         created_at: t0.to_rfc3339))
-      schedule = store.wake_schedule("sched-b") || raise "spec 前置缺失"
+      schedule = store.wake_schedule("sched-b") || raise("spec 前置缺失")
       ::Sebas::Orchestration::Scheduler.expand(store, schedule, t0 + 5.seconds)
       rows = store.due_occurrences((t0 + 6.seconds).to_rfc3339)
       rows.size.should eq(1)
-      (rows[0] || raise "spec 前置缺失").slot.should eq("inst:2026-12-01T09:00:00Z")
+      (rows[0] || raise("spec 前置缺失")).slot.should eq("inst:2026-12-01T09:00:00Z")
+      store.close
+    end
+
+    # 回归（#348 review ①）：keeper 认领失败即整体回滚，兄弟行不动——
+    # 非原子的「先合并后认领」会把新插入的到期行合并进认领失败的 keeper
+    it "claim_and_merge rolls back sibling merge when the keeper claim fails" do
+      store = orch_sched_store("claim-merge")
+      t0 = ::Time.utc(2026, 12, 1, 9, 0, 0)
+      store.upsert_wake_schedule(wake_schedule("sched-cm", "cron", "0 * * * *", created_at: t0.to_rfc3339))
+      ::Sebas::Orchestration::Scheduler.expand(store, store.wake_schedule("sched-cm") || raise("spec 前置缺失"), t0)
+      # 预先占住 keeper 槽位：直接认领（模拟另一协调者已持有）
+      rows = store.due_occurrences(t0.to_rfc3339)
+      keeper = rows[0] || raise("spec 前置缺失")
+      store.claim_occurrence(keeper.id, "other-worker", 3600.seconds, t0)
+      # keeper 认领必败：claim_and_merge 返回 false 且不产生 merged 行
+      store.claim_and_merge("sched-cm", keeper.id, "worker-a", 60.seconds, t0 + 1.seconds,
+        merge_siblings: true).should be_false
+      store.due_occurrences(t0.to_rfc3339).should be_empty # 兄弟未被误合并（仍 pending——此处无其他行）
+      store.close
+    end
+
+    # 回归（#348 review ②）：coalesce 簇进度锚 expanded_to——代表行被认领转
+    # done 后，后续展开不得把同簇剩余欠账降级为逐条唤醒
+    it "coalesce keeps one wake per downtime cluster across passes (进度锚独立于代表行)" do
+      store = orch_sched_store("cluster-progress")
+      t0 = ::Time.utc(2026, 12, 1, 0, 0, 0)
+      store.upsert_wake_schedule(wake_schedule("sched-daily", "cron", "0 0 * * *",
+        created_at: t0.to_rfc3339))
+      schedule = store.wake_schedule("sched-daily") || raise("spec 前置缺失")
+      # 停机 3 天后首轮展开：簇 72 个错过日 + 代表行
+      t3 = t0 + 3.days
+      ::Sebas::Orchestration::Scheduler.expand(store, schedule, t3)
+      total_fired = 0
+      # 三轮「扫描→消费→再展开」（消费即 done，模拟 TriggerManager 收口）；
+      # 每轮重读 schedule 行——生产 expand_all 亦逐轮取新行（进度锚随读随用）
+      3.times do |i|
+        now_i = t3 + i.minutes
+        schedule = store.wake_schedule("sched-daily") || raise("spec 前置缺失")
+        ::Sebas::Orchestration::Scheduler.expand(store, schedule, now_i)
+        ::Sebas::Orchestration::Scheduler.fire_due(store, now_i, "worker-x") do |_sched, occ|
+          total_fired += 1
+          store.transition_occurrence!(occ.id, "claimed", "done")
+        end
+      end
+      total_fired.should eq(1) # 三天欠账合并唤醒恰一次，不逐日重放
+      # 未来实例照常生成（不因进度锚前瞻被吞：+2 分钟窗内无整点，此处只验簇面）
+      schedule_after = store.wake_schedule("sched-daily") || raise("spec 前置缺失")
+      schedule_after.expanded_to.should_not be_nil
+      store.close
+    end
+
+    # 回归（#348 review ④）：claim 后崩溃（租约过期）的行重新进入扫描并再次
+    # 触发；消费收口 done 后不再重复
+    it "recovers an expired claimed occurrence via the scan and retires it after receipt" do
+      store = orch_sched_store("lease-recovery")
+      t0 = ::Time.utc(2026, 12, 1, 9, 0, 0)
+      store.upsert_wake_schedule(wake_schedule("sched-rec", "once", "2026-12-01T09:00:00Z",
+        created_at: t0.to_rfc3339))
+      schedule = store.wake_schedule("sched-rec") || raise("spec 前置缺失")
+      ::Sebas::Orchestration::Scheduler.expand(store, schedule, t0)
+      fired = 0
+      # 第一轮：认领后「崩溃」（不收口 done，ttl 60s）
+      ::Sebas::Orchestration::Scheduler.fire_due(store, t0 + 1.seconds, "worker-a", 60.seconds) do |_s, _o|
+        fired += 1
+      end
+      fired.should eq(1)
+      # 租约期内：不重复投递
+      ::Sebas::Orchestration::Scheduler.fire_due(store, t0 + 30.seconds, "worker-b", 60.seconds) do |_s, _o|
+        fired += 1
+      end
+      fired.should eq(1)
+      # 租约过期（61s > 60s ttl）：恢复扫描重新触发（engine 侧 intent 幂等兜底重复执行）
+      ::Sebas::Orchestration::Scheduler.fire_due(store, t0 + 62.seconds, "worker-b", 60.seconds) do |_s, occ|
+        fired += 1
+        store.transition_occurrence!(occ.id, "claimed", "done")
+      end
+      fired.should eq(2)
+      # 收口后不再重投
+      ::Sebas::Orchestration::Scheduler.fire_due(store, t0 + 120.seconds, "worker-b") do |_s, _o|
+        fired += 1
+      end
+      fired.should eq(2)
       store.close
     end
 

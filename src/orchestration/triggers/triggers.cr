@@ -28,6 +28,7 @@ module Sebas
 
       # 从注册的 workflows 装载触发源
       def load_from_registry : Nil
+        cron_workflows = Set(String).new
         @engine.workflows.each_value do |workflow|
           case workflow.trigger.type
           when "cron"
@@ -38,9 +39,21 @@ module Sebas
               Log.error(exception: ex) { "cron schedule invalid, trigger skipped: #{workflow.id}" }
               next
             end
+            cron_workflows << workflow.id
             register_cron(workflow.id, "main", workflow.trigger.schedule)
           when "webhook"
             @mutex.synchronize { @webhook_names << workflow.trigger.source }
+          end
+        end
+        # 装载期对账（#348 review）：workflow 已移除或已改非 cron 触发的持久
+        # 计划停用——保留行与历史实例（改回 cron 可复启），仅不再展开/认领，
+        # 否则改型后的旧 cron 会继续周期触发
+        @engine.store.wake_schedules(enabled_only: true).each do |schedule|
+          next unless schedule.id.starts_with?("sched:cron:")
+          wf_id = schedule.id.sub("sched:cron:", "")
+          unless cron_workflows.includes?(wf_id)
+            @engine.store.disable_wake_schedule(schedule.id)
+            Log.info { "stale cron schedule disabled: #{schedule.id}" }
           end
         end
       end
@@ -114,9 +127,14 @@ module Sebas
             Scheduler.fire_due(@engine.store, now, worker) do |schedule, occurrence|
               wf_id = schedule.id.sub("sched:cron:", "")
               next unless workflow = @engine.workflows[wf_id]?
+              # 消费期守卫（#348 review）：装载后被改型的 workflow 不再消费
+              next unless workflow.trigger.type == "cron"
               event_id = "cron:#{wf_id}:#{slot_unix_ms(occurrence.slot)}"
               Log.info { "cron fired: #{wf_id} (slot #{occurrence.slot})" }
               @engine.start(workflow, event_id)
+              # 消费面持久接收已完成（engine intent 幂等兜底重复投递）：
+              # occurrence 收口 done——崩溃在收口前由租约过期回收重投（#348 review）
+              @engine.store.transition_occurrence!(occurrence.id, "claimed", "done")
             end
           rescue ex : Cron::CronError
             # 单轮展开失败不终止扫描循环（下轮重试；表达式无效在登记期已拦）

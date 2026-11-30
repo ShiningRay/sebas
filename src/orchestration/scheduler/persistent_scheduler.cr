@@ -86,15 +86,11 @@ module Sebas
                                        schedule : ::Sebas::Platform::Store::WakeScheduleRow,
                                        occurrence : ::Sebas::Platform::Store::OccurrenceRow,
                                        now : Time, worker : String, ttl : Time::Span, &) : Bool
-        if schedule.catch_up_policy == "coalesce"
-          # 合并先于认领：兄弟到期 pending 行置 merged（guarded，重入安全——
-          # 已 merged/claimed 的行不受影响），本行成为唯一唤醒代表。
-          # 恰一性仍由 claim 守卫兜底：两个并发 fire_due 对同一 schedule 各选
-          # keeper 时，第二个 keeper 的 claim 必败（第一个已 claimed），兄弟行
-          # 也已 merged，不会双重唤醒。
-          store.merge_due_siblings(schedule.id, occurrence.id, now.to_rfc3339)
-        end
-        return false unless store.claim_occurrence(occurrence.id, worker, ttl, now)
+        # keeper 认领与 coalesce 兄弟合并同事务、认领先行（#348 review）：
+        # 非原子的「先合并后认领」在过期候选快照下会把新插入的到期行合并进
+        # 一条认领失败的 keeper，唤醒凭空丢失。认领失败即整体回滚，兄弟不动。
+        return false unless store.claim_and_merge(schedule.id, occurrence.id, worker, ttl, now,
+                              schedule.catch_up_policy == "coalesce")
         yield(schedule, occurrence)
         true
       end
@@ -150,15 +146,20 @@ module Sebas
         window_lower = lower.at_beginning_of_minute
         missed = [] of Time
         futures = [] of Time
+        through = processed_through(schedule)
         t = window_lower
         while t <= upper
           if ::Sebas::Orchestration::Cron.matches?(fields, t)
-            (t <= now ? missed : futures) << t
+            # expanded_to 语义 =「≤ 此刻的实例已处置」：边界内实例完全跳过
+            # （不进错过簇也不重落行），否则整簇降级为逐条唤醒
+            unless through && t <= through
+              (t <= now ? missed : futures) << t
+            end
           end
           t += 1.minute
         end
         inserted = full_replay(schedule) ? insert_all(store, schedule, missed, window_lower, upper, now) : ensure_cluster_representative(store, schedule, missed, window_lower, upper, now)
-        inserted + insert_all(store, schedule, futures, window_lower, upper, now)
+        inserted + insert_all(store, schedule, futures, window_lower, upper, now) + advance_boundary(store, schedule, missed, futures, now)
       end
 
       # ---- interval：spec = 秒数；锚点 starts_at ?? created_at，算术取窗内点 ----
@@ -176,17 +177,25 @@ module Sebas
         # 锚点相位算术取窗内网格点（不从 lower 平移——锚点相位稳定）
         missed = [] of Time
         futures = [] of Time
+        through = processed_through(schedule)
         k = [((lower - anchor) / span).ceil.to_i, 0].max
         while (point = anchor + (span * k)) <= upper
-          (point <= now ? missed : futures) << point
+          unless through && point <= through
+            (point <= now ? missed : futures) << point
+          end
           k += 1
         end
         inserted = full_replay(schedule) ? insert_all(store, schedule, missed, lower, upper, now) : ensure_cluster_representative(store, schedule, missed, lower, upper, now)
-        inserted + insert_all(store, schedule, futures, lower, upper, now)
+        inserted + insert_all(store, schedule, futures, lower, upper, now) + advance_boundary(store, schedule, missed, futures, now)
       end
 
       private def self.full_replay(schedule : ::Sebas::Platform::Store::WakeScheduleRow) : Bool
         schedule.catch_up_policy == "catch_up"
+      end
+
+      # 簇进度锚（expanded_to）：「≤ 此刻的错过实例已处置」；nil = 无进度
+      private def self.processed_through(schedule : ::Sebas::Platform::Store::WakeScheduleRow) : Time?
+        schedule.expanded_to.try { |raw| ::Time.parse_rfc3339(raw) }
       end
 
       # catch_up：错过实例逐条落行（逐点重放）
@@ -201,20 +210,23 @@ module Sebas
       end
 
       # 错过簇处置（coalesce/skip）：簇内保证恰一条代表行——
-      #   簇内已有 pending（coalesce 的可唤醒代表）或 skipped（skip 的跳过标记）
-      #   行即完成；槽位被终态行（done/superseded 等不可复用槽位）占用的实例
-      #   跳过，继续找下一条，直到落成新代表行或簇走完。
-      # 高频表达式长停机不产生行风暴；下一轮 lower 随 MAX(due_at) 前移，旧簇不重访。
+      #   全局前置：该 schedule 已有到期 pending 代表行（coalesce 可唤醒代表）
+      #   即不再补——代表行的 due_at 与簇尾解耦（expanded_to 承载簇进度），
+      #   停机前遗留的未消费代表持续代表后续整段欠账。
+      #   逐槽：skipped（skip 的跳过标记）即已处置；槽位被终态行（done 等
+      #   不可复用槽位）占用的实例跳过，继续找下一条，直到落成新代表行或簇走完。
+      # 高频表达式长停机不产生行风暴；expanded_to 随簇尾前移，旧簇不重访。
       private def self.ensure_cluster_representative(store : ::Sebas::Platform::Store::Store,
                                                      schedule : ::Sebas::Platform::Store::WakeScheduleRow,
                                                      instants : Array(Time), lower : Time, upper : Time,
                                                      now : Time) : Int64
         return 0_i64 if full_replay(schedule)
+        return 0_i64 unless store.due_occurrences_for_schedule(schedule.id, now.to_rfc3339).empty?
         instants.each do |instant|
           existing = store.occurrence?("#{schedule.id}:#{slot_inst(instant)}")
           next_insert = true
-          if existing && (existing.state == "pending" || existing.state == "skipped")
-            return 0_i64 # 簇已有代表行
+          if existing && existing.state == "skipped"
+            return 0_i64 # 簇已有跳过标记
           elsif existing
             next_insert = false # 槽位被终态行占用：本实例不可复用，看下一条
           end
@@ -222,6 +234,18 @@ module Sebas
             return 1_i64
           end
         end
+        0_i64
+      end
+
+      # 推进簇进度锚（#348 review）：错过簇处置完毕后把 expanded_to 推到簇尾
+      # （最大错过实例时刻）。簇内未落行的部分（coalesce/skip 只留代表行）由
+      # 该锚标记「已处置」，代表行被认领转终态不再导致整簇降级重放。
+      private def self.advance_boundary(store : ::Sebas::Platform::Store::Store,
+                                        schedule : ::Sebas::Platform::Store::WakeScheduleRow,
+                                        missed : Array(Time), futures : Array(Time), now : Time) : Int64
+        boundary = (missed + futures).max?
+        return 0_i64 if boundary.nil?
+        store.set_wake_expanded_to(schedule.id, boundary.to_rfc3339)
         0_i64
       end
 
@@ -268,13 +292,16 @@ module Sebas
         )
       end
 
-      # 展开下界：回看上界（now - horizon）与 schedule 诞生锚（created_at）、
-      # 生效下界（starts_at）、增量锚（最近一条 occurrence 的 due_at）取最大者。
-      # created_at 参与是「新登记的 schedule 不生成诞生前的实例」。
+      # 展开下界：回看上界（now - horizon）与诞生锚（created_at）、生效下界
+      # （starts_at）、增量锚（最近一条 occurrence 的 due_at）、簇进度锚
+      # （expanded_to）取最大者。created_at 参与是「新登记的 schedule 不生成
+      # 诞生前的实例」；expanded_to 参与是 coalesce/skip 簇内代表行之外的实例
+      # 不落行——进度必须独立于代表行的 due_at 持久化，否则代表行被认领转
+      # 终态后整个簇会降级为逐条唤醒（#348 review）。
       private def self.expansion_lower(store : ::Sebas::Platform::Store::Store,
                                        schedule : ::Sebas::Platform::Store::WakeScheduleRow, now : Time) : Time
         anchor = now - CATCH_UP_HORIZON
-        {schedule.created_at, schedule.starts_at}.each do |raw|
+        {schedule.created_at, schedule.starts_at, schedule.expanded_to}.each do |raw|
           next if raw.nil?
           bound = ::Time.parse_rfc3339(raw)
           anchor = bound if bound > anchor

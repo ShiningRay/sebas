@@ -15,7 +15,8 @@ module Sebas
     module Store
       record WakeScheduleRow,
         id : String, kind : String, spec : String, tz : String?, starts_at : String?,
-        ends_at : String?, enabled : Bool, catch_up_policy : String, created_at : String
+        ends_at : String?, enabled : Bool, catch_up_policy : String, expanded_to : String? = nil,
+        created_at : String = ""
 
       record OccurrenceRow,
         id : String, schedule_id : String, slot : String, due_at : String?, state : String,
@@ -25,7 +26,7 @@ module Sebas
 
       # Store include 本 module 获得持久调度两表读写方法（include 行在 store.cr class Store 内）。
       module WakeStoreMethods
-        private SCHEDULE_COLUMNS = "id, kind, spec, tz, starts_at, ends_at, enabled, catch_up_policy, created_at"
+        private SCHEDULE_COLUMNS = "id, kind, spec, tz, starts_at, ends_at, enabled, catch_up_policy, expanded_to, created_at"
 
         private OCCURRENCE_COLUMNS = "id, schedule_id, slot, due_at, state, original_wall, original_tz, " \
                                      "source_wall, source_tz, resolves_slot, claimed_by, claim_expires_at, " \
@@ -61,6 +62,22 @@ module Sebas
           rows
         end
 
+        # 停用（workflow 移除 cron 或改型，#348 review）：保留行与历史实例，
+        # 仅不再展开/认领——否则改型后的旧 cron 会继续周期触发
+        def disable_wake_schedule(id : String) : Nil
+          @db.exec("UPDATE wake_schedules SET enabled = 0 WHERE id = ?", id)
+        end
+
+        # 推进展开进度锚（#348 review）：错过簇处置完毕后由调度器写；簇内
+        # 代表行之外的实例不落行（coalesce/skip），进度必须独立于代表行的
+        # due_at 持久化，否则代表行被认领转终态后整个簇降级为逐条唤醒
+        def set_wake_expanded_to(id : String, boundary_rfc3339 : String) : Nil
+          @db.exec(
+            "UPDATE wake_schedules SET expanded_to = MAX(COALESCE(expanded_to, ?), ?) WHERE id = ?",
+            boundary_rfc3339, boundary_rfc3339, id
+          )
+        end
+
         # ---- occurrences：写入（INSERT OR IGNORE 借 slot 唯一约束去重）----
 
         # 返回 true = 本调用新插入（首现）；false = slot 已存在（重叠窗口/重启
@@ -89,16 +106,20 @@ module Sebas
           ) { |result_set| read_occurrence(result_set) }
         end
 
-        # 到期可认领行（pending，due_at <= now，schedule enabled），due_at 升序。
+        # 到期可认领行（due_at <= now，schedule enabled），due_at 升序。
         # 停机补跑的底座：pending 不丢，重启扫描按到期序逐个认领。
+        # 候选含租约过期的 claimed 行（claim 后崩溃即丢唤醒的恢复口径，#348
+        # review）——认领守卫的回收分支会重新认领；消费侧 engine intent 幂等
+        # 兜底不重复执行。
         def due_occurrences(now_rfc3339 : String, limit : Int32 = 50) : Array(OccurrenceRow)
           rows = [] of OccurrenceRow
           # JOIN 里两表同有 id 列：occurrence 侧列全部以 o. 限定，避免歧义列名
           @db.query(
             "SELECT #{OCCURRENCE_COLUMNS.split(", ").map { |column| "o.#{column}" }.join(", ")} FROM occurrences o " \
             "JOIN wake_schedules s ON s.id = o.schedule_id " \
-            "WHERE o.state = 'pending' AND s.enabled = 1 AND o.due_at IS NOT NULL AND o.due_at <= ? " \
-            "ORDER BY o.due_at, o.id LIMIT ?", now_rfc3339, limit
+            "WHERE s.enabled = 1 AND o.due_at IS NOT NULL AND o.due_at <= ? AND " \
+            "(o.state = 'pending' OR (o.state = 'claimed' AND o.claim_expires_at IS NOT NULL AND o.claim_expires_at < ?)) " \
+            "ORDER BY o.due_at, o.id LIMIT ?", now_rfc3339, now_rfc3339, limit
           ) do |result_set|
             result_set.each { rows << read_occurrence(result_set) }
           end
@@ -140,6 +161,43 @@ module Sebas
           changed > 0
         end
 
+        # keeper 认领 + coalesce 兄弟合并的原子复合（#348 review）：两步同事务，
+        # 认领失败即回滚不合并——否则另一协调者的过期快照会把新插入的到期行
+        # 合并进一条最终认领失败的 keeper，唤醒凭空丢失。显式事务管理循
+        # SchemaMigrator（crystal-db 把 commit 放 ensure，提交异常不走回滚分支）。
+        # 返回 false = 认领失败（已被他者持有/已迁移），兄弟行未动。
+        def claim_and_merge(schedule_id : String, keeper_id : String, worker : String,
+                            ttl : Time::Span, now : Time, merge_siblings : Bool) : Bool
+          connection = @db.checkout
+          begin
+            tx = connection.begin_transaction
+            begin
+              changed = connection.exec(
+                "UPDATE occurrences SET state = 'claimed', claimed_by = ?, claim_expires_at = ? " \
+                "WHERE id = ? AND (state = 'pending' OR (state = 'claimed' AND claim_expires_at IS NOT NULL AND claim_expires_at < ?))",
+                worker, (now + ttl).to_rfc3339, keeper_id, now.to_rfc3339
+              ).rows_affected
+              raise ::DB::Rollback.new unless changed > 0
+              if merge_siblings
+                connection.exec(
+                  "UPDATE occurrences SET state = 'merged' " \
+                  "WHERE schedule_id = ? AND state = 'pending' AND due_at IS NOT NULL AND due_at <= ? AND id != ?",
+                  schedule_id, now.to_rfc3339, keeper_id
+                )
+              end
+              tx.commit
+              true
+            rescue e
+              tx.rollback unless tx.closed?
+              raise e
+            end
+          ensure
+            connection.release
+          end
+        rescue ::DB::Rollback
+          false
+        end
+
         # 状态迁移（guarded）：done / skipped 等收口动作；from 不符即拒绝。
         def transition_occurrence!(id : String, from : String, to : String) : Nil
           changed = @db.exec(
@@ -165,7 +223,7 @@ module Sebas
           WakeScheduleRow.new(
             result_set.read(String), result_set.read(String), result_set.read(String), result_set.read(String?),
             result_set.read(String?), result_set.read(String?), result_set.read(Int64) != 0,
-            result_set.read(String), result_set.read(String)
+            result_set.read(String), result_set.read(String?), result_set.read(String)
           )
         end
 
