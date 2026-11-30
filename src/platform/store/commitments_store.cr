@@ -38,6 +38,11 @@ module Sebas
         plan_version : Int64, channel : String, state : String, supersedes : String?,
         sent_at : String?, created_at : String, message_id : String? = nil
 
+      # 延期历史行（M5.2-WP4）：日终四操作的可查询迁移序列一条记录
+      record CommitmentTransitionRow, commitment_id : String, op : String,
+        from_state : String, to_state : String, old_planned_at : String?,
+        new_planned_at : String?, reason : String?, operated_at : String
+
       # Delivery 七态合法迁移（M5.2-WP3，提案 §3.3「sent/seen/actioned 都是
       # Delivery 状态，不能自动关闭 Commitment」+ §6.4 失败口径）：
       #   scheduled → sent        渠道发送成功（落 message_id/sent_at）
@@ -350,6 +355,86 @@ module Sebas
             id
           )
           reminder?(id).try(&.escalate_budget) || 0
+        end
+
+        # ---- 日终四操作与延期历史（M5.2-WP4，提案 §3.4）----
+        #
+        # 「四操作之外无第二条改期路径」（卡面验收）：改期（due_at 变更）唯一
+        # 入口是 day_end_operation! 的 reschedule 操作——同事务完成状态迁移
+        # （guarded，矩阵判定复用 transition 语义）、due_at 更新与延期历史写入，
+        # 崩溃不留「已迁移未记录」半状态。完成判定不在此（归评估器 met 路径），
+        # 日终 complete 是用户显式收口通道（T 矩阵可直达态）。
+
+        # 日终操作（原子）：状态迁移 + （reschedule 时）due_at 更新 + 延期历史
+        # 同事务提交。op 文法：complete/reschedule/narrow/to_inbox。
+        #   complete  → completed（仅 T 矩阵可直达态）
+        #   reschedule→ 状态按 op_state 保持/迁移（非 overdue 活跃态自环保活），
+        #               due_at 推后至 new_planned_at（硬期限语义：overdue 不可
+        #               改期——按 §3.2 T25 口径逾期承诺无 reschedule 出边）
+        #   narrow    → 缩范围：状态自环保活，outcome 原样（范围语义由调用方
+        #               随新 completion_condition 经 update_commitment 承载），
+        #               历史记录缩范围事实
+        #   to_inbox  → dormant（退回暂候，§3.4 Inbox）
+        def day_end_operation!(id : String, op : String, to_state : String,
+                               new_planned_at : String? = nil, reason : String? = nil,
+                               operated_at : String = ::Time.utc.to_rfc3339) : CommitmentRow
+          raise ::Sebas::Platform::Store::StoreError.new(
+            "日终操作 #{op} 不在四操作文法") unless {"complete", "reschedule", "narrow", "to_inbox"}.includes?(op)
+          current = commitment(id)
+          # 逾期承诺不擅自延后硬期限（提案 §3.2 T25：如改期则新开 Commitment）
+          # ——矩阵 overdue 自环（T26 续眠）合法，但 reschedule 的改期语义在此
+          # 语义层显式拒绝（触发/拒绝条件的语义校验属本层，存储层不复判）。
+          if op == "reschedule" && current.state == "overdue"
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "承诺 #{id} 已逾期：reschedule 拒绝（T25 口径——如改期则新开 Commitment）")
+          end
+          allowed = COMMITMENT_TRANSITIONS[current.state]?
+          unless allowed && allowed.includes?(to_state)
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "承诺 #{id} 日终 #{op} 越权：#{current.state} → #{to_state} 不在转移矩阵（§3.2）")
+          end
+
+          @db.transaction do |tx|
+            connection = tx.connection
+            changed = connection.exec(
+              "UPDATE commitments SET state = ?, updated_at = ? WHERE id = ? AND state = ?",
+              to_state, operated_at, id, current.state
+            ).rows_affected
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "承诺 #{id} 状态已被他处迁移") if changed == 0
+            if op == "reschedule"
+              raise ::Sebas::Platform::Store::StoreError.new(
+                "reschedule 须携带新计划时间 new_planned_at") if new_planned_at.nil?
+              connection.exec(
+                "UPDATE commitments SET due_at = ? WHERE id = ?", new_planned_at, id
+              )
+            end
+            connection.exec(
+              "INSERT INTO commitment_transitions (commitment_id, op, from_state, to_state, old_planned_at, new_planned_at, reason, operated_at) " \
+              "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+              id, op, current.state, to_state, current.due_at, new_planned_at, reason, operated_at
+            )
+          end
+          commitment(id)
+        end
+
+        # 延期历史读取（卡面 history(commitment_id) 接口）：按 id 升序的全量
+        # 迁移序列，供 today.view 只读展示（#74 消费，不得另实现取数口径）。
+        def commitment_history(commitment_id : String) : Array(CommitmentTransitionRow)
+          rows = [] of CommitmentTransitionRow
+          @db.query(
+            "SELECT commitment_id, op, from_state, to_state, old_planned_at, new_planned_at, reason, operated_at " \
+            "FROM commitment_transitions WHERE commitment_id = ? ORDER BY id", commitment_id
+          ) do |result_set|
+            result_set.each do
+              rows << CommitmentTransitionRow.new(
+                result_set.read(String), result_set.read(String), result_set.read(String),
+                result_set.read(String), result_set.read(String?), result_set.read(String?),
+                result_set.read(String?), result_set.read(String)
+              )
+            end
+          end
+          rows
         end
 
         # 替代：旧投递置 superseded 与新投递（supersedes=旧）插入同事务——

@@ -439,6 +439,28 @@ module Sebas
         "CREATE INDEX IF NOT EXISTS idx_occurrences_due ON occurrences (state, due_at)",
       ]
 
+      # ---- M5.2-WP4 延期历史表（commitments-calendar-integration.md §3.4）----
+      #
+      # 日终四操作（完成/改期/缩范围/退回 Inbox）的可查询迁移序列：「延期历史」
+      # = 本表按 commitment_id 的有序记录，由 history(commitment_id) 读取；不落
+      # 外部日历（Projection 不落外部日历同源口径）。
+      TODAY_SCHEMA_V5 = [
+        <<-SQL,
+          CREATE TABLE IF NOT EXISTS commitment_transitions (
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            commitment_id  TEXT NOT NULL REFERENCES commitments(id),
+            op             TEXT NOT NULL CHECK (op IN ('complete','reschedule','narrow','to_inbox')),
+            from_state     TEXT NOT NULL,
+            to_state       TEXT NOT NULL,
+            old_planned_at TEXT,
+            new_planned_at TEXT,
+            reason         TEXT,
+            operated_at    TEXT NOT NULL
+          )
+          SQL
+        "CREATE INDEX IF NOT EXISTS idx_commitment_transitions ON commitment_transitions (commitment_id, id)",
+      ]
+
       # ---- schema 版本化迁移（time-semantics-storage.md §6；M5.1-WP1）----
       #
       # v1 基线快照 = 上述幂等建表 SCHEMA + 两条存量列补齐 ALTER（原内联 MIGRATIONS）。
@@ -450,6 +472,8 @@ module Sebas
       # v3（M5.1-WP3）：持久调度两表（WAKE_SCHEMA_V3）。
       # v4（M5.2-WP3）：notification_deliveries 追加 message_id 列（卡面「接线
       # ChannelAdapter#send 并落 message_id」的持久落点；渠道投递回执）。
+      # v5（M5.2-WP4）：延期历史表 commitment_transitions（日终四操作的可查询
+      # 迁移序列：前后状态/操作类型/旧新计划时间/原因/时刻，卡面「留延期历史」）。
       MIGRATIONS = [
         Migration.new(1, SCHEMA + [
           "ALTER TABLE expectations ADD COLUMN members_final INTEGER NOT NULL DEFAULT 0",
@@ -460,6 +484,7 @@ module Sebas
         Migration.new(4, [
           "ALTER TABLE notification_deliveries ADD COLUMN message_id TEXT",
         ]),
+        Migration.new(5, TODAY_SCHEMA_V5),
       ]
 
       class Store
