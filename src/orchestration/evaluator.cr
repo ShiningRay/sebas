@@ -46,7 +46,8 @@ module Sebas
         context_version : Int64,                         # 本次显式快照版本（单调前进即新事实）
         condition : String?,                             # 观察值文法：met/failed/needs_user/plan_invalidated/ready_to_act
         last : ::Sebas::Platform::Store::CheckpointRow?, # 上次评估（同因同版本不重推的比对基准）
-        now : Time
+        now : Time,
+        version_delivered : Bool = false # 本版本投递行已存在（Applier 查 delivery? 注入）
 
       # 评估产出：action 五选一 + 升级来源 + 理由（审计可读）
       record Decision, action : EvalAction, escalation : Escalation?, reason : String
@@ -57,6 +58,9 @@ module Sebas
       # 纯函数评估。优先级：终态收口 > 暂候 > 完成确认 > 升级四条件 > 新事实 > 静默。
       # 「无变化」= 同因（reason）+ 同上下文版本 + 同计划版本（§3.3 同因同版本
       # 不重推）——验收①「无变化连续三轮零投递」由此保证。
+      # 例外（#360 review ①）：期限跨入升级窗口且本版本尚未投递时不静默——
+      # 「已经提醒过」（version_delivered）与「此前尚未进入提醒窗口」分开，
+      # 窗外或已投才去重。
       def self.evaluate(input : Input) : Decision
         c = input.commitment
         # 终态到点：迟到提醒为零（验收③）——收口未决提醒，不再产出投递
@@ -65,10 +69,12 @@ module Sebas
         end
         # 暂候：明示「已保存，暂不跟进」（§3.2 暂候体验；调度查询已过滤 paused，防御面再挡）
         return Decision.new(EvalAction::Silent, nil, "paused：暂候，不占执行列表") if c.paused
-        # 无变化静默（验收①）：同因同版本同计划 → 不重推
+        # 无变化静默（验收①）：同因同版本同计划 → 不重推；但期限已进窗且本版本
+        # 未投递时不在此短路（放行到 deadline_decision，跨窗提醒一次）
         if (l = input.last) && l.reason == input.reason &&
            l.context_version == input.context_version &&
-           input.condition.nil?
+           input.condition.nil? &&
+           (input.version_delivered || !deadline_near?(c, input.now))
           return Decision.new(EvalAction::Silent, nil,
             "同因(#{input.reason})同上下文版本(#{input.context_version})同计划版本(#{c.plan_version})：不重推")
         end
@@ -143,41 +149,47 @@ module Sebas
         def initialize(@store : ::Sebas::Platform::Store::Store)
         end
 
-        # 评估落地：checkpoint 幂等写（同因同版本一行）+ 五选一副作用。
+        # 评估落地：副作用先行、checkpoint 收尾（#360 review ②原子性口径）——
+        # 先投递/收口再写评估行，中途崩溃时下轮重放按已落库副作用继续（投递行
+        # 在 → 不重复投递；收口已终态 → 各步幂等跳过），成功重放保持幂等；
+        # 反序会留下「notified 评估行 + 无投递」的假成功并抑制补投。
         # 返回本次评估是否产生新投递（验收①②的计数口径）。
         def apply(input : Input, decision : Decision) : Bool
           c = input.commitment
+          produced = case decision.action
+                     when .remind?
+                       deliver_once(c, input, decision)
+                     when .close?
+                       close_outstanding(c, input, decision)
+                       false
+                     else
+                       # Silent/Replan/Approve/Act：投递面零产出
+                       # （Approve/Act 的用户面接线归 M5.3 管理面，本卡只产评估与记录）
+                       false
+                     end
+
           checkpoint = ::Sebas::Platform::Store::CheckpointRow.new(
             id: CommitmentEvaluator.checkpoint_id(c.id, input.reason, input.context_version),
             commitment_id: c.id, reason: input.reason, condition: input.condition,
             context_version: input.context_version,
-            result: checkpoint_result(decision),
+            result: produced ? "notified" : checkpoint_result(decision),
             next_action: checkpoint_next_action(decision),
             evaluated_at: input.now.to_rfc3339
           )
           @store.insert_checkpoint?(checkpoint) # 幂等：同因同版本重复评估不产生第二行
-
-          case decision.action
-          when .remind?
-            deliver_once(c, input, decision)
-          when .close?
-            close_outstanding(c, input, decision)
-            false
-          else
-            # Silent/Replan/Approve/Act：只留 checkpoint 记录，投递面零产出
-            # （Approve/Act 的用户面接线归 M5.3 管理面，本卡只产评估与记录）
-            false
-          end
+          produced
         end
 
-        # 各投一次（验收②）：同因同版本不重推（§3.3 同因同版本同请求不重复
-        # 推送；不变式 1 的读侧前置 guard，DB 触发器兜底）。跨版本新信息走
+        # 各投一次（验收②）：同因同计划版本同上下文版本不重推（§3.3；不变式 1
+        # 的读侧前置 guard，DB 触发器兜底）。跨版本或跨计划版本的新信息走
         # supersede——「新信息更新原通知，不重复堆叠」（§3.3），scheduled 唯一
-        # 索引由此不撞。新投递 scheduled 态，渠道面消费归 M5.2 后续包。
+        # 索引由此不撞（#360 review ③：投递 id 纳入 plan_version，计划版本独立
+        # 前进不被旧计划投递 id 抑制）。新投递 scheduled 态，渠道面消费归 M5.2
+        # 后续包。
         private def deliver_once(c : ::Sebas::Platform::Store::CommitmentRow,
                                  input : Input, decision : Decision) : Bool
-          delivery_id = "dlv:#{c.id}:#{input.reason}:v#{input.context_version}"
-          return false unless @store.delivery?(delivery_id).nil? # 同因同版本已投过
+          delivery_id = "dlv:#{c.id}:#{input.reason}:p#{c.plan_version}:v#{input.context_version}"
+          return false unless @store.delivery?(delivery_id).nil? # 同因同计划同版本已投过
           pending = @store.pending_delivery_for(c.id)
           if pending && pending.trigger_reason == input.reason &&
              pending.plan_version == c.plan_version &&
@@ -185,7 +197,7 @@ module Sebas
             Log.info { "同因同版本已有未决投递 #{pending.id}：不重推" }
             return false
           end
-          reminder_id = "rem:#{c.id}:#{input.reason}:v#{input.context_version}"
+          reminder_id = "rem:#{c.id}:#{input.reason}:p#{c.plan_version}:v#{input.context_version}"
           if @store.reminder?(reminder_id).nil?
             @store.insert_reminder(::Sebas::Platform::Store::ReminderRow.new(
               id: reminder_id, commitment_id: c.id, why: decision.reason,
