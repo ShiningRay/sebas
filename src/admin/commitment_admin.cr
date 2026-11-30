@@ -134,26 +134,36 @@ module Sebas
         {400, %({"error": #{ex.message.to_s.inspect}})}
       end
 
-      # 字段更新（不触碰 state 列——状态只经矩阵入口，卡面验收「越权状态迁移被拒」
-      # 的对偶：无 update 改态路径）。paused 允许显式回 false（解除暂停）。
+      # 字段更新（不触碰 state 列——状态只经矩阵入口；不含 due_at/next_wake_at：
+      # 改期唯一入口是 today.dayend reschedule、唤醒唯一入口是 snooze——#72 立
+      # 的「四操作之外无第二条改期路径」条款，绕道写入会丢延期历史且不校验
+      # RFC3339，字典序排序列被污染 #375 review ②）。paused 允许显式回 false
+      # （解除暂停）——键存在判定，不能用 || 兜底（false || true 仍 true）。
+      # 参数守卫直译（键存在判定 + 类型校验 + 可写面闭集），拆分打乱拒绝顺序
+      # ameba:disable Metrics/CyclomaticComplexity
       private def update(params : JSON::Any) : Tuple(Int32, String)
         row = store.commitment?(param_s(params, "id").to_s)
         row || return {404, %({"error": "commitment not found"})}
+        return {400, %({"error": "due_at/next_wake_at are not writable via update; use today.dayend reschedule / commitments.snooze"})} if params.as_h?.try(&.has_key?("due_at")) || params.as_h?.try(&.has_key?("next_wake_at"))
+        paused_override = if params.as_h?.try(&.has_key?("paused"))
+                            given = params["paused"]?.try(&.as_bool?)
+                            return {400, %({"error": "paused must be a boolean"})} if given.nil?
+                            given
+                          end
         merged = row.class.new(
           id: row.id,
           outcome: param_s(params, "outcome") || row.outcome,
           source: param_s(params, "source") || row.source,
           owner: row.owner, state: row.state,
-          due_at: params["due_at"]?.try(&.as_s?) || row.due_at,
-          prepare_window: params["prepare_window"]?.try(&.as_s?) || row.prepare_window,
+          due_at: row.due_at, prepare_window: params["prepare_window"]?.try(&.as_s?) || row.prepare_window,
           due_wall: row.due_wall, due_tz: row.due_tz,
           completion_condition: params["completion_condition"]?.try(&.as_s?) || row.completion_condition,
           followup_policy: params["followup_policy"]?.try(&.as_s?) || row.followup_policy,
           remind_policy: params["remind_policy"]?.try(&.as_s?) || row.remind_policy,
           plan_version: row.plan_version,
-          paused: params["paused"]?.try(&.as_bool?) || row.paused,
+          paused: paused_override.nil? ? row.paused : paused_override,
           missing_fields: row.missing_fields, clarify_by: row.clarify_by,
-          next_wake_at: params["next_wake_at"]?.try(&.as_s?) || row.next_wake_at,
+          next_wake_at: row.next_wake_at,
           wake_anchor_stale: row.wake_anchor_stale, ambiguous_local_time: row.ambiguous_local_time,
           created_at: row.created_at, updated_at: Time.utc.to_rfc3339
         )

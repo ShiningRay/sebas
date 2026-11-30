@@ -84,6 +84,17 @@ module Sebas
       code3, body3 = admin.handle("commitments.pause", cap_params({"id" => cap_s(id)} of String => JSON::Any))
       code3.should eq(200)
       JSON.parse(body3)["commitment"]["paused"].as_bool.should be_true
+      # 显式回 false 解除暂停（键存在判定，false 不得被 || 兜底吞掉——#375 review ③）
+      code4, body4 = admin.handle("commitments.update", cap_params({
+        "id" => cap_s(id), "paused" => JSON::Any.new(false),
+      } of String => JSON::Any))
+      code4.should eq(200)
+      JSON.parse(body4)["commitment"]["paused"].as_bool.should be_false
+      # update 写 due_at/next_wake_at → 400（改期/唤醒唯一入口分别在 dayend/snooze）
+      code5, _ = admin.handle("commitments.update", cap_params({
+        "id" => cap_s(id), "due_at" => cap_s("2027-01-01T00:00:00Z"),
+      } of String => JSON::Any))
+      code5.should eq(400)
     end
 
     it "snooze 纪律：无新时间无条件 400、过去时刻 400、未来时刻/条件生效" do
@@ -97,13 +108,14 @@ module Sebas
       code2, _ = admin.handle("commitments.snooze", p.call({
         "next_wake_at" => cap_s("2026-01-01T00:00:00Z"),
       } of String => JSON::Any))
-      code2.should eq(400) # 过去时刻不是「新时间」
+      code2.should eq(400)                       # 过去时刻不是「新时间」
+      snooze_at = (Time.utc + 7.days).to_rfc3339 # 相对时刻：用例不随日期腐坏（#375 review ①）
       code3, body3 = admin.handle("commitments.snooze", p.call({
-        "next_wake_at" => cap_s("2026-12-20T09:00:00Z"), "condition" => cap_s("对方回复后"),
+        "next_wake_at" => cap_s(snooze_at), "condition" => cap_s("对方回复后"),
       } of String => JSON::Any))
       code3.should eq(200)
       row = JSON.parse(body3)["commitment"]
-      row["next_wake_at"].as_s.should eq("2026-12-20T09:00:00Z")
+      row["next_wake_at"].as_s.should eq(snooze_at)
       JSON.parse(row["followup_policy"].as_s)["condition"].as_s.should eq("对方回复后")
     end
 
