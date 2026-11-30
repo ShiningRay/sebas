@@ -44,3 +44,7 @@
 - **debounce→queue 一次性收敛**：`sessions.queue.flush` 强制封冻 collecting 桶并立即派发（管理操作，非持久配置）。
 - 执行状态与 WP 拆分：[tracking issue #9](https://github.com/ShiningRay/sebas/issues/9)（WP 子卡 #3–#8）。
 - 本节仅作指针，不复制契约正文；契约变更先改 proposal 文档走 PR，实现合入后由 WP6 同步回写本文。
+
+### 6.4 时间上下文：承诺与提醒（M5.3 落地）
+
+远期意图以 Commitment 持久化：一句话捕获解析出 Outcome/Source/跟进依据三件套（commitments-calendar-integration.md §3.1），澄清态必带缺失字段与最晚澄清时间（clarify_by 过期走 T09 自动取消）；生命周期九态迁移以转移矩阵为唯一入口（commitments-calendar-semantics.md §3.2）。到点唤醒经持久调度（WakeSchedule/Occurrence，§5.3 链路）与 `commitments_due` 窗口查询驱动 Checkpoint 评估——五选一（休眠/重排/提醒/审批/行动）+ 完成收口，同因同版本不重推（无变化静默）；提醒纪律不变式 1 由 DB 强制（同一意图至多一个未决通知，supersede 更新原通知）。实现落点：`src/orchestration/capture*.cr`（捕获）、`evaluator.cr`（评估）、`store/commitments_store.cr`（仓储）、`src/admin/commitment_admin.cr`（管理面命令闭集，IPC/HTTP 双入口）；端到端主线：`spec/orchestration/commitment_e2e_spec.cr`。
