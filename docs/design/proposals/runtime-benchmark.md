@@ -2,7 +2,7 @@
 
 > 状态：**accepted**（2026-11-30 定稿）；实现进度以 [#349](https://github.com/ShiningRay/sebas/issues/349) 关联工作包为准。
 > 裁决：[accepted-design 与 M6 排期](https://github.com/ShiningRay/sebas/issues/349#issuecomment-7269414552)；纳入 M6.6，工作包 #351–#357。
-> 修订记录：2026-11-30 初稿，吸收研判评论、结果 JSON、环境与三类负载讨论。
+> 修订记录：2026-11-30 初稿；同日按独立核验把 #351 的真实前置 #65 补入原生依赖（已完成，不改变可执行状态），并标记 B.2 缓冲历史基线。
 
 ## 1. 目标与边界
 
