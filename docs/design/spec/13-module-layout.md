@@ -16,7 +16,8 @@ src/platform/
                            # SchemaMigrator schema 版本化迁移（PRAGMA user_version 有序前推，每版本单事务回滚，
                            # M5.1-WP1；契约 time-semantics-storage.md §6）；commitments_store.cr：
                            # 承诺与提醒四表仓储（九态转移矩阵单一入口，M5.1-WP2）；wake_store.cr：
-                           # wake_schedules/occurrences 仓储（原子 claim 恰一胜，M5.1-WP3）
+                           # wake_schedules/occurrences 仓储（原子 claim 恰一胜，M5.1-WP3）；
+                           # run_recovery_store.cr：outcome_unknown 标记读写（终态保护，M5.1-WP4）
   keys/                    # 凭据 keyring / 静态加密（§10.2）
 src/channels/
   base.cr                  # abstract ChannelAdapter（start/stop/send + account 维度）
@@ -37,6 +38,10 @@ src/agents/
 src/orchestration/
   dsl/                     # 触发→条件→动作 YAML 解析与校验
   engine.cr                # 持久 Task 状态机（效应三明治、phase checkpoint）
+  run_recovery.cr          # Run 恢复层（M5.1-WP4）：恢复裁决纯函数 + Run 结果三态
+                           # （成功/失败/outcome_unknown）——effectful 中断（memo running）
+                           # 不自动重放，走人工/下一检查点复核；复用 intent/checkpoint/
+                           # lease/memo 既有基座，无新表（commitments-calendar-integration.md §5.3）
   scheduler/               # persistent_scheduler.cr：持久调度器——窗口展开（稳定身份
                            # slot=inst:<utc>/gap:<wall>@<tz> 去重）、原子 claim、补跑策略
                            # skip/coalesce/catch_up（M5.1-WP3；替换进程内 cron 内存表）

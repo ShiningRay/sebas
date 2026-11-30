@@ -4,6 +4,7 @@ require "../platform/store/store"
 require "../tools/executor"
 require "./ledger"
 require "./dsl/dsl"
+require "./run_recovery"
 require "../log"
 
 # 持久 Task 引擎（M2-WP2，design.md §7.2 效应三明治 + §7.3 幂等三件套）：
@@ -80,29 +81,55 @@ module Sebas
         execute_phases(task.id, workflow, ctx_session)
       end
 
-      # 崩溃恢复：interrupted 的 run 从最近 checkpoint 续跑（重放单位=phase）
-      # 已完成 phase 的动作经 memo 幂等跳过（决策级 memo first-write-wins）
+      # 崩溃恢复（M5.1-WP4 Run 恢复层）：interrupted 的 run 先经恢复裁决再续跑——
+      # effectful 动作中断（memo running，效应可能已发生）→ Run 结果 outcome_unknown：
+      # 不自动重放（验收：同一 Run 不重复投递副作用），标记任务留账本，走人工/下一
+      # 检查点复核；仅 safe 中断 / 未开始 → 从最近 checkpoint 续跑（重放单位=phase，
+      # 已完成 phase 的动作经 memo 幂等跳过）。续跑段复用 tasks/leases 租约，
+      # 他机持有即跳过（多进程不双续）。
       def resume_interrupted : Int32
         resumed = 0
+        owner = "engine:#{System.hostname}:#{Process.pid}"
         @store.recover!.each do |task|
           next unless task.kind == "run"
           workflow_id = task.id.split(":")[1]? || ""
           next if workflow_id.empty?
-          @store.resume_task(task.id)
           workflow = workflows[workflow_id]?
           next unless workflow
-          @store.checkpoint(task.id, task.phase) # 保持 checkpoint（续跑起点）
-          resume_session = begin
-            raw = @store.db.query_one?("SELECT payload FROM tasks WHERE id = ?", task.id, as: String)
-            parsed = JSON.parse(raw.to_s)
-            parsed["session"]?.try(&.as_s?) || "agent:main:engine:orchestration"
-          rescue
-            "agent:main:engine:orchestration"
+          review = RunRecovery.review_run(task.id, workflow.actions, ->(key : String) { @store.memo_get(key) })
+          @ledger.try(&.append(task.id, "run.recover", recovery_payload(task, review)))
+          unless review.resumable?
+            # outcome_unknown（验收②）：结果未知不盲目重试——fail-closed 标记
+            @store.record_run_outcome_unknown(task.id, RunRecovery.unknown_result(review))
+            @ledger.try(&.append(task.id, "run.outcome_unknown",
+              %({"unknown_effects": #{review.unknown_effects.to_json}})))
+            Log.warn { "run #{task.id} outcome_unknown: #{review.unknown_effects.join(",")} 中断未重放，待人工/下一检查点复核" }
+            next
           end
-          execute_phases(task.id, workflow, resume_session, from_phase: task.phase)
-          resumed += 1
+          next unless @store.lease_acquire(task.id, owner)
+          begin
+            @store.resume_task(task.id)
+            @store.checkpoint(task.id, task.phase) # 保持 checkpoint（续跑起点）
+            resume_session = begin
+              raw = @store.db.query_one?("SELECT payload FROM tasks WHERE id = ?", task.id, as: String)
+              parsed = JSON.parse(raw.to_s)
+              parsed["session"]?.try(&.as_s?) || "agent:main:engine:orchestration"
+            rescue
+              "agent:main:engine:orchestration"
+            end
+            execute_phases(task.id, workflow, resume_session, from_phase: task.phase, lease_owner: owner)
+            resumed += 1
+          ensure
+            @store.lease_release(task.id, owner)
+          end
         end
         resumed
+      end
+
+      # run.recover 账本载荷（评估留痕：恢复裁决的可审计快照）
+      private def recovery_payload(task : ::Sebas::Platform::Store::TaskRow,
+                                   review : RunRecovery::Review) : String
+        %({"phase": #{task.phase}, "restart_count": #{task.restart_count}, "unknown_effects": #{review.unknown_effects.to_json}, "interrupted_safe": #{review.interrupted_safe.to_json}, "failed_actions": #{review.failed_actions.to_json}})
       end
 
       # workflow 注册表（M2-WP3 触发器共用；由网关/DSL 装载）
@@ -218,20 +245,51 @@ module Sebas
       end
 
       private def execute_phases(run_id : String, workflow : DSL::Workflow,
-                                 ctx_session : String, from_phase : Int32 = 0) : Tools::ToolResult
+                                 ctx_session : String, from_phase : Int32 = 0,
+                                 lease_owner : String? = nil) : Tools::ToolResult
         @ledger.try(&.append(run_id, "run.start", %({"workflow": "#{workflow.id}", "actions": #{workflow.actions.size}})))
         workflow.actions.each_with_index do |action, index|
           next if index < from_phase # 重放：跳过已 checkpoint 的 phase（不重复执行）
 
-          # 决策级幂等：动作结果 memo first-write-wins；重放读到已存答案不再执行
+          # 续跑租约保活（#350 review 意见①）：租约失守（过期被他者接管）即停，
+          # 不带病执行后续动作——执行权竞争由下方 memo 原子认领兜底
+          if owner = lease_owner
+            unless @store.lease_heartbeat(run_id, owner)
+              detail = "recovery lease lost (taken over by another owner); stopping"
+              @store.fail_task(run_id, detail)
+              @ledger.try(&.append(run_id, "run.lease_lost", %({})))
+              return Tools::ToolResult.error("run #{run_id}: #{detail}")
+            end
+          end
+
+          # 决策级幂等（M5.1-WP4 Run 恢复层口径）：done 终态跳过；failed 终态
+          # 拒绝重跑（#350 review 意见②——memo_replace(failed) 与 fail_task 间
+          # 崩溃时，恢复重跑 failed 动作会在副作用类工具上跨崩溃循环重复投递；
+          # 失败重试语义归上层，不由恢复路径承担）；执行权经 memo 原子认领
+          # （INSERT OR IGNORE 恰一胜，接管竞态下恰一进程执行）——认领失败时
+          # 仅 safe 可直接执行（双执行无害），effectful fail-closed 不静默重放
+          # （旧实现把 running 当完成推进 checkpoint，正是 outcome_unknown 要修的缺陷）
           memo_key = "action:#{run_id}:#{action.id}"
           existing = @store.memo_get(memo_key)
-          if existing
+          state = RunRecovery.classify_action(existing)
+          if state.completed?
             @store.checkpoint(run_id, index + 1)
             next
           end
+          if state.failed?
+            detail = "action #{action.id} previously failed (memo kept); recovery refuses retry"
+            @store.fail_task(run_id, detail)
+            @ledger.try(&.append(run_id, "action.retry_refused", %({"id": "#{action.id}"})))
+            return Tools::ToolResult.error("run #{run_id} failed at #{action.id}: previously failed")
+          end
+          claimed = @store.memo_insert?(memo_key, "running")
+          unless claimed || RunRecovery.replayable?(action.replay)
+            detail = "action #{action.id} execution claim not acquired (interrupted residue or concurrent owner); outcome_unknown"
+            @store.fail_task(run_id, detail)
+            @ledger.try(&.append(run_id, "action.outcome_unknown", %({"id": "#{action.id}", "reason": "claim_lost"})))
+            return Tools::ToolResult.error("run #{run_id} outcome_unknown at #{action.id}")
+          end
 
-          @store.memo_put(memo_key, "running")
           @ledger.try(&.append(run_id, "action.start", %({"id": "#{action.id}", "tool": "#{action.tool}"})))
           # fork/join 不走默认工具注册表（不支持这两个原语）——编排处理路径：
           # fork 经 Executor 实际派发分身并等待终态（M4.1-WP3 执行体），join 返回
