@@ -4,19 +4,21 @@ require "../../platform/store/store"
 require "../engine"
 require "../dsl/dsl"
 require "./cron"
+require "../scheduler/persistent_scheduler"
 require "../../log"
 
 # 触发器统一（M2-WP3，design.md §7.1）：cron/消息事件/账号事件/webhook 归一为
 # 触发源 → engine.start(workflow, trigger_event_id)。
 # A10 改造点：cron owner 加账号维度——cron key = agent:workflow，投递经 run intent 幂等。
+# M5.1-WP3：cron 从进程内 @cron_jobs 内存表（重启即丢、扫描循环单点）改为
+# 持久调度——workflow cron 表达式登记为 wake_schedules 行（sched:cron:<wf>，
+# 幂等 upsert），扫描循环经 Scheduler 窗口展开 + 原子 claim 触发；停机期间
+# 错过的实例按 schedule 的 catch_up_policy 补跑（skip/coalesce/catch_up）。
 module Sebas
   module Orchestration
     class TriggerManager
       Log = Sebas::Log.for("orchestration.triggers")
 
-      record CronJob, agent_id : String, workflow_id : String, expr : String, next_at : Time
-
-      @cron_jobs = Hash(String, CronJob).new
       @webhook_names = Set(String).new
       @mutex = Mutex.new
       @running = Atomic(Bool).new(false)
@@ -26,30 +28,49 @@ module Sebas
 
       # 从注册的 workflows 装载触发源
       def load_from_registry : Nil
+        cron_workflows = Set(String).new
         @engine.workflows.each_value do |workflow|
           case workflow.trigger.type
           when "cron"
             begin
-              next_at = Cron.next_after(workflow.trigger.schedule)
+              # 表达式合法性预检（aD5X：无效表达式只跳过该 workflow，不中断其余）
+              Cron.parse(workflow.trigger.schedule)
             rescue ex : Cron::CronError
-              # 无效表达式只跳过该 workflow 触发源，不中断其余注册（aD5X）
               Log.error(exception: ex) { "cron schedule invalid, trigger skipped: #{workflow.id}" }
               next
             end
-            register_cron(workflow.id, "main", workflow.trigger.schedule, next_at)
+            cron_workflows << workflow.id
+            register_cron(workflow.id, "main", workflow.trigger.schedule)
           when "webhook"
             @mutex.synchronize { @webhook_names << workflow.trigger.source }
           end
         end
+        # 装载期对账（#348 review）：workflow 已移除或已改非 cron 触发的持久
+        # 计划停用——保留行与历史实例（改回 cron 可复启），仅不再展开/认领，
+        # 否则改型后的旧 cron 会继续周期触发
+        @engine.store.wake_schedules(enabled_only: true).each do |schedule|
+          next unless schedule.id.starts_with?("sched:cron:")
+          wf_id = schedule.id.sub("sched:cron:", "")
+          unless cron_workflows.includes?(wf_id)
+            @engine.store.disable_wake_schedule(schedule.id)
+            Log.info { "stale cron schedule disabled: #{schedule.id}" }
+          end
+        end
       end
 
-      def register_cron(workflow_id : String, agent_id : String, expr : String, next_at : Time) : Nil
-        @mutex.synchronize do
-          # 已注入（如测试注入到期时间/恢复现场）不覆盖
-          next if @cron_jobs.has_key?(workflow_id)
-          @cron_jobs[workflow_id] = CronJob.new(agent_id, workflow_id, expr, next_at)
-        end
-        Log.info { "cron registered: #{workflow_id} (#{expr}) next=#{next_at}" }
+      # 登记 cron 触发源（持久化：upsert wake_schedules 行，重登覆盖新表达式）。
+      # next_at 参数是旧内存表时代的测试注入口；持久调度下到期时刻由 Scheduler
+      # 窗口展开按表达式现算——参数保留兼容旧调用点，不再消费。
+      # agent_id 旧 owner 维度：workflow_id 本身承载归属，表内不再冗余。
+      def register_cron(workflow_id : String, agent_id : String, expr : String, next_at : Time? = nil) : Nil
+        @engine.store.upsert_wake_schedule(
+          ::Sebas::Platform::Store::WakeScheduleRow.new(
+            id: "sched:cron:#{workflow_id}", kind: "cron", spec: expr,
+            tz: nil, starts_at: nil, ends_at: nil, enabled: true,
+            catch_up_policy: "coalesce", created_at: ::Time.utc.to_rfc3339
+          )
+        )
+        Log.info { "cron registered: #{workflow_id} (#{expr})" }
       end
 
       def webhook?(name : String) : Bool
@@ -93,37 +114,43 @@ module Sebas
         @running.set(false)
       end
 
-      # cron 循环：到期 → engine.start（intent 幂等防重）→ 重排下一轮
+      # cron 循环（M5.1-WP3 持久化）：窗口展开（幂等，重叠窗由 slot 唯一约束
+      # 去重）→ 到期 occurrence 原子 claim（恰一胜，停机欠账按策略补跑）→
+      # engine.start（intent 幂等防重）。event_id 形状与旧内存表时代一致
+      # （cron:<workflow>:<slot 毫秒>），下游 run 前缀查询不受影响。
       private def cron_loop : Nil
+        worker = Scheduler.worker_id
         while @running.get
-          now = Time.utc
-          due_job : CronJob? = nil
-          @mutex.synchronize do
-            @cron_jobs.each_value do |job|
-              if job.next_at <= now
-                due_job = job
-                break
-              end
-            end
-          end
-          if job = due_job
-            workflow = @engine.workflows[job.workflow_id]?
-            if workflow
-              event_id = "cron:#{job.workflow_id}:#{job.next_at.to_unix_ms}" # owner 维度（A10）：agent/workflow/slot
-              Log.info { "cron fired: #{job.workflow_id}" }
+          now = ::Time.utc
+          begin
+            Scheduler.expand_all(@engine.store, now)
+            Scheduler.fire_due(@engine.store, now, worker) do |schedule, occurrence|
+              wf_id = schedule.id.sub("sched:cron:", "")
+              next unless workflow = @engine.workflows[wf_id]?
+              # 消费期守卫（#348 review）：装载后被改型的 workflow 不再消费
+              next unless workflow.trigger.type == "cron"
+              event_id = "cron:#{wf_id}:#{slot_unix_ms(occurrence.slot)}"
+              Log.info { "cron fired: #{wf_id} (slot #{occurrence.slot})" }
               @engine.start(workflow, event_id)
+              # 消费面持久接收已完成（engine intent 幂等兜底重复投递）：
+              # occurrence 收口 done——崩溃在收口前由租约过期回收重投（#348 review）
+              @engine.store.transition_occurrence!(occurrence.id, "claimed", "done")
             end
-            next_at = begin
-              Cron.next_after(job.expr, now)
-            rescue ex : Cron::CronError
-              Log.error { "cron #{job.workflow_id} unreschedulable: #{ex.message}" }
-              now + 1.day
-            end
-            @mutex.synchronize { @cron_jobs[job.workflow_id] = CronJob.new(job.agent_id, job.workflow_id, job.expr, next_at) }
-            next
+          rescue ex : Cron::CronError
+            # 单轮展开失败不终止扫描循环（下轮重试；表达式无效在登记期已拦）
+            Log.error(exception: ex) { "scheduler pass failed: #{ex.message}" }
           end
           sleep 1.second # 扫描粒度：分钟级 cron 足够，等待窗口友好
         end
+      end
+
+      # slot 形如 inst:<rfc3339>；转事件 id 用的毫秒时间戳（与旧 next_at.to_unix_ms 同形）
+      private def slot_unix_ms(slot : String) : Int64
+        instant = slot.starts_with?("inst:") ? slot[5..] : slot
+        ::Time.parse_rfc3339(instant).to_unix_ms
+      rescue
+        # 非 inst 形 slot（缺口实例不进唤醒链；防御性兜底取当前毫秒保 event_id 可用）
+        ::Time.utc.to_unix_ms
       end
 
       private def bus_loop : Nil

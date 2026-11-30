@@ -56,28 +56,32 @@ module Sebas
         t = (after + 1.minute).at_beginning_of_minute
         limit = t + 366.days
         while t < limit
-          return t if fields.minute.includes?(t.minute) && fields.hour.includes?(t.hour) &&
-                      fields.month.includes?(t.month) && day_matches?(fields, t)
+          return t if matches?(fields, t)
           t += 1.minute
         end
         raise CronError.new("no fire time within a year for '#{expr}'")
       end
 
-      # DOM/DOW 标准语义：两者都非 * 时 OR，否则 AND
+      # 时刻 t 是否命中表达式（M5.1-WP3 批量窗口展开复用同一判定）
+      def self.matches?(fields : Fields, t : Time) : Bool
+        fields.minute.includes?(t.minute) && fields.hour.includes?(t.hour) &&
+          fields.month.includes?(t.month) && day_matches?(fields, t)
+      end
+
+      # DOM/DOW 标准语义：两者都非 * 时 OR，否则 AND。
+      # 全集宽度按字段界取常量——旧实现 full_size(set) 返回 set.size 与自身比较
+      # 恒为 false，OR 分支永不可达（受限 DOM+DOW 一律按 AND）；本卡持久调度
+      # 展开复用本判定，顺手修正为可到达（M5.1-WP3 #67）。
       private def self.day_matches?(fields : Fields, t : Time) : Bool
         dom = fields.day.includes?(t.day)
         dow = fields.weekday.includes?(t.day_of_week.value % 7)
-        restricted_dom = fields.day.size != full_size(fields.day)
-        restricted_dow = fields.weekday.size != full_size(fields.weekday)
+        restricted_dom = fields.day.size != 31    # 日字段界 1..31
+        restricted_dow = fields.weekday.size != 7 # 周字段界 0..6
         if restricted_dom && restricted_dow
           dom || dow
         else
           dom && dow
         end
-      end
-
-      private def self.full_size(set : Set(Int32)) : Int32
-        set.size # 调用方传入即界内全集或子集；* 时 size=界宽
       end
     end
   end
