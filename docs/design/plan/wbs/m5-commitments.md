@@ -1,8 +1,8 @@
-# development-plan M5 · 持久意图、唤醒与提醒闭环（23–38 pd）
+# development-plan M5 · 持久意图、唤醒与提醒闭环 + Lesson 流程（27–44 pd）
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md) ｜ 上一节：[M4](m4-fork-join.md) ｜ 下一节：[M6](m6-calendar-mirror.md)
 
-### M5 · 持久意图、唤醒与提醒闭环——估时合计 23–38 pd（2026-11-20 追加，v0.3.0）
+### M5 · 持久意图、唤醒与提醒闭环 + Lesson 流程——估时合计 27–44 pd（2026-11-20 追加，2026-11-30 追加 M5.5，v0.3.0）
 
 > 依据：[proposals/commitments-calendar-integration.md](../../proposals/commitments-calendar-integration.md) §1–§5、§8–§9（提案已随 PR #61 合入 main）。本节只做工作包、依赖、估时与验收；**不新造设计决策**——语义有变更回写提案与 design.md，不在本计划内定。
 > 期定位：把 cron 从「用户产品层」降到「唤醒基础设施层」（提案 §5），新增 Commitment/Checkpoint/Reminder/NotificationDelivery 领域对象与持久 WakeSchedule/Occurrence/Run 链路。**本期不含任何外部日历/TODO 接入**（M6/M7 承接），也不做 tombstone 式 UI。
@@ -141,7 +141,15 @@
 - 目标：期收口与版本落定。
 - 范围：M-gate 五项（B.3）+ 调度四条；`docs/design/review/m5-gate.md` 记录证据与边界；tag `v0.3.0` 触发既有 release workflow；路径追加项随 M5.0-WP3 验收，包含三平台主目录隔离证据。
 - 交付物：m5-gate.md + tag。
-- 依赖：M5.3 门禁 + M5.0-WP3。
-- 验收：提案 §9 首闭环第 1/2/4/5 条逐条有可复现证据；#274 默认目录、环境覆盖、显式路径优先级及测试不接触真实主目录均有证据；Go/No-Go 明确。
+- 依赖：M5.3 门禁 + M5.0-WP3 + M5.5-WP4。
+- 验收：提案 §9 首闭环第 1/2/4/5 条逐条有可复现证据；#274 默认目录、环境覆盖、显式路径优先级及测试不接触真实主目录均有证据；#366 的 M5.5 四包完成；Go/No-Go 明确。
 - **冻结口径裁断（CodeRabbit 问：仅冻结态交付是否挡 v0.3.0）**：**不挡**——若 M5.2-WP2 因 E.1#8 未满足只交付「Source 扩展 + 接口冻结断言」形态（无真实联动），v0.3.0 仍可发，但须同时满足三条件，缺一即 No-Go 改判：①m5-gate.md 单列「未并入 admission」项并写明影响面（提醒独立通道，不与用户消息共用批次与字节预算）；②产品面（Today 与提醒）显式标注该限制，不呈现「已与用户消息统一调度」；③该限制条目同步记入 design.md §15.1。**不接受的形态**：把冻结断言当联动证据、或把「提醒走独立通道」写成已达成的设计目标。
 - 风险：M5.2-WP2 若受调度轨阻塞，门禁须显式列「未验证项」而非默认通过。[推演]
+
+---
+
+### M5.5 Lesson 经验档案与规则固化（2026-11-30 追加，4 包，4–6 pd）
+
+> 依据：[proposals/lesson-experience-archive.md](../../proposals/lesson-experience-archive.md)；Proposal [#366](https://github.com/ShiningRay/sebas/issues/366)（accepted-design，Q1–Q5 已裁决）。
+> 定位：流程与文档治理轨，不改变 M5 原有代码范围；不引入自动复盘、自动计数、完成硬门禁或夜间任务。
+> 完整 WBS 见 [m5-lessons.md](m5-lessons.md)，避免本文件继续膨胀。
