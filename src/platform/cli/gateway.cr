@@ -172,7 +172,9 @@ module Sebas
  cfg = Config::CURRENT.get.agents["main"]?
           raise Store::StoreError.new("engine fork factory: no main agent") unless cfg
           @provider_factory.call(cfg, nil)           end
-          @engine = Orchestration::Engine.new(@store, @executor, "engine", nil, fork_factory)
+          # ledger 装配（M5.1-WP4：ledger 记录每次评估与动作——run.recover/
+          # outcome_unknown 与既有 run.start/action.* 同账本；§7.4 全记入口径）
+          @engine = Orchestration::Engine.new(@store, @executor, "engine", Orchestration::Ledger.new(@store), fork_factory)
           @engine.hook_bus = @hook_bus # task 域 hook 注入（M3-WP5，#17）
           @triggers = Orchestration::TriggerManager.new(@engine, @bus)
           load_workflows(@engine)

@@ -4,6 +4,7 @@ require "json"
 require "./schema_migrations"
 require "./commitments_store"
 require "./wake_store"
+require "./run_recovery_store"
 require "./expectations_store"
 require "./task_effects_store"
 require "./steer_store"
@@ -464,6 +465,7 @@ module Sebas
         include ::Sebas::Platform::TelegramStoreMethods
         include ::Sebas::Platform::Store::CommitmentStoreMethods
         include ::Sebas::Platform::Store::WakeStoreMethods
+        include ::Sebas::Platform::Store::RunRecoveryStoreMethods
 
         getter db : ::DB::Database
         getter path : Path
@@ -716,6 +718,15 @@ module Sebas
         def memo_put(key : String, value : String) : String
           @db.exec("INSERT OR IGNORE INTO memos (key, value, created_at) VALUES (?, ?, ?)", key, value, now)
           @db.query_one("SELECT value FROM memos WHERE key = ?", key, as: String)
+        end
+
+        # 执行权原子认领（M5.1-WP4 #350 review 意见①）：INSERT OR IGNORE 恰一胜——
+        # 并发恢复/租约接管竞态下恰一进程获得动作执行权；false = 键已存在
+        # （他者持有 running 或历史终态残留），调用方按既存值分派，不盲重放。
+        def memo_insert?(key : String, value : String) : Bool
+          @db.exec(
+            "INSERT OR IGNORE INTO memos (key, value, created_at) VALUES (?, ?, ?)", key, value, now
+          ).rows_affected > 0
         end
 
         def memo_get(key : String) : String?
