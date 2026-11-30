@@ -11,11 +11,12 @@ src/platform/
                            # paths.cr：~/.sebas / SEBAS_HOME 与配置内相对路径解析（#274，M5.0-WP3）
   bus/                     # 事件总线：有界 Channel + 账号上下文路由
   supervisor/              # 账号监督器：fiber-per-account、退避重连、健康上报
-  store/                   # SQLite(WAL) 持久层：会话/任务/账本/审批/承诺提醒 + FTS5
-                           # store.cr：SCHEMA 幂等建表 DDL + COMMITMENTS_SCHEMA_V2；schema_migrations.cr：
+  store/                   # SQLite(WAL) 持久层：会话/任务/账本/审批/承诺提醒/持久调度 + FTS5
+                           # store.cr：SCHEMA 幂等建表 DDL + COMMITMENTS_SCHEMA_V2/WAKE_SCHEMA_V3；schema_migrations.cr：
                            # SchemaMigrator schema 版本化迁移（PRAGMA user_version 有序前推，每版本单事务回滚，
                            # M5.1-WP1；契约 time-semantics-storage.md §6）；commitments_store.cr：
-                           # 承诺与提醒四表仓储（九态转移矩阵单一入口，M5.1-WP2）
+                           # 承诺与提醒四表仓储（九态转移矩阵单一入口，M5.1-WP2）；wake_store.cr：
+                           # wake_schedules/occurrences 仓储（原子 claim 恰一胜，M5.1-WP3）
   keys/                    # 凭据 keyring / 静态加密（§10.2）
 src/channels/
   base.cr                  # abstract ChannelAdapter（start/stop/send + account 维度）
@@ -36,6 +37,9 @@ src/agents/
 src/orchestration/
   dsl/                     # 触发→条件→动作 YAML 解析与校验
   engine.cr                # 持久 Task 状态机（效应三明治、phase checkpoint）
+  scheduler/               # persistent_scheduler.cr：持久调度器——窗口展开（稳定身份
+                           # slot=inst:<utc>/gap:<wall>@<tz> 去重）、原子 claim、补跑策略
+                           # skip/coalesce/catch_up（M5.1-WP3；替换进程内 cron 内存表）
   triggers/                # cron【A10】/ event / webhook / 账号生命周期事件
   approvals/               # 审批节点（超时 deny、无人值守 deny、hardline）
   ledger.cr                # append-only 事件账本 + 预算记账

@@ -3,6 +3,7 @@ require "sqlite3"
 require "json"
 require "./schema_migrations"
 require "./commitments_store"
+require "./wake_store"
 require "./expectations_store"
 require "./task_effects_store"
 require "./steer_store"
@@ -384,6 +385,56 @@ module Sebas
         "CREATE INDEX IF NOT EXISTS idx_deliveries_reminder ON notification_deliveries (reminder_id, state)",
       ]
 
+      # ---- M5.1-WP3 持久调度两表（time-semantics-storage.md §5 草案收尾两表）----
+      #
+      # 与草案的唯一偏差：wake_schedules 增 `catch_up_policy` 列——卡面验收②
+      # 要求「按配置策略（skip/coalesce/catch-up）补跑可指认」，草案无该配置
+      # 落点；v3 尚未发布（本卡新增），趁未发布入列不违反「禁改已发布版本」。
+      # 其余字段与约束逐条对应草案。occurrences 的 slot 唯一约束即去重契约
+      # （重叠窗口重展开映射同一 slot 不重复入库，§4.4 稳定身份）。
+      WAKE_SCHEMA_V3 = [
+        <<-SQL,
+          CREATE TABLE IF NOT EXISTS wake_schedules (
+            id            TEXT PRIMARY KEY,
+            kind          TEXT NOT NULL CHECK (kind IN ('once','cron','interval','event','poll')),
+            spec          TEXT NOT NULL,
+            tz            TEXT,
+            starts_at     TEXT,
+            ends_at       TEXT,
+            enabled       INTEGER NOT NULL DEFAULT 1,
+            catch_up_policy TEXT NOT NULL DEFAULT 'coalesce'
+                            CHECK (catch_up_policy IN ('skip','coalesce','catch_up')),
+            created_at    TEXT NOT NULL
+          )
+          SQL
+        <<-SQL,
+          CREATE TABLE IF NOT EXISTS occurrences (
+            id            TEXT PRIMARY KEY,
+            schedule_id   TEXT NOT NULL REFERENCES wake_schedules(id),
+            slot          TEXT NOT NULL,
+            due_at        TEXT,
+            state         TEXT NOT NULL CHECK (state IN
+                            ('pending','claimed','done','skipped','merged','invalid','superseded')),
+            original_wall TEXT,
+            original_tz   TEXT,
+            source_wall   TEXT,
+            source_tz     TEXT,
+            resolves_slot TEXT,
+            claimed_by    TEXT,
+            claim_expires_at TEXT,
+            generated_for TEXT,
+            created_at    TEXT NOT NULL,
+            UNIQUE (schedule_id, slot),
+            CHECK (state NOT IN ('pending','claimed','done','merged')
+                   OR (due_at IS NOT NULL AND original_wall IS NULL)),
+            CHECK (state != 'invalid'
+                   OR (original_wall IS NOT NULL AND original_tz IS NOT NULL AND due_at IS NULL)),
+            CHECK (due_at IS NOT NULL OR (original_wall IS NOT NULL AND original_tz IS NOT NULL))
+          )
+          SQL
+        "CREATE INDEX IF NOT EXISTS idx_occurrences_due ON occurrences (state, due_at)",
+      ]
+
       # ---- schema 版本化迁移（time-semantics-storage.md §6；M5.1-WP1）----
       #
       # v1 基线快照 = 上述幂等建表 SCHEMA + 两条存量列补齐 ALTER（原内联 MIGRATIONS）。
@@ -392,12 +443,14 @@ module Sebas
       # 动作直达基线；新库直达最新。执行与回滚语义见 SchemaMigrator。
       # 后续表结构变更只追加新版本条目，禁改已发布版本的语句（§6.6）。
       # v2（M5.1-WP2）：承诺与提醒四表（COMMITMENTS_SCHEMA_V2）。
+      # v3（M5.1-WP3）：持久调度两表（WAKE_SCHEMA_V3）。
       MIGRATIONS = [
         Migration.new(1, SCHEMA + [
           "ALTER TABLE expectations ADD COLUMN members_final INTEGER NOT NULL DEFAULT 0",
           "ALTER TABLE session_steers ADD COLUMN dispatch_event_id TEXT",
         ], baseline_snapshot: true),
         Migration.new(2, COMMITMENTS_SCHEMA_V2),
+        Migration.new(3, WAKE_SCHEMA_V3),
       ]
 
       class Store
@@ -407,6 +460,7 @@ module Sebas
         include ::Sebas::Platform::ExpectationStoreMethods
         include ::Sebas::Platform::TelegramStoreMethods
         include ::Sebas::Platform::Store::CommitmentStoreMethods
+        include ::Sebas::Platform::Store::WakeStoreMethods
 
         getter db : ::DB::Database
         getter path : Path
