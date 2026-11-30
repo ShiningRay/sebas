@@ -75,7 +75,7 @@ module Sebas
         # T29 退回 Inbox（M5.2-WP4 #72，语义文档 §3.2 同步）：ready/active/
         # at_risk → dormant——日终「退回 Inbox」的状态边（§3.4 四操作）。
         COMMITMENT_TRANSITIONS = {
-          "dormant"             => ["ready", "cancelled", "overdue", "dormant"],
+          "dormant"             => ["ready", "cancelled", "overdue", "dormant", "waiting_condition"],
           "needs_clarification" => ["dormant", "waiting_condition", "ready", "cancelled"],
           "waiting_condition"   => ["ready", "dormant", "cancelled", "overdue", "waiting_condition"],
           "ready"               => ["active", "at_risk", "overdue", "cancelled", "ready", "dormant"],
@@ -83,6 +83,11 @@ module Sebas
           "at_risk"             => ["active", "overdue", "completed", "cancelled", "at_risk", "dormant"],
           "overdue"             => ["completed", "cancelled", "overdue"],
         }
+        # dormant → waiting_condition：T07/T08 暂缓路径（语义 §3.2 T07 明文
+        # 「needs_clarification 或 dormant（T08 暂缓路径）→ waiting_condition」，
+        # 条件优先于 dormant）。此前矩阵缺此边，暂缓行条件补全被 fail-closed
+        # 拒绝（#374 review ③ 补齐）；矩阵只收合法性，普通 dormant 行的条件
+        # 迁移仍须经补全入口校验，不放开无条件迁移。
 
         # 时间窗/唤醒查询参与的状态：completed/cancelled 终态不再唤醒；
         # needs_clarification 参与是 T09 clarify_by 到期取消与 T07 补全重判的唤醒底座
@@ -152,6 +157,32 @@ module Sebas
           raise ::Sebas::Platform::Store::StoreError.new(
             "承诺 #{id} 状态迁移失败：#{current.state} → #{to}，行已被他处迁移") if changed == 0
           commitment(id)
+        end
+
+        # 澄清补全原子入口（M5.3-WP1 #73，#374 review ④）：状态迁移与字段更新
+        # （清 missing_fields/clarify_by、排 next_wake_at、按需补 due_at/
+        # prepare_window）同语句提交——分两步会在中间留「已迁移未清缺」或
+        # 反向半状态，且 ready/waiting_condition 行重试会被补全入口的态门
+        # 拒绝。矩阵合法性预检归 clarify_target（调用方），此处仍按
+        # from→to 复核 + guarded UPDATE（WHERE state = from）双保险。
+        def clarify_complete!(from_state : String, row : CommitmentRow) : CommitmentRow
+          allowed = COMMITMENT_TRANSITIONS[from_state]? || [] of String
+          raise ::Sebas::Platform::Store::StoreError.new(
+            "承诺 #{row.id} 补全迁移越权：#{from_state} → #{row.state} 不在转移矩阵（§3.2）") unless allowed.includes?(row.state)
+          changed = @db.exec(
+            "UPDATE commitments SET state = ?, outcome = ?, source = ?, owner = ?, due_at = ?, prepare_window = ?, " \
+            "due_wall = ?, due_tz = ?, completion_condition = ?, followup_policy = ?, remind_policy = ?, " \
+            "plan_version = ?, paused = ?, missing_fields = ?, clarify_by = ?, next_wake_at = ?, " \
+            "wake_anchor_stale = ?, ambiguous_local_time = ?, updated_at = ? WHERE id = ? AND state = ?",
+            row.state, row.outcome, row.source, row.owner, row.due_at, row.prepare_window,
+            row.due_wall, row.due_tz, row.completion_condition, row.followup_policy, row.remind_policy,
+            row.plan_version, row.paused ? 1 : 0, row.missing_fields, row.clarify_by,
+            row.next_wake_at, row.wake_anchor_stale ? 1 : 0, row.ambiguous_local_time ? 1 : 0,
+            row.updated_at, row.id, from_state
+          ).rows_affected
+          raise ::Sebas::Platform::Store::StoreError.new(
+            "承诺 #{row.id} 补全失败：期望 from=#{from_state}，行已被他处迁移") if changed == 0
+          commitment(row.id)
         end
 
         # 按时间窗查询（§3 存储层排序约定）：以 UTC instant 为排序键取下一批唤醒，
