@@ -176,6 +176,17 @@ module Sebas
           )
         end
 
+        # 幂等评估写（M5.2-WP1）：checkpoint id 确定性派生（承诺+原因+上下文版本）
+        # ——同因同版本重复评估不产生第二行（INSERT OR IGNORE），返回 false = 已评估。
+        def insert_checkpoint?(row : CheckpointRow) : Bool
+          @db.exec(
+            "INSERT OR IGNORE INTO checkpoints (id, commitment_id, reason, condition, context_version, result, next_action, evaluated_at) " \
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            row.id, row.commitment_id, row.reason, row.condition, row.context_version,
+            row.result, row.next_action, row.evaluated_at
+          ).rows_affected > 0
+        end
+
         def checkpoints_for(commitment_id : String) : Array(CheckpointRow)
           rows = [] of CheckpointRow
           @db.query(
@@ -213,6 +224,44 @@ module Sebas
               result_set.read(String)
             )
           end
+        end
+
+        # 意图的未决投递（scheduled/sent/seen 且无替代者）：不变式 1 的读侧口径
+        # （评估器「同因同版本不重推」判定输入）。与 DB 触发器同一豁免语义。
+        def pending_delivery_for(commitment_id : String) : DeliveryRow?
+          @db.query_one?(
+            "SELECT #{DELIVERY_COLUMNS} FROM notification_deliveries d WHERE d.commitment_id = ? " \
+            "AND d.state IN ('scheduled','sent','seen') AND NOT EXISTS (" \
+            "SELECT 1 FROM notification_deliveries s WHERE s.supersedes = d.id)",
+            commitment_id
+          ) { |result_set| read_delivery(result_set) }
+        end
+
+        # 意图的未决提醒（pending 态）：完成/外部失效收口时批量取消的目标集。
+        def pending_reminders_for(commitment_id : String) : Array(ReminderRow)
+          rows = [] of ReminderRow
+          @db.query(
+            "SELECT id, commitment_id, why, escalate_budget, due_at, state, created_at " \
+            "FROM reminders WHERE commitment_id = ? AND state = 'pending'", commitment_id
+          ) do |result_set|
+            result_set.each do
+              rows << ReminderRow.new(
+                result_set.read(String), result_set.read(String), result_set.read(String),
+                result_set.read(Int64).to_i32, result_set.read(String?), result_set.read(String),
+                result_set.read(String)
+              )
+            end
+          end
+          rows
+        end
+
+        # 提醒收口（guarded）：仅 pending → cancelled；completed/delivered 不动。
+        def cancel_reminder!(id : String) : Nil
+          changed = @db.exec(
+            "UPDATE reminders SET state = 'cancelled' WHERE id = ? AND state = 'pending'", id
+          ).rows_affected
+          raise ::Sebas::Platform::Store::StoreError.new(
+            "提醒 #{id} 取消失败：当前非 pending 态") if changed == 0
         end
 
         # ---- notification_deliveries：一次渠道投递 ----

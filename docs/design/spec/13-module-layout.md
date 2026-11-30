@@ -42,6 +42,10 @@ src/orchestration/
                            # （成功/失败/outcome_unknown）——effectful 中断（memo running）
                            # 不自动重放，走人工/下一检查点复核；复用 intent/checkpoint/
                            # lease/memo 既有基座，无新表（commitments-calendar-integration.md §5.3）
+  evaluator.cr             # Checkpoint 评估器（M5.2-WP1）：到点不等于打扰——评估五选一
+                           # （休眠/重排/提醒/审批/行动）+ 完成收口；同因同版本不重推、
+                           # 升级四条件、跨版本 supersede（不变式 1）；
+                           # 纯函数 evaluate + Applier 副作用面
   scheduler/               # persistent_scheduler.cr：持久调度器——窗口展开（稳定身份
                            # slot=inst:<utc>/gap:<wall>@<tz> 去重）、原子 claim、补跑策略
                            # skip/coalesce/catch_up（M5.1-WP3；替换进程内 cron 内存表）
