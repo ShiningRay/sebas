@@ -42,6 +42,16 @@
 - `gateway.start` / `gateway.stop` 是生命周期观察钩子，不等于 init/cleanup；需要常驻 worker 的插件不属于首版模型。
 - `enable` 失败保旧版；action 崩溃只影响该次调用，不自动重试副作用。重复 enable/disable 应幂等，升级数据迁移成功与版本指针切换保持原子语义。
 
+#### 演进 P2 显式生命周期动作细化（#26）
+
+- `LIFECYCLE_ACTIONS` 扩展为 `install` / `enable` / `disable` / `upgrade` 四项（`src/plugins/manifest.cr`），全部排除在 agent `tool_actions` 之外且不被 hook 派发路径触达。
+- 宿主经 `LifecycleExecutor`（`src/plugins/lifecycle_actions.cr`）与 `PluginConfigLoader`（`src/plugins/config_loader.cr`）接入 `PluginService` 及 `sebas plugin` CLI：
+  - `install`：包落盘为 disabled 后显式触发，携带确定性幂等键并严格受当前 `approved_capabilities` 快照约束（新装未批准为空集，不放行宿主 driver）；失败不回滚包安装，支持显式 `run-install` / `run_install_action` 重跑。
+  - `enable`：重复启用幂等短路；否则先校能力批准、`config_schema` 与宿主可用 driver，再执行 `enable` action，任一失败即拒绝激活并保旧态。
+  - `disable`：重复禁用幂等短路；活动插件尽力执行 `disable` action，失败不阻断禁用，随后摘除指针并失效本插件缓存。
+  - `activate` / `upgrade`：进入迁移事务前先校验版本存在、能力批准与 enable 预检；仅当目标版本大于当前版本且声明 `upgrade` 时，在 `MigrationCoordinator` 排空/检查点事务内执行 `upgrade` action（`rollback` 与同版本重复 `activate` 不误触），失败恢复检查点保旧版；`disabled` 态直接 `activate` 不绕过 `enable` 动作。
+- `validate` / `pack` 与声明校验阶段永不触发任何生命周期动作。
+
 ### 12.4 沙箱与 watchdog
 
 **不依赖语言级 `$SAFE`**；进程隔离增强故障边界，但不代替资源控制：
@@ -170,7 +180,18 @@ sebas plugin uninstall remote-memory --purge
 - **注册工具**：走 §10.3 审批链与 §4.1 同款 registry，具有 risk/replay 类型字段；默认 `risk: high`，hardline blocklist 不可被插件 override。插件不能自行降低风险，只有宿主全局策略可按工具明确配置。
 - **钩子/定时**：同步 hook 按 §12.11 精确派发；workflow 事件触发复用 §7.1 的预算、lease 和无人值守 fail-closed，插件不自建调度循环。
 - **能力不是任意 RPC**：capability 仅调用宿主登记的 driver 和操作，agent/账号 scope 由宿主注入。插件 stdout/stderr 与业务数据日志必须脱敏、限量。
-- CLI 与 §9 管理面共用同一 service，不允许 CLI 绕过 gateway 的 registry/授权直接改运行目录。提供 `plugins.list/get/validate/install/enable/disable/activate/rollback/uninstall`；pack/dev 为离线开发命令，不需要 gateway 权限。
+- CLI 与 §9 管理面共用同一 service，不允许 CLI 绕过 gateway 的 registry/授权直接改运行目录。提供 `plugins.list/get/validate/install/enable/disable/activate/rollback/uninstall`；pack/dev/bench 为离线开发命令，不需要 gateway 权限。
+
+#### 演进 P2 缓存边界与性能分解测量（#26）
+
+- **版本化缓存边界**（`src/plugins/cache_store.cr`）：每动作进程中的 `$` 变量与 Ruby 对象仍在退出后销毁，不构成缓存；跨调用状态须经宿主批准的 `VersionedCacheStore`，以 `cache_store.get` / `cache_store.set` / `cache_store.delete` 三项独立 capability 暴露（需 manifest 声明并在 `GatewayPlugins` 装配）。
+- **失效与安全守卫**：
+  - 缓存键锚定 `(plugin_id, active_version, config_digest, host_scope, key)`，由 `PluginConfigLoader` 真实加载 `plugin-config/<id>.yaml` 计算规范化 SHA-256 摘要，版本切换或配置变更自动失效且不因旧代并发写回误清同插件新代缓存。
+  - 宿主 `context` 中的 `agent_id`/`account_id`/`session_key` 锚定隔离前缀，防止插件自报 `scope` 越权串读；强制正 TTL（受宿主上限钳制）、单插件/全局条目上限与单值体积上限。
+  - 键分词/复合词与值形态双层拦截敏感上下文、完整 prompt 与凭据（fail-closed）。
+- **性能分解测量**（`src/plugins/runner.cr` / `src/plugins/benchmark.cr`）：
+  - `Sebas::Plugins::CallMetrics` 为每次调用完整归口 `compose_ms`、`spawn_ms`、`startup_and_load_ms`（含注册前崩溃/超时时段）、`handler_ms`、`capability_rtt_ms`、`teardown_ms`（含迟到帧审计至 wait 结束）、`lib_file_count` 与 `program_bytes`。
+  - `PluginBenchmark` 与离线命令 `sebas plugin bench` 结合同解释器空壳基线分离纯进程启动底噪与脚本/依赖加载增量，并拒绝直接基准测试生命周期动作。
 
 ### 12.11 钩子目录与执行语义（首版闭集）
 
