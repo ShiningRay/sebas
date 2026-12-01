@@ -72,7 +72,7 @@ gh api -X DELETE repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by/<前置
 gh api repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by
 ```
 
-建卡后单卡自检（默认 dry-run，不写远端）：
+建卡自检（`ruby tools/check_card_metadata.rb <卡号>`，#381）：**改 `src/` 必须声明 `spec/`；改 `tools/` 必须声明 `tools/tests/`**——漏声明会在 verify merge --pre 被 blocker 挡死；覆盖 `src/` 未覆盖 `docs/` 仅提示（docs 由 PR 正文「无行为变更」豁免）。建卡后单卡自检（默认 dry-run，不写远端）：
 
 ```sh
 ruby tools/sebas-process claim <新卡号>

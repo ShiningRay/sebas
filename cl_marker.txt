@@ -1,0 +1,5 @@
+
+<!-- sebas-changelog -->
+```markdown
+- **scope 两类条目语义与建卡期覆盖性校验**（M5，[#381](https://github.com/ShiningRay/sebas/issues/381)）：`Scope.normalize` 条目分两类——以 `/` 结尾为目录前缀（原语义向后兼容），不带 `/` 为单文件精确匹配（修复旧实现无条件补尾斜杠致「改声明内文件仍越界」的死配置）；匹配统一走 `covers?`（目录×目录前缀互含、文件×文件相等、文件×目录包含即冲突），`violations`/`conflict?`/`overlap_detail` 同源；`check_card_metadata.rb` 新增建卡期覆盖性校验——改 src/ 未声明 spec/、改 tools/ 未声明 tools/tests/ 报错（verify --pre 无豁免 blocker 的前置拦截），src/ 未声明 docs/ 与单文件条目降级为提示，主入口补 `$PROGRAM_NAME` 守卫供测试加载；三处文档同步（parallel-implementers §6.1、quickstart scope 预算节、scribe 建卡自检）。
+```

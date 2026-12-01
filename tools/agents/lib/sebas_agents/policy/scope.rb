@@ -2,12 +2,17 @@
 
 module SebasAgents
   module Policy
-    # scope 冲突预算（M4x-Parallel-WP2，#220 落地纯函数，M4x-Parallel-WP3，#221 接线）。
+    # scope 冲突预算（M4x-Parallel-WP2，#220 落地纯函数，M4x-Parallel-WP3，#221 接线；
+    # #381 修订两类条目语义）。
     #
     # scope 是调度预算，不是沙箱：越界靠事后检测（worker 推送前自查 +
     # coordinator 合并队列前用 pr.files 复查），安全边界不依赖模型守约。
-    # 冲突判定从保守：两个 scope 里任一路径前缀互相包含即冲突——
-    # `src/` 与 `src/bus/x.cr` 冲突，`src/bus/` 与 `src/keys/` 不冲突；
+    # 条目分两类（normalize 归一后由 end_with?("/") 区分，匹配统一走 covers?）：
+    #   - 目录前缀条目（以 / 结尾）：前缀互相包含即冲突——`src/` 与
+    #     `src/bus/x.cr` 冲突，`src/bus/` 与 `src/keys/` 不冲突；
+    #   - 文件条目（不带 /）：路径精确相等才覆盖——声明 `X` 后改 `X` 本身
+    #     在预算内（#381 修复旧实现「改声明内文件仍越界」）；文件条目与其
+    #     所在目录条目互判冲突（目录覆盖文件）。
     # 不猜测「同目录不同文件能否共存」。
     #
     # 缺 scope 语义（#315/#331 修订）：scope 缺省只表示**本卡**不参与并行——
@@ -18,7 +23,12 @@ module SebasAgents
       module_function
 
       # 校验并归一 Automation.scope 数组（可选字段；nil = 未声明）。
-      # 规则（§6.1）：非空字符串数组；不含 `..`；不以 `/` 开头；尾部 `/` 归一。
+      # 规则（§6.1，#381 修订两类条目语义）：非空字符串数组；不含 `..`；不以
+      # `/` 开头。归一后条目分两类，由 `end_with?("/")` 区分（判定只此一处，
+      # 匹配统一走 `covers?`）：
+      #   - 以 `/` 结尾 → **目录前缀**条目（原语义不变，向后兼容存量声明）；
+      #   - 不带 `/`   → **单文件**条目，按路径精确匹配（#381：旧实现无条件补
+      #     尾斜杠把文件条目改写成 `path/`，导致「改了声明内的文件仍越界」）。
       # 非法值上抛 InvalidPlan——scope 是调度预算，声明非法不能静默忽略。
       def normalize(values, issue_number: nil)
         return nil if values.nil?
@@ -39,16 +49,24 @@ module SebasAgents
           raise InvalidPlan, "#{prefix}automation.scope 不允许以 / 开头（#{value.inspect}）" if value.start_with?("/")
           raise InvalidPlan, "#{prefix}automation.scope 条目不能只剩空（#{value.inspect}）" if value.empty?
 
-          value.end_with?("/") ? value : "#{value}/"
+          value # 目录前缀保留尾 /；文件条目原值保留（两类语义见 covers?）
         end
       end
 
-      # 冲突判定：归一化后任一路径前缀互相包含即冲突。
-      # 空数组/nil（未声明）不参与冲突判定——缺 scope 语义由 blocking_lease 处理。
+      # 条目对路径的覆盖判定（#381：两类条目语义的唯一判定点）。
+      # 目录前缀条目（以 / 结尾）按前缀包含；文件条目按路径精确相等。
+      def covers?(entry, path)
+        entry.end_with?("/") ? path.start_with?(entry) : path == entry
+      end
+
+      # 冲突判定（#381 两类条目语义）：covers? 对称使用覆盖全部四种组合——
+      # 目录×目录 = 前缀互含；文件×文件 = 相等；文件×目录/目录×文件 = 文件
+      # 落在目录条目内。空数组/nil（未声明）不参与冲突判定——缺 scope 语义由
+      # blocking_lease 处理。
       def conflict?(scope_a, scope_b)
         return false if scope_a.nil? || scope_b.nil?
 
-        scope_a.any? { |a| scope_b.any? { |b| a.start_with?(b) || b.start_with?(a) } }
+        scope_a.any? { |a| scope_b.any? { |b| covers?(a, b) || covers?(b, a) } }
       end
 
       # 候选与在途租约之间的阻断判定（§6.2 Q4=A；#331 修订）。
@@ -70,10 +88,11 @@ module SebasAgents
         ["scope 与在途 ##{hit[:issue]} 重叠（#{overlap_detail(candidate_scope, hit[:scope])}）", hit[:issue]]
       end
 
-      # 命中的前缀对，用于 reason 里说清重叠在哪。
+      # 命中的条目对，用于 reason 里说清重叠在哪（#381 两类语义：目录按前缀
+      # 包含、文件按相等，与 conflict? 同一套 covers? 判定）。
       def overlap_detail(scope_a, scope_b)
         pairs = scope_a.product(scope_b).select do |a, b|
-          a.start_with?(b) || b.start_with?(a)
+          covers?(a, b) || covers?(b, a)
         end
         pairs.map { |a, b| a == b ? a : "#{a} ↔ #{b}" }.uniq.join("；")
       end
@@ -139,9 +158,10 @@ module SebasAgents
             next
           end
           # 重命名条目要查两个路径：原路径也可能落在 scope 外（搬走别人的
-          # 文件同样是越界），只查新路径会漏。
+          # 文件同样是越界），只查新路径会漏。覆盖判定统一走 covers?（#381：
+          # 目录前缀条目按前缀包含，文件条目按路径精确相等）。
           paths.each do |path|
-            outside << path unless lease_scope.nil? || lease_scope.any? { |prefix| path.start_with?(prefix) }
+            outside << path unless lease_scope.nil? || lease_scope.any? { |entry| covers?(entry, path) }
           end
         end
         # 解析不出路径与 scope 无关：先判它，缺 scope 也不能把畸形条目放过。

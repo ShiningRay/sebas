@@ -202,12 +202,17 @@ CI 必检全绿、关联 issue 正确、review thread 清零（Evidence 已退�
   一张 docs-only 在途卡时，另一张 scope 不重叠的 docs-only 卡仍可认领
   （M4x-WP2 试点豁免）。协调者判定「还能不能派活」应以 `claim`/`plan` 的
   判定为准，不要只用这个差值。
-- **scope 预算（Q4=A，已生效）**：Automation 可选 `scope: [路径前缀]`
-  （`src/store/` 形态，尾 / 归一，禁 `..` 与绝对路径）。前缀互相包含即冲突；
-  缺 scope 独占容量：在途任一租约缺 scope 就不认领新卡，候选缺 scope 也只能
-  在无在途租约时认领。共享文件（`CHANGELOG.md`、`src/store/schema.cr`、
-  `.github/workflows/`）要改就写进自己的 scope，于是改同一文件的卡自然不并行。
-  `plan` 与 `claim` 用同一判定，人工 `claim` 不是绕过预算的后门。
+- **scope 预算（Q4=A，已生效）**：Automation 可选 `scope: [路径条目]`
+  （禁 `..` 与绝对路径；#381 两类条目：`src/store/` 形态的目录前缀与
+  `tools/x.rb` 形态的单文件精确匹配，匹配统一走 `Scope.covers?`）。条目互相
+  覆盖即冲突；缺 scope 独占容量：在途任一租约缺 scope 就不认领新卡，候选缺
+  scope 也只能在无在途租约时认领。共享文件（`CHANGELOG.md`、
+  `src/store/schema.cr`、`.github/workflows/`）要改就写进自己的 scope，于是
+  改同一文件的卡自然不并行。`plan` 与 `claim` 用同一判定，人工 `claim` 不是
+  绕过预算的后门。**覆盖性校验**（`check_card_metadata.rb`，建卡期）：改
+  `src/` 必须声明 `spec/`；改 `tools/` 必须声明 `tools/tests/`——漏声明会在
+  verify merge --pre 被 blocker 挡死且无豁免通道；覆盖 `src/` 未覆盖 `docs/`
+  仅提示（docs 由 PR 正文「无行为变更」豁免）。
 - **心跳（F5）**：`heartbeat <issue> --apply --pid <worker pid>` 写 `last_heartbeat_at`
   与 worker 的 pid；`--ttl <秒>` 只附带过期判定，不写进记录（阈值属全局策略）。
   `--pid` 在 `--apply` 时必填且必须为正整数：本命令的 pid 写完即退出，用它会让仍在跑
