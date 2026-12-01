@@ -127,13 +127,21 @@ module Sebas
           parsed = parse_instant(wake)
           return {400, %({"error": "next_wake_at must be an RFC3339 instant"})} unless parsed
         end
+        # 澄清态两字段（#414）：needs_clarification 必带非空 missing_fields 与
+        # clarify_by（DB CHECK 同口径）。这里先解析再前置校验——旧实现把二者
+        # 硬编码 nil，客户端传了也丢弃，必然撞 CHECK 后以 500 穿透。
+        missing_fields = param_strings(params, "missing_fields")
+        clarify_by = param_s(params, "clarify_by")
+        if error = clarification_field_error(state, missing_fields, clarify_by)
+          return {400, %({"error": #{error.inspect}})}
+        end
         draft = ::Sebas::Orchestration::CommitmentCapture::Draft.new(
           outcome: outcome, source: param_s(params, "source") || "管理面手工创建",
           owner: param_s(params, "owner") || "user", state: state,
           due_at: param_s(params, "due_at"), prepare_window: param_s(params, "prepare_window"),
           completion_condition: param_s(params, "completion_condition"),
           followup_policy: param_s(params, "followup_policy"),
-          missing_fields: nil, clarify_by: nil,
+          missing_fields: missing_fields, clarify_by: clarify_by,
           next_wake_at: wake, ambiguous_local_time: false
         )
         applier = ::Sebas::Orchestration::CommitmentCapture::Applier.new(store)
@@ -313,6 +321,33 @@ module Sebas
         Time.parse_rfc3339(s)
       rescue
         nil
+      end
+
+      # 澄清态字段校验（#414）：返回错误消息或 nil。
+      # - needs_clarification：missing_fields 非空 + clarify_by 合法 RFC3339；
+      # - 其余创建态：两列均不得出现（避免「有缺失字段却不在澄清态」的矛盾行）。
+      private def clarification_field_error(state : String, missing_fields : Array(String)?,
+                                            clarify_by : String?) : String?
+        if state == "needs_clarification"
+          return "state=needs_clarification requires non-empty missing_fields (string array)" if missing_fields.nil? || missing_fields.empty?
+          return "state=needs_clarification requires clarify_by (RFC3339 instant)" if clarify_by.nil? || clarify_by.empty?
+          return "clarify_by must be an RFC3339 instant" unless parse_instant(clarify_by)
+          nil
+        elsif !missing_fields.nil? || !clarify_by.nil?
+          "missing_fields/clarify_by are only valid with state=needs_clarification"
+        end
+      end
+
+      # 字符串数组参数（#414 的 missing_fields）：缺省返回 nil（未提供），
+      # 形状非法直接 ArgumentError → 400，不静默丢弃。
+      private def param_strings(params : JSON::Any, key : String) : Array(String)?
+        return unless params.as_h?
+        raw = params[key]?
+        return if raw.nil?
+        arr = raw.as_a? || raise ArgumentError.new("#{key} must be a string array")
+        arr.map do |item|
+          item.as_s? || raise ArgumentError.new("#{key} must contain only strings")
+        end
       end
 
       # CommitmentRow 不可变 record 的字段覆写（record 无 copy-with）：显式全列
