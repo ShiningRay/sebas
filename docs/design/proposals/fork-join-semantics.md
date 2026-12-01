@@ -21,7 +21,7 @@
 | Q7 门禁口径 | M4 期统一「调度四条」= make format-check + make spec + make lint + make release；纯文档包门禁 = 评审通过 |
 | Q8 轴①补位 | 前台接待入 M4.3 独立工作包；会话生命周期治理入 M4.4（排期文档承载） |
 | Q9 里程碑重编 | 提案 M0.5–M4 重编为 M4.0–M4.4，映射表见排期文档 B.8 |
-| Q10 分身生命周期终点 | Join 完成（`settled` / `failed` / `partial` 任一终态）即归档分身会话，无复活入口；abort / crash 走 dormant → 人工归档。契约见 [fork-join-lifecycle.md](fork-join-lifecycle.md) §3，实施 M6.7（#409–#413） |
+| Q10 分身生命周期终点 | 分身创建即写 `sessions` 行（`kind='fork_child'` + `fork_id`）；Join 完成（存储终态 `settled` 含 `result=failed`、`expired`、`cancelled`）即归档分身会话，`partial` 只是标注而非状态值；abort / crash 走 dormant → 人工归档，无复活入口。契约见 [fork-join-lifecycle.md](fork-join-lifecycle.md) §3，实施 M6.7（#409–#413） |
 
 ---
 
