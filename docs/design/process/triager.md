@@ -214,3 +214,5 @@ Triager通过两条路径触发：
 - status 为空 → 按 state/milestone 推断（closed+completed → Done；closed+not_planned → Not planned；
   open+有 milestone → Todo；open+无 milestone → Backlog）
 - 已有值一律不改，幂等可重跑；默认 dry-run，`--apply` 才写，写完逐条回读确认
+
+Lesson 评论（`support`/`scope`/`counterexample`）归并核对按 [lessons.md](lessons.md) §5 独立案例判据执行（#371）；状态晋升判据见同文件 §6。
