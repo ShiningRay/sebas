@@ -19,10 +19,16 @@ module Sebas
         raise ArgumentError.new("dev watch dir not found: #{@dir}") unless Dir.exists?(@dir)
       end
 
-      # 单次扫描：返回 (路径 → 状态指纹) 快照。指纹组合 mtime 与 size——
-      # 同毫秒内的连续写入只靠 mtime 分不出（粒度碰撞会漏报变更）。
-      def snapshot : Hash(String, Int64)
-        acc = {} of String => Int64
+      # 状态指纹：mtime 与 size 各自成字段，**不做位运算组合**。
+      # 旧实现用 `mtime_ms ^ size` 把两个维度压成一个 Int64，存在数学碰撞：
+      # `9 ^ 16 = 25`，故 mtime 相差 25ms 的两次写入（size 9 → 16）会得到
+      # 相同指纹，变更被静默吞掉——Windows CI 上「改脚本 DevWatch 探测不到」
+      # 即此（#401）。元组比较逐字段，无碰撞。
+      record Fingerprint, mtime_ms : Int64, size : Int64
+
+      # 单次扫描：返回 (路径 → 状态指纹) 快照。
+      def snapshot : Hash(String, Fingerprint)
+        acc = {} of String => Fingerprint
         collect(@dir, acc)
         acc
       end
@@ -31,7 +37,7 @@ module Sebas
       # 转义符（Windows 路径整树匹配为空），目录名中的 [1]、* 等还会被
       # 当成字符集/通配。each_child 保留原始路径，跨平台（含 UNC）语义
       # 一致：给定的就是字面目录，不是模式。
-      private def collect(dir : Path, acc : Hash(String, Int64)) : Nil
+      private def collect(dir : Path, acc : Hash(String, Fingerprint)) : Nil
         Dir.each_child(dir.to_s) do |child|
           p = dir / child
           begin
@@ -42,7 +48,7 @@ module Sebas
               collect(p, acc)
             elsif WATCHED_SUFFIX.any? { |suffix| child.ends_with?(suffix) } && File.file?(p)
               info = File.info(p)
-              acc[p.to_s] = info.modification_time.to_unix_ms ^ info.size
+              acc[p.to_s] = Fingerprint.new(info.modification_time.to_unix_ms, info.size)
             end
           rescue File::Error
             # 条目在检查后被删：只跳过该条目，不中断同级遍历
@@ -53,7 +59,7 @@ module Sebas
       end
 
       # 对比两次快照，返回变更（新增/修改/删除）的相对路径列表。
-      def changed(before : Hash(String, Int64), after : Hash(String, Int64)) : Array(String)
+      def changed(before : Hash(String, Fingerprint), after : Hash(String, Fingerprint)) : Array(String)
         out = [] of String
         after.each do |path, mtime|
           out << path if before[path]? != mtime

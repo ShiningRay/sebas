@@ -244,6 +244,27 @@ describe "M3-WP6 验收行" do
     end
   end
 
+  # 回归锁（#401）：指纹曾用 mtime_ms ^ size 压缩成单个 Int64，因
+  # 9 ^ 16 = 25 存在数学碰撞——mtime 相差 25ms、size 9 → 16 的两次写入
+  # 会得到相同指纹，变更被静默吞掉（Windows CI 上表现为「探测不到」）。
+  # 该用例直接构造碰撞对，不依赖文件系统时序。
+  it "DevWatch 指纹走真实 snapshot 路径：两维度独立暴露，不因位运算组合碰撞（#401 回归锁）" do
+    with_tmp do |tmp|
+      dir = tmp / "dw401"
+      Dir.mkdir_p(dir)
+      f = dir / "a.rb"
+      File.write(f, "x", encoding: "UTF-8")
+      watch = ::Sebas::Plugins::DevWatch.new(dir)
+      fp = watch.snapshot[f.to_s]? || raise "snapshot 缺条目"
+      fp.size.should eq(1)
+      fp.mtime_ms.should eq(File.info(f).modification_time.to_unix_ms)
+      File.write(f, "12345678", encoding: "UTF-8")
+      after = watch.snapshot[f.to_s]? || raise "snapshot 缺条目"
+      after.size.should eq(8)
+      after.should_not eq(fp)
+    end
+  end
+
   it "3: 升级保留配置/数据且失败保旧可回滚" do
     with_tmp do |tmp|
       svc = new_service(tmp)

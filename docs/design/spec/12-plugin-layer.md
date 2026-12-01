@@ -71,6 +71,7 @@
 
 - 安装/升级包先写入独立版本目录并完整校验，通过后保持 staged（升级场景为已安装待激活）；**当前版本指针只在显式 `enable`/`activate` 成功时原子切换**（§12.7 状态机 `absent → staged → installed(disabled) → enabled(active)`），安装或升级本身不切换指针。每次调用固定 `(plugin_id, version, config_snapshot)`；在途调用用旧快照，新调用用新版本。
 - `sebas plugin dev <目录>` 提供开发 watch，修改仅影响新调用；生产不直接监视或加载任意 `plugins/*.rb`。
+  变更探测的指纹为 `(mtime, size)` 两字段逐项比较，不做位运算压缩（`mtime ^ size` 存在数学碰撞，会漏报改动，见 #401）。
 - 解析、manifest、注册集合、配置迁移或授权校验失败，旧 active 版本保持不变。
 - 复用 §11「触发—校验—换引用—每 turn 快照」管线，payload 是插件版本指针和 manifest，而非 Config 或 mrb_state。
 
