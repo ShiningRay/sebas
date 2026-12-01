@@ -1,10 +1,10 @@
-# development-plan M6 · 外部日历/TODO 只读镜像与变化驱动重估 + 对话式 TUI（34–59 pd）
+# development-plan M6 · 外部日历/TODO 只读镜像与变化驱动重估 + 对话式 TUI（主分册；M6.7 分册另见 [m6-fork-join-lifecycle.md](m6-fork-join-lifecycle.md)）
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md) ｜ 上一节：[M5](m5-commitments.md) ｜ 下一节：[M7](m7-projection.md)
 
-### M6 · 外部日历/TODO 只读镜像与变化驱动重估 + 对话式 TUI——估时合计 34–59 pd（2026-11-20 追加，2026-11-30 范围扩充，v0.4.0）
+### M6 · 外部日历/TODO 只读镜像与变化驱动重估 + 对话式 TUI——本分册估时（2026-11-20 追加，2026-11-30 范围扩充，v0.4.0）
 
-> 依据：[proposals/commitments-calendar-integration.md](../../proposals/commitments-calendar-integration.md) §6–§7、§9 首闭环第 3 条（日历部分）+ [proposals/tui-conversational-console.md](../../proposals/tui-conversational-console.md)（TUI 部分）+ [runtime-benchmark.md](../../proposals/runtime-benchmark.md)（M6.6 运行基准，2026-11-30 Maintainer 裁决）。
+> 依据：[proposals/commitments-calendar-integration.md](../../proposals/commitments-calendar-integration.md) §6–§7、§9 首闭环第 3 条（日历部分）+ [proposals/tui-conversational-console.md](../../proposals/tui-conversational-console.md)（TUI 部分）+ [runtime-benchmark.md](../../proposals/runtime-benchmark.md)（M6.6 运行基准，2026-11-30 Maintainer 裁决）+ [fork-join-lifecycle.md](../../proposals/fork-join-lifecycle.md)（M6.7 分身归档，2026-12-02 Maintainer 裁决）。期级合计 **36–64 pd、27 工作包 + 2 期子卡**，三个分册合看：本册 + [M6.6](m6-runtime-benchmark.md) + [M6.7](m6-fork-join-lifecycle.md)。
 > 期定位：**只读镜像与观察（接入深度 1）+ 显式关联（深度 2）**（日历部分，不做复制、不做双向，深度 3 归 M7）+ **本地对话入口 TUI**（channel_type="tui" 与 email/telegram 对等）+ **可复现运行性能基线**。
 > 期门禁：调度四条全绿；每 provider 必须有「真机 round-trip + 原文保留」证据（日历部分），未实测的 provider 不得计入验收（提案 §9「必须验证的边界」第 6 条）；TUI 部分以端到端手动验收 + spec 全绿替代真机验收（本机渠道无外部依赖）；M6.6 的 WP5–WP7 为发版前置。
 > 反蔓延硬约束：canonical superset + adapter，**不做最低公分母双向同步**；JMAP Calendars 不进首期（提案 §7.4）；TUI 不做完整 interrupt/redirect 语义（留给 [busy-interrupt-redirect.md](../../proposals/busy-interrupt-redirect.md)）；性能基线不设未实测的绝对延迟门禁。

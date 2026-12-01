@@ -49,4 +49,4 @@
 - **触发权与防递归**：M4.1/M4.2 仅用户显式命令 + DSL 声明，不动生产 `agent_turn`；对话流内自然 fork 属 M4.3（前置 ReAct 工具循环工作包）。**只允许一级 fork**——分身工具面剔除 fork 工具，防递归扇出（collaboration max_hops 防环先例的最强形式）。
 - **成本透明**：fork N 分身 ≈ N 倍上下文费；回执必含分身数与快照行数，`join.report` 落父 transcript 可审计；DSL fork 计入 run 预算熔断。
 
-与既有件的关系：分身取消复用 busy-interrupt-redirect 协作式取消语义（§8.2 已落地件，协议不变）；fork 入队是调度（§7.2）的**输入类型扩展**（ForkEnvelope 走同一 admission），fork 轨全部在调度轨之后实施、接口迁就调度。
+与既有件的关系：分身取消复用 busy-interrupt-redirect 协作式取消语义（§8.2 已落地件，协议不变）；fork 入队是调度（§7.2）的**输入类型扩展**（ForkEnvelope 走同一 admission），fork 轨全部在调度轨之后实施、接口迁就调度。**生命周期终点**：Join 事务提交即归档成员会话（`settled` / `failed` / `partial` 均归档，无复活入口），abort / crash 走 dormant → 人工归档；契约见 [fork-join-lifecycle.md](../proposals/fork-join-lifecycle.md) §3，实施 M6.7（#409–#413）。

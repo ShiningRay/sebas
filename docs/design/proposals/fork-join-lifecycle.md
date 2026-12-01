@@ -1,6 +1,6 @@
 # Fork/Join 分身生命周期：Join 后自动归档 + 归档/休眠/分身会话的只读界面（Proposal）
 
-> 状态：**Proposal**（2026-12-01 起草，待评审）。
+> 状态：**已定稿**（2026-12-02 Maintainer 裁决 accepted-design，Q1–Q4 全 A 案；排期 M6.7，工作包 #410–#413）。
 > 关联：[fork-join-semantics.md](fork-join-semantics.md)（Join 语义矩阵与终态）、[tui-conversational-console.md](tui-conversational-console.md)（TUI 信息架构）、[fork-join-shadow-clone-positioning.md](fork-join-shadow-clone-positioning.md)（弱化 Session + 影分身定位）、[spec/09-admin-protocol.md](../spec/09-admin-protocol.md)（管理面命令）。
 > 本文职责：定义 fork 分身会话的**生命周期终点**——Join 完成即归档，以及归档/休眠/分身会话在 TUI 中的**只读呈现契约**。实施 WBS 待本文评审通过后追加。
 > 证据范围：sessions 表结构与 `archived?`/`archive`/`gc_archived` 已实现（#55，PR #182 合并 76439f04）；JoinWriter 三态写回已实现（#44，PR #152 合并 28ab27c）；对话内 fork 自动 join.report 已实现（#51，PR #177 合并 98d428d4）。本提案**不引入新的数据层机制**，只规定既有机制的接线点与 UI 呈现。
@@ -67,7 +67,7 @@ JoinWriter.write 在事务内**同时**完成两件事：
 
 ### 3.3 终态覆盖
 
-[fork-join-semantics.md §2](fork-join-semantics.md) 定义的 Join 终态（`settled` / `failed` / `partial`）**均触发归档**：
+[fork-join-semantics.md §2](fork-join-semantics.md) 定义的 Join 终态（`settled` / `failed` / `partial`）**均触发归档**（Q1=A，2026-12-02 裁决：三终态统一即时归档）：
 
 | Join 终态 | 含义 | 归档 |
 |---|---|---|
@@ -96,6 +96,17 @@ JoinWriter.write 在事务内**同时**完成两件事：
 
 既有 [M4.3-WP2 一级限制](fork-join-semantics.md)：分身会话无 fork 工具注册入口。本提案不变。
 
+### 3.6 存量回填
+
+功能上线前已完成 Join 的 fork 会话不会被新逻辑覆盖——`JoinWriter#write` 在 `Duplicate` 分支早退，归档只发生在首次写入事务里。若不做回填，库里会残留 `kind='fork_child' AND status='active'` 的僵尸分身，TUI 会继续把它们列在 Fork (running) 区。
+
+处置（2026-12-02 裁决，随 WP1 交付）：一次性把**已 Join 完成但仍 active** 的 fork 会话置为 `archived`。实现形态二选一，须在 PR 中写明选型理由：
+
+1. 迁移脚本（`SchemaMigrator` 迁移列表追加一个数据版本，幂等）；
+2. 一次性管理命令（`sessions.archive` 覆盖 `kind='fork_child'` 的存量，运维侧手工执行一次）。
+
+判据：回填后不存在「已完成 Join 且仍 active」的 fork 会话；回填前后计数入 WP1 证据。
+
 ## 4. 数据层与查询契约
 
 ### 4.1 sessions 表字段
@@ -123,25 +134,27 @@ SessionRow(
 
 ```json
 {"type": "sessions.list", "status": "active|dormant|archived|*",
- "kind": "user|fork_child|front_desk|*", "include_archived": false}
+ "kind": "user|fork_child|front_desk|*"}
 ```
 
-- 缺省行为不变（向后兼容）；
-- TUI 启动时用 `status=active,dormant&kind=!fork_child` 拉主区列表，用 `status=archived` 拉归档折叠区；
-- `include_archived=false` 是默认值的语义糖，等价于 `status!=archived`。
+- **默认返回 `status IN (active, dormant)`**（Q4=A，2026-12-02 裁决）：`archived` 必须显式传 `status=archived`；不提供 `*` 时不要用隐式全量兜底；
+- 显式 `status="*"` 才返回含 archived 的全量，供审计类调用方一次取全；
+- 该默认值与现状（`store.session_keys` 返回 transcript 全量去重键）不同——这是**有意的行为变更**，由 WP2 在 spec 中写明并补迁移说明；
+- TUI 启动时用 `status=active,dormant&kind=!fork_child` 拉主区列表，用 `status=archived` 拉归档折叠区。
 
 ### 4.3 sessions.read 归档回放
 
 [spec/09-admin-protocol.md](../spec/09-admin-protocol.md) 的 `sessions.read` 当前只读 SQLite transcripts。扩展：
 
 - 若 `sessions.archived_path IS NULL`：从 SQLite transcripts 读（既有路径）；
-- 若 `sessions.archived_path IS NOT NULL`：从该 JSON 文件读，按 transcript id 升序重建 entries，附 `cursor` 字段（与 SQLite 路径同 schema）。
+- 若 `sessions.archived_path IS NOT NULL`：从该 JSON 文件读，按 transcript id 升序重建 entries。
 
 约束：
 
 - 回放**只读**，不写 SQLite；
+- **回放条目不带 cursor**（Q3=A，2026-12-02 裁决）：`archived_path` 里的 JSON 没有 transcript id，合成游标会污染 TUI 的持久对账游标；归档视图**禁用增量对账**，只做全量只读渲染；
+- 归档路径下 `after_cursor` 参数不被接受（传了即 `error_response`），不静默忽略；
 - JSON 文件缺失或解析失败时返回 `error_response("archive file missing or corrupted: <path>")`，**不静默返回空**；
-- `after_cursor` 参数同样适用（按 id 过滤回放结果）；
 - 回放路径需通过 #55 的 `resolve_archive_dir` 同款安全检查（CWE-22/59），不允许越界读。
 
 ## 5. TUI 呈现契约
@@ -257,10 +270,10 @@ dormant 会话**不是只读**——它仍是 active 的语义扩展（14 天未
 
 ## 7. 与既有文档的关系
 
-- **[fork-join-semantics.md](fork-join-semantics.md)**：本文是其「分身生命周期」补章，§2 的 Join 语义矩阵是输入，本文 §3 的状态转移是输出。评审通过后需在该文 §0 裁断基线表追加 Q10「分身生命周期终点 = Join 完成即归档」。
-- **[tui-conversational-console.md](tui-conversational-console.md)**：本文 §5 是对其 §6.1 的增量修订，评审通过后回写该节为正式契约。
-- **[spec/09-admin-protocol.md](../spec/09-admin-protocol.md)**：§4.2 的 sessions.list 过滤参数、§4.3 的 sessions.read 归档回放、§6.1 的 session.archived 事件需回写该文档。
-- **[spec/08-multi-agent.md](../spec/08-multi-agent.md)**：§8.4 的 fork/join 契约摘要需追加生命周期一行。
+- **[fork-join-semantics.md](fork-join-semantics.md)**：本文是其「分身生命周期」补章，§2 的 Join 语义矩阵是输入，本文 §3 的状态转移是输出。已在 §0 裁断基线表追加 Q10「分身生命周期终点 = Join 完成即归档」。
+- **[tui-conversational-console.md](tui-conversational-console.md)**：本文 §5 是对其 §6.1 的增量修订，已在 §6.1 追加指向本文的行。
+- **[spec/09-admin-protocol.md](../spec/09-admin-protocol.md)**：§4.2 的 sessions.list 过滤参数、§4.3 的 sessions.read 归档回放、§6.1 的 session.archived 事件已回写该文档的会话行与事件流行。
+- **[spec/08-multi-agent.md](../spec/08-multi-agent.md)**：§8.4 的 fork/join 契约摘要已追加生命周期一行。
 - **[fork-join-shadow-clone-positioning.md](fork-join-shadow-clone-positioning.md)**：本文落实其「弱化 Session」定位中关于分身的部分。
 
 ## 8. 非目标
@@ -271,16 +284,16 @@ dormant 会话**不是只读**——它仍是 active 的语义扩展（14 天未
 - 不做归档分身的批量删除（GC 已是人工确认，不再加 UI 入口）；
 - 不做跨 gateway 的归档状态同步（单 gateway 假设，与既有架构一致）。
 
-## 9. 验收（设计评审口径）
+## 9. 验收（设计评审口径，2026-12-02 已确认）
 
-- [ ] Join 完成即归档的状态转移图经评审确认；
-- [ ] `settled` / `failed` / `partial` 三态均归档的语义经评审确认；
-- [ ] 归档 SQL 嵌入 `write_join_report` 同事务的实现方式经评审确认（含 max_pool_size=1 池死锁规避）；
-- [ ] sessions.list 过滤参数与 sessions.read 归档回放的契约经评审确认；
-- [ ] TUI 三分区（Active / Fork running / Archived 折叠）的呈现契约经评审确认；
-- [ ] 归档会话只读模式的界面元素（顶部横幅 / 底部禁用输入 / 命令拒绝）经评审确认；
-- [ ] `session.archived` 事件的载荷与触发点经评审确认；
-- [ ] 与 fork-join-semantics.md / tui-conversational-console.md / spec/09 的回写点已列明。
+- [x] Join 完成即归档的状态转移图经评审确认；
+- [x] `settled` / `failed` / `partial` 三态均归档的语义经评审确认；
+- [x] 归档 SQL 嵌入 `write_join_report` 同事务的实现方式经评审确认（含 max_pool_size=1 池死锁规避）；
+- [x] sessions.list 过滤参数与 sessions.read 归档回放的契约经评审确认；
+- [x] TUI 三分区（Active / Fork running / Archived 折叠）的呈现契约经评审确认；
+- [x] 归档会话只读模式的界面元素（顶部横幅 / 底部禁用输入 / 命令拒绝）经评审确认；
+- [x] `session.archived` 事件的载荷与触发点经评审确认；
+- [x] 与 fork-join-semantics.md / tui-conversational-console.md / spec/09 的回写点已列明。
 
 ## 10. 风险
 
@@ -291,10 +304,15 @@ dormant 会话**不是只读**——它仍是 active 的语义扩展（14 天未
 
 ## 11. 后续工作
 
-- 本提案评审通过后，与 [tui-conversational-console.md](tui-conversational-console.md) §6.1.1（待补的归档/休眠/分身只读界面契约）**合并落地**——本文已覆盖该节全部内容。
-- WBS 拆分建议（另立卡）：
-  - WP1：`write_join_report` 同事务归档 + spec（0.5 pd）
-  - WP2：sessions.list 过滤 + sessions.read 归档回放 + spec（0.5 pd）
-  - WP3：`session.archived` 事件 + spec（0.25 pd）
-  - WP4：TUI 三分区呈现 + 只读模式 + 端到端验收（0.5–1 pd）
-- 合计估时 **1.75–2.25 pd**，可归入 M6（与 TUI 同版本）或 M4x 并行轨。归属由 Maintainer 裁决。
+- 本提案与 [tui-conversational-console.md](tui-conversational-console.md) §6.1.1（归档/休眠/分身只读界面契约）**合并落地**——本文已覆盖该节全部内容。
+- **已排期（2026-12-02 Maintainer 裁决）**：归 M6.7，期子卡 #409；工作包如下表。WBS 见 [m6-fork-join-lifecycle.md](../plan/wbs/m6-fork-join-lifecycle.md)。
+
+| WP | 范围 | 估时 | 卡 |
+|---|---|---|---|
+| WP1 | `write_join_report` 同事务归档 + 存量 fork 会话回填 + spec | 0.75–1.5 pd | #410 |
+| WP2 | `sessions.list` 过滤（默认 active+dormant）+ `sessions.read` 归档回放 + spec | 0.5–1 pd | #411 |
+| WP3 | `session.archived` 事件 + spec | 0.25–0.5 pd | #412 |
+| WP4 | TUI 三分区呈现 + 只读模式 + 端到端验收 | 0.75–1.5 pd | #413 |
+
+- 合计 **2.25–4.5 pd**（原估 1.75–2.25 pd 追加存量回填）。依赖链：#410 → #412；{#411, #412, #268} → #413。
+- 与 #268（M6.5-WP5 TUI 会话列表）的关系：WP4 是在既有左栏之上追加三分区，不是新建界面；#268 未完成时 #413 不可开工。

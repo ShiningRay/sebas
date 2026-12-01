@@ -188,7 +188,7 @@ TUI 主区对话流订阅 `transcript.appended`；`tui.output` 主要用于跨 T
 
 ### 6.1 布局
 
-- **左栏会话列表**（宽 24 列，可 `Tab` 隐藏）：从 `sessions.list` / `sessions.lifecycle` 拉取，按 `last_active_at` 倒序；选中切换主区。启动时若当前 peer 尚无 TUI 会话且 binding 有效，经 §2 的 `sessions.ensure` 预登记后选中；binding 无效则保持只读并显示配置引导。
+- **左栏会话列表**（宽 24 列，可 `Tab` 隐藏）：从 `sessions.list` / `sessions.lifecycle` 拉取，按 `last_active_at` 倒序；选中切换主区。**分区与归档只读呈现见 [fork-join-lifecycle.md §5](fork-join-lifecycle.md)（M6.7）**：Active / Fork running / Archived 三分区，归档与 dormant 的横幅与输入禁用规则以该节为准。启动时若当前 peer 尚无 TUI 会话且 binding 有效，经 §2 的 `sessions.ensure` 预登记后选中；binding 无效则保持只读并显示配置引导。
 - **主区对话流**：从 `sessions.read` 拉历史 transcript（首屏最近 50 行，向上滚动分页）；新消息通过 `transcript.appended` 事件增量推送。
 - **底部输入框**（高 3 行）：仅对选中的 `agent:*:local:tui:*` 会话可编辑，发送时带该 `session_key`；选中 email/telegram 等会话时显示「只读：不能从 TUI 向其他渠道会话发言」，禁用发送。Enter 发送；`/steer` `/stop` `/flush` 由服务端解析；`Ctrl-C` 清空当前输入，`q`（输入框空时）退出 TUI。
 - **审批弹层**：模态卡片覆盖主区，显示 tool/args_summary/deadline，`y` 批准 / `n` 拒绝 / `Esc` 稍后决策。
