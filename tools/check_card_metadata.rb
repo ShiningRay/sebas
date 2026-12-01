@@ -16,6 +16,15 @@
 require "json"
 require "open3"
 
+# scope 覆盖性校验（#381）复用调度器的两类条目匹配语义（目录前缀/文件精确），
+# 不在此另写一份前缀逻辑。本脚本独立加载时 SebasAgents::InvalidPlan 可能未
+# 定义（policy/scope.rb 依赖它上抛非法声明），此处补常量边界；policy/scope.rb
+# 仅依赖标准库，不引入 gem 依赖。
+require_relative "agents/lib/sebas_agents/policy/scope"
+module SebasAgents
+  InvalidPlan = Class.new(StandardError) unless defined?(InvalidPlan)
+end
+
 class CheckCardMetadata
   REPO = ENV.fetch("SEBAS_REPO", "ShiningRay/sebas")
   LEGACY_KEYS = %w[depends_on kind].freeze
@@ -24,6 +33,7 @@ class CheckCardMetadata
   def initialize(number)
     @number = number
     @problems = []
+    @notes = [] # 非阻塞提示（scope 覆盖性建议），进输出不进退出码
     @raw = nil
   end
 
@@ -43,7 +53,7 @@ class CheckCardMetadata
       elsif block && block["kind"] == "work_package"
         @problems << "proposal 卡不得携带 work_package Automation 块"
       end
-      puts JSON.pretty_generate({"issue" => @number, "ok" => @problems.empty?,
+      puts JSON.pretty_generate({"issue" => @number, "notes" => @notes, "ok" => @problems.empty?,
         "kind" => kind_labels, "problems" => @problems})
       return @problems.empty? ? 0 : 1
     end
@@ -52,7 +62,7 @@ class CheckCardMetadata
     # 不要求工作包 Automation；只有 work_package（零 kind label）才需要块。
     if kind_labels.any?
       check_kind(kind_labels, owner, name)
-      puts JSON.pretty_generate({"issue" => @number, "ok" => @problems.empty?,
+      puts JSON.pretty_generate({"issue" => @number, "notes" => @notes, "ok" => @problems.empty?,
         "kind" => kind_labels, "problems" => @problems})
       return @problems.empty? ? 0 : 1
     end
@@ -67,7 +77,7 @@ class CheckCardMetadata
     end
 
     puts JSON.pretty_generate({
-      "issue" => @number,
+      "issue" => @number, "notes" => @notes,
       "ok" => @problems.empty?,
       "kind" => kind_labels,
       "problems" => @problems
@@ -94,6 +104,40 @@ class CheckCardMetadata
       @problems << "automation.external 已废除（#332）：真实前置写入原生 blocked_by"
     end
     @problems << "automation.scope 非法（如有必须是非空字符串数组且无 ..）" if block.key?("scope") && !legal_scope?(block["scope"])
+  end
+
+  # scope 与门禁硬要求的覆盖性校验（#381 第 2 条）：建卡期拦截「改 src/ 未声明
+  # spec/」「改 tools/ 代码未声明 tools/tests/」——这两类漏声明会在 verify
+  # merge --pre 被 blocker 挡死且无豁免通道。
+  #
+  # 族判定用**探针路径**（样本路径机制）：对每个条目取 probe = 目录条目末尾补
+  # x、文件条目取自身（均为可判定的具体路径），probe 的首路径段即条目族——
+  # 子目录条目（spec/providers/）与单文件条目（spec/providers/x_spec.cr）都
+  # 能落到 spec 族，不拿 spec/ 字面量比子目录条目。tools/tests 用调度器
+  # Scope.covers? 探针（"tools/" 这类宽前缀天然覆盖测试目录）。src→docs/ 为
+  # must_fix 可由正文「无行为变更」豁免，故只提示不报错；单文件条目已支持
+  # 精确匹配（#381 第 1 条），降级为建议提示。
+  def check_scope_coverage(block)
+    scope = SebasAgents::Policy::Scope.normalize(block["scope"])
+    probes = scope.map { |entry| entry.end_with?("/") ? entry + "x" : entry }
+    in_family = ->(probe, family) { probe.start_with?("#{family}/") }
+    src_covered = probes.any? { |probe| in_family.call(probe, "src") }
+    spec_covered = probes.any? { |probe| in_family.call(probe, "spec") }
+    docs_covered = probes.any? { |probe| in_family.call(probe, "docs") }
+    tools_code = probes.any? { |probe| in_family.call(probe, "tools") }
+    tools_tests = scope.any? do |entry|
+      SebasAgents::Policy::Scope.covers?(entry, "tools/tests/x_test.rb")
+    end
+    if src_covered && !spec_covered
+      @problems << "automation.scope 覆盖 src/ 但未覆盖 spec/：改 src/ 必须声明对应 spec/（verify merge --pre 硬要求）"
+    end
+    if tools_code && !tools_tests
+      @problems << "automation.scope 覆盖 tools/ 代码但未覆盖 tools/tests/：改 tools/ 必须声明 tools/tests/（verify merge --pre 硬要求）"
+    end
+    @notes << "automation.scope 覆盖 src/ 但未覆盖 docs/：如 PR 无法声明「无行为变更」会被 must_fix 挡下，建议一并声明 docs/" if src_covered && !docs_covered
+    unless scope.all? { |entry| entry.end_with?("/") }
+      @notes << "automation.scope 含单文件条目（#381 已支持文件精确匹配，建议改声明所在目录以纳入并行冲突预算粒度）"
+    end
   end
 
   def legal_scope?(values)
@@ -209,5 +253,8 @@ class CheckCardMetadata
   end
 end
 
-abort "用法：ruby tools/check_card_metadata.rb <issue>" if ARGV.empty?
-exit(CheckCardMetadata.new(Integer(ARGV[0], 10)).run)
+# 主入口守卫（accept-proposal 同款）：测试可 load 本文件测纯逻辑，不触发 GitHub 调用
+if $PROGRAM_NAME == __FILE__
+  abort "用法：ruby tools/check_card_metadata.rb <issue>" if ARGV.empty?
+  exit(CheckCardMetadata.new(Integer(ARGV[0], 10)).run)
+end

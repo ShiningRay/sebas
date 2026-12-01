@@ -91,8 +91,12 @@ class ScopeTest < Minitest::Test
     SebasAgents::Policy::Scope.normalize(values, issue_number: 1)
   end
 
-  def test_normalize_appends_trailing_slash_and_keeps_order
-    assert_equal ["src/store/", "spec/store/", "docs/"], normalize(["src/store", "spec/store/", "docs/"])
+  # #381 两类条目语义：目录条目保留尾 /（前缀预算），文件条目原值保留
+  # （精确匹配），顺序不变。
+  def test_normalize_keeps_directory_prefix_and_file_entry_classes
+    assert_equal ["src/store/", "spec/store/", "docs/"], normalize(["src/store/", "spec/store/", "docs/"])
+    assert_equal ["tools/setup_process_labels.rb"], normalize(["tools/setup_process_labels.rb"])
+    assert_equal ["src/store", "tools/x.rb"], normalize(["src/store", "tools/x.rb"])
   end
 
   def test_normalize_rejects_illegal_values

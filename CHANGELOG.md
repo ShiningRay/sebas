@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- **scope 两类条目语义与建卡期覆盖性校验**（M5，[#381](https://github.com/ShiningRay/sebas/issues/381)）：`Scope.normalize` 条目分两类——以 `/` 结尾为目录前缀（原语义向后兼容），不带 `/` 为单文件精确匹配（修复旧实现无条件补尾斜杠致「改声明内文件仍越界」的死配置）；匹配统一走 `covers?`（目录×目录前缀互含、文件×文件相等、文件×目录包含即冲突），`violations`/`conflict?`/`overlap_detail` 同源；`check_card_metadata.rb` 新增建卡期覆盖性校验——改 src/ 未声明 spec/、改 tools/ 未声明 tools/tests/ 报错（verify --pre 无豁免 blocker 的前置拦截），src/ 未声明 docs/ 与单文件条目降级为提示，主入口补 `$PROGRAM_NAME` 守卫供测试加载；三处文档同步（parallel-implementers §6.1、quickstart scope 预算节、scribe 建卡自检）。(#382)
+
 - **承诺与提醒闭环 M5.3 落地：一句话捕获、管理面命令闭集、cron 归位回归锁、文档与端到端主线**（M5.3-WP1–WP4，[#76](https://github.com/ShiningRay/sebas/issues/76)）：一句话捕获（`src/orchestration/capture*.cr`，确定性中文文法五话术族；outcome 缺失即 Rejected 不入库；澄清态必带 missing_fields+clarify_by；T07 补全重判 + `clarify_complete!` 原子补全与 dormant→waiting_condition 矩阵边）——承诺与提醒管理面（`src/admin/commitment_admin.cr`，命令闭集 commitments/checkpoints/deliveries/today.*，IPC 读匿名写认证与 HTTP token 闸 401 双入口同一语义；状态迁移只经矩阵入口越权 409；snooze 必须形成新时间或条件）——cron 归位回归锁（`spec/orchestration/cron_wake_regression_spec.cr` 四例：无双调度/重启不丢/不漏不重/event_id 口径等价旧 cron:<wf>:<next_at_ms>）——端到端主线（`spec/orchestration/commitment_e2e_spec.cr`：创建→唤醒→提醒→静默→完成→关闭未来唤醒，迟到提醒为零）+ 文档落点注记（14-roadmap、06-session-memory §6.4、README）。(#378)
 
 
