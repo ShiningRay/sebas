@@ -74,7 +74,7 @@
   - 逐租约动作：`next`/`plan` 对每张在途卡分别求值（归属校验 → 失败检查/thread/BEHIND → wait → `merge_ready`），`wait` 不占算力、`needs:human` 只停本卡；`plan` 输出 `leases`。
   - scope 冲突预算生效：前缀互相包含即冲突，缺 scope 独占容量；`plan` 与 `claim` 同口径（`claim` 不再能绕过预算）。共享文件靠声明进 scope 进入预算。
   - 合并队列：`queue` 只读规划队首与链上步骤（`verify_pre → changelog → merge → evidence → release`），`queue --apply` 只推进一步「合并」；`gh pr merge --squash --match-head-commit` 绑定已核验 head，base 三次核对。
-  - CHANGELOG 改由队列追加：PR 正文 marker 块携带条目，按 `(#421)` 引用幂等识别；`scribe.md` §5 同步修订。
+  - CHANGELOG 改由队列追加：PR 正文 marker 块携带条目，按 `(#PR)` 引用幂等识别；`scribe.md` §5 同步修订。
   - 写守卫新增 `:merge_pr` / `:update_branch` 两条独立意图，形态完整匹配才放行（多余参数如 `--admin` 一律拦）。
 - **故障矩阵收敛与越界/心跳判据**（[#221](https://github.com/ShiningRay/sebas/issues/221) §5/§6，[#294](https://github.com/ShiningRay/sebas/pull/294)）：
   - F14 越界检测：`Scope.violations` 判 PR 变更文件是否落在租约 `scope` 内，越界即转 `needs_human`。
