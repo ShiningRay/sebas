@@ -1,6 +1,6 @@
 # M5 门禁记录（design.md §14 M5 验收勾稽，2026-12-01）
 
-> 环境：macOS arm64、Crystal 1.22.3。基线 `origin/main` @ `aaf2f8c`。
+> 环境：macOS arm64、Crystal 1.22.3。基线 `origin/main` @ `59e483a`。
 > 本文件承载 **v0.3.0 的发版闸**（[B.3](../plan/schedule/gates.md)：M5.4 是 v0.3.0 发版闸）。
 > `auto-release.yml` 的 minor 路径按 milestone `order: 5` 解析到本文件，缺失即拒绝发版。
 > 本文件同时承载 M5.0 / M5.4 两处**期级门禁**的独立文档（M5.1–M5.3 为期内子门禁，证据记于对应小节，不另出文档）。
@@ -10,8 +10,8 @@
 | 命令 | 结果 |
 | --- | --- |
 | `make format-check` | 通过（`crystal tool format --check` 无输出） |
-| `make spec` | `685 examples, 0 failures, 0 errors, 1 pending` |
-| `make lint` | `228 inspected, 0 failures`（`./bin/ameba`） |
+| `make spec` | `702 examples, 0 failures, 0 errors, 0 pending` |
+| `make lint` | `233 inspected, 0 failures`（`./bin/ameba`） |
 | `make release` | `bin/sebas` 构建成功（6.5 MB，退出码 0） |
 
 `make format-check` 与 CI 的 `crystal tool format --check` 同源。CI 在基线 `aaf2f8c` 上三平台必检全绿：
@@ -75,7 +75,7 @@ M5.0-WP2 的「完工」定义 = M5.0 期门禁通过（文档评审 + 调度四
 
 `crystal spec spec/orchestration/run_recovery_spec.cr` —— **无法单文件编译**（`src/orchestration/engine.cr:29` 的 `@fork_provider_factory` 类型推断限制，属既有基线问题、非 M5 引入）。
 
-证据改由全量 spec 承载：`crystal spec` → 685 examples, 0 failures（`run_recovery_spec.cr` 的 12 个用例包含在内）。
+证据改由全量 spec 承载：`crystal spec` → 702 examples, 0 failures（`run_recovery_spec.cr` 的 12 个用例包含在内）。
 
 - effectful 中断判 `outcome_unknown`、不自动重放；safe 中断清态重跑；
 - 账本双留痕 `run.recover` / `run.outcome_unknown`；任务 result 结构化标记 + 终态保护 guard UPDATE；
@@ -184,7 +184,7 @@ M5 期新增/确认的风险与未验证项：
 - **门禁证据为 spec 级**：本文件九条勾稽全部锚在 spec 通过记录上，**未做真机 round-trip**。M5 的期级验收不含真机条目（真机归 E.1 与 M6/M8），故不构成「未实测当已测」。
 - **老库升级未实测**：迁移器有 9 个 spec（含「存量 v1 库样本升级可重跑」「注入失败点回滚且版本号不前进」），但**未用真实 v0.2.0 生产库**做过升级。这是本门禁的显式未实测项，建议发版前人工跑一次。
 - **管理面 API 未端到端实测**：12 条命令有 8 个 spec，但**未起 gateway 用 HTTP 真实打一遍**（`401` 双入口语义由 spec 覆盖）。
-- **`plugin_lifecycle_spec.cr:216` 存在已知 flake**：6 次单跑 1 次失败（`DevWatch` 变更探测），机制未定论；全量三连绿、CI 未复现。不阻断门禁，需另开卡跟进。
+- **`plugin_lifecycle_spec.cr` 的 DevWatch 用例曾间歇失败——已定位为真实缺陷并修复**（#401 / PR #402，`59e483a`）：`DevWatch` 用 `mtime_ms ^ size` 压缩指纹，因 `9 ^ 16 = 25` 存在数学碰撞，mtime 差 25ms 且 size 9→16 时指纹相同、变更被吞。此前记为「runner flake、不阻断门禁」是**误判**——它在 `4b490f7` 上确实让 `spec / windows-latest` 变红。修复后指纹逐字段比较，全量 702 examples 0 failures，Windows CI 通过。
 
 ## Go/No-Go 判据执行（development-plan.md B.3）
 
