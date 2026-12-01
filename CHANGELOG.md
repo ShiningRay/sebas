@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
 - **修复 auto-release minor 轨 m-gate「未实测阻断」探测的正则误报**（[#422](https://github.com/ShiningRay/sebas/issues/422)）：`auto-release.yml` 的 m-gate 校验用 `grep '阻断.*未实测\|未实测.*阻断'` 直接匹配门禁文档，2026-12-01 v0.3.0 minor 发版（Actions run 46707984269）被 `m5-gate.md` 风险复核结论「三项显式未实测项……不阻断发版」误命中——子串匹配吃到了「不阻断」中的「阻断」，发版链在 Verify m-gate 步骤失败退出。改为「还原双重否定 → 剥单重否定 → `grep -c` 完整计数」三段式：先把「不能/不可/并非/不是 不阻断」还原为阻断（双重否定仍拦截），再剥掉否定表述（不/不会/不再/不应/不得/不构成/不视为/不算/无/未 + 阻断），「未实测且不阻断」的结论句不再误报；弃用 `grep -q`（命中即退会经 SIGPIPE 截断上游 sed，在 pipefail 下把「命中」翻成非零、跳过拒绝分支），`grep -c` 读完整输入，执行错误（rc≥2、计数为空、sed 报错）一律 fail-closed 拒绝发版。新增 `tools/tests/workflows/test_auto_release_mgate_check.rb`：从 workflow YAML 提取实际生效 pattern 与决策块，行为矩阵覆盖否定结论放行、双重否定拦截、真阻断拦截、>100KiB 首行真阻断拒绝（SIGPIPE 回归）、执行失败 fail-closed，并对 m4/m5-gate 两份真实门禁文档做 Ruby 复算 + 真 shell 双口径端到端回归，守卫被删或漂移即测试失败。(#421)
 
 - **管理面 create 支持 needs_clarification：解析 missing_fields/clarify_by 并前置校验**（M5.3-WP2，[#414](https://github.com/ShiningRay/sebas/issues/414)）：`commitments.create` 的 `CREATE_STATES` 一直允许 `needs_clarification`，但既未解析 `missing_fields` / `clarify_by` 参数（硬编码为 `nil`），也未做前置校验——必然撞上 `commitments` 表的 CHECK 约束（missing_fields 非空且不等于 '[]'、clarify_by 非空），DB 异常穿透到 `handle` 外层（只 rescue `StoreError` / `ArgumentError`）后变成 **500**，管理面无法创建澄清态承诺，而该状态是 T02/T07 澄清补全流程的入口。修复：`create` 解析两字段并传给 `Draft`，新增 `param_strings` 保证形状非法即 400；`clarification_field_error` 前置校验——澄清态要求 `missing_fields` 非空且 `clarify_by` 为合法 RFC3339，非澄清态携带这两列一律 400（避免「有缺失字段却不在澄清态」的矛盾行）。spec 9 例覆盖成功回读与五类拒绝（缺 missing_fields / 空数组 / 缺 clarify_by / 坏时间 / 非澄清态误带），反向验证：把两字段改回 `nil` 后新用例立即报错，恢复后通过。全量 `crystal spec` 703 examples 0 failures、`./bin/ameba` 233 inspected 0 failures。(#414)
@@ -242,3 +244,4 @@
 
 - 设计与开发计划：`docs/design/design.md`、`docs/design/development-plan.md`。
 - 里程碑门禁证据：`docs/design/review/m0-gate.md
+[0.3.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.3.0
