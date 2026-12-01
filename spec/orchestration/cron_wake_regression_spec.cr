@@ -83,14 +83,18 @@ module Sebas
       enabled = store2.wake_schedules(enabled_only: true).map(&.id)
       enabled.should eq(["sched:cron:wf-restart"])
 
-      # created_at 与扫描钟一起钉死（register_cron 写真实时钟，调度器拿它当
-      # 展开下界——真实日期越过固定扫描钟后窗口反向，触发数断言会腐坏，#376 review）
-      now = Time.utc(2026, 12, 1, 10, 7, 0)
+      # 扫描钟必须从**真实** created_at 推导，不能钉死绝对时刻：
+      # register_cron 写真实时钟，而 upsert 的 ON CONFLICT DO UPDATE 不含
+      # created_at（wake_store.cr），下面那次「改写 created_at」对已存在的行无效——
+      # 调度器仍拿真实 created_at 当展开下界。钉死扫描钟会让
+      # lower(=真实 created_at) > upper(=固定钟+2min)，窗口反向，fired 恒 0。
+      # 这正是 main 在 2026-12-01 10:07 UTC 之后三平台同时变红的原因。
       schedule_row = store2.wake_schedule("sched:cron:wf-restart") || raise "schedule row missing"
+      now = (Time.parse_rfc3339(schedule_row.created_at).at_beginning_of_minute + 6.minutes)
       store2.upsert_wake_schedule(::Sebas::Platform::Store::WakeScheduleRow.new(
         id: schedule_row.id, kind: schedule_row.kind, spec: schedule_row.spec, tz: schedule_row.tz,
         starts_at: schedule_row.starts_at, ends_at: schedule_row.ends_at, enabled: schedule_row.enabled,
-        catch_up_policy: schedule_row.catch_up_policy, created_at: Time.utc(2026, 12, 1, 10, 0, 0).to_rfc3339
+        catch_up_policy: schedule_row.catch_up_policy, created_at: schedule_row.created_at
       ))
       ::Sebas::Orchestration::Scheduler.expand_all(store2, now)
       fired = 0
@@ -103,7 +107,7 @@ module Sebas
         store2.transition_occurrence!(occurrence.id, "claimed", "done")
         fired += 1
       end
-      fired.should eq(1) # 10:05 的 slot 恰一次（10:00 slot 已过期窗口外）
+      fired.should eq(1) # 窗口内恰一个 */5 slot（6 分钟前瞻 = 至多两个整分边界，其一已过期）
       ids = store2.intents_with_prefix("run:wf-restart:cron:")
       ids.size.should eq(1)
       ids.first.status.should eq("dispatched")
