@@ -5,7 +5,7 @@
 
 ## [Unreleased]
 
-- **修复 auto-release minor 轨 m-gate「未实测阻断」探测的正则误报**：`auto-release.yml` 的 m-gate 校验用 `grep '阻断.*未实测\|未实测.*阻断'` 直接匹配门禁文档，2026-12-01 v0.3.0 minor 发版（Actions run 46707984269）被 `m5-gate.md` 风险复核结论「三项显式未实测项……不阻断发版」误命中——子串匹配吃到了「不阻断」中的「阻断」，发版链在 Verify m-gate 步骤失败退出。改为先经 `sed -E 's/(不(会|再|应|得|构成|视为|算)?|无|未)阻断//g'` 剥掉否定表述再匹配，「未实测且不阻断」的结论句不再误报；真阻断表述（如「未实测项阻断发版」）仍被拦截（GNU sed 实测：m4/m5-gate 双 PASS、真阻断夹具正确拦截）。新增 `tools/tests/workflows/test_auto_release_mgate_check.rb`：从 workflow YAML 提取实际生效的 pattern 做行为矩阵并对 m4/m5-gate 两份真实门禁文档回归，守卫被删或漂移即测试失败。(#PR)
+- **修复 auto-release minor 轨 m-gate「未实测阻断」探测的正则误报**：`auto-release.yml` 的 m-gate 校验用 `grep '阻断.*未实测\|未实测.*阻断'` 直接匹配门禁文档，2026-12-01 v0.3.0 minor 发版（Actions run 46707984269）被 `m5-gate.md` 风险复核结论「三项显式未实测项……不阻断发版」误命中——子串匹配吃到了「不阻断」中的「阻断」，发版链在 Verify m-gate 步骤失败退出。改为先经 `sed -E 's/(不(会|再|应|得|构成|视为|算)?|无|未)阻断//g'` 剥掉否定表述再匹配，「未实测且不阻断」的结论句不再误报；真阻断表述（如「未实测项阻断发版」）仍被拦截（GNU sed 实测：m4/m5-gate 双 PASS、真阻断夹具正确拦截）。新增 `tools/tests/workflows/test_auto_release_mgate_check.rb`：从 workflow YAML 提取实际生效的 pattern 做行为矩阵并对 m4/m5-gate 两份真实门禁文档回归，守卫被删或漂移即测试失败。(#421)
 
 - **管理面 create 支持 needs_clarification：解析 missing_fields/clarify_by 并前置校验**（M5.3-WP2，[#414](https://github.com/ShiningRay/sebas/issues/414)）：`commitments.create` 的 `CREATE_STATES` 一直允许 `needs_clarification`，但既未解析 `missing_fields` / `clarify_by` 参数（硬编码为 `nil`），也未做前置校验——必然撞上 `commitments` 表的 CHECK 约束（missing_fields 非空且不等于 '[]'、clarify_by 非空），DB 异常穿透到 `handle` 外层（只 rescue `StoreError` / `ArgumentError`）后变成 **500**，管理面无法创建澄清态承诺，而该状态是 T02/T07 澄清补全流程的入口。修复：`create` 解析两字段并传给 `Draft`，新增 `param_strings` 保证形状非法即 400；`clarification_field_error` 前置校验——澄清态要求 `missing_fields` 非空且 `clarify_by` 为合法 RFC3339，非澄清态携带这两列一律 400（避免「有缺失字段却不在澄清态」的矛盾行）。spec 9 例覆盖成功回读与五类拒绝（缺 missing_fields / 空数组 / 缺 clarify_by / 坏时间 / 非澄清态误带），反向验证：把两字段改回 `nil` 后新用例立即报错，恢复后通过。全量 `crystal spec` 703 examples 0 failures、`./bin/ameba` 233 inspected 0 failures。(#414)
 
@@ -74,7 +74,7 @@
   - 逐租约动作：`next`/`plan` 对每张在途卡分别求值（归属校验 → 失败检查/thread/BEHIND → wait → `merge_ready`），`wait` 不占算力、`needs:human` 只停本卡；`plan` 输出 `leases`。
   - scope 冲突预算生效：前缀互相包含即冲突，缺 scope 独占容量；`plan` 与 `claim` 同口径（`claim` 不再能绕过预算）。共享文件靠声明进 scope 进入预算。
   - 合并队列：`queue` 只读规划队首与链上步骤（`verify_pre → changelog → merge → evidence → release`），`queue --apply` 只推进一步「合并」；`gh pr merge --squash --match-head-commit` 绑定已核验 head，base 三次核对。
-  - CHANGELOG 改由队列追加：PR 正文 marker 块携带条目，按 `(#PR)` 引用幂等识别；`scribe.md` §5 同步修订。
+  - CHANGELOG 改由队列追加：PR 正文 marker 块携带条目，按 `(#421)` 引用幂等识别；`scribe.md` §5 同步修订。
   - 写守卫新增 `:merge_pr` / `:update_branch` 两条独立意图，形态完整匹配才放行（多余参数如 `--admin` 一律拦）。
 - **故障矩阵收敛与越界/心跳判据**（[#221](https://github.com/ShiningRay/sebas/issues/221) §5/§6，[#294](https://github.com/ShiningRay/sebas/pull/294)）：
   - F14 越界检测：`Scope.violations` 判 PR 变更文件是否落在租约 `scope` 内，越界即转 `needs_human`。
