@@ -24,7 +24,9 @@ def gh_json(args)
   out, err, status = Open3.capture3("gh", *args)
   raise "gh #{args.first} 失败：#{err.strip}" unless status.success?
 
-  JSON.parse(out)
+  # Windows 默认外码可能为 GBK：gh 输出恒为 UTF-8，强制标记后再解析
+  # （否则中文标题/正则锚点变成乱码字节，#388 实测）。
+  JSON.parse(out.force_encoding("UTF-8"))
 end
 
 def lesson_issues
@@ -36,7 +38,11 @@ end
 def rule_link(body)
   return nil if body.nil?
 
-  match = body.match(/### 规则链接[^\n]*\n+[^\n]*?(https:\/\/github\.com\/[^\s)]+)/)
+  # gh issue list 的 body 恒为 CRLF（gh api 为 LF）——归一后匹配，否则
+  # 空行 \r\n\r\n 会让 [^\n]*?\n+ 断在第二个 \n 上（#388 实测）。
+  body = body.gsub("\r\n", "\n")
+  # 链接捕获排除半角与全角右括号（正文里链接后常跟中文全角括号说明，#388）
+  match = body.match(/### 规则链接[^\n]*\n+[^\n]*?(https:\/\/github\.com\/[^\s)）]+)/)
   match&.[](1)
 end
 
@@ -52,7 +58,9 @@ def link_resolvable?(link)
 end
 
 def state_of(labels)
-  case labels
+  # gh 返回哈希数组、调用方可能传字符串数组——统一归一为名称后比对（#388）
+  names = labels.map { |l| l.is_a?(Hash) ? l["name"] : l }
+  case names
   when ->(l) { l.include?("lesson:codified") } then "lesson:codified"
   when ->(l) { l.include?("lesson:revised") } then "lesson:revised"
   when ->(l) { l.include?("lesson:retired") } then "lesson:retired"
@@ -80,7 +88,7 @@ if $PROGRAM_NAME == __FILE__
   issues = lesson_issues
   problems = []
   rows = issues.map do |issue|
-    labels = issue["labels"]
+    labels = issue["labels"].map { |l| l["name"] } # gh 返回哈希数组，state_of 按名比对
     state = state_of(labels)
     link = rule_link(issue["body"])
     if state == "lesson:codified" && (link.nil? || !link_resolvable?(link))
