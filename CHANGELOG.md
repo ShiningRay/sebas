@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- **scope 覆盖探针改用门禁正则 + 问题消息带可粘贴建议**（M5，[#392](https://github.com/ShiningRay/sebas/issues/392)）：`check_card_metadata.rb` 的 `tools_tests_covered?` 原先只试固定样本 `tools/tests/x_test.rb`，把合法的域目录声明（`tools/tests/sebas_process/`）误判成「未覆盖测试」——#390 实测因此被判 `ok=false`，而 verify 的正则 `\Atools/(?:tests/[^/]+/)?test_[^/]*\.rb\z` 本来认可域目录。本次把该正则提为 `PathChecks::TOOLS_TEST_FILE` 常量，门禁自身与建卡期校验共用同一判据；覆盖判定改为用该正则判条目本身及其目录补全，`tools/`、`tools/tests/`、`tools/tests/<域>/`、`tools/test_x.rb` 均算覆盖，`tools/agents/lib/` 不算。问题与提示消息追加「可粘贴：[…]」完整 scope 数组（缺失项已存在时不重复追加），把漏声明 → 停摆 → 人工补 scope 的三次往返压成一次复制。(#392)
+
 - **建卡期覆盖性校验接入主入口**（M5，[#384](https://github.com/ShiningRay/sebas/issues/384)）：#381 第 2 条交付的 `check_card_metadata.rb#check_scope_coverage` 只定义未接线——`run` 的 work_package 分支只调 `check_shape`/`check_kind`/`check_edges`，实际自检从不执行覆盖性规则，「改 src/ 未声明 spec/」仍能建卡。本次在 `check_shape` 之后补调用（先过 `legal_scope?`，避免非法 scope 让 `normalize` 上抛 `InvalidPlan` 把自检变成异常栈），并补走公开入口 `run` 的接线回归：原测试只 `send` 私有方法，规则算得对但没人调，全量测试因此全绿。实测移除接线后新用例失败、恢复后通过。(#384)
 
 - **scope 两类条目语义与建卡期覆盖性校验**（M5，[#381](https://github.com/ShiningRay/sebas/issues/381)）：`Scope.normalize` 条目分两类——以 `/` 结尾为目录前缀（原语义向后兼容），不带 `/` 为单文件精确匹配（修复旧实现无条件补尾斜杠致「改声明内文件仍越界」的死配置）；匹配统一走 `covers?`（目录×目录前缀互含、文件×文件相等、文件×目录包含即冲突），`violations`/`conflict?`/`overlap_detail` 同源；`check_card_metadata.rb` 新增建卡期覆盖性校验——改 src/ 未声明 spec/、改 tools/ 未声明 tools/tests/ 报错（verify --pre 无豁免 blocker 的前置拦截），src/ 未声明 docs/ 与单文件条目降级为提示，主入口补 `$PROGRAM_NAME` 守卫供测试加载；三处文档同步（parallel-implementers §6.1、quickstart scope 预算节、scribe 建卡自检）。(#382)

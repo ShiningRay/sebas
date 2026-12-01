@@ -25,6 +25,17 @@ module SebasAgents
     # tools/tests/ 是测试套件的家：夹具里写 token 之类的字面量是常态。
     RULE_FILE_PREFIXES = %w[tools/tests/ tools/test_ tools/agents/lib/sebas_agents/path_checks.rb].freeze
 
+    # 「这条路径算不算本仓库的测试文件」的唯一判据（#384 三轮）：
+    # 只认 tools/test_*.rb（legacy）与 tools/tests/<一层域>/test_*.rb 两种约定，
+    # 与 tools/tests/run.rb 的发现规则严格一致——run.rb 只跑一层域目录下的文件，
+    # 更深的嵌套会被它当 stray 拒绝，放行会产出「门禁认作测试改动但根本没跑」的假绿。
+    # test_ 前缀的 Markdown 等非 Ruby 文件不算测试改动。
+    #
+    # 公开成常量供建卡期覆盖性校验复用（check_card_metadata.rb）：那里若另写一份
+    # 「覆盖了测试目录吗」的判定，就会像 #384 首版那样只试根下样本路径
+    # tools/tests/x_test.rb，把 tools/tests/<域>/ 这种合法声明误判成未覆盖。
+    TOOLS_TEST_FILE = %r{\Atools/(?:tests/[^/]+/)?test_[^/]*\.rb\z}
+
     # git push 的长/短 force 参数都要拦（-f 须带词边界，避免误伤 -file 类参数）。
     FORCE_PUSH_LINE = /^\+.*\bgit\s+push\b.*(\s--force\b|\s--force-with-lease\b|\s-f\b)/
     # 分支保护仅拦显式写方法（PUT/POST/DELETE）；读取保护配置不是写。
@@ -62,12 +73,8 @@ module SebasAgents
       docs_changed = paths.any? { |p| p.start_with?("docs/") }
       workflow_changed = paths.any? { |p| p.start_with?(".github/workflows/") }
       tools_changes = changes.select { |c| c.path.start_with?("tools/") && c.path.end_with?(".rb") }
-      # 只认 tools/test_*.rb（legacy）与 tools/tests/<域>/test_*.rb 两种约定，
-      # 与 tools/tests/run.rb 的发现规则严格一致：run.rb 只跑一层域目录下的文件，
-      # 更深的嵌套会被它当 stray 拒绝。这里若放行嵌套路径，就会出现
-      # 「门禁认作测试改动但根本没跑」的假绿。
-      # test_ 前缀的 Markdown 等非 Ruby 文件不算测试改动。
-      tools_tests_changed = paths.any? { |p| p.match?(%r{\Atools/(?:tests/[^/]+/)?test_[^/]*\.rb\z}) }
+      # 判据只看一个常量（见 TOOLS_TEST_FILE 注释），避免门禁与建卡期各写一份。
+      tools_tests_changed = paths.any? { |p| TOOLS_TEST_FILE.match?(p) }
       declares_no_behavior = NO_BEHAVIOR_CHANGE.match?(body.to_s)
       declares_security = SECURITY_BOUNDARY.match?(body.to_s)
 
