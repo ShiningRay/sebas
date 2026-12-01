@@ -66,6 +66,10 @@ module Sebas
         end
       rescue ex : ::Sebas::Platform::Store::StoreError
         {409, %({"error": #{ex.message.to_s.inspect}})}
+      rescue ex : ::DB::Error
+        # 底层 DB 异常（如 CHECK 约束）映射 400：不入库的错误不是冲突也不是
+        # 服务器故障（#414——修复前 needs_clarification 撞 CHECK 变 500）
+        {400, %({"error": #{ex.message.to_s.inspect}})}
       rescue ex : ArgumentError
         {400, %({"error": #{ex.message.to_s.inspect}})}
       end
@@ -117,6 +121,8 @@ module Sebas
 
       # ---- 写命令 ----
 
+      # 命令表分支直译（同 handle/dispatch 口径）：参数守卫顺序 = 卡面验收顺序
+      # ameba:disable Metrics/CyclomaticComplexity
       private def create(params : JSON::Any) : Tuple(Int32, String)
         outcome = param_s(params, "outcome")
         return {400, %({"error": "outcome is required"})} if outcome.nil? || outcome.empty?
@@ -127,13 +133,30 @@ module Sebas
           parsed = parse_instant(wake)
           return {400, %({"error": "next_wake_at must be an RFC3339 instant"})} unless parsed
         end
+        # needs_clarification 必带 missing_fields（非空字符串数组）+ clarify_by
+        # （RFC3339）——DB CHECK 同源（#414）：解析客户端传入，缺失/形状不对
+        # 即 400 明确提示，不让它撞 DB CHECK 变 500。
+        missing_fields = params["missing_fields"]?.try(&.as_a?).try do |items|
+          items.map { |item| item.as_s? || "" }.reject(&.empty?)
+        end
+        clarify_by = param_s(params, "clarify_by")
+        if state == "needs_clarification"
+          if missing_fields.nil? || missing_fields.try(&.empty?)
+            return {400, %({"error": "state=needs_clarification requires non-empty missing_fields"})}
+          end
+          return {400, %({"error": "state=needs_clarification requires clarify_by as an RFC3339 instant"})} if clarify_by.nil? || parse_instant(clarify_by).nil?
+        elsif missing_fields && missing_fields.try(&.empty?)
+          return {400, %({"error": "missing_fields must be non-empty when present"})}
+        elsif clarify_by && parse_instant(clarify_by).nil?
+          return {400, %({"error": "clarify_by must be an RFC3339 instant"})}
+        end
         draft = ::Sebas::Orchestration::CommitmentCapture::Draft.new(
           outcome: outcome, source: param_s(params, "source") || "管理面手工创建",
           owner: param_s(params, "owner") || "user", state: state,
           due_at: param_s(params, "due_at"), prepare_window: param_s(params, "prepare_window"),
           completion_condition: param_s(params, "completion_condition"),
           followup_policy: param_s(params, "followup_policy"),
-          missing_fields: nil, clarify_by: nil,
+          missing_fields: missing_fields, clarify_by: clarify_by,
           next_wake_at: wake, ambiguous_local_time: false
         )
         applier = ::Sebas::Orchestration::CommitmentCapture::Applier.new(store)

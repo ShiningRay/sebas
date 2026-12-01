@@ -66,6 +66,43 @@ module Sebas
       JSON.parse(body6)["commitments"].as_a.size.should eq(1)
     end
 
+    it "create needs_clarification：缺 missing_fields/clarify_by → 400；齐备 → 200 回读（#414）" do
+      admin = COMMITMENTS.new(cap_admin_store)
+      # 缺 missing_fields → 400（不让它撞 DB CHECK 变 500）
+      code1, body1 = admin.handle("commitments.create", cap_params({
+        "outcome" => cap_s("需要澄清"), "state" => cap_s("needs_clarification"),
+        "clarify_by" => cap_s("2026-12-05T00:00:00Z"),
+      } of String => JSON::Any))
+      code1.should eq(400)
+      body1.should contain("missing_fields")
+      # clarify_by 非法 → 400
+      code2, body2 = admin.handle("commitments.create", cap_params({
+        "outcome" => cap_s("需要澄清"), "state" => cap_s("needs_clarification"),
+        "missing_fields" => JSON::Any.new(["due_at"].map { |item| JSON::Any.new(item) }),
+        "clarify_by" => cap_s("not-a-date"),
+      } of String => JSON::Any))
+      code2.should eq(400)
+      body2.should contain("clarify_by")
+      # 齐备 → 200 且回读两字段
+      code3, body3 = admin.handle("commitments.create", cap_params({
+        "outcome"        => cap_s("需要澄清"),
+        "state"          => cap_s("needs_clarification"),
+        "missing_fields" => JSON::Any.new(["due_at"].map { |item| JSON::Any.new(item) }),
+        "clarify_by"     => cap_s("2026-12-05T00:00:00Z"),
+      } of String => JSON::Any))
+      code3.should eq(200)
+      row = JSON.parse(body3)["commitment"]
+      row["state"].as_s.should eq("needs_clarification")
+      row["missing_fields"].as_s.should eq("[\"due_at\"]")
+      row["clarify_by"].as_s.should eq("2026-12-05T00:00:00Z")
+      # 其余状态不受影响：dormant + missing_fields → 保持 nil 不拒
+      code4, body4 = admin.handle("commitments.create", cap_params({
+        "outcome" => cap_s("普通"), "missing_fields" => JSON::Any.new(["x"].map { |item| JSON::Any.new(item) }),
+      } of String => JSON::Any))
+      code4.should eq(200)
+      JSON.parse(body4)["commitment"]["missing_fields"].as_s.should eq("[\"x\"]")
+    end
+
     it "update 不触碰 state；pause 落 paused 列" do
       admin = COMMITMENTS.new(cap_admin_store)
       _, body = admin.handle("commitments.create", cap_params({
