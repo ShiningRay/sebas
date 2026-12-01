@@ -24,3 +24,8 @@ M3 WP1/2/3 验收全过（max_hops=4 拦截互发死循环 / 并发上限排队�
 > （校验期即报 unknown tool）。「装配类验收须含生产可调用性与端到端可达证据」已立为
 > 验收口径（[implementer-loop §2.3](../../process/implementer-loop.md) / [roadmap §14](../../spec/14-roadmap.md)），
 > 防同类缺口再次被门禁合法放行。
+>
+> **补注（2026-12-01，#14 消项；不改上文原始结论与日期）**：B.7 降级为技术预研的
+> M3-WP4~WP6 插件层三包已在 M4x 轨道完成产品化消项：Windows `mruby.exe` 链接 blocker
+> 由 #15（PR #30）消除；M3-WP4（#16，PR #272）、M3-WP5（#17，PR #287）、M3-WP6
+> （#18，PR #314）均已合入主干并验收关闭。

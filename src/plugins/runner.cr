@@ -50,6 +50,23 @@ module Sebas
       end
     end
 
+    # 单次调用分解性能指标（演进 P2，#26；plugin-evolution.md §3.2）：
+    # 在决定常驻 worker 前实测各段耗时——组装/闭包、进程启动、解释器冷启动与
+    # 脚本/依赖加载（到 registered 帧）、handler 执行、capability RTT 与收尾。
+    record CallMetrics,
+      compose_ms : Float64,
+      spawn_ms : Float64,
+      startup_and_load_ms : Float64,
+      handler_ms : Float64,
+      capability_rtt_ms : Float64,
+      capability_calls : Int32,
+      teardown_ms : Float64,
+      total_ms : Float64,
+      lib_file_count : Int32,
+      program_bytes : Int32 do
+      include JSON::Serializable
+    end
+
     # 单次调用结果：ok=true 时 value 为 JSON-like 结果；否则带结构化错误码。
     record CallOutcome,
       ok : Bool,
@@ -57,14 +74,17 @@ module Sebas
       error_code : String?,
       error_message : String?,
       duration_ms : Int64,
-      diagnostics : String? = nil do
-      def self.success(value : JSON::Any?, duration_ms : Int64) : CallOutcome
-        new(true, value, nil, nil, duration_ms)
+      diagnostics : String? = nil,
+      metrics : CallMetrics? = nil do
+      def self.success(value : JSON::Any?, duration_ms : Int64,
+                       metrics : CallMetrics? = nil) : CallOutcome
+        new(true, value, nil, nil, duration_ms, nil, metrics)
       end
 
       def self.error(code : String, message : String, duration_ms : Int64,
-                     diagnostics : String? = nil) : CallOutcome
-        new(false, nil, code, message, duration_ms, diagnostics)
+                     diagnostics : String? = nil,
+                     metrics : CallMetrics? = nil) : CallOutcome
+        new(false, nil, code, message, duration_ms, diagnostics, metrics)
       end
     end
 
@@ -95,10 +115,14 @@ module Sebas
         rescue ex : ::Exception
           raise RunnerError.new("plugin entry not readable: #{plugin.entry_file} (#{ex.message})")
         end
-        program = compose_program(plugin, source)
+        program, lib_file_count = compose_program(plugin, source)
         program_path = Path[Dir.tempdir] / "sebas-plugin-#{Random::Secure.hex(8)}.rb"
         File.write(program_path, program)
-        run_plugin(plugin, request, program_path, started)
+        compose_ms = (Time.instant - started).total_milliseconds
+        run_plugin(plugin, request, program_path, started,
+          compose_ms: compose_ms,
+          lib_file_count: lib_file_count,
+          program_bytes: program.bytesize)
       ensure
         File.delete(program_path) if program_path && File.exists?(program_path)
       end
@@ -106,9 +130,9 @@ module Sebas
       # 多文件组装（演进 P1，#25）：manifest 声明 multi-file-v1 时按安装
       # 期同款静态闭包从版本目录读 lib 文件，拓扑序内联；入口的
       # require_relative 行剥离（mruby 无该语义）。单文件插件走原路径。
-      private def compose_program(plugin : LoadedPlugin, source : String) : String
+      private def compose_program(plugin : LoadedPlugin, source : String) : Tuple(String, Int32)
         multi = plugin.manifest.features.try(&.includes?(MultiFile::MULTI_FILE_FEATURE))
-        return Prelude.compose(source) unless multi
+        return {Prelude.compose(source), 0} unless multi
 
         # 键空间 = 包根相对 posix 路径（与安装期闭包、resolve_require 一致）。
         # 入口取 manifest.entrypoint 的相对键；非入口键的内容从盘读。
@@ -119,7 +143,7 @@ module Sebas
         order = MultiFile.closure(files, entry_rel, Path["."])
         libs = order.reject { |file_name| file_name == entry_rel }
           .map { |file_name| {file_name, MultiFile.strip_requires(files[file_name])} }
-        Prelude.compose(MultiFile.strip_requires(source), libs)
+        {Prelude.compose(MultiFile.strip_requires(source), libs), libs.size}
       end
 
       private def walk_lib(root : Path, dir : Path, files : Hash(String, String)) : Nil
@@ -141,7 +165,10 @@ module Sebas
       end
 
       private def run_plugin(plugin : LoadedPlugin, request : Protocol::Request,
-                             program_path : Path, started : Time::Instant) : CallOutcome
+                             program_path : Path, started : Time::Instant,
+                             compose_ms : Float64, lib_file_count : Int32,
+                             program_bytes : Int32) : CallOutcome
+        spawn_started = Time.instant
         command = interpreter.first?
         raise RunnerError.new("interpreter command is empty") unless command
         command, args = spawn_command(program_path)
@@ -182,12 +209,16 @@ module Sebas
           # TerminateJobObject 覆盖全部后代（含脱离 pgrep 视野的）。
           begin
             return exchange_frames(process, plugin, request, started,
+              compose_ms: compose_ms, spawn_started: spawn_started,
+              lib_file_count: lib_file_count, program_bytes: program_bytes,
               job_terminate: -> { handle.terminate_and_close_once?; true })
           ensure
             handle.terminate_and_close_once? # 终态统一收口：恰好一次终止+关闭
           end
         {% end %}
-        exchange_frames(process, plugin, request, started)
+        exchange_frames(process, plugin, request, started,
+          compose_ms: compose_ms, spawn_started: spawn_started,
+          lib_file_count: lib_file_count, program_bytes: program_bytes)
       end
 
       # spawn 命令合成：limits 存在时 POSIX 以 ulimit 包装（-v 虚存 KB /
@@ -240,6 +271,8 @@ module Sebas
       # 排水/等诊断触发（后代持 stderr/stdout 时不阻塞收尾）。
       private def exchange_frames(process : Process, plugin : LoadedPlugin,
                                   request : Protocol::Request, started : Time::Instant,
+                                  compose_ms : Float64, spawn_started : Time::Instant,
+                                  lib_file_count : Int32, program_bytes : Int32,
                                   job_terminate : Proc(Bool)? = nil) : CallOutcome
         duration = -> { (Time.instant - started).total_milliseconds.to_i64 }
         diagnostics = StderrDrainer.new(process.error)
@@ -248,6 +281,8 @@ module Sebas
         # 请求注入（单行 JSON）。stdin 保持打开：执行期还要写 capability_result。
         process.input << request.to_frame << "\n"
         process.input.flush
+        request_sent_at = Time.instant
+        spawn_ms = (request_sent_at - spawn_started).total_milliseconds
 
         finished = Channel(Nil).new(1) # 带缓冲：watchdog 走 timeout 分支后 send 不阻塞
         timed_out = Atomic(Bool).new(false)
@@ -273,8 +308,11 @@ module Sebas
 
         violation : {String, String}? = nil
         registered_seen = false
+        registered_at : Time::Instant? = nil
+        result_at : Time::Instant? = nil
         result_frame : Protocol::ResultFrame? = nil
         capability_calls = 0
+        capability_rtt_ms = 0.0
         stdout_total = 0
         begin
           loop do
@@ -299,6 +337,7 @@ module Sebas
                 break
               end
               registered_seen = true
+              registered_at = Time.instant
               undeclared_actions = frame.actions.reject { |action| plugin.manifest.declares_action?(action) }
               undeclared_hooks = frame.hooks.reject { |hook| plugin.manifest.declares_hook?(hook) }
               undeclared = undeclared_actions + undeclared_hooks
@@ -313,10 +352,12 @@ module Sebas
                              "more than #{Protocol::MAX_CAPABILITY_CALLS} capability calls"}
                 break
               end
+              cap_started = Time.instant
               reply = dispatch_capability(plugin, frame, request)
               process.input << Protocol.capability_result(frame.call_id, reply.ok,
                 reply.value, reply.error_code, reply.error_message) << "\n"
               process.input.flush
+              capability_rtt_ms += (Time.instant - cap_started).total_milliseconds
             when Protocol::ResultFrame
               if result_frame
                 violation = {"duplicate_result", "more than one result frame"}
@@ -332,6 +373,7 @@ module Sebas
               # 造 result 后再发 registered 帧 = 乱序违规（WP4 防伪造契约，
               # noisy 夹具锁定）。有界排水兼顾防伪校验与迟到输出不阻塞。
               result_frame = frame
+              result_at = Time.instant
               # 已有违规（如 registered 里的 undeclared_registration）优先——
               # audit 只补「提交后才发现」的乱序/重复，不洗掉前置违规
               violation ||= audit_late_frames(process, late_total: stdout_total)
@@ -341,6 +383,7 @@ module Sebas
         rescue ::Exception
           # 管道被 watchdog kill / 进程崩溃打断：就地消化，走下方终态判定
         end
+        loop_ended_at = Time.instant
         finished.send(nil)
         # Windows 先行终止调用级 Job（M3-WP5 review）：后代一并终止后再排水
         # /等诊断——stderr 尾等待不因后代持管道而无限阻塞。幂等：ensure 的
@@ -363,16 +406,52 @@ module Sebas
         stderr_tail = diagnostics.tail
         process.input.close rescue nil
 
-        return timed_out_outcome(duration.call, timeout_ms, stderr_tail) if timed_out.get
-        return violation_outcome(violation, duration.call, stderr_tail) if violation
-        return result_outcome(result_frame, duration.call) if result_frame
-        crash_outcome(exit_code, duration.call, stderr_tail)
+        metrics = build_metrics(started, compose_ms, spawn_ms, request_sent_at,
+          registered_at, result_at, loop_ended_at, capability_rtt_ms, capability_calls,
+          lib_file_count, program_bytes)
+
+        return timed_out_outcome(duration.call, timeout_ms, stderr_tail, metrics) if timed_out.get
+        return violation_outcome(violation, duration.call, stderr_tail, metrics) if violation
+        return result_outcome(result_frame, duration.call, metrics) if result_frame
+        crash_outcome(exit_code, duration.call, stderr_tail, metrics)
       ensure
         # 兜底资源回收：正常路径已在主循环后收尾；异常路径就地关闭并 kill
         process.input.close rescue nil
         process.output.close rescue nil
         process.error.close rescue nil
         process.terminate(graceful: false) rescue nil
+      end
+
+      private def build_metrics(started : Time::Instant, compose_ms : Float64,
+                                spawn_ms : Float64, request_sent_at : Time::Instant,
+                                registered_at : Time::Instant?, result_at : Time::Instant?,
+                                loop_ended_at : Time::Instant, capability_rtt_ms : Float64,
+                                capability_calls : Int32, lib_file_count : Int32,
+                                program_bytes : Int32) : CallMetrics
+        now = Time.instant
+        startup_ms = registered_at ? (registered_at - request_sent_at).total_milliseconds : 0.0
+        handler_wall = if registered_at && result_at
+                         (result_at - registered_at).total_milliseconds
+                       elsif registered_at
+                         (loop_ended_at - registered_at).total_milliseconds
+                       else
+                         0.0
+                       end
+        handler_ms = {handler_wall - capability_rtt_ms, 0.0}.max
+        teardown_ms = {(now - loop_ended_at).total_milliseconds, 0.0}.max
+        total_ms = {(now - started).total_milliseconds, 0.0}.max
+        CallMetrics.new(
+          compose_ms: compose_ms.round(3),
+          spawn_ms: spawn_ms.round(3),
+          startup_and_load_ms: {startup_ms, 0.0}.max.round(3),
+          handler_ms: handler_ms.round(3),
+          capability_rtt_ms: capability_rtt_ms.round(3),
+          capability_calls: capability_calls,
+          teardown_ms: teardown_ms.round(3),
+          total_ms: total_ms.round(3),
+          lib_file_count: lib_file_count,
+          program_bytes: program_bytes,
+        )
       end
 
       private def dispatch_capability(plugin : LoadedPlugin, frame : Protocol::CapabilityCallFrame,
@@ -397,31 +476,35 @@ module Sebas
         CallOutcome.error("capability_failed", (ex.message || "capability failed")[0, 500], 0)
       end
 
-      private def timed_out_outcome(duration : Int64, timeout_ms : Int64, stderr : String?) : CallOutcome
+      private def timed_out_outcome(duration : Int64, timeout_ms : Int64, stderr : String?,
+                                    metrics : CallMetrics? = nil) : CallOutcome
         Log.warn { "plugin call timed out: plugin killed (timeout_ms=#{timeout_ms})" }
         CallOutcome.error("timeout", "plugin call exceeded #{timeout_ms}ms and was killed",
-          duration, stderr)
+          duration, stderr, metrics)
       end
 
-      private def violation_outcome(violation : {String, String}?, duration : Int64, stderr : String?) : CallOutcome
+      private def violation_outcome(violation : {String, String}?, duration : Int64, stderr : String?,
+                                    metrics : CallMetrics? = nil) : CallOutcome
         code, message = violation
         Log.warn { "plugin protocol violation: #{code} #{message}" }
-        CallOutcome.error(code, message, duration, stderr)
+        CallOutcome.error(code, message, duration, stderr, metrics)
       end
 
-      private def result_outcome(frame : Protocol::ResultFrame, duration : Int64) : CallOutcome
+      private def result_outcome(frame : Protocol::ResultFrame, duration : Int64,
+                                 metrics : CallMetrics? = nil) : CallOutcome
         if frame.ok?
-          CallOutcome.success(frame.value, duration)
+          CallOutcome.success(frame.value, duration, metrics)
         else
-          CallOutcome.error(frame.error_code || "plugin_error", frame.error_message || "", duration)
+          CallOutcome.error(frame.error_code || "plugin_error", frame.error_message || "", duration, nil, metrics)
         end
       end
 
-      private def crash_outcome(exit_code : Int32?, duration : Int64, stderr : String?) : CallOutcome
+      private def crash_outcome(exit_code : Int32?, duration : Int64, stderr : String?,
+                                metrics : CallMetrics? = nil) : CallOutcome
         if exit_code.nil? || exit_code == 0
-          CallOutcome.error("plugin_no_result", "plugin exited without a result frame", duration, stderr)
+          CallOutcome.error("plugin_no_result", "plugin exited without a result frame", duration, stderr, metrics)
         else
-          CallOutcome.error("plugin_crash", "plugin exited with code #{exit_code}", duration, stderr)
+          CallOutcome.error("plugin_crash", "plugin exited with code #{exit_code}", duration, stderr, metrics)
         end
       end
     end

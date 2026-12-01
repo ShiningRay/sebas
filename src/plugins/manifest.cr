@@ -35,9 +35,9 @@ module Sebas
       gateway.stop
     ]
 
-    # 生命周期动作（§12.3）：仅由宿主在生命周期节点显式调用，绝不作为工具
-    # 注册给 agent，也绝不被 hook 派发路径隐式触发。
-    LIFECYCLE_ACTIONS = %w[install enable disable]
+    # 生命周期动作（§12.3；演进 P2 #26 补 upgrade）：仅由宿主在生命周期节点
+    # 显式调用，绝不作为工具注册给 agent，也绝不被 hook 派发路径隐式触发。
+    LIFECYCLE_ACTIONS = %w[install enable disable upgrade]
 
     class Manifest
       include JSON::Serializable

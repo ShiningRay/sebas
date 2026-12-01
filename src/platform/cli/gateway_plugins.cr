@@ -13,6 +13,7 @@ require "../../plugins/dispatch"
 # 显式 require 使单元自带定义，不再依赖 sebas.cr 的 glob 兜底。
 require "../../plugins/hook_bus"
 require "../../plugins/capabilities"
+require "../../plugins/cache_store"
 
 # 插件面装配（M3-WP4，#16；design.md §12）：gateway 启动/热更新时扫描
 # plugins.dir，runner+派发接线，非生命周期 action 注册进宿主工具面
@@ -40,6 +41,9 @@ module Sebas
         # 之外，gateway 进程生命周期内惰性建一次、跨重载复用；重载只经 write
         # 的显式 hook_bus 传参刷新派发总线（不重建实例）
         @memory_driver : ::Sebas::Plugins::CapabilityDispatcher::MemoryDriver? = nil
+        # 版本化缓存存储（演进 P2，#26；§3.2）：跨重载保留实例，但每次读写由
+        # (plugin_id, active_version, config_digest) 自动隔离，版本或配置变更即自然失效。
+        @plugin_cache_store : ::Sebas::Plugins::VersionedCacheStore? = nil
 
         # 配置内相对路径基准（sebas-home.md §2.2）：有配置路径上下文时相对实际
         # 配置文件目录；无上下文（@config_path 空）回落 cwd，保留既有测试语义。
@@ -120,6 +124,12 @@ module Sebas
             key = ::Sebas::Plugins::CapabilityDispatcher::MemoryDriver.idempotency_key(replay_key, plugin_id, params)
             memory_driver.write(plugin_id, params, context, hook_bus: hook_bus, idempotency_key: key)
           end
+          cache_store = @plugin_cache_store ||= ::Sebas::Plugins::VersionedCacheStore.new
+          cache_store.register_capabilities(
+            caps,
+            version_provider: ->(plugin_id : String) { registry.plugin(plugin_id).try(&.manifest.version) || "0.0.0" },
+            config_provider: ->(_plugin_id : String) { JSON::Any.new({} of String => JSON::Any) }
+          )
           runner.capability_handler = ->(plugin : ::Sebas::Plugins::LoadedPlugin, capability : String, params : JSON::Any, replay_key : String?) do
             # scope 注入（§12.10）：身份由宿主合成，插件传参仅 params
             caps.dispatch(plugin.id, capability, params,

@@ -5,6 +5,8 @@ require "../../plugins/package"
 require "../../plugins/installer"
 require "../../plugins/service"
 require "../../plugins/dev_watch"
+require "../../plugins/runner"
+require "../../plugins/benchmark"
 
 # `sebas plugin` 命令面（M3-WP6，#18；§12.7/§12.10）：pack/dev/validate 为
 # 离线开发命令（不需要 gateway 权限与数据目录）；install/enable/disable/
@@ -22,6 +24,8 @@ module Sebas
           validate <dir>                    校验开发目录（manifest/白名单/体积）
           pack <dir> [--output <file>]      打包 .sebas-plugin（只收录白名单文件）
           dev <dir>                         开发 watch：改动只影响新调用
+          bench <dir> --action <name> [--interpreter <cmd>] [--iterations N] [--warmup N] [--payload JSON]
+                                            分解性能测量（启动/解析与加载/handler/capability RTT）
           install <file>                    安装（默认禁用；同版本异摘要拒绝）
           enable <id> [--approve-capabilities]
           disable <id>
@@ -44,6 +48,7 @@ module Sebas
         when "validate" then plugin_validate(args[1..])
         when "pack"     then plugin_pack(args[1..])
         when "dev"      then plugin_dev(args[1..])
+        when "bench"    then plugin_bench(args[1..])
         when "list"     then plugin_list(args[1..])
         else                 plugin_lifecycle(args)
         end
@@ -58,8 +63,12 @@ module Sebas
         begin
           manifest_text = File.read(Path[dir] / "manifest.json", encoding: "UTF-8")
           manifest = Plugins::Manifest.parse(manifest_text)
+          multi = manifest.features.try(&.includes?(Plugins::MultiFile::MULTI_FILE_FEATURE)) || false
           names = Dir.children(dir).sort
-          extra = names.reject { |name_entry| Plugins::Package::WHITELIST.includes?(name_entry) }
+          allowed = Plugins::Package::WHITELIST.dup
+          allowed = allowed + ["lib"] if multi
+          dev_dirs = %w[spec examples]
+          extra = names.reject { |name_entry| allowed.includes?(name_entry) || dev_dirs.includes?(name_entry) }
           unless extra.empty?
             STDERR.puts "FAIL: non-whitelist files: #{extra.join(", ")}"
             return 1
@@ -70,6 +79,44 @@ module Sebas
           STDERR.puts "FAIL: #{e.message}"
           1
         end
+      end
+
+      # 离线分解性能测量（演进 P2，#26；plugin-evolution.md §3.2）：
+      # 实测组装、进程启动、脚本解析与依赖加载增量、handler 执行与 capability RTT。
+      private def plugin_bench(args : Array(String)) : Int32
+        dir = args[0]?
+        unless dir
+          STDERR.puts "usage: sebas plugin bench <dir> --action <name> [--interpreter <cmd>] [--iterations N] [--warmup N] [--payload JSON]"
+          return 1
+        end
+        action : String? = nil
+        interpreter = ENV["SEBAS_PLUGIN_INTERPRETER"]? || "mruby"
+        iterations = 5
+        warmup = 1
+        payload_json = "{}"
+        OptionParser.parse(args[1..]) do |option_parser|
+          option_parser.on("--action NAME", "action to benchmark") { |v| action = v }
+          option_parser.on("--interpreter CMD", "interpreter command") { |v| interpreter = v }
+          option_parser.on("--iterations N", "measured runs (default 5)") { |v| iterations = v.to_i }
+          option_parser.on("--warmup N", "warmup runs (default 1)") { |v| warmup = v.to_i }
+          option_parser.on("--payload JSON", "request payload JSON") { |v| payload_json = v }
+        end
+        action_name = action
+        unless action_name
+          STDERR.puts "FAIL: --action is required"
+          return 1
+        end
+        manifest = Plugins::Manifest.parse(File.read(Path[dir] / "manifest.json", encoding: "UTF-8"))
+        loaded = Plugins::LoadedPlugin.new(Path[dir], manifest)
+        runner = Plugins::Runner.new(interpreter.split)
+        bench = Plugins::PluginBenchmark.new(runner)
+        report = bench.measure(loaded, action_name, payload: JSON.parse(payload_json),
+          iterations: iterations, warmup: warmup)
+        puts report.to_pretty_json
+        0
+      rescue e : Plugins::ManifestError | Plugins::RunnerError | JSON::ParseException | ArgumentError | File::Error
+        STDERR.puts "FAIL: #{e.message}"
+        1
       end
 
       private def plugin_pack(args : Array(String)) : Int32

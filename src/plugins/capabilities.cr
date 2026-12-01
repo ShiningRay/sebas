@@ -2,6 +2,7 @@ require "json"
 require "digest"
 require "./hooks"
 require "./hook_dispatcher"
+require "./hook_bus"
 
 # capability driver 装配（M3-WP5，#17；design.md §12.4 ③ §12.10）：
 #

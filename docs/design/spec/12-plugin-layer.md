@@ -42,6 +42,16 @@
 - `gateway.start` / `gateway.stop` 是生命周期观察钩子，不等于 init/cleanup；需要常驻 worker 的插件不属于首版模型。
 - `enable` 失败保旧版；action 崩溃只影响该次调用，不自动重试副作用。重复 enable/disable 应幂等，升级数据迁移成功与版本指针切换保持原子语义。
 
+#### 演进 P2 显式生命周期动作细化（#26）
+
+- `LIFECYCLE_ACTIONS` 扩展为 `install` / `enable` / `disable` / `upgrade` 四项（`src/plugins/manifest.cr`），全部排除在 agent `tool_actions` 之外且不被 hook 派发路径触达。
+- 宿主经 `LifecycleExecutor`（`src/plugins/lifecycle_actions.cr`）接入 `PluginService`：
+  - `install`：包落盘为 disabled 后显式触发，携带确定性幂等键；失败不回滚包安装，支持显式重跑 `run_install_action`。
+  - `enable`：切指针前预检 `config_schema` 与宿主可用 driver，再执行 `enable` action；任一失败即拒绝激活并保持旧态。
+  - `disable`：尽力执行 `disable` action，失败不阻断禁用；随后摘除指针并失效本插件缓存。
+  - `upgrade`：与 `activate` 的 `MigrationCoordinator` 排空/检查点同事务执行；失败恢复检查点并保旧版，成功换指针并失效旧版缓存。
+- `validate` / `pack` 与声明校验阶段永不触发任何生命周期动作。
+
 ### 12.4 沙箱与 watchdog
 
 **不依赖语言级 `$SAFE`**；进程隔离增强故障边界，但不代替资源控制：
@@ -170,7 +180,13 @@ sebas plugin uninstall remote-memory --purge
 - **注册工具**：走 §10.3 审批链与 §4.1 同款 registry，具有 risk/replay 类型字段；默认 `risk: high`，hardline blocklist 不可被插件 override。插件不能自行降低风险，只有宿主全局策略可按工具明确配置。
 - **钩子/定时**：同步 hook 按 §12.11 精确派发；workflow 事件触发复用 §7.1 的预算、lease 和无人值守 fail-closed，插件不自建调度循环。
 - **能力不是任意 RPC**：capability 仅调用宿主登记的 driver 和操作，agent/账号 scope 由宿主注入。插件 stdout/stderr 与业务数据日志必须脱敏、限量。
-- CLI 与 §9 管理面共用同一 service，不允许 CLI 绕过 gateway 的 registry/授权直接改运行目录。提供 `plugins.list/get/validate/install/enable/disable/activate/rollback/uninstall`；pack/dev 为离线开发命令，不需要 gateway 权限。
+- CLI 与 §9 管理面共用同一 service，不允许 CLI 绕过 gateway 的 registry/授权直接改运行目录。提供 `plugins.list/get/validate/install/enable/disable/activate/rollback/uninstall`；pack/dev/bench 为离线开发命令，不需要 gateway 权限。
+
+#### 演进 P2 缓存边界与性能分解测量（#26）
+
+- **版本化缓存边界**（`src/plugins/cache_store.cr`）：每动作进程中的 `$` 变量与 Ruby 对象仍在退出后销毁，不构成缓存；跨调用状态须经宿主批准的 `VersionedCacheStore`，以 `cache_store.get` / `cache_store.set` / `cache_store.delete` 三项独立 capability 暴露（需 manifest 声明并在 `GatewayPlugins` 装配）。
+- **失效与安全守卫**：缓存键锚定 `(plugin_id, active_version, config_digest, scope, key)`（`config_digest` 对配置规范化 JSON 计算 SHA-256），版本或配置变更即自动失效；强制正 TTL（受宿主上限钳制）、单插件/全局条目上限与单值体积上限；键名与值形态双层拦截敏感上下文、完整 prompt 与凭据（fail-closed 拒绝）。
+- **性能分解测量**（`src/plugins/runner.cr` / `src/plugins/benchmark.cr`）：`Runner::CallMetrics` 为每次调用记录 `compose_ms`、`spawn_ms`、`startup_and_load_ms`、`handler_ms`、`capability_rtt_ms`、`teardown_ms`、`lib_file_count` 与 `program_bytes`；`PluginBenchmark` 与离线命令 `sebas plugin bench` 结合同解释器空壳基线分离纯进程启动底噪与脚本/依赖加载增量，为后续 P3 评估提供实测依据。
 
 ### 12.11 钩子目录与执行语义（首版闭集）
 
