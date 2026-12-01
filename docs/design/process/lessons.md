@@ -44,7 +44,27 @@ lesson（新建，kind:manual + lesson 标签）
 3. 索引行与 GitHub 状态不一致时提示重跑 `--apply` 再生（索引是派生物，
    冲突以 GitHub 为准重建）。
 
-## 4. 索引
+## 4. 规则固化示例（#379 端到端演练）
+
+试点 Lesson [#379](https://github.com/ShiningRay/sebas/issues/379)
+（Crystal 正则字面量插值剥反斜杠——字符类数字段用 `0-9` 区间）按 §6 清单
+完成一次端到端晋升，作为后续 Lesson 的可引用样例：
+
+- **案例与证据**：[#379 初始案例](https://github.com/ShiningRay/sebas/issues/379)
+  （症状/影响/根因/复现命令）+ 修复轮回归证据（#374 整改轮的
+  `capture_spec` / `cron_wake_regression_spec` 数字日期用例）；
+- **操作规则**：正则字面量插值里禁用依赖反斜杠的转义（`\d` 等一律改写为
+  `0-9` 区间等价）；改动后打印 `.source` 断言模式形状再跑用例；
+- **验证（机器检查）**：`spec/orchestration/capture_spec.cr` 与
+  `spec/orchestration/cron_wake_regression_spec.cr` 的数字日期与非法日期
+  用例已随 #374/#381 落 main——违反即在 CI 必检被拒；
+- **落点**：机器检查已承载（上述 spec），本节是 process 文档落点的**索引
+  与示例**，不复制规则正文之外的裁决。
+
+状态流转：`lesson` → `lesson:codified`（标签与本节同步更新）。
+
+## 5. 索引
+
 
 [`LESSONS.md`](../../../LESSONS.md)：标题（链接到 issue）、状态标签、规则链接、
 最近更新。由校验脚本生成或按格式手工登记；状态只从标签派生，不手改。
