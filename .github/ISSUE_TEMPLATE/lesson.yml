@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 ShiningRay
+# SPDX-License-Identifier: MIT
+
+name: "Lesson"
+description: "经验档案：一条可执行规则 + 独立案例证据（lesson-experience-archive.md §3–§4）"
+title: "[lesson] "
+labels: ["lesson", "kind:manual"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Lesson 是**经验档案**，不是工作包：带 `lesson` + `kind:manual` 标签，
+        不会被选卡器列为候选，也不能被 `claim` 认领（契约 §2）。
+
+        正文契约（§3）：当前结论必须是一条**可执行规则**，不写「以后注意」。
+        状态由标签承载（lesson → lesson:codified/revised/retired），正文只放
+        最近一次规则 PR 链接，不内嵌状态与计数。
+
+        评论语义（§4）只保留三种且均须附证据：`support`（新的独立案例）、
+        `scope`（补充或缩小适用条件）、`counterexample`（反例与失效证据）。
+        「我也同意」、同事故转述、简单否定不构成有效评论。
+  - type: textarea
+    id: conclusion
+    attributes:
+      label: 当前结论（一条可执行规则）
+      description: 一句话说清下次遇到同样情形该做什么/禁止做什么。不写「以后注意」。
+      placeholder: "例：Crystal 正则字面量插值会把被插字符串里的反斜杠剥掉——字符类数字段一律用 0-9 区间，不用 \\d。"
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 适用范围
+      description: 组件、任务类型、版本、环境；以及明确**不适用**的条件。
+      placeholder: "例：适用 Crystal ≥ 1.21 所有正则字面量插值场景；不适用于 Regex.new(pattern) 字符串拼接（行为不同，插值语义以实测为准）。"
+    validations:
+      required: true
+  - type: textarea
+    id: case
+    attributes:
+      label: 初始案例（独立案例判据 §5）
+      description: 症状、影响、根因、可复现证据（命令/链接/提交号）。须为独立案例：同事故的转述不算。
+      placeholder: "例：症状=…；影响=…；根因=…；可复现=PR #NNN 的 spec 或命令输出。"
+    validations:
+      required: true
+  - type: textarea
+    id: rule
+    attributes:
+      label: 操作规则
+      description: 下次先做什么、禁止做什么（可执行步骤，不是态度）。
+      placeholder: "例：先…；禁止…；改动前跑…验证。"
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: 验证
+      description: 怎样证明规则有效（测试、命令、审查点）。
+      placeholder: "例：新增 spec X 覆盖 Y；执行 Z 应得 W。"
+    validations:
+      required: true
+  - type: input
+    id: rule_link
+    attributes:
+      label: 规则链接（最近一次规则 PR）
+      description: 状态由标签承载；正文只放最近一次固化该规则的 PR 链接。试点期可为空。
+    validations:
+      required: false

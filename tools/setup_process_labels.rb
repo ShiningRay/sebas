@@ -14,7 +14,14 @@ LABELS = [
   # 认领锁已改为 issue status=In progress；标签只保留暂停与元数据两类。
   ["needs:human", "D93F0B", "等待人工决策；Maintainer 处理后加 agent:resume"],
   ["agent:resume", "1D76DB", "Maintainer 已解决暂停事项并允许恢复"],
-  ["metadata:invalid", "B60205", "元数据缺失或矛盾，禁止自动开工"]
+  ["metadata:invalid", "B60205", "元数据缺失或矛盾，禁止自动开工"],
+  # Lesson 经验档案（M5.5-WP1 #369，lesson-experience-archive.md §2/§7）：
+  # 身份标签 lesson 配合 kind:manual 实现「不入选卡、不可 claim」零代码改动；
+  # 三个状态标签由人工晋升流转，正文不重复维护状态。
+  ["lesson", "5319E7", "Lesson 经验档案：可执行规则一条 + 独立案例证据（配合 kind:manual，不入选卡）"],
+  ["lesson:codified", "0E8A16", "Lesson 已由规则 PR 固化，正文链接最近一次规则 PR"],
+  ["lesson:revised", "DBA832", "Lesson 原规则被修订，保留历史"],
+  ["lesson:retired", "C0C0C0", "Lesson 规则失效，不再适用"]
 ].freeze
 
 # gh label 没有 view 子命令，也只有一个 list 命令带数量上限。
