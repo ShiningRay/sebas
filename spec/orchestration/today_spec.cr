@@ -73,6 +73,15 @@ module Sebas
       view.risks.any?(&.starts_with?("风险：risk")).should be_true
     end
 
+    it "冻结口径标注常驻：提醒未并入 admission 在风险段可见，空数据也在（#77 条件②）" do
+      empty = today.build(Array(::Sebas::Platform::Store::CommitmentRow).new, TD_NOW, capacity: 5)
+      notice = Sebas::Orchestration::TodayView::ADMISSION_NOTICE
+      empty.risks.should contain(notice)
+      empty.risks.first.should eq(notice) # 常驻首位，不随数据变化
+      notice.should contain("未并入统一 admission")
+      notice.should contain("批次与字节预算")
+    end
+
     it "日终四操作：各产生一次可指认状态迁移并留延期历史（验收）" do
       store = td_tmp_store
       now = TD_NOW.to_rfc3339

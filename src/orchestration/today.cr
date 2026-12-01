@@ -40,6 +40,10 @@ module Sebas
         inbox : Array(::Sebas::Platform::Store::CommitmentRow),
         risks : Array(String)
 
+      # 冻结口径的产品面标注（#77 条件②）：提醒走独立通道，未与用户消息共用
+      # 批次与字节预算。文案常驻风险段首位，不随数据变化。
+      ADMISSION_NOTICE = "提醒通道：未并入统一 admission（不与用户消息共用批次与字节预算；接线归 #4/#5）"
+
       # 六段取数（纯函数；行集与 now 由调用方注入，store 查询面见 commitments_due/
       # commitments_by_owner）。capacity 缺省 1（超出的今日任务计入风险段缺口
       # 清单，附四操作选项提示——不静默超载、不自动改期）。
@@ -68,6 +72,12 @@ module Sebas
         overdue = live.select(&.state.==("overdue")).map(&.id)
         at_risk = live.select(&.state.==("at_risk")).map(&.id)
         risks = [] of String
+        # 产品面显式标注（#77 冻结口径条件②）：M5.2-WP2 只交付接口冻结断言，
+        # 提醒投递尚未并入统一 admission（生产路径无 inject_reminder/inject_work
+        # 调用方，主循环接线归 #4/#5）。此处常驻一行，避免产品面被误读成
+        # 「已与用户消息统一调度」——详见 design.md §15.1 第 14 条与
+        # review/m5-gate.md 的「冻结口径三条件」节。
+        risks << ADMISSION_NOTICE
         overdue.each { |id| risks << "逾期：#{id}（处理、改期、降低承诺或取消，不静默超载）" }
         at_risk.each { |id| risks << "风险：#{id} 按当前条件或容量可能无法按时完成" }
         if tasks.size > capacity
