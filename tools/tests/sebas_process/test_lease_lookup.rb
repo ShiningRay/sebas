@@ -47,6 +47,15 @@ class LeaseLookupTest < Minitest::Test
     assert_raises(SebasAgents::InvalidPlan) { SebasAgents::Lease.parse_comment(tampered) }
   end
 
+  # 围栏被改写（```json → ```json）但凭据仍在 = 真实租约被篡改 → fail-closed
+  def test_tampered_fence_with_credential_raises
+    credential = JSON.pretty_generate(LEASE_CREDENTIAL)
+    tampered = {id: 6, user: {"login" => "c1"},
+      "body" => "#{SebasAgents::Lease::MARKER}\n```json\n#{credential}\n```"}
+    assert_raises(SebasAgents::InvalidPlan) { SebasAgents::Lease.parse_comment(tampered) }
+  end
+
+  # marker 在而围栏缺失 = 非租约评论（inline 引用字样的 triage/人工评论），
   # marker 在而围栏缺失 = 非租约评论（inline 引用字样的 triage/人工评论），
   # 按新语义返回 nil 跳过，不劫持 lookup；fail-closed 只针对带围栏的畸形凭据。
   def test_marker_without_fence_is_skipped

@@ -49,11 +49,20 @@ module SebasAgents
     # 解析一条 GitHub 评论（{id, user:{login}, body} 形状）。
     # 非租约评论返回 nil。租约评论的认定 = marker 与 ```json sebas-lease 代码
     # 围栏**同时**在场（#390：triage/人工评论会 inline 引用 marker 字样描述
-    # 租约状态，只认 marker 会劫持 lookup）。带围栏但凭据缺失/畸形仍按
-    # fail-closed 上抛 InvalidPlan——真实租约被篡改不可静默忽略。
+    # 租约状态，只认 marker 会劫持 lookup）。
+    # fail-closed 边界（#390 review）：marker 在而围栏缺失/被改写时，若正文
+    # 仍含租约凭据形状（```json 围栏内带 lease_id 字段），判定为**真实租约
+    # 被篡改**，上抛 InvalidPlan；仅引用 marker 字样而无凭据形状的评论才跳过。
     def parse_comment(comment)
       body = comment["body"].to_s
       return nil unless body.include?(MARKER)
+      # 围栏被改写（```json sebas-lease → ```json）但凭据形状仍在 = 真实租约
+      # 被篡改，fail-closed 上抛而非静默当不存在（#390 review）；仅 inline
+      # 引用 marker 字样、无凭据形状的评论才跳过。
+      if body.include?(MARKER) && body.include?('"lease_id"') &&
+         !body.include?("```json sebas-lease")
+        raise InvalidPlan, "租约评论 #{comment["id"]} 疑似围栏被改写：含凭据形状但缺 sebas-lease 围栏，按篡改 fail-closed"
+      end
       return nil unless (json_start = body.index("```json sebas-lease"))
 
       rest = body[(json_start + "```json sebas-lease".length)..].to_s
