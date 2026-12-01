@@ -193,7 +193,13 @@ module Sebas
       code3.should eq(404)
       code4, body4 = admin.handle("deliveries.list", cap_params({} of String => JSON::Any))
       code4.should eq(200)
-      JSON.parse(body4)["deliveries"].as_a.size.should eq(0)
+      dlv = JSON.parse(body4)
+      dlv["deliveries"].as_a.size.should eq(0)
+      # 冻结口径提醒产品面标注（#77 条件②「提醒」一侧）：与
+      # TodayView::ADMISSION_NOTICE 同口径，常驻响应顶层字段。
+      dlv["channel_notices"].as_a.first.as_s.should contain("未并入统一 admission")
+      _, cp_body = admin.handle("checkpoints.list", cap_params({"commitment_id" => cap_s(task_id)} of String => JSON::Any))
+      JSON.parse(cp_body)["channel_notices"].as_a.first.as_s.should contain("批次与字节预算")
     end
 
     it "IPC 双入口：写命令未认证被拒、认证放行；读命令匿名（语义与 HTTP 一致）" do

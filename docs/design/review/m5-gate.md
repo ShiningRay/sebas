@@ -161,7 +161,16 @@ M5.5 四包（#369–#372）全部 CLOSED：
 - **反向验证**：移除 `risks << ADMISSION_NOTICE` 后该用例立即失败（`Expected: []`），恢复后通过；
 - **不声称**：全仓检索 `src/orchestration/today.cr`、`src/admin/commitment_admin.cr`、`src/orchestration/delivery.cr` 均无 `admission` / `统一调度` 的错误表述；六段视图与管理面 12 条命令的输出中没有「已与用户消息统一调度」。
 
-`crystal spec spec/orchestration/today_spec.cr` → **10 examples, 0 failures**。
+**提醒一侧**：`src/admin/commitment_admin.cr` 新增常量 `ADMISSION_NOTICE`（与 `TodayView::ADMISSION_NOTICE` 同口径），
+由 `deliveries.list` 与 `checkpoints.list` 的响应顶层字段 `channel_notices` 常驻返回：
+
+- 位置：`src/admin/commitment_admin.cr` 的 `deliveries` / `checkpoints` 两个读命令；
+- 证据：`spec/admin/commitment_admin_spec.cr`（**8 examples, 0 failures**）断言两个命令的
+  `channel_notices` 首项分别含「未并入统一 admission」与「批次与字节预算」；
+- 反向验证：移除 `channel_notices: [ADMISSION_NOTICE]` 后该 spec 立即 errors、恢复后通过。
+
+`crystal spec spec/orchestration/today_spec.cr` → **10 examples, 0 failures**
+（Today 一侧）；`crystal spec spec/admin/commitment_admin_spec.cr` → **8 examples, 0 failures**（提醒一侧）。
 
 ### 条件 ③：同步记入 design.md §15.1 ✅
 

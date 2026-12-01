@@ -33,6 +33,12 @@ module Sebas
       # 创建入口四态（语义 §3.2 T01–T04）
       CREATE_STATES = %w[dormant needs_clarification waiting_condition ready]
 
+      # 冻结口径的提醒产品面标注（#77 条件②）：提醒投递走独立通道，未并入
+      # 统一 admission——与 TodayView::ADMISSION_NOTICE 同口径，覆盖「提醒」
+      # 一侧（deliveries.list / checkpoints.list 的响应顶层字段）。
+      ADMISSION_NOTICE = "提醒通道：未并入统一 admission（不与用户消息共用批次与字节预算；" \
+                         "接线归 #4/#5）"
+
       getter store : ::Sebas::Platform::Store::Store
 
       def initialize(@store : ::Sebas::Platform::Store::Store)
@@ -81,13 +87,16 @@ module Sebas
         id = param_s(params, "commitment_id").to_s
         store.commitment?(id) || return {404, %({"error": "commitment not found"})}
         rows = store.checkpoints_for(id).map { |chk| checkpoint_json(chk) }
-        {200, {checkpoints: rows}.to_json}
+        {200, {checkpoints: rows, channel_notices: [ADMISSION_NOTICE]}.to_json}
       end
 
       private def deliveries(params : JSON::Any) : Tuple(Int32, String)
         id = param_s(params, "commitment_id")
         rows = id ? store.deliveries_for(id) : store.deliveries_recent
-        {200, {deliveries: rows.map { |dlv| delivery_json(dlv) }}.to_json}
+        {200, {
+          deliveries:      rows.map { |dlv| delivery_json(dlv) },
+          channel_notices: [ADMISSION_NOTICE],
+        }.to_json}
       end
 
       private def today_view(params : JSON::Any) : Tuple(Int32, String)
