@@ -51,7 +51,22 @@ class CheckLessonsTest < Minitest::Test
     assert_includes table[8], "`lesson:codified`"
   end
 
+  # #388 回归：gh issue list 的 body 恒为 CRLF——空行 \r\n\r\n 会让
+  # [^\n]*?\n+ 断在第二个 \n，规则链接解析不出。
+  def test_rule_link_handles_crlf_body
+    body = "### 规则链接（最近一次规则 PR）\r\n\r\n规则 PR：[#387](https://github.com/ShiningRay/sebas/pull/387)（示例）。\r\n"
+    assert_equal "https://github.com/ShiningRay/sebas/pull/387", rule_link(body)
+  end
+
+  # #388 回归：gh 返回的 labels 是哈希数组，state_of 必须按 name 归一后比对。
+  def test_state_of_with_gh_hash_labels
+    labels = [{ "name" => "lesson" }, { "name" => "lesson:codified" }]
+    assert_equal "lesson:codified", state_of(labels)
+    assert_equal "lesson", state_of([{ "name" => "lesson" }])
+  end
+
   def test_index_table_does_not_copy_rule_body
+
     rows = [{ number: 1, title: "t", state: "lesson", link: nil, updated: "2026-01-01" }]
     table = build_index_table(rows).join("\n")
     # 索引只承载标题/状态/链接/更新时间，不复制正文
