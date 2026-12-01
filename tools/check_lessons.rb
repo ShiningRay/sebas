@@ -60,31 +60,8 @@ def state_of(labels)
   end
 end
 
-issues = lesson_issues
-problems = []
-rows = issues.map do |issue|
-  labels = issue["labels"]
-  state = state_of(labels)
-  link = rule_link(issue["body"])
-  if state == "lesson:codified" && (link.nil? || !link_resolvable?(link))
-    problems << "###{issue["number"]}（lesson:codified）规则链接缺失或不可解析"
-  end
-  {
-    number: issue["number"],
-    title: issue["title"],
-    state: state,
-    link: link,
-    updated: (issue["updatedAt"] || "")[0, 10]
-  }
-end
-
-if problems.any?
-  warn problems.join("\n")
-  exit 1
-end
-
-apply = ARGV.include?("--apply")
-if apply
+# 索引表构建（纯函数，离线可测）：rows → LESSONS.md 表格行。
+def build_index_table(rows)
   table = ["# LESSONS.md — Lesson 经验档案索引", "",
     "> 只读索引（M5.5-WP2，[lessons.md](docs/design/process/lessons.md) §4）：状态只从",
     "> GitHub 标签派生，不复制规则正文；当前有效规则以各条目正文挂的规则 PR 为准。",
@@ -96,8 +73,37 @@ if apply
     table << "| #{title} | `#{row[:state]}` | #{row[:link] ? "[规则 PR](#{row[:link]})" : "—"} | #{row[:updated]} |"
   end
   table << ""
-  File.write(INDEX_PATH, table.join("\n") + "\n")
-  puts "LESSONS.md 已重建（#{rows.length} 条）"
-else
-  puts "校验通过：#{rows.length} 条 Lesson，lesson:codified 规则链接均可解析；--apply 重建索引"
+  table
+end
+
+if $PROGRAM_NAME == __FILE__
+  issues = lesson_issues
+  problems = []
+  rows = issues.map do |issue|
+    labels = issue["labels"]
+    state = state_of(labels)
+    link = rule_link(issue["body"])
+    if state == "lesson:codified" && (link.nil? || !link_resolvable?(link))
+      problems << "###{issue["number"]}（lesson:codified）规则链接缺失或不可解析"
+    end
+    {
+      number: issue["number"],
+      title: issue["title"],
+      state: state,
+      link: link,
+      updated: (issue["updatedAt"] || "")[0, 10]
+    }
+  end
+
+  if problems.any?
+    warn problems.join("\n")
+    exit 1
+  end
+
+  if ARGV.include?("--apply")
+    File.write(INDEX_PATH, build_index_table(rows).join("\n") + "\n")
+    puts "LESSONS.md 已重建（#{rows.length} 条）"
+  else
+    puts "校验通过：#{rows.length} 条 Lesson，lesson:codified 规则链接均可解析；--apply 重建索引"
+  end
 end
