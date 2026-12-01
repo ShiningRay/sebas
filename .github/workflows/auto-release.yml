@@ -102,7 +102,12 @@ jobs:
             echo "::error::Maintainer must complete m-gate verification before dispatching a minor release."
             exit 1
           fi
-          if grep -q '阻断.*未实测\|未实测.*阻断' "$gate_file"; then
+          # 「未实测阻断」探测：先剥掉否定表述（不/不会/不再/不应/不得/不构成/
+          # 不视为/不算/无/未 + 阻断）再匹配，避免把「未实测项……不阻断发版」
+          # 这类结论句误判成阻断（2026-12-01 v0.3.0 minor run 46707984269 实测
+          # 误命中 m5-gate.md 的「不阻断发版」）。真阻断表述不受影响。
+          if sed -E 's/(不(会|再|应|得|构成|视为|算)?|无|未)阻断//g' "$gate_file" \
+            | grep -q '阻断.*未实测\|未实测.*阻断'; then
             echo "::error::m-gate contains unverified blockers. Resolve them before releasing."
             exit 1
           fi
