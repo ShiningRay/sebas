@@ -77,7 +77,9 @@ src/admin/
                            # commitments.list/get/create/update/pause/snooze/
                            # complete/cancel、checkpoints/deliveries.list、
                            # today.view/dayend——IPC/HTTP 双入口同一语义实现；
-                           # 状态迁移只经矩阵入口，snooze 必须形成新时间或条件
+                           # 状态迁移只经矩阵入口，snooze 必须形成新时间或条件；
+                           # create 的 needs_clarification 须带非空 missing_fields
+                           # 与合法 clarify_by（#414），缺字段 400 而非撞 DB CHECK 500
   ipc/                     # NDJSON 协议（hello/caps/8MiB 帧，autobot 713ed632 模式）+ reload 命令【§11】
   http/                    # HTTP API + 回调面 + SSE；commitment_http.cr 承诺命令路由（token 闸后）
   tui/                     # TUI（termisu 或自写，避开 AGPL 的 crysterm——旁证 §一.8）

@@ -66,6 +66,71 @@ module Sebas
       JSON.parse(body6)["commitments"].as_a.size.should eq(1)
     end
 
+    # #414：needs_clarification 创建曾因 missing_fields/clarify_by 硬编码为 nil
+    # 撞 DB CHECK，异常穿透成 500。修复后要「参数真正生效 + 缺字段 400」。
+    it "create 支持 needs_clarification：解析两字段并回读，缺字段显式 400（#414）" do
+      admin = COMMITMENTS.new(cap_admin_store)
+
+      code, body = admin.handle("commitments.create", cap_params({
+        "outcome"        => cap_s("周末要不要去"),
+        "state"          => cap_s("needs_clarification"),
+        "missing_fields" => JSON::Any.new([JSON::Any.new("due_at"), JSON::Any.new("owner")]),
+        "clarify_by"     => cap_s("2026-12-09T00:00:00Z"),
+      } of String => JSON::Any))
+      code.should eq(200)
+      created = JSON.parse(body)["commitment"]
+      created["state"].as_s.should eq("needs_clarification")
+      # 两字段必须真正写入（旧实现恒为 null）
+      created["missing_fields"].as_s.should contain("due_at")
+      created["missing_fields"].as_s.should contain("owner")
+      created["clarify_by"].as_s.should eq("2026-12-09T00:00:00Z")
+
+      id = created["id"].as_s
+      _, get_body = admin.handle("commitments.get", cap_params({"id" => cap_s(id)} of String => JSON::Any))
+      got = JSON.parse(get_body)["commitment"]
+      got["missing_fields"].as_s.should contain("due_at")
+      got["clarify_by"].as_s.should eq("2026-12-09T00:00:00Z")
+
+      # 缺 missing_fields → 400（不得撞 DB 变 500）
+      code2, body2 = admin.handle("commitments.create", cap_params({
+        "outcome" => cap_s("缺字段"), "state" => cap_s("needs_clarification"),
+        "clarify_by" => cap_s("2026-12-09T00:00:00Z"),
+      } of String => JSON::Any))
+      code2.should eq(400)
+      body2.should contain("missing_fields")
+
+      # 空数组同样 400
+      code3, _ = admin.handle("commitments.create", cap_params({
+        "outcome" => cap_s("空字段"), "state" => cap_s("needs_clarification"),
+        "missing_fields" => JSON::Any.new([] of JSON::Any),
+        "clarify_by" => cap_s("2026-12-09T00:00:00Z"),
+      } of String => JSON::Any))
+      code3.should eq(400)
+
+      # 缺 clarify_by → 400
+      code4, body4 = admin.handle("commitments.create", cap_params({
+        "outcome" => cap_s("缺截止"), "state" => cap_s("needs_clarification"),
+        "missing_fields" => JSON::Any.new([JSON::Any.new("due_at")]),
+      } of String => JSON::Any))
+      code4.should eq(400)
+      body4.should contain("clarify_by")
+
+      # clarify_by 非 RFC3339 → 400
+      code5, _ = admin.handle("commitments.create", cap_params({
+        "outcome" => cap_s("坏时间"), "state" => cap_s("needs_clarification"),
+        "missing_fields" => JSON::Any.new([JSON::Any.new("due_at")]),
+        "clarify_by" => cap_s("下周三"),
+      } of String => JSON::Any))
+      code5.should eq(400)
+
+      # 非澄清态携带这两列 → 400（避免「有缺失字段却不在澄清态」的矛盾行）
+      code6, _ = admin.handle("commitments.create", cap_params({
+        "outcome"        => cap_s("普通项"),
+        "missing_fields" => JSON::Any.new([JSON::Any.new("due_at")]),
+      } of String => JSON::Any))
+      code6.should eq(400)
+    end
+
     it "update 不触碰 state；pause 落 paused 列" do
       admin = COMMITMENTS.new(cap_admin_store)
       _, body = admin.handle("commitments.create", cap_params({
