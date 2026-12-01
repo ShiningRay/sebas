@@ -12,6 +12,19 @@ module Sebas
   module RunnerWp5Helpers
     extend self
 
+    # watchdog 预算（#368）：必须宽于解释器冷启动，否则「孙进程写出诊断行」
+    # 与 watchdog 终止竞争——Windows 新二进制首跑（Defender 实时扫描）可让
+    # ruby 启动超过 400ms，诊断行永远写不出来，用例退化成 pid_line=nil 假红。
+    # 实测（macOS + Crystal 1.22.3，包装脚本注入 600ms 启动延迟）：
+    #   预算 400ms  → timeout，diagnostics 为空，pid_line 缺失（复现 #368）
+    #   预算 3000ms → timeout，diagnostics 含 GRANDCHILD-PID，断言成立
+    # 「诊断行前置、不等请求」的写法在 400ms 下同样拿不到——竞争在解释器启动，
+    # 不在脚本语句顺序。
+    #
+    # 该用例要验的是「watchdog 触发后整棵进程树被终止」，与预算绝对值无关；
+    # 脚本自身 sleep 30s，3000ms 仍能在 10s 内收口，语义不变、只多约 2.6s 墙钟。
+    TIMEOUT_BUDGET_MS = 3_000_i64
+
     def script_interpreter(code : String) : Array(String)
       ruby = Process.find_executable("ruby")
       pending "需要 ruby" unless ruby
@@ -56,10 +69,15 @@ module Sebas
         sleep 30
       RUBY
       interp = RunnerWp5Helpers.script_interpreter(code)
-      runner = ::Sebas::Plugins::Runner.new(interp, global_timeout_ms: 400_i64)
+      runner = ::Sebas::Plugins::Runner.new(interp, global_timeout_ms: RunnerWp5Helpers::TIMEOUT_BUDGET_MS)
+      started = Time.instant
       outcome = runner.call(RunnerWp5Helpers.stub_plugin, RunnerWp5Helpers.request)
+      elapsed = (Time.instant - started).total_milliseconds
       outcome.ok.should be_false
       outcome.error_code.should eq("timeout")
+      # 预算必须真的由 watchdog 触发（脚本自身 sleep 30s）：elapsed 远小于 30s
+      # 才证明这是 kill_tree 路径，而不是子进程自然结束。
+      elapsed.should be < 10_000
       # 从 stderr 抓孙 pid，确认已被树终止（轮询 2s）
       diag = outcome.diagnostics.to_s
       pid_line = diag.lines.find(&.starts_with?("GRANDCHILD-PID="))
@@ -88,7 +106,10 @@ module Sebas
         sleep 30
       RUBY
       interp = RunnerWp5Helpers.script_interpreter(code)
-      runner = ::Sebas::Plugins::Runner.new(interp, global_timeout_ms: 300_i64)
+      # 同样用宽预算（#368）：300ms 下解释器冷启动可能赶不及消费 registered，
+      # 用例会「通过但没测到」——残段根本没写出来。宽预算让它真实走
+      # registered 消费 → 残段留管道 → watchdog 杀树排水这条路径。
+      runner = ::Sebas::Plugins::Runner.new(interp, global_timeout_ms: RunnerWp5Helpers::TIMEOUT_BUDGET_MS)
       started = Time.instant
       outcome = runner.call(RunnerWp5Helpers.stub_plugin, RunnerWp5Helpers.request)
       elapsed = (Time.instant - started).total_milliseconds
