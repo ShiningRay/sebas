@@ -1,6 +1,6 @@
 # M5 门禁记录（design.md §14 M5 验收勾稽，2026-12-01）
 
-> 环境：macOS arm64、Crystal 1.22.3。基线 `origin/main` @ `59e483a`。
+> 环境：macOS arm64、Crystal 1.22.3。本机实测基线 `origin/main` @ `59e483a`。
 > 本文件承载 **v0.3.0 的发版闸**（[B.3](../plan/schedule/gates.md)：M5.4 是 v0.3.0 发版闸）。
 > `auto-release.yml` 的 minor 路径按 milestone `order: 5` 解析到本文件，缺失即拒绝发版。
 > 本文件同时承载 M5.0 / M5.4 两处**期级门禁**的独立文档（M5.1–M5.3 为期内子门禁，证据记于对应小节，不另出文档）。
@@ -14,8 +14,12 @@
 | `make lint` | `233 inspected, 0 failures`（`./bin/ameba`） |
 | `make release` | `bin/sebas` 构建成功（6.5 MB，退出码 0） |
 
-`make format-check` 与 CI 的 `crystal tool format --check` 同源。CI 在基线 `aaf2f8c` 上三平台必检全绿：
-`spec / macos-ci`、`spec / ubuntu-latest`、`spec / windows-latest`、`ameba`、`verify` 均 success。
+`make format-check` 与 CI 的 `crystal tool format --check` 同源。CI 在 `aaf2f8c` 上三平台必检全绿
+（`spec / macos-ci`、`spec / ubuntu-latest`、`spec / windows-latest`、`ameba`、`verify` 均 success）；
+`59e483a`（#402 修复 DevWatch 后）的同一组必检亦全绿。
+
+**后记**：`4b490f7`（#400 自身合入 main 时）的 CI 曾在 `spec / windows-latest` 变红——
+根因即下节 DevWatch 的 XOR 碰撞，与本文件的门禁结论无关，已由 #401 / `59e483a` 修复。
 
 docs 同步：`ruby tools/check_docs.rb` → 检查 106 个 Markdown 文件，**FAIL 0**，WARN 47（既有存量长行告警，不阻断）。
 
