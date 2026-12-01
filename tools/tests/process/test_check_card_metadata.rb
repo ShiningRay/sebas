@@ -42,6 +42,45 @@ class CheckCardMetadataScopeCoverageTest < Minitest::Test
     assert_empty checker.instance_variable_get(:@problems)
   end
 
+  # #390 实测的误报回归：域目录条目（tools/tests/sebas_process/）门禁认它，
+  # 旧实现只试根下 "tools/tests/x_test.rb" 会判成未覆盖。
+  def test_tools_domain_directory_counts_as_test_coverage
+    checker = checker_for(["tools/agents/lib/", "tools/tests/sebas_process/"])
+    assert_empty checker.instance_variable_get(:@problems),
+      "域目录 tools/tests/<域>/ 必须算覆盖（门禁正则认 tools/tests/<一层域>/test_*.rb）"
+  end
+
+  # legacy 形态（tools/test_*.rb）同样被门禁认可。
+  def test_tools_legacy_root_test_file_counts
+    checker = checker_for(["tools/agents/lib/", "tools/test_x.rb"])
+    assert_empty checker.instance_variable_get(:@problems)
+  end
+
+  # 源代码目录不算测试覆盖——否则「覆盖 tools/」就等于「覆盖测试」，规则失效。
+  def test_tools_source_directory_is_not_test_coverage
+    checker = checker_for(["tools/agents/lib/"])
+    assert_includes checker.instance_variable_get(:@problems).join, "tools/tests/"
+  end
+
+  # 建议必须可直接粘贴（#384 三轮改进）：输出完整 scope 数组，且不重复追加。
+  def test_scope_suggestion_is_pasteable_and_not_duplicated
+    checker = CheckCardMetadata.new(1)
+    checker.instance_variable_set(:@problems, [])
+    checker.instance_variable_set(:@notes, [])
+    checker.send(:check_scope_coverage, {"scope" => ["tools/agents/lib/"]})
+    message = checker.instance_variable_get(:@problems).join
+    suggestion = message[/可粘贴：(\[.*?\])/, 1]
+    refute_nil suggestion, "问题消息必须带可粘贴建议"
+    parsed = JSON.parse(suggestion)
+    assert_includes parsed, "tools/agents/lib/"
+    assert_includes parsed, "tools/tests/"
+    assert_equal parsed.uniq, parsed, "建议里不得出现重复条目"
+
+    # 已有该前缀时不再重复追加
+    assert_equal JSON.parse('["tools/tests/"]'),
+      JSON.parse(checker.send(:scope_suggestion, ["tools/tests/"], "tools/tests/"))
+  end
+
   def test_src_without_docs_is_note_not_problem
     checker = checker_for(["src/orchestration/", "spec/orchestration/"])
     assert_empty checker.instance_variable_get(:@problems) # docs/ 只提示不报错

@@ -17,10 +17,12 @@ require "json"
 require "open3"
 
 # scope 覆盖性校验（#381）复用调度器的两类条目匹配语义（目录前缀/文件精确），
-# 不在此另写一份前缀逻辑。本脚本独立加载时 SebasAgents::InvalidPlan 可能未
-# 定义（policy/scope.rb 依赖它上抛非法声明），此处补常量边界；policy/scope.rb
-# 仅依赖标准库，不引入 gem 依赖。
+# 同步复用门禁自己对「什么算测试文件」的判据（PathChecks::TOOLS_TEST_FILE），
+# 不在此另写一份前缀逻辑或正则——两处各写一份正是 #384 首版误报的成因。
+# 本脚本独立加载时 SebasAgents::InvalidPlan 可能未定义（policy/scope.rb 依赖它
+# 上抛非法声明），此处补常量边界；两个被引文件都只用标准库，不引入 gem 依赖。
 require_relative "agents/lib/sebas_agents/policy/scope"
+require_relative "agents/lib/sebas_agents/path_checks"
 module SebasAgents
   InvalidPlan = Class.new(StandardError) unless defined?(InvalidPlan)
 end
@@ -119,10 +121,14 @@ class CheckCardMetadata
   # 族判定用**探针路径**（样本路径机制）：对每个条目取 probe = 目录条目末尾补
   # x、文件条目取自身（均为可判定的具体路径），probe 的首路径段即条目族——
   # 子目录条目（spec/providers/）与单文件条目（spec/providers/x_spec.cr）都
-  # 能落到 spec 族，不拿 spec/ 字面量比子目录条目。tools/tests 用调度器
-  # Scope.covers? 探针（"tools/" 这类宽前缀天然覆盖测试目录）。src→docs/ 为
-  # must_fix 可由正文「无行为变更」豁免，故只提示不报错；单文件条目已支持
-  # 精确匹配（#381 第 1 条），降级为建议提示。
+  # 能落到 spec 族，不拿 spec/ 字面量比子目录条目。
+  #
+  # tools 测试用**门禁同一正则**（PathChecks::TOOLS_TEST_FILE）判定，不用单一样本
+  # 路径：verify 认 tools/test_*.rb 与 tools/tests/<一层域>/test_*.rb 两种形态，
+  # 只试根下 "tools/tests/x_test.rb" 会把合法的域目录声明（tools/tests/sebas_process/）
+  # 误判成未覆盖（#390 实测：该卡仅因这条误报被判 ok=false）。
+  # src→docs/ 为 must_fix 可由正文「无行为变更」豁免，故只提示不报错；单文件条目
+  # 已支持精确匹配（#381 第 1 条），降级为建议提示。
   def check_scope_coverage(block)
     scope = SebasAgents::Policy::Scope.normalize(block["scope"])
     probes = scope.map { |entry| entry.end_with?("/") ? entry + "x" : entry }
@@ -131,19 +137,51 @@ class CheckCardMetadata
     spec_covered = probes.any? { |probe| in_family.call(probe, "spec") }
     docs_covered = probes.any? { |probe| in_family.call(probe, "docs") }
     tools_code = probes.any? { |probe| in_family.call(probe, "tools") }
-    tools_tests = scope.any? do |entry|
-      SebasAgents::Policy::Scope.covers?(entry, "tools/tests/x_test.rb")
-    end
     if src_covered && !spec_covered
-      @problems << "automation.scope 覆盖 src/ 但未覆盖 spec/：改 src/ 必须声明对应 spec/（verify merge --pre 硬要求）"
+      @problems << "automation.scope 覆盖 src/ 但未覆盖 spec/：改 src/ 必须声明对应 spec/（verify merge --pre 硬要求）。" \
+        "可粘贴：#{scope_suggestion(scope, "spec/")}"
     end
-    if tools_code && !tools_tests
-      @problems << "automation.scope 覆盖 tools/ 代码但未覆盖 tools/tests/：改 tools/ 必须声明 tools/tests/（verify merge --pre 硬要求）"
+    if tools_code && !tools_tests_covered?(scope)
+      @problems << "automation.scope 覆盖 tools/ 代码但未覆盖测试文件：改 tools/ 必须声明 tools/tests/（verify merge --pre 硬要求）。" \
+        "可粘贴：#{scope_suggestion(scope, "tools/tests/")}"
     end
-    @notes << "automation.scope 覆盖 src/ 但未覆盖 docs/：如 PR 无法声明「无行为变更」会被 must_fix 挡下，建议一并声明 docs/" if src_covered && !docs_covered
+    if src_covered && !docs_covered
+      @notes << "automation.scope 覆盖 src/ 但未覆盖 docs/：如 PR 无法声明「无行为变更」会被 must_fix 挡下。" \
+        "可粘贴：#{scope_suggestion(scope, "docs/")}"
+    end
     unless scope.all? { |entry| entry.end_with?("/") }
       @notes << "automation.scope 含单文件条目（#381 已支持文件精确匹配，建议改声明所在目录以纳入并行冲突预算粒度）"
     end
+  end
+
+  # 该 scope 是否覆盖门禁认可的测试文件形态。判据**完全复用门禁正则**
+  # （PathChecks::TOOLS_TEST_FILE），不写死样本路径——#390 的首版实现只试
+  # `tools/tests/x_test.rb`，把合法的域目录声明（tools/tests/sebas_process/）
+  # 误判成未覆盖，属真实误报。
+  #
+  # 对目录条目，问题变成「该目录下是否存在任一能被正则接受的路径」。用几组
+  # 补全试出答案，覆盖门禁认可的两种形态（legacy 根下、tools/tests/<一层域>/）
+  # 与它们的共同祖先（tools/、tools/tests/）：
+  def tools_tests_covered?(scope)
+    scope.any? do |entry|
+      if entry.end_with?("/")
+        ["#{entry}test_x.rb", "#{entry}tests/domain/test_x.rb", "#{entry}domain/test_x.rb"]
+          .any? { |probe| SebasAgents::PathChecks::TOOLS_TEST_FILE.match?(probe) }
+      else
+        SebasAgents::PathChecks::TOOLS_TEST_FILE.match?(entry)
+      end
+    end
+  end
+
+  # 缺失路径的**可粘贴建议**（#384 三轮改进）：只报错不给补法，建卡人还得自己
+  # 摸索该写哪个前缀，同一处漏声明于是反复出现（#369/#370/#390 三次）。
+  # 输出「当前 scope 追加一项」后的完整数组，复制即可粘回 Automation 块。
+  # 追加项已存在（大小写/尾斜杠归一后相同）时不重复追加——建议里出现两项同义
+  # 条目会让人以为要写两遍，也会让 scope 冲突预算变脏。
+  def scope_suggestion(scope, extra)
+    normalized = scope.map { |entry| entry.end_with?("/") ? entry : "#{entry}/" }
+    added = normalized.include?(extra) ? scope : [*scope, extra]
+    JSON.generate(added)
   end
 
   def legal_scope?(values)
