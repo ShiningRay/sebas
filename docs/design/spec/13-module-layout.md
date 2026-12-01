@@ -77,6 +77,8 @@ src/admin/
                            # commitments.list/get/create/update/pause/snooze/
                            # complete/cancel、checkpoints/deliveries.list、
                            # today.view/dayend——IPC/HTTP 双入口同一语义实现；
+                           # create 支持 needs_clarification（missing_fields +
+                           # clarify_by 必填校验，DB CHECK 前置拦截，#414）；
                            # 状态迁移只经矩阵入口，snooze 必须形成新时间或条件
   ipc/                     # NDJSON 协议（hello/caps/8MiB 帧，autobot 713ed632 模式）+ reload 命令【§11】
   http/                    # HTTP API + 回调面 + SSE；commitment_http.cr 承诺命令路由（token 闸后）
