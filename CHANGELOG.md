@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- **单源依赖迁移脚本归一 CRLF 换行并补迁 14 张漏迁卡**（Refs [#315](https://github.com/ShiningRay/sebas/issues/315)）：`tools/migrate_single_source_deps.rb` 的 `extract_automation` 与 `replace_automation_block` 改用 `SebasAgents::JsonBlock.normalize` 先归一 `\r\n`/`\r` 再匹配围栏，修复 #331 迁移时因 Windows 换行符静默跳过 14 张卡（含 M4x 全部 7 张 open 卡）的缺陷；补 `if __FILE__ == $PROGRAM_NAME` 守卫与 `tools/tests/process/test_migrate_single_source_deps.rb` 3 例 CRLF/CR/多块回归测试。
+
 - **runner_wp5 后代进程清理用例的 watchdog 预算改为常量并放宽到 3000ms**（M5，[#368](https://github.com/ShiningRay/sebas/issues/368)）：该用例用 `global_timeout_ms: 400` 触发 watchdog，但同时要求子进程在超时前写出 `GRANDCHILD-PID` 诊断行——解释器冷启动（Windows 新二进制首跑、Defender 实时扫描）一旦超过 400ms，诊断行永不出现，用例退化成 `pid_line=nil` 假红。本机用包装脚本注入 600ms 启动延迟实测：预算 400ms → `diagnostics` 为空；预算 3000ms → 诊断行正常，树终止断言成立；issue 建议的「诊断行前置、不等请求」写法在 400ms 下同样拿不到，竞争在解释器启动而非脚本语句顺序。预算提为 `RunnerWp5Helpers::TIMEOUT_BUDGET_MS = 3_000_i64` 并由「迟到输出丢弃」用例共用（该用例 300ms 下同样可能赶不及消费 registered，会「通过但没测到」），新增 `elapsed < 10s` 断言确保仍是 watchdog 路径而非自然结束。反向验证：改回 400ms 后慢启动立即复现失败。(#368)
 
 - **scope 覆盖探针改用门禁正则 + 问题消息带可粘贴建议**（M5，[#392](https://github.com/ShiningRay/sebas/issues/392)）：`check_card_metadata.rb` 的 `tools_tests_covered?` 原先只试固定样本 `tools/tests/x_test.rb`，把合法的域目录声明（`tools/tests/sebas_process/`）误判成「未覆盖测试」——#390 实测因此被判 `ok=false`，而 verify 的正则 `\Atools/(?:tests/[^/]+/)?test_[^/]*\.rb\z` 本来认可域目录。本次把该正则提为 `PathChecks::TOOLS_TEST_FILE` 常量，门禁自身与建卡期校验共用同一判据；覆盖判定改为用该正则判条目本身及其目录补全，`tools/`、`tools/tests/`、`tools/tests/<域>/`、`tools/test_x.rb` 均算覆盖，`tools/agents/lib/` 不算。问题与提示消息追加「可粘贴：[…]」完整 scope 数组（缺失项已存在时不重复追加），把漏声明 → 停摆 → 人工补 scope 的三次往返压成一次复制。(#392)

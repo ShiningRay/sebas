@@ -18,6 +18,7 @@
 #   缺省只读审计；--apply 才写。
 
 require "json"
+require_relative "agents/lib/sebas_agents/json_block"
 
 class MigrateSingleSourceDeps
   REPO = ENV.fetch("SEBAS_REPO", "ShiningRay/sebas")
@@ -156,7 +157,8 @@ class MigrateSingleSourceDeps
   end
 
   def extract_automation(body)
-    match = body.match(/^```json automation[ \t]*\n(.*?)^```[ \t]*$/m)
+    normalized = SebasAgents::JsonBlock.normalize(body)
+    match = normalized.match(/^```json automation[ \t]*\n(.*?)^```[ \t]*$/m)
     return nil unless match
 
     JSON.parse(match[1])
@@ -165,9 +167,10 @@ class MigrateSingleSourceDeps
   end
 
   def replace_automation_block(body, new_block)
+    normalized = SebasAgents::JsonBlock.normalize(body)
     regenerated = JSON.pretty_generate(new_block)
     count = 0
-    out = body.gsub(/^```json automation[ \t]*\n(.*?)^```[ \t]*$/m) do
+    out = normalized.gsub(/^```json automation[ \t]*\n(.*?)^```[ \t]*$/m) do
       count += 1
       "```json automation\n#{regenerated}\n```"
     end
@@ -212,4 +215,4 @@ class MigrateSingleSourceDeps
   end
 end
 
-exit(MigrateSingleSourceDeps.new(apply: ARGV.include?("--apply")).run)
+exit(MigrateSingleSourceDeps.new(apply: ARGV.include?("--apply")).run) if __FILE__ == $PROGRAM_NAME
