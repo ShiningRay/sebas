@@ -79,7 +79,7 @@
 
 `review/` 下的报告是**存档证据**，其中出现的行号是当时那一版文件的行号，检索时按「行版」口径读，不再回改。
 
-## 开发流程 `process/`（11 篇）
+## 开发流程 `process/`（12 篇）
 
 | 文件 | 主题 |
 |---|---|
@@ -93,6 +93,8 @@
 | [process/verifier.md](process/verifier.md) | Verifier（AI）：独立核验与终验（#124 起 Reviewer 并入） |
 | [process/triager.md](process/triager.md) | Triager（AI）：issue 研判 |
 | [process/scribe.md](process/scribe.md) | Scribe（AI）：文档与记忆 |
+| [process/lessons.md](process/lessons.md) | Lesson 落点清单与状态索引（#370） |
+| 仓库根 [`LESSONS.md`](../../LESSONS.md) | Lesson 只读索引（状态从标签派生，check_lessons.rb 重建） |
 | [process/release-manager.md](process/release-manager.md) | Release Manager（AI）：发版执行 |
 
 ## 其他
