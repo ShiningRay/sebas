@@ -78,11 +78,16 @@ class LeaseTest < Minitest::Test
 
   def test_malformed_lease_body_fail_closed
     malformed = {"id" => 902, "user" => {"login" => "ShiningRay"},
-                 "body" => "#{SebasAgents::Lease::MARKER}\n不是凭据\n"}
+                 "body" => "#{SebasAgents::Lease::MARKER}\n```json sebas-lease\n{}\n```"}
     error = assert_raises(SebasAgents::InvalidPlan) do
       SebasAgents::Lease.active_lease([malformed], author_whitelist: WHITELIST)
     end
-    assert_includes error.message, "sebas-lease"
+    assert_includes error.message, "凭据缺字段"
+
+    # #390：marker 在而围栏缺失 = 非租约评论（inline 引用字样），返回 nil 不劫持 lookup
+    reference = {"id" => 903, "user" => {"login" => "ShiningRay"},
+                 "body" => "#{SebasAgents::Lease::MARKER}（描述租约状态，非租约）"}
+    assert_nil SebasAgents::Lease.parse_comment(reference)
   end
 
 end
