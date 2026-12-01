@@ -83,15 +83,15 @@ module Sebas
       enabled = store2.wake_schedules(enabled_only: true).map(&.id)
       enabled.should eq(["sched:cron:wf-restart"])
 
-      # created_at 与扫描钟一起钉死（register_cron 写真实时钟，调度器拿它当
-      # 展开下界——真实日期越过固定扫描钟后窗口反向，触发数断言会腐坏，#376 review）
-      now = Time.utc(2026, 12, 1, 10, 7, 0)
+      # 扫描钟锚定在持久化 created_at 之后的下一个 */5 槽位 + 2 分钟：
+      # upsert_wake_schedule 的 ON CONFLICT DO UPDATE 不覆盖 created_at，
+      # 钉死历史绝对日期会在墙钟越过该时刻后导致 created_at > now 窗口反向。
       schedule_row = store2.wake_schedule("sched:cron:wf-restart") || raise "schedule row missing"
-      store2.upsert_wake_schedule(::Sebas::Platform::Store::WakeScheduleRow.new(
-        id: schedule_row.id, kind: schedule_row.kind, spec: schedule_row.spec, tz: schedule_row.tz,
-        starts_at: schedule_row.starts_at, ends_at: schedule_row.ends_at, enabled: schedule_row.enabled,
-        catch_up_policy: schedule_row.catch_up_policy, created_at: Time.utc(2026, 12, 1, 10, 0, 0).to_rfc3339
-      ))
+      created = Time.parse_rfc3339(schedule_row.created_at)
+      base_min = Time.utc(created.year, created.month, created.day, created.hour, created.minute, 0)
+      rem = base_min.minute % 5
+      next_slot = base_min + (rem == 0 ? 5 : 5 - rem).minutes
+      now = next_slot + 2.minutes
       ::Sebas::Orchestration::Scheduler.expand_all(store2, now)
       fired = 0
       ::Sebas::Orchestration::Scheduler.fire_due(store2, now, ::Sebas::Orchestration::Scheduler.worker_id) do |schedule, occurrence|

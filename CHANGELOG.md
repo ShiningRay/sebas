@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- **修复 cron 归位回归 spec 硬编码 `2026-12-01 10:07Z` 致墙钟越过后全仓假红**（Refs [#75](https://github.com/ShiningRay/sebas/issues/75)）：`upsert_wake_schedule` 的 `ON CONFLICT(id) DO UPDATE` 不覆盖 `created_at`，原用例试图经 upsert 回写 `created_at=2026-12-01T10:00:00Z` 实际未生效，真实 UTC 时间越过 `2026-12-01 10:07Z` 后 `created_at > now` 使展开窗为空并触发 0 次。现改为基于持久化 `schedule_row.created_at` 动态计算下一 `*/5` 槽位 + 2 分钟作为扫描钟，彻底消除时间腐坏。
+
 - **单源依赖迁移脚本归一 CRLF 换行并补迁 14 张漏迁卡**（Refs [#315](https://github.com/ShiningRay/sebas/issues/315)）：`tools/migrate_single_source_deps.rb` 的 `extract_automation` 与 `replace_automation_block` 改用 `SebasAgents::JsonBlock.normalize` 先归一 `\r\n`/`\r` 再匹配围栏，修复 #331 迁移时因 Windows 换行符静默跳过 14 张卡（含 M4x 全部 7 张 open 卡）的缺陷；补 `if __FILE__ == $PROGRAM_NAME` 守卫与 `tools/tests/process/test_migrate_single_source_deps.rb` 3 例 CRLF/CR/多块回归测试。
 
 - **runner_wp5 后代进程清理用例的 watchdog 预算改为常量并放宽到 3000ms**（M5，[#368](https://github.com/ShiningRay/sebas/issues/368)）：该用例用 `global_timeout_ms: 400` 触发 watchdog，但同时要求子进程在超时前写出 `GRANDCHILD-PID` 诊断行——解释器冷启动（Windows 新二进制首跑、Defender 实时扫描）一旦超过 400ms，诊断行永不出现，用例退化成 `pid_line=nil` 假红。本机用包装脚本注入 600ms 启动延迟实测：预算 400ms → `diagnostics` 为空；预算 3000ms → 诊断行正常，树终止断言成立；issue 建议的「诊断行前置、不等请求」写法在 400ms 下同样拿不到，竞争在解释器启动而非脚本语句顺序。预算提为 `RunnerWp5Helpers::TIMEOUT_BUDGET_MS = 3_000_i64` 并由「迟到输出丢弃」用例共用（该用例 300ms 下同样可能赶不及消费 registered，会「通过但没测到」），新增 `elapsed < 10s` 断言确保仍是 watchdog 路径而非自然结束。反向验证：改回 400ms 后慢启动立即复现失败。(#368)
