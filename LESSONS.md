@@ -6,5 +6,5 @@
 
 | Lesson | 状态 | 规则链接 | 最近更新 |
 |---|---|---|---|
-| [#379 Crystal 正则字面量插值剥反斜杠：字符类数字段用 0-9 区间](https://github.com/ShiningRay/sebas/issues/379) | `lesson` | — | 2026-11-30 |
+| [#379 Crystal 正则字面量插值剥反斜杠：字符类数字段用 0-9 区间](https://github.com/ShiningRay/sebas/issues/379) | `lesson:codified` | [规则 PR](https://github.com/ShiningRay/sebas/pull/387) | 2026-12-01 |
 
