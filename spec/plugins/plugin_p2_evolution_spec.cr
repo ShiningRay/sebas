@@ -7,9 +7,11 @@ require "../../src/plugins/runner"
 require "../../src/plugins/dispatch"
 require "../../src/plugins/capabilities"
 require "../../src/plugins/cache_store"
+require "../../src/plugins/config_loader"
 require "../../src/plugins/lifecycle_actions"
 require "../../src/plugins/service"
 require "../../src/plugins/benchmark"
+require "../../src/platform/cli/plugin"
 
 # 演进 P2：显式初始化生命周期动作、缓存边界与性能测量（#26；
 # docs/design/review/plugin-evolution.md §三 / docs/design/spec/12-plugin-layer.md §12.3, §12.10）。
@@ -108,7 +110,7 @@ describe "P2 显式生命周期动作（plugin-evolution.md §3.1 / §12.3）" d
     manifest.tool_actions.should eq(["search"])
   end
 
-  it "install action 失败不回滚包安装（包留在 disabled），且可显式幂等重试" do
+  it "install action 严格受 approved_capabilities 约束，失败不回滚包安装，批准后可显式幂等重试" do
     with_p2_tmp do |tmp|
       interp = p2_ruby_interpreter(tmp)
       unless interp
@@ -147,7 +149,7 @@ describe "P2 显式生命周期动作（plugin-evolution.md §3.1 / §12.3）" d
       # pack 不执行生命周期动作
       attempts.should be_empty
 
-      # install：包落盘成功但 install action 失败 → 不回滚包安装，留在 disabled
+      # 1. 新装默认不批准 capability → install action 调未批准 driver 被拒绝（driver 零调用），包留在 disabled
       id, version, _sha, fresh = svc.install(pkg)
       id.should eq("demo-p2")
       version.should eq("1.0.0")
@@ -156,10 +158,17 @@ describe "P2 显式生命周期动作（plugin-evolution.md §3.1 / §12.3）" d
       rec.enabled?.should be_false
       rec.active_version.should be_nil
       svc.last_lifecycle_outcome.try(&.ok).should be_false
+      svc.last_lifecycle_outcome.try(&.error_code).should eq("capability_not_authorized")
+      attempts.should be_empty
+
+      # 2. 批准 capability 后显式重跑 install：先模拟 driver 失败 → 仍留 disabled
+      svc.approve_capabilities("demo-p2", ["setup_driver.init"])
+      fail_retry = svc.run_install_action("demo-p2")
+      fail_retry.ok.should be_false
       attempts.size.should eq(1)
       attempts.first.should start_with("lifecycle:install:demo-p2:1.0.0:")
 
-      # 显式重跑 install action：带相同幂等键并成功
+      # 3. 再次显式重跑 install：携带相同幂等键并成功
       should_fail = false
       retry_outcome = svc.run_install_action("demo-p2")
       retry_outcome.ok.should be_true
@@ -221,12 +230,91 @@ describe "P2 显式生命周期动作（plugin-evolution.md §3.1 / §12.3）" d
       svc.installer.registry["demo-p2"].enabled?.should be_false
       svc.installer.registry["demo-p2"].active_version.should be_nil
 
-      # 4. 配置允许启用 → enable action 成功并激活
+      # 4. 配置允许启用 → enable action 成功并激活；重复 enable 幂等短路不重跑
       current_config = JSON.parse(%({"endpoint": "https://example.invalid", "allow_enable": true}))
       svc.enable("demo-p2")
       rec = svc.installer.registry["demo-p2"]
       rec.enabled?.should be_true
       rec.active_version.should eq("1.0.0")
+      # 把 allow_enable 改成 false 后再次 enable（同版本已启用）应幂等短路而不抛错
+      current_config = JSON.parse(%({"endpoint": "https://example.invalid", "allow_enable": false}))
+      svc.enable("demo-p2")
+      svc.installer.registry["demo-p2"].enabled?.should be_true
+    end
+  end
+
+  it "activate 先校验版本与未批准 capability 再迁移，且 rollback / 同版本 activate 不误触 upgrade" do
+    with_p2_tmp do |tmp|
+      interp = p2_ruby_interpreter(tmp)
+      unless interp
+        pending "需要 ruby"
+        next
+      end
+
+      runner = ::Sebas::Plugins::Runner.new(interp)
+      executor = ::Sebas::Plugins::LifecycleExecutor.new(runner)
+      svc = ::Sebas::Plugins::PluginService.new(tmp / "data", lifecycle: executor)
+
+      v1_script = <<-RUBY # ameba:disable Style/HeredocEscape, Style/HeredocIndent
+        on_action "upgrade" do |_payload|
+          raise SebasPluginError.new("must_not_run_on_rollback", "upgrade should not run on rollback or same version")
+        end
+        on_action "run" do |_p|
+          {"v" => 1}
+        end
+      RUBY
+      pkg1 = build_p2_plugin_pkg(tmp, "src-r1", "r1.sebas-plugin",
+        p2_manifest_json(version: "1.0.0", actions: ["upgrade", "run"], data_schema: 1), v1_script)
+      svc.install(pkg1)
+      svc.enable("demo-p2")
+
+      # 未安装版本抛 InstallError（而非裸 File::NotFoundError）
+      expect_raises(::Sebas::Plugins::InstallError, "not installed") do
+        svc.activate("demo-p2", "9.9.9")
+      end
+
+      # 同版本重复 activate 不误触 upgrade
+      res_same = svc.activate("demo-p2", "1.0.0")
+      res_same[:activated].should be_true
+      res_same[:migrated].should be_false
+
+      # 升级到含未批准 capability 的 2.0.0：必须在迁移与 upgrade 前拒绝，磁盘数据原封不动
+      data_file = tmp / "data" / "plugin-data" / "demo-p2" / "state.txt"
+      FileUtils.mkdir_p(data_file.parent)
+      File.write(data_file, "untouched-v1", encoding: "UTF-8")
+
+      v2_script = <<-RUBY # ameba:disable Style/HeredocEscape, Style/HeredocIndent
+        on_action "upgrade" do |_payload|
+          {"migrated" => true}
+        end
+        on_action "run" do |_p|
+          {"v" => 2}
+        end
+      RUBY
+      pkg2 = build_p2_plugin_pkg(tmp, "src-r2", "r2.sebas-plugin",
+        p2_manifest_json(version: "2.0.0", actions: ["upgrade", "run"],
+          capabilities: ["cache_store.set"], data_schema: 2), v2_script)
+      svc.upgrade("demo-p2", pkg2)
+
+      migration_ran = false
+      expect_raises(::Sebas::Plugins::InstallError, "unapproved capabilities") do
+        svc.activate("demo-p2", "2.0.0", ->(data_dir : Path) {
+          migration_ran = true
+          File.write(data_dir / "state.txt", "mutated", encoding: "UTF-8")
+          true
+        })
+      end
+      migration_ran.should be_false
+      File.read(data_file, encoding: "UTF-8").should eq("untouched-v1")
+      svc.installer.registry["demo-p2"].active_version.should eq("1.0.0")
+
+      # 批准后升级到同 data_schema 的 1.1.0，再 rollback 回 1.0.0 不触发 1.0.0 的 upgrade（否则会抛 must_not_run_on_rollback）
+      pkg11 = build_p2_plugin_pkg(tmp, "src-r11", "r11.sebas-plugin",
+        p2_manifest_json(version: "1.1.0", actions: ["upgrade", "run"], data_schema: 1), v2_script)
+      svc.upgrade("demo-p2", pkg11)
+      svc.activate("demo-p2", "1.1.0")[:activated].should be_true
+      svc.rollback("demo-p2", "1.0.0")[:activated].should be_true
+      svc.installer.registry["demo-p2"].active_version.should eq("1.0.0")
     end
   end
 
@@ -455,16 +543,26 @@ describe "P2 缓存边界（plugin-evolution.md §3.2 / §12.10）" do
     store.get("p1", "1.0.0", d, "s", "k3")[:hit].should be_true
   end
 
-  it "拒绝持久化敏感上下文、完整 prompt 与凭据（键名与值形态双拦截）" do
+  it "拒绝持久化敏感上下文、完整 prompt 与凭据（分词/复合词/scope 与值形态双拦截）" do
     store = ::Sebas::Plugins::VersionedCacheStore.new
     d = ::Sebas::Plugins::VersionedCacheStore.config_digest(JSON.parse("{}"))
 
-    ["full_prompt", "system_prompt", "user.api_key", "auth:token", "credentials"].each do |bad_key|
+    [
+      "full_prompt", "system_prompt", "raw_prompt", "user.api_key", "openai_api_key",
+      "bot_token", "auth_token", "client_secret", "db_password", "chat_history",
+      "auth:token", "credentials",
+    ].each do |bad_key|
       ex = expect_raises(::Sebas::Plugins::CacheError) do
         store.set("p1", "1.0.0", d, "s", bad_key, JSON::Any.new("safe"))
       end
       ex.code.should eq("sensitive_data_rejected")
     end
+
+    # 敏感 scope 也拒绝
+    ex_scope = expect_raises(::Sebas::Plugins::CacheError) do
+      store.set("p1", "1.0.0", d, "bot_token", "k", JSON::Any.new("safe"))
+    end
+    ex_scope.code.should eq("sensitive_data_rejected")
 
     # 嵌套对象中的敏感键
     ex_nested = expect_raises(::Sebas::Plugins::CacheError) do
@@ -472,14 +570,79 @@ describe "P2 缓存边界（plugin-evolution.md §3.2 / §12.10）" do
     end
     ex_nested.code.should eq("sensitive_data_rejected")
 
-    # 隐藏在普通键下的凭据值形态（API Key / Bearer / 私钥头）
-    ["sk-1234567890abcdef123456", "Bearer eyJhbGciOiJIUzI1NiJ9", "-----BEGIN RSA PRIVATE KEY-----\nabc"].each do |secret|
+    # 隐藏在普通键下的凭据值形态（API Key / Bearer / Basic / 裸 JWT / github_pat / 私钥头）
+    [
+      "sk-1234567890abcdef123456",
+      "Bearer eyJhbGciOiJIUzI1NiJ9",
+      "Basic dXNlcjpwYXNzMTIz",
+      "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+      "github_pat_11AAAAAA0123456789abcdef",
+      "-----BEGIN RSA PRIVATE KEY-----\nabc",
+    ].each do |secret|
       ex = expect_raises(::Sebas::Plugins::CacheError) do
         store.set("p1", "1.0.0", d, "s", "note", JSON::Any.new(secret))
       end
       ex.code.should eq("sensitive_data_rejected")
     end
     store.size.should eq(0)
+  end
+
+  it "并发热重载下旧代写入不误清新代缓存，且宿主 context 锚定 scope 防止跨主体串读" do
+    store = ::Sebas::Plugins::VersionedCacheStore.new
+    d1 = ::Sebas::Plugins::VersionedCacheStore.config_digest(JSON.parse(%({"mode": "v1"})))
+    d2 = ::Sebas::Plugins::VersionedCacheStore.config_digest(JSON.parse(%({"mode": "v2"})))
+
+    # 新代 v2 写入后，在途旧代 v1 再写回，不得清空 v2 已写条目
+    store.set("p1", "2.0.0", d2, "shared", "k", JSON::Any.new("new-val"))
+    store.set("p1", "1.0.0", d1, "shared", "k", JSON::Any.new("old-val"))
+    store.get("p1", "2.0.0", d2, "shared", "k")[:value].should eq(JSON::Any.new("new-val"))
+    store.get("p1", "1.0.0", d1, "shared", "k")[:value].should eq(JSON::Any.new("old-val"))
+
+    # 宿主 context 锚定 scope：两个不同 agent 使用相同 params scope/key 互不可见
+    caps = ::Sebas::Plugins::CapabilityDispatcher.new
+    store.register_capabilities(
+      caps,
+      version_provider: ->(_pid : String) { "2.0.0" },
+      config_provider: ->(_pid : String) { JSON.parse(%({"mode": "v2"})) }
+    )
+    ctx_a = JSON.parse(%({"plugin_id": "p1", "agent_id": "agent-a", "session_key": "sess-1"}))
+    ctx_b = JSON.parse(%({"plugin_id": "p1", "agent_id": "agent-b", "session_key": "sess-1"}))
+    caps.dispatch("p1", "cache_store.set", JSON.parse(%({"scope": "s", "key": "k", "value": "from-a"})), ctx_a)
+    got_a = caps.dispatch("p1", "cache_store.get", JSON.parse(%({"scope": "s", "key": "k"})), ctx_a)
+    got_b = caps.dispatch("p1", "cache_store.get", JSON.parse(%({"scope": "s", "key": "k"})), ctx_b)
+    got_a["hit"].as_bool.should be_true
+    got_a["value"].as_s.should eq("from-a")
+    got_b["hit"].as_bool.should be_false
+  end
+
+  it "PluginConfigLoader 从 plugin-config/<id>.yaml 加载配置并随内容变化驱动 config_digest 失效" do
+    with_p2_tmp do |tmp|
+      data_dir = tmp / "data"
+      cfg_file = data_dir / "plugin-config" / "demo-p2.yaml"
+      FileUtils.mkdir_p(cfg_file.parent)
+      ::Sebas::Plugins::PluginConfigLoader.load(data_dir, "demo-p2").as_h.should be_empty
+
+      File.write(cfg_file, "endpoint: https://a.invalid\nretries: 2\n", encoding: "UTF-8")
+      cfg1 = ::Sebas::Plugins::PluginConfigLoader.load(data_dir, "demo-p2")
+      d1 = ::Sebas::Plugins::VersionedCacheStore.config_digest(cfg1)
+
+      File.write(cfg_file, "endpoint: https://b.invalid\nretries: 2\n", encoding: "UTF-8")
+      cfg2 = ::Sebas::Plugins::PluginConfigLoader.load(data_dir, "demo-p2")
+      d2 = ::Sebas::Plugins::VersionedCacheStore.config_digest(cfg2)
+      d1.should_not eq(d2)
+    end
+  end
+
+  it "CLI parse_interpreter_command 保留含空格可执行路径与引号参数" do
+    with_p2_tmp do |tmp|
+      spaced_dir = tmp / "Program Files Mock"
+      FileUtils.mkdir_p(spaced_dir)
+      fake_bin = spaced_dir / "mruby.exe"
+      File.write(fake_bin, "", encoding: "UTF-8")
+
+      ::Sebas::Platform::CLI.parse_interpreter_command(fake_bin.to_s).should eq([fake_bin.to_s])
+      ::Sebas::Platform::CLI.parse_interpreter_command(%("#{fake_bin}" --flag "a b")).should eq([fake_bin.to_s, "--flag", "a b"])
+    end
   end
 
   it "不破坏无跨调用 Ruby 状态边界：$ 全局变量跨调用不保留，跨调用仅走批准的 cache_store capability" do

@@ -7,10 +7,13 @@ require "../../plugins/service"
 require "../../plugins/dev_watch"
 require "../../plugins/runner"
 require "../../plugins/benchmark"
+require "../../plugins/config_loader"
+require "../../plugins/lifecycle_actions"
 
-# `sebas plugin` 命令面（M3-WP6，#18；§12.7/§12.10）：pack/dev/validate 为
-# 离线开发命令（不需要 gateway 权限与数据目录）；install/enable/disable/
-# upgrade/activate/rollback/uninstall/list/get 走 PluginService——CLI 与
+# `sebas plugin` 命令面（M3-WP6，#18；§12.7/§12.10；演进 P2，#26）：
+# pack/dev/validate/bench 为离线开发命令（不需要 gateway 权限与数据目录）；
+# install/run-install/enable/disable/upgrade/activate/rollback/uninstall/list/get
+# 走 PluginService（装配真实 LifecycleExecutor 与 PluginConfigLoader）——CLI 与
 # §9 管理面共用同一 service，不绕过 registry/授权直接改运行目录。
 #
 # 数据目录与 gateway 同源解析：SEBAS_HOME → --config 加载 → data_dir。
@@ -26,7 +29,10 @@ module Sebas
           dev <dir>                         开发 watch：改动只影响新调用
           bench <dir> --action <name> [--interpreter <cmd>] [--iterations N] [--warmup N] [--payload JSON]
                                             分解性能测量（启动/解析与加载/handler/capability RTT）
-          install <file>                    安装（默认禁用；同版本异摘要拒绝）
+          install <file> [--approve-capabilities]
+                                            安装（默认禁用；同版本异摘要拒绝）
+          run-install <id> [--version <ver>]
+                                            显式重跑幂等 install 生命周期动作
           enable <id> [--approve-capabilities]
           disable <id>
           upgrade <id> <file>               升级：只新增版本，不动指针/配置/数据
@@ -36,7 +42,7 @@ module Sebas
           list | get <id>
 
         数据目录与 gateway 同源：SEBAS_HOME（缺省 ~/.sebas）→ config 的 gateway.data_dir。
-        pack/validate/dev 纯离线，不需要配置。
+        pack/validate/dev/bench 纯离线，不需要配置。
         TEXT
 
       def run_plugin(args : Array(String)) : Int32
@@ -83,6 +89,7 @@ module Sebas
 
       # 离线分解性能测量（演进 P2，#26；plugin-evolution.md §3.2）：
       # 实测组装、进程启动、脚本解析与依赖加载增量、handler 执行与 capability RTT。
+      # 禁止用 bench 反复触发 install/enable/disable/upgrade 生命周期动作。
       private def plugin_bench(args : Array(String)) : Int32
         dir = args[0]?
         unless dir
@@ -107,16 +114,61 @@ module Sebas
           return 1
         end
         manifest = Plugins::Manifest.parse(File.read(Path[dir] / "manifest.json", encoding: "UTF-8"))
+        if Plugins::LIFECYCLE_ACTIONS.includes?(action_name)
+          STDERR.puts "FAIL: refusing to benchmark lifecycle action '#{action_name}'"
+          return 1
+        end
+        unless manifest.declares_action?(action_name)
+          STDERR.puts "FAIL: plugin '#{manifest.id}' does not declare action '#{action_name}'"
+          return 1
+        end
         loaded = Plugins::LoadedPlugin.new(Path[dir], manifest)
-        runner = Plugins::Runner.new(interpreter.split)
+        runner = Plugins::Runner.new(parse_interpreter_command(interpreter))
         bench = Plugins::PluginBenchmark.new(runner)
         report = bench.measure(loaded, action_name, payload: JSON.parse(payload_json),
           iterations: iterations, warmup: warmup)
         puts report.to_pretty_json
         0
-      rescue e : Plugins::ManifestError | Plugins::RunnerError | JSON::ParseException | ArgumentError | File::Error
+      rescue e : OptionParser::Exception | Plugins::ManifestError | Plugins::MultiFileError | Plugins::RunnerError | Plugins::LifecycleError | JSON::ParseException | ArgumentError | File::Error
         STDERR.puts "FAIL: #{e.message}"
         1
+      end
+
+      # 跨平台解释器命令拆分：若整个字符串指向实际存在的可执行文件（如 Windows
+      # `C:\Program Files\mruby\mruby.exe`），整条保留为单一可执行路径；否则支持
+      # 单/双引号包裹参数（不因路径空格截断）。
+      def parse_interpreter_command(raw : String) : Array(String)
+        trimmed = raw.strip
+        return ["mruby"] if trimmed.empty?
+        return [trimmed] if File.file?(trimmed)
+
+        tokens = [] of String
+        current = String::Builder.new
+        quote : Char? = nil
+        in_token = false
+        trimmed.each_char do |char|
+          if q = quote
+            if char == q
+              quote = nil
+            else
+              current << char
+            end
+          elsif char == '"' || char == '\''
+            quote = char
+            in_token = true
+          elsif char.whitespace?
+            if in_token
+              tokens << current.to_s
+              current = String::Builder.new
+              in_token = false
+            end
+          else
+            current << char
+            in_token = true
+          end
+        end
+        tokens << current.to_s if in_token
+        tokens.empty? ? ["mruby"] : tokens
       end
 
       private def plugin_pack(args : Array(String)) : Int32
@@ -173,9 +225,9 @@ module Sebas
         end
       end
 
-      # 生命周期子命令（install/enable/disable/upgrade/activate/rollback/
-      # uninstall/get）：都需要数据目录。install 的幂等/拒绝语义与验收行
-      # 一致；uninstall 的 purge 必须显式 --yes（非交互确认参数）。
+      # 生命周期子命令（install/run-install/enable/disable/upgrade/activate/
+      # rollback/uninstall/get）：都需要数据目录。install 的幂等/拒绝语义与
+      # 验收行一致；uninstall 的 purge 必须显式 --yes（非交互确认参数）。
       # ameba:disable Metrics/CyclomaticComplexity — 子命令闭集分派，分支即命令面
       private def plugin_lifecycle(args : Array(String)) : Int32
         sub = args.first?
@@ -188,11 +240,13 @@ module Sebas
         confirmed = false
         approve = false
         config_root = nil
+        version_opt : String? = nil
         OptionParser.parse(rest) do |option_parser|
           option_parser.on("--purge", "remove config and data") { purge = true }
           option_parser.on("--yes", "non-interactive confirmation") { confirmed = true }
           option_parser.on("--approve-capabilities", "approve manifest capabilities") { approve = true }
           option_parser.on("--config-root DIR", "reference scan root") { |v| config_root = Path[v] }
+          option_parser.on("--version VER", "target plugin version") { |v| version_opt = v }
           option_parser.on("--data-dir DIR", "override data dir") { |v| set_plugin_data_dir(Path[v]) }
         end
         positional = strip_flags(rest)
@@ -200,8 +254,17 @@ module Sebas
           case sub
           when "install"
             require_positional!(positional, 1)
-            id, version, sha, fresh = service.install(positional[0])
+            id, version, sha, fresh = service.install(positional[0], approve_capabilities: approve)
             puts "#{fresh ? "installed" : "already-installed"} #{id} #{version} sha256=#{sha[0, 12]} (disabled)"
+          when "run-install"
+            require_positional!(positional, 1)
+            outcome = service.run_install_action(positional[0], version: version_opt)
+            if outcome.ok
+              puts "install action ok for #{positional[0]}"
+            else
+              STDERR.puts "FAIL: install action failed (#{outcome.error_code}): #{outcome.error_message}"
+              return 1
+            end
           when "enable"
             require_positional!(positional, 1)
             service.enable(positional[0], approve)
@@ -242,6 +305,9 @@ module Sebas
           end
           0
         end
+      rescue e : OptionParser::Exception
+        STDERR.puts "FAIL: #{e.message}"
+        1
       end
 
       private def require_positional!(positional : Array(String), count : Int32) : Nil
@@ -252,7 +318,7 @@ module Sebas
       end
 
       private def strip_flags(args : Array(String)) : Array(String)
-        value_flags = %w[--data-dir --config-root]
+        value_flags = %w[--data-dir --config-root --version]
         positional = [] of String
         skip = false
         args.each do |item|
@@ -275,29 +341,50 @@ module Sebas
         @@plugin_data_dir = path
       end
 
-      # 数据目录解析：显式 --data-dir（值直接作为数据目录）优先；否则与
-      # gateway 同源（SEBAS_HOME → --config/config.yaml → gateway.data_dir）。
-      # --data-dir 的值不得混入 Config::PathContext 的 --config 语义——
-      # 那会把目录当配置文件读（#18 冒烟实测）。
+      # 数据目录解析与生产服务装配：显式 --data-dir 优先，否则与 gateway 同源；
+      # 装配真实 LifecycleExecutor（解释器来自 config.plugins / SEBAS_PLUGIN_INTERPRETER /
+      # 默认 mruby；config_provider 经 PluginConfigLoader 读取 plugin-config/）。
       private def with_service(args : Array(String), & : Plugins::PluginService -> Int32) : Int32
+        config : Config::Config? = nil
         data_dir = @@plugin_data_dir
         unless data_dir
           explicit = arg_value(args, "--data-dir")
+          ctx = Config::PathContext.resolve(nil, cwd: Path[Dir.current])
+          config = File.exists?(ctx.config_path) ? Config::Loader.load(ctx.config_path, config_dir: ctx.config_dir) : nil
           data_dir = if explicit
                        Path[explicit]
+                     elsif config
+                       ctx.with_data_dir(config.gateway.data_dir).data_dir
                      else
-                       ctx = Config::PathContext.resolve(nil, cwd: Path[Dir.current])
-                       config = File.exists?(ctx.config_path) ? Config::Loader.load(ctx.config_path, config_dir: ctx.config_dir) : nil
-                       config ? ctx.with_data_dir(config.gateway.data_dir).data_dir : ctx.data_dir
+                       ctx.data_dir
                      end
         end
-        yield Plugins::PluginService.new(data_dir)
-      rescue e : Plugins::InstallError | Plugins::MigrationError
+        interp_cmd = resolve_lifecycle_interpreter(config)
+        runner = Plugins::Runner.new(interp_cmd)
+        executor = Plugins::LifecycleExecutor.new(
+          runner,
+          config_provider: ->(plugin_id : String) { Plugins::PluginConfigLoader.load(data_dir, plugin_id) }
+        )
+        yield Plugins::PluginService.new(data_dir, lifecycle: executor)
+      rescue e : Plugins::InstallError | Plugins::MigrationError | Plugins::LifecycleError | Plugins::RunnerError | Plugins::PluginConfigError
         STDERR.puts "FAIL: #{e.message}"
         1
       rescue e : Config::ConfigError
         Log.error { e.message.to_s }
         1
+      end
+
+      private def resolve_lifecycle_interpreter(config : Config::Config?) : Array(String)
+        if env_interp = ENV["SEBAS_PLUGIN_INTERPRETER"]?
+          return parse_interpreter_command(env_interp) unless env_interp.strip.empty?
+        end
+        if cfg = config
+          if interp = cfg.plugins.interpreter
+            args = cfg.plugins.interpreter_args || [] of String
+            return [interp] + args
+          end
+        end
+        ["mruby"]
       end
     end
   end

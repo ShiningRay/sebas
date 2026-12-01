@@ -14,6 +14,7 @@ require "../../plugins/dispatch"
 require "../../plugins/hook_bus"
 require "../../plugins/capabilities"
 require "../../plugins/cache_store"
+require "../../plugins/config_loader"
 
 # 插件面装配（M3-WP4，#16；design.md §12）：gateway 启动/热更新时扫描
 # plugins.dir，runner+派发接线，非生命周期 action 注册进宿主工具面
@@ -90,6 +91,11 @@ module Sebas
             config.plugins.cpu_seconds)
           runner = ::Sebas::Plugins::Runner.new([interpreter] + args, limits: limits)
           dispatch = ::Sebas::Plugins::Dispatch.new(registry, runner)
+          data_dir = @data_dir
+          plugin_config_provider = ->(plugin_id : String) {
+            ::Sebas::Plugins::PluginConfigLoader.load(data_dir, plugin_id)
+          }
+          dispatch.config_provider = plugin_config_provider
 
           # hook 订阅链装配（M3-WP5，#17）：逐插件逐 hook 订阅；敏感批准缺失/
           # 重复/未知钩子按单插件单订阅 fail-logged 跳过，不炸 gateway 装配
@@ -128,12 +134,10 @@ module Sebas
           cache_store.register_capabilities(
             caps,
             version_provider: ->(plugin_id : String) { registry.plugin(plugin_id).try(&.manifest.version) || "0.0.0" },
-            config_provider: ->(_plugin_id : String) { JSON::Any.new({} of String => JSON::Any) }
+            config_provider: plugin_config_provider
           )
-          runner.capability_handler = ->(plugin : ::Sebas::Plugins::LoadedPlugin, capability : String, params : JSON::Any, replay_key : String?) do
-            # scope 注入（§12.10）：身份由宿主合成，插件传参仅 params
-            caps.dispatch(plugin.id, capability, params,
-              JSON.parse(%({"plugin_id": #{plugin.id.inspect}})), replay_key)
+          runner.context_capability_handler = ->(plugin : ::Sebas::Plugins::LoadedPlugin, capability : String, params : JSON::Any, req_ctx : JSON::Any, replay_key : String?) do
+            caps.dispatch(plugin.id, capability, params, build_capability_context(plugin.id, req_ctx), replay_key)
           end
 
           @plugin_dispatch = dispatch
@@ -147,6 +151,21 @@ module Sebas
           @plugin_tool_names = [] of String
           @hook_bus = ::Sebas::Plugins::HookBus.disabled # 注入点一致：hook 门面随工具面同代停用
           false
+        end
+
+        # scope 注入（§12.10）：plugin_id 恒由宿主覆盖，并只白名单透传宿主
+        # 原始 request.context 中的 agent_id/account_id/session_key 身份字段。
+        private def build_capability_context(plugin_id : String, req_ctx : JSON::Any) : JSON::Any
+          host_ctx = {} of String => JSON::Any
+          if raw_ctx = req_ctx.as_h?
+            {"agent_id", "account_id", "session_key"}.each do |field|
+              if val = raw_ctx[field]?.try(&.as_s?)
+                host_ctx[field] = JSON::Any.new(val) unless val.empty?
+              end
+            end
+          end
+          host_ctx["plugin_id"] = JSON::Any.new(plugin_id)
+          JSON::Any.new(host_ctx)
         end
 
         # gateway 生命周期 hook 触发（M3-WP5，#17）：单行门面，保 gateway.cr

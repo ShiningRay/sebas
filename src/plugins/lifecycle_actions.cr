@@ -7,7 +7,8 @@ require "./runner"
 #
 # 四项生命周期动作均由宿主在明确节点显式触发，绝不由 hook 隐式触发，也不在
 # validate/pack 阶段执行：
-# - install：只准备插件自有数据/schema，必须幂等，失败不回滚包安装（留在 disabled）；
+# - install：只准备插件自有数据/schema，必须幂等，严格受 approved_capabilities 约束，
+#   失败不回滚包安装（留在 disabled）；
 # - enable：验证配置与宿主 driver、准备运行时必要状态，失败不激活（保旧版）；
 # - disable：尽力停止新任务、释放自有逻辑资源，失败不阻断禁用；
 # - upgrade：与 active 指针切换同事务（由 MigrationCoordinator 排空+检查点），失败保旧。
@@ -25,8 +26,8 @@ module Sebas
     class LifecycleExecutor
       getter runner : Runner
       property config_provider : (String -> JSON::Any)?
-      # 可用宿主 driver 集合提供器（用于 enable 前校验 manifest 声明的 capability
-      # 是否均有已登记 driver；nil 表示宿主未启用该预检，保持向后兼容）。
+      # 可用宿主 driver 集合提供器（用于 enable/activate 前校验 manifest 声明的
+      # capability 是否均有已登记 driver；nil 表示未启用该预检，保持向后兼容）。
       property available_drivers : (-> Set(String))?
 
       def initialize(@runner : Runner,
@@ -34,7 +35,7 @@ module Sebas
                      @available_drivers : (-> Set(String))? = nil)
       end
 
-      # enable 预检：校验配置与宿主 driver。任一项不满足即抛 LifecycleError，
+      # enable/activate 预检：校验配置与宿主 driver。任一项不满足即抛 LifecycleError，
       # 阻止指针切换与激活（§3.1 enable：失败不激活）。
       def preflight_enable!(plugin : LoadedPlugin) : JSON::Any
         config = config_for(plugin.id)
@@ -50,12 +51,14 @@ module Sebas
         config
       end
 
-      # 显式执行生命周期动作。若插件 manifest 未声明该动作，视为 no-op 成功
-      # （向后兼容未声明生命周期动作的既有插件）。
+      # 显式执行生命周期动作。approved_capabilities 默认空集（fail-closed）：
+      # 未经宿主批准的 capability 一律在 Runner#dispatch_capability 拒绝，避免
+      # 未启用/未审查包在 install/upgrade 节点调用宿主 driver。
       def execute(plugin : LoadedPlugin, action : String,
                   payload : JSON::Any = JSON::Any.new({} of String => JSON::Any),
                   idempotency_key : String? = nil,
-                  config : JSON::Any? = nil) : CallOutcome
+                  config : JSON::Any? = nil,
+                  approved_capabilities : Array(String) = [] of String) : CallOutcome
         unless LIFECYCLE_ACTIONS.includes?(action)
           raise LifecycleError.new("invalid_lifecycle_action",
             "action '#{action}' is not a lifecycle action (#{LIFECYCLE_ACTIONS.join(", ")})")
@@ -81,7 +84,7 @@ module Sebas
           config: resolved_config,
           idempotency_key: idempotency_key,
         )
-        @runner.call(plugin, request)
+        @runner.call(plugin, request, approved_capabilities: approved_capabilities)
       end
 
       private def config_for(plugin_id : String) : JSON::Any
@@ -94,7 +97,7 @@ module Sebas
       end
 
       # manifest.config_schema 基础校验（§12.6 格式：顶层字段 → {type, required}）：
-      # 验证必填字段存在与 JSON 原语类型匹配，缺项或类型不符即拒绝 enable。
+      # 验证必填字段存在与 JSON 原语类型匹配，缺项、类型不符或未知类型名即拒绝激活。
       private def validate_config_against_schema!(manifest : Manifest, config : JSON::Any) : Nil
         schema = manifest.config_schema
         return unless schema
@@ -135,7 +138,7 @@ module Sebas
         when "boolean" then raw.is_a?(Bool)
         when "object"  then raw.is_a?(Hash)
         when "array"   then raw.is_a?(Array)
-        else                true
+        else                false
         end
       end
     end

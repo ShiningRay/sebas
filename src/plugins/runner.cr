@@ -103,12 +103,17 @@ module Sebas
       # 调用 = 装配缺口，按结构化错误回给插件（不炸进程）。
       setter capability_handler : (LoadedPlugin, String, JSON::Any, String? -> JSON::Any)?
       getter capability_handler : (LoadedPlugin, String, JSON::Any, String? -> JSON::Any)?
+      # 带宿主原始 context 的 capability 装配点（演进 P2，#26）：供 GatewayPlugins
+      # 透传 agent_id/account_id/session_key 等可信身份（优先于四参数版本）。
+      setter context_capability_handler : (LoadedPlugin, String, JSON::Any, JSON::Any, String? -> JSON::Any)?
+      getter context_capability_handler : (LoadedPlugin, String, JSON::Any, JSON::Any, String? -> JSON::Any)?
 
       def initialize(@interpreter : Array(String), @global_timeout_ms : Int64 = 10_000i64,
                      @limits : ResourceLimits? = nil)
       end
 
-      def call(plugin : LoadedPlugin, request : Protocol::Request) : CallOutcome
+      def call(plugin : LoadedPlugin, request : Protocol::Request,
+               approved_capabilities : Array(String)? = nil) : CallOutcome
         started = Time.instant
         source = begin
           File.read(plugin.entry_file)
@@ -122,7 +127,8 @@ module Sebas
         run_plugin(plugin, request, program_path, started,
           compose_ms: compose_ms,
           lib_file_count: lib_file_count,
-          program_bytes: program.bytesize)
+          program_bytes: program.bytesize,
+          approved_capabilities: approved_capabilities)
       ensure
         File.delete(program_path) if program_path && File.exists?(program_path)
       end
@@ -167,7 +173,8 @@ module Sebas
       private def run_plugin(plugin : LoadedPlugin, request : Protocol::Request,
                              program_path : Path, started : Time::Instant,
                              compose_ms : Float64, lib_file_count : Int32,
-                             program_bytes : Int32) : CallOutcome
+                             program_bytes : Int32,
+                             approved_capabilities : Array(String)? = nil) : CallOutcome
         spawn_started = Time.instant
         command = interpreter.first?
         raise RunnerError.new("interpreter command is empty") unless command
@@ -211,6 +218,7 @@ module Sebas
             return exchange_frames(process, plugin, request, started,
               compose_ms: compose_ms, spawn_started: spawn_started,
               lib_file_count: lib_file_count, program_bytes: program_bytes,
+              approved_capabilities: approved_capabilities,
               job_terminate: -> { handle.terminate_and_close_once?; true })
           ensure
             handle.terminate_and_close_once? # 终态统一收口：恰好一次终止+关闭
@@ -218,7 +226,8 @@ module Sebas
         {% end %}
         exchange_frames(process, plugin, request, started,
           compose_ms: compose_ms, spawn_started: spawn_started,
-          lib_file_count: lib_file_count, program_bytes: program_bytes)
+          lib_file_count: lib_file_count, program_bytes: program_bytes,
+          approved_capabilities: approved_capabilities)
       end
 
       # spawn 命令合成：limits 存在时 POSIX 以 ulimit 包装（-v 虚存 KB /
@@ -273,6 +282,7 @@ module Sebas
                                   request : Protocol::Request, started : Time::Instant,
                                   compose_ms : Float64, spawn_started : Time::Instant,
                                   lib_file_count : Int32, program_bytes : Int32,
+                                  approved_capabilities : Array(String)? = nil,
                                   job_terminate : Proc(Bool)? = nil) : CallOutcome
         duration = -> { (Time.instant - started).total_milliseconds.to_i64 }
         diagnostics = StderrDrainer.new(process.error)
@@ -353,7 +363,7 @@ module Sebas
                 break
               end
               cap_started = Time.instant
-              reply = dispatch_capability(plugin, frame, request)
+              reply = dispatch_capability(plugin, frame, request, approved_capabilities)
               process.input << Protocol.capability_result(frame.call_id, reply.ok,
                 reply.value, reply.error_code, reply.error_message) << "\n"
               process.input.flush
@@ -429,7 +439,13 @@ module Sebas
                                 capability_calls : Int32, lib_file_count : Int32,
                                 program_bytes : Int32) : CallMetrics
         now = Time.instant
-        startup_ms = registered_at ? (registered_at - request_sent_at).total_milliseconds : 0.0
+        # 注册前崩溃/超时（registered_at 为 nil）：将 (loop_ended_at - request_sent_at)
+        # 完整归入 startup_and_load_ms，避免异常路径启动耗时失真归零。
+        startup_ms = if registered_at
+                       (registered_at - request_sent_at).total_milliseconds
+                     else
+                       (loop_ended_at - request_sent_at).total_milliseconds
+                     end
         handler_wall = if registered_at && result_at
                          (result_at - registered_at).total_milliseconds
                        elsif registered_at
@@ -438,7 +454,10 @@ module Sebas
                          0.0
                        end
         handler_ms = {handler_wall - capability_rtt_ms, 0.0}.max
-        teardown_ms = {(now - loop_ended_at).total_milliseconds, 0.0}.max
+        # 正常收到 result 后，audit_late_frames 至 process.wait 均属收尾开销，
+        # 以 result_at 为起点避免丢弃 (loop_ended_at - result_at) 审计时段。
+        teardown_start = result_at || loop_ended_at
+        teardown_ms = {(now - teardown_start).total_milliseconds, 0.0}.max
         total_ms = {(now - started).total_milliseconds, 0.0}.max
         CallMetrics.new(
           compose_ms: compose_ms.round(3),
@@ -455,21 +474,33 @@ module Sebas
       end
 
       private def dispatch_capability(plugin : LoadedPlugin, frame : Protocol::CapabilityCallFrame,
-                                      request : Protocol::Request) : CallOutcome
-        # capability 未声明 = 越权：宿主直接拒绝，不调用 driver（§12.2 双重授权）
+                                      request : Protocol::Request,
+                                      approved_capabilities : Array(String)? = nil) : CallOutcome
+        # capability 未声明或不在宿主授权快照内 = 越权：宿主直接拒绝，不调用 driver（§12.2 双重授权）
         unless plugin.manifest.declares_capability?(frame.capability)
           Log.warn { "capability not authorized: plugin=#{plugin.id} capability=#{frame.capability}" }
           return CallOutcome.error("capability_not_authorized",
             "capability '#{frame.capability}' is not declared in manifest", 0)
         end
-        handler = @capability_handler
-        unless handler
-          return CallOutcome.error("capability_driver_missing",
-            "no capability driver assembled for '#{frame.capability}'", 0)
+        if approved = approved_capabilities
+          unless approved.includes?(frame.capability)
+            Log.warn { "capability not approved: plugin=#{plugin.id} capability=#{frame.capability}" }
+            return CallOutcome.error("capability_not_authorized",
+              "capability '#{frame.capability}' is not in approved capabilities snapshot", 0)
+          end
         end
+        ctx_handler = @context_capability_handler
+        handler = @capability_handler
+        params = frame.params || JSON::Any.new(nil)
         # 请求级幂等键（task 重放身份）透传 driver——重放 memo 在生产装配生效
-        value = handler.call(plugin, frame.capability, frame.params || JSON::Any.new(nil),
-          request.idempotency_key)
+        value = if ctx_handler
+                  ctx_handler.call(plugin, frame.capability, params, request.context, request.idempotency_key)
+                elsif handler
+                  handler.call(plugin, frame.capability, params, request.idempotency_key)
+                else
+                  return CallOutcome.error("capability_driver_missing",
+                    "no capability driver assembled for '#{frame.capability}'", 0)
+                end
         CallOutcome.success(value, 0)
       rescue ex : ::Exception
         Log.error(exception: ex) { "capability dispatch failed: plugin=#{plugin.id} capability=#{frame.capability}" }

@@ -6,14 +6,14 @@ require "./migration"
 require "./lifecycle_actions"
 require "./cache_store"
 
-# 插件生命周期统一命令面（M3-WP6，#18；§12.10）：CLI 与管理面共用同一
-# service，不允许 CLI 绕过 registry/授权直接改运行目录。提供
-# validate/pack/install/enable/disable/activate/rollback/upgrade/uninstall
-# 与 list/get；pack/dev 为离线开发命令，不需要 gateway 权限。
+# 插件生命周期统一命令面（M3-WP6，#18；§12.10；演进 P2，#26）：CLI 与管理面
+# 共用同一 service，不允许 CLI 绕过 registry/授权直接改运行目录。提供
+# validate/pack/install/run-install/enable/disable/activate/rollback/upgrade/
+# uninstall 与 list/get；pack/dev/bench 为离线开发命令，不需要 gateway 权限。
 #
 # 路径约定（§12.6）：data_dir 为根——plugins/（代码+registry）、
-# plugin-config/<id>/（用户配置，升级不覆盖）、plugin-data/<id>/（状态，
-# 卸载默认保留）。
+# plugin-config/<id>.yaml（或 <id>/，用户配置，升级不覆盖）、
+# plugin-data/<id>/（状态，卸载默认保留）。
 module Sebas
   module Plugins
     class PluginService
@@ -34,23 +34,27 @@ module Sebas
       end
 
       # 安装透传（默认禁用；幂等/同版本异摘要拒绝语义在 Installer）。
-      # 演进 P2（#26；§12.3 / §3.1）：包落盘后若配置了 lifecycle 执行器且
-      # manifest 声明 install 动作，则显式触发幂等 install action；action 失败
-      # 不回滚包安装，包保持 disabled 状态，结果留存于 last_lifecycle_outcome。
-      def install(path : String | Path) : {String, String, String, Bool}
+      # 演进 P2（#26；§12.3 / §3.1）：包落盘为 disabled 后，若配置了 lifecycle
+      # 执行器且 manifest 声明 install 动作，则显式触发幂等 install action；
+      # 严格按当前 approved_capabilities 快照执行（新装未批准即空集，绝不向
+      # 未审查包放行宿主 driver）；action 失败不回滚包安装，包保持 disabled。
+      def install(path : String | Path, approve_capabilities : Bool = false) : {String, String, String, Bool}
         id, version, sha, fresh = installer.install(path)
-        if fresh && (executor = @lifecycle)
-          loaded = loaded_version(id, version)
-          if loaded.manifest.declares_action?("install")
-            @last_lifecycle_outcome = run_best_effort_lifecycle(executor, loaded, "install",
-              idempotency_key: "lifecycle:install:#{id}:#{version}:#{sha}")
-          end
+        loaded = loaded_version(id, version)
+        if approve_capabilities && !loaded.manifest.capabilities_list.empty?
+          installer.approve(id, loaded.manifest.capabilities_list)
+        end
+        if fresh && (executor = @lifecycle) && loaded.manifest.declares_action?("install")
+          approved = installer.registry[id]?.try(&.approved_capabilities) || [] of String
+          @last_lifecycle_outcome = run_best_effort_lifecycle(executor, loaded, "install",
+            idempotency_key: "lifecycle:install:#{id}:#{version}:#{sha}",
+            approved_capabilities: approved)
         end
         {id, version, sha, fresh}
       end
 
-      # 显式重跑幂等 install 生命周期动作（适用于 install 首次失败后重试或
-      # 补跑，§12.3：外部效应不属于包安装）。
+      # 显式重跑幂等 install 生命周期动作（适用于安装后补批 capability 再跑，
+      # 或首次失败后重试，§12.3：外部效应不属于包安装）。
       def run_install_action(id : String, version : String? = nil) : CallOutcome
         executor = @lifecycle || raise InstallError.new("lifecycle executor not configured")
         rec = installer.registry[id]?
@@ -60,7 +64,8 @@ module Sebas
         info = rec.versions[target_ver]? || raise InstallError.new("version #{target_ver} not installed")
         loaded = loaded_version(id, target_ver)
         outcome = executor.execute(loaded, "install",
-          idempotency_key: "lifecycle:install:#{id}:#{target_ver}:#{info.sha256}")
+          idempotency_key: "lifecycle:install:#{id}:#{target_ver}:#{info.sha256}",
+          approved_capabilities: rec.approved_capabilities)
         @last_lifecycle_outcome = outcome
         outcome
       end
@@ -80,22 +85,37 @@ module Sebas
         installer.upgrade(id, path)
       end
 
-      # activate：换指针的唯一入口（§12.5/§12.8）。数据 schema 兼容性与
-      # 演进 P2 upgrade 生命周期动作在此同事务裁决（§3.1 upgrade：配置/数据
-      # 迁移与 active 指针切换同事务，失败保旧）：关闸排空 → 检查点 →
-      # 迁移/upgrade 动作 → 校验 → 换指针 → 解封 → 失效旧版缓存。
+      # activate：换指针的唯一入口（§12.5/§12.8）。
+      # 前置闸（全部在进入数据迁移与 upgrade 动作之前完成，杜绝未授权执行或
+      # 「数据已迁移、指针未换」分裂态）：
+      #   1. 目标版本必须已安装；
+      #   2. 目标版本声明的全部 capability 必须已在 approved_capabilities 内；
+      #   3. 若配置了 lifecycle 执行器，先过 config_schema + driver 预检。
+      # 仅在真升级（target > current）时执行 upgrade 生命周期动作；rollback 或
+      # 同版本重复 activate 不误触 upgrade。disabled 态直接 activate 且声明了
+      # enable 动作时先执行 enable 动作，失败不激活。
       def activate(id : String, version : String,
                    migration : Proc(Path, Bool)? = nil) : NamedTuple(
         activated: Bool, migrated: Bool, restored: Bool)
         installer_handle = installer
         rec = installer_handle.registry[id]?
         raise InstallError.new("plugin not installed: #{id}") if rec.nil?
+        raise InstallError.new("version #{version} not installed") unless rec.versions[version]?
+
         target = installer_handle.version_manifest(id, version)
+        unapproved = target.capabilities_list - rec.approved_capabilities
+        raise InstallError.new("unapproved capabilities for #{version}: #{unapproved.join(", ")}") if unapproved.present?
+
+        loaded_target = loaded_version(id, version)
+        preflight_config = run_activate_preflight!(loaded_target)
         current = rec.active_version
 
         coordinator = MigrationCoordinator.new(plugin_data_dir(id))
         migrated, restored = run_activate_transaction(
-          installer_handle, coordinator, id, current, version, target, migration)
+          installer_handle, coordinator, id, current, version, target,
+          rec.approved_capabilities, migration)
+
+        run_enable_before_activate!(rec, loaded_target, preflight_config, coordinator, migrated)
 
         begin
           installer_handle.activate(id, version)
@@ -108,47 +128,6 @@ module Sebas
         coordinator.unseal if migrated
         @cache_store.try(&.invalidate_plugin(id))
         {activated: true, migrated: migrated, restored: restored}
-      end
-
-      private def run_activate_transaction(installer_handle : Installer,
-                                           coordinator : MigrationCoordinator,
-                                           id : String, current : String?,
-                                           version : String, target : Manifest,
-                                           migration : Proc(Path, Bool)?) : {Bool, Bool}
-        return {false, false} unless current
-        current_schema = installer_handle.version_manifest(id, current).data_schema || 0
-        target_schema = target.data_schema || 0
-        executor = @lifecycle
-        run_upgrade_action = !executor.nil? && target.declares_action?("upgrade")
-        return {false, false} unless target_schema > current_schema || run_upgrade_action
-
-        result = coordinator.migrate do |data_path|
-          next false if migration && !migration.call(data_path)
-          if run_upgrade_action && executor
-            next execute_upgrade_action(executor, id, current, version, current_schema, target_schema)
-          end
-          true
-        end
-        unless result.migrated
-          raise MigrationError.new("migration failed; data restored from checkpoint; old version stays active (#{id} #{version} not activated)")
-        end
-        {result.migrated, result.restored}
-      end
-
-      private def execute_upgrade_action(executor : LifecycleExecutor, id : String,
-                                         current : String, version : String,
-                                         current_schema : Int32, target_schema : Int32) : Bool
-        upgrade_payload = JSON.parse({
-          from_version:     current,
-          to_version:       version,
-          from_data_schema: current_schema,
-          to_data_schema:   target_schema,
-        }.to_json)
-        outcome = executor.execute(loaded_version(id, version), "upgrade",
-          payload: upgrade_payload,
-          idempotency_key: "lifecycle:upgrade:#{id}:#{current}->#{version}")
-        @last_lifecycle_outcome = outcome
-        outcome.ok
       end
 
       def rollback(id : String, version : String) : NamedTuple(activated: Bool, migrated: Bool, restored: Bool)
@@ -166,22 +145,27 @@ module Sebas
         activate(id, version)
       end
 
-      # 显式启用（§12.7 / 演进 P2 §3.1）：校验配置与宿主 driver，若声明 enable
-      # 动作则在切指针前执行——任一失败即抛 InstallError、不激活且保持旧态。
+      # 显式启用（§12.7 / 演进 P2 §3.1）：重复 enable 幂等短路；否则校验能力
+      # 批准、config_schema 与宿主 driver，再执行 enable 动作——任一失败即抛
+      # InstallError、不激活且保持旧态。
       def enable(id : String, approve_new_capabilities : Bool = false) : Nil
+        rec = installer.registry[id]?
+        raise InstallError.new("plugin not installed: #{id}") if rec.nil?
+        raise InstallError.new("plugin has no versions: #{id}") if rec.version_list.empty?
+        target_ver = rec.active_version || rec.version_list.last
+        # §12.3：重复 enable 幂等，已启用同版本直接短路，不重跑 enable 动作
+        return if rec.enabled? && rec.active_version == target_ver
+
         if executor = @lifecycle
-          rec = installer.registry[id]?
-          raise InstallError.new("plugin not installed: #{id}") if rec.nil?
-          raise InstallError.new("plugin has no versions: #{id}") if rec.version_list.empty?
-          target_ver = rec.active_version || rec.version_list.last
           loaded = loaded_version(id, target_ver)
-          ensure_capabilities_approved_for_enable!(rec, loaded.manifest, approve_new_capabilities)
+          effective_approved = resolve_approved_for_enable!(rec, loaded.manifest, approve_new_capabilities)
           begin
             config = executor.preflight_enable!(loaded)
             if loaded.manifest.declares_action?("enable")
               outcome = executor.execute(loaded, "enable",
                 idempotency_key: "lifecycle:enable:#{id}:#{target_ver}",
-                config: config)
+                config: config,
+                approved_capabilities: effective_approved)
               @last_lifecycle_outcome = outcome
               unless outcome.ok
                 raise InstallError.new("enable lifecycle action failed (#{outcome.error_code}): #{outcome.error_message}")
@@ -199,15 +183,17 @@ module Sebas
         installer.approve(id, capabilities)
       end
 
-      # 禁用（§12.9 / 演进 P2 §3.1）：尽力触发 disable 动作释放自有逻辑资源，
-      # 动作失败不阻断宿主禁用；随后摘除指针并失效本插件缓存。
+      # 禁用（§12.9 / 演进 P2 §3.1）：已禁用时幂等短路；活动插件尽力触发
+      # disable 动作释放自有逻辑资源，动作失败不阻断宿主禁用；随后摘除指针
+      # 并失效本插件缓存。
       def disable(id : String) : Nil
-        if executor = @lifecycle
-          if (rec = installer.registry[id]?) && (active_ver = rec.active_version)
+        if (executor = @lifecycle) && (rec = installer.registry[id]?)
+          if rec.enabled? && (active_ver = rec.active_version)
             loaded = loaded_version(id, active_ver)
             if loaded.manifest.declares_action?("disable")
               @last_lifecycle_outcome = run_best_effort_lifecycle(executor, loaded, "disable",
-                idempotency_key: "lifecycle:disable:#{id}:#{active_ver}")
+                idempotency_key: "lifecycle:disable:#{id}:#{active_ver}",
+                approved_capabilities: rec.approved_capabilities)
             end
           end
         end
@@ -241,9 +227,91 @@ module Sebas
         if purge
           FileUtils.rm_rf(config_dir(id)) if Dir.exists?(config_dir(id))
           FileUtils.rm_rf(plugin_data_dir(id)) if Dir.exists?(plugin_data_dir(id))
+          single_cfg = @data_dir / "plugin-config" / "#{id}.yaml"
+          File.delete(single_cfg) if File.exists?(single_cfg)
           purged = true
         end
         {removed_code: true, purged: purged, references: refs}
+      end
+
+      private def run_activate_preflight!(loaded : LoadedPlugin) : JSON::Any?
+        executor = @lifecycle
+        return unless executor
+        executor.preflight_enable!(loaded)
+      rescue e : LifecycleError
+        raise InstallError.new("activate preflight failed (#{e.code}): #{e.message}")
+      end
+
+      private def run_activate_transaction(installer_handle : Installer,
+                                           coordinator : MigrationCoordinator,
+                                           id : String, current : String?,
+                                           version : String, target : Manifest,
+                                           approved_capabilities : Array(String),
+                                           migration : Proc(Path, Bool)?) : {Bool, Bool}
+        return {false, false} unless current
+        current_schema = installer_handle.version_manifest(id, current).data_schema || 0
+        target_schema = target.data_schema || 0
+        run_upgrade_action = should_run_upgrade_action?(current, version, target)
+        return {false, false} unless target_schema > current_schema || run_upgrade_action
+
+        result = coordinator.migrate do |data_path|
+          next false if migration && !migration.call(data_path)
+          next true unless run_upgrade_action
+          execute_upgrade_action(id, current, version, current_schema, target_schema, approved_capabilities)
+        end
+        unless result.migrated
+          raise MigrationError.new("migration failed; data restored from checkpoint; old version stays active (#{id} #{version} not activated)")
+        end
+        {result.migrated, result.restored}
+      end
+
+      private def should_run_upgrade_action?(current : String, target_ver : String, target : Manifest) : Bool
+        !@lifecycle.nil? && upgrade_version?(current, target_ver) && target.declares_action?("upgrade")
+      end
+
+      private def upgrade_version?(current : String, target : String) : Bool
+        SemanticVersion.parse(target) > SemanticVersion.parse(current)
+      rescue ArgumentError
+        false
+      end
+
+      private def execute_upgrade_action(id : String, current : String, version : String,
+                                         current_schema : Int32, target_schema : Int32,
+                                         approved_capabilities : Array(String)) : Bool
+        executor = @lifecycle
+        return true unless executor
+        upgrade_payload = JSON.parse({
+          from_version:     current,
+          to_version:       version,
+          from_data_schema: current_schema,
+          to_data_schema:   target_schema,
+        }.to_json)
+        outcome = executor.execute(loaded_version(id, version), "upgrade",
+          payload: upgrade_payload,
+          idempotency_key: "lifecycle:upgrade:#{id}:#{current}->#{version}",
+          approved_capabilities: approved_capabilities)
+        @last_lifecycle_outcome = outcome
+        outcome.ok
+      end
+
+      private def run_enable_before_activate!(rec : PluginRecord, loaded_target : LoadedPlugin,
+                                              preflight_config : JSON::Any?,
+                                              coordinator : MigrationCoordinator,
+                                              migrated : Bool) : Nil
+        executor = @lifecycle
+        return unless executor
+        return if rec.enabled?
+        return unless loaded_target.manifest.declares_action?("enable")
+
+        outcome = executor.execute(loaded_target, "enable",
+          idempotency_key: "lifecycle:enable:#{loaded_target.id}:#{loaded_target.manifest.version}",
+          config: preflight_config,
+          approved_capabilities: rec.approved_capabilities)
+        @last_lifecycle_outcome = outcome
+        unless outcome.ok
+          coordinator.hold_for_activation if migrated
+          raise InstallError.new("enable lifecycle action failed (#{outcome.error_code}): #{outcome.error_message}")
+        end
       end
 
       private def loaded_version(id : String, version : String) : LoadedPlugin
@@ -252,21 +320,26 @@ module Sebas
         LoadedPlugin.new(version_dir, manifest)
       end
 
-      private def ensure_capabilities_approved_for_enable!(rec : PluginRecord, manifest : Manifest,
-                                                           approve_new_capabilities : Bool) : Nil
-        previous = rec.active_version
-        return if previous.nil?
-        prev_caps = rec.versions[previous]?.try(&.capabilities) || [] of String
-        new_caps = manifest.capabilities_list - prev_caps
-        unapproved = new_caps - rec.approved_capabilities
+      private def resolve_approved_for_enable!(rec : PluginRecord, manifest : Manifest,
+                                               approve_new_capabilities : Bool) : Array(String)
+        # 首装首次 enable（无 active 且无历史批准记录）：与 installer.enable 口径一致，
+        # manifest 声明集合即首次审查起点；非首装且含未批准项须显式批准。
+        if rec.active_version.nil? && rec.approved_capabilities.empty?
+          return manifest.capabilities_list
+        end
+        unapproved = manifest.capabilities_list - rec.approved_capabilities
         if !unapproved.empty? && !approve_new_capabilities
           raise InstallError.new("unapproved capabilities: #{unapproved.join(", ")}; approve explicitly")
         end
+        (rec.approved_capabilities + manifest.capabilities_list).uniq
       end
 
       private def run_best_effort_lifecycle(executor : LifecycleExecutor, loaded : LoadedPlugin,
-                                            action : String, idempotency_key : String) : CallOutcome
-        outcome = executor.execute(loaded, action, idempotency_key: idempotency_key)
+                                            action : String, idempotency_key : String,
+                                            approved_capabilities : Array(String)) : CallOutcome
+        outcome = executor.execute(loaded, action,
+          idempotency_key: idempotency_key,
+          approved_capabilities: approved_capabilities)
         unless outcome.ok
           Log.warn { "lifecycle #{action} failed (non-blocking): plugin=#{loaded.id} code=#{outcome.error_code} msg=#{outcome.error_message}" }
         end
