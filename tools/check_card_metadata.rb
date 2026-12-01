@@ -72,6 +72,12 @@ class CheckCardMetadata
       @problems << "缺 Automation 块（工作包必须携带 order/external 元数据）"
     else
       check_shape(block)
+      # 覆盖性校验（#381 第 2 条）必须接在主入口上：只定义不调用等于死代码，
+      # 建卡期拦不住「改 src/ 未声明 spec/」这类必然被 verify --pre 打回的配置。
+      # 先过 legal_scope? 再调：normalize 对非法值上抛 InvalidPlan，而非法
+      # scope 已由 check_shape 记为 problem——这里不能因同一处输入让脚本崩溃，
+      # 否则一条问题卡会让整次自检变成异常栈而不是可读的问题清单。
+      check_scope_coverage(block) if legal_scope?(block["scope"])
       check_kind(kind_labels, owner, name)
       check_edges(owner, name)
     end
