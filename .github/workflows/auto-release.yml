@@ -102,7 +102,28 @@ jobs:
             echo "::error::Maintainer must complete m-gate verification before dispatching a minor release."
             exit 1
           fi
-          if grep -q '阻断.*未实测\|未实测.*阻断' "$gate_file"; then
+          # 「未实测阻断」探测（两轮加固后口径）：
+          # ① 先还原双重否定（「不能/不可/并非/不是 不阻断」= 断言阻断），再剥掉
+          #    单重否定（不/不会/不再/不应/不得/不构成/不视为/不算/无/未 + 阻断）
+          #    ——「未实测项……不阻断发版」的结论句不再误判（2026-12-01 v0.3.0
+          #    minor run 46707984269 的误报），双重否定仍拦截。
+          # ② 用 grep -c 完整计数而不是 grep -q：-q 命中即退会经 SIGPIPE 截断
+          #    上游 sed，在 pipefail 下把「命中」翻成非零、跳过拒绝分支；-c 读
+          #    完整输入无此问题。执行错误（rc≥2、计数为空或 sed 报错）一律
+          #    fail-closed 拒绝发版。
+          set +e
+          err_file=$(mktemp)
+          hits=$(sed -E 's/(不能|不可|并非|不是)不阻断/阻断/g; s/(不(会|再|应|得|构成|视为|算)?|无|未)阻断//g' "$gate_file" 2>"$err_file" \
+            | grep -c '阻断.*未实测\|未实测.*阻断')
+          probe_rc=$?
+          sed_err=$(cat "$err_file")
+          rm -f "$err_file"
+          set -e
+          if [ "$probe_rc" -ge 2 ] || [ -z "${hits:-}" ] || [ -n "$sed_err" ]; then
+            echo "::error::m-gate probe execution failed; refusing release (fail-closed)"
+            exit 1
+          fi
+          if [ "$hits" -gt 0 ]; then
             echo "::error::m-gate contains unverified blockers. Resolve them before releasing."
             exit 1
           fi
