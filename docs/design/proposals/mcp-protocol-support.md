@@ -98,8 +98,8 @@ mcp:
     filesystem:
       enabled: true
       transport: stdio
-      command: npx
-      args: ["-y", "@modelcontextprotocol/server-filesystem", "/work"]
+      command: mcp-server-filesystem
+      args: ["/work"]
       cwd: /work
       env: { LANG: C.UTF-8 }
       timeout_ms: 30000
@@ -224,7 +224,7 @@ disabled → connecting → ready ⇄ degraded → stopped
 - `mcp.<server>.prompt.list`
 - `mcp.<server>.prompt.get`
 
-`resource.read` 只读当前 client 已发现的 URI；`prompt.get` 返回消息模板，不自动执行。资源正文与 prompt 内容均按外部不可信文本处理，并受 session/account scope 与字节上限约束。
+`resource.read` 可读取当前 client 已发现的具体 URI，或由已发现 resource template 展开且仍通过 session/account scope 检查的 URI；两种都受字节上限约束。`prompt.get` 返回消息模板，不自动执行。资源正文与 prompt 内容均按外部不可信文本处理。
 
 ## 9. MCP Server Facade
 
