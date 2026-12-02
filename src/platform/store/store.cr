@@ -632,6 +632,10 @@ module Sebas
       # v6（M6.1-WP1）：外部日历/TODO 只读镜像与 ExternalLink 四表（EXTERNAL_MIRROR_SCHEMA_V6）。
       # v7（M6.2-WP1）：external_mirror_instances 追加 wall_end 列（全天/浮动时间结束边界，
       # 供观测窗交集判定消费；只追加不修改已合入 main 的 v6，遵循 §6.6）。
+      # v8（M6.6-WP2）：session_batches 追加可空 dispatched_at / settled_at 列（批次阶段
+      # 墙钟，runtime-benchmark.md §3.1：Queued→Running 写 dispatched_at、Running→
+      # Done/Failed 写 settled_at、Running→Queued 回退清空二者；批次级对账墙钟，
+      # 不用于精确段耗时差值）。
       MIGRATIONS = [
         Migration.new(1, SCHEMA + [
           "ALTER TABLE expectations ADD COLUMN members_final INTEGER NOT NULL DEFAULT 0",
@@ -646,6 +650,10 @@ module Sebas
         Migration.new(6, EXTERNAL_MIRROR_SCHEMA_V6),
         Migration.new(7, [
           "ALTER TABLE external_mirror_instances ADD COLUMN wall_end TEXT",
+        ]),
+        Migration.new(8, [
+          "ALTER TABLE session_batches ADD COLUMN dispatched_at TEXT",
+          "ALTER TABLE session_batches ADD COLUMN settled_at TEXT",
         ]),
       ]
 
@@ -1113,6 +1121,10 @@ module Sebas
         # 受守卫批次收敛（批次迁移 + 成员输入迁移同一事务）：守卫失败（状态已变）
         # 整组回滚返回 false——陈旧回调/恢复改判不会留下半收敛状态。
         # moves 逐条执行：only 为 nil 迁移全部 from 态成员，否则仅迁移列表内 event_id。
+        # 批次墙钟（runtime-benchmark.md §3.1）：Running→Done/Failed 在同一 UPDATE 内
+        # 顺带写 settled_at（不加每事件 UPDATE）；Running→Queued 回退在同一 UPDATE 清空
+        # dispatched_at 与 settled_at，下次派发重写 dispatched_at。墙钟仅作批次级对账，
+        # 不用于精确段耗时差值（精确耗时归 harness 单调时钟采样）。
         record MemberMove, from : ::Sebas::Sessions::Scheduling::InputStatus,
           to : ::Sebas::Sessions::Scheduling::InputStatus, only : Array(String)?
 
@@ -1130,6 +1142,24 @@ module Sebas
                 changed = connection.exec(
                   "UPDATE session_batches SET status = ?, seal_reason = ?, sealed_at = ? WHERE batch_id = ? AND status = ?",
                   batch_to.to_s, seal_reason, now, batch_id, batch_from.to_s
+                ).rows_affected
+              elsif batch_from == ::Sebas::Sessions::Scheduling::BatchStatus::Running &&
+                    batch_to == ::Sebas::Sessions::Scheduling::BatchStatus::Queued
+                # Running→Queued 回退（恢复改判 / dispatch 交接失败）：清空阶段墙钟，
+                # settled_at 归空后由下次 Running→Done/Failed 重写；dispatched_at 一并
+                # 清空由下次 Queued→Running 重写（attempt 语义不把上次 dispatched 覆盖成一次）
+                changed = connection.exec(
+                  "UPDATE session_batches SET status = ?, dispatched_at = NULL, settled_at = NULL " \
+                  "WHERE batch_id = ? AND status = ?",
+                  batch_to.to_s, batch_id, batch_from.to_s
+                ).rows_affected
+              elsif batch_from == ::Sebas::Sessions::Scheduling::BatchStatus::Running &&
+                    (batch_to == ::Sebas::Sessions::Scheduling::BatchStatus::Done ||
+                    batch_to == ::Sebas::Sessions::Scheduling::BatchStatus::Failed)
+                # Running→Done/Failed 收敛：settled_at 与状态同语句落库（既有事务内）
+                changed = connection.exec(
+                  "UPDATE session_batches SET status = ?, settled_at = ? WHERE batch_id = ? AND status = ?",
+                  batch_to.to_s, now, batch_id, batch_from.to_s
                 ).rows_affected
               else
                 changed = connection.exec(
@@ -1162,13 +1192,34 @@ module Sebas
         end
 
         # 受守卫的状态迁移：WHERE status = from 保证迁移表由调用方（纯函数）裁决，
-        # 返回 false = 状态已变（seal/新输入竞态由唯一约束 + 本守卫双保险）
+        # 返回 false = 状态已变（seal/新输入竞态由唯一约束 + 本守卫双保险）。
+        # Queued→Running 在同一 UPDATE 写 dispatched_at（批次派发墙钟起点）；
+        # Running→Queued 回退在同方法清空 dispatched_at/settled_at。
         def transition_session_batch(batch_id : String, from : ::Sebas::Sessions::Scheduling::BatchStatus,
                                      to : ::Sebas::Sessions::Scheduling::BatchStatus, seal_reason : String? = nil) : Bool
           if seal_reason
             changed = @db.exec(
               "UPDATE session_batches SET status = ?, seal_reason = ?, sealed_at = ? WHERE batch_id = ? AND status = ?",
               to.to_s, seal_reason, now, batch_id, from.to_s
+            ).rows_affected
+          elsif from == ::Sebas::Sessions::Scheduling::BatchStatus::Queued &&
+                to == ::Sebas::Sessions::Scheduling::BatchStatus::Running
+            changed = @db.exec(
+              "UPDATE session_batches SET status = ?, dispatched_at = ? WHERE batch_id = ? AND status = ?",
+              to.to_s, now, batch_id, from.to_s
+            ).rows_affected
+          elsif from == ::Sebas::Sessions::Scheduling::BatchStatus::Running &&
+                to == ::Sebas::Sessions::Scheduling::BatchStatus::Queued
+            changed = @db.exec(
+              "UPDATE session_batches SET status = ?, dispatched_at = NULL, settled_at = NULL WHERE batch_id = ? AND status = ?",
+              to.to_s, batch_id, from.to_s
+            ).rows_affected
+          elsif from == ::Sebas::Sessions::Scheduling::BatchStatus::Running &&
+                (to == ::Sebas::Sessions::Scheduling::BatchStatus::Done ||
+                to == ::Sebas::Sessions::Scheduling::BatchStatus::Failed)
+            changed = @db.exec(
+              "UPDATE session_batches SET status = ?, settled_at = ? WHERE batch_id = ? AND status = ?",
+              to.to_s, now, batch_id, from.to_s
             ).rows_affected
           else
             changed = @db.exec(
@@ -1230,7 +1281,8 @@ module Sebas
         end
 
         record SessionBatchRow, batch_id : String, session_key : String, status : String,
-          policy_snapshot : String, first_seq : Int64, last_seq : Int64, seal_reason : String?
+          policy_snapshot : String, first_seq : Int64, last_seq : Int64, seal_reason : String?,
+          dispatched_at : String? = nil, settled_at : String? = nil
 
         record SessionInputRow, event_id : String, session_key : String, source : String,
           sender : String, received_seq : Int64, received_at : String,

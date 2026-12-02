@@ -1,6 +1,7 @@
 require "log"
 require "../../log"
 require "./envelope"
+require "./stage_clock"
 require "../../platform/store/store"
 
 # 会话调度权威（session-input-scheduling.md §4/§7；调度 WP2，issue #4）：
@@ -41,6 +42,9 @@ module Sebas
 
         # 状态迁移事件回调（M4.5-WP6 SSE）：(event_name, payload)——nil = 未接线
         setter on_transition : Proc(String, ::JSON::Any, Nil)?
+
+        # 批次阶段单调时钟采样器（M6.6-WP2 #352）：独立于 SSE tap，默认 nil（常态零开销）
+        setter stage_clock : StageClock? = nil
 
         def initialize(@session_key : String, @store : ::Sebas::Platform::Store::Store,
                        @dispatch : DispatchFn, clock : (-> Int64)? = nil)
@@ -121,6 +125,7 @@ module Sebas
               Log.debug { "admission duplicate via pk guard (session=#{@session_key} event=#{env.event_id})" }
               return AdmissionReceipt.new(env.event_id, batch.batch_id, "duplicate", nil)
             end
+            @stage_clock.try(&.record_admission(batch.batch_id, env.event_id))
 
             # queue 模式：每消息独立批次，admit 成功后立即 seal（flush）并入队
             seal_and_queue(batch.batch_id, SealReason::Flush)
@@ -162,7 +167,10 @@ module Sebas
                       [::Sebas::Platform::Store::Store::MemberMove.new(InputStatus::Dispatched, InputStatus::Failed, failed_event_ids),
                        ::Sebas::Platform::Store::Store::MemberMove.new(InputStatus::Dispatched, InputStatus::Done, nil)]
                     end
-            unless @store.settle_batch(batch_id, BatchStatus::Running, batch_to, moves)
+            settled = @store.settle_batch(batch_id, BatchStatus::Running, batch_to, moves)
+            if settled
+              @stage_clock.try(&.record_settle(batch_id, batch_to.to_s))
+            else
               Log.warn { "stale completion callback ignored (session=#{@session_key} batch=#{batch_id})" }
             end
             bump("completed")
@@ -230,8 +238,10 @@ module Sebas
           @mutex.synchronize do
             return unless @running_batch == batch_id
             @running_batch = nil
-            @store.settle_batch(batch_id, BatchStatus::Running, BatchStatus::Failed,
-              [] of ::Sebas::Platform::Store::Store::MemberMove)
+            if @store.settle_batch(batch_id, BatchStatus::Running, BatchStatus::Failed,
+                 [] of ::Sebas::Platform::Store::Store::MemberMove)
+              @stage_clock.try(&.record_settle(batch_id, "failed"))
+            end
             bump("completed")
             emit("batch.settled", {"session_key" => ::JSON::Any.new(@session_key),
                                    "batch_id"    => ::JSON::Any.new(batch_id),
@@ -290,6 +300,7 @@ module Sebas
             end
             @bucket_batch_ids[key] = batch.batch_id # 桶键 ↔ 批次行关联
           end
+          @stage_clock.try(&.record_admission(persisted_batch_id, env.event_id))
 
           now_ms = @clock.call
           acc = @buckets[key]? || BatchAccumulator.new(now_ms, now_ms, 0, 0)
@@ -409,6 +420,7 @@ module Sebas
           @store.transition_session_batch(batch_id, BatchStatus::Sealed, BatchStatus::Queued)
           @store.transition_batch_inputs(batch_id, InputStatus::Batched, InputStatus::Dispatched)
           return unless @store.transition_session_batch(batch_id, BatchStatus::Queued, BatchStatus::Running)
+          @stage_clock.try(&.record_dispatch(batch_id))
           @running_batch = batch_id
           bump("dispatched")
           emit("batch.started", {"session_key" => ::JSON::Any.new(@session_key),
@@ -423,6 +435,7 @@ module Sebas
             @running_batch = nil
             @store.settle_batch(batch_id, BatchStatus::Running, BatchStatus::Queued,
               [::Sebas::Platform::Store::Store::MemberMove.new(InputStatus::Dispatched, InputStatus::Batched, nil)])
+            @stage_clock.try(&.record_requeue(batch_id, "dispatch_handoff_failed", ex.message || ex.class.name))
             return
           end
           batch_id

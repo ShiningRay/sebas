@@ -29,16 +29,16 @@ module Sebas
         keys.uniq!.sort!
       end
 
-      # 会话全部批次行（M4.5-WP6 queue.get/metrics 聚合）
+      # 会话全部批次行（M4.5-WP6 queue.get/metrics 聚合；M6.6-WP2 附带批次阶段墙钟）
       def session_batches_by_session(session_key : String) : Array(::Sebas::Platform::Store::Store::SessionBatchRow)
         rows = [] of ::Sebas::Platform::Store::Store::SessionBatchRow
-        @db.query("SELECT batch_id, session_key, status, policy_snapshot, first_seq, last_seq, seal_reason " \
+        @db.query("SELECT batch_id, session_key, status, policy_snapshot, first_seq, last_seq, seal_reason, dispatched_at, settled_at " \
                   "FROM session_batches WHERE session_key = ? ORDER BY created_at", session_key) do |result_set|
           result_set.each do
             rows << ::Sebas::Platform::Store::Store::SessionBatchRow.new(
               result_set.read(String), result_set.read(String), result_set.read(String),
               result_set.read(String), result_set.read(Int64), result_set.read(Int64),
-              result_set.read(String?))
+              result_set.read(String?), result_set.read(String?), result_set.read(String?))
           end
         end
         rows
@@ -46,11 +46,13 @@ module Sebas
 
       def session_batch(batch_id : String) : ::Sebas::Platform::Store::Store::SessionBatchRow?
         @db.query_one?(
-          "SELECT batch_id, session_key, status, policy_snapshot, first_seq, last_seq, seal_reason FROM session_batches WHERE batch_id = ?",
+          "SELECT batch_id, session_key, status, policy_snapshot, first_seq, last_seq, seal_reason, dispatched_at, settled_at " \
+          "FROM session_batches WHERE batch_id = ?",
           batch_id
         ) do |result_set|
           ::Sebas::Platform::Store::Store::SessionBatchRow.new(result_set.read(String), result_set.read(String), result_set.read(String),
-            result_set.read(String), result_set.read(Int64), result_set.read(Int64), result_set.read(String?))
+            result_set.read(String), result_set.read(Int64), result_set.read(Int64), result_set.read(String?),
+            result_set.read(String?), result_set.read(String?))
         end
       end
 
@@ -74,11 +76,12 @@ module Sebas
 
       private def query_batches(where : String, *params) : Array(::Sebas::Platform::Store::Store::SessionBatchRow)
         rows = [] of ::Sebas::Platform::Store::Store::SessionBatchRow
-        @db.query("SELECT batch_id, session_key, status, policy_snapshot, first_seq, last_seq, seal_reason " \
+        @db.query("SELECT batch_id, session_key, status, policy_snapshot, first_seq, last_seq, seal_reason, dispatched_at, settled_at " \
                   "FROM session_batches WHERE #{where} ORDER BY first_seq", *params) do |result_set|
           result_set.each do
             rows << ::Sebas::Platform::Store::Store::SessionBatchRow.new(result_set.read(String), result_set.read(String), result_set.read(String),
-              result_set.read(String), result_set.read(Int64), result_set.read(Int64), result_set.read(String?))
+              result_set.read(String), result_set.read(Int64), result_set.read(Int64), result_set.read(String?),
+              result_set.read(String?), result_set.read(String?))
           end
         end
         rows

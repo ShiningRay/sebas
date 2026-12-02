@@ -34,6 +34,16 @@ module Sebas
           end
         end
 
+        # 批次阶段单调时钟采样器桥（M6.6-WP2 #352）：独立于 SSE tap，共享单进程单调时钟域
+        @stage_clock : StageClock? = nil
+
+        def stage_clock=(clock : StageClock?) : Nil
+          @mutex.synchronize do
+            @stage_clock = clock
+            @schedulers.each_value(&.stage_clock=(clock))
+          end
+        end
+
         def admit(env : InputEnvelope) : AdmissionReceipt
           scheduler_for(env.session_key).admit(env)
         end
@@ -120,6 +130,7 @@ module Sebas
               scheduler = SessionScheduler.new(session_key, @store,
                 ->(key : String, payload : String) { dispatch_to_pool(key, payload) })
               scheduler.on_transition = @on_transition
+              scheduler.stage_clock = @stage_clock
               scheduler
             end
           end
