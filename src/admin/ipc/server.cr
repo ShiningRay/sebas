@@ -220,7 +220,8 @@ module Sebas
             io.puts(authenticated_response(io, frame) { scheduling_dispatch(io, frame) })
           when "commitments.list", "commitments.get", "checkpoints.list", "deliveries.list",
                "today.view", "commitments.create", "commitments.update", "commitments.pause",
-               "commitments.snooze", "commitments.complete", "commitments.cancel", "today.dayend"
+               "commitments.snooze", "commitments.complete", "commitments.cancel", "today.dayend",
+               "external.objects.list", "external.failures.list", "external.connectors.disable"
             io.puts(commitment_dispatch(io, frame)) # 读写分流在 commitment_dispatch 内（读匿名/写认证）
           when "ping"
             io.puts(ok_response(frame.id, {"pong" => JSON::Any.new(Time.utc.to_rfc3339)}))

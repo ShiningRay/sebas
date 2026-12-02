@@ -4,6 +4,7 @@ require "../platform/store/store"
 require "../orchestration/capture"
 require "../orchestration/capture_clarification"
 require "../orchestration/today"
+require "../orchestration/calendar/privacy_view"
 
 # 承诺与提醒管理面（M5.3-WP2 #74，commitments-calendar-integration.md §1–§5、§9）：
 # IPC 与 HTTP 双入口**同一语义实现**（scheduling_admin 同款注入模式）——
@@ -26,10 +27,10 @@ module Sebas
       Log = ::Sebas::Log.for("admin.commitments")
 
       READ_COMMANDS = %w[commitments.list commitments.get checkpoints.list
-        deliveries.list today.view]
+        deliveries.list today.view external.objects.list external.failures.list]
       WRITE_COMMANDS = %w[commitments.create commitments.update commitments.pause
         commitments.snooze commitments.complete commitments.cancel
-        today.dayend]
+        today.dayend external.connectors.disable]
       # 创建入口四态（语义 §3.2 T01–T04）
       CREATE_STATES = %w[dormant needs_clarification waiting_condition ready]
 
@@ -57,10 +58,13 @@ module Sebas
         when "commitments.snooze" then snooze(params)
         when "commitments.complete", "commitments.cancel"
           finish(params, command == "commitments.complete" ? "completed" : "cancelled")
-        when "checkpoints.list" then checkpoints(params)
-        when "deliveries.list"  then deliveries(params)
-        when "today.view"       then today_view(params)
-        when "today.dayend"     then dayend(params)
+        when "checkpoints.list"            then checkpoints(params)
+        when "deliveries.list"             then deliveries(params)
+        when "today.view"                  then today_view(params)
+        when "today.dayend"                then dayend(params)
+        when "external.objects.list"       then external_objects_list(params)
+        when "external.failures.list"      then external_failures_list(params)
+        when "external.connectors.disable" then external_connector_disable(params)
         else
           {400, %({"error": "unknown command: #{command}"})}
         end
@@ -102,17 +106,66 @@ module Sebas
       private def today_view(params : JSON::Any) : Tuple(Int32, String)
         owner = param_s(params, "owner") || "user"
         capacity = param_i(params, "capacity") || 1
-        view = ::Sebas::Orchestration::TodayView.build(store.commitments_by_owner(owner), Time.utc, capacity)
+        ext_failures = ::Sebas::Orchestration::Calendar::PrivacyView.failure_summary(store)
+        view = ::Sebas::Orchestration::TodayView.build(
+          store.commitments_by_owner(owner), Time.utc, capacity, external_failures: ext_failures
+        )
         fixed = view.next_fixed
         {200, {
-          current:       view.current.map { |row| row_json(row) },
-          next_fixed:    fixed ? row_json(fixed) : JSON::Any.new(nil),
-          tasks:         view.tasks.map { |row| row_json(row) },
-          projections:   view.projections.map { |proj| JSON::Any.new({commitment_id: proj.commitment_id, planned_window: proj.planned_window, actual: proj.actual}.to_json) },
-          work_sessions: view.work_sessions.map { |proj| JSON::Any.new({commitment_id: proj.commitment_id, planned_window: proj.planned_window, actual: proj.actual}.to_json) },
-          inbox:         view.inbox.map { |row| row_json(row) },
-          risks:         view.risks.map { |risk| JSON::Any.new(risk) },
+          current:           view.current.map { |row| row_json(row) },
+          next_fixed:        fixed ? row_json(fixed) : JSON::Any.new(nil),
+          tasks:             view.tasks.map { |row| row_json(row) },
+          projections:       view.projections.map { |proj| JSON::Any.new({commitment_id: proj.commitment_id, planned_window: proj.planned_window, actual: proj.actual}.to_json) },
+          work_sessions:     view.work_sessions.map { |proj| JSON::Any.new({commitment_id: proj.commitment_id, planned_window: proj.planned_window, actual: proj.actual}.to_json) },
+          inbox:             view.inbox.map { |row| row_json(row) },
+          risks:             view.risks.map { |risk| JSON::Any.new(risk) },
+          external_failures: JSON.parse(ext_failures.to_json),
         }.to_json}
+      end
+
+      # 外部镜像对象六元可观测清单（M6.3-WP2 #85：严格按隐私档裁切，busy_only 禁透详情）
+      private def external_objects_list(params : JSON::Any) : Tuple(Int32, String)
+        allow_cross = param_bool(params, "allow_cross_account_details")
+        objects = ::Sebas::Orchestration::Calendar::PrivacyView.list_objects(
+          store,
+          provider: param_s(params, "provider"),
+          account_id: param_s(params, "account_id"),
+          collection_id: param_s(params, "collection_id"),
+          viewer_account_id: param_s(params, "viewer_account_id"),
+          allow_cross_account_details: allow_cross
+        )
+        {200, {objects: objects}.to_json}
+      end
+
+      # 外部同步四失败态 + revoked 可见汇总（M6.3-WP2 #85：不掩盖局部失败）
+      private def external_failures_list(params : JSON::Any) : Tuple(Int32, String)
+        summary = ::Sebas::Orchestration::Calendar::PrivacyView.failure_summary(
+          store, account_id: param_s(params, "account_id")
+        )
+        {200, {failures: summary}.to_json}
+      end
+
+      # 停用外部连接器集合（M6.3-WP2 #85：须显式选 projection_policy=keep|cleanup，不删本地意图）
+      private def external_connector_disable(params : JSON::Any) : Tuple(Int32, String)
+        provider = param_s(params, "provider")
+        account_id = param_s(params, "account_id")
+        collection_id = param_s(params, "collection_id")
+        if provider.nil? || provider.empty? || account_id.nil? || account_id.empty? ||
+           collection_id.nil? || collection_id.empty?
+          return {400, %({"error": "provider, account_id, and collection_id are required"})}
+        end
+        policy = ::Sebas::Orchestration::Calendar::ProjectionPolicy.parse!(param_s(params, "projection_policy"))
+        result = ::Sebas::Orchestration::Calendar::PrivacyView.deactivate_connector!(
+          store, provider, account_id, collection_id, policy, Time.utc
+        )
+        {200, {deactivated: result}.to_json}
+      end
+
+      private def param_bool(params : JSON::Any, key : String) : Bool
+        node = params.as_h?.try(&.[key]?)
+        return false if node.nil?
+        return true if node.as_bool? == true
+        node.as_s?.try(&.strip.downcase) == "true"
       end
 
       # ---- 写命令 ----
