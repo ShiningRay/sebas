@@ -32,6 +32,7 @@
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
+| [calendar-adapter-contract.md](proposals/calendar-adapter-contract.md) | — | 外部日历与 TODO 适配器契约、六类同步元数据、三值能力矩阵与隐私/失败语义（M6.0-WP1，#78） |
 | [runtime-benchmark.md](proposals/runtime-benchmark.md) | — | 运行性能基线：调度、持久化、恢复、容量与 fork/join（#349 accepted，M6.6） |
 | [lesson-experience-archive.md](proposals/lesson-experience-archive.md) | — | Lesson 经验档案、反例与规则固化（#366 accepted，M5.5） |
 | [ai-code-review-principles.md](proposals/ai-code-review-principles.md) | 124 | AI code review：建议、确定性验证与人工裁决分离（#317 accepted，#319 实施中） |
