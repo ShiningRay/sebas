@@ -148,7 +148,9 @@ module Sebas
         return unless time
         delay = time - Time.utc
         return Time::Span.zero if delay <= Time::Span.zero
-        delay > MAX_RETRY_AFTER.seconds ? MAX_RETRY_AFTER.seconds : delay
+        # 与数字分支同口径：超过上限一律视为「无可用等待提示」，返回 nil。
+        return if delay > MAX_RETRY_AFTER.seconds
+        delay
       rescue ArgumentError | OverflowError
         nil
       end

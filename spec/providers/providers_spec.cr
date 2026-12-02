@@ -258,6 +258,11 @@ module Sebas
         Providers::HttpProvider.retry_after(HTTP::Headers{"Retry-After" => "90000"}).should be_nil
         Providers::HttpProvider.retry_after(HTTP::Headers{"Retry-After" => "86399"})
           .should eq(86399.seconds)
+        # 数字与 HTTP 日期两条解析路径对「超上限」必须同口径：都返回 nil
+        far = HTTP.format_time(Time.utc + (Providers::HttpProvider::MAX_RETRY_AFTER + 3600).seconds)
+        Providers::HttpProvider.retry_after(HTTP::Headers{"Retry-After" => far}).should be_nil
+        near = HTTP.format_time(Time.utc + 5.seconds)
+        Providers::HttpProvider.retry_after(HTTP::Headers{"Retry-After" => near}).should_not be_nil
       end
 
       it "transport guard：IPv6 环回剥方括号放行；默认端口直接断言解析结果（CodeRabbit）" do
