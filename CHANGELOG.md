@@ -5,7 +5,7 @@
 
 ## [Unreleased]
 
-- **外部日历与 TODO 适配器契约、同步元数据与能力矩阵定稿**（M6.0-WP1，[#78](https://github.com/ShiningRay/sebas/issues/78)）：新增 `docs/design/proposals/calendar-adapter-contract.md` 并在 `docs/design/README.md` 登记，收敛 CalDAV / Google Calendar / Microsoft Graph 三 provider 共享只读适配器契约（`list_collections` / `fetch_page` / `fetch_delta` / `probe_capabilities` / `preserve_raw`），显式禁止暴露全字段写或双向同步接口（M7 受控投影预留 §9）；定义六类同步元数据与五元组复合主键（禁 UID 跨平台主键、版本与游标分列存储、分页全轮无错完成才前推游标、410 清游标全量重建）；给出 11 项×3 provider 三值能力矩阵（零空格/零「假设支持」，10 格「不宣称」逐项明确降级后果）；定义 `stale`/`conflicted`/`partial_failure`/`unknown` 四失败态与 `ExternalLink.sync_state` 映射、跨账户默认 `busy_only` 隐私档、对象六元可观测字段及连接器停用边界。(#TBD-78)
+- **外部日历与 TODO 适配器契约、同步元数据与能力矩阵定稿**（M6.0-WP1，[#78](https://github.com/ShiningRay/sebas/issues/78)）：新增 `docs/design/proposals/calendar-adapter-contract.md` 并在 `docs/design/README.md` 登记，收敛 CalDAV / Google Calendar / Microsoft Graph 三 provider 共享只读适配器契约（`list_collections` / `fetch_page` / `fetch_delta` / `probe_capabilities` / `preserve_raw`），显式禁止暴露全字段写或双向同步接口（M7 受控投影预留 §9）；定义六类同步元数据与五元组复合主键（禁 UID 跨平台主键、版本与游标分列存储、分页全轮无错完成才前推游标、410 清游标全量重建）；给出 11 项×3 provider 三值能力矩阵（零空格/零「假设支持」，10 格「不宣称」逐项明确降级后果）；定义 `stale`/`conflicted`/`partial_failure`/`unknown` 四失败态与 `ExternalLink.sync_state` 映射、跨账户默认 `busy_only` 隐私档、对象六元可观测字段及连接器停用边界。(#425)
 
 ## [0.3.0] - 2026-12-01
 
