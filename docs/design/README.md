@@ -24,16 +24,17 @@
 [plan/README.md](plan/README.md) 是总入口，四组：
 
 - `plan/00-baseline.md`：输入与证据基线。
-- `plan/wbs/`：M0–M8 工作包分解，一期一文件；M6.6 运行基线单列扩展分册。
+- `plan/wbs/`：M0–M8 工作包分解，一期一文件；M6.6 运行基线与 M6.7 分身归档各单列扩展分册。
 - `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
 - 顶层四篇：首迭代、覆盖矩阵、外部依赖。
 
-## 提案 `proposals/`（22 篇）
+## 提案 `proposals/`（24 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
 | [calendar-adapter-contract.md](proposals/calendar-adapter-contract.md) | — | 外部日历与 TODO 适配器契约、六类同步元数据、三值能力矩阵与隐私/失败语义（M6.0-WP1，#78） |
 | [runtime-benchmark.md](proposals/runtime-benchmark.md) | — | 运行性能基线：调度、持久化、恢复、容量与 fork/join（#349 accepted，M6.6） |
+| [fork-join-lifecycle.md](proposals/fork-join-lifecycle.md) | — | Fork/Join 分身生命周期：Join 即归档 + 归档/休眠/分身会话只读界面（#403 accepted，M6.7） |
 | [sebas-cli-agent-facing.md](proposals/sebas-cli-agent-facing.md) | 288 | CLI 双模命令面：IPC 客户端、isatty 输出、退出码契约与 SKILL.md（#419 accepted，M7） |
 | [lesson-experience-archive.md](proposals/lesson-experience-archive.md) | — | Lesson 经验档案、反例与规则固化（#366 accepted，M5.5） |
 | [ai-code-review-principles.md](proposals/ai-code-review-principles.md) | 124 | AI code review：建议、确定性验证与人工裁决分离（#317 accepted，#319 实施中） |
@@ -41,6 +42,7 @@
 | [schedule-metadata-slimming.md](proposals/schedule-metadata-slimming.md) | 98 | 调度元数据瘦身：kind→label、依赖→blockedBy 单源化（#315 accepted） |
 | [sebas-home.md](proposals/sebas-home.md) | 109 | `~/.sebas` / `SEBAS_HOME` 应用根目录与测试主目录隔离（#274 accepted-design，M5 待实现） |
 | [interactive-setup.md](proposals/interactive-setup.md) | 228 | 交互式初始化：Provider + Agent + 本地 TUI 首次配置（#145） |
+| [tui-agent-view.md](proposals/tui-agent-view.md) | 400 | TUI Agent 视图与团队管理：Agent 主轴 + Today/Commitments 三 Tab 主区（#417 待评审） |
 | [tui-conversational-console.md](proposals/tui-conversational-console.md) | — | 对话式 TUI：本地 channel、控制命令与审批交互（M6.5） |
 | [fork-join-semantics.md](proposals/fork-join-semantics.md) | 391 | fork/join 影分身语义 |
 | [parallel-implementers.md](proposals/parallel-implementers.md) | 385 | 多任务并行开发：每卡独立租约与集中合并收口（#190 定稿候选，未定稿） |

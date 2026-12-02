@@ -50,3 +50,9 @@
 - **成本透明**：fork N 分身 ≈ N 倍上下文费；回执必含分身数与快照行数，`join.report` 落父 transcript 可审计；DSL fork 计入 run 预算熔断。
 
 与既有件的关系：分身取消复用 busy-interrupt-redirect 协作式取消语义（§8.2 已落地件，协议不变）；fork 入队是调度（§7.2）的**输入类型扩展**（ForkEnvelope 走同一 admission），fork 轨全部在调度轨之后实施、接口迁就调度。
+
+**生命周期终点**（[fork-join-lifecycle.md](../proposals/fork-join-lifecycle.md) §3，实施 M6.7 #409–#413）：
+
+- 分身创建时即写入带 `kind='fork_child'` 与 `fork_id` 的 `sessions` 行（经 `Lifecycle#touch`）。
+- Join 事务提交即归档成员会话：`settled`（含 `result=failed`）、`expired`、`cancelled` 全覆盖；`partial` 只是标注，不是存储状态。
+- 无复活入口；abort / crash 走 dormant → 人工归档。
