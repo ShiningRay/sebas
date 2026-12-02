@@ -51,7 +51,7 @@ M8: WP0-1 → WP1-1 → {WP1-2, WP1-4, WP1-5}；WP1-2 → WP1-3；{WP1-2, WP1-4,
 - 修法：WP1 在成员登记处调 `Lifecycle#touch(session_key, parent_agent_id, "fork_child", fork_id)`（该方法是 `sessions` 唯一写入点，[来源: 仓库:src/sessions/lifecycle/lifecycle.cr:67]）。
 - 边：#410 → #412；{#411, #412, #268} → #413。
 - 界面：WP4 在 #268（M6.5-WP5 TUI 会话列表）之上追加三分区，不新建界面。
-- 发版：v0.4.0 tag 由 M6-W11 移入 M6-W13，排在 M6.7 验收之后。
+- 发版：v0.4.0 tag 由 M6-W11 移入 M6-W14（独立发版块），排在 M6.7 验收与 M6-W10–W13 溢出承接之后。
 
 详见 [m6-fork-join-lifecycle.md](../wbs/m6-fork-join-lifecycle.md)。
 

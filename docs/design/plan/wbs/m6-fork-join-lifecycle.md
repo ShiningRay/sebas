@@ -18,17 +18,18 @@ Join 完成即归档：分身的存在价值只在一次 Join，归档历史可�
      `Executor` 构造新增带默认值的可空 `lifecycle : Lifecycle::Store?`（nil 跳过并记 warn，既有 spec 不变）；
      三个生产构造点（`src/tools/fork_tool.cr`、`src/platform/cli/gateway_dispatch.cr`、`src/orchestration/engine.cr`）
      补齐注入链路，实例由 `gateway.cr` 装配处的 `@lifecycle_store` 提供。写入失败不阻断 fork（记 warn，与 gateway 侧 touch 口径一致）。
-  2. **归档**：`Store#write_join_report` 事务内追加 `UPDATE sessions SET status='archived' WHERE fork_id=? AND kind='fork_child' AND status!='archived'`；
+  2. **归档**：`Store#write_join_report` 事务内先按成员会话键补行（`INSERT ... ON CONFLICT(session_key) DO NOTHING`，`status='archived'`），再追加
+     `UPDATE sessions SET status='archived' WHERE fork_id=? AND kind='fork_child' AND status!='archived'`——补行使 `touch` 失败或 `lifecycle` 为 nil 的分身也能被归档，不再命中零行；
      不调用 `Lifecycle#archive`（避免 `session.end` hook 与 compaction）；存储终态 `settled`（含 `result=failed`）/ `expired` / `cancelled` 全覆盖；
      确认或补建 `fork_id` 索引。
-  3. **存量回填**：先补行（`tasks.kind='fork_child'` 而在 `sessions` 无对应行的成员任务，按写入点补 `touch`），再补归档（`expectations.status IN ('settled','expired','cancelled')` 的 fork 执行同一句 `UPDATE`）。两段均幂等。
+  3. **存量回填**：先补行（`tasks.kind='fork_child'` 而在 `sessions` 无对应行的成员任务，按写入点补 `touch`），再补归档——只归档**已提交 Join 报告**的 fork，判据为 `memos` 存在键 `join:<fork_id>:written`（报告行与 memo 同事务，有 memo 即报告已落地）。两段均幂等。
 - 交付物：写入点接线 + 归档语句 + 索引变更（如有）+ 回填 + spec。
 - 依赖：无代码级前置（#44/#51/#55 均已 completed）。
 - 验收：
   - 不变式：存在 `tasks.kind='fork_child'` 成员任务 ⇒ 存在对应 `sessions` 行（`kind='fork_child'`、`fork_id` 一致）；spec 直接断言；
   - 归档与 join.report 行同事务原子可见；中途失败整体回滚；`Duplicate` 早退不重复写；
   - 回填计数（前后各记一次，写入证据）：`C1 = COUNT(*) FROM tasks WHERE kind='fork_child'`；
-    `C2 = COUNT(*) FROM sessions WHERE kind='fork_child'`；`C3` = 「已完成 Join 且仍 active 的 fork 会话数」。
+    `C2 = COUNT(*) FROM sessions WHERE kind='fork_child'`；`C3` = 「已提交 Join 报告（`memos` 含 `join:<fork_id>:written`）且仍非 archived 的 fork 会话数」（含 `active` 与 `dormant`）。
     判据 `C2_after = C1`、`C3_after = 0`、`C2_after >= C2_before`。
 - 风险：`max_pool_size=1` 池死锁——归档必须是同一方法体里的一句 SQL，不能改写成通用 transaction 块；`Executor` 拆分注入须保 nil 路径不改变既有 spec 行为。
 - 卡：[#410](https://github.com/ShiningRay/sebas/issues/410)
@@ -60,10 +61,10 @@ Join 完成即归档：分身的存在价值只在一次 Join，归档历史可�
 
 - 范围：左栏三分区（Active / Fork〔running + dormant 两组〕/ Archived 默认折叠 `Ctrl-A`）；归档主区只读（横幅 + 禁用输入 + 命令全拒）；
   Fork 区两类分身均禁输入、`Ctrl-P` 跳父会话；dormant 分身可见且横幅标 `[FORK·DORMANT]`（不标 active / archived）；
-  普通 dormant 会话可输入并翻回 active；收到 `session.archived` 立即重排分区；手动验收落 `m6-gate.md`。
+  普通 dormant 会话可输入（`touch` 刷新活跃时间但不改 `status`）；收到 `session.archived` 立即重排分区；手动验收落 `m6-gate.md`。
 - 交付物：三分区与只读模式 + spec + 手动验收证据。
 - 依赖：WP2（#411）、WP3（#412）、M6.5-WP5（#268）——三分区是在既有左栏上追加，不新建界面。
-- 验收：三分区可见且 Archived 折叠计数正确；归档三项只读要素齐备；Fork 区 dormant 组可见且只读；普通 dormant 可发送并翻回 active；
+- 验收：三分区可见且 Archived 折叠计数正确；归档三项只读要素齐备；Fork 区 dormant 组可见且只读；普通 dormant 可发送且行为与 `touch` 现状一致（不翻回 active）；
   Join 完成瞬间分区迁移且选中态转只读。
 - 风险：用户正在输入时归档到达——保留已输入内容但不允许发送，横幅提示。
 - 卡：[#413](https://github.com/ShiningRay/sebas/issues/413)
@@ -75,6 +76,6 @@ Join 完成即归档：分身的存在价值只在一次 Join，归档历史可�
 {#411, #412, #268} → #413
 ```
 
-- 四包均随 v0.4.0；不提前开工、不压缩 M6.0–M6.6 既有块；v0.4.0 tag 排在本期验收之后。
+- 四包均随 v0.4.0；不提前开工、不压缩 M6.0–M6.6 既有块；v0.4.0 tag 排在本期验收之后，落 M6-W14 独立发版块。
 - 期门禁：调度四条 + `ruby tools/check_docs.rb` FAIL=0；WP4 另需端到端手动验收证据。
-- 周块安排：M6-W12（WP1、WP2，上限 3 pd）+ M6-W13（WP3、WP4 与 v0.4.0 tag，上限 2 pd），两块均 ≤5 pd 容量；实际顺延由 B.2 整体重排时确定。
+- 周块安排：M6-W12（WP1、WP2，自然工作量 1.5–3 pd）与 M6-W13（WP3、WP4，自然工作量 1–2 pd），两块各承接上块溢出后按 5 pd 容量顺延；tag 单独占 M6-W14。实际顺延由 B.2 整体重排时确定。

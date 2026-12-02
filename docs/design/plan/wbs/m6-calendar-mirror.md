@@ -9,7 +9,7 @@
 > [fork-join-lifecycle.md](../../proposals/fork-join-lifecycle.md)（M6.7 分身归档，2026-12-02 裁决）。
 > 期级合计 **36.5–64 pd、27 工作包 + 2 期子卡**，三个分册合看：本册 + [M6.6](m6-runtime-benchmark.md) + [M6.7](m6-fork-join-lifecycle.md)。
 > 期定位：**只读镜像与观察（接入深度 1）+ 显式关联（深度 2）**（日历部分，不做复制、不做双向，深度 3 归 M7）+ **本地对话入口 TUI**（channel_type="tui" 与 email/telegram 对等）+ **可复现运行性能基线**。
-> 期门禁：调度四条全绿；每 provider 必须有「真机 round-trip + 原文保留」证据（日历部分），未实测的 provider 不得计入验收（提案 §9「必须验证的边界」第 6 条）；TUI 部分以端到端手动验收 + spec 全绿替代真机验收（本机渠道无外部依赖）；M6.6 的 WP5–WP7 与 M6.7 四包为发版前置，v0.4.0 tag 在 M6-W13（M6.7 验收后）执行。
+> 期门禁：调度四条全绿；每 provider 必须有「真机 round-trip + 原文保留」证据（日历部分），未实测的 provider 不得计入验收（提案 §9「必须验证的边界」第 6 条）；TUI 部分以端到端手动验收 + spec 全绿替代真机验收（本机渠道无外部依赖）；M6.6 的 WP5–WP7 与 M6.7 四包为发版前置，v0.4.0 tag 在 M6-W14（M6.7 验收后的独立发版块）执行。
 > 反蔓延硬约束：canonical superset + adapter，**不做最低公分母双向同步**；JMAP Calendars 不进首期（提案 §7.4）；TUI 不做完整 interrupt/redirect 语义（留给 [busy-interrupt-redirect.md](../../proposals/busy-interrupt-redirect.md)）；性能基线不设未实测的绝对延迟门禁。
 > M6.6 的完整 WBS 独立维护于 [m6-runtime-benchmark.md](m6-runtime-benchmark.md)，避免本文件继续膨胀。
 
@@ -86,7 +86,7 @@
   - ③全天跨时区——在 `Asia/Shanghai` 建全天 `DATE`，以 `America/Los_Angeles` 账户/时区读取，`DATE` 值不变。
   - 三条（含①的两分支）须全部进入 m6-gate.md 证据表。
 - 交付物：实测矩阵 + m6-gate.md + tag。
-- 依赖：M6.3 门禁、M6.5-WP7 端到端手动验收、M6.6-WP5/WP6/WP7 运行基线后续包、M6.7 四包（#410–#413）验收、E.1#9。tag 动作排在 M6-W13（M6.7 验收后）。
+- 依赖：M6.3 门禁、M6.5-WP7 端到端手动验收、M6.6-WP5/WP6/WP7 运行基线后续包、M6.7 四包（#410–#413）验收、E.1#9。tag 动作排在 M6-W14（M6.7 验收后）。
 - 验收：**至少两 provider 真机 round-trip 全绿、M6.5-WP7 TUI 全链路验收通过、M6.6-WP5/WP6/WP7 完成且 M6.7 四包验收通过方可发版**（提案 §9「必须验证的边界」第 6 条）；未实测 provider 在产品面标「实验/未验证」并列入 gate 未验证项。性能场景正确性失败同样 No-Go，但不以未裁决的绝对延迟阈值卡发版。
 - **provider 数与 CalDAV 顺延的口径裁断（CodeRabbit 问）**：①「至少两 provider」指**真机实测通过数**，不是「已实现数」——回放通过不计入。②CalDAV 若超期顺延 v0.4.1，**Google + Graph 两 provider 真机全绿仍满足 M6 门禁**，v0.4.0 按原计划发布，release notes 明写「CalDAV 顺延 v0.4.1」。③反向不允许：若只有 CalDAV 一家真机通过而 Google/Graph 均未实测，则 provider 数=1，**不足两 provider → 不发 v0.4.0**，整期按 B.3 第 6 条降级为「引擎+回放就绪」并记入 §15.1，v0.4.0 顺延待第二家真机通过。④顺延 v0.4.1 不改变 M6.0–M6.3 的验收有效性，只移动 M6.2-WP1 与 M6.4 的完成时点。
 - 风险：外部账户未就绪则本期降级为「引擎 + 回放就绪、集成未验证」，按 B.3 第 5 条记入 §15.1 口径，不发 v0.4.0。[推演]

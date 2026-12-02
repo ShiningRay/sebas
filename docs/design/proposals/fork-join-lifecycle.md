@@ -62,6 +62,7 @@ JoinWriter.write 在事务内**同时**完成两件事：
 
 - **必须在 `Store#write_join_report` 同一事务内**：max_pool_size=1 的 SQLite 连接上 `@db.transaction` 块内调用任何经 `@db` checkout 的 store 方法会池死锁 [来源: 记忆 b0829bbc]；归档动作要以一句 SQL 嵌入该方法，不走通用 transaction 块。
 - **归档 SQL 形如**：`UPDATE sessions SET status = 'archived' WHERE fork_id = ? AND kind = 'fork_child' AND status != 'archived'`。
+- **归档前先补行**：同一事务内先对每个成员会话键执行 `INSERT INTO sessions (..., status) VALUES (..., 'archived') ON CONFLICT(session_key) DO NOTHING`，再执行上面那句 `UPDATE`。补行把 `touch` 失败（含 `lifecycle` 为 nil）的缺口一次性补齐，`UPDATE` 只把已存在的 `active` / `dormant` 行改为 `archived`。会话键按 `JoinWriter#member_session_key` 同构反推。
 - **`fork_id` 传入方式**：`write_join_report` 现有签名是 `(session_key, content, memo_key, memo_value)`（[来源: 仓库:src/platform/store/store.cr:736]），不含 `fork_id`；WP1 增加一个 `fork_id : String` 形参，由 `JoinWriter#write` 传入 `row.fork_id`（该行本就是按 fork 读出的）。不采用「从 `memo_key` 反解」——那是字符串耦合，键格式一改就静默失效。
 - **不再调用 `lifecycle_store.archive`**：该方法会触发 `session.end` hook 与 compaction 钩子（[来源: 仓库:src/sessions/lifecycle/lifecycle.cr:157-198]），分身归档不需要走用户会话的 compaction 路径——分身的「结论」已通过 JoinReport 写入父会话，没有需要压缩的长期上下文。
 - **归档不删 transcripts**：与 #55 的 `archive()` 一致，只改状态。`gc_archived` 是独立的人工确认步骤。
@@ -84,8 +85,8 @@ JoinWriter.write 在事务内**同时**完成两件事：
   三处生产构造点补齐注入链路，均由 gateway 装配处提供实例：
   - `src/platform/cli/gateway_dispatch.cr`（`handle_fork_command`）直接用 gateway 的 `@lifecycle_store`；
   - `src/orchestration/engine.cr`（DSL fork 动作）与 `src/tools/fork_tool.cr`（对话内 fork）新增可空参数，由 `gateway.cr` 的装配处传入同一 `@lifecycle_store`。
-- **失败不阻断 fork**：写入异常记 warn 后继续（与 gateway 侧 touch 口径一致）；缺口由回填与 join 归档的命中行数暴露，不静默。
-- **不变式**：`tasks.kind='fork_child'` 的成员任务存在 ⇒ 对应 `sessions` 行存在（`kind='fork_child'` 且 `fork_id` 一致）。WP1 spec 直接断言该不变式。
+- **失败不阻断 fork**：写入异常记 warn 后继续（与 gateway 侧 touch 口径一致）。缺口不靠 `touch` 重试，而由 §3.2 的「归档事务内先补行」兜底：Join 提交时成员会话行必然存在，`touch` 只负责提前建立行与刷新活跃时间。
+- **不变式**：`tasks.kind='fork_child'` 的成员任务存在 ⇒ 对应 `sessions` 行存在（`kind='fork_child'` 且 `fork_id` 一致）。正常注入时由 `touch` 建立；`lifecycle` 为 nil 或 `touch` 失败时由 §3.2 归档事务补行兜底，Join 提交后必然成立。WP1 spec 分别断言两条路径。
 
 ### 3.3 终态覆盖
 
@@ -123,12 +124,14 @@ JoinWriter.write 在事务内**同时**完成两件事：
 
 ### 3.6 存量回填
 
-功能上线前已完成 Join 的 fork 会话不会被新逻辑覆盖——`JoinWriter#write` 在 `Duplicate` 分支早退，归档只发生在首次写入事务里。若不做回填，库里会残留 `kind='fork_child' AND status='active'` 的僵尸分身，TUI 会继续把它们列在 Fork 区 running 组。
+功能上线前已完成 Join 的 fork 会话不会被新逻辑覆盖——`JoinWriter#write` 在 `Duplicate` 分支早退，归档只发生在首次写入事务里。若不做回填，库里会残留 `kind='fork_child'` 且未归档的僵尸分身（`active` 或 `dormant`），TUI 会继续把它们列在 Fork 区 running / dormant 组。
 
-处置（2026-12-02 裁决，随 WP1 交付）：一次性把**已 Join 完成但仍 active** 的 fork 会话置为 `archived`。回填分两段，均须幂等：
+处置（2026-12-02 裁决，随 WP1 交付）：一次性把**已提交 Join 报告但仍未归档**的 fork 会话置为 `archived`（含 `active` 与 `dormant` 两种未归档状态）。回填分两段，均须幂等：
 
 1. **补行**：扫描 `tasks.kind='fork_child'` 且其成员会话键在 `sessions` 表无行的成员任务，按 §3.2.1 的写入点补 `touch(session_key, parent_agent_id, "fork_child", fork_id)`。成员会话键由 `member_task_id = <fork_id>:<member_index>` 反推（[来源: 仓库:src/orchestration/fork/join_writer.cr:214-219]），父 agent 段取父会话键首段。
-2. **补归档**：对 `expectations.status IN ('settled','expired','cancelled')` 且成员会话仍非 `archived` 的 fork，执行 §3.2 的同一句 `UPDATE`。
+2. **补归档**：只对**已提交 Join 报告**的 fork 执行归档——判据是 `memos` 表存在键 `join:<fork_id>:written`（[来源: 仓库:src/orchestration/fork/join_writer.cr:31-37]，报告行与 memo 同事务原子提交，有 memo ⇒ 报告已落地）。SQL：`UPDATE sessions SET status='archived' WHERE kind='fork_child' AND status!='archived' AND EXISTS (SELECT 1 FROM memos WHERE key = 'join:' || sessions.fork_id || ':written')`。
+
+   不按 `expectations.status` 归档——它只记录判定状态，报告可能因 `JoinWriter#write` 未被调用或事务回滚而缺失；以 memo 为判据可避免「归档了但父会话看不到结论」的半状态。
 
 实现形态二选一，须在 PR 中写明选型理由：
 
@@ -139,7 +142,7 @@ JoinWriter.write 在事务内**同时**完成两件事：
 
 - `C1 = SELECT COUNT(*) FROM tasks WHERE kind='fork_child'`（成员任务数，回填前后不变）；
 - `C2 = SELECT COUNT(*) FROM sessions WHERE kind='fork_child'`（分身会话行数，回填后应等于 C1 的成员任务数）；
-- `C3 = SELECT COUNT(*) FROM sessions s WHERE s.kind='fork_child' AND s.status='active' AND EXISTS (SELECT 1 FROM expectations e WHERE e.fork_id = s.fork_id AND e.status IN ('settled','expired','cancelled'))`（回填后必须为 0）。
+- `C3 = SELECT COUNT(*) FROM sessions s WHERE s.kind='fork_child' AND s.status != 'archived' AND EXISTS (SELECT 1 FROM memos m WHERE m.key = 'join:' || s.fork_id || ':written')`（已提交 Join 报告但仍未归档的 fork 会话数，含 `active` 与 `dormant`；回填后必须为 0）。
 
 即：`C2_after = C1`、`C3_after = 0`，且 `C2_after >= C2_before`。三个数都写进 WP1 证据，不接受「抽查若干条正确」这类不可复核的表述。
 
@@ -267,12 +270,14 @@ SessionRow(
 
 ### 5.3 选中 dormant 会话的主区
 
-dormant 会话**不是只读**——它仍是 active 的语义扩展（14 天未活跃，可被唤醒）。**dormant 分身例外**：它来自 abort / crash，按 §3.1 状态图只有 `dormant → archived`（人工确认）一条出路，不允许翻回 active。
+dormant 会话**不是只读**——它仍是 active 的语义扩展（14 天未活跃，但仍可收发消息）。**dormant 分身例外**：它来自 abort / crash，按 §3.1 状态图只有 `dormant → archived`（人工确认）一条出路，不允许翻回 active。
+
+普通 dormant 会话的唤醒口径（**决策：不引入 `dormant → active` 转换**）：`touch` 只刷新 `last_active_at / agent_id / kind / fork_id`，不写 `status`（[来源: 仓库:src/sessions/lifecycle/lifecycle.cr:72-78]），全仓亦无该转换路径，故本提案不声称发消息即唤醒。若后续要加，只对 `kind != 'fork_child'` 且 `status='dormant'` 的行转换，并同步修订 §3.2.1 与归档幂等性；该改动归 #55。
 
 普通 dormant 会话：
 
 - **顶部横幅**：`[DORMANT] Last active at <ts>`，灰色文字提示。
-- **底部输入框**：**正常可编辑**。用户发送消息即触发 `touch` 将会话状态从 dormant 翻回 active（#55 的 touch 既有行为）。
+- **底部输入框**：**正常可编辑**；发送消息会触发 `touch` 刷新活跃时间，但**不改变 `status`**（见本节首段口径）。会话仍显示为 dormant，`dormant → active` 的转换不在本提案范围。
 
 dormant 分身（`kind='fork_child' AND status='dormant'`）：
 

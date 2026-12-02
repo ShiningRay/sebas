@@ -26,7 +26,7 @@
 - **M6.5 对话式 TUI**：TUI 作为新 channel 接入完整对话链路；验收 = `sebas tui` 会话列表→对话→审批→控制命令全链路通过。
 - **M6.6 运行性能基线**（7 包）：先 admission/FakeProvider 突发与低频，后恢复、容量、fork-join；验收 = 结果结构可验证、后续三包有实测证据，不以未裁决的绝对延迟阈值卡发版。
 - **M6.7 分身生命周期归档**（4 包）：分身创建时补写 `sessions` 行；Join 完成即归档（`settled` 含 `result=failed`、`expired`、`cancelled` 全覆盖）并回填存量；`sessions.list` 默认只返 active/dormant；已 GC 归档会话经 `archived_path` 按原序全量回放；TUI 三分区（Fork 区含 dormant 组）且归档只读。
-- **发版前置**：M6.5-WP7 端到端手动验收 + M6.6-WP5–WP7 完成 + M6.7 验收；全部通过后才在 M6-W13 打 v0.4.0 tag。
+- **发版前置**：M6.5-WP7 端到端手动验收 + M6.6-WP5–WP7 完成 + M6.7 验收；全部通过后才在 M6-W14 打 v0.4.0 tag。
 - 逐包排期见 [plan/wbs/m6-calendar-mirror.md](../plan/wbs/m6-calendar-mirror.md)、[m6-runtime-benchmark.md](../plan/wbs/m6-runtime-benchmark.md)、[m6-fork-join-lifecycle.md](../plan/wbs/m6-fork-join-lifecycle.md)。
 
 > **2026-11-26 调整**：M1 的企微/飞书真机集成（原挂 E.1 未闭环）与 M8 原 Telegram 两张卡互换归属——企微、飞书迁入 M8，Telegram 迁入 M3 追加包（M3-WP7/WP8）。~~M5–M7 的期条目仍只在 plan/ 承载，本表暂未展开~~（2026-11-27 随 M5.0-WP2 #64 展开为上表 M5–M7 三行，概括口径；逐包排期仍以 [plan/schedule/m5-m7.md](../plan/schedule/m5-m7.md) 与 `plan/wbs/` 为权威）。
