@@ -2,7 +2,7 @@
 
 > 状态：**draft**（2026-12-02 初稿，待评审）。
 > Tracking：[#458](https://github.com/ShiningRay/sebas/issues/458)；本文不代表 `accepted-design` 或排期批准。
-> 修订记录：2026-12-02 初稿；2026-12-02 按 PR review 修订 §6.3/§9.1/§9.3 的缓存截断与 allowlist/DNS 钉扎语义，并解决提案索引冲突；2026-12-02 复审修订 `truncated` 与 `source_truncated` 的独立计算，并同步 §12 失败矩阵。
+> 修订记录：2026-12-02 初稿；2026-12-02 按 PR review 修订 §6.3/§9.1/§9.3 的缓存截断与 allowlist/DNS 钉扎语义，并解决提案索引冲突；2026-12-02 复审修订 `truncated` 与 `source_truncated` 的独立计算，同步 §12 失败矩阵，并补齐 `max_chars` 下界与搜索缓存配置指纹。
 > 本文职责：定义 `web.search` / `web.fetch` 的首版范围、工具契约、安全边界与验收口径；WBS 与排期在裁决后另立。
 
 ## 1. 背景与现状
@@ -117,7 +117,7 @@ Config snapshot (per turn)
 
 - URL 必须为 `http(s)`；搜索结果只作为数据返回。
 - 搜索词、provider 地址与完整响应不写入日志。
-- 缓存键包含 provider、规范化 query、count、language 与 time_range。
+- 缓存键包含 provider、有效 provider 配置指纹（`base_url`、`categories`、`language`）、规范化 query、count、language 与 time_range。
 - 缓存命中不重复请求 provider；失败结果不缓存。
 
 ### 6.3 `web.fetch`
@@ -127,7 +127,7 @@ Config snapshot (per turn)
 | 字段 | 类型 | 必填 | 约束 |
 |---|---|---|---|
 | `url` | string | 是 | 仅 `http(s)`，禁止 userinfo、fragment 与空 host |
-| `max_chars` | integer | 否 | 默认 20000，硬上限 50000 |
+| `max_chars` | integer | 否 | 1–50000，默认 20000；越界返回 `invalid_argument` |
 | `format` | string | 否 | 首版仅 `text` |
 
 输出为 JSON 元数据 + 正文，外层加 `[UNTRUSTED_WEB_FETCH url=...]` 标记：
@@ -260,7 +260,7 @@ GET {base_url}/search?q=...&format=json&categories=general&language=...&time_ran
 
 ### 9.3 缓存
 
-- 搜索缓存：provider + 规范化查询参数。
+- 搜索缓存：provider + 有效 provider 配置指纹（`base_url`、`categories`、`language`）+ 规范化查询参数；配置变化后使用新键，旧条目只在剩余 TTL 内保留但不会被新配置命中。
 - 抓取缓存：规范化请求 URL + extractor 版本；缓存 `max_response_bytes` 范围内实际读取并提取的完整文本。
 - `max_chars` 不进入缓存键；缓存命中后按本次 `max_chars` 切片，并以 `truncated = text.length > max_chars` 计算输出标记。`source_truncated` 独立保留，不参与 `truncated` 的计算。
 - 响应超过 `max_response_bytes` 时置 `source_truncated: true`，缓存只保留已读取部分；后续更大 `max_chars` 也不能恢复未读取字节。
@@ -283,6 +283,7 @@ GET {base_url}/search?q=...&format=json&categories=general&language=...&time_ran
 
 - `web.search` / `web.fetch` 配置是数据类热更新；非法值在 `Loader.validate` 阶段拒绝。
 - gateway 每个 turn 从当前配置快照构建工具面；新 turn 使用新 provider、超时与限额。
+- 搜索缓存键包含有效 provider 配置指纹；`base_url` / `categories` / `language` 变化后新 turn 使用新缓存键，不读取旧配置结果。
 - 正在执行的请求保留自己的配置与取消句柄，不因热更新中途换参数。
 - 禁用某能力后，新 turn 不再注册对应工具；旧 turn 可完成在途请求。
 - 不增加常驻浏览器、MCP server 或外部进程。
