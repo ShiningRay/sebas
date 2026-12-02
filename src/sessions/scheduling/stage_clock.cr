@@ -163,7 +163,8 @@ module Sebas
             end
             ts = safe_read_clock_locked("admission", batch_id)
             if ts
-              @admitted[batch_id] ||= ts
+              # 若同批此前已有 admission 读钟失败，不以更晚事件的 ts 回填批次起点（防差值偏小）
+              @admitted[batch_id] ||= ts unless @admission_missing.has_key?(batch_id)
               if eid = event_id
                 @event_admissions << EventAdmission.new(@run_id, @scenario_id, eid, batch_id, ts, nil)
               end
@@ -185,6 +186,12 @@ module Sebas
             next_attempt = list.size + 1
             ts = safe_read_clock_locked("dispatch", batch_id)
             reason = ts ? nil : (@failures.last?.try { |failure| "#{failure.code}: #{failure.message}" } || "dispatch_clock_failed")
+            if ts && (admitted = @admitted[batch_id]?) && ts < admitted
+              msg = "dispatch timestamp #{ts} preceded admission timestamp #{admitted} for #{batch_id}"
+              @failures << SamplerFailure.new("clock_regression", "dispatch", msg)
+              ts = nil
+              reason = "clock_regression: #{msg}"
+            end
             list << AttemptState.new(
               attempt: next_attempt,
               cross_process: cross_process || @clock_domain == CLOCK_DOMAIN_CROSS_PROCESS,

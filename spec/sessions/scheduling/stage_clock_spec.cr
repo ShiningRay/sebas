@@ -244,10 +244,48 @@ module Sebas
           fixed = 4000.0
           clock.record_settle("b-e")
 
-          clock.failures.any? { |failure| failure.code == "clock_regression" }.should be_true
+          clock.failures.any? { |failure| failure.code == "clock_regression" && failure.stage == "settle" }.should be_true
           s = clock.stage_samples[0]
           s.settled_monotonic_ms.should be_nil
           s.missing_reason.should eq("clock_regression: settle timestamp 4000.0 preceded dispatch timestamp 5000.0 for b-e")
+        end
+
+        it "reports dispatch timestamps preceding admission as clock_regression and avoids backfilling after admission failure" do
+          # 1) dispatch 早于 admission：对称记录 clock_regression
+          fixed = 5000.0
+          clock = StageClock.new("run-005b", "admission-burst-10s", clock: -> { fixed })
+          clock.record_admission("b-reg", "evt-reg")
+          fixed = 4500.0
+          clock.record_dispatch("b-reg")
+
+          clock.failures.any? { |failure| failure.code == "clock_regression" && failure.stage == "dispatch" }.should be_true
+          reg_sample = clock.stage_samples[0]
+          reg_sample.dispatched_monotonic_ms.should be_nil
+          reg_sample.queue_wait_ms.should be_nil
+          reg_sample.missing_reason.should eq("clock_regression: dispatch timestamp 4500.0 preceded admission timestamp 5000.0 for b-reg")
+
+          # 2) 首事件 admission 读钟失败后，第二条事件成功不再回填批次级 admitted_monotonic_ms
+          fail_first = true
+          clock2 = StageClock.new("run-005c", "debounce-missing", clock: -> {
+            if fail_first
+              fail_first = false
+              raise IO::Error.new("transient clock fault")
+            end
+            6000.0
+          })
+          clock2.record_admission("b-miss", "evt-m1")
+          clock2.record_admission("b-miss", "evt-m2")
+          clock2.record_dispatch("b-miss")
+          clock2.record_settle("b-miss")
+
+          clock2.event_admissions.size.should eq(2)
+          clock2.event_admissions[0].admitted_monotonic_ms.should be_nil
+          clock2.event_admissions[1].admitted_monotonic_ms.should eq(6000.0)
+          miss_sample = clock2.stage_samples[0]
+          miss_sample.admitted_monotonic_ms.should be_nil
+          miss_sample.queue_wait_ms.should be_nil
+          miss_sample.end_to_end_ms.should be_nil
+          miss_sample.missing_reason.should_not be_nil
         end
 
         it "keeps persisted wall clocks out of precise duration calculation and exposes reconciliation keys only" do
