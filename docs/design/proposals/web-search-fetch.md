@@ -2,7 +2,7 @@
 
 > 状态：**draft**（2026-12-02 初稿，待评审）。
 > Tracking：[#458](https://github.com/ShiningRay/sebas/issues/458)；本文不代表 `accepted-design` 或排期批准。
-> 修订记录：2026-12-02 初稿；2026-12-02 按 PR review 修订 §6.3/§9.1/§9.3 的缓存截断与 allowlist/DNS 钉扎语义，并解决提案索引冲突；2026-12-02 复审修订 `truncated` 与 `source_truncated` 的独立计算。
+> 修订记录：2026-12-02 初稿；2026-12-02 按 PR review 修订 §6.3/§9.1/§9.3 的缓存截断与 allowlist/DNS 钉扎语义，并解决提案索引冲突；2026-12-02 复审修订 `truncated` 与 `source_truncated` 的独立计算，并同步 §12 失败矩阵。
 > 本文职责：定义 `web.search` / `web.fetch` 的首版范围、工具契约、安全边界与验收口径；WBS 与排期在裁决后另立。
 
 ## 1. 背景与现状
@@ -299,7 +299,7 @@ GET {base_url}/search?q=...&format=json&categories=general&language=...&time_ran
 | URL 非 HTTP(S) | 返回 `invalid_url` |
 | URL 指向私网/元数据 | 返回 `blocked_address` |
 | 重定向越界 | 返回 `blocked_redirect` |
-| 响应过大 | 截断并标记 `truncated` |
+| 响应过大 | 标记 `source_truncated: true`；仅当提取文本同时超过本次 `max_chars` 时标记 `truncated: true` |
 | 不支持的 Content-Type | 返回 `unsupported_content_type` |
 | HTML 提取为空 | 返回 `empty_extraction`，可带 `js_required_suspected` |
 | 请求超时 | 返回 `timeout`，不缓存失败 |
