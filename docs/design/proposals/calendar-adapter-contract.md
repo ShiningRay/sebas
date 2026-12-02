@@ -17,7 +17,7 @@
 | 操作 | 输入 | 输出 | 关键契约 |
 |---|---|---|---|
 | `list_collections` | `account` | `Array(CollectionDescriptor)` | 返回集合 id、名称、类型（`calendar` / `todo_list`）、权限（`read_only` / `read_write`）、默认时区与声明组件；同步仅限用户显式选定集合 |
-| `fetch_page` | `collection`, `scope`, `page_token?` | `PageResult(items, next_page_token?, final_cursor?)` | 全量或时间窗分页拉取；每条 `item` 必带六类元数据与原始载荷；`next_page_token` 为不透明串；仅全轮零错误完成时才按观测集差集对账删除 |
+| `fetch_page` | `collection`, `scope`, `page_token?` | `PageResult(items, next_page_token?, final_cursor?)` | 全量或时间窗分页拉取；每条 `item` 必带六类元数据与原始载荷；`next_page_token` 为不透明串；仅全轮零错误完成时才做差集删除对账，且观测域边界按 §3.1 第 7 条限定 |
 | `fetch_delta` | `collection`, `cursor` | `DeltaResult(changes, next_page_token?, next_cursor?)` | 按 `(cursor_value, cursor_scope)` 增量拉取；变更区分为 `upsert` / `delete`；仅在**末页**返回可落库的 `next_cursor`；游标失效返回 `CursorExpired` |
 | `probe_capabilities` | `collection` | `CapabilityMatrix`（§4） | 按集合实测或查服务端元数据得出能力三值；`conditional_write` **只探测前提（写权限 + ETag/changeKey 可用性），不执行写入** |
 | `preserve_raw` | 拉取响应帧 | `RawSnapshot(content_type, encoding, payload, sha256)` | 原始载荷保留契约：适配器必须在每次拉取中把完整原文原样交付上层本地留存，不裁剪未知属性与原始重复/提醒定义 |
@@ -49,6 +49,7 @@
 4. **游标前推事务边界**：同步引擎只认 `(cursor_value, cursor_scope)` 不透明二元组。游标仅在**完整一轮分页全部成功且镜像写入提交**后才前推；中途崩溃、`partial_failure`、`unknown` 或分页中断严禁前推游标，亦严禁推断删除。
 5. **410 / 失效重建**：收到 `CursorExpired`（Google HTTP 410、CalDAV `valid-sync-token` 失败、Graph `deltaLink` 失效或 `cursor_scope` 时间窗变化）时，先清除旧游标，再对同一作用域执行全量重建并做差集删除对账。
 6. **与 ExternalLink 衔接**：扩展 [commitments-calendar-semantics.md](commitments-calendar-semantics.md) §2.10 的 `ExternalLink`，内部对象通过显式关联键指向镜像复合主键；未来 M7 投影写入外部扩展字段时只放简短、命名空间化的 Sebas 关联键，原始载荷始终留在本地。
+7. **差集删除的观测域边界**：全量对账的差集删除只允许在**同一观测域**内执行——观测域 = 本次拉取显式声明的 `(collection_id, 作用域)`；时间窗全量扫描（`delta_mode: window_full_scan`）的观测域即该时间窗本身。仅窗内消失的对象可判删除；窗口外仍存在、或本次窗口未覆盖到的对象一律**不得推断为删除**，按 upsert 更新或维持 `stale`，防止往返/被移出时间窗的重复事件被误删。
 
 ## 4. 三 Provider 能力矩阵（零「假设支持」空格）
 
