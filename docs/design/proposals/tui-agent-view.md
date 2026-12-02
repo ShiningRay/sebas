@@ -260,14 +260,14 @@ Filter: [all] [active] [waiting] [dormant] [at_risk] [overdue]
 - **范围差异**：`transcripts` 含全部写入过的会话；`sessions` 仅含经 `lifecycle.touch` 登记的会话（admission / hooks / collaboration 接线 / 前台）。subagent、fork 成员、未接线 collaboration 直投、sessions 上线前的存量键都不在表内——直接切换会让这些会话从 TUI 消失。
 - **选择：迁移回填 + 写路径补齐**（推荐），回填 `transcripts` 中缺 `sessions` 行的键：
   - `agent_id` 取键第二段（同 `gateway_collaboration.cr:62`）；`kind` 由 channel 段映射（subagent / fork / collaboration → 同名，其余 user）
-  - `status=active`；`created_at` / `last_active_at` 取 MIN/MAX(created_at)；不可解析的键跳过并记 warn，不猜
+  - `status=active`；`created_at` / `last_active_at` 取 MIN/MAX(created_at)
+  - 不可解析的键**不跳过**：插入 `agent_id="unknown"` 占位行并记 warn，键与时间仍可查（左栏只列 `agents.list` 已知 agent，这类行在 `sessions.list` 可见但无左栏条目）
   - 写路径补齐：subagent / fork 成员 / collaboration 直投三个调用点补 `touch`，spec 断言新会话必进 sessions 表
-  - 验收：迁移后 `sessions.list` 覆盖迁移前的全部 `session_keys`
+  - 验收：迁移后 `sessions.list` 返回的键集合覆盖迁移前全部 `session_keys`（含占位行）
 - **兜底（不加迁移时）**：`sessions.list` 合并两源，缺行条目由 transcripts 聚合派生 `last_active_at` / `status`；缺点是派生状态与 `sessions.status` 双轨，仅在无法加迁移时采用。
 - **过滤**：`agent_id` 与 `status` 均可选，缺省全量；两者同时出现取交集
 - **返回**：条目对象（而非裸字符串），至少含 `session_key` / `agent_id` / `kind` / `status` / `last_active_at`；左栏状态聚合与 §3.3 列表都依赖这些字段
-- **兼容**：老客户端按字符串数组解析会破——返回形状变更须与 #403 的过滤扩展合并定稿，二选一：`{"sessions": [{...}]}` 新形状（推荐，一次改到位），或保留 `sessions` 字符串数组并另加 `entries` 对象数组
-- **排序**：`last_active_at` 倒序，TUI 侧再按 §3.2 规则二次聚合；读命令匿名（同既有口径）
+- **兼容**：老客户端按字符串数组解析会破——返回形状变更须与 #403 过滤扩展合并定稿，二选一：`{"sessions": [{...}]}` 新形状（推荐），或保留 `sessions` 字符串数组并另加 `entries` 对象数组；排序 `last_active_at` 倒序，读命令匿名
 
 #### `agents.create`
 
