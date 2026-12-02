@@ -510,7 +510,8 @@ module Sebas
             updated_at            TEXT NOT NULL,
             PRIMARY KEY (provider, account_id, collection_id),
             CHECK (cursor_value IS NULL OR (cursor_kind IS NOT NULL AND cursor_scope IS NOT NULL AND cursor_scope != '')),
-            CHECK (cursor_kind IS NULL OR (cursor_value IS NOT NULL AND cursor_value != ''))
+            CHECK (cursor_kind IS NULL OR (cursor_value IS NOT NULL AND cursor_value != '')),
+            CHECK (cursor_scope IS NULL OR (cursor_kind IS NOT NULL AND cursor_value IS NOT NULL AND cursor_value != ''))
           )
           SQL
         <<-SQL,
@@ -572,7 +573,7 @@ module Sebas
         "ON external_mirror_instances (provider, account_id, collection_id, start_at, end_at)",
         <<-SQL,
           CREATE TABLE IF NOT EXISTS external_links (
-            id                      TEXT PRIMARY KEY,
+            id                      TEXT PRIMARY KEY CHECK (id != ''),
             subject_type            TEXT NOT NULL CHECK (subject_type IN
                                       ('commitment','task','event','work_session')),
             subject_id              TEXT NOT NULL CHECK (subject_id != ''),

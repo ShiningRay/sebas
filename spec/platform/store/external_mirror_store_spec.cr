@@ -586,6 +586,50 @@ module Sebas
           store.instances_for_resource("microsoft", "m-acct", "todo-list-1", "task-rollback", include_deleted: true).should be_empty
           store.close
         end
+
+        it "enforces symmetric cursor_scope CHECK, non-empty link id, tombstone parent guard, and revoked guard (独立核验整改)" do
+          store = external_mirror_store("verifier-fixes")
+          # 1) 孤立 cursor_scope（cursor_kind/cursor_value 为 NULL 而 cursor_scope 非 NULL）被 DB CHECK 拒绝
+          expect_raises(::SQLite3::Exception) do
+            store.upsert_external_collection(collection_row(collection_id: "bad-scope",
+              cursor_kind: nil, cursor_value: nil, cursor_scope: "stale-scope"))
+          end
+          expect_raises(::SQLite3::Exception) do
+            store.upsert_external_collection(collection_row(collection_id: "bad-empty-scope",
+              cursor_kind: nil, cursor_value: nil, cursor_scope: ""))
+          end
+
+          store.upsert_external_collection(collection_row)
+          store.upsert_external_resource(resource_row)
+          store.upsert_external_instance(instance_row)
+
+          # 2) external_links.id 空串被 DB CHECK 拒绝
+          expect_raises(::SQLite3::Exception) do
+            store.upsert_external_link(link_row(id: ""))
+          end
+
+          # 3) record_collection_reconcile! 拒绝直写 revoked（须走 revoke_collection! 同事务联动关联）
+          expect_raises(StoreError, "revoke_collection!") do
+            store.record_collection_reconcile!("google", "acct-1", "primary", "revoked", "2026-12-02T07:00:00Z")
+          end
+
+          # 4) 父资源落墓碑后：upsert_external_instance 拒绝写入/复活（防止读写视图分裂），
+          #    且 instances_by_uid 默认排除已墓碑实例、include_deleted: true 可查历史
+          store.mark_resource_deleted!("google", "acct-1", "primary", "ev-1", "2026-12-02T08:00:00Z")
+          store.instances_by_uid("google", "acct-1", "primary", "uid-1@example.com").should be_empty
+          store.instances_by_uid("google", "acct-1", "primary", "uid-1@example.com", include_deleted: true).size.should eq(1)
+          expect_raises(StoreError, "已墓碑") do
+            store.upsert_external_instance(instance_row(updated_at: "2026-12-02T09:00:00Z"))
+          end
+          store.instances_for_resource("google", "acct-1", "primary", "ev-1").should be_empty
+
+          # 先经资源 upsert 复活父资源，再写实例恢复正常
+          store.upsert_external_resource(resource_row(updated_at: "2026-12-02T09:05:00Z"))
+          revived = store.upsert_external_instance(instance_row(updated_at: "2026-12-02T09:05:00Z"))
+          revived.deleted_at.should be_nil
+          store.live_instances("google", "acct-1", "primary").size.should eq(1)
+          store.close
+        end
       end
     end
   end

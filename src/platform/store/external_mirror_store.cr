@@ -210,9 +210,14 @@ module Sebas
             "外部集合 #{provider}/#{account_id}/#{collection_id} 不存在，订阅登记拒绝") if changed == 0
         end
 
-        # 最后对账结果（六元展示末元，§7）：只写对账状态与时间戳，失败时不前推游标
+        # 最后对账结果（六元展示末元，§7）：只写对账状态与时间戳，失败时不前推游标；
+        # 停用须经 revoke_collection! 同事务置 enabled=0 与关联 revoked，禁止在此直写 revoked
         def record_collection_reconcile!(provider : String, account_id : String, collection_id : String,
                                          status : String, reconciled_at : String) : Nil
+          if status == "revoked"
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "集合停用须经 revoke_collection! 同事务执行，禁止通过 record_collection_reconcile! 直写 revoked")
+          end
           unless RECONCILE_STATUSES.includes?(status)
             raise ::Sebas::Platform::Store::StoreError.new(
               "对账状态 #{status} 不在六值枚举（§6/§6.1）")
@@ -390,15 +395,23 @@ module Sebas
         # ---- external_mirror_instances：逻辑实例（五元组复合主键）----
 
         # 实例 upsert：同一五元组原地更新，绝不产生第二行（验收①，复合 PK 强制）。
-        # 集合未登记或资源不存在 fail-closed；kind 等枚举非法由 DB CHECK 拒绝
+        # 集合未登记、资源不存在或父资源已落墓碑（deleted_at 非空）均 fail-closed——
+        # 复活已删资源须经 upsert_external_resource / upsert_external_resource_with_instances，
+        # 防止「父资源已墓碑、子实例存活」的视图分裂
         def upsert_external_instance(row : ExternalInstanceRow) : ExternalInstanceRow
           unless external_collection?(row.provider, row.account_id, row.collection_id)
             raise ::Sebas::Platform::Store::StoreError.new(
               "外部集合 #{row.provider}/#{row.account_id}/#{row.collection_id} 未登记，实例写入拒绝")
           end
-          unless external_resource?(row.provider, row.account_id, row.collection_id, row.resource_id)
+          resource = external_resource?(row.provider, row.account_id, row.collection_id, row.resource_id)
+          if resource.nil?
             raise ::Sebas::Platform::Store::StoreError.new(
               "外部资源 #{row.provider}/#{row.account_id}/#{row.collection_id}/#{row.resource_id} 不存在，实例写入拒绝")
+          end
+          unless resource.deleted_at.nil?
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "外部资源 #{row.provider}/#{row.account_id}/#{row.collection_id}/#{row.resource_id} 已墓碑，" \
+              "实例写入拒绝（须先经资源 upsert 复活）")
           end
           exec_upsert_instance(@db, row)
           external_instance(row.provider, row.account_id, row.collection_id,
@@ -436,7 +449,7 @@ module Sebas
             "AND r.collection_id = i.collection_id AND r.resource_id = i.resource_id " \
             "WHERE i.provider = ? AND i.account_id = ? AND i.collection_id = ? " \
             "AND r.deleted_at IS NULL AND i.deleted_at IS NULL " \
-            "ORDER BY i.uid, i.original_recurrence_key",
+            "ORDER BY i.uid, i.resource_id, i.original_recurrence_key",
             provider, account_id, collection_id
           ) do |result_set|
             result_set.each { rows << read_external_instance(result_set) }
@@ -460,14 +473,13 @@ module Sebas
 
         # 按单集合内 UID 查询系列成员（UID 非主键，明确限定在单集合内，§3.1.1 禁跨平台归并）
         def instances_by_uid(provider : String, account_id : String, collection_id : String,
-                             uid : String) : Array(ExternalInstanceRow)
+                             uid : String, include_deleted : Bool = false) : Array(ExternalInstanceRow)
           rows = [] of ExternalInstanceRow
-          @db.query(
-            "SELECT #{EXTERNAL_INSTANCE_COLUMNS} FROM external_mirror_instances " \
-            "WHERE provider = ? AND account_id = ? AND collection_id = ? AND uid = ? " \
-            "ORDER BY resource_id, original_recurrence_key",
-            provider, account_id, collection_id, uid
-          ) do |result_set|
+          sql = "SELECT #{EXTERNAL_INSTANCE_COLUMNS} FROM external_mirror_instances " \
+                "WHERE provider = ? AND account_id = ? AND collection_id = ? AND uid = ?"
+          sql += " AND deleted_at IS NULL" unless include_deleted
+          sql += " ORDER BY resource_id, original_recurrence_key"
+          @db.query(sql, provider, account_id, collection_id, uid) do |result_set|
             result_set.each { rows << read_external_instance(result_set) }
           end
           rows
