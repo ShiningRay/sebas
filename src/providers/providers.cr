@@ -130,17 +130,28 @@ module Sebas
         status.in?(408, 409, 425, 429) || status >= 500
       end
 
+      # Retry-After 的上限：一天。超过它的提示对交互式 turn 已无等待意义，
+      # 按「无法给出可用等待」处理为 nil（而不是转成超长 Time::Span）。
+      MAX_RETRY_AFTER = 86_400.0
+
       def self.retry_after(headers : HTTP::Headers) : Time::Span?
         value = headers["Retry-After"]?.try(&.strip)
         return unless value
         if seconds = value.to_f?
-          return seconds >= 0 ? seconds.seconds : nil
+          # 非有限值（Infinity/NaN）与越界值不得进入 Time::Span：
+          # `Float#seconds` 会抛 OverflowError，而该异常会被 HTTP 层兜底
+          # rescue 吞成永久错误，使本应重试的 429 变成直接失败。
+          return unless seconds.finite? && seconds >= 0 && seconds <= MAX_RETRY_AFTER
+          return seconds.seconds
         end
         time = HTTP.parse_time(value)
         return unless time
         delay = time - Time.utc
-        delay > Time::Span.zero ? delay : Time::Span.zero
-      rescue ArgumentError
+        # 与数字分支同口径：无可用等待（过去时间/非正值/超上限）一律 nil。
+        return if delay <= Time::Span.zero
+        return if delay > MAX_RETRY_AFTER.seconds
+        delay
+      rescue ArgumentError | OverflowError
         nil
       end
 
