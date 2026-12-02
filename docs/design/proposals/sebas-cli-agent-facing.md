@@ -1,0 +1,288 @@
+# Sebas CLI：人类与 Agent 双模命令行工具（Proposal）
+
+> 状态：**accepted**（2026-12-02 定稿）；排期 M7 · v0.5.0；实现进度以 [#419](https://github.com/ShiningRay/sebas/issues/419) 关联工作包为准。
+> 裁决：[Maintainer 2026-12-02 accepted-design 与 M7 排期](https://github.com/ShiningRay/sebas/issues/419#issuecomment-7330287249)；原始指令见[「通过，排M7」](https://github.com/ShiningRay/sebas/issues/419#issuecomment-7330221545)。
+> 修订记录：2026-12-02 初稿（draft）；同日按 Triager 研判修正传输层、P0 命令面与环境变量命名，并落地 Q1–Q5 裁决。
+> 关联：
+>
+> - [src/platform/cli/cli.cr](../../../src/platform/cli/cli.cr)（现行 CLI 骨架）
+> - [src/admin/ipc/server.cr](../../../src/admin/ipc/server.cr)（IPC 命令面）
+> - [src/admin/ipc/protocol.cr](../../../src/admin/ipc/protocol.cr)（帧与握手）
+> - [src/admin/tui/client.cr](../../../src/admin/tui/client.cr)（既有 IPC 客户端）
+> - [spec/09-admin-protocol.md](../spec/09-admin-protocol.md)（管理面协议）
+> - [agent-category-tags.md](agent-category-tags.md)（`agents.list` 字段来源）
+> 本文职责：定义 CLI 的目标、边界、传输与发现、输出与退出码契约、命令树与 IPC 帧映射、SKILL.md 形态。工作包拆分由 Maintainer 另行指令，不写进本文。
+
+## 1. 背景与问题
+
+现行 CLI（[cli.cr](../../../src/platform/cli/cli.cr)）只分发 `help` / `version` / `gateway` / `plugin` / `crashwrite`，
+帮助文本同口径，其中 `crashwrite` 是强杀演练辅助。由此产生两个缺口：
+
+1. **人类管理员**无法在命令行列出 Agent、查看会话、发送消息、处理审批，只能裸调 HTTP 或 IPC。
+2. **其他 Agent 工具**（Claude Code、Codex、OpenClaw、Hermes 等）无法把 Sebas 当标准化外部工具调用——
+   没有可发现、可解析、退出码稳定的命令行面。
+
+参照生态：`gh` 以 `--json` / `--jq` / `--template`、固定退出码与 `gh api` 逃生门成为 Agent 常用工具；
+Hermes 的 `hermes_cli/subcommands/` 覆盖会话、记忆、调度、渠道、插件、安全、运维全功能面；
+OpenClaw 以 CLI 作为 Agent 间通讯入口之一。Sebas 作为多账号可编排平台，CLI 是被调用的基础设施，不是配件。
+
+## 2. 目标与非目标
+
+### 2.1 目标
+
+- **双模**：同一套命令同时服务人类（表格）与 Agent（JSON、稳定字段、固定退出码、SKILL.md 发现）。
+- **功能面完整**：P0 覆盖既有 IPC 命令；P1 补齐管理面缺口（消息发送、Agent 详情/创建、账号列表）。
+- **架构一致**：CLI 只做 IPC 客户端，不直连 SQLite，不复制 TUI/HTTP 的业务判定。
+- **可诊断**：`--verbose` 输出帧往返；错误统一走 stderr JSON。
+
+### 2.2 非目标
+
+- 不实现 TUI、Web 管理面，不改 TUI/HTTP 的既有行为。
+- 不把 `sebas plugin` 迁入新命令树，插件生命周期保持现入口。
+- 不实现 GraphQL、shell completion、包管理器式插件市场。
+- 不新增协议语义；CLI 是 `spec/09-admin-protocol.md` 的消费方，不另立事实源。
+- 不做跨 gateway、跨主机的批量编排（多机协作由既有协调流程承担）。
+
+## 3. 架构决策
+
+### 3.1 只走 IPC
+
+CLI 统一连接 gateway 的 IPC 服务，不直连 SQLite。理由：热更新后 CLI 立刻读到新配置；
+写命令的 token 认证与 IPC 同源；不产生第二个状态源。
+
+### 3.2 传输与发现（按实现修正）
+
+现行 IPC **不是 UNIX socket**：服务端用 `TCPServer` 绑定回环，构造期拒绝非回环地址；
+地址与 token 写入 `<data_dir>/ipc/discovery.json`（字段 `protocol` / `version` / `transport` / `host` / `port` / `token`）。
+因此：
+
+- **三平台同构**：POSIX 与 Windows 都走 TCP 回环 + token，不存在「Windows 回退方案」待批准的问题。
+- **不新增 `SEBAS_SOCKET`**：该名字会误导成 unix 路径。改用 `SEBAS_DISCOVERY` 指向 discovery 文件。
+- **复用 `Admin::TUI::Client`**：它已实现 discovery 读取、hello 握手、按 id 匹配响应、原始行读取与超时。
+  CLI 在其上加命令分派与输出层，**不另写握手**。
+- `data_dir` 由配置决定（省略 `gateway.data_dir` 时取 `<home>/data`，见 [sebas-home.md](sebas-home.md)），
+  CLI 必须用与 gateway 相同的路径解析规则定位 discovery，不得自行拼 `~/.sebas/ipc`。
+
+### 3.3 输出模式（Q1=A）
+
+按 `isatty` 自动切换，与 `gh` 同款：
+
+| 场景 | 默认输出 | 显式覆盖 |
+|---|---|---|
+| stdout 是 TTY | 人读表格 | `--json` 强制 JSON |
+| stdout 不是 TTY（管道、Agent 调用） | JSON | `--pretty` 强制表格 |
+| 带 `--jq` | JSON，经过滤器后输出 | — |
+| `--verbose` | 正常输出 + stderr 打印请求/响应帧 | — |
+
+JSON 字段直接取 IPC 响应 payload，不重命名、不裁剪；新增字段不算破坏性变更。
+表格模式只做人读渲染，不承诺列宽与颜色；颜色在非 TTY 或 `NO_COLOR` 下关闭。
+
+### 3.4 退出码（固定语义）
+
+| 码 | 含义 | 触发条件 |
+|---|---|---|
+| 0 | 成功 | IPC `ok=true` |
+| 1 | IPC 返回错误 | `ok=false` 且不属于下列更具体类别 |
+| 2 | 参数错误 | 缺必填参数、互斥 flag 冲突、`--input` JSON 非法 |
+| 3 | 连接失败 | discovery 文件缺失/非法、`ECONNREFUSED`、握手失败 |
+| 4 | 鉴权失败 | 写命令在未认证连接上被拒，或 token 不匹配 |
+| 5 | 资源未找到 | CLI 可判定的不存在：discovery 指向的端口无服务时**不**算此码；仅限 IPC 明确回 not found 的命令语义 |
+| 6 | 超时 | 单命令响应超时（默认 30s，`--timeout` 可调） |
+
+**错误码分类的现状边界（必须如实实现）**：IPC 错误响应只有 `ok=false` 与字符串 `error`，没有结构化错误码。
+P0 因此**不做启发式字符串匹配**：除「未认证」与「连接失败」两类可由客户端状态判定外，其余 `ok=false` 一律归 1。
+退出码 5/6 的可用条件：
+
+- 6（超时）由客户端计时器判定，P0 即可用。
+- 5（未找到）需**显式登记**的映射表（命令 + 已知错误文案 → 5），随命令逐条添加；未登记文案一律归 1。
+- P1 给 IPC 响应补 `code` 字段后，映射表可退役，改为读结构化码。
+
+不得为了让退出码好看而模糊匹配错误文案。
+
+错误输出到 stderr，单行 JSON：
+
+```json
+{"error":"run not found","exit":1,"command":"runs.get","detail":""}
+```
+
+### 3.5 环境变量
+
+| 变量 | 含义 | 缺省 |
+|---|---|---|
+| `SEBAS_HOME` | 应用根 | `~/.sebas` |
+| `SEBAS_DISCOVERY` | discovery.json 路径 | 按 `SEBAS_HOME` 与配置解析出的 `data_dir` 推导 |
+| `SEBAS_TOKEN` | 覆盖 discovery 中的 token | 读 discovery.json（需给 `Admin::TUI::Client` 加可选 token 参数，属 P0 小改） |
+| `NO_COLOR` | 关闭表格颜色 | 未设置 |
+
+`SEBAS_CONFIG` **不引入**：现行 `gateway` 子命令用 `--config` / `-c`，配置文件路径已由
+[cli.cr](../../../src/platform/cli/cli.cr) 的既有参数契约承担；再加同名环境变量会制造第二优先级。
+
+HTTP 管理面（`SEBAS_HTTP_URL` / `SEBAS_HTTP_TOKEN`）**P0 不引入**：CLI 只走 IPC，
+避免两套 token 与两套错误语义。需要 HTTP-only 命令（如 `accounts.list`）时按 P1 先补 IPC 命令，
+而不是给 CLI 加第二传输。
+
+### 3.6 输入
+
+- 具名 flag：`--text`、`--session-key`、`--payload` 等，逐命令定义。
+- `--input <path>` / `--input -`：从文件或 stdin 读 JSON body，字段与 IPC 帧同名字段一致（对齐 `gh --input`）。
+- 同一命令同时给具名 flag 与 `--input` 时，`--input` 优先且冲突字段报参数错误（不静默合并）。
+
+### 3.7 逃生门
+
+```
+sebas ipc <command> [--input <path|->] [--param key=value ...]
+```
+
+直接构造 IPC 帧，不做业务层校验；响应原样输出。用于新命令先行验证与故障排查。
+写命令经逃生门仍需 token；`--param` 与 `--input` 同时出现时按 §3.6 的冲突规则处理。
+
+## 4. 命令树与 IPC 映射
+
+### 4.1 P0：既有 IPC 命令的包装
+
+只包装 `dispatch` 已存在的命令。**不存在的命令不得出现在 P0**：`agents.get` / `agents.clone` 当前没有 IPC 实现，
+归入 P1；`templates.clone` 才是现有克隆入口。
+
+| CLI | IPC 帧 | 认证 |
+|---|---|---|
+| `sebas agents list` | `agents.list` | 匿名 |
+| `sebas templates list` | `templates.list` | 匿名 |
+| `sebas templates clone <template> <new_id> [--persona-patch <text>]` | `templates.clone` | 写 |
+| `sebas sessions list` | `sessions.list` | 匿名 |
+| `sebas sessions read <session_key>` | `sessions.read` | 匿名 |
+| `sebas sessions steer <session_key> --payload <text> [--turn-id <id>] [--generation <n>]` | `sessions.steer` | 写 |
+| `sebas sessions steer get <session_key>` | `sessions.steer.get` | 匿名 |
+| `sebas sessions lifecycle [--status <status>]` | `sessions.lifecycle` | 匿名 |
+| `sebas sessions dormant [--older-than-days <n>]` | `sessions.dormant` | 写 |
+| `sebas sessions archive <session_key>` | `sessions.archive` | 写 |
+| `sebas sessions gc [--archive-dir <dir>] --confirm` | `sessions.gc` | 写 |
+| `sebas sessions queue get <session_key>` | `sessions.queue.get` | 匿名 |
+| `sebas sessions queue flush <session_key>` | `sessions.queue.flush` | 写 |
+| `sebas runs list` | `runs.list` | 匿名 |
+| `sebas runs get <run_id>` | `runs.get` | 匿名 |
+| `sebas approvals list` | `approvals.pending` | 匿名 |
+| `sebas approvals approve <id> [--by <name>]` | `approvals.approve` | 写 |
+| `sebas approvals deny <id> [--by <name>]` | `approvals.deny` | 写 |
+| `sebas commitments list/get/...` | `commitments.list/get/create/update/pause/snooze/complete/cancel` | 读匿名、写认证（沿用 `WRITE_COMMANDS`） |
+| `sebas today view` | `today.view` | 匿名 |
+| `sebas today dayend` | `today.dayend` | 写 |
+| `sebas checkpoints list` | `checkpoints.list` | 匿名 |
+| `sebas deliveries list` | `deliveries.list` | 匿名 |
+| `sebas health` | `system.health` | 匿名 |
+| `sebas config status` | `config.status` | 匿名 |
+| `sebas config reload` | `config.reload` | 匿名（现行 IPC 未加认证闸，见 §8 第 8 条） |
+| `sebas config scheduling get/validate` | `config.scheduling.get/validate` | 匿名 |
+| `sebas config scheduling update/reset` | `config.scheduling.update/reset` | 写 |
+| `sebas metrics scheduling` | `metrics.scheduling` | 匿名 |
+| `sebas events subscribe [--limit <n>] [--duration <secs>]` | `events.subscribe` | 匿名 |
+| `sebas ipc <command> ...` | 任意帧 | 按帧类型 |
+
+`fork` / `join` 在 P0 只经 `sebas ipc` 暴露。理由：两命令的 payload 是结构化对象（任务、成员、模式），
+一级命令需要先冻结参数契约；在契约冻结前提供子命令会制造第二个事实源。
+
+### 4.2 P1：新增 IPC 命令补缺口
+
+P1 的每一项都必须先落 `spec/09-admin-protocol.md`，再实现 IPC，最后接 CLI；顺序不可颠倒。
+
+| CLI | 新增 IPC | 语义要点 |
+|---|---|---|
+| `sebas message send <agent_id> --text <text> [--session-key <key>] [--idempotency-key <key>]` | `messages.send` | 异步 ACK，返回 `intent_id` / `status`；不等待 turn 完成 |
+| `sebas agents get <id>` | `agents.get` | 返回 `agents.list` 同结构的单条，含 persona 摘要（不含凭据） |
+| `sebas agents create <id> --persona-file <path>` | `agents.create` | 写配置 + 触发热更新；失败不留半配置 |
+| `sebas accounts list` | `accounts.list` | 对齐 HTTP `/api/v1/accounts.list` 的只读视图 |
+
+`messages.send` 的两个硬约束：
+
+- **admission 不得冒充注入源。** `Sessions::Scheduling::Registry#inject` 只接受保留注入值
+  （`reminder` / `work` / `webhook` / `collaboration` / `steer`），CLI 发出的用户消息走哪条 admission 路径
+  必须在实现前定案：要么新增保留 source，要么复用既有用户消息入口。直接调 `inject` 传任意 source 会被
+  fail-closed 拒绝并留审计，这是既有安全边界，不得为 CLI 放宽。
+- **幂等（Q4=A）**：`Idempotency-Key` 可选；给了就必须在服务端短窗去重，重复键返回同一 `intent_id`。
+  未给不补键、不静默生成，调用方自己承担重试后果。
+
+### 4.3 P2：SKILL.md 与可选高级命令
+
+```
+sebas doctor                 # 环境自检：discovery、握手、配置可读性
+sebas logs [--level <level>] [--source <source>]
+sebas usage [--period <period>]
+sebas secrets list
+sebas cron ...
+sebas memory ...
+```
+
+P2 只登记方向，**不构成承诺**：日志、用量统计、凭据清单、调度与记忆这五类都需要新的 IPC 命令或
+独立数据源，逐项按 P1 流程先设计协议。`doctor` 可完全在客户端实现，优先做。
+
+## 5. 事件订阅的有界消费（Q5=A）
+
+`events.subscribe` 是握手时协商 caps 后由同连接持续推送，命令本身只回 `{"subscribed": true}`。
+CLI 必须给出两种收口，否则调用方超时强杀后无法诊断：
+
+- `--limit <n>`：收到 n 条事件后退出 0。
+- `--duration <secs>`：到时退出 0，并输出已收到条数。
+- 两者可同时给，先到者生效；都不给时按 `--duration 30` 处理，避免默认无界。
+
+事件行按 NDJSON 原样输出（每行一个 JSON），不缓存、不重排。`--pretty` 对事件流只做缩进美化，
+不合并多条。断连不是成功：连接异常退出码 3，已有输出保留。
+
+## 6. SKILL.md
+
+### 6.1 位置与发布
+
+- 仓库内：`docs/skills/sebas-cli/SKILL.md`，随版本走。
+- 本机发现：`~/.agents/skills/sebas-cli/SKILL.md`。**发布方式未定**（见 §8 开放问题），
+  P2 之前只提供仓库内文件，不做自动安装。
+
+### 6.2 内容结构
+
+按 `using-dida-cli` / `using-bitbucket-cli` 范式：frontmatter 含 `name` 与带触发词的 `description`；
+正文分「开工检查」（`sebas version`、`sebas health`）、「输出约定」（isatty 规则、`--json`、`--jq`）、
+「必记约束」（退出码表、环境变量、`--input -`、审批 `--by`、事件必须有界）、
+「常用操作」（每段代码块都显式带 `--json`）、`references/` 子文档。
+
+SKILL.md **不得**声称 P2 未实现的能力；命令清单以实际 `sebas help` 输出为准。
+
+## 7. 与既有契约的关系
+
+- **协议**：CLI 不新增帧类型；P1 新增的命令必须先更新 [spec/09-admin-protocol.md](../spec/09-admin-protocol.md)。
+- **`sebas tui` 归属**：`sebas tui` 由 M6.5-WP7（#270）接线并在 M6 期落地，**不属于本提案范围**。
+  本提案的 P0 命令分派必须为它留出不冲突的顶层子命令位，不重复实现启动逻辑。
+- **既有子命令保留**：`gateway` / `plugin` / `crashwrite` / `version` / `help` 的现有行为不变；
+  `crashwrite` 是强杀演练辅助，不因「CLI 面向 Agent」而删除或改造。
+- **TUI**：复用 `Admin::TUI::Client` 的连接能力，不共享渲染与游标逻辑；TUI 行为不变。
+- **安全**：写命令沿用 hello token 认证；CLI 不打印 token，`--verbose` 打印帧时对 `token` 字段打码。
+  discovery 文件权限沿用既有口径，不因 CLI 放宽。
+- **错误视图**：CLI 只转述 IPC 的 `ok` / `error`，不自行补造成功状态。
+
+## 8. 风险与开放问题
+
+| # | 问题 | 现状与处理 |
+|---|---|---|
+| 1 | `messages.send` 的 admission 路径 | 未定案。`inject` 只收保留 source；P1 实现前必须二选一：新增保留 source，或复用用户消息入口。见 §4.2 |
+| 2 | `agents.create` 的配置写入 | 当前无配置写路径与事务约定。需先明确「写临时文件 → 校验 → 原子替换 → 触发热更新」的失败语义，否则可能写出半配置 |
+| 3 | `--jq` 依赖系统 `jq`（Q3=A） | 缺失时退出 2 并提示安装；不内嵌过滤器，不静默降级为原文输出 |
+| 4 | 退出码 5 与 6 的可判定性 | IPC 无结构化错误码；P0 只对可确定类别承诺，其余归 1。结构化错误码列为 P1 前置 |
+| 5 | `fork` / `join` 一级化 | 参数契约未冻结，P0 只走逃生门 |
+| 6 | SKILL.md 本机发布 | 手动复制还是安装时写入 `~/.agents/skills/` 未定；写入用户目录需运维口径，不在 P0 承诺 |
+| 7 | `logs` / `usage` 数据源 | 当前无对应 IPC 命令与聚合视图，P2 只登记方向 |
+| 8 | `config.reload` 的认证现状 | 现行 IPC 对它**未加认证闸**（`dispatch` 直接调 handler），与写命令认证口径不一致。CLI 按现行行为标「匿名」，但这是既有缺口：是否补认证须单独立项裁决，不在本文顺手改协议 |
+
+## 9. 分阶段与验收
+
+**阶段顺序**：P0（既有命令包装 + 输出/退出码/逃生门）→ P1（新增 IPC 命令与协议回写）→ P2（SKILL.md 与 doctor）。
+
+验收以可复现命令为准：
+
+- `sebas help` 列出全部 P0 命令；未知命令退出 2 并给出最接近的候选（或明确无候选）。
+- TTY 下 `sebas agents list` 输出表格；`| cat` 与 `--json` 输出 JSON 且为单对象。
+- `sebas --json agents list` 的字段与 `agents.list` payload 完全一致（含未分类 agent 的 `category: null`）。
+- 写命令在无 token 连接上退出 4；gateway 未启动时退出 3；参数缺失退出 2。
+- `sebas runs get nope` 在映射表登记后退出 5；未登记命令的 IPC 错误退出 1。
+- `sebas ipc system.health` 与 `sebas health` 输出等价。
+- `sebas events subscribe --limit 3` 收满 3 条后退出 0；`--duration 2` 约 2 秒退出 0。
+- `--input -` 从 stdin 读 body；同时给具名 flag 时按 §3.6 报参数错误。
+
+**不验收**：任何未实现命令不得出现在 `help` 的已支持段；P2 项不得以占位命令形式暴露。
+
+工作包拆分、估时与依赖由 Maintainer 明确指令后由 Scribe 另行建卡，本文不预设 WP 编号。

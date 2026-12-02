@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+- #403 M6.7 分身生命周期归档排期：4 包 #410–#413（期子卡 #409）；分身创建时补写 `sessions` 行（`Executor` 调 `Lifecycle#touch`），Join 完成即归档且覆盖全部存储终态（`settled` 含 `result=failed`、`expired`、`cancelled`），并回填存量分身行；`sessions.list` 默认只收 active/dormant、支持 `kind` 排除，已 GC 归档会话经 `archived_path` 按原序回放，TUI 三分区（Fork 区含 dormant 组）与归档只读；M6 变为 36.5–64 pd。(#415)
+
+- **外部日历与 TODO 适配器契约、同步元数据与能力矩阵定稿**（M6.0-WP1，[#78](https://github.com/ShiningRay/sebas/issues/78)）：新增 `docs/design/proposals/calendar-adapter-contract.md` 并在 `docs/design/README.md` 登记，收敛 CalDAV / Google Calendar / Microsoft Graph 三 provider 共享只读适配器契约（`list_collections` / `fetch_page` / `fetch_delta` / `probe_capabilities` / `preserve_raw`），显式禁止暴露全字段写或双向同步接口（M7 受控投影预留 §9）；定义六类同步元数据与五元组复合主键（禁 UID 跨平台主键、版本与游标分列存储、分页全轮无错完成才前推游标、410 清游标全量重建）；给出 11 项×3 provider 三值能力矩阵（零空格/零「假设支持」，10 格「不宣称」逐项明确降级后果），差集删除对账限定同观测域（时间窗降级扫描下窗口外对象不得推断删除）；定义 `stale`/`conflicted`/`partial_failure`/`unknown` 四失败态与 `ExternalLink.sync_state` 映射、跨账户默认 `busy_only` 隐私档、对象六元可观测字段及连接器停用边界；`docs/design/README.md` 提案索引补齐 4 篇缺登记文档并修正计数（18→21 篇）。(#425)
+
+## [0.3.0] - 2026-12-01
+
 - **修复 auto-release minor 轨 m-gate「未实测阻断」探测的正则误报**（[#422](https://github.com/ShiningRay/sebas/issues/422)）：`auto-release.yml` 的 m-gate 校验用 `grep '阻断.*未实测\|未实测.*阻断'` 直接匹配门禁文档，2026-12-01 v0.3.0 minor 发版（Actions run 46707984269）被 `m5-gate.md` 风险复核结论「三项显式未实测项……不阻断发版」误命中——子串匹配吃到了「不阻断」中的「阻断」，发版链在 Verify m-gate 步骤失败退出。改为「还原双重否定 → 剥单重否定 → `grep -c` 完整计数」三段式：先把「不能/不可/并非/不是 不阻断」还原为阻断（双重否定仍拦截），再剥掉否定表述（不/不会/不再/不应/不得/不构成/不视为/不算/无/未 + 阻断），「未实测且不阻断」的结论句不再误报；弃用 `grep -q`（命中即退会经 SIGPIPE 截断上游 sed，在 pipefail 下把「命中」翻成非零、跳过拒绝分支），`grep -c` 读完整输入，执行错误（rc≥2、计数为空、sed 报错）一律 fail-closed 拒绝发版。新增 `tools/tests/workflows/test_auto_release_mgate_check.rb`：从 workflow YAML 提取实际生效 pattern 与决策块，行为矩阵覆盖否定结论放行、双重否定拦截、真阻断拦截、>100KiB 首行真阻断拒绝（SIGPIPE 回归）、执行失败 fail-closed，并对 m4/m5-gate 两份真实门禁文档做 Ruby 复算 + 真 shell 双口径端到端回归，守卫被删或漂移即测试失败。(#421)
 
 - **管理面 create 支持 needs_clarification：解析 missing_fields/clarify_by 并前置校验**（M5.3-WP2，[#414](https://github.com/ShiningRay/sebas/issues/414)）：`commitments.create` 的 `CREATE_STATES` 一直允许 `needs_clarification`，但既未解析 `missing_fields` / `clarify_by` 参数（硬编码为 `nil`），也未做前置校验——必然撞上 `commitments` 表的 CHECK 约束（missing_fields 非空且不等于 '[]'、clarify_by 非空），DB 异常穿透到 `handle` 外层（只 rescue `StoreError` / `ArgumentError`）后变成 **500**，管理面无法创建澄清态承诺，而该状态是 T02/T07 澄清补全流程的入口。修复：`create` 解析两字段并传给 `Draft`，新增 `param_strings` 保证形状非法即 400；`clarification_field_error` 前置校验——澄清态要求 `missing_fields` 非空且 `clarify_by` 为合法 RFC3339，非澄清态携带这两列一律 400（避免「有缺失字段却不在澄清态」的矛盾行）。spec 9 例覆盖成功回读与五类拒绝（缺 missing_fields / 空数组 / 缺 clarify_by / 坏时间 / 非澄清态误带），反向验证：把两字段改回 `nil` 后新用例立即报错，恢复后通过。全量 `crystal spec` 703 examples 0 failures、`./bin/ameba` 233 inspected 0 failures。(#414)
@@ -118,7 +124,6 @@
 
 - #366 M5.5 Lesson 经验档案与规则固化：4 包 #369–#372 纳入 v0.3.0；`lesson` + `kind:manual` 不入选卡，`LESSONS.md` 只读索引，规则只落现有落点；不做自动计数或完成门禁。
 - #349 M6.6 运行性能基线设计与排期：7 包 #351–#357；首批持久 admission 与 FakeProvider 突发/低频，后续恢复、容量扫描、fork/join；M6.4-WP1 发版前置同步更新。
-- #403 M6.7 分身生命周期归档排期：4 包 #410–#413（期子卡 #409）；分身创建时补写 `sessions` 行（`Executor` 调 `Lifecycle#touch`），Join 完成即归档且覆盖全部存储终态（`settled` 含 `result=failed`、`expired`、`cancelled`），并回填存量分身行；`sessions.list` 默认只收 active/dormant、支持 `kind` 排除，已 GC 归档会话经 `archived_path` 按原序回放，TUI 三分区（Fork 区含 dormant 组）与归档只读；M6 变为 36.5–64 pd。(#415)
 
 ## [0.2.0] - 2026-11-26
 
@@ -243,3 +248,4 @@
 
 - 设计与开发计划：`docs/design/design.md`、`docs/design/development-plan.md`。
 - 里程碑门禁证据：`docs/design/review/m0-gate.md
+[0.3.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.3.0
