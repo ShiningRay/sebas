@@ -117,6 +117,7 @@ module Sebas
           cols.size.should eq(3)
           cols[0].collection_type.should eq("calendar")
           cols[0].access.should eq("read_write")
+          cols[0].default_tz.should eq("America/New_York")
           cols[1].collection_type.should eq("calendar")
           cols[1].access.should eq("read_only")
           cols[2].collection_type.should eq("todo_list")
@@ -607,15 +608,15 @@ module Sebas
           end
           transport.calls.any?(&.url.includes?("evil.attacker")).should be_false
 
-          # 3) 只读条件写前提探测（仅发 GET，核对 @odata.etag 与 changeKey；拒绝只读集合/弱 ETag/404/冲突）
+          # 3) 只读条件写前提探测（仅发 GET，核对强/弱 @odata.etag 与 changeKey；拒绝只读集合/缺版本/404/冲突）
           expect_raises(AuthRevokedError) do
             adapter.check_conditional_write_precondition(ro_col, "ev-1", expected_etag: %("e-9"))
           end
           expect_raises(ConflictError) do
-            adapter.check_conditional_write_precondition(rw_col, "ev-1", expected_etag: %(W/"e-9"))
+            adapter.check_conditional_write_precondition(rw_col, "ev-1")
           end
           expect_raises(ConflictError) do
-            adapter.check_conditional_write_precondition(rw_col, "ev-1")
+            adapter.check_conditional_write_precondition(rw_col, "ev-1", expected_etag: "\"bad\r\nX-Evil: 1\"")
           end
 
           mode = "probe_match"
@@ -623,6 +624,7 @@ module Sebas
             expected_etag: %("e-9"), expected_change_key: "ck-9")
           snap.etag.should eq(%("e-9"))
           snap.change_key.should eq("ck-9")
+          transport.calls.last.headers["If-Match"]?.should eq(%("e-9"))
           transport.calls.all? { |call| call.method == "GET" }.should be_true
 
           mode = "probe_mismatch"
@@ -652,6 +654,115 @@ module Sebas
             transport: transport
           )
           expect_raises(UnknownSyncError) { broken_token_adapter.fetch_page(ro_col, scope) }
+        end
+
+        it "handles camelCase/nested Graph error codes, weak @odata.etag, unknown Windows TZ, OData path scope & traversal guards, and strict notification checks" do
+          base = "https://graph.example.test/v1.0"
+          rw_col = graph_calendar_col(access: "read_write")
+          ro_col = graph_calendar_col(access: "read_only")
+
+          # 1) 路径穿越拦截：mailbox / subscription_id / resource_id 拒绝 "." / ".." 与控制字符
+          expect_raises(ArgumentError) { MicrosoftGraphAdapter.new(base_url: base, mailbox: "..") }
+          expect_raises(ArgumentError) { MicrosoftGraphAdapter.new(base_url: base, mailbox: ".") }
+
+          resp_mode = "camel_sync_state"
+          transport = RecordedGraphTransport.new do |_call|
+            case resp_mode
+            when "camel_sync_state"
+              HttpResponse.new(400, {} of String => String, %({"error":{"code":"syncStateNotFound"}}))
+            when "nested_resync"
+              HttpResponse.new(404, {} of String => String, %({"error":{"code":"Request_ResourceNotFound","innerError":{"code":"outer","innerError":{"code":"resyncRequired"}}}}))
+            when "nested_rate_limit"
+              HttpResponse.new(403, {} of String => String, %({"error":{"code":"Forbidden","innerError":{"code":"outer","innerError":{"code":"activityLimitReached"}}}}))
+            when "weak_etag_ok"
+              graph_json_ok(%({"id":"ev-w","@odata.etag":"W/\\"CQAAABYAAAD123\\"","changeKey":"CQAAABYAAAD123"}))
+            when "weak_etag_changed"
+              graph_json_ok(%({"id":"ev-w","@odata.etag":"W/\\"CQAAABYAAAD999\\"","changeKey":"CQAAABYAAAD999"}))
+            when "unknown_tz_and_bad_allday"
+              graph_json_ok(<<-JSON)
+                {"value":[
+                  {"id":"ev-unk-tz","type":"singleInstance",
+                   "start":{"dateTime":"2026-12-10T09:00:00.0000000","timeZone":"Mars Standard Time"},
+                   "end":{"dateTime":"2026-12-10T10:00:00.0000000","timeZone":"Mars Standard Time"}},
+                  {"id":"ev-bad-ad","type":"singleInstance","isAllDay":true,
+                   "start":{"dateTime":"not-a-date","timeZone":"UTC"}}
+                ]}
+                JSON
+            when "uri_error"
+              raise ::URI::Error.new("synthetic uri parse failure")
+            else
+              graph_json_ok(%({"value":[]}))
+            end
+          end
+
+          adapter = MicrosoftGraphAdapter.new(base_url: base, mailbox: "me", transport: transport)
+          scope = adapter.calendar_view_scope(ro_col.collection_id, "2026-12-01T00:00:00Z", "2026-12-15T00:00:00Z")
+          valid_cursor = SyncCursor.new("graph_delta_link", "#{base}/me/calendars/cal-work-imm/calendarView/delta?deltatoken=t0", scope.cursor_scope)
+
+          expect_raises(ArgumentError) { adapter.delete_subscription("..") }
+          expect_raises(ConflictError) { adapter.check_conditional_write_precondition(rw_col, "..", expected_change_key: "ck") }
+
+          # 2) camelCase 与多层嵌套 innerError 错误码精确识别
+          expect_raises(CursorExpiredError) { adapter.fetch_delta(ro_col, valid_cursor) }
+          resp_mode = "nested_resync"
+          expect_raises(CursorExpiredError) { adapter.fetch_delta(ro_col, valid_cursor) }
+          resp_mode = "nested_rate_limit"
+          expect_raises(UnknownSyncError) { adapter.fetch_page(ro_col, scope) }
+
+          # 3) Microsoft Graph 真实弱 @odata.etag（W/"..."）：匹配通过且不发 If-Match；变更仍拒
+          resp_mode = "weak_etag_ok"
+          weak_snap = adapter.check_conditional_write_precondition(rw_col, "ev-w", expected_etag: %(W/"CQAAABYAAAD123"))
+          weak_snap.etag.should eq(%(W/"CQAAABYAAAD123"))
+          weak_snap.change_key.should eq("CQAAABYAAAD123")
+          transport.calls.last.headers.has_key?("If-Match").should be_false
+
+          resp_mode = "weak_etag_changed"
+          expect_raises(ConflictError) do
+            adapter.check_conditional_write_precondition(rw_col, "ev-w", expected_etag: %(W/"CQAAABYAAAD123"))
+          end
+
+          # 4) OData 链接：拒绝控制字节/未编码空白/跨集合路径/非 base_url 前缀/.. 穿越
+          bad_links = [
+            "#{base}/me\t/calendars/cal-work-imm/calendarView/delta?deltatoken=x",
+            "#{base}/me\u001f/calendars/cal-work-imm/calendarView/delta?deltatoken=x",
+            "https://graph.example.test/other/unrelated/endpoint",
+            "#{base}/users/victim/calendars/other/calendarView/delta?deltatoken=x",
+            "#{base}/me/calendars/other-cal/calendarView/delta?deltatoken=x",
+            "#{base}/me/calendars/cal-work-imm/calendarView/../events",
+          ]
+          bad_links.each do |bad_link|
+            expect_raises(UnknownSyncError) do
+              adapter.fetch_delta(ro_col, SyncCursor.new("graph_delta_link", bad_link, scope.cursor_scope))
+            end
+          end
+
+          # 5) 未知 Windows 时区不污染 wall_tz（落 nil）；isAllDay 非法日期记 invalid_event 而非静默降级
+          resp_mode = "unknown_tz_and_bad_allday"
+          page = adapter.fetch_page(ro_col, scope)
+          page.items.size.should eq(1)
+          page.items.first.instances.first.wall_tz.should be_nil
+          page.items.first.instances.first.start_at.should be_nil
+          page.item_errors.any? { |err| err.resource_id == "ev-bad-ad" && err.code == "invalid_event" }.should be_true
+
+          # 6) send_json 捕获 URI::Error；手工倒置时间窗拒绝；extract_raw_extensions 拒非 Hash；clientState 前置与精确校验
+          resp_mode = "uri_error"
+          expect_raises(UnknownSyncError) { adapter.fetch_page(ro_col, scope) }
+          expect_raises(UnknownSyncError) do
+            adapter.fetch_page(ro_col, SyncScope.new("bad-win", "2026-12-20T00:00:00Z", "2026-12-10T00:00:00Z"))
+          end
+          expect_raises(UnknownSyncError) { MicrosoftGraphAdapter.extract_raw_extensions("[1,2,3]") }
+          expect_raises(UnknownSyncError) do
+            MicrosoftGraphAdapter.parse_change_notifications(
+              %({"value":[{"clientState":"wrong-even-without-sub-id"}]}),
+              expected_client_state: "expected-secret"
+            )
+          end
+          expect_raises(UnknownSyncError) do
+            MicrosoftGraphAdapter.parse_change_notifications(
+              %({"value":[{"subscriptionId":"s1","changeType":"updated","resource":"me/events/1","clientState":"  expected-secret  "}]}),
+              expected_client_state: "expected-secret"
+            )
+          end
         end
       end
     end
