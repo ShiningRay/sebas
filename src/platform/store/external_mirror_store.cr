@@ -569,6 +569,36 @@ module Sebas
           rows
         end
 
+        # 按单资源反查受影响的内部关联（覆盖该资源主组件与全部例外实例）
+        def external_links_for_resource(provider : String, account_id : String, collection_id : String,
+                                        resource_id : String) : Array(ExternalLinkRow)
+          rows = [] of ExternalLinkRow
+          @db.query(
+            "SELECT #{EXTERNAL_LINK_COLUMNS} FROM external_links " \
+            "WHERE provider = ? AND account_id = ? AND collection_id = ? AND resource_id = ? " \
+            "ORDER BY original_recurrence_key, subject_type, subject_id",
+            provider, account_id, collection_id, resource_id
+          ) do |result_set|
+            result_set.each { rows << read_external_link(result_set) }
+          end
+          rows
+        end
+
+        # 按集合列出所有外部关联（供同步引擎对账收敛与失败态标注）
+        def external_links_for_collection(provider : String, account_id : String,
+                                          collection_id : String) : Array(ExternalLinkRow)
+          rows = [] of ExternalLinkRow
+          @db.query(
+            "SELECT #{EXTERNAL_LINK_COLUMNS} FROM external_links " \
+            "WHERE provider = ? AND account_id = ? AND collection_id = ? " \
+            "ORDER BY resource_id, original_recurrence_key, subject_type, subject_id",
+            provider, account_id, collection_id
+          ) do |result_set|
+            result_set.each { rows << read_external_link(result_set) }
+          end
+          rows
+        end
+
         # 关联对账状态更新（§6.1 唯一口径）：由 last_reconcile_status 自动派生
         # sync_state 并同语句写回，确保两列恒保持映射一致；revoked 对未投递
         # Delivery 的撤销联动归 M6.3 语义层
