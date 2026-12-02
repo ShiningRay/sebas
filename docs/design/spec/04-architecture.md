@@ -30,7 +30,7 @@
 | 可恢复错误 | HTTP 408/409/425/429、5xx，以及 socket、I/O、连接/读取超时 |
 | 永久错误 | 401/403/其他 4xx、成功响应 JSON/结构错误、本地传输守卫：不重试也不切备用 |
 | 退避 | 指数增长并加抖动；`initial_delay_ms`/`max_delay_ms` 有界，默认 1000/8000 |
-| Provider 等待提示 | 识别 `Retry-After` 秒数和 HTTP 日期；超过 `max_delay_ms` 时停止等待当前候选 |
+| Provider 等待提示 | 识别 `Retry-After` 秒数和 HTTP 日期；非有限、负数或超过 86400s 视为无提示；超过 `max_delay_ms` 时停止等待当前候选 |
 | 备用模型 | 同 provider 可省略 `provider`；跨 provider 必须显式声明且从各自 vault 命名空间取密钥 |
 | 状态边界 | 回退只作用于当前补全，不改 agent 主模型；下一次补全重新从主模型开始 |
 | 副作用边界 | 只重发当前单次补全，不自动重放已执行的工具或整个 turn |
