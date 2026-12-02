@@ -1,9 +1,9 @@
 # TUI Agent 视图与团队管理：Agent 主轴 + 三 Tab 主区（Proposal）
 
-> 状态：**Proposal**（2026-12-01 起草，v2 并入 Today 视图与 Commitments 列表，2026-12-02 v3 按 review 修订状态规则、IPC 现状与日终改期，待评审）。
+> 状态：**accepted-design**（2026-12-02 Maintainer 裁决；排期 M7.3，Issue #417）。
 > 关联：[tui-conversational-console.md](tui-conversational-console.md)（TUI 当前信息架构）、[fork-join-shadow-clone-positioning.md](fork-join-shadow-clone-positioning.md)（弱化 Session + 轻量 Agent 团队）、[fork-join-lifecycle.md](fork-join-lifecycle.md)（分身生命周期与 TUI 三分区）、[commitments-calendar-integration.md](commitments-calendar-integration.md)（Today 视图与持久意图）。
-> 前置依赖：#146–#149（Agent 分类与标签 + agents.list IPC，已 closed）、#52（前台接待）、#53（注册双轨统一）、#54（模板库 + 角色卡，已 closed）、#55（sessions 生命周期，已 closed）、#403（分身生命周期与 TUI 三分区，accepted-design；其 `sessions.list` 过滤与 `sessions.read` 归档回放属提案，WP2 未开工）、#72（Today 六段视图 + 日终四操作，已 closed）、#74（commitments/today IPC，已 closed）。
-> 本文职责：定义 TUI 从「Session 平铺」演进为「Agent 主轴 + 三 Tab 主区」的信息架构、Agent 元数据展示、New Agent 向导、Today 六段视图与 Commitments 列表的 TUI 落地。新增 IPC/命令范围：`agents.create`、`agents.update`、`sessions.list` 过滤扩展（§4.2）。实施 WBS 待评审通过后追加。
+> 前置依赖：#146–#149（Agent 分类与标签 + agents.list IPC，已 closed）、#52（前台接待）、#53（注册双轨统一）、#54（模板库 + 角色卡，已 closed）、#55（sessions 生命周期，已 closed）、#403（分身生命周期与 TUI 三分区，accepted-design；其 `sessions.list` 过滤与 `sessions.read` 归档回放由 #411 承载，未完成）、#72（Today 六段视图 + 日终四操作，已 closed）、#74（commitments/today IPC，已 closed）。
+> 本文职责：定义 TUI 从「Session 平铺」演进为「Agent 主轴 + 三 Tab 主区」的信息架构、Agent 元数据展示、New Agent 向导、Today 六段视图与 Commitments 列表的 TUI 落地。新增 IPC/命令范围：`agents.create`、`agents.update`、`sessions.list` 过滤扩展（§4.2）。实施 WBS 见 [M7.3](../plan/wbs/m7-projection.md)，已排期 M7.3。
 
 ## 1. 问题与核心判断
 
@@ -327,7 +327,7 @@ Today Tab 与 Commitments Tab 的实时刷新走**周期轮询**（建议 30 秒
 
 ### 5.1 与 [tui-conversational-console.md](tui-conversational-console.md) 的关系
 
-本文 §3 是对该文档 §6.1 的**重大重构**，不是增量修订。评审通过后：
+本文 §3 是对该文档 §6.1 的**重大重构**，不是增量修订。本提案已 accepted-design，WP6 落地时：
 
 - 该文档 §6.1 整体被本文替换
 - §2 的「零 binding 启动」语义不变
@@ -341,7 +341,7 @@ Today Tab 与 Commitments Tab 的实时刷新走**周期轮询**（建议 30 秒
 - Active / Fork running / Archived 折叠仍在，但显示位置在「Agent Tab 的 Session 列表」内
 - 左栏不再平铺 Session
 - 本文 §4.2 的 `sessions.list` 过滤扩展与 #403 §4.2 是同一块后端工作：本文只要 `agent_id` / `status` 最小集，#403 另有 `kind` / `include_archived`，落地时合并定稿一次实现
-- **评审通过后 #403 §5.1 需按本文回写**
+- **#403 §5.1 的回写并入 WP6（#434）**
 
 ### 5.3 与 [commitments-calendar-integration.md](commitments-calendar-integration.md) 的关系
 
@@ -366,17 +366,17 @@ Today Tab 与 Commitments Tab 的实时刷新走**周期轮询**（建议 30 秒
 
 ## 7. 验收（设计评审口径）
 
-- [ ] Agent 为主轴、三 Tab 主区的信息架构经评审确认
-- [ ] 左栏 Agent 列表的显示字段与排序规则经评审确认
-- [ ] Agent Tab 的元数据展示与编辑模式经评审确认
-- [ ] Agent Tab 的 Session 列表（含 Fork 子会话缩进、Archived 折叠）经评审确认
-- [ ] Today Tab 的六段视图与日终四操作经评审确认
-- [ ] Commitments Tab 的列表 + 过滤 + 详情视图经评审确认
-- [ ] New Agent 向导的最少 2 步流程经评审确认（模板来源 `templates.list` 与显示范围方案经确认）
-- [ ] `agents.create` / `agents.update` / `sessions.list` 过滤扩展的 IPC 契约经评审确认
-- [ ] `agent.created` / `agent.updated` 事件的载荷与触发点经评审确认
-- [ ] 与 #403 §5.1 的回写点已列明
-- [ ] 与 #72/#74 的复用边界（Today 六段 / 日终四操作 / commitments.list）已列明
+- [x] Agent 为主轴、三 Tab 主区的信息架构经评审确认
+- [x] 左栏 Agent 列表的显示字段与排序规则经评审确认
+- [x] Agent Tab 的元数据展示与编辑模式经评审确认
+- [x] Agent Tab 的 Session 列表（含 Fork 子会话缩进、Archived 折叠）经评审确认
+- [x] Today Tab 的六段视图与日终四操作经评审确认
+- [x] Commitments Tab 的列表 + 过滤 + 详情视图经评审确认
+- [x] New Agent 向导的最少 2 步流程经评审确认（模板来源 `templates.list` 与显示范围方案经确认）
+- [x] `agents.create` / `agents.update` / `sessions.list` 过滤扩展的 IPC 契约经评审确认
+- [x] `agent.created` / `agent.updated` 事件的载荷与触发点经评审确认
+- [x] 与 #403 §5.1 的回写点已列明
+- [x] 与 #72/#74 的复用边界（Today 六段 / 日终四操作 / commitments.list）已列明
 
 ## 8. 风险
 
@@ -386,15 +386,15 @@ Today Tab 与 Commitments Tab 的实时刷新走**周期轮询**（建议 30 秒
 4. **Today Tab 的容量缺口交互**：超容量时显示四操作选项，但选中具体 Commitment 走四操作需进入 `Ctrl-D` 模态——UX 流需在 WP 中细化。
 5. **与 #403 的合并成本**：#403 已 accepted-design 并拆 WP1–WP4，本提案落地时 §5.1 需重写。缓解：#403 WP4（TUI 三分区呈现）尚未开工，可在其开工前并入本提案的呈现规则，其 §4.2 过滤扩展与本提案 §4.2 合并落地。
 
-## 9. 后续工作
+## 9. 实施排期
 
-- 本提案评审通过后，按 §3–§4 拆 WP：
-  - WP1：`sessions.list` 过滤扩展 + `sessions` 回填迁移与写路径补齐 + `agents.create` / `agents.update` IPC + 事件 + spec（1–1.5 pd；与 #403 WP2 合并定稿）
-  - WP2：TUI 左栏重构（Agent 列表 + 状态聚合 + 排序 + 选择）+ spec（0.5–1 pd）
-  - WP3：TUI Agent Tab（元数据展示 + 编辑模式 + Session 列表）+ spec（0.5–1 pd）
-  - WP4：TUI Today Tab（六段视图 + 日终四操作模态 + 轮询）+ spec（1–1.5 pd）
-  - WP5：TUI Commitments Tab（列表 + 过滤 + 详情视图）+ spec（0.5–1 pd）
-  - WP6：New Agent 向导 + 端到端验收 + 文档回写（含 #403 §5.1 回写）+ spec（0.5 pd）
-- 合计估时 **4–6.5 pd**，归 **M7 主线（v0.5.0）**。
-- #403 §5.1 的回写并入本提案的 WP6。
-- 若 M7 主线容量不足，可将 WP5（Commitments Tab）推迟到 M8——该 Tab 只读，独立性强，不阻塞其他 WP。
+Maintainer 2026-12-02 裁决 accepted-design，并批准 WP1–WP6 全量纳入 M7；不启用「WP5 延期 M8」的兜底。
+
+- 期子卡：#428；WBS：[M7.3](../plan/wbs/m7-projection.md)。
+- WP1：#429 `sessions.list` 过滤扩展 + `sessions` 回填迁移与写路径补齐 + `agents.create` / `agents.update` IPC + 事件 + spec（1–1.5 pd；与 #411 合并落地）。
+- WP2：#430 TUI 左栏重构（Agent 列表 + 状态聚合 + 排序 + 选择）+ 三 Tab 骨架 + spec（0.5–1 pd）。
+- WP3：#431 TUI Agent Tab（元数据展示 + 编辑模式 + Session 列表）+ spec（0.5–1 pd）。
+- WP4：#432 TUI Today Tab（六段视图 + 日终四操作模态 + 轮询）+ spec（1–1.5 pd）。
+- WP5：#433 TUI Commitments Tab（列表 + 过滤 + 详情视图）+ spec（0.5–1 pd）。
+- WP6：#434 New Agent 向导 + 端到端验收 + 文档回写（含 #403 §5.1 回写）+ spec（0.5 pd）。
+- 合计估时 **4–6.5 pd**；M7 由 4 包 / 6–10 pd / 2 块扩为 10 包 / 10–16.5 pd / 约 4 块。发版卡 #90 必须等 #434 完成；Proposal #417 只保留设计裁决与回链，不聚合子卡。
