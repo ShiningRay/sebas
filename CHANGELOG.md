@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- **外部日历与 TODO 适配器契约、同步元数据与能力矩阵定稿**（M6.0-WP1，[#78](https://github.com/ShiningRay/sebas/issues/78)）：新增 `docs/design/proposals/calendar-adapter-contract.md` 并在 `docs/design/README.md` 登记，收敛 CalDAV / Google Calendar / Microsoft Graph 三 provider 共享只读适配器契约（`list_collections` / `fetch_page` / `fetch_delta` / `probe_capabilities` / `preserve_raw`），显式禁止暴露全字段写或双向同步接口（M7 受控投影预留 §9）；定义六类同步元数据与五元组复合主键（禁 UID 跨平台主键、版本与游标分列存储、分页全轮无错完成才前推游标、410 清游标全量重建）；给出 11 项×3 provider 三值能力矩阵（零空格/零「假设支持」，10 格「不宣称」逐项明确降级后果），差集删除对账限定同观测域（时间窗降级扫描下窗口外对象不得推断删除）；定义 `stale`/`conflicted`/`partial_failure`/`unknown` 四失败态与 `ExternalLink.sync_state` 映射、跨账户默认 `busy_only` 隐私档、对象六元可观测字段及连接器停用边界；`docs/design/README.md` 提案索引补齐 4 篇缺登记文档并修正计数（18→21 篇）。(#425)
+
 ## [0.3.0] - 2026-12-01
 
 - **修复 auto-release minor 轨 m-gate「未实测阻断」探测的正则误报**（[#422](https://github.com/ShiningRay/sebas/issues/422)）：`auto-release.yml` 的 m-gate 校验用 `grep '阻断.*未实测\|未实测.*阻断'` 直接匹配门禁文档，2026-12-01 v0.3.0 minor 发版（Actions run 46707984269）被 `m5-gate.md` 风险复核结论「三项显式未实测项……不阻断发版」误命中——子串匹配吃到了「不阻断」中的「阻断」，发版链在 Verify m-gate 步骤失败退出。改为「还原双重否定 → 剥单重否定 → `grep -c` 完整计数」三段式：先把「不能/不可/并非/不是 不阻断」还原为阻断（双重否定仍拦截），再剥掉否定表述（不/不会/不再/不应/不得/不构成/不视为/不算/无/未 + 阻断），「未实测且不阻断」的结论句不再误报；弃用 `grep -q`（命中即退会经 SIGPIPE 截断上游 sed，在 pipefail 下把「命中」翻成非零、跳过拒绝分支），`grep -c` 读完整输入，执行错误（rc≥2、计数为空、sed 报错）一律 fail-closed 拒绝发版。新增 `tools/tests/workflows/test_auto_release_mgate_check.rb`：从 workflow YAML 提取实际生效 pattern 与决策块，行为矩阵覆盖否定结论放行、双重否定拦截、真阻断拦截、>100KiB 首行真阻断拒绝（SIGPIPE 回归）、执行失败 fail-closed，并对 m4/m5-gate 两份真实门禁文档做 Ruby 复算 + 真 shell 双口径端到端回归，守卫被删或漂移即测试失败。(#421)
