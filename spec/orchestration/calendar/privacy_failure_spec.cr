@@ -347,6 +347,103 @@ module Sebas
             store.close
           end
         end
+
+        it "extracts CalDAV ICS location/description in details mode, fails closed without viewer_account_id, preserves reminders on multi-link disable, and validates whitespace params" do
+          store = pf_store("stage-one-regressions")
+          seed_pf_collection(store, "caldav", "alice-cal", "/dav/alice/work/", privacy_profile: "details", status: "synced")
+          seed_pf_collection(store, "google", "alice-cal", "backup-cal", privacy_profile: "busy_only", status: "synced")
+
+          # 1) CalDAV .ics 含 SUMMARY / LOCATION / DESCRIPTION：details 同账户准确提取，未传 viewer_account_id 默认 fail-closed 收紧为 busy_only
+          ics_body = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:ics-1\nSUMMARY:Quarterly Sync\nLOCATION:Room 402\nDESCRIPTION:Review Q4 milestones\nDTSTART:20261210T090000Z\nDTEND:20261210T100000Z\nEND:VEVENT\nEND:VCALENDAR\n"
+          raw_ics = RawSnapshot.build("text/calendar", ics_body)
+          ts = "2026-12-02T08:00:00Z"
+          store.upsert_external_resource_with_instances(
+            ::Sebas::Platform::Store::ExternalResourceRow.new(
+              provider: "caldav", account_id: "alice-cal", collection_id: "/dav/alice/work/",
+              resource_id: "q4.ics", resource_href: "/dav/alice/work/q4.ics", etag: %("e1"),
+              change_key: nil, sequence: nil, remote_updated_at: ts,
+              raw_content_type: raw_ics.content_type, raw_encoding: raw_ics.encoding,
+              raw_payload: raw_ics.payload, raw_sha256: raw_ics.sha256, raw_fetched_at: ts,
+              deleted_at: nil, created_at: ts, updated_at: ts
+            ),
+            [::Sebas::Platform::Store::ExternalInstanceRow.new(
+              provider: "caldav", account_id: "alice-cal", collection_id: "/dav/alice/work/",
+              resource_id: "q4.ics", original_recurrence_key: "", uid: "ics-1",
+              series_id: nil, kind: "event", busy: true, all_day: false,
+              start_at: "2026-12-10T09:00:00Z", end_at: "2026-12-10T10:00:00Z",
+              wall_start: nil, wall_tz: nil, todo_state: nil, ambiguous_local_time: false,
+              deleted_at: nil, created_at: ts, updated_at: ts
+            )]
+          )
+
+          # 未传 viewer_account_id（匿名/多账户）→ fail-closed 降级 busy_only，查不到标题/地点/描述
+          anon_views = PrivacyView.list_objects(store, provider: "caldav", account_id: "alice-cal")
+          anon_views.first.privacy_profile.should eq("busy_only")
+          anon_views.first.title.should be_nil
+          anon_views.to_json.should_not contain("Quarterly Sync")
+          anon_views.to_json.should_not contain("Room 402")
+
+          # 明确同账户 viewer_account_id="alice-cal" → 准确提取 CalDAV ICS 的 title/location/description_excerpt
+          same_views = PrivacyView.list_objects(store, provider: "caldav", account_id: "alice-cal", viewer_account_id: "alice-cal")
+          same_views.first.privacy_profile.should eq("details")
+          same_views.first.title.should eq("Quarterly Sync")
+          same_views.first.location.should eq("Room 402")
+          same_views.first.description_excerpt.should eq("Review Q4 milestones")
+
+          # 2) 多集合共享同一 Commitment：停用集合 A 时因仍存在活跃集合 B 的链接，不误撤有效未投递提醒
+          seed_pf_event(store, "google", "alice-cal", "backup-cal", "ev-b", %({"id":"ev-b"}))
+          seed_pf_commitment(store, "cmt-shared")
+          store.insert_reminder(::Sebas::Platform::Store::ReminderRow.new(
+            id: "rem-shared", commitment_id: "cmt-shared", why: "共享有效提醒",
+            escalate_budget: 0, due_at: "2026-12-15T10:00:00Z", state: "pending", created_at: ts
+          ))
+          store.insert_delivery(::Sebas::Platform::Store::DeliveryRow.new(
+            id: "dlv-shared", reminder_id: "rem-shared", commitment_id: "cmt-shared",
+            trigger_reason: "time_due", plan_version: 1_i64, channel: "internal",
+            state: "scheduled", supersedes: nil, sent_at: nil, created_at: ts
+          ))
+          store.upsert_external_link(::Sebas::Platform::Store::ExternalLinkRow.new(
+            id: "lnk-a", subject_type: "commitment", subject_id: "cmt-shared",
+            provider: "caldav", account_id: "alice-cal", collection_id: "/dav/alice/work/",
+            resource_id: "q4.ics", original_recurrence_key: "", writer: "external",
+            access: "read_only", sync_direction: "inbound_read_only", privacy_profile: "details",
+            sync_state: "synced", last_reconcile_status: "synced", last_reconciled_at: ts,
+            created_at: ts, updated_at: ts
+          ))
+          store.upsert_external_link(::Sebas::Platform::Store::ExternalLinkRow.new(
+            id: "lnk-b", subject_type: "commitment", subject_id: "cmt-shared",
+            provider: "google", account_id: "alice-cal", collection_id: "backup-cal",
+            resource_id: "ev-b", original_recurrence_key: "", writer: "external",
+            access: "read_only", sync_direction: "inbound_read_only", privacy_profile: "busy_only",
+            sync_state: "synced", last_reconcile_status: "synced", last_reconciled_at: ts,
+            created_at: ts, updated_at: ts
+          ))
+
+          deact_a = PrivacyView.deactivate_connector!(store, "caldav", "alice-cal", "/dav/alice/work/", ProjectionPolicy::Keep)
+          deact_a.revoked_links.should eq(1_i64)
+          deact_a.revoked_reminders.should eq(0)
+          deact_a.revoked_deliveries.should eq(0)
+          store.reminder?("rem-shared").try(&.state).should eq("pending")
+          store.delivery("dlv-shared").state.should eq("scheduled")
+
+          # 再停用最后一条活跃集合 B 后，此时无剩余活跃链接，准确撤销未投递提醒
+          deact_b = PrivacyView.deactivate_connector!(store, "google", "alice-cal", "backup-cal", ProjectionPolicy::Keep)
+          deact_b.revoked_reminders.should eq(1)
+          deact_b.revoked_deliveries.should eq(1)
+          store.pending_delivery_for("cmt-shared").should be_nil
+          store.commitment("cmt-shared").state.should eq("ready")
+
+          # 3) 管理面纯空白参数返回 400（不穿透为 409）
+          admin = ::Sebas::Admin::CommitmentAdmin.new(store)
+          ws_code, _ = admin.handle("external.connectors.disable", JSON::Any.new({
+            "provider"          => JSON::Any.new("   "),
+            "account_id"        => JSON::Any.new("alice-cal"),
+            "collection_id"     => JSON::Any.new("backup-cal"),
+            "projection_policy" => JSON::Any.new("keep"),
+          }))
+          ws_code.should eq(400)
+          store.close
+        end
       end
     end
   end

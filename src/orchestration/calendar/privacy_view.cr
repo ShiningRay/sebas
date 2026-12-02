@@ -245,20 +245,18 @@ module Sebas
         private record RawDetails, title : String?, location : String?, description_excerpt : String?
 
         # 解析有效隐私档：非白名单值一律 fail-closed 降级为 busy_only；
-        # 跨账户查看（viewer_account_id != collection.account_id）默认收紧为 busy_only，
-        # 除非集合显式授权 details 且调用方显式允许 allow_cross_account_details=true。
+        # 匿名/未指明 viewer_account_id 或跨账户查看（viewer_account_id != collection.account_id）
+        # 默认收紧为 busy_only，仅当集合显式授权 details 且（确认查看者即本账户或显式授权
+        # allow_cross_account_details=true）时才开放 details。
         def effective_privacy_profile(collection_profile : String,
                                       collection_account_id : String,
                                       viewer_account_id : String? = nil,
                                       allow_cross_account_details : Bool = false) : String
-          normalized = collection_profile == "details" ? "details" : "busy_only"
-          return "busy_only" unless normalized == "details"
-          if viewer = viewer_account_id
-            if !viewer.strip.empty? && viewer != collection_account_id && !allow_cross_account_details
-              return "busy_only"
-            end
-          end
-          "details"
+          return "busy_only" unless collection_profile == "details"
+          return "details" if allow_cross_account_details
+          viewer = viewer_account_id.try(&.strip)
+          return "busy_only" if viewer.nil? || viewer.empty?
+          viewer == collection_account_id ? "details" : "busy_only"
         end
 
         # 列出外部镜像对象六元可观测视图（严格按隐私档裁切；busy_only 物理不读原文）
@@ -368,6 +366,10 @@ module Sebas
           commitment_ids.each do |cid|
             next if store.commitment?(cid).nil?
             preserved_commitments += 1
+            # 若该本地 Commitment 仍存在指向其他活跃外部集合的非 revoked 关联，保留其提醒不误撤
+            has_other_active_link = store.external_links_for_subject("commitment", cid)
+              .any? { |link| link.sync_state != "revoked" }
+            next if has_other_active_link
             store.pending_reminders_for(cid).each do |rem|
               store.cancel_reminder!(rem.id)
               revoked_rem += 1
@@ -463,10 +465,12 @@ module Sebas
           inst.busy == false ? GENERIC_FREE_LABEL : GENERIC_BUSY_LABEL
         end
 
+        private VALID_RECONCILE_STATUSES = Set{"synced", "stale", "conflicted", "partial_failure", "unknown", "revoked"}
+
         private def effective_collection_status(col : ::Sebas::Platform::Store::ExternalCollectionRow) : String
           return "revoked" unless col.enabled
-          status = col.last_reconcile_status
-          return "unknown" if status.nil? || status.strip.empty?
+          status = col.last_reconcile_status.try(&.strip)
+          return "unknown" if status.nil? || !VALID_RECONCILE_STATUSES.includes?(status)
           status
         end
 
@@ -535,13 +539,9 @@ module Sebas
           comps = IcsParser.parse_components(raw_ics)
           first = comps.first?
           return RawDetails.new(nil, nil, nil) if first.nil?
-          location : String? = nil
-          desc : String? = nil
-          first.unknown_properties.each do |prop|
-            location ||= prop.value.strip if prop.name == "LOCATION" && !prop.value.strip.empty?
-            desc ||= prop.value.strip if prop.name == "DESCRIPTION" && !prop.value.strip.empty?
-          end
-          RawDetails.new(first.summary, location, excerpt_text(desc))
+          loc = first.location.try(&.strip)
+          loc = nil if loc && loc.empty?
+          RawDetails.new(first.summary, loc, excerpt_text(first.description))
         rescue
           RawDetails.new(nil, nil, nil)
         end

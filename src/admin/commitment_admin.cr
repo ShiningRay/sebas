@@ -150,8 +150,8 @@ module Sebas
         provider = param_s(params, "provider")
         account_id = param_s(params, "account_id")
         collection_id = param_s(params, "collection_id")
-        if provider.nil? || provider.empty? || account_id.nil? || account_id.empty? ||
-           collection_id.nil? || collection_id.empty?
+        if provider.nil? || provider.strip.empty? || account_id.nil? || account_id.strip.empty? ||
+           collection_id.nil? || collection_id.strip.empty?
           return {400, %({"error": "provider, account_id, and collection_id are required"})}
         end
         policy = ::Sebas::Orchestration::Calendar::ProjectionPolicy.parse!(param_s(params, "projection_policy"))

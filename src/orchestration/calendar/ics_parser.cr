@@ -42,7 +42,9 @@ module Sebas
           due : Property?,
           duration : String?,
           alarms : Array(Array(Property)),
-          unknown_properties : Array(Property)
+          unknown_properties : Array(Property),
+          location : String? = nil,
+          description : String? = nil
 
         # RFC 5545 §3.1 折行复原：CRLF/LF 后紧跟单个空格或水平制表符视为续行合并。
         def self.unfold(source : String) : Array(String)
@@ -225,7 +227,9 @@ module Sebas
             due: first_prop(by_name, "DUE"),
             duration: first_prop(by_name, "DURATION").try(&.value.strip),
             alarms: alarms,
-            unknown_properties: unknown
+            unknown_properties: unknown,
+            location: first_prop(by_name, "LOCATION").try(&.value),
+            description: first_prop(by_name, "DESCRIPTION").try(&.value)
           )
         end
 
