@@ -1,10 +1,11 @@
-# development-plan M8 · 渠道补齐（WeCom + Lark + Slack + email 健壮性）（20–33.5 pd）
+# development-plan M8 · 渠道补齐与 MCP 协议支持（44–73.5 pd）
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md) ｜ 上一节：[M7](m7-projection.md)
 
-### M8 · 渠道补齐（WeCom + Lark + Slack + email 健壮性）——估时合计 20–33.5 pd（2026-11-23 追加，2026-11-26 重定范围，v0.6.0）
+### M8 · 渠道补齐与 MCP 协议支持——估时合计 44–73.5 pd（2026-11-23 追加，2026-11-26 重定范围，2026-12-02 纳入 MCP，v0.6.0）
 
-> 依据：[proposals/m8-channel-expansion-slack-telegram.md](../../proposals/m8-channel-expansion-slack-telegram.md)（本文档只做工作包、依赖、估时与验收；**不新造设计决策**——语义有变更回写提案与 design.md，不在本计划内定）。
+> 依据：[proposals/m8-channel-expansion-slack-telegram.md](../../proposals/m8-channel-expansion-slack-telegram.md) 与 [proposals/mcp-protocol-support.md](../../proposals/mcp-protocol-support.md)（本文档只做工作包、依赖、估时与验收；**不新造设计决策**——语义有变更回写提案与 design.md，不在本计划内定）。
+> **2026-12-02 范围调整（Maintainer 裁决）**：MCP Proposal #456 accepted-design，新增 M8.3 九包 **24–40 pd**；M8 扩为 19 包 / **44–73.5 pd**，v0.6.0 发版须等 M8.3 全部验收。
 > **2026-11-26 范围调整（Maintainer 裁决）**：①企业微信、飞书相关功能与任务迁入本 milestone——M1-WP4/WP5 只交过协议层与 spec，生产装配从未发生（`spawn_adapters` 仅遍历 email），真实账号集成验收一直挂 E.1 未闭环；②Telegram 相关任务迁出至 milestone `M3 · Telegram 渠道补位`（见 [m3-collab-plugins.md](m3-collab-plugins.md) 追加包 M3-WP7/WP8）。期名由「渠道扩展」改为「渠道补齐」。
 > 期定位：把 Email 之外的三个渠道补到「生产可跑 + 真机验过」：企微自建回调、企微 AIBot 长连接、飞书 WS 长连接，外加新渠道 Slack。适配层复用 §5 的「账号生命周期监督 fiber + TokenProvider + 限流桶 + 接收形态归并」骨架，不引入新原语。
 > 期门禁：标准四条（`make format-check` + `make spec` + `make lint` + `make release`）。M8.0-WP1 为纯文档包豁免命令门禁（评审通过即可）；其余 WP 不豁免。
@@ -18,6 +19,7 @@
 | #22 | 飞书自建应用（至少 2 个，多账号验收用） | M8.1-WP4 真机段前 | 用户侧动作；WS 形态仅自建应用可用 |
 | E.1#13 | Slack workspace + Slack App（Socket Mode enabled）×2 | M8.1-WP5 开工前 | 用户侧动作；见 [risks.md](../risks.md) E.1#13 |
 | E.1#14 | 科学上网环境（CI 不需要，仅本地实测需要） | Slack 验收前 | Slack 公网端点国内不可达；E.1#14 |
+| E.1#15 | 官方 Python/TypeScript MCP SDK、本地 stdio / Streamable HTTP 测试 server、OAuth 测试授权服务器 | M8.3-WP1 spike 前 | 协议 fixture 与互操作验收；CI 使用固定版本与本地 mock |
 
 ---
 
@@ -136,6 +138,15 @@
 
 ---
 
+## M8.3 MCP 协议支持
+
+完整工作包、依赖与验收见 [m8-mcp.md](m8-mcp.md)。M8.3 含九包：协议 spike、协议核心、stdio Client、Streamable HTTP Client、OAuth 2.1、工具桥接、resources/prompts、Server Facade、硬化与三平台验收。
+
+- 估时：**24–40 pd**。
+- 依赖：M8.3-WP1 → WP2 → {WP3, WP4 → WP5} → WP6 → WP7 → WP8 → WP9。
+- 发版：M8.2-WP2（#144）增加 M8.3-WP9 为前置；MCP 验收未过不得打 v0.6.0 tag。
+- 安全：默认 Effectful/High/NetWrite；远端 annotation 不提权；stdio 不是沙箱；秘密只走 vault token_ref。
+
 ## 期级验收主线（M8）
 
 - 同渠道 N 账号并存：WeCom 2 账号 / Lark 2 账号 / Slack 2 账号分别验，互不串扰（继承 M1 期级验收主线）。
@@ -149,6 +160,7 @@
 - 配置热更新覆盖新渠道：运行中增/删/改账号不需重启（当前实现仅 email，四渠道均需补齐）。
 - email IDLE 健壮性：IDLE 全程（含 `DONE` 收尾）≤29 分钟、收尾期限到点断连重连、假活判定、兜底轮询 ≤5 分钟、指数退避 5s→60s 封顶（M8.1-WP6 / #239）。
 - email 配置域：`smtp.host` 独立主机生效且无 `host` 时行为不变；`receive: gmail-api` 不再静默降级（M8.1-WP7 / #240）。
+- MCP：Client/Server 双向互通，tools/resources/prompts 受控；OAuth 2.1、进程树、热更新与三平台验收通过。
 - 标准四条全绿 + `ruby tools/check_docs.rb` FAIL=0。
 
 ## DAG
@@ -165,9 +177,12 @@ M8.0-WP1 ──> M8.1-WP1 ──┬──> M8.1-WP2 (企微回调) ──> M8.1-
 E.1#13 / E.1#14 ─────────> M8.1-WP5
 M8.1-WP6 (email IDLE) ──── 独立，无前置
 M8.1-WP7 (email 配置) ──── 独立，无前置
+
+M8.3: WP1 → WP2 → {WP3, WP4 → WP5} → WP6 → WP7 → WP8 → WP9
+M8.3-WP9 ──> M8.2-WP2（发版）
 ```
 
-边义：`{M8.1-WP2, M8.1-WP4, M8.1-WP5} → M8.2-WP1`；`{M8.2-WP1, M8.1-WP3, M8.1-WP6, M8.1-WP7} → M8.2-WP2`。
+边义：`{M8.1-WP2, M8.1-WP4, M8.1-WP5} → M8.2-WP1`；`{M8.2-WP1, M8.1-WP3, M8.1-WP6, M8.1-WP7, M8.3-WP9} → M8.2-WP2`。
 
 发布包 M8.2-WP2 依赖 `M8.2-WP1` **与** `M8.1-WP3`：期级验收要求企微 AIBot 长连接跑通，而 M8.2-WP1 的依赖链不含 WP3，若不显式加边，v0.6.0 会在 AIBot 缺席时完成发布准备。
 
@@ -187,9 +202,10 @@ M8.1-WP7 (email 配置) ──── 独立，无前置
 | M8.1-WP7 email 配置 | 1 | 2 |
 | M8.2-WP1 | 1.5 | 2 |
 | M8.2-WP2 | 1.5 | 2.5 |
-| **合计** | **20** | **32** |
+| M8.3-WP1–WP9 | 24 | 40 |
+| **合计** | **44** | **72** |
 
-**卡片对应（2026-11-26 复核）**：M8.0-WP1 → #139（`kind=design`，Scribe 执行）；M8.1-WP1 → #235；M8.1-WP2 → #232；M8.1-WP3 → #233；M8.1-WP4 → #234；M8.1-WP5 → #141；M8.1-WP6 → #239；M8.1-WP7 → #240；M8.2-WP1 → #143；M8.2-WP2 → #144。十张卡均带 Automation 块与原生 blocked_by，`M8.1-WP1` 为企微/飞书/Slack 四个实现包的共同前置；email 两包无前置。
+**卡片对应（2026-12-02 复核）**：M8.0-WP1 → #139（`kind=design`，Scribe 执行）；M8.1-WP1 → #235；M8.1-WP2 → #232；M8.1-WP3 → #233；M8.1-WP4 → #234；M8.1-WP5 → #141；M8.1-WP6 → #239；M8.1-WP7 → #240；M8.2-WP1 → #143；M8.2-WP2 → #144；M8.3 期子卡 → #461，M8.3-WP1–WP9 → #462–#470。19 个工作包 + 1 张 M8.3 期子卡均带 Automation 块；工作包与 #144 的原生 blocked_by 已按 DAG 建立并回读。
 
 **估时复算**：原表（Slack + Telegram 两渠道）10.0–15.0 pd；迁出 Telegram（2.5–3.5 pd）剩 7.5–11.5 pd；迁入企微回调 + AIBot + 飞书（10–16 pd）后为 17–27 pd。
 
@@ -197,11 +213,11 @@ M8.1-WP7 (email 配置) ──── 独立，无前置
 
 - 下限：0.5+0.5+3+3+4+3+2+1+1.5+1.5 = **20**
 - 上限：1+1+5+5+6+4.5+3+2+2+2.5 = **32**
-- 对外口径 **20–33.5 pd** = 下限不另加缓冲、上限再加 1.5 pd 缓冲（评审与真机段的不确定性集中在上限侧）
+- 对外口径 **44–73.5 pd** = 下限不另加缓冲、上限再加 1.5 pd 缓冲（评审、真机段与 MCP 互操作的不确定性集中在上限侧）
 
 ## 版本计划
 
-- milestone：`M8 · v0.6.0 渠道补齐（WeCom + Lark + Slack）`
+- milestone：`M8 · v0.6.0 渠道补齐与 MCP 协议支持`
 - 期序：主线第 8 期（order: 8）
 - 排期：原 W48–W51（4 周）估算随范围变化失效，**待重排**
 - 发版：manual minor（`workflow_dispatch` 输入 `minor`），三平台资产 + sha256 + 裸 ubuntu:24.04 容器冒烟
