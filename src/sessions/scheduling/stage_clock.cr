@@ -265,57 +265,13 @@ module Sebas
 
         # 导出所有批次 × attempt 样本（同 batch 多次 attempt 分开保存，不覆盖合并）
         def stage_samples : Array(StageSample)
-          @mutex.synchronize do
-            out = Array(StageSample).new
-            batch_ids = (@admitted.keys | @attempts.keys | @admission_missing.keys | @batch_events.keys).sort!
-            batch_ids.each do |batch_id|
-              events = (@batch_events[batch_id]? || Array(String).new).dup
-              admitted = @admitted[batch_id]?
-              adm_missing = @admission_missing[batch_id]?
-              list = @attempts[batch_id]?
-              if list && !list.empty?
-                list.each do |att|
-                  domain = att.cross_process? ? CLOCK_DOMAIN_CROSS_PROCESS : @clock_domain
-                  out << StageSample.new(
-                    run_id: @run_id,
-                    scenario_id: @scenario_id,
-                    batch_id: batch_id,
-                    event_ids: events,
-                    attempt: att.attempt,
-                    clock_domain: domain,
-                    cross_process: att.cross_process?,
-                    admitted_monotonic_ms: admitted,
-                    dispatched_monotonic_ms: att.dispatched_monotonic_ms,
-                    settled_monotonic_ms: att.settled_monotonic_ms,
-                    outcome: att.outcome,
-                    missing_reason: att.missing_reason || adm_missing
-                  )
-                end
-              else
-                out << StageSample.new(
-                  run_id: @run_id,
-                  scenario_id: @scenario_id,
-                  batch_id: batch_id,
-                  event_ids: events,
-                  attempt: 1,
-                  clock_domain: @clock_domain,
-                  cross_process: @clock_domain == CLOCK_DOMAIN_CROSS_PROCESS,
-                  admitted_monotonic_ms: admitted,
-                  dispatched_monotonic_ms: nil,
-                  settled_monotonic_ms: nil,
-                  outcome: nil,
-                  missing_reason: adm_missing
-                )
-              end
-            end
-            out
-          end
+          @mutex.synchronize { stage_samples_locked }
         end
 
-        # 对齐 M6.6-WP1 result-v1.schema.json 的 measurement 块投影
+        # 对齐 M6.6-WP1 result-v1.schema.json 的 measurement 块投影（单次加锁一致快照）
         def measurement_projection : Hash(String, ::JSON::Any)
-          samples = stage_samples
           @mutex.synchronize do
+            samples = stage_samples_locked
             measured = has_valid_measurement_locked(samples)
             domain = effective_clock_domain_locked(measured)
             sampler_failures = @failures.map do |failure|
@@ -335,10 +291,10 @@ module Sebas
           end
         end
 
-        # 摘要投影（供测试与 WP3/WP4 汇总消费；无同进程实测则 measured=false）
+        # 摘要投影（供测试与 WP3/WP4 汇总消费；无同进程实测则 measured=false；单次加锁一致快照）
         def summary_projection : Hash(String, ::JSON::Any)
-          samples = stage_samples
           @mutex.synchronize do
+            samples = stage_samples_locked
             measured = has_valid_measurement_locked(samples)
             failure_json = @failures.map do |failure|
               ::JSON::Any.new({
@@ -356,6 +312,52 @@ module Sebas
               "failures"             => ::JSON::Any.new(failure_json),
             }
           end
+        end
+
+        private def stage_samples_locked : Array(StageSample)
+          out = Array(StageSample).new
+          batch_ids = (@admitted.keys | @attempts.keys | @admission_missing.keys | @batch_events.keys).sort!
+          batch_ids.each do |batch_id|
+            events = (@batch_events[batch_id]? || Array(String).new).dup
+            admitted = @admitted[batch_id]?
+            adm_missing = @admission_missing[batch_id]?
+            list = @attempts[batch_id]?
+            if list && !list.empty?
+              list.each do |att|
+                domain = att.cross_process? ? CLOCK_DOMAIN_CROSS_PROCESS : @clock_domain
+                out << StageSample.new(
+                  run_id: @run_id,
+                  scenario_id: @scenario_id,
+                  batch_id: batch_id,
+                  event_ids: events,
+                  attempt: att.attempt,
+                  clock_domain: domain,
+                  cross_process: att.cross_process?,
+                  admitted_monotonic_ms: admitted,
+                  dispatched_monotonic_ms: att.dispatched_monotonic_ms,
+                  settled_monotonic_ms: att.settled_monotonic_ms,
+                  outcome: att.outcome,
+                  missing_reason: att.missing_reason || adm_missing
+                )
+              end
+            else
+              out << StageSample.new(
+                run_id: @run_id,
+                scenario_id: @scenario_id,
+                batch_id: batch_id,
+                event_ids: events,
+                attempt: 1,
+                clock_domain: @clock_domain,
+                cross_process: @clock_domain == CLOCK_DOMAIN_CROSS_PROCESS,
+                admitted_monotonic_ms: admitted,
+                dispatched_monotonic_ms: nil,
+                settled_monotonic_ms: nil,
+                outcome: nil,
+                missing_reason: adm_missing
+              )
+            end
+          end
+          out
         end
 
         private def active_attempt_locked(batch_id : String) : AttemptState?
