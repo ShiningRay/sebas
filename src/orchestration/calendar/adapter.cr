@@ -131,14 +131,14 @@ module Sebas
         remote_updated_at : String? = nil
 
       # 同步观测作用域（§3.1.4 / §3.1.7）：
-      # cursor_scope 为不透明作用域标识；window_start/window_end 成对非空时
-      # 声明本次拉取的时间窗观测域（窗口外对象不得在差集对账中被推断删除）
+      # cursor_scope 为不透明作用域标识；任一端非空即视为声明了时间窗观测域
+      # （半边缺失、格式错误或 start > end 均由引擎 fail-closed 拒绝推断删除）
       record SyncScope,
         cursor_scope : String,
         window_start : String? = nil,
         window_end : String? = nil do
         def windowed? : Bool
-          !window_start.nil? && !window_end.nil?
+          !window_start.nil? || !window_end.nil?
         end
       end
 

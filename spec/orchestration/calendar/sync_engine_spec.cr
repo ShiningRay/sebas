@@ -67,11 +67,16 @@ class FakeCalendarAdapter < ::Sebas::Orchestration::Calendar::ReadOnlyCalendarAd
 
   @page_handler : (::Sebas::Orchestration::Calendar::CollectionDescriptor, ::Sebas::Orchestration::Calendar::SyncScope, String? -> ::Sebas::Orchestration::Calendar::PageResult)?
   @delta_handler : (::Sebas::Orchestration::Calendar::CollectionDescriptor, ::Sebas::Orchestration::Calendar::SyncCursor, String? -> ::Sebas::Orchestration::Calendar::DeltaResult)?
+  @probe_handler : (::Sebas::Orchestration::Calendar::CollectionDescriptor -> ::Sebas::Orchestration::Calendar::CapabilityMatrix)?
 
   def initialize(@provider : String = "google",
                  @matrix : ::Sebas::Orchestration::Calendar::CapabilityMatrix = ::Sebas::Orchestration::Calendar::CapabilityMatrix.new(
                    incremental_cursor: ::Sebas::Orchestration::Calendar::CapabilitySupport::Supported
                  ))
+  end
+
+  def on_probe(&block : ::Sebas::Orchestration::Calendar::CollectionDescriptor -> ::Sebas::Orchestration::Calendar::CapabilityMatrix) : Nil
+    @probe_handler = block
   end
 
   def on_fetch_page(&block : ::Sebas::Orchestration::Calendar::CollectionDescriptor, ::Sebas::Orchestration::Calendar::SyncScope, String? -> ::Sebas::Orchestration::Calendar::PageResult) : Nil
@@ -87,6 +92,9 @@ class FakeCalendarAdapter < ::Sebas::Orchestration::Calendar::ReadOnlyCalendarAd
   end
 
   def probe_capabilities(collection : ::Sebas::Orchestration::Calendar::CollectionDescriptor) : ::Sebas::Orchestration::Calendar::CapabilityMatrix
+    if handler = @probe_handler
+      return handler.call(collection)
+    end
     @matrix
   end
 
@@ -578,6 +586,160 @@ module Sebas
           calls_before = adapter.delta_calls.size
           engine.sync_collection(adapter, col, scope).status.should eq("revoked")
           adapter.delta_calls.size.should eq(calls_before)
+          store.close
+        end
+
+        it "blocks half/inverted window deletes, isolates probe errors, preserves mid-page counts, sanitizes multi-page 410 changes, and rejects invalid cursors before diff delete (独立核验整改)" do
+          store = calendar_sync_store("verifier-regressions")
+          t0 = Time.utc(2026, 12, 2, 12, 0, 0)
+
+          # 1) 阻断回归：半时间窗与倒置时间窗均 fail-closed 零删除（绝不退化为全集合删除）
+          caldav_adapter = FakeCalendarAdapter.new("caldav",
+            CapabilityMatrix.new(incremental_cursor: CapabilitySupport::Unclaimed))
+          caldav_col = sample_collection("caldav", "c-1", "/cal/a/")
+          engine = SyncEngine.new(store, clock: -> { t0 })
+          caldav_adapter.on_fetch_page do |_collection, _scope, _token|
+            PageResult.new(items: [
+              sample_draft("long-ev", start_at: "2026-12-01T00:00:00Z", end_at: "2026-12-31T23:59:59Z"),
+              sample_draft("untimed-todo", start_at: nil, end_at: nil, kind: "todo"),
+            ])
+          end
+          engine.sync_collection(caldav_adapter, caldav_col, SyncScope.new("caldav:/cal/a/"))
+
+          caldav_adapter.on_fetch_page { |_c, _s, _t| PageResult.new(items: [] of MirrorResourceDraft) }
+          # 半时间窗（仅有 start 无 end；仅有 end 无 start）与倒置时间窗（start > end）
+          half_start = SyncScope.new("half:start", window_start: "2026-12-10T00:00:00Z", window_end: nil)
+          half_end = SyncScope.new("half:end", window_start: nil, window_end: "2026-12-20T00:00:00Z")
+          inverted = SyncScope.new("inv", window_start: "2026-12-20T00:00:00Z", window_end: "2026-12-10T00:00:00Z")
+          half_start.windowed?.should be_true
+          half_end.windowed?.should be_true
+          [half_start, half_end, inverted].each do |bad_scope|
+            rep = engine.sync_collection(caldav_adapter, caldav_col, bad_scope)
+            rep.deleted_resources.should eq(0)
+          end
+          store.live_resources("caldav", "c-1", "/cal/a/").map(&.resource_id).should eq(["long-ev", "untimed-todo"])
+
+          # 2) 应修 #1：probe_capabilities 抛错在 sync_account 中被隔离，不中断其余集合
+          probe_adapter = FakeCalendarAdapter.new("google")
+          col_bad_probe = sample_collection("google", "g-iso", "bad-probe")
+          col_good = sample_collection("google", "g-iso", "good-cal")
+          probe_adapter.on_probe do |collection|
+            raise AuthRevokedError.new("403 forbidden") if collection.collection_id == "bad-probe"
+            CapabilityMatrix.new(incremental_cursor: CapabilitySupport::Supported)
+          end
+          probe_adapter.on_fetch_page do |_collection, scope, _token|
+            PageResult.new(
+              items: [sample_draft("good-ev")],
+              final_cursor: SyncCursor.new("google_sync_token", "tok-good", scope.cursor_scope)
+            )
+          end
+          acct_rep = engine.sync_account(probe_adapter, "g-iso", [col_bad_probe, col_good], now: t0) do |collection|
+            SyncScope.new("scope:#{collection.collection_id}")
+          end
+          acct_rep.overall_status.should eq("partial_failure")
+          acct_rep.collections.find! { |rep| rep.collection_id == "bad-probe" }.status.should eq("revoked")
+          acct_rep.collections.find! { |rep| rep.collection_id == "good-cal" }.status.should eq("synced")
+          store.external_resource?("google", "g-iso", "good-cal", "good-ev").should_not be_nil
+
+          # 3) 应修 #2：多页增量第 2 页 410 不污染 changes_out 且不漏计前页已删资源
+          triggers = [] of EvaluationTrigger
+          engine_tr = SyncEngine.new(store,
+            on_evaluation: ->(trigger : EvaluationTrigger) { triggers << trigger; nil },
+            clock: -> { t0 })
+          delta410_adapter = FakeCalendarAdapter.new("google")
+          col410 = sample_collection("google", "g-410", "primary")
+          scope410 = SyncScope.new("google:g-410:primary")
+          delta410_adapter.on_fetch_page do |_c, _s, _t|
+            PageResult.new(
+              items: [sample_draft("ev-revived"), sample_draft("ev-gone")],
+              final_cursor: SyncCursor.new("google_sync_token", "tok-init", scope410.cursor_scope)
+            )
+          end
+          engine_tr.sync_collection(delta410_adapter, col410, scope410)
+          triggers.clear
+
+          delta410_adapter.on_fetch_delta do |_c, _cur, token|
+            if token.nil?
+              # 第 1 页删了 ev-revived 和 ev-gone，随后第 2 页撞 410
+              DeltaResult.new(
+                changes: [DeltaChange.delete("ev-revived"), DeltaChange.delete("ev-gone")],
+                next_page_token: "d-p2"
+              )
+            else
+              raise CursorExpiredError.new("410 on page 2")
+            end
+          end
+          delta410_adapter.on_fetch_page do |_c, _s, _t|
+            # 全量重建表明 ev-revived 仍存在，只有 ev-gone 真正删除
+            PageResult.new(
+              items: [sample_draft("ev-revived", etag: %("v2"))],
+              final_cursor: SyncCursor.new("google_sync_token", "tok-after-410", scope410.cursor_scope)
+            )
+          end
+          rep410 = engine_tr.sync_collection(delta410_adapter, col410, scope410)
+          rep410.mode.should eq("rebuild_after_expired")
+          rep410.status.should eq("synced")
+          rep410.deleted_resources.should eq(1)
+          triggers.size.should eq(1)
+          revived_changes = triggers[0].changes.select { |change| change.resource_id == "ev-revived" }
+          revived_changes.map(&.change_kind).should eq(["upsert"])
+          gone_changes = triggers[0].changes.select { |change| change.resource_id == "ev-gone" }
+          gone_changes.map(&.change_kind).should eq(["delete"])
+
+          # 4) 应修 #3：分页中途抛 UnknownSyncError 时，报告如实记录前页已落库数（非 0）
+          mid_adapter = FakeCalendarAdapter.new("google")
+          col_mid = sample_collection("google", "g-mid", "primary")
+          mid_adapter.on_fetch_page do |_c, _s, token|
+            if token.nil?
+              PageResult.new(items: [sample_draft("m-1"), sample_draft("m-2")], next_page_token: "p2")
+            else
+              raise UnknownSyncError.new("network reset on p2")
+            end
+          end
+          mid_rep = engine.sync_collection(mid_adapter, col_mid, SyncScope.new("scope:mid"))
+          mid_rep.status.should eq("unknown")
+          mid_rep.upserted_resources.should eq(2)
+
+          # 5) 应修 #4：非法游标（空值 / 未知 kind）在差集删除前即被 fail-closed 拦截，不删既有资源、不抛 StoreError
+          inv_cur_adapter = FakeCalendarAdapter.new("google")
+          col_inv = sample_collection("google", "g-invcur", "primary")
+          scope_inv = SyncScope.new("scope:invcur")
+          inv_cur_adapter.on_fetch_page do |_c, _s, _t|
+            PageResult.new(
+              items: [sample_draft("keep-me")],
+              final_cursor: SyncCursor.new("google_sync_token", "tok-ok", scope_inv.cursor_scope)
+            )
+          end
+          engine.sync_collection(inv_cur_adapter, col_inv, scope_inv).status.should eq("synced")
+          store.clear_collection_cursor!("google", "g-invcur", "primary")
+
+          # 末页返回空游标值且列表为空：必须在差集删除之前拒绝，keep-me 不被删除
+          inv_cur_adapter.on_fetch_page do |_c, _s, _t|
+            PageResult.new(
+              items: [] of MirrorResourceDraft,
+              final_cursor: SyncCursor.new("google_sync_token", "", scope_inv.cursor_scope)
+            )
+          end
+          empty_tok_rep = engine.sync_collection(inv_cur_adapter, col_inv, scope_inv)
+          empty_tok_rep.status.should eq("unknown")
+          empty_tok_rep.deleted_resources.should eq(0)
+          store.live_resources("google", "g-invcur", "primary").map(&.resource_id).should eq(["keep-me"])
+
+          inv_cur_adapter.on_fetch_page do |_c, _s, _t|
+            PageResult.new(
+              items: [] of MirrorResourceDraft,
+              final_cursor: SyncCursor.new("bogus_kind", "tok-x", scope_inv.cursor_scope)
+            )
+          end
+          bad_kind_rep = engine.sync_collection(inv_cur_adapter, col_inv, scope_inv)
+          bad_kind_rep.status.should eq("unknown")
+          bad_kind_rep.deleted_resources.should eq(0)
+          store.live_resources("google", "g-invcur", "primary").map(&.resource_id).should eq(["keep-me"])
+
+          # 6) 顺手收口：负合并窗口抛 ArgumentError；sync_collection 拦截 provider 错配
+          expect_raises(ArgumentError) { ChangeCoalescer.new(-1.seconds) }
+          wrong_col = sample_collection("caldav", "g-invcur", "primary")
+          engine.sync_collection(inv_cur_adapter, wrong_col, scope_inv).status.should eq("unknown")
           store.close
         end
       end

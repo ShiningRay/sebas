@@ -98,6 +98,7 @@ module Sebas
         @status : String = "synced"
 
         def initialize(@window : Time::Span = 5.seconds)
+          raise ArgumentError.new("coalesce window must be non-negative") if @window < Time::Span.zero
         end
 
         def empty? : Bool
@@ -249,6 +250,12 @@ module Sebas
           )
         end
 
+        # 单轮分页进度计数器（可变引用，保证分页中途抛错时 rescue 报告真实已落库数）
+        private class SyncProgress
+          property upserted : Int32 = 0
+          property deleted : Int32 = 0
+        end
+
         # ---- 单集合同步核心执行器 ----
 
         private def run_collection_sync(adapter : ReadOnlyCalendarAdapter,
@@ -256,7 +263,14 @@ module Sebas
                                         scope : SyncScope,
                                         now : Time,
                                         changes_out : Array(ExternalChangeSummary)) : CollectionSyncReport
-          channel = ensure_collection_channel(adapter, collection, now)
+          unless collection.provider == adapter.provider
+            return rejected_collection_report(collection, "provider_mismatch",
+              "集合 provider=#{collection.provider} 与适配器 #{adapter.provider} 不匹配")
+          end
+
+          channel = ensure_collection_channel_safe(adapter, collection, now)
+          return channel if channel.is_a?(CollectionSyncReport)
+
           unless channel.enabled
             return CollectionSyncReport.new(
               provider: collection.provider,
@@ -297,6 +311,54 @@ module Sebas
 
           execute_delta_sync(adapter, collection, scope, stored_cursor, now,
             watch_renewal: watch_renewal, changes_out: changes_out)
+        end
+
+        private def rejected_collection_report(collection : CollectionDescriptor,
+                                               code : String, message : String) : CollectionSyncReport
+          CollectionSyncReport.new(
+            provider: collection.provider,
+            account_id: collection.account_id,
+            collection_id: collection.collection_id,
+            mode: "rejected",
+            status: "unknown",
+            upserted_resources: 0,
+            deleted_resources: 0,
+            cursor_advanced: false,
+            cursor_cleared: false,
+            watch_renewal_needed: false,
+            errors: [ItemSyncError.new(nil, code, message)]
+          )
+        end
+
+        # 首次通道探测异常隔离：避免新集合 probe_capabilities 报错穿透中断多集合 sync_account
+        private def ensure_collection_channel_safe(adapter : ReadOnlyCalendarAdapter,
+                                                   collection : CollectionDescriptor,
+                                                   now : Time) : ::Sebas::Platform::Store::ExternalCollectionRow | CollectionSyncReport
+          ensure_collection_channel(adapter, collection, now)
+        rescue ex : AuthRevokedError
+          probe_failure_report(collection, "revoked", ex.code, ex.message.to_s)
+        rescue ex : ConflictError
+          probe_failure_report(collection, "conflicted", ex.code, ex.message.to_s)
+        rescue ex : CursorExpiredError | UnknownSyncError | IO::Error
+          code = ex.is_a?(SyncError) ? ex.code : "io_error"
+          probe_failure_report(collection, "unknown", code, ex.message.to_s)
+        end
+
+        private def probe_failure_report(collection : CollectionDescriptor, status : String,
+                                         code : String, message : String) : CollectionSyncReport
+          CollectionSyncReport.new(
+            provider: collection.provider,
+            account_id: collection.account_id,
+            collection_id: collection.collection_id,
+            mode: "probe",
+            status: status,
+            upserted_resources: 0,
+            deleted_resources: 0,
+            cursor_advanced: false,
+            cursor_cleared: false,
+            watch_renewal_needed: false,
+            errors: [ItemSyncError.new(nil, code, message)]
+          )
         end
 
         private def ensure_collection_channel(adapter : ReadOnlyCalendarAdapter,
@@ -344,29 +406,31 @@ module Sebas
                                       allow_cursor_write : Bool,
                                       cursor_cleared : Bool,
                                       watch_renewal : Bool,
-                                      changes_out : Array(ExternalChangeSummary)) : CollectionSyncReport
+                                      changes_out : Array(ExternalChangeSummary),
+                                      pre_deleted_ids : Set(String) = Set(String).new) : CollectionSyncReport
           now_iso = now.to_rfc3339
           seen_resources = Set(String).new
           errors = [] of ItemSyncError
-          upserted = 0
+          progress = SyncProgress.new
 
           begin
-            upserted, final_cursor = fetch_all_pages(
-              adapter, collection, scope, now_iso, seen_resources, errors, changes_out
+            final_cursor = fetch_all_pages(
+              adapter, collection, scope, now_iso, seen_resources, errors, changes_out, progress
             )
             complete_full_sync(
               collection, scope, mode, allow_cursor_write, cursor_cleared, watch_renewal,
-              upserted, final_cursor, seen_resources, errors, now_iso, changes_out
+              progress, final_cursor, seen_resources, pre_deleted_ids, errors, now_iso, changes_out
             )
           rescue ex : AuthRevokedError
-            handle_auth_revoked(collection, mode, upserted, cursor_cleared, watch_renewal, ex, now_iso)
+            handle_auth_revoked(collection, mode, progress.upserted, progress.deleted,
+              cursor_cleared, watch_renewal, ex, now_iso)
           rescue ex : ConflictError
-            finalize_failure(collection, mode, "conflicted", upserted, 0, cursor_cleared, watch_renewal,
-              [ItemSyncError.new(nil, ex.code, ex.message.to_s)], now_iso)
+            finalize_failure(collection, mode, "conflicted", progress.upserted, progress.deleted,
+              cursor_cleared, watch_renewal, [ItemSyncError.new(nil, ex.code, ex.message.to_s)], now_iso)
           rescue ex : CursorExpiredError | UnknownSyncError | IO::Error
             code = ex.is_a?(SyncError) ? ex.code : "io_error"
-            finalize_failure(collection, mode, "unknown", upserted, 0, cursor_cleared, watch_renewal,
-              [ItemSyncError.new(nil, code, ex.message.to_s)], now_iso)
+            finalize_failure(collection, mode, "unknown", progress.upserted, progress.deleted,
+              cursor_cleared, watch_renewal, [ItemSyncError.new(nil, code, ex.message.to_s)], now_iso)
           end
         end
 
@@ -376,9 +440,9 @@ module Sebas
                                     now_iso : String,
                                     seen_resources : Set(String),
                                     errors : Array(ItemSyncError),
-                                    changes_out : Array(ExternalChangeSummary)) : Tuple(Int32, SyncCursor?)
+                                    changes_out : Array(ExternalChangeSummary),
+                                    progress : SyncProgress) : SyncCursor?
           seen_tokens = Set(String).new
-          upserted = 0
           page_token : String? = nil
           page_count = 0
 
@@ -387,10 +451,10 @@ module Sebas
             check_page_limit!(page_count, "全量")
             page = adapter.fetch_page(collection, scope, page_token)
             errors.concat(page.item_errors) unless page.item_errors.empty?
-            upserted += apply_page_items(collection, page.items, now_iso, seen_resources, errors, changes_out)
+            progress.upserted += apply_page_items(collection, page.items, now_iso, seen_resources, errors, changes_out)
 
             next_token = page.next_page_token
-            return {upserted, page.final_cursor} if next_token.nil? || next_token.empty?
+            return page.final_cursor if next_token.nil? || next_token.empty?
             record_page_token!(seen_tokens, next_token, "全量")
             page_token = next_token
           end
@@ -421,29 +485,50 @@ module Sebas
                                        allow_cursor_write : Bool,
                                        cursor_cleared : Bool,
                                        watch_renewal : Bool,
-                                       upserted : Int32,
+                                       progress : SyncProgress,
                                        final_cursor : SyncCursor?,
                                        seen_resources : Set(String),
+                                       pre_deleted_ids : Set(String),
                                        errors : Array(ItemSyncError),
                                        now_iso : String,
                                        changes_out : Array(ExternalChangeSummary)) : CollectionSyncReport
           unless errors.empty?
-            return finalize_partial_failure(collection, mode, upserted, 0, cursor_cleared,
-              watch_renewal, errors, now_iso)
+            return finalize_partial_failure(collection, mode, progress.upserted, progress.deleted,
+              cursor_cleared, watch_renewal, errors, now_iso)
           end
           target_cursor = allow_cursor_write ? final_cursor : nil
-          if mismatch = cursor_scope_mismatch_error(target_cursor, scope)
-            return finalize_failure(collection, mode, "unknown", upserted, 0, cursor_cleared,
-              watch_renewal, [mismatch], now_iso)
+          if cursor_err = validate_cursor_for_commit(target_cursor, scope)
+            return finalize_failure(collection, mode, "unknown", progress.upserted, progress.deleted,
+              cursor_cleared, watch_renewal, [cursor_err], now_iso)
           end
 
           deleted = reconcile_missing_in_scope(collection, scope, seen_resources, now_iso, changes_out)
+          deleted += account_pre_deleted_in_rebuild(collection, seen_resources, pre_deleted_ids, changes_out)
+          progress.deleted = deleted
           cursor_advanced = commit_cursor_if_present(collection, target_cursor)
-          finish_synced_collection(collection, mode, upserted, deleted, cursor_advanced,
+          finish_synced_collection(collection, mode, progress.upserted, progress.deleted, cursor_advanced,
             cursor_cleared, watch_renewal, now_iso)
         end
 
-        # 增量分页拉取（fetch_delta）：遇 CursorExpiredError（410）立即清旧游标并全量重建
+        # 增量第 1 页已墓碑化、随后 410 重建未复活的资源：补记删除数与 delete 摘要，既不漏计也不矛盾
+        private def account_pre_deleted_in_rebuild(collection : CollectionDescriptor,
+                                                   seen_resources : Set(String),
+                                                   pre_deleted_ids : Set(String),
+                                                   changes_out : Array(ExternalChangeSummary)) : Int32
+          extra = 0
+          pre_deleted_ids.each do |res_id|
+            next if seen_resources.includes?(res_id)
+            extra += 1
+            changes_out << ExternalChangeSummary.new(
+              collection.provider, collection.account_id, collection.collection_id,
+              res_id, "delete"
+            )
+          end
+          extra
+        end
+
+        # 增量分页拉取（fetch_delta）：遇 CursorExpiredError（410）立即清旧游标并全量重建；
+        # 增量局部缓冲 delta_changes 与 pre_deleted_ids，防止多页增量中途 410 污染 changes_out
         private def execute_delta_sync(adapter : ReadOnlyCalendarAdapter,
                                        collection : CollectionDescriptor,
                                        scope : SyncScope,
@@ -453,32 +538,39 @@ module Sebas
                                        changes_out : Array(ExternalChangeSummary)) : CollectionSyncReport
           now_iso = now.to_rfc3339
           errors = [] of ItemSyncError
-          upserted = 0
-          deleted = 0
+          delta_changes = [] of ExternalChangeSummary
+          pre_deleted_ids = Set(String).new
+          progress = SyncProgress.new
 
           begin
-            upserted, deleted, next_cursor = fetch_all_deltas(
-              adapter, collection, cursor, now_iso, errors, changes_out
+            next_cursor = fetch_all_deltas(
+              adapter, collection, cursor, now_iso, errors, delta_changes, pre_deleted_ids, progress
             )
+            changes_out.concat(delta_changes)
             complete_delta_sync(
-              collection, scope, watch_renewal, upserted, deleted, next_cursor, errors, now_iso
+              collection, scope, watch_renewal, progress, next_cursor, errors, now_iso
             )
           rescue CursorExpiredError
             # §3.1.5（验收②）：收到 410 / CursorExpiredError 先立即清除旧游标，
-            # 再对同一作用域执行全量重建（即使重建中途崩溃，旧失效游标也已清除）
+            # 丢弃失效增量的未收口变更摘要，再对同一作用域执行全量重建
             @store.clear_collection_cursor!(collection.provider, collection.account_id, collection.collection_id)
             execute_full_sync(adapter, collection, scope, now,
               mode: "rebuild_after_expired", allow_cursor_write: true,
-              cursor_cleared: true, watch_renewal: watch_renewal, changes_out: changes_out)
+              cursor_cleared: true, watch_renewal: watch_renewal,
+              changes_out: changes_out, pre_deleted_ids: pre_deleted_ids)
           rescue ex : AuthRevokedError
-            handle_auth_revoked(collection, "delta", upserted, false, watch_renewal, ex, now_iso)
+            changes_out.concat(delta_changes)
+            handle_auth_revoked(collection, "delta", progress.upserted, progress.deleted,
+              false, watch_renewal, ex, now_iso)
           rescue ex : ConflictError
-            finalize_failure(collection, "delta", "conflicted", upserted, deleted, false, watch_renewal,
-              [ItemSyncError.new(nil, ex.code, ex.message.to_s)], now_iso)
+            changes_out.concat(delta_changes)
+            finalize_failure(collection, "delta", "conflicted", progress.upserted, progress.deleted,
+              false, watch_renewal, [ItemSyncError.new(nil, ex.code, ex.message.to_s)], now_iso)
           rescue ex : UnknownSyncError | IO::Error
+            changes_out.concat(delta_changes)
             code = ex.is_a?(SyncError) ? ex.code : "io_error"
-            finalize_failure(collection, "delta", "unknown", upserted, deleted, false, watch_renewal,
-              [ItemSyncError.new(nil, code, ex.message.to_s)], now_iso)
+            finalize_failure(collection, "delta", "unknown", progress.upserted, progress.deleted,
+              false, watch_renewal, [ItemSyncError.new(nil, code, ex.message.to_s)], now_iso)
           end
         end
 
@@ -487,10 +579,10 @@ module Sebas
                                      cursor : SyncCursor,
                                      now_iso : String,
                                      errors : Array(ItemSyncError),
-                                     changes_out : Array(ExternalChangeSummary)) : Tuple(Int32, Int32, SyncCursor?)
+                                     changes_out : Array(ExternalChangeSummary),
+                                     pre_deleted_ids : Set(String),
+                                     progress : SyncProgress) : SyncCursor?
           seen_tokens = Set(String).new
-          upserted = 0
-          deleted = 0
           page_token : String? = nil
           page_count = 0
 
@@ -499,12 +591,10 @@ module Sebas
             check_page_limit!(page_count, "增量")
             delta = adapter.fetch_delta(collection, cursor, page_token)
             errors.concat(delta.item_errors) unless delta.item_errors.empty?
-            page_upserted, page_deleted = apply_delta_changes(collection, delta.changes, now_iso, errors, changes_out)
-            upserted += page_upserted
-            deleted += page_deleted
+            apply_delta_changes(collection, delta.changes, now_iso, errors, changes_out, pre_deleted_ids, progress)
 
             next_token = delta.next_page_token
-            return {upserted, deleted, delta.next_cursor} if next_token.nil? || next_token.empty?
+            return delta.next_cursor if next_token.nil? || next_token.empty?
             record_page_token!(seen_tokens, next_token, "增量")
             page_token = next_token
           end
@@ -514,9 +604,9 @@ module Sebas
                                         changes : Array(DeltaChange),
                                         now_iso : String,
                                         errors : Array(ItemSyncError),
-                                        changes_out : Array(ExternalChangeSummary)) : Tuple(Int32, Int32)
-          upserted = 0
-          deleted = 0
+                                        changes_out : Array(ExternalChangeSummary),
+                                        pre_deleted_ids : Set(String),
+                                        progress : SyncProgress) : Nil
           changes.each do |change|
             case change.kind
             when DeltaKind::Upsert
@@ -524,7 +614,8 @@ module Sebas
               if draft.nil?
                 errors << ItemSyncError.new(change.resource_id, "invalid_delta_upsert", "增量 upsert 缺少资源载荷")
               elsif persist_draft(collection, draft, now_iso, errors)
-                upserted += 1
+                pre_deleted_ids.delete(draft.resource_id)
+                progress.upserted += 1
                 changes_out << ExternalChangeSummary.new(
                   collection.provider, collection.account_id, collection.collection_id,
                   draft.resource_id, "upsert"
@@ -532,7 +623,8 @@ module Sebas
               end
             when DeltaKind::Delete
               if apply_delta_delete(collection, change.resource_id, now_iso)
-                deleted += 1
+                pre_deleted_ids << change.resource_id
+                progress.deleted += 1
                 changes_out << ExternalChangeSummary.new(
                   collection.provider, collection.account_id, collection.collection_id,
                   change.resource_id, "delete"
@@ -540,29 +632,27 @@ module Sebas
               end
             end
           end
-          {upserted, deleted}
         end
 
         private def complete_delta_sync(collection : CollectionDescriptor,
                                         scope : SyncScope,
                                         watch_renewal : Bool,
-                                        upserted : Int32,
-                                        deleted : Int32,
+                                        progress : SyncProgress,
                                         next_cursor : SyncCursor?,
                                         errors : Array(ItemSyncError),
                                         now_iso : String) : CollectionSyncReport
           unless errors.empty?
-            return finalize_partial_failure(collection, "delta", upserted, deleted, false,
-              watch_renewal, errors, now_iso)
+            return finalize_partial_failure(collection, "delta", progress.upserted, progress.deleted,
+              false, watch_renewal, errors, now_iso)
           end
-          if mismatch = cursor_scope_mismatch_error(next_cursor, scope)
-            return finalize_failure(collection, "delta", "unknown", upserted, deleted, false,
-              watch_renewal, [mismatch], now_iso)
+          if cursor_err = validate_cursor_for_commit(next_cursor, scope)
+            return finalize_failure(collection, "delta", "unknown", progress.upserted, progress.deleted,
+              false, watch_renewal, [cursor_err], now_iso)
           end
 
           cursor_advanced = commit_cursor_if_present(collection, next_cursor)
-          finish_synced_collection(collection, "delta", upserted, deleted, cursor_advanced,
-            false, watch_renewal, now_iso)
+          finish_synced_collection(collection, "delta", progress.upserted, progress.deleted,
+            cursor_advanced, false, watch_renewal, now_iso)
         end
 
         private def check_page_limit!(page_count : Int32, label : String) : Nil
@@ -577,8 +667,16 @@ module Sebas
           seen_tokens << next_token
         end
 
-        private def cursor_scope_mismatch_error(cursor : SyncCursor?, scope : SyncScope) : ItemSyncError?
-          return if cursor.nil? || cursor.scope == scope.cursor_scope
+        # 差集删除与游标落库前完整校验目标游标，防止非法游标「先删数据、后抛 StoreError」
+        private def validate_cursor_for_commit(cursor : SyncCursor?, scope : SyncScope) : ItemSyncError?
+          return if cursor.nil?
+          unless ::Sebas::Platform::Store::ExternalMirrorStoreMethods::CURSOR_KINDS.includes?(cursor.kind)
+            return ItemSyncError.new(nil, "invalid_cursor_kind", "游标类型 #{cursor.kind} 非法")
+          end
+          if cursor.value.empty? || cursor.scope.empty?
+            return ItemSyncError.new(nil, "invalid_cursor_value", "游标值或作用域为空")
+          end
+          return if cursor.scope == scope.cursor_scope
           ItemSyncError.new(nil, "cursor_scope_mismatch",
             "游标作用域 #{cursor.scope} 与请求作用域 #{scope.cursor_scope} 不一致")
         end
@@ -718,7 +816,10 @@ module Sebas
           start_str = scope.window_start
           end_str = scope.window_end
           return if start_str.nil? || end_str.nil?
-          {Time.parse_rfc3339(start_str), Time.parse_rfc3339(end_str)}
+          win_start = Time.parse_rfc3339(start_str)
+          win_end = Time.parse_rfc3339(end_str)
+          return if win_start > win_end
+          {win_start, win_end}
         rescue Time::Format::Error
           nil
         end
@@ -812,9 +913,9 @@ module Sebas
         end
 
         private def handle_auth_revoked(collection : CollectionDescriptor, mode : String,
-                                        upserted : Int32, cursor_cleared : Bool,
-                                        watch_renewal : Bool, ex : AuthRevokedError,
-                                        now_iso : String) : CollectionSyncReport
+                                        upserted : Int32, deleted : Int32,
+                                        cursor_cleared : Bool, watch_renewal : Bool,
+                                        ex : AuthRevokedError, now_iso : String) : CollectionSyncReport
           @store.revoke_collection!(
             collection.provider, collection.account_id, collection.collection_id, now_iso
           )
@@ -825,7 +926,7 @@ module Sebas
             mode: mode,
             status: "revoked",
             upserted_resources: upserted,
-            deleted_resources: 0,
+            deleted_resources: deleted,
             cursor_advanced: false,
             cursor_cleared: cursor_cleared,
             watch_renewal_needed: watch_renewal,
