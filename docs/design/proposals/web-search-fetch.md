@@ -2,7 +2,7 @@
 
 > 状态：**draft**（2026-12-02 初稿，待评审）。
 > Tracking：[#458](https://github.com/ShiningRay/sebas/issues/458)；本文不代表 `accepted-design` 或排期批准。
-> 修订记录：2026-12-02 初稿；2026-12-02 按 PR review 修订 §6.3/§9.1/§9.3 的缓存截断与 allowlist/DNS 钉扎语义，并解决提案索引冲突。
+> 修订记录：2026-12-02 初稿；2026-12-02 按 PR review 修订 §6.3/§9.1/§9.3 的缓存截断与 allowlist/DNS 钉扎语义，并解决提案索引冲突；2026-12-02 复审修订 `truncated` 与 `source_truncated` 的独立计算。
 > 本文职责：定义 `web.search` / `web.fetch` 的首版范围、工具契约、安全边界与验收口径；WBS 与排期在裁决后另立。
 
 ## 1. 背景与现状
@@ -262,7 +262,7 @@ GET {base_url}/search?q=...&format=json&categories=general&language=...&time_ran
 
 - 搜索缓存：provider + 规范化查询参数。
 - 抓取缓存：规范化请求 URL + extractor 版本；缓存 `max_response_bytes` 范围内实际读取并提取的完整文本。
-- `max_chars` 不进入缓存键；缓存命中后按本次 `max_chars` 切片，并以 `truncated = source_truncated || text.length > max_chars` 计算输出标记。
+- `max_chars` 不进入缓存键；缓存命中后按本次 `max_chars` 切片，并以 `truncated = text.length > max_chars` 计算输出标记。`source_truncated` 独立保留，不参与 `truncated` 的计算。
 - 响应超过 `max_response_bytes` 时置 `source_truncated: true`，缓存只保留已读取部分；后续更大 `max_chars` 也不能恢复未读取字节。
 - 默认 TTL 15 分钟，条目数与总字节数双重有界。
 - 本机、私网、链路本地目标不缓存。
