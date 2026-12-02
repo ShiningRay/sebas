@@ -630,6 +630,8 @@ module Sebas
       # v5（M5.2-WP4）：延期历史表 commitment_transitions（日终四操作的可查询
       # 迁移序列：前后状态/操作类型/旧新计划时间/原因/时刻，卡面「留延期历史」）。
       # v6（M6.1-WP1）：外部日历/TODO 只读镜像与 ExternalLink 四表（EXTERNAL_MIRROR_SCHEMA_V6）。
+      # v7（M6.2-WP1）：external_mirror_instances 追加 wall_end 列（全天/浮动时间结束边界，
+      # 供观测窗交集判定消费；只追加不修改已合入 main 的 v6，遵循 §6.6）。
       MIGRATIONS = [
         Migration.new(1, SCHEMA + [
           "ALTER TABLE expectations ADD COLUMN members_final INTEGER NOT NULL DEFAULT 0",
@@ -642,6 +644,9 @@ module Sebas
         ]),
         Migration.new(5, TODAY_SCHEMA_V5),
         Migration.new(6, EXTERNAL_MIRROR_SCHEMA_V6),
+        Migration.new(7, [
+          "ALTER TABLE external_mirror_instances ADD COLUMN wall_end TEXT",
+        ]),
       ]
 
       class Store

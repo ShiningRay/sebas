@@ -290,6 +290,7 @@ CREATE INDEX IF NOT EXISTS idx_occurrences_due ON occurrences (state, due_at);
 
 - v5（M5.2-WP4）：`TODAY_SCHEMA_V5` 延期历史表 `commitment_transitions`（日终四操作的可查询迁移序列）。
 - v6（M6.1-WP1）：`EXTERNAL_MIRROR_SCHEMA_V6` 外部只读镜像与 `ExternalLink` 四表（`external_collections` / `external_mirror_resources` / `external_mirror_instances` / `external_links`，契约见 [calendar-adapter-contract.md](calendar-adapter-contract.md) §3/§6.1/§7）。
+- v7（M6.2-WP1）：`external_mirror_instances` 追加 `wall_end` 列，保存全天与浮动时间的结束边界以支撑观测窗交集判定。
 
 ## 7. 模块交付与验收对照（issue #64）
 

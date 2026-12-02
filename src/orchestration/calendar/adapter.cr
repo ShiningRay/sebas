@@ -104,7 +104,9 @@ module Sebas
         end
       end
 
-      # 单资源下的逻辑实例草稿（主组件 original_recurrence_key = ""，例外为原开始键）
+      # 单资源下的逻辑实例草稿（主组件 original_recurrence_key = ""，例外为原开始键）。
+      # 全天/浮动时间以 wall_start/wall_end 承载结束边界（start_at/end_at 仅在可
+      # 确定精确 UTC 时刻时填写）；wall_end 为可选结束墙上时间，供观测窗交集判定。
       record MirrorInstanceDraft,
         original_recurrence_key : String = "",
         uid : String? = nil,
@@ -115,6 +117,7 @@ module Sebas
         start_at : String? = nil,
         end_at : String? = nil,
         wall_start : String? = nil,
+        wall_end : String? = nil,
         wall_tz : String? = nil,
         todo_state : String? = nil,
         ambiguous_local_time : Bool = false

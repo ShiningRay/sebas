@@ -1,6 +1,7 @@
 require "uuid"
 require "json"
 require "../../platform/store/store"
+require "../../platform/time_semantics"
 require "../../log"
 require "./adapter"
 
@@ -751,6 +752,7 @@ module Sebas
               start_at: inst.start_at,
               end_at: inst.end_at,
               wall_start: inst.wall_start,
+              wall_end: inst.wall_end,
               wall_tz: inst.wall_tz,
               todo_state: inst.todo_state,
               ambiguous_local_time: inst.ambiguous_local_time,
@@ -793,11 +795,16 @@ module Sebas
           # 声明了时间窗但起止格式不可解析时 fail-closed：不推断任何删除
           return 0 if scope.windowed? && window.nil?
 
+          # 全天/浮动实例的日界/墙上时刻锚定时区取集合 default_tz（缺省 UTC，§5.2）
+          channel_tz = @store.external_collection?(
+            collection.provider, collection.account_id, collection.collection_id
+          ).try(&.default_tz)
+
           deleted = 0
           @store.live_resources(collection.provider, collection.account_id, collection.collection_id).each do |resource|
             next if seen_resources.includes?(resource.resource_id)
             if window
-              next unless resource_in_window?(collection, resource.resource_id, window[0], window[1])
+              next unless resource_in_window?(collection, resource.resource_id, window[0], window[1], channel_tz)
             end
             @store.mark_resource_deleted!(
               collection.provider, collection.account_id, collection.collection_id,
@@ -825,22 +832,39 @@ module Sebas
         end
 
         private def resource_in_window?(collection : CollectionDescriptor, resource_id : String,
-                                        win_start : Time, win_end : Time) : Bool
+                                        win_start : Time, win_end : Time, channel_tz : String?) : Bool
           instances = @store.instances_for_resource(
             collection.provider, collection.account_id, collection.collection_id,
             resource_id, include_deleted: false
           )
           instances.any? do |inst|
-            instance_intersects_window?(inst, win_start, win_end)
+            instance_intersects_window?(inst, win_start, win_end, channel_tz)
           end
         end
 
+        # 观测窗交集判定（#437 review：全天/浮动时间按墙上时间边界参与窗口判定，
+        # 不再因 start_at 缺失被排除在观测域之外）：
+        # - 精确 UTC 实例：start_at/end_at 直接求交；
+        # - 全天（all_day）：wall_start/wall_end 的 DATE 区间按集合 default_tz
+        #   （缺省 UTC）锚定日界后求交（跨时区 DATE 值本身不变，M6.4 验收口径）；
+        # - 浮动（wall_start 有值但无精确 UTC）：按实例 wall_tz 或集合 default_tz
+        #   锚定墙上时刻求交；锚定失败 fail-closed 视为不匹配，不误删。
         private def instance_intersects_window?(inst : ::Sebas::Platform::Store::ExternalInstanceRow,
-                                                win_start : Time, win_end : Time) : Bool
-          start_str = inst.start_at
-          return false if start_str.nil?
+                                                win_start : Time, win_end : Time,
+                                                channel_tz : String?) : Bool
+          if start_str = inst.start_at
+            return instant_overlaps_window?(start_str, inst.end_at, win_start, win_end)
+          end
+          if inst.all_day
+            return all_day_overlaps_window?(inst, win_start, win_end, channel_tz)
+          end
+          return false if inst.wall_start.nil?
+          floating_overlaps_window?(inst, win_start, win_end, channel_tz)
+        end
+
+        private def instant_overlaps_window?(start_str : String, end_str : String?,
+                                             win_start : Time, win_end : Time) : Bool
           inst_start = Time.parse_rfc3339(start_str)
-          end_str = inst.end_at
           if end_str.nil?
             inst_start >= win_start && inst_start <= win_end
           else
@@ -852,8 +876,94 @@ module Sebas
             end
           end
         rescue Time::Format::Error
-          # 无法解析时刻时 fail-closed：视为不在确认观测域内，不误删
           false
+        end
+
+        # 全天事件半开日区间 [start_date, end_date)：对齐 RFC 5545 §3.6.1 排他 DTEND；
+        # 若缺 wall_end 或 wall_end <= wall_start，缺省按单日事件取 next_day(start_date)。
+        private def all_day_overlaps_window?(inst : ::Sebas::Platform::Store::ExternalInstanceRow,
+                                             win_start : Time, win_end : Time, channel_tz : String?) : Bool
+          start_date = parse_ical_date(inst.wall_start)
+          return false if start_date.nil?
+          parsed_end = parse_ical_date(inst.wall_end)
+          end_date = if parsed_end && parsed_end > start_date
+                       parsed_end
+                     else
+                       next_day(start_date)
+                     end
+          loc = anchor_location(channel_tz)
+          bounds_start = resolve_day_anchor(start_date, loc)
+          bounds_end = resolve_day_anchor(end_date, loc)
+          return false if bounds_start.nil? || bounds_end.nil?
+          bounds_start < win_end && bounds_end > win_start
+        end
+
+        private def floating_overlaps_window?(inst : ::Sebas::Platform::Store::ExternalInstanceRow,
+                                              win_start : Time, win_end : Time, channel_tz : String?) : Bool
+          start_wall = parse_wall_iso(inst.wall_start)
+          return false if start_wall.nil?
+          end_wall = parse_wall_iso(inst.wall_end) || start_wall
+          loc = anchor_location(inst.wall_tz || channel_tz)
+          bounds_start = resolve_wall_in_tz(start_wall, loc)
+          bounds_end = resolve_wall_in_tz(end_wall, loc)
+          return false if bounds_start.nil? || bounds_end.nil?
+          bounds_start <= win_end && bounds_end >= win_start
+        end
+
+        private def parse_ical_date(text : String?) : ::Sebas::Platform::TimeSemantics::LocalWall?
+          return if text.nil?
+          cleaned = text.strip
+          return unless cleaned.size == 10 && cleaned[4] == '-' && cleaned[7] == '-'
+          year = cleaned[0, 4].to_i?
+          month = cleaned[5, 2].to_i?
+          day = cleaned[8, 2].to_i?
+          return unless year && month && day
+          Time.utc(year, month, day) # 校验合法日历日
+          ::Sebas::Platform::TimeSemantics::LocalWall.new(year, month, day)
+        rescue ArgumentError
+          nil
+        end
+
+        private def parse_wall_iso(text : String?) : ::Sebas::Platform::TimeSemantics::LocalWall?
+          return if text.nil?
+          cleaned = text.strip
+          if date = parse_ical_date(cleaned)
+            return date
+          end
+          parsed = Time.parse(cleaned, "%Y-%m-%dT%H:%M:%S", Time::Location::UTC)
+          ::Sebas::Platform::TimeSemantics::LocalWall.new(
+            parsed.year, parsed.month, parsed.day, parsed.hour, parsed.minute, parsed.second
+          )
+        rescue Time::Format::Error | ArgumentError
+          nil
+        end
+
+        # 日历日 +1 天：经 UTC 日期算术回转，避免手写月末/闰年边界
+        private def next_day(date : ::Sebas::Platform::TimeSemantics::LocalWall) : ::Sebas::Platform::TimeSemantics::LocalWall
+          advanced = Time.utc(date.year, date.month, date.day) + 1.day
+          ::Sebas::Platform::TimeSemantics::LocalWall.new(advanced.year, advanced.month, advanced.day)
+        end
+
+        private def anchor_location(tz_name : String?) : ::Time::Location
+          return ::Time::Location::UTC if tz_name.nil? || tz_name.empty?
+          ::Time::Location.load(tz_name)
+        rescue Time::Location::InvalidLocationNameError | Time::Location::InvalidTZDataError
+          ::Time::Location::UTC
+        end
+
+        # DATE 日界锚定：Gap（如某些时区夏令时切换日零点不存在）回退 UTC 日界，
+        # 绝不静默平移到错误日期边界
+        private def resolve_day_anchor(date : ::Sebas::Platform::TimeSemantics::LocalWall,
+                                       loc : ::Time::Location) : Time?
+          res = ::Sebas::Platform::TimeSemantics.resolve_wall(date, loc)
+          return res.primary if res.primary
+          Time.utc(date.year, date.month, date.day)
+        end
+
+        private def resolve_wall_in_tz(wall : ::Sebas::Platform::TimeSemantics::LocalWall,
+                                       loc : ::Time::Location) : Time?
+          res = ::Sebas::Platform::TimeSemantics.resolve_wall(wall, loc)
+          res.primary
         end
 
         private def finalize_partial_failure(collection : CollectionDescriptor, mode : String,
