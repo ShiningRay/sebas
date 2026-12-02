@@ -28,12 +28,13 @@
 - `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
 - 顶层四篇：首迭代、覆盖矩阵、外部依赖。
 
-## 提案 `proposals/`（21 篇）
+## 提案 `proposals/`（22 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
 | [calendar-adapter-contract.md](proposals/calendar-adapter-contract.md) | — | 外部日历与 TODO 适配器契约、六类同步元数据、三值能力矩阵与隐私/失败语义（M6.0-WP1，#78） |
 | [runtime-benchmark.md](proposals/runtime-benchmark.md) | — | 运行性能基线：调度、持久化、恢复、容量与 fork/join（#349 accepted，M6.6） |
+| [sebas-cli-agent-facing.md](proposals/sebas-cli-agent-facing.md) | 288 | CLI 双模命令面：IPC 客户端、isatty 输出、退出码契约与 SKILL.md（#419 accepted，M7） |
 | [lesson-experience-archive.md](proposals/lesson-experience-archive.md) | — | Lesson 经验档案、反例与规则固化（#366 accepted，M5.5） |
 | [ai-code-review-principles.md](proposals/ai-code-review-principles.md) | 124 | AI code review：建议、确定性验证与人工裁决分离（#317 accepted，#319 实施中） |
 | [remove-evidence-state-machine.md](proposals/remove-evidence-state-machine.md) | 166 | Evidence 状态机清退，改用三层证据体系（#313 accepted，随 #315 落地） |
