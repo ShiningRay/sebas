@@ -247,6 +247,19 @@ module Sebas
         Providers::HttpProvider.retry_after(HTTP::Headers{"Retry-After" => "invalid"}).should be_nil
       end
 
+      it "Retry-After 非有限/超大/负数不产生异常并返回 nil（否则会吞成永久错误）" do
+        ["Infinity", "inf", "-Infinity", "NaN", "1e21", "1e400", "-1"].each do |raw|
+          Providers::HttpProvider.retry_after(HTTP::Headers{"Retry-After" => raw}).should be_nil
+        end
+        # 合法上界仍可用，且不超过上限
+        delay = Providers::HttpProvider.retry_after(HTTP::Headers{"Retry-After" => "3"})
+        delay.should eq(3.seconds)
+        # 超过一天上限的提示视为不可用（避免长睡与溢出），不是截断等待
+        Providers::HttpProvider.retry_after(HTTP::Headers{"Retry-After" => "90000"}).should be_nil
+        Providers::HttpProvider.retry_after(HTTP::Headers{"Retry-After" => "86399"})
+          .should eq(86399.seconds)
+      end
+
       it "transport guard：IPv6 环回剥方括号放行；默认端口直接断言解析结果（CodeRabbit）" do
         # URI#host 对 IPv6 返回 "[::1]"（Crystal 1.22 实测）——归一化后环回表命中，
         # guard 放行（无服务时错误是连接失败，绝不是 plain HTTP 拒发）
