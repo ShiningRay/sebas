@@ -1,12 +1,12 @@
-# development-plan M7 · 受控投影、撤销审计与 TUI Agent 视图（10–16.5 pd）
+# development-plan M7 · 受控投影、撤销审计、TUI Agent 视图与 Skill 沉淀（18.5–30 pd）
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md) ｜ 上一节：[M6](m6-calendar-mirror.md) ｜ 下一节：[B](../schedule/README.md)
 
-### M7 · 受控投影、撤销审计与 TUI Agent 视图——估时合计 10–16.5 pd（v0.5.0）
+### M7 · 受控投影、撤销审计、TUI Agent 视图与 Skill 沉淀——估时合计 18.5–30 pd（v0.5.0）
 
 > 依据：[proposals/commitments-calendar-integration.md](../../proposals/commitments-calendar-integration.md) §6.1 接入深度 3、§6.4、§9 首闭环第 6 条；[proposals/tui-agent-view.md](../../proposals/tui-agent-view.md) §3–§4、§9（M7.3，#417）。
 > 期定位：向**独立 Sebas 日历**（或用户指定目标）写 WorkSession/截止标记，可整体启停、可审计、可整批撤销；不接管外部对象所有权；TUI 以 Agent 为主轴，提供 Agent / Today / Commitments 三 Tab。
-> 期门禁：调度四条全绿 + **真机写→撤销 round-trip 实测**（E.1#11 就绪时；未就绪按 B.3 第 6 条降级为回放就绪 + 产品面标注，不发 v0.5.0）+ fail-closed 实测 + M7.3 六包端到端验收。
+> 期门禁：调度四条全绿 + **真机写→撤销 round-trip 实测**（E.1#11 就绪时；未就绪按 B.3 第 6 条降级为回放就绪 + 产品面标注，不发 v0.5.0）+ fail-closed 实测 + M7.3 六包端到端验收 + M7.4 五包端到端验收。
 
 **M7.0-WP1 投影/撤销批次契约定稿**（1 pd）
 - 目标：写出去的每一笔都能整批收回。
@@ -36,10 +36,10 @@
 
 **M7.2-WP1 M7 门禁与 v0.5.0 发布**（1–2 pd）
 - 目标：期收口。
-- 范围：提案 §9 第 6 条验收（明确授权后写入、展示同步与撤销结果）；M7.3 六包验收；`docs/design/review/m7-gate.md`；tag `v0.5.0`。
+- 范围：提案 §9 第 6 条验收（明确授权后写入、展示同步与撤销结果）；M7.3 六包验收；M7.4 五包验收；`docs/design/review/m7-gate.md`；tag `v0.5.0`。
 - 交付物：m7-gate.md + tag。
-- 依赖：M7.1 门禁 + M7.3 六包全部完成。
-- 验收：撤销与 fail-closed 实测留证；三 Tab 与 New Agent 向导端到端验收留证；发版说明列明「不做全字段/全对象双向」。
+- 依赖：M7.1 门禁 + M7.3 六包全部完成 + M7.4 五包全部完成。
+- 验收：撤销与 fail-closed 实测留证；三 Tab 与 New Agent 向导端到端验收留证；skill 沉淀全链与审批/恢复路径留证；发版说明列明「不做全字段/全对象双向」。
 - 风险：无实质风险。
 
 ### M7.3 TUI Agent 视图与团队管理——4–6.5 pd（2026-12-02 追加，#417）
@@ -92,4 +92,48 @@
 - 交付物：New Agent 向导、`m7-gate.md` 验收记录、文档回写与 spec。
 - 依赖：#431、#432、#433（M7.3-WP3–WP5）。
 - 验收：创建成功自动选中新 Agent；三 Tab 验收有证据；文档门禁 FAIL=0；`crystal spec` 全绿。
+- 风险：不得以文档回写替代端到端实测。
+
+### M7.4 Skill 沉淀闭环——8.5–13.5 pd（2026-12-02 追加，#441）
+
+> 依据：[skill-sedimentation.md](../../proposals/skill-sedimentation.md) §4–§10。Maintainer 2026-12-02 勾选 Q1=A、Q2=A、Q3=A、Q4=A，裁决 accepted-design 并批准纳入 M7；M7 由 10 包 / 10–16.5 pd / 约 4 块扩为 15 包 / 18.5–30 pd / 约 7 块。
+
+**M7.4-WP1 技能库模型与生产接线**（1.5–2.5 pd，#447）
+- 目标：把静态 SKILL.md loader 真正接入 Agent 与 fork 生产链。
+- 范围：`<SEBAS_HOME>/skills/` 扁平技能库；loader 校验；`AgentConfig.skills` allowlist；恢复 `agent_turn` 与 `handle_fork_command` 加载/渲染；`role` 角色卡过滤。
+- 交付物：技能库模型、生产接线与 spec。
+- 依赖：无本期前置；沿用 #54 模板/角色卡语义。
+- 验收：Agent turn 与 fork 的 prompt 真实包含允许集合；非法名称、坏 frontmatter、空正文与超限文件有回归测试；`crystal spec` 全绿。
+- 风险：不得只测 loader 而漏生产调用点。
+
+**M7.4-WP2 技能工具面、安全与审批**（2–3 pd，#445）
+- 目标：提供受限、可审计的技能读写工具面。
+- 范围：`skills.list` / `skills.view` / `skills.manage`；create/patch/write_file/remove_file/archive；批量原子回滚；路径、symlink、大小与注入防护；破坏性写审批。
+- 交付物：技能工具面、安全校验、审批接线与 spec。
+- 依赖：#447（M7.4-WP1）。
+- 验收：正常与失败路径全覆盖；批量失败全回滚；`lock` 拒绝写；archive 不永久删除；`crystal spec` 全绿。
+- 风险：首版不执行 `scripts/`，不支持远端安装。
+
+**M7.4-WP3 后台 review 与渐进式披露**（2.5–4 pd，#446）
+- 目标：从任务中提炼技能，并把全量注入改为按需加载。
+- 范围：受限后台 review；候选生成与默认审批；更新优先级；system prompt 紧凑索引；`skills.view` 正文与 references 按需读；变更通知与 cache 稳定。
+- 交付物：后台 review、审批流、渐进式披露与 spec。
+- 依赖：#445（M7.4-WP2）。
+- 验收：review 候选进入审批，批准后落盘并记 ledger；一次性/未验证内容不自动固化；prompt 只含索引；`crystal spec` 全绿。
+- 风险：review 触发间隔必须可配置，避免无界 token 成本。
+
+**M7.4-WP4 usage/curator sidecar 治理**（1.5–2.5 pd，#444）
+- 目标：为技能库提供 usage、审计与生命周期治理。
+- 范围：`.usage.json`、`.ledger.jsonl`、pin/lock、stale/archive/restore；原子写与串行锁；损坏 sidecar 按无证据处理；LLM 合并默认关闭。
+- 交付物：usage/ledger、生命周期治理与 spec。
+- 依赖：#445（M7.4-WP2）。
+- 验收：计数与时间戳正确；pin/lock 语义正确；archive/restore 不丢内容不覆盖；损坏 sidecar 不自动归档；`crystal spec` 全绿。
+- 风险：不得把 sidecar 损坏当作可归档证据。
+
+**M7.4-WP5 端到端验收与文档回写**（1–1.5 pd，#443）
+- 目标：闭合 M7.4 实施范围并留下可复现证据。
+- 范围：任务执行 → review 候选 → 审批 → 落盘 → 按需加载 → usage/archive/restore 全链；Agent turn 与 fork role 两条接线；回写 `spec/12-plugin-layer.md`、M7.4 WBS 与 `m7-gate.md`。
+- 交付物：端到端验收记录、`m7-gate.md` 更新、文档回写与 spec。
+- 依赖：#446（M7.4-WP3）、#444（M7.4-WP4）。
+- 验收：全链与审批拒绝路径有证据；调度四条、verify docs、check_docs 全绿；非目标零越界；#90 在 WP5 完成前保持阻塞。
 - 风险：不得以文档回写替代端到端实测。

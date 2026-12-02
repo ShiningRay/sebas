@@ -18,9 +18,9 @@
 | M4 Fork/Join 影分身 | v0.2.0 | 27.5–44.5 pd | 18 | [plan/wbs/m4-fork-join.md](plan/wbs/m4-fork-join.md) |
 | M5 承诺与提醒闭环 + Lesson 经验档案 | v0.3.0 | 27–44 pd | 20 | [plan/wbs/m5-commitments.md](plan/wbs/m5-commitments.md) + [M5.5](plan/wbs/m5-lessons.md) |
 | M6 外部日历只读镜像 + 对话式 TUI + 运行性能基线 + 分身归档 | v0.4.0 | 36.5–64 pd | 27 | [plan/wbs/m6-calendar-mirror.md](plan/wbs/m6-calendar-mirror.md) + [M6.6](plan/wbs/m6-runtime-benchmark.md) + [M6.7](plan/wbs/m6-fork-join-lifecycle.md) |
-| M7 受控投影、撤销审计与 TUI Agent 视图 | v0.5.0 | 10–16.5 pd | 10 | [plan/wbs/m7-projection.md](plan/wbs/m7-projection.md) |
+| M7 受控投影、撤销审计、TUI Agent 视图与 Skill 沉淀 | v0.5.0 | 18.5–30 pd | 15 | [plan/wbs/m7-projection.md](plan/wbs/m7-projection.md) |
 | M8 渠道补齐（WeCom + Lark + Slack + email 健壮性） | v0.6.0 | 20–33.5 pd | 10 | [plan/wbs/m8-channels.md](plan/wbs/m8-channels.md) |
-| **合计 M0–M8** | — | **188.5–305.5 pd** | **117** | 38–62 周（188.5/5=37.7、305.5/5=61.1），M5.5/M6.5/M6.6/M6.7/M7.3 已纳入单人串行口径，见 B.2 |
+| **合计 M0–M8** | — | **197–319 pd** | **122** | 40–64 周（197/5=39.4、319/5=63.8），M5.5/M6.5/M6.6/M6.7/M7.3/M7.4 已纳入单人串行口径，见 B.2 |
 
 > **2026-11-26 范围调整**（Maintainer 裁决）：Telegram 相关任务由 M8 迁入 M3（M3-WP7/WP8 追加包 **3.5–5 pd**，未开工；提案 §4.2 的「调度器 failed 批次重试扩展」无估时无 issue，不计入）；企业微信、飞书相关功能与任务由 M1 欠账迁入 M8（M8.1-WP2–WP4，10–16 pd），M8 另含 WP1 扩展点定稿与 Slack WP5。
 >
@@ -32,7 +32,9 @@
 >
 > **2026-12-02 范围调整**（Maintainer 裁决）：M7 追加 M7.3「TUI Agent 视图与团队管理」6 包 **4–6.5 pd**（#417、#428–#434）；M7 扩为 10 包 / 10–16.5 pd，v0.5.0 发版等 M7.3 验收。契约 [tui-agent-view.md](proposals/tui-agent-view.md)。
 >
-> 合计按规模表逐行重算：M0 17–25 + M1 19.5–30 + M2 12.5–19 + M3 含追加 18.5–29 + M4 27.5–44.5 + M5 27–44 + M6 36.5–64 + M7 10–16.5 + M8 20–33.5 = **188.5–305.5 pd**；包数 9 + 9 + 6 + 8 + 18 + 20 + 27 + 10 + 10 = **117**（M6 的 27 与 M7 的 10 是工作包数，不含 #263 / #409 / #428 三张期子卡）。
+> **2026-12-02 第二次范围调整**（Maintainer 裁决）：M7 追加 M7.4「Skill 沉淀闭环」5 包 **8.5–13.5 pd**（#441、#442–#447）；M7 扩为 15 包 / 18.5–30 pd，v0.5.0 发版等 M7.4 五包验收。契约 [skill-sedimentation.md](proposals/skill-sedimentation.md)。
+>
+> 合计按规模表逐行重算：M0 17–25 + M1 19.5–30 + M2 12.5–19 + M3 含追加 18.5–29 + M4 27.5–44.5 + M5 27–44 + M6 36.5–64 + M7 18.5–30 + M8 20–33.5 = **197–319 pd**；包数 9 + 9 + 6 + 8 + 18 + 20 + 27 + 15 + 10 = **122**（M6 的 27 与 M7 的 15 是工作包数，不含 #263 / #409 / #428 / #442 四张期子卡）。
 
 ## 章节索引
 
@@ -58,7 +60,7 @@
 - M0–M3 已实现并通过门禁（结论见 [B.4–B.7](plan/schedule/gate-results.md)）。
 - **M3 追加包（2026-11-26）**：M3-WP7（ChannelAdapter 扩展点）**已完成**（PR #236 / 5e48db5）；M3-WP8（Telegram 适配器）**未开工**，且其前置「调度器 failed 批次重试扩展」尚无独立 issue。
 - **M4**：M4.0–M4.4 代码与文档工作包已全部完成并经 PR 合入 main，milestone 仅剩 1 张 manual 卡（#19 E.1 父卡，待 Gmail 裁决收口后关闭）；v0.2.0 发版待该卡清零。
-- **M5–M7** 已拆成 GitHub issue 但**未开工、无实现证据**——对应的 issue 编号与 milestone 见 [B.9.5 版本计划](plan/schedule/m5-m7.md)。
+- **M5–M7** 已拆成 GitHub issue 但**未开工、无实现证据**——对应的 issue 编号与 milestone 见 [B.9.5 版本计划](plan/schedule/m5-m7.md)。M7.4 Skill 沉淀闭环已排期，工作包 #443–#447，期子卡 #442。
 - M8 范围于 2026-11-26 重定为「渠道补齐（WeCom + Lark + Slack）」，Telegram 已迁出。
 - **M6 范围于 2026-11-27 扩充**：追加 M6.5「对话式 TUI」7 包（M6.5-WP1–WP7），期名扩为「外部日历只读镜像与重估 + 对话式 TUI」。提案 [tui-conversational-console.md](proposals/tui-conversational-console.md)。
 - **M6 范围于 2026-11-30 扩充**：追加 M6.6「运行性能基线」7 包 #351–#357，期名扩为「外部日历只读镜像与重估 + 对话式 TUI + 运行性能基线」。Proposal [#349](https://github.com/ShiningRay/sebas/issues/349)，本批工作包未开工。
