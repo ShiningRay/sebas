@@ -2,7 +2,7 @@
 
 > 状态：**draft**（2026-12-02 初稿，待评审）。
 > Tracking：[#458](https://github.com/ShiningRay/sebas/issues/458)；本文不代表 `accepted-design` 或排期批准。
-> 修订记录：2026-12-02 初稿。
+> 修订记录：2026-12-02 初稿；2026-12-02 按 PR review 修订 §6.3/§9.1/§9.3 的缓存截断与 allowlist/DNS 钉扎语义，并解决提案索引冲突。
 > 本文职责：定义 `web.search` / `web.fetch` 的首版范围、工具契约、安全边界与验收口径；WBS 与排期在裁决后另立。
 
 ## 1. 背景与现状
@@ -140,11 +140,14 @@ Config snapshot (per turn)
   "content_type": "text/html",
   "title": "...",
   "extractor": "heuristic-html-v1",
+  "source_truncated": false,
   "truncated": false,
   "cached": false,
   "text": "..."
 }
 ```
+
+`source_truncated` 表示响应本身超过 `max_response_bytes`，只读取并提取了部分内容；`truncated` 表示本次返回文本超过 `max_chars`，被输出切片。两者可以同时为 true。
 
 行为：
 
@@ -154,7 +157,7 @@ Config snapshot (per turn)
 - 保留标题、段落、列表、引用与代码块的基本边界。
 - JSON 做受限美化；纯文本规范化换行与空白。
 - 不执行 JavaScript；正文过短或疑似空壳时返回 `js_required_suspected` 警告，不启动浏览器。
-- 正文截断必须置 `truncated: true`；首版不落盘完整正文。
+- 正文输出截断必须置 `truncated: true`；首版不把完整正文写入磁盘或持久存储，进程内缓存可按 §9.3 保留响应字节上限内的完整提取文本。
 
 ## 7. 配置模型
 
@@ -236,11 +239,11 @@ GET {base_url}/search?q=...&format=json&categories=general&language=...&time_ran
 `web.fetch` 的 URL 来自模型，按不可信输入处理：
 
 1. 只允许 `http` / `https`，禁止 userinfo 与空 host。
-2. 解析 host 的全部 DNS 答案，任一为私网、环回、链路本地、保留或云元数据地址即拒绝。
-3. 连接使用已校验 IP，避免检查后 DNS rebinding。
-4. 每次重定向重新执行完整检查，最多 `max_redirects` 跳。
-5. 跨源重定向不携带任何自定义头；首版本就没有认证头。
-6. 私网例外只来自运维配置的精确 `allowed_hosts`，且 `blocked_hosts` 优先。
+2. 先检查 `blocked_hosts`，再解析 host 的全部 DNS 答案。未命中精确 `allowed_hosts` 时，任一答案属于私网、环回、链路本地、保留或云元数据地址即拒绝。
+3. 命中 `allowed_hosts` 时，仅放行该精确 host 的私网目标；仍须完成全部 DNS 答案解析与 IP 合法性校验，不得跳过检查。
+4. 连接从本次解析结果中选择已校验 IP 并钉扎，避免检查后 DNS rebinding；`allowed_hosts` 不免除连接钉扎。
+5. 每次重定向重新执行完整检查，最多 `max_redirects` 跳；重定向后的 host 必须独立通过 allowlist 与地址判定。
+6. 跨源重定向不携带任何自定义头；首版本就没有认证头。
 7. 搜索 provider 的 `base_url` 是运维配置，不受模型 URL 的私网禁令约束；但工具参数不能覆盖 provider 地址。
 
 ### 9.2 正文提取
@@ -258,10 +261,12 @@ GET {base_url}/search?q=...&format=json&categories=general&language=...&time_ran
 ### 9.3 缓存
 
 - 搜索缓存：provider + 规范化查询参数。
-- 抓取缓存：规范化请求 URL + extractor 版本；缓存完整受限正文，按本次 `max_chars` 切片。
+- 抓取缓存：规范化请求 URL + extractor 版本；缓存 `max_response_bytes` 范围内实际读取并提取的完整文本。
+- `max_chars` 不进入缓存键；缓存命中后按本次 `max_chars` 切片，并以 `truncated = source_truncated || text.length > max_chars` 计算输出标记。
+- 响应超过 `max_response_bytes` 时置 `source_truncated: true`，缓存只保留已读取部分；后续更大 `max_chars` 也不能恢复未读取字节。
 - 默认 TTL 15 分钟，条目数与总字节数双重有界。
 - 本机、私网、链路本地目标不缓存。
-- 缓存只存在进程内；重启后为空，不影响正确性。
+- 缓存只存在进程内，不写入磁盘；重启后为空，不影响正确性。
 - 缓存命中仍返回 `cached: true`，不掩盖数据新鲜度。
 
 ## 10. 安全与隐私

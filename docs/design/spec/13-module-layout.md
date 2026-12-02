@@ -93,6 +93,8 @@ src/admin/
   ipc/                     # NDJSON 协议（hello/caps/8MiB 帧，autobot 713ed632 模式）+ reload 命令【§11】
   http/                    # HTTP API + 回调面 + SSE；commitment_http.cr 承诺命令路由（token 闸后）
   tui/                     # TUI（termisu 或自写，避开 AGPL 的 crysterm——旁证 §一.8）
+src/mcp/                   # MCP 协议支持（M8.3）：protocol/transport/client/server/bridge；
+                            # stdio + Streamable HTTP、OAuth 2.1、工具/资源/提示词桥接
 src/plugins/               # 可选脚本层（§12）：manifest/包校验/registry、进程 runner、JSON-like 协议、
                            # 白名单 capability、精确 hook 索引、watchdog、版本生命周期 service
                            # M3-WP6（#18）：zip（流式限额读写）、package（白名单/穿越拒绝）、
