@@ -59,11 +59,13 @@ src/orchestration/
   scheduler/               # persistent_scheduler.cr：持久调度器——窗口展开（稳定身份
                            # slot=inst:<utc>/gap:<wall>@<tz> 去重）、原子 claim、补跑策略
                            # skip/coalesce/catch_up（M5.1-WP3；替换进程内 cron 内存表）
-  calendar/                # 外部日历/TODO 只读同步层（M6.1-WP2；契约 calendar-adapter-contract.md）：
+  calendar/                # 外部日历/TODO 只读同步层（M6.1–M6.2；契约 calendar-adapter-contract.md）：
                            # adapter.cr：ReadOnlyCalendarAdapter 五操作抽象 + 11 项三值 CapabilityMatrix
                            # （禁全字段写与双向同步）；sync_engine.cr：全量→增量→410 清游标重建、
                            # 观测域内差集删除、partial_failure/unknown fail-closed 与 ChangeCoalescer
-                           # 短时批量合并（只落镜像并派发评估触发，不改 Commitment）
+                           # 短时批量合并（只落镜像并派发评估触发，不改 Commitment）；
+                           # ics_parser.cr：RFC 5545 无损解析器（折行/VALARM 隔离/未知属性/TimeSemantics 时区）；
+                           # caldav_adapter.cr：CalDAV 只读适配器（PROPFIND/REPORT/multiget/ETag 冲突检测，M6.2-WP1）
   triggers/                # cron【A10】/ event / webhook / 账号生命周期事件
   approvals/               # 审批节点（超时 deny、无人值守 deny、hardline）
   ledger.cr                # append-only 事件账本 + 预算记账
