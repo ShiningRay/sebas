@@ -22,6 +22,7 @@
 | 12 | Telegram BotFather 注册 2 个 bot（2026-11-26 由 M8 迁入 M3 轨道；尚无独立 issue） | **M3-WP8** | M3-WP8 开工前 |
 | 13 | Slack workspace + 2 个 Socket Mode App | **M8.1-WP5** | M8.1-WP5 开工前 |
 | 14 | 科学上网环境（仅本地实测；CI 走 mock） | M8.1-WP5 验收 | 同上 |
+| 15 | 官方 Python/TypeScript MCP SDK、本地 stdio / Streamable HTTP 测试 server、OAuth 测试授权服务器 | M8.3-WP1 spike 与 M8.3-WP9 互操作验收 | M8.3-WP1 前 |
 
 ### E.2 §15.1 未验证项中影响 M0/M1 排期的前置冒烟（逐条挑出）
 
