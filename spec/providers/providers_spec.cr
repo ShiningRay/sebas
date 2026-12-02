@@ -263,6 +263,9 @@ module Sebas
         Providers::HttpProvider.retry_after(HTTP::Headers{"Retry-After" => far}).should be_nil
         near = HTTP.format_time(Time.utc + 5.seconds)
         Providers::HttpProvider.retry_after(HTTP::Headers{"Retry-After" => near}).should_not be_nil
+        # 过去日期与负数秒同口径：无可用等待提示
+        past = HTTP.format_time(Time.utc - 60.seconds)
+        Providers::HttpProvider.retry_after(HTTP::Headers{"Retry-After" => past}).should be_nil
       end
 
       it "transport guard：IPv6 环回剥方括号放行；默认端口直接断言解析结果（CodeRabbit）" do

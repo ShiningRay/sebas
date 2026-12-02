@@ -147,8 +147,8 @@ module Sebas
         time = HTTP.parse_time(value)
         return unless time
         delay = time - Time.utc
-        return Time::Span.zero if delay <= Time::Span.zero
-        # 与数字分支同口径：超过上限一律视为「无可用等待提示」，返回 nil。
+        # 与数字分支同口径：无可用等待（过去时间/非正值/超上限）一律 nil。
+        return if delay <= Time::Span.zero
         return if delay > MAX_RETRY_AFTER.seconds
         delay
       rescue ArgumentError | OverflowError
