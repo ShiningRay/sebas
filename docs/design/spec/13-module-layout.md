@@ -11,13 +11,16 @@ src/platform/
                            # paths.cr：~/.sebas / SEBAS_HOME 与配置内相对路径解析（#274，M5.0-WP3）
   bus/                     # 事件总线：有界 Channel + 账号上下文路由
   supervisor/              # 账号监督器：fiber-per-account、退避重连、健康上报
-  store/                   # SQLite(WAL) 持久层：会话/任务/账本/审批/承诺提醒/持久调度 + FTS5
-                           # store.cr：SCHEMA 幂等建表 DDL + COMMITMENTS_SCHEMA_V2/WAKE_SCHEMA_V3；schema_migrations.cr：
+  store/                   # SQLite(WAL) 持久层：会话/任务/账本/审批/承诺提醒/持久调度/外部镜像 + FTS5
+                           # store.cr：SCHEMA 幂等建表 DDL + COMMITMENTS_SCHEMA_V2/WAKE_SCHEMA_V3/
+                           # TODAY_SCHEMA_V5/EXTERNAL_MIRROR_SCHEMA_V6；schema_migrations.cr：
                            # SchemaMigrator schema 版本化迁移（PRAGMA user_version 有序前推，每版本单事务回滚，
                            # M5.1-WP1；契约 time-semantics-storage.md §6）；commitments_store.cr：
                            # 承诺与提醒四表仓储（九态转移矩阵单一入口，M5.1-WP2）；wake_store.cr：
                            # wake_schedules/occurrences 仓储（原子 claim 恰一胜，M5.1-WP3）；
-                           # run_recovery_store.cr：outcome_unknown 标记读写（终态保护，M5.1-WP4）
+                           # run_recovery_store.cr：outcome_unknown 标记读写（终态保护，M5.1-WP4）；
+                           # external_mirror_store.cr：外部日历/TODO 只读镜像与 ExternalLink 四表仓储
+                           # （六类元数据分列存储、五元组复合主键禁 UID 归并、RawSnapshot 原文留存，M6.1-WP1）
   keys/                    # 凭据 keyring / 静态加密（§10.2）
 src/channels/
   base.cr                  # abstract ChannelAdapter（start/stop/send + account 维度）

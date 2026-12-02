@@ -5,6 +5,7 @@ require "./schema_migrations"
 require "./commitments_store"
 require "./wake_store"
 require "./run_recovery_store"
+require "./external_mirror_store"
 require "./expectations_store"
 require "./task_effects_store"
 require "./steer_store"
@@ -461,6 +462,160 @@ module Sebas
         "CREATE INDEX IF NOT EXISTS idx_commitment_transitions ON commitment_transitions (commitment_id, id)",
       ]
 
+      # ---- M6.1-WP1 外部日历/TODO 只读镜像与 ExternalLink 四表 ----
+      #
+      # 契约：calendar-adapter-contract.md §3（六类同步元数据与五元组复合主键）、
+      # §3.1（版本与游标分列独立存储、资源级 RawSnapshot 留存）、§6.1（sync_state
+      # 四态映射）、§7（隐私档默认 busy_only 与对象六元可观测字段）。
+      # ① 禁 UID 跨平台主键：external_mirror_instances 复合主键五元组
+      #   (provider, account_id, collection_id, resource_id, original_recurrence_key)，
+      #   uid 仅建普通索引；
+      # ② 分列防覆盖：第 4 类资源版本归 external_mirror_resources，第 5 类同步
+      #   游标与第 6 类变更订阅归 external_collections，物理分表互不覆盖；
+      # ③ M6 反蔓延硬护栏：sync_direction DB CHECK 锁定 'inbound_read_only'；
+      # ④ §6.1 映射 DB 强制：external_links 的 last_reconcile_status 与 sync_state
+      #   满足四组对应关系，矛盾态写不进去；
+      # ⑤ 无悬空外键：全部 REFERENCES 落在 v6 四表内部。
+      EXTERNAL_MIRROR_SCHEMA_V6 = [
+        <<-SQL,
+          CREATE TABLE IF NOT EXISTS external_collections (
+            provider              TEXT NOT NULL CHECK (provider IN ('caldav','google','microsoft','todoist')),
+            account_id            TEXT NOT NULL CHECK (account_id != ''),
+            collection_id         TEXT NOT NULL CHECK (collection_id != ''),
+            name                  TEXT,
+            collection_type       TEXT NOT NULL DEFAULT 'calendar'
+                                    CHECK (collection_type IN ('calendar','todo_list')),
+            access                TEXT NOT NULL DEFAULT 'read_only'
+                                    CHECK (access IN ('read_only','read_write')),
+            default_tz            TEXT,
+            declared_components   TEXT,
+            delta_mode            TEXT NOT NULL DEFAULT 'delta'
+                                    CHECK (delta_mode IN ('delta','window_full_scan')),
+            privacy_profile       TEXT NOT NULL DEFAULT 'busy_only'
+                                    CHECK (privacy_profile IN ('busy_only','details')),
+            sync_direction        TEXT NOT NULL DEFAULT 'inbound_read_only'
+                                    CHECK (sync_direction IN ('inbound_read_only')),
+            cursor_kind           TEXT CHECK (cursor_kind IS NULL OR cursor_kind IN
+                                    ('caldav_sync_token','google_sync_token','graph_delta_link')),
+            cursor_value          TEXT,
+            cursor_scope          TEXT,
+            watch_id              TEXT,
+            watch_resource_id     TEXT,
+            watch_expiration      TEXT,
+            last_reconcile_status TEXT CHECK (last_reconcile_status IS NULL OR last_reconcile_status IN
+                                    ('synced','stale','conflicted','partial_failure','unknown','revoked')),
+            last_reconciled_at    TEXT,
+            enabled               INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+            created_at            TEXT NOT NULL,
+            updated_at            TEXT NOT NULL,
+            PRIMARY KEY (provider, account_id, collection_id),
+            CHECK (cursor_value IS NULL OR (cursor_kind IS NOT NULL AND cursor_scope IS NOT NULL AND cursor_scope != '')),
+            CHECK (cursor_kind IS NULL OR (cursor_value IS NOT NULL AND cursor_value != '')),
+            CHECK (cursor_scope IS NULL OR (cursor_kind IS NOT NULL AND cursor_value IS NOT NULL AND cursor_value != ''))
+          )
+          SQL
+        <<-SQL,
+          CREATE TABLE IF NOT EXISTS external_mirror_resources (
+            provider          TEXT NOT NULL CHECK (provider IN ('caldav','google','microsoft','todoist')),
+            account_id        TEXT NOT NULL CHECK (account_id != ''),
+            collection_id     TEXT NOT NULL CHECK (collection_id != ''),
+            resource_id       TEXT NOT NULL CHECK (resource_id != ''),
+            resource_href     TEXT,
+            etag              TEXT,
+            change_key        TEXT,
+            sequence          INTEGER,
+            remote_updated_at TEXT,
+            raw_content_type  TEXT NOT NULL CHECK (raw_content_type != ''),
+            raw_encoding      TEXT NOT NULL DEFAULT 'utf-8' CHECK (raw_encoding != ''),
+            raw_payload       TEXT NOT NULL CHECK (length(raw_payload) > 0),
+            raw_sha256        TEXT NOT NULL CHECK (length(raw_sha256) = 64),
+            raw_fetched_at    TEXT NOT NULL,
+            deleted_at        TEXT,
+            created_at        TEXT NOT NULL,
+            updated_at        TEXT NOT NULL,
+            PRIMARY KEY (provider, account_id, collection_id, resource_id),
+            FOREIGN KEY (provider, account_id, collection_id)
+              REFERENCES external_collections (provider, account_id, collection_id)
+          )
+          SQL
+        "CREATE INDEX IF NOT EXISTS idx_external_mirror_resources_live " \
+        "ON external_mirror_resources (provider, account_id, collection_id, deleted_at)",
+        <<-SQL,
+          CREATE TABLE IF NOT EXISTS external_mirror_instances (
+            provider                TEXT NOT NULL CHECK (provider IN ('caldav','google','microsoft','todoist')),
+            account_id              TEXT NOT NULL CHECK (account_id != ''),
+            collection_id           TEXT NOT NULL CHECK (collection_id != ''),
+            resource_id             TEXT NOT NULL CHECK (resource_id != ''),
+            original_recurrence_key TEXT NOT NULL DEFAULT '',
+            uid                     TEXT,
+            series_id               TEXT,
+            kind                    TEXT NOT NULL CHECK (kind IN ('event','todo')),
+            busy                    INTEGER CHECK (busy IS NULL OR busy IN (0, 1)),
+            all_day                 INTEGER NOT NULL DEFAULT 0 CHECK (all_day IN (0, 1)),
+            start_at                TEXT,
+            end_at                  TEXT,
+            wall_start              TEXT,
+            wall_tz                 TEXT,
+            todo_state              TEXT,
+            ambiguous_local_time    INTEGER NOT NULL DEFAULT 0 CHECK (ambiguous_local_time IN (0, 1)),
+            deleted_at              TEXT,
+            created_at              TEXT NOT NULL,
+            updated_at              TEXT NOT NULL,
+            PRIMARY KEY (provider, account_id, collection_id, resource_id, original_recurrence_key),
+            FOREIGN KEY (provider, account_id, collection_id, resource_id)
+              REFERENCES external_mirror_resources (provider, account_id, collection_id, resource_id),
+            CHECK (all_day = 0 OR wall_tz IS NULL)
+          )
+          SQL
+        "CREATE INDEX IF NOT EXISTS idx_external_mirror_instances_uid " \
+        "ON external_mirror_instances (provider, account_id, collection_id, uid)",
+        "CREATE INDEX IF NOT EXISTS idx_external_mirror_instances_window " \
+        "ON external_mirror_instances (provider, account_id, collection_id, start_at, end_at)",
+        <<-SQL,
+          CREATE TABLE IF NOT EXISTS external_links (
+            id                      TEXT PRIMARY KEY CHECK (id != ''),
+            subject_type            TEXT NOT NULL CHECK (subject_type IN
+                                      ('commitment','task','event','work_session')),
+            subject_id              TEXT NOT NULL CHECK (subject_id != ''),
+            provider                TEXT NOT NULL CHECK (provider IN ('caldav','google','microsoft','todoist')),
+            account_id              TEXT NOT NULL CHECK (account_id != ''),
+            collection_id           TEXT NOT NULL CHECK (collection_id != ''),
+            resource_id             TEXT NOT NULL CHECK (resource_id != ''),
+            original_recurrence_key TEXT NOT NULL DEFAULT '',
+            writer                  TEXT NOT NULL DEFAULT 'external' CHECK (writer IN ('external','sebas')),
+            access                  TEXT NOT NULL DEFAULT 'read_only' CHECK (access IN ('read_only','read_write')),
+            sync_direction          TEXT NOT NULL DEFAULT 'inbound_read_only'
+                                      CHECK (sync_direction IN ('inbound_read_only')),
+            privacy_profile         TEXT NOT NULL DEFAULT 'busy_only'
+                                      CHECK (privacy_profile IN ('busy_only','details')),
+            sync_state              TEXT NOT NULL DEFAULT 'synced'
+                                      CHECK (sync_state IN ('synced','stale','failed','revoked')),
+            last_reconcile_status   TEXT NOT NULL DEFAULT 'synced'
+                                      CHECK (last_reconcile_status IN
+                                      ('synced','stale','conflicted','partial_failure','unknown','revoked')),
+            last_reconciled_at      TEXT,
+            created_at              TEXT NOT NULL,
+            updated_at              TEXT NOT NULL,
+            UNIQUE (subject_type, subject_id, provider, account_id, collection_id, resource_id, original_recurrence_key),
+            FOREIGN KEY (provider, account_id, collection_id, resource_id, original_recurrence_key)
+              REFERENCES external_mirror_instances
+              (provider, account_id, collection_id, resource_id, original_recurrence_key),
+            CHECK (
+              (last_reconcile_status = 'synced' AND sync_state = 'synced') OR
+              (last_reconcile_status IN ('stale','conflicted') AND sync_state = 'stale') OR
+              (last_reconcile_status IN ('partial_failure','unknown') AND sync_state = 'failed') OR
+              (last_reconcile_status = 'revoked' AND sync_state = 'revoked')
+            )
+          )
+          SQL
+        "CREATE INDEX IF NOT EXISTS idx_external_links_subject " \
+        "ON external_links (subject_type, subject_id, sync_state)",
+        "CREATE INDEX IF NOT EXISTS idx_external_links_instance " \
+        "ON external_links (provider, account_id, collection_id, resource_id, original_recurrence_key)",
+        "CREATE INDEX IF NOT EXISTS idx_external_links_collection " \
+        "ON external_links (provider, account_id, collection_id, sync_state)",
+      ]
+
       # ---- schema 版本化迁移（time-semantics-storage.md §6；M5.1-WP1）----
       #
       # v1 基线快照 = 上述幂等建表 SCHEMA + 两条存量列补齐 ALTER（原内联 MIGRATIONS）。
@@ -474,6 +629,7 @@ module Sebas
       # ChannelAdapter#send 并落 message_id」的持久落点；渠道投递回执）。
       # v5（M5.2-WP4）：延期历史表 commitment_transitions（日终四操作的可查询
       # 迁移序列：前后状态/操作类型/旧新计划时间/原因/时刻，卡面「留延期历史」）。
+      # v6（M6.1-WP1）：外部日历/TODO 只读镜像与 ExternalLink 四表（EXTERNAL_MIRROR_SCHEMA_V6）。
       MIGRATIONS = [
         Migration.new(1, SCHEMA + [
           "ALTER TABLE expectations ADD COLUMN members_final INTEGER NOT NULL DEFAULT 0",
@@ -485,6 +641,7 @@ module Sebas
           "ALTER TABLE notification_deliveries ADD COLUMN message_id TEXT",
         ]),
         Migration.new(5, TODAY_SCHEMA_V5),
+        Migration.new(6, EXTERNAL_MIRROR_SCHEMA_V6),
       ]
 
       class Store
@@ -496,6 +653,7 @@ module Sebas
         include ::Sebas::Platform::Store::CommitmentStoreMethods
         include ::Sebas::Platform::Store::WakeStoreMethods
         include ::Sebas::Platform::Store::RunRecoveryStoreMethods
+        include ::Sebas::Platform::Store::ExternalMirrorStoreMethods
 
         getter db : ::DB::Database
         getter path : Path

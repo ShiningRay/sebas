@@ -288,6 +288,9 @@ CREATE INDEX IF NOT EXISTS idx_occurrences_due ON occurrences (state, due_at);
 
 **已发布版本序列（实现注记）**：v1 基线快照 + 存量列补齐（M5.1-WP1）；v2 承诺与提醒四表（M5.1-WP2）；v3 持久调度两表 `WAKE_SCHEMA_V3`（M5.1-WP3）；v4 `notification_deliveries` 追加 `message_id` 列——渠道投递回执的持久落点（M5.2-WP3：`ChannelAdapter#send` 成功后随 `scheduled→sent` 迁移同语句写入）。Delivery 七态迁移表（`DELIVERY_TRANSITIONS`，提案 §3.3）随 v4 交付：迁移合法性在应用层表驱动前置校验，不变式 1 触发器仍在 DB 级兜底防御直写。
 
+- v5（M5.2-WP4）：`TODAY_SCHEMA_V5` 延期历史表 `commitment_transitions`（日终四操作的可查询迁移序列）。
+- v6（M6.1-WP1）：`EXTERNAL_MIRROR_SCHEMA_V6` 外部只读镜像与 `ExternalLink` 四表（`external_collections` / `external_mirror_resources` / `external_mirror_instances` / `external_links`，契约见 [calendar-adapter-contract.md](calendar-adapter-contract.md) §3/§6.1/§7）。
+
 ## 7. 模块交付与验收对照（issue #64）
 
 | 验收项 | 交付物 | 证据 |
