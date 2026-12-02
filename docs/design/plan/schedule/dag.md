@@ -28,6 +28,7 @@ M6: WP0-1 → WP1-1 → WP1-2
     M6.3: {WP2-1, WP2-2, WP2-3} → WP3-1 → WP3-2 → WP4-1
     M6.5: WP1 → {WP2, WP3, WP4}；{WP2, WP4} → WP5 → WP6；{WP5, WP6} → WP7 → WP4-1
     M6.6: WP1 → WP2 → WP3 → WP4 → {WP5, WP6, WP7} → M6.4-WP1
+    M6.7: WP1 → WP3；{WP2, WP3, M6.5-WP5} → WP4
     （期门禁为边界：M6.0→M6.1→M6.2→M6.3→M6.4 串行；M6.5/M6.6 不替代各自依赖）
 M7: WP0-1 → WP1-1 → WP1-2 → WP2-1
 M8: WP0-1 → WP1-1 → {WP1-2, WP1-4, WP1-5}；WP1-2 → WP1-3；{WP1-2, WP1-4, WP1-5} → WP2-1 → WP2-2
@@ -43,6 +44,16 @@ M8: WP0-1 → WP1-1 → {WP1-2, WP1-4, WP1-5}；WP1-2 → WP1-3；{WP1-2, WP1-4,
 - M8 发布面：`{M8.2-WP1, M8.1-WP3, M8.1-WP6, M8.1-WP7} → M8.2-WP2`（#143 + #233 + #239 + #240 → #144）。
   发布包须待企微 AIBot 与 email 两包的期级验收项都跑通，否则 v0.6.0 会在验收项缺席时完成发布准备。
 - M8 email 两包：#239 / #240 自身无前置，且不入 M8.2-WP1 前序（管理面不涉及 email）。
+
+2026-12-02 追加 M6.7（#403）：四包只做接线，不新增表或状态值，但需补一处既有缺口。
+
+- 缺口：分身在 `Executor#run` 只写 `tasks` 与 transcripts，不写 `sessions` 行，归档 `UPDATE` 与回填会命中 0 行。
+- 修法：WP1 在成员登记处调 `Lifecycle#touch(session_key, parent_agent_id, "fork_child", fork_id)`（该方法是 `sessions` 唯一写入点，[来源: 仓库:src/sessions/lifecycle/lifecycle.cr:67]）。
+- 边：#410 → #412；{#411, #412, #268} → #413。
+- 界面：WP4 在 #268（M6.5-WP5 TUI 会话列表）之上追加三分区，不新建界面。
+- 发版：v0.4.0 tag 由 M6-W11 移入 M6-W14（独立发版块），排在 M6.7 验收与 M6-W10–W13 溢出承接之后。
+
+详见 [m6-fork-join-lifecycle.md](../wbs/m6-fork-join-lifecycle.md)。
 
 2026-11-30 追加 M6.6（#349）：WP1 仅依赖 M5.1-WP1 #65 的迁移器；WP1→WP2→WP3→WP4；WP5/WP6/WP7 共同依赖 WP4，三者可并行，但全部进入 M6.4-WP1 #86 的发版前置。详见 [m6-runtime-benchmark.md](../wbs/m6-runtime-benchmark.md)。
 

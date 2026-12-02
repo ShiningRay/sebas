@@ -4,7 +4,7 @@
 > **日期**：2026-11-20 · **作者**：工部尚书（受首辅分派）
 > **定位**：本文是 Fork/Join 影分身的**方案核心**——原语契约、Join 语义矩阵、分层回写、expectations 表、能力衰减、触发权、成本与失败语义。架构落位见 [fork-join-shadow-clone-architecture.md](fork-join-shadow-clone-architecture.md)；现状差距见 [fork-join-shadow-clone-analysis.md](../fork-join-shadow-clone-analysis.md)；定位立论见 [fork-join-shadow-clone-positioning.md](fork-join-shadow-clone-positioning.md)。
 > **命名**：原语名 `fork` / `join`（POSIX 直觉）；UI 层叫「影分身」。
-> **证据纪律**：`[来源: 仓库:路径:行]` 为翰林报告（analysis.md）已核实锚点，关键处已经工部抽查复核；`[推演]` 为本文新增设计判断；`[未验证]` 为待实测项。九问裁断（Q1–Q9）为设计硬约束，全部落实。
+> **证据纪律**：`[来源: 仓库:路径:行]` 为翰林报告（analysis.md）已核实锚点，关键处已经工部抽查复核；`[推演]` 为本文新增设计判断；`[未验证]` 为待实测项。九问裁断（Q1–Q9）为设计硬约束，全部落实；Q10（分身生命周期终点）由 [fork-join-lifecycle.md](fork-join-lifecycle.md) 追加。
 
 ---
 
@@ -21,6 +21,7 @@
 | Q7 门禁口径 | M4 期统一「调度四条」= make format-check + make spec + make lint + make release；纯文档包门禁 = 评审通过 |
 | Q8 轴①补位 | 前台接待入 M4.3 独立工作包；会话生命周期治理入 M4.4（排期文档承载） |
 | Q9 里程碑重编 | 提案 M0.5–M4 重编为 M4.0–M4.4，映射表见排期文档 B.8 |
+| Q10 分身生命周期终点 | 分身创建即写 `sessions` 行（`kind='fork_child'` + `fork_id`）；Join 完成（存储终态 `settled` 含 `result=failed`、`expired`、`cancelled`）即归档分身会话，`partial` 只是标注而非状态值；abort / crash 走 dormant → 人工归档，无复活入口。契约见 [fork-join-lifecycle.md](fork-join-lifecycle.md) §3，实施 M6.7（#409–#413） |
 
 ---
 

@@ -28,7 +28,7 @@
 | [§11](spec/11-hot-reload.md) | 配置热更新（硬需求③） | 四正交件、组件重应用矩阵 |
 | [§12](spec/12-plugin-layer.md) | 插件脚本层（硬需求④） | mruby 子进程、沙箱 watchdog、包生命周期、hook 闭集 |
 | [§13](spec/13-module-layout.md) | 目录结构与模块划分 | src/ 布局草案与模块归属 |
-| [§14](spec/14-roadmap.md) | 分期路线图 | M0–M3 验收要点、排期依据、共同门禁 |
+| [§14](spec/14-roadmap.md) | 分期路线图 | M0–M8 验收要点、排期依据、共同门禁 |
 | [§15](spec/15-risks.md) | 风险与未决问题 | 未验证依赖 13 条、架构性能风险、已知代价 |
 | [§16](spec/16-sources.md) | 调研来源对照表 | 决策 → 笔记依据 |
 | [附录](spec/99-open-questions.md) | 本文档未决事项 | 向用户征求决策的五条 |
