@@ -7,6 +7,7 @@
 # 命名空间；wrapped factory 密钥决议 provider 级 > agent 级（遗留过渡），
 # 同一 provider 的全部引用 agent 共享一份密钥，热更新轮换下个 turn 生效。
 require "../config/reload" # default_provider 读 Config::CURRENT（显式声明依赖）
+require "../../providers/resilience"
 
 module Sebas
   module Platform
@@ -17,13 +18,31 @@ module Sebas
       # 都先 set 再 apply，工厂调用时序上新配置必已就位；密钥不在此处解析
       # （GatewaySecrets 包装工厂经 key 参数注入，provider 级 > agent 级遗留）。
       module GatewaySecrets
-        def self.default_provider(agent : Config::AgentConfig, api_key : String?) : Providers::Provider
-          name = agent.provider || agent.provider_ref || agent.model.split("/").first?
+        def self.default_provider(agent : Config::AgentConfig, api_key : String?,
+                                  fallback_keys : Hash(String, String?) = {} of String => String?) : Providers::Provider
+          primary_name = agent.provider || agent.provider_ref || agent.model.split("/").first?
+          candidates = [http_provider(agent.provider, agent.provider_ref, agent.model, api_key)] of Providers::Provider
+          agent.fallbacks.each do |fallback|
+            provider_name = fallback.provider || primary_name
+            # 显式跨 provider 使用自己的 vault key；省略 provider 的条目继承主 key，
+            # 包括旧式 `<provider>/<model>` 主模型写法。
+            fallback_key = fallback.provider ? fallback_keys[fallback.provider]? : api_key
+            candidates << http_provider(provider_name, nil, fallback.model, fallback_key)
+          end
+          retry_cfg = agent.retry
+          policy = Providers::RetryPolicy.new(retry_cfg.max_attempts,
+            retry_cfg.initial_delay_ms.milliseconds, retry_cfg.max_delay_ms.milliseconds)
+          Providers::ResilientProvider.new(candidates, policy)
+        end
+
+        private def self.http_provider(provider : String?, provider_ref : String?, model : String,
+                                       api_key : String?) : Providers::HttpProvider
+          name = provider || provider_ref || model.split("/").first?
           name = name.try { |candidate| candidate.strip.empty? ? nil : candidate.strip }
           pcfg = name.try { |provider_name| Config::CURRENT.get.providers[provider_name]? }
           cfg = pcfg.try { |entry| Providers::ProviderCfg.new(entry.api_key, entry.base_url, entry.protocol) }
           spec = name.try { |provider_name| Providers.spec_for(provider_name) }
-          resolution = Providers.resolve(agent.provider, agent.provider_ref, agent.model, cfg, spec, nil, api_key)
+          resolution = Providers.resolve(provider, provider_ref, model, cfg, spec, nil, api_key)
           key = resolution.api_key
           if key.nil? || key.strip.empty?
             raise ::Exception.new(
@@ -32,6 +51,19 @@ module Sebas
           Providers::HttpProvider.new(
             Providers::Spec.new(resolution.name, resolution.base_url, resolution.format),
             resolution.model, key)
+        end
+
+        # 构建生产工厂时一次性读取各备用 provider 的 vault 密钥；捕获表只含
+        # 内存中的 secret 值，不写日志、不回落主 provider 密钥伪装跨厂商回退。
+        def self.fallback_keys_for(agent : Config::AgentConfig,
+                                   secrets : Hash(String, String)) : Hash(String, String?)
+          keys = {} of String => String?
+          agent.fallbacks.each do |fallback|
+            if name = fallback.provider
+              keys[name] = secrets[name]?
+            end
+          end
+          keys
         end
 
         # secrets vault（M4.2-WP4）：AES-256-GCM 静态加密（主密钥 OS keyring，
@@ -47,11 +79,60 @@ module Sebas
         # 身份反查名字，注入 vault 解析 key（热更新换 @config 引用不依赖）。
         @agent_instances : Hash(String, Config::AgentConfig) = Hash(String, Config::AgentConfig).new
 
+        # 热更新失败回滚用：迁移前快照密钥映射与本次可能被覆盖的 vault 原值。
+        # 只保存内存中的 secret 值，不写日志、不落盘。
+        record SecretSnapshot,
+          provider_secrets : Hash(String, String),
+          agent_keys : Hash(String, String),
+          agent_instances : Hash(String, Config::AgentConfig),
+          vault_provider_keys : Hash(String, String?),
+          vault_agent_keys : Hash(String, String?)
+
+        def snapshot_secrets(config : Config::Config) : SecretSnapshot
+          provider_vault = {} of String => String?
+          config.providers.each_key do |name|
+            provider_vault[name] = vault.get("provider", name, "api_key")
+          end
+          agent_vault = {} of String => String?
+          config.agents.each_key do |name|
+            agent_vault[name] = vault.get("agent", name, "api_key")
+          end
+          SecretSnapshot.new(@provider_secrets.dup, @agent_keys.dup, @agent_instances.dup,
+            provider_vault, agent_vault)
+        end
+
+        # 失败路径：恢复内存映射与 vault 原值（原本不存在则删除本次写入）。
+        def restore_secrets(snapshot : SecretSnapshot) : Nil
+          @provider_secrets = snapshot.provider_secrets
+          @agent_keys = snapshot.agent_keys
+          @agent_instances = snapshot.agent_instances
+          snapshot.vault_provider_keys.each do |name, value|
+            if value
+              vault.set("provider", name, "api_key", value)
+            else
+              vault.delete("provider", name, "api_key")
+            end
+          end
+          snapshot.vault_agent_keys.each do |name, value|
+            if value
+              vault.set("agent", name, "api_key", value)
+            else
+              vault.delete("agent", name, "api_key")
+            end
+          end
+        end
+
         # 工厂包装：先按 provider 级密钥决议（provider > agent 遗留），注入
         # vault 解析 key（热更新换 @config 引用不依赖 @agent_instances 之外的状态）。
-        def wire_secret_factory(original_factory : Proc(Config::AgentConfig, String?, Providers::Provider)) : Proc(Config::AgentConfig, String?, Providers::Provider)
-          ->(agent : Config::AgentConfig, key : String?) {
-            original_factory.call(agent, resolve_secret(agent) || key)
+        def wire_secret_factory(original_factory : Proc(Config::AgentConfig, String?, Providers::Provider),
+                                resilient : Bool = false) : Proc(Config::AgentConfig, String?, Providers::Provider)
+          ->(agent : Config::AgentConfig, key : String?) : Providers::Provider {
+            if resilient
+              GatewaySecrets.default_provider(agent, resolve_secret(agent) || key,
+                GatewaySecrets.fallback_keys_for(agent, @provider_secrets))
+            else
+              original_factory.call(agent, resolve_secret(agent) || key)
+            end
           }
         end
 

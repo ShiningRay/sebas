@@ -14,10 +14,13 @@ module Sebas
       include JSON::Serializable
     end
 
-    # 补全结果（typed rescue 转值纪律：LLM 错误转 Response 不炸进程）
-    record Completion, text : String, error : String? do
-      def self.error(message : String) : Completion
-        new("", message)
+    # 补全结果（typed rescue 转值纪律：LLM 错误转 Response 不炸进程）。
+    # retryable/retry_after 由 HTTP 层显式携带，可靠性外壳不靠错误文本猜状态。
+    record Completion, text : String, error : String?,
+      retryable : Bool = false, retry_after : Time::Span? = nil do
+      def self.error(message : String, retryable : Bool = false,
+                     retry_after : Time::Span? = nil) : Completion
+        new("", message, retryable, retry_after)
       end
 
       def ok? : Bool
@@ -121,8 +124,36 @@ module Sebas
       end
     end
 
-    # OpenAI 兼容 chat completions（A2 HttpProvider 骨架：超时/错误兜底；重试与 429 退避 M1 补）
+    # OpenAI 兼容 / Anthropic 非流式 HTTP；重试与备用模型由 ResilientProvider 承载。
     class HttpProvider < Provider
+      def self.retryable_status?(status : Int32) : Bool
+        status.in?(408, 409, 425, 429) || status >= 500
+      end
+
+      def self.retry_after(headers : HTTP::Headers) : Time::Span?
+        value = headers["Retry-After"]?.try(&.strip)
+        return unless value
+        if seconds = value.to_f?
+          return seconds >= 0 ? seconds.seconds : nil
+        end
+        time = HTTP.parse_time(value)
+        return unless time
+        delay = time - Time.utc
+        delay > Time::Span.zero ? delay : Time::Span.zero
+      rescue ArgumentError
+        nil
+      end
+
+      private def http_error(response : HTTP::Client::Response) : Completion
+        Completion.error("provider HTTP #{response.status_code}",
+          self.class.retryable_status?(response.status_code),
+          self.class.retry_after(response.headers))
+      end
+
+      private def transport_error(ex : ::Exception) : Completion
+        Completion.error("provider request failed: #{ex.message}", retryable: true)
+      end
+
       def initialize(spec : Spec, @model : String, @api_key : String,
                      @timeout : Time::Span = 60.seconds, @client_base : String? = nil)
         super(@model)
@@ -179,12 +210,14 @@ module Sebas
         client.connect_timeout = @timeout
         client.read_timeout = @timeout
         response = client.post(path, headers: headers, body: body)
-        return Completion.error("provider HTTP #{response.status_code}") unless response.success?
+        return http_error(response) unless response.success?
         parsed = JSON.parse(response.body)
         text = parsed.dig?("choices", 0, "message", "content").try(&.as_s) || ""
         Completion.new(text, nil)
+      rescue ex : IO::TimeoutError | Socket::Error | IO::Error
+        transport_error(ex)
       rescue ex : ::Exception
-        Completion.error("provider request failed: #{ex.message}")
+        Completion.error("provider response failed: #{ex.message}")
       end
 
       # Anthropic Messages API（#214：显式 protocol 路径；非流式、纯文本）。
@@ -212,14 +245,16 @@ module Sebas
         client.connect_timeout = @timeout
         client.read_timeout = @timeout
         response = client.post(path, headers: headers, body: body.to_json)
-        return Completion.error("provider HTTP #{response.status_code}") unless response.success?
+        return http_error(response) unless response.success?
         parsed = JSON.parse(response.body)
         blocks = parsed.dig?("content").try(&.as_a) || [] of JSON::Any
         text = blocks.select { |block| block.dig?("type").try(&.as_s) == "text" }
           .map { |block| block.dig?("text").try(&.as_s) || "" }.join
         Completion.new(text, nil)
+      rescue ex : IO::TimeoutError | Socket::Error | IO::Error
+        transport_error(ex)
       rescue ex : ::Exception
-        Completion.error("provider request failed: #{ex.message}")
+        Completion.error("provider response failed: #{ex.message}")
       end
 
       # system 消息提升 + 角色归一（user/assistant）+ 连续同角色合并

@@ -41,6 +41,7 @@ module Sebas
         # 相对资源（persona_file）校验基准 = 同一配置文件目录（sebas-home.md §3）；
         # SEBAS_HOME/数据路径是启动资源，热更新不重读不改换。
         def reload_from_content(raw : String) : ReloadResult
+          previous = CURRENT.get
           config = Loader.from_content(raw, config_dir: @path.parent) # 失败 raise ConfigError/ValidationError
           CURRENT.set(config)
           applied = @on_apply.call(config)
@@ -51,6 +52,12 @@ module Sebas
           errors = ex.is_a?(ValidationError) ? ex.errors : [ex.message.to_s]
           Log.warn { "config reload rejected, keeping old config: #{errors.join("; ")}" }
           ReloadResult.new(false, errors, [] of String, [] of String)
+        rescue ex : ::Exception
+          # 组件装配失败（含备用 provider 密钥缺失）不得冒充实收；调用方保留旧
+          # Gateway @config，下轮修复配置后可重试。vault 迁移只写 secret，不含运行态。
+          CURRENT.set(previous) if previous
+          Log.error { "config apply rejected: #{ex.message}" }
+          ReloadResult.new(false, ["config apply failed: #{ex.message}"], [] of String, [] of String)
         end
 
         def reload_from_file : ReloadResult
