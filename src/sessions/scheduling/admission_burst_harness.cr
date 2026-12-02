@@ -377,10 +377,14 @@ module Sebas
               "排空超时（超过 #{config.drain_timeout_ms}ms 仍有未决批次）")
           end
 
+          # 对账正确性只看对账阶段新增的失败（采样器/排空故障已单独计入 failures），
+          # correctness_passed 仍以全部 failures 为准
+          reconcile_failures_before = failures.size
           reconcile = reconcile_database(
             store, config, admitted_ids, rejected_ids, dispatched_batches,
-            dup_sent, dup_matched, failures
+            dup_sent, dup_matched, failures, reconcile_failures_before
           )
+          reconciliation_passed = failures.size == reconcile_failures_before
 
           admitted_count = admitted_ids.size.to_i64
           rejected_count = rejected_ids.size.to_i64
@@ -391,7 +395,7 @@ module Sebas
           admit_pct = compute_percentiles(admit_lats)
           e2e_pct = compute_percentiles(e2e_lats)
           measured = !e2e_lats.empty? && stage_clock.failures.empty?
-          correctness_passed = reconcile.passed && failures.empty?
+          correctness_passed = reconciliation_passed && failures.empty?
 
           total_exec_ms = admission_duration_ms + drain_time_ms
           admit_tp = admission_duration_ms > 0.0 ? (admitted_count.to_f64 / (admission_duration_ms / 1000.0)) : nil
@@ -491,9 +495,14 @@ module Sebas
                                          timeout_ms : Int64) : Bool
           deadline = @monotonic_ms.call + timeout_ms.to_f64
           loop do
-            progressed = drain_one_dispatched(registry, queue, mutex)
-            break unless progressed
-            return true if @monotonic_ms.call > deadline
+            item = mutex.synchronize { queue.shift? }
+            # 队列已空 = 全部排空完成，绝不误报超时
+            return false if item.nil?
+            registry.batch_done(item[0], item[1])
+            # 仅在仍有未决批次且已越过 deadline 时才报排空超时
+            if @monotonic_ms.call > deadline && !mutex.synchronize { queue.empty? }
+              return true
+            end
           end
           false
         end
@@ -556,7 +565,8 @@ module Sebas
                                        dispatched_batches : Set(String),
                                        dup_sent : Int32,
                                        dup_matched : Int32,
-                                       failures : Array(BurstFailure)) : ReconciliationReport
+                                       failures : Array(BurstFailure),
+                                       failures_before_count : Int32) : ReconciliationReport
           db = store.db
           db_inputs_total = db.query_one("SELECT COUNT(*) FROM session_inputs", as: Int64)
           db_inputs_done = db.query_one("SELECT COUNT(*) FROM session_inputs WHERE status = 'done'", as: Int64)
@@ -605,7 +615,7 @@ module Sebas
             rejected_executed_count: rejected_exec,
             duplicate_probes_sent: dup_sent,
             duplicate_probes_matched: dup_matched,
-            passed: failures.empty?
+            passed: failures.size == failures_before_count
           )
         end
 
