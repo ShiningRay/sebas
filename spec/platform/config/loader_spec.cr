@@ -390,6 +390,64 @@ module Sebas
             end
           end
 
+          it "解析有界重试与同/跨 provider 备用模型，缺省保持兼容" do
+            config = Loader.from_content(<<-YAML
+              providers:
+                deepseek:
+                  api_key: k
+                anthropic:
+                  api_key: a
+              agents:
+                main:
+                  provider: deepseek
+                  model: deepseek-chat
+                  retry: { max_attempts: 2, initial_delay_ms: 50, max_delay_ms: 1000 }
+                  fallbacks:
+                    - { model: deepseek-reasoner }
+                    - { provider: anthropic, model: claude-sonnet-4 }
+              YAML
+            )
+            agent = config.agents["main"]
+            agent.retry.max_attempts.should eq(2)
+            agent.retry.initial_delay_ms.should eq(50)
+            agent.fallbacks.size.should eq(2)
+            agent.fallbacks[0].provider.should be_nil
+            agent.fallbacks[1].provider.should eq("anthropic")
+            Loader.validate(config).should be_empty
+
+            default_agent = Loader.from_content(VALID_YAML).agents["main"]
+            default_agent.retry.max_attempts.should eq(3)
+            default_agent.fallbacks.should be_empty
+          end
+
+          it "重试预算、空模型、重复候选和悬空备用 provider 均 fail-closed" do
+            yaml = <<-YAML
+              providers:
+                deepseek: { api_key: k }
+              agents:
+                main:
+                  provider: deepseek
+                  model: deepseek-chat
+                  retry: { max_attempts: 0, initial_delay_ms: 2000, max_delay_ms: 1000 }
+                  fallbacks:
+                    - { model: "" }
+                    - { model: deepseek-chat }
+                    - { provider: ghost, model: other }
+              YAML
+            errors = begin
+              Loader.from_content(yaml)
+              [] of String
+            rescue ex : ValidationError
+              ex.errors
+            end
+            joined = errors.join("\n")
+            joined.should contain("retry.max_attempts must be 1..10")
+            joined.should contain("initial_delay_ms must not exceed max_delay_ms")
+            joined.should contain("fallbacks[0].model must not be empty")
+            joined.should contain("fallbacks[1] duplicates the primary or an earlier fallback")
+            joined.should contain("fallbacks[2].provider 'ghost' references an undefined providers entry")
+          end
+
           it "旧配置给出可读迁移指引且不拒绝加载（过渡支持）" do
             legacy = Loader.from_content(VALID_YAML) # model: deepseek/chat + api_key
             legacy.agents["main"].model.should eq("deepseek/chat")

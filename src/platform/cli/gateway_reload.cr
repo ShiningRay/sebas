@@ -44,14 +44,13 @@ module Sebas
             restart_required << "gateway.data_dir changed: database/vault paths are startup resources, restart required"
           end
 
-          # 路由 binding（数据类：换引用即生效）
-          @rules = build_rules(new_config)
-
-          # provider key 热换（下个 turn 生效）；热更新带入的明文同样收敛
+          # 先把新配置密钥迁入 vault/内存映射，再构建所有 provider；路由只计算不提交。
+          # 任一 provider/key 解析失败均不改池，组件准备完成后才统一提交。
           migrate_secrets(new_config)
-          new_config.agents.each do |name, agent|
-            @providers.replace(name, @provider_factory.call(agent, nil))
+          rebuilt_providers = new_config.agents.map do |name, agent|
+            {name, @provider_factory.call(agent, nil)}
           end
+          rebuilt_rules = build_rules(new_config)
           # 协作防环上限（数据类热换，#185）：在途链路不变，下条投递按新值判
           @collaboration_messenger.try(&.max_hops = new_config.gateway.collaboration.max_hops)
 
@@ -81,6 +80,8 @@ module Sebas
             degraded << "plugins face wiring failed: hooks and plugin tools disabled"
           end
           wire_hook_faces; wire_compaction; @engine.hook_bus = @hook_bus
+          @rules = rebuilt_rules
+          rebuilt_providers.each { |name, provider| @providers.replace(name, provider) }
           @config = new_config
           Config::ApplyOutcome.new(restart_required, degraded)
         end

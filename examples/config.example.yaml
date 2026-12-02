@@ -32,6 +32,14 @@ agents:
   main:
     provider: deepseek                # 引用 providers.<name>
     model: deepseek-chat              # 裸模型名（不再用 <provider>/ 前缀编码厂商）
+    # 单模型有界重试：仅 408/409/425/429、5xx 和网络/超时错误。
+    # max_attempts 含首次调用；退避带抖动，Retry-After 超过 max_delay_ms 时提前切备用。
+    retry: { max_attempts: 3, initial_delay_ms: 1000, max_delay_ms: 8000 }
+    # 主模型短暂错误重试耗尽后按序回退；省略 provider 则继承 deepseek。
+    # 回退只对当前调用生效，不改主模型；每次新调用仍从 deepseek-chat 开始。
+    # fallbacks:
+    #   - { model: deepseek-reasoner }
+    #   - { provider: anthropic, model: claude-sonnet-4 }
     persona_file: agents/main/SOUL.md
     memory:
       window: 50

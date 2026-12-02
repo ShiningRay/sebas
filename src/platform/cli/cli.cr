@@ -81,7 +81,7 @@ module Sebas
         config = Config::Loader.load(ctx.config_path, config_dir: ctx.config_dir)
         ctx = ctx.with_data_dir(config.gateway.data_dir)
         ctx.warnings.each { |warning| Log.warn { warning } } # 旧布局回退 / POSIX 权限过宽
-        gateway = Gateway.new(config, ctx.data_dir, ctx.config_path.to_s) do |agent, api_key|
+        gateway = Gateway.new(config, ctx.data_dir, ctx.config_path.to_s, resilient_providers: true) do |agent, api_key|
           GatewaySecrets.default_provider(agent, api_key)
         end
         gateway.run

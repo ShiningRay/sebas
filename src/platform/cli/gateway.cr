@@ -102,6 +102,7 @@ module Sebas
         @stopping_scan = Atomic(Bool).new(false)
 
         def initialize(@config : Config::Config, data_dir : String | Path, config_path : String = "",
+                       resilient_providers : Bool = false,
                        &original_factory : Config::AgentConfig, String? -> Providers::Provider)
           @config_path = config_path
           @data_dir = Path[data_dir]
@@ -109,7 +110,7 @@ module Sebas
           @lifecycle_store = Sessions::Lifecycle::Store.new(@store, @data_dir)
           @vault = Keys::EncryptedFileVault.open(@data_dir / "secrets.vault", platform_keyring)
           migrate_secrets(@config) # secrets 收敛（M4.2-WP4 §5.3，包装见 GatewaySecrets）
-          @provider_factory = wire_secret_factory(original_factory)
+          @provider_factory = wire_secret_factory(original_factory, resilient_providers)
           @bus = Bus::Bus.new
           @channels = Channels::Registry.new
           @providers = Providers::Pool.new

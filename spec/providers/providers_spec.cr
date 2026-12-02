@@ -2,6 +2,7 @@ require "spec"
 require "http/server"
 require "json"
 require "../../src/providers/providers"
+require "../../src/providers/resilience"
 
 module Sebas
   # 本地环回 HTTP server：按 path 分派 canned 响应并记录最后请求
@@ -176,6 +177,76 @@ module Sebas
         server.close
         server_error.close
       end
+      it "HTTP 429/503 与 Retry-After 转为结构化重试元数据；401/400 不重试" do
+        {% for status in [429, 503, 401, 400] %}
+          server = HTTP::Server.new do |context|
+            context.response.status_code = {{ status }}
+            context.response.headers["Retry-After"] = "2" if {{ status }} == 429
+            context.response.print %({"error": "failed"})
+          end
+          address = server.bind_tcp("127.0.0.1", 0)
+          spawn { server.listen }
+          provider = Providers::HttpProvider.new(
+            Providers::Spec.new("p", "http://#{address.address}:#{address.port}", "openai"), "m", "k")
+          result = provider.complete([Providers::Message.new("user", "hi")])
+          result.retryable.should eq({{ status }} == 429 || {{ status }} == 503)
+          if {{ status }} == 429
+            result.retry_after.should eq(2.seconds)
+          else
+            result.retry_after.should be_nil
+          end
+          server.close
+        {% end %}
+      end
+
+      it "环回服务端先失败再成功：HttpProvider 保留响应，ResilientProvider 负责重试" do
+        attempts = 0
+        server = HTTP::Server.new do |context|
+          attempts += 1
+          if attempts < 3
+            context.response.status_code = 503
+            context.response.print %({"error": "overloaded"})
+          else
+            context.response.content_type = "application/json"
+            context.response.print %({"choices": [{"message": {"role": "assistant", "content": "recovered-http"}}]})
+          end
+        end
+        address = server.bind_tcp("127.0.0.1", 0)
+        spawn { server.listen }
+        http = Providers::HttpProvider.new(
+          Providers::Spec.new("p", "http://#{address.address}:#{address.port}", "openai"), "m", "k")
+        provider = Providers::ResilientProvider.new([http] of Providers::Provider,
+          Providers::RetryPolicy.new(3, 1.millisecond, 5.milliseconds))
+        result = provider.complete([Providers::Message.new("user", "hi")])
+        result.text.should eq("recovered-http")
+        attempts.should eq(3)
+        server.close
+      end
+
+      it "成功响应 JSON 损坏是永久响应错误，不伪装成网络故障" do
+        server = HTTP::Server.new do |context|
+          context.response.print "not-json"
+        end
+        address = server.bind_tcp("127.0.0.1", 0)
+        spawn { server.listen }
+        provider = Providers::HttpProvider.new(
+          Providers::Spec.new("p", "http://#{address.address}:#{address.port}", "openai"), "m", "k")
+        result = provider.complete([Providers::Message.new("user", "hi")])
+        result.ok?.should be_false
+        result.retryable.should be_false
+        result.error.to_s.should contain("provider response failed")
+        server.close
+      end
+
+      it "Retry-After 支持 HTTP 日期，非法值不触发等待" do
+        future = HTTP.format_time(Time.utc + 3.seconds)
+        headers = HTTP::Headers{"Retry-After" => future}
+        delay = Providers::HttpProvider.retry_after(headers).should_not be_nil
+        delay.should be > Time::Span.zero
+        delay.should be <= 4.seconds
+        Providers::HttpProvider.retry_after(HTTP::Headers{"Retry-After" => "invalid"}).should be_nil
+      end
+
       it "transport guard：IPv6 环回剥方括号放行；默认端口直接断言解析结果（CodeRabbit）" do
         # URI#host 对 IPv6 返回 "[::1]"（Crystal 1.22 实测）——归一化后环回表命中，
         # guard 放行（无服务时错误是连接失败，绝不是 plain HTTP 拒发）

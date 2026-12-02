@@ -168,6 +168,128 @@ module Sebas
         gateway.vault.get("provider", "deepseek", "api_key").should eq("sk-rotate-new")
       end
 
+      it "生产可靠性装配为每个备用 provider 读取独立 vault 密钥" do
+        dir = gateway_tmp_dir("provider-resilient-fallback-keys")
+        yaml = <<-YAML
+          providers:
+            deepseek:
+              api_key: sk-primary-vault
+            anthropic:
+              api_key: sk-backup-vault
+          agents:
+            main:
+              provider: deepseek
+              model: deepseek-chat
+              retry: { max_attempts: 1 }
+              fallbacks:
+                - { model: deepseek-reasoner }
+                - { provider: anthropic, model: claude-sonnet-4 }
+          YAML
+        config_path = dir / "config.yaml"
+        File.write(config_path, yaml)
+        config = ::Sebas::Platform::Config::Loader.from_content(yaml)
+        gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir, config_path.to_s,
+          resilient_providers: true) do |_agent, _key|
+          raise "test factory must not replace production reliability assembly"
+        end
+        gateway.trigger_reload
+        provider = gateway.providers.for_agent("main") { raise "reload should have installed provider" }
+        provider.should be_a(::Sebas::Providers::ResilientProvider)
+        provider.model.should eq("deepseek-chat")
+        gateway.vault.get("provider", "anthropic", "api_key").should eq("sk-backup-vault")
+        gateway.shutdown
+      end
+
+      it "跨 provider 备用缺少独立密钥时装配失败，不借用主 provider 密钥" do
+        yaml = <<-YAML
+          providers:
+            deepseek: { api_key: sk-primary }
+            anthropic:
+              base_url: https://api.anthropic.com/v1
+              protocol: anthropic
+          agents:
+            main:
+              provider: deepseek
+              model: deepseek-chat
+              fallbacks:
+                - { provider: anthropic, model: claude-sonnet-4 }
+          YAML
+        config = ::Sebas::Platform::Config::Loader.from_content(yaml)
+        ::Sebas::Platform::Config::CURRENT.set(config)
+        expect_raises(Exception, /no api_key resolved for provider 'anthropic'/) do
+          ::Sebas::Platform::CLI::GatewaySecrets.default_provider(config.agents["main"], "sk-primary")
+        end
+      end
+
+      it "热更新缺备用密钥时明确拒绝且不提交 Gateway 配置" do
+        dir = gateway_tmp_dir("provider-resilient-reload-reject")
+        yaml = <<-YAML
+          providers:
+            deepseek: { api_key: sk-primary }
+          agents:
+            main: { provider: deepseek, model: deepseek-chat }
+          YAML
+        config_path = dir / "config.yaml"
+        File.write(config_path, yaml)
+        config = ::Sebas::Platform::Config::Loader.from_content(yaml)
+        gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir, config_path.to_s,
+          resilient_providers: true) do |_agent, _key|
+          raise "test factory must not replace production reliability assembly"
+        end
+        gateway.trigger_reload["accepted"].as_bool.should be_true
+        old_provider = gateway.providers.for_agent("main") { raise "provider missing" }
+        old_rules = gateway.rules
+        bad_yaml = <<-YAML
+          providers:
+            deepseek: { api_key: sk-primary }
+            anthropic:
+              base_url: https://api.anthropic.com/v1
+              protocol: anthropic
+          agents:
+            main:
+              provider: deepseek
+              model: deepseek-chat
+              fallbacks:
+                - { provider: anthropic, model: claude-sonnet-4 }
+          YAML
+        File.write(config_path, bad_yaml)
+        result = gateway.trigger_reload
+        result["accepted"].as_bool.should be_false
+        result["errors"].as_a.join("\n").should contain("no api_key resolved for provider 'anthropic'")
+        gateway.config.agents["main"].fallbacks.should be_empty
+        current = ::Sebas::Platform::Config::CURRENT.get
+        current.agents["main"].fallbacks.should be_empty
+        current.agents["main"].model.should eq("deepseek-chat")
+        current.providers.has_key?("anthropic").should be_false
+        gateway.rules.should be(old_rules)
+        gateway.providers.for_agent("main") { raise "provider replaced unexpectedly" }.should be(old_provider)
+        gateway.shutdown
+      end
+
+      it "旧式主模型前缀下，省略 provider 的备用继承主 provider 与 key" do
+        dir = gateway_tmp_dir("provider-legacy-resilient-fallback")
+        yaml = <<-YAML
+          agents:
+            main:
+              model: deepseek/chat
+              api_key: sk-legacy-resilient
+              retry: { max_attempts: 1 }
+              fallbacks:
+                - { model: deepseek-reasoner }
+          YAML
+        config_path = dir / "config.yaml"
+        File.write(config_path, yaml)
+        config = ::Sebas::Platform::Config::Loader.from_content(yaml)
+        gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir, config_path.to_s,
+          resilient_providers: true) do |_agent, _key|
+          raise "test factory must not replace production reliability assembly"
+        end
+        gateway.trigger_reload
+        gateway.providers.for_agent("main") { raise "reload should have installed provider" }
+          .should be_a(::Sebas::Providers::ResilientProvider)
+        gateway.shutdown
+      end
+
       it "遗留 agent 级 api_key 过渡可用：provider 无密钥时回退 agent 密钥" do
         dir = gateway_tmp_dir("provider-legacy-fallback")
         yaml = <<-YAML

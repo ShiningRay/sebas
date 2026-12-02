@@ -13,11 +13,30 @@
 | **路由/编排层** | binding 查表、触发器求值、编排 Task 调度 | 路由是纯函数（配置快照原子替换）；编排引擎见 §7 |
 | **Agent 执行池** | 执行 agent turn（LLM 调用 + 工具循环） | per-session worker fiber：同一会话保序、跨会话并行；全局并发上限 |
 | **工具层** | 工具注册、执行、审批、Skills | 注册表声明 `replay` 语义与 `risk` 级别（类型级字段）；SKILL.md 免重编译扩展 |
-| **Provider 层** | LLM 网关 | provider 配置层（#214：`providers.<name>` 承载密钥/base_url/protocol，多 agent 共享；显式 protocol 解耦厂商与 wire 格式）；实例池（每 agent 绑不同 provider/model，热更新按配置重建，密钥轮换下个 turn 生效）；规格表编译期常量兜底缺省 base_url |
+| **Provider 层** | LLM 网关 | provider 配置层（#214：`providers.<name>` 承载密钥/base_url/protocol，多 agent 共享；显式 protocol 解耦厂商与 wire 格式）；实例池（每 agent 绑不同 provider/model，热更新按配置重建，密钥轮换下个 turn 生效）；规格表编译期常量兜底缺省 base_url；可靠性外壳先对短暂错误有界重试，再推进 `agents.<name>.fallbacks`，不重放工具流程、不改写主模型选择 |
 | **持久层** | 会话/任务/事件账本/审批/配置快照 | SQLite WAL 单写者；JSONL 转录归档；keyring |
 | **管理面** | TUI + HTTP API 双入口 | §9 |
 
 ### 4.2 Crystal 实现要点（机制落到具体用法，均有 autobot 实证先例）
+
+#### 4.2.1 Provider 重试与备用模型
+
+参考 OpenClaw 的两阶段恢复、Hermes 的抖动退避与 Autobot 的单请求重试，Sebas 将可靠性收敛在 Provider 层，不改变 Agent ReAct 循环。
+
+| 项目 | 当前契约 |
+|---|---|
+| 尝试顺序 | 主模型 → 按 `agents.<name>.fallbacks` 声明顺序逐个备用候选 |
+| 单候选预算 | `retry.max_attempts` 含首次调用，默认 3，合法范围 1..10；各候选独立计数 |
+| 可恢复错误 | HTTP 408/409/425/429、5xx，以及 socket、I/O、连接/读取超时 |
+| 永久错误 | 401/403/其他 4xx、成功响应 JSON/结构错误、本地传输守卫：不重试也不切备用 |
+| 退避 | 指数增长并加抖动；`initial_delay_ms`/`max_delay_ms` 有界，默认 1000/8000 |
+| Provider 等待提示 | 识别 `Retry-After` 秒数和 HTTP 日期；超过 `max_delay_ms` 时停止等待当前候选 |
+| 备用模型 | 同 provider 可省略 `provider`；跨 provider 必须显式声明且从各自 vault 命名空间取密钥 |
+| 状态边界 | 回退只作用于当前补全，不改 agent 主模型；下一次补全重新从主模型开始 |
+| 副作用边界 | 只重发当前单次补全，不自动重放已执行的工具或整个 turn |
+| 可观测性 | 重试等待与备用切换写日志；最终错误保留逐候选失败摘要，不记录凭据或响应正文 |
+
+旧配置无需增加字段即获得默认三次短暂错误重试；`fallbacks` 缺省为空，不自动发现或选择备用模型。
 
 | Crystal 特性 | 用在哪 | 先例（autobot 笔记 §9 实证 14 条） |
 |---|---|---|

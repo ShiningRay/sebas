@@ -162,6 +162,11 @@ agents:
   main:
     provider: deepseek
     model: deepseek-chat          # bare model name, no `<provider>/` prefix
+    retry: { max_attempts: 3, initial_delay_ms: 1000, max_delay_ms: 8000 }
+    # Optional ordered fallbacks; omit `provider` to reuse deepseek.
+    # fallbacks:
+    #   - { model: deepseek-reasoner }
+    #   - { provider: anthropic, model: claude-sonnet-4 }
 
 bindings:
   - { channel: email, account: personal-mailbox, peer: "*", agent: main }
@@ -177,6 +182,11 @@ and provider credentials are served from the encrypted vault (one key per provid
 rotated via hot reload for every referencing agent). The legacy per-agent
 `agents.<name>.api_key` + `<provider>/<model>` form still loads with a readable
 migration hint logged at startup.
+
+Provider calls retry transient HTTP/rate-limit/network failures with bounded jittered
+backoff. Set `agents.<name>.fallbacks` for ordered same-provider or cross-provider model
+fallback. Authentication and request errors fail immediately. Fallback never replays the
+tool loop or changes the configured primary model. See design §4.2.1 for the error matrix.
 
 ## Architecture
 
