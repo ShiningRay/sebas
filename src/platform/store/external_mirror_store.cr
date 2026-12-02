@@ -57,12 +57,14 @@ module Sebas
       # 逻辑实例行：第 3 类重复身份（uid/series_id/original_recurrence_key）
       # + 可观察投影（kind/busy/时间列/todo_state/ambiguous_local_time/deleted_at）。
       # 非重复或整资源主组件 original_recurrence_key = ""（§3.1.1）。
+      # wall_start/wall_end 承载全天与浮动时间的起止墙上时间（结束边界供观测窗交集判定）。
       record ExternalInstanceRow,
         provider : String, account_id : String, collection_id : String, resource_id : String,
         original_recurrence_key : String, uid : String?, series_id : String?, kind : String,
         busy : Bool?, all_day : Bool, start_at : String?, end_at : String?,
         wall_start : String?, wall_tz : String?, todo_state : String?,
-        ambiguous_local_time : Bool, deleted_at : String?, created_at : String, updated_at : String
+        ambiguous_local_time : Bool, deleted_at : String?, created_at : String, updated_at : String,
+        wall_end : String? = nil
 
       # 显式关联行（语义文档 §2.10 + 适配器契约 §3.1.6/§6.1/§7）：
       # 内部对象经五元组复合键指向外部镜像实例，携带来源/写入方/权限/同步方向/
@@ -630,7 +632,7 @@ module Sebas
 
         private EXTERNAL_INSTANCE_COLUMNS = "provider, account_id, collection_id, resource_id, " \
                                             "original_recurrence_key, uid, series_id, kind, busy, all_day, " \
-                                            "start_at, end_at, wall_start, wall_tz, todo_state, " \
+                                            "start_at, end_at, wall_start, wall_end, wall_tz, todo_state, " \
                                             "ambiguous_local_time, deleted_at, created_at, updated_at"
 
         private EXTERNAL_LINK_COLUMNS = "id, subject_type, subject_id, provider, account_id, " \
@@ -674,18 +676,18 @@ module Sebas
           target.exec(
             "INSERT INTO external_mirror_instances (provider, account_id, collection_id, resource_id, " \
             "original_recurrence_key, uid, series_id, kind, busy, all_day, start_at, end_at, wall_start, " \
-            "wall_tz, todo_state, ambiguous_local_time, deleted_at, created_at, updated_at) " \
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?) " \
+            "wall_end, wall_tz, todo_state, ambiguous_local_time, deleted_at, created_at, updated_at) " \
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?) " \
             "ON CONFLICT (provider, account_id, collection_id, resource_id, original_recurrence_key) DO UPDATE SET " \
             "uid = excluded.uid, series_id = excluded.series_id, kind = excluded.kind, busy = excluded.busy, " \
             "all_day = excluded.all_day, start_at = excluded.start_at, end_at = excluded.end_at, " \
-            "wall_start = excluded.wall_start, wall_tz = excluded.wall_tz, todo_state = excluded.todo_state, " \
-            "ambiguous_local_time = excluded.ambiguous_local_time, deleted_at = NULL, " \
-            "updated_at = excluded.updated_at",
+            "wall_start = excluded.wall_start, wall_end = excluded.wall_end, wall_tz = excluded.wall_tz, " \
+            "todo_state = excluded.todo_state, ambiguous_local_time = excluded.ambiguous_local_time, " \
+            "deleted_at = NULL, updated_at = excluded.updated_at",
             row.provider, row.account_id, row.collection_id, row.resource_id,
             row.original_recurrence_key, row.uid, row.series_id, row.kind,
             row.busy.nil? ? nil : (row.busy ? 1 : 0), row.all_day ? 1 : 0,
-            row.start_at, row.end_at, row.wall_start, row.wall_tz, row.todo_state,
+            row.start_at, row.end_at, row.wall_start, row.wall_end, row.wall_tz, row.todo_state,
             row.ambiguous_local_time ? 1 : 0, row.created_at, row.updated_at
           )
         end
@@ -722,13 +724,24 @@ module Sebas
           series_id = rs.read(String?)
           kind = rs.read(String)
           busy_value = rs.read(Int64?)
+          all_day = rs.read(Int64) != 0
+          start_at = rs.read(String?)
+          end_at = rs.read(String?)
+          wall_start = rs.read(String?)
+          wall_end = rs.read(String?)
+          wall_tz = rs.read(String?)
+          todo_state = rs.read(String?)
+          ambiguous_local_time = rs.read(Int64) != 0
+          deleted_at = rs.read(String?)
+          created_at = rs.read(String)
+          updated_at = rs.read(String)
           ExternalInstanceRow.new(
             provider, account_id, collection_id, resource_id,
             original_recurrence_key, uid, series_id, kind,
-            busy_value.nil? ? nil : busy_value != 0, rs.read(Int64) != 0,
-            rs.read(String?), rs.read(String?), rs.read(String?), rs.read(String?),
-            rs.read(String?), rs.read(Int64) != 0, rs.read(String?),
-            rs.read(String), rs.read(String)
+            busy_value.nil? ? nil : busy_value != 0, all_day,
+            start_at, end_at, wall_start, wall_tz, todo_state,
+            ambiguous_local_time, deleted_at, created_at, updated_at,
+            wall_end: wall_end
           )
         end
 

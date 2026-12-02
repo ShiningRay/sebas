@@ -160,8 +160,14 @@ module Sebas
         # - allow_todo = false 时跳过 VTODO（§4.1 能力探测未含 VTODO 时跳过任务拉取）。
         def self.expand_instances(ics : String, resource_id : String,
                                   allow_todo : Bool = true) : Array(MirrorInstanceDraft)
+          expand_instances(parse_components(ics), resource_id, allow_todo: allow_todo)
+        end
+
+        # 复用调用方已解析的组件列表展开实例（避免同一 .ics 重复解析两次，#437 review）
+        def self.expand_instances(components : Array(ParsedComponent), resource_id : String,
+                                  allow_todo : Bool = true) : Array(MirrorInstanceDraft)
           drafts = [] of MirrorInstanceDraft
-          parse_components(ics).each do |comp|
+          components.each do |comp|
             next if comp.kind == "VTODO" && !allow_todo
             drafts << component_to_draft(comp, resource_id)
           end
@@ -239,6 +245,8 @@ module Sebas
           end_info = resolve_time_property(is_todo ? comp.due : comp.dtend)
           computed_end = end_info[:utc] || compute_end_from_duration(start_info[:utc], comp.duration)
           rec_key = comp.recurrence_id || ""
+          all_day = start_info[:all_day]
+          wall_end = compute_wall_end(all_day, start_info[:utc].nil?, start_info, end_info, comp.duration)
 
           MirrorInstanceDraft.new(
             original_recurrence_key: rec_key,
@@ -246,14 +254,80 @@ module Sebas
             series_id: rec_key.empty? ? nil : resource_id,
             kind: draft_kind(is_todo),
             busy: draft_busy(comp, is_todo),
-            all_day: start_info[:all_day],
+            all_day: all_day,
             start_at: start_info[:utc].try(&.to_rfc3339),
             end_at: computed_end.try(&.to_rfc3339),
             wall_start: start_info[:wall_start],
-            wall_tz: start_info[:all_day] ? nil : start_info[:wall_tz],
+            wall_end: wall_end,
+            wall_tz: all_day ? nil : start_info[:wall_tz],
             todo_state: draft_todo_state(comp, is_todo),
             ambiguous_local_time: start_info[:ambiguous] || end_info[:ambiguous]
           )
+        end
+
+        # 全天/浮动实例的结束墙上时间（#437 review：观测窗交集判定需要结束边界）：
+        # - 全天（RFC 5545 §3.6.1 排他 DTEND）：有 DTEND 用 DTEND，否则按 DURATION
+        #   推算排他结束日，均无时缺省占 1 天（start + 1 day）；
+        # - 浮动（无精确 UTC）：有 DTEND/DUE 用其墙上时间，否则按 DURATION 推算，
+        #   均无时回退开始墙上时间；
+        # - 精确 UTC 可确定的实例已由 start_at/end_at 承载边界，wall_end 置 nil。
+        private def self.compute_wall_end(all_day : Bool, no_precise_utc : Bool,
+                                          start_info, end_info, duration : String?) : String?
+          return unless all_day || no_precise_utc
+          if all_day
+            return end_info[:wall_start] if end_info[:all_day] && end_info[:wall_start]
+            return compute_date_end_from_duration(start_info[:wall_start], duration)
+          end
+          return end_info[:wall_start] if end_info[:wall_start]
+          compute_wall_end_from_duration(start_info[:wall_start], duration) || start_info[:wall_start]
+        end
+
+        private def self.compute_date_end_from_duration(start_date_str : String?, duration : String?) : String?
+          return if start_date_str.nil?
+          start_t = parse_iso_date_utc(start_date_str)
+          return start_date_str if start_t.nil?
+          span = parse_positive_duration_seconds(duration)
+          days = span ? ((span + 86_399) // 86_400) : 1_i64
+          days = 1_i64 if days < 1_i64
+          (start_t + days.days).to_s("%Y-%m-%d")
+        rescue OverflowError | ArgumentError
+          nil
+        end
+
+        private def self.compute_wall_end_from_duration(start_wall_str : String?, duration : String?) : String?
+          return if start_wall_str.nil?
+          span = parse_positive_duration_seconds(duration)
+          return if span.nil?
+          start_t = parse_iso_wall_utc(start_wall_str)
+          return if start_t.nil?
+          (start_t + span.seconds).to_s("%Y-%m-%dT%H:%M:%S")
+        rescue OverflowError | ArgumentError
+          nil
+        end
+
+        private def self.parse_iso_date_utc(text : String) : Time?
+          return unless text.size == 10 && text[4] == '-' && text[7] == '-'
+          y = text[0, 4].to_i?
+          mo = text[5, 2].to_i?
+          d = text[8, 2].to_i?
+          return unless y && mo && d
+          Time.utc(y, mo, d)
+        rescue ArgumentError
+          nil
+        end
+
+        private def self.parse_iso_wall_utc(text : String) : Time?
+          return unless text.size == 19 && text[10] == 'T' && text[4] == '-' && text[7] == '-'
+          y = text[0, 4].to_i?
+          mo = text[5, 2].to_i?
+          d = text[8, 2].to_i?
+          h = text[11, 2].to_i?
+          mi = text[14, 2].to_i?
+          s = text[17, 2].to_i?
+          return unless y && mo && d && h && mi && s
+          Time.utc(y, mo, d, h, mi, s)
+        rescue ArgumentError
+          nil
         end
 
         private def self.draft_kind(is_todo : Bool) : String
@@ -383,19 +457,37 @@ module Sebas
           nil
         end
 
-        # 解析简单 RFC 5545 正向 DURATION（P[nW][nD][T[nH][nM][nS]]）推导结束时刻
+        # 解析简单 RFC 5545 正向 DURATION（P[nW][nD][T[nH][nM][nS]]）推导结束时刻。
+        # 全程防溢出（溢出 Int64 或 Time 边界返回 nil 而非抛异常），
+        # 保证单条畸形资源不拖垮整页或阻塞游标（#437 review must-fix）。
         private def self.compute_end_from_duration(start_utc : Time?, duration : String?) : Time?
-          return if start_utc.nil? || duration.nil?
+          return if start_utc.nil?
+          total = parse_positive_duration_seconds(duration)
+          return if total.nil?
+          start_utc + total.seconds
+        rescue OverflowError | ArgumentError
+          nil
+        end
+
+        private def self.parse_positive_duration_seconds(duration : String?) : Int64?
+          return if duration.nil?
           match = duration.match(/\A\+?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?\z/)
           return if match.nil?
-          weeks = match[1]?.try(&.to_i64) || 0_i64
-          days = match[2]?.try(&.to_i64) || 0_i64
-          hours = match[3]?.try(&.to_i64) || 0_i64
-          minutes = match[4]?.try(&.to_i64) || 0_i64
-          seconds = match[5]?.try(&.to_i64) || 0_i64
-          total = (weeks * 7 + days) * 86_400 + hours * 3_600 + minutes * 60 + seconds
-          return if total <= 0
-          start_utc + total.seconds
+          weeks = parse_duration_part(match[1]?)
+          days = parse_duration_part(match[2]?)
+          hours = parse_duration_part(match[3]?)
+          minutes = parse_duration_part(match[4]?)
+          seconds = parse_duration_part(match[5]?)
+          return if weeks.nil? || days.nil? || hours.nil? || minutes.nil? || seconds.nil?
+          total = (weeks * 7_i64 + days) * 86_400_i64 + hours * 3_600_i64 + minutes * 60_i64 + seconds
+          total > 0 ? total : nil
+        rescue OverflowError
+          nil
+        end
+
+        private def self.parse_duration_part(raw : String?) : Int64?
+          return 0_i64 if raw.nil?
+          raw.to_i64?
         end
 
         private def self.find_unquoted_colon(line : String) : Int32?

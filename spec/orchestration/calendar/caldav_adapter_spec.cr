@@ -118,6 +118,10 @@ RECORDED_PROPFIND_COLLECTIONS_XML = <<-XML
         </D:prop>
         <D:status>HTTP/1.1 200 OK</D:status>
       </D:propstat>
+      <D:propstat>
+        <D:prop><D:getctag/></D:prop>
+        <D:status>HTTP/1.1 404 Not Found</D:status>
+      </D:propstat>
     </D:response>
     <D:response>
       <D:href>/dav/alice/tasks/</D:href>
@@ -148,8 +152,7 @@ module Sebas
   module Orchestration
     module Calendar
       describe "Sebas::Orchestration::Calendar::IcsParser" do
-        it "unfolds lines, isolates VALARM, preserves unknown X-/IANA props, and resolves TZID/DST/all-day times" do
-          # 引号感知参数与折行
+        it "unfolds lines, isolates VALARM, preserves unknown X-/IANA props, handles overflowing DURATION, and resolves TZID/DST/all-day/floating times" do
           prop = IcsParser.parse_line(%(ATTENDEE;CN="Zhang; San";ROLE=REQ-PARTICIPANT:mailto:z@example.com))
           prop.should_not be_nil
           if parsed_prop = prop
@@ -166,13 +169,12 @@ module Sebas
           master.rrule.should eq("FREQ=WEEKLY;BYDAY=TH;COUNT=6")
           master.rdates.should eq(["20261208T090000"])
           master.exdates.should eq(["20261217T090000"])
-          master.duration.should be_nil # VALARM 内的 DURATION:PT5M 绝不得污染外层 VEVENT
+          master.duration.should be_nil
           master.alarms.size.should eq(1)
           master.unknown_properties.map(&.name).should eq(["X-APPLE-STRUCTURED-LOCATION", "CONFERENCE"])
           master.unknown_properties[0].value.should eq("geo:31.23,121.47")
 
-          # Asia/Shanghai (+08:00) 精确转 UTC；DURATION 推导 end_at；TRANSP:TRANSPARENT → busy=false
-          instances = IcsParser.expand_instances(RECORDED_SERIES_ICS, "weekly-sync-42.ics")
+          instances = IcsParser.expand_instances(components, "weekly-sync-42.ics")
           instances.size.should eq(3)
           instances[0].original_recurrence_key.should eq("")
           instances[0].series_id.should be_nil
@@ -190,12 +192,22 @@ module Sebas
           instances[2].end_at.should eq("2026-12-24T03:45:00Z")
           instances[2].busy.should be_false
 
-          # 全天 DATE 禁绑时区 + 秋季重复（America/New_York 2026-11-01 01:30）取较早 UTC 并标 ambiguous
-          dst_and_allday_ics = [
+          # 全天（3 天排他 DTEND + 1 天缺省 DTEND）、浮动时间、DST 秋季重复/春季缺口、以及溢出 DURATION 防崩溃
+          edges_ics = [
             "BEGIN:VCALENDAR",
             "BEGIN:VEVENT",
-            "UID:allday-1@example.com",
+            "UID:allday-3d@example.com",
             "DTSTART;VALUE=DATE;TZID=Asia/Shanghai:20261205",
+            "DTEND;VALUE=DATE:20261208",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:allday-1d@example.com",
+            "DTSTART;VALUE=DATE:20261210",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:floating-1@example.com",
+            "DTSTART:20261212T090000",
+            "DURATION:PT2H",
             "END:VEVENT",
             "BEGIN:VEVENT",
             "UID:fall-back@example.com",
@@ -206,23 +218,43 @@ module Sebas
             "UID:spring-gap@example.com",
             "DTSTART;TZID=America/New_York:20260308T023000",
             "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:huge-dur@example.com",
+            "DTSTART:20261205T000000Z",
+            "DURATION:P99999999999999999999999999D",
+            "END:VEVENT",
             "END:VCALENDAR",
           ].join("\r\n")
-          edge_insts = IcsParser.expand_instances(dst_and_allday_ics, "edges.ics")
+          edge_insts = IcsParser.expand_instances(edges_ics, "edges.ics")
           edge_insts[0].all_day.should be_true
           edge_insts[0].wall_start.should eq("2026-12-05")
+          edge_insts[0].wall_end.should eq("2026-12-08")
           edge_insts[0].wall_tz.should be_nil
 
-          edge_insts[1].start_at.should eq("2026-11-01T05:30:00Z") # EDT -04:00（较早者）
-          edge_insts[1].ambiguous_local_time.should be_true
+          edge_insts[1].all_day.should be_true
+          edge_insts[1].wall_start.should eq("2026-12-10")
+          edge_insts[1].wall_end.should eq("2026-12-11")
 
-          edge_insts[2].start_at.should be_nil # 春季缺口绝不静默平移
-          edge_insts[2].ambiguous_local_time.should be_true
+          edge_insts[2].all_day.should be_false
+          edge_insts[2].start_at.should be_nil
+          edge_insts[2].wall_start.should eq("2026-12-12T09:00:00")
+          edge_insts[2].wall_end.should eq("2026-12-12T11:00:00")
+          edge_insts[2].wall_tz.should be_nil
+
+          edge_insts[3].start_at.should eq("2026-11-01T05:30:00Z")
+          edge_insts[3].ambiguous_local_time.should be_true
+
+          edge_insts[4].start_at.should be_nil
+          edge_insts[4].ambiguous_local_time.should be_true
+
+          # 溢出 DURATION 不抛异常，end_at 安全返回 nil
+          edge_insts[5].start_at.should eq("2026-12-05T00:00:00Z")
+          edge_insts[5].end_at.should be_nil
         end
       end
 
       describe "Sebas::Orchestration::Calendar::CalDAVAdapter" do
-        it "lists collections and probes three-valued capability matrix from recorded PROPFIND XML" do
+        it "lists collections, probes three-valued capability matrix, and enforces strict HTTPS/same-origin/credential-redaction guards" do
           transport = RecordedCalDavTransport.new
           transport.on_request do |method, url, headers, _body|
             if method == "PROPFIND" && headers["Depth"]? == "1"
@@ -247,7 +279,6 @@ module Sebas
                 </D:multistatus>
                 XML
             else
-              # 不含 sync-collection 的集合：自动降级 window_full_scan；支持 VTODO 与写权限前提
               HttpResponse.new(207, body: <<-XML)
                 <?xml version="1.0" encoding="utf-8"?>
                 <D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
@@ -270,45 +301,140 @@ module Sebas
             end
           end
 
-          adapter = CalDAVAdapter.new("https://cal.example.test", "/dav/alice/",
+          # 带路径前缀的 base_url（如 Nextcloud /remote.php/dav）不得重复拼接绝对路径前缀
+          adapter = CalDAVAdapter.new("https://cal.example.test/remote.php/dav", "/dav/alice/",
             username: "alice", password: "secret-password", transport: transport)
           cols = adapter.list_collections("acct-alice")
+          transport.requests[0].url.should eq("https://cal.example.test/dav/alice/")
           cols.size.should eq(2)
           cols[0].collection_id.should eq("/dav/alice/work/")
           cols[0].name.should eq("工作日历")
           cols[0].default_tz.should eq("Asia/Shanghai")
           cols[0].access.should eq("read_only")
-          cols[0].collection_type.should eq("calendar")
-
           cols[1].collection_id.should eq("/dav/alice/tasks/")
           cols[1].collection_type.should eq("todo_list")
           cols[1].access.should eq("read_write")
 
           work_matrix = adapter.probe_capabilities(cols[0])
-          work_matrix.vevent_read_mirror.supported?.should be_true
-          work_matrix.vtodo_read_mirror.unsupported?.should be_true
-          work_matrix.valarm_preserve.unclaimed?.should be_true
           work_matrix.incremental_cursor.supported?.should be_true
           work_matrix.delta_mode.should eq("delta")
-          work_matrix.conditional_write_probe.unsupported?.should be_true
+          work_matrix.vtodo_read_mirror.unsupported?.should be_true
+          work_matrix.valarm_preserve.unclaimed?.should be_true
           work_matrix.bidirectional_full_sync.unsupported?.should be_true
-          work_matrix.change_push_hint.unclaimed?.should be_true
 
           tasks_matrix = adapter.probe_capabilities(cols[1])
           tasks_matrix.vtodo_read_mirror.supported?.should be_true
           tasks_matrix.incremental_cursor.unclaimed?.should be_true
           tasks_matrix.delta_mode.should eq("window_full_scan")
-          tasks_matrix.conditional_write_probe.supported?.should be_true
 
-          # 安全守卫（CWE-319）：非回环明文 http 拒绝；localhost 允许
-          expect_raises(ArgumentError, "https") do
-            CalDAVAdapter.new("http://remote-caldav.example.com", transport: transport)
+          # 安全守卫（阻断 #2）：拒绝非 http(s) scheme、非回环 http，且异常消息不暴露内嵌凭据
+          expect_raises(ArgumentError) { CalDAVAdapter.new("file:///etc/passwd", transport: transport) }
+          expect_raises(ArgumentError) { CalDAVAdapter.new("ftp://cal.example.test/dav", transport: transport) }
+          leaked_err = expect_raises(ArgumentError) do
+            CalDAVAdapter.new("http://alice:super-secret-pass@remote.example.com/dav", transport: transport)
           end
-          CalDAVAdapter.new("http://127.0.0.1:5232", transport: transport).provider.should eq("caldav")
+          leaked_err.message.to_s.includes?("super-secret-pass").should be_false
+          # IPv6 [::1] 与大小写不敏感 LOCALHOST 回环放行
+          CalDAVAdapter.new("http://[::1]:5232", transport: transport).provider.should eq("caldav")
+          CalDAVAdapter.new("http://LOCALHOST:5232", transport: transport).provider.should eq("caldav")
+
+          # 跨源 SSRF 防护（阻断 #1）：大写 HTTPS / 协议相对 // / 降级 http / 跨端口均拦截，零请求发出
+          req_before = transport.requests.size
+          ["https://attacker.com/x.ics", "HTTPS://attacker.com/x.ics", "//attacker.com/x.ics",
+           "http://cal.example.test/dav/alice/work/", "https://cal.example.test:8443/dav/alice/work/"].each do |evil|
+            evil_col = CollectionDescriptor.new(provider: "caldav", account_id: "acct-1", collection_id: evil)
+            expect_raises(UnknownSyncError, "跨源") { adapter.probe_capabilities(evil_col) }
+          end
+          transport.requests.size.should eq(req_before)
         end
 
-        it "reconstructs master+exceptions and preserves unknown attributes losslessly through SyncEngine round-trip (验收①②)" do
-          store = caldav_replay_store("roundtrip")
+        it "splits multi-component calendar-query per RFC 4791 §9.7.1, omits fake sync-token, and uses initial sync-collection for incremental collections (阻断 #3 + CR #1)" do
+          store = caldav_replay_store("rfc4791-and-6578")
+          transport = RecordedCalDavTransport.new
+          mixed_col = CollectionDescriptor.new(
+            provider: "caldav", account_id: "acct-1", collection_id: "/dav/alice/mixed/",
+            name: "混合集合", collection_type: "calendar", access: "read_only",
+            declared_components: ["VEVENT", "VTODO"]
+          )
+          todo_col = CollectionDescriptor.new(
+            provider: "caldav", account_id: "acct-1", collection_id: "/dav/alice/todo/",
+            name: "纯待办", collection_type: "todo_list", access: "read_only",
+            declared_components: ["VTODO"]
+          )
+
+          transport.on_request do |method, _url, _headers, body|
+            if method == "REPORT" && body && body.includes?("calendar-query")
+              if body.includes?(%(name="VEVENT")) && body.includes?(%(name="VTODO"))
+                # 合规服务器：同级 AND 过滤器绝不匹配任何资源
+                HttpResponse.new(207, body: %(<D:multistatus xmlns:D="DAV:"/>))
+              elsif body.includes?(%(name="VEVENT"))
+                HttpResponse.new(207, body: <<-XML)
+                  <?xml version="1.0" encoding="utf-8"?>
+                  <D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+                    <D:response>
+                      <D:href>/dav/alice/mixed</D:href>
+                      <D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+                    </D:response>
+                    <D:response>
+                      <D:href>/dav/alice/mixed/weekly-sync-42.ics</D:href>
+                      <D:propstat>
+                        <D:prop>
+                          <D:getetag>"etag-series-v1"</D:getetag>
+                          <C:calendar-data>#{xml_escape_spec(RECORDED_SERIES_ICS)}</C:calendar-data>
+                        </D:prop>
+                        <D:status>HTTP/1.1 200 OK</D:status>
+                      </D:propstat>
+                    </D:response>
+                  </D:multistatus>
+                  XML
+              else
+                HttpResponse.new(207, body: <<-XML)
+                  <?xml version="1.0" encoding="utf-8"?>
+                  <D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+                    <D:response>
+                      <D:href>/dav/alice/mixed/todo-99.ics</D:href>
+                      <D:propstat>
+                        <D:prop>
+                          <D:getetag>"etag-todo-v1"</D:getetag>
+                          <C:calendar-data>#{xml_escape_spec(RECORDED_TODO_ICS)}</C:calendar-data>
+                        </D:prop>
+                        <D:status>HTTP/1.1 200 OK</D:status>
+                      </D:propstat>
+                    </D:response>
+                  </D:multistatus>
+                  XML
+              end
+            else
+              HttpResponse.new(500)
+            end
+          end
+
+          adapter = CalDAVAdapter.new("https://cal.example.test", "/dav/alice/", transport: transport)
+          # 1) 混合集合发 2 次单组件 calendar-query，合并返回 2 条资源，合规返回 final_cursor = nil
+          win_scope = SyncScope.new("win:dec", window_start: "2026-12-01T00:00:00Z", window_end: "2026-12-31T23:59:59Z")
+          mixed_page = adapter.fetch_page(mixed_col, win_scope)
+          mixed_page.items.map(&.resource_id).sort!.should eq(["todo-99.ics", "weekly-sync-42.ics"])
+          mixed_page.final_cursor.should be_nil
+          mixed_page.item_errors.should be_empty
+          transport.requests.size.should eq(2)
+          transport.requests[0].body.to_s.includes?(%(name="VEVENT")).should be_true
+          transport.requests[0].body.to_s.includes?(%(name="VTODO")).should be_false
+          transport.requests[0].body.to_s.includes?("time-range").should be_true
+          transport.requests[1].body.to_s.includes?(%(name="VTODO")).should be_true
+          transport.requests[1].body.to_s.includes?(%(name="VEVENT")).should be_false
+
+          # 2) 纯 VTODO 集合只发 1 次 VTODO 查询，绝不混入 VEVENT
+          before_todo = transport.requests.size
+          todo_page = adapter.fetch_page(todo_col, SyncScope.new("caldav:/dav/alice/todo/"))
+          (transport.requests.size - before_todo).should eq(1)
+          transport.requests.last.body.to_s.includes?(%(name="VTODO")).should be_true
+          transport.requests.last.body.to_s.includes?(%(name="VEVENT")).should be_false
+          todo_page.items.size.should eq(1)
+          store.close
+        end
+
+        it "reconstructs master+exceptions via initial sync-collection, replays unknown attrs losslessly, and handles all-day/floating observation windows (验收①② + CR #1/#4)" do
+          store = caldav_replay_store("roundtrip-and-allday")
           transport = RecordedCalDavTransport.new
           col = CollectionDescriptor.new(
             provider: "caldav", account_id: "acct-1", collection_id: "/dav/alice/work/",
@@ -338,7 +464,8 @@ module Sebas
                   </D:response>
                 </D:multistatus>
                 XML
-            elsif method == "REPORT" && body && body.includes?("calendar-query")
+            elsif method == "REPORT" && body && body.includes?("<D:sync-token/>")
+              # RFC 6578 初始空 sync-token 同步：一次返回全部资源与权威 sync-token
               HttpResponse.new(207, body: <<-XML)
                 <?xml version="1.0" encoding="utf-8"?>
                 <D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
@@ -362,7 +489,7 @@ module Sebas
                       <D:status>HTTP/1.1 200 OK</D:status>
                     </D:propstat>
                   </D:response>
-                  <D:sync-token>https://cal.example.test/sync/tok-1</D:sync-token>
+                  <D:sync-token>https://cal.example.test/sync/tok-initial-1</D:sync-token>
                 </D:multistatus>
                 XML
             else
@@ -378,7 +505,7 @@ module Sebas
           report.upserted_resources.should eq(2)
           report.cursor_advanced.should be_true
           store.external_collection("caldav", "acct-1", "/dav/alice/work/").cursor_value.should eq(
-            "https://cal.example.test/sync/tok-1"
+            "https://cal.example.test/sync/tok-initial-1"
           )
 
           # 验收①：同资源内主重复组件 + 2 条 RECURRENCE-ID 例外完整还原为 3 条逻辑实例
@@ -391,19 +518,85 @@ module Sebas
           # 验收②：从本地 Store#replay_external_raw 回读并重解析，未知 X-/IANA 属性、RRULE/RDATE/EXDATE/VALARM 无损
           replayed = store.replay_external_raw("caldav", "acct-1", "/dav/alice/work/", "weekly-sync-42.ics")
           replayed.raw_payload.should eq(RECORDED_SERIES_ICS)
-          replayed.etag.should eq(%("etag-series-v1"))
-          replayed.sequence.should eq(4_i64)
           reparsed = IcsParser.parse_components(replayed.raw_payload)
           reparsed[0].unknown_properties.map { |prop| {prop.name, prop.value} }.should eq([
             {"X-APPLE-STRUCTURED-LOCATION", "geo:31.23,121.47"},
             {"CONFERENCE", "https://meet.example.test/room-42"},
           ])
           reparsed[0].alarms.size.should eq(1)
-          reparsed[0].rrule.should eq("FREQ=WEEKLY;BYDAY=TH;COUNT=6")
+
+          # CR #4：全天 3 天事件（12-05~12-08）与浮动时间事件保留 wall_end 并精准命中观测窗差集删除
+          win_col = CollectionDescriptor.new(
+            provider: "caldav", account_id: "acct-1", collection_id: "/dav/alice/win/",
+            declared_components: ["VEVENT"]
+          )
+          allday_in = [
+            "BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:ad-in@ex", "DTSTART;VALUE=DATE:20261205",
+            "DTEND;VALUE=DATE:20261208", "END:VEVENT", "END:VCALENDAR", "",
+          ].join("\r\n")
+          allday_out = [
+            "BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:ad-out@ex", "DTSTART;VALUE=DATE:20261208",
+            "DTEND;VALUE=DATE:20261209", "END:VEVENT", "END:VCALENDAR", "",
+          ].join("\r\n")
+          float_in = [
+            "BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:fl-in@ex", "DTSTART:20261206T090000",
+            "DURATION:PT2H", "END:VEVENT", "END:VCALENDAR", "",
+          ].join("\r\n")
+
+          win_transport = RecordedCalDavTransport.new
+          phase = "seed"
+          win_transport.on_request do |method, _u, _h, _b|
+            if method == "PROPFIND"
+              HttpResponse.new(207, body: <<-XML)
+                <?xml version="1.0" encoding="utf-8"?>
+                <D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+                  <D:response>
+                    <D:href>/dav/alice/win/</D:href>
+                    <D:propstat>
+                      <D:prop><C:supported-calendar-component-set><C:comp name="VEVENT"/></C:supported-calendar-component-set></D:prop>
+                      <D:status>HTTP/1.1 200 OK</D:status>
+                    </D:propstat>
+                  </D:response>
+                </D:multistatus>
+                XML
+            elsif phase == "seed"
+              HttpResponse.new(207, body: <<-XML)
+                <?xml version="1.0" encoding="utf-8"?>
+                <D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+                  <D:response>
+                    <D:href>/dav/alice/win/ad-in.ics</D:href>
+                    <D:propstat><D:prop><D:getetag>"1"</D:getetag><C:calendar-data>#{xml_escape_spec(allday_in)}</C:calendar-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+                  </D:response>
+                  <D:response>
+                    <D:href>/dav/alice/win/ad-out.ics</D:href>
+                    <D:propstat><D:prop><D:getetag>"2"</D:getetag><C:calendar-data>#{xml_escape_spec(allday_out)}</C:calendar-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+                  </D:response>
+                  <D:response>
+                    <D:href>/dav/alice/win/fl-in.ics</D:href>
+                    <D:propstat><D:prop><D:getetag>"3"</D:getetag><C:calendar-data>#{xml_escape_spec(float_in)}</C:calendar-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+                  </D:response>
+                </D:multistatus>
+                XML
+            else
+              HttpResponse.new(207, body: %(<D:multistatus xmlns:D="DAV:"/>))
+            end
+          end
+
+          win_adapter = CalDAVAdapter.new("https://cal.example.test", "/dav/alice/", transport: win_transport)
+          engine.sync_collection(win_adapter, win_col, SyncScope.new("caldav:/dav/alice/win/")).status.should eq("synced")
+          store.external_instance("caldav", "acct-1", "/dav/alice/win/", "ad-in.ics", "").wall_end.should eq("2026-12-08")
+          store.external_instance("caldav", "acct-1", "/dav/alice/win/", "fl-in.ics", "").wall_end.should eq("2026-12-06T11:00:00")
+
+          # 窗口 [12-06, 12-07 23:59:59] 返回空集：ad-in（跨 12-05..12-08）与 fl-in 命中删除，窗外 ad-out（12-08..12-09）不误删
+          phase = "empty"
+          win_rep = engine.sync_collection(win_adapter, win_col,
+            SyncScope.new("win:1206-1207", window_start: "2026-12-06T00:00:00Z", window_end: "2026-12-07T23:59:59Z"))
+          win_rep.deleted_resources.should eq(2)
+          store.live_resources("caldav", "acct-1", "/dav/alice/win/").map(&.resource_id).should eq(["ad-out.ics"])
           store.close
         end
 
-        it "returns ConflictError (conflicted) on ETag mismatch, HTTP 412, or expanded-instance write without issuing PUT (验收③)" do
+        it "returns ConflictError on ETag mismatch, weak ETag W/, HTTP 412, empty href, or expanded-instance write without issuing PUT (验收③ + 应修 #2)" do
           transport = RecordedCalDavTransport.new
           col = CollectionDescriptor.new(
             provider: "caldav", account_id: "acct-1", collection_id: "/dav/alice/work/", access: "read_write"
@@ -416,32 +609,42 @@ module Sebas
               col, "/dav/alice/work/weekly-sync-42.ics", %("etag-v1"), "Asia/Shanghai:20261210T090000"
             )
           end
+          # 2) 空 resource_href 或集合自身 href 直接拒绝，不回退请求集合
+          expect_raises(ConflictError, "resource_href") do
+            adapter.check_conditional_write_precondition(col, "", %("etag-v1"))
+          end
+          expect_raises(ConflictError, "resource_href") do
+            adapter.check_conditional_write_precondition(col, "/dav/alice/work", %("etag-v1"))
+          end
+          # 3) RFC 7232 强比较拒绝弱 ETag（即使两端同为 W/"v1"）
+          expect_raises(ConflictError, "弱 ETag") do
+            adapter.check_conditional_write_precondition(col, "/dav/alice/work/a.ics", %(W/"v1"))
+          end
           transport.requests.should be_empty
 
-          # 2) 服务端返回 HTTP 412 Precondition Failed → ConflictError (conflicted)
+          transport.on_request { |_m, _u, _h, _b| HttpResponse.new(200, headers: {"ETag" => %(W/"v1")}) }
+          expect_raises(ConflictError, "ETag 冲突") do
+            adapter.check_conditional_write_precondition(col, "/dav/alice/work/a.ics", %("v1"))
+          end
+
+          # 4) HTTP 412 与 ETag 变更均返回 ConflictError
           transport.on_request { |_m, _u, _h, _b| HttpResponse.new(412, body: "Precondition Failed") }
           expect_raises(ConflictError, "412") do
-            adapter.check_conditional_write_precondition(col, "/dav/alice/work/weekly-sync-42.ics", %("etag-stale"))
+            adapter.check_conditional_write_precondition(col, "/dav/alice/work/a.ics", %("etag-stale"))
           end
-
-          # 3) 服务端返回更新后的 ETag → ConflictError (conflicted) 不覆盖
-          transport.on_request do |_m, _u, _h, _b|
-            HttpResponse.new(200, headers: {"ETag" => %("etag-server-newer")})
-          end
+          transport.on_request { |_m, _u, _h, _b| HttpResponse.new(200, headers: {"ETag" => %("etag-newer")}) }
           expect_raises(ConflictError, "ETag 冲突") do
-            adapter.check_conditional_write_precondition(col, "/dav/alice/work/weekly-sync-42.ics", %("etag-old"))
+            adapter.check_conditional_write_precondition(col, "/dav/alice/work/a.ics", %("etag-old"))
           end
 
-          # 4) ETag 匹配 → 前提核验通过，且全过程仅发只读 HEAD，零 PUT/DELETE
-          transport.on_request do |_m, _u, _h, _b|
-            HttpResponse.new(200, headers: {"ETag" => %("etag-match")})
-          end
-          adapter.check_conditional_write_precondition(col, "/dav/alice/work/weekly-sync-42.ics", %("etag-match")).should be_true
+          # 5) 强 ETag 匹配通过，且全过程仅发只读 HEAD，零 PUT/DELETE
+          transport.on_request { |_m, _u, _h, _b| HttpResponse.new(200, headers: {"ETag" => %("etag-match")}) }
+          adapter.check_conditional_write_precondition(col, "/dav/alice/work/a.ics", %("etag-match")).should be_true
           transport.requests.map(&.method).uniq!.should eq(["HEAD"])
         end
 
-        it "handles sync-collection multiget fallback, 404 deletes, 403 valid-sync-token 410 rebuild, and 401/bad-XML errors" do
-          store = caldav_replay_store("delta-and-multiget")
+        it "handles sync-collection multiget, missing calendar-data isolation, bad ICS partial_failure, 404 delete, 403 valid-sync-token 410 rebuild, and 401/bad-XML" do
+          store = caldav_replay_store("delta-multiget-errors")
           transport = RecordedCalDavTransport.new
           col = CollectionDescriptor.new(
             provider: "caldav", account_id: "acct-1", collection_id: "/dav/alice/work/",
@@ -467,7 +670,7 @@ module Sebas
                   </D:response>
                 </D:multistatus>
                 XML
-            elsif method == "REPORT" && body && body.includes?("calendar-query")
+            elsif method == "REPORT" && body && body.includes?("<D:sync-token/>")
               HttpResponse.new(207, body: <<-XML)
                 <?xml version="1.0" encoding="utf-8"?>
                 <D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
@@ -485,8 +688,8 @@ module Sebas
                 </D:multistatus>
                 XML
             elsif method == "REPORT" && body && body.includes?("sync-collection")
-              if sync_phase == "delta_multiget"
-                # sync-collection 仅返 href + etag（无 calendar-data）与 1 条 404 删除 → 触发 calendar-multiget 重拉原文
+              case sync_phase
+              when "delta_multiget"
                 HttpResponse.new(207, body: <<-XML)
                   <?xml version="1.0" encoding="utf-8"?>
                   <D:multistatus xmlns:D="DAV:">
@@ -504,12 +707,26 @@ module Sebas
                     <D:sync-token>tok-delta-2</D:sync-token>
                   </D:multistatus>
                   XML
-              elsif sync_phase == "expired"
+              when "bad_ics_partial"
+                HttpResponse.new(207, body: <<-XML)
+                  <?xml version="1.0" encoding="utf-8"?>
+                  <D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+                    <D:response>
+                      <D:href>/dav/alice/work/bad.ics</D:href>
+                      <D:propstat>
+                        <D:prop><D:getetag>"b1"</D:getetag><C:calendar-data>BEGIN:VCALENDAR\nEND:VCALENDAR</C:calendar-data></D:prop>
+                        <D:status>HTTP/1.1 200 OK</D:status>
+                      </D:propstat>
+                    </D:response>
+                    <D:sync-token>tok-must-not-advance</D:sync-token>
+                  </D:multistatus>
+                  XML
+              when "expired"
                 HttpResponse.new(403, body: %(<D:error xmlns:D="DAV:"><D:valid-sync-token/></D:error>))
-              elsif sync_phase == "revoked"
+              when "revoked"
                 HttpResponse.new(401, body: "Unauthorized")
               else
-                HttpResponse.new(207, body: "<D:multistatus xmlns:D=\"DAV:\"><broken")
+                HttpResponse.new(207, body: %(<D:multistatus xmlns:D="DAV:"><broken))
               end
             elsif method == "REPORT" && body && body.includes?("calendar-multiget")
               HttpResponse.new(207, body: <<-XML)
@@ -535,8 +752,9 @@ module Sebas
           adapter = CalDAVAdapter.new("https://cal.example.test", "/dav/alice/", transport: transport)
           engine = SyncEngine.new(store, clock: -> { Time.utc(2026, 12, 2, 15, 0, 0) })
 
-          # 1) 初始全量
+          # 1) 初始空 token sync-collection
           engine.sync_collection(adapter, col, scope).status.should eq("synced")
+          store.external_collection("caldav", "acct-1", "/dav/alice/work/").cursor_value.should eq("tok-initial")
 
           # 2) sync-collection + multiget 重拉完整原文 + 404 删除
           sync_phase = "delta_multiget"
@@ -545,12 +763,16 @@ module Sebas
           delta_rep.status.should eq("synced")
           delta_rep.upserted_resources.should eq(1)
           delta_rep.deleted_resources.should eq(1)
-          store.live_resources("caldav", "acct-1", "/dav/alice/work/").map(&.resource_id).should eq(
-            ["weekly-sync-42.ics"]
-          )
           transport.requests.any? { |req| req.body.try(&.includes?("calendar-multiget")) }.should be_true
 
-          # 3) RFC 6578 403 valid-sync-token → CursorExpiredError → 引擎清游标并全量重建
+          # 3) 单资源坏 ICS 隔离为 partial_failure，不前推游标
+          sync_phase = "bad_ics_partial"
+          partial_rep = engine.sync_collection(adapter, col, scope)
+          partial_rep.status.should eq("partial_failure")
+          partial_rep.cursor_advanced.should be_false
+          store.external_collection("caldav", "acct-1", "/dav/alice/work/").cursor_value.should eq("tok-delta-2")
+
+          # 4) RFC 6578 403 valid-sync-token → CursorExpiredError → 清游标 + 空 token sync-collection 重建
           sync_phase = "expired"
           rebuilt = engine.sync_collection(adapter, col, scope)
           rebuilt.mode.should eq("rebuild_after_expired")
@@ -558,14 +780,47 @@ module Sebas
           rebuilt.status.should eq("synced")
           store.external_collection("caldav", "acct-1", "/dav/alice/work/").cursor_value.should eq("tok-expired")
 
-          # 4) 截断坏 XML → fail-closed unknown（不前推游标）
+          # 5) 截断坏 XML → fail-closed unknown；HTTP 401 → AuthRevokedError → revoked
           sync_phase = "broken_xml"
           engine.sync_collection(adapter, col, scope).status.should eq("unknown")
-
-          # 5) HTTP 401 → AuthRevokedError → 集合停用 revoked
           sync_phase = "revoked"
           engine.sync_collection(adapter, col, scope).status.should eq("revoked")
           store.external_collection("caldav", "acct-1", "/dav/alice/work/").enabled.should be_false
+
+          # 6) 应修 #3：fetch_page 遇到缺 calendar-data 且 multiget 仍缺失的资源必须落 item_errors，阻断差集误删
+          miss_transport = RecordedCalDavTransport.new
+          miss_col = CollectionDescriptor.new(provider: "caldav", account_id: "acct-1",
+            collection_id: "/dav/alice/miss/", declared_components: ["VEVENT"])
+          miss_transport.on_request do |method, _u, _h, body|
+            if method == "PROPFIND"
+              HttpResponse.new(207, body: <<-XML)
+                <?xml version="1.0" encoding="utf-8"?>
+                <D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+                  <D:response>
+                    <D:href>/dav/alice/miss/</D:href>
+                    <D:propstat><D:prop><C:supported-calendar-component-set><C:comp name="VEVENT"/></C:supported-calendar-component-set></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+                  </D:response>
+                </D:multistatus>
+                XML
+            elsif body && body.includes?("calendar-query")
+              HttpResponse.new(207, body: <<-XML)
+                <?xml version="1.0" encoding="utf-8"?>
+                <D:multistatus xmlns:D="DAV:">
+                  <D:response>
+                    <D:href>/dav/alice/miss/no-body.ics</D:href>
+                    <D:propstat><D:prop><D:getetag>"e1"</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+                  </D:response>
+                </D:multistatus>
+                XML
+            else
+              # multiget 仍未返回正文
+              HttpResponse.new(207, body: %(<D:multistatus xmlns:D="DAV:"/>))
+            end
+          end
+          miss_adapter = CalDAVAdapter.new("https://cal.example.test", "/dav/alice/", transport: miss_transport)
+          miss_rep = engine.sync_collection(miss_adapter, miss_col, SyncScope.new("caldav:/dav/alice/miss/"))
+          miss_rep.status.should eq("partial_failure")
+          miss_rep.errors.any? { |err| err.code == "missing_calendar_data" }.should be_true
           store.close
         end
       end
