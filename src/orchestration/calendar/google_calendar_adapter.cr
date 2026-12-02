@@ -1,4 +1,5 @@
 require "json"
+require "openssl"
 require "uri"
 require "uuid"
 require "../../platform/store/store"
@@ -23,11 +24,12 @@ require "./http_transport"
 #   sync_bidirectional，绝不向服务端发送任何创建、修改或删除事件的写请求。
 #
 # 安全边界：
-# - CWE-319：base_url 仅允许非空主机 https 或回环 http（localhost/127.0.0.1/::1）；
-#   webhook_url 强制要求非空主机 https；异常消息只输出脱敏 scheme/host，绝不泄露凭据或
-#   URL userinfo / query 参数；
-# - 路径段与查询参数全部经 URI.encode_path_segment / URI::Params 编码，防路径穿越与注入；
-# - 403 严格区分限流/配额（UnknownSyncError）与凭据/权限拒绝（AuthRevokedError）。
+# - CWE-319：base_url 仅允许非空主机 https 或回环 http（localhost/127.0.0.1/::1），禁止
+#   内嵌 userinfo、query/fragment 与控制字符；webhook_url 强制要求非空主机 https 且禁止
+#   userinfo 与控制字符；异常消息只输出脱敏 scheme/host，绝不泄露凭据或 URL 参数；
+# - 路径段与查询参数全部经 URI.encode_path_segment / URI::Params 编码；请求头拦截 CRLF；
+# - 403 严格区分限流/配额（UnknownSyncError）与凭据/权限拒绝（AuthRevokedError）；
+# - OpenSSL::SSL::Error 与 token_provider 异常统一转为 UnknownSyncError，不逃逸 SyncEngine。
 module Sebas
   module Orchestration
     module Calendar
@@ -79,8 +81,11 @@ module Sebas
         RATE_LIMIT_REASONS   = {
           "rateLimitExceeded",
           "userRateLimitExceeded",
+          "userRateLimitExceededUnreg",
           "quotaExceeded",
           "dailyLimitExceeded",
+          "dailyLimitExceededUnreg",
+          "calendarUsageLimitsExceeded",
         }
 
         getter base_url : String
@@ -127,6 +132,7 @@ module Sebas
 
             if items = payload["items"]?.try(&.as_a?)
               items.each do |entry|
+                next if entry.as_h?.nil?
                 descriptor = parse_calendar_list_entry(account_id, entry)
                 collections << descriptor if descriptor
               end
@@ -170,10 +176,12 @@ module Sebas
         end
 
         # 首次全量或时间窗分页拉取（GET /calendars/{calendarId}/events）：
-        # - 绝不传 singleEvents=true，以保留主重复系列与单次覆盖例外并兼容 syncToken；
+        # - 绝不传 singleEvents=true，以保留主重复系列与单次例外并兼容 syncToken；
+        # - 带 recurringEventId 的单次取消例外必须落库保留完整取消记录与原文（busy=false），
+        #   避免下游按主系列 RRULE 展开时将已取消场次「复活」；仅跳过不带 recurringEventId
+        #   的普通/主事件 cancelled 墓碑；
         # - 仅末页（nextPageToken 为空）且非时间窗拉取时才返回 final_cursor（google_sync_token），
-        #   中间页强制 final_cursor = nil，保证分页中断绝不前推 token（#82 验收①）；
-        # - 时间窗拉取（windowed）带 timeMin/timeMax，不返回 syncToken。
+        #   中间页强制 final_cursor = nil，保证分页中断绝不前推 token（#82 验收①）。
         def fetch_page(collection : CollectionDescriptor, scope : SyncScope,
                        page_token : String? = nil) : PageResult
           url = build_events_page_url(collection.collection_id, scope, page_token)
@@ -185,7 +193,11 @@ module Sebas
           errors = [] of ItemSyncError
           if raw_items = payload["items"]?.try(&.as_a?)
             raw_items.each do |entry|
-              next if cancelled_event?(entry)
+              if entry.as_h?.nil?
+                errors << ItemSyncError.new(nil, "invalid_event_entry", "Google events.items 包含非对象元素")
+                next
+              end
+              next if standalone_cancelled_event?(entry)
               parse_event_draft(entry, collection, items, errors)
             end
           end
@@ -207,7 +219,9 @@ module Sebas
 
         # 增量同步拉取（GET /calendars/{calendarId}/events?syncToken=...）：
         # - HTTP 410 Gone 严格抛 CursorExpiredError，由 SyncEngine 清旧游标后全量重建；
-        # - status == "cancelled" 映射为 DeltaChange.delete(id)，其余映射为 upsert；
+        # - 不带 recurringEventId 的 status == "cancelled" 映射为 DeltaChange.delete(id)；
+        #   带 recurringEventId 的单次取消例外映射为 DeltaChange.upsert（保留 status=cancelled
+        #   原文、三层身份与 busy=false，防主系列展开复活）；
         # - 仅末页（nextPageToken 为空）返回可落库的 next_cursor，中间页强制 nil。
         def fetch_delta(collection : CollectionDescriptor, cursor : SyncCursor,
                         page_token : String? = nil) : DeltaResult
@@ -223,7 +237,11 @@ module Sebas
           errors = [] of ItemSyncError
           if raw_items = payload["items"]?.try(&.as_a?)
             raw_items.each do |entry|
-              if cancelled_event?(entry)
+              if entry.as_h?.nil?
+                errors << ItemSyncError.new(nil, "invalid_event_entry", "Google delta items 包含非对象元素")
+                next
+              end
+              if standalone_cancelled_event?(entry)
                 if event_id = extract_event_id(entry)
                   changes << DeltaChange.delete(event_id)
                 else
@@ -314,7 +332,7 @@ module Sebas
           resp_resource_id = extract_non_empty_string(payload["resourceId"]?)
           resp_exp = normalize_watch_expiration(payload["expiration"]?)
           if resp_id.nil? || resp_resource_id.nil? || resp_exp.nil?
-            raise UnknownSyncError.new("Google events.watch 响应缺少 id/resourceId/expiration", "invalid_watch_response")
+            raise UnknownSyncError.new("Google events.watch 响应缺少有效 id/resourceId/expiration", "invalid_watch_response")
           end
           WatchChannel.new(channel_id: resp_id, resource_id: resp_resource_id, expiration: resp_exp, token: token)
         end
@@ -370,22 +388,15 @@ module Sebas
         def check_conditional_write_precondition(collection : CollectionDescriptor,
                                                  event_id : String,
                                                  expected_etag : String) : WritePreconditionSnapshot
-          unless collection.access == "read_write"
-            raise AuthRevokedError.new(
-              "集合 #{collection.collection_id} 仅具备 #{collection.access} 权限，拒绝条件写前提",
-              "read_only_collection"
-            )
-          end
-          eid = event_id.strip
-          raise ConflictError.new("条件写前提校验缺少有效的 event_id", "missing_event_id") if eid.empty?
-          expected = expected_etag.strip
-          raise ConflictError.new("条件写前提校验缺少 expected_etag（禁止使用 sequence 或 syncToken）", "missing_etag") if expected.empty?
-          if weak_etag?(expected)
-            raise ConflictError.new("条件写前提校验拒绝弱 ETag：#{expected}", "weak_etag_rejected")
-          end
-
+          eid, expected = validate_write_precondition_args!(collection, event_id, expected_etag)
           url = "#{@base_url}/calendars/#{::URI.encode_path_segment(collection.collection_id)}/events/#{::URI.encode_path_segment(eid)}"
           resp = send_json("GET", url, nil, {"If-Match" => expected})
+          if resp.status_code == 404 || resp.status_code == 410
+            raise ConflictError.new(
+              "Google Event #{eid} 已不存在（HTTP #{resp.status_code}），拒绝覆盖",
+              "resource_deleted"
+            )
+          end
           ensure_ok!(resp, "check_conditional_write_precondition", allow_cursor_expired: false)
           payload = parse_json_object!(resp.body, "check_conditional_write_precondition")
 
@@ -404,6 +415,24 @@ module Sebas
             remote_updated_at: extract_non_empty_string(payload["updated"]?),
             raw_event: payload
           )
+        end
+
+        private def validate_write_precondition_args!(collection : CollectionDescriptor,
+                                                      event_id : String,
+                                                      expected_etag : String) : Tuple(String, String)
+          unless collection.access == "read_write"
+            raise AuthRevokedError.new(
+              "集合 #{collection.collection_id} 仅具备 #{collection.access} 权限，拒绝条件写前提",
+              "read_only_collection"
+            )
+          end
+          eid = event_id.strip
+          raise ConflictError.new("条件写前提校验缺少有效的 event_id", "missing_event_id") if eid.empty?
+          expected = expected_etag.strip
+          raise ConflictError.new("条件写前提校验缺少 expected_etag（禁止使用 sequence 或 syncToken）", "missing_etag") if expected.empty?
+          raise ConflictError.new("条件写前提校验拒绝含控制字符的 expected_etag", "invalid_etag") if contains_control_chars?(expected)
+          raise ConflictError.new("条件写前提校验拒绝弱 ETag：#{expected}", "weak_etag_rejected") if weak_etag?(expected)
+          {eid, expected}
         end
 
         # 从已落库 RawSnapshot JSON 还原提醒、扩展属性、重复规则与忙闲（本地无损重放用）
@@ -461,7 +490,8 @@ module Sebas
                       end
 
           time_fields = parse_event_times(entry, collection.default_tz)
-          busy = (extract_non_empty_string(entry["transparency"]?) != "transparent")
+          # 已取消的重复例外不占忙碌容量；其余按 transparency 判断
+          busy = !cancelled_event?(entry) && (extract_non_empty_string(entry["transparency"]?) != "transparent")
           instance = MirrorInstanceDraft.new(
             original_recurrence_key: original_key,
             uid: extract_non_empty_string(entry["iCalUID"]?),
@@ -494,14 +524,14 @@ module Sebas
         end
 
         private def parse_event_times(entry : ::JSON::Any, default_tz : String?)
-          start_obj = entry["start"]?
-          end_obj = entry["end"]?
-          return empty_time_fields if start_obj.nil? || start_obj.as_h?.nil?
+          start_hash = entry["start"]?.try(&.as_h?)
+          end_hash = entry["end"]?.try(&.as_h?)
+          return empty_time_fields if start_hash.nil?
 
           # 1. 全天 DATE（§5.2：不绑时区，跨时区读取不漂移）
-          if start_date = extract_non_empty_string(start_obj["date"]?)
+          if start_date = extract_non_empty_string(start_hash["date"]?)
             validate_iso_date!(start_date)
-            end_date = end_obj.try { |obj| extract_non_empty_string(obj["date"]?) }
+            end_date = end_hash.try { |obj| extract_non_empty_string(obj["date"]?) }
             validate_iso_date!(end_date) if end_date
             return {
               all_day:    true,
@@ -515,11 +545,13 @@ module Sebas
           end
 
           # 2. 精确时刻 / 墙钟时刻（dateTime + 可选 timeZone）
-          start_dt = extract_non_empty_string(start_obj["dateTime"]?)
+          start_dt = extract_non_empty_string(start_hash["dateTime"]?)
           return empty_time_fields if start_dt.nil?
-          start_tz = extract_non_empty_string(start_obj["timeZone"]?) || default_tz
-          end_dt = end_obj.try { |obj| extract_non_empty_string(obj["dateTime"]?) }
-          end_tz = end_obj.try { |obj| extract_non_empty_string(obj["timeZone"]?) } || start_tz
+          norm_default_tz = default_tz.try(&.strip)
+          norm_default_tz = nil if norm_default_tz && norm_default_tz.empty?
+          start_tz = extract_non_empty_string(start_hash["timeZone"]?) || norm_default_tz
+          end_dt = end_hash.try { |obj| extract_non_empty_string(obj["dateTime"]?) }
+          end_tz = end_hash.try { |obj| extract_non_empty_string(obj["timeZone"]?) } || start_tz
 
           s_res = resolve_google_datetime(start_dt, start_tz)
           e_res = end_dt ? resolve_google_datetime(end_dt, end_tz) : {instant: nil.as(String?), wall: nil.as(String?), tz: nil.as(String?), ambiguous: false}
@@ -589,7 +621,7 @@ module Sebas
         end
 
         private def parse_naive_wall!(raw : String) : ::Sebas::Platform::TimeSemantics::LocalWall
-          match = raw.match(/\A(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?\z/)
+          match = raw.match(/\A(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\z/)
           raise ArgumentError.new("非法本地日期时间格式：#{raw}") if match.nil?
           lw = ::Sebas::Platform::TimeSemantics::LocalWall.new(
             match[1].to_i, match[2].to_i, match[3].to_i,
@@ -611,14 +643,17 @@ module Sebas
         end
 
         private def load_location(tz_name : String) : ::Time::Location?
-          ::Time::Location.load(tz_name)
-        rescue ::Time::Location::InvalidLocationNameError | ::Time::Location::InvalidTimezoneOffsetError
+          trimmed = tz_name.strip
+          return if trimmed.empty?
+          ::Time::Location.load(trimmed)
+        rescue ::Time::Location::InvalidLocationNameError | ::Time::Location::InvalidTimezoneOffsetError | ::Time::Location::InvalidTZDataError
           nil
         end
 
         private def extract_original_recurrence_key(node : ::JSON::Any?) : String?
-          return if node.nil? || node.as_h?.nil?
-          extract_non_empty_string(node["dateTime"]?) || extract_non_empty_string(node["date"]?)
+          hash = node.try(&.as_h?)
+          return if hash.nil?
+          extract_non_empty_string(hash["dateTime"]?) || extract_non_empty_string(hash["date"]?)
         end
 
         private def extract_recurrence_rules(entry : ::JSON::Any) : Array(String)
@@ -639,6 +674,12 @@ module Sebas
 
         private def cancelled_event?(entry : ::JSON::Any) : Bool
           extract_non_empty_string(entry["status"]?) == "cancelled"
+        end
+
+        # 独立（非重复例外）的取消事件：不带 recurringEventId 时在全量跳过、在增量发 Delete；
+        # 带 recurringEventId 的单次取消例外必须落库保留原文与三层身份（§2.1 / §4 / §7.2）。
+        private def standalone_cancelled_event?(entry : ::JSON::Any) : Bool
+          cancelled_event?(entry) && extract_non_empty_string(entry["recurringEventId"]?).nil?
         end
 
         private def parse_calendar_list_entry(account_id : String, entry : ::JSON::Any) : CollectionDescriptor?
@@ -663,7 +704,7 @@ module Sebas
           role == "owner" || role == "writer"
         end
 
-        # ---- URL 构造与安全校验（CWE-319 + 脱敏）----
+        # ---- URL 构造与安全校验（CWE-319 + 控制字符/userinfo/query 拦截 + 脱敏）----
 
         private def build_calendar_list_url(page_token : String?) : String
           base = "#{@base_url}/users/me/calendarList"
@@ -702,37 +743,52 @@ module Sebas
         end
 
         private def validate_base_url!(url : String) : Nil
-          uri = ::URI.parse(url)
-          scheme = uri.scheme.try(&.downcase) || ""
-          host = uri.hostname.try(&.downcase) || ""
-          if !{"http", "https"}.includes?(scheme) || host.empty?
-            raise ArgumentError.new(
-              "Google Calendar base_url 仅允许带有效主机的 https 或回环 http（收到 scheme=#{scheme.empty? ? "(empty)" : scheme}, host=#{host.empty? ? "(empty)" : host}）"
-            )
+          uri, scheme, host = parse_safe_url!(url, "base_url")
+          unless {"http", "https"}.includes?(scheme)
+            raise ArgumentError.new("Google Calendar base_url 仅允许 https 或回环 http（收到 scheme=#{scheme}）")
+          end
+          if uri.query || uri.fragment
+            raise ArgumentError.new("Google Calendar base_url 不得包含 query 或 fragment（host=#{host}）")
           end
           if scheme == "http" && !{"localhost", "127.0.0.1", "::1"}.includes?(host)
             raise ArgumentError.new(
               "Google Calendar base_url 非回环地址必须使用 https（host=#{host}），禁止明文传输 OAuth 凭据（CWE-319）"
             )
           end
-        rescue ex : ::URI::Error
-          raise ArgumentError.new("Google Calendar base_url 格式非法：#{ex.message}")
         end
 
         private def validate_webhook_url!(url : String) : Nil
+          _, scheme, host = parse_safe_url!(url, "watch webhook_url")
+          unless scheme == "https"
+            raise ArgumentError.new("Google Calendar watch webhook_url 必须使用 https（收到 scheme=#{scheme}, host=#{host}）")
+          end
+        end
+
+        private def parse_safe_url!(url : String, label : String) : Tuple(::URI, String, String)
+          if contains_control_chars?(url)
+            raise ArgumentError.new("Google Calendar #{label} 禁止包含控制字符（CR/LF/NUL）")
+          end
           uri = ::URI.parse(url)
           scheme = uri.scheme.try(&.downcase) || ""
           host = uri.hostname.try(&.downcase) || ""
-          if scheme != "https" || host.empty?
+          if scheme.empty? || host.empty?
             raise ArgumentError.new(
-              "Google Calendar watch webhook_url 必须为带有效主机的 https（收到 scheme=#{scheme.empty? ? "(empty)" : scheme}, host=#{host.empty? ? "(empty)" : host}）"
+              "Google Calendar #{label} 必须包含有效 scheme 与主机（收到 scheme=#{scheme.empty? ? "(empty)" : scheme}, host=#{host.empty? ? "(empty)" : host}）"
             )
           end
+          if uri.user || uri.password
+            raise ArgumentError.new("Google Calendar #{label} 禁止内嵌 userinfo 凭据（host=#{host}）")
+          end
+          {uri, scheme, host}
         rescue ex : ::URI::Error
-          raise ArgumentError.new("Google Calendar watch webhook_url 格式非法：#{ex.message}")
+          raise ArgumentError.new("Google Calendar #{label} 格式非法：#{ex.message}")
         end
 
-        # ---- HTTP 传输与错误映射（410 / 412 / 403 限流区分 / 401 撤销 / 网络未知）----
+        private def contains_control_chars?(value : String) : Bool
+          value.includes?('\r') || value.includes?('\n') || value.includes?('\0')
+        end
+
+        # ---- HTTP 传输与错误映射（410 / 412 / 403 限流区分 / 401 撤销 / SSL 与网络未知）----
 
         private def send_json(method : String, url : String, body : String?,
                               extra_headers : Hash(String, String) = {} of String => String) : HttpResponse
@@ -741,19 +797,37 @@ module Sebas
           if auth = resolve_auth_header
             headers["Authorization"] = auth
           end
-          extra_headers.each { |key, val| headers[key] = val }
+          extra_headers.each do |key, val|
+            if contains_control_chars?(key) || contains_control_chars?(val)
+              raise UnknownSyncError.new("Google Calendar 请求头包含非法控制字符", "invalid_request_header")
+            end
+            headers[key] = val
+          end
           @transport.request(method, url, headers, body)
-        rescue ex : IO::Error | Socket::Error
-          raise UnknownSyncError.new("Google Calendar 网络请求失败（#{method}）：#{ex.message}", "network_error")
+        rescue ex : SyncError
+          raise ex
+        rescue ex : IO::Error | Socket::Error | ::OpenSSL::SSL::Error
+          raise UnknownSyncError.new("Google Calendar 网络/TLS 请求失败（#{method}）：#{ex.message}", "network_error")
+        rescue ex : ArgumentError
+          raise UnknownSyncError.new("Google Calendar 请求参数非法（#{method}）：#{ex.message}", "invalid_request")
         end
 
         private def resolve_auth_header : String?
           token = if provider = @token_provider
-                    provider.call
+                    begin
+                      provider.call
+                    rescue ex : SyncError
+                      raise ex
+                    rescue ex : Exception
+                      raise UnknownSyncError.new("Google Calendar token_provider 获取凭据失败：#{ex.message}", "token_provider_error")
+                    end
                   else
                     @bearer_token
                   end
           return if token.nil? || token.empty?
+          if contains_control_chars?(token)
+            raise UnknownSyncError.new("Google Calendar OAuth 凭据包含非法控制字符", "invalid_auth_header")
+          end
           "Bearer #{token}"
         end
 
@@ -784,11 +858,19 @@ module Sebas
 
         private def rate_limited_body?(body : String) : Bool
           return false if body.strip.empty?
-          parsed = ::JSON.parse(body)
-          if errs = parsed.dig?("error", "errors").try(&.as_a?)
+          parsed_hash = ::JSON.parse(body).as_h?
+          return false if parsed_hash.nil?
+          error_hash = parsed_hash["error"]?.try(&.as_h?)
+          return false if error_hash.nil?
+
+          return true if error_hash["status"]?.try(&.as_s?) == "RESOURCE_EXHAUSTED"
+          if errs = error_hash["errors"]?.try(&.as_a?)
             return errs.any? do |err_entry|
-              reason = err_entry["reason"]?.try(&.as_s?)
-              reason && RATE_LIMIT_REASONS.includes?(reason)
+              entry_hash = err_entry.as_h?
+              next false if entry_hash.nil?
+              domain = entry_hash["domain"]?.try(&.as_s?)
+              reason = entry_hash["reason"]?.try(&.as_s?)
+              domain == "usageLimits" || (reason && RATE_LIMIT_REASONS.includes?(reason))
             end
           end
           false
@@ -807,9 +889,12 @@ module Sebas
         end
 
         private def watch_renewal_required?(row : ::Sebas::Platform::Store::ExternalCollectionRow, now : Time) : Bool
-          return true if row.watch_id.nil? || row.watch_resource_id.nil? || row.watch_expiration.nil?
+          watch_id = row.watch_id
+          watch_rid = row.watch_resource_id
           exp = row.watch_expiration
-          return true if exp.nil? || exp.empty?
+          return true if watch_id.nil? || watch_id.strip.empty?
+          return true if watch_rid.nil? || watch_rid.strip.empty?
+          return true if exp.nil? || exp.strip.empty?
           Time.parse_rfc3339(exp) <= now
         rescue Time::Format::Error
           true
@@ -827,7 +912,7 @@ module Sebas
             return Time.unix_ms(ms).to_utc.to_rfc3339
           end
           Time.parse_rfc3339(trimmed).to_utc.to_rfc3339
-        rescue Time::Format::Error
+        rescue Time::Format::Error | ArgumentError
           nil
         end
 

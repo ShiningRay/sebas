@@ -562,6 +562,235 @@ module Sebas
           store.external_collection("google", ro_col.account_id, ro_col.collection_id).cursor_value.should be_nil
           store.close
         end
+
+        it "preserves recurring cancelled exceptions across full and delta sync, handles end:null, all-day exceptions, and second DST pass" do
+          store = google_spec_store("recurring-cancelled-and-edge-times")
+          col = google_primary_collection
+          scope = SyncScope.new("google:full:primary")
+
+          transport = RecordedGoogleTransport.new do |call|
+            if call.url.includes?("/users/me/calendarList/")
+              google_calendar_list_ok("primary@group.calendar.google.com", "reader")
+            elsif call.url.includes?("syncToken=tok-r1")
+              google_json_ok(<<-JSON)
+                {"nextSyncToken": "tok-r2",
+                 "items": [
+                  {"id": "series-1_20261221T090000Z", "iCalUID": "series-1@g",
+                   "recurringEventId": "series-1",
+                   "originalStartTime": {"dateTime": "2026-12-21T09:00:00Z"},
+                   "etag": "\\"rc-2\\"", "status": "cancelled"},
+                  {"id": "standalone-gone", "status": "cancelled"}
+                 ]}
+                JSON
+            elsif call.url.includes?("/events")
+              google_json_ok(<<-JSON)
+                {"nextSyncToken": "tok-r1",
+                 "items": [
+                  {"id": "series-1", "iCalUID": "series-1@g", "etag": "\\"s-1\\"", "status": "confirmed",
+                   "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO"],
+                   "start": {"dateTime": "2026-12-07T09:00:00Z"}, "end": null},
+                  {"id": "series-1_20261214T090000Z", "iCalUID": "series-1@g",
+                   "recurringEventId": "series-1",
+                   "originalStartTime": {"dateTime": "2026-12-14T09:00:00Z"},
+                   "etag": "\\"rc-1\\"", "status": "cancelled"},
+                  {"id": "series-allday_20261225", "iCalUID": "ad-series@g",
+                   "recurringEventId": "series-allday",
+                   "originalStartTime": {"date": "2026-12-25"},
+                   "etag": "\\"ad-ex\\"", "status": "confirmed",
+                   "start": {"date": "2026-12-26"}, "end": {"date": "2026-12-27"}},
+                  {"id": "dst-fall-second-pass", "iCalUID": "fall2@g", "etag": "\\"f2\\"", "status": "confirmed",
+                   "start": {"dateTime": "2026-11-01T01:30:00-05:00", "timeZone": "America/New_York"},
+                   "end": {"dateTime": "2026-11-01T02:00:00-05:00", "timeZone": "America/New_York"}},
+                  {"id": "naive-frac", "iCalUID": "nf@g", "etag": "\\"nf\\"", "status": "confirmed",
+                   "start": {"dateTime": "2026-12-10T08:00:00.250"}, "end": null},
+                  {"id": "standalone-gone", "iCalUID": "sg@g", "etag": "\\"sg\\"", "status": "confirmed",
+                   "start": {"dateTime": "2026-12-10T10:00:00Z"}, "end": {"dateTime": "2026-12-10T11:00:00Z"}},
+                  {"id": "already-cancelled-standalone", "status": "cancelled"}
+                 ]}
+                JSON
+            else
+              HttpResponse.new(404, {} of String => String, "{}")
+            end
+          end
+
+          adapter = GoogleCalendarAdapter.new(base_url: "https://calendar.example.test/calendar/v3", transport: transport)
+          engine = SyncEngine.new(store)
+
+          # 全量同步：普通 cancelled 跳过，但带 recurringEventId 的单次取消例外必须落库（busy=false + 保留完整原文）
+          full_report = engine.sync_collection(adapter, col, scope)
+          full_report.status.should eq("synced")
+          full_report.upserted_resources.should eq(6)
+
+          by_id = store.live_instances("google", col.account_id, col.collection_id)
+            .each_with_object({} of String => ::Sebas::Platform::Store::ExternalInstanceRow) { |row, map| map[row.resource_id] = row }
+
+          # end: null 不触发异常
+          by_id["series-1"].start_at.should eq("2026-12-07T09:00:00Z")
+          by_id["series-1"].end_at.should be_nil
+
+          # 全量单次取消例外三层身份与原文完整、busy=false
+          rc1 = by_id["series-1_20261214T090000Z"]
+          rc1.series_id.should eq("series-1")
+          rc1.original_recurrence_key.should eq("2026-12-14T09:00:00Z")
+          rc1.busy.should be_false
+          GoogleCalendarAdapter.extract_raw_extensions(
+            store.replay_external_raw("google", col.account_id, col.collection_id, "series-1_20261214T090000Z").raw_payload
+          ).status.should eq("cancelled")
+
+          # 全天重复例外 originalStartTime.date 保留
+          ad_ex = by_id["series-allday_20261225"]
+          ad_ex.series_id.should eq("series-allday")
+          ad_ex.original_recurrence_key.should eq("2026-12-25")
+          ad_ex.all_day.should be_true
+          ad_ex.wall_tz.should be_nil
+
+          # 秋季重复第二遍（-05:00）精确落 06:30:00Z 不漂移 1 小时且标 ambiguous_local_time
+          fall2 = by_id["dst-fall-second-pass"]
+          fall2.start_at.should eq("2026-11-01T06:30:00Z")
+          fall2.ambiguous_local_time.should be_true
+
+          # 无偏移带小数秒的本地时间按默认时区正常解析
+          by_id["naive-frac"].wall_start.should eq("2026-12-10T08:00:00")
+
+          # 增量同步：新的单次取消例外以 upsert 落库防展开复活，同时普通独立事件 cancelled 走墓碑删除
+          delta_report = engine.sync_collection(adapter, col, scope)
+          delta_report.status.should eq("synced")
+          delta_report.upserted_resources.should eq(1)
+          delta_report.deleted_resources.should eq(1)
+          rc2 = store.external_instance("google", col.account_id, col.collection_id,
+            "series-1_20261221T090000Z", "2026-12-21T09:00:00Z")
+          rc2.busy.should be_false
+          rc2.series_id.should eq("series-1")
+          store.external_resource?("google", col.account_id, col.collection_id, "standalone-gone").try(&.deleted_at).should_not be_nil
+          store.close
+        end
+
+        it "enforces URL/header safety, malformed JSON/timestamp resilience, 403 limit variants, 404 conflict, windowed & delta pagination guards" do
+          # 1) URL 校验：拒绝 userinfo / query / fragment / CRLF，且不泄露凭据
+          expect_raises(ArgumentError) { GoogleCalendarAdapter.new(base_url: "https://u:topsecret@calendar.example.test/v3") }
+          begin
+            GoogleCalendarAdapter.new(base_url: "https://u:topsecret@calendar.example.test/v3")
+          rescue ex : ArgumentError
+            ex.message.to_s.should_not contain("topsecret")
+          end
+          expect_raises(ArgumentError) { GoogleCalendarAdapter.new(base_url: "https://calendar.example.test/v3?a=1") }
+          expect_raises(ArgumentError) { GoogleCalendarAdapter.new(base_url: "https://calendar.example.test/v3#frag") }
+          expect_raises(ArgumentError) { GoogleCalendarAdapter.new(base_url: "https://calendar.example.test/v3\r\nX-Evil: 1") }
+
+          rw_col = google_primary_collection(access: "read_write")
+          ro_col = google_primary_collection(access: "read_only")
+
+          # 2) webhook_url 拒绝 userinfo 与 CRLF
+          dummy_adapter = GoogleCalendarAdapter.new(
+            base_url: "https://calendar.example.test/v3",
+            transport: RecordedGoogleTransport.new { |_call| google_json_ok("{}") }
+          )
+          expect_raises(ArgumentError) { dummy_adapter.register_watch(rw_col, "ch-u", "https://user:pw@hooks.example.test/cb") }
+          expect_raises(ArgumentError) { dummy_adapter.register_watch(rw_col, "ch-crlf", "https://hooks.example.test/cb\r\nX-Bad: 1") }
+          expect_raises(ConflictError) { dummy_adapter.check_conditional_write_precondition(rw_col, "ev-1", "\"v1\"\r\nX-Bad: 1") }
+
+          # 3) bearer_token CRLF 与 token_provider 抛异常均转为 UnknownSyncError（不穿透 SyncEngine）
+          crlf_adapter = GoogleCalendarAdapter.new(
+            base_url: "https://calendar.example.test/v3",
+            bearer_token: "tok\r\nX-Injected: 1",
+            transport: RecordedGoogleTransport.new { |_call| google_json_ok("{}") }
+          )
+          expect_raises(UnknownSyncError) { crlf_adapter.list_collections("acc") }
+
+          failing_provider_adapter = GoogleCalendarAdapter.new(
+            base_url: "https://calendar.example.test/v3",
+            token_provider: -> : String { raise "keyring locked" },
+            transport: RecordedGoogleTransport.new { |_call| google_json_ok("{}") }
+          )
+          expect_raises(UnknownSyncError) { failing_provider_adapter.list_collections("acc") }
+
+          # 4) 403 非对象 JSON / usageLimits / RESOURCE_EXHAUSTED、404 冲突、超界 watch expiration
+          case_mode = "non_obj_403"
+          edge_transport = RecordedGoogleTransport.new do |_call|
+            case case_mode
+            when "non_obj_403"
+              HttpResponse.new(403, {} of String => String, %(["Forbidden"]))
+            when "null_err_entry_403"
+              HttpResponse.new(403, {} of String => String, %({"error":{"errors":[null]}}))
+            when "usage_limits_403"
+              HttpResponse.new(403, {} of String => String, %({"error":{"errors":[{"domain":"usageLimits","reason":"calendarUsageLimitsExceeded"}]}}))
+            when "resource_exhausted_403"
+              HttpResponse.new(403, {} of String => String, %({"error":{"status":"RESOURCE_EXHAUSTED"}}))
+            when "not_found_404"
+              HttpResponse.new(404, {} of String => String, %({"error":{"code":404}}))
+            when "overflow_watch"
+              google_json_ok(%({"id":"ch-ov","resourceId":"res-ov","expiration":"9999999999999999"}))
+            when "windowed"
+              google_json_ok(%({"nextSyncToken":"must-ignore-in-window","items":[]}))
+            else
+              google_json_ok("{}")
+            end
+          end
+          edge_adapter = GoogleCalendarAdapter.new(base_url: "https://calendar.example.test/v3", transport: edge_transport)
+
+          expect_raises(AuthRevokedError) { edge_adapter.fetch_page(ro_col, SyncScope.new("s")) }
+          case_mode = "null_err_entry_403"
+          expect_raises(AuthRevokedError) { edge_adapter.fetch_page(ro_col, SyncScope.new("s")) }
+          case_mode = "usage_limits_403"
+          expect_raises(UnknownSyncError) { edge_adapter.fetch_page(ro_col, SyncScope.new("s")) }
+          case_mode = "resource_exhausted_403"
+          expect_raises(UnknownSyncError) { edge_adapter.fetch_page(ro_col, SyncScope.new("s")) }
+          case_mode = "not_found_404"
+          expect_raises(ConflictError) { edge_adapter.check_conditional_write_precondition(rw_col, "ev-gone", %("v1")) }
+          case_mode = "overflow_watch"
+          expect_raises(UnknownSyncError) { edge_adapter.register_watch(rw_col, "ch-ov", "https://hooks.example.test/cb") }
+
+          # 5) windowed 拉取带 timeMin/timeMax 且绝不返回 final_cursor
+          case_mode = "windowed"
+          win_scope = SyncScope.new("google:win", "2026-12-01T00:00:00Z", "2026-12-31T23:59:59Z")
+          win_page = edge_adapter.fetch_page(ro_col, win_scope)
+          win_page.final_cursor.should be_nil
+          edge_transport.calls.last.url.should contain("timeMin=")
+          edge_transport.calls.last.url.should contain("timeMax=")
+
+          # 6) 多页 fetch_delta 中途中断：不前推 next_cursor
+          store = google_spec_store("delta-mid-interrupt")
+          fail_delta_p2 = true
+          delta_transport = RecordedGoogleTransport.new do |call|
+            if call.url.includes?("/users/me/calendarList/")
+              google_calendar_list_ok("primary@group.calendar.google.com", "reader")
+            elsif call.url.includes?("syncToken=tok-d0") && call.url.includes?("pageToken=dp2")
+              raise IO::Error.new("delta p2 interrupted") if fail_delta_p2
+              google_json_ok(<<-JSON)
+                {"nextSyncToken": "tok-d1",
+                 "items": [
+                  {"id": "d-2", "iCalUID": "d2@g", "etag": "\\"d2\\"", "status": "confirmed",
+                   "start": {"dateTime": "2026-12-12T10:00:00Z"}, "end": {"dateTime": "2026-12-12T11:00:00Z"}}
+                 ]}
+                JSON
+            elsif call.url.includes?("syncToken=tok-d0")
+              google_json_ok(<<-JSON)
+                {"nextPageToken": "dp2", "nextSyncToken": "premature-delta-tok",
+                 "items": [
+                  {"id": "d-1", "iCalUID": "d1@g", "etag": "\\"d1\\"", "status": "confirmed",
+                   "start": {"dateTime": "2026-12-11T10:00:00Z"}, "end": {"dateTime": "2026-12-11T11:00:00Z"}}
+                 ]}
+                JSON
+            else
+              google_json_ok(%({"nextSyncToken": "tok-d0", "items": []}))
+            end
+          end
+          delta_adapter = GoogleCalendarAdapter.new(base_url: "https://calendar.example.test/v3", transport: delta_transport)
+          engine = SyncEngine.new(store)
+          engine.sync_collection(delta_adapter, ro_col, SyncScope.new("google:full:primary")).status.should eq("synced")
+
+          interrupted_delta = engine.sync_collection(delta_adapter, ro_col, SyncScope.new("google:full:primary"))
+          interrupted_delta.status.should eq("unknown")
+          interrupted_delta.cursor_advanced.should be_false
+          store.external_collection("google", ro_col.account_id, ro_col.collection_id).cursor_value.should eq("tok-d0")
+
+          fail_delta_p2 = false
+          ok_delta = engine.sync_collection(delta_adapter, ro_col, SyncScope.new("google:full:primary"))
+          ok_delta.status.should eq("synced")
+          ok_delta.cursor_advanced.should be_true
+          store.external_collection("google", ro_col.account_id, ro_col.collection_id).cursor_value.should eq("tok-d1")
+          store.close
+        end
       end
     end
   end
