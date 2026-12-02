@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- **修复 `Retry-After` 非有限或越界值抛 `OverflowError` 被吞成永久错误**（[#472](https://github.com/ShiningRay/sebas/issues/472)）：`HttpProvider.retry_after` 原对 `Infinity`/`inf`/`NaN`/`1e21` 等值调用 `Float#seconds` 抛 `OverflowError`，异常被 HTTP 层兜底 rescue 转成不可重试的 `provider response failed`，使本应重试并切备用的 429 变成直接失败。现只接受有限、非负且不超过一天（`MAX_RETRY_AFTER=86400s`）的秒数，HTTP 日期路径同样封顶，`OverflowError` 一并归为不可用；补回归覆盖七类异常输入与上界边界。
+
 - **LLM 有界重试与有序备用模型**：参考 OpenClaw/Hermes/Autobot，Provider 层对 408/409/425/429、5xx 和网络/超时错误按模型独立重试，默认三次，指数退避带抖动并识别 `Retry-After`；支持同 provider 与跨 provider `fallbacks`，跨厂商密钥从各自 vault 命名空间解析；认证/参数/本地响应错误不盲目重试，回退不重放工具流程且不改主模型；补配置校验、环回 HTTP 故障矩阵与设计文档。
 
 - **运行基准结果契约、生成器、环境元数据采集与验证器**（M6.6-WP1，[#351](https://github.com/ShiningRay/sebas/issues/351)）：新增 `bench/schema/result-v1.schema.json` 与 `bench/schema/run-config-v1.schema.json` 版本化 JSON schema；新增 `bench/lib/sebas_bench/`（`metadata.rb` 采集完整 40 位 commit/tree 状态/构建参数/Crystal 与 SQLite 版本/二进制与 lockfile SHA-256 及匿名系统后台负载，首批显式不采温度与电源、缺失标 `null` 并写原因；`validator.rb` 确定性校验结构、来源、dirty 构建禁入 `baseline`、污染三态禁 `clean: true` 及隐私红线拦截凭据/真实消息/进程命令行，不设 p95 或吞吐绝对数值门槛；`generator.rb` 摘要生成与仓库外逐事件 JSONL 原子落盘并保留最近 5 轮，禁止写进 `bench/results/`）；新增 `bench/bin/bench-gen`、`bench/bin/bench-verify`、`bench/examples/` 占位示例、`bench/results/README.md` 与 `bench/README.md`；`tools/tests/run.rb` 与 `tools/tests/README.md` 接入 `bench` 域并新增 `tools/tests/bench/` 离线契约与回归测试；同步回写 `docs/design/proposals/runtime-benchmark.md` §5。(#440)
