@@ -121,6 +121,9 @@ module Sebas
         # 模型 ID 因此不受影响）
         getter provider : String?
         getter provider_ref : String? # 兼容字段（#214 前旧写法），provider 缺省时才生效
+        # 有序备用模型；省略 provider 的条目继承主 provider，也可写跨 provider 引用。
+        getter fallbacks : Array(ModelRefConfig) = [] of ModelRefConfig
+        getter retry : RetryConfig = RetryConfig.new
         getter persona_file : String?
         getter api_key : String? # 遗留过渡（#214：新配置用 providers.<p>.api_key）；运行期即时抹除（迁 vault），见 Gateway#migrate_secrets
         # 迁移抹除入口（M4.2-WP4）：Gateway#migrate_secrets 把明文写入 vault
@@ -137,6 +140,22 @@ module Sebas
         # 缺省空数组；格式校验见 Loader#validate_agents（热更新先验后换复用同一校验）
         getter category : String?
         getter tags : Array(String) = [] of String
+      end
+
+      class ModelRefConfig
+        include YAML::Serializable
+        getter model : String
+        getter provider : String?
+      end
+
+      class RetryConfig
+        include YAML::Serializable
+        getter max_attempts : Int32 = 3
+        getter initial_delay_ms : Int32 = 1000
+        getter max_delay_ms : Int32 = 8000
+
+        def initialize(@max_attempts = 3, @initial_delay_ms = 1000, @max_delay_ms = 8000)
+        end
       end
 
       class MemoryConfig

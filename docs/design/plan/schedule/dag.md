@@ -35,6 +35,7 @@ M7: WP0-1 → WP1-1 → WP1-2 → WP2-1
     M7.4: WP1 → WP2 → {WP3, WP4} → WP5 → M7.2-WP1（发版）
     外部前置：#411 → M7.3-WP1；#268 → M7.3-WP2；#413 → M7.3-WP3
 M8: WP0-1 → WP1-1 → {WP1-2, WP1-4, WP1-5}；WP1-2 → WP1-3；{WP1-2, WP1-4, WP1-5} → WP2-1 → WP2-2
+    M8.3: WP1 → WP2 → {WP3, WP4 → WP5} → WP6 → WP7 → WP8 → WP9 → WP2-2（发版）
 ```
 
 自查：全部边单向、无回边、无跨期回依赖（M2–M8 包仅依赖本期或前期包），**无环**；M4 期边界串行、期内依赖详 A 节 M4 各包「依赖」字段；M5–M8 期内依赖详各 WBS 文件的「依赖」字段。
@@ -77,6 +78,8 @@ M8: WP0-1 → WP1-1 → {WP1-2, WP1-4, WP1-5}；WP1-2 → WP1-3；{WP1-2, WP1-4,
 详见 [m7-projection.md](../wbs/m7-projection.md) 与 [skill-sedimentation.md](../../proposals/skill-sedimentation.md)。
 
 2026-11-30 追加 M6.6（#349）：WP1 仅依赖 M5.1-WP1 #65 的迁移器；WP1→WP2→WP3→WP4；WP5/WP6/WP7 共同依赖 WP4，三者可并行，但全部进入 M6.4-WP1 #86 的发版前置。详见 [m6-runtime-benchmark.md](../wbs/m6-runtime-benchmark.md)。
+
+2026-12-02 追加 M8.3（#456）：边为 WP1 → WP2 → {WP3, WP4 → WP5} → WP6 → WP7 → WP8 → WP9；#144 增加 M8.3-WP9 为发版前置。M8.3 只依赖本期包，不引入跨期回依赖。
 
 M8 的企微/飞书/Slack 包只依赖本期 WP1，不引入跨期回依赖。[推演]
 

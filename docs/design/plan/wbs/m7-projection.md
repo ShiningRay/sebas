@@ -96,7 +96,7 @@
 
 ### M7.4 Skill 沉淀闭环——8.5–13.5 pd（2026-12-02 追加，#441）
 
-> 依据：[skill-sedimentation.md](../../proposals/skill-sedimentation.md) §4–§10。Maintainer 2026-12-02 勾选 Q1=A、Q2=A、Q3=A、Q4=A，裁决 accepted-design 并批准纳入 M7；M7 由 10 包 / 10–16.5 pd / 约 4 块扩为 15 包 / 18.5–30 pd / 约 7 块。
+> 依据：[skill-sedimentation.md](../../proposals/skill-sedimentation.md) §4–§10。Maintainer 2026-12-02 勾选 Q1=A、Q2=A、Q3=A、Q4=A，裁决 accepted-design 并批准纳入 M7；M7 由 10 包 / 10–16.5 pd / 约 4 块扩为 15 包 / 18.5–30 pd / 约 7 个串行执行块；理论工期 3.7–6 周，含溢出顺延按执行块口径约 7 周。
 
 **M7.4-WP1 技能库模型与生产接线**（1.5–2.5 pd，#447）
 - 目标：把静态 SKILL.md loader 真正接入 Agent 与 fork 生产链。

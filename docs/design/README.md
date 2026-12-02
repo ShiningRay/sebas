@@ -28,10 +28,11 @@
 - `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
 - 顶层四篇：首迭代、覆盖矩阵、外部依赖。
 
-## 提案 `proposals/`（25 篇）
+## 提案 `proposals/`（26 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
+| [mcp-protocol-support.md](proposals/mcp-protocol-support.md) | 377 | MCP 双向接入：Client/Server、stdio/Streamable HTTP、工具桥接与 OAuth 2.1 治理（#456 accepted，M8.3） |
 | [calendar-adapter-contract.md](proposals/calendar-adapter-contract.md) | — | 外部日历与 TODO 适配器契约、六类同步元数据、三值能力矩阵与隐私/失败语义（M6.0-WP1，#78） |
 | [runtime-benchmark.md](proposals/runtime-benchmark.md) | — | 运行性能基线：调度、持久化、恢复、容量与 fork/join（#349 accepted，M6.6） |
 | [fork-join-lifecycle.md](proposals/fork-join-lifecycle.md) | — | Fork/Join 分身生命周期：Join 即归档 + 归档/休眠/分身会话只读界面（#403 accepted，M6.7） |

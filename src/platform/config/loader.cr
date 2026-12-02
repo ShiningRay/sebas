@@ -170,10 +170,47 @@ module Sebas
           end
         end
 
+        private def validate_agent_resilience(config : Config, name : String, agent : AgentConfig,
+                                              errors : Array(String)) : Nil
+          retry_cfg = agent.retry
+          unless (1..10).covers?(retry_cfg.max_attempts)
+            errors << "agents.#{name}.retry.max_attempts must be 1..10 (got #{retry_cfg.max_attempts})"
+          end
+          unless (0..60_000).covers?(retry_cfg.initial_delay_ms)
+            errors << "agents.#{name}.retry.initial_delay_ms must be 0..60000 (got #{retry_cfg.initial_delay_ms})"
+          end
+          unless (1..60_000).covers?(retry_cfg.max_delay_ms)
+            errors << "agents.#{name}.retry.max_delay_ms must be 1..60000 (got #{retry_cfg.max_delay_ms})"
+          end
+          if retry_cfg.initial_delay_ms > retry_cfg.max_delay_ms
+            errors << "agents.#{name}.retry.initial_delay_ms must not exceed max_delay_ms"
+          end
+        end
+
+        private def validate_agent_fallbacks(config : Config, name : String, agent : AgentConfig,
+                                             errors : Array(String)) : Nil
+          primary_name = agent.provider || agent.provider_ref
+          primary_ref = primary_name ? "#{primary_name}/#{agent.model}" : agent.model
+          seen_models = Set(String).new
+          seen_models.add(primary_ref)
+          agent.fallbacks.each_with_index do |fallback, i|
+            tag = "agents.#{name}.fallbacks[#{i}]"
+            errors << "#{tag}.model must not be empty" if fallback.model.strip.empty?
+            provider_name = fallback.provider || primary_name
+            ref = provider_name ? "#{provider_name}/#{fallback.model}" : fallback.model
+            errors << "#{tag} duplicates the primary or an earlier fallback" unless seen_models.add?(ref)
+            if (explicit = fallback.provider) && !config.providers.has_key?(explicit)
+              errors << "#{tag}.provider '#{explicit}' references an undefined providers entry"
+            end
+          end
+        end
+
         private def validate_agents(config : Config, config_dir : Path?, errors : Array(String)) : Nil
           errors << "at least one agent must be defined" if config.agents.empty?
           config.agents.each do |name, agent|
             errors << "agents.#{name}.model must not be empty" if agent.model.strip.empty?
+            validate_agent_resilience(config, name, agent, errors)
+            validate_agent_fallbacks(config, name, agent, errors)
             # persona_file 悬空引用校验（M4.4-WP1：悬空引用报错可读）——
             # 相对路径基于实际配置文件目录解析（M5.0-WP3 sebas-home.md §2.2：
             # 校验与（未来）运行期读取共用同一基准）；nil config_dir = cwd（既有语义）
