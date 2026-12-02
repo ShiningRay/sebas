@@ -1,10 +1,9 @@
 # TUI Agent 视图与团队管理：Agent 主轴 + 三 Tab 主区（Proposal）
 
-> 状态：**Proposal**（2026-12-01 起草，2026-12-01 v2 修订并入 Today 视图与 Commitments 列表，待评审）。
+> 状态：**Proposal**（2026-12-01 起草，v2 并入 Today 视图与 Commitments 列表，2026-12-02 v3 按 review 修订状态规则、IPC 现状与日终改期，待评审）。
 > 关联：[tui-conversational-console.md](tui-conversational-console.md)（TUI 当前信息架构）、[fork-join-shadow-clone-positioning.md](fork-join-shadow-clone-positioning.md)（弱化 Session + 轻量 Agent 团队）、[fork-join-lifecycle.md](fork-join-lifecycle.md)（分身生命周期与 TUI 三分区）、[commitments-calendar-integration.md](commitments-calendar-integration.md)（Today 视图与持久意图）。
-> 前置依赖：#146–#149（Agent 分类与标签 + agents.list IPC，M4x 并行轨，已全部 closed）、#52（前台接待）、#53（注册双轨统一）、#54（模板库 + 角色卡）、#403（分身生命周期与 TUI 三分区，accepted-design）、#72（Today 六段视图纯函数 + 日终四操作，已 closed）、#74（commitments/today IPC 命令，已 closed）。
-> 本文职责：定义 TUI 从「Session 平铺」演进为「Agent 主轴 + 三 Tab 主区（Agent / Today / Commitments）」的信息架构、Agent 元数据展示、New Agent 向导、Today 六段视图与 Commitments 列表的 TUI 落地。
-> 实施 WBS 待本文评审通过后追加。
+> 前置依赖：#146–#149（Agent 分类与标签 + agents.list IPC，已 closed）、#52（前台接待）、#53（注册双轨统一）、#54（模板库 + 角色卡，已 closed）、#55（sessions 生命周期，已 closed）、#403（分身生命周期与 TUI 三分区，accepted-design；其 `sessions.list` 过滤与 `sessions.read` 归档回放属提案，WP2 未开工）、#72（Today 六段视图 + 日终四操作，已 closed）、#74（commitments/today IPC，已 closed）。
+> 本文职责：定义 TUI 从「Session 平铺」演进为「Agent 主轴 + 三 Tab 主区」的信息架构、Agent 元数据展示、New Agent 向导、Today 六段视图与 Commitments 列表的 TUI 落地。新增 IPC/命令范围：`agents.create`、`agents.update`、`sessions.list` 过滤扩展（§4.2）。实施 WBS 待评审通过后追加。
 
 ## 1. 问题与核心判断
 
@@ -16,35 +15,20 @@
 
 ### 1.2 与设计理念的偏差
 
-[fork-join-shadow-clone-positioning.md](fork-join-shadow-clone-positioning.md) 三根轴：
+[fork-join-shadow-clone-positioning.md](fork-join-shadow-clone-positioning.md) 三根轴：① 弱化 Session（用户面对常驻 Agent）→ ⚠️ 未落地；② 轻量 Agent 团队（快速创建）→ ❌ 未落地；③ Fork/Join 影分身 → ✅ #403 已补。
 
-| 轴 | 定位 | 当前 TUI 体现 |
-|---|---|---|
-| ① 弱化 Session | 用户面对常驻 Agent，不是新会话 | ⚠️ 未落地 |
-| ② 轻量 Agent 团队 | 快速创建形成团队 | ❌ 未落地 |
-| ③ Fork/Join 影分身 | 任务结束回写本体 | ✅ #403 已补 |
-
-**[commitments-calendar-integration.md](commitments-calendar-integration.md) 的 Today 六段视图**是 Sebas 日历的「用户产品层」：
-
-> 产品目标不是把日历塞满，而是维持一个**现实、可调整、可信任的计划**：保存意图 → 在合适的时间或条件下醒来 → 获取最新上下文 → 决定静默、提醒或行动 → 跟进到结果明确。
-
-后端 #72 / #74 已交付 `today.view` / `commitments.list` IPC，**但 TUI 没有消费入口**。这是另一个真空洞。
+**[commitments-calendar-integration.md](commitments-calendar-integration.md) 的 Today 六段视图**是 Sebas 日历的「用户产品层」：现实、可调整、可信任的计划——保存意图 → 适时醒来 → 获取最新上下文 → 决定静默、提醒或行动 → 跟进到结果明确。后端 #72 / #74 已交付 `today.view` / `commitments.list` IPC，**但 TUI 没有消费入口**。这是另一个真空洞。
 
 ### 1.3 核心判断
 
 > **TUI 的左栏应该是「Agent 列表」，不是「Session 列表」。主区应该是三 Tab：Agent（元数据 + Session 列表）/ Today（六段视图）/ Commitments（持久意图列表）。用户面对的单位是 Agent 与其承诺，不是 Session。**
 
-这带来四个变化：
-
-1. **Agent 是一等界面元素**：独立的元数据展示
-2. **Session 折叠**：在 Agent Tab 下显示
-3. **Today 视图进入主区**：作为独立 Tab，承载 Sebas 日历的用户产品层
-4. **Commitments 列表进入主区**：作为独立 Tab，承载持久意图的查询与状态呈现
+这带来四个变化：**Agent 是一等界面元素**（独立元数据展示）；**Session 折叠**在 Agent Tab 下；**Today 视图进入主区**作为独立 Tab，承载 Sebas 日历的用户产品层；**Commitments 列表进入主区**，承载持久意图的查询与状态呈现。
 
 ## 2. 设计原则
 
 1. **Agent 是用户心智模型**：用户想的是「跟 main 聊聊」「让 coder 看下这段代码」，不是「打开一个 session」。
-2. **Session 是触达细节**：同一 Agent 在 TUI/email/telegram 的多个会话，是 Agent 的多个触达通道。
+2. **Session 是触达细节**：同一 Agent 在 TUI/email/telegram 的多个会话是其多个触达通道。
 3. **Today 是有限承诺场**：不是日历格、不是逾期堆积，是「今日主动选择的承诺 + 容量缺口 + Inbox」。
 4. **Commitments 是持久意图的查询面**：列表 + 状态过滤 + 进入详情，不做新创建（创建走对话 / 捕获话术）。
 5. **零 binding 的语义不变**：无 binding 时仍显示 `Run sebas setup`，不进入可输入状态。
@@ -71,26 +55,26 @@
 
 快捷键：
 
-- `Tab`：隐藏/显示左栏
-- `Ctrl-T`：在主区三 Tab 间循环切换（Agent → Today → Commitments → Agent）
-- `↑` / `↓`：在左栏（Agent 列表）或主区当前 Tab 的列表项间移动
-- `Enter`：选中 / 进入
-- `Ctrl-N`：New Agent 向导（§3.6）
-- `Ctrl-E`：编辑 Agent 元数据（仅 Agent Tab，§3.4）
-- `Ctrl-A`：展开/折叠 Archived 区（Agent Tab 的 Session 列表内）
-- `Ctrl-D`：日终四操作入口（仅 Today Tab，§3.5）
+- `Tab` 左栏显隐；`Ctrl-T` 三 Tab 循环（Agent → Today → Commitments）
+- `↑` / `↓` 列表移动；`Enter` 选中 / 进入；`Esc` 取消编辑或回退
+- `Ctrl-N` New Agent 向导（§3.7）；`Ctrl-E` 编辑元数据（仅 Agent Tab，§3.4）
+- `Ctrl-A` 折叠/展开 Archived（Agent Tab）；`Ctrl-D` 日终四操作（仅 Today Tab，§3.5）
 
 ### 3.2 左栏：Agent 列表
 
-数据源：`agents.list` IPC（#148 已交付）。
+数据源：`agents.list` IPC（#148 已交付）取 id/category/tags；状态所需会话数据来自 `sessions.list` 过滤扩展（**新增**，§4.2）。
 
 每条 Agent 显示：
 
 - **agent_id**
-- **状态指示**：`[active]` / `[idle]` / `[dormant]` / `[empty]`（规则见 v1 §3.2）
+- **状态指示**：按该 agent 的 session 聚合判定，优先级 active > idle > dormant > empty
+  - `[active]`：存在 `status=active` 且 `last_active_at` 在 5 分钟内的 session
+  - `[idle]`：存在 `status=active` 的 session，但最近活动早于 5 分钟
+  - `[dormant]`：无 active session，但有 dormant / archived 记录
+  - `[empty]`：sessions 表中没有该 agent 的任何记录
 - **可选标签前缀**：tags 中的第一个非空 tag
 
-排序规则：状态优先级 > 最近活跃时间倒序 > agent_id 字典序。
+排序规则：状态优先级（active > idle > dormant > empty）> 该 agent 最近 `last_active_at` 倒序 > agent_id 字典序；`[empty]` 无活跃时间，排最后。
 
 ### 3.3 Agent Tab：元数据 + Session 列表
 
@@ -117,17 +101,12 @@ Sessions
 ```
 
 - 显示字段：session_key 短形式（省略 `agent:<agent_id>:` 前缀）、最近活跃时间、Fork 子会话缩进、Archived 折叠
-- 数据源：`sessions.list {agent_id, status: active|dormant}`（#403 §4.2 已扩展过滤参数）
+- 数据源：`sessions.list {agent_id, status}` 过滤扩展（**新增**，§4.2）。现状（`src/admin/ipc/server.cr:230`）忽略请求字段、返回全部 transcript 键字符串，**不支持 agent_id / status 过滤**；本 Tab 依赖 §4.2 的扩展
 - 选中具体 Session 进入对话视图（即 #403 §5.2 的归档只读模式 / #52 的对话流模式）
 
 ### 3.4 Agent Tab：元数据编辑模式
 
-`Ctrl-E` 进入编辑模式：
-
-- 可改字段：`display_name` / `model` / `tags` / `persona_file`
-- 不可改字段：`agent_id`（创建后固定）
-- 保存动作：调 `agents.update` IPC（**新增**，§4.2）
-- 取消：`Esc` 回退只读
+`Ctrl-E` 进入编辑模式：可改 `display_name` / `model` / `tags` / `persona_file`；不可改 `agent_id`（创建后固定）；保存调 `agents.update`（**新增**，§4.2）；`Esc` 回退只读。
 
 ### 3.5 Today Tab：六段视图
 
@@ -180,12 +159,17 @@ Today · 2026-12-01 (周一)
 ┌─ Day End ───────────────────────────────┐
 │ 对象：▸ 写 v0.5.0 设计稿                 │
 │ 操作：[C]完成 [R]改期 [N]缩范围 [T]退Inbox│
+│ 新计划时间（R 必填，RFC3339）：> _        │
 │ 原因（可选）：> _                        │
 │              [Confirm]  [Cancel]         │
 └──────────────────────────────────────────┘
 ```
 
-调 `today.dayend` IPC（#74 已交付），后端写 `commitment_transitions` 表（#72 已交付）留延期历史。
+调 `today.dayend {id, op, new_planned_at?, reason?}` IPC（#74 已交付），后端写 `commitment_transitions` 表（#72 已交付）留延期历史。
+
+- **R 改期**：`new_planned_at` 必填，RFC3339（如 `2026-12-03T10:00:00+08:00`），原样传入 `today.dayend`；store 层 `day_end_operation!` 对 reschedule 缺该值时直接拒绝（返回 409）。本提案不引入「固定顺延 N 天」等自动规则，时间一律由用户输入
+- **改期拒绝面**：overdue 承诺（#72 T25：改期须新开承诺）与 `due_wall` 墙钟承诺（首版不支持）在 store 层 fail-closed，TUI 在选中这类对象时禁用 `[R]` 并提示原因
+- **C/N/T**：`new_planned_at` 留空；op 分别传 `complete` / `narrow` / `to_inbox`（narrow 可另带 `completion_condition`）
 
 **不做 WorkSession 的 TUI Pin 入口**：Pin 是写外部日历的动作（M7 受控投影范围），不在本期。
 
@@ -246,7 +230,8 @@ Filter: [all] [active] [waiting] [dormant] [at_risk] [overdue]
 
 规则：
 
-- **模板列表来源**：#54 `AgentRegistry.list_templates`
+- **模板列表来源**：`templates.list` IPC（M4.4-WP4 已交付，读匿名，返回 `{"templates": [...]}`）：内容为 `AgentRegistry.disk_ids`，即 agents 根目录下含 `SOUL.md` 的全部目录
+- **显示范围**：现有 API 不区分模板与普通 agent 目录，向导直接显示其全量，Step 1 标题注明「含已有 Agent（克隆其目录）」——`clone_from_template` 本就接受任意 agent 目录，语义自洽。若后续要只显示模板目录，需后端加模板目录约定（`templates/` 前缀或 `TEMPLATE` 元数据）并给 `templates.list` 增过滤参数；本期不做
 - **Agent ID 校验**：小写字母 + 数字 + 连字符，长度 1–64；冲突时提示改名
 - **创建动作**：调 `agents.create` IPC（**新增**，§4.2）
 - **创建完成**：自动选中新 Agent，主区切到 Agent Tab
@@ -255,14 +240,31 @@ Filter: [all] [active] [waiting] [dormant] [at_risk] [overdue]
 
 ### 4.1 复用既有 IPC
 
-- `agents.list`（#148 已交付）
-- `sessions.list {agent_id, status}`（#403 §4.2 已扩展）
-- `sessions.read {session_key, after_cursor}`（#403 §4.3 已扩展）
+- `agents.list`（#148 已交付，返回 id/category/tags）
+- `templates.list`（M4.4-WP4 已交付，读匿名，返回 `disk_ids`）
+- `sessions.read {session_key}`（M1 已交付；`after_cursor` 归档回放属 #403 §4.3 提案，**未实现**）
 - `today.view` / `today.dayend`（#74 已交付）
 - `commitments.list` / `commitments.get`（#74 已交付）
 - `checkpoints.list` / `deliveries.list`（#74 已交付）
 
 ### 4.2 新增 IPC
+
+#### `sessions.list` 过滤扩展（`agent_id` / `status`）
+
+现状（`src/admin/ipc/server.cr:230`、`src/platform/store/store.cr:794`）：`sessions.list` 忽略所有请求字段，返回 `store.session_keys`（`SELECT DISTINCT session_key FROM transcripts`）的字符串数组，无 agent、status、last_active_at 维度；`agent_id` 与 `status` 参数**尚未实现**。#403 §4.2 的设计（status/kind/include_archived）也仍是提案。
+
+本提案需要的最小扩展：
+
+```json
+{"type": "sessions.list", "id": "...", "agent_id": "main", "status": "active|dormant|archived"}
+```
+
+- **数据源改为 `sessions` 表**（#55 已交付）：`session_key / agent_id / kind / fork_id / status / last_active_at / created_at / archived_path`
+- **过滤**：`agent_id` 与 `status` 均可选，缺省全量；两者同时出现取交集
+- **返回**：条目对象（而非裸字符串），至少含 `session_key` / `agent_id` / `kind` / `status` / `last_active_at`；左栏状态聚合与 §3.3 列表都依赖这些字段
+- **兼容**：老客户端按字符串数组解析会破——返回形状变更须与 #403 的过滤扩展合并定稿，二选一：`{"sessions": [{...}]}` 新形状（推荐，一次改到位），或保留 `sessions` 字符串数组并另加 `entries` 对象数组
+- **排序**：`last_active_at` 倒序，TUI 侧再按 §3.2 规则二次聚合
+- **认证**：读命令匿名（同既有口径）
 
 #### `agents.create`
 
@@ -335,20 +337,16 @@ Today Tab 与 Commitments Tab 的实时刷新走**周期轮询**（建议 30 秒
 
 - Active / Fork running / Archived 折叠仍在，但显示位置在「Agent Tab 的 Session 列表」内
 - 左栏不再平铺 Session
+- 本文 §4.2 的 `sessions.list` 过滤扩展与 #403 §4.2 是同一块后端工作：本文只要 `agent_id` / `status` 最小集，#403 另有 `kind` / `include_archived`，落地时合并定稿一次实现
 - **评审通过后 #403 §5.1 需按本文回写**
 
 ### 5.3 与 [commitments-calendar-integration.md](commitments-calendar-integration.md) 的关系
 
-本文 §3.5 / §3.6 是该提案 §3.4（Today 与计划—执行—复盘）在 TUI 层的落地。
-
-- 六段顺序、Projection 临时性、容量缺口显式化均遵循该提案
-- 日终四操作复用 #72 的 `commitment_transitions` 表
-- 不做 WorkSession 的 TUI Pin 入口（M7 受控投影范围）
+本文 §3.5 / §3.6 是该提案 §3.4（Today 与计划—执行—复盘）在 TUI 层的落地：六段顺序、Projection 临时性、容量缺口显式化均遵循该提案；日终四操作复用 #72 的 `commitment_transitions` 表；不做 WorkSession 的 TUI Pin 入口（M7 受控投影范围）。
 
 ### 5.4 与 #52 前台接待的关系
 
-- 前台 Agent 在左栏显示为 `front-desk` 条目（tags 含 `front-desk`）
-- 选中该 Agent 后看到的是「待分配会话」列表
+前台 Agent 在左栏显示为 `front-desk` 条目（tags 含 `front-desk`），选中后看到「待分配会话」列表。
 
 ## 6. 非目标
 
@@ -371,29 +369,29 @@ Today Tab 与 Commitments Tab 的实时刷新走**周期轮询**（建议 30 秒
 - [ ] Agent Tab 的 Session 列表（含 Fork 子会话缩进、Archived 折叠）经评审确认
 - [ ] Today Tab 的六段视图与日终四操作经评审确认
 - [ ] Commitments Tab 的列表 + 过滤 + 详情视图经评审确认
-- [ ] New Agent 向导的最少 2 步流程经评审确认
-- [ ] `agents.create` / `agents.update` IPC 契约经评审确认
+- [ ] New Agent 向导的最少 2 步流程经评审确认（模板来源 `templates.list` 与显示范围方案经确认）
+- [ ] `agents.create` / `agents.update` / `sessions.list` 过滤扩展的 IPC 契约经评审确认
 - [ ] `agent.created` / `agent.updated` 事件的载荷与触发点经评审确认
 - [ ] 与 #403 §5.1 的回写点已列明
 - [ ] 与 #72/#74 的复用边界（Today 六段 / 日终四操作 / commitments.list）已列明
 
 ## 8. 风险
 
-1. **三 Tab 状态机复杂度**：从单一对话视图变为 Agent/Today/Commitments 三 Tab + 各 Tab 内的子状态（编辑模式 / 详情视图 / 过滤栏）。缓解：Tab 切换是顶层状态机，每个 Tab 内部状态独立管理，不交叉。
-2. **Today Tab 的数据新鲜度**：走轮询意味着用户可能看到过期数据。缓解：30 秒轮询 + `Ctrl-R` 手动刷新 + 顶部显示「最后更新于 X 秒前」。
-3. **空 Agent UX**：刚创建的 Agent 无 Session，主区只有元数据 + 空列表。需要明显的「开始对话」入口——在 Agent Tab 的 Session 列表底部显示「开始新对话（自动创建 Session）」。
-4. **Today Tab 的容量缺口交互**：超容量时显示四操作选项，但选择具体哪个 Commitment 走四操作需要进入 `Ctrl-D` 模态——UX 流是否顺畅需要在 WP 中细化。
-5. **与 #403 的合并成本**：#403 已 accepted-design 并拆 WP1–WP4，本提案落地时 #403 §5.1 需要重写。缓解：#403 的 WP4（TUI 三分区呈现）尚未开工，可在其开工前并入本提案的呈现规则。
+1. **三 Tab 状态机复杂度**：单一对话视图变为三 Tab + 各 Tab 内子状态（编辑模式 / 详情视图 / 过滤栏）。缓解：Tab 切换是顶层状态机，各 Tab 内部状态独立管理，不交叉。
+2. **Today Tab 的数据新鲜度**：轮询可能看到过期数据。缓解：30 秒轮询 + `Ctrl-R` 手动刷新 + 顶部显示「最后更新于 X 秒前」。
+3. **空 Agent UX**：新 Agent 无 Session，主区只有元数据 + 空列表。缓解：在 Session 列表底部显示「开始新对话（自动创建 Session）」。
+4. **Today Tab 的容量缺口交互**：超容量时显示四操作选项，但选中具体 Commitment 走四操作需进入 `Ctrl-D` 模态——UX 流需在 WP 中细化。
+5. **与 #403 的合并成本**：#403 已 accepted-design 并拆 WP1–WP4，本提案落地时 §5.1 需重写。缓解：#403 WP4（TUI 三分区呈现）尚未开工，可在其开工前并入本提案的呈现规则，其 §4.2 过滤扩展与本提案 §4.2 合并落地。
 
 ## 9. 后续工作
 
 - 本提案评审通过后，按 §3–§4 拆 WP：
-  - WP1：`agents.create` / `agents.update` IPC + 事件 + spec（0.5–1 pd）
-  - WP2：TUI 左栏重构（Agent 列表 + 排序 + 选择）+ spec（0.5–1 pd）
+  - WP1：`sessions.list` 过滤扩展 + `agents.create` / `agents.update` IPC + 事件 + spec（1–1.5 pd；与 #403 WP2 合并定稿）
+  - WP2：TUI 左栏重构（Agent 列表 + 状态聚合 + 排序 + 选择）+ spec（0.5–1 pd）
   - WP3：TUI Agent Tab（元数据展示 + 编辑模式 + Session 列表）+ spec（0.5–1 pd）
   - WP4：TUI Today Tab（六段视图 + 日终四操作模态 + 轮询）+ spec（1–1.5 pd）
   - WP5：TUI Commitments Tab（列表 + 过滤 + 详情视图）+ spec（0.5–1 pd）
   - WP6：New Agent 向导 + 端到端验收 + 文档回写（含 #403 §5.1 回写）+ spec（0.5 pd）
-- 合计估时 **3.5–6 pd**，归 **M7 主线（v0.5.0）**。
+- 合计估时 **4–6.5 pd**，归 **M7 主线（v0.5.0）**。
 - #403 §5.1 的回写并入本提案的 WP6。
 - 若 M7 主线容量不足，可将 WP5（Commitments Tab）推迟到 M8——该 Tab 只读，独立性强，不阻塞其他 WP。
