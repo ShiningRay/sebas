@@ -9,9 +9,7 @@
 
 ### 1.1 现状
 
-[TUI 提案 §6.1](tui-conversational-console.md) 当前左栏是 **Session 平铺**，主区为单一对对话流。
-
-[fork-join-lifecycle.md §5](fork-join-lifecycle.md)（已 accepted-design）补充了三分区（Active / Fork running / Archived 折叠），**仍以 Session 为主轴**。
+[TUI 提案 §6.1](tui-conversational-console.md) 当前左栏是 **Session 平铺**，主区为单一对对话流。[fork-join-lifecycle.md §5](fork-join-lifecycle.md)（已 accepted-design）补充了三分区（Active / Fork running / Archived 折叠），**仍以 Session 为主轴**。
 
 ### 1.2 与设计理念的偏差
 
@@ -55,10 +53,9 @@
 
 快捷键：
 
-- `Tab` 左栏显隐；`Ctrl-T` 三 Tab 循环（Agent → Today → Commitments）
-- `↑` / `↓` 列表移动；`Enter` 选中 / 进入；`Esc` 取消编辑或回退
-- `Ctrl-N` New Agent 向导（§3.7）；`Ctrl-E` 编辑元数据（仅 Agent Tab，§3.4）
-- `Ctrl-A` 折叠/展开 Archived（Agent Tab）；`Ctrl-D` 日终四操作（仅 Today Tab，§3.5）
+- `Tab` 左栏显隐；`Ctrl-T` 三 Tab 循环（Agent → Today → Commitments）；`↑` / `↓` 列表移动；`Enter` 选中 / 进入
+- `Esc` 取消编辑 / 回退；`Ctrl-N` New Agent 向导（§3.7）；`Ctrl-E` 编辑元数据（仅 Agent，§3.4）
+- `Ctrl-A` 折叠 Archived；`Ctrl-D` 日终四操作（仅 Today，§3.5）
 
 ### 3.2 左栏：Agent 列表
 
@@ -106,7 +103,7 @@ Sessions
 
 ### 3.4 Agent Tab：元数据编辑模式
 
-`Ctrl-E` 进入编辑模式：可改 `display_name` / `model` / `tags` / `persona_file`；不可改 `agent_id`（创建后固定）；保存调 `agents.update`（**新增**，§4.2）；`Esc` 回退只读。
+`Ctrl-E` 进入编辑模式：可改 `display_name` / `model` / `tags` / `persona_file`，不可改 `agent_id`；保存调 `agents.update`（**新增**，§4.2），`Esc` 回退只读。
 
 ### 3.5 Today Tab：六段视图
 
@@ -260,11 +257,17 @@ Filter: [all] [active] [waiting] [dormant] [at_risk] [overdue]
 ```
 
 - **数据源改为 `sessions` 表**（#55 已交付）：`session_key / agent_id / kind / fork_id / status / last_active_at / created_at / archived_path`
+- **范围差异**：`transcripts` 含全部写入过的会话；`sessions` 仅含经 `lifecycle.touch` 登记的会话（admission / hooks / collaboration 接线 / 前台）。subagent、fork 成员、未接线 collaboration 直投、sessions 上线前的存量键都不在表内——直接切换会让这些会话从 TUI 消失。
+- **选择：迁移回填 + 写路径补齐**（推荐），回填 `transcripts` 中缺 `sessions` 行的键：
+  - `agent_id` 取键第二段（同 `gateway_collaboration.cr:62`）；`kind` 由 channel 段映射（subagent / fork / collaboration → 同名，其余 user）
+  - `status=active`；`created_at` / `last_active_at` 取 MIN/MAX(created_at)；不可解析的键跳过并记 warn，不猜
+  - 写路径补齐：subagent / fork 成员 / collaboration 直投三个调用点补 `touch`，spec 断言新会话必进 sessions 表
+  - 验收：迁移后 `sessions.list` 覆盖迁移前的全部 `session_keys`
+- **兜底（不加迁移时）**：`sessions.list` 合并两源，缺行条目由 transcripts 聚合派生 `last_active_at` / `status`；缺点是派生状态与 `sessions.status` 双轨，仅在无法加迁移时采用。
 - **过滤**：`agent_id` 与 `status` 均可选，缺省全量；两者同时出现取交集
 - **返回**：条目对象（而非裸字符串），至少含 `session_key` / `agent_id` / `kind` / `status` / `last_active_at`；左栏状态聚合与 §3.3 列表都依赖这些字段
 - **兼容**：老客户端按字符串数组解析会破——返回形状变更须与 #403 的过滤扩展合并定稿，二选一：`{"sessions": [{...}]}` 新形状（推荐，一次改到位），或保留 `sessions` 字符串数组并另加 `entries` 对象数组
-- **排序**：`last_active_at` 倒序，TUI 侧再按 §3.2 规则二次聚合
-- **认证**：读命令匿名（同既有口径）
+- **排序**：`last_active_at` 倒序，TUI 侧再按 §3.2 规则二次聚合；读命令匿名（同既有口径）
 
 #### `agents.create`
 
@@ -386,7 +389,7 @@ Today Tab 与 Commitments Tab 的实时刷新走**周期轮询**（建议 30 秒
 ## 9. 后续工作
 
 - 本提案评审通过后，按 §3–§4 拆 WP：
-  - WP1：`sessions.list` 过滤扩展 + `agents.create` / `agents.update` IPC + 事件 + spec（1–1.5 pd；与 #403 WP2 合并定稿）
+  - WP1：`sessions.list` 过滤扩展 + `sessions` 回填迁移与写路径补齐 + `agents.create` / `agents.update` IPC + 事件 + spec（1–1.5 pd；与 #403 WP2 合并定稿）
   - WP2：TUI 左栏重构（Agent 列表 + 状态聚合 + 排序 + 选择）+ spec（0.5–1 pd）
   - WP3：TUI Agent Tab（元数据展示 + 编辑模式 + Session 列表）+ spec（0.5–1 pd）
   - WP4：TUI Today Tab（六段视图 + 日终四操作模态 + 轮询）+ spec（1–1.5 pd）
