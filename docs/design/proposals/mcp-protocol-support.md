@@ -1,10 +1,10 @@
 # MCP 协议支持：Sebas 作为 Client 与 Server 的双向接入
 
-> 状态：**draft**（2026-12-02 初稿，待评审）；本文不代表 accepted-design 或排期批准。
-> Tracking：[#456](https://github.com/ShiningRay/sebas/issues/456)。
-> 修订记录：2026-12-02 初稿。
-> 协议基线：MCP `2026-07-28` 稳定版；拟兼容 `2025-11-25` / `2025-06-18` 客户端。
-> 本文职责：定义 MCP 接入的架构、协议边界、安全治理与验收口径；WBS 与排期在批准后另立。
+> 状态：**accepted**（2026-12-02 定稿）；实现排期 M8，工作包见 [m8-channels.md](../plan/wbs/m8-channels.md) M8.3。
+> Tracking：[#456](https://github.com/ShiningRay/sebas/issues/456)；[裁决评论](https://github.com/ShiningRay/sebas/issues/456#issuecomment-7346370760)。
+> 修订记录：2026-12-02 初稿；2026-12-02 按六项建议裁决定稿并排入 M8。
+> 协议基线：MCP `2026-07-28` 稳定版；兼容 `2025-11-25` / `2025-06-18` 客户端。
+> 本文职责：定义 MCP 接入的架构、协议边界、安全治理与验收口径；WBS 与排期由 M8.3 工作包承载。
 
 ## 1. 背景与现状
 
@@ -355,14 +355,14 @@ MCP HTTP server 是 OAuth protected resource；授权服务器独立发现，Seb
 - 热更新不丢在途调用身份；新调用使用新 generation；删除 server 有界 drain。
 - macOS / Linux / Windows 三平台 spec、互操作冒烟与 release build 通过；未实测项明确登记。
 
-## 16. 待 Maintainer 裁决
+## 16. 已裁决问题
 
-1. **范围**：是否同时交付 Client 与 Server？建议同时交付，Server 默认关闭。
-2. **旧版兼容**：Client 是否同时支持 `2025-06-18`？建议支持，Server 首版只兼容 `2025-11-25`。
-3. **JSON Schema**：引入成熟 Crystal shard，还是实现受限 validator？建议先 spike，未知关键字 fail-closed。
-4. **OAuth 注册**：是否接受 CIMD？建议接受预注册 + CIMD，不做 Dynamic Client Registration。
-5. **资源暴露**：是否确认 resources/prompts 首版开放？建议协议层开放，默认 expose 列表为空。
-6. **MCP Apps / Tasks**：是否纳入首版？建议只做扩展点，不实现 UI 与 Tasks。
+1. **范围**：同时交付 Client 与 Server；Server 默认关闭。
+2. **旧版兼容**：Client 支持 `2026-07-28`、`2025-11-25` 与 `2025-06-18`；Server 首版兼容 `2026-07-28` 与 `2025-11-25`。
+3. **JSON Schema**：先在 M8.3-WP1 spike；无论选 shard 或受限 validator，未知关键字一律 fail-closed。
+4. **OAuth 注册**：支持预注册 client 与 CIMD；不做 Dynamic Client Registration。
+5. **资源暴露**：resources/prompts 协议层开放；默认 expose 列表为空。
+6. **MCP Apps / Tasks**：首版只预留扩展点，不实现 UI 与 Tasks。
 
 ## 17. 来源
 
