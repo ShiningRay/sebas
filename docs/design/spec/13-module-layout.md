@@ -59,7 +59,7 @@ src/orchestration/
   scheduler/               # persistent_scheduler.cr：持久调度器——窗口展开（稳定身份
                            # slot=inst:<utc>/gap:<wall>@<tz> 去重）、原子 claim、补跑策略
                            # skip/coalesce/catch_up（M5.1-WP3；替换进程内 cron 内存表）
-  calendar/                # 外部日历/TODO 只读同步层（M6.1–M6.2；契约 calendar-adapter-contract.md）：
+  calendar/                # 外部日历/TODO 只读同步与重估层（M6.1–M6.3；契约 calendar-adapter-contract.md）：
                            # adapter.cr：ReadOnlyCalendarAdapter 五操作抽象 + 11 项三值 CapabilityMatrix
                            # （禁全字段写与双向同步）；http_transport.cr：可注入 HTTP 传输抽象与 LiveHttpTransport；
                            # sync_engine.cr：全量→增量→410 清游标重建、观测域内差集删除、partial_failure/unknown
@@ -70,7 +70,9 @@ src/orchestration/
                            # 410 重建、watch 提示与过期重建、重复三层身份与原文无损、ETag 前提探测，M6.2-WP2；未真机验证标实验）；
                            # microsoft_graph_adapter.cr：Microsoft Graph v1.0 只读适配器（calendarView/delta 时间窗绑定、
                            # To Do 独立资源建模、Immutable ID、系列/场次/例外不按 iCalUId 归并、订阅过期重建与 ETag/changeKey 探测，
-                           # M6.2-WP3；未真机验证标实验）
+                           # M6.2-WP3；未真机验证标实验）；
+                           # revaluation.cr：外部变化→评估→重估链路（显式 ExternalLink 影响判定、准备窗与匿名忙碌容量重算、
+                           # 失效未投递提醒撤销、默认锁定与涉及他人必确认、「旧计划→新建议→原因」三段展示，M6.3-WP1）
   triggers/                # cron【A10】/ event / webhook / 账号生命周期事件
   approvals/               # 审批节点（超时 deny、无人值守 deny、hardline）
   ledger.cr                # append-only 事件账本 + 预算记账
