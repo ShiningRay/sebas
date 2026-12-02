@@ -5,7 +5,7 @@
 
 ## [Unreleased]
 
-- **批次阶段墙钟与单调时钟采样**（M6.6-WP2，[#352](https://github.com/ShiningRay/sebas/issues/352)）：迁移 v8 为 `session_batches` 追加可空 `dispatched_at`/`settled_at` 批次阶段墙钟（Queued→Running 同一 UPDATE 写 dispatched_at、Running→Done/Failed 既有收敛事务写 settled_at、Running→Queued 回退同语句清空二者并由重派重写，不新增每事件 UPDATE，仅作对账不作精确差值）；新增 `src/sessions/scheduling/stage_clock.cr` StageClock 单进程单调时钟域内存采样 API（admission/dispatch/settle 关联 run/scenario/event/batch/attempt，多次 attempt 分样本不覆盖，requeue 收口保留缺失原因，settle 早于 dispatch 判 clock_regression，跨进程样本禁精确差值，采样失败显式进 failures 不生成零延迟伪数据，measurement 投影对齐 result-v1）；SessionBatchRow 与批次查询透出墙钟列；SessionScheduler/Registry 可选 stage_clock 接线（默认 nil 零开销、独立于 SSE tap），覆盖 queue/debounce admission、派发、交接失败回退与收敛点。(#460)
+- **批次阶段墙钟与单调时钟采样**（M6.6-WP2，[#352](https://github.com/ShiningRay/sebas/issues/352)）：迁移 v8 为 `session_batches` 追加可空 `dispatched_at`/`settled_at` 批次阶段墙钟（Queued→Running 同一 UPDATE 写 dispatched_at、Running→Done/Failed 既有收敛事务写 settled_at、Running→Queued 回退同语句清空二者并由重派重写，不新增每事件 UPDATE，仅作对账不作精确差值）；新增 `src/sessions/scheduling/stage_clock.cr` StageClock 单进程单调时钟域内存采样 API（admission/dispatch/settle 关联 run/scenario/event/batch/attempt，多次 attempt 分样本不覆盖，requeue 收口保留缺失原因，dispatch 早于 admission 与 settle 早于 dispatch 均判 clock_regression，跨进程样本禁精确差值，采样失败显式进 failures 不生成零延迟伪数据，measurement 投影对齐 result-v1）；SessionBatchRow 与批次查询透出墙钟列；SessionScheduler/Registry 可选 stage_clock 接线（默认 nil 零开销、独立于 SSE tap），覆盖 queue/debounce admission、派发、交接失败回退与收敛点。(#460)
 
 - **LLM 有界重试与有序备用模型**：参考 OpenClaw/Hermes/Autobot，Provider 层对 408/409/425/429、5xx 和网络/超时错误按模型独立重试，默认三次，指数退避带抖动并识别 `Retry-After`；支持同 provider 与跨 provider `fallbacks`，跨厂商密钥从各自 vault 命名空间解析；认证/参数/本地响应错误不盲目重试，回退不重放工具流程且不改主模型；补配置校验、环回 HTTP 故障矩阵与设计文档。
 

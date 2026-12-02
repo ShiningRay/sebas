@@ -125,7 +125,7 @@ module Sebas
               Log.debug { "admission duplicate via pk guard (session=#{@session_key} event=#{env.event_id})" }
               return AdmissionReceipt.new(env.event_id, batch.batch_id, "duplicate", nil)
             end
-            sample_stage(&.record_admission(batch.batch_id, env.event_id))
+            sample_stage("admission", batch.batch_id, &.record_admission(batch.batch_id, env.event_id))
 
             # queue 模式：每消息独立批次，admit 成功后立即 seal（flush）并入队
             seal_and_queue(batch.batch_id, SealReason::Flush)
@@ -169,7 +169,7 @@ module Sebas
                     end
             settled = @store.settle_batch(batch_id, BatchStatus::Running, batch_to, moves)
             if settled
-              sample_stage(&.record_settle(batch_id, batch_to.to_s))
+              sample_stage("settle", batch_id, &.record_settle(batch_id, batch_to.to_s))
             else
               Log.warn { "stale completion callback ignored (session=#{@session_key} batch=#{batch_id})" }
             end
@@ -200,11 +200,19 @@ module Sebas
           nil # 事件不反噬调度主链
         end
 
-        private def sample_stage(&) : Nil
+        private def sample_stage(stage : String, batch_id : String, &) : Nil
           return unless clock = @stage_clock
-          yield clock
-        rescue
-          nil # 采样器外层防御隔离：绝不反噬调度主链
+          begin
+            yield clock
+          rescue ex
+            Log.warn(exception: ex) { "stage_clock sampling failed (session=#{@session_key} stage=#{stage} batch=#{batch_id})" }
+            begin
+              clock.record_failure("#{stage}_sampler_error", ex.message || ex.class.name,
+                batch_id: batch_id, stage: stage)
+            rescue err
+              Log.warn(exception: err) { "stage_clock record_failure fallback failed (session=#{@session_key} stage=#{stage} batch=#{batch_id})" }
+            end
+          end
         end
 
         def flush_all_buckets : Int32
@@ -247,7 +255,7 @@ module Sebas
             @running_batch = nil
             if @store.settle_batch(batch_id, BatchStatus::Running, BatchStatus::Failed,
                  [] of ::Sebas::Platform::Store::Store::MemberMove)
-              sample_stage(&.record_settle(batch_id, "failed"))
+              sample_stage("settle", batch_id, &.record_settle(batch_id, "failed"))
             end
             bump("completed")
             emit("batch.settled", {"session_key" => ::JSON::Any.new(@session_key),
@@ -307,7 +315,7 @@ module Sebas
             end
             @bucket_batch_ids[key] = batch.batch_id # 桶键 ↔ 批次行关联
           end
-          sample_stage(&.record_admission(persisted_batch_id, env.event_id))
+          sample_stage("admission", persisted_batch_id, &.record_admission(persisted_batch_id, env.event_id))
 
           now_ms = @clock.call
           acc = @buckets[key]? || BatchAccumulator.new(now_ms, now_ms, 0, 0)
@@ -427,7 +435,7 @@ module Sebas
           @store.transition_session_batch(batch_id, BatchStatus::Sealed, BatchStatus::Queued)
           @store.transition_batch_inputs(batch_id, InputStatus::Batched, InputStatus::Dispatched)
           return unless @store.transition_session_batch(batch_id, BatchStatus::Queued, BatchStatus::Running)
-          sample_stage(&.record_dispatch(batch_id))
+          sample_stage("dispatch", batch_id, &.record_dispatch(batch_id))
           @running_batch = batch_id
           bump("dispatched")
           emit("batch.started", {"session_key" => ::JSON::Any.new(@session_key),
@@ -442,7 +450,7 @@ module Sebas
             @running_batch = nil
             @store.settle_batch(batch_id, BatchStatus::Running, BatchStatus::Queued,
               [::Sebas::Platform::Store::Store::MemberMove.new(InputStatus::Dispatched, InputStatus::Batched, nil)])
-            sample_stage(&.record_requeue(batch_id, "dispatch_handoff_failed", ex.message || ex.class.name))
+            sample_stage("requeue", batch_id, &.record_requeue(batch_id, "dispatch_handoff_failed", ex.message || ex.class.name))
             return
           end
           batch_id

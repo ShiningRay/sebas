@@ -69,6 +69,13 @@ def stepped_clock(start_ms : Float64, step_ms : Float64)
   -> { current += step_ms; current }
 end
 
+# 模拟 StageClock 内部非读钟路径异常（验证 SessionScheduler#sample_stage 外层防御不静默吞错）
+class FaultyDispatchStageClock < ::Sebas::Sessions::Scheduling::StageClock
+  def record_dispatch(batch_id : String, cross_process : Bool = false) : Int32
+    raise "unexpected sampler bug on #{batch_id}"
+  end
+end
+
 module Sebas
   module Sessions
     module Scheduling
@@ -421,6 +428,20 @@ module Sebas
           fetch_stage_batch(store, r3.batch_id).status.should eq("done")
           broken_clock.failures.size.should eq(3)
           broken_clock.summary_projection["measured"].as_bool.should be_false
+
+          # StageClock 非读钟路径抛异常：外层 sample_stage 隔离主链且显式登记 failures（绝不静默吞错）
+          faulty_clock = FaultyDispatchStageClock.new("run-010", "faulty-sampler",
+            clock: stepped_clock(700.0, 5.0))
+          registry.stage_clock = faulty_clock
+          r4 = registry.admit(InputEnvelope.new("evt-d4", "sess-d", "email", "bob", 0_i64,
+            "2026-12-02T00:00:00Z", nil, "m4", stage_test_policy("queue")))
+          r4.status.should eq("accepted")
+          registry.batch_done("sess-d", r4.batch_id)
+          fetch_stage_batch(store, r4.batch_id).status.should eq("done")
+          faulty_clock.failures.any? do |failure|
+            failure.code == "dispatch_sampler_error" && failure.stage == "dispatch" &&
+              failure.message.includes?("unexpected sampler bug")
+          end.should be_true
           store.close
         end
       end
