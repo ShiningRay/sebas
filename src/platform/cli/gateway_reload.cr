@@ -44,11 +44,17 @@ module Sebas
             restart_required << "gateway.data_dir changed: database/vault paths are startup resources, restart required"
           end
 
-          # 先把新配置密钥迁入 vault/内存映射，再构建所有 provider；路由只计算不提交。
-          # 任一 provider/key 解析失败均不改池，组件准备完成后才统一提交。
-          migrate_secrets(new_config)
-          rebuilt_providers = new_config.agents.map do |name, agent|
-            {name, @provider_factory.call(agent, nil)}
+          # 先迁移密钥再构建 provider；迁移前快照，构建失败完整回滚密钥状态
+          # （CURRENT 由 ReloadManager 恢复）。路由只计算不提交。
+          snapshot = snapshot_secrets(new_config)
+          begin
+            migrate_secrets(new_config)
+            rebuilt_providers = new_config.agents.map do |name, agent|
+              {name, @provider_factory.call(agent, nil)}
+            end
+          rescue ex
+            restore_secrets(snapshot)
+            raise ex
           end
           rebuilt_rules = build_rules(new_config)
           # 协作防环上限（数据类热换，#185）：在途链路不变，下条投递按新值判

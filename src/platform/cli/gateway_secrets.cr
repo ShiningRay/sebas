@@ -79,11 +79,54 @@ module Sebas
         # 身份反查名字，注入 vault 解析 key（热更新换 @config 引用不依赖）。
         @agent_instances : Hash(String, Config::AgentConfig) = Hash(String, Config::AgentConfig).new
 
+        # 热更新失败回滚用：迁移前快照密钥映射与本次可能被覆盖的 vault 原值。
+        # 只保存内存中的 secret 值，不写日志、不落盘。
+        record SecretSnapshot,
+          provider_secrets : Hash(String, String),
+          agent_keys : Hash(String, String),
+          agent_instances : Hash(String, Config::AgentConfig),
+          vault_provider_keys : Hash(String, String?),
+          vault_agent_keys : Hash(String, String?)
+
+        def snapshot_secrets(config : Config::Config) : SecretSnapshot
+          provider_vault = {} of String => String?
+          config.providers.each_key do |name|
+            provider_vault[name] = vault.get("provider", name, "api_key")
+          end
+          agent_vault = {} of String => String?
+          config.agents.each_key do |name|
+            agent_vault[name] = vault.get("agent", name, "api_key")
+          end
+          SecretSnapshot.new(@provider_secrets.dup, @agent_keys.dup, @agent_instances.dup,
+            provider_vault, agent_vault)
+        end
+
+        # 失败路径：恢复内存映射与 vault 原值（原本不存在则删除本次写入）。
+        def restore_secrets(snapshot : SecretSnapshot) : Nil
+          @provider_secrets = snapshot.provider_secrets
+          @agent_keys = snapshot.agent_keys
+          @agent_instances = snapshot.agent_instances
+          snapshot.vault_provider_keys.each do |name, value|
+            if value
+              vault.set("provider", name, "api_key", value)
+            else
+              vault.delete("provider", name, "api_key")
+            end
+          end
+          snapshot.vault_agent_keys.each do |name, value|
+            if value
+              vault.set("agent", name, "api_key", value)
+            else
+              vault.delete("agent", name, "api_key")
+            end
+          end
+        end
+
         # 工厂包装：先按 provider 级密钥决议（provider > agent 遗留），注入
         # vault 解析 key（热更新换 @config 引用不依赖 @agent_instances 之外的状态）。
         def wire_secret_factory(original_factory : Proc(Config::AgentConfig, String?, Providers::Provider),
                                 resilient : Bool = false) : Proc(Config::AgentConfig, String?, Providers::Provider)
-          ->(agent : Config::AgentConfig, key : String?) {
+          ->(agent : Config::AgentConfig, key : String?) : Providers::Provider {
             if resilient
               GatewaySecrets.default_provider(agent, resolve_secret(agent) || key,
                 GatewaySecrets.fallback_keys_for(agent, @provider_secrets))

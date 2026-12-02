@@ -266,6 +266,56 @@ module Sebas
         gateway.shutdown
       end
 
+      it "reload 失败回滚密钥映射：旧式 agent key 在回滚后仍可解析" do
+        dir = gateway_tmp_dir("provider-resilient-reload-rollback")
+        yaml = <<-YAML
+          providers:
+            deepseek:
+              base_url: https://api.deepseek.com
+          agents:
+            main:
+              provider: deepseek
+              model: deepseek-chat
+              api_key: sk-legacy-keep
+          YAML
+        config_path = dir / "config.yaml"
+        File.write(config_path, yaml)
+        config = ::Sebas::Platform::Config::Loader.from_content(yaml)
+        gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir, config_path.to_s,
+          resilient_providers: true) do |_agent, _key|
+          raise "test factory must not replace production reliability assembly"
+        end
+        gateway.trigger_reload["accepted"].as_bool.should be_true
+        bad_yaml = <<-YAML
+          providers:
+            deepseek:
+              base_url: https://api.deepseek.com
+            anthropic:
+              base_url: https://api.anthropic.com/v1
+              protocol: anthropic
+          agents:
+            main:
+              provider: deepseek
+              model: deepseek-chat
+              api_key: sk-legacy-keep
+              fallbacks:
+                - { provider: anthropic, model: claude-sonnet-4 }
+          YAML
+        File.write(config_path, bad_yaml)
+        gateway.trigger_reload["accepted"].as_bool.should be_false
+
+        # 回滚后，旧 CURRENT 的 agent 仍能经生产解析路径拿到原 agent 级密钥。
+        old_agent = ::Sebas::Platform::Config::CURRENT.get.agents["main"]
+        factory = gateway.wire_secret_factory(->(_a : ::Sebas::Platform::Config::AgentConfig, _k : String?) {
+          raise "resilient path must not call original factory"
+        }, true)
+        rebuilt = factory.call(old_agent, nil)
+        rebuilt.as(::Sebas::Providers::ResilientProvider).model.should eq("deepseek-chat")
+        gateway.vault.get("agent", "main", "api_key").should eq("sk-legacy-keep")
+        gateway.vault.get("provider", "anthropic", "api_key").should be_nil
+        gateway.shutdown
+      end
+
       it "旧式主模型前缀下，省略 provider 的备用继承主 provider 与 key" do
         dir = gateway_tmp_dir("provider-legacy-resilient-fallback")
         yaml = <<-YAML
