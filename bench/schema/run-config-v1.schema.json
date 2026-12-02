@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ShiningRay/sebas/blob/main/bench/schema/run-config-v1.schema.json",
+  "title": "Sebas Runtime Benchmark Run Configuration (v1)",
+  "description": "可复现的运行基准场景配置契约（M6.6-WP1，#351）。配置入库以保证同参重跑与复算。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "scenario_id",
+    "name",
+    "kind",
+    "workload_mode",
+    "seed",
+    "sessions",
+    "active_sessions",
+    "execution_concurrency",
+    "message_bytes",
+    "distribution",
+    "retention_keep_last"
+  ],
+  "properties": {
+    "schema": { "const": 1 },
+    "scenario_id": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "kind": {
+      "type": "string",
+      "enum": ["admission_burst", "e2e_burst", "e2e_sustained", "recovery", "capacity_sweep", "fork_join", "example_placeholder"]
+    },
+    "workload_mode": { "type": "string", "enum": ["open_loop", "closed_loop"] },
+    "seed": { "type": "integer", "minimum": 0 },
+    "sessions": { "type": "integer", "minimum": 1 },
+    "active_sessions": { "type": "integer", "minimum": 1 },
+    "execution_concurrency": { "type": "integer", "minimum": 1 },
+    "burst_size": { "type": ["integer", "null"], "minimum": 1 },
+    "arrival_rate_msg_per_sec": { "type": ["number", "null"], "minimum": 0 },
+    "injection_window_ms": { "type": ["integer", "null"], "minimum": 0 },
+    "message_bytes": { "type": "integer", "minimum": 1 },
+    "warmup_seconds": { "type": "integer", "minimum": 0 },
+    "duration_seconds": { "type": ["integer", "null"], "minimum": 0 },
+    "distribution": { "type": "string", "minLength": 1 },
+    "retention_keep_last": { "const": 5 },
+    "description": { "type": ["string", "null"] }
+  }
+}

@@ -5,7 +5,7 @@ Agent 流程工具（`tools/`）的离线测试。全部 minitest + 标准库，
 ## 跑测试
 
 ```sh
-ruby tools/tests/run.rb                     # 全量（52 个文件）
+ruby tools/tests/run.rb                     # 全量（按目录自动发现）
 ruby tools/tests/run.rb docs                # 只跑一个域
 ruby tools/tests/run.rb --list              # 列出会跑的文件
 make agents-check                           # 等价于全量
@@ -22,6 +22,7 @@ make agents-check                           # 等价于全量
 
 | 目录 | 覆盖对象 |
 |---|---|
+| `bench/` | `bench/` 运行基准结果/配置契约、环境元数据采集、生成器、验证器与最近 5 轮样本保留（M6.6） |
 | `sebas_process/` | `tools/sebas-process` 的选卡（含 capacity）、依赖对账、证据闸、Verifier、终验、CLI、gateway PR/checks 读取 |
 | `workflows/` | `.github/workflows/*.yml` 与 `.github/actions/setup` 的契约、CodeRabbit advisory 配置、锚点抽取器、verify 汇总 |
 | `docs/` | `tools/check_docs.rb` 与文档示例一致性 |

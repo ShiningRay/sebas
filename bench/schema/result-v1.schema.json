@@ -1,0 +1,263 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ShiningRay/sebas/blob/main/bench/schema/result-v1.schema.json",
+  "title": "Sebas Runtime Benchmark Result Summary (v1)",
+  "description": "版本化运行性能基线结果摘要契约（M6.6-WP1，#351；契约 docs/design/proposals/runtime-benchmark.md §5）。仅校验结构、来源、正确性与环境字段，不设绝对延迟或吞吐门槛。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "run_id",
+    "classification",
+    "recorded_at",
+    "scenario",
+    "build",
+    "machine",
+    "load",
+    "measurement",
+    "summary",
+    "contamination",
+    "failures"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1,
+      "description": "结果契约主版本号（固定整数 1）"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "单次运行唯一标识"
+    },
+    "classification": {
+      "type": "string",
+      "enum": ["baseline", "ad_hoc"],
+      "description": "基线分类；build.tree_state=dirty 时仅允许 ad_hoc，禁止进入正式基线"
+    },
+    "recorded_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "摘要落盘 UTC RFC3339 时间戳"
+    },
+    "scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "kind", "workload_mode", "config_ref"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "kind": {
+          "type": "string",
+          "enum": ["admission_burst", "e2e_burst", "e2e_sustained", "recovery", "capacity_sweep", "fork_join", "example_placeholder"]
+        },
+        "workload_mode": { "type": "string", "enum": ["open_loop", "closed_loop"] },
+        "config_ref": { "type": "string", "minLength": 1 },
+        "description": { "type": ["string", "null"] }
+      }
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "git_commit",
+        "tree_state",
+        "build_flags",
+        "crystal_version",
+        "sqlite_version",
+        "binary_sha256",
+        "lockfile_sha256"
+      ],
+      "properties": {
+        "git_commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "tree_state": { "type": "string", "enum": ["clean", "dirty"] },
+        "build_flags": { "type": "array", "items": { "type": "string" } },
+        "crystal_version": { "type": "string", "minLength": 1 },
+        "sqlite_version": { "type": "string", "minLength": 1 },
+        "binary_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "binary_sha256_missing_reason": { "type": ["string", "null"] },
+        "lockfile_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "machine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host_alias",
+        "os",
+        "kernel",
+        "arch",
+        "cpu_model",
+        "logical_cores",
+        "memory_total_bytes",
+        "filesystem",
+        "runtime_mode",
+        "background_load",
+        "disallowed_probes_excluded"
+      ],
+      "properties": {
+        "host_alias": { "type": "string", "minLength": 1 },
+        "os": { "type": "string", "minLength": 1 },
+        "kernel": { "type": "string", "minLength": 1 },
+        "arch": { "type": "string", "minLength": 1 },
+        "cpu_model": { "type": ["string", "null"], "minLength": 1 },
+        "logical_cores": { "type": ["integer", "null"], "minimum": 1 },
+        "memory_total_bytes": { "type": ["integer", "null"], "minimum": 1 },
+        "filesystem": { "type": ["string", "null"], "minLength": 1 },
+        "runtime_mode": { "type": "string", "minLength": 1 },
+        "missing_fields": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        },
+        "background_load": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "load_avg_1m",
+            "load_avg_5m",
+            "load_avg_15m",
+            "cpu_busy_pct",
+            "memory_used_pct",
+            "sampling_window_ms",
+            "missing_fields"
+          ],
+          "properties": {
+            "load_avg_1m": { "type": ["number", "null"], "minimum": 0 },
+            "load_avg_5m": { "type": ["number", "null"], "minimum": 0 },
+            "load_avg_15m": { "type": ["number", "null"], "minimum": 0 },
+            "cpu_busy_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "memory_used_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "sampling_window_ms": { "type": ["integer", "null"], "minimum": 0 },
+            "missing_fields": {
+              "type": "object",
+              "additionalProperties": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "disallowed_probes_excluded": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["temperature", "power"],
+          "properties": {
+            "temperature": { "const": false },
+            "power": { "const": false }
+          }
+        }
+      }
+    },
+    "load": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sessions",
+        "active_sessions",
+        "execution_concurrency",
+        "arrival_rate_msg_per_sec",
+        "burst_size",
+        "message_bytes",
+        "injection_window_ms",
+        "distribution"
+      ],
+      "properties": {
+        "sessions": { "type": "integer", "minimum": 0 },
+        "active_sessions": { "type": "integer", "minimum": 0 },
+        "execution_concurrency": { "type": "integer", "minimum": 0 },
+        "arrival_rate_msg_per_sec": { "type": ["number", "null"], "minimum": 0 },
+        "burst_size": { "type": ["integer", "null"], "minimum": 0 },
+        "message_bytes": { "type": "integer", "minimum": 0 },
+        "injection_window_ms": { "type": ["integer", "null"], "minimum": 0 },
+        "distribution": { "type": "string", "minLength": 1 }
+      }
+    },
+    "measurement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "clock_domain",
+        "cross_process_merged",
+        "sample_retention_policy",
+        "raw_samples_in_git",
+        "event_sample_count",
+        "sampler_failures"
+      ],
+      "properties": {
+        "clock_domain": { "type": "string", "enum": ["monotonic_single_process", "cross_process_marked", "unmeasured"] },
+        "cross_process_merged": { "type": "boolean" },
+        "sample_retention_policy": { "const": "keep_last_5" },
+        "raw_samples_in_git": { "const": false },
+        "event_sample_count": { "type": "integer", "minimum": 0 },
+        "sampler_failures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {
+              "code": { "type": "string", "minLength": 1 },
+              "message": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "measured",
+        "correctness_passed",
+        "admitted",
+        "completed",
+        "rejected",
+        "errors",
+        "drain_time_ms",
+        "throughput_msg_per_sec",
+        "latency_ms"
+      ],
+      "properties": {
+        "measured": { "type": "boolean" },
+        "correctness_passed": { "type": "boolean" },
+        "admitted": { "type": ["integer", "null"], "minimum": 0 },
+        "completed": { "type": ["integer", "null"], "minimum": 0 },
+        "rejected": { "type": ["integer", "null"], "minimum": 0 },
+        "errors": { "type": ["integer", "null"], "minimum": 0 },
+        "drain_time_ms": { "type": ["number", "null"], "minimum": 0 },
+        "throughput_msg_per_sec": { "type": ["number", "null"], "minimum": 0 },
+        "latency_ms": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["p50", "p95", "p99", "max"],
+          "properties": {
+            "p50": { "type": ["number", "null"], "minimum": 0 },
+            "p95": { "type": ["number", "null"], "minimum": 0 },
+            "p99": { "type": ["number", "null"], "minimum": 0 },
+            "max": { "type": ["number", "null"], "minimum": 0 }
+          }
+        }
+      }
+    },
+    "contamination": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "reasons"],
+      "properties": {
+        "status": { "type": "string", "enum": ["not_observed", "suspected", "unmeasured"] },
+        "reasons": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "notes": { "type": ["string", "null"] }
+      }
+    },
+    "failures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "stage", "message"],
+        "properties": {
+          "code": { "type": "string", "minLength": 1 },
+          "stage": { "type": "string", "minLength": 1 },
+          "message": { "type": "string", "minLength": 1 },
+          "count": { "type": ["integer", "null"], "minimum": 1 }
+        }
+      }
+    }
+  }
+}

@@ -98,6 +98,8 @@ WP4 使用真实装配的 Scheduler/Registry、Pool、执行体、Store 与 Fake
 
 `verify` 只校验入库摘要的 schema、commit 与环境字段，不校验 p95、吞吐等性能数值，不设 CI 性能门禁。普通 PR 最多跑短小的确定性 harness 冒烟与 schema 测试；完整基线由固定机器手动运行。
 
+> **WP1 落位（#351）**：契约 schema 位于 `bench/schema/result-v1.schema.json` 与 `bench/schema/run-config-v1.schema.json`，生成器与验证器位于 `bench/lib/sebas_bench/` 及 `bench/bin/bench-gen`、`bench/bin/bench-verify`，正式基线摘要目录登记于 `bench/results/README.md`，使用说明见 `bench/README.md`，离线测试归 `tools/tests/bench/`。
+
 ### 5.1 最小结果结构
 
 ```json
