@@ -1,5 +1,6 @@
 require "json"
 require "../../platform/store/store"
+require "../../platform/time_semantics"
 require "../../log"
 require "../evaluator"
 require "./sync_engine"
@@ -309,7 +310,9 @@ module Sebas
 
           # 过期/未知/冲突/部分失败态或锁定项：绝不生成自动移动后的新时间，新建议保持原时间并显式要求确认
           degraded = degraded_status?(trigger.reconcile_status)
-          effective_new_due = (degraded || locked) ? commitment.due_at : (assessment.suggested_due_at || commitment.due_at)
+          revoked = trigger.reconcile_status == "revoked"
+          suppress_notification = degraded || revoked
+          effective_new_due = (suppress_notification || locked) ? commitment.due_at : (assessment.suggested_due_at || commitment.due_at)
           new_cap = compute_remaining_capacity_minutes(effective_new_due, now)
           suggested_plan = build_plan_snapshot(
             commitment, effective_new_due, sessions,
@@ -323,9 +326,10 @@ module Sebas
           requires_confirm = !confirm_reasons.empty?
 
           # 写入 Checkpoint 与至多 1 条去重通知（严禁改写 Commitment 或 WorkSession）；
-          # §6：stale/conflicted/partial_failure/unknown 暂缓自动发通知，保留已有待对账提醒。
+          # §6/§6.1：degraded 态保留既有待对账提醒；revoked 态已撤销该链路未投递提醒，
+          # 两者均不得再新建 scheduled Delivery，仅经 Proposal 与 Checkpoint 上报。
           context_ver = next_context_version(commitment.id)
-          notified = if degraded
+          notified = if suppress_notification
                        false
                      else
                        emit_proposal_notification(
@@ -337,10 +341,10 @@ module Sebas
             id: chk_id,
             commitment_id: commitment.id,
             reason: "external_change",
-            condition: degraded ? "needs_user" : "plan_invalidated",
+            condition: suppress_notification ? "needs_user" : "plan_invalidated",
             context_version: context_ver,
             result: notified ? "notified" : "action_required",
-            next_action: degraded ? "escalate" : "reschedule",
+            next_action: suppress_notification ? "escalate" : "reschedule",
             evaluated_at: evaluated_at
           ))
 
@@ -463,7 +467,7 @@ module Sebas
             check_prepare_window_pressure(commitment, ext_start, now, reasons)
             return {true, ext_start}
           end
-          if fact.all_day && (ws = fact.wall_start) && rescheduled_all_day?(commitment.due_at, ws)
+          if fact.all_day && (ws = fact.wall_start) && rescheduled_all_day?(commitment, ws)
             reasons << "关联外部全天日程日期变更为 #{ws}，原有准备提醒已失效"
             confirm_reasons << "外部全天日程改期需确认"
             return {true, nil}
@@ -575,23 +579,64 @@ module Sebas
         private def collect_busy_intervals(win_start : Time, win_end : Time) : Array(Tuple(Time, Time))
           intervals = [] of Tuple(Time, Time)
           @store.external_collections(enabled_only: true).each do |col|
+            col_loc = anchor_location(col.default_tz)
             @store.live_instances(col.provider, col.account_id, col.collection_id).each do |inst|
               next unless inst.busy == true
-              s_str = inst.start_at
-              e_str = inst.end_at
-              next if s_str.nil? || e_str.nil?
-              begin
-                s_t = ::Time.parse_rfc3339(s_str).to_utc
-                e_t = ::Time.parse_rfc3339(e_str).to_utc
+              if bounds = instance_busy_bounds(inst, col_loc)
+                s_t, e_t = bounds
                 next if e_t <= win_start || s_t >= win_end || e_t <= s_t
                 clipped_s = s_t < win_start ? win_start : s_t
                 clipped_e = e_t > win_end ? win_end : e_t
                 intervals << {clipped_s, clipped_e}
-              rescue Time::Format::Error
               end
             end
           end
           intervals
+        end
+
+        private def instance_busy_bounds(inst : ::Sebas::Platform::Store::ExternalInstanceRow,
+                                         col_loc : ::Time::Location) : Tuple(Time, Time)?
+          if inst.all_day
+            return all_day_busy_bounds(inst.wall_start, inst.wall_end, col_loc)
+          end
+          s_str = inst.start_at
+          e_str = inst.end_at
+          return if s_str.nil? || e_str.nil?
+          {::Time.parse_rfc3339(s_str).to_utc, ::Time.parse_rfc3339(e_str).to_utc}
+        rescue Time::Format::Error
+          nil
+        end
+
+        # 全天忙碌事件（all_day=true && busy=true，start_at=nil）：按集合 default_tz（兜底 UTC）
+        # 将 [wall_start, wall_end || next_day(wall_start)] 投影为精确 UTC 区间参与容量扣减
+        private def all_day_busy_bounds(wall_start : String?, wall_end : String?,
+                                        loc : ::Time::Location) : Tuple(Time, Time)?
+          start_date = parse_local_date(wall_start)
+          return if start_date.nil?
+          end_date = parse_local_date(wall_end) || ::Sebas::Platform::TimeSemantics.next_day(start_date)
+          end_date = ::Sebas::Platform::TimeSemantics.next_day(start_date) if end_date <= start_date
+          s_t = ::Sebas::Platform::TimeSemantics.day_anchor(start_date, loc).to_utc
+          e_t = ::Sebas::Platform::TimeSemantics.day_anchor(end_date, loc).to_utc
+          {s_t, e_t}
+        rescue ::Sebas::Platform::TimeSemantics::GapError | ArgumentError
+          nil
+        end
+
+        private def parse_local_date(raw : String?) : ::Sebas::Platform::TimeSemantics::LocalDate?
+          return if raw.nil?
+          match = raw.strip.match(/\A(\d{4})-(\d{2})-(\d{2})/)
+          return if match.nil?
+          date = ::Sebas::Platform::TimeSemantics::LocalDate.new(match[1].to_i, match[2].to_i, match[3].to_i)
+          lw = ::Sebas::Platform::TimeSemantics::LocalWall.new(date.year, date.month, date.day)
+          ::Sebas::Platform::TimeSemantics.valid_wall?(lw) ? date : nil
+        end
+
+        private def anchor_location(tz_name : String?) : ::Time::Location
+          trimmed = tz_name.try(&.strip)
+          return ::Time::Location::UTC if trimmed.nil? || trimmed.empty?
+          ::Time::Location.load(trimmed)
+        rescue ::Time::Location::InvalidLocationNameError | ::Time::Location::InvalidTimezoneOffsetError | ::Time::Location::InvalidTZDataError
+          ::Time::Location::UTC
         end
 
         private def merge_intervals(intervals : Array(Tuple(Time, Time))) : Array(Tuple(Time, Time))
@@ -635,8 +680,17 @@ module Sebas
 
         private def collect_mirror_facts(links : Array(::Sebas::Platform::Store::ExternalLinkRow),
                                          trigger : EvaluationTrigger) : Array(MirrorFact)
+          # 多条 ExternalLink 挂在同一 Commitment 时，优先聚焦本批次 trigger.changes 命中的资源，
+          # 避免未发生变化的另一条辅助链接误覆写 suggested_due；无资源级命中时回退全部非撤销链接。
+          active_links = links.reject { |link| link.sync_state == "revoked" && trigger.reconcile_status != "revoked" }
+          changed_keys = trigger.changes.map { |chg| {chg.provider, chg.account_id, chg.collection_id, chg.resource_id} }.to_set
+          matched = active_links.select do |link|
+            changed_keys.includes?({link.provider, link.account_id, link.collection_id, link.resource_id})
+          end
+          target_links = matched.empty? ? active_links : matched
+
           facts = [] of MirrorFact
-          links.each do |link|
+          target_links.each do |link|
             res = @store.external_resource?(link.provider, link.account_id, link.collection_id, link.resource_id)
             inst = @store.external_instance?(link.provider, link.account_id, link.collection_id,
               link.resource_id, link.original_recurrence_key)
@@ -669,13 +723,26 @@ module Sebas
           if raw_payload.lstrip.starts_with?('{')
             return inspect_json_raw_flags(raw_payload)
           end
-          # iCalendar (.ics) 按行探测，避免注释或自由文本误判
+          inspect_ics_raw_flags(raw_payload)
+        end
+
+        # iCalendar (.ics) 探测：严格跳过嵌套 VALARM 块且仅认 ATTENDEE（避免单人 ORGANIZER 误报）
+        private def inspect_ics_raw_flags(raw_payload : String) : NamedTuple(cancelled: Bool, involves_others: Bool)
           cancelled = false
           involves_others = false
+          in_valarm = false
           raw_payload.each_line(chomp: true) do |line|
             upper = line.strip.upcase
+            if upper == "BEGIN:VALARM"
+              in_valarm = true
+              next
+            elsif upper == "END:VALARM"
+              in_valarm = false
+              next
+            end
+            next if in_valarm
             cancelled = true if upper == "STATUS:CANCELLED"
-            involves_others = true if upper.starts_with?("ATTENDEE") || upper.starts_with?("ORGANIZER")
+            involves_others = true if upper.starts_with?("ATTENDEE")
           end
           {cancelled: cancelled, involves_others: involves_others}
         end
@@ -761,7 +828,11 @@ module Sebas
           old_due != new_start
         end
 
-        private def rescheduled_all_day?(old_due : String?, wall_start : String) : Bool
+        private def rescheduled_all_day?(commitment : ::Sebas::Platform::Store::CommitmentRow, wall_start : String) : Bool
+          if (dw = commitment.due_wall) && !dw.strip.empty?
+            return !dw.strip.starts_with?(wall_start)
+          end
+          old_due = commitment.due_at
           return true if old_due.nil? || old_due.strip.empty?
           !old_due.starts_with?(wall_start)
         end

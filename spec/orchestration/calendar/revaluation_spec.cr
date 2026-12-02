@@ -480,14 +480,138 @@ module Sebas
           stale_prop.suggested_plan.due_at.should eq("2026-12-10T10:00:00Z")
           stale_prop.revoked_delivery_ids.should be_empty
 
-          # 4) revoked 态：撤销未投递提醒但完整保留本地 Commitment
+          # 4) revoked 态：撤销未投递提醒且不新建 scheduled Delivery，完整保留本地 Commitment（§6.1）
           rep_rev = silent_pipeline.handle_trigger(EvaluationTrigger.new(
             batch_id: "b-revoked", occurred_at: t0.to_rfc3339, reconcile_status: "revoked",
             affected_subjects: [AffectedSubject.new("commitment", "cmt-cap", ["lnk-s"])],
             changes: [ExternalChangeSummary.new("google", "work-secret", "exec", "ev-same", "upsert")]
           ))
           rep_rev.revoked_deliveries.should eq(1)
+          rep_rev.proposals.first.notified.should be_false
+          store.pending_delivery_for("cmt-cap").should be_nil
+          store.pending_reminders_for("cmt-cap").should be_empty
           store.commitment("cmt-cap").state.should eq("ready")
+          store.close
+        end
+
+        it "deducts all-day busy events from capacity, compares all-day due_wall accurately, scopes multi-link changes, and isolates ICS VALARM" do
+          store = reval_store("allday-cap-and-multilink")
+          t0 = Time.utc(2026, 12, 10, 8, 0, 0)
+
+          # 1) 全天忙碌事件（start_at=nil, all_day=true, busy=true）准确扣减容量至 0
+          insert_reval_commitment(store, "cmt-ad", "2026-12-10T12:00:00Z", prepare_window: nil)
+          store.upsert_external_collection(::Sebas::Platform::Store::ExternalCollectionRow.new(
+            provider: "caldav", account_id: "c-1", collection_id: "/cal/work/", name: "Work",
+            collection_type: "calendar", access: "read_only", default_tz: "UTC",
+            declared_components: %(["VEVENT"]), delta_mode: "delta", privacy_profile: "busy_only",
+            sync_direction: "inbound_read_only", cursor_kind: nil, cursor_value: nil, cursor_scope: nil,
+            watch_id: nil, watch_resource_id: nil, watch_expiration: nil,
+            last_reconcile_status: "synced", last_reconciled_at: t0.to_rfc3339, enabled: true,
+            created_at: t0.to_rfc3339, updated_at: t0.to_rfc3339
+          ))
+          ics_single = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:solo-1\nORGANIZER:mailto:me@example.test\nBEGIN:VALARM\nACTION:EMAIL\nATTENDEE:mailto:alarm@example.test\nEND:VALARM\nEND:VEVENT\nEND:VCALENDAR\n"
+          raw_ics = RawSnapshot.build("text/calendar", ics_single)
+          store.upsert_external_resource_with_instances(
+            ::Sebas::Platform::Store::ExternalResourceRow.new(
+              provider: "caldav", account_id: "c-1", collection_id: "/cal/work/", resource_id: "allday-busy.ics",
+              resource_href: nil, etag: %("e1"), change_key: nil, sequence: nil, remote_updated_at: nil,
+              raw_content_type: raw_ics.content_type, raw_encoding: raw_ics.encoding, raw_payload: raw_ics.payload,
+              raw_sha256: raw_ics.sha256, raw_fetched_at: t0.to_rfc3339, deleted_at: nil,
+              created_at: t0.to_rfc3339, updated_at: t0.to_rfc3339
+            ),
+            [::Sebas::Platform::Store::ExternalInstanceRow.new(
+              provider: "caldav", account_id: "c-1", collection_id: "/cal/work/", resource_id: "allday-busy.ics",
+              original_recurrence_key: "", uid: "solo-1", series_id: nil, kind: "event", busy: true,
+              all_day: true, start_at: nil, end_at: nil, wall_start: "2026-12-10", wall_tz: nil,
+              todo_state: nil, ambiguous_local_time: false, deleted_at: nil,
+              created_at: t0.to_rfc3339, updated_at: t0.to_rfc3339, wall_end: "2026-12-11"
+            )]
+          )
+          link_commitment_to_mirror(store, "lnk-ad", "cmt-ad", "caldav", "c-1", "/cal/work/", "allday-busy.ics")
+
+          ws_need = [WorkSessionSnapshot.new("ws-ad", "cmt-ad", "2026-12-10T09:00:00Z", "2026-12-10T10:00:00Z", "proposed")]
+          pipeline = RevaluationPipeline.new(
+            store,
+            work_sessions_provider: ->(cid : String) { cid == "cmt-ad" ? ws_need : [] of WorkSessionSnapshot },
+            clock: -> { t0 }
+          )
+          rep_ad = pipeline.handle_trigger(EvaluationTrigger.new(
+            batch_id: "b-allday-cap", occurred_at: t0.to_rfc3339, reconcile_status: "synced",
+            affected_subjects: [AffectedSubject.new("commitment", "cmt-ad", ["lnk-ad"])],
+            changes: [ExternalChangeSummary.new("caldav", "c-1", "/cal/work/", "allday-busy.ics", "upsert")]
+          ))
+          prop_ad = rep_ad.proposals.first
+          prop_ad.old_plan.capacity_minutes_remaining.should eq(0_i64)
+          prop_ad.reasons.any?(&.includes?("可用容量不足")).should be_true
+          # VALARM 内 ATTENDEE 与单人 ORGANIZER 均不误报为涉及他人
+          prop_ad.confirmation_reasons.any?(&.includes?("涉及他人")).should be_false
+
+          # 2) 墙钟型 Commitment（due_wall 非空、due_at 为 nil）匹配全天 wall_start 不误判改期
+          store.insert_commitment(::Sebas::Platform::Store::CommitmentRow.new(
+            id: "cmt-wall", outcome: "东八区全天事件", source: "用户原话", owner: "user-1", state: "ready",
+            due_at: nil, prepare_window: nil, due_wall: "2026-12-11T00:00:00",
+            due_tz: "Asia/Shanghai", completion_condition: nil, followup_policy: nil, remind_policy: nil,
+            plan_version: 1, paused: false, missing_fields: nil, clarify_by: nil, next_wake_at: nil,
+            wake_anchor_stale: false, ambiguous_local_time: false,
+            created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z"
+          ))
+          raw_ad11 = RawSnapshot.build("application/json", %({"id":"ad-11"}))
+          store.upsert_external_resource_with_instances(
+            ::Sebas::Platform::Store::ExternalResourceRow.new(
+              provider: "caldav", account_id: "c-1", collection_id: "/cal/work/", resource_id: "ad-11",
+              resource_href: nil, etag: %("e2"), change_key: nil, sequence: nil, remote_updated_at: nil,
+              raw_content_type: raw_ad11.content_type, raw_encoding: raw_ad11.encoding, raw_payload: raw_ad11.payload,
+              raw_sha256: raw_ad11.sha256, raw_fetched_at: t0.to_rfc3339, deleted_at: nil,
+              created_at: t0.to_rfc3339, updated_at: t0.to_rfc3339
+            ),
+            [::Sebas::Platform::Store::ExternalInstanceRow.new(
+              provider: "caldav", account_id: "c-1", collection_id: "/cal/work/", resource_id: "ad-11",
+              original_recurrence_key: "", uid: "u-11", series_id: nil, kind: "event", busy: false,
+              all_day: true, start_at: nil, end_at: nil, wall_start: "2026-12-11", wall_tz: nil,
+              todo_state: nil, ambiguous_local_time: false, deleted_at: nil,
+              created_at: t0.to_rfc3339, updated_at: t0.to_rfc3339, wall_end: "2026-12-12"
+            )]
+          )
+          link_commitment_to_mirror(store, "lnk-wall", "cmt-wall", "caldav", "c-1", "/cal/work/", "ad-11")
+          rep_wall = pipeline.handle_trigger(EvaluationTrigger.new(
+            batch_id: "b-wall-same", occurred_at: t0.to_rfc3339, reconcile_status: "synced",
+            affected_subjects: [AffectedSubject.new("commitment", "cmt-wall", ["lnk-wall"])],
+            changes: [ExternalChangeSummary.new("caldav", "c-1", "/cal/work/", "ad-11", "upsert")]
+          ))
+          rep_wall.proposals.should be_empty
+          rep_wall.silent_commitments.should eq(["cmt-wall"])
+
+          # 3) 多条 ExternalLink 挂在同一 Commitment：仅聚焦本批次 trigger.changes 命中的变化资源
+          insert_reval_commitment(store, "cmt-multi", "2026-12-12T10:00:00Z", prepare_window: nil)
+          [{"res-changed", "2026-12-12T14:00:00Z", "2026-12-12T15:00:00Z"},
+           {"res-untouched", "2026-12-12T18:00:00Z", "2026-12-12T19:00:00Z"}].each do |rid, start_ts, end_ts|
+            raw_m = RawSnapshot.build("application/json", %({"id":"#{rid}"}))
+            store.upsert_external_resource_with_instances(
+              ::Sebas::Platform::Store::ExternalResourceRow.new(
+                provider: "caldav", account_id: "c-1", collection_id: "/cal/work/", resource_id: rid,
+                resource_href: nil, etag: %("em"), change_key: nil, sequence: nil, remote_updated_at: nil,
+                raw_content_type: raw_m.content_type, raw_encoding: raw_m.encoding, raw_payload: raw_m.payload,
+                raw_sha256: raw_m.sha256, raw_fetched_at: t0.to_rfc3339, deleted_at: nil,
+                created_at: t0.to_rfc3339, updated_at: t0.to_rfc3339
+              ),
+              [::Sebas::Platform::Store::ExternalInstanceRow.new(
+                provider: "caldav", account_id: "c-1", collection_id: "/cal/work/", resource_id: rid,
+                original_recurrence_key: "", uid: rid, series_id: nil, kind: "event", busy: false,
+                all_day: false, start_at: start_ts, end_at: end_ts, wall_start: nil, wall_tz: nil,
+                todo_state: nil, ambiguous_local_time: false, deleted_at: nil,
+                created_at: t0.to_rfc3339, updated_at: t0.to_rfc3339
+              )]
+            )
+          end
+          link_commitment_to_mirror(store, "lnk-m1", "cmt-multi", "caldav", "c-1", "/cal/work/", "res-changed")
+          link_commitment_to_mirror(store, "lnk-m2", "cmt-multi", "caldav", "c-1", "/cal/work/", "res-untouched")
+
+          rep_multi = pipeline.handle_trigger(EvaluationTrigger.new(
+            batch_id: "b-multi-1", occurred_at: t0.to_rfc3339, reconcile_status: "synced",
+            affected_subjects: [AffectedSubject.new("commitment", "cmt-multi", ["lnk-m1"])],
+            changes: [ExternalChangeSummary.new("caldav", "c-1", "/cal/work/", "res-changed", "upsert")]
+          ))
+          rep_multi.proposals.first.suggested_plan.due_at.should eq("2026-12-12T14:00:00Z")
           store.close
         end
       end
