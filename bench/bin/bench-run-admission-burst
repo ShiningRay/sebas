@@ -1,0 +1,148 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+# encoding: UTF-8
+
+require "json"
+require "optparse"
+require "open3"
+require "tmpdir"
+require "time"
+require_relative "../lib/sebas_bench"
+
+# M6.6-WP3 持久 admission 突发基线运行器：
+# 1. 校验 run-config-v1 配置；
+# 2. 执行 Crystal admission_burst_cli（或预编译 --runner-binary）获得真实 measurement/summary/failures 与逐事件 JSONL；
+# 3. 采集构建与匿名环境元数据，经 SebasBench::Generator.build_result 生成通过 result-v1 校验的摘要 JSON；
+# 4. 可选将摘要与逐事件 JSONL 原子落盘至仓库外 --artifacts-root 目录（保留最近 5 轮）。
+#
+# 退出码：0 = 正确性通过且摘要通过 schema 校验；1 = 正确性或校验失败；2 = 参数或环境用法错误。
+
+options = {
+  config: "bench/scenarios/admission-burst.json",
+  run_id: "admission-burst-#{Time.now.utc.strftime("%Y%m%dT%H%M%SZ")}",
+  output: nil,
+  artifacts_root: nil,
+  runner_binary: nil,
+  classification: nil,
+  host_alias: nil,
+  duplicate_probes: 5,
+  max_pending_batches: 64,
+  max_pending_bytes: 1_048_576,
+  expect_rejections: false,
+}
+
+begin
+  OptionParser.new do |opts|
+    opts.banner = "Usage: bench-run-admission-burst [options]"
+    opts.on("--config PATH", "Run config JSON path (default: bench/scenarios/admission-burst.json)") { |v| options[:config] = v }
+    opts.on("--run-id ID", "Unique run identifier") { |v| options[:run_id] = v }
+    opts.on("--output PATH", "Write validated result-v1 summary JSON to PATH") { |v| options[:output] = v }
+    opts.on("--artifacts-root DIR", "Out-of-repo directory for atomic summary + events.jsonl (keep last 5)") { |v| options[:artifacts_root] = v }
+    opts.on("--runner-binary PATH", "Optional prebuilt admission_burst_cli executable") { |v| options[:runner_binary] = v }
+    opts.on("--classification TYPE", "ad_hoc or baseline") { |v| options[:classification] = v }
+    opts.on("--host-alias NAME", "Host alias label") { |v| options[:host_alias] = v }
+    opts.on("--duplicate-probes N", Integer, "Duplicate event_id probe count (default: 5)") { |v| options[:duplicate_probes] = v }
+    opts.on("--max-pending-batches N", Integer, "Per-session max_pending_batches") { |v| options[:max_pending_batches] = v }
+    opts.on("--max-pending-bytes N", Integer, "Per-session max_pending_bytes") { |v| options[:max_pending_bytes] = v }
+    opts.on("--expect-rejections", "Allow expected capacity rejections") { options[:expect_rejections] = true }
+    opts.on("-h", "--help", "Show help") do
+      puts opts
+      exit 0
+    end
+  end.parse!
+rescue OptionParser::ParseError => e
+  warn "usage error: #{e.message}"
+  exit 2
+end
+
+repo_root = File.expand_path("../..", __dir__)
+config_path = File.expand_path(options[:config], Dir.pwd)
+unless File.file?(config_path)
+  warn "usage error: config file not found: #{config_path}"
+  exit 2
+end
+
+config = JSON.parse(File.read(config_path, encoding: "UTF-8"))
+cfg_check = SebasBench::Validator.validate_run_config(config)
+unless cfg_check.ok?
+  warn "config validation failed: #{cfg_check.errors.join("; ")}"
+  exit 2
+end
+
+config_ref = begin
+  rel = File.expand_path(config_path).sub(/\A#{Regexp.escape(File.expand_path(repo_root))}[\/\\]/, "")
+  rel == File.expand_path(config_path) ? File.basename(config_path) : rel.tr("\\", "/")
+end
+
+Dir.mktmpdir("sebas-wp3-run") do |tmpdir|
+  raw_out = File.join(tmpdir, "harness_raw.json")
+  events_out = File.join(tmpdir, "events.jsonl")
+
+  cli_args = [
+    "--config", config_path,
+    "--run-id", options[:run_id],
+    "--output", raw_out,
+    "--events-out", events_out,
+    "--duplicate-probes", options[:duplicate_probes].to_s,
+    "--max-pending-batches", options[:max_pending_batches].to_s,
+    "--max-pending-bytes", options[:max_pending_bytes].to_s,
+  ]
+  cli_args << "--expect-rejections" if options[:expect_rejections]
+
+  cmd = if options[:runner_binary]
+          [options[:runner_binary], *cli_args]
+        else
+          ["crystal", "run", File.join(repo_root, "bench/src/admission_burst_cli.cr"), "--", *cli_args]
+        end
+
+  _stdout, stderr, status = Open3.capture3(*cmd, chdir: repo_root)
+  if status.exitstatus == 2 || !File.file?(raw_out)
+    warn "harness execution failed (exit #{status.exitstatus}): #{stderr}"
+    exit 2
+  end
+
+  raw = JSON.parse(File.read(raw_out, encoding: "UTF-8"))
+  events_jsonl = File.file?(events_out) ? File.read(events_out, encoding: "UTF-8") : ""
+
+  scenario, load = SebasBench::Generator.from_run_config(config, config_ref: config_ref)
+  build = SebasBench::Metadata.collect_build(repo_root: repo_root, binary_path: options[:runner_binary])
+  machine = SebasBench::Metadata.collect_machine(host_alias: options[:host_alias])
+
+  summary_doc = SebasBench::Generator.build_result(
+    run_id: options[:run_id],
+    scenario: scenario,
+    build: build,
+    machine: machine,
+    load: load,
+    measurement: raw["measurement"],
+    summary: raw["summary"],
+    contamination: {
+      "status" => "unmeasured",
+      "reasons" => ["ad-hoc local runner without dedicated background-load baseline"],
+      "notes" => nil,
+    },
+    failures: raw["failures"] || [],
+    classification: options[:classification] || "ad_hoc"
+  )
+
+  if options[:artifacts_root]
+    artifact_res = SebasBench::Generator.write_run_artifacts(
+      artifacts_root: options[:artifacts_root],
+      run_id: options[:run_id],
+      summary_hash: summary_doc,
+      event_samples_jsonl: events_jsonl,
+      keep_last: config["retention_keep_last"] || SebasBench::Generator::DEFAULT_KEEP_LAST,
+      repo_root: repo_root
+    )
+    warn "artifacts written: #{artifact_res["run_dir"]}"
+  end
+
+  if options[:output]
+    SebasBench::Generator.atomic_write(options[:output], "#{JSON.pretty_generate(summary_doc)}\n")
+  else
+    puts JSON.pretty_generate(summary_doc)
+  end
+
+  passed = summary_doc.dig("summary", "correctness_passed") == true
+  exit(passed ? 0 : 1)
+end

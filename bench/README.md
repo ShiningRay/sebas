@@ -15,6 +15,9 @@
 | `bench/lib/sebas_bench/generator.rb` | 结果摘要生成器与仓库外逐事件样本原子落盘（最近 5 轮保留） |
 | `bench/bin/bench-gen` | 生成合契约摘要骨架（或落盘至仓库外产物目录） |
 | `bench/bin/bench-verify` | 校验摘要 JSON 或运行配置 JSON（退出码 `0` 通过 / `1` 拒绝 / `2` 用法错） |
+| `bench/bin/bench-run-admission-burst` | WP3（#353）持久 admission 突发基线运行器：跑真实 SQLite+Scheduler 并输出通过 `result-v1` 校验的摘要与逐事件 JSONL |
+| `bench/src/admission_burst_cli.cr` | WP3 独立 Crystal 突发 harness CLI 入口（不接入生产 `src/main.cr`） |
+| `bench/scenarios/admission-burst.json` | WP3 可复现持久 admission 突发场景配置（`open_loop`、固定 `seed`） |
 | `bench/examples/` | 类型占位示例配置与示例摘要（不含实测性能数字） |
 | `bench/results/` | 经验收的正式基线摘要目录（仅收 `clean` + `baseline`，逐事件样本不进 Git） |
 
@@ -33,7 +36,14 @@ ruby bench/bin/bench-gen \
   --config bench/examples/run-config.admission-burst.json \
   --output /tmp/bench-summary.json
 
-# 4. 运行离线单元测试
+# 4. 运行 WP3 持久 admission 突发基线（输出通过 result-v1 校验的摘要与仓库外逐事件 JSONL）
+ruby bench/bin/bench-run-admission-burst \
+  --config bench/scenarios/admission-burst.json \
+  --artifacts-root /tmp/sebas-bench-runs \
+  --output /tmp/admission-burst-summary.json
+ruby bench/bin/bench-verify /tmp/admission-burst-summary.json
+
+# 5. 运行离线单元测试
 ruby tools/tests/run.rb bench
 ```
 
