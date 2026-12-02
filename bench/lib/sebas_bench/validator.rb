@@ -8,11 +8,12 @@ require "time"
 #
 # 验收口径（docs/design/proposals/runtime-benchmark.md §5 与 #351）：
 # 1. 只检查结构、来源、正确性一致性、隐私边界与环境字段，绝不判断 p95 或吞吐数值门槛；
-# 2. commit、tree 状态、构建参数、Crystal/SQLite 版本、二进制与 lockfile 摘要缺失即拒绝；
+# 2. commit、tree 状态、构建参数、Crystal/SQLite 版本、二进制与 lockfile 摘要缺失即拒绝
+#    （正式基线拒绝 "unknown" 退化值）；
 # 3. dirty 构建只能标 ad_hoc，不能进入正式基线（baseline）；
 # 4. 污染状态仅允许 not_observed / suspected / unmeasured，禁止 clean 布尔字段；
-# 5. 采样缺失必须写 null 并附 missing_fields 原因；
-# 6. 拦截真实消息、凭据、token 与完整进程命令行字段或形态。
+# 5. 采样缺失必须写 null 并附白名单 missing_fields 原因；
+# 6. 拦截真实消息、凭据、token、本机绝对路径与完整进程命令行字段或形态。
 module SebasBench
   module Validator
     ValidationResult = Data.define(:ok, :errors, :schema, :classification) do
@@ -45,22 +46,31 @@ module SebasBench
     ALLOWED_CLOCK_DOMAINS = %w[monotonic_single_process cross_process_marked unmeasured].freeze
     ALLOWED_CONTAMINATION_STATUSES = %w[not_observed suspected unmeasured].freeze
 
+    MACHINE_NULLABLE_FIELDS = %w[cpu_model logical_cores memory_total_bytes filesystem].freeze
+    BG_NULLABLE_FIELDS = %w[
+      load_avg_1m load_avg_5m load_avg_15m cpu_busy_pct memory_used_pct sampling_window_ms
+    ].freeze
+
     HEX40 = /\A[0-9a-f]{40}\z/
     HEX64 = /\A[0-9a-f]{64}\z/
+    RFC3339_STRICT = /\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\z/
+    WINDOWS_DRIVE = /\A[A-Za-z]:/
 
-    # 禁存键名（非目标红线：不保存真实消息、凭据、token 或完整进程命令行）
+    # 禁存键名及其词段变体（非目标红线：不保存真实消息、凭据、token 或完整进程命令行）
     FORBIDDEN_KEYS = %w[
       cmdline command_line argv process_list processes
       password passwd api_key apikey token access_token refresh_token
       secret private_key authorization cookie raw_message message_body prompt
     ].freeze
 
+    FORBIDDEN_KEY_PATTERN = /(?:^|_)(?:cmdline|command_line|argv|process_list|password|passwd|api_key|apikey|token|secret|private_key|authorization|cookie|raw_message|message_body|prompt)(?:$|_)/
+
     SECRET_VALUE_PATTERNS = [
       /\bBearer\s+[A-Za-z0-9._~+\/-]{8,}=*/i,
-      /\bBasic\s+[A-Za-z0-9+\/]{12,}={0,2}\b/,
+      /\bBasic\s+[A-Za-z0-9+\/]{8,}={0,2}(?=\s|$|["',;\}])/,
       /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
       /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/,
-      /\bsk-[A-Za-z0-9_-]{16,}\b/,
+      /\bsk-(?:live-|test-|proj-|ant-api\d*-)?[A-Za-z0-9]{20,}\b/,
     ].freeze
 
     module_function
@@ -76,7 +86,7 @@ module SebasBench
       validate_schema_and_identity(data, mode, errors)
       validate_scenario(data["scenario"], errors)
       validate_build(data["build"], data["classification"], mode, errors)
-      validate_machine(data["machine"], errors)
+      validate_machine(data["machine"], data["classification"], mode, errors)
       validate_load(data["load"], errors)
       validate_measurement(data["measurement"], errors)
       validate_summary(data["summary"], data["classification"], mode, data["failures"], data["measurement"], errors)
@@ -128,6 +138,29 @@ module SebasBench
       errors << "distribution 必须为非空字符串" unless non_empty_string?(data["distribution"])
       errors << "retention_keep_last 必须为固定整数 5" unless data["retention_keep_last"] == 5
 
+      # 补齐 Schema 中 6 个可选字段的类型/下界校验，消除 Schema 与 Validator 漂移
+      if data.key?("burst_size") && !data["burst_size"].nil? && !pos_int?(data["burst_size"])
+        errors << "burst_size 必须为正整数或 null"
+      end
+      if data.key?("arrival_rate_msg_per_sec") && !data["arrival_rate_msg_per_sec"].nil? &&
+         !non_neg_number?(data["arrival_rate_msg_per_sec"])
+        errors << "arrival_rate_msg_per_sec 必须为非负数或 null"
+      end
+      if data.key?("injection_window_ms") && !data["injection_window_ms"].nil? &&
+         !non_neg_int?(data["injection_window_ms"])
+        errors << "injection_window_ms 必须为非负整数或 null"
+      end
+      if data.key?("warmup_seconds") && !non_neg_int?(data["warmup_seconds"])
+        errors << "warmup_seconds 必须为非负整数"
+      end
+      if data.key?("duration_seconds") && !data["duration_seconds"].nil? &&
+         !non_neg_int?(data["duration_seconds"])
+        errors << "duration_seconds 必须为非负整数或 null"
+      end
+      if data.key?("description") && !data["description"].nil? && !data["description"].is_a?(String)
+        errors << "description 必须为字符串或 null"
+      end
+
       scan_forbidden_privacy(data, "$", errors)
       ValidationResult.new(errors.empty?, errors, data["schema"], nil)
     end
@@ -152,8 +185,8 @@ module SebasBench
       end
 
       rec = data["recorded_at"]
-      if !non_empty_string?(rec)
-        errors << "recorded_at 必须为 RFC3339 时间戳"
+      if !non_empty_string?(rec) || !RFC3339_STRICT.match?(rec)
+        errors << "recorded_at 必须为带时区偏移或 Z 的 RFC3339 时间戳（收到 #{rec.inspect}）"
       else
         begin
           Time.iso8601(rec)
@@ -174,7 +207,16 @@ module SebasBench
       errors << "scenario.name 必须为非空字符串" unless non_empty_string?(sc["name"])
       errors << "scenario.kind 非法（#{sc["kind"].inspect}）" unless ALLOWED_SCENARIO_KINDS.include?(sc["kind"])
       errors << "scenario.workload_mode 必须为 open_loop 或 closed_loop" unless ALLOWED_WORKLOAD_MODES.include?(sc["workload_mode"])
-      errors << "scenario.config_ref 必须为非空字符串" unless non_empty_string?(sc["config_ref"])
+
+      ref = sc["config_ref"]
+      if !non_empty_string?(ref)
+        errors << "scenario.config_ref 必须为非空字符串"
+      elsif unsafe_relative_ref?(ref)
+        errors << "scenario.config_ref 必须为仓库相对路径（禁止绝对路径或 .. 穿越：#{ref.inspect}）"
+      end
+      if sc.key?("description") && !sc["description"].nil? && !sc["description"].is_a?(String)
+        errors << "scenario.description 必须为字符串或 null"
+      end
     end
 
     def validate_build(build, classification, mode, errors)
@@ -182,11 +224,15 @@ module SebasBench
         errors << "build 必须为 Object"
         return
       end
-      allowed = %w[
+      required = %w[
         git_commit tree_state build_flags crystal_version sqlite_version
-        binary_sha256 binary_sha256_missing_reason lockfile_sha256
+        binary_sha256 lockfile_sha256
       ]
+      allowed = required + %w[binary_sha256_missing_reason]
+      required.each { |k| errors << "build 缺少必填字段 #{k}" unless build.key?(k) }
       (build.keys - allowed).each { |k| errors << "build 存在未声明字段 #{k}" }
+
+      strict_baseline = classification == "baseline" || mode == :baseline
 
       commit = build["git_commit"]
       errors << "build.git_commit 必须为 40 位小写十六进制 SHA" unless commit.is_a?(String) && HEX40.match?(commit)
@@ -195,7 +241,7 @@ module SebasBench
       unless ALLOWED_TREE_STATES.include?(tree)
         errors << "build.tree_state 必须为 clean 或 dirty（收到 #{tree.inspect}）"
       end
-      if tree == "dirty" && (classification == "baseline" || mode == :baseline)
+      if tree == "dirty" && strict_baseline
         errors << "dirty 构建只能标 ad_hoc，不能进入正式基线（classification=#{classification.inspect}）"
       end
 
@@ -204,43 +250,69 @@ module SebasBench
         errors << "build.build_flags 必须为字符串数组"
       end
 
-      errors << "build.crystal_version 必须为非空字符串" unless non_empty_string?(build["crystal_version"])
-      errors << "build.sqlite_version 必须为非空字符串" unless non_empty_string?(build["sqlite_version"])
+      %w[crystal_version sqlite_version].each do |field|
+        val = build[field]
+        if !non_empty_string?(val)
+          errors << "build.#{field} 必须为非空字符串"
+        elsif strict_baseline && unknown_placeholder?(val)
+          errors << "正式基线禁止 build.#{field}=#{val.inspect}（工具链版本缺失）"
+        end
+      end
 
       lock_sha = build["lockfile_sha256"]
       errors << "build.lockfile_sha256 必须为 64 位小写 SHA-256" unless lock_sha.is_a?(String) && HEX64.match?(lock_sha)
 
-      bin_sha = build["binary_sha256"]
-      if bin_sha.nil?
-        if classification == "baseline" || mode == :baseline
-          errors << "正式基线必须提供 64 位 build.binary_sha256"
-        elsif !non_empty_string?(build["binary_sha256_missing_reason"])
-          errors << "build.binary_sha256 为 null 时必须提供 build.binary_sha256_missing_reason"
+      if build.key?("binary_sha256_missing_reason") && !build["binary_sha256_missing_reason"].nil? &&
+         !build["binary_sha256_missing_reason"].is_a?(String)
+        errors << "build.binary_sha256_missing_reason 必须为字符串或 null"
+      end
+
+      if build.key?("binary_sha256")
+        bin_sha = build["binary_sha256"]
+        if bin_sha.nil?
+          if strict_baseline
+            errors << "正式基线必须提供 64 位 build.binary_sha256"
+          elsif !non_empty_string?(build["binary_sha256_missing_reason"])
+            errors << "build.binary_sha256 为 null 时必须提供 build.binary_sha256_missing_reason"
+          end
+        elsif !(bin_sha.is_a?(String) && HEX64.match?(bin_sha))
+          errors << "build.binary_sha256 必须为 64 位小写 SHA-256 或 null"
         end
-      elsif !(bin_sha.is_a?(String) && HEX64.match?(bin_sha))
-        errors << "build.binary_sha256 必须为 64 位小写 SHA-256 或 null"
       end
     end
 
-    def validate_machine(machine, errors)
+    def validate_machine(machine, classification, mode, errors)
       unless machine.is_a?(Hash)
         errors << "machine 必须为 Object"
         return
       end
-      allowed = %w[
+      required = %w[
         host_alias os kernel arch cpu_model logical_cores memory_total_bytes
-        filesystem runtime_mode missing_fields background_load disallowed_probes_excluded
+        filesystem runtime_mode background_load disallowed_probes_excluded
       ]
+      allowed = required + %w[missing_fields]
+      required.each { |k| errors << "machine 缺少必填字段 #{k}" unless machine.key?(k) }
       (machine.keys - allowed).each { |k| errors << "machine 存在未声明字段 #{k}" }
 
+      strict_baseline = classification == "baseline" || mode == :baseline
+
       %w[host_alias os kernel arch runtime_mode].each do |field|
-        errors << "machine.#{field} 必须为非空字符串" unless non_empty_string?(machine[field])
+        val = machine[field]
+        if !non_empty_string?(val)
+          errors << "machine.#{field} 必须为非空字符串"
+        elsif strict_baseline && unknown_placeholder?(val)
+          errors << "正式基线禁止 machine.#{field}=#{val.inspect}（环境字段缺失）"
+        end
       end
 
-      missing = machine["missing_fields"] || {}
-      unless missing.is_a?(Hash) && missing.all? { |k, v| k.is_a?(String) && non_empty_string?(v) }
-        errors << "machine.missing_fields 必须为 {字段 => 非空原因} 映射"
-        missing = {}
+      missing = {}
+      if machine.key?("missing_fields")
+        raw_missing = machine["missing_fields"]
+        if raw_missing.is_a?(Hash) && raw_missing.all? { |k, v| MACHINE_NULLABLE_FIELDS.include?(k) && non_empty_string?(v) }
+          missing = raw_missing
+        else
+          errors << "machine.missing_fields 必须为白名单可空字段到非空原因的映射（允许键：#{MACHINE_NULLABLE_FIELDS.join(", ")}）"
+        end
       end
 
       validate_nullable_with_reason(machine, "cpu_model", missing, errors) { |v| non_empty_string?(v) }
@@ -262,16 +334,19 @@ module SebasBench
         errors << "machine.background_load 必须为 Object"
         return
       end
-      allowed = %w[
+      required = %w[
         load_avg_1m load_avg_5m load_avg_15m cpu_busy_pct
         memory_used_pct sampling_window_ms missing_fields
       ]
-      (bg.keys - allowed).each { |k| errors << "machine.background_load 存在未声明字段 #{k}" }
+      required.each { |k| errors << "machine.background_load 缺少必填字段 #{k}" unless bg.key?(k) }
+      (bg.keys - required).each { |k| errors << "machine.background_load 存在未声明字段 #{k}" }
 
-      missing = bg["missing_fields"]
-      unless missing.is_a?(Hash) && missing.all? { |k, v| k.is_a?(String) && non_empty_string?(v) }
-        errors << "machine.background_load.missing_fields 必须为 {字段 => 非空原因} 映射"
-        missing = {}
+      missing = {}
+      raw_missing = bg["missing_fields"]
+      if raw_missing.is_a?(Hash) && raw_missing.all? { |k, v| BG_NULLABLE_FIELDS.include?(k) && non_empty_string?(v) }
+        missing = raw_missing
+      else
+        errors << "machine.background_load.missing_fields 必须为白名单可空字段到非空原因的映射"
       end
 
       %w[load_avg_1m load_avg_5m load_avg_15m].each do |field|
@@ -284,8 +359,8 @@ module SebasBench
           non_neg_number?(v) && v <= 100
         end
       end
-      unless bg["sampling_window_ms"].nil? || non_neg_int?(bg["sampling_window_ms"])
-        errors << "machine.background_load.sampling_window_ms 必须为非负整数或 null"
+      validate_nullable_with_reason(bg, "sampling_window_ms", missing, errors, prefix: "machine.background_load") do |v|
+        non_neg_int?(v)
       end
     end
 
@@ -294,11 +369,12 @@ module SebasBench
         errors << "load 必须为 Object"
         return
       end
-      allowed = %w[
+      required = %w[
         sessions active_sessions execution_concurrency arrival_rate_msg_per_sec
         burst_size message_bytes injection_window_ms distribution
       ]
-      (load.keys - allowed).each { |k| errors << "load 存在未声明字段 #{k}" }
+      required.each { |k| errors << "load 缺少必填字段 #{k}" unless load.key?(k) }
+      (load.keys - required).each { |k| errors << "load 存在未声明字段 #{k}" }
 
       %w[sessions active_sessions execution_concurrency message_bytes].each do |field|
         errors << "load.#{field} 必须为非负整数" unless non_neg_int?(load[field])
@@ -307,13 +383,15 @@ module SebasBench
          load["active_sessions"] > load["sessions"]
         errors << "load.active_sessions 不能大于 load.sessions"
       end
-      unless load["arrival_rate_msg_per_sec"].nil? || non_neg_number?(load["arrival_rate_msg_per_sec"])
+      if load.key?("arrival_rate_msg_per_sec") && !load["arrival_rate_msg_per_sec"].nil? &&
+         !non_neg_number?(load["arrival_rate_msg_per_sec"])
         errors << "load.arrival_rate_msg_per_sec 必须为非负数或 null"
       end
-      unless load["burst_size"].nil? || non_neg_int?(load["burst_size"])
+      if load.key?("burst_size") && !load["burst_size"].nil? && !non_neg_int?(load["burst_size"])
         errors << "load.burst_size 必须为非负整数或 null"
       end
-      unless load["injection_window_ms"].nil? || non_neg_int?(load["injection_window_ms"])
+      if load.key?("injection_window_ms") && !load["injection_window_ms"].nil? &&
+         !non_neg_int?(load["injection_window_ms"])
         errors << "load.injection_window_ms 必须为非负整数或 null"
       end
       errors << "load.distribution 必须为非空字符串" unless non_empty_string?(load["distribution"])
@@ -324,14 +402,18 @@ module SebasBench
         errors << "measurement 必须为 Object"
         return
       end
-      allowed = %w[
+      required = %w[
         clock_domain cross_process_merged sample_retention_policy
         raw_samples_in_git event_sample_count sampler_failures
       ]
-      (meas.keys - allowed).each { |k| errors << "measurement 存在未声明字段 #{k}" }
+      required.each { |k| errors << "measurement 缺少必填字段 #{k}" unless meas.key?(k) }
+      (meas.keys - required).each { |k| errors << "measurement 存在未声明字段 #{k}" }
 
       errors << "measurement.clock_domain 非法" unless ALLOWED_CLOCK_DOMAINS.include?(meas["clock_domain"])
       errors << "measurement.cross_process_merged 必须为布尔值" unless bool?(meas["cross_process_merged"])
+      if meas["clock_domain"] == "monotonic_single_process" && meas["cross_process_merged"] == true
+        errors << "measurement.clock_domain=monotonic_single_process 与 cross_process_merged=true 矛盾"
+      end
       errors << "measurement.sample_retention_policy 必须为 keep_last_5" unless meas["sample_retention_policy"] == "keep_last_5"
       errors << "measurement.raw_samples_in_git 必须为 false（逐事件样本不得入 Git）" unless meas["raw_samples_in_git"] == false
       errors << "measurement.event_sample_count 必须为非负整数" unless non_neg_int?(meas["event_sample_count"])
@@ -349,55 +431,89 @@ module SebasBench
       end
     end
 
-    # 只校验类型与正确性一致性，绝不设 p95 / throughput 绝对数值门槛（验收②）
+    # 只校验类型、分位单调与正确性一致性，绝不设 p95 / throughput 绝对数值门槛（验收②）
     def validate_summary(sum, classification, mode, failures, measurement, errors)
       unless sum.is_a?(Hash)
         errors << "summary 必须为 Object"
         return
       end
-      allowed = %w[
+      required = %w[
         measured correctness_passed admitted completed rejected errors
         drain_time_ms throughput_msg_per_sec latency_ms
       ]
-      (sum.keys - allowed).each { |k| errors << "summary 存在未声明字段 #{k}" }
+      required.each { |k| errors << "summary 缺少必填字段 #{k}" unless sum.key?(k) }
+      (sum.keys - required).each { |k| errors << "summary 存在未声明字段 #{k}" }
 
       errors << "summary.measured 必须为布尔值" unless bool?(sum["measured"])
       errors << "summary.correctness_passed 必须为布尔值" unless bool?(sum["correctness_passed"])
 
-      if (classification == "baseline" || mode == :baseline) && sum["measured"] != true
+      strict_baseline = classification == "baseline" || mode == :baseline
+      if strict_baseline && sum["measured"] != true
         errors << "正式基线 summary.measured 必须为 true（未实测占位结果只能标 ad_hoc）"
       end
 
       %w[admitted completed rejected errors].each do |field|
+        next unless sum.key?(field)
+
         val = sum[field]
         errors << "summary.#{field} 必须为非负整数或 null" unless val.nil? || non_neg_int?(val)
       end
       %w[drain_time_ms throughput_msg_per_sec].each do |field|
+        next unless sum.key?(field)
+
         val = sum[field]
         errors << "summary.#{field} 必须为非负数或 null" unless val.nil? || non_neg_number?(val)
       end
 
-      lat = sum["latency_ms"]
-      if !lat.is_a?(Hash)
-        errors << "summary.latency_ms 必须为 Object"
-      else
-        lat_keys = %w[p50 p95 p99 max]
-        lat_keys.each do |k|
-          unless lat.key?(k)
-            errors << "summary.latency_ms 缺少 #{k}"
-            next
-          end
-          val = lat[k]
-          errors << "summary.latency_ms.#{k} 必须为非负数或 null" unless val.nil? || non_neg_number?(val)
-        end
-        (lat.keys - lat_keys).each { |k| errors << "summary.latency_ms 存在未声明字段 #{k}" }
-      end
+      validate_latency_ms(sum["latency_ms"], errors)
+      validate_measured_consistency(sum, measurement, errors)
 
       has_failures = failures.is_a?(Array) && !failures.empty?
       has_sampler_failures = measurement.is_a?(Hash) && measurement["sampler_failures"].is_a?(Array) &&
                              !measurement["sampler_failures"].empty?
       if sum["correctness_passed"] == true && (has_failures || has_sampler_failures)
         errors << "failures 或 sampler_failures 非空时，summary.correctness_passed 不得为 true"
+      end
+    end
+
+    def validate_latency_ms(lat, errors)
+      unless lat.is_a?(Hash)
+        errors << "summary.latency_ms 必须为 Object"
+        return
+      end
+      lat_keys = %w[p50 p95 p99 max]
+      values = []
+      lat_keys.each do |k|
+        unless lat.key?(k)
+          errors << "summary.latency_ms 缺少 #{k}"
+          next
+        end
+        val = lat[k]
+        if val.nil?
+          next
+        elsif !non_neg_number?(val)
+          errors << "summary.latency_ms.#{k} 必须为非负数或 null"
+        else
+          values << [k, val]
+        end
+      end
+      (lat.keys - lat_keys).each { |k| errors << "summary.latency_ms 存在未声明字段 #{k}" }
+
+      values.each_cons(2) do |(k1, v1), (k2, v2)|
+        if v1 > v2
+          errors << "summary.latency_ms 分位违背单调非降：#{k1}(#{v1}) > #{k2}(#{v2})"
+        end
+      end
+    end
+
+    def validate_measured_consistency(sum, measurement, errors)
+      return unless sum["measured"] == true
+
+      if measurement.is_a?(Hash) && measurement["clock_domain"] == "unmeasured"
+        errors << "summary.measured=true 时 measurement.clock_domain 不得为 unmeasured"
+      end
+      if sum["admitted"].nil? && sum["completed"].nil? && sum["drain_time_ms"].nil?
+        errors << "summary.measured=true 时 admitted/completed/drain_time_ms 不得全为 null"
       end
     end
 
@@ -422,6 +538,9 @@ module SebasBench
       if status == "suspected" && reasons.is_a?(Array) && reasons.empty?
         errors << "contamination.status=suspected 时必须提供非空 reasons"
       end
+      if contam.key?("notes") && !contam["notes"].nil? && !contam["notes"].is_a?(String)
+        errors << "contamination.notes 必须为字符串或 null"
+      end
     end
 
     def validate_failures(failures, errors)
@@ -443,8 +562,8 @@ module SebasBench
       case obj
       when Hash
         obj.each do |key, val|
-          norm = key.to_s.downcase
-          if FORBIDDEN_KEYS.include?(norm)
+          norm = camel_to_snake(key.to_s)
+          if FORBIDDEN_KEYS.include?(norm) || FORBIDDEN_KEY_PATTERN.match?(norm)
             errors << "隐私边界拦截：#{path}.#{key} 禁止保存凭据、真实消息或完整进程命令行"
           end
           scan_forbidden_privacy(val, "#{path}.#{key}", errors)
@@ -471,6 +590,23 @@ module SebasBench
       elsif !yield(val)
         errors << "#{prefix}.#{field} 类型或取值非法（#{val.inspect}）"
       end
+    end
+
+    def unsafe_relative_ref?(ref)
+      return true if ref.start_with?("/", "\\") || WINDOWS_DRIVE.match?(ref)
+
+      ref.tr("\\", "/").split("/").include?("..")
+    end
+
+    def unknown_placeholder?(val)
+      val.is_a?(String) && val.strip.downcase == "unknown"
+    end
+
+    def camel_to_snake(text)
+      text.gsub(/([A-Z]+)([A-Z][a-z])/, '\1_\2')
+        .gsub(/([a-z\d])([A-Z])/, '\1_\2')
+        .tr("-", "_")
+        .downcase
     end
 
     def non_empty_string?(val)

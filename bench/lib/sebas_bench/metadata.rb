@@ -147,7 +147,7 @@ module SebasBench
           load5 = parts[1].to_f
           load15 = parts[2].to_f
         end
-      elsif os.downcase.include?("darwin")
+      elsif os.downcase.include?("darwin") || os.downcase.include?("macos")
         res = runner.call(["sysctl", "-n", "vm.loadavg"], chdir: repo_root)
         if res.success
           nums = res.stdout.scan(/\d+\.\d+/)

@@ -27,7 +27,7 @@ end
 
 begin
   parser.parse!(ARGV)
-rescue OptionParser::InvalidOption => e
+rescue OptionParser::ParseError => e
   puts JSON.pretty_generate({ "ok" => false, "error" => e.message })
   exit 2
 end

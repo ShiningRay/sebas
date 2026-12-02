@@ -124,8 +124,9 @@ class TestBenchContract < Minitest::Test
     doc = valid_baseline_doc
     assert SebasBench::Validator.validate_result(doc, mode: :baseline).ok?
 
-    # 验收②：verify 只校验结构与来源，不设任何 p95 或吞吐数值门槛
+    # 验收②：verify 只校验结构、单调性与来源，不设任何 p95 或吞吐绝对数值门槛
     doc["summary"]["latency_ms"]["p95"] = 999_999.9
+    doc["summary"]["latency_ms"]["p99"] = 2_000_000.0
     doc["summary"]["latency_ms"]["max"] = 5_000_000.0
     doc["summary"]["throughput_msg_per_sec"] = 0.0001
     res = SebasBench::Validator.validate_result(doc, mode: :baseline)

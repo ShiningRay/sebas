@@ -12,6 +12,7 @@
 # 绝不填入虚构性能数字；真实测量采集由 WP2–WP7 场景 harness 注入 summary。
 require "json"
 require "optparse"
+require "pathname"
 require "time"
 require_relative "../lib/sebas_bench"
 
@@ -42,20 +43,32 @@ end
 
 begin
   parser.parse!(ARGV)
-rescue OptionParser::InvalidOption => e
-  warn e.message
+rescue OptionParser::ParseError => e
+  puts JSON.pretty_generate({ "ok" => false, "error" => e.message })
   exit 2
 end
 
 if options[:config].nil? || !File.file?(options[:config])
-  warn "错误：必须经 --config 指定存在的运行配置 JSON 文件"
+  puts JSON.pretty_generate({ "ok" => false, "error" => "必须经 --config 指定存在的运行配置 JSON 文件" })
   exit 2
+end
+
+def safe_config_ref(config_path, repo_root)
+  abs_cfg = Pathname.new(File.expand_path(config_path))
+  abs_root = Pathname.new(File.expand_path(repo_root))
+  rel = abs_cfg.relative_path_from(abs_root).to_s.tr("\\", "/")
+  return File.basename(config_path) if rel.start_with?("..") || rel.start_with?("/") || /\A[A-Za-z]:/.match?(rel)
+
+  rel
+rescue ArgumentError
+  # 跨盘符（Windows C: vs D:）时退回 basename，绝不泄露本机绝对路径
+  File.basename(config_path)
 end
 
 begin
   config = JSON.parse(File.read(options[:config], encoding: "UTF-8"))
   now = Time.now.utc
-  config_ref = options[:config].tr("\\", "/")
+  config_ref = safe_config_ref(options[:config], options[:repo_root])
   scenario, load = SebasBench::Generator.from_run_config(config, config_ref: config_ref)
   build = SebasBench::Metadata.collect_build(
     repo_root: options[:repo_root],
