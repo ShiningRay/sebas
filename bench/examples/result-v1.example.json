@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "run_id": "example-only-20261202T000000Z",
+  "classification": "ad_hoc",
+  "recorded_at": "2026-12-02T00:00:00Z",
+  "scenario": {
+    "id": "admission-burst-example",
+    "name": "Example schema placeholder (no measured performance numbers)",
+    "kind": "example_placeholder",
+    "workload_mode": "open_loop",
+    "config_ref": "bench/examples/run-config.admission-burst.json",
+    "description": "仅用于类型占位与 schema 校验演示，不含任何实测性能结论。"
+  },
+  "build": {
+    "git_commit": "0000000000000000000000000000000000000000",
+    "tree_state": "clean",
+    "build_flags": ["--release"],
+    "crystal_version": "Crystal 1.22.1 (example-placeholder)",
+    "sqlite_version": "3.46.0 (example-placeholder)",
+    "binary_sha256": null,
+    "binary_sha256_missing_reason": "example placeholder without compiled binary",
+    "lockfile_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "machine": {
+    "host_alias": "example-host-placeholder",
+    "os": "linux",
+    "kernel": "example-kernel",
+    "arch": "x86_64",
+    "cpu_model": null,
+    "logical_cores": 8,
+    "memory_total_bytes": 17179869184,
+    "filesystem": null,
+    "runtime_mode": "example_only",
+    "missing_fields": {
+      "cpu_model": "example placeholder",
+      "filesystem": "example placeholder"
+    },
+    "background_load": {
+      "load_avg_1m": null,
+      "load_avg_5m": null,
+      "load_avg_15m": null,
+      "cpu_busy_pct": null,
+      "memory_used_pct": null,
+      "sampling_window_ms": 0,
+      "missing_fields": {
+        "load_avg_1m": "example placeholder",
+        "load_avg_5m": "example placeholder",
+        "load_avg_15m": "example placeholder",
+        "cpu_busy_pct": "example placeholder",
+        "memory_used_pct": "example placeholder"
+      }
+    },
+    "disallowed_probes_excluded": {
+      "temperature": false,
+      "power": false
+    }
+  },
+  "load": {
+    "sessions": 10,
+    "active_sessions": 10,
+    "execution_concurrency": 4,
+    "arrival_rate_msg_per_sec": null,
+    "burst_size": 200,
+    "message_bytes": 512,
+    "injection_window_ms": 1000,
+    "distribution": "uniform_burst"
+  },
+  "measurement": {
+    "clock_domain": "unmeasured",
+    "cross_process_merged": false,
+    "sample_retention_policy": "keep_last_5",
+    "raw_samples_in_git": false,
+    "event_sample_count": 0,
+    "sampler_failures": []
+  },
+  "summary": {
+    "measured": false,
+    "correctness_passed": false,
+    "admitted": null,
+    "completed": null,
+    "rejected": null,
+    "errors": null,
+    "drain_time_ms": null,
+    "throughput_msg_per_sec": null,
+    "latency_ms": {
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "max": null
+    }
+  },
+  "contamination": {
+    "status": "unmeasured",
+    "reasons": [],
+    "notes": "example placeholder only; no benchmark executed"
+  },
+  "failures": []
+}

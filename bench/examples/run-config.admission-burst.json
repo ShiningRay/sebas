@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "scenario_id": "admission-burst-example",
+  "name": "Persistent admission burst (example config, no measured claims)",
+  "kind": "admission_burst",
+  "workload_mode": "open_loop",
+  "seed": 42,
+  "sessions": 10,
+  "active_sessions": 10,
+  "execution_concurrency": 4,
+  "burst_size": 200,
+  "arrival_rate_msg_per_sec": null,
+  "injection_window_ms": 1000,
+  "message_bytes": 512,
+  "warmup_seconds": 0,
+  "duration_seconds": null,
+  "distribution": "uniform_burst",
+  "retention_keep_last": 5,
+  "description": "M6.6-WP1 示例配置，仅供验证配置契约与生成器，不代表实测基线成绩。"
+}

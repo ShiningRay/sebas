@@ -1,0 +1,54 @@
+# bench/ · Sebas 运行性能基线契约与工具
+
+> 契约：[docs/design/proposals/runtime-benchmark.md](../docs/design/proposals/runtime-benchmark.md)｜排期：[docs/design/plan/wbs/m6-runtime-benchmark.md](../docs/design/plan/wbs/m6-runtime-benchmark.md)｜工作包：M6.6-WP1（[#351](https://github.com/ShiningRay/sebas/issues/351)）。
+
+本目录维护 Sebas 运行性能基线的**版本化结果契约、运行配置契约、生成器、环境元数据采集器与确定性验证器**。本模块不进入生产 DSL，也不建立 CI 延迟门禁。
+
+## 目录结构
+
+| 路径 | 职责 |
+|---|---|
+| `bench/schema/result-v1.schema.json` | 结果摘要契约（`schema: 1`）：来源、构建、机器、负载、测量、摘要、污染、失败 |
+| `bench/schema/run-config-v1.schema.json` | 可复现场景运行配置契约（`schema: 1`） |
+| `bench/lib/sebas_bench/metadata.rb` | 构建事实与白名单匿名环境元数据采集（不采温度/电源/进程命令行） |
+| `bench/lib/sebas_bench/validator.rb` | 结构、来源、dirty 拦截、隐私红线与污染三态确定性验证器 |
+| `bench/lib/sebas_bench/generator.rb` | 结果摘要生成器与仓库外逐事件样本原子落盘（最近 5 轮保留） |
+| `bench/bin/bench-gen` | 生成合契约摘要骨架（或落盘至仓库外产物目录） |
+| `bench/bin/bench-verify` | 校验摘要 JSON 或运行配置 JSON（退出码 `0` 通过 / `1` 拒绝 / `2` 用法错） |
+| `bench/examples/` | 类型占位示例配置与示例摘要（不含实测性能数字） |
+| `bench/results/` | 经验收的正式基线摘要目录（仅收 `clean` + `baseline`，逐事件样本不进 Git） |
+
+## 常用命令
+
+```sh
+# 1. 校验示例配置与示例摘要（ad-hoc 模式）
+ruby bench/bin/bench-verify --config bench/examples/run-config.admission-burst.json
+ruby bench/bin/bench-verify bench/examples/result-v1.example.json
+
+# 2. 按正式基线口径校验（拒绝 dirty 与未实测占位结果）
+ruby bench/bin/bench-verify --baseline bench/results/<summary>.json
+
+# 3. 采集本机构建与匿名环境元数据，生成未实测占位摘要
+ruby bench/bin/bench-gen \
+  --config bench/examples/run-config.admission-burst.json \
+  --output /tmp/bench-summary.json
+
+# 4. 运行离线单元测试
+ruby tools/tests/run.rb bench
+```
+
+## 固定机器基线运行说明
+
+1. **普通 PR 与 CI**：仅运行 `ruby tools/tests/run.rb bench` 等确定性契约与生成器单元测试，**不跑压测、不设绝对延迟/吞吐门禁**。
+2. **固定基准机手动执行**（WP3/WP4 场景就绪后）：
+   - 确认工作区干净（`git status --porcelain` 为空），以固定构建参数编出目标二进制并传入 `--binary`；
+   - 指定**仓库外**产物目录 `--artifacts-root <dir>`（例如 `~/.sebas-bench-runs`），单次运行按 `<run_id>/summary.json` 与 `<run_id>/events.jsonl` 原子落盘并自动裁剪，仅保留最近 5 轮；
+   - 确认 `contamination.status`、`summary.correctness_passed` 与 `failures` 无异议后，仅将通过 `bench-verify --baseline` 的摘要 JSON 复制入 `bench/results/` 提 PR；`dirty` 构建只能标 `ad_hoc`，不得入正式基线。
+
+## 隐私与反蔓延边界
+
+- 首批明确**不采温度或电源**（`machine.disallowed_probes_excluded` 固定为 `{"temperature": false, "power": false}`）。
+- 后台负载只采白名单系统级匿名指标；采样缺失必须写 `null` 并在 `missing_fields` 记录原因，不得静默填 `0`。
+- 验证器主动拦截真实消息、凭据、token、私钥与完整进程命令行字段或值形态。
+- 污染状态仅允许 `not_observed` / `suspected` / `unmeasured`，禁止使用 `clean: true` 宣称无干扰。
+- `bench-verify` 永不校验 `p95` 或吞吐数值门槛，避免把未裁决的性能指标变成假门禁。

@@ -1,0 +1,99 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+# encoding: UTF-8
+
+# 运行基准结果骨架生成器 CLI（M6.6-WP1，#351）。
+#
+# 用法：
+#   ruby bench/bin/bench-gen --config bench/examples/run-config.admission-burst.json --output out.json
+#   ruby bench/bin/bench-gen --config <cfg.json> --artifacts-root /tmp/sebas-bench-runs
+#
+# 默认仅生成未实测占位摘要（summary.measured=false，classification=ad_hoc），
+# 绝不填入虚构性能数字；真实测量采集由 WP2–WP7 场景 harness 注入 summary。
+require "json"
+require "optparse"
+require "time"
+require_relative "../lib/sebas_bench"
+
+options = {
+  config: nil,
+  output: nil,
+  artifacts_root: nil,
+  binary: nil,
+  run_id: nil,
+  host_alias: "local-bench-host",
+  runtime_mode: "ad_hoc",
+  build_flags: [],
+  repo_root: File.expand_path("../..", __dir__),
+}
+
+parser = OptionParser.new do |opts|
+  opts.banner = "Usage: ruby bench/bin/bench-gen --config <run-config.json> [--output <file.json>|--artifacts-root <dir>]"
+  opts.on("--config PATH", "运行配置 JSON 文件路径（必填）") { |v| options[:config] = v }
+  opts.on("--output PATH", "输出摘要 JSON 路径（缺省写 stdout）") { |v| options[:output] = v }
+  opts.on("--artifacts-root DIR", "固定基准机仓库外产物根目录（按 run 原子落盘并保留最近 5 轮）") { |v| options[:artifacts_root] = v }
+  opts.on("--binary PATH", "待测二进制路径（可选，存在时计算 SHA-256）") { |v| options[:binary] = v }
+  opts.on("--run-id ID", "指定 run_id（缺省按 UTC 时间生成）") { |v| options[:run_id] = v }
+  opts.on("--host-alias ALIAS", "匿名机器代号（缺省 local-bench-host）") { |v| options[:host_alias] = v }
+  opts.on("--runtime-mode MODE", "运行模式标注（缺省 ad_hoc）") { |v| options[:runtime_mode] = v }
+  opts.on("--build-flag FLAG", "构建参数（可重复指定）") { |v| options[:build_flags] << v }
+  opts.on("--repo-root DIR", "仓库根目录（缺省自动定位）") { |v| options[:repo_root] = v }
+end
+
+begin
+  parser.parse!(ARGV)
+rescue OptionParser::InvalidOption => e
+  warn e.message
+  exit 2
+end
+
+if options[:config].nil? || !File.file?(options[:config])
+  warn "错误：必须经 --config 指定存在的运行配置 JSON 文件"
+  exit 2
+end
+
+begin
+  config = JSON.parse(File.read(options[:config], encoding: "UTF-8"))
+  now = Time.now.utc
+  config_ref = options[:config].tr("\\", "/")
+  scenario, load = SebasBench::Generator.from_run_config(config, config_ref: config_ref)
+  build = SebasBench::Metadata.collect_build(
+    repo_root: options[:repo_root],
+    build_flags: options[:build_flags],
+    binary_path: options[:binary]
+  )
+  machine = SebasBench::Metadata.collect_machine(
+    host_alias: options[:host_alias],
+    runtime_mode: options[:runtime_mode],
+    repo_root: options[:repo_root]
+  )
+  run_id = options[:run_id] || "#{now.strftime("%Y%m%dT%H%M%SZ")}-#{scenario["id"]}"
+
+  doc = SebasBench::Generator.build_result(
+    run_id: run_id,
+    scenario: scenario,
+    build: build,
+    machine: machine,
+    load: load,
+    classification: "ad_hoc",
+    now: now
+  )
+
+  if options[:artifacts_root]
+    receipt = SebasBench::Generator.write_run_artifacts(
+      artifacts_root: options[:artifacts_root],
+      run_id: run_id,
+      summary_hash: doc,
+      repo_root: options[:repo_root]
+    )
+    puts JSON.pretty_generate({ "ok" => true, "run_id" => run_id }.merge(receipt))
+  elsif options[:output]
+    SebasBench::Generator.atomic_write(options[:output], "#{JSON.pretty_generate(doc)}\n")
+    puts JSON.pretty_generate({ "ok" => true, "run_id" => run_id, "output" => options[:output] })
+  else
+    puts JSON.pretty_generate(doc)
+  end
+rescue JSON::ParserError, SebasBench::Generator::GenerationError => e
+  puts JSON.pretty_generate({ "ok" => false, "error" => e.message })
+  exit 1
+end
