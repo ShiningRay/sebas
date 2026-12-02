@@ -1,4 +1,5 @@
 require "../platform/store/store"
+require "./calendar/privacy_view"
 
 # Today 视图与 Projection/WorkSession 投影（M5.2-WP4，commitments-calendar-
 # integration.md §3.4「Today 与计划—执行—复盘」）：
@@ -46,9 +47,11 @@ module Sebas
 
       # 六段取数（纯函数；行集与 now 由调用方注入，store 查询面见 commitments_due/
       # commitments_by_owner）。capacity 缺省 1（超出的今日任务计入风险段缺口
-      # 清单，附四操作选项提示——不静默超载、不自动改期）。
+      # 清单，附四操作选项提示——不静默超载、不自动改期）；可选 external_failures
+      # 注入外部日历/TODO 四失败态与撤权可见位（M6.3-WP2，#85）。
       def self.build(rows : Array(::Sebas::Platform::Store::CommitmentRow),
-                     now : Time, capacity : Int32 = 1) : View
+                     now : Time, capacity : Int32 = 1,
+                     external_failures : ::Sebas::Orchestration::Calendar::FailureSummaryView? = nil) : View
         live = rows.reject { |row| {"completed", "cancelled"}.includes?(row.state) }
         current = live.select(&.state.==("active"))
         rest = live.reject(&.state.==("active"))
@@ -85,6 +88,9 @@ module Sebas
           risks << "容量缺口：今日任务 #{tasks.size} 项超出容量 #{capacity}，" \
                    "超出项 #{overflow.map(&.id).join("、")}——选项：改期（reschedule）、" \
                    "缩范围（narrow）、退回 Inbox（to_inbox）；硬期限项不得擅自延后"
+        end
+        if failures = external_failures
+          risks.concat(failures.risk_lines)
         end
         projections = tasks.map do |row|
           Projection.new(row.id, "due_at=#{row.due_at} prepare=#{row.prepare_window || "none"}")

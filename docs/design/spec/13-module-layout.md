@@ -72,7 +72,9 @@ src/orchestration/
                            # To Do 独立资源建模、Immutable ID、系列/场次/例外不按 iCalUId 归并、订阅过期重建与 ETag/changeKey 探测，
                            # M6.2-WP3；未真机验证标实验）；
                            # revaluation.cr：外部变化→评估→重估链路（显式 ExternalLink 影响判定、准备窗与匿名忙碌容量重算、
-                           # 失效未投递提醒撤销、默认锁定与涉及他人必确认、「旧计划→新建议→原因」三段展示，M6.3-WP1）
+                           # 失效未投递提醒撤销、默认锁定与涉及他人必确认、「旧计划→新建议→原因」三段展示，M6.3-WP1）；
+                           # privacy_view.cr：隐私档裁切（跨账户默认 busy_only 禁透详情与纯忙碌容量窗口）、对象六元可观测性、
+                           # 四失败态视图/管理面汇总与连接器停用服务（projection_policy 显式选择、不删本地意图，M6.3-WP2）
   triggers/                # cron【A10】/ event / webhook / 账号生命周期事件
   approvals/               # 审批节点（超时 deny、无人值守 deny、hardline）
   ledger.cr                # append-only 事件账本 + 预算记账
@@ -90,10 +92,11 @@ bench/                     # 运行基准 harness 与场景（M6.6，新增目�
   results/                 # 经验收的摘要 JSON；逐事件样本只在固定基准机产物目录，不进 Git
   schema/                  # 版本化结果 schema 与验证入口（具体形状由 WP1 交付）
 src/admin/
-  commitment_admin.cr      # 承诺与提醒管理面（M5.3-WP2）：命令闭集
+  commitment_admin.cr      # 承诺与提醒管理面（M5.3-WP2 / M6.3-WP2）：命令闭集
                            # commitments.list/get/create/update/pause/snooze/
                            # complete/cancel、checkpoints/deliveries.list、
-                           # today.view/dayend——IPC/HTTP 双入口同一语义实现；
+                           # today.view/dayend 与 external.objects.list/failures.list/
+                           # connectors.disable——IPC/HTTP 双入口同一语义实现；
                            # 状态迁移只经矩阵入口，snooze 必须形成新时间或条件；
                            # create 的 needs_clarification 须带非空 missing_fields
                            # 与合法 clarify_by（#414），缺字段 400 而非撞 DB CHECK 500
