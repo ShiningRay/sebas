@@ -128,5 +128,53 @@ module Sebas
       row.settled_count.should eq(1)
       store.close
     end
+
+    # #410（M6.7-WP1）：分身会话行写入点——成员登记即 touch，Join 后归档。
+    it "lifecycle 注入（#410）：成员登记即写 kind=fork_child 会话行，Join 后归档" do
+      store, expectations, dir = exec_env
+      lifecycle = ::Sebas::Sessions::Lifecycle::Store.new(store, dir)
+      executor = ::Sebas::Orchestration::Fork::Executor.new(store, expectations,
+        -> { ::Sebas::Providers::FakeProvider.new("fake", ["member done"]).as(Providers::Provider) },
+        max_concurrent: 2, lifecycle: lifecycle)
+      input = ::Sebas::Orchestration::Fork::SnapshotBuilder::Input.new(
+        task: "do work", count: 2, window: nil, include: nil,
+        tools: nil, role: nil, mode: "allSettled", deadline: 3600
+      )
+      results = executor.run("parent-1", "agent:main:test-acc:email:q", "main", "persona", "", input)
+      fork_id = results.first.task_id.split(":")[0...2].join(":")
+
+      rows = store.db.query_all(
+        "SELECT session_key, agent_id, kind, fork_id, status FROM sessions ORDER BY session_key",
+        as: {String, String, String, String?, String})
+      rows.size.should eq(2)
+      rows.each do |(key, agent_id, kind, stored_fork_id, status)|
+        key.should contain("internal:fork:#{fork_id}:")
+        agent_id.should eq("main")
+        kind.should eq("fork_child")
+        stored_fork_id.should eq(fork_id)
+        # 报告写回与归档在同一事务：run 收尾 auto_join_write 后成员全部 archived
+        status.should eq("archived")
+      end
+      store.close
+    end
+
+    it "lifecycle 未装配（#410）：不写会话行，但 Join 事务补行兜底后成员仍归档" do
+      store, expectations, _dir = exec_env
+      executor = ::Sebas::Orchestration::Fork::Executor.new(store, expectations,
+        -> { ::Sebas::Providers::FakeProvider.new("fake", ["member done"]).as(Providers::Provider) })
+      input = ::Sebas::Orchestration::Fork::SnapshotBuilder::Input.new(
+        task: "do work", count: 1, window: nil, include: nil,
+        tools: nil, role: nil, mode: "allSettled", deadline: 3600
+      )
+      results = executor.run("parent-1", "agent:main:test-acc:email:r", "main", "persona", "", input)
+      fork_id = results.first.task_id.split(":")[0...2].join(":")
+      rows = store.db.query_all(
+        "SELECT session_key, status FROM sessions WHERE fork_id = ? AND kind = 'fork_child'",
+        fork_id, as: {String, String})
+      rows.size.should eq(1)
+      rows.first[0].should eq(results.first.session_key)
+      rows.first[1].should eq("archived")
+      store.close
+    end
   end
 end

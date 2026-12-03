@@ -56,3 +56,10 @@
 - 分身创建时即写入带 `kind='fork_child'` 与 `fork_id` 的 `sessions` 行（经 `Lifecycle#touch`）。
 - Join 事务提交即归档成员会话：`settled`（含 `result=failed`）、`expired`、`cancelled` 全覆盖；`partial` 只是标注，不是存储状态。
 - 无复活入口；abort / crash 走 dormant → 人工归档。
+
+**落位**（M6.7-WP1 #410）：
+
+- `write_join_report` 增 `fork_id` / `member_session_keys` 形参：同一事务内先按成员会话键补行（`ON CONFLICT DO NOTHING`，`touch` 未装配时的兜底），再 `UPDATE … WHERE fork_id = ? AND kind = 'fork_child'`——报告行与归档状态原子可见，任一步失败整体回滚。
+- `Executor` 增可选 `lifecycle` 参数：成员任务登记后 `touch(…, "fork_child", fork_id)`，分身在 Join 之前即可按 `kind` 查到；未装配时跳过并 warn，不阻断 fork。
+- 存量回填取**迁移**形态（v10）：补建缺失的成员会话行，并按 memo `join:<fork_id>:written` 只归档「Join 报告已提交」的分身；同迁移补 `sessions(fork_id, kind)` 索引。
+- 回填口径 `C2_after = C1`、`C3_after = 0` 由 `spec/platform/store/fork_session_backfill_spec.cr` 断言。

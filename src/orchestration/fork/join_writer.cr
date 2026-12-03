@@ -56,10 +56,14 @@ module Sebas
             return WriteResult::NonTerminal
           end
           report = build_report(row)
+          # 成员会话键（#410 §3.2）：与 build_report 的 members 同构反推——归档
+          # 事务需要它来补行（touch 未覆盖时兜底），再按 fork_id 统一置 archived。
+          member_keys = Array(String).from_json(row.members).map { |task_id| member_session_key(row, task_id) }
           # 报告行 + memo 同一 SQLite 事务原子提交（CodeRabbit）：任一步失败
           # 整体回滚，重放不会出现「有报告无 memo」导致的第二份 join.report。
+          # 分身会话归档（#410）也在同一事务内，Join 提交即归档（§3.2）。
           @store.write_join_report(row.parent_session, report.to_json,
-            memo_key(fork_id), row.status)
+            memo_key(fork_id), row.status, row.fork_id, member_keys)
           WriteResult::Written
         end
 

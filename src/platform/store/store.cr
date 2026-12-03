@@ -664,6 +664,38 @@ module Sebas
           "CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status)",
           "CREATE INDEX IF NOT EXISTS idx_sessions_kind ON sessions(kind)",
         ]),
+        # v10（M6.7-WP1 #410）：分身会话生命周期接线（提案 §3.2 / §3.6）。
+        # 索引：归档 UPDATE 与回放查询都按 fork_id + kind 命中（§10 风险 4）。
+        # 回填取「迁移」形态而非一次性管理命令（§3.6 二选一）：随升级自动生效、
+        # 幂等、无需运维记得手工执行一次；管理命令还得额外占用管理面命令名。
+        # ① 补行：已存在的 fork 成员任务若没有 sessions 行，按成员任务 id 反推
+        #    §3.2.1 的五段会话键补建——status 直接取 archived/active，取决于该
+        #    fork 的 join 报告是否已提交（memo 键 join:<fork_id>:written）。
+        # ② 补归档：只对已提交 join 报告的分身会话置 archived；判据用 memo 而非
+        #    expectations.status——报告行与 memo 同事务提交，有 memo ⇒ 父会话已
+        #    能看到结论，不会出现「归档了但父会话看不到结论」的半状态。
+        Migration.new(10, [
+          "CREATE INDEX IF NOT EXISTS idx_sessions_fork ON sessions(fork_id, kind)",
+          <<-SQL,
+            INSERT INTO sessions (session_key, agent_id, kind, fork_id, status, last_active_at, created_at)
+            SELECT 'agent:' || substr(e.parent_session, 7, instr(substr(e.parent_session, 7), ':') - 1)
+                     || ':internal:fork:' || t.id,
+                   substr(e.parent_session, 7, instr(substr(e.parent_session, 7), ':') - 1),
+                   'fork_child', e.fork_id,
+                   CASE WHEN EXISTS (SELECT 1 FROM memos m WHERE m.key = 'join:' || e.fork_id || ':written')
+                        THEN 'archived' ELSE 'active' END,
+                   t.updated_at, t.updated_at
+              FROM expectations e
+              JOIN tasks t ON t.kind = 'fork_child' AND t.id LIKE e.fork_id || ':%'
+             WHERE instr(substr(t.id, length(e.fork_id) + 2), ':') = 0
+            ON CONFLICT(session_key) DO NOTHING
+            SQL
+          <<-SQL,
+            UPDATE sessions SET status = 'archived'
+             WHERE kind = 'fork_child' AND status != 'archived'
+               AND EXISTS (SELECT 1 FROM memos m WHERE m.key = 'join:' || sessions.fork_id || ':written')
+            SQL
+        ]),
       ]
 
       class Store
@@ -909,12 +941,17 @@ module Sebas
 
         # ---- 决策级幂等：memo first-write-wins（§7.3）----
 
-        # join.report 落库与 memo 幂等标记的原子提交（#152 CodeRabbit）：
-        # 同一事务两条语句（max_pool_size=1，块内复用 checkout 的方法会死锁，
-        # 故实现为单方法而非通用 transaction 块）。
+        # join.report 落库、memo 幂等标记与分身会话归档的原子提交（#152 CodeRabbit
+        # + #410）：同一事务内多条语句（max_pool_size=1，块内复用 checkout 的方法
+        # 会死锁，故实现为单方法而非通用 transaction 块）。
+        # 归档（#410 §3.2）：先按成员会话键补行（touch 未覆盖时兜底），再把该
+        # fork 下所有分身会话置为 archived——报告行与归档状态同事务可见，任一步
+        # 失败整体回滚（不留「有报告无归档」的半状态）。
         # 附带 JSONL 归档（append_transcript 同款双写；JSONL 失败抛错前 DB 已提交，
         # 重放被 memo 挡住——缺 JSONL 行可由 DB 权威重建，另卡）。
-        def write_join_report(session_key : String, content : String, memo_key : String, memo_value : String) : Nil
+        def write_join_report(session_key : String, content : String, memo_key : String,
+                              memo_value : String, fork_id : String,
+                              member_session_keys : Array(String)) : Nil
           @db.transaction do |tx|
             conn = tx.connection
             created = ::Time.utc.to_rfc3339
@@ -922,8 +959,28 @@ module Sebas
               session_key, "system", content, created)
             conn.exec("INSERT INTO memos (key, value, created_at) VALUES (?, ?, ?) " \
                       "ON CONFLICT(key) DO UPDATE SET value = excluded.value", memo_key, memo_value, created)
+            archive_fork_members(conn, fork_id, member_session_keys, created)
             append_jsonl(session_key, "system", content, created)
           end
+        end
+
+        # 分身会话归档（#410 §3.2）的两句 SQL 都跑在调用方事务的连接上：不新开
+        # 事务、不经 @db checkout（max_pool_size=1 池死锁），也不调
+        # Lifecycle::Store#archive（那会触发 session.end hook 与 compaction，
+        # 分身结论已随 join.report 进父会话，无需压缩路径）。
+        private def archive_fork_members(conn : ::DB::Connection, fork_id : String,
+                                         member_session_keys : Array(String), at : String) : Nil
+          member_session_keys.each do |member_key|
+            # 补行：touch 未装配/失败时成员会话行不存在，直接建为 archived
+            # （既有行保持原 status/kind，随后的 UPDATE 统一收口）
+            agent_id = member_key.split(":")[1]? || "unknown"
+            conn.exec(
+              "INSERT INTO sessions (session_key, agent_id, kind, fork_id, status, last_active_at, created_at) " \
+              "VALUES (?, ?, 'fork_child', ?, 'archived', ?, ?) ON CONFLICT(session_key) DO NOTHING",
+              member_key, agent_id, fork_id, at, at)
+          end
+          conn.exec("UPDATE sessions SET status = 'archived' " \
+                    "WHERE fork_id = ? AND kind = 'fork_child' AND status != 'archived'", fork_id)
         end
 
         def memo_put(key : String, value : String) : String
