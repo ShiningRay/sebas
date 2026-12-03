@@ -1,12 +1,12 @@
-# development-plan M7 · 受控投影、撤销审计、TUI Agent 视图与 Skill 沉淀（18.5–30 pd）
+# development-plan M7 · 受控投影、撤销审计、TUI Agent、Skill 沉淀、运行指标与网页工具（31–50.5 pd）
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md) ｜ 上一节：[M6](m6-calendar-mirror.md) ｜ 下一节：[B](../schedule/README.md)
 
-### M7 · 受控投影、撤销审计、TUI Agent 视图与 Skill 沉淀——估时合计 18.5–30 pd（v0.5.0）
+### M7 · 受控投影、撤销审计、TUI Agent、Skill 沉淀、运行指标与网页工具——估时合计 31–50.5 pd（v0.5.0）
 
-> 依据：[proposals/commitments-calendar-integration.md](../../proposals/commitments-calendar-integration.md) §6.1 接入深度 3、§6.4、§9 首闭环第 6 条；[proposals/tui-agent-view.md](../../proposals/tui-agent-view.md) §3–§4、§9（M7.3，#417）。
-> 期定位：向**独立 Sebas 日历**（或用户指定目标）写 WorkSession/截止标记，可整体启停、可审计、可整批撤销；不接管外部对象所有权；TUI 以 Agent 为主轴，提供 Agent / Today / Commitments 三 Tab。
-> 期门禁：调度四条全绿 + **真机写→撤销 round-trip 实测**（E.1#11 就绪时；未就绪按 B.3 第 6 条降级为回放就绪 + 产品面标注，不发 v0.5.0）+ fail-closed 实测 + M7.3 六包端到端验收 + M7.4 五包端到端验收。
+> 依据：[proposals/commitments-calendar-integration.md](../../proposals/commitments-calendar-integration.md) §6.1 接入深度 3、§6.4、§9 首闭环第 6 条；[proposals/tui-agent-view.md](../../proposals/tui-agent-view.md) §3–§4、§9（M7.3，#417）；[skill-sedimentation.md](../../proposals/skill-sedimentation.md) §4–§10（M7.4，#441）；[tui-runtime-metrics.md](../../proposals/tui-runtime-metrics.md) §4–§12（M7.5，#449）；[web-search-fetch.md](../../proposals/web-search-fetch.md) §5–§15（M7.6，#458）。
+> 期定位：向**独立 Sebas 日历**（或用户指定目标）写 WorkSession/截止标记，可整体启停、可审计、可整批撤销；不接管外部对象所有权；TUI 以 Agent 为主轴，提供 Agent / Today / Commitments 三 Tab 并展示运行指标；建立 skill 沉淀闭环；提供本地优先的网页搜索与正文抓取。
+> 期门禁：调度四条全绿 + **真机写→撤销 round-trip 实测**（E.1#11 就绪时；未就绪按 B.3 第 6 条降级为回放就绪 + 产品面标注，不发 v0.5.0）+ fail-closed 实测 + M7.3 六包 + M7.4 五包 + M7.5 五包 + M7.6 五包端到端验收。
 
 **M7.0-WP1 投影/撤销批次契约定稿**（1 pd）
 - 目标：写出去的每一笔都能整批收回。
@@ -36,11 +36,11 @@
 
 **M7.2-WP1 M7 门禁与 v0.5.0 发布**（1–2 pd）
 - 目标：期收口。
-- 范围：提案 §9 第 6 条验收（明确授权后写入、展示同步与撤销结果）；M7.3 六包验收；M7.4 五包验收；`docs/design/review/m7-gate.md`；tag `v0.5.0`。
+- 范围：提案 §9 第 6 条验收（明确授权后写入、展示同步与撤销结果）；M7.3 六包、M7.4 五包、M7.5 五包与 M7.6 五包验收；`docs/design/review/m7-gate.md`；tag `v0.5.0`。
 - 交付物：m7-gate.md + tag。
-- 依赖：M7.1 门禁 + M7.3 六包全部完成 + M7.4 五包全部完成。
-- 验收：撤销与 fail-closed 实测留证；三 Tab 与 New Agent 向导端到端验收留证；skill 沉淀全链与审批/恢复路径留证；发版说明列明「不做全字段/全对象双向」。
-- 风险：无实质风险。
+- 依赖：M7.1 门禁 + M7.3-WP6、M7.4-WP5、M7.5-WP5、M7.6-WP4 全部完成。
+- 验收：撤销与 fail-closed 实测留证；三 Tab 与 New Agent 向导端到端验收留证；skill 沉淀全链与审批/恢复路径留证；运行指标全链与重连对账留证；网页工具默认关闭、SSRF 拒绝与热更新留证；发版说明列明「不做全字段/全对象双向」。
+- 风险：任一子期验收缺席即 No-Go。
 
 ### M7.3 TUI Agent 视图与团队管理——4–6.5 pd（2026-12-02 追加，#417）
 
@@ -137,3 +137,92 @@
 - 依赖：#446（M7.4-WP3）、#444（M7.4-WP4）。
 - 验收：全链与审批拒绝路径有证据；调度四条、verify docs、check_docs 全绿；非目标零越界；#90 在 WP5 完成前保持阻塞。
 - 风险：不得以文档回写替代端到端实测。
+
+### M7.5 TUI 实时运行指标——6–9.5 pd（2026-12-02 追加，#449）
+
+> 依据：[tui-runtime-metrics.md](../../proposals/tui-runtime-metrics.md) §4–§12。Maintainer 2026-12-02 勾选 Q1=A/Q2=A/Q3=A，裁决 accepted-design 并批准入 M7；M7 由 15 包 / 18.5–30 pd / 约 7 块扩为 20 包 / 24.5–39.5 pd / 约 9 块。
+
+**M7.5-WP1 Provider 流式与 usage/attempt 归一化**（2–3 pd，#451）
+- 目标：补齐 TTFT、tokens/s 与缓存命中率所需的原始数据。
+- 范围：OpenAI/Anthropic SSE 流式解析（首文本 delta、usage-only 尾块、错误帧、断流与超时）；usage 归一化；`ResilientProvider` 按 attempt 采集指标；FakeProvider 确定性流式脚本。
+- 交付物：Provider 流式接口、usage 归一化、attempt 指标与 `spec/providers/` 回归。
+- 依赖：无本期前置；#439 的 `ResilientProvider` 已入 main 作为 attempt 归属基线。
+- 验收：mock SSE 覆盖首文本、usage-only 尾块、缓存字段、错误帧与断流；缺失 usage 保持 `nil` 不伪造 0，非法负数被拒；重试/备用模型只归属成功 attempt，退避不计入 TTFT/generation_ms；调度四条全绿。
+- 风险：不得把失败 attempt 或退避时间混入最终成功 attempt。
+
+**M7.5-WP2 Runtime 请求指标与事件**（1.5–2.5 pd，#452）
+- 目标：为每次 LLM 请求建立稳定身份并发布指标事件。
+- 范围：`request_id` 绑定 `session_key/turn_id/round`；started/progress/completed/failed 事件；首文本立即发布、后续 200–250ms 节流；`llm.request.after` 的 `usage` 改为真实归一化值；retry/fallback 计数。
+- 交付物：Runtime 指标与事件发布、hook usage 接线及 `spec/agents/` 测试。
+- 依赖：#451（M7.5-WP1）、#447（M7.4-WP1），避免与 skill 生产接线同时改 runtime。
+- 验收：事件身份、轮次、节流与失败路径有单测；正文与凭据不入指标事件；多轮工具调用逐请求独立 `request_id`，工具时间不计入 tokens/s；调度四条全绿。
+- 风险：节流窗口过大将丢失 TTFT 精度，须以首 token 不受节流约束兜底。
+
+**M7.5-WP3 IPC capability、事件与快照**（1–1.5 pd，#453）
+- 目标：提供实时事件与断线对账快照，使 TUI 在事件丢弃后恢复状态。
+- 范围：hello caps 增加 `llm.metrics`（`VERSION` 不变）；转发四类指标事件；只读命令 `llm.metrics.snapshot {session_key}`；进程内有界注册表保留当前/最近请求与最近 5 次均值；快照带 `last_request_id`。
+- 交付物：IPC capability、事件、快照命令、有界注册表与 `spec/admin/ipc/` 测试。
+- 依赖：#452（M7.5-WP2）、#429（M7.3-WP1），避免与 `sessions.list`/IPC 迁移并行改同一分发面。
+- 验收：旧客户端不声明该 cap 时行为不变；快照覆盖活跃请求、最近终态、最近 5 次均值、未知会话与有界淘汰；事件只含身份与数值；调度四条全绿。
+- 风险：注册表无界会让长跑进程内存持续增长，条目上限必须硬编码可测。
+
+**M7.5-WP4 TUI 指标栏与重连对账**（1–1.5 pd，#454）
+- 目标：按选中会话展示 `ctx / ttft / tok/s / cache`，可展开详情。
+- 范围：可折叠指标栏与详情（最近 5 次均值、retry/fallback、最终模型）；请求进行中不估算上下文，缺失值 `n/a`、旧值 `stale`；只应用当前会话事件，迟到进度忽略；切换会话与重连后走快照并按 `last_request_id` 去重。
+- 交付物：TUI 指标栏、详情与状态管理、快照对账及 `spec/admin/tui/` 测试。
+- 依赖：#452、#453、#430（M7.3-WP2）、#268（M6.5-WP5）。
+- 验收：单测覆盖会话切换、迟到事件、`stale`/`n/a`、进行中不估算与重连去重；真机记录证明指标栏不遮挡对话与输入、窄终端可折叠；旧 TUI 行为不变；调度四条全绿。
+- 风险：不得另建一套会话状态或复制 M7.3 的布局语义。
+
+**M7.5-WP5 端到端验收与文档回写**（0.5–1 pd，#455）
+- 目标：闭合 M7.5 并留下可复现证据。
+- 范围：真实 provider 的上下文/TTFT/tokens/s/缓存命中率；重试与备用模型归属；工具调用轮；TUI 断线重连；回写 `spec/04-architecture.md`、`spec/09-admin-protocol.md`、M7.5 WBS 与 `m7-gate.md`。
+- 交付物：端到端验收记录、`m7-gate.md` 更新、文档回写与必要 spec。
+- 依赖：#454（M7.5-WP4）。
+- 验收：全链与失败/重试路径有证据；缺失 usage 不显示 0；调度四条、verify docs、check_docs 全绿；非目标零越界；#90 在 WP5 完成前保持阻塞。
+- 风险：不得把「快照能显示」当作重连对账已实测。
+
+### M7.6 本地优先网页搜索与正文抓取——6.5–11 pd（2026-12-03 追加，#458）
+
+> 依据：[web-search-fetch.md](../../proposals/web-search-fetch.md) §5–§15。Maintainer 2026-12-03 指令「排期 M7」并采纳研判评论 Q1–Q5 全 A 案：独立 `web.enabled` 开关、仅 SearXNG、确定性提取、默认禁私网仅精确 `allowed_hosts`、进程内 15 分钟缓存。M7 由 20 包 / 24.5–39.5 pd / 约 9 块扩为 25 包 / 31–50.5 pd / 约 11 块。
+> 期定位：给 Agent 提供本地优先、只读的两层联网能力（搜索发现来源 + 轻量抓取正文），浏览器自动化明确排除。
+
+**M7.6-WP0 Crystagiri spike 与传输守卫可行性验证**（0.5–1 pd，#480）
+- 目标：把 parser 选型与连接钉扎从风险项变成已验证事实，再开工生产代码。
+- 范围：Crystagiri 在 Crystal 1.22 与三平台的编译/运行；有 `main`/`article` 站点与只有表格布局站点的回退路径实测；`Tag#content` 不剔除 `<script>` 的边界记录；DNS 全解析 + 连接钉扎在 `HTTP::Client` 上的可行路径（不可行则给替代方案与代价）；结论写入提案 §9.2 实现注记。
+- 交付物：spike 记录（版本、命令输出、失败路径）与 §9.2 实现注记。
+- 依赖：无本期前置（研判评论已实测 macOS 下 Crystagiri 0.3.5 可编译可解析）。
+- 验收：三平台编译结论明确，不通过者给阻塞原因与替代 parser；钉扎有可编译最小代码或「不可行 + 替代」结论；结论足以支撑 WP1/WP2 选型；`check_docs.rb` FAIL=0。
+- 风险：三平台中 Windows 的 C 工具链最可能先失败，须在 WP1 开工前给出结论而不是留到验收期。
+
+**M7.6-WP1 配置模型与传输守卫**（1.5–2.5 pd，#481）
+- 目标：让默认关闭与 SSRF 防护先于任何联网代码生效。
+- 范围：新增顶层 `web` 配置（`search`/`fetch` 独立 `enabled` 默认 false、SearXNG 地址、超时、`max_response_bytes`、`max_chars`、`max_redirects`、UA、`accept_language`、`allowed_hosts`、`blocked_hosts`、并发与频率、缓存上限）；`Loader.validate` 拒绝非法值并保留旧配置；新增 `src/tools/web/config.cr` 与 `transport_guard.cr`（scheme 白名单、userinfo 拒绝、`blocked_hosts` 先于 allowlist、全 DNS 答案解析、私网/环回/链路本地/保留/云元数据判定含 IPv6 ULA 与 IPv4-mapped、逐跳重定向复检、连接钉扎）。
+- 交付物：`web` 配置 schema 与校验、`TransportGuard`、配置与 SSRF 单测。
+- 依赖：#480（M7.6-WP0）。
+- 验收：私网、环回、IPv6 ULA、链路本地、云元数据、IPv4-mapped IPv6 与重定向越界全部拒绝且各有单测；`allowed_hosts` 命中私网放行但仍钉扎；`blocked_hosts` 优先；非法配置加载期拒绝并保留旧配置；热更新后新 turn 生效、旧 turn 不受影响；调度四条全绿。
+- 风险：不做钉扎只做解析前检查等价于可被 DNS rebinding 绕过，验收须有对应负例。
+
+**M7.6-WP2 抓取、正文提取与进程内缓存 + `web.fetch`**（2–3 pd，#482）
+- 目标：在守卫之后完成 HTTP GET、确定性提取与双重截断。
+- 范围：`extractor.cr`（`article` → `main` → `[role=main]` → `body`；剔除 script/style/noscript/nav/footer/aside/form 与隐藏节点；保留标题、段落、列表、引用与代码块边界；空提取返回 `empty_extraction` 可带 `js_required_suspected`，绝不回原始 HTML）；`cache.cr`（进程内 TTL、条目数与总字节双上限、本机/私网不缓存、失败不缓存）；`fetcher.cr` 与 `web_fetch_tool.cr`（三类型、`max_chars` 1–50000、`source_truncated` 与 `truncated` 独立计算、`[UNTRUSTED_WEB_FETCH ...]` 标记）；工具声明 `ReplaySemantics::Safe` / `Risk::Low` / `SideEffect::ReadOnly`。
+- 交付物：Fetcher、Extractor、Cache、`web.fetch` 工具与离线 fixture 回归。
+- 依赖：#481（M7.6-WP1）。
+- 验收：HTML fixture 覆盖正文优先、导航/脚本剔除、代码块保留、空提取与隐藏节点且离线可跑；文本/JSON 抓取、字符截断、字节截断、不支持类型与各失败码有 spec；缓存覆盖 TTL、容量淘汰、本地目标绕过、不同 `max_chars` 复用与失败不入缓存；调度四条全绿。
+- 风险：正文质量为启发式，须用 fixture 固定行为而不是用真实站点做断言源。
+
+**M7.6-WP3 SearchProvider 接口与 SearXNG + `web.search`**（1.5–2.5 pd，#483）
+- 目标：交付搜索能力且不把工具契约绑死在单家 API。
+- 范围：`search/provider.cr` 接口与规范化结果；`search/searxng.cr`（`GET {base_url}/search?format=json`、title/url/snippet/engine 映射、缺字段留空不编造）；`web_search_tool.cr`（`query` 1–512、`count` 1–10 默认 5、`language`、`time_range`、`[UNTRUSTED_WEB_SEARCH ...]` 标记）；缓存键含 provider 与配置指纹；失败语义 `provider_unavailable` / `provider_configuration_error` / `rate_limited`（不自动重试）/ 空结果正常返回空数组。
+- 交付物：`SearchProvider` 接口、SearXNG 实现、`web.search` 工具与 fixture 测试。
+- 依赖：#481（M7.6-WP1）。
+- 验收：fixture 覆盖正常、空结果、403、限流、超时与非法 JSON；缓存键随配置指纹变化且失败不缓存；日志只记 provider/状态/耗时/结果数/缓存命中，不记搜索词；调度四条全绿。
+- 风险：SearXNG 实例未开 JSON 格式是最常见部署故障，须返回可操作的配置错误而不是笼统失败。
+
+**M7.6-WP4 装配、热更新、白名单与端到端验收**（1–2 pd，#484）
+- 目标：把两个工具接进 per-turn 装配并闭合 M7.6。
+- 范围：`web.search.enabled` / `web.fetch.enabled` 为真才注册，**不进 `Tools.default_registry`**、不收紧全局 `tools.allow`；注册后仍受 `Registry#restrict_to` 裁剪；核实 reception `READ_ONLY_TOOLS` 与 fork `DEFAULT_READ_ONLY` 不含网页工具；热更新下个 turn 生效、在途请求保留自身配置；日志字段口径；回写提案实施状态、M7.6 WBS 与 `m7-gate.md`。
+- 交付物：装配接线、热更新与白名单 spec、文档回写与 M7.6 验收记录。
+- 依赖：#482（M7.6-WP2）、#483（M7.6-WP3）。
+- 验收：默认关闭时两工具不可见；启用但白名单未放行被移除；热更新无需重启；真机覆盖本地 SearXNG ≥5 条结果、公开文章页正文不含脚本与导航、JS 空壳页返回警告不启浏览器、`127.0.0.1`/私网/元数据被拒且精确 allowlist 例外可用；三平台 spec、format、ameba、verify docs、check_docs 全绿；非目标零越界。
+- 风险：进 `default_registry` 会因 `tools.allow` 缺省 `["*"]` 变成默认全开，装配方式必须由 spec 锁死。
