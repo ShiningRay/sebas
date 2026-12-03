@@ -65,3 +65,12 @@
 - `sessions.ensure {session_key, peer}`（认证写命令）：同样校验四段一致后只做 `Lifecycle#touch` 预登记——不写 transcript、不建 intent、不触发 turn；归档会话报错。`sessions.list` 的数据源已含 sessions 表，故预登记的空历史会话可立即列出。
 - `tui.output {peer, content, event_id}`：agent `message.send` 经 `src/channels/tui/bridge.cr` 适配器推给订阅了 `events.subscribe` 的连接；`event_id` 取该次发送的幂等键（`message.send:<digest>`，同一条出站只发一次）供前端去重。零 binding 启动时 gateway 打印 `Run sebas setup --config <path>` 与配置示例，不创建空会话、不进入可输入状态。
 - 已知偏差：caps 里的 `tui.subscribe` 目前只作协商声明，`EventTap` 按 `events.subscribe` 广播、不做按 caps 的门控（订阅方自行按帧名过滤）；TUI 账号 id 在实现侧固定为 `local`（配置校验允许任意 id，但 `tui.input` 只认 `local:tui` 会话键）。
+
+**TUI 前端（M6.5-WP5 #268，[tui-conversational-console.md](../proposals/tui-conversational-console.md) §6）**：
+
+- 渲染：`src/admin/tui/render.cr` 自写 ANSI 帧（左栏会话列表 24 列、主区对话流、底部 3 行输入框、状态行），宽高按 `Terminal.size` 探测并 clamp（宽 40–400、高 8–200）；未显式指定宽高时每个 tick 重新探测，终端缩放后下一帧即按新尺寸重排。CJK 按 2 列计宽，超宽截断加省略号，光标定位到输入行的 caret 列。
+- 终端：`src/admin/tui/terminal.cr` 在 TTY 上进入 raw 模式（POSIX `stty raw -echo`、Windows `SetConsoleMode` 见 `terminal_windows.cr`），尺寸探测 POSIX 走 `stty size`、Windows 走 `GetConsoleScreenBufferInfo`（Crystal 1.22 的 `IO::FileDescriptor` 没有 `winsize`）；非 TTY（重定向、spec 注入的 `IO::Memory`）跳过切换、只输出 ANSI。客户端读超时只表示「暂时没有帧」，不得当作断开——否则空闲界面会自退。
+- 数据流：`sessions.list` 拉列表（倒序）、`sessions.read` 拉历史（每项带 `cursor`）、`transcript.appended` 增量追加；游标断档时客户端立刻 `after_cursor` 对账，另有 5 秒周期 tick 兜底，静默丢失的条目由周期对账补齐、按 `cursor` 去重不重复渲染。
+- 输入：只有 `agent:*:local:tui:*` 会话可编辑，其它渠道会话只读并显示「只读：不能从 TUI 向其他渠道会话发言」；Enter 以 `tui.input` 发送（`client_submission_id` 由前端生成），回执只表示已入 bus，终态看 `tui.admission`。
+- 键位：`src/admin/tui/keys.cr` 增量解码 ANSI 序列（CSI/SS3：方向键、PgUp/PgDn、Home/End、Delete，含 `1;5A` 这类带修饰参数的写法）与控制字节；缓冲超过 32 字节仍无终结符即丢弃，避免杂散字节无限增长。输入框空时 `q` 退出（只读会话同样生效）、`Ctrl-C` 清空当前输入、`Tab` 收起左栏、`Ctrl-E` 切换事件尾栏（尾栏内容显示在提示行）。
+- 手动验收：`sebas tui` 的 CLI 接线归 M6.5-WP7（#270），在此之前按 [tui-acceptance.md](../process/tui-acceptance.md) 的步骤以 `crystal eval` 临时入口验收。

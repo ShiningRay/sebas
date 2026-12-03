@@ -1,65 +1,442 @@
 require "json"
-require "socket"
 require "./client"
+require "./console_state"
+require "./keys"
+require "./render"
+require "./terminal"
 require "../ipc/protocol"
 
-# 最小 TUI 会话面（M0-WP7）：attach 后实时观察事件流；`q` 退出。
-# 审批问答（M2-WP4 双入口之一）在审批中心落地后接入本 App。
-# 自写实现（termisu spike 未过预期口径，旁证 §一.8：避开 AGPL crysterm）。
+# TUI 对话界面（M6.5-WP5 #268）：会话列表 + 对话流 + 输入框。
+# 自写实现（提案 §6.2：不引入外部依赖）。
+#
+# 数据流：
+# - `sessions.list` 拉会话列表（按 last_active_at 倒序）；
+# - 选中会话后 `sessions.read` 拉历史 transcript（每项带 `cursor`）；
+# - `transcript.appended` 事件增量追加，游标断档时按 `after_cursor` 对账；
+# - 输入框 Enter 经 `tui.input` 发送（仅 `agent:*:local:tui:*` 会话可写）；
+# - 发送回执后、周期 tick 与重连时都会主动对账，补齐丢帧。
 module Sebas
   module Admin
     module TUI
       module App
         extend self
 
-        def run(discovery_path : String, stdin : IO = STDIN, stdout : IO = STDOUT) : Int32
-          client = Client.new(discovery_path)
+        RECONCILE_INTERVAL = 5.seconds
+        PAGE_LINES         =  10
+        HISTORY_LIMIT      = 200
+        QUERY_TIMEOUT      = 2.seconds
+
+        alias Frame = Hash(String, JSON::Any)
+
+        # 单读者分发器：一个光纤独占 socket 读取，响应帧按 `id` 路由给等待者，
+        # 事件帧进 `events` 频道。两个读者同时读同一 socket 会互相吞帧。
+        class Pump
+          getter events = Channel(Frame).new(256)
+
+          def initialize(@client : Client)
+            @responses = Hash(String, Channel(Frame)).new
+            @mutex = Mutex.new
+            spawn { read_loop }
+          end
+
+          private def read_loop : Nil
+            loop do
+              line =
+                begin
+                  @client.read_line_raw
+                rescue IO::TimeoutError
+                  # 空闲超时不是断开：继续等下一帧（否则界面会在静默 10 秒后自退）
+                  next
+                end
+              break if line.nil?
+              data = JSON.parse(line).as_h?
+              next if data.nil?
+              id = data["id"]?.try(&.as_s?)
+              channel = id ? @mutex.synchronize { @responses[id]? } : nil
+              if channel
+                begin
+                  channel.send(data)
+                rescue ::Exception
+                  # 等待方已超时离场并关闭 channel：丢弃这一帧即可
+                  nil
+                end
+              elsif data["type"]?.try(&.as_s?).try(&.starts_with?("event."))
+                select
+                when events.send(data)
+                else
+                  # 订阅端积压：丢弃本轮事件，靠 after_cursor 对账补齐
+                end
+              end
+            end
+          rescue ::Exception
+            nil
+          ensure
+            pending = @mutex.synchronize do
+              copy = @responses.each_value.to_a
+              @responses.clear
+              copy
+            end
+            pending.each do |channel|
+              channel.close
+            rescue ::Exception
+              nil
+            end
+            events.close
+          end
+
+          def request(type : String, payload : Hash(String, JSON::Any) = {} of String => JSON::Any,
+                      timeout : Time::Span = 10.seconds) : Frame?
+            id = Random::Secure.hex(6)
+            channel = Channel(Frame).new(1)
+            @mutex.synchronize { @responses[id] = channel }
+            body = {"type" => JSON::Any.new(type), "id" => JSON::Any.new(id)}
+            payload.each { |key, value| body[key] = value }
+            @client.send_frame(body)
+            select
+            when frame = channel.receive
+              frame
+            when timeout timeout
+              nil
+            end
+          ensure
+            @mutex.synchronize { @responses.delete(id) } if id
+            channel.try(&.close)
+          end
+
+          def closed? : Bool
+            @events.closed?
+          end
+        end
+
+        # 视口尺寸（终端可缩放：未显式指定宽高时每个 tick 重新探测）
+        class Viewport
+          property columns : Int32
+          property rows : Int32
+
+          def initialize(@columns : Int32, @rows : Int32, @fixed : Bool)
+          end
+
+          def refresh(stdout : IO) : Nil
+            return if @fixed
+            size = Terminal.size(stdout)
+            @columns = size.width
+            @rows = size.height
+          end
+        end
+
+        def run(discovery_path : String, stdin : IO = STDIN, stdout : IO = STDOUT,
+                width : Int32? = nil, height : Int32? = nil,
+                reconcile_interval : Time::Span = RECONCILE_INTERVAL,
+                session_key : String? = nil,
+                client_timeout : Time::Span = 10.seconds) : Int32
+          client = Client.new(discovery_path, client_timeout)
+          state = ConsoleState.new
+          size = Terminal.size(stdout)
+          viewport = Viewport.new(width || size.width, height || size.height,
+            !width.nil? && !height.nil?)
+          raw = Terminal.enter_raw(stdin, stdout)
           begin
             ack = client.handshake
-            unless ack
+            if ack.nil?
               stdout.puts "handshake failed"
               return 1
             end
-            stdout.puts "attached (protocol v#{IPC::VERSION}, caps: #{IPC::CAPABILITIES.join(", ")})"
-            client.request("events.subscribe")
+            pump = Pump.new(client)
+            pump.request("events.subscribe", timeout: QUERY_TIMEOUT)
 
-            events = Channel(String?).new(64)
-            spawn do
-              loop do
-                line = client.read_line_raw
-                events.send(line)
-                break if line.nil?
-              end
-            rescue ::Exception
-              events.send(nil)
-            end
+            # 预登记目标会话（CLI #270 会把 --session 传进来）：只 touch 会话行，不写 transcript
+            ensure_session(pump, state, session_key) if session_key
+            refresh_sessions(pump, state)
+            state.select(session_key) if session_key
+            load_history(pump, state)
 
-            # stdin 行 reader fiber（IO 阻塞读不能进 select，经 Channel 中转）
-            keys = Channel(String?).new
-            spawn do
-              loop do
-                line = stdin.gets
-                keys.send(line.try(&.strip))
-                break if line.nil?
-              end
-            rescue ::Exception
-              keys.send(nil)
-            end
+            # 原始字节 reader fiber：raw 模式下每按一个键就有字节可读
+            key_events = start_key_reader(stdin)
+            ticker = start_ticker(reconcile_interval)
 
-            loop do
-              select
-              when line = events.receive?
-                break if line.nil? # 服务器断开
-                stdout.puts line
-                stdout.flush
-              when key = keys.receive?
-                break if key.nil? || key == "q" || key == "quit"
-              end
+            draw(stdout, state, viewport.columns, viewport.rows)
+            looping = true
+            while looping
+              looping = step(pump, state, key_events, ticker, stdout, viewport)
             end
             0
           ensure
+            Terminal.leave_raw(raw)
             client.close
+            stdout.print "\e[0m\e[2J\e[H"
+            stdout.flush
           end
+        end
+
+        # ---- 事件循环 ----
+
+        # stdin 字节 → 键事件；EOF 时 flush 残留序列并送 nil 结束
+        private def start_key_reader(stdin : IO) : Channel(Keys::KeyEvent?)
+          channel = Channel(Keys::KeyEvent?).new(64)
+          spawn do
+            decoder = Keys::Decoder.new
+            buffer = Bytes.new(256)
+            loop do
+              count = stdin.read(buffer)
+              if count.zero?
+                decoder.flush.each { |event| channel.send(event) }
+                channel.send(nil)
+                break
+              end
+              decoder.feed(buffer[0, count]).each { |event| channel.send(event) }
+            end
+          rescue ::Exception
+            channel.send(nil)
+          end
+          channel
+        end
+
+        private def start_ticker(interval : Time::Span) : Channel(Nil)
+          ticker = Channel(Nil).new(1)
+          spawn do
+            loop do
+              sleep interval
+              select
+              when ticker.send(nil)
+              else
+              end
+            end
+          end
+          ticker
+        end
+
+        # 一轮 select：事件帧 / 键事件 / 周期 tick。返回 false 表示退出。
+        private def step(pump : Pump, state : ConsoleState, keys : Channel(Keys::KeyEvent?),
+                         ticker : Channel(Nil), stdout : IO, viewport : Viewport) : Bool
+          select
+          when frame = pump.events.receive?
+            return false if frame.nil?
+            reconcile(pump, state) if handle_event(state, frame) == :gap
+            draw(stdout, state, viewport.columns, viewport.rows)
+            true
+          when event = keys.receive?
+            return false if event.nil?
+            looping = apply_key(event, pump, state)
+            draw(stdout, state, viewport.columns, viewport.rows) if looping
+            looping
+          when ticker.receive
+            viewport.refresh(stdout)
+            refresh_sessions(pump, state)
+            reconcile(pump, state)
+            draw(stdout, state, viewport.columns, viewport.rows)
+            true
+          end
+        end
+
+        private def apply_key(event : Keys::KeyEvent, pump : Pump, state : ConsoleState) : Bool
+          case handle_key(event, state)
+          when :quit then false
+          when :submit
+            submit(pump, state)
+            reconcile(pump, state)
+            true
+          when :switch_session
+            load_history(pump, state)
+            true
+          else
+            true
+          end
+        end
+
+        # ---- 数据加载 ----
+
+        private def refresh_sessions(pump : Pump, state : ConsoleState) : Nil
+          response = pump.request("sessions.list", timeout: QUERY_TIMEOUT)
+          keys = response.try(&.["payload"]?).try(&.["sessions"]?).try(&.as_a?)
+          return if keys.nil?
+          entries = keys.compact_map do |value|
+            key = value.as_s?
+            next if key.nil?
+            SessionEntry.new(key, ConsoleState.label_for(key), kind_of(key), "active", "")
+          end
+          state.sessions = entries
+        end
+
+        # `sessions.ensure`：预登记空历史 TUI 会话（只 touch 会话行，不写 transcript、不触发 turn）
+        private def ensure_session(pump : Pump, state : ConsoleState, session_key : String) : Nil
+          response = pump.request("sessions.ensure", {"session_key" => JSON::Any.new(session_key)},
+            timeout: QUERY_TIMEOUT)
+          return if response.try(&.["ok"]?).try(&.as_bool?) == true
+          message = response.try(&.["error"]?).try(&.as_s?) || "会话预登记失败"
+          state.status = message
+        end
+
+        private def kind_of(session_key : String) : String
+          session_key.includes?(":fork:") ? "fork_child" : "user"
+        end
+
+        # 全量历史（不带 after_cursor）：首屏最近 HISTORY_LIMIT 条
+        private def load_history(pump : Pump, state : ConsoleState) : Nil
+          key = state.selected_key
+          state.clear_history
+          return if key.nil?
+          entries = read_entries(pump, key, nil)
+          state.load_history(entries.last(HISTORY_LIMIT))
+          state.scroll_reset
+        end
+
+        # 对账：从当前游标增量拉取，与已有缓冲按 cursor 去重合并
+        private def reconcile(pump : Pump, state : ConsoleState) : Nil
+          key = state.selected_key
+          return if key.nil?
+          entries = read_entries(pump, key, state.cursor.zero? ? nil : state.cursor)
+          state.apply_reconcile(entries)
+        end
+
+        private def read_entries(pump : Pump, session_key : String,
+                                 after_cursor : Int64?) : Array(TranscriptEntry)
+          fields = {"session_key" => JSON::Any.new(session_key)} of String => JSON::Any
+          fields["after_cursor"] = JSON::Any.new(after_cursor) if after_cursor
+          response = pump.request("sessions.read", fields, timeout: QUERY_TIMEOUT)
+          raw_entries = response.try(&.["payload"]?).try(&.["entries"]?).try(&.as_a?)
+          return [] of TranscriptEntry if raw_entries.nil?
+          raw_entries.compact_map do |value|
+            text = value.as_s?
+            next if text.nil?
+            parsed = JSON.parse(text).as_h?
+            next if parsed.nil?
+            TranscriptEntry.new(parsed["cursor"]?.try(&.as_i64?) || 0_i64,
+              parsed["role"]?.try(&.as_s?) || "agent",
+              parsed["content"]?.try(&.as_s?) || "")
+          end
+        end
+
+        # ---- 事件 ----
+
+        private def handle_event(state : ConsoleState, frame : Frame) : Symbol
+          type = payload_text(frame, "type") || ""
+          payload = frame["payload"]?.try(&.as_h?) || {} of String => JSON::Any
+          if type == "event.transcript.appended"
+            session_key = payload_text(payload, "session_key") || ""
+            return :gap if state.apply_appended(session_key, payload).gap?
+            return :none
+          end
+          apply_status_event(state, type, payload)
+          :none
+        rescue ::Exception
+          :none
+        end
+
+        # 非 transcript 事件只更新状态行（审批、入站终态），其余进事件尾栏
+        private def apply_status_event(state : ConsoleState, type : String,
+                                       payload : Hash(String, JSON::Any)) : Nil
+          case type
+          when "event.tui.admission"
+            state.status = "提交终态：#{payload_text(payload, "status") || "?"}"
+          when "event.tui.output"
+            state.status = "已发送"
+          when "event.approval.requested"
+            state.status = "审批请求：#{payload_text(payload, "tool") || "?"}"
+          when "event.approval.decided"
+            approved = payload["approved"]?.try(&.as_bool?)
+            state.status = "审批结果：#{approved ? "通过" : "拒绝"}"
+          else
+            state.push_event(type)
+          end
+        end
+
+        private def payload_text(source : Hash(String, JSON::Any), key : String) : String?
+          source[key]?.try(&.as_s?)
+        end
+
+        # ---- 键位 ----
+
+        private def handle_key(event : Keys::KeyEvent, state : ConsoleState) : Symbol
+          case event.kind
+          when Keys::Kind::Char
+            handle_char_key(event, state)
+          when Keys::Kind::Enter
+            if state.readonly? || state.input.strip.empty?
+              :none
+            else
+              :submit
+            end
+          when Keys::Kind::Escape, Keys::Kind::CtrlC
+            state.clear_input
+            :none
+          when Keys::Kind::Backspace, Keys::Kind::Delete, Keys::Kind::Left,
+               Keys::Kind::Right, Keys::Kind::Home, Keys::Kind::End
+            handle_edit_key(event.kind, state)
+          else
+            handle_view_key(event.kind, state)
+          end
+        end
+
+        private def handle_char_key(event : Keys::KeyEvent, state : ConsoleState) : Symbol
+          char = event.char
+          return :none if char.nil?
+          # 输入框为空时单按 q 退出；只读会话也要能退出（否则 raw 模式下没有别的出口）
+          return :quit if char == 'q' && state.input.empty?
+          state.insert_text(char.to_s)
+          :none
+        end
+
+        private def handle_edit_key(kind : Keys::Kind, state : ConsoleState) : Symbol
+          case kind
+          when Keys::Kind::Backspace then state.backspace
+          when Keys::Kind::Delete    then state.delete_forward
+          when Keys::Kind::Left      then state.move_caret(-1)
+          when Keys::Kind::Right     then state.move_caret(1)
+          when Keys::Kind::Home      then state.caret_home
+          else                            state.caret_end
+          end
+          :none
+        end
+
+        private def handle_view_key(kind : Keys::Kind, state : ConsoleState) : Symbol
+          case kind
+          when Keys::Kind::Up       then state.move_selection(-1)
+          when Keys::Kind::Down     then state.move_selection(1)
+          when Keys::Kind::PageUp   then state.scroll_by(PAGE_LINES)
+          when Keys::Kind::PageDown then state.scroll_by(-PAGE_LINES)
+          when Keys::Kind::Tab      then state.toggle_list
+          when Keys::Kind::CtrlE    then state.toggle_events
+          end
+          case kind
+          when Keys::Kind::Up, Keys::Kind::Down then :switch_session
+          else                                       :none
+          end
+        end
+
+        # ---- 发送 ----
+
+        private def submit(pump : Pump, state : ConsoleState) : Nil
+          content = state.submit
+          return if content.nil?
+          session_key = state.selected_key
+          peer = state.selected_peer
+          if session_key.nil? || peer.nil?
+            state.status = "只读：不能从 TUI 向其他渠道会话发言"
+            return
+          end
+          submission_id = "tui-#{Random::Secure.hex(4)}"
+          fields = {
+            "client_submission_id" => JSON::Any.new(submission_id),
+            "session_key"          => JSON::Any.new(session_key),
+            "peer"                 => JSON::Any.new(peer),
+            "content"              => JSON::Any.new(content),
+          } of String => JSON::Any
+          response = pump.request("tui.input", fields, timeout: QUERY_TIMEOUT)
+          if response.try(&.["ok"]?).try(&.as_bool?) == true
+            state.status = "已发送 #{submission_id}"
+          else
+            message = response.try(&.["error"]?).try(&.as_s?) || "发送失败"
+            state.status = message
+          end
+        end
+
+        # ---- 渲染 ----
+
+        private def draw(stdout : IO, state : ConsoleState, width : Int32, height : Int32) : Nil
+          stdout.print Render.frame(state, width, height)
+          stdout.flush
+        rescue ::Exception
+          nil
         end
       end
     end

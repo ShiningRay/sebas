@@ -170,7 +170,15 @@ module Sebas
                   break if frame.nil?
                   dispatch(io, frame)
                 when line = events.receive?
-                  io.puts(line) if line
+                  if line
+                    # 客户端已断开时写事件会抛 IO::Error；就地消化并结束该连接，
+                    # 避免裸 fiber 异常打印栈（TUI 前端退出时必然发生）
+                    begin
+                      io.puts(line)
+                    rescue ::Exception
+                      break
+                    end
+                  end
                 end
               end
             else
