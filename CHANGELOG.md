@@ -5,6 +5,7 @@
 
 ## [Unreleased]
 
+- **fork 生产装配注入 lifecycle**（M6.7-WP1b，[#505](https://github.com/ShiningRay/sebas/issues/505)）：`Gateway` 构造 `Orchestration::Engine`、`handle_fork_command` / `register_dialog_fork_tool`（`ForkTool`）与 `Engine#fork_join_action` 三处生产构造点均把 `Lifecycle::Store` 透传给 `Fork::Executor`，成员登记即写 `kind='fork_child'` 的 sessions 行，分身在 Join 之前对管理面可见；未注入的调用方行为不变（跳过 touch 并 warn，Join 事务补行兜底）。e2e 以成员轮观测到的 active 分身会话数作正向断言、审批拦截分支作负向对照。(#512)
 - **对话式 TUI 提案定稿**（M6.5-WP1b，[#507](https://github.com/ShiningRay/sebas/issues/507)）：`docs/design/proposals/tui-conversational-console.md` 状态行由「Proposal（待评审）」转 accepted-design 并补修订记录；§9 三处「需回写」改为指向 §11；新增 §11「契约回写记录」逐条对齐 09 §9.2 帧契约与 caps `tui.subscribe`、05 §5.1 渠道枚举含 `tui`、14 M6.5 验收条目，并登记 `tui.submissions.get` / `tui.admission` 未在原回写清单单列的偏差；§8 验收项留待 M6.5-WP7 端到端验收打勾。纯文档。(#507)
 - **对话式 TUI 契约回写**（M6.5-WP1，[#264](https://github.com/ShiningRay/sebas/issues/264)）：`spec/05-multi-account.md` §5.1 补 `channel_type` 枚举（`email` / `wecom` / `lark` / `telegram` / `tui`），写明 `tui` 无外部适配器与凭据、走本机 NDJSON over IPC 并复用 binding → scheduler → pool 全链路与审批闸、审计 ledger、幂等三件套；`09-admin-protocol.md` §9.2 的 TUI 对话帧与 `14-roadmap.md` M6.5 验收条目经逐条比对确认无缺口；提案正文的状态定稿与回写记录因 Proposal 文档作者门禁（仅 Maintainer/Scribe）不在本 PR 内改。(#506)
 

@@ -6,6 +6,7 @@ require "./ledger"
 require "./dsl/dsl"
 require "./run_recovery"
 require "../log"
+require "../sessions/lifecycle/lifecycle"
 
 # 持久 Task 引擎（M2-WP2，design.md §7.2 效应三明治 + §7.3 幂等三件套）：
 # workflow run = Task 树；每个动作一个 phase，phase 尾 checkpoint；
@@ -20,13 +21,19 @@ module Sebas
 
       getter store : ::Sebas::Platform::Store::Store
 
+      # 会话生命周期装配（M6.7-WP1b #505）：DSL fork 动作构造 Executor 时透传，
+      # 使分身在 Join 之前即有 kind='fork_child' 的 sessions 行。nil 时 Executor
+      # 跳过 touch（Join 事务补行兜底），既有直接构造 Engine 的调用方行为不变。
+      getter lifecycle : ::Sebas::Sessions::Lifecycle::Store?
+
       # provider_factory：DSL fork 分身 provider 装配入口（M4.1-WP5 复审——
       # gateway 构造 Engine 时注入；缺省抛错 fail-closed，DSL fork 明确报
       # 「工厂未接线」而非静默跳过）。
       def initialize(@store : ::Sebas::Platform::Store::Store,
                      @executor : Tools::Executor, @account_id : String = "engine",
                      @ledger : Ledger? = nil,
-                     @fork_provider_factory : -> Providers::Provider = -> { raise ::Sebas::Platform::Store::StoreError.new("engine fork provider 工厂未接线（gateway 构造时注入）") })
+                     @fork_provider_factory : -> Providers::Provider = -> { raise ::Sebas::Platform::Store::StoreError.new("engine fork provider 工厂未接线（gateway 构造时注入）") },
+                     @lifecycle : ::Sebas::Sessions::Lifecycle::Store? = nil)
       end
 
       # 启动一次 workflow run：意图先落库（效应三明治第①步）→ 逐动作执行（第②步）→ 结果落库（第③步）
@@ -221,7 +228,8 @@ module Sebas
             deadline: args["deadline"]?.try(&.as_i?) || 3600
           )
           executor = ::Sebas::Orchestration::Fork::Executor.new(
-            @store, ::Sebas::Orchestration::Fork::Expectations.new(@store), @fork_provider_factory
+            @store, ::Sebas::Orchestration::Fork::Expectations.new(@store), @fork_provider_factory,
+            lifecycle: @lifecycle
           )
           # 派发异常收口（CodeRabbit）：任何异常（工厂/provider/存储）发生时，
           # 已创建子任务与 expectation 进入终态（fail_task + expired），动作

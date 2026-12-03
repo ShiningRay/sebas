@@ -60,7 +60,8 @@
 **落位**（M6.7-WP1 #410）：
 
 - `write_join_report` 增 `fork_id` / `member_session_keys` 形参：同一事务内先按成员会话键补行（`ON CONFLICT DO NOTHING`，`touch` 未装配时的兜底），再 `UPDATE … WHERE fork_id = ? AND kind = 'fork_child'`——报告行与归档状态原子可见，任一步失败整体回滚。
-- `Executor` 增可选 `lifecycle` 参数：成员任务登记后 `touch(…, "fork_child", fork_id)`，装配了 lifecycle 的构造点可在 Join 之前按 `kind` 查到分身（生产三处构造点的接线归 #505，未接线前由 Join 事务补行兜底）；未装配时跳过并 warn，不阻断 fork。
+- `Executor` 增可选 `lifecycle` 参数：成员任务登记后 `touch(…, "fork_child", fork_id)`，装配了 lifecycle 的构造点可在 Join 之前按 `kind` 查到分身；未装配时跳过并 warn，不阻断 fork。
+- 生产三处构造点已接线（M6.7-WP1b #505）：`gateway_dispatch.cr` 的 `handle_fork_command` 与 `register_dialog_fork_tool`（`ForkTool`）、`gateway.cr` 注入 `Engine`（DSL fork）、`engine.cr` 的 `fork_join_action` 透传到 `Executor`，均取 `Gateway#lifecycle_store`；未注入时仍由 Join 事务补行兜底。
 - 存量回填取**迁移**形态（v10）：补建缺失的成员会话行，并按 memo `join:<fork_id>:written` 只归档「Join 报告已提交」的分身；同迁移补 `sessions(fork_id, kind)` 索引。
 - 回填口径 `C2_after = C1`、`C3_after = 0` 由 `spec/platform/store/fork_session_backfill_spec.cr` 断言。
 
