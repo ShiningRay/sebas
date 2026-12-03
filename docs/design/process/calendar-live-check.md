@@ -19,6 +19,19 @@
   （默认 `live-<provider>`）、`SEBAS_LIVE_COLLECTION`（默认取第一个 `calendar` 集合）、
   `SEBAS_LIVE_EVIDENCE_DIR`（默认 `tmp/live-calendar`，内含阶段间复用的 `*-mirror.db` 与证据 JSON）。
 
+### 1.1 先跑凭据自检
+
+拿到 token 后先确认「token 有效 + 列得出日历集合」，再动 7 个标记事件：
+
+```powershell
+$env:SEBAS_LIVE_PROVIDER = "google"   # 或 graph / caldav
+$env:SEBAS_LIVE_TOKEN    = "<token>"
+crystal spec -e "凭据自检"
+```
+
+通过时会打印可用集合（`[collection] <id> (<type>) <name>`），多日历账号把要用的 id 填进
+`SEBAS_LIVE_COLLECTION`。未给凭据时该例为 `pending`，不算失败也不算通过。
+
 ## 2. 阶段一：基线（`SEBAS_LIVE_STAGE=baseline`）
 
 先在目标日历里建好下面 7 个标记事件（UID 前缀 `sebas-live-`，装置按 UID 回读定位）：

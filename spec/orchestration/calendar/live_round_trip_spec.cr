@@ -506,3 +506,22 @@ end
 def live_evidence_baseline : JSON::Any?
   LiveCalendar.read_evidence("baseline")
 end
+
+describe "凭据自检（M6.4-WP1 #86）" do
+  it "token 有效且能列出至少一个日历集合（真机，不做同步）" do
+    reasons = LiveCalendar.skip_reason
+    live_pending(reasons) if reasons
+
+    adapter = LiveCalendar.adapter
+    collections = adapter.list_collections(LiveCalendar.account)
+    collections.size.should be > 0
+    collections.each do |collection|
+      collection.collection_id.should_not be_empty
+    end
+
+    # 打出来方便挑 SEBAS_LIVE_COLLECTION（多日历账号时必填）
+    collections.each do |collection|
+      STDOUT.puts "  [collection] #{collection.collection_id} (#{collection.collection_type}) #{collection.name}"
+    end
+  end
+end
