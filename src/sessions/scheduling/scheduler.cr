@@ -228,6 +228,35 @@ module Sebas
           end
         end
 
+        # 控制命令 /flush（M6.5-WP3 #266）：只封存当前发送者（可按来源渠道收窄）
+        # 所属的 collecting 桶——不提供 flush_all 的用户入口：一个发送者不应
+        # seal 他人还在聚合中的批次（越权，见 session-input-scheduling §4.5）。
+        # 返回被封存的 batch_id；nil = 该发送者没有待封存的 collecting 桶。
+        def flush_current_bucket(sender : String, source : String? = nil) : String?
+          @mutex.synchronize do
+            key = bucket_key_for_sender(sender, source)
+            return unless key
+            inputs = @bucket_inputs[key]?
+            return unless inputs
+            snapshot = inputs.first?.try(&.policy_snapshot)
+            return unless snapshot
+            batch_id = @bucket_batch_ids[key]?
+            seal_bucket(key, snapshot, SealReason::Flush)
+            batch_id
+          end
+        end
+
+        # 发送者（可按来源渠道收窄）所属的 collecting 桶键；多个匹配取先到者
+        private def bucket_key_for_sender(sender : String, source : String?) : String?
+          @bucket_inputs.keys.find do |candidate|
+            inputs = @bucket_inputs[candidate]?
+            next false unless inputs
+            inputs.any? do |env|
+              env.sender == sender && (source.nil? || source.empty? || env.source == source)
+            end
+          end
+        end
+
         # turn 结束封存：flush_on_turn_end? 为真的桶即刻收口（CodeRabbit——
         # 原 eval_seal 的 prior_turn_ended 参数未接线，指标恒 0）。
         # turn 结束封存（batch_done 回调内接线；测试/观测亦可直调）。

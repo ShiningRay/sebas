@@ -5,6 +5,7 @@
 
 ## [Unreleased]
 
+- **控制命令**：`/stop` 与 `/flush` 在 gateway 入口统一识别（email 与 TUI 同口径，命令本身不进批次）——`/stop` 由 `TurnRegistry` 置停止标记、运行时在 provider 调用前、工具启动前与工具轮结束三处边界收口，turn 落 `stopped` 终态；`/flush` 只封存当前发送者所属的 collecting 桶，不提供 flush_all 用户入口。(#516)
 - **对话式 TUI 事件流与增量对账**（M6.5-WP2，[#265](https://github.com/ShiningRay/sebas/issues/265)）：`Store#append_transcript` 返回 `transcripts.id` 作为持久游标并在提交后发 `transcript.appended`（载荷 `session_key`/`cursor`/`role`/`content`/`created_at`，`write_join_report` 亦在事务提交后补发）；`sessions.read` 的 entries 每项追加 `cursor`，支持 `after_cursor` 只返 `id >` 该值的行（id 升序、追平返空、非法值 `error_response`，归档回放仍拒游标）；`Approvals::Center` 增 `on_event` sink，在放行后与裁决出口分别发 `approval.requested` / `approval.decided`（迟到批准仍发 `approved=false`，每请求仅一次终态），全部在 `@mutex` 临界区外投递（临界区内回调 sink 会重入 checked Mutex 抛 `Sync::Error::Deadlock`，sink 需查 `pending_requests`）；`IPC::CAPABILITIES` 增 `tui.subscribe`，`Gateway#wire_event_sinks` 把 store 与 approvals 接到 `EventTap`，协议帧编码留在组合根。(#515)
 
 - **fork 生产装配注入 lifecycle**（M6.7-WP1b，[#505](https://github.com/ShiningRay/sebas/issues/505)）：`Gateway` 构造 `Orchestration::Engine`、`handle_fork_command` / `register_dialog_fork_tool`（`ForkTool`）与 `Engine#fork_join_action` 三处生产构造点均把 `Lifecycle::Store` 透传给 `Fork::Executor`，成员登记即写 `kind='fork_child'` 的 sessions 行，分身在 Join 之前对管理面可见；未注入的调用方行为不变（跳过 touch 并 warn，Join 事务补行兜底）。e2e 以成员轮观测到的 active 分身会话数作正向断言、审批拦截分支作负向对照。(#512)

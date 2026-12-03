@@ -198,5 +198,31 @@ module Sebas
       recovered.as(::Sebas::Platform::Store::Store::SessionSteerRow).status.should eq("queued")
       store.close
     end
+
+    it "TurnRegistry 停止标记（M6.5-WP3 #266）：只命中被标记的 turn，新 turn 不吃旧标记" do
+      _store, registry, _center, _dir = steer_env
+      session = "agent:main:acc:email:stop@example.com"
+      # 无活跃 turn：request_stop 返回 nil（调用方回执 no active turn）
+      registry.request_stop(session).should be_nil
+
+      first = registry.register(session, "turn:1")
+      registry.request_stop(session).should eq(first)
+      registry.stop_requested?(session, "turn:1").should be_true
+      registry.stop_requested?(session, "turn:2").should be_false
+
+      # 新 turn 注册：旧标记失效（只对触发它的那一个 turn 生效）
+      registry.register(session, "turn:2")
+      registry.stop_requested?(session, "turn:1").should be_false
+      registry.stop_requested?(session, "turn:2").should be_false
+
+      # 注销只清匹配 turn；标记随之清理
+      registry.request_stop(session)
+      registry.stop_requested?(session, "turn:2").should be_true
+      registry.unregister(session, "turn:1") # 迟到结束：不匹配，不清
+      registry.stop_requested?(session, "turn:2").should be_true
+      registry.unregister(session, "turn:2")
+      registry.stop_requested?(session, "turn:2").should be_false
+      registry.lease(session).should be_nil
+    end
   end
 end

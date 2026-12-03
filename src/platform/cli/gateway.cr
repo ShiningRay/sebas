@@ -29,6 +29,7 @@ require "../../sessions/scheduling/steer"
 require "../../agents/runtime"
 require "./gateway_dispatch"
 require "./gateway_steer"
+require "./gateway_control"
 require "./gateway_hooks"
 require "./gateway_reload"
 require "./gateway_plugins"
@@ -61,6 +62,7 @@ module Sebas
         include GatewayDispatch
         include GatewayTelegram
         include GatewaySteer
+        include GatewayControl
         include GatewayHooks
         include GatewaySchedulingAdmin
         include GatewaySecrets
@@ -274,11 +276,14 @@ module Sebas
             @store.finish_intent(message.event_id, "failed")
             return
           end
-          return if handle_steer_command(message, session_key)
+          # 控制命令（M6.5-WP3 #266）：/stop 标记当前 turn、/flush 封存当前桶——
+          # 与 /steer 同族，命令本身不进批次、不写 user transcript
+          return if handle_command_message(message, session_key)
           @store.append_transcript(session_key, "user", message.content)
 
           task = @store.create_task("turn:#{message.event_id}", "turn", payload: message.to_json)
           reply = agent_turn(agent_name, agent, session_key, task_id: task.id, event_id: message.event_id)
+          stopped = reply == ::Sebas::Agents::AgentRuntime::STOPPED_TEXT
 
           send_args = JSON.parse({channel: message.channel_type, peer: message.peer, content: reply}.to_json)
           send_result = @executor.run("message.send", send_args,
@@ -286,7 +291,12 @@ module Sebas
 
           if send_result.ok?
             @store.append_transcript(session_key, "agent", reply)
-            @store.complete_task(task.id, reply)
+            if stopped
+              # /stop 生效的 turn 落 stopped 终态（区别于 done/failed，审计可辨）
+              @store.stop_task(task.id, reply)
+            else
+              @store.complete_task(task.id, reply)
+            end
             @store.finish_intent(message.event_id, "done")
           else
             @store.fail_task(task.id, send_result.error)
@@ -346,7 +356,12 @@ module Sebas
           drain = ->(session : String, turn_id : String, generation : Int64) do
             @steer_center.drain(session, turn_id, generation)
           end
-          runtime = Agents::AgentRuntime.new(@store, @approvals, drain)
+          # /stop 标记查询（M6.5-WP3 #266）：轮边界读取，标记由 handle_stop_command
+          # 经 TurnRegistry.request_stop 写入（协作式中断，不取消在途工具）
+          stop_check = ->(session : String, turn_id : String) do
+            @steer_registry.stop_requested?(session, turn_id)
+          end
+          runtime = Agents::AgentRuntime.new(@store, @approvals, drain, stop_check)
           inject_runtime_hooks(runtime, hook_bus) # agent/llm 域 hook（M3-WP5 #17，turn 级 Budget）
           turn_id = "turn:#{event_id}"
           lease = @steer_registry.register(session_key, turn_id)

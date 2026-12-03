@@ -144,6 +144,16 @@ module Sebas
           sealed
         end
 
+        # 控制命令 /flush（M6.5-WP3 #266）：只封存指定发送者（可按来源收窄）
+        # 的 collecting 桶——与管理面 flush_session 的「整会话 flush」区分开，
+        # 避免一个发送者 seal 他人批次。返回封存的 batch_id；nil = 无匹配桶。
+        def flush_current_bucket(session_key : String, sender : String,
+                                 source : String? = nil) : String?
+          batch_id = scheduler_for(session_key).flush_current_bucket(sender, source)
+          scheduler_for(session_key).dispatch_if_idle if batch_id
+          batch_id
+        end
+
         # metrics.scheduling：内存计数器快照
         def session_metrics(session_key : String) : Hash(String, Int64)
           scheduler_for(session_key).metrics_snapshot

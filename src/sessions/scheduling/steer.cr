@@ -14,6 +14,10 @@ module Sebas
       class TurnRegistry
         @leases = Hash(String, TurnLease).new
         @generations = Hash(String, Int64).new
+        # 停止标记（M6.5-WP3 #266）：session → 被 /stop 标记的 turn_id。
+        # 只是标记，不取消在途工具调用——运行时在下一个 provider 调用前与
+        # 工具轮边界读取（协作式中断，与 busy-interrupt-redirect 口径一致）。
+        @stop_requests = Hash(String, String).new
         @mutex = Mutex.new
 
         # 注册 turn：generation 递增并发放 lease（进程内权威发放者）
@@ -23,8 +27,25 @@ module Sebas
             @generations[session_key] = generation
             lease = TurnLease.new(session_key, turn_id, generation)
             @leases[session_key] = lease
+            # 新 turn 不吃旧 turn 的停止标记（只对触发它的那一个 turn 生效）
+            @stop_requests.delete(session_key) unless @stop_requests[session_key]? == turn_id
             lease
           end
+        end
+
+        # /stop（M6.5-WP3 #266）：标记当前活跃 turn 为已请求停止，返回该 lease；
+        # nil = 无活跃 turn（调用方据此回执 "no active turn"）。
+        def request_stop(session_key : String) : TurnLease?
+          @mutex.synchronize do
+            lease = @leases[session_key]?
+            @stop_requests[session_key] = lease.turn_id if lease
+            lease
+          end
+        end
+
+        # 运行时轮边界查询：该 turn 是否已被 /stop 标记
+        def stop_requested?(session_key : String, turn_id : String) : Bool
+          @mutex.synchronize { @stop_requests[session_key]? == turn_id }
         end
 
         def lease(session_key : String) : TurnLease?
@@ -36,6 +57,7 @@ module Sebas
           @mutex.synchronize do
             lease = @leases[session_key]?
             @leases.delete(session_key) if lease && lease.turn_id == turn_id
+            @stop_requests.delete(session_key) if @stop_requests[session_key]? == turn_id
           end
         end
 
