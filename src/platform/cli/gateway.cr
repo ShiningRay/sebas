@@ -182,8 +182,9 @@ module Sebas
           @provider_factory.call(cfg, nil)           end
           # ledger 装配（M5.1-WP4：ledger 记录每次评估与动作——run.recover/
           # outcome_unknown 与既有 run.start/action.* 同账本；§7.4 全记入口径）
-          @engine = Orchestration::Engine.new(@store, @executor, "engine", Orchestration::Ledger.new(@store), fork_factory)
-          @engine.hook_bus = @hook_bus # task 域 hook 注入（M3-WP5，#17）
+          @engine = Orchestration::Engine.new(@store, @executor, "engine", Orchestration::Ledger.new(@store), fork_factory,
+            lifecycle: @lifecycle_store) # M6.7-WP1b #505：DSL fork 也写 fork_child 会话行
+          @engine.hook_bus = @hook_bus   # task 域 hook 注入（M3-WP5，#17）
           @triggers = Orchestration::TriggerManager.new(@engine, @bus)
           load_workflows(@engine)
           @ipc.lifecycle_store = @lifecycle_store # 管理面注入（M4.4-WP4）

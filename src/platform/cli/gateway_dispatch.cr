@@ -172,7 +172,7 @@ module Sebas
           parent_allow = main_agent.tools.try(&.allow) || ["*"]
           executor = Orchestration::Fork::Executor.new(@store, Orchestration::Fork::Expectations.new(@store),
             -> { @providers.for_agent("main") { @provider_factory.call(main_agent, nil) } },
-            approvals: @approvals)
+            approvals: @approvals, lifecycle: @lifecycle_store)
           results = executor.run(
             "cli-fork", parent_session, "main", "", "", input, parent_allow
           )
@@ -244,7 +244,7 @@ module Sebas
             Orchestration::Fork::Expectations.new(@store),
             -> { @providers.for_agent(agent_name) { @provider_factory.call(agent, nil) } },
             @approvals, agent_name,
-            main_agent.tools.try(&.allow) || ["*"]))
+            main_agent.tools.try(&.allow) || ["*"], @lifecycle_store))
         end
 
         private def spawn_adapters : Nil
