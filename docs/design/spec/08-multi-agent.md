@@ -63,3 +63,8 @@
 - `Executor` 增可选 `lifecycle` 参数：成员任务登记后 `touch(…, "fork_child", fork_id)`，装配了 lifecycle 的构造点可在 Join 之前按 `kind` 查到分身（生产三处构造点的接线归 #505，未接线前由 Join 事务补行兜底）；未装配时跳过并 warn，不阻断 fork。
 - 存量回填取**迁移**形态（v10）：补建缺失的成员会话行，并按 memo `join:<fork_id>:written` 只归档「Join 报告已提交」的分身；同迁移补 `sessions(fork_id, kind)` 索引。
 - 回填口径 `C2_after = C1`、`C3_after = 0` 由 `spec/platform/store/fork_session_backfill_spec.cr` 断言。
+
+**落位**（M6.7-WP3 #412）：
+
+- `event.session.archived` 帧三个发布点全部在持锁路径外（与 approval 事件同规则）：Join 事务提交后由 `JoinWriter#on_archive` 逐成员发布（`reason=joined`，Duplicate 幂等路径零事件）；`Lifecycle::Store#archive` 出口发布（默认 `manual`，可显式 `dormant_expired`）；`gc_archived` 每行提交后二次发布同 `session_key` 事件带新 `archived_path`（归档原因经 memo `archive:<key>:reason` 回读，存量行回退 `manual`）。
+- 协议帧编码由组合根侧闭包完成（`Admin::IPC.event_line`），组件层不依赖 admin；未装配时 nil 跳过，不阻断 join / archive / GC（生产装配随 #505 走线）；sink 异常 observe 隔离，不回滚已提交 DB 事实。
