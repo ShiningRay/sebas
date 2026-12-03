@@ -35,6 +35,11 @@ module Sebas
           frame
         end
 
+        # 只写帧、不等待响应（响应由调用方的读循环统一分发，避免两个读者抢同一 socket）
+        def send_frame(body : Hash(String, JSON::Any)) : Nil
+          @io.puts(JSON::Any.new(body).to_json)
+        end
+
         def request(type : String, payload : Hash(String, JSON::Any) = {} of String => JSON::Any,
                     id : String = Random::Secure.hex(6)) : Hash(String, JSON::Any)?
           body = {"type" => JSON::Any.new(type), "id" => JSON::Any.new(id)}

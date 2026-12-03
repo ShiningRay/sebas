@@ -1,0 +1,191 @@
+require "./console_state"
+
+# TUI 渲染层（M6.5-WP5 #268）：把 ConsoleState 折成一组定宽文本行（纯函数，便于 spec 断言），
+# 再由 frame 包上 ANSI 光标定位序列写回终端。布局见提案 §6.1：
+# 左栏会话列表（24 列，Tab 隐藏）+ 主区对话流 + 底部输入框（3 行）。
+module Sebas
+  module Admin
+    module TUI
+      module Render
+        extend self
+
+        LIST_WIDTH   = 24
+        INPUT_HEIGHT =  3
+        MIN_WIDTH    = 40
+
+        # 生成一帧的行数组（不含 ANSI）；每行恰好 width 个显示列。
+        def lines(state : ConsoleState, width : Int32, height : Int32) : Array(String)
+          width = width.clamp(MIN_WIDTH, 400)
+          height = height.clamp(8, 200)
+          list_width = state.list_hidden? ? 0 : LIST_WIDTH
+          main_width = width - list_width
+          body_height = height - INPUT_HEIGHT - 2
+
+          rows = Array(String).new
+          rows << header(state, width)
+          body = body_rows(state, list_width, main_width, body_height)
+          rows.concat(body)
+          rows.concat(input_rows(state, width))
+          rows << status_row(state, width)
+          rows.map { |row| pad(truncate(row, width), width) }
+        end
+
+        # 带 ANSI 的整帧：清屏 + 光标归位 + 逐行定位。
+        def frame(state : ConsoleState, width : Int32, height : Int32) : String
+          rendered = lines(state, width, height)
+          String.build do |io|
+            io << "\e[H\e[2J"
+            rendered.each_with_index do |row, index|
+              io << "\e[" << (index + 1) << ";1H" << row
+            end
+            # 光标停在输入行（含 caret 列）
+            io << "\e[" << (rendered.size - 1) << ";1H"
+          end
+        end
+
+        private def header(state : ConsoleState, width : Int32) : String
+          key = state.selected_key || "(no session)"
+          list_flag = state.list_hidden? ? "Tab 显示列表" : "Tab 隐藏列表"
+          truncate(" Sebas TUI │ #{key} │ #{list_flag}", width)
+        end
+
+        private def body_rows(state : ConsoleState, list_width : Int32,
+                              main_width : Int32, height : Int32) : Array(String)
+          session_rows = session_column(state, list_width, height)
+          transcript_rows = transcript_column(state, main_width, height)
+          rows = Array(String).new
+          height.times do |index|
+            left = list_width > 0 ? (session_rows[index]? || "") : ""
+            right = transcript_rows[index]? || ""
+            rows << (list_width > 0 ? "#{left}│#{right}" : right)
+          end
+          rows
+        end
+
+        private def session_column(state : ConsoleState, list_width : Int32, height : Int32) : Array(String)
+          return Array(String).new if list_width <= 0
+          inner = list_width - 1
+          rows = Array(String).new
+          rows << truncate(" Sessions", inner)
+          selected = state.selected_index
+          state.sessions.each_with_index do |entry, index|
+            break if rows.size >= height
+            marker = index == selected ? "▸" : " "
+            suffix = entry.status == "archived" ? " (archived)" : ""
+            rows << truncate(" #{marker}#{entry.label}#{suffix}", inner)
+          end
+          rows << truncate("  (no sessions)", inner) if state.sessions.empty?
+          rows
+        end
+
+        private def transcript_column(state : ConsoleState, width : Int32, height : Int32) : Array(String)
+          rows = Array(String).new
+          entry = state.selected
+          rows << truncate(" #{entry.try(&.session_key) || "-"}", width)
+          if state.readonly? && !entry.nil?
+            rows << truncate(" 只读：不能从 TUI 向其他渠道会话发言", width)
+          end
+          body_height = [height - rows.size, 1].max
+          wrapped = wrapped_transcript(state, width - 1)
+          # 视口：scroll = 0 贴底；> 0 向上滚动
+          max_offset = [wrapped.size - body_height, 0].max
+          offset = (max_offset - state.scroll).clamp(0, max_offset)
+          visible = wrapped[offset, body_height]? || [] of String
+          visible.each { |line| rows << " #{line}" }
+          while rows.size < height
+            rows << ""
+          end
+          rows.first(height)
+        end
+
+        private def wrapped_transcript(state : ConsoleState, width : Int32) : Array(String)
+          lines = Array(String).new
+          state.entries.each do |entry|
+            prefix = "[#{entry.role}] "
+            wrap(prefix + entry.content, width).each_with_index do |chunk, index|
+              lines << (index.zero? ? chunk : " " * prefix.size + chunk)
+            end
+          end
+          lines << "（暂无对话历史）" if lines.empty?
+          lines
+        end
+
+        private def input_rows(state : ConsoleState, width : Int32) : Array(String)
+          rows = Array(String).new
+          rows << "─" * width
+          prompt = state.readonly? ? "  只读：" : "> "
+          rows << truncate("#{prompt}#{state.input}", width)
+          hints = state.readonly? ? " 选中 TUI 会话后可输入" : " Enter 发送 · Ctrl-C 清空 · q 退出 · ↑↓ 选会话 · PgUp/PgDn 翻页"
+          rows << truncate(hints, width)
+          rows
+        end
+
+        private def status_row(state : ConsoleState, width : Int32) : String
+          message = state.status_message
+          message = "就绪" if message.empty?
+          truncate(" #{message}", width)
+        end
+
+        # ---- 文本宽度与折行（CJK 记 2 列，与仓库文档口径一致）----
+
+        def display_width(text : String) : Int32
+          width = 0
+          text.each_char { |char| width += char_width(char) }
+          width
+        end
+
+        # 双宽（CJK / 全角）码点区间，按 [低, 高] 列出（wcwidth 的常用子集）
+        WIDE_RANGES = [
+          {0x1100, 0x115F}, {0x2E80, 0xA4CF}, {0xAC00, 0xD7A3}, {0xF900, 0xFAFF},
+          {0xFE30, 0xFE6F}, {0xFF00, 0xFF60}, {0xFFE0, 0xFFE6}, {0x20000, 0x3FFFD},
+        ]
+
+        def char_width(char : Char) : Int32
+          code = char.ord
+          WIDE_RANGES.any? { |(low, high)| code >= low && code <= high } ? 2 : 1
+        end
+
+        def truncate(text : String, width : Int32) : String
+          return text if width <= 0
+          return "" if text.empty?
+          width = width - 1
+          builder = String.build do |io|
+            used = 0
+            text.each_char do |char|
+              size = char_width(char)
+              break if used + size > width
+              io << char
+              used += size
+            end
+          end
+          display_width(text) > width ? "#{builder}…" : text
+        end
+
+        def pad(text : String, width : Int32) : String
+          missing = width - display_width(text)
+          missing > 0 ? text + (" " * missing) : text
+        end
+
+        # 按显示宽度折行（String::Builder 单遍拼接，避免长对话流的平方开销）
+        def wrap(text : String, width : Int32) : Array(String)
+          return [text] if width <= 1
+          rows = Array(String).new
+          builder = String::Builder.new
+          used = 0
+          text.each_char do |char|
+            size = char_width(char)
+            if used + size > width
+              rows << builder.to_s
+              builder = String::Builder.new
+              used = 0
+            end
+            builder << char
+            used += size
+          end
+          rows << builder.to_s
+          rows
+        end
+      end
+    end
+  end
+end
