@@ -1,0 +1,283 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+# encoding: UTF-8
+
+require "json"
+require "optparse"
+require "open3"
+require "tmpdir"
+require "time"
+require_relative "../lib/sebas_bench"
+
+# M6.6-WP6 1/10/50/100 会话容量扫描基线运行器：
+# 1. 前置校验 run_id 安全字符集、run-config-v1（kind=capacity_sweep、workload_mode=open_loop）与策略边界；
+# 2. 执行 Crystal bench/src/capacity_cli.cr（或预编译 --runner-binary），每档独立建库、预热、open-loop 测量与对账，
+#    触发异常档重跑时保留全部轮次并如实披露（绝不挑选最佳值）；
+# 3. 采集构建与匿名环境元数据，经 SebasBench::Generator.build_result 生成通过 result-v1 校验的摘要，
+#    可选原子落盘仓库外 --artifacts-root（保留最近 5 轮）与输出 --raw-output 完整容量扩展曲线。
+#
+# 退出码：0 = 全档正确性通过且摘要通过 schema 校验；1 = 正确性或校验失败；2 = 参数、配置或策略用法错误。
+
+options = {
+  config: "bench/scenarios/capacity-sweep.json",
+  run_id: "capacity-sweep-#{Time.now.utc.strftime("%Y%m%dT%H%M%SZ")}",
+  output: nil,
+  raw_output: nil,
+  artifacts_root: nil,
+  runner_binary: nil,
+  build_flags: [],
+  classification: nil,
+  contamination_status: "unmeasured",
+  contamination_reasons: [],
+  host_alias: nil,
+  runtime_mode: nil,
+  tiers: nil,
+  per_session_rate: nil,
+  duration_seconds: nil,
+  warmup_seconds: nil,
+  execution_concurrency: nil,
+  distribution: nil,
+  provider_delay_ms: 0,
+  max_pending_batches: 64,
+  max_pending_bytes: 1_048_576,
+  rounds: 2,
+  max_anomaly_reruns: 1,
+  drain_timeout_ms: 60_000,
+  expect_rejections: false,
+}
+
+begin
+  OptionParser.new do |opts|
+    opts.banner = "Usage: bench-run-capacity [options]"
+    opts.on("--config PATH", "Run config JSON path (default: bench/scenarios/capacity-sweep.json)") { |v| options[:config] = v }
+    opts.on("--run-id ID", "Unique run identifier (safe charset only)") { |v| options[:run_id] = v }
+    opts.on("--output PATH", "Write validated result-v1 summary JSON to PATH") { |v| options[:output] = v }
+    opts.on("--raw-output PATH", "Write extended raw capacity sweep JSON (tiers/attempts/inflection)") { |v| options[:raw_output] = v }
+    opts.on("--artifacts-root DIR", "Out-of-repo directory for atomic summary + events.jsonl (keep last 5)") { |v| options[:artifacts_root] = v }
+    opts.on("--runner-binary PATH", "Optional prebuilt capacity_cli executable") { |v| options[:runner_binary] = v }
+    opts.on("--build-flag FLAG", "Build flag recorded in build.build_flags (repeatable)") { |v| options[:build_flags] << v }
+    opts.on("--classification TYPE", "ad_hoc or baseline") { |v| options[:classification] = v }
+    opts.on("--contamination-status STATUS", "unmeasured, not_observed, or suspected (baseline rejects unmeasured)") { |v| options[:contamination_status] = v }
+    opts.on("--contamination-reason TEXT", "Contamination reason (repeatable)") { |v| options[:contamination_reasons] << v }
+    opts.on("--host-alias NAME", "Host alias label (default: local-bench-host)") { |v| options[:host_alias] = v }
+    opts.on("--runtime-mode MODE", "Runtime mode label (default: ad_hoc / fixed_machine_baseline)") { |v| options[:runtime_mode] = v }
+    opts.on("--tiers LIST", "Comma-separated session tiers (default: 1,10,50,100)") { |v| options[:tiers] = v }
+    opts.on("--per-session-rate N", Float, "Per-session arrival rate in msg/s") { |v| options[:per_session_rate] = v }
+    opts.on("--duration-seconds N", Integer, "Measurement window seconds per tier") { |v| options[:duration_seconds] = v }
+    opts.on("--warmup-seconds N", Integer, "Warmup seconds per tier") { |v| options[:warmup_seconds] = v }
+    opts.on("--execution-concurrency N", Integer, "Override Pool execution_concurrency") { |v| options[:execution_concurrency] = v }
+    opts.on("--distribution NAME", "steady_rate or hot_session") { |v| options[:distribution] = v }
+    opts.on("--provider-delay-ms N", Integer, "FakeProvider fixed delay per turn in ms (default: 0)") { |v| options[:provider_delay_ms] = v }
+    opts.on("--max-pending-batches N", Integer, "Per-session max_pending_batches") { |v| options[:max_pending_batches] = v }
+    opts.on("--max-pending-bytes N", Integer, "Per-session max_pending_bytes") { |v| options[:max_pending_bytes] = v }
+    opts.on("--rounds N", Integer, "Rounds per tier (default: 2)") { |v| options[:rounds] = v }
+    opts.on("--max-anomaly-reruns N", Integer, "Max disclosed anomaly reruns per tier (default: 1)") { |v| options[:max_anomaly_reruns] = v }
+    opts.on("--drain-timeout-ms N", Integer, "Drain timeout in ms (default: 60000)") { |v| options[:drain_timeout_ms] = v }
+    opts.on("--expect-rejections", "Allow expected capacity rejections") { options[:expect_rejections] = true }
+    opts.on("-h", "--help", "Show help") do
+      puts opts
+      exit 0
+    end
+  end.parse!
+rescue OptionParser::ParseError => e
+  warn "usage error: #{e.message}"
+  exit 2
+end
+
+unless SebasBench::Generator.safe_run_id?(options[:run_id])
+  warn "usage error: invalid --run-id (allowed: [A-Za-z0-9][A-Za-z0-9._-]{0,127}, no '..' or path separators)"
+  exit 2
+end
+
+unless SebasBench::Validator::ALLOWED_CONTAMINATION_STATUSES.include?(options[:contamination_status])
+  warn "usage error: invalid --contamination-status #{options[:contamination_status].inspect}"
+  exit 2
+end
+
+resolved_cls = options[:classification] || "ad_hoc"
+unless SebasBench::Validator::ALLOWED_CLASSIFICATIONS.include?(resolved_cls)
+  warn "usage error: invalid --classification #{resolved_cls.inspect}"
+  exit 2
+end
+if resolved_cls == "baseline" && options[:contamination_status] == "unmeasured"
+  warn "policy error: classification=baseline 拒绝 contamination.status=unmeasured，请在固定基准机核验后台负载后传入 --contamination-status not_observed"
+  exit 2
+end
+
+repo_root = File.expand_path("../..", __dir__)
+config_path = File.expand_path(options[:config], Dir.pwd)
+unless File.file?(config_path)
+  warn "usage error: config file not found: #{config_path}"
+  exit 2
+end
+
+runner_binary_path = options[:runner_binary] ? File.expand_path(options[:runner_binary], Dir.pwd) : nil
+if runner_binary_path && !File.file?(runner_binary_path)
+  warn "usage error: --runner-binary not found: #{runner_binary_path}"
+  exit 2
+end
+
+begin
+  config = JSON.parse(File.read(config_path, encoding: "UTF-8"))
+rescue JSON::ParserError, SystemCallError => e
+  warn "config error: #{e.message}"
+  exit 2
+end
+
+cfg_check = SebasBench::Validator.validate_run_config(config)
+unless cfg_check.ok?
+  warn "config validation failed: #{cfg_check.errors.join("; ")}"
+  exit 2
+end
+
+unless config["kind"] == "capacity_sweep"
+  warn "config error: bench-run-capacity only supports kind=capacity_sweep (got #{config["kind"].inspect})"
+  exit 2
+end
+
+unless config["workload_mode"] == "open_loop"
+  warn "config error: bench-run-capacity only supports workload_mode=open_loop (got #{config["workload_mode"].inspect})"
+  exit 2
+end
+
+rate = config["arrival_rate_msg_per_sec"]
+dur = config["duration_seconds"]
+unless rate.is_a?(Numeric) && rate > 0 && dur.is_a?(Integer) && dur > 0
+  warn "config error: capacity_sweep requires positive arrival_rate_msg_per_sec and duration_seconds"
+  exit 2
+end
+
+config_ref = begin
+  rel = File.expand_path(config_path).sub(/\A#{Regexp.escape(File.expand_path(repo_root))}[\/\\]/, "")
+  rel == File.expand_path(config_path) ? File.basename(config_path) : rel.tr("\\", "/")
+end
+
+output_path = options[:output] ? File.expand_path(options[:output], Dir.pwd) : nil
+raw_output_path = options[:raw_output] ? File.expand_path(options[:raw_output], Dir.pwd) : nil
+artifacts_root_path = options[:artifacts_root] ? File.expand_path(options[:artifacts_root], Dir.pwd) : nil
+
+begin
+  Dir.mktmpdir("sebas-wp6-run") do |tmpdir|
+    raw_out = File.join(tmpdir, "capacity_raw.json")
+    events_out = File.join(tmpdir, "events.jsonl")
+
+    cli_args = [
+      "--config", config_path,
+      "--run-id", options[:run_id],
+      "--output", raw_out,
+      "--events-out", events_out,
+      "--provider-delay-ms", options[:provider_delay_ms].to_s,
+      "--max-pending-batches", options[:max_pending_batches].to_s,
+      "--max-pending-bytes", options[:max_pending_bytes].to_s,
+      "--rounds", options[:rounds].to_s,
+      "--max-anomaly-reruns", options[:max_anomaly_reruns].to_s,
+      "--drain-timeout-ms", options[:drain_timeout_ms].to_s,
+    ]
+    cli_args.concat(["--tiers", options[:tiers]]) if options[:tiers]
+    cli_args.concat(["--per-session-rate", options[:per_session_rate].to_s]) if options[:per_session_rate]
+    cli_args.concat(["--duration-seconds", options[:duration_seconds].to_s]) if options[:duration_seconds]
+    cli_args.concat(["--warmup-seconds", options[:warmup_seconds].to_s]) if options[:warmup_seconds]
+    cli_args.concat(["--execution-concurrency", options[:execution_concurrency].to_s]) if options[:execution_concurrency]
+    cli_args.concat(["--distribution", options[:distribution]]) if options[:distribution]
+    cli_args << "--expect-rejections" if options[:expect_rejections]
+
+    cmd = if runner_binary_path
+            [runner_binary_path, *cli_args]
+          else
+            ["crystal", "run", File.join(repo_root, "bench/src/capacity_cli.cr"), "--", *cli_args]
+          end
+
+    _stdout, stderr, status = Open3.capture3(*cmd, chdir: repo_root)
+    if status.exitstatus == 2 || !File.file?(raw_out)
+      warn "capacity sweep failed (exit #{status.exitstatus}): #{stderr}"
+      exit 2
+    end
+
+    raw = JSON.parse(File.read(raw_out, encoding: "UTF-8"))
+    events_jsonl = File.file?(events_out) ? File.read(events_out, encoding: "UTF-8") : ""
+
+    if raw_output_path
+      SebasBench::Generator.atomic_write(raw_output_path, "#{JSON.pretty_generate(raw)}\n")
+    end
+
+    profile = raw["sweep_profile"] || {}
+    max_sessions = (profile["tier_sessions"] || [config["sessions"]]).max
+    eff_per_rate = profile["per_session_rate_msg_per_sec"] || (rate.to_f / config["sessions"].to_f)
+    effective_config = config.merge(
+      "sessions" => max_sessions,
+      "active_sessions" => max_sessions,
+      "execution_concurrency" => profile["execution_concurrency"] || config["execution_concurrency"],
+      "arrival_rate_msg_per_sec" => (eff_per_rate.to_f * max_sessions.to_f).round(3),
+      "distribution" => profile["distribution"] || config["distribution"]
+    )
+    scenario, load = SebasBench::Generator.from_run_config(effective_config, config_ref: config_ref)
+    build = SebasBench::Metadata.collect_build(
+      repo_root: repo_root,
+      build_flags: options[:build_flags],
+      binary_path: runner_binary_path
+    )
+    if build["sqlite_version"] == "unknown" && raw["sqlite_version"].is_a?(String) && !raw["sqlite_version"].empty?
+      build["sqlite_version"] = raw["sqlite_version"]
+    end
+
+    resolved_mode = options[:runtime_mode] || (resolved_cls == "baseline" ? "fixed_machine_baseline" : "ad_hoc")
+    machine = SebasBench::Metadata.collect_machine(
+      host_alias: options[:host_alias] || "local-bench-host",
+      runtime_mode: resolved_mode,
+      repo_root: repo_root
+    )
+
+    contam_reasons = if !options[:contamination_reasons].empty?
+                       options[:contamination_reasons]
+                     elsif options[:contamination_status] == "unmeasured"
+                       ["local runner without dedicated background-load baseline"]
+                     else
+                       []
+                     end
+    contam_notes = "tiers=#{(profile["tier_sessions"] || []).join("/")}; provider_delay_ms=#{options[:provider_delay_ms]}; expect_rejections=#{options[:expect_rejections]}"
+
+    summary_doc = SebasBench::Generator.build_result(
+      run_id: options[:run_id],
+      scenario: scenario,
+      build: build,
+      machine: machine,
+      load: load,
+      measurement: raw["measurement"],
+      summary: raw["summary"],
+      contamination: {
+        "status" => options[:contamination_status],
+        "reasons" => contam_reasons,
+        "notes" => contam_notes,
+      },
+      failures: raw["failures"] || [],
+      classification: resolved_cls
+    )
+
+    if artifacts_root_path
+      artifact_res = SebasBench::Generator.write_run_artifacts(
+        artifacts_root: artifacts_root_path,
+        run_id: options[:run_id],
+        summary_hash: summary_doc,
+        event_samples_jsonl: events_jsonl,
+        keep_last: config["retention_keep_last"] || SebasBench::Generator::DEFAULT_KEEP_LAST,
+        repo_root: repo_root
+      )
+      warn "artifacts written: #{artifact_res["run_dir"]}"
+    end
+
+    if output_path
+      SebasBench::Generator.atomic_write(output_path, "#{JSON.pretty_generate(summary_doc)}\n")
+    else
+      puts JSON.pretty_generate(summary_doc)
+    end
+
+    passed = summary_doc.dig("summary", "correctness_passed") == true
+    exit(passed ? 0 : 1)
+  end
+rescue SebasBench::Generator::GenerationError => e
+  warn "generation error: #{e.message}"
+  exit 2
+rescue JSON::ParserError, SystemCallError => e
+  warn "runtime io error: #{e.message}"
+  exit 2
+end
