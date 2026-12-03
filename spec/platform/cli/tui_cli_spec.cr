@@ -104,5 +104,43 @@ module Sebas
       end
       log.should contain("option --config requires a value")
     end
+
+    # discovery 文件存在 ≠ gateway 可达：gateway 被强杀后文件残留，此时必须降级成
+    # 可操作提示，而不是把 Crystal 堆栈抛给用户。
+    it "残留 discovery 指向已停端口时报 gateway not reachable" do
+      dir = gateway_tmp_dir("tui-cli-stale")
+      config_path = dir / "config.yaml"
+      File.write(config_path, tui_cli_config_yaml(dir))
+      ipc_dir = dir / "ipc"
+      Dir.mkdir_p(ipc_dir)
+      File.write(ipc_dir / "discovery.json", {
+        protocol:  "sebas.ipc",
+        version:   1,
+        transport: "tcp",
+        host:      "127.0.0.1",
+        port:      65_534,
+        token:     "stale",
+      }.to_json)
+
+      log = Sebas.capture_cli_log do
+        ::Sebas::Platform::CLI.run(["tui", "--config", config_path.to_s]).should eq(1)
+      end
+      log.should contain("gateway not reachable")
+      log.should contain("start `sebas gateway` first")
+    end
+
+    it "discovery 缺字段时同样降级为可操作提示" do
+      dir = gateway_tmp_dir("tui-cli-broken")
+      config_path = dir / "config.yaml"
+      File.write(config_path, tui_cli_config_yaml(dir))
+      ipc_dir = dir / "ipc"
+      Dir.mkdir_p(ipc_dir)
+      File.write(ipc_dir / "discovery.json", %({"host": "127.0.0.1", "port": 1}))
+
+      log = Sebas.capture_cli_log do
+        ::Sebas::Platform::CLI.run(["tui", "--config", config_path.to_s]).should eq(1)
+      end
+      log.should contain("gateway not reachable")
+    end
   end
 end

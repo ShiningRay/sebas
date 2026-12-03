@@ -24,7 +24,7 @@ bindings:
 ```
 
 3. 另开一个终端启动 gateway：`./bin/sebas gateway --config <配置路径>`。
-   `sebas --ipc-port` 若自定义端口，`sebas tui` 会从 discovery 文件读端口，无需额外参数。
+   端口取自配置的 `gateway.ipc.port`；`sebas tui` 从 discovery 文件读实际端口，无需额外参数。
 
 ## 入口
 

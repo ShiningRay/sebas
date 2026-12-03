@@ -125,8 +125,18 @@ module Sebas
         end
 
         session_key = ::Sebas::Agents.session_key(agent, "local", "tui", peer)
-        ::Sebas::Admin::TUI::App.run(discovery_path.to_s, stdin: stdin, stdout: stdout,
-          session_key: session_key)
+        # discovery 文件存在 ≠ gateway 可达：进程被强杀后文件会残留，此时连不上有
+        # 两种表现（端口无人监听 → Socket::ConnectError；文件被截断/旧格式 → KeyError
+        # 或 JSON 解析错误）。两种都要降级成可操作提示，不能把 Crystal 堆栈抛给用户。
+        begin
+          ::Sebas::Admin::TUI::App.run(discovery_path.to_s, stdin: stdin, stdout: stdout,
+            session_key: session_key)
+        rescue ex : ::Socket::ConnectError | ::KeyError | ::JSON::ParseException
+          Log.error do
+            "gateway not reachable at #{discovery_path}: #{ex.message}; start `sebas gateway` first"
+          end
+          1
+        end
       end
 
       # 常驻网关（M0-WP8 装配；M5.0-WP3 路径上下文）：先构造路径上下文（home/
@@ -205,7 +215,7 @@ module Sebas
         puts "  sebas help                          Show this help"
         puts "  sebas version                       Show version"
         puts "  sebas gateway [--config config.yaml]  Run the resident gateway (-c is an alias)"
-        puts "  sebas tui [--config config.yaml]    Open the conversational TUI against a running gateway"
+        puts "  sebas tui [--config config.yaml] [--peer <peer>]  Open the conversational TUI (peer defaults to operator)"
         puts "  sebas plugin <subcommand>           Plugin lifecycle (help: sebas plugin)"
         puts "  sebas crashwrite <store-path>       Crash-drill writer (test aid)"
         puts

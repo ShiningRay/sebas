@@ -10,9 +10,9 @@
 | 命令 | 本机等价命令 | 结果 |
 | --- | --- | --- |
 | `make format-check` | `crystal tool format --check src spec` | 通过（exit 0，无输出） |
-| `make spec` | `crystal spec` | `905 examples, 1 failure, 2 errors, 1 pending` |
+| `make spec` | `crystal spec` | `907 examples, 1 failure, 2 errors, 1 pending` |
 | `make lint` | `./bin/ameba` | `299 inspected, 7 failures` |
-| `make release` | `crystal build --release -o bin/sebas src/main.cr` | 成功（12.5 MB，exit 0） |
+| `make release` | `crystal build --release -o bin/sebas src/main.cr` | 成功（`bin/sebas.exe` 6.51 MB / 6,829,056 B，exit 0） |
 
 三条失败与本机环境相关，全部集中在 `spec/plugins/`，与 M6 各包改动无关：
 
@@ -25,7 +25,7 @@
 `src/channels/telegram/bot_api.cr` 两处、`src/sessions/scheduling/admission_burst_harness.cr` 一处、
 `spec/orchestration/calendar/caldav_adapter_spec.cr` 一处），M6 各包的 PR 均以「不新增」为门禁口径。
 
-三平台必检以 CI 为准（#518 / #519 / #267 各 PR 的 `spec / ubuntu-latest`、`spec / macos-latest`、
+三平台必检以 CI 为准（PR #517 / #518 / #519 / #520 的 `spec / ubuntu-latest`、`spec / macos-latest`、
 `spec / windows-latest`、`ameba`、`verify`、`docs` 全绿）。
 
 docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 49**（均为历史存档长行存量）。
@@ -51,13 +51,16 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 49**（均为历史
 
 ### 4. M6.5 对话式 TUI = 全链路通过 ✅（见下节证据）
 
-`sebas tui` 会话列表 → 对话 → 审批问答 → 控制命令全链路在真实二进制上跑通；
-自动化侧 8 个 gateway e2e + 20 个 TUI 单元/e2e 用例全绿。
+`sebas tui` 的「启动 → 会话列表 → 选中 → 发送 → agent 回复 → 退出」在真实二进制上跑通；
+审批问答与控制命令由自动化覆盖（真实 gateway + 真实 `App` + 真实 IPC），二进制级未手按，
+见下节「未实测」。自动化侧共 31 例 TUI 用例：8 例 gateway 渠道 e2e（`tui_channel_spec.cr`）、
+20 例状态/渲染/键位/审批（`console_spec.cr`）、3 例 App e2e（`app_spec.cr`）。
 
 ### 5. M6.6 运行性能基线 ✅
 
-7 包已合入（含 #353 fork/join 基线）；结果结构可验证（`docs/design/bench/` 与
-`spec/orchestration/fork/fork_join_benchmark_spec.cr`），不以未裁决阈值卡发版。
+7 包已合入（含 #353 fork/join 基线）；结果结构可验证（`bench/reports/wp4-initial-report.md`、
+`wp5-recovery-report.md`、`wp6-capacity-report.md`、`wp7-fork-join-report.md` 与 `bench/results/`，
+对应 `spec/orchestration/fork/fork_join_benchmark_spec.cr`），不以未裁决阈值卡发版。
 
 ### 6. M6.7 分身生命周期归档 ⏳
 
@@ -76,7 +79,11 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 49**（均为历史
 | 3 | `/stop` 最小口径（无 redirect / 无协作式取消） | ✅ #266 |
 | 4 | `/flush` 单桶 seal（不暴露 flush_all） | ✅ #266 |
 | 5 | TUI 端零解析，命令原样作为 `tui.input` content | ✅ #269 |
-| 6 | 端到端手动验收清单评审通过并逐项打勾 | ✅ 见下节 |
+| 6 | 端到端手动验收清单评审通过并逐项打勾 | ✅ 见下节（清单本体在受保护的提案文档里，见说明） |
+
+> 说明：提案 `docs/design/proposals/tui-conversational-console.md` §8 的复选框清单本身
+> 属 Proposal 文档，受 `tools/check_proposal_paths.rb` 的作者门禁（仅 Maintainer/Scribe 可改），
+> 故本卡不改提案正文，而把逐项结果回写在本文件的验收表里；提案侧的打勾由 Maintainer 在本卡合并后补。
 
 ## M6.5-WP7 端到端手动验收（真实二进制）
 
@@ -109,6 +116,9 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 49**（均为历史
   未在真实终端里手按。原因：需要 agent 触发 L3 工具，而 stub provider 只返回固定文本。
 - **多终端并发**：两个 TUI 同时连同一 gateway 未实测（spec 覆盖两 peer 不串会话的服务端行为）。
 - **Linux/macOS 终端**：raw 模式走 `stty raw -echo` 分支，仅由 CI spec 覆盖，未在真机手动验证。
+- **手动证据未入库**：本节的驱动命令是一次性脚本（`type keys.bin` + `ping` 控时序 + 本地
+  OpenAI 兼容 stub），未提交进仓库；复核请按
+  [tui-acceptance.md](../process/tui-acceptance.md) 的步骤在真实终端重跑。
 
 ## 待补小节（随 #86 完成 M6.4 时补）
 
