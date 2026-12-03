@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "scenario_id": "fork-join-v1",
+  "name": "Fork/Join snapshot, execution, judge, and 3-layer writeback baseline",
+  "kind": "fork_join",
+  "workload_mode": "open_loop",
+  "seed": 42,
+  "sessions": 16,
+  "active_sessions": 16,
+  "execution_concurrency": 3,
+  "burst_size": 16,
+  "arrival_rate_msg_per_sec": null,
+  "injection_window_ms": null,
+  "message_bytes": 256,
+  "warmup_seconds": 0,
+  "duration_seconds": null,
+  "distribution": "fork_member_sweep",
+  "retention_keep_last": 5,
+  "description": "M6.6-WP7 fork/join 分段基线场景：以固定 FakeProvider 覆盖 1/3/8/16 成员数与 success/failure/partial/timeout 四路径，分段采样 SnapshotBuilder、Executor、Expectations 与 JoinWriter，核验三层回写、memo 幂等、默认只读衰减与 L3 审批边界。"
+}

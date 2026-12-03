@@ -1,0 +1,259 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+# encoding: UTF-8
+
+require "json"
+require "optparse"
+require "open3"
+require "tmpdir"
+require "time"
+require_relative "../lib/sebas_bench"
+
+# M6.6-WP7 fork/join 快照、执行、汇聚与回写基线运行器：
+# 1. 前置校验 run_id 安全字符集、run-config-v1（kind=fork_join、workload_mode=open_loop）与策略边界；
+# 2. 执行 Crystal bench/src/fork_join_cli.cr（或预编译 --runner-binary），按不同成员数与
+#    success/failure/partial/timeout 四路径分段测量 SnapshotBuilder、Executor、Expectations、JoinWriter，
+#    并核验三层回写、memo 重放幂等、默认只读衰减与 L3 审批边界；
+# 3. 采集构建与匿名环境元数据，经 SebasBench::Generator.build_result 生成通过 result-v1 校验的摘要，
+#    可选原子落盘仓库外 --artifacts-root（保留最近 5 轮）与输出 --raw-output 分段明细。
+#
+# 退出码：0 = 全用例正确性通过且摘要通过 schema 校验；1 = 正确性或运行期失败；2 = 参数、配置或策略用法错误。
+
+options = {
+  config: "bench/scenarios/fork-join.json",
+  run_id: "fork-join-#{Time.now.utc.strftime("%Y%m%dT%H%M%SZ")}",
+  output: nil,
+  raw_output: nil,
+  artifacts_root: nil,
+  runner_binary: nil,
+  build_flags: [],
+  classification: nil,
+  contamination_status: "unmeasured",
+  contamination_reasons: [],
+  host_alias: nil,
+  runtime_mode: nil,
+  members: nil,
+  outcomes: nil,
+  parent_lines: nil,
+  snapshot_window: nil,
+  max_concurrent: nil,
+  provider_delay_ms: 0,
+  rounds: 2,
+}
+
+begin
+  OptionParser.new do |opts|
+    opts.banner = "Usage: bench-run-fork-join [options]"
+    opts.on("--config PATH", "Run config JSON path (default: bench/scenarios/fork-join.json)") { |v| options[:config] = v }
+    opts.on("--run-id ID", "Unique run identifier (safe charset only)") { |v| options[:run_id] = v }
+    opts.on("--output PATH", "Write validated result-v1 summary JSON to PATH") { |v| options[:output] = v }
+    opts.on("--raw-output PATH", "Write extended raw fork/join JSON (stage breakdowns & boundary audits)") { |v| options[:raw_output] = v }
+    opts.on("--artifacts-root DIR", "Out-of-repo directory for atomic summary + events.jsonl (keep last 5)") { |v| options[:artifacts_root] = v }
+    opts.on("--runner-binary PATH", "Optional prebuilt fork_join_cli executable") { |v| options[:runner_binary] = v }
+    opts.on("--build-flag FLAG", "Build flag recorded in build.build_flags (repeatable)") { |v| options[:build_flags] << v }
+    opts.on("--classification TYPE", "ad_hoc or baseline") { |v| options[:classification] = v }
+    opts.on("--contamination-status STATUS", "unmeasured, not_observed, or suspected (baseline rejects unmeasured)") { |v| options[:contamination_status] = v }
+    opts.on("--contamination-reason TEXT", "Contamination reason (repeatable)") { |v| options[:contamination_reasons] << v }
+    opts.on("--host-alias NAME", "Host alias label (default: local-bench-host)") { |v| options[:host_alias] = v }
+    opts.on("--runtime-mode MODE", "Runtime mode label (default: ad_hoc / fixed_machine_baseline)") { |v| options[:runtime_mode] = v }
+    opts.on("--members LIST", "Comma-separated member counts (default: 1,3,8,16)") { |v| options[:members] = v }
+    opts.on("--outcomes LIST", "Comma-separated outcome paths: success,failure,partial,timeout") { |v| options[:outcomes] = v }
+    opts.on("--parent-lines N", Integer, "Parent session transcript history lines") { |v| options[:parent_lines] = v }
+    opts.on("--snapshot-window N", Integer, "SnapshotBuilder window lines") { |v| options[:snapshot_window] = v }
+    opts.on("--max-concurrent N", Integer, "Override Fork::Executor max_concurrent") { |v| options[:max_concurrent] = v }
+    opts.on("--provider-delay-ms N", Integer, "FakeProvider fixed delay per member in ms (default: 0)") { |v| options[:provider_delay_ms] = v }
+    opts.on("--rounds N", Integer, "Rounds per (member_count, outcome_path) case (default: 2)") { |v| options[:rounds] = v }
+    opts.on("-h", "--help", "Show help") do
+      puts opts
+      exit 0
+    end
+  end.parse!
+rescue OptionParser::ParseError => e
+  warn "usage error: #{e.message}"
+  exit 2
+end
+
+unless SebasBench::Generator.safe_run_id?(options[:run_id])
+  warn "usage error: invalid --run-id (allowed: [A-Za-z0-9][A-Za-z0-9._-]{0,127}, no '..' or path separators)"
+  exit 2
+end
+
+unless SebasBench::Validator::ALLOWED_CONTAMINATION_STATUSES.include?(options[:contamination_status])
+  warn "usage error: invalid --contamination-status #{options[:contamination_status].inspect}"
+  exit 2
+end
+
+resolved_cls = options[:classification] || "ad_hoc"
+unless SebasBench::Validator::ALLOWED_CLASSIFICATIONS.include?(resolved_cls)
+  warn "usage error: invalid --classification #{resolved_cls.inspect}"
+  exit 2
+end
+if resolved_cls == "baseline" && options[:contamination_status] == "unmeasured"
+  warn "policy error: classification=baseline 拒绝 contamination.status=unmeasured，请在固定基准机核验后台负载后传入 --contamination-status not_observed"
+  exit 2
+end
+
+repo_root = File.expand_path("../..", __dir__)
+config_path = File.expand_path(options[:config], Dir.pwd)
+unless File.file?(config_path)
+  warn "usage error: config file not found: #{config_path}"
+  exit 2
+end
+
+runner_binary_path = options[:runner_binary] ? File.expand_path(options[:runner_binary], Dir.pwd) : nil
+if runner_binary_path && !File.file?(runner_binary_path)
+  warn "usage error: --runner-binary not found: #{runner_binary_path}"
+  exit 2
+end
+
+begin
+  config = JSON.parse(File.read(config_path, encoding: "UTF-8"))
+rescue JSON::ParserError, SystemCallError => e
+  warn "config error: #{e.message}"
+  exit 2
+end
+
+cfg_check = SebasBench::Validator.validate_run_config(config)
+unless cfg_check.ok?
+  warn "config validation failed: #{cfg_check.errors.join("; ")}"
+  exit 2
+end
+
+unless config["kind"] == "fork_join"
+  warn "config error: bench-run-fork-join only supports kind=fork_join (got #{config["kind"].inspect})"
+  exit 2
+end
+
+unless config["workload_mode"] == "open_loop"
+  warn "config error: bench-run-fork-join only supports workload_mode=open_loop (got #{config["workload_mode"].inspect})"
+  exit 2
+end
+
+config_ref = begin
+  rel = File.expand_path(config_path).sub(/\A#{Regexp.escape(File.expand_path(repo_root))}[\/\\]/, "")
+  rel == File.expand_path(config_path) ? File.basename(config_path) : rel.tr("\\", "/")
+end
+
+output_path = options[:output] ? File.expand_path(options[:output], Dir.pwd) : nil
+raw_output_path = options[:raw_output] ? File.expand_path(options[:raw_output], Dir.pwd) : nil
+artifacts_root_path = options[:artifacts_root] ? File.expand_path(options[:artifacts_root], Dir.pwd) : nil
+
+begin
+  Dir.mktmpdir("sebas-wp7-run") do |tmpdir|
+    raw_out = File.join(tmpdir, "fork_join_raw.json")
+    events_out = File.join(tmpdir, "events.jsonl")
+
+    cli_args = [
+      "--config", config_path,
+      "--run-id", options[:run_id],
+      "--output", raw_out,
+      "--events-out", events_out,
+      "--provider-delay-ms", options[:provider_delay_ms].to_s,
+      "--rounds", options[:rounds].to_s,
+    ]
+    cli_args.concat(["--members", options[:members]]) if options[:members]
+    cli_args.concat(["--outcomes", options[:outcomes]]) if options[:outcomes]
+    cli_args.concat(["--parent-lines", options[:parent_lines].to_s]) if options[:parent_lines]
+    cli_args.concat(["--snapshot-window", options[:snapshot_window].to_s]) if options[:snapshot_window]
+    cli_args.concat(["--max-concurrent", options[:max_concurrent].to_s]) if options[:max_concurrent]
+
+    cmd = if runner_binary_path
+            [runner_binary_path, *cli_args]
+          else
+            ["crystal", "run", File.join(repo_root, "bench/src/fork_join_cli.cr"), "--", *cli_args]
+          end
+
+    _stdout, stderr, status = Open3.capture3(*cmd, chdir: repo_root)
+    if status.exitstatus == 2 || !File.file?(raw_out)
+      warn "fork/join benchmark failed (exit #{status.exitstatus}): #{stderr}"
+      exit(status.exitstatus == 2 ? 2 : 1)
+    end
+
+    raw = JSON.parse(File.read(raw_out, encoding: "UTF-8"))
+    events_jsonl = File.file?(events_out) ? File.read(events_out, encoding: "UTF-8") : ""
+
+    if raw_output_path
+      SebasBench::Generator.atomic_write(raw_output_path, "#{JSON.pretty_generate(raw)}\n")
+    end
+
+    profile = raw["fork_profile"] || {}
+    max_members = (profile["member_counts"] || [config["sessions"]]).max
+    effective_config = config.merge(
+      "sessions" => max_members,
+      "active_sessions" => max_members,
+      "burst_size" => max_members,
+      "execution_concurrency" => profile["max_concurrent"] || config["execution_concurrency"]
+    )
+    scenario, load = SebasBench::Generator.from_run_config(effective_config, config_ref: config_ref)
+    build = SebasBench::Metadata.collect_build(
+      repo_root: repo_root,
+      build_flags: options[:build_flags],
+      binary_path: runner_binary_path
+    )
+    if build["sqlite_version"] == "unknown" && raw["sqlite_version"].is_a?(String) && !raw["sqlite_version"].empty?
+      build["sqlite_version"] = raw["sqlite_version"]
+    end
+
+    resolved_mode = options[:runtime_mode] || (resolved_cls == "baseline" ? "fixed_machine_baseline" : "ad_hoc")
+    machine = SebasBench::Metadata.collect_machine(
+      host_alias: options[:host_alias] || "local-bench-host",
+      runtime_mode: resolved_mode,
+      repo_root: repo_root
+    )
+
+    contam_reasons = if !options[:contamination_reasons].empty?
+                       options[:contamination_reasons]
+                     elsif options[:contamination_status] == "unmeasured"
+                       ["local runner without dedicated background-load baseline"]
+                     else
+                       []
+                     end
+    tested = (profile["outcome_paths_tested"] || []).join("/")
+    untested = (profile["outcome_paths_untested"] || []).join("/")
+    contam_notes = "members=#{(profile["member_counts"] || []).join("/")}; tested=#{tested}; untested=#{untested.empty? ? "none" : untested}; provider_delay_ms=#{options[:provider_delay_ms]}"
+
+    summary_doc = SebasBench::Generator.build_result(
+      run_id: options[:run_id],
+      scenario: scenario,
+      build: build,
+      machine: machine,
+      load: load,
+      measurement: raw["measurement"],
+      summary: raw["summary"],
+      contamination: {
+        "status" => options[:contamination_status],
+        "reasons" => contam_reasons,
+        "notes" => contam_notes,
+      },
+      failures: raw["failures"] || [],
+      classification: resolved_cls
+    )
+
+    if artifacts_root_path
+      artifact_res = SebasBench::Generator.write_run_artifacts(
+        artifacts_root: artifacts_root_path,
+        run_id: options[:run_id],
+        summary_hash: summary_doc,
+        event_samples_jsonl: events_jsonl,
+        keep_last: config["retention_keep_last"] || SebasBench::Generator::DEFAULT_KEEP_LAST,
+        repo_root: repo_root
+      )
+      warn "artifacts written: #{artifact_res["run_dir"]}"
+    end
+
+    if output_path
+      SebasBench::Generator.atomic_write(output_path, "#{JSON.pretty_generate(summary_doc)}\n")
+    else
+      puts JSON.pretty_generate(summary_doc)
+    end
+
+    passed = summary_doc.dig("summary", "correctness_passed") == true
+    exit(passed ? 0 : 1)
+  end
+rescue SebasBench::Generator::GenerationError => e
+  warn "generation error: #{e.message}"
+  exit 2
+rescue JSON::ParserError, SystemCallError => e
+  warn "runtime io error: #{e.message}"
+  exit 2
+end

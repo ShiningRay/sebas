@@ -31,6 +31,10 @@
 | `bench/src/capacity_*.cr` | WP6 独立 Crystal 容量扫描模块与 CLI（`capacity_types`/`capacity_sweep`/`capacity_cli`，不接入 `src/main.cr`） |
 | `bench/scenarios/capacity-sweep.json` | WP6 可复现 1/10/50/100 会话容量扫描场景配置（`kind: capacity_sweep`，每会话固定到达率，区分会话数与执行并发） |
 | `bench/reports/wp6-capacity-report.md` | WP6 首轮 ad-hoc 1/10/50/100 容量扫描实测报告（零延迟对照、50ms 拐点扫描、热点与紧容量拒绝及缺失项披露） |
+| `bench/bin/bench-run-fork-join` | WP7（#357）fork/join 分段基线运行器：覆盖 1/3/8/16 成员与 success/failure/partial/timeout 四路径及三层回写/边界核验 |
+| `bench/src/fork_join_*.cr` | WP7 独立 Crystal fork/join 基线模块与 CLI（`fork_join_types`/`fork_join_harness`/`fork_join_cli`，不接入 `src/main.cr`） |
+| `bench/scenarios/fork-join.json` | WP7 可复现 fork/join 分段场景配置（`kind: fork_join`、固定 FakeProvider 与多成员数） |
+| `bench/reports/wp7-fork-join-report.md` | WP7 首轮 ad-hoc fork/join 分段与四路径实测报告（快照/执行/汇聚/回写/重放耗时、能力衰减与审批边界实证） |
 | `bench/examples/` | 类型占位示例配置与示例摘要（不含实测性能数字） |
 | `bench/results/` | 经验收的正式基线摘要目录（仅收 `clean` + `baseline`，逐事件样本不进 Git） |
 
@@ -109,7 +113,21 @@ ruby bench/bin/bench-run-capacity \
   --raw-output /tmp/capacity-zero-raw.json
 ruby bench/bin/bench-verify /tmp/capacity-zero-summary.json
 
-# 9. 运行离线单元测试
+# 9. 运行 WP7 fork/join 快照、执行、汇聚与回写基线（1/3/8/16 成员 × success/failure/partial/timeout 四路径）
+crystal build --release -o /tmp/sebas-fork-join-cli bench/src/fork_join_cli.cr
+ruby bench/bin/bench-run-fork-join \
+  --config bench/scenarios/fork-join.json \
+  --runner-binary /tmp/sebas-fork-join-cli \
+  --build-flag=--release \
+  --members 1,3,8,16 \
+  --outcomes success,failure,partial,timeout \
+  --provider-delay-ms 0 \
+  --artifacts-root /tmp/sebas-bench-runs \
+  --output /tmp/fork-join-zero-summary.json \
+  --raw-output /tmp/fork-join-zero-raw.json
+ruby bench/bin/bench-verify /tmp/fork-join-zero-summary.json
+
+# 10. 运行离线单元测试
 ruby tools/tests/run.rb bench
 ```
 
