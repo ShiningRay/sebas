@@ -21,16 +21,28 @@ module Sebas
 
       MAX_TOOL_ROUNDS = 8
 
+      # /stop 终答文本（M6.5-WP3 #266）：网关按此前缀把 turn 任务落 stopped
+      STOPPED_TEXT = "(turn stopped: /stop)"
+
       # steer drain 回调（session_key, turn_id, generation → 注入文本列表）；
       # nil = steer 未装配（无注入，行为与 WP4 之前一致）。
       alias SteerDrain = Proc(String, String, Int64, Array(String))
 
+      # /stop 查询回调（M6.5-WP3 #266）：(session_key, turn_id → 已请求停止)；
+      # nil = 未装配（不检查，行为与 WP3 之前一致）。
+      alias StopCheck = Proc(String, String, Bool)
+
       # hook 门面（M3-WP5，#17）：agent×2 + llm×4 注入；缺省 disabled 零开销
       property hook_bus : ::Sebas::Plugins::HookBus = ::Sebas::Plugins::HookBus.disabled
 
+      # /stop 标记读取（M6.5-WP3 #266）：协作式中断——只在轮边界生效，
+      # 不取消运行中的工具、不篡改参数（与 steer 同一边界纪律）
+      getter stop_check : StopCheck?
+
       def initialize(@store : ::Sebas::Platform::Store::Store,
                      @approvals : ::Sebas::Orchestration::Approvals::Center?,
-                     @steer_drain : SteerDrain? = nil)
+                     @steer_drain : SteerDrain? = nil,
+                     @stop_check : StopCheck? = nil)
       end
 
       # 执行一个 turn 的多轮循环，返回终答文本。调用方（Gateway#agent_turn）
@@ -54,7 +66,7 @@ module Sebas
         after = JSON.parse(JSON.build do |json|
           json.object do
             json.field "agent_id", agent_id_of(session_key)
-            json.field "status", text.starts_with?("(provider error") || text.starts_with?("(turn denied") ? "error" : "success"
+            json.field "status", turn_status(text)
             json.field "duration_ms", (Time.instant - started).total_milliseconds.to_i64
           end
         end)
@@ -67,6 +79,9 @@ module Sebas
                              messages : Array(Providers::Message), task_id : String?, event_id : String,
                              collab_hops : Int64? = nil) : String
         (1..MAX_TOOL_ROUNDS).each do |round|
+          # /stop 边界一（M6.5-WP3 #266）：provider 调用前——已标记停止则不再
+          # 发起新的模型请求，直接收口（在途工具调用不受影响）
+          return finish_stopped(task_id, round) if stop_requested?(session_key, turn)
           completion = llm_request(session_key, provider, messages, round)
           unless completion.ok?
             Log.error { "provider error: #{completion.error}" }
@@ -97,6 +112,8 @@ module Sebas
             messages << Providers::Message.new("user", text)
           end
           @store.checkpoint(task_id, round) if task_id
+          # /stop 边界二（M6.5-WP3 #266）：工具轮结束（下一个工具启动边界前）
+          return finish_stopped(task_id, round) if stop_requested?(session_key, turn)
         end
         # 轮数上限：不再解析工具调用，要求模型给终答
         final = llm_request(session_key, provider, messages + [Providers::Message.new("user",
@@ -162,6 +179,25 @@ module Sebas
       private def finish_round(task_id : String?, round : Int32, text : String) : String
         @store.checkpoint(task_id, round) if task_id
         text
+      end
+
+      # /stop 收口（M6.5-WP3 #266）：记录已完成的轮次后返回统一终答文本
+      private def finish_stopped(task_id : String?, round : Int32) : String
+        @store.checkpoint(task_id, round) if task_id
+        Log.info { "turn stopped by /stop (round=#{round})" }
+        STOPPED_TEXT
+      end
+
+      # 停止标记查询（回调未装配 = 未停止）
+      private def stop_requested?(session_key : String, turn : TurnContext) : Bool
+        @stop_check.try(&.call(session_key, turn.turn_id)) || false
+      end
+
+      # agent.turn.after 的状态口径（M6.5-WP3 #266 增 stopped）
+      private def turn_status(text : String) : String
+        return "stopped" if text == STOPPED_TEXT
+        return "error" if text.starts_with?("(provider error") || text.starts_with?("(turn denied")
+        "success"
       end
     end
   end

@@ -890,6 +890,14 @@ module Sebas
           raise StoreError.new("unknown task #{task_id}") if changed == 0
         end
 
+        # 控制命令 /stop（M6.5-WP3 #266）：turn 任务落终态 stopped——区别于
+        # failed（模型/工具出错）与 done（正常终答），审计上可区分人工中止。
+        def stop_task(task_id : String, note : String? = nil) : Nil
+          changed = @db.exec("UPDATE tasks SET status = 'stopped', result = ?, updated_at = ? WHERE id = ?",
+            note, now, task_id).rows_affected
+          raise StoreError.new("unknown task #{task_id}") if changed == 0
+        end
+
         def task(id : String) : TaskRow
           task!(id)
         end

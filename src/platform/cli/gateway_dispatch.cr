@@ -115,6 +115,13 @@ module Sebas
             handle_steer_command(event, session_key, record_intent: true)
             return
           end
+          # 控制命令短路（M6.5-WP3 #266）：/stop 与 /flush 必须在 admission 前
+          # 处理——否则 /flush 会把自身 admit 进它要 seal 的 collecting 桶，
+          # /stop 也会排在在途批次之后（永远晚于它想中止的 turn）
+          if control_command?(event.content)
+            handle_control_commands(event, session_key, record_intent: true)
+            return
+          end
           snapshot = Sessions::Scheduling::Policy.resolve_session(@config.gateway.session, agent.session)
           env = Sessions::Scheduling::InputEnvelope.new(
             event.event_id, session_key, event.channel_type, event.peer, 0,

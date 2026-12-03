@@ -45,6 +45,31 @@
 - 执行状态与 WP 拆分：[tracking issue #9](https://github.com/ShiningRay/sebas/issues/9)（WP 子卡 #3–#8）。
 - 本节仅作指针，不复制契约正文；契约变更先改 proposal 文档走 PR，实现合入后由 WP6 同步回写本文。
 
+#### 6.3.2 控制命令入口（M6.5-WP3，#266 已实施）
+
+`/stop` 与 `/flush` 由 gateway 在入口统一识别（TUI 端零解析，email 同一口径），
+命令本身不进批次——否则 `/flush` 会把自己 admit 进它要 seal 的 collecting 桶，
+`/stop` 也会排在在途批次之后、晚于它想中止的 turn。落点：
+`src/platform/cli/gateway_control.cr`（两个 handler + 回执）、
+`gateway_dispatch.cr#schedule_input`（admission 前短路）、
+`gateway.cr#process_message`（非调度入口的同一识别点）。
+
+- **`/stop`**：只标记当前活跃 turn（`TurnRegistry#request_stop`），运行时在
+  **下一个 provider 调用前**与**工具轮边界**读取该标记并收口，turn 任务落
+  `stopped` 终态（区别于 `done`/`failed`，审计可辨）；无活跃 turn 回执
+  `no active turn`。
+- **偏差口径（最小实现）**：与
+  [proposals/busy-interrupt-redirect.md](../proposals/busy-interrupt-redirect.md)
+  的完整 `interrupt`/`redirect` 语义相比，本包**不做协作式工具取消、不做
+  correction_key 去重、不实现 redirect**——运行中的工具调用照常跑完，标记只在
+  轮边界生效。完整语义留在该 proposal 对应的工作包。
+- **`/flush`**：只封存当前发送者（可按来源渠道收窄）所属的 collecting 桶
+  （`Scheduler#flush_current_bucket`）——**不提供 flush_all 的用户入口**：
+  一个发送者不应 seal 他人还在聚合中的批次；无匹配桶回执 `no collecting batch`。
+- 归档会话上两条命令一律拒绝（fail-closed + 审计），与
+  [proposals/fork-join-lifecycle.md](../proposals/fork-join-lifecycle.md) §9 的
+  「归档可查不可写」一致。
+
 ### 6.4 时间上下文：承诺与提醒（M5.3 落地）
 
 远期意图以 Commitment 持久化：一句话捕获解析出 Outcome/Source/跟进依据三件套（commitments-calendar-integration.md §3.1），澄清态必带缺失字段与最晚澄清时间（clarify_by 过期走 T09 自动取消）；生命周期九态迁移以转移矩阵为唯一入口（commitments-calendar-semantics.md §3.2）。到点唤醒经持久调度（WakeSchedule/Occurrence，§5.3 链路）与 `commitments_due` 窗口查询驱动 Checkpoint 评估——五选一（休眠/重排/提醒/审批/行动）+ 完成收口，同因同版本不重推（无变化静默）；提醒纪律不变式 1 由 DB 强制（同一意图至多一个未决通知，supersede 更新原通知）。实现落点：`src/orchestration/capture*.cr`（捕获）、`evaluator.cr`（评估）、`store/commitments_store.cr`（仓储）、`src/admin/commitment_admin.cr`（管理面命令闭集，IPC/HTTP 双入口）；端到端主线：`spec/orchestration/commitment_e2e_spec.cr`。

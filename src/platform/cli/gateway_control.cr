@@ -1,0 +1,108 @@
+require "json"
+require "./gateway_dispatch"
+require "../../sessions/scheduling/steer"
+require "../../log"
+
+module Sebas
+  module Platform
+    module CLI
+      # 控制命令接线（M6.5-WP3 #266）：/stop 与 /flush。两者与 /steer 同族——
+      # 由 gateway 在入口统一识别（TUI 端零解析，email 同一口径），命令本身
+      # 不进批次（否则 /flush 会把自己 admit 进待 seal 的 collecting 桶）。
+      # include mixin，实例变量由宿主 Gateway 提供（@store/@executor/
+      # @steer_registry/@scheduling/@lifecycle_store）。
+      module GatewayControl
+        Log = Sebas::Log.for("gateway")
+
+        STOP_COMMAND  = "/stop"
+        FLUSH_COMMAND = "/flush"
+
+        # 控制命令识别：整词匹配（不带参数），与 /steer 的前缀语义不同
+        private def control_command?(content : String) : Bool
+          command = content.strip
+          command == STOP_COMMAND || command == FLUSH_COMMAND
+        end
+
+        # 两个控制命令的统一入口（仅一个能命中，逐条判定）
+        private def handle_control_commands(message : Bus::InboundMessage, session_key : String,
+                                            record_intent : Bool = false) : Bool
+          return true if handle_stop_command(message, session_key, record_intent)
+          handle_flush_command(message, session_key, record_intent)
+        end
+
+        # 命令类消息（/stop、/flush、/steer）在入批前短路：命中任一即返回 true
+        private def handle_command_message(message : Bus::InboundMessage, session_key : String) : Bool
+          return true if handle_control_commands(message, session_key)
+          handle_steer_command(message, session_key)
+        end
+
+        # /stop（M6.5-WP3 #266）：只标记当前活跃 turn——协作式中断，在下一个
+        # provider 调用前或工具轮边界生效，不取消运行中的工具、不篡改参数
+        # （与 busy-interrupt-redirect 的「最小实现」偏差口径一致）。
+        # 返回 true = 已按控制命令处理（调用方直接返回）。
+        private def handle_stop_command(message : Bus::InboundMessage, session_key : String,
+                                        record_intent : Bool = false) : Bool
+          return false unless message.content.strip == STOP_COMMAND
+          return true unless begin_control_intent(message, record_intent)
+          return true if reject_control_on_archived(message, session_key, "stop")
+
+          lease = @steer_registry.request_stop(session_key)
+          receipt = lease ? "stopped turn #{lease.turn_id}" : "no active turn"
+          reply_control_receipt(message, session_key, receipt)
+          @store.finish_intent(message.event_id, "done") if record_intent
+          Log.info { "stop command (event=#{message.event_id} session=#{session_key} status=#{lease.nil? ? "idle" : "marked"})" }
+          true
+        end
+
+        # /flush（M6.5-WP3 #266）：只封存当前发送者（同来源渠道）所属的
+        # collecting 桶——不提供 flush_all 的用户入口（一个发送者不该 seal
+        # 他人还在聚合中的批次）。
+        private def handle_flush_command(message : Bus::InboundMessage, session_key : String,
+                                         record_intent : Bool = false) : Bool
+          return false unless message.content.strip == FLUSH_COMMAND
+          return true unless begin_control_intent(message, record_intent)
+          return true if reject_control_on_archived(message, session_key, "flush")
+
+          batch_id = @scheduling.flush_current_bucket(session_key, message.peer, message.channel_type)
+          receipt = batch_id ? "sealed batch #{batch_id}" : "no collecting batch"
+          reply_control_receipt(message, session_key, receipt)
+          @store.finish_intent(message.event_id, "done") if record_intent
+          Log.info { "flush command (event=#{message.event_id} session=#{session_key} batch=#{batch_id || "-"})" }
+          true
+        end
+
+        # 幂等收口（与 handle_steer_command 同款）：重放时 done 直接跳过，
+        # dispatched（落库后崩溃）继续幂等执行——两个命令都无副作用累积
+        # （标记/封存均是幂等的状态迁移）。
+        private def begin_control_intent(message : Bus::InboundMessage, record_intent : Bool) : Bool
+          return true unless record_intent
+          return true if @store.record_intent(message.event_id, "message", message.to_json)
+          @store.intent_status(message.event_id) != "done"
+        end
+
+        # 归档会话可查不可写：控制命令同样拒绝并留审计
+        private def reject_control_on_archived(message : Bus::InboundMessage,
+                                               session_key : String, command : String) : Bool
+          return false unless @lifecycle_store.archived?(session_key)
+          Log.warn { "audit: #{command} rejected for archived session #{session_key} (event=#{message.event_id})" }
+          @store.finish_intent(message.event_id, "failed")
+          true
+        end
+
+        # 回执走与正常回复相同的 message.send 通道（email 与 TUI 一致）；
+        # 渠道不可达（如 tui 适配器尚未装配）只记日志，不影响命令已生效。
+        private def reply_control_receipt(message : Bus::InboundMessage, session_key : String,
+                                          receipt : String) : Nil
+          @store.append_transcript(session_key, "user", message.content.strip)
+          @store.append_transcript(session_key, "agent", receipt)
+          send_args = JSON.parse({channel: message.channel_type, peer: message.peer, content: receipt}.to_json)
+          result = @executor.run("message.send", send_args,
+            Tools::ToolContext.new(session_key, message.account_id, message.event_id, @store))
+          Log.warn { "control receipt send failed (event=#{message.event_id}): #{result.error}" } unless result.ok?
+        rescue ex
+          Log.warn(exception: ex) { "control receipt reply failed (event=#{message.event_id})" }
+        end
+      end
+    end
+  end
+end
