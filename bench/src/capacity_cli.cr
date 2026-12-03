@@ -81,7 +81,7 @@ def resolve_opt_str(val : String?, fallback : String) : String
   val.nil? ? fallback : val
 end
 
-begin
+sweep_cfg = begin
   raw = JSON.parse(File.read(cfg_file))
   unless raw["kind"].as_s == "capacity_sweep"
     raise ArgumentError.new("unsupported kind=#{raw["kind"].as_s} (expected capacity_sweep)")
@@ -104,7 +104,7 @@ begin
   cfg_warmup = raw["warmup_seconds"]?.try(&.as_i64?) || 0_i64
 
   default_per_session_rate = cfg_arrival / cfg_sessions.to_f64
-  sweep_cfg = Sebas::Bench::Capacity::CapacitySweepConfig.new(
+  cfg = Sebas::Bench::Capacity::CapacitySweepConfig.new(
     run_id: run_id,
     scenario_id: raw["scenario_id"].as_s,
     seed: raw["seed"].as_i64,
@@ -123,43 +123,49 @@ begin
     max_anomaly_reruns: max_anomaly_reruns,
     drain_timeout_ms: drain_timeout_ms
   )
-  sweep_cfg.validate!
-
-  owned_temp = Path[Dir.tempdir, "sebas-capacity-cli", "#{run_id}-#{Process.pid}-#{Random.rand(1_000_000)}"]
-  Dir.mkdir_p(owned_temp)
-  begin
-    result = Sebas::Bench::Capacity::SweepHarness.new.run(sweep_cfg, owned_temp)
-    sqlite_ver = begin
-      probe_db = owned_temp / "version-probe.db"
-      probe = Sebas::Platform::Store::Store.new(probe_db)
-      begin
-        probe.db.query_one("SELECT sqlite_version()", as: String)
-      ensure
-        probe.close
-      end
-    end
-
-    if ev_path = events_jsonl_out
-      FileUtils.mkdir_p(File.dirname(ev_path))
-      File.write(ev_path, result.event_samples_jsonl)
-    end
-
-    raw_doc = JSON.parse(result.to_json).as_h
-    raw_doc["sqlite_version"] = JSON::Any.new(sqlite_ver)
-    json_str = "#{raw_doc.to_json}\n"
-
-    if out_path = output_json
-      FileUtils.mkdir_p(File.dirname(out_path))
-      File.write(out_path, json_str)
-    else
-      puts json_str
-    end
-
-    exit(result.correctness_passed ? 0 : 1)
-  ensure
-    FileUtils.rm_rf(owned_temp) if Dir.exists?(owned_temp)
-  end
+  cfg.validate!
+  cfg
 rescue ex : JSON::ParseException | KeyError | TypeCastError | ArgumentError | File::Error
   STDERR.puts "config error: #{ex.message}"
   exit 2
+end
+
+owned_temp = Path[Dir.tempdir, "sebas-capacity-cli", "#{run_id}-#{Process.pid}-#{Random.rand(1_000_000)}"]
+Dir.mkdir_p(owned_temp)
+begin
+  result = Sebas::Bench::Capacity::SweepHarness.new.run(sweep_cfg, owned_temp)
+  sqlite_ver = begin
+    probe_db = owned_temp / "version-probe.db"
+    probe = Sebas::Platform::Store::Store.new(probe_db)
+    begin
+      probe.db.query_one("SELECT sqlite_version()", as: String)
+    ensure
+      probe.close
+    end
+  rescue
+    nil
+  end
+
+  if ev_path = events_jsonl_out
+    FileUtils.mkdir_p(File.dirname(ev_path))
+    File.write(ev_path, result.event_samples_jsonl)
+  end
+
+  raw_doc = JSON.parse(result.to_json).as_h
+  raw_doc["sqlite_version"] = JSON::Any.new(sqlite_ver) if sqlite_ver
+  json_str = "#{raw_doc.to_json}\n"
+
+  if out_path = output_json
+    FileUtils.mkdir_p(File.dirname(out_path))
+    File.write(out_path, json_str)
+  else
+    puts json_str
+  end
+
+  exit(result.correctness_passed ? 0 : 1)
+rescue ex
+  STDERR.puts "runtime error: #{ex.message}"
+  exit 1
+ensure
+  FileUtils.rm_rf(owned_temp) if Dir.exists?(owned_temp)
 end

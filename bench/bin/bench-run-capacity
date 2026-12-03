@@ -208,7 +208,9 @@ begin
       "active_sessions" => max_sessions,
       "execution_concurrency" => profile["execution_concurrency"] || config["execution_concurrency"],
       "arrival_rate_msg_per_sec" => (eff_per_rate.to_f * max_sessions.to_f).round(3),
-      "distribution" => profile["distribution"] || config["distribution"]
+      "distribution" => profile["distribution"] || config["distribution"],
+      "duration_seconds" => options[:duration_seconds] || config["duration_seconds"],
+      "warmup_seconds" => options[:warmup_seconds].nil? ? config["warmup_seconds"] : options[:warmup_seconds]
     )
     scenario, load = SebasBench::Generator.from_run_config(effective_config, config_ref: config_ref)
     build = SebasBench::Metadata.collect_build(

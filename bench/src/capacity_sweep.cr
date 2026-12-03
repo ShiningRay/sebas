@@ -255,8 +255,7 @@ module Sebas
           max_drain = tiers.max_of?(&.median_drain_time_ms) || 0.0
 
           highest = tiers.max_by(&.sessions)
-          highest_att = highest.attempts.first
-          highest_lat = highest_att.latency_ms
+          highest_lat = median_percentiles(highest.attempts.map(&.latency_ms))
           sweep_ok = tiers.all?(&.tier_correctness_passed) && all_failures.empty?
 
           domain = if all_measured && sampler_failures.empty?
@@ -352,6 +351,15 @@ module Sebas
           end
           return if other_lats.empty?
           Sebas::Agents::E2EReconciler.percentiles(other_lats).p95
+        end
+
+        private def median_percentiles(list : Array(Sebas::Agents::E2ELatencyPercentiles)) : Sebas::Agents::E2ELatencyPercentiles
+          Sebas::Agents::E2ELatencyPercentiles.new(
+            p50: median(list.compact_map(&.p50)),
+            p95: median(list.compact_map(&.p95)),
+            p99: median(list.compact_map(&.p99)),
+            max: median(list.compact_map(&.max))
+          )
         end
 
         private def median(values : Array(Float64)) : Float64?
