@@ -239,6 +239,63 @@ module Sebas
         private def error_response(id : String?, message : String) : String
           IPC.error(id, message)
         end
+
+        # ---- 会话查询（M6.7-WP2，契约 fork-join-lifecycle.md §4.2 / §4.3）----
+        # 读命令，保持匿名可用（与既有 sessions.list / sessions.read 一致）。
+
+        # 缺省 status 为 active+dormant（Q4=A）：archived 必须显式列出，
+        # 不传时不用隐式全量兜底。
+        SESSION_LIST_DEFAULT_STATUSES = %w[active dormant]
+
+        # 列表项仍是字符串键数组——结构化返回（agent/status 维度）属 M7.3-WP1
+        # （#429）的增量，本卡只加过滤，避免与 #429 的返回结构改动打架。
+        private def sessions_list_response(frame : Frame) : String
+          begin
+            status_filter = SessionFilterParser.parse(frame.field("status"), "status",
+              SessionFilterParser::STATUSES)
+            kind_filter = SessionFilterParser.parse(frame.field("kind"), "kind",
+              SessionFilterParser::KINDS)
+          rescue ex : ArgumentError
+            return error_response(frame.id, ex.message.to_s)
+          end
+          # `*`（或只给排除项）意味着「不限」：includes 为 nil 与「参数没传」是两回事，
+          # 只有后者才落回默认的 active+dormant。
+          statuses = status_filter ? status_filter.includes : SESSION_LIST_DEFAULT_STATUSES
+          keys = @store.session_query_rows(
+            statuses: statuses,
+            excluded_statuses: status_filter.try(&.excludes),
+            kinds: kind_filter.try(&.includes),
+            excluded_kinds: kind_filter.try(&.excludes),
+          ).map { |row| JSON::Any.new(row.session_key) }
+          ok_response(frame.id, {"sessions" => JSON::Any.new(keys)})
+        end
+
+        # 归档会话（archived_path 非空）从 GC 导出的 JSON 全量回放：
+        # 按数组原序、不带 cursor、不写 SQLite；缺失/损坏/越界显式报错。
+        private def sessions_read_response(frame : Frame) : String
+          key = frame.field("session_key").try(&.as_s?) || ""
+          row = @store.session_query_row(key)
+          if archived_path = row.try(&.archived_path)
+            if frame.field("after_cursor")
+              return error_response(frame.id, "after_cursor is not accepted for archived session #{key} (archive replay is full-only)")
+            end
+            begin
+              entries = SessionArchive.replay(archived_path, @data_dir)
+            rescue ex : ArchiveUnavailable
+              return error_response(frame.id, ex.message.to_s)
+            end
+            return ok_response(frame.id, {"entries" => JSON::Any.new(entries)})
+          end
+          # SQLite 路径（既有行为）：transcript 游标/增量对账属 M6.5-WP2，
+          # 尚未实现——显式拒绝而非静默返回全量，免得调用方误以为拿到增量。
+          if frame.field("after_cursor")
+            return error_response(frame.id, "after_cursor is not supported yet (transcript cursor lands with M6.5-WP2)")
+          end
+          rows = @store.transcripts(key).map do |entry|
+            JSON::Any.new({created_at: entry.created_at, role: entry.role, content: entry.content}.to_json)
+          end
+          ok_response(frame.id, {"entries" => JSON::Any.new(rows)})
+        end
       end
     end
   end
