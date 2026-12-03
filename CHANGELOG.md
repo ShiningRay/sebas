@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- **#458 本地优先网页搜索与正文抓取排入 M7.6**：Proposal #458 定稿为 accepted-design，新增 M7.6 五包 6.5–11 pd（#480–#484，期子卡 #479）：Crystagiri/钉扎 spike、`web` 配置与传输守卫、抓取与确定性正文提取、SearXNG 搜索 provider、装配与热更新验收；M7 扩为 25 包 / 31–50.5 pd，#90 增加 #484 为发版前置。工具默认关闭、不进 `default_registry`、不含浏览器。同步 M7 WBS、B.1 DAG、B.2 周排期、B.3 门禁、B.9 排期与总览索引，并补齐 M7.5 运行指标的排期文档（#449）。(#485)
+
 - **coordinator 白名单增加第二开发者显式映射**（#410 前置）：`.github/agents.yml` 的 `coordinators` 追加 `coordinator_id: shallowseeko` → `github_login: shallowseeko` 显式映射，使第二台 Windows 工作机（hostname/IP 会漂移，故用 GitHub 登录名作稳定 id）能以 Implementer 身份发/改 `<!-- sebas-lease -->` 租约评论；白名单仍是显式闭集，未列入者照旧 fail-closed，既有 `192.168.2.181 → ShiningRay` 映射不变。(#486)
 
 - **1/10/50/100 会话容量扫描基线**（M6.6-WP6，[#356](https://github.com/ShiningRay/sebas/issues/356)）：新增 `bench/src/capacity_{types,sweep,cli}.cr`（均 ≤ 385 行，不接入生产 `src/main.cr`）与 `bench/bin/bench-run-capacity`、`bench/scenarios/capacity-sweep.json`：基于真实 `E2EHarness` 封装多档位容量扫描编排，每档每轮完全独立隔离 SQLite 库、预热、open-loop 注入与排空对账；严格区隔 `sessions` / `active_sessions` / `execution_concurrency` 与 `per_session_rate_msg_per_sec`（总速率 = `sessions × per_session_rate`）；完整输出输入/完成速率、端到端与 Pool 等待分位延迟、最老排队等待、总/单会话拒绝率、热点下非热点会话 `p95`、RSS/SQLite 变化与最终未决队列；异常档触发有界重跑并保留全部尝试全量披露（绝不挑选最佳值，任一轮正确性失败必使整档与总扫描失败）；新增 `spec/agents/capacity_sweep_spec.cr`（4 组回归含热点拒绝与异常重跑门槛），更新 `bench/README.md` 并附 `bench/reports/wp6-capacity-report.md` 首轮 1/10/50/100 `ad_hoc` 实测报告（零延迟对照、固定 50ms 在 100 会话拐点归因与热点拒绝隔离）。 (#490)
