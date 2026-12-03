@@ -130,12 +130,14 @@ module Sebas
     end
 
     # #410（M6.7-WP1）：分身会话行写入点——成员登记即 touch，Join 后归档。
+    # 关掉 auto_join_write 才能把「登记即 touch」与「Join 归档」分开断言：若跑完整 run，
+    # Join 事务的补行会兜底建出同样 archived 的会话行，删掉 touch 也仍然绿。
     it "lifecycle 注入（#410）：成员登记即写 kind=fork_child 会话行，Join 后归档" do
       store, expectations, dir = exec_env
       lifecycle = ::Sebas::Sessions::Lifecycle::Store.new(store, dir)
       executor = ::Sebas::Orchestration::Fork::Executor.new(store, expectations,
         -> { ::Sebas::Providers::FakeProvider.new("fake", ["member done"]).as(Providers::Provider) },
-        max_concurrent: 2, lifecycle: lifecycle)
+        max_concurrent: 2, auto_join_write: false, lifecycle: lifecycle)
       input = ::Sebas::Orchestration::Fork::SnapshotBuilder::Input.new(
         task: "do work", count: 2, window: nil, include: nil,
         tools: nil, role: nil, mode: "allSettled", deadline: 3600
@@ -152,9 +154,18 @@ module Sebas
         agent_id.should eq("main")
         kind.should eq("fork_child")
         stored_fork_id.should eq(fork_id)
-        # 报告写回与归档在同一事务：run 收尾 auto_join_write 后成员全部 archived
-        status.should eq("archived")
+        # 未写 Join 报告：只是 touch 建行，仍在 active
+        status.should eq("active")
       end
+
+      # 归档由 Join 事务负责；手动触发一次，验证同一批行被置 archived
+      ::Sebas::Orchestration::Fork::JoinWriter.new(store).write(fork_id)
+        .should eq(::Sebas::Orchestration::Fork::JoinWriter::WriteResult::Written)
+      statuses = store.db.query_all(
+        "SELECT status FROM sessions WHERE fork_id = ? AND kind = 'fork_child'",
+        fork_id, as: String)
+      statuses.size.should eq(2)
+      statuses.each(&.should(eq("archived")))
       store.close
     end
 
