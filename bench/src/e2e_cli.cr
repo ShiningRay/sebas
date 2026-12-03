@@ -24,10 +24,10 @@ begin
   OptionParser.parse do |parser|
     parser.banner = "Usage: e2e_cli --config <run-config.json> [options]"
     parser.on("--config PATH", "Run config JSON path (required; kind e2e_burst or e2e_sustained)") { |path| config_path = path }
-    parser.on("--run-id ID", "Unique run identifier") { |val| run_id = val }
+    parser.on("--run-id ID", "Unique run identifier (safe charset only)") { |val| run_id = val }
     parser.on("--output PATH", "Write raw harness report JSON to PATH (stdout if omitted)") { |path| output_json = path }
     parser.on("--events-out PATH", "Write per-event JSONL samples to PATH") { |path| events_jsonl_out = path }
-    parser.on("--db-dir PATH", "Temporary SQLite database directory") { |path| db_dir = path }
+    parser.on("--db-dir PATH", "Directory for SQLite database (never recursively deleted)") { |path| db_dir = path }
     parser.on("--provider-delay-ms N", "FakeProvider fixed delay per turn in ms (default: 0 zero-delay control)") { |val| provider_delay_ms = val.to_i64 }
     parser.on("--failure-every N", "FakeProvider controlled failure every N calls (optional)") { |val| failure_every = val.to_i }
     parser.on("--duplicate-probes N", "Duplicate event_id probe count (default: 4)") { |val| duplicate_probes = val.to_i }
@@ -46,6 +46,11 @@ rescue ex : OptionParser::Exception | ArgumentError
   exit 2
 end
 
+unless Sebas::Agents::E2EConfig.safe_run_id?(run_id)
+  STDERR.puts "usage error: invalid --run-id (allowed: [A-Za-z0-9][A-Za-z0-9._-]{0,127}, no '..' or path separators)"
+  exit 2
+end
+
 cfg_file = config_path
 if cfg_file.nil? || !File.file?(cfg_file)
   STDERR.puts "usage error: --config is required and must point to an existing file"
@@ -54,6 +59,11 @@ end
 
 begin
   raw = JSON.parse(File.read(cfg_file))
+  workload_mode = raw["workload_mode"].as_s
+  unless workload_mode == "open_loop"
+    raise ArgumentError.new("unsupported workload_mode=#{workload_mode} (e2e_cli only executes open_loop; §4.4 forbids mixing modes)")
+  end
+
   kind = raw["kind"].as_s
   mode = case kind
          when "e2e_burst"     then "burst"
@@ -62,11 +72,22 @@ begin
            raise ArgumentError.new("unsupported kind=#{kind} (expected e2e_burst or e2e_sustained)")
          end
 
-  burst_size = raw["burst_size"]?.try(&.as_i?) || 40
-  arrival_rate = raw["arrival_rate_msg_per_sec"]?.try do |val|
-    val.as_f? || val.as_i64?.try(&.to_f64)
-  end || 5.0
-  duration_secs = raw["duration_seconds"]?.try(&.as_i64?) || 5_i64
+  burst_size = 1
+  arrival_rate = 1.0
+  duration_secs = 1_i64
+  if mode == "burst"
+    parsed_burst = raw["burst_size"]?.try(&.as_i?)
+    raise ArgumentError.new("e2e_burst requires positive integer burst_size") unless parsed_burst && parsed_burst > 0
+    burst_size = parsed_burst
+  else
+    parsed_rate = raw["arrival_rate_msg_per_sec"]?.try { |val| val.as_f? || val.as_i64?.try(&.to_f64) }
+    parsed_dur = raw["duration_seconds"]?.try(&.as_i64?)
+    raise ArgumentError.new("e2e_sustained requires positive arrival_rate_msg_per_sec") unless parsed_rate && parsed_rate > 0.0
+    raise ArgumentError.new("e2e_sustained requires positive duration_seconds") unless parsed_dur && parsed_dur > 0
+    arrival_rate = parsed_rate
+    duration_secs = parsed_dur
+  end
+
   warmup_secs = raw["warmup_seconds"]?.try(&.as_i64?) || 0_i64
   inject_window = raw["injection_window_ms"]?.try(&.as_i64?) || 0_i64
 
@@ -94,12 +115,23 @@ begin
     expect_capacity_rejections: expect_rejections,
     drain_timeout_ms: drain_timeout_ms
   )
+  cfg.validate!
 
+  # 仅对自建隔离临时目录做清理；外部 --db-dir 永不 rm_rf，只清理目标 SQLite 文件
   custom_db_dir = db_dir
-  work_dir = custom_db_dir ? Path[custom_db_dir] : Path[Dir.tempdir, "sebas-e2e-cli", run_id]
-  db_path = work_dir / "bench.db"
-  FileUtils.rm_rf(work_dir) if Dir.exists?(work_dir)
+  owned_temp_dir : Path? = nil
+  work_dir = if custom_db_dir
+               Path[custom_db_dir]
+             else
+               tmp = Path[Dir.tempdir, "sebas-e2e-cli", "#{run_id}-#{Process.pid}-#{Random.rand(1_000_000)}"]
+               owned_temp_dir = tmp
+               tmp
+             end
   Dir.mkdir_p(work_dir)
+  db_path = work_dir / "bench.db"
+  [db_path.to_s, "#{db_path}-wal", "#{db_path}-shm"].each do |target|
+    File.delete(target) if File.file?(target)
+  end
 
   store = Sebas::Platform::Store::Store.new(db_path)
   sqlite_ver = store.db.query_one("SELECT sqlite_version()", as: String)
@@ -126,7 +158,7 @@ begin
     puts json_str
   end
 
-  FileUtils.rm_rf(work_dir) if custom_db_dir.nil?
+  FileUtils.rm_rf(owned_temp_dir) if owned_temp_dir
   exit(result.correctness_passed ? 0 : 1)
 rescue ex : JSON::ParseException | KeyError | TypeCastError | ArgumentError
   STDERR.puts "config error: #{ex.message}"

@@ -56,6 +56,10 @@ describe Sebas::Agents::E2EHarness do
       res.pool.concurrency_within_limit.should be_true
       res.pool.observed_max_concurrency.should be >= 1
       res.pool.observed_max_concurrency.should be <= 2
+      # B1 回归：零延迟突发对照组也必须是真 open-loop（产生在途积压与队列深度，非逐条锁步闭环）
+      res.in_flight_at_inject_end.should be > 0
+      res.pool.deepest_queue_depth.should be > 1
+      res.drain_time_ms.should be > 0.0
 
       recon = res.reconciliation
       recon.passed.should be_true
@@ -299,10 +303,37 @@ describe Sebas::Agents::E2EHarness do
       res.reconciliation.crosstalk_transcripts.should eq(1)
       res.failures.map(&.code).should contain("crosstalk_transcript")
     end
+
+    # M1 回归：向非活跃会话（active_sessions < sessions）写入 transcript 同样必须判串扰
+    with_e2e_temp_db("tamper-inactive-session") do |db_path|
+      cfg = Sebas::Agents::E2EConfig.new(
+        run_id: "spec-tamper-inactive",
+        burst_size: 4,
+        sessions: 4,
+        active_sessions: 2,
+        pool_max_concurrency: 2
+      )
+      harness = Sebas::Agents::E2EHarness.new
+      res = harness.run(cfg, db_path, ->(store : Sebas::Platform::Store::Store, _reg : Sebas::Sessions::Scheduling::Registry) {
+        inactive_key = Sebas::Agents.session_key("bench", "acc0", "local", "sess-3")
+        store.append_transcript(inactive_key, "assistant", "stray write to inactive session")
+        nil
+      })
+      res.correctness_passed.should be_false
+      res.reconciliation.passed.should be_false
+      res.reconciliation.crosstalk_transcripts.should eq(1)
+      res.failures.map(&.code).should contain("crosstalk_transcript")
+    end
   end
 
-  it "配置边界校验拒绝非法参数" do
+  it "配置边界校验与安全护栏：拒绝非法参数、路径穿越 run_id，且 E2EHarness#run 不误删父目录无关文件" do
     harness = Sebas::Agents::E2EHarness.new
+    expect_raises(ArgumentError, /run_id/) do
+      Sebas::Agents::E2EConfig.new(run_id: "../escape").validate!
+    end
+    expect_raises(ArgumentError, /run_id/) do
+      Sebas::Agents::E2EConfig.new(run_id: "a/b").validate!
+    end
     expect_raises(ArgumentError, /mode/) do
       Sebas::Agents::E2EConfig.new(run_id: "bad-mode", mode: "unknown").validate!
     end
@@ -312,6 +343,17 @@ describe Sebas::Agents::E2EHarness do
     expect_raises(ArgumentError, /active_sessions/) do
       Sebas::Agents::E2EConfig.new(run_id: "bad-sess", sessions: 2, active_sessions: 5).validate!
     end
-    harness.should_not be_nil
+
+    with_e2e_temp_db("preserve-siblings") do |db_path|
+      sibling = db_path.parent / "keep-me.txt"
+      File.write(sibling, "precious")
+      cfg = Sebas::Agents::E2EConfig.new(run_id: "spec-preserve", burst_size: 2, sessions: 2, active_sessions: 2)
+      harness.run(cfg, db_path).correctness_passed.should be_true
+      File.exists?(sibling).should be_true
+      File.read(sibling).should eq("precious")
+      # 二次复用同一路径（bench.db 已存在）同样保留无关同级文件
+      harness.run(cfg, db_path).correctness_passed.should be_true
+      File.exists?(sibling).should be_true
+    end
   end
 end

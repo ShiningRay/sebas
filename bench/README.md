@@ -87,7 +87,7 @@ ruby tools/tests/run.rb bench
    - 指定**仓库外**产物目录 `--artifacts-root <dir>`（例如 `~/.sebas-bench-runs`），单次运行按 `<run_id>/summary.json` 与 `<run_id>/events.jsonl` 原子落盘并自动裁剪，仅保留最近 5 轮；
    - **零延迟对照必留**：每次运行固定延迟（`--provider-delay-ms > 0`）均须与同配置零延迟对照组（`--provider-delay-ms 0`）交错运行至少 3 轮并报告各轮离散度；固定 provider 延迟只反映外部阻塞与 Pool 并发排空，不得称为 Sebas 平台延迟；
    - **受控失败单独核验**：以 `--failure-every N` 验证错误终态对账（`session_inputs.status='failed'`、`session_batches.status='failed'`、`dispatched_at`/`settled_at` 齐全），不与正常吞吐混算；
-   - 确认 `contamination.status`、`summary.correctness_passed`、`reconciliation.passed` 与 `failures` 无异议后，仅将通过 `bench-verify --baseline` 的 `clean` + `baseline` 摘要 JSON 复制入 `bench/results/` 提 PR；`dirty` 构建或 `contamination.status=unmeasured` 的开发机结果只能标 `ad_hoc`，不得入正式基线。
+   - 确认后台负载已按固定机器口径核验后，以 `--classification baseline --contamination-status not_observed` 生成正式基线摘要（`bench-run-e2e` 自动拒绝 `dirty` 构建或 `contamination.status=unmeasured` 进入 `baseline`），仅将通过 `bench-verify --baseline` 的摘要 JSON 复制入 `bench/results/` 提 PR；开发机结果只能标 `ad_hoc`，不得入正式基线。
 
 ## 隐私与反蔓延边界
 
