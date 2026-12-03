@@ -1,0 +1,177 @@
+# 本地命令执行工具：argv 边界、审批与进程治理
+
+> 状态：**accepted**（2026-12-03 定稿）；实现排期 M8.4，工作包见 `docs/design/plan/wbs/m8-command.md`。
+> Tracking：[#493](https://github.com/ShiningRay/sebas/issues/493)；[裁决评论](https://github.com/ShiningRay/sebas/issues/493#issuecomment-7370954815)。
+> 修订记录：2026-12-03 初稿（Proposal issue #493）；同日 Maintainer 裁决 Q1 取 B、Q2–Q6 取 A 并排期 M8，本文按裁决落定正文。
+> 本文职责：定义 `command.exec` 的首版形态、配置形状、审批与 hardline 口径、进程与资源边界、非目标与验收口径；不写工作包拆分（见 WBS）。
+
+## 1. 背景与现状
+
+Sebas 当前没有任何执行外部命令的能力，agent 无法完成跑测试、构建、git 操作、查看系统状态这类需要调用本机可执行文件的任务。
+
+现状核实（origin/main，2026-12-03）：
+
+- 工具面只有 `message.send`、`memory.search`、`memory.save`、`session.read`、`file.write` 五个（`src/tools/executor.cr` 的 `default_registry`）。`src/tools/` 下只有 executor、file_write、fork_tool、registry。
+- §10.3 已预留「危险命令审批」：`approval.mode`、`deny` 黑名单、`command_allowlist`、hardline blocklist；`src/orchestration/approvals/approvals.cr` 的 `HARDLINE_PATTERNS` 已含 `rm -rf /`、fork bomb、`Format-Volume` 等模式。唯一消费者是 L3 不可逆工具门（`src/tools/executor.cr` 的 `irreversible_gate?`），不存在命令执行器。
+- 路线图 M0–M8 无命令执行条目；最近的相关件是 M7.6 网页搜索/抓取（只读 HTTP）与 M8.3 MCP（stdio Client 管理 MCP server 子进程，`command`/`args` 是受信任运维配置的 argv，不是模型可任意调用的工具）。
+- 可复用件：`src/platform/process_tree.cr`（POSIX `setpgid` 立组、`pgrep -P` 递归枚举、进程组清扫；Windows 每调用 Job Object，`KILL_ON_JOB_CLOSE` + 内存上限）、`src/plugins/runner.cr`（watchdog 超时、stderr 独立 fiber 排水、POSIX `ulimit -v/-t`、Windows Job 指派）。二者都是插件解释器专用，不是通用执行器。
+
+## 2. 目标
+
+1. 提供 `command.exec` 工具，把一次调用映射为一个本机进程。
+2. 默认关闭：只有顶层 `command.enabled` 为真且 agent 的 `tools.allow` 放行时才可见。
+3. 每次调用走 §10.3 审批链，审批卡展示完整命令；展示不全只给 Deny。
+4. 执行有界：cwd 受限、超时必杀、输出截断、并发上限、进程树回收、POSIX 资源上限。
+5. 三平台行为一致或差异显式：POSIX 与 Windows 各自的 shell 形态写进文档，不靠隐式假设。
+6. 结果可审计：退出码、耗时、截断状态与审批凭证可追溯；日志不记录输出全文。
+
+## 3. 非目标
+
+- 不做 PTY、交互式程序、全屏 UI（`ssh` 登录、`vim`、`top` 之类）。
+- 不做容器、VM、namespace 或网络隔离；本工具无法阻止命令访问网络，文档显式警示。
+- 不做跨主机的远程执行；只在本机进程内发起。
+- 不改 `Plugins::Runner` 的 NDJSON 协议，不把插件解释器复用为命令通道。
+- 不把命令执行包装成「只读工具」绕过审批：首版一律 L3。
+- 不做命令结果的全量落盘与回放（截断即止）。
+
+## 4. 形态：argv 与 shell 双模（Q1=B）
+
+首版同时交付两种形态，由调用参数选择：
+
+| 形态 | 调用形状 | 默认 | 实现 |
+|---|---|---|---|
+| argv | `{"command": "crystal", "args": ["spec"], "cwd": "."}` | 可用 | `Process.new(command, args)` 直接 spawn |
+| shell | `{"command": "crystal spec \| tail -5", "shell": true, "cwd": "."}` | **关闭** | POSIX `/bin/sh -c`；Windows `cmd.exe /c`（`shell_kind: powershell` 时改用 `powershell -NoProfile -NonInteractive -Command`） |
+
+约束：
+
+- `shell: true` 需要 `command.shell.enabled: true` 二次开关才生效；只开 `command.enabled` 不放开 shell。未开时该参数返回 `shell_disabled` 错误，不降级为 argv 解释。
+- argv 形态下 `command` 必须是单个可执行文件名或路径，不含空格；`args` 为数组。宿主不把任何用户输入拼进 shell 字符串。
+- shell 形态是显式二阶能力：平台差异（引号、编码、内置命令、退出码语义）在文档与审批卡中标明。
+- Windows 的默认 shell kind 由 WP3 落地时以实测确定并写入配置默认值；`cmd.exe` 与 PowerShell 都必须给可运行的 spec，不允许只支持其中一种而不说明。编码按 UTF-8 解码，非法序列替换，退出码取 shell 返回码。
+
+## 5. 配置形状
+
+新增两个顶层配置块：`command:` 承载执行策略，`approval:` 承载审批默认（Q4=A）。agent 侧仍只用既有 `tools.allow` 表达暴露。
+
+```yaml
+command:
+  enabled: false                 # 默认关闭
+  workspace_root: "."            # 首版单 root（Q5=A）
+  allowed_commands: ["crystal", "shards", "git"]
+  allowed_roots: ["."]           # cwd 允许范围，相对 workspace_root 解析
+  env_allowlist: ["PATH", "HOME", "LANG", "TZ"]
+  timeout_ms: 60000
+  max_timeout_ms: 300000
+  max_output_bytes: 65536        # 64 KiB（Q6=A）
+  max_concurrent: 1
+  shell:
+    enabled: false               # 默认关闭
+    kind: auto                   # auto | sh | cmd | powershell
+
+approval:
+  mode: manual                   # manual | smart | off
+  timeout_seconds: 300
+```
+
+规则：
+
+- `command.enabled` 为假时工具不注册，`tools.allow` 写它也无效果。
+- `allowed_commands` 是精确白名单：按可执行文件 basename 精确匹配，路径形态取 basename 后比较；不在白名单即拒绝，不依赖黑名单兜底。
+- `allowed_roots` 只接受 `workspace_root` 下的相对路径；cwd 解析后必须落在允许 root 内。
+- `env_allowlist` 只从宿主环境继承列出的键；不得继承 keyring、token、DSL 注入的任何凭据变量。
+- 非法配置在加载期拒绝并保留旧配置（与既有热更新先验后换同口径）。
+- `approval.mode` 是**新增配置面**，当前代码没有该配置项（`src/tools/registry.cr` 的 `ToolContext.approval_mode` 默认 `"deny"`，`src/agents/runtime.cr` 硬编码 `unattended=false, mode="deny"`）。本 Proposal 把词表收敛为 `manual | smart | off`，`"deny"` 不再作为合法配置值；解析失败 fail-closed 保旧值。
+
+## 6. 审批与 hardline
+
+### 6.1 审批顺序
+
+沿用 `Approvals::Center` 既有规则链：hardline deny > `off` 放行 > 无人值守 deny > 决策 memo > 超时 deny > 等待人工。本工具在 `irreversible_gate?` 之下声明 `SideEffect::Irreversible` + `Risk::High` + `ReplaySemantics::Effectful`，首版一律 L3（Q4=A）。
+
+- `args_summary` 必须包含完整命令行与 cwd：argv 形态渲染为 shell-quoted 的单行展示串；shell 形态展示原样字符串。审批卡展示不全时只提供 Deny。
+- 无人值守（cron / webhook / 事件触发）默认 deny，不因 `command.enabled` 放开。
+- 决策 memo 使用现有 first-write-wins 机制；首版不为命令开「持久免询问」前缀授权。
+
+### 6.2 hardline 双闸（Q2=A）
+
+现有 `hardline?` 把工具名与参数 JSON 拼接后做子串匹配。argv 形态下参数是 JSON 数组，`rm` 与 `-rf` `/` 之间没有连续文本，多词模式会漏匹配——这是必须修的缺陷，不能留给实现自由发挥。
+
+首版采用双闸：
+
+1. **白名单闸**：`allowed_commands` 精确匹配可执行文件 basename；shell 形态下从命令串首 token 取可执行名（引号与转义后）。
+2. **token 级 hardline 闸**：把 argv（或 shell 串解析后的 token 序列）归一化为「可执行名 + 关键 flag + 目标」的 token 列表，按规则匹配，不做朴素子串匹配。至少覆盖：
+   - 递归删除根或家目录：`rm -rf /`、`rm -rf ~`、`rm -rf .` 及其等价 flag 顺序
+   - 磁盘与分区破坏：`mkfs*`、`dd` 直写块设备、`format-volume`、`rd /s /q c:\`
+   - 关机与重启：`shutdown`、`restart-computer`、`stop-computer`
+   - fork bomb 与自复制
+   - 解析不了引号或转义的命令串，fail-closed 直接拒绝
+
+token 级规则放在 `Approvals::Center` 之外的新模块（如 `src/orchestration/approvals/command_rules.cr`），由审批前调用；硬规则不可被 `approval.mode=off` 或 memo 覆盖。单测必须含 `rm -rf ./build`（放行）与 `rm -rf .`（拒绝）的对照。
+
+## 7. 进程与资源边界
+
+- **cwd（Q5=A）**：首版单 `workspace_root`，复用 `file.write` 的三层校验（语法层拒上跳与 UNC/盘符、解析层 `File.expand_path` 后仍在 root 内、链接层父目录 realpath 仍在 root realpath 内）。多 root 留待后续 Proposal。
+- **进程树**：调用即复用 `Platform::ProcessTree.track_call_root` 立组（POSIX），终止走 `kill_tree`；Windows 每次调用建 Job Object 并指派，终止 `TerminateJobObject`。子进程自行 `setsid` 脱离导致的逃逸不在保证范围，文档写明。
+- **超时**：取调用参数与 `max_timeout_ms` 的较小者；到点杀树，结果标 `timed_out`。
+- **资源上限**：POSIX 用 `sh -c 'ulimit -v/-t …; exec "$0" "$@"'` 固定字面 wrapper 包装（与 `Plugins::Runner` 同源）。**这不违反「不拼 shell」**：wrapper 是宿主常量，用户 argv 经位置参数透传，不进入脚本正文。Windows 资源上限由 Job Object 的内存限制承载，CPU 秒数首版不实现并写入文档。
+- **输出（Q6=A）**：stdout 与 stderr 分别收集，各自 64 KiB 上限，超出截断并置 `truncated` 标记；不落盘、不回放。退出码非零作为**正常结果**返回（`ok: true` + `exit_code`），不当作工具故障，避免模型把测试失败误判为工具崩溃。
+- **stdin**：首版默认关闭（等价 `/dev/null`），不支持有界 stdin。
+- **并发**：同会话天然串行（每轮只解析一个工具调用并同步执行）；新增跨会话 `max_concurrent` 信号量，默认 1，超限排队或拒绝由 WP 决定并写入文档。
+
+## 8. 取消语义（Q3=A）
+
+保持协作式：`AgentRuntime` 的 steer 只在轮边界注入，不取消运行中的工具；`/stop` 的最小实现也不硬杀在途命令。
+
+- 命令的硬边界是自己 `timeout_ms`，必然生效。
+- 跨轮 steer 不打断正在执行的命令；命令结束后在轮边界注入。
+- 若后续 `busy-interrupt-redirect` 提案引入工具级取消，本工具再接入同一路径，不预先造第二套取消通道。
+
+## 9. 观测与审计
+
+- 日志：可执行名、白名单命中、cwd、退出码、耗时、输出字节数、截断与超时标记；不记录输出全文，不记录环境变量值。
+- transcript：记录截断后的命令与输出。
+- 副作用台账：主对话路径当前 `ledger: nil`（`src/agents/runtime.cr`），本 Proposal 的 M8.4-WP2 须同时补上主路径 ledger 装配，否则 L3 凭证与命令记录不可达；命令类工具采用 `self_records_effects?` 自记账（照 `file_write.cr` 的形状），target 记可执行名与渲染后的命令行摘要。
+- 网络：不做技术阻断，只在文档与审批卡提示「该命令可能访问网络」；`command.denied_commands` 预留空数组，首版不内置 `curl`/`ssh` 黑名单（Q6=A 的留空口径）。
+
+## 10. 与 M8.3 MCP 的边界
+
+M8.3 的 stdio Client 会 spawn MCP server 进程，但那是运维配置的 argv，不是模型可调用的通用执行器。二者互不替代：
+
+- 需要模型自由执行本机命令时用本工具，审批链与进程树由 Sebas 自己掌握。
+- 需要接入外部工具生态时用 MCP，权限边界取决于 server 自身实现，经 `Tools::Registry` 桥接。
+- 若 MCP server 暴露 shell 能力，仍走 M8.3-WP6 的桥接治理，不并入本工具的 `allowed_commands`。
+
+## 11. 失败语义
+
+| 条件 | 结果 |
+|---|---|
+| `command.enabled` 为假 | 工具未注册，调用即 `unknown tool` |
+| agent `tools.allow` 未放行 | 工具被 `restrict_to` 移除 |
+| `allowed_commands` 未命中 | `command_not_allowed`，不进入审批 |
+| shell 参数出现但未开 `shell.enabled` | `shell_disabled` |
+| cwd 越出 root | `cwd_outside_workspace`，不做路径纠正 |
+| hardline 命中 | `hardline_denied`，不可 override |
+| 审批超时 / 无人值守 | `approval_denied` |
+| spawn 失败（ENOENT 等） | `spawn_failed`，附 errno，不自动重试 |
+| 超时 | `timed_out`，进程树已回收 |
+| 退出码非零 | `ok: true` + `exit_code`，不是工具错误 |
+| 输出超限 | 截断 + `truncated: true` |
+
+## 12. 待实现裁决（不阻塞设计接受）
+
+以下三项随 M8.4 工作包落地时由实测确定，结论回写本文：
+
+1. Windows 默认 shell kind 取 `cmd.exe` 还是 PowerShell，以及控制台代码页与 UTF-8 解码的兼容策略。
+2. `max_concurrent` 超限是排队还是立即拒绝；与 `Agents::Reception` 的并发语义是否需要对齐。
+3. 主对话路径 ledger 装配的最小改动面：是每轮新建还是每会话复用一个 `EffectsLedger`。
+
+## 13. 验收口径
+
+- 默认关闭：未启用时工具不可见；启用但白名单未放行时被移除。
+- argv 与 shell 各有一条端到端成功路径与一条 hardline 拒绝路径。
+- `rm -rf ./build` 放行、`rm -rf .` 拒绝、`rm -rf /` 拒绝三条对照有 spec。
+- 超时到点杀树：以子进程再 spawn 孙进程的 fixture 验证孙进程被回收。
+- cwd 三类越界（`..`、绝对路径、symlink）全部拒绝。
+- 三平台编译；mruby 插件与既有工具面零回归。
+- `check_docs.rb` FAIL=0，`verify docs` 0 blocker。

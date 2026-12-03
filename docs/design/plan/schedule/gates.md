@@ -35,6 +35,8 @@ M6 侧的 tag 实际在 M6-W14 执行（M6.4-WP1 承载发版动作），前置�
 
 M7 侧的 tag 实际在 M7-W11 执行（M7.2-WP1 承载发版动作），M7.3 六包（#429–#434）、M7.4 五包（#443–#447）、M7.5 五包（#451–#455）与 M7.6 五包（#480–#484）验收通过是 v0.5.0 发版前置；三 Tab、New Agent 向导、skill 沉淀全链、运行指标全链与网页工具全链证据并入 `m7-gate.md`，Proposal #417 / #441 / #449 / #458 不单独出 gate 文档。
 
+**M8.4 开工闸与发版前置（2026-12-03 追加）**：M8.4-WP1 无本期前置；WP2 等 WP1；WP3 等 WP2；WP4 等 WP3。#144 增加 M8.4-WP4 为原生阻塞，与 M8.3-WP9 并列。硬约束：`command.exec` 默认关闭且不得注册进 `Tools.default_registry`；`allowed_commands` 精确白名单与 token 级 hardline 双闸缺一即 No-Go；`approval.mode` 非法值必须加载期拒绝并保旧配置；超时未杀进程树、输出未按 64 KiB 截断、或 shell 模式绕过二次开关，均判 No-Go。
+
 **M8.3 开工闸与发版前置（2026-12-02 追加）**：M8.3-WP1 无前置；WP2 等 WP1；WP3/WP4 等 WP2；WP5 等 WP4；WP6 等 WP2/WP3/WP4/WP5；WP7 等 WP6；WP8 等 WP2/WP6/WP7；WP9 等 WP3–WP8。#144 增加 M8.3-WP9 为原生阻塞。MCP Client/Server 互操作、OAuth 2.1、进程树回收、热更新与三平台验收未过，不得打 v0.6.0 tag；证据并入 `m8-gate.md`。
 
 **开工闸逐子期对照表**（每个子期的开工条件都指名到具体门禁与证据，不留「依此类推」）：

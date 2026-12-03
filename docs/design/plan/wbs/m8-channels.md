@@ -1,11 +1,12 @@
-# development-plan M8 · 渠道补齐与 MCP 协议支持（44–73.5 pd）
+# development-plan M8 · 渠道补齐与 MCP 协议支持（53–87.5 pd，含 M8.3 与 M8.4）
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md) ｜ 上一节：[M7](m7-projection.md)
 
-### M8 · 渠道补齐与 MCP 协议支持——估时合计 44–73.5 pd（2026-11-23 追加，2026-11-26 重定范围，2026-12-02 纳入 MCP，v0.6.0）
+### M8 · 渠道补齐与 MCP 协议支持——估时合计 53–87.5 pd（2026-11-23 追加，2026-11-26 重定范围，2026-12-02 纳入 MCP，2026-12-03 纳入命令执行，v0.6.0）
 
 > 依据：[proposals/m8-channel-expansion-slack-telegram.md](../../proposals/m8-channel-expansion-slack-telegram.md) 与 [proposals/mcp-protocol-support.md](../../proposals/mcp-protocol-support.md)（本文档只做工作包、依赖、估时与验收；**不新造设计决策**——语义有变更回写提案与 design.md，不在本计划内定）。
 > **2026-12-02 范围调整（Maintainer 裁决）**：MCP Proposal #456 accepted-design，新增 M8.3 九包 **24–40 pd**；M8 扩为 19 包 / **44–73.5 pd**，v0.6.0 发版须等 M8.3 全部验收。
+> **2026-12-03 范围调整（Maintainer 裁决）**：命令执行 Proposal #493 accepted-design（Q1=B argv + shell 双模，Q2–Q6 取 A），新增 M8.4 四包 **9–14 pd**；M8 扩为 **23 包 / 53–87.5 pd**，v0.6.0 发版须等 M8.4 全部验收。
 > **2026-11-26 范围调整（Maintainer 裁决）**：①企业微信、飞书相关功能与任务迁入本 milestone——M1-WP4/WP5 只交过协议层与 spec，生产装配从未发生（`spawn_adapters` 仅遍历 email），真实账号集成验收一直挂 E.1 未闭环；②Telegram 相关任务迁出至 milestone `M3 · Telegram 渠道补位`（见 [m3-collab-plugins.md](m3-collab-plugins.md) 追加包 M3-WP7/WP8）。期名由「渠道扩展」改为「渠道补齐」。
 > 期定位：把 Email 之外的三个渠道补到「生产可跑 + 真机验过」：企微自建回调、企微 AIBot 长连接、飞书 WS 长连接，外加新渠道 Slack。适配层复用 §5 的「账号生命周期监督 fiber + TokenProvider + 限流桶 + 接收形态归并」骨架，不引入新原语。
 > 期门禁：标准四条（`make format-check` + `make spec` + `make lint` + `make release`）。M8.0-WP1 为纯文档包豁免命令门禁（评审通过即可）；其余 WP 不豁免。
@@ -142,6 +143,10 @@
 
 完整工作包、依赖与验收见 [m8-mcp.md](m8-mcp.md)。M8.3 含九包：协议 spike、协议核心、stdio Client、Streamable HTTP Client、OAuth 2.1、工具桥接、resources/prompts、Server Facade、硬化与三平台验收。
 
+## M8.4 本地命令执行
+
+完整工作包、依赖与验收见 [m8-command.md](m8-command.md)。M8.4 含四包：配置面与 hardline 双闸、命令执行器与进程治理、审批接线与工具面装配、三平台验收与文档回写。
+
 - 估时：**24–40 pd**。
 - 依赖：M8.3-WP1 → WP2 → {WP3, WP4 → WP5} → WP6 → WP7 → WP8 → WP9。
 - 发版：M8.2-WP2（#144）增加 M8.3-WP9 为前置；MCP 验收未过不得打 v0.6.0 tag。
@@ -214,7 +219,7 @@ M8.3-WP9 ──> M8.2-WP2（发版）
 
 - 下限：0.5+0.5+3+3+4+3+2+1+1.5+1.5 = **20**
 - 上限：1+1+5+5+6+4.5+3+2+2+2.5 = **32**
-- 对外口径 **44–73.5 pd** = 下限不另加缓冲、上限再加 1.5 pd 缓冲（评审、真机段与 MCP 互操作的不确定性集中在上限侧）
+- 对外口径 **53–87.5 pd** = 下限不另加缓冲、上限再加 1.5 pd 缓冲（评审、真机段、MCP 互操作与三平台命令执行的不确定性集中在上限侧）
 
 ## 版本计划
 
