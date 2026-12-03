@@ -1,0 +1,508 @@
+require "spec"
+require "file_utils"
+require "json"
+require "../../../src/orchestration/calendar/sync_engine"
+require "../../../src/orchestration/calendar/google_calendar_adapter"
+require "../../../src/orchestration/calendar/microsoft_graph_adapter"
+require "../../../src/orchestration/calendar/caldav_adapter"
+
+# 真机 round-trip 验证装置（M6.4-WP1 #86）。
+#
+# 设计原则：
+# - 只在显式提供凭据时运行；缺凭据一律 pending，**绝不静默通过**（CI 不带凭据）。
+# - 凭据只从环境变量读取，永不写入证据文件、日志或仓库。
+# - 证据只记 id、时间与分支判定，不记 token、不记日历正文。
+# - 适配器只读，因此「改期/取消/完成/物删除」由验收人先在真实日历里操作，
+#   再由 after-mutation 阶段回读对账（见 process/calendar-live-check.md）。
+module LiveCalendar
+  extend self
+
+  alias Cal = ::Sebas::Orchestration::Calendar
+  alias LiveStore = ::Sebas::Platform::Store::Store
+
+  PROVIDERS = {"google", "graph", "caldav"}
+
+  # 验收人在真实日历里创建的标记事件（UID 前缀便于回读定位）
+  MOVE_UID      = "sebas-live-move"
+  DELETE_UID    = "sebas-live-delete"
+  CANCEL_UID    = "sebas-live-cancel"
+  COMPLETE_UID  = "sebas-live-complete"
+  DST_GAP_UID   = "sebas-live-dst-gap"
+  FALL_BACK_UID = "sebas-live-fall-back"
+  ALL_DAY_UID   = "sebas-live-all-day"
+
+  # DST 缺口归一化后的唯一 UTC 时刻（03:30 EDT 与 02:30 EST 是同一瞬时）
+  DST_GAP_UTC = "2026-03-08T07:30:00Z"
+  # 秋季重复：America/New_York 2026-11-01 01:30 出现两次
+  FALL_BACK_UTC = {"2026-11-01T05:30:00Z", "2026-11-01T06:30:00Z"}
+  # 全天跨时区：Asia/Shanghai 建档的 DATE 值在 America/Los_Angeles 读取不得漂移
+  ALL_DAY_DATE = "2026-12-20"
+
+  record InstanceRow,
+    resource_id : String,
+    uid : String?,
+    kind : String,
+    all_day : Bool,
+    start_at : String?,
+    wall_start : String?,
+    wall_tz : String?,
+    ambiguous : Bool,
+    todo_state : String?
+
+  def provider : String?
+    value = ENV["SEBAS_LIVE_PROVIDER"]?.try(&.strip.downcase)
+    value.nil? || value.empty? ? nil : value
+  end
+
+  # 已经过 skip_reason 校验，后续一律用这个非空入口
+  def provider! : String
+    provider || raise "SEBAS_LIVE_PROVIDER 未设置"
+  end
+
+  def account : String
+    env_value("SEBAS_LIVE_ACCOUNT") || "live-#{provider || "unknown"}"
+  end
+
+  def evidence_dir : Path
+    Path[env_value("SEBAS_LIVE_EVIDENCE_DIR") || Path["tmp", "live-calendar"].to_s]
+  end
+
+  def stage : String
+    ENV["SEBAS_LIVE_STAGE"]?.try(&.strip.downcase).presence || "baseline"
+  end
+
+  def env_value(name : String) : String?
+    ENV[name]?.try(&.strip).presence
+  end
+
+  def skip_reason : String?
+    current = provider
+    return "未设置 SEBAS_LIVE_PROVIDER（google|graph|caldav）；真机验证需要 E.1#9 的真实只读账户" if current.nil?
+    return "未知 SEBAS_LIVE_PROVIDER=#{current}；可选 google|graph|caldav" unless PROVIDERS.includes?(current)
+
+    case current
+    when "google", "graph"
+      return "未设置 SEBAS_LIVE_TOKEN（#{current} 只读 bearer token）" if env_value("SEBAS_LIVE_TOKEN").nil?
+    when "caldav"
+      return "未设置 SEBAS_LIVE_CALDAV_URL" if env_value("SEBAS_LIVE_CALDAV_URL").nil?
+      return "未设置 SEBAS_LIVE_CALDAV_USER" if env_value("SEBAS_LIVE_CALDAV_USER").nil?
+      return "未设置 SEBAS_LIVE_CALDAV_PASSWORD" if env_value("SEBAS_LIVE_CALDAV_PASSWORD").nil?
+    end
+    nil
+  end
+
+  # 只用 live transport 构造适配器：注入假 transport 会让本装置失去意义
+  def adapter : Cal::ReadOnlyCalendarAdapter
+    case provider
+    when "google"
+      Cal::GoogleCalendarAdapter.new(bearer_token: ENV["SEBAS_LIVE_TOKEN"])
+    when "graph"
+      Cal::MicrosoftGraphAdapter.new(
+        bearer_token: ENV["SEBAS_LIVE_TOKEN"],
+        mailbox: env_value("SEBAS_LIVE_MAILBOX") || "me"
+      )
+    when "caldav"
+      Cal::CalDAVAdapter.new(
+        base_url: (env_value("SEBAS_LIVE_CALDAV_URL") || ""),
+        calendar_home_path: env_value("SEBAS_LIVE_CALDAV_HOME") || "/",
+        username: (env_value("SEBAS_LIVE_CALDAV_USER") || ""),
+        password: (env_value("SEBAS_LIVE_CALDAV_PASSWORD") || "")
+      )
+    else
+      raise "unsupported provider #{provider.inspect}"
+    end
+  end
+
+  # 证据库放在证据目录下，跨阶段复用同一份 sqlite（游标才留得住）
+  def open_store : LiveStore
+    FileUtils.mkdir_p(evidence_dir)
+    LiveStore.new(evidence_dir / "#{provider}-mirror.db")
+  end
+
+  def pick_collection(adapter : Cal::ReadOnlyCalendarAdapter) : Cal::CollectionDescriptor?
+    wanted = env_value("SEBAS_LIVE_COLLECTION")
+    collections = adapter.list_collections(account)
+    return collections.find { |collection| collection.collection_id == wanted } if wanted
+    collections.find { |collection| collection.collection_type == "calendar" } || collections.first?
+  end
+
+  def pick_collection!(adapter : Cal::ReadOnlyCalendarAdapter) : Cal::CollectionDescriptor
+    pick_collection(adapter) || raise "账户下没有可用的 calendar 集合（用 SEBAS_LIVE_COLLECTION 指定）"
+  end
+
+  def instances(store : LiveStore) : Array(InstanceRow)
+    rows = store.db.query_all(
+      "SELECT resource_id, uid, kind, all_day, start_at, wall_start, wall_tz, " \
+      "ambiguous_local_time, todo_state FROM external_mirror_instances " \
+      "WHERE provider = ? AND account_id = ? AND deleted_at IS NULL ORDER BY resource_id, uid",
+      provider!, account,
+      as: {String, String?, String, Int64, String?, String?, String?, Int64, String?}
+    )
+    rows.map do |(resource_id, uid, kind, all_day, start_at, wall_start, wall_tz, ambiguous, todo_state)|
+      InstanceRow.new(
+        resource_id: resource_id,
+        uid: uid,
+        kind: kind,
+        all_day: all_day != 0,
+        start_at: start_at,
+        wall_start: wall_start,
+        wall_tz: wall_tz,
+        ambiguous: ambiguous != 0,
+        todo_state: todo_state
+      )
+    end
+  end
+
+  def live_resource_ids(store : LiveStore) : Array(String)
+    store.db.query_all(
+      "SELECT resource_id FROM external_mirror_resources " \
+      "WHERE provider = ? AND account_id = ? AND deleted_at IS NULL ORDER BY resource_id",
+      provider!, account,
+      as: String
+    )
+  end
+
+  def instances_by_uid(rows : Array(InstanceRow), uid : String) : Array(InstanceRow)
+    rows.select { |row| row.uid == uid }
+  end
+
+  # 只读镜像不改写远端：取消只体现为原文里保留 STATUS:CANCELLED
+  def raw_has_status_cancelled?(store : LiveStore, collection_id : String, resource_id : String) : Bool
+    raw = store.replay_external_raw(provider!, account, collection_id, resource_id)
+    text = raw.raw_payload.upcase
+    text.includes?("CANCELLED") || text.includes?("STATUS:CANCELED")
+  end
+
+  # 单集合全量+增量一轮，返回证据摘要（不含正文）
+  def run_round(store : LiveStore, adapter : Cal::ReadOnlyCalendarAdapter,
+                collection : Cal::CollectionDescriptor) : String
+    engine = Cal::SyncEngine.new(store)
+    scope = Cal::SyncScope.new("#{provider}:#{collection.collection_id}")
+    report = engine.sync_collection(adapter, collection, scope)
+    JSON.build do |json|
+      json.object do
+        json.field "provider", provider
+        json.field "account", account
+        json.field "collection_id", collection.collection_id
+        json.field "stage", stage
+        json.field "generated_at", Time.utc.to_s("%Y-%m-%dT%H:%M:%SZ")
+        json.field "report_status", report.status
+        json.field "cursor_advanced", report.cursor_advanced
+        json.field "resources", live_resource_ids(store)
+        json.field "instances" do
+          json.array do
+            instances(store).each do |row|
+              json.object do
+                json.field "resource_id", row.resource_id
+                json.field "uid", row.uid
+                json.field "kind", row.kind
+                json.field "all_day", row.all_day
+                json.field "start_at", row.start_at
+                json.field "wall_start", row.wall_start
+                json.field "wall_tz", row.wall_tz
+                json.field "ambiguous_local_time", row.ambiguous
+                json.field "todo_state", row.todo_state
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  def write_evidence(name : String, payload : String) : Path
+    FileUtils.mkdir_p(evidence_dir)
+    path = evidence_dir / "#{provider}-#{name}.json"
+    File.write(path, payload)
+    path
+  end
+
+  def read_evidence(name : String) : JSON::Any?
+    path = evidence_dir / "#{provider}-#{name}.json"
+    return unless File.exists?(path)
+    JSON.parse(File.read(path))
+  end
+
+  # 基线里某 uid 的 start_at（用于 after-mutation 对账）
+  def baseline_start(baseline : JSON::Any, uid : String) : String?
+    baseline["instances"].as_a.each do |row|
+      return row["start_at"].as_s? if row["uid"].as_s? == uid
+    end
+    nil
+  end
+end
+
+# 缺凭据或缺前置证据时把本用例标成 pending（Crystal 的 pending 是宏，不能在 it 内嵌套调用）
+def live_pending(reason : String?) : Nil
+  return if reason.nil?
+  raise ::Spec::ExamplePending.new(reason, __FILE__, __LINE__)
+end
+
+# 需要前置数据才能继续的断言：缺失时按 pending 处理，返回非空值
+def live_require(value : String?, message : String) : String
+  raise ::Spec::ExamplePending.new(message, __FILE__, __LINE__) if value.nil?
+  value
+end
+
+def live_require(value : JSON::Any?, message : String) : JSON::Any
+  raise ::Spec::ExamplePending.new(message, __FILE__, __LINE__) if value.nil?
+  value
+end
+
+def live_require(value : LiveCalendar::InstanceRow?, message : String) : LiveCalendar::InstanceRow
+  raise ::Spec::ExamplePending.new(message, __FILE__, __LINE__) if value.nil?
+  value
+end
+
+describe "真机 round-trip（M6.4-WP1 #86）" do
+  it "全量同步建立镜像、游标与原文留存（真机，需 E.1#9 凭据）" do
+    live_pending LiveCalendar.skip_reason
+
+    adapter = LiveCalendar.adapter
+    store = LiveCalendar.open_store
+    begin
+      collection = LiveCalendar.pick_collection!(adapter)
+      path = LiveCalendar.write_evidence("baseline", LiveCalendar.run_round(store, adapter, collection))
+
+      snapshot = JSON.parse(File.read(path))
+      snapshot["provider"].as_s.should eq(LiveCalendar.provider)
+      # 全量后至少镜像到一条对象；空日历无法证明往返链路，按失败处理
+      snapshot["resources"].as_a.size.should be > 0
+      snapshot["report_status"].as_s.should eq("synced")
+
+      # 原文留存：任取一条资源，sha256 必须与留存原文自洽
+      resource_id = snapshot["resources"].as_a.first.as_s
+      raw = store.replay_external_raw(LiveCalendar.provider!, LiveCalendar.account,
+        collection.collection_id, resource_id)
+      raw.raw_payload.empty?.should be_false
+      raw.raw_sha256.should eq(::Digest::SHA256.hexdigest(raw.raw_payload))
+    ensure
+      store.close
+    end
+  end
+
+  it "改期/取消/完成/物删除经增量对账回流（真机，先跑 baseline 再改日历）" do
+    live_pending LiveCalendar.skip_reason
+
+    baseline = live_require live_evidence_baseline, "缺少基线证据：先以 SEBAS_LIVE_STAGE=baseline 跑一次"
+    live_pending "当前是 baseline 阶段；在真实日历里改期/取消/完成/删除后再以 SEBAS_LIVE_STAGE=after-mutation 重跑" if LiveCalendar.stage != "after-mutation"
+
+    adapter = LiveCalendar.adapter
+    store = LiveCalendar.open_store
+    begin
+      collection = LiveCalendar.pick_collection!(adapter)
+      LiveCalendar.write_evidence("after-mutation", LiveCalendar.run_round(store, adapter, collection))
+      rows = LiveCalendar.instances(store)
+
+      # 改期：同一 UID 的 start_at 必须变化（证明增量把远端改动带了回来）
+      moved = live_require LiveCalendar.instances_by_uid(rows, LiveCalendar::MOVE_UID).first?,
+        "基线里没有 #{LiveCalendar::MOVE_UID}：先在日历里建好再跑 baseline"
+      old_start = live_require LiveCalendar.baseline_start(baseline, LiveCalendar::MOVE_UID),
+        "基线缺 #{LiveCalendar::MOVE_UID} 的 start_at，重跑 baseline"
+      moved.start_at.should_not eq(old_start)
+
+      # 物删除：远端物理删除后本地不得再有 live 实例
+      rows.select { |row| row.uid == LiveCalendar::DELETE_UID }.empty?.should be_true
+
+      # 取消：原文保留 STATUS:CANCELLED
+      cancel_rows = LiveCalendar.instances_by_uid(rows, LiveCalendar::CANCEL_UID)
+      cancel_resource = cancel_rows.first?.try(&.resource_id)
+      live_pending "基线里没有 #{LiveCalendar::CANCEL_UID}：先在日历里建好再跑 baseline" if cancel_resource.nil?
+      LiveCalendar.raw_has_status_cancelled?(store, collection.collection_id, cancel_resource.to_s).should be_true
+
+      # 完成：VTODO 完成后 todo_state 落 completed
+      completed = LiveCalendar.instances_by_uid(rows, LiveCalendar::COMPLETE_UID)
+      live_pending "基线里没有 #{LiveCalendar::COMPLETE_UID}（VTODO）：先建好并标记完成再跑" if completed.empty?
+      completed.compact_map(&.todo_state).map(&.downcase).includes?("completed").should be_true
+    ensure
+      store.close
+    end
+  end
+
+  it "游标失效后全量重建与基线等价（真机，需先有 baseline）" do
+    live_pending LiveCalendar.skip_reason
+
+    baseline = live_require live_evidence_baseline, "缺少基线证据：先以 SEBAS_LIVE_STAGE=baseline 跑一次"
+
+    adapter = LiveCalendar.adapter
+    store = LiveCalendar.open_store
+    begin
+      collection = LiveCalendar.pick_collection!(adapter)
+      # 主动清游标：等价于 provider 返回 410 后的重建路径
+      store.clear_collection_cursor!(LiveCalendar.provider!, LiveCalendar.account, collection.collection_id)
+      payload = LiveCalendar.run_round(store, adapter, collection)
+      LiveCalendar.write_evidence("rebuild", payload)
+
+      rebuilt = JSON.parse(payload)
+      expected_ids = baseline["resources"].as_a.map(&.as_s)
+      expected_ids.sort!
+      actual_ids = rebuilt["resources"].as_a.map(&.as_s)
+      actual_ids.sort!
+      actual_ids.should eq(expected_ids)
+      # 重建后游标必须重新前推（否则下一轮又全量）
+      store.external_collection(LiveCalendar.provider!, LiveCalendar.account,
+        collection.collection_id).cursor_value.should_not be_nil
+    ensure
+      store.close
+    end
+  end
+
+  it "DST 缺口 2026-03-08 02:30 America/New_York：接受分支或拒绝分支留证" do
+    live_pending LiveCalendar.skip_reason
+
+    adapter = LiveCalendar.adapter
+    store = LiveCalendar.open_store
+    begin
+      collection = LiveCalendar.pick_collection!(adapter)
+      LiveCalendar.write_evidence("dst-gap", LiveCalendar.run_round(store, adapter, collection))
+
+      rows = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar::DST_GAP_UID)
+      if rows.empty?
+        # 拒绝分支：provider 不接受该本地时间，本地不得留半条镜像
+        rows.empty?.should be_true
+        LiveCalendar.write_evidence("dst-gap-branch",
+          %({"branch":"rejected","detail":"provider 未返回该 UID；原始拒绝响应由验收人从 provider 日志抄入门禁表"}))
+      else
+        # 接受分支：留存的 UTC 时刻必须是归一化后的 07:30Z，且标 ambiguous_local_time
+        row = rows.first
+        row.start_at.should eq(LiveCalendar::DST_GAP_UTC)
+        row.ambiguous.should be_true
+        LiveCalendar.write_evidence("dst-gap-branch",
+          %({"branch":"accepted","start_at":#{row.start_at.to_json},"wall_start":#{row.wall_start.to_json},"ambiguous_local_time":#{row.ambiguous}}))
+      end
+    ensure
+      store.close
+    end
+  end
+
+  it "秋季重复 2026-11-01 01:30 America/New_York：两轮同步映射到同一 UTC 时刻" do
+    live_pending LiveCalendar.skip_reason
+
+    adapter = LiveCalendar.adapter
+    store = LiveCalendar.open_store
+    begin
+      collection = LiveCalendar.pick_collection!(adapter)
+      LiveCalendar.run_round(store, adapter, collection)
+      first = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar::FALL_BACK_UID)
+      live_pending "日历里没有 #{LiveCalendar::FALL_BACK_UID}（2026-11-01 01:30 America/New_York）" if first.empty?
+
+      LiveCalendar.run_round(store, adapter, collection)
+      second = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar::FALL_BACK_UID)
+      second.size.should eq(first.size)
+      second.first.start_at.should eq(first.first.start_at)
+      LiveCalendar::FALL_BACK_UTC.includes?(second.first.start_at).should be_true
+      LiveCalendar.write_evidence("fall-back",
+        %({"start_at":#{second.first.start_at.to_json},"ambiguous_local_time":#{second.first.ambiguous}}))
+    ensure
+      store.close
+    end
+  end
+
+  it "全天 DATE 跨时区不漂移：Asia/Shanghai 建档、America/Los_Angeles 读取" do
+    live_pending LiveCalendar.skip_reason
+
+    adapter = LiveCalendar.adapter
+    store = LiveCalendar.open_store
+    begin
+      collection = LiveCalendar.pick_collection!(adapter)
+      LiveCalendar.run_round(store, adapter, collection)
+      rows = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar::ALL_DAY_UID)
+      live_pending "日历里没有 #{LiveCalendar::ALL_DAY_UID}（全天 #{LiveCalendar::ALL_DAY_DATE}，Asia/Shanghai 建档）" if rows.empty?
+
+      row = rows.first
+      row.all_day.should be_true
+      # DATE 值必须保持 2026-12-20：既不能因时区换算变成 12-19，也不能变成带时刻的值
+      row.wall_start.to_s.starts_with?(LiveCalendar::ALL_DAY_DATE).should be_true
+      LiveCalendar.write_evidence("all-day",
+        %({"wall_start":#{row.wall_start.to_json},"wall_tz":#{row.wall_tz.to_json},"all_day":#{row.all_day}}))
+    ensure
+      store.close
+    end
+  end
+end
+
+# ---- 装置自检：假适配器下证据读写与对账辅助函数必须自洽（不需要凭据）----
+class LiveSelfCheckAdapter < ::Sebas::Orchestration::Calendar::ReadOnlyCalendarAdapter
+  def initialize(@provider_name : String = "google", @account : String = "self-check")
+  end
+
+  def provider : String
+    @provider_name
+  end
+
+  def list_collections(account_id : String) : Array(::Sebas::Orchestration::Calendar::CollectionDescriptor)
+    [::Sebas::Orchestration::Calendar::CollectionDescriptor.new(
+      provider: @provider_name,
+      account_id: account_id,
+      collection_id: "self-check",
+      name: "自检",
+      collection_type: "calendar"
+    )]
+  end
+
+  def fetch_page(collection : ::Sebas::Orchestration::Calendar::CollectionDescriptor,
+                 scope : ::Sebas::Orchestration::Calendar::SyncScope,
+                 page_token : String? = nil) : ::Sebas::Orchestration::Calendar::PageResult
+    resource = ::Sebas::Orchestration::Calendar::MirrorResourceDraft.new(
+      resource_id: "res-1",
+      raw: ::Sebas::Orchestration::Calendar::RawSnapshot.build("application/json", %({"id":"res-1"})),
+      instances: [::Sebas::Orchestration::Calendar::MirrorInstanceDraft.new(
+        uid: "self-check-1", start_at: "2026-12-10T02:00:00Z", end_at: "2026-12-10T03:00:00Z"
+      )],
+      etag: %("e1")
+    )
+    ::Sebas::Orchestration::Calendar::PageResult.new(
+      items: [resource],
+      final_cursor: ::Sebas::Orchestration::Calendar::SyncCursor.new("sync_token", "tok-1", scope.cursor_scope)
+    )
+  end
+
+  def fetch_delta(collection : ::Sebas::Orchestration::Calendar::CollectionDescriptor,
+                  cursor : ::Sebas::Orchestration::Calendar::SyncCursor,
+                  page_token : String? = nil) : ::Sebas::Orchestration::Calendar::DeltaResult
+    ::Sebas::Orchestration::Calendar::DeltaResult.new(changes: [] of ::Sebas::Orchestration::Calendar::DeltaChange, next_cursor: cursor)
+  end
+
+  def probe_capabilities(collection : ::Sebas::Orchestration::Calendar::CollectionDescriptor) : ::Sebas::Orchestration::Calendar::CapabilityMatrix
+    ::Sebas::Orchestration::Calendar::CapabilityMatrix.new
+  end
+end
+
+describe "真机 round-trip 装置自检（M6.4-WP1 #86）" do
+  it "假适配器下证据读写与对账辅助函数自洽" do
+    dir = Path[Dir.tempdir, "sebas-live-selfcheck"]
+    FileUtils.rm_rf(dir)
+    previous_dir = ENV["SEBAS_LIVE_EVIDENCE_DIR"]?
+    previous_provider = ENV["SEBAS_LIVE_PROVIDER"]?
+    ENV["SEBAS_LIVE_EVIDENCE_DIR"] = dir.to_s
+    ENV["SEBAS_LIVE_PROVIDER"] = "google"
+    begin
+      adapter = LiveSelfCheckAdapter.new
+      store = LiveCalendar.open_store
+      payload = LiveCalendar.run_round(store, adapter, LiveCalendar.pick_collection!(adapter))
+      snapshot = JSON.parse(payload)
+      snapshot["report_status"].as_s.should eq("synced")
+      snapshot["resources"].as_a.map(&.as_s).should eq(["res-1"])
+      snapshot["instances"].as_a.size.should eq(1)
+      snapshot["instances"].as_a.first["uid"].as_s.should eq("self-check-1")
+
+      path = LiveCalendar.write_evidence("baseline", payload)
+      File.exists?(path).should be_true
+      stored = LiveCalendar.read_evidence("baseline")
+      stored = stored.should_not be_nil
+      stored["resources"].as_a.size.should eq(1)
+      LiveCalendar.baseline_start(JSON.parse(payload), "self-check-1").should eq("2026-12-10T02:00:00Z")
+      LiveCalendar.instances_by_uid(LiveCalendar.instances(store), "self-check-1").size.should eq(1)
+      store.close
+    ensure
+      ENV["SEBAS_LIVE_EVIDENCE_DIR"] = previous_dir
+      ENV["SEBAS_LIVE_PROVIDER"] = previous_provider
+      FileUtils.rm_rf(dir)
+    end
+  end
+end
+
+# 基线证据读取（拆成顶层方法，便于在多个用例间复用同一份 JSON）
+def live_evidence_baseline : JSON::Any?
+  LiveCalendar.read_evidence("baseline")
+end

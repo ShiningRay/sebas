@@ -1,0 +1,90 @@
+# 真机日历 round-trip 验收流程（M6.4-WP1 #86）
+
+> 本文是 `docs/design/review/m6-gate.md` §3 的操作手册：如何在**真实** Google / Microsoft 365 /
+> CalDAV 只读账户上跑一轮「全量 → 增量 → 改期/取消/完成 → 游标失效 → 物删除」，
+> 并给三条时间边界（DST 缺口 / 秋季重复 / 全天跨时区）留可复核证据。
+> 装置：`spec/orchestration/calendar/live_round_trip_spec.cr`（无凭据时 6 例全 pending）。
+
+## 1. 前置条件（E.1#9）
+
+| Provider | 需要什么 | 环境变量 |
+|---|---|---|
+| Google Calendar | OAuth 只读 scope（`calendar.readonly`）换来的 access token | `SEBAS_LIVE_TOKEN` |
+| Microsoft 365 | Graph `Calendars.Read`（+ `Tasks.Read`，若要 VTODO 完成项） | `SEBAS_LIVE_TOKEN`，可选 `SEBAS_LIVE_MAILBOX`（默认 `me`） |
+| CalDAV | 服务端 base URL + 账号 + 应用专用密码 | `SEBAS_LIVE_CALDAV_URL` / `SEBAS_LIVE_CALDAV_USER` / `SEBAS_LIVE_CALDAV_PASSWORD` |
+
+- 凭据**只走环境变量**，不写进配置文件、不写进证据、不提交仓库；本装置不打印 token。
+- Google 的 access token 一小时过期：过期后重跑即可，装置不实现刷新（刷新属产品面，M7 才需要写 scope）。
+- 公共变量：`SEBAS_LIVE_PROVIDER`（`google` / `graph` / `caldav`）、`SEBAS_LIVE_ACCOUNT`
+  （默认 `live-<provider>`）、`SEBAS_LIVE_COLLECTION`（默认取第一个 `calendar` 集合）、
+  `SEBAS_LIVE_EVIDENCE_DIR`（默认 `tmp/live-calendar`，内含阶段间复用的 `*-mirror.db` 与证据 JSON）。
+
+## 2. 阶段一：基线（`SEBAS_LIVE_STAGE=baseline`）
+
+先在目标日历里建好下面 7 个标记事件（UID 前缀 `sebas-live-`，装置按 UID 回读定位）：
+
+| UID | 内容 | 用途 |
+|---|---|---|
+| `sebas-live-move` | 任一未来时段的 1 小时事件 | 阶段二会被改期 |
+| `sebas-live-delete` | 任一未来时段的 1 小时事件 | 阶段二会被**物理删除** |
+| `sebas-live-cancel` | 任一未来时段的 1 小时事件 | 阶段二会被取消（`STATUS:CANCELLED`） |
+| `sebas-live-complete` | 一个 VTODO 任务 | 阶段二会被标记完成 |
+| `sebas-live-dst-gap` | `2026-03-08 02:30`，时区 `America/New_York`，1 小时 | DST 缺口 |
+| `sebas-live-fall-back` | `2026-11-01 01:30`，时区 `America/New_York`，1 小时 | 秋季重复 |
+| `sebas-live-all-day` | 全天事件，日期 `2026-12-20`，时区 `Asia/Shanghai` | 全天跨时区 |
+
+然后跑：
+
+```sh
+SEBAS_LIVE_PROVIDER=google SEBAS_LIVE_TOKEN=... \
+  crystal spec -e "真机 round-trip" -- spec/orchestration/calendar/live_round_trip_spec.cr
+```
+
+预期：`全量同步…`、`游标失效…`、三条时间边界用例绿；`改期/取消/完成…` 例 pending
+（提示先改日历）。证据落 `tmp/live-calendar/<provider>-baseline.json`、
+`-dst-gap.json`、`-dst-gap-branch.json`、`-fall-back.json`、`-all-day.json`。
+
+## 3. 阶段二：改日历后对账（`SEBAS_LIVE_STAGE=after-mutation`）
+
+在 provider 的网页/客户端里：把 `sebas-live-move` 改期、把 `sebas-live-delete` 彻底删除、
+把 `sebas-live-cancel` 取消、把 `sebas-live-complete` 标记完成。然后**同一条命令**加阶段变量重跑。
+装置断言：
+
+- 改期：同一 UID 的 `start_at` 与基线不同（增量把远端改动带了回来）；
+- 物删除：本地不再有该 UID 的 live 实例；
+- 取消：原文仍保留 `STATUS:CANCELLED`（只读镜像如实反映，不改写远端）；
+- 完成：VTODO 的 `todo_state` 为 `completed`。
+
+证据落 `<provider>-after-mutation.json`。
+
+## 4. 三条时间边界的判读口径
+
+| 边界 | 通过条件 | 证据格填什么 |
+|---|---|---|
+| DST 缺口（接受分支） | 回读 `start_at = 2026-03-08T07:30:00Z` 且 `ambiguous_local_time = true` | 对象 id + provider 返回时间 + 本地显示（`wall_start`/`wall_tz`）+ 标记 |
+| DST 缺口（拒绝分支） | provider 未返回该 UID，且本地无半条镜像 | provider 原始拒绝响应（HTTP 状态/错误码/原文）+ `external_mirror_*` 无新增行 |
+| 秋季重复 | 两轮同步 `start_at` 相同且 ∈ {`2026-11-01T05:30:00Z`, `2026-11-01T06:30:00Z`} | 该 UTC 时刻 + 是否标 ambiguous |
+| 全天跨时区 | `all_day = true` 且 `wall_start` 仍以 `2026-12-20` 开头 | `wall_start` / `wall_tz` 原值 |
+
+两个 DST 分支任一路径走通即该项通过，但证据必须写明走的是哪一支；`*-branch.json` 的 `branch`
+字段就是这一判定（`accepted` / `rejected`），不得只写「已验证」。
+
+## 5. 把证据写进门禁
+
+1. 打开 `docs/design/review/m6-gate.md` §3 的证据表；
+2. 每个 provider 行填：任务命令、`report_status`、资源数、四类变更各自的对象 id 与差异前后时间、
+   时间边界分支与数值；
+3. 未跑的 provider 保持「未实测」，并在 §3 末尾「未验证项」登记（`gates.md` 第 5 条：
+   未实测不得计入验收）；
+4. 证据 JSON 本身**不入库**（可能含日历 id），只在门禁文档里摘录字段。
+
+## 6. 已知限制
+
+- 适配器是只读的：本流程不写远端，改期/取消/完成/删除一律由验收人在 provider 侧操作。
+- 产品面尚无「外部日历账户」配置入口（M6.2 只交适配器与引擎，装配未接线），因此本装置**直接构造
+  适配器**、用 `tmp/` 下的独立镜像库，不经 gateway；这也意味着 v0.4.0 的能力矩阵是「引擎 + 适配器」级证据，
+  不是「产品已可连账户」级证据，发版说明须如实标注。
+- `SEBAS_LIVE_TOKEN` 走 bearer 直连，不做 OAuth 刷新；token 过期表现为 `401` → 重新取 token 重跑。
+- 单账户单集合：多集合/多账户往返归 M6.1 引擎 spec 覆盖，不在本装置内重复。
+- 三 provider 的 `delta_mode` 不同（Google `syncToken` / Graph `deltaLink` / CalDAV `ctag`），
+  装置只断言「游标前推 + 重建等价」，不解析游标内部格式。
