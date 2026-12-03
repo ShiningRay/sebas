@@ -952,16 +952,20 @@ module Sebas
         def write_join_report(session_key : String, content : String, memo_key : String,
                               memo_value : String, fork_id : String,
                               member_session_keys : Array(String)) : Nil
+          written : TranscriptRow? = nil
           @db.transaction do |tx|
             conn = tx.connection
             created = ::Time.utc.to_rfc3339
-            conn.exec("INSERT INTO transcripts (session_key, role, content, created_at) VALUES (?, ?, ?, ?)",
+            result = conn.exec("INSERT INTO transcripts (session_key, role, content, created_at) VALUES (?, ?, ?, ?)",
               session_key, "system", content, created)
+            written = TranscriptRow.new(result.last_insert_id, session_key, "system", content, created)
             conn.exec("INSERT INTO memos (key, value, created_at) VALUES (?, ?, ?) " \
                       "ON CONFLICT(key) DO UPDATE SET value = excluded.value", memo_key, memo_value, created)
             archive_fork_members(conn, fork_id, member_session_keys, created)
             append_jsonl(session_key, "system", content, created)
           end
+          # 提交后再发事件（持锁路径内不 publish；见 #265 契约）
+          emit_transcript_appended(written) if written
         end
 
         # 分身会话归档（#410 §3.2）的两句 SQL 都跑在调用方事务的连接上：不新开
@@ -1008,18 +1012,44 @@ module Sebas
           @db.exec(sql, key, value, now)
         end
 
-        # ---- 会话转录：SQLite 权威 + JSONL 人可读归档双写（§6.1，A4 升级）----
+        # 会话转录：SQLite 权威 + JSONL 人可读归档双写（§6.1，A4 升级）。
 
-        def append_transcript(session_key : String, role : String, content : String) : Nil
-          append_jsonl(session_key, role, content, append_transcript_row(session_key, role, content))
+        # event.transcript.appended 的发布出口（M6.5-WP2，#265）。载荷编码留给
+        # 组合根闭包（Admin::IPC.event_line），本层不依赖 admin；nil = 未装配。
+        # 只在 DB 提交之后调用：回调里可以安全读库（含其它会话）而不撞池。
+        property on_transcript_appended : Proc(String, Hash(String, JSON::Any), Nil)? = nil
+
+        # 返回落库行（含持久游标 id）：调用方可据此做增量对账或转发事件。
+        def append_transcript(session_key : String, role : String, content : String) : TranscriptRow
+          row = append_transcript_row(session_key, role, content)
+          append_jsonl(session_key, role, content, row.created_at)
+          emit_transcript_appended(row)
+          row
         end
 
-        # DB 行写入（返回 created 时刻），JSONL 归档由调用方决定是否同批
-        private def append_transcript_row(session_key : String, role : String, content : String) : String
+        # DB 行写入（返回落库行；JSONL 归档与事件由调用方决定是否同批）
+        private def append_transcript_row(session_key : String, role : String, content : String) : TranscriptRow
           created = now
-          @db.exec("INSERT INTO transcripts (session_key, role, content, created_at) VALUES (?, ?, ?, ?)",
+          result = @db.exec("INSERT INTO transcripts (session_key, role, content, created_at) VALUES (?, ?, ?, ?)",
             session_key, role, content, created)
-          created
+          TranscriptRow.new(result.last_insert_id, session_key, role, content, created)
+        end
+
+        private def emit_transcript_appended(row : TranscriptRow) : Nil
+          sink = @on_transcript_appended
+          return unless sink
+          payload = {
+            "session_key" => JSON::Any.new(row.session_key),
+            "cursor"      => JSON::Any.new(row.id),
+            "role"        => JSON::Any.new(row.role),
+            "content"     => JSON::Any.new(row.content),
+            "created_at"  => JSON::Any.new(row.created_at),
+          }
+          begin
+            sink.call("transcript.appended", payload)
+          rescue ex
+            Sebas::Log.warn(exception: ex) { "transcript.appended event skipped (session=#{row.session_key})" }
+          end
         end
 
         private def append_jsonl(session_key : String, role : String, content : String, created : String) : Nil
@@ -1038,12 +1068,18 @@ module Sebas
           keys
         end
 
-        def transcripts(session_key : String) : Array(TranscriptRow)
+        # after_cursor 非空时只取 id > 游标的行（M6.5-WP2 #265 增量对账）；
+        # id 升序即提交顺序，游标因此可与事件里的 cursor 直接比较。
+        def transcripts(session_key : String, after_cursor : Int64? = nil) : Array(TranscriptRow)
           rows = [] of TranscriptRow
-          @db.query(
-            "SELECT id, session_key, role, content, created_at FROM transcripts WHERE session_key = ? ORDER BY id",
-            session_key
-          ) do |result_set|
+          sql = "SELECT id, session_key, role, content, created_at FROM transcripts WHERE session_key = ?"
+          args = [] of ::DB::Any
+          args << session_key
+          if cursor = after_cursor
+            sql += " AND id > ?"
+            args << cursor
+          end
+          @db.query("#{sql} ORDER BY id", args: args) do |result_set|
             result_set.each do
               rows << TranscriptRow.new(result_set.read(Int64), result_set.read(String), result_set.read(String), result_set.read(String), result_set.read(String))
             end

@@ -42,6 +42,18 @@ module Sebas
         @store : ::Sebas::Platform::Store::Store?
         @channel : Channel(String)?
 
+        # #265：同一请求的 approval.decided 只广播一次。人工 decide 先发，
+        # request 侧等待返回时不再重复；超时/过期路径没有人工 decide，由
+        # request 侧补发。集合只在锁外读写（自身用独立锁）。
+        @decided_emitted = Set(String).new
+        @decided_mutex = Mutex.new
+
+        # 审批事件出口（M6.5-WP2 #265）：approval.requested / approval.decided。
+        # 载荷编码留给组合根（Admin::IPC.event_line）；nil = 未装配。
+        # 契约：**不得在 @mutex 临界区内调用 sink**——Mutex 不可重入，sink 里
+        # 若再查 pending_requests 就会直接死锁。
+        property on_event : Proc(String, Hash(String, JSON::Any), Nil)? = nil
+
         def initialize(@store : ::Sebas::Platform::Store::Store? = nil)
         end
 
@@ -74,6 +86,8 @@ module Sebas
           request = Request.new(request_id, tool, args_summary, run_id, unattended, mode, deadline, Approvals.now)
           @mutex.synchronize { @pending[request_id] = request }
           Log.info { "approval requested: #{tool} (run=#{run_id} deadline=#{deadline})" }
+          # 锁外发布：注册已完成，订阅方拿到事件即能对上 approvals.pending
+          emit_requested(request)
 
           # 等待人工决定直到 deadline；超时 deny（fail-closed）
           wait_decision = wait_for_decision(request_id, deadline)
@@ -83,6 +97,7 @@ module Sebas
           end
           @mutex.synchronize { @pending.delete(request_id) }
           record_decision(memo_key(request_id), decision)
+          emit_decided_once(request, decision)
           decision
         end
 
@@ -125,11 +140,60 @@ module Sebas
           # 操作员从 false 返回值感知「已过期」），不写 memo 防过期决策固化。
           if request.try(&.deadline).try { |deadline| Approvals.now >= deadline }
             Log.warn { "approval decided after deadline, rejected: #{id}" }
+            # pending 已移除、决策未落库：仍需告知订阅方该 pending 终结（否则
+            # TUI 只能等下一次 approvals.pending 轮询才发现它消失）。
+            request.try { |req| emit_decided_once(req, Decision.new(false, "expired before decision")) }
             return false
           end
           record_decision(memo_key(id), decision)
           Log.info { "approval decided: #{id} -> #{decision.reason}" }
+          request.try { |req| emit_decided_once(req, decision) }
           true
+        end
+
+        # 同一请求的终态只广播一次：人工 decide 已经发过，request 侧等待返回
+        # 时不得重复；超时/过期路径没有人工 decide，由 request 侧补发。
+        def emit_decided_once(request : Request, decision : Decision) : Nil
+          first = @decided_mutex.synchronize { @decided_emitted.add?(request.id) }
+          return unless first
+          emit_decided(request, decision)
+        end
+
+        # ---- 事件发布（#265）：只在 @mutex 之外调用 ----
+
+        private def emit_requested(request : Request) : Nil
+          sink = @on_event
+          return unless sink
+          payload = {
+            "id"       => JSON::Any.new(request.id),
+            "tool"     => JSON::Any.new(request.tool),
+            "args"     => JSON::Any.new(request.args_summary),
+            "run_id"   => JSON::Any.new(request.run_id),
+            "deadline" => JSON::Any.new(request.deadline.to_rfc3339),
+          }
+          emit("approval.requested", payload)
+        end
+
+        private def emit_decided(request : Request, decision : Decision) : Nil
+          return unless @on_event
+          payload = {
+            "id"       => JSON::Any.new(request.id),
+            "tool"     => JSON::Any.new(request.tool),
+            "run_id"   => JSON::Any.new(request.run_id),
+            "approved" => JSON::Any.new(decision.approved),
+            "reason"   => JSON::Any.new(decision.reason),
+          }
+          emit("approval.decided", payload)
+        end
+
+        private def emit(kind : String, payload : Hash(String, JSON::Any)) : Nil
+          sink = @on_event
+          return unless sink
+          begin
+            sink.call(kind, payload)
+          rescue ex
+            Log.warn(exception: ex) { "#{kind} event skipped" }
+          end
         end
 
         # 等待人工决定：轮询决策 memo；deadline 后返回 nil（调用方 deny fail-closed）

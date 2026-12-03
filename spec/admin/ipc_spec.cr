@@ -122,6 +122,88 @@ module Sebas
       end
     end
 
+    it "streams transcript.appended with a persistent cursor to subscribers (M6.5-WP2 #265)" do
+      store = ipc_store
+      data_dir = Path[Dir.tempdir, "sebas-ipc-spec", Random::Secure.hex(4)]
+      server = Admin::IPC::Server.new(store, data_dir, port: 0) { {} of String => JSON::Any }
+      server.listen
+      begin
+        # 与 gateway 的 wire_event_sinks 同款接线（本用例不装配整个 Gateway）
+        store.on_transcript_appended = ->(kind : String, payload : Hash(String, JSON::Any)) do
+          server.tap.publish(Admin::IPC.event_line(kind, payload))
+        end
+        client = Admin::TUI::Client.new(server.discovery_path)
+        client.handshake
+        client.request("events.subscribe")
+        wait_for { server.tap.subscriber_count == 1 }.should be_true
+
+        row = store.append_transcript("agent:main:acc1:tui:p1", "user", "hello from tui")
+        got = client.read_response(3.seconds) { |frame_data| frame_data["type"]?.try(&.as_s?) == "event.transcript.appended" }.should_not be_nil
+        payload = got["payload"]
+        payload["session_key"].as_s.should eq("agent:main:acc1:tui:p1")
+        payload["cursor"].as_i64.should eq(row.id)
+        payload["role"].as_s.should eq("user")
+        payload["content"].as_s.should eq("hello from tui")
+        payload["created_at"].as_s.should_not be_empty
+
+        # caps 契约：TUI 订阅能力可见（09 §9.2）
+        ::Sebas::Admin::IPC::CAPABILITIES.should contain("tui.subscribe")
+        client.close
+      ensure
+        server.close
+        store.close
+      end
+    end
+
+    it "sessions.read 支持 after_cursor 增量对账（M6.5-WP2 #265）" do
+      store = ipc_store
+      data_dir = Path[Dir.tempdir, "sebas-ipc-spec", Random::Secure.hex(4)]
+      server = Admin::IPC::Server.new(store, data_dir, port: 0) { {} of String => JSON::Any }
+      server.listen
+      begin
+        client = Admin::TUI::Client.new(server.discovery_path)
+        client.handshake
+        key = "agent:main:acc1:tui:cursor"
+        store.append_transcript(key, "user", "one")
+        store.append_transcript(key, "agent", "two")
+        store.append_transcript(key, "user", "three")
+
+        full = client.request("sessions.read", {"session_key" => JSON::Any.new(key)}).should_not be_nil
+        entries = full["payload"]["entries"].as_a
+        entries.size.should eq(3)
+        cursors = entries.map { |entry| JSON.parse(entry.as_s)["cursor"].as_i64 }
+        cursors.should eq(cursors.sort) # id 升序即提交顺序
+        cursors[0].should be < cursors[1]
+
+        # 断线补齐：从第 1 条的游标续读，只拿后面两条
+        tail = client.request("sessions.read", {
+          "session_key"  => JSON::Any.new(key),
+          "after_cursor" => JSON::Any.new(cursors[0]),
+        }).should_not be_nil
+        tail_entries = tail["payload"]["entries"].as_a
+        tail_entries.size.should eq(2)
+        JSON.parse(tail_entries[0].as_s)["content"].as_s.should eq("two")
+
+        # 追平后为空（不是报错）
+        caught_up = client.request("sessions.read", {
+          "session_key"  => JSON::Any.new(key),
+          "after_cursor" => JSON::Any.new(cursors[2]),
+        }).should_not be_nil
+        caught_up["payload"]["entries"].as_a.should be_empty
+
+        # 非法游标显式拒绝
+        bad = client.request("sessions.read", {
+          "session_key"  => JSON::Any.new(key),
+          "after_cursor" => JSON::Any.new(-1_i64),
+        }).should_not be_nil
+        bad["error"].as_s.should contain("non-negative")
+        client.close
+      ensure
+        server.close
+        store.close
+      end
+    end
+
     it "lifecycle/templates 命令面（M4.4-WP4）：dormant 执行 + 负数拒绝 + 未装配报错" do
       store = ipc_store
       data_dir = Path[Dir.tempdir, "sebas-ipc-spec", Random::Secure.hex(4)]
@@ -437,14 +519,16 @@ module Sebas
         escaped["ok"].as_bool.should be_false
         escaped["error"].as_s.should contain("archive file missing or corrupted")
 
-        # 未归档会话传 after_cursor：SQLite 游标属 M6.5-WP2，显式拒绝而非静默全量
-        store.append_transcript("s-live", "user", "hi")
+        # 未归档会话传 after_cursor：M6.5-WP2 #265 起走增量对账（不再是拒绝）
+        fresh = store.append_transcript("s-live", "user", "hi")
+        later = store.append_transcript("s-live", "agent", "after")
         pending = client.request("sessions.read", {
           "session_key"  => JSON::Any.new("s-live"),
-          "after_cursor" => JSON::Any.new(1_i64),
+          "after_cursor" => JSON::Any.new(fresh.id),
         }).should_not be_nil
-        pending["ok"].as_bool.should be_false
-        pending["error"].as_s.should contain("after_cursor is not supported yet")
+        pending["ok"].as_bool.should be_true
+        pending["payload"]["entries"].as_a.size.should eq(1)
+        JSON.parse(pending["payload"]["entries"].as_a[0].as_s)["cursor"].as_i64.should eq(later.id)
 
         File.delete(outside) if File.exists?(outside)
         client.close
