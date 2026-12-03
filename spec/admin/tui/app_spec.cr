@@ -103,6 +103,58 @@ module Sebas
       end
     end
 
+    it "审批卡片模态：y 批准后工具继续，n 拒绝（M6.5-WP6 #269）" do
+      dir = gateway_tmp_dir("tui-app-approval")
+      provider = TuiAppProvider.new("fake/chat", "无")
+      gateway = ::Sebas::Platform::CLI::Gateway.new(tui_app_config, dir) { |_agent, _key| provider }
+      gateway.run
+      decisions = Channel(::Sebas::Orchestration::Approvals::Decision).new(2)
+
+      result, input, output = start_tui_app(gateway.ipc.discovery_path.to_s,
+        60.seconds, 500.milliseconds)
+      wait_for(15.seconds) { output.to_s.includes?("Sessions") }
+
+      # ① 批准：模态卡片出现 → y → 等待中的 request 返回 approved
+      spawn do
+        decisions.send(gateway.approvals.request("memory.save", %({"key":"k1"}), "run-1",
+          false, "always", 60))
+      end
+      wait_for(15.seconds) { output.to_s.includes?("工具：memory.save") }
+      input.print "y"
+      input.flush
+      select
+      when decision = decisions.receive
+        decision.approved.should be_true
+      when timeout 15.seconds
+        fail "y 未在 15 秒内完成批准"
+      end
+      wait_for(10.seconds) { output.to_s.split("\e[H\e[2J").last.includes?("已批准 memory.save") }
+
+      # ② 拒绝
+      spawn do
+        decisions.send(gateway.approvals.request("memory.save", %({"key":"k2"}), "run-2",
+          false, "always", 60))
+      end
+      wait_for(15.seconds) { output.to_s.split("\e[H\e[2J").last.includes?("工具：memory.save") }
+      input.print "n"
+      input.flush
+      select
+      when decision = decisions.receive
+        decision.approved.should be_false
+      when timeout 15.seconds
+        fail "n 未在 15 秒内完成拒绝"
+      end
+
+      input.print "q"
+      input.flush
+      select
+      when code = result.receive
+        code.should eq(0)
+      when timeout 10.seconds
+        fail "q 未在 10 秒内退出"
+      end
+    end
+
     it "静默丢事件（只落库不广播）靠周期对账补齐，且不重复渲染" do
       dir = gateway_tmp_dir("tui-app-reconcile")
       provider = TuiAppProvider.new("fake/chat", "对账回复")
