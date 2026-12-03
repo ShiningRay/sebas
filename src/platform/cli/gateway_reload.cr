@@ -78,6 +78,9 @@ module Sebas
           # Telegram 账号热换（M3-WP8 装配）：增删=监督体启停
           reapply_telegram_accounts(new_config)
 
+          # TUI 本地渠道（M6.5-WP4 #267）：适配器无连接状态，按新配置重注册即可
+          reapply_tui_accounts(new_config)
+
           # 插件面热更新（M3-WP4），hook 门面与压缩运行器同步刷新（M3-WP5
           # review：CompactionRunner 按值持有 HookBus struct，不重建则
           # session.compact.* 仍绑定启动代总线）；hook 门面刷新含 task 域

@@ -12,6 +12,7 @@ require "./steer_store"
 require "./scheduling_overlay_store"
 require "./telegram_store"
 require "./session_query_store"
+require "./tui_submission_store"
 require "digest/sha256"
 require "../../log"
 require "../../sessions/scheduling/policy"
@@ -696,6 +697,27 @@ module Sebas
                AND EXISTS (SELECT 1 FROM memos m WHERE m.key = 'join:' || sessions.fork_id || ':written')
             SQL
         ]),
+        # v11（M6.5-WP4 #267）：TUI 入站提交表（提案 §3.1）。event_id 主键即
+        # 服务端派生身份；(peer, client_submission_id) 唯一约束保证「同键重发
+        # 不二次入 bus」在库层成立，不依赖进程内缓存。status 索引供启动重放
+        # 扫描 pending 用（行数少，但仍避免全表扫）。
+        Migration.new(11, [
+          <<-SQL,
+            CREATE TABLE IF NOT EXISTS tui_submissions (
+              event_id TEXT PRIMARY KEY,
+              peer TEXT NOT NULL,
+              client_submission_id TEXT NOT NULL,
+              session_key TEXT NOT NULL,
+              content TEXT NOT NULL,
+              status TEXT NOT NULL DEFAULT 'pending',
+              reason TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              UNIQUE(peer, client_submission_id)
+            )
+            SQL
+          "CREATE INDEX IF NOT EXISTS idx_tui_submissions_status ON tui_submissions(status, created_at)",
+        ]),
       ]
 
       class Store
@@ -709,6 +731,7 @@ module Sebas
         include ::Sebas::Platform::Store::RunRecoveryStoreMethods
         include ::Sebas::Platform::Store::ExternalMirrorStoreMethods
         include ::Sebas::Platform::Store::SessionQueryStoreMethods
+        include ::Sebas::Platform::Store::TuiSubmissionStoreMethods
 
         getter db : ::DB::Database
         getter path : Path

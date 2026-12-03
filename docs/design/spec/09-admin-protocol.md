@@ -54,3 +54,12 @@
 - `event.approval.requested`：`{id, tool, args, run_id, deadline}`，字段与 `approvals.pending` 单项一致（`deadline` 为 RFC3339）；发出时该请求已在 pending 中。
 - `event.approval.decided`：`{id, tool, run_id, approved, reason}`。审批终态是权威来源（`approvals.pending` 只描述当下），事件仅作提示；迟到的批准被拒（deadline 已过）同样发出 `approved=false` 的 decided。
 - 事件是旁路：sink 未装配或抛错都不影响事务提交与审计账本。
+
+**TUI 入站与出口（M6.5-WP4 #267，[tui-conversational-console.md](../proposals/tui-conversational-console.md) §2 / §3.1）**：
+
+- `tui.input {client_submission_id, session_key, peer, content}`（认证写命令）：先按 `tui / local / peer` 重新解析 binding，再校验 `session_key` 五段为 `agent:<解析出的 agent>:local:tui:<peer>` 且帧内 `peer` 一致；不一致、选中非 TUI 会话、或 binding 已热换到别的 agent 一律 `error_response("tui.input requires the selected tui session")`，**不创建 intent、不入 bus**。
+- 幂等与找回：服务端派生 `event_id = tui:<peer>:<client_submission_id>`，以 `tui_submissions` 的唯一键落库；同键同文重发返回既有状态（不会二次入 bus），同键不同文返回 `client_submission_conflict`。同步 `ok_response` 只表示「已入 bus」，终态经 `tui.admission` 或 `tui.submissions.get {peer, client_submission_id}` 取回（`pending → admitted | duplicate | rejected`，另有 `recovery_required`）。
+- 冻结会话：提交里同时冻结 `session_key / peer / content`，bus 消费端按冻结的 `session_key` 做 admission，不按热换后的 binding 重新路由；`session_inputs.event_id` 唯一约束负责同事件去重。
+- 崩溃恢复：启动时在 bus 消费协程启动之前，按 `created_at` 顺序扫描 `status='pending'` 的提交重投，恢复后补发 `tui.admission`；记录损坏或无法安全重放时原子转 `recovery_required` 并发布 `tui.admission{status: rejected, reason: recovery_required}`。
+- `sessions.ensure {session_key, peer}`（认证写命令）：同样校验四段一致后只做 `Lifecycle#touch` 预登记——不写 transcript、不建 intent、不触发 turn；归档会话报错。`sessions.list` 的数据源已含 sessions 表，故预登记的空历史会话可立即列出。
+- `tui.output {peer, content, event_id}`：agent `message.send` 经 `src/channels/tui/bridge.cr` 适配器推给订阅了 `events.subscribe` 且 caps 含 `tui.subscribe` 的连接；零 binding 启动时 gateway 打印 `Run sebas setup --config <path>` 与配置示例，不创建空会话、不进入可输入状态。

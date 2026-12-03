@@ -15,7 +15,10 @@ module Sebas
       # 渠道类型总表（宏样板的展开源；新增渠道在此登记）
       # telegram 为 M3-WP7 扩展点定稿先行登记（m8 提案 §4.1）：schema/绑定校验已生效，
       # 适配器接线属 M8.1-WP3（接入实现前配置可校验但无收发）。
-      CHANNEL_TYPES = %w[email wecom lark telegram]
+      # tui（M6.5-WP4 #267）为本地渠道：account 固定 local，绑定写
+      # `{ channel: tui, account: local, peer: <peer>, agent: <agent> }`；
+      # 无网络凭据，收发经管理面 IPC（tui.input / tui.output）。
+      CHANNEL_TYPES = %w[email wecom lark telegram tui]
 
       class Config
         include YAML::Serializable
@@ -39,6 +42,7 @@ module Sebas
         getter wecom : WecomChannel?
         getter lark : LarkChannel?
         getter telegram : TelegramChannel?
+        getter tui : TuiChannel?
 
         def initialize
         end
@@ -49,6 +53,7 @@ module Sebas
           when "wecom"    then wecom.try(&.accounts.map(&.id)) || [] of String
           when "lark"     then lark.try(&.accounts.map(&.id)) || [] of String
           when "telegram" then telegram.try(&.accounts.map(&.id)) || [] of String
+          when "tui"      then tui.try(&.accounts.map(&.id)) || [] of String
           else                 [] of String
           end
         end
@@ -100,6 +105,12 @@ module Sebas
         getter bot_token : String
         getter api_base_url : String?
         getter token_ref : String?
+      end
+
+      # TUI 本地渠道（M6.5-WP4 #267）：无凭据、无网络连接；account id 惯例为
+      # `local`（提案 §2「account_id 固定 local」）。在配置里声明账号的唯一
+      # 作用是让 binding 的 account 段通过校验——收发都在管理面 IPC 上。
+      class TuiAccount < AccountBase
       end
 
       # provider 层配置（#214）：密钥/base_url/protocol 归厂商命名空间；
