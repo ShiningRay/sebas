@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- **管理面会话查询按 status/kind 过滤与归档回放**（M6.7-WP2，[#411](https://github.com/ShiningRay/sebas/issues/411)）：`sessions.list` 新增可选 `status`/`kind`（逗号分隔或数组，`*` 不限、`!value` 排除，非法元素一律 error_response），事实来源由 transcripts 去重键改为 sessions 表并把「只有转录、从未 touch」的历史会话按 active/user 隐式并入，缺省 status 收紧为 active+dormant、archived 须显式请求（行为变更，调用方要全量须传 `status=*`）；`sessions.read` 在 `archived_path` 非空时按 GC 导出 JSON 的数组原序回放（与 SQLite 路径同 schema、只读不写库、不重排、不带 cursor，传 `after_cursor` 即 error_response，缺失/损坏/越界统一 `archive file missing or corrupted: <path>`），路径校验沿用 CWE-22 词法 expand + CWE-59 realpath 复核两层口径；迁移 v9 为 sessions 补 `idx_sessions_status` / `idx_sessions_kind` 索引。(#494)
+
 - **coordinator 白名单增加第二开发者显式映射**（#410 前置）：`.github/agents.yml` 的 `coordinators` 追加 `coordinator_id: shallowseeko` → `github_login: shallowseeko` 显式映射，使第二台 Windows 工作机（hostname/IP 会漂移，故用 GitHub 登录名作稳定 id）能以 Implementer 身份发/改 `<!-- sebas-lease -->` 租约评论；白名单仍是显式闭集，未列入者照旧 fail-closed，既有 `192.168.2.181 → ShiningRay` 映射不变。(#486)
 
 - **1/10/50/100 会话容量扫描基线**（M6.6-WP6，[#356](https://github.com/ShiningRay/sebas/issues/356)）：新增 `bench/src/capacity_{types,sweep,cli}.cr`（均 ≤ 385 行，不接入生产 `src/main.cr`）与 `bench/bin/bench-run-capacity`、`bench/scenarios/capacity-sweep.json`：基于真实 `E2EHarness` 封装多档位容量扫描编排，每档每轮完全独立隔离 SQLite 库、预热、open-loop 注入与排空对账；严格区隔 `sessions` / `active_sessions` / `execution_concurrency` 与 `per_session_rate_msg_per_sec`（总速率 = `sessions × per_session_rate`）；完整输出输入/完成速率、端到端与 Pool 等待分位延迟、最老排队等待、总/单会话拒绝率、热点下非热点会话 `p95`、RSS/SQLite 变化与最终未决队列；异常档触发有界重跑并保留全部尝试全量披露（绝不挑选最佳值，任一轮正确性失败必使整档与总扫描失败）；新增 `spec/agents/capacity_sweep_spec.cr`（4 组回归含热点拒绝与异常重跑门槛），更新 `bench/README.md` 并附 `bench/reports/wp6-capacity-report.md` 首轮 1/10/50/100 `ad_hoc` 实测报告（零延迟对照、固定 50ms 在 100 会话拐点归因与热点拒绝隔离）。 (#490)
