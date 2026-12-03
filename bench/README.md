@@ -15,6 +15,22 @@
 | `bench/lib/sebas_bench/generator.rb` | 结果摘要生成器与仓库外逐事件样本原子落盘（最近 5 轮保留） |
 | `bench/bin/bench-gen` | 生成合契约摘要骨架（或落盘至仓库外产物目录） |
 | `bench/bin/bench-verify` | 校验摘要 JSON 或运行配置 JSON（退出码 `0` 通过 / `1` 拒绝 / `2` 用法错） |
+| `bench/bin/bench-run-admission-burst` | WP3（#353）持久 admission 突发基线运行器：跑真实 SQLite+Scheduler 并输出通过 `result-v1` 校验的摘要与逐事件 JSONL |
+| `bench/src/admission_burst_cli.cr` | WP3 独立 Crystal 突发 harness CLI 入口（不接入生产 `src/main.cr`） |
+| `bench/scenarios/admission-burst.json` | WP3 可复现持久 admission 突发场景配置（`open_loop`、固定 `seed`） |
+| `bench/bin/bench-run-e2e` | WP4（#354）FakeProvider 端到端突发与持续低频运行器：跑真实 Scheduler+Pool+AgentRuntime+FakeProvider+Store 并输出校验通过的摘要与原始明细 |
+| `bench/src/e2e_cli.cr` | WP4 独立 Crystal 端到端 harness CLI 入口（不接入生产 `src/main.cr`） |
+| `bench/scenarios/e2e-burst.json` | WP4 可复现端到端突发场景配置（`kind: e2e_burst`、`open_loop`、默认零延迟对照） |
+| `bench/scenarios/e2e-sustained.json` | WP4 可复现端到端持续低频场景配置（`kind: e2e_sustained`、`8 msg/s`、`1s` 预热 + `5s` 测量窗） |
+| `bench/reports/wp4-initial-report.md` | WP4 首轮 ad-hoc 实测报告（机器配置、原始摘要、多轮离散度与缺失/未测项披露） |
+| `bench/bin/bench-run-recovery` | WP5（#355）崩溃恢复成本与正确性基线运行器：支持真实 OS 强杀重启（`real_process_kill`）与多档位历史量缩放对账 |
+| `bench/src/recovery_*.cr` | WP5 独立 Crystal 崩溃恢复模块与 CLI（`recovery_types`/`recovery_reconciler`/`recovery_seeder`/`recovery_harness`/`recovery_cli`，不接入 `src/main.cr`） |
+| `bench/scenarios/recovery.json` | WP5 可复现崩溃恢复场景配置（`kind: recovery`，支持 `small`/`medium`/`large` 历史量档位） |
+| `bench/reports/wp5-recovery-report.md` | WP5 首轮 ad-hoc 真实强杀重启实测报告（3 档位 × 3 轮恢复耗时缩放、幂等副作用台账与缺失项披露） |
+| `bench/bin/bench-run-capacity` | WP6（#356）1/10/50/100 会话容量扫描运行器：每档独立建库、预热、open-loop 测量、异常档重跑披露与扩展拐点分析 |
+| `bench/src/capacity_*.cr` | WP6 独立 Crystal 容量扫描模块与 CLI（`capacity_types`/`capacity_sweep`/`capacity_cli`，不接入 `src/main.cr`） |
+| `bench/scenarios/capacity-sweep.json` | WP6 可复现 1/10/50/100 会话容量扫描场景配置（`kind: capacity_sweep`，每会话固定到达率，区分会话数与执行并发） |
+| `bench/reports/wp6-capacity-report.md` | WP6 首轮 ad-hoc 1/10/50/100 容量扫描实测报告（零延迟对照、50ms 拐点扫描、热点与紧容量拒绝及缺失项披露） |
 | `bench/examples/` | 类型占位示例配置与示例摘要（不含实测性能数字） |
 | `bench/results/` | 经验收的正式基线摘要目录（仅收 `clean` + `baseline`，逐事件样本不进 Git） |
 
@@ -33,17 +49,79 @@ ruby bench/bin/bench-gen \
   --config bench/examples/run-config.admission-burst.json \
   --output /tmp/bench-summary.json
 
-# 4. 运行离线单元测试
+# 4. 运行 WP3 持久 admission 突发基线（输出通过 result-v1 校验的摘要与仓库外逐事件 JSONL）
+ruby bench/bin/bench-run-admission-burst \
+  --config bench/scenarios/admission-burst.json \
+  --artifacts-root /tmp/sebas-bench-runs \
+  --output /tmp/admission-burst-summary.json
+ruby bench/bin/bench-verify /tmp/admission-burst-summary.json
+
+# 5. 运行 WP4 端到端突发基线（零延迟对照 / 固定延迟 / 受控失败）
+crystal build --release -o /tmp/sebas-e2e-cli bench/src/e2e_cli.cr
+ruby bench/bin/bench-run-e2e \
+  --config bench/scenarios/e2e-burst.json \
+  --runner-binary /tmp/sebas-e2e-cli \
+  --build-flag=--release \
+  --provider-delay-ms 0 \
+  --artifacts-root /tmp/sebas-bench-runs \
+  --output /tmp/e2e-burst-summary.json \
+  --raw-output /tmp/e2e-burst-raw.json
+ruby bench/bin/bench-verify /tmp/e2e-burst-summary.json
+
+# 6. 运行 WP4 端到端持续低频基线（固定到达率 + 预热 + 窗口稳定性）与受控失败验证
+ruby bench/bin/bench-run-e2e \
+  --config bench/scenarios/e2e-sustained.json \
+  --runner-binary /tmp/sebas-e2e-cli \
+  --build-flag=--release \
+  --provider-delay-ms 0 \
+  --artifacts-root /tmp/sebas-bench-runs \
+  --output /tmp/e2e-sustained-summary.json
+ruby bench/bin/bench-run-e2e \
+  --config bench/scenarios/e2e-burst.json \
+  --runner-binary /tmp/sebas-e2e-cli \
+  --build-flag=--release \
+  --failure-every 8 \
+  --output /tmp/e2e-fail-summary.json
+
+# 7. 运行 WP5 崩溃恢复成本与正确性基线（真实 OS 强杀 + 重启，small/medium/large 历史量档位）
+crystal build --release -o /tmp/sebas-recovery-cli bench/src/recovery_cli.cr
+ruby bench/bin/bench-run-recovery \
+  --config bench/scenarios/recovery.json \
+  --tier medium \
+  --crash-mode real_process_kill \
+  --runner-binary /tmp/sebas-recovery-cli \
+  --build-flag=--release \
+  --artifacts-root /tmp/sebas-bench-runs \
+  --output /tmp/recovery-medium-summary.json \
+  --raw-output /tmp/recovery-medium-raw.json
+ruby bench/bin/bench-verify /tmp/recovery-medium-summary.json
+
+# 8. 运行 WP6 1/10/50/100 会话容量扫描（零延迟对照 / 固定延迟拐点 / 热点容量拒绝）
+crystal build --release -o /tmp/sebas-capacity-cli bench/src/capacity_cli.cr
+ruby bench/bin/bench-run-capacity \
+  --config bench/scenarios/capacity-sweep.json \
+  --runner-binary /tmp/sebas-capacity-cli \
+  --build-flag=--release \
+  --tiers 1,10,50,100 \
+  --provider-delay-ms 0 \
+  --artifacts-root /tmp/sebas-bench-runs \
+  --output /tmp/capacity-zero-summary.json \
+  --raw-output /tmp/capacity-zero-raw.json
+ruby bench/bin/bench-verify /tmp/capacity-zero-summary.json
+
+# 9. 运行离线单元测试
 ruby tools/tests/run.rb bench
 ```
 
 ## 固定机器基线运行说明
 
-1. **普通 PR 与 CI**：仅运行 `ruby tools/tests/run.rb bench` 等确定性契约与生成器单元测试，**不跑压测、不设绝对延迟/吞吐门禁**。
+1. **普通 PR 与 CI**：仅运行 `ruby tools/tests/run.rb bench` 与短小确定性 `crystal spec`，**不跑压测、不设绝对延迟/吞吐门禁**。
 2. **固定基准机手动执行**（WP3/WP4 场景就绪后）：
-   - 确认工作区干净（`git status --porcelain` 为空），以固定构建参数编出目标二进制并传入 `--binary`；
+   - 确认工作区干净（`git status --porcelain` 为空），以固定 `--release` 参数编出 `admission_burst_cli` / `e2e_cli` 并通过 `--runner-binary` 与 `--build-flag=--release` 传入，记录 64 位 `binary_sha256`；
    - 指定**仓库外**产物目录 `--artifacts-root <dir>`（例如 `~/.sebas-bench-runs`），单次运行按 `<run_id>/summary.json` 与 `<run_id>/events.jsonl` 原子落盘并自动裁剪，仅保留最近 5 轮；
-   - 确认 `contamination.status`、`summary.correctness_passed` 与 `failures` 无异议后，仅将通过 `bench-verify --baseline` 的摘要 JSON 复制入 `bench/results/` 提 PR；`dirty` 构建只能标 `ad_hoc`，不得入正式基线。
+   - **零延迟对照必留**：每次运行固定延迟（`--provider-delay-ms > 0`）均须与同配置零延迟对照组（`--provider-delay-ms 0`）交错运行至少 3 轮并报告各轮离散度；固定 provider 延迟只反映外部阻塞与 Pool 并发排空，不得称为 Sebas 平台延迟；
+   - **受控失败单独核验**：以 `--failure-every N` 验证错误终态对账（`session_inputs.status='failed'`、`session_batches.status='failed'`、`dispatched_at`/`settled_at` 齐全），不与正常吞吐混算；
+   - 确认后台负载已按固定机器口径核验后，以 `--classification baseline --contamination-status not_observed` 生成正式基线摘要（`bench-run-e2e` 自动拒绝 `dirty` 构建或 `contamination.status=unmeasured` 进入 `baseline`），仅将通过 `bench-verify --baseline` 的摘要 JSON 复制入 `bench/results/` 提 PR；开发机结果只能标 `ad_hoc`，不得入正式基线。
 
 ## 隐私与反蔓延边界
 

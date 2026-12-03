@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "scenario_id": "recovery-v1",
+  "name": "Crash recovery cost and idempotency baseline (hard kill + SQLite WAL restart)",
+  "kind": "recovery",
+  "workload_mode": "open_loop",
+  "seed": 42,
+  "sessions": 8,
+  "active_sessions": 8,
+  "execution_concurrency": 4,
+  "burst_size": 100,
+  "arrival_rate_msg_per_sec": null,
+  "injection_window_ms": null,
+  "message_bytes": 256,
+  "warmup_seconds": 0,
+  "duration_seconds": null,
+  "distribution": "crash_frontier_mixed",
+  "retention_keep_last": 5,
+  "description": "M6.6-WP5 可复现崩溃恢复场景：真实 OS 强杀活跃 SQLite WAL 进程后重启，按 small/medium/large 未完成历史量档位测量开库、任务恢复、stale 扫描、intent 幂等重放、重派与排空耗时，并对账零重复成员、零游离批、零错误 settled_at 与零重复外部副作用。"
+}
