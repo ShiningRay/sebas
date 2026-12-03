@@ -110,7 +110,7 @@ cache_hit_rate = cached_input_tokens / total_input_tokens
 HttpProvider SSE
   → Providers::Usage / Completion metrics
   → AgentRuntime request events
-  → IPC llm.* events + metrics.llm.get snapshot
+  → IPC llm.* events + llm.metrics.snapshot
   → TUI per-session metrics bar
 ```
 
@@ -277,7 +277,7 @@ ctx ~12.4k | ttft 380ms | 42.1 tok/s | cache 76%
 
 - 只应用 `session_key` 等于当前选中会话的事件。
 - 同一会话的新 `request_id` 覆盖旧请求显示；旧 `request_id` 的迟到进度事件必须忽略。
-- 切换会话时立即调用 `metrics.llm.get`，不沿用上一会话指标。
+- 切换会话时立即调用 `llm.metrics.snapshot`，不沿用上一会话指标。
 - IPC 重连后重新拉快照，再恢复事件应用。
 
 ### 9.3 多轮工具调用
@@ -324,6 +324,6 @@ ctx ~12.4k | ttft 380ms | 42.1 tok/s | cache 76%
 ## 13. 与既有文档的关系
 
 - [tui-conversational-console.md](tui-conversational-console.md)：本提案扩展其 UI 信息架构与 IPC 事件，不改变对话入口契约。
-- [spec/09-admin-protocol.md](../spec/09-admin-protocol.md)：接受设计后需回写 `metrics.llm.get` 与 LLM 指标事件。
+- [spec/09-admin-protocol.md](../spec/09-admin-protocol.md)：接受设计后需回写 `llm.metrics.snapshot` 与 LLM 指标事件。
 - [spec/04-architecture.md](../spec/04-architecture.md)：接受设计后需回写 provider 流式与 request 指标契约。
 - [spec/12-plugin-layer.md](../spec/12-plugin-layer.md)：`llm.request.after` 的 usage 语义与本提案保持一致。

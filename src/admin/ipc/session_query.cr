@@ -94,25 +94,33 @@ module Sebas
         # 返回 entries（每项为 {created_at, role, content} 的 JSON 文本），
         # 与 SQLite 路径的 entries schema 一致。
         def self.replay(archived_path : String, base_dir : Path) : Array(::JSON::Any)
-          resolved = resolve(archived_path, base_dir)
-          raise ArchiveUnavailable.new(missing_message(archived_path)) if resolved.nil?
           entries = [] of ::JSON::Any
           begin
+            # resolve 也纳入本 rescue：realpath/expand 的权限或解析失败同样
+            # 归入「缺失或损坏」，避免裸 File::Error 逃逸管理面的
+            # ArchiveUnavailable 映射（#502 review 发现）。
+            resolved = resolve(archived_path, base_dir)
+            raise ArchiveUnavailable.new(missing_message(archived_path)) if resolved.nil?
             content = File.read(resolved)
             parsed = ::JSON.parse(content)
             array = parsed.as_a? || raise ArchiveUnavailable.new(missing_message(archived_path))
             array.each do |item|
               object = item.as_h? || raise ArchiveUnavailable.new(missing_message(archived_path))
-              created_at = object["created_at"]?.try(&.as_s?) || ""
-              role = object["role"]?.try(&.as_s?) || ""
-              body = object["content"]?.try(&.as_s?) || ""
+              # 严格契约：三项字段缺一或非字符串即判损坏，不静默补空串
+              # （#502 review 发现：`[{"role":1,"content":null}]` 不得 fabricate）
+              created_at = object["created_at"]?.try(&.as_s?)
+              role = object["role"]?.try(&.as_s?)
+              body = object["content"]?.try(&.as_s?)
+              unless created_at && role && body
+                raise ArchiveUnavailable.new(missing_message(archived_path))
+              end
               # 与 SQLite 路径同 schema：三项固定字段的 JSON 文本
               entries << ::JSON::Any.new({created_at: created_at, role: role, content: body}.to_json)
             end
           rescue ex : ArchiveUnavailable
             raise ex
           rescue
-            # 文件缺失、权限、非法 JSON 一并归入「缺失或损坏」
+            # 文件缺失、权限、路径解析失败、非法 JSON 一并归入「缺失或损坏」
             raise ArchiveUnavailable.new(missing_message(archived_path))
           end
           entries
@@ -126,11 +134,10 @@ module Sebas
         # 路径越界（CWE-22），再对「最深已存在祖先」取 realpath 复核拦中间
         # 组件 symlink（CWE-59）。任一不满足返回 nil（调用方转显式错误）。
         private def self.resolve(archived_path : String, base_dir : Path) : Path?
-          base_s = normalize_separators(begin
-            File.realpath(base_dir)
-          rescue File::Error
-            base_dir.expand.to_s
-          end).chomp('/')
+          # base_dir realpath 失败（权限 / 竞态删除）按 fail-closed 上抛，由
+          # replay 归入「缺失或损坏」——不得以词法路径静默兜底（与后续
+          # realpath 结果不可比，#502 review 发现）。
+          base_s = normalize_separators(File.realpath(base_dir)).chomp('/')
           lexical = Path[archived_path].expand(base_dir)
           suffix = [] of String
           probe = lexical
@@ -138,7 +145,6 @@ module Sebas
             suffix.unshift(probe.parts.last)
             probe = probe.parent
           end
-          return if probe.parent == probe && !File.exists?(probe)
           real = File.realpath(probe)
           suffix.each { |seg| real = File.join(real, seg) }
           resolved_s = normalize_separators(real)
