@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require "../sessions/lifecycle/lifecycle"
 
 module Sebas
   module Tools
@@ -19,7 +20,8 @@ module Sebas
                      @provider_factory : -> Providers::Provider,
                      @approvals : ::Sebas::Orchestration::Approvals::Center?,
                      @main_agent_id : String,
-                     @parent_allow : Array(String))
+                     @parent_allow : Array(String),
+                     @lifecycle : ::Sebas::Sessions::Lifecycle::Store? = nil)
         super("fork", "Fork parallel subagents for a task (join results return to this conversation). Args: task (required), count (1-3), mode (all/any/allSettled), deadline (seconds, default 3600)",
           ReplaySemantics::Effectful, Risk::High, SideEffect::Irreversible)
       end
@@ -42,8 +44,10 @@ module Sebas
         )
         # parent_session = 当前对话会话（一级限制：分身会话无此工具即无递归
         # 入口）；join 回写经 JoinWriter 落回本对话（对话内自然可见）。
+        # lifecycle 装配（M6.7-WP1b #505）：装配后成员登记即写 fork_child 会话行，
+        # 分身在 Join 之前就能按 kind 查到（未装配时由 Join 事务补行兜底）。
         executor = ::Sebas::Orchestration::Fork::Executor.new(@store, @expectations,
-          @provider_factory, approvals: ctx.approvals)
+          @provider_factory, approvals: ctx.approvals, lifecycle: @lifecycle)
         results = executor.run("dialog-fork", ctx.session_key, @main_agent_id,
           "", "", input, @parent_allow)
         summary = results.map { |res| "#{res.task_id}=#{res.state}" }.join(", ")
