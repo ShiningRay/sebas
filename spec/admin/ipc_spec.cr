@@ -42,7 +42,10 @@ module Sebas
         health["ok"].as_bool.should be_true
 
         sessions = client.request("sessions.list").should_not be_nil
+        # M6.7-WP2 起数据源改为 sessions 表 + 只有转录的键按 active/user 隐式补入：
+        # 本用例只写过转录、没 touch 过会话，故仍应命中这一条。
         sessions["payload"]["sessions"].as_a.size.should eq(1)
+        sessions["payload"]["sessions"].as_a[0].as_s.should eq("agent:main:acc1:email:p1")
 
         read = client.request("sessions.read", {"session_key" => JSON::Any.new("agent:main:acc1:email:p1")}).should_not be_nil
         entries = read["payload"]["entries"].as_a
@@ -284,6 +287,159 @@ module Sebas
         client.close
       ensure
         ::Sebas::Platform::Config::CURRENT.set(previous)
+        server.close
+        store.close
+      end
+    end
+    it "sessions.list（M6.7-WP2）：status/kind 过滤矩阵 + 缺省不含 archived + 非法元素拒绝" do
+      store = ipc_store
+      data_dir = Path[Dir.tempdir, "sebas-ipc-spec", Random::Secure.hex(4)]
+      server = Admin::IPC::Server.new(store, data_dir, port: 0) { {} of String => JSON::Any }
+      server.listen
+      begin
+        lifecycle = ::Sebas::Sessions::Lifecycle::Store.new(store, data_dir)
+        server.lifecycle_store = lifecycle
+        # 四个维度各一条：主区 active、主区 dormant、分身 active、归档
+        lifecycle.touch("s-main-active", "main", "user")
+        lifecycle.touch("s-main-dormant", "main", "user")
+        lifecycle.touch("s-fork-active", "main", "fork_child", "fork-1")
+        lifecycle.touch("s-archived", "main", "user")
+        store.db.exec("UPDATE sessions SET status = 'dormant' WHERE session_key = ?", "s-main-dormant")
+        store.db.exec("UPDATE sessions SET status = 'archived' WHERE session_key = ?", "s-archived")
+
+        client = Admin::TUI::Client.new(server.discovery_path)
+        client.handshake
+
+        # 缺省：active+dormant（不含 archived），kind 不限 → 含分身
+        default = client.request("sessions.list").should_not be_nil
+        default["payload"]["sessions"].as_a.map(&.as_s).sort!.should eq(
+          %w[s-fork-active s-main-active s-main-dormant])
+
+        # archived 必须显式
+        archived = client.request("sessions.list", {"status" => JSON::Any.new("archived")}).should_not be_nil
+        archived["payload"]["sessions"].as_a.map(&.as_s).should eq(["s-archived"])
+
+        # 主区表达式：status=active,dormant 且 kind=!fork_child
+        main_area = client.request("sessions.list", {
+          "status" => JSON::Any.new("active,dormant"),
+          "kind"   => JSON::Any.new("!fork_child"),
+        }).should_not be_nil
+        main_area["payload"]["sessions"].as_a.map(&.as_s).sort!.should eq(
+          %w[s-main-active s-main-dormant])
+
+        # 只取分身
+        forks = client.request("sessions.list", {"kind" => JSON::Any.new("fork_child")}).should_not be_nil
+        forks["payload"]["sessions"].as_a.map(&.as_s).should eq(["s-fork-active"])
+
+        # status=* 与 kind=* 同时给出才拿到含 archived 的全量
+        everything = client.request("sessions.list", {
+          "status" => JSON::Any.new("*"),
+          "kind"   => JSON::Any.new("*"),
+        }).should_not be_nil
+        everything["payload"]["sessions"].as_a.size.should eq(4)
+
+        # 数组形式与字符串等价
+        array_form = client.request("sessions.list", {"status" => JSON::Any.new([JSON::Any.new("active")])}).should_not be_nil
+        array_form["payload"]["sessions"].as_a.map(&.as_s).sort!.should eq(%w[s-fork-active s-main-active])
+
+        # 非法元素一律 error_response，不静默回退默认
+        bad_status = client.request("sessions.list", {"status" => JSON::Any.new("joined")}).should_not be_nil
+        bad_status["ok"].as_bool.should be_false
+        bad_status["error"].as_s.should contain("must be one of")
+
+        bad_kind = client.request("sessions.list", {"kind" => JSON::Any.new("system")}).should_not be_nil
+        bad_kind["error"].as_s.should contain("must be one of")
+
+        bad_bang = client.request("sessions.list", {"status" => JSON::Any.new("!")}).should_not be_nil
+        bad_bang["error"].as_s.should contain("element after")
+
+        mixed_star = client.request("sessions.list", {"status" => JSON::Any.new("*,active")}).should_not be_nil
+        mixed_star["error"].as_s.should contain("cannot combine")
+
+        empty = client.request("sessions.list", {"status" => JSON::Any.new("")}).should_not be_nil
+        empty["error"].as_s.should contain("must not be empty")
+
+        client.close
+      ensure
+        server.close
+        store.close
+      end
+    end
+
+    it "sessions.read（M6.7-WP2）：GC 后从 archived_path 原序回放 + after_cursor 拒绝 + 缺失/越界报错" do
+      store = ipc_store
+      data_dir = Path[Dir.tempdir, "sebas-ipc-spec", Random::Secure.hex(4)]
+      archive_dir = data_dir / "archived"
+      server = Admin::IPC::Server.new(store, data_dir, port: 0) { {} of String => JSON::Any }
+      server.listen
+      begin
+        lifecycle = ::Sebas::Sessions::Lifecycle::Store.new(store, data_dir)
+        server.lifecycle_store = lifecycle
+        lifecycle.touch("s-gc", "main", "user")
+        # 两条转录：created_at 同秒（归档里的时间戳无法排序，顺序只能靠数组下标）
+        store.append_transcript("s-gc", "user", "first")
+        store.append_transcript("s-gc", "assistant", "second")
+        store.db.exec("UPDATE sessions SET status = 'archived' WHERE session_key = ?", "s-gc")
+
+        client = Admin::TUI::Client.new(server.discovery_path)
+        client.handshake
+
+        # GC 前：SQLite 路径，与归档回放同 schema
+        live = client.request("sessions.read", {"session_key" => JSON::Any.new("s-gc")}).should_not be_nil
+        live_entries = live["payload"]["entries"].as_a
+        live_entries.size.should eq(2)
+        JSON.parse(live_entries[0].as_s)["content"].as_s.should eq("first")
+
+        cleaned = lifecycle.gc_archived(archive_dir.to_s, true)
+        cleaned.should eq(1)
+        store.transcripts("s-gc").should be_empty
+
+        # GC 后：从 archived_path 原序回放，schema 一致、无 cursor 字段
+        replay = client.request("sessions.read", {"session_key" => JSON::Any.new("s-gc")}).should_not be_nil
+        replay["ok"].as_bool.should be_true
+        entries = replay["payload"]["entries"].as_a
+        entries.size.should eq(2)
+        entries.map { |entry| JSON.parse(entry.as_s)["content"].as_s }.should eq(["first", "second"])
+        entries.map { |entry| JSON.parse(entry.as_s).as_h.keys.sort! }.uniq!.should eq([["content", "created_at", "role"]])
+        replay["payload"].as_h.has_key?("cursor").should be_false
+
+        # 归档回放不接受 after_cursor
+        cursor = client.request("sessions.read", {
+          "session_key"  => JSON::Any.new("s-gc"),
+          "after_cursor" => JSON::Any.new(1_i64),
+        }).should_not be_nil
+        cursor["ok"].as_bool.should be_false
+        cursor["error"].as_s.should contain("after_cursor is not accepted")
+
+        # 归档文件缺失 → 显式报错（不静默返回空）
+        row = store.session_query_row("s-gc").should_not be_nil
+        archived_path = row.archived_path.should_not be_nil
+        File.delete(archived_path)
+        missing = client.request("sessions.read", {"session_key" => JSON::Any.new("s-gc")}).should_not be_nil
+        missing["ok"].as_bool.should be_false
+        missing["error"].as_s.should contain("archive file missing or corrupted")
+
+        # 越界路径（`..` 逃出 data_dir）被拒
+        outside = Path[Dir.tempdir, "sebas-ipc-spec", "#{Random::Secure.hex(4)}.json"]
+        File.write(outside, %([{"created_at": "x", "role": "user", "content": "leak"}]))
+        store.db.exec("UPDATE sessions SET archived_path = ? WHERE session_key = ?",
+          Path[archive_dir.to_s, "..", "..", File.basename(outside)].to_s, "s-gc")
+        escaped = client.request("sessions.read", {"session_key" => JSON::Any.new("s-gc")}).should_not be_nil
+        escaped["ok"].as_bool.should be_false
+        escaped["error"].as_s.should contain("archive file missing or corrupted")
+
+        # 未归档会话传 after_cursor：SQLite 游标属 M6.5-WP2，显式拒绝而非静默全量
+        store.append_transcript("s-live", "user", "hi")
+        pending = client.request("sessions.read", {
+          "session_key"  => JSON::Any.new("s-live"),
+          "after_cursor" => JSON::Any.new(1_i64),
+        }).should_not be_nil
+        pending["ok"].as_bool.should be_false
+        pending["error"].as_s.should contain("after_cursor is not supported yet")
+
+        File.delete(outside) if File.exists?(outside)
+        client.close
+      ensure
         server.close
         store.close
       end

@@ -5,6 +5,7 @@ require "../../platform/store/store"
 require "../../platform/config/reload" # agents.list 读 Config::CURRENT（显式声明依赖）
 require "./protocol"
 require "./admin_commands"
+require "./session_query"
 
 # 事件广播（M0-WP7）：bus → 多订阅者扇出；订阅者队列有界，满则丢弃（TUI 只读视图可容忍，
 # 不反压总线主链路）。
@@ -91,6 +92,9 @@ module Sebas
           discovery_dir = data_dir / "ipc"
           Dir.mkdir_p(discovery_dir)
           @discovery_path = discovery_dir / "discovery.json"
+          # 归档回放（M6.7-WP2）：归档目录相对 data_dir（与 lifecycle 的
+          # base_dir 同源），故保留 data_dir 供 sessions.read 做越界校验。
+          @data_dir = data_dir
           write_discovery("tcp", @host, @port)
         end
 
@@ -229,16 +233,11 @@ module Sebas
             io.puts(ok_response(frame.id, {"status"   => JSON::Any.new("ok"),
                                            "sessions" => JSON::Any.new(@store.session_keys.size.to_i64)}))
           when "sessions.list"
-            keys = @store.session_keys.map { |k| JSON::Any.new(k) }
-            io.puts(ok_response(frame.id, {"sessions" => JSON::Any.new(keys)}))
+            io.puts(sessions_list_response(frame))
           when "agents.list"
             io.puts(ok_response(frame.id, {"agents" => JSON::Any.new(agents_list_entries)}))
           when "sessions.read"
-            key = frame.field("session_key").try(&.as_s?) || ""
-            rows = @store.transcripts(key).map do |row|
-              JSON::Any.new({created_at: row.created_at, role: row.role, content: row.content}.to_json)
-            end
-            io.puts(ok_response(frame.id, {"entries" => JSON::Any.new(rows)}))
+            io.puts(sessions_read_response(frame))
           when "events.subscribe"
             io.puts(ok_response(frame.id, {"subscribed" => JSON::Any.new(true)}))
           when "config.status"

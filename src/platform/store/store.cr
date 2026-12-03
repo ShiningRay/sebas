@@ -11,6 +11,7 @@ require "./task_effects_store"
 require "./steer_store"
 require "./scheduling_overlay_store"
 require "./telegram_store"
+require "./session_query_store"
 require "digest/sha256"
 require "../../log"
 require "../../sessions/scheduling/policy"
@@ -655,6 +656,14 @@ module Sebas
           "ALTER TABLE session_batches ADD COLUMN dispatched_at TEXT",
           "ALTER TABLE session_batches ADD COLUMN settled_at TEXT",
         ]),
+        # v9（M6.7-WP2）：sessions 表成为 sessions.list 的事实来源后，
+        # 默认过滤（status = active/dormant）与 kind 过滤会走全表扫描——
+        # 补两个索引（status 区分度低但配合 last_active_at 排序仍省扫描；
+        # kind 用于分身/前台分区）。索引只加不减，旧库随迁移自动补建。
+        Migration.new(9, [
+          "CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status)",
+          "CREATE INDEX IF NOT EXISTS idx_sessions_kind ON sessions(kind)",
+        ]),
       ]
 
       class Store
@@ -667,6 +676,7 @@ module Sebas
         include ::Sebas::Platform::Store::WakeStoreMethods
         include ::Sebas::Platform::Store::RunRecoveryStoreMethods
         include ::Sebas::Platform::Store::ExternalMirrorStoreMethods
+        include ::Sebas::Platform::Store::SessionQueryStoreMethods
 
         getter db : ::DB::Database
         getter path : Path

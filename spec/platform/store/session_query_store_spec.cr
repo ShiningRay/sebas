@@ -1,0 +1,135 @@
+require "spec"
+require "../../../src/platform/store/store"
+
+# sessions.list 数据源（M6.7-WP2，契约 fork-join-lifecycle.md §4.2）：
+# 验证 sessions 表过滤矩阵，以及「只有转录、从未 touch」的会话按 active/user
+# 隐式补入（不丢失旧版 sessions.list 的覆盖面）。
+module Sebas
+  # 建临时库并铺一组覆盖各维度的会话
+  def self.session_query_fixture : ::Sebas::Platform::Store::Store
+    dir = Path[Dir.tempdir, "sebas-session-query-spec", Random::Secure.hex(6)]
+    store = ::Sebas::Platform::Store::Store.new(dir / "sebas.db")
+    rows = [
+      # session_key, agent_id, kind, status, last_active_at
+      {"s-active-user", "main", "user", "active", "2026-01-05T00:00:00Z"},
+      {"s-dormant-user", "main", "user", "dormant", "2026-01-04T00:00:00Z"},
+      {"s-active-fork", "main", "fork_child", "active", "2026-01-03T00:00:00Z"},
+      {"s-dormant-fork", "main", "fork_child", "dormant", "2026-01-02T00:00:00Z"},
+      {"s-archived-user", "main", "user", "archived", "2026-01-01T00:00:00Z"},
+    ]
+    rows.each do |(key, agent, kind, status, last_active)|
+      store.db.exec(
+        "INSERT INTO sessions (session_key, agent_id, kind, status, last_active_at, created_at) " \
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        key, agent, kind, status, last_active, last_active)
+    end
+    store
+  end
+
+  describe "会话列表查询（sessions 表 + 转录隐式补入）" do
+    it "缺省不限维度时返回全部（含 archived）" do
+      store = session_query_fixture
+      begin
+        keys = store.session_query_rows.map(&.session_key)
+        keys.should eq(%w[s-active-user s-dormant-user s-active-fork s-dormant-fork s-archived-user])
+      ensure
+        store.close
+      end
+    end
+
+    it "status 包含集过滤" do
+      store = session_query_fixture
+      begin
+        keys = store.session_query_rows(statuses: %w[active]).map(&.session_key)
+        keys.should eq(%w[s-active-user s-active-fork])
+
+        keys = store.session_query_rows(statuses: %w[active dormant]).map(&.session_key)
+        keys.should eq(%w[s-active-user s-dormant-user s-active-fork s-dormant-fork])
+
+        keys = store.session_query_rows(statuses: %w[archived]).map(&.session_key)
+        keys.should eq(%w[s-archived-user])
+      ensure
+        store.close
+      end
+    end
+
+    it "kind 组合：status=active,dormant 且排除 fork_child = 主区集合" do
+      store = session_query_fixture
+      begin
+        keys = store.session_query_rows(statuses: %w[active dormant], excluded_kinds: %w[fork_child])
+          .map(&.session_key)
+        keys.should eq(%w[s-active-user s-dormant-user])
+      ensure
+        store.close
+      end
+    end
+
+    it "kind 包含集：只取分身" do
+      store = session_query_fixture
+      begin
+        keys = store.session_query_rows(kinds: %w[fork_child]).map(&.session_key)
+        keys.should eq(%w[s-active-fork s-dormant-fork])
+      ensure
+        store.close
+      end
+    end
+
+    it "status 排除集" do
+      store = session_query_fixture
+      begin
+        keys = store.session_query_rows(excluded_statuses: %w[archived]).map(&.session_key)
+        keys.should eq(%w[s-active-user s-dormant-user s-active-fork s-dormant-fork])
+      ensure
+        store.close
+      end
+    end
+
+    it "只有转录的会话按 active/user 隐式补入，且参与排序" do
+      store = session_query_fixture
+      begin
+        store.append_transcript("only-transcript", "user", "hi")
+        keys = store.session_query_rows(statuses: %w[active dormant]).map(&.session_key)
+        keys.should contain("only-transcript")
+
+        # 显式排除 active 后隐式行不再出现（它被归类为 active）
+        keys = store.session_query_rows(statuses: %w[dormant]).map(&.session_key)
+        keys.should_not contain("only-transcript")
+
+        # kind=!fork_child 时隐式行（user）仍在；kind=fork_child 时不在
+        keys = store.session_query_rows(kinds: %w[fork_child]).map(&.session_key)
+        keys.should_not contain("only-transcript")
+      ensure
+        store.close
+      end
+    end
+
+    it "session_query_row 读取单会话元数据（含 archived_path）" do
+      store = session_query_fixture
+      begin
+        store.db.exec("UPDATE sessions SET archived_path = ? WHERE session_key = ?",
+          "/tmp/a.json", "s-archived-user")
+        row = store.session_query_row("s-archived-user").should_not be_nil
+        row.status.should eq("archived")
+        row.archived_path.should eq("/tmp/a.json")
+        row.kind.should eq("user")
+        store.session_query_row("no-such-session").should be_nil
+      ensure
+        store.close
+      end
+    end
+
+    it "sessions 表索引随 v9 迁移建立（status / kind）" do
+      store = session_query_fixture
+      begin
+        names = [] of String
+        store.db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'sessions'") do |result_set|
+          result_set.each { names << result_set.read(String) }
+        end
+        names.should contain("idx_sessions_status")
+        names.should contain("idx_sessions_kind")
+      ensure
+        store.close
+      end
+    end
+  end
+end

@@ -5,6 +5,7 @@
 
 ## [Unreleased]
 
+- **管理面会话查询按 status/kind 过滤与归档回放**（M6.7-WP2，[#411](https://github.com/ShiningRay/sebas/issues/411)）：`sessions.list` 新增可选 `status`/`kind`（逗号分隔或数组，`*` 不限、`!value` 排除，非法元素一律 error_response），事实来源由 transcripts 去重键改为 sessions 表并把「只有转录、从未 touch」的历史会话按 active/user 隐式并入，缺省 status 收紧为 active+dormant、archived 须显式请求（行为变更，调用方要全量须传 `status=*`）；`sessions.read` 在 `archived_path` 非空时按 GC 导出 JSON 的数组原序回放（与 SQLite 路径同 schema、只读不写库、不重排、不带 cursor，传 `after_cursor` 即 error_response，缺失/损坏/越界统一 `archive file missing or corrupted: <path>`），路径校验沿用 CWE-22 词法 expand + CWE-59 realpath 复核两层口径；迁移 v9 为 sessions 补 `idx_sessions_status` / `idx_sessions_kind` 索引。(#494)
 - **#458 本地优先网页搜索与正文抓取排入 M7.6**：Proposal #458 定稿为 accepted-design，新增 M7.6 五包 6.5–11 pd（#480–#484，期子卡 #479）：Crystagiri/钉扎 spike、`web` 配置与传输守卫、抓取与确定性正文提取、SearXNG 搜索 provider、装配与热更新验收；M7 扩为 25 包 / 31–50.5 pd，#90 增加 #484 为发版前置。工具默认关闭、不进 `default_registry`、不含浏览器。同步 M7 WBS、B.1 DAG、B.2 周排期、B.3 门禁、B.9 排期与总览索引，并补齐 M7.5 运行指标的排期文档（#449）。(#485)
 
 - **coordinator 白名单增加第二开发者显式映射**（#410 前置）：`.github/agents.yml` 的 `coordinators` 追加 `coordinator_id: shallowseeko` → `github_login: shallowseeko` 显式映射，使第二台 Windows 工作机（hostname/IP 会漂移，故用 GitHub 登录名作稳定 id）能以 Implementer 身份发/改 `<!-- sebas-lease -->` 租约评论；白名单仍是显式闭集，未列入者照旧 fail-closed，既有 `192.168.2.181 → ShiningRay` 映射不变。(#486)
