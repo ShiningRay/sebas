@@ -131,8 +131,8 @@ rescue ex : JSON::ParseException | KeyError | TypeCastError | ArgumentError | Fi
 end
 
 owned_temp = Path[Dir.tempdir, "sebas-capacity-cli", "#{run_id}-#{Process.pid}-#{Random.rand(1_000_000)}"]
-Dir.mkdir_p(owned_temp)
-begin
+exit_code = begin
+  Dir.mkdir_p(owned_temp)
   result = Sebas::Bench::Capacity::SweepHarness.new.run(sweep_cfg, owned_temp)
   sqlite_ver = begin
     probe_db = owned_temp / "version-probe.db"
@@ -162,10 +162,11 @@ begin
     puts json_str
   end
 
-  exit(result.correctness_passed ? 0 : 1)
+  result.correctness_passed ? 0 : 1
 rescue ex
   STDERR.puts "runtime error: #{ex.message}"
-  exit 1
+  1
 ensure
   FileUtils.rm_rf(owned_temp) if Dir.exists?(owned_temp)
 end
+exit(exit_code)

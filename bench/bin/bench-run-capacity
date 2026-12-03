@@ -190,7 +190,7 @@ begin
     _stdout, stderr, status = Open3.capture3(*cmd, chdir: repo_root)
     if status.exitstatus == 2 || !File.file?(raw_out)
       warn "capacity sweep failed (exit #{status.exitstatus}): #{stderr}"
-      exit 2
+      exit(status.exitstatus == 2 ? 2 : 1)
     end
 
     raw = JSON.parse(File.read(raw_out, encoding: "UTF-8"))
@@ -208,10 +208,10 @@ begin
       "active_sessions" => max_sessions,
       "execution_concurrency" => profile["execution_concurrency"] || config["execution_concurrency"],
       "arrival_rate_msg_per_sec" => (eff_per_rate.to_f * max_sessions.to_f).round(3),
-      "distribution" => profile["distribution"] || config["distribution"],
-      "duration_seconds" => options[:duration_seconds] || config["duration_seconds"],
-      "warmup_seconds" => options[:warmup_seconds].nil? ? config["warmup_seconds"] : options[:warmup_seconds]
+      "distribution" => profile["distribution"] || config["distribution"]
     )
+    effective_config["duration_seconds"] = options[:duration_seconds] unless options[:duration_seconds].nil?
+    effective_config["warmup_seconds"] = options[:warmup_seconds] unless options[:warmup_seconds].nil?
     scenario, load = SebasBench::Generator.from_run_config(effective_config, config_ref: config_ref)
     build = SebasBench::Metadata.collect_build(
       repo_root: repo_root,

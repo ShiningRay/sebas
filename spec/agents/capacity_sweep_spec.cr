@@ -60,6 +60,13 @@ describe Sebas::Bench::Capacity::SweepHarness do
       t10.attempts.first.ordering_violations.should eq(0)
       t10.attempts.first.rejected_executed_count.should eq(0)
 
+      # highest_tier_latency_ms 与最高档中位 p95 口径一致且单调非降
+      hlat = res.highest_tier_latency_ms
+      hlat.p95.should eq(t10.median_p95_ms)
+      (hlat.p50 || -1.0).should be <= (hlat.p95 || -1.0)
+      (hlat.p95 || -1.0).should be <= (hlat.p99 || -1.0)
+      (hlat.p99 || -1.0).should be <= (hlat.max || -1.0)
+
       parsed = JSON.parse(res.to_json)
       parsed["summary"]["correctness_passed"].as_bool.should be_true
       parsed["measurement"]["clock_domain"].as_s.should eq("monotonic_single_process")
