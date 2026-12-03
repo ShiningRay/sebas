@@ -1,7 +1,8 @@
 # 对话式 TUI：TUI 作为新 channel 接入完整对话链路（Proposal）
 
-> 状态：**Proposal**（2026-11-27 Maintainer 裁决路线 A + 范围扩充 M6，待评审）。
-> Tracking：[#263](https://github.com/ShiningRay/sebas/issues/263)（WP 子卡 #264–#270）。
+> 状态：**accepted**（2026-12-03 定稿，accepted-design）；2026-11-27 Maintainer 裁决路线 A（TUI 作为新 channel）并扩入 M6，理由见 §2/§3。
+> Tracking：[#263](https://github.com/ShiningRay/sebas/issues/263)（WP 子卡 #264–#270；提案定稿 [#507](https://github.com/ShiningRay/sebas/issues/507)）。
+> 修订记录：2026-11-27 立项（PR #271）；2026-12-03 定稿并追加 §11 契约回写记录（#507）。
 > 本文职责：定义对话式 TUI 的**契约**——架构定位、通道协议、UI 信息架构、后端事件扩展、控制命令入口、与既有调度/审批/审计纪律的关系。实施 WBS 见 [plan/wbs/m6-calendar-mirror.md](../plan/wbs/m6-calendar-mirror.md) M6.5 段。
 
 ## 1. 背景与动机
@@ -227,13 +228,15 @@ TUI 主区对话流订阅 `transcript.appended`；`tui.output` 主要用于跨 T
 - [ ] TUI 端零命令解析的设计经评审确认；
 - [ ] 端到端验收清单（WBS M6.5-WP7）评审通过。
 
+> 勾选时点在 M6.5-WP7 端到端手动验收（WBS 明写「提案 §8 逐项打勾」）；本卡只做设计定稿，不预勾。
+
 ## 9. 与既有文档的关系
 
 - **调度契约**：[session-input-scheduling.md](session-input-scheduling.md) §4.5 控制通道——本包首次落地 `/stop` `/flush` 用户入口；
 - **busy interrupt/redirect**：[busy-interrupt-redirect.md](busy-interrupt-redirect.md)——本包 `/stop` 是最小实现，不动该 proposal 的 interrupt/redirect 语义；
-- **管理面协议**：[spec/09-admin-protocol.md](../spec/09-admin-protocol.md) §9.2 契约草案——本包新增 `tui.input` / `tui.output` / `transcript.appended` / `approval.requested/decided` 五类帧，需回写该节；
-- **渠道抽象**：[spec/05-multi-account.md](../spec/05-multi-account.md) §5.1——`channel_type=tui` 纳入渠道枚举；
-- **路线图**：[spec/14-roadmap.md](../spec/14-roadmap.md)——M6 期验收条目追加「对话式 TUI 全链路」。
+- **管理面协议**：[spec/09-admin-protocol.md](../spec/09-admin-protocol.md) §9.2 契约表——本包新增 `tui.input` / `tui.submissions.get` / `tui.admission` / `tui.output` / `transcript.appended` / `approval.requested|decided` 帧与 caps `tui.subscribe`，回写状态见 §11；
+- **渠道抽象**：[spec/05-multi-account.md](../spec/05-multi-account.md) §5.1——`channel_type=tui` 已纳入渠道枚举，回写状态见 §11；
+- **路线图**：[spec/14-roadmap.md](../spec/14-roadmap.md)——M6 期验收条目已含「对话式 TUI 全链路」，回写状态见 §11。
 
 ## 10. 风险
 
@@ -242,3 +245,15 @@ TUI 主区对话流订阅 `transcript.appended`；`tui.output` 主要用于跨 T
 3. **会话列表规模**：`sessions.list` 全量返回，量大时需分页——本期先全量拉 + 客户端排序，量级失控再优化；
 4. **TUI 与 gateway 同机假设**：IPC 明文 TCP 只允许回环绑定，远程场景需 SSH 端口转发——文档写明；
 5. **M6 范围扩充的连锁影响**：M6 原估 20–34 pd，加 6–9 pd 后 26–43 pd，发版节奏后延——development-plan.md / roadmap / milestone 描述同步改写。
+
+## 11. 契约回写记录
+
+2026-12-03 定稿（accepted-design，[#507](https://github.com/ShiningRay/sebas/issues/507)）。§9 列出的三处「需回写」逐条核对，落点均在 main：
+
+- **管理面协议 §9.2**（[09-admin-protocol.md](../spec/09-admin-protocol.md)）：已回写「TUI 对话（M6.5）」行。实际落位帧比本节初稿更完整——`tui.input`、`tui.submissions.get`、`tui.admission`、`tui.output`、`transcript.appended`、`approval.requested/decided`；同节末 caps 追加 `tui.subscribe`。
+- **渠道抽象 §5.1**（[05-multi-account.md](../spec/05-multi-account.md)）：已回写「渠道枚举（`channel_type`）」段，枚举为 `email` / `wecom` / `lark` / `telegram` / `tui`，并标明 `tui` 的「M6.5 待实现」边界（落地前 `CHANNEL_TYPES` 未登记，配置校验按 `not a known channel` 拒绝）。
+- **路线图 M6 验收**（[14-roadmap.md](../spec/14-roadmap.md)）：现行 M6 展开表含 M6.5 行。验收 = `sebas tui` 会话列表 → 对话 → 审批 → 控制命令全链路通过；发版前置含 M6.5-WP7 端到端手动验收。该验收条目最早随立项 PR #271 写入，2026-12-02 随 PR #415（#403 排期）重排为现行展开表形态。
+
+回写经由三次文档 PR 落地：09 §9.2 与 14 验收条目随立项 PR #271；14 展开表重排随 PR #415；05 §5.1 随 M6.5-WP1 契约回写 PR #506（#264）。提案正文的状态定稿受 [proposal-lifecycle.md §7.1](../process/proposal-lifecycle.md) 的 Proposal 文档作者门禁约束（仅 Maintainer/Scribe 白名单），按 #507 由 Maintainer 署名完成。
+
+偏差登记：本节 §3.1 的幂等找回（`tui.submissions.get`）与最终态推送（`tui.admission`）在原 §9 三处回写项中未单列，但已随 09 §9.2 一并落库；正文与 spec 一致，不另立缺口。
