@@ -23,6 +23,10 @@
 | `bench/scenarios/e2e-burst.json` | WP4 可复现端到端突发场景配置（`kind: e2e_burst`、`open_loop`、默认零延迟对照） |
 | `bench/scenarios/e2e-sustained.json` | WP4 可复现端到端持续低频场景配置（`kind: e2e_sustained`、`8 msg/s`、`1s` 预热 + `5s` 测量窗） |
 | `bench/reports/wp4-initial-report.md` | WP4 首轮 ad-hoc 实测报告（机器配置、原始摘要、多轮离散度与缺失/未测项披露） |
+| `bench/bin/bench-run-recovery` | WP5（#355）崩溃恢复成本与正确性基线运行器：支持真实 OS 强杀重启（`real_process_kill`）与多档位历史量缩放对账 |
+| `bench/src/recovery_*.cr` | WP5 独立 Crystal 崩溃恢复模块与 CLI（`recovery_types`/`recovery_reconciler`/`recovery_seeder`/`recovery_harness`/`recovery_cli`，不接入 `src/main.cr`） |
+| `bench/scenarios/recovery.json` | WP5 可复现崩溃恢复场景配置（`kind: recovery`，支持 `small`/`medium`/`large` 历史量档位） |
+| `bench/reports/wp5-recovery-report.md` | WP5 首轮 ad-hoc 真实强杀重启实测报告（3 档位 × 3 轮恢复耗时缩放、幂等副作用台账与缺失项披露） |
 | `bench/examples/` | 类型占位示例配置与示例摘要（不含实测性能数字） |
 | `bench/results/` | 经验收的正式基线摘要目录（仅收 `clean` + `baseline`，逐事件样本不进 Git） |
 
@@ -75,7 +79,20 @@ ruby bench/bin/bench-run-e2e \
   --failure-every 8 \
   --output /tmp/e2e-fail-summary.json
 
-# 7. 运行离线单元测试
+# 7. 运行 WP5 崩溃恢复成本与正确性基线（真实 OS 强杀 + 重启，small/medium/large 历史量档位）
+crystal build --release -o /tmp/sebas-recovery-cli bench/src/recovery_cli.cr
+ruby bench/bin/bench-run-recovery \
+  --config bench/scenarios/recovery.json \
+  --tier medium \
+  --crash-mode real_process_kill \
+  --runner-binary /tmp/sebas-recovery-cli \
+  --build-flag=--release \
+  --artifacts-root /tmp/sebas-bench-runs \
+  --output /tmp/recovery-medium-summary.json \
+  --raw-output /tmp/recovery-medium-raw.json
+ruby bench/bin/bench-verify /tmp/recovery-medium-summary.json
+
+# 8. 运行离线单元测试
 ruby tools/tests/run.rb bench
 ```
 
