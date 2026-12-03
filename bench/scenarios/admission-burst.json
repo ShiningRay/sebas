@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "scenario_id": "admission-burst-v1",
+  "name": "Persistent admission burst (SQLite WAL + SessionScheduler, no LLM)",
+  "kind": "admission_burst",
+  "workload_mode": "open_loop",
+  "seed": 42,
+  "sessions": 10,
+  "active_sessions": 10,
+  "execution_concurrency": 1,
+  "burst_size": 200,
+  "arrival_rate_msg_per_sec": null,
+  "injection_window_ms": 0,
+  "message_bytes": 512,
+  "warmup_seconds": 0,
+  "duration_seconds": null,
+  "distribution": "uniform_burst",
+  "retention_keep_last": 5,
+  "description": "M6.6-WP3 可复现持久 admission 突发场景：空 dispatch callback 合法 settle，分离 SQLite/Scheduler 写入与调度成本。"
+}
