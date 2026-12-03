@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "scenario_id": "e2e-sustained-v1",
+  "name": "FakeProvider end-to-end sustained low-frequency (real Scheduler + Pool + AgentRuntime + SQLite WAL)",
+  "kind": "e2e_sustained",
+  "workload_mode": "open_loop",
+  "seed": 42,
+  "sessions": 8,
+  "active_sessions": 8,
+  "execution_concurrency": 4,
+  "burst_size": null,
+  "arrival_rate_msg_per_sec": 8.0,
+  "injection_window_ms": null,
+  "message_bytes": 256,
+  "warmup_seconds": 1,
+  "duration_seconds": 5,
+  "distribution": "steady_rate",
+  "retention_keep_last": 5,
+  "description": "M6.6-WP4 可复现端到端持续低频场景：固定到达率 8 msg/s（每活跃会话均摊 1 msg/s）、1s 预热、5s 测量窗，分别报告输入/完成速率、秒级窗口稳定性、RSS 与 SQLite 变化。"
+}

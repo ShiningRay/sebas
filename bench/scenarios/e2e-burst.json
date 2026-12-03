@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "scenario_id": "e2e-burst-v1",
+  "name": "FakeProvider end-to-end burst (real Scheduler + Pool + AgentRuntime + SQLite WAL)",
+  "kind": "e2e_burst",
+  "workload_mode": "open_loop",
+  "seed": 42,
+  "sessions": 8,
+  "active_sessions": 8,
+  "execution_concurrency": 4,
+  "burst_size": 80,
+  "arrival_rate_msg_per_sec": null,
+  "injection_window_ms": 0,
+  "message_bytes": 256,
+  "warmup_seconds": 0,
+  "duration_seconds": null,
+  "distribution": "uniform_burst",
+  "retention_keep_last": 5,
+  "description": "M6.6-WP4 可复现端到端突发场景：真实 Scheduler/Pool/AgentRuntime/Store + FakeProvider（默认零延迟对照，可通过 --provider-delay-ms 与 --failure-every 切换固定延迟或受控失败）。"
+}
