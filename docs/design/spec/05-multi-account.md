@@ -24,9 +24,9 @@
 
 **重复凭据检测**：同渠道同凭据的第二个账号注册时 **park（拒绝启动）而非进程崩溃**（Hermes：duplicate adapter 被 park，gateway 不退出）。
 
-**渠道枚举**（`channel_type`）：`email` / `wecom` / `lark` / `telegram` / `tui`。前四者对应有外部适配器与凭据的渠道（§5.2 两形态 + 单向出站 webhook）；`tui` 是 M6.5 对话式 TUI 引入的本地渠道：
+**渠道枚举**（`channel_type`）：`email` / `wecom` / `lark` / `telegram` / `tui`。前四者对应有外部适配器与凭据的渠道（§5.2 两形态 + 单向出站 webhook）；`tui` 是 M6.5 对话式 TUI 引入的本地渠道（**M6.5 待实现**；落地前 `src/platform/config/schema.cr` 的 `CHANNEL_TYPES` 未登记 `tui`，配 `binding.channel: tui` 会被配置校验按 `not a known channel` 拒绝）：
 
-- 无外部 adapter、无凭据、无公网端口——传输走本机 NDJSON over IPC（[09-admin-protocol.md](09-admin-protocol.md) §9.1 入口 A）；
+- 无外部 adapter、无渠道凭据、无公网端口——传输走本机 NDJSON over IPC（IPC 连接本身的 `hello` 握手 token 不算渠道凭据）（[09-admin-protocol.md](09-admin-protocol.md) §9.1 入口 A）；
 - 复用同一条对话链路：binding 路由 → scheduler 持久 admission → pool → agent，审批闸、审计 ledger、崩溃恢复与幂等三件套与其它渠道同构；
 - 会话键仍由 `Agents.session_key(agent_id, account_id, channel_type, peer)` 派生，`channel_type="tui"` 不会污染既有渠道的会话命名空间；
 - 帧契约见 [09-admin-protocol.md](09-admin-protocol.md) §9.2「TUI 对话」行，设计正文见 [tui-conversational-console.md](../proposals/tui-conversational-console.md)。
