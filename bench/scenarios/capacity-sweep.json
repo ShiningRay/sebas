@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "scenario_id": "capacity-sweep-v1",
+  "name": "1/10/50/100 session capacity sweep (isolated DB per tier, fixed Pool execution concurrency)",
+  "kind": "capacity_sweep",
+  "workload_mode": "open_loop",
+  "seed": 42,
+  "sessions": 100,
+  "active_sessions": 100,
+  "execution_concurrency": 4,
+  "burst_size": null,
+  "arrival_rate_msg_per_sec": 100.0,
+  "injection_window_ms": null,
+  "message_bytes": 256,
+  "warmup_seconds": 1,
+  "duration_seconds": 4,
+  "distribution": "steady_rate",
+  "retention_keep_last": 5,
+  "description": "M6.6-WP6 1/10/50/100 会话容量扫描场景：每会话固定 1.0 msg/s（100 会话对应总输入 100 msg/s，Pool 执行并发上限固定为 4），每档独立建库、预热与 open-loop 测量，寻址调度/SQLite/Pool/fiber 扩展拐点。"
+}

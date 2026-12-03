@@ -27,6 +27,10 @@
 | `bench/src/recovery_*.cr` | WP5 独立 Crystal 崩溃恢复模块与 CLI（`recovery_types`/`recovery_reconciler`/`recovery_seeder`/`recovery_harness`/`recovery_cli`，不接入 `src/main.cr`） |
 | `bench/scenarios/recovery.json` | WP5 可复现崩溃恢复场景配置（`kind: recovery`，支持 `small`/`medium`/`large` 历史量档位） |
 | `bench/reports/wp5-recovery-report.md` | WP5 首轮 ad-hoc 真实强杀重启实测报告（3 档位 × 3 轮恢复耗时缩放、幂等副作用台账与缺失项披露） |
+| `bench/bin/bench-run-capacity` | WP6（#356）1/10/50/100 会话容量扫描运行器：每档独立建库、预热、open-loop 测量、异常档重跑披露与扩展拐点分析 |
+| `bench/src/capacity_*.cr` | WP6 独立 Crystal 容量扫描模块与 CLI（`capacity_types`/`capacity_sweep`/`capacity_cli`，不接入 `src/main.cr`） |
+| `bench/scenarios/capacity-sweep.json` | WP6 可复现 1/10/50/100 会话容量扫描场景配置（`kind: capacity_sweep`，每会话固定到达率，区分会话数与执行并发） |
+| `bench/reports/wp6-capacity-report.md` | WP6 首轮 ad-hoc 1/10/50/100 容量扫描实测报告（零延迟对照、50ms 拐点扫描、热点与紧容量拒绝及缺失项披露） |
 | `bench/examples/` | 类型占位示例配置与示例摘要（不含实测性能数字） |
 | `bench/results/` | 经验收的正式基线摘要目录（仅收 `clean` + `baseline`，逐事件样本不进 Git） |
 
@@ -92,7 +96,20 @@ ruby bench/bin/bench-run-recovery \
   --raw-output /tmp/recovery-medium-raw.json
 ruby bench/bin/bench-verify /tmp/recovery-medium-summary.json
 
-# 8. 运行离线单元测试
+# 8. 运行 WP6 1/10/50/100 会话容量扫描（零延迟对照 / 固定延迟拐点 / 热点容量拒绝）
+crystal build --release -o /tmp/sebas-capacity-cli bench/src/capacity_cli.cr
+ruby bench/bin/bench-run-capacity \
+  --config bench/scenarios/capacity-sweep.json \
+  --runner-binary /tmp/sebas-capacity-cli \
+  --build-flag=--release \
+  --tiers 1,10,50,100 \
+  --provider-delay-ms 0 \
+  --artifacts-root /tmp/sebas-bench-runs \
+  --output /tmp/capacity-zero-summary.json \
+  --raw-output /tmp/capacity-zero-raw.json
+ruby bench/bin/bench-verify /tmp/capacity-zero-summary.json
+
+# 9. 运行离线单元测试
 ruby tools/tests/run.rb bench
 ```
 
