@@ -128,5 +128,64 @@ module Sebas
       row.settled_count.should eq(1)
       store.close
     end
+
+    # #410（M6.7-WP1）：分身会话行写入点——成员登记即 touch，Join 后归档。
+    # 关掉 auto_join_write 才能把「登记即 touch」与「Join 归档」分开断言：若跑完整 run，
+    # Join 事务的补行会兜底建出同样 archived 的会话行，删掉 touch 也仍然绿。
+    it "lifecycle 注入（#410）：成员登记即写 kind=fork_child 会话行，Join 后归档" do
+      store, expectations, dir = exec_env
+      lifecycle = ::Sebas::Sessions::Lifecycle::Store.new(store, dir)
+      executor = ::Sebas::Orchestration::Fork::Executor.new(store, expectations,
+        -> { ::Sebas::Providers::FakeProvider.new("fake", ["member done"]).as(Providers::Provider) },
+        max_concurrent: 2, auto_join_write: false, lifecycle: lifecycle)
+      input = ::Sebas::Orchestration::Fork::SnapshotBuilder::Input.new(
+        task: "do work", count: 2, window: nil, include: nil,
+        tools: nil, role: nil, mode: "allSettled", deadline: 3600
+      )
+      results = executor.run("parent-1", "agent:main:test-acc:email:q", "main", "persona", "", input)
+      fork_id = results.first.task_id.split(":")[0...2].join(":")
+
+      rows = store.db.query_all(
+        "SELECT session_key, agent_id, kind, fork_id, status FROM sessions ORDER BY session_key",
+        as: {String, String, String, String?, String})
+      rows.size.should eq(2)
+      rows.each do |(key, agent_id, kind, stored_fork_id, status)|
+        key.should contain("internal:fork:#{fork_id}:")
+        agent_id.should eq("main")
+        kind.should eq("fork_child")
+        stored_fork_id.should eq(fork_id)
+        # 未写 Join 报告：只是 touch 建行，仍在 active
+        status.should eq("active")
+      end
+
+      # 归档由 Join 事务负责；手动触发一次，验证同一批行被置 archived
+      ::Sebas::Orchestration::Fork::JoinWriter.new(store).write(fork_id)
+        .should eq(::Sebas::Orchestration::Fork::JoinWriter::WriteResult::Written)
+      statuses = store.db.query_all(
+        "SELECT status FROM sessions WHERE fork_id = ? AND kind = 'fork_child'",
+        fork_id, as: String)
+      statuses.size.should eq(2)
+      statuses.each(&.should(eq("archived")))
+      store.close
+    end
+
+    it "lifecycle 未装配（#410）：不写会话行，但 Join 事务补行兜底后成员仍归档" do
+      store, expectations, _dir = exec_env
+      executor = ::Sebas::Orchestration::Fork::Executor.new(store, expectations,
+        -> { ::Sebas::Providers::FakeProvider.new("fake", ["member done"]).as(Providers::Provider) })
+      input = ::Sebas::Orchestration::Fork::SnapshotBuilder::Input.new(
+        task: "do work", count: 1, window: nil, include: nil,
+        tools: nil, role: nil, mode: "allSettled", deadline: 3600
+      )
+      results = executor.run("parent-1", "agent:main:test-acc:email:r", "main", "persona", "", input)
+      fork_id = results.first.task_id.split(":")[0...2].join(":")
+      rows = store.db.query_all(
+        "SELECT session_key, status FROM sessions WHERE fork_id = ? AND kind = 'fork_child'",
+        fork_id, as: {String, String})
+      rows.size.should eq(1)
+      rows.first[0].should eq(results.first.session_key)
+      rows.first[1].should eq("archived")
+      store.close
+    end
   end
 end

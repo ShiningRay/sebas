@@ -2,6 +2,7 @@
 
 require "json"
 require "digest"
+require "../../sessions/lifecycle/lifecycle"
 
 module Sebas
   module Orchestration
@@ -21,9 +22,16 @@ module Sebas
       class Executor
         DEFAULT_MAX_CONCURRENT = 3
 
+        EXEC_LOG = ::Sebas::Log.for("fork")
+
         getter store : ::Sebas::Platform::Store::Store
         getter semaphore : ::Sebas::Agents::Semaphore
         getter max_concurrent : Int32
+        # 会话生命周期装配（#410 §3.2.1）：成员任务登记后补写 sessions 行，
+        # 使分身在 Join 之前就能按 kind=fork_child 查到。nil 时跳过（既有
+        # 直接构造 Executor 的调用方与 spec 行为不变），归档事务的补行兜底
+        # 保证 Join 提交后 sessions 行必然存在。
+        getter lifecycle : ::Sebas::Sessions::Lifecycle::Store?
         getter last_fork_id : String? = nil
         # 能力衰减裁决（M4.2-WP1）：本次 fork 的生效工具集与剔除清单，
         # 供触发面回执列明（§5.2「可观测，不静默失败」）。
@@ -40,7 +48,8 @@ module Sebas
                        @provider_factory : -> Providers::Provider,
                        max_concurrent : Int32 = DEFAULT_MAX_CONCURRENT,
                        @approvals : ::Sebas::Orchestration::Approvals::Center? = nil,
-                       @auto_join_write : Bool = true)
+                       @auto_join_write : Bool = true,
+                       @lifecycle : ::Sebas::Sessions::Lifecycle::Store? = nil)
           @semaphore = ::Sebas::Agents::Semaphore.new(max_concurrent)
           @max_concurrent = max_concurrent
           # join 回写本体（M4.3-WP2）：join.report 自动回写父会话——此前
@@ -115,6 +124,14 @@ module Sebas
 
           results = [] of MemberResult
 
+          lifecycle = @lifecycle
+          if lifecycle.nil?
+            EXEC_LOG.warn do
+              "fork member sessions not registered: lifecycle 组件未装配 " \
+              "(fork=#{fork_id}, members=#{input.count})"
+            end
+          end
+
           input.count.times do |i|
             member_index = i + 1
             task_id = fork_id + ":#{member_index}"
@@ -124,6 +141,7 @@ module Sebas
             @store.create_task(task_id, "fork_child", parent_id: parent_task_id,
               owner_task_id: parent_task_id,
               payload: %({"fork": #{fork_id.inspect}, "member": #{member_index}, "task": #{input.task.inspect}, "tools_effective": #{grant.effective.inspect}, "tools_removed": #{grant.removed.inspect}, "effects": []}))
+            register_member_session(lifecycle, session_key, parent_agent_id, fork_id)
             @member_ledgers[session_key] = ::Sebas::Tools::EffectsLedger.new
 
             # any 已 settle：不再启动排队成员（首个成功即收口，§2.3）
@@ -183,6 +201,21 @@ module Sebas
             next unless member_task
             effects_json = ledger.entries.map(&.to_json_object).to_json
             @store.update_task_effects(member_task.task_id, effects_json)
+          end
+        end
+
+        # 分身会话行写入点（#410 §3.2.1）：成员任务登记后立即 touch——分身在
+        # Join 之前也要能在管理面按 kind=fork_child 查到（TUI Fork 区）。
+        # lifecycle 未装配时跳过（run 入口已 warn 一次）；touch 失败只 warn，
+        # 不阻断 fork——Join 事务的补行兜底保证提交后 sessions 行必然存在。
+        private def register_member_session(lifecycle : ::Sebas::Sessions::Lifecycle::Store?,
+                                            session_key : String, parent_agent_id : String,
+                                            fork_id : String) : Nil
+          return if lifecycle.nil?
+          lifecycle.touch(session_key, parent_agent_id, "fork_child", fork_id)
+        rescue ex : ::Exception
+          EXEC_LOG.warn(exception: ex) do
+            "fork member lifecycle touch failed (fork=#{fork_id}, session=#{session_key})"
           end
         end
 
