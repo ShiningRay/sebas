@@ -167,7 +167,6 @@ def run_real_hard_kill!(cmd, chdir:, timeout_sec:)
     stdin.close
     pid = wait_thr.pid
     ready = false
-    eof = false
     stderr_buf = +""
     err_thr = Thread.new do
       stderr_buf << stderr.read.to_s
@@ -181,13 +180,12 @@ def run_real_hard_kill!(cmd, chdir:, timeout_sec:)
           break
         end
       end
-      eof = true unless ready
     rescue IOError
-      eof = true unless ready
+      # ignore closed pipe
     end
 
     begin
-      reader.join(timeout_sec)
+      timed_out = reader.join(timeout_sec).nil? && !ready
       unless ready
         begin
           Process.kill("KILL", pid)
@@ -195,16 +193,16 @@ def run_real_hard_kill!(cmd, chdir:, timeout_sec:)
         end
         wait_thr.join
         err_thr.join(2)
-        if eof
-          raise "seed-and-hold exited unexpectedly (status=#{wait_thr.value.exitstatus}): #{stderr_buf}"
+        if timed_out
+          raise "seed-and-hold timed out after #{timeout_sec}s waiting for READY_TO_KILL: #{stderr_buf}"
         end
-        raise "seed-and-hold timed out after #{timeout_sec}s waiting for READY_TO_KILL: #{stderr_buf}"
+        raise "seed-and-hold exited unexpectedly (status=#{wait_thr.value.exitstatus}): #{stderr_buf}"
       end
 
       t_kill_start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       begin
         Process.kill("KILL", pid)
-      rescue Errno::ESRCH
+      rescue Errno::ESRCH, Errno::EINVAL
       end
       wait_thr.join
       t_kill_end = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -217,8 +215,14 @@ def run_real_hard_kill!(cmd, chdir:, timeout_sec:)
         end
         wait_thr.join(5)
       end
-      reader.kill if reader.alive?
-      err_thr.join(2)
+      if reader.alive?
+        reader.kill
+        reader.join(2)
+      end
+      unless err_thr.join(2)
+        err_thr.kill
+        err_thr.join(2)
+      end
     end
   end
   kill_ms
