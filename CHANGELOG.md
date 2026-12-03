@@ -5,7 +5,7 @@
 
 ## [Unreleased]
 
-- **#493 本地命令执行排入 M8.4**：Proposal #493 定稿为 accepted-design，新增 M8.4 四包 9–14 pd（#496–#499，期子卡 #495）：配置面与 hardline 双闸、命令执行器与进程治理、审批接线与工具面装配、三平台验收与文档回写；M8 扩为 23 包 / 53–87.5 pd，#144 增加 #499 为发版前置。裁决口径 Q1=B（argv + shell 双模、shell 单独开关默认关）、Q2–Q6 取 A（allowed_commands + token 级 hardline 双闸、协作式取消、顶层 `approval:` 首版一律 L3、单 workspace root、64 KiB 截断不落盘）。工具默认关闭、不进 `default_registry`，同步 M8 WBS、B.1 DAG、B.2 周排期、B.3 门禁、覆盖矩阵与总览索引。(#500)
+- **对话式 TUI 契约回写**（M6.5-WP1，[#264](https://github.com/ShiningRay/sebas/issues/264)）：`spec/05-multi-account.md` §5.1 补 `channel_type` 枚举（`email` / `wecom` / `lark` / `telegram` / `tui`），写明 `tui` 无外部适配器与凭据、走本机 NDJSON over IPC 并复用 binding → scheduler → pool 全链路与审批闸、审计 ledger、幂等三件套；`09-admin-protocol.md` §9.2 的 TUI 对话帧与 `14-roadmap.md` M6.5 验收条目经逐条比对确认无缺口；提案正文的状态定稿与回写记录因 Proposal 文档作者门禁（仅 Maintainer/Scribe）不在本 PR 内改。(#506)
 - **Join 事务提交即归档分身会话**（M6.7-WP1，[#410](https://github.com/ShiningRay/sebas/issues/410)）：`Store#write_join_report` 增 `fork_id` / `member_session_keys` 形参，归档并进同一事务（成员会话键先 `ON CONFLICT DO NOTHING` 补行、再 `UPDATE sessions SET status = 'archived' WHERE fork_id = ? AND kind = 'fork_child'`），settled（含 `result=failed`）/expired/cancelled 三终态全覆盖，且不触发 `session.end` hook 与归档前压缩；`Fork::Executor` 增可选 `lifecycle` 参数，成员登记即 `touch(…, "fork_child", fork_id)`（未装配时 warn 跳过、由 Join 事务补行兜底）；迁移 v10 补 `idx_sessions_fork` 并按 memo `join:<fork_id>:written` 回填补行与补归档（`C2 = C1`、`C3 = 0`）；含三终态归档、幂等重入、事务回滚注入与回填计数 spec。(#504)
 
 - **修复 #494 会话查询 review 发现**（[#502](https://github.com/ShiningRay/sebas/issues/502)）：`sessions.read` 归档回放将 `resolve()` 纳入 `ArchiveUnavailable` 映射并按严格契约校验条目三项字段（缺失/非字符串一律 `archive file missing or corrupted`，不再 `|| ""` 静默补空串），`resolve` 去除不可达守卫并将 `base_dir` realpath 失败改为 fail-closed；`sessions.list` 排除式 status（如 `status=!dormant`）从缺省 active+dormant 出发减集——archived 仍必须显式点名，不得经排除表达式被静默带出（仅显式 `status=*` 才全量）；统一 `docs/design/proposals/tui-runtime-metrics.md` 的 IPC 快照命令名为 `llm.metrics.snapshot`，修正 `docs/design/plan/schedule/dag.md` 中 `#268` 误标为本期包。
@@ -47,6 +47,8 @@
 - #403 M6.7 分身生命周期归档排期：4 包 #410–#413（期子卡 #409）；分身创建时补写 `sessions` 行（`Executor` 调 `Lifecycle#touch`），Join 完成即归档且覆盖全部存储终态（`settled` 含 `result=failed`、`expired`、`cancelled`），并回填存量分身行；`sessions.list` 默认只收 active/dormant、支持 `kind` 排除，已 GC 归档会话经 `archived_path` 按原序回放，TUI 三分区（Fork 区含 dormant 组）与归档只读；M6 变为 36.5–64 pd。(#415)
 
 - **外部日历与 TODO 适配器契约、同步元数据与能力矩阵定稿**（M6.0-WP1，[#78](https://github.com/ShiningRay/sebas/issues/78)）：新增 `docs/design/proposals/calendar-adapter-contract.md` 并在 `docs/design/README.md` 登记，收敛 CalDAV / Google Calendar / Microsoft Graph 三 provider 共享只读适配器契约（`list_collections` / `fetch_page` / `fetch_delta` / `probe_capabilities` / `preserve_raw`），显式禁止暴露全字段写或双向同步接口（M7 受控投影预留 §9）；定义六类同步元数据与五元组复合主键（禁 UID 跨平台主键、版本与游标分列存储、分页全轮无错完成才前推游标、410 清游标全量重建）；给出 11 项×3 provider 三值能力矩阵（零空格/零「假设支持」，10 格「不宣称」逐项明确降级后果），差集删除对账限定同观测域（时间窗降级扫描下窗口外对象不得推断删除）；定义 `stale`/`conflicted`/`partial_failure`/`unknown` 四失败态与 `ExternalLink.sync_state` 映射、跨账户默认 `busy_only` 隐私档、对象六元可观测字段及连接器停用边界；`docs/design/README.md` 提案索引补齐 4 篇缺登记文档并修正计数（18→21 篇）。(#425)
+
+- **#493 本地命令执行排入 M8.4**：Proposal #493 定稿为 accepted-design，新增 M8.4 四包 9–14 pd（#496–#499，期子卡 #495）：配置面与 hardline 双闸、命令执行器与进程治理、审批接线与工具面装配、三平台验收与文档回写；M8 扩为 23 包 / 53–87.5 pd，#144 增加 #499 为发版前置。裁决口径 Q1=B（argv + shell 双模、shell 单独开关默认关）、Q2–Q6 取 A（allowed_commands + token 级 hardline 双闸、协作式取消、顶层 `approval:` 首版一律 L3、单 workspace root、64 KiB 截断不落盘）。工具默认关闭、不进 `default_registry`，同步 M8 WBS、B.1 DAG、B.2 周排期、B.3 门禁、覆盖矩阵与总览索引。(#500)
 
 ## [0.3.0] - 2026-12-01
 
