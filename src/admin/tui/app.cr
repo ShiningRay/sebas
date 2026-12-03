@@ -84,13 +84,15 @@ module Sebas
             events.close
           end
 
+          # 载荷里的 `id` 与 IPC 帧 `id` 是同一个字段（`approvals.approve` 用 `data["id"]`
+          # 取审批 id 并回同 id），故它同时承担关联键；其它命令用随机 id。
           def request(type : String, payload : Hash(String, JSON::Any) = {} of String => JSON::Any,
                       timeout : Time::Span = 10.seconds) : Frame?
-            id = Random::Secure.hex(6)
+            id = payload["id"]?.try(&.as_s?) || Random::Secure.hex(6)
             channel = Channel(Frame).new(1)
             @mutex.synchronize { @responses[id] = channel }
             body = {"type" => JSON::Any.new(type), "id" => JSON::Any.new(id)}
-            payload.each { |key, value| body[key] = value }
+            payload.each { |key, value| body[key] = value unless key == "id" }
             @client.send_frame(body)
             select
             when frame = channel.receive
@@ -149,6 +151,8 @@ module Sebas
             refresh_sessions(pump, state)
             state.select(session_key) if session_key
             load_history(pump, state)
+            # 断线/重启后先把待决策审批补回来（提案 §6.1：启动与周期都走 approvals.pending）
+            refresh_approvals(pump, state)
 
             # 原始字节 reader fiber：raw 模式下每按一个键就有字节可读
             key_events = start_key_reader(stdin)
@@ -222,6 +226,7 @@ module Sebas
           when ticker.receive
             viewport.refresh(stdout)
             refresh_sessions(pump, state)
+            refresh_approvals(pump, state)
             reconcile(pump, state)
             draw(stdout, state, viewport.columns, viewport.rows)
             true
@@ -237,6 +242,12 @@ module Sebas
             true
           when :switch_session
             load_history(pump, state)
+            true
+          when :approve
+            decide_approval(pump, state, true)
+            true
+          when :deny
+            decide_approval(pump, state, false)
             true
           else
             true
@@ -268,6 +279,42 @@ module Sebas
 
         private def kind_of(session_key : String) : String
           session_key.includes?(":fork:") ? "fork_child" : "user"
+        end
+
+        # 待决策审批全量快照（M6.5-WP6 #269）：移除已不在 pending 的卡片，
+        # 把断线期间新增的补进来。
+        private def refresh_approvals(pump : Pump, state : ConsoleState) : Nil
+          response = pump.request("approvals.pending", timeout: QUERY_TIMEOUT)
+          items = response.try(&.["payload"]?).try(&.["pending"]?).try(&.as_a?)
+          return if items.nil?
+          cards = items.compact_map do |value|
+            parsed = value.as_h?
+            next if parsed.nil?
+            id = parsed["id"]?.try(&.as_s?)
+            next if id.nil?
+            ApprovalCard.new(id, parsed["tool"]?.try(&.as_s?) || "?",
+              parsed["args"]?.try(&.as_s?) || "",
+              parsed["run_id"]?.try(&.as_s?) || "",
+              parsed["deadline"]?.try(&.as_s?) || "")
+          end
+          state.approvals = cards
+        end
+
+        # `y`/`n`：决策经 IPC 落到中心（memo + 广播），再从 pending 复核一次
+        private def decide_approval(pump : Pump, state : ConsoleState, approved : Bool) : Nil
+          card = state.pending_approval
+          return if card.nil?
+          command = approved ? "approvals.approve" : "approvals.deny"
+          response = pump.request(command,
+            {"id" => JSON::Any.new(card.id), "by" => JSON::Any.new("tui")} of String => JSON::Any,
+            timeout: QUERY_TIMEOUT)
+          if response.try(&.["ok"]?).try(&.as_bool?) == true
+            state.status = approved ? "已批准 #{card.tool}" : "已拒绝 #{card.tool}"
+            state.approval_decided(card.id)
+          else
+            state.status = response.try(&.["error"]?).try(&.as_s?) || "审批提交失败"
+          end
+          refresh_approvals(pump, state)
         end
 
         # 全量历史（不带 after_cursor）：首屏最近 HISTORY_LIMIT 条
@@ -316,6 +363,15 @@ module Sebas
             return :gap if state.apply_appended(session_key, payload).gap?
             return :none
           end
+          if type == "event.approval.requested"
+            state.approval_requested(payload)
+            state.status = "审批请求：#{payload_text(payload, "tool") || "?"}"
+            return :none
+          end
+          if type == "event.approval.decided"
+            id = payload_text(payload, "id")
+            state.approval_decided(id) if id
+          end
           apply_status_event(state, type, payload)
           :none
         rescue ::Exception
@@ -347,6 +403,8 @@ module Sebas
         # ---- 键位 ----
 
         private def handle_key(event : Keys::KeyEvent, state : ConsoleState) : Symbol
+          # 模态优先（提案 §6.1：审批卡片与输入框焦点竞争，模态时输入框禁用）
+          return handle_modal_key(event, state) if state.modal?
           case event.kind
           when Keys::Kind::Char
             handle_char_key(event, state)
@@ -364,6 +422,35 @@ module Sebas
             handle_edit_key(event.kind, state)
           else
             handle_view_key(event.kind, state)
+          end
+        end
+
+        # 模态键位：y 批准 / n 拒绝 / Esc 或 Ctrl-C 稍后决策 / ↑↓ 换一张 / 其余忽略
+        private def handle_modal_key(event : Keys::KeyEvent, state : ConsoleState) : Symbol
+          case event.kind
+          when Keys::Kind::Char
+            handle_modal_char(event.char, state)
+          when Keys::Kind::Escape, Keys::Kind::CtrlC
+            state.dismiss_approval
+            state.status = "审批稍后决策"
+            :none
+          when Keys::Kind::Up
+            state.select_approval(-1)
+            :none
+          when Keys::Kind::Down
+            state.select_approval(1)
+            :none
+          else
+            :none
+          end
+        end
+
+        private def handle_modal_char(char : Char?, state : ConsoleState) : Symbol
+          case char
+          when 'y', 'Y' then :approve
+          when 'n', 'N' then :deny
+          else
+            :none
           end
         end
 

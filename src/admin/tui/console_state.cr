@@ -14,6 +14,11 @@ module Sebas
       record TranscriptEntry, cursor : Int64, role : String, content : String
 
       # 追加结果：用于区分「正常追加」「游标断档（需对账）」「忽略（重复/非当前会话）」。
+      # 审批卡片（M6.5-WP6 #269）：与 `approvals.pending` 单项字段同形
+      # （`args` 即 Request#args_summary，见 09-admin-protocol 事件载荷小节）。
+      record ApprovalCard, id : String, tool : String, args : String, run_id : String,
+        deadline : String
+
       enum AppendResult
         Applied
         Gap
@@ -36,6 +41,11 @@ module Sebas
         getter scroll = 0
         # 左栏是否隐藏（Tab 切换）
         getter? list_hidden = false
+        # 待决策审批卡片（按 deadline 升序）与当前焦点
+        getter approvals = [] of ApprovalCard
+        getter approval_index = 0
+        # 被 Esc 推迟的卡片：`approvals.pending` 周期刷新时不要立刻把它又弹回来
+        @approval_dismissed = Set(String).new
 
         def toggle_list : Nil
           @list_hidden = !@list_hidden
@@ -145,6 +155,61 @@ module Sebas
           fresh.size
         end
 
+        # ---- 审批卡片（M6.5-WP6 #269）----
+
+        # 用 `approvals.pending` 快照替换本地卡片集：被推迟的卡片在离开 pending 后
+        # 解除推迟（下次真出现时照常弹出），已不在 pending 的卡片直接移除。
+        def approvals=(list : Array(ApprovalCard)) : Nil
+          sorted = list.sort_by { |card| {card.deadline, card.id} }
+          @approval_dismissed &= sorted.map(&.id).to_set
+          visible = sorted.reject { |card| @approval_dismissed.includes?(card.id) }
+          @approvals = visible
+          @approval_index = @approval_index.clamp(0, {visible.size - 1, 0}.max)
+        end
+
+        # `approval.requested` 事件：新增或按 id 覆盖（同一请求重复推送按幂等处理）。
+        def approval_requested(payload : Hash(String, JSON::Any)) : Nil
+          id = payload["id"]?.try(&.as_s?)
+          return if id.nil?
+          @approval_dismissed.delete(id)
+          card = ApprovalCard.new(id, payload["tool"]?.try(&.as_s?) || "?",
+            payload["args"]?.try(&.as_s?) || "",
+            payload["run_id"]?.try(&.as_s?) || "",
+            payload["deadline"]?.try(&.as_s?) || "")
+          replacements = @approvals.reject { |existing| existing.id == id }
+          @approvals = (replacements + [card]).sort_by { |each| {each.deadline, each.id} }
+          @approval_index = @approval_index.clamp(0, {@approvals.size - 1, 0}.max)
+        end
+
+        # `approval.decided` 事件：无论通过还是拒绝，卡片都不该再等待决策。
+        def approval_decided(id : String) : Nil
+          @approvals = @approvals.reject { |card| card.id == id }
+          @approval_index = @approval_index.clamp(0, {@approvals.size - 1, 0}.max)
+        end
+
+        # 模态卡片：审批未决定前输入框不可用（焦点竞争，提案 §6.1）
+        def pending_approval : ApprovalCard?
+          @approvals[@approval_index]?
+        end
+
+        def modal? : Bool
+          !pending_approval.nil?
+        end
+
+        def select_approval(delta : Int32) : Nil
+          return if @approvals.empty?
+          @approval_index = (@approval_index + delta).clamp(0, @approvals.size - 1)
+        end
+
+        # Esc：推迟当前卡片（稍后决策），焦点顺延到下一张
+        def dismiss_approval : Nil
+          card = pending_approval
+          return if card.nil?
+          @approval_dismissed << card.id
+          @approvals = @approvals.reject { |each| each.id == card.id }
+          @approval_index = @approval_index.clamp(0, {@approvals.size - 1, 0}.max)
+        end
+
         # ---- 输入行编辑 ----
 
         def insert_text(text : String) : Nil
@@ -190,7 +255,7 @@ module Sebas
         end
 
         def input_editable? : Bool
-          !readonly?
+          !readonly? && !modal?
         end
 
         def status=(message : String) : Nil

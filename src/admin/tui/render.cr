@@ -27,7 +27,8 @@ module Sebas
           rows.concat(body)
           rows.concat(input_rows(state, width))
           rows << status_row(state, width)
-          rows.map { |row| pad(truncate(row, width), width) }
+          rows = rows.map { |row| pad(truncate(row, width), width) }
+          overlay_modal(rows, state, width)
         end
 
         # 带 ANSI 的整帧：清屏 + 光标归位 + 逐行定位，最后把光标放回输入行的 caret 处。
@@ -44,9 +45,11 @@ module Sebas
         end
 
         # 输入行在整帧中的位置（1 基行列）：行 = 高度 - 2，列 = 提示符宽度 + caret 显示宽度
+        # 审批弹层期间输入框禁用，光标收在左上角（不闪在只读提示上）。
         def cursor_position(state : ConsoleState, width : Int32, height : Int32) : Tuple(Int32, Int32)
           height = height.clamp(8, 200)
           width = width.clamp(MIN_WIDTH, 400)
+          return {1, 1} if state.modal?
           row = height - 2
           prompt = state.readonly? ? 2 : 2 # "> " 与 "  只读：" 都从第 2 列后开始写字
           caret = state.caret.clamp(0, state.input.size)
@@ -149,6 +152,69 @@ module Sebas
           message = state.status_message
           message = "就绪" if message.empty?
           truncate(" #{message}", width)
+        end
+
+        # ---- 审批弹层（M6.5-WP6 #269）----
+
+        # 模态期间把卡片叠在对话流之上（左栏可见时只压在对话流区域）；输入框同时被
+        # ConsoleState#input_editable? 禁用。
+        private def overlay_modal(rows : Array(String), state : ConsoleState, width : Int32) : Array(String)
+          card = state.pending_approval
+          return rows if card.nil?
+          list_width = state.list_hidden? ? 0 : LIST_WIDTH
+          area = width - list_width
+          box_width = {((area - 6).clamp(32, 76)), area}.min
+          inner = box_width - 4
+          body = approval_rows(state, card)
+          box_height = body.size + 2
+          top = ((rows.size - box_height) // 2).clamp(1, {rows.size - 2, 1}.max)
+          left = list_width + ((area - box_width) // 2).clamp(0, {area - box_width, 0}.max)
+          overlay_text(rows, top, left, "┌" + "─" * (box_width - 2) + "┐", width)
+          body.each_with_index do |text, offset|
+            overlay_text(rows, top + 1 + offset, left,
+              "│ " + pad(truncate(text, inner), inner) + " │", width)
+          end
+          overlay_text(rows, top + box_height - 1, left, "└" + "─" * (box_width - 2) + "┘", width)
+          rows
+        end
+
+        private def approval_rows(state : ConsoleState, card : ApprovalCard) : Array(String)
+          [
+            "审批请求 #{state.approval_index + 1}/#{state.approvals.size}",
+            "工具：#{card.tool}",
+            "参数：#{card.args}",
+            "时限：#{card.deadline}",
+            "y 批准 · n 拒绝 · Esc 稍后 · ↑↓ 切换",
+          ]
+        end
+
+        # 把 text 覆盖到指定行的显示列区间，两侧保留原背景
+        private def overlay_text(rows : Array(String), index : Int32, left : Int32,
+                                 text : String, width : Int32) : Nil
+          return if index.negative? || index >= rows.size
+          rows[index] = overlay_row(rows[index], left, display_width(text), text, width)
+        end
+
+        private def overlay_row(row : String, left : Int32, text_width : Int32,
+                                text : String, width : Int32) : String
+          right = left + text_width
+          before = String.build do |io|
+            used = 0
+            row.each_char do |char|
+              size = char_width(char)
+              break if used + size > left
+              io << char
+              used += size
+            end
+          end
+          after = String.build do |io|
+            used = 0
+            row.each_char do |char|
+              used += char_width(char)
+              io << char if used > right
+            end
+          end
+          pad(truncate(before + text + after, width), width)
         end
 
         # ---- 文本宽度与折行（CJK 记 2 列，与仓库文档口径一致）----

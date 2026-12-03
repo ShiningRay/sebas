@@ -71,6 +71,12 @@
 - 渲染：`src/admin/tui/render.cr` 自写 ANSI 帧（左栏会话列表 24 列、主区对话流、底部 3 行输入框、状态行），宽高按 `Terminal.size` 探测并 clamp（宽 40–400、高 8–200）；未显式指定宽高时每个 tick 重新探测，终端缩放后下一帧即按新尺寸重排。CJK 按 2 列计宽，超宽截断加省略号，光标定位到输入行的 caret 列。
 - 终端：`src/admin/tui/terminal.cr` 在 TTY 上进入 raw 模式（POSIX `stty raw -echo`、Windows `SetConsoleMode` 见 `terminal_windows.cr`），尺寸探测 POSIX 走 `stty size`、Windows 走 `GetConsoleScreenBufferInfo`（Crystal 1.22 的 `IO::FileDescriptor` 没有 `winsize`）；非 TTY（重定向、spec 注入的 `IO::Memory`）跳过切换、只输出 ANSI。客户端读超时只表示「暂时没有帧」，不得当作断开——否则空闲界面会自退。
 - 数据流：`sessions.list` 拉列表（倒序）、`sessions.read` 拉历史（每项带 `cursor`）、`transcript.appended` 增量追加；游标断档时客户端立刻 `after_cursor` 对账，另有 5 秒周期 tick 兜底，静默丢失的条目由周期对账补齐、按 `cursor` 去重不重复渲染。
-- 输入：只有 `agent:*:local:tui:*` 会话可编辑，其它渠道会话只读并显示「只读：不能从 TUI 向其他渠道会话发言」；Enter 以 `tui.input` 发送（`client_submission_id` 由前端生成），回执只表示已入 bus，终态看 `tui.admission`。
+- 输入：只有 `agent:*:local:tui:*` 会话可编辑，其它渠道会话只读并显示「只读：不能从 TUI 向其他渠道会话发言」；Enter 以 `tui.input` 发送（`client_submission_id` 由前端生成），回执只表示已入 bus，终态看 `tui.admission`。控制命令 `/steer <text>`、`/stop`、`/flush` 原样作为输入内容发送，TUI 端零解析（提案 §5.4），由 `gateway.process_message` / `schedule_input` 入口识别。
+- 审批问答（M6.5-WP6 #269）：本地卡片集由 `approval.requested` 事件与启动、每个 5 秒周期
+  `approvals.pending` 快照共同维护（按 `deadline` 升序；`approval.decided` 或离开 pending 即移除，
+  被推迟的卡片在离开 pending 一次前不再弹出）。
+- 审批交互：模态期间输入框禁用；`y` 发 `approvals.approve`、`n` 发 `approvals.deny`（`by: "tui"`）、
+  `Esc` 推迟当前卡片、`↑↓` 在多张卡片间切换。`approvals.approve|deny` 的审批 id 与 IPC 帧 `id`
+  是同一字段，客户端须按审批 id 关联响应。弹层叠在对话流区域之上（左栏可见时不压左栏），光标收在左上角。
 - 键位：`src/admin/tui/keys.cr` 增量解码 ANSI 序列（CSI/SS3：方向键、PgUp/PgDn、Home/End、Delete，含 `1;5A` 这类带修饰参数的写法）与控制字节；缓冲超过 32 字节仍无终结符即丢弃，避免杂散字节无限增长。输入框空时 `q` 退出（只读会话同样生效）、`Ctrl-C` 清空当前输入、`Tab` 收起左栏、`Ctrl-E` 切换事件尾栏（尾栏内容显示在提示行）。
 - 手动验收：`sebas tui` 的 CLI 接线归 M6.5-WP7（#270），在此之前按 [tui-acceptance.md](../process/tui-acceptance.md) 的步骤以 `crystal eval` 临时入口验收。

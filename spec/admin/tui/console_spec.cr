@@ -250,3 +250,82 @@ describe "TUI 键位解码（M6.5-WP5 #268）" do
     decoder.feed(first[1, first.size - 1]).map(&.char).should eq(['你'])
   end
 end
+
+# M6.5-WP6 #269：审批卡片（模态、pending 对账、推迟）
+private def tui_card(id : String, tool : String = "memory.save",
+                     deadline : String = "2026-12-04T00:10:00Z") : ::Sebas::Admin::TUI::ApprovalCard
+  ::Sebas::Admin::TUI::ApprovalCard.new(id, tool, %({"key": "k"}), "run-1", deadline)
+end
+
+private def tui_tui_state : ::Sebas::Admin::TUI::ConsoleState
+  state = ::Sebas::Admin::TUI::ConsoleState.new
+  state.sessions = [tui_entry("agent:main:local:tui:operator")]
+  state
+end
+
+describe "TUI 审批卡片（M6.5-WP6 #269）" do
+  it "pending 快照替换卡片集，已决卡片移除，排序按 deadline" do
+    state = tui_tui_state
+    state.approvals = [tui_card("b", "memory.save", "2026-12-04T00:20:00Z"), tui_card("a")]
+    state.approvals.map(&.id).should eq(["a", "b"])
+    first = state.pending_approval.should_not be_nil
+    first.id.should eq("a")
+    state.approval_decided("a")
+    state.approvals.map(&.id).should eq(["b"])
+    second = state.pending_approval.should_not be_nil
+    second.id.should eq("b")
+  end
+
+  it "approval.requested 事件补卡（同 id 幂等），approval.decided 移除" do
+    state = tui_tui_state
+    payload = {
+      "id"       => JSON::Any.new("req-1"),
+      "tool"     => JSON::Any.new("file_write"),
+      "args"     => JSON::Any.new("path=a.txt"),
+      "run_id"   => JSON::Any.new("run-9"),
+      "deadline" => JSON::Any.new("2026-12-04T00:05:00Z"),
+    } of String => JSON::Any
+    2.times { state.approval_requested(payload) }
+    state.approvals.size.should eq(1)
+    card = state.pending_approval.should_not be_nil
+    card.tool.should eq("file_write")
+    card.args.should eq("path=a.txt")
+    state.approval_decided("req-1")
+    state.approvals.should be_empty
+    state.modal?.should be_false
+  end
+
+  it "模态期间输入框禁用，Esc 推迟后卡片暂不回归，离开 pending 后恢复" do
+    state = tui_tui_state
+    state.selected.should_not be_nil
+    state.input_editable?.should be_true
+    state.approvals = [tui_card("a"), tui_card("b", "memory.save", "2026-12-04T00:30:00Z")]
+    state.modal?.should be_true
+    state.input_editable?.should be_false
+    state.insert_text("x")
+    state.input.should eq("")
+
+    state.dismiss_approval
+    state.approvals.map(&.id).should eq(["b"])
+    state.status = "稍后"
+    # 周期刷新仍带着 a：推迟期间不弹回
+    state.approvals = [tui_card("a"), tui_card("b", "memory.save", "2026-12-04T00:30:00Z")]
+    state.approvals.map(&.id).should eq(["b"])
+    # a 离开 pending 一次后解除推迟
+    state.approvals = [tui_card("b", "memory.save", "2026-12-04T00:30:00Z")]
+    state.approvals = [tui_card("a"), tui_card("b", "memory.save", "2026-12-04T00:30:00Z")]
+    state.approvals.map(&.id).should eq(["a", "b"])
+  end
+
+  it "模态卡片渲染在帧内，含工具、时限与决策提示" do
+    state = tui_tui_state
+    state.approvals = [tui_card("a")]
+    rows = ::Sebas::Admin::TUI::Render.lines(state, 80, 24)
+    rows.size.should eq(24)
+    rows.each { |row| ::Sebas::Admin::TUI::Render.display_width(row).should eq(80) }
+    text = rows.join('\n'.to_s)
+    text.should contain("审批请求 1/1")
+    text.should contain("工具：memory.save")
+    text.should contain("y 批准 · n 拒绝 · Esc 稍后 · ↑↓ 切换")
+  end
+end
