@@ -1,8 +1,10 @@
-# TUI 前端手动验收（M6.5-WP5 #268）
+# TUI 前端手动验收（M6.5-WP5 #268 · CLI 接线 M6.5-WP7 #270）
 
-> `sebas tui` 的 CLI 接线归 M6.5-WP7（#270）。在此之前的验收走下面的临时入口，
-> 验证的是 `Sebas::Admin::TUI::App` 本身，而不是 CLI 子命令。
-> 实现位置：`src/admin/tui/`（`app.cr` / `console_state.cr` / `render.cr` / `keys.cr` / `terminal.cr`）。
+> 入口：`sebas tui --config <配置路径> [--peer <peer>]`（M6.5-WP7 #270 接线）。
+> 子命令按配置里的 `bindings` 解析出 `agent`，拼出 `agent:<agent>:local:tui:<peer>`
+> 后交 `App` 的 `sessions.ensure` 预登记，因此首次启动就有可选中、可编辑的空会话。
+> 实现位置：`src/admin/tui/`（`app.cr` / `console_state.cr` / `render.cr` / `keys.cr` / `terminal.cr`），
+> 子命令在 `src/platform/cli/cli.cr#run_tui`。
 
 ## 准备
 
@@ -22,21 +24,18 @@ bindings:
 ```
 
 3. 另开一个终端启动 gateway：`./bin/sebas gateway --config <配置路径>`。
-   `sebas --ipc-port` 若自定义端口，下面的临时入口会从 discovery 文件读端口，无需额外参数。
+   `sebas --ipc-port` 若自定义端口，`sebas tui` 会从 discovery 文件读端口，无需额外参数。
 
-## 临时入口
-
-在仓库根目录执行（等价于未来的 `sebas tui`）：
+## 入口
 
 ```sh
-crystal eval 'require "./src/admin/tui/app"
-path = `ls ~/.sebas/ipc/*.json 2>/dev/null || true`.lines.first?
-abort "未找到 IPC discovery 文件，确认 gateway 已启动" if path.nil?
-exit ::Sebas::Admin::TUI::App.run(path)'
+./bin/sebas tui --config <配置路径>          # peer 缺省为 operator
+./bin/sebas tui --config <配置路径> --peer a # 指定 peer（需有对应 tui binding）
 ```
 
-Windows 下把反引号命令换成显式路径，例如
-`App.run("#{ENV["USERPROFILE"]}/.sebas/ipc/gateway.json")`。
+前置条件：同 `--config` 的 gateway 正在运行，且配置里至少有一条
+`{ channel: tui, account: local, peer: <peer>, agent: <agent> }` binding；
+缺 binding 时子命令直接报错并给出示例，不会进到界面（fail-closed）。
 
 ## 验收步骤
 

@@ -1,6 +1,10 @@
 # 命令行入口（design.md §13 platform/cli；M0-WP1 骨架，M0-WP8 加 gateway/crashwrite）
 require "log/setup"
 require "../config/paths"
+require "../config/loader"
+require "../../agents/pool"
+require "../../admin/tui/app"
+require "../../routing/binding"
 
 module Sebas
   module Platform
@@ -26,6 +30,8 @@ module Sebas
           0
         when "gateway"
           run_gateway(args[1..])
+        when "tui"
+          run_tui(args[1..])
         when "plugin"
           run_plugin(args[1..])
         when "crashwrite"
@@ -52,6 +58,75 @@ module Sebas
       private def setup_logging : Nil
         backend = ::Log::IOBackend.new(io: log_io, dispatcher: :sync)
         ::Log.setup_from_env(default_sources: DEFAULT_LOG_SOURCES, default_level: :info, backend: backend)
+      end
+
+      # 对话式 TUI（M6.5-WP7 #270）：按与 gateway 相同的路径上下文解析
+      # discovery，保证 `sebas tui` 连的就是本机正在跑的那个 gateway。
+      # 未启动 gateway 时明确报错而不是静默等一个不存在的 socket。
+      # stdin/stdout 可注入，供 spec 用管道模拟终端；生产走 STDIN/STDOUT。
+      def run_tui(args : Array(String), stdin : IO = STDIN, stdout : IO = STDOUT) : Int32
+        explicit_config =
+          begin
+            arg_value(args, "--config", "-c")
+          rescue ex : ArgumentError
+            Log.error { ex.message.to_s }
+            return 1
+          end
+
+        ctx =
+          begin
+            Config::PathContext.resolve(explicit_config, cwd: Path[Dir.current])
+          rescue ex : Config::ConfigError
+            Log.error { ex.message.to_s }
+            return 1
+          end
+
+        unless File.exists?(ctx.config_path)
+          Log.error { "config not found: #{ctx.config_path}" }
+          return 1
+        end
+
+        config =
+          begin
+            Config::Loader.load(ctx.config_path, config_dir: ctx.config_dir)
+          rescue ex : Config::ConfigError
+            Log.error { "config rejected: #{ex.message}" }
+            return 1
+          end
+        data_dir = ctx.with_data_dir(config.gateway.data_dir).data_dir
+        discovery_path = data_dir / "ipc" / "discovery.json"
+        unless File.exists?(discovery_path)
+          Log.error do
+            "gateway discovery not found: #{discovery_path}; start `sebas gateway` first"
+          end
+          return 1
+        end
+
+        # 一键启动要落到一个可输入的空会话：用配置里的 tui binding 反解 agent，
+        # 拼出 session_key 交给 TUI 侧 `sessions.ensure` 预登记。没有 binding 时
+        # 明确报错并给出示例（提案 §2「零 binding 不静默失败」）。
+        peer =
+          begin
+            arg_value(args, "--peer") || "operator"
+          rescue ex : ArgumentError
+            Log.error { ex.message.to_s }
+            return 1
+          end
+        rules = config.bindings.map do |binding|
+          Routing::BindingRule.new(binding.channel, binding.account || "*", binding.peer || "*", binding.agent)
+        end
+        agent = Routing::Table.resolve(rules, "tui", "local", peer)
+        if agent.nil?
+          Log.error do
+            "no tui binding for peer #{peer} in #{ctx.config_path}; " \
+            "add `bindings: [{ channel: tui, account: local, peer: #{peer}, agent: <agent> }]`"
+          end
+          return 1
+        end
+
+        session_key = ::Sebas::Agents.session_key(agent, "local", "tui", peer)
+        ::Sebas::Admin::TUI::App.run(discovery_path.to_s, stdin: stdin, stdout: stdout,
+          session_key: session_key)
       end
 
       # 常驻网关（M0-WP8 装配；M5.0-WP3 路径上下文）：先构造路径上下文（home/
@@ -130,6 +205,7 @@ module Sebas
         puts "  sebas help                          Show this help"
         puts "  sebas version                       Show version"
         puts "  sebas gateway [--config config.yaml]  Run the resident gateway (-c is an alias)"
+        puts "  sebas tui [--config config.yaml]    Open the conversational TUI against a running gateway"
         puts "  sebas plugin <subcommand>           Plugin lifecycle (help: sebas plugin)"
         puts "  sebas crashwrite <store-path>       Crash-drill writer (test aid)"
         puts

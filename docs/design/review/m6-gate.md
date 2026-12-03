@@ -1,0 +1,117 @@
+# M6 门禁记录（design.md §14 M6 展开勾稽，M6.5-WP7 #270 建立）
+
+> 环境：Windows 11 x64、Crystal 1.22.3 (2026-11-13) `x86_64-pc-windows-msvc`、MSVC 14.44、
+> sqlite3 3.45.1 导入库。本机无 `make`，下表四条以等价命令执行（命令列同时给出 `make` 目标名）。
+> 本文件由 M6.5-WP7（#270）建立并承载 **M6.5 的端到端验收证据**；
+> M6.4 期级门禁（v0.4.0 发版闸）随 #86 补齐其余小节。
+
+## 门禁调度四条
+
+| 命令 | 本机等价命令 | 结果 |
+| --- | --- | --- |
+| `make format-check` | `crystal tool format --check src spec` | 通过（exit 0，无输出） |
+| `make spec` | `crystal spec` | `905 examples, 1 failure, 2 errors, 1 pending` |
+| `make lint` | `./bin/ameba` | `299 inspected, 7 failures` |
+| `make release` | `crystal build --release -o bin/sebas src/main.cr` | 成功（12.5 MB，exit 0） |
+
+三条失败与本机环境相关，全部集中在 `spec/plugins/`，与 M6 各包改动无关：
+
+- `spec/plugins/plugin_lifecycle_spec.cr:216`、`:360`：Windows 建符号链接被拒
+  （`客户端没有所需的特权`，缺 `SeCreateSymbolicLinkPrivilege`）。
+- `spec/plugins/runner_wp5_spec.cr:58`：后代进程清理断言；同一用例在 CI Windows 上
+  偶发以 `run_evloop` 崩溃形式出现（既有 flaky，见 PR #517 / #518 的 CI 记录）。
+
+`7 failures` 是 ameba 的既存量（`bench/src/capacity_sweep.cr` 三处、
+`src/channels/telegram/bot_api.cr` 两处、`src/sessions/scheduling/admission_burst_harness.cr` 一处、
+`spec/orchestration/calendar/caldav_adapter_spec.cr` 一处），M6 各包的 PR 均以「不新增」为门禁口径。
+
+三平台必检以 CI 为准（#518 / #519 / #267 各 PR 的 `spec / ubuntu-latest`、`spec / macos-latest`、
+`spec / windows-latest`、`ameba`、`verify`、`docs` 全绿）。
+
+docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 49**（均为历史存档长行存量）。
+
+## §14 M6 展开勾稽（六条）
+
+> 条目原文见 [spec/14-roadmap.md](../spec/14-roadmap.md) 的「M6 展开」段。
+
+### 1. M6.0 适配器契约 = 评审通过 ✅
+
+契约文档已合入：`docs/design/proposals/calendar-adapter-contract.md`（能力矩阵模板、失败语义、
+隐私档模板）。属纯文档包，命令门禁以评审通过替代（[gates.md](../plan/schedule/gates.md) 第 22 行）。
+
+### 2. M6.1 镜像与同步引擎 / M6.2 三 provider 适配器 / M6.3 变化驱动重估 ✅
+
+`external_mirror_store` 与同步引擎、Google / Microsoft / CalDAV 三适配器、评估触发与隐私语义
+均已随 M6.0–M6.3 各包合入；证据见对应 PR 与 `spec/platform/store/external_mirror_*` 系列用例。
+
+### 3. M6.4 真机验证与 v0.4.0 发版 ⏳
+
+#86 仍在进行：真实 provider round-trip、能力矩阵验证与 tag 动作尚未执行。
+本小节的状态是 **未完成**，因此 v0.4.0 尚不具备发版条件。
+
+### 4. M6.5 对话式 TUI = 全链路通过 ✅（见下节证据）
+
+`sebas tui` 会话列表 → 对话 → 审批问答 → 控制命令全链路在真实二进制上跑通；
+自动化侧 8 个 gateway e2e + 20 个 TUI 单元/e2e 用例全绿。
+
+### 5. M6.6 运行性能基线 ✅
+
+7 包已合入（含 #353 fork/join 基线）；结果结构可验证（`docs/design/bench/` 与
+`spec/orchestration/fork/fork_join_benchmark_spec.cr`），不以未裁决阈值卡发版。
+
+### 6. M6.7 分身生命周期归档 ⏳
+
+- WP1 归档事务与存量回填（#410 / PR #504）：已合入。
+- WP1b 生产装配 lifecycle（#505 / PR #512）：已合入。
+- WP2 会话查询过滤与归档回放（#411 / PR #494）：已合入（`#503` 修 review 遗留）。
+- WP3 `session.archived` 事件（#412 / PR #513）：已合入。
+- WP4 TUI 三分区呈现 + 归档只读（#413）：**仍 open**，故本子期未完成。
+
+## M6.5 提案 §8 验收（六条）
+
+| # | 条目 | 结果 |
+| --- | --- | --- |
+| 1 | 路线 A（TUI 作为 `channel_type="tui"` 接入完整链路）评审通过 | ✅ 提案 #507 转 accepted-design |
+| 2 | 事件契约（`transcript.appended` / `approval.*` / `tui.admission`）落地 | ✅ #265 / #267 / #412 |
+| 3 | `/stop` 最小口径（无 redirect / 无协作式取消） | ✅ #266 |
+| 4 | `/flush` 单桶 seal（不暴露 flush_all） | ✅ #266 |
+| 5 | TUI 端零解析，命令原样作为 `tui.input` content | ✅ #269 |
+| 6 | 端到端手动验收清单评审通过并逐项打勾 | ✅ 见下节 |
+
+## M6.5-WP7 端到端手动验收（真实二进制）
+
+拓扑：`bin/sebas.exe gateway --config <cfg>` + 本地 OpenAI 兼容 stub（`127.0.0.1:18099`，
+返回固定文本「这是本地 stub 的回复」）+ `bin/sebas.exe tui --config <cfg>`。
+按键经文件流注入（`type keys.bin | sebas.exe tui`），用 `ping` 间隔制造「发送 → 等回复 → 退出」的时序。
+
+驱动命令（cmd）：
+
+```bat
+(type k_send.bin & ping -n 7 127.0.0.1 > nul & type k_quit.bin) | bin\sebas.exe tui --config <cfg>
+```
+
+实测结果：
+
+| 验收项 | 证据 |
+| --- | --- |
+| 启动列出会话、选中显示历史 | 首帧含 `Sessions` 与 `agent:main:local:tui:operator`，主区显示历史 transcript |
+| 输入框对 TUI 会话可编辑 | 底部 `> ` 提示行可输入；`Tab` 收起左栏后主区变宽 |
+| 发送 `hello stub` → agent 回复 | `transcripts` 落 `user | hello stub`（id 5）与 `agent | 这是本地 stub 的回复`（id 6），同一秒提交 |
+| 回复出现在对话流 | 18 帧输出中 **17 帧**含 `[agent] 这是本地 stub 的回复`（每次重绘整帧） |
+| `q` 退出且不影响 gateway | TUI 进程 exit 0；退出后 `gateway` 进程仍在，后续 IPC 查询正常 |
+| 静默丢事件靠对账补齐 | `spec/admin/tui/app_spec.cr` 的 tick 用例：直插 transcript 不广播，200 ms tick 内补齐且只渲染一次 |
+| 审批问答（弹卡 → `y` 批准 → 工具继续） | `spec/admin/tui/app_spec.cr` 真实 gateway + 真实 `App`：`memory.save` 弹卡，`y` 后 `approved == true`；`n` 后 `false` |
+| `/steer` `/stop` `/flush` 全链路 | `spec/platform/cli/control_commands_spec.cr`（`/stop` 三处边界、`/flush` seal_reason=flush、归档会话拒绝） |
+
+### 未实测（诚实记录）
+
+- **二进制级审批问答**：`y` 批准路径只在自动化 e2e（真实 gateway + 真实 `App` + 真实 IPC）中验证，
+  未在真实终端里手按。原因：需要 agent 触发 L3 工具，而 stub provider 只返回固定文本。
+- **多终端并发**：两个 TUI 同时连同一 gateway 未实测（spec 覆盖两 peer 不串会话的服务端行为）。
+- **Linux/macOS 终端**：raw 模式走 `stty raw -echo` 分支，仅由 CI spec 覆盖，未在真机手动验证。
+
+## 待补小节（随 #86 完成 M6.4 时补）
+
+- 真实 provider round-trip 记录（Google / Microsoft / CalDAV）。
+- 能力矩阵验证与隐私档复核。
+- v0.4.0 tag 动作与产物校验。

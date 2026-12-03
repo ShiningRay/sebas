@@ -1,0 +1,108 @@
+require "spec"
+require "file_utils"
+require "../../../src/sebas"
+require "../../support/gateway_spec_helper"
+
+# `sebas tui` 接线（M6.5-WP7 #270）：CLI 按与 gateway 相同的路径上下文解析
+# discovery，把终端交给 TUI::App。spec 用管道模拟终端，走真实 gateway + IPC，
+# 覆盖「列表可见 → 发送 → agent 回复 → q 退出」的端到端链路。
+class TuiCliProvider < ::Sebas::Providers::Provider
+  getter calls : Int32 = 0
+
+  def initialize(model : String, @reply : String)
+    super(model)
+  end
+
+  def complete(messages : Array(::Sebas::Providers::Message)) : ::Sebas::Providers::Completion
+    @calls += 1
+    ::Sebas::Providers::Completion.new(@reply, nil)
+  end
+end
+
+# data_dir 写进配置：cli 从配置推导 discovery 位置，spec 因此与生产同一条路径。
+def tui_cli_config_yaml(data_dir : Path) : String
+  gw_random_port_yaml + "\n" + <<-YAML
+    gateway:
+      data_dir: #{data_dir.to_s.inspect}
+    channels:
+      tui:
+        accounts:
+          - id: local
+    agents:
+      main:
+        model: fake/chat
+    bindings:
+      - { channel: tui, account: local, peer: operator, agent: main }
+    YAML
+end
+
+module Sebas
+  describe "sebas tui 接线（M6.5-WP7 #270）" do
+    it "连上运行中的 gateway：会话列表、发送、agent 回复、q 退出" do
+      dir = gateway_tmp_dir("tui-cli")
+      config_path = dir / "config.yaml"
+      File.write(config_path, tui_cli_config_yaml(dir))
+      config = ::Sebas::Platform::Config::Loader.load(config_path, config_dir: dir)
+      provider = TuiCliProvider.new("fake/chat", "CLI 回复")
+      gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) { |_agent, _key| provider }
+      gateway.run
+
+      session = "agent:main:local:tui:operator"
+      client = ::Sebas::Admin::TUI::Client.new(gateway.ipc.discovery_path)
+      client.handshake.should_not be_nil
+      ensure_reply = client.request("sessions.ensure", {
+        "session_key" => ::JSON::Any.new(session),
+      } of String => ::JSON::Any)
+      reply = ensure_reply.should_not be_nil
+      reply["ok"].as_bool.should be_true
+
+      stdin_reader, stdin_writer = IO.pipe
+      stdout = IO::Memory.new
+      exit_code = Channel(Int32).new(1)
+      spawn do
+        exit_code.send(::Sebas::Platform::CLI.run_tui(["--config", config_path.to_s], stdin_reader, stdout))
+      end
+
+      wait_for(15.seconds) { stdout.to_s.includes?("Sessions") }.should be_true
+      stdout.to_s.should contain(session)
+      stdout.to_s.should contain("> ")
+
+      stdin_writer.print("你好 CLI\r")
+      stdin_writer.flush
+      wait_for(15.seconds) { stdout.to_s.includes?("[agent] CLI 回复") }.should be_true
+      output = stdout.to_s
+      output.should contain("[user] 你好 CLI")
+      output.should contain("[agent] CLI 回复")
+      provider.calls.should eq(1)
+
+      stdin_writer.print("q")
+      stdin_writer.flush
+      select
+      when code = exit_code.receive
+        code.should eq(0)
+      when timeout(15.seconds)
+        fail "TUI 未在 q 之后退出"
+      end
+      gateway.store.transcripts(session).map(&.role).should contain("agent")
+      gateway.shutdown
+    end
+
+    it "gateway 未启动时明确报错而不是等一个不存在的 socket" do
+      dir = gateway_tmp_dir("tui-cli-missing")
+      config_path = dir / "config.yaml"
+      File.write(config_path, tui_cli_config_yaml(dir))
+      log = Sebas.capture_cli_log do
+        ::Sebas::Platform::CLI.run(["tui", "--config", config_path.to_s]).should eq(1)
+      end
+      log.should contain("gateway discovery not found")
+      log.should contain("start `sebas gateway` first")
+    end
+
+    it "config 缺值时报 requires a value" do
+      log = Sebas.capture_cli_log do
+        ::Sebas::Platform::CLI.run(["tui", "--config"]).should eq(1)
+      end
+      log.should contain("option --config requires a value")
+    end
+  end
+end
