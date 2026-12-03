@@ -21,7 +21,15 @@ module Sebas
       # 幂等：memo 键 join:<fork_id>:written 先查后写（memo_put FWW 先例
       # store.cr:369-383）——崩溃重放不重复回写。
       class JoinWriter
+        Log = ::Sebas::Log.for("orchestration.fork.join_writer")
+
         getter store : ::Sebas::Platform::Store::Store
+
+        # 归档事件 sink（M6.7-WP3，#412）：join 事务提交后逐成员发
+        # `event.session.archived`（reason="joined"）。协议帧编码由组合根侧
+        # 闭包完成（Admin::IPC.event_line），本层不依赖 admin；nil = 未装配
+        # （生产装配归 #505），不阻断 join。
+        property on_archive : Proc(String, Hash(String, JSON::Any), Nil)? = nil
 
         def initialize(@store : ::Sebas::Platform::Store::Store)
         end
@@ -64,7 +72,31 @@ module Sebas
           # 分身会话归档（#410）也在同一事务内，Join 提交即归档（§3.2）。
           @store.write_join_report(row.parent_session, report.to_json,
             memo_key(fork_id), row.status, row.fork_id, member_keys)
+          emit_archived(row, member_keys)
           WriteResult::Written
+        end
+
+        # 逐成员发 `event.session.archived`（M6.7-WP3，#412）：write_join_report
+        # 返回即事务已提交，发布在持锁路径之外（approval 事件同规则）。字段：
+        # kind 恒 fork_child、archived_path 归档时刻为 null（GC 完成后二次事件
+        # 才带值）。observe 隔离：sink 异常不回滚已提交的 DB 事实，仅记日志。
+        private def emit_archived(row : ExpectationRow, member_keys : Array(String)) : Nil
+          sink = @on_archive
+          return unless sink
+          member_keys.each do |session_key|
+            payload = {
+              "session_key"   => JSON::Any.new(session_key),
+              "kind"          => JSON::Any.new("fork_child"),
+              "fork_id"       => JSON::Any.new(row.fork_id),
+              "archived_path" => JSON::Any.new(nil),
+              "reason"        => JSON::Any.new("joined"),
+            }
+            begin
+              sink.call("session.archived", payload)
+            rescue ex
+              Log.warn(exception: ex) { "session.archived event skipped (fork=#{row.fork_id})" }
+            end
+          end
         end
 
         # join.report JSON（semantics §3 草案）：outcome 与状态机终态同名对应；

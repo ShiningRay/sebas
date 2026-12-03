@@ -157,5 +157,88 @@ module Sebas
         store.close
       end
     {% end %}
+
+    # ---- event.session.archived（M6.7-WP3，#412；契约 fork-join-lifecycle §6.1）----
+
+    it "archive 出口发事件：默认 reason=manual，字段派生自 sessions 行，archived_path=null" do
+      store, lifecycle, _dir = lifecycle_env
+      key = "agent:main:acc:email:frank@example.com"
+      store.append_transcript(key, "user", "archived by hand")
+      lifecycle.touch(key, "main", "user")
+
+      events = [] of Hash(String, JSON::Any)
+      lifecycle.on_archive = ->(_kind : String, payload : Hash(String, JSON::Any)) { events << payload }
+      lifecycle.archive(key).should be_true
+      events.size.should eq(1)
+      events[0]["session_key"].as_s.should eq(key)
+      events[0]["kind"].as_s.should eq("user")
+      events[0]["fork_id"].as_s?.should be_nil
+      events[0]["archived_path"].as_s?.should be_nil
+      events[0]["reason"].as_s.should eq("manual")
+      store.close
+    end
+
+    it "fork_child 归档：fork_id 派生自行；显式 reason=dormant_expired 透传" do
+      store, lifecycle, _dir = lifecycle_env
+      key = "agent:main:acc:internal:fork:ff111111:1"
+      lifecycle.touch(key, "main", "fork_child", fork_id: "fork:ff111111")
+
+      events = [] of Hash(String, JSON::Any)
+      lifecycle.on_archive = ->(_kind : String, payload : Hash(String, JSON::Any)) { events << payload }
+      lifecycle.archive(key, "dormant_expired").should be_true
+      events[0]["kind"].as_s.should eq("fork_child")
+      events[0]["fork_id"].as_s.should eq("fork:ff111111")
+      events[0]["reason"].as_s.should eq("dormant_expired")
+      store.close
+    end
+
+    it "已归档 no-op 不重复发事件；GC 后二次事件带 archived_path，reason 回读 memo" do
+      store, lifecycle, dir = lifecycle_env
+      key = "agent:main:acc:internal:fork:ff222222:1"
+      store.append_transcript(key, "user", "gc second event")
+      lifecycle.touch(key, "main", "fork_child", fork_id: "fork:ff222222")
+
+      events = [] of Hash(String, JSON::Any)
+      lifecycle.on_archive = ->(_kind : String, payload : Hash(String, JSON::Any)) { events << payload }
+      lifecycle.archive(key, "dormant_expired").should be_true
+      lifecycle.archive(key).should be_false # 已归档 no-op，不再发
+      events.size.should eq(1)
+
+      archive_dir = dir / "archive"
+      lifecycle.gc_archived(archive_dir.to_s, archive_confirm: true).should eq(1)
+      events.size.should eq(2)
+      events[1]["session_key"].as_s.should eq(key)
+      events[1]["archived_path"].as_s.should_not be_nil
+      events[1]["reason"].as_s.should eq("dormant_expired") # memo 回读
+      lifecycle.gc_archived(archive_dir.to_s, archive_confirm: true).should eq(0)
+      events.size.should eq(2) # 已回收行跳过，不重复发
+      store.close
+    end
+
+    it "sink 异常 observe 隔离：归档结果不被覆盖" do
+      store, lifecycle, _dir = lifecycle_env
+      key = "agent:main:acc:email:gina@example.com"
+      lifecycle.touch(key, "main", "user")
+      lifecycle.on_archive = ->(_kind : String, _payload : Hash(String, JSON::Any)) { raise "sink boom" }
+      lifecycle.archive(key).should be_true
+      lifecycle.archived?(key).should be_true
+      store.close
+    end
+
+    it "发布在持锁路径外：sink 内做 store 读取不池死锁" do
+      store, lifecycle, _dir = lifecycle_env
+      key = "agent:main:acc:email:hank@example.com"
+      lifecycle.touch(key, "main", "user")
+      probed = false
+      lifecycle.on_archive = ->(_kind : String, _payload : Hash(String, JSON::Any)) {
+        # sink 与调用方同 fiber 同步执行；若发布被移入事务/持锁路径，
+        # pool(1) 再 checkout 即死锁悬挂——探针读取本身就是口径断言
+        store.memo_get("lock-probe")
+        probed = true
+      }
+      lifecycle.archive(key).should be_true
+      probed.should be_true
+      store.close
+    end
   end
 end
