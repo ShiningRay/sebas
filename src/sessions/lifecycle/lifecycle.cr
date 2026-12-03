@@ -55,6 +55,11 @@ module Sebas
         # 压缩器时 compactor 缺省实现为「全量转写拼接」——接口完整、无假 hook）
         property compaction_runner : ::Sebas::Sessions::Compaction::CompactionRunner? = nil
         property session_compactor : ::Sebas::Sessions::Compaction::SessionCompactor? = nil
+        # 归档事件 sink（M6.7-WP3，#412）：archive 出口与 GC 每行提交后发
+        # `event.session.archived`。协议帧编码由组合根侧闭包完成
+        # （Admin::IPC.event_line），本层不依赖 admin；nil = 未装配（生产装配
+        # 归 #505 类装配卡），不阻断归档/GC。
+        property on_archive : Proc(String, Hash(String, JSON::Any), Nil)? = nil
 
         def touch(session_key : String, agent_id : String, kind : String = "user",
                   fork_id : String? = nil) : Nil
@@ -154,7 +159,7 @@ module Sebas
         # 归档前压缩（M3-WP5 review：session.compact.* 的生产触发点）——
         # runner+compactor 已装配则真实执行；压缩失败不阻断归档（observe
         # 口径），仅记日志
-        def archive(session_key : String) : Bool
+        def archive(session_key : String, reason : String = "manual") : Bool
           # 重复归档幂等（M3-WP5 review）：已归档直接 no-op——压缩与
           # session.compact.* 不重复执行；终态仍以 UPDATE 条件原子判定兜底
           return false if archived?(session_key)
@@ -171,6 +176,16 @@ module Sebas
             rescue ex
               Log.warn(exception: ex) { "session.end hook skipped (already archived, session=#{session_key})" }
             end
+            # 归档原因落 memo（M6.7-WP3，#412）：GC 二次事件回读同一 reason；
+            # FWW 首写为准，字段缺失时 GC 回退 "manual"
+            begin
+              @store.memo_put(archive_reason_memo_key(session_key), reason)
+            rescue ex
+              Log.warn(exception: ex) { "archive reason memo skipped (session=#{session_key})" }
+            end
+            # event.session.archived（M6.7-WP3，#412）：UPDATE 已返回即提交，
+            # 发布在持锁路径之外；archived_path 归档时刻为 null（GC 后二次事件）
+            emit_archived_event(session_key, reason, nil)
           end
           affected
         end
@@ -195,6 +210,35 @@ module Sebas
             end
           rescue ex
             Log.warn(exception: ex) { "compaction on archive failed (session=#{session_key}); archiving continues" }
+          end
+        end
+
+        # 归档原因 memo 键（M6.7-WP3，#412）：archive 落、GC 读，二次事件
+        # 复用同一 reason；FWW，重复归档 no-op 不覆盖
+        private def archive_reason_memo_key(session_key : String) : String
+          "archive:#{session_key}:reason"
+        end
+
+        # event.session.archived（M6.7-WP3，#412）：字段派生自 sessions 行
+        # （kind/fork_id），archived_path 归档时刻为 null、GC 完成后带真实
+        # 导出路径。与 hook_bus.observe 同 observe 隔离口径：sink 异常不阻断
+        # 已确定的归档/GC 结果；行读取失败（异常竞态）不发半缺字段事件。
+        private def emit_archived_event(session_key : String, reason : String, archived_path : String?) : Nil
+          sink = @on_archive
+          return unless sink
+          row = get(session_key)
+          return unless row
+          payload = {
+            "session_key"   => JSON::Any.new(row.session_key),
+            "kind"          => JSON::Any.new(row.kind),
+            "fork_id"       => JSON::Any.new(row.fork_id),
+            "archived_path" => JSON::Any.new(archived_path),
+            "reason"        => JSON::Any.new(reason),
+          }
+          begin
+            sink.call("session.archived", payload)
+          rescue ex
+            Log.warn(exception: ex) { "session.archived event skipped (session=#{session_key})" }
           end
         end
 
@@ -283,6 +327,12 @@ module Sebas
               end
               cleaned += 1
               Log.info { "archived session collected: #{row.session_key} -> #{export_path}" }
+              # 二次事件（M6.7-WP3，#412 §6.1）：GC 完成后同 session_key 再发
+              # 一次，带新 archived_path；reason 回读归档时落库的 memo，缺失
+              # 回退 "manual"（特性上线前的存量归档行）
+              emit_archived_event(row.session_key,
+                @store.memo_get(archive_reason_memo_key(row.session_key)) || "manual",
+                export_path.to_s)
             rescue ex : ::Exception
               File.delete(tmp_path) if File.exists?(tmp_path)
               # 失败保留 archived 行与 transcripts（下次 GC 重试）；不吞异常上抛中断其余行

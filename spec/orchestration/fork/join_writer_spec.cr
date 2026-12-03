@@ -260,5 +260,92 @@ module Sebas
       jw_session_status(store, jw_member_session("fork:d0000001", 1)).should eq("archived")
       store.close
     end
+
+    # ---- event.session.archived（M6.7-WP3，#412；契约 fork-join-lifecycle §6.1）----
+
+    it "join 事务提交后逐成员发事件：字段派生自行，archived_path=null、reason=joined" do
+      store, writer, ex = jw_env
+      parent_session = "agent:main:test-acc:email:ivy@example.com"
+      members = seed_fork(store, ex, "fork:c0000001", "allSettled", 2, parent_session)
+      members.each do |task_id|
+        i = task_id.split(":").last
+        sk = jw_member_session("fork:c0000001", i.to_i)
+        store.append_transcript(sk, "user", "task #{i}")
+        store.append_transcript(sk, "agent", "conclusion #{i}")
+        store.complete_task(task_id, "conclusion #{i}")
+      end
+      ex.judge("fork:c0000001")
+
+      events = [] of Hash(String, JSON::Any)
+      writer.on_archive = ->(_kind : String, payload : Hash(String, JSON::Any)) { events << payload }
+      writer.write("fork:c0000001").should eq(::Sebas::Orchestration::Fork::JoinWriter::WriteResult::Written)
+      events.size.should eq(2)
+      events.each_with_index do |payload, idx|
+        payload["session_key"].as_s.should eq(jw_member_session("fork:c0000001", idx + 1))
+        payload["kind"].as_s.should eq("fork_child")
+        payload["fork_id"].as_s.should eq("fork:c0000001")
+        payload["archived_path"].as_s?.should be_nil
+        payload["reason"].as_s.should eq("joined")
+      end
+      store.close
+    end
+
+    it "Duplicate 幂等路径不发事件（重复回写零事件副作用）" do
+      store, writer, ex = jw_env
+      parent_session = "agent:main:test-acc:email:jack@example.com"
+      seed_fork(store, ex, "fork:c0000002", "allSettled", 1, parent_session)
+      sk = jw_member_session("fork:c0000002", 1)
+      store.append_transcript(sk, "user", "t")
+      store.append_transcript(sk, "agent", "c")
+      store.complete_task("fork:c0000002:1", "c")
+      ex.judge("fork:c0000002")
+
+      events = [] of Hash(String, JSON::Any)
+      writer.on_archive = ->(_kind : String, payload : Hash(String, JSON::Any)) { events << payload }
+      writer.write("fork:c0000002").should eq(::Sebas::Orchestration::Fork::JoinWriter::WriteResult::Written)
+      events.size.should eq(1)
+      events.clear
+      writer.write("fork:c0000002").should eq(::Sebas::Orchestration::Fork::JoinWriter::WriteResult::Duplicate)
+      events.should be_empty
+      store.close
+    end
+
+    it "sink 异常 observe 隔离：write 仍返回 Written（DB 事实不回滚）" do
+      store, writer, ex = jw_env
+      parent_session = "agent:main:test-acc:email:kate@example.com"
+      seed_fork(store, ex, "fork:c0000003", "allSettled", 1, parent_session)
+      sk = jw_member_session("fork:c0000003", 1)
+      store.append_transcript(sk, "user", "t")
+      store.append_transcript(sk, "agent", "c")
+      store.complete_task("fork:c0000003:1", "c")
+      ex.judge("fork:c0000003")
+
+      writer.on_archive = ->(_kind : String, _payload : Hash(String, JSON::Any)) { raise "sink boom" }
+      writer.write("fork:c0000003").should eq(::Sebas::Orchestration::Fork::JoinWriter::WriteResult::Written)
+      jw_session_status(store, sk).should eq("archived")
+      store.close
+    end
+
+    it "发布在持锁路径外：sink 内做 store 读取不池死锁" do
+      store, writer, ex = jw_env
+      parent_session = "agent:main:test-acc:email:lem@example.com"
+      seed_fork(store, ex, "fork:c0000004", "allSettled", 1, parent_session)
+      sk = jw_member_session("fork:c0000004", 1)
+      store.append_transcript(sk, "user", "t")
+      store.append_transcript(sk, "agent", "c")
+      store.complete_task("fork:c0000004:1", "c")
+      ex.judge("fork:c0000004")
+
+      probed = false
+      writer.on_archive = ->(_kind : String, _payload : Hash(String, JSON::Any)) {
+        # sink 与调用方同 fiber 同步执行；若发布被移入事务/持锁路径，
+        # pool(1) 再 checkout 即死锁悬挂——探针读取本身就是口径断言
+        store.memo_get("lock-probe")
+        probed = true
+      }
+      writer.write("fork:c0000004").should eq(::Sebas::Orchestration::Fork::JoinWriter::WriteResult::Written)
+      probed.should be_true
+      store.close
+    end
   end
 end
