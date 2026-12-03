@@ -193,6 +193,7 @@ module Sebas
           @http.templates = @agent_registry
           @http.steer_center = @steer_center
           wire_hook_handler; wire_scheduling_admin
+          wire_event_sinks # M6.5-WP2 #265：transcript.appended / approval.* 事件出口
           @fork_manager = Orchestration::Fork::ForkManager.new(@store, @agent_registry, @providers, @approvals)
           @join_writer = Orchestration::Fork::JoinWriter.new(@store) # fork/join 装配
           spawn_adapters

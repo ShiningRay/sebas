@@ -43,7 +43,14 @@
 - `sessions.list` 支持 `status` / `kind` 两个过滤参数，均可为逗号分隔列表或数组；`*` 表示不限，`!<value>` 表示排除（如 `kind=!fork_child`）。
 - 事实来源是 sessions 表；只有 transcripts、从未登记过 sessions 行的历史会话按 `active` / `user` 并入结果（与 `Lifecycle#touch` 的缺省值同口径），保证旧库覆盖面不缩水。
 - **默认 `status=["active","dormant"]`**：`archived` 须显式列出；非法元素 `error_response` 拒绝。
-- `sessions.read` 走 SQLite 时返回 transcript id 游标并支持 `after_cursor` 对账。游标能力随 M6.5-WP2 落地；在此之前该路径传 `after_cursor` 显式 `error_response` 拒绝，不静默返回全量。
+- `sessions.read` 走 SQLite 时返回 transcript id 游标（entries 每项带 `cursor`）并支持 `after_cursor` 对账：只返回 `id > after_cursor` 的行、保持 id 升序；追平后返回空数组而不是报错，非法游标（负数/非整数）`error_response`。游标能力由 M6.5-WP2（#265）落地。
 - **已 GC 的归档会话从 `archived_path` 按数组原序全量回放、不带 cursor**，此时传 `after_cursor` 一律 `error_response`。
 
 契约版本化：协议带版本号与 caps 协商（NDJSON 首帧 hello 已有此机制；HTTP 走 `/api/v1/` 前缀）。TUI 对话帧在 IPC caps 中追加 `tui.subscribe`。
+
+**事件载荷（M6.5-WP2 #265，[tui-conversational-console.md](../proposals/tui-conversational-console.md) §4.1 / §4.2）**：
+
+- `event.transcript.appended`：`{session_key, cursor, role, content, created_at}`。`cursor` 即 `transcripts.id`，严格递增；发出时机为事务提交之后（持锁路径内不发布），因此收到事件再去 `sessions.read` 一定读得到该行。
+- `event.approval.requested`：`{id, tool, args, run_id, deadline}`，字段与 `approvals.pending` 单项一致（`deadline` 为 RFC3339）；发出时该请求已在 pending 中。
+- `event.approval.decided`：`{id, tool, run_id, approved, reason}`。审批终态是权威来源（`approvals.pending` 只描述当下），事件仅作提示；迟到的批准被拒（deadline 已过）同样发出 `approved=false` 的 decided。
+- 事件是旁路：sink 未装配或抛错都不影响事务提交与审计账本。

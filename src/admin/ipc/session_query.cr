@@ -91,8 +91,9 @@ module Sebas
       # 归档会话回放：只读 JSON 数组，不写 SQLite、不重排（数组下标即原始
       # transcript 顺序——gc_archived 按 transcripts ORDER BY id 逐条写入）。
       module SessionArchive
-        # 返回 entries（每项为 {created_at, role, content} 的 JSON 文本），
-        # 与 SQLite 路径的 entries schema 一致。
+        # 返回 entries（每项为 {created_at, role, content} 的 JSON 文本）。
+        # 与 SQLite 路径的差别：归档回放按契约不带 cursor（无游标/全量），
+        # SQLite 路径自 M6.5-WP2（#265）起每项多一个 `cursor` 字段。
         def self.replay(archived_path : String, base_dir : Path) : Array(::JSON::Any)
           entries = [] of ::JSON::Any
           begin

@@ -111,6 +111,45 @@ module Sebas
           store.close
         end
 
+        # M6.5-WP2 #265：append_transcript 返回持久游标（transcripts.id），
+        # 提交后发 transcript.appended；after_cursor 只取增量。
+        it "returns the transcript cursor and emits transcript.appended after commit" do
+          store = temp_store("transcript-cursor")
+          key = "agent:main:acc1:tui:peer"
+          events = [] of {String, Hash(String, JSON::Any)}
+          store.on_transcript_appended = ->(kind : String, payload : Hash(String, JSON::Any)) do
+            events << {kind, payload}
+          end
+
+          first = store.append_transcript(key, "user", "hello")
+          second = store.append_transcript(key, "agent", "hi")
+          first.id.should be > 0
+          second.id.should be > first.id
+          events.size.should eq(2)
+          kind, payload = events[0]
+          kind.should eq("transcript.appended")
+          payload["session_key"].as_s.should eq(key)
+          payload["cursor"].as_i64.should eq(first.id)
+          payload["role"].as_s.should eq("user")
+          payload["content"].as_s.should eq("hello")
+          payload["created_at"].as_s.should_not be_empty
+          events[1][1]["cursor"].as_i64.should eq(second.id)
+
+          # 游标过滤：只取 id > after_cursor 的行，保持 id 升序
+          store.transcripts(key, first.id).map(&.content).should eq(["hi"])
+          store.transcripts(key, second.id).should be_empty
+          store.transcripts(key, nil).size.should eq(2)
+
+          # sink 抛错不影响写入（事件是旁路）
+          store.on_transcript_appended = ->(_kind : String, _payload : Hash(String, JSON::Any)) do
+            raise "sink boom"
+          end
+          third = store.append_transcript(key, "user", "still written")
+          third.id.should be > second.id
+          store.transcripts(key).size.should eq(3)
+          store.close
+        end
+
         it "indexes memory into FTS5 and searches it" do
           store = temp_store("fts")
           store.index_memory("memory", "MEMORY.md", "user prefers concise replies")

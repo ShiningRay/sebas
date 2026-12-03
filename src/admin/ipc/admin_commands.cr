@@ -297,13 +297,20 @@ module Sebas
             end
             return ok_response(frame.id, {"entries" => JSON::Any.new(entries)})
           end
-          # SQLite 路径（既有行为）：transcript 游标/增量对账属 M6.5-WP2，
-          # 尚未实现——显式拒绝而非静默返回全量，免得调用方误以为拿到增量。
-          if frame.field("after_cursor")
-            return error_response(frame.id, "after_cursor is not supported yet (transcript cursor lands with M6.5-WP2)")
+          # SQLite 路径：entries 带持久 cursor（transcripts.id），after_cursor
+          # 只取更新行（M6.5-WP2 #265，契约 09 §会话查询）。
+          after_cursor = frame.field("after_cursor")
+          cursor : Int64? = nil
+          if after_cursor
+            # JSON 整数在 Crystal 一律解析为 Int64（`JSON::Any::Type` 无 Int32），
+            # 故只认 Int64；其它类型/负数一律拒绝，不静默退化成全量。
+            parsed = after_cursor.raw.as?(Int64)
+            return error_response(frame.id, "after_cursor must be a non-negative integer") unless parsed && parsed >= 0
+            cursor = parsed
           end
-          rows = @store.transcripts(key).map do |entry|
-            JSON::Any.new({created_at: entry.created_at, role: entry.role, content: entry.content}.to_json)
+          rows = @store.transcripts(key, cursor).map do |entry|
+            JSON::Any.new({cursor: entry.id, created_at: entry.created_at, role: entry.role,
+                           content: entry.content}.to_json)
           end
           ok_response(frame.id, {"entries" => JSON::Any.new(rows)})
         end

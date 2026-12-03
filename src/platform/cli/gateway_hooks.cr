@@ -62,6 +62,19 @@ module Sebas
           end
         end
 
+        # 事件出口接线（M6.5-WP2 #265）：把 store / approvals 的 sink 统一编码成
+        # Admin::IPC 事件行（`event.<kind>` + ts + payload），投给 EventTap 的
+        # 订阅者（TUI 侧 `events.subscribe` / caps `tui.subscribe`）。
+        # 各 sink 只在各自锁外调用本闭包，因此这里不引入跨组件锁序。
+        def wire_event_sinks : Nil
+          @store.on_transcript_appended = ->(kind : String, payload : Hash(String, JSON::Any)) do
+            @ipc.tap.publish(::Sebas::Admin::IPC.event_line(kind, payload))
+          end
+          @approvals.on_event = ->(kind : String, payload : Hash(String, JSON::Any)) do
+            @ipc.tap.publish(::Sebas::Admin::IPC.event_line(kind, payload))
+          end
+        end
+
         private def hook_session_key(name : String) : String
           "agent:main:hooks:webhook:#{name}"
         end
