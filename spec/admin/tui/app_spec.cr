@@ -4,7 +4,10 @@ require "../../../src/admin/tui/app"
 require "../../support/gateway_spec_helper"
 
 # TUI 前端 e2e（M6.5-WP5 #268）：真实 gateway + IPC server + 注入终端 IO。
-# 覆盖会话列表、历史加载、发送后 agent 回复入流、静默丢事件靠周期对账补齐、q 退出。
+# 覆盖三件事，且刻意让两条数据路径互不掩盖：
+# 1) 事件路径：把 tick 间隔拉到 60 秒，回复只能来自 `transcript.appended`；
+# 2) 空闲不自退：把客户端读超时压到 500ms，空转 2 秒后界面仍须活着（超时不是断开）；
+# 3) 对账路径：tick 压到 200ms，直接落库不广播的条目靠 `after_cursor` 补齐且只渲染一次。
 class TuiAppProvider < ::Sebas::Providers::Provider
   getter calls : Int32 = 0
 
@@ -37,9 +40,23 @@ def tui_app_session : String
   "agent:main:local:tui:operator"
 end
 
+# 启动一次界面；返回 {退出码 channel, 输入写入端, 输出缓冲}
+def start_tui_app(discovery_path : String, interval : Time::Span, client_timeout : Time::Span,
+                  height : Int32 = 24)
+  reader, writer = IO.pipe
+  output = IO::Memory.new
+  result = Channel(Int32).new(1)
+  spawn do
+    result.send(::Sebas::Admin::TUI::App.run(discovery_path,
+      stdin: reader, stdout: output, width: 100, height: height,
+      reconcile_interval: interval, client_timeout: client_timeout))
+  end
+  {result, writer, output}
+end
+
 module Sebas
   describe "TUI 对话界面（M6.5-WP5 #268）" do
-    it "列出会话、显示历史，发送后 agent 回复入流，静默丢事件靠对账补齐，q 退出" do
+    it "列出会话、显示历史，发送后 agent 回复经事件入流，空闲不自退，q 退出" do
       dir = gateway_tmp_dir("tui-app")
       provider = TuiAppProvider.new("fake/chat", "界面回复")
       gateway = ::Sebas::Platform::CLI::Gateway.new(tui_app_config, dir) { |_agent, _key| provider }
@@ -50,44 +67,71 @@ module Sebas
       boot = ::Sebas::Admin::TUI::Client.new(gateway.ipc.discovery_path)
       boot.handshake.should_not be_nil
       ensured = boot.request("sessions.ensure", {"session_key" => ::JSON::Any.new(session)})
-      ensured.should_not be_nil
       ensured = ensured.should_not be_nil
       ensured["ok"].as_bool.should be_true
       gateway.store.append_transcript(session, "user", "历史消息")
       boot.close
 
-      input_reader, input_writer = IO.pipe
-      output = IO::Memory.new
-      result = Channel(Int32).new(1)
-      spawn do
-        result.send(::Sebas::Admin::TUI::App.run(gateway.ipc.discovery_path.to_s,
-          stdin: input_reader, stdout: output, width: 100, height: 24,
-          reconcile_interval: 300.milliseconds))
-      end
+      # tick 拉到 60 秒：这一阶段看到的回复只可能来自 `transcript.appended` 事件
+      result, input, output = start_tui_app(gateway.ipc.discovery_path.to_s,
+        60.seconds, 500.milliseconds)
 
       wait_for(15.seconds) { output.to_s.includes?("Sessions") && output.to_s.includes?(session) }
       wait_for(15.seconds) { output.to_s.includes?("[user] 历史消息") }
 
-      input_writer.print "你好界面试按键\r"
-      input_writer.flush
+      input.print "你好界面试按键\r"
+      input.flush
       wait_for(15.seconds) { output.to_s.includes?("[user] 你好界面试按键") }
       wait_for(15.seconds) { output.to_s.includes?("[agent] 界面回复") }
       provider.calls.should eq(1)
 
-      # 静默丢事件：直接落库不发事件，靠周期对账按游标补齐
+      # 空闲 2 秒（远大于 500ms 读超时）：仍应存活——读超时不是断开
+      select
+      when code = result.receive
+        fail "空闲期间界面自行退出（退出码 #{code}）"
+      when timeout 2.seconds
+        nil
+      end
+
+      input.print "q"
+      input.flush
+      select
+      when code = result.receive
+        code.should eq(0)
+      when timeout 10.seconds
+        fail "q 未在 10 秒内退出"
+      end
+    end
+
+    it "静默丢事件（只落库不广播）靠周期对账补齐，且不重复渲染" do
+      dir = gateway_tmp_dir("tui-app-reconcile")
+      provider = TuiAppProvider.new("fake/chat", "对账回复")
+      gateway = ::Sebas::Platform::CLI::Gateway.new(tui_app_config, dir) { |_agent, _key| provider }
+      gateway.run
+      session = tui_app_session
+      gateway.store.append_transcript(session, "user", "起点")
+
+      result, input, output = start_tui_app(gateway.ipc.discovery_path.to_s,
+        200.milliseconds, 5.seconds)
+      wait_for(15.seconds) { output.to_s.includes?("[user] 起点") }
+
       gateway.store.db.exec(
         "INSERT INTO transcripts (session_key, role, content, created_at) VALUES (?, ?, ?, ?)",
         session, "agent", "静默补齐", Time.utc.to_rfc3339)
       wait_for(15.seconds) { output.to_s.includes?("[agent] 静默补齐") }
+
       # 每次重绘输出整帧；只检查最后一帧，确认补偿后不重复渲染
       last_frame = output.to_s.split("\e[H\e[2J").last
-      last_frame.scan("[agent] 界面回复").size.should eq(1)
       last_frame.scan("[agent] 静默补齐").size.should eq(1)
 
-      input_writer.print "q"
-      input_writer.flush
-      exit_code = result.receive
-      exit_code.should eq(0)
+      input.print "q"
+      input.flush
+      select
+      when code = result.receive
+        code.should eq(0)
+      when timeout 10.seconds
+        fail "q 未在 10 秒内退出"
+      end
     end
   end
 end

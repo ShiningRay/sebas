@@ -72,7 +72,7 @@ describe "TUI 状态模型（M6.5-WP5 #268）" do
     state.selected_peer.should eq("operator")
   end
 
-  it "transcript.appended：连续游标追加、跳号报 Gap、重复与非当前会话忽略" do
+  it "transcript.appended：游标递增即追加、跳号报 Gap（全局自增，跨会话 id 不连续是常态）、重复与非当前会话忽略" do
     state = Sebas::Admin::TUI::ConsoleState.new
     state.sessions = [tui_entry("agent:main:local:tui:a"), tui_entry("agent:main:local:tui:b")]
     state.select("agent:main:local:tui:a")
@@ -82,8 +82,10 @@ describe "TUI 状态模型（M6.5-WP5 #268）" do
     state.apply_appended("agent:main:local:tui:a", tui_payload(2, "agent", "yo")).applied?.should be_true
     state.cursor.should eq(2_i64)
     state.apply_appended("agent:main:local:tui:a", tui_payload(2)).ignored?.should be_true
+    # 5 与 2 之间夹着别的会话的记录：仍然追加，同时报告 Gap 让调用方对账兜底
     state.apply_appended("agent:main:local:tui:a", tui_payload(5)).gap?.should be_true
-    state.entries.map(&.cursor).should eq([1_i64, 2_i64])
+    state.cursor.should eq(5_i64)
+    state.entries.map(&.cursor).should eq([1_i64, 2_i64, 5_i64])
   end
 
   it "对账按游标去重并推进游标（补齐断档、不重复渲染）" do

@@ -56,11 +56,13 @@ module Sebas
         end
 
         # 会话列表按 last_active_at 倒序（服务端已排序，这里再排一次防止拼接来源顺序漂移；
-        # 时间戳相同时按 session_key 倒序兜底，保证渲染顺序稳定）。
+        # 时间戳相同时按 session_key 升序兜底，保证渲染顺序稳定）。
         # 选中项按 session_key 保持，避免刷新时跳走。
         def sessions=(list : Array(SessionEntry)) : Nil
-          sorted = list.sort_by { |entry| {entry.last_active_at, entry.session_key} }
-          sorted.reverse!
+          sorted = list.sort do |left, right|
+            by_time = right.last_active_at <=> left.last_active_at
+            by_time.zero? ? left.session_key <=> right.session_key : by_time
+          end
           @sessions = sorted
           if @selected_key.nil? || !@sessions.any? { |entry| entry.session_key == @selected_key }
             @selected_key = @sessions.first?.try(&.session_key)
@@ -116,21 +118,21 @@ module Sebas
           @cursor = 0_i64
         end
 
-        # transcript.appended 增量：只接受当前会话；id 必须连续（断档交由对账补齐）。
+        # transcript.appended 增量：只接受当前会话；`transcripts.id` 是**全局**自增，
+        # 因此同一会话相邻两条记录的 id 通常不连续——不能用 `id == cursor + 1` 判「连续」。
+        # 规则：id <= cursor 视为重复（Ignored）；id 更大则追加，并顺带报告 Gap
+        # （说明中间夹着别的会话的记录，可能有本会话的事件被丢弃，交由 after_cursor 对账兜底）。
         def apply_appended(session_key : String, payload : Hash(String, JSON::Any)) : AppendResult
           return AppendResult::Ignored if @selected_key.nil? || session_key != @selected_key
           id = payload["cursor"]?.try(&.as_i64?) || 0_i64
           return AppendResult::Ignored if id <= @cursor
           entry = TranscriptEntry.new(id, payload["role"]?.try(&.as_s?) || "agent",
             payload["content"]?.try(&.as_s?) || "")
-          if id == @cursor + 1
-            @entries << entry
-            @entries.shift if @entries.size > MAX_ENTRIES
-            @cursor = id
-            AppendResult::Applied
-          else
-            AppendResult::Gap
-          end
+          previous = @cursor
+          @entries << entry
+          @entries.shift if @entries.size > MAX_ENTRIES
+          @cursor = id
+          id == previous + 1 ? AppendResult::Applied : AppendResult::Gap
         end
 
         # 对账结果合并：按 cursor 去重后升序拼接（重拉到的历史可能包含已渲染部分）。

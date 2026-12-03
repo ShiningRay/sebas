@@ -24,6 +24,7 @@ module Sebas
         RECONCILE_INTERVAL = 5.seconds
         PAGE_LINES         =  10
         HISTORY_LIMIT      = 200
+        QUERY_TIMEOUT      = 2.seconds
 
         alias Frame = Hash(String, JSON::Any)
 
@@ -40,14 +41,25 @@ module Sebas
 
           private def read_loop : Nil
             loop do
-              line = @client.read_line_raw
+              line =
+                begin
+                  @client.read_line_raw
+                rescue IO::TimeoutError
+                  # 空闲超时不是断开：继续等下一帧（否则界面会在静默 10 秒后自退）
+                  next
+                end
               break if line.nil?
               data = JSON.parse(line).as_h?
               next if data.nil?
               id = data["id"]?.try(&.as_s?)
               channel = id ? @mutex.synchronize { @responses[id]? } : nil
               if channel
-                channel.send(data)
+                begin
+                  channel.send(data)
+                rescue ::Exception
+                  # 等待方已超时离场并关闭 channel：丢弃这一帧即可
+                  nil
+                end
               elsif data["type"]?.try(&.as_s?).try(&.starts_with?("event."))
                 select
                 when events.send(data)
@@ -56,6 +68,8 @@ module Sebas
                 end
               end
             end
+          rescue ::Exception
+            nil
           ensure
             pending = @mutex.synchronize do
               copy = @responses.each_value.to_a
@@ -94,14 +108,32 @@ module Sebas
           end
         end
 
+        # 视口尺寸（终端可缩放：未显式指定宽高时每个 tick 重新探测）
+        class Viewport
+          property columns : Int32
+          property rows : Int32
+
+          def initialize(@columns : Int32, @rows : Int32, @fixed : Bool)
+          end
+
+          def refresh(stdout : IO) : Nil
+            return if @fixed
+            size = Terminal.size(stdout)
+            @columns = size.width
+            @rows = size.height
+          end
+        end
+
         def run(discovery_path : String, stdin : IO = STDIN, stdout : IO = STDOUT,
                 width : Int32? = nil, height : Int32? = nil,
-                reconcile_interval : Time::Span = RECONCILE_INTERVAL) : Int32
-          client = Client.new(discovery_path)
+                reconcile_interval : Time::Span = RECONCILE_INTERVAL,
+                session_key : String? = nil,
+                client_timeout : Time::Span = 10.seconds) : Int32
+          client = Client.new(discovery_path, client_timeout)
           state = ConsoleState.new
           size = Terminal.size(stdout)
-          columns = width || size.width
-          rows = height || size.height
+          viewport = Viewport.new(width || size.width, height || size.height,
+            !width.nil? && !height.nil?)
           raw = Terminal.enter_raw(stdin, stdout)
           begin
             ack = client.handshake
@@ -110,19 +142,22 @@ module Sebas
               return 1
             end
             pump = Pump.new(client)
-            pump.request("events.subscribe")
+            pump.request("events.subscribe", timeout: QUERY_TIMEOUT)
 
+            # 预登记目标会话（CLI #270 会把 --session 传进来）：只 touch 会话行，不写 transcript
+            ensure_session(pump, state, session_key) if session_key
             refresh_sessions(pump, state)
+            state.select(session_key) if session_key
             load_history(pump, state)
 
             # 原始字节 reader fiber：raw 模式下每按一个键就有字节可读
             key_events = start_key_reader(stdin)
             ticker = start_ticker(reconcile_interval)
 
-            draw(stdout, state, columns, rows)
+            draw(stdout, state, viewport.columns, viewport.rows)
             looping = true
             while looping
-              looping = step(pump, state, key_events, ticker, stdout, columns, rows)
+              looping = step(pump, state, key_events, ticker, stdout, viewport)
             end
             0
           ensure
@@ -172,21 +207,23 @@ module Sebas
 
         # 一轮 select：事件帧 / 键事件 / 周期 tick。返回 false 表示退出。
         private def step(pump : Pump, state : ConsoleState, keys : Channel(Keys::KeyEvent?),
-                         ticker : Channel(Nil), stdout : IO, columns : Int32, rows : Int32) : Bool
+                         ticker : Channel(Nil), stdout : IO, viewport : Viewport) : Bool
           select
           when frame = pump.events.receive?
             return false if frame.nil?
             reconcile(pump, state) if handle_event(state, frame) == :gap
-            draw(stdout, state, columns, rows)
+            draw(stdout, state, viewport.columns, viewport.rows)
             true
           when event = keys.receive?
             return false if event.nil?
             looping = apply_key(event, pump, state)
-            draw(stdout, state, columns, rows) if looping
+            draw(stdout, state, viewport.columns, viewport.rows) if looping
             looping
           when ticker.receive
+            viewport.refresh(stdout)
+            refresh_sessions(pump, state)
             reconcile(pump, state)
-            draw(stdout, state, columns, rows)
+            draw(stdout, state, viewport.columns, viewport.rows)
             true
           end
         end
@@ -209,7 +246,7 @@ module Sebas
         # ---- 数据加载 ----
 
         private def refresh_sessions(pump : Pump, state : ConsoleState) : Nil
-          response = pump.request("sessions.list")
+          response = pump.request("sessions.list", timeout: QUERY_TIMEOUT)
           keys = response.try(&.["payload"]?).try(&.["sessions"]?).try(&.as_a?)
           return if keys.nil?
           entries = keys.compact_map do |value|
@@ -218,6 +255,15 @@ module Sebas
             SessionEntry.new(key, ConsoleState.label_for(key), kind_of(key), "active", "")
           end
           state.sessions = entries
+        end
+
+        # `sessions.ensure`：预登记空历史 TUI 会话（只 touch 会话行，不写 transcript、不触发 turn）
+        private def ensure_session(pump : Pump, state : ConsoleState, session_key : String) : Nil
+          response = pump.request("sessions.ensure", {"session_key" => JSON::Any.new(session_key)},
+            timeout: QUERY_TIMEOUT)
+          return if response.try(&.["ok"]?).try(&.as_bool?) == true
+          message = response.try(&.["error"]?).try(&.as_s?) || "会话预登记失败"
+          state.status = message
         end
 
         private def kind_of(session_key : String) : String
@@ -246,7 +292,7 @@ module Sebas
                                  after_cursor : Int64?) : Array(TranscriptEntry)
           fields = {"session_key" => JSON::Any.new(session_key)} of String => JSON::Any
           fields["after_cursor"] = JSON::Any.new(after_cursor) if after_cursor
-          response = pump.request("sessions.read", fields)
+          response = pump.request("sessions.read", fields, timeout: QUERY_TIMEOUT)
           raw_entries = response.try(&.["payload"]?).try(&.["entries"]?).try(&.as_a?)
           return [] of TranscriptEntry if raw_entries.nil?
           raw_entries.compact_map do |value|
@@ -324,8 +370,8 @@ module Sebas
         private def handle_char_key(event : Keys::KeyEvent, state : ConsoleState) : Symbol
           char = event.char
           return :none if char.nil?
-          # 输入框为空时单按 q 退出（有内容时 q 是普通字符）
-          return :quit if char == 'q' && state.input.empty? && !state.readonly?
+          # 输入框为空时单按 q 退出；只读会话也要能退出（否则 raw 模式下没有别的出口）
+          return :quit if char == 'q' && state.input.empty?
           state.insert_text(char.to_s)
           :none
         end
@@ -375,7 +421,7 @@ module Sebas
             "peer"                 => JSON::Any.new(peer),
             "content"              => JSON::Any.new(content),
           } of String => JSON::Any
-          response = pump.request("tui.input", fields)
+          response = pump.request("tui.input", fields, timeout: QUERY_TIMEOUT)
           if response.try(&.["ok"]?).try(&.as_bool?) == true
             state.status = "已发送 #{submission_id}"
           else

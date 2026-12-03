@@ -30,17 +30,29 @@ module Sebas
           rows.map { |row| pad(truncate(row, width), width) }
         end
 
-        # 带 ANSI 的整帧：清屏 + 光标归位 + 逐行定位。
+        # 带 ANSI 的整帧：清屏 + 光标归位 + 逐行定位，最后把光标放回输入行的 caret 处。
         def frame(state : ConsoleState, width : Int32, height : Int32) : String
           rendered = lines(state, width, height)
+          row, column = cursor_position(state, width, height)
           String.build do |io|
             io << "\e[H\e[2J"
-            rendered.each_with_index do |row, index|
-              io << "\e[" << (index + 1) << ";1H" << row
+            rendered.each_with_index do |text, index|
+              io << "\e[" << (index + 1) << ";1H" << text
             end
-            # 光标停在输入行（含 caret 列）
-            io << "\e[" << (rendered.size - 1) << ";1H"
+            io << "\e[" << row << ';' << column << 'H'
           end
+        end
+
+        # 输入行在整帧中的位置（1 基行列）：行 = 高度 - 2，列 = 提示符宽度 + caret 显示宽度
+        def cursor_position(state : ConsoleState, width : Int32, height : Int32) : Tuple(Int32, Int32)
+          height = height.clamp(8, 200)
+          width = width.clamp(MIN_WIDTH, 400)
+          row = height - 2
+          prompt = state.readonly? ? 2 : 2 # "> " 与 "  只读：" 都从第 2 列后开始写字
+          caret = state.caret.clamp(0, state.input.size)
+          typing = state.input[0, caret]? || ""
+          column = (prompt + display_width(typing)).clamp(1, width)
+          {row, column}
         end
 
         private def header(state : ConsoleState, width : Int32) : String
@@ -115,9 +127,22 @@ module Sebas
           rows << "─" * width
           prompt = state.readonly? ? "  只读：" : "> "
           rows << truncate("#{prompt}#{state.input}", width)
-          hints = state.readonly? ? " 选中 TUI 会话后可输入" : " Enter 发送 · Ctrl-C 清空 · q 退出 · ↑↓ 选会话 · PgUp/PgDn 翻页"
-          rows << truncate(hints, width)
+          rows << truncate(hint_row(state), width)
           rows
+        end
+
+        # Ctrl-E 打开事件尾栏时把最近一条事件显示在提示行，否则显示键位提示
+        private def hint_row(state : ConsoleState) : String
+          if state.show_events?
+            latest = state.events.last?
+            return " 事件尾栏：暂无事件（Ctrl-E 收起）" if latest.nil?
+            return " 事件尾栏：#{latest}（Ctrl-E 收起）"
+          end
+          if state.readonly?
+            " 选中 TUI 会话后可输入 · q 退出"
+          else
+            " Enter 发送 · Ctrl-C 清空 · q 退出 · ↑↓ 选会话 · PgUp/PgDn 翻页"
+          end
         end
 
         private def status_row(state : ConsoleState, width : Int32) : String
@@ -146,19 +171,19 @@ module Sebas
         end
 
         def truncate(text : String, width : Int32) : String
-          return text if width <= 0
-          return "" if text.empty?
-          width = width - 1
+          return "" if width <= 0
+          return text if display_width(text) <= width
+          limit = width - 1 # 留一列给省略号
           builder = String.build do |io|
             used = 0
             text.each_char do |char|
               size = char_width(char)
-              break if used + size > width
+              break if used + size > limit
               io << char
               used += size
             end
           end
-          display_width(text) > width ? "#{builder}…" : text
+          "#{builder}…"
         end
 
         def pad(text : String, width : Int32) : String

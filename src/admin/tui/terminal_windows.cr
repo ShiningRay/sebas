@@ -24,6 +24,47 @@
           @@saved_input_mode : UInt32? = nil
           @@saved_output_mode : UInt32? = nil
 
+          # GetConsoleScreenBufferInfo 未在 Crystal 自带 LibC 里声明，这里只补它需要的
+          # 结构体与函数（不重复声明已有的 GetStdHandle / GetConsoleMode / SetConsoleMode）。
+          lib ConsoleInfo
+            struct Coord
+              x : Int16
+              y : Int16
+            end
+
+            struct SmallRect
+              left : Int16
+              top : Int16
+              right : Int16
+              bottom : Int16
+            end
+
+            struct ScreenBufferInfo
+              size : Coord
+              cursor_position : Coord
+              attributes : UInt16
+              window : SmallRect
+              maximum_window_size : Coord
+            end
+
+            fun GetConsoleScreenBufferInfo(h_console : ::LibC::HANDLE,
+                                           info : ScreenBufferInfo*) : ::LibC::BOOL
+          end
+
+          # 控制台窗口尺寸（列, 行）；拿不到返回 nil
+          private def windows_size : Tuple(Int32, Int32)?
+            output = ::LibC.GetStdHandle(::LibC::STD_OUTPUT_HANDLE)
+            return nil if output.null?
+            info = ConsoleInfo::ScreenBufferInfo.new
+            return nil if ConsoleInfo.GetConsoleScreenBufferInfo(output, pointerof(info)) == 0
+            cols = info.window.right.to_i32 - info.window.left.to_i32 + 1
+            rows = info.window.bottom.to_i32 - info.window.top.to_i32 + 1
+            return nil if cols <= 0 || rows <= 0
+            {cols, rows}
+          rescue ::Exception
+            nil
+          end
+
           private def raw_enter : Bool
             input = ::LibC.GetStdHandle(::LibC::STD_INPUT_HANDLE)
             output = ::LibC.GetStdHandle(::LibC::STD_OUTPUT_HANDLE)

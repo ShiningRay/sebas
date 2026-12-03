@@ -15,7 +15,9 @@ module Sebas
 
         record Size, width : Int32, height : Int32
 
-        # 尺寸优先级：显式参数 > 环境变量 > 默认值（spec 通过参数固定，避免机器差异）。
+        # 尺寸优先级：显式参数 > 环境变量 > 终端/子进程探测 > 默认值。
+        # 注意 Crystal 1.22 的 IO::FileDescriptor 没有 winsize，POSIX 走 `stty size`，
+        # Windows 走 terminal_windows.cr 的 GetConsoleScreenBufferInfo。
         def size(stdout : IO) : Size
           width = env_int("COLUMNS") || tty_width(stdout) || DEFAULT_WIDTH
           height = env_int("LINES") || tty_height(stdout) || DEFAULT_HEIGHT
@@ -57,14 +59,25 @@ module Sebas
           false
         end
 
+        # 终端尺寸（列数）探测；探测不到返回 nil（调用方落回默认值）
         private def tty_width(io : IO) : Int32?
-          io.is_a?(IO::FileDescriptor) ? io.winsize[1] : nil
+          return unless stdout_tty?(io)
+          {% if flag?(:windows) %}
+            windows_size.try(&.[0])
+          {% else %}
+            stty_size.try(&.[1])
+          {% end %}
         rescue ::Exception
           nil
         end
 
         private def tty_height(io : IO) : Int32?
-          io.is_a?(IO::FileDescriptor) ? io.winsize[0] : nil
+          return unless stdout_tty?(io)
+          {% if flag?(:windows) %}
+            windows_size.try(&.[1])
+          {% else %}
+            stty_size.try(&.[0])
+          {% end %}
         rescue ::Exception
           nil
         end
@@ -72,6 +85,22 @@ module Sebas
         {% if flag?(:windows) %}
           # 实现在 terminal_windows.cr（仓库约定：Windows-only FFI 独立文件）
         {% else %}
+          # `stty size` 输出 "rows cols"；仅在连通终端时调用
+          private def stty_size : Tuple(Int32, Int32)?
+            output = IO::Memory.new
+            status = Process.run("stty", ["size"], output: output,
+              error: Process::Redirect::Close)
+            return nil unless status.success?
+            parts = output.to_s.strip.split(' ')
+            return nil unless parts.size == 2
+            rows = parts[0].to_i?
+            cols = parts[1].to_i?
+            return nil if rows.nil? || cols.nil?
+            {rows, cols}
+          rescue ::Exception
+            nil
+          end
+
           private def raw_enter : Bool
             status = Process.run("stty", ["raw", "-echo"], input: Process::Redirect::Inherit,
               output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)

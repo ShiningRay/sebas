@@ -63,13 +63,13 @@ module Sebas
           nil
         end
 
-        # 原始行读取（事件流渲染用）；断开/超时返回 nil
-        def read_line_raw : String?
+        # 原始行读取（Pump 单读者用）：超时抛 IO::TimeoutError（调用方重试），
+        # 对端关闭返回 nil。两者不能混为一谈——超时被当成断开会让界面在空闲 10 秒后自退。
+        def read_line_raw(timeout : Time::Span = @read_timeout) : String?
+          @io.read_timeout = timeout
           line = @io.gets
           return if line.nil?
           line.chomp
-        rescue ::Exception
-          nil
         end
 
         def close : Nil

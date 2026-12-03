@@ -99,7 +99,15 @@ module Sebas
             end
           end
 
-          # ESC 序列：`[A/B/C/D` 方向键、`[5~/[6~` 翻页、`[H/[F/[1~/[4~` Home/End、`[3~` Delete。
+          # 转义序列缓冲上限：真实序列最长 16 字节左右，超出说明是杂散字节，
+          # 直接丢弃避免缓冲区无限增长（曾因未消费字节导致 OOM）。
+          MAX_SEQUENCE = 32
+
+          # ESC 序列：
+          # - `ESC [ <参数> <终结符>`（CSI）：终结符在 0x40..0x7E，参数可为空；
+          # - `ESC O <终结符>`（SS3）：如 `O H`；
+          # 终结符按语义映射，`~` 形式再看第一个数字参数（`1;5A` 这类修饰组合也走同一解析，
+          # 不能无条件等 `~`，否则后续按键会被永久吞掉）。
           private def escape_event : KeyEvent?
             if @buffer.size == 1
               @buffer.shift
@@ -111,21 +119,40 @@ module Sebas
               @buffer.shift
               return Keys.key(Kind::Escape)
             end
-            # 需要至少 3 字节才能判定；不足时等待更多输入
-            return if @buffer.size < 3
-            third = @buffer[2]
-            return numbered_sequence if third >= 0x30_u8 && third <= 0x39_u8 # 数字参数，如 `[5~`
-            @buffer.shift(3)
-            Keys.key(key_for(third))
+
+            final_index = first_final_index
+            if final_index.nil?
+              # 序列未完成：等更多字节；但缓冲超限说明永远等不到终结符
+              if @buffer.size > MAX_SEQUENCE
+                @buffer.clear
+                return Keys.key(Kind::Unknown)
+              end
+              return
+            end
+
+            final = @buffer[final_index]
+            params = @buffer[2...final_index].map(&.unsafe_chr).join
+            @buffer.shift(final_index + 1)
+            Keys.key(sequence_key(params, final))
           end
 
-          # `[<数字>~` 形式：等 '~' 到齐后按数字取语义键
-          private def numbered_sequence : KeyEvent?
-            index = @buffer.index(0x7E_u8) # '~'
-            return if index.nil?           # 序列未完成
-            code = @buffer[2...index].map(&.unsafe_chr).join
-            @buffer.shift(index + 1)
-            numeric_sequence(code)
+          # 从下标 2 起找 CSI 终结符（0x40..0x7E）；没有则返回 nil
+          private def first_final_index : Int32?
+            index = 2
+            while index < @buffer.size
+              byte = @buffer[index]
+              return index if byte >= 0x40_u8 && byte <= 0x7E_u8
+              index += 1
+            end
+            nil
+          end
+
+          # 终结符 + 第一个数字参数 → 语义键
+          private def sequence_key(params : String, final : UInt8) : Kind
+            if final == 0x7E_u8 # '~'
+              return numeric_sequence(params.split(';').first? || "")
+            end
+            key_for(final)
           end
 
           private def key_for(third : UInt8) : Kind
@@ -140,15 +167,14 @@ module Sebas
             end
           end
 
-          private def numeric_sequence(code : String) : KeyEvent
+          private def numeric_sequence(code : String) : Kind
             case code
-            when "1", "7" then Keys.key(Kind::Home)
-            when "2"      then Keys.key(Kind::Unknown)
-            when "3"      then Keys.key(Kind::Delete)
-            when "4", "8" then Keys.key(Kind::End)
-            when "5"      then Keys.key(Kind::PageUp)
-            when "6"      then Keys.key(Kind::PageDown)
-            else               Keys.key(Kind::Unknown)
+            when "1", "7" then Kind::Home
+            when "3"      then Kind::Delete
+            when "4", "8" then Kind::End
+            when "5"      then Kind::PageUp
+            when "6"      then Kind::PageDown
+            else               Kind::Unknown
             end
           end
 
