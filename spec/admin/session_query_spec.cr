@@ -153,6 +153,27 @@ module Sebas
       FileUtils.rm_rf(dir) if dir
     end
 
+    it "条目字段非字符串 → 判损坏报错，不静默补空串（#502）" do
+      dir = Path[Dir.tempdir, "sebas-archive-spec", Random::Secure.hex(4)]
+      FileUtils.mkdir_p(dir)
+      malformed = dir / "malformed.json"
+      File.write(malformed, %([{"role": 1, "content": null}]))
+      ex = expect_raises(ArchiveUnavailable) { Archive.replay(malformed.to_s, dir) }
+      ex.message.to_s.should contain("missing or corrupted")
+    ensure
+      FileUtils.rm_rf(dir) if dir
+    end
+
+    it "条目缺 created_at → 同样判损坏报错（#502）" do
+      dir = Path[Dir.tempdir, "sebas-archive-spec", Random::Secure.hex(4)]
+      FileUtils.mkdir_p(dir)
+      incomplete = dir / "incomplete.json"
+      File.write(incomplete, %([{"role": "user", "content": "no timestamp"}]))
+      expect_raises(ArchiveUnavailable) { Archive.replay(incomplete.to_s, dir) }
+    ensure
+      FileUtils.rm_rf(dir) if dir
+    end
+
     it "`..` 越界路径被拒（CWE-22）" do
       base = Path[Dir.tempdir, "sebas-archive-spec", Random::Secure.hex(4)]
       outside = Path[Dir.tempdir, "sebas-archive-spec", "#{Random::Secure.hex(4)}.json"]

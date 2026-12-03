@@ -319,6 +319,15 @@ module Sebas
         archived = client.request("sessions.list", {"status" => JSON::Any.new("archived")}).should_not be_nil
         archived["payload"]["sessions"].as_a.map(&.as_s).should eq(["s-archived"])
 
+        # 排除式 status 不得静默带出 archived——archived 仍须显式点名（#502）
+        excl_dormant = client.request("sessions.list", {"status" => JSON::Any.new("!dormant")}).should_not be_nil
+        excl_dormant["payload"]["sessions"].as_a.map(&.as_s).sort!.should eq(
+          %w[s-fork-active s-main-active])
+
+        excl_archived = client.request("sessions.list", {"status" => JSON::Any.new("!archived")}).should_not be_nil
+        excl_archived["payload"]["sessions"].as_a.map(&.as_s).sort!.should eq(
+          %w[s-fork-active s-main-active s-main-dormant])
+
         # 主区表达式：status=active,dormant 且 kind=!fork_child
         main_area = client.request("sessions.list", {
           "status" => JSON::Any.new("active,dormant"),

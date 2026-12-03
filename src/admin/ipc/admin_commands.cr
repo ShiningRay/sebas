@@ -258,9 +258,12 @@ module Sebas
           rescue ex : ArgumentError
             return error_response(frame.id, ex.message.to_s)
           end
-          # `*`（或只给排除项）意味着「不限」：includes 为 nil 与「参数没传」是两回事，
-          # 只有后者才落回默认的 active+dormant。
-          statuses = status_filter ? status_filter.includes : SESSION_LIST_DEFAULT_STATUSES
+          # 解析式过滤到查询状态的收敛（#502 review 发现）：
+          # - 未传 status → 缺省 active+dormant；
+          # - 显式 `*`（includes=nil 且无排除项）→ 不限（含 archived）；
+          # - 只给排除项（如 `status=!dormant`）→ 从缺省 active+dormant 出发
+          #   减集——archived 仍必须显式点名，不得经排除表达式被静默带出。
+          statuses = resolve_session_statuses(status_filter)
           keys = @store.session_query_rows(
             statuses: statuses,
             excluded_statuses: status_filter.try(&.excludes),
@@ -268,6 +271,14 @@ module Sebas
             excluded_kinds: kind_filter.try(&.excludes),
           ).map { |row| JSON::Any.new(row.session_key) }
           ok_response(frame.id, {"sessions" => JSON::Any.new(keys)})
+        end
+
+        private def resolve_session_statuses(filter : ::Sebas::Admin::IPC::SessionFilter?) : Array(String)?
+          return SESSION_LIST_DEFAULT_STATUSES unless filter
+          return filter.includes if filter.includes
+          # 显式 `*` = 不限（含 archived）
+          return if filter.excludes.empty?
+          SESSION_LIST_DEFAULT_STATUSES.reject { |status| filter.excludes.includes?(status) }
         end
 
         # 归档会话（archived_path 非空）从 GC 导出的 JSON 全量回放：
