@@ -140,13 +140,15 @@ module Sebas
 
     # M6.5-WP2 #265：审批事件双向（requested / decided）。
     # 反向断言「锁内无 publish」：sink 里调用 pending_requests 会重入 @mutex；
-    # Crystal 的 Mutex 不可重入，若实现把 sink 放进临界区，这里会直接死锁而非变绿。
+    # Crystal 1.22 的 Mutex 是 checked Sync::Mutex，同 fiber 重入抛
+    # `Sync::Error::Deadlock`（不是挂起死等），所以把 sink 挪进临界区时这里
+    # 会以异常/超时失败而不是变绿。
     it "emits approval.requested/decided outside the mutex (#265)" do
       store = approval_tmp_store
       center = ::Sebas::Orchestration::Approvals::Center.new(store)
       seen = [] of {String, Hash(String, JSON::Any)}
       center.on_event = ->(kind : String, payload : Hash(String, JSON::Any)) do
-        # 锁外证据：能同步取到 pending 快照（锁内调用会死锁）
+        # 锁外证据：能同步取到 pending 快照（锁内重入会抛 Sync::Error::Deadlock）
         pending_ids = center.pending_requests.map(&.id)
         payload["pending_ids"] = JSON::Any.new(pending_ids.map { |id| JSON::Any.new(id) })
         seen << {kind, payload}
@@ -230,6 +232,55 @@ module Sebas
       center.approve(request_id, "boss").should be_false
       seen.should contain("approval.requested")
       seen.should contain("approval.decided")
+      store.close
+    end
+
+    # #515 review 应修 3：deadline 竞态下返回值得与 memo/事件一致。
+    # 操作员在 deadline 前批准（decide 接受并已广播 approved=true），等待侧醒来时
+    # 已过 deadline——旧实现直接 deny，导致 memo/事件说批准、request 返回拒绝。
+    it "returns the accepted decision when approval lands just before the deadline (#265)" do
+      store = approval_tmp_store
+      center = ::Sebas::Orchestration::Approvals::Center.new(store)
+      seen = [] of {String, Hash(String, JSON::Any)}
+      center.on_event = ->(kind : String, payload : Hash(String, JSON::Any)) do
+        seen << {kind, payload}
+      end
+      virtual = Time.utc(2026, 12, 1, 0, 0, 0)
+      ::Sebas::Orchestration::Approvals.clock = -> { virtual }
+
+      done = Channel(::Sebas::Orchestration::Approvals::Decision).new
+      spawn do
+        done.send(center.request("memory.save", %({"key": "race"}), "run:race", false, "manual", timeout_seconds: 1))
+      end
+      wait_deadline = Time.instant + 5.seconds
+      request_id = nil.as(String?)
+      while Time.instant < wait_deadline
+        if (pending = center.pending_requests).size == 1
+          request_id = pending.first.id
+          break
+        end
+        sleep 20.milliseconds
+      end
+      id = request_id.should_not be_nil
+      # 同一 fiber 内连续完成「批准 + 时钟越过 deadline」：等待侧下一次醒来时
+      # 已过 deadline，必然走超时分支（approve 不 yield，故这里不存在观察窗口）
+      center.approve(id, "boss").should be_true
+      jump = virtual + 2.seconds
+      ::Sebas::Orchestration::Approvals.clock = -> { jump }
+
+      decision = nil.as(::Sebas::Orchestration::Approvals::Decision?)
+      select
+      when d = done.receive
+        decision = d
+      when timeout 5.seconds
+        fail "approval did not return"
+      end
+      result = decision.should_not be_nil
+      result.approved.should be_true
+      result.reason.should contain("approved by boss")
+      decided = seen.select { |kind, _| kind == "approval.decided" }
+      decided.size.should eq(1)
+      decided.first[1]["approved"].as_bool.should be_true
       store.close
     end
   end

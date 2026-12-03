@@ -302,8 +302,9 @@ module Sebas
           after_cursor = frame.field("after_cursor")
           cursor : Int64? = nil
           if after_cursor
-            raw = after_cursor.raw
-            parsed = raw.as?(Int64) || raw.as?(Int32).try(&.to_i64)
+            # JSON 整数在 Crystal 一律解析为 Int64（`JSON::Any::Type` 无 Int32），
+            # 故只认 Int64；其它类型/负数一律拒绝，不静默退化成全量。
+            parsed = after_cursor.raw.as?(Int64)
             return error_response(frame.id, "after_cursor must be a non-negative integer") unless parsed && parsed >= 0
             cursor = parsed
           end

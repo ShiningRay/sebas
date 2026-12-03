@@ -50,8 +50,9 @@ module Sebas
 
         # 审批事件出口（M6.5-WP2 #265）：approval.requested / approval.decided。
         # 载荷编码留给组合根（Admin::IPC.event_line）；nil = 未装配。
-        # 契约：**不得在 @mutex 临界区内调用 sink**——Mutex 不可重入，sink 里
-        # 若再查 pending_requests 就会直接死锁。
+        # 契约：**不得在 @mutex 临界区内调用 sink**——Crystal 1.22 的 Mutex 是
+        # checked Sync::Mutex，同一 fiber 重入抛 `Sync::Error::Deadlock`
+        # （stdlib sync/mutex.cr），sink 里若再查 pending_requests 即失败退出。
         property on_event : Proc(String, Hash(String, JSON::Any), Nil)? = nil
 
         def initialize(@store : ::Sebas::Platform::Store::Store? = nil)
@@ -91,6 +92,12 @@ module Sebas
 
           # 等待人工决定直到 deadline；超时 deny（fail-closed）
           wait_decision = wait_for_decision(request_id, deadline)
+          # deadline 竞态收敛：#515 review 指出，操作员可能在 deadline 前一刻
+          # approve —— decide 已接受（写 memo + 广播 approved=true），但等待侧
+          # 醒来时已过 deadline 返回 nil，于是 request 返回 deny，与 memo/事件
+          # 相反。此处再读一次 memo：此时存在的决策一定是在 deadline 之前被
+          # decide 接受的（decide 对过期决策不写 memo），故不破坏 fail-closed。
+          wait_decision ||= memo_decision(request_id)
           decision = wait_decision || begin
             Log.warn { "approval timeout -> deny (fail-closed): #{request_id}" }
             Decision.new(false, "timeout deny (fail-closed)")
@@ -199,14 +206,21 @@ module Sebas
         # 等待人工决定：轮询决策 memo；deadline 后返回 nil（调用方 deny fail-closed）
         private def wait_for_decision(request_id : String, deadline : Time) : Decision?
           while Approvals.now < deadline
-            memo = @store.try(&.memo_get(memo_key(request_id)))
-            if memo
+            decision = memo_decision(request_id)
+            if decision
               @mutex.synchronize { @pending.delete(request_id) }
-              return Decision.new(memo.starts_with?("approved"), memo)
+              return decision
             end
             sleep 50.milliseconds
           end
           nil
+        end
+
+        # 读决策 memo（first-write-wins）：存在即已有终态，直接映射成 Decision
+        private def memo_decision(request_id : String) : Decision?
+          memo = @store.try(&.memo_get(memo_key(request_id)))
+          return unless memo
+          Decision.new(memo.starts_with?("approved"), memo)
         end
       end
     end
