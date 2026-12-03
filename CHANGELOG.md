@@ -5,6 +5,7 @@
 
 ## [Unreleased]
 
+- **对话式 TUI 提案定稿**（M6.5-WP1b，[#507](https://github.com/ShiningRay/sebas/issues/507)）：`docs/design/proposals/tui-conversational-console.md` 状态行由「Proposal（待评审）」转 accepted-design 并补修订记录；§9 三处「需回写」改为指向 §11；新增 §11「契约回写记录」逐条对齐 09 §9.2 帧契约与 caps `tui.subscribe`、05 §5.1 渠道枚举含 `tui`、14 M6.5 验收条目，并登记 `tui.submissions.get` / `tui.admission` 未在原回写清单单列的偏差；§8 验收项留待 M6.5-WP7 端到端验收打勾。纯文档。(#507)
 - **对话式 TUI 契约回写**（M6.5-WP1，[#264](https://github.com/ShiningRay/sebas/issues/264)）：`spec/05-multi-account.md` §5.1 补 `channel_type` 枚举（`email` / `wecom` / `lark` / `telegram` / `tui`），写明 `tui` 无外部适配器与凭据、走本机 NDJSON over IPC 并复用 binding → scheduler → pool 全链路与审批闸、审计 ledger、幂等三件套；`09-admin-protocol.md` §9.2 的 TUI 对话帧与 `14-roadmap.md` M6.5 验收条目经逐条比对确认无缺口；提案正文的状态定稿与回写记录因 Proposal 文档作者门禁（仅 Maintainer/Scribe）不在本 PR 内改。(#506)
 - **Join 事务提交即归档分身会话**（M6.7-WP1，[#410](https://github.com/ShiningRay/sebas/issues/410)）：`Store#write_join_report` 增 `fork_id` / `member_session_keys` 形参，归档并进同一事务（成员会话键先 `ON CONFLICT DO NOTHING` 补行、再 `UPDATE sessions SET status = 'archived' WHERE fork_id = ? AND kind = 'fork_child'`），settled（含 `result=failed`）/expired/cancelled 三终态全覆盖，且不触发 `session.end` hook 与归档前压缩；`Fork::Executor` 增可选 `lifecycle` 参数，成员登记即 `touch(…, "fork_child", fork_id)`（未装配时 warn 跳过、由 Join 事务补行兜底）；迁移 v10 补 `idx_sessions_fork` 并按 memo `join:<fork_id>:written` 回填补行与补归档（`C2 = C1`、`C3 = 0`）；含三终态归档、幂等重入、事务回滚注入与回填计数 spec。(#504)
 
