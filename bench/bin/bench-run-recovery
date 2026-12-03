@@ -1,0 +1,340 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+# encoding: UTF-8
+
+require "json"
+require "optparse"
+require "open3"
+require "tmpdir"
+require "time"
+require_relative "../lib/sebas_bench"
+
+# M6.6-WP5 崩溃恢复成本与正确性基线运行器：
+# 1. 前置校验 run_id 安全字符集、run-config-v1（kind=recovery、workload_mode=open_loop）与策略边界；
+# 2. 在隔离临时工作目录内执行两阶段真实 OS 强杀重启（--crash-mode real_process_kill，默认）：
+#    - 子进程 A（--phase seed-and-hold）构造可复现崩溃点并保持活跃 SQLite WAL 连接，输出 READY_TO_KILL；
+#    - 编排器立即发送不可拦截的 OS 强杀（Process.kill("KILL", pid) / TerminateProcess）并回收子进程；
+#    - 独立新进程 B（--phase recover）重开同一 SQLite WAL 库执行恢复扫描、幂等重放、重派、排空与全量对账；
+#    亦支持 --crash-mode simulated_reopen（进程内关闭再重开）。
+# 3. 采集构建与匿名环境元数据，经 SebasBench::Generator.build_result 生成通过 result-v1 校验的摘要，
+#    可选原子落盘至仓库外 --artifacts-root（保留最近 5 轮）与输出 --raw-output 明细。
+#
+# 退出码：0 = 正确性通过且摘要通过 schema 校验；1 = 正确性或校验失败；2 = 参数、配置或策略用法错误。
+
+TIER_UNFINISHED = {
+  "small" => 22,
+  "medium" => 100,
+  "large" => 300,
+}.freeze
+
+options = {
+  config: "bench/scenarios/recovery.json",
+  tier: "medium",
+  crash_mode: "real_process_kill",
+  run_id: "recovery-#{Time.now.utc.strftime("%Y%m%dT%H%M%SZ")}",
+  output: nil,
+  raw_output: nil,
+  artifacts_root: nil,
+  runner_binary: nil,
+  build_flags: [],
+  classification: nil,
+  contamination_status: "unmeasured",
+  contamination_reasons: [],
+  host_alias: nil,
+  runtime_mode: nil,
+  provider_delay_ms: 0,
+  drain_timeout_ms: 60_000,
+  seed_timeout_sec: 60,
+}
+
+begin
+  OptionParser.new do |opts|
+    opts.banner = "Usage: bench-run-recovery [options]"
+    opts.on("--config PATH", "Run config JSON path (default: bench/scenarios/recovery.json)") { |v| options[:config] = v }
+    opts.on("--tier NAME", "History scale tier: small, medium, large (default: medium)") { |v| options[:tier] = v }
+    opts.on("--crash-mode MODE", "real_process_kill (default) or simulated_reopen") { |v| options[:crash_mode] = v }
+    opts.on("--run-id ID", "Unique run identifier (safe charset only)") { |v| options[:run_id] = v }
+    opts.on("--output PATH", "Write validated result-v1 summary JSON to PATH") { |v| options[:output] = v }
+    opts.on("--raw-output PATH", "Write extended raw recovery JSON (phases/resources/reconciliation)") { |v| options[:raw_output] = v }
+    opts.on("--artifacts-root DIR", "Out-of-repo directory for atomic summary + events.jsonl (keep last 5)") { |v| options[:artifacts_root] = v }
+    opts.on("--runner-binary PATH", "Prebuilt recovery_cli executable (recommended for real_process_kill)") { |v| options[:runner_binary] = v }
+    opts.on("--build-flag FLAG", "Build flag recorded in build.build_flags (repeatable)") { |v| options[:build_flags] << v }
+    opts.on("--classification TYPE", "ad_hoc or baseline") { |v| options[:classification] = v }
+    opts.on("--contamination-status STATUS", "unmeasured, not_observed, or suspected (baseline rejects unmeasured)") { |v| options[:contamination_status] = v }
+    opts.on("--contamination-reason TEXT", "Contamination reason (repeatable)") { |v| options[:contamination_reasons] << v }
+    opts.on("--host-alias NAME", "Host alias label (default: local-bench-host)") { |v| options[:host_alias] = v }
+    opts.on("--runtime-mode MODE", "Runtime mode label (default: ad_hoc / fixed_machine_baseline)") { |v| options[:runtime_mode] = v }
+    opts.on("--provider-delay-ms N", Integer, "FakeProvider fixed delay per turn in ms (default: 0)") { |v| options[:provider_delay_ms] = v }
+    opts.on("--drain-timeout-ms N", Integer, "Drain timeout in ms (default: 60000)") { |v| options[:drain_timeout_ms] = v }
+    opts.on("-h", "--help", "Show help") do
+      puts opts
+      exit 0
+    end
+  end.parse!
+rescue OptionParser::ParseError => e
+  warn "usage error: #{e.message}"
+  exit 2
+end
+
+unless SebasBench::Generator.safe_run_id?(options[:run_id])
+  warn "usage error: invalid --run-id (allowed: [A-Za-z0-9][A-Za-z0-9._-]{0,127}, no '..' or path separators)"
+  exit 2
+end
+
+unless TIER_UNFINISHED.key?(options[:tier])
+  warn "usage error: invalid --tier #{options[:tier].inspect} (expected small, medium, large)"
+  exit 2
+end
+
+unless %w[real_process_kill simulated_reopen].include?(options[:crash_mode])
+  warn "usage error: invalid --crash-mode #{options[:crash_mode].inspect}"
+  exit 2
+end
+
+unless SebasBench::Validator::ALLOWED_CONTAMINATION_STATUSES.include?(options[:contamination_status])
+  warn "usage error: invalid --contamination-status #{options[:contamination_status].inspect}"
+  exit 2
+end
+
+resolved_cls = options[:classification] || "ad_hoc"
+unless SebasBench::Validator::ALLOWED_CLASSIFICATIONS.include?(resolved_cls)
+  warn "usage error: invalid --classification #{resolved_cls.inspect}"
+  exit 2
+end
+if resolved_cls == "baseline" && options[:contamination_status] == "unmeasured"
+  warn "policy error: classification=baseline 拒绝 contamination.status=unmeasured，请在固定基准机核验后台负载后传入 --contamination-status not_observed"
+  exit 2
+end
+
+repo_root = File.expand_path("../..", __dir__)
+config_path = File.expand_path(options[:config], Dir.pwd)
+unless File.file?(config_path)
+  warn "usage error: config file not found: #{config_path}"
+  exit 2
+end
+
+runner_binary_path = options[:runner_binary] ? File.expand_path(options[:runner_binary], Dir.pwd) : nil
+if runner_binary_path && !File.file?(runner_binary_path)
+  warn "usage error: --runner-binary not found: #{runner_binary_path}"
+  exit 2
+end
+
+begin
+  config = JSON.parse(File.read(config_path, encoding: "UTF-8"))
+rescue JSON::ParserError, SystemCallError => e
+  warn "config error: #{e.message}"
+  exit 2
+end
+
+cfg_check = SebasBench::Validator.validate_run_config(config)
+unless cfg_check.ok?
+  warn "config validation failed: #{cfg_check.errors.join("; ")}"
+  exit 2
+end
+
+unless config["kind"] == "recovery"
+  warn "config error: bench-run-recovery only supports kind=recovery (got #{config["kind"].inspect})"
+  exit 2
+end
+
+unless config["workload_mode"] == "open_loop"
+  warn "config error: bench-run-recovery only supports workload_mode=open_loop (got #{config["workload_mode"].inspect})"
+  exit 2
+end
+
+config_ref = begin
+  rel = File.expand_path(config_path).sub(/\A#{Regexp.escape(File.expand_path(repo_root))}[\/\\]/, "")
+  rel == File.expand_path(config_path) ? File.basename(config_path) : rel.tr("\\", "/")
+end
+
+output_path = options[:output] ? File.expand_path(options[:output], Dir.pwd) : nil
+raw_output_path = options[:raw_output] ? File.expand_path(options[:raw_output], Dir.pwd) : nil
+artifacts_root_path = options[:artifacts_root] ? File.expand_path(options[:artifacts_root], Dir.pwd) : nil
+
+def build_cli_cmd(runner_binary_path, repo_root, args)
+  if runner_binary_path
+    [runner_binary_path, *args]
+  else
+    ["crystal", "run", File.join(repo_root, "bench/src/recovery_cli.cr"), "--", *args]
+  end
+end
+
+# 启动 seed-and-hold 子进程，等到 READY_TO_KILL 后立即施加真实 OS 强杀（KILL / TerminateProcess）
+def run_real_hard_kill!(cmd, chdir:, timeout_sec:)
+  kill_ms = nil
+  Open3.popen3(*cmd, chdir: chdir) do |stdin, stdout, stderr, wait_thr|
+    stdin.close
+    pid = wait_thr.pid
+    ready = false
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout_sec
+    until ready
+      if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+        begin
+          Process.kill("KILL", pid)
+        rescue Errno::ESRCH, Errno::EINVAL
+        end
+        wait_thr.join
+        err_text = stderr.read
+        raise "seed-and-hold timed out waiting for READY_TO_KILL: #{err_text}"
+      end
+      line = stdout.gets
+      if line.nil?
+        wait_thr.join
+        err_text = stderr.read
+        raise "seed-and-hold exited unexpectedly (status=#{wait_thr.value.exitstatus}): #{err_text}"
+      end
+      ready = true if line.strip == "READY_TO_KILL"
+    end
+
+    t_kill_start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    begin
+      Process.kill("KILL", pid)
+    rescue Errno::ESRCH
+    end
+    wait_thr.join
+    t_kill_end = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    kill_ms = ((t_kill_end - t_kill_start) * 1000.0).round(3)
+  end
+  kill_ms
+end
+
+begin
+  Dir.mktmpdir("sebas-wp5-run") do |tmpdir|
+    work_dir = File.join(tmpdir, "crash_workspace")
+    Dir.mkdir(work_dir)
+    raw_out = File.join(tmpdir, "recovery_raw.json")
+    events_out = File.join(tmpdir, "events.jsonl")
+
+    base_args = [
+      "--config", config_path,
+      "--tier", options[:tier],
+      "--run-id", options[:run_id],
+      "--work-dir", work_dir,
+      "--provider-delay-ms", options[:provider_delay_ms].to_s,
+      "--drain-timeout-ms", options[:drain_timeout_ms].to_s,
+    ]
+
+    # 若未提供 --runner-binary 且启用 real_process_kill，则先在临时目录编译一次性可执行文件，
+    # 避免强杀 crystal run 包装进程而遗留子二进制进程
+    effective_bin = runner_binary_path
+    if effective_bin.nil? && options[:crash_mode] == "real_process_kill"
+      ext = Gem.win_platform? ? ".exe" : ""
+      built_bin = File.join(tmpdir, "recovery_cli#{ext}")
+      _b_out, b_err, b_st = Open3.capture3(
+        "crystal", "build", "-o", built_bin, File.join(repo_root, "bench/src/recovery_cli.cr"),
+        chdir: repo_root
+      )
+      unless b_st.success? && File.file?(built_bin)
+        warn "failed to build recovery_cli for real_process_kill: #{b_err}"
+        exit 2
+      end
+      effective_bin = built_bin
+    end
+
+    if options[:crash_mode] == "real_process_kill"
+      seed_cmd = build_cli_cmd(effective_bin, repo_root, [*base_args, "--phase", "seed-and-hold"])
+      kill_ms = run_real_hard_kill!(seed_cmd, chdir: repo_root, timeout_sec: options[:seed_timeout_sec])
+
+      recover_args = [
+        *base_args,
+        "--phase", "recover",
+        "--crash-kill-ms", kill_ms.to_s,
+        "--output", raw_out,
+        "--events-out", events_out,
+      ]
+      recover_cmd = build_cli_cmd(effective_bin, repo_root, recover_args)
+    else
+      recover_args = [
+        *base_args,
+        "--phase", "simulated",
+        "--output", raw_out,
+        "--events-out", events_out,
+      ]
+      recover_cmd = build_cli_cmd(effective_bin, repo_root, recover_args)
+    end
+
+    _stdout, stderr, status = Open3.capture3(*recover_cmd, chdir: repo_root)
+    if status.exitstatus == 2 || !File.file?(raw_out)
+      warn "recovery execution failed (exit #{status.exitstatus}): #{stderr}"
+      exit 2
+    end
+
+    raw = JSON.parse(File.read(raw_out, encoding: "UTF-8"))
+    events_jsonl = File.file?(events_out) ? File.read(events_out, encoding: "UTF-8") : ""
+
+    if raw_output_path
+      SebasBench::Generator.atomic_write(raw_output_path, "#{JSON.pretty_generate(raw)}\n")
+    end
+
+    effective_config = config.merge("burst_size" => TIER_UNFINISHED[options[:tier]])
+    scenario, load = SebasBench::Generator.from_run_config(effective_config, config_ref: config_ref)
+    build = SebasBench::Metadata.collect_build(
+      repo_root: repo_root,
+      build_flags: options[:build_flags],
+      binary_path: runner_binary_path
+    )
+    if build["sqlite_version"] == "unknown" && raw["sqlite_version"].is_a?(String) && !raw["sqlite_version"].empty?
+      build["sqlite_version"] = raw["sqlite_version"]
+    end
+
+    resolved_mode = options[:runtime_mode] || (resolved_cls == "baseline" ? "fixed_machine_baseline" : "ad_hoc")
+    machine = SebasBench::Metadata.collect_machine(
+      host_alias: options[:host_alias] || "local-bench-host",
+      runtime_mode: resolved_mode,
+      repo_root: repo_root
+    )
+
+    contam_reasons = if !options[:contamination_reasons].empty?
+                       options[:contamination_reasons]
+                     elsif options[:contamination_status] == "unmeasured"
+                       ["local runner without dedicated background-load baseline"]
+                     else
+                       []
+                     end
+    contam_notes = "crash_mode=#{options[:crash_mode]}; tier=#{options[:tier]}; provider_delay_ms=#{options[:provider_delay_ms]}"
+
+    summary_doc = SebasBench::Generator.build_result(
+      run_id: options[:run_id],
+      scenario: scenario,
+      build: build,
+      machine: machine,
+      load: load,
+      measurement: raw["measurement"],
+      summary: raw["summary"],
+      contamination: {
+        "status" => options[:contamination_status],
+        "reasons" => contam_reasons,
+        "notes" => contam_notes,
+      },
+      failures: raw["failures"] || [],
+      classification: resolved_cls
+    )
+
+    if artifacts_root_path
+      artifact_res = SebasBench::Generator.write_run_artifacts(
+        artifacts_root: artifacts_root_path,
+        run_id: options[:run_id],
+        summary_hash: summary_doc,
+        event_samples_jsonl: events_jsonl,
+        keep_last: config["retention_keep_last"] || SebasBench::Generator::DEFAULT_KEEP_LAST,
+        repo_root: repo_root
+      )
+      warn "artifacts written: #{artifact_res["run_dir"]}"
+    end
+
+    if output_path
+      SebasBench::Generator.atomic_write(output_path, "#{JSON.pretty_generate(summary_doc)}\n")
+    else
+      puts JSON.pretty_generate(summary_doc)
+    end
+
+    passed = summary_doc.dig("summary", "correctness_passed") == true
+    exit(passed ? 0 : 1)
+  end
+rescue SebasBench::Generator::GenerationError => e
+  warn "generation error: #{e.message}"
+  exit 2
+rescue JSON::ParserError, SystemCallError, RuntimeError => e
+  warn "recovery runner error: #{e.message}"
+  exit 2
+end
