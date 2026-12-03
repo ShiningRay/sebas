@@ -18,6 +18,11 @@
 | `bench/bin/bench-run-admission-burst` | WP3（#353）持久 admission 突发基线运行器：跑真实 SQLite+Scheduler 并输出通过 `result-v1` 校验的摘要与逐事件 JSONL |
 | `bench/src/admission_burst_cli.cr` | WP3 独立 Crystal 突发 harness CLI 入口（不接入生产 `src/main.cr`） |
 | `bench/scenarios/admission-burst.json` | WP3 可复现持久 admission 突发场景配置（`open_loop`、固定 `seed`） |
+| `bench/bin/bench-run-e2e` | WP4（#354）FakeProvider 端到端突发与持续低频运行器：跑真实 Scheduler+Pool+AgentRuntime+FakeProvider+Store 并输出校验通过的摘要与原始明细 |
+| `bench/src/e2e_cli.cr` | WP4 独立 Crystal 端到端 harness CLI 入口（不接入生产 `src/main.cr`） |
+| `bench/scenarios/e2e-burst.json` | WP4 可复现端到端突发场景配置（`kind: e2e_burst`、`open_loop`、默认零延迟对照） |
+| `bench/scenarios/e2e-sustained.json` | WP4 可复现端到端持续低频场景配置（`kind: e2e_sustained`、`8 msg/s`、`1s` 预热 + `5s` 测量窗） |
+| `bench/reports/wp4-initial-report.md` | WP4 首轮 ad-hoc 实测报告（机器配置、原始摘要、多轮离散度与缺失/未测项披露） |
 | `bench/examples/` | 类型占位示例配置与示例摘要（不含实测性能数字） |
 | `bench/results/` | 经验收的正式基线摘要目录（仅收 `clean` + `baseline`，逐事件样本不进 Git） |
 
@@ -43,17 +48,46 @@ ruby bench/bin/bench-run-admission-burst \
   --output /tmp/admission-burst-summary.json
 ruby bench/bin/bench-verify /tmp/admission-burst-summary.json
 
-# 5. 运行离线单元测试
+# 5. 运行 WP4 端到端突发基线（零延迟对照 / 固定延迟 / 受控失败）
+crystal build --release -o /tmp/sebas-e2e-cli bench/src/e2e_cli.cr
+ruby bench/bin/bench-run-e2e \
+  --config bench/scenarios/e2e-burst.json \
+  --runner-binary /tmp/sebas-e2e-cli \
+  --build-flag=--release \
+  --provider-delay-ms 0 \
+  --artifacts-root /tmp/sebas-bench-runs \
+  --output /tmp/e2e-burst-summary.json \
+  --raw-output /tmp/e2e-burst-raw.json
+ruby bench/bin/bench-verify /tmp/e2e-burst-summary.json
+
+# 6. 运行 WP4 端到端持续低频基线（固定到达率 + 预热 + 窗口稳定性）与受控失败验证
+ruby bench/bin/bench-run-e2e \
+  --config bench/scenarios/e2e-sustained.json \
+  --runner-binary /tmp/sebas-e2e-cli \
+  --build-flag=--release \
+  --provider-delay-ms 0 \
+  --artifacts-root /tmp/sebas-bench-runs \
+  --output /tmp/e2e-sustained-summary.json
+ruby bench/bin/bench-run-e2e \
+  --config bench/scenarios/e2e-burst.json \
+  --runner-binary /tmp/sebas-e2e-cli \
+  --build-flag=--release \
+  --failure-every 8 \
+  --output /tmp/e2e-fail-summary.json
+
+# 7. 运行离线单元测试
 ruby tools/tests/run.rb bench
 ```
 
 ## 固定机器基线运行说明
 
-1. **普通 PR 与 CI**：仅运行 `ruby tools/tests/run.rb bench` 等确定性契约与生成器单元测试，**不跑压测、不设绝对延迟/吞吐门禁**。
+1. **普通 PR 与 CI**：仅运行 `ruby tools/tests/run.rb bench` 与短小确定性 `crystal spec`，**不跑压测、不设绝对延迟/吞吐门禁**。
 2. **固定基准机手动执行**（WP3/WP4 场景就绪后）：
-   - 确认工作区干净（`git status --porcelain` 为空），以固定构建参数编出目标二进制并传入 `--binary`；
+   - 确认工作区干净（`git status --porcelain` 为空），以固定 `--release` 参数编出 `admission_burst_cli` / `e2e_cli` 并通过 `--runner-binary` 与 `--build-flag=--release` 传入，记录 64 位 `binary_sha256`；
    - 指定**仓库外**产物目录 `--artifacts-root <dir>`（例如 `~/.sebas-bench-runs`），单次运行按 `<run_id>/summary.json` 与 `<run_id>/events.jsonl` 原子落盘并自动裁剪，仅保留最近 5 轮；
-   - 确认 `contamination.status`、`summary.correctness_passed` 与 `failures` 无异议后，仅将通过 `bench-verify --baseline` 的摘要 JSON 复制入 `bench/results/` 提 PR；`dirty` 构建只能标 `ad_hoc`，不得入正式基线。
+   - **零延迟对照必留**：每次运行固定延迟（`--provider-delay-ms > 0`）均须与同配置零延迟对照组（`--provider-delay-ms 0`）交错运行至少 3 轮并报告各轮离散度；固定 provider 延迟只反映外部阻塞与 Pool 并发排空，不得称为 Sebas 平台延迟；
+   - **受控失败单独核验**：以 `--failure-every N` 验证错误终态对账（`session_inputs.status='failed'`、`session_batches.status='failed'`、`dispatched_at`/`settled_at` 齐全），不与正常吞吐混算；
+   - 确认后台负载已按固定机器口径核验后，以 `--classification baseline --contamination-status not_observed` 生成正式基线摘要（`bench-run-e2e` 自动拒绝 `dirty` 构建或 `contamination.status=unmeasured` 进入 `baseline`），仅将通过 `bench-verify --baseline` 的摘要 JSON 复制入 `bench/results/` 提 PR；开发机结果只能标 `ad_hoc`，不得入正式基线。
 
 ## 隐私与反蔓延边界
 
