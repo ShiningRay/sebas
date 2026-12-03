@@ -31,6 +31,9 @@ module Sebas
         # 成员副作用台账（M4.2-WP2 §2.2）：session_key → ledger；成员执行
         # 期间的 effectful 工具调用入账，run 收尾序列化进成员任务 payload。
         getter member_ledgers : Hash(String, ::Sebas::Tools::EffectsLedger) = Hash(String, ::Sebas::Tools::EffectsLedger).new
+        # 分段耗时观测回调（M6.6-WP7 #357）：默认 nil 零开销不改变任何生产行为；
+        # 挂载后按单调时钟上报 snapshot / semaphore_wait / execute / judge / join_write 耗时（ms）。
+        property stage_observer : (String, Float64 -> Nil)? = nil
 
         def initialize(@store : ::Sebas::Platform::Store::Store,
                        @expectations : Expectations,
@@ -106,7 +109,9 @@ module Sebas
 
           # 固定快照：首成员执行前读一次父 transcripts（§1.2 fork 那一刻的上下文）
           window = input.window || SnapshotBuilder::DEFAULT_WINDOW
-          frozen_transcripts = @store.transcripts(parent_session_key).last(window)
+          frozen_transcripts = observe_stage("snapshot") do
+            @store.transcripts(parent_session_key).last(window)
+          end
 
           results = [] of MemberResult
 
@@ -133,34 +138,38 @@ module Sebas
               next
             end
 
-            messages = SnapshotBuilder.build(frozen_transcripts, parent_persona,
-              skills_text, input, member_index, grant)
+            messages = observe_stage("snapshot") do
+              SnapshotBuilder.build(frozen_transcripts, parent_persona,
+                skills_text, input, member_index, grant)
+            end
 
             acquire_slot do
-              provider = @provider_factory.call
-              completion = provider.complete(messages)
-              if completion.error
-                @store.fail_task(task_id, completion.error)
-                results << MemberResult.new(task_id, session_key, "failed", nil)
-              else
-                conclusion = completion.text
-                @store.append_transcript(session_key, "user", input.task)
-                @store.append_transcript(session_key, "agent", conclusion)
-                @store.complete_task(task_id, conclusion)
-                results << MemberResult.new(task_id, session_key, "done", conclusion)
+              observe_stage("execute") do
+                provider = @provider_factory.call
+                completion = provider.complete(messages)
+                if completion.error
+                  @store.fail_task(task_id, completion.error)
+                  results << MemberResult.new(task_id, session_key, "failed", nil)
+                else
+                  conclusion = completion.text
+                  @store.append_transcript(session_key, "user", input.task)
+                  @store.append_transcript(session_key, "agent", conclusion)
+                  @store.complete_task(task_id, conclusion)
+                  results << MemberResult.new(task_id, session_key, "done", conclusion)
+                end
               end
             end
             # 成员进终态即判：any 首个成功即刻 settle（后续成员在闸口被拒）
-            @expectations.judge(fork_id)
+            observe_stage("judge") { @expectations.judge(fork_id) }
           end
           flush_member_effects(results)
           # 派发完成标记后终判：all/allSettled 在此收口；any 已在成员终态时判过
           @store.expectations_mark_dispensed("join:#{fork_id}")
-          @expectations.judge(fork_id)
+          observe_stage("judge") { @expectations.judge(fork_id) }
           # join.report 自动回写父会话（M4.3-WP2 §6.1 对话一等公民——对话内
           # fork 的 join 结果自然可见；幂等 memo 防重复，四时机语义不变）。
           # auto_join_write=false 供 spec 验证 JoinWriter 本身（手动触发）。
-          @join_writer.write(fork_id) if @auto_join_write
+          observe_stage("join_write") { @join_writer.write(fork_id) } if @auto_join_write
           results
         end
 
@@ -178,12 +187,28 @@ module Sebas
         end
 
         private def acquire_slot(&block)
+          observer = @stage_observer
+          wait_start = observer ? ::Time.instant : nil
           @semaphore.acquire
           begin
+            if observer && wait_start
+              elapsed_ms = (::Time.instant - wait_start).total_milliseconds
+              observer.call("semaphore_wait", elapsed_ms >= 0.0 ? elapsed_ms : 0.0)
+            end
             block.call
           ensure
             @semaphore.release
           end
+        end
+
+        private def observe_stage(name : String, &)
+          observer = @stage_observer
+          return yield unless observer
+          started = ::Time.instant
+          result = yield
+          elapsed_ms = (::Time.instant - started).total_milliseconds
+          observer.call(name, elapsed_ms >= 0.0 ? elapsed_ms : 0.0)
+          result
         end
       end
     end
