@@ -55,17 +55,22 @@
 `gateway.cr#process_message`（非调度入口的同一识别点）。
 
 - **`/stop`**：只标记当前活跃 turn（`TurnRegistry#request_stop`），运行时在
-  **下一个 provider 调用前**与**工具轮边界**读取该标记并收口，turn 任务落
-  `stopped` 终态（区别于 `done`/`failed`，审计可辨）；无活跃 turn 回执
+  **下一个 provider 调用前**、**工具启动前**与**工具轮结束**三处边界读取该标记并
+  收口（未启动的工具落 `cancelled (turn stopped)` 结构化结果，不启动），turn 任务落
+  `stopped` 终态（区别于 `done`/`failed`，审计可辨）；回执只声明「已请求停止」
+  （`stop requested for turn <id>`），生效以 turn 终态为准；无活跃 turn 回执
   `no active turn`。
 - **偏差口径（最小实现）**：与
   [proposals/busy-interrupt-redirect.md](../proposals/busy-interrupt-redirect.md)
-  的完整 `interrupt`/`redirect` 语义相比，本包**不做协作式工具取消、不做
-  correction_key 去重、不实现 redirect**——运行中的工具调用照常跑完，标记只在
-  轮边界生效。完整语义留在该 proposal 对应的工作包。
+  的完整 `interrupt`/`redirect` 语义相比，本包**不做协作式工具取消（在途工具照常
+  跑完）、不做 correction_key 去重、不实现 redirect、不发 `interrupt.*` 事件、
+  不提供回执状态机（accepted → cancelled 对账）**——标记只在上述边界生效。完整语义
+  留在该 proposal 对应的工作包。
 - **`/flush`**：只封存当前发送者（可按来源渠道收窄）所属的 collecting 桶
   （`Scheduler#flush_current_bucket`）——**不提供 flush_all 的用户入口**：
   一个发送者不应 seal 他人还在聚合中的批次；无匹配桶回执 `no collecting batch`。
+  注意 `session` 分组模式（`group_by: session`）下桶键不含 sender，此时 `/flush`
+  加速的是整个会话的混合桶——这是分组语义的直接结果，不额外做发送者拆分。
 - 归档会话上两条命令一律拒绝（fail-closed + 审计），与
   [proposals/fork-join-lifecycle.md](../proposals/fork-join-lifecycle.md) §9 的
   「归档可查不可写」一致。

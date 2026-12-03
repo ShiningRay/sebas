@@ -30,7 +30,8 @@ end
 
 require "../../../src/channels/email/adapter"
 
-def control_gateway_config(steer_enabled : Bool = true, batch_mode : String = "queue") : ::Sebas::Platform::Config::Config
+def control_gateway_config(steer_enabled : Bool = true, batch_mode : String = "queue",
+                           debounce_idle_ms : Int64 = 8000) : ::Sebas::Platform::Config::Config
   yaml = gw_random_port_yaml + "\n" + <<-YAML
     channels:
       email:
@@ -45,6 +46,7 @@ def control_gateway_config(steer_enabled : Bool = true, batch_mode : String = "q
         model: fake/chat
         session:
           batch_mode: #{batch_mode}
+          debounce: { idle_ms: #{debounce_idle_ms}, max_wait_ms: 60000 }
           steer:
             enabled: #{steer_enabled}
     bindings:
@@ -55,10 +57,12 @@ end
 
 def control_email_gateway(dir : Path, provider : ::Sebas::Providers::Provider,
                           steer_enabled : Bool = true,
-                          batch_mode : String = "queue") : {::Sebas::Platform::CLI::Gateway, ::FakeSmtpServer}
+                          batch_mode : String = "queue",
+                          debounce_idle_ms : Int64 = 8000) : {::Sebas::Platform::CLI::Gateway, ::FakeSmtpServer}
   smtp = FakeSmtpServer.new
   smtp.serve
-  gateway = ::Sebas::Platform::CLI::Gateway.new(control_gateway_config(steer_enabled, batch_mode), dir) do |_agent, _key|
+  gateway = ::Sebas::Platform::CLI::Gateway.new(
+    control_gateway_config(steer_enabled, batch_mode, debounce_idle_ms), dir) do |_agent, _key|
     provider
   end
   gateway.channels.register(::Sebas::Channels::Email::EmailChannelAdapter.new(
@@ -119,10 +123,12 @@ module Sebas
       gateway.store.transcripts(session).map(&.content).should contain("no active turn")
     end
 
-    it "/flush：立即封存当前发送者的 collecting 桶；无桶时回执 no collecting batch" do
+    it "/flush：立即封存当前发送者的 collecting 桶（seal_reason=flush）；无桶时回执 no collecting batch" do
       dir = gateway_tmp_dir("flush-bucket")
       provider = ::Sebas::Providers::FakeProvider.new("fake/chat", ["ok"])
-      gateway, _smtp = control_email_gateway(dir, provider, batch_mode: "debounce")
+      # idle_ms 拉到 8s：只有显式 /flush 能在断言窗口内封存，idle 扫描器来不及
+      gateway, _smtp = control_email_gateway(dir, provider, batch_mode: "debounce",
+        debounce_idle_ms: 8000_i64)
       session = "agent:main:test-acc:email:hank@example.com"
       gateway.run
       # 第一条普通消息经 debounce 进入 collecting 桶（未到 idle/max_wait，桶仍在聚合）
@@ -131,6 +137,7 @@ module Sebas
       ))
       collecting = wait_for(10.seconds) { gateway.store.collecting_batches(session).size == 1 }
       collecting.should be_true
+      batch_id = gateway.store.collecting_batches(session).first.batch_id
 
       gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
         "evt-flush-2", "email", "test-acc", "hank@example.com", "/flush"
@@ -142,7 +149,10 @@ module Sebas
       flushed.should be_true
       # /flush 自身不进批次：只有第一条输入形成了批次
       expect_raises(DB::NoResultsError) { gateway.store.task("turn:evt-flush-2") }
-      gateway.store.transcripts(session).map(&.content).any?(&.starts_with?("sealed batch ")).should be_true
+      # 封存原因必须是 flush 而不是 idle——否则证明不了「/flush 立即 seal」
+      row = gateway.store.session_batch(batch_id).should_not be_nil
+      row.seal_reason.should eq("flush")
+      gateway.store.transcripts(session).map(&.content).any?(&.starts_with?("sealed batch #{batch_id}")).should be_true
 
       # 再无 collecting 桶：回执 no collecting batch
       idle_dir = gateway_tmp_dir("flush-idle")
@@ -157,6 +167,55 @@ module Sebas
       idle_gateway.shutdown
       idle_done.should be_true
       idle_gateway.store.transcripts(idle_session).map(&.content).should contain("no collecting batch")
+    end
+
+    it "/stop：工具启动前标记生效——未启动的工具落 cancelled，不执行" do
+      dir = gateway_tmp_dir("stop-tool-start")
+      # 第一轮 provider 延迟 400ms 才返回工具调用；/stop 落在这段窗口里，
+      # 工具启动前复查命中 → 工具不执行，只留一条 cancelled 结构化结果
+      provider = ControlCommandProvider.new("fake/chat", [
+        "checking\n```json\n{\"tool\": \"memory.save\", \"args\": {\"key\": \"st2\", \"body\": \"r1\"}}\n```",
+        "never reached",
+      ], delay_ms: 400)
+      gateway, _smtp = control_email_gateway(dir, provider)
+      session = "agent:main:test-acc:email:jane@example.com"
+      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
+        "evt-stop-tool-1", "email", "test-acc", "jane@example.com", "run tool round"
+      ))
+      gateway.run
+      wait_for(10.seconds) { !gateway.steer_registry.lease(session).nil? }.should be_true
+
+      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
+        "evt-stop-tool-2", "email", "test-acc", "jane@example.com", "/stop"
+      ))
+      stopped = wait_for(20.seconds) { gateway.store.task_status?("turn:evt-stop-tool-1") == "stopped" }
+      gateway.shutdown
+      stopped.should be_true
+
+      contents = gateway.store.transcripts(session).map(&.content)
+      contents.any?(&.includes?("cancelled (turn stopped)")).should be_true
+      # 工具确实没有执行（memory 未写入）
+      gateway.store.memo_get("st2").should be_nil
+      provider.calls.should eq(1)
+    end
+
+    it "/stop：归档会话上拒绝执行并记审计（fail-closed）" do
+      dir = gateway_tmp_dir("stop-archived")
+      provider = ::Sebas::Providers::FakeProvider.new("fake/chat", ["ok"])
+      gateway, _smtp = control_email_gateway(dir, provider)
+      session = "agent:main:test-acc:email:kate@example.com"
+      gateway.lifecycle_store.touch(session, "main", "user")
+      gateway.lifecycle_store.archive(session).should be_true
+      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
+        "evt-stop-archived", "email", "test-acc", "kate@example.com", "/stop"
+      ))
+      gateway.run
+      failed = wait_for(10.seconds) { gateway.store.intent_status("evt-stop-archived") == "failed" }
+      gateway.shutdown
+      failed.should be_true
+      # 拒绝路径不回执、不建 turn、不写 transcript
+      gateway.store.transcripts(session).should be_empty
+      expect_raises(DB::NoResultsError) { gateway.store.task("turn:evt-stop-archived") }
     end
   end
 end

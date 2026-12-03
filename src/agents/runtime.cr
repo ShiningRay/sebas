@@ -99,6 +99,12 @@ module Sebas
           # 工，approvals 装配使 fork 的 L3 门可达（M4.2-WP3 fail-closed）。
           round_ctx = Tools::ToolContext.new(session_key, "", "#{event_id}:r#{round}", @store,
             nil, @approvals, false, "deny", collab_hops)
+          # /stop 边界二（M6.5-WP3 #266）：工具启动前——已标记停止则不再启动
+          # 尚未执行的工具（在途调用不受影响），落一条 cancelled 结果供审计
+          if stop_requested?(session_key, turn)
+            @store.append_transcript(session_key, "tool", "#{call.tool}: cancelled (turn stopped)")
+            return finish_stopped(task_id, round)
+          end
           result = executor.run(call.tool, call.args, round_ctx)
           outcome = result.ok? ? result.output : "error: #{result.error}"
           Log.info { "react round #{round}: #{call.tool} -> #{result.ok? ? "ok" : "failed"}" }
@@ -112,7 +118,8 @@ module Sebas
             messages << Providers::Message.new("user", text)
           end
           @store.checkpoint(task_id, round) if task_id
-          # /stop 边界二（M6.5-WP3 #266）：工具轮结束（下一个工具启动边界前）
+          # /stop 边界三（M6.5-WP3 #266）：工具轮结束——下一轮 provider 调用
+          # 之前收口（边界一会在循环头再确认一次）
           return finish_stopped(task_id, round) if stop_requested?(session_key, turn)
         end
         # 轮数上限：不再解析工具调用，要求模型给终答

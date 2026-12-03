@@ -37,7 +37,7 @@ module Sebas
         end
 
         # /stop（M6.5-WP3 #266）：只标记当前活跃 turn——协作式中断，在下一个
-        # provider 调用前或工具轮边界生效，不取消运行中的工具、不篡改参数
+        # provider 调用前或工具启动边界生效，不取消运行中的工具、不篡改参数
         # （与 busy-interrupt-redirect 的「最小实现」偏差口径一致）。
         # 返回 true = 已按控制命令处理（调用方直接返回）。
         private def handle_stop_command(message : Bus::InboundMessage, session_key : String,
@@ -47,7 +47,9 @@ module Sebas
           return true if reject_control_on_archived(message, session_key, "stop")
 
           lease = @steer_registry.request_stop(session_key)
-          receipt = lease ? "stopped turn #{lease.turn_id}" : "no active turn"
+          # 回执只声明「已请求」，不声明「已停止」——生效要等下一个边界
+          # （busy-interrupt-redirect §2.5：accepted ≠ 生效）
+          receipt = lease ? "stop requested for turn #{lease.turn_id}" : "no active turn"
           reply_control_receipt(message, session_key, receipt)
           @store.finish_intent(message.event_id, "done") if record_intent
           Log.info { "stop command (event=#{message.event_id} session=#{session_key} status=#{lease.nil? ? "idle" : "marked"})" }

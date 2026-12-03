@@ -83,5 +83,41 @@ module Sebas
       reply.should eq("plain answer")
       store.close
     end
+
+    it "/stop 边界（M6.5-WP3 #266）：已标记停止则不发起 provider 调用；工具启动前复查命中不执行工具" do
+      dir = Path[Dir.tempdir, "sebas-runtime-spec", Random::Secure.hex(4)]
+      FileUtils.mkdir_p(dir)
+      store = ::Sebas::Platform::Store::Store.new(dir / "sebas.db")
+      channels = ::Sebas::Channels::Registry.new
+      executor = ::Sebas::Tools::Executor.new(::Sebas::Tools.default_registry(channels), channels)
+      turn = ::Sebas::Agents::TurnContext.new("agent:main:acc:email:rt3@example.com", "turn:e3", 1_i64)
+
+      # 边界一：进入循环前已标记 → provider 一次都不调用
+      never = RuntimeScriptedProvider.new("fake/runtime", ["should not be reached"])
+      stopped_runtime = ::Sebas::Agents::AgentRuntime.new(store, nil, nil,
+        ->(_session : String, _turn : String) { true })
+      reply = stopped_runtime.run(turn.session_key, turn, never, executor,
+        [::Sebas::Providers::Message.new("user", "hi")], nil, "e3")
+      reply.should eq(::Sebas::Agents::AgentRuntime::STOPPED_TEXT)
+      never.seen_messages.size.should eq(0)
+
+      # 边界二：provider 返回工具调用后、工具启动前复查命中 → 不执行工具
+      tool_provider = RuntimeScriptedProvider.new("fake/runtime", [
+        "checking\n```json\n{\"tool\": \"memory.save\", \"args\": {\"key\": \"k3\", \"body\": \"b\"}}\n```",
+        "should not be reached",
+      ])
+      checks = 0
+      tool_runtime = ::Sebas::Agents::AgentRuntime.new(store, nil, nil,
+        ->(_session : String, _turn : String) do
+          checks += 1
+          checks >= 2 # 第一次（轮首）放行，第二次（工具启动前）命中
+        end)
+      reply = tool_runtime.run(turn.session_key, turn, tool_provider, executor,
+        [::Sebas::Providers::Message.new("user", "hi")], nil, "e3")
+      reply.should eq(::Sebas::Agents::AgentRuntime::STOPPED_TEXT)
+      store.memo_get("k3").should be_nil
+      store.transcripts(turn.session_key).map(&.content).should contain("memory.save: cancelled (turn stopped)")
+      store.close
+    end
   end
 end
