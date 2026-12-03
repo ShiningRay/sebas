@@ -87,6 +87,12 @@ module Sebas
         # 无 binding 仍 fail-closed 丢弃并审计，不能先占队列）→ Scheduler.admit，
         # SQLite 事务成功才接受；重复投递幂等；容量超限拒绝并计数。
         private def schedule_input(event : Bus::InboundMessage) : Nil
+          # TUI（M6.5-WP4 #267）：session_key 取提交记录里的冻结值，绝不按热换
+          # 后的 binding 重新路由（提案 §3.1）——校验在 tui.input 入 bus 前已完成。
+          if event.channel_type == "tui"
+            schedule_tui_input(event)
+            return
+          end
           agent_name = Routing::Table.resolve(@rules, event.channel_type, event.account_id, event.peer)
           unless agent_name
             # 前台接待（M4.3-WP3 §1.1）：配置了前台 agent 时，无 binding 消息
@@ -265,6 +271,12 @@ module Sebas
           # Telegram（M3-WP8）：每账号一条 long-poll fiber；恢复扫描在 LongPoll.run 内
           if telegram = @config.channels.telegram
             telegram.accounts.each { |account| register_telegram_adapter(account) }
+          end
+          # TUI（M6.5-WP4 #267）：本地渠道，无收信 fiber；账号固定 local。
+          # 配置里声明 channels.tui 才装配（与其它渠道同构），零 binding 时
+          # register_tui_adapter 会明确报错并给配置示例。
+          if tui = @config.channels.tui
+            tui.accounts.each { |_account| register_tui_adapter }
           end
           # wecom/lark 渠道 M1-WP4/5 落位（§13 channels/）
         end

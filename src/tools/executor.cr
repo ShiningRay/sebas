@@ -229,7 +229,7 @@ module Sebas
           return ToolResult.interrupted("message hook denied: #{verdict.code}: #{verdict.reason}")
         end
         replaced = verdict.payload.try(&.as_h?).try(&.[]?("content")).try(&.as_s?)
-        result = adapter.send(peer, replaced || content)
+        result = adapter.send(peer, replaced || content, idempotency_key: memo_key)
         if result.ok?
           ctx.store.memo_replace(memo_key, "done:#{result.message_id || "sent"}")
         else

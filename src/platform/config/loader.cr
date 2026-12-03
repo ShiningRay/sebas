@@ -291,6 +291,11 @@ module Sebas
           errors << "#{tag}.token_ref must not be empty when set" if account.token_ref.try(&.strip.empty?)
         end
 
+        # TUI 本地渠道（M6.5-WP4 #267）：无凭据、无网络，除通用 id 校验外没有
+        # 额外字段；保留本方法是因为 validate_channels 的宏按渠道名生成调用。
+        private def validate_tui_account(account : TuiAccount, tag : String, errors : Array(String)) : Nil
+        end
+
         private def validate_bindings(config : Config, errors : Array(String)) : Nil
           config.bindings.each_with_index do |binding, i|
             tag = "bindings[#{i}]"

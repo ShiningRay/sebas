@@ -30,6 +30,7 @@ require "../../agents/runtime"
 require "./gateway_dispatch"
 require "./gateway_steer"
 require "./gateway_control"
+require "./gateway_tui"
 require "./gateway_hooks"
 require "./gateway_reload"
 require "./gateway_plugins"
@@ -63,6 +64,7 @@ module Sebas
         include GatewayTelegram
         include GatewaySteer
         include GatewayControl
+        include GatewayTui
         include GatewayHooks
         include GatewaySchedulingAdmin
         include GatewaySecrets
@@ -191,6 +193,7 @@ module Sebas
           load_workflows(@engine)
           @ipc.lifecycle_store = @lifecycle_store # 管理面注入（M4.4-WP4）
           @ipc.template_registry = @agent_registry
+          @ipc.tui_handler = ->(type : String, payload : ::JSON::Any) { handle_tui_command(type, payload) } # TUI 本地渠道（M6.5-WP4 #267）
           @http.lifecycle = @lifecycle_store
           @http.templates = @agent_registry
           @http.steer_center = @steer_center
@@ -211,6 +214,9 @@ module Sebas
           confirm_telegram_after_recovery # M3-WP8：replay 后统一补确认 telegram dispatched（窗口 C）
           @steer_dispatch_ready.set(true) # 恢复完成后启用 queued steer 派发（QWvO）
           fire_gateway_start              # gateway.start hook（M3-WP5，#17）
+          # TUI pending 重放必须先于 bus 消费（M6.5-WP4 #267）：先按创建顺序把
+          # 崩溃前未终态的提交重投进 bus，再由 session_inputs.event_id 唯一约束去重
+          replay_pending_tui_submissions
           consume_bus
           if @config_path.empty?
             Log.info { "gateway running (data_dir=#{@data_dir}; config reload disabled: no config path)" }

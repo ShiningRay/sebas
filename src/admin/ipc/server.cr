@@ -234,6 +234,10 @@ module Sebas
                                            "sessions" => JSON::Any.new(@store.session_keys.size.to_i64)}))
           when "sessions.list"
             io.puts(sessions_list_response(frame))
+          when "tui.input", "sessions.ensure"
+            io.puts(authenticated_response(io, frame) { tui_dispatch(frame) })
+          when "tui.submissions.get"
+            io.puts(tui_dispatch(frame))
           when "agents.list"
             io.puts(ok_response(frame.id, {"agents" => JSON::Any.new(agents_list_entries)}))
           when "sessions.read"
@@ -278,6 +282,9 @@ module Sebas
         # 模板注册表接线（M4.4-WP4）：templates.clone/list 命令的处理体。
         setter template_registry
         setter scheduling_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
+        # TUI 本地渠道接线（M6.5-WP4 #267）：tui.input / tui.submissions.get /
+        # sessions.ensure 的处理体由 gateway 注入（校验与幂等落库在 GatewayTui）。
+        setter tui_handler : (String, ::JSON::Any -> ::JSON::Any)?
         getter template_registry : ::Sebas::Agents::AgentRegistry?
 
         # agents.list 条目（M4x-WP2，#148；提案 agent-category-tags.md §4.2）：

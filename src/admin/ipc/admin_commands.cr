@@ -3,6 +3,7 @@ require "socket"
 require "./protocol"
 require "../../log"
 require "../commitment_admin"
+require "../../platform/store/store"
 
 module Sebas
   module Admin
@@ -230,6 +231,18 @@ module Sebas
           return error_response(frame.id, "#{frame.type} not available: commitment admin 未装配") unless handler
           code, body = handler.call(frame.type.to_s, ::JSON::Any.new(frame.data))
           code == 200 || code == 202 ? ok_response(frame.id, JSON.parse(body).as_h) : error_response(frame.id, body)
+        end
+
+        # TUI 会话命令（M6.5-WP4 #267）：tui.input / tui.submissions.get /
+        # sessions.ensure。写命令的认证在 dispatch 分流；校验与幂等落库在
+        # gateway 注入的 handler 里（失败以 StoreError 表达，这里统一转 error_response）。
+        private def tui_dispatch(frame : Frame) : String
+          handler = @tui_handler
+          return error_response(frame.id, "#{frame.type} not available: tui 组件未装配") unless handler
+          result = handler.call(frame.type.to_s, ::JSON::Any.new(frame.data))
+          ok_response(frame.id, result.as_h? || {} of String => ::JSON::Any)
+        rescue ex : ::Sebas::Platform::Store::StoreError
+          error_response(frame.id, ex.message.to_s)
         end
 
         private def ok_response(id : String?, payload : Hash(String, JSON::Any)) : String
