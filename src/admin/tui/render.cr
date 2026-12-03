@@ -156,16 +156,19 @@ module Sebas
 
         # ---- 审批弹层（M6.5-WP6 #269）----
 
-        # 模态期间把卡片叠在对话流之上；输入框同时被 ConsoleState#input_editable? 禁用。
+        # 模态期间把卡片叠在对话流之上（左栏可见时只压在对话流区域）；输入框同时被
+        # ConsoleState#input_editable? 禁用。
         private def overlay_modal(rows : Array(String), state : ConsoleState, width : Int32) : Array(String)
           card = state.pending_approval
           return rows if card.nil?
-          box_width = (width - 8).clamp(32, 76)
+          list_width = state.list_hidden? ? 0 : LIST_WIDTH
+          area = width - list_width
+          box_width = {((area - 6).clamp(32, 76)), area}.min
           inner = box_width - 4
           body = approval_rows(state, card)
           box_height = body.size + 2
           top = ((rows.size - box_height) // 2).clamp(1, {rows.size - 2, 1}.max)
-          left = ((width - box_width) // 2).clamp(0, {width - box_width, 0}.max)
+          left = list_width + ((area - box_width) // 2).clamp(0, {area - box_width, 0}.max)
           overlay_text(rows, top, left, "┌" + "─" * (box_width - 2) + "┐", width)
           body.each_with_index do |text, offset|
             overlay_text(rows, top + 1 + offset, left,

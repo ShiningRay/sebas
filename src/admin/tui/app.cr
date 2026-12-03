@@ -84,13 +84,15 @@ module Sebas
             events.close
           end
 
+          # 载荷里的 `id` 与 IPC 帧 `id` 是同一个字段（`approvals.approve` 用 `data["id"]`
+          # 取审批 id 并回同 id），故它同时承担关联键；其它命令用随机 id。
           def request(type : String, payload : Hash(String, JSON::Any) = {} of String => JSON::Any,
                       timeout : Time::Span = 10.seconds) : Frame?
-            id = Random::Secure.hex(6)
+            id = payload["id"]?.try(&.as_s?) || Random::Secure.hex(6)
             channel = Channel(Frame).new(1)
             @mutex.synchronize { @responses[id] = channel }
             body = {"type" => JSON::Any.new(type), "id" => JSON::Any.new(id)}
-            payload.each { |key, value| body[key] = value }
+            payload.each { |key, value| body[key] = value unless key == "id" }
             @client.send_frame(body)
             select
             when frame = channel.receive

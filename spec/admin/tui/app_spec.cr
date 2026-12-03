@@ -76,13 +76,13 @@ module Sebas
       result, input, output = start_tui_app(gateway.ipc.discovery_path.to_s,
         60.seconds, 500.milliseconds)
 
-      wait_for(15.seconds) { output.to_s.includes?("Sessions") && output.to_s.includes?(session) }
-      wait_for(15.seconds) { output.to_s.includes?("[user] 历史消息") }
+      wait_for(15.seconds) { output.to_s.includes?("Sessions") && output.to_s.includes?(session) }.should be_true
+      wait_for(15.seconds) { output.to_s.includes?("[user] 历史消息") }.should be_true
 
       input.print "你好界面试按键\r"
       input.flush
-      wait_for(15.seconds) { output.to_s.includes?("[user] 你好界面试按键") }
-      wait_for(15.seconds) { output.to_s.includes?("[agent] 界面回复") }
+      wait_for(15.seconds) { output.to_s.includes?("[user] 你好界面试按键") }.should be_true
+      wait_for(15.seconds) { output.to_s.includes?("[agent] 界面回复") }.should be_true
       provider.calls.should eq(1)
 
       # 空闲 2 秒（远大于 500ms 读超时）：仍应存活——读超时不是断开
@@ -112,14 +112,14 @@ module Sebas
 
       result, input, output = start_tui_app(gateway.ipc.discovery_path.to_s,
         60.seconds, 500.milliseconds)
-      wait_for(15.seconds) { output.to_s.includes?("Sessions") }
+      wait_for(15.seconds) { output.to_s.includes?("Sessions") }.should be_true
 
       # ① 批准：模态卡片出现 → y → 等待中的 request 返回 approved
       spawn do
         decisions.send(gateway.approvals.request("memory.save", %({"key":"k1"}), "run-1",
           false, "always", 60))
       end
-      wait_for(15.seconds) { output.to_s.includes?("工具：memory.save") }
+      wait_for(15.seconds) { output.to_s.includes?("工具：memory.save") }.should be_true
       input.print "y"
       input.flush
       select
@@ -128,14 +128,18 @@ module Sebas
       when timeout 15.seconds
         fail "y 未在 15 秒内完成批准"
       end
-      wait_for(10.seconds) { output.to_s.split("\e[H\e[2J").last.includes?("已批准 memory.save") }
+      # 回执先显示「已批准」，随后被权威的 approval.decided 事件覆盖成「审批结果：通过」；
+      # 两者都证明 approve 帧拿到了响应，而「审批提交失败」= 帧 id 与审批 id 撞车的回归信号。
+      wait_for(10.seconds) { output.to_s.includes?("已批准 memory.save") }.should be_true
+      wait_for(10.seconds) { output.to_s.includes?("审批结果：通过") }.should be_true
+      output.to_s.includes?("审批提交失败").should be_false
 
       # ② 拒绝
       spawn do
         decisions.send(gateway.approvals.request("memory.save", %({"key":"k2"}), "run-2",
           false, "always", 60))
       end
-      wait_for(15.seconds) { output.to_s.split("\e[H\e[2J").last.includes?("工具：memory.save") }
+      wait_for(15.seconds) { output.to_s.split("\e[H\e[2J").last.includes?("工具：memory.save") }.should be_true
       input.print "n"
       input.flush
       select
@@ -165,12 +169,12 @@ module Sebas
 
       result, input, output = start_tui_app(gateway.ipc.discovery_path.to_s,
         200.milliseconds, 5.seconds)
-      wait_for(15.seconds) { output.to_s.includes?("[user] 起点") }
+      wait_for(15.seconds) { output.to_s.includes?("[user] 起点") }.should be_true
 
       gateway.store.db.exec(
         "INSERT INTO transcripts (session_key, role, content, created_at) VALUES (?, ?, ?, ?)",
         session, "agent", "静默补齐", Time.utc.to_rfc3339)
-      wait_for(15.seconds) { output.to_s.includes?("[agent] 静默补齐") }
+      wait_for(15.seconds) { output.to_s.includes?("[agent] 静默补齐") }.should be_true
 
       # 每次重绘输出整帧；只检查最后一帧，确认补偿后不重复渲染
       last_frame = output.to_s.split("\e[H\e[2J").last
