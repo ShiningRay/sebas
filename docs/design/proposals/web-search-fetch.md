@@ -1,8 +1,8 @@
 # 本地优先的网页搜索与正文抓取（不含浏览器）
 
-> 状态：**draft**（2026-12-02 初稿，待评审）。
-> Tracking：[#458](https://github.com/ShiningRay/sebas/issues/458)；本文不代表 `accepted-design` 或排期批准。
-> 修订记录：2026-12-02 初稿；2026-12-02 按 PR review 修订 §6.3/§9.1/§9.3 的缓存截断与 allowlist/DNS 钉扎语义，并解决提案索引冲突；2026-12-02 复审修订 `truncated` 与 `source_truncated` 的独立计算，同步 §12 失败矩阵，并补齐 `max_chars` 下界与搜索缓存配置指纹。
+> 状态：**accepted**（2026-12-03 定稿）；实现排期 M7.6，工作包 #480–#484。
+> Tracking：[#458](https://github.com/ShiningRay/sebas/issues/458)；[裁决评论](https://github.com/ShiningRay/sebas/issues/458#issuecomment-7362434810)。
+> 修订记录：2026-12-02 初稿；2026-12-02 按 PR review 修订 §6.3/§9.1/§9.3 的缓存截断与 allowlist/DNS 钉扎语义，并解决提案索引冲突；2026-12-02 复审修订 `truncated` 与 `source_truncated` 的独立计算，同步 §12 失败矩阵，并补齐 `max_chars` 下界与搜索缓存配置指纹；2026-12-03 Maintainer 裁决 Q1–Q5 全 A 并排期 M7.6，§16 由「待裁决」改为裁决记录。
 > 本文职责：定义 `web.search` / `web.fetch` 的首版范围、工具契约、安全边界与验收口径；WBS 与排期在裁决后另立。
 
 ## 1. 背景与现状
@@ -345,14 +345,17 @@ GET {base_url}/search?q=...&format=json&categories=general&language=...&time_ran
 4. **WP3 · 搜索**：Provider 接口、SearXNG、规范化结果、缓存、`web.search` 工具与测试。
 5. **WP4 · 装配与硬化**：per-turn 注册、白名单、热更新、日志、文档回写与三平台验收。
 
-## 16. 待 Maintainer 裁决
+## 16. Maintainer 裁决（2026-12-03）
 
-1. 首版搜索是否只支持 SearXNG？建议是。
-2. 首版抓取是否采用确定性启发式提取，不追求 Readability 等价？建议是。
-3. 是否允许精确 `allowed_hosts` 访问内网文档？建议允许，但默认空。
-4. 是否保持 reception 与 fork 默认只读档不含网页工具？建议是。
-5. 缓存是否只做进程内有界缓存？建议是。
-6. 是否确认浏览器自动化完全留在本 Proposal 之外？建议是。
+1. **搜索 provider**：Q2=A，首版只做 SearXNG，保留 `SearchProvider` 接口。
+2. **提取质量口径**：Q3=A，确定性启发式提取，不追求 Readability 等价；质量不足返回明确警告。
+3. **内网访问**：Q4=A，默认全禁私网/环回/链路本地/云元数据，只放行运维配置的精确 `allowed_hosts`（默认空）。
+4. **默认只读档**：保持 reception 与 fork 默认只读档不含网页工具。
+5. **缓存**：Q5=A，仅进程内有界缓存，默认 15 分钟，本机/私网目标不缓存。
+6. **浏览器**：确认完全留在本 Proposal 之外。
+7. **默认关闭落地**：Q1=A，不注册进 `default_registry`，新增 `web.*.enabled` 显式开关。
+
+排期裁决：纳入 M7（M7.6），不压缩既有 M7.0–M7.5 范围。
 
 ## 17. 来源
 
