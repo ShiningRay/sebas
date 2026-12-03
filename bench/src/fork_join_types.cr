@@ -34,6 +34,9 @@ module Sebas
           unless outcome_paths.all? { |path| OUTCOME_PATHS.includes?(path) }
             raise ArgumentError.new("outcome_paths 仅允许 #{OUTCOME_PATHS.join("/")}")
           end
+          if outcome_paths.includes?("partial") && member_counts.all? { |cnt| cnt < 2 }
+            raise ArgumentError.new("partial 路径至少需要一个 member_count >= 2（单成员无法构成部分完成）")
+          end
           validate_limits!
         end
 
@@ -47,13 +50,16 @@ module Sebas
         end
       end
 
-      # fork/join 四段 + 并发闸等待 + 幂等重放分段耗时（ms，同进程单调时钟域）
+      # fork/join 分段耗时（ms，同进程单调时钟域）：
+      # total_ms 为包裹 Executor#run + 首次 JoinWriter#write 的真实端到端单调时钟耗时，
+      # dispatch_overhead_ms 承载派发期建任务/建 expectation/timeout 预取消等控制面开销。
       record StageBreakdown,
         snapshot_ms : Float64,
         semaphore_wait_ms : Float64,
         execute_ms : Float64,
         judge_ms : Float64,
         join_write_ms : Float64,
+        dispatch_overhead_ms : Float64,
         memo_replay_ms : Float64,
         total_ms : Float64 do
         def to_json(json : ::JSON::Builder) : Nil
@@ -63,6 +69,7 @@ module Sebas
             json.field "execute_ms", execute_ms
             json.field "judge_ms", judge_ms
             json.field "join_write_ms", join_write_ms
+            json.field "dispatch_overhead_ms", dispatch_overhead_ms
             json.field "memo_replay_ms", memo_replay_ms
             json.field "total_ms", total_ms
           end
@@ -73,6 +80,7 @@ module Sebas
       record BoundaryAudit,
         default_readonly_effective : Array(String),
         default_readonly_ok : Bool,
+        persisted_payload_grant_ok : Bool,
         escalation_stripped : Array(String),
         escalation_stripped_ok : Bool,
         l3_unattended_denied_ok : Bool,
@@ -82,6 +90,7 @@ module Sebas
           json.object do
             json.field "default_readonly_effective", default_readonly_effective
             json.field "default_readonly_ok", default_readonly_ok
+            json.field "persisted_payload_grant_ok", persisted_payload_grant_ok
             json.field "escalation_stripped", escalation_stripped
             json.field "escalation_stripped_ok", escalation_stripped_ok
             json.field "l3_unattended_denied_ok", l3_unattended_denied_ok
@@ -91,7 +100,7 @@ module Sebas
         end
       end
 
-      # 单次（成员数 × 路径 × 轮次）实测记录与三层回写对账
+      # 单次（成员数 × 路径 × 轮次）实测记录与三层回写/跨会话隔离全量对账
       record ForkCaseAttempt,
         member_count : Int32,
         outcome_path : String, # success | failure | partial | timeout
@@ -105,6 +114,7 @@ module Sebas
         stages : StageBreakdown,
         member_tasks_complete : Bool,
         member_sessions_valid : Bool,
+        cross_session_violations : Int64,
         l1_join_report_count : Int32,
         l2_member_transcripts_valid : Bool,
         l3_index_triples_valid : Bool,
@@ -128,6 +138,7 @@ module Sebas
             json.field "stages", stages
             json.field "member_tasks_complete", member_tasks_complete
             json.field "member_sessions_valid", member_sessions_valid
+            json.field "cross_session_violations", cross_session_violations
             json.field "l1_join_report_count", l1_join_report_count
             json.field "l2_member_transcripts_valid", l2_member_transcripts_valid
             json.field "l3_index_triples_valid", l3_index_triples_valid

@@ -187,8 +187,14 @@ module Sebas
         end
 
         private def acquire_slot(&block)
-          observe_stage("semaphore_wait") { @semaphore.acquire }
+          observer = @stage_observer
+          wait_start = observer ? ::Time.instant : nil
+          @semaphore.acquire
           begin
+            if observer && wait_start
+              elapsed_ms = (::Time.instant - wait_start).total_milliseconds
+              observer.call("semaphore_wait", elapsed_ms >= 0.0 ? elapsed_ms : 0.0)
+            end
             block.call
           ensure
             @semaphore.release

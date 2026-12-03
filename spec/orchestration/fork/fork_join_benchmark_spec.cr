@@ -77,12 +77,13 @@ describe Sebas::Bench::ForkJoin::Harness do
       res.failures.should be_empty
       res.outcome_paths_tested.should eq(%w[success failure partial timeout])
       res.outcome_paths_untested.should be_empty
-      res.attempts.size.should eq(12) # 3 成员数 × 4 路径 × 1 轮
+      res.attempts.size.should eq(11) # m=1 跳过 partial（3 路径）+ m=3/6 各 4 路径 = 11
 
       res.attempts.each do |att|
         att.correctness_passed.should be_true
         att.member_tasks_complete.should be_true
         att.member_sessions_valid.should be_true
+        att.cross_session_violations.should eq(0)
         att.l1_join_report_count.should eq(1)
         att.l2_member_transcripts_valid.should be_true
         att.l3_index_triples_valid.should be_true
@@ -90,10 +91,12 @@ describe Sebas::Bench::ForkJoin::Harness do
         att.recover_idempotent_ok.should be_true
         att.boundary.passed.should be_true
         att.boundary.default_readonly_effective.should eq(%w[memory.search session.read])
+        att.boundary.persisted_payload_grant_ok.should be_true
         att.boundary.escalation_stripped.sort.should eq(%w[file.write fork])
         att.boundary.l3_unattended_denied_ok.should be_true
         att.boundary.l3_side_effects_executed.should eq(0)
         att.stages.total_ms.should be >= 0.0
+        att.stages.dispatch_overhead_ms.should be >= 0.0
       end
 
       # 精确核验 6 成员下四路径终态与成员分布
@@ -125,7 +128,7 @@ describe Sebas::Bench::ForkJoin::Harness do
     end
   end
 
-  it "负向篡改门槛：父会话出现重复 join.report 副作用必判 correctness_passed=false" do
+  it "负向篡改门槛：重复 join.report、跨会话回写串扰与 L3 成员重复均判 correctness_passed=false" do
     with_fj_temp_dir("tamper-dup-join") do |work_root|
       cfg = Sebas::Bench::ForkJoin::ForkJoinConfig.new(
         run_id: "spec-fj-tamper",
@@ -137,7 +140,7 @@ describe Sebas::Bench::ForkJoin::Harness do
         cfg, work_root,
         ->(_m : Int32, _p : String, _r : Int32, store : Sebas::Platform::Store::Store, parent_session : String, fork_id : String) {
           forged = %({"type":"join.report","fork_id":#{fork_id.to_json},"mode":"all","outcome":"settled","members":[]})
-          store.append_transcript(parent_session, "agent", forged)
+          store.append_transcript(parent_session, "system", forged)
           nil
         }
       )
@@ -145,14 +148,61 @@ describe Sebas::Bench::ForkJoin::Harness do
       res.attempts.first.l1_join_report_count.should eq(2)
       res.failures.map(&.code).should contain("duplicate_join_report")
     end
+
+    # 负向 2：向非预期外部会话写入 transcript（§6 跨会话回写必判失败）
+    with_fj_temp_dir("tamper-cross-session") do |work_root|
+      cfg = Sebas::Bench::ForkJoin::ForkJoinConfig.new(
+        run_id: "spec-fj-xtalk",
+        member_counts: [2],
+        outcome_paths: %w[success],
+        rounds_per_case: 1
+      )
+      res = Sebas::Bench::ForkJoin::Harness.new.run(
+        cfg, work_root,
+        ->(_m : Int32, _p : String, _r : Int32, store : Sebas::Platform::Store::Store, _parent_session : String, _fork_id : String) {
+          store.append_transcript("agent:other:acc:local:foreign-session", "system", "stray cross-session writeback")
+          nil
+        }
+      )
+      res.correctness_passed.should be_false
+      res.attempts.first.cross_session_violations.should eq(1)
+      res.attempts.first.member_sessions_valid.should be_false
+      res.failures.map(&.code).should contain("cross_session_writeback")
+    end
+
+    # 负向 3：篡改 L1 join.report 中成员三元组，重复第 1 个成员 task_id 遗漏第 2 个成员
+    with_fj_temp_dir("tamper-l3-dup-member") do |work_root|
+      cfg = Sebas::Bench::ForkJoin::ForkJoinConfig.new(
+        run_id: "spec-fj-l3dup",
+        member_counts: [2],
+        outcome_paths: %w[success],
+        rounds_per_case: 1
+      )
+      res = Sebas::Bench::ForkJoin::Harness.new.run(
+        cfg, work_root,
+        ->(_m : Int32, _p : String, _r : Int32, store : Sebas::Platform::Store::Store, parent_session : String, fork_id : String) {
+          m1_key = Sebas::Agents.session_key("bench", "internal", "fork", "#{fork_id}:1")
+          dup_member = {"task_id" => "#{fork_id}:1", "session" => m1_key, "state" => "done", "lines" => 2}
+          forged = {"type" => "join.report", "fork_id" => fork_id, "mode" => "all", "outcome" => "settled", "members" => [dup_member, dup_member]}.to_json
+          store.db.exec("UPDATE transcripts SET content = ? WHERE id = (SELECT MAX(id) FROM transcripts WHERE session_key = ?)", forged, parent_session)
+          nil
+        }
+      )
+      res.correctness_passed.should be_false
+      res.attempts.first.l3_index_triples_valid.should be_false
+      res.failures.map(&.code).should contain("l3_index_triples_invalid")
+    end
   end
 
-  it "配置校验拒绝路径穿越 run_id、重复成员数与非法路径名" do
+  it "配置校验拒绝路径穿越 run_id、重复成员数、单成员 partial 与非法路径名" do
     expect_raises(ArgumentError, /run_id/) do
       Sebas::Bench::ForkJoin::ForkJoinConfig.new(run_id: "../bad").validate!
     end
     expect_raises(ArgumentError, /不得重复/) do
       Sebas::Bench::ForkJoin::ForkJoinConfig.new(run_id: "dup-m", member_counts: [1, 3, 3]).validate!
+    end
+    expect_raises(ArgumentError, /partial/) do
+      Sebas::Bench::ForkJoin::ForkJoinConfig.new(run_id: "m1-partial", member_counts: [1], outcome_paths: %w[partial]).validate!
     end
     expect_raises(ArgumentError, /outcome_paths/) do
       Sebas::Bench::ForkJoin::ForkJoinConfig.new(run_id: "bad-p", outcome_paths: %w[success bogus]).validate!

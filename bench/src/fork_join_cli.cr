@@ -1,7 +1,11 @@
 require "file_utils"
 require "json"
+require "log"
 require "option_parser"
 require "./fork_join_harness"
+
+# 日志定向至 STDERR，保证省略 --output 时 STDOUT 仅输出纯净合法 JSON
+::Log.setup(:warn, ::Log::IOBackend.new(STDERR))
 
 # M6.6-WP7 fork/join 快照、执行与汇聚基线独立执行入口（不接入生产 src/main.cr）。
 # 退出码：0 = 全用例正确性通过；1 = 正确性或运行期失败；2 = 参数或配置非法。
