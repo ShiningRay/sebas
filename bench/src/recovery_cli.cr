@@ -181,7 +181,7 @@ begin
   ensure
     FileUtils.rm_rf(owned_temp) if owned_temp && Dir.exists?(owned_temp)
   end
-rescue ex : JSON::ParseException | KeyError | TypeCastError | ArgumentError
+rescue ex : JSON::ParseException | KeyError | TypeCastError | ArgumentError | File::Error
   STDERR.puts "config error: #{ex.message}"
   exit 2
 end

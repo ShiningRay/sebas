@@ -221,17 +221,19 @@ module Sebas
           lost_cb_replayed = manifest.running_lost_cb_events.sum { |eid| post_counts[eid] }
           dispatched_done_replayed = manifest.running_dispatched_done_events.sum { |eid| post_counts[eid] }
           unknown_delivered = manifest.running_dispatched_unknown_events.sum { |eid| total_counts[eid] }
-          dup_deliveries = total_counts.values.count { |cnt| cnt > 1_i64 }.to_i64 + dispatched_done_replayed
+          dup_events = total_counts.values.count { |cnt| cnt > 1_i64 }.to_i64
+          dup_deliveries = Math.max(dup_events, dispatched_done_replayed)
 
           expected_redispatch = (manifest.queued_events.size +
                                  manifest.collecting_events.size +
                                  manifest.running_not_started_events.size).to_i64
           allowed_events = manifest.queued_events + manifest.collecting_events + manifest.running_not_started_events
           missing_allowed = allowed_events.count { |eid| post_counts[eid] != 1_i64 }.to_i64
+          post_recovery_total = deliveries.count(&.phase.==("post_recovery")).to_i64
 
           record_side_effect_failures(
             history_replayed, lost_cb_replayed, dup_deliveries, unknown_delivered,
-            missing_allowed, expected_redispatch, redispatched_executed,
+            missing_allowed, expected_redispatch, redispatched_executed, post_recovery_total,
             manifest.unfinished_task_ids.size.to_i64, interrupted_tasks_resumed,
             manifest.running_dispatched_done_events.size.to_i64, memo_short_circuited,
             manifest.running_dispatched_unknown_events.size.to_i64, fail_closed_unknown,
@@ -246,7 +248,7 @@ module Sebas
             memo_short_circuited_replays: memo_short_circuited,
             fail_closed_unknown_sends: fail_closed_unknown,
             pre_crash_deliveries_total: deliveries.count(&.phase.==("pre_crash")).to_i64,
-            post_recovery_deliveries_total: deliveries.count(&.phase.==("post_recovery")).to_i64,
+            post_recovery_deliveries_total: post_recovery_total,
             completed_history_replayed: history_replayed,
             lost_cb_replayed: lost_cb_replayed,
             forbidden_duplicate_deliveries: dup_deliveries,
@@ -261,6 +263,7 @@ module Sebas
                                                 missing_allowed : Int64,
                                                 expected_redispatch : Int64,
                                                 redispatched_executed : Int64,
+                                                post_recovery_total : Int64,
                                                 expected_tasks : Int64,
                                                 resumed_tasks : Int64,
                                                 expected_memo_short : Int64,
@@ -284,9 +287,9 @@ module Sebas
             failures << RecoveryFailure.new("unknown_send_not_fail_closed", "side_effect",
               "处于 intent 未知态的外部发送未 fail-closed 而被盲目重发：#{unknown_delivered}", unknown_delivered)
           end
-          if missing_allowed > 0 || redispatched_executed != expected_redispatch
+          if missing_allowed > 0 || redispatched_executed != expected_redispatch || post_recovery_total != expected_redispatch
             failures << RecoveryFailure.new("allowed_redispatch_mismatch", "dispatch",
-              "允许重派批次未恰一次执行：executed=#{redispatched_executed}/#{expected_redispatch}, missing_deliveries=#{missing_allowed}")
+              "允许重派批次未恰一次执行：executed=#{redispatched_executed}/#{expected_redispatch}, post_deliveries=#{post_recovery_total}, missing=#{missing_allowed}")
           end
           if resumed_tasks != expected_tasks
             failures << RecoveryFailure.new("interrupted_tasks_mismatch", "task_recover",

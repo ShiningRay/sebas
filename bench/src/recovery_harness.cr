@@ -215,7 +215,7 @@ module Sebas
 
           measurement = stage_clock.measurement_projection
           measurement["event_sample_count"] = ::JSON::Any.new(event_samples.size.to_i64)
-          if measurement["clock_domain"].as_s == "unmeasured" && total_recovery_ms >= 0.0
+          if measurement["clock_domain"].as_s == "unmeasured" && stage_clock.failures.empty? && total_recovery_ms >= 0.0
             measurement["clock_domain"] = ::JSON::Any.new(::Sebas::Sessions::Scheduling::CLOCK_DOMAIN_MONOTONIC)
           end
 

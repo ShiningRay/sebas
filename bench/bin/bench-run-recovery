@@ -159,41 +159,67 @@ def build_cli_cmd(runner_binary_path, repo_root, args)
   end
 end
 
-# 启动 seed-and-hold 子进程，等到 READY_TO_KILL 后立即施加真实 OS 强杀（KILL / TerminateProcess）
+# 启动 seed-and-hold 子进程，通过独立读线程 + join(remaining) 跨平台兑现 timeout_sec 超时护栏，
+# 收到 READY_TO_KILL 后立即施加真实 OS 强杀（KILL / TerminateProcess），ensure 兜底回收防子进程泄漏。
 def run_real_hard_kill!(cmd, chdir:, timeout_sec:)
   kill_ms = nil
   Open3.popen3(*cmd, chdir: chdir) do |stdin, stdout, stderr, wait_thr|
     stdin.close
     pid = wait_thr.pid
     ready = false
-    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout_sec
-    until ready
-      if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+    eof = false
+    stderr_buf = +""
+    err_thr = Thread.new do
+      stderr_buf << stderr.read.to_s
+    rescue IOError
+      # ignore closed pipe
+    end
+    reader = Thread.new do
+      while (line = stdout.gets)
+        if line.strip == "READY_TO_KILL"
+          ready = true
+          break
+        end
+      end
+      eof = true unless ready
+    rescue IOError
+      eof = true unless ready
+    end
+
+    begin
+      reader.join(timeout_sec)
+      unless ready
         begin
           Process.kill("KILL", pid)
         rescue Errno::ESRCH, Errno::EINVAL
         end
         wait_thr.join
-        err_text = stderr.read
-        raise "seed-and-hold timed out waiting for READY_TO_KILL: #{err_text}"
+        err_thr.join(2)
+        if eof
+          raise "seed-and-hold exited unexpectedly (status=#{wait_thr.value.exitstatus}): #{stderr_buf}"
+        end
+        raise "seed-and-hold timed out after #{timeout_sec}s waiting for READY_TO_KILL: #{stderr_buf}"
       end
-      line = stdout.gets
-      if line.nil?
-        wait_thr.join
-        err_text = stderr.read
-        raise "seed-and-hold exited unexpectedly (status=#{wait_thr.value.exitstatus}): #{err_text}"
-      end
-      ready = true if line.strip == "READY_TO_KILL"
-    end
 
-    t_kill_start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    begin
-      Process.kill("KILL", pid)
-    rescue Errno::ESRCH
+      t_kill_start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      begin
+        Process.kill("KILL", pid)
+      rescue Errno::ESRCH
+      end
+      wait_thr.join
+      t_kill_end = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      kill_ms = ((t_kill_end - t_kill_start) * 1000.0).round(3)
+    ensure
+      if wait_thr.alive?
+        begin
+          Process.kill("KILL", pid)
+        rescue Errno::ESRCH, Errno::EINVAL
+        end
+        wait_thr.join(5)
+      end
+      reader.kill if reader.alive?
+      err_thr.join(2)
     end
-    wait_thr.join
-    t_kill_end = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    kill_ms = ((t_kill_end - t_kill_start) * 1000.0).round(3)
   end
   kill_ms
 end
@@ -221,7 +247,7 @@ begin
       ext = Gem.win_platform? ? ".exe" : ""
       built_bin = File.join(tmpdir, "recovery_cli#{ext}")
       _b_out, b_err, b_st = Open3.capture3(
-        "crystal", "build", "-o", built_bin, File.join(repo_root, "bench/src/recovery_cli.cr"),
+        "crystal", "build", *options[:build_flags], "-o", built_bin, File.join(repo_root, "bench/src/recovery_cli.cr"),
         chdir: repo_root
       )
       unless b_st.success? && File.file?(built_bin)
