@@ -26,6 +26,7 @@ data/
 .env
 .env.*
 !.env.example
+!.env.test.example
 
 
 # Ruby LSP vendor tree (tooling artifact, not part of the build)

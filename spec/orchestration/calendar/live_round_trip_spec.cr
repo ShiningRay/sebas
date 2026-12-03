@@ -5,6 +5,10 @@ require "../../../src/orchestration/calendar/sync_engine"
 require "../../../src/orchestration/calendar/google_calendar_adapter"
 require "../../../src/orchestration/calendar/microsoft_graph_adapter"
 require "../../../src/orchestration/calendar/caldav_adapter"
+require "../../support/env_file_loader"
+
+# 让本地 `.env.test` 也能提供凭据（CI 下自动跳过，且不覆盖已有环境变量）。
+SpecEnv.load_test
 
 # 真机 round-trip 验证装置（M6.4-WP1 #86）。
 #

@@ -14,6 +14,11 @@
 | CalDAV | 服务端 base URL + 账号 + 应用专用密码 | `SEBAS_LIVE_CALDAV_URL` / `SEBAS_LIVE_CALDAV_USER` / `SEBAS_LIVE_CALDAV_PASSWORD` |
 
 - 凭据**只走环境变量**，不写进配置文件、不写进证据、不提交仓库；本装置不打印 token。
+- **`.env.test` 便捷方式**：把 `.env.test.example` 复制成仓库根目录的 `.env.test` 并填值，
+  `spec/orchestration/calendar/live_round_trip_spec.cr` 加载它（`spec/support/env_file_loader.cr`）。
+  规则：已有同名环境变量优先（命令行压过文件）、`CI` 存在时整份跳过、`.env.test` 本身被
+  `.gitignore` 忽略只保留 `.env.test.example` 模板。**生产入口不读 `.env.test`**——这是 spec 侧
+  便利，不是产品能力。
 - Google 的 access token 一小时过期：过期后重跑即可，装置不实现刷新（刷新属产品面，M7 才需要写 scope）。
 - 公共变量：`SEBAS_LIVE_PROVIDER`（`google` / `graph` / `caldav`）、`SEBAS_LIVE_ACCOUNT`
   （默认 `live-<provider>`）、`SEBAS_LIVE_COLLECTION`（默认取第一个 `calendar` 集合）、
