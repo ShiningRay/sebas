@@ -104,6 +104,12 @@ module Sebas
             return
           end
           session_key = submission.session_key
+          # 记录损坏（session_key 不合规）时不能安全重放：原子转 recovery_required
+          # 并发 rejected 终态（提案 §3.1），不再尝试路由。
+          if tui_session_parts(session_key).nil?
+            mark_recovery_required(submission, "malformed_session_key")
+            return
+          end
           agent_name = session_key.split(":")[1]? || ""
           agent = @config.agents[agent_name]?
           unless agent
@@ -130,18 +136,47 @@ module Sebas
           end
         end
 
-        # 启动重放（提案 §3.1）：在 bus 消费启动前按创建顺序重投 pending；
+        # 启动重放（提案 §3.1）：扫描发生在 bus 消费启动之前；投递放在独立 fiber，
+        # 避免 pending 多于 bus 容量时把启动线程堵在 publish 上（消费协程一开就会排空）。
         # session_inputs.event_id 唯一约束负责二次去重（表现为 duplicate 终态）。
         private def replay_pending_tui_submissions : Nil
           pending = @store.pending_tui_submissions
           return if pending.empty?
           Log.info { "replaying #{pending.size} pending tui submission(s)" }
-          pending.each do |submission|
-            @bus.publish(Bus::InboundMessage.new(
-              submission.event_id, TUI_CHANNEL, TUI_ACCOUNT, submission.peer,
-              submission.content, submission.client_submission_id
-            ))
+          spawn do
+            pending.each do |submission|
+              if tui_session_parts(submission.session_key).nil?
+                mark_recovery_required(submission, "malformed_session_key")
+                next
+              end
+              begin
+                @bus.publish(Bus::InboundMessage.new(
+                  submission.event_id, TUI_CHANNEL, TUI_ACCOUNT, submission.peer,
+                  submission.content, submission.client_submission_id
+                ))
+              rescue ex
+                Log.warn(exception: ex) { "tui replay publish failed (event=#{submission.event_id})" }
+                mark_recovery_required(submission, "replay_publish_failed")
+              end
+            end
           end
+        rescue ex
+          Log.warn(exception: ex) { "tui pending replay skipped" }
+        end
+
+        # 无法安全重放的记录：原子转 recovery_required，并按契约发 rejected 终态。
+        private def mark_recovery_required(submission : ::Sebas::Platform::Store::TuiSubmission,
+                                           detail : String) : Nil
+          @store.transition_tui_submission(submission.event_id, "recovery_required", detail)
+          @ipc.tap.publish(::Sebas::Admin::IPC.event_line("tui.admission", {
+            "event_id"             => ::JSON::Any.new(submission.event_id),
+            "client_submission_id" => ::JSON::Any.new(submission.client_submission_id),
+            "session_key"          => ::JSON::Any.new(submission.session_key),
+            "status"               => ::JSON::Any.new("rejected"),
+            "reason"               => ::JSON::Any.new("recovery_required"),
+          } of String => ::JSON::Any))
+        rescue ex
+          Log.warn(exception: ex) { "tui submission cannot be marked recovery_required (event=#{submission.event_id})" }
         end
 
         # 装配 TUI 适配器（spawn_adapters / apply_config 共用）。零 binding 时
@@ -155,11 +190,11 @@ module Sebas
             return
           end
           adapter = Channels::Tui::TuiChannelAdapter.new(TUI_ACCOUNT,
-            ->(peer : String, content : String, idempotency_key : String?) {
+            ->(peer : String, content : String, event_id : String?) {
               @ipc.tap.publish(::Sebas::Admin::IPC.event_line("tui.output", {
-                "peer"            => ::JSON::Any.new(peer),
-                "content"         => ::JSON::Any.new(content),
-                "idempotency_key" => ::JSON::Any.new(idempotency_key),
+                "peer"     => ::JSON::Any.new(peer),
+                "content"  => ::JSON::Any.new(content),
+                "event_id" => ::JSON::Any.new(event_id),
               } of String => ::JSON::Any))
             })
           @channels.register(adapter)
@@ -167,9 +202,12 @@ module Sebas
 
         # 热更新：账号增删覆盖 tui（与 telegram 同型——适配器状态全在配置里）
         private def reapply_tui_accounts(config : Config::Config) : Nil
-          tui = config.channels.tui
-          return unless tui
-          return if tui.accounts.empty?
+          old_ids = @config.channels.tui.try(&.accounts.map(&.id)) || [] of String
+          new_ids = config.channels.tui.try(&.accounts.map(&.id)) || [] of String
+          (old_ids - new_ids).each do |removed|
+            @channels.remove(TUI_CHANNEL, removed)
+          end
+          return if new_ids.empty?
           register_tui_adapter(config)
         end
 

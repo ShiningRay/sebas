@@ -108,6 +108,12 @@ module Sebas
       wait_for(5.seconds) { provider.calls >= 1 }
       sleep 200.milliseconds
       provider.calls.should eq(1)
+      # 「不二次入 bus」的硬证据：调度面只受理过一次该 event_id
+      # （只看 provider.calls 不够——scheduler 自身的去重也会把它压到 1）
+      gateway.store.session_input?("tui:a:a-2").should be_true
+      input_rows = gateway.store.db.query_one(
+        "SELECT COUNT(*) FROM session_inputs WHERE event_id = ?", "tui:a:a-2", as: Int64)
+      input_rows.should eq(1)
       client.close
       gateway.shutdown
     end
@@ -141,15 +147,71 @@ module Sebas
       provider = TuiScriptedProvider.new("fake/chat", "frozen reply")
       gateway = ::Sebas::Platform::CLI::Gateway.new(tui_gateway_config, dir) { |_agent, _key| provider }
       gateway.run
-      # 直接构造一条已落库的提交（模拟「校验通过、入 bus 之前 binding 被热换」）
+      # 模拟「校验通过 → binding 热换 → bus 消费」：提交记录里的 peer 是 c，
+      # 但冻结的 session_key 指向 b 的会话；事件上的 peer 段故意与记录不一致。
+      # 消费端若按事件 peer 重新解析 binding，消息会落到 c 的会话——故这是一个
+      # 能真正证伪「重新路由」的构造。
       session = "agent:main:local:tui:b"
-      gateway.store.create_tui_submission("b", "b-1", session, "frozen body", "tui:b:b-1").should be_true
+      gateway.store.create_tui_submission("c", "hot-1", session, "frozen body", "tui:c:hot-1").should be_true
       gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
-        "tui:b:b-1", "tui", "local", "b", "frozen body", "b-1"
+        "tui:c:hot-1", "tui", "local", "c", "frozen body", "hot-1"
       ))
       wait_for(10.seconds) { gateway.store.transcripts(session).any? { |row| row.content == "frozen body" } }
       gateway.store.transcripts(session).map(&.content).should contain "frozen body"
-      wait_for(10.seconds) { gateway.store.tui_submission("tui:b:b-1").try(&.status) == "admitted" }
+      gateway.store.transcripts("agent:main:local:tui:c").should be_empty
+      wait_for(10.seconds) { gateway.store.tui_submission("tui:c:hot-1").try(&.status) == "admitted" }
+      gateway.shutdown
+    end
+
+    it "启动重放：进程重启后 pending 提交被重投并转 admitted" do
+      dir = gateway_tmp_dir("tui-replay")
+      provider = TuiScriptedProvider.new("fake/chat", "replayed reply")
+      gateway = ::Sebas::Platform::CLI::Gateway.new(tui_gateway_config, dir) { |_agent, _key| provider }
+      session = "agent:main:local:tui:a"
+      # 在 run 之前留下 pending 记录（等价于「已入 bus 前崩溃」）
+      gateway.store.create_tui_submission("a", "r-1", session, "replayed body", "tui:a:r-1").should be_true
+      gateway.run
+      wait_for(10.seconds) { gateway.store.transcripts(session).any? { |row| row.content == "replayed body" } }
+      gateway.store.transcripts(session).map(&.content).should contain "replayed body"
+      wait_for(10.seconds) { gateway.store.tui_submission("tui:a:r-1").try(&.status) == "admitted" }
+      gateway.store.tui_submission("tui:a:r-1").try(&.status).should eq("admitted")
+      gateway.shutdown
+    end
+
+    it "无法安全重放的记录转 recovery_required 并发 rejected 终态" do
+      dir = gateway_tmp_dir("tui-recovery")
+      provider = TuiScriptedProvider.new("fake/chat", "unused")
+      gateway = ::Sebas::Platform::CLI::Gateway.new(tui_gateway_config, dir) { |_agent, _key| provider }
+      gateway.run
+      events = gateway.ipc.tap.register("tui-recovery-spec")
+      # 损坏记录：session_key 不是五段 TUI 会话键
+      gateway.store.create_tui_submission("a", "bad-1", "not-a-tui-session", "broken", "tui:a:bad-1").should be_true
+      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
+        "tui:a:bad-1", "tui", "local", "a", "broken", "bad-1"
+      ))
+      wait_for(10.seconds) { gateway.store.tui_submission("tui:a:bad-1").try(&.status) == "recovery_required" }
+      gateway.store.tui_submission("tui:a:bad-1").try(&.status).should eq("recovery_required")
+      provider.calls.should eq(0)
+
+      rejected = nil.as(String?)
+      wait_for(5.seconds) do
+        select
+        when line = events.receive
+          payload = JSON.parse(line)
+          if payload["type"]?.try(&.as_s?) == "event.tui.admission" &&
+             payload["payload"].as_h["status"].as_s == "rejected"
+            rejected = line
+            true
+          else
+            false
+          end
+        when timeout 50.milliseconds
+          false
+        end
+      end
+      frame = JSON.parse(rejected.should_not be_nil)
+      frame["payload"].as_h["reason"].as_s.should eq("recovery_required")
+      gateway.ipc.tap.unregister("tui-recovery-spec")
       gateway.shutdown
     end
 

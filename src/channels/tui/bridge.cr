@@ -13,7 +13,8 @@ require "../base"
 module Sebas
   module Channels
     module Tui
-      # 出站回调：peer、正文、幂等键 → 发布端（gateway 注入 EventTap 发布闭包）
+      # 出站回调：peer、正文、event_id → 发布端（gateway 注入 EventTap 发布闭包）。
+      # event_id 取 `message.send` 的幂等键（同一条出站只发一次），前端据此去重。
       alias TuiOutputSink = Proc(String, String, String?, Nil)
 
       class TuiChannelAdapter < ChannelAdapter
