@@ -363,12 +363,19 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
         LiveCalendar.write_evidence("dst-gap-branch",
           %({"branch":"rejected","detail":"provider 未返回该 UID；原始拒绝响应由验收人从 provider 日志抄入门禁表"}))
       else
-        # 接受分支：留存的 UTC 时刻必须是归一化后的 07:30Z，且标 ambiguous_local_time
+        # 接受分支只有两种合法形态：
+        #   a) provider 归一到 03:30 EDT（同一瞬时 07:30Z）——断言 UTC 不漂移；
+        #   b) provider 返回无偏移墙钟 02:30 + TZID——引擎保 wall、instant 为空、标 ambiguous_local_time。
+        # 任何「平移一小时伪造」的 06:30Z/08:30Z 都会在下面失败。
         row = rows.first
-        row.start_at.should eq(LiveCalendar::DST_GAP_UTC)
-        row.ambiguous.should be_true
+        if start = row.start_at
+          start.should eq(LiveCalendar::DST_GAP_UTC)
+        else
+          row.wall_start.should eq("2026-03-08T02:30:00")
+          row.ambiguous.should be_true
+        end
         LiveCalendar.write_evidence("dst-gap-branch",
-          %({"branch":"accepted","start_at":#{row.start_at.to_json},"wall_start":#{row.wall_start.to_json},"ambiguous_local_time":#{row.ambiguous}}))
+          %({"branch":"accepted","start_at":#{row.start_at.to_json},"wall_start":#{row.wall_start.to_json},"wall_tz":#{row.wall_tz.to_json},"ambiguous_local_time":#{row.ambiguous}}))
       end
     ensure
       store.close

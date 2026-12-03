@@ -74,7 +74,7 @@ SEBAS_LIVE_PROVIDER=google SEBAS_LIVE_TOKEN=... \
 
 | 边界 | 通过条件 | 证据格填什么 |
 |---|---|---|
-| DST 缺口（接受分支） | 回读 `start_at = 2026-03-08T07:30:00Z` 且 `ambiguous_local_time = true` | 对象 id + provider 返回时间 + 本地显示（`wall_start`/`wall_tz`）+ 标记 |
+| DST 缺口（接受分支） | 两种合法形态之一：① provider 归一为显式偏移 → `start_at = 2026-03-08T07:30:00Z`（03:30 EDT）；② provider 返回无偏移墙钟 02:30 + `TZID` → `wall_start` 保 `02:30`、`start_at` 为空、`ambiguous_local_time = true`。**出现 `06:30:00Z` / `08:30:00Z` 即为平移伪造，判失败** | 对象 id + provider 返回时间 + 本地显示（`wall_start`/`wall_tz`）+ 标记 |
 | DST 缺口（拒绝分支） | provider 未返回该 UID，且本地无半条镜像 | provider 原始拒绝响应（HTTP 状态/错误码/原文）+ `external_mirror_*` 无新增行 |
 | 秋季重复 | 两轮同步 `start_at` 相同且 ∈ {`2026-11-01T05:30:00Z`, `2026-11-01T06:30:00Z`} | 该 UTC 时刻 + 是否标 ambiguous |
 | 全天跨时区 | `all_day = true` 且 `wall_start` 仍以 `2026-12-20` 开头 | `wall_start` / `wall_tz` 原值 |
