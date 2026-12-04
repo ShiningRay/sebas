@@ -205,7 +205,7 @@ jobs:
 
   # 顶层 e2e 执行面的静态检查（M6.9-WP2 #534）：spec 侧隔离性（不许 new
   # LiveHttpTransport、不许 require e2e/、URL 主机白名单）、e2e/cases 可编译、格式。
-  # 只编译不执行、不读任何凭据——真实服务用例只能在 e2e/README.md 的人工流程里跑。
+  # 编译并加载顶层代码（常量初始化会执行），不执行任何 example——真实服务用例只能在 e2e/README.md 的人工流程里跑。
   # 独立成 job 而不是塞进 lint：lint 跑在 code=true 的窄粒度上，而纯 e2e/ 改动
   # 恰恰会让 code=false（见 changes_detect.sh），塞进去就等于永远不跑。
   e2e-static:

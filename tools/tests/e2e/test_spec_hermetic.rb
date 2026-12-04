@@ -97,8 +97,11 @@ module SpecHermetic
   end
 
   # 标注行的理由：`nil` = 没有该标注；`""` = 有标注但没写理由（按违规处理）。
+  #
+  # 只认「行首（允许缩进）就是 marker」的整行注释——用 `include?` 会让字符串字面量里的
+  # `"# spec-transport-ok: …"` 也当成标注，也会让某类理由里顺口提到的别类 marker 越权生效。
   def marker_reason(source, marker)
-    line = source.lines.find { |candidate| candidate.include?(marker) }
+    line = source.lines.find { |candidate| candidate.lstrip.start_with?(marker) }
     return nil if line.nil?
 
     line.split(marker, 2).last.to_s.strip
@@ -281,10 +284,33 @@ class SpecHermeticTest < Minitest::Test
 
       assert_empty SpecHermetic.violations(root), "三类标注齐全后不该再有违规"
       assert_equal 3, SpecHermetic.exceptions(root).size, "例外清单应逐类列出三条"
+
+      # ⑤ 标注必须是整行注释：字符串字面量里出现 marker 不算标注。
+      File.write(probe, <<~CRYSTAL)
+        transport = LiveHttpTransport.new
+        note = "# spec-transport-ok: not a comment"
+      CRYSTAL
+
+      literal = SpecHermetic.violations(root).join("\n")
+      assert_includes literal, SpecHermetic::FORBIDDEN_TRANSPORT,
+                      "字符串字面量里的 marker 不该当成例外标注"
+
+      # ⑥ 某类理由里提到别类 marker，不该让别类检查越权失效。
+      File.write(probe, <<~CRYSTAL)
+        # spec-transport-ok: 见 # spec-external-ok: 的说明
+        transport = LiveHttpTransport.new
+        url = "https://calendar.google.com/placeholder"
+      CRYSTAL
+
+      crossed = SpecHermetic.violations(root).join("\n")
+      refute_includes crossed, SpecHermetic::FORBIDDEN_TRANSPORT, "transport 标注应放行 transport"
+      assert_includes crossed, "calendar.google.com",
+                      "理由里提到 URL marker 不该让 URL 检查失效（标注必须在行首）"
     end
   end
 
-  # 第四组断言：e2e/cases 必须编译通过（只编译、不执行、不读凭据）。
+  # 第四组断言：e2e/cases 必须编译通过（编译并加载顶层代码——常量初始化会执行，
+  # 但不执行任何 example；用例不得在顶层发请求或读凭据）。
   # WP1 阶段还没有用例文件，此时显式跳过而不是假装通过。
   def test_e2e_cases_compile
     files = SpecHermetic.e2e_case_files(ROOT)
