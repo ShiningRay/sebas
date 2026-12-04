@@ -1,9 +1,11 @@
 # 话题段压缩：Personal Agent 单会话的闲置封口与摘要前缀（Proposal）
 
-> 状态：**设计定稿候选**（2026-12-04 起草，待 Maintainer 裁决 accepted-design）。
-> 关联：[issue #160](https://github.com/ShiningRay/sebas/issues/160)（Proposal 本体与研判）、[issue #192](https://github.com/ShiningRay/sebas/issues/192)（本设计工作包）、[issue #424](https://github.com/ShiningRay/sebas/issues/424)（实现层硬前置：生产级 LLM 压缩器）、[issue #159](https://github.com/ShiningRay/sebas/issues/159)（ContextBuilder/SessionCompactor 扩展点，设计输入非前置）。
+> 状态：**accepted**（2026-12-04 定稿）；实现进度以 [#160](https://github.com/ShiningRay/sebas/issues/160) 关联工作包为准。
+> 裁决：[accepted-design 与 M4x 排期](https://github.com/ShiningRay/sebas/issues/160#issuecomment-7414152836)。
+> 修订记录：2026-12-04 初稿（PR #537）；同日按定稿裁决回填 §7/§11 默认值与状态行。
+> 关联：[issue #160](https://github.com/ShiningRay/sebas/issues/160)（Proposal 本体与研判）、[issue #192](https://github.com/ShiningRay/sebas/issues/192)（设计工作包）、[issue #424](https://github.com/ShiningRay/sebas/issues/424)（实现层硬前置：生产级 LLM 压缩器）、[issue #159](https://github.com/ShiningRay/sebas/issues/159)（ContextBuilder/SessionCompactor 扩展点，设计输入非前置）。
 > 权威输入：Maintainer 2026-12-04 诉求重述评论（[#160 comment](https://github.com/ShiningRay/sebas/issues/160#issuecomment-7413711904)）。
-> 本文职责：定义话题段模型的**唯一权威契约**——段生命周期、摘要存储、turn 前缀组装、取回工具、配置与边界。实施 WBS 与排期待定稿后另裁。
+> 本文职责：定义话题段模型的**唯一权威契约**——段生命周期、摘要存储、turn 前缀组装、取回工具、配置与边界。实施 WBS 以工作包 issue 为权威。
 
 ## 1. 前提与核心判断
 
@@ -75,7 +77,7 @@ cache 预热降级为附带收益，不再是设计目标。
 - **未决项**：本段未完成的任务、待用户回答的问题（若有）。
 - **时间范围与标识**：`#<序号> · <起止时间> · <主题>`，供摘要列表展示与 LLM 引用。
 
-摘要目标长度 200~400 token（默认值，待定稿实测校准）。摘要是「近期话题索引」，不是「完整对话压缩」——细节留给原文取回。
+摘要目标长度 200~400 token（2026-12-04 定稿）。摘要是「近期话题索引」，不是「完整对话压缩」——细节留给原文取回。
 
 ## 3. 存储契约
 
@@ -155,7 +157,7 @@ cache 预热降级为附带收益，不再是设计目标。
   确定采用话题段模型；未决：闲置阈值默认值待定。
 ```
 
-- **N 默认 3~5**（待定稿），超出 N 的更老段不进前缀，但可用 `session.topics` 列出。
+- **N 默认 3**（2026-12-04 定稿），超出 N 的更老段不进前缀，但可用 `session.topics` 列出。
 - **当前 open 段原文全量进入**（新段短，无需截断）；若 open 段异常长，按 token 预算截尾部（沿用 `memory.window` 语义）。
 - **无 sealed 段时**（全新会话）：前缀 = system + 当前 open 段原文，与现状行为一致。
 
@@ -201,11 +203,11 @@ agents:
 - **继承链**：内置默认 → `gateway.compaction.idle`（全局默认）→ `agents.<id>.compaction.idle`（定向覆盖）。与 `agents.<id>.session` 调度配置同口径。
 - **热更新生效**：改 YAML 后新扫描周期即用新值，不重启；在途封口作业按开始时快照执行，不中断。
 - **`enabled: false`**：该 agent 不做闲置封口，仅保留手动/归档压缩。
-- **默认值**：`idle_after` 全局默认、`min_tokens` 门槛**待 Maintainer 定稿裁决**（`min_tokens` 按压缩输入即段原文 token 标定，非输出）。
+- **默认值**（2026-12-04 定稿）：`idle_after=30min`、`min_tokens=2000`，均 per-agent 可覆盖。`min_tokens` 按压缩输入即段原文 token 标定，非输出；首版为启发式起点，实测后可在小改 PR 中校准，不重开 Proposal。
 
 ### 7.2 前缀摘要段数
 
-- `agents.<id>.compaction.prefix_segments`（默认 3~5，待定稿）：turn 前缀带几段摘要。
+- `agents.<id>.compaction.prefix_segments`（默认 3，2026-12-04 定稿）：turn 前缀带几段摘要。
 
 ## 8. 待办登记（不在本期范围）
 
@@ -251,17 +253,19 @@ Maintainer 明确**先放一边，作为待办记录在案**，不阻塞话题�
 - **工具越权**：`session.topics` / `session.topic_read` 限当前会话，与 `SessionReadTool` 同口径。
 - **摘要敏感**：摘要文本属会话内容，`session.compact.after` hook 已标 sensitive（M3-WP5），不额外暴露。
 
-## 11. 开放问题（待 Maintainer 定稿裁决）
+## 11. 定稿结论（2026-12-04 裁决）
 
-| 项 | 推荐答案 | 状态 |
+| 项 | 定稿值 | 说明 |
 |---|---|---|
-| `idle_after` 全局默认值 | 30min（IM 场景回话间隔量级），per-agent 可覆盖 | 待裁决 |
-| `min_tokens` 门槛 | 需实测「封口成本 < 稳态前缀缩短收益」，按段原文 token 标定 | 待裁决（未实测，不冒充） |
-| 前缀段数 N | 3~5 | 待裁决 |
-| 摘要目标长度 | 200~400 token | 待实测校准 |
-| 摘要版本与重放 | 总是用最新话题段摘要列表；重放=重做 turn 非复现 | 推荐，待确认 |
-| 与 §6.2 巩固流程关系 | 首版只做话题段摘要，不碰 MEMORY.md | 推荐，待确认 |
-| `session_summaries` 独立表 | 不建，并入 `session_topic_segments` | 推荐（本文 §3.2），待确认 |
+| `idle_after` 全局默认 | **30min** | IM 回话间隔量级，per-agent 可覆盖 |
+| `min_tokens` 门槛 | **2000** | 按段原文 token 标定；启发式起点，实测后小改校准 |
+| 前缀段数 N | **3** | `prefix_segments`，per-agent 可覆盖 |
+| 摘要目标长度 | **200~400 token** | 「近期话题索引」定位 |
+| 摘要版本与重放 | **总是用最新话题段摘要列表** | 重放=重做 turn 非复现 |
+| 与 §6.2 巩固流程关系 | **首版只做话题段摘要，不碰 MEMORY.md** | 巩固流程另案 |
+| `session_summaries` 独立表 | **不建**，并入 `session_topic_segments` | 单一事实源（§3.2） |
+
+以上七项经 Maintainer 2026-12-04 裁决定稿，不再是开放问题。后续实测校准默认值走小改 PR（§3.1 分级），行为变更才开新 Proposal。
 
 ## 12. 非目标
 
@@ -273,12 +277,12 @@ Maintainer 明确**先放一边，作为待办记录在案**，不阻塞话题�
 - 不做摘要的 FTS5 索引（首版）；
 - 不做 fork 分身的话题段逻辑。
 
-## 13. 落地路径（待定稿后另裁排期）
+## 13. 落地路径（已定稿，排期 M4x）
 
 1. **#424**（M7）：实现 `LLMCompactor`，让压缩真正发生——本设计的硬前置。
-2. 本设计定稿后拆实现工作包（建议，非排期承诺）：
+2. 实现工作包（排期 M4x 并行轨，以 issue 为权威）：
    - WP-A：`session_topic_segments` 表 + 段生命周期 + dormant 重定义；
    - WP-B：封口后台作业（独立 supervisor 子树）+ per-agent 配置；
    - WP-C：turn 前缀组装改造（摘要列表 + open 段原文）；
    - WP-D：`session.topics` / `session.topic_read` 工具。
-3. 设计定稿、实现排期、实现开工为三个独立裁决点，本文合入仅代表设计快照入库。
+3. 本文已定稿（accepted）；实现开工仍受开工三闸约束（active milestone / 前置完成证据 / 外部依赖就绪），#424 未落地前 WP-B/WP-C 的摘要生成只能以占位实现联调，不得伪装成真压缩。
