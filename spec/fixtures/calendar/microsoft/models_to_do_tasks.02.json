@@ -1,0 +1,9 @@
+{"@odata.deltaLink": "{{base}}/me/todo/lists/list-tasks-imm/tasks/delta?deltatoken=td-2",
+ "value": [
+  {"id": "task-imm-1", "@odata.etag": "\"t-2\"", "changeKey": "tck-2",
+   "lastModifiedDateTime": "2026-12-02T09:30:00Z",
+   "title": "Submit expense report", "status": "completed",
+   "completedDateTime": {"dateTime": "2026-12-02T09:30:00.0000000", "timeZone": "UTC"},
+   "dueDateTime": {"dateTime": "2026-12-15T00:00:00.0000000", "timeZone": "UTC"}},
+  {"id": "task-imm-2", "@removed": {"reason": "deleted"}}
+ ]}

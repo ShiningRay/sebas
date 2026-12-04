@@ -1,0 +1,5 @@
+{"nextSyncToken": "tok-v2",
+ "items": [
+  {"id": "keep-1", "iCalUID": "k1@g", "etag": "\"k1-new\"", "status": "confirmed",
+   "start": {"dateTime": "2026-12-06T08:30:00Z"}, "end": {"dateTime": "2026-12-06T09:30:00Z"}}
+ ]}

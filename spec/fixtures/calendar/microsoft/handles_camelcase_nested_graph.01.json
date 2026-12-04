@@ -1,0 +1,7 @@
+{"value":[
+  {"id":"ev-unk-tz","type":"singleInstance",
+   "start":{"dateTime":"2026-12-10T09:00:00.0000000","timeZone":"Mars Standard Time"},
+   "end":{"dateTime":"2026-12-10T10:00:00.0000000","timeZone":"Mars Standard Time"}},
+  {"id":"ev-bad-ad","type":"singleInstance","isAllDay":true,
+   "start":{"dateTime":"not-a-date","timeZone":"UTC"}}
+]}

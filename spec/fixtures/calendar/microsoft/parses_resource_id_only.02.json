@@ -1,0 +1,9 @@
+{"@odata.deltaLink": "{{base}}/me/calendars/cal-work-imm/calendarView/delta?deltatoken=d-init",
+ "value": [
+  {"id": "ev-1", "iCalUId": "e1@ms", "@odata.etag": "\"v1\"", "type": "singleInstance",
+   "start": {"dateTime": "2026-12-08T09:00:00.0000000", "timeZone": "UTC"},
+   "end": {"dateTime": "2026-12-08T10:00:00.0000000", "timeZone": "UTC"}},
+  {"id": "ev-2", "iCalUId": "e2@ms", "@odata.etag": "\"v1\"", "type": "singleInstance",
+   "start": {"dateTime": "2026-12-08T12:00:00.0000000", "timeZone": "UTC"},
+   "end": {"dateTime": "2026-12-08T13:00:00.0000000", "timeZone": "UTC"}}
+ ]}

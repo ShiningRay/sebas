@@ -1,0 +1,8 @@
+{"nextSyncToken": "tok-r2",
+ "items": [
+  {"id": "series-1_20261221T090000Z", "iCalUID": "series-1@g",
+   "recurringEventId": "series-1",
+   "originalStartTime": {"dateTime": "2026-12-21T09:00:00Z"},
+   "etag": "\"rc-2\"", "status": "cancelled"},
+  {"id": "standalone-gone", "status": "cancelled"}
+ ]}

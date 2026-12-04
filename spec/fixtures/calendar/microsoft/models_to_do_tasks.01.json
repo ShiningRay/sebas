@@ -1,0 +1,12 @@
+{"@odata.deltaLink": "{{base}}/me/todo/lists/list-tasks-imm/tasks/delta?deltatoken=td-1",
+ "value": [
+  {"id": "task-imm-1", "@odata.etag": "\"t-1\"", "changeKey": "tck-1",
+   "lastModifiedDateTime": "2026-12-02T08:00:00Z",
+   "title": "Submit expense report", "status": "notStarted",
+   "isReminderOn": true,
+   "reminderDateTime": {"dateTime": "2026-12-14T09:00:00.0000000", "timeZone": "UTC"},
+   "dueDateTime": {"dateTime": "2026-12-15T00:00:00.0000000", "timeZone": "UTC"},
+   "extensions": [{"id": "com.sebas.meta", "sebasKey": "cmt-todo-1"}]},
+  {"id": "task-imm-2", "@odata.etag": "\"t-2\"", "changeKey": "tck-2",
+   "title": "Draft notes", "status": "inProgress"}
+ ]}

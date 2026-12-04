@@ -1,0 +1,9 @@
+[
+  {
+    "case": "graph_calendar_view_delta",
+    "method": "GET",
+    "path": "/v1.0/me/calendars/cal-work-imm/calendarView/delta",
+    "query": { "startDateTime": "2026-01-01T00:00:00Z", "endDateTime": "2027-01-01T00:00:00Z" },
+    "headers": { "Prefer": "IdType=\"ImmutableId\", odata.maxpagesize=50" }
+  }
+]

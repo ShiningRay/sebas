@@ -1,0 +1,7 @@
+{"nextSyncToken": "tok-init",
+ "items": [
+  {"id": "evt-a", "iCalUID": "a@g", "etag": "\"a-1\"", "status": "confirmed",
+   "start": {"dateTime": "2026-12-08T09:00:00Z"}, "end": {"dateTime": "2026-12-08T10:00:00Z"}},
+  {"id": "evt-b", "iCalUID": "b@g", "etag": "\"b-1\"", "status": "confirmed",
+   "start": {"dateTime": "2026-12-08T12:00:00Z"}, "end": {"dateTime": "2026-12-08T13:00:00Z"}}
+ ]}

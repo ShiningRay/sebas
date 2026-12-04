@@ -1,0 +1,7 @@
+{"@odata.deltaLink": "{{base}}/me/calendars/cal-work-imm/calendarView/delta?deltatoken=tok-w2",
+ "value": [
+  {"id": "ev-in-both", "iCalUId": "both@ms", "@odata.etag": "\"eb-2\"", "changeKey": "ck-b2",
+   "type": "singleInstance", "showAs": "busy",
+   "start": {"dateTime": "2026-12-10T10:00:00.0000000", "timeZone": "UTC"},
+   "end": {"dateTime": "2026-12-10T11:00:00.0000000", "timeZone": "UTC"}}
+ ]}

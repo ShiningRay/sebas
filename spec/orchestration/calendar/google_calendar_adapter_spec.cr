@@ -4,25 +4,7 @@ require "json"
 require "../../../src/platform/store/store"
 require "../../../src/orchestration/calendar/sync_engine"
 require "../../../src/orchestration/calendar/google_calendar_adapter"
-
-# 录制回放 HTTP 桩（记录请求方法/URL/请求头/请求体并按路由回放）
-class RecordedGoogleTransport < ::Sebas::Orchestration::Calendar::HttpTransport
-  record Call, method : String, url : String, headers : Hash(String, String), body : String?
-
-  getter calls = [] of Call
-
-  @handler : Proc(Call, ::Sebas::Orchestration::Calendar::HttpResponse)
-
-  def initialize(&@handler : Call -> ::Sebas::Orchestration::Calendar::HttpResponse)
-  end
-
-  def request(method : String, url : String,
-              headers : Hash(String, String), body : String? = nil) : ::Sebas::Orchestration::Calendar::HttpResponse
-    call = Call.new(method, url, headers.dup, body)
-    @calls << call
-    @handler.call(call)
-  end
-end
+require "../../support/recorded_google_transport"
 
 def google_spec_store(name : String) : ::Sebas::Platform::Store::Store
   dir = Path[Dir.tempdir, "sebas-google-cal-spec", name]
@@ -48,9 +30,12 @@ def google_primary_collection(account_id : String = "g-acc-1", access : String =
 end
 
 def google_calendar_list_ok(id : String, role : String) : ::Sebas::Orchestration::Calendar::HttpResponse
-  google_json_ok(<<-JSON)
-    {"id": "#{id}", "accessRole": "#{role}"}
-    JSON
+  google_json_ok(::JSON.build do |json|
+    json.object do
+      json.field "id", id
+      json.field "accessRole", role
+    end
+  end)
 end
 
 module Sebas
@@ -60,18 +45,9 @@ module Sebas
         it "exposes complete 11-cell CapabilityMatrix, experimental status, zero write methods, and paginated calendarList" do
           transport = RecordedGoogleTransport.new do |call|
             if call.url.includes?("/users/me/calendarList?") && call.url.includes?("pageToken=p2")
-              google_json_ok(<<-JSON)
-                {"items": [
-                  {"id": "team@group.calendar.google.com", "summary": "Team", "accessRole": "reader", "timeZone": "UTC"}
-                ]}
-                JSON
+              google_json_ok(google_fixture("exposes_complete_11_cell.01"))
             elsif call.url.ends_with?("/users/me/calendarList")
-              google_json_ok(<<-JSON)
-                {"nextPageToken": "p2",
-                 "items": [
-                  {"id": "primary@group.calendar.google.com", "summary": "Primary", "summaryOverride": "My Work", "accessRole": "owner", "timeZone": "Asia/Shanghai"}
-                 ]}
-                JSON
+              google_json_ok(google_fixture("exposes_complete_11_cell.02"))
             elsif call.url.includes?("/users/me/calendarList/primary%40group.calendar.google.com")
               google_calendar_list_ok("primary@group.calendar.google.com", "writer")
             elsif call.url.includes?("/users/me/calendarList/team%40group.calendar.google.com")
@@ -140,25 +116,10 @@ module Sebas
               if fail_page2
                 raise IO::Error.new("connection reset mid-pagination")
               end
-              google_json_ok(<<-JSON)
-                {"nextSyncToken": "sync-tok-final-1",
-                 "items": [
-                  {"id": "evt-2", "iCalUID": "evt-2@google.com", "etag": "\\"e-2\\"", "sequence": 0,
-                   "updated": "2026-12-02T01:00:00Z", "status": "confirmed",
-                   "start": {"dateTime": "2026-12-05T10:00:00Z"}, "end": {"dateTime": "2026-12-05T11:00:00Z"}}
-                 ]}
-                JSON
+              google_json_ok(google_fixture("advances_synctoken_only_after.01"))
             elsif call.url.includes?("/events")
               # 刻意在中间页同时注入干扰 nextSyncToken，验证适配器仅在无 nextPageToken 的末页才交出游标
-              google_json_ok(<<-JSON)
-                {"nextPageToken": "page-2",
-                 "nextSyncToken": "premature-must-not-commit",
-                 "items": [
-                  {"id": "evt-1", "iCalUID": "evt-1@google.com", "etag": "\\"e-1\\"", "sequence": 1,
-                   "updated": "2026-12-02T00:30:00Z", "status": "confirmed",
-                   "start": {"dateTime": "2026-12-04T09:00:00Z"}, "end": {"dateTime": "2026-12-04T10:00:00Z"}}
-                 ]}
-                JSON
+              google_json_ok(google_fixture("advances_synctoken_only_after.02"))
             else
               HttpResponse.new(404, {} of String => String, "{}")
             end
@@ -201,26 +162,12 @@ module Sebas
             if call.url.includes?("/users/me/calendarList/")
               google_calendar_list_ok("primary@group.calendar.google.com", "reader")
             elsif call.url.includes?("syncToken=tok-v1")
-              HttpResponse.new(410, {} of String => String, %({"error":{"code":410,"message":"Sync token is no longer valid"}}))
+              HttpResponse.new(410, {} of String => String, google_fixture("rebuilds_full_collection.01"))
             elsif call.url.includes?("/events")
               if phase == "initial"
-                google_json_ok(<<-JSON)
-                  {"nextSyncToken": "tok-v1",
-                   "items": [
-                    {"id": "keep-1", "iCalUID": "k1@g", "etag": "\\"k1\\"", "status": "confirmed",
-                     "start": {"dateTime": "2026-12-06T08:00:00Z"}, "end": {"dateTime": "2026-12-06T09:00:00Z"}},
-                    {"id": "gone-2", "iCalUID": "g2@g", "etag": "\\"g2\\"", "status": "confirmed",
-                     "start": {"dateTime": "2026-12-06T10:00:00Z"}, "end": {"dateTime": "2026-12-06T11:00:00Z"}}
-                   ]}
-                  JSON
+                google_json_ok(google_fixture("rebuilds_full_collection_on.01"))
               else
-                google_json_ok(<<-JSON)
-                  {"nextSyncToken": "tok-v2",
-                   "items": [
-                    {"id": "keep-1", "iCalUID": "k1@g", "etag": "\\"k1-new\\"", "status": "confirmed",
-                     "start": {"dateTime": "2026-12-06T08:30:00Z"}, "end": {"dateTime": "2026-12-06T09:30:00Z"}}
-                   ]}
-                  JSON
+                google_json_ok(google_fixture("rebuilds_full_collection_on.02"))
               end
             else
               HttpResponse.new(404, {} of String => String, "{}")
@@ -289,9 +236,9 @@ module Sebas
             elsif call.method == "POST" && call.url.ends_with?("/events/watch")
               watch_calls += 1
               if watch_calls == 1
-                google_json_ok(%({"id": "ch-old", "resourceId": "res-old", "expiration": "#{exp_old_ms}"}))
+                google_json_ok(google_fixture("converges_via_incremental.01", {"exp_old_ms" => exp_old_ms.to_s}))
               else
-                google_json_ok(%({"id": "ch-new", "resourceId": "res-new", "expiration": "#{exp_new_ms}"}))
+                google_json_ok(google_fixture("converges_via_incremental.02", {"exp_new_ms" => exp_new_ms.to_s}))
               end
             elsif call.method == "POST" && call.url.ends_with?("/channels/stop")
               body_json = JSON.parse(call.body || "{}")
@@ -299,24 +246,9 @@ module Sebas
               HttpResponse.new(404, {} of String => String, "{}") # 模拟旧通道已过期，不阻断重建
             elsif call.url.includes?("syncToken=tok-init")
               # 模拟 watch 过期期间漏掉了 1 条更新和 1 条删除，靠增量同步收敛
-              google_json_ok(<<-JSON)
-                {"nextSyncToken": "tok-after-missed-watch",
-                 "items": [
-                  {"id": "evt-a", "iCalUID": "a@g", "etag": "\\"a-2\\"", "status": "confirmed",
-                   "start": {"dateTime": "2026-12-08T10:00:00Z"}, "end": {"dateTime": "2026-12-08T11:00:00Z"}},
-                  {"id": "evt-b", "status": "cancelled"}
-                 ]}
-                JSON
+              google_json_ok(google_fixture("converges_via_incremental_delta.01"))
             elsif call.url.includes?("/events")
-              google_json_ok(<<-JSON)
-                {"nextSyncToken": "tok-init",
-                 "items": [
-                  {"id": "evt-a", "iCalUID": "a@g", "etag": "\\"a-1\\"", "status": "confirmed",
-                   "start": {"dateTime": "2026-12-08T09:00:00Z"}, "end": {"dateTime": "2026-12-08T10:00:00Z"}},
-                  {"id": "evt-b", "iCalUID": "b@g", "etag": "\\"b-1\\"", "status": "confirmed",
-                   "start": {"dateTime": "2026-12-08T12:00:00Z"}, "end": {"dateTime": "2026-12-08T13:00:00Z"}}
-                 ]}
-                JSON
+              google_json_ok(google_fixture("converges_via_incremental_delta.02"))
             else
               HttpResponse.new(404, {} of String => String, "{}")
             end
@@ -369,39 +301,7 @@ module Sebas
             if call.url.includes?("/users/me/calendarList/")
               google_calendar_list_ok("primary@group.calendar.google.com", "reader")
             elsif call.url.includes?("/events")
-              google_json_ok(<<-JSON)
-                {"nextSyncToken": "tok-rec-1",
-                 "items": [
-                  {"id": "master-weekly", "iCalUID": "weekly-standup@google.com", "etag": "\\"m-1\\"",
-                   "htmlLink": "https://calendar.google.com/event?eid=master",
-                   "sequence": 3, "updated": "2026-12-02T02:00:00Z", "status": "confirmed",
-                   "transparency": "opaque", "summary": "Weekly Standup",
-                   "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO"],
-                   "reminders": {"useDefault": false, "overrides": [{"method": "popup", "minutes": 15}]},
-                   "extendedProperties": {"private": {"sebasLink": "cmt-42"}, "shared": {"team": "core"}},
-                   "xCustomVendorField": "keep-lossless",
-                   "start": {"dateTime": "2026-12-07T09:00:00-05:00", "timeZone": "America/New_York"},
-                   "end": {"dateTime": "2026-12-07T09:30:00-05:00", "timeZone": "America/New_York"}},
-                  {"id": "master-weekly_20261214T140000Z", "iCalUID": "weekly-standup@google.com",
-                   "recurringEventId": "master-weekly",
-                   "originalStartTime": {"dateTime": "2026-12-14T09:00:00-05:00", "timeZone": "America/New_York"},
-                   "etag": "\\"ex-1\\"", "sequence": 4, "updated": "2026-12-02T03:00:00Z",
-                   "status": "confirmed", "transparency": "transparent",
-                   "start": {"dateTime": "2026-12-14T10:30:00-05:00", "timeZone": "America/New_York"},
-                   "end": {"dateTime": "2026-12-14T11:00:00-05:00", "timeZone": "America/New_York"}},
-                  {"id": "allday-offsite", "iCalUID": "offsite@google.com", "etag": "\\"ad-1\\"",
-                   "status": "confirmed",
-                   "start": {"date": "2026-12-18"}, "end": {"date": "2026-12-19"}},
-                  {"id": "dst-fall-ambiguous", "iCalUID": "fall@google.com", "etag": "\\"dst-f\\"",
-                   "status": "confirmed",
-                   "start": {"dateTime": "2026-11-01T01:30:00-04:00", "timeZone": "America/New_York"},
-                   "end": {"dateTime": "2026-11-01T02:30:00-05:00", "timeZone": "America/New_York"}},
-                  {"id": "dst-spring-gap", "iCalUID": "spring@google.com", "etag": "\\"dst-s\\"",
-                   "status": "confirmed",
-                   "start": {"dateTime": "2026-03-08T02:30:00", "timeZone": "America/New_York"},
-                   "end": {"dateTime": "2026-03-08T03:30:00", "timeZone": "America/New_York"}}
-                 ]}
-                JSON
+              google_json_ok(google_fixture("preserves_recurrence_3_layer.01"))
             else
               HttpResponse.new(404, {} of String => String, "{}")
             end
@@ -484,13 +384,13 @@ module Sebas
           transport = RecordedGoogleTransport.new do |_call|
             case mode
             when "match"
-              google_json_ok(%({"id": "ev-1", "etag": "\\"v-10\\"", "sequence": 2, "updated": "2026-12-02T05:00:00Z", "summary": "Latest"}))
+              google_json_ok(google_fixture("probes_conditional_write.etag_v10"))
             when "mismatch"
-              google_json_ok(%({"id": "ev-1", "etag": "\\"v-11\\"", "sequence": 3, "updated": "2026-12-02T05:05:00Z"}))
+              google_json_ok(google_fixture("probes_conditional_write.etag_v11"))
             when "rate_limit"
-              HttpResponse.new(403, {} of String => String, %({"error":{"code":403,"errors":[{"reason":"rateLimitExceeded","message":"Rate Limit Exceeded"}]}}))
+              HttpResponse.new(403, {} of String => String, google_fixture("probes_conditional_write.03"))
             else
-              HttpResponse.new(403, {} of String => String, %({"error":{"code":403,"errors":[{"reason":"forbidden","message":"Insufficient Permission"}]}}))
+              HttpResponse.new(403, {} of String => String, google_fixture("probes_conditional_write.04"))
             end
           end
 
@@ -540,15 +440,7 @@ module Sebas
             if call.url.includes?("/users/me/calendarList/")
               google_calendar_list_ok("primary@group.calendar.google.com", "reader")
             else
-              google_json_ok(<<-JSON)
-                {"nextSyncToken": "tok-should-not-commit",
-                 "items": [
-                  {"id": "ok-1", "iCalUID": "ok@g", "etag": "\\"ok\\"", "status": "confirmed",
-                   "start": {"dateTime": "2026-12-09T10:00:00Z"}, "end": {"dateTime": "2026-12-09T11:00:00Z"}},
-                  {"id": "bad-ex", "iCalUID": "bad@g", "recurringEventId": "master-x", "status": "confirmed",
-                   "start": {"dateTime": "2026-12-09T12:00:00Z"}, "end": {"dateTime": "2026-12-09T13:00:00Z"}}
-                 ]}
-                JSON
+              google_json_ok(google_fixture("probes_conditional_write_preconditions.01"))
             end
           end
           store = google_spec_store("partial-failure")
@@ -572,42 +464,9 @@ module Sebas
             if call.url.includes?("/users/me/calendarList/")
               google_calendar_list_ok("primary@group.calendar.google.com", "reader")
             elsif call.url.includes?("syncToken=tok-r1")
-              google_json_ok(<<-JSON)
-                {"nextSyncToken": "tok-r2",
-                 "items": [
-                  {"id": "series-1_20261221T090000Z", "iCalUID": "series-1@g",
-                   "recurringEventId": "series-1",
-                   "originalStartTime": {"dateTime": "2026-12-21T09:00:00Z"},
-                   "etag": "\\"rc-2\\"", "status": "cancelled"},
-                  {"id": "standalone-gone", "status": "cancelled"}
-                 ]}
-                JSON
+              google_json_ok(google_fixture("preserves_recurring_cancelled_exceptions.01"))
             elsif call.url.includes?("/events")
-              google_json_ok(<<-JSON)
-                {"nextSyncToken": "tok-r1",
-                 "items": [
-                  {"id": "series-1", "iCalUID": "series-1@g", "etag": "\\"s-1\\"", "status": "confirmed",
-                   "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO"],
-                   "start": {"dateTime": "2026-12-07T09:00:00Z"}, "end": null},
-                  {"id": "series-1_20261214T090000Z", "iCalUID": "series-1@g",
-                   "recurringEventId": "series-1",
-                   "originalStartTime": {"dateTime": "2026-12-14T09:00:00Z"},
-                   "etag": "\\"rc-1\\"", "status": "cancelled"},
-                  {"id": "series-allday_20261225", "iCalUID": "ad-series@g",
-                   "recurringEventId": "series-allday",
-                   "originalStartTime": {"date": "2026-12-25"},
-                   "etag": "\\"ad-ex\\"", "status": "confirmed",
-                   "start": {"date": "2026-12-26"}, "end": {"date": "2026-12-27"}},
-                  {"id": "dst-fall-second-pass", "iCalUID": "fall2@g", "etag": "\\"f2\\"", "status": "confirmed",
-                   "start": {"dateTime": "2026-11-01T01:30:00-05:00", "timeZone": "America/New_York"},
-                   "end": {"dateTime": "2026-11-01T02:00:00-05:00", "timeZone": "America/New_York"}},
-                  {"id": "naive-frac", "iCalUID": "nf@g", "etag": "\\"nf\\"", "status": "confirmed",
-                   "start": {"dateTime": "2026-12-10T08:00:00.250"}, "end": null},
-                  {"id": "standalone-gone", "iCalUID": "sg@g", "etag": "\\"sg\\"", "status": "confirmed",
-                   "start": {"dateTime": "2026-12-10T10:00:00Z"}, "end": {"dateTime": "2026-12-10T11:00:00Z"}},
-                  {"id": "already-cancelled-standalone", "status": "cancelled"}
-                 ]}
-                JSON
+              google_json_ok(google_fixture("preserves_recurring_cancelled_exceptions.02"))
             else
               HttpResponse.new(404, {} of String => String, "{}")
             end
@@ -711,17 +570,17 @@ module Sebas
             when "non_obj_403"
               HttpResponse.new(403, {} of String => String, %(["Forbidden"]))
             when "null_err_entry_403"
-              HttpResponse.new(403, {} of String => String, %({"error":{"errors":[null]}}))
+              HttpResponse.new(403, {} of String => String, google_fixture("enforces_url_header.01"))
             when "usage_limits_403"
-              HttpResponse.new(403, {} of String => String, %({"error":{"errors":[{"domain":"usageLimits","reason":"calendarUsageLimitsExceeded"}]}}))
+              HttpResponse.new(403, {} of String => String, google_fixture("enforces_url_header.02"))
             when "resource_exhausted_403"
-              HttpResponse.new(403, {} of String => String, %({"error":{"status":"RESOURCE_EXHAUSTED"}}))
+              HttpResponse.new(403, {} of String => String, google_fixture("enforces_url_header.03"))
             when "not_found_404"
-              HttpResponse.new(404, {} of String => String, %({"error":{"code":404}}))
+              HttpResponse.new(404, {} of String => String, google_fixture("enforces_url_header.04"))
             when "overflow_watch"
-              google_json_ok(%({"id":"ch-ov","resourceId":"res-ov","expiration":"9999999999999999"}))
+              google_json_ok(google_fixture("enforces_url_header.05"))
             when "windowed"
-              google_json_ok(%({"nextSyncToken":"must-ignore-in-window","items":[]}))
+              google_json_ok(google_fixture("enforces_url_header.06"))
             else
               google_json_ok("{}")
             end
@@ -756,23 +615,11 @@ module Sebas
               google_calendar_list_ok("primary@group.calendar.google.com", "reader")
             elsif call.url.includes?("syncToken=tok-d0") && call.url.includes?("pageToken=dp2")
               raise IO::Error.new("delta p2 interrupted") if fail_delta_p2
-              google_json_ok(<<-JSON)
-                {"nextSyncToken": "tok-d1",
-                 "items": [
-                  {"id": "d-2", "iCalUID": "d2@g", "etag": "\\"d2\\"", "status": "confirmed",
-                   "start": {"dateTime": "2026-12-12T10:00:00Z"}, "end": {"dateTime": "2026-12-12T11:00:00Z"}}
-                 ]}
-                JSON
+              google_json_ok(google_fixture("enforces_url_header_safety.01"))
             elsif call.url.includes?("syncToken=tok-d0")
-              google_json_ok(<<-JSON)
-                {"nextPageToken": "dp2", "nextSyncToken": "premature-delta-tok",
-                 "items": [
-                  {"id": "d-1", "iCalUID": "d1@g", "etag": "\\"d1\\"", "status": "confirmed",
-                   "start": {"dateTime": "2026-12-11T10:00:00Z"}, "end": {"dateTime": "2026-12-11T11:00:00Z"}}
-                 ]}
-                JSON
+              google_json_ok(google_fixture("enforces_url_header_safety.02"))
             else
-              google_json_ok(%({"nextSyncToken": "tok-d0", "items": []}))
+              google_json_ok(google_fixture("enforces_url_header.07"))
             end
           end
           delta_adapter = GoogleCalendarAdapter.new(base_url: "https://calendar.example.test/v3", transport: delta_transport)

@@ -1,0 +1,7 @@
+{"nextSyncToken": "tok-should-not-commit",
+ "items": [
+  {"id": "ok-1", "iCalUID": "ok@g", "etag": "\"ok\"", "status": "confirmed",
+   "start": {"dateTime": "2026-12-09T10:00:00Z"}, "end": {"dateTime": "2026-12-09T11:00:00Z"}},
+  {"id": "bad-ex", "iCalUID": "bad@g", "recurringEventId": "master-x", "status": "confirmed",
+   "start": {"dateTime": "2026-12-09T12:00:00Z"}, "end": {"dateTime": "2026-12-09T13:00:00Z"}}
+ ]}

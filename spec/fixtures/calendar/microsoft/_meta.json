@@ -1,0 +1,5 @@
+{
+  "recorded_at": "2026-12-05",
+  "api_version": "v1.0",
+  "source": "从 spec/orchestration/calendar/microsoft_graph_adapter_spec.cr 的内联回放载荷外置（M6.8-WP3 #530）；链接里的基址用 {{base}} 占位，由各用例传入"
+}
