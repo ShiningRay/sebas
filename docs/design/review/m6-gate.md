@@ -68,7 +68,7 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 49**（均为历史
 
 | Provider | 全量建立镜像 | 增量：改期 | 增量：取消 | 增量：完成 | 游标失效重建 | 物删除 | DST 缺口 | 秋季重复 | 全天跨时区 |
 |---|---|---|---|---|---|---|---|---|---|
-| Google Calendar | ✅ 25 条(1) | ✅ 次日 15:00(1) | ✅ 增量删除(1) | ⚠️ 不支持 VTODO(1) | ✅ 重建 25 条一致(1) | ✅ 物理删除(1) | ✅ 接受分支①(1) | ✅ 同一 UTC、ambigu=true(1) | ✅ DATE 不漂移(1) |
+| Google Calendar | ✅ 25 条(1) | ✅ 次日 15:00(1) | ✅ 增量删除(1) | ⚠️ 不支持 VTODO(1) | ✅ 重建 25 条一致(1) | ✅ 物理删除(1) | ✅ 接受分支①(1) | ✅ 同一 UTC、ambigu=true(1) | ✅ DATE 不漂移，LA 读取待下一轮(1) |
 | Microsoft Graph | ✅ 7 条(2) | ✅ 次日 15:00(2) | ✅ 增量删除(2) | ⚠️ 不支持 VTODO(2) | ✅ 重建 7 条一致(2) | ✅ 物理删除(2) | ✅ 接受分支①(2) | ✅ 同一 UTC(2) | ✅ DATE 不漂移(2) |
 | CalDAV | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 |
 
@@ -139,7 +139,8 @@ UID 跑。事后用同一反查逻辑交叉核验（临时脚本，不入库）�
 （从头重跑会自动带上）；上面的映射由独立核验方直接用 `tmp/live-calendar/graph-mirror.db`
 的 `raw_payload` 复算并复核一致，可复现方式：读该库
 `SELECT raw_payload FROM external_mirror_resources WHERE provider='microsoft'`，
-取 `subject` 以 `sebas-live-` 开头的行，与证据 JSON 的 `instances[].uid` 对齐。
+取 `subject` 以 `sebas-live-` 开头的行，用其 `iCalUID` 与证据 JSON 的 `instances[].uid` 对齐
+（`subject` 是标记名，本身不是 UID）。
 **复核要求**：两处适配器改动（见下）仍需独立确认，且本门禁文档的作者与改动者是同一人，
 按验收分离原则，Graph 这一行的 ✅ 需由独立核验方复核后才算终局。
 

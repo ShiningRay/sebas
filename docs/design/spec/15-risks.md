@@ -35,7 +35,7 @@
     CalDAV 只到回放/契约层面，未对真实服务器验证。按 #86 的口径顺延到 `v0.4.1`；
     在补齐之前，「三 provider 均支持」只能按「两家真机 + CalDAV 回放」表述，
     能力矩阵 CalDAV 行一律记「未实测」。复核方式：
-    `crystal spec -e "真机 round-trip"` 在无凭据时全部 pending 即说明没有真机证据。
+    `crystal spec -e "真机 round-trip"` 在无凭据时 8 例真机用例 pending（两例装置自检照常通过），即说明没有真机证据。
 
 ### 15.2 架构与性能风险
 
