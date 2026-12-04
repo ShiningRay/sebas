@@ -24,6 +24,8 @@ module Sebas
           Escape
           CtrlC
           CtrlE
+          CtrlA
+          CtrlP
           Unknown
         end
 
@@ -94,6 +96,12 @@ module Sebas
             when 0x05_u8
               @buffer.shift
               Keys.key(Kind::CtrlE)
+            when 0x01_u8
+              @buffer.shift
+              Keys.key(Kind::CtrlA)
+            when 0x10_u8
+              @buffer.shift
+              Keys.key(Kind::CtrlP)
             else
               utf8_event
             end

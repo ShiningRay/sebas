@@ -216,7 +216,9 @@ M6.4-WP1 的口径裁断：回放不计入；CalDAV 可顺延 v0.4.1，但 Googl
 - WP1b 生产装配 lifecycle（#505 / PR #512）：已合入。
 - WP2 会话查询过滤与归档回放（#411 / PR #494）：已合入（`#503` 修 review 遗留）。
 - WP3 `session.archived` 事件（#412 / PR #513）：已合入。
-- WP4 TUI 三分区呈现 + 归档只读（#413）：**仍 open**，故本子期未完成。
+- WP4 TUI 三分区呈现 + 归档只读（#413）：本 PR 实现（左栏三分区、归档/分身只读、
+  `Ctrl-A` 折叠、`Ctrl-P` 退回上游、`session.archived` 即时重排），验收清单见下节
+  「M6.7-WP4 手动验收」，合并后即闭环。
 
 ## M6.5 提案 §8 验收（六条）
 
@@ -273,3 +275,36 @@ M6.4-WP1 的口径裁断：回放不计入；CalDAV 可顺延 v0.4.1，但 Googl
 - 真实 provider round-trip 记录（Google / Microsoft / CalDAV）。
 - 能力矩阵验证与隐私档复核。
 - v0.4.0 tag 动作与产物校验。
+## M6.7-WP4 TUI 三分区与归档只读（#413）手动验收
+
+前置同上一节（真实 `bin/sebas.exe gateway` + `bin/sebas.exe tui`，配置含 tui binding）。
+构造归档会话：让 gateway 侧把某会话 `status` 置 `archived` 并写 `archived_path`
+（GC 导出的 JSON 数组，schema 为 `{created_at, role, content}`），或用 `sessions.archive`
+入口（若该部署启用了 lifecycle 归档）；没有现成入口时可直接对开发库执行：
+
+```sql
+UPDATE sessions SET status = 'archived', archived_path = 'archive/tui/operator.json'
+ WHERE session_key = 'agent:main:local:tui:operator';
+```
+
+| # | 操作 | 期望 |
+| --- | --- | --- |
+| 1 | 启动后看左栏 | `─Active (n)` / `─Fork (running) (n)` / `─Archived (n · Ctrl-A)` 三分区；空分区不占行 |
+| 2 | 按 `Ctrl-A` | Archived 折叠 ↔ 展开；折叠时只显示计数，展开后逐条列出 |
+| 3 | 选中归档会话 | 横幅 `[ARCHIVED] 归档会话 · 只读` + 归档时刻 + 来源；主区为归档文件回放 |
+| 4 | 在归档会话输入草稿并回车 | 状态行给出只读原因，输入保留、不发 `tui.input`（provider 一帧都不该被调用） |
+| 5 | 选中运行中的分身会话 | 横幅 `[FORK] 运行中的分身 · 输入禁用` + `fork_id`/`member`；主区可读、不能发送 |
+| 6 | 在分身会话按 `Ctrl-P` | 回到上一次选中的非分身上游会话；无目标时状态行说明原因 |
+| 7 | 选中 dormant 会话 | 横幅 `[DORMANT] 休眠会话 · 仍可发送`；发送后 `last_active_at` 刷新 |
+| 8 | 归档事件到达（`event.session.archived`） | 左栏立即重排、当前选中转只读、草稿保留 |
+
+自动化侧覆盖（`spec/admin/tui/console_spec.cr` 与 `app_spec.cr`）：分区排序/计数、
+折叠后选中项回可见区间、归档与分身只读判定、`mark_archived` 观察时刻与来源、
+`fork_parts` 解析、三分区渲染与横幅文案、`Ctrl-A`/`Ctrl-P` 键位解码，
+以及真实 gateway + IPC 的端到端用例「归档事件把会话推进 Archived 分区并转只读，
+输入保留但不能发送」（含归档文件回放与「Enter 被拦住、provider 一次未被调用」）。
+
+> 未实测项：多终端并发下的分区刷新、Linux/macOS 终端手按（与上一节同口径）。
+> 已知产品缺口（不在本卡范围）：`archived_at` 列不存在、`archived_path`/`parent_session`
+> 未经 `sessions.list` 暴露、`lifecycle.touch` 不把 dormant 翻回 active、
+> `on_archive` 在生产装配里未接线——见 #525。

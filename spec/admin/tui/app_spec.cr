@@ -189,5 +189,66 @@ module Sebas
         fail "q 未在 10 秒内退出"
       end
     end
+
+    it "归档事件把会话推进 Archived 分区并转只读，输入保留但不能发送（M6.7-WP4 #413）" do
+      dir = gateway_tmp_dir("tui-app-archive")
+      provider = TuiAppProvider.new("fake/chat", "不应被调用")
+      gateway = ::Sebas::Platform::CLI::Gateway.new(tui_app_config, dir) { |_agent, _key| provider }
+      gateway.run
+      session = tui_app_session
+      gateway.store.append_transcript(session, "user", "归档前的一条")
+
+      result, input, output = start_tui_app(gateway.ipc.discovery_path.to_s,
+        300.milliseconds, 500.milliseconds)
+      wait_for(15.seconds) { output.to_s.includes?("[user] 归档前的一条") }.should be_true
+      input.print "草稿"
+      input.flush
+      wait_for(15.seconds) { output.to_s.includes?("草稿") }.should be_true
+
+      # 归档：先把 SQLite 行改成 archived + 归档文件（与 GC 导出的 JSON 同 schema），
+      # 再推 `event.session.archived` —— 生产顺序如此（库先归档、事件后到）。
+      archive_dir = Path[dir] / "archive" / "tui"
+      Dir.mkdir_p(archive_dir)
+      archive_file = archive_dir / "operator.json"
+      File.write(archive_file, [
+        {"created_at" => "2026-12-04T00:00:00Z", "role" => "user", "content" => "归档前的一条"},
+        {"created_at" => "2026-12-04T00:00:01Z", "role" => "agent", "content" => "归档文件里的一条"},
+      ].to_json)
+      gateway.store.db.exec("INSERT INTO sessions (session_key, agent_id, kind, status, last_active_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        session, "main", "user", "active", "2026-12-04T00:00:00Z", "2026-12-04T00:00:00Z")
+      gateway.store.db.exec("UPDATE sessions SET status = ?, archived_path = ? WHERE session_key = ?",
+        "archived", "archive/tui/operator.json", session)
+      gateway.ipc.tap.publish(::Sebas::Admin::IPC.event_line("session.archived", {
+        "session_key"   => ::JSON::Any.new(session),
+        "reason"        => ::JSON::Any.new("manual"),
+        "archived_path" => ::JSON::Any.new("archive/tui/operator.json"),
+      }))
+
+      wait_for(15.seconds) { output.to_s.includes?("[ARCHIVED]") }.should be_true
+      wait_for(15.seconds) { output.to_s.split("\e[H\e[2J").last.includes?("[agent] 归档文件里的一条") }.should be_true
+      frame = output.to_s.split("\e[H\e[2J").last
+      frame.should contain("Archived (1 · Ctrl-A)")
+      frame.should contain("草稿")
+
+      # Enter：只读拦截，发不出去，但输入框内容保留
+      input.print "\r"
+      input.flush
+      wait_for(10.seconds) { output.to_s.split("\e[H\e[2J").last.includes?("只读：归档会话不接受新的输入") }.should be_true
+      provider.calls.should eq(0)
+      output.to_s.split("\e[H\e[2J").last.should contain("草稿")
+
+      # Ctrl-C 清空输入后 q 才退出（输入框非空时 q 是普通字符，M6.5-WP5 的口径）
+      input.print "\u0003"
+      input.flush
+      sleep 500.milliseconds
+      input.print "q"
+      input.flush
+      select
+      when code = result.receive
+        code.should eq(0)
+      when timeout 10.seconds
+        fail "q 未在 10 秒内退出"
+      end
+    end
   end
 end
