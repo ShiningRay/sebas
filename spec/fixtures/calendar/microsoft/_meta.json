@@ -1,5 +1,7 @@
 {
   "recorded_at": "2026-12-05",
   "api_version": "v1.0",
-  "source": "从 spec/orchestration/calendar/microsoft_graph_adapter_spec.cr 的内联回放载荷外置（M6.8-WP3 #530）；链接里的基址用 {{base}} 占位，由各用例传入"
+  "source": "从 spec/orchestration/calendar/microsoft_graph_adapter_spec.cr 的内联回放载荷外置（M6.8-WP3 #530）；链接里的基址用 {{base}} 占位，由各用例通过 graph_fixture(name, {\"base\" => base}) 传入",
+  "naming": "<用例描述前三个 ASCII 词>.序号.json：序号是该用例内载荷出现的顺序，从 01 起",
+  "shape_baseline": "_shapes.json 记录 calendarView/delta 的请求形状（时间窗查询参数 + Prefer: IdType/odata.maxpagesize），由 spec/orchestration/calendar/recorded_fixture_shape_spec.cr 比对"
 }

@@ -1,5 +1,7 @@
 {
   "recorded_at": "2026-12-05",
   "api_version": "v3",
-  "source": "从 spec/orchestration/calendar/google_calendar_adapter_spec.cr 的内联回放载荷外置（M6.8-WP3 #530），文本与合入前逐字一致，只做反斜杠归一"
+  "source": "从 spec/orchestration/calendar/google_calendar_adapter_spec.cr 的内联回放载荷外置（M6.8-WP3 #530）；文本与合入前逐字一致，只做「源码转义 → 运行期」的反斜杠归一（\\\" → \"）",
+  "naming": "<用例描述前四个 ASCII 词>.序号.json：序号是该用例内载荷出现的顺序，从 01 起",
+  "shape_baseline": "_shapes.json 记录代表流程的请求形状（方法/路径/关键查询参数/关键请求头），由 spec/orchestration/calendar/recorded_fixture_shape_spec.cr 比对"
 }
