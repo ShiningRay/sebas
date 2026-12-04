@@ -65,8 +65,11 @@ def collect(dir)
     data = load_json(path)
     next if data.nil?
 
+    # 证据文件的 provider 以文件名为准（`google-baseline.json`），
+    # 载荷里的 provider 只作兜底——分支类小载荷（dst-gap-branch 等）不必重复带这个字段。
     provider = data["provider"].to_s
-    next if provider.empty?
+    provider = File.basename(path, ".json").split("-").first.to_s if provider.empty?
+    next unless PROVIDERS.key?(provider)
 
     if data.key?("capabilities")
       capabilities[provider] = data
@@ -82,6 +85,15 @@ end
 
 def cell(value)
   return "未实测" if value.nil?
+
+  text = value.to_s
+  text.empty? ? "-" : text
+end
+
+# 证据存在但该列不适用（分支类载荷没有同步报告字段）时用「-」，
+# 与「整条没有证据」的「未实测」区分开。
+def present_cell(value)
+  return "-" if value.nil?
 
   text = value.to_s
   text.empty? ? "-" : text
@@ -105,17 +117,20 @@ def round_table(rounds)
       count = resources.is_a?(Array) ? resources.size : data["resource_count"]
       errors = data["errors"]
       error_count = errors.is_a?(Array) ? errors.size : 0
+      # 分支类证据（dst-gap-branch / fall-back / all-day）没有同步报告字段，
+      # 用 branch 或「已留证」标出结果，不要留成空白。
+      status = data["report_status"] || data["status"] || data["branch"] || "已留证"
       lines << [
         "| #{label}",
         "`#{name}`",
-        cell(data["stage"]),
-        cell(data["report_mode"] || data["mode"]),
-        cell(data["report_status"] || data["status"]),
-        cell(count),
-        cell(data["upserted"]),
-        cell(data["deleted"]),
+        present_cell(data["stage"]),
+        present_cell(data["report_mode"] || data["mode"]),
+        present_cell(status),
+        present_cell(count),
+        present_cell(data["upserted"]),
+        present_cell(data["deleted"]),
         error_count.to_s,
-        cell(data["generated_at"] || data["captured_at"])
+        present_cell(data["generated_at"] || data["captured_at"])
       ].join(" | ") + " |"
     end
   end
