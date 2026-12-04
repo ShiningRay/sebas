@@ -37,6 +37,23 @@ crystal spec -e "凭据自检"
 通过时会打印可用集合（`[collection] <id> (<type>) <name>`），多日历账号把要用的 id 填进
 `SEBAS_LIVE_COLLECTION`。未给凭据时该例为 `pending`，不算失败也不算通过。
 
+### 1.2 链路抖动与「revoked」状态的恢复
+
+两条实操经验（都在这台机器上真实踩过，属于环境与状态语义，不是适配器缺陷）：
+
+- **TLS 握手会被间歇重置**：直连 `www.googleapis.com` 时 `SSL_connect: Unexpected EOF` 约占 2/5
+  （`curl` 同样复现）。装置因此给**只读 GET** 加了连接级退避重试（`RetryingTransport`，最多 6 次，
+  非 GET 一律不重试——重试写请求会改变协议语义）。夹具工具 `tools/live_calendar_fixtures.rb` 也做了
+  同样的重试与 IPv4 钉定（本机 IPv6 实际不可达，而这版 Ruby 的 Happy Eyeballs 不生效）。
+- **`revoked` 是粘性状态**：一次 401/403 会让引擎把该集合置为 `revoked`，之后**即使换了有效 token**，
+  同步仍直接返回 `status=revoked`、不再尝试网络。恢复办法是删掉镜像库重来：
+
+  ```powershell
+  Remove-Item tmp\live-calendar\<provider>-mirror.db -Force   # 连同 -wal/-shm
+  ```
+
+  也就是说：token 过期导致的中断，要先清镜像再重跑 baseline，否则后续用例会一直读到「已撤销」。
+
 ## 2. 阶段一：基线（`SEBAS_LIVE_STAGE=baseline`）
 
 ### 2.1 先导入标记事件（推荐用工具）
@@ -91,7 +108,9 @@ SEBAS_LIVE_PROVIDER=google SEBAS_LIVE_TOKEN=... \
 - 改期：同一 UID 的 `start_at` 与基线不同（增量把远端改动带了回来）；
 - 物删除：本地不再有该 UID 的 live 实例；
 - 取消：原文仍保留 `STATUS:CANCELLED`（只读镜像如实反映，不改写远端）；
-- 完成：VTODO 的 `todo_state` 为 `completed`。
+- 完成：provider 支持 VTODO 时 `todo_state` 为 `completed`；provider 不暴露 VTODO（Google 日历 API 就是
+  这一类）时改断言「镜像里没有冒充成事件的 TODO 实例」，并把判定写进 `<provider>-todo-verdict.json`
+  （`verdict=unsupported`）。**不因为这格 pending 就让整条用例挂起**。
 
 证据落 `<provider>-after-mutation.json`。
 

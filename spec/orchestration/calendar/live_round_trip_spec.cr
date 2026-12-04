@@ -95,22 +95,47 @@ module LiveCalendar
     nil
   end
 
+  # 链路抖动重试：这台机器到 provider 的 TLS 握手会间歇被重置
+  # （`SSL_connect: Unexpected EOF`，curl 实测同样 2/5 失败），属链路问题而非适配器缺陷。
+  # 适配器只读，请求全是 GET，因此重试不改变协议语义；其它方法一律不重试。
+  class RetryingTransport < Cal::HttpTransport
+    def initialize(@inner : Cal::HttpTransport = Cal::LiveHttpTransport.new, @attempts : Int32 = 6)
+    end
+
+    def request(method : String, url : String,
+                headers : Hash(String, String), body : String? = nil) : Cal::HttpResponse
+      attempt = 0
+      loop do
+        attempt += 1
+        begin
+          return @inner.request(method, url, headers, body)
+        rescue ex : IO::Error | Socket::Error | ::OpenSSL::SSL::Error
+          raise ex if attempt >= @attempts || method != "GET"
+          sleep(attempt.seconds)
+        end
+      end
+    end
+  end
+
   # 只用 live transport 构造适配器：注入假 transport 会让本装置失去意义
   def adapter : Cal::ReadOnlyCalendarAdapter
+    transport = RetryingTransport.new
     case provider
     when "google"
-      Cal::GoogleCalendarAdapter.new(bearer_token: ENV["SEBAS_LIVE_TOKEN"])
+      Cal::GoogleCalendarAdapter.new(bearer_token: ENV["SEBAS_LIVE_TOKEN"], transport: transport)
     when "graph"
       Cal::MicrosoftGraphAdapter.new(
         bearer_token: ENV["SEBAS_LIVE_TOKEN"],
-        mailbox: env_value("SEBAS_LIVE_MAILBOX") || "me"
+        mailbox: env_value("SEBAS_LIVE_MAILBOX") || "me",
+        transport: transport
       )
     when "caldav"
       Cal::CalDAVAdapter.new(
         base_url: (env_value("SEBAS_LIVE_CALDAV_URL") || ""),
         calendar_home_path: env_value("SEBAS_LIVE_CALDAV_HOME") || "/",
         username: (env_value("SEBAS_LIVE_CALDAV_USER") || ""),
-        password: (env_value("SEBAS_LIVE_CALDAV_PASSWORD") || "")
+        password: (env_value("SEBAS_LIVE_CALDAV_PASSWORD") || ""),
+        transport: transport
       )
     else
       raise "unsupported provider #{provider.inspect}"
@@ -239,6 +264,18 @@ module LiveCalendar
     path = evidence_dir / "#{provider}-#{name}.json"
     return unless File.exists?(path)
     JSON.parse(File.read(path))
+  end
+
+  # provider 不支持的验收项（如 Google 的 VTODO）按矩阵口径落证据，而不是静默跳过
+  def write_todo_verdict(collection : Cal::CollectionDescriptor, verdict : String, reason : String) : Path
+    write_evidence("todo-verdict", JSON.build do |json|
+      json.object do
+        json.field "provider", provider
+        json.field "collection_id", collection.collection_id
+        json.field "verdict", verdict
+        json.field "reason", reason
+      end
+    end)
   end
 
   # 基线里某 uid 的 start_at（用于 after-mutation 对账）
@@ -390,10 +427,18 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
       live_pending "基线里没有 #{LiveCalendar::CANCEL_UID}：先在日历里建好再跑 baseline" if cancel_resource.nil?
       LiveCalendar.raw_has_status_cancelled?(store, collection.collection_id, cancel_resource.to_s).should be_true
 
-      # 完成：VTODO 完成后 todo_state 落 completed
-      completed = LiveCalendar.instances_by_uid(rows, LiveCalendar::COMPLETE_UID)
-      live_pending "基线里没有 #{LiveCalendar::COMPLETE_UID}（VTODO）：先建好并标记完成再跑" if completed.empty?
-      completed.compact_map(&.todo_state).map(&.downcase).includes?("completed").should be_true
+      # 完成：provider 支持 VTODO 时，todo_state 必须落 completed；
+      # Google 日历 API 不含 VTODO（矩阵里 vtodo_read_mirror=unsupported），
+      # 此时不得凭空造完成项，改为断言镜像里没有任何 TODO 实例被冒充成事件。
+      capabilities = adapter.probe_capabilities(collection)
+      if capabilities.vtodo_read_mirror.to_wire == "supported"
+        completed = LiveCalendar.instances_by_uid(rows, LiveCalendar::COMPLETE_UID)
+        live_pending "基线里没有 #{LiveCalendar::COMPLETE_UID}（VTODO）：先建好并标记完成再跑" if completed.empty?
+        completed.compact_map(&.todo_state).map(&.downcase).includes?("completed").should be_true
+      else
+        rows.select { |row| row.uid == LiveCalendar::COMPLETE_UID }.should be_empty
+        LiveCalendar.write_todo_verdict(collection, "unsupported", "provider 不暴露 VTODO，完成项按 unsupported 记矩阵")
+      end
     ensure
       store.close
     end

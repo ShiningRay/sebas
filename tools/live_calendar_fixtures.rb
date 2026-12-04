@@ -85,26 +85,54 @@ def calendar_id
   ENV["SEBAS_LIVE_COLLECTION"].to_s.then { |v| v.empty? ? "primary" : v }
 end
 
+# 这台机器解析 www.googleapis.com 会先给 AAAA 记录，而 IPv6 实际不可达；
+# net/http 的 Happy Eyeballs 在这版 Ruby 上不生效，表现为 20 秒后 Net::OpenTimeout。
+# 因此显式钉住 IPv4，同时保留 Host/SNI 走域名。
+def ipv4_address(host)
+  info = Socket.getaddrinfo(host, 443, Socket::AF_INET, Socket::SOCK_STREAM)
+  info.first&.[](3)
+rescue SocketError
+  nil
+end
+
+# 这台机器到 googleapis 的 TLS 握手会间歇性被重置（`unexpected eof while reading`），
+# curl 同样 2/5 失败，属链路问题；因此连接级故障一律退避重试，不当作工具缺陷。
+RETRYABLE = [
+  Net::OpenTimeout, Net::ReadTimeout, IO::TimeoutError, OpenSSL::SSL::SSLError,
+  Errno::ECONNRESET, Errno::ECONNABORTED, Errno::ECONNREFUSED, EOFError, SocketError,
+].freeze
+ATTEMPTS = 6
+
 def request(method, path, body = nil)
   uri = URI("#{API_ROOT}/calendars/#{URI.encode_www_form_component(calendar_id)}#{path}")
-  http = Net::HTTP.new(uri.host, uri.port)
-  http.use_ssl = uri.scheme == "https"
-  http.open_timeout = 20
-  http.read_timeout = 60
-  req = case method
-        when :get    then Net::HTTP::Get.new(uri)
-        when :post   then Net::HTTP::Post.new(uri)
-        when :patch  then Net::HTTP::Patch.new(uri)
-        when :delete then Net::HTTP::Delete.new(uri)
-        else abort("不支持的方法 #{method}")
-        end
-  req["Authorization"] = "Bearer #{bearer_token}"
-  req["Accept"] = "application/json"
-  if body
-    req["Content-Type"] = "application/json"
-    req.body = JSON.generate(body)
+  attempt = 0
+  begin
+    attempt += 1
+    http = Net::HTTP.new(uri.host, uri.port)
+    http.use_ssl = uri.scheme == "https"
+    http.open_timeout = 20
+    http.read_timeout = 60
+    http.ipaddr = ipv4_address(uri.host) if uri.scheme == "https"
+    req = case method
+          when :get    then Net::HTTP::Get.new(uri)
+          when :post   then Net::HTTP::Post.new(uri)
+          when :patch  then Net::HTTP::Patch.new(uri)
+          when :delete then Net::HTTP::Delete.new(uri)
+          else abort("不支持的方法 #{method}")
+          end
+    req["Authorization"] = "Bearer #{bearer_token}"
+    req["Accept"] = "application/json"
+    if body
+      req["Content-Type"] = "application/json"
+      req.body = JSON.generate(body)
+    end
+    response = http.request(req)
+  rescue *RETRYABLE => e
+    raise if attempt >= ATTEMPTS
+    warn("  重试 #{attempt}/#{ATTEMPTS}（#{method.to_s.upcase} #{path}）：#{e.class}: #{e.message}")
+    sleep(attempt * 2)
+    retry
   end
-  response = http.request(req)
   parsed = begin
     JSON.parse(response.body.to_s)
   rescue JSON::ParserError
