@@ -63,6 +63,22 @@ class LiveCalendarFixturesTest < Minitest::Test
       id = "ev-#{data["iCalUID"]}"
       @payloads[id] = data
       ["200 OK", data.merge("id" => id)]
+    elsif method == "POST" && path.match?(%r{/me(/[^/]+)?/events(\?|\z)})
+      # Graph：POST /me/events（mailbox 缺省即 me）。调用方给的 subject 是标记名，
+      # iCalUId 由服务端重生成——夹具只能靠 subject 认。
+      data = JSON.parse(body.to_s)
+      id = "graph-#{@payloads.size + 1}"
+      stored = data.merge(
+        "id" => id,
+        "iCalUId" => "040000008200E000#{@payloads.size}",
+        "subject" => data["subject"].to_s
+      )
+      @payloads[id] = stored
+      ["201 Created", stored]
+    elsif method == "POST" && path.match?(%r{/events/[^/]+/cancel\z})
+      id = path[%r{/events/([^/]+)/cancel}, 1]
+      @payloads.delete(id)
+      ["202 Accepted", { "@odata.context" => "cancel" }]
     elsif (id = path[%r{/events/([^/?]+)}, 1]) && method == "DELETE"
       @payloads.delete(id)
       ["204 No Content", nil]
@@ -73,7 +89,7 @@ class LiveCalendarFixturesTest < Minitest::Test
       wanted = URI.decode_www_form_component(path[/iCalUID=([^&]+)/, 1].to_s)
       ["200 OK", { "items" => items.select { |item| item["iCalUID"] == wanted } }]
     elsif path.include?("/events")
-      ["200 OK", { "items" => items }]
+      ["200 OK", { "items" => items, "value" => items }]
     else
       ["404 Not Found", { "error" => "unexpected #{method} #{path}" }]
     end
@@ -90,11 +106,15 @@ class LiveCalendarFixturesTest < Minitest::Test
     client.close
   end
 
-  def run_tool(*args)
+  def run_tool(*args, provider: "google")
     env = {
       "SEBAS_LIVE_API_ROOT" => "http://127.0.0.1:#{@port}",
       "SEBAS_LIVE_TOKEN" => "stub-token",
       "SEBAS_LIVE_COLLECTION" => "stub-calendar",
+      # 必须显式钉住 provider：脚本会读仓库根的 .env.test，而开发机上那个文件
+      # 往往正指向真实 provider（例如 microsoft）。不钉住的话断言会被本机配置带偏，
+      # 表现成「Google 用例突然跑在 Graph 后端的请求形状上」。
+      "SEBAS_LIVE_PROVIDER" => provider,
     }
     before = @requests.size
     output, status = Open3.capture2e(env, RbConfig.ruby, SCRIPT, *args)
@@ -151,5 +171,45 @@ class LiveCalendarFixturesTest < Minitest::Test
     assert_equal 0, code, output
     assert_empty requests, "dry-run 不能发任何请求"
     assert_includes output, "dry-run"
+  end
+
+  # Graph 后端的请求形状与 Google 有三处硬差异，写错就会在真机上静默失效：
+  #   1. 建事件走 POST /me/events，且不能传 iCalUId（服务端重生成），只能靠 subject 认夹具；
+  #   2. 列出必须用 $filter=startswith(subject,...)（iCalUID 前缀匹配是 Google 专属）；
+  #   3. 取消走 POST /events/{id}/cancel（202），不是 PATCH status=cancelled。
+  def test_graph_seed_posts_to_me_events_without_icaluid
+    output, code, requests = run_tool("seed", "--apply", provider: "graph")
+
+    assert_equal 0, code, output
+    posts = requests.select { |r| r[:method] == "POST" }
+    assert_equal 6, posts.size, output
+    posts.each do |req|
+      assert_match(%r{/me/events\z}, req[:path], "Graph 建事件必须是 POST /me/events")
+      payload = JSON.parse(req[:body])
+      refute payload.key?("iCalUId"), "Graph 不接受调用方指定 iCalUId"
+      assert payload["subject"].start_with?(PREFIX), "必须靠 subject 标记夹具"
+    end
+  end
+
+  def test_graph_list_uses_startswith_filter
+    run_tool("seed", "--apply", provider: "graph")
+    output, code, requests = run_tool("list", provider: "graph")
+
+    assert_equal 0, code, output
+    listing = requests.find { |r| r[:method] == "GET" && r[:path].include?("/events") }
+    refute_nil listing
+    assert_includes URI.decode_www_form_component(listing[:path]), "startswith(subject,'#{PREFIX}')"
+    assert_includes output, "标记事件 6 个"
+  end
+
+  def test_graph_mutate_cancels_via_cancel_endpoint
+    run_tool("seed", "--apply", provider: "graph")
+    output, code, requests = run_tool("mutate", "--apply", provider: "graph")
+
+    assert_equal 0, code, output
+    cancels = requests.select { |r| r[:method] == "POST" && r[:path].include?("/cancel") }
+    assert_equal 1, cancels.size, "Graph 取消必须走 POST /events/{id}/cancel"
+    assert_equal 1, requests.count { |r| r[:method] == "PATCH" }, "只有改期用 PATCH"
+    assert_equal 1, requests.count { |r| r[:method] == "DELETE" }
   end
 end

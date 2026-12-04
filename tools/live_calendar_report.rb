@@ -101,15 +101,15 @@ end
 
 def round_table(rounds)
   lines = []
-  lines << "| provider | 用例 | 阶段 | 模式 | 结果 | 资源数 | upsert | delete | 错误数 | 采集时间 |"
-  lines << "|---|---|---|---|---|---|---|---|---|---|"
+  lines << "| provider | 用例 | 集合 | 阶段 | 模式 | 结果 | 资源数 | upsert | delete | 错误数 | 采集时间 |"
+  lines << "|---|---|---|---|---|---|---|---|---|---|---|"
 
   PROVIDERS.each do |provider, label|
     expected = rounds[provider]
     EXPECTED_EVIDENCE.each do |name|
       data = expected[name]
       if data.nil?
-        lines << "| #{label} | `#{name}` | - | - | 未实测 | - | - | - | - | - |"
+        lines << "| #{label} | `#{name}` | - | - | - | 未实测 | - | - | - | - | - |"
         next
       end
 
@@ -123,6 +123,7 @@ def round_table(rounds)
       lines << [
         "| #{label}",
         "`#{name}`",
+        collection_cell(data["collection_id"]),
         present_cell(data["stage"]),
         present_cell(data["report_mode"] || data["mode"]),
         present_cell(status),
@@ -136,6 +137,31 @@ def round_table(rounds)
   end
 
   lines.join("\n")
+end
+
+# 集合 id 太长的只留首尾，避免把表格撑爆；一致性判断用原值，不看这个显示值。
+def collection_cell(collection_id)
+  return "**缺失**" if collection_id.to_s.strip.empty?
+
+  text = collection_id.to_s
+  return text if text.length <= 28
+
+  "#{text[0, 14]}…#{text[-10, 10]}"
+end
+
+# 口径一致性：同一 provider 的 round-trip 证据必须来自同一个集合。
+# 混用集合时各轮快照互不相干，拼在一起就是假证据——这里显式报出来，
+# 返回 { provider => [collection_id, ...] } 只包含「集合数 > 1」的 provider。
+def collection_conflicts(rounds, capabilities)
+  conflicts = {}
+  PROVIDERS.each_key do |provider|
+    ids = rounds[provider].values.map { |data| data["collection_id"].to_s.strip }
+    cap = capabilities[provider]
+    ids << cap["collection_id"].to_s.strip if cap
+    ids = ids.reject(&:empty?).uniq
+    conflicts[provider] = ids if ids.size > 1
+  end
+  conflicts
 end
 
 def capability_table(capabilities)
@@ -174,11 +200,26 @@ end
 rounds, capabilities = collect(dir)
 present = rounds.values.sum { |h| h.size }
 total = EXPECTED_EVIDENCE.size * PROVIDERS.size
+conflicts = collection_conflicts(rounds, capabilities)
+
+conflict_block =
+  if conflicts.empty?
+    "> 口径一致性：各 provider 的 round-trip 证据均来自同一集合。"
+  else
+    rows = conflicts.map do |provider, ids|
+      label = PROVIDERS[provider]
+      "> - **#{label}** 的证据来自 #{ids.size} 个不同集合：#{ids.map { |id| "`#{id}`" }.join('、')}"
+    end
+    (["> :warning: **口径不一致，本表不能作为验收证据**：同一 provider 的各轮必须跑在同一个集合上，",
+      "> 混用集合时各轮快照互不相干，拼在一起不构成一次 round-trip。"] + rows).join("\n")
+  end
 
 report = <<~MARKDOWN
   ### 真机 round-trip 证据汇总
 
   证据目录：`#{dir}`（#{present}/#{total} 个用例有证据）
+
+  #{conflict_block}
 
   #{round_table(rounds)}
 
@@ -196,3 +237,6 @@ if options[:out]
 else
   puts report
 end
+
+# 口径不一致时以非零退出，避免被脚本当作「已生成合格证据」继续往下走。
+abort("口径不一致：#{conflicts.keys.join(', ')} 的证据混用了多个集合，不能作为验收证据") unless conflicts.empty?
