@@ -137,6 +137,7 @@ module Sebas
           if entry.section.archived?
             return [
               " [ARCHIVED] 归档会话 · 只读",
+              " 会话：#{key}",
               " 归档时刻：#{state.archived_observed(key)}",
               " 来源：#{state.archived_source(key)}",
             ]

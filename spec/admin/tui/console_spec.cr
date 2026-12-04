@@ -451,6 +451,7 @@ describe "TUI 三分区（M6.7-WP4 #413）" do
     state.select("agent:main:local:tui:archive")
     text = ::Sebas::Admin::TUI::Render.lines(state, 120, 30).join('\n'.to_s)
     text.should contain("[ARCHIVED]")
+    text.should contain("会话：agent:main:local:tui:archive")
     text.should contain("归档时刻：未知（服务端未提供 archived_at）")
     state.select("agent:main:internal:fork:fork:ab12cd34:1")
     text = ::Sebas::Admin::TUI::Render.lines(state, 120, 30).join('\n'.to_s)
