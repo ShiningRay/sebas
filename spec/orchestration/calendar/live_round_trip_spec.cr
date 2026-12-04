@@ -223,20 +223,49 @@ module LiveCalendar
     rows.select { |row| row.uid == uid }
   end
 
-  # Graph 不接受调用方指定 iCalUId，服务端重新生成，只有 subject 保留标记名；
-  # `tools/live_calendar_fixtures.rb` 因此把「标记名 → 服务端 UID」写进证据目录。
-  # Google 的 UID 就是标记名本身，所以映射缺失时回落成标记名（对 Google 无影响）。
-  def uid_map : Hash(String, String)
-    path = evidence_dir / "#{provider}-uid-map.json"
-    return {} of String => String unless File.exists?(path)
+  # Graph 不接受调用方指定 iCalUId，服务端重新生成，只有 subject 保留标记名。
+  # 映射**从镜像里已落库的原文反查**（`raw_payload.subject` → `iCalUId`），不再读
+  # `*-uid-map.json` 这类旁路文件：旁路文件会被任何一次 seed 或离线契约测试覆盖，
+  # 一旦被覆盖，断言就对着错误的 UID 跑（要么空过、要么误报），证据链当场断掉。
+  # 已软删的行仍留在 resources 表里，所以物删除/取消的 UID 也查得到。
+  # Google 的 UID 就是标记名本身，映射只对 Graph 有意义。
+  def uid_map(store : LiveStore) : Hash(String, String)
+    return {} of String => String unless provider == "graph"
 
-    JSON.parse(File.read(path)).as_h.transform_values(&.as_s)
-  rescue JSON::ParseException
-    {} of String => String
+    map = {} of String => String
+    store.db.query_all(
+      "SELECT raw_payload FROM external_mirror_resources " \
+      "WHERE provider = ? AND account_id = ?",
+      store_provider, account,
+      as: String
+    ).each do |raw|
+      payload = begin
+        JSON.parse(raw)
+      rescue JSON::ParseException
+        next
+      end
+      subject = payload["subject"]?.try(&.as_s?)
+      uid = payload["iCalUId"]?.try(&.as_s?)
+      next if subject.nil? || uid.nil? || !subject.starts_with?("sebas-live-")
+      map[subject] = uid
+    end
+    map
   end
 
-  def resolve_uid(marker : String) : String
-    uid_map[marker]? || marker
+  # 映射缺失时**必须显式失败**：回落成标记名会让 `instances_by_uid(marker)` 永远查不到行，
+  # 「已被删除」「没有冒充成事件的 TODO」这类否定断言就会对着空集合空过（假绿）。
+  def resolve_uid(store : LiveStore, marker : String) : String
+    return marker unless provider == "graph"
+
+    mapped = uid_map(store)[marker]?
+    return mapped if mapped
+
+    raise ::Spec::ExamplePending.new(
+      "镜像里没有 subject=#{marker} 的 #{provider} 资源：先跑 " \
+      "`ruby tools/live_calendar_fixtures.rb seed --apply` 再跑一轮 baseline 同步；" \
+      "不能回落成标记名，否则断言会对着不存在的 UID 空过",
+      __FILE__, __LINE__
+    )
   end
 
   # 只读镜像不改写远端：取消只体现为原文里保留 STATUS:CANCELLED
@@ -276,6 +305,14 @@ module LiveCalendar
         json.field "upserted", report.upserted_resources
         json.field "deleted", report.deleted_resources
         json.field "cursor_advanced", report.cursor_advanced
+        # 把「标记名 → 服务端 UID」快照进证据本身：Graph 的 uid 由服务端生成，
+        # 只把映射放在单独的 uid-map.json 里时，任何一次重跑 seed 都会覆盖它，
+        # 事后就无法证明某条证据当时对应的是哪条夹具。
+        json.field "uid_map" do
+          json.object do
+            uid_map(store).each { |marker, uid| json.field marker, uid }
+          end
+        end
         json.field "errors" do
           json.array do
             report.errors.each do |err|
@@ -470,19 +507,19 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
       rows = LiveCalendar.instances(store)
 
       # 改期：同一 UID 的 start_at 必须变化（证明增量把远端改动带了回来）
-      moved = live_require LiveCalendar.instances_by_uid(rows, LiveCalendar.resolve_uid(LiveCalendar::MOVE_UID)).first?,
+      moved = live_require LiveCalendar.instances_by_uid(rows, LiveCalendar.resolve_uid(store, LiveCalendar::MOVE_UID)).first?,
         "基线里没有 #{LiveCalendar::MOVE_UID}：先在日历里建好再跑 baseline"
-      old_start = live_require LiveCalendar.baseline_start(baseline, LiveCalendar.resolve_uid(LiveCalendar::MOVE_UID)),
+      old_start = live_require LiveCalendar.baseline_start(baseline, LiveCalendar.resolve_uid(store, LiveCalendar::MOVE_UID)),
         "基线缺 #{LiveCalendar::MOVE_UID} 的 start_at，重跑 baseline"
       moved.start_at.should_not eq(old_start)
 
       # 物删除：远端物理删除后本地不得再有 live 实例
-      rows.select { |row| row.uid == LiveCalendar.resolve_uid(LiveCalendar::DELETE_UID) }.empty?.should be_true
+      rows.select { |row| row.uid == LiveCalendar.resolve_uid(store, LiveCalendar::DELETE_UID) }.empty?.should be_true
 
       # 取消：远端把事件置 cancelled 后，适配器可以保留原文（STATUS:CANCELLED），
       # 也可以按「已删除」处理；两种形态都必须被增量对账吃掉，
       # 不允许留下一颗仍然 confirmed 的幽灵实例。
-      cancel_rows = LiveCalendar.instances_by_uid(rows, LiveCalendar.resolve_uid(LiveCalendar::CANCEL_UID))
+      cancel_rows = LiveCalendar.instances_by_uid(rows, LiveCalendar.resolve_uid(store, LiveCalendar::CANCEL_UID))
       cancel_resource = cancel_rows.first?.try(&.resource_id)
       if cancel_resource.nil?
         # 镜像里没有这一行了：Google 适配器把 cancelled 事件当删除处理。
@@ -500,11 +537,13 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
       # 此时不得凭空造完成项，改为断言镜像里没有任何 TODO 实例被冒充成事件。
       capabilities = adapter.probe_capabilities(collection)
       if capabilities.vtodo_read_mirror.to_wire == "supported"
-        completed = LiveCalendar.instances_by_uid(rows, LiveCalendar.resolve_uid(LiveCalendar::COMPLETE_UID))
+        completed = LiveCalendar.instances_by_uid(rows, LiveCalendar.resolve_uid(store, LiveCalendar::COMPLETE_UID))
         live_pending "基线里没有 #{LiveCalendar::COMPLETE_UID}（VTODO）：先建好并标记完成再跑" if completed.empty?
         completed.compact_map(&.todo_state).map(&.downcase).includes?("completed").should be_true
       else
-        rows.select { |row| row.uid == LiveCalendar.resolve_uid(LiveCalendar::COMPLETE_UID) }.should be_empty
+        # 不支持 VTODO 时没有「完成」夹具可查，故断言改为「镜像里没有任何被标成完成的 TODO
+        # 实例」——这条对两家都成立且不是空断言：有则说明引擎凭空造了完成项。
+        rows.compact_map(&.todo_state).map(&.downcase).includes?("completed").should be_false
         LiveCalendar.write_todo_verdict(collection, "unsupported", "provider 不暴露 VTODO，完成项按 unsupported 记矩阵")
       end
     ensure
@@ -549,7 +588,7 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
       collection = LiveCalendar.pick_collection!(adapter)
       LiveCalendar.write_evidence("dst-gap", LiveCalendar.run_round(store, adapter, collection))
 
-      rows = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar.resolve_uid(LiveCalendar::DST_GAP_UID))
+      rows = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar.resolve_uid(store, LiveCalendar::DST_GAP_UID))
       if rows.empty?
         # 拒绝分支：provider 不接受该本地时间，本地不得留半条镜像
         rows.empty?.should be_true
@@ -583,11 +622,11 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
     begin
       collection = LiveCalendar.pick_collection!(adapter)
       LiveCalendar.run_round(store, adapter, collection)
-      first = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar.resolve_uid(LiveCalendar::FALL_BACK_UID))
+      first = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar.resolve_uid(store, LiveCalendar::FALL_BACK_UID))
       live_pending "日历里没有 #{LiveCalendar::FALL_BACK_UID}（2026-11-01 01:30 America/New_York）" if first.empty?
 
       LiveCalendar.run_round(store, adapter, collection)
-      second = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar.resolve_uid(LiveCalendar::FALL_BACK_UID))
+      second = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar.resolve_uid(store, LiveCalendar::FALL_BACK_UID))
       second.size.should eq(first.size)
       second.first.start_at.should eq(first.first.start_at)
       LiveCalendar::FALL_BACK_UTC.includes?(second.first.start_at).should be_true
@@ -606,7 +645,7 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
     begin
       collection = LiveCalendar.pick_collection!(adapter)
       LiveCalendar.run_round(store, adapter, collection)
-      rows = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar.resolve_uid(LiveCalendar::ALL_DAY_UID))
+      rows = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar.resolve_uid(store, LiveCalendar::ALL_DAY_UID))
       live_pending "日历里没有 #{LiveCalendar::ALL_DAY_UID}（全天 #{LiveCalendar::ALL_DAY_DATE}，Asia/Shanghai 建档）" if rows.empty?
 
       row = rows.first
@@ -697,6 +736,52 @@ describe "真机 round-trip 装置自检（M6.4-WP1 #86）" do
     ensure
       ENV["SEBAS_LIVE_EVIDENCE_DIR"] = previous_dir
       ENV["SEBAS_LIVE_PROVIDER"] = previous_provider
+      FileUtils.rm_rf(dir)
+    end
+  end
+
+  # Graph 的 UID 由服务端生成，只能靠 original raw payload 的 subject 反查。
+  # 这条用例把「反查」和「查不到必须显式失败」钉死：否则断言会对着不存在的 UID 空过。
+  it "Graph 的标记名到 UID 映射从镜像原文反查，查不到时显式失败" do
+    dir = Path[Dir.tempdir, "sebas-live-uidmap"]
+    FileUtils.rm_rf(dir)
+    previous_dir = ENV["SEBAS_LIVE_EVIDENCE_DIR"]?
+    previous_provider = ENV["SEBAS_LIVE_PROVIDER"]?
+    previous_account = ENV["SEBAS_LIVE_ACCOUNT"]?
+    ENV["SEBAS_LIVE_EVIDENCE_DIR"] = dir.to_s
+    ENV["SEBAS_LIVE_PROVIDER"] = "microsoft"
+    ENV["SEBAS_LIVE_ACCOUNT"] = "self-check-uidmap"
+    begin
+      store = LiveCalendar.open_store
+      now = Time.utc.to_s("%Y-%m-%dT%H:%M:%SZ")
+      store.db.exec(
+        "INSERT INTO external_collections (provider, account_id, collection_id, name, collection_type, " \
+        "access, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)",
+        "microsoft", "self-check-uidmap", "cal-1", "自检", "calendar", "read_write", now, now
+      )
+      store.db.exec(
+        "INSERT INTO external_mirror_resources (provider, account_id, collection_id, resource_id, " \
+        "raw_content_type, raw_encoding, raw_payload, raw_sha256, raw_fetched_at, created_at, updated_at) " \
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "microsoft", "self-check-uidmap", "cal-1", "res-move",
+        "application/json", "utf-8",
+        %({"subject":"sebas-live-move","iCalUId":"server-generated-uid-move"}),
+        "0" * 64, now, now, now
+      )
+
+      map = LiveCalendar.uid_map(store)
+      map["sebas-live-move"]?.should eq("server-generated-uid-move")
+
+      # 查得到时返回服务端 UID；查不到时必须是 pending，而不是回落成标记名。
+      LiveCalendar.resolve_uid(store, "sebas-live-move").should eq("server-generated-uid-move")
+      expect_raises(::Spec::ExamplePending) do
+        LiveCalendar.resolve_uid(store, "sebas-live-absent")
+      end
+      store.close
+    ensure
+      ENV["SEBAS_LIVE_EVIDENCE_DIR"] = previous_dir
+      ENV["SEBAS_LIVE_PROVIDER"] = previous_provider
+      ENV["SEBAS_LIVE_ACCOUNT"] = previous_account
       FileUtils.rm_rf(dir)
     end
   end

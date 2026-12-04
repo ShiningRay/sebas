@@ -68,6 +68,13 @@ CalDAV 未实测。因此「至少两 provider 真机全绿」不成立，v0.4.0
 |---|---|---|---|---|---|---|---|---|---|
 | Google Calendar | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) |
 | Microsoft Graph | ✅ 7 条(2) | ✅ 次日 15:00(2) | ✅ 增量删除(2) | ⚠️ 不支持 VTODO(2) | ✅ 重建 7 条一致(2) | ✅ 物理删除(2) | ✅ 接受分支①(2) | ✅ 同一 UTC(2) | ✅ DATE 不漂移(2) |
+
+(0) **两条时间边界在 Graph 上只证一半（写清限制，不冒充全证）**：Graph 把夹具的时区一律
+归一成 `timeZone=UTC` 的瞬时（`start.dateTime=2026-03-08T07:30:00Z`、`2026-11-01T05:30:00Z`），
+引擎走的是「带偏移的绝对时刻」解析路径，**没走到**「无偏移墙钟 + IANA 时区 → 缺口/重复判定」
+那条分支。所以 Graph 行只能证明「远端给出的瞬时原样保住、两轮不变、DATE 不漂移」，
+`ambiguous_local_time` 恒为 `false` 是这条路径的真实结果，不是断言通过。
+缺口/重复的引擎侧语义由 Google/CalDAV（返回 `TZID` 墙钟时）与 replay 用例覆盖。
 | CalDAV | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 |
 
 (1) **Google：原有证据跨集合，已全部作废，现为零证据。** 逐文件核对当时 `tmp/live-calendar/google-*.json`：
@@ -98,11 +105,19 @@ baseline → mutate → after-mutation → 三条时间边界，再由 `tools/li
 baseline `full/synced` 7 条 `upserted=7`、incremental `delta/synced` 7 条 `upserted=0`、
 after-mutation `delta/synced` 5 条（`upserted=1`、`deleted=2`）、rebuild `full` 7 条、
 dst-gap `delta` 7 条、`dst-gap-branch` 接受分支（`start_at=2026-03-08T07:30:00Z`）、
-`fall-back`（`2026-11-01T05:30:00Z`、`ambiguous_local_time=true`）、
+`fall-back`（`2026-11-01T05:30:00Z`、`ambiguous_local_time=false`）、
 `all-day`（`wall_start=2026-12-20`、`start_at` 空）。
 改期目标 `2026-12-12T15:00:00`（原时区）；取消走 `POST /events/{id}/cancel`（202 → 事件随即不可见，
 `graph-cancel-verdict.json` 记 `branch=removed_by_delta`）；物删除 `204`。
 完成项按 `vtodo_read_mirror=unsupported` 记矩阵并落 `graph-todo-verdict.json`。
+**Graph 的 UID 从哪里来（防证据与夹具错位）**：Graph 不接受调用方指定 `iCalUId`，
+服务端重新生成，只有 `subject` 保留 `sebas-live-*` 标记。装置因此**从镜像已落库的原始载荷
+反查**映射（`raw_payload.subject → iCalUId`，含已软删的行），不读 `<provider>-uid-map.json`
+这类旁路文件——旁路文件会被任何一次 `seed` 或离线契约测试覆盖，一旦覆盖，断言就对着错误的
+UID 跑。事后用同一反查逻辑交叉核验（临时脚本，不入库），六条夹具逐条对上：
+`move …769F78EB8223`、`delete …A7F7FBBDA4FC`、`cancel …12A322342CA6`、
+`dst-gap …7C08DAB52FF0`、`fall-back …06DFD8E00F6A`、`all-day …6A5D065973AA`，
+基线各 1 行，改动后 delete/cancel 各 0 行。
 **复核要求**：两处适配器改动（见下）仍需独立确认，且本门禁文档的作者与改动者是同一人，
 按验收分离原则，Graph 这一行的 ✅ 需由独立核验方复核后才算终局。
 

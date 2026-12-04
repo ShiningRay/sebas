@@ -28,11 +28,16 @@ class LiveCalendarFixturesTest < Minitest::Test
     @port = @server.addr[1]
     @thread = Thread.new { serve }
     @thread.abort_on_exception = true
+    # 夹具工具会把「标记名 → 服务端 UID」写进证据目录；不隔离的话，跑契约就会
+    # 覆盖开发者 tmp/live-calendar 里真机采集的 graph-uid-map.json，让已采集的
+    # 证据事后无法复核（2026-12-04 实际发生过）。
+    @evidence_dir = Dir.mktmpdir("sebas-live-fixtures-")
   end
 
   def teardown
     @server.close
     @thread.join(2)
+    FileUtils.remove_entry(@evidence_dir) if @evidence_dir && File.exist?(@evidence_dir)
   end
 
   def serve
@@ -115,6 +120,8 @@ class LiveCalendarFixturesTest < Minitest::Test
       # 往往正指向真实 provider（例如 microsoft）。不钉住的话断言会被本机配置带偏，
       # 表现成「Google 用例突然跑在 Graph 后端的请求形状上」。
       "SEBAS_LIVE_PROVIDER" => provider,
+      # 证据目录必须隔离到临时目录，绝不许写进真实的 tmp/live-calendar。
+      "SEBAS_LIVE_EVIDENCE_DIR" => @evidence_dir,
     }
     before = @requests.size
     output, status = Open3.capture2e(env, RbConfig.ruby, SCRIPT, *args)

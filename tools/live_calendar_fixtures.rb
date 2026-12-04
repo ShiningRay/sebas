@@ -78,7 +78,19 @@ API_ROOT = ENV["SEBAS_LIVE_API_ROOT"].to_s.then do |root|
   PROVIDER == "graph" ? GRAPH_ROOT : GOOGLE_ROOT
 end
 
-EVIDENCE_DIR = File.join(REPO_ROOT, ENV["SEBAS_LIVE_EVIDENCE_DIR"].to_s.empty? ? File.join("tmp", "live-calendar") : ENV["SEBAS_LIVE_EVIDENCE_DIR"])
+# 证据目录：`SEBAS_LIVE_EVIDENCE_DIR` 既可能给相对仓库根的路径，也可能给绝对路径
+# （契约测试就把它指到临时目录）。绝对路径必须原样使用——`File.join(REPO_ROOT, "C:/…")`
+# 会拼出 `仓库根/C:/…` 这种非法路径。
+EVIDENCE_DIR = begin
+  configured = ENV["SEBAS_LIVE_EVIDENCE_DIR"].to_s
+  if configured.empty?
+    File.join(REPO_ROOT, "tmp", "live-calendar")
+  elsif configured.start_with?("/") || configured.match?(%r{\A[A-Za-z]:[/\\]})
+    configured
+  else
+    File.join(REPO_ROOT, configured)
+  end
+end
 
 # 三条时间边界用固定时区与固定墙钟，便于跨机器复核
 DST_GAP_UID   = "sebas-live-dst-gap"
