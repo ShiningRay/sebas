@@ -493,6 +493,61 @@ describe "TUI 三分区（M6.7-WP4 #413）" do
     state.archived_collapsed?.should be_true
   end
 
+  it "全归档下折叠后刷新仍折叠，不会把用户的选择撤销" do
+    state = ::Sebas::Admin::TUI::ConsoleState.new
+    state.sessions = [
+      tui_section_entry("agent:main:local:tui:a", ::Sebas::Admin::TUI::SessionSection::Archived, "archived"),
+    ]
+    state.archived_collapsed?.should be_false # 启动自动展开
+    state.toggle_archived
+    state.archived_collapsed?.should be_true
+    state.sessions = state.sessions
+    state.archived_collapsed?.should be_true
+  end
+
+  it "选中的分身经刷新被归档时自动展开（join 归档只走 tick 刷新）" do
+    state = ::Sebas::Admin::TUI::ConsoleState.new
+    state.sessions = [
+      tui_section_entry("agent:main:local:tui:operator", ::Sebas::Admin::TUI::SessionSection::Active),
+      tui_section_entry("agent:main:internal:fork:fork:ab12cd34:1", ::Sebas::Admin::TUI::SessionSection::Fork),
+    ]
+    state.select("agent:main:internal:fork:fork:ab12cd34:1").should be_true
+    state.archived_collapsed?.should be_true
+    # 下一轮 tick：同一个键被 sessions.list 报成 archived（生产上 on_archive 未接线，
+    # 分身 join 完成后只能靠这条路径进 Archived）
+    state.sessions = [
+      tui_section_entry("agent:main:local:tui:operator", ::Sebas::Admin::TUI::SessionSection::Active),
+      tui_section_entry("agent:main:internal:fork:fork:ab12cd34:1",
+        ::Sebas::Admin::TUI::SessionSection::Archived, "archived"),
+    ]
+    state.archived_collapsed?.should be_false
+    entry = state.selected.should_not be_nil
+    state.visible?(entry).should be_true
+    lines = ::Sebas::Admin::TUI::Render.lines(state, 120, 30)
+    # 展开后左栏必须真的把这条归档条目画出来并带上选中标记，否则「自动展开」等于没做。
+    # 左栏只有 23 列，长会话键会被截断，所以断言前缀而不是整条键。
+    lines.any?(&.includes?("▸agent:main:internal:")).should be_true
+    lines.join('\n'.to_s).should contain("Archived (1)")
+  end
+
+  it "Ctrl-P 的退路随 ↑↓ 更新，不是很久以前那条" do
+    state = ::Sebas::Admin::TUI::ConsoleState.new
+    state.sessions = [
+      tui_section_entry("agent:main:local:tui:a", ::Sebas::Admin::TUI::SessionSection::Active),
+      tui_section_entry("agent:main:local:tui:b", ::Sebas::Admin::TUI::SessionSection::Active),
+      tui_section_entry("agent:main:internal:fork:fork:ab12cd34:1", ::Sebas::Admin::TUI::SessionSection::Fork),
+    ]
+    state.select("agent:main:local:tui:a").should be_true
+    state.upstream_key.should eq("agent:main:local:tui:a")
+    state.move_selection(1)
+    state.selected_key.should eq("agent:main:local:tui:b")
+    state.upstream_key.should eq("agent:main:local:tui:b")
+    state.move_selection(1)
+    state.selected_key.should eq("agent:main:internal:fork:fork:ab12cd34:1")
+    # 走到分身之后，Ctrl-P 应退回刚路过的 b（分身本身不更新退路）
+    state.upstream_key.should eq("agent:main:local:tui:b")
+  end
+
   it "启动即全部归档时，选中第一条并自动展开分区" do
     state = ::Sebas::Admin::TUI::ConsoleState.new
     state.sessions = [

@@ -242,6 +242,13 @@ module Sebas
       typed_frame.should contain("草稿")
       typed_frame.should_not contain("草稿x")
 
+      # 编辑键同样被挡：此前 Backspace/Delete/方向键能在只读会话里改草稿且无提示。
+      # 断言「草稿」仍在——守卫一旦失效，Backspace 会把它删成「草」，这条即红。
+      input.print "\u007F"
+      input.flush
+      sleep 500.milliseconds
+      output.to_s.split("\e[H\e[2J").last.should contain("草稿")
+
       # Enter：只读拦截，发不出去，但输入框内容保留
       input.print "\r"
       input.flush

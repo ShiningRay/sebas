@@ -50,11 +50,12 @@ module Sebas
           height = height.clamp(8, 200)
           width = width.clamp(MIN_WIDTH, 400)
           return {1, 1} if state.modal?
+          return {1, 1} unless state.input_editable? # 只读没有光标，收在左上角
           row = height - 2
-          prompt = state.readonly? ? 2 : 2 # "> " 与 "  只读：" 都从第 2 列后开始写字
+          # 可编辑时输入行前缀恒为 "> "（两列），只读分支前缀是「  只读：」且从不显示光标
           caret = state.caret.clamp(0, state.input.size)
           typing = state.input[0, caret]? || ""
-          column = (prompt + display_width(typing)).clamp(1, width)
+          column = (2 + display_width(typing)).clamp(1, width)
           {row, column}
         end
 

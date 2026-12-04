@@ -67,6 +67,10 @@ module Sebas
 
         # Archived 分区默认折叠（#413）：折叠时左栏只显示计数，展开后逐条列出。
         getter? archived_collapsed = true
+        # 用户是否手动切过折叠（Ctrl-A）。没有手动切过时，选中项落到 Archived 就自动展开
+        # （分身 join 归档、启动即全归档都靠这条）；手动折叠后刷新不再擅自展开，
+        # 否则折叠永远不生效。
+        getter? archived_choice = false
         # 本次运行里观察到的归档时刻（`event.session.archived` 收到的本地时间）。
         # 服务端 sessions 表没有 archived_at 列，事件里也没有时间戳——要么记观察时刻，
         # 要么如实显示「未知」，不拿别的字段冒充归档时间。
@@ -76,6 +80,7 @@ module Sebas
 
         def toggle_archived : Nil
           @archived_collapsed = !@archived_collapsed
+          @archived_choice = true
         end
 
         # 渲染/导航可见的条目：Archived 折叠时整个分区不进列表（只剩计数）。
@@ -97,12 +102,14 @@ module Sebas
           remember_upstream
         end
 
-        # 选中项落在折叠的 Archived 分区里就自动展开：否则左栏没有 ▸ 标记、↑↓
-        # 也挪不动（#413 核验里「全归档启动」与「当前会话被归档」两条路径都踩到）。
+        # 选中项落在 Archived 分区就自动展开（除非用户手动折叠过）：否则左栏没有 ▸、
+        # ↑↓ 也挪不动。三条真实路径都要靠它——`mark_archived`（当前会话被归档）、
+        # 周期刷新（分身 join 后由 tick 的 `sessions.list` 挪进 Archived）、启动即全归档。
         def expand_for_selection : Nil
+          return if @archived_choice
           entry = selected
           return if entry.nil?
-          @archived_collapsed = false if entry.section.archived? && @archived_collapsed
+          @archived_collapsed = false if entry.section.archived?
         end
 
         def section_count(section : SessionSection) : Int32
@@ -131,23 +138,28 @@ module Sebas
         # 归档事件：把条目挪进 Archived 分区，并记下观察时刻与来源。
         # 选中态不变——主区立刻转只读（`readonly?` 读分区，已生效）。
         def mark_archived(session_key : String, reason : String, archived_path : String?) : Nil
-          @archived_observed_at[session_key] = ::Time.utc.to_rfc3339
-          @archived_sources[session_key] = archived_source_text(reason, archived_path)
           index = @sessions.index { |entry| entry.session_key == session_key }
           return if index.nil?
+          @archived_observed_at[session_key] = ::Time.utc.to_rfc3339
+          @archived_sources[session_key] = archived_source_text(reason, archived_path)
           entry = @sessions[index]
           @sessions[index] = SessionEntry.new(entry.session_key, entry.label, entry.kind, "archived",
             entry.last_active_at, SessionSection::Archived, entry.fork_id, entry.member)
-          expand_for_selection
+          # 归档的正是当前选中会话：用户还得看着它，清掉手动折叠标记再展开。
+          if @selected_key == session_key
+            @archived_choice = false
+            expand_for_selection
+          end
         end
 
-        # 归档来源：有导出路径显示路径；只有事件（归档时刻 path 为 null）就说明
-        # 「会话行仍解析到归档文件/或尚未导出」
+        # 归档来源：有导出路径显示路径；只有事件（归档时刻 path 为 null）就照实说
+        # 「服务端没给路径」——`sessions.read` 对 path 为空的行仍走 SQLite 消息表，
+        # 界面不能声称这时在读归档文件。
         def archived_source_text(reason : String, archived_path : String?) : String
           if path = archived_path
             "归档文件 #{path}（#{reason}）"
           else
-            "sessions 表 + JSON 归档回放（#{reason}；导出路径尚未回写）"
+            "sessions 表的消息记录（#{reason}；归档事件未带导出路径）"
           end
         end
 
@@ -196,10 +208,10 @@ module Sebas
           if @selected_key.nil? || !@sessions.any? { |entry| entry.session_key == @selected_key }
             @selected_key = sorted.first?.try(&.session_key)
             remember_upstream
-            # 只在「选中项是新定的」时自动展开：用户手动 Ctrl-A 折叠后，
-            # 后续 tick 的刷新不能把它再次展开，否则折叠永远不生效。
-            expand_for_selection
           end
+          # 刷新后选中项可能换了分区（分身 join 完成被归档），必须重新评估可见性；
+          # 用户手动折叠过的情形由 `expand_for_selection` 内的 choice 判定挡住。
+          expand_for_selection
         end
 
         private def section_rank(section : SessionSection) : Int32
@@ -243,6 +255,10 @@ module Sebas
           index = current.try { |entry| list.index { |each| each.session_key == entry.session_key } } || 0
           target = (index + delta).clamp(0, list.size - 1)
           @selected_key = list[target].session_key
+          # ↑↓ 也是「选中了一个会话」：Ctrl-P 的退路必须跟着走，
+          # 否则从分身退回的是很久以前那条而不是刚路过的非分身会话。
+          remember_upstream
+          expand_for_selection
         end
 
         # 只读判定（#413 起按分区）：归档会话与运行中分身一律只读；
@@ -446,14 +462,6 @@ module Sebas
           return session_key unless parts.size == 5
           channel = parts[3] == "tui" ? "local" : parts[3]
           "#{parts[1]}/#{channel}/#{parts[4]}"
-        end
-
-        # 分区判定与 sessions.list 的过滤表达式同口径（#413）：archived 优先，
-        # fork_child 归 Fork，其余（active/dormant）归 Active。
-        def self.section_of(kind : String, status : String) : SessionSection
-          return SessionSection::Archived if status == "archived"
-          return SessionSection::Fork if kind == "fork_child"
-          SessionSection::Active
         end
 
         # 分身成员键：`agent:<agent_id>:internal:fork:<fork_id>:<member>`

@@ -83,10 +83,13 @@
   步骤见 [tui-acceptance.md](../process/tui-acceptance.md)。
 - 分区与只读（M6.7-WP4 #413）：左栏按 Active / Fork (running) / Archived 三段呈现，分区由
   `sessions.list` 的 `status`/`kind` 过滤直接表达，不在客户端猜状态：
-  - Active = `status ∈ {active, dormant}`；Fork = `kind=fork_child`（逐条标 member 序号，
-    `fork_id` 从会话键反解）；Archived = `status=archived`，默认折叠、只显示计数，`Ctrl-A` 展开/收起。
-  - 归档与运行中分身一律只读：底部输入禁用，`/steer`、`/stop`、`/flush` 在客户端即拦下；
-    只读会话里按 Enter 会给出行原因，输入内容保留不清空。
+  - Active = `status ∈ {active, dormant} AND kind != 'fork_child'`；Fork = `kind='fork_child' AND status='active'`
+    （逐条标 member 序号，`fork_id` 从会话键反解）；Archived = `status='archived'`，默认折叠、
+    只显示计数，`Ctrl-A` 展开/收起。选中项落进 Archived 但用户没手动折叠过时自动展开
+    （分身 join 归档只走周期刷新这条路）；手动折叠后再刷新不再擅自展开。
+  - 归档与运行中分身一律只读：输入框整体禁用，字符、Backspace/Delete、方向键、Enter 都被拦下；
+    控制命令（`/steer`、`/stop`、`/flush`）由 TUI 原样转发、不做解析，因此这里靠输入禁用整体挡住。
+  - 只读会话里按 Enter 只把原因写进状态行，输入内容保留不清空。
   - dormant 不是只读，横幅标 `[DORMANT]`；运行中分身横幅标 `[FORK]` 并列出 `fork_id`/`member`。
   - `event.session.archived` 到达即重排分区、当前选中转只读；`sessions.read` 对归档会话是
     全量回放（不接受 `after_cursor`），因此归档后不再做增量对账。
