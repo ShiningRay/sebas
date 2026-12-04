@@ -568,7 +568,7 @@ module Sebas
           edge_transport = RecordedGoogleTransport.new do |_call|
             case case_mode
             when "non_obj_403"
-              HttpResponse.new(403, {} of String => String, %(["Forbidden"]))
+              HttpResponse.new(403, {} of String => String, google_fixture("enforces_url_header.nonobject_403"))
             when "null_err_entry_403"
               HttpResponse.new(403, {} of String => String, google_fixture("enforces_url_header.01"))
             when "usage_limits_403"

@@ -17,6 +17,25 @@ def graph_spec_json_ok(body : String) : ::Sebas::Orchestration::Calendar::HttpRe
   ::Sebas::Orchestration::Calendar::HttpResponse.new(200, {} of String => String, body)
 end
 
+# 清单 + 磁盘双向比对 + 逐个真读。删除 fixture 时它会出现在清单里却不在磁盘上，
+# 新增 fixture 时反之——两个方向都当场红，不依赖「有人记得改测试」。
+def check_fixture_dir(dir : ::Path, &read : String -> String) : Nil
+  on_disk = ::Dir.glob("#{dir.to_s.gsub('\\', '/')}/*.json")
+    .map { |path| ::File.basename(path) }
+    .reject(&.starts_with?("_"))
+    .sort!
+  manifest_path = dir / "_manifest.json"
+  ::File.exists?(manifest_path).should be_true
+
+  listed = ::JSON.parse(::File.read(manifest_path, encoding: "UTF-8"))["fixtures"].as_a.map(&.as_s).sort!
+  on_disk.size.should be > 0
+  listed.size.should be > 0
+  (listed - on_disk).should eq([] of String)
+  (on_disk - listed).should eq([] of String)
+
+  listed.each { |file| read.call(::File.basename(file, ".json")).should_not be_empty }
+end
+
 # M6.8-WP3（#530）：请求形状基线。
 #
 # fixture 外置之后，桩只负责回放响应；这里的断言负责「客户端发出去的请求长什么样」——
@@ -28,7 +47,7 @@ describe "录制 fixture 的请求形状基线（M6.8-WP3 #530）" do
       if call.url.includes?("/users/me/calendarList?")
         google_spec_json_ok(google_fixture("exposes_complete_11_cell.01"))
       elsif call.url.includes?("/users/me/calendarList/")
-        google_spec_json_ok(%({"id": "primary@group.calendar.google.com", "accessRole": "owner"}))
+        google_spec_json_ok(google_fixture("shape_selftest.calendar_entry"))
       elsif call.url.ends_with?("/users/me/calendarList")
         google_spec_json_ok(google_fixture("exposes_complete_11_cell.02"))
       else
@@ -114,6 +133,46 @@ describe "录制 fixture 的请求形状基线（M6.8-WP3 #530）" do
     wrong_method.first.should contain("方法")
   end
 
+  it "Google 的增量请求保留 syncToken 形状（分页参数不得替换掉它）" do
+    base = "https://calendar.example.test/calendar/v3"
+    transport = RecordedGoogleTransport.new do |_call|
+      google_spec_json_ok(google_fixture("shape_selftest.delta_empty"))
+    end
+    adapter = ::Sebas::Orchestration::Calendar::GoogleCalendarAdapter.new(
+      base_url: base,
+      bearer_token: "ya29.test-readonly-token",
+      transport: transport
+    )
+    collection = ::Sebas::Orchestration::Calendar::CollectionDescriptor.new(
+      provider: "google",
+      account_id: "g-acc-1",
+      collection_id: "primary",
+      name: "Primary",
+      collection_type: "calendar",
+      access: "read_only",
+      default_tz: "UTC",
+      declared_components: ["VEVENT"]
+    )
+    cursor = ::Sebas::Orchestration::Calendar::SyncCursor.new("google_sync_token", "tok-shape-0", "google:primary")
+    adapter.fetch_delta(collection, cursor)
+
+    baseline = load_shape_baseline("google").select { |entry| entry.case_name == "google_events_delta" }
+    baseline.size.should eq(1)
+
+    call = transport.calls.first
+    shape_problems(baseline.first, call.method, call.url, call.headers).should be_empty
+    # syncToken 是增量语义的唯一凭据：换成 pageToken 就等于每轮重新全量
+    call.url.should contain("syncToken=tok-shape-0")
+  end
+
+  it "每个 fixture 文件都在清单里、都能被读取并解析（删文件/坏 JSON 当场失败）" do
+    # 光靠 Dir.glob 枚举只能发现「多出来的」，发现不了「被删掉的」——被删的文件
+    # 根本不会出现在枚举里。所以每个目录另有一份 _manifest.json：清单与磁盘必须
+    # 双向相等，再逐个真读一遍（读取器内部做 JSON 解析校验）。
+    check_fixture_dir(GOOGLE_FIXTURE_DIR) { |name| google_fixture(name) }
+    check_fixture_dir(GRAPH_FIXTURE_DIR) { |name| graph_fixture(name, {"base" => "https://graph.example.test"}) }
+  end
+
   it "每个 fixture 文件都被某处引用（迁移遗漏会让回放空转）" do
     {
       "google"    => [GOOGLE_FIXTURE_DIR, "google_fixture(\""],
@@ -124,6 +183,9 @@ describe "录制 fixture 的请求形状基线（M6.8-WP3 #530）" do
       fixture_names.reject!(&.starts_with?("_"))
       fixture_names.size.should be > 0
 
+      # 引用检查是文本级的：它只保证「有人写下了这个名字」，不保证那条路径真被执行。
+      # 上面的「每个 fixture 都能读取并解析」补上了文件级的一半，剩下的一半由
+      # google/graph 两份适配器 spec 的 42 个用例实际驱动（坏了会红）。
       unused = fixture_names.reject { |name| sources.includes?("#{marker}#{name}\"") }
       unused.should eq([] of String)
     end

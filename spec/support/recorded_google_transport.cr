@@ -29,20 +29,19 @@ GOOGLE_FIXTURE_DIR = ::Path[__DIR__, "..", "fixtures", "calendar", "google"].exp
 
 # 读一份回放载荷。
 #
-# 每次都做 JSON 解析校验：fixture 是纯数据（不含注释、不含 heredoc 残留），
-# 坏文件必须在读取时立刻失败，而不是让适配器拿到半截字符串后报一个看不懂的错。
-def google_fixture_json(name : String) : ::JSON::Any
-  path = GOOGLE_FIXTURE_DIR / "#{name}.json"
-  raise "缺少 Google fixture：#{path}（M6.8-WP3 要求回放载荷外置到 spec/fixtures/calendar/google）" unless ::File.exists?(path)
-  ::JSON.parse(::File.read(path, encoding: "UTF-8"))
-rescue ex : ::JSON::ParseException
-  raise "Google fixture 不是合法 JSON：#{name}.json：#{ex.message}"
-end
-
+# 读的时候就把「替换占位符之后」的文本喂给 JSON 解析器：fixture 是纯数据
+# （不含注释、不含 heredoc 残留），缺文件或坏文件必须在这里立刻失败，而不是
+# 让适配器拿到半截字符串后报一个看不懂的远端错误。
 def google_fixture(name : String, vars : Hash(String, String) = {} of String => String) : String
   path = GOOGLE_FIXTURE_DIR / "#{name}.json"
   raise "缺少 Google fixture：#{path}（M6.8-WP3 要求回放载荷外置到 spec/fixtures/calendar/google）" unless ::File.exists?(path)
+
   text = ::File.read(path, encoding: "UTF-8").strip
   vars.each { |key, value| text = text.gsub("{{#{key}}}", value) }
+  begin
+    ::JSON.parse(text)
+  rescue ex : ::JSON::ParseException
+    raise "Google fixture 不是合法 JSON：#{name}.json（替换占位符之后）：#{ex.message}"
+  end
   text
 end

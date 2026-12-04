@@ -2,6 +2,7 @@
   "recorded_at": "2026-12-05",
   "api_version": "v1.0",
   "source": "从 spec/orchestration/calendar/microsoft_graph_adapter_spec.cr 的内联回放载荷外置（M6.8-WP3 #530）；链接里的基址用 {{base}} 占位，由各用例通过 graph_fixture(name, {\"base\" => base}) 传入",
-  "naming": "<用例描述前三个 ASCII 词>.序号.json：序号是该用例内载荷出现的顺序，从 01 起",
-  "shape_baseline": "_shapes.json 记录 calendarView/delta 的请求形状（时间窗查询参数 + Prefer: IdType/odata.maxpagesize），由 spec/orchestration/calendar/recorded_fixture_shape_spec.cr 比对"
+  "naming": "<用例描述前若干 ASCII 词>.<step>.json；step 是该用例内载荷的顺序号（01/02/…），语义化载荷用短标签（如 etag_e9、weak_next、ignored_client_state）",
+  "shape_baseline": "_shapes.json 记录 calendarView/delta 的请求形状（时间窗查询参数 + Prefer: IdType/odata.maxpagesize + Authorization），由 spec/orchestration/calendar/recorded_fixture_shape_spec.cr 比对",
+  "selftest": "shape_selftest.* 只服务形状基线自身的自检，不写真机录制语义"
 }

@@ -27,19 +27,19 @@ GRAPH_FIXTURE_DIR = ::Path[__DIR__, "..", "fixtures", "calendar", "microsoft"].e
 
 # 读一份回放载荷。
 #
-# `vars` 用于替换 fixture 里的 `#{...}` 占位符：录制载荷里的 `@odata.nextLink` 等链接与
+# `vars` 用于替换 fixture 里的 `{{...}}` 占位符：录制载荷里的 `@odata.nextLink` 等链接与
 # 各用例构造的基址同源，占位符让同一份 fixture 在基址变化时仍然自洽（而不是把某个
-# 具体基址写死进数据）。
+# 具体基址写死进数据）。替换之后立刻做 JSON 解析校验，缺文件或坏文件在这里失败。
 def graph_fixture(name : String, vars : Hash(String, String) = {} of String => String) : String
   path = GRAPH_FIXTURE_DIR / "#{name}.json"
   raise "缺少 Graph fixture：#{path}（M6.8-WP3 要求回放载荷外置到 spec/fixtures/calendar/microsoft）" unless ::File.exists?(path)
+
   text = ::File.read(path, encoding: "UTF-8").strip
   vars.each { |key, value| text = text.gsub("{{#{key}}}", value) }
+  begin
+    ::JSON.parse(text)
+  rescue ex : ::JSON::ParseException
+    raise "Graph fixture 不是合法 JSON：#{name}.json（替换占位符之后）：#{ex.message}"
+  end
   text
-end
-
-def graph_fixture_json(name : String) : ::JSON::Any
-  ::JSON.parse(graph_fixture(name))
-rescue ex : ::JSON::ParseException
-  raise "Graph fixture 不是合法 JSON：#{name}.json：#{ex.message}"
 end
