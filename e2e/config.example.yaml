@@ -1,0 +1,47 @@
+# e2e 配置模板（M6.9-WP1 #533）
+#
+# 用法：
+#   cp e2e/config.example.yaml e2e/config.local.yaml
+#   # 编辑 config.local.yaml，按需把某个 provider 的 enabled 改成 true
+#   ruby e2e/bin/run --list
+#   ruby e2e/bin/run --dry-run
+#
+# 两条硬规则：
+#   1. 这里**只写环境变量的名字**，不写凭据值。值通过环境变量传入，永不进文件/git/报告。
+#   2. `allow_write` 默认 false。改成 true 时，写目标（CalDAV collection_path / Google calendar_id /
+#      Graph mailbox）必须含 `e2e` 或 `test` 字样，否则入口拒绝启动（提案 §4）。
+#
+# 另外：e2e 不读 `~/.sebas` 的生产凭据。想用生产账号请另建专用测试账号。
+
+caldav:
+  enabled: false
+  base_url: "http://127.0.0.1:5232"
+  username_env: SEBAS_E2E_CALDAV_USER
+  password_env: SEBAS_E2E_CALDAV_PASS
+  # 必须含 e2e/test 才能开 allow_write
+  collection_path: "/dav/e2e/work/"
+  allow_write: false
+
+google:
+  enabled: false
+  # OAuth：三个环境变量名，值从进程环境读
+  client_id_env: SEBAS_E2E_GOOGLE_CLIENT_ID
+  client_secret_env: SEBAS_E2E_GOOGLE_CLIENT_SECRET
+  refresh_token_env: SEBAS_E2E_GOOGLE_REFRESH_TOKEN
+  # 必须含 e2e/test 才能开 allow_write
+  calendar_id: "e2e-calendar@group.calendar.google.com"
+  allow_write: false
+
+microsoft:
+  enabled: false
+  # Entra 应用凭据（client credentials）
+  tenant_id_env: SEBAS_E2E_MS_TENANT_ID
+  client_id_env: SEBAS_E2E_MS_CLIENT_ID
+  client_secret_env: SEBAS_E2E_MS_CLIENT_SECRET
+  # 必须含 e2e/test 才能开 allow_write
+  mailbox: "e2e@example.onmicrosoft.com"
+  allow_write: false
+
+limits:
+  max_api_calls: 300
+  max_runtime_seconds: 300

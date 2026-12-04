@@ -1,0 +1,557 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# e2e 执行面入口（M6.9-WP1 #533）。
+#
+# 职责：读配置 → 校验凭据存在 → 拼 `crystal spec e2e/cases/<tag>_spec.cr --tag <tag>`
+# → 收集 JUnit XML → 生成报告 → 汇总退出码。
+#
+# 退出码（提案 §3）：
+#   0 全部通过
+#   1 有用例失败
+#   2 配置错误（缺字段 / 凭据环境变量未设置 / 写路径越界 / 用例文件缺失）
+#   3 一条 provider 都没启用——**不能当绿**
+#
+# 只依赖 Ruby 标准库（与 tools/ 惯例一致，不新增 Python、不引 gem）。
+
+require "json"
+require "optparse"
+require "time"
+require "yaml"
+require "fileutils"
+require "tmpdir"
+
+module E2E
+  # __dir__ 是 <repo>/e2e/bin，仓库根在**上两级**。少一级会让默认配置、用例目录、
+  # 默认报告目录整体落到 <repo>/e2e/e2e/ 下；而 relative() 只要按错误前缀裁剪，
+  # 控制台显示又恰好像是对的，所以这里同时用 assert 拦住回归（见下方 sanity check）。
+  REPO_ROOT = File.expand_path("../..", __dir__)
+  DEFAULT_CONFIG = File.join(REPO_ROOT, "e2e", "config.local.yaml")
+  EXAMPLE_CONFIG = File.join(REPO_ROOT, "e2e", "config.example.yaml")
+  CASES_DIR = File.join(REPO_ROOT, "e2e", "cases")
+  DEFAULT_REPORT_DIR = File.join(REPO_ROOT, "e2e", "reports")
+
+  # 自检：定位错了就当场炸，不要等到「配置不存在」「用例未交付」这类下游症状上
+  # 被误读成用户的配置问题（#545 核验 B1 就是这么被掩盖的）。
+  unless File.file?(File.join(REPO_ROOT, "e2e", "config.example.yaml"))
+    raise "e2e/bin/run 无法定位仓库根：REPO_ROOT=#{REPO_ROOT}，" \
+          "在其下找不到 e2e/config.example.yaml（入口文件相对路径约定被破坏）"
+  end
+
+  # provider 在配置里的键 → 用例 tag（配置用 microsoft，tag 用 graph，见提案 §5）
+  TAGS = { "caldav" => "caldav", "google" => "google", "microsoft" => "graph" }.freeze
+
+  # 每个 provider 启用后必须有的字段；`Array` 形式的键是「环境变量名」，
+  # 文件里只写变量名，值从进程环境读（提案 §4：凭据只存变量名）。
+  REQUIRED_FIELDS = {
+    "caldav" => { plain: %w[base_url collection_path], env_names: %w[username_env password_env] },
+    "google" => { plain: %w[calendar_id], env_names: %w[client_id_env client_secret_env refresh_token_env] },
+    "microsoft" => { plain: %w[mailbox], env_names: %w[tenant_id_env client_id_env client_secret_env] },
+  }.freeze
+
+  # 写用例时必须落在测试作用域内（allow_write 默认 false，提案 §4）。
+  SCOPE_FIELDS = {
+    "caldav" => "collection_path",
+    "google" => "calendar_id",
+    "microsoft" => "mailbox",
+  }.freeze
+
+  SCOPE_MARKERS = %w[e2e test].freeze
+
+  # 环境变量名的形状：`*_env` 字段只写名字，不写值（提案 §4）。
+  ENV_NAME = /\A[A-Z][A-Z0-9_]*\z/
+
+  # 与 e2e/config.example.yaml 保持一致的推荐名（模板改了这里也要改）。
+  ENV_NAME_HINTS = {
+    "caldav" => {
+      "username_env" => "SEBAS_E2E_CALDAV_USER",
+      "password_env" => "SEBAS_E2E_CALDAV_PASS",
+    },
+    "google" => {
+      "client_id_env" => "SEBAS_E2E_GOOGLE_CLIENT_ID",
+      "client_secret_env" => "SEBAS_E2E_GOOGLE_CLIENT_SECRET",
+      "refresh_token_env" => "SEBAS_E2E_GOOGLE_REFRESH_TOKEN",
+    },
+    "microsoft" => {
+      "tenant_id_env" => "SEBAS_E2E_MS_TENANT_ID",
+      "client_id_env" => "SEBAS_E2E_MS_CLIENT_ID",
+      "client_secret_env" => "SEBAS_E2E_MS_CLIENT_SECRET",
+    },
+  }.freeze
+
+  class ConfigError < StandardError; end
+
+  # 配置 + 校验结果。只读，不缓存任何秘密值。
+  class Config
+    attr_reader :path, :providers, :limits
+
+    def self.load(path)
+      raise ConfigError, "配置文件不存在：#{path}\n  先复制模板：cp e2e/config.example.yaml e2e/config.local.yaml" unless File.file?(path)
+
+      raw = begin
+        YAML.load_file(path)
+      rescue Psych::SyntaxError => e
+        raise ConfigError, "配置文件不是合法 YAML：#{path}\n  #{e.message}"
+      end
+
+      raise ConfigError, "配置文件顶层必须是映射：#{path}" unless raw.is_a?(Hash)
+
+      new(path, raw)
+    end
+
+    def initialize(path, raw)
+      @path = path
+      @providers = TAGS.each_with_object({}) do |(key, tag), acc|
+        acc[tag] = normalize_provider(key, raw[key])
+      end
+      @limits = normalise_limits(raw["limits"])
+      unknown = raw.keys - TAGS.keys - ["limits"]
+      @warnings = unknown.map { |k| "未知配置键 #{k}（已忽略）" }
+    end
+
+    def warnings
+      @warnings
+    end
+
+    def enabled_tags
+      @providers.select { |_tag, cfg| cfg[:enabled] }.keys
+    end
+
+    def all_disabled?
+      enabled_tags.empty?
+    end
+
+    def [](tag)
+      @providers[tag]
+    end
+
+    # 校验查凭据与写路径；返回错误消息数组（空表示通过）。
+    def problems(tags = enabled_tags)
+      errors = []
+      tags.each do |tag|
+        cfg = @providers[tag]
+        key = cfg[:key]
+        next unless cfg[:enabled]
+
+        REQUIRED_FIELDS[key][:plain].each do |field|
+          errors << "#{key}.#{field} 缺失或为空（该 provider 已 enabled）" if cfg[:values][field].to_s.strip.empty?
+        end
+        REQUIRED_FIELDS[key][:env_names].each do |field|
+          name = cfg[:values][field].to_s.strip
+          if name.empty?
+            errors << "#{key}.#{field} 缺失（应填环境变量的名字，例如 #{suggest_env_name(key, field)}）"
+          elsif !ENV_NAME.match?(name)
+            # 不回显原值：它很可能就是凭据本身。
+            errors << "#{key}.#{field} 必须是环境变量名（形如 #{suggest_env_name(key, field)}）；" \
+                      "当前值不像变量名，请把凭据放进环境变量、这里只写变量名（提案 §4）"
+          elsif ENV[name].to_s.empty?
+            errors << "凭据环境变量 #{name} 未设置（#{key}.#{field} 指向它）"
+          end
+        end
+        errors.concat(scope_errors(tag, cfg)) if cfg[:allow_write]
+      end
+      errors
+    end
+
+    def scope_value(tag)
+      cfg = @providers[tag]
+      cfg[:values][SCOPE_FIELDS[cfg[:key]]].to_s
+    end
+
+    def in_test_scope?(tag)
+      value = scope_value(tag).downcase
+      SCOPE_MARKERS.any? { |marker| value.include?(marker) }
+    end
+
+    private
+
+    def scope_errors(tag, cfg)
+      key = cfg[:key]
+      field = SCOPE_FIELDS[key]
+      value = cfg[:values][field].to_s
+      return [] if in_test_scope?(tag)
+
+      ["#{key}.allow_write=true 但 #{field}=#{value.inspect} 不含 e2e/test 字样：拒绝在非测试作用域写入（提案 §4）"]
+    end
+
+    def suggest_env_name(key, field)
+      ENV_NAME_HINTS.dig(key, field) || "SEBAS_E2E_#{key.upcase}_#{field.sub(/_env\z/, '').upcase}"
+    end
+
+    def normalize_provider(key, section)
+      tag = TAGS[key]
+      unless section.is_a?(Hash)
+        return { key: key, tag: tag, enabled: false, allow_write: false, values: {}, present: false }
+      end
+
+      unless section.key?("enabled")
+        raise ConfigError, "#{key}.enabled 缺失：每个 provider 都必须显式写 enabled（模板见 e2e/config.example.yaml）"
+      end
+      unless [true, false].include?(section["enabled"])
+        raise ConfigError, "#{key}.enabled 必须是 true/false，实际为 #{section['enabled'].inspect}"
+      end
+
+      allow_write = section.fetch("allow_write", false)
+      unless [true, false].include?(allow_write)
+        raise ConfigError, "#{key}.allow_write 必须是 true/false，实际为 #{allow_write.inspect}"
+      end
+
+      values = section.each_with_object({}) do |(field, value), acc|
+        next if %w[enabled allow_write].include?(field)
+
+        acc[field.to_s] = value.to_s
+      end
+
+      { key: key, tag: tag, enabled: section["enabled"], allow_write: allow_write, values: values, present: true }
+    end
+
+    def normalise_limits(section)
+      section = {} unless section.is_a?(Hash)
+      limits = {
+        max_api_calls: positive_integer(section, "max_api_calls", 300),
+        max_runtime_seconds: positive_integer(section, "max_runtime_seconds", 300),
+      }
+      limits
+    end
+
+    # limits 必须是正整数：`max_runtime_seconds: -5` 会让 `Thread#join(-5)` 立刻返回，
+    # 于是每个用例都被当场 KILL 却拿不到 JUnit，历史上被误判成 PASS（核验 B2）。
+    def positive_integer(section, field, default)
+      return default unless section.key?(field)
+
+      raw = section.fetch(field)
+      value = begin
+        Integer(raw)
+      rescue ArgumentError, TypeError
+        raise ConfigError, "limits.#{field} 必须是整数，实际为 #{raw.inspect}"
+      end
+      raise ConfigError, "limits.#{field} 必须大于 0，实际为 #{value}" unless value.positive?
+
+      value
+    end
+  end
+
+  class Runner
+    def initialize(config_path:, only: [], report_path: nil, list: false, dry_run: false, quiet: false)
+      @config_path = File.expand_path(config_path)
+      @only = only
+      @report_path = report_path
+      @list = list
+      @dry_run = dry_run
+      @quiet = quiet
+    end
+
+    def run
+      return list_tags if @list
+
+      config = begin
+        Config.load(@config_path)
+      rescue ConfigError => e
+        return fail_config([e.message])
+      end
+      config.warnings.each { |w| warn "警告：#{w}" }
+
+      requested = @only.map { |name| TAGS[name] || name }
+      unknown = requested - TAGS.values
+      unless unknown.empty?
+        return fail_config(["未知 provider：#{unknown.join(', ')}" \
+                            "（可选：#{TAGS.values.join(', ')}；也接受配置键 #{TAGS.keys.join(', ')}）"])
+      end
+
+      selected = requested.empty? ? config.enabled_tags : (requested & config.enabled_tags)
+      if !requested.empty? && selected.empty? && !config.all_disabled?
+        # 显式点了名却一个都没启用：这不是「空跑通过」，是配置与意图不一致（核验应修 1）。
+        enabled = config.enabled_tags
+        return fail_config(["选中的 provider 都没有启用：#{requested.join(', ')}；" \
+                            "当前 enabled 的是 #{enabled.empty? ? '（无）' : enabled.join(', ')}"])
+      end
+
+      problems = config.problems(selected)
+      problems += case_file_problems(selected)
+      return fail_config(problems) unless problems.empty?
+
+      if config.all_disabled?
+        puts "没有任何 provider 启用（#{TAGS.values.join('/')} 全是 enabled: false）。"
+        puts "这不是通过：没有跑任何用例。启用方式见 e2e/README.md。"
+        return 3
+      end
+
+      return dry_run(config, selected) if @dry_run
+
+      begin
+        execute(config, selected)
+      rescue ConfigError => e
+        fail_config([e.message])
+      end
+    end
+
+    private
+
+    def list_tags
+      config = nil
+      load_error = nil
+      begin
+        config = Config.load(@config_path)
+      rescue ConfigError => e
+        load_error = e.message
+      end
+
+      puts "可用 tag（provider 配置键 → tag）："
+      TAGS.each do |key, tag|
+        cfg = config && config[tag]
+        state =
+          if cfg.nil? then "未配置（缺 #{key} 段）"
+          elsif !cfg[:enabled] then "enabled: false"
+          elsif cfg[:allow_write] then "enabled（allow_write: true）"
+          else "enabled"
+          end
+        case_path = relative(File.join(CASES_DIR, "#{tag}_spec.cr"))
+        file_state = File.file?(File.join(CASES_DIR, "#{tag}_spec.cr")) ? case_path : "#{case_path}（未交付，见 M6.9-WP3）"
+        puts format("  %-6s %-45s %s", tag, file_state, state)
+      end
+      puts "\n配置文件：#{relative(@config_path)}#{File.file?(@config_path) ? '' : '（不存在）'}"
+      puts "配置读取失败：#{load_error}" if load_error
+      puts "模板：#{relative(EXAMPLE_CONFIG)}"
+      0
+    end
+
+    def dry_run(config, selected)
+      puts "dry-run：只校验配置，不执行用例。"
+      puts "配置：#{relative(@config_path)}"
+      puts "已启用：#{config.enabled_tags.empty? ? '（无）' : config.enabled_tags.join(', ')}"
+      puts "本次选择：#{selected.empty? ? '（无）' : selected.join(', ')}"
+      puts "限制：max_api_calls=#{config.limits[:max_api_calls]} max_runtime_seconds=#{config.limits[:max_runtime_seconds]}"
+      selected.each do |tag|
+        cfg = config[tag]
+        puts format("  %-6s allow_write=%-5s 作用域=%-28s 将运行：%s",
+                    tag, cfg[:allow_write], config.scope_value(tag),
+                    ['crystal', 'spec', case_relative(tag), '--tag', tag].join(' '))
+      end
+      puts "退出码：0（配置可用；全未启用时是 3）"
+      0
+    end
+
+    def execute(config, selected)
+      started = Time.now
+      results = selected.map { |tag| run_provider(config, tag) }
+      duration_ms = ((Time.now - started) * 1000).round
+
+      report = build_report(config, results, started, duration_ms)
+      write_report(report) if @report_path
+
+      results.each do |result|
+        puts format("%-6s cases=%-3d passed=%-3d failed=%-3d errors=%-3d skipped=%-3d %s",
+                    result[:name], result[:cases], result[:passed], result[:failed], result[:errors],
+                    result[:skipped], result[:ok] ? 'PASS' : 'FAIL')
+        result[:messages].each { |msg| puts "  #{msg}" }
+        result[:notes].each { |note| puts "  #{note}" }
+      end
+
+      # 只有「JUnit 存在 + 进程成功 + 至少跑了一个 example + 无失败无错误」才算通过。
+      # 没跑成（编译失败 / 超时 / tag 不匹配 / 0 个用例）一律不是绿（核验 B2）。
+      exit_code = results.all? { |r| r[:ok] } ? 0 : 1
+      puts "退出码：#{exit_code}" + (@report_path ? "（报告：#{relative(@report_path)}）" : "")
+      exit_code
+    end
+
+    def run_provider(config, tag)
+      case_path = File.join(CASES_DIR, "#{tag}_spec.cr")
+      junit_dir = Dir.mktmpdir("sebas-e2e-#{tag}-")
+      junit_path = File.join(junit_dir, "junit.xml")
+      cmd = [crystal_bin, "spec", case_path, "--tag", tag, "--junit_output", junit_path]
+      started = Time.now
+      output, status = capture(cmd, timeout_seconds: config.limits[:max_runtime_seconds])
+      duration_ms = ((Time.now - started) * 1000).round
+      junit_present = File.file?(junit_path)
+      counts = parse_junit(junit_path)
+
+      notes = []
+      unless junit_present
+        notes << "[未产出 JUnit] 用例没有跑出结果：编译失败、被超时终止，或 spec 文件为空；" \
+                 "命令：crystal spec #{relative(case_path)} --tag #{tag}"
+      end
+      notes << "[进程退出码 #{status&.exitstatus.inspect}] #{cmd.join(' ')}" if status.nil? || !status.success?
+      if junit_present && counts[:cases].zero?
+        notes << "[0 个用例] --tag #{tag} 没有匹配任何 example：用例文件存在但没有对应 tag，" \
+                 "不能算通过（0 个用例不等于 0 个失败）"
+      end
+      if junit_present && counts[:cases].positive? && counts[:cases] == counts[:skipped]
+        notes << "[全部跳过] #{counts[:cases]} 个 example 全部 skipped（pending/未实现）：" \
+                 "没有任何断言真的跑过，不能算通过"
+      end
+
+      ok = junit_present && status&.success? == true && counts[:cases].positive? &&
+           counts[:cases] > counts[:skipped] &&
+           counts[:failed].zero? && counts[:errors].zero?
+
+      {
+        name: tag,
+        enabled: true,
+        ok: ok,
+        junit: junit_present,
+        cases: counts[:cases],
+        passed: counts[:passed],
+        failed: counts[:failed],
+        errors: counts[:errors],
+        skipped: counts[:skipped],
+        duration_ms: duration_ms,
+        exit_status: status&.exitstatus,
+        messages: output.lines.last(5).map(&:chomp).reject(&:empty?),
+        notes: notes,
+      }
+    ensure
+      FileUtils.remove_entry(junit_dir) if junit_dir && File.directory?(junit_dir)
+    end
+
+    def capture(cmd, timeout_seconds:)
+      require "open3"
+      output = +""
+      status = nil
+      Open3.popen2e(*cmd, chdir: REPO_ROOT) do |_stdin, stdouterr, wait|
+        reader = Thread.new { stdouterr.each_line { |line| output << line } }
+        unless wait.join(timeout_seconds)
+          Process.kill("KILL", wait.pid) rescue nil
+          output << "\n[超时] #{timeout_seconds}s 后强制结束：#{cmd.join(' ')}\n"
+        end
+        reader.join
+        status = wait.value
+      end
+      [output, status]
+    rescue Errno::ENOENT
+      raise ConfigError, "找不到可执行文件 #{cmd.first.inspect}；装了 Crystal 就把它的 bin 目录加进 PATH，" \
+                         "或用 CRYSTAL_BIN 指到可执行文件"
+    end
+
+    def parse_junit(path)
+      return { cases: 0, passed: 0, failed: 0, errors: 0, skipped: 0 } unless File.file?(path)
+
+      require "rexml/document"
+      doc = REXML::Document.new(File.read(path, encoding: "UTF-8"))
+      suites = doc.get_elements("//testsuite")
+      cases = suites.sum { |s| s.attributes["tests"].to_i }
+      failed = suites.sum { |s| s.attributes["failures"].to_i }
+      errors = suites.sum { |s| s.attributes["errors"].to_i }
+      skipped = suites.sum { |s| s.attributes["skipped"].to_i }
+      { cases: cases, passed: cases - failed - errors - skipped, failed: failed, errors: errors, skipped: skipped }
+    rescue REXML::ParseException
+      { cases: 0, passed: 0, failed: 0, errors: 1, skipped: 0 }
+    end
+
+    def build_report(config, results, started, duration_ms)
+      {
+        schema: 1,
+        git_rev: git_rev,
+        started_at: started.utc.iso8601,
+        duration_ms: duration_ms,
+        config_path: relative(@config_path),
+        providers: results.map do |r|
+          {
+            name: r[:name],
+            enabled: true,
+            ok: r[:ok],
+            junit: r[:junit],
+            cases: r[:cases],
+            passed: r[:passed],
+            failed: r[:failed],
+            errors: r[:errors],
+            skipped: r[:skipped],
+            exit_status: r[:exit_status],
+            duration_ms: r[:duration_ms],
+            notes: r[:notes],
+          }
+        end,
+        # bin/run 的报告只有计数、路径与 harness 备注（不含 stdout/stderr）；
+        # 需要过滤日志的用例侧由 e2e/support/redact.cr 负责（README 已写清分工）。
+        redactions: %w[counts-only no-stdout],
+        exit_code: results.all? { |r| r[:ok] } ? 0 : 1,
+        limits: config.limits,
+      }
+    end
+
+    def write_report(report)
+      path = @report_path || File.join(DEFAULT_REPORT_DIR, "e2e-#{Time.now.utc.strftime('%Y%m%dT%H%M%SZ')}.json")
+      path = File.expand_path(path)
+      raise ConfigError, "--report 指向的是目录而不是文件：#{relative(path)}" if File.directory?(path)
+
+      FileUtils.mkdir_p(File.dirname(path))
+      File.write(path, JSON.pretty_generate(report) + "\n")
+      @report_path = path
+    end
+
+    def fail_config(messages)
+      puts "配置错误（退出码 2）："
+      messages.each { |m| puts "  - #{m}" }
+      puts "修正后重试；模板见 #{relative(EXAMPLE_CONFIG)}，说明见 e2e/README.md。"
+      2
+    end
+
+    def case_file_problems(tags)
+      tags.filter_map do |tag|
+        path = File.join(CASES_DIR, "#{tag}_spec.cr")
+        next if File.file?(path)
+
+        "#{relative(path)} 不存在：该 provider 的用例尚未交付（M6.9-WP3），不能当作通过"
+      end
+    end
+
+    def crystal_bin
+      ENV["CRYSTAL_BIN"] || "crystal"
+    end
+
+    def git_rev
+      @git_rev ||= begin
+        require "open3"
+        out, status = Open3.capture2e("git", "rev-parse", "HEAD", chdir: REPO_ROOT)
+        status.success? ? out.strip : "unknown"
+      rescue StandardError
+        "unknown"
+      end
+    end
+
+    def case_relative(tag)
+      relative(File.join(CASES_DIR, "#{tag}_spec.cr"))
+    end
+
+    def relative(path)
+      full = File.expand_path(path)
+      full.start_with?("#{REPO_ROOT}/") ? full.delete_prefix("#{REPO_ROOT}/") : full
+    end
+  end
+end
+
+if $PROGRAM_NAME == __FILE__
+  options = { only: [], list: false, dry_run: false, report_path: nil }
+  parser = OptionParser.new do |opts|
+    opts.banner = "用法：ruby e2e/bin/run [选项]"
+    opts.on("--config PATH", "配置文件（默认 e2e/config.local.yaml）") { |v| options[:config] = v }
+    opts.on("--provider LIST", "只用这些 provider（逗号分隔：caldav,google,graph）") do |v|
+      options[:only] = v.split(",").map { |s| s.strip }.reject(&:empty?)
+    end
+    opts.on("--list", "列出可用 tag 与用例文件状态") { options[:list] = true }
+    opts.on("--dry-run", "只校验配置与凭据，不执行用例") { options[:dry_run] = true }
+    opts.on("--report [PATH]", "写 JSON 报告（省略路径时写到 e2e/reports/<timestamp>.json）") do |v|
+      options[:report_path] = v || File.join(E2E::DEFAULT_REPORT_DIR, "e2e-#{Time.now.utc.strftime('%Y%m%dT%H%M%SZ')}.json")
+    end
+    opts.on("-h", "--help", "显示帮助") do
+      puts opts
+      exit 0
+    end
+  end
+
+  begin
+    parser.parse!(ARGV)
+  rescue OptionParser::ParseError => e
+    warn "参数错误：#{e.message}"
+    warn parser
+    exit 2
+  end
+
+  runner = E2E::Runner.new(
+    config_path: options[:config] || E2E::DEFAULT_CONFIG,
+    only: options[:only],
+    report_path: options[:report_path],
+    list: options[:list],
+    dry_run: options[:dry_run]
+  )
+  exit runner.run
+end
