@@ -250,7 +250,7 @@ jobs:
           echo "$best/bin" >> "$GITHUB_PATH"
 
       # 这里不引用 `./.github/actions/setup`：本仓的合并前核验要求 workflow 里
-      # 任何 `uses:` 都钉到 40 位 SHA（tools/agents/lib/sebas_agents/path_checks.rb
+      # 每个 action 引用都钉到 40 位 SHA（tools/agents/lib/sebas_agents/path_checks.rb
       # 的 security_invariants），而本地 composite action 无法用 SHA 表达。e2e
       # 静态检查只需要 Crystal + SQLite 开发库，两步直接写出来即可。
       - name: Install Crystal
