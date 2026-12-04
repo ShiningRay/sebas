@@ -188,5 +188,42 @@ class ChangesDetectTest < Minitest::Test
 
     assert_equal "true", out["code"]
     assert_equal "true", out["code_incremental"]
+    assert_equal "true", out["e2e"], "手动触发时 e2e 静态检查也要跑（fail-open）"
+  end
+
+  # --- 顶层 e2e（M6.9-WP2 #534）---
+
+  # 纯 e2e/ 改动：不触发 spec 矩阵（code=false），但 e2e 静态检查要跑。
+  def test_e2e_only_change_runs_e2e_checks_without_code_matrix
+    commit("e2e docs", files: { "e2e/README.md" => "# e2e\n" })
+
+    out = detect(event_name: "push", before: Dir.chdir(@dir) { `git rev-parse HEAD~1`.strip })
+
+    assert_equal "false", out["code"], "e2e/ 不在 build_relevant，不该拉起三平台 spec"
+    assert_equal "true", out["e2e"], "纯 e2e/ 改动必须触发 e2e 静态检查"
+  end
+
+  # 检查器自己与它依赖的接线（Makefile / ci.yml / 本脚本）也算 e2e 面：
+  # 只认 ^e2e/ 时改这些不会跑检查，等于检查器不受检（核验方实测指出）。
+  def test_e2e_checker_and_wiring_are_covered
+    [
+      "tools/tests/e2e/test_spec_hermetic.rb",
+      "Makefile",
+      ".github/scripts/changes_detect.sh",
+      ".github/workflows/ci.yml",
+    ].each do |path|
+      commit("touch #{path}", files: { path => "placeholder\n" })
+      out = detect(event_name: "push", before: Dir.chdir(@dir) { `git rev-parse HEAD~1`.strip })
+
+      assert_equal "true", out["e2e"], "改 #{path} 之后必须跑 e2e 静态检查"
+    end
+  end
+
+  def test_docs_only_change_keeps_e2e_off
+    commit("docs", files: { "docs/g.md" => "g\n" })
+
+    out = detect(event_name: "push", before: Dir.chdir(@dir) { `git rev-parse HEAD~1`.strip })
+
+    assert_equal "false", out["e2e"], "纯文档改动不该拉起 e2e 静态检查"
   end
 end

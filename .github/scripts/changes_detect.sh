@@ -96,7 +96,10 @@ fi
 
 # 顶层 e2e 执行面的静态检查（M6.9-WP2 #534）：只驱动 e2e static job，
 # 不参与 spec/ameba 的 code 判定——e2e/ 改动不触发三平台 spec 矩阵。
-if grep -qE '^e2e/' <<< "$changed"; then
+# 覆盖面必须包含「检查器自己」与「它依赖的接线」：只认 ^e2e/ 时，改
+# tools/tests/e2e/、Makefile 的 e2e 目标或本脚本都不会跑那套检查（核验方实测指出）。
+e2e_relevant='^(e2e/|tools/tests/e2e/|Makefile$|\.github/scripts/changes_detect\.sh$|\.github/workflows/ci\.yml$)'
+if grep -qE "$e2e_relevant" <<< "$changed"; then
   e2e=true
 else
   e2e=false
