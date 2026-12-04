@@ -105,14 +105,20 @@ module E2E
       mapping = section.as_h? || raise ConfigError.new("#{key} 必须是映射（见 e2e/config.example.yaml）")
       enabled_any = mapping["enabled"]?
       raise ConfigError.new("#{key}.enabled 缺失") unless enabled_any
-      enabled = enabled_any.as_bool? || raise ConfigError.new("#{key}.enabled 必须是 true/false")
+      # 注意：`as_bool? || raise` 会把合法的 `false` 也抛掉（`false || x` 求值 x），
+      # 所以必须先判 nil、再取布尔值；模板里三个 provider 都显式写着 `enabled: false`。
+      enabled = enabled_any.as_bool?
+      raise ConfigError.new("#{key}.enabled 必须是 true/false") if enabled.nil?
 
       # 与 bin/run:159 同口径：写了 allow_write 就必须是布尔，别让「写成字符串」
       # 在 Crystal 侧被静默当成 false、在 Ruby 侧却报错（两侧行为要一致）。
       allow_write_any = mapping["allow_write"]?
       allow_write =
         if allow_write_any
-          allow_write_any.as_bool? || raise ConfigError.new("#{key}.allow_write 必须是 true/false")
+          parsed = allow_write_any.as_bool?
+          raise ConfigError.new("#{key}.allow_write 必须是 true/false") if parsed.nil?
+
+          parsed
         else
           false
         end

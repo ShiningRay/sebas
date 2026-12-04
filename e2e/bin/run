@@ -375,8 +375,13 @@ module E2E
         notes << "[0 个用例] --tag #{tag} 没有匹配任何 example：用例文件存在但没有对应 tag，" \
                  "不能算通过（0 个用例不等于 0 个失败）"
       end
+      if junit_present && counts[:cases].positive? && counts[:cases] == counts[:skipped]
+        notes << "[全部跳过] #{counts[:cases]} 个 example 全部 skipped（pending/未实现）：" \
+                 "没有任何断言真的跑过，不能算通过"
+      end
 
       ok = junit_present && status&.success? == true && counts[:cases].positive? &&
+           counts[:cases] > counts[:skipped] &&
            counts[:failed].zero? && counts[:errors].zero?
 
       {
@@ -466,6 +471,8 @@ module E2E
     def write_report(report)
       path = @report_path || File.join(DEFAULT_REPORT_DIR, "e2e-#{Time.now.utc.strftime('%Y%m%dT%H%M%SZ')}.json")
       path = File.expand_path(path)
+      raise ConfigError, "--report 指向的是目录而不是文件：#{relative(path)}" if File.directory?(path)
+
       FileUtils.mkdir_p(File.dirname(path))
       File.write(path, JSON.pretty_generate(report) + "\n")
       @report_path = path
