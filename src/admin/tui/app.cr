@@ -25,6 +25,8 @@ module Sebas
         PAGE_LINES         =  10
         HISTORY_LIMIT      = 200
         QUERY_TIMEOUT      = 2.seconds
+        # 只读会话上打字时的提示（具体原因由 `ConsoleState#readonly_reason` 给）
+        READONLY_HINT = "只读：当前会话不接受输入"
 
         alias Frame = Hash(String, JSON::Any)
 
@@ -215,7 +217,12 @@ module Sebas
           select
           when frame = pump.events.receive?
             return false if frame.nil?
-            reconcile(pump, state) if handle_event(state, frame) == :gap
+            case handle_event(state, frame)
+            when :gap then reconcile(pump, state)
+            when :refresh
+              refresh_sessions(pump, state)
+              load_history(pump, state) if state.archived?
+            end
             draw(stdout, state, viewport.columns, viewport.rows)
             true
           when event = keys.receive?
@@ -256,16 +263,33 @@ module Sebas
 
         # ---- 数据加载 ----
 
+        # 左栏三分区（M6.7-WP4 #413）：分区由 sessions.list 的 status/kind 过滤直接表达，
+        # 与库口径（archived / fork_child / active+dormant）一致，不在客户端猜状态。
         private def refresh_sessions(pump : Pump, state : ConsoleState) : Nil
-          response = pump.request("sessions.list", timeout: QUERY_TIMEOUT)
+          entries = [] of SessionEntry
+          entries.concat(list_sessions(pump, "active", "!fork_child", SessionSection::Active, "active"))
+          entries.concat(list_sessions(pump, "dormant", "!fork_child", SessionSection::Active, "dormant"))
+          entries.concat(list_sessions(pump, "active", "fork_child", SessionSection::Fork, "active"))
+          entries.concat(list_sessions(pump, "archived", nil, SessionSection::Archived, "archived"))
+          state.sessions = entries
+        end
+
+        private def list_sessions(pump : Pump, status : String, kind : String?,
+                                  section : SessionSection, entry_status : String) : Array(SessionEntry)
+          fields = {"status" => JSON::Any.new(status)} of String => JSON::Any
+          fields["kind"] = JSON::Any.new(kind) if kind
+          response = pump.request("sessions.list", fields, timeout: QUERY_TIMEOUT)
           keys = response.try(&.["payload"]?).try(&.["sessions"]?).try(&.as_a?)
-          return if keys.nil?
-          entries = keys.compact_map do |value|
+          return [] of SessionEntry if keys.nil?
+          keys.compact_map do |value|
             key = value.as_s?
             next if key.nil?
-            SessionEntry.new(key, ConsoleState.label_for(key), kind_of(key), "active", "")
+            fork = ConsoleState.fork_parts(key)
+            # `sessions.list` 只回会话键、没有 last_active_at，这里只能传空串：
+            # 排序因此退化成「分区内按会话键升序」，时间倒序待 #525 暴露时间戳。
+            SessionEntry.new(key, ConsoleState.label_for(key), kind_of(key), entry_status, "",
+              section, fork.try(&.[0]), fork.try(&.[1]))
           end
-          state.sessions = entries
         end
 
         # `sessions.ensure`：预登记空历史 TUI 会话（只 touch 会话行，不写 transcript、不触发 turn）
@@ -331,6 +355,12 @@ module Sebas
         private def reconcile(pump : Pump, state : ConsoleState) : Nil
           key = state.selected_key
           return if key.nil?
+          # 归档会话的 transcript 只做全量回放（服务端对 after_cursor 直接报错），
+          # 所以归档后不再增量对账，只在缓冲为空时补一次全量。
+          if state.archived?
+            state.apply_reconcile(read_entries(pump, key, nil)) if state.entries.empty?
+            return
+          end
           entries = read_entries(pump, key, state.cursor.zero? ? nil : state.cursor)
           state.apply_reconcile(entries)
         end
@@ -358,24 +388,41 @@ module Sebas
         private def handle_event(state : ConsoleState, frame : Frame) : Symbol
           type = payload_text(frame, "type") || ""
           payload = frame["payload"]?.try(&.as_h?) || {} of String => JSON::Any
-          if type == "event.transcript.appended"
+          case type
+          when "event.transcript.appended"
             session_key = payload_text(payload, "session_key") || ""
-            return :gap if state.apply_appended(session_key, payload).gap?
-            return :none
+            state.apply_appended(session_key, payload).gap? ? :gap : :none
+          when "event.approval.requested"
+            apply_approval_requested(state, payload)
+          when "event.session.archived"
+            apply_archive_event(state, payload)
+          else
+            if type == "event.approval.decided"
+              id = payload_text(payload, "id")
+              state.approval_decided(id) if id
+            end
+            apply_status_event(state, type, payload)
+            :none
           end
-          if type == "event.approval.requested"
-            state.approval_requested(payload)
-            state.status = "审批请求：#{payload_text(payload, "tool") || "?"}"
-            return :none
-          end
-          if type == "event.approval.decided"
-            id = payload_text(payload, "id")
-            state.approval_decided(id) if id
-          end
-          apply_status_event(state, type, payload)
-          :none
         rescue ::Exception
           :none
+        end
+
+        private def apply_approval_requested(state : ConsoleState, payload : Frame) : Symbol
+          state.approval_requested(payload)
+          state.status = "审批请求：#{payload_text(payload, "tool") || "?"}"
+          :none
+        end
+
+        # 归档事件（M6.7-WP4 #413）：立刻重排分区，选中项转只读；
+        # 已输入的内容保留在输入框里（不清空），但不可再发送。
+        private def apply_archive_event(state : ConsoleState, payload : Frame) : Symbol
+          session_key = payload_text(payload, "session_key")
+          return :none unless session_key
+          state.mark_archived(session_key, payload_text(payload, "reason") || "archived",
+            payload_text(payload, "archived_path"))
+          state.status = "会话已归档：#{session_key}"
+          :refresh
         end
 
         # 非 transcript 事件只更新状态行（审批、入站终态），其余进事件尾栏
@@ -409,7 +456,12 @@ module Sebas
           when Keys::Kind::Char
             handle_char_key(event, state)
           when Keys::Kind::Enter
-            if state.readonly? || state.input.strip.empty?
+            # 只读会话里按 Enter 必须给出原因（否则用户分不清「没反应」与「被拦住」）；
+            # 输入内容不丢弃，切到可写会话后还能继续编辑。
+            if state.readonly?
+              state.status = state.readonly_reason || "只读：当前会话不接受输入"
+              :none
+            elsif state.input.strip.empty?
               :none
             else
               :submit
@@ -457,13 +509,22 @@ module Sebas
         private def handle_char_key(event : Keys::KeyEvent, state : ConsoleState) : Symbol
           char = event.char
           return :none if char.nil?
-          # 输入框为空时单按 q 退出；只读会话也要能退出（否则 raw 模式下没有别的出口）
+          # 输入框为空时单按 q 退出；只读会话也要能退出（否则 raw 模式下没有别的出口）。
+          # 草稿非空时先 Ctrl-C 清空再按 q——只读会话不允许改输入框，清空是唯一保留的操作。
           return :quit if char == 'q' && state.input.empty?
+          unless state.input_editable?
+            state.status = state.readonly_reason || READONLY_HINT
+            return :none
+          end
           state.insert_text(char.to_s)
           :none
         end
 
         private def handle_edit_key(kind : Keys::Kind, state : ConsoleState) : Symbol
+          unless state.input_editable?
+            state.status = state.readonly_reason || READONLY_HINT
+            return :none
+          end
           case kind
           when Keys::Kind::Backspace then state.backspace
           when Keys::Kind::Delete    then state.delete_forward
@@ -483,6 +544,13 @@ module Sebas
           when Keys::Kind::PageDown then state.scroll_by(-PAGE_LINES)
           when Keys::Kind::Tab      then state.toggle_list
           when Keys::Kind::CtrlE    then state.toggle_events
+          when Keys::Kind::CtrlA
+            state.toggle_archived
+            state.ensure_visible_selection
+            state.status = state.archived_collapsed? ? "归档分区已折叠" : "归档分区已展开"
+            return :none
+          when Keys::Kind::CtrlP
+            return jump_upstream(state)
           end
           case kind
           when Keys::Kind::Up, Keys::Kind::Down then :switch_session
@@ -490,9 +558,28 @@ module Sebas
           end
         end
 
+        # Ctrl-P（#413）：分身的父会话键没有暴露给客户端，
+        # 退到「最近一次选中的非分身会话」；已在非分身会话上时无动作。
+        private def jump_upstream(state : ConsoleState) : Symbol
+          return :none unless state.fork_running?
+          upstream = state.upstream_key
+          if upstream && state.select(upstream)
+            state.status = "已回到上游会话 #{upstream}"
+            return :switch_session
+          end
+          state.status = "没有可回退的上游会话（服务端未向客户端暴露父会话键）"
+          :none
+        end
+
         # ---- 发送 ----
 
         private def submit(pump : Pump, state : ConsoleState) : Nil
+          # 归档 / 运行中分身 / 非 TUI 渠道：客户端先拦，服务端另有只读校验（双防线）。
+          # 拦下时不清空输入框，用户切到可写会话后还能继续编辑。
+          if reason = state.readonly_reason
+            state.status = reason
+            return
+          end
           content = state.submit
           return if content.nil?
           session_key = state.selected_key

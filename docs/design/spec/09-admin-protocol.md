@@ -78,5 +78,18 @@
 - 审批交互：模态期间输入框禁用；`y` 发 `approvals.approve`、`n` 发 `approvals.deny`（`by: "tui"`）、
   `Esc` 推迟当前卡片、`↑↓` 在多张卡片间切换。`approvals.approve|deny` 的审批 id 与 IPC 帧 `id`
   是同一字段，客户端须按审批 id 关联响应。弹层叠在对话流区域之上（左栏可见时不压左栏），光标收在左上角。
-- 键位：`src/admin/tui/keys.cr` 增量解码 ANSI 序列（CSI/SS3：方向键、PgUp/PgDn、Home/End、Delete，含 `1;5A` 这类带修饰参数的写法）与控制字节；缓冲超过 32 字节仍无终结符即丢弃，避免杂散字节无限增长。输入框空时 `q` 退出（只读会话同样生效）、`Ctrl-C` 清空当前输入、`Tab` 收起左栏、`Ctrl-E` 切换事件尾栏（尾栏内容显示在提示行）。
-- 手动验收：`sebas tui` 的 CLI 接线归 M6.5-WP7（#270），在此之前按 [tui-acceptance.md](../process/tui-acceptance.md) 的步骤以 `crystal eval` 临时入口验收。
+- 键位：`src/admin/tui/keys.cr` 增量解码 ANSI 序列（CSI/SS3：方向键、PgUp/PgDn、Home/End、Delete，含 `1;5A` 这类带修饰参数的写法）与控制字节；缓冲超过 32 字节仍无终结符即丢弃，避免杂散字节无限增长。输入框空时 `q` 退出（只读会话同样生效）、`Ctrl-C` 清空当前输入、`Tab` 收起左栏、`Ctrl-E` 切换事件尾栏（尾栏内容显示在提示行）、`Ctrl-A` 折叠/展开归档分区、`Ctrl-P` 从分身退回上一次的非分身上游会话。
+- 手动验收：`sebas tui --config <path> [--peer <peer>]` 已是正式入口（M6.5-WP7 #270），
+  步骤见 [tui-acceptance.md](../process/tui-acceptance.md)。
+- 分区与只读（M6.7-WP4 #413）：左栏按 Active / Fork (running) / Archived 三段呈现，分区由
+  `sessions.list` 的 `status`/`kind` 过滤直接表达，不在客户端猜状态：
+  - Active = `status ∈ {active, dormant} AND kind != 'fork_child'`；Fork = `kind='fork_child' AND status='active'`
+    （逐条标 member 序号，`fork_id` 从会话键反解）；Archived = `status='archived'`，默认折叠、
+    只显示计数，`Ctrl-A` 展开/收起。选中项落进 Archived 但用户没手动折叠过时自动展开
+    （分身 join 归档只走周期刷新这条路）；手动折叠后再刷新不再擅自展开。
+  - 归档与运行中分身一律只读：输入框整体禁用，字符、Backspace/Delete、方向键、Enter 都被拦下；
+    控制命令（`/steer`、`/stop`、`/flush`）由 TUI 原样转发、不做解析，因此这里靠输入禁用整体挡住。
+  - 只读会话里按 Enter 只把原因写进状态行，输入内容保留不清空。
+  - dormant 不是只读，横幅标 `[DORMANT]`；运行中分身横幅标 `[FORK]` 并列出 `fork_id`/`member`。
+  - `event.session.archived` 到达即重排分区、当前选中转只读；`sessions.read` 对归档会话是
+    全量回放（不接受 `after_cursor`），因此归档后不再做增量对账。

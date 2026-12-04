@@ -329,3 +329,236 @@ describe "TUI 审批卡片（M6.5-WP6 #269）" do
     text.should contain("y 批准 · n 拒绝 · Esc 稍后 · ↑↓ 切换")
   end
 end
+
+# M6.7-WP4 #413：左栏三分区、归档/分身只读、Ctrl-A/Ctrl-P 与横幅
+private def tui_section_entry(key : String, section : ::Sebas::Admin::TUI::SessionSection,
+                              status : String = "active",
+                              active : String = "2026-12-04T00:00:00Z") : ::Sebas::Admin::TUI::SessionEntry
+  fork = ::Sebas::Admin::TUI::ConsoleState.fork_parts(key)
+  ::Sebas::Admin::TUI::SessionEntry.new(key, ::Sebas::Admin::TUI::ConsoleState.label_for(key),
+    section.fork? ? "fork_child" : "user", status, active, section, fork.try(&.[0]), fork.try(&.[1]))
+end
+
+private def tui_sections_state : ::Sebas::Admin::TUI::ConsoleState
+  state = ::Sebas::Admin::TUI::ConsoleState.new
+  state.sessions = [
+    tui_section_entry("agent:main:local:tui:archive", ::Sebas::Admin::TUI::SessionSection::Archived, "archived"),
+    tui_section_entry("agent:main:local:tui:operator", ::Sebas::Admin::TUI::SessionSection::Active),
+    tui_section_entry("agent:main:internal:fork:fork:ab12cd34:1", ::Sebas::Admin::TUI::SessionSection::Fork),
+  ]
+  state
+end
+
+describe "TUI 三分区（M6.7-WP4 #413）" do
+  it "按 Active → Fork → Archived 排序，分区内按最近活跃倒序" do
+    state = ::Sebas::Admin::TUI::ConsoleState.new
+    state.sessions = [
+      tui_section_entry("agent:main:local:tui:old", ::Sebas::Admin::TUI::SessionSection::Active,
+        active: "2026-12-04T01:00:00Z"),
+      tui_section_entry("agent:main:internal:fork:fork:beef0001:2", ::Sebas::Admin::TUI::SessionSection::Fork),
+      tui_section_entry("agent:main:local:tui:new", ::Sebas::Admin::TUI::SessionSection::Active,
+        active: "2026-12-04T05:00:00Z"),
+      tui_section_entry("agent:main:local:tui:gone", ::Sebas::Admin::TUI::SessionSection::Archived, "archived"),
+    ]
+    state.sessions.map(&.section).should eq([
+      ::Sebas::Admin::TUI::SessionSection::Active,
+      ::Sebas::Admin::TUI::SessionSection::Active,
+      ::Sebas::Admin::TUI::SessionSection::Fork,
+      ::Sebas::Admin::TUI::SessionSection::Archived,
+    ])
+    state.sessions.first.session_key.should eq("agent:main:local:tui:new")
+    state.section_count(::Sebas::Admin::TUI::SessionSection::Active).should eq(2)
+    state.section_count(::Sebas::Admin::TUI::SessionSection::Fork).should eq(1)
+    state.section_count(::Sebas::Admin::TUI::SessionSection::Archived).should eq(1)
+  end
+
+  it "Archived 默认折叠：不计入可见列表，展开后才可选中" do
+    state = tui_sections_state
+    state.visible_sessions.map(&.session_key).should_not contain("agent:main:local:tui:archive")
+    state.archived_collapsed?.should be_true
+    state.toggle_archived
+    state.archived_collapsed?.should be_false
+    state.visible_sessions.map(&.session_key).should contain("agent:main:local:tui:archive")
+  end
+
+  it "折叠后选中项落在不可见条目上时，自动改选第一个可见会话" do
+    state = tui_sections_state
+    state.toggle_archived
+    state.select("agent:main:local:tui:archive").should be_true
+    state.archived?.should be_true
+    state.toggle_archived
+    state.ensure_visible_selection
+    state.archived?.should be_false
+    state.selected_key.should eq("agent:main:local:tui:operator")
+  end
+
+  it "归档与运行中分身只读，dormant 的 TUI 会话仍可写" do
+    state = tui_sections_state
+    state.select("agent:main:local:tui:archive")
+    state.readonly?.should be_true
+    archived_reason = state.readonly_reason.should_not be_nil
+    archived_reason.should contain("归档会话")
+    state.select("agent:main:internal:fork:fork:ab12cd34:1")
+    state.readonly?.should be_true
+    fork_reason = state.readonly_reason.should_not be_nil
+    fork_reason.should contain("分身")
+    state.select("agent:main:local:tui:operator")
+    state.readonly?.should be_false
+    state.readonly_reason.should be_nil
+  end
+
+  it "dormant 不算只读，但仍有横幅标识" do
+    state = ::Sebas::Admin::TUI::ConsoleState.new
+    state.sessions = [tui_section_entry("agent:main:local:tui:operator",
+      ::Sebas::Admin::TUI::SessionSection::Active, "dormant")]
+    state.dormant?.should be_true
+    state.readonly?.should be_false
+    text = ::Sebas::Admin::TUI::Render.lines(state, 100, 24).join('\n'.to_s)
+    text.should contain("[DORMANT]")
+  end
+
+  it "mark_archived 把条目挪进 Archived 并记下观察时刻与来源" do
+    state = tui_sections_state
+    state.select("agent:main:local:tui:operator")
+    state.mark_archived("agent:main:local:tui:operator", "join", "/tmp/archive/operator.json")
+    state.selected.try(&.section).should eq(::Sebas::Admin::TUI::SessionSection::Archived)
+    state.readonly?.should be_true
+    state.archived_observed("agent:main:local:tui:operator").should contain("T")
+    state.archived_source("agent:main:local:tui:operator").should contain("/tmp/archive/operator.json")
+  end
+
+  it "分身成员键按 executor 的键形解析出 fork_id 与 member" do
+    ::Sebas::Admin::TUI::ConsoleState.fork_parts("agent:main:internal:fork:fork:ab12cd34:1")
+      .should eq({"fork:ab12cd34", "1"})
+    ::Sebas::Admin::TUI::ConsoleState.fork_parts("agent:main:local:tui:operator").should be_nil
+  end
+
+  it "渲染三个分区标题，Archived 折叠时只显示计数" do
+    state = tui_sections_state
+    text = ::Sebas::Admin::TUI::Render.lines(state, 120, 30).join('\n'.to_s)
+    text.should contain("Active (1)")
+    text.should contain("Fork (running) (1)")
+    text.should contain("Archived (1 · Ctrl-A)")
+    text.should_not contain("local/archive")
+    state.toggle_archived
+    text = ::Sebas::Admin::TUI::Render.lines(state, 120, 30).join('\n'.to_s)
+    text.should contain("Archived (1)")
+    text.should contain("local/archive")
+  end
+
+  it "归档与分身横幅写明只读原因，且不编造服务端没有的字段" do
+    state = tui_sections_state
+    state.select("agent:main:local:tui:archive")
+    text = ::Sebas::Admin::TUI::Render.lines(state, 120, 30).join('\n'.to_s)
+    text.should contain("[ARCHIVED]")
+    text.should contain("会话：agent:main:local:tui:archive")
+    text.should contain("归档时刻：未知（服务端未提供 archived_at）")
+    state.select("agent:main:internal:fork:fork:ab12cd34:1")
+    text = ::Sebas::Admin::TUI::Render.lines(state, 120, 30).join('\n'.to_s)
+    text.should contain("[FORK]")
+    text.should contain("fork_id：fork:ab12cd34 · member：1")
+    text.should contain("父会话：服务端未向客户端暴露")
+  end
+
+  it "Ctrl-A 与 Ctrl-P 参与键位解码" do
+    decoder = ::Sebas::Admin::TUI::Keys::Decoder.new
+    events = decoder.feed("\u0001\u0010")
+    events.map(&.kind).should eq([::Sebas::Admin::TUI::Keys::Kind::CtrlA,
+                                  ::Sebas::Admin::TUI::Keys::Kind::CtrlP])
+  end
+
+  it "当前会话被归档后自动展开 Archived 分区，左栏仍能标记选中项" do
+    state = tui_sections_state
+    state.select("agent:main:local:tui:operator").should be_true
+    state.archived_collapsed?.should be_true
+    state.mark_archived("agent:main:local:tui:operator", "join", "/tmp/archive/operator.json")
+    # 归档把选中项挪进折叠区，若不展开则左栏没有 ▸、↑↓ 也挪不动（#413 核验应修 ②）
+    state.archived_collapsed?.should be_false
+    entry = state.selected.should_not be_nil
+    state.visible?(entry).should be_true
+    text = ::Sebas::Admin::TUI::Render.lines(state, 120, 30).join('\n'.to_s)
+    text.should contain("Archived (2)")
+  end
+
+  it "用户 Ctrl-A 折叠后，后续刷新不会把分区又展开" do
+    state = tui_sections_state
+    state.select("agent:main:local:tui:operator").should be_true
+    state.mark_archived("agent:main:local:tui:operator", "join", nil)
+    state.archived_collapsed?.should be_false
+    # 用户手动折叠：app 的 Ctrl-A 路径会切一次再收敛选区
+    state.toggle_archived
+    state.ensure_visible_selection
+    state.archived_collapsed?.should be_true
+    # 下一次 tick 的列表刷新不能把它又展开（否则折叠永远不生效）
+    state.sessions = state.sessions
+    state.archived_collapsed?.should be_true
+  end
+
+  it "全归档下折叠后刷新仍折叠，不会把用户的选择撤销" do
+    state = ::Sebas::Admin::TUI::ConsoleState.new
+    state.sessions = [
+      tui_section_entry("agent:main:local:tui:a", ::Sebas::Admin::TUI::SessionSection::Archived, "archived"),
+    ]
+    state.archived_collapsed?.should be_false # 启动自动展开
+    state.toggle_archived
+    state.archived_collapsed?.should be_true
+    state.sessions = state.sessions
+    state.archived_collapsed?.should be_true
+  end
+
+  it "选中的分身经刷新被归档时自动展开（join 归档只走 tick 刷新）" do
+    state = ::Sebas::Admin::TUI::ConsoleState.new
+    state.sessions = [
+      tui_section_entry("agent:main:local:tui:operator", ::Sebas::Admin::TUI::SessionSection::Active),
+      tui_section_entry("agent:main:internal:fork:fork:ab12cd34:1", ::Sebas::Admin::TUI::SessionSection::Fork),
+    ]
+    state.select("agent:main:internal:fork:fork:ab12cd34:1").should be_true
+    state.archived_collapsed?.should be_true
+    # 下一轮 tick：同一个键被 sessions.list 报成 archived（生产上 on_archive 未接线，
+    # 分身 join 完成后只能靠这条路径进 Archived）
+    state.sessions = [
+      tui_section_entry("agent:main:local:tui:operator", ::Sebas::Admin::TUI::SessionSection::Active),
+      tui_section_entry("agent:main:internal:fork:fork:ab12cd34:1",
+        ::Sebas::Admin::TUI::SessionSection::Archived, "archived"),
+    ]
+    state.archived_collapsed?.should be_false
+    entry = state.selected.should_not be_nil
+    state.visible?(entry).should be_true
+    lines = ::Sebas::Admin::TUI::Render.lines(state, 120, 30)
+    # 展开后左栏必须真的把这条归档条目画出来并带上选中标记，否则「自动展开」等于没做。
+    # 左栏只有 23 列，长会话键会被截断，所以断言前缀而不是整条键。
+    lines.any?(&.includes?("▸agent:main:internal:")).should be_true
+    lines.join('\n'.to_s).should contain("Archived (1)")
+  end
+
+  it "Ctrl-P 的退路随 ↑↓ 更新，不是很久以前那条" do
+    state = ::Sebas::Admin::TUI::ConsoleState.new
+    state.sessions = [
+      tui_section_entry("agent:main:local:tui:a", ::Sebas::Admin::TUI::SessionSection::Active),
+      tui_section_entry("agent:main:local:tui:b", ::Sebas::Admin::TUI::SessionSection::Active),
+      tui_section_entry("agent:main:internal:fork:fork:ab12cd34:1", ::Sebas::Admin::TUI::SessionSection::Fork),
+    ]
+    state.select("agent:main:local:tui:a").should be_true
+    state.upstream_key.should eq("agent:main:local:tui:a")
+    state.move_selection(1)
+    state.selected_key.should eq("agent:main:local:tui:b")
+    state.upstream_key.should eq("agent:main:local:tui:b")
+    state.move_selection(1)
+    state.selected_key.should eq("agent:main:internal:fork:fork:ab12cd34:1")
+    # 走到分身之后，Ctrl-P 应退回刚路过的 b（分身本身不更新退路）
+    state.upstream_key.should eq("agent:main:local:tui:b")
+  end
+
+  it "启动即全部归档时，选中第一条并自动展开分区" do
+    state = ::Sebas::Admin::TUI::ConsoleState.new
+    state.sessions = [
+      tui_section_entry("agent:main:local:tui:a", ::Sebas::Admin::TUI::SessionSection::Archived, "archived"),
+      tui_section_entry("agent:main:local:tui:b", ::Sebas::Admin::TUI::SessionSection::Archived, "archived"),
+    ]
+    state.archived_collapsed?.should be_false
+    entry = state.selected.should_not be_nil
+    state.visible?(entry).should be_true
+    state.move_selection(1)
+    state.selected_key.should eq("agent:main:local:tui:b")
+  end
+end
