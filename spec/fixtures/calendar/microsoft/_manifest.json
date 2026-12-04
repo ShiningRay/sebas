@@ -1,8 +1,6 @@
 {
   "fixtures": [
     "accepts_odata_key.01.json",
-    "accepts_odata_key.02.json",
-    "accepts_odata_key.03.json",
     "binds_calendarview_delta_to.01.json",
     "binds_calendarview_delta_to.02.json",
     "binds_calendarview_delta_to.03.json",
@@ -25,7 +23,6 @@
     "handles_camelcase_nested.01.json",
     "handles_camelcase_nested.02.json",
     "handles_camelcase_nested.03.json",
-    "handles_camelcase_nested.06.json",
     "handles_camelcase_nested.07.json",
     "handles_camelcase_nested.08.json",
     "handles_camelcase.etag_e10.json",
@@ -41,7 +38,6 @@
     "parses_resource_id.02.json",
     "parses_resource_id.03.json",
     "parses_resource_id.ignored_client_state.json",
-    "rejects_percent_encoded.01.json",
     "separates_seriesmaster_occurrence_and.01.json",
     "separates_seriesmaster_occurrence.01.json"
   ]

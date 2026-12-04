@@ -7,6 +7,7 @@ require "../../../src/orchestration/calendar/microsoft_graph_adapter"
 require "../../support/recorded_google_transport"
 require "../../support/recorded_graph_transport"
 require "../../support/fixture_shapes"
+require "../../support/fixture_hits"
 
 # 本文件用到的两个响应构造器（google/graph spec 里的同名 helper 不在本文件作用域）。
 def google_spec_json_ok(body : String) : ::Sebas::Orchestration::Calendar::HttpResponse
@@ -36,6 +37,9 @@ def check_fixture_dir(dir : ::Path, &read : String -> String) : Nil
   listed.each { |file| read.call(::File.basename(file, ".json")).should_not be_empty }
 end
 
+# 整套 spec 收尾时对账「清单里的载荷是否真的被回放过」（跨文件统计，见 support/fixture_hits.cr）。
+FixtureHits.register({"google" => GOOGLE_FIXTURE_DIR, "microsoft" => GRAPH_FIXTURE_DIR}, FIXTURE_HITS)
+
 # M6.8-WP3（#530）：请求形状基线。
 #
 # fixture 外置之后，桩只负责回放响应；这里的断言负责「客户端发出去的请求长什么样」——
@@ -46,8 +50,6 @@ describe "录制 fixture 的请求形状基线（M6.8-WP3 #530）" do
     transport = RecordedGoogleTransport.new do |call|
       if call.url.includes?("/users/me/calendarList?")
         google_spec_json_ok(google_fixture("exposes_complete_11_cell.01"))
-      elsif call.url.includes?("/users/me/calendarList/")
-        google_spec_json_ok(google_fixture("shape_selftest.calendar_entry"))
       elsif call.url.ends_with?("/users/me/calendarList")
         google_spec_json_ok(google_fixture("exposes_complete_11_cell.02"))
       else
@@ -131,6 +133,25 @@ describe "录制 fixture 的请求形状基线（M6.8-WP3 #530）" do
 
     wrong_method = shape_problems(expectation, "POST", url, {"Authorization" => "Bearer expected-token"})
     wrong_method.first.should contain("方法")
+
+    # 禁止项：「不发某参数」也能被钉住（Google 绝不传 singleEvents=true）
+    forbidding = ShapeExpectation.new(
+      case_name: "self_check_forbidden",
+      method: "GET",
+      path: "/calendar/v3/calendars/primary/events",
+      query: {"syncToken" => "tok-1"},
+      headers: {} of String => String,
+      forbidden_query: ["singleEvents"],
+    )
+    clean = shape_problems(forbidding, "GET",
+      "https://calendar.example.test/calendar/v3/calendars/primary/events?syncToken=tok-1",
+      {} of String => String)
+    clean.should be_empty
+    leaked = shape_problems(forbidding, "GET",
+      "https://calendar.example.test/calendar/v3/calendars/primary/events?syncToken=tok-1&singleEvents=true",
+      {} of String => String)
+    leaked.size.should eq(1)
+    leaked.first.should contain("singleEvents")
   end
 
   it "Google 的增量请求保留 syncToken 形状（分页参数不得替换掉它）" do
@@ -169,8 +190,8 @@ describe "录制 fixture 的请求形状基线（M6.8-WP3 #530）" do
     # 光靠 Dir.glob 枚举只能发现「多出来的」，发现不了「被删掉的」——被删的文件
     # 根本不会出现在枚举里。所以每个目录另有一份 _manifest.json：清单与磁盘必须
     # 双向相等，再逐个真读一遍（读取器内部做 JSON 解析校验）。
-    check_fixture_dir(GOOGLE_FIXTURE_DIR) { |name| google_fixture(name) }
-    check_fixture_dir(GRAPH_FIXTURE_DIR) { |name| graph_fixture(name, {"base" => "https://graph.example.test"}) }
+    check_fixture_dir(GOOGLE_FIXTURE_DIR) { |name| google_fixture(name, record_hit: false) }
+    check_fixture_dir(GRAPH_FIXTURE_DIR) { |name| graph_fixture(name, {"base" => "https://graph.example.test"}, record_hit: false) }
   end
 
   it "每个 fixture 文件都被某处引用（迁移遗漏会让回放空转）" do

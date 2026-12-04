@@ -489,7 +489,7 @@ module Sebas
           # 2) 键字面量指向「另一个集合」必须被拒绝——归一化不得变成前缀放宽
           other = "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AC-idb3Ko0E_SLtauVjqn4QAAAA9hmwAB"
           rejected = "https://graph.example.test/v1.0/me/calendars('#{other}')/calendarView/delta?$deltatoken=tok-bad"
-          transport_bad = RecordedGraphTransport.new { |_call| graph_json_ok(graph_fixture("accepts_odata_key.02")) }
+          transport_bad = RecordedGraphTransport.new { |_call| raise "键字面量指向别的集合时不得真的发出请求" }
           adapter_bad = MicrosoftGraphAdapter.new(base_url: base, mailbox: "me", bearer_token: "tok-1", transport: transport_bad)
           ex = expect_raises(UnknownSyncError) do
             adapter_bad.fetch_delta(col, SyncCursor.new("graph_delta_link", rejected, scope.cursor_scope))
@@ -499,7 +499,7 @@ module Sebas
 
           # 3) 键字面量里塞路径分隔符（试图逃逸出集合作用域）同样拒绝
           escaping = "https://graph.example.test/v1.0/me/calendars('#{raw_cid}/../../other')/calendarView/delta"
-          transport_esc = RecordedGraphTransport.new { |_call| graph_json_ok(graph_fixture("accepts_odata_key.03")) }
+          transport_esc = RecordedGraphTransport.new { |_call| raise "字面量里夹带路径分隔符时不得真的发出请求" }
           adapter_esc = MicrosoftGraphAdapter.new(base_url: base, mailbox: "me", bearer_token: "tok-1", transport: transport_esc)
           ex2 = expect_raises(UnknownSyncError) do
             adapter_esc.fetch_delta(col, SyncCursor.new("graph_delta_link", escaping, scope.cursor_scope))
@@ -524,7 +524,7 @@ module Sebas
             default_tz: "UTC",
             declared_components: ["VEVENT"]
           )
-          transport = RecordedGraphTransport.new { |_call| graph_json_ok(graph_fixture("rejects_percent_encoded.01")) }
+          transport = RecordedGraphTransport.new { |_call| raise "百分号编码的穿越链接不得真的发出请求" }
           adapter = MicrosoftGraphAdapter.new(base_url: base, mailbox: "me", bearer_token: "tok-1", transport: transport)
           scope = adapter.calendar_view_scope(cid, "2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z")
 
@@ -668,7 +668,7 @@ module Sebas
             when "uri_error"
               raise ::URI::Error.new("synthetic uri parse failure")
             else
-              graph_json_ok(graph_fixture("handles_camelcase_nested.06"))
+              raise "未覆盖的 resp_mode=#{resp_mode}"
             end
           end
 

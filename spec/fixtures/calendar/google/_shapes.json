@@ -18,6 +18,7 @@
     "method": "GET",
     "path": "/calendar/v3/calendars/primary/events",
     "query": { "syncToken": "tok-shape-0" },
-    "headers": { "Authorization": "Bearer ya29.test-readonly-token" }
+    "headers": { "Authorization": "Bearer ya29.test-readonly-token" },
+    "forbidden_query": ["singleEvents"]
   }
 ]
