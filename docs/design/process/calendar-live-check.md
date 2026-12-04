@@ -142,7 +142,15 @@ SEBAS_LIVE_PROVIDER=google SEBAS_LIVE_TOKEN=... \
    与差异前后时间、时间边界分支与数值；
 3. 未跑的 provider 保持「未实测」，并在 §3 末尾「未验证项」登记（`gates.md` 第 5 条：
    未实测不得计入验收）；
-4. 证据 JSON 本身**不入库**（可能含日历 id），只在门禁文档里摘录字段。
+4. 证据 JSON 本身**不入库**（可能含日历 id），只在门禁文档里摘录字段；
+5. **口径按分层走**（来源 [calendar-test-layering.md](../proposals/calendar-test-layering.md) §3；契约 §10 由 Maintainer 落稿）：
+   本手册产出的属于 **L4 真机证据**，可直接进 m6-gate §3 的真机证据表（`calendar-test-layering.md` §3
+   把 L4 执行面指向顶层 `e2e/` 与 `e2e/bin/run`，那是 #523 的 M6.9 交付面；本手册是同一层的另一条执行路径，
+   不替代它）；L1 单元、L2 录制回放、
+   L3 进程内假服务的证据**不得**并进该表，也不得写成「已与某 provider 互通」或「某 provider 已验证」——
+   L3 只能写「协议层最小子集通过」，且唯有 L4 能支撑去掉 `experimental_unverified`。
+   同一 provider 的一轮证据还须来自同一 `collection_id`（硬约束见 `docs/design/review/m6-gate.md` §3
+   的「证据一致性硬约束」，由 `tools/live_calendar_report.rb` 在混集合时非零退出执行）。
 
 ## 6. 已知限制
 
