@@ -30,6 +30,12 @@
     约束。接上主循环即可生效，无需改设计。产品面标注状态见 [review/m5-gate.md](../review/m5-gate.md) 的
     「冻结口径三条件」节。`inject_reminder` 仅定义于 `src/sessions/scheduling/registry.cr`，全仓无生产调用点，
     复核方式：`grep -rn "inject_reminder\|inject_work" src/`。
+15. **CalDAV 只读适配器未做真机 round-trip**（M6.4-WP1 #86，2026-12-04）：Google 与 Microsoft Graph
+    已在各自单一集合上跑完整一轮并留证（[review/m6-gate.md](../review/m6-gate.md) §3 脚注 (1)(2)），
+    CalDAV 只到回放/契约层面，未对真实服务器验证。按 #86 的口径顺延到 `v0.4.1`；
+    在补齐之前，「三 provider 均支持」只能按「两家真机 + CalDAV 回放」表述，
+    能力矩阵 CalDAV 行一律记「未实测」。复核方式：
+    `crystal spec -e "真机 round-trip"` 在无凭据时全部 pending 即说明没有真机证据。
 
 ### 15.2 架构与性能风险
 

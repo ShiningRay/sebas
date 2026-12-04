@@ -652,8 +652,17 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
       row.all_day.should be_true
       # DATE 值必须保持 2026-12-20：既不能因时区换算变成 12-19，也不能变成带时刻的值
       row.wall_start.to_s.starts_with?(LiveCalendar::ALL_DAY_DATE).should be_true
+      # 「在另一个时区读」的实证：全天事件不得落成绝对时刻——一旦落成 instant，
+      # 2026-12-20 00:00 在 America/Los_Angeles 会渲染成 12-19 16:00，跨时区就漂了。
+      # 镜像里 start_at 为空、wall_tz 为空，读取侧只能用 wall_start 这个 DATE，
+      # 因此下方按 Los Angeles 解析出的日期仍必须是 12-20。
+      row.start_at.should be_nil
+      row.wall_tz.should be_nil
+      los_angeles = ::Time::Location.load("America/Los_Angeles")
+      la_date = ::Time.parse("#{row.wall_start} 12:00:00", "%Y-%m-%d %H:%M:%S", los_angeles).to_s("%Y-%m-%d")
+      la_date.should eq(LiveCalendar::ALL_DAY_DATE)
       LiveCalendar.write_evidence("all-day",
-        %({"provider":#{LiveCalendar.provider.to_json},"collection_id":#{collection.collection_id.to_json},"wall_start":#{row.wall_start.to_json},"wall_tz":#{row.wall_tz.to_json},"all_day":#{row.all_day}}))
+        %({"provider":#{LiveCalendar.provider.to_json},"collection_id":#{collection.collection_id.to_json},"wall_start":#{row.wall_start.to_json},"wall_tz":#{row.wall_tz.to_json},"all_day":#{row.all_day},"start_at":#{row.start_at.to_json},"read_tz":"America/Los_Angeles","read_date":#{la_date.to_json}}))
     ensure
       store.close
     end

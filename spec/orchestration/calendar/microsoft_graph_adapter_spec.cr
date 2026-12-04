@@ -281,8 +281,11 @@ module Sebas
           delta_calls = seen.select(&.url.includes?("/calendarView/delta?"))
           delta_calls.size.should eq(1)
           delta_call = delta_calls.first
-          # 1) 初始 URL 不得携带 `$top`
+          # 1) 初始 URL 不得携带 `$top`。注意 `URI::Params` 会把 `$` 编码成 `%24`，
+          #    只断言字面量 `$top` 会在缺陷回归时仍然通过（该回归曾因此不可证伪）。
           delta_call.url.should_not contain("$top")
+          delta_call.url.should_not contain("%24top")
+          delta_call.url.downcase.should_not contain("top=")
           # 2) 页大小改由 Prefer 头表达，且不可变 ID 偏好不得丢失
           prefer = delta_call.headers["Prefer"]
           prefer.should contain("odata.maxpagesize=#{MicrosoftGraphAdapter::DEFAULT_PAGE_SIZE}")

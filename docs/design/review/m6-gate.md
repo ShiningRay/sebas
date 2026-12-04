@@ -10,9 +10,9 @@
 | 命令 | 本机等价命令 | 结果 |
 | --- | --- | --- |
 | `make format-check` | `crystal tool format --check src spec` | 通过（exit 0，无输出） |
-| `make spec` | `crystal spec` | `907 examples, 1 failure, 2 errors, 1 pending` |
-| `make lint` | `./bin/ameba` | `299 inspected, 7 failures` |
-| `make release` | `crystal build --release -o bin/sebas src/main.cr` | 成功（`bin/sebas.exe` 6.51 MB / 6,829,056 B，exit 0） |
+| `make spec` | `crystal spec` | `929 examples, 1 failure, 2 errors, 10 pending` |
+| `make lint` | `./bin/ameba` | `302 inspected, 7 failures` |
+| `make release` | `crystal build --release -o bin/sebas src/main.cr` | 成功（`bin/sebas.exe` 6.51 MB / 6,829,568 B，exit 0） |
 
 三条失败与本机环境相关，全部集中在 `spec/plugins/`，与 M6 各包改动无关：
 
@@ -52,8 +52,9 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 49**（均为历史
 「至少两 provider」，CalDAV 可顺延 v0.4.0 之后（记入 §15.1）；但本表的数字由实现者本人采集，
 **v0.4.0 的 tag 要等独立核验方复核后才打**。
 
-**验证装置**：`spec/orchestration/calendar/live_round_trip_spec.cr` 的 7 个真机用例覆盖
+**验证装置**：`spec/orchestration/calendar/live_round_trip_spec.cr` 的 8 个真机用例覆盖
 全量、增量（delta 路径）、增量对账（改期/取消/完成/物删除）、游标失效重建与三条时间边界；
+另有两例装置自检（证据读写、UID 反查必须显式失败）与一例凭据自检；
 无凭据时全部按 `Spec::ExamplePending` 呈现，不会假绿。
 操作手册见 [process/calendar-live-check.md](../process/calendar-live-check.md)
 （凭据只走环境变量或 spec 侧 `.env.test`、标记事件 UID 表、分支判读口径、证据如何写回本表）。
@@ -91,6 +92,13 @@ UTC 归一是两条不同路径）；取消 `PATCH` 后 `status=cancelled`、随
 `wall_tz=America/New_York`）；**`fall-back` 这条是 Graph 证不到的分支**——Google 返回
 `TZID` 墙钟，引擎真的标了 `ambiguous_local_time=true`（`start_at=2026-11-01T05:30:00Z`）；
 `all-day` 为 `wall_start=2026-12-20`、`start_at` 空、`wall_tz=null`。
+三条时间边界证据的对象 id（Google 事件 id / 标记 UID，便于复核者直接查远端或证据 JSON）：
+`dst-gap` = `_edim4obj5lm6itj55li76t1dctgn0` / `sebas-live-dst-gap`，
+`fall-back` = `_edim4obj5lm6itj55lj62r3c5lh62orb` / `sebas-live-fall-back`，
+`all-day` = `_edim4obj5lm6itj55lgmor1dchgni` / `sebas-live-all-day`；
+本轮全天用例只断言了 `wall_start=2026-12-20`（`wall_tz=null`），
+**没有**再从 `America/Los_Angeles` 侧读一次做交叉，装置里已补该断言，
+下一轮真机留证（本轮结束时读 token 已过期，不补造数据）。
 完成项按 `vtodo_read_mirror=unsupported` 记矩阵并落 `google-todo-verdict.json`。
 能力矩阵 11 格见下表（`conditional_write_probe=supported` 依赖该集合可写）。
 
@@ -127,6 +135,11 @@ UID 跑。事后用同一反查逻辑交叉核验（临时脚本，不入库）�
 `move …769F78EB8223`、`delete …A7F7FBBDA4FC`、`cancel …12A322342CA6`、
 `dst-gap …7C08DAB52FF0`、`fall-back …06DFD8E00F6A`、`all-day …6A5D065973AA`，
 基线各 1 行，改动后 delete/cancel 各 0 行。
+这批 `graph-*.json` 采集于「证据里写 `uid_map` 快照」之前，故文件内没有该字段
+（从头重跑会自动带上）；上面的映射由独立核验方直接用 `tmp/live-calendar/graph-mirror.db`
+的 `raw_payload` 复算并复核一致，可复现方式：读该库
+`SELECT raw_payload FROM external_mirror_resources WHERE provider='microsoft'`，
+取 `subject` 以 `sebas-live-` 开头的行，与证据 JSON 的 `instances[].uid` 对齐。
 **复核要求**：两处适配器改动（见下）仍需独立确认，且本门禁文档的作者与改动者是同一人，
 按验收分离原则，Graph 这一行的 ✅ 需由独立核验方复核后才算终局。
 
@@ -178,7 +191,10 @@ UID 跑。事后用同一反查逻辑交叉核验（临时脚本，不入库）�
 
 「至少两 provider 真机全绿」按 [wbs/m6-calendar-mirror.md](../plan/wbs/m6-calendar-mirror.md)
 M6.4-WP1 的口径裁断：回放不计入；CalDAV 可顺延 v0.4.1，但 Google + Graph 两家必须真机全绿。
-当前两家都无「单一集合、未被后续改动污染」的完整证据，故 **不发 v0.4.0**。
+当前 Google 与 Graph 两家都已在各自**单一集合**上跑完整一轮（脚注 (1)(2)），
+满足「至少两 provider 真机全绿」的口径；CalDAV 顺延 v0.4.1 并记入 [§15.1](../spec/15-risks.md)。
+`v0.4.0` 的 tag 属 minor 发布，由 Maintainer 在本 PR 合并、独立核验通过后按
+[quickstart.md](../process/quickstart.md) 的 flow 执行，门禁文档不自行打 tag。
 
 ### 4. M6.5 对话式 TUI = 全链路通过 ✅（见下节证据）
 
