@@ -141,6 +141,14 @@ UID 跑。事后用同一反查逻辑交叉核验（临时脚本，不入库）�
    回归：同一 spec 的「accepts OData key-literal deltaLink … but still rejects links pointing
    at another collection」同时断言「指向别的集合仍被拒（`odata_link_scope_mismatch`，零请求外发）」
    与「字面量塞路径分隔符被拒」，证明不是放宽前缀。
+3. `%2e%2e` / `%2f` 编码穿越能绕过同一个前缀守卫（复核发现，非真机暴露）。
+   根因：`uri.path` 保持百分号编码原样，按字面比较段名看不见 `..`，于是
+   `/calendarView/%2e%2e/%2e%2e/me/messages` 既过段检查也过前缀检查、请求真的发出（同源内）。
+   修法：`assert_path_within_prefix!` 先经 `normalize_encoded_path` 把 `%2e` 解码成 `.`，
+   `%2f` / `%5c` / `%25` 一律判 `invalid_odata_link`（会改变路径结构或允许二次编码）。
+   回归：同一 spec 的「rejects percent-encoded traversal and separator smuggling in OData links」
+   覆盖五种形态并断言零请求外发；移除修复后该例即红。属防御纵深加固——攻击面受同源约束，
+   不涉及凭据外泄。
 
 **能力矩阵（11 格）**：Google 一列现为「未实测」（原值随跨集合证据作废）；
 Graph `AAkALg…9hmwAA` 实测：`vevent_read_mirror=supported`、`vtodo_read_mirror=unsupported`、
