@@ -169,28 +169,58 @@ describe "CalDAV L3 真传输（M6.8-WP2 #529）" do
     end
   end
 
-  it "同步令牌失效 403 valid-sync-token 与 410 都抛 CursorExpiredError，可重建" do
+  it "同步令牌拒绝：410 过期与 403 valid-sync-token 各自触达，重建拿到新令牌并能继续" do
     with_caldav_server do |server|
       adapter = caldav_adapter_for(server)
       collection = caldav_collection(CALDAV_WORK)
       adapter.probe_capabilities(collection)
-      cursor = adapter.fetch_page(collection, caldav_scope(CALDAV_WORK)).final_cursor.should_not be_nil
+      first = adapter.fetch_page(collection, caldav_scope(CALDAV_WORK)).final_cursor.should_not be_nil
 
-      server.invalidate_token(cursor.value)
-      invalidated = expect_raises(::Sebas::Orchestration::Calendar::CursorExpiredError) do
-        adapter.fetch_delta(collection, cursor)
-      end
-      invalidated.code.should eq("valid_sync_token")
-
-      server.expire_token(cursor.value)
+      # ---- 410 分支：令牌过期 ----
+      server.reset_recorded_requests
+      server.expire_token(first.value)
       expired = expect_raises(::Sebas::Orchestration::Calendar::CursorExpiredError) do
-        adapter.fetch_delta(collection, cursor)
+        adapter.fetch_delta(collection, first)
       end
       expired.code.should eq("valid_sync_token")
+      statuses = server.responded.map(&.status)
+      statuses.should contain(410)
+      statuses.should_not contain(403)
 
+      # 重建：服务端在过期时前移了版本，所以初始同步必须拿到一个**不同的、可用的**新令牌
       rebuilt = adapter.fetch_page(collection, caldav_scope(CALDAV_WORK))
-      rebuilt.items.size.should eq(2)
-      rebuilt.final_cursor.should_not be_nil
+      second = rebuilt.final_cursor.should_not be_nil
+      second.value.should_not eq(first.value)
+      second.value.should eq(server.current_token)
+
+      # 重建后确实能继续：用新令牌做增量不再抛（中间没有任何别的变更，专门钉住这一点）
+      server.reset_recorded_requests
+      adapter.fetch_delta(collection, second).changes.should be_empty
+      server.responded.map(&.status).should_not contain(410)
+
+      # 过期期间远端删掉一条：重建结果里不能再出现它（引擎据此做差集删除）
+      server.delete_resource(CALDAV_WORK, "#{CALDAV_WORK}e2.ics")
+      after_delete = adapter.fetch_page(collection, caldav_scope(CALDAV_WORK))
+      after_delete.items.map(&.resource_id).sort!.should eq(["e1.ics"])
+      third = after_delete.final_cursor.should_not be_nil
+
+      # ---- 403 分支：令牌被吊销 ----
+      server.reset_recorded_requests
+      server.invalidate_token(third.value)
+      invalidated = expect_raises(::Sebas::Orchestration::Calendar::CursorExpiredError) do
+        adapter.fetch_delta(collection, third)
+      end
+      invalidated.code.should eq("valid_sync_token")
+      server.responded.map(&.status).should contain(403)
+
+      # ---- 未知/伪造令牌也归 403（提案 §4：未知 token 回 403 或 410） ----
+      server.reset_recorded_requests
+      forged = ::Sebas::Orchestration::Calendar::SyncCursor.new(
+        third.kind, "#{FakeCalDavServer::TOKEN_PREFIX}9999", third.scope)
+      expect_raises(::Sebas::Orchestration::Calendar::CursorExpiredError) do
+        adapter.fetch_delta(collection, forged)
+      end
+      server.responded.map(&.status).should contain(403)
     end
   end
 
@@ -251,8 +281,10 @@ describe "CalDAV L3 真传输（M6.8-WP2 #529）" do
       timed_out.code.should eq("network_error")
       server.delay_response(Time::Span.zero)
 
-      # 服务端关停后连接被拒（真实传输层故障；注意 500 是服务端「有响应」，不算断连）
-      server.close
+      # 断连（#529 契约里的 `drop_connections`）：关掉监听后连接被拒，
+      # 客户端应映射成 network_error。注意 500 是服务端「有响应」，不算断连。
+      server.drop_connections
+      sleep 50.milliseconds
       dropped = expect_raises(::Sebas::Orchestration::Calendar::UnknownSyncError) do
         adapter.list_collections("acct-alice")
       end

@@ -21,6 +21,14 @@ class FakeCalDavServer
     content_type : String?,
     body_size : Int32
 
+  # 响应侧只记「方法 + 路径 + 状态码」，同样不落任何 header 值。
+  # 用于区分「403 valid-sync-token」与「410 Gone」两条分支——两者的异常 code 相同，
+  # 只有状态码能证明适配器走的是哪一条。
+  record ResponseRecord,
+    method : String,
+    path : String,
+    status : Int32
+
   class Calendar
     getter href : String
     getter name : String
@@ -46,6 +54,7 @@ class FakeCalDavServer
   @invalidated = Set(String).new
   @expired = Set(String).new
   @recorded = [] of RecordedRequest
+  @statuses = [] of ResponseRecord
   @delay : Time::Span?
   @suppress_query_data = false
   @force_head_ok = false
@@ -135,12 +144,29 @@ class FakeCalDavServer
     @mutex.synchronize { token_for(@version) }
   end
 
+  # 令牌被吊销（RFC 6578 里服务端拒绝这个 token）：该 token 之后回 **403 + D:valid-sync-token**。
+  # 同时前移版本——服务端不会让客户端拿同一个 token 重试，重建后的初始同步会拿到新 token。
   def invalidate_token(token : String) : Nil
-    @mutex.synchronize { @invalidated << token }
+    @mutex.synchronize do
+      @invalidated << token
+      @version += 1
+    end
   end
 
+  # 令牌过期（服务端已丢弃历史）：该 token 之后回 **410 Gone**，客户端必须全量重建。
+  # 同样前移版本，使重建后的初始同步拿到一个能继续用的新 token。
   def expire_token(token : String) : Nil
-    @mutex.synchronize { @expired << token }
+    @mutex.synchronize do
+      @expired << token
+      @version += 1
+    end
+  end
+
+  # 「断连」：Crystal 的 HTTP::Server 不暴露单条连接的句柄，无法精确 reset 某条 socket。
+  # 这里语义化为「关掉监听」——之后的新连接会被拒绝（客户端看到 connection refused），
+  # 在途请求随监听关闭一起失效。想验证的只是「客户端把连接层失败映射成 network_error」。
+  def drop_connections : Nil
+    close
   end
 
   def delay_response(span : Time::Span) : Nil
@@ -161,8 +187,16 @@ class FakeCalDavServer
     @mutex.synchronize { @recorded.dup }
   end
 
+  # 每条请求的响应状态码（与 `recorded_requests` 同序），用于区分 403 / 410 两条拒绝分支。
+  def responded : Array(ResponseRecord)
+    @mutex.synchronize { @statuses.dup }
+  end
+
   def reset_recorded_requests : Nil
-    @mutex.synchronize { @recorded.clear }
+    @mutex.synchronize do
+      @recorded.clear
+      @statuses.clear
+    end
   end
 
   private def token_for(version : Int32) : String
@@ -194,12 +228,19 @@ class FakeCalDavServer
     delay = @mutex.synchronize { @delay }
     sleep delay if delay
 
-    case request.method
-    when "PROPFIND" then propfind(context)
-    when "REPORT"   then report(context, body || "")
-    when "HEAD"     then head(context)
-    else
-      context.response.status_code = 405
+    begin
+      case request.method
+      when "PROPFIND" then propfind(context)
+      when "REPORT"   then report(context, body || "")
+      when "HEAD"     then head(context)
+      else
+        context.response.status_code = 405
+      end
+    ensure
+      status = context.response.status_code
+      @mutex.synchronize do
+        @statuses << ResponseRecord.new(method: request.method, path: request.path, status: status)
+      end
     end
   end
 
@@ -322,24 +363,27 @@ class FakeCalDavServer
       return
     end
 
-    invalid, expired, changes, token = @mutex.synchronize do
+    expired, invalid, changes, token = @mutex.synchronize do
       version = version_of(raw_token)
+      expired_token = @expired.includes?(raw_token)
       {
-        @invalidated.includes?(raw_token),
-        @expired.includes?(raw_token) || version.nil?,
+        expired_token,
+        # 过期令牌也属于「不被接受」，但两条分支必须互斥且都能单独触达：
+        # 先判 410，再把「被吊销 / 未知 / 伪造 / 未来版本」统统归到 403 valid-sync-token
+        # （提案 §4 要求未知 token 回 403 或 410，这里统一取 403）。
+        !expired_token && (@invalidated.includes?(raw_token) || version.nil? || version > @version),
         collect_changes(calendar.href, version || -1),
         token_for(@version),
       }
     end
 
-    if invalid
-      context.response.status_code = 403
-      write_xml(context, 403, %(<?xml version="1.0" encoding="utf-8"?>) +
-                              %(<D:error xmlns:D="#{DAV_NS}"><D:valid-sync-token/></D:error>))
-      return
-    end
     if expired
       context.response.status_code = 410
+      return
+    end
+    if invalid
+      write_xml(context, 403, %(<?xml version="1.0" encoding="utf-8"?>) +
+                              %(<D:error xmlns:D="#{DAV_NS}"><D:valid-sync-token/></D:error>))
       return
     end
 
