@@ -196,8 +196,10 @@ module Sebas
           if @selected_key.nil? || !@sessions.any? { |entry| entry.session_key == @selected_key }
             @selected_key = sorted.first?.try(&.session_key)
             remember_upstream
+            # 只在「选中项是新定的」时自动展开：用户手动 Ctrl-A 折叠后，
+            # 后续 tick 的刷新不能把它再次展开，否则折叠永远不生效。
+            expand_for_selection
           end
-          expand_for_selection
         end
 
         private def section_rank(section : SessionSection) : Int32
@@ -212,6 +214,7 @@ module Sebas
           return false unless @sessions.any? { |entry| entry.session_key == key }
           @selected_key = key
           remember_upstream
+          expand_for_selection
           true
         end
 
@@ -219,6 +222,7 @@ module Sebas
           return false if index < 0 || index >= @sessions.size
           @selected_key = @sessions[index].session_key
           remember_upstream
+          expand_for_selection
           true
         end
 

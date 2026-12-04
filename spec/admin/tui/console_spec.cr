@@ -479,6 +479,20 @@ describe "TUI 三分区（M6.7-WP4 #413）" do
     text.should contain("Archived (2)")
   end
 
+  it "用户 Ctrl-A 折叠后，后续刷新不会把分区又展开" do
+    state = tui_sections_state
+    state.select("agent:main:local:tui:operator").should be_true
+    state.mark_archived("agent:main:local:tui:operator", "join", nil)
+    state.archived_collapsed?.should be_false
+    # 用户手动折叠：app 的 Ctrl-A 路径会切一次再收敛选区
+    state.toggle_archived
+    state.ensure_visible_selection
+    state.archived_collapsed?.should be_true
+    # 下一次 tick 的列表刷新不能把它又展开（否则折叠永远不生效）
+    state.sessions = state.sessions
+    state.archived_collapsed?.should be_true
+  end
+
   it "启动即全部归档时，选中第一条并自动展开分区" do
     state = ::Sebas::Admin::TUI::ConsoleState.new
     state.sessions = [
