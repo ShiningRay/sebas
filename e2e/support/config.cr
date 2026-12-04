@@ -1,0 +1,173 @@
+# e2e 配置加载（M6.9-WP1 #533）
+#
+# 与 `e2e/bin/run`（Ruby）读同一份 YAML、同一套规则：默认全 `enabled: false`、
+# 凭据只写环境变量名、`allow_write` 需落在 e2e/test 作用域内。
+# 用例（M6.9-WP3）从这里取配置，避免各用例自己解析 YAML 而口径漂移。
+require "yaml"
+require "json"
+
+module E2E
+  class ConfigError < Exception
+  end
+
+  class Config
+    # 配置键（microsoft）→ 用例 tag（graph），见提案 §5
+    TAGS = {"caldav" => "caldav", "google" => "google", "microsoft" => "graph"}
+
+    # 写用例时作用域必须含这些字样之一
+    SCOPE_MARKERS = ["e2e", "test"]
+
+    # provider 的写作用域字段
+    SCOPE_FIELDS = {"caldav" => "collection_path", "google" => "calendar_id", "microsoft" => "mailbox"}
+
+    getter path : String
+    getter providers : Hash(String, Provider)
+    getter max_api_calls : Int32
+    getter max_runtime_seconds : Int32
+
+    def self.load(path : String) : Config
+      raise ConfigError.new("配置文件不存在：#{path}") unless ::File.file?(path)
+
+      raw = begin
+        ::YAML.parse(::File.read(path, encoding: "UTF-8"))
+      rescue ex : ::YAML::ParseException
+        raise ConfigError.new("配置文件不是合法 YAML：#{path}（#{ex.message}）")
+      end
+
+      new(path, raw)
+    end
+
+    def initialize(@path : String, raw : ::YAML::Any)
+      mapping = raw.as_h? || raise ConfigError.new("配置文件顶层必须是映射：#{@path}")
+      @providers = {} of String => Provider
+      TAGS.each do |key, tag|
+        section = mapping[key]?
+        @providers[tag] = Provider.from(tag, key, section)
+      end
+      limits = mapping["limits"]?.try(&.as_h?)
+      @max_api_calls = limits.try(&.["max_api_calls"]?.try(&.as_i)) || 300
+      @max_runtime_seconds = limits.try(&.["max_runtime_seconds"]?.try(&.as_i)) || 300
+    end
+
+    def [](tag : String) : Provider
+      @providers[tag]? || raise ConfigError.new("未知 provider tag：#{tag}（可选 #{TAGS.values.join(", ")}）")
+    end
+
+    def enabled_tags : Array(String)
+      TAGS.values.select { |tag| @providers[tag].enabled? }
+    end
+
+    def all_disabled? : Bool
+      enabled_tags.empty?
+    end
+
+    # 启用 provider 的凭据缺口（空数组表示齐备）。只报变量名，不打印值。
+    def credential_gaps : Array(String)
+      gaps = [] of String
+      enabled_tags.each do |tag|
+        provider = self[tag]
+        provider.credential_envs.each do |env_name|
+          gaps << "#{provider.key}.#{env_name} 指向的环境变量 #{provider.env_value_name(env_name)} 未设置" if provider.credential(env_name).empty?
+        end
+      end
+      gaps
+    end
+
+    # 写作用域越界：allow_write 为真但目标不含 e2e/test。
+    def scope_violations : Array(String)
+      violations = [] of String
+      enabled_tags.each do |tag|
+        provider = self[tag]
+        next unless provider.allow_write?
+        next if provider.in_test_scope?
+
+        field = SCOPE_FIELDS[provider.key]
+        violations << "#{provider.key}.allow_write=true 但 #{field}=#{provider.scope_value.inspect} 不含 e2e/test 字样"
+      end
+      violations
+    end
+  end
+
+  # 单个 provider 的配置视图。凭据值只在内存里通过 `credential` 取，不写日志。
+  class Provider
+    getter tag : String
+    getter key : String
+    getter? enabled : Bool
+    getter? allow_write : Bool
+    getter values : Hash(String, String)
+    getter credential_envs : Array(String)
+
+    def self.from(tag : String, key : String, section : ::YAML::Any?) : Provider
+      unless section
+        return new(tag, key, false, false, {} of String => String)
+      end
+
+      mapping = section.as_h? || raise ConfigError.new("#{key} 必须是映射（见 e2e/config.example.yaml）")
+      enabled_any = mapping["enabled"]?
+      raise ConfigError.new("#{key}.enabled 缺失") unless enabled_any
+      enabled = enabled_any.as_bool? || raise ConfigError.new("#{key}.enabled 必须是 true/false")
+
+      allow_write = mapping["allow_write"]?.try(&.as_bool?) || false
+      values = {} of String => String
+      mapping.each do |field, value|
+        name = field.as_s
+        next if name == "enabled" || name == "allow_write"
+
+        values[name] = value.as_s? || value.to_s
+      end
+
+      env_names = values.keys.select(&.ends_with?("_env"))
+      new(tag, key, enabled, allow_write, values, env_names)
+    end
+
+    def initialize(@tag : String, @key : String, @enabled : Bool, @allow_write : Bool,
+                   @values : Hash(String, String), @credential_envs : Array(String) = [] of String)
+    end
+
+    def enabled? : Bool
+      @enabled
+    end
+
+    def allow_write? : Bool
+      @allow_write
+    end
+
+    def [](field : String) : String
+      @values[field]? || raise ConfigError.new("#{@key}.#{field} 缺失")
+    end
+
+    def []?(field : String) : String?
+      @values[field]?
+    end
+
+    # 取凭据值（从环境变量读，不落盘）。
+    def credential(env_field : String) : String
+      name = env_value_name(env_field)
+      return "" if name.empty?
+
+      ::ENV[name]? || ""
+    end
+
+    # `client_id_env` → 它指向的环境变量名（值是配置里写的那个字符串）。
+    def env_value_name(env_field : String) : String
+      @values[env_field]?.to_s
+    end
+
+    def scope_value : String
+      @values[E2E::Config::SCOPE_FIELDS[@key]]?.to_s
+    end
+
+    def in_test_scope? : Bool
+      value = scope_value.downcase
+      E2E::Config::SCOPE_MARKERS.any? { |marker| value.includes?(marker) }
+    end
+
+    # 用例在写之前调这个：allow_write 未开或作用域不合格都直接拒绝启动。
+    def assert_writable! : Nil
+      raise ConfigError.new("#{@key}.allow_write=false：该 provider 的写用例必须显式开启") unless @allow_write
+      return if in_test_scope?
+
+      raise ConfigError.new("#{@key} 的写作用域 #{scope_value.inspect} 不含 e2e/test，拒绝写入")
+    end
+  end
+end

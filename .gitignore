@@ -43,3 +43,7 @@ __pycache__/
 /main
 # 真机日历验证的临时证据与镜像库（按需在本地重建，不入库）
 tmp/
+
+# e2e 执行面：真实配置与运行产物都不入库（模板见 e2e/config.example.yaml）
+e2e/config.local.yaml
+e2e/reports/
