@@ -46,8 +46,10 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 49**（均为历史
 
 ### 3. M6.4 真机验证与 v0.4.0 发版 ⏳
 
-#86 仍在进行：Google 一家的 round-trip 与能力矩阵已实测，Microsoft Graph 未跑，
-tag 动作未执行。本小节状态是 **未完成**，因此 v0.4.0 尚不具备发版条件。
+#86 仍在进行。当前真实状态：**Microsoft Graph 一家在单一集合上跑完了完整一轮**
+（全量、增量、改期/取消/物删除、重建、三条时间边界），待独立核验方复核；
+**Google 一家为零证据**（原有证据跨两个日历、不能拼成一次 round-trip，已整体作废并移出证据目录）；
+CalDAV 未实测。因此「至少两 provider 真机全绿」不成立，v0.4.0 尚不具备发版条件。
 
 **验证装置**：`spec/orchestration/calendar/live_round_trip_spec.cr` 的 7 个真机用例覆盖
 全量、增量（delta 路径）、增量对账（改期/取消/完成/物删除）、游标失效重建与三条时间边界；
@@ -55,64 +57,84 @@ tag 动作未执行。本小节状态是 **未完成**，因此 v0.4.0 尚不具
 操作手册见 [process/calendar-live-check.md](../process/calendar-live-check.md)
 （凭据只走环境变量或 spec 侧 `.env.test`、标记事件 UID 表、分支判读口径、证据如何写回本表）。
 
-证据表（空 = 未实测，不得计入验收）：
+**证据一致性硬约束**：同一 provider 的全部 round-trip 证据必须来自**同一个** `collection_id`。
+`ruby tools/live_calendar_report.rb` 会逐行印出集合，并在混集合时以非零退出码拒绝出表
+（回归见 `tools/tests/process/test_live_calendar_report.rb`）。下表凡未满足该约束的格子一律记
+「待重测」，不再保留 ✅。
+
+证据表（未实测/待重测不得计入验收）：
 
 | Provider | 全量建立镜像 | 增量：改期 | 增量：取消 | 增量：完成 | 游标失效重建 | 物删除 | DST 缺口 | 秋季重复 | 全天跨时区 |
 |---|---|---|---|---|---|---|---|---|---|
-| Google Calendar | ✅ 25 条(1) | ✅ 次日 15:00(3) | ✅ 增量删除(3) | ⚠️ 不支持 VTODO(4) | ✅ 重建 id 集一致(2) | ✅ 物理删除(3) | ✅ 接受分支①(5) | ✅ 同一 UTC(6) | ✅ DATE 不漂移(7) |
-| Microsoft Graph | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 |
+| Google Calendar | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) |
+| Microsoft Graph | ✅ 7 条(2) | ✅ 次日 15:00(2) | ✅ 增量删除(2) | ⚠️ 不支持 VTODO(2) | ✅ 重建 7 条一致(2) | ✅ 物理删除(2) | ✅ 接受分支①(2) | ✅ 同一 UTC(2) | ✅ DATE 不漂移(2) |
 | CalDAV | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 |
 
-(1) 2026-12-04 真机：Google Calendar `shiningray.nirvana@gmail.com`（主日历），`SEBAS_LIVE_STAGE=baseline`，
-`crystal spec -e "真机 round-trip（M6.4-WP1 #86）"` 一次进程跑 8 例 → `8 examples / 0 failures /
-1 pending`（pending 的是 after-mutation），证据 `tmp/live-calendar/google-baseline.json`：
-`report_status=synced`、`mode=full`、镜像 25 条资源、`upserted=25`、游标前推、原文 sha256 与库内自洽。
+(1) **Google：原有证据跨集合，已全部作废，现为零证据。** 逐文件核对当时 `tmp/live-calendar/google-*.json`：
 
-> 口径说明：这里 25 条是**新建镜像首轮完整同步**的结果；早期一次同名用例记录过 119 条，
-> 那是旧镜像历次增量累积后的规模，两者不是同一口径，不可直接对比。
+| 证据文件 | `collection_id` | 资源数 |
+|---|---|---|
+| `google-baseline.json` | `48istohm5h38acq0ppuucacuk4@group.calendar.google.com` | 30 |
+| `google-incremental.json` | 同上 | 30 |
+| `google-rebuild.json` | 同上 | 30 |
+| `google-dst-gap.json` | 同上 | 30 |
+| `google-capabilities.json` | 同上 | — |
+| `google-after-mutation.json` | `shiningray.nirvana@gmail.com` | 23 |
+| `google-cancel-verdict.json` / `google-todo-verdict.json` | 后者为 `shiningray.nirvana@gmail.com` | — |
+| `google-fall-back.json` / `google-all-day.json` / `google-dst-gap-branch.json` | 无 `collection_id`（分支载荷当时未写该字段） | — |
 
-(2) 同批 `mode=full` 重建：清游标后全量重建的 id 集与基线逐条相等，且游标重新前推。
-增量路径本身：`google-incremental.json` 为 `mode=delta`、`status=synced`、`upserted=0`、
-基线 id 集无缺失。同日另有一次 delta 轮询返回 `status=unknown`（未记错误码），随后两轮均
-`synced`，引擎按 fail-closed 不前进游标，属可恢复抖动，照实记录不掩盖。
-(3) 夹具 `sebas-live-*` 由 `tools/live_calendar_fixtures.rb` 导入（6 个 VEVENT），
-`mutate --apply` 改远端后再跑 `SEBAS_LIVE_STAGE=after-mutation` 的单例
-（`crystal spec -e "改期/取消/完成/物删除"` → `1 example / 0 failures / 0 pending`）。
-首次对账轮（2026-12-04T04:33Z）记录 `mode=delta`、`status=synced`、`upserted=1`、`deleted=2`、
-镜像 23 条；为验证用例可重跑又跑了一轮，改动已被上一轮吃掉，`upserted=0`、`deleted=0`，
-证据文件保留最后一轮。
-- 改期：`sebas-live-move` 的 `start_at` 从基线 `2026-12-11T10:00:00+08:00` 变为
-  `2026-12-12T15:00:00+08:00`，与基线不同即证增量把远端改动带了回来；
-- 物删除：`sebas-live-delete` 在镜像里不再有 live 实例；
-- 取消：Google 适配器把 `cancelled` 当删除处理，镜像里不再有 `sebas-live-cancel`，
-  `google-cancel-verdict.json` 记 `branch=removed_by_delta`。
-  该形态与「保留原文 `STATUS:CANCELLED`」并列合法，判读口径见手册 §3；
-  取消项不靠「本轮 `deleted ≥ 1`」判定（重跑必为 0），只断言没有存活实例。
-(4) **完成项判 unsupported**：`src/orchestration/calendar/google_calendar_adapter.cr` 的能力矩阵
-硬编码 `vtodo_read_mirror: unsupported`（Google 日历 API 不含 VTODO，待办走 Tasks），
-真机实测 `google-capabilities.json` 与该声明一致。装置不再要求造 VTODO 夹具，改为断言
-镜像里没有 TODO 被冒充成事件，并落 `google-todo-verdict.json`（`verdict=unsupported`）。
-VTODO 完成对账在 Graph / CalDAV 两家再验。
-(5) DST 缺口：夹具 `sebas-live-dst-gap` 用显式偏移 `2026-03-08T02:30:00-05:00`
-（America/New_York），Google 归一后返回 `07:30Z`，引擎记
-`start_at=2026-03-08T07:30:00Z`、`wall_start=2026-03-08T03:30:00`、`ambiguous_local_time=false`，
-走「接受分支①」（UTC 不漂移、无 ±1h 伪造），`google-dst-gap-branch.json` 记 `branch=accepted`。
-(6) 秋季重复：夹具 `2026-11-01T01:30:00-04:00` 两轮同步后
-`google-fall-back.json` 为 `start_at=2026-11-01T05:30:00Z`、`ambiguous_local_time=true`，
-两轮映射到同一 UTC 瞬时。
-(7) 全天：date-only `2026-12-20`，镜像 `all_day=true`、`wall_start=2026-12-20`、`start_at` 为空，
-跨时区不漂移（`google-all-day.json`）。
+基线组（30 条，BitRabbit 日历）与 after-mutation（23 条，主日历）的快照互不相干，
+「改期/取消/物删除经增量回流」从未在同一集合上被证明。先前本表写的「25 条」「119 条」两个数字
+也都与现存证据文件不符（实际分别为 30 条与不存在该轮），一并作废。
+这批文件已移到 `tmp/live-calendar/invalid/`（不进报告口径），Google 行的证据数回到 0。
+重测要求：固定单一 `SEBAS_LIVE_COLLECTION`，删除 `<provider>-mirror.db*` 与旧证据后一次跑完
+baseline → mutate → after-mutation → 三条时间边界，再由 `tools/live_calendar_report.rb` 出表。
+重测需要新签发的 OAuth token（`https://www.googleapis.com/auth/calendar`，约 1 小时有效）。
 
-**能力矩阵（Google，11 格实测）**：`vevent_read_mirror=supported`、`vtodo_read_mirror=unsupported`、
+(2) **Microsoft Graph：单一集合的完整一轮，2026-12-04T06:52–06:53Z 重跑。**
+全部 `graph-*.json` 来自 `AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AC-idb3Ko0E_SLtauVjqn4QAAAA9hmwAA`
+（`/me/calendars` 的 Primary，`canEdit=true`），且分支类载荷自本次起都带 `provider` +
+`collection_id`，报告不再把它们记成「缺失」：
+baseline `full/synced` 7 条 `upserted=7`、incremental `delta/synced` 7 条 `upserted=0`、
+after-mutation `delta/synced` 5 条（`upserted=1`、`deleted=2`）、rebuild `full` 7 条、
+dst-gap `delta` 7 条、`dst-gap-branch` 接受分支（`start_at=2026-03-08T07:30:00Z`）、
+`fall-back`（`2026-11-01T05:30:00Z`、`ambiguous_local_time=true`）、
+`all-day`（`wall_start=2026-12-20`、`start_at` 空）。
+改期目标 `2026-12-12T15:00:00`（原时区）；取消走 `POST /events/{id}/cancel`（202 → 事件随即不可见，
+`graph-cancel-verdict.json` 记 `branch=removed_by_delta`）；物删除 `204`。
+完成项按 `vtodo_read_mirror=unsupported` 记矩阵并落 `graph-todo-verdict.json`。
+**复核要求**：两处适配器改动（见下）仍需独立确认，且本门禁文档的作者与改动者是同一人，
+按验收分离原则，Graph 这一行的 ✅ 需由独立核验方复核后才算终局。
+
+**真机暴露的产品缺陷（2026-12-04，已修 + 有可证伪回归）**
+
+1. `calendarView/delta` 不接受 `$top`。Graph 直接回 `400 ErrorInvalidUrlQuery`：
+   「The '$top' parameter is not supported with change tracking over the 'CalendarView'
+   resource as page size cannot be guaranteed」，页大小只能走 `Prefer: odata.maxpagesize`。
+   修法：`src/orchestration/calendar/microsoft_graph_adapter.cr` 的
+   `build_calendar_view_delta_url` 去掉 `$top`，新增 `calendar_view_prefer_headers`
+   （与 `IdType="ImmutableId"` 合并在同一条 `Prefer` 头）。
+   回归：`microsoft_graph_adapter_spec.cr` 的「expresses calendarView page size via
+   Prefer: odata.maxpagesize, never `$top`」，移除修复后即红。
+2. `@odata.deltaLink` 用 OData 键字面量描述集合
+   （`/v1.0/me/calendars('AAkALg…')/calendarView/delta`），而构造请求用路径段形式，
+   导致 `odata_link_scope_mismatch` 把合法链接判成越界。
+   修法：`assert_path_within_prefix!` 先经 `expand_odata_key_path` 把 `('字面量')` 归一成
+   `/字面量` 再比前缀；字面量含 `/` 直接判 `invalid_odata_link`。
+   回归：同一 spec 的「accepts OData key-literal deltaLink … but still rejects links pointing
+   at another collection」同时断言「指向别的集合仍被拒（`odata_link_scope_mismatch`，零请求外发）」
+   与「字面量塞路径分隔符被拒」，证明不是放宽前缀。
+
+**能力矩阵（11 格）**：Google 一列现为「未实测」（原值随跨集合证据作废）；
+Graph `AAkALg…9hmwAA` 实测：`vevent_read_mirror=supported`、`vtodo_read_mirror=unsupported`、
 `valarm_preserve=supported`、`recurrence_master_and_exception=supported`、
 `recurrence_lossless_cross_platform=unclaimed`、`incremental_cursor=supported`、
 `conditional_write_probe=supported`、`server_rewrite_zero_diff=unclaimed`、
 `bidirectional_full_sync=unsupported`、`change_push_hint=supported`、
-`push_as_complete_changelog=unsupported`（证据 `tmp/live-calendar/google-capabilities.json`）。
-其中 `conditional_write_probe` 由集合的 `accessRole` 推出：`owner`/`writer` → `supported`，
-订阅型只读日历（如公共节假日）→ `unsupported`。装置默认挑可写集合
-（`spec/orchestration/calendar/live_round_trip_spec.cr` 的 `pick_collection`），
-因此不经 `SEBAS_LIVE_COLLECTION` 指定时也不会误选只读订阅而把这一格记成 `unsupported`。
+`push_as_complete_changelog=unsupported`。
+`conditional_write_probe` 由集合的 `accessRole`（Google）或 `canEdit`（Graph）推出：
+可写集合 → `supported`，只读订阅 → `unsupported`，故矩阵值随所选集合变化，
+引用时必须连同集合 id 一起记。
 
 **链路事实（写进手册不掩盖）**：本机到 `www.googleapis.com` 的 TLS 握手间歇被重置，
 实测 `curl` 连发 5 次有 2 次返回 `000`。装置对**只读 GET** 做退避重试（6 次），
@@ -122,7 +144,7 @@ VTODO 完成对账在 Graph / CalDAV 两家再验。
 
 「至少两 provider 真机全绿」按 [wbs/m6-calendar-mirror.md](../plan/wbs/m6-calendar-mirror.md)
 M6.4-WP1 的口径裁断：回放不计入；CalDAV 可顺延 v0.4.1，但 Google + Graph 两家必须真机全绿。
-当前只完成 Google 一家，故 **不发 v0.4.0**。
+当前两家都无「单一集合、未被后续改动污染」的完整证据，故 **不发 v0.4.0**。
 
 ### 4. M6.5 对话式 TUI = 全链路通过 ✅（见下节证据）
 

@@ -42,6 +42,10 @@ module LiveCalendar
   # 全天跨时区：Asia/Shanghai 建档的 DATE 值在 America/Los_Angeles 读取不得漂移
   ALL_DAY_DATE = "2026-12-20"
 
+  # Graph 的 calendarView/delta 要求显式时间窗；夹具全部落在这一年里
+  GRAPH_WINDOW_START = "2026-01-01T00:00:00Z"
+  GRAPH_WINDOW_END   = "2027-01-01T00:00:00Z"
+
   record InstanceRow,
     resource_id : String,
     uid : String?,
@@ -55,12 +59,24 @@ module LiveCalendar
 
   def provider : String?
     value = ENV["SEBAS_LIVE_PROVIDER"]?.try(&.strip.downcase)
-    value.nil? || value.empty? ? nil : value
+    return if value.nil? || value.empty?
+    # Microsoft Graph 适配器自报的 provider 名是 "microsoft"；装置对外的口径统一叫 graph
+    # （证据文件名、报告工具、门禁表都用 google|graph|caldav 三家）。
+    value == "microsoft" ? "graph" : value
   end
 
   # 已经过 skip_reason 校验，后续一律用这个非空入口
   def provider! : String
     provider || raise "SEBAS_LIVE_PROVIDER 未设置"
+  end
+
+  # 落库/查库用的 provider 标识，必须与适配器 `provider` 返回值逐字一致，
+  # 否则镜像写进去的 (provider, account_id) 与装置查询用的键对不上，读回全空。
+  def store_provider : String
+    case provider!
+    when "graph" then "microsoft"
+    else              provider!
+    end
   end
 
   def account : String
@@ -127,6 +143,10 @@ module LiveCalendar
       Cal::MicrosoftGraphAdapter.new(
         bearer_token: ENV["SEBAS_LIVE_TOKEN"],
         mailbox: env_value("SEBAS_LIVE_MAILBOX") || "me",
+        # To Do 列表要 Tasks.Read scope；Graph Explorer 默认发的 token 往往只有
+        # Calendars.Read，此时 `/me/todo/lists` 恒 401，会让整个 list_collections 抛出。
+        # 授权了 To Do 就把 SEBAS_LIVE_INCLUDE_TODO 置 true。
+        include_todo: env_value("SEBAS_LIVE_INCLUDE_TODO") == "true",
         transport: transport
       )
     when "caldav"
@@ -172,7 +192,7 @@ module LiveCalendar
       "SELECT resource_id, uid, kind, all_day, start_at, wall_start, wall_tz, " \
       "ambiguous_local_time, todo_state FROM external_mirror_instances " \
       "WHERE provider = ? AND account_id = ? AND deleted_at IS NULL ORDER BY resource_id, uid",
-      provider!, account,
+      store_provider, account,
       as: {String, String?, String, Int64, String?, String?, String?, Int64, String?}
     )
     rows.map do |(resource_id, uid, kind, all_day, start_at, wall_start, wall_tz, ambiguous, todo_state)|
@@ -194,7 +214,7 @@ module LiveCalendar
     store.db.query_all(
       "SELECT resource_id FROM external_mirror_resources " \
       "WHERE provider = ? AND account_id = ? AND deleted_at IS NULL ORDER BY resource_id",
-      provider!, account,
+      store_provider, account,
       as: String
     )
   end
@@ -203,19 +223,47 @@ module LiveCalendar
     rows.select { |row| row.uid == uid }
   end
 
+  # Graph 不接受调用方指定 iCalUId，服务端重新生成，只有 subject 保留标记名；
+  # `tools/live_calendar_fixtures.rb` 因此把「标记名 → 服务端 UID」写进证据目录。
+  # Google 的 UID 就是标记名本身，所以映射缺失时回落成标记名（对 Google 无影响）。
+  def uid_map : Hash(String, String)
+    path = evidence_dir / "#{provider}-uid-map.json"
+    return {} of String => String unless File.exists?(path)
+
+    JSON.parse(File.read(path)).as_h.transform_values(&.as_s)
+  rescue JSON::ParseException
+    {} of String => String
+  end
+
+  def resolve_uid(marker : String) : String
+    uid_map[marker]? || marker
+  end
+
   # 只读镜像不改写远端：取消只体现为原文里保留 STATUS:CANCELLED
   def raw_has_status_cancelled?(store : LiveStore, collection_id : String, resource_id : String) : Bool
-    raw = store.replay_external_raw(provider!, account, collection_id, resource_id)
+    raw = store.replay_external_raw(store_provider, account, collection_id, resource_id)
     text = raw.raw_payload.upcase
     text.includes?("CANCELLED") || text.includes?("STATUS:CANCELED")
+  end
+
+  # Graph 的日历同步是 calendarView/delta：必须声明完整时间窗（§5.1），
+  # 窗口任一端变化都算新作用域、旧 deltaLink 失效。其它 provider 用不透明作用域即可。
+  # 夹具落在 2026-03-08 ~ 2026-12-20，所以时间窗取 2026-01-01 ~ 2027-01-01。
+  def scope_for(adapter : Cal::ReadOnlyCalendarAdapter,
+                collection : Cal::CollectionDescriptor) : Cal::SyncScope
+    case adapter
+    when Cal::MicrosoftGraphAdapter
+      adapter.calendar_view_scope(collection.collection_id, GRAPH_WINDOW_START, GRAPH_WINDOW_END)
+    else
+      Cal::SyncScope.new("#{provider}:#{collection.collection_id}")
+    end
   end
 
   # 单集合全量+增量一轮，返回证据摘要（不含正文）
   def run_round(store : LiveStore, adapter : Cal::ReadOnlyCalendarAdapter,
                 collection : Cal::CollectionDescriptor) : String
     engine = Cal::SyncEngine.new(store)
-    scope = Cal::SyncScope.new("#{provider}:#{collection.collection_id}")
-    report = engine.sync_collection(adapter, collection, scope)
+    report = engine.sync_collection(adapter, collection, scope_for(adapter, collection))
     JSON.build do |json|
       json.object do
         json.field "provider", provider
@@ -335,7 +383,7 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
 
       # 原文留存：任取一条资源，sha256 必须与留存原文自洽
       resource_id = snapshot["resources"].as_a.first.as_s
-      raw = store.replay_external_raw(LiveCalendar.provider!, LiveCalendar.account,
+      raw = store.replay_external_raw(LiveCalendar.store_provider, LiveCalendar.account,
         collection.collection_id, resource_id)
       raw.raw_payload.empty?.should be_false
       raw.raw_sha256.should eq(::Digest::SHA256.hexdigest(raw.raw_payload))
@@ -422,29 +470,29 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
       rows = LiveCalendar.instances(store)
 
       # 改期：同一 UID 的 start_at 必须变化（证明增量把远端改动带了回来）
-      moved = live_require LiveCalendar.instances_by_uid(rows, LiveCalendar::MOVE_UID).first?,
+      moved = live_require LiveCalendar.instances_by_uid(rows, LiveCalendar.resolve_uid(LiveCalendar::MOVE_UID)).first?,
         "基线里没有 #{LiveCalendar::MOVE_UID}：先在日历里建好再跑 baseline"
-      old_start = live_require LiveCalendar.baseline_start(baseline, LiveCalendar::MOVE_UID),
+      old_start = live_require LiveCalendar.baseline_start(baseline, LiveCalendar.resolve_uid(LiveCalendar::MOVE_UID)),
         "基线缺 #{LiveCalendar::MOVE_UID} 的 start_at，重跑 baseline"
       moved.start_at.should_not eq(old_start)
 
       # 物删除：远端物理删除后本地不得再有 live 实例
-      rows.select { |row| row.uid == LiveCalendar::DELETE_UID }.empty?.should be_true
+      rows.select { |row| row.uid == LiveCalendar.resolve_uid(LiveCalendar::DELETE_UID) }.empty?.should be_true
 
       # 取消：远端把事件置 cancelled 后，适配器可以保留原文（STATUS:CANCELLED），
       # 也可以按「已删除」处理；两种形态都必须被增量对账吃掉，
       # 不允许留下一颗仍然 confirmed 的幽灵实例。
-      cancel_rows = LiveCalendar.instances_by_uid(rows, LiveCalendar::CANCEL_UID)
+      cancel_rows = LiveCalendar.instances_by_uid(rows, LiveCalendar.resolve_uid(LiveCalendar::CANCEL_UID))
       cancel_resource = cancel_rows.first?.try(&.resource_id)
       if cancel_resource.nil?
         # 镜像里没有这一行了：Google 适配器把 cancelled 事件当删除处理。
         # 断言可重跑：本轮 deleted 只反映「这次新吃掉几条」，重跑时为 0，
         # 因此这里只记录计数而不把它当通过条件；通过条件是「不再有存活实例」。
         deleted = LiveCalendar.read_evidence("after-mutation").try(&.["deleted"]?).try(&.as_i?) || 0
-        LiveCalendar.write_evidence("cancel-verdict", %({"branch":"removed_by_delta","deleted_this_round":#{deleted}}))
+        LiveCalendar.write_evidence("cancel-verdict", %({"provider":#{LiveCalendar.provider.to_json},"collection_id":#{collection.collection_id.to_json},"branch":"removed_by_delta","deleted_this_round":#{deleted}}))
       else
         LiveCalendar.raw_has_status_cancelled?(store, collection.collection_id, cancel_resource.to_s).should be_true
-        LiveCalendar.write_evidence("cancel-verdict", %({"branch":"kept_cancelled_raw"}))
+        LiveCalendar.write_evidence("cancel-verdict", %({"provider":#{LiveCalendar.provider.to_json},"collection_id":#{collection.collection_id.to_json},"branch":"kept_cancelled_raw"}))
       end
 
       # 完成：provider 支持 VTODO 时，todo_state 必须落 completed；
@@ -452,11 +500,11 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
       # 此时不得凭空造完成项，改为断言镜像里没有任何 TODO 实例被冒充成事件。
       capabilities = adapter.probe_capabilities(collection)
       if capabilities.vtodo_read_mirror.to_wire == "supported"
-        completed = LiveCalendar.instances_by_uid(rows, LiveCalendar::COMPLETE_UID)
+        completed = LiveCalendar.instances_by_uid(rows, LiveCalendar.resolve_uid(LiveCalendar::COMPLETE_UID))
         live_pending "基线里没有 #{LiveCalendar::COMPLETE_UID}（VTODO）：先建好并标记完成再跑" if completed.empty?
         completed.compact_map(&.todo_state).map(&.downcase).includes?("completed").should be_true
       else
-        rows.select { |row| row.uid == LiveCalendar::COMPLETE_UID }.should be_empty
+        rows.select { |row| row.uid == LiveCalendar.resolve_uid(LiveCalendar::COMPLETE_UID) }.should be_empty
         LiveCalendar.write_todo_verdict(collection, "unsupported", "provider 不暴露 VTODO，完成项按 unsupported 记矩阵")
       end
     ensure
@@ -474,7 +522,7 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
     begin
       collection = LiveCalendar.pick_collection!(adapter)
       # 主动清游标：等价于 provider 返回 410 后的重建路径
-      store.clear_collection_cursor!(LiveCalendar.provider!, LiveCalendar.account, collection.collection_id)
+      store.clear_collection_cursor!(LiveCalendar.store_provider, LiveCalendar.account, collection.collection_id)
       payload = LiveCalendar.run_round(store, adapter, collection)
       LiveCalendar.write_evidence("rebuild", payload)
 
@@ -485,7 +533,7 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
       actual_ids.sort!
       actual_ids.should eq(expected_ids)
       # 重建后游标必须重新前推（否则下一轮又全量）
-      store.external_collection(LiveCalendar.provider!, LiveCalendar.account,
+      store.external_collection(LiveCalendar.store_provider, LiveCalendar.account,
         collection.collection_id).cursor_value.should_not be_nil
     ensure
       store.close
@@ -501,12 +549,12 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
       collection = LiveCalendar.pick_collection!(adapter)
       LiveCalendar.write_evidence("dst-gap", LiveCalendar.run_round(store, adapter, collection))
 
-      rows = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar::DST_GAP_UID)
+      rows = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar.resolve_uid(LiveCalendar::DST_GAP_UID))
       if rows.empty?
         # 拒绝分支：provider 不接受该本地时间，本地不得留半条镜像
         rows.empty?.should be_true
         LiveCalendar.write_evidence("dst-gap-branch",
-          %({"branch":"rejected","detail":"provider 未返回该 UID；原始拒绝响应由验收人从 provider 日志抄入门禁表"}))
+          %({"provider":#{LiveCalendar.provider.to_json},"collection_id":#{collection.collection_id.to_json},"branch":"rejected","detail":"provider 未返回该 UID；原始拒绝响应由验收人从 provider 日志抄入门禁表"}))
       else
         # 接受分支只有两种合法形态：
         #   a) provider 归一到 03:30 EDT（同一瞬时 07:30Z）——断言 UTC 不漂移；
@@ -520,7 +568,7 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
           row.ambiguous.should be_true
         end
         LiveCalendar.write_evidence("dst-gap-branch",
-          %({"branch":"accepted","start_at":#{row.start_at.to_json},"wall_start":#{row.wall_start.to_json},"wall_tz":#{row.wall_tz.to_json},"ambiguous_local_time":#{row.ambiguous}}))
+          %({"provider":#{LiveCalendar.provider.to_json},"collection_id":#{collection.collection_id.to_json},"branch":"accepted","start_at":#{row.start_at.to_json},"wall_start":#{row.wall_start.to_json},"wall_tz":#{row.wall_tz.to_json},"ambiguous_local_time":#{row.ambiguous}}))
       end
     ensure
       store.close
@@ -535,16 +583,16 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
     begin
       collection = LiveCalendar.pick_collection!(adapter)
       LiveCalendar.run_round(store, adapter, collection)
-      first = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar::FALL_BACK_UID)
+      first = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar.resolve_uid(LiveCalendar::FALL_BACK_UID))
       live_pending "日历里没有 #{LiveCalendar::FALL_BACK_UID}（2026-11-01 01:30 America/New_York）" if first.empty?
 
       LiveCalendar.run_round(store, adapter, collection)
-      second = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar::FALL_BACK_UID)
+      second = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar.resolve_uid(LiveCalendar::FALL_BACK_UID))
       second.size.should eq(first.size)
       second.first.start_at.should eq(first.first.start_at)
       LiveCalendar::FALL_BACK_UTC.includes?(second.first.start_at).should be_true
       LiveCalendar.write_evidence("fall-back",
-        %({"start_at":#{second.first.start_at.to_json},"ambiguous_local_time":#{second.first.ambiguous}}))
+        %({"provider":#{LiveCalendar.provider.to_json},"collection_id":#{collection.collection_id.to_json},"start_at":#{second.first.start_at.to_json},"ambiguous_local_time":#{second.first.ambiguous}}))
     ensure
       store.close
     end
@@ -558,7 +606,7 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
     begin
       collection = LiveCalendar.pick_collection!(adapter)
       LiveCalendar.run_round(store, adapter, collection)
-      rows = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar::ALL_DAY_UID)
+      rows = LiveCalendar.instances_by_uid(LiveCalendar.instances(store), LiveCalendar.resolve_uid(LiveCalendar::ALL_DAY_UID))
       live_pending "日历里没有 #{LiveCalendar::ALL_DAY_UID}（全天 #{LiveCalendar::ALL_DAY_DATE}，Asia/Shanghai 建档）" if rows.empty?
 
       row = rows.first
@@ -566,7 +614,7 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
       # DATE 值必须保持 2026-12-20：既不能因时区换算变成 12-19，也不能变成带时刻的值
       row.wall_start.to_s.starts_with?(LiveCalendar::ALL_DAY_DATE).should be_true
       LiveCalendar.write_evidence("all-day",
-        %({"wall_start":#{row.wall_start.to_json},"wall_tz":#{row.wall_tz.to_json},"all_day":#{row.all_day}}))
+        %({"provider":#{LiveCalendar.provider.to_json},"collection_id":#{collection.collection_id.to_json},"wall_start":#{row.wall_start.to_json},"wall_tz":#{row.wall_tz.to_json},"all_day":#{row.all_day}}))
     ensure
       store.close
     end
