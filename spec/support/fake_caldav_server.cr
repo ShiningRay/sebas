@@ -58,6 +58,7 @@ class FakeCalDavServer
   @delay : Time::Span?
   @suppress_query_data = false
   @force_head_ok = false
+  @boom_next = false
 
   def initialize(home_path : String = "/dav/alice/")
     @home_path = home_path
@@ -163,10 +164,16 @@ class FakeCalDavServer
   end
 
   # 「断连」：Crystal 的 HTTP::Server 不暴露单条连接的句柄，无法精确 reset 某条 socket。
-  # 这里语义化为「关掉监听」——之后的新连接会被拒绝（客户端看到 connection refused），
-  # 在途请求随监听关闭一起失效。想验证的只是「客户端把连接层失败映射成 network_error」。
+  # 这里语义化为「关掉监听」——之后的新连接会被拒绝（客户端看到 connection refused）。
+  # 注意 Crystal 的 `HTTP::Server#close` 是 graceful 的（处理完已接受的请求、不再接受新连接），
+  # 所以「在途请求」不会被这次调用打断；测试验证的只是「客户端把新连接失败映射成 network_error」。
   def drop_connections : Nil
     close
+  end
+
+  # 让下一次请求在 handler 里抛错，用于验证 `responded` 在异常路径上仍记录真实状态码（500）。
+  def boom_next_request : Nil
+    @mutex.synchronize { @boom_next = true }
   end
 
   def delay_response(span : Time::Span) : Nil
@@ -227,8 +234,17 @@ class FakeCalDavServer
 
     delay = @mutex.synchronize { @delay }
     sleep delay if delay
+    boom = @mutex.synchronize do
+      pending = @boom_next
+      @boom_next = false
+      pending
+    end
 
+    # handler 抛异常时，Crystal 的 server 在 handler 返回之后才把响应置 500，
+    # 所以 status_code 必须在 rescue 里显式记 500，否则 `responded` 会撒谎说 200。
+    status = 200
     begin
+      raise "fake caldav server: 注入的 handler 异常" if boom
       case request.method
       when "PROPFIND" then propfind(context)
       when "REPORT"   then report(context, body || "")
@@ -236,8 +252,11 @@ class FakeCalDavServer
       else
         context.response.status_code = 405
       end
-    ensure
       status = context.response.status_code
+    rescue ex
+      status = 500
+      raise ex
+    ensure
       @mutex.synchronize do
         @statuses << ResponseRecord.new(method: request.method, path: request.path, status: status)
       end
@@ -369,9 +388,11 @@ class FakeCalDavServer
       {
         expired_token,
         # 过期令牌也属于「不被接受」，但两条分支必须互斥且都能单独触达：
-        # 先判 410，再把「被吊销 / 未知 / 伪造 / 未来版本」统统归到 403 valid-sync-token
+        # 先判 410，再把「被吊销 / 未知 / 伪造 / 负版本 / 未来版本」统统归到 403 valid-sync-token
         # （提案 §4 要求未知 token 回 403 或 410，这里统一取 403）。
-        !expired_token && (@invalidated.includes?(raw_token) || version.nil? || version > @version),
+        # 注意：令牌未做集合作用域（跨集合 token 仍被接受），这一点在 spec 的「未覆盖」里写明。
+        !expired_token && (@invalidated.includes?(raw_token) || version.nil? || version < 0 ||
+          version > @version),
         collect_changes(calendar.href, version || -1),
         token_for(@version),
       }

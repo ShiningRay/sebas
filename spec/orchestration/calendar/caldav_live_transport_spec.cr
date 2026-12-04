@@ -281,6 +281,15 @@ describe "CalDAV L3 真传输（M6.8-WP2 #529）" do
       timed_out.code.should eq("network_error")
       server.delay_response(Time::Span.zero)
 
+      # 服务端 handler 抛异常时：客户端拿到 500（**有响应**，不是断连），
+      # 而 `responded` 必须记真实状态码 500，不能因为 ensure 读到默认 200 而撒谎。
+      server.boom_next_request
+      boom = expect_raises(::Sebas::Orchestration::Calendar::UnknownSyncError) do
+        adapter.list_collections("acct-alice")
+      end
+      boom.code.should eq("http_500")
+      server.responded.last.status.should eq(500)
+
       # 断连（#529 契约里的 `drop_connections`）：关掉监听后连接被拒，
       # 客户端应映射成 network_error。注意 500 是服务端「有响应」，不算断连。
       server.drop_connections
