@@ -107,7 +107,15 @@ module E2E
       raise ConfigError.new("#{key}.enabled 缺失") unless enabled_any
       enabled = enabled_any.as_bool? || raise ConfigError.new("#{key}.enabled 必须是 true/false")
 
-      allow_write = mapping["allow_write"]?.try(&.as_bool?) || false
+      # 与 bin/run:159 同口径：写了 allow_write 就必须是布尔，别让「写成字符串」
+      # 在 Crystal 侧被静默当成 false、在 Ruby 侧却报错（两侧行为要一致）。
+      allow_write_any = mapping["allow_write"]?
+      allow_write =
+        if allow_write_any
+          allow_write_any.as_bool? || raise ConfigError.new("#{key}.allow_write 必须是 true/false")
+        else
+          false
+        end
       values = {} of String => String
       mapping.each do |field, value|
         name = field.as_s

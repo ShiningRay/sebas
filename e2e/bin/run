@@ -22,11 +22,21 @@ require "fileutils"
 require "tmpdir"
 
 module E2E
-  REPO_ROOT = File.expand_path("..", __dir__)
+  # __dir__ 是 <repo>/e2e/bin，仓库根在**上两级**。少一级会让默认配置、用例目录、
+  # 默认报告目录整体落到 <repo>/e2e/e2e/ 下；而 relative() 只要按错误前缀裁剪，
+  # 控制台显示又恰好像是对的，所以这里同时用 assert 拦住回归（见下方 sanity check）。
+  REPO_ROOT = File.expand_path("../..", __dir__)
   DEFAULT_CONFIG = File.join(REPO_ROOT, "e2e", "config.local.yaml")
   EXAMPLE_CONFIG = File.join(REPO_ROOT, "e2e", "config.example.yaml")
   CASES_DIR = File.join(REPO_ROOT, "e2e", "cases")
   DEFAULT_REPORT_DIR = File.join(REPO_ROOT, "e2e", "reports")
+
+  # 自检：定位错了就当场炸，不要等到「配置不存在」「用例未交付」这类下游症状上
+  # 被误读成用户的配置问题（#545 核验 B1 就是这么被掩盖的）。
+  unless File.file?(File.join(REPO_ROOT, "e2e", "config.example.yaml"))
+    raise "e2e/bin/run 无法定位仓库根：REPO_ROOT=#{REPO_ROOT}，" \
+          "在其下找不到 e2e/config.example.yaml（入口文件相对路径约定被破坏）"
+  end
 
   # provider 在配置里的键 → 用例 tag（配置用 microsoft，tag 用 graph，见提案 §5）
   TAGS = { "caldav" => "caldav", "google" => "google", "microsoft" => "graph" }.freeze
@@ -47,6 +57,27 @@ module E2E
   }.freeze
 
   SCOPE_MARKERS = %w[e2e test].freeze
+
+  # 环境变量名的形状：`*_env` 字段只写名字，不写值（提案 §4）。
+  ENV_NAME = /\A[A-Z][A-Z0-9_]*\z/
+
+  # 与 e2e/config.example.yaml 保持一致的推荐名（模板改了这里也要改）。
+  ENV_NAME_HINTS = {
+    "caldav" => {
+      "username_env" => "SEBAS_E2E_CALDAV_USER",
+      "password_env" => "SEBAS_E2E_CALDAV_PASS",
+    },
+    "google" => {
+      "client_id_env" => "SEBAS_E2E_GOOGLE_CLIENT_ID",
+      "client_secret_env" => "SEBAS_E2E_GOOGLE_CLIENT_SECRET",
+      "refresh_token_env" => "SEBAS_E2E_GOOGLE_REFRESH_TOKEN",
+    },
+    "microsoft" => {
+      "tenant_id_env" => "SEBAS_E2E_MS_TENANT_ID",
+      "client_id_env" => "SEBAS_E2E_MS_CLIENT_ID",
+      "client_secret_env" => "SEBAS_E2E_MS_CLIENT_SECRET",
+    },
+  }.freeze
 
   class ConfigError < StandardError; end
 
@@ -109,8 +140,12 @@ module E2E
           name = cfg[:values][field].to_s.strip
           if name.empty?
             errors << "#{key}.#{field} 缺失（应填环境变量的名字，例如 #{suggest_env_name(key, field)}）"
-          else
-            errors << "凭据环境变量 #{name} 未设置（#{key}.#{field} 指向它）" if ENV[name].to_s.empty?
+          elsif !ENV_NAME.match?(name)
+            # 不回显原值：它很可能就是凭据本身。
+            errors << "#{key}.#{field} 必须是环境变量名（形如 #{suggest_env_name(key, field)}）；" \
+                      "当前值不像变量名，请把凭据放进环境变量、这里只写变量名（提案 §4）"
+          elsif ENV[name].to_s.empty?
+            errors << "凭据环境变量 #{name} 未设置（#{key}.#{field} 指向它）"
           end
         end
         errors.concat(scope_errors(tag, cfg)) if cfg[:allow_write]
@@ -140,7 +175,7 @@ module E2E
     end
 
     def suggest_env_name(key, field)
-      "SEBAS_E2E_#{key.upcase}_#{field.sub(/_env\z/, '').upcase}"
+      ENV_NAME_HINTS.dig(key, field) || "SEBAS_E2E_#{key.upcase}_#{field.sub(/_env\z/, '').upcase}"
     end
 
     def normalize_provider(key, section)
@@ -172,12 +207,27 @@ module E2E
 
     def normalise_limits(section)
       section = {} unless section.is_a?(Hash)
-      {
-        max_api_calls: Integer(section.fetch("max_api_calls", 300)),
-        max_runtime_seconds: Integer(section.fetch("max_runtime_seconds", 300)),
+      limits = {
+        max_api_calls: positive_integer(section, "max_api_calls", 300),
+        max_runtime_seconds: positive_integer(section, "max_runtime_seconds", 300),
       }
-    rescue ArgumentError, TypeError
-      { max_api_calls: 300, max_runtime_seconds: 300 }
+      limits
+    end
+
+    # limits 必须是正整数：`max_runtime_seconds: -5` 会让 `Thread#join(-5)` 立刻返回，
+    # 于是每个用例都被当场 KILL 却拿不到 JUnit，历史上被误判成 PASS（核验 B2）。
+    def positive_integer(section, field, default)
+      return default unless section.key?(field)
+
+      raw = section.fetch(field)
+      value = begin
+        Integer(raw)
+      rescue ArgumentError, TypeError
+        raise ConfigError, "limits.#{field} 必须是整数，实际为 #{raw.inspect}"
+      end
+      raise ConfigError, "limits.#{field} 必须大于 0，实际为 #{value}" unless value.positive?
+
+      value
     end
   end
 
@@ -201,10 +251,19 @@ module E2E
       end
       config.warnings.each { |w| warn "警告：#{w}" }
 
-      selected = @only.empty? ? config.enabled_tags : (@only & config.enabled_tags)
-      missing_selection = @only - TAGS.values
-      unless missing_selection.empty?
-        return fail_config(["未知 provider：#{missing_selection.join(', ')}（可选：#{TAGS.values.join(', ')}）"])
+      requested = @only.map { |name| TAGS[name] || name }
+      unknown = requested - TAGS.values
+      unless unknown.empty?
+        return fail_config(["未知 provider：#{unknown.join(', ')}" \
+                            "（可选：#{TAGS.values.join(', ')}；也接受配置键 #{TAGS.keys.join(', ')}）"])
+      end
+
+      selected = requested.empty? ? config.enabled_tags : (requested & config.enabled_tags)
+      if !requested.empty? && selected.empty? && !config.all_disabled?
+        # 显式点了名却一个都没启用：这不是「空跑通过」，是配置与意图不一致（核验应修 1）。
+        enabled = config.enabled_tags
+        return fail_config(["选中的 provider 都没有启用：#{requested.join(', ')}；" \
+                            "当前 enabled 的是 #{enabled.empty? ? '（无）' : enabled.join(', ')}"])
       end
 
       problems = config.problems(selected)
@@ -219,7 +278,11 @@ module E2E
 
       return dry_run(config, selected) if @dry_run
 
-      execute(config, selected)
+      begin
+        execute(config, selected)
+      rescue ConfigError => e
+        fail_config([e.message])
+      end
     end
 
     private
@@ -274,17 +337,20 @@ module E2E
       duration_ms = ((Time.now - started) * 1000).round
 
       report = build_report(config, results, started, duration_ms)
-      write_report(report)
+      write_report(report) if @report_path
 
       results.each do |result|
-        puts format("%-6s cases=%-3d passed=%-3d failed=%-3d skipped=%-3d %s",
-                    result[:name], result[:cases], result[:passed], result[:failed], result[:skipped],
-                    result[:failed].positive? || result[:errors].positive? ? 'FAIL' : 'PASS')
+        puts format("%-6s cases=%-3d passed=%-3d failed=%-3d errors=%-3d skipped=%-3d %s",
+                    result[:name], result[:cases], result[:passed], result[:failed], result[:errors],
+                    result[:skipped], result[:ok] ? 'PASS' : 'FAIL')
         result[:messages].each { |msg| puts "  #{msg}" }
+        result[:notes].each { |note| puts "  #{note}" }
       end
 
-      exit_code = results.any? { |r| r[:failed].positive? || r[:errors].positive? } ? 1 : 0
-      puts "退出码：#{exit_code}（报告：#{relative(@report_path)}）" if @report_path
+      # 只有「JUnit 存在 + 进程成功 + 至少跑了一个 example + 无失败无错误」才算通过。
+      # 没跑成（编译失败 / 超时 / tag 不匹配 / 0 个用例）一律不是绿（核验 B2）。
+      exit_code = results.all? { |r| r[:ok] } ? 0 : 1
+      puts "退出码：#{exit_code}" + (@report_path ? "（报告：#{relative(@report_path)}）" : "")
       exit_code
     end
 
@@ -296,19 +362,37 @@ module E2E
       started = Time.now
       output, status = capture(cmd, timeout_seconds: config.limits[:max_runtime_seconds])
       duration_ms = ((Time.now - started) * 1000).round
+      junit_present = File.file?(junit_path)
       counts = parse_junit(junit_path)
+
+      notes = []
+      unless junit_present
+        notes << "[未产出 JUnit] 用例没有跑出结果：编译失败、被超时终止，或 spec 文件为空；" \
+                 "命令：crystal spec #{relative(case_path)} --tag #{tag}"
+      end
+      notes << "[进程退出码 #{status&.exitstatus.inspect}] #{cmd.join(' ')}" if status.nil? || !status.success?
+      if junit_present && counts[:cases].zero?
+        notes << "[0 个用例] --tag #{tag} 没有匹配任何 example：用例文件存在但没有对应 tag，" \
+                 "不能算通过（0 个用例不等于 0 个失败）"
+      end
+
+      ok = junit_present && status&.success? == true && counts[:cases].positive? &&
+           counts[:failed].zero? && counts[:errors].zero?
 
       {
         name: tag,
         enabled: true,
+        ok: ok,
+        junit: junit_present,
         cases: counts[:cases],
         passed: counts[:passed],
         failed: counts[:failed],
         errors: counts[:errors],
         skipped: counts[:skipped],
         duration_ms: duration_ms,
-        exit_status: status,
+        exit_status: status&.exitstatus,
         messages: output.lines.last(5).map(&:chomp).reject(&:empty?),
+        notes: notes,
       }
     ensure
       FileUtils.remove_entry(junit_dir) if junit_dir && File.directory?(junit_dir)
@@ -328,6 +412,9 @@ module E2E
         status = wait.value
       end
       [output, status]
+    rescue Errno::ENOENT
+      raise ConfigError, "找不到可执行文件 #{cmd.first.inspect}；装了 Crystal 就把它的 bin 目录加进 PATH，" \
+                         "或用 CRYSTAL_BIN 指到可执行文件"
     end
 
     def parse_junit(path)
@@ -356,17 +443,22 @@ module E2E
           {
             name: r[:name],
             enabled: true,
+            ok: r[:ok],
+            junit: r[:junit],
             cases: r[:cases],
             passed: r[:passed],
             failed: r[:failed],
             errors: r[:errors],
             skipped: r[:skipped],
+            exit_status: r[:exit_status],
             duration_ms: r[:duration_ms],
-            notes: [],
+            notes: r[:notes],
           }
         end,
-        redactions: %w[tokens credentials emails],
-        exit_code: results.any? { |r| r[:failed].positive? || r[:errors].positive? } ? 1 : 0,
+        # bin/run 的报告只有计数、路径与 harness 备注（不含 stdout/stderr）；
+        # 需要过滤日志的用例侧由 e2e/support/redact.cr 负责（README 已写清分工）。
+        redactions: %w[counts-only no-stdout],
+        exit_code: results.all? { |r| r[:ok] } ? 0 : 1,
         limits: config.limits,
       }
     end

@@ -31,25 +31,36 @@ export SEBAS_E2E_CALDAV_PASS=...
 ruby e2e/bin/run --provider caldav --report
 ```
 
-报告写到 `e2e/reports/`（gitignore），含 `schema: 1`、`git_rev`、逐 provider 的计数与 `exit_code`；
-不含 token、完整邮箱、事件标题原文。
+`--provider` 既接受 tag（`caldav` / `google` / `graph`），也接受配置键（`microsoft`）。
+不带 `--provider` 时跑所有 `enabled: true` 的 provider。
+
+**报告只在传 `--report` 时才写**（不传就不落盘）：默认路径
+`e2e/reports/e2e-<timestamp>.json`（gitignore），含 `schema: 1`、`git_rev`、逐 provider 的
+`ok`/`junit`/计数/`exit_status`/`notes` 与汇总 `exit_code`。
 
 ## 退出码（契约 §3）
 
 | 码 | 含义 | 典型原因 |
 |---|---|---|
-| `0` | 全部通过 | |
-| `1` | 有用例失败 | 断言红、远端错误 |
-| `2` | 配置错误 | 缺字段、凭据环境变量未设置、写作用域越界、用例文件未交付 |
+| `0` | 全部通过 | 每个 provider 都跑出了 example 且全绿 |
+| `1` | 有用例失败**或没跑成** | 断言红、远端错误、**编译失败**、**超时被 KILL**、**`--tag` 下 0 个 example** |
+| `2` | 配置错误 | 缺字段、凭据环境变量未设置、`*_env` 填了值而不是变量名、`limits` 非正整数、写作用域越界、用例文件未交付、点名了未启用的 provider、找不到 `crystal` 可执行文件 |
 | `3` | 一条都没启用 | 全是 `enabled: false`——**不能当绿** |
+
+「没跑成」与「跑了且过了」必须区分开：只有 **JUnit 存在 + 进程退出码 0 + 至少 1 个 example +
+无失败无错误** 才算 `0`，其余一律 `1`——否则编译失败、超时被杀、tag 打错都会被读成绿（#545 核验 B2）。
 
 ## 安全默认值
 
 - `allow_write: false` 是默认。写用例（建事件→读回→删除）必须显式开启。
 - 开启后仍要求写目标（CalDAV `collection_path` / Google `calendar_id` / Graph `mailbox`）
   含 `e2e` 或 `test` 字样，否则入口**拒绝启动**（退出码 2）。
+- `*_env` 字段必须是环境变量名（`/\A[A-Z][A-Z0-9_]*\z/`）；写成凭据本身会被判配置错误，
+  且错误消息**不回显该值**。
 - 清理用「先登记、后执行」：`E2E::Env.cleanup.register("删除 …") { … }`，断言失败也要走到。
-- 报告与日志统一过 `E2E::Redact`：token 打码、邮箱半遮、对象 id 只留 8 位哈希前缀。
+- 脱敏分工：Crystal 用例侧的报告/日志走 `E2E::Redact`（token 打码、邮箱半遮、对象 id 只留
+  8 位哈希前缀）；`bin/run` 产出的报告**只有计数、路径与 harness 备注，不含 stdout/stderr**，
+  因此不需要脱敏，也没有可泄漏的载荷。
 
 ## 和进程内 `*_e2e_spec.cr` 的区别
 
