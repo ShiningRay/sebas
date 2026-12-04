@@ -114,6 +114,12 @@ Fixture = Struct.new(:uid, :summary, :wall, :offset, :timezone, :duration, :all_
   def instant
     Time.parse("#{wall}#{offset}")
   end
+
+  # Google 的自由文本 `q=` 只索引 summary/description/location，不索引 iCalUID，
+  # 所以标记名必须出现在 summary 里，否则 list/cleanup 会静默返回 0 个。
+  def marked_summary
+    "#{uid_key} #{summary}"
+  end
 end
 
 def bearer_token
@@ -228,12 +234,12 @@ end
 
 def google_create(fixture)
   payload = if fixture.all_day?
-              { "iCalUID" => fixture.uid_key, "summary" => fixture.summary, "status" => "confirmed",
+              { "iCalUID" => fixture.uid_key, "summary" => fixture.marked_summary, "status" => "confirmed",
                 "start" => { "date" => fixture.wall },
                 "end"   => { "date" => (Date.parse(fixture.wall) + 1).strftime("%Y-%m-%d") } }
             else
               started = fixture.instant
-              { "iCalUID" => fixture.uid_key, "summary" => fixture.summary, "status" => "confirmed",
+              { "iCalUID" => fixture.uid_key, "summary" => fixture.marked_summary, "status" => "confirmed",
                 "start" => { "dateTime" => started.iso8601, "timeZone" => fixture.timezone },
                 "end"   => { "dateTime" => (started + fixture.duration).iso8601, "timeZone" => fixture.timezone } }
             end
@@ -245,7 +251,17 @@ def google_create(fixture)
 end
 
 def google_marked_events
-  status, body = request(:get, google_url("/events?maxResults=250&q=#{URI.encode_www_form_component(UID_PREFIX)}"))
+  # 自由文本 q= 只索引 summary/description/location，不索引 iCalUID；
+  # 早期版本的夹具 summary 里没有标记名，q= 会返回 0、cleanup 静默不删。
+  # 所以 q= 命中为空时退回「宽时间窗扫描 + 客户端前缀过滤」，老夹具也删得掉。
+  found = google_search_events("/events?maxResults=250&q=#{URI.encode_www_form_component(UID_PREFIX)}")
+  return found unless found.empty?
+
+  google_search_events("/events?maxResults=2500&timeMin=2000-01-01T00:00:00Z&timeMax=2100-01-01T00:00:00Z")
+end
+
+def google_search_events(query)
+  status, body = request(:get, google_url(query))
   unless status == 200
     puts "FAIL 列出事件：#{status} #{google_error(body)}"
     return []

@@ -94,9 +94,23 @@ class LiveCalendarFixturesTest < Minitest::Test
       wanted = URI.decode_www_form_component(path[/iCalUID=([^&]+)/, 1].to_s)
       ["200 OK", { "items" => items.select { |item| item["iCalUID"] == wanted } }]
     elsif path.include?("/events")
-      ["200 OK", { "items" => items, "value" => items }]
+      ["200 OK", { "items" => matching_items(path), "value" => matching_items(path) }]
     else
       ["404 Not Found", { "error" => "unexpected #{method} #{path}" }]
+    end
+  end
+
+  # 与真实 Google 一致：自由文本 `q=` 只搜 summary/description/location，
+  # **不索引 iCalUID**。桩必须复刻这一点，否则「q= 搜不到 → 退回宽时间窗扫描」
+  # 这条兜底逻辑在契约里永远触发不到。
+  def matching_items(path)
+    query = URI.decode_www_form(path[/\?(.*)\z/, 1].to_s).to_h
+    term = query["q"]
+    return items if term.nil? || term.empty?
+
+    items.select do |item|
+      [item["summary"], item["description"], item["location"]]
+        .compact.any? { |text| text.to_s.downcase.include?(term.downcase) }
     end
   end
 
@@ -135,6 +149,37 @@ class LiveCalendarFixturesTest < Minitest::Test
     assert_equal 6, requests.count { |r| r[:path]&.include?("/events/import") }
     assert_includes output, "sebas-live-dst-gap"
     assert_includes output, "sebas-live-all-day"
+  end
+
+  # Google 的 `q=` 不索引 iCalUID：标记名只写在 iCalUID 里的夹具永远搜不到，
+  # list 报「0 个」、cleanup 静默不删（2026-12-04 真机上就是这样留下四个残留）。
+  # 所以标记名必须同时进 summary。
+  def test_google_seed_puts_the_marker_into_the_summary
+    output, code, requests = run_tool("seed", "--apply")
+
+    assert_equal 0, code, output
+    imports = requests.select { |r| r[:path]&.include?("/events/import") }
+    assert_equal 6, imports.size, output
+    imports.each do |req|
+      payload = JSON.parse(req[:body])
+      assert payload["summary"].start_with?(PREFIX),
+             "summary 必须带标记名，否则 q= 搜不到：#{payload["summary"].inspect}"
+      assert_equal payload["iCalUID"], payload["summary"].split(" ").first
+    end
+  end
+
+  # 早期版本的夹具 summary 里没有标记名。cleanup 必须靠「宽时间窗扫描 + 客户端前缀过滤」
+  # 把它们也找出来，否则残留会一直躺在维护者的真实日历里。
+  def test_google_list_falls_back_to_wide_window_when_q_misses
+    @payloads["ev-legacy"] = { "id" => "ev-legacy", "iCalUID" => "#{PREFIX}legacy", "summary" => "旧夹具" }
+    output, code, requests = run_tool("list")
+
+    assert_equal 0, code, output
+    listings = requests.select { |r| r[:method] == "GET" && r[:path].include?("/events") }
+    assert_equal 2, listings.size, "q= 搜不到时应再扫一次宽时间窗：#{listings.map { |r| r[:path] }}"
+    assert_includes listings[0][:path], "q=#{PREFIX}"
+    assert_includes URI.decode_www_form_component(listings[1][:path]), "timeMin=2000-01-01T00:00:00Z"
+    assert_includes output, "标记事件 1 个"
   end
 
   def test_list_filters_by_q_not_by_icaluid_prefix

@@ -71,6 +71,10 @@ ruby tools/live_calendar_fixtures.rb list            # 回读确认
 ```
 
 导入的是 6 个 VEVENT（`move` / `delete` / `cancel` / `dst-gap` / `fall-back` / `all-day`）。
+标记名同时写进事件的 `iCalUID` 和 `summary`——Google 的自由文本 `q=` 只索引
+`summary`/`description`/`location`，不索引 `iCalUID`，只写 UID 的夹具 `list` 会报「0 个」、
+`cleanup` 静默不删。`list`/`cleanup` 先按 `q=sebas-live-` 搜，搜不到再退回
+「宽时间窗扫描（2000–2100）+ 客户端前缀过滤」，所以早期版本的残留夹具也删得掉。
 **没有 VTODO 夹具**：Google 适配器的 `vtodo_read_mirror` 是 `Unsupported`（VTODO 走 Google Tasks，
 不在日历 API 内），所以「完成」这一格在 Google 上按 `Unsupported` 记入能力矩阵，不建夹具。
 
