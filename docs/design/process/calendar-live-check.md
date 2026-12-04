@@ -109,9 +109,11 @@ SEBAS_LIVE_PROVIDER=google SEBAS_LIVE_TOKEN=... \
 
 ## 5. 把证据写进门禁
 
-1. 打开 `docs/design/review/m6-gate.md` §3 的证据表；
-2. 每个 provider 行填：任务命令、`report_status`、资源数、四类变更各自的对象 id 与差异前后时间、
-   时间边界分支与数值；
+1. 跑 `ruby tools/live_calendar_report.rb`：它把 `tmp/live-calendar/*.json` 汇总成两张 Markdown 表
+   （逐用例的 `report_mode`/`report_status`/资源数/upsert/delete/错误数与能力矩阵 11 格），
+   缺口一律印「未实测」而不是留空；
+2. 把这两张表粘进 `docs/design/review/m6-gate.md` §3，再按需补：任务命令、四类变更各自的对象 id
+   与差异前后时间、时间边界分支与数值；
 3. 未跑的 provider 保持「未实测」，并在 §3 末尾「未验证项」登记（`gates.md` 第 5 条：
    未实测不得计入验收）；
 4. 证据 JSON 本身**不入库**（可能含日历 id），只在门禁文档里摘录字段。

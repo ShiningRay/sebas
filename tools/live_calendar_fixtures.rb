@@ -26,7 +26,10 @@ require "net/http"
 require "uri"
 require "time"
 
-API_ROOT = "https://www.googleapis.com/calendar/v3"
+# 允许指向本地桩（离线验证脚本自身的行为，不碰真机）
+API_ROOT = ENV["SEBAS_LIVE_API_ROOT"].to_s.then do |root|
+  root.empty? ? "https://www.googleapis.com/calendar/v3" : root.chomp("/")
+end
 UID_PREFIX = "sebas-live-"
 REPO_ROOT = File.expand_path("..", __dir__)
 
@@ -85,7 +88,7 @@ end
 def request(method, path, body = nil)
   uri = URI("#{API_ROOT}/calendars/#{URI.encode_www_form_component(calendar_id)}#{path}")
   http = Net::HTTP.new(uri.host, uri.port)
-  http.use_ssl = true
+  http.use_ssl = uri.scheme == "https"
   http.open_timeout = 20
   http.read_timeout = 60
   req = case method
@@ -179,7 +182,12 @@ def mutate(apply)
 
   moved = lookup("sebas-live-move")
   unless moved.nil?
-    started = Time.parse(moved.dig("start", "dateTime").to_s) + (24 * 3600)
+    start_text = moved.dig("start", "dateTime").to_s
+    abort("事件 sebas-live-move 的列表结果没有 start.dateTime，无法算改期目标") if start_text.empty?
+
+    moved_at = Time.parse(start_text)
+    target_date = moved_at.to_date + 1
+    started = Time.new(target_date.year, target_date.month, target_date.day, 15, 0, 0, moved_at.utc_offset)
     status, body = request(:patch, "/events/#{moved["id"]}",
                            { "start" => { "dateTime" => started.iso8601, "timeZone" => moved.dig("start", "timeZone") },
                              "end"   => { "dateTime" => (started + 3600).iso8601, "timeZone" => moved.dig("start", "timeZone") } })
@@ -210,13 +218,20 @@ def lookup(uid)
   items.first
 end
 
-def list
-  status, body = request(:get, "/events?iCalUID=#{URI.encode_www_form_component(UID_PREFIX)}")
-  if status != 200
-    puts "FAIL #{status}"
-    return
+# Google 的 events.list 不支持 iCalUID 前缀匹配（只支持精确 iCalUID），
+# 所以用自由文本 q 先粗筛（summary 里带 UID），再按 iCalUID 前缀精确过滤。
+def marked_events
+  status, body = request(:get, "/events?maxResults=250&q=#{URI.encode_www_form_component(UID_PREFIX)}")
+  unless status == 200
+    puts "FAIL 列出事件：#{status} #{body["error"].is_a?(Hash) ? body.dig("error", "message") : body}"
+    return []
   end
-  items = body["items"] || []
+
+  (body["items"] || []).select { |item| item["iCalUID"].to_s.start_with?(UID_PREFIX) }
+end
+
+def list
+  items = marked_events
   puts "标记事件 #{items.size} 个："
   items.each do |item|
     start = item.dig("start", "dateTime") || item.dig("start", "date")
@@ -225,17 +240,13 @@ def list
 end
 
 def cleanup(apply)
-  status, body = request(:get, "/events?iCalUID=#{URI.encode_www_form_component(UID_PREFIX)}")
-  items = status == 200 ? (body["items"] || []) : []
+  items = marked_events
   puts "将删除 #{items.size} 个 sebas-live-* 事件"
   return puts("dry-run：加 --apply 才会删") unless apply
 
   items.each do |item|
-    uid = item["iCalUID"].to_s
-    next unless uid.start_with?(UID_PREFIX)
-
     code, = request(:delete, "/events/#{item["id"]}")
-    puts "  delete #{uid}: #{code}"
+    puts "  delete #{item["iCalUID"]}: #{code}"
   end
 end
 
