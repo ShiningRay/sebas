@@ -1146,7 +1146,7 @@ module Sebas
         end
 
         private def assert_path_within_prefix!(raw_path : String, expected_prefix : String, label : String) : Nil
-          normalized = expand_odata_key_path(raw_path, label)
+          normalized = expand_odata_key_path(normalize_encoded_path(raw_path, label), label)
           segments = normalized.split('/')
           if segments.any? { |seg| seg == "." || seg == ".." }
             raise UnknownSyncError.new("Graph #{label} 路径包含禁止的穿越段", "invalid_odata_link")
@@ -1158,6 +1158,21 @@ module Sebas
               "odata_link_scope_mismatch"
             )
           end
+        end
+
+        # 百分号编码不得被用来藏住穿越段或改变路径结构：
+        #   `%2e%2e` 解码后就是 `..`，但按字面比较段名看不见它；
+        #   `%2f` / `%5c` 会把一段拆成两段、`%25` 允许二次编码，一律拒绝。
+        # 只把 `%2e` 解码成 `.`，其余百分号序列（例如 mailbox 里的 `%40`）保持原样，
+        # 以免破坏与前缀的同口径比较。
+        private def normalize_encoded_path(raw_path : String, label : String) : String
+          if raw_path.matches?(/%2f|%5c|%25/i)
+            raise UnknownSyncError.new(
+              "Graph #{label} 路径禁止百分号编码的路径分隔符或百分号本身（会改变路径结构或二次编码）",
+              "invalid_odata_link"
+            )
+          end
+          raw_path.gsub(/%2e/i, ".")
         end
 
         # Graph 的 @odata.deltaLink 用 OData 键字面量描述集合：

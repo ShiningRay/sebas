@@ -647,6 +647,44 @@ module Sebas
           transport_esc.calls.size.should eq(0)
         end
 
+        # 百分号编码曾经能绕过上面的前缀守卫：`uri.path` 保持编码原样，
+        # 按字面比较段名看不见 `%2e%2e`，于是 `/calendarView/%2e%2e/%2e%2e/me/messages`
+        # 既通过段检查、也通过前缀检查，请求被真的发出去（同源内读取任意 Graph 端点）。
+        it "rejects percent-encoded traversal and separator smuggling in OData links" do
+          base = "https://graph.example.test/v1.0"
+          cid = "cal-work-imm"
+          col = ::Sebas::Orchestration::Calendar::CollectionDescriptor.new(
+            provider: "microsoft",
+            account_id: "ms-acc-1",
+            collection_id: cid,
+            name: "Work",
+            collection_type: "calendar",
+            access: "read_write",
+            default_tz: "UTC",
+            declared_components: ["VEVENT"]
+          )
+          transport = RecordedGraphTransport.new { |_call| graph_json_ok(%({"value": []})) }
+          adapter = MicrosoftGraphAdapter.new(base_url: base, mailbox: "me", bearer_token: "tok-1", transport: transport)
+          scope = adapter.calendar_view_scope(cid, "2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z")
+
+          smuggling = [
+            "#{base}/me/calendars/#{cid}/calendarView/%2e%2e/%2e%2e/%2e%2e/me/messages",
+            "#{base}/me/calendars/#{cid}/calendarView/%2E%2E/other",
+            "#{base}/me/calendars/#{cid}/calendarView/delta%2f%2e%2e%2fother",
+            "#{base}/me/calendars/#{cid}/calendarView/delta%5c..%5cother",
+            "#{base}/me/calendars/#{cid}/calendarView/%252e%252e/other",
+          ]
+
+          smuggling.each do |link|
+            before = transport.calls.size
+            ex = expect_raises(UnknownSyncError) do
+              adapter.fetch_delta(col, SyncCursor.new("graph_delta_link", link, scope.cursor_scope))
+            end
+            ex.code.should eq("invalid_odata_link")
+            transport.calls.size.should eq(before), "被拒绝的链接不得真的发出请求（#{link}）"
+          end
+        end
+
         it "enforces SSRF same-origin odata link guards, CWE-319, read-only ETag/changeKey probe, and 403 throttling vs revoke" do
           base = "https://graph.example.test/v1.0"
           # 1) CWE-319 / userinfo / query / CRLF 拦截且不泄露凭据
