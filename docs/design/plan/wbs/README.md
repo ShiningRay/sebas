@@ -12,12 +12,12 @@
 | M3 | [协作 + 插件脚本层](m3-collab-plugins.md) | — | 15–24 pd（+3.5–5 追加） | max_hops 防环、并发上限、mruby 插件层；追加包为 Telegram 补位 |
 | M4 | [Fork/Join 影分身 + Agent 团队 + 会话治理](m4-fork-join.md) | 151 | 27.5–44.5 pd | fork/join 语义、会话元数据与休眠归档 |
 | M5 | [持久意图、唤醒与提醒闭环 + 应用根目录 + Lesson 经验档案](m5-commitments.md) | — | 27–44 pd | v0.3.0；九态生命周期、提醒纪律、cron 归位、`~/.sebas` / `SEBAS_HOME`、M5.5 Lesson 流程 |
-| M6 | [外部日历/TODO 只读镜像、TUI、运行性能基线](m6-calendar-mirror.md) + [M6.8 测试分层](m6-calendar-test-layering.md) | 160 | 38.5–68.5 pd | v0.4.0；三 provider 适配器、变化只触发评估、对话式 TUI、M6.6 可复现运行基线、M6.7 分身归档与只读界面、M6.8 测试分层基线 |
+| M6 | [外部日历/TODO 只读镜像、TUI、运行性能基线](m6-calendar-mirror.md) + [M6.8 测试分层](m6-calendar-test-layering.md) + [M6.9 e2e 执行面](m6-e2e-harness.md) | 160 | 42–76 pd | v0.4.0；三 provider 适配器、变化只触发评估、对话式 TUI、M6.6 可复现运行基线、M6.7 分身归档与只读界面、M6.8 测试分层基线、M6.9 e2e 执行面 |
 | M7 | [受控投影、撤销审计、TUI Agent、Skill 沉淀、运行指标与网页工具](m7-projection.md) | — | 31–50.5 pd | v0.5.0；写路径启停、整批撤销、审计、TUI Agent 主轴与三 Tab、skill 沉淀闭环、实时运行指标、本地优先网页搜索与正文抓取 |
 | M8 | [渠道补齐与 MCP 协议支持](m8-channels.md) + [M8.3 MCP](m8-mcp.md) + [M8.4 命令执行](m8-command.md) | — | 53–87.5 pd | v0.6.0；企微回调/AIBot 长连接 + 飞书 WS + Slack Socket Mode 多账号收发 + email IDLE 健壮性 + MCP Client/Server 双向互通 + 本地命令执行 |
 | M4x | [插件与平台演进（并行轨）](m4x-platform.md) | — | 按卡估算 | 平台能力扩展；交互式初始化 #145 已细化 |
 
-合计**待整体重排**（M0–M8 全程序；逐期区间见上表。M5 含 M5.0-WP3 路径包 1–2 pd，M6 含 M6.5 TUI、M6.6 基准与 M6.8 测试分层，M7 含 M7.3–M7.6 四个子期，M8 含 email 两包、M8.3 MCP 与 M8.4 命令执行；本行不另造与逐期区间不一致的总数），逐周排期见 [B.2](../schedule/weekly.md)，依赖图见 [B.1](../schedule/dag.md)。
+合计**待整体重排**（M0–M8 全程序；逐期区间见上表。M5 含 M5.0-WP3 路径包 1–2 pd，M6 含 M6.5 TUI、M6.6 基准、M6.8 测试分层与 M6.9 e2e 执行面，M7 含 M7.3–M7.6 四个子期，M8 含 email 两包、M8.3 MCP 与 M8.4 命令执行；本行不另造与逐期区间不一致的总数），逐周排期见 [B.2](../schedule/weekly.md)，依赖图见 [B.1](../schedule/dag.md)。
 
 ## 期与版本的对应
 

@@ -1,18 +1,19 @@
-# development-plan M6 · 外部日历/TODO 只读镜像与变化驱动重估 + 对话式 TUI（主分册；M6.7 分册另见 [m6-fork-join-lifecycle.md](m6-fork-join-lifecycle.md)，M6.8 分册另见 [m6-calendar-test-layering.md](m6-calendar-test-layering.md)）
+# development-plan M6 · 外部日历/TODO 只读镜像与变化驱动重估 + 对话式 TUI（主分册；M6.7 分册另见 [m6-fork-join-lifecycle.md](m6-fork-join-lifecycle.md)，M6.8 分册另见 [m6-calendar-test-layering.md](m6-calendar-test-layering.md)，M6.9 分册另见 [m6-e2e-harness.md](m6-e2e-harness.md)）
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md) ｜ 上一节：[M5](m5-commitments.md) ｜ 下一节：[M7](m7-projection.md)
 
 ### M6 · 外部日历/TODO 只读镜像与变化驱动重估 + 对话式 TUI——本分册估时（2026-11-20 追加，2026-11-30 范围扩充，v0.4.0）
 
-> 依据（五个来源）：[commitments-calendar-integration.md](../../proposals/commitments-calendar-integration.md) §6–§7、§9 首闭环第 3 条（日历部分）；
+> 依据（六个来源）：[commitments-calendar-integration.md](../../proposals/commitments-calendar-integration.md) §6–§7、§9 首闭环第 3 条（日历部分）；
 > [tui-conversational-console.md](../../proposals/tui-conversational-console.md)（TUI 部分）；[runtime-benchmark.md](../../proposals/runtime-benchmark.md)（M6.6，2026-11-30 裁决）；
 > [fork-join-lifecycle.md](../../proposals/fork-join-lifecycle.md)（M6.7 分身归档，2026-12-02 裁决）；
-> [calendar-test-layering.md](../../proposals/calendar-test-layering.md)（M6.8 测试分层，2026-12-04 裁决）。
-> 期级合计 **38.5–68.5 pd、30 工作包 + 3 期子卡**，四个分册合看：本册 + [M6.6](m6-runtime-benchmark.md) + [M6.7](m6-fork-join-lifecycle.md) + [M6.8](m6-calendar-test-layering.md)。
-> 期定位：**只读镜像与观察（接入深度 1）+ 显式关联（深度 2）**（日历部分，不做复制、不做双向，深度 3 归 M7）+ **本地对话入口 TUI**（channel_type="tui" 与 email/telegram 对等）+ **可复现运行性能基线** + **日历适配器测试分层基线（L1–L4 证据口径，不改变真机门禁）**。
-> 期门禁：调度四条全绿；每 provider 必须有「真机 round-trip + 原文保留」证据（日历部分），未实测的 provider 不得计入验收（提案 §9「必须验证的边界」第 6 条）；TUI 部分以端到端手动验收 + spec 全绿替代真机验收（本机渠道无外部依赖）；M6.6 的 WP5–WP7、M6.7 四包与 M6.8 三包为发版前置，v0.4.0 tag 在 M6-W16（M6.8 验收后的独立发版块）执行。
+> [calendar-test-layering.md](../../proposals/calendar-test-layering.md)（M6.8 测试分层，2026-12-04 裁决）；
+> [e2e-harness.md](../../proposals/e2e-harness.md)（M6.9 e2e 执行面，2026-12-04 裁决）。
+> 期级合计 **42–76 pd、33 工作包 + 4 期子卡**，五个分册合看：本册 + [M6.6](m6-runtime-benchmark.md) + [M6.7](m6-fork-join-lifecycle.md) + [M6.8](m6-calendar-test-layering.md) + [M6.9](m6-e2e-harness.md)。
+> 期定位：**只读镜像与观察（接入深度 1）+ 显式关联（深度 2）**（日历部分，不做复制、不做双向，深度 3 归 M7）+ **本地对话入口 TUI**（channel_type="tui" 与 email/telegram 对等）+ **可复现运行性能基线** + **日历适配器测试分层基线（L1–L4 证据口径，不改变真机门禁）** + **e2e 执行面（真实服务验证的独立目录、入口与机读报告，不接入 CI）**。
+> 期门禁：调度四条全绿；每 provider 必须有「真机 round-trip + 原文保留」证据（日历部分），未实测的 provider 不得计入验收（提案 §9「必须验证的边界」第 6 条）；TUI 部分以端到端手动验收 + spec 全绿替代真机验收（本机渠道无外部依赖）；M6.6 的 WP5–WP7、M6.7 四包、M6.8 三包与 M6.9 三包为发版前置，v0.4.0 tag 在 M6-W18（M6.9 验收后的独立发版块）执行。
 > 反蔓延硬约束：canonical superset + adapter，**不做最低公分母双向同步**；JMAP Calendars 不进首期（提案 §7.4）；TUI 不做完整 interrupt/redirect 语义（留给 [busy-interrupt-redirect.md](../../proposals/busy-interrupt-redirect.md)）；性能基线不设未实测的绝对延迟门禁。
-> M6.6 与 M6.8 的完整 WBS 独立维护于 [m6-runtime-benchmark.md](m6-runtime-benchmark.md) 与 [m6-calendar-test-layering.md](m6-calendar-test-layering.md)，避免本文件继续膨胀。
+> M6.6 / M6.8 / M6.9 的完整 WBS 独立维护于 [m6-runtime-benchmark.md](m6-runtime-benchmark.md)、[m6-calendar-test-layering.md](m6-calendar-test-layering.md) 与 [m6-e2e-harness.md](m6-e2e-harness.md)，避免本文件继续膨胀。
 
 **M6.0-WP1 适配器契约、同步元数据与能力矩阵定稿**（1–2 pd）
 - 目标：三 provider 共用一个契约，差异落在矩阵而非分支。
@@ -87,7 +88,7 @@
   - ③全天跨时区——在 `Asia/Shanghai` 建全天 `DATE`，以 `America/Los_Angeles` 账户/时区读取，`DATE` 值不变。
   - 三条（含①的两分支）须全部进入 m6-gate.md 证据表。
 - 交付物：实测矩阵 + m6-gate.md + tag。
-- 依赖：M6.3 门禁、M6.5-WP7 端到端手动验收、M6.6-WP5/WP6/WP7 运行基线后续包、M6.7 四包（#410–#413）验收、M6.8 三包验收（#522 测试分层，2026-12-04 追加）、E.1#9。tag 动作排在 M6-W16（M6.8 验收后）。
+- 依赖：M6.3 门禁、M6.5-WP7 端到端手动验收、M6.6-WP5/WP6/WP7 运行基线后续包、M6.7 四包（#410–#413）验收、M6.8 三包验收（#522 测试分层，2026-12-04 追加）、M6.9 三包验收（#523 e2e 执行面，2026-12-04 追加）、E.1#9。tag 动作排在 M6-W18（M6.9 验收后）。
 - 验收：**至少两 provider 真机 round-trip 全绿、M6.5-WP7 TUI 全链路验收通过、M6.6-WP5/WP6/WP7 完成且 M6.7 四包验收通过方可发版**（提案 §9「必须验证的边界」第 6 条）；未实测 provider 在产品面标「实验/未验证」并列入 gate 未验证项。性能场景正确性失败同样 No-Go，但不以未裁决的绝对延迟阈值卡发版。
 - **provider 数与 CalDAV 顺延的口径裁断（CodeRabbit 问）**：①「至少两 provider」指**真机实测通过数**，不是「已实现数」——回放通过不计入。②CalDAV 若超期顺延 v0.4.1，**Google + Graph 两 provider 真机全绿仍满足 M6 门禁**，v0.4.0 按原计划发布，release notes 明写「CalDAV 顺延 v0.4.1」。③反向不允许：若只有 CalDAV 一家真机通过而 Google/Graph 均未实测，则 provider 数=1，**不足两 provider → 不发 v0.4.0**，整期按 B.3 第 6 条降级为「引擎+回放就绪」并记入 §15.1，v0.4.0 顺延待第二家真机通过。④顺延 v0.4.1 不改变 M6.0–M6.3 的验收有效性，只移动 M6.2-WP1 与 M6.4 的完成时点。
 - 风险：外部账户未就绪则本期降级为「引擎 + 回放就绪、集成未验证」，按 B.3 第 5 条记入 §15.1 口径，不发 v0.4.0。[推演]
