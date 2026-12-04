@@ -140,7 +140,7 @@ Graph `AAkALg…9hmwAA` 实测：`vevent_read_mirror=supported`、`vtodo_read_mi
 实测 `curl` 连发 5 次有 2 次返回 `000`。装置对**只读 GET** 做退避重试（6 次），
 非 GET 不重试以免改变协议语义；写操作靠 `tools/live_calendar_fixtures.rb` 的连接级重试完成。
 另：一次 401 过期后引擎把集合置 `revoked` 并粘住，删掉
-`tmp/live-calendar/<provider>-mirror.db` 才能重跑——产品面无恢复入口，本卡只记录，修复另开 issue。
+`tmp/live-calendar/<provider>-mirror.db` 才能重跑——产品面无恢复入口，本卡只记录，已开 #524 跟踪（凭据失效被当成管理员停用，共用一个 `enabled=0` 位）。
 
 「至少两 provider 真机全绿」按 [wbs/m6-calendar-mirror.md](../plan/wbs/m6-calendar-mirror.md)
 M6.4-WP1 的口径裁断：回放不计入；CalDAV 可顺延 v0.4.1，但 Google + Graph 两家必须真机全绿。
