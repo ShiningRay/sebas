@@ -49,19 +49,34 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 49**（均为历史
 #86 仍在进行：真实 provider round-trip、能力矩阵验证与 tag 动作尚未执行。
 本小节的状态是 **未完成**，因此 v0.4.0 尚不具备发版条件。
 
-**验证装置已就绪**：`spec/orchestration/calendar/live_round_trip_spec.cr` 6 例覆盖全量、增量对账
-（改期/取消/完成/物删除）、游标失效重建与三条时间边界；无凭据时 6 例全 pending，
-`crystal spec -e "真机 round-trip"` → `6 examples, 0 failures, 0 errors, 6 pending`。
-操作手册见 [process/calendar-live-check.md](../process/calendar-live-check.md)（凭据只走环境变量、
-标记事件 UID 表、分支判读口径、证据如何写回本表）。
+**验证装置已就绪并在真机跑通三项**：`spec/orchestration/calendar/live_round_trip_spec.cr` 7 例覆盖
+全量、增量（delta 路径）、增量对账（改期/取消/完成/物删除）、游标失效重建与三条时间边界；
+Google Calendar 上「全量」「增量 delta」「游标失效重建」三例已实测通过，其余 4 例因缺
+`sebas-live-*` 标记事件而 pending（只读适配器不写远端）。无凭据时 7 例全 pending。
+操作手册见 [process/calendar-live-check.md](../process/calendar-live-check.md)（凭据只走环境变量
+或 spec 侧 `.env.test`、标记事件 UID 表、分支判读口径、证据如何写回本表）。
 
 证据表（E.1#9 账户到位后逐格填实；空 = 未实测，不得计入验收）：
 
 | Provider | 全量建立镜像 | 增量：改期 | 增量：取消 | 增量：完成 | 游标失效重建 | 物删除 | DST 缺口 | 秋季重复 | 全天跨时区 |
 |---|---|---|---|---|---|---|---|---|---|
-| Google Calendar | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 |
+| Google Calendar | ✅ 119 条(1) | 未实测 | 未实测 | 未实测 | ✅ 重建 119 条一致(2) | 未实测 | 未实测 | 未实测 | 未实测 |
 | Microsoft Graph | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 |
 | CalDAV | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 |
+
+(1) 2026-12-04 真机：Google Calendar `shiningray.nirvana@gmail.com`（主日历），`SEBAS_LIVE_STAGE=baseline`，
+`crystal spec -e "全量同步建立镜像"` → 1 example / 0 failures，证据
+`tmp/live-calendar/google-baseline.json`：`report_status=synced`、镜像 119 条资源、原文留存
+sha256 与库内自洽。
+(2) 同日 `crystal spec -e "游标失效后全量重建"` → 0 failures：清游标后全量重建的 id 集与基线
+逐条相等（119 = 119），且重建后游标重新前推。
+另验增量路径本身：`crystal spec -e "增量同步走 delta"` → `report_mode=delta`、`status=synced`、
+`upserted=0`、基线 id 集无缺失；同日有一次 delta 轮询返回 `status=unknown`（当时未记录错误码），
+随后的两轮均 `synced`，引擎按 fail-closed 不前进游标，属可恢复抖动，记录在此不掩盖。
+
+> 未实测项的缺口是**测试夹具**而非代码：改期/取消/完成/物删除与三条时间边界需要日历里先有
+> 7 个 `sebas-live-*` 标记事件（只读适配器不写远端），建好后按
+> [process/calendar-live-check.md](../process/calendar-live-check.md) 逐项跑即可。
 
 「至少两 provider 真机全绿」按 [wbs/m6-calendar-mirror.md](../plan/wbs/m6-calendar-mirror.md)
 M6.4-WP1 的口径裁断：回放不计入；CalDAV 可顺延 v0.4.1，但 Google + Graph 两家必须真机全绿。

@@ -191,7 +191,21 @@ module LiveCalendar
         json.field "stage", stage
         json.field "generated_at", Time.utc.to_s("%Y-%m-%dT%H:%M:%SZ")
         json.field "report_status", report.status
+        json.field "report_mode", report.mode
+        json.field "upserted", report.upserted_resources
+        json.field "deleted", report.deleted_resources
         json.field "cursor_advanced", report.cursor_advanced
+        json.field "errors" do
+          json.array do
+            report.errors.each do |err|
+              json.object do
+                json.field "resource_id", err.resource_id
+                json.field "code", err.code
+                json.field "message", err.message
+              end
+            end
+          end
+        end
         json.field "resources", live_resource_ids(store)
         json.field "instances" do
           json.array do
@@ -280,6 +294,31 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
         collection.collection_id, resource_id)
       raw.raw_payload.empty?.should be_false
       raw.raw_sha256.should eq(::Digest::SHA256.hexdigest(raw.raw_payload))
+    ensure
+      store.close
+    end
+  end
+
+  it "增量同步走 delta 路径、基线镜像不丢（真机，需先有 baseline）" do
+    live_pending LiveCalendar.skip_reason
+
+    baseline = live_require live_evidence_baseline, "缺少基线证据：先以 SEBAS_LIVE_STAGE=baseline 跑一次"
+
+    adapter = LiveCalendar.adapter
+    store = LiveCalendar.open_store
+    begin
+      collection = LiveCalendar.pick_collection!(adapter)
+      path = LiveCalendar.write_evidence("incremental", LiveCalendar.run_round(store, adapter, collection))
+      snapshot = JSON.parse(File.read(path))
+
+      # 基线已写入同作用域游标 → 这一轮必须走 delta，而不是再全量
+      snapshot["report_mode"].as_s.should eq("delta")
+      snapshot["report_status"].as_s.should eq("synced")
+
+      # 增量不得让已镜像对象消失（全量 id 集必须仍被包含）
+      incremental_ids = snapshot["resources"].as_a.map(&.as_s).sort!
+      baseline_ids = baseline["resources"].as_a.map(&.as_s).sort!
+      (baseline_ids - incremental_ids).should be_empty
     ensure
       store.close
     end
