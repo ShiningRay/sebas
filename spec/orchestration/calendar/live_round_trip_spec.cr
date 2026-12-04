@@ -299,6 +299,43 @@ describe "真机 round-trip（M6.4-WP1 #86）" do
     end
   end
 
+  it "能力矩阵探测：11 项逐格取实值（真机，需 E.1#9 凭据）" do
+    live_pending LiveCalendar.skip_reason
+
+    adapter = LiveCalendar.adapter
+    collection = LiveCalendar.pick_collection!(adapter)
+    matrix = adapter.probe_capabilities(collection)
+
+    payload = JSON.build do |json|
+      json.object do
+        json.field "provider", LiveCalendar.provider
+        json.field "collection_id", collection.collection_id
+        json.field "captured_at", Time.utc.to_s("%Y-%m-%dT%H:%M:%SZ")
+        json.field "capabilities" do
+          json.object do
+            json.field "vevent_read_mirror", matrix.vevent_read_mirror.to_wire
+            json.field "vtodo_read_mirror", matrix.vtodo_read_mirror.to_wire
+            json.field "valarm_preserve", matrix.valarm_preserve.to_wire
+            json.field "recurrence_master_and_exception", matrix.recurrence_master_and_exception.to_wire
+            json.field "recurrence_lossless_cross_platform", matrix.recurrence_lossless_cross_platform.to_wire
+            json.field "incremental_cursor", matrix.incremental_cursor.to_wire
+            json.field "conditional_write_probe", matrix.conditional_write_probe.to_wire
+            json.field "server_rewrite_zero_diff", matrix.server_rewrite_zero_diff.to_wire
+            json.field "bidirectional_full_sync", matrix.bidirectional_full_sync.to_wire
+            json.field "change_push_hint", matrix.change_push_hint.to_wire
+            json.field "push_as_complete_changelog", matrix.push_as_complete_changelog.to_wire
+          end
+        end
+      end
+    end
+    LiveCalendar.write_evidence("capabilities", payload)
+
+    # 由 provider 元数据推出的格必须是实值（不是手填）：Google 主日历 accessRole=owner
+    matrix.vevent_read_mirror.to_wire.should eq("supported")
+    matrix.conditional_write_probe.to_wire.should eq("supported")
+    matrix.incremental_cursor.to_wire.should eq("supported")
+  end
+
   it "增量同步走 delta 路径、基线镜像不丢（真机，需先有 baseline）" do
     live_pending LiveCalendar.skip_reason
 

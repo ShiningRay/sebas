@@ -39,6 +39,26 @@ crystal spec -e "凭据自检"
 
 ## 2. 阶段一：基线（`SEBAS_LIVE_STAGE=baseline`）
 
+### 2.1 先导入标记事件（推荐用工具）
+
+装置按 **iCalUID 精确匹配** 标记事件，而 Google 网页版建不出指定 UID 的事件，所以夹具要用 API
+导入。工具：`tools/live_calendar_fixtures.rb`（默认 dry-run，`--apply` 才写远端；只碰
+`sebas-live-*` 前缀的事件）。
+
+```powershell
+# .env.test 里放 SEBAS_LIVE_TOKEN（需要 https://www.googleapis.com/auth/calendar 写权限）
+$env:SEBAS_LIVE_COLLECTION = "<calendarId>"
+ruby tools/live_calendar_fixtures.rb seed            # 打印将导入的 6 个事件
+ruby tools/live_calendar_fixtures.rb seed --apply    # 真导入
+ruby tools/live_calendar_fixtures.rb list            # 回读确认
+```
+
+导入的是 6 个 VEVENT（`move` / `delete` / `cancel` / `dst-gap` / `fall-back` / `all-day`）。
+**没有 VTODO 夹具**：Google 适配器的 `vtodo_read_mirror` 是 `Unsupported`（VTODO 走 Google Tasks，
+不在日历 API 内），所以「完成」这一格在 Google 上按 `Unsupported` 记入能力矩阵，不建夹具。
+
+手工建也行，但必须让事件的 `iCalUID` 等于下表 UID；否则装置按 pending 处理。
+
 先在目标日历里建好下面 7 个标记事件（UID 前缀 `sebas-live-`，装置按 UID 回读定位）：
 
 | UID | 内容 | 用途 |
