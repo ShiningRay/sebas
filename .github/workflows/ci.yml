@@ -249,9 +249,22 @@ jobs:
           fi
           echo "$best/bin" >> "$GITHUB_PATH"
 
-      - name: Setup toolchain
+      # 这里不引用 `./.github/actions/setup`：本仓的合并前核验要求 workflow 里
+      # 任何 `uses:` 都钉到 40 位 SHA（tools/agents/lib/sebas_agents/path_checks.rb
+      # 的 security_invariants），而本地 composite action 无法用 SHA 表达。e2e
+      # 静态检查只需要 Crystal + SQLite 开发库，两步直接写出来即可。
+      - name: Install Crystal
         if: needs.changes.outputs.e2e == 'true'
-        uses: ./.github/actions/setup
+        uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1
+        with:
+          crystal: latest
+
+      - name: Install SQLite3 development libraries
+        if: needs.changes.outputs.e2e == 'true'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev libyaml-dev libpcre2-dev
 
       - name: Cache shards
         if: needs.changes.outputs.e2e == 'true'
