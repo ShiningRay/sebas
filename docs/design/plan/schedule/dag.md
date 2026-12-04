@@ -29,7 +29,8 @@ M6: WP0-1 → WP1-1 → WP1-2
     M6.5: WP1 → {WP2, WP3, WP4}；{WP2, WP4} → WP5 → WP6；{WP5, WP6} → WP7 → WP4-1
     M6.6: WP1 → WP2 → WP3 → WP4 → {WP5, WP6, WP7} → M6.4-WP1
     M6.7: WP1 → WP3；{WP2, WP3, M6.5-WP5} → WP4
-    （期门禁为边界：M6.0→M6.1→M6.2→M6.3→M6.4 串行；M6.5/M6.6 不替代各自依赖）
+    M6.8: {WP1, WP2, WP3}（彼此无依赖；建议执行序 WP1 → WP2 → WP3）→ M6.4-WP1（tag）
+    （期门禁为边界：M6.0→M6.1→M6.2→M6.3→M6.4 串行；M6.5/M6.6/M6.8 不替代各自依赖）
 M7: WP0-1 → WP1-1 → WP1-2 → WP2-1
     M7.3: WP1 → WP2 → {WP3, WP4, WP5} → WP6 → M7.2-WP1（发版）
     M7.4: WP1 → WP2 → {WP3, WP4} → WP5 → M7.2-WP1（发版）
@@ -99,6 +100,11 @@ M8: WP0-1 → WP1-1 → {WP1-2, WP1-4, WP1-5}；WP1-2 → WP1-3；{WP1-2, WP1-4,
 详见 [m7-projection.md](../wbs/m7-projection.md) 与 [web-search-fetch.md](../../proposals/web-search-fetch.md)。
 
 2026-11-30 追加 M6.6（#349）：WP1 仅依赖 M5.1-WP1 #65 的迁移器；WP1→WP2→WP3→WP4；WP5/WP6/WP7 共同依赖 WP4，三者可并行，但全部进入 M6.4-WP1 #86 的发版前置。详见 [m6-runtime-benchmark.md](../wbs/m6-runtime-benchmark.md)。
+
+2026-12-04 追加 M6.8（#522）：三包无原生依赖边（彼此无代码级互相依赖，图按「后指向先」补 tag 汇聚边），建议执行序 WP1 → WP2 → WP3（口径先行，证据分格）；v0.4.0 tag 由 M6-W14 移入 M6-W16（独立发版块），排在 M6.8 验收之后。期子卡 #527，父卡 #92，Proposal #522 只保留裁决与回链。
+
+- WP1（#528，docs）：契约 §10 与 m6-gate 口径；WP2（#529，spec）：CalDAV 进程内假服务 + 真传输集成 spec；WP3（#530，spec）：Google/Graph fixture 外置与请求形状基线。
+- 与 WP2/WP3 无文件交集的三包并列，不设原生 `blocked_by`；#528 在途协调注意：与在途 #413 的整目录 `docs/` 租约 scope 重叠，`claim` 报 blocked 属预期，待 #413 释放后即可认领。
 
 2026-12-02 追加 M8.3（#456）：边为 WP1 → WP2 → {WP3, WP4 → WP5} → WP6 → WP7 → WP8 → WP9；#144 增加 M8.3-WP9 为发版前置。M8.3 只依赖本期包，不引入跨期回依赖。
 
