@@ -50,6 +50,9 @@ jobs:
       # 「src 失败后补文档」会让必检占位假绿。只有三者同时成立
       # （code 且增量纯文档且上头已验证）才允许 Skip，缺证一律跑矩阵。
       verified_before: ${{ steps.verify_prev.outputs.verified_before }}
+      # 顶层 e2e/ 是否被改动（M6.9-WP2 #534）：只驱动 e2e static job。
+      # e2e/ 不进 build_relevant，纯 e2e 改动照旧跳过 spec×3+ameba。
+      e2e: ${{ steps.detect.outputs.e2e }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -199,6 +202,75 @@ jobs:
       - name: Lint
         if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
         run: make lint
+
+  # 顶层 e2e 执行面的静态检查（M6.9-WP2 #534）：spec 侧隔离性（不许 new
+  # LiveHttpTransport、不许 require e2e/、URL 主机白名单）、e2e/cases 可编译、格式。
+  # 只编译不执行、不读任何凭据——真实服务用例只能在 e2e/README.md 的人工流程里跑。
+  # 独立成 job 而不是塞进 lint：lint 跑在 code=true 的窄粒度上，而纯 e2e/ 改动
+  # 恰恰会让 code=false（见 changes_detect.sh），塞进去就等于永远不跑。
+  e2e-static:
+    name: e2e static
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # 与 spec/lint 同口径：不满足条件时也留一条成功记录，分支保护不阻塞也不伪造。
+      - name: Skip (no e2e changes)
+        if: needs.changes.outputs.e2e != 'true'
+        run: echo "No e2e/ changes; skipping the e2e static checks."
+
+      - name: Select preinstalled Ruby
+        if: needs.changes.outputs.e2e == 'true'
+        shell: bash
+        run: |
+          want="$(cat .ruby-version)"
+          want_minor="$(echo "$want" | cut -d. -f1-2)"
+          ge() { printf '%s\n%s\n' "$2" "$1" | sort -V -C; }
+
+          best=""
+          for dir in /opt/hostedtoolcache/Ruby/*/x64; do
+            [ -x "$dir/bin/ruby" ] || continue
+            version="$("$dir/bin/ruby" -e 'print RUBY_VERSION')"
+            ge "$version" "$want_minor" || continue
+            if [ -z "$best" ] || ge "$version" "$best_version"; then
+              best="$dir"; best_version="$version"
+            fi
+          done
+
+          if [ -z "$best" ]; then
+            echo "::error::镜像未预装 Ruby >= $want_minor（pin $want）"
+            ls /opt/hostedtoolcache/Ruby/ || true
+            exit 1
+          fi
+          echo "$best/bin" >> "$GITHUB_PATH"
+
+      - name: Setup toolchain
+        if: needs.changes.outputs.e2e == 'true'
+        uses: ./.github/actions/setup
+
+      - name: Cache shards
+        if: needs.changes.outputs.e2e == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            lib
+            ~/.cache/shards
+          key: shards-${{ runner.os }}-${{ hashFiles('shard.yml', 'shard.lock') }}
+          restore-keys: shards-${{ runner.os }}-
+
+      - name: Install shards
+        if: needs.changes.outputs.e2e == 'true'
+        run: shards install --frozen
+
+      # make e2e = 格式检查 + spec 隔离性静态断言 + e2e/cases 编译检查（--dry-run）。
+      - name: Static checks
+        if: needs.changes.outputs.e2e == 'true'
+        run: make e2e
 
   # 文档自检：死链、失效行号锚、单文件体量。不依赖 changes——纯文档改动恰恰是
   # 它唯一要拦的场景，走 skip 就成了空门。脚本只用 Ruby 标准库。

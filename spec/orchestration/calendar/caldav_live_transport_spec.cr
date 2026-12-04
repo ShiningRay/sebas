@@ -1,3 +1,4 @@
+# spec-external-ok: L3 真传输用例：LiveHttpTransport 连的是本进程起的 127.0.0.1 假 CalDAV 服务
 require "spec"
 require "../../../src/orchestration/calendar/caldav_adapter"
 require "../../support/fake_caldav_server"

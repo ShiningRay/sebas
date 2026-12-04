@@ -70,6 +70,40 @@ ruby e2e/bin/run --provider caldav --report
 本目录的用例要真账号、真网络，只在手动或专用环境跑，因此**命名与位置都分开**：
 `spec/**/*_e2e_spec.cr` = 进程内，`e2e/cases/*_spec.cr` = 真实外部服务。
 
+## 静态检查（M6.9-WP2 #534）
+
+`make e2e` 是这条执行面的静态门禁，**故意不并入 `make check`**——真实服务用例永远不可能在
+CI 上跑，把它塞进必检只会让门禁要么永远红要么被 Skip 成假绿。它做三件事：
+
+1. `crystal tool format --check e2e spec`：`e2e/` 与 `spec/` 的格式（`e2e/` 不在 `spec/` 下，
+   默认的 `format-check` 覆盖得到，但这里显式钉住，免得将来有人把 `e2e/` 加进忽略列表）。
+2. `ruby tools/tests/run.rb e2e`：跑 [`tools/tests/e2e/test_spec_hermetic.rb`](../tools/tests/e2e/test_spec_hermetic.rb)
+   的四组断言——`spec/` 里不许 `LiveHttpTransport.new`、不许 `require` 指向 `e2e/`、
+   URL 字面量主机必须在白名单内、`e2e/cases` 必须能编译。
+3. 有 `e2e/cases/*.cr` 时 `crystal spec --dry-run e2e/cases`（只编译，不执行、不读凭据）；
+   还没有用例时打印「跳过编译检查」而不是假装通过。
+
+### 主机白名单与例外标注
+
+白名单只有回环（`127.0.0.1` / `::1` / `localhost`）与保留域名（`*.test` / `*.example` /
+`*.invalid` / `example.com` 及其子域）。确实需要写别的主机时（字符串解析断言、必须被拒的
+SSRF 样本、镜像原文里的远端 URL），在该文件**任意位置**写一行：
+
+```crystal
+# spec-external-ok: <说明为什么不会真的发出请求>
+```
+
+这是**文件级**豁免：`#534` 落地时给 10 个既有文件加了标注，检查会在每次运行时把例外清单
+连同理由打印出来，便于 review 抽查。标注是给人看的证据，不是免责——新增标注前请先确认
+该文件真的不会联网。
+
+### CI 接线
+
+`ci.yml` 有一个独立的 `e2e static` job，只在改动触及 `e2e/` 时运行（`changes_detect.sh`
+新增的 `e2e` 输出驱动），因此**纯 `e2e/` 改动不会触发三平台 spec 矩阵**。这是对提案 §9
+「把 `e2e/` 加进 `build_relevant`」的有意偏差：`build_relevant` 会连带打开 `spec`×3、
+`ameba`、`release build` 五个 job，而它们对 `e2e/` 改动没有任何判别力。
+
 ## 目录结构
 
 ```text

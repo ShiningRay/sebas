@@ -19,7 +19,7 @@
 require "rbconfig"
 
 ROOT = File.expand_path("../..", __dir__)
-DOMAINS = %w[bench docs legacy process sebas_process workflows].freeze
+DOMAINS = %w[bench docs e2e legacy process sebas_process workflows].freeze
 
 # 布局约定：tools/test_*.rb（legacy）或 tools/tests/<域>/test_*.rb，只认一层域目录。
 # 域目录再往下嵌套、或把测试直接放在 tools/tests/ 根下，都会被下面的

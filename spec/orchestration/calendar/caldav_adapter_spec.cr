@@ -1,3 +1,4 @@
+# spec-external-ok: SSRF 拒绝用例：attacker.com 是「必须被拒」的样本，永远不会被请求
 require "spec"
 require "file_utils"
 require "../../../src/orchestration/calendar/caldav_adapter"

@@ -1,3 +1,4 @@
+# spec-external-ok: SSRF/跨源用例：evil.attacker 是「必须被拒」的样本，永远不会被请求
 require "spec"
 require "file_utils"
 require "json"

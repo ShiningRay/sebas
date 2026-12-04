@@ -1,3 +1,4 @@
+# spec-external-ok: 镜像 raw_payload 里保存的远端 URL 字符串，只读写 SQLite
 require "spec"
 require "file_utils"
 require "json"

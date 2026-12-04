@@ -1,3 +1,4 @@
+# spec-external-ok: 只解析/校验邮件里的图片链接与 MIME part，不发请求
 require "spec"
 require "../../src/channels/email/imap_client"
 require "../../src/channels/email/smtp_client"

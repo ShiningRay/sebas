@@ -11,6 +11,8 @@
 #                       workflow_dispatch 直接 true。changelog/docs-only 的增量
 #                       push 据此跳过 spec×3+ameba（#310），必检由 job 内
 #                       Skip 步占位置绿，分支保护不阻塞也不伪造。
+#   e2e              —— 顶层 e2e/ 是否被改动（M6.9-WP2 #534）：只驱动 e2e
+#                       static job，不影响 code，所以纯 e2e 改动不跑 spec 矩阵。
 set -euo pipefail
 
 if [ -z "${GITHUB_OUTPUT:-}" ]; then
@@ -24,7 +26,7 @@ build_relevant='^(src/|spec/|\.github/|shard\.yml|shard\.lock|Makefile|\.ameba\.
 
 # 手动触发一律跑完整门禁。
 if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-  printf 'code=true\ncode_incremental=true\n' >> "$GITHUB_OUTPUT"
+  printf 'code=true\ncode_incremental=true\ne2e=true\n' >> "$GITHUB_OUTPUT"
   exit 0
 fi
 
@@ -41,7 +43,7 @@ elif [ "$EVENT_NAME" = "push" ]; then
     *) pr_base="$EVENT_BEFORE" ;;
   esac
   if [ -z "$pr_base" ] || ! git cat-file -e "${pr_base}^{commit}" 2>/dev/null; then
-    printf 'code=true\ncode_incremental=true\n' >> "$GITHUB_OUTPUT"
+    printf 'code=true\ncode_incremental=true\ne2e=true\n' >> "$GITHUB_OUTPUT"
     echo "No usable diff base ($pr_base); running the full gate."
     exit 0
   fi
@@ -49,7 +51,7 @@ elif [ "$EVENT_NAME" = "push" ]; then
 fi
 
 if [ -z "$pr_base" ] || ! git cat-file -e "${pr_base}^{commit}" 2>/dev/null; then
-  printf 'code=true\ncode_incremental=true\n' >> "$GITHUB_OUTPUT"
+  printf 'code=true\ncode_incremental=true\ne2e=true\n' >> "$GITHUB_OUTPUT"
   echo "No usable diff base ($pr_base); running the full gate."
   exit 0
 fi
@@ -92,5 +94,13 @@ else
   incremental="$code"
 fi
 
-printf 'code=%s\ncode_incremental=%s\n' "$code" "$incremental" >> "$GITHUB_OUTPUT"
+# 顶层 e2e 执行面的静态检查（M6.9-WP2 #534）：只驱动 e2e static job，
+# 不参与 spec/ameba 的 code 判定——e2e/ 改动不触发三平台 spec 矩阵。
+if grep -qE '^e2e/' <<< "$changed"; then
+  e2e=true
+else
+  e2e=false
+fi
+
+printf 'code=%s\ncode_incremental=%s\ne2e=%s\n' "$code" "$incremental" "$e2e" >> "$GITHUB_OUTPUT"
 echo "Changed files (PR-level):" && printf '%s\n' "$changed"
