@@ -1,0 +1,5 @@
+{"value": [
+  {"subscriptionId": "sub-old", "changeType": "updated",
+   "resource": "me/calendars/cal-work-imm/events/ev-1",
+   "resourceData": {"id": "ev-1"}, "clientState": "sec-state-1"}
+]}

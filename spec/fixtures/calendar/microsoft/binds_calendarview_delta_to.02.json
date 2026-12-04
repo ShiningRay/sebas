@@ -1,0 +1,8 @@
+{"@odata.nextLink": "{{base}}/me/calendars/cal-work-imm/calendarView/delta?skiptoken=w1-p2",
+ "@odata.deltaLink": "{{base}}/me/calendars/cal-work-imm/calendarView/delta?deltatoken=premature",
+ "value": [
+  {"id": "ev-outside-w2", "iCalUId": "out@ms", "@odata.etag": "\"eo-1\"", "changeKey": "ck-o1",
+   "type": "singleInstance", "showAs": "busy",
+   "start": {"dateTime": "2026-12-03T10:00:00.0000000", "timeZone": "UTC"},
+   "end": {"dateTime": "2026-12-03T11:00:00.0000000", "timeZone": "UTC"}}
+ ]}

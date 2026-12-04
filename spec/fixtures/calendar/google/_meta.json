@@ -1,0 +1,9 @@
+{
+  "recorded_at": "2026-12-05",
+  "api_version": "v3",
+  "source": "从 spec/orchestration/calendar/google_calendar_adapter_spec.cr 的内联回放载荷外置（M6.8-WP3 #530）；载荷文本与合入前逐字一致，只做「源码转义 → 运行期」的反斜杠归一（\\\" → \"）",
+  "naming": "<用例描述前若干 ASCII 词>.<step>.json；step 是该用例内载荷的顺序号（01/02/…），语义化载荷用短标签（如 nonobject_403、etag_v10、weak_prev）",
+  "shape_baseline": "_shapes.json 记录代表流程的请求形状（方法/路径/关键查询参数/关键请求头），由 spec/orchestration/calendar/recorded_fixture_shape_spec.cr 比对；_ 开头的文件不是回放载荷（元数据与基线）注意：这是代表流程抽样（共 4 条：Google calendarList 两页、Google events 增量含 forbidden_query、Graph calendarView/delta），不是逐 fixture 覆盖——未进基线的方法/参数由两份适配器 spec 的行为断言兜底。",
+  "selftest": "shape_selftest.* 只服务形状基线自身的自检，不写真机录制语义",
+  "never_served": []
+}

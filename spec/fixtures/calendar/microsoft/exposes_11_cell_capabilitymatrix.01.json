@@ -1,0 +1,4 @@
+{"@odata.nextLink": "{{base}}/users/alice%40corp.example/calendars?$skip=1",
+ "value": [
+  {"id": "cal-work-imm", "name": "Work Calendar", "canEdit": true, "timeZone": "Eastern Standard Time"}
+ ]}

@@ -1,0 +1,4 @@
+{"nextPageToken": "p2",
+ "items": [
+  {"id": "primary@group.calendar.google.com", "summary": "Primary", "summaryOverride": "My Work", "accessRole": "owner", "timeZone": "Asia/Shanghai"}
+ ]}

@@ -1,0 +1,6 @@
+{"nextSyncToken": "sync-tok-final-1",
+ "items": [
+  {"id": "evt-2", "iCalUID": "evt-2@google.com", "etag": "\"e-2\"", "sequence": 0,
+   "updated": "2026-12-02T01:00:00Z", "status": "confirmed",
+   "start": {"dateTime": "2026-12-05T10:00:00Z"}, "end": {"dateTime": "2026-12-05T11:00:00Z"}}
+ ]}

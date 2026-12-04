@@ -4,25 +4,7 @@ require "json"
 require "../../../src/platform/store/store"
 require "../../../src/orchestration/calendar/sync_engine"
 require "../../../src/orchestration/calendar/microsoft_graph_adapter"
-
-# 录制回放 HTTP 桩（记录请求方法/URL/请求头/请求体并按路由回放）
-class RecordedGraphTransport < ::Sebas::Orchestration::Calendar::HttpTransport
-  record Call, method : String, url : String, headers : Hash(String, String), body : String?
-
-  getter calls = [] of Call
-
-  @handler : Proc(Call, ::Sebas::Orchestration::Calendar::HttpResponse)
-
-  def initialize(&@handler : Call -> ::Sebas::Orchestration::Calendar::HttpResponse)
-  end
-
-  def request(method : String, url : String,
-              headers : Hash(String, String), body : String? = nil) : ::Sebas::Orchestration::Calendar::HttpResponse
-    call = Call.new(method, url, headers.dup, body)
-    @calls << call
-    @handler.call(call)
-  end
-end
+require "../../support/recorded_graph_transport"
 
 def graph_spec_store(name : String) : ::Sebas::Platform::Store::Store
   dir = Path[Dir.tempdir, "sebas-ms-graph-spec", name]
@@ -68,30 +50,17 @@ module Sebas
           base = "https://graph.example.test/v1.0"
           transport = RecordedGraphTransport.new do |call|
             if call.url == "#{base}/users/alice%40corp.example/calendars"
-              graph_json_ok(<<-JSON)
-                {"@odata.nextLink": "#{base}/users/alice%40corp.example/calendars?$skip=1",
-                 "value": [
-                  {"id": "cal-work-imm", "name": "Work Calendar", "canEdit": true, "timeZone": "Eastern Standard Time"}
-                 ]}
-                JSON
+              graph_json_ok(graph_fixture("exposes_11_cell_capabilitymatrix.01", {"base" => base}))
             elsif call.url == "#{base}/users/alice%40corp.example/calendars?$skip=1"
-              graph_json_ok(<<-JSON)
-                {"value": [
-                  {"id": "cal-shared-imm", "name": "Team Holidays", "canEdit": false, "timeZone": "UTC"}
-                 ]}
-                JSON
+              graph_json_ok(graph_fixture("exposes_11_cell_capabilitymatrix.02"))
             elsif call.url == "#{base}/users/alice%40corp.example/todo/lists"
-              graph_json_ok(<<-JSON)
-                {"value": [
-                  {"id": "list-tasks-imm", "displayName": "My Tasks", "isOwner": true, "isShared": false}
-                 ]}
-                JSON
+              graph_json_ok(graph_fixture("exposes_11_cell_capabilitymatrix.03"))
             elsif call.url == "#{base}/users/alice%40corp.example/calendars/cal-work-imm"
-              graph_json_ok(%({"id": "cal-work-imm", "canEdit": true}))
+              graph_json_ok(graph_fixture("exposes_11_cell.01"))
             elsif call.url == "#{base}/users/alice%40corp.example/calendars/cal-shared-imm"
-              graph_json_ok(%({"id": "cal-shared-imm", "canEdit": false}))
+              graph_json_ok(graph_fixture("exposes_11_cell.02"))
             elsif call.url == "#{base}/users/alice%40corp.example/todo/lists/list-tasks-imm"
-              graph_json_ok(%({"id": "list-tasks-imm", "isOwner": true, "isShared": false}))
+              graph_json_ok(graph_fixture("exposes_11_cell.03"))
             else
               HttpResponse.new(404, {} of String => String, "{}")
             end
@@ -164,47 +133,18 @@ module Sebas
           fail_p2 = true
           transport = RecordedGraphTransport.new do |call|
             if call.url == "#{base}/me/calendars/cal-work-imm"
-              graph_json_ok(%({"id": "cal-work-imm", "canEdit": false}))
+              graph_json_ok(graph_fixture("binds_calendarview_delta.01"))
             elsif call.url == "#{base}/me/calendars/cal-work-imm/calendarView/delta?skiptoken=w1-p2"
               raise IO::Error.new("reset mid-delta-page") if fail_p2
-              graph_json_ok(<<-JSON)
-                {"@odata.deltaLink": "#{base}/me/calendars/cal-work-imm/calendarView/delta?deltatoken=tok-w1",
-                 "value": [
-                  {"id": "ev-in-both", "iCalUId": "both@ms", "@odata.etag": "\\"eb-1\\"", "changeKey": "ck-b1",
-                   "type": "singleInstance", "showAs": "busy",
-                   "start": {"dateTime": "2026-12-10T10:00:00.0000000", "timeZone": "UTC"},
-                   "end": {"dateTime": "2026-12-10T11:00:00.0000000", "timeZone": "UTC"}},
-                  {"id": "ev-gone-in-w2", "iCalUId": "gone@ms", "@odata.etag": "\\"eg-1\\"", "changeKey": "ck-g1",
-                   "type": "singleInstance", "showAs": "busy",
-                   "start": {"dateTime": "2026-12-12T10:00:00.0000000", "timeZone": "UTC"},
-                   "end": {"dateTime": "2026-12-12T11:00:00.0000000", "timeZone": "UTC"}}
-                 ]}
-                JSON
+              graph_json_ok(graph_fixture("binds_calendarview_delta_to.01", {"base" => base}))
             elsif call.url.includes?("startDateTime=2026-12-01")
               # 中间页注入干扰 @odata.deltaLink，验证适配器只在无 @odata.nextLink 末页才返回游标
-              graph_json_ok(<<-JSON)
-                {"@odata.nextLink": "#{base}/me/calendars/cal-work-imm/calendarView/delta?skiptoken=w1-p2",
-                 "@odata.deltaLink": "#{base}/me/calendars/cal-work-imm/calendarView/delta?deltatoken=premature",
-                 "value": [
-                  {"id": "ev-outside-w2", "iCalUId": "out@ms", "@odata.etag": "\\"eo-1\\"", "changeKey": "ck-o1",
-                   "type": "singleInstance", "showAs": "busy",
-                   "start": {"dateTime": "2026-12-03T10:00:00.0000000", "timeZone": "UTC"},
-                   "end": {"dateTime": "2026-12-03T11:00:00.0000000", "timeZone": "UTC"}}
-                 ]}
-                JSON
+              graph_json_ok(graph_fixture("binds_calendarview_delta_to.02", {"base" => base}))
             elsif call.url.includes?("startDateTime=2026-12-08")
               # 新窗口 W2：ev-in-both 仍在，ev-gone-in-w2 在 W2 内消失（应墓碑），ev-outside-w2 在 W2 外（绝不误删）
-              graph_json_ok(<<-JSON)
-                {"@odata.deltaLink": "#{base}/me/calendars/cal-work-imm/calendarView/delta?deltatoken=tok-w2",
-                 "value": [
-                  {"id": "ev-in-both", "iCalUId": "both@ms", "@odata.etag": "\\"eb-2\\"", "changeKey": "ck-b2",
-                   "type": "singleInstance", "showAs": "busy",
-                   "start": {"dateTime": "2026-12-10T10:00:00.0000000", "timeZone": "UTC"},
-                   "end": {"dateTime": "2026-12-10T11:00:00.0000000", "timeZone": "UTC"}}
-                 ]}
-                JSON
+              graph_json_ok(graph_fixture("binds_calendarview_delta_to.03", {"base" => base}))
             elsif call.url.includes?("deltatoken=tok-w2")
-              HttpResponse.new(400, {} of String => String, %({"error":{"code":"SyncStateNotFound","message":"Delta token expired"}}))
+              HttpResponse.new(400, {} of String => String, graph_fixture("binds_calendarview_delta.02"))
             else
               HttpResponse.new(404, {} of String => String, "{}")
             end
@@ -265,12 +205,9 @@ module Sebas
           transport = RecordedGraphTransport.new do |call|
             seen << call
             if call.url == "#{base}/me/calendars/cal-work-imm"
-              graph_json_ok(%({"id": "cal-work-imm", "canEdit": false}))
+              graph_json_ok(graph_fixture("expresses_calendarview_page.01"))
             else
-              graph_json_ok(<<-JSON)
-                {"@odata.deltaLink": "#{base}/me/calendars/cal-work-imm/calendarView/delta?deltatoken=tok-top",
-                 "value": []}
-                JSON
+              graph_json_ok(graph_fixture("expresses_calendarview_page_size.01", {"base" => base}))
             end
           end
           adapter = MicrosoftGraphAdapter.new(base_url: base, mailbox: "me", transport: transport)
@@ -312,35 +249,12 @@ module Sebas
           triggers = [] of EvaluationTrigger
           transport = RecordedGraphTransport.new do |call|
             if call.url == "#{base}/me/todo/lists/list-tasks-imm"
-              graph_json_ok(%({"id": "list-tasks-imm", "isOwner": true, "isShared": false}))
+              graph_json_ok(graph_fixture("models_to_do.01"))
             elsif call.url == "#{base}/me/todo/lists/list-tasks-imm/tasks/delta"
-              graph_json_ok(<<-JSON)
-                {"@odata.deltaLink": "#{base}/me/todo/lists/list-tasks-imm/tasks/delta?deltatoken=td-1",
-                 "value": [
-                  {"id": "task-imm-1", "@odata.etag": "\\"t-1\\"", "changeKey": "tck-1",
-                   "lastModifiedDateTime": "2026-12-02T08:00:00Z",
-                   "title": "Submit expense report", "status": "notStarted",
-                   "isReminderOn": true,
-                   "reminderDateTime": {"dateTime": "2026-12-14T09:00:00.0000000", "timeZone": "UTC"},
-                   "dueDateTime": {"dateTime": "2026-12-15T00:00:00.0000000", "timeZone": "UTC"},
-                   "extensions": [{"id": "com.sebas.meta", "sebasKey": "cmt-todo-1"}]},
-                  {"id": "task-imm-2", "@odata.etag": "\\"t-2\\"", "changeKey": "tck-2",
-                   "title": "Draft notes", "status": "inProgress"}
-                 ]}
-                JSON
+              graph_json_ok(graph_fixture("models_to_do_tasks.01", {"base" => base}))
             elsif call.url == "#{base}/me/todo/lists/list-tasks-imm/tasks/delta?deltatoken=td-1"
               # task-imm-1 在外部 To Do 标记 completed，task-imm-2 被 @removed 删除
-              graph_json_ok(<<-JSON)
-                {"@odata.deltaLink": "#{base}/me/todo/lists/list-tasks-imm/tasks/delta?deltatoken=td-2",
-                 "value": [
-                  {"id": "task-imm-1", "@odata.etag": "\\"t-2\\"", "changeKey": "tck-2",
-                   "lastModifiedDateTime": "2026-12-02T09:30:00Z",
-                   "title": "Submit expense report", "status": "completed",
-                   "completedDateTime": {"dateTime": "2026-12-02T09:30:00.0000000", "timeZone": "UTC"},
-                   "dueDateTime": {"dateTime": "2026-12-15T00:00:00.0000000", "timeZone": "UTC"}},
-                  {"id": "task-imm-2", "@removed": {"reason": "deleted"}}
-                 ]}
-                JSON
+              graph_json_ok(graph_fixture("models_to_do_tasks.02", {"base" => base}))
             else
               HttpResponse.new(404, {} of String => String, "{}")
             end
@@ -403,41 +317,9 @@ module Sebas
 
           transport = RecordedGraphTransport.new do |call|
             if call.url == "#{base}/me/calendars/cal-work-imm"
-              graph_json_ok(%({"id": "cal-work-imm", "canEdit": false}))
+              graph_json_ok(graph_fixture("separates_seriesmaster_occurrence.01"))
             elsif call.url.includes?("/calendarView/delta")
-              graph_json_ok(<<-JSON)
-                {"@odata.deltaLink": "#{base}/me/calendars/cal-work-imm/calendarView/delta?deltatoken=tok-rec",
-                 "value": [
-                  {"id": "AAMk-master", "iCalUId": "weekly-sync@outlook.com", "@odata.etag": "\\"m-1\\"", "changeKey": "ck-m1",
-                   "type": "seriesMaster", "showAs": "busy", "isReminderOn": true, "reminderMinutesBeforeStart": 15,
-                   "recurrence": {"pattern": {"type": "weekly", "interval": 1, "daysOfWeek": ["monday"]},
-                                  "range": {"type": "noEnd", "startDate": "2026-12-07"}},
-                   "extensions": [{"id": "com.sebas.ext", "tag": "keep-raw"}],
-                   "start": {"dateTime": "2026-12-07T09:00:00.0000000", "timeZone": "Eastern Standard Time"},
-                   "end": {"dateTime": "2026-12-07T09:30:00.0000000", "timeZone": "Eastern Standard Time"}},
-                  {"id": "AAMk-occ-1", "iCalUId": "weekly-sync@outlook.com", "seriesMasterId": "AAMk-master",
-                   "@odata.etag": "\\"o-1\\"", "changeKey": "ck-o1", "type": "occurrence", "showAs": "busy",
-                   "start": {"dateTime": "2026-12-07T09:00:00.0000000", "timeZone": "Eastern Standard Time"},
-                   "end": {"dateTime": "2026-12-07T09:30:00.0000000", "timeZone": "Eastern Standard Time"}},
-                  {"id": "AAMk-exc-1", "iCalUId": "weekly-sync@outlook.com", "seriesMasterId": "AAMk-master",
-                   "originalStart": "2026-12-14T14:00:00Z",
-                   "@odata.etag": "\\"e-1\\"", "changeKey": "ck-e1", "type": "exception", "showAs": "free",
-                   "start": {"dateTime": "2026-12-14T11:00:00.0000000", "timeZone": "Eastern Standard Time"},
-                   "end": {"dateTime": "2026-12-14T11:30:00.0000000", "timeZone": "Eastern Standard Time"}},
-                  {"id": "AAMk-allday", "iCalUId": "allday@outlook.com", "@odata.etag": "\\"ad-1\\"", "isAllDay": true,
-                   "type": "singleInstance",
-                   "start": {"dateTime": "2026-12-18T00:00:00.0000000", "timeZone": "UTC"},
-                   "end": {"dateTime": "2026-12-19T00:00:00.0000000", "timeZone": "UTC"}},
-                  {"id": "AAMk-dst-gap", "iCalUId": "gap@outlook.com", "@odata.etag": "\\"dg-1\\"",
-                   "type": "singleInstance",
-                   "start": {"dateTime": "2026-03-08T02:30:00.0000000", "timeZone": "Eastern Standard Time"},
-                   "end": {"dateTime": "2026-03-08T03:30:00.0000000", "timeZone": "Eastern Standard Time"}},
-                  {"id": "AAMk-dst-fall", "iCalUId": "fall@outlook.com", "@odata.etag": "\\"df-1\\"",
-                   "type": "singleInstance",
-                   "start": {"dateTime": "2026-11-01T01:30:00.0000000", "timeZone": "Eastern Standard Time"},
-                   "end": {"dateTime": "2026-11-01T02:30:00.0000000", "timeZone": "Eastern Standard Time"}}
-                 ]}
-                JSON
+              graph_json_ok(graph_fixture("separates_seriesmaster_occurrence_and.01", {"base" => base}))
             else
               HttpResponse.new(404, {} of String => String, "{}")
             end
@@ -506,20 +388,14 @@ module Sebas
           col = graph_calendar_col
 
           # 通知可能只带 resource ID；校验 clientState 防伪造
-          notifs = MicrosoftGraphAdapter.parse_change_notifications(<<-JSON, expected_client_state: "sec-state-1")
-            {"value": [
-              {"subscriptionId": "sub-old", "changeType": "updated",
-               "resource": "me/calendars/cal-work-imm/events/ev-1",
-               "resourceData": {"id": "ev-1"}, "clientState": "sec-state-1"}
-            ]}
-            JSON
+          notifs = MicrosoftGraphAdapter.parse_change_notifications(graph_fixture("parses_resource_id.ignored_client_state"), expected_client_state: "sec-state-1")
           notifs.size.should eq(1)
           notifs.first.resource_id.should eq("ev-1")
           notifs.first.change_type.should eq("updated")
 
           expect_raises(UnknownSyncError) do
             MicrosoftGraphAdapter.parse_change_notifications(
-              %({"value":[{"subscriptionId":"sub-old","changeType":"updated","resource":"me/events/1","clientState":"wrong"}]}),
+              graph_fixture("parses_resource_id.01"),
               expected_client_state: "sec-state-1"
             )
           end
@@ -530,37 +406,19 @@ module Sebas
 
           transport = RecordedGraphTransport.new do |call|
             if call.url == "#{base}/me/calendars/cal-work-imm"
-              graph_json_ok(%({"id": "cal-work-imm", "canEdit": false}))
+              graph_json_ok(graph_fixture("parses_resource_id.02"))
             elsif call.method == "POST" && call.url == "#{base}/subscriptions"
               sub_seq += 1
               sid = sub_seq == 1 ? "sub-old" : "sub-new"
               exp = sub_seq == 1 ? (t0 + 1.hour).to_rfc3339 : (t0 + 24.hours).to_rfc3339
-              graph_json_ok(%({"id": "#{sid}", "resource": "me/calendars/cal-work-imm/events", "expirationDateTime": "#{exp}"}))
+              graph_json_ok(graph_fixture("parses_resource_id.03", {"sid" => sid.to_s, "exp" => exp.to_s}))
             elsif call.method == "DELETE" && call.url.includes?("/subscriptions/")
               deleted_subs << call.url.split('/').last
               HttpResponse.new(404, {} of String => String, "{}")
             elsif call.url.includes?("deltatoken=d-init")
-              graph_json_ok(<<-JSON)
-                {"@odata.deltaLink": "#{base}/me/calendars/cal-work-imm/calendarView/delta?deltatoken=d-after",
-                 "value": [
-                  {"id": "ev-1", "iCalUId": "e1@ms", "@odata.etag": "\\"v2\\"", "type": "singleInstance",
-                   "start": {"dateTime": "2026-12-08T10:00:00.0000000", "timeZone": "UTC"},
-                   "end": {"dateTime": "2026-12-08T11:00:00.0000000", "timeZone": "UTC"}},
-                  {"id": "ev-2", "@removed": {"reason": "deleted"}}
-                 ]}
-                JSON
+              graph_json_ok(graph_fixture("parses_resource_id_only.01", {"base" => base}))
             elsif call.url.includes?("/calendarView/delta")
-              graph_json_ok(<<-JSON)
-                {"@odata.deltaLink": "#{base}/me/calendars/cal-work-imm/calendarView/delta?deltatoken=d-init",
-                 "value": [
-                  {"id": "ev-1", "iCalUId": "e1@ms", "@odata.etag": "\\"v1\\"", "type": "singleInstance",
-                   "start": {"dateTime": "2026-12-08T09:00:00.0000000", "timeZone": "UTC"},
-                   "end": {"dateTime": "2026-12-08T10:00:00.0000000", "timeZone": "UTC"}},
-                  {"id": "ev-2", "iCalUId": "e2@ms", "@odata.etag": "\\"v1\\"", "type": "singleInstance",
-                   "start": {"dateTime": "2026-12-08T12:00:00.0000000", "timeZone": "UTC"},
-                   "end": {"dateTime": "2026-12-08T13:00:00.0000000", "timeZone": "UTC"}}
-                 ]}
-                JSON
+              graph_json_ok(graph_fixture("parses_resource_id_only.02", {"base" => base}))
             else
               HttpResponse.new(404, {} of String => String, "{}")
             end
@@ -623,7 +481,7 @@ module Sebas
 
           # 1) 等价形态必须被接受：键字面量与路径段指向同一集合
           accepted = "https://graph.example.test/v1.0/me/calendars('#{raw_cid}')/calendarView/delta?$deltatoken=tok-ok"
-          transport_ok = RecordedGraphTransport.new { |_call| graph_json_ok(%({"value": []})) }
+          transport_ok = RecordedGraphTransport.new { |_call| graph_json_ok(graph_fixture("accepts_odata_key.01")) }
           adapter_ok = MicrosoftGraphAdapter.new(base_url: base, mailbox: "me", bearer_token: "tok-1", transport: transport_ok)
           adapter_ok.fetch_delta(col, SyncCursor.new("graph_delta_link", accepted, scope.cursor_scope))
           transport_ok.calls.last.url.should eq(accepted)
@@ -631,7 +489,7 @@ module Sebas
           # 2) 键字面量指向「另一个集合」必须被拒绝——归一化不得变成前缀放宽
           other = "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AC-idb3Ko0E_SLtauVjqn4QAAAA9hmwAB"
           rejected = "https://graph.example.test/v1.0/me/calendars('#{other}')/calendarView/delta?$deltatoken=tok-bad"
-          transport_bad = RecordedGraphTransport.new { |_call| graph_json_ok(%({"value": []})) }
+          transport_bad = RecordedGraphTransport.new { |_call| raise "键字面量指向别的集合时不得真的发出请求" }
           adapter_bad = MicrosoftGraphAdapter.new(base_url: base, mailbox: "me", bearer_token: "tok-1", transport: transport_bad)
           ex = expect_raises(UnknownSyncError) do
             adapter_bad.fetch_delta(col, SyncCursor.new("graph_delta_link", rejected, scope.cursor_scope))
@@ -641,7 +499,7 @@ module Sebas
 
           # 3) 键字面量里塞路径分隔符（试图逃逸出集合作用域）同样拒绝
           escaping = "https://graph.example.test/v1.0/me/calendars('#{raw_cid}/../../other')/calendarView/delta"
-          transport_esc = RecordedGraphTransport.new { |_call| graph_json_ok(%({"value": []})) }
+          transport_esc = RecordedGraphTransport.new { |_call| raise "字面量里夹带路径分隔符时不得真的发出请求" }
           adapter_esc = MicrosoftGraphAdapter.new(base_url: base, mailbox: "me", bearer_token: "tok-1", transport: transport_esc)
           ex2 = expect_raises(UnknownSyncError) do
             adapter_esc.fetch_delta(col, SyncCursor.new("graph_delta_link", escaping, scope.cursor_scope))
@@ -666,7 +524,7 @@ module Sebas
             default_tz: "UTC",
             declared_components: ["VEVENT"]
           )
-          transport = RecordedGraphTransport.new { |_call| graph_json_ok(%({"value": []})) }
+          transport = RecordedGraphTransport.new { |_call| raise "百分号编码的穿越链接不得真的发出请求" }
           adapter = MicrosoftGraphAdapter.new(base_url: base, mailbox: "me", bearer_token: "tok-1", transport: transport)
           scope = adapter.calendar_view_scope(cid, "2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z")
 
@@ -707,19 +565,19 @@ module Sebas
           transport = RecordedGraphTransport.new do |_call|
             case mode
             when "cross_origin_next"
-              graph_json_ok(%({"@odata.nextLink": "https://evil.attacker/steal-token", "value": []}))
+              graph_json_ok(graph_fixture("enforces_ssrf_same.01"))
             when "cross_origin_delta"
-              graph_json_ok(%({"@odata.deltaLink": "https://evil.attacker/delta", "value": []}))
+              graph_json_ok(graph_fixture("enforces_ssrf_same.02"))
             when "probe_match"
-              graph_json_ok(%({"id": "ev-1", "@odata.etag": "\\"e-9\\"", "changeKey": "ck-9", "lastModifiedDateTime": "2026-12-02T06:00:00Z"}))
+              graph_json_ok(graph_fixture("handles_camelcase.etag_e9"))
             when "probe_mismatch"
-              graph_json_ok(%({"id": "ev-1", "@odata.etag": "\\"e-10\\"", "changeKey": "ck-10"}))
+              graph_json_ok(graph_fixture("handles_camelcase.etag_e10"))
             when "probe_404"
-              HttpResponse.new(404, {} of String => String, %({"error":{"code":"ErrorItemNotFound"}}))
+              HttpResponse.new(404, {} of String => String, graph_fixture("enforces_ssrf_same.05"))
             when "rate_403"
-              HttpResponse.new(403, {} of String => String, %({"error":{"code":"activityLimitReached","message":"Throttled"}}))
+              HttpResponse.new(403, {} of String => String, graph_fixture("enforces_ssrf_same.06"))
             else
-              HttpResponse.new(403, {} of String => String, %({"error":{"code":"ErrorAccessDenied","message":"Denied"}}))
+              HttpResponse.new(403, {} of String => String, graph_fixture("enforces_ssrf_same.07"))
             end
           end
 
@@ -796,29 +654,21 @@ module Sebas
           transport = RecordedGraphTransport.new do |_call|
             case resp_mode
             when "camel_sync_state"
-              HttpResponse.new(400, {} of String => String, %({"error":{"code":"syncStateNotFound"}}))
+              HttpResponse.new(400, {} of String => String, graph_fixture("handles_camelcase_nested.01"))
             when "nested_resync"
-              HttpResponse.new(404, {} of String => String, %({"error":{"code":"Request_ResourceNotFound","innerError":{"code":"outer","innerError":{"code":"resyncRequired"}}}}))
+              HttpResponse.new(404, {} of String => String, graph_fixture("handles_camelcase_nested.02"))
             when "nested_rate_limit"
-              HttpResponse.new(403, {} of String => String, %({"error":{"code":"Forbidden","innerError":{"code":"outer","innerError":{"code":"activityLimitReached"}}}}))
+              HttpResponse.new(403, {} of String => String, graph_fixture("handles_camelcase_nested.03"))
             when "weak_etag_ok"
-              graph_json_ok(%({"id":"ev-w","@odata.etag":"W/\\"CQAAABYAAAD123\\"","changeKey":"CQAAABYAAAD123"}))
+              graph_json_ok(graph_fixture("handles_camelcase.weak_next"))
             when "weak_etag_changed"
-              graph_json_ok(%({"id":"ev-w","@odata.etag":"W/\\"CQAAABYAAAD999\\"","changeKey":"CQAAABYAAAD999"}))
+              graph_json_ok(graph_fixture("handles_camelcase.weak_prev"))
             when "unknown_tz_and_bad_allday"
-              graph_json_ok(<<-JSON)
-                {"value":[
-                  {"id":"ev-unk-tz","type":"singleInstance",
-                   "start":{"dateTime":"2026-12-10T09:00:00.0000000","timeZone":"Mars Standard Time"},
-                   "end":{"dateTime":"2026-12-10T10:00:00.0000000","timeZone":"Mars Standard Time"}},
-                  {"id":"ev-bad-ad","type":"singleInstance","isAllDay":true,
-                   "start":{"dateTime":"not-a-date","timeZone":"UTC"}}
-                ]}
-                JSON
+              graph_json_ok(graph_fixture("handles_camelcase_nested_graph.01"))
             when "uri_error"
               raise ::URI::Error.new("synthetic uri parse failure")
             else
-              graph_json_ok(%({"value":[]}))
+              raise "未覆盖的 resp_mode=#{resp_mode}"
             end
           end
 
@@ -880,13 +730,13 @@ module Sebas
           expect_raises(UnknownSyncError) { MicrosoftGraphAdapter.extract_raw_extensions("[1,2,3]") }
           expect_raises(UnknownSyncError) do
             MicrosoftGraphAdapter.parse_change_notifications(
-              %({"value":[{"clientState":"wrong-even-without-sub-id"}]}),
+              graph_fixture("handles_camelcase_nested.07"),
               expected_client_state: "expected-secret"
             )
           end
           expect_raises(UnknownSyncError) do
             MicrosoftGraphAdapter.parse_change_notifications(
-              %({"value":[{"subscriptionId":"s1","changeType":"updated","resource":"me/events/1","clientState":"  expected-secret  "}]}),
+              graph_fixture("handles_camelcase_nested.08"),
               expected_client_state: "expected-secret"
             )
           end

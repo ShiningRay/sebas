@@ -1,0 +1,6 @@
+{"nextSyncToken": "tok-after-missed-watch",
+ "items": [
+  {"id": "evt-a", "iCalUID": "a@g", "etag": "\"a-2\"", "status": "confirmed",
+   "start": {"dateTime": "2026-12-08T10:00:00Z"}, "end": {"dateTime": "2026-12-08T11:00:00Z"}},
+  {"id": "evt-b", "status": "cancelled"}
+ ]}
