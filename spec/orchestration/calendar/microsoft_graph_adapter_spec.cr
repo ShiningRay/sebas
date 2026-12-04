@@ -254,6 +254,42 @@ module Sebas
           store.close
         end
 
+        it "expresses calendarView page size via Prefer: odata.maxpagesize, never `$top` (真机发现的 400)" do
+          # 真机事实：calendarView/delta 带 `$top` 会被 Graph 直接 400 拒绝——
+          # ErrorInvalidUrlQuery：change tracking 下页大小无法保证，只接受 Prefer 头。
+          store = graph_spec_store("calendar-view-no-top")
+          base = "https://graph.example.test/v1.0"
+          col = graph_calendar_col
+          seen = [] of RecordedGraphTransport::Call
+
+          transport = RecordedGraphTransport.new do |call|
+            seen << call
+            if call.url == "#{base}/me/calendars/cal-work-imm"
+              graph_json_ok(%({"id": "cal-work-imm", "canEdit": false}))
+            else
+              graph_json_ok(<<-JSON)
+                {"@odata.deltaLink": "#{base}/me/calendars/cal-work-imm/calendarView/delta?deltatoken=tok-top",
+                 "value": []}
+                JSON
+            end
+          end
+          adapter = MicrosoftGraphAdapter.new(base_url: base, mailbox: "me", transport: transport)
+          engine = SyncEngine.new(store)
+          scope = adapter.calendar_view_scope(col.collection_id, "2026-12-01T00:00:00Z", "2026-12-15T00:00:00Z")
+          engine.sync_collection(adapter, col, scope).status.should eq("synced")
+
+          delta_calls = seen.select(&.url.includes?("/calendarView/delta?"))
+          delta_calls.size.should eq(1)
+          delta_call = delta_calls.first
+          # 1) 初始 URL 不得携带 `$top`
+          delta_call.url.should_not contain("$top")
+          # 2) 页大小改由 Prefer 头表达，且不可变 ID 偏好不得丢失
+          prefer = delta_call.headers["Prefer"]
+          prefer.should contain("odata.maxpagesize=#{MicrosoftGraphAdapter::DEFAULT_PAGE_SIZE}")
+          prefer.should contain(%(IdType="ImmutableId"))
+          store.close
+        end
+
         it "models To Do tasks independently and never auto-closes linked Commitment on To Do completion (验收②)" do
           store = graph_spec_store("todo-independent-commitment")
           base = "https://graph.example.test/v1.0"
@@ -559,6 +595,56 @@ module Sebas
           adapter.renew_subscription_if_needed(store, col, "https://hooks.sebas.example/ms",
             now: t_expired + 1.hour).should be_nil
           store.close
+        end
+
+        it "accepts OData key-literal deltaLink from Graph but still rejects links pointing at another collection" do
+          # 真机事实：Graph 的 @odata.deltaLink 用 OData 键字面量描述集合
+          #   /v1.0/me/calendars('AAkALg…')/calendarView/delta?$deltatoken=…
+          # 而适配器请求用的是路径段形式 /v1.0/me/calendars/AAkALg…/calendarView。
+          # 归一化必须「接受等价形态」而不是「放宽前缀」：指向别的集合仍然要被拒绝。
+          base = "https://graph.example.test/v1.0"
+          adapter_probe = MicrosoftGraphAdapter.new(base_url: base, mailbox: "me")
+          # 用一段形如真实 Graph 集合 id 的值（含大小写、数字、下划线、连字符）
+          raw_cid = "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AC-idb3Ko0E_SLtauVjqn4QAAAA9hmwAA"
+          col = ::Sebas::Orchestration::Calendar::CollectionDescriptor.new(
+            provider: "microsoft",
+            account_id: "ms-acc-1",
+            collection_id: raw_cid,
+            name: "Primary",
+            collection_type: "calendar",
+            access: "read_write",
+            default_tz: "UTC",
+            declared_components: ["VEVENT"]
+          )
+          scope = adapter_probe.calendar_view_scope(raw_cid, "2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z")
+
+          # 1) 等价形态必须被接受：键字面量与路径段指向同一集合
+          accepted = "https://graph.example.test/v1.0/me/calendars('#{raw_cid}')/calendarView/delta?$deltatoken=tok-ok"
+          transport_ok = RecordedGraphTransport.new { |_call| graph_json_ok(%({"value": []})) }
+          adapter_ok = MicrosoftGraphAdapter.new(base_url: base, mailbox: "me", bearer_token: "tok-1", transport: transport_ok)
+          adapter_ok.fetch_delta(col, SyncCursor.new("graph_delta_link", accepted, scope.cursor_scope))
+          transport_ok.calls.last.url.should eq(accepted)
+
+          # 2) 键字面量指向「另一个集合」必须被拒绝——归一化不得变成前缀放宽
+          other = "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AC-idb3Ko0E_SLtauVjqn4QAAAA9hmwAB"
+          rejected = "https://graph.example.test/v1.0/me/calendars('#{other}')/calendarView/delta?$deltatoken=tok-bad"
+          transport_bad = RecordedGraphTransport.new { |_call| graph_json_ok(%({"value": []})) }
+          adapter_bad = MicrosoftGraphAdapter.new(base_url: base, mailbox: "me", bearer_token: "tok-1", transport: transport_bad)
+          ex = expect_raises(UnknownSyncError) do
+            adapter_bad.fetch_delta(col, SyncCursor.new("graph_delta_link", rejected, scope.cursor_scope))
+          end
+          ex.code.should eq("odata_link_scope_mismatch")
+          transport_bad.calls.size.should eq(0)
+
+          # 3) 键字面量里塞路径分隔符（试图逃逸出集合作用域）同样拒绝
+          escaping = "https://graph.example.test/v1.0/me/calendars('#{raw_cid}/../../other')/calendarView/delta"
+          transport_esc = RecordedGraphTransport.new { |_call| graph_json_ok(%({"value": []})) }
+          adapter_esc = MicrosoftGraphAdapter.new(base_url: base, mailbox: "me", bearer_token: "tok-1", transport: transport_esc)
+          ex2 = expect_raises(UnknownSyncError) do
+            adapter_esc.fetch_delta(col, SyncCursor.new("graph_delta_link", escaping, scope.cursor_scope))
+          end
+          ex2.code.should eq("invalid_odata_link")
+          transport_esc.calls.size.should eq(0)
         end
 
         it "enforces SSRF same-origin odata link guards, CWE-319, read-only ETag/changeKey probe, and 403 throttling vs revoke" do
