@@ -49,8 +49,13 @@ module E2E
       @max_runtime_seconds = limits.try(&.["max_runtime_seconds"]?.try(&.as_i)) || 300
     end
 
+    # 接受 tag（`graph`）与配置键（`microsoft`）两种写法，与 `bin/run --provider` 同口径。
+    # 用例里 `require_ready!("microsoft")` 与 `require_ready!("graph")` 必须等价——否则
+    # 「配置里叫 microsoft、用例里叫 graph」会让一条本来能跑的用例直接报「未知 tag」。
     def [](tag : String) : Provider
-      @providers[tag]? || raise ConfigError.new("未知 provider tag：#{tag}（可选 #{TAGS.values.join(", ")}）")
+      resolved = TAGS[tag]? || tag
+      @providers[resolved]? ||
+        raise ConfigError.new("未知 provider tag：#{tag}（可选 #{TAGS.values.join(", ")}，或配置键 #{TAGS.keys.join(", ")}）")
     end
 
     def enabled_tags : Array(String)

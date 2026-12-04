@@ -40,6 +40,8 @@ microsoft:
   client_secret_env: SEBAS_E2E_MS_CLIENT_SECRET
   # 必须含 e2e/test 才能开 allow_write
   mailbox: "e2e@example.onmicrosoft.com"
+  # 可选：留空则用 mailbox 下的第一个 calendar（graph_spec 支持）
+  collection_id: ""
   allow_write: false
 
 limits:

@@ -114,6 +114,44 @@ CI 上跑，把它塞进必检只会让门禁要么永远红要么被 Skip 成�
 `e2e static` 目前不在分支保护的 5 项必检里（必检是 `spec`×3 + `ameba` + `verify`，
 改必检需要 Maintainer 动分支保护）。
 
+## E.1#9 真实只读账户对接
+
+外部条件 E.1#9（真实只读测试账户）由 Maintainer 准备。三个 provider 需要的授权面与变量名如下
+（变量名对应 `config.example.yaml` 里的 `*_env` 字段——配置只写**变量名**，值放环境变量）：
+
+| provider | 远端授权面 | 配置字段 → 环境变量 | 备注 |
+|---|---|---|---|
+| CalDAV | 一份可写的测试日历（写用例还需要） | `collection_path` 决定写目标；`username_env` / `password_env` | 应用专用密码，不用主账号密码；目标集合名必须含 `e2e`/`test` |
+| Google | OAuth scope `https://www.googleapis.com/auth/calendar`（只读可用 `calendar.readonly`） | `calendar_id`；`client_id_env` / `client_secret_env` / `refresh_token_env` | access token 约 1 小时过期，适配器按 `token_provider` 自动换；refresh token 才是长期凭据 |
+| Microsoft Graph | `Calendars.Read`（要跑 To Do 再加 `Tasks.Read`） | `mailbox`；`client_id_env` / `client_secret_env` / `tenant_env` | 用 client credentials 流；`include_todo` 默认 false，因为多数测试 app 没授 `Tasks.Read` |
+
+要点：
+
+- **凭据只经环境变量**。e2e 不读 `~/.sebas`、不读 `.env.test`（那是 `spec/` 的 L4 装置在用），
+  也不把任何值写进报告或日志。
+- CalDAV 的写用例在进入写段之前调 `provider.assert_writable!`：`allow_write: false`（默认）或
+  写目标不含 `e2e`/`test` 都直接退出 2，**不会**「只读地试一下能不能写」。
+- 只读 provider（google / graph）的用例里不出现任何写请求；CalDAV 的写用例只碰本次运行自建的
+  `e2e-<run_id>-*` 资源，并在创建成功后立刻登记清理。
+- API 调用总量受 `limits.max_api_calls` 封顶，单 provider 运行时长受 `limits.max_runtime_seconds`
+  封顶（超时会被 KILL，并记成「没跑成」= 退出码 1，不会误判成绿）。
+- 取 token 的具体步骤（OAuth Playground / Graph Explorer / 应用专用密码）见
+  [calendar-live-check.md](../docs/design/process/calendar-live-check.md) §1，两边口径一致。
+
+## 报告与门禁引用口径
+
+`--report` 写出的 `schema: 1` 报告是**辅助引用面**，不是门禁结论本身：
+
+- 报告的字段只有 `git_rev` / `started_at` / `duration_ms` / 逐 provider 计数与备注 /
+  `redactions` / `exit_code`；**不含** token、完整邮箱、事件标题原文，账号只记 sha256 前 8 位。
+- 真机判读仍按
+  [calendar-live-check.md](../docs/design/process/calendar-live-check.md)：哪些格子算「真机通过」、
+  DST 缺口与秋季重复怎么读、`m6-gate.md` §3 怎么填，都以那份手册为准（Q4=A，本套用例
+  不改变 #86 的人工验收口径）。
+- 也就是说：**报告绿了不等于门禁格子填实**。报告证明「这一轮在真实服务上跑通了这几步」，
+  门禁要的是「在单一集合、单一时间窗内做完一整套并留下可复核证据」。两者是证据强度不同的两层
+  （L4 执行面 vs L4 判读面），不要混用。
+
 ## 目录结构
 
 ```text
