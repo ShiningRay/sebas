@@ -46,10 +46,11 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 49**（均为历史
 
 ### 3. M6.4 真机验证与 v0.4.0 发版 ⏳
 
-#86 仍在进行。当前真实状态：**Microsoft Graph 一家在单一集合上跑完了完整一轮**
-（全量、增量、改期/取消/物删除、重建、三条时间边界），待独立核验方复核；
-**Google 一家为零证据**（原有证据跨两个日历、不能拼成一次 round-trip，已整体作废并移出证据目录）；
-CalDAV 未实测。因此「至少两 provider 真机全绿」不成立，v0.4.0 尚不具备发版条件。
+#86 仍在进行（发版前还需独立核验与 PR 合并）。当前真实状态：**Google 与 Microsoft Graph 各自
+在一个集合上跑完了完整一轮**（全量、增量、改期/取消/物删除、重建、三条时间边界），
+两家证据分别见脚注 (1)(2)；CalDAV 未实测。按 #86 的口径，Google + Graph 真机全绿即满足
+「至少两 provider」，CalDAV 可顺延 v0.4.0 之后（记入 §15.1）；但本表的数字由实现者本人采集，
+**v0.4.0 的 tag 要等独立核验方复核后才打**。
 
 **验证装置**：`spec/orchestration/calendar/live_round_trip_spec.cr` 的 7 个真机用例覆盖
 全量、增量（delta 路径）、增量对账（改期/取消/完成/物删除）、游标失效重建与三条时间边界；
@@ -66,7 +67,7 @@ CalDAV 未实测。因此「至少两 provider 真机全绿」不成立，v0.4.0
 
 | Provider | 全量建立镜像 | 增量：改期 | 增量：取消 | 增量：完成 | 游标失效重建 | 物删除 | DST 缺口 | 秋季重复 | 全天跨时区 |
 |---|---|---|---|---|---|---|---|---|---|
-| Google Calendar | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) | 未实测(1) |
+| Google Calendar | ✅ 25 条(1) | ✅ 次日 15:00(1) | ✅ 增量删除(1) | ⚠️ 不支持 VTODO(1) | ✅ 重建 25 条一致(1) | ✅ 物理删除(1) | ✅ 接受分支①(1) | ✅ 同一 UTC、ambigu=true(1) | ✅ DATE 不漂移(1) |
 | Microsoft Graph | ✅ 7 条(2) | ✅ 次日 15:00(2) | ✅ 增量删除(2) | ⚠️ 不支持 VTODO(2) | ✅ 重建 7 条一致(2) | ✅ 物理删除(2) | ✅ 接受分支①(2) | ✅ 同一 UTC(2) | ✅ DATE 不漂移(2) |
 | CalDAV | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 |
 
@@ -77,26 +78,32 @@ CalDAV 未实测。因此「至少两 provider 真机全绿」不成立，v0.4.0
 `ambiguous_local_time` 恒为 `false` 是这条路径的真实结果，不是断言通过。
 缺口/重复的引擎侧语义由 Google/CalDAV（返回 `TZID` 墙钟时）与 replay 用例覆盖。
 
-(1) **Google：原有证据跨集合，已全部作废，现为零证据。** 逐文件核对当时 `tmp/live-calendar/google-*.json`：
+(1) **Google：单一集合的完整一轮，2026-12-04T09:38–09:59Z 采集。**
+集合固定为 `shiningray.nirvana@gmail.com`（`accessRole=owner`，9 个日历里主日历），
+采集前已删 `google-mirror.db*` 与旧证据，六个夹具重新导入后一次跑完：
+baseline `full/synced` 25 条 `upserted=25`（09:38:30Z）、incremental `delta/synced` 25 条
+`upserted=0`（09:43:53Z）、rebuild `full` 25 条（09:46:34Z）、dst-gap `delta` 25 条（09:49:16Z）、
+after-mutation `delta/synced` 23 条（`upserted=1`、`deleted=2`，09:59:39Z）。
+改期目标 `2026-12-12T15:00:00+08:00 tz=Asia/Shanghai`（Google 保留墙钟 + 偏移，与 Graph 的
+UTC 归一是两条不同路径）；取消 `PATCH` 后 `status=cancelled`、随后被 delta 当删除吃掉，
+`google-cancel-verdict.json` 记 `branch=removed_by_delta`；物删除 204。
+`dst-gap-branch` 为接受分支（`start_at=2026-03-08T07:30:00Z`、`wall_start=2026-03-08T03:30:00`、
+`wall_tz=America/New_York`）；**`fall-back` 这条是 Graph 证不到的分支**——Google 返回
+`TZID` 墙钟，引擎真的标了 `ambiguous_local_time=true`（`start_at=2026-11-01T05:30:00Z`）；
+`all-day` 为 `wall_start=2026-12-20`、`start_at` 空、`wall_tz=null`。
+完成项按 `vtodo_read_mirror=unsupported` 记矩阵并落 `google-todo-verdict.json`。
+能力矩阵 11 格见下表（`conditional_write_probe=supported` 依赖该集合可写）。
 
-| 证据文件 | `collection_id` | 资源数 |
-|---|---|---|
-| `google-baseline.json` | `48istohm5h38acq0ppuucacuk4@group.calendar.google.com` | 30 |
-| `google-incremental.json` | 同上 | 30 |
-| `google-rebuild.json` | 同上 | 30 |
-| `google-dst-gap.json` | 同上 | 30 |
-| `google-capabilities.json` | 同上 | — |
-| `google-after-mutation.json` | `shiningray.nirvana@gmail.com` | 23 |
-| `google-cancel-verdict.json` / `google-todo-verdict.json` | 后者为 `shiningray.nirvana@gmail.com` | — |
-| `google-fall-back.json` / `google-all-day.json` / `google-dst-gap-branch.json` | 无 `collection_id`（分支载荷当时未写该字段） | — |
+口径历史（不掩盖）：更早那批 `google-*.json` 跨了 `48istohm5h38acq0ppuucacuk4@group.calendar.google.com`
+（30 条）与 `shiningray.nirvana@gmail.com`（23 条）两个日历，不能拼成一次 round-trip，
+已整体作废并移到 `tmp/live-calendar/invalid/`，本轮是重测结果。
 
-基线组（30 条，BitRabbit 日历）与 after-mutation（23 条，主日历）的快照互不相干，
-「改期/取消/物删除经增量回流」从未在同一集合上被证明。先前本表写的「25 条」「119 条」两个数字
-也都与现存证据文件不符（实际分别为 30 条与不存在该轮），一并作废。
-这批文件已移到 `tmp/live-calendar/invalid/`（不进报告口径），Google 行的证据数回到 0。
-重测要求：固定单一 `SEBAS_LIVE_COLLECTION`，删除 `<provider>-mirror.db*` 与旧证据后一次跑完
-baseline → mutate → after-mutation → 三条时间边界，再由 `tools/live_calendar_report.rb` 出表。
-重测需要新签发的 OAuth token（`https://www.googleapis.com/auth/calendar`，约 1 小时有效）。
+夹具侧的一个真实缺陷（本轮暴露并已修）：`b98988a` 之前脚本把标记名只写进 `iCalUID`，
+而 Google 的 `q=` 不索引 `iCalUID`，于是 `list` 报「0 个」、`cleanup` 静默不删；
+本轮导入的五个残留已按事件 id 手工删除（各有 204/410 回执），脚本改成把标记名同时写进
+`summary` 并在 `q=` 落空时退回「宽时间窗扫描 + 前缀过滤」，契约测试
+`tools/tests/process/test_live_calendar_fixtures.rb` 新增两条对应用例（去掉修复后四条红）。
+
 
 (2) **Microsoft Graph：单一集合的完整一轮，2026-12-04T06:52–06:53Z 重跑。**
 全部 `graph-*.json` 来自 `AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AC-idb3Ko0E_SLtauVjqn4QAAAA9hmwAA`
@@ -150,16 +157,18 @@ UID 跑。事后用同一反查逻辑交叉核验（临时脚本，不入库）�
    覆盖五种形态并断言零请求外发；移除修复后该例即红。属防御纵深加固——攻击面受同源约束，
    不涉及凭据外泄。
 
-**能力矩阵（11 格）**：Google 一列现为「未实测」（原值随跨集合证据作废）；
-Graph `AAkALg…9hmwAA` 实测：`vevent_read_mirror=supported`、`vtodo_read_mirror=unsupported`、
+**能力矩阵（11 格）**：两家实测值完全一致（都是 `supported`/`unsupported`/`unclaimed` 三元），
+分别为 Google `shiningray.nirvana@gmail.com`（`accessRole=owner`）与 Graph `AAkALg…9hmwAA`
+（`canEdit=true`）：`vevent_read_mirror=supported`、`vtodo_read_mirror=unsupported`、
 `valarm_preserve=supported`、`recurrence_master_and_exception=supported`、
 `recurrence_lossless_cross_platform=unclaimed`、`incremental_cursor=supported`、
 `conditional_write_probe=supported`、`server_rewrite_zero_diff=unclaimed`、
 `bidirectional_full_sync=unsupported`、`change_push_hint=supported`、
-`push_as_complete_changelog=unsupported`。
+`push_as_complete_changelog=unsupported`；CalDAV 未实测。
 `conditional_write_probe` 由集合的 `accessRole`（Google）或 `canEdit`（Graph）推出：
 可写集合 → `supported`，只读订阅 → `unsupported`，故矩阵值随所选集合变化，
-引用时必须连同集合 id 一起记。
+引用时必须连同集合 id 一起记（装置已按 accessRole 自动判定，回归见
+`live_round_trip_spec.cr` 的能力矩阵用例与 `writable_collection?`）。
 
 **链路事实（写进手册不掩盖）**：本机到 `www.googleapis.com` 的 TLS 握手间歇被重置，
 实测 `curl` 连发 5 次有 2 次返回 `000`。装置对**只读 GET** 做退避重试（6 次），
