@@ -465,4 +465,30 @@ describe "TUI 三分区（M6.7-WP4 #413）" do
     events.map(&.kind).should eq([::Sebas::Admin::TUI::Keys::Kind::CtrlA,
                                   ::Sebas::Admin::TUI::Keys::Kind::CtrlP])
   end
+
+  it "当前会话被归档后自动展开 Archived 分区，左栏仍能标记选中项" do
+    state = tui_sections_state
+    state.select("agent:main:local:tui:operator").should be_true
+    state.archived_collapsed?.should be_true
+    state.mark_archived("agent:main:local:tui:operator", "join", "/tmp/archive/operator.json")
+    # 归档把选中项挪进折叠区，若不展开则左栏没有 ▸、↑↓ 也挪不动（#413 核验应修 ②）
+    state.archived_collapsed?.should be_false
+    entry = state.selected.should_not be_nil
+    state.visible?(entry).should be_true
+    text = ::Sebas::Admin::TUI::Render.lines(state, 120, 30).join('\n'.to_s)
+    text.should contain("Archived (2)")
+  end
+
+  it "启动即全部归档时，选中第一条并自动展开分区" do
+    state = ::Sebas::Admin::TUI::ConsoleState.new
+    state.sessions = [
+      tui_section_entry("agent:main:local:tui:a", ::Sebas::Admin::TUI::SessionSection::Archived, "archived"),
+      tui_section_entry("agent:main:local:tui:b", ::Sebas::Admin::TUI::SessionSection::Archived, "archived"),
+    ]
+    state.archived_collapsed?.should be_false
+    entry = state.selected.should_not be_nil
+    state.visible?(entry).should be_true
+    state.move_selection(1)
+    state.selected_key.should eq("agent:main:local:tui:b")
+  end
 end

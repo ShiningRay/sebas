@@ -227,8 +227,20 @@ module Sebas
       wait_for(15.seconds) { output.to_s.includes?("[ARCHIVED]") }.should be_true
       wait_for(15.seconds) { output.to_s.split("\e[H\e[2J").last.includes?("[agent] 归档文件里的一条") }.should be_true
       frame = output.to_s.split("\e[H\e[2J").last
-      frame.should contain("Archived (1 · Ctrl-A)")
+      # 选中项被归档 → 分区自动展开（否则左栏没有 ▸、↑↓ 也挪不动，#413 核验应修 ②）
+      frame.should contain("Archived (1)")
+      frame.should contain("main/local/operator")
       frame.should contain("草稿")
+
+      # 只读会话不接受打字：内容不变，状态行给出原因（#413 核验应修 ①）
+      input.print "x"
+      input.flush
+      wait_for(10.seconds) do
+        output.to_s.split("\e[H\e[2J").last.includes?("只读：归档会话不接受新的输入")
+      end.should be_true
+      typed_frame = output.to_s.split("\e[H\e[2J").last
+      typed_frame.should contain("草稿")
+      typed_frame.should_not contain("草稿x")
 
       # Enter：只读拦截，发不出去，但输入框内容保留
       input.print "\r"

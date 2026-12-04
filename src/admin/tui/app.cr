@@ -25,6 +25,8 @@ module Sebas
         PAGE_LINES         =  10
         HISTORY_LIMIT      = 200
         QUERY_TIMEOUT      = 2.seconds
+        # 只读会话上打字时的提示（具体原因由 `ConsoleState#readonly_reason` 给）
+        READONLY_HINT = "只读：当前会话不接受输入"
 
         alias Frame = Hash(String, JSON::Any)
 
@@ -283,6 +285,8 @@ module Sebas
             key = value.as_s?
             next if key.nil?
             fork = ConsoleState.fork_parts(key)
+            # `sessions.list` 只回会话键、没有 last_active_at，这里只能传空串：
+            # 排序因此退化成「分区内按会话键升序」，时间倒序待 #525 暴露时间戳。
             SessionEntry.new(key, ConsoleState.label_for(key), kind_of(key), entry_status, "",
               section, fork.try(&.[0]), fork.try(&.[1]))
           end
@@ -505,13 +509,22 @@ module Sebas
         private def handle_char_key(event : Keys::KeyEvent, state : ConsoleState) : Symbol
           char = event.char
           return :none if char.nil?
-          # 输入框为空时单按 q 退出；只读会话也要能退出（否则 raw 模式下没有别的出口）
+          # 输入框为空时单按 q 退出；只读会话也要能退出（否则 raw 模式下没有别的出口）。
+          # 草稿非空时先 Ctrl-C 清空再按 q——只读会话不允许改输入框，清空是唯一保留的操作。
           return :quit if char == 'q' && state.input.empty?
+          unless state.input_editable?
+            state.status = state.readonly_reason || READONLY_HINT
+            return :none
+          end
           state.insert_text(char.to_s)
           :none
         end
 
         private def handle_edit_key(kind : Keys::Kind, state : ConsoleState) : Symbol
+          unless state.input_editable?
+            state.status = state.readonly_reason || READONLY_HINT
+            return :none
+          end
           case kind
           when Keys::Kind::Backspace then state.backspace
           when Keys::Kind::Delete    then state.delete_forward

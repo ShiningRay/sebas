@@ -97,6 +97,14 @@ module Sebas
           remember_upstream
         end
 
+        # 选中项落在折叠的 Archived 分区里就自动展开：否则左栏没有 ▸ 标记、↑↓
+        # 也挪不动（#413 核验里「全归档启动」与「当前会话被归档」两条路径都踩到）。
+        def expand_for_selection : Nil
+          entry = selected
+          return if entry.nil?
+          @archived_collapsed = false if entry.section.archived? && @archived_collapsed
+        end
+
         def section_count(section : SessionSection) : Int32
           @sessions.count { |entry| entry.section == section }
         end
@@ -130,6 +138,7 @@ module Sebas
           entry = @sessions[index]
           @sessions[index] = SessionEntry.new(entry.session_key, entry.label, entry.kind, "archived",
             entry.last_active_at, SessionSection::Archived, entry.fork_id, entry.member)
+          expand_for_selection
         end
 
         # 归档来源：有导出路径显示路径；只有事件（归档时刻 path 为 null）就说明
@@ -168,8 +177,10 @@ module Sebas
           @sessions.find { |entry| entry.session_key == key }
         end
 
-        # 分区顺序固定 Active → Fork → Archived（#413），分区内按 last_active_at 倒序；
+        # 分区顺序固定 Active → Fork → Archived（#413），分区内按 `last_active_at` 倒序；
         # 时间戳相同时按 session_key 升序兜底，保证渲染顺序稳定。
+        # 注意：`sessions.list` 目前只回会话键、不返回时间戳，app 侧传空串，
+        # 所以线上实际是「分区内按会话键升序」；时间倒序待 #525 暴露 `last_active_at`。
         # 选中项按 session_key 保持，避免刷新时跳走。
         def sessions=(list : Array(SessionEntry)) : Nil
           sorted = list.sort do |left, right|
@@ -186,6 +197,7 @@ module Sebas
             @selected_key = sorted.first?.try(&.session_key)
             remember_upstream
           end
+          expand_for_selection
         end
 
         private def section_rank(section : SessionSection) : Int32

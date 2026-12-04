@@ -218,7 +218,9 @@ M6.4-WP1 的口径裁断：回放不计入；CalDAV 可顺延 v0.4.1，但 Googl
 - WP3 `session.archived` 事件（#412 / PR #513）：已合入。
 - WP4 TUI 三分区呈现 + 归档只读（#413）：本 PR 实现（左栏三分区、归档/分身只读、
   `Ctrl-A` 折叠、`Ctrl-P` 退回上游、`session.archived` 即时重排），验收清单见下节
-  「M6.7-WP4 手动验收」，合并后即闭环。
+  「M6.7-WP4 手动验收」。**该清单尚未人工执行**：本 PR 只交付代码、自动化用例与清单本体，
+  手验证据待独立核验方或 Maintainer 按清单跑一遍后回填；另外生产侧 `on_archive` 尚未接线
+  （见 #525），真实归档事件在当前 main 上不会发出，手验必须先按清单里的 SQL 构造归档状态。
 
 ## M6.5 提案 §8 验收（六条）
 
@@ -289,14 +291,18 @@ UPDATE sessions SET status = 'archived', archived_path = 'archive/tui/operator.j
 
 | # | 操作 | 期望 |
 | --- | --- | --- |
-| 1 | 启动后看左栏 | `─Active (n)` / `─Fork (running) (n)` / `─Archived (n · Ctrl-A)` 三分区；空分区不占行 |
+| 1 | 启动后看左栏 | `─Active (n)` / `─Fork (running) (n)` / `─Archived (n · Ctrl-A)` 三分区；空分区不占行；分区内按会话键升序（`sessions.list` 不返回 `last_active_at`，时间倒序待 #525） |
 | 2 | 按 `Ctrl-A` | Archived 折叠 ↔ 展开；折叠时只显示计数，展开后逐条列出 |
 | 3 | 选中归档会话 | 横幅 `[ARCHIVED] 归档会话 · 只读` + 归档时刻 + 来源；主区为归档文件回放 |
 | 4 | 在归档会话输入草稿并回车 | 状态行给出只读原因，输入保留、不发 `tui.input`（provider 一帧都不该被调用） |
 | 5 | 选中运行中的分身会话 | 横幅 `[FORK] 运行中的分身 · 输入禁用` + `fork_id`/`member`；主区可读、不能发送 |
 | 6 | 在分身会话按 `Ctrl-P` | 回到上一次选中的非分身上游会话；无目标时状态行说明原因 |
 | 7 | 选中 dormant 会话 | 横幅 `[DORMANT] 休眠会话 · 仍可发送`；发送后 `last_active_at` 刷新 |
-| 8 | 归档事件到达（`event.session.archived`） | 左栏立即重排、当前选中转只读、草稿保留 |
+| 8 | 归档事件到达（`event.session.archived`） | 左栏立即重排（选中项所在分区自动展开）、当前选中转只读、草稿保留（仅当生产侧接线了 `on_archive`，见 #525；未接线时本步不可执行） |
+
+> 本表是**待执行**清单：PR #526 只交付代码、自动化用例与清单本体，以上 8 步还没有人手工跑过，
+> 合并前不记作已验收。第 8 步依赖生产侧 `on_archive` 接线（#525）；当前 main 上真实归档不会发事件，
+> 只能按上面的 SQL 构造归档状态来覆盖第 3–7 步。
 
 自动化侧覆盖（`spec/admin/tui/console_spec.cr` 与 `app_spec.cr`）：分区排序/计数、
 折叠后选中项回可见区间、归档与分身只读判定、`mark_archived` 观察时刻与来源、
