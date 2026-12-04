@@ -66,7 +66,8 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 49**（均为历史
 
 **证据分层与口径红线（M6.8-WP1 #528）**：本表**只放 L4 真机证据**（真实账户 + 真实往返），
 L1 单元 / L2 录制回放 / L3 进程内假服务的证据一律不并入本表，另记在对应工作包小节或装置说明里。
-写证据、PR 描述与能力矩阵时逐字执行三条红线（来源：`docs/design/proposals/calendar-adapter-contract.md` §10）：
+写证据、PR 描述与能力矩阵时逐字执行三条红线（来源：`docs/design/proposals/calendar-test-layering.md` §3；
+契约 §10 由 Maintainer 落稿，落稿前本文件即口径源）：
 
 - L2 通过**不得**写成「已与 Google/Graph 互通」；
 - L3 通过**不得**写成「CalDAV 已验证」，只能写「协议层最小子集通过」；
