@@ -50,11 +50,12 @@ module Sebas
           height = height.clamp(8, 200)
           width = width.clamp(MIN_WIDTH, 400)
           return {1, 1} if state.modal?
+          return {1, 1} unless state.input_editable? # 只读没有光标，收在左上角
           row = height - 2
-          prompt = state.readonly? ? 2 : 2 # "> " 与 "  只读：" 都从第 2 列后开始写字
+          # 可编辑时输入行前缀恒为 "> "（两列），只读分支前缀是「  只读：」且从不显示光标
           caret = state.caret.clamp(0, state.input.size)
           typing = state.input[0, caret]? || ""
-          column = (prompt + display_width(typing)).clamp(1, width)
+          column = (2 + display_width(typing)).clamp(1, width)
           {row, column}
         end
 
@@ -77,29 +78,44 @@ module Sebas
           rows
         end
 
+        # 左栏三分区（M6.7-WP4 #413）：Active / Fork (running) / Archived。
+        # 无条目的分区不占行；Archived 折叠时只显示计数（Ctrl-A 展开）。
         private def session_column(state : ConsoleState, list_width : Int32, height : Int32) : Array(String)
           return Array(String).new if list_width <= 0
           inner = list_width - 1
           rows = Array(String).new
           rows << truncate(" Sessions", inner)
-          selected = state.selected_index
-          state.sessions.each_with_index do |entry, index|
+          selected = state.selected
+          SessionSection.each do |section|
             break if rows.size >= height
-            marker = index == selected ? "▸" : " "
-            suffix = entry.status == "archived" ? " (archived)" : ""
-            rows << truncate(" #{marker}#{entry.label}#{suffix}", inner)
+            count = state.section_count(section)
+            next if count.zero?
+            header = section.archived? && state.archived_collapsed? ? "#{section.title} (#{count} · Ctrl-A)" : "#{section.title} (#{count})"
+            rows << truncate(" ─#{header}", inner)
+            next if section.archived? && state.archived_collapsed?
+            state.sessions.each do |entry|
+              break if rows.size >= height
+              next unless entry.section == section
+              marker = entry.session_key == selected.try(&.session_key) ? "▸" : " "
+              rows << truncate(" #{marker}#{entry.label}#{session_suffix(entry)}", inner)
+            end
           end
           rows << truncate("  (no sessions)", inner) if state.sessions.empty?
           rows
+        end
+
+        # 条目后缀：分身标成员序号，dormant 标状态，其余留空
+        private def session_suffix(entry : SessionEntry) : String
+          return " · member #{entry.member}" if entry.section.fork? && entry.member
+          return " (dormant)" if entry.status == "dormant"
+          ""
         end
 
         private def transcript_column(state : ConsoleState, width : Int32, height : Int32) : Array(String)
           rows = Array(String).new
           entry = state.selected
           rows << truncate(" #{entry.try(&.session_key) || "-"}", width)
-          if state.readonly? && !entry.nil?
-            rows << truncate(" 只读：不能从 TUI 向其他渠道会话发言", width)
-          end
+          banner_lines(state, entry, width).each { |line| rows << truncate(line, width) }
           body_height = [height - rows.size, 1].max
           wrapped = wrapped_transcript(state, width - 1)
           # 视口：scroll = 0 贴底；> 0 向上滚动
@@ -111,6 +127,39 @@ module Sebas
             rows << ""
           end
           rows.first(height)
+        end
+
+        # 主区横幅（#413）：归档 / 分身 / 休眠三种只读与半只读状态必须一眼可辨，
+        # 并且不编造服务端没有的字段（归档时刻与父会话键都可缺）。
+        private def banner_lines(state : ConsoleState, entry : SessionEntry?, width : Int32) : Array(String)
+          return [] of String if entry.nil?
+          key = entry.session_key
+          if entry.section.archived?
+            return [
+              " [ARCHIVED] 归档会话 · 只读",
+              " 会话：#{key}",
+              " 归档时刻：#{state.archived_observed(key)}",
+              " 来源：#{state.archived_source(key)}",
+            ]
+          end
+          if entry.section.fork?
+            parts = ConsoleState.fork_parts(key)
+            fork_id = entry.fork_id || parts.try(&.[0]) || "?"
+            member = entry.member || parts.try(&.[1]) || "?"
+            return [
+              " [FORK] 运行中的分身 · 输入禁用",
+              " fork_id：#{fork_id} · member：#{member}",
+              " 父会话：服务端未向客户端暴露（Ctrl-P 回到上一次的非分身上游会话）",
+            ]
+          end
+          if entry.status == "dormant"
+            lines = [" [DORMANT] 休眠会话 · 仍可发送（发送会刷新 last_active_at）"]
+            lines << " #{state.readonly_reason}" if state.readonly?
+            return lines
+          end
+          reason = state.readonly_reason
+          return [] of String if reason.nil?
+          [" #{reason}"]
         end
 
         private def wrapped_transcript(state : ConsoleState, width : Int32) : Array(String)
@@ -142,7 +191,7 @@ module Sebas
             return " 事件尾栏：#{latest}（Ctrl-E 收起）"
           end
           if state.readonly?
-            " 选中 TUI 会话后可输入 · q 退出"
+            " 只读：↑↓ 选会话 · Ctrl-A 归档分区 · q 退出"
           else
             " Enter 发送 · Ctrl-C 清空 · q 退出 · ↑↓ 选会话 · PgUp/PgDn 翻页"
           end

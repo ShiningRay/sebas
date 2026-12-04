@@ -6,9 +6,27 @@ require "json"
 module Sebas
   module Admin
     module TUI
+      # 左栏三分区（M6.7-WP4 #413）：Active（含 dormant）/ Fork（运行中的分身）/ Archived。
+      # 分区由 `sessions.list` 的 status+kind 过滤决定，不由客户端推断，避免与库口径漂移。
+      enum SessionSection
+        Active
+        Fork
+        Archived
+
+        # 侧栏分组标题（渲染用；Archived 折叠时标题带计数）
+        def title : String
+          case self
+          in .active?   then "Active"
+          in .fork?     then "Fork (running)"
+          in .archived? then "Archived"
+          end
+        end
+      end
+
       # 会话列表条目：`session_key` 是五段键（agent:account:channel:peer）。
       record SessionEntry, session_key : String, label : String, kind : String, status : String,
-        last_active_at : String
+        last_active_at : String, section : SessionSection = SessionSection::Active,
+        fork_id : String? = nil, member : String? = nil
 
       # 对话流条目：`cursor` 即 `transcripts.id`（#265 起由 sessions.read 返回）。
       record TranscriptEntry, cursor : Int64, role : String, content : String
@@ -47,6 +65,112 @@ module Sebas
         # 被 Esc 推迟的卡片：`approvals.pending` 周期刷新时不要立刻把它又弹回来
         @approval_dismissed = Set(String).new
 
+        # Archived 分区默认折叠（#413）：折叠时左栏只显示计数，展开后逐条列出。
+        getter? archived_collapsed = true
+        # 用户是否手动切过折叠（Ctrl-A）。没有手动切过时，选中项落到 Archived 就自动展开
+        # （分身 join 归档、启动即全归档都靠这条）；手动折叠后刷新不再擅自展开，
+        # 否则折叠永远不生效。
+        getter? archived_choice = false
+        # 本次运行里观察到的归档时刻（`event.session.archived` 收到的本地时间）。
+        # 服务端 sessions 表没有 archived_at 列，事件里也没有时间戳——要么记观察时刻，
+        # 要么如实显示「未知」，不拿别的字段冒充归档时间。
+        getter archived_observed_at = {} of String => String
+        # 归档来源说明（归档文件路径或事件理由），用于横幅第二行
+        getter archived_sources = {} of String => String
+
+        def toggle_archived : Nil
+          @archived_collapsed = !@archived_collapsed
+          @archived_choice = true
+        end
+
+        # 渲染/导航可见的条目：Archived 折叠时整个分区不进列表（只剩计数）。
+        def visible?(entry : SessionEntry) : Bool
+          entry.section.archived? ? !@archived_collapsed : true
+        end
+
+        def visible_sessions : Array(SessionEntry)
+          @sessions.select { |entry| visible?(entry) }
+        end
+
+        # 折叠切换后把选中项拉回可见区间：否则选区停在不可见条目上，
+        # 用户按 ↑↓ 也没反应（#413 的 Ctrl-A 折叠路径）。
+        def ensure_visible_selection : Nil
+          entry = selected
+          return if entry.nil?
+          return if visible?(entry)
+          @selected_key = visible_sessions.first?.try(&.session_key)
+          remember_upstream
+        end
+
+        # 选中项落在 Archived 分区就自动展开（除非用户手动折叠过）：否则左栏没有 ▸、
+        # ↑↓ 也挪不动。三条真实路径都要靠它——`mark_archived`（当前会话被归档）、
+        # 周期刷新（分身 join 后由 tick 的 `sessions.list` 挪进 Archived）、启动即全归档。
+        def expand_for_selection : Nil
+          return if @archived_choice
+          entry = selected
+          return if entry.nil?
+          @archived_collapsed = false if entry.section.archived?
+        end
+
+        def section_count(section : SessionSection) : Int32
+          @sessions.count { |entry| entry.section == section }
+        end
+
+        # 当前选中项所在分区
+        def selected_section : SessionSection?
+          selected.try(&.section)
+        end
+
+        def archived? : Bool
+          selected_section.try(&.archived?) || false
+        end
+
+        def fork_running? : Bool
+          selected_section.try(&.fork?) || false
+        end
+
+        def dormant? : Bool
+          entry = selected
+          return false if entry.nil?
+          entry.status == "dormant"
+        end
+
+        # 归档事件：把条目挪进 Archived 分区，并记下观察时刻与来源。
+        # 选中态不变——主区立刻转只读（`readonly?` 读分区，已生效）。
+        def mark_archived(session_key : String, reason : String, archived_path : String?) : Nil
+          index = @sessions.index { |entry| entry.session_key == session_key }
+          return if index.nil?
+          @archived_observed_at[session_key] = ::Time.utc.to_rfc3339
+          @archived_sources[session_key] = archived_source_text(reason, archived_path)
+          entry = @sessions[index]
+          @sessions[index] = SessionEntry.new(entry.session_key, entry.label, entry.kind, "archived",
+            entry.last_active_at, SessionSection::Archived, entry.fork_id, entry.member)
+          # 归档的正是当前选中会话：用户还得看着它，清掉手动折叠标记再展开。
+          if @selected_key == session_key
+            @archived_choice = false
+            expand_for_selection
+          end
+        end
+
+        # 归档来源：有导出路径显示路径；只有事件（归档时刻 path 为 null）就照实说
+        # 「服务端没给路径」——`sessions.read` 对 path 为空的行仍走 SQLite 消息表，
+        # 界面不能声称这时在读归档文件。
+        def archived_source_text(reason : String, archived_path : String?) : String
+          if path = archived_path
+            "归档文件 #{path}（#{reason}）"
+          else
+            "sessions 表的消息记录（#{reason}；归档事件未带导出路径）"
+          end
+        end
+
+        def archived_source(session_key : String) : String
+          @archived_sources.fetch(session_key) { "sessions 表（status=archived）" }
+        end
+
+        def archived_observed(session_key : String) : String
+          @archived_observed_at.fetch(session_key) { "未知（服务端未提供 archived_at）" }
+        end
+
         def toggle_list : Nil
           @list_hidden = !@list_hidden
         end
@@ -65,44 +189,95 @@ module Sebas
           @sessions.find { |entry| entry.session_key == key }
         end
 
-        # 会话列表按 last_active_at 倒序（服务端已排序，这里再排一次防止拼接来源顺序漂移；
-        # 时间戳相同时按 session_key 升序兜底，保证渲染顺序稳定）。
+        # 分区顺序固定 Active → Fork → Archived（#413），分区内按 `last_active_at` 倒序；
+        # 时间戳相同时按 session_key 升序兜底，保证渲染顺序稳定。
+        # 注意：`sessions.list` 目前只回会话键、不返回时间戳，app 侧传空串，
+        # 所以线上实际是「分区内按会话键升序」；时间倒序待 #525 暴露 `last_active_at`。
         # 选中项按 session_key 保持，避免刷新时跳走。
         def sessions=(list : Array(SessionEntry)) : Nil
           sorted = list.sort do |left, right|
-            by_time = right.last_active_at <=> left.last_active_at
-            by_time.zero? ? left.session_key <=> right.session_key : by_time
+            by_section = section_rank(left.section) <=> section_rank(right.section)
+            if by_section.zero?
+              by_time = right.last_active_at <=> left.last_active_at
+              by_time.zero? ? left.session_key <=> right.session_key : by_time
+            else
+              by_section
+            end
           end
           @sessions = sorted
           if @selected_key.nil? || !@sessions.any? { |entry| entry.session_key == @selected_key }
-            @selected_key = @sessions.first?.try(&.session_key)
+            @selected_key = sorted.first?.try(&.session_key)
+            remember_upstream
+          end
+          # 刷新后选中项可能换了分区（分身 join 完成被归档），必须重新评估可见性；
+          # 用户手动折叠过的情形由 `expand_for_selection` 内的 choice 判定挡住。
+          expand_for_selection
+        end
+
+        private def section_rank(section : SessionSection) : Int32
+          case section
+          in .active?   then 0
+          in .fork?     then 1
+          in .archived? then 2
           end
         end
 
         def select(key : String) : Bool
           return false unless @sessions.any? { |entry| entry.session_key == key }
           @selected_key = key
+          remember_upstream
+          expand_for_selection
           true
         end
 
         def select_index(index : Int32) : Bool
           return false if index < 0 || index >= @sessions.size
           @selected_key = @sessions[index].session_key
+          remember_upstream
+          expand_for_selection
           true
         end
 
-        def move_selection(delta : Int32) : Nil
-          return if @sessions.empty?
-          current = selected_index || 0
-          target = (current + delta).clamp(0, @sessions.size - 1)
-          @selected_key = @sessions[target].session_key
+        # 最近一次选中的非 fork 会话（Ctrl-P 的退路：服务端没有把父会话键暴露给客户端）
+        getter upstream_key : String?
+
+        private def remember_upstream : Nil
+          entry = selected
+          return if entry.nil?
+          @upstream_key = entry.session_key unless entry.section.fork?
         end
 
-        # 只有 TUI 本地会话可写：`agent:<agent>:local:tui:<peer>`
+        # 导航只在可见条目间移动：Archived 折叠时整体跳过（#413）
+        def move_selection(delta : Int32) : Nil
+          list = visible_sessions
+          return if list.empty?
+          current = selected
+          index = current.try { |entry| list.index { |each| each.session_key == entry.session_key } } || 0
+          target = (index + delta).clamp(0, list.size - 1)
+          @selected_key = list[target].session_key
+          # ↑↓ 也是「选中了一个会话」：Ctrl-P 的退路必须跟着走，
+          # 否则从分身退回的是很久以前那条而不是刚路过的非分身会话。
+          remember_upstream
+          expand_for_selection
+        end
+
+        # 只读判定（#413 起按分区）：归档会话与运行中分身一律只读；
+        # 非 TUI 渠道会话仍按 M6.5-WP5 口径只读；dormant 的 TUI 会话可写（发送会 touch）。
         def readonly? : Bool
           entry = selected
           return true if entry.nil?
+          return true if entry.section.archived? || entry.section.fork?
           !tui_session?(entry)
+        end
+
+        # 只读原因（横幅与状态行用；可写时返回 nil）
+        def readonly_reason : String?
+          entry = selected
+          return "只读：尚未选中会话" if entry.nil?
+          return "只读：归档会话不接受新的输入（归档后 transcript 只做回放）" if entry.section.archived?
+          return "只读：运行中的分身会话由 fork 引擎写入，TUI 不能插话" if entry.section.fork?
+          return if tui_session?(entry)
+          "只读：不能从 TUI 向其他渠道会话发言"
         end
 
         def tui_session?(entry : SessionEntry) : Bool
@@ -287,6 +462,17 @@ module Sebas
           return session_key unless parts.size == 5
           channel = parts[3] == "tui" ? "local" : parts[3]
           "#{parts[1]}/#{channel}/#{parts[4]}"
+        end
+
+        # 分身成员键：`agent:<agent_id>:internal:fork:<fork_id>:<member>`
+        # （`Agents.session_key(agent_id, "internal", "fork", "#{fork_id}:#{member_index}")`）。
+        # `fork_id` 自身形如 `fork:<hex>`，所以 peer 段含冒号、整键 7 段。
+        def self.fork_parts(session_key : String) : Tuple(String, String)?
+          parts = session_key.split(":")
+          return if parts.size < 6
+          return unless parts[0] == "agent" && parts[2] == "internal" && parts[3] == "fork"
+          member = parts.last
+          {parts[4...-1].join(":"), member}
         end
       end
     end
