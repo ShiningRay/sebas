@@ -12,7 +12,7 @@
 | **M3 · 协作 + 插件脚本层** | 多 agent 定义与路由；message_agent + max_hops 防环；subagent 信号量；**裁剪 mruby 子进程插件层**（能力白名单+watchdog、manifest/JSON-like 协议、`.sebas-plugin` 包与生命周期，§12） | max_hops=4 拦截互发死循环；并发上限生效；subagent 崩溃后找回同一子任务；死循环可终止不卡宿主；崩溃只影响该次调用；开发脚本热重载生效；安装默认禁用、升级保配置/数据可回滚、被引用卸载拒绝、purge 需确认；22 个首版 hook 精确派发（gateway.start/stop 分别验证）、同步 gate deny、观察失败跳过 |
 | **M4 · Fork/Join 影分身** | **fork/join 原语与汇聚**（fork 快照派生 N 分身 + expectations 表 + Join 三层回写 + 能力衰减默认只读，§8.4）；M4.0 定稿与吸收（纯文档）→ M4.1 最小闭环（只读分身 e2e）→ M4.2 写路径与审批接线 → M4.3 对话流自然 fork（前置 ReAct 工具循环）→ M4.4 模板库与会话生命周期治理（v0.2.0 发版闸） | fork e2e：分身并行跑通、回写不丢、键不漂移；L3 审批拦截 fail-open 为零（hardline 之外须 Center 语义拦截）；join 三层回写：冲突不自动 merge 进父裁决清单、partial 标注可见；能力衰减：默认只读分身无写路径、越界声明剔除可观测；父崩溃恢复续判、回写幂等；回收 GC 有人工确认（M4.4） |
 | **M5 · 承诺与提醒闭环 + Lesson 流程（v0.3.0）** | M5.0 语义与契约（语义文档、时间语义+DDL+迁移契约、`~/.sebas` 路径）→ M5.1 持久唤醒底座（schema 版本化迁移器、commitments/checkpoints/reminders/deliveries 四表仓储、WakeSchedule/Occurrence 持久调度、Run 恢复）→ M5.2 评估与投递（Checkpoint 评估器静默策略、admission 接线、Delivery 状态机、Today 视图）→ M5.3 捕获/管理面/cron 归位 → M5.4 门禁与 v0.3.0 发版 → M5.5 Lesson 经验档案与规则固化（标签/模板、落点与索引、判例、端到端演练）；契约见 [time-semantics-storage.md](../proposals/time-semantics-storage.md)；期条目与周块详表见 [plan/schedule/m5-m7.md](../plan/schedule/m5-m7.md) 与 [plan/wbs/m5-commitments.md](../plan/wbs/m5-commitments.md) | M5.0 期门禁（文档部分）= 文档评审通过，**不因 spec 未绿判本期 No-Go**（代码质量门禁 format/lint 照常在 CI 执行；调度四条对期门禁的取舍待计划负责人裁决，见 [time-semantics-storage.md §8.2](../proposals/time-semantics-storage.md)）；M5.1 开工闸 = `spec/platform/time_semantics_spec.cr` 全绿且 M5.0-WP2 完工；DST 三边界用例（缺口拒绝返回 needs_user_choice、歧义取 UTC 较早者并标注、全天跨时区不漂移）；不变式 1 由 DB 触发器强制（scheduled/sent/seen 且无替代者至多一条）；停机 3 天 pending 不丢且补跑可指认；两进程并发 claim 同一 Occurrence 仅一胜；`outcome_unknown` 不自动重放副作用；路径契约三平台测试隔离真实主目录；Lesson 不入选卡且规则落现有落点 |
-| **M6 · 日历镜像、对话式 TUI 与运行基线（v0.4.0）** | 子期 M6.0–M6.8 依次落地，M6.4-WP1 发版（tag 排 M6-W16）；范围见下方「M6 展开」 | 只读镜像、增量同步、评估触发、TUI 全链路、性能实测、分身归档、测试分层基线；逐条见「M6 展开」 |
+| **M6 · 日历镜像、对话式 TUI 与运行基线（v0.4.0）** | 子期 M6.0–M6.9 依次落地，M6.4-WP1 发版（tag 排 M6-W18）；范围见下方「M6 展开」 | 只读镜像、增量同步、评估触发、TUI 全链路、性能实测、分身归档、测试分层基线、e2e 执行面；逐条见「M6 展开」 |
 | **M7 · 受控投影、TUI Agent、Skill 沉淀、运行指标与网页工具（v0.5.0）** | M7.0 投影契约 → M7.1 写路径/撤销/审计 → M7.2 门禁与发版；并行纳入 M7.3 TUI Agent 三 Tab（#417）、M7.4 Skill 沉淀闭环（#441）、M7.5 TUI 实时运行指标（#449）与 M7.6 本地优先网页搜索与正文抓取（#458）；期条目详表见 plan/ | 投影仅写独立 Sebas 日历/清单；撤销覆盖整批且可审计；无权限或结果不确定 fail-closed；三 Tab 与 New Agent 向导验收；skill 全链与审批/恢复验收；指标按 attempt 归属且缺失值不显示 0；网页工具默认关闭、SSRF/重定向拒绝与精确 allowlist 例外验收 |
 | **M8 · 渠道补齐与 MCP 协议支持（v0.6.0）** | 既有渠道补到生产可跑 + email 健壮性：企微自建回调接线、企微 AIBot 长连接（§5.5）、飞书 WS 长连接（§5.6）、Slack Socket Mode；**email IMAP IDLE 健壮性**（IDLE deadline + 收尾期限 + 假活判定 + 兜底轮询 + 指数退避，M8.1-WP6）与 **email 配置域**（`smtp.host` + `receive: gmail-api` fail-closed，M8.1-WP7）；四渠道纳入管理面与热更新；**M8.3 MCP Client/Server 双向接入**（stdio + Streamable HTTP、tools/resources/prompts、OAuth 2.1）；**M8.4 本地命令执行**（argv + shell 双模、`allowed_commands` 与 token 级 hardline 双闸、L3 审批、进程树治理，默认关闭） | 同渠道 N 账号互不串扰（WeCom / Lark / Slack 各两账号）；长连接跑通且不新增公网 IP 依赖；出站真实可发；运行中增删改账号不重启生效；**email IDLE 全程（含 DONE 收尾）≤29 分钟、收尾期限到点断连、兜底轮询 ≤5 分钟、退避 5s→60s 封顶；`receive: gmail-api` 不再静默降级**；MCP 双向互通、权限/审批/进程树/热更新/三平台验收通过；命令执行默认关闭、白名单与 hardline 双闸、超时杀树与 64 KiB 截断验证通过；标准四条 + docs-check 全绿。**降级例外**：AIBot 或飞书 WS 若经 Maintainer 书面裁决降级为回调/webhook 形态，**不阻塞 v0.6.0 发版**，但须在 gate 文档记「长连接未实现」并在 release notes 注明该渠道形态（详见 [m8-channels.md](../plan/wbs/m8-channels.md) 期级验收的降级例外节） |
 
@@ -22,13 +22,14 @@
 - **M6.1 镜像与同步引擎**：ExternalLink 表 + 增量同步引擎；只读镜像不写外部对象。
 - **M6.2 三 provider 适配器**：Google / Microsoft / CalDAV，各自独立、彼此无依赖。
 - **M6.3 变化驱动重估**：外部变化触发**评估**而非直接通知/重排；隐私与失败语义。
-- **M6.4 真机验证**：真实 provider 往返链路上复验时间边界（与 M5.0 本地语义 spec 分开）；发版动作拆出、排在 M6.8 之后。
+- **M6.4 真机验证**：真实 provider 往返链路上复验时间边界（与 M5.0 本地语义 spec 分开）；发版动作拆出、排在 M6.9 之后。
 - **M6.5 对话式 TUI**：TUI 作为新 channel 接入完整对话链路；验收 = `sebas tui` 会话列表→对话→审批→控制命令全链路通过。
 - **M6.6 运行性能基线**（7 包）：先 admission/FakeProvider 突发与低频，后恢复、容量、fork-join；验收 = 结果结构可验证、后续三包有实测证据，不以未裁决的绝对延迟阈值卡发版。
 - **M6.7 分身生命周期归档**（4 包）：分身创建时补写 `sessions` 行；Join 完成即归档（`settled` 含 `result=failed`、`expired`、`cancelled` 全覆盖）并回填存量；`sessions.list` 默认只返 active/dormant；已 GC 归档会话经 `archived_path` 按原序全量回放；TUI 三分区（Fork 区含 dormant 组）且归档只读。
 - **M6.8 日历适配器测试分层**（3 包，#522）：L1–L4 分层基线落契约 §10 与 m6-gate 口径（WP1）；CalDAV 进程内假服务 + 真实 `LiveHttpTransport` 集成 spec（WP2，L3，默认随 `crystal spec` 全跑）；Google/Graph fixture 外置 + 请求形状基线（WP3，L2）。L2/L3 证据不得写为「已验证」，不改变 `experimental_unverified` 与真机门禁。
-- **发版前置**：M6.5-WP7 端到端手动验收 + M6.6-WP5–WP7 完成 + M6.7 验收 + M6.8 验收；全部通过后才在 M6-W16 打 v0.4.0 tag。
-- 逐包排期见 [plan/wbs/m6-calendar-mirror.md](../plan/wbs/m6-calendar-mirror.md)、[m6-runtime-benchmark.md](../plan/wbs/m6-runtime-benchmark.md)、[m6-fork-join-lifecycle.md](../plan/wbs/m6-fork-join-lifecycle.md)、[m6-calendar-test-layering.md](../plan/wbs/m6-calendar-test-layering.md)。
+- **M6.9 e2e 执行面**（3 包，#523）：顶层 `e2e/` 目录、`bin/run` 入口与配置契约（凭据只存环境变量名，不读 `~/.sebas`）；静态隔离检查守护 `spec/` 零外部依赖，`--dry-run` 编译检查进 lint job（Q1=A）；首批 caldav/google/graph 用例与机读报告（`schema: 1` 手写不进 git，Q3=A）；不接入 CI 与 `make check`，#86 人工验收口径不变（Q4=A）。
+- **发版前置**：M6.5-WP7 端到端手动验收 + M6.6-WP5–WP7 完成 + M6.7 验收 + M6.8 验收 + M6.9 验收；全部通过后才在 M6-W18 打 v0.4.0 tag。
+- 逐包排期见 [plan/wbs/m6-calendar-mirror.md](../plan/wbs/m6-calendar-mirror.md)、[m6-runtime-benchmark.md](../plan/wbs/m6-runtime-benchmark.md)、[m6-fork-join-lifecycle.md](../plan/wbs/m6-fork-join-lifecycle.md)、[m6-calendar-test-layering.md](../plan/wbs/m6-calendar-test-layering.md)、[m6-e2e-harness.md](../plan/wbs/m6-e2e-harness.md)。
 
 > **2026-11-26 调整**：M1 的企微/飞书真机集成（原挂 E.1 未闭环）与 M8 原 Telegram 两张卡互换归属——企微、飞书迁入 M8，Telegram 迁入 M3 追加包（M3-WP7/WP8）。~~M5–M7 的期条目仍只在 plan/ 承载，本表暂未展开~~（2026-11-27 随 M5.0-WP2 #64 展开为上表 M5–M7 三行，概括口径；逐包排期仍以 [plan/schedule/m5-m7.md](../plan/schedule/m5-m7.md) 与 `plan/wbs/` 为权威）。
 >
@@ -43,6 +44,8 @@
 > **2026-12-02 调整**：M6 追加 M6.7 分身生命周期归档与只读界面（#403，4 包 2.5–5 pd，期子卡 #409）。Join 完成即归档，`sessions.list` 默认只返回 active/dormant，已 GC 归档会话经 `archived_path` 全量回放，TUI 左栏三分区且归档会话只读。契约见 [fork-join-lifecycle.md](../proposals/fork-join-lifecycle.md)，WBS 见 [m6-fork-join-lifecycle.md](../plan/wbs/m6-fork-join-lifecycle.md)。
 >
 > **2026-12-04 调整**：M6 追加 M6.8 日历适配器测试分层（#522，3 包 2–4.5 pd，期子卡 #527）。CalDAV 补进程内假服务 + 真实传输集成 spec（L3），Google/Graph 补 fixture 外置与请求形状基线（L2），分层口径落契约 §10 与 m6-gate；`experimental_unverified` 与真机门禁不变，v0.4.0 tag 由 M6-W14 移至 M6-W16。契约见 [calendar-test-layering.md](../proposals/calendar-test-layering.md)，WBS 见 [m6-calendar-test-layering.md](../plan/wbs/m6-calendar-test-layering.md)。
+>
+> **2026-12-04 调整（二）**：M6 追加 M6.9 e2e 执行面（#523，3 包 3.5–7.5 pd，期子卡 #532，三包 #533–#535）。顶层 `e2e/` 承载真实外部服务测试，`spec/` 零外部依赖由静态检查守护，`--dry-run` 编译检查进 lint job；首批 caldav/google/graph 用例与机读报告作 gate 辅助引用面，不接入 CI，#86 人工口径不变；v0.4.0 tag 由 M6-W16 再移至 M6-W18。契约见 [e2e-harness.md](../proposals/e2e-harness.md)，WBS 见 [m6-e2e-harness.md](../plan/wbs/m6-e2e-harness.md)。
 >
 > **2026-12-01 落地**：M5.3 四包（#73–#76）完成——一句话捕获与 needs_clarification（#374）、承诺与提醒管理面命令闭集 IPC/HTTP 双入口（#375）、cron 归位回归锁（映射层已随 M5.1-WP3 承载，#376）、文档收敛与端到端主线（本包）；CHANGELOG [Unreleased] 收敛为 [0.3.0]，v0.3.0 发版闸在 M5.4-WP1（#77）。端到端主线：`spec/orchestration/commitment_e2e_spec.cr`（创建→唤醒→提醒→静默→完成→关闭未来唤醒）。
 >

@@ -36,7 +36,7 @@
 | L1 单元 | 纯函数（`IcsParser`、时间语义） | 解析 / 时区 / DST | 任何 I/O | 是（语义层） |
 | L2 录制回放 | `HttpTransport` 桩 + fixture | 适配器分支逻辑、请求形状 | 真实 HTTP 解析、服务端状态机 | 否（只算逻辑覆盖） |
 | L3 进程内假服务 | 真 `LiveHttpTransport` ↔ `FakeCalDavServer` | CalDAV 线协议、XML 往返、多轮同步 | 服务端真实实现差异、认证/OAuth、provider 特有怪癖 | 否（不算真机） |
-| L4 真机 round-trip | #86 E.1#9 真实账户 | 全部 | — | 是（唯一能去 `experimental_unverified`） |
+| L4 真机 round-trip | #86 E.1#9 真实账户；执行面为顶层 `e2e/` 目录与 `e2e/bin/run`（见 [e2e-harness.md](e2e-harness.md) 与 #523） | 全部 | — | 是（唯一能去 `experimental_unverified`） |
 
 - 口径红线（进 PR 描述与 gate 证据时逐字执行）：
   - L2 通过**不得**写成「已与 Google/Graph 互通」；
