@@ -1,3 +1,4 @@
+# spec-external-ok: 断言只读镜像里的原文 URL 被脱敏，自建 127.0.0.1 桩服务承载，不发真实请求
 require "spec"
 require "file_utils"
 require "json"

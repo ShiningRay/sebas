@@ -14,7 +14,7 @@ BIN = bin/sebas
 export TMP := $(shell cygpath -w /tmp 2>/dev/null || echo /tmp)
 export TEMP := $(TMP)
 
-.PHONY: build spec lint lint-build release format format-check drill clean check docs-check agents-check crystal-version-check
+.PHONY: build spec lint lint-build release format format-check drill clean check docs-check agents-check crystal-version-check e2e
 
 # src/platform/keys/vault.cr 依赖 OpenSSL::Cipher#gcm_tag，该 API 自 Crystal
 # 1.22.0 才进入 stdlib。旧版会把错误推迟到编译期才报 undefined method，
@@ -76,6 +76,21 @@ format-check: crystal-version-check
 
 # 与 CI 对齐的三道门禁
 check: format-check spec lint
+
+# 顶层 e2e 执行面的静态检查（M6.9-WP2 #534）：spec 侧隔离性（不许直连真实服务、
+# 不许依赖 e2e/）、e2e/cases 可编译、e2e/ 与 spec/ 格式。编译并加载顶层代码（常量初始化会执行），不执行任何 example。
+# 故意不并入 check：真实服务用例永远不可能在 CI 上跑，把它塞进必检会让门禁
+# 要么假绿要么永远红。CI 里由独立的 e2e static job 调本目标（见 ci.yml）。
+e2e: crystal-version-check
+	"$(CRYSTAL)" tool format --check e2e spec
+	ruby tools/tests/run.rb e2e
+	@set -e; \
+	if ls e2e/cases/*.cr >/dev/null 2>&1; then \
+		echo "e2e: 编译检查 e2e/cases（--dry-run：加载顶层代码但不执行 example）"; \
+		"$(CRYSTAL)" spec --dry-run --no-color e2e/cases; \
+	else \
+		echo "e2e: e2e/cases 还没有用例（M6.9-WP3 交付），跳过编译检查"; \
+	fi
 
 clean:
 	rm -rf bin lib .shards

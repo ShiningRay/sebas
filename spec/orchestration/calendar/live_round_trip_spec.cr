@@ -1,3 +1,4 @@
+# spec-transport-ok: L4 真机装置（M6.4-WP1）：无凭据时全部 pending，凭据只从环境变量读；需要真实传输实现才能验引擎
 require "spec"
 require "file_utils"
 require "json"

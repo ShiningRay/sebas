@@ -1,3 +1,4 @@
+# spec-external-ok: YAML 插值与校验用例：URL 是待解析的配置文本，不是请求目标
 require "spec"
 require "../../../src/platform/config/loader"
 

@@ -1,3 +1,4 @@
+# spec-external-ok: provider 端点解析/校验用例，只有 127.0.0.1 桩服务被真正连接
 require "spec"
 require "http/server"
 require "json"

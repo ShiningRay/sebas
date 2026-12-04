@@ -70,6 +70,50 @@ ruby e2e/bin/run --provider caldav --report
 本目录的用例要真账号、真网络，只在手动或专用环境跑，因此**命名与位置都分开**：
 `spec/**/*_e2e_spec.cr` = 进程内，`e2e/cases/*_spec.cr` = 真实外部服务。
 
+## 静态检查（M6.9-WP2 #534）
+
+`make e2e` 是这条执行面的静态门禁，**故意不并入 `make check`**——真实服务用例永远不可能在
+CI 上跑，把它塞进必检只会让门禁要么永远红要么被 Skip 成假绿。它做三件事：
+
+1. `crystal tool format --check e2e spec`：`e2e/` 与 `spec/` 的格式（`e2e/` 不在 `spec/` 下，
+   默认的 `format-check` 覆盖得到，但这里显式钉住，免得将来有人把 `e2e/` 加进忽略列表）。
+2. `ruby tools/tests/run.rb e2e`：跑 [`tools/tests/e2e/test_spec_hermetic.rb`](../tools/tests/e2e/test_spec_hermetic.rb)
+   的四组断言——`spec/` 里不许 `LiveHttpTransport.new`、不许 `require` 指向 `e2e/`、
+   URL 字面量主机必须在白名单内、`e2e/cases` 必须能编译。
+3. 有 `e2e/cases/*.cr` 时 `crystal spec --dry-run e2e/cases`；还没有用例时打印
+   「跳过编译检查」而不是假装通过。**口径要说准**：`--dry-run` 会编译整个工程并加载顶层
+   代码（常量初始化会执行），但不执行任何 example——所以用例不得在文件顶层发请求或读凭据。
+
+### 主机白名单与例外标注
+
+白名单只有回环（`127.0.0.1` / `::1` / `localhost`）与保留域名（`*.test` / `*.example` /
+`*.invalid` / `example.com` 及其子域）；协议不限（`https` / `wss` / `ftp` 都查）、大小写不敏感。
+
+例外**按检查项分开**，每类只豁免一项，且都必须写非空理由（空理由算违规）：
+
+```crystal
+# spec-external-ok: <为什么这个文件里的外部主机不会真的发出请求>   ← 只放行 URL 主机
+# spec-transport-ok: <为什么需要真实传输实现>                      ← 只放行 LiveHttpTransport
+# spec-require-ok: <为什么需要复用 e2e 的断言宏>                   ← 只放行 require e2e/
+```
+
+早先的实现让一行 `# spec-external-ok:` 同时免掉三组断言，结果两个 L3/L4 装置文件靠它过检，
+「spec 不许 `new LiveHttpTransport`」形同虚设——核验方实测指出后改成分项豁免。
+这是**文件级**豁免：检查每次运行都会把例外清单（文件 + 类别 + 理由）打印出来便于 review
+抽查。标注是给人看的证据，不是免责——新增标注前请先确认该文件真的不会联网。
+
+### CI 接线
+
+`ci.yml` 有一个独立的 `e2e static` job，由 `changes_detect.sh` 新增的 `e2e` 输出驱动。
+触发面不只是 `e2e/`：`tools/tests/e2e/`（检查器自己）、`Makefile`、`changes_detect.sh`、
+`ci.yml` 改动同样会拉起它——否则「改检查器」这件事本身不受检（核验方实测指出）。
+因此**纯 `e2e/` 改动不会触发三平台 spec 矩阵**。这是对提案 §9「把 `e2e/` 加进
+`build_relevant`」的有意偏差：`build_relevant` 会连带打开 `spec`×3、`ameba`、`release build`
+五个 job，而它们对 `e2e/` 改动没有任何判别力。
+
+`e2e static` 目前不在分支保护的 5 项必检里（必检是 `spec`×3 + `ameba` + `verify`，
+改必检需要 Maintainer 动分支保护）。
+
 ## 目录结构
 
 ```text

@@ -1,3 +1,4 @@
+# spec-external-ok: 脱敏用例里的 provider 端点字面量，只做字符串替换断言
 require "spec"
 require "file_utils"
 require "../../../src/platform/cli/gateway"
