@@ -54,6 +54,9 @@ module FixtureHits
       if missed.empty?
         puts "回放命中对账：清单里的载荷全部被回放过（或已在 _meta.json 的 never_served 登记）"
       elsif strict?
+        # after_suite 抛异常时，Spec 的 formatter 仍会先打印「N examples, 0 failures」再 Aborted!，
+        # 靠文本解析「0 failures」的 CI 会误判为绿；这里先在 STDERR 打一条显式失败标记。
+        STDERR.puts "FIXTURE HITS CHECK FAILED: #{missed.size} 份载荷未被回放 -> #{missed.join(", ")}"
         raise ::Spec::AssertionFailed.new(
           "以下 fixture 一次也没被回放（回放空转）：#{missed.join(", ")}。" \
           "要么让它进入真实回放路径，要么在 #{MANIFEST_NAME} 所在目录的 _meta.json 的 never_served 里写明为什么不该被回放。" \
