@@ -196,6 +196,14 @@ class LiveCalendarFixturesTest < Minitest::Test
       refute payload.key?("iCalUId"), "Graph 不接受调用方指定 iCalUId"
       assert payload["subject"].start_with?(PREFIX), "必须靠 subject 标记夹具"
     end
+
+    # 证据目录必须落在临时目录里：这条断言钉住 run_tool 注入的 SEBAS_LIVE_EVIDENCE_DIR。
+    # 少了它，把注入删掉也不会红——工具会静默改写仓库里的 tmp/live-calendar（2026-12-04
+    # 就是这样把真机采到的 uid-map 覆盖成桩值的）。
+    uid_map_path = File.join(@evidence_dir, "graph-uid-map.json")
+    assert File.exist?(uid_map_path), "seed 必须把 uid 映射写进隔离的证据目录：#{uid_map_path}"
+    recorded = JSON.parse(File.read(uid_map_path))
+    assert_equal 6, recorded.size, "六个夹具都应记录到服务端返回的 iCalUId"
   end
 
   def test_graph_list_uses_startswith_filter

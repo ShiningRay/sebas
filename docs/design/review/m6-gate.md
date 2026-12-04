@@ -107,7 +107,9 @@ after-mutation `delta/synced` 5 条（`upserted=1`、`deleted=2`）、rebuild `f
 dst-gap `delta` 7 条、`dst-gap-branch` 接受分支（`start_at=2026-03-08T07:30:00Z`）、
 `fall-back`（`2026-11-01T05:30:00Z`、`ambiguous_local_time=false`）、
 `all-day`（`wall_start=2026-12-20`、`start_at` 空）。
-改期目标 `2026-12-12T15:00:00`（原时区）；取消走 `POST /events/{id}/cancel`（202 → 事件随即不可见，
+改期目标 `2026-12-12T15:00:00Z`（**UTC**：夹具建档在 `Asia/Shanghai`，但 Graph 读回时把
+`start` 归一成 `timeZone=UTC`，`mutate` 用回显的 `timeZone` 去 PATCH，所以实际改到 UTC 15:00，
+即上海时间 23:00——契约测试里的假服务器原样回显时区，抓不到这个差异）；取消走 `POST /events/{id}/cancel`（202 → 事件随即不可见，
 `graph-cancel-verdict.json` 记 `branch=removed_by_delta`）；物删除 `204`。
 完成项按 `vtodo_read_mirror=unsupported` 记矩阵并落 `graph-todo-verdict.json`。
 **Graph 的 UID 从哪里来（防证据与夹具错位）**：Graph 不接受调用方指定 `iCalUId`，

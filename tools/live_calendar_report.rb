@@ -198,7 +198,9 @@ unless Dir.exist?(dir)
 end
 
 rounds, capabilities = collect(dir)
-present = rounds.values.sum { |h| h.size }
+# 分子只数 EXPECTED_EVIDENCE 里的用例：`cancel-verdict`/`todo-verdict` 这类辅助载荷
+# 是结论备注而不是独立用例，把它们算进分子会让「x/24」虚高。
+present = rounds.values.sum { |h| h.keys.count { |name| EXPECTED_EVIDENCE.include?(name) } }
 total = EXPECTED_EVIDENCE.size * PROVIDERS.size
 conflicts = collection_conflicts(rounds, capabilities)
 

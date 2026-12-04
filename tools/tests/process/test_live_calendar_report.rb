@@ -118,4 +118,22 @@ class LiveCalendarReportTest < Minitest::Test
       assert_includes out, "0/24"
     end
   end
+
+  # 辅助载荷（cancel-verdict / todo-verdict / capabilities）是结论备注，不是独立用例：
+  # 把它们算进分子会让「x/24」虚高，等于用备注冒充证据数量。
+  def test_auxiliary_payloads_do_not_inflate_the_evidence_count
+    same = "primary@example.com"
+    files = {
+      "google-baseline" => round_payload(same),
+      "google-cancel-verdict" => { "provider" => "google", "collection_id" => same,
+                                   "branch" => "removed_by_delta", "deleted_this_round" => 1 },
+      "google-todo-verdict" => { "provider" => "google", "collection_id" => same,
+                                 "verdict" => "unsupported", "reason" => "no Tasks.Read" },
+    }
+    with_evidence(files) do |dir|
+      out, _err, status = run_report(dir)
+      assert status.success?
+      assert_includes out, "1/24", "只有 baseline 是 EXPECTED_EVIDENCE 里的用例，比例必须是 1/24"
+    end
+  end
 end
