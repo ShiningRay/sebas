@@ -510,7 +510,7 @@ module Sebas
                   build_calendar_view_delta_url(collection.collection_id, scope)
                 end
 
-          resp = send_json("GET", url, nil, graph_prefer_headers)
+          resp = send_json("GET", url, nil, calendar_view_prefer_headers)
           ensure_ok!(resp, "fetch_page(calendarView/delta)", allow_cursor_expired: false)
           payload = parse_json_object!(resp.body, "fetch_page(calendarView/delta)")
 
@@ -1053,12 +1053,20 @@ module Sebas
           end
           cid = validate_path_segment!(calendar_id, "calendar_id")
           base = "#{mailbox_prefix}/calendars/#{::URI.encode_path_segment(cid)}/calendarView/delta"
+          # calendarView/delta 不接受 `$top`：Graph 明确回 400
+          # （ErrorInvalidUrlQuery：change tracking 下页大小无法保证），
+          # 只能通过 `Prefer: odata.maxpagesize` 请求头表达页大小，见 calendar_view_prefer_headers。
           query = ::URI::Params.build do |form|
             form.add("startDateTime", start_utc.to_rfc3339)
             form.add("endDateTime", end_utc.to_rfc3339)
-            form.add("$top", DEFAULT_PAGE_SIZE.to_s)
           end
           "#{base}?#{query}"
+        end
+
+        # calendarView/delta 的页大小只能走 Prefer 头；不可变 ID 偏好照旧保留
+        # （同一条 Prefer 头内多个偏好用逗号分隔，换行发送会让部分网关拒绝）。
+        private def calendar_view_prefer_headers : Hash(String, String)
+          {"Prefer" => %(IdType="ImmutableId", odata.maxpagesize=#{DEFAULT_PAGE_SIZE})}
         end
 
         private def build_todo_delta_url(list_id : String) : String
@@ -1138,16 +1146,49 @@ module Sebas
         end
 
         private def assert_path_within_prefix!(raw_path : String, expected_prefix : String, label : String) : Nil
-          segments = raw_path.split('/')
+          normalized = expand_odata_key_path(normalize_encoded_path(raw_path, label), label)
+          segments = normalized.split('/')
           if segments.any? { |seg| seg == "." || seg == ".." }
             raise UnknownSyncError.new("Graph #{label} 路径包含禁止的穿越段", "invalid_odata_link")
           end
           prefix = expected_prefix.rstrip('/')
-          unless raw_path == prefix || raw_path.starts_with?("#{prefix}/")
+          unless normalized == prefix || normalized.starts_with?("#{prefix}/")
             raise UnknownSyncError.new(
               "Graph #{label} 路径越出当前集合作用域（期望前缀 #{prefix}）",
               "odata_link_scope_mismatch"
             )
+          end
+        end
+
+        # 百分号编码不得被用来藏住穿越段或改变路径结构：
+        #   `%2e%2e` 解码后就是 `..`，但按字面比较段名看不见它；
+        #   `%2f` / `%5c` 会把一段拆成两段、`%25` 允许二次编码，一律拒绝。
+        # 只把 `%2e` 解码成 `.`，其余百分号序列（例如 mailbox 里的 `%40`）保持原样，
+        # 以免破坏与前缀的同口径比较。
+        private def normalize_encoded_path(raw_path : String, label : String) : String
+          if raw_path.matches?(/%2f|%5c|%25/i)
+            raise UnknownSyncError.new(
+              "Graph #{label} 路径禁止百分号编码的路径分隔符或百分号本身（会改变路径结构或二次编码）",
+              "invalid_odata_link"
+            )
+          end
+          raw_path.gsub(/%2e/i, ".")
+        end
+
+        # Graph 的 @odata.deltaLink 用 OData 键字面量描述集合：
+        #   /v1.0/me/calendars('AAkALg…')/calendarView/delta
+        # 而构造请求用的是路径段形式 /v1.0/me/calendars/AAkALg…/calendarView。
+        # 两者等价，统一归一到路径段形式再与前缀比对——括号里的值仍受同一前缀约束，
+        # 指向别的集合照样被拒绝（不会因为放宽形态而放过越界链接）。
+        private def expand_odata_key_path(raw_path : String, label : String) : String
+          raw_path.gsub(/\(('[^()]*')\)/) do |matched|
+            # matched 形如 ('字面量')，两层切片去掉外层括号与单引号
+            literal = matched[1..-2]
+            value = literal[1..-2].gsub("''", "'")
+            if value.includes?('/')
+              raise UnknownSyncError.new("Graph #{label} OData 键字面量不得包含路径分隔符", "invalid_odata_link")
+            end
+            "/#{value}"
           end
         end
 

@@ -26,6 +26,7 @@ data/
 .env
 .env.*
 !.env.example
+!.env.test.example
 
 
 # Ruby LSP vendor tree (tooling artifact, not part of the build)
@@ -40,3 +41,5 @@ __pycache__/
 *.pyc
 /store
 /main
+# 真机日历验证的临时证据与镜像库（按需在本地重建，不入库）
+tmp/
