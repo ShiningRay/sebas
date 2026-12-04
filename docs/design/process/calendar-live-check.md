@@ -107,7 +107,10 @@ SEBAS_LIVE_PROVIDER=google SEBAS_LIVE_TOKEN=... \
 
 - 改期：同一 UID 的 `start_at` 与基线不同（增量把远端改动带了回来）；
 - 物删除：本地不再有该 UID 的 live 实例；
-- 取消：原文仍保留 `STATUS:CANCELLED`（只读镜像如实反映，不改写远端）；
+- 取消：两种形态都算通过——要么原文仍留 `STATUS:CANCELLED`，要么适配器把 cancelled 当删除处理、
+  镜像里不再有该 UID（Google 就是这一类）。判定分支写进 `<provider>-cancel-verdict.json`
+  （`branch=kept_cancelled_raw` / `removed_by_delta`）。该证据只记「本轮 deleted 计数」作参考，
+  不作为通过条件，因为重跑时改动已被上一轮吃掉、`deleted` 会是 0；
 - 完成：provider 支持 VTODO 时 `todo_state` 为 `completed`；provider 不暴露 VTODO（Google 日历 API 就是
   这一类）时改断言「镜像里没有冒充成事件的 TODO 实例」，并把判定写进 `<provider>-todo-verdict.json`
   （`verdict=unsupported`）。**不因为这格 pending 就让整条用例挂起**。

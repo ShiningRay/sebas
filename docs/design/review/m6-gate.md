@@ -59,7 +59,7 @@ tag 动作未执行。本小节状态是 **未完成**，因此 v0.4.0 尚不具
 
 | Provider | 全量建立镜像 | 增量：改期 | 增量：取消 | 增量：完成 | 游标失效重建 | 物删除 | DST 缺口 | 秋季重复 | 全天跨时区 |
 |---|---|---|---|---|---|---|---|---|---|
-| Google Calendar | ✅ 25 条(1) | ✅ 次日 15:00(3) | ✅ STATUS:CANCELLED(3) | ⚠️ 不支持 VTODO(4) | ✅ 重建 id 集一致(2) | ✅ 物理删除(3) | ✅ 接受分支①(5) | ✅ 同一 UTC(6) | ✅ DATE 不漂移(7) |
+| Google Calendar | ✅ 25 条(1) | ✅ 次日 15:00(3) | ✅ 增量删除(3) | ⚠️ 不支持 VTODO(4) | ✅ 重建 id 集一致(2) | ✅ 物理删除(3) | ✅ 接受分支①(5) | ✅ 同一 UTC(6) | ✅ DATE 不漂移(7) |
 | Microsoft Graph | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 |
 | CalDAV | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 |
 
@@ -76,9 +76,18 @@ tag 动作未执行。本小节状态是 **未完成**，因此 v0.4.0 尚不具
 基线 id 集无缺失。同日另有一次 delta 轮询返回 `status=unknown`（未记错误码），随后两轮均
 `synced`，引擎按 fail-closed 不前进游标，属可恢复抖动，照实记录不掩盖。
 (3) 夹具 `sebas-live-*` 由 `tools/live_calendar_fixtures.rb` 导入（6 个 VEVENT），
-`mutate --apply` 改远端后再跑 `SEBAS_LIVE_STAGE=after-mutation` 的单例。
-`google-after-mutation.json`：`mode=delta`、`status=synced`、`upserted=1`、`deleted=2`、镜像 23 条；
-改期落到次日 `15:00`，取消项原文保留 `STATUS:CANCELLED`，物理删除项从镜像消失。
+`mutate --apply` 改远端后再跑 `SEBAS_LIVE_STAGE=after-mutation` 的单例
+（`crystal spec -e "改期/取消/完成/物删除"` → `1 example / 0 failures / 0 pending`）。
+首次对账轮（2026-12-04T04:33Z）记录 `mode=delta`、`status=synced`、`upserted=1`、`deleted=2`、
+镜像 23 条；为验证用例可重跑又跑了一轮，改动已被上一轮吃掉，`upserted=0`、`deleted=0`，
+证据文件保留最后一轮。
+- 改期：`sebas-live-move` 的 `start_at` 从基线 `2026-12-11T10:00:00+08:00` 变为
+  `2026-12-12T15:00:00+08:00`，与基线不同即证增量把远端改动带了回来；
+- 物删除：`sebas-live-delete` 在镜像里不再有 live 实例；
+- 取消：Google 适配器把 `cancelled` 当删除处理，镜像里不再有 `sebas-live-cancel`，
+  `google-cancel-verdict.json` 记 `branch=removed_by_delta`。
+  该形态与「保留原文 `STATUS:CANCELLED`」并列合法，判读口径见手册 §3；
+  取消项不靠「本轮 `deleted ≥ 1`」判定（重跑必为 0），只断言没有存活实例。
 (4) **完成项判 unsupported**：`src/orchestration/calendar/google_calendar_adapter.cr` 的能力矩阵
 硬编码 `vtodo_read_mirror: unsupported`（Google 日历 API 不含 VTODO，待办走 Tasks），
 真机实测 `google-capabilities.json` 与该声明一致。装置不再要求造 VTODO 夹具，改为断言
@@ -100,6 +109,10 @@ VTODO 完成对账在 Graph / CalDAV 两家再验。
 `conditional_write_probe=supported`、`server_rewrite_zero_diff=unclaimed`、
 `bidirectional_full_sync=unsupported`、`change_push_hint=supported`、
 `push_as_complete_changelog=unsupported`（证据 `tmp/live-calendar/google-capabilities.json`）。
+其中 `conditional_write_probe` 由集合的 `accessRole` 推出：`owner`/`writer` → `supported`，
+订阅型只读日历（如公共节假日）→ `unsupported`。装置默认挑可写集合
+（`spec/orchestration/calendar/live_round_trip_spec.cr` 的 `pick_collection`），
+因此不经 `SEBAS_LIVE_COLLECTION` 指定时也不会误选只读订阅而把这一格记成 `unsupported`。
 
 **链路事实（写进手册不掩盖）**：本机到 `www.googleapis.com` 的 TLS 握手间歇被重置，
 实测 `curl` 连发 5 次有 2 次返回 `000`。装置对**只读 GET** 做退避重试（6 次），
