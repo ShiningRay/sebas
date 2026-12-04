@@ -66,15 +66,20 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 49**（均为历史
 
 **证据分层与口径红线（M6.8-WP1 #528）**：本表**只放 L4 真机证据**（真实账户 + 真实往返），
 L1 单元 / L2 录制回放 / L3 进程内假服务的证据一律不并入本表，另记在对应工作包小节或装置说明里。
-写证据、PR 描述与能力矩阵时逐字执行三条红线（来源：`docs/design/proposals/calendar-test-layering.md` §3；
-契约 §10 由 Maintainer 落稿，落稿前本文件即口径源）：
+写证据、PR 描述与能力矩阵时逐字执行三条红线（逐字引自 `docs/design/proposals/calendar-test-layering.md` §3；
+契约 §10 由 Maintainer 落稿，落稿前以本段为准）：
 
 - L2 通过**不得**写成「已与 Google/Graph 互通」；
 - L3 通过**不得**写成「CalDAV 已验证」，只能写「协议层最小子集通过」；
-- 唯有 L4 能支撑去掉 `experimental_unverified`，M6.4 口径不因新增测试手段而放宽。
+- 唯有 L4 能支撑去掉 `experimental_unverified`（M6.4 门禁，口径不变）。
 
 另有一条同性质红线：本机或 CI 的**二进制端到端不等于 L4**——它证明进程拓扑与接线，不证明与真实
 provider 互通，证据强度按「L3 + 进程接线」记账（M6.5-WP7 那一节即属此类）。
+
+**收口口径（Maintainer 2026-12-04 裁决）**：M6.8-WP1 以本段口径与手册写回落库为完成，PR #538 用
+`Fixes #528` 关闭。契约 §10 的正文落稿受 `tools/check_proposal_paths.rb` 的作者门禁（`docs/design/proposals/`
+只允许 Maintainer/Scribe 提交），草稿在分支 `docs/528-contract-s10`（commit `b1ee18a`）等 Maintainer 落稿；
+该缺口作为合并后待办跟踪，不阻塞本卡关闭，也不因关闭而被视为已落稿。
 
 证据表（未实测/待重测不得计入验收）：
 
