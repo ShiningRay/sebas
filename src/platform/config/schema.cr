@@ -151,6 +151,9 @@ module Sebas
         # 缺省空数组；格式校验见 Loader#validate_agents（热更新先验后换复用同一校验）
         getter category : String?
         getter tags : Array(String) = [] of String
+        # 话题段压缩定向覆盖（M4x-TopicSeg-WP2 #540，契约 §7.1/§7.2）：nil = 全继承
+        # gateway.compaction
+        getter compaction : CompactionConfig?
       end
 
       class ModelRefConfig
@@ -172,6 +175,32 @@ module Sebas
       class MemoryConfig
         include YAML::Serializable
         getter window : Int32 = 50
+      end
+
+      # 闲置封口与话题段配置（M4x-TopicSeg-WP2 #540，契约 §7.1/§7.2）：
+      # 继承链 = 内置默认 → gateway.compaction.*（全局）→ agents.<id>.compaction.*（定向覆盖）。
+      # idle_after 为时长串（30m/2h/90s，见 IdleSealer.parse_duration）；min_tokens 按
+      # 段原文 token 启发式标定（首版起点，实测后校准）；prefix_segments 供 turn 前缀
+      # 取最近 N 段摘要（WP3 #541 的接线点）。
+      class CompactionIdleConfig
+        include YAML::Serializable
+        # 字段可空：未写的字段沿继承链回退（内置默认 → gateway → agent），
+        # 语义见 Compaction::Settings.resolve
+        getter enabled : Bool?
+        getter idle_after : String?
+        getter min_tokens : Int32?
+
+        def initialize(@enabled = nil, @idle_after = nil, @min_tokens = nil)
+        end
+      end
+
+      class CompactionConfig
+        include YAML::Serializable
+        getter idle : CompactionIdleConfig?
+        getter prefix_segments : Int32?
+
+        def initialize(@idle = nil, @prefix_segments = nil)
+        end
       end
 
       class ToolsConfig
@@ -197,11 +226,13 @@ module Sebas
         getter data_dir : String?
         # 会话输入调度系统级默认（session-input-scheduling.md §3.1；作用于所有支持对话调度的 agent）
         getter session : SessionPolicyConfig?
+        # 话题段压缩系统级默认（M4x-TopicSeg-WP2 #540，契约 §7.1）：nil = 仅内置默认
+        getter compaction : CompactionConfig?
         # agent 间协作（design.md §8.1）：max_hops = 一轮交换内 agent-to-agent 传递上限
         getter collaboration : CollaborationConfig = CollaborationConfig.new
 
         def initialize(@http = nil, @ipc = IpcConfig.new, @data_dir = nil, @session = nil,
-                       @collaboration = CollaborationConfig.new)
+                       @collaboration = CollaborationConfig.new, @compaction = nil)
         end
       end
 

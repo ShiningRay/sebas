@@ -202,8 +202,13 @@ module Sebas
         # 生产压缩器后续包替换）。archive 时真实触发 before/after。
         def wire_compaction : Nil
           compactor = CompactionTailCompactor.new
-          @lifecycle_store.compaction_runner = ::Sebas::Sessions::Compaction::CompactionRunner.new(@hook_bus)
+          runner = ::Sebas::Sessions::Compaction::CompactionRunner.new(@hook_bus)
+          @lifecycle_store.compaction_runner = runner
           @lifecycle_store.session_compactor = compactor
+          # 闲置封口作业（M4x-TopicSeg-WP2 #540）：独立 supervisor 子树共享同一
+          # runner/占位 compactor；真实 LLM 摘要待 #424
+          @idle_sealer = ::Sebas::Sessions::Compaction::IdleSealer.new(
+            @store, @lifecycle_store, runner, compactor)
         end
 
         private def wire_hook_faces : Nil
