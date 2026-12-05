@@ -107,7 +107,7 @@ module SebasAgents
           other = active_leases.first
           reason = "候选缺 scope，只能在无其他在途租约时认领（在途 ##{other[:issue]}）"
           hint = suggestion_hint(suggestion)
-          reason = "#{reason}；#{hint}" if hint
+          reason = "#{reason}；#{hint || NO_SUGGESTION_HINT}"
           return [reason, other[:issue]]
         end
 
@@ -115,7 +115,11 @@ module SebasAgents
         return nil unless hit
 
         reason = "scope 与在途 ##{hit[:issue]} 重叠（#{overlap_detail(candidate_scope, hit[:scope])}）"
-        broad = Array(hit[:scope]).select { |entry| broad_entry?(entry) }
+        # 只点名**真正覆盖候选**的整目录条目（#509 复核 L2）：`docs/` 这类非独占
+        # 条目即便出现在在途 scope 里也不构成冲突，不该建议去收窄它。
+        broad = Array(hit[:scope]).select do |entry|
+          broad_entry?(entry) && candidate_scope.any? { |narrow| conflicting_pair?(narrow, entry) }
+        end
         reason = "#{reason}；在途 ##{hit[:issue]} 的 #{broad.map { |entry| "`#{entry}`" }.join("、")}" \
                  " 是整目录声明，建议收窄到子目录后重试（#509）" unless broad.empty?
         [reason, hit[:issue]]
@@ -230,14 +234,22 @@ module SebasAgents
       SUGGESTION_LIMIT = 8
       PATH_TOKEN = %r{\A[A-Za-z0-9_.@+~-]+(?:/[A-Za-z0-9_.@+~-]+)*/?\z}
       LINE_SUFFIX = /:\d+(?:-\d+)?\z/
+      # 无 scheme 的主机名（`github.com/owner/repo`、`example.com/a/b`）也是
+      # `PATH_TOKEN` 形状，但它是链接不是仓库路径（#509 复核 S2）。
+      DOMAIN_LIKE = /\A[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?\z/i
+      ANCHOR_SUFFIX = /#[A-Za-z0-9_-]+\z/
+      NO_SUGGESTION_HINT = "建议人工补 scope（本卡正文里没有可识别的仓库路径）"
 
       def suggested_scope(body)
         return [] unless body.is_a?(String)
+        return [] unless body.valid_encoding?
 
         body.scan(/`([^`\n]{1,160})`/).flatten.filter_map do |raw|
-          token = raw.strip.sub(%r{\A(?:\./)+}, "").sub(LINE_SUFFIX, "")
-          next if token.empty? || token.include?("..") || token.start_with?("/")
+          token = raw.strip.sub(%r{\A(?:\./)+}, "").sub(ANCHOR_SUFFIX, "").sub(LINE_SUFFIX, "")
+          next if token.empty? || token.include?("..") || token.start_with?("/", "~", "//")
+          next if token.include?("//")
           next unless PATH_TOKEN.match?(token)
+          next if DOMAIN_LIKE.match?(token.split("/").first.to_s)
           next unless token.include?("/") || token.match?(/\.(?:rb|cr|sh|ya?ml|md|json)\z/)
 
           token

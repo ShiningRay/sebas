@@ -37,11 +37,12 @@ class ScopeTwoClassSemanticsTest < Minitest::Test
       scope.normalize(["tools/tests/process/test_x.rb"]))
   end
 
-  # 目录条目回归：前缀互含仍冲突，不相交不冲突（#509 起顶层整目录条目
-  # 「宽松」——`src/` 不独占 `src/bus/`，见下一个用例）。
+  # 目录条目回归：前缀互含仍冲突，不相交不冲突。顶层整目录里只有 `docs/`
+  # 非独占（见后面的用例）；`src/`、`spec/` 仍独占子目录。
   def test_directory_entries_keep_prefix_containment_semantics
     assert scope.conflict?(scope.normalize(["src/bus/"]), scope.normalize(["src/bus/"]))
     refute scope.conflict?(scope.normalize(["src/bus/"]), scope.normalize(["src/keys/"]))
+    assert scope.conflict?(scope.normalize(["src/"]), scope.normalize(["src/bus/x.cr"]))
   end
 
   # 验收①（#509）：整目录声明仍按前缀包含判冲突（在途卡可能真改到子目录里的
@@ -99,11 +100,22 @@ class ScopeTwoClassSemanticsTest < Minitest::Test
     assert_includes reason, "`spec/admin/gateway/`"
   end
 
-  # 建议提取的三条边界：URL 与句子片段不是路径；正文没有路径时不给空提示。
+  # 建议提取的边界：URL（带 scheme 与裸域名）、句子片段、`~`/绝对路径、锚点尾缀
+  # 都不是 scope；正文没有路径时退回「建议人工补 scope」，而不是给一句空提示。
   def test_suggested_scope_rejects_urls_and_prose_fragments
     body = "见 https://github.com/ShiningRay/sebas/pull/548 与 `sync_state='revoked'`"
     assert_equal [], scope.suggested_scope(body)
+
+    bare_host = "对比 `github.com/ShiningRay/sebas`，改 `~/src/x.rb`、`src//x.rb`，" \
+                "真路径是 `docs/design/spec/09-admin-protocol.md#L1-L5`"
+    assert_equal ["docs/design/spec/09-admin-protocol.md"], scope.suggested_scope(bare_host)
+
+    # 非法 UTF-8 正文不炸（离线快照/导入路径能构造出来）。
+    assert_equal [], scope.suggested_scope("bad \xFF `src/x.rb`".dup.force_encoding("UTF-8"))
+
     assert_nil scope.suggestion_hint([])
+    reason, = scope.blocking_lease(nil, [{issue: 412, scope: ["src/"]}], suggestion: [])
+    assert_includes reason, "建议人工补 scope"
   end
 
   # 文件×文件：不同文件不冲突（同目录不同文件可共存，两卡可并行）。
