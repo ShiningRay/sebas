@@ -203,6 +203,19 @@ module E2E
       end
     end
 
+    # 写段的自证：配置声明了作用域还不够，**真正要写的那个集合**（路径 + displayname）自己也得
+    # 落在测试作用域里，否则「配置写 A、远端解析成 B」时就会把事件写进 B。
+    # 返回 nil 表示可以写；返回字符串表示拒绝写入的理由（调用方抛 ConfigError）。
+    def write_target_violation(collection_id : String, collection_name : String) : String?
+      return if !allow_write?
+
+      haystack = "#{collection_id}/#{collection_name}".downcase
+      return if E2E::Config::SCOPE_MARKERS.any? { |marker| haystack.includes?(marker) }
+
+      "caldav.allow_write=true 但解析出的集合 #{collection_id}#{collection_name} 不在测试作用域里：" \
+      "拒绝写入（作用域必须由真实集合证明，不能只靠配置声明）"
+    end
+
     # 用例在写之前调这个：allow_write 未开或作用域不合格都直接拒绝启动。
     def assert_writable! : Nil
       raise ConfigError.new("#{@key}.allow_write=false：该 provider 的写用例必须显式开启") unless @allow_write

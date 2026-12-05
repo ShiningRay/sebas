@@ -159,15 +159,10 @@ module CalDAVContext
   # 写段自证：不管作用域来自「路径含 e2e/test」还是「显示名含 e2e/test」，最终**真正被写的**
   # 那个集合本身必须落在测试作用域里，防止「配置写 A、远端解析成 B」时把事件写进 B。
   def assert_write_target!(collection : Cal::CollectionDescriptor) : Nil
-    return unless provider["allow_write"]? == "true"
-
-    haystack = "#{collection.collection_id}/#{collection.name}".downcase
-    return if haystack.includes?("e2e") || haystack.includes?("test")
-
-    raise E2E::ConfigError.new(
-      "caldav.allow_write=true 但解析出的集合 #{collection.collection_id}#{collection.name} 不在测试作用域里：" \
-      "拒绝写入（作用域必须由真实集合证明，不能只靠配置声明）"
-    )
+    # 注意：`allow_write` 不进 `values`（构造时被跳过），所以必须用 provider.allow_write?，
+    # 写成 provider["allow_write"]? 会永远是 nil → 这道自证变成死代码（核验 Y6）。
+    reason = provider.write_target_violation(collection.collection_id.to_s, collection.name.to_s)
+    raise E2E::ConfigError.new(reason) if reason
   end
 
   def assert_collection_name!(collection : Cal::CollectionDescriptor) : Nil
