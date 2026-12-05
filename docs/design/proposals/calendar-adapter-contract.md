@@ -118,6 +118,15 @@
 | `partial_failure`（命中本对象）/ `unknown` | `failed` | fail-closed，不自动关闭或重排 |
 | 凭据失效（401/403 持久拒绝）或用户停用/撤销集合授权 | `revoked` | 该链路上未投递 `scheduled` Delivery 置 `superseded`（见 [commitments-calendar-semantics.md](commitments-calendar-semantics.md) §2.11） |
 
+凭据失效与「运维停用」共用 `sync_state=revoked` 的展示口径，但**调度语义必须分开**（#524）：
+
+| 事实 | 存储路径 | 后续同步行为 |
+|---|---|---|
+| 凭据失效（OAuth token 到期 / 401 / 403） | `external_collections.auth_blocked=1`（`enabled` 保持 1），记失败计数、最近错误码与退避时刻 | 按指数退避（60s 起、1800s 封顶）重试；退避到期后再次探测，成功即自动清零并把仅因凭据失效 revoked 的关联退回 `stale`，**不需要人工恢复** |
+| 运维停用（管理员显式动作） | `enabled=0` | 停止拉取，短路不再请求 provider（不可逆语义保留）；恢复走显式入口 `external.collections.restore`，游标保留、恢复后走增量 |
+
+两者都不得要求删除 `<provider>-mirror.db`——镜像历史与原文快照必须能跨凭据失效保留。
+
 ## 7. 隐私档、可观测性与连接器停用
 
 - **隐私档枚举**：
