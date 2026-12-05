@@ -724,6 +724,24 @@ module Sebas
         # 原文不改写/删除；「同会话至多一个 open 段」由部分唯一索引在 DB 级
         # 强制。DDL 见 topic_segment_store.cr（TOPIC_SEGMENT_SCHEMA_V12）。
         Migration.new(12, TOPIC_SEGMENT_SCHEMA_V12),
+        # v13（#524）：external_collections 追加凭据失效四列。
+        #
+        # 缺陷背景：凭据失效（AuthRevokedError，典型是 OAuth access token 到期）
+        # 此前复用「运维停用」位 enabled=0，于是 401 一次就把集合永久钉死——
+        # 短路分支再也不打 provider，换有效 token 也救不回来，只能删镜像库。
+        # 分列后语义正交：
+        #   - enabled=0      运维停用（管理员显式动作，短路是对的）；
+        #   - auth_blocked=1 凭据失效（可自愈：退避到期后允许再次探测，
+        #                    成功即自动清零，无需人工删库）。
+        # 退避与可观测：auth_failed_count / last_auth_error 记录失败计数与
+        # 最近错误码，next_auth_probe_at 是下一次允许探测的时刻。
+        Migration.new(13, [
+          "ALTER TABLE external_collections ADD COLUMN auth_blocked INTEGER NOT NULL DEFAULT 0 " \
+          "CHECK (auth_blocked IN (0, 1))",
+          "ALTER TABLE external_collections ADD COLUMN auth_failed_count INTEGER NOT NULL DEFAULT 0",
+          "ALTER TABLE external_collections ADD COLUMN last_auth_error TEXT",
+          "ALTER TABLE external_collections ADD COLUMN next_auth_probe_at TEXT",
+        ]),
       ]
 
       class Store

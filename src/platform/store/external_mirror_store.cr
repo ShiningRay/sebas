@@ -39,7 +39,9 @@ module Sebas
         sync_direction : String, cursor_kind : String?, cursor_value : String?,
         cursor_scope : String?, watch_id : String?, watch_resource_id : String?,
         watch_expiration : String?, last_reconcile_status : String?,
-        last_reconciled_at : String?, enabled : Bool, created_at : String, updated_at : String
+        last_reconciled_at : String?, enabled : Bool, created_at : String, updated_at : String,
+        auth_blocked : Bool = false, auth_failed_count : Int32 = 0,
+        last_auth_error : String? = nil, next_auth_probe_at : String? = nil
 
       # 资源级镜像行：第 2 类资源定位 + 第 4 类资源版本（与集合游标物理分表）
       # + RawSnapshot 原文本地留存（content_type/encoding/payload/sha256）
@@ -233,8 +235,13 @@ module Sebas
             "外部集合 #{provider}/#{account_id}/#{collection_id} 不存在，对账结果登记拒绝") if changed == 0
         end
 
-        # 连接器停用（§7 停用边界）：停用集合拉取并将该集合下全部 external_links
-        # 同事务置为 revoked；保留本地 Commitment、镜像历史与原文快照
+        # 连接器停用（§7 停用边界）：**运维停用**语义——停用集合拉取并将该集合下
+        # 全部 external_links 同事务置为 revoked；保留本地 Commitment、镜像历史与
+        # 原文快照。
+        #
+        # #524 起停止复用：凭据失效不再走这里（那会永久钉死集合），改走
+        # `record_collection_auth_failure!` 的 auth_blocked 通道。停用时顺手清掉
+        # auth_* 状态，避免「已运维停用但仍显示凭据退避中」的矛盾展示。
         def revoke_collection!(provider : String, account_id : String, collection_id : String,
                                revoked_at : String) : Int64
           ts = now
@@ -242,7 +249,9 @@ module Sebas
           @db.transaction do |tx|
             connection = tx.connection
             changed = connection.exec(
-              "UPDATE external_collections SET enabled = 0, last_reconcile_status = 'revoked', " \
+              "UPDATE external_collections SET enabled = 0, auth_blocked = 0, auth_failed_count = 0, " \
+              "last_auth_error = NULL, next_auth_probe_at = NULL, " \
+              "last_reconcile_status = 'revoked', " \
               "last_reconciled_at = ?, updated_at = ? WHERE provider = ? AND account_id = ? AND collection_id = ?",
               revoked_at, ts, provider, account_id, collection_id
             ).rows_affected
@@ -256,6 +265,117 @@ module Sebas
             ).rows_affected
           end
           revoked_links
+        end
+
+        # 凭据失效登记（#524）：与运维停用**分列**——enabled 保持 1，只置
+        # auth_blocked=1；同事务把该集合关联置 revoked（展示口径不变：链路确实
+        # 断了），并累加失败计数、记录最近错误码与下一次允许探测的时刻。
+        #
+        # 返回 {失败次数, 下一次允许探测的时刻}。退避策略见
+        # `self.auth_backoff_seconds`：重复拿坏 token 打 provider 没有收益，
+        # 但退避到期后必须允许再试——否则就退回本 issue 的「永久停摆」。
+        def record_collection_auth_failure!(provider : String, account_id : String, collection_id : String,
+                                            failed_at : String, error_code : String) : Tuple(Int32, String)
+          ts = now
+          count = 0
+          next_probe_at = failed_at
+          @db.transaction do |tx|
+            connection = tx.connection
+            previous = connection.query_one?(
+              "SELECT auth_failed_count FROM external_collections " \
+              "WHERE provider = ? AND account_id = ? AND collection_id = ?",
+              provider, account_id, collection_id
+            ) { |result_set| result_set.read(Int64) }
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "外部集合 #{provider}/#{account_id}/#{collection_id} 不存在，凭据失效登记拒绝") if previous.nil?
+            count = previous.to_i32 + 1
+            next_probe_at = (Time.parse_rfc3339(failed_at) +
+                             ExternalMirrorStoreMethods.auth_backoff_seconds(count).seconds).to_rfc3339
+            connection.exec(
+              "UPDATE external_collections SET auth_blocked = 1, auth_failed_count = ?, " \
+              "last_auth_error = ?, next_auth_probe_at = ?, " \
+              "last_reconcile_status = 'revoked', last_reconciled_at = ?, updated_at = ? " \
+              "WHERE provider = ? AND account_id = ? AND collection_id = ?",
+              count, error_code, next_probe_at, failed_at, ts, provider, account_id, collection_id
+            )
+            connection.exec(
+              "UPDATE external_links SET sync_state = 'revoked', last_reconcile_status = 'revoked', " \
+              "last_reconciled_at = ?, updated_at = ? " \
+              "WHERE provider = ? AND account_id = ? AND collection_id = ?",
+              failed_at, ts, provider, account_id, collection_id
+            )
+          end
+          {count, next_probe_at}
+        end
+
+        # 凭据恢复（自动）：探测成功后清 auth 状态，并把该集合下仅因凭据失效
+        # 而 revoked 的关联退回 stale（reconcile 随后按真实结果覆盖）。只在
+        # auth_blocked=1 时生效——正常集合是幂等 no-op，返回 0。
+        def clear_collection_auth_block!(provider : String, account_id : String, collection_id : String,
+                                         cleared_at : String) : Int64
+          ts = now
+          restored = 0_i64
+          @db.transaction do |tx|
+            connection = tx.connection
+            changed = connection.exec(
+              "UPDATE external_collections SET auth_blocked = 0, auth_failed_count = 0, " \
+              "last_auth_error = NULL, next_auth_probe_at = NULL, updated_at = ? " \
+              "WHERE provider = ? AND account_id = ? AND collection_id = ? AND auth_blocked = 1",
+              ts, provider, account_id, collection_id
+            ).rows_affected
+            next if changed == 0
+            restored = connection.exec(
+              "UPDATE external_links SET sync_state = 'stale', last_reconcile_status = 'stale', " \
+              "last_reconciled_at = ?, updated_at = ? " \
+              "WHERE provider = ? AND account_id = ? AND collection_id = ? AND sync_state = 'revoked'",
+              cleared_at, ts, provider, account_id, collection_id
+            ).rows_affected
+          end
+          restored
+        end
+
+        # 运维显式恢复入口（#524）：把集合从停用 / 凭据失效拉回可用态——
+        # enabled=1、清空 auth_* 状态、对账状态 revoked → stale，并把该集合下
+        # revoked 关联退回 stale；**游标保留**（已实测可行：恢复后走 delta 即可）。
+        # 返回被恢复的关联数。
+        def restore_collection!(provider : String, account_id : String, collection_id : String,
+                                restored_at : String) : Int64
+          ts = now
+          restored = 0_i64
+          @db.transaction do |tx|
+            connection = tx.connection
+            changed = connection.exec(
+              "UPDATE external_collections SET enabled = 1, auth_blocked = 0, auth_failed_count = 0, " \
+              "last_auth_error = NULL, next_auth_probe_at = NULL, " \
+              "last_reconcile_status = CASE WHEN last_reconcile_status = 'revoked' " \
+              "THEN 'stale' ELSE last_reconcile_status END, updated_at = ? " \
+              "WHERE provider = ? AND account_id = ? AND collection_id = ?",
+              ts, provider, account_id, collection_id
+            ).rows_affected
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "外部集合 #{provider}/#{account_id}/#{collection_id} 不存在，恢复拒绝") if changed == 0
+            restored = connection.exec(
+              "UPDATE external_links SET sync_state = 'stale', last_reconcile_status = 'stale', " \
+              "last_reconciled_at = ?, updated_at = ? " \
+              "WHERE provider = ? AND account_id = ? AND collection_id = ? AND sync_state = 'revoked'",
+              restored_at, ts, provider, account_id, collection_id
+            ).rows_affected
+          end
+          restored
+        end
+
+        # 凭据失效退避（#524 落地要点 3）：指数退避，首次 60s，翻倍到 30 分钟封顶。
+        # 重复拿坏 token 打 provider 既无收益又可能触发风控；封顶保证「换好 token
+        # 后最多半小时自愈」，不需要人工删库或重启。
+        AUTH_BACKOFF_BASE_SECONDS =    60
+        AUTH_BACKOFF_MAX_SECONDS  = 1_800
+
+        def self.auth_backoff_seconds(failure_count : Int32) : Int32
+          return 0 if failure_count <= 0
+
+          exponent = failure_count - 1
+          exponent = 10 if exponent > 10 # 2^10 已超过封顶，避免移位溢出
+          Math.min(AUTH_BACKOFF_BASE_SECONDS * (1 << exponent), AUTH_BACKOFF_MAX_SECONDS)
         end
 
         # ---- external_mirror_resources：资源级镜像（版本列 + 原文留存）----
@@ -623,7 +743,8 @@ module Sebas
                                               "privacy_profile, sync_direction, cursor_kind, cursor_value, " \
                                               "cursor_scope, watch_id, watch_resource_id, watch_expiration, " \
                                               "last_reconcile_status, last_reconciled_at, enabled, " \
-                                              "created_at, updated_at"
+                                              "created_at, updated_at, " \
+                                              "auth_blocked, auth_failed_count, last_auth_error, next_auth_probe_at"
 
         private EXTERNAL_RESOURCE_COLUMNS = "provider, account_id, collection_id, resource_id, " \
                                             "resource_href, etag, change_key, sequence, remote_updated_at, " \
@@ -700,7 +821,8 @@ module Sebas
             rs.read(String?), rs.read(String?), rs.read(String?),
             rs.read(String?), rs.read(String?), rs.read(String?),
             rs.read(String?), rs.read(String?), rs.read(Int64) != 0,
-            rs.read(String), rs.read(String)
+            rs.read(String), rs.read(String),
+            rs.read(Int64) != 0, rs.read(Int64).to_i32, rs.read(String?), rs.read(String?)
           )
         end
 

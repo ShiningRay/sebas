@@ -30,7 +30,7 @@ module Sebas
         deliveries.list today.view external.objects.list external.failures.list]
       WRITE_COMMANDS = %w[commitments.create commitments.update commitments.pause
         commitments.snooze commitments.complete commitments.cancel
-        today.dayend external.connectors.disable]
+        today.dayend external.connectors.disable external.collections.restore]
       # 创建入口四态（语义 §3.2 T01–T04）
       CREATE_STATES = %w[dormant needs_clarification waiting_condition ready]
 
@@ -58,13 +58,14 @@ module Sebas
         when "commitments.snooze" then snooze(params)
         when "commitments.complete", "commitments.cancel"
           finish(params, command == "commitments.complete" ? "completed" : "cancelled")
-        when "checkpoints.list"            then checkpoints(params)
-        when "deliveries.list"             then deliveries(params)
-        when "today.view"                  then today_view(params)
-        when "today.dayend"                then dayend(params)
-        when "external.objects.list"       then external_objects_list(params)
-        when "external.failures.list"      then external_failures_list(params)
-        when "external.connectors.disable" then external_connector_disable(params)
+        when "checkpoints.list"             then checkpoints(params)
+        when "deliveries.list"              then deliveries(params)
+        when "today.view"                   then today_view(params)
+        when "today.dayend"                 then dayend(params)
+        when "external.objects.list"        then external_objects_list(params)
+        when "external.failures.list"       then external_failures_list(params)
+        when "external.connectors.disable"  then external_connector_disable(params)
+        when "external.collections.restore" then external_collection_restore(params)
         else
           {400, %({"error": "unknown command: #{command}"})}
         end
@@ -159,6 +160,22 @@ module Sebas
           store, provider, account_id, collection_id, policy, Time.utc
         )
         {200, {deactivated: result}.to_json}
+      end
+
+      # 恢复外部集合（#524）：停用与凭据失效两条通道都能拉回可用态，不必删镜像库。
+      # 游标保留，恢复后走增量；本地承诺/历史/原文不动，审计记 connector.restored。
+      private def external_collection_restore(params : JSON::Any) : Tuple(Int32, String)
+        provider = param_s(params, "provider")
+        account_id = param_s(params, "account_id")
+        collection_id = param_s(params, "collection_id")
+        if provider.nil? || provider.strip.empty? || account_id.nil? || account_id.strip.empty? ||
+           collection_id.nil? || collection_id.strip.empty?
+          return {400, %({"error": "provider, account_id, and collection_id are required"})}
+        end
+        result = ::Sebas::Orchestration::Calendar::PrivacyView.restore_connector!(
+          store, provider, account_id, collection_id, Time.utc
+        )
+        {200, {restored: result}.to_json}
       end
 
       private def param_bool(params : JSON::Any, key : String) : Bool
