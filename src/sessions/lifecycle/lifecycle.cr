@@ -25,10 +25,18 @@ module Sebas
 
       class LifecycleError < ::Exception; end
 
-      # 状态机：active → dormant（超阈值）→ archived（人工确认）；archived
-      # 可查不可写（transcripts 只读保留，写路径拒绝）；回收 = 归档会话
-      # 的 transcripts 导出 archived_path 后删除（人工确认参数显式开启）。
+      # 状态机：active ⇄ dormant → archived（人工确认）；archived 可查不可写
+      # （transcripts 只读保留，写路径拒绝）；回收 = 归档会话的 transcripts 导出
+      # archived_path 后删除（人工确认参数显式开启）。
+      # dormant 有两个生产者：mark_dormant（时间阈值）与话题段封口（封口后无 open
+      # 段，M4x-TopicSeg-WP1）；任一来源的 dormant 在新消息到来时经话题段唤醒翻回
+      # active（不可逆口径已废止）。sessions.dormant 是否也封口尚未裁决（#160 勘误 4），
+      # 本包不改 mark_dormant 的行为。
       STATUSES = %w[active dormant archived]
+
+      # 分身会话 kind（契约 topic-segment-compaction.md §4.3）：不建段、不参与
+      # 话题段的 dormant ⇄ active 迁移
+      FORK_CHILD_KIND = "fork_child"
 
       class Store
         @base_dir : Path?
@@ -47,7 +55,7 @@ module Sebas
           {% end %}
         end
 
-        # upsert：admission 时登记/刷新 last_active_at（status 不回退）
+        # upsert：admission 时登记/刷新 last_active_at（archived 不回退）
         # hook 门面（M3-WP5，#17）：session.start/end 注入；缺省 disabled
         property hook_bus : ::Sebas::Plugins::HookBus = ::Sebas::Plugins::HookBus.disabled
         # 压缩 runner（M3-WP5 review）：归档路径的真实触发点——生产装配
@@ -81,6 +89,9 @@ module Sebas
               now, agent_id, kind, fork_id, session_key
             )
           end
+          # 话题段唤醒（M4x-TopicSeg-WP1，契约 §4.1/§4.3）：非分身会话新消息到来
+          # 即保证存在 open 段，dormant 翻回 active；分身跳过
+          wake_topic_segment(session_key) unless kind == FORK_CHILD_KIND
           # session.start（M3-WP5，#17 §12.11）：新会话上下文建立后仅通知；
           # 发送条件=本次写入的真实插入结果（仅插入触发，冲突更新不触发）
           if inserted
@@ -91,6 +102,14 @@ module Sebas
               Log.warn(exception: ex) { "session.start hook skipped (already admitted, session=#{session_key})" }
             end
           end
+        end
+
+        # 话题段唤醒：开段失败不阻塞 admission（契约 §10「失败不阻塞 turn」的
+        # observe 隔离口径）——无段时会话照常收发，下一条消息再试
+        private def wake_topic_segment(session_key : String) : Nil
+          @store.ensure_open_topic_segment(session_key)
+        rescue ex : ::Exception
+          Log.warn(exception: ex) { "topic segment wake skipped (session=#{session_key})" }
         end
 
         def get(session_key : String) : SessionRow?
@@ -135,7 +154,9 @@ module Sebas
           rows
         end
 
-        # 休眠判定：last_active_at 距今超阈值天数 → dormant（仅 active 可休眠）
+        # 休眠判定：last_active_at 距今超阈值天数 → dormant（仅 active 可休眠）。
+        # 只翻 status、不封口：sessions.dormant 与话题段语义的关系尚未裁决（#160
+        # 勘误 4），本包不改其行为——dormant 已可逆，新消息到来即翻回 active。
         def mark_dormant(older_than_days : Int32 = DEFAULT_DORMANT_DAYS) : Array(String)
           cutoff = (::Time.utc - older_than_days.days).to_rfc3339(fraction_digits: 9)
           dormant = [] of String
@@ -156,14 +177,15 @@ module Sebas
         end
 
         # 归档（人工确认由调用方/admin 命令承担）：dormant/active → archived。
-        # 归档前压缩（M3-WP5 review：session.compact.* 的生产触发点）——
-        # runner+compactor 已装配则真实执行；压缩失败不阻断归档（observe
-        # 口径），仅记日志
+        # 归档前先处置话题段（契约 §4.2，见 compact_before_archive）：有 open 段
+        # 先封口、段已全部 sealed 则不重复压缩；其余情形走归档压缩（M3-WP5
+        # review：session.compact.* 的生产触发点）——runner+compactor 已装配则
+        # 真实执行；压缩失败不阻断归档（observe 口径），仅记日志
         def archive(session_key : String, reason : String = "manual") : Bool
           # 重复归档幂等（M3-WP5 review）：已归档直接 no-op——压缩与
           # session.compact.* 不重复执行；终态仍以 UPDATE 条件原子判定兜底
           return false if archived?(session_key)
-          run_compaction_on_archive(session_key)
+          compact_before_archive(session_key)
           affected = @store.db.exec(
             "UPDATE sessions SET status = 'archived' WHERE session_key = ? AND status != 'archived'",
             session_key).rows_affected > 0
@@ -190,10 +212,46 @@ module Sebas
           affected
         end
 
+        # 封口当前 open 段（契约 §2.2/§10）：摘要由调用方注入，本层不生成摘要内容
+        # （LLM 压缩器属 #424）。封口后无 open 段即 dormant；锚点后已有新原文时
+        # 下一段已开启、会话保持 active。返回 nil = 当前无 open 段。
+        # 封口摘要只落段行，不得再写 role=compaction 转写（#160 勘误 5）。
+        def seal_segment(session_key : String, anchor : Int64,
+                         summary : ::Sebas::Platform::Store::TopicSegmentSummary = ::Sebas::Platform::Store::TopicSegmentSummary.none) : ::Sebas::Platform::Store::TopicSegmentSeal?
+          @store.seal_topic_segment(session_key, anchor, summary)
+        end
+
+        # 归档前的话题段处置（契约 §4.2；M4x-TopicSeg-WP1 调整「archive 必跑
+        # compaction」口径）：
+        # - 有 open 段：先按当前尾部封口（不带摘要），再走既有归档压缩；
+        # - 段已全部 sealed：摘要已在封口时落段，不重复压缩；
+        # - 没有任何段（存量未分段会话 / 分身）：维持既有口径，照常压缩。
+        private def compact_before_archive(session_key : String) : Nil
+          had_open = seal_open_segment_on_archive(session_key)
+          all_sealed = !had_open && !@store.sealed_topic_segments(session_key, 1).empty?
+          run_compaction_on_archive(session_key) unless all_sealed
+        end
+
+        # 返回归档前是否存在 open 段。封口失败不阻断归档（与压缩同一 observe
+        # 隔离口径），仅记日志——此时会话仍有 open 段，照常走压缩。
+        private def seal_open_segment_on_archive(session_key : String) : Bool
+          open = @store.open_topic_segment(session_key)
+          return false if open.nil?
+          begin
+            anchor = @store.last_transcript_id(session_key) || (open.first_transcript_id - 1)
+            @store.seal_topic_segment(session_key, anchor)
+          rescue ex : ::Exception
+            Log.warn(exception: ex) { "seal on archive failed (session=#{session_key}); archiving continues" }
+          end
+          true
+        end
+
         # 归档前压缩：转写 → compactor → 摘要落 store（session_note）；
         # hook_bus.observe("session.compact.before"/"after") 由 CompactionRunner
         # 真实派发（生产路径证据）。compactor 未装配 = 跳过（无假 hook 声称
         # 生产压缩——WBS 依赖节口径）；装配了 compactor 才算真实触发。
+        # 这是 role=compaction 转写的唯一写入口，只发生在归档（会话此后只读）；
+        # 话题段封口不得复用本路径（#160 勘误 5）。
         private def run_compaction_on_archive(session_key : String) : Nil
           runner = @compaction_runner
           compactor = @session_compactor

@@ -12,6 +12,21 @@
 - **working-set 内存模型**（Pi §2/§6）：只驻留活跃会话（活跃 transcript + live task + inbox），其余落盘；会话内存上界锚定「模型上下文窗口 + 固定余量」而非消息条数——支撑「数年消息史」。
 - **compaction**：接近上下文上限时压缩，summary 落在下一 turn 边界；老消息永远留在存储不删，配 FTS5 事后检索（Pi §3 机制）。
 
+### 6.1.1 话题段与 dormant 语义（M4x-TopicSeg-WP1，#539 已实施）
+
+契约正文见 [proposals/topic-segment-compaction.md](../proposals/topic-segment-compaction.md)（§2 段模型、§3 存储、§4 dormant/archived、§10 封口原子性）；本节只记已落地的实现口径与后续包边界。
+
+- **段是 transcripts 上的逻辑分区**：新表 `session_topic_segments`（迁移 v12，DDL 与读写在 `src/platform/store/topic_segment_store.cr`），原文永不改写/删除。
+  - sealed 段覆盖本会话 `first_transcript_id ≤ id ≤ last_transcript_id` 的转写；
+  - open 段无尾：`last_transcript_id` 恒为 0，取原文用 `id ≥ first_transcript_id`；
+  - 首尾相接：下一段 first = 上段尾 + 1，会话首段 first = 1（存量历史整体落入首段，不留空洞）。
+- **至多一个 open 段**：部分唯一索引（`WHERE status='open'`）在 DB 级强制；开段是一条自足的 `INSERT … SELECT`（守卫与取号都在语句内），与 `sessions.status` 翻转同事务。
+- **dormant ⇄ active 随段迁移**：`Lifecycle#touch` 对非分身会话保证 open 段存在，并把 dormant 翻回 active——**不可逆口径废止**（#525 第 3 项缺口随之解决）；封口后无 open 段即 dormant。
+- **封口按 transcript id 锚点**：`Store#seal_topic_segment(session_key, anchor, summary)` 置 sealed 并写入调用方注入的摘要；提交时锚点后已有新原文（封口期间来了新消息）则紧接开启下一段承接、会话保持 active。摘要**只落段行**，不得再写 `role=compaction` 转写——gateway 的 role 映射只转 agent/tool，其余原样透传给 provider。
+- **归档口径**：有 open 段先封口（不带摘要）再走既有归档压缩；段已全部 sealed 则不重复压缩；没有任何段（存量未分段会话 / 分身）维持既有口径。
+- **分身跳过**（§4.3）：`kind='fork_child'` 不建段、不参与 dormant ⇄ active 的话题段迁移。
+- **边界与未决**：摘要内容生成（LLM 压缩器 #424）、闲置封口作业（WP2 #540）、turn 前缀组装（WP3 #541）与取回工具（WP4 #542）均未落地，当前没有生产路径读段。`sessions.dormant`（`mark_dormant`，时间阈值）仍只翻 status、不封口，它与「dormant = 无 open 段」的关系待裁决（[#160](https://github.com/ShiningRay/sebas/issues/160) 勘误 4）。
+
 ### 6.2 记忆分层
 
 | 层 | 内容 | 存储 |
