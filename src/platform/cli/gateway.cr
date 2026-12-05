@@ -18,6 +18,8 @@ require "../../agents/agents"
 require "../../agents/reception/reception"
 require "../../sessions/lifecycle/lifecycle"
 require "../../sessions/compaction/compactor"
+require "../../sessions/compaction/idle_sealer"
+require "./gateway_topic"
 require "../../channels/registry"
 require "../../providers/providers"
 require "../../providers/pool"
@@ -72,6 +74,7 @@ module Sebas
         include GatewayCollaboration
         include GatewayReload
         include GatewayPlugins
+        include GatewayTopic
 
         Log = Sebas::Log.for("gateway")
 
@@ -219,6 +222,7 @@ module Sebas
           # 崩溃前未终态的提交重投进 bus，再由 session_inputs.event_id 唯一约束去重
           replay_pending_tui_submissions
           consume_bus
+          @idle_sealer.try(&.start) # M4x-TopicSeg-WP2 #540：闲置封口扫描
           if @config_path.empty?
             Log.info { "gateway running (data_dir=#{@data_dir}; config reload disabled: no config path)" }
           else
@@ -234,7 +238,8 @@ module Sebas
           @reload_manager.try(&.stop_watching)
           @http.close
           @supervisor.stop_all
-          scheduling.shutdown # 停止派发；collecting 批保守封存（§5.2 shutdown 口径）
+          scheduling.shutdown      # 停止派发；collecting 批保守封存（§5.2 shutdown 口径）
+          @idle_sealer.try(&.stop) # M4x-TopicSeg-WP2 #540：退出前停扫
           @pool.shutdown
           @bus.close
           @ipc.close
@@ -315,17 +320,8 @@ module Sebas
 
         MAX_TOOL_ROUNDS = 8
 
-        # turn 前缀组装（M4x-TopicSeg-WP3 #541，契约 §5，逻辑见 topic_prefix.cr）：
-        # 有 sealed 段时 history = 最近 N 段摘要列表 + open 段原文（截尾 window）；
-        # 无 sealed 段或分身会话退回现状（全部原文截尾 window）。N（§7.2 默认 3）
-        # 的 per-agent 配置面随 WP2 #540 接线，当前取 DEFAULT_PREFIX_SEGMENTS。
-        private def turn_history(session_key : String, window : Int32) : Array(Providers::Message)
-          kind = @lifecycle_store.get(session_key).try(&.kind) || "user"
-          sealed = @store.sealed_topic_segments(session_key, TopicPrefix::DEFAULT_PREFIX_SEGMENTS)
-          open = @store.open_topic_segment(session_key)
-          TopicPrefix.build(kind, sealed, @store.transcripts(session_key),
-            open.try(&.first_transcript_id), window)
-        end
+        # 闲置封口后台作业（M4x-TopicSeg-WP2 #540）：run 启动 / shutdown 停止
+        @idle_sealer : Sessions::Compaction::IdleSealer?
 
         # ReAct 工具循环（M4.3-WP1）+ busy steer（M4.5-WP4）：循环本体在
         # AgentRuntime（provider/tool 循环 + TurnContext）；本方法只负责
@@ -336,7 +332,7 @@ module Sebas
                                session_key : String, task_id : String? = nil,
                                event_id : String = "", collab_hops : Int64? = nil) : String
           # 每 turn 取配置快照纪律（§11.2④）：M0 单配置整根即快照；M1 起 Atomic(Config).get
-          history = turn_history(session_key, agent.memory.try(&.window) || 50)
+          history = turn_history(session_key, agent.memory.try(&.window) || 50, agent_name)
           registry = attenuated_registry(agent)
           register_dialog_fork_tool(registry, agent_name, agent)
           front_desk = agent_name == ::Sebas::Agents::Reception::FRONT_DESK_AGENT

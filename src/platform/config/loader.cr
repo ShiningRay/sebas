@@ -2,6 +2,7 @@ require "yaml"
 require "../../log"
 require "../../providers/providers" # validate_providers 查规格表（缺省 base_url 回退合法性）
 require "./schema"
+require "./duration"
 require "../../sessions/scheduling/policy"
 
 # 配置加载链（M0-WP2）：读盘 → expand_env → YAML → validate! 失败即拒启
@@ -70,6 +71,36 @@ module Sebas
           errors.concat(Scheduling::Policy.validate_config_errors(config.gateway.session, agents_policies))
         end
 
+        # 话题段压缩配置校验（M4x-TopicSeg-WP2 #540，契约 §7.1）：字段可空（逐字段
+        # 继承），只在显式给值时校验——idle_after 必须是正时长串（30m/2h/90s），
+        # min_tokens / prefix_segments 必须为正整数。
+        private def validate_compaction(config : Config, errors : Array(String)) : Nil
+          check = ->(tag : String, compaction : CompactionConfig) do
+            if idle = compaction.idle
+              if raw = idle.idle_after
+                span = Duration.parse(raw)
+                unless span && span > ::Time::Span.zero
+                  errors << "#{tag}.compaction.idle.idle_after 必须是正时长串（如 30m/2h/90s）：#{raw.inspect}"
+                end
+              end
+              if tokens = idle.min_tokens
+                errors << "#{tag}.compaction.idle.min_tokens 必须是正整数：#{tokens}" unless tokens.positive?
+              end
+            end
+            if segments = compaction.prefix_segments
+              errors << "#{tag}.compaction.prefix_segments 必须是正整数：#{segments}" unless segments.positive?
+            end
+          end
+          if gateway = config.gateway.compaction
+            check.call("gateway", gateway)
+          end
+          config.agents.each do |name, agent|
+            if compaction = agent.compaction
+              check.call("agents.#{name}", compaction)
+            end
+          end
+        end
+
         def validate(config : Config, config_dir : Path? = nil) : Array(String)
           errors = [] of String
           validate_providers(config, errors)
@@ -79,6 +110,7 @@ module Sebas
           validate_gateway(config, errors)
           validate_plugins(config, errors)
           validate_session_policies(config, errors)
+          validate_compaction(config, errors)
           errors
         end
 
