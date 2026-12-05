@@ -4,22 +4,25 @@
 > sqlite3 3.45.1 导入库。本机无 `make`，下表四条以等价命令执行（命令列同时给出 `make` 目标名）。
 > 本文件由 M6.5-WP7（#270）建立并承载 **M6.5 的端到端验收证据**；
 > M6.4 期级门禁（v0.4.0 发版闸）随 #86 补齐其余小节。
+>
+> 最近一次全量复核：**2026-12-06，main `d1e619e`**（#508 / #524 / #546 合并之后）。
+> 独立核验结论与整改状态见文末「独立核验与整改」节。
 
 ## 门禁调度四条
 
-| 命令 | 本机等价命令 | 结果 |
+| 命令 | 本机等价命令 | 结果（2026-12-06，main `d1e619e`） |
 | --- | --- | --- |
-| `make format-check` | `crystal tool format --check src spec` | 通过（exit 0，无输出） |
-| `make spec` | `crystal spec` | `929 examples, 1 failure, 2 errors, 10 pending` |
-| `make lint` | `./bin/ameba` | `302 inspected, 7 failures` |
-| `make release` | `crystal build --release -o bin/sebas src/main.cr` | 成功（`bin/sebas.exe` 6.51 MB / 6,829,568 B，exit 0） |
+| `make format-check` | `crystal tool format --check` | 通过（exit 0，无输出） |
+| `make spec` | `crystal spec` | `1020 examples, 1 failure, 2 errors, 10 pending` |
+| `make lint` | `./bin/ameba` | `337 inspected, 7 failures` |
+| `make release` | `crystal build --release -o bin/sebas src/main.cr` | 成功（`bin/sebas.exe` 6,919,168 B，exit 0） |
 
 三条失败与本机环境相关，全部集中在 `spec/plugins/`，与 M6 各包改动无关：
 
 - `spec/plugins/plugin_lifecycle_spec.cr:216`、`:360`：Windows 建符号链接被拒
   （`客户端没有所需的特权`，缺 `SeCreateSymbolicLinkPrivilege`）。
-- `spec/plugins/runner_wp5_spec.cr:58`：后代进程清理断言；同一用例在 CI Windows 上
-  偶发以 `run_evloop` 崩溃形式出现（既有 flaky，见 PR #517 / #518 的 CI 记录）。
+- `spec/plugins/runner_wp5_spec.cr:37`：后代进程清理断言（Windows 无 `sleep` 可执行文件）；
+  同一用例在 CI Windows 上偶发以 `run_evloop` 崩溃形式出现（既有 flaky，见 #367 与 PR #517/#518 的 CI 记录）。
 
 `7 failures` 是 ameba 的既存量（`bench/src/capacity_sweep.cr` 三处、
 `src/channels/telegram/bot_api.cr` 两处、`src/sessions/scheduling/admission_burst_harness.cr` 一处、
@@ -44,13 +47,17 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 49**（均为历史
 `external_mirror_store` 与同步引擎、Google / Microsoft / CalDAV 三适配器、评估触发与隐私语义
 均已随 M6.0–M6.3 各包合入；证据见对应 PR 与 `spec/platform/store/external_mirror_*` 系列用例。
 
-### 3. M6.4 真机验证与 v0.4.0 发版 ⏳
+### 3. M6.4 真机验证与 v0.4.0 发版 ⏳（证据成立，tag 未执行 + 1 格待重测）
 
-#86 仍在进行（发版前还需独立核验与 PR 合并）。当前真实状态：**Google 与 Microsoft Graph 各自
-在一个集合上跑完了完整一轮**（全量、增量、改期/取消/物删除、重建、三条时间边界），
-两家证据分别见脚注 (1)(2)；CalDAV 未实测。按 #86 的口径，Google + Graph 真机全绿即满足
-「至少两 provider」，CalDAV 可顺延 v0.4.0 之后（记入 §15.1）；但本表的数字由实现者本人采集，
-**v0.4.0 的 tag 要等独立核验方复核后才打**。
+#86（M6.4-WP1）已随 PR #521 合并（2026-12-04T10:54:04Z）并以 COMPLETED 关闭；**v0.4.0 的 tag
+与 Release 尚未创建**（`git tag` 仅有 v0.1.0–v0.3.0），按 gates.md「M6 侧的 tag 实际在 M6-W18
+执行（M6.4-WP1 承载发版动作）」的口径，tag 是本门禁通过后由 minor 发版流程
+（`.github/workflows/auto-release.yml` 的 `workflow_dispatch track=minor`）执行的**发版动作**，
+不是本卡代码交付的一部分。当前真实状态：**Google 与 Microsoft Graph 各自在一个集合上跑完了
+完整一轮**（全量、增量、改期/取消/物删除、重建、三条时间边界），两家证据分别见脚注 (1)(2)；
+CalDAV 未实测；Google「全天跨时区」一格按脚注 (3) 记待重测。按 #86 的口径，Google + Graph
+真机全绿即满足「至少两 provider」，CalDAV 可顺延 v0.4.0 之后（记入 §15.1）；但本表的数字由
+实现者本人采集，**v0.4.0 的 tag 要等独立核验方复核后才打**。
 
 **验证装置**：`spec/orchestration/calendar/live_round_trip_spec.cr` 的 8 个真机用例覆盖
 全量、增量（delta 路径）、增量对账（改期/取消/完成/物删除）、游标失效重建与三条时间边界；
@@ -85,7 +92,7 @@ provider 互通，证据强度按「L3 + 进程接线」记账（M6.5-WP7 那一
 
 | Provider | 全量建立镜像 | 增量：改期 | 增量：取消 | 增量：完成 | 游标失效重建 | 物删除 | DST 缺口 | 秋季重复 | 全天跨时区 |
 |---|---|---|---|---|---|---|---|---|---|
-| Google Calendar | ✅ 25 条(1) | ✅ 次日 15:00(1) | ✅ 增量删除(1) | ⚠️ 不支持 VTODO(1) | ✅ 重建 25 条一致(1) | ✅ 物理删除(1) | ✅ 接受分支①(1) | ✅ 同一 UTC、ambigu=true(1) | ✅ DATE 不漂移，LA 读取待下一轮(1) |
+| Google Calendar | ✅ 25 条(1) | ✅ 次日 15:00(1) | ✅ 增量删除(1) | ⚠️ 不支持 VTODO(1) | ✅ 重建 25 条一致(1) | ✅ 物理删除(1) | ✅ 接受分支①(1) | ✅ 同一 UTC、ambigu=true(1) | ⚠️ 待重测：`wall_start` 已断言，LA 侧交叉读取未做(1)(3) |
 | Microsoft Graph | ✅ 7 条(2) | ✅ 次日 15:00(2) | ✅ 增量删除(2) | ⚠️ 不支持 VTODO(2) | ✅ 重建 7 条一致(2) | ✅ 物理删除(2) | ✅ 接受分支①(2) | ✅ 同一 UTC(2) | ✅ DATE 不漂移(2) |
 | CalDAV | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 |
 
@@ -114,8 +121,17 @@ UTC 归一是两条不同路径）；取消 `PATCH` 后 `status=cancelled`、随
 `fall-back` = `_edim4obj5lm6itj55lj62r3c5lh62orb` / `sebas-live-fall-back`，
 `all-day` = `_edim4obj5lm6itj55lgmor1dchgni` / `sebas-live-all-day`；
 本轮全天用例只断言了 `wall_start=2026-12-20`（`wall_tz=null`），
-**没有**再从 `America/Los_Angeles` 侧读一次做交叉，装置里已补该断言，
-下一轮真机留证（本轮结束时读 token 已过期，不补造数据）。
+**没有**再从 `America/Los_Angeles` 侧读一次做交叉；装置里已补该断言，但下一轮真机尚未执行
+（本轮结束时读 token 已过期，不补造数据）。按本文件「凡未满足约束的格子一律记待重测」的口径，
+上表该格自 2026-12-06 起改为「待重测」，不再保留 ✅——见 (3)。
+
+(3) **全天跨时区 LA 侧交叉读取未做（2026-12-06 独立核验指出）**：Google 行「全天跨时区」一格
+原先标 ✅，但脚注 (1) 自己写明「没有再从 `America/Los_Angeles` 侧读一次做交叉」。按
+「未实测不得计入验收」的硬约束，该格改记**待重测**：已证的是「`DATE` 型全天事件建档后
+`wall_start` 不漂移、`start_at` 为空、`wall_tz=null`」，未证的是「换 `America/Los_Angeles`
+视角回读仍落在同一天」。补齐方式：恢复 Google 只读凭据后按
+[process/calendar-live-check.md](../process/calendar-live-check.md) 跑一次 `all-day` 用例，
+把两侧读数一并写回本表。
 完成项按 `vtodo_read_mirror=unsupported` 记矩阵并落 `google-todo-verdict.json`。
 能力矩阵 11 格见下表（`conditional_write_probe=supported` 依赖该集合可写）。
 
@@ -204,8 +220,12 @@ UID 跑。事后用同一反查逻辑交叉核验（临时脚本，不入库）�
 **链路事实（写进手册不掩盖）**：本机到 `www.googleapis.com` 的 TLS 握手间歇被重置，
 实测 `curl` 连发 5 次有 2 次返回 `000`。装置对**只读 GET** 做退避重试（6 次），
 非 GET 不重试以免改变协议语义；写操作靠 `tools/live_calendar_fixtures.rb` 的连接级重试完成。
-另：一次 401 过期后引擎把集合置 `revoked` 并粘住，删掉
-`tmp/live-calendar/<provider>-mirror.db` 才能重跑——产品面无恢复入口，本卡只记录，已开 #524 跟踪（凭据失效被当成管理员停用，共用一个 `enabled=0` 位）。
+另：一次 401 过期后引擎曾把集合置 `revoked` 并粘住、只能删
+`tmp/live-calendar/<provider>-mirror.db` 才能重跑——该缺陷已由 **#524 修复**（PR #555，合并
+`7101845`）：凭据失效与运维停用分列（迁移 v13 新增 `auth_blocked` / `auth_failed_count` /
+`last_auth_error` / `next_auth_probe_at`），凭据失效走 60s→1800s 指数退避并在到期后自动重试，
+成功即清零；运维侧另有 `external.collections.restore`（IPC + `POST /api/v1/external.collections.restore`，
+审计 `connector.restored`），恢复时游标保留。**本条不再需要删库规避**，下一轮真机可原地恢复。
 
 「至少两 provider 真机全绿」按 [wbs/m6-calendar-mirror.md](../plan/wbs/m6-calendar-mirror.md)
 M6.4-WP1 的口径裁断：回放不计入；CalDAV 可顺延 v0.4.1，但 Google + Graph 两家必须真机全绿。
@@ -218,8 +238,9 @@ M6.4-WP1 的口径裁断：回放不计入；CalDAV 可顺延 v0.4.1，但 Googl
 
 `sebas tui` 的「启动 → 会话列表 → 选中 → 发送 → agent 回复 → 退出」在真实二进制上跑通；
 审批问答与控制命令由自动化覆盖（真实 gateway + 真实 `App` + 真实 IPC），二进制级未手按，
-见下节「未实测」。自动化侧共 31 例 TUI 用例：8 例 gateway 渠道 e2e（`tui_channel_spec.cr`）、
-20 例状态/渲染/键位/审批（`console_spec.cr`）、3 例 App e2e（`app_spec.cr`）。
+见下节「未实测」。自动化侧共 48 例 TUI 用例：8 例 gateway 渠道 e2e（`tui_channel_spec.cr`）、
+36 例状态/渲染/键位/审批（`console_spec.cr`）、4 例 App e2e（`app_spec.cr`）；控制命令另有
+5 例（`control_commands_spec.cr`）。
 
 ### 5. M6.6 运行性能基线 ✅
 
@@ -227,20 +248,13 @@ M6.4-WP1 的口径裁断：回放不计入；CalDAV 可顺延 v0.4.1，但 Googl
 `wp5-recovery-report.md`、`wp6-capacity-report.md`、`wp7-fork-join-report.md` 与 `bench/results/`，
 对应 `spec/orchestration/fork/fork_join_benchmark_spec.cr`），不以未裁决阈值卡发版。
 
-### 6. M6.7 分身生命周期归档 ⏳
+### 6. M6.7 分身生命周期归档 ✅（代码合入口径，手验清单待办）
 
-- WP1 归档事务与存量回填（#410 / PR #504）：已合入。
-- WP1b 生产装配 lifecycle（#505 / PR #512）：已合入。
-- WP2 会话查询过滤与归档回放（#411 / PR #494）：已合入（`#503` 修 review 遗留）。
-- WP3 `session.archived` 事件（#412 / PR #513）：已合入。
-- WP4 TUI 三分区呈现 + 归档只读（#413）：本 PR 实现（左栏三分区、归档/分身只读、
-  `Ctrl-A` 折叠、`Ctrl-P` 退回上游、`session.archived` 即时重排），验收清单见下节
-  「M6.7-WP4 手动验收」。**该清单尚未人工执行**：本 PR 只交付代码、自动化用例与清单本体，
-  手验证据待独立核验方或 Maintainer 按清单跑一遍后回填；另外生产侧 `on_archive` 尚未接线
-  （见 #525），真实归档事件在当前 main 上不会发出，手验必须先按清单里的 SQL 构造归档状态。
-  **收口口径（Maintainer 2026-12-04 裁决）**：WP4 以代码合入为完成，PR 用 `Fixes #413` 关闭；
-  下节手验清单与 #525 的引擎侧缺口（`on_archive` 接线、`dormant` 翻回、归档元数据暴露）
-  作为合并后待办，不阻塞本卡关闭，也不因关闭而被视为已验收。
+四包全部合入并关闭：WP1（#410 / PR #504）、WP1b（#505 / PR #512）、WP2（#411 / PR #494，
+`#503` 修 review 遗留）、WP3（#412 / PR #513）、WP4（#413 / PR #526）。按 Maintainer
+2026-12-04 裁决，WP4 以「代码合入」为完成（PR 用 `Fixes #413` 关闭）；下节手验清单 8 步与
+#525 的引擎侧缺口（`on_archive` 接线、`dormant` 翻回、归档元数据暴露）是合并后待办，
+不阻塞本卡关闭，也不因关闭而被视为已验收。
 
 ## M6.5 提案 §8 验收（六条）
 
@@ -292,11 +306,59 @@ M6.4-WP1 的口径裁断：回放不计入；CalDAV 可顺延 v0.4.1，但 Googl
   OpenAI 兼容 stub），未提交进仓库；复核请按
   [tui-acceptance.md](../process/tui-acceptance.md) 的步骤在真实终端重跑。
 
-## 待补小节（随 #86 完成 M6.4 时补）
+## M6.8 三包验收（2026-12-04 追加子期，tag 前置）
 
-- 真实 provider round-trip 记录（Google / Microsoft / CalDAV）。
-- 能力矩阵验证与隐私档复核。
-- v0.4.0 tag 动作与产物校验。
+| 包 | issue | PR | 结果 |
+| --- | --- | --- | --- |
+| M6.8-WP1 测试分层契约 §10 与门禁口径回写 | #528 | #538 | ✅ 已合入；本文件上方「证据分层与口径红线」即其产物 |
+| M6.8-WP2 CalDAV 进程内假服务与真传输集成 spec | #529 | #543 | ✅ 已合入（L3 进程内假服务，按红线**不得**写成「CalDAV 已验证」） |
+| M6.8-WP3 Google/Graph fixture 外置与请求形状基线 | #530 | #544 | ✅ 已合入（L2 录制回放） |
+
+口径：L2/L3 证据不并入本节上方的 L4 真机表；L3 通过只能写「协议层最小子集通过」。
+仍未落稿的遗留：契约 §10 正文在分支 `docs/528-contract-s10`（`b1ee18a`）等 Maintainer 落稿，
+属合并后待办（作者门禁：`docs/design/proposals/` 仅 Maintainer/Scribe 可改）。
+
+## M6.9 三包验收（2026-12-04 追加子期，tag 前置）
+
+| 包 | issue | PR | 结果 |
+| --- | --- | --- | --- |
+| M6.9-WP1 e2e 目录、入口与配置契约骨架 | #533 | #545 | ✅ 已合入（顶层 `e2e/`，不接入 CI 与 `make check`） |
+| M6.9-WP2 静态隔离检查与 CI 接线 | #534 | #547 | ✅ 已合入（`e2e static` job：隔离性断言 + `--dry-run` 编译检查） |
+| M6.9-WP3 首批 provider 用例与机读报告 | #535 | #548 | ✅ 已合入（真机报告只作 gate 辅助引用面，不入库、不带凭据） |
+
+口径：e2e 不接入 CI（真实凭据不进 GitHub），#86 的人工验收口径不变。
+
+## v0.4.0 发版前置核对（gates.md「M6 侧的 tag」条目）
+
+| 前置 | 状态 | 证据 |
+| --- | --- | --- |
+| M6.5-WP7 端到端手动验收 | ✅ | 本文件「M6.5-WP7 端到端手动验收」节（真实二进制 + stub provider；未实测项已列） |
+| M6.6-WP5–WP7 完成 | ✅ | #355/#356/#357，PR #489/#490/#492；报告见 `bench/reports/` |
+| M6.7 四包验收 | ✅ | #410–#413，PR #504/#494/#513/#526（代码合入口径，手验待办见该节） |
+| M6.8 三包验收 | ✅ | #528–#530，PR #538/#543/#544（见上节） |
+| M6.9 三包验收 | ✅ | #533–#535，PR #545/#547/#548（见上节） |
+| 两 provider L4 真机（CalDAV 可顺延 v0.4.1） | ⚠️ 有条件 | Google + Graph 单集合完整一轮；Google「全天跨时区」LA 侧交叉读取待重测（脚注 (3)），CalDAV 顺延并已登记 §15.1 第 15 条 |
+| 调度四条 | ✅ | 本文件「门禁调度四条」（2026-12-06 全量复核） |
+| §14 勾稽 | ✅ | 上述六条 + 本节 M6.8/M6.9 追加子期 |
+| docs 同步 | ✅ | `ruby tools/check_docs.rb` → FAIL 0 / WARN 49 |
+| 未实测项登记 §15.1 | ⚠️ 有条件 | 已登记 CalDAV（第 15 条）；本轮新增的 TUI/手验/基线类未实测见文末「独立核验与整改」待补条目 |
+| v0.4.0 tag 与产物校验 | ⏳ 未执行 | 由 minor 发版流程（`auto-release.yml` `track=minor`）在本门禁通过后执行；tag 后需补 sha256 校验与 Linux 裸容器 `sebas version` 输出 |
+
+## 独立核验与整改（2026-12-06，main `d1e619e`）
+
+独立 Verifier（只读、独立上下文）按 gates.md B.3 五项 + M6 侧 tag 前置复核，结论**打回**（3 阻断 + 8 应修）。
+本文件已按证据整改，整改后须再复核一轮；未闭合项不在本文件内自我认证。
+
+阻断项处置：①「tag 不存在而 #86 已 COMPLETED」→ 已在 §3 写明 tag 是门禁通过后的发版动作
+（`auto-release.yml track=minor`），不复用「卡已关闭」当「已发版」，是否接受此口径需 Maintainer 裁断；
+②「§14 勾稽漏 M6.8/M6.9/发版前置」→ 已补上述三节；③「Google 全天跨时区标 ✅ 但 LA 侧未读」→
+已改「待重测」并加脚注 (3)。
+
+应修项处置：质量数字更新为 2026-12-06 实测（1020 examples / 337 inspected / 6,919,168 B）；
+`runner_wp5_spec.cr:58`→`:37`；TUI 用例 31→48（另 5 例控制命令）；#524 口径回写 §3；M6.4/M6.7
+状态与卡片状态、Maintainer 裁决对齐。仍未闭合：契约 §6.1/§7 未反映 #524 通道（提案面仅
+Maintainer/Scribe 可改）、「产品面标实验/未验证」未接线（`experimental_unverified` 常量无消费者、
+CalDAV 无 `verification_status`）、契约 §10 未落稿、`bench/results/` 无正式基线——均记 §15.1 第 16–20 条。
 ## M6.7-WP4 TUI 三分区与归档只读（#413）手动验收
 
 前置同上一节（真实 `bin/sebas.exe gateway` + `bin/sebas.exe tui`，配置含 tui binding）。
