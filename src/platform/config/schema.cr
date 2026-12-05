@@ -179,7 +179,7 @@ module Sebas
 
       # 闲置封口与话题段配置（M4x-TopicSeg-WP2 #540，契约 §7.1/§7.2）：
       # 继承链 = 内置默认 → gateway.compaction.*（全局）→ agents.<id>.compaction.*（定向覆盖）。
-      # idle_after 为时长串（30m/2h/90s，见 IdleSealer.parse_duration）；min_tokens 按
+      # idle_after 为时长串（30m/2h/90s，解析见 Config::Duration.parse）；min_tokens 按
       # 段原文 token 启发式标定（首版起点，实测后校准）；prefix_segments 供 turn 前缀
       # 取最近 N 段摘要（WP3 #541 的接线点）。
       class CompactionIdleConfig

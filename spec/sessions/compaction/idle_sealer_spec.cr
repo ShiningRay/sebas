@@ -32,6 +32,20 @@ class IsFixedCompactor < ::Sebas::Sessions::Compaction::SessionCompactor
   end
 end
 
+# 模拟「transcript 快照读出后、封口前」来了新消息：读出后追加一行
+class IdlLateAppendStore < ::Sebas::Platform::Store::Store
+  property? late_done = false
+
+  def transcripts(session_key : String, after_cursor : Int64? = nil) : Array(::Sebas::Platform::Store::TranscriptRow)
+    rows = super
+    unless @late_done
+      @late_done = true
+      append_transcript(session_key, "user", "late message arriving during seal")
+    end
+    rows
+  end
+end
+
 # 失败压缩器：压缩失败 → 段保持 open、不阻塞（§10）
 class IsFailingCompactor < ::Sebas::Sessions::Compaction::SessionCompactor
   def compact(session_key : String, transcript : Array(String)) : ::Sebas::Sessions::Compaction::CompactionResult
@@ -228,6 +242,85 @@ module Sebas
       Sessions::Compaction::IdleSealer.estimate_tokens(["中文四字"]).should eq(4)
       Sessions::Compaction::IdleSealer.estimate_tokens(["abcd"]).should eq(1)
       Sessions::Compaction::IdleSealer.estimate_tokens(["abcde"]).should eq(2)
+    end
+
+    it "封口竞态（#554 m1）：快照后到达的消息不被划入未摘要的已封段，落入下一 open 段" do
+      dir = Path[Dir.tempdir, "sebas-idle-sealer-spec", Random::Secure.hex(4)]
+      FileUtils.mkdir_p(dir)
+      store = IdlLateAppendStore.new(dir / "sebas.db")
+      lifecycle = Sessions::Lifecycle::Store.new(store, dir)
+      begin
+        config = idl_config(<<-YAML)
+          agents:
+            main:
+              model: fake/chat
+              compaction:
+                idle: {min_tokens: 1}
+          YAML
+        key = "agent:main:acc:email:race@example.com"
+        lifecycle.touch(key, "main", "user")
+        2.times { |i| store.append_transcript(key, "user", "line #{i}") }
+        idl_backdate(store, key, 40.minutes)
+
+        sealer = Sessions::Compaction::IdleSealer.new(store, lifecycle,
+          Sessions::Compaction::CompactionRunner.new, IsFixedCompactor.new,
+          clock: -> { ::Time.utc }, config_provider: -> { config })
+        sealer.scan_once.should eq(1)
+        sealed = store.sealed_topic_segments(key, 5).first
+        sealed.last_transcript_id.should eq(2) # 摘要只覆盖已读快照 id 1..2
+        open = store.open_topic_segment(key)
+        open.should_not be_nil # 晚到消息（id 3）留在下一 open 段
+        open.try(&.first_transcript_id).should eq(3)
+        lifecycle.get(key).try(&.status).should eq("active")
+      ensure
+        store.close
+        FileUtils.rm_rf(dir)
+      end
+    end
+
+    it "阈值边界（#554 a5）：恰好 idle_after / 恰好 min_tokens 封口，差一不封口" do
+      store, lifecycle, dir = idl_env
+      begin
+        compactor = IsFixedCompactor.new
+        config = idl_config(<<-YAML)
+          agents:
+            main:
+              model: fake/chat
+              compaction:
+                idle: {min_tokens: 1}
+          YAML
+        key = "agent:main:acc:email:boundary@example.com"
+        lifecycle.touch(key, "main", "user")
+        store.append_transcript(key, "user", "abcd") # 恰 1 token
+        sealer = Sessions::Compaction::IdleSealer.new(store, lifecycle,
+          Sessions::Compaction::CompactionRunner.new, compactor,
+          clock: -> { ::Time.utc }, config_provider: -> { config })
+
+        idl_backdate(store, key, 30.minutes - 1.second)
+        sealer.scan_once.should eq(0) # 差一秒未闲置
+        idl_backdate(store, key, 30.minutes)
+        sealer.scan_once.should eq(1) # 恰好 30m 且恰 1 token（min_tokens=1）
+
+        high = idl_config(<<-YAML)
+          agents:
+            main:
+              model: fake/chat
+              compaction:
+                idle: {min_tokens: 2}
+          YAML
+        # 新会话：1 token < min_tokens=2 → 不封口
+        key2 = "agent:main:acc:email:boundary2@example.com"
+        lifecycle.touch(key2, "main", "user")
+        store.append_transcript(key2, "user", "abcd")
+        idl_backdate(store, key2, 40.minutes)
+        tuned = Sessions::Compaction::IdleSealer.new(store, lifecycle,
+          Sessions::Compaction::CompactionRunner.new, compactor,
+          clock: -> { ::Time.utc }, config_provider: -> { high })
+        tuned.scan_once.should eq(0) # 1 token 差一
+      ensure
+        store.close
+        FileUtils.rm_rf(dir)
+      end
     end
   end
 end

@@ -206,9 +206,16 @@ module Sebas
           @lifecycle_store.compaction_runner = runner
           @lifecycle_store.session_compactor = compactor
           # 闲置封口作业（M4x-TopicSeg-WP2 #540）：独立 supervisor 子树共享同一
-          # runner/占位 compactor；真实 LLM 摘要待 #424
-          @idle_sealer = ::Sebas::Sessions::Compaction::IdleSealer.new(
-            @store, @lifecycle_store, runner, compactor)
+          # runner/占位 compactor；真实 LLM 摘要待 #424。
+          # 热更新会再次进入本方法（gateway_reload.cr）：复用运行中的实例、只换
+          # runner/compactor——重建实例会既未 start 也漏 stop（#554 核验 m2）。
+          if sealer = @idle_sealer
+            sealer.runner = runner
+            sealer.compactor = compactor
+          else
+            @idle_sealer = ::Sebas::Sessions::Compaction::IdleSealer.new(
+              @store, @lifecycle_store, runner, compactor)
+          end
         end
 
         private def wire_hook_faces : Nil

@@ -28,6 +28,11 @@ module Sebas
         Log           = ::Sebas::Log.for("sessions.compaction.idle")
         SCAN_INTERVAL = 30.seconds
 
+        # reload 再装配时可由 wire_compaction 替换（作业实例保留运行状态，
+        # 见 #554 核验 m2：重建实例会既未 start 也漏 stop）
+        property runner : CompactionRunner
+        property compactor : SessionCompactor
+
         def initialize(@store : ::Sebas::Platform::Store::Store,
                        @lifecycle : Lifecycle::Store,
                        @runner : CompactionRunner,
@@ -36,6 +41,7 @@ module Sebas
                        @clock : Proc(::Time) = -> { ::Time.utc },
                        @config_provider : Proc(::Sebas::Platform::Config::Config) = -> { ::Sebas::Platform::Config::CURRENT.get })
           @running = Atomic(Bool).new(false)
+          @generation = Atomic(Int32).new(0)
         end
 
         def running? : Bool
@@ -44,9 +50,11 @@ module Sebas
 
         def start : Nil
           return if @running.swap(true)
+          generation = @generation.add(1) + 1
           Log.info { "idle sealing supervisor started (interval=#{@scan_interval})" }
           spawn do
-            while @running.get
+            # generation 守卫：stop 后立即 start 时，旧 fiber 醒来发现代号已换即退出
+            while @running.get && @generation.get == generation
               begin
                 scan_once
               rescue ex : ::Exception
@@ -74,7 +82,10 @@ module Sebas
             open = @store.open_topic_segment(row.session_key)
             next if open.nil?
             last_active = parse_time(row.last_active_at)
-            next if last_active.nil?
+            if last_active.nil?
+              Log.warn { "idle scan skipped: unparsable last_active_at (session=#{row.session_key})" }
+              next
+            end
             next if now - last_active < settings.idle_after
             transcript = @store.transcripts(row.session_key, open.first_transcript_id - 1)
             next if IdleSealer.estimate_tokens(transcript.map(&.content)) < settings.min_tokens
@@ -107,7 +118,10 @@ module Sebas
         private def seal(session_key : String,
                          open : ::Sebas::Platform::Store::TopicSegment,
                          transcript : Array(::Sebas::Platform::Store::TranscriptRow)) : Bool
-          anchor = @store.last_transcript_id(session_key) || (open.first_transcript_id - 1)
+          # 锚点 = 纳入摘要的最后一条 id（无行则段首前一位）：快照读完后、
+          # 封口前到达的新消息 id > 锚点，由 store 紧接开下一段承接——
+          # 不得用当前转写尾作锚点（否则未进摘要的消息会被封进已封段，#554 核验 m1）
+          anchor = transcript.last?.try(&.id) || (open.first_transcript_id - 1)
           committed = false
           @runner.run(@compactor, session_key, transcript.map(&.content)) do |result|
             # 提交方=调用方（CompactionRunner 契约）：摘要只落段行；按锚点原子封口。

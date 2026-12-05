@@ -28,7 +28,9 @@
 - **turn 前缀组装**（WP3 #541，契约 §5）：`Gateway#agent_turn` 的 history 由「尾部 N 条原文」改为 `TopicPrefix.build` 组装——有 sealed 段时 = 最近 N 段摘要列表（一条 system 消息，段标识 + 主题 + 摘要 + 未决项标注）+ 当前 open 段原文（截尾 `memory.window`）；无 sealed 段或分身会话退回现状（全部原文截尾），行为不变。N 取 `prefix_segments`（§7.2，逐字段继承 gateway → agents，默认 3；WP2 #540 已接线）；摘要拼接由宿主完成不经插件；§5.1 示例中的 `session.topic_read` 提示句待 WP4 #542 工具落地后再注入，此前不给模型宣传不存在的工具。摘要文本来自段行（WP1 已写入），本包只读取与组装、不生成摘要。
 - **取回工具**（WP4 #542，契约 §6）：`session.topics` 列出本会话 sealed 段（seq / 标题 / 时间范围 / 摘要 / 未决标注，seq 倒序，limit 默认 20）——含超出前缀 N 的更老段；`session.topic_read` 按 seq 取段原文（sealed 段取 `[first, last]` 范围、open 段取段首之后全部，id 升序；`max_entries` 截断分页 + `after_id` 游标）。两者只读、越权口径同 `session.read`（session_key 与上下文不符即拒绝），无段会话返回空而非报错。工具经 `Registry#describe` 进入 system 前缀的工具清单，WP3 未预注入的 §5.1 `topic_read` 提示由工具清单承担。
 - **闲置封口作业**（WP2 #540，契约 §2.2/§7.1）：配置链 `gateway.compaction.idle` → `agents.<id>.compaction.idle`（内置默认 `enabled=true` / `idle_after=30m` / `min_tokens=2000`；`idle_after` 支持 30m/2h/90s，loader 校验非法值）。`src/sessions/compaction/idle_sealer.cr` 是独立 supervisor 子树（30s 周期、不挂 scheduler）：open 段闲置 ≥ `idle_after` 且段内原文 token 估计（CJK 按 1、其余 4 字符≈1，首版启发式）≥ `min_tokens` 时，调压缩器生成摘要并按 `last_transcript_id` 锚点原子封口；`fork_child` / archived 不扫描，失败段保持 open 不阻塞 turn（§10）。**压缩器当前为占位**（`CompactionTailCompactor`，非 LLM 尾部拼接）——真实摘要须待 #424 的 `LLMCompactor`，占位结果不得当真压缩验收。
-- **边界与未决**：摘要内容生成（LLM 压缩器 #424）未落地——turn 前缀（WP3 #541）、闲置封口作业（WP2 #540）与取回工具（WP4 #542）均已交付，但封口摘要当前来自占位压缩器（非 LLM），真实压缩验收待 #424。`sessions.dormant`（`mark_dormant`，时间阈值）仍只翻 status、不封口，它与「dormant = 无 open 段」的关系待裁决（[#160](https://github.com/ShiningRay/sebas/issues/160) 勘误 4）。`sessions.dormant`（`mark_dormant`，时间阈值）仍只翻 status、不封口，它与「dormant = 无 open 段」的关系待裁决（[#160](https://github.com/ShiningRay/sebas/issues/160) 勘误 4）。
+- **边界与未决**：
+  - 摘要内容生成（LLM 压缩器 #424）未落地——turn 前缀（WP3 #541）、闲置封口作业（WP2 #540）与取回工具（WP4 #542）均已交付，但封口摘要当前来自占位压缩器（非 LLM），真实压缩验收待 #424。
+  - `sessions.dormant`（`mark_dormant`，时间阈值）仍只翻 status、不封口，它与「dormant = 无 open 段」的关系待裁决（[#160](https://github.com/ShiningRay/sebas/issues/160) 勘误 4）。
 
 ### 6.2 记忆分层
 
