@@ -13,6 +13,7 @@ require "./scheduling_overlay_store"
 require "./telegram_store"
 require "./session_query_store"
 require "./tui_submission_store"
+require "./topic_segment_store"
 require "digest/sha256"
 require "../../log"
 require "../../sessions/scheduling/policy"
@@ -718,6 +719,11 @@ module Sebas
             SQL
           "CREATE INDEX IF NOT EXISTS idx_tui_submissions_status ON tui_submissions(status, created_at)",
         ]),
+        # v12（M4x-TopicSeg-WP1 #539）：话题段表 session_topic_segments（契约
+        # topic-segment-compaction.md §3.1）。段是 transcripts 上的逻辑分区，
+        # 原文不改写/删除；「同会话至多一个 open 段」由部分唯一索引在 DB 级
+        # 强制。DDL 见 topic_segment_store.cr（TOPIC_SEGMENT_SCHEMA_V12）。
+        Migration.new(12, TOPIC_SEGMENT_SCHEMA_V12),
       ]
 
       class Store
@@ -732,6 +738,7 @@ module Sebas
         include ::Sebas::Platform::Store::ExternalMirrorStoreMethods
         include ::Sebas::Platform::Store::SessionQueryStoreMethods
         include ::Sebas::Platform::Store::TuiSubmissionStoreMethods
+        include ::Sebas::Platform::Store::TopicSegmentStoreMethods
 
         getter db : ::DB::Database
         getter path : Path
