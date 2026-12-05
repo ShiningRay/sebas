@@ -310,23 +310,18 @@ M6.4-WP1 的口径裁断：回放不计入；CalDAV 可顺延 v0.4.1，但 Googl
 
 ## M6.8 三包验收（2026-12-04 追加子期，tag 前置）
 
-| 包 | issue | PR | 结果 |
-| --- | --- | --- | --- |
-| M6.8-WP1 测试分层契约 §10 与门禁口径回写 | #528 | #538 | ✅ 已合入；本文件上方「证据分层与口径红线」即其产物 |
-| M6.8-WP2 CalDAV 进程内假服务与真传输集成 spec | #529 | #543 | ✅ 已合入（L3 进程内假服务，按红线**不得**写成「CalDAV 已验证」） |
-| M6.8-WP3 Google/Graph fixture 外置与请求形状基线 | #530 | #544 | ✅ 已合入（L2 录制回放） |
+- M6.8-WP1 测试分层契约 §10 与门禁口径回写（#528 / PR #538）：✅ 已合入，本文件上方「证据分层」即其产物。
+- M6.8-WP2 CalDAV 进程内假服务与真传输集成 spec（#529 / PR #543）：✅ 已合入（L3，按红线不得写成「CalDAV 已验证」）。
+- M6.8-WP3 Google/Graph fixture 外置与请求形状基线（#530 / PR #544）：✅ 已合入（L2 录制回放）。
 
-口径：L2/L3 证据不并入本节上方的 L4 真机表；L3 通过只能写「协议层最小子集通过」。
-仍未落稿的遗留：契约 §10 正文在分支 `docs/528-contract-s10`（`b1ee18a`）等 Maintainer 落稿，
-属合并后待办（作者门禁：`docs/design/proposals/` 仅 Maintainer/Scribe 可改）。
+口径：L2/L3 证据不并入上方的 L4 真机表；L3 通过只能写「协议层最小子集通过」。遗留：契约 §10
+正文在 `docs/528-contract-s10`（`b1ee18a`）等 Maintainer 落稿（提案面作者门禁）。
 
 ## M6.9 三包验收（2026-12-04 追加子期，tag 前置）
 
-| 包 | issue | PR | 结果 |
-| --- | --- | --- | --- |
-| M6.9-WP1 e2e 目录、入口与配置契约骨架 | #533 | #545 | ✅ 已合入（顶层 `e2e/`，不接入 CI 与 `make check`） |
-| M6.9-WP2 静态隔离检查与 CI 接线 | #534 | #547 | ✅ 已合入（`e2e static` job：隔离性断言 + `--dry-run` 编译检查） |
-| M6.9-WP3 首批 provider 用例与机读报告 | #535 | #548 | ✅ 已合入（真机报告只作 gate 辅助引用面，不入库、不带凭据） |
+- M6.9-WP1 e2e 目录、入口与配置契约骨架（#533 / PR #545）：✅ 顶层 `e2e/`，不接入 CI 与 `make check`。
+- M6.9-WP2 静态隔离检查与 CI 接线（#534 / PR #547）：✅ `e2e static` job（隔离性断言 + `--dry-run` 编译）。
+- M6.9-WP3 首批 provider 用例与机读报告（#535 / PR #548）：✅ 报告只作 gate 辅助引用面，不入库、不带凭据。
 
 口径：e2e 不接入 CI（真实凭据不进 GitHub），#86 的人工验收口径不变。
 
@@ -354,9 +349,15 @@ M6.4-WP1 的口径裁断：回放不计入；CalDAV 可顺延 v0.4.1，但 Googl
 
 应修项处置：质量数字更新为 2026-12-06 实测（1020 examples / 337 inspected / 6,919,168 B）；
 `runner_wp5_spec.cr:58`→`:37`；TUI 用例 31→48（另 5 例控制命令）；#524 口径回写 §3；M6.4/M6.7
-状态与卡片状态、Maintainer 裁决对齐。仍未闭合：契约 §6.1/§7 未反映 #524 通道（提案面仅
-Maintainer/Scribe 可改）、「产品面标实验/未验证」未接线（`experimental_unverified` 常量无消费者、
-CalDAV 无 `verification_status`）、契约 §10 未落稿、`bench/results/` 无正式基线——均记 §15.1 第 16–20 条。
+状态与卡片状态、Maintainer 裁决对齐。仍未闭合：契约 §6.1/§7 未反映 #524 通道与 §10 未落稿
+（提案面仅 Maintainer/Scribe 可改）、`bench/results/` 无正式基线——见 §15.1 第 16–20 条。
+**产品面验证状态已接线**（PR #565，合并 `6e1663c`）：`verification.cr` 为三值单一事实源，
+CalDAV 补 `verification_status` 标实验，管理面 `external.failures.list` / `today.view` 输出
+`provider_verification`。
+
+**Maintainer 裁决（2026-12-06）**：① 接受「tag 是门禁通过后的发版动作」口径；② Google 全天
+跨时区一格「待重测」与 CalDAV 顺延均不阻断 v0.4.0（记 §15.1）；③ 产品面标注本期落地（#565）；
+④ 契约 §6.1/§7 的 #524 回写由 Maintainer 本人落稿。据此进入 minor 发版流程，tag 后回填产物校验。
 ## M6.7-WP4 TUI 三分区与归档只读（#413）手动验收
 
 前置同上一节（真实 `bin/sebas.exe gateway` + `bin/sebas.exe tui`，配置含 tui binding）。
