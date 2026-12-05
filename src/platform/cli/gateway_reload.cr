@@ -88,6 +88,8 @@ module Sebas
           unless wire_plugins(new_config)
             degraded << "plugins face wiring failed: hooks and plugin tools disabled"
           end
+          # wire_compaction 含 idle_sealer 处理：复用运行中的封口作业，只换
+          # runner/compactor（#554 核验 m2）——重建实例会既未 start 也漏 stop
           wire_hook_faces; wire_compaction; @engine.hook_bus = @hook_bus
           @rules = rebuilt_rules
           rebuilt_providers.each { |name, provider| @providers.replace(name, provider) }
