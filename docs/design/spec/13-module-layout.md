@@ -20,7 +20,10 @@ src/platform/
                            # wake_schedules/occurrences 仓储（原子 claim 恰一胜，M5.1-WP3）；
                            # run_recovery_store.cr：outcome_unknown 标记读写（终态保护，M5.1-WP4）；
                            # external_mirror_store.cr：外部日历/TODO 只读镜像与 ExternalLink 四表仓储
-                           # （六类元数据分列存储、五元组复合主键禁 UID 归并、RawSnapshot 原文留存，M6.1-WP1）
+                           # （六类元数据分列存储、五元组复合主键禁 UID 归并、RawSnapshot 原文留存，M6.1-WP1）；
+                           # topic_segment_store.cr：话题段仓储——session_topic_segments 表（TOPIC_SEGMENT_SCHEMA_V12）
+                           # 与开段/锚点封口/取段；开段与封口各自同事务维护 sessions.status 的 dormant⇄active
+                           # （M4x-TopicSeg-WP1 #539；契约 topic-segment-compaction.md §3/§4/§10）
   keys/                    # 凭据 keyring / 静态加密（§10.2）
 src/channels/
   base.cr                  # abstract ChannelAdapter（start/stop/send + account 维度）

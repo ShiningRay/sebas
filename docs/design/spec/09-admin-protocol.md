@@ -91,5 +91,6 @@
     控制命令（`/steer`、`/stop`、`/flush`）由 TUI 原样转发、不做解析，因此这里靠输入禁用整体挡住。
   - 只读会话里按 Enter 只把原因写进状态行，输入内容保留不清空。
   - dormant 不是只读，横幅标 `[DORMANT]`；运行中分身横幅标 `[FORK]` 并列出 `fork_id`/`member`。
+  - dormant 可逆（M4x-TopicSeg-WP1 #539）：非分身会话的新消息经 `Lifecycle#touch` 翻回 active，`[DORMANT]` 横幅随 `sessions.list` 返回的 status 变化撤下；分身不参与。口径见 [06-session-memory.md](06-session-memory.md) §6.1.1。
   - `event.session.archived` 到达即重排分区、当前选中转只读；`sessions.read` 对归档会话是
     全量回放（不接受 `after_cursor`），因此归档后不再做增量对账。
