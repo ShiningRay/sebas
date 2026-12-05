@@ -49,13 +49,13 @@
 19. **运行性能基线无正式基线**（M6.6）：`bench/results/` 没有正式基线文件；`bench/reports/`
     的四份报告自标 NOT A BASELINE。门禁口径原本只设结构与正确性门槛、不设未裁决的绝对
     延迟阈值，引用时不得写成「已建立性能基线」。
-20. **日历产品面「实验/未验证」标注未接线 + 契约口径滞后**：
-    `GOOGLE_CALENDAR_VERIFICATION_STATUS`（`google_calendar_adapter.cr:37`）与
-    `MICROSOFT_GRAPH_VERIFICATION_STATUS`（`microsoft_graph_adapter.cr:47`）仍恒为
-    `experimental_unverified` 且无消费者，CalDAV 适配器没有 `verification_status`；
-    契约 `docs/design/proposals/calendar-adapter-contract.md` §6.1/§7 尚未反映 #524 的
-    auth 退避与恢复入口，§10 正文仍在 `docs/528-contract-s10`（`b1ee18a`）等 Maintainer 落稿。
-    三项都需 Maintainer 决定是否在本期落地。
+20. **日历产品面「实验/未验证」标注已接线，契约口径仍滞后**：`src/orchestration/calendar/verification.cr`
+    为三值状态的单一事实源（`verified_l4` / `l4_partial` / `experimental_unverified`），
+    CalDAV 补 `verification_status` 并标实验，管理面 `external.failures.list` 与 `today.view`
+    输出 `provider_verification`（PR #565）。**仍待办**：契约
+    `docs/design/proposals/calendar-adapter-contract.md` §6.1/§7 尚未反映 #524 的 auth 退避与
+    恢复入口，§10 正文仍在 `docs/528-contract-s10`（`b1ee18a`）等 Maintainer 落稿——提案面
+    仅 Maintainer/Scribe 可改，不随本卡越权。
 
 ### 15.2 架构与性能风险
 
