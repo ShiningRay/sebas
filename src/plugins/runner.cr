@@ -91,6 +91,13 @@ module Sebas
     class Runner
       Log = Sebas::Log.for("plugins.runner")
 
+      # 退出码的日志渲染（#546）：`nil` 与 `0` 必须是两个可区分的值。
+      # `exit_code.to_s` 会把 nil 渲染成空串，与「干净退出」看起来一样，
+      # 而这两种情况指向完全不同的排查方向（管道/进程异常 vs 插件没吐帧）。
+      def self.describe_exit_code(exit_code : Int32?) : String
+        exit_code.nil? ? "nil(未取到退出码)" : exit_code.to_s
+      end
+
       # 解释器命令：命令 + 固定前缀参数；合成程序文件路径由 runner 追加。
       # 例：["mruby"] / ["ruby", "spec/plugins/support/stub_interpreter.rb"]
       getter interpreter : Array(String)
@@ -537,7 +544,7 @@ module Sebas
         # 无法判断是崩溃、解释器起不来还是管道异常。这里记一条带 exit_code
         # 与 stderr 摘要的 WARN（issue 复现样本靠它定位）。
         detail = {
-          "exit"   => exit_code.to_s,
+          "exit"   => Runner.describe_exit_code(exit_code),
           "stderr" => stderr.try(&.strip).try(&.lines.first(3).join(" | ")).to_s[0, 300],
         }
         Log.warn { "plugin produced no result frame (#{detail})" }
