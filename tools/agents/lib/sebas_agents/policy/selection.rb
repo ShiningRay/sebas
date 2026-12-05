@@ -284,7 +284,7 @@ module SebasAgents
           if candidates.empty?
             "#{label}内无可执行工作包（元数据未补齐）"
           elsif scope_excluded.any? && scope_excluded.length == evaluated.count { |_i, r| r.ready? }
-            "#{label}内就绪卡均与在途租约 scope 冲突"
+            scope_blocked_reason(label, scope_excluded)
           else
             "#{label}内候选均被前置阻塞"
           end
@@ -292,6 +292,26 @@ module SebasAgents
         MilestoneOutcome.new(milestone: milestone.number, label: label, ready: ready, excluded: excluded,
           metadata_gaps: metadata_gaps(milestone, snapshot), candidate_count: candidates.length,
           blocked_reason: blocked_reason, invalid_reason: nil)
+      end
+
+      # 全量就绪卡被 scope 预算挡下时的结论文本（#509）：缺 scope 与真重叠分开
+      # 说清。旧文本一律「均与在途租约 scope 冲突」，让「这批卡只是没写 scope」
+      # 看起来像「真的撞车」，于是没人知道该去补什么。
+      def scope_blocked_reason(label, scope_excluded)
+        missing = scope_excluded.select { |row| row[:scope].nil? }
+        if missing.empty?
+          return "#{label}内就绪卡均与在途租约 scope 冲突"
+        end
+        if missing.length < scope_excluded.length
+          return "#{label}内就绪卡均被 scope 预算挡下" \
+            "（缺 scope #{missing.length} 张、与在途重叠 #{scope_excluded.length - missing.length} 张）"
+        end
+
+        hints = missing.flat_map { |row| Array(row[:suggestion]) }.uniq
+        text = "#{label}内就绪卡都缺 scope，无法与在途租约比较；本轮不认领"
+        return text if hints.empty?
+
+        "#{text}；建议补 scope（照抄各卡正文里的真实改动面）：#{hints.map { |path| "`#{path}`" }.join("、")}"
       end
 
       # MilestoneOutcome → next 的单一动作（excluded 剥掉 code，保持 §4 契约形状）。

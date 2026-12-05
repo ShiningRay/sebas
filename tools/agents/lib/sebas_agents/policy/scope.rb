@@ -59,14 +59,40 @@ module SebasAgents
         entry.end_with?("/") ? path.start_with?(entry) : path == entry
       end
 
-      # 冲突判定（#381 两类条目语义）：covers? 对称使用覆盖全部四种组合——
-      # 目录×目录 = 前缀互含；文件×文件 = 相等；文件×目录/目录×文件 = 文件
-      # 落在目录条目内。空数组/nil（未声明）不参与冲突判定——缺 scope 语义由
-      # blocking_lease 处理。
+      # 宽松条目：顶层整目录（`docs/`、`src/`、`spec/`——只含一个路径段）。
+      # 一条整目录声明会把同 milestone 的其余卡全部顶掉（`spec/` 挡住
+      # `spec/admin/`，容量 2 形同虚设，#509）。这里**不**在冲突判定上给它们
+      # 开口子：在途卡真的可能改到子目录里的任何文件，调度预算宁可从保守。
+      # 它只用来在 reason 里给出「建议收窄」的提示——把宽松声明本身暴露出来。
+      def broad_entry?(entry)
+        entry.end_with?("/") && entry.count("/") == 1
+      end
+
+      # 非独占前缀（#509）：只有**整目录** `docs/` 本身不独占更窄的文档声明
+      # （与 `CHANGELOG.md` 同属流程固定件的处理口径，#309）。更窄的
+      # `docs/guide/` 之间仍按前缀包含判冲突——两张卡改同一份指南是真撞车。
+      # 代码目录一律不在此列。
+      SHARED_PREFIXES = ["docs/"].freeze
+
+      def shared_prefix?(entry)
+        SHARED_PREFIXES.include?(entry)
+      end
+
+      # 单对条目的冲突判定（#381 两类语义 +#509 整目录 docs 非独占）：
+      #   1. 任一侧是整目录 `docs/` → 不冲突；
+      #   2. 其余仍按 covers? 对称判定——目录×目录 = 前缀互含；文件×文件 =
+      #      相等；文件×目录/目录×文件 = 文件落在目录条目内。
+      def conflicting_pair?(a, b)
+        return false if shared_prefix?(a) || shared_prefix?(b)
+
+        covers?(a, b) || covers?(b, a)
+      end
+
+      # 冲突判定：空数组/nil（未声明）不参与——缺 scope 语义由 blocking_lease 处理。
       def conflict?(scope_a, scope_b)
         return false if scope_a.nil? || scope_b.nil?
 
-        scope_a.any? { |a| scope_b.any? { |b| covers?(a, b) || covers?(b, a) } }
+        scope_a.any? { |a| scope_b.any? { |b| conflicting_pair?(a, b) } }
       end
 
       # 候选与在途租约之间的阻断判定（§6.2 Q4=A；#331 修订）。
@@ -74,25 +100,42 @@ module SebasAgents
       #   1. 候选缺 scope：只有在没有任何在途租约时才放行（本卡不参与并行）；
       #   2. 前缀包含即冲突（缺 scope 的在途卡不参与比较，不再冻结候选）。
       # 原因文本直接进 excluded.detail，保持与 next 的措辞一致口径。
-      def blocking_lease(candidate_scope, active_leases)
+      def blocking_lease(candidate_scope, active_leases, suggestion: [])
         return nil if active_leases.empty?
 
         if candidate_scope.nil?
           other = active_leases.first
-          return ["候选缺 scope，只能在无其他在途租约时认领（在途 ##{other[:issue]}）", other[:issue]]
+          reason = "候选缺 scope，只能在无其他在途租约时认领（在途 ##{other[:issue]}）"
+          hint = suggestion_hint(suggestion)
+          reason = "#{reason}；#{hint}" if hint
+          return [reason, other[:issue]]
         end
 
         hit = active_leases.find { |lease| conflict?(candidate_scope, lease[:scope]) }
         return nil unless hit
 
-        ["scope 与在途 ##{hit[:issue]} 重叠（#{overlap_detail(candidate_scope, hit[:scope])}）", hit[:issue]]
+        reason = "scope 与在途 ##{hit[:issue]} 重叠（#{overlap_detail(candidate_scope, hit[:scope])}）"
+        broad = Array(hit[:scope]).select { |entry| broad_entry?(entry) }
+        reason = "#{reason}；在途 ##{hit[:issue]} 的 #{broad.map { |entry| "`#{entry}`" }.join("、")}" \
+                 " 是整目录声明，建议收窄到子目录后重试（#509）" unless broad.empty?
+        [reason, hit[:issue]]
       end
 
-      # 命中的条目对，用于 reason 里说清重叠在哪（#381 两类语义：目录按前缀
-      # 包含、文件按相等，与 conflict? 同一套 covers? 判定）。
+      # 考察正文的反引号路径作为「补 scope」建议（#509）。只做建议，不参与
+      # 调度判定——§2.2 单源化：正文里的链接、数字与自然语言不改变调度结果，
+      # 所以这里输出的是给人/给 agent 的可执行提示，而不是自动推断出的 scope。
+      def suggestion_hint(suggestion)
+        list = Array(suggestion).reject(&:empty?)
+        return nil if list.empty?
+
+        "建议补 scope（照抄本卡正文里的真实改动面）：#{list.map { |path| "`#{path}`" }.join("、")}"
+      end
+
+      # 命中的条目对，用于 reason 里说清重叠在哪（判定与 conflict? 同一套，
+      # 含 #509 的宽松条目例外——否则 reason 会列出「其实不算冲突」的条目对）。
       def overlap_detail(scope_a, scope_b)
         pairs = scope_a.product(scope_b).select do |a, b|
-          covers?(a, b) || covers?(b, a)
+          conflicting_pair?(a, b)
         end
         pairs.map { |a, b| a == b ? a : "#{a} ↔ #{b}" }.uniq.join("；")
       end
@@ -180,6 +223,27 @@ module SebasAgents
         text
       end
 
+      # 正文里「看起来像仓库路径」的反引号片段，作为补 scope 的建议（#509）。
+      # 三条边界：只取反引号里的行内代码；必须整体像路径（允许 `:` 行号尾缀，
+      # 取路径部分）；URL、句子片段与含空白的片段一律不当路径。
+      # 返回值只用于提示，绝不写回 automation，也不影响任何调度判定。
+      SUGGESTION_LIMIT = 8
+      PATH_TOKEN = %r{\A[A-Za-z0-9_.@+~-]+(?:/[A-Za-z0-9_.@+~-]+)*/?\z}
+      LINE_SUFFIX = /:\d+(?:-\d+)?\z/
+
+      def suggested_scope(body)
+        return [] unless body.is_a?(String)
+
+        body.scan(/`([^`\n]{1,160})`/).flatten.filter_map do |raw|
+          token = raw.strip.sub(%r{\A(?:\./)+}, "").sub(LINE_SUFFIX, "")
+          next if token.empty? || token.include?("..") || token.start_with?("/")
+          next unless PATH_TOKEN.match?(token)
+          next unless token.include?("/") || token.match?(/\.(?:rb|cr|sh|ya?ml|md|json)\z/)
+
+          token
+        end.uniq.first(SUGGESTION_LIMIT)
+      end
+
       # 一条变更记录涉及的路径：filename（或 :path）加上重命名前的
       # previous_filename。两项都查，任一越界即算越界。
       def candidate_paths(file)
@@ -198,6 +262,7 @@ module SebasAgents
       # 候选过滤（plan 与 evaluate_milestone 共用）：与在途租约冲突的候选
       # 进 excluded。返回 [ready, excluded_rows]；excluded 行含 reason/other。
       # 候选之间不比：它们不是同时在途，每次 claim 只取一张，下一轮会重算。
+      # 缺 scope 的候选额外带「建议补 scope」（#509）——正文路径只进提示文本。
       def filter_candidates(candidates, active_leases)
         return [candidates, []] if active_leases.empty?
 
@@ -205,9 +270,11 @@ module SebasAgents
         excluded = []
         candidates.each do |issue|
           scope = issue.automation.is_a?(Hash) ? issue.automation["scope"] : nil
-          reason, other = blocking_lease(scope, active_leases)
+          suggestion = scope.nil? ? suggested_scope(issue.body) : []
+          reason, other = blocking_lease(scope, active_leases, suggestion: suggestion)
           if reason
-            excluded << {issue: issue.number, reason: reason, other: other, scope: scope}
+            excluded << {issue: issue.number, reason: reason, other: other, scope: scope,
+                         suggestion: suggestion}
           else
             ready << issue
           end

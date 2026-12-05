@@ -175,11 +175,12 @@ class LeaseActionsTest < Minitest::Test
 
   # --- scope 冲突预算（§6.1 / Q4=A 强制）---
 
+  # 窄条目之间的前缀包含仍然冲突（#509 只放宽了「顶层整目录」这类宽松条目）。
   def test_scope_prefix_containment_conflicts
     data = snapshot(
       issues: [
-        in_progress_issue(1, scope: ["src/"]),
-        issue(2, body: automation(order: [4, 2], scope: ["src/bus/"]))
+        in_progress_issue(1, scope: ["src/bus/"]),
+        issue(2, body: automation(order: [4, 2], scope: ["src/bus/dispatch.cr"]))
       ],
       capacity: 2
     )
@@ -187,6 +188,37 @@ class LeaseActionsTest < Minitest::Test
     assert_equal "blocked", action.action
     row = action.excluded.find { |item| item["issue"] == 2 }
     assert_includes row["reason"], "重叠"
+  end
+
+  # #509 验收①：整目录声明的在途租约仍挡卡（预算从保守），但 reason 必须给出
+  # 「这是整目录声明、建议收窄」的可执行提示。
+  def test_broad_scope_lease_reports_narrowing_hint
+    data = snapshot(
+      issues: [
+        in_progress_issue(1, scope: ["spec/"]),
+        issue(2, body: automation(order: [4, 2], scope: ["spec/admin/"]))
+      ],
+      capacity: 2
+    )
+    action = select(data)
+    assert_equal "blocked", action.action
+    row = action.excluded.find { |item| item["issue"] == 2 }
+    assert_includes row["reason"], "整目录声明"
+    assert_includes row["reason"], "建议收窄"
+  end
+
+  # #509 验收①：文档目录不独占——`docs/` 在两侧都声明时不串行。
+  def test_docs_scope_does_not_block_parallel_work
+    data = snapshot(
+      issues: [
+        in_progress_issue(1, scope: ["docs/", "spec/admin/"]),
+        issue(2, body: automation(order: [4, 2], scope: ["docs/design/spec/"]))
+      ],
+      capacity: 2
+    )
+    action = select(data)
+    assert_equal "claim_issue", action.action
+    assert_equal 2, action.issue
   end
 
   def test_candidate_without_scope_cannot_parallelize
@@ -201,6 +233,27 @@ class LeaseActionsTest < Minitest::Test
     assert_equal "blocked", action.action
     row = action.excluded.find { |item| item["issue"] == 2 }
     assert_includes row["reason"], "缺 scope"
+  end
+
+  # #509 验收②：缺 scope 的候选不能只报「缺 scope」，要给出补哪个 scope
+  # 的可执行建议（取自正文反引号里的真实改动面），blocked 结论也要说清是
+  # 「都缺 scope」而不是「都撞车」。
+  def test_candidate_without_scope_reports_suggested_scope
+    body = automation(order: [4, 2]) + "\n改动面：`src/orchestration/` 与 `spec/admin/`\n"
+    data = snapshot(
+      issues: [
+        in_progress_issue(1, scope: ["src/tools/"]),
+        issue(2, body: body)
+      ],
+      capacity: 2
+    )
+    action = select(data)
+    assert_equal "blocked", action.action
+    row = action.excluded.find { |item| item["issue"] == 2 }
+    assert_includes row["reason"], "建议补 scope"
+    assert_includes row["reason"], "`src/orchestration/`"
+    assert_includes action.reason, "都缺 scope"
+    assert_includes action.reason, "`spec/admin/`"
   end
 
   # 共享文件（CHANGELOG、schema.cr）靠写进 scope 进入预算：

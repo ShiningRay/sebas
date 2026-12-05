@@ -123,15 +123,23 @@ class ScopeTest < Minitest::Test
   def test_filter_candidates_marks_conflicting_and_missing_scope
     candidates = [
       make_candidate(1, ["docs/"]),
-      make_candidate(2, ["src/"]),
+      make_candidate(2, ["src/bus/dispatch.cr"]),
       make_candidate(3, nil)
     ]
-    leases = [{issue: 9, scope: ["docs/proposals/"]}]
+    leases = [{issue: 9, scope: ["src/bus/"]}]
     ready, excluded = SebasAgents::Policy::Scope.filter_candidates(candidates, leases)
-    # 容量 >1 语义：与在途租约重叠 → 排除；缺 scope → 独占语义，同样排除
-    assert_equal [2], ready.map(&:number)
-    assert_includes excluded.map { |row| row[:issue] }, 1
+    # 容量 >1 语义：与在途租约重叠 → 排除；缺 scope → 独占语义，同样排除；
+    # `docs/` 整目录与非文档租约不重叠，可以排队（#509）。
+    assert_equal [1], ready.map(&:number)
+    assert_includes excluded.map { |row| row[:issue] }, 2
     assert_includes excluded.map { |row| row[:issue] }, 3
+  end
+
+  def test_broad_docs_entry_does_not_conflict_but_narrow_docs_entries_do
+    # #509：整目录 `docs/` 非独占；`docs/guide/` 之间仍按前缀判冲突。
+    refute SebasAgents::Policy::Scope.conflict?(["docs/"], ["docs/design/spec/"])
+    refute SebasAgents::Policy::Scope.conflict?(["docs/"], ["docs/"])
+    assert SebasAgents::Policy::Scope.conflict?(["docs/guide/"], ["docs/guide/"])
   end
 
   def make_candidate(number, scope)
