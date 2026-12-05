@@ -123,7 +123,7 @@ CI 上跑，把它塞进必检只会让门禁要么永远红要么被 Skip 成�
 |---|---|---|---|
 | CalDAV | 一份可写的测试日历（写用例还需要） | `collection_path` 决定写目标；`username_env` / `password_env` | 应用专用密码，不用主账号密码；目标集合名必须含 `e2e`/`test` |
 | Google | OAuth scope `https://www.googleapis.com/auth/calendar`（只读可用 `calendar.readonly`） | `calendar_id`；`client_id_env` / `client_secret_env` / `refresh_token_env` | access token 约 1 小时过期，适配器按 `token_provider` 自动换；refresh token 才是长期凭据 |
-| Microsoft Graph | `Calendars.Read`（要跑 To Do 再加 `Tasks.Read`） | `mailbox`；`client_id_env` / `client_secret_env` / `tenant_env` | 用 client credentials 流；`include_todo` 默认 false，因为多数测试 app 没授 `Tasks.Read` |
+| Microsoft Graph | `Calendars.Read`（要跑 To Do 再加 `Tasks.Read`） | `mailbox`；`client_id_env` / `client_secret_env` / `tenant_id_env` | 用 client credentials 流；`include_todo` 默认 false，因为多数测试 app 没授 `Tasks.Read` |
 
 要点：
 
@@ -131,9 +131,10 @@ CI 上跑，把它塞进必检只会让门禁要么永远红要么被 Skip 成�
   也不把任何值写进报告或日志。
 - **两条凭据路线，任选其一**：
   - **直连 access token（最简单的快速验证）**：给 `access_token_env`（Google / Graph 各一个）
-    指向的环境变量填一个现成 token 即可，1 小时有效、不需要建 OAuth 应用。它优先于下面的三件套，
-    填了就不再检查三件套。Google 的取法是 OAuth Playground 选 `calendar.readonly` → Authorize →
-    Exchange → 复制 Access token；Graph 取 Graph Explorer 的 Access token。
+    指向的环境变量填一个现成 token 即可，1 小时有效、不需要建 OAuth 应用。
+    **只有那个变量真的设了才算选了这条路**：模板默认就写着这个名字，变量空着时会自动回落到
+    下面的三件套，不会因为模板默认值被判成缺 token。Google 的取法是 OAuth Playground 选
+    `calendar.readonly` → Authorize → Exchange → 复制 Access token；Graph 取 Graph Explorer 的 Access token。
   - **长期回归**：Google 用 `client_id_env` / `client_secret_env` / `refresh_token_env` 换 token，
     Graph 用 client credentials（`tenant_id_env` / `client_id_env` / `client_secret_env`）。
     注意 Google Cloud 项目处于「测试」发布状态时 refresh token 只有 7 天有效期。

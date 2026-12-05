@@ -141,14 +141,35 @@ module CalDAVContext
   class_getter collection : Cal::CollectionDescriptor do
     wanted = provider["collection_path"].rstrip("/")
     found = calendars.find { |candidate| candidate.collection_id.rstrip("/") == wanted }
-    found ||= calendars.first?
-    raise E2E::ConfigError.new("caldav.collection_path 下没有 calendar 集合") if found.nil?
+    # 配了路径就必须命中：**不许回落到「第一个日历」**。回落会把「路径写错一个字符」
+    # 变成「安静地换成另一个日历」，写段就会往别人的日历里 PUT 事件（核验 B1）。
+    if found.nil?
+      raise E2E::ConfigError.new(
+        "caldav.collection_path=#{wanted} 不在集合清单里（远端 #{calendars.size} 个 calendar：" \
+        "#{calendars.map(&.collection_id).join(", ")}）：请核对路径，不会回落到第一个日历"
+      )
+    end
     assert_collection_name!(found)
+    assert_write_target!(found)
     found
   end
 
   # `collection_name` 是「这个 UUID 路径确实指向测试日历」的声明：远端 displayname 必须逐字一致。
   # 它参与 allow_write 的作用域判定（见 e2e/bin/run 的 SCOPE_NAME_FIELDS），所以不能只是自由文本。
+  # 写段自证：不管作用域来自「路径含 e2e/test」还是「显示名含 e2e/test」，最终**真正被写的**
+  # 那个集合本身必须落在测试作用域里，防止「配置写 A、远端解析成 B」时把事件写进 B。
+  def assert_write_target!(collection : Cal::CollectionDescriptor) : Nil
+    return unless provider["allow_write"]? == "true"
+
+    haystack = "#{collection.collection_id}/#{collection.name}".downcase
+    return if haystack.includes?("e2e") || haystack.includes?("test")
+
+    raise E2E::ConfigError.new(
+      "caldav.allow_write=true 但解析出的集合 #{collection.collection_id}#{collection.name} 不在测试作用域里：" \
+      "拒绝写入（作用域必须由真实集合证明，不能只靠配置声明）"
+    )
+  end
+
   def assert_collection_name!(collection : Cal::CollectionDescriptor) : Nil
     configured = provider["collection_name"]?.to_s.strip
     return if configured.empty?

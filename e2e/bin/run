@@ -143,21 +143,33 @@ module E2E
         REQUIRED_FIELDS[key][:plain].each do |field|
           errors << "#{key}.#{field} 缺失或为空（该 provider 已 enabled）" if cfg[:values][field].to_s.strip.empty?
         end
-        # 直连 access token 是「一次性/快速验证」通道：给了它就跳过 OAuth 三件套（提案 §4 的补充说明见 README）。
+        # 两条路线二选一：路线 A 直连 access token（一次性/快速验证），路线 B OAuth 三件套（长期）。
+        # 关键：模板默认就写着 access_token_env 的名字，所以「名字非空」不能算选了 A——
+        # 必须它指向的变量**真的设了**才算（否则走路线 B 的人会因为模板默认值被判成缺 token）。
         token_field = REQUIRED_FIELDS[key][:token_env]
         token_name = token_field ? cfg[:values][token_field].to_s.strip : ""
-        if !token_name.empty?
+        token_set = !token_name.empty? && !ENV[token_name].to_s.strip.empty?
+        if token_set
           errors.concat(env_name_errors(key, token_field, token_name))
         else
+          route_b = []
           REQUIRED_FIELDS[key][:env_names].each do |field|
             name = cfg[:values][field].to_s.strip
             if name.empty?
-              hint = token_field ? "（也可以改用 #{token_field} 直连 access token）" : ""
-              errors << "#{key}.#{field} 缺失（应填环境变量的名字，例如 #{suggest_env_name(key, field)}）#{hint}"
+              hint = token_field ? "（路线 A 也可以改用 #{token_field} 直连 access token）" : ""
+              route_b << "#{key}.#{field} 缺失（应填环境变量的名字，例如 #{suggest_env_name(key, field)}）#{hint}"
             else
-              errors.concat(env_name_errors(key, field, name))
+              route_b.concat(env_name_errors(key, field, name))
             end
           end
+          # 路线 B 齐了就不报错；不齐且模板里留着 access_token_env 的名字时，先说清「那条路也没通」。
+          if !route_b.empty? && !token_name.empty?
+            route_b.unshift(
+              "#{key}.#{token_field}=#{token_name} 指向的环境变量未设置：把 access token 写进去（路线 A），" \
+              "或补齐下面路线 B 的三件套"
+            )
+          end
+          errors.concat(route_b)
         end
         errors.concat(scope_errors(tag, cfg)) if cfg[:allow_write]
       end
@@ -463,8 +475,13 @@ module E2E
           kill_tree(wait.pid)
           output << "\n[超时] #{timeout_seconds}s 后强制结束：#{cmd.join(' ')}\n"
         end
-        reader.join
-        status = wait.value
+        # 子进程被杀后管道仍可能被孙进程握着：读线程不能无限等，否则「超时」自己变成挂死。
+        reader.join(5) || reader.kill
+        status = begin
+          wait.value
+        rescue StandardError
+          nil
+        end
       end
       [output, status, timed_out]
     rescue Errno::ENOENT
@@ -472,18 +489,24 @@ module E2E
                          "或用 CRYSTAL_BIN 指到可执行文件"
     end
 
-# 杀进程树：Windows 上 `crystal` 只是包装进程，`Process.kill("KILL", pid)` 不一定生效
-    # （Ruby 抛 Errno::EINVAL 被 rescue 吞掉，超时就成了摆设）。先试进程内 kill，失败再
-    # 退到 taskkill /T 把整棵树带走。
-    def kill_tree(pid)
-      Process.kill("KILL", pid)
-    rescue StandardError
-      if Gem.win_platform?
-        system("taskkill", "/F", "/T", "/PID", pid.to_s, out: File::NULL, err: File::NULL)
-      else
-        system("kill", "-9", pid.to_s, out: File::NULL, err: File::NULL)
-      end
-    end
+# 杀进程树：Windows 上 `crystal` 只是包装进程，真正跑测试的是它的孙进程。
+# `Process.kill("KILL", pid)` 在这里**可能「成功但什么也没杀」**（也常抛 Errno::EINVAL），
+# 所以 Windows 先走 `taskkill /T` 带走整棵树，再用进程内 kill 兜底：顺序反了就等于没杀。
+def kill_tree(pid)
+  if Gem.win_platform?
+    system("taskkill", "/F", "/T", "/PID", pid.to_s, out: File::NULL, err: File::NULL)
+  else
+    system("kill", "-9", pid.to_s, out: File::NULL, err: File::NULL)
+  end
+rescue StandardError
+  nil
+ensure
+  begin
+    Process.kill("KILL", pid)
+  rescue StandardError
+    nil
+  end
+end
 
     def parse_junit(path)
       return { cases: 0, passed: 0, failed: 0, errors: 0, skipped: 0 } unless File.file?(path)

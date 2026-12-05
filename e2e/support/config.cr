@@ -140,15 +140,16 @@ module E2E
         values[name] = value.as_s? || value.to_s
       end
 
-      # `access_token_env` 是「直连 access token」快速通道：给了它就不再要求 OAuth 三件套，
-      # 反之（留空）也不该因为模板里留着这个键就多报一条缺口。
+      # `access_token_env` 是「直连 access token」快速通道：**它指向的变量真的设了**才算选了这条路，
+      # 否则仍按 OAuth 三件套算（模板默认就写着这个名字，只看名字会把路线 B 的缺口报错）。
       all_env_names = values.keys.select(&.ends_with?("_env"))
-      direct_token = values["access_token_env"]?.to_s.strip
+      direct_name = values["access_token_env"]?.to_s.strip
+      direct_set = !direct_name.empty? && !ENV[direct_name]?.to_s.strip.empty?
       env_names =
-        if direct_token.empty?
-          all_env_names.reject { |name| name == "access_token_env" }
-        else
+        if direct_set
           ["access_token_env"]
+        else
+          all_env_names.reject { |name| name == "access_token_env" }
         end
       new(tag, key, enabled, allow_write, values, env_names)
     end

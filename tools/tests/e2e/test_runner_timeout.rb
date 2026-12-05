@@ -32,28 +32,43 @@ class RunnerTimeoutTest < Minitest::Test
         "CRYSTAL_BIN" => slow_crystal(dir),
         "SEBAS_E2E_GOOGLE_ACCESS_TOKEN" => "probe-token"
       }
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       out, err, status = Open3.capture3(env, "ruby", SCRIPT, "--config", config, "--provider", "google")
+      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
       combined = out + err
 
       assert_equal 1, status.exitstatus, "超时必须退出 1：#{combined}"
       assert_includes combined, "[超时]"
       assert_includes combined, "FAIL"
       refute_includes combined, " PASS"
+      assert_operator elapsed, :<, 4.5, "入口自己被卡住：耗时 #{elapsed.round(2)}s（预算 1s）"
+
+      # 只看耗时不够：Windows 上 `Process.kill` 常能杀掉 `crystal` 包装进程，而真正的
+      # 孙进程继续跑完。假 crystal 睡满 5 秒后会写 marker，marker 出现就说明树没杀干净。
+      sleep 6
+      refute File.exist?(survivor_marker(dir)),
+             "超时后孙进程仍然活着（它在 5 秒后写出了 #{survivor_marker(dir)}）：进程树没被杀掉（核验 Y1）"
     end
   end
 
   private
 
-  # 假 crystal：解析 `--junit_output <path>`，先写一份 1 passed 的 JUnit，再睡到触发超时。
+  def survivor_marker(dir)
+    File.join(dir, "survived.txt")
+  end
+
+  # 假 crystal：解析 `--junit_output <path>`，先写一份 1 passed 的 JUnit，再睡到触发超时，
+  # 睡醒后写 marker（marker 存在 = 超时那一刻没把它杀掉）。
   def slow_crystal(dir)
     child = File.join(dir, "slow_child.rb")
-    File.write(child, <<~'RUBY')
+    File.write(child, <<~RUBY)
       junit = ARGV.each_cons(2).find { |a, _b| a == "--junit_output" }&.last
       if junit
         File.write(junit, '<?xml version="1.0"?><testsuite tests="1" failures="0" errors="0" skipped="0">' \
                           '<testcase name="fake"/></testsuite>')
       end
       sleep 5
+      File.write(#{survivor_marker(dir).inspect}, "还活着")
       exit 0
     RUBY
 
@@ -68,3 +83,4 @@ class RunnerTimeoutTest < Minitest::Test
     path
   end
 end
+
