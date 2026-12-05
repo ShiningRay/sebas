@@ -167,6 +167,28 @@ module Sebas
         open_read.output.should contain("共 2 条")
         open_read.output.should contain("open-row1")
         open_read.output.should contain("open-row2")
+
+        # m1（阶段一）：显式 after_id 小于段首时夹到段首，不混入更早段原文
+        lower = tool.run(JSON.parse(%({"seq": 2, "after_id": 0})), ctx)
+        lower.ok?.should be_true
+        lower.output.should_not contain("seg1-row")
+        lower.output.should contain("open-row1")
+
+        # m2（阶段一）：续页「共 N 条」恒为段总条数；越过段尾不再标「（空段）」
+        page3 = tool.run(JSON.parse(%({"seq": 1, "after_id": 5})), ctx)
+        page3.ok?.should be_true
+        page3.output.should contain("共 5 条")
+        page3.output.should contain("游标之后无更多原文")
+        page3.output.should_not contain("空段")
+
+        # 真正的空段（封口锚点为段首前一位）仍标「（空段）」
+        empty_key = "agent:main:acc1:email:empty-seg"
+        w4_insert_session(store, empty_key)
+        w4_unwrap(store.ensure_open_topic_segment(empty_key))
+        w4_unwrap(store.seal_topic_segment(empty_key, 0_i64))
+        empty = tool.run(JSON.parse(%({"seq": 1})), w4_ctx(store, empty_key))
+        empty.ok?.should be_true
+        empty.output.should contain("共 0 条（空段）")
       ensure
         store.close
       end

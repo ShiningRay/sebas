@@ -82,18 +82,25 @@ module Sebas
       end
 
       # 取段内一页原文：sealed 段取 [first, last]，open 段取段首之后全部；
-      # max_entries 截断并报总条数，翻页游标 after_id 由调用方回传。
+      # after_id 夹到段内下界（显式游标小于段首时按段首，防止更早段原文混入），
+      # 高于段尾自然取空页；「共 N 条」恒为段总条数，翻页游标由调用方回传后
+      # 取下一批；空页区分「空段」与「游标之后无更多」。
       private def page_result(store : ::Sebas::Platform::Store::Store, key : String,
                               segment : ::Sebas::Platform::Store::TopicSegment,
                               args : JSON::Any, max_entries : Int32) : ToolResult
-        after_id = args["after_id"]?.try(&.as_i64?) || (segment.first_transcript_id - 1)
-        rows = store.transcripts(key, after_id)
-        rows = rows.select { |row| row.id <= segment.last_transcript_id } if segment.status == "sealed"
-        total = rows.size
-        page = max_entries.positive? && total > max_entries ? rows.first(max_entries) : rows
+        floor = segment.first_transcript_id - 1
+        segment_rows = store.transcripts(key, floor)
+        segment_rows = segment_rows.select { |row| row.id <= segment.last_transcript_id } if segment.status == "sealed"
+        total = segment_rows.size
+        after_id = args["after_id"]?.try(&.as_i64?) || floor
+        after_id = floor if after_id < floor
+        page = segment_rows.select { |row| row.id > after_id }
+        page = page.first(max_entries) if max_entries.positive? && page.size > max_entries
         header = header_for(segment, total, page)
+        return ToolResult.success("#{header}（空段）") if page.empty? && total.zero?
+        return ToolResult.success("#{header}（游标之后无更多原文）") if page.empty?
         body = page.map { |row| "[#{row.created_at}] #{row.role}: #{row.content}" }.join("\n")
-        ToolResult.success(body.empty? ? "#{header}（空段）" : "#{header}\n#{body}")
+        ToolResult.success("#{header}\n#{body}")
       end
 
       private def header_for(segment : ::Sebas::Platform::Store::TopicSegment,
@@ -103,7 +110,7 @@ module Sebas
                  else
                    "段 ##{segment.seq} [#{segment.first_transcript_id}..#{segment.last_transcript_id}]：共 #{total} 条"
                  end
-        if page.size < total
+        if !page.empty? && page.size < total
           header += "，本次返回 #{page.size} 条；用 after_id=#{page.last.id} 取下一页"
         end
         header
