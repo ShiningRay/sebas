@@ -53,4 +53,4 @@ microsoft:
 
 limits:
   max_api_calls: 300
-  max_runtime_seconds: 300
+  max_runtime_seconds: 900   # 首次运行要编译 spec（本机约 7–8 分钟），别照着单次执行时间去设

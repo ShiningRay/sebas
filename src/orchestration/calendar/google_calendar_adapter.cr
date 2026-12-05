@@ -838,6 +838,13 @@ module Sebas
           if code == 410 && allow_cursor_expired
             raise CursorExpiredError.new("Google Calendar #{op} 同步游标失效（HTTP 410 Gone）", "google_sync_token_expired")
           end
+          # 真机实测：拿一个**格式非法**的 syncToken 请求 events 时，Google 回的是
+          # 400 `Invalid sync token value.`（不是 410 Gone）。这种响应同样只靠全量重建才能恢复；
+          # 若落到下面的通用分支就会变成 unknown + fail-closed，游标永远推进不了。
+          # 只对「游标类操作 + 服务端明确说 sync token」的 400 生效，避免把普通请求错误也当游标失效。
+          if code == 400 && allow_cursor_expired && invalid_sync_token_body?(resp.body)
+            raise CursorExpiredError.new("Google Calendar #{op} 同步游标被服务端判为无效（HTTP 400，需全量重建）", "google_sync_token_invalid")
+          end
           if code == 412
             raise ConflictError.new("Google Calendar #{op} 条件前提冲突（HTTP 412）", "precondition_failed")
           end
@@ -854,6 +861,15 @@ module Sebas
             raise UnknownSyncError.new("Google Calendar #{op} 触发速率限制（HTTP 429）", "rate_limited")
           end
           raise UnknownSyncError.new("Google Calendar #{op} 失败（HTTP #{code}）", "http_#{code}")
+        end
+
+        # 服务端明确说是 sync token 无效（`Invalid sync token value.` / `Invalid syncToken`）。
+        # 只看措辞、不看具体 JSON 结构：Google 这类 400 的 `errors[].reason` 有时是 `invalid`、
+        # 有时只在 `message` 里出现，措辞匹配比结构猜测稳。
+        private def invalid_sync_token_body?(body : String) : Bool
+          return false if body.strip.empty?
+
+          body.downcase.includes?("sync token") || body.downcase.includes?("synctoken")
         end
 
         private def rate_limited_body?(body : String) : Bool

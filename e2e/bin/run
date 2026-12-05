@@ -401,12 +401,17 @@ module E2E
       junit_path = File.join(junit_dir, "junit.xml")
       cmd = [crystal_bin, "spec", case_path, "--tag", tag, "--junit_output", junit_path]
       started = Time.now
-      output, status = capture(cmd, timeout_seconds: config.limits[:max_runtime_seconds])
+      output, status, timed_out = capture(cmd, timeout_seconds: config.limits[:max_runtime_seconds])
       duration_ms = ((Time.now - started) * 1000).round
       junit_present = File.file?(junit_path)
       counts = parse_junit(junit_path)
 
       notes = []
+      if timed_out
+        # 超时必须是失败：Windows 上 `crystal` 只是包装进程，杀掉它不保证子进程停；
+        # 子进程可能在被判超时之后仍把 JUnit 写完，看起来「5 passed」——那是假绿。
+        notes << "[超时] 超过 #{config.limits[:max_runtime_seconds]}s 仍未结束（实测 #{duration_ms}ms）：#{cmd.join(' ')}"
+      end
       unless junit_present
         notes << "[未产出 JUnit] 用例没有跑出结果：编译失败、被超时终止，或 spec 文件为空；" \
                  "命令：crystal spec #{relative(case_path)} --tag #{tag}"
@@ -421,7 +426,9 @@ module E2E
                  "没有任何断言真的跑过，不能算通过"
       end
 
-      ok = junit_present && status&.success? == true && counts[:cases].positive? &&
+# 被判超时的一律不算通过：即使 `crystal` 包装进程最终以 0 退出、JUnit 也写完了，
+# 超时本身就说明这一轮超出预算、结论不可信（Windows 上包装进程与子进程是两个进程）。
+      ok = !timed_out && junit_present && status&.success? == true && counts[:cases].positive? &&
            counts[:cases] > counts[:skipped] &&
            counts[:failed].zero? && counts[:errors].zero?
 
@@ -448,19 +455,34 @@ module E2E
       require "open3"
       output = +""
       status = nil
+      timed_out = false
       Open3.popen2e(*cmd, chdir: REPO_ROOT) do |_stdin, stdouterr, wait|
         reader = Thread.new { stdouterr.each_line { |line| output << line } }
         unless wait.join(timeout_seconds)
-          Process.kill("KILL", wait.pid) rescue nil
+          timed_out = true
+          kill_tree(wait.pid)
           output << "\n[超时] #{timeout_seconds}s 后强制结束：#{cmd.join(' ')}\n"
         end
         reader.join
         status = wait.value
       end
-      [output, status]
+      [output, status, timed_out]
     rescue Errno::ENOENT
       raise ConfigError, "找不到可执行文件 #{cmd.first.inspect}；装了 Crystal 就把它的 bin 目录加进 PATH，" \
                          "或用 CRYSTAL_BIN 指到可执行文件"
+    end
+
+# 杀进程树：Windows 上 `crystal` 只是包装进程，`Process.kill("KILL", pid)` 不一定生效
+    # （Ruby 抛 Errno::EINVAL 被 rescue 吞掉，超时就成了摆设）。先试进程内 kill，失败再
+    # 退到 taskkill /T 把整棵树带走。
+    def kill_tree(pid)
+      Process.kill("KILL", pid)
+    rescue StandardError
+      if Gem.win_platform?
+        system("taskkill", "/F", "/T", "/PID", pid.to_s, out: File::NULL, err: File::NULL)
+      else
+        system("kill", "-9", pid.to_s, out: File::NULL, err: File::NULL)
+      end
     end
 
     def parse_junit(path)
