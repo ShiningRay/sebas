@@ -829,6 +829,23 @@ module Sebas
           miss_rep.errors.any? { |err| err.code == "missing_calendar_data" }.should be_true
           store.close
         end
+
+        # M6.4 门禁口径：没有 L4 真机证据的 provider 必须在产品面标「实验/未验证」。
+        it "exposes the product-facing verification status from the single source of truth" do
+          adapter = CalDAVAdapter.new("https://cal.example.test/remote.php/dav", "/dav/alice/",
+            username: "alice", password: "secret-password")
+          adapter.verification_status.should eq(Verification::EXPERIMENTAL_UNVERIFIED)
+
+          Verification.for_provider("caldav").should eq(Verification::EXPERIMENTAL_UNVERIFIED)
+          Verification.for_provider("google").should eq(Verification::L4_PARTIAL)
+          Verification.for_provider("microsoft").should eq(Verification::VERIFIED_L4)
+          Verification.for_provider("todoist").should eq(Verification::EXPERIMENTAL_UNVERIFIED)
+          Verification.experimental?("caldav").should be_true
+          Verification.experimental?("microsoft").should be_false
+          Verification.label("caldav").should contain("实验")
+          Verification.label("microsoft").should contain("已验证")
+          Verification::STATUSES.should contain(adapter.verification_status)
+        end
       end
     end
   end

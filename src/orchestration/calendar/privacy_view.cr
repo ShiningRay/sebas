@@ -2,6 +2,7 @@ require "json"
 require "../../platform/store/store"
 require "../../platform/time_semantics"
 require "./ics_parser"
+require "./verification"
 
 # 外部日历/TODO 隐私档、对象六元可观测性、四失败态视图与连接器停用服务（M6.3-WP2，#85）。
 #
@@ -255,6 +256,21 @@ module Sebas
         end
       end
 
+      # provider 级验证状态（M6.4 门禁口径 / m6-gate 三条红线）：产品面必须能
+      # 看到哪家是「实验/未验证」，不能把 L2 回放或 L3 假服务读成「已与真实服务互通」。
+      record ProviderVerification,
+        provider : String,
+        status : String,
+        label : String do
+        def to_json(json : ::JSON::Builder) : Nil
+          json.object do
+            json.field "provider", provider
+            json.field "status", status
+            json.field "label", label
+          end
+        end
+      end
+
       # 隐私档投影、四失败态汇总与连接器停用唯一权威实现
       module PrivacyView
         extend self
@@ -359,6 +375,19 @@ module Sebas
             unknown: unknown,
             revoked: revoked
           )
+        end
+
+        # provider 级验证状态（M6.4 门禁口径）：只列已登记集合涉及的 provider，
+        # 由 Verification 单一事实源给出状态与可读文案。
+        def provider_verification(store : ::Sebas::Platform::Store::Store,
+                                  account_id : String? = nil) : Array(ProviderVerification)
+          providers = store.external_collections(account_id: account_id, enabled_only: false)
+            .map(&.provider).uniq!.sort!
+          providers.map do |provider|
+            ProviderVerification.new(provider: provider,
+              status: Verification.for_provider(provider),
+              label: Verification.label(provider))
+          end
         end
 
         # 连接器停用（§7 / 验收③「停用连接器不删意图」）：

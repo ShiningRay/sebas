@@ -445,6 +445,32 @@ module Sebas
           ws_code.should eq(400)
           store.close
         end
+
+        # M6.4 门禁口径：产品面必须能区分「已验证」与「实验/未验证」的 provider。
+        it "labels provider verification status on the product surface (experimental vs L4)" do
+          store = pf_store("provider-verification")
+          seed_pf_collection(store, "google", "alice-cal", "primary")
+          seed_pf_collection(store, "microsoft", "alice-cal", "primary")
+          seed_pf_collection(store, "caldav", "alice-cal", "/dav/alice/work/")
+
+          entries = ::Sebas::Orchestration::Calendar::PrivacyView.provider_verification(store)
+          by_provider = entries.to_h { |entry| {entry.provider, entry} }
+          by_provider["google"].status.should eq(::Sebas::Orchestration::Calendar::Verification::L4_PARTIAL)
+          by_provider["microsoft"].status.should eq(::Sebas::Orchestration::Calendar::Verification::VERIFIED_L4)
+          by_provider["caldav"].status.should eq(::Sebas::Orchestration::Calendar::Verification::EXPERIMENTAL_UNVERIFIED)
+          by_provider["caldav"].label.should contain("实验")
+
+          # 管理面出口带上该标注：external.failures.list 的响应必须可读到
+          admin = ::Sebas::Admin::CommitmentAdmin.new(store)
+          code, body = admin.handle("external.failures.list",
+            ::JSON.parse(%({"account_id":"alice-cal"})))
+          code.should eq(200)
+          verification = ::JSON.parse(body)["provider_verification"].as_a
+          verification.map(&.["provider"].as_s).should contain("caldav")
+          caldav_node = verification.find! { |node| node["provider"].as_s == "caldav" }
+          caldav_node["status"].as_s.should eq("experimental_unverified")
+          store.close
+        end
       end
     end
   end

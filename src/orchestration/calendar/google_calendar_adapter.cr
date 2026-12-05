@@ -5,6 +5,7 @@ require "uuid"
 require "../../platform/store/store"
 require "../../platform/time_semantics"
 require "./adapter"
+require "./verification"
 require "./http_transport"
 
 # Google Calendar REST API v3 只读适配器（M6.2-WP2，#82）。
@@ -34,7 +35,10 @@ module Sebas
   module Orchestration
     module Calendar
       # Google Calendar 适配器验证状态（真机 round-trip 前恒标实验/未验证）
-      GOOGLE_CALENDAR_VERIFICATION_STATUS = "experimental_unverified"
+      # Google Calendar 适配器验证状态（单一事实源见 verification.cr）：
+      # L4 真机 round-trip 已成立（m6-gate §3 脚注 (1)），但「全天跨时区」一格的
+      # America/Los_Angeles 侧交叉读取待重测，故记「部分验证」而不是全绿。
+      GOOGLE_CALENDAR_VERIFICATION_STATUS = Verification::L4_PARTIAL
 
       # Google Push Watch 通道描述符（第 6 类变更订阅元数据，§3）
       record WatchChannel,

@@ -2,6 +2,7 @@ require "uri"
 require "xml"
 require "base64"
 require "./adapter"
+require "./verification"
 require "./http_transport"
 require "./ics_parser"
 
@@ -29,6 +30,13 @@ module Sebas
       class CalDAVAdapter < ReadOnlyCalendarAdapter
         DAV_NS    = "DAV:"
         CALDAV_NS = "urn:ietf:params:xml:ns:caldav"
+
+        # 验证状态（单一事实源见 verification.cr）：CalDAV 只有 L1/L2/L3 证据
+        # （进程内假服务 + 录制回放），没有 L4 真机 round-trip，按 m6-gate 的口径
+        # 顺延 v0.4.1 并在产品面标「实验/未验证」。
+        def verification_status : String
+          Verification::EXPERIMENTAL_UNVERIFIED
+        end
 
         PROPFIND_COLLECTIONS_BODY = <<-XML
           <?xml version="1.0" encoding="utf-8"?>

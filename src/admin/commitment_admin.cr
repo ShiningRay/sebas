@@ -108,19 +108,21 @@ module Sebas
         owner = param_s(params, "owner") || "user"
         capacity = param_i(params, "capacity") || 1
         ext_failures = ::Sebas::Orchestration::Calendar::PrivacyView.failure_summary(store)
+        ext_verification = ::Sebas::Orchestration::Calendar::PrivacyView.provider_verification(store)
         view = ::Sebas::Orchestration::TodayView.build(
           store.commitments_by_owner(owner), Time.utc, capacity, external_failures: ext_failures
         )
         fixed = view.next_fixed
         {200, {
-          current:           view.current.map { |row| row_json(row) },
-          next_fixed:        fixed ? row_json(fixed) : JSON::Any.new(nil),
-          tasks:             view.tasks.map { |row| row_json(row) },
-          projections:       view.projections.map { |proj| JSON::Any.new({commitment_id: proj.commitment_id, planned_window: proj.planned_window, actual: proj.actual}.to_json) },
-          work_sessions:     view.work_sessions.map { |proj| JSON::Any.new({commitment_id: proj.commitment_id, planned_window: proj.planned_window, actual: proj.actual}.to_json) },
-          inbox:             view.inbox.map { |row| row_json(row) },
-          risks:             view.risks.map { |risk| JSON::Any.new(risk) },
-          external_failures: JSON.parse(ext_failures.to_json),
+          current:                        view.current.map { |row| row_json(row) },
+          next_fixed:                     fixed ? row_json(fixed) : JSON::Any.new(nil),
+          tasks:                          view.tasks.map { |row| row_json(row) },
+          projections:                    view.projections.map { |proj| JSON::Any.new({commitment_id: proj.commitment_id, planned_window: proj.planned_window, actual: proj.actual}.to_json) },
+          work_sessions:                  view.work_sessions.map { |proj| JSON::Any.new({commitment_id: proj.commitment_id, planned_window: proj.planned_window, actual: proj.actual}.to_json) },
+          inbox:                          view.inbox.map { |row| row_json(row) },
+          risks:                          view.risks.map { |risk| JSON::Any.new(risk) },
+          external_failures:              JSON.parse(ext_failures.to_json),
+          external_provider_verification: JSON.parse(ext_verification.to_json),
         }.to_json}
       end
 
@@ -138,12 +140,17 @@ module Sebas
         {200, {objects: objects}.to_json}
       end
 
-      # 外部同步四失败态 + revoked 可见汇总（M6.3-WP2 #85：不掩盖局部失败）
+      # 外部同步四失败态 + revoked 可见汇总（M6.3-WP2 #85：不掩盖局部失败）；
+      # provider_verification 为 M6.4 门禁口径的验证状态标注（实验/未验证的 provider
+      # 必须在产品面可见，不能把 L2/L3 读成「已互通」）。
       private def external_failures_list(params : JSON::Any) : Tuple(Int32, String)
         summary = ::Sebas::Orchestration::Calendar::PrivacyView.failure_summary(
           store, account_id: param_s(params, "account_id")
         )
-        {200, {failures: summary}.to_json}
+        verification = ::Sebas::Orchestration::Calendar::PrivacyView.provider_verification(
+          store, account_id: param_s(params, "account_id")
+        )
+        {200, {failures: summary, provider_verification: verification}.to_json}
       end
 
       # 停用外部连接器集合（M6.3-WP2 #85：须显式选 projection_policy=keep|cleanup，不删本地意图）
