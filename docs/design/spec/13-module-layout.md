@@ -7,6 +7,8 @@
 ```
 src/platform/
   cli/                     # 命令行入口（setup 初始化 / gateway 起 / 账号管理 / 审批）
+                           # topic_prefix.cr：turn 前缀组装——最近 N 段摘要列表 + open 段原文，
+                           # 无 sealed 段 / 分身退回现状（M4x-TopicSeg-WP3 #541；契约 §5/§7.2）
   config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）；setup 事务写入
                            # paths.cr：~/.sebas / SEBAS_HOME 与配置内相对路径解析（#274，M5.0-WP3）
   bus/                     # 事件总线：有界 Channel + 账号上下文路由
