@@ -26,7 +26,8 @@
 - **归档口径**：有 open 段先封口（不带摘要）再走既有归档压缩；段已全部 sealed 则不重复压缩；没有任何段（存量未分段会话 / 分身）维持既有口径。置 archived 与归档压缩期间新开段的封口同事务（`Store#archive_topic_segment`），归档会话不留 open 段；存储层封口失败则拒绝归档（fail-closed），不以裸 UPDATE 放行。
 - **分身跳过**（§4.3）：`kind='fork_child'` 不建段、不参与 dormant ⇄ active 的话题段迁移。
 - **turn 前缀组装**（WP3 #541，契约 §5）：`Gateway#agent_turn` 的 history 由「尾部 N 条原文」改为 `TopicPrefix.build` 组装——有 sealed 段时 = 最近 N 段摘要列表（一条 system 消息，段标识 + 主题 + 摘要 + 未决项标注）+ 当前 open 段原文（截尾 `memory.window`）；无 sealed 段或分身会话退回现状（全部原文截尾），行为不变。N 取契约默认 3（`TopicPrefix::DEFAULT_PREFIX_SEGMENTS`），per-agent 配置面 `agents.<id>.compaction.prefix_segments` 随 WP2 #540 接线；摘要拼接由宿主完成不经插件；§5.1 示例中的 `session.topic_read` 提示句待 WP4 #542 工具落地后再注入，此前不给模型宣传不存在的工具。摘要文本来自段行（WP1 已写入），本包只读取与组装、不生成摘要。
-- **边界与未决**：摘要内容生成（LLM 压缩器 #424）、闲置封口作业（WP2 #540）与取回工具（WP4 #542）均未落地，turn 前缀已可读段（WP3 #541），但生产路径写入摘要仍无来源——当前前缀中摘要恒为「摘要未生成」占位，直到 WP2/压缩器落地。`sessions.dormant`（`mark_dormant`，时间阈值）仍只翻 status、不封口，它与「dormant = 无 open 段」的关系待裁决（[#160](https://github.com/ShiningRay/sebas/issues/160) 勘误 4）。
+- **取回工具**（WP4 #542，契约 §6）：`session.topics` 列出本会话 sealed 段（seq / 标题 / 时间范围 / 摘要 / 未决标注，seq 倒序，limit 默认 20）——含超出前缀 N 的更老段；`session.topic_read` 按 seq 取段原文（sealed 段取 `[first, last]` 范围、open 段取段首之后全部，id 升序；`max_entries` 截断分页 + `after_id` 游标）。两者只读、越权口径同 `session.read`（session_key 与上下文不符即拒绝），无段会话返回空而非报错。工具经 `Registry#describe` 进入 system 前缀的工具清单，WP3 未预注入的 §5.1 `topic_read` 提示由工具清单承担。
+- **边界与未决**：摘要内容生成（LLM 压缩器 #424）与闲置封口作业（WP2 #540）未落地，生产路径写入摘要仍无来源——当前前缀与 `session.topics` 中的摘要恒为「摘要未生成」占位，直到 WP2/压缩器落地；turn 前缀（WP3 #541）与取回工具（WP4 #542）均已交付。`sessions.dormant`（`mark_dormant`，时间阈值）仍只翻 status、不封口，它与「dormant = 无 open 段」的关系待裁决（[#160](https://github.com/ShiningRay/sebas/issues/160) 勘误 4）。
 
 ### 6.2 记忆分层
 
