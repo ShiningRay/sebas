@@ -267,6 +267,32 @@ module Sebas
           end
         end
 
+        it "封口校验：锚点晚于转写尾抛 StoreError（上界），段保持 open" do
+          store, dir = topic_segment_env
+          begin
+            key = "agent:main:acc:email:over@example.com"
+            insert_topic_session(store, key)
+            store.ensure_open_topic_segment(key).should_not be_nil
+            2.times { |i| store.append_transcript(key, "user", "m#{i}") }
+            tail = unwrap(store.last_transcript_id(key))
+
+            expect_raises(StoreError, "晚于转写尾") { store.seal_topic_segment(key, tail + 100) }
+            seg = unwrap(store.open_topic_segment(key))
+            seg.status.should eq("open")
+            seg.last_transcript_id.should eq(0)
+
+            # 空段同理：无转写时锚点只能是段首前一位
+            empty = "agent:main:acc:email:over-empty@example.com"
+            insert_topic_session(store, empty)
+            store.ensure_open_topic_segment(empty).should_not be_nil
+            expect_raises(StoreError, "晚于转写尾") { store.seal_topic_segment(empty, 50) }
+            store.open_topic_segment(empty).try(&.last_transcript_id).should eq(0)
+          ensure
+            store.close
+            FileUtils.rm_rf(dir)
+          end
+        end
+
         it "原文不动：封口前后 transcripts 逐行一致，且不新增 role=compaction 转写（#160 勘误 5）" do
           store, dir = topic_segment_env
           begin
@@ -420,6 +446,90 @@ module Sebas
             store.open_topic_segment(key).try(&.segment_id).should eq(open.segment_id)
             store.db.scalar("SELECT status FROM sessions WHERE session_key = ?", key).should eq("active")
             topic_segment_count(store, key, "sealed").should eq(0)
+          ensure
+            store.close
+            FileUtils.rm_rf(dir)
+          end
+        end
+
+        it "同事务（触发器注入）：置 archived 被拒时归档封口一并回滚，不留半截段" do
+          store, dir = topic_segment_env
+          begin
+            key = "agent:main:acc:email:tx-archive@example.com"
+            insert_topic_session(store, key)
+            open = unwrap(store.ensure_open_topic_segment(key))
+            store.append_transcript(key, "user", "x")
+            store.db.exec("CREATE TRIGGER v_block_archive BEFORE UPDATE OF status ON sessions " \
+                          "WHEN NEW.status = 'archived' BEGIN SELECT RAISE(ABORT, 'blocked by spec'); END")
+
+            raised = false
+            begin
+              store.archive_topic_segment(key)
+            rescue ::Exception
+              raised = true
+            end
+            raised.should be_true
+            store.open_topic_segment(key).try(&.segment_id).should eq(open.segment_id)
+            store.sealed_topic_segments(key, 5).should be_empty
+            store.db.scalar("SELECT status FROM sessions WHERE session_key = ?", key).should eq("active")
+          ensure
+            store.close
+            FileUtils.rm_rf(dir)
+          end
+        end
+
+        it "同事务（触发器注入）：封口后的 dormant 迁移被拒时封口一并回滚，摘要未落" do
+          store, dir = topic_segment_env
+          begin
+            key = "agent:main:acc:email:tx-seal@example.com"
+            insert_topic_session(store, key)
+            store.ensure_open_topic_segment(key).should_not be_nil
+            2.times { |i| store.append_transcript(key, "user", "line #{i}") }
+            anchor = unwrap(store.last_transcript_id(key))
+            store.db.exec("CREATE TRIGGER v_block_dormant BEFORE UPDATE OF status ON sessions " \
+                          "WHEN NEW.status = 'dormant' BEGIN SELECT RAISE(ABORT, 'blocked by spec'); END")
+
+            raised = false
+            begin
+              store.seal_topic_segment(key, anchor, TopicSegmentSummary.new("summary"))
+            rescue ::Exception
+              raised = true
+            end
+            raised.should be_true
+            seg = unwrap(store.open_topic_segment(key))
+            seg.status.should eq("open")
+            seg.last_transcript_id.should eq(0)
+            seg.summary_text.should be_nil
+            store.db.scalar("SELECT status FROM sessions WHERE session_key = ?", key).should eq("active")
+          ensure
+            store.close
+            FileUtils.rm_rf(dir)
+          end
+        end
+
+        it "同事务（触发器注入）：唤醒的 dormant→active 被拒时开段一并回滚，不留下 open 段" do
+          store, dir = topic_segment_env
+          begin
+            key = "agent:main:acc:email:tx-wake@example.com"
+            insert_topic_session(store, key)
+            store.ensure_open_topic_segment(key).should_not be_nil
+            # 直写造成「无 open 段的 dormant 会话」：段置 sealed、会话置 dormant
+            store.db.exec("UPDATE session_topic_segments SET status = 'sealed', last_transcript_id = 0, " \
+                          "sealed_at = 'x' WHERE session_key = ?", key)
+            store.db.exec("UPDATE sessions SET status = 'dormant' WHERE session_key = ?", key)
+            store.db.exec("CREATE TRIGGER v_block_active BEFORE UPDATE OF status ON sessions " \
+                          "WHEN NEW.status = 'active' BEGIN SELECT RAISE(ABORT, 'blocked by spec'); END")
+
+            raised = false
+            begin
+              store.ensure_open_topic_segment(key)
+            rescue ::Exception
+              raised = true
+            end
+            raised.should be_true
+            store.open_topic_segment(key).should be_nil
+            topic_segment_count(store, key).should eq(1)
+            store.db.scalar("SELECT status FROM sessions WHERE session_key = ?", key).should eq("dormant")
           ensure
             store.close
             FileUtils.rm_rf(dir)

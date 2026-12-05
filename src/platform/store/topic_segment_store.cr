@@ -138,7 +138,7 @@ module Sebas
         # id 大于锚点的新原文（封口期间来了新消息），紧接着开启下一段
         # （first = 锚点 + 1）承接它们，会话保持 active；否则会话无 open 段 → dormant。
         # 返回 nil = 该会话当前没有 open 段（未建段、已全部封口或分身）。
-        # 锚点早于本段段首前一位属调用方错误：抛 StoreError，整事务回滚。
+        # 锚点越界（早于段首前一位或晚于转写尾）属调用方错误：抛 StoreError，整事务回滚。
         #
         # 封口摘要只落段行，**不得**再写 role=compaction 转写——gateway 的 role 映射
         # 只转 agent/tool，其余原样透传给 provider（#160 勘误 5）。
@@ -149,12 +149,12 @@ module Sebas
             conn = tx.connection
             open = query_open_topic_segment(conn, session_key)
             next if open.nil?
-            validate_seal_anchor!(open, anchor)
+            tail = conn.query_one?("SELECT MAX(id) FROM transcripts WHERE session_key = ?", session_key, as: Int64?)
+            validate_seal_anchor!(open, anchor, tail)
 
             at = ::Time.utc.to_rfc3339(fraction_digits: 9)
             seal_open_row(conn, open, anchor, summary, at)
             sealed = topic_segment_by_id(conn, open.segment_id)
-            tail = conn.query_one?("SELECT MAX(id) FROM transcripts WHERE session_key = ?", session_key, as: Int64?)
             next_open = nil
             if (tail_id = tail) && tail_id > anchor
               insert_next_topic_segment(conn, session_key, at)
@@ -180,7 +180,9 @@ module Sebas
         # 可能很慢，其间新消息经唤醒开的段由此一并封口：并发 touch 要么先于本事务
         # （它开的段随后被封口），要么晚于本事务（看到 archived 不开段），归档会话
         # 不会留下 open 段。返回是否发生 → archived 迁移（已归档或无 sessions 行
-        # 返回 false）。锚点早于段首前一位属数据异常：抛 StoreError，整事务回滚。
+        # 返回 false）。锚点校验失败属数据异常：抛 StoreError，整事务回滚；调用方
+        # （Lifecycle#archive）以拒绝归档兜底（fail-closed），不得退回裸 UPDATE——
+        # 归档会话不得带 open 段落库。
         def archive_topic_segment(session_key : String) : Bool
           affected = false
           @db.transaction do |tx|
@@ -189,7 +191,7 @@ module Sebas
               tail = conn.query_one?(
                 "SELECT MAX(id) FROM transcripts WHERE session_key = ?", session_key, as: Int64?)
               anchor = tail || (open.first_transcript_id - 1)
-              validate_seal_anchor!(open, anchor)
+              validate_seal_anchor!(open, anchor, tail)
               at = ::Time.utc.to_rfc3339(fraction_digits: 9)
               seal_open_row(conn, open, anchor, TopicSegmentSummary.none, at)
             end
@@ -260,12 +262,21 @@ module Sebas
           found
         end
 
-        # 封口校验：锚点不得早于段首前一位（允许空段——封口时锚点恰为 first - 1），
-        # 否则属调用方错误/数据异常，抛 StoreError 由事务整体回滚
-        private def validate_seal_anchor!(open : TopicSegment, anchor : Int64) : Nil
-          return unless anchor < open.first_transcript_id - 1
-          raise StoreError.new("话题段封口锚点早于段首：anchor=#{anchor} " \
-                               "first=#{open.first_transcript_id} (#{open.segment_id})")
+        # 封口校验：锚点须落在段首前一位（允许空段——封口时锚点恰为 first - 1）与
+        # 转写尾之间，越界属调用方错误/数据异常，抛 StoreError 由事务整体回滚。
+        # 上界缺失时锚点晚于尾封口，封口后才写入的原文会被划进已封口段（重叠）。
+        private def validate_seal_anchor!(open : TopicSegment, anchor : Int64, tail : Int64?) : Nil
+          floor = open.first_transcript_id - 1
+          if anchor < floor
+            raise StoreError.new("话题段封口锚点早于段首：anchor=#{anchor} " \
+                                 "first=#{open.first_transcript_id} (#{open.segment_id})")
+          end
+          # 无转写的空段：锚点只能是段首前一位
+          upper = tail || floor
+          if anchor > upper
+            raise StoreError.new("话题段封口锚点晚于转写尾：anchor=#{anchor} " \
+                                 "tail=#{tail.inspect} (#{open.segment_id})")
+          end
         end
 
         # 把 open 段行置 sealed：写入锚点与调用方注入的摘要字段。只落段行，不写转写。

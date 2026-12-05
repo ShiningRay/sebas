@@ -255,22 +255,25 @@ module Sebas
       end
     end
 
-    it "归档：封口失败不阻断归档（observe 隔离），压缩照常走" do
+    it "归档：存储层封口失败时拒绝归档（fail-closed），会话保持原状、不留半截状态" do
       store, lifecycle, dir = topic_lifecycle_env
       begin
         compactor = TopicSealCountingCompactor.new
         lifecycle.compaction_runner = ::Sebas::Sessions::Compaction::CompactionRunner.new
         lifecycle.session_compactor = compactor
-        key = "agent:main:acc:email:seal-fail@example.com"
+        key = "agent:main:acc:email:archive-refused@example.com"
         lifecycle.touch(key, "main", "user")
         store.append_transcript(key, "user", "content")
-        # 制造封口失败：把 open 段段首挪到锚点够不到的位置（锚点校验抛 StoreError）
         open = topic_unwrap(store.open_topic_segment(key))
+        # 制造存储层失败：段首挪到转写尾够不到的位置（锚点校验抛 StoreError）
         store.db.exec("UPDATE session_topic_segments SET first_transcript_id = ? WHERE segment_id = ?",
           1_000_000, open.segment_id)
 
-        lifecycle.archive(key).should be_true
-        topic_lifecycle_status(lifecycle, key).should eq("archived")
+        lifecycle.archive(key).should be_false
+        topic_lifecycle_status(lifecycle, key).should eq("active")
+        store.open_topic_segment(key).try(&.segment_id).should eq(open.segment_id)
+        store.sealed_topic_segments(key, 5).should be_empty
+        # 压缩（observe 隔离）照常先执行；拒绝只发生在最终事务
         compactor.calls.should eq(1)
       ensure
         store.close

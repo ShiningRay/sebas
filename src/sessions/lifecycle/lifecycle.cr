@@ -177,7 +177,8 @@ module Sebas
         # 先封口、段已全部 sealed 则不重复压缩；其余情形走归档压缩（M3-WP5
         # review：session.compact.* 的生产触发点）——runner+compactor 已装配则
         # 真实执行；压缩失败不阻断归档（observe 口径），仅记日志。置 archived 与
-        # 归档压缩期间新开段的封口同事务（seal_and_archive）：归档会话不留 open 段
+        # 归档压缩期间新开段的封口同事务（seal_and_archive）：归档会话不留 open 段；
+        # 存储层封口失败则拒绝归档（fail-closed，返回 false）。
         def archive(session_key : String, reason : String = "manual") : Bool
           # 重复归档幂等（M3-WP5 review）：已归档直接 no-op——压缩与
           # session.compact.* 不重复执行；终态仍以事务内条件 UPDATE 原子判定兜底
@@ -242,15 +243,15 @@ module Sebas
         end
 
         # 置 archived（Store#archive_topic_segment）：与归档压缩期间新开的 open 段的
-        # 封口同一事务，归档会话不留 open 段。封口校验失败不阻断归档（与压缩同一
-        # observe 隔离口径）：退回只置 archived，仅记日志。
+        # 封口同一事务。存储层失败（锚点校验 / DB 错误）时 fail-closed：拒绝归档返回
+        # false——宁可不归档，不让归档会话带 open 段落库（契约 §4.2）；也不上抛：
+        # IPC 分发帧循环不消化 handler 异常，裸抛会带崩 gateway 进程。false 走 admin
+        # 既有 error 响应（「not found or already archived」语义偏宽），真实原因在日志。
         private def seal_and_archive(session_key : String) : Bool
           @store.archive_topic_segment(session_key)
         rescue ex : ::Exception
-          Log.warn(exception: ex) { "seal on archive failed (session=#{session_key}); archiving continues" }
-          @store.db.exec(
-            "UPDATE sessions SET status = 'archived' WHERE session_key = ? AND status != 'archived'",
-            session_key).rows_affected > 0
+          Log.error(exception: ex) { "archive refused: topic segment seal failed (session=#{session_key}); session left unarchived" }
+          false
         end
 
         # 归档前压缩：转写 → compactor → 摘要落 store（session_note）；
