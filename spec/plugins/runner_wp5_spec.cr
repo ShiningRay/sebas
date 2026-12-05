@@ -1,6 +1,7 @@
 require "spec"
 require "json"
 require "../support/plugins_spec_helper"
+require "./runner_script/spec_helper"
 
 # M3-WP5 runner 隔离升级验收（#17；design.md §12.4 ②④）：
 # - 后代进程清理：解释器派生的孙进程随 watchdog/终态清扫一并终止（实测）；
@@ -8,49 +9,27 @@ require "../support/plugins_spec_helper"
 # - OS 资源约束：ulimit 包装下 CPU 超限进程被杀（实测）。
 # 脚本化解释器：ruby -e 忽略 runner 追加的程序文件参数，完全控制子进程
 # 行为（帧序列/派生后代/忙循环），不依赖 shim 语义。
+# 夹具（预算、stub manifest、request）与 `runner_terminal_spec.cr` 共用
+# `RunnerScriptHelper`（#546 review：此前两份 helper 几乎逐行重复）。
 module Sebas
   module RunnerWp5Helpers
     extend self
 
-    # watchdog 预算（#368）：必须宽于解释器冷启动，否则「孙进程写出诊断行」
-    # 与 watchdog 终止竞争——Windows 新二进制首跑（Defender 实时扫描）可让
-    # ruby 启动超过 400ms，诊断行永远写不出来，用例退化成 pid_line=nil 假红。
-    # 实测（macOS + Crystal 1.22.3，包装脚本注入 600ms 启动延迟）：
-    #   预算 400ms  → timeout，diagnostics 为空，pid_line 缺失（复现 #368）
-    #   预算 3000ms → timeout，diagnostics 含 GRANDCHILD-PID，断言成立
-    # 「诊断行前置、不等请求」的写法在 400ms 下同样拿不到——竞争在解释器启动，
-    # 不在脚本语句顺序。
-    #
-    # 该用例要验的是「watchdog 触发后整棵进程树被终止」，与预算绝对值无关；
-    # 脚本自身 sleep 30s，3000ms 仍能在 10s 内收口，语义不变、只多约 2.6s 墙钟。
-    TIMEOUT_BUDGET_MS = 3_000_i64
+    # watchdog 预算与 stub 夹具统一取共用口径（#368 的 3000ms 结论仍成立；
+    # #546 review 起只留一份定义）。
+    TIMEOUT_BUDGET_MS = RunnerScriptHelper::TIMEOUT_BUDGET_MS
 
     def script_interpreter(code : String) : Array(String)
-      ruby = Process.find_executable("ruby")
-      pending "需要 ruby" unless ruby
-      [ruby.as(String), "-rjson", "-e", code]
+      pending "需要 ruby" unless RunnerScriptHelper.ruby
+      RunnerScriptHelper.script_interpreter(code)
     end
 
-    # 合成最小 LoadedPlugin（runner 只读 entry_file 与 manifest 声明集合）。
     def stub_plugin : ::Sebas::Plugins::LoadedPlugin
-      dir = Path[Dir.tempdir, "sebas-wp5-spec-#{Random::Secure.hex(4)}"]
-      Dir.mkdir_p(dir)
-      File.write(dir / "manifest.json", %({"schema_version":1,"id":"wp5","version":"1.0.0","api_version":"1","actions":["run"]}))
-      File.write(dir / "plugin.rb", "")
-      manifest = ::Sebas::Plugins::Manifest.parse(File.read(dir / "manifest.json"))
-      ::Sebas::Plugins::LoadedPlugin.new(dir, manifest)
+      RunnerScriptHelper.stub_plugin("wp5")
     end
 
     def request : ::Sebas::Plugins::Protocol::Request
-      ::Sebas::Plugins::Protocol::Request.new(
-        request_id: Random::Secure.hex(6),
-        plugin_id: "wp5",
-        action: "run",
-        context: JSON.parse("{}"),
-        payload: JSON.parse("{}"),
-        config: JSON.parse("{}"),
-        idempotency_key: nil,
-      )
+      RunnerScriptHelper.request("wp5")
     end
   end
 
