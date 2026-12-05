@@ -7,6 +7,8 @@
 ```
 src/platform/
   cli/                     # 命令行入口（setup 初始化 / gateway 起 / 账号管理 / 审批）
+                           # topic_prefix.cr：turn 前缀组装——最近 N 段摘要列表 + open 段原文，
+                           # 无 sealed 段 / 分身退回现状（M4x-TopicSeg-WP3 #541；契约 §5/§7.2）
   config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）；setup 事务写入
                            # paths.cr：~/.sebas / SEBAS_HOME 与配置内相对路径解析（#274，M5.0-WP3）
   bus/                     # 事件总线：有界 Channel + 账号上下文路由
@@ -92,6 +94,8 @@ src/orchestration/
 src/tools/
   registry.cr              # 注册表【A9 升级：replay/risk 类型级字段、allowlist、脱敏】
   executor.cr              # ReAct ToolExecutor + Observer【A6】
+                           # topic_tools.cr：话题段取回只读工具 session.topics / session.topic_read
+                           # （越权口径同 session.read；M4x-TopicSeg-WP4 #542，契约 §6）
 src/providers/             # Provider 实例池 + 规格表【A1/A2】；crystal_llm_provider.cr 为
                            # crystal_llm 适配层（每实例复制独立 CrystalLLM::Context，多 agent
                            # 的 api_key/base_url 互不污染，LLM 异常统一转 Completion.error）

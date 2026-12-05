@@ -7,6 +7,7 @@ require "../keys/win_credential_manager"
 require "../supervisor/supervisor"
 require "./gateway_secrets"
 require "./gateway_telegram"
+require "./topic_prefix"
 require "../../channels/email/adapter"
 require "../../admin/http/server"
 require "../../admin/commitment_admin"
@@ -314,6 +315,18 @@ module Sebas
 
         MAX_TOOL_ROUNDS = 8
 
+        # turn 前缀组装（M4x-TopicSeg-WP3 #541，契约 §5，逻辑见 topic_prefix.cr）：
+        # 有 sealed 段时 history = 最近 N 段摘要列表 + open 段原文（截尾 window）；
+        # 无 sealed 段或分身会话退回现状（全部原文截尾 window）。N（§7.2 默认 3）
+        # 的 per-agent 配置面随 WP2 #540 接线，当前取 DEFAULT_PREFIX_SEGMENTS。
+        private def turn_history(session_key : String, window : Int32) : Array(Providers::Message)
+          kind = @lifecycle_store.get(session_key).try(&.kind) || "user"
+          sealed = @store.sealed_topic_segments(session_key, TopicPrefix::DEFAULT_PREFIX_SEGMENTS)
+          open = @store.open_topic_segment(session_key)
+          TopicPrefix.build(kind, sealed, @store.transcripts(session_key),
+            open.try(&.first_transcript_id), window)
+        end
+
         # ReAct 工具循环（M4.3-WP1）+ busy steer（M4.5-WP4）：循环本体在
         # AgentRuntime（provider/tool 循环 + TurnContext）；本方法只负责
         # 依赖组装与 turn 生命周期——注册 lease（generation 权威发放）→
@@ -323,17 +336,7 @@ module Sebas
                                session_key : String, task_id : String? = nil,
                                event_id : String = "", collab_hops : Int64? = nil) : String
           # 每 turn 取配置快照纪律（§11.2④）：M0 单配置整根即快照；M1 起 Atomic(Config).get
-          history = @store.transcripts(session_key).last(agent.memory.try(&.window) || 50).map do |row|
-            # agent → assistant；tool 行转 user（内容自带 "tool:" 前缀）——
-            # HttpProvider 只序列化 role/content，tool 角色无 tool_call_id
-            # 支撑会破坏后续对话（CodeRabbit Cv3j）
-            role = case row.role
-                   when "agent" then "assistant"
-                   when "tool"  then "user"
-                   else              row.role
-                   end
-            Providers::Message.new(role, row.content)
-          end
+          history = turn_history(session_key, agent.memory.try(&.window) || 50)
           registry = attenuated_registry(agent)
           register_dialog_fork_tool(registry, agent_name, agent)
           front_desk = agent_name == ::Sebas::Agents::Reception::FRONT_DESK_AGENT

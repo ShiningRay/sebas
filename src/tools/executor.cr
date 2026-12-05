@@ -1,6 +1,7 @@
 require "json"
 require "./registry"
 require "./file_write"
+require "./topic_tools"
 require "../channels/registry"
 require "../platform/store/store"
 require "../plugins/hook_bus"
@@ -316,6 +317,8 @@ module Sebas
       registry.register(MemorySearchTool.new)
       registry.register(MemorySaveTool.new)
       registry.register(SessionReadTool.new)
+      registry.register(SessionTopicsTool.new)
+      registry.register(SessionTopicReadTool.new)
       registry.register(FileWriteTool.new)
       registry
     end
