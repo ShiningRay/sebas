@@ -45,8 +45,8 @@ module E2E
   # 文件里只写变量名，值从进程环境读（提案 §4：凭据只存变量名）。
   REQUIRED_FIELDS = {
     "caldav" => { plain: %w[base_url collection_path], env_names: %w[username_env password_env] },
-    "google" => { plain: %w[calendar_id], env_names: %w[client_id_env client_secret_env refresh_token_env] },
-    "microsoft" => { plain: %w[mailbox], env_names: %w[tenant_id_env client_id_env client_secret_env] },
+    "google" => { plain: %w[calendar_id], env_names: %w[client_id_env client_secret_env refresh_token_env], token_env: "access_token_env" },
+    "microsoft" => { plain: %w[mailbox], env_names: %w[tenant_id_env client_id_env client_secret_env], token_env: "access_token_env" },
   }.freeze
 
   # 写用例时必须落在测试作用域内（allow_write 默认 false，提案 §4）。
@@ -54,6 +54,13 @@ module E2E
     "caldav" => "collection_path",
     "google" => "calendar_id",
     "microsoft" => "mailbox",
+  }.freeze
+
+  # 有些服务端的集合路径是不透明 id（iCloud 是 UUID），名字里没有 e2e/test 可言；
+  # 这类 provider 允许用 collection_name（日历显示名）作为作用域声明，用例会把它
+  # 与远端返回的 displayname 逐字核对，避免它变成一句免费通行证。
+  SCOPE_NAME_FIELDS = {
+    "caldav" => "collection_name",
   }.freeze
 
   SCOPE_MARKERS = %w[e2e test].freeze
@@ -136,16 +143,20 @@ module E2E
         REQUIRED_FIELDS[key][:plain].each do |field|
           errors << "#{key}.#{field} 缺失或为空（该 provider 已 enabled）" if cfg[:values][field].to_s.strip.empty?
         end
-        REQUIRED_FIELDS[key][:env_names].each do |field|
-          name = cfg[:values][field].to_s.strip
-          if name.empty?
-            errors << "#{key}.#{field} 缺失（应填环境变量的名字，例如 #{suggest_env_name(key, field)}）"
-          elsif !ENV_NAME.match?(name)
-            # 不回显原值：它很可能就是凭据本身。
-            errors << "#{key}.#{field} 必须是环境变量名（形如 #{suggest_env_name(key, field)}）；" \
-                      "当前值不像变量名，请把凭据放进环境变量、这里只写变量名（提案 §4）"
-          elsif ENV[name].to_s.empty?
-            errors << "凭据环境变量 #{name} 未设置（#{key}.#{field} 指向它）"
+        # 直连 access token 是「一次性/快速验证」通道：给了它就跳过 OAuth 三件套（提案 §4 的补充说明见 README）。
+        token_field = REQUIRED_FIELDS[key][:token_env]
+        token_name = token_field ? cfg[:values][token_field].to_s.strip : ""
+        if !token_name.empty?
+          errors.concat(env_name_errors(key, token_field, token_name))
+        else
+          REQUIRED_FIELDS[key][:env_names].each do |field|
+            name = cfg[:values][field].to_s.strip
+            if name.empty?
+              hint = token_field ? "（也可以改用 #{token_field} 直连 access token）" : ""
+              errors << "#{key}.#{field} 缺失（应填环境变量的名字，例如 #{suggest_env_name(key, field)}）#{hint}"
+            else
+              errors.concat(env_name_errors(key, field, name))
+            end
           end
         end
         errors.concat(scope_errors(tag, cfg)) if cfg[:allow_write]
@@ -153,14 +164,36 @@ module E2E
       errors
     end
 
+    # 校验 `*_env` 字段：必须是环境变量名，且对应变量已设置；错误消息不回显值。
+    def env_name_errors(key, field, name)
+      unless ENV_NAME.match?(name)
+        return ["#{key}.#{field} 必须是环境变量名（形如 #{suggest_env_name(key, field)}）；" \
+                "当前值不像变量名，请把凭据放进环境变量、这里只写变量名（提案 §4）"]
+      end
+      return [] unless ENV[name].to_s.empty?
+
+      ["凭据环境变量 #{name} 未设置（#{key}.#{field} 指向它）"]
+    end
+
     def scope_value(tag)
       cfg = @providers[tag]
       cfg[:values][SCOPE_FIELDS[cfg[:key]]].to_s
     end
 
+    # `collection_name` 这类「作用域声明」字段（见 SCOPE_NAME_FIELDS），没有就是空串。
+    def scope_name_value(tag)
+      cfg = @providers[tag]
+      field = SCOPE_NAME_FIELDS[cfg[:key]]
+      return "" if field.nil?
+
+      cfg[:values][field].to_s
+    end
+
     def in_test_scope?(tag)
-      value = scope_value(tag).downcase
-      SCOPE_MARKERS.any? { |marker| value.include?(marker) }
+      [scope_value(tag), scope_name_value(tag)].any? do |value|
+        downcased = value.downcase
+        SCOPE_MARKERS.any? { |marker| downcased.include?(marker) }
+      end
     end
 
     private
@@ -169,9 +202,17 @@ module E2E
       key = cfg[:key]
       field = SCOPE_FIELDS[key]
       value = cfg[:values][field].to_s
+      name_field = SCOPE_NAME_FIELDS[key]
+      name_value = name_field ? cfg[:values][name_field].to_s : ""
       return [] if in_test_scope?(tag)
 
-      ["#{key}.allow_write=true 但 #{field}=#{value.inspect} 不含 e2e/test 字样：拒绝在非测试作用域写入（提案 §4）"]
+      what =
+        if name_field
+          "#{field}=#{value.inspect} 与 #{name_field}=#{name_value.inspect} 都不含 e2e/test 字样"
+        else
+          "#{field}=#{value.inspect} 不含 e2e/test 字样"
+        end
+      ["#{key}.allow_write=true 但 #{what}：拒绝在非测试作用域写入（提案 §4）"]
     end
 
     def suggest_env_name(key, field)

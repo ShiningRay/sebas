@@ -129,6 +129,14 @@ CI 上跑，把它塞进必检只会让门禁要么永远红要么被 Skip 成�
 
 - **凭据只经环境变量**。e2e 不读 `~/.sebas`、不读 `.env.test`（那是 `spec/` 的 L4 装置在用），
   也不把任何值写进报告或日志。
+- **两条凭据路线，任选其一**：
+  - **直连 access token（最简单的快速验证）**：给 `access_token_env`（Google / Graph 各一个）
+    指向的环境变量填一个现成 token 即可，1 小时有效、不需要建 OAuth 应用。它优先于下面的三件套，
+    填了就不再检查三件套。Google 的取法是 OAuth Playground 选 `calendar.readonly` → Authorize →
+    Exchange → 复制 Access token；Graph 取 Graph Explorer 的 Access token。
+  - **长期回归**：Google 用 `client_id_env` / `client_secret_env` / `refresh_token_env` 换 token，
+    Graph 用 client credentials（`tenant_id_env` / `client_id_env` / `client_secret_env`）。
+    注意 Google Cloud 项目处于「测试」发布状态时 refresh token 只有 7 天有效期。
 - CalDAV 的写用例在进入写段之前调 `provider.assert_writable!`：`allow_write: false`（默认）或
   写目标不含 `e2e`/`test` 都直接退出 2，**不会**「只读地试一下能不能写」。
 - 只读 provider（google / graph）的用例里不出现任何写请求；CalDAV 的写用例只碰本次运行自建的

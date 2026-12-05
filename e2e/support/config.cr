@@ -20,6 +20,11 @@ module E2E
     # provider 的写作用域字段
     SCOPE_FIELDS = {"caldav" => "collection_path", "google" => "calendar_id", "microsoft" => "mailbox"}
 
+    # 有些服务端的集合路径是不透明 id（iCloud 是 UUID），路径里不含 e2e/test 可言；
+    # 这类 provider 允许用 collection_name（日历显示名）声明测试作用域，用例会把它与
+    # 远端返回的 displayname 逐字核对，避免它变成免费通行证。口径与 bin/run 一致。
+    SCOPE_NAME_FIELDS = {"caldav" => "collection_name"}
+
     getter path : String
     getter providers : Hash(String, Provider)
     getter max_api_calls : Int32
@@ -135,7 +140,16 @@ module E2E
         values[name] = value.as_s? || value.to_s
       end
 
-      env_names = values.keys.select(&.ends_with?("_env"))
+      # `access_token_env` 是「直连 access token」快速通道：给了它就不再要求 OAuth 三件套，
+      # 反之（留空）也不该因为模板里留着这个键就多报一条缺口。
+      all_env_names = values.keys.select(&.ends_with?("_env"))
+      direct_token = values["access_token_env"]?.to_s.strip
+      env_names =
+        if direct_token.empty?
+          all_env_names.reject { |name| name == "access_token_env" }
+        else
+          ["access_token_env"]
+        end
       new(tag, key, enabled, allow_write, values, env_names)
     end
 
@@ -176,9 +190,16 @@ module E2E
       @values[E2E::Config::SCOPE_FIELDS[@key]]?.to_s
     end
 
+    def scope_name_value : String
+      field = E2E::Config::SCOPE_NAME_FIELDS[@key]?
+      field ? @values[field]?.to_s : ""
+    end
+
     def in_test_scope? : Bool
-      value = scope_value.downcase
-      E2E::Config::SCOPE_MARKERS.any? { |marker| value.includes?(marker) }
+      [scope_value, scope_name_value].any? do |value|
+        downcased = value.downcase
+        E2E::Config::SCOPE_MARKERS.any? { |marker| downcased.includes?(marker) }
+      end
     end
 
     # 用例在写之前调这个：allow_write 未开或作用域不合格都直接拒绝启动。

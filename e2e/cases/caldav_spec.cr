@@ -23,8 +23,12 @@ module CalDAVSupport
   extend self
 
   # 本次运行的写标记：UID、URL 文件名、ICS 扩展属性三处共用。
+  # **必须记忆化**：每调用一次生成新 id 会让「创建时写的标记」与「清理/断言时算的标记」
+  # 不一致——真机上表现为「资源明明是自己建的，却被标记校验拒绝删除」。
+  @@run_id : String?
+
   def run_id : String
-    "e2e-#{Time.utc.to_s("%Y%m%dT%H%M%SZ")}-#{Random::Secure.hex(4)}"
+    @@run_id ||= "e2e-#{Time.utc.to_s("%Y%m%dT%H%M%SZ")}-#{Random::Secure.hex(4)}"
   end
 
   def uid : String
@@ -139,7 +143,23 @@ module CalDAVContext
     found = calendars.find { |candidate| candidate.collection_id.rstrip("/") == wanted }
     found ||= calendars.first?
     raise E2E::ConfigError.new("caldav.collection_path 下没有 calendar 集合") if found.nil?
+    assert_collection_name!(found)
     found
+  end
+
+  # `collection_name` 是「这个 UUID 路径确实指向测试日历」的声明：远端 displayname 必须逐字一致。
+  # 它参与 allow_write 的作用域判定（见 e2e/bin/run 的 SCOPE_NAME_FIELDS），所以不能只是自由文本。
+  def assert_collection_name!(collection : Cal::CollectionDescriptor) : Nil
+    configured = provider["collection_name"]?.to_s.strip
+    return if configured.empty?
+
+    actual = collection.name.to_s
+    return if actual == configured
+
+    raise E2E::ConfigError.new(
+      "caldav.collection_name=#{configured.inspect} 与远端 displayname=#{actual.inspect} 不一致：" \
+      "作用域声明必须对应真实集合（不允许靠改名绕过写保护）"
+    )
   end
 
   class_getter scope : Cal::SyncScope do

@@ -18,34 +18,51 @@ module E2E
     GRAPH_SCOPE     = "https://graph.microsoft.com/.default"
 
     def google_access_token(provider : Provider, http : Http) : String
-      form = URI::Params.encode({
-        "client_id"     => provider.credential("client_id_env"),
-        "client_secret" => provider.credential("client_secret_env"),
-        "refresh_token" => provider.credential("refresh_token_env"),
-        "grant_type"    => "refresh_token",
-      })
-      response = http.post(
-        GOOGLE_TOKEN_URL,
-        {"Content-Type" => "application/x-www-form-urlencoded", "Accept" => "application/json"},
-        form
-      )
-      token_from(response, "google")
+      static_token(provider) || begin
+        form = URI::Params.encode({
+          "client_id"     => provider.credential("client_id_env"),
+          "client_secret" => provider.credential("client_secret_env"),
+          "refresh_token" => provider.credential("refresh_token_env"),
+          "grant_type"    => "refresh_token",
+        })
+        response = http.post(
+          GOOGLE_TOKEN_URL,
+          {"Content-Type" => "application/x-www-form-urlencoded", "Accept" => "application/json"},
+          form
+        )
+        token_from(response, "google")
+      end
     end
 
     def graph_access_token(provider : Provider, http : Http) : String
-      tenant = URI.encode_path_segment(provider.credential("tenant_id_env"))
-      form = URI::Params.encode({
-        "client_id"     => provider.credential("client_id_env"),
-        "client_secret" => provider.credential("client_secret_env"),
-        "scope"         => GRAPH_SCOPE,
-        "grant_type"    => "client_credentials",
-      })
-      response = http.post(
-        GRAPH_TOKEN_URL % tenant,
-        {"Content-Type" => "application/x-www-form-urlencoded", "Accept" => "application/json"},
-        form
-      )
-      token_from(response, "microsoft")
+      static_token(provider) || begin
+        tenant = URI.encode_path_segment(provider.credential("tenant_id_env"))
+        form = URI::Params.encode({
+          "client_id"     => provider.credential("client_id_env"),
+          "client_secret" => provider.credential("client_secret_env"),
+          "scope"         => GRAPH_SCOPE,
+          "grant_type"    => "client_credentials",
+        })
+        response = http.post(
+          GRAPH_TOKEN_URL % tenant,
+          {"Content-Type" => "application/x-www-form-urlencoded", "Accept" => "application/json"},
+          form
+        )
+        token_from(response, "microsoft")
+      end
+    end
+
+    # 直连 access token（`access_token_env` 指向的环境变量）。
+    # 用途是「拿到一小时的 token 就能跑一轮」，不需要建 OAuth 应用、也不需要 refresh_token。
+    # 代价是 token 大约 1 小时后失效，需要重新取——长期回归应改用 refresh_token / client credentials。
+    def static_token(provider : Provider) : String?
+      name = provider.env_value_name("access_token_env")
+      return if name.empty?
+
+      value = ::ENV[name]?.to_s.strip
+      return if value.empty?
+
+      value
     end
 
     private def token_from(response : Cal::HttpResponse, provider : String) : String

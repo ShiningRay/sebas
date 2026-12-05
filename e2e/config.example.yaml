@@ -18,13 +18,18 @@ caldav:
   base_url: "http://127.0.0.1:5232"
   username_env: SEBAS_E2E_CALDAV_USER
   password_env: SEBAS_E2E_CALDAV_PASS
-  # 必须含 e2e/test 才能开 allow_write
+  # 必须含 e2e/test 才能开 allow_write；路径是不透明 id（如 iCloud 的 UUID）时，
+  # 用 collection_name 声明日历显示名代替，用例会与远端 displayname 逐字核对。
   collection_path: "/dav/e2e/work/"
+  collection_name: "e2e-test"
   allow_write: false
 
 google:
   enabled: false
-  # OAuth：三个环境变量名，值从进程环境读
+  # 路线 A（推荐先跑通）：直连 access token，1 小时有效。填了这个就忽略下面三件套。
+  # 取法：OAuth Playground 选 calendar.readonly → Authorize → Exchange → 复制 Access token。
+  access_token_env: SEBAS_E2E_GOOGLE_ACCESS_TOKEN
+  # 路线 B（长期回归）：OAuth 三件套，三个都填才有 refresh_token 换 token 的能力
   client_id_env: SEBAS_E2E_GOOGLE_CLIENT_ID
   client_secret_env: SEBAS_E2E_GOOGLE_CLIENT_SECRET
   refresh_token_env: SEBAS_E2E_GOOGLE_REFRESH_TOKEN
@@ -34,7 +39,9 @@ google:
 
 microsoft:
   enabled: false
-  # Entra 应用凭据（client credentials）
+  # 路线 A：直连 access token（Graph Explorer 的 Access token，约 1 小时）
+  access_token_env: SEBAS_E2E_MS_ACCESS_TOKEN
+  # 路线 B：Entra 应用凭据（client credentials）
   tenant_id_env: SEBAS_E2E_MS_TENANT_ID
   client_id_env: SEBAS_E2E_MS_CLIENT_ID
   client_secret_env: SEBAS_E2E_MS_CLIENT_SECRET
