@@ -22,6 +22,13 @@ def tp_row(id : Int64, role : String, content : String) : ::Sebas::Platform::Sto
   ::Sebas::Platform::Store::TranscriptRow.new(id, "agent:main:test", role, content, "2026-12-05T00:00:01Z")
 end
 
+# 子串位置（顺序断言用）：缺失即断言失败，避免 not_nil! 链式收窄
+def tp_pos(text : String, needle : String, file = __FILE__, line = __LINE__) : Int32
+  pos = text.index(needle)
+  raise ::Spec::AssertionFailed.new("missing #{needle.inspect}", file, line) if pos.nil?
+  pos
+end
+
 module Sebas
   describe "turn 前缀组装（M4x-TopicSeg-WP3 #541，契约 topic-segment-compaction.md §5）" do
     it "无 sealed 段退回现状：全部原文截尾 window，无摘要消息（行为不变）" do
@@ -61,6 +68,8 @@ module Sebas
       summary.content.should contain("旧话题摘要；未决：无。")
       summary.content.should contain("配置话题摘要；未决：有。")
       summary.content.should_not contain("topic_read") # 工具随 WP4 #542 落地，不预宣传
+      # 顺序断言（阶段一 #551 核验 a1）：摘要按 seq 升序——把 sort_by 变异为 reverse 时此断言必败
+      tp_pos(summary.content, "#2 ·").should be > tp_pos(summary.content, "#1 ·")
       # 原文只含 open 段（id ≥ 5），已封段原文不重复进前缀
       msgs[1].should eq(::Sebas::Providers::Message.new("user", "新1"))
       msgs[2].should eq(::Sebas::Providers::Message.new("assistant", "新2"))
