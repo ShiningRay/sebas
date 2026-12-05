@@ -297,11 +297,13 @@ class PilotExemptionTest < Minitest::Test
      "source_bodies" => {}}
   end
 
-  def run_dry(data, number)
+  def run_dry(data, number, capacity: nil)
     Dir.mktmpdir do |dir|
       Dir.chdir(dir) do
         FileUtils.mkdir_p(".github")
-        File.write(".github/agents.yml", "coordinators:\n  - ShiningRay\n", encoding: "UTF-8")
+        yml = "coordinators:\n  - ShiningRay\n"
+        yml += "capacity: #{capacity}\n" if capacity
+        File.write(".github/agents.yml", yml, encoding: "UTF-8")
         snap = File.join(dir, "snapshot.json")
         File.write(snap, JSON.generate(data), encoding: "UTF-8")
         cli = SebasAgents::CLI.new(out: StringIO.new, err: StringIO.new)
@@ -342,6 +344,22 @@ class PilotExemptionTest < Minitest::Test
     assert_equal 1, status
     assert_equal false, payload["ok"]
     assert_includes payload["reasons"].join, "已有活动认领"
+  end
+
+  def test_claim_without_scope_reports_suggested_scope_from_body
+    # #509 复核 S5：claim 侧与 plan 同口径——正文里有路径就照抄进建议，
+    # 不能断言「本卡正文里没有可识别的仓库路径」。
+    data = snapshot(issues: [code_issue(11, status: "In progress"), code_issue(12)])
+    data["issues"][1]["body"] = "改动面：`src/bus/dispatch.cr` 与 `spec/admin/`\n\n" \
+                               "```json automation\n" \
+                               "#{JSON.pretty_generate({"schema" => 1, "order" => [4, 6, 2], "external" => []})}\n```\n"
+    data["capacity"] = 2
+    status, payload = run_dry(data, 12, capacity: 2)
+    assert_equal 1, status
+    joined = payload["reasons"].join
+    assert_includes joined, "建议补 scope"
+    assert_includes joined, "`src/bus/dispatch.cr`"
+    refute_includes joined, "没有可识别的仓库路径"
   end
 
 end

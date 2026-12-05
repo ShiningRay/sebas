@@ -1487,7 +1487,11 @@ end
       return nil if others.empty?
 
       scope = issue.automation.is_a?(Hash) ? issue.automation["scope"] : nil
-      reason, other = Policy::Scope.blocking_lease(scope, Policy::Scope.leases_of(others))
+      # 与 plan 同一套口径（#509 复核 S5）：缺 scope 时把正文里识别出的路径
+      # 一并传给判定，否则 claim 会对正文含路径的卡断言「没有可识别的仓库路径」。
+      suggestion = scope.nil? ? Policy::Scope.suggested_scope(issue.body) : []
+      reason, other = Policy::Scope.blocking_lease(scope, Policy::Scope.leases_of(others),
+        suggestion: suggestion)
       return nil unless reason
 
       Model::Evaluation.new(status: "invalid",
