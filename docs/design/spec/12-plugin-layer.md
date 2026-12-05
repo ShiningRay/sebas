@@ -193,6 +193,7 @@ sebas plugin uninstall remote-memory --purge
 - **性能分解测量**（`src/plugins/runner.cr` / `src/plugins/benchmark.cr`）：
   - `Sebas::Plugins::CallMetrics` 为每次调用完整归口 `compose_ms`、`spawn_ms`、`startup_and_load_ms`（含注册前崩溃/超时时段）、`handler_ms`、`capability_rtt_ms`、`teardown_ms`（含迟到帧审计至 wait 结束）、`lib_file_count` 与 `program_bytes`。
   - `PluginBenchmark` 与离线命令 `sebas plugin bench` 结合同解释器空壳基线分离纯进程启动底噪与脚本/依赖加载增量，并拒绝直接基准测试生命周期动作。
+  - **终态可诊断**（#546）：四类终态（`timeout`、`protocol_violation`、`plugin_no_result`、`plugin_crash`）都必须留下宿主侧 WARN 与结构化证据——超时记预算与被杀时刻，违规记违规码，无 result 的崩溃记 `exit` 与 stderr 前三行。`exit` 经 `Runner.describe_exit_code` 渲染，`nil`（`process.wait` 未取到退出码）与 `0`（干净退出）必须可区分，不能都落成空串。否则 CI 里只剩一条 `outcome.ok == false` 的断言，无法区分「解释器起不来」「脚本没吐 result」与「派发本身出错」；spec 侧的派发断言也要把终态码与耗时分解带进失败消息。
 
 ### 12.11 钩子目录与执行语义（首版闭集）
 

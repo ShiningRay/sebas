@@ -45,6 +45,8 @@ module Sebas
             commitment_admin_call(ctx, "external.failures.list", query_json(ctx))
           when {"POST", "/api/v1/external.connectors.disable"}
             commitment_admin_call(ctx, "external.connectors.disable", body_json(ctx))
+          when {"POST", "/api/v1/external.collections.restore"}
+            commitment_admin_call(ctx, "external.collections.restore", body_json(ctx))
           else
             false
           end

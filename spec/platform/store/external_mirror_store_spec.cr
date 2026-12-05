@@ -135,7 +135,7 @@ module Sebas
           store.upsert_external_collection(collection_row)
           store.upsert_external_resource(resource_row)
           store.upsert_external_instance(instance_row)
-          store.upsert_external_link(link_row)
+          store.upsert_external_link(link_row(subject_id: "c-auth-1"))
 
           # 裸 SQL 插入无对应父资源的实例在开启外键时被 DB 级外键拒绝
           expect_raises(::SQLite3::Exception, "FOREIGN KEY") do
@@ -494,6 +494,86 @@ module Sebas
           store.close
         end
 
+        # #524 回归：凭据失效与运维停用必须是两条通道——前者可自愈、可显式恢复，
+        # 不会把集合永久钉死在 enabled=0。
+        it "separates credential failure from operator disable and allows recovery (#524)" do
+          store = external_mirror_store("auth-block-vs-disable")
+          store.insert_commitment(CommitmentRow.new(
+            id: "c-auth-1", outcome: "准备评审材料", source: "用户原话", owner: "user-a", state: "ready",
+            due_at: "2026-12-05T10:00:00Z", prepare_window: nil, due_wall: nil, due_tz: nil,
+            completion_condition: nil, followup_policy: nil, remind_policy: nil,
+            plan_version: 1, paused: false, missing_fields: nil, clarify_by: nil,
+            next_wake_at: nil, wake_anchor_stale: false, ambiguous_local_time: false,
+            created_at: "2026-12-02T00:00:00Z", updated_at: "2026-12-02T00:00:00Z"
+          ))
+          store.upsert_external_collection(collection_row)
+          store.upsert_external_resource(resource_row)
+          store.upsert_external_instance(instance_row)
+          store.upsert_external_link(link_row(subject_id: "c-auth-1"))
+          store.set_collection_cursor!("google", "acct-1", "primary",
+            "google_sync_token", "tok-valid", "google:primary")
+
+          # ① 凭据失效：enabled 保持 1（不是运维停用），auth_* 记下来，链路置 revoked
+          failed_at = "2026-12-02T05:00:00Z"
+          count, next_probe = store.record_collection_auth_failure!(
+            "google", "acct-1", "primary", failed_at, "oauth_revoked")
+          count.should eq(1)
+          next_probe.should eq("2026-12-02T05:01:00Z") # 首次退避 60s
+          ch = store.external_collection("google", "acct-1", "primary")
+          ch.enabled.should be_true
+          ch.auth_blocked.should be_true
+          ch.auth_failed_count.should eq(1)
+          ch.last_auth_error.should eq("oauth_revoked")
+          ch.last_reconcile_status.should eq("revoked")
+          ch.cursor_value.should eq("tok-valid") # 游标保留，恢复后走 delta
+          store.external_link("link-1").sync_state.should eq("revoked")
+
+          # ② 连续失败按指数退避（60s → 120s → …封顶 1800s）
+          _, second = store.record_collection_auth_failure!(
+            "google", "acct-1", "primary", failed_at, "oauth_revoked")
+          second.should eq("2026-12-02T05:02:00Z")
+          store.external_collection("google", "acct-1", "primary").auth_failed_count.should eq(2)
+          ExternalMirrorStoreMethods.auth_backoff_seconds(1).should eq(60)
+          ExternalMirrorStoreMethods.auth_backoff_seconds(2).should eq(120)
+          ExternalMirrorStoreMethods.auth_backoff_seconds(5).should eq(960)
+          ExternalMirrorStoreMethods.auth_backoff_seconds(20).should eq(1_800)
+          ExternalMirrorStoreMethods.auth_backoff_seconds(0).should eq(0)
+
+          # ③ 自动恢复（凭据换好后的正常同步路径）：清 auth 状态并把关联退回 stale
+          restored = store.clear_collection_auth_block!("google", "acct-1", "primary", "2026-12-02T06:00:00Z")
+          restored.should eq(1_i64)
+          ch = store.external_collection("google", "acct-1", "primary")
+          ch.auth_blocked.should be_false
+          ch.auth_failed_count.should eq(0)
+          ch.last_auth_error.should be_nil
+          ch.next_auth_probe_at.should be_nil
+          ch.enabled.should be_true
+          store.external_link("link-1").sync_state.should eq("stale")
+          # 幂等：已解除时再调是真 no-op
+          store.clear_collection_auth_block!("google", "acct-1", "primary", "2026-12-02T06:05:00Z").should eq(0_i64)
+
+          # ④ 运维停用仍是不可逆语义（enabled=0），且清掉 auth_* 避免矛盾展示
+          store.record_collection_auth_failure!("google", "acct-1", "primary", failed_at, "oauth_revoked")
+          store.revoke_collection!("google", "acct-1", "primary", "2026-12-02T07:00:00Z")
+          ch = store.external_collection("google", "acct-1", "primary")
+          ch.enabled.should be_false
+          ch.auth_blocked.should be_false
+          ch.auth_failed_count.should eq(0)
+          store.commitment("c-auth-1").state.should eq("ready")
+
+          # ⑤ 显式恢复入口（#524 落地要点 2）：停用后也能拉回，游标保留、关联回 stale
+          restored = store.restore_collection!("google", "acct-1", "primary", "2026-12-02T08:00:00Z")
+          restored.should eq(1_i64)
+          ch = store.external_collection("google", "acct-1", "primary")
+          ch.enabled.should be_true
+          ch.auth_blocked.should be_false
+          ch.last_reconcile_status.should eq("stale")
+          ch.cursor_value.should eq("tok-valid")
+          store.external_link("link-1").sync_state.should eq("stale")
+          store.external_link("link-1").last_reconcile_status.should eq("stale")
+          store.close
+        end
+
         it "fails closed when parent collection, resource, or instance is missing (应用层引用完整性)" do
           store = external_mirror_store("fail-closed-refs")
           expect_raises(StoreError, "未登记") { store.upsert_external_resource(resource_row) }
@@ -511,6 +591,12 @@ module Sebas
             store.revoke_collection!("google", "acct-1", "missing", "2026-12-02T00:00:00Z")
           end
           expect_raises(StoreError, "不存在") do
+            store.record_collection_auth_failure!("google", "acct-1", "missing", "2026-12-02T00:00:00Z", "oauth_revoked")
+          end
+          expect_raises(StoreError, "不存在") do
+            store.restore_collection!("google", "acct-1", "missing", "2026-12-02T00:00:00Z")
+          end
+          expect_raises(StoreError, "不存在") do
             store.mark_resource_deleted!("google", "acct-1", "missing", "ev-1", "2026-12-02T00:00:00Z")
           end
           expect_raises(StoreError, "不存在") do
@@ -520,7 +606,7 @@ module Sebas
           store.upsert_external_collection(collection_row)
           expect_raises(StoreError, "不存在") { store.upsert_external_instance(instance_row) }
           store.upsert_external_resource(resource_row)
-          expect_raises(StoreError, "不存在") { store.upsert_external_link(link_row) }
+          expect_raises(StoreError, "不存在") { store.upsert_external_link(link_row(subject_id: "c-auth-1")) }
           store.close
         end
 
