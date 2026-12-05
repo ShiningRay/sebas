@@ -84,7 +84,8 @@ src/orchestration/
                            # revaluation.cr：外部变化→评估→重估链路（显式 ExternalLink 影响判定、准备窗与匿名忙碌容量重算、
                            # 失效未投递提醒撤销、默认锁定与涉及他人必确认、「旧计划→新建议→原因」三段展示，M6.3-WP1）；
                            # privacy_view.cr：隐私档裁切（跨账户默认 busy_only 禁透详情与纯忙碌容量窗口）、对象六元可观测性、
-                           # 四失败态视图/管理面汇总与连接器停用服务（projection_policy 显式选择、不删本地意图，M6.3-WP2）
+                           # 四失败态视图/管理面汇总与连接器停用服务（projection_policy 显式选择、不删本地意图，M6.3-WP2）；
+                          # 停用与凭据失效分列：后者走 auth 退避可自愈，恢复入口 external.collections.restore（#524）
   triggers/                # cron【A10】/ event / webhook / 账号生命周期事件
   approvals/               # 审批节点（超时 deny、无人值守 deny、hardline）
   ledger.cr                # append-only 事件账本 + 预算记账
