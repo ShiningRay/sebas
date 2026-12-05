@@ -257,7 +257,8 @@ jobs:
         if: needs.changes.outputs.e2e == 'true'
         uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1
         with:
-          crystal: latest
+          # 钉版本（#367 处置）：与 ./.github/actions/setup 的默认值保持同一版本
+          crystal: "1.22.3"
 
       - name: Install SQLite3 development libraries
         if: needs.changes.outputs.e2e == 'true'
