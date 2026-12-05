@@ -64,7 +64,7 @@ module Sebas
           )
 
           adapter.provider.should eq("google")
-          adapter.verification_status.should eq("experimental_unverified")
+          adapter.verification_status.should eq(Verification::L4_PARTIAL) # m6-gate §3：Google 有 L4 证据，全天跨时区 LA 侧待重测
 
           # 反蔓延硬护栏（§2.1）：编译期静态断言绝不暴露五类写回/双向同步方法
           forbidden = %w[create_resource update_resource put_full_resource delete_resource sync_bidirectional]

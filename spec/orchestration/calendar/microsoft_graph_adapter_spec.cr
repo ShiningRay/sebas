@@ -76,7 +76,7 @@ module Sebas
 
           adapter.provider.should eq("microsoft")
           adapter.mailbox.should eq("alice@corp.example")
-          adapter.verification_status.should eq("experimental_unverified")
+          adapter.verification_status.should eq(Verification::VERIFIED_L4) # m6-gate §3：Graph 有完整 L4 证据
 
           # 反蔓延硬护栏（§2.1）：编译期静态断言绝不暴露五类写回/双向同步方法
           forbidden = %w[create_resource update_resource put_full_resource delete_resource sync_bidirectional]

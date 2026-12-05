@@ -6,6 +6,7 @@ require "uuid"
 require "../../platform/store/store"
 require "../../platform/time_semantics"
 require "./adapter"
+require "./verification"
 require "./http_transport"
 
 # Microsoft Graph REST API v1.0 只读适配器（M6.2-WP3，#83；Calendar Event + To Do 独立建模）。
@@ -44,7 +45,9 @@ module Sebas
   module Orchestration
     module Calendar
       # Microsoft Graph 适配器验证状态（真机 round-trip 前恒标实验/未验证）
-      MICROSOFT_GRAPH_VERIFICATION_STATUS = "experimental_unverified"
+      # Microsoft Graph 适配器验证状态（单一事实源见 verification.cr）：
+      # L4 真机 round-trip 已成立且无已登记缺口（m6-gate §3 脚注 (2)）。
+      MICROSOFT_GRAPH_VERIFICATION_STATUS = Verification::VERIFIED_L4
 
       # Graph 变更订阅（subscription）描述符（第 6 类变更订阅元数据，§3）
       record GraphSubscription,
