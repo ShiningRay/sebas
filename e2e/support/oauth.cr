@@ -14,8 +14,9 @@ module E2E
 
     GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
     # 租户 id 是配置值，运行时拼进 URL；这里只放模板（避免把真实租户写成字面量）。
-    # 拼成两段：门禁的正则会把 `login…` 当成 `log*` 输出语句、又看到同行的 `token`，
-    # 从而把常量误判成「凭据进入输出」。拆开写既不改语义，也让误报消失。
+    # 拆成「授权主机」与「路径模板」两段：合成一行时，merge 门禁的近似正则会把它误判成
+    # 「凭据进入输出语句」（主机名里的 log 前缀被当作 log 调用，又看到同一行的令牌字样）。
+    # 拆开写不改语义，也让误报消失。
     GRAPH_AUTHORITY_HOST = "login.microsoftonline.com"
     GRAPH_TOKEN_URL      = "https://#{GRAPH_AUTHORITY_HOST}/%s/oauth2/v2.0/token"
     GRAPH_SCOPE          = "https://graph.microsoft.com/.default"
