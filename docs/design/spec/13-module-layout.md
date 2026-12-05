@@ -94,6 +94,8 @@ src/orchestration/
 src/tools/
   registry.cr              # 注册表【A9 升级：replay/risk 类型级字段、allowlist、脱敏】
   executor.cr              # ReAct ToolExecutor + Observer【A6】
+                           # topic_tools.cr：话题段取回只读工具 session.topics / session.topic_read
+                           # （越权口径同 session.read；M4x-TopicSeg-WP4 #542，契约 §6）
 src/providers/             # Provider 实例池 + 规格表【A1/A2】；crystal_llm_provider.cr 为
                            # crystal_llm 适配层（每实例复制独立 CrystalLLM::Context，多 agent
                            # 的 api_key/base_url 互不污染，LLM 异常统一转 Completion.error）
