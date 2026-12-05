@@ -786,7 +786,12 @@ module Sebas
           engine.sync_collection(adapter, col, scope).status.should eq("unknown")
           sync_phase = "revoked"
           engine.sync_collection(adapter, col, scope).status.should eq("revoked")
-          store.external_collection("caldav", "acct-1", "/dav/alice/work/").enabled.should be_false
+          # #524：凭据失效不再置 enabled=0（那是运维停用位）——集合保持启用，
+          # 只记 auth_blocked，退避到期后可自行恢复。
+          revoked_channel = store.external_collection("caldav", "acct-1", "/dav/alice/work/")
+          revoked_channel.enabled.should be_true
+          revoked_channel.auth_blocked.should be_true
+          revoked_channel.auth_failed_count.should eq(1)
 
           # 6) 应修 #3：fetch_page 遇到缺 calendar-data 且 multiget 仍缺失的资源必须落 item_errors，阻断差集误删
           miss_transport = RecordedCalDavTransport.new

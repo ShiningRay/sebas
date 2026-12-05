@@ -338,5 +338,40 @@ module Sebas
         server.close
       end
     end
+
+    # #524：停用/凭据失效的集合必须有显式恢复入口，不必删镜像库。
+    it "external.collections.restore：停用后可恢复、参数缺失 400、不存在 409、审计记 connector.restored（#524）" do
+      store = cap_admin_store
+      admin = COMMITMENTS.new(store)
+      store.upsert_external_collection(::Sebas::Platform::Store::ExternalCollectionRow.new(
+        provider: "google", account_id: "acct-1", collection_id: "primary", name: "主日历",
+        collection_type: "calendar", access: "read_only", default_tz: "Asia/Shanghai",
+        declared_components: nil, delta_mode: "delta", privacy_profile: "busy_only",
+        sync_direction: "inbound_read_only", cursor_kind: nil, cursor_value: nil, cursor_scope: nil,
+        watch_id: nil, watch_resource_id: nil, watch_expiration: nil,
+        last_reconcile_status: "synced", last_reconciled_at: "2026-12-02T00:00:00Z",
+        enabled: true, created_at: "2026-12-02T00:00:00Z", updated_at: "2026-12-02T00:00:00Z"
+      ))
+      store.revoke_collection!("google", "acct-1", "primary", "2026-12-02T05:00:00Z")
+
+      code, body = admin.handle("external.collections.restore", cap_params({
+        "provider" => cap_s("google"), "account_id" => cap_s("acct-1"), "collection_id" => cap_s("primary"),
+      }))
+      code.should eq(200)
+      JSON.parse(body)["restored"]["restored_links"].as_i.should eq(0)
+      store.external_collection("google", "acct-1", "primary").enabled.should be_true
+
+      ledger = store.ledger_replay("connector:google:acct-1:primary")
+      ledger.map(&.kind).should contain("connector.restored")
+
+      missing = admin.handle("external.collections.restore", cap_params({"provider" => cap_s("google")}))
+      missing[0].should eq(400)
+
+      absent = admin.handle("external.collections.restore", cap_params({
+        "provider" => cap_s("google"), "account_id" => cap_s("acct-1"), "collection_id" => cap_s("nope"),
+      }))
+      absent[0].should eq(409)
+      store.close
+    end
   end
 end

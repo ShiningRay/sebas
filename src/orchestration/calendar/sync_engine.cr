@@ -273,6 +273,9 @@ module Sebas
           return channel if channel.is_a?(CollectionSyncReport)
 
           unless channel.enabled
+            # 运维停用（§7）才短路：管理员显式停用的集合不再打 provider。
+            # 凭据失效不在这里——它走下面的 auth_blocked 退避通道（#524），
+            # 否则一次 401 就把集合永久钉死、只能删镜像库。
             return CollectionSyncReport.new(
               provider: collection.provider,
               account_id: collection.account_id,
@@ -286,6 +289,14 @@ module Sebas
               watch_renewal_needed: false,
               errors: [] of ItemSyncError
             )
+          end
+
+          # 凭据失效退避（#524）：退避期内不再打 provider，但**到期后必须允许
+          # 再试**——换有效 token 后无需人工恢复。首次失败只在原地等一下，
+          # 不是终态。
+          if channel.auth_blocked
+            retry_at = auth_probe_retry_at(channel)
+            return auth_backoff_report(collection, channel, retry_at) if retry_at && retry_at > now
           end
 
           watch_renewal = watch_expired?(channel.watch_expiration, now)
@@ -695,6 +706,10 @@ module Sebas
                                              upserted : Int32, deleted : Int32,
                                              cursor_advanced : Bool, cursor_cleared : Bool,
                                              watch_renewal : Bool, now_iso : String) : CollectionSyncReport
+          # #524：走到了正常收口说明凭据可用——自动解除 auth 退避/失效标记，
+          # 并把仅因凭据失效被置 revoked 的关联退回 stale（下面的
+          # mark_collection_links_reconcile 会按真实结果再覆盖一次）。
+          clear_auth_block_after_success(collection, now_iso)
           @store.record_collection_reconcile!(
             collection.provider, collection.account_id, collection.collection_id, "synced", now_iso
           )
@@ -1003,6 +1018,8 @@ module Sebas
                                      cursor_cleared : Bool, watch_renewal : Bool,
                                      errors : Array(ItemSyncError),
                                      now_iso : String) : CollectionSyncReport
+          # 非 auth 类失败说明适配器已经应答（凭据可用），auth 状态同样该清。
+          clear_auth_block_after_success(collection, now_iso)
           @store.record_collection_reconcile!(
             collection.provider, collection.account_id, collection.collection_id, status, now_iso
           )
@@ -1026,8 +1043,10 @@ module Sebas
                                         upserted : Int32, deleted : Int32,
                                         cursor_cleared : Bool, watch_renewal : Bool,
                                         ex : AuthRevokedError, now_iso : String) : CollectionSyncReport
-          @store.revoke_collection!(
-            collection.provider, collection.account_id, collection.collection_id, now_iso
+          # #524：凭据失效不再复用运维停用位（那会把集合永久钉死）。记 auth
+          # 失效 + 退避；退避到期后下一轮同步会自行重试，成功即自动清零。
+          count, next_probe_at = @store.record_collection_auth_failure!(
+            collection.provider, collection.account_id, collection.collection_id, now_iso, ex.code
           )
           CollectionSyncReport.new(
             provider: collection.provider,
@@ -1040,7 +1059,50 @@ module Sebas
             cursor_advanced: false,
             cursor_cleared: cursor_cleared,
             watch_renewal_needed: watch_renewal,
-            errors: [ItemSyncError.new(nil, ex.code, ex.message.to_s)]
+            errors: [ItemSyncError.new(nil, ex.code,
+              "#{ex.message}（凭据失效第 #{count} 次，最早 #{next_probe_at} 自动重试；" \
+              "换有效凭据后无需人工恢复）")]
+          )
+        end
+
+        # 退避期内不再打 provider 的报告（#524）：状态仍是 revoked（链路确实断了），
+        # 但错误码区分成 auth_backoff，并把计数与最近错误码带出来便于排查。
+        private def auth_backoff_report(collection : CollectionDescriptor,
+                                        channel : ::Sebas::Platform::Store::ExternalCollectionRow,
+                                        retry_at : Time) : CollectionSyncReport
+          CollectionSyncReport.new(
+            provider: collection.provider,
+            account_id: collection.account_id,
+            collection_id: collection.collection_id,
+            mode: "revoked",
+            status: "revoked",
+            upserted_resources: 0,
+            deleted_resources: 0,
+            cursor_advanced: false,
+            cursor_cleared: false,
+            watch_renewal_needed: false,
+            errors: [ItemSyncError.new(nil, "auth_backoff",
+              "凭据失效退避中（第 #{channel.auth_failed_count} 次，最近错误 " \
+              "#{channel.last_auth_error || "unknown"}）：最早 #{retry_at.to_rfc3339} 自动重试，换有效凭据后无需人工恢复")]
+          )
+        end
+
+        private def auth_probe_retry_at(channel : ::Sebas::Platform::Store::ExternalCollectionRow) : Time?
+          raw = channel.next_auth_probe_at
+          return if raw.nil? || raw.empty?
+
+          Time.parse_rfc3339(raw)
+        rescue Time::Format::Error
+          # 时间戳坏掉时按「可以探测」处理：宁可多打一次 provider，也不要把
+          # 恢复路径卡在一个读不出来的退避时刻上（那就是 #524 的旧症状）。
+          nil
+        end
+
+        # 成功收口后解除凭据失效标记（#524）：只在 auth_blocked 时生效，正常
+        # 集合是幂等 no-op。见 Store#clear_collection_auth_block!。
+        private def clear_auth_block_after_success(collection : CollectionDescriptor, now_iso : String) : Nil
+          @store.clear_collection_auth_block!(
+            collection.provider, collection.account_id, collection.collection_id, now_iso
           )
         end
 

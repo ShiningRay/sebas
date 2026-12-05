@@ -575,17 +575,100 @@ module Sebas
           unk_rep.status.should eq("unknown")
           store.external_link("link-keep").sync_state.should eq("failed")
 
-          # 5) AuthRevokedError → 同事务停用集合并置关联 revoked，本地 Commitment 完整保留；再次同步不调用适配器
+          # 5) AuthRevokedError → 记 auth 失效（enabled 保持 1）并把关联置 revoked，
+          #    本地 Commitment 完整保留；退避期内不再调用适配器（#524 起与运维停用分离）
           adapter.on_fetch_delta { |_c, _cur, _t| raise AuthRevokedError.new("HTTP 401") }
           rev_rep = engine.sync_collection(adapter, col, scope)
           rev_rep.status.should eq("revoked")
-          store.external_collection("google", "acct-1", "primary").enabled.should be_false
-          store.external_link("link-keep").sync_state.should eq("revoked")
+          failed_channel = store.external_collection("google", "acct-1", "primary")
+          failed_channel.enabled.should be_true # #524：不是运维停用，不能永久钉死
+          failed_channel.auth_blocked.should be_true
+          failed_channel.auth_failed_count.should eq(1)
+          fanout = store.external_link("link-keep")
+          fanout.sync_state.should eq("revoked")
           store.commitment("c-keep").state.should eq("active")
 
           calls_before = adapter.delta_calls.size
           engine.sync_collection(adapter, col, scope).status.should eq("revoked")
           adapter.delta_calls.size.should eq(calls_before)
+          store.close
+        end
+
+        # #524 回归：凭据过期一次不会让集合永久停摆——退避到期后自动重试，
+        # 换有效凭据即自愈，不需要删库或人工恢复。
+        it "recovers from credential failure automatically after backoff (#524)" do
+          store = calendar_sync_store("auth-auto-recovery")
+          store.insert_commitment(::Sebas::Platform::Store::CommitmentRow.new(
+            id: "c-auth", outcome: "本地意图保留", source: "用户原话", owner: "user-a", state: "active",
+            due_at: nil, prepare_window: nil, due_wall: nil, due_tz: nil,
+            completion_condition: nil, followup_policy: nil, remind_policy: nil,
+            plan_version: 1, paused: false, missing_fields: nil, clarify_by: nil,
+            next_wake_at: nil, wake_anchor_stale: false, ambiguous_local_time: false,
+            created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z"
+          ))
+          adapter = FakeCalendarAdapter.new("google")
+          col = sample_collection("google", "acct-1", "primary")
+          scope = SyncScope.new("google:primary")
+          t0 = Time.utc(2026, 12, 2, 11, 0, 0)
+          now = t0
+          engine = SyncEngine.new(store, clock: -> { now })
+
+          # 首轮成功（不落 final_cursor，后续仍走 full：本用例只关心凭据终态）
+          adapter.on_fetch_page do |_c, _s, _t|
+            PageResult.new(items: [sample_draft("ev-auth")])
+          end
+          engine.sync_collection(adapter, col, scope).status.should eq("synced")
+          store.upsert_external_link(::Sebas::Platform::Store::ExternalLinkRow.new(
+            id: "link-auth", subject_type: "commitment", subject_id: "c-auth",
+            provider: "google", account_id: "acct-1", collection_id: "primary",
+            resource_id: "ev-auth", original_recurrence_key: "",
+            writer: "external", access: "read_only", sync_direction: "inbound_read_only",
+            privacy_profile: "busy_only", sync_state: "synced", last_reconcile_status: "synced",
+            last_reconciled_at: t0.to_rfc3339, created_at: t0.to_rfc3339, updated_at: t0.to_rfc3339
+          ))
+
+          # ① access token 到期：401 → auth_blocked，enabled 仍是 1，链路 revoked
+          adapter.on_fetch_page { |_c, _s, _t| raise AuthRevokedError.new("HTTP 401") }
+          failed = engine.sync_collection(adapter, col, scope)
+          failed.status.should eq("revoked")
+          failed.errors.first.code.should eq("auth_revoked")
+          ch = store.external_collection("google", "acct-1", "primary")
+          ch.enabled.should be_true
+          ch.auth_blocked.should be_true
+          ch.last_reconcile_status.should eq("revoked")
+          store.external_link("link-auth").sync_state.should eq("revoked")
+
+          # ② 退避期内：不打 provider，错误码区分成 auth_backoff（可读计数与错误码）
+          calls_before = adapter.page_calls.size
+          now = t0 + 30.seconds
+          backoff = engine.sync_collection(adapter, col, scope)
+          backoff.status.should eq("revoked")
+          backoff.errors.first.code.should eq("auth_backoff")
+          backoff.errors.first.message.to_s.should contain("auth_revoked")
+          adapter.page_calls.size.should eq(calls_before)
+
+          # ③ 换回有效凭据 + 退避到期：自动恢复（无任何人工恢复动作）
+          adapter.on_fetch_page do |_c, _s, _t|
+            PageResult.new(items: [sample_draft("ev-auth", etag: %("e2"))])
+          end
+          now = t0 + 61.seconds
+          recovered = engine.sync_collection(adapter, col, scope)
+          recovered.status.should eq("synced")
+          ch = store.external_collection("google", "acct-1", "primary")
+          ch.auth_blocked.should be_false
+          ch.auth_failed_count.should eq(0)
+          ch.last_auth_error.should be_nil
+          ch.next_auth_probe_at.should be_nil
+          store.external_link("link-auth").sync_state.should eq("synced")
+          store.commitment("c-auth").state.should eq("active")
+
+          # ④ 运维停用仍是不可逆（短路，不打 provider）；显式 restore 能拉回
+          store.revoke_collection!("google", "acct-1", "primary", (t0 + 2.hours).to_rfc3339)
+          calls_before = adapter.page_calls.size
+          engine.sync_collection(adapter, col, scope).status.should eq("revoked")
+          adapter.page_calls.size.should eq(calls_before)
+          store.restore_collection!("google", "acct-1", "primary", (t0 + 3.hours).to_rfc3339)
+          store.external_collection("google", "acct-1", "primary").enabled.should be_true
           store.close
         end
 

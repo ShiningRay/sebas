@@ -238,6 +238,23 @@ module Sebas
         end
       end
 
+      # 运维恢复结果（#524）：把集合从「运维停用」或「凭据失效」拉回可用态。
+      # 游标保留，恢复后走增量；不删本地承诺、历史或原文快照。
+      record RestoreConnectorResult,
+        provider : String,
+        account_id : String,
+        collection_id : String,
+        restored_links : Int64 do
+        def to_json(json : ::JSON::Builder) : Nil
+          json.object do
+            json.field "provider", provider
+            json.field "account_id", account_id
+            json.field "collection_id", collection_id
+            json.field "restored_links", restored_links
+          end
+        end
+      end
+
       # 隐私档投影、四失败态汇总与连接器停用唯一权威实现
       module PrivacyView
         extend self
@@ -411,6 +428,34 @@ module Sebas
           )
         end
 
+        # 运维显式恢复（#524）：停用与凭据失效两条通道都能拉回可用态，
+        # 不需要删镜像库。游标保留（恢复后走增量），本地承诺/历史/原文不动。
+        # 记审计账本 connector.restored（与 connector.disabled 对称）。
+        def restore_connector!(store : ::Sebas::Platform::Store::Store,
+                               provider : String, account_id : String, collection_id : String,
+                               now : Time = Time.utc) : RestoreConnectorResult
+          now_iso = now.to_rfc3339
+          restored_links = store.restore_collection!(provider, account_id, collection_id, now_iso)
+
+          audit_payload = ::JSON.build do |json|
+            json.object do
+              json.field "provider", provider
+              json.field "account_id", account_id
+              json.field "collection_id", collection_id
+              json.field "restored_links", restored_links
+            end
+          end
+          store.ledger_append("connector:#{provider}:#{account_id}:#{collection_id}",
+            "connector.restored", audit_payload)
+
+          RestoreConnectorResult.new(
+            provider: provider,
+            account_id: account_id,
+            collection_id: collection_id,
+            restored_links: restored_links
+          )
+        end
+
         # ---- 内部视图与详情裁切辅助 ----
 
         private def build_object_view(store : ::Sebas::Platform::Store::Store,
@@ -487,7 +532,18 @@ module Sebas
                               when "partial_failure"
                                 {"error", "局部同步失败（失败集合未前推游标），未成功对账对象按过期处理，不报告全量成功"}
                               when "revoked"
-                                {"error", "连接器已停用或凭据已撤销，本地承诺与历史已保留，未投递提醒已撤销"}
+                                # #524：区分「运维停用」与「凭据失效」——后者可自愈，
+                                # 必须把失败次数、最近错误码与下次自动探测时刻讲清楚，
+                                # 否则用户只会看到「永久停摆」并去删库。
+                                if col.enabled && col.auth_blocked
+                                  {"error", "凭据失效（连续 #{col.auth_failed_count} 次，最近错误 " \
+                                            "#{col.last_auth_error || "unknown"}；最早 " \
+                                            "#{col.next_auth_probe_at || "下一轮"} 自动重试，换有效凭据后无需删库或人工恢复）" \
+                                            "，本地承诺与历史已保留，未投递提醒已撤销"}
+                                else
+                                  {"error", "连接器已停用或凭据已撤销，本地承诺与历史已保留，未投递提醒已撤销" \
+                                            "（运维可用 external.collections.restore 恢复）"}
+                                end
                               else
                                 {"error", "同步状态未知（fail-closed：不前推游标、不推断删除、不盲目重试）"}
                               end
