@@ -532,6 +532,15 @@ module Sebas
 
       private def crash_outcome(exit_code : Int32?, duration : Int64, stderr : String?,
                                 metrics : CallMetrics? = nil) : CallOutcome
+        # 诊断可见性（#546）：超时/协议违规已有 WARN，「没拿到 result」的
+        # 两类终态此前完全静默——CI 里只剩一句 `outcome.ok.should be_true`，
+        # 无法判断是崩溃、解释器起不来还是管道异常。这里记一条带 exit_code
+        # 与 stderr 摘要的 WARN（issue 复现样本靠它定位）。
+        detail = {
+          "exit"   => exit_code.to_s,
+          "stderr" => stderr.try(&.strip).try(&.lines.first(3).join(" | ")).to_s[0, 300],
+        }
+        Log.warn { "plugin produced no result frame (#{detail})" }
         if exit_code.nil? || exit_code == 0
           CallOutcome.error("plugin_no_result", "plugin exited without a result frame", duration, stderr, metrics)
         else

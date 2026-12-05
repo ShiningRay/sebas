@@ -5,6 +5,24 @@ require "../support/plugins_spec_helper"
 # 精确派发验收（M3-WP4，#16）：宿主派发闸 + hook 订阅索引 + 生命周期边界。
 interp = PluginSpecSupport.interpreter
 
+# 失败现场压缩成一行（#546）：CI 只有 `ok == false` 时无法判断是超时、
+# 解释器崩溃还是派发错误——把终态判据与耗时分解一起带进断言消息。
+private def failed_outcome_detail(outcome : ::Sebas::Plugins::CallOutcome) : String
+  kind = outcome.error_code == "timeout" ? "超时" : "非超时"
+  String.build do |io|
+    io << kind
+    io << " code=" << outcome.error_code
+    io << " message=" << outcome.error_message
+    io << " duration_ms=" << outcome.duration_ms
+    if m = outcome.metrics
+      io << " spawn_ms=" << m.spawn_ms
+      io << " startup_ms=" << m.startup_and_load_ms
+      io << " total_ms=" << m.total_ms
+    end
+    io << " stderr=" << outcome.diagnostics.inspect
+  end
+end
+
 module Sebas
   describe "plugin dispatch（M3-WP4 精确派发）" do
     it "未声明 action 拒绝：宿主不 spawn 解释器" do
@@ -33,7 +51,9 @@ module Sebas
       outcomes.size.should eq(1) # 夹具中只有 hooky 声明该 hook
       plugin_id, outcome = outcomes[0]
       plugin_id.should eq("hooky")
-      outcome.ok.should be_true
+      # 失败时把终态证据带进断言消息（#546）：Windows CI 偶发在这行红，
+      # 只有 `ok == false` 无法判断是超时、崩溃还是派发错误。
+      outcome.ok.should be_true, "hook 派发失败：#{failed_outcome_detail(outcome)}"
       outcome.value.as(JSON::Any)["ran"].as_s.should eq("hook")
     end
 
