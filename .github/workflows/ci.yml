@@ -142,6 +142,8 @@ jobs:
       - name: Setup toolchain
         if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
         uses: ./.github/actions/setup
+        with:
+          crystal: "1.22.3"
 
       - name: Cache shards
         if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
@@ -184,6 +186,8 @@ jobs:
       - name: Setup toolchain
         if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
         uses: ./.github/actions/setup
+        with:
+          crystal: "1.22.3"
 
       - name: Cache shards
         if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
@@ -475,6 +479,8 @@ jobs:
 
       - name: Setup toolchain
         uses: ./.github/actions/setup
+        with:
+          crystal: "1.22.3"
 
       - name: Cache shards
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
