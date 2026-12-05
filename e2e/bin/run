@@ -45,8 +45,8 @@ module E2E
   # 文件里只写变量名，值从进程环境读（提案 §4：凭据只存变量名）。
   REQUIRED_FIELDS = {
     "caldav" => { plain: %w[base_url collection_path], env_names: %w[username_env password_env] },
-    "google" => { plain: %w[calendar_id], env_names: %w[client_id_env client_secret_env refresh_token_env] },
-    "microsoft" => { plain: %w[mailbox], env_names: %w[tenant_id_env client_id_env client_secret_env] },
+    "google" => { plain: %w[calendar_id], env_names: %w[client_id_env client_secret_env refresh_token_env], token_env: "access_token_env" },
+    "microsoft" => { plain: %w[mailbox], env_names: %w[tenant_id_env client_id_env client_secret_env], token_env: "access_token_env" },
   }.freeze
 
   # 写用例时必须落在测试作用域内（allow_write 默认 false，提案 §4）。
@@ -54,6 +54,13 @@ module E2E
     "caldav" => "collection_path",
     "google" => "calendar_id",
     "microsoft" => "mailbox",
+  }.freeze
+
+  # 有些服务端的集合路径是不透明 id（iCloud 是 UUID），名字里没有 e2e/test 可言；
+  # 这类 provider 允许用 collection_name（日历显示名）作为作用域声明，用例会把它
+  # 与远端返回的 displayname 逐字核对，避免它变成一句免费通行证。
+  SCOPE_NAME_FIELDS = {
+    "caldav" => "collection_name",
   }.freeze
 
   SCOPE_MARKERS = %w[e2e test].freeze
@@ -136,21 +143,48 @@ module E2E
         REQUIRED_FIELDS[key][:plain].each do |field|
           errors << "#{key}.#{field} 缺失或为空（该 provider 已 enabled）" if cfg[:values][field].to_s.strip.empty?
         end
-        REQUIRED_FIELDS[key][:env_names].each do |field|
-          name = cfg[:values][field].to_s.strip
-          if name.empty?
-            errors << "#{key}.#{field} 缺失（应填环境变量的名字，例如 #{suggest_env_name(key, field)}）"
-          elsif !ENV_NAME.match?(name)
-            # 不回显原值：它很可能就是凭据本身。
-            errors << "#{key}.#{field} 必须是环境变量名（形如 #{suggest_env_name(key, field)}）；" \
-                      "当前值不像变量名，请把凭据放进环境变量、这里只写变量名（提案 §4）"
-          elsif ENV[name].to_s.empty?
-            errors << "凭据环境变量 #{name} 未设置（#{key}.#{field} 指向它）"
+        # 两条路线二选一：路线 A 直连 access token（一次性/快速验证），路线 B OAuth 三件套（长期）。
+        # 关键：模板默认就写着 access_token_env 的名字，所以「名字非空」不能算选了 A——
+        # 必须它指向的变量**真的设了**才算（否则走路线 B 的人会因为模板默认值被判成缺 token）。
+        token_field = REQUIRED_FIELDS[key][:token_env]
+        token_name = token_field ? cfg[:values][token_field].to_s.strip : ""
+        token_set = !token_name.empty? && !ENV[token_name].to_s.strip.empty?
+        if token_set
+          errors.concat(env_name_errors(key, token_field, token_name))
+        else
+          route_b = []
+          REQUIRED_FIELDS[key][:env_names].each do |field|
+            name = cfg[:values][field].to_s.strip
+            if name.empty?
+              hint = token_field ? "（路线 A 也可以改用 #{token_field} 直连 access token）" : ""
+              route_b << "#{key}.#{field} 缺失（应填环境变量的名字，例如 #{suggest_env_name(key, field)}）#{hint}"
+            else
+              route_b.concat(env_name_errors(key, field, name))
+            end
           end
+          # 路线 B 齐了就不报错；不齐且模板里留着 access_token_env 的名字时，先说清「那条路也没通」。
+          if !route_b.empty? && !token_name.empty?
+            route_b.unshift(
+              "#{key}.#{token_field}=#{token_name} 指向的环境变量未设置：把 access token 写进去（路线 A），" \
+              "或补齐下面路线 B 的三件套"
+            )
+          end
+          errors.concat(route_b)
         end
         errors.concat(scope_errors(tag, cfg)) if cfg[:allow_write]
       end
       errors
+    end
+
+    # 校验 `*_env` 字段：必须是环境变量名，且对应变量已设置；错误消息不回显值。
+    def env_name_errors(key, field, name)
+      unless ENV_NAME.match?(name)
+        return ["#{key}.#{field} 必须是环境变量名（形如 #{suggest_env_name(key, field)}）；" \
+                "当前值不像变量名，请把凭据放进环境变量、这里只写变量名（提案 §4）"]
+      end
+      return [] unless ENV[name].to_s.empty?
+
+      ["凭据环境变量 #{name} 未设置（#{key}.#{field} 指向它）"]
     end
 
     def scope_value(tag)
@@ -158,9 +192,20 @@ module E2E
       cfg[:values][SCOPE_FIELDS[cfg[:key]]].to_s
     end
 
+    # `collection_name` 这类「作用域声明」字段（见 SCOPE_NAME_FIELDS），没有就是空串。
+    def scope_name_value(tag)
+      cfg = @providers[tag]
+      field = SCOPE_NAME_FIELDS[cfg[:key]]
+      return "" if field.nil?
+
+      cfg[:values][field].to_s
+    end
+
     def in_test_scope?(tag)
-      value = scope_value(tag).downcase
-      SCOPE_MARKERS.any? { |marker| value.include?(marker) }
+      [scope_value(tag), scope_name_value(tag)].any? do |value|
+        downcased = value.downcase
+        SCOPE_MARKERS.any? { |marker| downcased.include?(marker) }
+      end
     end
 
     private
@@ -169,9 +214,17 @@ module E2E
       key = cfg[:key]
       field = SCOPE_FIELDS[key]
       value = cfg[:values][field].to_s
+      name_field = SCOPE_NAME_FIELDS[key]
+      name_value = name_field ? cfg[:values][name_field].to_s : ""
       return [] if in_test_scope?(tag)
 
-      ["#{key}.allow_write=true 但 #{field}=#{value.inspect} 不含 e2e/test 字样：拒绝在非测试作用域写入（提案 §4）"]
+      what =
+        if name_field
+          "#{field}=#{value.inspect} 与 #{name_field}=#{name_value.inspect} 都不含 e2e/test 字样"
+        else
+          "#{field}=#{value.inspect} 不含 e2e/test 字样"
+        end
+      ["#{key}.allow_write=true 但 #{what}：拒绝在非测试作用域写入（提案 §4）"]
     end
 
     def suggest_env_name(key, field)
@@ -360,12 +413,17 @@ module E2E
       junit_path = File.join(junit_dir, "junit.xml")
       cmd = [crystal_bin, "spec", case_path, "--tag", tag, "--junit_output", junit_path]
       started = Time.now
-      output, status = capture(cmd, timeout_seconds: config.limits[:max_runtime_seconds])
+      output, status, timed_out = capture(cmd, timeout_seconds: config.limits[:max_runtime_seconds])
       duration_ms = ((Time.now - started) * 1000).round
       junit_present = File.file?(junit_path)
       counts = parse_junit(junit_path)
 
       notes = []
+      if timed_out
+        # 超时必须是失败：Windows 上 `crystal` 只是包装进程，杀掉它不保证子进程停；
+        # 子进程可能在被判超时之后仍把 JUnit 写完，看起来「5 passed」——那是假绿。
+        notes << "[超时] 超过 #{config.limits[:max_runtime_seconds]}s 仍未结束（实测 #{duration_ms}ms）：#{cmd.join(' ')}"
+      end
       unless junit_present
         notes << "[未产出 JUnit] 用例没有跑出结果：编译失败、被超时终止，或 spec 文件为空；" \
                  "命令：crystal spec #{relative(case_path)} --tag #{tag}"
@@ -380,7 +438,9 @@ module E2E
                  "没有任何断言真的跑过，不能算通过"
       end
 
-      ok = junit_present && status&.success? == true && counts[:cases].positive? &&
+# 被判超时的一律不算通过：即使 `crystal` 包装进程最终以 0 退出、JUnit 也写完了，
+# 超时本身就说明这一轮超出预算、结论不可信（Windows 上包装进程与子进程是两个进程）。
+      ok = !timed_out && junit_present && status&.success? == true && counts[:cases].positive? &&
            counts[:cases] > counts[:skipped] &&
            counts[:failed].zero? && counts[:errors].zero?
 
@@ -407,20 +467,46 @@ module E2E
       require "open3"
       output = +""
       status = nil
+      timed_out = false
       Open3.popen2e(*cmd, chdir: REPO_ROOT) do |_stdin, stdouterr, wait|
         reader = Thread.new { stdouterr.each_line { |line| output << line } }
         unless wait.join(timeout_seconds)
-          Process.kill("KILL", wait.pid) rescue nil
+          timed_out = true
+          kill_tree(wait.pid)
           output << "\n[超时] #{timeout_seconds}s 后强制结束：#{cmd.join(' ')}\n"
         end
-        reader.join
-        status = wait.value
+        # 子进程被杀后管道仍可能被孙进程握着：读线程不能无限等，否则「超时」自己变成挂死。
+        reader.join(5) || reader.kill
+        status = begin
+          wait.value
+        rescue StandardError
+          nil
+        end
       end
-      [output, status]
+      [output, status, timed_out]
     rescue Errno::ENOENT
       raise ConfigError, "找不到可执行文件 #{cmd.first.inspect}；装了 Crystal 就把它的 bin 目录加进 PATH，" \
                          "或用 CRYSTAL_BIN 指到可执行文件"
     end
+
+# 杀进程树：Windows 上 `crystal` 只是包装进程，真正跑测试的是它的孙进程。
+# `Process.kill("KILL", pid)` 在这里**可能「成功但什么也没杀」**（也常抛 Errno::EINVAL），
+# 所以 Windows 先走 `taskkill /T` 带走整棵树，再用进程内 kill 兜底：顺序反了就等于没杀。
+def kill_tree(pid)
+  if Gem.win_platform?
+    system("taskkill", "/F", "/T", "/PID", pid.to_s, out: File::NULL, err: File::NULL)
+  else
+    system("kill", "-9", pid.to_s, out: File::NULL, err: File::NULL)
+  end
+rescue StandardError
+  nil
+ensure
+  begin
+    Process.kill("KILL", pid)
+  rescue StandardError
+    nil
+  end
+end
 
     def parse_junit(path)
       return { cases: 0, passed: 0, failed: 0, errors: 0, skipped: 0 } unless File.file?(path)

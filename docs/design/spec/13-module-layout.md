@@ -71,6 +71,10 @@ src/orchestration/
                            # caldav_adapter.cr：CalDAV 只读适配器（PROPFIND/REPORT/multiget/ETag 冲突检测，M6.2-WP1）；
                            # google_calendar_adapter.cr：Google Calendar REST v3 只读适配器（syncToken 末页前推、
                            # 410 重建、watch 提示与过期重建、重复三层身份与原文无损、ETag 前提探测，M6.2-WP2；未真机验证标实验）；
+# Google 的 `fetch_delta` 另有一条现实分支：格式非法的 syncToken 返回的是
+# 400 `Invalid sync token value`（不是 410），同样映射为游标失效以触发全量重建；
+# 其余 400 仍是未知错误（M6.9-WP3 真机实测，回归在
+# spec/orchestration/calendar/google_sync_token_invalid_spec.cr）。
                            # microsoft_graph_adapter.cr：Microsoft Graph v1.0 只读适配器（calendarView/delta 时间窗绑定、
                            # To Do 独立资源建模、Immutable ID、系列/场次/例外不按 iCalUId 归并、订阅过期重建与 ETag/changeKey 探测，
                            # M6.2-WP3；未真机验证标实验）；

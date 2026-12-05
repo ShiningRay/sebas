@@ -20,6 +20,11 @@ module E2E
     # provider 的写作用域字段
     SCOPE_FIELDS = {"caldav" => "collection_path", "google" => "calendar_id", "microsoft" => "mailbox"}
 
+    # 有些服务端的集合路径是不透明 id（iCloud 是 UUID），路径里不含 e2e/test 可言；
+    # 这类 provider 允许用 collection_name（日历显示名）声明测试作用域，用例会把它与
+    # 远端返回的 displayname 逐字核对，避免它变成免费通行证。口径与 bin/run 一致。
+    SCOPE_NAME_FIELDS = {"caldav" => "collection_name"}
+
     getter path : String
     getter providers : Hash(String, Provider)
     getter max_api_calls : Int32
@@ -49,8 +54,13 @@ module E2E
       @max_runtime_seconds = limits.try(&.["max_runtime_seconds"]?.try(&.as_i)) || 300
     end
 
+    # 接受 tag（`graph`）与配置键（`microsoft`）两种写法，与 `bin/run --provider` 同口径。
+    # 用例里 `require_ready!("microsoft")` 与 `require_ready!("graph")` 必须等价——否则
+    # 「配置里叫 microsoft、用例里叫 graph」会让一条本来能跑的用例直接报「未知 tag」。
     def [](tag : String) : Provider
-      @providers[tag]? || raise ConfigError.new("未知 provider tag：#{tag}（可选 #{TAGS.values.join(", ")}）")
+      resolved = TAGS[tag]? || tag
+      @providers[resolved]? ||
+        raise ConfigError.new("未知 provider tag：#{tag}（可选 #{TAGS.values.join(", ")}，或配置键 #{TAGS.keys.join(", ")}）")
     end
 
     def enabled_tags : Array(String)
@@ -130,7 +140,17 @@ module E2E
         values[name] = value.as_s? || value.to_s
       end
 
-      env_names = values.keys.select(&.ends_with?("_env"))
+      # `access_token_env` 是「直连 access token」快速通道：**它指向的变量真的设了**才算选了这条路，
+      # 否则仍按 OAuth 三件套算（模板默认就写着这个名字，只看名字会把路线 B 的缺口报错）。
+      all_env_names = values.keys.select(&.ends_with?("_env"))
+      direct_name = values["access_token_env"]?.to_s.strip
+      direct_set = !direct_name.empty? && !ENV[direct_name]?.to_s.strip.empty?
+      env_names =
+        if direct_set
+          ["access_token_env"]
+        else
+          all_env_names.reject { |name| name == "access_token_env" }
+        end
       new(tag, key, enabled, allow_write, values, env_names)
     end
 
@@ -171,9 +191,29 @@ module E2E
       @values[E2E::Config::SCOPE_FIELDS[@key]]?.to_s
     end
 
+    def scope_name_value : String
+      field = E2E::Config::SCOPE_NAME_FIELDS[@key]?
+      field ? @values[field]?.to_s : ""
+    end
+
     def in_test_scope? : Bool
-      value = scope_value.downcase
-      E2E::Config::SCOPE_MARKERS.any? { |marker| value.includes?(marker) }
+      [scope_value, scope_name_value].any? do |value|
+        downcased = value.downcase
+        E2E::Config::SCOPE_MARKERS.any? { |marker| downcased.includes?(marker) }
+      end
+    end
+
+    # 写段的自证：配置声明了作用域还不够，**真正要写的那个集合**（路径 + displayname）自己也得
+    # 落在测试作用域里，否则「配置写 A、远端解析成 B」时就会把事件写进 B。
+    # 返回 nil 表示可以写；返回字符串表示拒绝写入的理由（调用方抛 ConfigError）。
+    def write_target_violation(collection_id : String, collection_name : String) : String?
+      return if !allow_write?
+
+      haystack = "#{collection_id}/#{collection_name}".downcase
+      return if E2E::Config::SCOPE_MARKERS.any? { |marker| haystack.includes?(marker) }
+
+      "caldav.allow_write=true 但解析出的集合 #{collection_id}#{collection_name} 不在测试作用域里：" \
+      "拒绝写入（作用域必须由真实集合证明，不能只靠配置声明）"
     end
 
     # 用例在写之前调这个：allow_write 未开或作用域不合格都直接拒绝启动。
