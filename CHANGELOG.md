@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-05
+
 - **产品面暴露 provider 验证状态**（M6.4 门禁口径，[#92](https://github.com/ShiningRay/sebas/issues/92) 收尾项）：新增 `src/orchestration/calendar/verification.cr` 作为三值状态的单一事实源——`verified_l4` / `l4_partial` / `experimental_unverified`，三个适配器的 `verification_status` 一律从这里取（CalDAV 此前没有该方法，现补上并标「实验/未验证」；Google 记「部分验证」——L4 已成立但全天跨时区 LA 侧待重测；Graph 记「已验证」）。管理面 `external.failures.list` 与 `today.view` 的响应新增 `provider_verification` 字段（provider / status / label），让「哪家能用、哪家还只是回放」在产品面可读，避免把 L2/L3 证据读成「已与真实服务互通」。回归：适配器 spec 断言各自状态、`privacy_failure_spec` 断言管理面出口与 `Verification.for_provider` 的三值映射。(#565)
 - **合并队列不再依赖 classic branch protection**（[#508](https://github.com/ShiningRay/sebas/issues/508)）：本仓库 `GET /branches/main/protection/required_status_checks` 恒 404（无 classic protection，rulesets 为空），旧实现把「未配置」当命令失败，`queue --apply` 的 merge 步每次都崩、只能人工 `gh pr merge`（#494 / #504 / #506 连续三次）。现在 gateway 只把 `gh` 的 `Not Found (HTTP 404)` 识别为「未配置」并降级为仓库固定五项必检（`spec / ubuntu-latest`、`spec / macos-latest`、`spec / windows-latest`、`ameba`、`verify`，即 AGENTS.md 质量门禁；push 侧 macos 落名由 `MainChecks` 别名对齐），其余错误（401、网络）仍 fail-closed；读到保护配置时行为不变（含 App 绑定）。降级不等于放宽：五项里失败照旧停队、缺项照旧等待/超时，返回体带 `protection_missing` 便于观测。新增 5 例回归覆盖降级、降级下失败/缺项不放行、非 404 照抛与已配置清单优先。(#562)
 - **CI 钉 Crystal 1.22.3**（#367 处置）：`./.github/actions/setup` 的默认版本与 e2e 静态检查直连 install-crystal 的版本从 `latest` 改为固定 `1.22.3`。上游 `crystal-lang/crystal#16547`（Windows IOCP CompletionKey 生命周期失配，1.22.3 仍复现）期间，CI 失败不再混入工具链漂移因素；升级须单独 PR 并重跑三平台。(#556)
@@ -323,3 +325,4 @@
 - 设计与开发计划：`docs/design/design.md`、`docs/design/development-plan.md`。
 - 里程碑门禁证据：`docs/design/review/m0-gate.md
 [0.3.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.3.0
+[0.4.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.4.0
