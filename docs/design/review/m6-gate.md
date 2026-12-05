@@ -50,17 +50,15 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 49**（均为历史
 `external_mirror_store` 与同步引擎、Google / Microsoft / CalDAV 三适配器、评估触发与隐私语义
 均已随 M6.0–M6.3 各包合入；证据见对应 PR 与 `spec/platform/store/external_mirror_*` 系列用例。
 
-### 3. M6.4 真机验证与 v0.4.0 发版 ⏳（证据成立，tag 未执行 + 1 格待重测）
+### 3. M6.4 真机验证与 v0.4.0 发版 ✅（证据成立，已发版；1 格待重测已登记）
 
-#86（M6.4-WP1）已随 PR #521 合并（2026-12-04T10:54:04Z）并以 COMPLETED 关闭；**v0.4.0 的 tag
-与 Release 尚未创建**（`git tag` 仅有 v0.1.0–v0.3.0），按 gates.md「M6 侧的 tag 实际在 M6-W18
-执行（M6.4-WP1 承载发版动作）」的口径，tag 是本门禁通过后由 minor 发版流程
-（`.github/workflows/auto-release.yml` 的 `workflow_dispatch track=minor`）执行的**发版动作**，
-不是本卡代码交付的一部分。当前真实状态：**Google 与 Microsoft Graph 各自在一个集合上跑完了
-完整一轮**（全量、增量、改期/取消/物删除、重建、三条时间边界），两家证据分别见脚注 (1)(2)；
-CalDAV 未实测；Google「全天跨时区」一格按脚注 (3) 记待重测。按 #86 的口径，Google + Graph
-真机全绿即满足「至少两 provider」，CalDAV 可顺延 v0.4.0 之后（记入 §15.1）；但本表的数字由
-实现者本人采集，**v0.4.0 的 tag 要等独立核验方复核后才打**。
+#86（M6.4-WP1）已随 PR #521 合并（2026-12-04T10:54:04Z）并以 COMPLETED 关闭；**v0.4.0 已发版**：
+minor 发版 PR #567（squash `b7ef031`）合并后打 tag `v0.4.0`，Release 于 2026-12-05T19:30Z 发布
+（三平台资产 + `.sha256`，本地复算全等）。当前真实状态：**Google 与 Microsoft Graph 各自在一个
+集合上跑完了完整一轮**（全量、增量、改期/取消/物删除、重建、三条时间边界），两家证据分别见
+脚注 (1)(2)；CalDAV 未实测；Google「全天跨时区」一格按脚注 (3) 记待重测。按 #86 的口径，
+Google + Graph 真机全绿即满足「至少两 provider」，CalDAV 顺延 v0.4.0 之后（见 §15.1 第 15 条）；
+该格待重测与 CalDAV 顺延已由 Maintainer 在 2026-12-06 裁决为不阻断本版（见文末）。
 
 **验证装置**：`spec/orchestration/calendar/live_round_trip_spec.cr` 的 8 个真机用例覆盖
 全量、增量（delta 路径）、增量对账（改期/取消/完成/物删除）、游标失效重建与三条时间边界；
@@ -335,7 +333,7 @@ M6.4-WP1 的口径裁断：回放不计入；CalDAV 可顺延 v0.4.1，但 Googl
 | 两 provider L4 真机（CalDAV 可顺延 v0.4.1） | ⚠️ 有条件 | Google + Graph 单集合完整一轮；Google「全天跨时区」LA 侧交叉读取待重测（脚注 (3)），CalDAV 顺延见 §15.1 第 15 条 |
 | 调度四条 / §14 勾稽 / docs 同步 | ✅ | 本文件前三节；`check_docs` FAIL 0 / WARN 49 |
 | 未实测项登记 §15.1 | ⚠️ 有条件 | CalDAV 已登记（第 15 条）；TUI/手验/基线/产品面标注见 §15.1 第 16–20 条 |
-| v0.4.0 tag 与产物校验 | ⏳ 未执行 | 由 `auto-release.yml track=minor` 在门禁通过后执行；tag 后补 sha256 校验与 Linux 裸容器 `sebas version` 输出 |
+| v0.4.0 tag 与产物校验 | ✅ | tag `v0.4.0` → `b7ef031`（#567 squash；Release 2026-12-05T19:30Z 发布，三平台资产齐）；三份 `.sha256` 本机复算全等；ubuntu-latest 冒烟通过；裸容器 `sebas version` 未实测（本机 Docker daemon 未运行） |
 
 ## 独立核验与整改（2026-12-06，main `d1e619e`）
 
