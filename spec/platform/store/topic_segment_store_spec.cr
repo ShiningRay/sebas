@@ -356,6 +356,76 @@ module Sebas
           end
         end
 
+        it "归档封口：open 段按转写尾封口且不开下一段，封口与置 archived 同事务；重复调用返回 false" do
+          store, dir = topic_segment_env
+          begin
+            key = "agent:main:acc:email:archive@example.com"
+            insert_topic_session(store, key)
+            store.ensure_open_topic_segment(key).should_not be_nil
+            %w[before-1 before-2].each { |text| store.append_transcript(key, "user", text) }
+            tail = unwrap(store.last_transcript_id(key))
+
+            store.archive_topic_segment(key).should be_true
+            store.open_topic_segment(key).should be_nil
+            sealed = store.sealed_topic_segments(key, 5)
+            sealed.map(&.seq).should eq([1])
+            sealed.first.last_transcript_id.should eq(tail)
+            sealed.first.summary_text.should be_nil
+            store.db.scalar("SELECT status FROM sessions WHERE session_key = ?", key).should eq("archived")
+            # 已归档：再次调用不迁移、不建段
+            store.archive_topic_segment(key).should be_false
+            store.ensure_open_topic_segment(key).should be_nil
+            topic_segment_count(store, key).should eq(1)
+          ensure
+            store.close
+            FileUtils.rm_rf(dir)
+          end
+        end
+
+        it "归档封口：无转写的空段按段首前一位封口；无 open 段时只置 archived" do
+          store, dir = topic_segment_env
+          begin
+            empty = "agent:main:acc:email:empty@example.com"
+            insert_topic_session(store, empty)
+            store.ensure_open_topic_segment(empty).should_not be_nil
+            store.archive_topic_segment(empty).should be_true
+            sealed = store.sealed_topic_segments(empty, 1)
+            sealed.first.status.should eq("sealed")
+            sealed.first.last_transcript_id.should eq(0)
+            store.open_topic_segment(empty).should be_nil
+
+            plain = "agent:main:acc:email:plain@example.com"
+            insert_topic_session(store, plain)
+            store.archive_topic_segment(plain).should be_true
+            store.db.scalar("SELECT status FROM sessions WHERE session_key = ?", plain).should eq("archived")
+            topic_segment_count(store, plain).should eq(0)
+          ensure
+            store.close
+            FileUtils.rm_rf(dir)
+          end
+        end
+
+        it "归档封口：锚点早于段首前一位抛 StoreError，封口与置 archived 一并回滚" do
+          store, dir = topic_segment_env
+          begin
+            key = "agent:main:acc:email:bad-anchor@example.com"
+            insert_topic_session(store, key)
+            open = unwrap(store.ensure_open_topic_segment(key))
+            store.append_transcript(key, "user", "only row")
+            # 制造数据异常：段首挪到转写尾够不到的位置
+            store.db.exec("UPDATE session_topic_segments SET first_transcript_id = ? WHERE segment_id = ?",
+              1_000_000, open.segment_id)
+
+            expect_raises(StoreError, "话题段封口锚点早于段首") { store.archive_topic_segment(key) }
+            store.open_topic_segment(key).try(&.segment_id).should eq(open.segment_id)
+            store.db.scalar("SELECT status FROM sessions WHERE session_key = ?", key).should eq("active")
+            topic_segment_count(store, key, "sealed").should eq(0)
+          ensure
+            store.close
+            FileUtils.rm_rf(dir)
+          end
+        end
+
         it "并发唤醒原子性：多 fiber 同时 ensure_open 恰建一个 open 段，全部拿到同一段" do
           store, dir = topic_segment_env
           begin

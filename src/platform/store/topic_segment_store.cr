@@ -18,6 +18,8 @@
 # - 唤醒 ensure_open：保证 open 段存在（已有则沿用），dormant → active；
 # - 封口 seal：open 段按锚点置 sealed；锚点之后已有新原文（封口期间来了新消息）
 #   时紧接着开启下一段承接，会话保持 active，否则无 open 段 → dormant；
+# - 归档 archive：当时仍 open 的段按转写尾封口（不开下一段）与置 archived 同事务，
+#   归档会话不留 open 段；
 # - kind='fork_child' 不建段（§4.3）；archived 只读——不开段、不回 active。
 module Sebas
   module Platform
@@ -147,19 +149,10 @@ module Sebas
             conn = tx.connection
             open = query_open_topic_segment(conn, session_key)
             next if open.nil?
-            if anchor < open.first_transcript_id - 1
-              raise StoreError.new("话题段封口锚点早于段首：anchor=#{anchor} " \
-                                   "first=#{open.first_transcript_id} (#{open.segment_id})")
-            end
+            validate_seal_anchor!(open, anchor)
 
             at = ::Time.utc.to_rfc3339(fraction_digits: 9)
-            conn.exec(
-              "UPDATE session_topic_segments SET status = 'sealed', last_transcript_id = ?, sealed_at = ?, " \
-              "summary_text = ?, summary_tokens = ?, topic_title = ?, has_open_items = ?, model = ? " \
-              "WHERE segment_id = ?",
-              anchor, at, summary.summary_text, summary.summary_tokens, summary.topic_title,
-              summary.has_open_items ? 1 : 0, summary.model, open.segment_id
-            )
+            seal_open_row(conn, open, anchor, summary, at)
             sealed = topic_segment_by_id(conn, open.segment_id)
             tail = conn.query_one?("SELECT MAX(id) FROM transcripts WHERE session_key = ?", session_key, as: Int64?)
             next_open = nil
@@ -179,6 +172,33 @@ module Sebas
             outcome = TopicSegmentSeal.new(sealed, next_open)
           end
           outcome
+        end
+
+        # 归档封口（契约 §4.2「归档时若存在 open 段，先封口再归档」）：同一事务内把
+        # 当前 open 段封口——锚点取事务内的转写尾（无转写即段首前一位，允许空段），
+        # 不带摘要、**不开下一段**（会话即将只读）——再把会话置 archived。归档压缩
+        # 可能很慢，其间新消息经唤醒开的段由此一并封口：并发 touch 要么先于本事务
+        # （它开的段随后被封口），要么晚于本事务（看到 archived 不开段），归档会话
+        # 不会留下 open 段。返回是否发生 → archived 迁移（已归档或无 sessions 行
+        # 返回 false）。锚点早于段首前一位属数据异常：抛 StoreError，整事务回滚。
+        def archive_topic_segment(session_key : String) : Bool
+          affected = false
+          @db.transaction do |tx|
+            conn = tx.connection
+            if open = query_open_topic_segment(conn, session_key)
+              tail = conn.query_one?(
+                "SELECT MAX(id) FROM transcripts WHERE session_key = ?", session_key, as: Int64?)
+              anchor = tail || (open.first_transcript_id - 1)
+              validate_seal_anchor!(open, anchor)
+              at = ::Time.utc.to_rfc3339(fraction_digits: 9)
+              seal_open_row(conn, open, anchor, TopicSegmentSummary.none, at)
+            end
+            affected = conn.exec(
+              "UPDATE sessions SET status = 'archived' WHERE session_key = ? AND status != 'archived'",
+              session_key
+            ).rows_affected > 0
+          end
+          affected
         end
 
         # 当前 open 段（无则 nil）
@@ -238,6 +258,26 @@ module Sebas
           # 同事务内刚 UPDATE 过该行，读不回即属存储层异常——不静默构造半截结果
           raise StoreError.new("话题段读回失败：#{segment_id}") if found.nil?
           found
+        end
+
+        # 封口校验：锚点不得早于段首前一位（允许空段——封口时锚点恰为 first - 1），
+        # 否则属调用方错误/数据异常，抛 StoreError 由事务整体回滚
+        private def validate_seal_anchor!(open : TopicSegment, anchor : Int64) : Nil
+          return unless anchor < open.first_transcript_id - 1
+          raise StoreError.new("话题段封口锚点早于段首：anchor=#{anchor} " \
+                               "first=#{open.first_transcript_id} (#{open.segment_id})")
+        end
+
+        # 把 open 段行置 sealed：写入锚点与调用方注入的摘要字段。只落段行，不写转写。
+        private def seal_open_row(conn : ::DB::Connection, open : TopicSegment, anchor : Int64,
+                                  summary : TopicSegmentSummary, at : String) : Nil
+          conn.exec(
+            "UPDATE session_topic_segments SET status = 'sealed', last_transcript_id = ?, sealed_at = ?, " \
+            "summary_text = ?, summary_tokens = ?, topic_title = ?, has_open_items = ?, model = ? " \
+            "WHERE segment_id = ?",
+            anchor, at, summary.summary_text, summary.summary_tokens, summary.topic_title,
+            summary.has_open_items ? 1 : 0, summary.model, open.segment_id
+          )
         end
 
         # 开下一段（TOPIC_SEGMENT_OPEN_SQL 自带守卫：无 open 段才插入）

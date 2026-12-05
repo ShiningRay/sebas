@@ -23,12 +23,15 @@ def topic_lifecycle_status(lifecycle : ::Sebas::Sessions::Lifecycle::Store, key 
   lifecycle.get(key).as(::Sebas::Sessions::Lifecycle::SessionRow).status
 end
 
-# 计数压缩桩：只记调用次数——验证「段已全部 sealed 时归档不重复压缩」
+# 计数压缩桩：只记调用次数——验证「段已全部 sealed 时归档不重复压缩」；
+# on_compact 在压缩进行中被调用，用于注入并发事件（归档竞态用例）
 class TopicSealCountingCompactor < ::Sebas::Sessions::Compaction::SessionCompactor
   getter calls = 0
+  property on_compact : Proc(Nil)? = nil
 
   def compact(session_key : String, transcript : Array(String)) : ::Sebas::Sessions::Compaction::CompactionResult
     @calls += 1
+    @on_compact.try(&.call)
     ::Sebas::Sessions::Compaction::CompactionResult.new("summary of #{transcript.size} entries", 10, transcript.size)
   end
 end
@@ -183,6 +186,44 @@ module Sebas
         compaction_rows = store.transcripts(key).select(&.role.==("compaction"))
         compaction_rows.size.should eq(1)
         compaction_rows.first.id.should be > anchor
+      ensure
+        store.close
+        FileUtils.rm_rf(dir)
+      end
+    end
+
+    it "归档期间来新消息：压缩中 touch 开的下一段随归档一并封口，归档会话不留 open 段" do
+      store, lifecycle, dir = topic_lifecycle_env
+      begin
+        key = "agent:main:acc:email:archive-race@example.com"
+        compactor = TopicSealCountingCompactor.new
+        # 归档压缩进行中来了新消息：原文落库 + admission touch（经唤醒开下一段）
+        compactor.on_compact = -> do
+          store.append_transcript(key, "user", "arrived during archive compaction")
+          lifecycle.touch(key, "main", "user")
+        end
+        lifecycle.compaction_runner = ::Sebas::Sessions::Compaction::CompactionRunner.new
+        lifecycle.session_compactor = compactor
+        lifecycle.touch(key, "main", "user")
+        store.append_transcript(key, "user", "before archive")
+        anchor = topic_unwrap(store.last_transcript_id(key))
+
+        lifecycle.archive(key).should be_true
+        compactor.calls.should eq(1)
+        topic_lifecycle_status(lifecycle, key).should eq("archived")
+        store.open_topic_segment(key).should be_nil
+        # 归档前封口的第一段不动；压缩期间新消息开的第二段首尾相接，随归档封口（不带摘要）
+        sealed = store.sealed_topic_segments(key, 5)
+        sealed.map(&.seq).should eq([2, 1])
+        sealed.last.last_transcript_id.should eq(anchor)
+        second = sealed.first
+        second.status.should eq("sealed")
+        second.first_transcript_id.should eq(anchor + 1)
+        second.summary_text.should be_nil
+        late = store.transcripts(key).select(&.content.==("arrived during archive compaction"))
+        late.size.should eq(1)
+        late.first.id.should be >= second.first_transcript_id
+        late.first.id.should be <= second.last_transcript_id
       ensure
         store.close
         FileUtils.rm_rf(dir)

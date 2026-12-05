@@ -34,10 +34,6 @@ module Sebas
       # 本包不改 mark_dormant 的行为。
       STATUSES = %w[active dormant archived]
 
-      # 分身会话 kind（契约 topic-segment-compaction.md §4.3）：不建段、不参与
-      # 话题段的 dormant ⇄ active 迁移
-      FORK_CHILD_KIND = "fork_child"
-
       class Store
         @base_dir : Path?
 
@@ -91,7 +87,7 @@ module Sebas
           end
           # 话题段唤醒（M4x-TopicSeg-WP1，契约 §4.1/§4.3）：非分身会话新消息到来
           # 即保证存在 open 段，dormant 翻回 active；分身跳过
-          wake_topic_segment(session_key) unless kind == FORK_CHILD_KIND
+          wake_topic_segment(session_key) unless kind == ::Sebas::Platform::Store::TOPIC_SEGMENT_SKIP_KIND
           # session.start（M3-WP5，#17 §12.11）：新会话上下文建立后仅通知；
           # 发送条件=本次写入的真实插入结果（仅插入触发，冲突更新不触发）
           if inserted
@@ -180,15 +176,14 @@ module Sebas
         # 归档前先处置话题段（契约 §4.2，见 compact_before_archive）：有 open 段
         # 先封口、段已全部 sealed 则不重复压缩；其余情形走归档压缩（M3-WP5
         # review：session.compact.* 的生产触发点）——runner+compactor 已装配则
-        # 真实执行；压缩失败不阻断归档（observe 口径），仅记日志
+        # 真实执行；压缩失败不阻断归档（observe 口径），仅记日志。置 archived 与
+        # 归档压缩期间新开段的封口同事务（seal_and_archive）：归档会话不留 open 段
         def archive(session_key : String, reason : String = "manual") : Bool
           # 重复归档幂等（M3-WP5 review）：已归档直接 no-op——压缩与
-          # session.compact.* 不重复执行；终态仍以 UPDATE 条件原子判定兜底
+          # session.compact.* 不重复执行；终态仍以事务内条件 UPDATE 原子判定兜底
           return false if archived?(session_key)
           compact_before_archive(session_key)
-          affected = @store.db.exec(
-            "UPDATE sessions SET status = 'archived' WHERE session_key = ? AND status != 'archived'",
-            session_key).rows_affected > 0
+          affected = seal_and_archive(session_key)
           if affected
             # session.end（M3-WP5，#17 §12.11）：归档为明确会话边界，带 reason；
             # observe 隔离，失败不阻断归档——已确定的提交结果不被覆盖
@@ -244,6 +239,18 @@ module Sebas
             Log.warn(exception: ex) { "seal on archive failed (session=#{session_key}); archiving continues" }
           end
           true
+        end
+
+        # 置 archived（Store#archive_topic_segment）：与归档压缩期间新开的 open 段的
+        # 封口同一事务，归档会话不留 open 段。封口校验失败不阻断归档（与压缩同一
+        # observe 隔离口径）：退回只置 archived，仅记日志。
+        private def seal_and_archive(session_key : String) : Bool
+          @store.archive_topic_segment(session_key)
+        rescue ex : ::Exception
+          Log.warn(exception: ex) { "seal on archive failed (session=#{session_key}); archiving continues" }
+          @store.db.exec(
+            "UPDATE sessions SET status = 'archived' WHERE session_key = ? AND status != 'archived'",
+            session_key).rows_affected > 0
         end
 
         # 归档前压缩：转写 → compactor → 摘要落 store（session_note）；
