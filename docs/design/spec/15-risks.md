@@ -46,9 +46,9 @@
 18. **M6.7-WP4 手验清单未执行 + 生产侧归档事件未接线**（#413 / #525）：归档/分身/休眠三条
     横幅与只读拦截只有自动化覆盖；`on_archive` 未进生产装配，真实归档事件在当前 main 不会
     发出，手验须按清单里的 SQL 构造归档状态。按 Maintainer 2026-12-04 裁决属合并后待办。
-19. **运行性能基线无正式基线**（M6.6）：`bench/results/` 只有初始报告，四份报告自标
-    NOT A BASELINE；门禁口径原本只设结构与正确性门槛、不设未裁决的绝对延迟阈值，引用时
-    不得写成「已建立性能基线」。
+19. **运行性能基线无正式基线**（M6.6）：`bench/results/` 没有正式基线文件；`bench/reports/`
+    的四份报告自标 NOT A BASELINE。门禁口径原本只设结构与正确性门槛、不设未裁决的绝对
+    延迟阈值，引用时不得写成「已建立性能基线」。
 20. **日历产品面「实验/未验证」标注未接线 + 契约口径滞后**：
     `GOOGLE_CALENDAR_VERIFICATION_STATUS`（`google_calendar_adapter.cr:37`）与
     `MICROSOFT_GRAPH_VERIFICATION_STATUS`（`microsoft_graph_adapter.cr:47`）仍恒为

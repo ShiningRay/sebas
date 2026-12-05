@@ -24,9 +24,12 @@
 - `spec/plugins/runner_wp5_spec.cr:37`：后代进程清理断言（Windows 无 `sleep` 可执行文件）；
   同一用例在 CI Windows 上偶发以 `run_evloop` 崩溃形式出现（既有 flaky，见 #367 与 PR #517/#518 的 CI 记录）。
 
-`7 failures` 是 ameba 的既存量（`bench/src/capacity_sweep.cr` 三处、
-`src/channels/telegram/bot_api.cr` 两处、`src/sessions/scheduling/admission_burst_harness.cr` 一处、
-`spec/orchestration/calendar/caldav_adapter_spec.cr` 一处），M6 各包的 PR 均以「不新增」为门禁口径。
+`7 failures` 是**本机环境偏差**，不是仓库既存量：本机 `lib/ameba` 为 1.7.1-dev，而
+`shard.lock` 钉的是 1.7.0；CI 在同一提交上是 `0 failures`（如 PR #563 的 ameba job）。
+门禁以 CI 的 0 条为准，本机 7 条仅作环境记录，不据此认「存量豁免」。
+
+跑 `crystal spec` 前须临时移开 `.env.test`：L4 真机用例在带真实凭据时会联网并挂起；
+CI 不带凭据，按 pending 跳过（与 §3 的 pending 口径一致）。
 
 三平台必检以 CI 为准（PR #517 / #518 / #519 / #520 的 `spec / ubuntu-latest`、`spec / macos-latest`、
 `spec / windows-latest`、`ameba`、`verify`、`docs` 全绿）。
@@ -125,15 +128,6 @@ UTC 归一是两条不同路径）；取消 `PATCH` 后 `status=cancelled`、随
 （本轮结束时读 token 已过期，不补造数据）。按本文件「凡未满足约束的格子一律记待重测」的口径，
 上表该格自 2026-12-06 起改为「待重测」，不再保留 ✅——见 (3)。
 
-(3) **全天跨时区 LA 侧交叉读取未做（2026-12-06 独立核验指出）**：Google 行「全天跨时区」一格
-原先标 ✅，但脚注 (1) 自己写明「没有再从 `America/Los_Angeles` 侧读一次做交叉」。按
-「未实测不得计入验收」的硬约束，该格改记**待重测**：已证的是「`DATE` 型全天事件建档后
-`wall_start` 不漂移、`start_at` 为空、`wall_tz=null`」，未证的是「换 `America/Los_Angeles`
-视角回读仍落在同一天」。补齐方式：恢复 Google 只读凭据后按
-[process/calendar-live-check.md](../process/calendar-live-check.md) 跑一次 `all-day` 用例，
-把两侧读数一并写回本表。
-完成项按 `vtodo_read_mirror=unsupported` 记矩阵并落 `google-todo-verdict.json`。
-能力矩阵 11 格见下表（`conditional_write_probe=supported` 依赖该集合可写）。
 
 口径历史（不掩盖）：更早那批 `google-*.json` 跨了 `48istohm5h38acq0ppuucacuk4@group.calendar.google.com`
 （30 条）与 `shiningray.nirvana@gmail.com`（23 条）两个日历，不能拼成一次 round-trip，
@@ -176,6 +170,16 @@ UID 跑。事后用同一反查逻辑交叉核验（临时脚本，不入库）�
 （`subject` 是标记名，本身不是 UID）。
 **复核要求**：两处适配器改动（见下）仍需独立确认，且本门禁文档的作者与改动者是同一人，
 按验收分离原则，Graph 这一行的 ✅ 需由独立核验方复核后才算终局。
+
+(3) **全天跨时区 LA 侧交叉读取未做（2026-12-06 独立核验指出）**：Google 行「全天跨时区」一格
+原先标 ✅，但脚注 (1) 自己写明「没有再从 `America/Los_Angeles` 侧读一次做交叉」。按
+「未实测不得计入验收」的硬约束，该格改记**待重测**：已证的是「`DATE` 型全天事件建档后
+`wall_start` 不漂移、`start_at` 为空、`wall_tz=null`」，未证的是「换 `America/Los_Angeles`
+视角回读仍落在同一天」。补齐方式：恢复 Google 只读凭据后按
+[process/calendar-live-check.md](../process/calendar-live-check.md) 跑一次 `all-day` 用例，
+把两侧读数一并写回本表。
+完成项按 `vtodo_read_mirror=unsupported` 记矩阵并落 `google-todo-verdict.json`。
+能力矩阵 11 格见下表（`conditional_write_probe=supported` 依赖该集合可写）。
 
 **真机暴露的产品缺陷（2026-12-04，已修 + 有可证伪回归）**
 
@@ -298,13 +302,11 @@ M6.4-WP1 的口径裁断：回放不计入；CalDAV 可顺延 v0.4.1，但 Googl
 
 ### 未实测（诚实记录）
 
-- **二进制级审批问答**：`y` 批准路径只在自动化 e2e（真实 gateway + 真实 `App` + 真实 IPC）中验证，
-  未在真实终端里手按。原因：需要 agent 触发 L3 工具，而 stub provider 只返回固定文本。
-- **多终端并发**：两个 TUI 同时连同一 gateway 未实测（spec 覆盖两 peer 不串会话的服务端行为）。
-- **Linux/macOS 终端**：raw 模式走 `stty raw -echo` 分支，仅由 CI spec 覆盖，未在真机手动验证。
-- **手动证据未入库**：本节的驱动命令是一次性脚本（`type keys.bin` + `ping` 控时序 + 本地
-  OpenAI 兼容 stub），未提交进仓库；复核请按
-  [tui-acceptance.md](../process/tui-acceptance.md) 的步骤在真实终端重跑。
+- **二进制级审批问答**：`y` 批准路径只在自动化 e2e（真实 gateway + 真实 `App` + 真实 IPC）验证，
+  未在真实终端手按（stub provider 只返回固定文本，触发不了 L3 工具）。
+- **多终端并发**、**Linux/macOS 终端手按**：仅由 spec 覆盖（两 peer 不串会话、`stty raw` 分支）。
+- **手动证据未入库**：驱动命令是一次性脚本（`type keys.bin` + `ping` 控时序 + 本地 OpenAI
+  兼容 stub），复核按 [tui-acceptance.md](../process/tui-acceptance.md) 在真实终端重跑。
 
 ## M6.8 三包验收（2026-12-04 追加子期，tag 前置）
 
@@ -332,17 +334,13 @@ M6.4-WP1 的口径裁断：回放不计入；CalDAV 可顺延 v0.4.1，但 Googl
 
 | 前置 | 状态 | 证据 |
 | --- | --- | --- |
-| M6.5-WP7 端到端手动验收 | ✅ | 本文件「M6.5-WP7 端到端手动验收」节（真实二进制 + stub provider；未实测项已列） |
-| M6.6-WP5–WP7 完成 | ✅ | #355/#356/#357，PR #489/#490/#492；报告见 `bench/reports/` |
-| M6.7 四包验收 | ✅ | #410–#413，PR #504/#494/#513/#526（代码合入口径，手验待办见该节） |
-| M6.8 三包验收 | ✅ | #528–#530，PR #538/#543/#544（见上节） |
-| M6.9 三包验收 | ✅ | #533–#535，PR #545/#547/#548（见上节） |
-| 两 provider L4 真机（CalDAV 可顺延 v0.4.1） | ⚠️ 有条件 | Google + Graph 单集合完整一轮；Google「全天跨时区」LA 侧交叉读取待重测（脚注 (3)），CalDAV 顺延并已登记 §15.1 第 15 条 |
-| 调度四条 | ✅ | 本文件「门禁调度四条」（2026-12-06 全量复核） |
-| §14 勾稽 | ✅ | 上述六条 + 本节 M6.8/M6.9 追加子期 |
-| docs 同步 | ✅ | `ruby tools/check_docs.rb` → FAIL 0 / WARN 49 |
-| 未实测项登记 §15.1 | ⚠️ 有条件 | 已登记 CalDAV（第 15 条）；本轮新增的 TUI/手验/基线类未实测见文末「独立核验与整改」待补条目 |
-| v0.4.0 tag 与产物校验 | ⏳ 未执行 | 由 minor 发版流程（`auto-release.yml` `track=minor`）在本门禁通过后执行；tag 后需补 sha256 校验与 Linux 裸容器 `sebas version` 输出 |
+| M6.5-WP7 端到端手动验收 | ✅ | 本文件「M6.5-WP7 端到端手动验收」节（未实测项已列） |
+| M6.6-WP5–WP7 完成 | ✅ | #355–#357，PR #489/#490/#492 |
+| M6.7 四包 / M6.8 三包 / M6.9 三包 | ✅ | #410–#413（#504/#494/#513/#526）；#528–#530（#538/#543/#544）；#533–#535（#545/#547/#548） |
+| 两 provider L4 真机（CalDAV 可顺延 v0.4.1） | ⚠️ 有条件 | Google + Graph 单集合完整一轮；Google「全天跨时区」LA 侧交叉读取待重测（脚注 (3)），CalDAV 顺延见 §15.1 第 15 条 |
+| 调度四条 / §14 勾稽 / docs 同步 | ✅ | 本文件前三节；`check_docs` FAIL 0 / WARN 49 |
+| 未实测项登记 §15.1 | ⚠️ 有条件 | CalDAV 已登记（第 15 条）；TUI/手验/基线/产品面标注见 §15.1 第 16–20 条 |
+| v0.4.0 tag 与产物校验 | ⏳ 未执行 | 由 `auto-release.yml track=minor` 在门禁通过后执行；tag 后补 sha256 校验与 Linux 裸容器 `sebas version` 输出 |
 
 ## 独立核验与整改（2026-12-06，main `d1e619e`）
 
