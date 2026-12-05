@@ -47,6 +47,28 @@ module SebasAgents
     # statusCheckRollup 的 contexts 单页上限；超了即拒绝，不产出不完整检查清单。
     ROLLUP_PAGE = 100
 
+    # classic branch protection 未配置时的降级必检清单（#508）。
+    #
+    # 本仓库 `GET /branches/main/protection` 恒 404（没有配 classic protection，
+    # rulesets 也是空），旧实现把「读不到清单」直接当命令失败，merge 步每次
+    # 报错、只能人工 `gh pr merge`。修法按 issue 建议 1：404 时降级为仓库
+    # 固定的五项必检（AGENTS.md 质量门禁：spec×3 + ameba + verify），其余错误
+    # 仍然 fail-closed（鉴权失败、网络故障都不能被当成「没有必检」）。
+    #
+    # 为什么是常量而不是从 workflow 反推：CI 改了 job 名时，反推会静默缩小
+    # 必检集合（少核一项仍判绿）；常量改名只能是「全都缺失 → 停队」，方向安全。
+    DEFAULT_REQUIRED_CONTEXTS = [
+      "spec / ubuntu-latest",
+      "spec / macos-latest",
+      "spec / windows-latest",
+      "ameba",
+      "verify"
+    ].freeze
+
+    # protection 读取失败里「未配置」的唯一判据（gh 的 404 文案）。
+    # 只认这一种：其他 stderr 一律按真实故障向上抛。
+    PROTECTION_ABSENT = /Not Found \(HTTP 404\)/i
+
     def initialize(runner, repo:)
       @runner = runner
       @repo = repo
@@ -674,17 +696,18 @@ end
           command: ["gh", "api"])
       end
 
-      required = @runner.json!("gh", "api",
-        "repos/#{@repo}/branches/main/protection/required_status_checks")
-      unless required.is_a?(Hash) && required["contexts"].is_a?(Array)
-        raise CommandError.new("main 分支保护必检清单结构非法：#{required.inspect[0, 120]}",
-          command: ["gh", "api", "branches/main/protection"])
+      required = fetch_required_status_checks
+      unless required.nil?
+        unless required.is_a?(Hash) && required["contexts"].is_a?(Array)
+          raise CommandError.new("main 分支保护必检清单结构非法：#{required.inspect[0, 120]}",
+            command: ["gh", "api", "branches/main/protection"])
+        end
       end
 
       # App 绑定（#336 review round 3）：较新 API 形状的 checks 数组带
       # context + app_id；绑定项只认该 App 的 check run。缺省（纯 contexts）
       # 时 MainChecks 按无绑定处理，与分支保护自身口径一致。
-      checks = Array(required["checks"]).filter_map do |item|
+      checks = Array(required && required["checks"]).filter_map do |item|
         next unless item.is_a?(Hash) && item["context"].is_a?(String) && !item["context"].empty?
 
         {"context" => item["context"], "app_id" => item["app_id"]}
@@ -694,10 +717,27 @@ end
       statuses = fetch_commit_checks_page(sha, "status?per_page=100", "statuses")
       commit = @runner.json!("gh", "api", "repos/#{@repo}/commits/#{sha}")
       commit_date = commit.is_a?(Hash) ? commit.dig("commit", "committer", "date").to_s : ""
-      {"required" => checks.empty? ? required["contexts"].map(&:to_s) : checks,
+      # 404 降级（#508）：没有 classic protection 时用固定五项；读到清单时
+      # 仍以保护配置为准（含 App 绑定）。
+      default_checks = DEFAULT_REQUIRED_CONTEXTS.map { |context| {"context" => context, "app_id" => nil} }
+      {"required" => required.nil? ? default_checks :
+                     (checks.empty? ? required["contexts"].map(&:to_s) : checks),
+       "protection_missing" => required.nil?,
        "check_runs" => {"check_runs" => check_runs},
        "statuses" => {"statuses" => statuses},
        "commit_date" => commit_date}
+    end
+
+    # 分支保护必检清单的读取，404 返回 nil（「没有配置」），其余错误照抛。
+    # 单独抽出来是为了让「未配置」与「读取故障」在调用点一眼可分——旧实现
+    # 把两者混成一次命令失败，导致本仓库永远合不了（#508）。
+    def fetch_required_status_checks
+      @runner.json!("gh", "api",
+        "repos/#{@repo}/branches/main/protection/required_status_checks")
+    rescue CommandError => e
+      raise unless e.stderr.to_s.match?(PROTECTION_ABSENT)
+
+      nil
     end
 
     # 收齐检查集合的全部页（#336 review round 2：单页截断会假绿——某必检的
