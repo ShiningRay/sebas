@@ -37,6 +37,44 @@ module Sebas
         end
       end
 
+      # 确定性流式脚本（#451，契约 tui-runtime-metrics.md §6.2）：
+      # stream_script 每元素 = 一次 stream 调用的非空增量序列；
+      # stream_failures 按调用次序在首文本前注入失败（可重试路径）；
+      # stream_failures_after_text 先放出脚本增量再失败（部分文本不可重试路径）；
+      # stream_usage 原样挂到 StreamCompleted，缺失即 nil（= provider 未报告）。
+      property stream_script : Array(Array(String))? = nil
+      property stream_usage : Usage? = nil
+      property stream_failures : Array(String)? = nil
+      property stream_failures_after_text : Array(String)? = nil
+
+      def stream(messages : Array(Message), &block : StreamEvent -> Nil) : Nil
+        block.call(StreamStarted.new)
+        sleep @delay unless @delay.total_nanoseconds.zero?
+        call = @mutex.synchronize do
+          @calls += 1
+          @calls
+        end
+        if (failures = @stream_failures) && (message = failures[call - 1]?)
+          block.call(StreamFailed.new(code: "fake_stream_failure", message: message,
+            first_text_at: nil, retryable: true))
+          return
+        end
+        first_text_at = nil
+        chunks = @stream_script.try { |script| script[call - 1]? } || [] of String
+        chunks.each do |chunk|
+          next if chunk.empty?
+          at = Time.instant
+          first_text_at ||= at
+          block.call(StreamTextDelta.new(chunk, at))
+        end
+        if (failures = @stream_failures_after_text) && (message = failures[call - 1]?)
+          block.call(StreamFailed.new(code: "fake_stream_failure", message: message,
+            first_text_at: first_text_at, retryable: true))
+          return
+        end
+        block.call(StreamCompleted.new(@stream_usage, first_text_at))
+      end
+
       # 已服务调用数（观测用）
       def calls : Int32
         @mutex.synchronize { @calls }
