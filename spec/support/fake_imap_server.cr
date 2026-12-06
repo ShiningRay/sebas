@@ -20,6 +20,9 @@ class FakeImapServer
   # 是否在 SELECT 回 UIDNEXT（false 模拟不规范服务端，验证不退回 UID 0 重放历史）
   property? send_uidnext : Bool = true
 
+  # 拒绝 LOGIN（模拟密码失效/应用专用密码被吊销的 IMAP 应答）
+  property? reject_logins : Bool = false
+
   # 切到新 UID 命名空间：旧空间的邮件不复存在，UIDNEXT 也从新空间重新计。
   # 只改 uidvalidity 而留着旧邮件，max_uid 会按旧空间算，测不出真实行为。
   def reset_namespace(uidvalidity : String) : Nil
@@ -40,6 +43,11 @@ class FakeImapServer
     @mutex.synchronize { @sessions.size }
   end
 
+  # 同时在线会话峰值：登录失败若不关半开连接，服务端会看到连接逐轮累积
+  def peak_session_count : Int32
+    @mutex.synchronize { @peak_session_count }
+  end
+
   def initialize(port : Int32? = nil)
     @server = TCPServer.new("127.0.0.1", port || 0)
     @port = @server.local_address.port
@@ -49,6 +57,7 @@ class FakeImapServer
     @mails = {} of String => String
     @reported_size = 0
     @sessions = [] of TCPSocket
+    @peak_session_count = 0
   end
 
   def add_mail(uid : String, from : String, subject : String, body : String) : Nil
@@ -92,7 +101,10 @@ class FakeImapServer
   end
 
   private def handle(io : TCPSocket) : Nil
-    @mutex.synchronize { @sessions << io }
+    @mutex.synchronize do
+      @sessions << io
+      @peak_session_count = @sessions.size if @sessions.size > @peak_session_count
+    end
     io.sync = true
     io.puts "* OK fake imap ready"
     loop do
@@ -116,7 +128,11 @@ class FakeImapServer
     tag = words[0]
     case words[1]?.try(&.upcase)
     when "LOGIN"
-      io.puts "#{tag} OK logged in"
+      if reject_logins?
+        io.puts "#{tag} NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)"
+      else
+        io.puts "#{tag} OK logged in"
+      end
     when "SELECT"
       answer_select(io, tag)
     when "IDLE"
