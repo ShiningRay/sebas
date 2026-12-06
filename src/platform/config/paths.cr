@@ -1,5 +1,6 @@
 require "../../log"
 require "./loader"
+require "./env"
 
 # 应用根目录契约（M5.0-WP3，Proposal #274 sebas-home.md §2/§3）：
 # 唯一应用根 `home`，默认 `~/.sebas`，`SEBAS_HOME` 覆盖。
@@ -92,10 +93,12 @@ module Sebas
         getter config_path : Path      # 实际加载的配置文件（绝对）
         getter config_dir : Path       # config_path 所在目录（绝对）
         getter data_dir : Path         # 解析后的绝对数据目录（with_data_dir 后有效）
+        getter env_file : Path?        # 解析后的 `.env`（#223；nil = 不读）
         getter? legacy_fallback : Bool # 是否命中旧布局受限回退（方法名 legacy_fallback?）
         getter warnings : Array(String)
 
-        def initialize(@home, @config_path, @config_dir, @data_dir, @legacy_fallback, @warnings)
+        def initialize(@home, @config_path, @config_dir, @data_dir, @legacy_fallback, @warnings,
+                       @env_file = nil)
         end
 
         # 第一段解析（CLI 在检查配置文件之前调用一次）。全部输入可注入：
@@ -104,8 +107,12 @@ module Sebas
         # 隔离用）；exists 覆盖文件存在性检查（缺省真实文件系统）。配置缺失
         # 不在此报错——由调用方 fail-fast 并展示实际查找的绝对路径（回退判定
         # 需先完成）。
+        # env_file：显式 `.env` 路径（#223；相对 CWD 绝对化）；nil = <home>/.env
+        # 或 SEBAS_ENV_FILE（解析规则见 Env.resolve_path）。只在 PathContext
+        # 里记录，读取与注入由 CLI 的 Env.load_startup 负责。
         def self.resolve(explicit_config : String?, cwd : Path, env : Hash(String, String)? = nil,
-                         home_dir : String? = nil, exists : Proc(String, Bool)? = nil) : PathContext
+                         home_dir : String? = nil, exists : Proc(String, Bool)? = nil,
+                         env_file : String? = nil) : PathContext
           sebas_home = env ? env["SEBAS_HOME"]? : ENV["SEBAS_HOME"]?
           hd = home_dir || HomeResolver.platform_home_dir(env)
           check = exists || ->(path : String) { File.exists?(path) }
@@ -138,8 +145,29 @@ module Sebas
             warnings << w
           end
 
+          resolved_env_file = resolve_env_file(home, config_path.parent, env_file, check, env)
           PathContext.new(home, config_path, config_path.parent,
-            Path[home, "data"], fallback, warnings)
+            Path[home, "data"], fallback, warnings, resolved_env_file)
+        end
+
+        # `.env` 定位（#223）：显式 `--env-file` > `SEBAS_ENV_FILE` > `<home>/.env`；
+        # 前两者永不回退。未显式指定且 `<home>/.env` 不存在时，回退到配置文件
+        # 同目录的 `.env`——项目目录里 `sebas gateway -c ./config.yaml` 且
+        # `./.env` 并存的 legacy 场景（与 sebas-home.md §4 配置回退同口径）。
+        # 用注入的 exists 判定，测试可控、不触真实文件系统。
+        private def self.resolve_env_file(home : Path, config_dir : Path, explicit : String?,
+                                          exists : Proc(String, Bool),
+                                          env : Hash(String, String)? = nil) : Path?
+          default = Env.resolve_path(home, explicit, env)
+          return default if explicit
+          get = ->(key : String) { env ? env[key]? : ENV[key]? }
+          env_override = get.call("SEBAS_ENV_FILE")
+          # 显式 `SEBAS_ENV_FILE=`（空串）表示禁用：不得再走 legacy 回退重新打开。
+          return if env_override && env_override.strip.empty?
+          return default if env_override
+          return default if default && exists.call(default.to_s)
+          legacy = config_dir / ".env"
+          exists.call(legacy.to_s) ? legacy : default
         end
 
         # 第二段补全（配置加载后调用，sebas-home.md §2.2）：省略 data_dir →
@@ -157,7 +185,7 @@ module Sebas
           if w = HomeResolver.wide_permission_warning(data_dir)
             warnings << w
           end
-          PathContext.new(@home, @config_path, @config_dir, data_dir, @legacy_fallback, warnings)
+          PathContext.new(@home, @config_path, @config_dir, data_dir, @legacy_fallback, warnings, @env_file)
         end
 
         # 数据目录解析纯函数：nil → <home>/data；显式值直接 expand(base: 配置

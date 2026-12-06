@@ -2,6 +2,7 @@ require "atomic"
 require "file_watcher"
 require "./loader"
 require "./schema"
+require "./env"
 require "../../log"
 
 # 配置热更新四正交件（M1-WP8，design.md §11）：
@@ -9,6 +10,10 @@ require "../../log"
 # ② 先验后换（纯函数校验器复用，失败保旧）
 # ③ 换引用（Atomic(Config) 整根替换——EX-W1-03 冒烟已消 §15.1.8）
 # ④ 每 turn 快照纪律（消费方从 CURRENT.get 取快照，turn 内语义一致）
+#
+# .env 联动（#223）：watch 目标扩为 config.yaml + .env 两个文件；重载顺序是
+# 「解析候选 .env → 用候选层校验 config」→ 全部通过才换 ENV overlay 与
+# CURRENT。任一步失败整体保旧（ENV 与配置都不动）。
 module Sebas
   module Platform
     module Config
@@ -26,14 +31,22 @@ module Sebas
 
         @watcher : ::FileWatcher::Watcher?
         @debouncing = Atomic(Bool).new(false)
+        @env_path : Path?
+        @env_mtime : Time?
 
         getter config_path : String
 
-        # 组件重应用回调（§11.3 矩阵）：网关注册；降级项（组件装配失败等，
-        # M3-WP5 review）随 ApplyOutcome 体现到热更新结果
-        def initialize(@config_path : String | Path, &@on_apply : Config -> ApplyOutcome)
+        # env_file：`.env` 路径（nil = 不读，兼容无路径上下文的既有测试与
+        # 嵌入式用途）；env_overlay 与 CLI 启动路径共用同一实例，保证
+        # 「启动注入过的键」在重载时能被正确撤销。
+        def initialize(@config_path : String | Path,
+                       @env_file : String | Path? = nil,
+                       @env_overlay : Env::Overlay? = nil,
+                       &@on_apply : Config -> ApplyOutcome)
           @path = Path[@config_path].expand
+          @env_path = @env_file.try { |candidate| Path[candidate].expand }
           @mtime = File.exists?(@path) ? File.info(@path).modification_time : nil
+          @env_mtime = env_file_mtime
         end
 
         # 读盘 → expand_env → YAML → validate → Atomic 换引用 → 组件重应用。
@@ -41,11 +54,61 @@ module Sebas
         # 相对资源（persona_file）校验基准 = 同一配置文件目录（sebas-home.md §3）；
         # SEBAS_HOME/数据路径是启动资源，热更新不重读不改换。
         def reload_from_content(raw : String) : ReloadResult
+          reload(raw)
+        end
+
+        # 候选 .env 层：解析失败（坏行）直接抛 ConfigError，与坏 YAML 同口径。
+        # 文件被删除 = 空层（删除是合法变更，撤掉上一轮注入的键）。
+        private def candidate_env_entries : Hash(String, String)
+          path = @env_path
+          return @env_overlay.try(&.snapshot) || {} of String => String unless path
+          result = Env.parse_file(path)
+          return {} of String => String unless result
+          unless result.problems.empty?
+            raise ConfigError.new("invalid .env #{path}: #{result.problems.join("; ")}")
+          end
+          result.entries
+        end
+
+        private def reload(raw : String) : ReloadResult
+          # 候选 .env 层在 rescue 内解析：坏行与坏 YAML 同口径返回 accepted=false，
+          # 而不是把异常抛给调用方（自动重载路径必须保旧不崩）。
+          reload(raw, candidate_env_entries)
+        rescue ex : ConfigError | ValidationError
+          errors = ex.is_a?(ValidationError) ? ex.errors : [ex.message.to_s]
+          Log.warn { "config reload rejected, keeping old config: #{errors.join("; ")}" }
+          ReloadResult.new(false, errors, [] of String, [] of String)
+        rescue ex : ::Exception
+          Log.error { "config reload rejected: #{ex.message}" }
+          ReloadResult.new(false, ["config reload failed: #{ex.message}"], [] of String, [] of String)
+        end
+
+        private def reload(raw : String, env_entries : Hash(String, String)) : ReloadResult
           previous = CURRENT.get
-          config = Loader.from_content(raw, config_dir: @path.parent) # 失败 raise ConfigError/ValidationError
-          CURRENT.set(config)
-          applied = @on_apply.call(config)
+          overlay = @env_overlay
+          # 校验期用「真实 ENV > 候选 .env」，不提前改进程环境——校验失败时
+          # 进程内连 ENV 都不该变动。
+          lookup = overlay.try(&.lookup(env_entries))
+          config = Loader.from_content(raw, config_dir: @path.parent, env_lookup: lookup) # 失败 raise ConfigError/ValidationError
+          # 校验通过：先换 ENV 层，再换配置引用。overlay 变更本身无失败路径。
+          previous_env = overlay.try(&.snapshot)
+          begin
+            overlay.try(&.swap(env_entries))
+            CURRENT.set(config)
+            applied = @on_apply.call(config)
+          rescue ex
+            # 组件装配失败：ENV 层与配置引用一起回滚（先验后换的完整口径）
+            if overlay && previous_env
+              begin
+                overlay.swap(previous_env)
+              rescue ex
+                Log.error { "env overlay rollback failed: #{ex.message}" }
+              end
+            end
+            raise ex
+          end
           @mtime = File.exists?(@path) ? File.info(@path).modification_time : nil
+          @env_mtime = env_file_mtime
           Log.info { "config reloaded (path=#{@path})" }
           ReloadResult.new(true, [] of String, applied.restart_required, applied.degraded)
         rescue ex : ConfigError | ValidationError
@@ -64,16 +127,24 @@ module Sebas
           reload_from_content(File.read(@path))
         end
 
-        # ① 触发主路：watch 配置文件所在目录（EX-W1-03：单文件 watch 无事件）
-        # 按目标路径过滤 + 去抖合并（编辑器原子替换 = Created+Deleted+Renamed 三连，
-        # Deleted 不等于配置被删）；mtime 轮询兜底保留（§15.1.7 已消项口径）。
+        # ① 触发主路：watch 配置文件与 .env 所在目录（EX-W1-03：单文件 watch
+        # 无事件）。两文件可能不同目录：同目录合并为一次 watch；不同目录
+        # 各 watch 一个父目录（同一 watcher 实例）。
+        # 按目标路径过滤 + 去抖合并（编辑器原子替换 = Created+Deleted+Renamed
+        # 三连，Deleted 不等于配置被删）；mtime 轮询兜底保留（§15.1.7 已消项口径）。
         def start_watching(poll_interval : Time::Span = 2.seconds) : Nil
-          parent = @path.parent
+          watched_paths = [@path] of Path
+          if env_path = @env_path
+            watched_paths << env_path
+          end
+          parents = watched_paths.map(&.parent).uniq!
           watcher = FileWatcher.watcher
-          watcher.watch([parent.to_s], recursive: false) do |event|
-            next unless Path[event.path].expand.to_s.downcase == @path.to_s.downcase
-            next unless {"Created", "Modified", "Renamed", "Deleted"}.includes?(event.kind.to_s)
-            schedule_debounced_reload
+          parents.each do |parent|
+            watcher.watch([parent.to_s], recursive: false) do |event|
+              next unless watched_paths.any? { |target| Path[event.path].expand.to_s.downcase == target.to_s.downcase }
+              next unless {"Created", "Modified", "Renamed", "Deleted"}.includes?(event.kind.to_s)
+              schedule_debounced_reload
+            end
           end
           @watcher = watcher
 
@@ -83,7 +154,7 @@ module Sebas
               reload_if_mtime_changed
             end
           end
-          Log.info { "config watch started on #{parent} (target=#{@path.basename})" }
+          Log.info { "config watch started on #{parents.join(", ")} (targets=#{watched_paths.map(&.basename).join(",")})" }
         end
 
         def stop_watching : Nil
@@ -99,10 +170,16 @@ module Sebas
           end
         end
 
+        private def env_file_mtime : Time?
+          path = @env_path
+          return unless path
+          File.exists?(path) ? File.info(path).modification_time : nil
+        end
+
         private def reload_if_mtime_changed : Nil
-          return unless File.exists?(@path)
-          mtime = File.info(@path).modification_time
-          return if @mtime == mtime
+          config_changed = File.exists?(@path) && File.info(@path).modification_time != @mtime
+          env_changed = env_file_mtime != @env_mtime
+          return unless config_changed || env_changed
           reload_from_file
         rescue ex : ::Exception
           # 轮询兜底自身不得死亡（半写瞬态读文件等）；下轮重试

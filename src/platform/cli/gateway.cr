@@ -110,13 +110,18 @@ module Sebas
         @stopping_scan = Atomic(Bool).new(false)
 
         def initialize(@config : Config::Config, data_dir : String | Path, config_path : String = "",
-                       resilient_providers : Bool = false,
+                       resilient_providers : Bool = false, env_file : String? = nil,
+                       env_overlay : Config::Env::Overlay? = nil,
                        &original_factory : Config::AgentConfig, String? -> Providers::Provider)
           @config_path = config_path
           @data_dir = Path[data_dir]
           @store = Store::Store.new(@data_dir / "sebas.db")
           @lifecycle_store = Sessions::Lifecycle::Store.new(@store, @data_dir)
           @vault = Keys::EncryptedFileVault.open(@data_dir / "secrets.vault", platform_keyring)
+          # #223：旧版本可能把未展开的 `${VAR}` 字面量当密钥写进 vault（loader
+          # 现在会拒启，但历史密文仍在）。启动时删掉这些占位符条目，避免无明文
+          # 密钥时被旧值冒充。
+          purge_placeholder_secrets
           migrate_secrets(@config) # secrets 收敛（M4.2-WP4 §5.3，包装见 GatewaySecrets）
           @provider_factory = wire_secret_factory(original_factory, resilient_providers)
           @bus = Bus::Bus.new
@@ -152,7 +157,7 @@ module Sebas
           spawn_steer_scanners # 过期扫描 + outbox 派发（M4.5-WP6 抽出）
           Config::CURRENT.set(config)
           @supervisor = Supervisor::Supervisor.new(@bus)
-          @reload_manager = Config::ReloadManager.new(config_path) { |config| apply_config(config) }
+          @reload_manager = Config::ReloadManager.new(config_path, env_file: env_file, env_overlay: env_overlay) { |config| apply_config(config) }
           # Approvals::Center 生产装配（M4.2-WP3）：先于 IPC 构造——IPC
           # approvals.approve/deny/pending 命令直接引用；规则链（hardline >
           # off > 无人值守 deny > memo > 超时 deny > 等待人工）现成。

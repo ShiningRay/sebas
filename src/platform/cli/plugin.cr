@@ -350,6 +350,9 @@ module Sebas
         unless data_dir
           explicit = arg_value(args, "--data-dir")
           ctx = Config::PathContext.resolve(nil, cwd: Path[Dir.current])
+          # #223：与 gateway 同源加载 `.env`，否则含 `${VAR}` 的配置在 plugin
+          # 子命令里会被未展开占位符守卫拒载。
+          return 1 unless load_env_file(ctx.env_file)
           config = File.exists?(ctx.config_path) ? Config::Loader.load(ctx.config_path, config_dir: ctx.config_dir) : nil
           data_dir = if explicit
                        Path[explicit]

@@ -145,6 +145,60 @@ module Sebas
           config.bindings.first.account.should be_nil
         end
 
+        it "unresolved ${VAR} placeholders fail closed with the variable name (#223)" do
+          yaml = <<-YAML
+            providers:
+              relay:
+                api_key: ${SEBAS_SPEC_UNSET_KEY}
+                base_url: https://relay.example.com/v1
+            agents:
+              main: { provider: relay, model: m }
+            YAML
+          ex = expect_raises(ValidationError) { Loader.from_content(yaml) }
+          ex.errors.join("\n").should contain("unresolved environment reference(s): SEBAS_SPEC_UNSET_KEY")
+          ex.errors.join("\n").should_not contain("${SEBAS_SPEC_UNSET_KEY}")
+        end
+
+        it "placeholder mentioned only in a comment does not block startup (#223)" do
+          yaml = <<-YAML
+            # 敏感值经 ${ENV} 展开；这行是注释
+            providers:
+              relay:
+                api_key: real-key
+                base_url: https://relay.example.com/v1
+            agents:
+              main: { provider: relay, model: m }
+            YAML
+          config = Loader.from_content(yaml)
+          config.providers["relay"].api_key.should eq("real-key")
+        end
+
+        it "placeholder in a value still fails closed when only a longer name is set (#223)" do
+          ENV["SEBAS_SPEC_FOO_EXTRA"] = "x"
+          begin
+            yaml = "providers:\n  relay:\n    api_key: $SEBAS_SPEC_FOO\n    base_url: https://relay.example.com/v1\nagents:\n  main: { provider: relay, model: m }\n"
+            ex = expect_raises(ValidationError) { Loader.from_content(yaml) }
+            ex.errors.join("\n").should contain("unresolved environment reference(s): SEBAS_SPEC_FOO")
+          ensure
+            ENV.delete("SEBAS_SPEC_FOO_EXTRA")
+          end
+        end
+
+        it "env_lookup overrides process ENV for hot-reload candidate layers (#223)" do
+          ENV["SEBAS_SPEC_LOOKUP_KEY"] = "from-process"
+          begin
+            yaml = "providers:\n  relay:\n    api_key: ${SEBAS_SPEC_LOOKUP_KEY}\n    base_url: https://relay.example.com/v1\nagents:\n  main: { provider: relay, model: m }\n"
+            config = Loader.from_content(yaml)
+            config.providers["relay"].api_key.should eq("from-process")
+            # 候选 .env 层（真实 ENV 优先）应完全不看进程里的同名值
+            candidate = Loader.from_content(yaml,
+              env_lookup: ->(key : String) { key == "SEBAS_SPEC_LOOKUP_KEY" ? "from-dotenv" : nil })
+            candidate.providers["relay"].api_key.should eq("from-dotenv")
+          ensure
+            ENV.delete("SEBAS_SPEC_LOOKUP_KEY")
+          end
+        end
+
         it "accepts wecom and lark accounts through the macro-generated wrappers" do
           yaml = <<-YAML
             channels:

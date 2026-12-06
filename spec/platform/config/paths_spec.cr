@@ -1,4 +1,5 @@
 require "spec"
+require "file_utils"
 require "../../../src/platform/config/paths"
 
 # 路径上下文测试（M5.0-WP3，sebas-home.md §5 测试主目录隔离）：
@@ -63,6 +64,43 @@ module Sebas
           ctx = PathContext.resolve(nil, cwd: root,
             env: {"SEBAS_HOME" => "~/sebas-root"}, home_dir: hd.to_s)
           ctx.home.should eq(Path[hd, "sebas-root"])
+        end
+
+        it "未显式指定且 <home>/.env 不存在时回退配置文件同目录（#223）" do
+          root = Sebas.paths_spec_root
+          home = root / "home"
+          project = root / "project"
+          FileUtils.mkdir_p(home)
+          FileUtils.mkdir_p(project)
+          File.write(project / "config.yaml", "agents:\n  main:\n    model: m\n")
+          File.write(project / ".env", "A=1\n")
+          begin
+            # 无显式 --config：配置文件回退到 CWD/project 的 config.yaml，
+            # .env 同口径回退到同目录
+            ctx = PathContext.resolve(nil, cwd: project, env: {} of String => String,
+              home_dir: home.to_s)
+            ctx.config_path.should eq(project / "config.yaml")
+            ctx.env_file.should eq(project / ".env")
+
+            # <home>/.env 存在时优先（应用根是 <HOME>/.sebas）
+            FileUtils.mkdir_p(ctx.home)
+            File.write(ctx.home / ".env", "A=2\n")
+            ctx2 = PathContext.resolve(nil, cwd: project, env: {} of String => String,
+              home_dir: home.to_s)
+            ctx2.env_file.should eq(ctx2.home / ".env")
+
+            # 显式 SEBAS_ENV_FILE=""（禁用）不得被 legacy 回退重新打开
+            ctx_disabled = PathContext.resolve(nil, cwd: project,
+              env: {"SEBAS_ENV_FILE" => ""}, home_dir: home.to_s)
+            ctx_disabled.env_file.should be_nil
+
+            # 显式 --env-file 永不回退
+            ctx3 = PathContext.resolve(nil, cwd: project, env: {} of String => String,
+              home_dir: home.to_s, env_file: (root / "explicit.env").to_s)
+            ctx3.env_file.should eq(root / "explicit.env")
+          ensure
+            FileUtils.rm_rf(root)
+          end
         end
 
         it "相对 SEBAS_HOME 以启动 CWD 立即绝对化" do
