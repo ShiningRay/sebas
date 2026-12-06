@@ -29,7 +29,8 @@ module Sebas
     end
 
     # 厂商规格表（A2：编译期常量；新增厂商在此登记）
-    record Spec, id : String, base_url : String, format : String
+    record Spec, id : String, base_url : String, format : String,
+      allow_insecure_http : Bool = false
 
     SPEC_TABLE = {
       "deepseek"   => Spec.new("deepseek", "https://api.deepseek.com", "openai"),
@@ -43,8 +44,10 @@ module Sebas
     end
 
     # provider 级配置快照（#214）：GatewaySecrets 从 Config::ProviderConfig 映射；
-    # 独立 record 让 Providers 层不依赖 Config 类型（依赖方向：gateway → providers）
-    record ProviderCfg, api_key : String?, base_url : String?, protocol : String?
+    # 独立 record 让 Providers 层不依赖 Config 类型（依赖方向：gateway → providers）。
+    # allow_insecure_http：显式放行远程明文 HTTP（默认 false，环回 http 不受此开关影响）。
+    record ProviderCfg, api_key : String?, base_url : String?, protocol : String?,
+      allow_insecure_http : Bool = false
 
     # 显式 protocol → wire 格式（#214：协议与厂商解耦）
     PROTOCOL_FORMATS = {
@@ -62,7 +65,9 @@ module Sebas
     # - base_url：provider 配置 > 规格表；两者皆缺 = fail-closed
     # - wire 格式：protocol 映射（PROTOCOL_FORMATS）；无 provider 配置时用规格表
     # - 密钥：provider 级 > agent 级（遗留过渡）；均缺返回 nil，装配侧 fail-closed
-    record Resolution, name : String, model : String, base_url : String, format : String, api_key : String?
+    # - 明文 HTTP：provider 配置 allow_insecure_http 显式放行（默认 false）
+    record Resolution, name : String, model : String, base_url : String, format : String,
+      api_key : String?, allow_insecure_http : Bool = false
 
     class ProviderResolveError < ::Exception; end
 
@@ -104,7 +109,7 @@ module Sebas
         raise ProviderResolveError.new(
           "provider '#{name}': unknown protocol '#{cfg.protocol}' (openai-compatible | anthropic)")
       end
-      Resolution.new(name, model_name, base, format, key)
+      Resolution.new(name, model_name, base, format, key, cfg.allow_insecure_http)
     end
 
     private def self.resolve_legacy(name : String, model_name : String, spec : Spec?, key : String?) : Resolution
@@ -112,7 +117,7 @@ module Sebas
         raise ProviderResolveError.new(
           "unknown provider '#{name}' for model '#{model_name}': define a providers.#{name} block with base_url (legacy spec table miss)")
       end
-      Resolution.new(name, model_name, spec.base_url, spec.format, key)
+      Resolution.new(name, model_name, spec.base_url, spec.format, key, spec.allow_insecure_http)
     end
 
     abstract class Provider
@@ -166,10 +171,14 @@ module Sebas
       end
 
       def initialize(spec : Spec, @model : String, @api_key : String,
-                     @timeout : Time::Span = 60.seconds, @client_base : String? = nil)
+                     @timeout : Time::Span = 60.seconds, @client_base : String? = nil,
+                     @allow_insecure_http : Bool = spec.allow_insecure_http)
         super(@model)
         @spec = spec
       end
+
+      # 装配侧断言/诊断用：本实例是否显式放行远程明文 HTTP。
+      getter? allow_insecure_http
 
       def complete(messages : Array(Message)) : Completion
         case @spec.format
@@ -182,9 +191,11 @@ module Sebas
         end
       end
 
-      # 传输守卫（CodeRabbit CWE-319）：携带凭据的请求拒绝明文 HTTP——
+      # 传输守卫（CodeRabbit CWE-319）：携带凭据的请求默认拒绝明文 HTTP——
       # 远程端点必须 https；环回（localhost/127.0.0.1/::1）允许 http
-      # （本地网关/测试环回）。两个 wire 路径共用此守卫。
+      # （本地网关/测试环回）。provider 配置 allow_insecure_http: true 时显式
+      # 放行远程明文 HTTP（局域网/自建 relay 场景），并由装配侧 WARN 提示风险。
+      # 两个 wire 路径共用此守卫。
       # host 归一化：URI#host 对 IPv6 返回带方括号的 "[::1]"（Crystal 1.22 实测），
       # 先剥括号再比对环回表，否则环回 IPv6 被误拒（CodeRabbit）。
       private def transport_guard(uri : URI) : String?
@@ -193,7 +204,8 @@ module Sebas
         return "provider base_url missing host" if host.nil? # fail-closed
         host = host[1...-1] if host.starts_with?("[") && host.ends_with?("]")
         return if {"localhost", "127.0.0.1", "::1"}.includes?(host)
-        "provider endpoint '#{uri}' uses plain HTTP; refusing to send api_key (use https://; loopback http:// is allowed)"
+        return if @allow_insecure_http
+        "provider endpoint '#{uri}' uses plain HTTP; refusing to send api_key (use https://; loopback http:// is allowed; set providers.<name>.allow_insecure_http: true to override at your own risk)"
       end
 
       # 未写端口的 base_url 按 scheme 取默认（http→80 / https→443）：

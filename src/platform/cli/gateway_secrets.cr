@@ -40,7 +40,7 @@ module Sebas
           name = provider || provider_ref || model.split("/").first?
           name = name.try { |candidate| candidate.strip.empty? ? nil : candidate.strip }
           pcfg = name.try { |provider_name| Config::CURRENT.get.providers[provider_name]? }
-          cfg = pcfg.try { |entry| Providers::ProviderCfg.new(entry.api_key, entry.base_url, entry.protocol) }
+          cfg = pcfg.try { |entry| Providers::ProviderCfg.new(entry.api_key, entry.base_url, entry.protocol, entry.allow_insecure_http?) }
           spec = name.try { |provider_name| Providers.spec_for(provider_name) }
           resolution = Providers.resolve(provider, provider_ref, model, cfg, spec, nil, api_key)
           key = resolution.api_key
@@ -48,8 +48,12 @@ module Sebas
             raise ::Exception.new(
               "no api_key resolved for provider '#{resolution.name}': set providers.#{resolution.name}.api_key or legacy agents.<name>.api_key")
           end
+          if resolution.allow_insecure_http && !resolution.base_url.downcase.starts_with?("https://")
+            Log.warn { "provider '#{resolution.name}' allows plain HTTP (allow_insecure_http=true): credentials will traverse the network unencrypted (endpoint=#{resolution.base_url})" }
+          end
           Providers::HttpProvider.new(
-            Providers::Spec.new(resolution.name, resolution.base_url, resolution.format),
+            Providers::Spec.new(resolution.name, resolution.base_url, resolution.format,
+              resolution.allow_insecure_http),
             resolution.model, key)
         end
 

@@ -68,6 +68,16 @@ module Sebas
         r.format.should eq("anthropic")
       end
 
+      it "allow_insecure_http 缺省 false，provider 配置可显式放行" do
+        r = Providers.resolve("p", nil, "m",
+          Providers::ProviderCfg.new("k", "http://relay.example.com/v1", "openai-compatible"), nil, "k", nil)
+        r.allow_insecure_http.should be_false
+
+        allowed = Providers.resolve("p", nil, "m",
+          Providers::ProviderCfg.new("k", "http://relay.example.com/v1", "openai-compatible", true), nil, "k", nil)
+        allowed.allow_insecure_http.should be_true
+      end
+
       it "fail-closed：无 provider 名 / base_url 双缺 / 未知 provider / 未知协议 / 密钥双缺" do
         expect_raises(Providers::ProviderResolveError, /does not encode a provider/) do
           Providers.resolve(nil, nil, "", nil, nil, nil, nil)
@@ -161,6 +171,21 @@ module Sebas
           [Providers::Message.new("user", "hi")]
         )
         anthropic_insecure.error.to_s.should contain("plain HTTP")
+
+        # 显式 allow_insecure_http：放行远程明文 HTTP，错误不再是守卫拒绝
+        # （保留域无服务 → 连接失败；断言的是「不再被明文守卫拦下」）
+        allowed = Providers::HttpProvider.new(
+          Providers::Spec.new("p", "http://relay.example.com:8080/v1", "openai", allow_insecure_http: true),
+          "m", "sk-secret", timeout: 100.milliseconds)
+        allowed.allow_insecure_http?.should be_true
+        allowed_result = allowed.complete([Providers::Message.new("user", "hi")])
+        allowed_result.error.to_s.should_not contain("plain HTTP")
+        # 显式构造参数优先于 Spec 默认（装配侧按 provider 配置注入）
+        override = Providers::HttpProvider.new(
+          Providers::Spec.new("p", "http://relay.example.com:8080/v1", "openai"), "m", "sk-secret",
+          timeout: 100.milliseconds, allow_insecure_http: true)
+        override.allow_insecure_http?.should be_true
+        override.complete([Providers::Message.new("user", "hi")]).error.to_s.should_not contain("plain HTTP")
 
         _address, _req_channel, _body_channel, server = start_wire_server
         server_error = HTTP::Server.new do |context|

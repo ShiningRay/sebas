@@ -22,6 +22,8 @@ providers:
     api_key: ${LLM_API_KEY}
     base_url: https://api.deepseek.com
     protocol: openai-compatible       # openai-compatible | anthropic
+    # allow_insecure_http: false      # 默认拒绝远程明文 HTTP（CWE-319）；仅局域网/自建
+                                      # relay 无 TLS 时显式置 true。环回 http 无需此开关。
   # anthropic 示例（显式协议路径，非流式纯文本）：
   # anthropic:
   #   api_key: ${ANTHROPIC_API_KEY}
