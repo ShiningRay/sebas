@@ -176,6 +176,25 @@ HttpProvider SSE
 - `retry_count`、`fallback_count` 与最终 `model` 作为独立字段暴露，便于解释性能变化。
 - 全部 attempt 失败时，请求失败事件可保留最后一次 attempt 的已测得指标，但 usage 与最终 tokens/s 显示 `n/a`。
 
+### 6.7 实现落地（#451 / M7.5-WP1）
+
+- `Providers::Usage`（src/providers/stream.cr）承载 §6.1 五字段 + 归一化
+  `total_input_tokens`；`from_openai` / `from_anthropic` 分别按 §4.4 口径算总输入与
+  缓存命中率，缺字段保持 nil，负数/非数值抛 `UsageError`。
+- `StreamEvent` 四类 + `StreamDefaults`：未覆写 `stream` 的 provider 只产
+  started/单条 text_delta/completed，usage 为 nil（n/a），兼容原 `complete` 入口。
+- `HttpProvider#stream`（src/providers/http_stream.cr）用 `HTTP::Client#exec` +
+  `body_io` 逐行解析 SSE：OpenAI 带 `stream_options.include_usage`、识别
+  `[DONE]`/错误帧/空 choices 尾块；Anthropic 合并 `message_start` 与
+  `message_delta` usage。非成功 HTTP、错误帧、非 JSON、读超时与缺终止标记统一转
+  `StreamFailed`，失败不带 usage 但保留已测首文本时间。
+- `ResilientProvider`（src/providers/resilience.cr）按 §6.6 记 `AttemptMetrics`，
+  `AttemptReport` 派生 `ttft_ms` / `generation_ms` / `tokens_per_second` /
+  `cache_hit_rate`（缺数据即 nil）；`retry_count = attempt 总数 − 候选数`；
+  已流出非空文本后的失败不再重试；`complete` 保留原行为并额外暴露 `last_report`。
+- 测试：spec/providers 54 例（含 127.0.0.1 SSE 桩的 OpenAI/Anthropic 流式矩阵与
+  虚拟钟 attempt 归属）。
+
 ## 7. AgentRuntime 事件
 
 每次 LLM 请求生成稳定 `request_id`，并与 `session_key`、`turn_id`、`round` 绑定。

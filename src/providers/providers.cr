@@ -3,6 +3,7 @@ require "json"
 require "http/client"
 require "crystal_llm"
 require "../log"
+require "./stream"
 
 # Provider 层（M0-WP5 骨架）：规格表（编译期常量，A2）+ 实例池（A1：单实例→实例池）。
 # design.md §4.1——每 agent 可绑不同模型/厂商；M1-WP8 的 provider key 热换以实例池为宿主。
@@ -121,6 +122,9 @@ module Sebas
     end
 
     abstract class Provider
+      # 流式入口（#451 §6.2）：默认实现退回非流式 complete，HttpProvider 覆盖为真 SSE。
+      include StreamDefaults
+
       abstract def complete(messages : Array(Message)) : Completion
 
       getter model : String
@@ -298,3 +302,5 @@ module Sebas
     end
   end
 end
+
+require "./http_stream"
