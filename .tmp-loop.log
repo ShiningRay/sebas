@@ -1,0 +1,157 @@
+Warning: The following DLLs are required at run time, but Crystal is unable to locate them in CRYSTAL_LIBRARY_PATH, the compiler's directory, or PATH: sqlite3.dllIn src\platform\process_tree_ffi_windows.cr:12:1
+
+ 12 | {% if flag?(:windows) %}
+      ^
+Warning: expanding macro
+
+
+There was a problem expanding macro 'macro_1526288490144'
+
+Called macro defined in src\platform\process_tree_ffi_windows.cr:12:1
+
+ 12 | {% if flag?(:windows) %}
+
+Which expanded to:
+
+     1 | 
+     2 |   module Sebas
+     3 |     module Platform
+     4 |       module ProcessTree
+     5 |         # Win32 常量（minwinbase / winbase；SDK 口径）
+     6 |         private JOB_OBJECT_LIMIT_PROCESS_MEMORY        = 0x00000100_u32 # 每进程上限（配 ProcessMemoryLimit；0x200 是 Job 总量）
+     7 |         private JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE     = 0x00002000_u32
+     8 |         private JobObjectExtendedLimitInformationClass =              9 # JobObjectExtendedLimitInformation
+     9 |         private PROCESS_SET_QUOTA                      = 0x00000100_u32
+    10 |         private PROCESS_TERMINATE                      = 0x00000001_u32
+ >  11 |         private INVALID_HANDLE_VALUE                   = Pointer(Void).new(-1_i64)
+    12 | 
+    13 |         lib ::LibC
+    14 |           # Crystal Windows LibC 缺 TerminateJobObject——补绑真名
+    15 |           # （Create/SetInformation/AssignProcess/CloseHandle 已在根级 LibC
+    16 |           # jobapi2.cr / handleapi.cr 声明，直接复用，不再重定义）。
+    17 |           # 必须写 ::LibC：嵌套 lib（ProcessTree::LibC）不重开根级，
+    18 |           # 其内无法解析 HANDLE/DWORD/BOOL 与 JobObject 的 LibC.* 引用。
+    19 |           fun TerminateJobObject(h_job : HANDLE, exit_code : DWORD) : BOOL
+    20 |         end
+    21 | 
+    22 |         lib LibJob
+    23 |           struct IO_COUNTERS
+    24 |             read_operation_count : UInt64
+    25 |             write_operation_count : UInt64
+    26 |             other_operation_count : UInt64
+    27 |             read_transfer_count : UInt64
+    28 |             write_transfer_count : UInt64
+    29 |             other_transfer_count : UInt64
+    30 |           end
+    31 | 
+    32 |           struct JOBOBJECT_BASIC_LIMIT_INFORMATION
+    33 |             per_process_user_time_limit : Int64
+    34 |             per_job_user_time_limit : Int64
+    35 |             limit_flags : UInt32
+    36 |             minimum_working_set_size : LibC::SizeT
+    37 |             maximum_working_set_size : LibC::SizeT
+    38 |             active_process_limit : UInt32
+    39 |             affinitized_processes : Pointer(Void)
+    40 |             process_priority_class : UInt32
+    41 |             scheduling_class : UInt32 # SDK：PriorityClass 后单个 DWORD（reserved[4] 会错位扩展结构偏移）
+    42 |           end
+    43 | 
+    44 |           struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    45 |             basic_limit_information : JOBOBJECT_BASIC_LIMIT_INFORMATION
+    46 |             io_info : IO_COUNTERS
+    47 |             process_memory_limit : LibC::SizeT
+    48 |             job_memory_limit : LibC::SizeT
+    49 |             peak_process_memory_used : LibC::SizeT
+    50 |             peak_job_memory_used : LibC::SizeT
+    51 |           end
+    52 | 
+    53 |           # （Win32 函数声明全部复用 LibC：CreateJobObjectW/SetInformationJobObject/
+    54 |           # AssignProcessToJobObject 在 jobapi2.cr，CloseHandle 在 handleapi.cr，
+    55 |           # TerminateJobObject 由上方 LibC 补绑——fun 绑定名是全局符号级检查，
+    56 |           # 任何 lib 内再定义同名 fun 即 redefinition 编译失败）
+    57 |         end
+    58 | 
+    59 |         module JobObject
+    60 |           Log = Sebas::Log.for("platform.job_object")
+    61 | 
+    62 |           # 调用级 Job 的共享同步所有者（M3-WP5 review）：watchdog fiber 与
+    63 |           # 主 fiber 都可能触发终止——Atomic(Bool) 保证 terminate_and_close
+    64 |           # 恰好执行一次；已关闭后的后续调用直接返回（句柄值可能已被系统
+    65 |           # 复用，双重 close 会误关他者）。
+    66 |           class JobHandle
+    67 |             @closed = Atomic(Bool).new(false)
+    68 | 
+    69 |             def initialize(@job : Void*)
+    70 |             end
+    71 | 
+    72 |             def job : Void*
+    73 |               @job
+    74 |             end
+    75 | 
+    76 |             # 终止并关闭；幂等——恰一次执行，其余调用返回 nil（未持有时）。
+    77 |             # 返回 Bool = 本次调用实际执行了终止。
+    78 |             def terminate_and_close_once? : Bool
+    79 |               return false if @closed.swap(true) # swap 直接返回旧 Bool 值（非 Atomic 包装）
+    80 |               JobObject.terminate_and_close(@job)
+    81 |             end
+    82 |           end
+    83 | 
+    84 |           # 创建调用级 Job：可带每进程内存上限（字节）。失败抛错——调用方
+    85 |           # （runner）回收刚 spawn 的进程并返回装配错误。
+    86 |           def self.create(memory_bytes : UInt64?) : Void*
+    87 |             h = LibC.CreateJobObjectW(nil, nil)
+    88 |             raise "CreateJobObjectW failed" if h.null? || h == INVALID_HANDLE_VALUE
+    89 |             info = LibJob::JOBOBJECT_EXTENDED_LIMIT_INFORMATION.new
+    90 |             flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    91 |             if memory_bytes
+    92 |               flags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY
+    93 |               info.process_memory_limit = LibC::SizeT.new(memory_bytes)
+    94 |             end
+    95 |             info.basic_limit_information.limit_flags = flags
+    96 |             ok = LibC.SetInformationJobObject(h, ::LibC::JOBOBJECTINFOCLASS::ExtendedLimitInformation,
+    97 |               pointerof(info), sizeof(LibJob::JOBOBJECT_EXTENDED_LIMIT_INFORMATION).to_u32)
+    98 |             unless ok != 0
+    99 |               LibC.CloseHandle(h)
+   100 |               raise "SetInformationJobObject failed"
+   101 |             end
+   102 |             h
+   103 |           end
+   104 | 
+   105 |           # Spawn 后指派：子进程句柄按 pid 打开（需要 PROCESS_SET_QUOTA | TERMINATE；
+   106 |           # Crystal Process 不暴露句柄）。失败由调用方终止回收。
+   107 |           def self.assign(job : Void*, pid : UInt32) : Bool
+   108 |             opened = open_process(pid)
+   109 |             return false if opened.nil?
+   110 |             LibC.AssignProcessToJobObject(job, opened) != 0
+   111 |           ensure
+   112 |             close(opened) if opened
+   113 |           end
+   114 | 
+   115 |           # 终止调用级 Job 内全部进程（本调用的进程树，含后代与收养态），
+   116 |           # 随后关闭句柄。经 JobHandle 调用——直接持裸句柄调用只限
+   117 |           # create/assign 失败的同步回收路径（句柄尚未共享）。
+   118 |           def self.terminate_and_close(job : Void*) : Bool
+   119 |             ok = LibC.TerminateJobObject(job, 1_u32) != 0
+   120 |             LibC.CloseHandle(job)
+   121 |             ok
+   122 |           end
+   123 | 
+   124 |           private def self.open_process(pid : UInt32) : Void*?
+   125 |             h = LibC.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid)
+   126 |             (h.null? || h == INVALID_HANDLE_VALUE) ? nil : h
+   127 |           end
+   128 | 
+   129 |           private def self.close(handle : Void*?) : Nil
+   130 |             LibC.CloseHandle(handle) if handle
+   131 |           end
+   132 |         end
+   133 |       end
+   134 |     end
+   135 |   end
+Warning: Deprecated Pointer(Void).new. Call `.new(UInt64)` directly instead
+
+A total of 1 warnings were found.
+....
+
+Finished in 249.47 milliseconds
+4 examples, 0 failures, 0 errors, 0 pending

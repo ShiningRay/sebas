@@ -198,3 +198,20 @@ sidecar 写入必须串行化或原子替换，避免多进程互相覆盖；损
 ## 12. 实施边界
 
 M7.4 按五包落地：生产接线与技能库模型、技能工具面、后台 review 与渐进式披露、usage/curator 治理、端到端验收与文档回写。详细依赖、估时与验收以 M7.4 WBS 为准。
+
+### 12.1 实施记录：WP1 生产接线（#447）
+
+M7.4-WP1 落地后，本节与 §4 的实际口径如下（**以代码为准**，差异在此显式登记而不是留给读者猜）：
+
+| 契约条目 | 实际实现 | 备注 |
+|---|---|---|
+| §4.1 根目录 `<SEBAS_HOME>/skills/` | `Skills.root(home)`；Gateway 未显式接线时用同一 `HomeResolver` 解析 `SEBAS_HOME` | 刻意**不**跟 `gateway.data_dir` 走：技能是用户手写内容而非运行时数据 |
+| §4.1 名称规则 | `[a-z0-9][a-z0-9._-]*`，≤64；**目录名须与 frontmatter `name` 一致** | 一致性校验是新增约束，防止「名字来自 frontmatter、路径来自目录」两套事实源 |
+| §4.2 坏 frontmatter 转可读错误 | 非 YAML 或顶层非 mapping 均转 `SkillError` | 旧实现把坏 YAML 静默降级为「无 frontmatter」，两类错误不可区分 |
+| §4.2 正文非空 / 大小上限 | `description` 与正文强制非空；单文件 64 KiB | 上限取 `Skills::MAX_SKILL_BYTES` |
+| §4.3 `AgentConfig.skills` allowlist | 三态：`nil`=全集、非空=指定名称、`[]`=一个都不要 | 此前该字段只有配置校验、无消费点 |
+| §4.3 fork role 只注入通用 + 匹配角色卡 | `handle_fork_command` 已接线（IPC fork 命令面） | 对话内 `ForkTool` 走 `src/tools/fork_tool.cr`，不在 WP1 的 scope 内，留给后续包 |
+| §7 渐进式披露（只注入索引） | **未实现**，WP1 仍全量注入正文 | 属 WP3（#446）范围 |
+| §5 工具面 / §6 后台 review / §8 治理 | **未实现** | 分属 WP2（#445）、WP3（#446）、WP4（#444） |
+
+技能库当前**不做缓存**：每个 turn 重新扫描目录，保证用户改文件后下次生效。若后续技能库规模变大，缓存必须按目录 mtime 失效，不能按进程生命周期——否则「热更新」与「缓存」会互相抵消。
