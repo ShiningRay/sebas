@@ -246,9 +246,18 @@ GET {base_url}/search?q=...&format=json&categories=general&language=...&time_ran
 6. 跨源重定向不携带任何自定义头；首版本就没有认证头。
 7. 搜索 provider 的 `base_url` 是运维配置，不受模型 URL 的私网禁令约束；但工具参数不能覆盖 provider 地址。
 
+> 第 4 条的可行性已在 #480 验证：`Socket::Addrinfo.resolve` 取全部答案 →
+> 连到已校验 IP 的 `TCPSocket` → `OpenSSL::SSL::Socket::Client`（SNI/证书用逻辑域名）
+> → `HTTP::Client.new(io, host, port)`，全程不再发生第二次 DNS。最小代码与本地
+> TLS 实测见 [crystagiri-transport-spike.md](../research/crystagiri-transport-spike.md) §4。
+
 ### 9.2 正文提取
 
 拟引入 Crystagiri 作为 HTML parser，先做 Crystal 1.22 与三平台 spike。若该依赖不可用，可在不改变工具契约的前提下替换 parser。
+
+> spike 结论（#480）：Crystagiri 可用且无额外 C 库；但其 `Tag#content` 不剔除
+> `script`、也不保留块级边界，提取必须自行遍历子节点。证据与三平台标注见
+> [crystagiri-transport-spike.md](../research/crystagiri-transport-spike.md)。
 
 首版提取器是确定性启发式，不声称等价于 Mozilla Readability：
 
