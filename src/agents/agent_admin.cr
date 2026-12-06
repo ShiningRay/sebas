@@ -146,14 +146,16 @@ module Sebas
           # 原子发布：同一文件系统内的 rename，失败不会留下半成品目录
           File.rename(staged, target_dir)
           reload_or_rollback!(previous_raw, target_dir)
+          # 人格 patch 已由 stage_clone 写入发布后的 SOUL.md；注册时不再传 persona，
+          # 否则 AgentInstance 会用 patch 覆写整份 SOUL.md（模板人格丢失）。
+          @registry.get_or_create(agent_id, category: nil, tags: tags || [] of String)
         rescue ex
+          # 任一步失败都回到「无此 agent」：临时目录、已发布目录、配置条目全清
           FileUtils.rm_rf(staged)
           FileUtils.rm_rf(target_dir)
+          @document.restore(previous_raw)
           raise ex
         end
-        # 人格 patch 已由 stage_clone 写入发布后的 SOUL.md；注册时不再传 persona，
-        # 否则 AgentInstance 会用 patch 覆写整份 SOUL.md（模板人格丢失）。
-        @registry.get_or_create(agent_id, category: nil, tags: tags || [] of String)
         receipt = build_create_receipt(agent_id, template, display_name)
         ledger(agent_id, "agent.created", receipt)
         Log.info { "agent created: #{agent_id} (template=#{template})" }
