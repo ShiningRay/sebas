@@ -24,8 +24,16 @@ module Sebas
           Accent
         end
 
-        # `[start, stop)` 显示列区间上的语义色
-        record Span, start : Int32, stop : Int32, tone : Tone do
+        # 字重/字形（与语义色正交：markdown 的粗体、斜体、代码块都靠它）
+        enum Emphasis
+          None
+          Bold
+          Italic
+        end
+
+        # `[start, stop)` 显示列区间上的语义色与字形
+        record Span, start : Int32, stop : Int32, tone : Tone,
+          emphasis : Emphasis = Emphasis::None do
           def overlap?(from : Int32, to : Int32) : Bool
             start < to && stop > from
           end
@@ -45,9 +53,15 @@ module Sebas
 
           # 整行一个语义色
           def self.tone(text : String, tone : Tone) : Line
+            styled(text, tone)
+          end
+
+          # 整行一个语义色 + 字形
+          def self.styled(text : String, tone : Tone = Tone::Default,
+                          emphasis : Emphasis = Emphasis::None) : Line
             width = self.width(text)
             return new(text) if width <= 0
-            new(text, [Span.new(0, width, tone)])
+            new(text, [Span.new(0, width, tone, emphasis)])
           end
 
           def empty? : Bool
@@ -67,6 +81,14 @@ module Sebas
               return span.tone if column >= span.start && column < span.stop
             end
             Tone::Default
+          end
+
+          # 取某一列的字形（无覆盖则为 None）
+          def emphasis_at(column : Int32) : Emphasis
+            @spans.each do |span|
+              return span.emphasis if column >= span.start && column < span.stop
+            end
+            Emphasis::None
           end
         end
 

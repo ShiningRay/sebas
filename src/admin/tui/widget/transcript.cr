@@ -1,5 +1,6 @@
 require "./box"
 require "./text"
+require "./markdown"
 require "../console_state"
 
 # 对话流 widget（M7.8-WP2 #581）。
@@ -30,10 +31,10 @@ module Sebas
             wrapped = wrapped_transcript(state, [width - 1, 1].max)
             max_offset = [wrapped.size - body_height, 0].max
             offset = (max_offset - state.scroll).clamp(0, max_offset)
-            visible = wrapped[offset, body_height]? || [] of String
+            visible = wrapped[offset, body_height]? || Array(Backdrop::Line).new
             visible.each do |line|
               break if row >= height
-              grid.put(0, row, Text.truncate(" #{line}", width))
+              place(grid, line, row, width)
               row += 1
             end
             grid.rich_lines
@@ -80,17 +81,37 @@ module Sebas
             Backdrop::Tone::Muted
           end
 
-          def wrapped_transcript(state : ConsoleState, width : Int32) : Array(String)
-            lines = Array(String).new
+          # 折行后的对话流。agent 回复走 markdown 渲染（#582），其它角色保持
+          # 字面文本——工具输出里的 `*` `#` 不应被当成语法。
+          def wrapped_transcript(state : ConsoleState, width : Int32) : Array(Backdrop::Line)
+            lines = Array(Backdrop::Line).new
             state.entries.each do |entry|
               prefix = "[#{entry.role}] "
               prefix_width = Text.display_width(prefix)
-              Text.wrap(prefix + entry.content, width).each_with_index do |chunk, index|
-                lines << (index.zero? ? chunk : (" " * prefix_width) + chunk)
+              if entry.role == "agent"
+                lines.concat(Markdown.render(Markdown.parse(entry.content), width,
+                  prefix: prefix, hanging: prefix_width))
+              else
+                Text.wrap(prefix + entry.content, width).each_with_index do |chunk, index|
+                  lines << Backdrop::Line.plain(index.zero? ? chunk : (" " * prefix_width) + chunk)
+                end
               end
             end
-            lines << "（暂无对话历史）" if lines.empty?
+            lines << Backdrop::Line.plain("（暂无对话历史）") if lines.empty?
             lines
+          end
+
+          # 贴一行富文本：前置 1 列空格、按宽度截断，语义色与字形同步落格
+          private def place(grid : Grid, line : Backdrop::Line, row : Int32, width : Int32) : Nil
+            fitted = Text.truncate(Text.shift(line, 1), width)
+            grid.put(0, row, fitted.text)
+            fitted.spans.each do |span|
+              (span.start...span.stop).each do |column|
+                next if column.negative? || column >= width
+                grid.set_tone(column, row, span.tone)
+                grid.set_emphasis(column, row, span.emphasis)
+              end
+            end
           end
         end
       end

@@ -51,7 +51,8 @@ module Sebas
               break if index >= height
               Canvas.each_grapheme(row.text) do |column, grapheme|
                 break if column >= columns
-                @termisu.set_cell(column, index, grapheme.to_s, fg: cell_color(row, column))
+                @termisu.set_cell(column, index, grapheme.to_s,
+                  fg: cell_color(row, column), attr: cell_attribute(row, column))
               end
             end
             @termisu.render
@@ -73,6 +74,16 @@ module Sebas
           private def cell_color(row : Backdrop::Line, column : Int32) : Termisu::Color
             return Termisu::Color.default unless @colors
             Palette.color(row.tone_at(column), true) || Termisu::Color.default
+          end
+
+          # 字形同样受配色开关管：关色时不发任何 SGR（含 \e[1m）
+          private def cell_attribute(row : Backdrop::Line, column : Int32) : Termisu::Attribute
+            return Termisu::Attribute::None unless @colors
+            case row.emphasis_at(column)
+            in Emphasis::Bold   then Termisu::Attribute::Bold
+            in Emphasis::Italic then Termisu::Attribute::Cursive
+            in Emphasis::None   then Termisu::Attribute::None
+            end
           end
 
           def read_event : ScreenEvent?

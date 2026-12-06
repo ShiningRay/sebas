@@ -222,11 +222,26 @@ M7.8-WP1（#580）已落地为新口径，本节此后以代码为准：
 - 尺寸分配：标题 1 行 + 正文（总高 − 标题 − 输入框 3 行 − 状态行）+ 输入框 3 行 + 状态行 1 行；
   左栏宽 18–36（28%），主区 = 总宽 − 左栏 − 1 列分栏线。审批卡片在正文区内居中叠加，不盖输入框与状态行。
 
+### 6.4 transcript markdown 渲染与规则法高亮（M7.8-WP3 / #582）
+
+本节推翻本节前稿「不做 markdown 渲染」的取舍（理由：助手回复本身就是 markdown，字面显示可读性太差）：
+
+- 只覆盖 `agent`（assistant）角色，其余角色（user / system / tool 输出）保持字面，避免把用户原文当语法解释。
+- 解析与渲染分离：`Markdown.to_blocks` 是纯函数（标题 / 段落 / 列表 / 围栏代码块 / 行内粗斜体），
+  `Markdown.render(blocks, width, prefix, hanging)` 才产出 `Backdrop::Line`，便于单测与宽度断言。
+- 覆盖范围刻意收窄：表格、任务列表、HTML、引用块一律按字面输出，不引入 GFM parser shard。
+- 高亮用规则法（关键字 / 字符串 / 注释 / 数字），不引 tokenizer：关键字 Accent、字符串 Approval、
+  注释 Muted、数字 Selected；未闭合引号按字面到行尾。
+- 宽字素仍走 `UnicodeWidth.grapheme_width` 逐簇累加；折行按显示列，续行按标记宽度悬挂缩进（`hanging`）。
+- 代码块**不折行**：超宽按显示列截断并补 `…`，避免破坏缩进语义；语言名单独占一行。
+- 字形（粗 / 斜体）经 `Backdrop::Emphasis` 传到 `Grid`，最终进 `Termisu::Attribute`；
+  关色模式下 SGR 计数必须为 0（含字形），由 `Screen#colorize(false)` 兜底。
+
 ## 7. 非目标
 
 - 不做 Web UI（复用 HTTP API，另立卡）；
 - 不做多窗口/分屏；
-- 不做 markdown 渲染（首版纯文本，代码块 ANSI 高亮留后续）；
+- 不做富文本全量渲染（表格 / 任务列表 / HTML / 引用块按字面，见 §6.4）；
 - 不做 mouse 支持；
 - 不动 busy interrupt/redirect 语义（另有 [busy-interrupt-redirect.md](busy-interrupt-redirect.md) proposal）；
 - 不做 `/stop` 的完整 interrupt 语义（本期只最小实现，见 §5.2）；

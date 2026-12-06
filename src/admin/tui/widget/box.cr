@@ -41,15 +41,18 @@ module Sebas
 
           @cells : Array(Array(Backdrop::Line))
           @tones : Array(Array(Backdrop::Tone))
+          @emphases : Array(Array(Backdrop::Emphasis))
 
           def initialize(@width : Int32, @height : Int32)
             @cells = Array.new(@height) { Array.new(@width) { Backdrop::Line.plain(" ") } }
             @tones = Array.new(@height) { Array.new(@width) { Backdrop::Tone::Default } }
+            @emphases = Array.new(@height) { Array.new(@width) { Backdrop::Emphasis::None } }
           end
 
           # 在 (column, row) 起写一行文本，超宽截断；返回实际占用的列数
           def put(column : Int32, row : Int32, text : String,
-                  tone : Backdrop::Tone = Backdrop::Tone::Default) : Int32
+                  tone : Backdrop::Tone = Backdrop::Tone::Default,
+                  emphasis : Backdrop::Emphasis = Backdrop::Emphasis::None) : Int32
             return 0 if row.negative? || row >= @height
             used = 0
             pos = column
@@ -64,11 +67,13 @@ module Sebas
               erase_orphan(left_cell: pos, row: row)
               @cells[row][pos] = Backdrop::Line.plain(grapheme_text)
               @tones[row][pos] = tone
+              @emphases[row][pos] = emphasis
               if size > 1
                 (1...size).each do |offset|
                   if pos + offset < @width
                     @cells[row][pos + offset] = Backdrop::Line.plain("")
                     @tones[row][pos + offset] = tone
+                    @emphases[row][pos + offset] = emphasis
                   end
                 end
               end
@@ -80,11 +85,12 @@ module Sebas
 
           # 用 text 铺满 [column, column + count) 的显示列
           def fill(column : Int32, row : Int32, count : Int32, text : String,
-                   tone : Backdrop::Tone = Backdrop::Tone::Default) : Nil
+                   tone : Backdrop::Tone = Backdrop::Tone::Default,
+                   emphasis : Backdrop::Emphasis = Backdrop::Emphasis::None) : Nil
             count.times do |offset|
               target = column + offset
               next if target.negative? || target >= @width
-              put(target, row, text, tone)
+              put(target, row, text, tone, emphasis)
             end
           end
 
@@ -98,6 +104,12 @@ module Sebas
           def set_tone(column : Int32, row : Int32, tone : Backdrop::Tone) : Nil
             return unless in_bounds?(column, row)
             @tones[row][column] = tone
+          end
+
+          # 直接改某格的字形（粗体/斜体）
+          def set_emphasis(column : Int32, row : Int32, emphasis : Backdrop::Emphasis) : Nil
+            return unless in_bounds?(column, row)
+            @emphases[row][column] = emphasis
           end
 
           # 画矩形边框（含四角），内部区域不动
@@ -132,7 +144,7 @@ module Sebas
             @cells.map_with_index do |row, index|
               text = String::Builder.new
               row.each { |cell| text << cell.text }
-              Backdrop::Line.new(text.to_s, spans_for(@tones[index]))
+              Backdrop::Line.new(text.to_s, spans_for(@tones[index], @emphases[index]))
             end
           end
 
@@ -155,18 +167,27 @@ module Sebas
             !row.negative? && row < @height && !column.negative? && column < @width
           end
 
-          private def spans_for(tones : Array(Backdrop::Tone)) : Array(Backdrop::Span)
+          # 把连续相同 (语义色, 字形) 的列压成区间；Default+None 的空白不产 span
+          private def spans_for(tones : Array(Backdrop::Tone),
+                                emphases : Array(Backdrop::Emphasis)) : Array(Backdrop::Span)
             spans = Array(Backdrop::Span).new
             start = 0
             current = tones[0]? || Backdrop::Tone::Default
+            current_emphasis = emphases[0]? || Backdrop::Emphasis::None
             tones.each_with_index do |tone, index|
-              next if tone == current
-              spans << Backdrop::Span.new(start, index, current) unless current.default?
+              emphasis = emphases[index]
+              next if tone == current && emphasis == current_emphasis
+              spans << Backdrop::Span.new(start, index, current, current_emphasis) unless plain?(current, current_emphasis)
               start = index
               current = tone
+              current_emphasis = emphasis
             end
-            spans << Backdrop::Span.new(start, tones.size, current) unless current.default?
+            spans << Backdrop::Span.new(start, tones.size, current, current_emphasis) unless plain?(current, current_emphasis)
             spans
+          end
+
+          private def plain?(tone : Backdrop::Tone, emphasis : Backdrop::Emphasis) : Bool
+            tone.default? && emphasis.none?
           end
         end
       end
