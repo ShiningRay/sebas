@@ -31,6 +31,9 @@ dependencies:
   # 提 PR；上游尚无稳定 release，暂不锁版本。
   crystal_llm:
     github: ShiningRay/crystal-llm
+  termisu:
+    github: omarluq/termisu
+    version: ~> 0.7.0
 
 targets:
   sebas:

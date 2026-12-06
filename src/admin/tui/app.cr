@@ -1,9 +1,8 @@
 require "json"
 require "./client"
 require "./console_state"
-require "./keys"
+require "./backdrop/screen_factory"
 require "./render"
-require "./terminal"
 require "../ipc/protocol"
 
 # TUI 对话界面（M6.5-WP5 #268）：会话列表 + 对话流 + 输入框。
@@ -113,6 +112,9 @@ module Sebas
         end
 
         # 视口尺寸（终端可缩放：未显式指定宽高时每个 tick 重新探测）
+        #
+        # R3：termisu 在唤醒早期可能报 {0,0}，任何非正尺寸都不许进渲染，
+        # 保持上一帧尺寸直到拿到有效值。
         class Viewport
           property columns : Int32
           property rows : Int32
@@ -120,11 +122,18 @@ module Sebas
           def initialize(@columns : Int32, @rows : Int32, @fixed : Bool)
           end
 
-          def refresh(stdout : IO) : Nil
+          def refresh(screen : Backdrop::Screen) : Nil
             return if @fixed
-            size = Terminal.size(stdout)
-            @columns = size.width
-            @rows = size.height
+            columns, rows = screen.size
+            return if columns <= 0 || rows <= 0
+            @columns = columns
+            @rows = rows
+          end
+
+          def resize(columns : Int32, rows : Int32) : Nil
+            return if columns <= 0 || rows <= 0
+            @columns = columns
+            @rows = rows
           end
         end
 
@@ -135,10 +144,10 @@ module Sebas
                 client_timeout : Time::Span = 10.seconds) : Int32
           client = Client.new(discovery_path, client_timeout)
           state = ConsoleState.new
-          size = Terminal.size(stdout)
-          viewport = Viewport.new(width || size.width, height || size.height,
+          screen = Backdrop.open_screen(stdin, stdout, width: width, height: height)
+          columns, rows = screen.size
+          viewport = Viewport.new(width || columns, height || rows,
             !width.nil? && !height.nil?)
-          raw = Terminal.enter_raw(stdin, stdout)
           begin
             ack = client.handshake
             if ack.nil?
@@ -156,40 +165,39 @@ module Sebas
             # 断线/重启后先把待决策审批补回来（提案 §6.1：启动与周期都走 approvals.pending）
             refresh_approvals(pump, state)
 
-            # 原始字节 reader fiber：raw 模式下每按一个键就有字节可读
-            key_events = start_key_reader(stdin)
+            # 输入来源由后端决定：真实终端走 termisu 事件流，注入 IO 走
+            # 自带字节解码器（termisu 的 Parser 绑真实 fd，管道上不可用）
+            key_events = start_key_reader(screen)
             ticker = start_ticker(reconcile_interval)
 
-            draw(stdout, state, viewport.columns, viewport.rows)
+            draw(screen, state, viewport.columns, viewport.rows)
             looping = true
             while looping
-              looping = step(pump, state, key_events, ticker, stdout, viewport)
+              looping = step(pump, state, key_events, ticker, screen, viewport)
             end
             0
           ensure
-            Terminal.leave_raw(raw)
+            # alt-screen 由后端还原：真实终端退到原屏且不动 scrollback，
+            # 无头后端只 flush（绝不写清屏序列）。
+            screen.close
             client.close
-            stdout.print "\e[0m\e[2J\e[H"
-            stdout.flush
           end
         end
 
         # ---- 事件循环 ----
 
-        # stdin 字节 → 键事件；EOF 时 flush 残留序列并送 nil 结束
-        private def start_key_reader(stdin : IO) : Channel(Keys::KeyEvent?)
-          channel = Channel(Keys::KeyEvent?).new(64)
+        # 后端事件流 → 通道；无头后端的 read_event 在 EOF 时返回 nil，真实终端
+        # 后端的 read_event 只返回事件（EOF 由 termisu 关闭时抛错再落到 rescue）
+        private def start_key_reader(screen : Backdrop::Screen) : Channel(Backdrop::ScreenEvent?)
+          channel = Channel(Backdrop::ScreenEvent?).new(64)
           spawn do
-            decoder = Keys::Decoder.new
-            buffer = Bytes.new(256)
             loop do
-              count = stdin.read(buffer)
-              if count.zero?
-                decoder.flush.each { |event| channel.send(event) }
+              event = screen.read_event
+              if event.nil?
                 channel.send(nil)
                 break
               end
-              decoder.feed(buffer[0, count]).each { |event| channel.send(event) }
+              channel.send(event)
             end
           rescue ::Exception
             channel.send(nil)
@@ -212,8 +220,8 @@ module Sebas
         end
 
         # 一轮 select：事件帧 / 键事件 / 周期 tick。返回 false 表示退出。
-        private def step(pump : Pump, state : ConsoleState, keys : Channel(Keys::KeyEvent?),
-                         ticker : Channel(Nil), stdout : IO, viewport : Viewport) : Bool
+        private def step(pump : Pump, state : ConsoleState, keys : Channel(Backdrop::ScreenEvent?),
+                         ticker : Channel(Nil), screen : Backdrop::Screen, viewport : Viewport) : Bool
           select
           when frame = pump.events.receive?
             return false if frame.nil?
@@ -223,24 +231,31 @@ module Sebas
               refresh_sessions(pump, state)
               load_history(pump, state) if state.archived?
             end
-            draw(stdout, state, viewport.columns, viewport.rows)
+            draw(screen, state, viewport.columns, viewport.rows)
             true
           when event = keys.receive?
             return false if event.nil?
-            looping = apply_key(event, pump, state)
-            draw(stdout, state, viewport.columns, viewport.rows) if looping
+            if resize = event.as?(Backdrop::ResizeEvent)
+              # 缩放由后端报上来（termisu 的 SIGWINCH/TIOCGWINSZ，Windows 走
+              # 控制台缓冲区查询），不再每 tick 去问终端要尺寸
+              viewport.resize(resize.columns, resize.rows)
+              draw(screen, state, viewport.columns, viewport.rows)
+              return true
+            end
+            looping = apply_key(event.as(Backdrop::KeyEvent), pump, state)
+            draw(screen, state, viewport.columns, viewport.rows) if looping
             looping
           when ticker.receive
-            viewport.refresh(stdout)
+            viewport.refresh(screen)
             refresh_sessions(pump, state)
             refresh_approvals(pump, state)
             reconcile(pump, state)
-            draw(stdout, state, viewport.columns, viewport.rows)
+            draw(screen, state, viewport.columns, viewport.rows)
             true
           end
         end
 
-        private def apply_key(event : Keys::KeyEvent, pump : Pump, state : ConsoleState) : Bool
+        private def apply_key(event : Backdrop::KeyEvent, pump : Pump, state : ConsoleState) : Bool
           case handle_key(event, state)
           when :quit then false
           when :submit
@@ -449,13 +464,13 @@ module Sebas
 
         # ---- 键位 ----
 
-        private def handle_key(event : Keys::KeyEvent, state : ConsoleState) : Symbol
+        private def handle_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
           # 模态优先（提案 §6.1：审批卡片与输入框焦点竞争，模态时输入框禁用）
           return handle_modal_key(event, state) if state.modal?
-          case event.kind
-          when Keys::Kind::Char
+          case event.key
+          when Backdrop::Key::Char
             handle_char_key(event, state)
-          when Keys::Kind::Enter
+          when Backdrop::Key::Enter
             # 只读会话里按 Enter 必须给出原因（否则用户分不清「没反应」与「被拦住」）；
             # 输入内容不丢弃，切到可写会话后还能继续编辑。
             if state.readonly?
@@ -466,30 +481,30 @@ module Sebas
             else
               :submit
             end
-          when Keys::Kind::Escape, Keys::Kind::CtrlC
+          when Backdrop::Key::Escape, Backdrop::Key::CtrlC
             state.clear_input
             :none
-          when Keys::Kind::Backspace, Keys::Kind::Delete, Keys::Kind::Left,
-               Keys::Kind::Right, Keys::Kind::Home, Keys::Kind::End
-            handle_edit_key(event.kind, state)
+          when Backdrop::Key::Backspace, Backdrop::Key::Delete, Backdrop::Key::Left,
+               Backdrop::Key::Right, Backdrop::Key::Home, Backdrop::Key::End
+            handle_edit_key(event.key, state)
           else
-            handle_view_key(event.kind, state)
+            handle_view_key(event.key, state)
           end
         end
 
         # 模态键位：y 批准 / n 拒绝 / Esc 或 Ctrl-C 稍后决策 / ↑↓ 换一张 / 其余忽略
-        private def handle_modal_key(event : Keys::KeyEvent, state : ConsoleState) : Symbol
-          case event.kind
-          when Keys::Kind::Char
+        private def handle_modal_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
+          case event.key
+          when Backdrop::Key::Char
             handle_modal_char(event.char, state)
-          when Keys::Kind::Escape, Keys::Kind::CtrlC
+          when Backdrop::Key::Escape, Backdrop::Key::CtrlC
             state.dismiss_approval
             state.status = "审批稍后决策"
             :none
-          when Keys::Kind::Up
+          when Backdrop::Key::Up
             state.select_approval(-1)
             :none
-          when Keys::Kind::Down
+          when Backdrop::Key::Down
             state.select_approval(1)
             :none
           else
@@ -506,7 +521,7 @@ module Sebas
           end
         end
 
-        private def handle_char_key(event : Keys::KeyEvent, state : ConsoleState) : Symbol
+        private def handle_char_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
           char = event.char
           return :none if char.nil?
           # 输入框为空时单按 q 退出；只读会话也要能退出（否则 raw 模式下没有别的出口）。
@@ -520,41 +535,41 @@ module Sebas
           :none
         end
 
-        private def handle_edit_key(kind : Keys::Kind, state : ConsoleState) : Symbol
+        private def handle_edit_key(kind : Backdrop::Key, state : ConsoleState) : Symbol
           unless state.input_editable?
             state.status = state.readonly_reason || READONLY_HINT
             return :none
           end
           case kind
-          when Keys::Kind::Backspace then state.backspace
-          when Keys::Kind::Delete    then state.delete_forward
-          when Keys::Kind::Left      then state.move_caret(-1)
-          when Keys::Kind::Right     then state.move_caret(1)
-          when Keys::Kind::Home      then state.caret_home
-          else                            state.caret_end
+          when Backdrop::Key::Backspace then state.backspace
+          when Backdrop::Key::Delete    then state.delete_forward
+          when Backdrop::Key::Left      then state.move_caret(-1)
+          when Backdrop::Key::Right     then state.move_caret(1)
+          when Backdrop::Key::Home      then state.caret_home
+          else                               state.caret_end
           end
           :none
         end
 
-        private def handle_view_key(kind : Keys::Kind, state : ConsoleState) : Symbol
+        private def handle_view_key(kind : Backdrop::Key, state : ConsoleState) : Symbol
           case kind
-          when Keys::Kind::Up       then state.move_selection(-1)
-          when Keys::Kind::Down     then state.move_selection(1)
-          when Keys::Kind::PageUp   then state.scroll_by(PAGE_LINES)
-          when Keys::Kind::PageDown then state.scroll_by(-PAGE_LINES)
-          when Keys::Kind::Tab      then state.toggle_list
-          when Keys::Kind::CtrlE    then state.toggle_events
-          when Keys::Kind::CtrlA
+          when Backdrop::Key::Up       then state.move_selection(-1)
+          when Backdrop::Key::Down     then state.move_selection(1)
+          when Backdrop::Key::PageUp   then state.scroll_by(PAGE_LINES)
+          when Backdrop::Key::PageDown then state.scroll_by(-PAGE_LINES)
+          when Backdrop::Key::Tab      then state.toggle_list
+          when Backdrop::Key::CtrlE    then state.toggle_events
+          when Backdrop::Key::CtrlA
             state.toggle_archived
             state.ensure_visible_selection
             state.status = state.archived_collapsed? ? "归档分区已折叠" : "归档分区已展开"
             return :none
-          when Keys::Kind::CtrlP
+          when Backdrop::Key::CtrlP
             return jump_upstream(state)
           end
           case kind
-          when Keys::Kind::Up, Keys::Kind::Down then :switch_session
-          else                                       :none
+          when Backdrop::Key::Up, Backdrop::Key::Down then :switch_session
+          else                                             :none
           end
         end
 
@@ -606,9 +621,10 @@ module Sebas
 
         # ---- 渲染 ----
 
-        private def draw(stdout : IO, state : ConsoleState, width : Int32, height : Int32) : Nil
-          stdout.print Render.frame(state, width, height)
-          stdout.flush
+        private def draw(screen : Backdrop::Screen, state : ConsoleState,
+                         width : Int32, height : Int32) : Nil
+          rows = Render.lines(state, width, height)
+          screen.draw(rows, Render.cursor_position(state, width, height))
         rescue ::Exception
           nil
         end

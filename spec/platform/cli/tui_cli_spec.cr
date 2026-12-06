@@ -2,6 +2,7 @@ require "spec"
 require "file_utils"
 require "../../../src/sebas"
 require "../../support/gateway_spec_helper"
+require "../../support/tui_screen_helper"
 
 # `sebas tui` 接线（M6.5-WP7 #270）：CLI 按与 gateway 相同的路径上下文解析
 # discovery，把终端交给 TUI::App。spec 用管道模拟终端，走真实 gateway + IPC，
@@ -62,20 +63,21 @@ module Sebas
       reply["ok"].as_bool.should be_true
 
       stdin_reader, stdin_writer = IO.pipe
-      stdout = IO::Memory.new
+      stdout = TuiScreenRecorder.new(columns: 100, rows: 30)
       exit_code = Channel(Int32).new(1)
       spawn do
         exit_code.send(::Sebas::Platform::CLI.run_tui(["--config", config_path.to_s], stdin_reader, stdout))
       end
 
-      wait_for(15.seconds) { stdout.to_s.includes?("Sessions") }.should be_true
-      stdout.to_s.should contain(session)
-      stdout.to_s.should contain("> ")
+      # 无头后端是差量渲染：断言必须基于回放出来的屏面，而不是字节流拼接
+      wait_for(15.seconds) { stdout.current.includes?("Sessions") }.should be_true
+      stdout.current.should contain(session)
+      stdout.current.should contain("> ")
 
       stdin_writer.print("你好 CLI\r")
       stdin_writer.flush
-      wait_for(15.seconds) { stdout.to_s.includes?("[agent] CLI 回复") }.should be_true
-      output = stdout.to_s
+      wait_for(15.seconds) { stdout.seen?("[agent] CLI 回复") }.should be_true
+      output = stdout.current
       output.should contain("[user] 你好 CLI")
       output.should contain("[agent] CLI 回复")
       provider.calls.should eq(1)

@@ -1,4 +1,5 @@
 require "./console_state"
+require "./backdrop/screen"
 
 # TUI 渲染层（M6.5-WP5 #268）：把 ConsoleState 折成一组定宽文本行（纯函数，便于 spec 断言），
 # 再由 frame 包上 ANSI 光标定位序列写回终端。布局见提案 §6.1：
@@ -29,19 +30,6 @@ module Sebas
           rows << status_row(state, width)
           rows = rows.map { |row| pad(truncate(row, width), width) }
           overlay_modal(rows, state, width)
-        end
-
-        # 带 ANSI 的整帧：清屏 + 光标归位 + 逐行定位，最后把光标放回输入行的 caret 处。
-        def frame(state : ConsoleState, width : Int32, height : Int32) : String
-          rendered = lines(state, width, height)
-          row, column = cursor_position(state, width, height)
-          String.build do |io|
-            io << "\e[H\e[2J"
-            rendered.each_with_index do |text, index|
-              io << "\e[" << (index + 1) << ";1H" << text
-            end
-            io << "\e[" << row << ';' << column << 'H'
-          end
         end
 
         # 输入行在整帧中的位置（1 基行列）：行 = 高度 - 2，列 = 提示符宽度 + caret 显示宽度
@@ -249,40 +237,36 @@ module Sebas
           right = left + text_width
           before = String.build do |io|
             used = 0
-            row.each_char do |char|
-              size = char_width(char)
+            row.each_grapheme do |grapheme|
+              size = char_width(grapheme.to_s)
               break if used + size > left
-              io << char
+              io << grapheme
               used += size
             end
           end
           after = String.build do |io|
             used = 0
-            row.each_char do |char|
-              used += char_width(char)
-              io << char if used > right
+            row.each_grapheme do |grapheme|
+              used += char_width(grapheme.to_s)
+              io << grapheme if used > right
             end
           end
           pad(truncate(before + text + after, width), width)
         end
 
-        # ---- 文本宽度与折行（CJK 记 2 列，与仓库文档口径一致）----
+        # ---- 文本宽度与折行 ----
+        #
+        # 宽度口径唯一来源是 `Termisu::UnicodeWidth.grapheme_width`，且必须
+        # **逐字素簇**调用：整串传入会被饱和成 2 列，emoji 变体选择符、组合
+        # 附加符、区域旗帜都会算错（M7.8-WP1 #580）。
 
-        def display_width(text : String) : Int32
-          width = 0
-          text.each_char { |char| width += char_width(char) }
-          width
+        # 单字素簇宽度
+        def char_width(grapheme : String) : Int32
+          Backdrop::Canvas.width_of(grapheme)
         end
 
-        # 双宽（CJK / 全角）码点区间，按 [低, 高] 列出（wcwidth 的常用子集）
-        WIDE_RANGES = [
-          {0x1100, 0x115F}, {0x2E80, 0xA4CF}, {0xAC00, 0xD7A3}, {0xF900, 0xFAFF},
-          {0xFE30, 0xFE6F}, {0xFF00, 0xFF60}, {0xFFE0, 0xFFE6}, {0x20000, 0x3FFFD},
-        ]
-
-        def char_width(char : Char) : Int32
-          code = char.ord
-          WIDE_RANGES.any? { |(low, high)| code >= low && code <= high } ? 2 : 1
+        def display_width(text : String) : Int32
+          Backdrop::Canvas.display_width(text)
         end
 
         def truncate(text : String, width : Int32) : String
@@ -291,10 +275,10 @@ module Sebas
           limit = width - 1 # 留一列给省略号
           builder = String.build do |io|
             used = 0
-            text.each_char do |char|
-              size = char_width(char)
+            text.each_grapheme do |grapheme|
+              size = char_width(grapheme.to_s)
               break if used + size > limit
-              io << char
+              io << grapheme
               used += size
             end
           end
@@ -312,14 +296,14 @@ module Sebas
           rows = Array(String).new
           builder = String::Builder.new
           used = 0
-          text.each_char do |char|
-            size = char_width(char)
+          text.each_grapheme do |grapheme|
+            size = char_width(grapheme.to_s)
             if used + size > width
               rows << builder.to_s
               builder = String::Builder.new
               used = 0
             end
-            builder << char
+            builder << grapheme
             used += size
           end
           rows << builder.to_s

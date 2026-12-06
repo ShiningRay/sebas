@@ -2,6 +2,7 @@ require "spec"
 require "../../../src/platform/cli/gateway"
 require "../../../src/admin/tui/app"
 require "../../support/gateway_spec_helper"
+require "../../support/tui_screen_helper"
 
 # TUI 前端 e2e（M6.5-WP5 #268）：真实 gateway + IPC server + 注入终端 IO。
 # 覆盖三件事，且刻意让两条数据路径互不掩盖：
@@ -44,7 +45,7 @@ end
 def start_tui_app(discovery_path : String, interval : Time::Span, client_timeout : Time::Span,
                   height : Int32 = 24)
   reader, writer = IO.pipe
-  output = IO::Memory.new
+  output = TuiScreenRecorder.new(columns: 100, rows: height + 8)
   result = Channel(Int32).new(1)
   spawn do
     result.send(::Sebas::Admin::TUI::App.run(discovery_path,
@@ -52,6 +53,11 @@ def start_tui_app(discovery_path : String, interval : Time::Span, client_timeout
       reconcile_interval: interval, client_timeout: client_timeout))
   end
   {result, writer, output}
+end
+
+# 当前屏面文本：无头后端只发差量字节，必须回放到虚拟屏幕再断言
+def frame_text(output : TuiScreenRecorder) : String
+  output.current
 end
 
 module Sebas
@@ -76,13 +82,13 @@ module Sebas
       result, input, output = start_tui_app(gateway.ipc.discovery_path.to_s,
         60.seconds, 500.milliseconds)
 
-      wait_for(15.seconds) { output.to_s.includes?("Sessions") && output.to_s.includes?(session) }.should be_true
-      wait_for(15.seconds) { output.to_s.includes?("[user] 历史消息") }.should be_true
+      wait_for(15.seconds) { output.current.includes?("Sessions") && output.current.includes?(session) }.should be_true
+      wait_for(15.seconds) { output.current.includes?("[user] 历史消息") }.should be_true
 
       input.print "你好界面试按键\r"
       input.flush
-      wait_for(15.seconds) { output.to_s.includes?("[user] 你好界面试按键") }.should be_true
-      wait_for(15.seconds) { output.to_s.includes?("[agent] 界面回复") }.should be_true
+      wait_for(15.seconds) { output.current.includes?("[user] 你好界面试按键") }.should be_true
+      wait_for(15.seconds) { output.current.includes?("[agent] 界面回复") }.should be_true
       provider.calls.should eq(1)
 
       # 空闲 2 秒（远大于 500ms 读超时）：仍应存活——读超时不是断开
@@ -112,14 +118,14 @@ module Sebas
 
       result, input, output = start_tui_app(gateway.ipc.discovery_path.to_s,
         60.seconds, 500.milliseconds)
-      wait_for(15.seconds) { output.to_s.includes?("Sessions") }.should be_true
+      wait_for(15.seconds) { output.current.includes?("Sessions") }.should be_true
 
       # ① 批准：模态卡片出现 → y → 等待中的 request 返回 approved
       spawn do
         decisions.send(gateway.approvals.request("memory.save", %({"key":"k1"}), "run-1",
           false, "always", 60))
       end
-      wait_for(15.seconds) { output.to_s.includes?("工具：memory.save") }.should be_true
+      wait_for(15.seconds) { output.current.includes?("工具：memory.save") }.should be_true
       input.print "y"
       input.flush
       select
@@ -130,16 +136,16 @@ module Sebas
       end
       # 回执先显示「已批准」，随后被权威的 approval.decided 事件覆盖成「审批结果：通过」；
       # 两者都证明 approve 帧拿到了响应，而「审批提交失败」= 帧 id 与审批 id 撞车的回归信号。
-      wait_for(10.seconds) { output.to_s.includes?("已批准 memory.save") }.should be_true
-      wait_for(10.seconds) { output.to_s.includes?("审批结果：通过") }.should be_true
-      output.to_s.includes?("审批提交失败").should be_false
+      wait_for(10.seconds) { output.seen?("已批准 memory.save") }.should be_true
+      wait_for(10.seconds) { output.current.includes?("审批结果：通过") }.should be_true
+      output.current.includes?("审批提交失败").should be_false
 
       # ② 拒绝
       spawn do
         decisions.send(gateway.approvals.request("memory.save", %({"key":"k2"}), "run-2",
           false, "always", 60))
       end
-      wait_for(15.seconds) { output.to_s.split("\e[H\e[2J").last.includes?("工具：memory.save") }.should be_true
+      wait_for(15.seconds) { frame_text(output).includes?("工具：memory.save") }.should be_true
       input.print "n"
       input.flush
       select
@@ -169,16 +175,15 @@ module Sebas
 
       result, input, output = start_tui_app(gateway.ipc.discovery_path.to_s,
         200.milliseconds, 5.seconds)
-      wait_for(15.seconds) { output.to_s.includes?("[user] 起点") }.should be_true
+      wait_for(15.seconds) { output.current.includes?("[user] 起点") }.should be_true
 
       gateway.store.db.exec(
         "INSERT INTO transcripts (session_key, role, content, created_at) VALUES (?, ?, ?, ?)",
         session, "agent", "静默补齐", Time.utc.to_rfc3339)
-      wait_for(15.seconds) { output.to_s.includes?("[agent] 静默补齐") }.should be_true
+      wait_for(15.seconds) { output.current.includes?("[agent] 静默补齐") }.should be_true
 
-      # 每次重绘输出整帧；只检查最后一帧，确认补偿后不重复渲染
-      last_frame = output.to_s.split("\e[H\e[2J").last
-      last_frame.scan("[agent] 静默补齐").size.should eq(1)
+      # 无头后端是差量渲染：整屏回放后同一内容只能出现一次，确认补偿没有重复入流
+      output.current.scan("[agent] 静默补齐").size.should eq(1)
 
       input.print "q"
       input.flush
@@ -200,10 +205,10 @@ module Sebas
 
       result, input, output = start_tui_app(gateway.ipc.discovery_path.to_s,
         300.milliseconds, 500.milliseconds)
-      wait_for(15.seconds) { output.to_s.includes?("[user] 归档前的一条") }.should be_true
+      wait_for(15.seconds) { output.current.includes?("[user] 归档前的一条") }.should be_true
       input.print "草稿"
       input.flush
-      wait_for(15.seconds) { output.to_s.includes?("草稿") }.should be_true
+      wait_for(15.seconds) { output.current.includes?("草稿") }.should be_true
 
       # 归档：先把 SQLite 行改成 archived + 归档文件（与 GC 导出的 JSON 同 schema），
       # 再推 `event.session.archived` —— 生产顺序如此（库先归档、事件后到）。
@@ -224,9 +229,9 @@ module Sebas
         "archived_path" => ::JSON::Any.new("archive/tui/operator.json"),
       }))
 
-      wait_for(15.seconds) { output.to_s.includes?("[ARCHIVED]") }.should be_true
-      wait_for(15.seconds) { output.to_s.split("\e[H\e[2J").last.includes?("[agent] 归档文件里的一条") }.should be_true
-      frame = output.to_s.split("\e[H\e[2J").last
+      wait_for(15.seconds) { output.current.includes?("[ARCHIVED]") }.should be_true
+      wait_for(15.seconds) { frame_text(output).includes?("[agent] 归档文件里的一条") }.should be_true
+      frame = frame_text(output)
       # 选中项被归档 → 分区自动展开（否则左栏没有 ▸、↑↓ 也挪不动，#413 核验应修 ②）
       frame.should contain("Archived (1)")
       frame.should contain("main/local/operator")
@@ -236,9 +241,9 @@ module Sebas
       input.print "x"
       input.flush
       wait_for(10.seconds) do
-        output.to_s.split("\e[H\e[2J").last.includes?("只读：归档会话不接受新的输入")
+        frame_text(output).includes?("只读：归档会话不接受新的输入")
       end.should be_true
-      typed_frame = output.to_s.split("\e[H\e[2J").last
+      typed_frame = frame_text(output)
       typed_frame.should contain("草稿")
       typed_frame.should_not contain("草稿x")
 
@@ -247,14 +252,14 @@ module Sebas
       input.print "\u007F"
       input.flush
       sleep 500.milliseconds
-      output.to_s.split("\e[H\e[2J").last.should contain("草稿")
+      frame_text(output).should contain("草稿")
 
       # Enter：只读拦截，发不出去，但输入框内容保留
       input.print "\r"
       input.flush
-      wait_for(10.seconds) { output.to_s.split("\e[H\e[2J").last.includes?("只读：归档会话不接受新的输入") }.should be_true
+      wait_for(10.seconds) { frame_text(output).includes?("只读：归档会话不接受新的输入") }.should be_true
       provider.calls.should eq(0)
-      output.to_s.split("\e[H\e[2J").last.should contain("草稿")
+      frame_text(output).should contain("草稿")
 
       # Ctrl-C 清空输入后 q 才退出（输入框非空时 q 是普通字符，M6.5-WP5 的口径）
       input.print "\u0003"
