@@ -226,10 +226,10 @@ M7.8-WP1（#580）已落地为新口径，本节此后以代码为准：
 
 本节推翻本节前稿「不做 markdown 渲染」的取舍（理由：助手回复本身就是 markdown，字面显示可读性太差）：
 
-- 只覆盖 assistant 角色，其余角色（user / system / tool 输出）保持字面，避免把用户原文当语法解释。
+- 只覆盖 `agent`（assistant）角色，其余角色（user / system / tool 输出）保持字面，避免把用户原文当语法解释。
 - 解析与渲染分离：`Markdown.to_blocks` 是纯函数（标题 / 段落 / 列表 / 围栏代码块 / 行内粗斜体），
   `Markdown.render(blocks, width, prefix, hanging)` 才产出 `Backdrop::Line`，便于单测与宽度断言。
-- 覆盖范围 deliberately 小：表格、任务列表、HTML、引用块一律按字面输出，不引入 GFM parser shard。
+- 覆盖范围刻意收窄：表格、任务列表、HTML、引用块一律按字面输出，不引入 GFM parser shard。
 - 高亮用规则法（关键字 / 字符串 / 注释 / 数字），不引 tokenizer：关键字 Accent、字符串 Approval、
   注释 Muted、数字 Selected；未闭合引号按字面到行尾。
 - 宽字素仍走 `UnicodeWidth.grapheme_width` 逐簇累加；折行按显示列，续行按标记宽度悬挂缩进（`hanging`）。
