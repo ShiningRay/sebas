@@ -7,6 +7,8 @@ require "../support/collaboration_spec_helper"
 require "../../src/tools/executor"
 require "../../src/channels/registry"
 require "../../src/platform/store/store"
+require "../../src/sessions/compaction/compactor"
+require "../../src/sessions/lifecycle/lifecycle"
 
 def m3_tmp_store
   dir = Path[Dir.tempdir, "sebas-m3-spec", Random::Secure.hex(4)]
@@ -215,6 +217,28 @@ module Sebas
 
       recovered = manager.subtasks_of("owner-9")
       recovered.size.should eq(1) # 无新建重复任务
+      store.close
+    end
+
+    # M7.3-WP1（#429）：subagent 会话也要进 sessions 表，管理面才能按
+    # kind=subagent 查到——此前只有 transcripts 行，sessions.list 看不到。
+    it "subagent 会话行落 sessions 表（kind=subagent / agent_id 可查）" do
+      store = m3_tmp_store
+      registry = ::Sebas::Agents::AgentRegistry.new(m3_agents_dir)
+      sessions_dir = Path[Dir.tempdir, "sebas-m3-spec", "sessions-#{Random::Secure.hex(4)}"]
+      lifecycle = ::Sebas::Sessions::Lifecycle::Store.new(store, sessions_dir)
+      manager = ::Sebas::Agents::SubagentManager.new(store, registry,
+        -> { ::Sebas::Tools::ToolResult.success("done") })
+      manager.lifecycle = lifecycle
+
+      manager.spawn_subtask("owner-1", "sub-life", "agent-1", "do it", "sess")
+      wait_for { store.task_status?("sub:sub-life") == "done" }.should be_true
+
+      key = ::Sebas::Agents.session_key("agent-1", "internal", "subagent", "sub-life")
+      row = store.session_query_row(key).should_not be_nil
+      row.kind.should eq("subagent")
+      row.agent_id.should eq("agent-1")
+      row.status.should eq("active")
       store.close
     end
   end

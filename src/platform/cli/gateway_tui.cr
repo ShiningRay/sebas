@@ -1,6 +1,7 @@
 require "json"
 require "./gateway_dispatch"
 require "../../channels/tui/bridge"
+require "../../agents/agent_admin"
 require "../../log"
 
 module Sebas
@@ -19,6 +20,17 @@ module Sebas
       # 唯一) 冻结 event_id/session_key/peer/content；session_inputs.event_id 唯一
       # 约束在调度面二次去重。
       module GatewayTui
+        # agent 写命令装配（#429 · tui-agent-view.md §4.2/§4.3）：agents.create /
+        # agents.update 的配置写路径与 agents 目录共用 registry 根；无配置路径
+        # （嵌入式 / 未传 --config）时保持未装配，命令返回可读的「未装配」错误而
+        # 不是静默失败。放在 TUI 接线里是因为左栏 Agents 视图是它的消费者。
+        private def wire_agent_admin : Nil
+          registry = @agent_registry
+          return if registry.nil?
+          return if @config_path.empty?
+          @ipc.agent_admin = Agents::AgentAdmin.new(registry, @store, @config_path, &->trigger_reload)
+        end
+
         Log = Sebas::Log.for("gateway.tui")
 
         TUI_CHANNEL          = "tui"

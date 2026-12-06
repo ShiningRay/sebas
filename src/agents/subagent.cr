@@ -3,6 +3,7 @@ require "../agents/agents"
 require "../platform/store/store"
 require "./pool"
 require "../log"
+require "../sessions/lifecycle/lifecycle"
 
 # subagent（M3-WP3，design.md §8.2/§8.3，Pi ownership 模式）：
 # 被拥有的会话/任务（owner_task_id 找回——store tasks 列 day one 就位）；
@@ -17,6 +18,11 @@ module Sebas
 
       getter semaphore : Semaphore
       getter max_concurrent : Int32
+
+      # 会话生命周期（#429）：子任务会话键此前只写转录、不写 sessions 行，
+      # 管理面按 status/agent 维度查不到它们。装配方可选注入（未注入时跳过，
+      # 与 fork executor 的 lifecycle 同口径：touch 失败只 warn 不阻断派发）。
+      property lifecycle : ::Sebas::Sessions::Lifecycle::Store? = nil
 
       def initialize(@store : ::Sebas::Platform::Store::Store,
                      @registry : AgentRegistry,
@@ -44,6 +50,7 @@ module Sebas
             ::Sebas::Agents.session_key(agent_id, "internal", "subagent", subtask_key),
             "user", prompt
           )
+          touch_session(agent_id, subtask_key)
         end
 
         spawn(name: "sebas-subtask:#{task_id}") do
@@ -56,6 +63,8 @@ module Sebas
                 ::Sebas::Agents.session_key(agent_id, "internal", "subagent", subtask_key),
                 "agent", result.output
               )
+              # 回写也刷新 last_active_at：列表按活跃倒序，子任务结论也算活跃
+              touch_session(agent_id, subtask_key)
             else
               @store.fail_task(task_id, result.error)
             end
@@ -66,6 +75,17 @@ module Sebas
           end
         end
         task_id
+      end
+
+      # sessions 行 touch（kind=subagent，与 Platform::Store::SessionKey 的
+      # channel 段映射一致）；lifecycle 未装配时跳过，异常只 warn。
+      private def touch_session(agent_id : String, subtask_key : String) : Nil
+        store = @lifecycle
+        return unless store
+        store.touch(::Sebas::Agents.session_key(agent_id, "internal", "subagent", subtask_key),
+          agent_id, "subagent")
+      rescue ex : ::Exception
+        Log.warn(exception: ex) { "subagent session touch skipped (agent=#{agent_id}, key=#{subtask_key})" }
       end
 
       # 找回：owner 的全部子任务（崩溃恢复口径——ownerTaskId 锚点）

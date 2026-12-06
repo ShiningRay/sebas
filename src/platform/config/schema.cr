@@ -140,6 +140,10 @@ module Sebas
         getter fallbacks : Array(ModelRefConfig) = [] of ModelRefConfig
         getter retry : RetryConfig = RetryConfig.new
         getter persona_file : String?
+        # 管理面展示名（M7.3-WP1 #429，提案 tui-agent-view.md §4.3）：纯展示元数据，
+        # 不参与路由/会话键；agents.create / agents.update 可写，缺省为空（TUI
+        # 回退显示 agent id）。
+        getter display_name : String?
         getter api_key : String? # 遗留过渡（#214：新配置用 providers.<p>.api_key）；运行期即时抹除（迁 vault），见 Gateway#migrate_secrets
         # 迁移抹除入口（M4.2-WP4）：Gateway#migrate_secrets 把明文写入 vault
         # 后经此置 nil——配置树不留明文凭据（Q6 裁断：不留 M4.4）。

@@ -132,4 +132,77 @@ module Sebas
       end
     end
   end
+
+  # #429（M7.3-WP1）：sessions 表成为唯一事实源后，agent_id 维度过滤、
+  # 隐式补入行的键解析，以及「有转录无会话行」的 v14 回填。
+  describe "会话迁移与键解析（#429）" do
+    it "agent_id 包含集与排除集过滤 sessions 行" do
+      store = session_query_fixture
+      begin
+        store.session_query_rows(agent_ids: %w[main]).map(&.session_key).size.should eq(5)
+        store.session_query_rows(agent_ids: %w[ghost]).should be_empty
+        store.session_query_rows(excluded_agent_ids: %w[main]).should be_empty
+      ensure
+        store.close
+      end
+    end
+
+    it "隐式补入行的 agent_id/kind 由会话键解析（subagent / collaboration / unknown）" do
+      store = session_query_fixture
+      begin
+        store.append_transcript("agent:worker:mail:subagent:sub1", "user", "hi")
+        store.append_transcript("agent:worker:internal:collaboration:main", "user", "hi")
+        store.append_transcript("legacy-no-agent-prefix", "user", "hi")
+
+        agent_keys = store.session_query_rows(agent_ids: %w[worker]).map(&.session_key)
+        agent_keys.should contain("agent:worker:mail:subagent:sub1")
+        agent_keys.should contain("agent:worker:internal:collaboration:main")
+        agent_keys.should_not contain("legacy-no-agent-prefix")
+
+        store.session_query_rows(kinds: %w[subagent]).map(&.session_key)
+          .should eq(["agent:worker:mail:subagent:sub1"])
+        store.session_query_rows(kinds: %w[collaboration]).map(&.session_key)
+          .should eq(["agent:worker:internal:collaboration:main"])
+        store.session_query_rows(agent_ids: %w[unknown]).map(&.session_key)
+          .should contain("legacy-no-agent-prefix")
+      ensure
+        store.close
+      end
+    end
+
+    it "backfill_session_rows 回填缺失会话行、unknown 占位并幂等" do
+      store = session_query_fixture
+      begin
+        store.append_transcript("agent:worker:mail:subagent:sub1", "user", "hi")
+        store.append_transcript("no-prefix-key", "user", "hi")
+
+        first = store.backfill_session_rows
+        first.inserted.should eq(2)
+        first.unparsable.should eq(1)
+
+        backfilled = store.session_query_row("agent:worker:mail:subagent:sub1").should_not be_nil
+        backfilled.agent_id.should eq("worker")
+        backfilled.kind.should eq("subagent")
+        legacy = store.session_query_row("no-prefix-key") || raise "missing legacy row"
+        legacy.agent_id.should eq("unknown")
+
+        store.backfill_session_rows.inserted.should eq(0)
+      ensure
+        store.close
+      end
+    end
+
+    it "v14 迁移建立 idx_sessions_agent" do
+      store = session_query_fixture
+      begin
+        names = [] of String
+        store.db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'sessions'") do |result_set|
+          result_set.each { names << result_set.read(String) }
+        end
+        names.should contain("idx_sessions_agent")
+      ensure
+        store.close
+      end
+    end
+  end
 end

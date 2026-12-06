@@ -248,6 +248,9 @@ module Sebas
             io.puts(tui_dispatch(frame))
           when "agents.list"
             io.puts(ok_response(frame.id, {"agents" => JSON::Any.new(agents_list_entries)}))
+          when "agents.create", "agents.update"
+            # 写命令（#429）：token 认证与 agents.* 其它写命令同口径
+            io.puts(authenticated_response(io, frame) { agent_admin_dispatch(frame) })
           when "sessions.read"
             io.puts(sessions_read_response(frame))
           when "events.subscribe"
@@ -287,6 +290,11 @@ module Sebas
         setter lifecycle_store
         getter lifecycle_store : ::Sebas::Sessions::Lifecycle::Store?
 
+        # agent 写命令接线（#429）：agents.create / agents.update 的处理体。
+        # 事件在 handler 返回之后发布（AgentAdmin 已释放写锁并落账），
+        # 符合契约「提交后发布」。
+        setter agent_admin : ::Sebas::Agents::AgentAdmin?
+
         # 模板注册表接线（M4.4-WP4）：templates.clone/list 命令的处理体。
         setter template_registry
         setter scheduling_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
@@ -306,9 +314,11 @@ module Sebas
           ids.map do |id|
             agent = config.agents[id]
             JSON::Any.new({
-              "id"       => JSON::Any.new(id),
-              "category" => JSON::Any.new(agent.category),
-              "tags"     => JSON::Any.new(agent.tags.map { |tag| JSON::Any.new(tag) }),
+              "id"           => JSON::Any.new(id),
+              "display_name" => JSON::Any.new(agent.display_name),
+              "model"        => JSON::Any.new(agent.model),
+              "category"     => JSON::Any.new(agent.category),
+              "tags"         => JSON::Any.new(agent.tags.map { |tag| JSON::Any.new(tag) }),
             } of String => JSON::Any)
           end
         end

@@ -26,7 +26,10 @@ module Sebas
           receipt = scheduling.admit(envelope)
           if receipt.status == "accepted"
             begin
-              @lifecycle_store.touch(delivery.session_key, delivery.to_agent, "user")
+              # kind=collaboration（#429）：会话键 channel 段即 collaboration，
+              # 词表与 Platform::Store::SessionKey 的映射保持一致，管理面
+              # 才能按 kind 过滤协作直投会话。
+              @lifecycle_store.touch(delivery.session_key, delivery.to_agent, "collaboration")
             rescue ex
               # touch 失败不改 admission 结果（事件已受理；仅元数据缺失）
               Log.warn(exception: ex) { "collaboration lifecycle touch failed (delivery=#{delivery.delivery_id})" }

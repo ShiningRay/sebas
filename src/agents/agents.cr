@@ -55,6 +55,9 @@ module Sebas
       @agents = Hash(String, AgentInstance).new
       @mutex = Mutex.new
 
+      # agents_root（#429 管理面写路径复用：临时目录/<id> 的发布基座）
+      getter root : Path
+
       def initialize(agents_root : String | Path)
         @root = Path[agents_root]
         FileUtils.mkdir_p(@root) unless Dir.exists?(@root)
