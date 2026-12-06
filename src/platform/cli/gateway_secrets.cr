@@ -173,10 +173,18 @@ module Sebas
         # + 记录解析键。热更新路径（apply_config）同样走此收敛——provider 级
         # 密钥轮换在此刷新 @provider_secrets，随后 apply_config 重建全部引用
         # agent 的 provider 实例（下个 turn 生效）。
+        #
+        # #223：未展开的环境占位符（配置里残留 `${VAR}`）绝不可入 vault——
+        # loader 已改为拒启，这里再拦一层兜底，防止其他调用方绕过 loader。
         def migrate_secrets(config : Config::Config) : Nil
           config.providers.each do |name, pcfg|
             key = pcfg.api_key
             if key
+              if placeholder_secret?(key)
+                Log.error { "refusing to migrate unresolved placeholder to vault for provider #{name}" }
+                pcfg.api_key = nil
+                next
+              end
               vault.set("provider", name, "api_key", key)
               @provider_secrets[name] = key
               pcfg.api_key = nil # 配置树抹除明文（setter）
@@ -191,6 +199,11 @@ module Sebas
             @agent_instances[name] = agent
             key = agent.api_key
             if key
+              if placeholder_secret?(key)
+                Log.error { "refusing to migrate unresolved placeholder to vault for agent #{name}" }
+                agent.api_key = nil
+                next
+              end
               vault.set("agent", name, "api_key", key)
               @agent_keys[name] = key
               agent.api_key = nil # 配置树抹除明文（setter）
@@ -201,6 +214,40 @@ module Sebas
               restored = vault.get("agent", name, "api_key")
               @agent_keys[name] = restored if restored
             end
+          end
+        end
+
+        # 未展开占位符识别：整串形如 `${VAR}` / `$VAR`（含被引号包裹）。
+        PLACEHOLDER_SECRET = /\A["']?\$[A-Za-z_][A-Za-z0-9_]*["']?\z|\A["']?\$\{[A-Za-z_][A-Za-z0-9_]*\}["']?\z/
+
+        private def placeholder_secret?(value : String) : Bool
+          value.strip.matches?(PLACEHOLDER_SECRET)
+        end
+
+        # 启动清理（#223）：历史 vault 里可能存着 `"${LLM_API_KEY}"` 这样的字面量
+        # （旧 loader 不拦未展开占位符，直接迁移进了 vault）。这些条目永远无法
+        # 通过 provider 认证，留着只会在「配置无明文密钥」时被当成真密钥恢复。
+        # provider/agent 两个命名空间都扫：不打印值，只报键名。
+        def purge_placeholder_secrets : Nil
+          purged = [] of String
+          @config.providers.each_key do |name|
+            if value = vault.get("provider", name, "api_key")
+              if placeholder_secret?(value)
+                vault.delete("provider", name, "api_key")
+                purged << "provider #{name}"
+              end
+            end
+          end
+          @config.agents.each_key do |name|
+            if value = vault.get("agent", name, "api_key")
+              if placeholder_secret?(value)
+                vault.delete("agent", name, "api_key")
+                purged << "agent #{name}"
+              end
+            end
+          end
+          unless purged.empty?
+            Log.warn { "purged unresolved placeholder secret(s) from vault: #{purged.join(", ")} (set the real value in the environment or .env)" }
           end
         end
       end

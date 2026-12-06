@@ -159,4 +159,86 @@ module Sebas
       end
     end
   end
+
+  describe "config hot reload: .env 同管线（#223）" do
+    it "改 .env 触发生效；删除被引用的键整体保旧；不再引用后退回 shell 值" do
+      dir = reload_tmp_dir("env-swap")
+      path = dir / "config.yaml"
+      env_path = dir / ".env"
+      key = "SEBAS_RELOAD_SPEC_KEY_#{Random::Secure.hex(4).upcase}"
+      shell_key = "SEBAS_RELOAD_SPEC_SHELL_#{Random::Secure.hex(4).upcase}"
+      ENV[shell_key] = "shell-value"
+      ENV.delete(key) if ENV.has_key?(key)
+      begin
+        File.write(env_path, "#{key}=v1\n")
+        File.write(path, <<-YAML)
+          providers:
+            relay:
+              api_key: ${#{key}}
+              base_url: https://relay.example.com/v1
+          agents:
+            main: { provider: relay, model: fake/chat }
+          YAML
+        overlay = ::Sebas::Platform::Config::Env::Overlay.new
+        loaded = ::Sebas::Platform::Config::Env.parse_file(env_path)
+        loaded.should_not be_nil
+        overlay.load(loaded.try(&.entries) || {} of String => String)
+        manager = ::Sebas::Platform::Config::ReloadManager.new(path.to_s, env_file: env_path.to_s,
+          env_overlay: overlay) { |_| ::Sebas::Platform::Config::ApplyOutcome.new([] of String, [] of String) }
+        manager.reload_from_file.accepted.should be_true
+        ::Sebas::Platform::Config::CURRENT.get.providers["relay"].api_key.should eq("v1")
+
+        # 改值不换键名
+        File.write(env_path, "#{key}=v2\n")
+        manager.reload_from_file.accepted.should be_true
+        ::Sebas::Platform::Config::CURRENT.get.providers["relay"].api_key.should eq("v2")
+        ENV[key].should eq("v2")
+
+        # 删除键：配置仍引用 → 校验失败，整体保旧（ENV 与配置都不动）
+        File.write(env_path, "")
+        failed = manager.reload_from_file
+        failed.accepted.should be_false
+        failed.errors.join("\n").should contain(key)
+        ENV[key].should eq("v2")
+        ::Sebas::Platform::Config::CURRENT.get.providers["relay"].api_key.should eq("v2")
+
+        # 配置不再引用该键后，删除键生效：ENV 里由 .env 注入的值被撤销
+        File.write(path, <<-YAML)
+          providers:
+            relay:
+              api_key: sk-fixed
+              base_url: https://relay.example.com/v1
+          agents:
+            main: { provider: relay, model: fake/chat }
+          YAML
+        manager.reload_from_file.accepted.should be_true
+        ENV.has_key?(key).should be_false
+        ENV[shell_key].should eq("shell-value")
+      ensure
+        ENV.delete(key) if ENV.has_key?(key)
+        ENV.delete(shell_key) if ENV.has_key?(shell_key)
+        FileUtils.rm_rf(dir)
+      end
+    end
+
+    it "坏 .env（语法错）拒载并保旧，报错含行号" do
+      dir = reload_tmp_dir("env-broken")
+      path = dir / "config.yaml"
+      env_path = dir / ".env"
+      File.write(path, BASE_YAML)
+      File.write(env_path, "OK=1\n")
+      overlay = ::Sebas::Platform::Config::Env::Overlay.new
+      manager = ::Sebas::Platform::Config::ReloadManager.new(path.to_s, env_file: env_path.to_s,
+        env_overlay: overlay) { |_| ::Sebas::Platform::Config::ApplyOutcome.new([] of String, [] of String) }
+      manager.reload_from_file.accepted.should be_true
+      before = ::Sebas::Platform::Config::CURRENT.get.agents.keys.join(",")
+
+      File.write(env_path, "OK=1\nNOT A PAIR\n")
+      result = manager.reload_from_file
+      result.accepted.should be_false
+      result.errors.join("\n").should contain("line 2")
+      ::Sebas::Platform::Config::CURRENT.get.agents.keys.join(",").should eq(before)
+      FileUtils.rm_rf(dir)
+    end
+  end
 end

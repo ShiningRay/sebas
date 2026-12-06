@@ -356,6 +356,51 @@ module Sebas
         gateway.shutdown
       end
 
+      it "历史 vault 里的未展开占位符在启动时被清除（#223）" do
+        dir = gateway_tmp_dir("provider-placeholder-purge")
+        yaml = <<-YAML
+          providers:
+            deepseek:
+              api_key: sk-real
+              base_url: https://api.deepseek.com
+          agents:
+            main: { provider: deepseek, model: deepseek-chat }
+          YAML
+        config = ::Sebas::Platform::Config::Loader.from_content(yaml)
+        # 预置历史密文：直接写入 placeholder，模拟旧版本迁移结果
+        pre = ::Sebas::Platform::Keys::EncryptedFileVault.open(dir / "secrets.vault", nil)
+        pre.set("provider", "deepseek", "api_key", "${LLM_API_KEY}")
+        pre.set("agent", "main", "api_key", "$LLM_API_KEY")
+
+        gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) do |_agent, _key|
+          ::Sebas::Providers::FakeProvider.new("fake", ["ok"])
+        end
+        # 配置里有真 key，迁移覆盖了 provider 条目；agent 条目无明文，被清除
+        gateway.vault.get("provider", "deepseek", "api_key").should eq("sk-real")
+        gateway.vault.get("agent", "main", "api_key").should be_nil
+        gateway.shutdown
+      end
+
+      it "未展开占位符不经 vault 迁移，也不会被当成密钥恢复（#223）" do
+        dir = gateway_tmp_dir("provider-placeholder-guard")
+        yaml = <<-YAML
+          providers:
+            deepseek:
+              api_key: ${LLM_API_KEY}
+              base_url: https://api.deepseek.com
+          agents:
+            main: { provider: deepseek, model: deepseek-chat }
+          YAML
+        # loader 现在会在缺变量时拒启；这里直接构造 config 绕过 loader（值保持
+        # 字面量），验证装配层兜底不会把占位符写进 vault。不改进程 ENV。
+        raw_config = ::Sebas::Platform::Config::Config.from_yaml(yaml)
+        gateway = ::Sebas::Platform::CLI::Gateway.new(raw_config, dir) do |_agent, _key|
+          ::Sebas::Providers::FakeProvider.new("fake", ["ok"])
+        end
+        gateway.vault.get("provider", "deepseek", "api_key").should be_nil
+        gateway.shutdown
+      end
+
       it "旧式主模型前缀下，省略 provider 的备用继承主 provider 与 key" do
         dir = gateway_tmp_dir("provider-legacy-resilient-fallback")
         yaml = <<-YAML

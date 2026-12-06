@@ -96,7 +96,11 @@ Windows. Download the archive for your platform, extract it, and run `sebas`.
 cp examples/config.example.yaml config.yaml
 mkdir -p agents/main && printf '# main\n\nYou are my personal assistant.\n' > agents/main/SOUL.md
 
-# 2. Export the values referenced by ${...} in the config
+# 2. Export the values referenced by ${...} in the config, or put them in <home>/.env
+#    (loaded automatically at startup; hot-reloaded together with config.yaml).
+#    When <home>/.env does not exist, the .env next to the config file is used.
+#    Process environment wins over .env; --env-file PATH overrides the location,
+#    --no-env-file disables it. Unresolved references refuse startup.
 export MAIL_USER=you@example.com
 export MAIL_PASSWORD=...
 export LLM_API_KEY=...
@@ -180,11 +184,14 @@ gateway:
   data_dir: data
 ```
 
-Secrets are never stored in the config file: `${VAR}` is expanded from the environment,
-and provider credentials are served from the encrypted vault (one key per provider,
-rotated via hot reload for every referencing agent). The legacy per-agent
-`agents.<name>.api_key` + `<provider>/<model>` form still loads with a readable
-migration hint logged at startup.
+Secrets are never stored in the config file: `${VAR}` is expanded from the process environment,
+and from `<home>/.env` (override the location with `--env-file` or `SEBAS_ENV_FILE`, disable with
+`--no-env-file`; the process environment wins; if `<home>/.env` is missing, the `.env` next to the
+config file is used). A reference that cannot be resolved refuses
+startup instead of sending the literal placeholder. Provider credentials are then served from
+the encrypted vault (one key per provider, rotated via hot reload for every referencing agent).
+The legacy per-agent `agents.<name>.api_key` + `<provider>/<model>` form still loads with a
+readable migration hint logged at startup.
 
 Provider calls retry transient HTTP/rate-limit/network failures with bounded jittered
 backoff. Set `agents.<name>.fallbacks` for ordered same-provider or cross-provider model

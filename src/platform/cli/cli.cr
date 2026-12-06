@@ -2,6 +2,7 @@
 require "log/setup"
 require "../config/paths"
 require "../config/loader"
+require "../config/env"
 require "../../agents/pool"
 require "../../admin/tui/app"
 require "../../routing/binding"
@@ -60,6 +61,46 @@ module Sebas
         ::Log.setup_from_env(default_sources: DEFAULT_LOG_SOURCES, default_level: :info, backend: backend)
       end
 
+      # #223：`gateway` / `tui` / `plugin` 三处共用——读 `.env` 并注入进程 ENV。
+      # 坏文件拒启（返回 false），错误由调用方保持原样（带行号，不含值）。
+      private def load_env_file(path : Path?) : Bool
+        Config::Env.load_path(path)
+        true
+      rescue ex : Config::ConfigError
+        Log.error { ex.message.to_s }
+        false
+      end
+
+      # `sebas tui` 的路径上下文 + 配置加载（#223：含 `.env`）。返回 nil
+      # 表示已打印可读错误、调用方直接返回退出码 1。
+      private def resolve_tui_context(explicit_config : String?) : {Config::PathContext, Config::Config}?
+        ctx =
+          begin
+            Config::PathContext.resolve(explicit_config, cwd: Path[Dir.current])
+          rescue ex : Config::ConfigError
+            Log.error { ex.message.to_s }
+            return
+          end
+
+        # TUI 本身不用密钥，但配置里 `${VAR}` 的展开与未展开守卫必须与
+        # gateway 同口径，否则「gateway 能起、tui 报 unresolved」会误导排障。
+        return unless load_env_file(ctx.env_file)
+
+        unless File.exists?(ctx.config_path)
+          Log.error { "config not found: #{ctx.config_path}" }
+          return
+        end
+
+        config =
+          begin
+            Config::Loader.load(ctx.config_path, config_dir: ctx.config_dir)
+          rescue ex : Config::ConfigError
+            Log.error { "config rejected: #{ex.message}" }
+            return
+          end
+        {ctx, config}
+      end
+
       # 对话式 TUI（M6.5-WP7 #270）：按与 gateway 相同的路径上下文解析
       # discovery，保证 `sebas tui` 连的就是本机正在跑的那个 gateway。
       # 未启动 gateway 时明确报错而不是静默等一个不存在的 socket。
@@ -73,26 +114,9 @@ module Sebas
             return 1
           end
 
-        ctx =
-          begin
-            Config::PathContext.resolve(explicit_config, cwd: Path[Dir.current])
-          rescue ex : Config::ConfigError
-            Log.error { ex.message.to_s }
-            return 1
-          end
-
-        unless File.exists?(ctx.config_path)
-          Log.error { "config not found: #{ctx.config_path}" }
-          return 1
-        end
-
-        config =
-          begin
-            Config::Loader.load(ctx.config_path, config_dir: ctx.config_dir)
-          rescue ex : Config::ConfigError
-            Log.error { "config rejected: #{ex.message}" }
-            return 1
-          end
+        resolved = resolve_tui_context(explicit_config)
+        return 1 unless resolved
+        ctx, config = resolved
         data_dir = ctx.with_data_dir(config.gateway.data_dir).data_dir
         discovery_path = data_dir / "ipc" / "discovery.json"
         unless File.exists?(discovery_path)
@@ -142,22 +166,37 @@ module Sebas
       # 常驻网关（M0-WP8 装配；M5.0-WP3 路径上下文）：先构造路径上下文（home/
       # 配置文件/数据目录，sebas-home.md §2），再 fail-fast 缺配置 → 加载（配置
       # 目录作相对资源校验基准）→ 数据目录补全与告警 → Gateway 装配。
+      # #223：`.env` 在配置加载前注入（默认 `<home>/.env`；`--env-file` 覆盖，
+      # `--no-env-file` 关闭），热更新时与 config.yaml 同管线。
       private def run_gateway(args : Array(String)) : Int32
-        explicit_config =
+        explicit_config, explicit_env_file, no_env_file =
           begin
-            arg_value(args, "--config", "-c")
+            {arg_value(args, "--config", "-c"), arg_value(args, "--env-file"), args.includes?("--no-env-file")}
           rescue ex : ArgumentError
             Log.error { ex.message.to_s }
             return 1
           end
+        if no_env_file && explicit_env_file
+          Log.error { "--env-file and --no-env-file are mutually exclusive" }
+          return 1
+        end
 
         ctx =
           begin
-            Config::PathContext.resolve(explicit_config, cwd: Path[Dir.current])
+            Config::PathContext.resolve(explicit_config, cwd: Path[Dir.current], env_file: explicit_env_file)
           rescue ex : Config::ConfigError
             Log.error { ex.message.to_s } # 空白 SEBAS_HOME 等解析期错误：拒启，不回退
             return 1
           end
+
+        env_overlay, env_warnings =
+          begin
+            Config::Env.load_path(no_env_file ? nil : ctx.env_file)
+          rescue ex : Config::ConfigError
+            Log.error { ex.message.to_s }
+            return 1
+          end
+        env_warnings.each { |warning| Log.warn { warning } }
 
         unless File.exists?(ctx.config_path)
           Log.error { "config not found: #{ctx.config_path}" }
@@ -166,7 +205,9 @@ module Sebas
         config = Config::Loader.load(ctx.config_path, config_dir: ctx.config_dir)
         ctx = ctx.with_data_dir(config.gateway.data_dir)
         ctx.warnings.each { |warning| Log.warn { warning } } # 旧布局回退 / POSIX 权限过宽
-        gateway = Gateway.new(config, ctx.data_dir, ctx.config_path.to_s, resilient_providers: true) do |agent, api_key|
+        effective_env_file = no_env_file ? nil : ctx.env_file.try(&.to_s)
+        gateway = Gateway.new(config, ctx.data_dir, ctx.config_path.to_s, resilient_providers: true,
+          env_file: effective_env_file, env_overlay: env_overlay) do |agent, api_key|
           GatewaySecrets.default_provider(agent, api_key)
         end
         gateway.run
@@ -214,7 +255,8 @@ module Sebas
         puts "Usage:"
         puts "  sebas help                          Show this help"
         puts "  sebas version                       Show version"
-        puts "  sebas gateway [--config config.yaml]  Run the resident gateway (-c is an alias)"
+        puts "  sebas gateway [--config config.yaml] [--env-file PATH | --no-env-file]"
+        puts "                                      Run the resident gateway (-c is an alias)"
         puts "  sebas tui [--config config.yaml] [--peer <peer>]  Open the conversational TUI (peer defaults to operator)"
         puts "  sebas plugin <subcommand>           Plugin lifecycle (help: sebas plugin)"
         puts "  sebas crashwrite <store-path>       Crash-drill writer (test aid)"
@@ -222,6 +264,11 @@ module Sebas
         puts "Home root: default ~/.sebas, overridden by SEBAS_HOME; default config <home>/config.yaml."
         puts "With no --config and no <home>/config.yaml, a legacy ./config.yaml in the startup"
         puts "directory is read with a migration warning (one-version fallback)."
+        puts
+        puts "Environment file: ${VAR} references in the config are expanded from the process"
+        puts "environment first, then from <home>/.env (override with --env-file PATH or"
+        puts "SEBAS_ENV_FILE; disable with --no-env-file). Unresolved references refuse startup."
+        puts "Editing .env hot-reloads the same way as config.yaml."
       end
     end
   end

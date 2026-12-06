@@ -40,9 +40,23 @@ module Sebas
         end
 
         # 纯函数入口（热更新管线复用）：内容 → typed Config → validate
-        def from_content(raw : String, config_dir : Path? = nil) : Config
-          config = Config.from_yaml(expand_env_vars(raw))
+        # env_lookup：可选的环境查询（热更新用「真实 ENV + 候选 .env」解析，
+        # 不提前写进程 ENV）；缺省读进程 ENV。
+        def from_content(raw : String, config_dir : Path? = nil,
+                         env_lookup : Proc(String, String?)? = nil) : Config
+          expanded, missing = expand_env_vars_with_missing(raw, env_lookup)
+          config = Config.from_yaml(expanded)
           errors = validate(config, config_dir)
+          # 未展开的占位符守卫（2026-12-06）：缺环境变量时原样保留是既有语义，
+          # 但把 `${LLM_API_KEY}` 当密钥发出去只会得到 401，且会被 vault 迁移
+          # 永久存成密文。这里 fail-closed 并在错误里点名变量，值不打印。
+          # 只看 YAML 解析后的值：注释里的 `${ENV}` 示例不应拦截启动（实测
+          # examples/config.example.yaml 的注释就触发过误报）。
+          missing = missing.select { |key| unresolved_value_in?(expanded, key) }
+          unless missing.empty?
+            errors << "unresolved environment reference(s): #{missing.join(", ")} " \
+                      "(set them in the process environment or in the .env file; placeholder values are never sent to providers)"
+          end
           raise ValidationError.new(errors) unless errors.empty?
           # 旧配置迁移指引（#214：不静默失败——加载可用，但逐条告知新形状）
           migration_hints(config).each { |hint| Log.warn { "migration hint: #{hint}" } }
@@ -51,14 +65,49 @@ module Sebas
           raise ConfigError.new("invalid YAML: #{ex.message}")
         end
 
+        # 该键是否真的残留在配置**值**里（而非只出现在 YAML 注释）。解析成 AST
+        # 后遍历标量：注释不进 AST，天然排除；`$VAR` 带词边界，避免 `$FOO`
+        # 误命中 `$FOOBAR`。只在 missing 非空时调用，正常启动无额外开销。
+        private def unresolved_value_in?(yaml : String, key : String) : Bool
+          pattern = /\$\{#{key}\}|\$#{key}(?![A-Z0-9_])/
+          contains_reference?(YAML.parse(yaml), pattern)
+        end
+
+        private def contains_reference?(node : YAML::Any, pattern : Regex) : Bool
+          case value = node.raw
+          when String
+            value.matches?(pattern)
+          when Array
+            node.as_a.any? { |item| contains_reference?(item, pattern) }
+          when Hash
+            node.as_h.any? { |k, v| contains_reference?(k, pattern) || contains_reference?(v, pattern) }
+          else
+            false
+          end
+        end
+
         # 环境变量展开：${VAR} 与 $VAR（autobot loader.cr:152-166 同款）
         def expand_env_vars(content : String) : String
+          expand_env_vars_with_missing(content).first
+        end
+
+        # 与 expand_env_vars 同一规则，另返回「查不到值、按原文保留」的键名。
+        # 键名按出现顺序去重；不返回值（密钥不进报错与日志）。
+        def expand_env_vars_with_missing(content : String,
+                                         env_lookup : Proc(String, String?)? = nil) : {String, Array(String)}
+          missing = [] of String
+          lookup = ->(key : String) do
+            value = env_lookup ? env_lookup.call(key) : ENV[key]?
+            missing << key if value.nil?
+            value
+          end
           expand_braced = content.gsub(/\$\{([A-Z_][A-Z0-9_]*)\}/) do |whole, match|
-            ENV[match[1]]? || whole
+            lookup.call(match[1]) || whole
           end
-          expand_braced.gsub(/\$([A-Z_][A-Z0-9_]*)/) do |whole, match|
-            ENV[match[1]]? || whole
+          expanded = expand_braced.gsub(/\$([A-Z_][A-Z0-9_]*)/) do |whole, match|
+            lookup.call(match[1]) || whole
           end
+          {expanded, missing.uniq}
         end
 
         # 校验器（纯函数）：返回错误列表，空数组=合法。
