@@ -32,6 +32,47 @@ module Sebas
             available.clamp(MIN_WIDTH, MAX_WIDTH)
           end
 
+          # 卡片在正文区内的矩形（left, top, width, height）。渲染与鼠标命中
+          # 共用同一份推算，避免两处行号漂移。
+          def rect(state : ConsoleState, card : ::Sebas::Admin::TUI::ApprovalCard,
+                   grid_width : Int32, grid_height : Int32, sidebar : Int32, main : Int32) : {Int32, Int32, Int32, Int32}
+            body_height = Layout.body_height(grid_height)
+            area = sidebar > 0 ? main : grid_width
+            left_base = sidebar > 0 ? sidebar + 1 : 0
+            width, height = box_size(state, card, area)
+            height = {height, body_height}.min
+            width = {width, area}.min
+            column = left_base + ((area - width) // 2).clamp(0, {area - width, 0}.max)
+            top = 1 + ((body_height - height) // 2).clamp(0, {body_height - height, 0}.max)
+            {column, top, width, height}
+          end
+
+          # 提示行各按钮的列区间（相对卡片左边界）
+          BUTTONS = [{"y 批准", :approve}, {"n 拒绝", :deny}, {"Esc 稍后", :later}]
+
+          # 卡片内坐标 → 动作；不在卡片上或不在提示行返回 nil
+          def hit(state : ConsoleState, card : ::Sebas::Admin::TUI::ApprovalCard,
+                  rect : {Int32, Int32, Int32, Int32}, column : Int32, row : Int32) : Symbol?
+            left, top, width, height = rect
+            return if column < left || column >= left + width
+            return if row < top || row >= top + height
+            hint_row = top + height - 2
+            return unless row == hint_row
+            offset = column - (left + 1 + PADDING)
+            return if offset.negative?
+            segments = body_lines(state, card).last
+            cursor = 0
+            BUTTONS.each do |(label, action)|
+              index = segments.index(label, cursor)
+              next if index.nil?
+              start = index
+              stop = index + label.size
+              return action if offset >= start && offset < stop
+              cursor = stop
+            end
+            nil
+          end
+
           # 在 (left, top) 画卡片，宽高由调用方给定（已按可用区收敛）
           def draw(grid : Grid, state : ConsoleState, card : ::Sebas::Admin::TUI::ApprovalCard,
                    left : Int32, top : Int32, box_width : Int32, box_height : Int32) : Nil

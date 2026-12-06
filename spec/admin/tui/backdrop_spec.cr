@@ -96,9 +96,9 @@ module Sebas
 
     it "字节解码：ANSI 序列、控制键、跨边界半个序列" do
       decoder = ::Sebas::Admin::TUI::Backdrop::KeyDecoder.new
-      decoder.feed("\e[A").map(&.key).should eq([::Sebas::Admin::TUI::Backdrop::Key::Up])
+      decoder.feed("\e[A").map { |event| event.as(::Sebas::Admin::TUI::Backdrop::KeyEvent).key }.should eq([::Sebas::Admin::TUI::Backdrop::Key::Up])
       decoder = ::Sebas::Admin::TUI::Backdrop::KeyDecoder.new
-      decoder.feed("你好\r\t").map(&.key).should eq([
+      decoder.feed("你好\r\t").map { |event| event.as(::Sebas::Admin::TUI::Backdrop::KeyEvent).key }.should eq([
         ::Sebas::Admin::TUI::Backdrop::Key::Char,
         ::Sebas::Admin::TUI::Backdrop::Key::Char,
         ::Sebas::Admin::TUI::Backdrop::Key::Enter,
@@ -106,7 +106,7 @@ module Sebas
       ])
       decoder = ::Sebas::Admin::TUI::Backdrop::KeyDecoder.new
       decoder.feed("\e[").should be_empty
-      decoder.feed("A").map(&.key).should eq([::Sebas::Admin::TUI::Backdrop::Key::Up])
+      decoder.feed("A").map { |event| event.as(Sebas::Admin::TUI::Backdrop::KeyEvent).key }.should eq([::Sebas::Admin::TUI::Backdrop::Key::Up])
     end
 
     it "无头后端一次 read 里的多个键不会被吞掉" do

@@ -3,6 +3,7 @@ require "./client"
 require "./console_state"
 require "./backdrop/screen_factory"
 require "./render"
+require "./app_input"
 require "../ipc/protocol"
 
 # TUI 对话界面（M6.5-WP5 #268）：会话列表 + 对话流 + 输入框。
@@ -24,6 +25,8 @@ module Sebas
         PAGE_LINES         =  10
         HISTORY_LIMIT      = 200
         QUERY_TIMEOUT      = 2.seconds
+        # 滚轮一格滚动的行数
+        WHEEL_LINES = 3
         # 只读会话上打字时的提示（具体原因由 `ConsoleState#readonly_reason` 给）
         READONLY_HINT = "只读：当前会话不接受输入"
 
@@ -242,7 +245,7 @@ module Sebas
               draw(screen, state, viewport.columns, viewport.rows)
               return true
             end
-            looping = apply_key(event.as(Backdrop::KeyEvent), pump, state)
+            looping = apply_input(event, pump, state, screen, viewport)
             draw(screen, state, viewport.columns, viewport.rows) if looping
             looping
           when ticker.receive
@@ -251,27 +254,6 @@ module Sebas
             refresh_approvals(pump, state)
             reconcile(pump, state)
             draw(screen, state, viewport.columns, viewport.rows)
-            true
-          end
-        end
-
-        private def apply_key(event : Backdrop::KeyEvent, pump : Pump, state : ConsoleState) : Bool
-          case handle_key(event, state)
-          when :quit then false
-          when :submit
-            submit(pump, state)
-            reconcile(pump, state)
-            true
-          when :switch_session
-            load_history(pump, state)
-            true
-          when :approve
-            decide_approval(pump, state, true)
-            true
-          when :deny
-            decide_approval(pump, state, false)
-            true
-          else
             true
           end
         end

@@ -1,0 +1,124 @@
+require "json"
+require "./client"
+require "./console_state"
+require "./backdrop/screen_factory"
+require "./render"
+require "./widget/approval_card"
+require "./widget/session_list"
+require "../ipc/protocol"
+
+# TUI 输入事件处理（M7.8-WP4 #583）：按键 / 括号粘贴 / SGR 鼠标统一入口。
+# 从 `app.cr` 拆出以守住单文件 400 行口径；`App` 模块在这里重新打开，
+# 与 `app.cr` 共享 `Frame`、常量和私有方法（Crystal 的模块重开是合并语义）。
+module Sebas
+  module Admin
+    module TUI
+      module App
+        extend self
+
+        # 输入事件统一入口：按键 / 粘贴 / 鼠标。返回 false 表示退出。
+        private def apply_input(event : Backdrop::ScreenEvent, pump : Pump,
+                                state : ConsoleState, screen : Backdrop::Screen,
+                                viewport : Viewport) : Bool
+          case event
+          when Backdrop::PasteEvent
+            # 多行粘贴整体进输入框，不逐行 Enter（否则每行都是一次发送）
+            state.insert_text(sanitize_paste(event.text))
+            true
+          when Backdrop::MouseEvent
+            apply_mouse(event, pump, state, screen, viewport)
+          else
+            apply_key(event.as(Backdrop::KeyEvent), pump, state)
+          end
+        end
+
+        # 粘贴内容清洗：把 CRLF/CR 归一成 LF，丢掉其余控制字符；
+        # 语义清洗（转义、限制长度）不在本层做。
+        def sanitize_paste(text : String) : String
+          # 先归一换行（CRLF / CR 都算一次），再丢掉其余控制字符：
+          # 粘贴里夹带的 `\u0007`、`\u0000` 进了输入框只会让发送请求带上脏字节。
+          normalized = text.gsub("\r\n", "\n").gsub('\r', "\n")
+          String.build do |builder|
+            normalized.each_char do |char|
+              next if char.control? && char != '\n' && char != '\t'
+              builder << char
+            end
+          end
+        end
+
+        # 鼠标：滚轮翻对话流；左键点审批卡按钮、点左栏会话。
+        # 拖拽选区与自定义键位不在本期范围。
+        private def apply_mouse(event : Backdrop::MouseEvent, pump : Pump, state : ConsoleState,
+                                screen : Backdrop::Screen, viewport : Viewport) : Bool
+          case event.button
+          when Backdrop::MouseButton::WheelUp
+            state.scroll_by(WHEEL_LINES)
+            true
+          when Backdrop::MouseButton::WheelDown
+            state.scroll_by(-WHEEL_LINES)
+            true
+          when Backdrop::MouseButton::Left
+            return true if event.motion
+            click_at(event.column, event.row, pump, state, screen, viewport)
+          else
+            true
+          end
+        end
+
+        private def click_at(column : Int32, row : Int32, pump : Pump, state : ConsoleState,
+                             screen : Backdrop::Screen, viewport : Viewport) : Bool
+          columns, rows = viewport.columns, viewport.rows
+          total_width, _total_height, sidebar, main, body_height =
+            Render.geometry(columns, rows, state.list_hidden?)
+          if card = state.pending_approval
+            rect = Widget::ApprovalDialog.rect(state, card, total_width, rows, sidebar, main)
+            case Widget::ApprovalDialog.hit(state, card, rect, column, row)
+            when :approve
+              decide_approval(pump, state, true)
+              return true
+            when :deny
+              decide_approval(pump, state, false)
+              return true
+            end
+          end
+          select_row(column, row, pump, state, sidebar, body_height)
+        end
+
+        # 左栏命中：行号 → 会话（列表 widget 的 Slot 是唯一布局口径）
+        private def select_row(column : Int32, row : Int32, pump : Pump, state : ConsoleState,
+                               sidebar : Int32, body_height : Int32) : Bool
+          return true if sidebar <= 0 || column >= sidebar
+          index = row - 1
+          return true if index.negative? || index >= body_height
+          slot = Widget::SessionList.slots(state, sidebar, body_height).find { |each| each.row == index }
+          entry = slot.try(&.entry)
+          return true if entry.nil?
+          return true unless state.select(entry.session_key)
+          load_history(pump, state)
+          true
+        end
+
+        private def apply_key(event : Backdrop::KeyEvent, pump : Pump, state : ConsoleState) : Bool
+          case handle_key(event, state)
+          when :quit then false
+          when :submit
+            submit(pump, state)
+            reconcile(pump, state)
+            true
+          when :switch_session
+            load_history(pump, state)
+            true
+          when :approve
+            decide_approval(pump, state, true)
+            true
+          when :deny
+            decide_approval(pump, state, false)
+            true
+          else
+            true
+          end
+        end
+      end
+    end
+  end
+end
