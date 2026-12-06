@@ -1,0 +1,306 @@
+require "json"
+require "yaml"
+require "file_utils"
+require "./agents"
+require "./agent_config_document"
+require "../platform/store/store"
+require "../platform/config/reload"
+require "../log"
+
+# agent 管理面写路径（M7.3-WP1 #429 · 提案 tui-agent-view.md §4.3）：
+# agents.create / agents.update 的语义实现，独立于 IPC/HTTP 传输层。
+#
+# 不变量：
+# ① 只写 `agents.<id>` 子树（AgentConfigDocument），其它配置键原样保留；
+# ② create 的目录是「临时目录 → 校验 → 原子 rename」，任一步失败整体回滚；
+# ③ 配置写入后必须经过 reload 校验，拒绝即回滚文件与目录（先验后换）；
+# ④ 事件由调用方在事务提交之后发布（AgentAdmin 不持有锁就返回），
+#    避免在配置写锁内做通道发送；
+# ⑤ 审计走 store.ledger_append，与其它管理面写命令同账本。
+module Sebas
+  module Agents
+    # 管理面 agent 写命令的错误（IPC 层统一转 error_response，不抛裸异常给客户端）
+    class AgentAdminError < ::Exception
+    end
+
+    class AgentAdmin
+      Log = Sebas::Log.for("agents.admin")
+
+      # agent id 同时也是目录名与会话键段：限定小写/数字/下划线/连字符，
+      # 避免路径穿越（CWE-22）与会话键歧义（`:` 分隔）。
+      ID_PATTERN  = /\A[a-z0-9][a-z0-9_-]*\z/
+      ID_MAX_SIZE = 64
+      # tags 与 config.schema 的校验口径一致（loader 亦按此正则校验）
+      TAG_PATTERN      = /\A[a-z0-9][a-z0-9-]*\z/
+      TAG_MAX_SIZE     = 32
+      DISPLAY_NAME_MAX = 80
+      # update 只接受补丁里显式出现的字段；agent_id 出现即拒绝（不可改身份）
+      UPDATE_FIELDS = %w[display_name model tags persona_file]
+
+      getter config_path : Path
+
+      @config_path : Path
+
+      # on_reload：与 `config.reload` 命令同一入口（gateway#trigger_reload），
+      # 返回值至少含 "accepted"（Bool）；false 表示配置未通过校验、旧配置仍生效。
+      def initialize(@registry : AgentRegistry,
+                     @store : ::Sebas::Platform::Store::Store,
+                     config_path : String | Path,
+                     &@on_reload : -> Hash(String, JSON::Any))
+        @document = AgentConfigDocument.new(config_path)
+        @config_path = @document.path
+        @mutex = Mutex.new
+      end
+
+      # 从模板创建 agent。成功返回回执（agent_id/template/created_at/display_name）。
+      # 失败抛 AgentAdminError；抛错时目录与配置文件都已回滚。
+      def create(template : String, agent_id : String, display_name : String? = nil,
+                 model : String? = nil, tags : Array(String)? = nil,
+                 persona_patch : String? = nil) : Hash(String, JSON::Any)
+        validate_agent_id!(agent_id)
+        raise AgentAdminError.new("template is required") if template.strip.empty?
+        validate_display_name!(display_name) if display_name
+        validate_tags!(tags) if tags
+        resolved_model = resolve_model!(template, model)
+        source_dir = template_dir!(template)
+        @mutex.synchronize do
+          ensure_agent_absent!(agent_id)
+          publish_clone(source_dir, template, agent_id, resolved_model, display_name, tags, persona_patch)
+        end
+      end
+
+      # 局部更新：只改补丁里显式出现的字段；返回 changed 字段名数组。
+      def update(agent_id : String, patch : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
+        validate_agent_id!(agent_id)
+        if patch.has_key?("agent_id")
+          raise AgentAdminError.new("agent_id is immutable and must not appear in the patch")
+        end
+        unknown = patch.keys.reject { |key| UPDATE_FIELDS.includes?(key) }
+        unless unknown.empty?
+          raise AgentAdminError.new("unknown patch field(s): #{unknown.join(", ")} " \
+                                    "(allowed: #{UPDATE_FIELDS.join(", ")})")
+        end
+        raise AgentAdminError.new("patch must contain at least one field") if patch.empty?
+        fields = build_patch_fields(patch)
+
+        @mutex.synchronize do
+          unless ::Sebas::Platform::Config::CURRENT.get.agents.has_key?(agent_id)
+            raise AgentAdminError.new("unknown agent: #{agent_id}")
+          end
+          validate_persona_file!(fields["persona_file"]?.try(&.as_s?)) if patch.has_key?("persona_file")
+          previous_raw = @document.raw
+          apply_document(agent_id, create: false) do |entry|
+            fields.each { |key, value| set_field(entry, key, value) }
+          end
+          reload_or_rollback!(previous_raw, nil)
+          receipt = {
+            "agent_id"   => JSON::Any.new(agent_id),
+            "changed"    => JSON::Any.new(fields.keys.map { |field| JSON::Any.new(field) }),
+            "updated_at" => JSON::Any.new(::Time.utc.to_rfc3339),
+          } of String => JSON::Any
+          ledger(agent_id, "agent.updated", receipt)
+          Log.info { "agent updated: #{agent_id} (fields=#{fields.keys.join(",")})" }
+          receipt
+        end
+      end
+
+      # 未显式给 model 时继承模板/主 agent 的模型：agents.<id> 缺 model 过不了
+      # Config::Loader 校验，缺省即失败对调用方不友好。
+      private def resolve_model!(template : String, model : String?) : String
+        raise AgentAdminError.new("model must not be empty") if model && model.strip.empty?
+        resolved = model
+        unless resolved
+          config = ::Sebas::Platform::Config::CURRENT.get
+          resolved = config.agents[template]?.try(&.model) || config.agents["main"]?.try(&.model)
+        end
+        resolved || raise AgentAdminError.new("model is required (no template/main default)")
+      end
+
+      private def template_dir!(template : String) : Path
+        dir = @registry.root / template
+        return dir if Dir.exists?(dir) && File.exists?(dir / "SOUL.md")
+        raise AgentAdminError.new("template agent not found: #{template}")
+      end
+
+      private def ensure_agent_absent!(agent_id : String) : Nil
+        exists = Dir.exists?(@registry.root / agent_id) ||
+                 ::Sebas::Platform::Config::CURRENT.get.agents.has_key?(agent_id)
+        raise AgentAdminError.new("agent_id already exists: #{agent_id}") if exists
+      end
+
+      # 克隆 → 写配置 → 原子 rename 发布 → reload 校验；任一步失败回滚目录与配置。
+      private def publish_clone(source_dir : Path, template : String, agent_id : String,
+                                model : String, display_name : String?, tags : Array(String)?,
+                                persona_patch : String?) : Hash(String, JSON::Any)
+        target_dir = @registry.root / agent_id
+        previous_raw = @document.raw
+        staged = stage_clone(source_dir, agent_id, persona_patch)
+        begin
+          apply_document(agent_id) do |entry|
+            set_field(entry, "model", ::YAML::Any.new(model))
+            if tags
+              set_field(entry, "tags", ::YAML::Any.new(tags.map { |tag| ::YAML::Any.new(tag) }))
+            end
+            set_field(entry, "display_name", ::YAML::Any.new(display_name)) if display_name
+          end
+          # 原子发布：同一文件系统内的 rename，失败不会留下半成品目录
+          File.rename(staged, target_dir)
+          reload_or_rollback!(previous_raw, target_dir)
+        rescue ex
+          FileUtils.rm_rf(staged)
+          FileUtils.rm_rf(target_dir)
+          raise ex
+        end
+        # 人格 patch 已由 stage_clone 写入发布后的 SOUL.md；注册时不再传 persona，
+        # 否则 AgentInstance 会用 patch 覆写整份 SOUL.md（模板人格丢失）。
+        @registry.get_or_create(agent_id, category: nil, tags: tags || [] of String)
+        receipt = build_create_receipt(agent_id, template, display_name)
+        ledger(agent_id, "agent.created", receipt)
+        Log.info { "agent created: #{agent_id} (template=#{template})" }
+        receipt
+      end
+
+      private def build_create_receipt(agent_id : String, template : String,
+                                       display_name : String?) : Hash(String, JSON::Any)
+        receipt = {
+          "agent_id"   => JSON::Any.new(agent_id),
+          "template"   => JSON::Any.new(template),
+          "created_at" => JSON::Any.new(::Time.utc.to_rfc3339),
+        } of String => JSON::Any
+        if name = display_name
+          receipt["display_name"] = JSON::Any.new(name)
+        end
+        receipt
+      end
+
+      # patch → YAML 值：只收显式出现的字段，值不合法即拒绝（不静默忽略）。
+      private def build_patch_fields(patch : Hash(String, JSON::Any)) : Hash(String, ::YAML::Any)
+        fields = {} of String => ::YAML::Any
+        patch.each do |key, raw|
+          case key
+          when "display_name"
+            name = raw.as_s? || raise AgentAdminError.new("display_name must be a non-empty string")
+            validate_display_name!(name)
+            fields[key] = ::YAML::Any.new(name)
+          when "model"
+            model = raw.as_s? || raise AgentAdminError.new("model must be a non-empty string")
+            validate_model!(model)
+            fields[key] = ::YAML::Any.new(model)
+          when "persona_file"
+            path = raw.as_s? || raise AgentAdminError.new("persona_file must be a non-empty path")
+            fields[key] = ::YAML::Any.new(path)
+          when "tags"
+            tags = parse_tags(raw) || raise AgentAdminError.new("tags must be an array of strings")
+            validate_tags!(tags)
+            fields[key] = ::YAML::Any.new(tags.map { |tag| ::YAML::Any.new(tag) })
+          end
+        end
+        fields
+      end
+
+      # YAML::Any 只有 as_h! 取底层 Hash，没有 []=——写字段统一走这里
+      private def set_field(entry : ::YAML::Any, key : String, value : ::YAML::Any) : Nil
+        mapping = entry.as_h?
+        raise AgentAdminError.new("agent config entry is not a mapping") unless mapping
+        mapping[::YAML::Any.new(key)] = value
+      end
+
+      private def apply_document(agent_id : String, create : Bool = true, &block : ::YAML::Any -> Nil) : Nil
+        doc = @document.document
+        entry = @document.agent_entry(doc, agent_id, create)
+        raise AgentAdminError.new("unknown agent: #{agent_id}") unless entry
+        block.call(entry)
+        @document.write(doc)
+      end
+
+      # 临时目录克隆 + 人格 patch：校验产物含 SOUL.md 后才允许 rename 发布。
+      private def stage_clone(template_dir : Path, agent_id : String,
+                              persona_patch : String?) : Path
+        staged = @registry.root / ".staging-#{agent_id}-#{::Random::Secure.hex(4)}"
+        begin
+          FileUtils.cp_r(template_dir, staged)
+          soul = staged / "SOUL.md"
+          raise AgentAdminError.new("template lacks SOUL.md: #{template_dir}") unless File.exists?(soul)
+          if patch = persona_patch
+            File.write(soul, File.read(soul) + "\n\n## Persona Patch\n\n" + patch)
+          end
+          staged
+        rescue ex
+          FileUtils.rm_rf(staged) if Dir.exists?(staged)
+          raise ex
+        end
+      end
+
+      private def reload_or_rollback!(previous_raw : String, target_dir : Path?) : Nil
+        result = @on_reload.call
+        accepted = result["accepted"]?.try(&.as_bool?) || false
+        return if accepted
+        @document.restore(previous_raw)
+        FileUtils.rm_rf(target_dir) if target_dir
+        errors = result["errors"]?.try(&.as_a?).try(&.map(&.as_s?)).try(&.compact.join("; "))
+        detail = errors && !errors.empty? ? errors : "unknown error"
+        raise AgentAdminError.new("config rejected by reload: #{detail}")
+      rescue ex : AgentAdminError
+        raise ex
+      rescue ex
+        @document.restore(previous_raw)
+        FileUtils.rm_rf(target_dir) if target_dir
+        raise AgentAdminError.new("config reload failed: #{ex.message}")
+      end
+
+      private def ledger(agent_id : String, kind : String, payload : Hash(String, JSON::Any)) : Nil
+        @store.ledger_append("agent-admin:#{agent_id}", kind, payload.to_json)
+      rescue ex
+        # 审计失败不回滚已提交的创建/更新（账本是旁路），但必须留痕
+        Log.warn(exception: ex) { "agent admin ledger append failed (#{kind} #{agent_id})" }
+      end
+
+      private def validate_agent_id!(agent_id : String) : Nil
+        if agent_id.empty? || agent_id.size > ID_MAX_SIZE || !(agent_id =~ ID_PATTERN)
+          raise AgentAdminError.new("invalid agent_id: #{agent_id.inspect} " \
+                                    "(expected #{ID_PATTERN.source}, max #{ID_MAX_SIZE} chars)")
+        end
+      end
+
+      private def validate_display_name!(display_name : String) : Nil
+        if display_name.strip.empty? || display_name.size > DISPLAY_NAME_MAX
+          raise AgentAdminError.new("display_name must be 1..#{DISPLAY_NAME_MAX} characters")
+        end
+      end
+
+      private def validate_model!(model : String?) : Nil
+        if model.nil? || model.strip.empty?
+          raise AgentAdminError.new("model must be a non-empty string")
+        end
+      end
+
+      private def validate_tags!(tags : Array(String)) : Nil
+        tags.each do |tag|
+          unless tag.size <= TAG_MAX_SIZE && tag =~ TAG_PATTERN
+            raise AgentAdminError.new("invalid tag: #{tag.inspect} (expected #{TAG_PATTERN.source})")
+          end
+        end
+        duplicates = tags.group_by(&.itself).select { |_, values| values.size > 1 }.keys
+        raise AgentAdminError.new("duplicate tags: #{duplicates.join(", ")}") unless duplicates.empty?
+      end
+
+      private def parse_tags(field : ::JSON::Any?) : Array(String)?
+        return if field.nil?
+        values = field.as_a?
+        raise AgentAdminError.new("tags must be an array of strings") unless values
+        values.map do |value|
+          value.as_s? || raise AgentAdminError.new("tags must be an array of strings")
+        end
+      end
+
+      # persona_file 与 Config::Loader 同口径：相对配置文件所在目录解析
+      private def validate_persona_file!(persona_file : String?) : Nil
+        if persona_file.nil? || persona_file.strip.empty?
+          raise AgentAdminError.new("persona_file must be a non-empty path")
+        end
+        candidate = Path[persona_file].expand(@config_path.dirname)
+        raise AgentAdminError.new("persona_file not found: #{persona_file}") unless File.exists?(candidate)
+      end
+    end
+  end
+end

@@ -323,6 +323,29 @@ Today Tab 与 Commitments Tab 的实时刷新走**周期轮询**（建议 30 秒
 - 新增事件需要 #72/#74 后端在 Checkpoint 评估、Delivery 投递、日终操作多处发事件，工作量大
 - 后续如果需要实时性，再单独立项
 
+### 4.4 实现落地（#429 / M7.3-WP1）
+
+以上契约已由 #429 落地，实现与提案的两处偏差记录在此：
+
+- `sessions.list` 取 §4.2 的兼容选项 B：`sessions` 仍是字符串数组，另加 `entries`
+  （`session_key` / `agent_id` / `kind` / `status` / `last_active_at` / `archived_path`），
+  排序不变；`agent_id` 过滤与 `status` / `kind` 同口径（`*`、`!value`、数组、逗号串）。
+  `kind` 映射：`subagent` / `collaboration` 同名，`fork` → `fork_child`（与 migration 10
+  及 TUI 既有查询口径一致，不采用提案字面的「同名」）。
+- 回填为 migration v14（`idx_sessions_agent` 索引）+ 启动时 Crystal 侧幂等回填
+  （`SessionQueryStoreMethods#backfill_session_rows`）：只补有转录无会话行的键，
+  `agent_id` / `created_at` / `last_active_at` 按提案；不可解析键落 `agent_id="unknown"`
+  占位并 warn 计数。写路径补齐：fork 成员原本已 touch；subagent 新增
+  `SubagentManager#lifecycle` 注入后 touch（kind=`subagent`）；collaboration 直投的
+  touch kind 由 `user` 纠正为 `collaboration`。
+- `agents.create` / `agents.update` 的配置写入：`agents.<id>` 子树以 YAML AST 合并后
+  写临时文件 + `File.rename` 原子替换，随即走既有 Config Hot Reload 校验；reload 拒绝
+  则回滚配置文件与新目录，返回错误帧。整文档回写会丢注释——该缺口随 #557（配置写入
+  核心：注释保留、staging、凭据事务）一并处理，不在本工作包内。
+- 审计与事件：ledger `run_id = agent-admin:<agent_id>`，kind `agent.created` /
+  `agent.updated`；事件在事务提交后经 `EventTap` 发布（`agent.created` 带
+  `agent_id` + `template`，`agent.updated` 带 `agent_id` + `changed`）。
+
 ## 5. 与既有契约的关系
 
 ### 5.1 与 [tui-conversational-console.md](tui-conversational-console.md) 的关系

@@ -4,6 +4,7 @@ require "./protocol"
 require "../../log"
 require "../commitment_admin"
 require "../../platform/store/store"
+require "../../agents/agent_admin"
 
 module Sebas
   module Admin
@@ -253,6 +254,63 @@ module Sebas
           IPC.error(id, message)
         end
 
+        # agent 写命令（#429 · 提案 tui-agent-view.md §4.3）：create/update 的
+        # 参数校验与事务在 AgentAdmin 内；这里只做帧解析、错误映射与事件发布。
+        private def agent_admin_dispatch(frame : Frame) : String
+          admin = @agent_admin
+          return error_response(frame.id, "#{frame.type} not available: agent admin 未装配") unless admin
+          agent_id_field = frame.field("agent_id").try(&.as_s?)
+          return error_response(frame.id, "agent_id is required") unless agent_id_field
+          agent_id = agent_id_field
+          case frame.type
+          when "agents.create"
+            template = frame.field("template").try(&.as_s?)
+            return error_response(frame.id, "template is required") unless template
+            receipt = admin.create(
+              template: template,
+              agent_id: agent_id,
+              display_name: frame.field("display_name").try(&.as_s?),
+              model: frame.field("model").try(&.as_s?),
+              tags: string_array_field(frame, "tags"),
+              persona_patch: frame.field("persona_patch").try(&.as_s?),
+            )
+            # 事件在事务提交后发布（AgentAdmin 已释放写锁并落账）
+            @tap.publish(::Sebas::Admin::IPC.event_line("agent.created", {
+              "agent_id" => ::JSON::Any.new(receipt["agent_id"].as_s),
+              "template" => ::JSON::Any.new(receipt["template"].as_s),
+            }))
+            ok_response(frame.id, receipt)
+          when "agents.update"
+            patch_field = frame.field("patch")
+            return error_response(frame.id, "patch is required") unless patch_field
+            patch = patch_field.as_h?
+            return error_response(frame.id, "patch must be an object") unless patch
+            receipt = admin.update(agent_id, patch)
+            @tap.publish(::Sebas::Admin::IPC.event_line("agent.updated", {
+              "agent_id" => ::JSON::Any.new(receipt["agent_id"].as_s),
+              "changed"  => receipt["changed"],
+            }))
+            ok_response(frame.id, receipt)
+          else
+            error_response(frame.id, "unknown command: #{frame.type}")
+          end
+        rescue ex : ::Sebas::Agents::AgentAdminError
+          error_response(frame.id, ex.message.to_s)
+        rescue ex : ArgumentError
+          error_response(frame.id, ex.message.to_s)
+        end
+
+        # 可选字符串数组字段：缺省 nil；非数组/非字符串元素一律 ArgumentError
+        private def string_array_field(frame : Frame, name : String) : Array(String)?
+          field = frame.field(name)
+          return unless field
+          values = field.as_a?
+          raise ArgumentError.new("#{name} must be an array of strings") unless values
+          values.map do |value|
+            value.as_s? || raise ArgumentError.new("#{name} must be an array of strings")
+          end
+        end
+
         # ---- 会话查询（M6.7-WP2，契约 fork-join-lifecycle.md §4.2 / §4.3）----
         # 读命令，保持匿名可用（与既有 sessions.list / sessions.read 一致）。
 
@@ -260,14 +318,18 @@ module Sebas
         # 不传时不用隐式全量兜底。
         SESSION_LIST_DEFAULT_STATUSES = %w[active dormant]
 
-        # 列表项仍是字符串键数组——结构化返回（agent/status 维度）属 M7.3-WP1
-        # （#429）的增量，本卡只加过滤，避免与 #429 的返回结构改动打架。
+        # 列表项是两路兼容的返回（#429 契约 §4.2 option B）：`sessions` 仍是
+        # 旧客户端认识的字符串键数组（未改语义），另加 `entries` 对象数组承载
+        # agent_id / kind / status / last_active_at / archived_path；TUI 消费在
+        # #430 落地，届时只读 entries 即可。
         private def sessions_list_response(frame : Frame) : String
           begin
             status_filter = SessionFilterParser.parse(frame.field("status"), "status",
               SessionFilterParser::STATUSES)
             kind_filter = SessionFilterParser.parse(frame.field("kind"), "kind",
               SessionFilterParser::KINDS)
+            # agent_id 无固定枚举（agent 可增删），不传 allowed 表 = 任意值可过滤
+            agent_filter = SessionFilterParser.parse(frame.field("agent_id"), "agent_id", nil)
           rescue ex : ArgumentError
             return error_response(frame.id, ex.message.to_s)
           end
@@ -277,13 +339,30 @@ module Sebas
           # - 只给排除项（如 `status=!dormant`）→ 从缺省 active+dormant 出发
           #   减集——archived 仍必须显式点名，不得经排除表达式被静默带出。
           statuses = resolve_session_statuses(status_filter)
-          keys = @store.session_query_rows(
+          rows = @store.session_query_rows(
             statuses: statuses,
             excluded_statuses: status_filter.try(&.excludes),
             kinds: kind_filter.try(&.includes),
             excluded_kinds: kind_filter.try(&.excludes),
-          ).map { |row| JSON::Any.new(row.session_key) }
-          ok_response(frame.id, {"sessions" => JSON::Any.new(keys)})
+            agent_ids: agent_filter.try(&.includes),
+            excluded_agent_ids: agent_filter.try(&.excludes),
+          )
+          ok_response(frame.id, {
+            "sessions" => JSON::Any.new(rows.map { |row| JSON::Any.new(row.session_key) }),
+            "entries"  => JSON::Any.new(rows.map { |row| JSON::Any.new(session_entry_json(row)) }),
+          })
+        end
+
+        private def session_entry_json(row : ::Sebas::Platform::Store::SessionQueryRow) : Hash(String, JSON::Any)
+          archived = row.archived_path
+          {
+            "session_key"    => JSON::Any.new(row.session_key),
+            "agent_id"       => JSON::Any.new(row.agent_id),
+            "kind"           => JSON::Any.new(row.kind),
+            "status"         => JSON::Any.new(row.status),
+            "last_active_at" => JSON::Any.new(row.last_active_at),
+            "archived_path"  => archived ? JSON::Any.new(archived) : JSON::Any.new(nil),
+          }
         end
 
         private def resolve_session_statuses(filter : ::Sebas::Admin::IPC::SessionFilter?) : Array(String)?

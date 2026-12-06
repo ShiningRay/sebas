@@ -742,6 +742,15 @@ module Sebas
           "ALTER TABLE external_collections ADD COLUMN last_auth_error TEXT",
           "ALTER TABLE external_collections ADD COLUMN next_auth_probe_at TEXT",
         ]),
+        # v14（M7.3-WP1 #429）：sessions.list 兼容存量（契约 tui-agent-view.md
+        # §4.2/§4.3）。索引供 agent_id 过滤命中；键回填本身是「有转录、无会话行」
+        # 的性质，纯 SQL 解析五段键（还要区分 fork/subagent/collaboration 渠道）
+        # 既难读又难测，故回填由 Store#initialize 在 v14 首次应用时调用
+        # SessionQueryStoreMethods#backfill_session_rows 完成——幂等、
+        # 解析失败的键落 unknown 占位并计数告警（不丢键）。
+        Migration.new(14, [
+          "CREATE INDEX IF NOT EXISTS idx_sessions_agent ON sessions(agent_id)",
+        ]),
       ]
 
       class Store
@@ -779,6 +788,21 @@ module Sebas
           # 前推，每版本单事务、失败整体回滚——存量库零手工动作，新库直达最新
           applied = SchemaMigrator.migrate(@db)
           applied_note = applied.empty? ? "" : ", applied #{applied.join(",")}"
+          # v14 键回填（#429）：只在本次真正前推到 14 时跑一次，老库升级与
+          # 新库都恰好执行一次；之后的键由写路径 touch 落行，不再兜底扫描。
+          if applied.includes?(14)
+            backfill = backfill_session_rows
+            Sebas::Log.info do
+              "sessions backfill (migration v14): inserted=#{backfill.inserted} " \
+              "unparsable_keys=#{backfill.unparsable}"
+            end
+            if backfill.unparsable > 0
+              Sebas::Log.warn do
+                "sessions backfill: #{backfill.unparsable} legacy session key(s) have no parsable " \
+                "agent_id; rows kept with agent_id='#{SessionKey::UNKNOWN_AGENT_ID}'"
+              end
+            end
+          end
           Sebas::Log.info do
             "store opened: #{@path} (journal_mode=#{@db.scalar("PRAGMA journal_mode")}, " \
             "schema v#{SchemaMigrator.current_version(@db)}#{applied_note})"

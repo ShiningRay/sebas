@@ -200,14 +200,13 @@ module Sebas
           @engine.hook_bus = @hook_bus   # task 域 hook 注入（M3-WP5，#17）
           @triggers = Orchestration::TriggerManager.new(@engine, @bus)
           load_workflows(@engine)
-          @ipc.lifecycle_store = @lifecycle_store # 管理面注入（M4.4-WP4）
-          @ipc.template_registry = @agent_registry
+          @ipc.lifecycle_store = @lifecycle_store; @ipc.template_registry = @agent_registry                 # 管理面注入（M4.4-WP4）
           @ipc.tui_handler = ->(type : String, payload : ::JSON::Any) { handle_tui_command(type, payload) } # TUI 本地渠道（M6.5-WP4 #267）
           @http.lifecycle = @lifecycle_store
           @http.templates = @agent_registry
           @http.steer_center = @steer_center
-          wire_hook_handler; wire_scheduling_admin
-          wire_event_sinks # M6.5-WP2 #265：transcript.appended / approval.* 事件出口
+          wire_hook_handler; wire_scheduling_admin; wire_agent_admin # #429 agent 写命令装配
+          wire_event_sinks                                           # M6.5-WP2 #265：transcript.appended / approval.* 事件出口
           @fork_manager = Orchestration::Fork::ForkManager.new(@store, @agent_registry, @providers, @approvals)
           @join_writer = Orchestration::Fork::JoinWriter.new(@store) # fork/join 装配
           spawn_adapters

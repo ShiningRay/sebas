@@ -23,12 +23,16 @@ module Sebas
 
       module SessionFilterParser
         STATUSES = %w[active dormant archived]
-        KINDS    = %w[user fork_child]
+        # kind 词表（#429）：sessions.list 迁移后新增 subagent / collaboration
+        # 两类写路径（channel 段映射，见 Platform::Store::SessionKey）。
+        KINDS = %w[user fork_child subagent collaboration]
 
         # 解析单名过滤参数。缺省（未传）返回 nil，由调用方套默认值；
         # 传了但非法一律抛 ArgumentError，由管理面转 error_response。
+        # allowed 为 nil 表示该维度无固定词表（如 agent_id：agent 可增删，
+        # 过滤值由调用方按自由字符串处理，解析规则不变）。
         def self.parse(frame_field : ::JSON::Any?, name : String,
-                       allowed : Array(String)) : SessionFilter?
+                       allowed : Array(String)?) : SessionFilter?
           return unless frame_field
           values = normalize(frame_field, name)
           # `*` 只接受独占形式：与具体值混用语义不明（既点名又全量），拒绝
@@ -56,8 +60,8 @@ module Sebas
           SessionFilter.new(includes, excludes)
         end
 
-        private def self.validate_element(value : String, name : String, allowed : Array(String)) : Nil
-          return if allowed.includes?(value)
+        private def self.validate_element(value : String, name : String, allowed : Array(String)?) : Nil
+          return if allowed.try(&.includes?(value)) || allowed.nil?
           raise ArgumentError.new("#{name} must be one of #{allowed.join("/")} (got #{value.inspect})")
         end
 

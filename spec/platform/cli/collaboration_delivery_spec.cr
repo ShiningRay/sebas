@@ -172,6 +172,10 @@ module Sebas
       # 只消费一次：user 行唯一 + intent 终态 done
       gateway.store.transcripts(work_session).count { |row| row.role == "user" }.should eq(1)
       gateway.store.intent_status("dm:dup-1").should eq("done")
+      # M7.3-WP1（#429）：协作直投的会话行按 kind=collaboration 落 sessions 表
+      collab_row = gateway.store.session_query_row(work_session).should_not be_nil
+      collab_row.kind.should eq("collaboration")
+      collab_row.agent_id.should eq("work")
       gateway.shutdown
     end
 
