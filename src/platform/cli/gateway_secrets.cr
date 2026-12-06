@@ -49,7 +49,7 @@ module Sebas
               "no api_key resolved for provider '#{resolution.name}': set providers.#{resolution.name}.api_key or legacy agents.<name>.api_key")
           end
           if resolution.allow_insecure_http && !resolution.base_url.downcase.starts_with?("https://")
-            Log.warn { "provider '#{resolution.name}' allows plain HTTP (allow_insecure_http=true): api_key will traverse the network unencrypted (endpoint=#{resolution.base_url})" }
+            Log.warn { "provider '#{resolution.name}' allows plain HTTP (allow_insecure_http=true): credentials will traverse the network unencrypted (endpoint=#{resolution.base_url})" }
           end
           Providers::HttpProvider.new(
             Providers::Spec.new(resolution.name, resolution.base_url, resolution.format,
