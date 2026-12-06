@@ -623,7 +623,7 @@ module Sebas
 
         private def draw(screen : Backdrop::Screen, state : ConsoleState,
                          width : Int32, height : Int32) : Nil
-          rows = Render.lines(state, width, height)
+          rows = Render.rich(state, width, height)
           screen.draw(rows, Render.cursor_position(state, width, height))
         rescue ::Exception
           nil

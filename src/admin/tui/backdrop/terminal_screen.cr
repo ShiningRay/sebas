@@ -44,14 +44,14 @@ module Sebas
             {@fixed_width || columns, @fixed_height || rows}
           end
 
-          def draw(rows : Array(String), cursor : Tuple(Int32, Int32)?) : Nil
+          def draw(rows : Array(Backdrop::Line), cursor : Tuple(Int32, Int32)?) : Nil
             columns, height = size
             @termisu.clear
             rows.each_with_index do |row, index|
               break if index >= height
-              Canvas.each_grapheme(row) do |column, grapheme|
+              Canvas.each_grapheme(row.text) do |column, grapheme|
                 break if column >= columns
-                @termisu.set_cell(column, index, grapheme.to_s)
+                @termisu.set_cell(column, index, grapheme.to_s, fg: cell_color(row, column))
               end
             end
             @termisu.render
@@ -62,6 +62,17 @@ module Sebas
             else
               @termisu.hide_cursor
             end
+          end
+
+          @colors = Theme.colors?(true, ENV["TERM"]?)
+
+          def colorize(colors : Bool) : Nil
+            @colors = colors
+          end
+
+          private def cell_color(row : Backdrop::Line, column : Int32) : Termisu::Color
+            return Termisu::Color.default unless @colors
+            Palette.color(row.tone_at(column), true) || Termisu::Color.default
           end
 
           def read_event : ScreenEvent?

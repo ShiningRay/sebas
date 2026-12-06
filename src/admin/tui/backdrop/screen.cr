@@ -1,5 +1,6 @@
 require "termisu"
 require "./key"
+require "./line"
 require "./io_renderer"
 
 # 屏幕后端抽象（M7.8-WP1 #580）。
@@ -57,8 +58,10 @@ module Sebas
         abstract class Screen
           abstract def size : {Int32, Int32}
 
-          # 画一整屏：`rows` 是已按宽度对齐的行，`cursor` 为 1 基行列（nil 隐藏光标）
-          abstract def draw(rows : Array(String), cursor : Tuple(Int32, Int32)?) : Nil
+          # 画一整屏：`rows` 是已按宽度对齐的**富行**（文本 + 语义色区间），
+          # `cursor` 为 1 基行列（nil 隐藏光标）。是否上色由后端自己按
+          # `Theme.colors?` 决定（非 TTY / TERM=dumb → 纯文本）。
+          abstract def draw(rows : Array(Backdrop::Line), cursor : Tuple(Int32, Int32)?) : Nil
 
           # 阻塞取一个事件；返回 nil 表示流结束（stdin EOF）
           abstract def read_event : ScreenEvent?
@@ -67,6 +70,15 @@ module Sebas
 
           # 是否接管了真实终端（决定退出时要不要还原 alt-screen）
           abstract def terminal? : Bool
+
+          # 是否上色：默认跟随「真终端 且 TERM 不是 dumb」（#581）
+          def colors? : Bool
+            Theme.colors?(terminal?, ENV["TERM"]?)
+          end
+
+          # 打开/关闭语义色（非 TTY 与 TERM=dumb 下调用方会显式关闭）
+          def colorize(colors : Bool) : Nil
+          end
         end
 
         # 无头后端：`IO` 之上自建 `Buffer` + 自写渲染器。
@@ -111,13 +123,13 @@ module Sebas
             @buffer.invalidate
           end
 
-          def draw(rows : Array(String), cursor : Tuple(Int32, Int32)?) : Nil
+          def draw(rows : Array(Backdrop::Line), cursor : Tuple(Int32, Int32)?) : Nil
             @buffer.clear
             rows.each_with_index do |row, index|
               break if index >= @rows
-              Canvas.each_grapheme(row) do |column, grapheme|
+              Canvas.each_grapheme(row.text) do |column, grapheme|
                 break if column >= @columns
-                @buffer.set_cell(column, index, grapheme.to_s)
+                @buffer.set_cell(column, index, grapheme.to_s, fg: cell_color(row, column))
               end
             end
             @buffer.render_to(@renderer)
@@ -148,6 +160,19 @@ module Sebas
           end
 
           @pending = [] of KeyEvent
+
+          @colors = false
+
+          # 语义色 → termisu 颜色；后端自己决定上不上色（#581）
+          def colorize(colors : Bool) : Nil
+            @colors = colors
+          end
+
+          # 关色时给终端默认色——连 `\e[37m` 这样的 SGR 都不发，输出是纯文本
+          private def cell_color(row : Backdrop::Line, column : Int32) : Termisu::Color
+            return Termisu::Color.default unless @colors
+            Palette.color(row.tone_at(column), true) || Termisu::Color.default
+          end
 
           def close : Nil
             @renderer.close

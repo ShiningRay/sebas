@@ -25,7 +25,7 @@ module Sebas
       output = IO::Memory.new
       screen = ::Sebas::Admin::TUI::Backdrop::HeadlessScreen.new(
         IO::Memory.new, output, width: 40, height: 6)
-      rows = ["header", "中文行", "│─▸↑…", "", "", "status"]
+      rows = ["header", "中文行", "│─▸↑…", "", "", "status"].map { |row| ::Sebas::Admin::TUI::Backdrop::Line.plain(row) }
       screen.draw(rows, {5, 1})
       first = output.size
       first.should be > 0
@@ -75,7 +75,7 @@ module Sebas
       rows.should eq(::Sebas::Admin::TUI::Backdrop::HeadlessScreen::MIN_HEIGHT)
       screen.resize(0, 0)
       screen.size.should eq({columns, rows})
-      screen.draw(["x"], {1, 1})
+      screen.draw([::Sebas::Admin::TUI::Backdrop::Line.plain("x")], {1, 1})
       output.size.should be > 0
     end
 
