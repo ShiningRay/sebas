@@ -85,7 +85,7 @@ module Sebas
           end
 
           def reset_attributes : Nil
-            return if @attributes.none? && @foreground == Termisu::Color.default && @background == Termisu::Color.default
+            return if @attributes == Termisu::Attribute::None && @foreground == Termisu::Color.default && @background == Termisu::Color.default
             @attributes = Termisu::Attribute::None
             @foreground = Termisu::Color.default
             @background = Termisu::Color.default

@@ -1,3 +1,4 @@
+require "../backdrop/canvas"
 require "../backdrop/line"
 
 # 文本行排版原语（M7.8-WP2 #581）。
@@ -81,6 +82,15 @@ module Sebas
             end
             rows << builder.to_s
             rows
+          end
+
+          # 左移 columns 列（前置空格），span 同步平移
+          def shift(line : Backdrop::Line, columns : Int32) : Backdrop::Line
+            return line if columns <= 0
+            shifted = line.spans.map do |span|
+              Backdrop::Span.new(span.start + columns, span.stop + columns, span.tone, span.emphasis)
+            end
+            Backdrop::Line.new((" " * columns) + line.text, shifted)
           end
 
           private def clip_spans(spans : Array(Backdrop::Span), width : Int32) : Array(Backdrop::Span)

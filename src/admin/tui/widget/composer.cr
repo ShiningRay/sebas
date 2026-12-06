@@ -106,6 +106,7 @@ module Sebas
               stop = column + span.stop
               (start...stop).each do |target|
                 grid.set_tone(target, row, span.tone)
+                grid.set_emphasis(target, row, span.emphasis)
               end
             end
           end
