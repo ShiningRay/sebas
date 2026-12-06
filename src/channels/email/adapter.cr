@@ -2,6 +2,7 @@ require "../../platform/bus/bus"
 require "../base"
 require "./imap_client"
 require "./smtp_client"
+require "./reconnect_backoff"
 require "../common/token_provider"
 require "../common/markdown"
 require "../../platform/config/schema"
@@ -26,18 +27,25 @@ module Sebas
         # 进程重启后基线重新建立，停机期间收到的邮件不补投（持久化游标待 M1）。
         @last_uid : Int64? = nil
         @cursor_uidvalidity : String? = nil
-        @backoff : Time::Span
+        # 重连退避（§5.4）：5s→10s→20s→40s→60s 封顶，±20% 抖动，SELECT 成功后重置。
+        # 认证失败（NO AUTHENTICATIONFAILED 等）也走同一退避——坏凭据下每 5 秒
+        # 重试一次既没收益又刷日志；封顶 60s 后仍持续重试，凭据修复后自动恢复。
+        @backoff : ReconnectBackoff
 
         def initialize(account : Platform::Config::EmailAccount, @bus : Platform::Bus::Bus,
                        provider : Common::TokenProvider? = nil, idle_poll : Time::Span = 29.minutes,
                        imap_host : String? = nil, imap_port : Int32 = 993, imap_tls : Bool = true,
                        smtp_host : String? = nil, smtp_port : Int32? = nil, smtp_tls : String? = nil,
-                       backoff : Time::Span = 5.seconds)
+                       backoff : Time::Span = 5.seconds, max_backoff : Time::Span = 60.seconds,
+                       backoff_jitter : Float64 = 0.2,
+                       sleeper : Proc(Time::Span, Nil)? = nil)
           super("email", account.id)
           @account = account
           @provider = provider || Common::StaticTokenProvider.new(account.credentials["password"]? || "")
           @idle_poll = idle_poll
-          @backoff = backoff
+          @backoff = ReconnectBackoff.new(initial: backoff, max: max_backoff, jitter: backoff_jitter)
+          # 默认退避可被 stop 打断（否则 60s 退避期间 stop 要等满才退出）
+          @sleeper = sleeper || ->(delay : Time::Span) { interruptible_sleep(delay) }
           @imap_host = imap_host || account.platform || ""
           @imap_port = imap_port
           @imap_tls = imap_tls
@@ -88,9 +96,14 @@ module Sebas
             begin
               idle_session(client)
             rescue ex : ImapError | ::Socket::Error | IO::Error
-              Log.warn { "imap session error (account=#{@account.id}): #{ex.message}; backoff #{@backoff}" }
-              @health = "backoff"
-              sleep @backoff
+              wait_after_failure("imap session error (account=#{@account.id}): #{ex.message}")
+            rescue ex : ::Exception
+              # 非预期异常（NoMethodError / TypeCastError 等编程缺陷）：仍退避
+              # 重试以保持账号可用——逃出 fiber 即账号永久停收，且 supervisor
+              # 只观察 health、不重启 fiber。但按 error 记录异常类，让缺陷不被
+              # 当成普通网络抖动静默掩盖。
+              wait_after_failure(
+                "imap session crashed (account=#{@account.id}, #{ex.class}): #{ex.message}", as_error: true)
             end
           end
         end
@@ -102,15 +115,50 @@ module Sebas
             account.credentials["user"]? || "", @provider.token.value,
             tls: @imap_tls, read_timeout: @idle_poll + 1.minutes
           )
-          client.login
-          client.select
+          begin
+            client.login
+            client.select
+          rescue ex : ::Exception
+            # 半开连接必须显式关闭：登录被拒时每轮重试都会新开 TCP/TLS，
+            # 不关会持续泄漏连接（Gmail 每账号 15 连接上限）。
+            client.close
+            raise ex
+          end
           @health = "online"
+          @backoff.reset # SELECT 成功即视为连接已恢复（§5.4）
           client
-        rescue ex : ImapError | ::Socket::Error
-          Log.error { "imap connect failed (account=#{@account.id}): #{ex.message}; backoff #{@backoff}" }
-          @health = "backoff"
-          sleep @backoff
+        rescue ex : ImapError | ::Socket::Error | IO::Error
+          wait_after_failure("imap connect failed (account=#{@account.id}): #{ex.message}", as_error: true)
           nil
+        rescue ex : ::Exception
+          # 同 receive_loop：非预期异常按 error 记录异常类后继续退避重试
+          wait_after_failure(
+            "imap connect crashed (account=#{@account.id}, #{ex.class}): #{ex.message}", as_error: true)
+          nil
+        end
+
+        # 连接失败/会话异常后的统一退避：健康置 backoff，按指数退避休眠。
+        # 日志写本次实际等待（含抖动），便于对照 5s→60s 的递增曲线。
+        private def wait_after_failure(message : String, as_error : Bool = false) : Nil
+          delay = @backoff.next_delay
+          if as_error
+            Log.error { "#{message}; backoff #{delay}" }
+          else
+            Log.warn { "#{message}; backoff #{delay}" }
+          end
+          @health = "backoff"
+          @sleeper.call(delay)
+        end
+
+        # 分片睡：stop 置 false 后最多再等一个分片就退出，不必等满当前退避
+        private def interruptible_sleep(delay : Time::Span) : Nil
+          slice = 500.milliseconds
+          remaining = delay
+          while remaining > 0.seconds && @running.get
+            step = remaining > slice ? slice : remaining
+            sleep step
+            remaining -= step
+          end
         end
 
         private def idle_session(client : ImapClient) : Nil
@@ -129,6 +177,8 @@ module Sebas
             drain_inbox(client)
           end
         ensure
+          # logout 永不抛出（见 ImapClient#logout）：这里必须保证 close 执行，
+          # 否则会话失败路径每轮泄漏一条连接。
           client.logout
           client.close
         end

@@ -5,6 +5,9 @@
 
 ## [Unreleased]
 
+- **email IMAP 重连改指数退避并修复登录失败连接泄漏**（[#239](https://github.com/ShiningRay/sebas/issues/239) 退避分片）：`@backoff` 原为固定 5s，凭据失效时每 5 秒重试一次并各刷一条 ERROR；现按 §5.4 口径 5s→10s→20s→40s→60s 封顶、±20% 抖动、`SELECT` 成功后重置（`ReconnectBackoff`），日志记录本次实际等待。顺带堵住三条连接泄漏：`login`/`select` 抛错时未关闭 `ImapClient`（每轮重试泄漏一条 TCP/TLS，撞 Gmail 每账号 15 连接上限）、`dial` 握手阶段失败时未关闭原始 socket、`idle_session` 的 `ensure` 里 `logout` 抛 IO 异常会在 `close` 之前中断收尾（`logout` 改为永不抛出）。`receive_loop`/`connect` 区分预期 IO 异常与非预期异常：后者按 error 记录 `ex.class` 后仍退避重试，不逃出 fiber 导致账号永久停收。退避改为 500ms 分片睡，`stop` 不必等满当前退避。新增 6 例退避与收尾 spec、fake server 的 `reject_logins`/`peak_session_count`。真机长稳未实测。(#570)
+- **`sebas tui` 用例不再抢占开发机常驻 gateway 的端口**：`spec/platform/cli/tui_cli_spec.cr` 的夹具把 `gateway: {http/ipc port: 0}` 与含 `data_dir` 的另一个顶层 `gateway:` 键拼接，YAML 后者整体覆盖前者，`port: 0` 丢失后退回默认 18791——开发机开着 `sebas gateway` 时该用例必然 `Address already in use`。改为单个 `gateway:` 键下并列三个字段。(#570)
+
 ## [0.4.0] - 2026-12-05
 
 - **产品面暴露 provider 验证状态**（M6.4 门禁口径，[#92](https://github.com/ShiningRay/sebas/issues/92) 收尾项）：新增 `src/orchestration/calendar/verification.cr` 作为三值状态的单一事实源——`verified_l4` / `l4_partial` / `experimental_unverified`，三个适配器的 `verification_status` 一律从这里取（CalDAV 此前没有该方法，现补上并标「实验/未验证」；Google 记「部分验证」——L4 已成立但全天跨时区 LA 侧待重测；Graph 记「已验证」）。管理面 `external.failures.list` 与 `today.view` 的响应新增 `provider_verification` 字段（provider / status / label），让「哪家能用、哪家还只是回放」在产品面可读，避免把 L2/L3 证据读成「已与真实服务互通」。回归：适配器 spec 断言各自状态、`privacy_failure_spec` 断言管理面出口与 `Verification.for_provider` 的三值映射。(#565)

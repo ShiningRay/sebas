@@ -20,9 +20,14 @@ class TuiCliProvider < ::Sebas::Providers::Provider
 end
 
 # data_dir 写进配置：cli 从配置推导 discovery 位置，spec 因此与生产同一条路径。
+# 端口必须与 data_dir 合并进同一个 `gateway:` 键——分成两个顶层 `gateway:`
+# 会被 YAML 后者整体覆盖，`port: 0` 丢失后退回默认 18791，撞上开发机常驻的
+# gateway（Address already in use）。
 def tui_cli_config_yaml(data_dir : Path) : String
-  gw_random_port_yaml + "\n" + <<-YAML
+  <<-YAML
     gateway:
+      http: { port: 0 }
+      ipc: { port: 0 }
       data_dir: #{data_dir.to_s.inspect}
     channels:
       tui:

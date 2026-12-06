@@ -44,16 +44,22 @@ module Sebas
 
         def self.dial(host : String, port : Int32, tls : Bool,
                       connect_timeout : Time::Span, read_timeout : Time::Span) : ::IO
-          socket = TCPSocket.new(host, port, connect_timeout)
-          socket.read_timeout = read_timeout
-          socket.sync = true
-          io = tls ? OpenSSL::SSL::Socket::Client.new(socket, hostname: host).as(::IO) : socket.as(::IO)
-          greeting = read_line_io(io)
-          raise ImapError.new("imap greeting not OK: #{greeting}") unless greeting.includes?("OK")
-          Log.debug { "imap greeting: #{greeting}" }
-          io
-        rescue ex : ::Exception
-          raise ImapError.new("imap connect failed: #{ex.message}")
+          socket : TCPSocket? = nil
+          begin
+            socket = TCPSocket.new(host, port, connect_timeout)
+            socket.read_timeout = read_timeout
+            socket.sync = true
+            io = tls ? OpenSSL::SSL::Socket::Client.new(socket, hostname: host).as(::IO) : socket.as(::IO)
+            greeting = read_line_io(io)
+            raise ImapError.new("imap greeting not OK: #{greeting}") unless greeting.includes?("OK")
+            Log.debug { "imap greeting: #{greeting}" }
+            io
+          rescue ex : ::Exception
+            # 握手/问候阶段失败同样要关 socket：半开连接若不关，上层每轮重连
+            # 都会泄漏一个 fd（TLS 升级失败时只能关原始 socket）。
+            socket.try(&.close) rescue nil
+            raise ImapError.new("imap connect failed: #{ex.message}")
+          end
         end
 
         def self.read_line_io(io : ::IO) : String
@@ -142,10 +148,13 @@ module Sebas
           run("NOOP")
         end
 
+        # 收尾尽力而为，永不抛出：调用方在 ensure 里紧跟 close，任何异常都会
+        # 在 close 之前中断 ensure，把正常收尾变成连接泄漏。服务端先行断开、
+        # 写入被重置都属预期（logout 之后本就要关连接）。
         def logout : Nil
           run("LOGOUT")
-        rescue ImapError
-          # 服务端先行断开不算失败
+        rescue ::Exception
+          nil
         end
 
         def close : Nil
