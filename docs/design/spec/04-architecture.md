@@ -38,6 +38,10 @@
 
 旧配置无需增加字段即获得默认三次短暂错误重试；`fallbacks` 缺省为空，不自动发现或选择备用模型。
 
+**传输守卫（CWE-319）**：provider 请求默认只允许 `https://`，以及环回地址（`localhost` / `127.0.0.1` / `::1`）的 `http://`。指向非环回主机的明文 HTTP 会被本地守卫拒绝，错误归为永久错误：不重试、不切备用。
+
+确实无法提供 TLS 的局域网或自建 relay，可在对应 provider 上显式设置 `allow_insecure_http: true` 放行；装配时写一条 WARN 日志提示「api_key 将明文过网」。该开关不改变环回放行规则，也不影响其他 provider。
+
 | Crystal 特性 | 用在哪 | 先例（autobot 笔记 §9 实证 14 条） |
 |---|---|---|
 | **fiber + spawn** | fiber-per-account（连接监督）、per-session worker、subagent | `cli/gateway.cr:76` 命名 fiber；`channels/manager.cr:49-61` 每渠道一 fiber；`agent/subagent.cr:83` 每任务一 fiber |

@@ -1,5 +1,6 @@
 # spec-external-ok: 脱敏用例里的 provider 端点字面量，只做字符串替换断言
 require "spec"
+require "log/spec"
 require "file_utils"
 require "../../../src/platform/cli/gateway"
 require "../../../src/providers/fake_provider"
@@ -219,6 +220,44 @@ module Sebas
         ::Sebas::Platform::Config::CURRENT.set(config)
         expect_raises(Exception, /no api_key resolved for provider 'anthropic'/) do
           ::Sebas::Platform::CLI::GatewaySecrets.default_provider(config.agents["main"], "sk-primary")
+        end
+      end
+
+      it "allow_insecure_http 经 provider 配置解析，装配时 WARN 明文风险" do
+        plain_yaml = <<-YAML
+          providers:
+            relay:
+              api_key: sk-relay
+              base_url: http://relay.example.com/v1
+              allow_insecure_http: true
+          agents:
+            main: { provider: relay, model: m1 }
+          YAML
+        plain = ::Sebas::Platform::Config::Loader.from_content(plain_yaml)
+        ::Sebas::Platform::Config::CURRENT.set(plain)
+        # 装配 WARN 依赖 resolution.allow_insecure_http=true，即配置→决议透传成立；
+        # HttpProvider 按该标志放行明文的行为由 spec/providers/providers_spec.cr 覆盖。
+        ::Log.capture("*", :warn) do |logs|
+          provider = ::Sebas::Platform::CLI::GatewaySecrets.default_provider(plain.agents["main"], "sk-relay")
+          provider.should be_a(::Sebas::Providers::ResilientProvider)
+          logs.check(:warn, /allows plain HTTP/)
+        end
+
+        # https 端点即使开关打开也不产生 WARN（没有明文风险）
+        secure_yaml = <<-YAML
+          providers:
+            relay:
+              api_key: sk-relay
+              base_url: https://relay.example.com/v1
+              allow_insecure_http: true
+          agents:
+            main: { provider: relay, model: m1 }
+          YAML
+        secure = ::Sebas::Platform::Config::Loader.from_content(secure_yaml)
+        ::Sebas::Platform::Config::CURRENT.set(secure)
+        ::Log.capture("*", :warn) do |logs|
+          ::Sebas::Platform::CLI::GatewaySecrets.default_provider(secure.agents["main"], "sk-relay")
+          logs.empty
         end
       end
 

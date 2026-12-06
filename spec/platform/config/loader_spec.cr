@@ -348,6 +348,7 @@ module Sebas
               YAML
             )
             config.providers["p1"].protocol.should eq("openai-compatible")
+            config.providers["p1"].allow_insecure_http?.should be_false
 
             bad = <<-YAML
               providers:
@@ -361,6 +362,21 @@ module Sebas
             expect_raises(ValidationError, /protocol must be openai-compatible or anthropic/) do
               Loader.from_content(bad)
             end
+          end
+
+          it "allow_insecure_http 显式开启后解析为 true（默认 false）" do
+            config = Loader.from_content(<<-YAML
+              providers:
+                relay:
+                  api_key: k
+                  base_url: http://relay.example.com/v1
+                  allow_insecure_http: true
+              agents:
+                main: { provider: relay, model: m1 }
+              YAML
+            )
+            config.providers["relay"].allow_insecure_http?.should be_true
+            Loader.validate(config).should be_empty
           end
 
           it "agent.provider 悬空引用与 provider/provider_ref 冲突 fail-closed" do

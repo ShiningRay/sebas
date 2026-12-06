@@ -122,6 +122,10 @@ module Sebas
         setter api_key : String?
         getter base_url : String?                      # 缺省回退规格表（Providers::SPEC_TABLE）
         getter protocol : String = "openai-compatible" # openai-compatible | anthropic
+        # 显式放行远程明文 HTTP（CWE-319 例外）：默认 false；环回 http 无需此开关。
+        # 仅用于局域网/自建 relay 等无法提供 TLS 的端点，装配时 WARN 提示密钥明文风险。
+        # 方法名 allow_insecure_http?（Boolean getter 命名约定）。
+        getter? allow_insecure_http : Bool = false
       end
 
       class AgentConfig

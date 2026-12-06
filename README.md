@@ -157,6 +157,9 @@ providers:
     api_key: ${LLM_API_KEY}
     base_url: https://api.deepseek.com
     protocol: openai-compatible   # openai-compatible | anthropic
+    # allow_insecure_http: false  # default: plain HTTP to non-loopback hosts is
+                                  # refused (the API key must not travel in clear).
+                                  # Set true only for LAN/self-hosted relays without TLS.
 
 agents:
   main:

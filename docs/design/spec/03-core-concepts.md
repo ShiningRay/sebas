@@ -90,6 +90,7 @@ providers:                           # Provider 层（#214）：厂商级配置�
     api_key: ${DEEPSEEK_API_KEY}     # 启动时迁入 vault（§10.2）；多 agent 共享一份
     base_url: https://api.deepseek.com
     protocol: openai-compatible      # openai-compatible | anthropic（协议与厂商解耦）
+    allow_insecure_http: false       # 默认拒绝远程明文 HTTP；见 §4.2.1 传输守卫
   anthropic:
     api_key: ${ANTHROPIC_API_KEY}
     base_url: https://api.anthropic.com/v1
