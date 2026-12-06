@@ -53,6 +53,14 @@ module Sebas
             rows
           end
 
+          # 帧几何（鼠标命中用）：与 compose 走同一套 Layout 计算
+          def geometry(width : Int32, height : Int32, list_hidden : Bool) : {Int32, Int32, Int32, Int32, Int32}
+            total_width, total_height = Layout.viewport(width, height)
+            sidebar = Layout.sidebar_width(total_width, list_hidden)
+            main = Layout.main_width(total_width, sidebar)
+            {total_width, total_height, sidebar, main, Layout.body_height(total_height)}
+          end
+
           private def draw_header(grid : Grid, state : ConsoleState,
                                   sidebar : Int32, width : Int32) : Nil
             key = state.selected_key || "(no session)"
@@ -117,14 +125,8 @@ module Sebas
                                     sidebar : Int32, main : Int32) : Nil
             card = state.pending_approval
             return if card.nil?
-            body_height = Layout.body_height(grid.height)
-            area = sidebar > 0 ? main : grid.width
-            left_base = sidebar > 0 ? sidebar + 1 : 0
-            box_width, box_height = ApprovalDialog.box_size(state, card, area)
-            box_height = {box_height, body_height}.min
-            box_width = {box_width, area}.min
-            column = left_base + ((area - box_width) // 2).clamp(0, {area - box_width, 0}.max)
-            top = 1 + ((body_height - box_height) // 2).clamp(0, {body_height - box_height, 0}.max)
+            column, top, box_width, box_height =
+              ApprovalDialog.rect(state, card, grid.width, grid.height, sidebar, main)
             ApprovalDialog.draw(grid, state, card, column, top, box_width, box_height)
           end
         end

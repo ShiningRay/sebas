@@ -32,6 +32,11 @@ module Sebas
           Widget::Composer.compose(state, width, height)
         end
 
+        # 帧几何（鼠标命中用）：{总宽, 总高, 左栏宽, 主区宽, 正文高}
+        def geometry(width : Int32, height : Int32, list_hidden : Bool) : {Int32, Int32, Int32, Int32, Int32}
+          Widget::Composer.geometry(width, height, list_hidden)
+        end
+
         # 输入行在整帧中的位置（1 基行列）：行 = 高度 - 2，列 = 提示符宽度 + caret 显示宽度
         # 审批弹层期间输入框禁用，光标收在左上角（不闪在只读提示上）。
         def cursor_position(state : ConsoleState, width : Int32, height : Int32) : Tuple(Int32, Int32)

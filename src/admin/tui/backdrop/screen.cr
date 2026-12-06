@@ -1,5 +1,6 @@
 require "termisu"
 require "./key"
+require "./key_decoder"
 require "./line"
 require "./canvas"
 require "./io_renderer"
@@ -23,7 +24,7 @@ module Sebas
         # 尺寸变化事件（termisu 的 `Event::Resize` 归一化；无头后端由调用方按视口推）
         record ResizeEvent, columns : Int32, rows : Int32
 
-        alias ScreenEvent = KeyEvent | ResizeEvent
+        alias ScreenEvent = InputEvent | ResizeEvent
 
         abstract class Screen
           abstract def size : {Int32, Int32}
@@ -130,7 +131,7 @@ module Sebas
             @pending.shift?
           end
 
-          @pending = [] of KeyEvent
+          @pending = [] of InputEvent
 
           @colors = false
 

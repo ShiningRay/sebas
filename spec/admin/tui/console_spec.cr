@@ -212,7 +212,7 @@ describe "TUI 键位解码（M6.5-WP5 #268）" do
   it "方向键/翻页/Home/End/Delete 由 ANSI 序列解码" do
     decoder = Sebas::Admin::TUI::Backdrop::KeyDecoder.new
     events = decoder.feed("\e[A\e[B\e[5~\e[6~\e[H\e[F\e[3~")
-    events.map(&.key).should eq([
+    events.map { |event| event.as(Sebas::Admin::TUI::Backdrop::KeyEvent).key }.should eq([
       Sebas::Admin::TUI::Backdrop::Key::Up,
       Sebas::Admin::TUI::Backdrop::Key::Down,
       Sebas::Admin::TUI::Backdrop::Key::PageUp,
@@ -226,7 +226,7 @@ describe "TUI 键位解码（M6.5-WP5 #268）" do
   it "控制键与回车退格成组解码，可打印字符按 UTF-8 还原" do
     decoder = Sebas::Admin::TUI::Backdrop::KeyDecoder.new
     events = decoder.feed("你好\r\t\x7F\x03\x05")
-    events.map(&.key).should eq([
+    events.map { |event| event.as(Sebas::Admin::TUI::Backdrop::KeyEvent).key }.should eq([
       Sebas::Admin::TUI::Backdrop::Key::Char,
       Sebas::Admin::TUI::Backdrop::Key::Char,
       Sebas::Admin::TUI::Backdrop::Key::Enter,
@@ -235,20 +235,20 @@ describe "TUI 键位解码（M6.5-WP5 #268）" do
       Sebas::Admin::TUI::Backdrop::Key::CtrlC,
       Sebas::Admin::TUI::Backdrop::Key::CtrlE,
     ])
-    events[0].char.should eq('你')
-    events[1].char.should eq('好')
+    events[0].as(Sebas::Admin::TUI::Backdrop::KeyEvent).char.should eq('你')
+    events[1].as(Sebas::Admin::TUI::Backdrop::KeyEvent).char.should eq('好')
   end
 
   it "半个转义序列与半个 UTF-8 字符跨 read 边界时等待后续字节" do
     decoder = Sebas::Admin::TUI::Backdrop::KeyDecoder.new
     decoder.feed("\e[").should be_empty
-    decoder.feed("A").map(&.key).should eq([Sebas::Admin::TUI::Backdrop::Key::Up])
+    decoder.feed("A").map { |event| event.as(Sebas::Admin::TUI::Backdrop::KeyEvent).key }.should eq([Sebas::Admin::TUI::Backdrop::Key::Up])
     decoder = Sebas::Admin::TUI::Backdrop::KeyDecoder.new
-    decoder.feed("\e").map(&.key).should eq([Sebas::Admin::TUI::Backdrop::Key::Escape])
+    decoder.feed("\e").map { |event| event.as(::Sebas::Admin::TUI::Backdrop::KeyEvent).key }.should eq([Sebas::Admin::TUI::Backdrop::Key::Escape])
     decoder = Sebas::Admin::TUI::Backdrop::KeyDecoder.new
     first = "你".to_slice
     decoder.feed(first[0, 1]).should be_empty
-    decoder.feed(first[1, first.size - 1]).map(&.char).should eq(['你'])
+    decoder.feed(first[1, first.size - 1]).map { |event| event.as(Sebas::Admin::TUI::Backdrop::KeyEvent).char }.should eq(['你'])
   end
 end
 
@@ -464,8 +464,8 @@ describe "TUI 三分区（M6.7-WP4 #413）" do
   it "Ctrl-A 与 Ctrl-P 参与键位解码" do
     decoder = ::Sebas::Admin::TUI::Backdrop::KeyDecoder.new
     events = decoder.feed("\u0001\u0010")
-    events.map(&.key).should eq([::Sebas::Admin::TUI::Backdrop::Key::CtrlA,
-                                 ::Sebas::Admin::TUI::Backdrop::Key::CtrlP])
+    events.map { |event| event.as(Sebas::Admin::TUI::Backdrop::KeyEvent).key }.should eq([::Sebas::Admin::TUI::Backdrop::Key::CtrlA,
+                                                                                          ::Sebas::Admin::TUI::Backdrop::Key::CtrlP])
   end
 
   it "当前会话被归档后自动展开 Archived 分区，左栏仍能标记选中项" do

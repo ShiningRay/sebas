@@ -20,6 +20,8 @@ module Sebas
 
           @termisu : Termisu
           @ignored_resize = false
+          @pasting = false
+          @paste_buffer = ::String::Builder.new
           @fixed_width : Int32? = nil
           @fixed_height : Int32? = nil
 
@@ -88,29 +90,71 @@ module Sebas
 
           def read_event : ScreenEvent?
             loop do
-              event = @termisu.poll_event(POLL_INTERVAL)
-              case event
-              when Termisu::Event::Key
-                return KeyMap.from_termisu(event)
-              when Termisu::Event::Resize
-                next if @ignored_resize
-                # R3：termisu 在部分终端唤醒早期会给 {0,0}，必须挡在渲染之前
-                next if event.width <= 0 || event.height <= 0
-                return ResizeEvent.new(event.width, event.height)
-              when Termisu::Event::Tick, Termisu::Event::ModeChange
-                next
-              when Termisu::Event::Mouse
-                next
-              when nil
-                # 超时无事件：交给上层 tick 处理，返回 nil 会被当成 EOF，
-                # 故这里继续轮询（上层用独立 ticker 推进界面）。
-                next
-              else
-                next
-              end
+              resolved = resolve(@termisu.poll_event(POLL_INTERVAL))
+              return resolved if resolved
             end
           rescue ::Exception
             nil
+          end
+
+          # 单个 termisu 事件 → 界面事件；返回 nil 表示「这条事件不产生界面动作」，继续轮询。
+          private def resolve(event : ::Termisu::Event::Any?) : ScreenEvent?
+            case event
+            when ::Termisu::Event::Key    then screen_key(event)
+            when ::Termisu::Event::Resize then resize_event(event)
+            when ::Termisu::Event::Mouse  then mouse_event(event)
+            end
+          end
+
+          private def screen_key(event : ::Termisu::Event::Key) : ScreenEvent?
+            return collect_paste(event) if @pasting
+            return back_to_pasting(event) if event.key.paste_start?
+            KeyMap.from_termisu(event)
+          end
+
+          # R3：termisu 在部分终端唤醒早期会给 {0,0}，必须挡在渲染之前。
+          private def resize_event(event : ::Termisu::Event::Resize) : ScreenEvent?
+            return if @ignored_resize
+            return if event.width <= 0 || event.height <= 0
+            ResizeEvent.new(event.width, event.height)
+          end
+
+          # 粘贴态：PasteEnd 收尾，其它键（含 Enter）都算正文，绝不逐行发送。
+          private def collect_paste(event : ::Termisu::Event::Key) : ScreenEvent?
+            unless event.key.paste_end?
+              append_paste(event)
+              return
+            end
+            text = @paste_buffer.to_s
+            @paste_buffer = ::String::Builder.new
+            @pasting = false
+            PasteEvent.new(text)
+          end
+
+          # PasteStart 本身不进正文，返回 nil 表示「继续等」。
+          private def back_to_pasting(event : Termisu::Event::Key) : ScreenEvent?
+            @pasting = true
+            @paste_buffer = ::String::Builder.new
+            nil
+          end
+
+          private def append_paste(event : Termisu::Event::Key) : Nil
+            return if event.key.enter?
+            char = event.char
+            @paste_buffer << char if char
+          end
+
+          # termisu 鼠标坐标是 1 基，统一减 1 成 0 基（与 Grid 坐标一致）。
+          private def mouse_event(event : Termisu::Event::Mouse) : MouseEvent
+            button = case event.button
+                     when .left?       then MouseButton::Left
+                     when .middle?     then MouseButton::Middle
+                     when .right?      then MouseButton::Right
+                     when .wheel_up?   then MouseButton::WheelUp
+                     when .wheel_down? then MouseButton::WheelDown
+                     else                   MouseButton::None
+                     end
+            MouseEvent.new(button, event.x - 1, event.y - 1, event.motion?)
           end
 
           def close : Nil

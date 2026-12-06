@@ -237,12 +237,31 @@ M7.8-WP1（#580）已落地为新口径，本节此后以代码为准：
 - 字形（粗 / 斜体）经 `Backdrop::Emphasis` 传到 `Grid`，最终进 `Termisu::Attribute`；
   关色模式下 SGR 计数必须为 0（含字形），由 `Screen#colorize(false)` 兜底。
 
+### 6.5 输入层：括号粘贴、SGR 鼠标与修饰键（M7.8-WP4 / #583）
+
+本节推翻本节前稿「不做 mouse 支持」的取舍（理由：左栏会话与审批卡是最需要一次点中的位置）：
+
+- 解码分两条路，同一套语义：真实终端走 `Termisu::Input`（fd 绑定），注入 IO 走 `Backdrop::KeyDecoder`
+  （字节级），两者都归一成 `Backdrop::InputEvent = KeyEvent | PasteEvent | MouseEvent`。
+- 括号粘贴：`ESC[200~` 进入粘贴态，之后字节原样累积到 `ESC[201~`，整段作为**一个** `PasteEvent` 交给
+  `App.sanitize_paste`（CRLF/CR 归一成 LF，丢掉其余控制字符），因此多行粘贴不会拆成逐行 Enter。
+  上限 `MAX_PASTE_SIZE = 1 MiB`，超限按已收内容截断。
+- 鼠标：只启用 SGR 扩展（`ESC[<b;x;yM/m`）；滚轮翻 transcript（每次 3 行），左键点审批卡按钮
+  （批准 / 拒绝 / 稍后）、点左栏会话（`SessionList.slots` 与 `ApprovalDialog.rect` 是渲染与命中的唯一口径），
+  拖拽选区与自定义键位不在本期。
+- 键位表：`KeyDecoder` 先切出 CSI 参数字段再查表，不再用「第一个终结字节」推断，kitty 键盘协议序列
+  （如 `ESC[99;5u`）整体消费为 `Unknown`，不会吞掉后续按键；修饰键由 `ESC[1;5A` 这类参数解析成
+  `Input::Modifier` 并随 `KeyEvent` 传递，`Alt+字符` 与单独 `Escape` 由「ESC 后是否跟随可打印字符」区分。
+- E2E 不进三平台矩阵：`spec/support/tui_input/probe.cr` 把 stdin 字节解码成行文本，`spec/support/tui_input/e2e.cr`
+  用 `Termisu::Testing` 的伪终端驱动它；PTY 只在 Linux/macOS 可用，Windows 覆盖由
+  `spec/admin/tui/input_spec.cr` 的字节级用例承担。
+
 ## 7. 非目标
 
 - 不做 Web UI（复用 HTTP API，另立卡）；
 - 不做多窗口/分屏；
 - 不做富文本全量渲染（表格 / 任务列表 / HTML / 引用块按字面，见 §6.4）；
-- 不做 mouse 支持；
+- 不做拖拽选区、自定义键位（鼠标点击见 §6.5）；
 - 不动 busy interrupt/redirect 语义（另有 [busy-interrupt-redirect.md](busy-interrupt-redirect.md) proposal）；
 - 不做 `/stop` 的完整 interrupt 语义（本期只最小实现，见 §5.2）；
 - 不做从 TUI 向 email/telegram 等其他渠道会话代发消息（那些会话只读；跨渠道发言须另立带身份与授权契约的提案）；
