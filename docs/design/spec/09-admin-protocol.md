@@ -68,8 +68,8 @@
 
 **TUI 前端（M6.5-WP5 #268，[tui-conversational-console.md](../proposals/tui-conversational-console.md) §6）**：
 
-- 渲染：`src/admin/tui/render.cr` 自写 ANSI 帧（左栏会话列表 24 列、主区对话流、底部 3 行输入框、状态行），宽高按 `Terminal.size` 探测并 clamp（宽 40–400、高 8–200）；未显式指定宽高时每个 tick 重新探测，终端缩放后下一帧即按新尺寸重排。CJK 按 2 列计宽，超宽截断加省略号，光标定位到输入行的 caret 列。
-- 终端：`src/admin/tui/terminal.cr` 在 TTY 上进入 raw 模式（POSIX `stty raw -echo`、Windows `SetConsoleMode` 见 `terminal_windows.cr`），尺寸探测 POSIX 走 `stty size`、Windows 走 `GetConsoleScreenBufferInfo`（Crystal 1.22 的 `IO::FileDescriptor` 没有 `winsize`）；非 TTY（重定向、spec 注入的 `IO::Memory`）跳过切换、只输出 ANSI。客户端读超时只表示「暂时没有帧」，不得当作断开——否则空闲界面会自退。
+- 渲染：`src/admin/tui/render.cr` 把状态折成定宽文本行（左栏会话列表 24 列、主区对话流、底部 3 行输入框、状态行），由 `src/admin/tui/backdrop/` 的屏幕后端写屏。宽高 clamp（宽 40–400、高 8–200）；未显式指定宽高时按后端报告的尺寸重排，缩放事件（`Event::Resize`）到达即重绘，不再每 tick 跑 `stty`。宽度口径统一走 `Termisu::UnicodeWidth.grapheme_width` 且**逐字素簇**调用（单字素簇传整串会被饱和成 2 列，emoji 变体、组合附加符、区域旗帜都会算错）；超宽截断加省略号，光标定位到输入行的 caret 列。
+- 终端：`src/admin/tui/backdrop/` 分两层。真实 TTY 走 `TerminalScreen`（termisu 0.7.0，MIT、零传递依赖）：raw 模式、备用屏幕、尺寸与缩放、按键解析、括号粘贴与鼠标模式都由 termisu 负责，退出时还原备用屏幕且**不清 scrollback**。非 TTY（重定向、spec 注入的 `IO::Memory`、`TERM` 未设或 `TERM=dumb`）走 `HeadlessScreen`：自写 `Termisu::Renderer` 写字节到注入 IO，按键由 `Backdrop::KeyDecoder` 按字节解码（termisu 的 `Input::Parser` 绑真实 fd，管道上不可用）。termisu 早期可能报 `{0,0}`，任何非正尺寸都先钳到 40×8 再进渲染。客户端读超时只表示「暂时没有帧」，不得当作断开——否则空闲界面会自退。
 - 数据流：`sessions.list` 拉列表（倒序）、`sessions.read` 拉历史（每项带 `cursor`）、`transcript.appended` 增量追加；游标断档时客户端立刻 `after_cursor` 对账，另有 5 秒周期 tick 兜底，静默丢失的条目由周期对账补齐、按 `cursor` 去重不重复渲染。
 - 输入：只有 `agent:*:local:tui:*` 会话可编辑，其它渠道会话只读并显示「只读：不能从 TUI 向其他渠道会话发言」；Enter 以 `tui.input` 发送（`client_submission_id` 由前端生成），回执只表示已入 bus，终态看 `tui.admission`。控制命令 `/steer <text>`、`/stop`、`/flush` 原样作为输入内容发送，TUI 端零解析（提案 §5.4），由 `gateway.process_message` / `schedule_input` 入口识别。
 - 审批问答（M6.5-WP6 #269）：本地卡片集由 `approval.requested` 事件与启动、每个 5 秒周期

@@ -56,3 +56,7 @@ shards:
     git: https://github.com/crystal-lang/crystal-sqlite3.git
     version: 0.24.0
 
+  termisu:
+    git: https://github.com/omarluq/termisu.git
+    version: 0.7.0
+
