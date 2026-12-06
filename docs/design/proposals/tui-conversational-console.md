@@ -189,7 +189,8 @@ TUI 主区对话流订阅 `transcript.appended`；`tui.output` 主要用于跨 T
 
 ### 6.1 布局
 
-- **左栏会话列表**（宽 24 列，可 `Tab` 隐藏）：从 `sessions.list` / `sessions.lifecycle` 拉取，按 `last_active_at` 倒序；选中切换主区。
+- **左栏会话列表**（宽度自适应 18–36 列，取总宽的 28%，可 `Tab` 隐藏）：从 `sessions.list` / `sessions.lifecycle` 拉取，按 `last_active_at` 倒序；选中切换主区。
+  自适应口径见 §6.3：左栏 ≥18 列、主区 ≥22 列，故**最小可用宽度 41 列**；低于该值时不做残缺分栏，整帧只给一行提示。
   分区与归档只读呈现见 [fork-join-lifecycle.md §5](fork-join-lifecycle.md)（M6.7）：Active / Fork（running + dormant）/ Archived 三分区；
   Fork 区两类分身均只读，归档与 dormant 的横幅与输入禁用规则以该节为准。启动时若当前 peer 尚无 TUI 会话且 binding 有效，经 §2 的 `sessions.ensure` 预登记后选中；binding 无效则保持只读并显示配置引导。
 - **主区对话流**：从 `sessions.read` 拉历史 transcript（首屏最近 50 行，向上滚动分页）；新消息通过 `transcript.appended` 事件增量推送。
@@ -199,14 +200,27 @@ TUI 主区对话流订阅 `transcript.appended`；`tui.output` 主要用于跨 T
 
 ### 6.2 终端渲染层选型
 
-延续自写路线（记忆 cab59f2d：Crysterm AGPL 不可用，crystal_tui 生态小）：
+M7.8-WP1（#580）已落地为新口径，本节此后以代码为准：
 
-- ANSI 转义 + 原始终端模式（`stty raw -echo`，Windows 用 `SetConsoleMode`）；
-- 输入框读字符循环 + 光标管理（左右移动、删除、Home/End）；
-- 对话流维护行缓冲 + 视口偏移（PgUp/PgDn 翻页）；
-- **不引入外部依赖**，避免新 license 风险。
+- 终端底座换成 [termisu](https://github.com/omarluq/termisu) 0.7.0（MIT、零传递依赖）：raw 模式、alt-screen、
+  尺寸与 SIGWINCH 事件、bracketed paste、鼠标模式、输入解析都由它接管，不再自写 `stty`/`SetConsoleMode`。
+- 自写部分收敛为 **backdrop 适配层**（`src/admin/tui/backdrop/`）：`Screen` 抽象 + `TerminalScreen`（真终端）
+  与 `HeadlessScreen`（注入 IO，spec 与 `sebas tui | cat` 走这条），以及渲染落地、语义键表。
+- 宽度口径唯一：`Termisu::UnicodeWidth.grapheme_width`，**逐字素簇**调用；ambiguous 宽度固定按 1 列，不做终端探测。
+- 无 TERM / `TERM=dumb` / 非 TTY 一律降级为无头后端，不构造 termisu（`Terminfo.new` 在 POSIX 上会抛错）。
+- 备选方案（crystal_tui、ratatui FFI）不再评估；Crysterm 仍因 AGPL 排除（记忆 cab59f2d）。
 
-若评审认为自写成本过高，备选：crystal_tui（MIT）。**不推荐** ratatui FFI（过重）。
+### 6.3 widget 层与配色（M7.8-WP2 / #581）
+
+渲染拆成 widget 层，`Render` 只留门面（`lines` / `rich` / `cursor_position` / 宽度工具）：
+
+- widget：`Layout`（尺寸分配）、`SessionList`、`Transcript`、`InputBox`、`StatusBar`、`ApprovalDialog`、`TabBar`（留位）。
+- 所有 widget 只往**字符网格**（`Widget::Grid`）写，边框与内边距按一套规范描边；不再按显示列切片拼字符串，
+  宽字素被边框压到时抹掉其左半格，不留半个汉字。
+- 配色走语义色 `Tone`（Border / Selected / Readonly / Approval / Error / Muted / Accent），由 backdrop 决定是否上色：
+  非 TTY 与 `TERM=dumb` 下发终端默认色，输出不含任何 SGR。
+- 尺寸分配：标题 1 行 + 正文（总高 − 标题 − 输入框 3 行 − 状态行）+ 输入框 3 行 + 状态行 1 行；
+  左栏宽 18–36（28%），主区 = 总宽 − 左栏 − 1 列分栏线。审批卡片在正文区内居中叠加，不盖输入框与状态行。
 
 ## 7. 非目标
 
