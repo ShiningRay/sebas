@@ -162,7 +162,9 @@ module Sebas
           return default if explicit
           get = ->(key : String) { env ? env[key]? : ENV[key]? }
           env_override = get.call("SEBAS_ENV_FILE")
-          return default if env_override && !env_override.strip.empty?
+          # 显式 `SEBAS_ENV_FILE=`（空串）表示禁用：不得再走 legacy 回退重新打开。
+          return if env_override && env_override.strip.empty?
+          return default if env_override
           return default if default && exists.call(default.to_s)
           legacy = config_dir / ".env"
           exists.call(legacy.to_s) ? legacy : default

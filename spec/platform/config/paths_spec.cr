@@ -87,6 +87,11 @@ module Sebas
             ctx2 = PathContext.resolve(nil, cwd: project, env: {"HOME" => home.to_s})
             ctx2.env_file.should eq(ctx2.home / ".env")
 
+            # 显式 SEBAS_ENV_FILE=""（禁用）不得被 legacy 回退重新打开
+            ctx_disabled = PathContext.resolve(nil, cwd: project,
+              env: {"HOME" => home.to_s, "SEBAS_ENV_FILE" => ""})
+            ctx_disabled.env_file.should be_nil
+
             # 显式 --env-file 永不回退
             ctx3 = PathContext.resolve(nil, cwd: project, env: {"HOME" => home.to_s},
               env_file: (root / "explicit.env").to_s)
