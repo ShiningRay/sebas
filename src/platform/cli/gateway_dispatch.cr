@@ -4,10 +4,17 @@
 # handle_fork_command（IPC fork 触发面，#49 迁入——同为入站触发接线）。
 # 本 module 由 Gateway include，方法直接访问宿主的 @store/@scheduling/@rules/
 # @config 实例变量——拆分只改代码组织，不改行为（issue #163 验收②）。
+require "../../agents/skills/library"
+require "../config/paths" # HomeResolver：技能库根与应用根同源解析（契约 §4.1）
+
 module Sebas
   module Platform
     module CLI
       module GatewayDispatch
+        # 技能库根目录覆盖（M7.4-WP1，#447）。默认 nil → 名为 `<data_dir>/skills`
+        # 的入口（见 skills_library）；cli 装配时用 `use_default_skills_root`
+        # 换成契约根 `<SEBAS_HOME>/skills/`；spec 用临时目录覆盖，不读真实技能库。
+        property skills_root : Path? = nil
         # 词法作用域提示：module 内 Log 按定义处解析，看不到 Gateway 类的
         # Log 常量——须显式声明同源 logger，保迁移后 admission/批次/消费日志
         # 仍挂 sebas.gateway 来源（CodeRabbit PRRT_kwDOVzNPQM66vjmM）。
@@ -187,7 +194,8 @@ module Sebas
             -> { @providers.for_agent("main") { @provider_factory.call(main_agent, nil) } },
             approvals: @approvals, lifecycle: @lifecycle_store)
           results = executor.run(
-            "cli-fork", parent_session, "main", "", "", input, parent_allow
+            "cli-fork", parent_session, "main", "", fork_skills_text(main_agent, input.role), input,
+            parent_allow
           )
           grant = executor.last_grant
           JSON.parse({
@@ -258,6 +266,76 @@ module Sebas
             -> { @providers.for_agent(agent_name) { @provider_factory.call(agent, nil) } },
             @approvals, agent_name,
             main_agent.tools.try(&.allow) || ["*"], @lifecycle_store))
+        end
+
+        # 技能库实例（M7.4-WP1 #447）：根目录 = `<SEBAS_HOME>/skills/`（契约 §4.1）。
+        private def skills_library : ::Sebas::Agents::Skills::Library
+          ::Sebas::Agents::Skills::Library.new(skills_root_path)
+        end
+
+        # 技能库根解析（契约 §4.1）：默认取应用根下的 `skills/`。
+        # 复用 CLI 同一个纯函数 `HomeResolver`——同一份 SEBAS_HOME 解析规则
+        # （`~` 展开、相对值按启动 CWD 绝对化、未设置回落 `~/.sebas`），
+        # 不在 Gateway 里另写一套路径猜测。显式 skills_root（cli 装配点或
+        # spec）优先。
+        #
+        # 解析失败（SEBAS_HOME 空白、主目录不可用等）只 WARN 并退回
+        # `<data_dir>/skills`：技能库是可选内容，不能因为它把 gateway 拖死；
+        # 但也不静默成空库——退回来的目录仍会被扫描。
+        private def skills_root_path : Path
+          if explicit = @skills_root
+            return explicit
+          end
+          begin
+            home = ::Sebas::Platform::Config::HomeResolver.resolve_home(
+              ENV["SEBAS_HOME"]?,
+              ::Sebas::Platform::Config::HomeResolver.platform_home_dir,
+              Path[Dir.current])
+            ::Sebas::Agents::Skills.root(home)
+          rescue ex : ::Sebas::Platform::Config::ConfigError
+            Log.warn { "skills root: cannot resolve SEBAS_HOME (#{ex.message}); using <data_dir>/skills" }
+            @data_dir / "skills"
+          end
+        end
+
+        # 显式技能库根（cli 装配点传 PathContext#home；spec 传临时目录）。
+        def use_default_skills_root(home : String | Path) : Nil
+          @skills_root = ::Sebas::Agents::Skills.root(home)
+        end
+
+        # 主 turn 的技能注入文本：Agent allowlist（AgentConfig.skills）生效。
+        # 只注入本 Agent 允许的集合；allowlist 里写了库里没有的名字时 WARN
+        # （配置笔误不该静默成「这个 agent 没有技能」）。
+        private def agent_skills_text(agent_name : String, agent : Config::AgentConfig) : String
+          text = skills_library.render(agent.skills)
+          warn_missing_skills(agent_name, agent.skills)
+          text
+        end
+
+        # turn 的 system prompt 组装（M4.3-WP1 工具协议 + M7.4-WP1 技能面）：
+        # 技能正文在前、工具协议在后——技能是知识面、工具是能力面，模型先读
+        # 「怎么做」再读「能用什么」。前台会话最后追加转介建议（M4.3-WP3）。
+        private def turn_system_prompt(registry : Tools::Registry, agent_name : String,
+                                       agent : Config::AgentConfig, front_desk : Bool) : String
+          skills_text = agent_skills_text(agent_name, agent)
+          system_text = tool_protocol_prompt(registry)
+          system_text = skills_text + "\n\n" + system_text unless skills_text.empty?
+          system_text += "\n\n" + ::Sebas::Agents::Reception.referral_prompt if front_desk
+          system_text
+        end
+
+        # fork 分身的技能注入文本：Agent allowlist + role 过滤（契约 §4.3：
+        # fork role 只得到通用技能与匹配角色技能）。
+        private def fork_skills_text(agent : Config::AgentConfig, role : String?) : String
+          skills_library.render(agent.skills, role: role)
+        end
+
+        private def warn_missing_skills(agent_name : String, allowlist : Array(String)?) : Nil
+          return if allowlist.nil? || allowlist.empty?
+          available = skills_library.skills.map(&.name).to_set
+          (allowlist.reject { |name| available.includes?(name) }).each do |name|
+            Log.warn { "agents.#{agent_name}.skills references unknown skill '#{name}'" }
+          end
         end
 
         private def spawn_adapters : Nil

@@ -353,12 +353,11 @@ module Sebas
           executor = Tools::Executor.new(registry, @channels, hook_bus) # 工具域注入（M3-WP5 #17）
           provider = @providers.for_agent(agent_name) { @provider_factory.call(agent, nil) }
 
-          # 工具协议说明（M4.3-WP1 CodeRabbit）：模型必须知道可用工具与调用
-          # 协议才能发起调用——首条 system 消息注入清单（registry.describe）
-          # 与 fenced JSON 调用格式示例；前台会话追加转介建议（M4.3-WP3）。
-          system_text = tool_protocol_prompt(registry)
-          system_text += "\n\n" + ::Sebas::Agents::Reception.referral_prompt if front_desk
-          messages = [Providers::Message.new("system", system_text)] + history
+          # 工具协议 + 技能面（M4.3-WP1 / M7.4-WP1 #447）：组装细节见
+          # GatewayDispatch#turn_system_prompt——技能正文按 Agent allowlist
+          # 注入同一条 system 消息。
+          messages = [Providers::Message.new("system",
+            turn_system_prompt(registry, agent_name, agent, front_desk))] + history
 
           # steer drain 回调（M4.5-WP4）：固定顺序「工具结果落库 → drain →
           # 下一次模型调用」的轮边界唯一注入点
