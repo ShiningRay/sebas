@@ -88,17 +88,18 @@
   - **ACK 后、入总线前强杀进程**：用 fault-injection 在 ACK 帧发出后立即 `kill -9`，重启后从持久化记录恢复该事件并入总线（不依赖 Slack 重推，因为 Slack 已收到 ACK）——验证「先落库再 ACK」顺序真的挡住了静默丢失窗口。
 - 风险：Crystal `HTTP::WebSocket` 客户端长连接稳定性——若发现 keepalive 不足，退化为「心跳超时后主动断线重连」。[推演]
 
-**M8.1-WP6 email IMAP IDLE 健壮性**（2–3 pd；对应 #239）
+**M8.1-WP6 email IMAP IDLE 健壮性**（2–3 pd；对应 #239；**指数退避已交付，#239 余四项**）
 - 目标：把 [spec/05-multi-account.md](../../spec/05-multi-account.md) §5.4 差距表里 IDLE 侧的 5 项补齐，让 E.1-4 的「继续应用专用密码」裁决有真实兜底。
+- **进度（2026-12-06）**：5 项中的**指数退避**已随 #570 合并 `ff380f2` 交付（`ReconnectBackoff` + 三类连接泄漏修复 + 6 例 spec）；#239 保持 open，余下 deadline / 收尾期限 / 假活判定 / 兜底轮询四项未做。
 - 范围：
   - **IDLE 整体 deadline**：「发出 IDLE → DONE 收尾完成」全程 ≤29 分钟，到 `min(idle_poll, 29 分钟) − 收尾期限` 主动 `DONE`（`idle_poll` 构造参数保留可配置，但不得把 29 分钟上界顶开）；
   - **收尾期限**：与 deadline 分离的独立有界期限（默认 30s）；期限到点未收到标签响应则断开重连，**不在原连接重发 IDLE**；`abort_idle` 的 `rescue ::Exception` 不再静默吞异常；
   - **假活判定**：一个 IDLE 窗口内零响应（含 `OK` 收尾）即断连重连，不等 TCP 超时；
   - **兜底轮询**：独立 watchdog 每 5 分钟用短连接 `SELECT` + 比对 `UIDNEXT`（必要时 `SEARCH UID <last+1>:*`），有新增触发一次补收；短连接不复用 IDLE 连接；
-  - **指数退避**：5s → 10s → 20s → 40s → 60s 封顶，±20% 抖动，成功 `SELECT` 后重置。
-- 交付物：`src/channels/email/` 与 `imap_client.cr` 改造 + 5 类时序 spec（deadline / 收尾期限 / 假活 / 轮询 / 退避）。
+  - ~~**指数退避**：5s → 10s → 20s → 40s → 60s 封顶，±20% 抖动，成功 `SELECT` 后重置。~~ **已完成**（2026-12-06 随 #570 合并 `ff380f2`）。
+- 交付物：`src/channels/email/` 与 `imap_client.cr` 改造 + 5 类时序 spec（deadline / 收尾期限 / 假活 / 轮询 / 退避）。退避一份已交（`spec/channels/email_backoff_spec.cr` 5 例 + `email_spec.cr` 的 logout 收尾 1 例）。
 - 依赖：无前置（改动全在 email 适配器内部，不依赖 M8.1-WP1 扩展点）。
-- 验收：fake server 场景逐条断言上界（deadline 窗口内必退出、收尾期限到点必断连、轮询 ≤5 分钟触发且不重复投递、退避递增至 60s 封顶并在成功后重置）；既有 email 用例零回退；`crystal spec` / `crystal tool format --check` / `ameba` 全绿。
+- 验收：fake server 场景逐条断言上界（deadline 窗口内必退出、收尾期限到点必断连、轮询 ≤5 分钟触发且不重复投递、退避递增至 60s 封顶并在成功后重置）；既有 email 用例零回退；`crystal spec` / `crystal tool format --check` / `ameba` 全绿。**退避项已过**（#570：1028 examples 0 failures、ameba 339 files 0 issues、三平台 CI 绿）。
 - 风险：fake IMAP server 现以短读超时轮询 DONE，加 deadline 后需同步改测试夹具；真实 Gmail 长稳仍无法在 CI 覆盖（§15.1.2 未实测）。[推演]
 
 **M8.1-WP7 email 配置域收口**（1–2 pd；对应 #240）
