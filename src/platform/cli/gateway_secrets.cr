@@ -247,7 +247,7 @@ module Sebas
             end
           end
           unless purged.empty?
-            Log.warn { "purged unresolved placeholder secret(s) from vault: #{purged.join(", ")} (set the real value in the environment or .env)" }
+            Log.warn { "purged unresolved placeholder entries from vault (#{purged.join(", ")}); set the real value in the environment or .env" }
           end
         end
       end
