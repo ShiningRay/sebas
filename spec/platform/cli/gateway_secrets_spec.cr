@@ -367,8 +367,17 @@ module Sebas
             main: { provider: deepseek, model: deepseek-chat }
           YAML
         config = ::Sebas::Platform::Config::Loader.from_content(yaml)
-        # 预置历史密文：直接写入 placeholder，模拟旧版本迁移结果
-        pre = ::Sebas::Platform::Keys::EncryptedFileVault.open(dir / "secrets.vault", nil)
+        # 预置历史密文：直接写入 placeholder，模拟旧版本迁移结果。
+        # keyring 必须与 Gateway 同源：Windows 上 Gateway 走 Credential Manager
+        # （凭据项按 vault basename 共享），若此处用 nil 走 master.key 文件回退，
+        # 两把主密钥不一致 → Gateway 读预置条目时 GCM tag 校验失败（CI 实测）。
+        pre_keyring =
+          {% if flag?(:windows) %}
+            ::Sebas::Platform::Keys::WinCredentialStore.new
+          {% else %}
+            nil
+          {% end %}
+        pre = ::Sebas::Platform::Keys::EncryptedFileVault.open(dir / "secrets.vault", pre_keyring)
         pre.set("provider", "deepseek", "api_key", "${LLM_API_KEY}")
         pre.set("agent", "main", "api_key", "$LLM_API_KEY")
 

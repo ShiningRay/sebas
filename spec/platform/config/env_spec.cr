@@ -137,11 +137,16 @@ module Sebas
             end
 
             it "路径解析：显式 > SEBAS_ENV_FILE > <home>/.env" do
-              home = Path["/tmp/sebas-home"]
-              Env.resolve_path(home, "/tmp/explicit.env", {"SEBAS_ENV_FILE" => "/tmp/from-env.env"})
-                .should eq(Path["/tmp/explicit.env"])
-              Env.resolve_path(home, nil, {"SEBAS_ENV_FILE" => "/tmp/from-env.env"})
-                .should eq(Path["/tmp/from-env.env"])
+              # 不用 /tmp 字面量：Windows 上它是跨盘符根相对路径，会被
+              # expand 成当前盘符下的 D:\tmp\...（三平台可移植口径）。
+              base = Path[Dir.tempdir, "sebas-env-resolve-#{Random::Secure.hex(4)}"]
+              home = base / "home"
+              explicit = base / "explicit.env"
+              from_env = base / "from-env.env"
+              Env.resolve_path(home, explicit.to_s, {"SEBAS_ENV_FILE" => from_env.to_s})
+                .should eq(explicit)
+              Env.resolve_path(home, nil, {"SEBAS_ENV_FILE" => from_env.to_s})
+                .should eq(from_env)
               Env.resolve_path(home, nil, {} of String => String)
                 .should eq(home / ".env")
             end

@@ -77,24 +77,26 @@ module Sebas
           begin
             # 无显式 --config：配置文件回退到 CWD/project 的 config.yaml，
             # .env 同口径回退到同目录
-            ctx = PathContext.resolve(nil, cwd: project, env: {"HOME" => home.to_s})
+            ctx = PathContext.resolve(nil, cwd: project, env: {} of String => String,
+              home_dir: home.to_s)
             ctx.config_path.should eq(project / "config.yaml")
             ctx.env_file.should eq(project / ".env")
 
             # <home>/.env 存在时优先（应用根是 <HOME>/.sebas）
             FileUtils.mkdir_p(ctx.home)
             File.write(ctx.home / ".env", "A=2\n")
-            ctx2 = PathContext.resolve(nil, cwd: project, env: {"HOME" => home.to_s})
+            ctx2 = PathContext.resolve(nil, cwd: project, env: {} of String => String,
+              home_dir: home.to_s)
             ctx2.env_file.should eq(ctx2.home / ".env")
 
             # 显式 SEBAS_ENV_FILE=""（禁用）不得被 legacy 回退重新打开
             ctx_disabled = PathContext.resolve(nil, cwd: project,
-              env: {"HOME" => home.to_s, "SEBAS_ENV_FILE" => ""})
+              env: {"SEBAS_ENV_FILE" => ""}, home_dir: home.to_s)
             ctx_disabled.env_file.should be_nil
 
             # 显式 --env-file 永不回退
-            ctx3 = PathContext.resolve(nil, cwd: project, env: {"HOME" => home.to_s},
-              env_file: (root / "explicit.env").to_s)
+            ctx3 = PathContext.resolve(nil, cwd: project, env: {} of String => String,
+              home_dir: home.to_s, env_file: (root / "explicit.env").to_s)
             ctx3.env_file.should eq(root / "explicit.env")
           ensure
             FileUtils.rm_rf(root)
