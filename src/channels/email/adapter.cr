@@ -95,10 +95,15 @@ module Sebas
             next unless client
             begin
               idle_session(client)
-            rescue ex : ::Exception
-              # 单轮异常只退避重试，不逃出循环——逃出即账号停收且无人重启
-              # （supervisor 只观察 health，不重启 fiber；与 telegram 同口径）。
+            rescue ex : ImapError | ::Socket::Error | IO::Error
               wait_after_failure("imap session error (account=#{@account.id}): #{ex.message}")
+            rescue ex : ::Exception
+              # 非预期异常（NoMethodError / TypeCastError 等编程缺陷）：仍退避
+              # 重试以保持账号可用——逃出 fiber 即账号永久停收，且 supervisor
+              # 只观察 health、不重启 fiber。但按 error 记录异常类，让缺陷不被
+              # 当成普通网络抖动静默掩盖。
+              wait_after_failure(
+                "imap session crashed (account=#{@account.id}, #{ex.class}): #{ex.message}", as_error: true)
             end
           end
         end
@@ -122,8 +127,13 @@ module Sebas
           @health = "online"
           @backoff.reset # SELECT 成功即视为连接已恢复（§5.4）
           client
-        rescue ex : ::Exception
+        rescue ex : ImapError | ::Socket::Error | IO::Error
           wait_after_failure("imap connect failed (account=#{@account.id}): #{ex.message}", as_error: true)
+          nil
+        rescue ex : ::Exception
+          # 同 receive_loop：非预期异常按 error 记录异常类后继续退避重试
+          wait_after_failure(
+            "imap connect crashed (account=#{@account.id}, #{ex.class}): #{ex.message}", as_error: true)
           nil
         end
 
@@ -167,6 +177,8 @@ module Sebas
             drain_inbox(client)
           end
         ensure
+          # logout 永不抛出（见 ImapClient#logout）：这里必须保证 close 执行，
+          # 否则会话失败路径每轮泄漏一条连接。
           client.logout
           client.close
         end

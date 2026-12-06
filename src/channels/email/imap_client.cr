@@ -148,10 +148,13 @@ module Sebas
           run("NOOP")
         end
 
+        # 收尾尽力而为，永不抛出：调用方在 ensure 里紧跟 close，任何异常都会
+        # 在 close 之前中断 ensure，把正常收尾变成连接泄漏。服务端先行断开、
+        # 写入被重置都属预期（logout 之后本就要关连接）。
         def logout : Nil
           run("LOGOUT")
-        rescue ImapError
-          # 服务端先行断开不算失败
+        rescue ::Exception
+          nil
         end
 
         def close : Nil

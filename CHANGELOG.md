@@ -5,7 +5,8 @@
 
 ## [Unreleased]
 
-- **email IMAP 重连改指数退避并修复登录失败连接泄漏**（[#239](https://github.com/ShiningRay/sebas/issues/239) 退避分片）：`@backoff` 原为固定 5s，凭据失效时每 5 秒重试一次并各刷一条 ERROR；现按 §5.4 口径 5s→10s→20s→40s→60s 封顶、±20% 抖动、`SELECT` 成功后重置（`ReconnectBackoff`），日志记录本次实际等待。顺带堵住两条连接泄漏：`login`/`select` 抛错时未关闭 `ImapClient`（每轮重试泄漏一条 TCP/TLS，撞 Gmail 每账号 15 连接上限）、`dial` 握手阶段失败时未关闭原始 socket。`receive_loop`/`connect` 的 rescue 放宽到 `Exception`，单轮异常不再逃出 fiber 导致账号永久停收；退避改为 500ms 分片睡，`stop` 不必等满当前退避。新增 5 例退避 spec 与 fake server 的 `reject_logins`/`peak_session_count`。真机长稳未实测。(#570)
+- **email IMAP 重连改指数退避并修复登录失败连接泄漏**（[#239](https://github.com/ShiningRay/sebas/issues/239) 退避分片）：`@backoff` 原为固定 5s，凭据失效时每 5 秒重试一次并各刷一条 ERROR；现按 §5.4 口径 5s→10s→20s→40s→60s 封顶、±20% 抖动、`SELECT` 成功后重置（`ReconnectBackoff`），日志记录本次实际等待。顺带堵住三条连接泄漏：`login`/`select` 抛错时未关闭 `ImapClient`（每轮重试泄漏一条 TCP/TLS，撞 Gmail 每账号 15 连接上限）、`dial` 握手阶段失败时未关闭原始 socket、`idle_session` 的 `ensure` 里 `logout` 抛 IO 异常会在 `close` 之前中断收尾（`logout` 改为永不抛出）。`receive_loop`/`connect` 区分预期 IO 异常与非预期异常：后者按 error 记录 `ex.class` 后仍退避重试，不逃出 fiber 导致账号永久停收。退避改为 500ms 分片睡，`stop` 不必等满当前退避。新增 6 例退避与收尾 spec、fake server 的 `reject_logins`/`peak_session_count`。真机长稳未实测。(#570)
+- **`sebas tui` 用例不再抢占开发机常驻 gateway 的端口**：`spec/platform/cli/tui_cli_spec.cr` 的夹具把 `gateway: {http/ipc port: 0}` 与含 `data_dir` 的另一个顶层 `gateway:` 键拼接，YAML 后者整体覆盖前者，`port: 0` 丢失后退回默认 18791——开发机开着 `sebas gateway` 时该用例必然 `Address already in use`。改为单个 `gateway:` 键下并列三个字段。(#570)
 
 ## [0.4.0] - 2026-12-05
 

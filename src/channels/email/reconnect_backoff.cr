@@ -4,9 +4,10 @@ module Sebas
   module Channels
     module Email
       # IMAP 重连退避（§5.4）：initial → 2× → … → max 封顶，带 ±jitter 抖动。
-      # 抖动是乘性比例（0.2 = ±20%），最终等待夹在 [initial, max] 之间，
-      # 避免多账号在服务端故障后同拍重连。连接成功（SELECT 完成）后调用
-      # reset，下次失败重新从 initial 起算。
+      # 抖动是乘性比例（0.2 = ±20%），只有上界被夹到 max：抖动后的等待可以
+      # 低于 initial（5s 基准 → 最低 4s），但永不越过 max。避免多账号在服务端
+      # 故障后同拍重连。连接成功（SELECT 完成）后调用 reset，下次失败重新
+      # 从 initial 起算。
       class ReconnectBackoff
         getter failures : Int32
 

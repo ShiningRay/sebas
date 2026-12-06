@@ -60,6 +60,24 @@ module Sebas
       end
     end
 
+    it "logout never raises so callers can always close (回归：收尾中断泄漏连接)" do
+      # 回归：logout 原只 rescue ImapError。死 socket 上的写失败是 IO::Error /
+      # Socket::Error（RST、半关、对端重置），它会在 close 之前从 ensure 逃出，
+      # 每次会话失败泄漏一条连接（Gmail 每账号 15 连接上限）。
+      # 这里直接把底层 io 关掉制造写失败——不依赖 RST 时序，确定性复现同一类异常。
+      server = FakeImapServer.new
+      server.serve
+      begin
+        client = Channels::Email::ImapClient.new("127.0.0.1", server.port, "u", "p", tls: false)
+        client.login
+        client.select
+        client.close # 底层 io 已关闭：后续写抛 IO::Error（非 ImapError）
+        client.logout.should be_nil
+      ensure
+        server.close
+      end
+    end
+
     it "sends SMTP commands and DATA frames with CRLF line endings (RFC 5321)" do
       # 回归：QQ SMTP 对 LF 的 EHLO 直接 502；DATA 段也须按 CRLF 分帧
       server = FakeSmtpServer.new
