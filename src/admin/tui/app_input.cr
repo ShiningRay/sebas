@@ -157,6 +157,12 @@ module Sebas
           when :save_agent
             save_agent(pump, state)
             true
+          when :submit_dayend
+            submit_dayend(pump, state)
+            true
+          when :refresh_today
+            refresh_today(pump, state, force: true)
+            true
           when :approve
             decide_approval(pump, state, true)
             true

@@ -161,7 +161,9 @@ Today · 2026-12-01 (周一)
 调 `today.dayend {id, op, new_planned_at?, reason?}` IPC（#74 已交付），后端写 `commitment_transitions` 表（#72 已交付）留延期历史。
 
 - **R 改期**：`new_planned_at` 必填，RFC3339（如 `2026-12-03T10:00:00+08:00`），原样传入 `today.dayend`；store 层 `day_end_operation!` 对 reschedule 缺该值时直接拒绝（返回 409）。本提案不引入「固定顺延 N 天」等自动规则，时间一律由用户输入
-- **改期拒绝面**：overdue 承诺（#72 T25：改期须新开承诺）与 `due_wall` 墙钟承诺（首版不支持）在 store 层 fail-closed，TUI 在选中这类对象时禁用 `[R]` 并提示原因
+- **改期拒绝面**：overdue 承诺（#72 T25：改期须新开承诺）由 `state` 可判定，TUI 据此禁用 `[R]` 并在表单上提示原因
+- **`due_wall` 墙钟承诺**：其字段不在 `today.view` 行集里（M7.3-WP4 落地注，E 项——回写需改 `src/admin/`，超出本卡 scope），界面无法预判，
+  提交后由 store 层 fail-closed 拒绝（409），服务端原话显示在表单错误行，不吞错也不假装成功
 - **C/N/T**：`new_planned_at` 留空；op 分别传 `complete` / `narrow` / `to_inbox`（narrow 可另带 `completion_condition`）
 
 **不做 WorkSession 的 TUI Pin 入口**：Pin 是写外部日历的动作（M7 受控投影范围），不在本期。
