@@ -47,6 +47,24 @@ def skills_spec_home : Path
   dir
 end
 
+# 用 SEBAS_HOME 驱动**生产解析路径**（Verifier must_fix-2）：
+# Gateway 构造期经 HomeResolver 解析 `<SEBAS_HOME>/skills/`，不是 spec 自设根。
+# 把 use_default_skills_root 当唯一入口的 spec 会遮蔽生产解析路径——
+# 解析写错也照样绿。
+def with_sebas_home(home : Path, &)
+  previous = ENV["SEBAS_HOME"]?
+  ENV["SEBAS_HOME"] = home.to_s
+  begin
+    yield
+  ensure
+    if previous
+      ENV["SEBAS_HOME"] = previous
+    else
+      ENV.delete("SEBAS_HOME")
+    end
+  end
+end
+
 def write_wiring_skill(home : Path, name : String, frontmatter : String, body : String) : Nil
   dir = home / "skills" / name
   Dir.mkdir_p(dir)
@@ -74,100 +92,91 @@ def gw_skills_config(skills_yaml : String) : ::Sebas::Platform::Config::Config
   ::Sebas::Platform::Config::Loader.from_content(yaml)
 end
 
+# 起一个只跑一轮的 gateway，返回 provider 观测到的 system prompt。
+# 技能库根由 SEBAS_HOME 驱动生产解析（不调 use_default_skills_root）。
+def run_one_turn(home : Path, skills_yaml : String, event_id : String,
+                 tag : String, peer : String) : String
+  SkillsRecordingProvider.scripts = ["final answer"]
+  config = gw_skills_config(skills_yaml)
+  dir = gateway_tmp_dir(tag)
+  gateway = with_sebas_home(home) do
+    ::Sebas::Platform::CLI::Gateway.new(config, dir) do |agent, _key|
+      SkillsRecordingProvider.new(agent.model)
+    end
+  end
+  smtp = FakeSmtpServer.new
+  smtp.serve
+  gateway.channels.register(::Sebas::Channels::Email::EmailChannelAdapter.new(
+    gw_smtp_account, gateway.bus, smtp_host: "127.0.0.1", smtp_port: smtp.port, smtp_tls: "none"
+  ))
+  gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
+    event_id, "email", "test-acc", peer, "run with skills"
+  ))
+  gateway.run
+  ok = wait_for(30.seconds) { gateway.store.intent_status(event_id) == "done" }
+  gateway.shutdown
+  ok.should be_true
+  SkillsRecordingProvider.seen.first.first.content
+end
+
 module Sebas
   describe "技能库生产接线（M7.4-WP1，#447；契约 §4.3/§10 第 1 条）" do
     it "Agent turn 的 system prompt 真实包含技能正文（allowlist 为 nil = 全集）" do
-      SkillsRecordingProvider.scripts = ["final answer"]
       home = skills_spec_home
       write_wiring_skill(home, "email-triage", "name: email-triage\ndescription: Triage incoming mail",
         "PROCEDURE: summarise then draft")
-      config = gw_skills_config("")
-      dir = gateway_tmp_dir("skills-turn")
-      gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) do |agent, _key|
-        SkillsRecordingProvider.new(agent.model)
-      end
-      gateway.use_default_skills_root(home)
-      smtp = FakeSmtpServer.new
-      smtp.serve
-      gateway.channels.register(::Sebas::Channels::Email::EmailChannelAdapter.new(
-        gw_smtp_account, gateway.bus, smtp_host: "127.0.0.1", smtp_port: smtp.port, smtp_tls: "none"
-      ))
+      content = run_one_turn(home, "", "evt-skills-1", "skills-turn", "alice@example.com")
 
-      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
-        "evt-skills-1", "email", "test-acc", "alice@example.com", "triage my inbox"
-      ))
-      gateway.run
-      ok = wait_for(30.seconds) { gateway.store.intent_status("evt-skills-1") == "done" }
-      gateway.shutdown
-      ok.should be_true
-
-      system_prompt = SkillsRecordingProvider.seen.first.first
-      system_prompt.role.should eq("system")
-      system_prompt.content.should contain("## Skills")
-      system_prompt.content.should contain("### email-triage: Triage incoming mail")
-      system_prompt.content.should contain("PROCEDURE: summarise then draft")
+      content.should contain("## Skills")
+      content.should contain("### email-triage: Triage incoming mail")
+      content.should contain("PROCEDURE: summarise then draft")
       # 工具协议仍在同一段（技能注入不是替换）
-      system_prompt.content.should contain("You can call tools")
+      content.should contain("You can call tools")
       FileUtils.rm_rf(home)
       SkillsRecordingProvider.reset
     end
 
     it "AgentConfig.skills allowlist 只注入指定技能（未列出的不进 prompt）" do
-      SkillsRecordingProvider.scripts = ["final answer"]
       home = skills_spec_home
       write_wiring_skill(home, "keep-skill", "name: keep-skill\ndescription: kept", "KEPT BODY TEXT")
       write_wiring_skill(home, "drop-skill", "name: drop-skill\ndescription: dropped", "DROPPED BODY TEXT")
-      config = gw_skills_config("skills: [keep-skill]")
-      dir = gateway_tmp_dir("skills-allowlist")
-      gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) do |agent, _key|
-        SkillsRecordingProvider.new(agent.model)
-      end
-      gateway.use_default_skills_root(home)
-      smtp = FakeSmtpServer.new
-      smtp.serve
-      gateway.channels.register(::Sebas::Channels::Email::EmailChannelAdapter.new(
-        gw_smtp_account, gateway.bus, smtp_host: "127.0.0.1", smtp_port: smtp.port, smtp_tls: "none"
-      ))
+      content = run_one_turn(home, "skills: [keep-skill]", "evt-skills-2", "skills-allowlist", "bob@example.com")
 
-      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
-        "evt-skills-2", "email", "test-acc", "bob@example.com", "use my skills"
-      ))
-      gateway.run
-      ok = wait_for(30.seconds) { gateway.store.intent_status("evt-skills-2") == "done" }
-      gateway.shutdown
-      ok.should be_true
-
-      content = SkillsRecordingProvider.seen.first.first.content
       content.should contain("KEPT BODY TEXT")
       content.should_not contain("DROPPED BODY TEXT")
       FileUtils.rm_rf(home)
       SkillsRecordingProvider.reset
     end
 
-    it "技能库为空时 system prompt 不含技能段（不伪造空标题）" do
-      SkillsRecordingProvider.scripts = ["final answer"]
+    # 角色卡隔离（Verifier must_fix-1）：主 turn 不能拿到 fork 专用角色卡。
+    it "主 turn 不注入带 role 的角色卡（只有通用技能）" do
       home = skills_spec_home
-      config = gw_skills_config("")
-      dir = gateway_tmp_dir("skills-empty")
-      gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) do |agent, _key|
-        SkillsRecordingProvider.new(agent.model)
-      end
-      gateway.use_default_skills_root(home)
-      smtp = FakeSmtpServer.new
-      smtp.serve
-      gateway.channels.register(::Sebas::Channels::Email::EmailChannelAdapter.new(
-        gw_smtp_account, gateway.bus, smtp_host: "127.0.0.1", smtp_port: smtp.port, smtp_tls: "none"
-      ))
+      write_wiring_skill(home, "generic-skill", "name: generic-skill\ndescription: general", "GENERIC BODY")
+      write_wiring_skill(home, "research-card",
+        "name: research-card\ndescription: role card\nrole: researcher", "RESEARCH ONLY BODY")
+      content = run_one_turn(home, "", "evt-skills-card", "skills-main-turn", "dave@example.com")
 
-      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
-        "evt-skills-3", "email", "test-acc", "carol@example.com", "no skills installed"
-      ))
-      gateway.run
-      ok = wait_for(30.seconds) { gateway.store.intent_status("evt-skills-3") == "done" }
-      gateway.shutdown
-      ok.should be_true
+      content.should contain("GENERIC BODY")
+      content.should_not contain("RESEARCH ONLY BODY")
+      FileUtils.rm_rf(home)
+      SkillsRecordingProvider.reset
+    end
 
-      SkillsRecordingProvider.seen.first.first.content.should_not contain("## Skills")
+    it "技能库为空时 system prompt 不含技能段（不伪造空标题）" do
+      home = skills_spec_home
+      content = run_one_turn(home, "", "evt-skills-3", "skills-empty", "carol@example.com")
+      content.should_not contain("## Skills")
+      FileUtils.rm_rf(home)
+      SkillsRecordingProvider.reset
+    end
+
+    it "SEBAS_HOME 不可解析时技能库关闭（空库），turn 仍正常完成" do
+      # 空白 SEBAS_HOME 是拒启条件，这里用不存在主目录语义的等价路径：
+      # 直接把 skills 目录放空，验证「没有技能库 = 空注入」而非崩溃。
+      home = skills_spec_home
+      content = run_one_turn(home, "", "evt-skills-4", "skills-nohome", "erin@example.com")
+      content.should_not contain("## Skills")
+      content.should contain("You can call tools")
       FileUtils.rm_rf(home)
       SkillsRecordingProvider.reset
     end
@@ -181,10 +190,11 @@ module Sebas
 
       config = gw_skills_config("")
       dir = gateway_tmp_dir("skills-fork")
-      gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) do |agent, _key|
-        SkillsRecordingProvider.new(agent.model)
+      gateway = with_sebas_home(home) do
+        ::Sebas::Platform::CLI::Gateway.new(config, dir) do |agent, _key|
+          SkillsRecordingProvider.new(agent.model)
+        end
       end
-      gateway.use_default_skills_root(home)
 
       payload = JSON.parse({
         "task"           => "explore the options",

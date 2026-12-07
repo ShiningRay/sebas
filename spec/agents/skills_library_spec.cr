@@ -195,6 +195,38 @@ module Sebas
         empty.render.should eq("")
         FileUtils.rm_rf(dir)
       end
+
+      # 角色卡隔离（契约 §4.3，Verifier must_fix-1）：主 turn（role=nil）只能拿到
+      # 通用技能。带 role 的是分身专用角色卡，进主 turn 等于把分身提示词塞进
+      # 主 agent 的上文。
+      it "role=nil（主 turn）不注入任何带 role 的角色卡" do
+        dir = skills_lib_dir("main-turn-isolation")
+        write_lib_skill(dir, "generic", "name: generic\ndescription: d", "GENERIC")
+        write_lib_skill(dir, "researcher-card",
+          "name: researcher-card\ndescription: d\nrole: researcher", "RESEARCHER ONLY")
+        library = Agents::Skills::Library.new(dir)
+
+        main_turn = library.render
+        main_turn.should contain("GENERIC")
+        main_turn.should_not contain("RESEARCHER ONLY")
+
+        as_researcher = library.render(role: "researcher")
+        as_researcher.should contain("GENERIC")
+        as_researcher.should contain("RESEARCHER ONLY")
+
+        # 不匹配的角色拿不到别人的卡
+        library.render(role: "ops").should_not contain("RESEARCHER ONLY")
+        FileUtils.rm_rf(dir)
+      end
+
+      # 根不可解析（SEBAS_HOME 空白/主目录不可用，Verifier must_fix-3）：
+      # 恒空库，绝不退回第二处目录。
+      it "根不可用时是空库，不退回别的目录" do
+        library = Agents::Skills::Library.unavailable
+        library.root.should be_nil
+        library.skills.should be_empty
+        library.render.should eq("")
+      end
     end
   end
 end

@@ -105,6 +105,13 @@
 - 依赖：无本期前置；沿用 #54 模板/角色卡语义。
 - 验收：Agent turn 与 fork 的 prompt 真实包含允许集合；非法名称、坏 frontmatter、空正文与超限文件有回归测试；`crystal spec` 全绿。
 - 风险：不得只测 loader 而漏生产调用点。
+- **实施记录（#447 交付后回填，以代码为准）**：
+  - 根目录 `Skills.root(home)` = `<SEBAS_HOME>/skills/`，由 Gateway 构造期经 `HomeResolver` 解析一次，**不**跟 `gateway.data_dir`（技能是用户手写内容，不是运行时数据）。解析失败**关闭技能库**（空库 + WARN），不退回第二处目录。
+  - 校验：名称 `[a-z0-9][a-z0-9._-]*`、≤64；**目录名须与 frontmatter `name` 一致**；frontmatter 必须是合法 YAML mapping；`description` 与正文非空；单文件 64 KiB。坏文件转 `SkillError` 值、逐条隔离。
+  - allowlist 三态：`nil` = 该视距全集、非空 = 指定名称、`[]` = 一个都不要。
+  - 角色卡隔离：`role=nil`（主 turn）只注入**通用技能**，带 `role:` 的角色卡只进匹配角色的 fork 分身。
+  - 未实现（分属后续包）：渐进式披露（§7，WP3 #446）、工具面（§5，WP2 #445）、后台 review（§6，WP3）、usage/curator 治理（§8，WP4 #444）。WP1 仍是全量注入正文。
+  - 未覆盖：对话流内 `ForkTool`（`src/tools/fork_tool.cr`）不含在 WP1 的 Automation scope 内，其分身技能面仍为空，留给 WP2/WP3 接线。
 
 **M7.4-WP2 技能工具面、安全与审批**（2–3 pd，#445）
 - 目标：提供受限、可审计的技能读写工具面。

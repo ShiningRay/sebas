@@ -13,21 +13,37 @@ require "../../log"
 #   若未来技能库变大，缓存必须按目录 mtime 失效，不能按进程生命周期。
 # - **失败转值**：目录不存在 = 空库（不是错误，契约允许没装技能）；读盘异常
 #   与坏 SKILL.md 记 WARN 后跳过，绝不让技能库问题打断 turn。
+# - **根目录不可用时不做第二事实源**：解析不出 `<SEBAS_HOME>` 时是「没有技能库」
+#   （`root = nil`），而不是退回另一个目录——退回会让「同一台机器上有几个技能库」
+#   变成取决于哪条路径先失败，运维无法从现象反推配置。空库是可解释的，
+#   第二事实源不可解释。
 module Sebas
   module Agents
     module Skills
       class Library
         Log = Sebas::Log.for("agents.skills")
 
-        getter root : Path
+        # 技能库根；nil 表示根不可解析（见类注释第三个取舍）。
+        getter root : Path?
 
         def initialize(root : String | Path)
           @root = Path[root]
         end
 
+        # 根不可解析的库：恒空，`render` 恒空串。
+        def self.unavailable : Library
+          new(nil)
+        end
+
+        private def initialize(@root : Path?)
+        end
+
         # 当前库内全部合法技能（坏文件已在 loader 层转成错误被丢弃）。
         def skills : Array(Skill)
-          loaded, errors = Skills.load_dir(@root)
+          dir = @root
+          return [] of Skill if dir.nil?
+
+          loaded, errors = Skills.load_dir(dir)
           errors.each do |error|
             Log.warn { "skill skipped (#{error.path}): #{error.message}" }
           end
@@ -35,12 +51,25 @@ module Sebas
         end
 
         # 渲染进入 system prompt 的技能面。
-        # allowlist（AgentConfig.skills）：nil = 全集；非空 = 只注入指定名称；
-        # 空数组 = 显式关闭注入（与 nil 不同，契约 §4.3「非空表示只注入指定名称」，
-        # 但 `skills: []` 在 YAML 里就是一个明确的「一个都不要」）。
-        # role（角色卡）：fork 分身按 role 过滤；主 turn 传 nil。
+        #
+        # allowlist（AgentConfig.skills）：nil = 该视距的全集；非空 = 只注入指定
+        # 名称；空数组 = 显式关闭注入（`skills: []` 在 YAML 里就是「一个都不要」，
+        # 与省略字段的 nil 不是一回事）。
+        #
+        # 角色卡隔离（契约 §4.3）：`role` 为 nil 时只注入**通用技能**
+        # （`role` 字段为空的那些）——带 `role:` 的技能是给对应 fork 分身的
+        # 角色卡，注入主 turn 等于把分身专用提示词塞进主 agent 的上文。
+        # `role` 非 nil 时注入通用技能 + 与该角色匹配的角色卡。
         def render(allowlist : Array(String)? = nil, role : String? = nil) : String
-          Skills.render(skills, role: role, allowlist: allowlist)
+          pool = apply_allowlist(skills, allowlist)
+          selected = pool.select { |skill| skill.role.nil? || (!role.nil? && skill.role == role) }
+          Skills.render(selected)
+        end
+
+        private def apply_allowlist(pool : Array(Skill), allowlist : Array(String)?) : Array(Skill)
+          return pool if allowlist.nil?
+
+          pool.select { |skill| allowlist.includes?(skill.name) }
         end
       end
     end

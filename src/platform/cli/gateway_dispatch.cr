@@ -268,37 +268,36 @@ module Sebas
             main_agent.tools.try(&.allow) || ["*"], @lifecycle_store))
         end
 
-        # 技能库实例（M7.4-WP1 #447）：根目录 = `<SEBAS_HOME>/skills/`（契约 §4.1）。
-        private def skills_library : ::Sebas::Agents::Skills::Library
-          ::Sebas::Agents::Skills::Library.new(skills_root_path)
+        # 技能库根解析（契约 §4.1）：`<SEBAS_HOME>/skills/`。复用 CLI 同一个纯函数
+        # `HomeResolver`，不另写一套路径猜测（`~` 展开、相对值按启动 CWD 绝对化、
+        # 未设置回落 `~/.sebas`）。
+        #
+        # 解析失败返回 nil（= 没有技能库），**不**退回别的目录：技能库是可选内容，
+        # 不能因为它把 gateway 拖死；但「退到第二处」会让运维无法从现象反推配置
+        # （同一个 `SEBAS_HOME` 写错，有的机器空、有的机器还能读到旧库）。空库可解释，
+        # 第二事实源不可解释。失败留 WARN，便于发现「技能没生效」。
+        private def resolve_skills_root : Path?
+          home = ::Sebas::Platform::Config::HomeResolver.resolve_home(
+            ENV["SEBAS_HOME"]?,
+            ::Sebas::Platform::Config::HomeResolver.platform_home_dir,
+            Path[Dir.current])
+          ::Sebas::Agents::Skills.root(home)
+        rescue ex : ::Sebas::Platform::Config::ConfigError
+          Log.warn { "skills library disabled: cannot resolve SEBAS_HOME (#{ex.message})" }
+          nil
         end
 
-        # 技能库根解析（契约 §4.1）：默认取应用根下的 `skills/`。
-        # 复用 CLI 同一个纯函数 `HomeResolver`——同一份 SEBAS_HOME 解析规则
-        # （`~` 展开、相对值按启动 CWD 绝对化、未设置回落 `~/.sebas`），
-        # 不在 Gateway 里另写一套路径猜测。显式 skills_root（cli 装配点或
-        # spec）优先。
-        #
-        # 解析失败（SEBAS_HOME 空白、主目录不可用等）只 WARN 并退回
-        # `<data_dir>/skills`：技能库是可选内容，不能因为它把 gateway 拖死；
-        # 但也不静默成空库——退回来的目录仍会被扫描。
-        private def skills_root_path : Path
-          if explicit = @skills_root
-            return explicit
-          end
-          begin
-            home = ::Sebas::Platform::Config::HomeResolver.resolve_home(
-              ENV["SEBAS_HOME"]?,
-              ::Sebas::Platform::Config::HomeResolver.platform_home_dir,
-              Path[Dir.current])
-            ::Sebas::Agents::Skills.root(home)
-          rescue ex : ::Sebas::Platform::Config::ConfigError
-            Log.warn { "skills root: cannot resolve SEBAS_HOME (#{ex.message}); using <data_dir>/skills" }
-            @data_dir / "skills"
+        # 技能库实例（M7.4-WP1 #447）：根已在构造期解析（resolve_skills_root）。
+        private def skills_library : ::Sebas::Agents::Skills::Library
+          case root = @skills_root
+          when Path then ::Sebas::Agents::Skills::Library.new(root)
+          else           ::Sebas::Agents::Skills::Library.unavailable
           end
         end
 
         # 显式技能库根（cli 装配点传 PathContext#home；spec 传临时目录）。
+        # 这是**覆盖**入口：默认根已由 Gateway#resolve_skills_root 按契约解析，
+        # 只有需要绕开 SEBAS_HOME（测试、或未来按 profile 分库）时才调用。
         def use_default_skills_root(home : String | Path) : Nil
           @skills_root = ::Sebas::Agents::Skills.root(home)
         end

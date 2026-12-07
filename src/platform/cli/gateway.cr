@@ -115,6 +115,7 @@ module Sebas
                        &original_factory : Config::AgentConfig, String? -> Providers::Provider)
           @config_path = config_path
           @data_dir = Path[data_dir]
+          @skills_root = resolve_skills_root # 技能库根（M7.4-WP1 #447）：见 GatewayDispatch#resolve_skills_root
           @store = Store::Store.new(@data_dir / "sebas.db")
           @lifecycle_store = Sessions::Lifecycle::Store.new(@store, @data_dir)
           @vault = Keys::EncryptedFileVault.open(@data_dir / "secrets.vault", platform_keyring)
