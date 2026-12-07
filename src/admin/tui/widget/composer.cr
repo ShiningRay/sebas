@@ -1,5 +1,6 @@
 require "./box"
 require "./layout"
+require "./agent_detail"
 require "./agent_list"
 require "./content_rect"
 require "./session_list"
@@ -121,10 +122,31 @@ module Sebas
             SessionList.render(state, sidebar, body_height)
           end
 
-          # 主区：Agent Tab 显示当前 Agent 的会话与对话流；其余 Tab 显示占位页。
+          # 主区：Agent Tab 上半是元数据 + 该 Agent 的 Session 列表（#431），
+          # 下半仍是对话流；其余 Tab 显示占位页。
           private def right_panel(state : ConsoleState, main : Int32,
                                   body_height : Int32) : Array(Backdrop::Line)
-            return Transcript.render(state, main, body_height) if state.tab.agent?
+            return tab_placeholder_panel(state, main, body_height) unless state.tab.agent?
+            return Transcript.render(state, main, body_height) if state.agents.empty?
+            grid = Grid.new(main, body_height)
+            detail_height = AgentDetail.height_for(state, body_height)
+            AgentDetail.render(state, main, detail_height).each_with_index do |line, index|
+              break if index >= body_height
+              apply_spans(grid, line, 0, index)
+            end
+            remaining = body_height - detail_height
+            if remaining.positive?
+              Transcript.render(state, main, remaining).each_with_index do |line, index|
+                row = detail_height + index
+                break if row >= body_height
+                apply_spans(grid, line, 0, row)
+              end
+            end
+            grid.rich_lines
+          end
+
+          private def tab_placeholder_panel(state : ConsoleState, main : Int32,
+                                            body_height : Int32) : Array(Backdrop::Line)
             grid = Grid.new(main, body_height)
             grid.put(0, 0, Text.truncate(tab_placeholder(state.tab), main), Backdrop::Tone::Muted)
             grid.rich_lines
@@ -133,8 +155,8 @@ module Sebas
           private def tab_placeholder(tab : ConsoleTab) : String
             case tab
             in .agent?       then ""
-            in .today?       then " Today 视图归 #431"
-            in .commitments? then " Commitments 视图归 #432"
+            in .today?       then " Today 视图归 #432"
+            in .commitments? then " Commitments 视图归 #433"
             end
           end
 
