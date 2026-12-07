@@ -35,7 +35,7 @@ module Sebas
         lines = entries.map do |entry|
           locked = entry.locked ? " [locked]" : ""
           role = entry.role ? " role:#{entry.role}" : ""
-          "- #{entry.name}#{locked}#{role}: #{entry.description}"
+          "- #{entry.name}#{locked}#{role}: #{entry.description} (#{entry.path})"
         end
         ToolResult.success(lines.join("\n"))
       rescue ex : ::Exception
