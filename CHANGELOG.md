@@ -4,6 +4,8 @@
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
 ## [Unreleased]
+- **技能库根与 `PathContext.home` 同源（#607，bug）**：`cli#run_gateway` 在 `Gateway.new` 之后调 `use_default_skills_root(ctx.home)`，技能根改用启动期 `PathContext` 结论；此前根由 `Gateway` 构造期读进程 `ENV` 得出，而 `cli.cr` 在 `PathContext.resolve` 之后才 `Env.load_path` 注入 `.env`——用户只在 `.env` 里写 `SEBAS_HOME` 时配置/数据目录与技能库分裂成两个应用根。`HomeResolver` 与 `PathContext` 语义不变。新增 `spec/platform/cli/skills_root_home_spec.cr` 回归用例（复现 CLI 启动时序：`PathContext.resolve` → `Env.load_path` → `Gateway.new` → 覆盖，断言只注入 `.env` 的技能不进 system prompt、`ctx.home` 的技能进）。(#607)
+
 - **TUI M7.3：New Agent 向导与三 Tab 端到端验收（#434）**：`Ctrl-N` 打开两步向导（`templates.list`
   选模板 → 填 `agent_id` 与可选字段），ID/tag 本地校验后用 `agents.create` 落盘，成功后自动选中并切
   到 Agent Tab（先刷新 `agents.list` 再选中，避免新 id 不在列表里）；Today/Commitments 两 Tab 的
