@@ -224,6 +224,11 @@ module Sebas
           env_file: effective_env_file, env_overlay: env_overlay) do |agent, api_key|
           GatewaySecrets.default_provider(agent, api_key)
         end
+        # #607：技能库根与 PathContext.home 同源。Gateway 构造期经 HomeResolver 读
+        # **进程 ENV**，此时 `.env` 已由上面的 `Env.load_path` 注入；用户只在
+        # `.env` 里写 `SEBAS_HOME` 时，技能根会走 `.env` 而 data_dir/vault 走
+        # `ctx.home`，同一份应用根解析成两个值。用启动期结论覆盖，消除时序二义性。
+        gateway.use_default_skills_root(ctx.home)
         gateway.run
         sleep # 常驻
         0
