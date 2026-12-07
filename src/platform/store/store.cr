@@ -14,6 +14,7 @@ require "./telegram_store"
 require "./session_query_store"
 require "./tui_submission_store"
 require "./topic_segment_store"
+require "./projection_store"
 require "digest/sha256"
 require "../../log"
 require "../../sessions/scheduling/policy"
@@ -751,6 +752,10 @@ module Sebas
         Migration.new(14, [
           "CREATE INDEX IF NOT EXISTS idx_sessions_agent ON sessions(agent_id)",
         ]),
+        # v15（M7.1-WP1 #88）：受控投影批次与批次成员（契约
+        # calendar-adapter-contract.md §9.2/§9.3/§9.5）。批次是撤销单元，
+        # 成员幂等键全局唯一——同键重放不产生第二条远端实体。
+        Migration.new(15, PROJECTION_SCHEMA_V15),
       ]
 
       class Store
@@ -765,6 +770,7 @@ module Sebas
         include ::Sebas::Platform::Store::ExternalMirrorStoreMethods
         include ::Sebas::Platform::Store::SessionQueryStoreMethods
         include ::Sebas::Platform::Store::TuiSubmissionStoreMethods
+        include ::Sebas::Platform::Store::ProjectionStoreMethods
         include ::Sebas::Platform::Store::TopicSegmentStoreMethods
 
         getter db : ::DB::Database

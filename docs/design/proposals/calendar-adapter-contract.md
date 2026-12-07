@@ -229,3 +229,18 @@
   不复用只读接口，也不在 `probe_capabilities` 之外新增写方法。
 - 写端口的所有方法都以批次的 `confirmed` 为前提；没有批次身份的写调用一律拒绝。
 - 非目标：双向同步、写入用户主日历、代发邀请、自动撤销未确认批次。
+
+### 9.9 实现落地（M7.1-WP1 / #88）
+
+- 写端口：`src/orchestration/calendar/projection.cr` 的 `ProjectionWriter` + `ProjectionTransport`；
+  只读适配器接口（§2.1）未新增任何写方法。
+- 存储：`src/platform/store/projection_store.cr`，schema v15 建 `projection_batches` 与
+  `projection_members` 两表；`idempotency_key` 由 UNIQUE 约束兜底。
+- 幂等：批次身份与成员键全部由 `ProjectionIdentity` 从请求不变量派生；重放先于能力探测，
+  命中即回读既有结果，不触碰远端。
+- 启停：`ProjectionWriter` 的 `enabled` 默认关闭，另有目标允许清单；关闭时在任何远端请求前拒绝。
+- 能力探测：`probe` 返回空或未宣称条件写（非 `supported`）时 `fail-closed`，不落批次。
+- 撤销：本包只交付写路径与幂等，`revoke_state` 列与 `revoking/revoked/revoke_failed`
+  状态已就位，撤销动作属后续工作包（#89）。
+- 真机段：账户（E.1#11）未就绪，本包以假 provider 回放覆盖幂等、部分失败与不确定态；
+  真机「写→读回→撤销→读回为空」在 M7 门禁按未验证列示。
