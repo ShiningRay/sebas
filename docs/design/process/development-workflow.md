@@ -299,6 +299,17 @@ Agent 自动修复 workflow 已内置此逻辑。
 7. 产物校验：sha256 全过 + Linux 包在裸容器跑 `sebas version`（输出应含该次构建的 git rev）
 8. 关 milestone
 
+minor 轨的第 3–5 步由 `scripts/minor-release.sh` 执行，三条硬约束（#569）：
+
+- **先预检权限**：`gh api repos/{owner}/{repo}/actions/permissions/workflow` 的
+  `can_approve_pull_request_reviews` 必须为 `true`；否则 fail-closed 并点名仓库
+  Settings → Actions 的开关——GITHUB_TOKEN 建不出发版 PR 时，让 `gh pr create`
+  静默失败再由 `gh pr view` 报「no pull requests found」会把排查带偏。
+- **重跑幂等**：发版 PR 已存在（OPEN/MERGED）时不重复提交与推送，直接从合并与
+  打 tag 续做；远端分支已含同样内容时复用，内容不同则报错退出。
+- **不 force-push**：分支已被占用时给出可操作提示（先删除分支或手工完成发版），
+  绝不覆盖——安全红线优先于自动化顺畅。
+
 ### patch 自动发版的护栏
 
 - `[skip ci]` 防死循环
