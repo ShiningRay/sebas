@@ -77,6 +77,15 @@
 - 依赖：#429（M7.3-WP1）、#268（M6.5-WP5）。
 - 验收：左栏只列已知 Agent；状态与排序有 spec；Tab 切换不丢内部状态；对话输入不受影响。
 - 风险：状态词必须复用 #403 枚举，empty 仅为派生显示。
+- **实施记录（#430 交付后回填，以代码为准）**：
+  - `src/admin/tui/agent_roster.cr` 是状态聚合与排序的唯一定义处：四档 `active > idle > dormant > empty`，
+    5 分钟窗口闭区间、时间戳解析失败按不活跃；排序＝状态 → 最近活跃倒序 → `agent_id`。
+  - 左栏 `widget/agent_list.cr`（` Agents` / `▸` / `(状态)` / 首 tag / 底部 `+ New Agent`）只排版，
+    `agents.list` 未返回时退回 Session 列表；`slots` 是渲染与鼠标命中的同一份布局口径。
+  - 三 Tab `ConsoleTab` + `Ctrl-T`，帧首固定两行（`Layout::HEADER_HEIGHT`），切 Tab 不动草稿与选中；
+    Today / Commitments 主区暂为占位（归 #431 / #432）；`Ctrl-E` 冲突与 `Ctrl-N` 待 #454 记在契约。
+  - 验收证据：`spec/admin/tui/agent_roster_spec.cr` 15 例，`spec/admin/tui/` 全量 123 例全绿；
+    未实测真终端手工交互（沿用 #585 的管道 stdin 限制）。
 
 **M7.3-WP3 TUI Agent Tab：元数据、编辑与 Session 列表**（0.5–1 pd）
 - 目标：Agent Tab 展示元数据、编辑模式与 Session 列表。

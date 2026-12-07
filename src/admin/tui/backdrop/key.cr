@@ -35,6 +35,8 @@ module Sebas
           CtrlE
           CtrlA
           CtrlP
+          CtrlT
+          CtrlN
           Unknown
         end
 
@@ -98,6 +100,8 @@ module Sebas
             when .lower_e?, .upper_e? then Backdrop.key_event(Key::CtrlE, modifiers)
             when .lower_a?, .upper_a? then Backdrop.key_event(Key::CtrlA, modifiers)
             when .lower_p?, .upper_p? then Backdrop.key_event(Key::CtrlP, modifiers)
+            when .lower_t?, .upper_t? then Backdrop.key_event(Key::CtrlT, modifiers)
+            when .lower_n?, .upper_n? then Backdrop.key_event(Key::CtrlN, modifiers)
             else                           Backdrop.key_event(Key::Unknown, modifiers)
             end
           end

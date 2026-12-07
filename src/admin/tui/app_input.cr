@@ -88,12 +88,27 @@ module Sebas
         private def select_row(column : Int32, row : Int32, pump : Pump, state : ConsoleState,
                                sidebar : Int32, body_height : Int32) : Bool
           return true if sidebar <= 0 || column >= sidebar
-          index = row - 1
-          return true if index.negative? || index >= body_height
+          index = Widget::ContentRect.body_index(row, body_height)
+          return true if index.nil?
+          # 左栏现在按 Tab 换内容（#430）：Agent Tab 是 Agent 列表，其余是会话列表
+          if state.tab.agent?
+            return select_agent(index, pump, state, sidebar, body_height)
+          end
           slot = Widget::SessionList.slots(state, sidebar, body_height).find { |each| each.row == index }
           entry = slot.try(&.entry)
           return true if entry.nil?
           return true unless state.select(entry.session_key)
+          load_history(pump, state)
+          true
+        end
+
+        # Agent Tab 点击：选中 agent 后加载它当前会话的历史（不切 Tab）
+        private def select_agent(index : Int32, pump : Pump, state : ConsoleState,
+                                 sidebar : Int32, body_height : Int32) : Bool
+          slot = Widget::AgentList.slots(state, sidebar, body_height).find { |each| each.row == index }
+          agent = slot.try(&.agent)
+          return true if agent.nil?
+          return true unless state.select_agent(agent.agent_id)
           load_history(pump, state)
           true
         end

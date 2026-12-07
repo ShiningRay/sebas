@@ -82,7 +82,7 @@ module Sebas
       result, input, output = start_tui_app(gateway.ipc.discovery_path.to_s,
         60.seconds, 500.milliseconds)
 
-      wait_for(15.seconds) { output.current.includes?("Sessions") && output.current.includes?(session) }.should be_true
+      wait_for(15.seconds) { output.current.includes?(session) && output.current.includes?("[user] ") }.should be_true
       wait_for(15.seconds) { output.current.includes?("[user] 历史消息") }.should be_true
 
       input.print "你好界面试按键\r"
@@ -118,7 +118,7 @@ module Sebas
 
       result, input, output = start_tui_app(gateway.ipc.discovery_path.to_s,
         60.seconds, 500.milliseconds)
-      wait_for(15.seconds) { output.current.includes?("Sessions") }.should be_true
+      wait_for(15.seconds) { output.current.includes?("Sebas TUI") }.should be_true
 
       # ① 批准：模态卡片出现 → y → 等待中的 request 返回 approved
       spawn do
@@ -232,9 +232,10 @@ module Sebas
       wait_for(15.seconds) { output.current.includes?("[ARCHIVED]") }.should be_true
       wait_for(15.seconds) { frame_text(output).includes?("[agent] 归档文件里的一条") }.should be_true
       frame = frame_text(output)
-      # 选中项被归档 → 分区自动展开（否则左栏没有 ▸、↑↓ 也挪不动，#413 核验应修 ②）
-      frame.should contain("Archived (1)")
-      frame.should contain("main/local/operator")
+      # 左栏自 #430 起是 Agent 列表：会话被归档后 agent 仍在列表里（状态转 dormant），
+      # 归档分区与 ▸ 的展开逻辑在 ConsoleState/SessionList 单测里覆盖（WP3 把它放回主区）
+      frame.should contain(" Agents")
+      frame.should contain("main (dormant)")
       frame.should contain("草稿")
 
       # 只读会话不接受打字：内容不变，状态行给出原因（#413 核验应修 ①）

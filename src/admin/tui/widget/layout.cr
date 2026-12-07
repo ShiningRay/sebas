@@ -31,6 +31,8 @@ module Sebas
           MIN_HEIGHT         =   8
           MAX_WIDTH          = 400
           MAX_HEIGHT         = 200
+          # 帧首固定占两行（M7.3-WP2 #430）：标题行 + 三 Tab 栏
+          HEADER_HEIGHT = 2
 
           # 夹取后的视口尺寸
           def viewport(width : Int32, height : Int32) : {Int32, Int32}
@@ -57,9 +59,9 @@ module Sebas
             sidebar.zero? ? total : total - sidebar - 1
           end
 
-          # 正文区高度（扣掉标题行、输入框、状态行）
+          # 正文区高度（扣掉标题行+Tab 栏、输入框、状态行）
           def body_height(total : Int32) : Int32
-            [total - INPUT_HEIGHT - 2, 1].max
+            [total - INPUT_HEIGHT - 1 - HEADER_HEIGHT, 1].max
           end
         end
       end
