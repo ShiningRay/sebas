@@ -1,5 +1,6 @@
 require "yaml"
 require "../../sessions/scheduling/policy"
+require "../../tools/web/config"
 
 # 配置 schema（design.md §3.4 配置树；M0-WP2 承载，M1-WP1 数组化语义已在 day one 就位：
 # channels.<type>.accounts[] 为数组结构，M0 仅运行单账号，M1 起多账号并存）
@@ -30,6 +31,9 @@ module Sebas
         getter bindings : Array(BindingConfig) = [] of BindingConfig
         getter gateway : GatewayConfig = GatewayConfig.new
         getter plugins : PluginsConfig = PluginsConfig.new
+        # web 面（M7.6-WP1 #481）：值对象定义在 src/tools/web/config.cr，
+        # 本处只挂引用——工具面不得反向依赖平台配置层。
+        getter web : ::Sebas::Tools::Web::Config = ::Sebas::Tools::Web::Config.new
 
         # 热更新整根替换需要可空构造（CURRENT 初始占位）
         def initialize
