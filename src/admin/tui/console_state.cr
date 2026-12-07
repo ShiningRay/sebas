@@ -1,6 +1,8 @@
 require "json"
 require "./agent_roster"
 require "./agent_editor"
+require "./today_data"
+require "./dayend_form"
 
 # TUI 对话界面的状态模型（M6.5-WP5 #268）：
 # 与终端解耦的纯逻辑——会话列表/选中项、对话流缓冲与游标对账、输入行编辑。
@@ -297,6 +299,54 @@ module Sebas
 
         def select_tab(tab : ConsoleTab) : Nil
           @tab = tab
+        end
+
+        # --- Today Tab（#432）：六段视图与日终四操作 ---------------------------
+
+        getter today = TodayData.new
+        getter today_cursor : Int32 = 0
+        getter dayend : DayEndForm?
+
+        def today=(data : TodayData) : Nil
+          @today = data
+          @today_cursor = @today_cursor.clamp(0, {@today.selectable.size - 1, 0}.max)
+        end
+
+        def selected_today_item : TodayItem?
+          items = @today.selectable
+          return if items.empty?
+          items[@today_cursor]
+        end
+
+        def selected_today_id : String?
+          selected_today_item.try(&.id)
+        end
+
+        def move_today(delta : Int32) : Nil
+          size = @today.selectable.size
+          return if size.zero?
+          @today_cursor = (@today_cursor + delta).clamp(0, size - 1)
+        end
+
+        # 打开日终模态；审批卡优先（审批未决时不让开，免得两层模态叠加）。
+        def begin_dayend : Bool
+          return false if modal? || agent_editing?
+          item = selected_today_item
+          return false if item.nil?
+          @dayend = DayEndForm.for(item)
+          true
+        end
+
+        def dayend_open? : Bool
+          !@dayend.nil?
+        end
+
+        def cancel_dayend : Nil
+          @dayend = nil
+        end
+
+        def finish_dayend : Nil
+          @dayend = nil
         end
 
         # 选中项索引（渲染高亮用）；未选中返回 nil

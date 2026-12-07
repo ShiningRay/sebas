@@ -9,6 +9,8 @@ require "./transcript"
 require "./input_box"
 require "./status_bar"
 require "./approval_card"
+require "./today_view"
+require "./dayend_dialog"
 require "../console_state"
 
 # 帧合成（M7.8-WP2 #581）：把各 widget 铺到同一张字符网格上。
@@ -126,6 +128,7 @@ module Sebas
           # 下半仍是对话流；其余 Tab 显示占位页。
           private def right_panel(state : ConsoleState, main : Int32,
                                   body_height : Int32) : Array(Backdrop::Line)
+            return TodayView.render(state, main, body_height) if state.tab.today?
             return tab_placeholder_panel(state, main, body_height) unless state.tab.agent?
             return Transcript.render(state, main, body_height) if state.agents.empty?
             grid = Grid.new(main, body_height)
@@ -193,8 +196,16 @@ module Sebas
 
           # 模态卡片叠在正文区之上（左栏可见时只压主区）：在可用区里居中，
           # 且**必须**夹在正文区内——不能盖住输入框或越出右边界。
+          #
+          # 绘制顺序：日终表单在下，审批卡在上（审批未决时不让开表单，二者不会
+          # 同时存在；这里的顺序只是防御性的确定行为）。
           private def overlay_modal(grid : Grid, state : ConsoleState,
                                     sidebar : Int32, main : Int32) : Nil
+            if state.dayend_open?
+              column, top, box_width, box_height =
+                DayEndDialog.rect(state, grid.width, grid.height, sidebar, main)
+              DayEndDialog.draw(grid, state, column, top, box_width, box_height)
+            end
             card = state.pending_approval
             return if card.nil?
             column, top, box_width, box_height =

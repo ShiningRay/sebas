@@ -42,6 +42,7 @@ module Sebas
         def cursor_position(state : ConsoleState, width : Int32, height : Int32) : Tuple(Int32, Int32)
           total_width, total_height = Widget::Layout.viewport(width, height)
           return {1, 1} if state.modal?
+          return {1, 1} if state.dayend_open?        # 日终模态期间输入框禁用
           return {1, 1} unless state.input_editable? # 只读没有光标，收在左上角
           row = total_height - 2
           # 可编辑时输入行前缀恒为 "> "（两列），只读分支前缀是「  只读：」且从不显示光标

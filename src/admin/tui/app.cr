@@ -29,6 +29,8 @@ module Sebas
         WHEEL_LINES = 3
         # 只读会话上打字时的提示（具体原因由 `ConsoleState#readonly_reason` 给）
         READONLY_HINT = "只读：当前会话不接受输入"
+        # Today Tab 轮询节流（#432，契约 §3.5：30 秒一次，Ctrl-R 立即刷新）
+        TODAY_REFRESH_INTERVAL = 30.seconds
 
         alias Frame = Hash(String, JSON::Any)
 
@@ -169,6 +171,7 @@ module Sebas
             load_history(pump, state)
             # 断线/重启后先把待决策审批补回来（提案 §6.1：启动与周期都走 approvals.pending）
             refresh_approvals(pump, state)
+            refresh_today(pump, state)
 
             # 输入来源由后端决定：真实终端走 termisu 事件流，注入 IO 走
             # 自带字节解码器（termisu 的 Parser 绑真实 fd，管道上不可用）
@@ -254,6 +257,7 @@ module Sebas
             viewport.refresh(screen)
             refresh_sessions(pump, state)
             refresh_approvals(pump, state)
+            refresh_today(pump, state) # 30 秒节流，见 TODAY_REFRESH_INTERVAL
             reconcile(pump, state)
             draw(screen, state, viewport.columns, viewport.rows)
             true
@@ -282,6 +286,20 @@ module Sebas
           return if agents.nil?
           rows = session_rows(pump)
           state.agents = AgentRoster.entries(agents, rows)
+        end
+
+        # Today Tab 数据（#432）：`today.view` 一份回执就是整页。失败时保留上一次
+        # 数据并把服务端原话写状态行——顶部「最后更新于 N 秒前」会自然变旧，
+        # 不会让人把旧数据当新数据。
+        private def refresh_today(pump : Pump, state : ConsoleState, force : Bool = false) : Nil
+          return if !force && state.today.fresh?(Time.utc, TODAY_REFRESH_INTERVAL)
+          response = pump.request("today.view", timeout: QUERY_TIMEOUT)
+          if response.try(&.["ok"]?).try(&.as_bool?) == true
+            state.today = TodayData.parse(response.try(&.["payload"]))
+          else
+            message = response.try(&.["error"]?).try(&.as_s?) || "today.view 无响应"
+            state.status = "Today 刷新失败：#{message}"
+          end
         end
 
         private def list_agents(pump : Pump) : Array(JSON::Any)?
@@ -511,6 +529,8 @@ module Sebas
         private def handle_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
           # 模态优先（提案 §6.1：审批卡片与输入框焦点竞争，模态时输入框禁用）
           return handle_modal_key(event, state) if state.modal?
+          # 日终表单次之（#432）：打开期间字符进表单草稿，不进对话输入框
+          return handle_dayend_key(event, state) if state.dayend_open?
           # 元数据编辑（#431）独占按键：此时字符进草稿，不进对话输入框
           return handle_agent_edit_key(event, state) if state.agent_editing?
           case event.key
@@ -620,14 +640,37 @@ module Sebas
           when Backdrop::Key::Tab
             state.toggle_list
             :none
-          when Backdrop::Key::CtrlE then ctrl_e(state)
-          when Backdrop::Key::CtrlT then cycle_tab(state)
-          when Backdrop::Key::CtrlA then toggle_archived(state)
-          when Backdrop::Key::CtrlN then show_ctrl_n_hint(state)
-          when Backdrop::Key::CtrlP then jump_upstream(state)
-          else                           :none
+          when Backdrop::Key::CtrlE                       then ctrl_e(state)
+          when Backdrop::Key::CtrlT                       then cycle_tab(state)
+          when Backdrop::Key::CtrlA                       then toggle_archived(state)
+          when Backdrop::Key::CtrlN                       then show_ctrl_n_hint(state)
+          when Backdrop::Key::CtrlP                       then jump_upstream(state)
+          when Backdrop::Key::CtrlD, Backdrop::Key::CtrlR then ctrl_day(state, kind)
+          else                                                 :none
           end
         end
+
+        # Today 的两个 Ctrl 键共用一个分支（CyclomaticComplexity 预算内）
+        private def ctrl_day(state : ConsoleState, kind : Backdrop::Key) : Symbol
+          kind.ctrl_r? ? :refresh_today : ctrl_d(state)
+        end
+
+        # Ctrl-D（#432）：Today Tab 打开日终四操作；其余 Tab 只提示，不假装有操作。
+        private def ctrl_d(state : ConsoleState) : Symbol
+          unless state.tab.today?
+            state.status = "日终操作只在 Today Tab（Ctrl-T 切换）"
+            return :none
+          end
+          unless state.begin_dayend
+            reason = state.pending_approval ? "先处理待决策审批" : "今天没有可操作的条目"
+            state.status = reason
+            return :none
+          end
+          state.status = "日终：c 完成 · r 改期 · n 缩范围 · t 退 Inbox · Enter 提交 · Esc 取消"
+          :none
+        end
+
+        # Ctrl-R 走 `:refresh_today` 符号（在 apply_key 里立即刷新，绕过 30 秒节流）
 
         # Ctrl-E（#431）：Agent Tab 进元数据编辑，其余 Tab 仍是事件尾栏开关
         private def ctrl_e(state : ConsoleState) : Symbol
@@ -677,6 +720,62 @@ module Sebas
           end
         end
 
+        # 日终表单键位（#432）：c/r/n/t 选操作，↑↓/Tab 换字段，Backspace 删字符，
+        # Enter 提交，Esc 取消。校验失败与服务端拒绝都落到表单错误行，表单不关。
+        private def handle_dayend_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
+          form = state.dayend
+          return :none if form.nil?
+          case event.key
+          when Backdrop::Key::Escape, Backdrop::Key::CtrlC
+            state.cancel_dayend
+            state.status = "已取消日终操作"
+            :none
+          when Backdrop::Key::Up
+            form.move_focus(-1)
+            :none
+          when Backdrop::Key::Down, Backdrop::Key::Tab
+            form.move_focus(1)
+            :none
+          when Backdrop::Key::Enter
+            :submit_dayend
+          when Backdrop::Key::Backspace, Backdrop::Key::Delete
+            form.backspace
+            :none
+          when Backdrop::Key::Char
+            char = event.char
+            if char
+              form.focus.op? ? form.press(char) : form.insert(char.to_s)
+            end
+            :none
+          else
+            :none
+          end
+        end
+
+        # 提交日终操作：先客户端校验；服务端拒绝（409 overdue / due_wall 等）原话
+        # 进表单错误行——不吞错，也不把「没成功」显示成成功。
+        private def submit_dayend(pump : Pump, state : ConsoleState) : Nil
+          form = state.dayend
+          return if form.nil?
+          if message = form.validate
+            form.error = message
+            state.status = "日终操作未提交：#{message}"
+            return
+          end
+          response = pump.request("today.dayend", form.params, timeout: QUERY_TIMEOUT)
+          if response.try(&.["ok"]?).try(&.as_bool?) == true
+            label = form.op.label
+            state.finish_dayend
+            state.status = "日终操作已提交：#{label}"
+            refresh_today(pump, state, force: true)
+            refresh_sessions(pump, state)
+          else
+            message = response.try(&.["error"]?).try(&.as_s?) || "日终操作失败"
+            form.error = message
+            state.status = "日终操作失败：#{message}"
+          end
+        end
+
         # 保存：只提交改过的字段（`agents.update` 是部分更新）。失败留在编辑态，
         # 把服务端原话放进状态行并记到草稿上——用户不会以为已经写进配置。
         private def save_agent(pump : Pump, state : ConsoleState) : Nil
@@ -721,6 +820,13 @@ module Sebas
         # ↑↓ 在左栏移动：Agent Tab 走 Agent 列表（#430），换 Agent 时把选中会话
         # 切到它最近的一条（#431），否则主区对话流会停在上一个 Agent 上。
         private def move_cursor(state : ConsoleState, delta : Int32) : Symbol
+          # Today Tab：↑↓ 走六段视图的选区（当前/下一固定/今日任务/Inbox）
+          if state.tab.today?
+            state.move_today(delta)
+            item = state.selected_today_item
+            state.status = item ? "日终对象：#{item.outcome}" : "Today 没有可操作条目"
+            return :none
+          end
           if state.tab.agent?
             state.move_agent(delta)
             agent = state.selected_agent
