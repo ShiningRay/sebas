@@ -3,6 +3,7 @@ require "./agent_roster"
 require "./agent_editor"
 require "./today_data"
 require "./dayend_form"
+require "./commitments_data"
 
 # TUI 对话界面的状态模型（M6.5-WP5 #268）：
 # 与终端解耦的纯逻辑——会话列表/选中项、对话流缓冲与游标对账、输入行编辑。
@@ -347,6 +348,74 @@ module Sebas
 
         def finish_dayend : Nil
           @dayend = nil
+        end
+
+        # --- Commitments Tab（#433）：只读列表、过滤与详情 -------------------
+
+        getter commitments = CommitmentsData.new
+        getter commitments_cursor : Int32 = 0
+        getter commitment_filter : String = "all"
+        getter filter_preview : String = "all"
+        getter? filter_editing : Bool = false
+        getter commitment_detail : CommitmentDetail?
+
+        def commitments=(data : CommitmentsData) : Nil
+          @commitments = data
+          @commitments_cursor = @commitments_cursor.clamp(0, {visible_commitments.size - 1, 0}.max)
+        end
+
+        # 过滤后的可见列表：渲染、选区与详情入口共用同一份，避免「看到第 3 条、
+        # Enter 打开第 5 条」这类错位。
+        def visible_commitments : Array(CommitmentItem)
+          @commitments.filtered(@commitment_filter)
+        end
+
+        def selected_commitment : CommitmentItem?
+          items = visible_commitments
+          return if items.empty?
+          items[@commitments_cursor.clamp(0, items.size - 1)]
+        end
+
+        def move_commitment(delta : Int32) : Nil
+          size = visible_commitments.size
+          return if size.zero?
+          @commitments_cursor = (@commitments_cursor + delta).clamp(0, size - 1)
+        end
+
+        # `/`：进入过滤栏（先选预览项，Enter 才真正应用——Esc 原样退回）
+        def open_filter : Nil
+          @filter_editing = true
+          @filter_preview = @commitment_filter
+        end
+
+        def move_filter(delta : Int32) : Nil
+          index = CommitmentsData.filter_index(@filter_preview) + delta
+          @filter_preview = CommitmentsData.filter_at(index)
+          @commitments_cursor = 0
+        end
+
+        def apply_filter : Nil
+          @commitment_filter = @filter_preview
+          @commitments_cursor = 0
+          @filter_editing = false
+          @status = "过滤：#{CommitmentsData.filter_label(@commitment_filter)}"
+        end
+
+        def cancel_filter : Nil
+          @filter_editing = false
+          @filter_preview = @commitment_filter
+        end
+
+        def open_commitment(detail : CommitmentDetail) : Nil
+          @commitment_detail = detail
+        end
+
+        def commitment_detail_open? : Bool
+          !@commitment_detail.nil?
+        end
+
+        def close_commitment : Nil
+          @commitment_detail = nil
         end
 
         # 选中项索引（渲染高亮用）；未选中返回 nil
