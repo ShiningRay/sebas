@@ -1,0 +1,142 @@
+# M7 门禁记录（design.md §14 M7 展开勾稽）
+
+> 环境：Windows 11 x64、Crystal 1.22.1 `23828b0a40` (2026-10-23) `x86_64-pc-windows-msvc`、
+> MSVC 14.44、sqlite3 3.45.1。本机无 `make`，下表四条以等价命令执行（命令列同时给出 `make` 目标名）。
+>
+> 本文件由 **M7.8-WP6（#585）建立**，当前只承载 **M7.8 TUI 渲染底座重构** 的子期验收证据
+> （六包 #580–#585）。M7 期级门禁（v0.5.0 发版闸，含 M7.0–M7.2 与 M7.3/M7.4/M7.5/M7.6 四子期）
+> 属期父卡 #93 与发版卡 #90，待其执行后在本文件补齐其余小节；**本文件不声称 M7 期门禁已通过**。
+>
+> 最近一次全量复核：**2026-12-07，`77a5647`**（#584 合并之后）。
+
+## 门禁调度四条
+
+| 命令 | 本机等价命令 | 结果（2026-12-07，`77a5647`） |
+| --- | --- | --- |
+| `make format-check` | `crystal tool format --check` | 通过（exit 0，无输出） |
+| `make spec` | `crystal spec` | `1164 examples, 0 failures, 0 errors, 10 pending`（1:45） |
+| `make lint` | `./bin/ameba` | `377 inspected, 0 failures` |
+| `make release` | `crystal build --release -o bin/sebas src/main.cr` | 成功（`bin/sebas.exe` 16,568,916 B，exit 0） |
+
+- 10 条 pending 是既有口径（L4 真机用例在无凭据时跳过），不是本次新增。
+- `./bin/ameba` 前须 `mkdir -p bin`：worktree 首次构建不带 `bin/`，直接 `crystal build -o bin/ameba`
+  会以 `ld.exe: cannot open output file ...bin\ameba.exe: No such file or directory` 失败。
+- 三平台必检以 CI 为准（PR #596 / #597 / #598 / #600 / #601 与 #585 自身的
+  `spec / ubuntu-latest`、`spec / macos-latest`、`spec / windows-latest`、`ameba`、`verify`、`docs`）。
+  期间 Windows job 多次以 `Invalid memory access (C0000005)` 在 `run_evloop`（`iocp.cr:155`）
+  崩溃，与 main 上的既有签名一致，归因 #367（上游 IOCP 缺陷），`--failed` 重跑即恢复；
+  **不作为本子期的失败归因**，也不据此豁免任何包。
+
+docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 50**（均为历史存档长行存量；
+其中 `docs/design/spec/14-roadmap.md:54` 的 613 列长行为既有，本次未加剧）。
+
+## M7.8 六包验收
+
+| WP | 卡 | 交付 | 结论 |
+| --- | --- | --- | --- |
+| WP1 | #580 | termisu 0.7.0 落地、删旧三件套（`keys.cr` / `terminal.cr` / `terminal_windows.cr`）、`backdrop/` 适配层、逐簇宽度迁移、无头 IO Renderer、R1/R3 兜底 | ✅ PR #596 |
+| WP2 | #581 | widget 层拆分（Layout / SessionList / Transcript / InputBox / StatusDialog / StatusBar / TabBar）、边框与间距规范、语义配色可关、左栏自适应、审批卡片 widget 化、TabBar 留位 | ✅ PR #597 |
+| WP3 | #582 | transcript markdown 渲染（四类块）与规则法高亮（关键字/字符串/注释/数字），未覆盖语法按字面 | ✅ PR #598 |
+| WP4 | #583 | 括号粘贴、SGR 鼠标、修饰键与完整键位表，移除 `first_final_index` 推断 | ✅ PR #600 |
+| WP5 | #584 | 承载性骨架（三 Tab + 指标栏 + 进程分区同屏）、最小可用宽度 48 列、依赖建议清单 | ✅ PR #601 |
+| WP6 | #585 | 本文件、排期/路线图回写、CHANGELOG 条目、端到端验收记录 | ✅ 本卡 |
+
+## 21 条 TUI 验收逐条记录
+
+判据来源分三类：**spec**（自动化，`spec/admin/tui/` 共 108 examples）、
+**e2e**（真实二进制 + 真实 gateway + 本地 OpenAI 兼容 stub，按键经文件流注入）、
+**未实测**（明确标注，不冒充）。
+
+| # | 判据 | 证据 |
+|---|---|---|
+| 1 | spec + e2e | `console_spec` 三分区/`▸` 标出选中；e2e 首帧含 `─Active (1)` 与 `▸main/local/operator`，无条目分区不占行 |
+| 2 | spec | `console_spec` `toggle_list` 用例：`Tab` 收起后列表隐藏、空历史会话仍在 `sessions` |
+| 3 | spec + e2e | e2e 主区显示 `[user] 你好` / `[agent] stub 回显：你好`；`console_spec` 输入框可编辑 |
+| 4 | spec | `console_spec` 只读判定用例：email 会话输入框为「只读：不能从 TUI 向其他渠道会话发言」，回车不提交 |
+| 5 | e2e | 真实二进制发送 `你好` 后状态行 `已发送 tui-29f78faa`，随后 `[agent] stub 回显：你好` 入流，`tui.admission` 终态 `admitted` |
+| 6 | spec | `app_spec` 静默丢事件用例：直插 SQLite 不广播，200 ms 对账 tick 内补齐且 `scan("[agent] 静默补齐").size == 1` |
+| 7 | spec | `console_spec` 游标连续/去重用例：连发两条按序追加，无重复行 |
+| 8 | e2e | 输入框清空时写 `q`，进程 exit 0；`TerminalScreen#close` 走 termisu `exit_ca_seq` 恢复光标与屏幕 |
+| 9 | spec | `console_spec` `Ctrl-C` 只清空输入不退出，再 `q` 才退出 |
+| 10 | spec | `backdrop_spec` R3 用例 + `chrome_spec`/`widget_spec` 过窄用例：0×0 被钳到 40×8；< 48 列整帧只出提示行，不抛异常 |
+| 11 | spec | `console_spec` 审批卡片渲染：工具名、参数摘要、时限，输入框此时不可编辑 |
+| 12 | spec | `app_spec` 审批用例：`y` 后 `approved == true`，状态行先「已批准 memory.save」再被 `审批结果：通过` 覆盖，无「审批提交失败」 |
+| 13 | spec | `app_spec` `approvals.pending` 对账用例：事件被丢弃时卡片由周期对账补出，已决卡片对账后移除 |
+| 14 | spec | `console_spec` `Esc` 收起用例：卡片收起不再弹出，审批仍在 pending |
+| 15 | spec | `spec/platform/cli/control_commands_spec.cr`：`/stop` 三处边界、`/flush` `seal_reason=flush`、归档会话拒绝 |
+| 16 | spec | `console_spec` `Ctrl-A` 折叠/展开与「手动折过一次后不再擅自展开」用例全套（含全归档、选中分身被归档） |
+| 17 | spec | `app_spec` 归档用例：横幅 `[ARCHIVED] 归档会话 · 只读`，`Backspace` 后草稿仍在，`Enter` 被拦且 provider 零调用 |
+| 18 | spec | `console_spec` 分身横幅 `[FORK] 运行中的分身 · 输入禁用` 与 `fork_id`/`member` 渲染 |
+| 19 | spec | `console_spec` `Ctrl-P` 回退用例：回到上一次选中的非分身上游会话，无目标时状态行说明原因 |
+| 20 | spec | `console_spec` dormant 横幅 `[DORMANT] 休眠会话 · 仍可发送`；翻回 active 仍待引擎侧支持（见已知限制） |
+| 21 | spec | `app_spec` 归档事件用例：左栏立即重排、选中转只读、草稿保留不可发送 |
+
+**未实测（诚实记录）**：11–14 的审批问答、15 的 `/stop` `/flush` 只有自动化覆盖，
+未在真实终端手按（本地 stub provider 只回固定文本，触发不了 L3 工具审批）；
+18–21 的分身/归档/dormant 场景同理。真实终端上的「手按」复核须按
+[tui-acceptance.md](../process/tui-acceptance.md) 在带真实 provider 的机器上重跑。
+
+## M7.8 特有八项验收
+
+| 项 | 判据 | 证据 |
+|---|---|---|
+| 静止界面零重绘零闪烁 | 实测 | 100×24 下首帧 3226 B，同状态再绘三帧增量 **0 B** |
+| 退出后 scrollback 完好 | 实测（序列层） | `HeadlessScreen` 输出不含 `\e[?1049h` / `\e[2J` / `\e[H`；真实终端由 `TerminalScreen#close → Termisu#close` 发 `exit_ca_seq` 退出备屏，不清主屏回滚 |
+| 无 TERM 不崩 | 实测 | 无 `TERM` → 自动降级 `HeadlessScreen`，`terminal?=false`，size `{100, 30}`，未抛 `Termisu::Error` |
+| `TERM=dumb` 不崩 | 实测 | 同上，逐帧无异常 |
+| size {0,0} 不产生 0 宽渲染 | 实测 | 请求 0×0 → 钳到 `{40, 8}`，渲染 391 B / 8 行 / 每行宽 40 |
+| 多行粘贴仅一次发送 | 实测 + spec | `\e[200~第一行\n第二行\n第三行\e[201~\r` → 解码出 1 个 `PasteEvent` + 1 个 `Enter`，粘贴内容整体入框未发送；`input_spec` 14 examples 覆盖边界 |
+| markdown 四类渲染正确 | 实测 + spec | `Heading,Paragraph,ListItem,CodeBlock` 四类块；渲染行 `结论` / `粗体 与 斜体` / `- 列表项` / `  ```crystal` + `  │ puts 1`；`markdown_spec` 18 examples |
+| CJK/emoji/组合符/区域指示符混排对齐 | 实测 | `中文`=4、`👍`=2、`e+U+0301`=1、`🇨🇳`=2、`│─▸↑…`=5、`a中👍é🇨🇳`=8；12 列折行得 12/11/12 宽的三行 |
+| 鼠标点击与滚轮生效 | 实测 + spec | `\e[<0;5;3M` → `Left@(4,2)` 命中左栏会话；`\e[<65;5;3M` → `WheelDown`；`scroll_by(3)` 使 `scroll 0 → 3`；`input_spec` 覆盖审批卡 `y/n` 命中 |
+
+宽度口径提醒：`Widget::Text.width_of` 是**单簇**宽度，整串必须用 `Widget::Text.display_width`；
+误用 `width_of` 传整串会得到饱和值 2（与 termisu 的 `grapheme_width` 同款陷阱）。
+
+ambiguous width 决策（沿用 WP1 结论）：接受 termisu 固定的 `AMBIGUOUS_WIDTH = 1u8`，
+不做终端探测。CJK「ambiguous-wide」终端下 box/arrow 字形仍可能错位，属已知限制。
+
+## 许可证核验
+
+- `shard.yml` 仍是 `license: MIT`。
+- 依赖 14 个：`db` / `sqlite3` / `file_watcher` / `crystal_llm` / `crest` / `http-client-digest_auth` /
+  `http_proxy` / `cookie_jar` / `awscr-signer` / `jwt` / `openssl_ext` / `termisu` 均声明 `license: MIT`；
+  `bindata`（2018 ACA Projects）与 `ed25519`（2022 Place Technology Limited）虽无 license 字段，
+  `LICENSE` 正文为 MIT。
+- 全仓 `grep -ril "affero" lib/*/LICENSE* lib/*/shard.yml` 为空 → **依赖树无 AGPL 传递依赖**。
+  Crysterm（AGPL-3.0，含 `crystallabs/tput` 无 Windows 分支）仍未引入。
+
+## e2e 复现方式（供复核者重跑）
+
+拓扑：`bin/sebas.exe gateway --config <cfg>`（后台常驻）+ 本地 OpenAI 兼容 stub
+（WEBrick，`POST /v1/chat/completions` 回固定文本，`127.0.0.1:18999`）+ `bin/sebas.exe tui --config <cfg>`。
+
+配置要点：`gateway.http.port: 0` / `gateway.ipc.port: 0` / `gateway.data_dir` 指向自带目录；
+`providers.stub.base_url: http://127.0.0.1:18999/v1` + `protocol: openai-compatible`；
+`agents.main.model: gpt-stub` + `provider: stub`；`channels.tui.accounts[local]`；
+`bindings: - { channel: tui, account: local, peer: operator, agent: main }`。
+
+驱动：按键经**普通文件**注入（`bin/sebas.exe tui --config <cfg> < keys.txt > out.bin 2> err.txt`），
+`keys.txt` 内按需预写 `你好\r` 与 `q`。帧为 termisu 差分渲染（逐行 `\e[<row>;1H`），
+去 ANSI 用 `gsub(/\e\[[0-9;?]*[a-zA-Z]/, "")`，**不能**按 `\e[H\e[2J` 切帧。
+
+### 未实测（诚实记录）
+
+- **交互式管道 stdin 不生效（Windows）**：把 `IO.pipe` 传给 `sebas tui` 后写按键，
+  进程不消费——帧字节数恒定（3498→3499），只有写端 `close`（EOF）后才退出；
+  写 `abc` 无回显重绘、写 `q` 不退出。已排除解码层（`HeadlessScreen` 单独在管道上正常）、
+  CLI 层（独立探针直调 `App.run` 行为一致）、调度器冻结（`spawn`+`sleep` tick 正常）、
+  Crystal 管道读（`STDIN.gets` 正常）；带时间戳的探针显示 `Channel#send` 已执行，
+  但主 fiber 的 `select ... when timeout 2.seconds` 既未收到值也未按时超时。
+  归因为 Windows IOCP 下 `Channel#send` 无法唤醒另一 fiber 的 `select`（与 #367 同族，
+  但此处是 100% 稳定复现而非偶发崩溃），**未在真实 TTY 下验证是否同样受影响**。
+- MSYS 命名管道（`mkfifo`）在本机 `Permission denied`，`setsid` 不存在，
+  `Termisu::Testing` 的 PTY 仅 POSIX —— Windows 上暂无真实 PTY 方案，上述交互路径
+  只能由 `spec/admin/tui/app_spec.cr`（同进程 `IO.pipe` 直调 `App.run`）覆盖。
+  **另立跟进项**：Windows 上的交互式输入路径需在 #367 上游修复后重测，或补一条
+  「非 TTY 下事件循环唤醒」的回归。
+- 真机多终端并发、Linux/macOS 终端手按、真实 provider 的端到端：仅由 spec 与 CI 三平台覆盖。
+
+## 独立核验与整改
+
+尚未执行（本卡为 M7.8 子期证据，非 M7 期级门禁）；M7 期门禁由 #90 组织独立核验后在本节补齐。
