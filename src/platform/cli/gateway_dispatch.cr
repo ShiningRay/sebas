@@ -282,12 +282,10 @@ module Sebas
           if telegram = @config.channels.telegram
             telegram.accounts.each { |account| register_telegram_adapter(account) }
           end
-          # TUI（M6.5-WP4 #267）：本地渠道，无收信 fiber；账号固定 local。
-          # 配置里声明 channels.tui 才装配（与其它渠道同构），零 binding 时
-          # register_tui_adapter 会明确报错并给配置示例。
-          if tui = @config.channels.tui
-            tui.accounts.each { |_account| register_tui_adapter }
-          end
+          # TUI（M6.5-WP4 #267；M7.3-WP0 #571 默认装配）：本地渠道，无收信 fiber，
+          # 账号固定 local。默认装配不增加暴露面（无网络、无凭据），显式声明
+          # channels.tui 仍合法；缺省 agent 由 TuiBindings 解析，不再要求 binding。
+          register_tui_adapter
           # wecom/lark 渠道 M1-WP4/5 落位（§13 channels/）
         end
 

@@ -50,11 +50,12 @@ Sebas 当前的用户可见入口：
 - 崩溃恢复（`store.recover!` + `Recovery.recover_stale`）；
 - 幂等三件套（intents + memo + ledger）。
 
-**零 binding 启动**：`sebas tui` 启动时先解析本机 `tui/local/<peer>` 的 binding。无 binding、目标 agent 不存在或配置无效时，显示 `Run sebas setup --config <path>` 与配置示例，**不创建空会话、不进入可输入状态**。默认 binding 的交互引导由 #145 与 [interactive-setup.md](interactive-setup.md) 承接，不在 TUI 内复制配置写入逻辑。
+**零配置启动**：`sebas tui` 不要求任何 `channel: tui` binding（#571）。gateway 默认装配 TUI 渠道——本地渠道、无网络、无凭据，`channels.tui` 显式声明仍合法且行为不变。`sebas tui` 按序解析本机 `tui/local/<peer>` 的缺省 agent：显式 binding（`channel: tui`）> 名为 `main` 的 agent > 唯一 agent；多 agent 且无 `main` 时报错并列出候选与 `sebas tui --agent <id>` 用法，不静默挑一个；`--agent <id>` 只打开该 agent 的会话。目标 agent 不存在或配置无效时显示配置引导，**不创建空会话**。解析逻辑单点实现在 `TuiBindings`，CLI 启动、`tui.input`、`sessions.ensure` 共用同一份判定。
 
 **首个会话预登记**：binding 有效但会话列表没有该 peer 的 TUI 会话时，TUI 在发送第一条消息前调用认证写命令 `sessions.ensure {session_key, peer}`，契约如下：
 
-- 服务端重新解析 binding，校验它与 `session_key` 的 agent/account/channel/peer 四段一致，然后调用 `Sessions::Lifecycle::Store#touch` 将 active 会话 upsert 到 `sessions` 表。
+- 服务端校验 `session_key` 五段与帧内 `peer` 一致，且 agent 属于当前配置（存在显式 binding 时须与之一致），然后调用 `Sessions::Lifecycle::Store#touch` 将 active 会话 upsert 到 `sessions` 表。
+- TUI 启动时调 `agents.list`，为每个 agent 预登记 `agent:<id>:local:tui:<peer>`；预登记失败只降级该条并在状态行说明，不阻断界面。
 - 该操作只预登记生命周期，不写 transcript、不创建 intent、不触发 agent turn。
 - `sessions.list` 合并 `sessions` 表与既有 transcript 会话键并去重，因此空历史会话也能列出、选中并满足 §3.1 的输入契约。
 - `sessions.ensure` 只支持 `local:tui` 目标，重复调用幂等，归档会话返回错误；不借它预建其他渠道会话。
@@ -192,7 +193,7 @@ TUI 主区对话流订阅 `transcript.appended`；`tui.output` 主要用于跨 T
 - **左栏会话列表**（宽度自适应 18–36 列，取总宽的 28%，可 `Tab` 隐藏）：从 `sessions.list` / `sessions.lifecycle` 拉取，按 `last_active_at` 倒序；选中切换主区。
   自适应口径见 §6.3：左栏 ≥18 列、主区 ≥22 列，故**最小可用宽度 41 列**；低于该值时不做残缺分栏，整帧只给一行提示。
   分区与归档只读呈现见 [fork-join-lifecycle.md §5](fork-join-lifecycle.md)（M6.7）：Active / Fork（running + dormant）/ Archived 三分区；
-  Fork 区两类分身均只读，归档与 dormant 的横幅与输入禁用规则以该节为准。启动时若当前 peer 尚无 TUI 会话且 binding 有效，经 §2 的 `sessions.ensure` 预登记后选中；binding 无效则保持只读并显示配置引导。
+  Fork 区两类分身均只读，归档与 dormant 的横幅与输入禁用规则以该节为准。启动时按 §2 解析缺省 agent 并经 `sessions.ensure` 预登记后选中；agent 不存在则显示配置引导。
 - **主区对话流**：从 `sessions.read` 拉历史 transcript（首屏最近 50 行，向上滚动分页）；新消息通过 `transcript.appended` 事件增量推送。
 - **底部输入框**（高 3 行）：仅对选中的 `agent:*:local:tui:*` 会话可编辑，发送时带该 `session_key`；选中 email/telegram 等会话时显示「只读：不能从 TUI 向其他渠道会话发言」，禁用发送。Enter 发送；`/steer` `/stop` `/flush` 由服务端解析；`Ctrl-C` 清空当前输入，`q`（输入框空时）退出 TUI。
 - **审批弹层**：模态卡片覆盖主区，显示 tool/args_summary/deadline，`y` 批准 / `n` 拒绝 / `Esc` 稍后决策。

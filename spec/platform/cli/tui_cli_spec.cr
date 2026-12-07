@@ -42,6 +42,19 @@ def tui_cli_config_yaml(data_dir : Path) : String
     YAML
 end
 
+# #571 零配置多 agent 配置：不声明 channels.tui、不写 bindings，只有 gateway 与 agents。
+def tui_zero_config_yaml(data_dir : Path, ids : Array(String)) : String
+  agents = ids.map { |id| "  #{id}:\n    model: fake/chat\n" }.join
+  <<-YAML
+    gateway:
+      http: { port: 0 }
+      ipc: { port: 0 }
+      data_dir: #{data_dir.to_s.inspect}
+    agents:
+    #{agents}
+    YAML
+end
+
 module Sebas
   describe "sebas tui 接线（M6.5-WP7 #270）" do
     it "连上运行中的 gateway：会话列表、发送、agent 回复、q 退出" do
@@ -148,6 +161,101 @@ module Sebas
         ::Sebas::Platform::CLI.run(["tui", "--config", config_path.to_s]).should eq(1)
       end
       log.should contain("gateway not reachable")
+    end
+  end
+
+  # M7.3-WP0 #571：零配置默认化。不写 channels.tui / bindings 也能打开并对话全部 agent。
+  describe "TUI 零配置默认化（M7.3-WP0 #571）" do
+    it "零配置多 agent：左栏预登记三条会话，可分别对话" do
+      dir = gateway_tmp_dir("tui-cli-zero-multi")
+      config_path = dir / "config.yaml"
+      File.write(config_path, tui_zero_config_yaml(dir, ["main", "ops", "zoe"]))
+      config = ::Sebas::Platform::Config::Loader.load(config_path, config_dir: dir)
+      provider = TuiCliProvider.new("fake/chat", "multi reply")
+      gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) { |_agent, _key| provider }
+      gateway.run
+
+      stdin_reader, stdin_writer = IO.pipe
+      stdout = TuiScreenRecorder.new(columns: 100, rows: 30)
+      exit_code = Channel(Int32).new(1)
+      spawn do
+        exit_code.send(::Sebas::Platform::CLI.run_tui(["--config", config_path.to_s], stdin_reader, stdout))
+      end
+
+      wait_for(15.seconds) { stdout.current.includes?("Active (3)") }.should be_true
+      # 左栏是短标签（agent/account/channel… 由 label_for 摘要），不是完整五段键。
+      panel = stdout.current
+      ["main/local/operator", "ops/local/operator", "zoe/local/operator"].each do |label|
+        panel.should contain(label)
+      end
+
+      stdin_writer.print("q")
+      stdin_writer.flush
+      select
+      when code = exit_code.receive
+        code.should eq(0)
+      when timeout(15.seconds)
+        fail "TUI 未在 q 之后退出"
+      end
+
+      client = ::Sebas::Admin::TUI::Client.new(gateway.ipc.discovery_path)
+      client.handshake.should_not be_nil
+      listed = client.request("sessions.list", {"status" => ::JSON::Any.new("active")})
+      keys = listed.try(&.["payload"]?).try(&.["sessions"]?).try(&.as_a?) || [] of ::JSON::Any
+      client.close
+      gateway.shutdown
+      keys.map(&.as_s).should contain "agent:ops:local:tui:operator"
+      keys.map(&.as_s).should contain "agent:zoe:local:tui:operator"
+    end
+
+    it "无 main 且多 agent 时报错列候选与 --agent 用法，退出码 1" do
+      dir = gateway_tmp_dir("tui-cli-zero-ambiguous")
+      config_path = dir / "config.yaml"
+      File.write(config_path, tui_zero_config_yaml(dir, ["alpha", "beta"]))
+      config = ::Sebas::Platform::Config::Loader.load(config_path, config_dir: dir)
+      provider = TuiCliProvider.new("fake/chat", "never")
+      gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) { |_agent, _key| provider }
+      gateway.run
+
+      log = Sebas.capture_cli_log do
+        ::Sebas::Platform::CLI.run(["tui", "--config", config_path.to_s]).should eq(1)
+      end
+      log.should contain "alpha, beta"
+      log.should contain "--agent"
+      gateway.shutdown
+    end
+
+    it "--agent 限定只预登记该 agent 的会话" do
+      dir = gateway_tmp_dir("tui-cli-zero-agent")
+      config_path = dir / "config.yaml"
+      File.write(config_path, tui_zero_config_yaml(dir, ["main", "ops"]))
+      config = ::Sebas::Platform::Config::Loader.load(config_path, config_dir: dir)
+      provider = TuiCliProvider.new("fake/chat", "ops reply")
+      gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) { |_agent, _key| provider }
+      gateway.run
+
+      stdin_reader, stdin_writer = IO.pipe
+      stdout = TuiScreenRecorder.new(columns: 100, rows: 30)
+      exit_code = Channel(Int32).new(1)
+      spawn do
+        exit_code.send(::Sebas::Platform::CLI.run_tui(["--config", config_path.to_s, "--agent", "ops"], stdin_reader, stdout))
+      end
+
+      wait_for(15.seconds) { stdout.current.includes?("Sessions") }.should be_true
+      wait_for(15.seconds) { stdout.current.includes?("ops/local/operator") }.should be_true
+      panel = stdout.current
+      panel.should contain("ops/local/operator")
+      panel.should_not contain("main/local/operator")
+
+      stdin_writer.print("q")
+      stdin_writer.flush
+      select
+      when code = exit_code.receive
+        code.should eq(0)
+      when timeout(15.seconds)
+        fail "TUI 未在 q 之后退出"
+      end
+      gateway.shutdown
     end
   end
 end
