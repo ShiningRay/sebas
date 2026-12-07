@@ -237,5 +237,91 @@ module Sebas
         FileUtils.rm_rf(root)
       end
     end
+
+    describe "元数据凭据漏扫（rebase 后终验 must_fix）" do
+      # description 与 role 都会进 system prompt（Skills.render 的索引行）与
+      # skills.list 输出，只扫 body/content 等于留了同一条渗出通道。
+      it "description / role 里的密钥形态字符串同样被拒" do
+        root = skills_reg_dir("meta-cred")
+        mgr = Agents::Skills::Manager.new(root)
+        secret = "AKIAIOSFODNN7EXAMPLE"
+
+        expect_raises(Agents::Skills::ManageError, /credential/) do
+          mgr.commit([Agents::Skills::Op.new(op: "create", name: "leaky-desc",
+            description: "uses #{secret}", body: "clean body")], "spec@local")
+        end
+        expect_raises(Agents::Skills::ManageError, /credential/) do
+          mgr.commit([Agents::Skills::Op.new(op: "create", name: "leaky-role",
+            description: "clean", body: "clean body", role: secret)], "spec@local")
+        end
+        # 正常 description/role 不受影响
+        mgr.commit([Agents::Skills::Op.new(op: "create", name: "fine",
+          description: "Sort the inbox", body: "1. step", role: "researcher")], "spec@local")
+        Dir.exists?(root / "fine").should be_true
+        Dir.exists?(root / "leaky-desc").should be_false
+        FileUtils.rm_rf(root)
+      end
+
+      it "patch 时把密钥写进 description 也被拒，原文件不被改动" do
+        root = skills_reg_dir("meta-cred-patch")
+        mgr = Agents::Skills::Manager.new(root)
+        mgr.commit([reg_create("patchcred")], "spec@local")
+        before = File.read(root / "patchcred" / "SKILL.md")
+        expect_raises(Agents::Skills::ManageError, /credential/) do
+          mgr.commit([Agents::Skills::Op.new(op: "patch", name: "patchcred",
+            description: "leaked AKIAIOSFODNN7EXAMPLE", body: "new body")], "spec@local")
+        end
+        File.read(root / "patchcred" / "SKILL.md").should eq(before)
+        FileUtils.rm_rf(root)
+      end
+    end
+
+    describe "硬链接穿透（rebase 后终验 acceptable→已修）" do
+      # 硬链接不是 reparse point，属性位看不出来，Crystal 也不暴露链接数。
+      # 旧实现用 File.write 直接写，会顺着链接改写**库外**那份原文件（实测确认）。
+      # 现在全部写入走「临时文件 + rename」：rename 只替换目录项，链接关系被断开，
+      # 库外文件保持原样。
+      it "写入指向库外的硬链接目标时，库外原文件内容不被改动" do
+        root = skills_reg_dir("hardlink")
+        outside = skills_reg_dir("hardlink-outside")
+        mgr = Agents::Skills::Manager.new(root)
+        mgr.commit([reg_create], "spec@local")
+
+        outside_file = outside / "x.md"
+        File.write(outside_file, "ORIGINAL SECRET")
+        link = root / "triage" / "references" / "x.md"
+        Dir.mkdir_p(root / "triage" / "references")
+
+        created = false
+        begin
+          {% if flag?(:windows) %}
+            status = Process.run("cmd", ["/c", "mklink", "/H", link.to_s, outside_file.to_s],
+              output: Process::Redirect::Close, error: Process::Redirect::Close)
+            created = status.success? && File.file?(link)
+          {% else %}
+            File.link(outside_file.to_s, link.to_s)
+            created = true
+          {% end %}
+        rescue
+          created = false
+        end
+
+        unless created
+          puts "SKIP: cannot create a hard link on this platform/user"
+          FileUtils.rm_rf(root)
+          FileUtils.rm_rf(outside)
+          next
+        end
+
+        mgr.commit([Agents::Skills::Op.new(op: "write_file", name: "triage",
+          path: "references/x.md", content: "OVERWRITTEN")], "spec@local")
+
+        # 库内已是新内容，库外原文件必须一字不动
+        File.read(link).should eq("OVERWRITTEN")
+        File.read(outside_file).should eq("ORIGINAL SECRET")
+        FileUtils.rm_rf(root)
+        FileUtils.rm_rf(outside)
+      end
+    end
   end
 end

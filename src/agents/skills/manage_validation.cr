@@ -73,16 +73,16 @@ module Sebas
           require_absent(op)
           ensure_name(op.name)
           ensure_body(op)
-          ensure_safe_content(op.body)
           ensure_description(op)
+          ensure_safe_metadata(op)
         end
 
         private def validate_patch(op : Op) : Nil
           require_exists(op)
           ensure_unlocked(op.name)
           ensure_body(op)
-          ensure_safe_content(op.body)
           ensure_description(op) if op.description
+          ensure_safe_metadata(op)
         end
 
         private def validate_write_file(op : Op) : Nil
@@ -145,6 +145,18 @@ module Sebas
           if body.bytesize > Skills::MAX_SKILL_BYTES
             raise ManageError.new("body too large (#{body.bytesize} > #{Skills::MAX_SKILL_BYTES} bytes)")
           end
+        end
+
+        # 元数据也要过同一道粗筛。
+        #
+        # description 与 role 都会进 system prompt（`Skills.render` 渲染索引行）、
+        # 也会出现在 `skills.list` 的输出里——只扫 body/content 等于把正文守住、
+        # 却让标题行成为同一条渗出通道。首版实测：把密钥形态字符串写进
+        # description 会被接受。
+        private def ensure_safe_metadata(op : Op) : Nil
+          ensure_safe_content(op.body)
+          ensure_safe_content(op.description)
+          ensure_safe_content(op.role)
         end
 
         # 凭据外传粗筛（契约 §5）。命中即拒，不落盘——技能正文会进 system prompt，

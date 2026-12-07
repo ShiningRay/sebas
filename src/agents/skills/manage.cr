@@ -145,7 +145,7 @@ module Sebas
           Dir.mkdir_p(dir)
           path = dir / "SKILL.md"
           begin
-            File.write(path, render_skill(op, nil))
+            atomic_write(path, render_skill(op, nil))
             verify_parse!(path, op.name)
           rescue ex : ::Exception
             FileUtils.rm_rf(dir) # 就地撤销，不留半成品目录
@@ -162,13 +162,13 @@ module Sebas
           parsed = Skills.parse(path)
           current = parsed.is_a?(Skill) ? parsed : nil
           begin
-            File.write(path, render_skill(op, current))
+            atomic_write(path, render_skill(op, current))
             verify_parse!(path, op.name)
           rescue ex : ::Exception
-            File.write(path, previous) # 就地恢复原文，不靠外层 rollback
+            atomic_write(path, previous) # 就地恢复原文，不靠外层 rollback
             raise ex
           end
-          {"patch", "#{op.name}/SKILL.md", -> { File.write(path, previous) }}
+          {"patch", "#{op.name}/SKILL.md", -> { atomic_write(path, previous) }}
         end
 
         private def write_reference(op : Op) : Tuple(String, String, Proc(Nil))
@@ -181,10 +181,10 @@ module Sebas
           Dir.mkdir_p(target.parent)
           existed = File.file?(target)
           previous = existed ? File.read(target) : nil
-          File.write(target, content)
+          atomic_write(target, content)
           undo = -> do
             if previous
-              File.write(target, previous)
+              atomic_write(target, previous)
             elsif File.file?(target)
               File.delete(target)
             end
@@ -198,7 +198,7 @@ module Sebas
           target = reference_path(dir, relative)
           previous = File.read(target)
           File.delete(target)
-          {"remove_file", "#{op.name}/#{op.path}", -> { File.write(target, previous) }}
+          {"remove_file", "#{op.name}/#{op.path}", -> { atomic_write(target, previous) }}
         end
 
         private def archive_skill(op : Op) : Tuple(String, String, Proc(Nil))

@@ -102,6 +102,34 @@ module Sebas
           resolved
         end
 
+        # 原子写：写临时文件再 rename 覆盖。
+        #
+        # 直接 `File.write` 有两个问题：
+        # 1. **硬链接穿透**：目标若是指向库外的硬链接（`mklink /H`），写入会顺着
+        #    它改写**库外**那份原文件。实测确认过。硬链接不是 reparse point，
+        #    属性位看不出来，Crystal 也不暴露链接数（`File::Info` 无 `nlink`）。
+        #    而 rename 只替换目录项，链接关系被断开、库外文件保持原样——用行为
+        #    消除问题，比去拿一个拿不到的元数据更可靠。
+        # 2. **半写可见**：写到一半崩溃会留下截断文件。rename 在 POSIX 与 NTFS
+        #    上对同目录内的替换是原子的。
+        #
+        # 临时文件名带随机后缀且同目录，保证 rename 不跨卷。
+        private def atomic_write(path : Path, content : String) : Nil
+          dir = File.dirname(path)
+          tmp = File.join(dir, ".#{File.basename(path)}.tmp-#{Random::Secure.hex(6)}")
+          begin
+            File.write(tmp, content)
+            File.rename(tmp, path)
+          rescue ex : ::Exception
+            begin
+              File.delete(tmp) if File.file?(tmp)
+            rescue
+              # 清理失败不能盖住原始错误
+            end
+            raise ex
+          end
+        end
+
         # 归一分隔符并去掉多余尾斜杠，供前缀比较（Windows 上 `/` 与 `\` 混用）。
         private def canonical(path : String) : String
           normalized = path.gsub('\\', '/')
