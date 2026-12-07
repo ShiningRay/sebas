@@ -64,6 +64,7 @@ module Sebas
     module CLI
       class Gateway
         include GatewayDispatch
+        include GatewaySkills # 技能库装配（M7.4-WP1 #447）
         include GatewayTelegram
         include GatewaySteer
         include GatewayControl

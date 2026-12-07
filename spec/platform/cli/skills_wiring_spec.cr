@@ -94,16 +94,14 @@ end
 
 # 起一个只跑一轮的 gateway，返回 provider 观测到的 system prompt。
 # 技能库根由 SEBAS_HOME 驱动生产解析（不调 use_default_skills_root）。
-def run_one_turn(home : Path, skills_yaml : String, event_id : String,
+# home 为 nil 时不改写 SEBAS_HOME（调用方自己控制，用于测解析失败路径）。
+def run_one_turn(home : Path?, skills_yaml : String, event_id : String,
                  tag : String, peer : String) : String
   SkillsRecordingProvider.scripts = ["final answer"]
   config = gw_skills_config(skills_yaml)
   dir = gateway_tmp_dir(tag)
-  gateway = with_sebas_home(home) do
-    ::Sebas::Platform::CLI::Gateway.new(config, dir) do |agent, _key|
-      SkillsRecordingProvider.new(agent.model)
-    end
-  end
+  build = -> { ::Sebas::Platform::CLI::Gateway.new(config, dir) { |agent, _key| SkillsRecordingProvider.new(agent.model) } }
+  gateway = home ? with_sebas_home(home) { build.call } : build.call
   smtp = FakeSmtpServer.new
   smtp.serve
   gateway.channels.register(::Sebas::Channels::Email::EmailChannelAdapter.new(
@@ -170,13 +168,20 @@ module Sebas
       SkillsRecordingProvider.reset
     end
 
+    # 根不可解析（Verifier 终验 must_fix）：之前这条用例名叫「SEBAS_HOME 不可
+    # 解析」但实际只是把技能目录留空，两者现象相同、因果不同——它证明的是
+    # 「没有技能文件就不注入」，不是「解析失败不退回第二处」。这里改成真的
+    # 让解析失败（空白 SEBAS_HOME 是 HomeResolver 的拒启条件），再断言
+    # turn 仍然正常完成、且 system prompt 里没有技能段。
     it "SEBAS_HOME 不可解析时技能库关闭（空库），turn 仍正常完成" do
-      # 空白 SEBAS_HOME 是拒启条件，这里用不存在主目录语义的等价路径：
-      # 直接把 skills 目录放空，验证「没有技能库 = 空注入」而非崩溃。
       home = skills_spec_home
-      content = run_one_turn(home, "", "evt-skills-4", "skills-nohome", "erin@example.com")
-      content.should_not contain("## Skills")
-      content.should contain("You can call tools")
+      # home=nil：不让 run_one_turn 改写 SEBAS_HOME，由本用例显式设成空白。
+      with_sebas_home(Path["   "]) do
+        # with_sebas_home 会写成字符串 "   "（空白），HomeResolver 对它拒启。
+        content = run_one_turn(nil, "", "evt-skills-4", "skills-nohome", "erin@example.com")
+        content.should_not contain("## Skills")
+        content.should contain("You can call tools")
+      end
       FileUtils.rm_rf(home)
       SkillsRecordingProvider.reset
     end
