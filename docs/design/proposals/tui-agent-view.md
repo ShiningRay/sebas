@@ -392,7 +392,7 @@ Maintainer 2026-12-02 裁决 accepted-design，并批准 WP1–WP6 全量纳入 
 
 - 期子卡：#428；WBS：[M7.3](../plan/wbs/m7-projection.md)。
 - WP1：#429 `sessions.list` 过滤扩展 + `sessions` 回填迁移与写路径补齐 + `agents.create` / `agents.update` IPC + 事件 + spec（1–1.5 pd；与 #411 合并落地）。
-- WP2：#430 TUI 左栏重构（Agent 列表 + 状态聚合 + 排序 + 选择）+ 三 Tab 骨架 + spec（0.5–1 pd）。
+- WP2：#430 TUI 左栏重构（Agent 列表 + 状态聚合 + 排序 + 选择）+ 三 Tab 骨架 + spec（0.5–1 pd；终端底座与三 Tab 结构位由 M7.8 #580–#584 先行交付，见 [tui-conversational-console.md §6.6](tui-conversational-console.md)）。
 - WP3：#431 TUI Agent Tab（元数据展示 + 编辑模式 + Session 列表）+ spec（0.5–1 pd）。
 - WP4：#432 TUI Today Tab（六段视图 + 日终四操作模态 + 轮询）+ spec（1–1.5 pd）。
 - WP5：#433 TUI Commitments Tab（列表 + 过滤 + 详情视图）+ spec（0.5–1 pd）。

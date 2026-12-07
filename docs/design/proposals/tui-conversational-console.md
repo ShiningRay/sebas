@@ -200,7 +200,7 @@ TUI 主区对话流订阅 `transcript.appended`；`tui.output` 主要用于跨 T
 
 ### 6.2 终端渲染层选型
 
-M7.8-WP1（#580）已落地为新口径，本节此后以代码为准：
+> 本节取代前稿的「自写渲染层」选型结论。M7.8-WP1（#580）已落地为新口径，此后以代码为准：
 
 - 终端底座换成 [termisu](https://github.com/omarluq/termisu) 0.7.0（MIT、零传递依赖）：raw 模式、alt-screen、
   尺寸与 SIGWINCH 事件、bracketed paste、鼠标模式、输入解析都由它接管，不再自写 `stty`/`SetConsoleMode`。
@@ -256,7 +256,22 @@ M7.8-WP1（#580）已落地为新口径，本节此后以代码为准：
   用 `Termisu::Testing` 的伪终端驱动它；PTY 只在 Linux/macOS 可用，Windows 覆盖由
   `spec/admin/tui/input_spec.cr` 的字节级用例承担。
 
+### 6.6 承载 M7.3 三 Tab / M7.5 指标栏 / #511 进程分区（M7.8-WP5 / #584）
+
+用 `Widget::Chrome`（骨架，不含业务语义）验证底座可同屏承载三类布局，结论是**不需重写底座**：
+
+- 三 Tab 一行：`▸Agent │ Today │ Commitments`，由 `TabBar` 渲染，激活项加 `▸`；最窄形态 29 列。
+- 指标栏一行，横跨整宽，位置在对话区与输入区之间（与 §9.1 一致），默认占位 `ctx n/a | ttft n/a | tok/s n/a | cache n/a`。
+- 进程分区占左栏下部三分之一（最多 3 行），折叠只留 `▸ Processes (N)`，展开逐行 `来源 名称 归属 时长`；
+  与左栏会话列表共用 `Layout.sidebar_width`，不越过分栏线。
+- **最小可用宽度 48 列** = 左栏最窄 `SIDEBAR_MIN` 18 + 分栏线 1 + Tab 条最窄 `TAB_STRIP_MIN` 29，
+  指标栏因横跨整宽不参与此式；低于 48 列整帧只给一行可读提示，不做残缺分区。
+  该值高于仅对话视图的 `MIN_USABLE_WIDTH` 41，是接入三 Tab 后的新下限。
+
 ## 7. 非目标
+
+> 本节两条已被 M7.8 推翻，保留原文只为留痕：**「不做 markdown 渲染」**由 §6.4 取代（M7.8-WP3 / #582），
+> **「不做 mouse 支持」**由 §6.5 取代（M7.8-WP4 / #583）。下面列出现行非目标。
 
 - 不做 Web UI（复用 HTTP API，另立卡）；
 - 不做多窗口/分屏；
