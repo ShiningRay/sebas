@@ -158,6 +158,7 @@ module Sebas
           validate_bindings(config, errors)
           validate_gateway(config, errors)
           validate_plugins(config, errors)
+          errors.concat(config.web.validate) # M7.6-WP1 #481：值对象自带校验，默认关闭不豁免
           validate_session_policies(config, errors)
           validate_compaction(config, errors)
           errors

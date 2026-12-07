@@ -205,6 +205,12 @@ web:
 - 所有超时、字节、字符、并发、频率与缓存上限必须有正数上界。
 - 首版不配置自定义请求头、Cookie 或认证信息。
 
+> **实现落地（M7.6-WP1 #481）**：本节的字段与校验已落成 `src/tools/web/config.cr`，
+> 六条校验规则逐条有 spec 用例（`spec/tools/web/config_spec.cr`）。
+> 两处收口比本文更紧：`YAML::Serializable::Strict` 让拼错的键在加载期直接报错而不是静默忽略；
+> `enabled` 用 `getter?` 命名，读处写 `web.fetch.enabled?`。
+> `Config#web` 缺省为全关空对象，因此老配置文件不需要新增任何字段即可照常加载。
+
 ## 8. 搜索 Provider 接口
 
 ```text

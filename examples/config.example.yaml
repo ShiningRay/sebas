@@ -68,3 +68,34 @@ gateway:
     port: 18791
   data_dir: data                     # 相对值以本配置文件所在目录为基准；省略时默认 <home>/data
                                      # home 根：默认 ~/.sebas，可用 SEBAS_HOME 覆盖（空白值拒启）
+
+# web 面（M7.6-WP1 #481，契约 web-search-fetch.md §7）：search 与 fetch 独立启用，默认全关。
+# 关闭时不注册任何工具、不发起任何请求；启用后 web.fetch 的 URL 按不可信输入处理，
+# 私网/环回/链路本地/云元数据地址一律拒绝（命中 allowed_hosts 的精确 host 除外，且仍需钉扎）。
+web:
+  search:
+    enabled: false                    # 打开后才会注册 web.search
+    provider: searxng
+    searxng:
+      base_url: http://127.0.0.1:8080 # 允许内网地址（运维自建）；必须绝对 http(s)、无 userinfo/query/fragment
+      categories: general
+      language: zh-CN
+      timeout_ms: 8000
+  fetch:
+    enabled: false                    # 打开后才会注册 web.fetch
+    timeout_ms: 10000
+    max_response_bytes: 1048576
+    max_chars: 20000
+    max_redirects: 3                  # 0 = 完全不跟随
+    user_agent: Sebas/0.2
+    accept_language: zh-CN,zh;q=0.9,en;q=0.8
+    allowed_hosts: []                 # 精确 host，放行私网目标时仍完成解析与钉扎
+    blocked_hosts: []                 # 先于 allowed_hosts 生效
+  limits:
+    max_concurrent: 4
+    requests_per_minute: 30
+  cache:
+    enabled: true
+    ttl_minutes: 15
+    max_entries: 256
+    max_total_bytes: 33554432
