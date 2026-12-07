@@ -276,4 +276,58 @@ module Sebas
       gateway.shutdown
     end
   end
+
+  # M7.3-WP0 #571：零配置默认化——不声明 channels.tui、不写 binding 也须可用。
+  describe "TUI 零配置默认化（M7.3-WP0 #571）" do
+    it "无 channels.tui、无 binding 时 tui.input 仍可用并落 transcript" do
+      dir = gateway_tmp_dir("tui-zero-config")
+      yaml = gw_random_port_yaml + "\n" + <<-YAML
+        agents:
+          main:
+            model: fake/chat
+        YAML
+      config = ::Sebas::Platform::Config::Loader.from_content(yaml)
+      provider = TuiScriptedProvider.new("fake/chat", "zero-config reply")
+      gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) { |_agent, _key| provider }
+      gateway.run
+      client = ::Sebas::Admin::TUI::Client.new(gateway.ipc.discovery_path)
+      client.handshake.should_not be_nil
+      session = "agent:main:local:tui:operator"
+
+      response = client.request("tui.input",
+        tui_input_payload("z-1", session, "operator", "hello zero").map { |k, v| {k, v} }.to_h)
+      response = response.should_not be_nil
+      response["ok"].as_bool.should be_true
+
+      wait_for(10.seconds) { gateway.store.transcripts(session).any? { |row| row.content == "hello zero" } }
+      wait_for(10.seconds) { gateway.store.tui_submission("tui:operator:z-1").try(&.status) == "admitted" }
+      gateway.store.tui_submission("tui:operator:z-1").try(&.status).should eq("admitted")
+      client.close
+      gateway.shutdown
+    end
+
+    it "不属于配置的 agent 段被拒绝，且不建提交记录" do
+      dir = gateway_tmp_dir("tui-zero-ghost")
+      yaml = gw_random_port_yaml + "\n" + <<-YAML
+        agents:
+          main:
+            model: fake/chat
+        YAML
+      config = ::Sebas::Platform::Config::Loader.from_content(yaml)
+      provider = TuiScriptedProvider.new("fake/chat", "never")
+      gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) { |_agent, _key| provider }
+      gateway.run
+      client = ::Sebas::Admin::TUI::Client.new(gateway.ipc.discovery_path)
+      client.handshake.should_not be_nil
+
+      response = client.request("tui.input",
+        tui_input_payload("z-2", "agent:ghost:local:tui:operator", "operator", "x").map { |k, v| {k, v} }.to_h)
+      response = response.should_not be_nil
+      response["ok"].as_bool.should be_false
+      response["error"].as_s.should contain "requires the selected tui session"
+      gateway.store.tui_submission("tui:operator:z-2").should be_nil
+      client.close
+      gateway.shutdown
+    end
+  end
 end

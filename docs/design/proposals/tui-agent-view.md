@@ -29,7 +29,7 @@
 2. **Session 是触达细节**：同一 Agent 在 TUI/email/telegram 的多个会话是其多个触达通道。
 3. **Today 是有限承诺场**：不是日历格、不是逾期堆积，是「今日主动选择的承诺 + 容量缺口 + Inbox」。
 4. **Commitments 是持久意图的查询面**：列表 + 状态过滤 + 进入详情，不做新创建（创建走对话 / 捕获话术）。
-5. **零 binding 的语义不变**：无 binding 时仍显示 `Run sebas setup`，不进入可输入状态。
+5. **零配置默认可输入**：无需任何 binding，`sebas tui` 即进入可输入状态；缺省 agent 按「显式 binding > `main` > 唯一 agent」解析，多 agent 无 `main` 时报错列出候选与 `--agent`（#571）。Agent 左栏与三 Tab 的完整呈现仍在 #430。
 6. **#403 三分区不变**：Active / Fork running / Archived 折叠作为 Session 层的呈现规则保留。
 
 ## 3. 信息架构

@@ -144,6 +144,7 @@ module Sebas
                 width : Int32? = nil, height : Int32? = nil,
                 reconcile_interval : Time::Span = RECONCILE_INTERVAL,
                 session_key : String? = nil,
+                session_keys : Array(String) = [] of String,
                 client_timeout : Time::Span = 10.seconds) : Int32
           client = Client.new(discovery_path, client_timeout)
           state = ConsoleState.new
@@ -160,8 +161,9 @@ module Sebas
             pump = Pump.new(client)
             pump.request("events.subscribe", timeout: QUERY_TIMEOUT)
 
-            # 预登记目标会话（CLI #270 会把 --session 传进来）：只 touch 会话行，不写 transcript
-            ensure_session(pump, state, session_key) if session_key
+            # 预登记目标会话（CLI #270 会把 --session 传进来）：只 touch 会话行，不写 transcript。
+            # #571：`sebas tui` 传全部 agent 的会话键，逐个 ensure 后左栏即有多条可对话会话。
+            prepare_sessions(pump, state, session_key, session_keys)
             refresh_sessions(pump, state)
             state.select(session_key) if session_key
             load_history(pump, state)
@@ -287,6 +289,34 @@ module Sebas
             SessionEntry.new(key, ConsoleState.label_for(key), kind_of(key), entry_status, "",
               section, fork.try(&.[0]), fork.try(&.[1]))
           end
+        end
+
+        # 预登记（#571 零配置默认化）：`agents.list` 是配置真相源，已消失/归档的
+        # agent 只跳过该条并在状态行说明，不阻断界面；空列表退回单条 session_key。
+        private def prepare_sessions(pump : Pump, state : ConsoleState, select_key : String?,
+                                     session_keys : Array(String)) : Nil
+          keys = session_keys
+          if keys.empty?
+            keys = select_key ? [select_key] : [] of String
+          end
+          return if keys.empty?
+          live = live_agent_ids(pump)
+          keys.each do |key|
+            agent_id = key.split(":")[1]?
+            if live && (agent_id.nil? || !live.includes?(agent_id))
+              state.status = "会话未预登记：agent #{agent_id || "?"} 不在 agents.list 中"
+              next
+            end
+            ensure_session(pump, state, key)
+          end
+        end
+
+        # `agents.list` 的 id 集合；查询失败返回 nil（不阻断预登记，由 ensure 自身报错）。
+        private def live_agent_ids(pump : Pump) : Array(String)?
+          response = pump.request("agents.list", timeout: QUERY_TIMEOUT)
+          entries = response.try(&.["payload"]?).try(&.["agents"]?).try(&.as_a?)
+          return if entries.nil?
+          entries.compact_map { |entry| entry.as_h?.try(&.["id"]?).try(&.as_s?) }
         end
 
         # `sessions.ensure`：预登记空历史 TUI 会话（只 touch 会话行，不写 transcript、不触发 turn）
