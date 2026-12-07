@@ -756,6 +756,10 @@ module Sebas
         # calendar-adapter-contract.md §9.2/§9.3/§9.5）。批次是撤销单元，
         # 成员幂等键全局唯一——同键重放不产生第二条远端实体。
         Migration.new(15, PROJECTION_SCHEMA_V15),
+        # v16（M7.1-WP2 #89）：撤销审计与同步态补列——member.sync_state 承载
+        # §9.5 的 conflicted/stale，batch.revoked_by/revoked_at 记录撤销发起人
+        # 与时刻（撤销本身也是审计记录）。
+        Migration.new(16, PROJECTION_SCHEMA_V16),
       ]
 
       class Store

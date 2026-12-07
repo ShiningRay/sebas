@@ -1,14 +1,16 @@
-# 受控投影批次与审计存储（M7.1-WP1 #88；契约 calendar-adapter-contract.md
-# §9.2 批次身份 / §9.3 写幂等键 / §9.5 审计字段 / §9.7 失败与撤销语义）。
+require "db"
+
+# 受控投影持久层（M7.1-WP1 #88 建表，M7.1-WP2 #89 补撤销审计列；
+# 契约 docs/design/proposals/calendar-adapter-contract.md §9.2–§9.7）。
 #
-# 两条表把「批次」与「批次内单条写」分开：
-# - projection_batches 是撤销单元，`batch_id` 由调用侧按契约派生，创建后不可变；
-# - projection_members 是批次成员，`idempotency_key` 全局唯一——同键重放由
-#   UNIQUE 约束兜底，先落库再写远端，崩溃恢复不会产生第二个远端实体。
+# 两张表：batch 是撤销单元，member 是批次内单条写。幂等键在 member 上且全局
+# 唯一——同一个键不可能落成两行，重放只回读不新增（§9.3）。批次状态机
+# （§9.2）的未终态（staged/confirmed/committing）与撤销侧（revoking）都可能
+# 停住，因此状态全部显式列在 CHECK 里，不靠外部推断。
 #
-# 本卡只交付写路径与幂等：批次状态机的前段（staged/confirmed/committing/
-# committed/partial_failure/failed）与 revoke_state 列已就位，撤销动作本身
-# 属后续工作包（#89），此处不实现 revoke 方法。
+# v16（#89）补三列：member.sync_state 承载 §9.5 的 stale/conflicted 标记，
+# batch.revoked_by/revoked_at 记录「谁在何时发起撤销」——撤销本身也是审计
+# 记录（§9.5 收尾条），actor 与时刻必须落在批次行上，不能只写在日志里。
 module Sebas
   module Platform
     module Store
@@ -57,12 +59,22 @@ module Sebas
         "CREATE INDEX IF NOT EXISTS idx_projection_members_batch ON projection_members(batch_id)",
       ]
 
+      # v16（M7.1-WP2 #89）：撤销审计与同步态补列。SQLite 只能逐列 ALTER，
+      # 故拆成三条单语句；同步态默认 current，老行升级后语义不变。
+      PROJECTION_SCHEMA_V16 = [
+        "ALTER TABLE projection_members ADD COLUMN sync_state TEXT NOT NULL DEFAULT 'current'",
+        "ALTER TABLE projection_batches ADD COLUMN revoked_by TEXT",
+        "ALTER TABLE projection_batches ADD COLUMN revoked_at TEXT",
+      ]
+
       PROJECTION_BATCH_COLUMNS = "batch_id, provider, account_id, collection_id, source_type, " \
-                                 "source_id, decided_at, approved_by, status, created_at, updated_at"
+                                 "source_id, decided_at, approved_by, status, created_at, updated_at, " \
+                                 "revoked_by, revoked_at"
 
       PROJECTION_MEMBER_COLUMNS = "member_id, batch_id, member_index, operation, subject_type, " \
                                   "subject_id, idempotency_key, payload_digest, payload, remote_ref, " \
-                                  "remote_etag, attempt, result, error_code, revoke_state, created_at, updated_at"
+                                  "remote_etag, attempt, result, error_code, revoke_state, created_at, " \
+                                  "updated_at, sync_state"
 
       record ProjectionBatchRow,
         batch_id : String,
@@ -75,7 +87,9 @@ module Sebas
         approved_by : String,
         status : String,
         created_at : String,
-        updated_at : String
+        updated_at : String,
+        revoked_by : String? = nil,
+        revoked_at : String? = nil
 
       record ProjectionMemberRow,
         member_id : String,
@@ -94,7 +108,28 @@ module Sebas
         error_code : String?,
         revoke_state : String,
         created_at : String,
-        updated_at : String
+        updated_at : String,
+        sync_state : String = "current"
+
+      # 撤销摘要：批次行 + 成员结果计数（管理面 projections.list 的取数口径）
+      record ProjectionBatchSummary,
+        batch : ProjectionBatchRow,
+        member_count : Int32,
+        written_count : Int32,
+        revoked_count : Int32,
+        failed_revoke_count : Int32,
+        conflicted_count : Int32 do
+        # 管理面展示用的计数（「4 成功 1 失败」的事实来源）
+        def counts : Hash(String, Int32)
+          {
+            "members"    => member_count,
+            "written"    => written_count,
+            "revoked"    => revoked_count,
+            "failed"     => failed_revoke_count,
+            "conflicted" => conflicted_count,
+          }
+        end
+      end
 
       module ProjectionStoreMethods
         # 批次与成员意图在同一事务内落库：幂等键必须先于远端请求持久化
@@ -105,20 +140,20 @@ module Sebas
             connection = tx.connection
             connection.exec(
               "INSERT INTO projection_batches (#{PROJECTION_BATCH_COLUMNS}) " \
-              "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
               batch.batch_id, batch.provider, batch.account_id, batch.collection_id,
               batch.source_type, batch.source_id, batch.decided_at, batch.approved_by,
-              batch.status, batch.created_at, batch.updated_at
+              batch.status, batch.created_at, batch.updated_at, batch.revoked_by, batch.revoked_at
             )
             members.each do |member|
               connection.exec(
                 "INSERT INTO projection_members (#{PROJECTION_MEMBER_COLUMNS}) " \
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 member.member_id, member.batch_id, member.member_index, member.operation,
                 member.subject_type, member.subject_id, member.idempotency_key,
                 member.payload_digest, member.payload, member.remote_ref, member.remote_etag,
                 member.attempt, member.result, member.error_code, member.revoke_state,
-                member.created_at, member.updated_at
+                member.created_at, member.updated_at, member.sync_state
               )
             end
           end
@@ -131,22 +166,31 @@ module Sebas
           ) { |result_set| read_projection_batch(result_set) }
         end
 
-        def projection_batches(status : String? = nil, limit : Int32 = 20) : Array(ProjectionBatchRow)
+        # 审计查询（§9.5）：批次按 created_at 倒序，可按 status 与时间窗过滤。
+        # 时间窗是半开区间 [since, before)，比较用同一 RFC3339 纳秒口径写库值。
+        def projection_batches(status : String? = nil, limit : Int32 = 20,
+                               since : String? = nil, before : String? = nil) : Array(ProjectionBatchRow)
           rows = [] of ProjectionBatchRow
-          if status.nil?
-            @db.query(
-              "SELECT #{PROJECTION_BATCH_COLUMNS} FROM projection_batches " \
-              "ORDER BY created_at DESC LIMIT ?", limit
-            ) do |result_set|
-              result_set.each { rows << read_projection_batch(result_set) }
-            end
-          else
-            @db.query(
-              "SELECT #{PROJECTION_BATCH_COLUMNS} FROM projection_batches WHERE status = ? " \
-              "ORDER BY created_at DESC LIMIT ?", status, limit
-            ) do |result_set|
-              result_set.each { rows << read_projection_batch(result_set) }
-            end
+          sql = String.build do |io|
+            io << "SELECT " << PROJECTION_BATCH_COLUMNS << " FROM projection_batches WHERE 1 = 1"
+            io << " AND status = ?" if status
+            io << " AND created_at >= ?" if since
+            io << " AND created_at < ?" if before
+            io << " ORDER BY created_at DESC LIMIT ?"
+          end
+          params = [] of ::DB::Any
+          if status
+            params << status
+          end
+          if since
+            params << since
+          end
+          if before
+            params << before
+          end
+          params << limit
+          @db.query(sql, args: params) do |result_set|
+            result_set.each { rows << read_projection_batch(result_set) }
           end
           rows
         end
@@ -155,6 +199,16 @@ module Sebas
           @db.exec(
             "UPDATE projection_batches SET status = ?, updated_at = ? WHERE batch_id = ?",
             status, projection_now, batch_id
+          )
+        end
+
+        # 撤销记录（§9.5 收尾条）：actor 与时刻落批次行，撤销本身可审计
+        def set_projection_batch_revoke!(batch_id : String, status : String,
+                                         revoked_by : String, revoked_at : String) : Nil
+          @db.exec(
+            "UPDATE projection_batches SET status = ?, revoked_by = ?, revoked_at = ?, " \
+            "updated_at = ? WHERE batch_id = ?",
+            status, revoked_by, revoked_at, projection_now, batch_id
           )
         end
 
@@ -181,6 +235,27 @@ module Sebas
           )
         end
 
+        # 撤销结果回填（#89）：不改 result（写入结果属历史，只追加撤销结论），
+        # sync_state 承载 conflicted/stale 标记，error_code 留证据
+        def set_projection_member_revoke!(member_id : String, revoke_state : String,
+                                          sync_state : String, error_code : String?) : Nil
+          @db.exec(
+            "UPDATE projection_members SET revoke_state = ?, sync_state = ?, error_code = ?, " \
+            "updated_at = ? WHERE member_id = ?",
+            revoke_state, sync_state, error_code, projection_now, member_id
+          )
+        end
+
+        # 批次成员的撤销/失败计数（管理面展示「4 成功 1 失败」的事实来源）
+        def projection_batch_summary(batch : ProjectionBatchRow) : ProjectionBatchSummary
+          members = projection_members(batch.batch_id)
+          written = members.count { |member| member.result.in?("created", "updated", "adopted") }
+          revoked = members.count { |member| member.revoke_state == "revoked" }
+          failed_revoke = members.count { |member| member.revoke_state == "revoke_failed" }
+          conflicted = members.count { |member| member.sync_state == "conflicted" }
+          ProjectionBatchSummary.new(batch, members.size, written, revoked, failed_revoke, conflicted)
+        end
+
         private def read_projection_batch(result_set : ::DB::ResultSet) : ProjectionBatchRow
           ProjectionBatchRow.new(
             batch_id: result_set.read(String),
@@ -193,7 +268,9 @@ module Sebas
             approved_by: result_set.read(String),
             status: result_set.read(String),
             created_at: result_set.read(String),
-            updated_at: result_set.read(String)
+            updated_at: result_set.read(String),
+            revoked_by: result_set.read(String?),
+            revoked_at: result_set.read(String?)
           )
         end
 
@@ -215,7 +292,8 @@ module Sebas
             error_code: result_set.read(String?),
             revoke_state: result_set.read(String),
             created_at: result_set.read(String),
-            updated_at: result_set.read(String)
+            updated_at: result_set.read(String),
+            sync_state: result_set.read(String)
           )
         end
 

@@ -3,6 +3,7 @@ require "socket"
 require "./protocol"
 require "../../log"
 require "../commitment_admin"
+require "../projection_admin"
 require "../../platform/store/store"
 require "../../agents/agent_admin"
 
@@ -222,6 +223,21 @@ module Sebas
         # token 闸后的读一致），写命令认证强制（CWE-306 同口径）；语义实现在
         # CommitmentAdmin（gateway 注入，IPC/HTTP 双入口同一份）
         setter commitment_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
+
+        # 受控投影管理面（M7.1-WP2 #89）：读命令匿名、写命令认证，语义实现
+        # 在 ProjectionAdmin（gateway 注入，IPC/HTTP 双入口同一份）
+        setter projection_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
+
+        private def projection_dispatch(io : TCPSocket, frame : Frame) : String
+          if ::Sebas::Admin::ProjectionAdmin::WRITE_COMMANDS.includes?(frame.type.to_s) &&
+             !caller_authenticated?(io)
+            return error_response(frame.id, "#{frame.type} requires an authenticated hello handshake")
+          end
+          handler = @projection_admin_handler
+          return error_response(frame.id, "#{frame.type} not available: projection admin 未装配") unless handler
+          code, body = handler.call(frame.type.to_s, ::JSON::Any.new(frame.data))
+          code == 200 || code == 202 ? ok_response(frame.id, JSON.parse(body).as_h) : error_response(frame.id, body)
+        end
 
         private def commitment_dispatch(io : TCPSocket, frame : Frame) : String
           if ::Sebas::Admin::CommitmentAdmin::WRITE_COMMANDS.includes?(frame.type.to_s) &&

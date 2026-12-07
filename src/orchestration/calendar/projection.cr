@@ -60,6 +60,15 @@ module Sebas
         end
       end
 
+      # 单条撤销的传输层结果（§9.2 撤销侧；M7.1-WP2 #89）
+      # - revoked：远端已删除（或等价地已经不存在）
+      # - absent：远端本来就没有该对象，按已撤销记账并留证据
+      # - conflicted：远端版本与落库版本不一致，拒绝覆盖
+      record RevokeOutcome,
+        result : String,
+        remote_etag : String? = nil,
+        error_code : String? = nil
+
       # 能力探测结果（§4 三值；写端口只认 supported）
       record CapabilityProbe,
         conditional_write_probe : String do
@@ -115,6 +124,11 @@ module Sebas
         abstract def probe(target : ProjectionTarget) : CapabilityProbe?
         abstract def write(target : ProjectionTarget, member : WriteMember,
                            idempotency_key : String) : WriteOutcome
+
+        # 撤销一个已确认写入的远端对象（§9.2 撤销侧；M7.1-WP2 #89）。
+        # 撤销前做版本比对：etag 为落库时的远端版本，传输层自行决定是否冲突。
+        abstract def revoke(target : ProjectionTarget, remote_ref : String,
+                            etag : String?) : RevokeOutcome
       end
 
       # 批次身份与幂等键的派生（§9.2 / §9.3：只用不变量，不含时间/重试次数/进程标识）

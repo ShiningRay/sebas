@@ -1,7 +1,9 @@
 require "http/server"
 require "./scheduling_http"
 require "./commitment_http"
+require "./projection_http"
 require "../commitment_admin"
+require "../projection_admin"
 require "json"
 require "../../log"
 require "../../platform/bus/bus"
@@ -17,6 +19,7 @@ module Sebas
       class Server
         include ::Sebas::Admin::HTTP::SchedulingHTTPMethods
         include ::Sebas::Admin::HTTP::CommitmentHTTPMethods
+        include ::Sebas::Admin::HTTP::ProjectionHTTPMethods
         Log = Sebas::Log.for("admin.http")
 
         getter port : Int32
@@ -27,6 +30,8 @@ module Sebas
         setter scheduling_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
         # 承诺与提醒管理面（M5.3-WP2 #74）：语义实现注入（IPC 同一份）
         setter commitment_admin : ::Sebas::Admin::CommitmentAdmin?
+        # 受控投影管理面（M7.1-WP2 #89）：语义实现注入（IPC 同一份）
+        setter projection_admin : ::Sebas::Admin::ProjectionAdmin?
 
         @server : ::HTTP::Server?
         @running = Atomic(Bool).new(false)
@@ -133,6 +138,7 @@ module Sebas
           end
           return if scheduling_routes(ctx) # 调度管理面（/api/v1 闸后——token 统一，CWE-862）
           return if commitment_routes(ctx) # 承诺与提醒管理面（同闸后，401 统一）
+          return if projection_routes(ctx) # 受控投影管理面（同闸后，401 统一）
           route_api(ctx, path)
         end
 
