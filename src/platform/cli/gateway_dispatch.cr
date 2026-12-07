@@ -286,7 +286,9 @@ module Sebas
           # 账号固定 local。默认装配不增加暴露面（无网络、无凭据），显式声明
           # channels.tui 仍合法；缺省 agent 由 TuiBindings 解析，不再要求 binding。
           register_tui_adapter
-          # wecom/lark 渠道 M1-WP4/5 落位（§13 channels/）
+          # 企微/飞书（M4x-Setup-前置B #561）：按账号形态分派；runtime 不支持的
+          # 形态显式拒绝并给出可操作提示，不静默跳过（见 gateway_messengers.cr）
+          spawn_messenger_channels
         end
 
         # Telegram 装配（spawn_adapters 与 apply_config 热换共用）：adapter 注册 +

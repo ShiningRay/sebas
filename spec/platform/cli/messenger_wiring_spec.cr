@@ -1,0 +1,168 @@
+require "spec"
+require "file_utils"
+require "../../../src/platform/cli/gateway"
+require "../../../src/platform/config/loader"
+require "../../support/gateway_spec_helper"
+
+# 企微/飞书生产装配（M4x-Setup-前置B #561）：配置进真 gateway 后账号被绑定，
+# runtime 不支持的形态显式拒绝（不静默跳过），热更新增删改按口径生效。
+WECOM_AES_KEY = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopq"
+
+def messenger_yaml(wecom : String?, lark : String?) : String
+  sections = [] of String
+  sections << "  wecom:\n    accounts:\n#{wecom}" if wecom
+  sections << "  lark:\n    accounts:\n#{lark}" if lark
+  yaml = gw_random_port_yaml + "\n"
+  yaml += "channels:\n#{sections.join("\n")}\n" unless sections.empty?
+  yaml + <<-YAML
+    agents:
+      main: { model: fake/chat }
+    YAML
+end
+
+def messenger_config(wecom : String?, lark : String?) : ::Sebas::Platform::Config::Config
+  ::Sebas::Platform::Config::Loader.from_content(messenger_yaml(wecom, lark))
+end
+
+def wecom_callback_account(id : String = "corp-aaa", token : String = "tok") : String
+  <<-YAML
+          - id: #{id}
+            mode: app-callback
+            callback_path: /msg
+            credentials: { corpid: #{id}, agentid: ag-1, token: #{token}, aes_key: #{WECOM_AES_KEY} }
+    YAML
+end
+
+def wecom_longconn_account(id : String = "corp-bot") : String
+  <<-YAML
+          - id: #{id}
+            mode: aibot-longconn
+            credentials: { corpid: #{id}, aibot_secret: s3cret }
+    YAML
+end
+
+def lark_webhook_account(id : String = "feishu-main") : String
+  <<-YAML
+          - id: #{id}
+            platform: feishu.cn
+            receive: webhook
+            credentials: { app_id: cli_a1, app_secret: s1 }
+    YAML
+end
+
+def lark_ws_account(id : String = "feishu-ws") : String
+  <<-YAML
+          - id: #{id}
+            platform: feishu.cn
+            receive: ws-longconn
+            credentials: { app_id: cli_a2, app_secret: s2 }
+    YAML
+end
+
+module Sebas
+  describe "gateway messenger channel wiring (M4x-Setup-前置B #561)" do
+    it "把 app-callback 形态的企微账号绑进渠道注册表（可在 /cb 回调面路由）" do
+      dir = gateway_tmp_dir("messenger-wecom")
+      gateway = Platform::CLI::Gateway.new(messenger_config(wecom_callback_account, nil), dir) do |_agent, _key|
+        Providers::FakeProvider.new("fake", ["ok"])
+      end
+      gateway.channels.find("wecom", "corp-aaa").should be_a(Channels::Wecom::WecomCallbackAdapter)
+      gateway.unsupported_channel_forms.should be_empty
+      gateway.shutdown
+    end
+
+    it "把 webhook 形态的飞书账号绑进渠道注册表" do
+      dir = gateway_tmp_dir("messenger-lark")
+      gateway = Platform::CLI::Gateway.new(messenger_config(nil, lark_webhook_account), dir) do |_agent, _key|
+        Providers::FakeProvider.new("fake", ["ok"])
+      end
+      gateway.channels.find("lark", "feishu-main").should be_a(Channels::Lark::LarkCallbackAdapter)
+      gateway.unsupported_channel_forms.should be_empty
+      gateway.shutdown
+    end
+
+    it "AIBot 长连接形态不绑定并记为显式拒绝（不静默跳过）" do
+      dir = gateway_tmp_dir("messenger-wecom-longconn")
+      gateway = Platform::CLI::Gateway.new(messenger_config(wecom_longconn_account, nil), dir) do |_agent, _key|
+        Providers::FakeProvider.new("fake", ["ok"])
+      end
+      gateway.channels.find("wecom", "corp-bot").should be_nil
+      gateway.unsupported_channel_forms.should eq(["wecom/corp-bot:aibot-longconn"])
+      gateway.shutdown
+    end
+
+    it "ws-longconn 形态不绑定并记为显式拒绝" do
+      dir = gateway_tmp_dir("messenger-lark-ws")
+      gateway = Platform::CLI::Gateway.new(messenger_config(nil, lark_ws_account), dir) do |_agent, _key|
+        Providers::FakeProvider.new("fake", ["ok"])
+      end
+      gateway.channels.find("lark", "feishu-ws").should be_nil
+      gateway.unsupported_channel_forms.should eq(["lark/feishu-ws:ws-longconn"])
+      gateway.shutdown
+    end
+
+    it "支持的账号照常绑定，同批不支持形态记拒绝（逐账号隔离）" do
+      # Crystal heredoc 不含结尾换行，多条账号必须显式补 "\n"
+      accounts = wecom_callback_account("corp-aaa") + "\n" + wecom_longconn_account("corp-bot")
+      dir = gateway_tmp_dir("messenger-mixed")
+      gateway = Platform::CLI::Gateway.new(messenger_config(accounts, lark_webhook_account), dir) do |_agent, _key|
+        Providers::FakeProvider.new("fake", ["ok"])
+      end
+      gateway.channels.find("wecom", "corp-aaa").should_not be_nil
+      gateway.channels.find("wecom", "corp-bot").should be_nil
+      gateway.channels.find("lark", "feishu-main").should_not be_nil
+      gateway.unsupported_channel_forms.should eq(["wecom/corp-bot:aibot-longconn"])
+      gateway.shutdown
+    end
+
+    it "热更新改装为受支持形态后账号被绑定，拒绝标记消失" do
+      dir = gateway_tmp_dir("messenger-hot-form")
+      config_path = dir / "config.yaml"
+      File.write(config_path, messenger_yaml(wecom_longconn_account, nil))
+      gateway = Platform::CLI::Gateway.new(messenger_config(wecom_longconn_account, nil), dir, config_path.to_s) do |_agent, _key|
+        Providers::FakeProvider.new("fake", ["ok"])
+      end
+      gateway.channels.find("wecom", "corp-bot").should be_nil
+
+      File.write(config_path, messenger_yaml(wecom_callback_account("corp-bot"), nil))
+      gateway.trigger_reload
+      gateway.channels.find("wecom", "corp-bot").should be_a(Channels::Wecom::WecomCallbackAdapter)
+      gateway.unsupported_channel_forms.should be_empty
+      gateway.shutdown
+    end
+
+    it "热更新改凭据重建适配器（旧凭据不留任）" do
+      dir = gateway_tmp_dir("messenger-hot-cred")
+      config_path = dir / "config.yaml"
+      File.write(config_path, messenger_yaml(wecom_callback_account, nil))
+      gateway = Platform::CLI::Gateway.new(messenger_config(wecom_callback_account, nil), dir, config_path.to_s) do |_agent, _key|
+        Providers::FakeProvider.new("fake", ["ok"])
+      end
+      before = gateway.channels.find("wecom", "corp-aaa")
+      before.should_not be_nil
+
+      File.write(config_path, messenger_yaml(wecom_callback_account("corp-aaa", "tok-rotated"), nil))
+      gateway.trigger_reload
+      after = gateway.channels.find("wecom", "corp-aaa")
+      after.should_not be_nil
+      after.should_not be(before)
+      gateway.shutdown
+    end
+
+    it "热更新删除账号后适配器从注册表摘除" do
+      dir = gateway_tmp_dir("messenger-hot-remove")
+      config_path = dir / "config.yaml"
+      File.write(config_path, messenger_yaml(wecom_callback_account, lark_webhook_account))
+      gateway = Platform::CLI::Gateway.new(messenger_config(wecom_callback_account, lark_webhook_account), dir, config_path.to_s) do |_agent, _key|
+        Providers::FakeProvider.new("fake", ["ok"])
+      end
+      gateway.channels.find("lark", "feishu-main").should_not be_nil
+
+      File.write(config_path, messenger_yaml(wecom_callback_account, nil))
+      gateway.trigger_reload
+      gateway.channels.find("lark", "feishu-main").should be_nil
+      gateway.channels.find("wecom", "corp-aaa").should_not be_nil
+      gateway.shutdown
+    end
+  end
+end

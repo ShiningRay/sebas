@@ -43,7 +43,7 @@ module Sebas
             height = {height, body_height}.min
             width = {width, area}.min
             column = left_base + ((area - width) // 2).clamp(0, {area - width, 0}.max)
-            top = 1 + ((body_height - height) // 2).clamp(0, {body_height - height, 0}.max)
+            top = Layout::HEADER_HEIGHT + ((body_height - height) // 2).clamp(0, {body_height - height, 0}.max)
             {column, top, width, height}
           end
 

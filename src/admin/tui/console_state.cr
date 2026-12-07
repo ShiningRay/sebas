@@ -1,4 +1,10 @@
 require "json"
+require "./agent_roster"
+require "./agent_editor"
+require "./agent_wizard"
+require "./today_data"
+require "./dayend_form"
+require "./commitments_data"
 
 # TUI 对话界面的状态模型（M6.5-WP5 #268）：
 # 与终端解耦的纯逻辑——会话列表/选中项、对话流缓冲与游标对账、输入行编辑。
@@ -43,6 +49,30 @@ module Sebas
         Ignored
       end
 
+      # 顶层三 Tab（M7.3-WP2 #430）：Ctrl-T 循环。各 Tab 内部状态独立，
+      # 切走再切回不重建——状态都挂在同一个 ConsoleState 上。
+      enum ConsoleTab
+        Agent
+        Today
+        Commitments
+
+        def title : String
+          case self
+          in .agent?       then "Agent"
+          in .today?       then "Today"
+          in .commitments? then "Commitments"
+          end
+        end
+
+        def next_tab : ConsoleTab
+          case self
+          in .agent?       then ConsoleTab::Today
+          in .today?       then ConsoleTab::Commitments
+          in .commitments? then ConsoleTab::Agent
+          end
+        end
+      end
+
       class ConsoleState
         MAX_ENTRIES = 2000
 
@@ -59,6 +89,12 @@ module Sebas
         getter scroll = 0
         # 左栏是否隐藏（Tab 切换）
         getter? list_hidden = false
+        # 左栏 Agent 主数据（M7.3-WP2 #430）：由 `agents.list` + `sessions.list`
+        # 聚合而来，已按契约 §3.2 排好序
+        getter agents = [] of AgentEntry
+        getter selected_agent_id : String?
+        # 顶层当前 Tab（Ctrl-T 循环）
+        getter tab = ConsoleTab::Agent
         # 待决策审批卡片（按 deadline 升序）与当前焦点
         getter approvals = [] of ApprovalCard
         getter approval_index = 0
@@ -173,6 +209,241 @@ module Sebas
 
         def toggle_list : Nil
           @list_hidden = !@list_hidden
+        end
+
+        # ---- Agent 左栏与三 Tab（M7.3-WP2 #430） ----
+
+        # 左栏刷新：保持选中 agent 不跳，选中项消失时落到第一条。
+        def agents=(list : Array(AgentEntry)) : Nil
+          @agents = list
+          return if @selected_agent_id.try { |id| @agents.any? { |entry| entry.agent_id == id } }
+          @selected_agent_id = @agents.first?.try(&.agent_id)
+        end
+
+        def selected_agent : AgentEntry?
+          id = @selected_agent_id
+          return if id.nil?
+          @agents.find { |entry| entry.agent_id == id }
+        end
+
+        def selected_agent_index : Int32?
+          id = @selected_agent_id
+          return if id.nil?
+          @agents.index { |entry| entry.agent_id == id }
+        end
+
+        def select_agent(agent_id : String) : Bool
+          return false unless @agents.any? { |entry| entry.agent_id == agent_id }
+          @selected_agent_id = agent_id
+          true
+        end
+
+        def move_agent(delta : Int32) : Nil
+          return if @agents.empty?
+          index = selected_agent_index || 0
+          target = (index + delta).clamp(0, @agents.size - 1)
+          @selected_agent_id = @agents[target].agent_id
+        end
+
+        # Ctrl-T：Agent → Today → Commitments → Agent
+        def cycle_tab : Nil
+          @tab = @tab.next_tab
+        end
+
+        # ---- Agent Tab 元数据与 Session 列表（M7.3-WP3 #431） ----
+
+        # 正在进行的元数据编辑（nil = 只读）。草稿与 patch 逻辑在 AgentEditor。
+        getter agent_editor : AgentEditor?
+
+        # 选中 Agent 自己的会话（按五段键的第二段过滤）。分区/折叠语义沿用
+        # #413 的 SessionEntry，本方法只挑出归属，不重排也不改状态词。
+        def selected_agent_sessions : Array(SessionEntry)
+          agent_id = @selected_agent_id
+          return Array(SessionEntry).new if agent_id.nil?
+          @sessions.select { |entry| self.class.agent_of(entry.session_key) == agent_id }
+        end
+
+        # 五段键 `agent:<agent_id>:<account>:<channel>:<peer>` 的第二段
+        def self.agent_of(session_key : String) : String?
+          parts = session_key.split(':')
+          parts.size >= 2 ? parts[1] : nil
+        end
+
+        # Ctrl-E：以当前选中 Agent 为初值开一次编辑会话。没有 Agent 时不动。
+        def begin_agent_edit : Bool
+          return false if wizard_open?
+          agent = selected_agent
+          return false if agent.nil?
+          @agent_editor = AgentEditor.for(agent)
+          true
+        end
+
+        def cancel_agent_edit : Nil
+          @agent_editor = nil
+        end
+
+        def agent_editing? : Bool
+          !@agent_editor.nil?
+        end
+
+        # 保存成功：退出编辑并按新值更新左栏条目（避免等下一次 tick 才变）
+        def finish_agent_edit(changed : Array(String)) : Nil
+          editor = @agent_editor
+          @agent_editor = nil
+          return if editor.nil? || changed.empty?
+          draft = editor.draft
+          @agents = @agents.map do |entry|
+            next entry unless entry.agent_id == editor.agent_id
+            AgentEntry.new(entry.agent_id, draft[AgentField::DisplayName], entry.category,
+              draft[AgentField::Tags].split(',').map(&.strip).reject(&.empty?),
+              entry.status, entry.last_active_at, model: draft[AgentField::Model])
+          end
+        end
+
+        def select_tab(tab : ConsoleTab) : Nil
+          @tab = tab
+        end
+
+        # --- New Agent 向导（M7.3-WP6 #434）：Ctrl-N 的两步流程 ----------------
+
+        getter wizard : AgentWizard?
+
+        # 模板由 app 层取 `templates.list` 后传进来：状态层不碰传输。
+        def open_wizard(templates : Array(String)) : Nil
+          @wizard = AgentWizard.open(templates)
+        end
+
+        def wizard_open? : Bool
+          !@wizard.nil?
+        end
+
+        # 取消整轮向导（第一步的 Esc）；第二步的 Esc 是回上一步，不销毁会话。
+        def cancel_wizard : Nil
+          @wizard = nil
+        end
+
+        # 创建成功：关向导、选中新 Agent、切到 Agent Tab（契约 §3.7 第 6 条）。
+        # 失败时向导保持打开，错误留在向导里，草稿不丢。
+        def finish_wizard(agent_id : String) : Nil
+          @wizard = nil
+          select_agent(agent_id)
+          @tab = ConsoleTab::Agent
+        end
+
+        # --- Today Tab（#432）：六段视图与日终四操作 ---------------------------
+
+        getter today = TodayData.new
+        getter today_cursor : Int32 = 0
+        getter dayend : DayEndForm?
+
+        def today=(data : TodayData) : Nil
+          @today = data
+          @today_cursor = @today_cursor.clamp(0, {@today.selectable.size - 1, 0}.max)
+        end
+
+        def selected_today_item : TodayItem?
+          items = @today.selectable
+          return if items.empty?
+          items[@today_cursor]
+        end
+
+        def selected_today_id : String?
+          selected_today_item.try(&.id)
+        end
+
+        def move_today(delta : Int32) : Nil
+          size = @today.selectable.size
+          return if size.zero?
+          @today_cursor = (@today_cursor + delta).clamp(0, size - 1)
+        end
+
+        # 打开日终模态；审批卡优先（审批未决时不让开，免得两层模态叠加）。
+        def begin_dayend : Bool
+          return false if modal? || agent_editing? || wizard_open?
+          item = selected_today_item
+          return false if item.nil?
+          @dayend = DayEndForm.for(item)
+          true
+        end
+
+        def dayend_open? : Bool
+          !@dayend.nil?
+        end
+
+        def cancel_dayend : Nil
+          @dayend = nil
+        end
+
+        def finish_dayend : Nil
+          @dayend = nil
+        end
+
+        # --- Commitments Tab（#433）：只读列表、过滤与详情 -------------------
+
+        getter commitments = CommitmentsData.new
+        getter commitments_cursor : Int32 = 0
+        getter commitment_filter : String = "all"
+        getter filter_preview : String = "all"
+        getter? filter_editing : Bool = false
+        getter commitment_detail : CommitmentDetail?
+
+        def commitments=(data : CommitmentsData) : Nil
+          @commitments = data
+          @commitments_cursor = @commitments_cursor.clamp(0, {visible_commitments.size - 1, 0}.max)
+        end
+
+        # 过滤后的可见列表：渲染、选区与详情入口共用同一份，避免「看到第 3 条、
+        # Enter 打开第 5 条」这类错位。
+        def visible_commitments : Array(CommitmentItem)
+          @commitments.filtered(@commitment_filter)
+        end
+
+        def selected_commitment : CommitmentItem?
+          items = visible_commitments
+          return if items.empty?
+          items[@commitments_cursor.clamp(0, items.size - 1)]
+        end
+
+        def move_commitment(delta : Int32) : Nil
+          size = visible_commitments.size
+          return if size.zero?
+          @commitments_cursor = (@commitments_cursor + delta).clamp(0, size - 1)
+        end
+
+        # `/`：进入过滤栏（先选预览项，Enter 才真正应用——Esc 原样退回）
+        def open_filter : Nil
+          @filter_editing = true
+          @filter_preview = @commitment_filter
+        end
+
+        def move_filter(delta : Int32) : Nil
+          index = CommitmentsData.filter_index(@filter_preview) + delta
+          @filter_preview = CommitmentsData.filter_at(index)
+          @commitments_cursor = 0
+        end
+
+        def apply_filter : Nil
+          @commitment_filter = @filter_preview
+          @commitments_cursor = 0
+          @filter_editing = false
+          @status = "过滤：#{CommitmentsData.filter_label(@commitment_filter)}"
+        end
+
+        def cancel_filter : Nil
+          @filter_editing = false
+          @filter_preview = @commitment_filter
+        end
+
+        def open_commitment(detail : CommitmentDetail) : Nil
+          @commitment_detail = detail
+        end
+
+        def commitment_detail_open? : Bool
+          !@commitment_detail.nil?
+        end
+
+        def close_commitment : Nil
+          @commitment_detail = nil
         end
 
         # 选中项索引（渲染高亮用）；未选中返回 nil

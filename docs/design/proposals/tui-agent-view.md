@@ -75,35 +75,31 @@
 
 ### 3.3 Agent Tab：元数据 + Session 列表
 
-**顶部元数据区**：
+**顶部元数据区**（实施：#431，`src/admin/tui/widget/agent_detail.cr`）：
 
 ```
 main · Personal Assistant
 ──────────────────────────────
-persona: agents/main/SOUL.md
+persona: 未暴露（agents.list 未返回）
 model:   deepseek-chat
 tags:    工程 / 默认
-skills:  code-review, release
+skills:  未暴露（agents.list 未返回）
 ```
 
-**中部 Session 列表**：
+- `persona_file` / `skills` 不在 `agents.list` 回执字段表内，面板恒渲染「未暴露」而非留白；扩展 `agents.list` 属后续卡（本卡 scope 不含 IPC 层）
 
-```
-Sessions
- ▸ local/tui/operator   2m ago
-   email/foo            1h ago
-   telegram/bar         1d ago
- ⑂ fork:a1b2 #1 (joining)
- ▾ Archived (Ctrl-A)
-```
+**中部 Session 列表**：只列当前选中 agent 的会话（`Sessions (n)` 分组，折叠沿用 §3.2）。
 
 - 显示字段：session_key 短形式（省略 `agent:<agent_id>:` 前缀）、最近活跃时间、Fork 子会话缩进、Archived 折叠
-- 数据源：`sessions.list {agent_id, status}` 过滤扩展（**新增**，§4.2）。现状（`src/admin/ipc/server.cr:230`）忽略请求字段、返回全部 transcript 键字符串，**不支持 agent_id / status 过滤**；本 Tab 依赖 §4.2 的扩展
+- 数据源：`sessions.list` 的 `agent_id` / `status` / `kind` 过滤（#429 已落地）；TUI 直接消费 `entries` 的 `agent_id` / `status` / `last_active_at`，不另建状态词
 - 选中具体 Session 进入对话视图（即 #403 §5.2 的归档只读模式 / #52 的对话流模式）
 
 ### 3.4 Agent Tab：元数据编辑模式
 
-`Ctrl-E` 进入编辑模式：可改 `display_name` / `model` / `tags` / `persona_file`，不可改 `agent_id`；保存调 `agents.update`（**新增**，§4.2），`Esc` 回退只读。
+`Ctrl-E` 进入编辑模式：可改 `display_name` / `model` / `tags` / `persona_file`，不可改 `agent_id`；保存调 `agents.update`（#429 已交付），`Esc` 回退只读。
+
+- 实施（#431）：`Ctrl-E` 仅在 Agent Tab 改派为编辑入口，其余 Tab 保留「事件尾栏开关」旧语义；键位统一留待后续卡，冲突已登记
+- 编辑态：`↑↓` 换字段、字符键改草稿、`Enter` 提交、`Esc` 取消；`patch` 只带与初值不同的字段，无改动时提示「没有改动，已退出编辑」且不发请求；保存失败回显在元数据区下方，草稿保留供重试
 
 ### 3.5 Today Tab：六段视图
 
@@ -165,7 +161,9 @@ Today · 2026-12-01 (周一)
 调 `today.dayend {id, op, new_planned_at?, reason?}` IPC（#74 已交付），后端写 `commitment_transitions` 表（#72 已交付）留延期历史。
 
 - **R 改期**：`new_planned_at` 必填，RFC3339（如 `2026-12-03T10:00:00+08:00`），原样传入 `today.dayend`；store 层 `day_end_operation!` 对 reschedule 缺该值时直接拒绝（返回 409）。本提案不引入「固定顺延 N 天」等自动规则，时间一律由用户输入
-- **改期拒绝面**：overdue 承诺（#72 T25：改期须新开承诺）与 `due_wall` 墙钟承诺（首版不支持）在 store 层 fail-closed，TUI 在选中这类对象时禁用 `[R]` 并提示原因
+- **改期拒绝面**：overdue 承诺（#72 T25：改期须新开承诺）由 `state` 可判定，TUI 据此禁用 `[R]` 并在表单上提示原因
+- **`due_wall` 墙钟承诺**：其字段不在 `today.view` 行集里（M7.3-WP4 落地注，E 项——回写需改 `src/admin/`，超出本卡 scope），界面无法预判，
+  提交后由 store 层 fail-closed 拒绝（409），服务端原话显示在表单错误行，不吞错也不假装成功
 - **C/N/T**：`new_planned_at` 留空；op 分别传 `complete` / `narrow` / `to_inbox`（narrow 可另带 `completion_condition`）
 
 **不做 WorkSession 的 TUI Pin 入口**：Pin 是写外部日历的动作（M7 受控投影范围），不在本期。
@@ -193,13 +191,14 @@ Filter: [all] [active] [waiting] [dormant] [at_risk] [overdue]
 
 规则：
 
-- **列表项**：状态徽标 + outcome 摘要 + due / next_check 时间
-- **状态徽标**：active / waiting_condition / dormant / at_risk / overdue / ready / needs_clarification（对应 #72 状态机 9 态）
-- **过滤**：`/` 触发过滤栏，按状态筛选
-- **详情视图**（`Enter`）：显示完整 outcome、source、跟进依据、最近 Checkpoint 结果、最近 Delivery 状态、关联 Session / WorkSession 链接
+- **列表项**：状态徽标 + outcome 摘要 + due / next_check 时间（本地时区显示）
+- **状态徽标**：active / waiting / dormant / at_risk / overdue / ready / clarify（waiting_condition、needs_clarification 在徽标位取缩写）
+- **排序**：overdue → at_risk → ready → active → needs_clarification → waiting_condition → dormant，同级按 due/next_wake 升序、再按 id
+- **过滤**：`/` 打开过滤栏，`←→` 预览、`Enter` 应用、`Esc` 取消；`waiting` 匹配 `waiting_condition`
+- **详情视图**（`Enter`）：完整 outcome、source、跟进依据、完成条件、最近 3 条 Checkpoint / Delivery、关联 WorkSession
 - **不做新创建**：创建走对话或 `commitments.create` IPC（#74 已交付），TUI 不做捕获话术界面——那是 M5.3-WP1（#73）对话侧的事
 
-**不做暂停/恢复/取消的 TUI 按钮**：这些操作走对话或 IPC 命令，TUI 只读列表 + 详情。理由：避免在 TUI 里复制整套 commitments 状态机的写入口。
+**落地注（#433）**：数据源 `commitments.list` + `commitments.get` + `checkpoints.list` + `deliveries.list`，30 秒节流轮询 + `Ctrl-R` 强制刷新；「关联 Session」在 #74 的 `row_json` 未暴露 commitment↔session 链接前恒显示「未关联」（E 项，归后续包）；WorkSession 取 `today.view.work_sessions`，M7 首版为空。**不做暂停/恢复/取消的 TUI 按钮**：这些操作走对话或 IPC 命令，TUI 只读列表 + 详情，避免复制整套 commitments 状态机的写入口。
 
 ### 3.7 New Agent 向导
 
@@ -229,9 +228,9 @@ Filter: [all] [active] [waiting] [dormant] [at_risk] [overdue]
 
 - **模板列表来源**：`templates.list` IPC（M4.4-WP4 已交付，读匿名，返回 `{"templates": [...]}`）：内容为 `AgentRegistry.disk_ids`，即 agents 根目录下含 `SOUL.md` 的全部目录
 - **显示范围**：现有 API 不区分模板与普通 agent 目录，向导直接显示其全量，Step 1 标题注明「含已有 Agent（克隆其目录）」——`clone_from_template` 本就接受任意 agent 目录，语义自洽。若后续要只显示模板目录，需后端加模板目录约定（`templates/` 前缀或 `TEMPLATE` 元数据）并给 `templates.list` 增过滤参数；本期不做
-- **Agent ID 校验**：小写字母 + 数字 + 连字符，长度 1–64；冲突时提示改名
-- **创建动作**：调 `agents.create` IPC（**新增**，§4.2）
-- **创建完成**：自动选中新 Agent，主区切到 Agent Tab
+- **Agent ID 校验**：小写字母 + 数字 + 连字符，长度 1–64；冲突时提示改名（#434 落地：`agent_wizard.cr` 先比 `agents.list`，服务端再判一次）
+- **创建动作**：调 `agents.create` IPC（#429 已交付）；可选字段 Tab 展开，空值不传（#434）
+- **创建完成**：自动选中新 Agent，主区切到 Agent Tab（#434 e2e：`spec/admin/tui/wizard_flow_spec.cr`）
 
 ## 4. 后端契约扩展
 
@@ -396,5 +395,5 @@ Maintainer 2026-12-02 裁决 accepted-design，并批准 WP1–WP6 全量纳入 
 - WP3：#431 TUI Agent Tab（元数据展示 + 编辑模式 + Session 列表）+ spec（0.5–1 pd）。
 - WP4：#432 TUI Today Tab（六段视图 + 日终四操作模态 + 轮询）+ spec（1–1.5 pd）。
 - WP5：#433 TUI Commitments Tab（列表 + 过滤 + 详情视图）+ spec（0.5–1 pd）。
-- WP6：#434 New Agent 向导 + 端到端验收 + 文档回写（含 #403 §5.1 回写）+ spec（0.5 pd）。
+- WP6：#434 New Agent 向导 + 端到端验收 + 文档回写（含 #403 §5.1 回写）+ spec（0.5 pd）。**已交付**：WP1–WP6 全部合入（#429→PR #593、#430→#610、#431→#611、#432→#612、#433→#613、#434 本卡 PR）。
 - 合计估时 **4–6.5 pd**；M7 由 4 包 / 6–10 pd / 2 块扩为 10 包 / 10–16.5 pd / 约 4 块。发版卡 #90 必须等 #434 完成；Proposal #417 只保留设计裁决与回链，不聚合子卡。

@@ -90,9 +90,10 @@ describe "TUI widget 层（M7.8-WP2 #581）" do
       layout.cramped?(::Sebas::Admin::TUI::Widget::Layout::MIN_USABLE_WIDTH).should be_false
     end
 
-    it "行数分配：正文 = 总高 - 标题 - 输入框 - 状态行" do
-      layout = Sebas::Admin::TUI::Widget::Layout
-      layout.body_height(24).should eq(24 - 1 - ::Sebas::Admin::TUI::Widget::Layout::INPUT_HEIGHT - 1)
+    it "行数分配：正文 = 总高 - 帧首两行（标题+Tab 栏）- 输入框 - 状态行" do
+      ::Sebas::Admin::TUI::Widget::Layout::HEADER_HEIGHT.should eq(2)
+      ::Sebas::Admin::TUI::Widget::Layout.body_height(24).should eq(24 - 2 -
+                                                                    ::Sebas::Admin::TUI::Widget::Layout::INPUT_HEIGHT - 1)
     end
   end
 

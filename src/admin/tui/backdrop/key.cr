@@ -35,6 +35,10 @@ module Sebas
           CtrlE
           CtrlA
           CtrlP
+          CtrlT
+          CtrlN
+          CtrlD
+          CtrlR
           Unknown
         end
 
@@ -89,7 +93,7 @@ module Sebas
             plain_event(key, char, modifiers)
           end
 
-          # Ctrl 组合只认本仓库用到的四个；其余一律 Unknown，避免把
+          # Ctrl 组合只认本仓库用到的六个；其余一律 Unknown，避免把
           # 「Ctrl+任意键」误当成普通字符塞进输入框。
           private def ctrl_event(key : Termisu::Input::Key,
                                  modifiers : Termisu::Input::Modifier) : KeyEvent
@@ -98,6 +102,10 @@ module Sebas
             when .lower_e?, .upper_e? then Backdrop.key_event(Key::CtrlE, modifiers)
             when .lower_a?, .upper_a? then Backdrop.key_event(Key::CtrlA, modifiers)
             when .lower_p?, .upper_p? then Backdrop.key_event(Key::CtrlP, modifiers)
+            when .lower_t?, .upper_t? then Backdrop.key_event(Key::CtrlT, modifiers)
+            when .lower_n?, .upper_n? then Backdrop.key_event(Key::CtrlN, modifiers)
+            when .lower_d?, .upper_d? then Backdrop.key_event(Key::CtrlD, modifiers)
+            when .lower_r?, .upper_r? then Backdrop.key_event(Key::CtrlR, modifiers)
             else                           Backdrop.key_event(Key::Unknown, modifiers)
             end
           end

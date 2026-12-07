@@ -79,17 +79,28 @@ module Sebas
               consume(Key::Backspace)
             when 0x09_u8
               consume(Key::Tab)
-            when 0x03_u8
-              consume(Key::CtrlC)
-            when 0x05_u8
-              consume(Key::CtrlE)
-            when 0x01_u8
-              consume(Key::CtrlA)
-            when 0x10_u8
-              consume(Key::CtrlP)
             else
-              utf8_event
+              control_event || utf8_event
             end
+          end
+
+          # 控制字节 → 语义键。与 `KeyMap.from_termisu` 的 Ctrl 分支一一对应：
+          # 注入 IO 与真终端两条输入路径必须解出同一套键位，否则行为会分叉。
+          CONTROL_KEYS = {
+            0x03_u8 => Key::CtrlC,
+            0x05_u8 => Key::CtrlE,
+            0x01_u8 => Key::CtrlA,
+            0x10_u8 => Key::CtrlP,
+            0x14_u8 => Key::CtrlT,
+            0x0E_u8 => Key::CtrlN,
+            0x04_u8 => Key::CtrlD,
+            0x12_u8 => Key::CtrlR,
+          }
+
+          private def control_event : KeyEvent?
+            key = CONTROL_KEYS[@buffer.first]?
+            return if key.nil?
+            consume(key)
           end
 
           private def consume(key : Key) : KeyEvent

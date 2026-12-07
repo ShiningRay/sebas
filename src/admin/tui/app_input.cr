@@ -4,6 +4,7 @@ require "./console_state"
 require "./backdrop/screen_factory"
 require "./render"
 require "./widget/approval_card"
+require "./widget/agent_detail"
 require "./widget/session_list"
 require "../ipc/protocol"
 
@@ -81,15 +82,36 @@ module Sebas
               return true
             end
           end
+          return click_detail(row, pump, state, body_height) if column > sidebar
           select_row(column, row, pump, state, sidebar, body_height)
+        end
+
+        # Agent Tab 主区点击（#431）：顶部区块里的会话行直接进对话流
+        private def click_detail(row : Int32, pump : Pump, state : ConsoleState,
+                                 body_height : Int32) : Bool
+          return true unless state.tab.agent?
+          index = Widget::ContentRect.body_index(row, body_height)
+          return true if index.nil?
+          detail_height = Widget::AgentDetail.height_for(state, body_height)
+          return true if index >= detail_height
+          slots = Widget::AgentDetail.build(state, 400, detail_height).last
+          slot = slots.find { |each| each.row == index }
+          return true if slot.nil?
+          return true unless state.select(slot.session_key)
+          load_history(pump, state)
+          true
         end
 
         # 左栏命中：行号 → 会话（列表 widget 的 Slot 是唯一布局口径）
         private def select_row(column : Int32, row : Int32, pump : Pump, state : ConsoleState,
                                sidebar : Int32, body_height : Int32) : Bool
           return true if sidebar <= 0 || column >= sidebar
-          index = row - 1
-          return true if index.negative? || index >= body_height
+          index = Widget::ContentRect.body_index(row, body_height)
+          return true if index.nil?
+          # 左栏现在按 Tab 换内容（#430）：Agent Tab 是 Agent 列表，其余是会话列表
+          if state.tab.agent?
+            return select_agent(index, pump, state, sidebar, body_height)
+          end
           slot = Widget::SessionList.slots(state, sidebar, body_height).find { |each| each.row == index }
           entry = slot.try(&.entry)
           return true if entry.nil?
@@ -98,24 +120,86 @@ module Sebas
           true
         end
 
+        # Agent Tab 点击：选中 agent 后加载它当前会话的历史（不切 Tab）
+        private def select_agent(index : Int32, pump : Pump, state : ConsoleState,
+                                 sidebar : Int32, body_height : Int32) : Bool
+          slot = Widget::AgentList.slots(state, sidebar, body_height).find { |each| each.row == index }
+          agent = slot.try(&.agent)
+          return true if agent.nil?
+          return true unless state.select_agent(agent.agent_id)
+          adopt_agent_session(state)
+          load_history(pump, state)
+          true
+        end
+
+        # 换 Agent 时把选中会话切到该 Agent 最近的一条（没有就保持原选中）。
+        # 否则主区对话流会停在上一个 Agent 的会话上，右侧元数据与对话自相矛盾。
+        private def adopt_agent_session(state : ConsoleState) : Bool
+          agent = state.selected_agent
+          return false if agent.nil?
+          current = state.selected
+          return false if current && ConsoleState.agent_of(current.session_key) == agent.agent_id
+          target = state.selected_agent_sessions.first?
+          return false if target.nil?
+          state.select(target.session_key)
+        end
+
         private def apply_key(event : Backdrop::KeyEvent, pump : Pump, state : ConsoleState) : Bool
-          case handle_key(event, state)
-          when :quit then false
+          action = handle_key(event, state)
+          return false if action == :quit
+
+          apply_action(action, pump, state)
+          true
+        end
+
+        private def apply_action(action : Symbol, pump : Pump, state : ConsoleState) : Nil
+          case action
+          when :submit, :switch_session, :save_agent, :submit_dayend
+            apply_turn_action(action, pump, state)
+          when :refresh_today, :refresh_commitments, :open_commitment, :apply_filter
+            apply_view_action(action, pump, state)
+          when :open_wizard, :submit_wizard, :approve, :deny
+            apply_modal_action(action, pump, state)
+          end
+        end
+
+        private def apply_turn_action(action : Symbol, pump : Pump, state : ConsoleState) : Nil
+          case action
           when :submit
             submit(pump, state)
             reconcile(pump, state)
-            true
           when :switch_session
             load_history(pump, state)
-            true
+          when :save_agent
+            save_agent(pump, state)
+          when :submit_dayend
+            submit_dayend(pump, state)
+          end
+        end
+
+        private def apply_view_action(action : Symbol, pump : Pump, state : ConsoleState) : Nil
+          case action
+          when :refresh_today
+            refresh_today(pump, state, force: true)
+          when :refresh_commitments
+            refresh_commitments(pump, state, force: true)
+          when :open_commitment
+            open_commitment(pump, state)
+          when :apply_filter
+            state.apply_filter
+          end
+        end
+
+        private def apply_modal_action(action : Symbol, pump : Pump, state : ConsoleState) : Nil
+          case action
+          when :open_wizard
+            open_agent_wizard(pump, state)
+          when :submit_wizard
+            submit_wizard(pump, state)
           when :approve
             decide_approval(pump, state, true)
-            true
           when :deny
             decide_approval(pump, state, false)
-            true
-          else
-            true
           end
         end
       end

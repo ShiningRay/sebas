@@ -29,6 +29,12 @@ module Sebas
         WHEEL_LINES = 3
         # 只读会话上打字时的提示（具体原因由 `ConsoleState#readonly_reason` 给）
         READONLY_HINT = "只读：当前会话不接受输入"
+        # Today Tab 轮询节流（#432，契约 §3.5：30 秒一次，Ctrl-R 立即刷新）
+        TODAY_REFRESH_INTERVAL = 30.seconds
+
+        # Commitments 列表与 Today 同节流：两条读路径各自过期、各自刷新，
+        # 互不拖累（Today 跨多个 owner 计算，比列表贵）。
+        COMMITMENTS_REFRESH_INTERVAL = 30.seconds
 
         alias Frame = Hash(String, JSON::Any)
 
@@ -169,6 +175,8 @@ module Sebas
             load_history(pump, state)
             # 断线/重启后先把待决策审批补回来（提案 §6.1：启动与周期都走 approvals.pending）
             refresh_approvals(pump, state)
+            refresh_today(pump, state)
+            refresh_commitments(pump, state)
 
             # 输入来源由后端决定：真实终端走 termisu 事件流，注入 IO 走
             # 自带字节解码器（termisu 的 Parser 绑真实 fd，管道上不可用）
@@ -254,6 +262,8 @@ module Sebas
             viewport.refresh(screen)
             refresh_sessions(pump, state)
             refresh_approvals(pump, state)
+            refresh_today(pump, state)       # 30 秒节流，见 TODAY_REFRESH_INTERVAL
+            refresh_commitments(pump, state) # 同一套节流，见 COMMITMENTS_REFRESH_INTERVAL
             reconcile(pump, state)
             draw(screen, state, viewport.columns, viewport.rows)
             true
@@ -271,6 +281,114 @@ module Sebas
           entries.concat(list_sessions(pump, "active", "fork_child", SessionSection::Fork, "active"))
           entries.concat(list_sessions(pump, "archived", nil, SessionSection::Archived, "archived"))
           state.sessions = entries
+          refresh_agents(pump, state)
+        end
+
+        # 左栏 Agent 主数据（M7.3-WP2 #430）：`agents.list` 给身份，`sessions.list`
+        # 的 entries 只用来算聚合状态与最近活跃。两条查询互不阻塞失败：
+        # 任一失败都保留上一次的列表，不让左栏凭空清空。
+        private def refresh_agents(pump : Pump, state : ConsoleState) : Nil
+          agents = list_agents(pump)
+          return if agents.nil?
+          rows = session_rows(pump)
+          state.agents = AgentRoster.entries(agents, rows)
+        end
+
+        # Today Tab 数据（#432）：`today.view` 一份回执就是整页。失败时保留上一次
+        # 数据并把服务端原话写状态行——顶部「最后更新于 N 秒前」会自然变旧，
+        # 不会让人把旧数据当新数据。
+        private def refresh_today(pump : Pump, state : ConsoleState, force : Bool = false) : Nil
+          return if !force && state.today.fresh?(Time.utc, TODAY_REFRESH_INTERVAL)
+          response = pump.request("today.view", timeout: QUERY_TIMEOUT)
+          if response.try(&.["ok"]?).try(&.as_bool?) == true
+            state.today = TodayData.parse(response.try(&.["payload"]))
+          else
+            message = response.try(&.["error"]?).try(&.as_s?) || "today.view 无响应"
+            state.status = "Today 刷新失败：#{message}"
+          end
+        end
+
+        # Commitments 列表（#433）：与 Today 同一套节流口径，失败保留旧数据——
+        # 列表突然清空比显示 30 秒前的数据更误导人。
+        private def refresh_commitments(pump : Pump, state : ConsoleState, force : Bool = false) : Nil
+          return if !force && state.commitments.fresh?(Time.utc, COMMITMENTS_REFRESH_INTERVAL)
+          response = pump.request("commitments.list", timeout: QUERY_TIMEOUT)
+          if response.try(&.["ok"]?).try(&.as_bool?) == true
+            state.commitments = CommitmentsData.parse(response.try(&.["payload"]))
+          else
+            message = response.try(&.["error"]?).try(&.as_s?) || "commitments.list 无响应"
+            state.status = "Commitments 刷新失败：#{message}"
+          end
+        end
+
+        # Enter → 一次抓齐详情四段：头部行、最近检查、最近投递、WorkSession 关联。
+        # 任一段失败就整体不开详情（半截详情比「加载失败」更容易误导）。
+        private def open_commitment(pump : Pump, state : ConsoleState) : Symbol
+          item = state.selected_commitment
+          return :none if item.nil?
+          detail = fetch_commitment_detail(pump, state, item)
+          return :none if detail.nil?
+          state.open_commitment(detail)
+          :none
+        end
+
+        private def fetch_commitment_detail(pump : Pump, state : ConsoleState,
+                                            item : CommitmentItem) : CommitmentDetail?
+          head = pump.request("commitments.get", {"id" => ::JSON::Any.new(item.id)}, timeout: QUERY_TIMEOUT)
+          unless head.try(&.["ok"]?).try(&.as_bool?) == true
+            state.status = "承诺详情加载失败：#{head.try(&.["error"]?).try(&.as_s?) || "commitments.get 无响应"}"
+            return
+          end
+          row = head.try(&.["payload"]?).try(&.["commitment"]?)
+          return if row.nil?
+          checkpoints = fetch_checkpoints(pump, item.id)
+          deliveries = fetch_deliveries(pump, item.id)
+          # today.view 的 work_sessions 是 TodayProjection 形状，详情要的是
+          # WorkSessionLink（字段名一致，语义也一致：计划窗口 + 实际窗口）。
+          work_sessions = state.today.work_sessions
+            .select { |session| session.commitment_id == item.id }
+            .map { |session| WorkSessionLink.new(session.commitment_id, session.planned_window, session.actual) }
+          CommitmentDetail.new(
+            item: CommitmentsData.item_from(row),
+            checkpoints: checkpoints,
+            deliveries: deliveries,
+            work_sessions: work_sessions,
+          )
+        end
+
+        private def fetch_checkpoints(pump : Pump, id : String) : Array(CheckpointItem)
+          response = pump.request("checkpoints.list", {"commitment_id" => ::JSON::Any.new(id)}, timeout: QUERY_TIMEOUT)
+          return [] of CheckpointItem unless response.try(&.["ok"]?).try(&.as_bool?) == true
+          rows = response.try(&.["payload"]?).try(&.["checkpoints"]?).try(&.as_a?) || [] of ::JSON::Any
+          CommitmentsData.recent_checkpoints(rows)
+        end
+
+        private def fetch_deliveries(pump : Pump, id : String) : Array(DeliveryItem)
+          response = pump.request("deliveries.list", {"commitment_id" => ::JSON::Any.new(id)}, timeout: QUERY_TIMEOUT)
+          return [] of DeliveryItem unless response.try(&.["ok"]?).try(&.as_bool?) == true
+          rows = response.try(&.["payload"]?).try(&.["deliveries"]?).try(&.as_a?) || [] of ::JSON::Any
+          CommitmentsData.recent_deliveries(rows)
+        end
+
+        private def list_agents(pump : Pump) : Array(JSON::Any)?
+          response = pump.request("agents.list", timeout: QUERY_TIMEOUT)
+          response.try(&.["payload"]?).try(&.["agents"]?).try(&.as_a?)
+        end
+
+        # 全量会话行（含 archived）：聚合要用到 dormant/archived 才判得出 dormant 档
+        private def session_rows(pump : Pump) : Array(AgentSessionRow)
+          fields = {"status" => JSON::Any.new("*")} of String => JSON::Any
+          response = pump.request("sessions.list", fields, timeout: QUERY_TIMEOUT)
+          entries = response.try(&.["payload"]?).try(&.["entries"]?).try(&.as_a?)
+          return [] of AgentSessionRow if entries.nil?
+          entries.compact_map do |value|
+            hash = value.as_h?
+            next if hash.nil?
+            agent_id = hash["agent_id"]?.try(&.as_s?)
+            next if agent_id.nil?
+            AgentSessionRow.new(agent_id, hash["status"]?.try(&.as_s?) || "",
+              hash["last_active_at"]?.try(&.as_s?) || "")
+          end
         end
 
         private def list_sessions(pump : Pump, status : String, kind : String?,
@@ -479,20 +597,87 @@ module Sebas
         private def handle_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
           # 模态优先（提案 §6.1：审批卡片与输入框焦点竞争，模态时输入框禁用）
           return handle_modal_key(event, state) if state.modal?
+          # 向导（#434）与日终表单同级：打开期间字符进向导草稿
+          return handle_wizard_key(event, state) if state.wizard_open?
+          # 日终表单次之（#432）：打开期间字符进表单草稿，不进对话输入框
+          return handle_dayend_key(event, state) if state.dayend_open?
+          # 元数据编辑（#431）独占按键：此时字符进草稿，不进对话输入框
+          return handle_agent_edit_key(event, state) if state.agent_editing?
+          # Commitments Tab（#433）多一层「详情屏 / 过滤栏」，单独分派
+          return handle_commitment_tab_key(event, state) if state.tab.commitments?
+          handle_session_key(event, state)
+        end
+
+        # Commitments Tab 的按键：Enter 应用过滤或开详情、Esc 逐层退出、
+        # ←→ 在过滤栏里换项，其余键与对话页一致。
+        private def handle_commitment_tab_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
           case event.key
           when Backdrop::Key::Char
             handle_char_key(event, state)
           when Backdrop::Key::Enter
-            # 只读会话里按 Enter 必须给出原因（否则用户分不清「没反应」与「被拦住」）；
-            # 输入内容不丢弃，切到可写会话后还能继续编辑。
-            if state.readonly?
-              state.status = state.readonly_reason || "只读：当前会话不接受输入"
-              :none
-            elsif state.input.strip.empty?
-              :none
-            else
-              :submit
-            end
+            handle_commitment_enter(state)
+          when Backdrop::Key::Escape, Backdrop::Key::CtrlC
+            leave_commitment_layer(state)
+          when Backdrop::Key::Backspace, Backdrop::Key::Delete, Backdrop::Key::Left,
+               Backdrop::Key::Right, Backdrop::Key::Home, Backdrop::Key::End
+            handle_commitment_edit_key(event.key, state)
+          else
+            handle_view_key(event.key, state)
+          end
+        end
+
+        # Enter：过滤栏里是「应用」，空输入且不在详情里是「开详情」，否则走提交。
+        private def handle_commitment_enter(state : ConsoleState) : Symbol
+          return :apply_filter if state.filter_editing?
+          if state.input.strip.empty? && !state.commitment_detail_open?
+            return :open_commitment
+          end
+          handle_enter(state)
+        end
+
+        # Esc：详情屏 → 过滤栏 → 清空输入，逐层退出。
+        private def leave_commitment_layer(state : ConsoleState) : Symbol
+          if state.commitment_detail_open?
+            state.close_commitment
+          elsif state.filter_editing?
+            state.cancel_filter
+          else
+            state.clear_input
+          end
+          :none
+        end
+
+        # 过滤栏编辑态里 ←→ 换过滤项，其余编辑键仍归输入框。
+        private def handle_commitment_edit_key(kind : Backdrop::Key, state : ConsoleState) : Symbol
+          if state.filter_editing? && (kind.left? || kind.right?)
+            state.move_filter(kind.left? ? -1 : 1)
+            :none
+          else
+            handle_edit_key(kind, state)
+          end
+        end
+
+        # 输入框提交路径（Enter 的共用尾部）：只读要说明原因、空内容不发请求。
+        private def handle_enter(state : ConsoleState) : Symbol
+          # 只读会话里按 Enter 必须给出原因（否则用户分不清「没反应」与「被拦住」）；
+          # 输入内容不丢弃，切到可写会话后还能继续编辑。
+          if state.readonly?
+            state.status = state.readonly_reason || "只读：当前会话不接受输入"
+            :none
+          elsif state.input.strip.empty?
+            :none
+          else
+            :submit
+          end
+        end
+
+        # 对话页（Agent / Today）的按键：与 Commitments 共用的部分走同一批 helper。
+        private def handle_session_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
+          case event.key
+          when Backdrop::Key::Char
+            handle_char_key(event, state)
+          when Backdrop::Key::Enter
+            handle_enter(state)
           when Backdrop::Key::Escape, Backdrop::Key::CtrlC
             state.clear_input
             :none
@@ -536,6 +721,11 @@ module Sebas
         private def handle_char_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
           char = event.char
           return :none if char.nil?
+          # `/`（#433）：Commitments Tab 且输入框为空时打开过滤栏
+          if char == '/' && state.tab.commitments? && !state.commitment_detail_open? && state.input.empty?
+            state.open_filter
+            return :none
+          end
           # 输入框为空时单按 q 退出；只读会话也要能退出（否则 raw 模式下没有别的出口）。
           # 草稿非空时先 Ctrl-C 清空再按 q——只读会话不允许改输入框，清空是唯一保留的操作。
           return :quit if char == 'q' && state.input.empty?
@@ -563,26 +753,302 @@ module Sebas
           :none
         end
 
+        # 三 Tab 循环（#430）：只动顶层 tab，各 Tab 内部状态与草稿都留在 state 里
+        private def cycle_tab(state : ConsoleState) : Symbol
+          state.cycle_tab
+          state.status = "Tab：#{state.tab.title}（Ctrl-T 切换）"
+          :none
+        end
+
+        # New Agent 向导（M7.3-WP6 #434）：Ctrl-N 的两步流程。Esc 逐层退出，
+        # Enter 先推进/提交，Tab 在展开后换字段（收起时第一次 Tab 即展开）。
+        private def handle_wizard_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
+          wizard = state.wizard
+          return :none if wizard.nil?
+          case event.key
+          when Backdrop::Key::Escape, Backdrop::Key::CtrlC
+            wizard.identity_step? ? wizard.back_step : state.cancel_wizard
+            :none
+          when Backdrop::Key::Up, Backdrop::Key::Down
+            wizard.move(event.key.up? ? -1 : 1)
+            :none
+          when Backdrop::Key::Tab
+            wizard.move_focus(1)
+            :none
+          when Backdrop::Key::Backspace
+            wizard.backspace
+            :none
+          when Backdrop::Key::Enter
+            if wizard.identity_step?
+              :submit_wizard
+            else
+              wizard.next_step
+              :none
+            end
+          when Backdrop::Key::Char
+            char = event.char
+            wizard.insert(char) if char
+            :none
+          else
+            :none
+          end
+        end
+
         private def handle_view_key(kind : Backdrop::Key, state : ConsoleState) : Symbol
           case kind
-          when Backdrop::Key::Up       then state.move_selection(-1)
-          when Backdrop::Key::Down     then state.move_selection(1)
-          when Backdrop::Key::PageUp   then state.scroll_by(PAGE_LINES)
-          when Backdrop::Key::PageDown then state.scroll_by(-PAGE_LINES)
-          when Backdrop::Key::Tab      then state.toggle_list
-          when Backdrop::Key::CtrlE    then state.toggle_events
-          when Backdrop::Key::CtrlA
-            state.toggle_archived
-            state.ensure_visible_selection
-            state.status = state.archived_collapsed? ? "归档分区已折叠" : "归档分区已展开"
+          when Backdrop::Key::Up, Backdrop::Key::Down
+            move_cursor(state, kind.up? ? -1 : 1)
+          when Backdrop::Key::PageUp, Backdrop::Key::PageDown
+            state.scroll_by(kind.page_up? ? PAGE_LINES : -PAGE_LINES)
+            :none
+          when Backdrop::Key::Tab
+            state.toggle_list
+            :none
+          when Backdrop::Key::CtrlE                       then ctrl_e(state)
+          when Backdrop::Key::CtrlT                       then cycle_tab(state)
+          when Backdrop::Key::CtrlA                       then toggle_archived(state)
+          when Backdrop::Key::CtrlN                       then :open_wizard
+          when Backdrop::Key::CtrlP                       then jump_upstream(state)
+          when Backdrop::Key::CtrlD, Backdrop::Key::CtrlR then ctrl_day(state, kind)
+          else                                                 :none
+          end
+        end
+
+        # Today 的两个 Ctrl 键共用一个分支（CyclomaticComplexity 预算内）
+        private def ctrl_day(state : ConsoleState, kind : Backdrop::Key) : Symbol
+          if kind.ctrl_r?
+            # Ctrl-R 刷新当前 Tab 的数据源（Today 与 Commitments 各一条读路径）
+            return state.tab.commitments? ? :refresh_commitments : :refresh_today
+          end
+          ctrl_d(state)
+        end
+
+        # Ctrl-D（#432）：Today Tab 打开日终四操作；其余 Tab 只提示，不假装有操作。
+        private def ctrl_d(state : ConsoleState) : Symbol
+          unless state.tab.today?
+            state.status = "日终操作只在 Today Tab（Ctrl-T 切换）"
             return :none
-          when Backdrop::Key::CtrlP
-            return jump_upstream(state)
           end
-          case kind
-          when Backdrop::Key::Up, Backdrop::Key::Down then :switch_session
-          else                                             :none
+          unless state.begin_dayend
+            reason = state.pending_approval ? "先处理待决策审批" : "今天没有可操作的条目"
+            state.status = reason
+            return :none
           end
+          state.status = "日终：c 完成 · r 改期 · n 缩范围 · t 退 Inbox · Enter 提交 · Esc 取消"
+          :none
+        end
+
+        # Ctrl-R 走 `:refresh_today` 符号（在 apply_key 里立即刷新，绕过 30 秒节流）
+
+        # Ctrl-E（#431）：Agent Tab 进元数据编辑，其余 Tab 仍是事件尾栏开关
+        private def ctrl_e(state : ConsoleState) : Symbol
+          if state.tab.agent? && !state.agents.empty?
+            return begin_agent_edit(state)
+          end
+          state.toggle_events
+          :none
+        end
+
+        private def begin_agent_edit(state : ConsoleState) : Symbol
+          unless state.begin_agent_edit
+            state.status = "没有可编辑的 Agent"
+            return :none
+          end
+          state.status = "编辑元数据：↑↓ 换字段 · Enter 保存 · Esc 取消"
+          :none
+        end
+
+        # 编辑模式的键位：字符/Backspace 改草稿，↑↓ 换字段，Enter 提交，Esc 取消。
+        # 这里不碰会话选择——编辑期间 ↑↓ 属于表单，不属于左栏。
+        private def handle_agent_edit_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
+          editor = state.agent_editor
+          return :none if editor.nil?
+          case event.key
+          when Backdrop::Key::Up
+            editor.move_focus(-1)
+            :none
+          when Backdrop::Key::Down
+            editor.move_focus(1)
+            :none
+          when Backdrop::Key::Enter
+            :save_agent
+          when Backdrop::Key::Escape, Backdrop::Key::CtrlC
+            state.cancel_agent_edit
+            state.status = "已取消编辑"
+            :none
+          when Backdrop::Key::Backspace
+            editor.backspace
+            :none
+          when Backdrop::Key::Char
+            char = event.char
+            editor.insert(char.to_s) if char
+            :none
+          else
+            :none
+          end
+        end
+
+        # 日终表单键位（#432）：c/r/n/t 选操作，↑↓/Tab 换字段，Backspace 删字符，
+        # Enter 提交，Esc 取消。校验失败与服务端拒绝都落到表单错误行，表单不关。
+        private def handle_dayend_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
+          form = state.dayend
+          return :none if form.nil?
+          case event.key
+          when Backdrop::Key::Escape, Backdrop::Key::CtrlC
+            state.cancel_dayend
+            state.status = "已取消日终操作"
+            :none
+          when Backdrop::Key::Up
+            form.move_focus(-1)
+            :none
+          when Backdrop::Key::Down, Backdrop::Key::Tab
+            form.move_focus(1)
+            :none
+          when Backdrop::Key::Enter
+            :submit_dayend
+          when Backdrop::Key::Backspace, Backdrop::Key::Delete
+            form.backspace
+            :none
+          when Backdrop::Key::Char
+            char = event.char
+            if char
+              form.focus.op? ? form.press(char) : form.insert(char.to_s)
+            end
+            :none
+          else
+            :none
+          end
+        end
+
+        # 提交日终操作：先客户端校验；服务端拒绝（409 overdue / due_wall 等）原话
+        # 进表单错误行——不吞错，也不把「没成功」显示成成功。
+        private def submit_dayend(pump : Pump, state : ConsoleState) : Nil
+          form = state.dayend
+          return if form.nil?
+          if message = form.validate
+            form.error = message
+            state.status = "日终操作未提交：#{message}"
+            return
+          end
+          response = pump.request("today.dayend", form.params, timeout: QUERY_TIMEOUT)
+          if response.try(&.["ok"]?).try(&.as_bool?) == true
+            label = form.op.label
+            state.finish_dayend
+            state.status = "日终操作已提交：#{label}"
+            refresh_today(pump, state, force: true)
+            refresh_sessions(pump, state)
+          else
+            message = response.try(&.["error"]?).try(&.as_s?) || "日终操作失败"
+            form.error = message
+            state.status = "日终操作失败：#{message}"
+          end
+        end
+
+        # 保存：只提交改过的字段（`agents.update` 是部分更新）。失败留在编辑态，
+        # 把服务端原话放进状态行并记到草稿上——用户不会以为已经写进配置。
+        # New Agent 向导（#434）：模板目录来自 `templates.list`（读命令，匿名可用）。
+        # 取不到就不开向导——空列表会让用户以为「系统没有模板」而不是「查询失败」。
+        private def open_agent_wizard(pump : Pump, state : ConsoleState) : Nil
+          response = pump.request("templates.list", timeout: QUERY_TIMEOUT)
+          unless response.try(&.["ok"]?).try(&.as_bool?)
+            message = response.try(&.["error"]?).try(&.as_s?) || "templates.list 无响应"
+            state.status = "New Agent 向导不可用：#{message}"
+            return
+          end
+          templates = response.try(&.["payload"]).try(&.["templates"]).try(&.as_a?)
+            .try(&.compact_map(&.as_s?)) || [] of String
+          state.open_wizard(templates)
+          state.status = "New Agent 向导：选择模板（Enter 下一步 · Esc 取消）"
+        end
+
+        # 提交：本地校验（语法/长度/冲突）先过，再发 `agents.create`。
+        # 服务端失败时错误留在向导里、草稿不丢；成功才关向导、刷新并选中新 Agent。
+        private def submit_wizard(pump : Pump, state : ConsoleState) : Nil
+          wizard = state.wizard
+          return if wizard.nil?
+          unless wizard.validate(state.agents)
+            state.status = wizard.error || "校验未通过"
+            return
+          end
+          template = wizard.template || ""
+          agent_id = wizard.id_value
+          response = pump.request("agents.create", wizard.params, timeout: QUERY_TIMEOUT)
+          if response.try(&.["ok"]?).try(&.as_bool?) == true
+            refresh_agents(pump, state)
+            state.finish_wizard(agent_id)
+            state.status = "已创建 Agent：#{agent_id}（模板 #{template}）"
+            refresh_sessions(pump, state)
+          else
+            message = response.try(&.["error"]?).try(&.as_s?) || "创建失败"
+            wizard.report_error(message)
+            state.status = "创建失败：#{message}"
+          end
+        end
+
+        private def save_agent(pump : Pump, state : ConsoleState) : Nil
+          editor = state.agent_editor
+          return if editor.nil?
+          patch = editor.patch
+          if patch.nil?
+            state.cancel_agent_edit
+            state.status = "没有改动，已退出编辑"
+            return
+          end
+          fields = {
+            "agent_id" => JSON::Any.new(editor.agent_id),
+            "patch"    => JSON::Any.new(patch),
+          } of String => JSON::Any
+          response = pump.request("agents.update", fields, timeout: QUERY_TIMEOUT)
+          if response.try(&.["ok"]?).try(&.as_bool?) == true
+            changed = changed_fields(response)
+            state.finish_agent_edit(changed)
+            state.status = changed.empty? ? "已保存（无字段变化）" : "已保存 #{changed.join(", ")}"
+            refresh_agents(pump, state)
+          else
+            message = response.try(&.["error"]?).try(&.as_s?) || "保存失败"
+            editor.error = message
+            state.status = "保存失败：#{message}"
+          end
+        end
+
+        private def changed_fields(response : Frame?) : Array(String)
+          list = response.try(&.["payload"]?).try(&.["changed"]?).try(&.as_a?)
+          return [] of String if list.nil?
+          list.compact_map(&.as_s?)
+        end
+
+        private def toggle_archived(state : ConsoleState) : Symbol
+          state.toggle_archived
+          state.ensure_visible_selection
+          state.status = state.archived_collapsed? ? "归档分区已折叠" : "归档分区已展开"
+          :none
+        end
+
+        # ↑↓ 在左栏移动：Agent Tab 走 Agent 列表（#430），换 Agent 时把选中会话
+        # 切到它最近的一条（#431），否则主区对话流会停在上一个 Agent 上。
+        private def move_cursor(state : ConsoleState, delta : Int32) : Symbol
+          # Commitments Tab：↑↓ 走列表选区；详情屏里不动（Esc 返回列表）
+          if state.tab.commitments?
+            return :none if state.commitment_detail_open?
+            state.move_commitment(delta)
+            return :none
+          end
+          # Today Tab：↑↓ 走六段视图的选区（当前/下一固定/今日任务/Inbox）
+          if state.tab.today?
+            state.move_today(delta)
+            item = state.selected_today_item
+            state.status = item ? "日终对象：#{item.outcome}" : "Today 没有可操作条目"
+            return :none
+          end
+          if state.tab.agent?
+            state.move_agent(delta)
+            agent = state.selected_agent
+            return :none if agent.nil?
+            state.status = "Agent：#{agent.agent_id}（#{agent.status.label}）"
+            return adopt_agent_session(state) ? :switch_session : :none
+          end
+          state.move_selection(delta)
+          :switch_session
         end
 
         # Ctrl-P（#413）：分身的父会话键没有暴露给客户端，
