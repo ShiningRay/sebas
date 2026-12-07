@@ -215,3 +215,27 @@ Outlook.com 2024-09-16 起 IMAP/POP/SMTP 密码登录停用（渠道笔记 c2/c3
 - **出站**：`sendMessage` + 双桶限流（per `(account_id, chat_id)` 1 msg/s、全局 30 msg/s）；超长文本按 4096 字符上限切分多条；出站走独立 HTTP client（不与 long-poll 共享）。
 - **配置**：`channels.telegram.accounts[]`（`bot_token` 必填、`api_base_url` 可选自建反代——非回环必须 https，bot_token 随请求路径传输不可明文；配置树见提案 §4.1）。
 - **非目标**：webhook 形态（需公网）；运行期 `record_intent` 失败恢复依赖调度器 failed 批次重试扩展（独立卡跟踪）。
+
+### 5.8 企微 / 飞书 生产装配现状（M4x-Setup-前置B #561，2026-12-08）
+
+§5.5 / §5.6 给出两形态（长连接优先、回调备选）的方案叙述，但本卡之前「配置校验通过」
+与「账号实际绑定」并不等价：`Gateway#spawn_adapters` 只装配 email / telegram / tui，
+wecom / lark 账号即使通过 `Loader` 校验也不会进 `ChannelRegistry`，回调面 `/cb/<channel>/<account>`
+永远 404——比缺配置引导更危险，因为它看起来是成功的。
+
+落地口径（`src/platform/cli/gateway_messengers.cr`）：
+
+- **已装配形态**：wecom `mode: app-callback` → `Channels::Wecom::WecomCallbackAdapter`；
+  lark `receive: webhook` → `Channels::Lark::LarkCallbackAdapter`。两者注册进 `ChannelRegistry`
+  同时向 `Supervisor` 登记（同凭据已被 park 时只记日志，不重复起）。
+- **显式拒绝形态**：wecom `aibot-longconn` 与 lark `ws-longconn` 尚无适配器实现。
+  这类账号**不绑定、不静默跳过**，而是记入 `Gateway#unsupported_channel_forms`
+  （形如 `wecom/<account>:aibot-longconn`）并 `Log.error` 输出可操作提示。
+  静默绑定一个不会收发消息的适配器比直接报错更糟。
+- **热更新**：`apply_config` 后按「旧−新摘除、新−旧或凭据变更重建」对齐（与 telegram 同范式）；
+  形态从长连接改为回调后，账号自动从拒绝列表转入绑定，反向则退出注册表并重新标记。
+- **回调面**：注册即生效，`/cb/wecom/<account>` 与 `/cb/lark/<account>` 直接可达，
+  未注册账号继续 404 fail-closed。
+
+**未覆盖（诚实记录）**：长连接的连接管理与重连属后续包；`Supervisor#remove_account`
+按 `account_id` 删除不分渠道，多渠道同名账号会互相干扰，是既有缺陷，本卡未修。
