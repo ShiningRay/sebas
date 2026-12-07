@@ -241,6 +241,28 @@
 - 启停：`ProjectionWriter` 的 `enabled` 默认关闭，另有目标允许清单；关闭时在任何远端请求前拒绝。
 - 能力探测：`probe` 返回空或未宣称条件写（非 `supported`）时 `fail-closed`，不落批次。
 - 撤销：本包只交付写路径与幂等，`revoke_state` 列与 `revoking/revoked/revoke_failed`
-  状态已就位，撤销动作属后续工作包（#89）。
+  状态已就位；撤销动作与审计管理面见 §9.10（M7.1-WP2 / #89）。
 - 真机段：账户（E.1#11）未就绪，本包以假 provider 回放覆盖幂等、部分失败与不确定态；
   真机「写→读回→撤销→读回为空」在 M7 门禁按未验证列示。
+
+### 9.10 撤销与管理面落地（M7.1-WP2 / #89）
+
+- 撤销端口：`src/orchestration/calendar/projection_revoke.cr` 的 `ProjectionRevoker` 与
+  `ProjectionTransport#revoke`。作用域只限批次内 `created` / `updated` / `adopted` 成员，
+  未写入成员记 `skipped`；入口是批次级，不提供单条撤销。
+- 版本比对：撤销携带写入时回填的 `etag`；远端版本不符返回 `conflicted`，成员撤销位保持
+  `pending` 且 `sync_state=conflicted`，不覆盖用户手工修改。
+- 远端已不存在（`absent`）按已撤销处理并记 `already_absent`；超时、崩溃或响应丢失记
+  `revoke_failed`，不声称已撤销。
+- 状态与审计：批次先落 `revoking` 并写 `actor` / `revoked_at` 审计再发远端；终态只由成员结果决定——
+  任一成员 `revoke_failed` 或 `conflicted` 则批次 `revoke_failed`，否则 `revoked`。
+  批次与成员行只追加审计列（`revoked_by` / `revoked_at` / `revoke_state` / `sync_state`），
+  不改写 `result`。
+- 存储：schema v16 为 `projection_members` 加 `sync_state`（默认 `current`），为
+  `projection_batches` 加 `revoked_by` / `revoked_at`；`projections.list` 汇总成员计数，
+  用于「4 成功 1 失败」这类展示。
+- 管理面：`projections.list`（只读，按批次、状态、时间窗过滤）与 `projections.revoke`
+  （写命令，需已认证调用方）；IPC 与 HTTP 双入口同源（`src/admin/projection_admin.cr`）。
+  撤销器未装配、投影关闭或目标不在允许清单时 `fail-closed` 返回 503 / 403，零远端调用。
+- 未落地：真实 provider 的 `ProjectionTransport#revoke` 尚无实现，gateway 以 `revoker: nil`
+  装配，线上 `projections.revoke` 恒 503；真机「写→撤销→读回为空」仍按 E.1#11 未验证列示。

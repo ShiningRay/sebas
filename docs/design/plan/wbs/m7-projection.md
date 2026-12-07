@@ -34,6 +34,21 @@
 - 依赖：M7.1-WP1。
 - 验收：撤销一批 5 条中 1 条失败时界面显示 4 成功 1 失败，不报全成功；撤销后映射表状态一致。
 - 风险：外部已改动的对象撤销会丢用户手工修改——撤销前做版本比对，不一致标 `conflicted` 交用户决定。[推演]
+- **实施记录（#89 交付后回填，以代码为准）**：
+  - 撤销器 `ProjectionRevoker`（`src/orchestration/calendar/projection_revoke.cr`）以批次为单元，
+    只撤 `created` / `updated` / `adopted`，其余成员记 `skipped`；版本比对不符标 `conflicted` 并保留
+    `pending`，不覆盖用户改动；远端已不存在记 `already_absent` 视为已撤销。
+  - schema v16：`projection_members.sync_state`、`projection_batches.revoked_by` / `revoked_at`；
+    `projections.list` 返回成员计数（`written` / `revoked` / `failed` / `conflicted`），
+    支持按状态、批次与 `[since, before)` 时间窗过滤。
+  - 管理面 `projections.list` / `projections.revoke`（IPC 与 HTTP 双入口同源，
+    `src/admin/projection_admin.cr`）；未装配撤销器、投影停用、目标不在允许清单均 503 / 403
+    fail-closed，零远端调用。
+  - 验收证据：`spec/orchestration/calendar/projection_revoke_spec.cr` 覆盖「4 成功 1 失败」、
+    `conflicted`、`skipped`、`absent`、停用零远端与重复撤销幂等；
+    `spec/admin/projection_admin_spec.cr` 覆盖命令集过滤、参数校验、双入口鉴权与未装配 503。
+  - 未落地：真实 provider 的 `revoke` 尚无 transport 实现，gateway 以 `revoker: nil` 装配，
+    线上 `projections.revoke` 恒 503；真机段仍待 E.1#11，M7 门禁按未验证列示。
 
 **M7.2-WP1 M7 门禁与 v0.5.0 发布**（1–2 pd）
 - 目标：期收口。

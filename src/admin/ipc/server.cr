@@ -235,6 +235,8 @@ module Sebas
                "commitments.snooze", "commitments.complete", "commitments.cancel", "today.dayend",
                "external.objects.list", "external.failures.list", "external.connectors.disable"
             io.puts(commitment_dispatch(io, frame)) # 读写分流在 commitment_dispatch 内（读匿名/写认证）
+          when "projections.list", "projections.revoke"
+            io.puts(projection_dispatch(io, frame)) # 读写分流在 projection_dispatch 内（读匿名/写认证）
           when "ping"
             io.puts(ok_response(frame.id, {"pong" => JSON::Any.new(Time.utc.to_rfc3339)}))
           when "system.health"

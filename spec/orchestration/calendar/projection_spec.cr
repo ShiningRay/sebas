@@ -49,6 +49,10 @@ module Sebas
         property probe_result : CapabilityProbe? = CapabilityProbe.new("supported")
         property fail_subjects = {} of String => String
         property timeout_subjects = [] of String
+        getter revokes = [] of NamedTuple(target: String, ref: String, etag: String?)
+        property conflict_refs = [] of String
+        property absent_refs = [] of String
+        property fail_revoke_code : String? = nil
 
         def probe(target : ProjectionTarget) : CapabilityProbe?
           @probe_calls += 1
@@ -65,6 +69,16 @@ module Sebas
           @writes << {target: target.key, operation: member.operation,
                       subject: member.subject_id, key: idempotency_key}
           WriteOutcome.new("created", "remote-#{member.subject_id}", "etag-#{@writes.size}")
+        end
+
+        def revoke(target : ProjectionTarget, remote_ref : String, etag : String?) : RevokeOutcome
+          @revokes << {target: target.key, ref: remote_ref, etag: etag}
+          if code = @fail_revoke_code
+            raise ProjectionError.new("远端拒绝撤销 #{remote_ref}", code)
+          end
+          return RevokeOutcome.new("conflicted", etag, "conflicted") if @conflict_refs.includes?(remote_ref)
+          return RevokeOutcome.new("absent") if @absent_refs.includes?(remote_ref)
+          RevokeOutcome.new("revoked", etag)
         end
       end
 
