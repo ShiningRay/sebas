@@ -4,6 +4,20 @@
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
 ## [Unreleased]
+- **企微 / 飞书渠道生产装配**（M4x-Setup-前置B，[#561](https://github.com/ShiningRay/sebas/issues/561)，契约
+  [05-multi-account.md](docs/design/spec/05-multi-account.md) §5.8）：此前 wecom / lark 账号能通过 `Loader`
+  校验却从不进 `ChannelRegistry`——`Gateway#spawn_adapters` 只装配 email / telegram / tui，回调面
+  `/cb/<channel>/<account>` 永远 404，「配置校验通过」与「账号实际绑定」不等价。新增
+  `src/platform/cli/gateway_messengers.cr`（`GatewayMessengers` module，与 `gateway_telegram.cr` 同范式）
+  装配两条回调通道：wecom `mode: app-callback` → `WecomCallbackAdapter`，lark `receive: webhook` →
+  `LarkCallbackAdapter`，注册进渠道注册表并同时登记 supervisor（同凭据已 park 时只记日志）。**尚无适配器的
+  形态显式拒绝而非静默跳过**：wecom `aibot-longconn` 与 lark `ws-longconn` 不绑定，记入
+  `Gateway#unsupported_channel_forms`（形如 `wecom/<account>:aibot-longconn`）并打可操作错误日志。
+  热更新按「旧−新摘除、新−旧或凭据变更重建」对齐，形态切换后账号自动在拒绝列表与绑定之间迁移。
+  新增 `spec/platform/cli/messenger_wiring_spec.cr`（8 例：两形态绑定、两形态拒绝、混合批次逐账号隔离、
+  热更新换形态/换凭据/删账号）。**未覆盖**：长连接的连接管理与重连属后续包；`Supervisor#remove_account`
+  按 `account_id` 不分渠道是既有缺陷，本卡未修。(#561)
+
 - **技能库根与 `PathContext.home` 同源（#607，bug）**：`cli#run_gateway` 在 `Gateway.new` 之后调 `use_default_skills_root(ctx.home)`，技能根改用启动期 `PathContext` 结论；此前根由 `Gateway` 构造期读进程 `ENV` 得出，而 `cli.cr` 在 `PathContext.resolve` 之后才 `Env.load_path` 注入 `.env`——用户只在 `.env` 里写 `SEBAS_HOME` 时配置/数据目录与技能库分裂成两个应用根。`HomeResolver` 与 `PathContext` 语义不变。新增 `spec/platform/cli/skills_root_home_spec.cr` 回归用例（复现 CLI 启动时序：`PathContext.resolve` → `Env.load_path` → `Gateway.new` → 覆盖，断言只注入 `.env` 的技能不进 system prompt、`ctx.home` 的技能进）。(#607)
 
 - **TUI M7.3：New Agent 向导与三 Tab 端到端验收（#434）**：`Ctrl-N` 打开两步向导（`templates.list`

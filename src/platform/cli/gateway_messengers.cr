@@ -1,0 +1,153 @@
+# 企微/飞书渠道生产装配（M4x-Setup-前置B #561）。
+#
+# 此前这两类渠道"配置校验通过、账号却没绑定"：`spawn_adapters` /
+# `apply_config` 只装 email/telegram/tui，`WecomCallbackAdapter` 与
+# `LarkCallbackAdapter` 仅在 spec 里构造。配置能过 Loader 却静默不接线，
+# 比缺引导更危险（用户以为账号已就绪）。本 module 按渠道形态分派：
+#
+#   wecom app-callback   → WecomCallbackAdapter（已落地的回调形态）
+#   wecom aibot-longconn → 无适配器实现（§15.1.1 AIBot 主路待核对）
+#   lark  webhook        → LarkCallbackAdapter（已落地）
+#   lark  ws-longconn    → 无适配器实现（WS 协议帧待核对）
+#
+# runtime 不支持的形态不静默跳过：登记到 `unsupported_channel_forms` 并打
+# error 级日志（含"该改成哪种形态"的可操作提示），管理面与 spec 可查。
+# 装配失败按账号隔离——一个账号凭据坏不阻断其它账号与其它渠道。
+require "../../channels/wecom/app_callback"
+require "../../channels/lark/callback"
+
+module Sebas
+  module Platform
+    module CLI
+      module GatewayMessengers
+        # 未装配形态标记的惰性容器（含入 Gateway 后即其实例变量）。
+        @unsupported_forms : Array(String)?
+
+        # runtime 未支持、已显式拒绝装配的渠道形态（`<channel>/<account>:<form>`）。
+        # 只反映当前配置状态：账号改装成受支持形态或删除后标记会消失。
+        def unsupported_channel_forms : Array(String)
+          unsupported_forms.dup
+        end
+
+        private def unsupported_forms : Array(String)
+          @unsupported_forms ||= [] of String
+        end
+
+        # spawn_adapters 与 apply_config 共用的入口：按渠道分发，形态不支持的
+        # 账号记显式失败，其余照常绑定。
+        private def spawn_messenger_channels : Nil
+          @config.channels.wecom.try(&.accounts.each { |account| register_wecom_adapter(account) })
+          @config.channels.lark.try(&.accounts.each { |account| register_lark_adapter(account) })
+        end
+
+        # 热更新：增删=监督体启停；形态或凭据变更重建适配器（适配器持有配置快照，
+        # 不重建则旧凭据继续生效——与"配置免重启热更新"的产品承诺相违）。
+        private def reapply_messenger_accounts(new_config : Config::Config) : Nil
+          reapply_wecom_accounts(new_config)
+          reapply_lark_accounts(new_config)
+        end
+
+        private def reapply_wecom_accounts(new_config : Config::Config) : Nil
+          old_accounts = @config.channels.wecom.try(&.accounts) || [] of Config::WecomAccount
+          new_accounts = new_config.channels.wecom.try(&.accounts) || [] of Config::WecomAccount
+          new_ids = new_accounts.map(&.id)
+          old_accounts.each do |old|
+            detach_channel_account("wecom", old.id) unless new_ids.includes?(old.id)
+          end
+          new_accounts.each do |account|
+            existing = old_accounts.find(&.id.==(account.id))
+            next if existing && wecom_same?(existing, account)
+            detach_channel_account("wecom", account.id) if existing
+            register_wecom_adapter(account)
+          end
+        end
+
+        private def reapply_lark_accounts(new_config : Config::Config) : Nil
+          old_accounts = @config.channels.lark.try(&.accounts) || [] of Config::LarkAccount
+          new_accounts = new_config.channels.lark.try(&.accounts) || [] of Config::LarkAccount
+          new_ids = new_accounts.map(&.id)
+          old_accounts.each do |old|
+            detach_channel_account("lark", old.id) unless new_ids.includes?(old.id)
+          end
+          new_accounts.each do |account|
+            existing = old_accounts.find(&.id.==(account.id))
+            next if existing && lark_same?(existing, account)
+            detach_channel_account("lark", account.id) if existing
+            register_lark_adapter(account)
+          end
+        end
+
+        # 形态与凭据都未变才跳过重建：形态变了要走另一条装配分支。
+        private def wecom_same?(old_account : Config::WecomAccount, new_account : Config::WecomAccount) : Bool
+          old_account.mode == new_account.mode &&
+            old_account.callback_path == new_account.callback_path &&
+            old_account.credentials == new_account.credentials
+        end
+
+        private def lark_same?(old_account : Config::LarkAccount, new_account : Config::LarkAccount) : Bool
+          old_account.platform == new_account.platform &&
+            old_account.receive == new_account.receive &&
+            old_account.credentials == new_account.credentials
+        end
+
+        private def register_wecom_adapter(account : Config::WecomAccount) : Nil
+          unless account.mode == "app-callback"
+            reject_channel_form("wecom", account.id, account.mode,
+              "企微适配器目前只实现 mode: app-callback；mode: #{account.mode} 的" \
+              "AIBot 长连接主路待接口核对（§15.1.1）——把账号改成 app-callback 并补齐 " \
+              "callback_path 与 token/aes_key/agentid 后方能绑定")
+            return
+          end
+          attach_channel_adapter(Channels::Wecom::WecomCallbackAdapter.new(account, @bus, @store))
+        rescue error : ::Sebas::Channels::Wecom::CryptoError
+          reject_channel_form("wecom", account.id, account.mode, "凭据无效：#{error.message}")
+        end
+
+        private def register_lark_adapter(account : Config::LarkAccount) : Nil
+          unless account.receive == "webhook"
+            reject_channel_form("lark", account.id, account.receive,
+              "飞书适配器目前只实现 receive: webhook；receive: #{account.receive} 的" \
+              "WS 长连接形态待协议帧核对（§5.6）——把账号改成 receive: webhook 后方能绑定")
+            return
+          end
+          attach_channel_adapter(Channels::Lark::LarkCallbackAdapter.new(account, @bus, @store))
+        rescue error : ::Exception
+          reject_channel_form("lark", account.id, account.receive, "装配失败：#{error.message}")
+        end
+
+        # Registry（回调路由按 `/cb/<channel>/<account>` 查表）+ 监督体（fiber 与
+        # 健康上报）。parked 是重复凭据的正常归宿，只降级告警不抛。
+        private def attach_channel_adapter(adapter : Channels::ChannelAdapter) : Nil
+          @channels.register(adapter)
+          forget_unsupported(adapter.channel_type, adapter.account_id)
+          if @supervisor.register(adapter) == :parked
+            Log.warn { "channel account parked (duplicate credentials): #{adapter.channel_type}/#{adapter.account_id}" }
+          else
+            Log.info { "channel account bound: #{adapter.channel_type}/#{adapter.account_id}" }
+          end
+        end
+
+        # 摘除沿用 telegram/email 的现行口径（先 Registry 再监督体）。注意
+        # `remove_account` 只按 account_id 匹配、不分渠道——跨渠道同名账号的
+        # 干扰是既有缺陷，不在本卡修。
+        private def detach_channel_account(channel_type : String, account_id : String) : Nil
+          @channels.remove(channel_type, account_id)
+          @supervisor.remove_account(account_id)
+          forget_unsupported(channel_type, account_id)
+        end
+
+        private def reject_channel_form(channel : String, account_id : String, form : String, message : String) : Nil
+          marker = "#{channel}/#{account_id}:#{form}"
+          list = unsupported_forms
+          list << marker unless list.includes?(marker)
+          Log.error { "channel account NOT bound (#{marker}): #{message}" }
+        end
+
+        private def forget_unsupported(channel : String, account_id : String) : Nil
+          prefix = "#{channel}/#{account_id}:"
+          unsupported_forms.reject!(&.starts_with?(prefix))
+        end
+      end
+    end
+  end
+end

@@ -7,6 +7,7 @@ require "../keys/win_credential_manager"
 require "../supervisor/supervisor"
 require "./gateway_secrets"
 require "./gateway_telegram"
+require "./gateway_messengers"
 require "./topic_prefix"
 require "../../channels/email/adapter"
 require "../../admin/http/server"
@@ -66,6 +67,7 @@ module Sebas
         include GatewayDispatch
         include GatewaySkills # 技能库装配（M7.4-WP1 #447）
         include GatewayTelegram
+        include GatewayMessengers # 企微/飞书装配（M4x-Setup-前置B #561）
         include GatewaySteer
         include GatewayControl
         include GatewayTui
