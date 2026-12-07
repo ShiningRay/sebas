@@ -1,6 +1,7 @@
 require "json"
 require "./agent_roster"
 require "./agent_editor"
+require "./agent_wizard"
 require "./today_data"
 require "./dayend_form"
 require "./commitments_data"
@@ -270,6 +271,7 @@ module Sebas
 
         # Ctrl-E：以当前选中 Agent 为初值开一次编辑会话。没有 Agent 时不动。
         def begin_agent_edit : Bool
+          return false if wizard_open?
           agent = selected_agent
           return false if agent.nil?
           @agent_editor = AgentEditor.for(agent)
@@ -302,6 +304,32 @@ module Sebas
           @tab = tab
         end
 
+        # --- New Agent 向导（M7.3-WP6 #434）：Ctrl-N 的两步流程 ----------------
+
+        getter wizard : AgentWizard?
+
+        # 模板由 app 层取 `templates.list` 后传进来：状态层不碰传输。
+        def open_wizard(templates : Array(String)) : Nil
+          @wizard = AgentWizard.open(templates)
+        end
+
+        def wizard_open? : Bool
+          !@wizard.nil?
+        end
+
+        # 取消整轮向导（第一步的 Esc）；第二步的 Esc 是回上一步，不销毁会话。
+        def cancel_wizard : Nil
+          @wizard = nil
+        end
+
+        # 创建成功：关向导、选中新 Agent、切到 Agent Tab（契约 §3.7 第 6 条）。
+        # 失败时向导保持打开，错误留在向导里，草稿不丢。
+        def finish_wizard(agent_id : String) : Nil
+          @wizard = nil
+          select_agent(agent_id)
+          @tab = ConsoleTab::Agent
+        end
+
         # --- Today Tab（#432）：六段视图与日终四操作 ---------------------------
 
         getter today = TodayData.new
@@ -331,7 +359,7 @@ module Sebas
 
         # 打开日终模态；审批卡优先（审批未决时不让开，免得两层模态叠加）。
         def begin_dayend : Bool
-          return false if modal? || agent_editing?
+          return false if modal? || agent_editing? || wizard_open?
           item = selected_today_item
           return false if item.nil?
           @dayend = DayEndForm.for(item)

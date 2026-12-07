@@ -4,6 +4,10 @@
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
 ## [Unreleased]
+- **TUI M7.3：New Agent 向导与三 Tab 端到端验收（#434）**：`Ctrl-N` 打开两步向导（`templates.list`
+  选模板 → 填 `agent_id` 与可选字段），ID/tag 本地校验后用 `agents.create` 落盘，成功后自动选中并切
+  到 Agent Tab（先刷新 `agents.list` 再选中，避免新 id 不在列表里）；Today/Commitments 两 Tab 的
+  六段视图、过滤、详情与 `Ctrl-R` 刷新补真 gateway e2e，`m7-gate.md` 增 M7.3 验收表。
 
 - **TUI Commitments Tab：持久意图列表、过滤与详情**（M7.3-WP5，[#433](https://github.com/ShiningRay/sebas/issues/433)，契约 [tui-agent-view.md](docs/design/proposals/tui-agent-view.md) §3.6）：Commitments Tab 此前是占位页，承诺在 TUI 里不可见。现在主区按严重度排序渲染承诺列表——`overdue > at_risk > ready > active > needs_clarification > waiting_condition > dormant`，同级按 `due_at`/`next_wake_at` 升序、再按 id 稳定；每行「状态徽标 + outcome + 本地化 due/next_check」，`waiting_condition` 与 `needs_clarification` 在徽标位取 `waiting`/`clarify` 缩写，overdue/at_risk 用警示色、dormant/waiting 用弱化色。`/` 打开过滤栏，`←→` 预览、`Enter` 应用、`Esc` 取消，`waiting` 匹配后端 `waiting_condition`；表头同时给命中数与总量（`Commitments · active（1/3）`）。`Enter` 打开详情：`commitments.get` + `checkpoints.list` + `deliveries.list` 一次抓齐，显示 outcome/source/owner/计划版本/暂停位、跟进依据与完成条件、最近 3 条 Checkpoint 与 Delivery 结果；`row_json` 未暴露 commitment↔session 链接，故「关联 Session」恒显示「未关联」（E 项，归后续包），WorkSession 取 `today.view.work_sessions`（M7 首版为空，显示「无」）。数据 30 秒节流轮询、`Ctrl-R` 强制刷新，失败保留上一次数据并把服务端原话写状态行。新增 `src/admin/tui/commitments_data.cr`（解析/排序/过滤映射/时间与徽标渲染）、`src/admin/tui/widget/commitments_view.cr`（列表与详情两屏、居中窗口、空态三态），键位与 `ConsoleState` 状态机沿用 #430/#432 的口径。新增 `spec/admin/tui/commitments_tab_spec.cr`（9 例）与 `spec/admin/tui/commitments_flow_spec.cr`（1 例端到端：真实 gateway 造 ready+dormant → `Ctrl-T` 两次进 Commitments → 过滤栏预览 → Enter 详情 → Esc 回列表）。(#613)
 

@@ -11,6 +11,7 @@ require "./status_bar"
 require "./approval_card"
 require "./today_view"
 require "./commitments_view"
+require "./agent_wizard_dialog"
 require "./dayend_dialog"
 require "../console_state"
 
@@ -203,6 +204,11 @@ module Sebas
           # 同时存在；这里的顺序只是防御性的确定行为）。
           private def overlay_modal(grid : Grid, state : ConsoleState,
                                     sidebar : Int32, main : Int32) : Nil
+            if state.wizard_open?
+              column, top, box_width, box_height =
+                AgentWizardDialog.rect(state, grid.width, grid.height, sidebar, main)
+              AgentWizardDialog.draw(grid, state, column, top, box_width, box_height)
+            end
             if state.dayend_open?
               column, top, box_width, box_height =
                 DayEndDialog.rect(state, grid.width, grid.height, sidebar, main)

@@ -96,6 +96,23 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 50**（均为历史
 ambiguous width 决策（沿用 WP1 结论）：接受 termisu 固定的 `AMBIGUOUS_WIDTH = 1u8`，
 不做终端探测。CJK「ambiguous-wide」终端下 box/arrow 字形仍可能错位，属已知限制。
 
+## M7.3 三 Tab 与 New Agent 向导验收（#430–#434）
+
+| 项 | 判据 | 证据 |
+|---|---|---|
+| 三 Tab 切换 | spec | `chrome_spec`/`tui_cli_spec`：`Ctrl-T` 顺序 Agent→Today→Commitments→Agent，指示行显示 `[Agent] [Today] [Commitments]` |
+| Today 六段 | spec + e2e | `today_tab_spec` 10 例（当前事项/下一固定/今日任务/Projection/容量缺口/Inbox 顺序、空态「无进行中事项」、Inbox 空整段隐藏）；`today_dayend_flow_spec` 真 gateway |
+| 日终四操作 | spec + e2e | `Ctrl-D` 打开 `DayEndDialog`；完成/改期/缩范围/退 Inbox 的 `today.dayend` 参数形状由 `today_tab_spec` 校验；改期缺时间客户端拒绝；overdue 改期禁用并显原因（`due_wall` 无字段可判，交服务端 409 原话） |
+| Commitments 列表/过滤/详情 | spec + e2e | `commitments_tab_spec` 9 例（七态排序、徽标、过滤映射、空态、详情全字段）；`commitments_flow_spec` 真 gateway |
+| New Agent 向导 | spec + e2e | `agent_wizard_spec` 8 例（两步、ID/tag 校验、Tab 展开、params 形状）；`wizard_flow_spec` 真 gateway（`Ctrl-N`→选模板→填 beta→创建并选中、写盘与 config.yaml 齐备） |
+| 30 秒轮询 + `Ctrl-R` | spec | `today_tab_spec`/`commitments_tab_spec` 的 `fresh?`/`age_text` 用例；`Ctrl-R` 按 Tab 返回 `:refresh_today`/`:refresh_commitments` |
+| 文档回写 | 本卡 | `tui-conversational-console.md §6.1`、`fork-join-lifecycle.md §5.1`（实施注）、`tui-agent-view.md §3.6/§3.7/§9` 均已改 |
+
+**未实测（诚实记录）**：以上 e2e 均在「普通文件注入按键」的非 TTY 路径跑通，未在真实终端手按
+（与下方 M7.8 已知限制同源：Windows IOCP 下交互式管道 stdin 不唤醒 `Channel#send`）；
+真终端手按须按 [tui-acceptance.md](../process/tui-acceptance.md) 在带真实 provider 的机器上重跑。
+向导未覆盖「模板克隆后热重载失败回滚」的界面路径（服务端 `publish_clone` 有单元覆盖）。
+
 ## 许可证核验
 
 - `shard.yml` 仍是 `license: MIT`。

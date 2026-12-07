@@ -597,6 +597,8 @@ module Sebas
         private def handle_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
           # 模态优先（提案 §6.1：审批卡片与输入框焦点竞争，模态时输入框禁用）
           return handle_modal_key(event, state) if state.modal?
+          # 向导（#434）与日终表单同级：打开期间字符进向导草稿
+          return handle_wizard_key(event, state) if state.wizard_open?
           # 日终表单次之（#432）：打开期间字符进表单草稿，不进对话输入框
           return handle_dayend_key(event, state) if state.dayend_open?
           # 元数据编辑（#431）独占按键：此时字符进草稿，不进对话输入框
@@ -758,10 +760,38 @@ module Sebas
           :none
         end
 
-        # 预设入口（#430）：New Agent 向导归 WP6，这里只提示，不假装能建
-        private def show_ctrl_n_hint(state : ConsoleState) : Symbol
-          state.status = "New Agent 向导待 #454 落地"
-          :none
+        # New Agent 向导（M7.3-WP6 #434）：Ctrl-N 的两步流程。Esc 逐层退出，
+        # Enter 先推进/提交，Tab 在展开后换字段（收起时第一次 Tab 即展开）。
+        private def handle_wizard_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
+          wizard = state.wizard
+          return :none if wizard.nil?
+          case event.key
+          when Backdrop::Key::Escape, Backdrop::Key::CtrlC
+            wizard.identity_step? ? wizard.back_step : state.cancel_wizard
+            :none
+          when Backdrop::Key::Up, Backdrop::Key::Down
+            wizard.move(event.key.up? ? -1 : 1)
+            :none
+          when Backdrop::Key::Tab
+            wizard.move_focus(1)
+            :none
+          when Backdrop::Key::Backspace
+            wizard.backspace
+            :none
+          when Backdrop::Key::Enter
+            if wizard.identity_step?
+              :submit_wizard
+            else
+              wizard.next_step
+              :none
+            end
+          when Backdrop::Key::Char
+            char = event.char
+            wizard.insert(char) if char
+            :none
+          else
+            :none
+          end
         end
 
         private def handle_view_key(kind : Backdrop::Key, state : ConsoleState) : Symbol
@@ -777,7 +807,7 @@ module Sebas
           when Backdrop::Key::CtrlE                       then ctrl_e(state)
           when Backdrop::Key::CtrlT                       then cycle_tab(state)
           when Backdrop::Key::CtrlA                       then toggle_archived(state)
-          when Backdrop::Key::CtrlN                       then show_ctrl_n_hint(state)
+          when Backdrop::Key::CtrlN                       then :open_wizard
           when Backdrop::Key::CtrlP                       then jump_upstream(state)
           when Backdrop::Key::CtrlD, Backdrop::Key::CtrlR then ctrl_day(state, kind)
           else                                                 :none
@@ -916,6 +946,45 @@ module Sebas
 
         # 保存：只提交改过的字段（`agents.update` 是部分更新）。失败留在编辑态，
         # 把服务端原话放进状态行并记到草稿上——用户不会以为已经写进配置。
+        # New Agent 向导（#434）：模板目录来自 `templates.list`（读命令，匿名可用）。
+        # 取不到就不开向导——空列表会让用户以为「系统没有模板」而不是「查询失败」。
+        private def open_agent_wizard(pump : Pump, state : ConsoleState) : Nil
+          response = pump.request("templates.list", timeout: QUERY_TIMEOUT)
+          unless response.try(&.["ok"]?).try(&.as_bool?)
+            message = response.try(&.["error"]?).try(&.as_s?) || "templates.list 无响应"
+            state.status = "New Agent 向导不可用：#{message}"
+            return
+          end
+          templates = response.try(&.["payload"]).try(&.["templates"]).try(&.as_a?)
+            .try(&.compact_map(&.as_s?)) || [] of String
+          state.open_wizard(templates)
+          state.status = "New Agent 向导：选择模板（Enter 下一步 · Esc 取消）"
+        end
+
+        # 提交：本地校验（语法/长度/冲突）先过，再发 `agents.create`。
+        # 服务端失败时错误留在向导里、草稿不丢；成功才关向导、刷新并选中新 Agent。
+        private def submit_wizard(pump : Pump, state : ConsoleState) : Nil
+          wizard = state.wizard
+          return if wizard.nil?
+          unless wizard.validate(state.agents)
+            state.status = wizard.error || "校验未通过"
+            return
+          end
+          template = wizard.template || ""
+          agent_id = wizard.id_value
+          response = pump.request("agents.create", wizard.params, timeout: QUERY_TIMEOUT)
+          if response.try(&.["ok"]?).try(&.as_bool?) == true
+            refresh_agents(pump, state)
+            state.finish_wizard(agent_id)
+            state.status = "已创建 Agent：#{agent_id}（模板 #{template}）"
+            refresh_sessions(pump, state)
+          else
+            message = response.try(&.["error"]?).try(&.as_s?) || "创建失败"
+            wizard.report_error(message)
+            state.status = "创建失败：#{message}"
+          end
+        end
+
         private def save_agent(pump : Pump, state : ConsoleState) : Nil
           editor = state.agent_editor
           return if editor.nil?

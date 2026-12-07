@@ -145,41 +145,61 @@ module Sebas
         end
 
         private def apply_key(event : Backdrop::KeyEvent, pump : Pump, state : ConsoleState) : Bool
-          case handle_key(event, state)
-          when :quit then false
+          action = handle_key(event, state)
+          return false if action == :quit
+
+          apply_action(action, pump, state)
+          true
+        end
+
+        private def apply_action(action : Symbol, pump : Pump, state : ConsoleState) : Nil
+          case action
+          when :submit, :switch_session, :save_agent, :submit_dayend
+            apply_turn_action(action, pump, state)
+          when :refresh_today, :refresh_commitments, :open_commitment, :apply_filter
+            apply_view_action(action, pump, state)
+          when :open_wizard, :submit_wizard, :approve, :deny
+            apply_modal_action(action, pump, state)
+          end
+        end
+
+        private def apply_turn_action(action : Symbol, pump : Pump, state : ConsoleState) : Nil
+          case action
           when :submit
             submit(pump, state)
             reconcile(pump, state)
-            true
           when :switch_session
             load_history(pump, state)
-            true
           when :save_agent
             save_agent(pump, state)
-            true
           when :submit_dayend
             submit_dayend(pump, state)
-            true
+          end
+        end
+
+        private def apply_view_action(action : Symbol, pump : Pump, state : ConsoleState) : Nil
+          case action
           when :refresh_today
             refresh_today(pump, state, force: true)
-            true
           when :refresh_commitments
             refresh_commitments(pump, state, force: true)
-            true
           when :open_commitment
             open_commitment(pump, state)
-            true
           when :apply_filter
             state.apply_filter
-            true
+          end
+        end
+
+        private def apply_modal_action(action : Symbol, pump : Pump, state : ConsoleState) : Nil
+          case action
+          when :open_wizard
+            open_agent_wizard(pump, state)
+          when :submit_wizard
+            submit_wizard(pump, state)
           when :approve
             decide_approval(pump, state, true)
-            true
           when :deny
             decide_approval(pump, state, false)
-            true
-          else
-            true
           end
         end
       end
