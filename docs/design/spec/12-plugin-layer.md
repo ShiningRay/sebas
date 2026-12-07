@@ -10,6 +10,9 @@
 
 - **可选模块**：插件层不进主链路——配置热更新（§11）等核心能力不依赖它。
 - **与 SKILL.md 分工**：SKILL.md 承载**知识文档**扩展；插件脚本承载**代码能力**（自定义工具/钩子/定时动作/受控后端）。
+  - **技能库落地形态（M7.4-WP1，#447；契约 [skill-sedimentation.md](../proposals/skill-sedimentation.md) §4）**：根目录固定 `<SEBAS_HOME>/skills/`，首版扁平 `skills/<name>/SKILL.md`（不递归分类）。`name` 为 `[a-z0-9][a-z0-9._-]*` 且 ≤64 字符，**目录名须与 frontmatter `name` 一致**——否则会出现「名字来自 frontmatter、路径来自目录」两套事实源。frontmatter 必须是合法 YAML mapping，`description` 与正文强制非空，单文件上限 64 KiB；坏文件转可读错误并跳过，不崩进程、不影响同目录其他技能。
+  - **注入作用域**：`agents.<id>.skills` 是 Agent 级 allowlist——省略（`nil`）= 全集、非空 = 只注入指定名称、`[]` = 一个都不要。`Gateway#agent_turn` 把技能正文与工具协议放进同一条 system 消息（技能在前），`handle_fork_command` 再按 fork 的 `role` 只注入通用技能与匹配角色卡。
+  - **未实现部分**：渐进式披露（system prompt 只放索引、正文按需加载）、`skills.list`/`skills.view`/`skills.manage` 工具面、后台 review 与 usage/curator 治理分属 M7.4 的 WP2–WP4，WP1 仍是全量注入正文。
 - **不做插件市场**：开发者独立分发单文件包，用户显式安装；不自动下载依赖，不引入 CRuby/RubyGems/Bundler。这里的“单文件包”指一个 `.sebas-plugin` 分发文件，不承诺未来永远只有一个源文件；受控多文件的演进边界见[插件复杂化演进规划](../review/plugin-evolution.md)。
 
 ### 12.2 运行时、声明与派发契约
