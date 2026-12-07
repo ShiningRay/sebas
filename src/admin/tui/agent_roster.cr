@@ -44,9 +44,12 @@ module Sebas
       # `sessions.list` 的一行里左栏要用的三列（#429 起 entries 带 agent_id）
       record AgentSessionRow, agent_id : String, status : String, last_active_at : String
 
-      # 左栏条目：agent 身份 + 聚合状态 + 最近活跃时间（无会话时为空串）
+      # 左栏条目：agent 身份 + 聚合状态 + 最近活跃时间（无会话时为空串）。
+      # `model` 供 Agent Tab 顶部元数据区使用（#431）：`agents.list` 一直有这一列，
+      # #430 只是左栏没用到；放在这里而不是再发一条查询——同一份回执不重复取。
       record AgentEntry, agent_id : String, display_name : String, category : String,
-        tags : Array(String), status : AgentStatus, last_active_at : String
+        tags : Array(String), status : AgentStatus, last_active_at : String,
+        model : String = ""
 
       # 纯函数式聚合器：输入两条 IPC 的 payload，输出已排序的左栏条目。
       # 排序口径只在这里定义一次（契约 §3.2）。
@@ -69,7 +72,8 @@ module Sebas
             next if agent_id.nil?
             rows = grouped[agent_id]?
             AgentEntry.new(agent_id, display_name(raw, agent_id), raw["category"]?.try(&.as_s?) || "",
-              tags_of(raw), status_for(rows, now), latest_active(rows))
+              tags_of(raw), status_for(rows, now), latest_active(rows),
+              model: raw["model"]?.try(&.as_s?) || "")
           end
           sort(entries)
         end

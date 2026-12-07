@@ -1,5 +1,6 @@
 require "json"
 require "./agent_roster"
+require "./agent_editor"
 
 # TUI 对话界面的状态模型（M6.5-WP5 #268）：
 # 与终端解耦的纯逻辑——会话列表/选中项、对话流缓冲与游标对账、输入行编辑。
@@ -243,6 +244,55 @@ module Sebas
         # Ctrl-T：Agent → Today → Commitments → Agent
         def cycle_tab : Nil
           @tab = @tab.next_tab
+        end
+
+        # ---- Agent Tab 元数据与 Session 列表（M7.3-WP3 #431） ----
+
+        # 正在进行的元数据编辑（nil = 只读）。草稿与 patch 逻辑在 AgentEditor。
+        getter agent_editor : AgentEditor?
+
+        # 选中 Agent 自己的会话（按五段键的第二段过滤）。分区/折叠语义沿用
+        # #413 的 SessionEntry，本方法只挑出归属，不重排也不改状态词。
+        def selected_agent_sessions : Array(SessionEntry)
+          agent_id = @selected_agent_id
+          return Array(SessionEntry).new if agent_id.nil?
+          @sessions.select { |entry| self.class.agent_of(entry.session_key) == agent_id }
+        end
+
+        # 五段键 `agent:<agent_id>:<account>:<channel>:<peer>` 的第二段
+        def self.agent_of(session_key : String) : String?
+          parts = session_key.split(':')
+          parts.size >= 2 ? parts[1] : nil
+        end
+
+        # Ctrl-E：以当前选中 Agent 为初值开一次编辑会话。没有 Agent 时不动。
+        def begin_agent_edit : Bool
+          agent = selected_agent
+          return false if agent.nil?
+          @agent_editor = AgentEditor.for(agent)
+          true
+        end
+
+        def cancel_agent_edit : Nil
+          @agent_editor = nil
+        end
+
+        def agent_editing? : Bool
+          !@agent_editor.nil?
+        end
+
+        # 保存成功：退出编辑并按新值更新左栏条目（避免等下一次 tick 才变）
+        def finish_agent_edit(changed : Array(String)) : Nil
+          editor = @agent_editor
+          @agent_editor = nil
+          return if editor.nil? || changed.empty?
+          draft = editor.draft
+          @agents = @agents.map do |entry|
+            next entry unless entry.agent_id == editor.agent_id
+            AgentEntry.new(entry.agent_id, draft[AgentField::DisplayName], entry.category,
+              draft[AgentField::Tags].split(',').map(&.strip).reject(&.empty?),
+              entry.status, entry.last_active_at, model: draft[AgentField::Model])
+          end
         end
 
         def select_tab(tab : ConsoleTab) : Nil

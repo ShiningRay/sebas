@@ -4,6 +4,7 @@ require "./console_state"
 require "./backdrop/screen_factory"
 require "./render"
 require "./widget/approval_card"
+require "./widget/agent_detail"
 require "./widget/session_list"
 require "../ipc/protocol"
 
@@ -81,7 +82,24 @@ module Sebas
               return true
             end
           end
+          return click_detail(row, pump, state, body_height) if column > sidebar
           select_row(column, row, pump, state, sidebar, body_height)
+        end
+
+        # Agent Tab 主区点击（#431）：顶部区块里的会话行直接进对话流
+        private def click_detail(row : Int32, pump : Pump, state : ConsoleState,
+                                 body_height : Int32) : Bool
+          return true unless state.tab.agent?
+          index = Widget::ContentRect.body_index(row, body_height)
+          return true if index.nil?
+          detail_height = Widget::AgentDetail.height_for(state, body_height)
+          return true if index >= detail_height
+          slots = Widget::AgentDetail.build(state, 400, detail_height).last
+          slot = slots.find { |each| each.row == index }
+          return true if slot.nil?
+          return true unless state.select(slot.session_key)
+          load_history(pump, state)
+          true
         end
 
         # 左栏命中：行号 → 会话（列表 widget 的 Slot 是唯一布局口径）
@@ -109,8 +127,21 @@ module Sebas
           agent = slot.try(&.agent)
           return true if agent.nil?
           return true unless state.select_agent(agent.agent_id)
+          adopt_agent_session(state)
           load_history(pump, state)
           true
+        end
+
+        # 换 Agent 时把选中会话切到该 Agent 最近的一条（没有就保持原选中）。
+        # 否则主区对话流会停在上一个 Agent 的会话上，右侧元数据与对话自相矛盾。
+        private def adopt_agent_session(state : ConsoleState) : Bool
+          agent = state.selected_agent
+          return false if agent.nil?
+          current = state.selected
+          return false if current && ConsoleState.agent_of(current.session_key) == agent.agent_id
+          target = state.selected_agent_sessions.first?
+          return false if target.nil?
+          state.select(target.session_key)
         end
 
         private def apply_key(event : Backdrop::KeyEvent, pump : Pump, state : ConsoleState) : Bool
@@ -122,6 +153,9 @@ module Sebas
             true
           when :switch_session
             load_history(pump, state)
+            true
+          when :save_agent
+            save_agent(pump, state)
             true
           when :approve
             decide_approval(pump, state, true)

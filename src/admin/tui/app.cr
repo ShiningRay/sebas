@@ -511,6 +511,8 @@ module Sebas
         private def handle_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
           # 模态优先（提案 §6.1：审批卡片与输入框焦点竞争，模态时输入框禁用）
           return handle_modal_key(event, state) if state.modal?
+          # 元数据编辑（#431）独占按键：此时字符进草稿，不进对话输入框
+          return handle_agent_edit_key(event, state) if state.agent_editing?
           case event.key
           when Backdrop::Key::Char
             handle_char_key(event, state)
@@ -612,22 +614,101 @@ module Sebas
           case kind
           when Backdrop::Key::Up, Backdrop::Key::Down
             move_cursor(state, kind.up? ? -1 : 1)
-            :switch_session
           when Backdrop::Key::PageUp, Backdrop::Key::PageDown
             state.scroll_by(kind.page_up? ? PAGE_LINES : -PAGE_LINES)
             :none
           when Backdrop::Key::Tab
             state.toggle_list
             :none
-          when Backdrop::Key::CtrlE
-            state.toggle_events
-            :none
+          when Backdrop::Key::CtrlE then ctrl_e(state)
           when Backdrop::Key::CtrlT then cycle_tab(state)
           when Backdrop::Key::CtrlA then toggle_archived(state)
           when Backdrop::Key::CtrlN then show_ctrl_n_hint(state)
           when Backdrop::Key::CtrlP then jump_upstream(state)
           else                           :none
           end
+        end
+
+        # Ctrl-E（#431）：Agent Tab 进元数据编辑，其余 Tab 仍是事件尾栏开关
+        private def ctrl_e(state : ConsoleState) : Symbol
+          if state.tab.agent? && !state.agents.empty?
+            return begin_agent_edit(state)
+          end
+          state.toggle_events
+          :none
+        end
+
+        private def begin_agent_edit(state : ConsoleState) : Symbol
+          unless state.begin_agent_edit
+            state.status = "没有可编辑的 Agent"
+            return :none
+          end
+          state.status = "编辑元数据：↑↓ 换字段 · Enter 保存 · Esc 取消"
+          :none
+        end
+
+        # 编辑模式的键位：字符/Backspace 改草稿，↑↓ 换字段，Enter 提交，Esc 取消。
+        # 这里不碰会话选择——编辑期间 ↑↓ 属于表单，不属于左栏。
+        private def handle_agent_edit_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
+          editor = state.agent_editor
+          return :none if editor.nil?
+          case event.key
+          when Backdrop::Key::Up
+            editor.move_focus(-1)
+            :none
+          when Backdrop::Key::Down
+            editor.move_focus(1)
+            :none
+          when Backdrop::Key::Enter
+            :save_agent
+          when Backdrop::Key::Escape, Backdrop::Key::CtrlC
+            state.cancel_agent_edit
+            state.status = "已取消编辑"
+            :none
+          when Backdrop::Key::Backspace
+            editor.backspace
+            :none
+          when Backdrop::Key::Char
+            char = event.char
+            editor.insert(char.to_s) if char
+            :none
+          else
+            :none
+          end
+        end
+
+        # 保存：只提交改过的字段（`agents.update` 是部分更新）。失败留在编辑态，
+        # 把服务端原话放进状态行并记到草稿上——用户不会以为已经写进配置。
+        private def save_agent(pump : Pump, state : ConsoleState) : Nil
+          editor = state.agent_editor
+          return if editor.nil?
+          patch = editor.patch
+          if patch.nil?
+            state.cancel_agent_edit
+            state.status = "没有改动，已退出编辑"
+            return
+          end
+          fields = {
+            "agent_id" => JSON::Any.new(editor.agent_id),
+            "patch"    => JSON::Any.new(patch),
+          } of String => JSON::Any
+          response = pump.request("agents.update", fields, timeout: QUERY_TIMEOUT)
+          if response.try(&.["ok"]?).try(&.as_bool?) == true
+            changed = changed_fields(response)
+            state.finish_agent_edit(changed)
+            state.status = changed.empty? ? "已保存（无字段变化）" : "已保存 #{changed.join(", ")}"
+            refresh_agents(pump, state)
+          else
+            message = response.try(&.["error"]?).try(&.as_s?) || "保存失败"
+            editor.error = message
+            state.status = "保存失败：#{message}"
+          end
+        end
+
+        private def changed_fields(response : Frame?) : Array(String)
+          list = response.try(&.["payload"]?).try(&.["changed"]?).try(&.as_a?)
+          return [] of String if list.nil?
+          list.compact_map(&.as_s?)
         end
 
         private def toggle_archived(state : ConsoleState) : Symbol
@@ -637,16 +718,18 @@ module Sebas
           :none
         end
 
-        # ↑↓ 在左栏移动：Agent Tab 走 Agent 列表，其余 Tab 走会话列表（#430）
-        private def move_cursor(state : ConsoleState, delta : Int32) : Nil
+        # ↑↓ 在左栏移动：Agent Tab 走 Agent 列表（#430），换 Agent 时把选中会话
+        # 切到它最近的一条（#431），否则主区对话流会停在上一个 Agent 上。
+        private def move_cursor(state : ConsoleState, delta : Int32) : Symbol
           if state.tab.agent?
             state.move_agent(delta)
-            if agent = state.selected_agent
-              state.status = "Agent：#{agent.agent_id}（#{agent.status.label}）"
-            end
-            return
+            agent = state.selected_agent
+            return :none if agent.nil?
+            state.status = "Agent：#{agent.agent_id}（#{agent.status.label}）"
+            return adopt_agent_session(state) ? :switch_session : :none
           end
           state.move_selection(delta)
+          :switch_session
         end
 
         # Ctrl-P（#413）：分身的父会话键没有暴露给客户端，

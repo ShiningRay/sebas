@@ -75,35 +75,31 @@
 
 ### 3.3 Agent Tab：元数据 + Session 列表
 
-**顶部元数据区**：
+**顶部元数据区**（实施：#431，`src/admin/tui/widget/agent_detail.cr`）：
 
 ```
 main · Personal Assistant
 ──────────────────────────────
-persona: agents/main/SOUL.md
+persona: 未暴露（agents.list 未返回）
 model:   deepseek-chat
 tags:    工程 / 默认
-skills:  code-review, release
+skills:  未暴露（agents.list 未返回）
 ```
 
-**中部 Session 列表**：
+- `persona_file` / `skills` 不在 `agents.list` 回执字段表内，面板恒渲染「未暴露」而非留白；扩展 `agents.list` 属后续卡（本卡 scope 不含 IPC 层）
 
-```
-Sessions
- ▸ local/tui/operator   2m ago
-   email/foo            1h ago
-   telegram/bar         1d ago
- ⑂ fork:a1b2 #1 (joining)
- ▾ Archived (Ctrl-A)
-```
+**中部 Session 列表**：只列当前选中 agent 的会话（`Sessions (n)` 分组，折叠沿用 §3.2）。
 
 - 显示字段：session_key 短形式（省略 `agent:<agent_id>:` 前缀）、最近活跃时间、Fork 子会话缩进、Archived 折叠
-- 数据源：`sessions.list {agent_id, status}` 过滤扩展（**新增**，§4.2）。现状（`src/admin/ipc/server.cr:230`）忽略请求字段、返回全部 transcript 键字符串，**不支持 agent_id / status 过滤**；本 Tab 依赖 §4.2 的扩展
+- 数据源：`sessions.list` 的 `agent_id` / `status` / `kind` 过滤（#429 已落地）；TUI 直接消费 `entries` 的 `agent_id` / `status` / `last_active_at`，不另建状态词
 - 选中具体 Session 进入对话视图（即 #403 §5.2 的归档只读模式 / #52 的对话流模式）
 
 ### 3.4 Agent Tab：元数据编辑模式
 
-`Ctrl-E` 进入编辑模式：可改 `display_name` / `model` / `tags` / `persona_file`，不可改 `agent_id`；保存调 `agents.update`（**新增**，§4.2），`Esc` 回退只读。
+`Ctrl-E` 进入编辑模式：可改 `display_name` / `model` / `tags` / `persona_file`，不可改 `agent_id`；保存调 `agents.update`（#429 已交付），`Esc` 回退只读。
+
+- 实施（#431）：`Ctrl-E` 仅在 Agent Tab 改派为编辑入口，其余 Tab 保留「事件尾栏开关」旧语义；键位统一留待后续卡，冲突已登记
+- 编辑态：`↑↓` 换字段、字符键改草稿、`Enter` 提交、`Esc` 取消；`patch` 只带与初值不同的字段，无改动时提示「没有改动，已退出编辑」且不发请求；保存失败回显在元数据区下方，草稿保留供重试
 
 ### 3.5 Today Tab：六段视图
 
