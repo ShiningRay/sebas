@@ -194,6 +194,8 @@ TUI 主区对话流订阅 `transcript.appended`；`tui.output` 主要用于跨 T
   自适应口径见 §6.3：左栏 ≥18 列、主区 ≥22 列，故**最小可用宽度 41 列**；低于该值时不做残缺分栏，整帧只给一行提示。
   分区与归档只读呈现见 [fork-join-lifecycle.md §5](fork-join-lifecycle.md)（M6.7）：Active / Fork（running + dormant）/ Archived 三分区；
   Fork 区两类分身均只读，归档与 dormant 的横幅与输入禁用规则以该节为准。启动时按 §2 解析缺省 agent 并经 `sessions.ensure` 预登记后选中；agent 不存在则显示配置引导。
+- **左栏实现口径**（M7.3 #430 起）：左栏是 **Agent 列表**（状态聚合 + 选中），会话列表降为 Agent Tab 内的分区；分区/归档语义仍循上述 fork-join 节。
+- **New Agent 向导**（`Ctrl-N`，M7.3-WP6 #434）：两步模态——选模板（`templates.list` 即 agents 目录，含已有 Agent 即克隆其目录）→ 填 ID 与可选字段；ID 小写字母/数字/连字符、1–64，冲突即时提示；成功后自动选中新 Agent 并切 Agent Tab。
 - **主区对话流**：从 `sessions.read` 拉历史 transcript（首屏最近 50 行，向上滚动分页）；新消息通过 `transcript.appended` 事件增量推送。
 - **底部输入框**（高 3 行）：仅对选中的 `agent:*:local:tui:*` 会话可编辑，发送时带该 `session_key`；选中 email/telegram 等会话时显示「只读：不能从 TUI 向其他渠道会话发言」，禁用发送。Enter 发送；`/steer` `/stop` `/flush` 由服务端解析；`Ctrl-C` 清空当前输入，`q`（输入框空时）退出 TUI。
 - **审批弹层**：模态卡片覆盖主区，显示 tool/args_summary/deadline，`y` 批准 / `n` 拒绝 / `Esc` 稍后决策。

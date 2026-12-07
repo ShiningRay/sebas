@@ -228,9 +228,9 @@ Filter: [all] [active] [waiting] [dormant] [at_risk] [overdue]
 
 - **模板列表来源**：`templates.list` IPC（M4.4-WP4 已交付，读匿名，返回 `{"templates": [...]}`）：内容为 `AgentRegistry.disk_ids`，即 agents 根目录下含 `SOUL.md` 的全部目录
 - **显示范围**：现有 API 不区分模板与普通 agent 目录，向导直接显示其全量，Step 1 标题注明「含已有 Agent（克隆其目录）」——`clone_from_template` 本就接受任意 agent 目录，语义自洽。若后续要只显示模板目录，需后端加模板目录约定（`templates/` 前缀或 `TEMPLATE` 元数据）并给 `templates.list` 增过滤参数；本期不做
-- **Agent ID 校验**：小写字母 + 数字 + 连字符，长度 1–64；冲突时提示改名
-- **创建动作**：调 `agents.create` IPC（**新增**，§4.2）
-- **创建完成**：自动选中新 Agent，主区切到 Agent Tab
+- **Agent ID 校验**：小写字母 + 数字 + 连字符，长度 1–64；冲突时提示改名（#434 落地：`agent_wizard.cr` 先比 `agents.list`，服务端再判一次）
+- **创建动作**：调 `agents.create` IPC（#429 已交付）；可选字段 Tab 展开，空值不传（#434）
+- **创建完成**：自动选中新 Agent，主区切到 Agent Tab（#434 e2e：`spec/admin/tui/wizard_flow_spec.cr`）
 
 ## 4. 后端契约扩展
 
@@ -395,5 +395,5 @@ Maintainer 2026-12-02 裁决 accepted-design，并批准 WP1–WP6 全量纳入 
 - WP3：#431 TUI Agent Tab（元数据展示 + 编辑模式 + Session 列表）+ spec（0.5–1 pd）。
 - WP4：#432 TUI Today Tab（六段视图 + 日终四操作模态 + 轮询）+ spec（1–1.5 pd）。
 - WP5：#433 TUI Commitments Tab（列表 + 过滤 + 详情视图）+ spec（0.5–1 pd）。
-- WP6：#434 New Agent 向导 + 端到端验收 + 文档回写（含 #403 §5.1 回写）+ spec（0.5 pd）。
+- WP6：#434 New Agent 向导 + 端到端验收 + 文档回写（含 #403 §5.1 回写）+ spec（0.5 pd）。**已交付**：WP1–WP6 全部合入（#429→PR #593、#430→#610、#431→#611、#432→#612、#433→#613、#434 本卡 PR）。
 - 合计估时 **4–6.5 pd**；M7 由 4 包 / 6–10 pd / 2 块扩为 10 包 / 10–16.5 pd / 约 4 块。发版卡 #90 必须等 #434 完成；Proposal #417 只保留设计裁决与回链，不聚合子卡。
