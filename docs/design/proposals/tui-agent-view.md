@@ -191,13 +191,14 @@ Filter: [all] [active] [waiting] [dormant] [at_risk] [overdue]
 
 规则：
 
-- **列表项**：状态徽标 + outcome 摘要 + due / next_check 时间
-- **状态徽标**：active / waiting_condition / dormant / at_risk / overdue / ready / needs_clarification（对应 #72 状态机 9 态）
-- **过滤**：`/` 触发过滤栏，按状态筛选
-- **详情视图**（`Enter`）：显示完整 outcome、source、跟进依据、最近 Checkpoint 结果、最近 Delivery 状态、关联 Session / WorkSession 链接
+- **列表项**：状态徽标 + outcome 摘要 + due / next_check 时间（本地时区显示）
+- **状态徽标**：active / waiting / dormant / at_risk / overdue / ready / clarify（waiting_condition、needs_clarification 在徽标位取缩写）
+- **排序**：overdue → at_risk → ready → active → needs_clarification → waiting_condition → dormant，同级按 due/next_wake 升序、再按 id
+- **过滤**：`/` 打开过滤栏，`←→` 预览、`Enter` 应用、`Esc` 取消；`waiting` 匹配 `waiting_condition`
+- **详情视图**（`Enter`）：完整 outcome、source、跟进依据、完成条件、最近 3 条 Checkpoint / Delivery、关联 WorkSession
 - **不做新创建**：创建走对话或 `commitments.create` IPC（#74 已交付），TUI 不做捕获话术界面——那是 M5.3-WP1（#73）对话侧的事
 
-**不做暂停/恢复/取消的 TUI 按钮**：这些操作走对话或 IPC 命令，TUI 只读列表 + 详情。理由：避免在 TUI 里复制整套 commitments 状态机的写入口。
+**落地注（#433）**：数据源 `commitments.list` + `commitments.get` + `checkpoints.list` + `deliveries.list`，30 秒节流轮询 + `Ctrl-R` 强制刷新；「关联 Session」在 #74 的 `row_json` 未暴露 commitment↔session 链接前恒显示「未关联」（E 项，归后续包）；WorkSession 取 `today.view.work_sessions`，M7 首版为空。**不做暂停/恢复/取消的 TUI 按钮**：这些操作走对话或 IPC 命令，TUI 只读列表 + 详情，避免复制整套 commitments 状态机的写入口。
 
 ### 3.7 New Agent 向导
 

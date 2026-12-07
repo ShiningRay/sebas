@@ -10,6 +10,7 @@ require "./input_box"
 require "./status_bar"
 require "./approval_card"
 require "./today_view"
+require "./commitments_view"
 require "./dayend_dialog"
 require "../console_state"
 
@@ -129,6 +130,7 @@ module Sebas
           private def right_panel(state : ConsoleState, main : Int32,
                                   body_height : Int32) : Array(Backdrop::Line)
             return TodayView.render(state, main, body_height) if state.tab.today?
+            return CommitmentsView.render(state, main, body_height) if state.tab.commitments?
             return tab_placeholder_panel(state, main, body_height) unless state.tab.agent?
             return Transcript.render(state, main, body_height) if state.agents.empty?
             grid = Grid.new(main, body_height)
@@ -159,7 +161,7 @@ module Sebas
             case tab
             in .agent?       then ""
             in .today?       then " Today 视图归 #432"
-            in .commitments? then " Commitments 视图归 #433"
+            in .commitments? then " Commitments 视图已落地（#433）"
             end
           end
 

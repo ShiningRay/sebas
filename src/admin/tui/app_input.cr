@@ -163,6 +163,15 @@ module Sebas
           when :refresh_today
             refresh_today(pump, state, force: true)
             true
+          when :refresh_commitments
+            refresh_commitments(pump, state, force: true)
+            true
+          when :open_commitment
+            open_commitment(pump, state)
+            true
+          when :apply_filter
+            state.apply_filter
+            true
           when :approve
             decide_approval(pump, state, true)
             true
