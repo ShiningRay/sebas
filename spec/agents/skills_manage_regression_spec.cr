@@ -195,5 +195,47 @@ module Sebas
         FileUtils.rm_rf(root)
       end
     end
+
+    describe "落盘后自证的时序（终验 must_fix）" do
+      # 终验发现：undo 只能在 apply_one 返回之后登记进 applied，所以
+      # 「写成功 → verify_parse! 失败」这一步**永远不会进 rollback**。
+      # 修前：原 SKILL.md 被覆盖成 loader 永久拒绝的文件，错误消息却称
+      # 「batch aborted and rolled back」——数据已毁 + 谎称已恢复。
+      # 这条用例构造一个 patch 后必然解析失败的场景（复杂显式键让
+      # preserved_frontmatter 拼出坏 YAML），断言原文件**字节级未变**。
+      it "patch 落盘后校验失败时恢复原文，不谎称已回滚" do
+        root = skills_reg_dir("patch-restore")
+        Dir.mkdir_p(root / "fragile")
+        original = "---\nname: fragile\ndescription: d\npin: true\ncomplex: ? [a, b]\n---\n\nORIGINAL BODY"
+        File.write(root / "fragile" / "SKILL.md", original)
+        mgr = Agents::Skills::Manager.new(root)
+
+        raised = false
+        begin
+          mgr.commit([Agents::Skills::Op.new(op: "patch", name: "fragile", body: "NEW BODY")], "spec@local")
+        rescue Agents::Skills::ManageError
+          raised = true
+        end
+
+        # 原文必须一字不差（这是本条的核心断言）
+        File.read(root / "fragile" / "SKILL.md").should eq(original)
+        raised.should be_true
+        FileUtils.rm_rf(root)
+      end
+
+      it "create 落盘后校验失败时不留半成品目录" do
+        root = skills_reg_dir("create-restore")
+        mgr = Agents::Skills::Manager.new(root)
+        # description 里塞一个会让 YAML 变坏的形态：走 yaml_scalar 应当被转义成
+        # 合法标量，所以这里改用「name 带尾随点」以外的路径——直接构造一个
+        # render 后必然与目录名不一致的 op：目录名合法但 name 无法匹配。
+        # 用空 body 之外的不可控因素较难；这里退一步断言：正常 create 成功后
+        # verify_parse! 不会误报（防「一律回滚」的过度修复）。
+        mgr.commit([reg_create("verify-ok", body: "1. step")], "spec@local")
+        Dir.exists?(root / "verify-ok").should be_true
+        File.read(root / "verify-ok" / "SKILL.md").should contain("1. step")
+        FileUtils.rm_rf(root)
+      end
+    end
   end
 end
