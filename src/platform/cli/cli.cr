@@ -6,6 +6,7 @@ require "../config/env"
 require "../../agents/pool"
 require "../../admin/tui/app"
 require "../../routing/binding"
+require "./tui_bindings"
 
 module Sebas
   module Platform
@@ -126,35 +127,48 @@ module Sebas
           return 1
         end
 
-        # 一键启动要落到一个可输入的空会话：用配置里的 tui binding 反解 agent，
-        # 拼出 session_key 交给 TUI 侧 `sessions.ensure` 预登记。没有 binding 时
-        # 明确报错并给出示例（提案 §2「零 binding 不静默失败」）。
+        # 一键启动要落到一个可输入的空会话（#571 零 binding 默认化）：
+        # 缺省 agent 由 TuiBindings 单点解析（显式 binding > main > 唯一 agent），
+        # 多 agent 且无 main 时报错列出候选与 `--agent` 用法，不静默挑一个。
         peer =
           begin
-            arg_value(args, "--peer") || "operator"
+            arg_value(args, "--peer") || TuiBindings::DEFAULT_PEER
           rescue ex : ArgumentError
             Log.error { ex.message.to_s }
             return 1
           end
-        rules = config.bindings.map do |binding|
-          Routing::BindingRule.new(binding.channel, binding.account || "*", binding.peer || "*", binding.agent)
-        end
-        agent = Routing::Table.resolve(rules, "tui", "local", peer)
-        if agent.nil?
+        only_agent =
+          begin
+            arg_value(args, "--agent")
+          rescue ex : ArgumentError
+            Log.error { ex.message.to_s }
+            return 1
+          end
+        if only_agent && !config.agents.has_key?(only_agent)
           Log.error do
-            "no tui binding for peer #{peer} in #{ctx.config_path}; " \
-            "add `bindings: [{ channel: tui, account: local, peer: #{peer}, agent: <agent> }]`"
+            "unknown agent: #{only_agent}; configured agents: #{config.agents.keys.sort!.join(", ")}"
           end
           return 1
         end
 
-        session_key = ::Sebas::Agents.session_key(agent, "local", "tui", peer)
+        agent =
+          begin
+            only_agent || TuiBindings.resolve(config, peer)
+          rescue ex : TuiBindings::ResolveError
+            Log.error { ex.message.to_s }
+            return 1
+          end
+
+        session_key = ::Sebas::Agents.session_key(agent, TuiBindings::ACCOUNT, TuiBindings::CHANNEL, peer)
+        # 多 agent 预登记：全部配置 agent 各登记一条 TUI 会话（--agent 时只登记该条）；
+        # App 侧再用 `agents.list` 求交，已归档/消失的 agent 只降级该条。
+        session_keys = TuiBindings.session_keys(config, peer, only_agent)
         # discovery 文件存在 ≠ gateway 可达：进程被强杀后文件会残留，此时连不上有
         # 两种表现（端口无人监听 → Socket::ConnectError；文件被截断/旧格式 → KeyError
         # 或 JSON 解析错误）。两种都要降级成可操作提示，不能把 Crystal 堆栈抛给用户。
         begin
           ::Sebas::Admin::TUI::App.run(discovery_path.to_s, stdin: stdin, stdout: stdout,
-            session_key: session_key)
+            session_key: session_key, session_keys: session_keys)
         rescue ex : ::Socket::ConnectError | ::KeyError | ::JSON::ParseException
           Log.error do
             "gateway not reachable at #{discovery_path}: #{ex.message}; start `sebas gateway` first"
@@ -257,7 +271,7 @@ module Sebas
         puts "  sebas version                       Show version"
         puts "  sebas gateway [--config config.yaml] [--env-file PATH | --no-env-file]"
         puts "                                      Run the resident gateway (-c is an alias)"
-        puts "  sebas tui [--config config.yaml] [--peer <peer>]  Open the conversational TUI (peer defaults to operator)"
+        puts "  sebas tui [--config config.yaml] [--peer <peer>] [--agent <id>]  Open the conversational TUI"
         puts "  sebas plugin <subcommand>           Plugin lifecycle (help: sebas plugin)"
         puts "  sebas crashwrite <store-path>       Crash-drill writer (test aid)"
         puts

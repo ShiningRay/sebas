@@ -1,5 +1,6 @@
 require "json"
 require "./gateway_dispatch"
+require "./tui_bindings"
 require "../../channels/tui/bridge"
 require "../../agents/agent_admin"
 require "../../log"
@@ -62,8 +63,11 @@ module Sebas
           parts = tui_session_parts(session_key)
           raise ::Sebas::Platform::Store::StoreError.new("tui.input requires the selected tui session") if parts.nil? || parts[1] != peer
           agent = parts[0]
-          resolved = ::Sebas::Routing::Table.resolve(@rules, TUI_CHANNEL, TUI_ACCOUNT, peer)
-          raise ::Sebas::Platform::Store::StoreError.new("tui.input requires the selected tui session") unless resolved == agent
+          # 零 binding 默认化（#571）：agent 属于当前配置即可受理；显式 binding
+          # 存在时仍须一致（热换期间防误投）。判定只在 TuiBindings 一处实现。
+          unless TuiBindings.accepts?(@config, peer, agent)
+            raise ::Sebas::Platform::Store::StoreError.new("tui.input requires the selected tui session")
+          end
 
           event_id = "tui:#{peer}:#{client_submission_id}"
           created = @store.create_tui_submission(peer, client_submission_id, session_key, content, event_id)
@@ -98,8 +102,9 @@ module Sebas
           raise ::Sebas::Platform::Store::StoreError.new("sessions.ensure requires a tui session") if parts.nil?
           agent = parts[0]
           peer = parts[1]
-          resolved = ::Sebas::Routing::Table.resolve(@rules, TUI_CHANNEL, TUI_ACCOUNT, peer)
-          raise ::Sebas::Platform::Store::StoreError.new("sessions.ensure requires a tui session") unless resolved == agent
+          unless TuiBindings.accepts?(@config, peer, agent)
+            raise ::Sebas::Platform::Store::StoreError.new("sessions.ensure requires a tui session")
+          end
           raise ::Sebas::Platform::Store::StoreError.new("session is archived") if @lifecycle_store.archived?(session_key)
           @lifecycle_store.touch(session_key, agent, "user")
           ::JSON::Any.new({
@@ -191,16 +196,10 @@ module Sebas
           Log.warn(exception: ex) { "tui submission cannot be marked recovery_required (event=#{submission.event_id})" }
         end
 
-        # 装配 TUI 适配器（spawn_adapters / apply_config 共用）。零 binding 时
-        # 明确报错并给配置示例——不静默起一个永远入站不了的 TUI（提案 §2）。
+        # 装配 TUI 适配器（spawn_adapters / apply_config 共用）。#571 起默认装配：
+        # 本地渠道无网络、无凭据，不声明 `channels.tui` 也注册适配器，缺省 agent
+        # 由 TuiBindings 解析；显式 `channels.tui` 声明仍合法且行为不变。
         private def register_tui_adapter(config : Config::Config = @config) : Nil
-          unless config.bindings.any? { |binding| binding.channel == TUI_CHANNEL }
-            Log.error do
-              "tui channel configured without any binding: tui.input will be rejected. " \
-              "Add e.g. `bindings: [{ channel: tui, account: local, peer: \"operator\", agent: main }]`"
-            end
-            return
-          end
           adapter = Channels::Tui::TuiChannelAdapter.new(TUI_ACCOUNT,
             ->(peer : String, content : String, event_id : String?) {
               @ipc.tap.publish(::Sebas::Admin::IPC.event_line("tui.output", {
@@ -213,13 +212,15 @@ module Sebas
         end
 
         # 热更新：账号增删覆盖 tui（与 telegram 同型——适配器状态全在配置里）
-        private def reapply_tui_accounts(config : Config::Config) : Nil
+        # 热更新：账号增删覆盖 tui（与其它渠道同型——适配器状态全在配置里）。
+        # #571 默认装配：显式账号被删光也保留缺省 local 适配器（本地渠道恒可用），
+        # register 按 (channel, account) 覆盖，重复调用幂等。
+        private def reapply_tui_accounts(config : Config::Config = @config) : Nil
           old_ids = @config.channels.tui.try(&.accounts.map(&.id)) || [] of String
           new_ids = config.channels.tui.try(&.accounts.map(&.id)) || [] of String
           (old_ids - new_ids).each do |removed|
             @channels.remove(TUI_CHANNEL, removed)
           end
-          return if new_ids.empty?
           register_tui_adapter(config)
         end
 
