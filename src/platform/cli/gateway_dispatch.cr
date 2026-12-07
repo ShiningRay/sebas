@@ -4,10 +4,19 @@
 # handle_fork_command（IPC fork 触发面，#49 迁入——同为入站触发接线）。
 # 本 module 由 Gateway include，方法直接访问宿主的 @store/@scheduling/@rules/
 # @config 实例变量——拆分只改代码组织，不改行为（issue #163 验收②）。
+#
+# 技能库装配（M7.4-WP1 #447）在 GatewaySkills（gateway_skills.cr）：本文件只调
+# turn_system_prompt / fork_skills_text，保持 400 行体量纪律。
+require "./gateway_skills"
+
 module Sebas
   module Platform
     module CLI
       module GatewayDispatch
+        # 技能库根目录覆盖（M7.4-WP1，#447）：默认 nil = 由 GatewaySkills 的
+        # resolve_skills_root 按契约解析 `<SEBAS_HOME>/skills/`；显式赋值只用于
+        # 测试或绕开 SEBAS_HOME（见 use_default_skills_root）。
+        property skills_root : Path? = nil
         # 词法作用域提示：module 内 Log 按定义处解析，看不到 Gateway 类的
         # Log 常量——须显式声明同源 logger，保迁移后 admission/批次/消费日志
         # 仍挂 sebas.gateway 来源（CodeRabbit PRRT_kwDOVzNPQM66vjmM）。
@@ -187,7 +196,8 @@ module Sebas
             -> { @providers.for_agent("main") { @provider_factory.call(main_agent, nil) } },
             approvals: @approvals, lifecycle: @lifecycle_store)
           results = executor.run(
-            "cli-fork", parent_session, "main", "", "", input, parent_allow
+            "cli-fork", parent_session, "main", "", fork_skills_text(main_agent, input.role), input,
+            parent_allow
           )
           grant = executor.last_grant
           JSON.parse({
