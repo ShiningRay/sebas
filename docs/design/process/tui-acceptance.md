@@ -3,7 +3,11 @@
 > 入口：`sebas tui --config <配置路径> [--peer <peer>]`（M6.5-WP7 #270 接线）。
 > 子命令按配置里的 `bindings` 解析出 `agent`，拼出 `agent:<agent>:local:tui:<peer>`
 > 后交 `App` 的 `sessions.ensure` 预登记，因此首次启动就有可选中、可编辑的空会话。
-> 实现位置：`src/admin/tui/`（`app.cr` / `console_state.cr` / `render.cr` / `keys.cr` / `terminal.cr`），
+> 实现位置：`src/admin/tui/`——`app.cr` / `console_state.cr` / `render.cr`（渲染门面，转 `widget/`），
+> `backdrop/`（termisu 适配：`screen.cr` / `terminal_screen.cr` / `io_renderer.cr` / `key*` / `line.cr` / `canvas.cr`），
+> `widget/`（`layout` / `chrome` / `session_list` / `transcript` / `input_box` / `status_bar` / `tab_bar` /
+> `approval_card` / `markdown` / `highlight` / `text` / `box` / `composer`）。
+> 旧 `keys.cr` / `terminal.cr` / `terminal_windows.cr` 已在 M7.8-WP1（#580）删除；
 > 子命令在 `src/platform/cli/cli.cr#run_tui`。
 
 ## 准备

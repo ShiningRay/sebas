@@ -37,6 +37,7 @@ M7: WP0-1 → WP1-1 → WP1-2 → WP2-1
     M7.4: WP1 → WP2 → {WP3, WP4} → WP5 → M7.2-WP1（发版）
     M7.5: WP1 → WP2 → WP3 → WP4 → WP5 → M7.2-WP1（发版）
     M7.6: WP0 → WP1 → {WP2, WP3} → WP4 → M7.2-WP1（发版）
+    M7.8: WP1 → WP2 → {WP3, WP4} → WP6；WP5 ← {WP1, WP2} → WP6 → M7.2-WP1（发版）
     外部前置：#411 → M7.3-WP1；#268 → M7.3-WP2；#413 → M7.3-WP3；#447 → M7.5-WP2；#429 → M7.5-WP3；#430/#268 → M7.5-WP4
 M8: WP0-1 → WP1-1 → {WP1-2, WP1-4, WP1-5}；WP1-2 → WP1-3；{WP1-2, WP1-4, WP1-5} → WP2-1 → WP2-2
     M8.3: WP1 → WP2 → {WP3, WP4 → WP5} → WP6 → WP7 → WP8 → WP9 → WP2-2（发版）

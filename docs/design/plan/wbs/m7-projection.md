@@ -1,12 +1,13 @@
-# development-plan M7 · 受控投影、撤销审计、TUI Agent、Skill 沉淀、运行指标与网页工具（31–50.5 pd）
+# development-plan M7 · 受控投影、撤销审计、TUI Agent、Skill 沉淀、运行指标与网页工具（39.5–64.5 pd）
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md) ｜ 上一节：[M6](m6-calendar-mirror.md) ｜ 下一节：[B](../schedule/README.md)
 
-### M7 · 受控投影、撤销审计、TUI Agent、Skill 沉淀、运行指标与网页工具——估时合计 31–50.5 pd（v0.5.0）
+### M7 · 受控投影、撤销审计、TUI Agent、Skill 沉淀、运行指标与网页工具——估时合计 39.5–64.5 pd（v0.5.0）
 
-> 依据：[proposals/commitments-calendar-integration.md](../../proposals/commitments-calendar-integration.md) §6.1 接入深度 3、§6.4、§9 首闭环第 6 条；[proposals/tui-agent-view.md](../../proposals/tui-agent-view.md) §3–§4、§9（M7.3，#417）；[skill-sedimentation.md](../../proposals/skill-sedimentation.md) §4–§10（M7.4，#441）；[tui-runtime-metrics.md](../../proposals/tui-runtime-metrics.md) §4–§12（M7.5，#449）；[web-search-fetch.md](../../proposals/web-search-fetch.md) §5–§15（M7.6，#458）。
-> 期定位：向**独立 Sebas 日历**（或用户指定目标）写 WorkSession/截止标记，可整体启停、可审计、可整批撤销；不接管外部对象所有权；TUI 以 Agent 为主轴，提供 Agent / Today / Commitments 三 Tab 并展示运行指标；建立 skill 沉淀闭环；提供本地优先的网页搜索与正文抓取。
-> 期门禁：调度四条全绿 + **真机写→撤销 round-trip 实测**（E.1#11 就绪时；未就绪按 B.3 第 6 条降级为回放就绪 + 产品面标注，不发 v0.5.0）+ fail-closed 实测 + M7.3 六包 + M7.4 五包 + M7.5 五包 + M7.6 五包端到端验收。
+> 依据：[proposals/commitments-calendar-integration.md](../../proposals/commitments-calendar-integration.md) §6.1 接入深度 3、§6.4、§9 首闭环第 6 条；[tui-agent-view.md](../../proposals/tui-agent-view.md) §3–§4、§9（M7.3，#417）；[skill-sedimentation.md](../../proposals/skill-sedimentation.md) §4–§10（M7.4，#441）。
+> 续：[tui-runtime-metrics.md](../../proposals/tui-runtime-metrics.md) §4–§12（M7.5，#449）；[web-search-fetch.md](../../proposals/web-search-fetch.md) §5–§15（M7.6，#458）；[tui-conversational-console.md](../../proposals/tui-conversational-console.md) §Desired outcome（M7.8，#579）。
+> 期定位：向**独立 Sebas 日历**（或用户指定目标）写 WorkSession/截止标记，可整体启停、可审计、可整批撤销；不接管外部对象所有权；TUI 以 Agent 为主轴，提供 Agent / Today / Commitments 三 Tab 并展示运行指标；TUI 渲染底座按 M7.8 重构（termisu + backdrop + widget）；建立 skill 沉淀闭环；提供本地优先的网页搜索与正文抓取。
+> 期门禁：调度四条全绿 + **真机写→撤销 round-trip 实测**（E.1#11 就绪时；未就绪按 B.3 第 6 条降级为回放就绪 + 产品面标注，不发 v0.5.0）+ fail-closed 实测 + M7.3 六包 + M7.4 五包 + M7.5 五包 + M7.6 五包 + M7.8 六包端到端验收。
 
 **M7.0-WP1 投影/撤销批次契约定稿**（1 pd）
 - 目标：写出去的每一笔都能整批收回。
@@ -38,8 +39,8 @@
 - 目标：期收口。
 - 范围：提案 §9 第 6 条验收（明确授权后写入、展示同步与撤销结果）；M7.3 六包、M7.4 五包、M7.5 五包与 M7.6 五包验收；`docs/design/review/m7-gate.md`；tag `v0.5.0`。
 - 交付物：m7-gate.md + tag。
-- 依赖：M7.1 门禁 + M7.3-WP6、M7.4-WP5、M7.5-WP5、M7.6-WP4 全部完成。
-- 验收：撤销与 fail-closed 实测留证；三 Tab 与 New Agent 向导端到端验收留证；skill 沉淀全链与审批/恢复路径留证；运行指标全链与重连对账留证；网页工具默认关闭、SSRF 拒绝与热更新留证；发版说明列明「不做全字段/全对象双向」。
+- 依赖：M7.1 门禁 + M7.3-WP6、M7.4-WP5、M7.5-WP5、M7.6-WP4、M7.8-WP6 全部完成。
+- 验收：撤销与 fail-closed 实测留证；三 Tab 与 New Agent 向导端到端验收留证；skill 沉淀全链与审批/恢复路径留证；运行指标全链与重连对账留证；网页工具默认关闭、SSRF 拒绝与热更新留证；TUI 渲染底座 21 条验收与八项特有验收留证（[m7-gate.md](../../review/m7-gate.md)）；发版说明列明「不做全字段/全对象双向」。
 - 风险：任一子期验收缺席即 No-Go。
 
 ### M7.3 TUI Agent 视图与团队管理——4–6.5 pd（2026-12-02 追加，#417）
@@ -226,3 +227,57 @@
 - 依赖：#482（M7.6-WP2）、#483（M7.6-WP3）。
 - 验收：默认关闭时两工具不可见；启用但白名单未放行被移除；热更新无需重启；真机覆盖本地 SearXNG ≥5 条结果、公开文章页正文不含脚本与导航、JS 空壳页返回警告不启浏览器、`127.0.0.1`/私网/元数据被拒且精确 allowlist 例外可用；三平台 spec、format、ameba、verify docs、check_docs 全绿；非目标零越界。
 - 风险：进 `default_registry` 会因 `tools.allow` 缺省 `["*"]` 变成默认全开，装配方式必须由 spec 锁死。
+
+### M7.8 TUI 渲染底座重构——8.5–14 pd（2026-12-07 追加，#579）
+
+> 依据：[tui-conversational-console.md](../../proposals/tui-conversational-console.md) §Desired outcome 1–9、§Suggested approach 1–4。Maintainer 裁决见 <https://github.com/ShiningRay/sebas/issues/572#issuecomment-7461098985>（Q1–Q6 全 A 案：引入 termisu 0.7.0、放弃 Crysterm、加薄 backdrop 适配层、宽度契约放宽为「不超过 N 列」、自写 IO 型 Renderer、markdown 走规则法）。M7 由 25 包 / 31–50.5 pd 扩为 31 包 / 39.5–64.5 pd。
+> 期定位：把现有自写渲染层换成 termisu 底座 + 自有 widget 层，补齐输入层（括号粘贴、鼠标、修饰键）、transcript markdown 渲染与承载性骨架，使 M7.3 三 Tab、M7.5 指标栏与 #511 进程分区可在同一底座上落地，而不重写这些卡的业务逻辑。
+> 依赖链：`#580 → #581 → {#582, #583} → #585`；`#584 ← {#580, #581} → #585`。
+
+**M7.8-WP1 termisu 落地与 backdrop 适配层**（2–3 pd，#580）
+- 目标：换底座而不换界面契约——渲染文本、键位语义、无头可测三条同时保住。
+- 范围：引入 `omarluq/termisu` v0.7.0（MIT、零传递依赖、无新增 C 库）；删除 `terminal.cr` / `terminal_windows.cr` / `keys.cr`（原始模式、备屏、尺寸、resize、输入解析交给 termisu，语义键位表保留）；新增 `src/admin/tui/backdrop/`（`Termisu::Renderer` 的 18 个 abstract def + Buffer/Cell 适配，termisu 类型不外泄到 widget 层）；宽度迁移为逐字素 `Termisu::UnicodeWidth.grapheme_width`；自写 IO 型 Renderer 作无头后端；R1（无 `TERM` 抛 `Termisu::Error`）与 R3（`size` 返回 `{0,0}`）兜底；`stty` 调用清零。
+- 交付物：backdrop 层、无头后端、宽度表与兜底 spec、ambiguous width 决策记录。
+- 依赖：无本期前置。
+- 验收：CJK/emoji/组合符/区域指示符/框线五类宽度逐字素对齐（整串传 `grapheme_width` 会饱和，须用 `display_width`）；同状态重绘零字节；退出后备屏还原且不清回滚；resize 走 `Event::Resize` 不再每 tick 跑 `stty`；无 `TERM`、`TERM=dumb`、`{0,0}` 三种环境都不崩且不产生 0 宽渲染；三平台 spec/format/ameba/`make release` 全绿。
+- 风险：termisu 固定 `AMBIGUOUS_WIDTH = 1u8`，CJK ambiguous-wide 终端下框线字形可能错位——记录为已知限制而非沉默放过。
+
+**M7.8-WP2 widget 层拆分与语义配色**（2–3 pd，#581）
+- 目标：把 `render.cr` 从「整帧手拼」拆成可独立断言的 widget，并让配色可整体关闭。
+- 范围：拆 `Layout` / `SessionList` / `Transcript` / `InputBox` / `StatusDialog` / `StatusBar` / `TabBar`；`Render.lines` 保持纯函数返回逻辑行（ANSI 与差分仍留在 backdrop）；用边框/内边距规范取代 `overlay_text`/`overlay_row` 的按列切片；审批卡片改 widget；语义色（border/selected/readonly/approval/error/muted/accent）可开关，非 TTY 与 `TERM=dumb` 下自动关色；左栏由 24 列硬编码改为自适应并重定最小可用宽度。
+- 交付物：widget 层七个模块、审批卡片 widget、配色开关、行数对照与窄宽渲染记录。
+- 依赖：M7.8-WP1。
+- 验收：`Render.lines` 纯度与既有文本断言不变（会话名、transcript 行、`> ` 提示、标题）；`render.cr` 不再出现 `overlay_text`/`overlay_row`；非 TTY 下输出零 SGR；窄宽不溢出；各 widget 文件三项体量口径（物理行/等效屏幕行/单行宽度 ≤ 400）全部达标；三平台门禁全绿。
+- 风险：配色关闭若只关「调色」而仍发 `\e[37m` 默认色，`零 SGR` 断言会假绿——关闭时须回落到 `Color.default`。
+
+**M7.8-WP3 transcript markdown 渲染与规则法高亮**（1.5–2.5 pd，#582）
+- 目标：agent 回复可读，且不为此引入 parser shard 或 tokenizer。
+- 范围：`Markdown.to_blocks` 纯函数（段落/标题/列表/围栏代码块，未解析语法的行按字面）；`Transcript` widget 样式渲染（标题去 `#`、粗斜体、列表缩进、代码块不折行以 `…` 截断并标记）；规则法高亮四类（关键字/字符串/注释/数字，未闭合引号按字面到行尾）；CJK/emoji/组合符折行按字素宽度；表格/任务列表/HTML/引用按字面。
+- 交付物：`markdown.cr`、`highlight.cr`、渲染与折行 spec。
+- 依赖：M7.8-WP2。
+- 验收：四类块渲染正确且有 ANSI 帧证据；四类高亮生效且关色后零 ANSI；未覆盖语法按字面显示；CJK/emoji/组合符混排折行不超宽且拼接回原文不变；`console_state.cr` 与 IPC 契约零改动；三平台门禁全绿。
+- 风险：块解析是启发式，须用单测固定行为，不以真实站点/模型输出作断言源。
+
+**M7.8-WP4 输入层：括号粘贴、鼠标与修饰键**（1.5–2.5 pd，#583）
+- 目标：丢掉「逐字节猜 CSI」的做法，让粘贴与鼠标在真实终端可用。
+- 范围：括号粘贴（`PasteStart/PasteEnd`，多行整体进输入框不逐行触发 Enter）；SGR 鼠标（左栏点选会话、滚轮翻 transcript、审批卡 `y`/`n`/`Esc` 可点）；完整键位表含 Ctrl/Alt/Shift 组合；移除 `first_final_index` 与「`0x0D`/`0x0A` 一律 Enter」之外的 CSI 推断，kitty 序列不得误判；既有键位语义全保留；无头路径仍只走 IO Renderer；E2E 用 `Termisu::Testing::Terminal` 单独脚本不进三平台矩阵。
+- 交付物：`key_decoder.cr`、SGR 鼠标解码、命中区接线、输入 spec 与 PTY 端到端脚本。
+- 依赖：M7.8-WP2。
+- 验收：多行粘贴只产生一次发送；粘贴后紧跟的回车按真实回车处理；鼠标点击与滚轮生效且审批卡可点；修饰键与 kitty 序列不误判且不吞后续按键；既有键位回归全绿；`first_final_index` 与 0x0D/0x0A 旁路两条路径已删除；三平台门禁全绿。
+- 风险：Windows 无 PTY，PTY 端到端只能在 POSIX CI 覆盖——须在文档写明判据边界，不以 spec 冒充真机。
+
+**M7.8-WP5 承载性验证与文档回写**（1–2 pd，#584）
+- 目标：证明三 Tab + 指标栏 + 进程分区能在同一底座同屏承载，且把该结论写进文档。
+- 范围：widget 层最小骨架实例（三 Tab 条、指标栏固定段位、`Processes` 折叠分区）；给出最小可用宽度数值与依据；依赖建议清单（给 #430–#434、#454 加前置边属依赖变更，须 Maintainer 裁决，裁决前只出清单不写边）；回写 `tui-conversational-console.md` §6.2 选型结论与 §7 两条被推翻的非目标、`tui-acceptance.md` resize 口径、`13-module-layout.md` 选型注记。
+- 交付物：`chrome.cr` 骨架与 spec、最小宽度结论、依赖建议清单、三份文档回写。
+- 依赖：M7.8-WP1、M7.8-WP2。
+- 验收：三类布局同屏承载附 ANSI 帧；最小可用宽度有数值与算式（48 列 = 左栏 18 + 分栏线 1 + Tab 条 29）；依赖建议清单覆盖 #430–#434 与 #454 且一条边未写（回读 `blocked_by` 证明）；三份文档已回写；`check_docs.rb` FAIL=0。
+- 风险：给既有卡加边会改变 active milestone 的 `next` 结果，越权写边等于私自改排期——必须先裁后写。
+
+**M7.8-WP6 端到端验收与证据入库**（0.5–1 pd，#585）
+- 目标：把 21 条验收与八项特有验收落成可复核的证据，并把 M7.8 写进排期与路线图。
+- 范围：按 `tui-acceptance.md` 21 条逐条实测记录；八项特有验收（静止零重绘、退出后 scrollback、无 TERM 与 TERM=dumb、`{0,0}` 兜底、多行粘贴单次发送、markdown 四类、鼠标、混排对齐）；三平台门禁与 `make release`；依赖树许可证核验（无 AGPL、`shard.yml` 仍 MIT）；回写 `m7-gate.md`、`plan/`、`14-roadmap.md`、`CHANGELOG.md`。
+- 交付物：`docs/design/review/m7-gate.md`（M7.8 小节）、排期与路线图同步、CHANGELOG 条目。
+- 依赖：M7.8-WP3、M7.8-WP4、M7.8-WP5。
+- 验收：21 条与八项均有判据（spec / e2e / 明确标未实测）；三平台门禁全绿；许可证核验结论可复现；`check_docs.rb` FAIL=0；CHANGELOG 条目以 `(#<PR号>)` 结尾。
+- 风险：Windows 无 TTY 使「真实终端手按」不可得，须如实标「未实测」并另立跟进项，不得以 spec 冒充。
