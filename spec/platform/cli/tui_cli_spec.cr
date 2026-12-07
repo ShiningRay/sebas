@@ -83,7 +83,8 @@ module Sebas
       end
 
       # 无头后端是差量渲染：断言必须基于回放出来的屏面，而不是字节流拼接
-      wait_for(15.seconds) { stdout.current.includes?("Sessions") }.should be_true
+      # 左栏自 #430 起是 Agent 列表，会话键在主区标题与对话流里
+      wait_for(15.seconds) { stdout.current.includes?("Agents") }.should be_true
       stdout.current.should contain(session)
       stdout.current.should contain("> ")
 
@@ -182,12 +183,11 @@ module Sebas
         exit_code.send(::Sebas::Platform::CLI.run_tui(["--config", config_path.to_s], stdin_reader, stdout))
       end
 
-      wait_for(15.seconds) { stdout.current.includes?("Active (3)") }.should be_true
-      # 左栏是短标签（agent/account/channel… 由 label_for 摘要），不是完整五段键。
+      # 左栏自 #430 起按 Agent 列（不再平铺 Session），三个 agent 都要在列表里
+      wait_for(15.seconds) { stdout.current.includes?("Agents") }.should be_true
+      wait_for(15.seconds) { stdout.current.includes?("zoe") }.should be_true
       panel = stdout.current
-      ["main/local/operator", "ops/local/operator", "zoe/local/operator"].each do |label|
-        panel.should contain(label)
-      end
+      ["main", "ops", "zoe"].each { |name| panel.should contain(name) }
 
       stdin_writer.print("q")
       stdin_writer.flush
@@ -241,11 +241,11 @@ module Sebas
         exit_code.send(::Sebas::Platform::CLI.run_tui(["--config", config_path.to_s, "--agent", "ops"], stdin_reader, stdout))
       end
 
-      wait_for(15.seconds) { stdout.current.includes?("Sessions") }.should be_true
-      wait_for(15.seconds) { stdout.current.includes?("ops/local/operator") }.should be_true
+      # 只打开了 ops 的会话：主区标题是 ops 的五段键，且没有 main 的会话
+      wait_for(15.seconds) { stdout.current.includes?("agent:ops:local:tui:operator") }.should be_true
       panel = stdout.current
-      panel.should contain("ops/local/operator")
-      panel.should_not contain("main/local/operator")
+      panel.should contain("agent:ops:local:tui:operator")
+      panel.should_not contain("agent:main:local:tui:operator")
 
       stdin_writer.print("q")
       stdin_writer.flush

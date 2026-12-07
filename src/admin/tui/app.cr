@@ -271,6 +271,38 @@ module Sebas
           entries.concat(list_sessions(pump, "active", "fork_child", SessionSection::Fork, "active"))
           entries.concat(list_sessions(pump, "archived", nil, SessionSection::Archived, "archived"))
           state.sessions = entries
+          refresh_agents(pump, state)
+        end
+
+        # 左栏 Agent 主数据（M7.3-WP2 #430）：`agents.list` 给身份，`sessions.list`
+        # 的 entries 只用来算聚合状态与最近活跃。两条查询互不阻塞失败：
+        # 任一失败都保留上一次的列表，不让左栏凭空清空。
+        private def refresh_agents(pump : Pump, state : ConsoleState) : Nil
+          agents = list_agents(pump)
+          return if agents.nil?
+          rows = session_rows(pump)
+          state.agents = AgentRoster.entries(agents, rows)
+        end
+
+        private def list_agents(pump : Pump) : Array(JSON::Any)?
+          response = pump.request("agents.list", timeout: QUERY_TIMEOUT)
+          response.try(&.["payload"]?).try(&.["agents"]?).try(&.as_a?)
+        end
+
+        # 全量会话行（含 archived）：聚合要用到 dormant/archived 才判得出 dormant 档
+        private def session_rows(pump : Pump) : Array(AgentSessionRow)
+          fields = {"status" => JSON::Any.new("*")} of String => JSON::Any
+          response = pump.request("sessions.list", fields, timeout: QUERY_TIMEOUT)
+          entries = response.try(&.["payload"]?).try(&.["entries"]?).try(&.as_a?)
+          return [] of AgentSessionRow if entries.nil?
+          entries.compact_map do |value|
+            hash = value.as_h?
+            next if hash.nil?
+            agent_id = hash["agent_id"]?.try(&.as_s?)
+            next if agent_id.nil?
+            AgentSessionRow.new(agent_id, hash["status"]?.try(&.as_s?) || "",
+              hash["last_active_at"]?.try(&.as_s?) || "")
+          end
         end
 
         private def list_sessions(pump : Pump, status : String, kind : String?,
@@ -563,26 +595,58 @@ module Sebas
           :none
         end
 
+        # 三 Tab 循环（#430）：只动顶层 tab，各 Tab 内部状态与草稿都留在 state 里
+        private def cycle_tab(state : ConsoleState) : Symbol
+          state.cycle_tab
+          state.status = "Tab：#{state.tab.title}（Ctrl-T 切换）"
+          :none
+        end
+
+        # 预设入口（#430）：New Agent 向导归 WP6，这里只提示，不假装能建
+        private def show_ctrl_n_hint(state : ConsoleState) : Symbol
+          state.status = "New Agent 向导待 #454 落地"
+          :none
+        end
+
         private def handle_view_key(kind : Backdrop::Key, state : ConsoleState) : Symbol
           case kind
-          when Backdrop::Key::Up       then state.move_selection(-1)
-          when Backdrop::Key::Down     then state.move_selection(1)
-          when Backdrop::Key::PageUp   then state.scroll_by(PAGE_LINES)
-          when Backdrop::Key::PageDown then state.scroll_by(-PAGE_LINES)
-          when Backdrop::Key::Tab      then state.toggle_list
-          when Backdrop::Key::CtrlE    then state.toggle_events
-          when Backdrop::Key::CtrlA
-            state.toggle_archived
-            state.ensure_visible_selection
-            state.status = state.archived_collapsed? ? "归档分区已折叠" : "归档分区已展开"
-            return :none
-          when Backdrop::Key::CtrlP
-            return jump_upstream(state)
+          when Backdrop::Key::Up, Backdrop::Key::Down
+            move_cursor(state, kind.up? ? -1 : 1)
+            :switch_session
+          when Backdrop::Key::PageUp, Backdrop::Key::PageDown
+            state.scroll_by(kind.page_up? ? PAGE_LINES : -PAGE_LINES)
+            :none
+          when Backdrop::Key::Tab
+            state.toggle_list
+            :none
+          when Backdrop::Key::CtrlE
+            state.toggle_events
+            :none
+          when Backdrop::Key::CtrlT then cycle_tab(state)
+          when Backdrop::Key::CtrlA then toggle_archived(state)
+          when Backdrop::Key::CtrlN then show_ctrl_n_hint(state)
+          when Backdrop::Key::CtrlP then jump_upstream(state)
+          else                           :none
           end
-          case kind
-          when Backdrop::Key::Up, Backdrop::Key::Down then :switch_session
-          else                                             :none
+        end
+
+        private def toggle_archived(state : ConsoleState) : Symbol
+          state.toggle_archived
+          state.ensure_visible_selection
+          state.status = state.archived_collapsed? ? "归档分区已折叠" : "归档分区已展开"
+          :none
+        end
+
+        # ↑↓ 在左栏移动：Agent Tab 走 Agent 列表，其余 Tab 走会话列表（#430）
+        private def move_cursor(state : ConsoleState, delta : Int32) : Nil
+          if state.tab.agent?
+            state.move_agent(delta)
+            if agent = state.selected_agent
+              state.status = "Agent：#{agent.agent_id}（#{agent.status.label}）"
+            end
+            return
           end
+          state.move_selection(delta)
         end
 
         # Ctrl-P（#413）：分身的父会话键没有暴露给客户端，

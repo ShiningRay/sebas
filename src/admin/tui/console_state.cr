@@ -1,4 +1,5 @@
 require "json"
+require "./agent_roster"
 
 # TUI 对话界面的状态模型（M6.5-WP5 #268）：
 # 与终端解耦的纯逻辑——会话列表/选中项、对话流缓冲与游标对账、输入行编辑。
@@ -43,6 +44,30 @@ module Sebas
         Ignored
       end
 
+      # 顶层三 Tab（M7.3-WP2 #430）：Ctrl-T 循环。各 Tab 内部状态独立，
+      # 切走再切回不重建——状态都挂在同一个 ConsoleState 上。
+      enum ConsoleTab
+        Agent
+        Today
+        Commitments
+
+        def title : String
+          case self
+          in .agent?       then "Agent"
+          in .today?       then "Today"
+          in .commitments? then "Commitments"
+          end
+        end
+
+        def next_tab : ConsoleTab
+          case self
+          in .agent?       then ConsoleTab::Today
+          in .today?       then ConsoleTab::Commitments
+          in .commitments? then ConsoleTab::Agent
+          end
+        end
+      end
+
       class ConsoleState
         MAX_ENTRIES = 2000
 
@@ -59,6 +84,12 @@ module Sebas
         getter scroll = 0
         # 左栏是否隐藏（Tab 切换）
         getter? list_hidden = false
+        # 左栏 Agent 主数据（M7.3-WP2 #430）：由 `agents.list` + `sessions.list`
+        # 聚合而来，已按契约 §3.2 排好序
+        getter agents = [] of AgentEntry
+        getter selected_agent_id : String?
+        # 顶层当前 Tab（Ctrl-T 循环）
+        getter tab = ConsoleTab::Agent
         # 待决策审批卡片（按 deadline 升序）与当前焦点
         getter approvals = [] of ApprovalCard
         getter approval_index = 0
@@ -173,6 +204,49 @@ module Sebas
 
         def toggle_list : Nil
           @list_hidden = !@list_hidden
+        end
+
+        # ---- Agent 左栏与三 Tab（M7.3-WP2 #430） ----
+
+        # 左栏刷新：保持选中 agent 不跳，选中项消失时落到第一条。
+        def agents=(list : Array(AgentEntry)) : Nil
+          @agents = list
+          return if @selected_agent_id.try { |id| @agents.any? { |entry| entry.agent_id == id } }
+          @selected_agent_id = @agents.first?.try(&.agent_id)
+        end
+
+        def selected_agent : AgentEntry?
+          id = @selected_agent_id
+          return if id.nil?
+          @agents.find { |entry| entry.agent_id == id }
+        end
+
+        def selected_agent_index : Int32?
+          id = @selected_agent_id
+          return if id.nil?
+          @agents.index { |entry| entry.agent_id == id }
+        end
+
+        def select_agent(agent_id : String) : Bool
+          return false unless @agents.any? { |entry| entry.agent_id == agent_id }
+          @selected_agent_id = agent_id
+          true
+        end
+
+        def move_agent(delta : Int32) : Nil
+          return if @agents.empty?
+          index = selected_agent_index || 0
+          target = (index + delta).clamp(0, @agents.size - 1)
+          @selected_agent_id = @agents[target].agent_id
+        end
+
+        # Ctrl-T：Agent → Today → Commitments → Agent
+        def cycle_tab : Nil
+          @tab = @tab.next_tab
+        end
+
+        def select_tab(tab : ConsoleTab) : Nil
+          @tab = tab
         end
 
         # 选中项索引（渲染高亮用）；未选中返回 nil

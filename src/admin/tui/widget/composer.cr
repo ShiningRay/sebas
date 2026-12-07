@@ -1,6 +1,9 @@
 require "./box"
 require "./layout"
+require "./agent_list"
+require "./content_rect"
 require "./session_list"
+require "./tab_bar"
 require "./transcript"
 require "./input_box"
 require "./status_bar"
@@ -37,7 +40,8 @@ module Sebas
             body_height = Layout.body_height(total_height)
 
             draw_header(grid, state, sidebar, total_width)
-            draw_body(grid, state, sidebar, main, body_height)
+            draw_tab_bar(grid, state, total_width)
+            draw_body(grid, state, sidebar, main, body_height, Layout::HEADER_HEIGHT)
             draw_input(grid, state, total_width, body_height)
             draw_status(grid, state, total_width, total_height)
             overlay_modal(grid, state, sidebar, main)
@@ -69,22 +73,68 @@ module Sebas
               Backdrop::Tone::Border)
           end
 
+          # 三 Tab 骨架（M7.3-WP2 #430）：Ctrl-T 循环，占第 1 行。
+          # 帧首两行固定（标题 + Tab 栏），窄到放不下时这一行留空，
+          # 不做「正文上移」——行号是鼠标命中与光标定位的共同口径。
+          private def draw_tab_bar(grid : Grid, state : ConsoleState, width : Int32) : Nil
+            return if width < TAB_STRIP_WIDTH
+            items = ConsoleTab.values.map do |tab|
+              TabBar::Item.new(tab.title, nil, tab == state.tab)
+            end
+            line = TabBar.render(items, width).first?
+            grid.put(0, 1, line.text, Backdrop::Tone::Muted) if line
+          end
+
+          # 放 Tab 栏的最小宽度（三段标签 + 分隔符）
+          TAB_STRIP_WIDTH = 40
+
           private def draw_body(grid : Grid, state : ConsoleState,
-                                sidebar : Int32, main : Int32, body_height : Int32) : Nil
+                                sidebar : Int32, main : Int32, body_height : Int32,
+                                top : Int32) : Nil
             if sidebar > 0
-              left_rows = SessionList.render(state, sidebar, body_height)
+              left_rows = left_panel(state, sidebar, body_height)
               left_rows.each_with_index do |line, index|
                 break if index >= body_height
-                apply_spans(grid, line, 0, 1 + index)
+                apply_spans(grid, line, 0, top + index)
               end
-              (1..body_height).each do |index|
+              (top...(top + body_height)).each do |index|
                 grid.put(sidebar, index, Glyph::GUTTER, Backdrop::Tone::Border)
               end
             end
-            right_rows = Transcript.render(state, main, body_height)
+            right_rows = right_panel(state, main, body_height)
             right_rows.each_with_index do |line, index|
               break if index >= body_height
-              apply_spans(grid, line, sidebar > 0 ? sidebar + 1 : 0, 1 + index)
+              apply_spans(grid, line, sidebar > 0 ? sidebar + 1 : 0, top + index)
+            end
+          end
+
+          # 左栏：Agent Tab 列 Agent（#430），其余 Tab 列会话（Today/Commitments
+          # 的专属左栏归后续卡）。选中态沿用同一份 ConsoleState。
+          #
+          # `agents.list` 还没回来（或网关拒绝该命令）时退回会话列表：
+          # 此时没有可信的 Agent 主数据，画一张空左栏只会让人以为配置没了。
+          private def left_panel(state : ConsoleState, sidebar : Int32,
+                                 body_height : Int32) : Array(Backdrop::Line)
+            if state.tab.agent? && !state.agents.empty?
+              return AgentList.render(state, sidebar, body_height)
+            end
+            SessionList.render(state, sidebar, body_height)
+          end
+
+          # 主区：Agent Tab 显示当前 Agent 的会话与对话流；其余 Tab 显示占位页。
+          private def right_panel(state : ConsoleState, main : Int32,
+                                  body_height : Int32) : Array(Backdrop::Line)
+            return Transcript.render(state, main, body_height) if state.tab.agent?
+            grid = Grid.new(main, body_height)
+            grid.put(0, 0, Text.truncate(tab_placeholder(state.tab), main), Backdrop::Tone::Muted)
+            grid.rich_lines
+          end
+
+          private def tab_placeholder(tab : ConsoleTab) : String
+            case tab
+            in .agent?       then ""
+            in .today?       then " Today 视图归 #431"
+            in .commitments? then " Commitments 视图归 #432"
             end
           end
 
@@ -92,7 +142,7 @@ module Sebas
                                  width : Int32, body_height : Int32) : Nil
             rows = InputBox.render(state, width)
             rows.each_with_index do |line, index|
-              row = 1 + body_height + index
+              row = Layout::HEADER_HEIGHT + body_height + index
               break if row >= grid.height - 1
               apply_spans(grid, line, 0, row)
             end
