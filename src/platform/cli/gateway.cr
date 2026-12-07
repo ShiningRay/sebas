@@ -64,6 +64,7 @@ module Sebas
     module CLI
       class Gateway
         include GatewayDispatch
+        include GatewaySkills # 技能库装配（M7.4-WP1 #447）
         include GatewayTelegram
         include GatewaySteer
         include GatewayControl
@@ -115,6 +116,7 @@ module Sebas
                        &original_factory : Config::AgentConfig, String? -> Providers::Provider)
           @config_path = config_path
           @data_dir = Path[data_dir]
+          @skills_root = resolve_skills_root # 技能库根（M7.4-WP1 #447）：见 GatewayDispatch#resolve_skills_root
           @store = Store::Store.new(@data_dir / "sebas.db")
           @lifecycle_store = Sessions::Lifecycle::Store.new(@store, @data_dir)
           @vault = Keys::EncryptedFileVault.open(@data_dir / "secrets.vault", platform_keyring)
@@ -353,12 +355,11 @@ module Sebas
           executor = Tools::Executor.new(registry, @channels, hook_bus) # 工具域注入（M3-WP5 #17）
           provider = @providers.for_agent(agent_name) { @provider_factory.call(agent, nil) }
 
-          # 工具协议说明（M4.3-WP1 CodeRabbit）：模型必须知道可用工具与调用
-          # 协议才能发起调用——首条 system 消息注入清单（registry.describe）
-          # 与 fenced JSON 调用格式示例；前台会话追加转介建议（M4.3-WP3）。
-          system_text = tool_protocol_prompt(registry)
-          system_text += "\n\n" + ::Sebas::Agents::Reception.referral_prompt if front_desk
-          messages = [Providers::Message.new("system", system_text)] + history
+          # 工具协议 + 技能面（M4.3-WP1 / M7.4-WP1 #447）：组装细节见
+          # GatewayDispatch#turn_system_prompt——技能正文按 Agent allowlist
+          # 注入同一条 system 消息。
+          messages = [Providers::Message.new("system",
+            turn_system_prompt(registry, agent_name, agent, front_desk))] + history
 
           # steer drain 回调（M4.5-WP4）：固定顺序「工具结果落库 → drain →
           # 下一次模型调用」的轮边界唯一注入点
