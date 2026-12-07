@@ -27,7 +27,11 @@ module Sebas
 
       # role（M4.4-WP2 角色卡挂点）：frontmatter `role:` 声明该技能适用的
       # fork 角色名——fork role 参数与之匹配时该技能优先注入（角色卡）。
-      record Skill, name : String, description : String, instructions : String, path : String, role : String? = nil
+      # locked（M7.4-WP2 #445，契约 §9）：frontmatter `lock: true` 表示该技能
+      # 对所有 Agent 写路径生效的锁定——manage 的任何写（含 archive）一律拒绝。
+      # pin（§8，WP4 治理）只影响自动归档，不阻止显式编辑，两者语义不同。
+      record Skill, name : String, description : String, instructions : String, path : String, role : String? = nil,
+        locked : Bool = false
       record LoadedSkill, skill : Skill?
       record SkillError, path : String, message : String
 
@@ -114,7 +118,7 @@ module Sebas
         if error = size_error(path)
           return error
         end
-        name, description, instructions, role = split_frontmatter(raw)
+        name, description, instructions, role, locked = split_frontmatter(raw)
         return SkillError.new(path.to_s, "frontmatter missing or name empty") if name.nil? || name.strip.empty?
 
         name = name.strip
@@ -130,7 +134,7 @@ module Sebas
         body = instructions.strip
         return SkillError.new(path.to_s, "body is empty") if body.empty?
 
-        Skill.new(name, description.strip, body, path.to_s, role)
+        Skill.new(name, description.strip, body, path.to_s, role, locked)
       rescue ex : YAML::ParseException | InvalidFrontmatter
         SkillError.new(path.to_s, "frontmatter is not valid YAML: #{ex.message}")
       rescue ex : ::Exception
@@ -141,10 +145,10 @@ module Sebas
       # 「无 frontmatter」，于是坏 YAML 与「没写 frontmatter」无法区分，
       # 两者都只在 name 检查处兜到同一条含糊错误。现在坏 YAML 上抛，
       # 由 parse 转成可读 SkillError（契约 §4.2）。
-      private def self.split_frontmatter(raw : String) : Tuple(String?, String?, String, String?)
-        return {nil, nil, raw, nil} unless raw.starts_with?("---")
+      private def self.split_frontmatter(raw : String) : Tuple(String?, String?, String, String?, Bool)
+        return {nil, nil, raw, nil, false} unless raw.starts_with?("---")
         closed = raw.index("---", 3)
-        return {nil, nil, raw, nil} unless closed
+        return {nil, nil, raw, nil, false} unless closed
 
         fm = raw[3...closed]
         body = raw[closed + 3..].lstrip("\r\n-")
@@ -156,7 +160,10 @@ module Sebas
         name = meta["name"]?.try(&.as_s?)
         description = meta["description"]?.try(&.as_s?)
         role = meta["role"]?.try(&.as_s?)
-        {name, description, body, role}
+        # lock（M7.4-WP2 §9）：非 true 一律视为未锁——字符串 "true"/数字不当锁，
+        # 免得 `lock: "no"` 这种手滑把技能永久锁死。
+        locked = meta["lock"]?.try(&.as_bool?) || false
+        {name, description, body, role, locked}
       end
 
       # allowlist 过滤（契约 §4.3）：nil = 通用全集，非空只保留指定名称。

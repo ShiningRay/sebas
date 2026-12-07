@@ -330,6 +330,8 @@ module Sebas
         # 注册后与默认工具面同受白名单裁剪。
         private def attenuated_registry(agent : Config::AgentConfig) : Tools::Registry
           registry = Tools.default_registry(@channels)
+          # 技能工具面库根与注入面同源（M7.4-WP2 #445）：读写的必须是同一个目录。
+          Tools.register_skills_tools(registry, @skills_root)
           Orchestration::Collaboration.register_tool_face(registry, @collaboration_messenger)
           registry.restrict_to(agent.tools.try(&.allow) || ["*"])
           registry
