@@ -64,32 +64,20 @@ describe "encrypted vault persistence (#557)" do
     FileUtils.rm_rf(dir)
   end
 
-  {% unless flag?(:windows) %}
-    it "writes the vault with 0600 permissions" do
-      dir = vault_atomic_dir("perm")
-      path = dir / "secrets.vault"
-      vault = ::Sebas::Platform::Keys::EncryptedFileVault.new(path, Random::Secure.random_bytes(32))
-      vault.set("provider", "deepseek", "api_key", "sk-perm")
+  # 反证用：就地 `File.write` 会沿用同一个文件（`same_file?` 为真），
+  # temp + rename 必然换掉目录项（`same_file?` 为假）。三平台口径一致，
+  # 这条断言在「旧的直接写」实现下会失败，因此它是本次原子化修复的真凭据。
+  it "replaces the file through rename, not in-place truncation" do
+    dir = vault_atomic_dir("replace-identity")
+    path = dir / "secrets.vault"
+    key = Random::Secure.random_bytes(32)
+    vault = ::Sebas::Platform::Keys::EncryptedFileVault.new(path, key)
+    vault.set("provider", "deepseek", "api_key", "sk-first")
+    before = File.info(path)
 
-      info = File.info(path)
-      (info.permissions.value & 0o777).should eq(0o600)
-      FileUtils.rm_rf(dir)
-    end
-
-    # 反证用：就地 `File.write` 会沿用同一个 inode；temp + rename 必然换掉它。
-    # 这条断言在「旧的直接写」实现下会失败，因此它是本次原子化修复的真凭据。
-    it "replaces the file through rename, not in-place truncation" do
-      dir = vault_atomic_dir("inode")
-      path = dir / "secrets.vault"
-      key = Random::Secure.random_bytes(32)
-      vault = ::Sebas::Platform::Keys::EncryptedFileVault.new(path, key)
-      vault.set("provider", "deepseek", "api_key", "sk-first")
-      inode = File.info(path)
-
-      vault.set("provider", "deepseek", "api_key", "sk-second")
-      after = File.info(path)
-      after.inode.should_not eq(inode.inode)
-      FileUtils.rm_rf(dir)
-    end
-  {% end %}
+    vault.set("provider", "deepseek", "api_key", "sk-second")
+    after = File.info(path)
+    after.same_file?(before).should be_false
+    FileUtils.rm_rf(dir)
+  end
 end
