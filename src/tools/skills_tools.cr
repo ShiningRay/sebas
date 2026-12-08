@@ -3,6 +3,8 @@
 require "json"
 require "./registry"
 require "../agents/skills/manage"
+require "../agents/skills/usage"
+require "../agents/skills/curator"
 
 # 技能工具面（M7.4-WP2，#445；契约 skill-sedimentation.md §5、§9）。
 #
@@ -58,6 +60,9 @@ module Sebas
         return ToolResult.error("skills.view requires name") if name.nil? || name.empty?
         file = args["file"]?.try(&.as_s?)
         body = ::Sebas::Agents::Skills::Manager.new(root).view(name, file)
+        # usage 计数（M7.4-WP4 #444）：只记「读到了正文」这一次，不记失败——
+        # 失败调用不代表技能被使用，记进去会污染 stale 判定。
+        ::Sebas::Agents::Skills::UsageStore.new(root).record(name, file ? "view" : "use")
         ToolResult.success(body)
       rescue ex : ::Sebas::Agents::Skills::ManageError
         ToolResult.error("skills.view: #{ex.message}")
@@ -85,6 +90,10 @@ module Sebas
         return ops if ops.is_a?(ToolResult)
 
         results = ::Sebas::Agents::Skills::Manager.new(root).commit(ops, actor(ctx))
+        # patch 计数（#444）：只有落在「改了已有技能」上才算 patch——create 是
+        # 新建、write_file 是附件，都不代表「这个技能被修正过」。
+        usage = ::Sebas::Agents::Skills::UsageStore.new(root)
+        results.each { |res| usage.record(res.name, "patch") if res.op == "patch" }
         summary = results.map { |res| "#{res.op} #{res.detail}" }.join("; ")
         ToolResult.success("applied #{results.size} operation(s): #{summary}")
       rescue ex : ::Sebas::Agents::Skills::ManageError
