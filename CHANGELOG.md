@@ -24,8 +24,9 @@
   - **可观测性**：只记 provider、状态、耗时、结果数、是否缓存，不记搜索词与 provider 地址。
   - 装配：`register_web_tools` 改为按能力独立注册，但 `src/tools/executor.cr` 不在本包 scope 内，
     接线仍待后续包（如实登记未上线）。
-  - spec：`spec/tools/web/` 27 例（SearXNG 映射/空结果/403/429/超时/不可达/非法 JSON/请求拼装/指纹、
-    工具参数与外壳、缓存键与 TTL/淘汰），fixture 见 `spec/fixtures/web/searxng_*.json`。(#483)
+  - spec：`spec/tools/web/` 28 例（SearXNG 映射/空结果/403/429/超时/不可达/非法 JSON/非对象响应/请求拼装/指纹、
+    工具参数与外壳、真实 provider+工具的切片与 truncated 组合探针、缓存键/TTL/淘汰/字节上限），
+    fixture 见 `spec/fixtures/web/searxng_*.json`。(#483)
 - **TUI 实时 LLM 指标栏（M7.5-WP4 #454）**：Agent Tab 正文区底部新增按会话隔离的
   指标栏，折叠显示 `ctx / ttft / tok/s / cache` 与状态后缀（进行中/失败/stale），
   `Ctrl-L` 展开模型、轮次、最近 5 次均值与快照对账状态。事件按 `request_id`

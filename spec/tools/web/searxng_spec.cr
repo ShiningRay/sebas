@@ -76,12 +76,14 @@ describe Sebas::Tools::Web::Search::Searxng do
     provider.search(search_ok_query).results.should be_empty
   end
 
-  it "slices to the requested count" do
+  # provider 不按 count 切片：切片与 truncated 都由工具层决定（§4.2.2 第 1 条）。
+  # 这里返回整页结果，工具层才可能知道「provider 给的比要的多」。
+  it "returns the whole page regardless of count so the tool can slice" do
     transport = SearchScriptedTransport.new(->(_url : URI) {
       Sebas::Tools::Web::Search::TransportResponse.new(200, web_fixture("searxng_ok.json"))
     })
     provider = Sebas::Tools::Web::Search::Searxng.new(search_provider_config, transport)
-    provider.search(search_ok_query(count: 2)).results.size.should eq(2)
+    provider.search(search_ok_query(count: 2)).results.size.should eq(3)
     provider.search(search_ok_query(count: 5)).results.size.should eq(3)
   end
 
@@ -160,7 +162,7 @@ describe Sebas::Tools::Web::Search::Searxng do
     error.code.should eq("provider_unavailable")
   end
 
-  it "rejects non-JSON bodies and payloads without a results array" do
+  it "rejects non-object payloads, non-JSON bodies and payloads without a results array" do
     invalid = SearchScriptedTransport.new(->(_url : URI) {
       Sebas::Tools::Web::Search::TransportResponse.new(200, "<html>not json</html>")
     })
@@ -172,6 +174,24 @@ describe Sebas::Tools::Web::Search::Searxng do
       Sebas::Tools::Web::Search::TransportResponse.new(200, %({"unexpected": true}))
     })
     provider = Sebas::Tools::Web::Search::Searxng.new(search_provider_config, shaped)
+    error = expect_raises(Sebas::Tools::Web::Search::SearchError) { provider.search(search_ok_query) }
+    error.code.should eq("provider_configuration_error")
+
+    # 顶层不是对象（数组 / null / 标量）同样是「实例没开 JSON」，不能抛裸异常
+    ["[]", "null", %("oops"), "42"].each do |body|
+      bad_top = SearchScriptedTransport.new(->(_url : URI) {
+        Sebas::Tools::Web::Search::TransportResponse.new(200, body)
+      })
+      provider = Sebas::Tools::Web::Search::Searxng.new(search_provider_config, bad_top)
+      error = expect_raises(Sebas::Tools::Web::Search::SearchError) { provider.search(search_ok_query) }
+      error.code.should eq("provider_configuration_error")
+    end
+
+    # results 里元素不是对象：不要返回四字段全空的「像真结果」的占位
+    bad_item = SearchScriptedTransport.new(->(_url : URI) {
+      Sebas::Tools::Web::Search::TransportResponse.new(200, %({"results":[{"title":"ok"}, 7]}))
+    })
+    provider = Sebas::Tools::Web::Search::Searxng.new(search_provider_config, bad_item)
     error = expect_raises(Sebas::Tools::Web::Search::SearchError) { provider.search(search_ok_query) }
     error.code.should eq("provider_configuration_error")
   end
@@ -204,7 +224,7 @@ describe Sebas::Tools::Web::Search::Searxng do
       config = search_provider_config("http://127.0.0.1:#{address.port}")
       provider = Sebas::Tools::Web::Search::Searxng.new(config)
       results = provider.search(search_ok_query(count: 2)).results
-      results.size.should eq(2)
+      results.size.should eq(3) # provider 不按 count 切片，切片在工具层
       results.first.title.should eq("Alpha deployment notes")
     ensure
       server.close

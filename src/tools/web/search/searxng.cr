@@ -44,8 +44,6 @@ module Sebas
         # 错误文本会进日志与 tool result，同样按敏感处理。
         class Searxng < Provider
           ID = "searxng"
-          # 契约 §6.2：count 上限 10；provider 侧也按这个上界切片。
-          MAX_RESULTS = 10
 
           def initialize(@config : Config, @transport : Transport = HttpTransport.new)
           end
@@ -69,7 +67,7 @@ module Sebas
             end
 
             response = request(build_uri(base, query))
-            interpret(response, query.count)
+            interpret(response)
           end
 
           private def request(url : URI) : TransportResponse
@@ -95,10 +93,10 @@ module Sebas
             uri
           end
 
-          private def interpret(response : TransportResponse, count : Int32) : NormalizedSearchResult
+          private def interpret(response : TransportResponse) : NormalizedSearchResult
             case response.status
             when 200
-              NormalizedSearchResult.new(parse_results(response.body, count))
+              NormalizedSearchResult.new(parse_results(response.body))
             when 403
               raise SearchError.new("provider_configuration_error",
                 "SearXNG 拒绝了请求（403）：实例未开启 JSON 输出，检查 searxng 配置 search.formats 是否包含 json")
@@ -113,22 +111,36 @@ module Sebas
             end
           end
 
-          private def parse_results(body : String, count : Int32) : Array(SearchResult)
+          private def parse_results(body : String) : Array(SearchResult)
             parsed = begin
               JSON.parse(body)
             rescue JSON::ParseException
               raise SearchError.new("provider_configuration_error",
                 "SearXNG 返回体不是 JSON：确认实例已开启 json 格式")
             end
-            raw = parsed["results"]?
+            # 顶层必须是对象：`[]` / `null` / 标量都属于「实例没开 JSON」的表现，
+            # 不能让 `parsed["results"]` 抛裸异常绕过短码（那样 executor 只会记
+            # 一句 tool crashed，运维看不出是实例配置问题）。
+            root = parsed.as_h?
+            unless root
+              raise SearchError.new("provider_configuration_error",
+                "SearXNG 返回体不是 JSON 对象：确认实例已开启 json 输出")
+            end
+            raw = root["results"]?
             unless raw && (items = raw.as_a?)
               raise SearchError.new("provider_configuration_error", "SearXNG 响应缺少 results 数组")
             end
 
-            # 多要的结果在这里切掉；「有没有被切」由工具层用原始条数判定 truncated。
-            items.first(count).map do |item|
+            # **不按 count 切片**：切片与 truncated 都由工具层决定（§4.2.2 第 1 条）。
+            # provider 里再切一次会让「provider 给的比要的多」这个事实消失。
+            # 元素必须是对象：非对象不是「缺字段」，而是响应形状不对，按配置错误
+            # fail-closed，避免返回一行四字段全空、看起来像真结果的占位。
+            items.map do |item|
               hash = item.as_h?
-              next SearchResult.new("", "", "", "") unless hash
+              unless hash
+                raise SearchError.new("provider_configuration_error",
+                  "SearXNG 响应里的 results 元素不是对象")
+              end
 
               SearchResult.new(
                 text(hash["title"]?),

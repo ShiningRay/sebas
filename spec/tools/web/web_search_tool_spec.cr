@@ -1,6 +1,7 @@
 require "spec"
 require "json"
 require "../../../src/tools/web/web_search_tool"
+require "../../../src/tools/web/search/searxng"
 require "../../../src/platform/store/store"
 require "../../fixtures/web/loader"
 
@@ -31,6 +32,16 @@ class SearchToolProvider < Sebas::Tools::Web::Search::Provider
     raise error if error
 
     Sebas::Tools::Web::Search::NormalizedSearchResult.new(@results)
+  end
+end
+
+# 固定响应的 transport：给「真实 provider + 真实工具」的组合探针用。
+class SearchToolStaticTransport < Sebas::Tools::Web::Search::Transport
+  def initialize(@status : Int32, @body : String)
+  end
+
+  def get(url : URI, timeout : Time::Span) : Sebas::Tools::Web::Search::TransportResponse
+    Sebas::Tools::Web::Search::TransportResponse.new(@status, @body)
   end
 end
 
@@ -181,6 +192,31 @@ describe Sebas::Tools::Web::WebSearchTool do
 
     first.calls.should eq(1)
     second.calls.should eq(1) # 指纹变了 → 不能命中旧条目
+  end
+
+  # 组合探针（真实 provider + 真实工具 + fixture）：两侧各自用假对象测不出
+  # 「provider 不切片、工具切片并把多余反映成 truncated」这条性质（§4.2.2 第 1 条）。
+  it "slices the real provider page and flags truncation end to end" do
+    config = search_tool_config
+    provider = Sebas::Tools::Web::Search::Searxng.new(config,
+      SearchToolStaticTransport.new(200, web_fixture("searxng_ok.json")))
+    tool = search_tool(config, provider)
+    ctx = search_tool_context
+
+    sliced = tool.run(JSON.parse(%({"query":"组合","count":2})), ctx)
+    payload = JSON.parse(sliced.output.lines[1..-2].join("\n"))
+    payload["results"].as_a.size.should eq(2)
+    payload["truncated"].as_bool.should be_true
+
+    # 缓存命中路径也必须按本次 count 重新算 truncated
+    cached = tool.run(JSON.parse(%({"query":"组合","count":2})), ctx)
+    cached_payload = JSON.parse(cached.output.lines[1..-2].join("\n"))
+    cached_payload["cached"].as_bool.should be_true
+    cached_payload["truncated"].as_bool.should be_true
+
+    # 要满整页时不再截断
+    full = tool.run(JSON.parse(%({"query":"组合","count":3})), ctx)
+    JSON.parse(full.output.lines[1..-2].join("\n"))["truncated"].as_bool.should be_false
   end
 
   it "reports an error when the capability is disabled" do

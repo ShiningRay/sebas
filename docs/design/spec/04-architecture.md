@@ -73,6 +73,7 @@
 | `ProviderHealth` | 首版不做网络探测，`health` 只表示配置具备发起搜索的条件 | 每次 turn 都探测本机实例没有收益，可达性由失败矩阵在现场给出 |
 | 搜索缓存类型 | 与抓取缓存分开（`SearchCache` / `FetchCache`）：条目形状与键成分都不同 | 合成一个类型会让「哪些字段参与键」变成隐式约定；两个实现都很短，重复成本低 |
 | 装配状态 | `register_web_tools` 已按能力独立注册，但**尚无调用者**：`src/tools/executor.cr` 不在 #482/#483 的 scope 内 | 如实登记为未上线；改 `web.*` 配置对新 turn 暂不生效，接线由后续包完成 |
+| 接线前置：工具参数脱敏 | 接线时必须先把 `query` 加入 `Registry::SENSITIVE_KEYS`（`src/tools/registry.cr`），否则 `Executor` 的 `args=` 行会把搜索词写进 INFO 日志，违反 §10/§13 | 该文件不在本卡 scope；当前未接线所以无实际泄漏，但这是接线的硬前置，不能等到出事再补 |
 
 ### 4.3 进程模型
 - **单常驻进程**为主：渠道连接、编排引擎、agent 池、HTTP API、IPC server 全在一个进程（OpenClaw 单 Gateway 模式；Hermes 教训：多进程共享单 SQLite 是运维痛点——本平台单进程天然规避，CLI/TUI 以客户端身份连入而非直开数据库）。

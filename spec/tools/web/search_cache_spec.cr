@@ -5,14 +5,16 @@ require "../../../src/tools/web/search_cache"
 # 搜索缓存用例（M7.6-WP3 #483；契约 web-search-fetch.md §9.3）。
 #
 # 重点在键与失效：键必须含 provider 指纹与规范化查询参数；配置指纹变了不能
-# 命中旧条目；TTL 到期即失效；条目数有界。
+# 命中旧条目；TTL 到期即失效；条目数与总字节双重有界。
 def search_cache_config(ttl_minutes : Int32 = 15, max_entries : Int32 = 256,
-                        enabled : Bool = true) : Sebas::Tools::Web::CacheConfig
+                        enabled : Bool = true,
+                        max_total_bytes : Int32 = 33_554_432) : Sebas::Tools::Web::CacheConfig
   Sebas::Tools::Web::Config.from_yaml(<<-YAML).cache
     cache:
       enabled: #{enabled}
       ttl_minutes: #{ttl_minutes}
       max_entries: #{max_entries}
+      max_total_bytes: #{max_total_bytes}
     YAML
 end
 
@@ -73,6 +75,21 @@ describe Sebas::Tools::Web::SearchCache do
     cache.fetch("b").should be_nil # 最久未用的 b 被淘汰
     cache.fetch("a").should_not be_nil
     cache.fetch("c").should_not be_nil
+  end
+
+  # 契约 §9.3 要求「条目数与总字节数双重有界」：只数条目不够。
+  it "bounds the cache by total bytes as well as entry count" do
+    cache = Sebas::Tools::Web::SearchCache.new(search_cache_config(max_total_bytes: 4_096))
+    chunk = "x" * 5_000
+    oversized = [Sebas::Tools::Web::Search::SearchResult.new(chunk, chunk, chunk, "e")]
+    cache.store("oversized", Sebas::Tools::Web::SearchCache::Entry.new(oversized, Time.instant))
+    cache.size.should eq(0) # 单条就超过总上限 → 不写
+
+    # 条目数远未到上限，但字节超了：必须按字节淘汰（只数条目会全留）
+    medium = [Sebas::Tools::Web::Search::SearchResult.new("m" * 300, "u" * 300, "s" * 300, "e")]
+    20.times { |index| cache.store("m#{index}", Sebas::Tools::Web::SearchCache::Entry.new(medium, Time.instant)) }
+    cache.size.should be < 20
+    cache.total_bytes.should be <= 4_096
   end
 
   it "does nothing when the cache is disabled" do

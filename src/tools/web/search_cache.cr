@@ -14,7 +14,15 @@ module Sebas
       # 缓存与否只影响重复请求量；不缓存空结果可以让「实例刚恢复」时立刻拿到
       # 下一次真实结果，符合「空结果不是 provider 故障」的语义。
       class SearchCache
-        record Entry, results : Array(Search::SearchResult), stored_at : Time::Instant
+        record Entry, results : Array(Search::SearchResult), stored_at : Time::Instant do
+          # 条目占用的字节数（按文本字段累加）：契约 §9.3 要求「条目数与总字节数
+          # 双重有界」，所以缓存必须能算自己有多大，而不是只数条目。
+          def bytesize : Int32
+            results.sum do |item|
+              item.title.bytesize + item.url.bytesize + item.snippet.bytesize + item.engine.bytesize
+            end
+          end
+        end
 
         getter hits : Int64 = 0_i64
         getter misses : Int64 = 0_i64
@@ -22,6 +30,7 @@ module Sebas
 
         def initialize(@config : CacheConfig, @clock : Proc(Time::Instant) = -> { Time.instant })
           @entries = Hash(String, Entry).new
+          @total_bytes = 0
         end
 
         # 键 = provider 指纹 + 规范化查询参数（§6.2 / §9.3）。
@@ -49,6 +58,8 @@ module Sebas
             return
           end
           if expired?(entry)
+            # 过期条目在这里被删掉，字节记账必须同步扣减，否则总量只增不减。
+            @total_bytes -= entry.bytesize
             @evictions += 1_i64
             @misses += 1_i64
             return
@@ -59,12 +70,17 @@ module Sebas
           entry
         end
 
-        # 写入并按条目数上限淘汰最久未用的。
+        # 写入并把总量压回上限（条目数 + 总字节双重有界）。单条超过总字节上限
+        # 时不写：否则它刚写进来就会把我自己挤出去，白做一次淘汰。
         def store(key : String, entry : Entry) : Nil
           return unless @config.enabled?
+          return if entry.bytesize > @config.max_total_bytes
 
-          @entries.delete(key)
+          if previous = @entries.delete(key)
+            @total_bytes -= previous.bytesize
+          end
           @entries[key] = entry
+          @total_bytes += entry.bytesize
           trim
         end
 
@@ -72,16 +88,22 @@ module Sebas
           @entries.size
         end
 
+        def total_bytes : Int32
+          @total_bytes
+        end
+
         def clear : Nil
           @entries.clear
+          @total_bytes = 0
         end
 
         private def trim : Nil
-          while @entries.size > @config.max_entries
+          while @entries.size > @config.max_entries || @total_bytes > @config.max_total_bytes
             oldest = @entries.keys.first?
             break if oldest.nil?
 
-            @entries.delete(oldest)
+            removed = @entries.delete(oldest)
+            @total_bytes -= removed.bytesize if removed
             @evictions += 1_i64
           end
         end
