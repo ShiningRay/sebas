@@ -42,6 +42,15 @@ module Sebas
           nil
         end
 
+        # 技能工具面装配（M7.4-WP2 #445）：库根与注入面同源——读写的必须是
+        # 同一个目录，否则「Agent 看到的技能」和 `skills.manage` 改的技能可能
+        # 是两个目录，事故时无法解释。放这里而不是 dispatch，是因为 dispatch
+        # 已到 400 行体量线。
+        private def register_skills_face(registry : Tools::Registry) : Tools::Registry
+          Tools.register_skills_tools(registry, @skills_root)
+          registry
+        end
+
         # 技能库实例：根已在构造期解析（resolve_skills_root）。
         private def skills_library : ::Sebas::Agents::Skills::Library
           case root = @skills_root
