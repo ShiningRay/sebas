@@ -31,9 +31,13 @@ module Sebas
       TxLog = ::Sebas::Log.for("setup.tx")
 
       # 启动快照（proposal §5：问答期间被外部修改时提交前失败，不基于旧快照覆盖）。
+      #
+      # vault 侧基线必须按**调用方实际打开的 vault 文件**来拍，不能自己拼一个
+      # `data_dir/secrets.vault`：两边不是同一个文件时，守卫要么静默失效
+      # （两个 nil 相等），要么在没有任何外部写者时误报「vault 已变」。
       record Baseline, config_digest : String?, vault_digest : String?, captured_at : Time do
-        def self.capture(config_path : Path, data_dir : Path, now : Time = Time.utc) : Baseline
-          new(Transaction.file_digest(config_path), Transaction.file_digest(data_dir / "secrets.vault"), now)
+        def self.capture(config_path : Path, vault_path : Path, now : Time = Time.utc) : Baseline
+          new(Transaction.file_digest(config_path), Transaction.file_digest(vault_path), now)
         end
       end
 
@@ -112,7 +116,7 @@ module Sebas
                       hooks : Hooks = Hooks.new, now : Time = Time.utc) : Transaction
           path = Path[config_path].expand
           dir = Path[data_dir].expand
-          new(path, dir, vault, Baseline.capture(path, dir, now), hooks: hooks, now: now)
+          new(path, dir, vault, Baseline.capture(path, vault.file, now), hooks: hooks, now: now)
         end
 
         def self.file_digest(path : Path) : String?
@@ -286,6 +290,9 @@ module Sebas
         private def publish_config(yaml : String, journal : Journal, marker : Marker,
                                    staging : Staging) : Nil
           Dir.mkdir_p(@config_dir)
+          # 注入点：正好落在「主 guard 之后、rename 前复核之前」这段窗口里，
+          # 用来证明发布前的复核真的在拦人（钩子放在复核之后等于没钉）。
+          @hooks.fire("before_config_recheck")
           # 发布前最后一刻再核一次：guard 与 rename 之间还有一个窗口。
           if Transaction.file_digest(@config_path) != @baseline.config_digest
             raise ::Exception.new("config #{@config_path} changed just before publishing; " \

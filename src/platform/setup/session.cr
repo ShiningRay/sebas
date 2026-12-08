@@ -53,7 +53,7 @@ module Sebas
           marker = Staging.marker_path(path.parent)
           lock = Lock.acquire(dir, marker, wait: wait, now: now)
           begin
-            baseline = Baseline.capture(path, dir, now)
+            baseline = Baseline.capture(path, vault.file, now)
             pending = Staging.pending(path.parent)
             if pending
               SessionLog.warn { "unfinished setup transaction detected at #{pending.path}" }

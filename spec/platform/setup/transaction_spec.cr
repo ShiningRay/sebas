@@ -346,6 +346,49 @@ describe "setup transaction (M4x-Setup-WP1 #557)" do
     FileUtils.rm_rf(root)
   end
 
+  # 基线必须按调用方实际打开的 vault 文件拍。历史实现自己拼
+  # `data_dir/secrets.vault`：与 `@vault.file` 不是同一文件时，守卫要么静默失效
+  # （两边都是 nil），要么在没有任何外部写者时误报「vault 已变」。
+  it "takes the vault baseline from the vault's own file" do
+    env = setup_tx_env("baseline-path")
+    custom = env.root / "elsewhere" / "custom.vault"
+    Dir.mkdir_p(custom.parent)
+    key = Random::Secure.random_bytes(32)
+    vault = ::Sebas::Platform::Keys::EncryptedFileVault.new(custom, key)
+    vault.set("provider", "openai", "api_key", "sk-existing-elsewhere")
+
+    outcome = ::Sebas::Platform::Setup::Transaction.open(env.config_path, env.data_dir, vault)
+      .commit(setup_tx_answers("sk-new-value"))
+    outcome.ready.should be_true
+    reader = ::Sebas::Platform::Keys::EncryptedFileVault.new(custom, key)
+    reader.get("provider", "deepseek", "api_key").should eq("sk-new-value")
+    reader.get("provider", "openai", "api_key").should eq("sk-existing-elsewhere")
+    # 没有凭空在 data_dir 下建 vault 文件
+    File.exists?(env.data_dir / "secrets.vault").should be_false
+    FileUtils.rm_rf(env.root)
+  end
+
+  # 主 guard 之后、rename 之前还有窗口：这里注入外部写入，发布前的复核必须拦住，
+  # 否则会拿旧快照覆盖别人的配置。钩子刻意放在**复核之前**，删掉复核才会红。
+  it "re-checks the config right before renaming it into place" do
+    env = setup_tx_env("config-window")
+    Dir.mkdir_p(env.config_path.parent)
+    File.write(env.config_path, VALID_EXISTING_CONFIG)
+    hooks = ::Sebas::Platform::Setup::Transaction::Hooks.new(
+      ->(step : String) {
+        if step == "before_config_recheck"
+          File.write(env.config_path, "# written by someone else\n")
+        end
+      })
+
+    outcome = setup_tx_transaction(env, hooks).commit(setup_tx_answers)
+    outcome.ready.should be_false
+    outcome.errors.first.should contain("changed just before publishing")
+    # 别人的配置原样保留，本事务没有落盘自己的版本
+    File.read(env.config_path).should eq("# written by someone else\n")
+    FileUtils.rm_rf(env.root)
+  end
+
   # 与 vault 同一条性质：rename 之前标记里就写着 config_publishing。
   it "records the config publishing intent in the marker before renaming" do
     env = setup_tx_env("order-config")
