@@ -47,6 +47,21 @@ VALID_EXISTING_CONFIG = <<-YAML
     dir: ./plugins
   YAML
 
+# 半途失败的 vault：`set` 先把值写进文件、再抛错。这是「值已落盘但账本没记
+# 成功」的进程内版本，回滚必须靠磁盘回读把它捞回来。
+private class SetupLateBoomVault < ::Sebas::Platform::Keys::EncryptedFileVault
+  # 只炸前 N 次：回滚自己也要调用 set，不计数会把回滚也炸掉，测不到真正的情形。
+  property burst_remaining = 0
+
+  def set(channel_type : String, account_id : String, name : String, secret : String) : Nil
+    super
+    return unless burst_remaining > 0
+
+    self.burst_remaining = burst_remaining - 1
+    raise "injected failure after the vault write"
+  end
+end
+
 describe "setup transaction (M4x-Setup-WP1 #557)" do
   it "publishes a non-secret config, a minimal persona and the vault key" do
     env = setup_tx_env("happy")
@@ -190,6 +205,66 @@ describe "setup transaction (M4x-Setup-WP1 #557)" do
     FileUtils.rm_rf(env.root)
   end
 
+  # 关键回归：外部写者是**另一个进程**，本实例的 `@entries` 看不到他的写入。
+  # 判据若走内存快照，就会把别人刚写的密钥整份覆盖掉。
+  it "detects a concurrent writer through a separate vault instance" do
+    env = setup_tx_env("vault-other-process")
+    env.vault.set("provider", "deepseek", "api_key", "sk-previous")
+    hooks = ::Sebas::Platform::Setup::Transaction::Hooks.new(
+      ->(step : String) {
+        if step == "after_vault_write"
+          other = ::Sebas::Platform::Keys::EncryptedFileVault.open(env.data_dir / "secrets.vault", nil)
+          other.set("provider", "deepseek", "api_key", "sk-from-other-process")
+          raise "injected failure"
+        end
+      })
+
+    outcome = setup_tx_transaction(env, hooks).commit(setup_tx_answers("sk-new-value"))
+    outcome.ready.should be_false
+    outcome.rollback.should eq("conflict")
+    # 另一个进程写进去的值必须还在
+    reader = ::Sebas::Platform::Keys::EncryptedFileVault.open(env.data_dir / "secrets.vault", nil)
+    reader.get("provider", "deepseek", "api_key").should eq("sk-from-other-process")
+    FileUtils.rm_rf(env.root)
+  end
+
+  # 发布 vault 前必须再核一次基线：主 guard 与整份重写之间有窗口（配置已发布、
+  # vault 还没写），这期间别人写进 vault 的条目会被整份重写抹掉。
+  it "re-checks the vault right before overwriting it" do
+    env = setup_tx_env("vault-window")
+    hooks = ::Sebas::Platform::Setup::Transaction::Hooks.new(
+      ->(step : String) {
+        if step == "after_config_publish"
+          other = ::Sebas::Platform::Keys::EncryptedFileVault.open(env.data_dir / "secrets.vault", nil)
+          other.set("provider", "openai", "api_key", "sk-written-after-guard")
+        end
+      })
+
+    outcome = setup_tx_transaction(env, hooks).commit(setup_tx_answers("sk-new-value"))
+    outcome.ready.should be_false
+    outcome.errors.first.should contain("vault")
+    # 别人写的条目原样保留，且没有产生一半新一半旧的配置
+    reader = ::Sebas::Platform::Keys::EncryptedFileVault.open(env.data_dir / "secrets.vault", nil)
+    reader.get("provider", "openai", "api_key").should eq("sk-written-after-guard")
+    reader.get("provider", "deepseek", "api_key").should be_nil
+    File.exists?(env.config_path).should be_false
+    FileUtils.rm_rf(env.root)
+  end
+
+  # 目录已建、文件写入失败：空 agents/main/ 也要回收，不能留下半句真话。
+  it "removes directories it created when the persona write fails" do
+    env = setup_tx_env("persona-write-fail")
+    hooks = ::Sebas::Platform::Setup::Transaction::Hooks.new(
+      ->(step : String) { raise "injected persona write failure" if step == "before_persona_write" })
+
+    outcome = setup_tx_transaction(env, hooks).commit(setup_tx_answers)
+    outcome.ready.should be_false
+    outcome.rollback.should eq("clean")
+    Dir.exists?(env.config_path.parent / "agents").should be_false
+    File.exists?(env.config_path).should be_false
+    FileUtils.rm_rf(env.root)
+  end
+
   it "aborts before publishing when the config changed during the questions" do
     env = setup_tx_env("concurrent")
     session = ::Sebas::Platform::Setup::Session.open(env.config_path, env.data_dir, env.vault)
@@ -204,6 +279,29 @@ describe "setup transaction (M4x-Setup-WP1 #557)" do
     File.read(env.config_path).should eq(VALID_EXISTING_CONFIG)
     File.exists?(env.config_path.parent / "agents").should be_false
     FileUtils.rm_rf(env.root)
+  end
+
+  # 半途失败：值已写进 vault 之后 `set` 抛错。回滚不能只看「set 调用成功」，
+  # 必须回读磁盘确认，否则新密钥会留在库里而配置被恢复成旧字节。
+  it "rolls back a vault write whose call failed after landing" do
+    root = Path[Dir.tempdir, "sebas-setup-tx", "late-boom-#{Random::Secure.hex(4)}"]
+    FileUtils.rm_rf(root)
+    data_dir = root / "data"
+    Dir.mkdir_p(data_dir)
+    key = Random::Secure.random_bytes(32)
+    vault_path = data_dir / "secrets.vault"
+    vault = SetupLateBoomVault.new(vault_path, key)
+    vault.set("provider", "deepseek", "api_key", "sk-previous")
+    vault.burst_remaining = 1
+
+    outcome = ::Sebas::Platform::Setup::Transaction.open(root / "cfg" / "config.yaml", data_dir, vault)
+      .commit(setup_tx_answers("sk-new-value"))
+    outcome.ready.should be_false
+    outcome.rollback.should eq("clean")
+    reader = ::Sebas::Platform::Keys::EncryptedFileVault.new(vault_path, key)
+    reader.get("provider", "deepseek", "api_key").should eq("sk-previous")
+    File.exists?(root / "cfg" / "config.yaml").should be_false
+    FileUtils.rm_rf(root)
   end
 
   it "requires a credential or an existing vault entry" do

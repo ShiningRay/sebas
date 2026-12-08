@@ -111,6 +111,22 @@ describe "setup lock (M4x-Setup-WP1 #557)" do
     FileUtils.rm_rf(root)
   end
 
+  it "lets the explicit recovery path take over a lock directory without an owner file" do
+    root = setup_lock_scratch("ownerless")
+    data_dir = root / "data"
+    marker = root / "cfg" / "commit.json"
+    Dir.mkdir_p(data_dir / ".setup-lock") # 崩在写 owner.json 之前
+
+    expect_raises(::Sebas::Platform::Setup::LockHeld) do
+      ::Sebas::Platform::Setup::Lock.acquire(data_dir, marker, wait: 100.milliseconds)
+    end
+    lock = ::Sebas::Platform::Setup::Lock.acquire(data_dir, marker, wait: 100.milliseconds,
+      force_recovery: true)
+    lock.took_over?.should be_true
+    lock.release
+    FileUtils.rm_rf(root)
+  end
+
   it "keeps the data_dir (and lock release) when prune is off" do
     root = setup_lock_scratch("noprune")
     data_dir = root / "data"

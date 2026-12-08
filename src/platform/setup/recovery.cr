@@ -130,6 +130,8 @@ module Sebas
         private def reconcile_vault(marker : Marker, vault : Keys::EncryptedFileVault,
                                     kept : Array(String)) : Bool
           blocked = false
+          # 崩溃现场是磁盘事实，内存快照可能属于崩溃前那次进程——重新读盘。
+          vault.reload!
           marker.vault_keys.each do |key|
             current = vault.get(key.namespace, key.id, key.name)
             label = "#{key.namespace}/#{key.id}/#{key.name}"

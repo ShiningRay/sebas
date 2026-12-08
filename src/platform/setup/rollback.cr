@@ -31,6 +31,9 @@ module Sebas
         property vault_name : String?
         property vault_previous : String?
         property? vault_written = false
+        # 「打算写」与「写成功」必须分开记：`set` 可能在文件已落盘之后抛错，
+        # 只靠 vault_written 会漏掉这种半途失败，把新密钥留在库里。
+        property? vault_intent = false
         property new_secret_digest : String?
         property residuals = [] of String
       end
@@ -60,7 +63,7 @@ module Sebas
         end
 
         private def restore_vault(journal : Journal, state : String) : String
-          return state unless journal.vault_written?
+          return state unless journal.vault_intent?
 
           namespace = journal.vault_namespace
           id = journal.vault_id
@@ -68,12 +71,21 @@ module Sebas
           return "partial" unless namespace && id && name
 
           label = "#{namespace}/#{id}/#{name}"
+          # 判据必须来自**磁盘事实**：`@entries` 是打开时的内存快照，另一个
+          # 进程（另一个 gateway / 另一个 setup）写过的值在内存里看不见。拿旧
+          # 快照判断会得出「还是我写的那个值」，然后把别人的新密钥整份覆盖。
+          @vault.reload!
           current = @vault.get(namespace, id, name)
           expected = journal.new_secret_digest
           unless current && expected && Digest::SHA256.hexdigest(current) == expected
-            journal.residuals << "vault entry #{label} was changed by another writer; " \
-                                 "kept the current value (nothing to restore safely)"
-            return state == "clean" ? "conflict" : "partial"
+            # 值不是我们写的：若 set 成功过，说明被别人改掉了（报冲突）；若 set
+            # 根本没成功，那就是什么都没落盘，静默跳过即可。
+            if journal.vault_written?
+              journal.residuals << "vault entry #{label} was changed by another writer; " \
+                                   "kept the current value (nothing to restore safely)"
+              return state == "clean" ? "conflict" : "partial"
+            end
+            return state
           end
           write_previous_secret(journal, namespace, id, name, label, state)
         end
@@ -93,6 +105,7 @@ module Sebas
             journal.residuals << "vault entry #{label} could not be restored: #{ex.message}"
             return "partial"
           end
+          @vault.reload!
           restored = @vault.get(namespace, id, name)
           previous = journal.vault_previous
           unless previous ? restored == previous : restored.nil?
@@ -133,14 +146,14 @@ module Sebas
         end
 
         private def remove_persona(journal : Journal) : Nil
-          return unless journal.persona_created?
-
           target = journal.persona_target
-          return unless target
-
-          File.delete(target) if File.exists?(target)
-          # 只删仍为空的目录（最深层在前）：用户在同一个目录里放了别的东西时
-          # 停手，别把别人的文件树拆了。
+          # 文件只在「本次确实写成了」时删：写失败时磁盘上的文件可能是用户的。
+          if journal.persona_created? && target && File.exists?(target)
+            File.delete(target)
+          end
+          # 目录回收与文件是否写成无关：`Dir.mkdir_p` 之后 `File.write` 失败时
+          # `persona_created` 仍为假，但空 `agents/main/` 已经是本次建的。
+          # 只删仍为空的层级（最深层在前），别拆别人的文件树。
           journal.created_dirs.each do |dir|
             break unless Dir.exists?(dir) && Dir.children(dir).empty?
 

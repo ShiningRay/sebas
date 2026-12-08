@@ -151,6 +151,19 @@ module Sebas
           persist
         end
 
+        # 重新从磁盘读回条目（#557 凭据事务用）。
+        #
+        # 为什么必须有它：`@entries` 是打开时的内存快照，别的进程（另一个
+        # gateway / 另一个 setup）写过之后，本实例的 `get` 仍返回旧值；拿这个
+        # 旧值做 compare-and-restore 会把对方的新密钥整份覆盖掉。回滚与最终
+        # 验证前必须先 `reload!`，让判据来自磁盘事实而不是自己的记忆。
+        #
+        # 只重读条目，不动主密钥（主密钥变更会让旧密文解不开，重读必然 fail-
+        # closed 报错，那是期望行为）。
+        def reload! : Nil
+          @entries = load_entries
+        end
+
         private record Entry, ct : String, iv : String, tag : String
 
         private def encrypt(plaintext : String) : Entry

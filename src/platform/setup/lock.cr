@@ -180,9 +180,11 @@ module Sebas
 
         # 恢复流程专用：持有者已死即可接管，不看标记（标记正是它要处理的对象，
         # 由 `Setup::Recovery` 自己核验并报告）。跨机持有者仍然不接管。
+        # owner 读不出来（崩溃时连 owner.json 都没写完）时也允许——否则这种
+        # 锁目录会让仓库永久卡在「有锁、连恢复都进不去」。恢复是显式的人工选择。
         private def self.recovery_takeover_allowed?(holder : Owner?,
                                                     alive : Proc(Int64, Bool)) : Bool
-          return false unless holder
+          return true unless holder
           return false unless holder.host == System.hostname
 
           !alive.call(holder.pid)

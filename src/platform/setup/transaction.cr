@@ -57,6 +57,7 @@ module Sebas
           lines << "rollback=#{rollback}" if rollback
           errors.each { |error| lines << "error: #{error}" }
           warnings.each { |warning| lines << "warning: #{warning}" }
+          notes.each { |note| lines << "note: #{note}" }
           residuals.each { |residual| lines << "residual: #{residual}" }
           lines << "pending recovery marker: #{pending_marker}" if pending_marker
           lines
@@ -246,6 +247,8 @@ module Sebas
           staging.write(Staging::STAGED_PERSONA, PERSONA_BODY)
           journal.created_dirs = missing_dirs(persona.target.parent)
           Dir.mkdir_p(persona.target.parent)
+          # 注入点：模拟「目录已建、文件写入失败」，用来证明空目录会被回收。
+          @hooks.fire("before_persona_write")
           File.write(persona.target, PERSONA_BODY, perm: 0o600)
           journal.persona_created = true
           marker.persona_created = true
@@ -269,14 +272,24 @@ module Sebas
             raise ::Exception.new("config #{@config_path} changed while setup was running; " \
                                   "re-review the answers and retry (nothing was published)")
           end
-          if Transaction.file_digest(@vault_path) != @baseline.vault_digest
-            raise ::Exception.new("vault #{@vault_path} changed while setup was running; " \
-                                  "re-review the answers and retry (nothing was published)")
-          end
+          guard_vault_unchanged
+        end
+
+        # vault 单侧基线核对（配置已经由本事务发布时用这个，不能用整份 guard）。
+        private def guard_vault_unchanged : Nil
+          return if Transaction.file_digest(@vault_path) == @baseline.vault_digest
+
+          raise ::Exception.new("vault #{@vault_path} changed while setup was running; " \
+                                "re-review the answers and retry (nothing was published)")
         end
 
         private def publish_config(yaml : String, journal : Journal) : Nil
           Dir.mkdir_p(@config_dir)
+          # 发布前最后一刻再核一次：guard 与 rename 之间还有一个窗口。
+          if Transaction.file_digest(@config_path) != @baseline.config_digest
+            raise ::Exception.new("config #{@config_path} changed just before publishing; " \
+                                  "re-review the answers and retry")
+          end
           write_atomic(@config_path, yaml, perm: 0o600)
           journal.config_published = true
           journal.published_config_digest = Digest::SHA256.hexdigest(yaml)
@@ -286,19 +299,34 @@ module Sebas
                                    marker : Marker, staging : Staging, steps : Array(String)) : Nil
           return if secret.nil?
 
+          # 先 reload：`@entries` 是打开时的内存快照，问答期间别的进程可能写过
+          # 同一份 vault。拿旧快照记 `existed`/`previous` 会让回滚判据失真。
+          @vault.reload!
           previous = @vault.get("provider", answers.provider_id, "api_key")
           journal.vault_namespace = "provider"
           journal.vault_id = answers.provider_id
           journal.vault_name = "api_key"
           journal.vault_previous = previous
           journal.new_secret_digest = secret.digest
+          # 顺序是安全属性，不是风格：**先把写入意图落进提交标记**（含新值摘要），
+          # 再写 vault。反过来的话，崩在「vault 已写入、标记还没推进」的窗口里，
+          # 恢复流程只看到 marker.vault_keys 为空，就会把配置回滚成旧字节 ——
+          # 正是本条要禁止的「旧配置 + 新密钥」静默错配。
           marker.vault_keys << VaultKey.new("provider", answers.provider_id, "api_key",
             existed: !previous.nil?, new_digest: secret.digest)
-          @vault.set("provider", answers.provider_id, "api_key", secret.reveal)
-          journal.vault_written = true
           marker.advance(MarkerState::VAULT_WRITTEN)
           staging.write_marker(marker)
           steps << MarkerState::VAULT_WRITTEN
+          # 发布前再核一次 vault 基线：guard_external_changes 之后到这里之间还有
+          # 窗口，而 vault 写入是整份文件重写——不核会把别人刚写的条目抹掉。
+          # （仍非严格 atomic：vault 层没有跨进程锁，这一点在 PR 里如实登记。）
+          guard_vault_unchanged
+          # 意图先于事实：`vault_intent` 在调用 set 之前就置位。`set` 可能在
+          # 「文件已写、随后抛错」的半途失败里抛出，那时 `vault_written` 仍是
+          # 假——靠补账本区分两种情形，「值到底是不是我们写的」由磁盘回读判断。
+          journal.vault_intent = true
+          @vault.set("provider", answers.provider_id, "api_key", secret.reveal)
+          journal.vault_written = true
         end
 
         # 最终验证（§5.6）：从**正式路径**重新 Loader.load，并用同一个 vault
@@ -306,6 +334,8 @@ module Sebas
         private def verify_final(answers : Answers, secret : Secret?, verified : Array(String)) : Nil
           Config::Loader.load(@config_path, @config_dir)
           verified << "config loads from the final path"
+          # 回读同样走磁盘：内存快照证明不了「gateway 现在读得到」。
+          @vault.reload!
           current = @vault.get("provider", answers.provider_id, "api_key")
           if secret
             raise ::Exception.new("vault readback mismatch for provider/#{answers.provider_id}/api_key") unless current == secret.reveal

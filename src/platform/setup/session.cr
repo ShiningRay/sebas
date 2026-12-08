@@ -3,6 +3,10 @@ require "file_utils"
 require "../../log"
 require "../keys/keys"
 require "../keys/vault"
+# `Keys.platform_keyring` 在 Windows 上实例化 `WinCredentialStore`：单独 require
+# 本文件的调用方（spec、未来的 CLI 子命令）必须能编过，不能依赖 `sebas.cr`
+# 的 `platform/**` 通配把它们带进来。
+require "../keys/win_credential_manager"
 require "./answers"
 require "./lock"
 require "./staging"

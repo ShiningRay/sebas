@@ -33,10 +33,10 @@ src/platform/
                            # proposals/interactive-setup.md §2/§4/§5）：非秘密答案 schema
                            # （answers.cr）、YAML AST 结构化合并且保留无关配置（document.cr）、
                            # 暂存区与提交标记（staging.cr）、data_dir 级排他锁含崩溃接管判据
-                           # （lock.cr）、筹备→暂存→校验→发布→补偿的提交事务（transaction.cr）、
-                           # compare-and-restore 崩溃恢复（recovery.cr）、会话级锁与启动快照
-                           # （session.cr）。终端问答与非交互 JSON 入口属 M4x-Setup-WP2/WP3；
-                           # 外部渠道凭据引用属 WP4
+                           # （lock.cr）、筹备→暂存→校验→发布→补偿的提交事务（transaction.cr）
+                           # 与逆序补偿/原子写（rollback.cr）、compare-and-restore 崩溃恢复
+                           # （recovery.cr）、会话级锁与启动快照（session.cr）。终端问答与
+                           # 非交互 JSON 入口属 M4x-Setup-WP2/WP3；外部渠道凭据引用属 WP4
 src/channels/
   base.cr                  # abstract ChannelAdapter（start/stop/send + account 维度）
   common/                  # markdown 转换器【A8】、token_provider【§5.3】、限流桶

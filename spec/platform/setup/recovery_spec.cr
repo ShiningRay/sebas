@@ -153,6 +153,37 @@ describe "setup recovery (M4x-Setup-WP1 #557)" do
     FileUtils.rm_rf(env.root)
   end
 
+  # 关键回归：崩溃可能发生在「vault 已写入、标记刚写到 vault 意图」的窗口。
+  # 此时恢复流程若只看 marker.state 不看 marker.vault_keys，就会把配置回滚成
+  # 旧字节，留下「旧配置 + 新密钥」的静默错配。
+  it "blocks the rollback when the marker carries a vault intent even before verify" do
+    digest = Digest::SHA256.hexdigest("sk-written-then-crash")
+    key = ::Sebas::Platform::Setup::VaultKey.new("provider", "deepseek", "api_key", false, digest)
+    env = setup_recovery_scenario("vault-intent", vault_keys: [key],
+      state: "vault_written", steps: ["staged", "persona_published", "config_published", "vault_written"])
+    env.vault.set("provider", "deepseek", "api_key", "sk-written-then-crash")
+
+    outcome = ::Sebas::Platform::Setup::Recovery.restore(env.config_dir, env.data_dir, env.vault)
+    outcome.blocked.should be_true
+    outcome.marker_cleared.should be_false
+    File.read(env.config_path).should eq(SETUP_RECOVERY_PUBLISHED)
+    FileUtils.rm_rf(env.root)
+  end
+
+  # 标记里有 vault 意图但值其实没落盘（崩在 set 之前）：可以安全回滚配置。
+  it "restores the config when the recorded vault write never landed" do
+    digest = Digest::SHA256.hexdigest("sk-never-written")
+    key = ::Sebas::Platform::Setup::VaultKey.new("provider", "deepseek", "api_key", false, digest)
+    env = setup_recovery_scenario("vault-intent-empty", vault_keys: [key],
+      state: "vault_written", steps: ["staged", "config_published", "vault_written"])
+
+    outcome = ::Sebas::Platform::Setup::Recovery.restore(env.config_dir, env.data_dir, env.vault)
+    outcome.blocked.should be_false
+    outcome.marker_cleared.should be_true
+    File.read(env.config_path).should eq(SETUP_RECOVERY_ORIGINAL)
+    FileUtils.rm_rf(env.root)
+  end
+
   it "is a no-op when nothing is pending" do
     root = Path[Dir.tempdir, "sebas-setup-recovery", "idle-#{Random::Secure.hex(4)}"]
     config_dir = root / "cfg"
