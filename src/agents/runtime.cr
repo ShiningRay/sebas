@@ -3,6 +3,7 @@ require "../log"
 require "../platform/store/store"
 require "../plugins/hook_bus"
 require "../providers/providers"
+require "./request_metrics"
 require "../providers/tool_call_parser"
 require "../tools/registry"
 require "../tools/executor"
@@ -34,6 +35,14 @@ module Sebas
 
       # hook 门面（M3-WP5，#17）：agent×2 + llm×4 注入；缺省 disabled 零开销
       property hook_bus : ::Sebas::Plugins::HookBus = ::Sebas::Plugins::HookBus.disabled
+
+      # LLM 请求指标发射器（M7.5-WP2 #452，契约 §7）：nil = 未装配。
+      # 装配后每次 provider 调用走流式事件（拿得到 TTFT 与 usage），未装配时
+      # 退回原来的非流式 complete——行为与 #452 之前完全一致。
+      property metrics_sink : RequestMetrics::Sink? = nil
+
+      # request_id 的序号：同一 turn 内多次调用（含工具轮与上限轮）必须互不相同。
+      @request_seq : Int64 = 0_i64
 
       # /stop 标记读取（M6.5-WP3 #266）：协作式中断——只在轮边界生效，
       # 不取消运行中的工具、不篡改参数（与 steer 同一边界纪律）
@@ -82,7 +91,7 @@ module Sebas
           # /stop 边界一（M6.5-WP3 #266）：provider 调用前——已标记停止则不再
           # 发起新的模型请求，直接收口（在途工具调用不受影响）
           return finish_stopped(task_id, round) if stop_requested?(session_key, turn)
-          completion = llm_request(session_key, provider, messages, round)
+          completion = llm_request(session_key, turn, provider, messages, round)
           unless completion.ok?
             Log.error { "provider error: #{completion.error}" }
             return "(provider error: #{completion.error})"
@@ -123,7 +132,7 @@ module Sebas
           return finish_stopped(task_id, round) if stop_requested?(session_key, turn)
         end
         # 轮数上限：不再解析工具调用，要求模型给终答
-        final = llm_request(session_key, provider, messages + [Providers::Message.new("user",
+        final = llm_request(session_key, turn, provider, messages + [Providers::Message.new("user",
           "tool round limit (#{MAX_TOOL_ROUNDS}) reached; give your final answer now without tool calls.")], MAX_TOOL_ROUNDS)
         final.ok? ? final.text : "(provider error: #{final.error})"
       end
@@ -131,7 +140,7 @@ module Sebas
       # llm.request 域三 hook（§12.11）：before（gate+transform——system_append
       # 追加受控 context，model/provider 由宿主固定）、after（observe usage）、
       # error（observe 重试序号）。model/provider/凭据/endpoint 不暴露给插件。
-      private def llm_request(session_key : String, provider : Providers::Provider,
+      private def llm_request(session_key : String, turn : TurnContext, provider : Providers::Provider,
                               messages : Array(Providers::Message), attempt : Int32) : Providers::Completion
         request_payload = JSON.parse(%({"provider": #{provider.class.name.split("::").last.to_json}, "model": #{provider.model.to_json}, "message_count": #{messages.size}, "system_append": ""}))
         verdict = hook_bus.gate("llm.request.before", hook_context(session_key), request_payload)
@@ -144,14 +153,16 @@ module Sebas
           effective = [Providers::Message.new("system", append_text)] + messages
         end
         started = Time.instant
-        completion = provider.complete(effective)
+        metrics = build_metrics_tracker(session_key, turn, provider, effective, attempt)
+        completion = metrics ? consume_stream(provider, effective, metrics) : provider.complete(effective)
         if completion.ok?
           after = JSON.parse(JSON.build do |json|
             json.object do
               json.field "provider", provider.class.name.split("::").last
               json.field "model", provider.model
               json.field "duration_ms", (Time.instant - started).total_milliseconds.to_i64
-              json.field "usage", JSON.parse("{}")
+              # 真实归一化 usage（#452）：没装配指标或 provider 未报 usage 时留空对象。
+              json.field "usage", (metrics.try(&.usage_json) || JSON.parse("{}"))
             end
           end)
           hook_bus.observe("llm.request.after", hook_context(session_key), after)
@@ -172,6 +183,40 @@ module Sebas
           hook_bus.observe("llm.request.error", hook_context(session_key), err)
           completion
         end
+      end
+
+      # 单次请求的指标跟踪器（#452）：未装配 sink 时返回 nil，调用方退回非流式路径。
+      private def build_metrics_tracker(session_key : String, turn : TurnContext,
+                                        provider : Providers::Provider,
+                                        messages : Array(Providers::Message),
+                                        round : Int32) : RequestMetrics::Tracker?
+        sink = @metrics_sink || return
+        @request_seq += 1
+        RequestMetrics::Tracker.new(
+          request_id: "#{turn.turn_id}:r#{round}:#{@request_seq}",
+          session_key: session_key,
+          turn_id: turn.turn_id,
+          round: round,
+          provider: provider.class.name.split("::").last,
+          model: provider.model,
+          sink: sink,
+        ).tap(&.start(messages.size))
+      end
+
+      # 流式消费：事件只喂给跟踪器（进度节流与 TTFT 都在那里），文本仍由跟踪器
+      # 累积成 Completion——工具循环看到的与原先 complete 的返回值同形。
+      private def consume_stream(provider : Providers::Provider,
+                                 messages : Array(Providers::Message),
+                                 tracker : RequestMetrics::Tracker) : Providers::Completion
+        provider.stream(messages) { |event| tracker.observe(event) }
+        tracker.finish
+        tracker.completion
+      rescue ex : ::Exception
+        # provider 直接抛异常（没走事件通道）：记失败、不留 usage，turn 不因此炸掉。
+        Log.warn(exception: ex) { "provider stream failed" }
+        tracker.fail_with("provider_exception", "provider stream failed: #{ex.message}")
+        tracker.finish
+        Providers::Completion.error(tracker.error_message || "provider stream failed")
       end
 
       private def hook_context(session_key : String) : JSON::Any
