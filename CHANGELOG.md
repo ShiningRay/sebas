@@ -4,6 +4,19 @@
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
 ## [Unreleased]
+- **auto-release minor 路径幂等化**（[#569](https://github.com/ShiningRay/sebas/issues/569)）：v0.4.0 的
+  minor 发版连着失败两次——run 47554298951 因仓库未开「Allow GitHub Actions to create and approve pull
+  requests」使 `gh pr create` 失败，而 `2>/dev/null` 把原因吞掉、回退的 `gh pr view` 报「no pull
+  requests found for branch」把排查带偏；run 47554473486 在手工建好 PR 后重跑，脚本于 main 重新
+  commit bump 并强推同名分支，被 non-fast-forward 拒绝。把「提交 → 建 PR → 自动合并 → 打 tag」搬进
+  `scripts/minor-release.sh`：① 建 PR 前先读 `actions/permissions/workflow` 的
+  `can_approve_pull_request_reviews`，未开启时 fail-closed 并给出 Settings → Actions 入口；② 发版 PR
+  已存在（OPEN 续轮询 / MERGED 直接取合并提交）时不重复提交推送，远端分支内容一致则复用、不一致则报错；
+  ③ `gh pr create` 的 stderr 原样打出并按关键词转为权限提示；④ tag 已存在时整段跳过，不再重复 dispatch
+  `release.yml`（新增 `minor` step output `skip_dispatch`）。workflow 侧按 `steps.bump.outputs.track`
+  拆成 patch / minor 两个互斥步骤，patch 轨的 `[skip ci]` 直推语义不变。新增
+  `tools/tests/workflows/test_auto_release_minor_idempotency.rb`（15 例：workflow 契约 5 项 + 用真 git
+  与本地裸仓复现五种现场），`docs/design/process/development-workflow.md` §6 补三条硬约束。(#569)
 - **企微 / 飞书渠道生产装配**（M4x-Setup-前置B，[#561](https://github.com/ShiningRay/sebas/issues/561)，契约
   [05-multi-account.md](docs/design/spec/05-multi-account.md) §5.8）：此前 wecom / lark 账号能通过 `Loader`
   校验却从不进 `ChannelRegistry`——`Gateway#spawn_adapters` 只装配 email / telegram / tui，回调面

@@ -245,78 +245,39 @@ jobs:
           PY
           grep -q "## \[$next\]" CHANGELOG.md
 
-      - name: Commit, tag, and push
-        if: steps.bump.outputs.skip != 'true'
+      - name: Commit, tag, and push (patch track)
+        if: steps.bump.outputs.skip != 'true' && steps.bump.outputs.track == 'patch'
         run: |
           set -euo pipefail
           next="${{ steps.bump.outputs.next }}"
-          track="${{ steps.bump.outputs.track }}"
           git add shard.yml src/version.cr CHANGELOG.md
-
-          if [ "$track" = "minor" ]; then
-            # minor 走发版 PR：不用 [skip ci]（CI 必须跑），用 release_commit_check 防重入
-            git commit -m "chore(release): v$next"
-            branch="chore/release-v$next"
-            git checkout -b "$branch"
-            git push origin "$branch"
-            # 先建 PR（不带 --label），标签单独非致命地补——标签缺失不该阻断发版。
-            # 2026-11-26 实测：`gh pr create --label "release"` 在仓库无该标签时直接失败
-            # （could not add label: 'release' not found），PR 建不出来、发版链断在第一步；
-            # 该标签只作可视化标记，无任何 workflow 按它筛选，故降级为 best-effort。
-            # 重跑场景：同分支 PR 已存在时 gh pr create 会失败，退回查询已有 PR 的 URL。
-            pr_url=$(gh pr create \
-              --title "chore(release): v$next" \
-              --body "Auto-generated minor release PR. Merge to tag v$next." 2>/dev/null \
-              || gh pr view "$branch" --json url --jq '.url')
-            if [ -z "$pr_url" ]; then
-              echo "::error::failed to create or locate the release PR for $branch"
-              exit 1
-            fi
-            echo "Release PR: $pr_url"
-            if ! gh pr edit "$pr_url" --add-label "release" 2>/dev/null; then
-              echo "::warning::could not add the 'release' label to PR (label may not exist); PR still created"
-            fi
-            gh pr merge --auto --squash "$branch"
-            echo "Minor release PR created with auto-merge. Polling for merge..."
-
-            # 轮询等 PR 合并（gh pr wait 不存在，用 gh pr view 轮询）
-            merge_commit=""
-            for i in $(seq 1 60); do
-              state=$(gh pr view "$branch" --json state --jq '.state' 2>/dev/null || echo "UNKNOWN")
-              if [ "$state" = "MERGED" ]; then
-                merge_commit=$(gh pr view "$branch" --json mergeCommit --jq '.mergeCommit.oid')
-                break
-              elif [ "$state" = "CLOSED" ]; then
-                echo "::error::PR was closed without merging"
-                exit 1
-              fi
-              echo "  waiting for merge (attempt $i/60, state=$state)..."
-              sleep 30
-            done
-
-            if [ -z "$merge_commit" ]; then
-              echo "::error::timed out waiting for minor release PR to merge"
-              exit 1
-            fi
-
-            echo "PR merged: $merge_commit"
-            # 在 PR 的 merge commit 上打 tag，不是 main 当前 tip
-            git fetch origin main
-            git tag -a "v$next" -m "v$next" "$merge_commit"
-            git push origin "v$next"
-          else
-            # patch 直接推 main + tag（[skip ci] 防止触发新一轮 auto-release）
-            git commit -m "chore(release): v$next [skip ci]"
-            git tag -a "v$next" -m "v$next"
-            git push origin main
-            git push origin "v$next"
-          fi
+          # patch 直接推 main + tag（[skip ci] 防止触发新一轮 auto-release）
+          git commit -m "chore(release): v$next [skip ci]"
+          git tag -a "v$next" -m "v$next"
+          git push origin main
+          git push origin "v$next"
           echo "Pushed tag v$next; dispatching release.yml to build assets."
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # minor 走发版 PR：不用 [skip ci]（CI 必须跑），用 release_commit_check 防重入。
+      # 提交/建 PR/轮询合并/打 tag 的逻辑放在 scripts/minor-release.sh：
+      # ① 建 PR 前显式预检「Allow GitHub Actions to create and approve pull requests」，
+      #    未开启时给可操作提示而不是让 gh pr create 静默失败（#569 第一次失败）；
+      # ② 重跑幂等——PR 已存在或已合并时不再 commit/push，tag 已存在时整段跳过
+      #    （#569 第二次失败的 non-fast-forward）；
+      # ③ gh pr create 的 stderr 原样打出，不再 2>/dev/null 吞掉（#569 建议 3）。
+      - name: Commit, tag, and push (minor release PR)
+        id: minor
+        if: steps.bump.outputs.skip != 'true' && steps.bump.outputs.track == 'minor'
+        run: |
+          set -euo pipefail
+          bash scripts/minor-release.sh "${{ steps.bump.outputs.next }}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Dispatch release.yml for the new tag
-        if: steps.bump.outputs.skip != 'true'
+        if: steps.bump.outputs.skip != 'true' && steps.minor.outputs.skip_dispatch != 'true'
         run: |
           set -euo pipefail
           next="${{ steps.bump.outputs.next }}"
