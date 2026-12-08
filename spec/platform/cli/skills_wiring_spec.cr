@@ -119,15 +119,17 @@ end
 
 module Sebas
   describe "技能库生产接线（M7.4-WP1，#447；契约 §4.3/§10 第 1 条）" do
-    it "Agent turn 的 system prompt 真实包含技能正文（allowlist 为 nil = 全集）" do
+    it "Agent turn 的 system prompt 只含技能索引，正文不注入（allowlist 为 nil = 全集）" do
       home = skills_spec_home
       write_wiring_skill(home, "email-triage", "name: email-triage\ndescription: Triage incoming mail",
         "PROCEDURE: summarise then draft")
       content = run_one_turn(home, "", "evt-skills-1", "skills-turn", "alice@example.com")
 
-      content.should contain("## Skills")
-      content.should contain("### email-triage: Triage incoming mail")
-      content.should contain("PROCEDURE: summarise then draft")
+      content.should contain("## Skills index (1)")
+      content.should contain("- email-triage: Triage incoming mail")
+      # 渐进式披露（#446）：正文不进 system prompt，需要时由 skills.view 读取。
+      content.should_not contain("PROCEDURE: summarise then draft")
+      content.should contain("skills.view")
       # 工具协议仍在同一段（技能注入不是替换）
       content.should contain("You can call tools")
       FileUtils.rm_rf(home)
@@ -140,8 +142,9 @@ module Sebas
       write_wiring_skill(home, "drop-skill", "name: drop-skill\ndescription: dropped", "DROPPED BODY TEXT")
       content = run_one_turn(home, "skills: [keep-skill]", "evt-skills-2", "skills-allowlist", "bob@example.com")
 
-      content.should contain("KEPT BODY TEXT")
-      content.should_not contain("DROPPED BODY TEXT")
+      content.should contain("- keep-skill: kept")
+      content.should_not contain("- drop-skill")
+      content.should_not contain("KEPT BODY TEXT")
       FileUtils.rm_rf(home)
       SkillsRecordingProvider.reset
     end
@@ -154,7 +157,8 @@ module Sebas
         "name: research-card\ndescription: role card\nrole: researcher", "RESEARCH ONLY BODY")
       content = run_one_turn(home, "", "evt-skills-card", "skills-main-turn", "dave@example.com")
 
-      content.should contain("GENERIC BODY")
+      content.should contain("- generic-skill: general")
+      content.should_not contain("- research-card")
       content.should_not contain("RESEARCH ONLY BODY")
       FileUtils.rm_rf(home)
       SkillsRecordingProvider.reset
@@ -163,7 +167,7 @@ module Sebas
     it "技能库为空时 system prompt 不含技能段（不伪造空标题）" do
       home = skills_spec_home
       content = run_one_turn(home, "", "evt-skills-3", "skills-empty", "carol@example.com")
-      content.should_not contain("## Skills")
+      content.should_not contain("## Skills index")
       FileUtils.rm_rf(home)
       SkillsRecordingProvider.reset
     end
@@ -179,7 +183,7 @@ module Sebas
       with_sebas_home(Path["   "]) do
         # with_sebas_home 会写成字符串 "   "（空白），HomeResolver 对它拒启。
         content = run_one_turn(nil, "", "evt-skills-4", "skills-nohome", "erin@example.com")
-        content.should_not contain("## Skills")
+        content.should_not contain("## Skills index")
         content.should contain("You can call tools")
       end
       FileUtils.rm_rf(home)
@@ -214,10 +218,10 @@ module Sebas
       member_system = SkillsRecordingProvider.seen.first.first
       member_system.role.should eq("system")
       # 通用技能 + 匹配角色的角色卡进 prompt
-      member_system.content.should contain("GENERIC BODY")
-      member_system.content.should contain("RESEARCH BODY")
+      member_system.content.should contain("- generic-skill: general")
+      member_system.content.should contain("- research-card: research role card")
       # 不匹配角色的角色卡不注入（契约 §4.3）
-      member_system.content.should_not contain("OPS BODY")
+      member_system.content.should_not contain("- ops-card")
       FileUtils.rm_rf(home)
       SkillsRecordingProvider.reset
     end

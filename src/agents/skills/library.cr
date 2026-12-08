@@ -1,4 +1,5 @@
 require "log"
+require "./index"
 require "./skills"
 require "../../log"
 
@@ -61,9 +62,23 @@ module Sebas
         # 角色卡，注入主 turn 等于把分身专用提示词塞进主 agent 的上文。
         # `role` 非 nil 时注入通用技能 + 与该角色匹配的角色卡。
         def render(allowlist : Array(String)? = nil, role : String? = nil) : String
+          Skills.render(visible(allowlist, role))
+        end
+
+        # 渐进式披露（M7.4-WP3 #446）：system prompt 只放紧凑索引，
+        # 正文与 references 由 `skills.view` 按需读取。
+        def index(allowlist : Array(String)? = nil, role : String? = nil) : String
+          Skills::Index.render(visible(allowlist, role))
+        end
+
+        def index_digest(allowlist : Array(String)? = nil, role : String? = nil) : String
+          Skills::Index.digest(visible(allowlist, role))
+        end
+
+        # 当前视距内可见的技能（allowlist + 角色卡隔离规则）。
+        def visible(allowlist : Array(String)? = nil, role : String? = nil) : Array(Skill)
           pool = apply_allowlist(skills, allowlist)
-          selected = pool.select { |skill| skill.role.nil? || (!role.nil? && skill.role == role) }
-          Skills.render(selected)
+          pool.select { |skill| skill.role.nil? || (!role.nil? && skill.role == role) }
         end
 
         private def apply_allowlist(pool : Array(Skill), allowlist : Array(String)?) : Array(Skill)

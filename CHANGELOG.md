@@ -7,6 +7,8 @@
 
 ### Added
 
+- 技能沉淀审查与渐进式披露（M7.4-WP3 #446）：turn 结束后异步跑一次受限 review，捕获用户纠正、可复用流程、有效排障路径与旧技能缺口，产出 `create`/`patch` 候选；候选默认进入`skills.manage` 审批（600 秒超时、无人值守拒绝），批准后原子提交并写 `.ledger.jsonl`，用户在当前消息里明确要求「保存为技能」时直写。system prompt 改为只注入紧凑技能索引
+  （名称 + 描述 + 角色/锁定标记 + `skills.view` 提示），正文与 references 按需读取；索引按摘要比对，仅在变化时追加一行变更通知，未变化时字节稳定以保住 prompt cache。开关读 `SEBAS_SKILLS_REVIEW` / `SEBAS_SKILLS_REVIEW_EVERY`，默认关闭。
 - **初始化事务核心（M4x-Setup-WP1，[#557](https://github.com/ShiningRay/sebas/issues/557)，契约
   [interactive-setup.md](docs/design/proposals/interactive-setup.md) §2/§4/§5）**：新增 `src/platform/setup/`，
   把「配置写入」与「凭据事务」做成可被交互与非交互入口共用的服务层（终端问答属 M4x-Setup-WP2/WP3）。
@@ -25,64 +27,31 @@
   - spec：`spec/platform/setup/` 52 例 + `spec/platform/keys/vault_atomic_spec.cr` 3 例。关键用例做了反证：
     去掉外部修改守卫、去掉 compare 判据、去掉目录回收后，对应用例分别失败。(#557)
 - **技能 usage 与 curator 治理**（M7.4-WP4，[#444](https://github.com/ShiningRay/sebas/issues/444)，契约 skill-sedimentation.md §8/§9）：新增 `src/agents/skills/usage.cr` 与 `src/agents/skills/curator.cr`，把「计数」与「判断」分成两层——usage 只维护 `<库根>/.usage.json` 的 `use_count`/`view_count`/`patch_count`/`last_activity_at` 事实，curator 才决定哪些该 stale/archive，理由是阈值会被反复调而执行手续（原子写、ledger）不该跟着抖。usage 写入走「临时文件 + rename」原子替换、同进程 `Mutex` 加跨进程 `.usage.lock` 串行化；拿不到锁只 WARN 跳过本次计数而不是阻塞 Agent 主流程——usage 是旁路证据。sidecar 损坏/不可解析时 **fail-open 为空表**（契约 §8 末段），因为把「读不出来」当成「从未使用」会导致一次 sidecar 损坏就批量归档正常技能。`stale_candidates` 的关键一条是**无 usage 条目不算候选**：缺证据 ≠ 未使用，可能是刚创建或 sidecar 坏了；`pin: true` 与 `lock: true` 的技能一律不进自动归档（pin 只拦自动归档、不阻止显式编辑，lock 拒绝一切 Agent 写）。`archive` 只移动到 `.archive/<name>/`，`restore` 先校验目标不存在（避免覆盖归档期间新建的同名技能）、再校验归档副本本身能被 loader 解析，否则拒绝把坏数据搬回活跃集；两者都写 `.ledger.jsonl`。工具面接线：`skills.view` 读到正文时记 `use`/`view`（失败调用不记，免得污染 stale 判定），`skills.manage` 只在 `patch` 落盘成功时记 `patch`（create 是新建、write_file 是附件，都不代表技能被修正）。LLM 合并/去重按契约默认关闭，`llm_merge_enabled?` 恒为 false 而不是留一个「预留开关」。新增 `spec/agents/skills_curator_spec.cr`（16 例：计数/并发不丢/损坏 fail-open/stale/pin/lock/archive-restore/不覆盖/ledger）。(#619)
-- **web.fetch 抓取、正文提取与进程内缓存（M7.6-WP2 [#482](https://github.com/ShiningRay/sebas/issues/482)）**：新增
-  `Tools::Web::Extractor`（`article` → `main` → `[role=main]` → `body` 候选根，剔除 `script`/`style`/`nav`/`footer`/`aside`/`form`
-  与 `hidden`/`aria-hidden`/`display:none`/`visibility:hidden`，代码块保留原缩进；提取为空时给 `empty_extraction`，绝不回退原始 HTML）、
-  `Tools::Web::FetchCache`（键 = 规范化 URL + extractor 版本，`max_chars` 不进键；TTL 15 分钟、条目数与总字节双重 LRU 有界；
-  私网/放行目标与失败不入缓存）、`Tools::Web::Fetcher`（守卫之后逐跳 GET，重定向每跳重新解析校验，响应按
-  `max_response_bytes` 截断并置 `source_truncated`，正文按 `max_chars` 切片并置 `truncated`，失败按契约 §12 出短码）与
-  `Tools::Web::WebFetchTool`（`web.fetch`，只读副作用 + `Safe` 重放语义，输出包 `[UNTRUSTED_WEB_FETCH url=...]` 标记）。
-  抓取用 `HTTP::Client::Response.from_io` 的**块形式**自行解析响应——`HTTP::Client#exec` 走连接池会接管 IO，`body_io` 恒为 nil；
-  无块形式会先 `consume_body_io` 把正文读空。
-  工具**尚未装配**：`register_web_tools` 未在 `src/tools/executor.cr` 调用，运行时行为不变（装配归后续包）。
-  回归：`spec/tools/web/extractor_spec.cr` 10 例、`cache_spec.cr` 9 例、`fetcher_spec.cr` 14 例、`web_fetch_tool_spec.cr` 5 例，
-  fixture 见 `spec/fixtures/web/`。
+- **web.fetch 抓取、正文提取与进程内缓存（M7.6-WP2 [#482](https://github.com/ShiningRay/sebas/issues/482)）**：新增`Tools::Web::Extractor`（`article` → `main` → `[role=main]` → `body` 候选根，剔除 `script`/`style`/`nav`/`footer`/`aside`/`form`与 `hidden`/`aria-hidden`/`display:none`/`visibility:hidden`，代码块保留原缩进；提取为空时给 `empty_extraction`，绝不回退原始 HTML）、
+  `Tools::Web::FetchCache`（键 = 规范化 URL + extractor 版本，`max_chars` 不进键；TTL 15 分钟、条目数与总字节双重 LRU 有界；私网/放行目标与失败不入缓存）、`Tools::Web::Fetcher`（守卫之后逐跳 GET，重定向每跳重新解析校验，响应按`max_response_bytes` 截断并置 `source_truncated`，正文按 `max_chars` 切片并置 `truncated`，失败按契约 §12 出短码）与
+  `Tools::Web::WebFetchTool`（`web.fetch`，只读副作用 + `Safe` 重放语义，输出包 `[UNTRUSTED_WEB_FETCH url=...]` 标记）。抓取用 `HTTP::Client::Response.from_io` 的**块形式**自行解析响应——`HTTP::Client#exec` 走连接池会接管 IO，`body_io` 恒为 nil；无块形式会先 `consume_body_io` 把正文读空。
+  工具**尚未装配**：`register_web_tools` 未在 `src/tools/executor.cr` 调用，运行时行为不变（装配归后续包）。回归：`spec/tools/web/extractor_spec.cr` 10 例、`cache_spec.cr` 9 例、`fetcher_spec.cr` 14 例、`web_fetch_tool_spec.cr` 5 例，fixture 见 `spec/fixtures/web/`。
 
-- **会话压缩器从占位换成 LLM 摘要（M7.9-WP1 [#424](https://github.com/ShiningRay/sebas/issues/424)）**：新增
-  `Sessions::Compaction::LLMCompactor`，按会话键第二段取 agent，经 `Providers::Pool#for_agent` 拿该 agent 绑定 Provider
-  生成结构化摘要（关键事实 / 决策 / 待办 / 未决问题，空段写「无」）；`PROMPT_VERSION = 1`、`DEFAULT_INPUT_LIMIT = 48_000`、
+- **会话压缩器从占位换成 LLM 摘要（M7.9-WP1 [#424](https://github.com/ShiningRay/sebas/issues/424)）**：新增`Sessions::Compaction::LLMCompactor`，按会话键第二段取 agent，经 `Providers::Pool#for_agent` 拿该 agent 绑定 Provider生成结构化摘要（关键事实 / 决策 / 待办 / 未决问题，空段写「无」）；`PROMPT_VERSION = 1`、`DEFAULT_INPUT_LIMIT = 48_000`、
   `DEFAULT_SUMMARY_TOKENS = 600`、`MAX_SUMMARY_CHARS = 8_000`。
-  - **失败不阻断归档**：provider 返回错误、空摘要均抛 `CompactionError`，由 `CompactionRunner` 跳过 `session.compact.after`
-    且不写 `role=compaction` 转写，归档照常完成。
+  - **失败不阻断归档**：provider 返回错误、空摘要均抛 `CompactionError`，由 `CompactionRunner` 跳过 `session.compact.after`且不写 `role=compaction` 转写，归档照常完成。
   - **超长输入保尾部**：转写总量超 `@input_limit` 时从最新一条往前累加、丢弃最老部分，并 `Log.info` 记录截断位置。
   - **token 计数与既有一致**：CJK 按 1 token、其余按 `(chars + 3) // 4`，与 `IdleSealer.estimate_tokens` 同口径。
-  - **装配**：`Gateway#wire_compaction` 注入 `LLMCompactor`（lambda 内按 agent 取 `Pool#for_agent`），
-    `CompactionTailCompactor` 退为离线 / 确定性桩，不再是生产路径。
-  - spec：`spec/sessions/compaction/llm_compactor_spec.cr` 10 例（摘要生成、agent 路由、失败上抛、空摘要、空转写不调 provider、
-    超长保尾部、剥代码围栏、token 口径、归档失败不写转写、归档成功写入）。
+  - **装配**：`Gateway#wire_compaction` 注入 `LLMCompactor`（lambda 内按 agent 取 `Pool#for_agent`），`CompactionTailCompactor` 退为离线 / 确定性桩，不再是生产路径。
+  - spec：`spec/sessions/compaction/llm_compactor_spec.cr` 10 例（摘要生成、agent 路由、失败上抛、空摘要、空转写不调 provider、超长保尾部、剥代码围栏、token 口径、归档失败不写转写、归档成功写入）。
 
-- **auto-release minor 路径幂等化**（[#569](https://github.com/ShiningRay/sebas/issues/569)）：v0.4.0 的
-  minor 发版连着失败两次——run 47554298951 因仓库未开「Allow GitHub Actions to create and approve pull requests」使 `gh pr create` 失败，而 `2>/dev/null` 把原因吞掉、回退的 `gh pr view` 报「no pull
-  requests found for branch」把排查带偏；run 47554473486 在手工建好 PR 后重跑，脚本于 main 重新
-  commit bump 并强推同名分支，被 non-fast-forward 拒绝。把「提交 → 建 PR → 自动合并 → 打 tag」搬进
-  `scripts/minor-release.sh`：① 建 PR 前先读 `actions/permissions/workflow` 的
-  `can_approve_pull_request_reviews`，未开启时 fail-closed 并给出 Settings → Actions 入口；② 发版 PR
-  已存在（OPEN 续轮询 / MERGED 直接取合并提交）时不重复提交推送，远端分支内容一致则复用、不一致则报错；
-  ③ `gh pr create` 的 stderr 原样打出并按关键词转为权限提示；④ tag 已存在时整段跳过，不再重复 dispatch
-  `release.yml`（新增 `minor` step output `skip_dispatch`）。workflow 侧按 `steps.bump.outputs.track`
-  拆成 patch / minor 两个互斥步骤，patch 轨的 `[skip ci]` 直推语义不变。新增
-  `tools/tests/workflows/test_auto_release_minor_idempotency.rb`（15 例：workflow 契约 5 项 + 用真 git
-  与本地裸仓复现五种现场），`docs/design/process/development-workflow.md` §6 补三条硬约束。(#569)
-- **企微 / 飞书渠道生产装配**（M4x-Setup-前置B，[#561](https://github.com/ShiningRay/sebas/issues/561)，契约
-  [05-multi-account.md](docs/design/spec/05-multi-account.md) §5.8）：此前 wecom / lark 账号能通过 `Loader`
-  校验却从不进 `ChannelRegistry`——`Gateway#spawn_adapters` 只装配 email / telegram / tui，回调面
-  `/cb/<channel>/<account>` 永远 404，「配置校验通过」与「账号实际绑定」不等价。新增
-  `src/platform/cli/gateway_messengers.cr`（`GatewayMessengers` module，与 `gateway_telegram.cr` 同范式）
-  装配两条回调通道：wecom `mode: app-callback` → `WecomCallbackAdapter`，lark `receive: webhook` →
-  `LarkCallbackAdapter`，注册进渠道注册表并同时登记 supervisor（同凭据已 park 时只记日志）。**尚无适配器的
-  形态显式拒绝而非静默跳过**：wecom `aibot-longconn` 与 lark `ws-longconn` 不绑定，记入
-  `Gateway#unsupported_channel_forms`（形如 `wecom/<account>:aibot-longconn`）并打可操作错误日志。
-  热更新按「旧−新摘除、新−旧或凭据变更重建」对齐，形态切换后账号自动在拒绝列表与绑定之间迁移。
-  新增 `spec/platform/cli/messenger_wiring_spec.cr`（8 例：两形态绑定、两形态拒绝、混合批次逐账号隔离、
-  热更新换形态/换凭据/删账号）。**未覆盖**：长连接的连接管理与重连属后续包；`Supervisor#remove_account`
-  按 `account_id` 不分渠道是既有缺陷，本卡未修。(#561)
+- **auto-release minor 路径幂等化**（[#569](https://github.com/ShiningRay/sebas/issues/569)）：v0.4.0 的minor 发版连着失败两次——run 47554298951 因仓库未开「Allow GitHub Actions to create and approve pull requests」使 `gh pr create` 失败，而 `2>/dev/null` 把原因吞掉、回退的 `gh pr view` 报「no pull
+  requests found for branch」把排查带偏；run 47554473486 在手工建好 PR 后重跑，脚本于 main 重新commit bump 并强推同名分支，被 non-fast-forward 拒绝。把「提交 → 建 PR → 自动合并 → 打 tag」搬进`scripts/minor-release.sh`：① 建 PR 前先读 `actions/permissions/workflow` 的`can_approve_pull_request_reviews`，未开启时 fail-closed 并给出 Settings → Actions 入口；② 发版 PR
+  已存在（OPEN 续轮询 / MERGED 直接取合并提交）时不重复提交推送，远端分支内容一致则复用、不一致则报错；③ `gh pr create` 的 stderr 原样打出并按关键词转为权限提示；④ tag 已存在时整段跳过，不再重复 dispatch`release.yml`（新增 `minor` step output `skip_dispatch`）。workflow 侧按 `steps.bump.outputs.track`拆成 patch / minor 两个互斥步骤，patch 轨的 `[skip ci]` 直推语义不变。新增
+  `tools/tests/workflows/test_auto_release_minor_idempotency.rb`（15 例：workflow 契约 5 项 + 用真 git与本地裸仓复现五种现场），`docs/design/process/development-workflow.md` §6 补三条硬约束。(#569)
+- **企微 / 飞书渠道生产装配**（M4x-Setup-前置B，[#561](https://github.com/ShiningRay/sebas/issues/561)，契约[05-multi-account.md](docs/design/spec/05-multi-account.md) §5.8）：此前 wecom / lark 账号能通过 `Loader`校验却从不进 `ChannelRegistry`——`Gateway#spawn_adapters` 只装配 email / telegram / tui，回调面
+  `/cb/<channel>/<account>` 永远 404，「配置校验通过」与「账号实际绑定」不等价。新增`src/platform/cli/gateway_messengers.cr`（`GatewayMessengers` module，与 `gateway_telegram.cr` 同范式）装配两条回调通道：wecom `mode: app-callback` → `WecomCallbackAdapter`，lark `receive: webhook` →
+  `LarkCallbackAdapter`，注册进渠道注册表并同时登记 supervisor（同凭据已 park 时只记日志）。**尚无适配器的形态显式拒绝而非静默跳过**：wecom `aibot-longconn` 与 lark `ws-longconn` 不绑定，记入`Gateway#unsupported_channel_forms`（形如 `wecom/<account>:aibot-longconn`）并打可操作错误日志。热更新按「旧−新摘除、新−旧或凭据变更重建」对齐，形态切换后账号自动在拒绝列表与绑定之间迁移。
+  新增 `spec/platform/cli/messenger_wiring_spec.cr`（8 例：两形态绑定、两形态拒绝、混合批次逐账号隔离、热更新换形态/换凭据/删账号）。**未覆盖**：长连接的连接管理与重连属后续包；`Supervisor#remove_account`按 `account_id` 不分渠道是既有缺陷，本卡未修。(#561)
 
 - **技能库根与 `PathContext.home` 同源（#607，bug）**：`cli#run_gateway` 在 `Gateway.new` 之后调 `use_default_skills_root(ctx.home)`，技能根改用启动期 `PathContext` 结论；此前根由 `Gateway` 构造期读进程 `ENV` 得出，而 `cli.cr` 在 `PathContext.resolve` 之后才 `Env.load_path` 注入 `.env`——用户只在 `.env` 里写 `SEBAS_HOME` 时配置/数据目录与技能库分裂成两个应用根。`HomeResolver` 与 `PathContext` 语义不变。新增 `spec/platform/cli/skills_root_home_spec.cr` 回归用例（复现 CLI 启动时序：`PathContext.resolve` → `Env.load_path` → `Gateway.new` → 覆盖，断言只注入 `.env` 的技能不进 system prompt、`ctx.home` 的技能进）。(#607)
 
-- **TUI M7.3：New Agent 向导与三 Tab 端到端验收（#434）**：`Ctrl-N` 打开两步向导（`templates.list`
-  选模板 → 填 `agent_id` 与可选字段），ID/tag 本地校验后用 `agents.create` 落盘，成功后自动选中并切
-  到 Agent Tab（先刷新 `agents.list` 再选中，避免新 id 不在列表里）；Today/Commitments 两 Tab 的
-  六段视图、过滤、详情与 `Ctrl-R` 刷新补真 gateway e2e，`m7-gate.md` 增 M7.3 验收表。
+- **TUI M7.3：New Agent 向导与三 Tab 端到端验收（#434）**：`Ctrl-N` 打开两步向导（`templates.list`选模板 → 填 `agent_id` 与可选字段），ID/tag 本地校验后用 `agents.create` 落盘，成功后自动选中并切到 Agent Tab（先刷新 `agents.list` 再选中，避免新 id 不在列表里）；Today/Commitments 两 Tab 的六段视图、过滤、详情与 `Ctrl-R` 刷新补真 gateway e2e，`m7-gate.md` 增 M7.3 验收表。
 
 - **TUI Commitments Tab：持久意图列表、过滤与详情**（M7.3-WP5，[#433](https://github.com/ShiningRay/sebas/issues/433)，契约 [tui-agent-view.md](docs/design/proposals/tui-agent-view.md) §3.6）：Commitments Tab 此前是占位页，承诺在 TUI 里不可见。现在主区按严重度排序渲染承诺列表——`overdue > at_risk > ready > active > needs_clarification > waiting_condition > dormant`，同级按 `due_at`/`next_wake_at` 升序、再按 id 稳定；每行「状态徽标 + outcome + 本地化 due/next_check」，`waiting_condition` 与 `needs_clarification` 在徽标位取 `waiting`/`clarify` 缩写，overdue/at_risk 用警示色、dormant/waiting 用弱化色。`/` 打开过滤栏，`←→` 预览、`Enter` 应用、`Esc` 取消，`waiting` 匹配后端 `waiting_condition`；表头同时给命中数与总量（`Commitments · active（1/3）`）。`Enter` 打开详情：`commitments.get` + `checkpoints.list` + `deliveries.list` 一次抓齐，显示 outcome/source/owner/计划版本/暂停位、跟进依据与完成条件、最近 3 条 Checkpoint 与 Delivery 结果；`row_json` 未暴露 commitment↔session 链接，故「关联 Session」恒显示「未关联」（E 项，归后续包），WorkSession 取 `today.view.work_sessions`（M7 首版为空，显示「无」）。数据 30 秒节流轮询、`Ctrl-R` 强制刷新，失败保留上一次数据并把服务端原话写状态行。新增 `src/admin/tui/commitments_data.cr`（解析/排序/过滤映射/时间与徽标渲染）、`src/admin/tui/widget/commitments_view.cr`（列表与详情两屏、居中窗口、空态三态），键位与 `ConsoleState` 状态机沿用 #430/#432 的口径。新增 `spec/admin/tui/commitments_tab_spec.cr`（9 例）与 `spec/admin/tui/commitments_flow_spec.cr`（1 例端到端：真实 gateway 造 ready+dormant → `Ctrl-T` 两次进 Commitments → 过滤栏预览 → Enter 详情 → Esc 回列表）。(#613)
 
