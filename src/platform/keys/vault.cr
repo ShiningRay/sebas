@@ -1,4 +1,5 @@
 require "openssl"
+require "random/secure"
 require "json"
 require "file_utils"
 require "../../log"
@@ -121,7 +122,7 @@ module Sebas
 
         # 目录项 fsync（POSIX）：rename 后同步父目录，保证掉电后 master.key
         # 目录项已在盘上。Windows 无此语义（NTFS 元数据日志自行保证）。
-        private def self.sync_directory_entry(dir : Path) : Nil
+        def self.sync_directory_entry(dir : Path) : Nil
           {% if flag?(:windows) %}
             # Windows：跳过（NTFS 日志式文件系统，rename 元数据持久化由系统保证）
           {% else %}
@@ -148,6 +149,19 @@ module Sebas
         def delete(channel_type : String, account_id : String, name : String) : Nil
           @entries.delete(namespaced_key(channel_type, account_id, name))
           persist
+        end
+
+        # 重新从磁盘读回条目（#557 凭据事务用）。
+        #
+        # 为什么必须有它：`@entries` 是打开时的内存快照，别的进程（另一个
+        # gateway / 另一个 setup）写过之后，本实例的 `get` 仍返回旧值；拿这个
+        # 旧值做 compare-and-restore 会把对方的新密钥整份覆盖掉。回滚与最终
+        # 验证前必须先 `reload!`，让判据来自磁盘事实而不是自己的记忆。
+        #
+        # 只重读条目，不动主密钥（主密钥变更会让旧密文解不开，重读必然 fail-
+        # closed 报错，那是期望行为）。
+        def reload! : Nil
+          @entries = load_entries
         end
 
         private record Entry, ct : String, iv : String, tag : String
@@ -180,9 +194,21 @@ module Sebas
         end
 
         private def persist : Nil
-          FileUtils.mkdir_p(Path[@file].parent) unless Dir.exists?(Path[@file].parent)
+          dir = Path[@file].parent
+          temp = dir / ".#{Path[@file].basename}.tmp.#{Process.pid}.#{Random::Secure.hex(4)}"
           payload = {"v" => 1, "entries" => @entries.map { |k, e| {k, {"ct" => e.ct, "iv" => e.iv, "tag" => e.tag}} }.to_h}
-          File.write(@file, payload.to_json)
+          # 原子发布（#557 凭据事务的前提）：整份 vault 反复被全量重写，直接
+          # `File.write` 期间崩溃会留下半截 JSON，**所有**凭据一起解不开。改用
+          # 同目录 temp + fsync + rename，并显式 0600（File.write 默认 0666 受
+          # umask 影响，同机其他账户可读即全部凭据外泄）。
+          FileUtils.mkdir_p(dir) unless Dir.exists?(dir)
+          File.write(temp, payload.to_json, perm: 0o600)
+          File.open(temp, "r+", &.fsync)
+          File.rename(temp, @file)
+          EncryptedFileVault.sync_directory_entry(dir)
+        rescue ex : ::Exception
+          File.delete(temp) if temp && File.exists?(temp)
+          raise VaultError.new("vault persist failed (#{@file}): #{ex.message}")
         end
       end
     end
