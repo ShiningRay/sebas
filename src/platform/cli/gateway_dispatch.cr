@@ -8,6 +8,7 @@
 # 技能库装配（M7.4-WP1 #447）在 GatewaySkills（gateway_skills.cr）：本文件只调
 # turn_system_prompt / fork_skills_text，保持 400 行体量纪律。
 require "./gateway_skills"
+require "./gateway_web_face" # web 工具面装配（M7.6-WP4 #484）
 
 module Sebas
   module Platform
@@ -326,12 +327,12 @@ module Sebas
 
         # 衰减工具面（M4.3-WP1）：agent.tools.allow 白名单过滤（"*" 现状
         # 口径 = 全量）——白名单外工具从注册表移除，工具面即生效面。
-        # 协作工具（#185 WP1）：messenger 未接线则不注册（工具不可见），
-        # 注册后与默认工具面同受白名单裁剪。
+        # 协作工具（#185 WP1）与 web 工具（M7.6-WP4 #484）都先注册、
+        # 再由 `Tools::Web.apply_face` 内的 restrict_to 统一裁剪。
         private def attenuated_registry(agent : Config::AgentConfig) : Tools::Registry
           registry = register_skills_face(Tools.default_registry(@channels))
           Orchestration::Collaboration.register_tool_face(registry, @collaboration_messenger)
-          registry.restrict_to(agent.tools.try(&.allow) || ["*"])
+          register_web_face(registry, agent.tools.try(&.allow) || ["*"])
           registry
         end
 

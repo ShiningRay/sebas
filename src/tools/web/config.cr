@@ -142,6 +142,13 @@ module Sebas
         def initialize
         end
 
+        # 缓存配置指纹（M7.6-WP4 #484）：装配方用它判断「要不要重建缓存实例」。
+        # 每 turn 新建一个缓存等于永远不命中，所以缓存要跨 turn 复用——但配置
+        # 改了就必须换新实例，否则旧上限/TTL 会继续生效。
+        def fingerprint : String
+          "#{enabled?}|#{ttl_minutes}|#{max_entries}|#{max_total_bytes}"
+        end
+
         def validate(errors : Array(String)) : Nil
           RangeRules.within(errors, "web.cache.ttl_minutes", ttl_minutes, 1, 1_440)
           RangeRules.within(errors, "web.cache.max_entries", max_entries, 1, 10_000)

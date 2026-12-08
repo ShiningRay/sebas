@@ -62,11 +62,13 @@ module Sebas
     end
 
     it "redacts sensitive args in logs (A9 脱敏)" do
-      args = JSON.parse(%({"peer": "x@y.z", "password": "s3cret", "api_key": "sk-1"}))
+      args = JSON.parse(%({"peer": "x@y.z", "password": "s3cret", "api_key": "sk-1", "query": "top-secret-terms"}))
       red = Tools::Registry.redact(args)
       red.should contain("[REDACTED]")
       red.should_not contain("s3cret")
       red.should contain("x@y.z")
+      # 搜索词同属敏感（web-search-fetch.md §10/§13）：args= 行不得原文打印
+      red.should_not contain("top-secret-terms")
     end
 
     it "sends with derived idempotency key and records the memo" do
