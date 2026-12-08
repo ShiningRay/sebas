@@ -31,6 +31,7 @@
 | 编排 | `workflows.list / create / update / delete / enable`；`runs.list / get / replay`（账本回放）；`runs.cancel` |
 | 审批 | `approvals.list / approve / deny`（含 pending 队列、超时策略展示） |
 | 事件流 | `events.subscribe`（SSE / NDJSON 推送，按域过滤） |
+| LLM 指标（M7.5 §8） | `llm.metrics.snapshot {session_key}` 只读快照；`event.llm.request.*` 四类事件按 `llm.metrics` capability 过滤后推送 |
 | 会话 | `sessions.list / read`（只读查看，转录归档；过滤与回放契约见下方「会话查询」）；`sessions.ensure {session_key, peer}`（TUI 写命令，预登记空历史会话，见 TUI 提案 §2） |
 | 插件 | `plugins.list / get / validate / install / enable / disable / activate / rollback / uninstall`；安装/升级传本地包路径，新增 capability 必须显式确认；卸载前执行引用检查（§12.7~§12.10） |
 | 系统 | `system.health`（进程、SQLite、fiber 概况） |
@@ -64,7 +65,7 @@
 - 崩溃恢复：启动时在 bus 消费协程启动之前扫描 `status='pending'` 的提交，投递放在独立 fiber 里按 `created_at` 顺序重投（不阻塞启动——pending 多于 bus 容量时若同步 publish 会把启动挂死）；记录损坏或无法安全重放（`session_key` 不合规、投递异常）时原子转 `recovery_required` 并发布 `tui.admission{status: rejected, reason: recovery_required}`。
 - `sessions.ensure {session_key, peer}`（认证写命令）：同样校验 agent 属于当前配置（显式 binding 存在时须一致）后只做 `Lifecycle#touch` 预登记——不写 transcript、不建 intent、不触发 turn；归档会话报错。`sessions.list` 的数据源已含 sessions 表，故预登记的空历史会话可立即列出。
 - `tui.output {peer, content, event_id}`：agent `message.send` 经 `src/channels/tui/bridge.cr` 适配器推给订阅了 `events.subscribe` 的连接；`event_id` 取该次发送的幂等键（`message.send:<digest>`，同一条出站只发一次）供前端去重。零 binding 启动时 gateway 打印 `Run sebas setup --config <path>` 与配置示例，不创建空会话、不进入可输入状态。
-- 已知偏差：caps 里的 `tui.subscribe` 目前只作协商声明，`EventTap` 按 `events.subscribe` 广播、不做按 caps 的门控（订阅方自行按帧名过滤）；TUI 账号 id 在实现侧固定为 `local`（配置校验允许任意 id，但 `tui.input` 只认 `local:tui` 会话键）。
+- 已知偏差：caps 里的 `tui.subscribe` 目前只作协商声明，`EventTap` 按 `events.subscribe` 广播、不做按 caps 的门控（订阅方自行按帧名过滤；`llm.metrics` 是例外，按声明该 capability 的订阅者过滤）；TUI 账号 id 在实现侧固定为 `local`（配置校验允许任意 id，但 `tui.input` 只认 `local:tui` 会话键）。
 
 **TUI 前端（M6.5-WP5 #268，[tui-conversational-console.md](../proposals/tui-conversational-console.md) §6）**：
 
