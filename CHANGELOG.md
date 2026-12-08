@@ -7,6 +7,19 @@
 
 ### Added
 
+- **web.fetch 抓取、正文提取与进程内缓存（M7.6-WP2 [#482](https://github.com/ShiningRay/sebas/issues/482)）**：新增
+  `Tools::Web::Extractor`（`article` → `main` → `[role=main]` → `body` 候选根，剔除 `script`/`style`/`nav`/`footer`/`aside`/`form`
+  与 `hidden`/`aria-hidden`/`display:none`/`visibility:hidden`，代码块保留原缩进；提取为空时给 `empty_extraction`，绝不回退原始 HTML）、
+  `Tools::Web::FetchCache`（键 = 规范化 URL + extractor 版本，`max_chars` 不进键；TTL 15 分钟、条目数与总字节双重 LRU 有界；
+  私网/放行目标与失败不入缓存）、`Tools::Web::Fetcher`（守卫之后逐跳 GET，重定向每跳重新解析校验，响应按
+  `max_response_bytes` 截断并置 `source_truncated`，正文按 `max_chars` 切片并置 `truncated`，失败按契约 §12 出短码）与
+  `Tools::Web::WebFetchTool`（`web.fetch`，只读副作用 + `Safe` 重放语义，输出包 `[UNTRUSTED_WEB_FETCH url=...]` 标记）。
+  抓取用 `HTTP::Client::Response.from_io` 的**块形式**自行解析响应——`HTTP::Client#exec` 走连接池会接管 IO，`body_io` 恒为 nil；
+  无块形式会先 `consume_body_io` 把正文读空。
+  工具**尚未装配**：`register_web_tools` 未在 `src/tools/executor.cr` 调用，运行时行为不变（装配归后续包）。
+  回归：`spec/tools/web/extractor_spec.cr` 10 例、`cache_spec.cr` 9 例、`fetcher_spec.cr` 14 例、`web_fetch_tool_spec.cr` 5 例，
+  fixture 见 `spec/fixtures/web/`。
+
 - **会话压缩器从占位换成 LLM 摘要（M7.9-WP1 [#424](https://github.com/ShiningRay/sebas/issues/424)）**：新增
   `Sessions::Compaction::LLMCompactor`，按会话键第二段取 agent，经 `Providers::Pool#for_agent` 拿该 agent 绑定 Provider
   生成结构化摘要（关键事实 / 决策 / 待办 / 未决问题，空段写「无」）；`PROMPT_VERSION = 1`、`DEFAULT_INPUT_LIMIT = 48_000`、
