@@ -1,5 +1,6 @@
 require "../../agents/skills/library"
-require "../config/paths" # HomeResolver：技能库根与应用根同源解析（契约 §4.1）
+require "../config/paths"        # HomeResolver：技能库根与应用根同源解析（契约 §4.1）
+require "./gateway_skill_review" # 后台沉淀 review（M7.4-WP3 #446）
 
 # Gateway 技能库装配（M7.4-WP1，#447；契约 skill-sedimentation.md §4）。
 #
@@ -69,18 +70,27 @@ module Sebas
         # 且**只注入通用技能**——带 `role:` 的是 fork 角色卡，不进主 turn。
         # allowlist 里写了库里没有的名字时 WARN（配置笔误不该静默成
         # 「这个 agent 没有技能」）。
-        private def agent_skills_text(agent_name : String, agent : Config::AgentConfig) : String
-          text = skills_library.render(agent.skills)
+        # 注入的是**索引**而不是正文（M7.4-WP3 #446 渐进式披露）：正文与
+        # references 由 `skills.view` 按需读取。索引变化时在本条消息前加一行
+        # 变更通知；通知只出现一次，其余 turn 与上一 turn 的索引字节相同，
+        # 不会把 provider 的 prompt cache 打成全 miss。
+        private def agent_skills_text(agent_name : String, agent : Config::AgentConfig,
+                                      session_key : String) : String
+          library = skills_library
+          index = library.index(agent.skills)
           warn_missing_skills(agent_name, agent.skills)
-          text
+          names = library.visible(agent.skills).map(&.name)
+          notice = skill_index_notice(session_key, index, names)
+          notice.empty? ? index : notice + "\n\n" + index
         end
 
         # turn 的 system prompt 组装（M4.3-WP1 工具协议 + M7.4-WP1 技能面）：
         # 技能正文在前、工具协议在后——技能是知识面、工具是能力面，模型先读
         # 「怎么做」再读「能用什么」。前台会话最后追加转介建议（M4.3-WP3）。
         private def turn_system_prompt(registry : Tools::Registry, agent_name : String,
-                                       agent : Config::AgentConfig, front_desk : Bool) : String
-          skills_text = agent_skills_text(agent_name, agent)
+                                       agent : Config::AgentConfig, front_desk : Bool,
+                                       session_key : String) : String
+          skills_text = agent_skills_text(agent_name, agent, session_key)
           system_text = tool_protocol_prompt(registry)
           system_text = skills_text + "\n\n" + system_text unless skills_text.empty?
           system_text += "\n\n" + ::Sebas::Agents::Reception.referral_prompt if front_desk
@@ -90,7 +100,7 @@ module Sebas
         # fork 分身的技能注入文本：Agent allowlist + role 过滤（契约 §4.3：
         # fork role 只得到通用技能与匹配该角色的角色卡）。
         private def fork_skills_text(agent : Config::AgentConfig, role : String?) : String
-          skills_library.render(agent.skills, role: role)
+          skills_library.index(agent.skills, role: role)
         end
 
         private def warn_missing_skills(agent_name : String, allowlist : Array(String)?) : Nil

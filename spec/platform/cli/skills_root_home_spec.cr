@@ -104,8 +104,8 @@ module Sebas
         gateway.shutdown
 
         prompt = HomeSkillsProvider.seen.first
-        prompt.should contain("CTX HOME SKILL BODY")
-        prompt.should_not contain("DOTENV SKILL BODY")
+        prompt.should contain("- from-ctx-home")
+        prompt.should_not contain("- from-dotenv")
       ensure
         ENV.delete("SEBAS_HOME") unless previous
         ENV["SEBAS_HOME"] = previous if previous

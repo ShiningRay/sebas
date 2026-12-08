@@ -66,7 +66,8 @@ module Sebas
     module CLI
       class Gateway
         include GatewayDispatch
-        include GatewaySkills # 技能库装配（M7.4-WP1 #447）
+        include GatewaySkills      # 技能库装配（M7.4-WP1 #447）
+        include GatewaySkillReview # 后台技能沉淀 review（#446）
         include GatewayTelegram
         include GatewayMessengers # 企微/飞书装配（M4x-Setup-前置B #561）
         include GatewaySteer
@@ -353,11 +354,9 @@ module Sebas
           executor = Tools::Executor.new(registry, @channels, hook_bus) # 工具域注入（M3-WP5 #17）
           provider = @providers.for_agent(agent_name) { @provider_factory.call(agent, nil) }
 
-          # 工具协议 + 技能面（M4.3-WP1 / M7.4-WP1 #447）：组装细节见
-          # GatewayDispatch#turn_system_prompt——技能正文按 Agent allowlist
-          # 注入同一条 system 消息。
+          # 工具协议 + 技能索引（M4.3-WP1 / M7.4-WP3 #446）：组装见 turn_system_prompt。
           messages = [Providers::Message.new("system",
-            turn_system_prompt(registry, agent_name, agent, front_desk))] + history
+            turn_system_prompt(registry, agent_name, agent, front_desk, session_key))] + history
 
           # steer drain 回调（M4.5-WP4）：固定顺序「工具结果落库 → drain →
           # 下一次模型调用」的轮边界唯一注入点
@@ -374,7 +373,7 @@ module Sebas
           turn_id = "turn:#{event_id}"
           lease = @steer_registry.register(session_key, turn_id)
           turn_ctx = Agents::TurnContext.new(session_key, lease.turn_id, lease.generation)
-          begin
+          reply = begin
             runtime.run(session_key, turn_ctx, provider, executor, messages, task_id, event_id, collab_hops)
           ensure
             @steer_registry.unregister(session_key, turn_id)
@@ -384,6 +383,8 @@ module Sebas
               Log.error(exception: ex) { "steer flush failed (turn=#{turn_id})" }
             end
           end
+          after_turn_skill_review(session_key, agent_name, agent) # #446：异步、失败不改变本轮
+          reply
         end
 
         private def build_pool : Agents::Pool
