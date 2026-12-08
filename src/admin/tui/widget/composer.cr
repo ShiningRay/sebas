@@ -8,6 +8,7 @@ require "./tab_bar"
 require "./transcript"
 require "./input_box"
 require "./status_bar"
+require "./metrics_bar"
 require "./approval_card"
 require "./today_view"
 require "./commitments_view"
@@ -135,18 +136,25 @@ module Sebas
             return tab_placeholder_panel(state, main, body_height) unless state.tab.agent?
             return Transcript.render(state, main, body_height) if state.agents.empty?
             grid = Grid.new(main, body_height)
-            detail_height = AgentDetail.height_for(state, body_height)
+            # 指标栏占正文区底部：折叠 1 行、展开 4 行，对话区相应收缩，
+            # 始终不压输入框（M7.5-WP4 #454）。
+            bar = MetricsBar.render(state.current_metrics, main)
+            content_height = body_height - bar.size
+            detail_height = AgentDetail.height_for(state, content_height)
             AgentDetail.render(state, main, detail_height).each_with_index do |line, index|
-              break if index >= body_height
+              break if index >= content_height
               apply_spans(grid, line, 0, index)
             end
-            remaining = body_height - detail_height
+            remaining = content_height - detail_height
             if remaining.positive?
               Transcript.render(state, main, remaining).each_with_index do |line, index|
                 row = detail_height + index
-                break if row >= body_height
+                break if row >= content_height
                 apply_spans(grid, line, 0, row)
               end
+            end
+            bar.each_with_index do |line, index|
+              apply_spans(grid, line, 0, content_height + index)
             end
             grid.rich_lines
           end

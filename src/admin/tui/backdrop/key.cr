@@ -39,6 +39,7 @@ module Sebas
           CtrlN
           CtrlD
           CtrlR
+          CtrlL
           Unknown
         end
 
@@ -106,6 +107,7 @@ module Sebas
             when .lower_n?, .upper_n? then Backdrop.key_event(Key::CtrlN, modifiers)
             when .lower_d?, .upper_d? then Backdrop.key_event(Key::CtrlD, modifiers)
             when .lower_r?, .upper_r? then Backdrop.key_event(Key::CtrlR, modifiers)
+            when .lower_l?, .upper_l? then Backdrop.key_event(Key::CtrlL, modifiers)
             else                           Backdrop.key_event(Key::Unknown, modifiers)
             end
           end

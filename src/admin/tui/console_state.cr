@@ -5,6 +5,7 @@ require "./agent_wizard"
 require "./today_data"
 require "./dayend_form"
 require "./commitments_data"
+require "./metrics_state"
 
 # TUI 对话界面的状态模型（M6.5-WP5 #268）：
 # 与终端解耦的纯逻辑——会话列表/选中项、对话流缓冲与游标对账、输入行编辑。
@@ -78,6 +79,10 @@ module Sebas
 
         getter sessions = [] of SessionEntry
         getter selected_key : String?
+        # 实时 LLM 指标（M7.5-WP4 #454）：按会话隔离，UI 只读当前选中会话
+        getter metrics = MetricsBook.new
+        # 已对账的会话（指标快照）：切换会话才重新拉，避免每次按键都发请求
+        property metrics_session : String? = nil
         getter entries = [] of TranscriptEntry
         getter cursor : Int64 = 0_i64
         getter input = ""
@@ -499,6 +504,13 @@ module Sebas
           remember_upstream
           expand_for_selection
           true
+        end
+
+        # 当前选中会话的指标状态；未选中会话时返回 nil（指标栏不占行）
+        def current_metrics : LlmMetrics?
+          key = @selected_key
+          return if key.nil?
+          @metrics.for(key)
         end
 
         def select_index(index : Int32) : Bool

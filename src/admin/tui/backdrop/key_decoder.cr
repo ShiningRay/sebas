@@ -95,6 +95,7 @@ module Sebas
             0x0E_u8 => Key::CtrlN,
             0x04_u8 => Key::CtrlD,
             0x12_u8 => Key::CtrlR,
+            0x0C_u8 => Key::CtrlL,
           }
 
           private def control_event : KeyEvent?
