@@ -62,6 +62,8 @@ describe Sebas::Tools::Web::SearchCache do
     now = now + 61.seconds
     cache.fetch("k").should be_nil
     cache.evictions.should eq(1_i64)
+    # 过期条目被删掉时字节记账必须同步扣减，否则总量只增不减
+    cache.total_bytes.should eq(0)
   end
 
   it "evicts the least recently used entry beyond max_entries" do
@@ -92,11 +94,26 @@ describe Sebas::Tools::Web::SearchCache do
     cache.total_bytes.should be <= 4_096
   end
 
+  # 同一个键重复写入：字节记账必须替换而不是累加。
+  it "replaces byte accounting when the same key is stored again" do
+    cache = Sebas::Tools::Web::SearchCache.new(search_cache_config(max_total_bytes: 4_096))
+    big = [Sebas::Tools::Web::Search::SearchResult.new("b" * 200, "u", "s", "e")]
+    small = [Sebas::Tools::Web::Search::SearchResult.new("a", "b", "c", "d")]
+    cache.store("k", Sebas::Tools::Web::SearchCache::Entry.new(big, Time.instant))
+    before = cache.total_bytes
+
+    cache.store("k", Sebas::Tools::Web::SearchCache::Entry.new(small, Time.instant))
+    cache.size.should eq(1)
+    cache.total_bytes.should be < before
+    cache.total_bytes.should eq(Sebas::Tools::Web::SearchCache::Entry.new(small, Time.instant).bytesize)
+  end
+
   it "does nothing when the cache is disabled" do
     cache = Sebas::Tools::Web::SearchCache.new(search_cache_config(enabled: false))
     cache.store("k", Sebas::Tools::Web::SearchCache::Entry.new(search_cache_results(["a"]), Time.instant))
 
     cache.size.should eq(0)
+    cache.total_bytes.should eq(0)
     cache.fetch("k").should be_nil
   end
 end
