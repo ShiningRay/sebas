@@ -1,3 +1,4 @@
+require "digest/sha256"
 require "spec"
 require "file_utils"
 require "../../../src/platform/keys/win_credential_manager"
@@ -97,6 +98,34 @@ describe "setup session (M4x-Setup-WP1 #557)" do
     # gateway 用同一个主密钥来源读到的必须是本次写入的密钥。
     reader = ::Sebas::Platform::Keys::EncryptedFileVault.open(data_dir / "secrets.vault", nil)
     reader.get("provider", "deepseek", "api_key").should eq("sk-default-vault")
+    FileUtils.rm_rf(root)
+  end
+
+  # 会话层的基线必须取自调用方实际打开的 vault 文件（`vault.file`），
+  # 不能自己拼 `data_dir/secrets.vault`：后者与真实文件不同时，守卫要么静默
+  # 失效（两个 nil 相等）要么在没有任何外部写者时误报「vault 已变」。
+  it "takes the session baseline from the vault's own file" do
+    root = setup_scratch("baseline")
+    config_dir = root / "cfg"
+    data_dir = root / "data"
+    Dir.mkdir_p(data_dir)
+    custom = root / "vaults" / "custom.vault"
+    Dir.mkdir_p(custom.parent)
+    key = Random::Secure.random_bytes(32)
+    vault = ::Sebas::Platform::Keys::EncryptedFileVault.new(custom, key)
+    vault.set("provider", "openai", "api_key", "sk-elsewhere")
+
+    session = ::Sebas::Platform::Setup::Session.open(config_dir / "config.yaml", data_dir, vault)
+    session.baseline.vault_digest.should eq(Digest::SHA256.hexdigest(File.read(custom)))
+    session.baseline.config_digest.should be_nil
+
+    outcome = session.commit(setup_answers_with_key("sk-session-new"))
+    session.close
+    outcome.ready.should be_true
+    # 没有凭空在 data_dir 下建 vault 文件
+    File.exists?(data_dir / "secrets.vault").should be_false
+    reader = ::Sebas::Platform::Keys::EncryptedFileVault.new(custom, key)
+    reader.get("provider", "deepseek", "api_key").should eq("sk-session-new")
     FileUtils.rm_rf(root)
   end
 
