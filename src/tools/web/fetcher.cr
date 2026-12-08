@@ -1,5 +1,6 @@
 require "http"
 require "uri"
+require "../../log"
 require "./config"
 require "./cache"
 require "./extractor"
@@ -8,6 +9,8 @@ require "./transport_guard"
 module Sebas
   module Tools
     module Web
+      FetchLog = ::Sebas::Log.for("tools.web.fetch")
+
       # 抓取失败：`code` 是契约 §12 失败矩阵里的稳定短码（进工具输出与日志），
       # `message` 面向人读。两者分开，调用方才能按码分流而不是匹配中文。
       class FetchError < ::Exception
@@ -72,13 +75,23 @@ module Sebas
         # 配置上限，越界一律 `invalid_argument`（不静默夹紧：夹紧会让模型
         # 以为自己拿到了完整的更大片段）。
         def fetch(url : String, max_chars : Int32? = nil) : FetchResult
+          started = Time.instant
+          fetch_inner(url, max_chars, started)
+        rescue ex : FetchError
+          # 失败也留一行（状态=短码），但只带 host：URL 的 path/query 属敏感内容
+          # （契约 §13），失败现场同样不写。
+          FetchLog.warn { "web.fetch host=#{log_host(url)} status=#{ex.code}" }
+          raise ex
+        end
+
+        private def fetch_inner(url : String, max_chars : Int32?, started : Time::Instant) : FetchResult
           limit = resolve_limit(max_chars)
           target = resolve_target(url)
           cache_key = FetchCache.key_for(normalized_url(target), Extractor::VERSION)
 
           if hit = @cache.fetch(cache_key)
-            return build_result(target, target.url, 200, hit.content_type, hit.title,
-              hit.extractor, hit.source_truncated, hit.text, limit, cached: true)
+            return log_and_return(build_result(target, target.url, 200, hit.content_type, hit.title,
+              hit.extractor, hit.source_truncated, hit.text, limit, cached: true), started)
           end
 
           status, headers, body, source_truncated, final_target = perform(target)
@@ -96,8 +109,31 @@ module Sebas
           end
 
           store(cache_key, target, content_type, title, extractor, source_truncated, text)
-          build_result(target, final_target.url, status, content_type, title,
-            extractor, source_truncated, text, limit, cached: false)
+          log_and_return(build_result(target, final_target.url, status, content_type, title,
+            extractor, source_truncated, text, limit, cached: false), started)
+        end
+
+        # 契约 §13 只许记 host/状态/耗时/字节数/双截断标志/是否缓存——不记
+        # URL 的 path 与 query、不记正文、不记响应头。
+        private def log_and_return(result : FetchResult, started : Time::Instant) : FetchResult
+          elapsed = (Time.instant - started).total_milliseconds.round.to_i64
+          FetchLog.info do
+            "web.fetch host=#{host_of(result.requested_url)} status=#{result.status} " \
+            "elapsed_ms=#{elapsed} bytes=#{result.text.bytesize} " \
+            "source_truncated=#{result.source_truncated} truncated=#{result.truncated} " \
+            "cached=#{result.cached}"
+          end
+          result
+        end
+
+        private def log_host(url : String) : String
+          URI.parse(url).host || "(unknown)"
+        rescue
+          "(unknown)"
+        end
+
+        private def host_of(url : String) : String
+          log_host(url)
         end
 
         private def resolve_limit(raw : Int32?) : Int32

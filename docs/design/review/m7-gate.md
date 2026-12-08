@@ -145,6 +145,55 @@ Windows 上 reparse/symlink 防护用例依赖管理员权限（与 `plugin_life
 
 **未实测（诚实记录）**：真实 provider 的 TTFT/tokens/s/缓存命中率显示需要真实凭据与交互式终端，本卡用确定性 provider 与事件夹具验证链路；终端截图/录屏待真机验收补。Windows 上 `plugin_lifecycle_spec` 的 symlink 用例因本机权限报错，与本期无关。
 
+## M7.6 本地优先网页搜索与正文抓取验收（#484）
+
+| WP | 卡 | 交付 | 结论 |
+| --- | --- | --- | --- |
+| WP0 | #480 | Crystagiri 与 DNS 钉扎 spike、结论写入提案 §9.1/§9.2 | ✅ PR #595 |
+| WP1 | #481 | `web` 配置模型（两个能力默认关闭）与 `TransportGuard` | ✅ PR #603 |
+| WP2 | #482 | `Fetcher` / `Extractor` / `FetchCache` / `web.fetch` | ✅ PR #620 |
+| WP3 | #483 | `SearchProvider` / `SearxNG` / `WebSearchTool` / `SearchCache` | ✅ PR #629 |
+| WP4 | #484 | per-turn 装配、缓存跨 turn 复用、`§13` 日志、`query` 脱敏 | ✅ 本 PR |
+
+### 装配与热更新
+
+| 验收项 | 证据 |
+| --- | --- |
+| 默认关闭时两工具不可见 | `spec/platform/cli/web_tools_wiring_spec.cr`：turn 的 system prompt 里既无 `web.search` 也无 `web.fetch`，`memory.search` 照常 |
+| 启用后进工具面 | 同上：`web.enabled` 置真后两个名字都出现在 prompt 里 |
+| 热更新下个 turn 生效、无需重启 | 同上：改盘上配置 → `trigger_reload` 返回 `accepted=true` 且 `restart_required` 为空 → 下一 turn prompt 里出现两工具 |
+| 不进 `default_registry` | `src/tools/executor.cr#default_registry` 未改动；注册只发生在 `GatewayDispatch#attenuated_registry` |
+| 白名单裁剪 | `spec/tools/web/registration_spec.cr`：注册后 `restrict_to(["nothing.else"])` 全清、`restrict_to(["web.search"])` 只留一个 |
+| 搜索缓存跨 turn 复用 | `spec/tools/web/face_spec.cr`：配置不变时 `refresh` 返回同一实例且条目存活；`web.cache` 变化才重建 |
+| 日志字段与隐私 | `spec/tools/web/observability_spec.cr`：fetch 只记 host/状态/耗时/字节/双截断/缓存，搜索词、URL path/query、正文均不出现；`Registry::SENSITIVE_KEYS` 含 `query`（`spec/tools/executor_spec.cr`） |
+
+### 真机证据（Windows 11 / Crystal 1.22.3 / 2026-12-09）
+
+| 项 | 结果 |
+| --- | --- |
+| 公开文章页正文 | `https://www.rfc-editor.org/rfc/rfc2616.html` → `status=200`、提取 5000 字符、`truncated=true`；正文里无 `<script`、无 `function(`、无导航词；标题 `nil`（该页无 `<title>`/`<h1>`，按契约留空不编造） |
+| `127.0.0.1` / 私网 / 元数据被拒 | `http://127.0.0.1:8080/`、`http://10.0.0.1/`、`http://192.168.1.1/`、`http://[::1]/`、`http://169.254.169.254/latest/meta-data/` 全部 `blocked_address` |
+| 精确 allowlist 例外 | `allowed_hosts: [127.0.0.1]` + 本机桩：文章页 200 且提取出「Hello This paragraph survived extraction. puts \"kept\"」（`nav`/`footer`/`script` 已剔除），脚本列表不缓存 |
+| JS 空壳页 | 本机桩只含 `<script>`：`empty_extraction`（消息提示需要 JavaScript 渲染），不启浏览器 |
+| 搜索真机 | 指向可达实例 `https://searx.tiekoetter.com`：实例返回 429 → 工具输出 `rate_limited`，日志一行 `provider=searxng status=rate_limited`，未重试 |
+
+### 门禁（本 PR head，2026-12-09）
+
+| 命令 | 结果 |
+| --- | --- |
+| `crystal tool format --check` | 通过（exit 0） |
+| `crystal spec` | `1607 examples, 1 failures, 2 errors, 11 pending`（3 条为本机 Windows 基线：`spec/plugins/runner_wp5_spec.cr:37` 进程树超时、`plugin_lifecycle_spec.cr:216`/`:360` symlink 权限；同一 head 在 main 上可复现） |
+| `./bin/ameba` | `493 inspected, 0 failures` |
+| `ruby tools/check_docs.rb` | FAIL 0，WARN 53（历史存档长行存量） |
+| 三平台 spec | 以 CI 为准（`spec / ubuntu-latest`、`spec / macos-latest`、`spec / windows-latest`） |
+
+### 未实测 / 已登记
+
+- **本地 SearXNG ≥5 条真实结果未实测**：本机能触达的公开实例当前返回 429（`rate_limited` 映射已真机验证）；本机 Docker Desktop 无可用镜像源，`searxng/searxng` 拉取 20 分钟无进展后放弃。搜索链路本身由 12 条 provider 用例 + 1 条真 HTTP 往返用例（#483）覆盖。
+- **网关级白名单 e2e 被既有缺陷挡住**：`agents.<name>.tools.allow` 存在时，gateway 规格进程在 turn 结束、`shutdown` 返回之后以异常状态退出（#630，已用「撤掉本 PR 接线」证明与本卡无关）。白名单行为因此只有注册表层单测覆盖。
+- **客户端限流未实现**：`web.limits.max_concurrent` / `requests_per_minute` 仍无消费者；本次只映射 provider 侧 429。
+- **提案实施状态回写**：`docs/design/proposals/web-search-fetch.md` 属 `proposals/` 作者门禁路径，非 Maintainer 身份不能改；本节与 `plan/wbs/m7-projection.md` 的落地记录已承载等价信息，提案侧待 Maintainer 补。
+
 ## 许可证核验
 
 - `shard.yml` 仍是 `license: MIT`。

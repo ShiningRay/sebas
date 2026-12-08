@@ -205,7 +205,10 @@ module Sebas
         "[UNPARSABLE]"
       end
 
-      SENSITIVE_KEYS = %w[password secret token api_key refresh_token]
+      # query 也脱敏（M7.6-WP4 #484）：`web.search` 的搜索词属于「不得进日志」
+      # 的隐私内容（web-search-fetch.md §10/§13），而 Executor 的 args= 行会
+      # 原样打印参数——不在这里拦就会写进 INFO 日志。
+      SENSITIVE_KEYS = %w[password secret token api_key refresh_token query]
     end
   end
 end
