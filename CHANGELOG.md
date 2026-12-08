@@ -35,7 +35,7 @@
     超长保尾部、剥代码围栏、token 口径、归档失败不写转写、归档成功写入）。
 
 - **auto-release minor 路径幂等化**（[#569](https://github.com/ShiningRay/sebas/issues/569)）：v0.4.0 的
-  requests」使 `gh pr create` 失败，而 `2>/dev/null` 把原因吞掉、回退的 `gh pr view` 报「no pull
+  minor 发版连着失败两次——run 47554298951 因仓库未开「Allow GitHub Actions to create and approve pull requests」使 `gh pr create` 失败，而 `2>/dev/null` 把原因吞掉、回退的 `gh pr view` 报「no pull
   requests found for branch」把排查带偏；run 47554473486 在手工建好 PR 后重跑，脚本于 main 重新
   commit bump 并强推同名分支，被 non-fast-forward 拒绝。把「提交 → 建 PR → 自动合并 → 打 tag」搬进
   `scripts/minor-release.sh`：① 建 PR 前先读 `actions/permissions/workflow` 的

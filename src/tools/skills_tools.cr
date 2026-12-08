@@ -10,7 +10,7 @@ require "../agents/skills/curator"
 #
 # 三个工具，与既有工具命名/声明风格一致：
 # - `skills.list`（只读）：紧凑索引，不返回正文。
-# - `skills.view`（只读）：按名称取 SKILL.md 正文，或 references/ 下的指定文件。
+# - `skills.view`（低风险写）：按名称取 SKILL.md 正文或 references/ 下文件，并记 usage 计数。
 # - `skills.manage`（写）：create/patch/write_file/remove_file/archive，批量原子提交。
 #
 # 权限边界（§9「技能不能绕过 tools.allow、审批或 sandbox 边界」）：

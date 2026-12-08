@@ -68,8 +68,8 @@ module Sebas
         # 持有者已死。不接管会让一次崩溃永久关掉 usage 计数。
         STALE_LOCK_SECONDS = 120
         # 抢锁等待上限：单次写入是毫秒级，等 5 秒已远超任何正常争用。
-        LOCK_WAIT_SECONDS  = 5
-        LOCK_RETRY_SECONDS = 5
+        LOCK_WAIT_SECONDS       = 5
+        LOCK_RETRY_MILLISECONDS = 5
         # schema 版本留在文件里：将来加字段时能识别旧格式，而不是把它当损坏。
         SCHEMA_VERSION = 1
 
@@ -259,7 +259,7 @@ module Sebas
             end
             # 无论是否走过接管分支，都必须检查截止时间（`next` 曾经绕过它）
             return false if ::Time.utc >= deadline
-            sleep LOCK_RETRY_SECONDS.milliseconds
+            sleep LOCK_RETRY_MILLISECONDS.milliseconds
           end
         end
 

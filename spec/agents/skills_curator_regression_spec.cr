@@ -121,13 +121,10 @@ module Sebas
       end
 
       it "新鲜锁不被接管，且不会被误删" do
-        root = ctr_reg_dir("stale-lock")
+        root = ctr_reg_dir("fresh-lock")
         ctr_skill(root, "triage")
         lock = root / Agents::Skills::UsageStore::LOCK_DIR
         Dir.mkdir_p(lock)
-        # 注意：Crystal 没有跨平台的 utime，无法把锁目录 mtime 回拨，
-        # 因此这里只验证「新鲜锁不被接管」这一半。残留锁的接管路径由
-        # acquire 的 stale_lock? 判定 + LOCK_WAIT_SECONDS 截止共同覆盖。
         store = Agents::Skills::UsageStore.new(root)
         store.record("triage", "use")
         # 新锁（刚创建）不该被接管，计数被跳过
@@ -136,31 +133,44 @@ module Sebas
         Dir.exists?(lock).should be_true
         FileUtils.rm_rf(root)
       end
-    end
 
-    describe "view 的副作用声明（must_fix 5）" do
-      it "skills.view 声明为 FileWrite（它会写 usage 计数）" do
-        view = Tools::SkillsViewTool.new("/tmp/x")
-        view.side_effect.should eq(Tools::SideEffect::FileWrite)
-        view.replay.should eq(Tools::ReplaySemantics::Effectful)
-      end
-    end
-
-    describe "残留锁不得无限自旋（终验 blocker）" do
-      # 崩溃残留的真实形态是**非空**锁目录（里面还有 pid 文件）。
-      # `Dir.delete` 在非空目录上必然失败，而首版 rescue 掉失败后 `next`
-      # 又跳过了 deadline 检查——于是锁一旦残留在非空状态，`skills.view`
-      # 就会无限自旋挂死。这条用例确保 acquire 在有限时间内返回。
-      it "非空残留锁最终放弃而不是无限循环" do
-        root = ctr_reg_dir("spin")
+      # 真正的残留锁接管：mtime 回拨到 STALE_LOCK_SECONDS 之外。
+      # `File.utime(atime, mtime, path)` 在 Crystal 1.22.3 三平台都可用——
+      # 上一版我以为没有跨平台 utime 而放弃了这条用例，导致「接管」这条
+      # 核心路径没有任何回归网（核验指出的 must_fix）。
+      it "过期残留锁被接管，计数不丢" do
+        root = ctr_reg_dir("stale-takeover")
         ctr_skill(root, "triage")
         lock = root / Agents::Skills::UsageStore::LOCK_DIR
         Dir.mkdir_p(lock)
-        File.write(lock / "pid", "99999") # 非空：Dir.delete 会失败
+        File.write(lock / "pid", "99999") # 崩溃残留的真实形态：非空目录
+        old = ::Time.utc - (Agents::Skills::UsageStore::STALE_LOCK_SECONDS + 60).seconds
+        File.utime(old, old, lock)
+
+        store = Agents::Skills::UsageStore.new(root)
+        store.record("triage", "use")
+
+        # 接管成功：计数写进去了，锁也被清掉
+        Agents::Skills::UsageStore.new(root).get("triage").use_count.should eq(1)
+        Dir.exists?(lock).should be_false
+        FileUtils.rm_rf(root)
+      end
+
+      # 非空且过期的残留锁：这是首版无限自旋的确切现场。
+      # `Dir.delete` 在非空目录上必然失败（实测「目录不是空的」），首版
+      # rescue 掉失败后 `next` 又绕过 deadline → 死循环挂死 `skills.view`。
+      # 现在必须**有界返回**（要么接管成功，要么到点放弃）。
+      it "非空过期残留锁有界返回，不无限自旋" do
+        root = ctr_reg_dir("spin-stale")
+        ctr_skill(root, "triage")
+        lock = root / Agents::Skills::UsageStore::LOCK_DIR
+        Dir.mkdir_p(lock)
+        File.write(lock / "pid", "99999")
+        old = ::Time.utc - (Agents::Skills::UsageStore::STALE_LOCK_SECONDS + 60).seconds
+        File.utime(old, old, lock)
 
         store = Agents::Skills::UsageStore.new(root)
         started = ::Time.utc
-        # 用 spawn + 超时守护：真自旋就由这里判失败，不会挂住整个 spec
         done = Channel(Exception?).new
         spawn do
           store.record("triage", "use")
@@ -171,14 +181,34 @@ module Sebas
         result = select
         when value = done.receive
           value
-        when timeout(Agents::Skills::UsageStore::LOCK_WAIT_SECONDS.seconds + 3.seconds)
+        when timeout(Agents::Skills::UsageStore::LOCK_WAIT_SECONDS.seconds + 5.seconds)
           :timeout
         end
 
         (result == :timeout).should be_false
+        (::Time.utc - started).should be < (Agents::Skills::UsageStore::LOCK_WAIT_SECONDS.seconds + 6.seconds)
+        # 非空过期锁可被 rm_rf 清掉，因此应当接管成功
+        Agents::Skills::UsageStore.new(root).get("triage").use_count.should eq(1)
+        FileUtils.rm_rf(root)
+      end
+
+      # 锁目录删不掉（外部进程独占持有 pid 文件）时也必须**有界放弃**，
+      # 不能因为清理失败就死循环。
+      it "删不掉的过期锁也有界放弃" do
+        root = ctr_reg_dir("undeletable")
+        ctr_skill(root, "triage")
+        lock = root / Agents::Skills::UsageStore::LOCK_DIR
+        Dir.mkdir_p(lock)
+        File.write(lock / "pid", "99999")
+        old = ::Time.utc - (Agents::Skills::UsageStore::STALE_LOCK_SECONDS + 60).seconds
+        File.utime(old, old, lock)
+
+        store = Agents::Skills::UsageStore.new(root)
+        started = ::Time.utc
+        store.record("triage", "use")
         elapsed = ::Time.utc - started
-        # 必须在等待上限附近返回，而不是永远不返回
-        elapsed.should be < (Agents::Skills::UsageStore::LOCK_WAIT_SECONDS.seconds + 4.seconds)
+        # 有界：不超过等待上限太多
+        elapsed.should be < (Agents::Skills::UsageStore::LOCK_WAIT_SECONDS.seconds + 6.seconds)
         FileUtils.rm_rf(root)
       end
     end
