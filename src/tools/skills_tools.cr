@@ -46,10 +46,16 @@ module Sebas
     end
 
     class SkillsViewTool < Tool
+      # 声明为 FileWrite 而不是 ReadOnly，因为本工具会写 `.usage.json` 计数
+      # （M7.4-WP4 #444）。首版声明 ReadOnly 是错的：`Executor#record_side_effect`
+      # 对 ReadOnly 直接 return，于是"只读工具"悄悄产生了未记账的写副作用，
+      # 与 ReplaySemantics/审批语义冲突。读到的正文仍是 Safe 重放，但写入的
+      # 计数让它必须按 FileWrite 记账。
       def initialize(@root : String? = nil)
         super("skills.view",
-          "Read one skill's SKILL.md body, or a file under its references/ (args: name, file?)",
-          ReplaySemantics::Safe, Risk::Low, SideEffect::ReadOnly)
+          "Read one skill's SKILL.md body, or a file under its references/ (args: name, file?). " \
+          "Also records usage counters, so it is a low-risk write.",
+          ReplaySemantics::Effectful, Risk::Low, SideEffect::FileWrite)
       end
 
       def run(args : JSON::Any, ctx : ToolContext) : ToolResult

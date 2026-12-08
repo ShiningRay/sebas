@@ -102,9 +102,11 @@ module Sebas
 
         store.all.should be_empty
         store.get("triage").use_count.should eq(0)
-        # 损坏后仍能写入（重建）
+        # 损坏后**不重建**：拿空表覆盖会把原本的记录彻底抹掉（#444 整改）。
+        # 计数失败只 WARN，原文件原样保留，等人工处理。
         store.record("triage", "use")
-        Agents::Skills::UsageStore.new(root).get("triage").use_count.should eq(1)
+        File.read(root / Agents::Skills::UsageStore::USAGE_FILE).should eq("{not valid json")
+        Agents::Skills::UsageStore.new(root).get("triage").use_count.should eq(0)
         FileUtils.rm_rf(root)
       end
     end

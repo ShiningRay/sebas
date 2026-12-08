@@ -28,6 +28,9 @@ module Sebas
       record CuratorResult, ok : Bool, skill : String, detail : String
 
       class Curator
+        include ManagePaths # 库根与 reparse 守卫：restore 也是往库里搬内容，同样要守
+        include ManageLimits
+
         Log = Sebas::Log.for("agents.skills.curator")
 
         # 默认阈值：90 天无活动即候选 stale。可配置是为了让不同部署自行决定
@@ -81,6 +84,12 @@ module Sebas
           end
           source = @root / Manager::ARCHIVE_DIR / name
           target = @root / name
+          # 库根与 reparse 守卫（终验 blocker）：`.archive` 若被换成指向库外的
+          # 链接，restore 会把库外内容搬进活跃技能库——这是"从库外注入"的
+          # 直接通道，必须与 Manager#archive 同一口径拒绝。实测未加守卫时
+          # 库外 description: INJECTED 的技能真被 load_dir 扫了进去。
+          assert_within_root(source)
+          assert_within_root(target)
           unless Dir.exists?(source)
             return CuratorResult.new(false, name, "no archived skill '#{name}'")
           end
