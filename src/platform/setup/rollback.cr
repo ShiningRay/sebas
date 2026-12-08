@@ -186,25 +186,11 @@ module Sebas
             File.write(temp, content, perm: perm)
             File.open(temp, "r+", &.fsync)
             File.rename(temp, path)
-            sync_directory_entry(path.parent)
+            Staging.sync_directory_entry(path.parent)
           rescue ex
             File.delete(temp) if File.exists?(temp)
             raise ex
           end
-        end
-
-        private def sync_directory_entry(dir : Path) : Nil
-          {% if flag?(:windows) %}
-            # Windows：NTFS 元数据日志自行保证 rename 的持久性。
-            nil
-          {% else %}
-            fd = LibC.open(dir.to_s, LibC::O_RDONLY)
-            raise ::Exception.new("directory open for fsync failed") if fd < 0
-
-            ret = LibC.fsync(fd)
-            LibC.close(fd)
-            raise ::Exception.new("directory fsync failed") if ret != 0
-          {% end %}
         end
       end
     end

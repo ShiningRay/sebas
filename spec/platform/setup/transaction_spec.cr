@@ -62,6 +62,21 @@ private class SetupLateBoomVault < ::Sebas::Platform::Keys::EncryptedFileVault
   end
 end
 
+# 记录「写 vault 那一刻提交标记长什么样」的探针：用来钉住「意图先于事实」的
+# 写入顺序。顺序反了的话，这一刻标记还停在 config_published、vault_keys 为空。
+private class SetupOrderProbeVault < ::Sebas::Platform::Keys::EncryptedFileVault
+  property marker_at_write : String?
+
+  def initialize(path : Path, key : Bytes, @marker_path : Path)
+    super(path, key)
+  end
+
+  def set(channel_type : String, account_id : String, name : String, secret : String) : Nil
+    @marker_at_write = File.exists?(@marker_path) ? File.read(@marker_path) : "(missing)"
+    super
+  end
+end
+
 describe "setup transaction (M4x-Setup-WP1 #557)" do
   it "publishes a non-secret config, a minimal persona and the vault key" do
     env = setup_tx_env("happy")
@@ -302,6 +317,53 @@ describe "setup transaction (M4x-Setup-WP1 #557)" do
     reader.get("provider", "deepseek", "api_key").should eq("sk-previous")
     File.exists?(root / "cfg" / "config.yaml").should be_false
     FileUtils.rm_rf(root)
+  end
+
+  # 崩溃窗口的正向钉子：写 vault **之前**，提交标记里就必须已经有意图。
+  # 只钉恢复侧的解释不够——把顺序改回去，恢复侧用例仍然会绿。
+  it "records the vault intent in the commit marker before writing the vault" do
+    root = Path[Dir.tempdir, "sebas-setup-tx", "order-#{Random::Secure.hex(4)}"]
+    FileUtils.rm_rf(root)
+    data_dir = root / "data"
+    config_dir = root / "cfg"
+    Dir.mkdir_p(data_dir)
+    key = Random::Secure.random_bytes(32)
+    marker_path = ::Sebas::Platform::Setup::Staging.marker_path(config_dir)
+    vault = SetupOrderProbeVault.new(data_dir / "secrets.vault", key, marker_path)
+
+    outcome = ::Sebas::Platform::Setup::Transaction.open(config_dir / "config.yaml", data_dir, vault)
+      .commit(setup_tx_answers("sk-order-secret"))
+    outcome.ready.should be_true
+
+    seen = vault.marker_at_write || ""
+    seen.should_not eq("(missing)")
+    marker = JSON.parse(seen)
+    marker["state"].as_s.should eq("vault_writing")
+    keys = marker["vault_keys"].as_a
+    keys.size.should eq(1)
+    keys[0]["id"].as_s.should eq("deepseek")
+    keys[0]["new_digest"].as_s.should_not eq("sk-order-secret")
+    FileUtils.rm_rf(root)
+  end
+
+  # 与 vault 同一条性质：rename 之前标记里就写着 config_publishing。
+  it "records the config publishing intent in the marker before renaming" do
+    env = setup_tx_env("order-config")
+    marker_path = ::Sebas::Platform::Setup::Staging.marker_path(env.config_path.parent)
+    observed = [] of String
+
+    hooks = ::Sebas::Platform::Setup::Transaction::Hooks.new(
+      ->(step : String) {
+        if step == "before_config_rename" && File.exists?(marker_path)
+          observed << File.read(marker_path)
+        end
+      })
+
+    outcome = setup_tx_transaction(env, hooks).commit(setup_tx_answers)
+    outcome.ready.should be_true
+    observed.size.should eq(1)
+    JSON.parse(observed.first)["state"].as_s.should eq("config_publishing")
+    FileUtils.rm_rf(env.root)
   end
 
   it "requires a credential or an existing vault entry" do

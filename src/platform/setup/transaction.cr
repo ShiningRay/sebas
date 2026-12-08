@@ -100,7 +100,9 @@ module Sebas
           @config_path = @config_path.expand
           @config_dir = @config_path.parent
           @data_dir = @data_dir.expand
-          @vault_path = @data_dir / "secrets.vault"
+          # 以 vault 实例自己住的文件为准，而不是再拼一次 "secrets.vault"：
+          # 拿错文件会让基线核对形同虚设。
+          @vault_path = @vault.file
         end
 
         # 独立使用（无会话）时的入口：就地拍基线快照再建事务。会话路径走
@@ -180,9 +182,7 @@ module Sebas
             @hooks.fire("after_validate")
             guard_external_changes
 
-            publish_config(merge.yaml, journal)
-            marker.advance(MarkerState::CONFIG_PUBLISHED)
-            staging.write_marker(marker)
+            publish_config(merge.yaml, journal, marker, staging)
             steps << MarkerState::CONFIG_PUBLISHED
             @hooks.fire("after_config_publish")
 
@@ -283,16 +283,26 @@ module Sebas
                                 "re-review the answers and retry (nothing was published)")
         end
 
-        private def publish_config(yaml : String, journal : Journal) : Nil
+        private def publish_config(yaml : String, journal : Journal, marker : Marker,
+                                   staging : Staging) : Nil
           Dir.mkdir_p(@config_dir)
           # 发布前最后一刻再核一次：guard 与 rename 之间还有一个窗口。
           if Transaction.file_digest(@config_path) != @baseline.config_digest
             raise ::Exception.new("config #{@config_path} changed just before publishing; " \
                                   "re-review the answers and retry")
           end
+          # 意图先于事实（同 vault 那段的理由）：先落 `config_publishing`，再
+          # rename。否则崩在「配置已是新的、标记还停在 staged」的镜像窗口里，
+          # 恢复流程什么都不做就报成功，把新配置留在盘上。
+          marker.advance(MarkerState::CONFIG_PUBLISHING)
+          staging.write_marker(marker)
+          # 注入点：在 rename 之前观察标记，钉住「意图先于事实」的顺序。
+          @hooks.fire("before_config_rename")
           write_atomic(@config_path, yaml, perm: 0o600)
           journal.config_published = true
           journal.published_config_digest = Digest::SHA256.hexdigest(yaml)
+          marker.advance(MarkerState::CONFIG_PUBLISHED)
+          staging.write_marker(marker)
         end
 
         private def publish_secret(answers : Answers, secret : Secret?, journal : Journal,
@@ -314,9 +324,8 @@ module Sebas
           # 正是本条要禁止的「旧配置 + 新密钥」静默错配。
           marker.vault_keys << VaultKey.new("provider", answers.provider_id, "api_key",
             existed: !previous.nil?, new_digest: secret.digest)
-          marker.advance(MarkerState::VAULT_WRITTEN)
+          marker.advance(MarkerState::VAULT_WRITING)
           staging.write_marker(marker)
-          steps << MarkerState::VAULT_WRITTEN
           # 发布前再核一次 vault 基线：guard_external_changes 之后到这里之间还有
           # 窗口，而 vault 写入是整份文件重写——不核会把别人刚写的条目抹掉。
           # （仍非严格 atomic：vault 层没有跨进程锁，这一点在 PR 里如实登记。）
@@ -327,6 +336,9 @@ module Sebas
           journal.vault_intent = true
           @vault.set("provider", answers.provider_id, "api_key", secret.reveal)
           journal.vault_written = true
+          marker.advance(MarkerState::VAULT_WRITTEN)
+          staging.write_marker(marker)
+          steps << MarkerState::VAULT_WRITTEN
         end
 
         # 最终验证（§5.6）：从**正式路径**重新 Loader.load，并用同一个 vault

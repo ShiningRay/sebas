@@ -30,13 +30,14 @@ SETUP_RECOVERY_PUBLISHED = <<-YAML
       model: deepseek-chat
   YAML
 
-# 造一个「提交中途崩溃」的现场：暂存区 + 提交标记 + 已发布的配置。
+# 造一个「提交中途崩溃」的现场：暂存区 + 提交标记 + （默认）已发布的配置。
 private def setup_recovery_scenario(name : String,
                                     config_existed : Bool = true,
                                     persona_created : Bool = false,
                                     vault_keys : Array(::Sebas::Platform::Setup::VaultKey) = [] of ::Sebas::Platform::Setup::VaultKey,
                                     state : String = "config_published",
-                                    steps : Array(String) = ["staged", "config_published"]) : SetupRecoveryEnv
+                                    steps : Array(String) = ["staged", "config_published"],
+                                    rename_happened : Bool = true) : SetupRecoveryEnv
   root = Path[Dir.tempdir, "sebas-setup-recovery", "#{name}-#{Random::Secure.hex(4)}"]
   FileUtils.rm_rf(root)
   config_dir = root / "cfg"
@@ -57,7 +58,8 @@ private def setup_recovery_scenario(name : String,
   end
 
   # 崩溃发生在「配置已发布」之后：正式文件此刻就是暂存内容。
-  File.write(config_path, SETUP_RECOVERY_PUBLISHED)
+  # rename_happened=false 模拟镜像窗口：标记已推进到 publishing，但 rename 还没发生。
+  File.write(config_path, SETUP_RECOVERY_PUBLISHED) if rename_happened
   staging.write_marker(
     ::Sebas::Platform::Setup::Marker.new(txid: "tx", state: state,
       pid: 999_999_i64, host: System.hostname, started_at: Time.utc.to_s,
@@ -180,6 +182,31 @@ describe "setup recovery (M4x-Setup-WP1 #557)" do
     outcome = ::Sebas::Platform::Setup::Recovery.restore(env.config_dir, env.data_dir, env.vault)
     outcome.blocked.should be_false
     outcome.marker_cleared.should be_true
+    File.read(env.config_path).should eq(SETUP_RECOVERY_ORIGINAL)
+    FileUtils.rm_rf(env.root)
+  end
+
+  # 镜像窗口：标记停在 `config_publishing`、rename 其实已经发生。旧实现只看
+  # `config_published`，会把新配置留在盘上并报「无事可做」。
+  it "rolls back a config whose marker stopped at the publishing intent" do
+    env = setup_recovery_scenario("mirror-published",
+      state: "config_publishing", steps: ["staged", "config_publishing"])
+    outcome = ::Sebas::Platform::Setup::Recovery.restore(env.config_dir, env.data_dir, env.vault)
+
+    outcome.ok?.should be_true
+    File.read(env.config_path).should eq(SETUP_RECOVERY_ORIGINAL)
+    FileUtils.rm_rf(env.root)
+  end
+
+  # 同一个意图态，但 rename 没发生：磁盘还是原文，恢复流程必须说清「无事可做」
+  # 而不是把它当成「被别人改过」。
+  it "reports nothing to roll back when the publishing intent never renamed" do
+    env = setup_recovery_scenario("mirror-not-published", rename_happened: false,
+      state: "config_publishing", steps: ["staged", "config_publishing"])
+    outcome = ::Sebas::Platform::Setup::Recovery.restore(env.config_dir, env.data_dir, env.vault)
+
+    outcome.ok?.should be_true
+    outcome.kept.any?(&.includes?("still holds its pre-crash bytes")).should be_true
     File.read(env.config_path).should eq(SETUP_RECOVERY_ORIGINAL)
     FileUtils.rm_rf(env.root)
   end

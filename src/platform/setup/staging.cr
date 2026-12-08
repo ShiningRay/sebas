@@ -18,10 +18,17 @@ module Sebas
       StagingLog = ::Sebas::Log.for("setup.staging")
 
       # 事务推进到的状态（只增不减，崩溃时最后写成功的那个就是真相）。
+      #
+      # `*_PUBLISHING` / `VAULT_WRITING` 是**意图态**：副作用（rename / vault 写）
+      # 之前就落盘。只写「已完成」态的话，崩在副作用与标记之间会让恢复流程看到
+      # 一个落后于事实的标记（镜像窗口）：配置已经是新的、标记还停在 `staged`，
+      # 于是恢复流程什么都不做就报成功，把新配置留在盘上。
       module MarkerState
         STAGED            = "staged"
         PERSONA_PUBLISHED = "persona_published"
+        CONFIG_PUBLISHING = "config_publishing"
         CONFIG_PUBLISHED  = "config_published"
+        VAULT_WRITING     = "vault_writing"
         VAULT_WRITTEN     = "vault_written"
         VERIFIED          = "verified"
       end
@@ -136,11 +143,32 @@ module Sebas
           target
         end
 
+        # 提交标记的写入必须按「持久化」而不是「写进去了」来要求：标记是崩溃
+        # 恢复唯一的判据，掉电后丢一条标记就等于丢一次恢复机会。fsync 内容 →
+        # rename → fsync 目录项（POSIX）。
         def write_marker(marker : Marker) : Nil
+          Dir.mkdir_p(@dir)
           target = @dir / MARKER_FILE
           temp = "#{target}.tmp"
           File.write(temp, marker.to_json, perm: 0o600)
+          File.open(temp, "r+", &.fsync)
           File.rename(temp, target)
+          Staging.sync_directory_entry(@dir)
+        end
+
+        # 目录项 fsync（POSIX）：rename 后同步父目录，保证掉电后目录项在盘上。
+        # Windows 无此语义（NTFS 元数据日志自行保证）。
+        def self.sync_directory_entry(dir : Path) : Nil
+          {% if flag?(:windows) %}
+            nil
+          {% else %}
+            fd = LibC.open(dir.to_s, LibC::O_RDONLY)
+            raise ::Exception.new("directory open for fsync failed") if fd < 0
+
+            ret = LibC.fsync(fd)
+            LibC.close(fd)
+            raise ::Exception.new("directory fsync failed") if ret != 0
+          {% end %}
         end
 
         # 暂存区整体删除（含标记）。提交成功或回滚彻底完成后调用。

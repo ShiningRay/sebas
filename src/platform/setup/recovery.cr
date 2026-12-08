@@ -151,7 +151,9 @@ module Sebas
         private def restore_config(marker : Marker, dir : Path, staging : Staging,
                                    restored : Array(String), kept : Array(String),
                                    residuals : Array(String)) : Nil
-          return unless marker.reached?(MarkerState::CONFIG_PUBLISHED)
+          # `config_publishing` 是意图态：rename 可能还没发生。两种情况都要处理，
+          # 否则「新配置已落盘、标记还停在 publishing/staged」会被当成无事发生。
+          return unless publish_started?(marker)
 
           config_path = Path[marker.config_path]
           staged = staging.dir / Staging::STAGED_CONFIG
@@ -159,39 +161,68 @@ module Sebas
             residuals << "staged config #{staged} is missing; cannot prove the published config is ours"
             return
           end
-          published_digest = digest_of(staged)
-          current_digest = digest_of(config_path)
-          unless current_digest == published_digest
-            kept << "config #{config_path} was changed after the crash; left it untouched"
+          original = staging.dir / marker.original_config_file
+          unless digest_of(config_path) == digest_of(staged)
+            note_untouched(marker, config_path, original, kept)
             return
           end
-          original = staging.dir / marker.original_config_file
           if marker.config_existed?
-            unless File.exists?(original)
-              residuals << "original config bytes #{original} are missing; cannot restore"
+            restore_original_config(config_path, original, restored, residuals)
+          else
+            remove_created_config(config_path, restored, residuals)
+          end
+        end
+
+        private def publish_started?(marker : Marker) : Bool
+          marker.reached?(MarkerState::CONFIG_PUBLISHING) || marker.reached?(MarkerState::CONFIG_PUBLISHED)
+        end
+
+        # 磁盘上不是我们发布的字节：要么 rename 没发生（还是原文，无事可做），
+        # 要么被别人改过（保留并报告）。
+        private def note_untouched(marker : Marker, config_path : Path, original : Path,
+                                   kept : Array(String)) : Nil
+          current = digest_of(config_path)
+          unchanged = if marker.config_existed?
+                        File.exists?(original) && current == digest_of(original)
+                      else
+                        current.nil?
+                      end
+          if unchanged
+            kept << "config #{config_path} still holds its pre-crash bytes; nothing to roll back"
+          else
+            kept << "config #{config_path} was changed after the crash; left it untouched"
+          end
+        end
+
+        private def restore_original_config(config_path : Path, original : Path,
+                                            restored : Array(String), residuals : Array(String)) : Nil
+          unless File.exists?(original)
+            residuals << "original config bytes #{original} are missing; cannot restore"
+            return
+          end
+          begin
+            write_atomic(config_path, File.read(original))
+            unless digest_of(config_path) == digest_of(original)
+              residuals << "config #{config_path} does not read back as its previous bytes"
               return
             end
-            begin
-              write_atomic(config_path, File.read(original))
-              unless digest_of(config_path) == digest_of(original)
-                residuals << "config #{config_path} does not read back as its previous bytes"
-                return
-              end
-              restored << "config restored from #{original}"
-            rescue ex
-              residuals << "config #{config_path} could not be restored: #{ex.message}"
+            restored << "config restored from #{original}"
+          rescue ex
+            residuals << "config #{config_path} could not be restored: #{ex.message}"
+          end
+        end
+
+        private def remove_created_config(config_path : Path, restored : Array(String),
+                                          residuals : Array(String)) : Nil
+          begin
+            File.delete(config_path) if File.exists?(config_path)
+            if File.exists?(config_path)
+              residuals << "config #{config_path} could not be removed (this run created it)"
+            else
+              restored << "removed the config created by the interrupted run"
             end
-          else
-            begin
-              File.delete(config_path) if File.exists?(config_path)
-              if File.exists?(config_path)
-                residuals << "config #{config_path} could not be removed (this run created it)"
-              else
-                restored << "removed the config created by the interrupted run"
-              end
-            rescue ex
-              residuals << "config #{config_path} could not be removed: #{ex.message}"
-            end
+          rescue ex
+            residuals << "config #{config_path} could not be removed: #{ex.message}"
           end
         end
 
