@@ -7,6 +7,25 @@
 
 ### Added
 
+- **`web.search` 与 SearchProvider 接口（M7.6-WP3，[#483](https://github.com/ShiningRay/sebas/issues/483)，契约
+  [web-search-fetch.md](docs/design/proposals/web-search-fetch.md) §6.2/§8/§9.3/§12）**：新增
+  `src/tools/web/search/provider.cr`（provider 抽象 + 规范化结果值对象 + 统一错误码）、
+  `search/searxng.cr`（`GET {base_url}/search?format=json`，映射 title/url/content→snippet/engine）、
+  `web_search_tool.cr` 与 `search_cache.cr`。
+  - **输入**：`query` 1–512（去首尾空白）、`count` 1–10 默认 5、`language`、`time_range`（day/week/month/year）。
+    不合法的参数一律 `invalid_argument`，消息不含搜索词。
+  - **输出**：`[UNTRUSTED_WEB_SEARCH provider=...]` + JSON（provider/query/results/cached/truncated）+ 闭标记；
+    缺字段留空不编造。`count` 在工具侧切片，`truncated` 只表示「provider 给的比要的多」。
+  - **失败语义**：不可达 `provider_unavailable`、403/非法 JSON/缺 `results` `provider_configuration_error`、
+    429 `rate_limited`（不自动重试）、超时 `timeout`、空结果正常返回空数组。provider 地址只来自运维配置，
+    工具参数不能覆盖。
+  - **缓存**：键 = provider 指纹（`base_url`/`categories`/`language`）+ 规范化查询参数；配置一变键即变，
+    失败结果不入缓存；进程内、TTL + LRU 双重有界。
+  - **可观测性**：只记 provider、状态、耗时、结果数、是否缓存，不记搜索词与 provider 地址。
+  - 装配：`register_web_tools` 改为按能力独立注册，但 `src/tools/executor.cr` 不在本包 scope 内，
+    接线仍待后续包（如实登记未上线）。
+  - spec：`spec/tools/web/` 27 例（SearXNG 映射/空结果/403/429/超时/不可达/非法 JSON/请求拼装/指纹、
+    工具参数与外壳、缓存键与 TTL/淘汰），fixture 见 `spec/fixtures/web/searxng_*.json`。(#483)
 - **TUI 实时 LLM 指标栏（M7.5-WP4 #454）**：Agent Tab 正文区底部新增按会话隔离的
   指标栏，折叠显示 `ctx / ttft / tok/s / cache` 与状态后缀（进行中/失败/stale），
   `Ctrl-L` 展开模型、轮次、最近 5 次均值与快照对账状态。事件按 `request_id`

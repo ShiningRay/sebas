@@ -108,6 +108,16 @@ src/tools/
   executor.cr              # ReAct ToolExecutor + Observer【A6】
                            # topic_tools.cr：话题段取回只读工具 session.topics / session.topic_read
                            # （越权口径同 session.read；M4x-TopicSeg-WP4 #542，契约 §6）
+  web/                     # 网页搜索与抓取工具面（M7.6，契约 web-search-fetch.md；
+                           # 契约定案见 §4.2.2）：
+                           # config.cr 值对象与纯函数校验（两个能力独立启用、默认关闭）、
+                           # ip_literal.cr / transport_guard.cr 模型 URL 的私网与钉扎守卫、
+                           # fetcher.cr / extractor.cr / cache.cr / web_fetch_tool.cr 为抓取链
+                           # （M7.6-WP2 #482）；web_search_tool.cr / search_cache.cr 与
+                           # search/provider.cr（抽象 + 规范化值对象）、search/searxng.cr
+                           # （SearXNG JSON provider）为搜索链（M7.6-WP3 #483）。
+                           # 两个能力共用 Config 快照与「按能力独立注册」的装配入口，
+                           # 装配接线（executor.cr）尚不在已交付包内
 src/providers/             # Provider 实例池 + 规格表【A1/A2】；crystal_llm_provider.cr 为
                            # crystal_llm 适配层（每实例复制独立 CrystalLLM::Context，多 agent
                            # 的 api_key/base_url 互不污染，LLM 异常统一转 Completion.error）
