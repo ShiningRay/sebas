@@ -9,10 +9,24 @@
 
 - 技能沉淀审查与渐进式披露（M7.4-WP3 #446）：turn 结束后异步跑一次受限 review，捕获用户纠正、可复用流程、有效排障路径与旧技能缺口，产出 `create`/`patch` 候选；候选默认进入`skills.manage` 审批（600 秒超时、无人值守拒绝），批准后原子提交并写 `.ledger.jsonl`，用户在当前消息里明确要求「保存为技能」时直写。system prompt 改为只注入紧凑技能索引
   （名称 + 描述 + 角色/锁定标记 + `skills.view` 提示），正文与 references 按需读取；索引按摘要比对，仅在变化时追加一行变更通知，未变化时字节稳定以保住 prompt cache。开关读 `SEBAS_SKILLS_REVIEW` / `SEBAS_SKILLS_REVIEW_EVERY`，默认关闭。
-
-
-### Added
-
+- **初始化事务核心（M4x-Setup-WP1，[#557](https://github.com/ShiningRay/sebas/issues/557)，契约
+  [interactive-setup.md](docs/design/proposals/interactive-setup.md) §2/§4/§5）**：新增 `src/platform/setup/`，
+  把「配置写入」与「凭据事务」做成可被交互与非交互入口共用的服务层（终端问答属 M4x-Setup-WP2/WP3）。
+  - **答案 schema 只放非秘密**：`Answers.parse` 拒绝未知字段与任何秘密形状的键（`api_key`/`token`/`secret` 等），
+    秘密由 `Secret` 单独包装，`inspect`/`to_s` 恒脱敏；草稿与 `answers.json` 只序列化非秘密答案。
+  - **YAML AST 结构合并**：整份文档读成 AST、按路径改子树，无关段（插件、其他 provider/agent、未知字段）原样保留；
+    同名对象字段不同默认报冲突，只有显式 `adopt_existing` 才覆盖；重跑幂等（不重复 agent/binding/vault 条目）。
+  - **提交事务**：筹备 → 私有暂存区 + 提交标记 → 从暂存 YAML 走 `Config::Loader.from_content` →
+    同目录 temp + fsync + rename 发布 → 写 vault；任一阶段失败按 vault → 配置 → persona 逆序补偿，
+    回滚不彻底时保留提交标记并报残留路径，不声称已清理。
+  - **并发与崩溃**：`data_dir` 级排他锁（规范化路径——同一目录经 `..`/符号链接的不同写法也只允许一个 setup）；
+    问答期间配置或 vault 被外部修改则提交前失败；崩溃残留由 `Setup::Recovery` 的「恢复上次状态／放弃草稿」处置。
+    vault 已写入时拒绝假回滚：旧秘密只在进程内存里，`compare-and-restore` 仅在当前值仍是本次写入值时还原。
+  - **vault 落盘原子化**：`EncryptedFileVault#persist` 从整份 `File.write` 改为同目录 temp + fsync + rename + 0600
+    （原先写入期间崩溃会留下半截 JSON，让**所有**凭据一起解不开）。
+  - spec：`spec/platform/setup/` 66 例 + `spec/platform/keys/vault_atomic_spec.cr` 4 例。关键用例做了反证：
+    去掉外部修改守卫、去掉 compare 判据（含跨进程回读）、去掉 intent 记录、把意图态改成事后态、
+    把基线改回猜测路径（含单改 Session 调用点）、去掉目录回收后，对应用例分别失败。(#557)
 - **技能 usage 与 curator 治理**（M7.4-WP4，[#444](https://github.com/ShiningRay/sebas/issues/444)，契约 skill-sedimentation.md §8/§9）：新增 `src/agents/skills/usage.cr` 与 `src/agents/skills/curator.cr`，把「计数」与「判断」分成两层——usage 只维护 `<库根>/.usage.json` 的 `use_count`/`view_count`/`patch_count`/`last_activity_at` 事实，curator 才决定哪些该 stale/archive，理由是阈值会被反复调而执行手续（原子写、ledger）不该跟着抖。usage 写入走「临时文件 + rename」原子替换、同进程 `Mutex` 加跨进程 `.usage.lock` 串行化；拿不到锁只 WARN 跳过本次计数而不是阻塞 Agent 主流程——usage 是旁路证据。sidecar 损坏/不可解析时 **fail-open 为空表**（契约 §8 末段），因为把「读不出来」当成「从未使用」会导致一次 sidecar 损坏就批量归档正常技能。`stale_candidates` 的关键一条是**无 usage 条目不算候选**：缺证据 ≠ 未使用，可能是刚创建或 sidecar 坏了；`pin: true` 与 `lock: true` 的技能一律不进自动归档（pin 只拦自动归档、不阻止显式编辑，lock 拒绝一切 Agent 写）。`archive` 只移动到 `.archive/<name>/`，`restore` 先校验目标不存在（避免覆盖归档期间新建的同名技能）、再校验归档副本本身能被 loader 解析，否则拒绝把坏数据搬回活跃集；两者都写 `.ledger.jsonl`。工具面接线：`skills.view` 读到正文时记 `use`/`view`（失败调用不记，免得污染 stale 判定），`skills.manage` 只在 `patch` 落盘成功时记 `patch`（create 是新建、write_file 是附件，都不代表技能被修正）。LLM 合并/去重按契约默认关闭，`llm_merge_enabled?` 恒为 false 而不是留一个「预留开关」。新增 `spec/agents/skills_curator_spec.cr`（16 例：计数/并发不丢/损坏 fail-open/stale/pin/lock/archive-restore/不覆盖/ledger）。(#619)
 - **web.fetch 抓取、正文提取与进程内缓存（M7.6-WP2 [#482](https://github.com/ShiningRay/sebas/issues/482)）**：新增`Tools::Web::Extractor`（`article` → `main` → `[role=main]` → `body` 候选根，剔除 `script`/`style`/`nav`/`footer`/`aside`/`form`与 `hidden`/`aria-hidden`/`display:none`/`visibility:hidden`，代码块保留原缩进；提取为空时给 `empty_extraction`，绝不回退原始 HTML）、
   `Tools::Web::FetchCache`（键 = 规范化 URL + extractor 版本，`max_chars` 不进键；TTL 15 分钟、条目数与总字节双重 LRU 有界；私网/放行目标与失败不入缓存）、`Tools::Web::Fetcher`（守卫之后逐跳 GET，重定向每跳重新解析校验，响应按`max_response_bytes` 截断并置 `source_truncated`，正文按 `max_chars` 切片并置 `truncated`，失败按契约 §12 出短码）与
