@@ -327,11 +327,8 @@ module Sebas
 
         # 衰减工具面（M4.3-WP1）：agent.tools.allow 白名单过滤（"*" 现状
         # 口径 = 全量）——白名单外工具从注册表移除，工具面即生效面。
-        # 协作工具（#185 WP1）：messenger 未接线则不注册（工具不可见），
-        # 注册后与默认工具面同受白名单裁剪。
-        # web 工具面（M7.6-WP4 #484）：每 turn 按当前配置快照注册（热更新因此天然
-        # 生效），注册后受白名单裁剪；不进 `default_registry`（Q1=A）。顺序固定在
-        # `Tools::Web.apply_face`：先注册再裁剪。
+        # 协作工具（#185 WP1）与 web 工具（M7.6-WP4 #484）都先注册、
+        # 再由 `Tools::Web.apply_face` 内的 restrict_to 统一裁剪。
         private def attenuated_registry(agent : Config::AgentConfig) : Tools::Registry
           registry = register_skills_face(Tools.default_registry(@channels))
           Orchestration::Collaboration.register_tool_face(registry, @collaboration_messenger)

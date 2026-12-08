@@ -256,7 +256,7 @@
 - 依赖：#482（M7.6-WP2）、#483（M7.6-WP3）。
 - 验收：默认关闭时两工具不可见；启用但白名单未放行被移除；热更新无需重启；真机覆盖本地 SearXNG ≥5 条结果、公开文章页正文不含脚本与导航、JS 空壳页返回警告不启浏览器、`127.0.0.1`/私网/元数据被拒且精确 allowlist 例外可用；三平台 spec、format、ameba、verify docs、check_docs 全绿；非目标零越界。
 - 风险：进 `default_registry` 会因 `tools.allow` 缺省 `["*"]` 变成默认全开，装配方式必须由 spec 锁死。
-- 落地记录（#484）：装配在 `GatewayDispatch#attenuated_registry` 按 `@config.web` 每 turn 注册、注册后 `restrict_to(agent.tools.allow)`；搜索缓存经 `Tools::Web::Face` 跨 turn 复用（仅 `web.cache` 变化时重建）。`web.fetch` 补 §13 日志，`Registry::SENSITIVE_KEYS` 加 `query`。偏差与未实测项（白名单只有注册表层单测、真机 SearXNG ≥5 条未实测、客户端限流未实现、提案回写受作者门禁）见 `review/m7-gate.md` M7.6 节。
+- 落地记录（#484）：装配在 `GatewayDispatch#attenuated_registry` 按 `@config.web` 每 turn 注册、注册后 `restrict_to(agent.tools.allow)`；搜索缓存经 `Tools::Web::Face` 跨 turn 复用（仅 `web.cache` 变化时重建）。`web.fetch` 补 §13 日志，`Registry::SENSITIVE_KEYS` 加 `query` 与 `url`。偏差与未实测项（白名单只有注册表层单测、真机 SearXNG ≥5 条未实测、客户端限流未实现、提案回写受作者门禁）见 `review/m7-gate.md` M7.6 节。
 
 ### M7.8 TUI 渲染底座重构——8.5–14 pd（2026-12-07 追加，#579）
 

@@ -184,9 +184,10 @@ Windows 上 reparse/symlink 防护用例依赖管理员权限（与 `plugin_life
 | 命令 | 结果 |
 | --- | --- |
 | `crystal tool format --check` | 通过（exit 0） |
-| `crystal spec` | `1607 examples, 1 failures, 2 errors, 11 pending`（3 条为本机 Windows 基线：`spec/plugins/runner_wp5_spec.cr:37` 进程树超时、`plugin_lifecycle_spec.cr:216`/`:360` symlink 权限；同一 head 在 main 上可复现） |
-| `./bin/ameba` | `493 inspected, 0 failures` |
+| `crystal spec` | `1609 examples, 1 failures, 2 errors, 11 pending`（3 条为本机 Windows 基线：`spec/plugins/runner_wp5_spec.cr:37` 进程树超时、`plugin_lifecycle_spec.cr:216`/`:360` symlink 权限；同一 head 在 main 上可复现） |
+| `./bin/ameba` | `494 inspected, 0 failures` |
 | `ruby tools/check_docs.rb` | FAIL 0，WARN 53（历史存档长行存量） |
+| 三平台 CI | `spec / ubuntu-latest`、`spec / macos-latest`、`spec / windows-latest` 全绿（head `da4efa0`） |
 | 三平台 spec | 以 CI 为准（`spec / ubuntu-latest`、`spec / macos-latest`、`spec / windows-latest`） |
 
 ### 未实测 / 已登记
@@ -195,6 +196,8 @@ Windows 上 reparse/symlink 防护用例依赖管理员权限（与 `plugin_life
 - **网关级白名单 e2e 被既有缺陷挡住**：`agents.<name>.tools.allow` 存在时，gateway 规格进程在 turn 结束、`shutdown` 返回之后以异常状态退出（#630，已用「撤掉本 PR 接线」证明与本卡无关）。白名单行为因此只有注册表层单测覆盖。
 - **客户端限流未实现**：`web.limits.max_concurrent` / `requests_per_minute` 仍无消费者；本次只映射 provider 侧 429。
 - **提案实施状态回写**：`docs/design/proposals/web-search-fetch.md` 属 `proposals/` 作者门禁路径，非 Maintainer 身份不能改；本节与 `plan/wbs/m7-projection.md` 的落地记录已承载等价信息，提案侧待 Maintainer 补。
+- **`04-architecture.md` §4.2.2 的「装配尚无调用者」已过时**：该文件不在 #484 的 `Automation.scope` 内，本卡无法改；已就扩 scope 征询 Maintainer（PR #631 评论留痕），未获答复前该行与实现对不上——以本节与 `GatewayWebFace` 的实现为准。
+- **`gateway_dispatch.cr` 仍超体量上限**：399 物理行 / 406 等效屏幕行（本卡从 402/409 降下来，未达标），已开 #632 跟进，不在本卡夹带拆分。
 
 ## 许可证核验
 
