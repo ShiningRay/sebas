@@ -197,16 +197,18 @@ module Sebas
           runtime.hook_bus = hook_bus # agent/llm 域注入（turn 级 Budget 总线由 agent_turn 传入）
         end
 
-        # 归档压缩接线（M3-WP5 review）：CompactionRunner + 缺省 compactor
-        # （全量转写拼接摘要——SessionCompactor 接口的完整实现，非假 hook；
-        # 生产压缩器后续包替换）。archive 时真实触发 before/after。
+        # 归档压缩接线（M3-WP5 review + M7.9-WP1 #424）：CompactionRunner +
+        # 生产 compactor（LLM 摘要，走该 agent 绑定 Provider）。archive 与闲置
+        # 封口共享同一 runner/compactor，真实触发 before/after。
+        # Provider 取用失败（agent 未配置 provider）在压缩期抛异常 → runner
+        # 跳过 after、归档继续（§12.11），不在装配期 fail-closed 阻断启动。
         def wire_compaction : Nil
-          compactor = CompactionTailCompactor.new
+          compactor = compaction_compactor
           runner = ::Sebas::Sessions::Compaction::CompactionRunner.new(@hook_bus)
           @lifecycle_store.compaction_runner = runner
           @lifecycle_store.session_compactor = compactor
           # 闲置封口作业（M4x-TopicSeg-WP2 #540）：独立 supervisor 子树共享同一
-          # runner/占位 compactor；真实 LLM 摘要待 #424。
+          # runner/compactor（#424 起为 LLM 摘要压缩器）。
           # 热更新会再次进入本方法（gateway_reload.cr）：复用运行中的实例、只换
           # runner/compactor——重建实例会既未 start 也漏 stop（#554 核验 m2）。
           if sealer = @idle_sealer
@@ -216,6 +218,17 @@ module Sebas
             @idle_sealer = ::Sebas::Sessions::Compaction::IdleSealer.new(
               @store, @lifecycle_store, runner, compactor)
           end
+        end
+
+        # 生产压缩器：provider_for 按 agent 取 Gateway 池中实例（与用户 turn
+        # 同一来源，热更新换 provider 后下个 turn 即生效）。工厂抛错时压缩失败，
+        # 不影响装配与归档。
+        private def compaction_compactor : ::Sebas::Sessions::Compaction::SessionCompactor
+          ::Sebas::Sessions::Compaction::LLMCompactor.new(->(agent_id : String) {
+            agent = @config.agents[agent_id]?
+            raise "compaction: unknown agent '#{agent_id}'" if agent.nil?
+            @providers.for_agent(agent_id) { @provider_factory.call(agent, nil) }
+          })
         end
 
         private def wire_hook_faces : Nil
@@ -230,8 +243,9 @@ module Sebas
   end
 end
 
-# 缺省压缩器（SessionCompactor 接口完整实现）：全量转写拼接为摘要。
-# 生产压缩器（LLM 摘要）后续包替换本实现——接口与协议不变。
+# 尾拼压缩器（SessionCompactor 的确定性实现）：全量转写尾部拼接为摘要。
+# #424 起生产装配改用 `Sessions::Compaction::LLMCompactor`；本类保留为
+# 离线/降级口径与既有 spec 的确定性桩，生产路径不再引用。
 class CompactionTailCompactor < ::Sebas::Sessions::Compaction::SessionCompactor
   def compact(session_key : String, transcript : Array(String)) : ::Sebas::Sessions::Compaction::CompactionResult
     summary = transcript.last(50).join("\n")[0, 2000]
