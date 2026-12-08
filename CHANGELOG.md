@@ -18,7 +18,7 @@
     `web.search` 沿用 provider / 状态 / 耗时 / 结果数；不记 URL path、query、正文与响应头。
   - **脱敏**：`Registry::SENSITIVE_KEYS` 增加 `query` 与 `url`，`Executor` 的 `args=` 行不再打印搜索词与完整 URL。
   - 文档：`review/m7-gate.md` 补 M7.6 五包验收与真机证据，`plan/wbs/m7-projection.md` 补落地记录。
-  - spec：装配（默认关闭 / 启用 / 热更新）、注册顺序与缓存注入、缓存复用、日志与 `query`/`url` 脱敏共 13 例。
+  - spec：装配（默认关闭 / 启用 / 热更新）、注册顺序与缓存注入、缓存复用、日志与 `query`/`url` 脱敏共 14 例。
   - 未实测（已在 m7-gate 登记）：本地 SearXNG ≥5 条真实结果（可达实例当前 429）、网关级白名单 e2e（被既有缺陷
     [#630](https://github.com/ShiningRay/sebas/issues/630) 挡住）、客户端限流（`web.limits` 仍无消费者）。(#484)
 - **`web.search` 与 SearchProvider 接口（M7.6-WP3，[#483](https://github.com/ShiningRay/sebas/issues/483)，契约
