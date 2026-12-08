@@ -145,5 +145,42 @@ module Sebas
         view.replay.should eq(Tools::ReplaySemantics::Effectful)
       end
     end
+
+    describe "残留锁不得无限自旋（终验 blocker）" do
+      # 崩溃残留的真实形态是**非空**锁目录（里面还有 pid 文件）。
+      # `Dir.delete` 在非空目录上必然失败，而首版 rescue 掉失败后 `next`
+      # 又跳过了 deadline 检查——于是锁一旦残留在非空状态，`skills.view`
+      # 就会无限自旋挂死。这条用例确保 acquire 在有限时间内返回。
+      it "非空残留锁最终放弃而不是无限循环" do
+        root = ctr_reg_dir("spin")
+        ctr_skill(root, "triage")
+        lock = root / Agents::Skills::UsageStore::LOCK_DIR
+        Dir.mkdir_p(lock)
+        File.write(lock / "pid", "99999") # 非空：Dir.delete 会失败
+
+        store = Agents::Skills::UsageStore.new(root)
+        started = ::Time.utc
+        # 用 spawn + 超时守护：真自旋就由这里判失败，不会挂住整个 spec
+        done = Channel(Exception?).new
+        spawn do
+          store.record("triage", "use")
+          done.send(nil)
+        rescue ex
+          done.send(ex)
+        end
+        result = select
+        when value = done.receive
+          value
+        when timeout(Agents::Skills::UsageStore::LOCK_WAIT_SECONDS.seconds + 3.seconds)
+          :timeout
+        end
+
+        (result == :timeout).should be_false
+        elapsed = ::Time.utc - started
+        # 必须在等待上限附近返回，而不是永远不返回
+        elapsed.should be < (Agents::Skills::UsageStore::LOCK_WAIT_SECONDS.seconds + 4.seconds)
+        FileUtils.rm_rf(root)
+      end
+    end
   end
 end

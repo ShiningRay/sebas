@@ -246,13 +246,18 @@ module Sebas
             # 已有持有者：先看是不是残留锁，再决定接着等还是放弃
             if stale_lock?(lock)
               Log.warn { "usage lock stale, taking over" }
+              # 必须用 rm_rf 而不是 Dir.delete：我们的锁目录里放了 pid 文件，
+              # `Dir.delete` 在**非空目录**上必然失败（实测 "目录不是空的"），
+              # 那样清理永远不成功。首版这里 rescue 掉失败后 `next`，
+              # 而 `next` 又跳过了 deadline 检查——于是锁一旦残留就让
+              # `skills.view` 无限自旋挂死。这是终验判 blocker 的成因。
               begin
-                Dir.delete(lock)
+                FileUtils.rm_rf(lock)
               rescue
-                # 别人先清掉了也一样，下一轮重试
+                # 别人先清掉了也一样，继续走下面的等待/放弃判定
               end
-              next
             end
+            # 无论是否走过接管分支，都必须检查截止时间（`next` 曾经绕过它）
             return false if ::Time.utc >= deadline
             sleep LOCK_RETRY_SECONDS.milliseconds
           end
@@ -270,17 +275,13 @@ module Sebas
         rescue File::AlreadyExistsError
           :busy
         rescue ex : ::Exception
-          return :busy if contention_error?(ex)
+          # 判据是**事实**而不是错误文案：目录此刻存在就说明是争用，重试即可。
+          # 首版用中英文错误消息子串匹配（"拒绝访问" / "already exists"…），
+          # 随系统语言、Crystal 版本、平台文案变化而失效——那类判据本质上
+          # 不可靠。改为回看目录是否存在，语言无关。
+          return :busy if Dir.exists?(lock)
           Log.warn { "usage lock unavailable (#{ex.message})" }
           :error
-        end
-
-        # 「目录已存在/正在变换」这类错误在语义上等同 busy，应当重试。
-        private def contention_error?(ex : ::Exception) : Bool
-          message = ex.message || ""
-          message.includes?("拒绝访问") || message.includes?("Access is denied") ||
-            message.includes?("already exists") || message.includes?("已存在") ||
-            message.includes?("being used") || message.includes?("正在使用")
         end
 
         # 锁目录的 mtime 早于阈值即认为残留。阈值取「远超任何一次正常写入」
