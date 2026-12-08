@@ -1,0 +1,31 @@
+{
+  "query": "searxng",
+  "number_of_results": 3,
+  "results": [
+    {
+      "url": "https://example.com/alpha",
+      "title": "Alpha deployment notes",
+      "content": "Snippet for alpha, first result.",
+      "engine": "google",
+      "score": 1.0,
+      "category": "general"
+    },
+    {
+      "url": "https://example.org/beta",
+      "title": "Beta runbook",
+      "content": "Snippet for beta, second result.",
+      "engine": "bing",
+      "score": 0.8
+    },
+    {
+      "url": "https://example.net/gamma",
+      "title": "Gamma changelog",
+      "content": "Snippet for gamma, third result.",
+      "engine": "duckduckgo",
+      "score": 0.6
+    }
+  ],
+  "answers": [],
+  "infoboxes": [],
+  "suggestions": []
+}

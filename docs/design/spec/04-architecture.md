@@ -55,8 +55,27 @@
 | **无限重连循环惯用法** | 账号连接生命周期：`@running` flag + while + begin/rescue/sleep（指数退避） | `zulip.cr:44-60`、`slack.cr:41-64` RetryBackoff 5s→60s |
 | **显式消息传递** | 上下文经结构体传递，**不用隐式全局可变状态**（Hermes contextvar 教训的反面：scope 由类型/构造器保证） | Hermes §8 反面教训 2：「隐式 scope 的漏」 |
 
-### 4.3 进程模型
+#### 4.2.2 web 工具面的契约定案（M7.6-WP2 #482 / WP3 #483）
 
+`web.fetch` 与 `web.search` 的输入输出契约见 [proposals/web-search-fetch.md](../proposals/web-search-fetch.md) §6；该提案对若干行为留白，
+实现时按下列口径定案，后续改动须显式改这一节，不要靠读代码反推。
+
+| 未规定项 | 定案 | 理由 |
+|---|---|---|
+| `count` 如何到达 provider | 不映射为 provider 请求参数；按页取回后在工具侧 `results.first(count)` 切片 | SearXNG JSON API 没有条数参数，请求 `pageno` 只会改变命中的页而不是条数 |
+| 搜索结果的 `truncated` | 仅表示「provider 给的比这次要的多、被切掉了」；与 `web.fetch` 的 `truncated`（正文字符切片）同名不同义 | 两个工具的“截断”来源不同，混用会让模型误判数据完整性 |
+| 非法 JSON / 缺 `results` | `provider_configuration_error`（提示检查 `search.formats`） | 这是实例配置问题，不是可达性问题；归到 `provider_unavailable` 会让运维去查网络 |
+| 失败返回形态 | `ToolResult.error("<短码>: <消息>")`，与 `web.fetch` 同口径；消息不含搜索词与完整 URL | 契约 §13 禁记搜索词，错误文本会进日志与 tool result，按同等敏感处理 |
+| 输出外壳 | 成功：开标记 `[UNTRUSTED_WEB_SEARCH provider=...]` + JSON + 闭标记；失败不带标记 | 与 `web.fetch` 同构，下游只需认一种包裹方式 |
+| 「本机/私网目标不缓存」是否适用于搜索 | **不适用** | 那条规则约束的是抓取目标 URL；搜索 provider 默认就是本机 SearXNG（§7 默认 `127.0.0.1:8080`），照此推理会把搜索缓存整个关掉 |
+| `language` 怎么进缓存键 | 键里放「请求带的 language（缺省为空）」，配置默认语言通过 provider 指纹入键 | 指纹含 `base_url` / `categories` / `language`，配置一改键全变；请求侧语言是另一个维度，必须独立入键 |
+| `web.limits` 是否约束搜索 | 本包不实现客户端限流；只把 provider 的 429 映射为 `rate_limited` 且不重试 | `max_concurrent` / `requests_per_minute` 目前全仓无消费者，假装生效比不生效更危险 |
+| `ProviderHealth` | 首版不做网络探测，`health` 只表示配置具备发起搜索的条件 | 每次 turn 都探测本机实例没有收益，可达性由失败矩阵在现场给出 |
+| 搜索缓存类型 | 与抓取缓存分开（`SearchCache` / `FetchCache`）：条目形状与键成分都不同 | 合成一个类型会让「哪些字段参与键」变成隐式约定；两个实现都很短，重复成本低 |
+| 装配状态 | `register_web_tools` 已按能力独立注册，但**尚无调用者**：`src/tools/executor.cr` 不在 #482/#483 的 scope 内 | 如实登记为未上线；改 `web.*` 配置对新 turn 暂不生效，接线由后续包完成 |
+| 接线前置：工具参数脱敏 | 接线时必须先把 `query` 加入 `Registry::SENSITIVE_KEYS`（`src/tools/registry.cr`），否则 `Executor` 的 `args=` 行会把搜索词写进 INFO 日志，违反 §10/§13 | 该文件不在本卡 scope；当前未接线所以无实际泄漏，但这是接线的硬前置，不能等到出事再补 |
+
+### 4.3 进程模型
 - **单常驻进程**为主：渠道连接、编排引擎、agent 池、HTTP API、IPC server 全在一个进程（OpenClaw 单 Gateway 模式；Hermes 教训：多进程共享单 SQLite 是运维痛点——本平台单进程天然规避，CLI/TUI 以客户端身份连入而非直开数据库）。
 - 并发模型去 autobot 全局单 Loop（autobot B3：`cli/gateway.cr:76` 唯一 agent-loop fiber，一个慢 turn 阻塞所有会话含 cron/subagent 汇报）：**per-session worker 池**——会话首次入站时按 session_key 分配/复用 worker fiber，保证同会话顺序，跨会话/跨账号并行；worker 池有全局上限（防 fiber 失控，§8.3）。
 - **无 JS Proxy 的应对**（Pi 笔记推论 §7.8）：文档 patch 不做自动记录，采用 **op-list 路线**——编排 DSL 的动作即操作序列，文档状态是其物化视图；agent 记忆文件用整文件写替换（autobot `memory.cr` 已是此模式）。

@@ -1,6 +1,8 @@
 require "json"
 require "../registry"
 require "./fetcher"
+require "./search_cache"
+require "./web_search_tool"
 
 module Sebas
   module Tools
@@ -67,14 +69,23 @@ module Sebas
         end
       end
 
-      # 装配入口：`web.fetch` 只在配置启用时注册（契约 §11「禁用某能力后，
-      # 新 turn 不再注册对应工具」）。装配方在 `default_registry` 里调用本方法；
-      # #482 的 Automation scope 不含 `src/tools/executor.cr`，故接线由后续包
-      # 完成（issue 与 PR 正文登记为 E 项）。
-      def self.register_web_tools(registry : Registry, config : Config) : Nil
-        return unless config.fetch.enabled?
-
-        registry.register(WebFetchTool.new(Fetcher.new(config)))
+      # 装配入口：两个能力**独立**注册（契约 §11「禁用某能力后，新 turn 不再
+      # 注册对应工具」）。搜索与抓取共用一个 `Config` 快照，但各有自己的开关与
+      # 句柄：抓取只有 fetcher，搜索多一个 provider 与缓存。
+      #
+      # 生产接线仍不在本文件范围内：`src/tools/executor.cr` 不在 #482/#483 的
+      # Automation scope 里，装配方接上 `register_web_tools` 由后续包完成
+      # （issue 与 PR 正文登记为 E 项）。
+      def self.register_web_tools(registry : Registry, config : Config,
+                                  search_cache : SearchCache? = nil) : Nil
+        if config.fetch.enabled?
+          registry.register(WebFetchTool.new(Fetcher.new(config)))
+        end
+        if config.search.enabled?
+          provider = Search::Searxng.new(config)
+          registry.register(WebSearchTool.new(provider, config,
+            search_cache || SearchCache.new(config.cache)))
+        end
       end
     end
   end
