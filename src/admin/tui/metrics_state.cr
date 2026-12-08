@@ -44,11 +44,16 @@ module Sebas
         getter recent_tokens_per_second : Float64?
         getter recent_cache_hit_rate : Float64?
         getter recent_samples : Int32
+        # attempt 归属（§6.6）：重试与备用切换次数，独立展示便于解释性能变化
+        getter retry_count : Int32
+        getter fallback_count : Int32
         getter? reconciled : Bool
 
         def initialize
           @expanded = false
           @active = false
+          @retry_count = 0
+          @fallback_count = 0
           @reconciled = false
           @round = 0
           @recent_ttft_ms = nil
@@ -83,22 +88,35 @@ module Sebas
           @reconciled = true
           @last_request_id = last if last
           @active = payload["active"]?.try(&.as_bool?) || false
-          if request = payload["request"]?.try(&.as_h?)
+          apply_snapshot_request(payload["request"]?.try(&.as_h?))
+          apply_snapshot_recent(payload["recent_5"]?.try(&.as_h?))
+          @updated_at = at
+          :applied
+        end
+
+        private def apply_snapshot_request(request : Hash(String, JSON::Any)?) : Nil
+          if request
             @request_id = request["request_id"]?.try(&.as_s?)
             @provider = request["provider"]?.try(&.as_s?)
             @model = request["model"]?.try(&.as_s?)
             @round = request["round"]?.try(&.as_i?) || 0
+            @retry_count = request["retry_count"]?.try(&.as_i?) || 0
+            @fallback_count = request["fallback_count"]?.try(&.as_i?) || 0
           elsif !@active
             @request_id = nil
           end
-          if recent = payload["recent_5"]?.try(&.as_h?)
-            @recent_samples = recent["samples"]?.try(&.as_i?) || 0
-            @recent_ttft_ms = recent["avg_ttft_ms"]?.try(&.as_f?.try(&.to_f64)) || recent["avg_ttft_ms"]?.try(&.as_i?.try(&.to_f64))
-            @recent_tokens_per_second = recent["avg_tokens_per_second"]?.try(&.as_f?)
-            @recent_cache_hit_rate = recent["avg_cache_hit_rate"]?.try(&.as_f?)
-          end
-          @updated_at = at
-          :applied
+        end
+
+        private def apply_snapshot_recent(recent : Hash(String, JSON::Any)?) : Nil
+          return unless recent
+          @recent_samples = recent["samples"]?.try(&.as_i?) || 0
+          @recent_ttft_ms = number_of(recent["avg_ttft_ms"]?)
+          @recent_tokens_per_second = recent["avg_tokens_per_second"]?.try(&.as_f?)
+          @recent_cache_hit_rate = recent["avg_cache_hit_rate"]?.try(&.as_f?)
+        end
+
+        private def number_of(value : JSON::Any?) : Float64?
+          value.try(&.as_f?) || value.try(&.as_i?.try(&.to_f64))
         end
 
         # 事件断流后的陈旧判定（不改变数据，只影响展示）
@@ -158,6 +176,8 @@ module Sebas
           @active = false
           @updated_at = at
           @model = payload["model"]?.try(&.as_s?) || @model
+          @retry_count = payload["retry_count"]?.try(&.as_i?) || 0
+          @fallback_count = payload["fallback_count"]?.try(&.as_i?) || 0
           if failed
             @error_code = payload["error_code"]?.try(&.as_s?) || "unknown"
             @ttft_ms = nil
@@ -167,7 +187,7 @@ module Sebas
             return :applied
           end
           @error_code = nil
-          @ttft_ms = payload["ttft_ms"]?.try(&.as_i64?)
+          @ttft_ms = integer_of(payload["ttft_ms"]?)
           @tokens_per_second = payload["tokens_per_second"]?.try(&.as_f?)
           @cache_hit_rate = payload["cache_hit_rate"]?.try(&.as_f?)
           if usage = payload["usage"]?.try(&.as_h?)
@@ -178,6 +198,11 @@ module Sebas
           record_sample(MetricSample.new(@request_id || "", @ttft_ms,
             @tokens_per_second, @cache_hit_rate))
           :applied
+        end
+
+        # 事件里的时长可能是整数或浮点（ttft 是 Float64），两种都要接住。
+        private def integer_of(value : JSON::Any?) : Int64?
+          value.try(&.as_i64?) || value.try(&.as_f?.try(&.to_i64))
         end
 
         # 迟到事件：`request_id` 与当前请求不一致就丢弃（含终态事件）

@@ -211,6 +211,27 @@ module Sebas
       end
     end
 
+    it "重试与备用次数随完成事件进入快照（M7.5-WP5 #455）" do
+      registry = ::Sebas::Admin::IPC::MetricsRegistry.new
+      session = "agent:main:acc:email:counts@example.com"
+      registry.apply("llm.request.started",
+        metrics_event("llm.request.started", session, "req-counts"))
+      registry.apply("llm.request.completed",
+        metrics_event("llm.request.completed", session, "req-counts", {
+          "ttft_ms"        => JSON::Any.new(120.0),
+          "retry_count"    => JSON::Any.new(2_i64),
+          "fallback_count" => JSON::Any.new(1_i64),
+          "model"          => JSON::Any.new("fake/backup"),
+        }))
+
+      snapshot = registry.snapshot(session)
+      snapshot["last_request_id"].as_s.should eq("req-counts")
+      request = snapshot["request"].as_h
+      request["retry_count"].as_i.should eq(2)
+      request["fallback_count"].as_i.should eq(1)
+      request["model"].as_s.should eq("fake/backup")
+    end
+
     it "llm.metrics.snapshot 按会话返回当前与最近 5 次" do
       store = metrics_store
       data_dir = Path[Dir.tempdir, "sebas-ipc-metrics-spec", Random::Secure.hex(4)]

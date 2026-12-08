@@ -41,6 +41,10 @@ module Sebas
         getter error_code : String?
         getter error_message : String?
         getter finished_at : Time::Instant?
+        # attempt 归属（§6.6）：同一候选内的额外尝试与备用模型切换分开计数，
+        # 由调用方在 provider 返回后从 AttemptReport 回填。
+        getter retry_count : Int32 = 0
+        getter fallback_count : Int32 = 0
 
         def initialize(@request_id : String, @session_key : String, @turn_id : String, @round : Int32,
                        @provider : String, @model : String, @sink : Sink,
@@ -51,6 +55,16 @@ module Sebas
           @retryable = false
           @retry_after = nil.as(Time::Span?)
           @finished = false
+        end
+
+        # attempt 归属（§6.6）：失败 attempt 与退避等待不进派生值，只把次数透出。
+        def attach_report(report : ::Sebas::Providers::AttemptReport) : Nil
+          @retry_count = report.retry_count
+          @fallback_count = report.fallback_count
+          # 最终 model 归成功 attempt（§6.6）：备用接棒后不能继续报主模型名。
+          if model = report.successful.try(&.model)
+            @model = model
+          end
         end
 
         # §7.1 开始事件：身份 + provider/model + 消息条数。
@@ -172,6 +186,8 @@ module Sebas
               json.field "usage", usage_json
               json.field "tokens_per_second", rate
               json.field "cache_hit_rate", @usage.try(&.cache_hit_rate)
+              json.field "retry_count", @retry_count
+              json.field "fallback_count", @fallback_count
               json.field "model", @model
             end
           end)
@@ -188,6 +204,8 @@ module Sebas
               json.field "duration_ms", (now - @started_at).total_milliseconds.to_i64
               json.field "ttft_ms", ttft_ms
               json.field "error_code", code
+              json.field "retry_count", @retry_count
+              json.field "fallback_count", @fallback_count
               json.field "model", @model
             end
           end)

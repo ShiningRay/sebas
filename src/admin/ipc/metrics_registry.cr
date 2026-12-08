@@ -78,12 +78,16 @@ module Sebas
         getter cache_hit_rate : Float64?
         getter error_code : String?
         getter finished_at : String
+        # attempt 归属（§6.6）：重试与备用切换次数独立暴露，便于解释性能变化。
+        getter retry_count : Int32
+        getter fallback_count : Int32
 
         def initialize(@request_id, @state, @turn_id, @round, @model,
                        @duration_ms = nil, @ttft_ms = nil, @generation_ms = nil,
                        @input_tokens = nil, @output_tokens = nil, @cached_input_tokens = nil,
                        @total_input_tokens = nil, @tokens_per_second = nil, @cache_hit_rate = nil,
-                       @error_code = nil, @finished_at = "")
+                       @error_code = nil, @finished_at = "",
+                       @retry_count = 0, @fallback_count = 0)
         end
 
         def to_json_fragment : Hash(String, JSON::Any)
@@ -102,6 +106,8 @@ module Sebas
             "total_input_tokens"  => JSON::Any.new(@total_input_tokens),
             "tokens_per_second"   => JSON::Any.new(@tokens_per_second),
             "cache_hit_rate"      => JSON::Any.new(@cache_hit_rate),
+            "retry_count"         => JSON::Any.new(@retry_count.to_i64),
+            "fallback_count"      => JSON::Any.new(@fallback_count.to_i64),
             "error_code"          => JSON::Any.new(@error_code),
             "finished_at"         => JSON::Any.new(@finished_at),
           } of String => JSON::Any
@@ -237,6 +243,8 @@ module Sebas
             output_tokens: usage["output_tokens"]?.try(&.as_i64?),
             cached_input_tokens: usage["cached_input_tokens"]?.try(&.as_i64?),
             total_input_tokens: usage["total_input_tokens"]?.try(&.as_i64?),
+            retry_count: hash["retry_count"]?.try(&.as_i?.try(&.to_i32)) || 0,
+            fallback_count: hash["fallback_count"]?.try(&.as_i?.try(&.to_i32)) || 0,
             tokens_per_second: hash["tokens_per_second"]?.try(&.as_f?),
             cache_hit_rate: hash["cache_hit_rate"]?.try(&.as_f?),
             error_code: hash["error_code"]?.try(&.as_s?),

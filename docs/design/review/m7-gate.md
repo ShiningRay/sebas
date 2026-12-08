@@ -131,6 +131,20 @@ ambiguous width 决策（沿用 WP1 结论）：接受 termisu 固定的 `AMBIGU
 Windows 上 reparse/symlink 防护用例依赖管理员权限（与 `plugin_lifecycle_spec` 同一限制，本机 2 例以错误记录而非失败）；
 未做多机并发写 `.usage.json` 的压测（单机 8 进程 × 20 次见 #444 记录）。
 
+## M7.5 实时请求指标验收（#455）
+
+| 验收项 | 证据 |
+|---|---|
+| 重试只归属成功 attempt | `spec/agents/retry_attribution_spec.cr`：同模型重试后 `retry_count=1`、TTFT/tokens/s/缓存率取自成功段 |
+| 备用模型接棒独立计数 | 同上：`fallback_count=1`、`retry_count=0`、最终 `model` 为备用模型 |
+| 工具轮/空档不计入生成时长 | 同上：两请求之间 1.2s 墙钟空档后，各自 `generation_ms ≤ 50` |
+| 断线重连不重复累计、不串会话 | `spec/admin/tui/reconnect_spec.cr`：同 `last_request_id` 快照 `:ignored`；两会话隔离 |
+| 缺失 usage 显示 `n/a` 不折叠 0 | 同上：空 usage 时 `cache/ctx` 为 nil，指标栏渲染 `n/a` |
+| 重试/备用次数可见 | `spec/admin/ipc/metrics_spec.cr` 快照字段 + `reconnect_spec.cr` 展开态「重试 2 · 备用 1」 |
+| 文档与行为一致 | `spec/04-architecture.md` §4.2.1、`spec/09-admin-protocol.md` §9.2 已回写 |
+
+**未实测（诚实记录）**：真实 provider 的 TTFT/tokens/s/缓存命中率显示需要真实凭据与交互式终端，本卡用确定性 provider 与事件夹具验证链路；终端截图/录屏待真机验收补。Windows 上 `plugin_lifecycle_spec` 的 symlink 用例因本机权限报错，与本期无关。
+
 ## 许可证核验
 
 - `shard.yml` 仍是 `license: MIT`。

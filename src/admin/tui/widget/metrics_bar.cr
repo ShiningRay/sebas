@@ -53,6 +53,9 @@ module Sebas
             provider = metrics.provider || "n/a"
             first = "   模型 #{model} · provider #{provider} · 轮次 #{metrics.round} · " \
                     "输出 #{tokens(metrics.output_tokens)} tok"
+            if metrics.retry_count > 0 || metrics.fallback_count > 0
+              first += " · 重试 #{metrics.retry_count} · 备用 #{metrics.fallback_count}"
+            end
             second = "   最近 #{metrics.recent_samples} 次 · " \
                      "ttft #{duration(metrics.recent_ttft_ms)} · " \
                      "#{rate(metrics.recent_tokens_per_second)} · " \
