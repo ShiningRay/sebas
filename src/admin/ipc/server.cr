@@ -6,6 +6,7 @@ require "../../platform/config/reload" # agents.list 读 Config::CURRENT（显�
 require "./protocol"
 require "./admin_commands"
 require "./session_query"
+require "./metrics_registry"
 
 # 事件广播（M0-WP7）：bus → 多订阅者扇出；订阅者队列有界，满则丢弃（TUI 只读视图可容忍，
 # 不反压总线主链路）。
@@ -13,13 +14,18 @@ module Sebas
   module Admin
     module IPC
       class EventTap
-        @subs = Hash(String, Channel(String)).new
+        # 订阅者连同它声明的 caps：LLM 指标事件只发给声明了 llm.metrics 的连接
+        # （契约 §8.1「旧 TUI 不声明该 capability 时不接收 LLM 指标事件」）。
+        private record Subscriber, channel : Channel(String), caps : Array(String)
+
+        @subs = Hash(String, Subscriber).new
         @mutex = Mutex.new
 
-        def register(subscriber_id : String, capacity : Int32 = 128) : Channel(String)
+        def register(subscriber_id : String, caps : Array(String) = [] of String,
+                     capacity : Int32 = 128) : Channel(String)
           @mutex.synchronize do
             channel = Channel(String).new(capacity)
-            @subs[subscriber_id] = channel
+            @subs[subscriber_id] = Subscriber.new(channel, caps)
             channel
           end
         end
@@ -27,14 +33,16 @@ module Sebas
         def unregister(subscriber_id : String?) : Nil
           return unless id = subscriber_id
           @mutex.synchronize do
-            channel = @subs.delete(id)
+            channel = @subs.delete(id).try(&.channel)
             channel.try(&.close)
           end
         end
 
-        def publish(line : String) : Nil
+        def publish(line : String, required_cap : String? = nil) : Nil
           @mutex.synchronize do
-            @subs.each_value do |channel|
+            @subs.each_value do |subscriber|
+              next if required_cap && !subscriber.caps.includes?(required_cap)
+              channel = subscriber.channel
               # 满则丢弃（视图可容忍）：非阻塞发送经 select + timeout 0 实现
               select
               when channel.send(line)
@@ -69,6 +77,8 @@ module Sebas
         getter discovery_path : Path
 
         @tap = EventTap.new
+        # LLM 指标快照注册表（M7.5-WP3 #453）：进程内有界，按会话保留当前/最近/均值。
+        getter metrics = MetricsRegistry.new
         @server : TCPServer?
         @running = Atomic(Bool).new(false)
 
@@ -163,7 +173,7 @@ module Sebas
               end
             end
             if hello.caps.includes?("events.subscribe")
-              events = @tap.register(subscriber_id)
+              events = @tap.register(subscriber_id, hello.caps)
               loop do
                 select
                 when frame = frames.receive
@@ -255,6 +265,8 @@ module Sebas
             io.puts(authenticated_response(io, frame) { agent_admin_dispatch(frame) })
           when "sessions.read"
             io.puts(sessions_read_response(frame))
+          when "llm.metrics.snapshot"
+            io.puts(llm_metrics_snapshot_response(frame))
           when "events.subscribe"
             io.puts(ok_response(frame.id, {"subscribed" => JSON::Any.new(true)}))
           when "config.status"
@@ -267,6 +279,30 @@ module Sebas
           else
             io.puts(error_response(frame.id, "unknown command: #{frame.type}"))
           end
+        end
+
+        # LLM 指标事件入口（M7.5-WP3 #453）：Runtime 的 metrics sink 接到这里。
+        # 先落注册表（快照可对账），再按 llm.metrics cap 广播低延迟提示。
+        # 事件载荷只含指标，正文/参数/凭据在 Runtime 侧就不进 payload。
+        def ingest_llm_metrics(name : String, payload : JSON::Any) : Nil
+          @metrics.apply(name, payload)
+          hash = payload.as_h?
+          return unless hash
+          @tap.publish(::Sebas::Admin::IPC.event_line(name, hash), required_cap: LLM_METRICS_CAP)
+        end
+
+        # gateway 装配 runtime.metrics_sink 时的形态（#452 的 Sink 别名同签名）。
+        def llm_metrics_sink : Proc(String, JSON::Any, Nil)
+          ->(name : String, payload : JSON::Any) { ingest_llm_metrics(name, payload); nil }
+        end
+
+        # 只读命令 llm.metrics.snapshot（契约 §8.3）：与会话读命令同口径匿名可用。
+        private def llm_metrics_snapshot_response(frame : Frame) : String
+          session_key = frame.field("session_key").try(&.as_s?)
+          if session_key.nil? || session_key.empty?
+            return error_response(frame.id, "session_key required")
+          end
+          ok_response(frame.id, @metrics.snapshot(session_key).as_h)
         end
 
         # 写命令认证包装（CWE-306）：调用者须在 hello 里提供匹配 token——
