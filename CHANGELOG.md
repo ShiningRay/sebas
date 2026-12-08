@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+### Documentation
+
+- **修正 web 工具装配的文档口径（#633，#484 收尾）**：`docs/design/spec/04-architecture.md` §4.2.2 不再声称「装配尚无调用者」——
+  实际已由 `GatewayWebFace#register_web_face` 每 turn 按 `@config.web` 注册，并受 `agent.tools.allow` 裁剪；「接线前置」也由只写
+  `query` 改为 `query` 与 `url`（`web.fetch` 的完整 URL 含 path 与 query，同样不得进 `Executor` 的 `args=` 日志）。(#634)
+
 ### Added
 
 - **网页工具的网关装配与可观测性（M7.6-WP4，[#484](https://github.com/ShiningRay/sebas/issues/484)）**：
