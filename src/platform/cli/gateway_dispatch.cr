@@ -8,8 +8,7 @@
 # 技能库装配（M7.4-WP1 #447）在 GatewaySkills（gateway_skills.cr）：本文件只调
 # turn_system_prompt / fork_skills_text，保持 400 行体量纪律。
 require "./gateway_skills"
-require "../../tools/web/face"           # 缓存跨 turn 复用（M7.6-WP4 #484）
-require "../../tools/web/web_fetch_tool" # 工具面注册入口 register_web_tools
+require "./gateway_web_face" # web 工具面装配（M7.6-WP4 #484）
 
 module Sebas
   module Platform
@@ -23,10 +22,6 @@ module Sebas
         # Log 常量——须显式声明同源 logger，保迁移后 admission/批次/消费日志
         # 仍挂 sebas.gateway 来源（CodeRabbit PRRT_kwDOVzNPQM66vjmM）。
         Log = Sebas::Log.for("gateway")
-
-        # web 工具面持有者（M7.6-WP4 #484）：nil = 尚未注册过（两个能力都关闭
-        # 时不会创建）；一旦创建，缓存实例跨 turn 复用。
-        @web_face : ::Sebas::Tools::Web::Face? = nil
 
         # 池内执行：payload 为批次派发 JSON（{batch_id, session_key}）。成员 turn 逐条
         # 执行（queue 模式单成员），全部落库后按 intent 终态收敛批次并派发下一批。
@@ -334,30 +329,14 @@ module Sebas
         # 口径 = 全量）——白名单外工具从注册表移除，工具面即生效面。
         # 协作工具（#185 WP1）：messenger 未接线则不注册（工具不可见），
         # 注册后与默认工具面同受白名单裁剪。
-        # web 工具面（M7.6-WP4 #484）：每个 turn 按当前配置快照注册，因此热更新
-        # 天然生效、停用后下个 turn 就不再出现；注册后同样受白名单裁剪。不进
-        # `Tools.default_registry`（Q1=A）——默认关闭是安全边界，全局注册表不该
-        # 感知配置。
+        # web 工具面（M7.6-WP4 #484）：每 turn 按当前配置快照注册（热更新因此天然
+        # 生效），注册后受白名单裁剪；不进 `default_registry`（Q1=A）。顺序固定在
+        # `Tools::Web.apply_face`：先注册再裁剪。
         private def attenuated_registry(agent : Config::AgentConfig) : Tools::Registry
           registry = register_skills_face(Tools.default_registry(@channels))
           Orchestration::Collaboration.register_tool_face(registry, @collaboration_messenger)
-          register_web_face(registry)
-          registry.restrict_to(agent.tools.try(&.allow) || ["*"])
+          register_web_face(registry, agent.tools.try(&.allow) || ["*"])
           registry
-        end
-
-        # 缓存实例跨 turn 复用（只在 `web.cache` 配置变化时重建），否则同一个
-        # 查询每 turn 都会重新打 provider（见 `Tools::Web::Face`）。
-        private def register_web_face(registry : Tools::Registry) : Nil
-          config = @config.web
-          return unless config.search.enabled? || config.fetch.enabled?
-
-          face = @web_face
-          if face.nil?
-            face = ::Sebas::Tools::Web::Face.new(config)
-            @web_face = face
-          end
-          ::Sebas::Tools::Web.register_web_tools(registry, config, face.refresh(config))
         end
 
         # 工具协议提示（M4.3-WP1）：可用工具清单 + fenced JSON 调用格式——

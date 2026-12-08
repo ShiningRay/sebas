@@ -160,12 +160,14 @@ Windows 上 reparse/symlink 防护用例依赖管理员权限（与 `plugin_life
 | 验收项 | 证据 |
 | --- | --- |
 | 默认关闭时两工具不可见 | `spec/platform/cli/web_tools_wiring_spec.cr`：turn 的 system prompt 里既无 `web.search` 也无 `web.fetch`，`memory.search` 照常 |
-| 启用后进工具面 | 同上：`web.enabled` 置真后两个名字都出现在 prompt 里 |
+| 启用后进工具面 | 同上：`web.search.enabled` 与 `web.fetch.enabled` 都置真后，两个名字都出现在 prompt 里（两项独立启用，没有合并的 `web.enabled` 开关） |
 | 热更新下个 turn 生效、无需重启 | 同上：改盘上配置 → `trigger_reload` 返回 `accepted=true` 且 `restart_required` 为空 → 下一 turn prompt 里出现两工具 |
-| 不进 `default_registry` | `src/tools/executor.cr#default_registry` 未改动；注册只发生在 `GatewayDispatch#attenuated_registry` |
-| 白名单裁剪 | `spec/tools/web/registration_spec.cr`：注册后 `restrict_to(["nothing.else"])` 全清、`restrict_to(["web.search"])` 只留一个 |
-| 搜索缓存跨 turn 复用 | `spec/tools/web/face_spec.cr`：配置不变时 `refresh` 返回同一实例且条目存活；`web.cache` 变化才重建 |
-| 日志字段与隐私 | `spec/tools/web/observability_spec.cr`：fetch 只记 host/状态/耗时/字节/双截断/缓存，搜索词、URL path/query、正文均不出现；`Registry::SENSITIVE_KEYS` 含 `query`（`spec/tools/executor_spec.cr`） |
+| 不进 `default_registry` | `src/tools/executor.cr#default_registry` 未改动；注册只发生在 `GatewayWebFace#register_web_face`（`gateway_dispatch.cr` 的 `attenuated_registry` 调用它） |
+| reception / fork 只读档不收录网页工具 | `Agents::Reception::READ_ONLY_TOOLS` 与 fork 的 `DEFAULT_READ_ONLY` 逐一核对：都不含 `web.search` / `web.fetch`（零改动）——前台只读档不会因此多出联网能力 |
+| 白名单裁剪 | `spec/tools/web/registration_spec.cr`：`Tools::Web.apply_face` 先注册再 `restrict_to`——`["memory.*"]` 让两工具都不见（会把两步反过来吗？该用例会红）、`["web.search"]` 只留一个 |
+| 两个缓存跨 turn 复用 | `spec/tools/web/face_spec.cr`：`web.cache` 不变时 `refresh` 返回同一对实例且条目存活；变化才重建。`spec/tools/web/registration_spec.cr` 另行证明注册出来的工具**真的用了**注入的缓存（搜索侧预置命中项 → `cached:true` 且不打远端；抓取侧比对 `fetcher.cache` 实例） |
+| 日志字段与隐私 | `spec/tools/web/observability_spec.cr`：fetch 只记 host/状态/耗时/字节/双截断/缓存，搜索词、URL path/query、正文均不出现 |
+| `query` / `url` 脱敏 | `Registry::SENSITIVE_KEYS` 含两者；`spec/tools/executor_spec.cr` 断言 `redact` 后搜索词消失，`observability_spec.cr` 抓 `sebas.tools.executor` 源的 `args=` 行断言完整 URL 不出现（工具自身日志干净不等于调用链干净） |
 
 ### 真机证据（Windows 11 / Crystal 1.22.3 / 2026-12-09）
 

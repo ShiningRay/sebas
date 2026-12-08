@@ -12,13 +12,13 @@
   - **装配**：`GatewayDispatch#attenuated_registry` 每 turn 读当前配置快照，两个能力各自 `enabled` 为真才注册；
     不进 `Tools.default_registry`，注册后仍受 `agent.tools.allow` 白名单裁剪。热更新天然生效——`trigger_reload`
     后下一 turn 就用新配置，停用后下一 turn 直接不出现，无需重启。
-  - **缓存跨 turn 复用**：新增 `Tools::Web::Face`，`web.cache` 配置不变就复用同一个搜索缓存实例，
-    TTL/条目数/总字节变化才重建；否则每 turn 新建缓存会让「同查询命中缓存」永远不成立。
+  - **两个缓存跨 turn 复用**：新增 `Tools::Web::Face`，`web.cache` 配置不变就复用同一对（搜索 + 抓取）
+    缓存实例，TTL/条目数/总字节变化才重建；否则每 turn 新建缓存会让「同一 URL / 查询命中缓存」永远不成立。
   - **日志**：`web.fetch` 补上契约 §13 字段（host / 状态 / 耗时 / 字节数 / 两个截断标志 / 是否缓存），
     `web.search` 沿用 provider / 状态 / 耗时 / 结果数；不记 URL path、query、正文与响应头。
-  - **脱敏**：`Registry::SENSITIVE_KEYS` 增加 `query`，`Executor` 的 `args=` 行不再打印搜索词。
+  - **脱敏**：`Registry::SENSITIVE_KEYS` 增加 `query` 与 `url`，`Executor` 的 `args=` 行不再打印搜索词与完整 URL。
   - 文档：`review/m7-gate.md` 补 M7.6 五包验收与真机证据，`plan/wbs/m7-projection.md` 补落地记录。
-  - spec：装配（默认关闭 / 启用 / 热更新）、注册与白名单、缓存复用、日志共 12 例，另补一条 `query` 脱敏断言。
+  - spec：装配（默认关闭 / 启用 / 热更新）、注册顺序与缓存注入、缓存复用、日志与 `query`/`url` 脱敏共 13 例。
   - 未实测（已在 m7-gate 登记）：本地 SearXNG ≥5 条真实结果（可达实例当前 429）、网关级白名单 e2e（被既有缺陷
     [#630](https://github.com/ShiningRay/sebas/issues/630) 挡住）、客户端限流（`web.limits` 仍无消费者）。(#484)
 - **`web.search` 与 SearchProvider 接口（M7.6-WP3，[#483](https://github.com/ShiningRay/sebas/issues/483)，契约

@@ -2,6 +2,8 @@ require "spec"
 require "http/server"
 require "log/memory_backend"
 require "../../../src/tools/web/web_fetch_tool"
+require "../../../src/tools/executor"
+require "../../../src/channels/registry"
 require "../../../src/tools/web/web_search_tool"
 require "../../../src/platform/store/store"
 
@@ -146,5 +148,30 @@ describe "web 工具日志（M7.6-WP4 #484）" do
     line.should contain("elapsed_ms=")
     line.should contain("results=1")
     line.should_not contain("top-secret-terms")
+  end
+
+  # 阻断项回归（阶段一核验）：工具自己的日志干净不代表调用链干净——Executor
+  # 的 args= 行会把参数原样打出来，所以必须在这一层断言 url 被脱敏。
+  it "redacts the fetch url in the executor args log line" do
+    backend = Log::MemoryBackend.new
+    Log.setup do |config|
+      config.bind "sebas.tools.executor", :debug, backend
+      config.bind "*", :error, Log::IOBackend.new
+    end
+
+    config = Sebas::Tools::Web::Config.from_yaml("fetch:\n  enabled: true\n")
+    registry = Sebas::Tools::Registry.new
+    Sebas::Tools::Web.register_web_tools(registry, config)
+    executor = Sebas::Tools::Executor.new(registry, Sebas::Channels::Registry.new)
+
+    executor.run("web.fetch",
+      JSON.parse(%({"url":"https://example.test/secret-path?token=abc123"})),
+      observability_context)
+
+    line = backend.entries.map(&.message.to_s).join("\n")
+    line.should contain("tool web.fetch args=")
+    line.should contain("[REDACTED]")
+    line.should_not contain("secret-path")
+    line.should_not contain("token=abc123")
   end
 end
