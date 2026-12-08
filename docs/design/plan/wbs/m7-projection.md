@@ -34,7 +34,6 @@
 - 依赖：M7.1-WP1。
 - 验收：撤销一批 5 条中 1 条失败时界面显示 4 成功 1 失败，不报全成功；撤销后映射表状态一致。
 - 风险：外部已改动的对象撤销会丢用户手工修改——撤销前做版本比对，不一致标 `conflicted` 交用户决定。[推演]
-- **实施记录（#89 交付后回填，以代码为准）**：
   - 撤销器 `ProjectionRevoker`（`src/orchestration/calendar/projection_revoke.cr`）以批次为单元，
     只撤 `created` / `updated` / `adopted`，其余成员记 `skipped`；版本比对不符标 `conflicted` 并保留
     `pending`，不覆盖用户改动；远端已不存在记 `already_absent` 视为已撤销。
@@ -77,7 +76,6 @@
 - 依赖：#429（M7.3-WP1）、#268（M6.5-WP5）。
 - 验收：左栏只列已知 Agent；状态与排序有 spec；Tab 切换不丢内部状态；对话输入不受影响。
 - 风险：状态词必须复用 #403 枚举，empty 仅为派生显示。
-- **实施记录（#430 交付后回填，以代码为准）**：
   - `src/admin/tui/agent_roster.cr` 是状态聚合与排序的唯一定义处：四档 `active > idle > dormant > empty`，
     5 分钟窗口闭区间、时间戳解析失败按不活跃；排序＝状态 → 最近活跃倒序 → `agent_id`。
   - 左栏 `widget/agent_list.cr`（` Agents` / `▸` / `(状态)` / 首 tag / 底部 `+ New Agent`）只排版，
@@ -130,7 +128,6 @@
 - 依赖：无本期前置；沿用 #54 模板/角色卡语义。
 - 验收：Agent turn 与 fork 的 prompt 真实包含允许集合；非法名称、坏 frontmatter、空正文与超限文件有回归测试；`crystal spec` 全绿。
 - 风险：不得只测 loader 而漏生产调用点。
-- **实施记录（#447 交付后回填，以代码为准）**：
   - 根目录 `Skills.root(home)` = `<SEBAS_HOME>/skills/`，由 Gateway 构造期经 `HomeResolver` 解析一次，**不**跟 `gateway.data_dir`（技能是用户手写内容，不是运行时数据）。解析失败**关闭技能库**（空库 + WARN），不退回第二处目录。
   - 校验：名称 `[a-z0-9][a-z0-9._-]*`、≤64；**目录名须与 frontmatter `name` 一致**；frontmatter 必须是合法 YAML mapping；`description` 与正文非空；单文件 64 KiB。坏文件转 `SkillError` 值、逐条隔离。
   - allowlist 三态：`nil` = 该视距全集、非空 = 指定名称、`[]` = 一个都不要。
@@ -169,6 +166,7 @@
 - 依赖：#446（M7.4-WP3）、#444（M7.4-WP4）。
 - 验收：全链与审批拒绝路径有证据；调度四条、verify docs、check_docs 全绿；非目标零越界；#90 在 WP5 完成前保持阻塞。
 - 风险：不得以文档回写替代端到端实测。
+- **实施记录（#443 回填）**：WP2–WP5 均已交付（PR #608/#619/#621/#622），门禁与端到端证据见 [`m7-gate.md`](../../review/m7-gate.md) 的「M7.4 Skill 沉淀闭环验收」节。
 
 ### M7.5 TUI 实时运行指标——6–9.5 pd（2026-12-02 追加，#449）
 

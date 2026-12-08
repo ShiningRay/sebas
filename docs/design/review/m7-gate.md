@@ -113,6 +113,24 @@ ambiguous width 决策（沿用 WP1 结论）：接受 termisu 固定的 `AMBIGU
 真终端手按须按 [tui-acceptance.md](../process/tui-acceptance.md) 在带真实 provider 的机器上重跑。
 向导未覆盖「模板克隆后热重载失败回滚」的界面路径（服务端 `publish_clone` 有单元覆盖）。
 
+## M7.4 Skill 沉淀闭环验收（#443）
+
+| 项 | 判据 | 证据 |
+|---|---|---|
+| 全链：执行 → 候选 → 审批 → 落盘 → 按需加载 → usage | e2e | `spec/platform/cli/skills_m7_e2e_spec.cr` 第 1 例：用户纠正部署顺序 → 审查候选 → 批准 → `skills/deploy-runbook/SKILL.md` 落盘 → 下一轮 system prompt 只含 `- deploy-runbook: 部署顺序：先迁移再发版`、不含正文 `## 步骤` → 假 provider 发 `skills.view` 取回正文 → `.usage.json` 记到技能名、`.ledger.jsonl` 有记录 |
+| 审批拒绝路径 | e2e | 第 2 例：拒绝后 `skills/deploy-runbook/SKILL.md` 不存在，且不产生 usage |
+| fork role 接线 | e2e | 第 3 例：`handle_fork_command` 的分身 system prompt 含 `- generic-skill`/`- research-card`、不含 `- ops-card`，且不含任何正文 |
+| 索引稳定性（prompt cache） | unit | `spec/agents/skills/index_spec.cr`：按名排序、`render` 反转输入后字节一致、只含名称/描述/角色与锁定标记 |
+| 审查契约与排除项 | unit | `spec/agents/skills/review_spec.cr` 7 例：四类值得沉淀/四类排除、优先级顺序、坏条目丢弃不影响好条目、`max_ops` 截断、provider 失败转 error |
+| 变更通知 | unit | `src/platform/cli/gateway_skills.cr#skill_index_notice` 按会话摘要只在变化时追加一行；未变化时返回空串（`skills_wiring_spec` 的空库/allowlist 用例） |
+| usage / archive / restore | unit（#444 既有） | `spec/agents/skills/usage_spec.cr`、`curator_spec.cr`：计数、独占锁、stale 只认证据、pin/lock 免自动归档、archive→restore 不丢内容 |
+| 非目标零越界 | 目录检查 | 全库无市场/远端安装/`scripts/` 执行入口；`skills.manage` 只接受 `create`/`patch`/`write_file`/`remove_file`/`archive`；无 LLM 自动合并路径（`curator` 的合并默认关闭） |
+| 文档回写 | 本卡 | `spec/12-plugin-layer.md`（注入改为索引 + 新增 WP3 bullet）、`plan/wbs/m7-projection.md`（WP2–WP5 实施记录）、`proposals/skill-sedimentation.md §7.1` |
+
+**未实测（诚实记录）**：审查链路用桩 provider 验证契约与装配，未评价真实 LLM 的「值不值得沉淀」判断质量；
+Windows 上 reparse/symlink 防护用例依赖管理员权限（与 `plugin_lifecycle_spec` 同一限制，本机 2 例以错误记录而非失败）；
+未做多机并发写 `.usage.json` 的压测（单机 8 进程 × 20 次见 #444 记录）。
+
 ## 许可证核验
 
 - `shard.yml` 仍是 `license: MIT`。
