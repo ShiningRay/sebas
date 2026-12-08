@@ -9,7 +9,7 @@ src/platform/
   cli/                     # 命令行入口（setup 初始化 / gateway 起 / 账号管理 / 审批）
                            # topic_prefix.cr：turn 前缀组装——最近 N 段摘要列表 + open 段原文，
                            # 无 sealed 段 / 分身退回现状（M4x-TopicSeg-WP3 #541；契约 §5/§7.2）
-  config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）；setup 事务写入
+  config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）
                            # paths.cr：~/.sebas / SEBAS_HOME 与配置内相对路径解析（#274，M5.0-WP3）
                            # duration.cr：配置时长串解析（30m/2h/90s；M4x-TopicSeg-WP2 #540）
   bus/                     # 事件总线：有界 Channel + 账号上下文路由
@@ -27,7 +27,16 @@ src/platform/
                            # topic_segment_store.cr：话题段仓储——session_topic_segments 表（TOPIC_SEGMENT_SCHEMA_V12）
                            # 与开段/锚点封口/取段；开段与封口各自同事务维护 sessions.status 的 dormant⇄active
                            # （M4x-TopicSeg-WP1 #539；契约 topic-segment-compaction.md §3/§4/§10）
-  keys/                    # 凭据 keyring / 静态加密（§10.2）
+  keys/                    # 凭据 keyring / 静态加密（§10.2）；vault 落盘为同目录
+                           # temp + fsync + rename（0600，M4x-Setup-WP1 #557 收口原子性）
+  setup/                   # 初始化事务核心（M4x-Setup-WP1 #557；契约
+                           # proposals/interactive-setup.md §2/§4/§5）：非秘密答案 schema
+                           # （answers.cr）、YAML AST 结构化合并且保留无关配置（document.cr）、
+                           # 暂存区与提交标记（staging.cr）、data_dir 级排他锁含崩溃接管判据
+                           # （lock.cr）、筹备→暂存→校验→发布→补偿的提交事务（transaction.cr）、
+                           # compare-and-restore 崩溃恢复（recovery.cr）、会话级锁与启动快照
+                           # （session.cr）。终端问答与非交互 JSON 入口属 M4x-Setup-WP2/WP3；
+                           # 外部渠道凭据引用属 WP4
 src/channels/
   base.cr                  # abstract ChannelAdapter（start/stop/send + account 维度）
   common/                  # markdown 转换器【A8】、token_provider【§5.3】、限流桶
