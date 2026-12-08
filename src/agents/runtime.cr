@@ -209,6 +209,12 @@ module Sebas
                                  messages : Array(Providers::Message),
                                  tracker : RequestMetrics::Tracker) : Providers::Completion
         provider.stream(messages) { |event| tracker.observe(event) }
+        # attempt 归属（§6.6）：必须在 finish 之前回填，否则 completed 事件已带着 0 发出。
+        if resilient = provider.as?(Providers::ResilientProvider)
+          if report = resilient.last_report
+            tracker.attach_report(report)
+          end
+        end
         tracker.finish
         tracker.completion
       rescue ex : ::Exception
