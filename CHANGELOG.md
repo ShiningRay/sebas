@@ -7,6 +7,17 @@
 
 ### Added
 
+- **TUI 实时 LLM 指标栏（M7.5-WP4 #454）**：Agent Tab 正文区底部新增按会话隔离的
+  指标栏，折叠显示 `ctx / ttft / tok/s / cache` 与状态后缀（进行中/失败/stale），
+  `Ctrl-L` 展开模型、轮次、最近 5 次均值与快照对账状态。事件按 `request_id`
+  丢弃迟到进度与旧终态，请求进行中不估算上下文 tokens，缺失值显示 `n/a`、
+  断流 5 秒标 `stale`；切会话与游标断档时调用 `llm.metrics.snapshot` 对账，
+  同一 `last_request_id` 去重。窄于 48 列只保留吞吐，指标栏按行让对话区收缩，
+  不遮挡输入框。未包含真机截图验收（需真实 provider 凭据）。
+
+
+### Added
+
 - 技能沉淀审查与渐进式披露（M7.4-WP3 #446）：turn 结束后异步跑一次受限 review，捕获用户纠正、可复用流程、有效排障路径与旧技能缺口，产出 `create`/`patch` 候选；候选默认进入`skills.manage` 审批（600 秒超时、无人值守拒绝），批准后原子提交并写 `.ledger.jsonl`，用户在当前消息里明确要求「保存为技能」时直写。system prompt 改为只注入紧凑技能索引
   （名称 + 描述 + 角色/锁定标记 + `skills.view` 提示），正文与 references 按需读取；索引按摘要比对，仅在变化时追加一行变更通知，未变化时字节稳定以保住 prompt cache。开关读 `SEBAS_SKILLS_REVIEW` / `SEBAS_SKILLS_REVIEW_EVERY`，默认关闭。
 - **初始化事务核心（M4x-Setup-WP1，[#557](https://github.com/ShiningRay/sebas/issues/557)，契约

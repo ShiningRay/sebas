@@ -3,6 +3,7 @@ require "./client"
 require "./console_state"
 require "./backdrop/screen_factory"
 require "./render"
+require "./metrics_state"
 require "./app_input"
 require "../ipc/protocol"
 
@@ -177,6 +178,7 @@ module Sebas
             refresh_approvals(pump, state)
             refresh_today(pump, state)
             refresh_commitments(pump, state)
+            refresh_metrics(pump, state)
 
             # 输入来源由后端决定：真实终端走 termisu 事件流，注入 IO 走
             # 自带字节解码器（termisu 的 Parser 绑真实 fd，管道上不可用）
@@ -239,7 +241,10 @@ module Sebas
           when frame = pump.events.receive?
             return false if frame.nil?
             case handle_event(state, frame)
-            when :gap then reconcile(pump, state)
+            when :gap
+              # 游标断档说明事件可能丢过：指标也按快照对账一次
+              reconcile(pump, state)
+              refresh_metrics(pump, state, force: true)
             when :refresh
               refresh_sessions(pump, state)
               load_history(pump, state) if state.archived?
@@ -256,6 +261,7 @@ module Sebas
               return true
             end
             looping = apply_input(event, pump, state, screen, viewport)
+            refresh_metrics(pump, state) if looping
             draw(screen, state, viewport.columns, viewport.rows) if looping
             looping
           when ticker.receive
@@ -282,6 +288,23 @@ module Sebas
           entries.concat(list_sessions(pump, "archived", nil, SessionSection::Archived, "archived"))
           state.sessions = entries
           refresh_agents(pump, state)
+        end
+
+        # 指标快照对账（M7.5-WP4 #454）：切会话、丢帧与重连后各拉一次。
+        # 同一会话不重复请求；快照落地时按 `last_request_id` 去重，不会回退新值。
+        private def refresh_metrics(pump : Pump, state : ConsoleState, force : Bool = false) : Nil
+          key = state.selected_key
+          if key.nil?
+            state.metrics_session = nil
+            return
+          end
+          return if !force && state.metrics_session == key
+          state.metrics_session = key
+          payload = {"session_key" => JSON::Any.new(key)}
+          response = pump.request("llm.metrics.snapshot", payload: payload, timeout: QUERY_TIMEOUT)
+          return unless response.try(&.["ok"]?).try(&.as_bool?) == true
+          snapshot = response.try(&.["payload"]?).try(&.as_h?)
+          state.metrics.apply_snapshot(snapshot) if snapshot
         end
 
         # 左栏 Agent 主数据（M7.3-WP2 #430）：`agents.list` 给身份，`sessions.list`
@@ -541,6 +564,11 @@ module Sebas
             apply_approval_requested(state, payload)
           when "event.session.archived"
             apply_archive_event(state, payload)
+          when "event.llm.request.started", "event.llm.request.progress",
+               "event.llm.request.completed", "event.llm.request.failed"
+            # 实时指标（M7.5-WP4 #454）：只折进状态，不改状态行也不进事件尾栏
+            state.metrics.apply(type, payload)
+            :none
           else
             if type == "event.approval.decided"
               id = payload_text(payload, "id")
@@ -804,18 +832,31 @@ module Sebas
           when Backdrop::Key::Tab
             state.toggle_list
             :none
-          when Backdrop::Key::CtrlE                       then ctrl_e(state)
-          when Backdrop::Key::CtrlT                       then cycle_tab(state)
-          when Backdrop::Key::CtrlA                       then toggle_archived(state)
-          when Backdrop::Key::CtrlN                       then :open_wizard
-          when Backdrop::Key::CtrlP                       then jump_upstream(state)
-          when Backdrop::Key::CtrlD, Backdrop::Key::CtrlR then ctrl_day(state, kind)
-          else                                                 :none
+          when Backdrop::Key::CtrlE then ctrl_e(state)
+          when Backdrop::Key::CtrlT then cycle_tab(state)
+          when Backdrop::Key::CtrlA then toggle_archived(state)
+          when Backdrop::Key::CtrlN then :open_wizard
+          when Backdrop::Key::CtrlP then jump_upstream(state)
+          when Backdrop::Key::CtrlD, Backdrop::Key::CtrlR, Backdrop::Key::CtrlL
+            ctrl_day(state, kind)
+          else :none
           end
+        end
+
+        # Ctrl-L（#454）：折叠/展开指标详情。没有选中会话时只提示，不臆造数据。
+        private def toggle_metrics(state : ConsoleState) : Symbol
+          metrics = state.current_metrics
+          if metrics.nil?
+            state.status = "指标详情需要先选中会话"
+            return :none
+          end
+          metrics.toggle_expanded
+          :none
         end
 
         # Today 的两个 Ctrl 键共用一个分支（CyclomaticComplexity 预算内）
         private def ctrl_day(state : ConsoleState, kind : Backdrop::Key) : Symbol
+          return toggle_metrics(state) if kind.ctrl_l?
           if kind.ctrl_r?
             # Ctrl-R 刷新当前 Tab 的数据源（Today 与 Commitments 各一条读路径）
             return state.tab.commitments? ? :refresh_commitments : :refresh_today

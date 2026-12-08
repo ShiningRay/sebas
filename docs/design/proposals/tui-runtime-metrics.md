@@ -303,6 +303,24 @@ ctx ~12.4k | ttft 380ms | 42.1 tok/s | cache 76%
 
 每次 provider 调用都是独立请求。TUI 显示当前/最近一次请求，不把工具执行时间计入 tokens/s，也不把多轮 usage 累加成一个速度值。
 
+### 9.4 实现落地（#454，2026-12-08）
+
+指标栏落在 Agent Tab 的正文区底部，按显示行数让对话区收缩，不压输入框：
+
+- 状态层 `src/admin/tui/metrics_state.cr`：按 `session_key` 隔离的 `MetricsBook` +
+  `LlmMetrics`，折叠 started/progress/completed/failed 四类事件；`request_id`
+  与当前请求不一致即丢弃（迟到进度与旧终态都在内）；`progress` 不写 usage，
+  故请求进行中 `ctx` 保持 `n/a`；事件断流超过 `STALE_AFTER`（5 秒）标 `stale`；
+  最近 5 次采样窗口的均值只对**有值**字段求平均，失败请求不入窗口。
+- 快照对账：切会话、`transcript` 游标断档（丢帧）与重连各拉一次
+  `llm.metrics.snapshot`；同一 `last_request_id` 已应用则忽略，不回退新值。
+- 渲染层 `src/admin/tui/widget/metrics_bar.cr`：折叠一行 `ctx / ttft / tok/s /
+  cache` + 状态后缀（进行中/失败 `stale`），`Ctrl-L` 展开三行（模型、provider、
+  轮次、输出 tokens、最近 5 次均值、对账状态）；宽度低于 48 列只留吞吐。
+- 未实测：§11.2 的真机验收需要真实 provider 凭据与终端截图，本卡只在无头后端
+  上跑通状态与渲染单测（含端到端 gateway 的 `spec/admin/tui/` 用例），真机
+  截图与录屏登记为后续验收项。
+
 ## 10. 安全与隐私
 
 - 指标事件不包含 prompt、completion、工具参数、API key、endpoint 或凭据引用。
