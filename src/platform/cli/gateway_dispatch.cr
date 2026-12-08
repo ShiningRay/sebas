@@ -329,7 +329,7 @@ module Sebas
         # 协作工具（#185 WP1）：messenger 未接线则不注册（工具不可见），
         # 注册后与默认工具面同受白名单裁剪。
         private def attenuated_registry(agent : Config::AgentConfig) : Tools::Registry
-          registry = Tools.default_registry(@channels)
+          registry = register_skills_face(Tools.default_registry(@channels))
           Orchestration::Collaboration.register_tool_face(registry, @collaboration_messenger)
           registry.restrict_to(agent.tools.try(&.allow) || ["*"])
           registry

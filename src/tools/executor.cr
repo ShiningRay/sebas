@@ -2,6 +2,7 @@ require "json"
 require "./registry"
 require "./file_write"
 require "./topic_tools"
+require "./skills_tools"
 require "../channels/registry"
 require "../platform/store/store"
 require "../plugins/hook_bus"
@@ -320,7 +321,21 @@ module Sebas
       registry.register(SessionTopicsTool.new)
       registry.register(SessionTopicReadTool.new)
       registry.register(FileWriteTool.new)
+      # 技能工具面（M7.4-WP2 #445）：根由装配方注入（Gateway 与注入共用同一根）；
+      # default_registry 不传根 = 无技能库，工具仍注册但明确报「未配置」，
+      # 免得按工具名裁剪的配置在换装配路径时静默少一个工具。
+      register_skills_tools(registry, nil)
       registry
+    end
+
+    # 技能工具面装配（M7.4-WP2 #445）：root 为 nil 时三件工具仍注册，调用时报
+    # 「no skills library configured」——比「工具不存在」更好排查，也不让
+    # tools.allow 里写了 skills.* 的配置在无库环境里静默失效。
+    def self.register_skills_tools(registry : Registry, root : String? | Path?) : Nil
+      path = root.try(&.to_s)
+      registry.register(SkillsListTool.new(path))
+      registry.register(SkillsViewTool.new(path))
+      registry.register(SkillsManageTool.new(path))
     end
   end
 end
