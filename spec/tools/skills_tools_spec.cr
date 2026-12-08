@@ -24,10 +24,13 @@ module Sebas
       it "skills.list / skills.view 只读；skills.manage 是不可逆（进 L3 审批门）" do
         list = Tools::SkillsListTool.new("/tmp/x")
         view = Tools::SkillsViewTool.new("/tmp/x")
+        _ = view
         manage = Tools::SkillsManageTool.new("/tmp/x")
 
         list.side_effect.should eq(Tools::SideEffect::ReadOnly)
-        view.side_effect.should eq(Tools::SideEffect::ReadOnly)
+        # view 会写 .usage.json 计数（#444），因此不能声明成 ReadOnly——
+        # 那会让「只读工具」产生未记账的写副作用（Executor 对 ReadOnly 不入账）。
+        view.side_effect.should eq(Tools::SideEffect::FileWrite)
         # §9「技能不能绕过审批」：写面必须走 L3 审批，不能声明成普通 FileWrite
         manage.side_effect.should eq(Tools::SideEffect::Irreversible)
         manage.risk.should eq(Tools::Risk::High)
