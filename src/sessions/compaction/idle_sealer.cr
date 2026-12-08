@@ -19,8 +19,9 @@ require "../../platform/store/store"
 #    紧接开下一段，§10）；
 # 4. 单会话失败仅记日志、段保持 open（§10 失败不阻塞 turn）。
 #
-# 压缩器：本包以 `CompactionTailCompactor`（既有非 LLM 实现）作**占位**联调——
-# 真实 LLM 摘要须待 #424 的 LLMCompactor；占位摘要不得当作真压缩验收（PR 注明）。
+# 压缩器：由装配方注入（`property compactor`）。#424 起 gateway 注入
+# `LLMCompactor`（LLM 摘要，走该 agent 绑定 Provider）；`CompactionTailCompactor`
+# 仅作离线/降级口径与确定性桩，不再是生产路径。
 module Sebas
   module Sessions
     module Compaction

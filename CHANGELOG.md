@@ -4,6 +4,22 @@
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
 ## [Unreleased]
+
+### Added
+
+- **会话压缩器从占位换成 LLM 摘要（M7.9-WP1 [#424](https://github.com/ShiningRay/sebas/issues/424)）**：新增
+  `Sessions::Compaction::LLMCompactor`，按会话键第二段取 agent，经 `Providers::Pool#for_agent` 拿该 agent 绑定 Provider
+  生成结构化摘要（关键事实 / 决策 / 待办 / 未决问题，空段写「无」）；`PROMPT_VERSION = 1`、`DEFAULT_INPUT_LIMIT = 48_000`、
+  `DEFAULT_SUMMARY_TOKENS = 600`、`MAX_SUMMARY_CHARS = 8_000`。
+  - **失败不阻断归档**：provider 返回错误、空摘要均抛 `CompactionError`，由 `CompactionRunner` 跳过 `session.compact.after`
+    且不写 `role=compaction` 转写，归档照常完成。
+  - **超长输入保尾部**：转写总量超 `@input_limit` 时从最新一条往前累加、丢弃最老部分，并 `Log.info` 记录截断位置。
+  - **token 计数与既有一致**：CJK 按 1 token、其余按 `(chars + 3) // 4`，与 `IdleSealer.estimate_tokens` 同口径。
+  - **装配**：`Gateway#wire_compaction` 注入 `LLMCompactor`（lambda 内按 agent 取 `Pool#for_agent`），
+    `CompactionTailCompactor` 退为离线 / 确定性桩，不再是生产路径。
+  - spec：`spec/sessions/compaction/llm_compactor_spec.cr` 10 例（摘要生成、agent 路由、失败上抛、空摘要、空转写不调 provider、
+    超长保尾部、剥代码围栏、token 口径、归档失败不写转写、归档成功写入）。
+
 - **auto-release minor 路径幂等化**（[#569](https://github.com/ShiningRay/sebas/issues/569)）：v0.4.0 的
   minor 发版连着失败两次——run 47554298951 因仓库未开「Allow GitHub Actions to create and approve pull
   requests」使 `gh pr create` 失败，而 `2>/dev/null` 把原因吞掉、回退的 `gh pr view` 报「no pull
