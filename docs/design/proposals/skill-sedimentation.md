@@ -154,6 +154,23 @@ role: researcher
 - 会话中新增/修改技能后，下一条消息携带简短变更通知；完整索引在后续 turn 或 compaction 时刷新。
 - 技能索引必须稳定、紧凑，避免每次 turn 重排导致 prompt cache 失效。
 
+### 7.1 落地注（#446，2026-12-08）
+
+- **索引注入已实现**：`src/agents/skills/index.cr` 生成 `## Skills index (N)`，每条为
+  `- name: description [role: x] [locked]` 加一行 `skills.view` 提示；正文与 references 不进
+  system prompt，由 `skills.view` 按需读取。索引按名排序、无随会话变化的字段，同一技能库两次渲染字节相同。
+- **变更通知**：`GatewaySkills#skill_index_notice` 按会话记录上一轮索引摘要（SHA-256），只在变化时
+  追加一行「技能索引已更新（新增：…）」；未变化时不产生任何额外文本，避免破坏 prompt cache。
+- **后台 review**：`src/agents/skills/review.cr` 组装审查提示（四类值得沉淀 + 四类明确排除 +
+  四级更新优先级 + JSON 输出契约），`src/platform/cli/gateway_skill_review.cr` 负责触发、审批与落盘。
+  turn 结束后异步跑一次审查；候选默认走 `skills.manage` 审批（600 秒超时、无人值守拒绝），批准后
+  复用 `SkillsManageTool` 原子提交并写 `.ledger.jsonl`；用户在当前消息里明确要求「保存为技能」时直写。
+- **开关与成本**：`SEBAS_SKILLS_REVIEW`（`off`/`1`/`on`，默认 `off`）与 `SEBAS_SKILLS_REVIEW_EVERY`
+  （默认 5 轮）控制触发；同一会话同一时刻只有一个审查在跑。
+- **待接（E 项）**：①触发开关目前读环境变量，进的不是配置树 `skills.review`——`src/platform/config/`
+  不在本包 scope，配置键归后续包；②审查请求里的「已加载技能」清单尚未按 turn 精确追踪
+  （`skills.view` 的调用记录在 usage sidecar 而非 turn 上下文），当前以技能索引代替。
+
 ## 8. usage 与 curator 治理
 
 首版使用技能目录下的 sidecar 文件：
