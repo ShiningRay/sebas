@@ -44,6 +44,8 @@ class Sebas::Platform::Setup::Wizard
   @peer = "*"
   @credential : Secret? = nil
   @vault : ::Sebas::Platform::Keys::EncryptedFileVault?
+  # 渠道账号（#560）：秘密留在内存，只随答案进事务写 vault。
+  @channel_accounts = [] of ChannelAccount
 
   def initialize(@ui : Ui, @config_path : Path, @data_dir : Path,
                  @existing : ::Sebas::Platform::Config::Config? = nil,
@@ -81,7 +83,8 @@ class Sebas::Platform::Setup::Wizard
     when 1 then ask_model
     when 2 then ask_agent
     when 3 then ask_channel
-    when 4 then ask_binding
+    when 4 then ask_channel_accounts
+    when 5 then ask_binding
     else        ask_review
     end
   end
@@ -151,6 +154,7 @@ class Sebas::Platform::Setup::Wizard
     @channel = "tui"
     @peer = "*"
     @credential = nil
+    @channel_accounts = [] of ChannelAccount
   end
 
   private def ask_provider : Symbol
@@ -270,6 +274,64 @@ class Sebas::Platform::Setup::Wizard
     :ok
   end
 
+  # 外部渠道账号（#560 §5.8）：可加多个，每个账号只问非秘密字段 + 一个秘密；
+  # 秘密不回显、不落 YAML，提交时写进 vault 并只留 `keyring:` 引用。
+  private def ask_channel_accounts : Symbol
+    @ui.section("外部渠道账号")
+    @ui.puts "可为企业微信 / 飞书 / 邮箱各建账号；秘密写入 vault，配置里只留引用。"
+    loop do
+      choice = ask_index("添加账号？", ["不再添加", "邮箱（email）", "企业微信（wecom）", "飞书（lark）"], 0)
+      return choice if choice.is_a?(Symbol)
+      return :ok if choice.zero?
+
+      channel = CHANNEL_KINDS[choice - 1]
+      account = ask_account(channel)
+      return :cancel if account.nil?
+      return :back if account == :back
+
+      unless account.is_a?(ChannelAccount)
+        next
+      end
+      @channel_accounts.reject! { |item| item.channel == account.channel && item.id == account.id }
+      @channel_accounts << account
+      @ui.puts "  已添加 #{account.channel}/#{account.id}"
+    end
+  end
+
+  private def ask_account(channel : String) : ChannelAccount | Symbol?
+    id = ask_identifier("账号 id（小写字母/数字/-/_)", "")
+    return id if id.is_a?(Symbol)
+
+    fields = {} of String => String
+    CHANNEL_FIELDS[channel].each do |field|
+      default = channel_field_default(channel, field)
+      value = @ui.ask("#{field}#{default ? "（回车用 #{default}）" : ""}", default: default)
+      return :cancel if value.nil?
+      fields[field] = value unless value.empty?
+    end
+    account = ChannelAccount.new(channel, id, fields)
+    CHANNEL_CREDENTIALS[channel].each do |name|
+      secret = @ui.ask_secret("#{name}（输入不回显；留空表示已在 vault 里）")
+      return :cancel if secret.nil?
+      next if secret.empty?
+
+      account = account.with_credential(name, secret)
+    end
+    account
+  rescue ex : AnswerError
+    ex.problems.each { |problem| @ui.puts "  #{problem}" }
+    nil
+  end
+
+  private def channel_field_default(channel : String, field : String) : String?
+    case {channel, field}
+    when {"email", "imap_port"}, {"email", "smtp_port"} then "993"
+    when {"wecom", "mode"}                              then "app-callback"
+    when {"lark", "receive"}                            then "webhook"
+    when {"lark", "platform"}                           then "feishu"
+    end
+  end
+
   private def ask_binding : Symbol
     return :ok unless @channel == "tui"
 
@@ -319,6 +381,7 @@ class Sebas::Platform::Setup::Wizard
       data_dir: @data_dir.to_s,
       channel: @channel,
       peer: @peer,
+      channels: @channel_accounts,
     )
     if secret = @credential
       built = built.with_credential(secret.reveal)

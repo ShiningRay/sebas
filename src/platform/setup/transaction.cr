@@ -191,6 +191,7 @@ module Sebas
             @hooks.fire("after_config_publish")
 
             publish_secret(answers, secret, journal, marker, staging, steps)
+            publish_channel_secrets(answers, journal, marker, staging)
             @hooks.fire("after_vault_write")
 
             verify_final(answers, secret, verified)
@@ -280,6 +281,15 @@ module Sebas
         end
 
         # vault 单侧基线核对（配置已经由本事务发布时用这个，不能用整份 guard）。
+        # 只在**本次事务还没写过 vault** 时核对基线：一旦自己写过，文件摘要
+        # 必然变了，再拿旧基线比就是拿自己的写入当「外部并发修改」。
+        private def guard_vault_before_own_write(journal : Journal) : Nil
+          return if journal.vault_written?
+          return if journal.vault_writes.any?(&.written?)
+
+          guard_vault_unchanged
+        end
+
         private def guard_vault_unchanged : Nil
           return if Transaction.file_digest(@vault_path) == @baseline.vault_digest
 
@@ -348,6 +358,35 @@ module Sebas
           steps << MarkerState::VAULT_WRITTEN
         end
 
+        # 渠道账号秘密（#560）：与 `publish_secret` 同一安全顺序——先落意图、
+        # 再核基线、最后写值；回滚靠 `journal.vault_writes` 逐条比对。
+        private def publish_channel_secrets(answers : Answers, journal : Journal,
+                                            marker : Marker, staging : Staging) : Nil
+          written = 0
+          answers.channels.each do |account|
+            account.secrets.each do |name, secret|
+              next if journal.vault_writes.any? { |entry| entry.name == name && entry.id == account.id }
+
+              guard_vault_before_own_write(journal)
+              @vault.reload!
+              previous = @vault.get(account.channel, account.id, name)
+              write = VaultWrite.new(account.channel, account.id, name, previous, secret.digest)
+              journal.vault_writes << write
+              marker.vault_keys << VaultKey.new(account.channel, account.id, name,
+                existed: !previous.nil?, new_digest: secret.digest)
+              marker.advance(MarkerState::VAULT_WRITING)
+              staging.write_marker(marker)
+              write.written = true
+              @vault.set(account.channel, account.id, name, secret.reveal)
+              written += 1
+            end
+          end
+          return if written.zero?
+
+          marker.advance(MarkerState::VAULT_WRITTEN)
+          staging.write_marker(marker)
+        end
+
         # 最终验证（§5.6）：从**正式路径**重新 Loader.load，并用同一个 vault
         # 回读本次写入的值——不能用「任意 key 可读」代替逐项确认。
         private def verify_final(answers : Answers, secret : Secret?, verified : Array(String)) : Nil
@@ -362,6 +401,23 @@ module Sebas
             verified << "provider/#{answers.provider_id}/api_key reads back from the same vault"
           elsif current.nil?
             raise ::Exception.new("vault has no provider/#{answers.provider_id}/api_key after commit")
+          end
+          verify_channel_secrets(answers, verified)
+        end
+
+        private def verify_channel_secrets(answers : Answers, verified : Array(String)) : Nil
+          accounts = answers.channels.select { |account| !account.secrets.empty? }
+          return if accounts.empty?
+
+          @vault.reload!
+          accounts.each do |account|
+            account.secrets.each do |name, secret|
+              current = @vault.get(account.channel, account.id, name)
+              unless current == secret.reveal
+                raise ::Exception.new("vault readback mismatch for #{account.channel}/#{account.id}/#{name}")
+              end
+              verified << "#{account.channel}/#{account.id}/#{name} reads back from the same vault"
+            end
           end
         end
       end

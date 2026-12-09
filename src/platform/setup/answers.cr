@@ -206,8 +206,11 @@ module Sebas
           lines << channel_review_line
           lines << "Binding    #{@channel}/local/#{@peer} -> #{@agent_id}" if tui?
           @channels.each do |account|
-            lines << "Channel    #{account.channel}/#{account.id} -> #{account.credential_ref}" \
-                     "#{account.credential ? "" : " [vault entry must already exist]"}"
+            refs = account.credential_refs
+            names = refs.keys
+            names.sort!
+            detail = names.empty? ? "[vault entries must already exist]" : refs.values.join(", ")
+            lines << "Channel    #{account.channel}/#{account.id} -> #{detail}"
           end
           lines << "Data       #{@data_dir}" if @data_dir
           lines
@@ -359,14 +362,34 @@ module Sebas
         end
 
         # 递归检查任何层级的键名：秘密不得出现在答案文件里（§2 硬约束）。
+        #
+        # 唯一豁免是渠道账号的 `credential_refs`：它的值是 `keyring:` 引用而
+        # 不是秘密（#560 §5.8）。豁免按「键名 + 值形状」双条件判定——只要有一
+        # 个值不是引用，整组按秘密处理，避免用引用做幌子夹带明文。
         private def self.reject_secret_keys(hash : Hash(String, JSON::Any), where : String,
                                             problems : Array(String)) : Nil
           hash.each do |key, value|
             path = "#{where}.#{key}"
+            # 引用表整块豁免：它的子键名就是凭据名（`app_secret` 之类），
+            # 继续下钻会把合法引用误判成秘密。
+            next if reference_map?(key, value)
+
             if key.matches?(SECRET_KEY_PATTERN)
               problems << "#{path}: secrets must not appear in answers (use the vault or the interactive hidden prompt)"
             end
             reject_secret_keys(value, path, problems)
+          end
+        end
+
+        # `credential_refs` 只允许出现在渠道账号条目下，且全部值必须是引用。
+        private def self.reference_map?(key : String, value : JSON::Any) : Bool
+          return false unless key == "credential_refs"
+
+          entries = value.as_h?
+          return false if entries.nil? || entries.empty?
+
+          entries.all? do |_, item|
+            item.as_s?.try(&.starts_with?(REFERENCE_PREFIX)) || false
           end
         end
 

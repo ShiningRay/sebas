@@ -247,8 +247,9 @@ module Sebas
               set_scalar(entry, field, account.fields[field], "#{label}.#{field}", changes)
             end
             refs = ensure_mapping(entry, "credential_refs", "#{label}.credential_refs")
-            set_scalar(refs, account.secret_name, account.credential_ref,
-              "#{label}.credential_refs.#{account.secret_name}", changes)
+            account.credential_refs.each do |name, reference|
+              set_scalar(refs, name, reference, "#{label}.credential_refs.#{name}", changes)
+            end
           end
         end
 

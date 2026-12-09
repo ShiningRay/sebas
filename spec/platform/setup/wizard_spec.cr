@@ -33,7 +33,7 @@ end
 describe Sebas::Platform::Setup::Wizard do
   it "合法输入走完六步并得到可提交的 Answers" do
     output = IO::Memory.new
-    answers = setup_run(["1", "2", "", "", "", "", "", ""], output)
+    answers = setup_run(["1", "2", "", "", "", "", "", "", ""], output)
     answers.provider_id.should eq("deepseek")
     answers.model.should eq("deepseek-chat")
     answers.agent_id.should eq("main")
@@ -52,14 +52,14 @@ describe Sebas::Platform::Setup::Wizard do
   it "非法选项与非法标识符都在原处重问" do
     output = IO::Memory.new
     # provider 先给越界数字、agent 先给大写非法名，再给正确值。
-    answers = setup_run(["9", "1", "2", "", "BadId", "main", "", "", "", "", ""], output)
+    answers = setup_run(["9", "1", "2", "", "BadId", "main", "", "", "", "", "", ""], output)
     answers.agent_id.should eq("main")
     output.to_s.should contain("请输入 1–5")
   end
 
   it "Review 选「重新填写」回到第一步并允许改模型" do
     output = IO::Memory.new
-    feed = ["1", "2", "first-model", "", "", "", "", "2", "1", "2", "second-model", "", "", "", "", "1"]
+    feed = ["1", "2", "first-model", "", "", "", "", "", "2", "1", "2", "second-model", "", "", "", "", "", "1"]
     answers = setup_run(feed, output)
     answers.model.should eq("second-model")
   end
@@ -111,7 +111,7 @@ describe Sebas::Platform::Setup::Wizard do
           model: deepseek-chat
       YAML
     output = IO::Memory.new
-    feed = ["1", "1", "2", "", "", "", "", "", ""]
+    feed = ["1", "1", "2", "", "", "", "", "", "", ""]
     ui = Sebas::Platform::Setup::Ui.new(setup_feed(feed), output)
     wizard = Sebas::Platform::Setup::Wizard.new(ui, setup_config_path, setup_dir, existing: existing)
     answers = wizard.run
@@ -122,7 +122,7 @@ describe Sebas::Platform::Setup::Wizard do
 
   it "秘密不回显" do
     output = IO::Memory.new
-    answers = setup_run(["1", "1", "sk-secret-value", "", "", "", "", "", ""], output)
+    answers = setup_run(["1", "1", "sk-secret-value", "", "", "", "", "", "", ""], output)
     answers.credential.should_not be_nil
     output.to_s.should_not contain("sk-secret-value")
   end
