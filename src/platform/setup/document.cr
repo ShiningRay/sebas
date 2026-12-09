@@ -92,6 +92,7 @@ module Sebas
           merge_provider(doc, answers, changes)
           merge_agent(doc, answers, persona, changes, notes, warnings)
           merge_channel(doc, answers, changes, notes) if answers.tui?
+          merge_channel_accounts(doc, answers, changes)
           merge_gateway(doc, answers, changes)
           note_plaintext_secrets(doc, warnings)
           MergeResult.new(doc.to_yaml, changes, notes, warnings)
@@ -226,6 +227,40 @@ module Sebas
               "(answers ask for #{answers.agent_id})",
             ])
           end
+        end
+
+        # 渠道账号（#560）：非秘密字段直接落盘，秘密只留下 `keyring:` 引用。
+        # 已有同名账号时只补字段/引用，不重排既有条目（保 diff 稳定）。
+        private def merge_channel_accounts(doc : YAML::Any, answers : Answers,
+                                           changes : Array(String)) : Nil
+          return if answers.channels.empty?
+
+          answers.channels.each do |account|
+            label = "channels.#{account.channel}.accounts[id=#{account.id}]"
+            kind = ensure_mapping(ensure_mapping(doc, "channels", "channels"),
+              account.channel, "channels.#{account.channel}")
+            accounts = ensure_sequence(kind, "accounts", "channels.#{account.channel}.accounts")
+            entry = ensure_account(accounts, account.id, changes, label)
+            fields = account.fields.keys
+            fields.sort!
+            fields.each do |field|
+              set_scalar(entry, field, account.fields[field], "#{label}.#{field}", changes)
+            end
+            refs = ensure_mapping(entry, "credential_refs", "#{label}.credential_refs")
+            set_scalar(refs, account.secret_name, account.credential_ref,
+              "#{label}.credential_refs.#{account.secret_name}", changes)
+          end
+        end
+
+        private def ensure_account(accounts : Array(YAML::Any), id : String,
+                                   changes : Array(String), label : String) : YAML::Any
+          existing = accounts.find { |node| scalar_any(node, "id") == id }
+          return existing unless existing.nil?
+
+          created = mapping_node({"id" => id})
+          accounts << created
+          changes << label
+          created
         end
 
         private def merge_gateway(doc : YAML::Any, answers : Answers, changes : Array(String)) : Nil
