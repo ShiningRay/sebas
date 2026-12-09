@@ -1,6 +1,6 @@
 # M7 门禁记录（design.md §14 M7 展开勾稽）
 
-> 环境：Windows 11 x64、Crystal 1.22.1 `23828b0a40` (2026-10-23) `x86_64-pc-windows-msvc`、
+> 环境：Windows 11 x64、Crystal 1.22.3 `x86_64-pc-windows-msvc`（CI 钉版）、
 > MSVC 14.44、sqlite3 3.45.1。本机无 `make`，下表四条以等价命令执行（命令列同时给出 `make` 目标名）。
 >
 > 本文件由 **M7.8-WP6（#585）建立**，现承载 **M7 期级门禁**与各子期验收证据：
@@ -17,19 +17,19 @@
 | 命令 | 本机等价命令 | 结果（2026-12-09，`64c2d99`） |
 | --- | --- | --- |
 | `make format-check` | `crystal tool format --check` | 通过（exit 0，无输出） |
-| `make spec` | `crystal spec` | `1609 examples, 1 failures, 2 errors, 11 pending`（2:05）——3 条失败是本机 Windows 基线，见下注 |
+| `make spec` | `crystal spec` | `1609 examples, 1 failures, 2 errors, 10 pending`（2:05）——3 条失败是本机 Windows 基线，见下注 |
 | `make lint` | `./bin/ameba` | `494 inspected, 0 failures` |
 | `make release` | `crystal build --release -o bin/sebas src/main.cr` | 成功（`bin/sebas.exe` 8,170,496 B，exit 0） |
 
-- 11 条 pending 是既有口径（L4 真机用例在无凭据时跳过），不是本次新增。
+- 10 条 pending 是既有口径（L4 真机用例在无凭据时跳过），不是本次新增。
 - 3 条失败在 main 上可复现，与本文件任何子期无关：`spec/plugins/runner_wp5_spec.cr:37`
   （进程树清理超时）、`spec/plugins/plugin_lifecycle_spec.cr:216`/`:360`（Windows symlink 权限）。
-  **三平台必检以 CI 为准**：`64c2d99` 的 `spec / ubuntu-latest`、`spec / macos-latest`、
+  **三平台必检以 CI 为准**：`64c2d99` 的 `spec / ubuntu-latest`、`spec / macos-ci`、
   `spec / windows-latest`、`ameba`、`verify`、`docs` 全绿。
-- `./bin/ameba` 前须 `mkdir -p bin`：worktree 首次构建不带 `bin/`，直接 `crystal build -o bin/ameba`
+- 本机跑 `crystal spec` / 构建前须把 sqlite 头与库指向本机安装：`$env:LIB="<sqlite-msvc>"`、`$env:PATH="<sqlite-msvc>;$env:PATH"`，否则链接期报 `Cannot locate the .lib files ... sqlite3`。\n- `./bin/ameba` 前须 `mkdir -p bin`：worktree 首次构建不带 `bin/`，直接 `crystal build -o bin/ameba`
   会以 `ld.exe: cannot open output file ...bin\ameba.exe: No such file or directory` 失败。
 - 三平台必检以 CI 为准（PR #596 / #597 / #598 / #600 / #601 与 #585 自身的
-  `spec / ubuntu-latest`、`spec / macos-latest`、`spec / windows-latest`、`ameba`、`verify`、`docs`）。
+  `spec / ubuntu-latest`、`spec / macos-ci`、`spec / windows-latest`、`ameba`、`verify`、`docs`）。
   期间 Windows job 多次以 `Invalid memory access (C0000005)` 在 `run_evloop`（`iocp.cr:155`）
   崩溃，与 main 上的既有签名一致，归因 #367（上游 IOCP 缺陷），`--failed` 重跑即恢复；
   **不作为本子期的失败归因**，也不据此豁免任何包。
@@ -57,7 +57,7 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 53**（均为历史
 
 | 条件 | 证据 | 结论 |
 | --- | --- | --- |
-| 调度四条全绿 | 见上「门禁调度四条」；三平台 CI 在 `64c2d99` 全绿 | ✅ |
+| 调度四条全绿 | 见上「门禁调度四条」；本机 `crystal spec` 有 3 条 Windows 基线失败（与 main 一致），三平台 CI 在 `64c2d99` 全绿 | ✅（以 CI 为准） |
 | M7.3 六包 / M7.4 五包 / M7.5 五包 / M7.6 五包 / M7.8 六包 | 逐包 issue 全部 `CLOSED`（#429–#434、#443–#447、#451–#455、#480–#484、#580–#585）；各子期证据见本文件对应节 | ✅ |
 | fail-closed 实测 | `privacy_failure_spec.cr`：四类失败态 + `revoked` 不被遮蔽、连接器停用保留本地数据、HTTP 鉴权 fail-closed；`projection_revoke_spec.cr`：目标不在允许清单时 fail-closed | ✅（规格级实测，非真机） |
 | **真机写→撤销 round-trip** | **未执行**：E.1#11（专职可写 Sebas 日历账户）属用户侧动作，当前未就绪 | ❌ 未验证 |
@@ -68,6 +68,8 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 53**（均为历史
 **未实测越界当已测即 No-Go**；m7-projection 期门禁行同口径（未就绪 → 不发 v0.5.0）。
 
 - 当前状态：**回放就绪**（下表 36 例全绿），**真机段未验证**。
+- B.3 第 6 条要求的两件配套已做：①产品面「实验/未验证」标注已接线（`src/orchestration/calendar/verification.cr`
+  三值状态 + `provider_verification` 输出）；②风险登记写入 [spec/15-risks.md](../spec/15-risks.md) 第 21 条。
 - 解除条件（唯一）：E.1#11 就绪后跑一轮「写 → 读回 → 整批撤销 → 读回为空」，把命令输出与真机小节补进本节；
   随后由 Maintainer 触发发版（`workflow_dispatch` minor），tag 与 Release 产物核验另记。
 - 发版说明（Release notes）同样随发版补齐，须列明**「不做全字段/全对象双向同步」**这条边界（验收项之一）。
@@ -240,11 +242,11 @@ Windows 上 reparse/symlink 防护用例依赖管理员权限（与 `plugin_life
 | 命令 | 结果 |
 | --- | --- |
 | `crystal tool format --check` | 通过（exit 0） |
-| `crystal spec` | `1609 examples, 1 failures, 2 errors, 11 pending`（3 条为本机 Windows 基线：`spec/plugins/runner_wp5_spec.cr:37` 进程树超时、`plugin_lifecycle_spec.cr:216`/`:360` symlink 权限；同一 head 在 main 上可复现） |
+| `crystal spec` | `1609 examples, 1 failures, 2 errors, 10 pending`（3 条为本机 Windows 基线：`spec/plugins/runner_wp5_spec.cr:37` 进程树超时、`plugin_lifecycle_spec.cr:216`/`:360` symlink 权限；同一 head 在 main 上可复现） |
 | `./bin/ameba` | `494 inspected, 0 failures` |
 | `ruby tools/check_docs.rb` | FAIL 0，WARN 53（历史存档长行存量） |
-| 三平台 CI | `spec / ubuntu-latest`、`spec / macos-latest`、`spec / windows-latest` 全绿（head `da4efa0`） |
-| 三平台 spec | 以 CI 为准（`spec / ubuntu-latest`、`spec / macos-latest`、`spec / windows-latest`） |
+| 三平台 CI | `spec / ubuntu-latest`、`spec / macos-ci`、`spec / windows-latest` 全绿（macOS job 历史上曾名 `macos-latest`）（head `da4efa0`） |
+| 三平台 spec | 以 CI 为准（`spec / ubuntu-latest`、`spec / macos-ci`、`spec / windows-latest`） |
 
 ### 未实测 / 已登记
 
@@ -252,7 +254,7 @@ Windows 上 reparse/symlink 防护用例依赖管理员权限（与 `plugin_life
 - **网关级白名单 e2e 被既有缺陷挡住**：`agents.<name>.tools.allow` 存在时，gateway 规格进程在 turn 结束、`shutdown` 返回之后以异常状态退出（#630，已用「撤掉本 PR 接线」证明与本卡无关）。白名单行为因此只有注册表层单测覆盖。
 - **客户端限流未实现**：`web.limits.max_concurrent` / `requests_per_minute` 仍无消费者；本次只映射 provider 侧 429。
 - **提案实施状态回写**：`docs/design/proposals/web-search-fetch.md` 属 `proposals/` 作者门禁路径，非 Maintainer 身份不能改；本节与 `plan/wbs/m7-projection.md` 的落地记录已承载等价信息，提案侧待 Maintainer 补。
-- **`04-architecture.md` §4.2.2 的「装配尚无调用者」已过时**：该文件不在 #484 的 `Automation.scope` 内，本卡无法改；已就扩 scope 征询 Maintainer（PR #631 评论留痕），未获答复前该行与实现对不上——以本节与 `GatewayWebFace` 的实现为准。
+- ~~`04-architecture.md` §4.2.2 的「装配尚无调用者」已过时~~：**已由 #633 / PR #634 修正**为「已接线」，并补上 `query`/`url` 脱敏前置。
 - **`gateway_dispatch.cr` 仍超体量上限**：399 物理行 / 406 等效屏幕行（本卡从 402/409 降下来，未达标），已开 #632 跟进，不在本卡夹带拆分。
 
 ## 许可证核验

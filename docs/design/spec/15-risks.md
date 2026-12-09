@@ -57,6 +57,12 @@
     `docs/design/proposals/calendar-adapter-contract.md` §6.1/§7 尚未反映 #524 的 auth 退避与
     恢复入口，§10 正文仍在 `docs/528-contract-s10`（`b1ee18a`）等 Maintainer 落稿——提案面
     仅 Maintainer/Scribe 可改，不随本卡越权。
+21. **M7 写路径未做真机写→撤销 round-trip**（M7.1/M7.2，E.1#11，2026-12-09）：投影与撤销当前只有
+    假 provider 回放证据（`spec/orchestration/calendar/projection_spec.cr` / `projection_revoke_spec.cr`
+    / `revaluation_spec.cr` / `privacy_failure_spec.cr` / `spec/admin/projection_admin_spec.cr`，共 36 例），
+    真机段需要一个**专职可写 Sebas 日历账户**（E.1#11，用户侧动作；不能复用 M6 的只读授权）。
+    按 [gates.md](../plan/schedule/gates.md) B.3 第 6 条，无真机 round-trip 只能记「回放就绪」，产品面
+    须标「实验/未验证」，且**不得据此发 v0.5.0**。解除条件见 `review/m7-gate.md`「v0.5.0 发版判定」节。
 
 ### 15.2 架构与性能风险
 
