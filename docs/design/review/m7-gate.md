@@ -18,7 +18,7 @@
 
 ## 门禁调度四条
 
-| 命令 | 本机等价命令 | 结果（2026-12-09 执行；当期 main 为 `77a337c`，下表数字取自 `64c2d99`→`77a337c` 间无代码差异的文档提交，CI 以 `77a337c` 为准） |
+| 命令 | 本机等价命令 | 结果（2026-12-09 在 `64c2d99` 上执行；CI 与最终门禁基线取当期 main `77a337c`） |
 | --- | --- | --- |
 | `make format-check` | `crystal tool format --check` | 通过（exit 0，无输出） |
 | `make spec` | `crystal spec` | `1609 examples, 1 failures, 2 errors, 10 pending`（2:05）——3 条失败是本机 Windows 基线，见下注 |
@@ -86,7 +86,7 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 53**（均为历史
 - **待 Maintainer 裁决的已知缺陷**：真机探查出 **#647**——CalDAV transport 产出的 `delete` 成员结果词
   （`deleted` / `absent`）与冲突结果（`conflicted`）不在 `projection_members.result` 的 CHECK 白名单，
   落库抛异常后被宽 rescue 掩成 `unknown`/`transport_error`。影响面**按取值分别说清**：
-  ①`conflicted`（create 撞同名 412 / update 用过期 etag 412）、`deleted`、`absent`（delete 成员）**不在白名单 → 落库必撞**，
+  ①`conflicted`（create 撞同名 412 / update 用过期 etag 412）、`deleted`、`absent`（PUT 撞 404/410 与 delete 成员都产 `absent`）**不在白名单 → 落库必撞**，
   真机实测结果被掩成 `unknown`；②`failed`（如 400）在白名单内，**落库正常，但 `error_code` 为空**，现场无法诊断；
   ③「create/update 一次成功」与整批撤销（走 `RevokeOutcome` 独立映射）不受影响，已实测通过。
   建议作为发版前置修掉；若按「已知限制」登记，
