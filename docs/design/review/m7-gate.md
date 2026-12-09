@@ -8,12 +8,13 @@
 > M7.5 五包（#451–#455）、M7.6 五包（#480–#484）、M7.8 六包（#580–#585）。
 > 期级条件与 v0.5.0 判定见「M7 期级门禁」节。
 >
-> **当前判定：门禁条件已满足，v0.5.0 可发（发版动作待 Maintainer）。** 真机写→撤销 round-trip 已于 2026-12-09
+> **当前判定：门禁条件在证据层面已满足；v0.5.0 的发版动作待 Maintainer，且 §15.1 第 21 条的 No-Go 表述需在发版前同步。** 真机写→撤销 round-trip 已于 2026-12-09
 > 用自建 CalDAV（Radicale 3.9.3）跑通，证据见「真机写→撤销 round-trip」节；#637（写路径「实验/未验证」标注）
-> 已于同日修复。真机探查新发现一个缺陷 **#647**（delete 成员的结果词不在 store 白名单），已登记，是否作为发版
-> 前置由 Maintainer 裁决。
+> 已于同日修复。真机探查新发现两个缺陷：**#647**（非 happy-path 的 transport 结果词不在 store 白名单）与
+> **#649**（Windows 下集合路径不带尾斜杠时 `member_url` 产出反斜杠 URL 被 400）。两者都已登记，是否作为发版
+> 前置由 Maintainer 裁决。真机证据的复现配置（集合路径**带尾斜杠**）写在「真机写→撤销 round-trip」节。
 >
-> 最近一次全量复核：**2026-12-09，`64c2d99`**。
+> 最近一次全量复核：**2026-12-09，`77a337c`**（该 head 三平台 CI 全绿）。
 
 ## 门禁调度四条
 
@@ -84,8 +85,10 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 53**（均为历史
 - 发版说明（Release notes）随发版补齐，须列明**「不做全字段/全对象双向同步」**这条边界（验收项之一）。
 - **待 Maintainer 裁决的已知缺陷**：真机探查出 **#647**——CalDAV transport 产出的 `delete` 成员结果词
   （`deleted` / `absent`）与冲突结果（`conflicted`）不在 `projection_members.result` 的 CHECK 白名单，
-  落库抛异常后被宽 rescue 掩成 `unknown`/`transport_error`。影响面：**带删除成员的投影批次在真机上必坏**
-  （create/update 与整批撤销路径不受影响，已实测通过）。建议作为发版前置修掉；若按「已知限制」登记，
+  落库抛异常后被宽 rescue 掩成 `unknown`/`transport_error`。影响面：**任何非 happy-path 结果都会撞**——
+  带删除成员的批次（`deleted` / `absent`）、update 用过期 etag 触发的 `412 conflicted`、create 撞同名 `412` 都走同一路径；
+  只有「create/update 一次成功」与整批撤销（撤销走 `RevokeOutcome` 独立映射）不受影响，这两条已实测通过。
+  建议作为发版前置修掉；若按「已知限制」登记，
   发版说明里必须写明。
 - 不做的事：不把回放当实测，也不因「条件满足」代替 Maintainer 的发版决定。
 - **待同步的一处旧表述**：[spec/15-risks.md](../spec/15-risks.md) 第 21 条仍写「不得据此发 v0.5.0」——该结论已被
@@ -95,7 +98,7 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 53**（均为历史
 
 **环境**：Radicale 3.9.3（pip `--target` 安装，DSH 自带 Python 3.12），`auth=htpasswd`、`rights=owner_only`、
 filesystem storage，监听 `127.0.0.1:5232`；`MKCALENDAR /sebas/calendar/` 返回 `201`。
-Maintainer 裁决「自建 CalDAV 算 E.1#11」后执行，被测代码为 main `77a337c`。
+Maintainer 裁决「自建 CalDAV 算 E.1#11」后执行，被测代码为 main `77a337c`。**集合路径必须写带尾斜杠的形式**（`collection_path = "/sebas/calendar/"`）：不带尾斜杠时，Windows 上 `member_url` 的 `File.join` 会产出反斜杠路径段被服务器 `400` 拒绝，本项目已登记为 **#649**。
 
 两级探针（脚本不进仓库，放在 `.sebas-agent/probe/`）：
 
