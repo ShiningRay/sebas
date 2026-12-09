@@ -39,7 +39,9 @@ src/platform/
                            # （M4x-Setup-WP2 #558）：ui.cr（行式提问 + 隐藏输入）、wizard.cr
                            # （六步状态机与退/取消/EOF）、hidden_input{,_windows,_posix}.cr；
                            # `sebas setup` 入口在 cli/setup_command.cr，非交互 JSON 属 WP3、
-                           # 外部渠道凭据引用属 WP4
+                           # 外部渠道凭据引用属 WP4。提交后的下一步提示在 next_steps.cr
+                           # （M4x-Setup-WP3 #559）：只打印用户要自己执行的 gateway/TUI 命令，
+                           # 不启动常驻进程、不监听端口
 src/channels/
   base.cr                  # abstract ChannelAdapter（start/stop/send + account 维度）
   common/                  # markdown 转换器【A8】、token_provider【§5.3】、限流桶

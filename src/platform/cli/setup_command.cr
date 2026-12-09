@@ -4,6 +4,7 @@ require "../../log"
 require "../config/loader"
 require "../config/paths"
 require "../setup/answers"
+require "../setup/next_steps"
 require "../setup/session"
 require "../setup/ui"
 require "../setup/wizard"
@@ -142,7 +143,11 @@ module Sebas
 
           stdout.puts
           stdout.puts "完成：#{config_path}"
-          stdout.puts "下一步：sebas gateway --config #{config_path}"
+          # 下一步顺序与"先 gateway 再 TUI"的约束一致（interactive-setup.md §10）；
+          # setup 本身不启动任何常驻进程。
+          ::Sebas::Platform::Setup::NextSteps.lines(answers, config_path, ready: true).each do |line|
+            stdout.puts "下一步：#{line}"
+          end
           0
         rescue ex
           session.close
