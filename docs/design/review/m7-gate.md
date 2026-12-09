@@ -8,7 +8,7 @@
 > M7.5 五包（#451–#455）、M7.6 五包（#480–#484）、M7.8 六包（#580–#585）。
 > 期级条件与 v0.5.0 判定见「M7 期级门禁」节。
 >
-> **当前判定：No-Go——两处阻塞：①E.1#11（专职可写 Sebas 日历账户，用户侧动作）未就绪，真机写→撤销 round-trip 未跑；②M7 写路径产品面缺「实验/未验证」标注（#637）。**
+> **当前判定：No-Go——唯一阻塞是 E.1#11（专职可写 Sebas 日历账户，用户侧动作）：真机写→撤销 round-trip 未跑。#637（写路径「实验/未验证」标注）已于 2026-12-09 修复。**
 >
 > 最近一次全量复核：**2026-12-09，`64c2d99`**。
 
@@ -62,25 +62,25 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 53**（均为历史
 | M7.3 六包 / M7.4 五包 / M7.5 五包 / M7.6 五包 / M7.8 六包 | 逐包 issue 全部 `CLOSED`（#429–#434、#443–#447、#451–#455、#480–#484、#580–#585）；各子期证据见本文件对应节 | ✅ |
 | fail-closed 实测 | `privacy_failure_spec.cr`：四类失败态 + `revoked` 不被遮蔽、连接器停用保留本地数据、HTTP 鉴权 fail-closed；`projection_revoke_spec.cr`：目标不在允许清单时 fail-closed | ✅（规格级实测，非真机） |
 | **真机写→撤销 round-trip** | **未执行**：E.1#11（专职可写 Sebas 日历账户）属用户侧动作，当前未就绪 | ❌ 未验证 |
-| **产品面标「实验/未验证」**（B.3 第 6 条配套） | **未满足**：`verification.cr` 只覆盖 M6 读路径的 provider 状态；M7 写/撤销批次（`src/admin/projection_admin.cr`）无验证标注 | ❌ 未满足 → #637 |
+| **产品面标「实验/未验证」**（B.3 第 6 条配套） | **已满足**：`verification.cr` 的 `write_annotation` 与读路径共用三值口径；`projections.list`/`projections.revoke` 输出 `verification{status,label,experimental}`，TUI Commitments Tab 顶部展示「⚠ 投影写入：实验/未验证」；spec `projection_admin_spec.cr` 断言 caldav 批次的 `experimental=true`，microsoft 批次 `verified_l4` | ✅ 已满足（#637） |
 | 非目标拒绝口径（B.3 第 7 条） | 抽查 M7.1 投影实现：只写目标 Sebas 日历、按批次撤销、不接管外部对象所有权，未引入「全功能日历 / 默认全量双向 / 自动重排 / 红点代处理 / 送达当完成」（证据：`projection_revoke_spec.cr` 的「未知批次/允许清单外拒绝」与 `privacy_failure_spec.cr` 的隐私档） | ✅（抽查，非逐条审计） |
 | Go/No-Go 判据（B.3 专属五条） | M7 判据：整批撤销失败仍报全成功 / 投影写入无幂等键 / skill 自动写绕过审批 / 运行指标把缺失值显示为 0·泄露正文·错归 attempt / 网页工具默认暴露或绕过传输守卫——逐条对照：撤销部分失败如实报（`projection_revoke_spec.cr`）、幂等键有 spec、skill 写走审批（M7.4）、指标缺失显示 `n/a`（M7.5）、web 工具默认关闭且走传输守卫（M7.6） | ✅ 五条均未触发 |
 
-### v0.5.0 发版判定：No-Go（两处阻塞：E.1#11 真机段、#637 写路径产品面标注）
+### v0.5.0 发版判定：No-Go（唯一阻塞：E.1#11 真机段）
 
 按 B.3 第 6 条，provider 没有真机 round-trip 证据时只能记「回放就绪」并在产品面标「实验/未验证」，
 **未实测越界当已测即 No-Go**；m7-projection 期门禁行同口径（未就绪 → 不发 v0.5.0）。
 
 - 当前状态：**回放就绪**（下表 36 例全绿），**真机段未验证**。
 - B.3 第 6 条要求的三件配套：①风险登记 —— **已做**（[spec/15-risks.md](../spec/15-risks.md) 第 21 条）；
-  ②产品面标「实验/未验证」—— **未做**：`src/orchestration/calendar/verification.cr` 是 **M6 读路径**按 provider 的
-  三值状态（`external.failures.list` / `today.view` 消费），M7 写/撤销的批次字段（`src/admin/projection_admin.cr`）
-  没有任何验证状态，投影/撤销结果在管理面看起来与已验证能力无异；已开 **#637** 跟进；
+  ②产品面标「实验/未验证」—— **已做**：`src/orchestration/calendar/verification.cr` 的三值状态经
+  `write_annotation` 覆盖到写路径，`projections.list` / `projections.revoke` 输出 `verification{status,label,experimental}`，
+  TUI Commitments Tab 在批次未验证时显示「⚠ 投影写入：实验/未验证」；未知 provider 一律按未验证处理（#637）；
   ③「未实测越界当已测即 No-Go」—— 本文件按此执行。
-- 因此 No-Go 是**两个阻塞**：①真机 round-trip 缺失（E.1#11）；②写路径产品面标注缺失（#637）。两者都不是文档待办，而是能力/证据缺项。
+- 因此 No-Go 只剩**一个阻塞**：真机 round-trip 缺失（E.1#11）。它不是文档待办，而是用户侧前置未就绪。
 - 解除条件①：E.1#11 就绪后跑一轮「写 → 读回 → 整批撤销 → 读回为空」，把命令输出与真机小节补进本节；
   随后由 Maintainer 触发发版（`workflow_dispatch` minor），tag 与 Release 产物核验另记。
-- 解除条件②：#637 完成后，写路径的投影/撤销结果在产品面带「实验/未验证」标注，本条阻塞划掉。
+- 解除条件②（已于 2026-12-09 满足）：写路径的投影/撤销结果在产品面带「实验/未验证」标注（#637）。
 - 发版说明（Release notes）同样随发版补齐，须列明**「不做全字段/全对象双向同步」**这条边界（验收项之一）。
 - 不做的事：不把回放当实测，不因「其余条件全绿」宣布发版就绪。
 

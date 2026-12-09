@@ -81,6 +81,7 @@ module Sebas
             revoked_by:    row.revoked_by,
             revoked_at:    row.revoked_at,
             counts:        summary.counts,
+            verification:  verification_json(row.provider),
           }
         end
         {200, {batches: body, total: body.size}.to_json}
@@ -105,6 +106,7 @@ module Sebas
           actor:         report.actor,
           counts:        report.counts,
           fully_revoked: report.fully_revoked?,
+          verification:  verification_json(@store.projection_batch(batch_id).try(&.provider) || ""),
           members:       report.members.map do |member|
             {
               subject_id:   member.subject_id,
@@ -115,6 +117,17 @@ module Sebas
           end,
         }
         {200, body.to_json}
+      end
+
+      # 写路径的验证标注（#637）：与读路径共用 verification.cr 的三值口径。
+      # 未知 provider 返回「实验/未验证」，管理面因此不可能读成「已与真实服务互通」。
+      private def verification_json(provider : String) : Hash(String, ::JSON::Any)
+        view = ::Sebas::Orchestration::Calendar::Verification.write_annotation(provider)
+        {
+          "status"       => ::JSON::Any.new(view.status),
+          "label"        => ::JSON::Any.new(view.label),
+          "experimental" => ::JSON::Any.new(view.experimental),
+        }
       end
 
       # 错误码 → HTTP 语义：未知批次 404；未装配/停用 503；越权 403；状态冲突 409

@@ -83,6 +83,10 @@ module Sebas
         getter metrics = MetricsBook.new
         # 已对账的会话（指标快照）：切换会话才重新拉，避免每次按键都发请求
         property metrics_session : String? = nil
+
+        # 投影写路径的验证标注（#637）：批次只在假 provider 回放过时必须可见。
+        # nil 表示本条会话还没有拿到过批次信息（未取到 ≠ 已验证）。
+        property projection_annotation : String? = nil
         getter entries = [] of TranscriptEntry
         getter cursor : Int64 = 0_i64
         getter input = ""

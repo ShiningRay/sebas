@@ -338,10 +338,26 @@ module Sebas
           response = pump.request("commitments.list", timeout: QUERY_TIMEOUT)
           if response.try(&.["ok"]?).try(&.as_bool?) == true
             state.commitments = CommitmentsData.parse(response.try(&.["payload"]))
+            refresh_projection_annotation(pump, state)
           else
             message = response.try(&.["error"]?).try(&.as_s?) || "commitments.list 无响应"
             state.status = "Commitments 刷新失败：#{message}"
           end
+        end
+
+        # 投影批次的验证标注（#637）：只取一条列表，把「实验/未验证」的文案放进状态行。
+        # 读命令失败不改变已有标注——宁可保留旧可见性，也不静默抹掉警告。
+        private def refresh_projection_annotation(pump : Pump, state : ConsoleState) : Nil
+          response = pump.request("projections.list", {"limit" => ::JSON::Any.new(1_i64)}, timeout: QUERY_TIMEOUT)
+          return unless response.try(&.["ok"]?).try(&.as_bool?) == true
+          batches = response.try(&.["payload"]?).try(&.["batches"]?).try(&.as_a?)
+          return if batches.nil?
+          state.projection_annotation = batches.each do |batch|
+            verification = batch["verification"]?
+            next unless verification.try(&.["experimental"]?).try(&.as_bool?) == true
+            return verification.try(&.["label"]?).try(&.as_s?)
+          end
+          state.projection_annotation = nil
         end
 
         # Enter → 一次抓齐详情四段：头部行、最近检查、最近投递、WorkSession 关联。

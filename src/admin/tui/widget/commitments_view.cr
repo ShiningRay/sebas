@@ -32,6 +32,9 @@ module Sebas
             items = data.filtered(filter)
             row = put(grid, 0, header(state, filter, items.size, width), Backdrop::Tone::Border, width, height)
             row = put(grid, row, " 最后更新于 #{data.age_text} · Ctrl-R 刷新", Backdrop::Tone::Muted, width, height)
+            if label = state.projection_annotation
+              row = put(grid, row, Text.truncate(" ⚠ 投影写入：#{label}", width), Backdrop::Tone::Error, width, height)
+            end
             row = put(grid, row, filter_line(state, filter, width), filter_editing(state) ? Backdrop::Tone::Selected : Backdrop::Tone::Muted, width, height)
             row = put(grid, row, " " + "─" * [width - 2, 0].max, Backdrop::Tone::Border, width, height)
             row = draw_items(state, grid, items, row, width, height)

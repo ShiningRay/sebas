@@ -33,6 +33,16 @@ end
 
 module Sebas
   describe "TUI Commitments Tab（M7.3-WP5 #433）" do
+    it "投影写路径未验证时在列表顶部给出「实验/未验证」标注（#637）" do
+      state = state_with([commitment_row("c-active", "写设计稿", "active")])
+      state.projection_annotation = "实验/未验证（无 L4 真机证据）"
+      text = lines_text(::Sebas::Admin::TUI::Widget::CommitmentsView.render(state, 100, 20))
+      text.should contain "投影写入：实验/未验证"
+      # 清楚之后不再出现（真机验证后标注应消失）
+      state.projection_annotation = nil
+      lines_text(::Sebas::Admin::TUI::Widget::CommitmentsView.render(state, 100, 20)).should_not contain "投影写入"
+    end
+
     it "列表按严重度排序：逾期 → 风险 → 立即可做 → 进行中，同级按时间" do
       data = ::Sebas::Admin::TUI::CommitmentsData.parse(commitments_payload([
         commitment_row("c-dormant", "明年搬家", "dormant", next_wake_at: "2027-03-01T09:00:00Z"),

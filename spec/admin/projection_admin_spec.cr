@@ -129,6 +129,42 @@ module Sebas
       stored.revoked_by.should eq "operator"
     end
 
+    it "list/revoke：写路径带「实验/未验证」标注，已验证 provider 不带" do
+      store = pa_store
+      transport = ProjectionAdminSpecTransport.new
+      writer = ::Sebas::Orchestration::Calendar::ProjectionWriter.new(store, transport, enabled: true)
+      members = [::Sebas::Orchestration::Calendar::WriteMember.new(
+        operation: "create", subject_type: "work_session",
+        subject_id: "ws-0", payload: %({"summary":"0"}), remote_ref: nil
+      )]
+      unverified = writer.write(::Sebas::Orchestration::Calendar::WriteRequest.new(
+        target: ::Sebas::Orchestration::Calendar::ProjectionTarget.new("caldav", "acct-1", "sebas-calendar"),
+        source_type: "commitment", source_id: "cmt-uv", decided_at: "2026-12-07T00:00:00Z",
+        approved_by: "operator", members: members
+      )).batch_id
+      verified = writer.write(::Sebas::Orchestration::Calendar::WriteRequest.new(
+        target: ::Sebas::Orchestration::Calendar::ProjectionTarget.new("microsoft", "acct-1", "sebas-calendar"),
+        source_type: "commitment", source_id: "cmt-v", decided_at: "2026-12-07T00:00:00Z",
+        approved_by: "operator", members: members
+      )).batch_id
+
+      admin = PA_ADMIN.new(store)
+      _, body = admin.handle("projections.list", pa_params)
+      rows = JSON.parse(body)["batches"].as_a
+      caldav = rows.find { |row| row["batch_id"].as_s == unverified } || raise "缺 caldav 批次"
+      microsoft = rows.find { |row| row["batch_id"].as_s == verified } || raise "缺 microsoft 批次"
+      caldav["verification"]["experimental"].as_bool.should be_true
+      caldav["verification"]["status"].as_s.should eq "experimental_unverified"
+      caldav["verification"]["label"].as_s.should contain "实验/未验证"
+      microsoft["verification"]["experimental"].as_bool.should be_false
+      microsoft["verification"]["status"].as_s.should eq "verified_l4"
+
+      revoker = ::Sebas::Orchestration::Calendar::ProjectionRevoker.new(store, transport, enabled: true)
+      _, revoked_body = PA_ADMIN.new(store, revoker).handle("projections.revoke",
+        pa_params({"batch_id" => pa_s(unverified), "actor" => pa_s("operator")}))
+      JSON.parse(revoked_body)["verification"]["experimental"].as_bool.should be_true
+    end
+
     it "revoke：未装配撤销器 503；非法参数 400/404；停用 503" do
       store = pa_store
       transport = ProjectionAdminSpecTransport.new
