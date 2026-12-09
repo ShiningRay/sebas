@@ -18,7 +18,7 @@
 
 ## 门禁调度四条
 
-| 命令 | 本机等价命令 | 结果（2026-12-09，`64c2d99`） |
+| 命令 | 本机等价命令 | 结果（2026-12-09 执行；当期 main 为 `77a337c`，下表数字取自 `64c2d99`→`77a337c` 间无代码差异的文档提交，CI 以 `77a337c` 为准） |
 | --- | --- | --- |
 | `make format-check` | `crystal tool format --check` | 通过（exit 0，无输出） |
 | `make spec` | `crystal spec` | `1609 examples, 1 failures, 2 errors, 10 pending`（2:05）——3 条失败是本机 Windows 基线，见下注 |
@@ -58,11 +58,11 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 53**（均为历史
 ## M7 期级门禁：条件与判定
 
 > 条件来源：[m7-projection.md](../plan/wbs/m7-projection.md) 期门禁行、[gates.md](../plan/schedule/gates.md) B.3。
-> 判定日期 2026-12-09，main `64c2d99`。
+> 判定日期 2026-12-09；调度四条与 CI 以 `77a337c` 复核。
 
 | 条件 | 证据 | 结论 |
 | --- | --- | --- |
-| 调度四条全绿 | 见上「门禁调度四条」；本机 `crystal spec` 有 3 条 Windows 基线失败（与 main 一致），三平台 CI 在 `64c2d99` 全绿 | ✅（以 CI 为准） |
+| 调度四条全绿 | 见上「门禁调度四条」；本机 `crystal spec` 有 3 条 Windows 基线失败（与 main 一致），三平台 CI 在当期 main 全绿 | ✅（以 CI 为准） |
 | M7.3 六包 / M7.4 五包 / M7.5 五包 / M7.6 五包 / M7.8 六包 | 逐包 issue 全部 `CLOSED`（#429–#434、#443–#447、#451–#455、#480–#484、#580–#585）；各子期证据见本文件对应节 | ✅ |
 | fail-closed 实测 | `privacy_failure_spec.cr`：四类失败态 + `revoked` 不被遮蔽、连接器停用保留本地数据、HTTP 鉴权 fail-closed；`projection_revoke_spec.cr`：目标不在允许清单时 fail-closed | ✅（规格级实测，非真机） |
 | **真机写→撤销 round-trip** | 2026-12-09 用自建 CalDAV（Radicale 3.9.3，`auth=htpasswd` / `rights=owner_only`）跑通：写入 `created`+ETag → 读回 200 → 整批撤销 `revoked`（1 条、0 失败）→ 读回 404 → 重复撤销幂等。详见「真机写→撤销 round-trip」节 | ✅ 通过 |
@@ -81,16 +81,20 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 53**（均为历史
   `write_annotation` 覆盖到写路径，`projections.list` / `projections.revoke` 输出 `verification{status,label,experimental}`，
   TUI Commitments Tab 在批次未验证时显示「⚠ 投影写入：实验/未验证」；未知 provider 一律按未验证处理（#637）；
   ③「未实测越界当已测即 No-Go」—— 本文件按此执行，真机证据已落。
-- 剩余动作只有**发版本身**：Maintainer 在 Actions 走 `workflow_dispatch`（minor），tag 与 Release 产物核验另记。
+- 剩余动作：①**发版本身**由 Maintainer 在 Actions 走 `workflow_dispatch`（minor），tag 与 Release 产物核验另记；②下面两条待裁决缺陷是否作为发版前置。
 - 发版说明（Release notes）随发版补齐，须列明**「不做全字段/全对象双向同步」**这条边界（验收项之一）。
 - **待 Maintainer 裁决的已知缺陷**：真机探查出 **#647**——CalDAV transport 产出的 `delete` 成员结果词
   （`deleted` / `absent`）与冲突结果（`conflicted`）不在 `projection_members.result` 的 CHECK 白名单，
-  落库抛异常后被宽 rescue 掩成 `unknown`/`transport_error`。影响面：**任何非 happy-path 结果都会撞**——
-  带删除成员的批次（`deleted` / `absent`）、update 用过期 etag 触发的 `412 conflicted`、create 撞同名 `412` 都走同一路径；
-  只有「create/update 一次成功」与整批撤销（撤销走 `RevokeOutcome` 独立映射）不受影响，这两条已实测通过。
+  落库抛异常后被宽 rescue 掩成 `unknown`/`transport_error`。影响面**按取值分别说清**：
+  ①`conflicted`（create 撞同名 412 / update 用过期 etag 412）、`deleted`、`absent`（delete 成员）**不在白名单 → 落库必撞**，
+  真机实测结果被掩成 `unknown`；②`failed`（如 400）在白名单内，**落库正常，但 `error_code` 为空**，现场无法诊断；
+  ③「create/update 一次成功」与整批撤销（走 `RevokeOutcome` 独立映射）不受影响，已实测通过。
   建议作为发版前置修掉；若按「已知限制」登记，
   发版说明里必须写明。
 - 不做的事：不把回放当实测，也不因「条件满足」代替 Maintainer 的发版决定。
+- **第二处待裁决缺陷**：**#649**——Windows 下集合路径不带尾斜杠时 `member_url` 用 `File.join` 产出反斜杠 URL
+  被服务器 400，`failed` 又没带 `error_code`。本文件记录的复现配置用了带尾斜杠形式，故真机证据成立；但配置面若允许
+  不带尾斜杠，普通用户会直接踩到。建议与 #647 一并作为发版前置，或至少在配置校验里拒绝该形式。
 - **待同步的一处旧表述**：[spec/15-risks.md](../spec/15-risks.md) 第 21 条仍写「不得据此发 v0.5.0」——该结论已被
   本节的真机证据解除。本卡 scope 只含本文件，故未就地修改；下次触碰 15-risks 时应把该条改为「真机段已补，见 m7-gate」。
 
@@ -125,8 +129,8 @@ GET .../wp4-1796830716-0f5a0e-3dc0b0492e6f.ics -> 404 (期望 404)
 重复撤销: status=revoked revoked_count=1
 ```
 
-**这轮的对照价值**：同一批次用假 transport 在 spec 里全绿，真机上却暴露了 #647——结果词落库这条路径
-只有真服务器会走到。这也说明「回放就该当已测」确实不能替代真机段。
+**这轮的对照价值**：假 transport 只返回白名单内的词，所以「非 happy-path 结果落库」这条路径在回放里根本不存在——
+真机一跑就暴露 #647。这说明「回放就该当已测」不能替代真机段，但也要说清：**回放覆盖的是成功路径**，它没有变差。
 
 ### M7.0–M7.2 投影与撤销：回放就绪证据
 

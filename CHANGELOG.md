@@ -8,10 +8,11 @@
 ### Documentation
 
 - **M7 门禁真机写→撤销 round-trip 证据（#90）**：用自建 CalDAV（Radicale 3.9.3，`auth=htpasswd` /
-  `rights=owner_only`）跑通「写入 → 读回 200 → 整批撤销 → 读回 404 → 重复撤销幂等」，transport 与
-  `ProjectionWriter` / `ProjectionRevoker` 两级都留了输出。`m7-gate.md` 据此把 v0.5.0 判定从 No-Go 改为
-  「条件已满足、发版动作待 Maintainer」，并把真机探出的新缺陷 **#647**（delete 成员结果词不在 store 白名单）
-  登记为待裁决的发版前置。(#648)
+  `rights=owner_only`、集合路径带尾斜杠 `/sebas/calendar/`）跑通「写入 → 读回 200 → 整批撤销 → 读回 404 →
+  重复撤销幂等」，transport 与 `ProjectionWriter` / `ProjectionRevoker` 两级都留了输出。`m7-gate.md` 的 v0.5.0
+  判定改为「门禁条件在证据层面已满足；发版动作待 Maintainer，§15.1 第 21 条需在发版前同步」，并登记真机探出的两条
+  待裁决缺陷：**#647**（`conflicted`/`deleted`/`absent` 不在 store 结果白名单，落库被掩成 `unknown`）与
+  **#649**（Windows 下集合路径不带尾斜杠时 `member_url` 产出反斜杠 URL，被服务器 400）。(#648)
 - **M7 期级门禁证据与 v0.5.0 判定（#90）**：`docs/design/review/m7-gate.md` 补齐期级门禁节——调度四条在 `64c2d99`
   重测（`crystal spec` 1609 例 / ameba 494 文件 / release 构建 8,170,496 B；三条失败为本机 Windows 基线，CI 三平台全绿）、
   五个子期包验收全部 `CLOSED`、fail-closed 规格级实测（撤销允许清单外拒绝、HTTP 鉴权 fail-closed 等）、M7.0–M7.2
