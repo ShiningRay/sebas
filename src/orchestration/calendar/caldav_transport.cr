@@ -79,7 +79,17 @@ module Sebas
             return {resolve_url(ref), uid_of(ref)}
           end
           leaf = "#{sanitize(member.subject_id)}-#{stable_token(member.subject_id, target, idempotency_key)}#{ICS_SUFFIX}"
-          {resolve_url(File.join(@collection_path, leaf)), leaf}
+          {resolve_url(member_path(leaf)), leaf}
+        end
+
+        # 集合路径与成员文件名拼成 POSIX 路径（#649）。
+        #
+        # 不用 `File.join`：Windows 上它产出反斜杠（服务器直接 400），且集合路径
+        # 不带尾斜杠时 `File.join("/a/work", leaf)` 的结果取决于实现，容易拼出
+        # `.../workxxx.ics`。这里只做一件事：去尾斜杠后补一个 `/`。
+        private def member_path(leaf : String) : String
+          base = @collection_path.strip.rstrip('/')
+          base.empty? ? "/#{leaf}" : "#{base}/#{leaf}"
         end
 
         private def uid_of(ref : String) : String

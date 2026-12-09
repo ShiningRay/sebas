@@ -310,6 +310,9 @@
   `ProjectionWriter` 与 `ProjectionRevoker` 仍是单传输接口，批次幂等键与失败语义不变。
 - 装配面：`Gateway#projection_writer`（批次事务入口）与 `Gateway#projection_admin`
   （含真实撤销器）；`ProjectionAdmin` 不再以 `revoker: nil` 装配，未知批次返回 404 而非 503。
+- 成员路径拼接（#649）：集合路径与派生文件名一律按 POSIX 拼接（去尾斜杠后补一个 `/`），
+  不使用 `File.join`——Windows 上它产出反斜杠 URL，服务器直接 400；集合不带尾斜杠时也不会
+  拼出 `.../workxxx.ics`。回归见 `spec/orchestration/calendar/caldav_transport_spec.cr`。
 - 未落地（E 项）：① 管理面尚无批次写入命令，写端口由调用方持 `ProjectionWriter` 发起；
   ② `partial_failure` 与 412 `conflicted` 仍只在假 provider 上验证过，真机路径待 E.1#11 收口；
   ③ `CHANGELOG.md` 已超 400 行闸（453 行），本包未写条目，待独立清理卡。
