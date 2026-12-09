@@ -38,8 +38,11 @@ src/platform/
                            # （recovery.cr）、会话级锁与启动快照（session.cr）。终端问答已落地
                            # （M4x-Setup-WP2 #558）：ui.cr（行式提问 + 隐藏输入）、wizard.cr
                            # （六步状态机与退/取消/EOF）、hidden_input{,_windows,_posix}.cr；
-                           # `sebas setup` 入口在 cli/setup_command.cr，非交互 JSON 属 WP3、
-                           # 外部渠道凭据引用属 WP4。提交后的下一步提示在 next_steps.cr
+                           # `sebas setup` 入口在 cli/setup_command.cr，非交互 JSON 属 WP3。
+                           # 外部渠道凭据引用已落地（M4x-Setup-WP4 #560）：
+                           # channel_accounts.cr 定三类账号的字段/凭据名闭集与 keyring 引用，
+                           # 事务侧多密钥写入并逐条 compare-and-restore。
+                           # 提交后的下一步提示在 next_steps.cr
                            # （M4x-Setup-WP3 #559）：只打印用户要自己执行的 gateway/TUI 命令，
                            # 不启动常驻进程、不监听端口
 src/channels/
