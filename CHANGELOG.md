@@ -10,8 +10,8 @@
 - **M7 期级门禁证据与 v0.5.0 判定（#90）**：`docs/design/review/m7-gate.md` 补齐期级门禁节——调度四条在 `64c2d99`
   重测（`crystal spec` 1609 例 / ameba 494 文件 / release 构建 8,170,496 B；三条失败为本机 Windows 基线，CI 三平台全绿）、
   五个子期包验收全部 `CLOSED`、fail-closed 规格级实测（撤销允许清单外拒绝、HTTP 鉴权 fail-closed 等）、M7.0–M7.2
-  投影与撤销回放就绪 36 例。**判定 No-Go**：两处阻塞——E.1#11（专职可写 Sebas 日历账户）未就绪（真机写→撤销
-  round-trip 未执行；按 B.3 第 6 条不把回放当实测，不发 v0.5.0。(#635)
+  投影与撤销回放就绪 36 例。**判定 No-Go**，两处阻塞：①E.1#11（专职可写 Sebas 日历账户）未就绪，真机写→撤销
+  round-trip 未执行；②M7 写路径产品面缺「实验/未验证」标注（#637）。按 B.3 第 6 条不把回放当实测，不发 v0.5.0。(#635)
 
 - **修正 web 工具装配的文档口径（#633，#484 收尾）**：`docs/design/spec/04-architecture.md` §4.2.2 不再声称「装配尚无调用者」——
   实际已由 `GatewayWebFace#register_web_face` 每 turn 按 `@config.web` 注册，并受 `agent.tools.allow` 裁剪；「接线前置」也由只写
