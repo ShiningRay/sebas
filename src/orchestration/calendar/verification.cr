@@ -37,6 +37,22 @@ module Sebas
           for_provider(provider) == EXPERIMENTAL_UNVERIFIED
         end
 
+        # 写路径（投影批次、批次撤销）沿用的标注。
+        #
+        # 写路径不能只说「写入成功」：这些批次可能只在假 provider 上回放过
+        # （M7 期门禁 #637）。标注与读路径共用同一三值口径，未知 provider
+        # 仍按「实验/未验证」处理——宁可标注不足，不许默认为已验证。
+        record Annotation, status : String, label : String, experimental : Bool do
+          def experimental? : Bool
+            experimental
+          end
+        end
+
+        def self.write_annotation(provider : String) : Annotation
+          status = for_provider(provider)
+          Annotation.new(status, label(provider), status == EXPERIMENTAL_UNVERIFIED)
+        end
+
         # 面向产品面的可读文案（管理面 / Today 风险段）。
         def self.label(provider : String) : String
           case for_provider(provider)

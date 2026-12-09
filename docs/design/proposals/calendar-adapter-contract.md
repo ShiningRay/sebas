@@ -266,3 +266,9 @@
   撤销器未装配、投影关闭或目标不在允许清单时 `fail-closed` 返回 503 / 403，零远端调用。
 - 未落地：真实 provider 的 `ProjectionTransport#revoke` 尚无实现，gateway 以 `revoker: nil`
   装配，线上 `projections.revoke` 恒 503；真机「写→撤销→读回为空」仍按 E.1#11 未验证列示。
+- 验证标注（B.3 第 6 条配套 / #637）：写路径与读路径共用 `verification.cr` 的三值口径，
+  `ProjectionWriter` 的批次 provider 经 `Verification.write_annotation` 得出
+  `{status, label, experimental}`，由 `projections.list` 的批次行与 `projections.revoke`
+  的响应一并输出。未知 provider 一律按 `experimental_unverified` 处理——没有 L4 真机证据
+  就不得在产品面读成「已与真实服务互通」。TUI Commitments Tab 在批次未验证时于列表标题下
+  显示「⚠ 投影写入：实验/未验证」，批次全部验证后该行消失。
