@@ -28,7 +28,11 @@ private def projection_yaml(enabled : Bool) : String
   ]
   if enabled
     lines << "    targets:"
-    lines << "      - { account: icloud, base_url: https://caldav.icloud.com, collection: /123/calendars/work/, username: me@example.com }"
+    # 块状写法：flow mapping 里的 `https://` 冒号在 macOS libyaml 会判非法（CI 实测）
+    lines << "      - account: icloud"
+    lines << "        base_url: https://caldav.icloud.com"
+    lines << "        collection: /123/calendars/work/"
+    lines << "        username: me@example.com"
   end
   lines.join("\n")
 end
