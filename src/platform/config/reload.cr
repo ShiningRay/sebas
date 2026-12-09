@@ -30,6 +30,10 @@ module Sebas
         DEBOUNCE = 300.milliseconds
 
         @watcher : ::FileWatcher::Watcher?
+        # 轮询协程的存活开关（#630）：关闭后协程退出，不再留一个永远 sleeping
+        # 的 fiber 占着事件循环——退出期清理与它撞车是 Windows 收尾崩溃的
+        # 首要怀疑面（见 #630 研判）。
+        @watching = Atomic(Bool).new(false)
         @debouncing = Atomic(Bool).new(false)
         @env_path : Path?
         @env_mtime : Time?
@@ -132,7 +136,9 @@ module Sebas
         # 各 watch 一个父目录（同一 watcher 实例）。
         # 按目标路径过滤 + 去抖合并（编辑器原子替换 = Created+Deleted+Renamed
         # 三连，Deleted 不等于配置被删）；mtime 轮询兜底保留（§15.1.7 已消项口径）。
+        # 幂等：重复调用只保留一套 watch + 轮询协程（#630）。
         def start_watching(poll_interval : Time::Span = 2.seconds) : Nil
+          return if @watching.get
           watched_paths = [@path] of Path
           if env_path = @env_path
             watched_paths << env_path
@@ -147,18 +153,28 @@ module Sebas
             end
           end
           @watcher = watcher
+          @watching.set(true)
 
           spawn(name: "sebas-config-poll") do
-            loop do
+            while @watching.get
               sleep poll_interval
+              break unless @watching.get
               reload_if_mtime_changed
             end
           end
           Log.info { "config watch started on #{parents.join(", ")} (targets=#{watched_paths.map(&.basename).join(",")})" }
         end
 
+        # 可重复调用：先停轮询协程，再关 watcher（#630）。
         def stop_watching : Nil
+          @watching.set(false)
           @watcher.try(&.close)
+          @watcher = nil
+        end
+
+        # 供测试与状态行使用；不代表 watcher 句柄仍然有效。
+        def watching? : Bool
+          @watching.get
         end
 
         private def schedule_debounced_reload : Nil

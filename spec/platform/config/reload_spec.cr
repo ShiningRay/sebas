@@ -124,6 +124,39 @@ module Sebas
       FileUtils.rm_rf(dir)
     end
 
+    it "stops the mtime poll once watching is stopped (#630)" do
+      dir = reload_tmp_dir("watch-stop")
+      path = dir / "config.yaml"
+      File.write(path, BASE_YAML)
+      applied = Atomic(Int32).new(0)
+      manager = ::Sebas::Platform::Config::ReloadManager.new(path.to_s) { |_| applied.add(1); ::Sebas::Platform::Config::ApplyOutcome.new([] of String, [] of String) }
+      manager.reload_from_file
+      manager.start_watching(poll_interval: 100.milliseconds)
+      manager.watching?.should be_true
+      manager.stop_watching
+      manager.watching?.should be_false
+
+      before = applied.get
+      File.write(path, BASE_YAML.gsub("model: fake/chat", "model: fake/stopped-poll"))
+      sleep 500.milliseconds
+      applied.get.should eq(before)
+      FileUtils.rm_rf(dir)
+    end
+
+    it "keeps start/stop idempotent (#630)" do
+      dir = reload_tmp_dir("watch-idempotent")
+      path = dir / "config.yaml"
+      File.write(path, BASE_YAML)
+      manager = ::Sebas::Platform::Config::ReloadManager.new(path.to_s) { |_| ::Sebas::Platform::Config::ApplyOutcome.new([] of String, [] of String) }
+      manager.reload_from_file
+      manager.start_watching(poll_interval: 100.milliseconds)
+      manager.start_watching(poll_interval: 100.milliseconds) # 重复启动不重复挂 watch、不抛
+      manager.stop_watching
+      manager.stop_watching # 重复停止安全
+      manager.watching?.should be_false
+      FileUtils.rm_rf(dir)
+    end
+
     it "rejects unknown commands and serves config.reload via IPC" do
       dir = reload_tmp_dir("ipc")
       path = dir / "config.yaml"
