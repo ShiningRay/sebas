@@ -215,6 +215,9 @@ module Sebas
               @agent_keys[name] = restored if restored
             end
           end
+          # #560：渠道凭据引用在这里解析成真值（缺条目抛 CredentialRefError，
+          # 启动失败而不是半可用）。放这里是为了 gateway.cr 守住 400 行约定。
+          resolve_channel_credentials(config)
         end
 
         # 未展开占位符识别：整串形如 `${VAR}` / `$VAR`（含被引号包裹）。

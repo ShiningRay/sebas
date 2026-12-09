@@ -126,13 +126,9 @@ module Sebas
           @store = Store::Store.new(@data_dir / "sebas.db")
           @lifecycle_store = Sessions::Lifecycle::Store.new(@store, @data_dir)
           @vault = Keys::EncryptedFileVault.open(@data_dir / "secrets.vault", platform_keyring)
-          # #223：旧版本可能把未展开的 `${VAR}` 字面量当密钥写进 vault（loader
-          # 现在会拒启，但历史密文仍在）。启动时删掉这些占位符条目，避免无明文
-          # 密钥时被旧值冒充。
+          # #223：清掉历史占位符密钥（loader 已拒启，旧密文仍在）
           purge_placeholder_secrets
-          migrate_secrets(@config) # secrets 收敛（M4.2-WP4 §5.3，包装见 GatewaySecrets）
-          # #560：把渠道凭据引用解析成真值（缺条目即抛，启动失败而不是半可用）
-          resolve_channel_credentials(@config)
+          migrate_secrets(@config) # secrets 收敛 + 渠道凭据引用解析（§5.3、#560）
           @provider_factory = wire_secret_factory(original_factory, resilient_providers)
           @bus = Bus::Bus.new
           @channels = Channels::Registry.new
