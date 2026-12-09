@@ -39,6 +39,8 @@ M7 侧的 tag 实际在 M7-W11 执行（M7.2-WP1 承载发版动作），M7.3 �
 
 **M8.4 开工闸与发版前置（2026-12-03 追加）**：M8.4-WP1 无本期前置；WP2 等 WP1；WP3 等 WP2；WP4 等 WP3。#144 增加 M8.4-WP4 为原生阻塞，与 M8.3-WP9 并列。硬约束：`command.exec` 默认关闭且不得注册进 `Tools.default_registry`；`allowed_commands` 精确白名单与 token 级 hardline 双闸缺一即 No-Go；`approval.mode` 非法值必须加载期拒绝并保旧配置；超时未杀进程树、输出未按 64 KiB 截断、或 shell 模式绕过二次开关，均判 No-Go。
 
+**M8.6 开工闸与发版前置（2026-12-10 追加）**：M8.6-WP1 无本期前置；WP2 等 WP1；WP3 等 WP2；WP4 等 WP3；WP5 等 WP4。#144 增加 M8.6-WP5 为原生阻塞，与 M8.3-WP9、M8.4-WP4 并列。硬约束：命令识别必须在 `schedule_input` 的 TUI 分支**之前**，TUI 用提交记录冻结的 `session_key`；未知命令回执不得写 transcript 或进批次；`elevated_allow_from` 空白名单必须全拒（fail-closed），不得出现只靠 hardline 的降格；`commands.enabled: false` 必须回到「全部按聊天处理」的现状语义。四类 e2e（TUI `/stop` 时序、email 引用不误触发、未授权审批拒绝、未知命令回执）未过，不得打 v0.6.0 tag；证据并入 `m8-gate.md`。
+
 **M8.3 开工闸与发版前置（2026-12-02 追加）**：M8.3-WP1 无前置；WP2 等 WP1；WP3/WP4 等 WP2；WP5 等 WP4；WP6 等 WP2/WP3/WP4/WP5；WP7 等 WP6；WP8 等 WP2/WP6/WP7；WP9 等 WP3–WP8。#144 增加 M8.3-WP9 为原生阻塞。MCP Client/Server 互操作、OAuth 2.1、进程树回收、热更新与三平台验收未过，不得打 v0.6.0 tag；证据并入 `m8-gate.md`。
 
 **开工闸逐子期对照表**（每个子期的开工条件都指名到具体门禁与证据，不留「依此类推」）：

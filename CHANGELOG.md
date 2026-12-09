@@ -8,6 +8,15 @@
 ### Documentation
 
 - **M7 门禁真机写→撤销 round-trip 证据（#90）**：自建 CalDAV（Radicale 3.9.3）跑通写→读回 200→整批撤销→读回 404→重复撤销幂等，transport 与 writer 两级留证；`m7-gate.md` 的 v0.5.0 判定改为「门禁条件在证据层面已满足、发版动作待 Maintainer」，并登记 #647（结果词不在 store 白名单）与 #649（Windows 反斜杠 URL）。(#648)
+
+- **#622 对话层斜杠命令集定稿并排入 M8.6**：Proposal #622 裁决 accepted-design 并挂 M8；
+  新增 `docs/design/proposals/chat-slash-commands.md`（状态 accepted，七项裁决结论回写）、
+  `docs/design/plan/wbs/m8-commandset.md`（M8.6 五包 5.5–8 pd 与 DAG）与期子卡 #651 / 工作包
+  #653–#657。同步 development-plan 规模表、WBS 总览、m8-channels 子期节、B.1 DAG、B.2 周排期、
+  B.3 门禁、覆盖矩阵 D.1.7 与 spec/14 路线图；M8 扩为 34 包 / 66.5–107.5 pd，
+  #144 增加 #657 为发版前置。裁决口径：未知命令显式回执、审批白名单 fail-closed、`/steer`
+  补单行回执、只保留 `/new`、别名首版不启用。(#658)
+
 - **M7 期级门禁证据与 v0.5.0 判定（#90）**：`docs/design/review/m7-gate.md` 补齐期级门禁节——调度四条在 `64c2d99`
   重测（`crystal spec` 1609 例 / ameba 494 文件 / release 构建 8,170,496 B；三条失败为本机 Windows 基线，CI 三平台全绿）、
   五个子期包验收全部 `CLOSED`、fail-closed 规格级实测（撤销允许清单外拒绝、HTTP 鉴权 fail-closed 等）、M7.0–M7.2
