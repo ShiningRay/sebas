@@ -7,6 +7,7 @@
 
 ### Documentation
 
+- **M7 门禁真机写→撤销 round-trip 证据（#90）**：自建 CalDAV（Radicale 3.9.3）跑通写→读回 200→整批撤销→读回 404→重复撤销幂等，transport 与 writer 两级留证；`m7-gate.md` 的 v0.5.0 判定改为「门禁条件在证据层面已满足、发版动作待 Maintainer」，并登记 #647（结果词不在 store 白名单）与 #649（Windows 反斜杠 URL）。(#648)
 - **M7 期级门禁证据与 v0.5.0 判定（#90）**：`docs/design/review/m7-gate.md` 补齐期级门禁节——调度四条在 `64c2d99`
   重测（`crystal spec` 1609 例 / ameba 494 文件 / release 构建 8,170,496 B；三条失败为本机 Windows 基线，CI 三平台全绿）、
   五个子期包验收全部 `CLOSED`、fail-closed 规格级实测（撤销允许清单外拒绝、HTTP 鉴权 fail-closed 等）、M7.0–M7.2
