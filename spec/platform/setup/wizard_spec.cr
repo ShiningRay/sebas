@@ -1,0 +1,84 @@
+# 行式问答（M4x-Setup-WP2，#558）。
+#
+# 覆盖契约 `interactive-setup.md` 的状态机与「退/取消/EOF」语义：
+# - 合法路径一次走完，`Answers` 与「同语义 answers.json」解析结果一致；
+# - 非法值在提问处重问，不进入下一轮；
+# - Review 选「重新填写」回到 Provider 步；
+# - `:cancel` 与 EOF 都取消，不产生配置；
+# - 秘密不回显（走隐藏输入后输出流里不出现明文）。
+require "spec"
+require "../../../src/platform/setup/ui"
+require "../../../src/platform/setup/wizard"
+
+private def setup_feed(lines : Array(String)) : IO::Memory
+  IO::Memory.new(lines.join("\n") + "\n")
+end
+
+private def setup_config_path : Path
+  ::Path[Dir.tempdir, "setup-wizard-#{Random.rand(1_000_000)}", "config.yaml"]
+end
+
+private def setup_dir : Path
+  ::Path[Dir.tempdir, "setup-wizard-#{Random.rand(1_000_000)}", "data"]
+end
+
+private def setup_run(feed : Array(String), output : IO::Memory) : Sebas::Platform::Setup::Answers
+  wizard = Sebas::Platform::Setup::Wizard.new(Sebas::Platform::Setup::Ui.new(setup_feed(feed), output), setup_config_path, setup_dir)
+  answers = wizard.run
+  raise "expected the wizard to finish" if answers.nil?
+  answers
+end
+
+describe Sebas::Platform::Setup::Wizard do
+  it "合法输入走完六步并得到可提交的 Answers" do
+    output = IO::Memory.new
+    answers = setup_run(["1", "2", "", "", "", "", "", ""], output)
+    answers.provider_id.should eq("deepseek")
+    answers.model.should eq("deepseek-chat")
+    answers.agent_id.should eq("main")
+    answers.channel.should eq("tui")
+    answers.peer.should eq("*")
+    answers.credential.should be_nil
+    # 与同语义 answers.json 解析结果一致（交互与文件两条入口同源）。
+    roundtrip = Sebas::Platform::Setup::Answers.parse(answers.to_json)
+    roundtrip.provider_id.should eq(answers.provider_id)
+    roundtrip.model.should eq(answers.model)
+    roundtrip.agent_id.should eq(answers.agent_id)
+    roundtrip.channel.should eq(answers.channel)
+    roundtrip.peer.should eq(answers.peer)
+  end
+
+  it "非法选项与非法标识符都在原处重问" do
+    output = IO::Memory.new
+    # provider 先给越界数字、agent 先给大写非法名，再给正确值。
+    answers = setup_run(["9", "1", "2", "", "BadId", "main", "", "", "", "", ""], output)
+    answers.agent_id.should eq("main")
+    output.to_s.should contain("请输入 1–5")
+  end
+
+  it "Review 选「重新填写」回到第一步并允许改模型" do
+    output = IO::Memory.new
+    feed = ["1", "2", "first-model", "", "", "", "", "2", "1", "2", "second-model", "", "", "", "", "1"]
+    answers = setup_run(feed, output)
+    answers.model.should eq("second-model")
+  end
+
+  it ":cancel 取消返回 nil" do
+    output = IO::Memory.new
+    ui = Sebas::Platform::Setup::Ui.new(setup_feed([":cancel"]), output)
+    Sebas::Platform::Setup::Wizard.new(ui, setup_config_path, setup_dir).run.should be_nil
+  end
+
+  it "EOF 取消返回 nil" do
+    output = IO::Memory.new
+    ui = Sebas::Platform::Setup::Ui.new(IO::Memory.new(""), output)
+    Sebas::Platform::Setup::Wizard.new(ui, setup_config_path, setup_dir).run.should be_nil
+  end
+
+  it "秘密不回显" do
+    output = IO::Memory.new
+    answers = setup_run(["1", "1", "sk-secret-value", "", "", "", "", "", ""], output)
+    answers.credential.should_not be_nil
+    output.to_s.should_not contain("sk-secret-value")
+  end
+end

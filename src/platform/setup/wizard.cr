@@ -1,0 +1,370 @@
+require "path"
+require "../config/schema"
+require "../keys/vault"
+require "../../routing/binding"
+require "./answers"
+require "./ui"
+
+# Detect → Provider → Model → Agent → Channel → Binding → Review 的行式向导
+# （M4x-Setup-WP2，#558；proposal §3）。
+#
+# 三条硬约束：
+# - 秘密只经 `Ui#ask_secret` 读到内存里的 `Secret`，不进草稿、不进摘要；
+# - 取消与 EOF 一律返回 nil，调用方据此不写任何正式文件（proposal §2/§6）；
+# - 问答只依赖 `Ui`，平台差异不在这里出现。
+class Sebas::Platform::Setup::Wizard
+  record ProviderChoice, id : String, base_url : String?, protocol : String, model : String
+
+  # 内置厂商的默认端点与建议模型：模型一律可改，不硬编码成不可更换项（§3.3）。
+  PROVIDERS = [
+    ProviderChoice.new("deepseek", "https://api.deepseek.com", "openai-compatible", "deepseek-chat"),
+    ProviderChoice.new("openai", "https://api.openai.com/v1", "openai-compatible", "gpt-4o-mini"),
+    ProviderChoice.new("openrouter", "https://openrouter.ai/api/v1", "openai-compatible", "openrouter/auto"),
+    ProviderChoice.new("anthropic", "https://api.anthropic.com", "anthropic", "claude-3-5-sonnet-20241022"),
+    ProviderChoice.new("custom", nil, "openai-compatible", ""),
+  ]
+
+  PROVIDER_LABELS = PROVIDERS.map do |choice|
+    endpoint = choice.base_url || "自定义端点（需填 ID 与 base_url）"
+    "#{choice.id.ljust(12)}#{endpoint}"
+  end
+
+  ID_PATTERN = /\A[a-z0-9][a-z0-9_-]{0,63}\z/
+
+  getter config_path : Path
+  getter data_dir : Path
+
+  @provider_id = "deepseek"
+  @protocol = "openai-compatible"
+  @base_url : String? = "https://api.deepseek.com"
+  @model = "deepseek-chat"
+  @agent_id = "main"
+  @display_name : String? = nil
+  @channel = "tui"
+  @peer = "*"
+  @credential : Secret? = nil
+  @vault : ::Sebas::Platform::Keys::EncryptedFileVault?
+
+  def initialize(@ui : Ui, @config_path : Path, @data_dir : Path,
+                 @existing : ::Sebas::Platform::Config::Config? = nil,
+                 @existing_error : String? = nil,
+                 @vault : ::Sebas::Platform::Keys::EncryptedFileVault? = nil)
+  end
+
+  # 返回完整答案；取消或 EOF 返回 nil。
+  def run : Answers?
+    return unless detect
+
+    step = 0
+    loop do
+      case ask_step(step)
+      when :cancel
+        @ui.puts "已取消：未写入任何正式文件。"
+        return
+      when :back
+        step = Math.max(step - 1, 0)
+      when :edit
+        step = 0
+      when :commit
+        return answers
+      else
+        step += 1
+      end
+    end
+  end
+
+  # 状态机的一步：把六个提问方法的分派与循环控制分开，
+  # 让 `run` 只承担「退/取消/前进」三种转移。
+  private def ask_step(step : Int32) : Symbol
+    case step
+    when 0 then ask_provider
+    when 1 then ask_model
+    when 2 then ask_agent
+    when 3 then ask_channel
+    when 4 then ask_binding
+    else        ask_review
+    end
+  end
+
+  # 现有配置的脱敏摘要与三条出路（§3.1）。无效配置不自动修复。
+  private def detect : Bool
+    if message = @existing_error
+      @ui.puts "现有配置无法加载（不会自动修复，也不会覆盖）："
+      message.each_line { |line| @ui.puts "  #{line}" }
+      @ui.puts
+      @ui.puts "只能另选路径（sebas setup --config <其它路径>）或退出。"
+      return false
+    end
+
+    config = @existing
+    if config.nil?
+      @ui.puts "未发现现有配置，将在 #{@config_path} 新建。"
+      return true
+    end
+
+    prefill(config)
+    @ui.puts "发现现有配置：#{@config_path}"
+    @ui.puts "  Providers  #{config.providers.keys.join(", ")}"
+    agents = config.agents.map { |id, agent| "#{id}(#{agent.model})" }
+    @ui.puts "  Agents     #{agents.join(", ")}"
+    @ui.puts "  Bindings   #{config.bindings.size}"
+    @ui.puts "以上仅为脱敏摘要；秘密不出现在摘要、日志或草稿中。"
+    choice = ask_index("如何处理现有配置？", ["复用并补充（默认）", "覆盖重建", "退出"], 0)
+    case choice
+    when :cancel then false
+    when 1
+      reset_defaults
+      true
+    when 2
+      false
+    else
+      true
+    end
+  end
+
+  private def prefill(config : ::Sebas::Platform::Config::Config) : Nil
+    if pair = config.providers.first?
+      @provider_id = pair[0]
+      @protocol = pair[1].protocol
+      @base_url = pair[1].base_url
+    end
+    if pair = config.agents.first?
+      @agent_id = pair[0]
+      @model = pair[1].model
+      @display_name = pair[1].display_name
+    end
+    if binding = config.bindings.find { |item| item.channel == "tui" }
+      @channel = "tui"
+      @peer = binding.peer || "*"
+      @agent_id = binding.agent
+    end
+  end
+
+  private def reset_defaults : Nil
+    choice = PROVIDERS.first
+    @provider_id = choice.id
+    @protocol = choice.protocol
+    @base_url = choice.base_url
+    @model = choice.model
+    @agent_id = "main"
+    @display_name = nil
+    @channel = "tui"
+    @peer = "*"
+    @credential = nil
+  end
+
+  private def ask_provider : Symbol
+    @ui.section("Provider")
+    index = ask_index("选择厂商（自定义用最后一项）", PROVIDER_LABELS, provider_index)
+    return index if index.is_a?(Symbol)
+
+    choice = PROVIDERS[index]
+    @provider_id = choice.id
+    @protocol = choice.protocol
+    @base_url = choice.base_url
+    @model = choice.model if @model.empty?
+
+    if choice.id == "custom"
+      result = ask_custom_endpoint
+      return result unless result == :ok
+    end
+
+    ask_credential
+  end
+
+  private def provider_index : Int32
+    PROVIDERS.index { |choice| choice.id == @provider_id } || 0
+  end
+
+  private def ask_custom_endpoint : Symbol
+    id = ask_identifier("provider ID（小写字母/数字/连字符）", @provider_id)
+    return id if id.is_a?(Symbol)
+
+    @provider_id = id
+    raw = @ui.ask("base_url", default: @base_url)
+    return :cancel if raw.nil?
+    if raw.empty?
+      @ui.puts "  自定义端点必须提供 base_url。"
+      return ask_custom_endpoint
+    end
+    @base_url = raw
+
+    choice = ask_index("protocol", ::Sebas::Platform::Setup::Answers::PROTOCOLS, 0)
+    return choice if choice.is_a?(Symbol)
+
+    @protocol = ::Sebas::Platform::Setup::Answers::PROTOCOLS[choice]
+    :ok
+  end
+
+  # 凭据：既有 vault 条目可复用；新输入走不回显；也可显式跳过（标未实测）。
+  private def ask_credential : Symbol
+    existing = @vault.try(&.get("provider", @provider_id, "api_key"))
+    options = ["输入新的 API key（不回显）"]
+    options << "使用已保存的凭据（provider/#{@provider_id}/api_key，不可查看）" if existing
+    options << "跳过（保存配置但不含凭据，本次标记未实测）"
+
+    index = ask_index("API key 来源", options, 0)
+    return index if index.is_a?(Symbol)
+
+    if index.zero?
+      key = @ui.ask_secret("API key")
+      return :cancel if key.nil?
+      if key.empty?
+        @ui.puts "  未输入内容，凭据跳过。"
+        @credential = nil
+      else
+        @credential = Secret.new(key)
+      end
+    elsif index == 1 && existing
+      @credential = Secret.new(existing)
+      @ui.puts "  将复用已保存的凭据（不读取、不打印）。"
+    else
+      @credential = nil
+      @ui.puts "  已跳过凭据：配置可加载，但调用模型会失败，摘要标记为未实测。"
+    end
+    :ok
+  end
+
+  private def ask_model : Symbol
+    @ui.section("Model")
+    raw = @ui.ask("model ID", default: @model.empty? ? nil : @model)
+    return :cancel if raw.nil?
+    if symbol = token(raw)
+      return symbol
+    end
+
+    if raw.empty?
+      @ui.puts "  model 不能为空。"
+      return ask_model
+    end
+    if raw.each_char.any? { |char| char.ord < 0x20 }
+      @ui.puts "  model 不能包含控制字符。"
+      return ask_model
+    end
+    @model = raw
+    :ok
+  end
+
+  private def ask_agent : Symbol
+    @ui.section("Agent")
+    id = ask_identifier("agent ID", @agent_id)
+    return id if id.is_a?(Symbol)
+    @agent_id = id
+
+    name = @ui.ask("显示名（可留空）", default: @display_name)
+    return :cancel if name.nil?
+    @display_name = name.empty? ? nil : name
+    :ok
+  end
+
+  private def ask_channel : Symbol
+    @ui.section("Channel")
+    options = [
+      "本地终端 TUI（无需外部账号，默认）",
+      "跳过渠道（只生成 provider + agent，不宣称可以对话）",
+    ]
+    index = ask_index("首个对话渠道", options, @channel == "tui" ? 0 : 1)
+    return index if index.is_a?(Symbol)
+
+    @channel = index.zero? ? "tui" : "skip"
+    :ok
+  end
+
+  private def ask_binding : Symbol
+    return :ok unless @channel == "tui"
+
+    @ui.section("Binding")
+    @ui.puts "本机所有 TUI peer 默认都路由到 #{@agent_id}；高级用户可改成只匹配某个 peer。"
+    peer = @ui.ask("peer（* 表示本机全部 peer）", default: @peer)
+    return :cancel if peer.nil?
+    @peer = peer.empty? ? "*" : peer
+
+    rule = ::Sebas::Routing::BindingRule.new("tui", "local", @peer, @agent_id)
+    resolved = ::Sebas::Routing::Table.resolve([rule], "tui", "local", "operator")
+    if resolved
+      @ui.puts "  预览：tui/local/operator -> #{resolved}"
+    else
+      @ui.puts "  警告：预览未命中，配置可能因绑定不合法被拒；请检查 peer 与 agent ID。"
+    end
+    :ok
+  end
+
+  private def ask_review : Symbol
+    @ui.section("Review")
+    built = answers
+    return :back if built.nil?
+
+    built.review_lines.each { |line| @ui.puts "  #{line}" }
+    @ui.puts "  Checks     schema passed; provider request not run"
+    @ui.puts
+    index = ask_index("确认保存？", ["保存并写入", "重新填写", "取消"], 0)
+    return index if index.is_a?(Symbol)
+
+    case index
+    when 0 then :commit
+    when 1 then :edit
+    else        :cancel
+    end
+  end
+
+  # 构造并校验答案；校验失败把逐条问题打出来并返回 nil（让用户回上一步改）。
+  private def answers : Answers?
+    built = Answers.new(
+      provider_id: @provider_id,
+      model: @model,
+      protocol: @protocol,
+      base_url: @base_url,
+      agent_id: @agent_id,
+      agent_display_name: @display_name,
+      data_dir: @data_dir.to_s,
+      channel: @channel,
+      peer: @peer,
+    )
+    if secret = @credential
+      built = built.with_credential(secret.reveal)
+    end
+    built
+  rescue ex : AnswerError
+    ex.problems.each { |problem| @ui.puts "  #{problem}" }
+    nil
+  end
+
+  # 编号选择：返回 0 基下标，或 `:back` / `:cancel` 控制词。
+  private def ask_index(question : String, options : Array(String), default : Int32) : Int32 | Symbol
+    options.each_with_index do |option, index|
+      @ui.puts "  #{index == default ? ">" : " "} #{index + 1}. #{option}"
+    end
+    raw = @ui.ask(question, default: (default + 1).to_s)
+    return :cancel if raw.nil?
+    if symbol = token(raw)
+      return symbol
+    end
+
+    if index = raw.to_i?
+      return index - 1 if index >= 1 && index <= options.size
+    end
+    @ui.puts "  请输入 1–#{options.size}（:back 返回上一步，:cancel 取消）。"
+    ask_index(question, options, default)
+  end
+
+  private def ask_identifier(question : String, default : String) : String | Symbol
+    loop do
+      raw = @ui.ask(question, default: default)
+      return :cancel if raw.nil?
+      if symbol = token(raw)
+        return symbol
+      end
+      return raw if raw.matches?(ID_PATTERN)
+
+      @ui.puts "  必须是小写字母/数字开头，只含小写字母、数字、连字符与下划线。"
+    end
+  end
+
+  private def token(raw : String) : Symbol?
+    case raw
+    when Ui::BACK   then :back
+    when Ui::CANCEL then :cancel
+    when Ui::EDIT   then :edit
+    end
+  end
+end

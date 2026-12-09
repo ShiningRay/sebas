@@ -7,6 +7,7 @@ require "../../agents/pool"
 require "../../admin/tui/app"
 require "../../routing/binding"
 require "./tui_bindings"
+require "./setup_command"
 
 module Sebas
   module Platform
@@ -34,6 +35,8 @@ module Sebas
           run_gateway(args[1..])
         when "tui"
           run_tui(args[1..])
+        when "setup"
+          SetupCommand.run_setup(args[1..])
         when "plugin"
           run_plugin(args[1..])
         when "crashwrite"
@@ -277,6 +280,7 @@ module Sebas
         puts "  sebas gateway [--config config.yaml] [--env-file PATH | --no-env-file]"
         puts "                                      Run the resident gateway (-c is an alias)"
         puts "  sebas tui [--config config.yaml] [--peer <peer>] [--agent <id>]  Open the conversational TUI"
+        puts "  sebas setup [--config config.yaml]  Interactive first-run wizard (needs a TTY)"
         puts "  sebas plugin <subcommand>           Plugin lifecycle (help: sebas plugin)"
         puts "  sebas crashwrite <store-path>       Crash-drill writer (test aid)"
         puts
