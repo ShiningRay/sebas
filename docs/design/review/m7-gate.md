@@ -62,7 +62,7 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 53**（均为历史
 | M7.3 六包 / M7.4 五包 / M7.5 五包 / M7.6 五包 / M7.8 六包 | 逐包 issue 全部 `CLOSED`（#429–#434、#443–#447、#451–#455、#480–#484、#580–#585）；各子期证据见本文件对应节 | ✅ |
 | fail-closed 实测 | `privacy_failure_spec.cr`：四类失败态 + `revoked` 不被遮蔽、连接器停用保留本地数据、HTTP 鉴权 fail-closed；`projection_revoke_spec.cr`：目标不在允许清单时 fail-closed | ✅（规格级实测，非真机） |
 | **真机写→撤销 round-trip** | **未执行**：E.1#11（专职可写 Sebas 日历账户）属用户侧动作，当前未就绪 | ❌ 未验证 |
-| **产品面标「实验/未验证」**（B.3 第 6 条配套） | **未满足**：`verification.cr` 只覆盖 M6 读路径的 provider 状态；M7 写/撤销批次（`src/admin/projection_admin.cr`）无验证标注 → #637 |
+| **产品面标「实验/未验证」**（B.3 第 6 条配套） | **未满足**：`verification.cr` 只覆盖 M6 读路径的 provider 状态；M7 写/撤销批次（`src/admin/projection_admin.cr`）无验证标注 | ❌ 未满足 → #637 |
 | 非目标拒绝口径（B.3 第 7 条） | 抽查 M7.1 投影实现：只写目标 Sebas 日历、按批次撤销、不接管外部对象所有权，未引入「全功能日历 / 默认全量双向 / 自动重排 / 红点代处理 / 送达当完成」（证据：`projection_revoke_spec.cr` 的「未知批次/允许清单外拒绝」与 `privacy_failure_spec.cr` 的隐私档） | ✅（抽查，非逐条审计） |
 | Go/No-Go 判据（B.3 专属五条） | M7 判据：整批撤销失败仍报全成功 / 投影写入无幂等键 / skill 自动写绕过审批 / 运行指标把缺失值显示为 0·泄露正文·错归 attempt / 网页工具默认暴露或绕过传输守卫——逐条对照：撤销部分失败如实报（`projection_revoke_spec.cr`）、幂等键有 spec、skill 写走审批（M7.4）、指标缺失显示 `n/a`（M7.5）、web 工具默认关闭且走传输守卫（M7.6） | ✅ 五条均未触发 |
 
