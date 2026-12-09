@@ -245,6 +245,24 @@
 - 真机段：账户（E.1#11）未就绪，本包以假 provider 回放覆盖幂等、部分失败与不确定态；
   真机「写→读回→撤销→读回为空」在 M7 门禁按未验证列示。
 
+### 9.11 CalDAV 条件写传输落地（#643）
+
+- 实现：`src/orchestration/calendar/caldav_transport.cr` 的 `CalDAVProjectionTransport`，
+  只经 `ProjectionTransport` 暴露给 `ProjectionWriter` / `ProjectionRevoker`；读适配器的只读
+  护栏（§2.1）不动。
+- 条件写：新建发 `If-None-Match: *`，更新发 `If-Match: <etag>`；服务端 412/409 折算
+  `conflicted`，绝不重发覆盖。撤销发 `DELETE` 带 `If-Match`：404/410 → `absent`（按已撤销
+  记账），412 → `conflicted` 并交回远端版本，其余 4xx/5xx → `failed` 带 `http_<code>`。
+- 远端版本：优先取响应 `ETag`，缺失时用返回体里的 `getetag` 兜底，仍缺失留 `nil`，由 writer
+  记 `unknown` 而不是编造版本。
+- 地址推导：成员带 `remote_ref` 时按它定位；新建在集合下派生稳定文件名（主体 + 幂等键摘要），
+  同一成员重放落在同一 UID。
+- 未接线（E 项）：`Admin::ProjectionAdmin` 目前仍以 `revoker: nil` 装配，因为配置树里没有
+  日历写目标（账户 / 集合 / 凭据引用）的声明面；`projections.revoke` 在装配前保持 503
+  `revoker_not_wired`。接线需要新增配置键与凭据读取，属下一张卡。
+- 证据等级：本卡提供 L1–L3（桩传输的行为断言），L4 真机段仍需可用日历账户跑
+  「写 → 读回 → 批量撤销 → 读回为空」。
+
 ### 9.10 撤销与管理面落地（M7.1-WP2 / #89）
 
 - 撤销端口：`src/orchestration/calendar/projection_revoke.cr` 的 `ProjectionRevoker` 与
