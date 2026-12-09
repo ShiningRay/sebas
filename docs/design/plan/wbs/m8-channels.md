@@ -148,6 +148,14 @@
 
 完整工作包、依赖与验收见 [m8-command.md](m8-command.md)。M8.4 含四包：配置面与 hardline 双闸、命令执行器与进程治理、审批接线与工具面装配、三平台验收与文档回写。
 
+## M8.5 进程视图与受控终止
+
+五包 8–12 pd 已建卡（期子卡 #586，子包 #587–#592），分册待 M8.5-WP6 回写。
+
+## M8.6 对话层斜杠命令集
+
+完整工作包、依赖与验收见 [m8-commandset.md](m8-commandset.md)。M8.6 含五包：命令注册表与统一入口、`/status`、配置与聊天内审批、`/new` 与引用剥离、e2e 与文档回写；契约 [chat-slash-commands.md](../../proposals/chat-slash-commands.md)，Proposal #622 已 accepted-design。
+
 - 估时：**24–40 pd**。
 - 依赖：M8.3-WP1 → WP2 → {WP3, WP4 → WP5} → WP6 → WP7 → WP8 → WP9。
 - 发版：M8.2-WP2（#144）增加 M8.3-WP9 为前置；MCP 验收未过不得打 v0.6.0 tag。
