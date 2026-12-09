@@ -6,6 +6,7 @@ require "../keys/vault"
 require "../keys/win_credential_manager"
 require "../supervisor/supervisor"
 require "./gateway_secrets"
+require "./gateway_channel_credentials"
 require "./gateway_telegram"
 require "./gateway_messengers"
 require "./topic_prefix"
@@ -77,6 +78,7 @@ module Sebas
         include GatewayHooks
         include GatewaySchedulingAdmin
         include GatewaySecrets
+        include GatewayChannelCredentials # 渠道凭据引用解析（M4x-Setup-WP4 #560）
         include GatewayCollaboration
         include GatewayReload
         include GatewayPlugins
@@ -129,6 +131,8 @@ module Sebas
           # 密钥时被旧值冒充。
           purge_placeholder_secrets
           migrate_secrets(@config) # secrets 收敛（M4.2-WP4 §5.3，包装见 GatewaySecrets）
+          # #560：把渠道凭据引用解析成真值（缺条目即抛，启动失败而不是半可用）
+          resolve_channel_credentials(@config)
           @provider_factory = wire_secret_factory(original_factory, resilient_providers)
           @bus = Bus::Bus.new
           @channels = Channels::Registry.new

@@ -26,6 +26,32 @@ module Sebas
         end
 
         # 组件重应用矩阵（§11.3）：数据类热换；账号增删=监督体启停；端口类标 restart
+        # #560：email 账号凭据轮换 = 重建适配器（适配器持有账号快照；只做增删会让
+        # 旧密码继续生效）。比较的是解析后的 credentials。
+        private def rotate_email_accounts(new_config : Config::Config) : Nil
+          old_email = old_email_config
+          return if old_email.nil?
+          new_email = new_config.channels.email
+          return if new_email.nil?
+
+          new_email.accounts.each do |account|
+            previous = old_email.accounts.find(&.id.==(account.id))
+            next if previous.nil?
+            next if previous.credentials == account.credentials && previous.platform == account.platform
+
+            @channels.remove("email", account.id)
+            @supervisor.remove_account(account.id)
+            adapter = Channels::Email::EmailChannelAdapter.new(account, @bus)
+            @channels.register(adapter)
+            @supervisor.register(adapter)
+          end
+        end
+
+        # apply_config 里 @config 仍是旧 root，这里显式取旧 email 通道（#560 轮换比较用）
+        private def old_email_config : Config::EmailChannel?
+          @config.channels.email
+        end
+
         private def apply_config(new_config : Config::Config) : Config::ApplyOutcome
           restart_required = [] of String
           degraded = [] of String
@@ -49,6 +75,10 @@ module Sebas
           snapshot = snapshot_secrets(new_config)
           begin
             migrate_secrets(new_config)
+            # #560：渠道凭据引用在新 root 上重新解析——vault 里轮换过的值于是
+            # 在本次重建适配器时生效；缺条目仍 fail-closed（回滚密钥快照后抛）。
+            reload_vault
+            resolve_channel_credentials(new_config)
             rebuilt_providers = new_config.agents.map do |name, agent|
               {name, @provider_factory.call(agent, nil)}
             end
@@ -75,6 +105,7 @@ module Sebas
             @supervisor.register(adapter)
           end
 
+          rotate_email_accounts(new_config)
           # Telegram 账号热换（M3-WP8 装配）：增删=监督体启停
           reapply_telegram_accounts(new_config)
 
