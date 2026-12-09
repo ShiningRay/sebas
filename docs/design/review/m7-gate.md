@@ -3,22 +3,29 @@
 > 环境：Windows 11 x64、Crystal 1.22.1 `23828b0a40` (2026-10-23) `x86_64-pc-windows-msvc`、
 > MSVC 14.44、sqlite3 3.45.1。本机无 `make`，下表四条以等价命令执行（命令列同时给出 `make` 目标名）。
 >
-> 本文件由 **M7.8-WP6（#585）建立**，当前只承载 **M7.8 TUI 渲染底座重构** 的子期验收证据
-> （六包 #580–#585）。M7 期级门禁（v0.5.0 发版闸，含 M7.0–M7.2 与 M7.3/M7.4/M7.5/M7.6 四子期）
-> 属期父卡 #93 与发版卡 #90，待其执行后在本文件补齐其余小节；**本文件不声称 M7 期门禁已通过**。
+> 本文件由 **M7.8-WP6（#585）建立**，现承载 **M7 期级门禁**与各子期验收证据：
+> M7.0–M7.2 投影与撤销、M7.3 六包（#429–#434）、M7.4 五包（#443–#447）、
+> M7.5 五包（#451–#455）、M7.6 五包（#480–#484）、M7.8 六包（#580–#585）。
+> 期级条件与 v0.5.0 判定见「M7 期级门禁」节。
 >
-> 最近一次全量复核：**2026-12-07，`77a5647`**（#584 合并之后）。
+> **当前判定：No-Go——待 E.1#11（专职可写 Sebas 日历账户，用户侧动作）跑真机写→撤销 round-trip。**
+>
+> 最近一次全量复核：**2026-12-09，`64c2d99`**。
 
 ## 门禁调度四条
 
-| 命令 | 本机等价命令 | 结果（2026-12-07，`77a5647`） |
+| 命令 | 本机等价命令 | 结果（2026-12-09，`64c2d99`） |
 | --- | --- | --- |
 | `make format-check` | `crystal tool format --check` | 通过（exit 0，无输出） |
-| `make spec` | `crystal spec` | `1164 examples, 0 failures, 0 errors, 10 pending`（1:45） |
-| `make lint` | `./bin/ameba` | `377 inspected, 0 failures` |
-| `make release` | `crystal build --release -o bin/sebas src/main.cr` | 成功（`bin/sebas.exe` 16,568,916 B，exit 0） |
+| `make spec` | `crystal spec` | `1609 examples, 1 failures, 2 errors, 11 pending`（2:05）——3 条失败是本机 Windows 基线，见下注 |
+| `make lint` | `./bin/ameba` | `494 inspected, 0 failures` |
+| `make release` | `crystal build --release -o bin/sebas src/main.cr` | 成功（`bin/sebas.exe` 8,170,496 B，exit 0） |
 
-- 10 条 pending 是既有口径（L4 真机用例在无凭据时跳过），不是本次新增。
+- 11 条 pending 是既有口径（L4 真机用例在无凭据时跳过），不是本次新增。
+- 3 条失败在 main 上可复现，与本文件任何子期无关：`spec/plugins/runner_wp5_spec.cr:37`
+  （进程树清理超时）、`spec/plugins/plugin_lifecycle_spec.cr:216`/`:360`（Windows symlink 权限）。
+  **三平台必检以 CI 为准**：`64c2d99` 的 `spec / ubuntu-latest`、`spec / macos-latest`、
+  `spec / windows-latest`、`ameba`、`verify`、`docs` 全绿。
 - `./bin/ameba` 前须 `mkdir -p bin`：worktree 首次构建不带 `bin/`，直接 `crystal build -o bin/ameba`
   会以 `ld.exe: cannot open output file ...bin\ameba.exe: No such file or directory` 失败。
 - 三平台必检以 CI 为准（PR #596 / #597 / #598 / #600 / #601 与 #585 自身的
@@ -27,8 +34,44 @@
   崩溃，与 main 上的既有签名一致，归因 #367（上游 IOCP 缺陷），`--failed` 重跑即恢复；
   **不作为本子期的失败归因**，也不据此豁免任何包。
 
-docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 50**（均为历史存档长行存量；
+docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 53**（均为历史存档长行存量；
 其中 `docs/design/spec/14-roadmap.md:54` 的 613 列长行为既有，本次未加剧）。
+
+## M7 期级门禁：条件与判定
+
+> 条件来源：[m7-projection.md](../plan/wbs/m7-projection.md) 期门禁行、[gates.md](../plan/schedule/gates.md) B.3。
+> 判定日期 2026-12-09，main `64c2d99`。
+
+| 条件 | 证据 | 结论 |
+| --- | --- | --- |
+| 调度四条全绿 | 见上「门禁调度四条」；三平台 CI 在 `64c2d99` 全绿 | ✅ |
+| M7.3 六包 / M7.4 五包 / M7.5 五包 / M7.6 五包 / M7.8 六包 | 逐包 issue 全部 `CLOSED`（#429–#434、#443–#447、#451–#455、#480–#484、#580–#585）；各子期证据见本文件对应节 | ✅ |
+| fail-closed 实测 | `privacy_failure_spec.cr`：四类失败态 + `revoked` 不被遮蔽、连接器停用保留本地数据、HTTP 鉴权 fail-closed；`projection_revoke_spec.cr`：目标不在允许清单时 fail-closed | ✅（规格级实测，非真机） |
+| **真机写→撤销 round-trip** | **未执行**：E.1#11（专职可写 Sebas 日历账户）属用户侧动作，当前未就绪 | ❌ 未验证 |
+
+### v0.5.0 发版判定：No-Go（唯一阻塞 E.1#11）
+
+按 B.3 第 6 条，provider 没有真机 round-trip 证据时只能记「回放就绪」并在产品面标「实验/未验证」，
+**未实测越界当已测即 No-Go**；m7-projection 期门禁行同口径（未就绪 → 不发 v0.5.0）。
+
+- 当前状态：**回放就绪**（下表 36 例全绿），**真机段未验证**。
+- 解除条件（唯一）：E.1#11 就绪后跑一轮「写 → 读回 → 整批撤销 → 读回为空」，把命令输出与真机小节补进本节；
+  随后由 Maintainer 触发发版（`workflow_dispatch` minor），tag 与 Release 产物核验另记。
+- 发版说明（Release notes）同样随发版补齐，须列明**「不做全字段/全对象双向同步」**这条边界（验收项之一）。
+- 不做的事：不把回放当实测，不因「其余条件全绿」宣布发版就绪。
+
+### M7.0–M7.2 投影与撤销：回放就绪证据
+
+| 用例 | 覆盖 | 结果 |
+| --- | --- | --- |
+| `spec/orchestration/calendar/projection_spec.cr` | 写路径、幂等键、批次身份、审计字段 | 12 例全绿 |
+| `spec/orchestration/calendar/projection_revoke_spec.cr` | 整批撤销：部分失败如实报 4 成 1 败、版本冲突不覆盖手工修改、未写成 `skipped`、远端已无 `already_absent`、开关关闭零远端请求、重复撤销幂等、未知批次/空发起人拒绝、允许清单外 fail-closed | 8 例全绿 |
+| `spec/orchestration/calendar/revaluation_spec.cr` | 变化驱动重估 | 6 例全绿 |
+| `spec/orchestration/calendar/privacy_failure_spec.cr` | 隐私四态 + `revoked`、连接器停用保留本地与历史、HTTP 鉴权 fail-closed、provider 验证状态在产品面标注（experimental vs L4） | 5 例全绿 |
+| `spec/admin/projection_admin_spec.cr` | 管理面：批次列表、撤销入口、审计可见 | 5 例全绿 |
+
+注：`privacy_failure_spec.cr` 单文件跑会因既有 require 组织问题缺 `Sessions::Lifecycle::Store`，
+需与 `spec/sebas_spec.cr` 同跑（11 例全绿）；全量套件内正常。这是既有的 spec 组织问题，不在本卡范围。
 
 ## M7.8 六包验收
 
