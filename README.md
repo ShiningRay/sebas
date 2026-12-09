@@ -90,28 +90,49 @@ Windows. Download the archive for your platform, extract it, and run `sebas`.
 
 ## Quick start
 
+The guided path is the default: it writes a working config, collects the provider key
+through a masked prompt, and never starts a daemon by itself.
+
 ```sh
-# 1. Copy and edit the example configuration, and give the agent a persona file
-#    (the loader rejects a dangling agents.<name>.persona_file)
+# 1. Build once (or download the release archive above)
+shards install && crystal build src/main.cr -o bin/sebas
+
+# 2. Answer the wizard: provider -> model -> agent -> channel -> binding -> review.
+#    Needs a TTY; an existing config is detected and reused.
+./bin/sebas setup --config config.yaml
+
+# 3. Start the resident gateway in one terminal...
+./bin/sebas gateway --config config.yaml
+
+# 4. ...and open the TUI in another one
+./bin/sebas tui
+```
+
+The wizard prints these exact commands when it finishes. It only writes `config.yaml`,
+the persona file and the vault entry — it does not start the gateway, open public ports
+or install a service. It also does not call the provider, so a green wizard does not
+prove the key works: the first real turn does.
+
+Scripted and manual paths stay available:
+
+```sh
+# Same semantics as the wizard, answers from a file (CI / provisioning).
+# Secrets must not be in this file: they come from the vault or the environment.
+./bin/sebas setup --config config.yaml --non-interactive --input answers.json
+```
+
+```sh
+# Hand-written YAML: copy the example, then provide the persona file and secrets.
 cp examples/config.example.yaml config.yaml
 mkdir -p agents/main && printf '# main\n\nYou are my personal assistant.\n' > agents/main/SOUL.md
-
-# 2. Export the values referenced by ${...} in the config, or put them in <home>/.env
-#    (loaded automatically at startup; hot-reloaded together with config.yaml).
-#    When <home>/.env does not exist, the .env next to the config file is used.
-#    Process environment wins over .env; --env-file PATH overrides the location,
-#    --no-env-file disables it. Unresolved references refuse startup.
 export MAIL_USER=you@example.com
 export MAIL_PASSWORD=...
 export LLM_API_KEY=...
-
-# 3. Run the resident gateway (-c is an alias for --config)
-#    Logs go to stderr; a rejected config exits 1 with the reason on stderr.
 ./bin/sebas gateway --config config.yaml
-
-# Inspect the CLI surface
-./bin/sebas --help
 ```
+
+Process environment wins over `<home>/.env`; `--env-file PATH` overrides the location and
+`--no-env-file` disables it. Unresolved references refuse startup.
 
 The gateway:
 
