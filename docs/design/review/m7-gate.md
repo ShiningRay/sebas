@@ -8,7 +8,10 @@
 > M7.5 五包（#451–#455）、M7.6 五包（#480–#484）、M7.8 六包（#580–#585）。
 > 期级条件与 v0.5.0 判定见「M7 期级门禁」节。
 >
-> **当前判定：No-Go——唯一阻塞是 E.1#11（专职可写 Sebas 日历账户，用户侧动作）：真机写→撤销 round-trip 未跑。#637（写路径「实验/未验证」标注）已于 2026-12-09 修复。**
+> **当前判定：门禁条件已满足，v0.5.0 可发（发版动作待 Maintainer）。** 真机写→撤销 round-trip 已于 2026-12-09
+> 用自建 CalDAV（Radicale 3.9.3）跑通，证据见「真机写→撤销 round-trip」节；#637（写路径「实验/未验证」标注）
+> 已于同日修复。真机探查新发现一个缺陷 **#647**（delete 成员的结果词不在 store 白名单），已登记，是否作为发版
+> 前置由 Maintainer 裁决。
 >
 > 最近一次全量复核：**2026-12-09，`64c2d99`**。
 
@@ -46,8 +49,8 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 53**（均为历史
 | # | 条目 | 结论 |
 | --- | --- | --- |
 | 1 | M7.0 投影/撤销批次契约定稿（#87） | ✅ 契约合入（纯文档包，以评审通过替代命令门禁） |
-| 2 | M7.1 独立 Sebas 日历写路径 + 整体启停、批次撤销/审计/管理面（#88/#89） | ✅ 回放就绪（36 例）；**真机段未验证**（E.1#11） |
-| 3 | M7.2 门禁与 v0.5.0 发版（#90） | ⚠️ 门禁证据已交（本文件）；**发版 No-Go**，见下节 |
+| 2 | M7.1 独立 Sebas 日历写路径 + 整体启停、批次撤销/审计/管理面（#88/#89） | ✅ 回放就绪（36 例）+ **真机 round-trip 通过**（自建 CalDAV，2026-12-09） |
+| 3 | M7.2 门禁与 v0.5.0 发版（#90） | ✅ 门禁证据齐全（本文件）；发版动作待 Maintainer 触发，见下节 |
 | 4 | M7.3 六包（#429–#434）/ M7.4 五包（#443–#447）/ M7.5 五包（#451–#455）/ M7.6 五包（#480–#484） | ✅ 逐包 `CLOSED`，各子期证据见本文件对应节 |
 | 5 | M7.8 渲染底座六包（#580–#585） | ✅ 逐包 `CLOSED`，证据见「M7.8 六包验收」节 |
 
@@ -61,28 +64,66 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 53**（均为历史
 | 调度四条全绿 | 见上「门禁调度四条」；本机 `crystal spec` 有 3 条 Windows 基线失败（与 main 一致），三平台 CI 在 `64c2d99` 全绿 | ✅（以 CI 为准） |
 | M7.3 六包 / M7.4 五包 / M7.5 五包 / M7.6 五包 / M7.8 六包 | 逐包 issue 全部 `CLOSED`（#429–#434、#443–#447、#451–#455、#480–#484、#580–#585）；各子期证据见本文件对应节 | ✅ |
 | fail-closed 实测 | `privacy_failure_spec.cr`：四类失败态 + `revoked` 不被遮蔽、连接器停用保留本地数据、HTTP 鉴权 fail-closed；`projection_revoke_spec.cr`：目标不在允许清单时 fail-closed | ✅（规格级实测，非真机） |
-| **真机写→撤销 round-trip** | **未执行**：E.1#11（专职可写 Sebas 日历账户）属用户侧动作，当前未就绪 | ❌ 未验证 |
+| **真机写→撤销 round-trip** | 2026-12-09 用自建 CalDAV（Radicale 3.9.3，`auth=htpasswd` / `rights=owner_only`）跑通：写入 `created`+ETag → 读回 200 → 整批撤销 `revoked`（1 条、0 失败）→ 读回 404 → 重复撤销幂等。详见「真机写→撤销 round-trip」节 | ✅ 通过 |
 | **产品面标「实验/未验证」**（B.3 第 6 条配套） | **已满足**：`verification.cr` 的 `write_annotation` 与读路径共用三值口径；`projections.list`/`projections.revoke` 输出 `verification{status,label,experimental}`，TUI Commitments Tab 顶部展示「⚠ 投影写入：实验/未验证」；spec `projection_admin_spec.cr` 断言 caldav 批次的 `experimental=true`，microsoft 批次 `verified_l4` | ✅ 已满足（#637） |
 | 非目标拒绝口径（B.3 第 7 条） | 抽查 M7.1 投影实现：只写目标 Sebas 日历、按批次撤销、不接管外部对象所有权，未引入「全功能日历 / 默认全量双向 / 自动重排 / 红点代处理 / 送达当完成」（证据：`projection_revoke_spec.cr` 的「未知批次/允许清单外拒绝」与 `privacy_failure_spec.cr` 的隐私档） | ✅（抽查，非逐条审计） |
 | Go/No-Go 判据（B.3 专属五条） | M7 判据：整批撤销失败仍报全成功 / 投影写入无幂等键 / skill 自动写绕过审批 / 运行指标把缺失值显示为 0·泄露正文·错归 attempt / 网页工具默认暴露或绕过传输守卫——逐条对照：撤销部分失败如实报（`projection_revoke_spec.cr`）、幂等键有 spec、skill 写走审批（M7.4）、指标缺失显示 `n/a`（M7.5）、web 工具默认关闭且走传输守卫（M7.6） | ✅ 五条均未触发 |
 
-### v0.5.0 发版判定：No-Go（唯一阻塞：E.1#11 真机段）
+### v0.5.0 发版判定：条件已满足（发版动作待 Maintainer）
 
-按 B.3 第 6 条，provider 没有真机 round-trip 证据时只能记「回放就绪」并在产品面标「实验/未验证」，
-**未实测越界当已测即 No-Go**；m7-projection 期门禁行同口径（未就绪 → 不发 v0.5.0）。
+按 B.3 第 6 条，provider 没有真机 round-trip 证据时只能记「回放就绪」；本轮已补上真机证据（见下一节），
+因此该条不再阻塞。
 
-- 当前状态：**回放就绪**（下表 36 例全绿），**真机段未验证**。
+- 当前状态：**回放就绪（36 例）+ 真机 round-trip 通过**。
 - B.3 第 6 条要求的三件配套：①风险登记 —— **已做**（[spec/15-risks.md](../spec/15-risks.md) 第 21 条）；
   ②产品面标「实验/未验证」—— **已做**：`src/orchestration/calendar/verification.cr` 的三值状态经
   `write_annotation` 覆盖到写路径，`projections.list` / `projections.revoke` 输出 `verification{status,label,experimental}`，
   TUI Commitments Tab 在批次未验证时显示「⚠ 投影写入：实验/未验证」；未知 provider 一律按未验证处理（#637）；
-  ③「未实测越界当已测即 No-Go」—— 本文件按此执行。
-- 因此 No-Go 只剩**一个阻塞**：真机 round-trip 缺失（E.1#11）。它不是文档待办，而是用户侧前置未就绪。
-- 解除条件①：E.1#11 就绪后跑一轮「写 → 读回 → 整批撤销 → 读回为空」，把命令输出与真机小节补进本节；
-  随后由 Maintainer 触发发版（`workflow_dispatch` minor），tag 与 Release 产物核验另记。
-- 解除条件②（已于 2026-12-09 满足）：写路径的投影/撤销结果在产品面带「实验/未验证」标注（#637）。
-- 发版说明（Release notes）同样随发版补齐，须列明**「不做全字段/全对象双向同步」**这条边界（验收项之一）。
-- 不做的事：不把回放当实测，不因「其余条件全绿」宣布发版就绪。
+  ③「未实测越界当已测即 No-Go」—— 本文件按此执行，真机证据已落。
+- 剩余动作只有**发版本身**：Maintainer 在 Actions 走 `workflow_dispatch`（minor），tag 与 Release 产物核验另记。
+- 发版说明（Release notes）随发版补齐，须列明**「不做全字段/全对象双向同步」**这条边界（验收项之一）。
+- **待 Maintainer 裁决的已知缺陷**：真机探查出 **#647**——CalDAV transport 产出的 `delete` 成员结果词
+  （`deleted` / `absent`）与冲突结果（`conflicted`）不在 `projection_members.result` 的 CHECK 白名单，
+  落库抛异常后被宽 rescue 掩成 `unknown`/`transport_error`。影响面：**带删除成员的投影批次在真机上必坏**
+  （create/update 与整批撤销路径不受影响，已实测通过）。建议作为发版前置修掉；若按「已知限制」登记，
+  发版说明里必须写明。
+- 不做的事：不把回放当实测，也不因「条件满足」代替 Maintainer 的发版决定。
+- **待同步的一处旧表述**：[spec/15-risks.md](../spec/15-risks.md) 第 21 条仍写「不得据此发 v0.5.0」——该结论已被
+  本节的真机证据解除。本卡 scope 只含本文件，故未就地修改；下次触碰 15-risks 时应把该条改为「真机段已补，见 m7-gate」。
+
+### 真机写→撤销 round-trip（自建 CalDAV / Radicale，2026-12-09）
+
+**环境**：Radicale 3.9.3（pip `--target` 安装，DSH 自带 Python 3.12），`auth=htpasswd`、`rights=owner_only`、
+filesystem storage，监听 `127.0.0.1:5232`；`MKCALENDAR /sebas/calendar/` 返回 `201`。
+Maintainer 裁决「自建 CalDAV 算 E.1#11」后执行，被测代码为 main `77a337c`。
+
+两级探针（脚本不进仓库，放在 `.sebas-agent/probe/`）：
+
+| 层级 | 步骤 | 实测结果 |
+| --- | --- | --- |
+| transport | `CalDAVProjectionTransport#write`（create） | `result=created`，返回 `remote_ref` 与真实 ETag |
+| transport | 直接 GET 该 `remote_ref` | `200`，正文含提交的摘要 |
+| transport | `#revoke(remote_ref, etag)`（DELETE + `If-Match`） | `result=revoked` |
+| transport | 再次 GET | `404` |
+| writer | `ProjectionWriter#write`（1 成员批次） | `batch=committed`、`member=created` |
+| writer | GET 读回 | `200`，含摘要 |
+| writer | `ProjectionRevoker#revoke(batch, "maintainer")` | `status=revoked`、revoked=1、failures=0 |
+| writer | 读回为空 | `404` |
+| writer | 重复撤销（幂等） | 仍 `revoked`，未产生第二次远端删除 |
+
+writer 级关键输出：
+
+```
+batch=b94407259705c7aa56ea47ec2edf8e363d9f008a status=committed committed=true
+member=created ref=/sebas/calendar/wp4-1796830716-0f5a0e-3dc0b0492e6f.ics etag="254d92c2..."
+GET .../wp4-1796830716-0f5a0e-3dc0b0492e6f.ics -> 200   含摘要: true
+status=revoked revoked_count=1 failures=0
+GET .../wp4-1796830716-0f5a0e-3dc0b0492e6f.ics -> 404 (期望 404)
+重复撤销: status=revoked revoked_count=1
+```
+
+**这轮的对照价值**：同一批次用假 transport 在 spec 里全绿，真机上却暴露了 #647——结果词落库这条路径
+只有真服务器会走到。这也说明「回放就该当已测」确实不能替代真机段。
 
 ### M7.0–M7.2 投影与撤销：回放就绪证据
 
