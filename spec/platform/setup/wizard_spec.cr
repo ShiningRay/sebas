@@ -7,6 +7,7 @@
 # - `:cancel` 与 EOF 都取消，不产生配置；
 # - 秘密不回显（走隐藏输入后输出流里不出现明文）。
 require "spec"
+require "../../../src/platform/config/loader"
 require "../../../src/platform/setup/ui"
 require "../../../src/platform/setup/wizard"
 
@@ -73,6 +74,50 @@ describe Sebas::Platform::Setup::Wizard do
     output = IO::Memory.new
     ui = Sebas::Platform::Setup::Ui.new(IO::Memory.new(""), output)
     Sebas::Platform::Setup::Wizard.new(ui, setup_config_path, setup_dir).run.should be_nil
+  end
+
+  it "已有配置时给脱敏摘要，选「退出」不产生答案" do
+    existing = Sebas::Platform::Config::Loader.from_content(<<-YAML)
+      providers:
+        deepseek:
+          api_key: sk-live-should-not-print
+          protocol: openai-compatible
+          base_url: https://api.deepseek.com
+      agents:
+        main:
+          provider: deepseek
+          model: deepseek-chat
+      YAML
+    output = IO::Memory.new
+    ui = Sebas::Platform::Setup::Ui.new(setup_feed(["3"]), output)
+    wizard = Sebas::Platform::Setup::Wizard.new(ui, setup_config_path, setup_dir, existing: existing)
+    wizard.run.should be_nil
+    text = output.to_s
+    text.should contain("发现现有配置")
+    text.should contain("Providers  deepseek")
+    text.should contain("Agents     main(deepseek-chat)")
+    text.should_not contain("sk-live-should-not-print")
+  end
+
+  it "已有配置时「复用并补充」沿用旧值作为默认" do
+    existing = Sebas::Platform::Config::Loader.from_content(<<-YAML)
+      providers:
+        deepseek:
+          api_key: sk-live-should-not-print
+          protocol: openai-compatible
+      agents:
+        main:
+          provider: deepseek
+          model: deepseek-chat
+      YAML
+    output = IO::Memory.new
+    feed = ["1", "1", "2", "", "", "", "", "", ""]
+    ui = Sebas::Platform::Setup::Ui.new(setup_feed(feed), output)
+    wizard = Sebas::Platform::Setup::Wizard.new(ui, setup_config_path, setup_dir, existing: existing)
+    answers = wizard.run
+    raise "expected the wizard to finish" if answers.nil?
+    answers.provider_id.should eq("deepseek")
+    answers.model.should eq("deepseek-chat")
   end
 
   it "秘密不回显" do
