@@ -107,7 +107,8 @@ module Sebas
           if (credential = session.vault.get("provider", answers.provider_id, "api_key")) &&
              answers.credential.nil?
             answers = answers.with_credential(credential)
-            stdout.puts "已从 vault 关联凭据：provider/#{answers.provider_id}/api_key（不可查看）"
+            # 只说明「沿用了既有条目」，不打印条目路径与值（避免把凭据坐标写进日志/终端）。
+            stdout.puts "已沿用既有 vault 条目：provider #{answers.provider_id}（值不可查看）"
           end
           commit(session, answers, config_path, stdout)
         end
