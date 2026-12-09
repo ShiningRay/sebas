@@ -290,3 +290,26 @@
   的响应一并输出。未知 provider 一律按 `experimental_unverified` 处理——没有 L4 真机证据
   就不得在产品面读成「已与真实服务互通」。TUI Commitments Tab 在批次未验证时于列表标题下
   显示「⚠ 投影写入：实验/未验证」，批次全部验证后该行消失。
+
+## 9.12 写目标配置面与 gateway 装配（#645 落地注，2026-12-09）
+
+真机 CalDAV 写/读/撤销已在 E.1#11 的机械段通过（证据见 #90 评论），本节把「传得到」补成
+「配得上」：配置面声明往哪写，gateway 启动时装配，缺件即 fail-closed。
+
+- 配置面：`calendar.projection`，`enabled`（默认 `false`）+ `targets[]`。目标字段
+  `account` / `provider`（目前只支持 `caldav`）/ `base_url`（必须 `https://`）/ `collection`
+  （集合路径，必须以 `/` 开头）/ `username`（可选）/ `credential`（vault 键名，默认 `password`）。
+  加载期校验：启用但无目标、provider 不符、非 https、集合路径不合法、同 `account/collection`
+  重复，一律 `ValidationError` 拒启。
+- 凭据不进配置文件：`credential` 只是 vault 指针，gateway 装配时用
+  `Keys::Vault#get("calendar", account, name)` 解析；`username` 缺省也走 vault 的 `username` 条目。
+  缺凭据的目标记错误并跳过，全部缺失则不装配（`projection_writer` 为 nil、
+  `projections.revoke` 维持 503）——宁可不装配，也不发半可信的写请求。
+- 多目标：`MultiTargetTransport` 按 `ProjectionTarget#key`（provider/account/collection 三元组）
+  分派到各自的 `CalDAVProjectionTransport`；未登记目标抛 `unknown_target`，不回落、不猜测。
+  `ProjectionWriter` 与 `ProjectionRevoker` 仍是单传输接口，批次幂等键与失败语义不变。
+- 装配面：`Gateway#projection_writer`（批次事务入口）与 `Gateway#projection_admin`
+  （含真实撤销器）；`ProjectionAdmin` 不再以 `revoker: nil` 装配，未知批次返回 404 而非 503。
+- 未落地（E 项）：① 管理面尚无批次写入命令，写端口由调用方持 `ProjectionWriter` 发起；
+  ② `partial_failure` 与 412 `conflicted` 仍只在假 provider 上验证过，真机路径待 E.1#11 收口；
+  ③ `CHANGELOG.md` 已超 400 行闸（453 行），本包未写条目，待独立清理卡。

@@ -34,9 +34,92 @@ module Sebas
         # web 面（M7.6-WP1 #481）：值对象定义在 src/tools/web/config.cr，
         # 本处只挂引用——工具面不得反向依赖平台配置层。
         getter web : ::Sebas::Tools::Web::Config = ::Sebas::Tools::Web::Config.new
+        # 日历写目标（M7 #645）：只声明「往哪写」，读适配器口径仍走各自渠道配置。
+        getter calendar : CalendarConfig = CalendarConfig.new
 
         # 热更新整根替换需要可空构造（CURRENT 初始占位）
         def initialize
+        end
+      end
+
+      # 日历写目标配置（M7 #645）。
+      #
+      # 契约：docs/design/proposals/calendar-adapter-contract.md §9.8（写端口以批次身份为前提）
+      # 与 §9.1（目标三元组 provider/account/collection）。凭据**不进配置文件**：这里只登记
+      # vault 键名，由 gateway 装配时用 Keys::Vault#get 解析，缺失即 fail-closed 不装配。
+      class CalendarConfig
+        include YAML::Serializable
+        getter projection : ProjectionConfig = ProjectionConfig.new
+
+        def initialize
+        end
+
+        def validate_projection! : Nil
+          projection.validate!
+        end
+      end
+
+      class ProjectionConfig
+        include YAML::Serializable
+        getter? enabled : Bool = false
+        getter targets : Array(ProjectionTargetConfig) = [] of ProjectionTargetConfig
+
+        def initialize
+        end
+
+        # 启用即要求至少一个目标；未启用时允许留空（默认配置不启用写端口）
+        def validate! : Nil
+          return unless enabled?
+          raise ValidationError.new(["calendar.projection.enabled 为 true 但没有声明 targets"]) if targets.empty?
+
+          seen = Set(String).new
+          targets.each do |target|
+            target.validate!
+            key = "#{target.account}/#{target.collection}"
+            raise ValidationError.new(["calendar.projection.targets 重复：#{key}"]) if seen.includes?(key)
+
+            seen << key
+          end
+        end
+      end
+
+      class ProjectionTargetConfig
+        include YAML::Serializable
+        getter account : String
+        getter provider : String = "caldav"
+        getter base_url : String
+        getter collection : String
+        getter username : String?
+        # 凭据指针（vault 内的 name，如 password / app_password）；缺省 password
+        getter credential : String?
+
+        # 空构造供 YAML::Serializable 使用；必填项由 validate! 在加载期拒绝空值
+        def initialize
+          @account = ""
+          @base_url = ""
+          @collection = "/"
+        end
+
+        def credential_name : String
+          credential || "password"
+        end
+
+        # 投影三元组的 collection_id（§9.1 不按名称匹配，集合路径即身份）
+        def collection_id : String
+          collection
+        end
+
+        def validate! : Nil
+          raise ValidationError.new(["calendar.projection.targets[].account 不能为空"]) if account.strip.empty?
+          unless provider == "caldav"
+            raise ValidationError.new(["calendar.projection.targets[].provider 目前只支持 caldav：#{provider}"])
+          end
+          unless base_url.starts_with?("https://")
+            raise ValidationError.new(["calendar.projection.targets[].base_url 必须是 https://：#{base_url}"])
+          end
+          return if collection.starts_with?("/")
+
+          raise ValidationError.new(["calendar.projection.targets[].collection 必须以 / 开头：#{collection}"])
         end
       end
 

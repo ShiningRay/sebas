@@ -48,6 +48,12 @@ module Sebas
           expanded, missing = expand_env_vars_with_missing(raw, env_lookup)
           config = Config.from_yaml(expanded)
           errors = validate(config, config_dir)
+          # 日历写目标（M7 #645）：启用即要求目标完整；未启用时整段留空也必须无害
+          begin
+            config.calendar.validate_projection!
+          rescue ex : ValidationError
+            errors.concat(ex.errors)
+          end
           # 未展开的占位符守卫（2026-12-06）：缺环境变量时原样保留是既有语义，
           # 但把 `${LLM_API_KEY}` 当密钥发出去只会得到 401，且会被 vault 迁移
           # 永久存成密文。这里 fail-closed 并在错误里点名变量，值不打印。
