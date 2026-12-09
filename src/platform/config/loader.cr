@@ -2,6 +2,7 @@ require "yaml"
 require "../../log"
 require "../../providers/providers" # validate_providers 查规格表（缺省 base_url 回退合法性）
 require "./schema"
+require "../keys/credential_ref"
 require "./duration"
 require "../../sessions/scheduling/policy"
 
@@ -328,17 +329,46 @@ module Sebas
               tag = "channels.{{ ct.id }}.accounts[#{i}]"
               errors << "#{tag}.id must not be empty" if account.id.strip.empty?
               errors << "#{tag}.id '#{account.id}' duplicates an earlier account id" unless seen.add?(account.id)
+              validate_credential_refs("{{ ct.id }}", account.id, account.credential_refs, tag, errors)
               validate_{{ ct.id }}_account(account, tag, errors)
             end
           {% end %}
+        end
+
+        # 渠道凭据引用校验（M4x-Setup-WP4 #560）：格式、三段齐全、且必须指向
+        # **当前账号自己**的条目——指到别的渠道/账号是配置错误，直接拒绝。
+        private def validate_credential_refs(channel_type : String, account_id : String,
+                                             refs : Hash(String, String), tag : String,
+                                             errors : Array(String)) : Nil
+          refs.keys.sort!.each do |name|
+            label = "#{tag}.credential_refs.#{name}"
+            errors << "#{label} name must not be empty" if name.strip.empty?
+            begin
+              ::Sebas::Platform::Keys::CredentialRef.parse(refs[name])
+                .check!(channel_type, account_id, label)
+            rescue ex : ::Sebas::Platform::Keys::CredentialRefError
+              errors << "#{label} is invalid: #{ex.message}"
+            end
+          end
+        end
+
+        # 必填凭据可以来自明文 `credentials`，也可以来自 `credential_refs`；
+        # 两者都缺才算缺（引用是否真的能取到值由 gateway 装配时 fail-closed 检查）。
+        private def credential?(credentials : Hash(String, String), refs : Hash(String, String),
+                                name : String) : Bool
+          if plain = credentials[name]?
+            return true unless plain.strip.empty?
+          end
+          raw = refs[name]?
+          !raw.nil? && !raw.strip.empty?
         end
 
         private def validate_email_account(account : EmailAccount, tag : String, errors : Array(String)) : Nil
           errors << "#{tag}.receive must be imap-idle or gmail-api (got '#{account.receive}')" unless {"imap-idle", "gmail-api"}.includes?(account.receive)
           if account.receive == "imap-idle"
             errors << "#{tag}.platform (IMAP host) is required for imap-idle" if account.platform.nil? || account.platform.try(&.strip.empty?)
-            errors << "#{tag}.credentials.user is required for imap-idle" if account.credentials["user"]?.nil?
-            errors << "#{tag}.credentials.password is required for imap-idle" if account.credentials["password"]?.nil?
+            errors << "#{tag}.credentials.user is required for imap-idle" unless credential?(account.credentials, account.credential_refs, "user")
+            errors << "#{tag}.credentials.password is required for imap-idle" unless credential?(account.credentials, account.credential_refs, "password")
           end
           if smtp = account.smtp
             errors << "#{tag}.smtp.tls must be implicit, starttls or none (got '#{smtp.tls}')" unless {"implicit", "starttls", "none"}.includes?(smtp.tls)
@@ -349,12 +379,12 @@ module Sebas
         private def validate_wecom_account(account : WecomAccount, tag : String, errors : Array(String)) : Nil
           errors << "#{tag}.mode must be aibot-longconn or app-callback (got '#{account.mode}')" unless {"aibot-longconn", "app-callback"}.includes?(account.mode)
           if account.mode == "aibot-longconn"
-            errors << "#{tag}.credentials.corpid is required" if account.credentials["corpid"]?.nil?
-            errors << "#{tag}.credentials.aibot_secret is required" if account.credentials["aibot_secret"]?.nil?
+            errors << "#{tag}.credentials.corpid is required" unless credential?(account.credentials, account.credential_refs, "corpid")
+            errors << "#{tag}.credentials.aibot_secret is required" unless credential?(account.credentials, account.credential_refs, "aibot_secret")
           else
             errors << "#{tag}.callback_path is required for app-callback" if account.callback_path.nil?
             {"corpid", "agentid", "token", "aes_key"}.each do |key|
-              errors << "#{tag}.credentials.#{key} is required for app-callback" if account.credentials[key]?.nil?
+              errors << "#{tag}.credentials.#{key} is required for app-callback" unless credential?(account.credentials, account.credential_refs, key)
             end
           end
         end
@@ -362,8 +392,8 @@ module Sebas
         private def validate_lark_account(account : LarkAccount, tag : String, errors : Array(String)) : Nil
           errors << "#{tag}.platform must not be empty (feishu.cn or larksuite.com)" if account.platform.strip.empty?
           errors << "#{tag}.receive must be ws-longconn or webhook (got '#{account.receive}')" unless {"ws-longconn", "webhook"}.includes?(account.receive)
-          errors << "#{tag}.credentials.app_id is required" if account.credentials["app_id"]?.nil?
-          errors << "#{tag}.credentials.app_secret is required" if account.credentials["app_secret"]?.nil?
+          errors << "#{tag}.credentials.app_id is required" unless credential?(account.credentials, account.credential_refs, "app_id")
+          errors << "#{tag}.credentials.app_secret is required" unless credential?(account.credentials, account.credential_refs, "app_secret")
         end
 
         private def validate_telegram_account(account : TelegramAccount, tag : String, errors : Array(String)) : Nil

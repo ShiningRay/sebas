@@ -74,6 +74,11 @@ module Sebas
       abstract class AccountBase
         include YAML::Serializable
         getter id : String
+
+        # 渠道凭据引用（M4x-Setup-WP4 #560）：`<name> => keyring:<channel>/<account>/<name>`。
+        # 与 `credentials` 同名键冲突时引用优先（引用是显式指针，明文是兼容路径）；
+        # 缺失条目 fail-closed，由 gateway 在装配前解析。
+        getter credential_refs : Hash(String, String) = {} of String => String
       end
 
       class EmailAccount < AccountBase
@@ -108,6 +113,7 @@ module Sebas
       class TelegramAccount < AccountBase
         getter bot_token : String
         getter api_base_url : String?
+
         getter token_ref : String?
       end
 

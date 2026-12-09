@@ -16,6 +16,25 @@ require "./staging"
 module Sebas
   module Platform
     module Setup
+      # 一个渠道账号的 vault 写入意图与结果（#560）：与 provider 的单键记录
+      # 并列，回滚时逐条 compare-and-restore。
+      private struct VaultWrite
+        getter namespace : String
+        getter id : String
+        getter name : String
+        getter previous : String?
+        getter digest : String
+        property? written = false
+
+        def initialize(@namespace : String, @id : String, @name : String,
+                       @previous : String?, @digest : String)
+        end
+
+        def label : String
+          "#{@namespace}/#{@id}/#{@name}"
+        end
+      end
+
       # 回滚账本：每个发布动作都先记账再执行，补偿只依据账本（不猜）。
       private class Journal
         property persona_target : Path?
@@ -30,6 +49,7 @@ module Sebas
         property vault_id : String?
         property vault_name : String?
         property vault_previous : String?
+        property vault_writes : Array(VaultWrite) = [] of VaultWrite
         property? vault_written = false
         # 「打算写」与「写成功」必须分开记：`set` 可能在文件已落盘之后抛错，
         # 只靠 vault_written 会漏掉这种半途失败，把新密钥留在库里。
@@ -63,6 +83,32 @@ module Sebas
         end
 
         private def restore_vault(journal : Journal, state : String) : String
+          state = restore_channel_secrets(journal, state)
+          restore_provider_secret(journal, state)
+        end
+
+        # 渠道账号秘密的逆序补偿：逐条 compare-and-restore，判据同样来自磁盘。
+        private def restore_channel_secrets(journal : Journal, state : String) : String
+          journal.vault_writes.reverse_each do |write|
+            label = write.label
+            @vault.reload!
+            current = @vault.get(write.namespace, write.id, write.name)
+            expected = write.digest
+            unless current && expected && Digest::SHA256.hexdigest(current) == expected
+              if write.written?
+                journal.residuals << "vault entry #{label} was changed by another writer; " \
+                                     "kept the current value (nothing to restore safely)"
+                state = state == "clean" ? "conflict" : "partial"
+              end
+              next
+            end
+            state = restore_entry(journal, write.namespace, write.id, write.name,
+              write.previous, label, state)
+          end
+          state
+        end
+
+        private def restore_provider_secret(journal : Journal, state : String) : String
           return state unless journal.vault_intent?
 
           namespace = journal.vault_namespace
@@ -94,9 +140,15 @@ module Sebas
         # 回读确认——「调用了 set」不等于「值已恢复」。
         private def write_previous_secret(journal : Journal, namespace : String, id : String,
                                           name : String, label : String, state : String) : String
+          restore_entry(journal, namespace, id, name, journal.vault_previous, label, state)
+        end
+
+        private def restore_entry(journal : Journal, namespace : String, id : String,
+                                  name : String, previous_value : String?, label : String,
+                                  state : String) : String
           begin
             @hooks.fire("restore_vault")
-            if previous = journal.vault_previous
+            if previous = previous_value
               @vault.set(namespace, id, name, previous)
             else
               @vault.delete(namespace, id, name)
@@ -107,7 +159,7 @@ module Sebas
           end
           @vault.reload!
           restored = @vault.get(namespace, id, name)
-          previous = journal.vault_previous
+          previous = previous_value
           unless previous ? restored == previous : restored.nil?
             journal.residuals << "vault entry #{label} does not read back as its previous value"
             return "partial"

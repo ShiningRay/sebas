@@ -1,6 +1,7 @@
 require "json"
 require "uri"
 require "digest/sha256"
+require "./channel_accounts"
 
 # 初始化答案与秘密包装（M4x-Setup-WP1，#557）。
 #
@@ -67,7 +68,7 @@ module Sebas
         SCHEMA_VERSION = 1
         PROTOCOLS      = %w[openai-compatible anthropic]
         CHANNELS       = %w[tui skip]
-        TOP_LEVEL_KEYS = %w[schema provider model agent channel peer data_dir persona_file]
+        TOP_LEVEL_KEYS = %w[schema provider model agent channel peer data_dir persona_file channels]
         PROVIDER_KEYS  = %w[id protocol base_url]
         AGENT_KEYS     = %w[id display_name]
         # 秘密形状的键一律拒绝：answers.json 只放非秘密答案（proposal §2）。
@@ -90,6 +91,8 @@ module Sebas
         # 冲突即报错，要求改名或由调用方重新征询用户。
         getter? adopt_existing : Bool
         getter credential : Secret?
+        # 渠道账号（#560）：秘密只进 vault，YAML 只留 `keyring:` 引用。
+        getter channels : Array(ChannelAccount)
 
         def initialize(@provider_id : String, @model : String,
                        @protocol : String = "openai-compatible",
@@ -102,6 +105,7 @@ module Sebas
                        @peer : String = "*",
                        @adopt_existing : Bool = false,
                        @credential : Secret? = nil,
+                       @channels : Array(ChannelAccount) = [] of ChannelAccount,
                        validate : Bool = true)
           validate! if validate
         end
@@ -112,7 +116,8 @@ module Sebas
             base_url: @base_url, agent_id: @agent_id,
             agent_display_name: @agent_display_name, persona_file: @persona_file,
             data_dir: @data_dir, channel: @channel, peer: @peer,
-            adopt_existing: adopt_existing, credential: Secret.new(secret))
+            adopt_existing: adopt_existing, credential: Secret.new(secret),
+            channels: @channels)
         end
 
         def with_adopt_existing(adopt : Bool) : Answers
@@ -120,7 +125,7 @@ module Sebas
             base_url: @base_url, agent_id: @agent_id,
             agent_display_name: @agent_display_name, persona_file: @persona_file,
             data_dir: @data_dir, channel: @channel, peer: @peer,
-            adopt_existing: adopt, credential: @credential)
+            adopt_existing: adopt, credential: @credential, channels: @channels)
         end
 
         def tui? : Bool
@@ -128,7 +133,7 @@ module Sebas
         end
 
         def validate! : Nil
-          problems = provider_problems + model_problems + agent_problems + path_problems
+          problems = provider_problems + model_problems + agent_problems + path_problems + channel_account_problems
           raise AnswerError.new(problems) unless problems.empty?
         end
 
@@ -161,6 +166,22 @@ module Sebas
           problems
         end
 
+        # 账号 id 在同一渠道内必须唯一：重复会让 YAML 序列出现两个同 id 条目，
+        # Loader 的账号索引与 bindings 解析都会挑到不确定的那个。
+        private def channel_account_problems : Array(String)
+          problems = [] of String
+          seen = Set(String).new
+          @channels.each do |account|
+            key = "#{account.channel}/#{account.id}"
+            if seen.includes?(key)
+              problems << "channel account #{key} is declared twice"
+            else
+              seen << key
+            end
+          end
+          problems
+        end
+
         private def path_problems : Array(String)
           problems = [] of String
           if dir = @data_dir
@@ -184,6 +205,13 @@ module Sebas
           lines << "Persona    #{@persona_file || "agents/#{@agent_id}/SOUL.md"}"
           lines << channel_review_line
           lines << "Binding    #{@channel}/local/#{@peer} -> #{@agent_id}" if tui?
+          @channels.each do |account|
+            refs = account.credential_refs
+            names = refs.keys
+            names.sort!
+            detail = names.empty? ? "[vault entries must already exist]" : refs.values.join(", ")
+            lines << "Channel    #{account.channel}/#{account.id} -> #{detail}"
+          end
           lines << "Data       #{@data_dir}" if @data_dir
           lines
         end
@@ -209,6 +237,7 @@ module Sebas
             json.field "peer", @peer unless @peer == "*"
             json.field "persona_file", @persona_file if @persona_file
             json.field "data_dir", @data_dir if @data_dir
+            json.field "channels", @channels unless @channels.empty?
           end
         end
 
@@ -235,6 +264,7 @@ module Sebas
           channel = string_value(hash["channel"]?, "answers.channel", problems)
           data_dir = string_value(hash["data_dir"]?, "answers.data_dir", problems)
           peer = string_value(hash["peer"]?, "answers.peer", problems)
+          channels = parse_channels(hash["channels"]?, problems)
           persona_file = string_value(hash["persona_file"]?, "answers.persona_file", problems)
           raise AnswerError.new(problems) unless problems.empty?
           # 缺字段与「值形状不对」分开报：缺整个 provider 时，报「provider.id 形状
@@ -255,7 +285,24 @@ module Sebas
             channel: channel || "tui",
             peer: peer || "*",
             persona_file: persona_file,
-            data_dir: data_dir)
+            data_dir: data_dir,
+            channels: channels)
+        end
+
+        private def self.parse_channels(node : JSON::Any?, problems : Array(String)) : Array(ChannelAccount)
+          return [] of ChannelAccount if node.nil?
+
+          list = node.as_a? || begin
+            problems << "answers.channels must be an array"
+            return [] of ChannelAccount
+          end
+          accounts = [] of ChannelAccount
+          list.each_with_index do |entry, index|
+            accounts << ChannelAccount.parse(entry)
+          rescue ex : AnswerError
+            problems << "answers.channels[#{index}]: #{ex.problems.join("; ")}"
+          end
+          accounts
         end
 
         private def channel_review_line : String
@@ -315,14 +362,34 @@ module Sebas
         end
 
         # 递归检查任何层级的键名：秘密不得出现在答案文件里（§2 硬约束）。
+        #
+        # 唯一豁免是渠道账号的 `credential_refs`：它的值是 `keyring:` 引用而
+        # 不是秘密（#560 §5.8）。豁免按「键名 + 值形状」双条件判定——只要有一
+        # 个值不是引用，整组按秘密处理，避免用引用做幌子夹带明文。
         private def self.reject_secret_keys(hash : Hash(String, JSON::Any), where : String,
                                             problems : Array(String)) : Nil
           hash.each do |key, value|
             path = "#{where}.#{key}"
+            # 引用表整块豁免：它的子键名就是凭据名（`app_secret` 之类），
+            # 继续下钻会把合法引用误判成秘密。
+            next if reference_map?(key, value)
+
             if key.matches?(SECRET_KEY_PATTERN)
               problems << "#{path}: secrets must not appear in answers (use the vault or the interactive hidden prompt)"
             end
             reject_secret_keys(value, path, problems)
+          end
+        end
+
+        # `credential_refs` 只允许出现在渠道账号条目下，且全部值必须是引用。
+        private def self.reference_map?(key : String, value : JSON::Any) : Bool
+          return false unless key == "credential_refs"
+
+          entries = value.as_h?
+          return false if entries.nil? || entries.empty?
+
+          entries.all? do |_, item|
+            item.as_s?.try(&.starts_with?(REFERENCE_PREFIX)) || false
           end
         end
 

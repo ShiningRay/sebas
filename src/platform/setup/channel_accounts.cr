@@ -1,0 +1,174 @@
+require "json"
+require "./answers"
+
+# 外部渠道账号的答案项（M4x-Setup-WP4，#560 §5.8）。
+#
+# 契约：`calendar-adapter-contract` 之外由 #560 卡面给出——渠道凭据只以
+# `keyring:<channel>/<account>/<name>` 引用进入 YAML，明文秘密只在内存与 vault
+# 之间移动（proposal §2 的硬约束在渠道层同样成立）。
+#
+# 与 `Config` 的关系：字段名必须与 `src/platform/config/schema.cr` 对齐，否则
+# `seba setup` 生成的东西自己过不了 `Loader` 校验——这条由 spec 钉住。
+module Sebas
+  module Platform
+    module Setup
+      # 渠道种类是闭集：多一类就得多一条联调口径，不能靠字符串自由发挥。
+      CHANNEL_KINDS = %w[email wecom lark]
+
+      # 每个渠道允许的**非秘密**字段（直接写成账号上的标量）。
+      CHANNEL_FIELDS = {
+        "email" => %w[platform receive],
+        "wecom" => %w[mode callback_path],
+        "lark"  => %w[platform receive],
+      }
+
+      # 必填的凭据名（全部经 `credential_refs` 指向 vault，不写明文）。
+      CHANNEL_CREDENTIALS = {
+        "email" => %w[user password],
+        "wecom" => %w[corpid agentid token aes_key],
+        "lark"  => %w[app_id app_secret],
+      }
+
+      # 字段默认值：与 schema 的默认保持一致，免得向导自造语义。
+      CHANNEL_DEFAULTS = {
+        {"email", "receive"} => "imap-idle",
+        {"wecom", "mode"}    => "app-callback",
+        {"lark", "receive"}  => "webhook",
+        {"lark", "platform"} => "feishu.cn",
+      }
+
+      # 引用前缀：渠道凭据在 YAML/answers 里只以 `keyring:<channel>/<id>/<name>`
+      # 出现。带前缀的字符串不是秘密，可以安全落盘——`Answers.parse` 据此
+      # 放行 `credential_refs`，而任何别的「像秘密的键」仍被拒。
+      REFERENCE_PREFIX = "keyring:"
+
+      # 账号答案项：秘密字段单独存放，`to_json` 永不含它们。
+      struct ChannelAccount
+        getter channel : String
+        getter id : String
+        getter fields : Hash(String, String)
+        getter secrets : Hash(String, Secret)
+        # 从 answers.json 还原的凭据引用（不含秘密）。与 `@secrets` 二选一：
+        # 交互路径有秘密、非交互路径只有引用，二者都不落明文。
+        getter refs : Hash(String, String)
+
+        def initialize(@channel : String, @id : String,
+                       @fields : Hash(String, String) = {} of String => String,
+                       @secrets : Hash(String, Secret) = {} of String => Secret,
+                       @refs : Hash(String, String) = {} of String => String)
+          unless CHANNEL_KINDS.includes?(@channel)
+            raise AnswerError.new(["channel must be one of #{CHANNEL_KINDS.join(", ")} (got '#{@channel}')"])
+          end
+          unless @id.matches?(Answers::ID_PATTERN)
+            raise AnswerError.new(["channel account id must be a stable lowercase identifier (got '#{@id}')"])
+          end
+          allowed = CHANNEL_FIELDS[@channel]
+          unless @fields.keys.all? { |key| allowed.includes?(key) }
+            raise AnswerError.new(["unknown #{@channel} account field(s): #{(@fields.keys - allowed).join(", ")}"])
+          end
+          known = CHANNEL_CREDENTIALS[@channel]
+          unless @secrets.keys.all? { |key| known.includes?(key) }
+            raise AnswerError.new(["unknown #{@channel} credential(s): #{(@secrets.keys - known).join(", ")}"])
+          end
+          unless @refs.keys.all? { |key| known.includes?(key) }
+            raise AnswerError.new(["unknown #{@channel} credential reference(s): #{(@refs.keys - known).join(", ")}"])
+          end
+          @refs.each do |name, value|
+            next if value.starts_with?(REFERENCE_PREFIX)
+
+            raise AnswerError.new(["#{@channel}:#{@id} credential_refs.#{name} must be a " \
+                                   "#{REFERENCE_PREFIX}<channel>/<account>/<name> reference"])
+          end
+        end
+
+        # 从 answers.json 的一个条目还原（秘密不参与解析，只有引用）。
+        def self.parse(node : JSON::Any) : ChannelAccount
+          object = node.as_h? || raise AnswerError.new(["channel account must be an object"])
+          channel = object["channel"]?.try(&.as_s?) || ""
+          id = object["id"]?.try(&.as_s?) || ""
+          fields = {} of String => String
+          if raw = object["fields"]?
+            raw.as_h?.try do |hash|
+              hash.each { |key, value| fields[key.to_s] = value.as_s? || "" }
+            end
+          end
+          refs = {} of String => String
+          if raw = object["credential_refs"]?
+            raw.as_h?.try do |hash|
+              hash.each { |key, value| refs[key.to_s] = value.as_s? || "" }
+            end
+          end
+          ChannelAccount.new(channel, id, fields, refs: refs)
+        end
+
+        # 缺哪些必填项。**不参与 `Answers#validate!`**：凭据可以已经存在于
+        #  vault（非交互路径只带引用），缺项由事务在写入点按需回读判定；
+        # 这里只在向导/摘要里提示用户还差什么。
+        def missing : Array(String)
+          problems = [] of String
+          CHANNEL_FIELDS[@channel].each do |field|
+            next if CHANNEL_DEFAULTS.has_key?({@channel, field})
+
+            problems << "#{@channel}:#{@id}.#{field} is required" if @fields[field]?.try(&.strip).to_s.empty?
+          end
+          CHANNEL_CREDENTIALS[@channel].each do |name|
+            next if @secrets.has_key?(name) || @refs.has_key?(name)
+
+            problems << "#{@channel}:#{@id}.credential_refs.#{name} is required"
+          end
+          problems
+        end
+
+        def credential_ref(name : String) : String
+          "keyring:#{@channel}/#{@id}/#{name}"
+        end
+
+        def credential_refs : Hash(String, String)
+          refs = {} of String => String
+          CHANNEL_CREDENTIALS[@channel].each do |name|
+            if @secrets.has_key?(name)
+              refs[name] = credential_ref(name)
+            elsif stored = @refs[name]?
+              refs[name] = stored
+            end
+          end
+          refs
+        end
+
+        def with_credential(name : String, value : String) : ChannelAccount
+          secrets = @secrets.dup
+          secrets[name] = Secret.new(value)
+          ChannelAccount.new(@channel, @id, @fields, secrets)
+        end
+
+        def to_json(json : JSON::Builder) : Nil
+          json.object do
+            json.field "channel", @channel
+            json.field "id", @id
+            json.field "fields" do
+              json.object do
+                keys = @fields.keys
+                keys.sort!
+                keys.each { |key| json.field key, @fields[key] }
+              end
+            end
+            json.field "credential_refs" do
+              json.object do
+                refs = credential_refs
+                keys = refs.keys
+                keys.sort!
+                keys.each { |key| json.field key, refs[key] }
+              end
+            end
+          end
+        end
+
+        def inspect(io : IO) : Nil
+          names = @secrets.keys
+          names.sort!
+          io << "#<Setup::ChannelAccount #{@channel}/#{@id} secrets=#{names.join(",")} [REDACTED]>"
+        end
+      end
+    end
+  end
+end
