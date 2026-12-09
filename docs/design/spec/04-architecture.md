@@ -72,8 +72,8 @@
 | `web.limits` 是否约束搜索 | 本包不实现客户端限流；只把 provider 的 429 映射为 `rate_limited` 且不重试 | `max_concurrent` / `requests_per_minute` 目前全仓无消费者，假装生效比不生效更危险 |
 | `ProviderHealth` | 首版不做网络探测，`health` 只表示配置具备发起搜索的条件 | 每次 turn 都探测本机实例没有收益，可达性由失败矩阵在现场给出 |
 | 搜索缓存类型 | 与抓取缓存分开（`SearchCache` / `FetchCache`）：条目形状与键成分都不同 | 合成一个类型会让「哪些字段参与键」变成隐式约定；两个实现都很短，重复成本低 |
-| 装配状态 | `register_web_tools` 已按能力独立注册，但**尚无调用者**：`src/tools/executor.cr` 不在 #482/#483 的 scope 内 | 如实登记为未上线；改 `web.*` 配置对新 turn 暂不生效，接线由后续包完成 |
-| 接线前置：工具参数脱敏 | 接线时必须先把 `query` 加入 `Registry::SENSITIVE_KEYS`（`src/tools/registry.cr`），否则 `Executor` 的 `args=` 行会把搜索词写进 INFO 日志，违反 §10/§13 | 该文件不在本卡 scope；当前未接线所以无实际泄漏，但这是接线的硬前置，不能等到出事再补 |
+| 装配状态 | **已接线**（M7.6-WP4 #484 / PR #631）：`GatewayWebFace#register_web_face` 每个 turn 按 `@config.web` 当前快照注册，注册后仍受 `agent.tools.allow` 裁剪；不进 `Tools.default_registry`（Q1=A）。搜索与抓取缓存经 `Tools::Web::Face` 跨 turn 复用，`web.cache` 指纹变化才重建 | 每 turn 重建注册表是热更新生效的实现方式；缓存若跟着重建，「同一 URL / 查询命中缓存」会静默失效 |
+| 接线前置：工具参数脱敏 | 接线前必须把 `query` **与** `url` 加入 `Registry::SENSITIVE_KEYS`（`src/tools/registry.cr`） | `Executor` 的 `args=` 行会原样打印参数：搜索词与 `web.fetch` 的完整 URL（含 path 与 query）都属 §10/§13 禁止入日志的内容；只加 `query` 会漏掉 `web.fetch` |
 
 ### 4.3 进程模型
 - **单常驻进程**为主：渠道连接、编排引擎、agent 池、HTTP API、IPC server 全在一个进程（OpenClaw 单 Gateway 模式；Hermes 教训：多进程共享单 SQLite 是运维痛点——本平台单进程天然规避，CLI/TUI 以客户端身份连入而非直开数据库）。
