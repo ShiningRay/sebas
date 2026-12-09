@@ -26,7 +26,8 @@
   （进程树清理超时）、`spec/plugins/plugin_lifecycle_spec.cr:216`/`:360`（Windows symlink 权限）。
   **三平台必检以 CI 为准**：`64c2d99` 的 `spec / ubuntu-latest`、macOS spec job（job 名在不同 workflow 版本下为 `spec / macos-ci` 或 `spec / macos-latest`）、
   `spec / windows-latest`、`ameba`、`verify`、`docs` 全绿。
-- 本机跑 `crystal spec` / 构建前须把 sqlite 头与库指向本机安装：`$env:LIB="<sqlite-msvc>"`、`$env:PATH="<sqlite-msvc>;$env:PATH"`，否则链接期报 `Cannot locate the .lib files ... sqlite3`。\n- `./bin/ameba` 前须 `mkdir -p bin`：worktree 首次构建不带 `bin/`，直接 `crystal build -o bin/ameba`
+- 本机跑 `crystal spec` / 构建前须把 sqlite 头与库指向本机安装：`$env:LIB="<sqlite-msvc>"`、`$env:PATH="<sqlite-msvc>;$env:PATH"`，否则链接期报 `Cannot locate the .lib files ... sqlite3`。
+- `./bin/ameba` 前须 `mkdir -p bin`：worktree 首次构建不带 `bin/`，直接 `crystal build -o bin/ameba`
   会以 `ld.exe: cannot open output file ...bin\ameba.exe: No such file or directory` 失败。
 - 三平台必检以 CI 为准（PR #596 / #597 / #598 / #600 / #601 与 #585 自身的
   `spec / ubuntu-latest`、macOS spec job、`spec / windows-latest`、`ameba`、`verify`、`docs`）。
@@ -61,15 +62,21 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 53**（均为历史
 | M7.3 六包 / M7.4 五包 / M7.5 五包 / M7.6 五包 / M7.8 六包 | 逐包 issue 全部 `CLOSED`（#429–#434、#443–#447、#451–#455、#480–#484、#580–#585）；各子期证据见本文件对应节 | ✅ |
 | fail-closed 实测 | `privacy_failure_spec.cr`：四类失败态 + `revoked` 不被遮蔽、连接器停用保留本地数据、HTTP 鉴权 fail-closed；`projection_revoke_spec.cr`：目标不在允许清单时 fail-closed | ✅（规格级实测，非真机） |
 | **真机写→撤销 round-trip** | **未执行**：E.1#11（专职可写 Sebas 日历账户）属用户侧动作，当前未就绪 | ❌ 未验证 |
+| 非目标拒绝口径（B.3 第 7 条） | 抽查 M7.1 投影实现：只写目标 Sebas 日历、按批次撤销、不接管外部对象所有权，未引入「全功能日历 / 默认全量双向 / 自动重排 / 红点代处理 / 送达当完成」（证据：`projection_revoke_spec.cr` 的「未知批次/允许清单外拒绝」与 `privacy_failure_spec.cr` 的隐私档） | ✅（抽查，非逐条审计） |
+| Go/No-Go 判据 | B.3 只给了 M5/M6 的专属判据；M7 按第 6 条硬约束执行——真机段缺失即 No-Go | ⚠️ 按第 6 条判 No-Go |
 
-### v0.5.0 发版判定：No-Go（唯一阻塞 E.1#11）
+### v0.5.0 发版判定：No-Go（两处阻塞：E.1#11 真机段、#637 写路径产品面标注）
 
 按 B.3 第 6 条，provider 没有真机 round-trip 证据时只能记「回放就绪」并在产品面标「实验/未验证」，
 **未实测越界当已测即 No-Go**；m7-projection 期门禁行同口径（未就绪 → 不发 v0.5.0）。
 
 - 当前状态：**回放就绪**（下表 36 例全绿），**真机段未验证**。
-- B.3 第 6 条要求的两件配套已做：①产品面「实验/未验证」标注已接线（`src/orchestration/calendar/verification.cr`
-  三值状态 + `provider_verification` 输出）；②风险登记写入 [spec/15-risks.md](../spec/15-risks.md) 第 21 条。
+- B.3 第 6 条要求的三件配套：①风险登记 —— **已做**（[spec/15-risks.md](../spec/15-risks.md) 第 21 条）；
+  ②产品面标「实验/未验证」—— **未做**：`src/orchestration/calendar/verification.cr` 是 **M6 读路径**按 provider 的
+  三值状态（`external.failures.list` / `today.view` 消费），M7 写/撤销的批次字段（`src/admin/projection_admin.cr`）
+  没有任何验证状态，投影/撤销结果在管理面看起来与已验证能力无异；已开 **#637** 跟进；
+  ③「未实测越界当已测即 No-Go」—— 本文件按此执行。
+- 因此 No-Go 有**两个**阻塞，不是「唯一阻塞 E.1#11」：真机 round-trip 缺失（E.1#11）+ 写路径产品面标注缺失（#637）。
 - 解除条件（唯一）：E.1#11 就绪后跑一轮「写 → 读回 → 整批撤销 → 读回为空」，把命令输出与真机小节补进本节；
   随后由 Maintainer 触发发版（`workflow_dispatch` minor），tag 与 Release 产物核验另记。
 - 发版说明（Release notes）同样随发版补齐，须列明**「不做全字段/全对象双向同步」**这条边界（验收项之一）。
@@ -300,4 +307,4 @@ Windows 上 reparse/symlink 防护用例依赖管理员权限（与 `plugin_life
 
 ## 独立核验与整改
 
-尚未执行（本卡为 M7.8 子期证据，非 M7 期级门禁）；M7 期门禁由 #90 组织独立核验后在本节补齐。
+本文件已由 #90 / PR #635 补齐 M7 期级门禁证据（§14 勾稽、条件表、No-Go 判定与回放证据）；M7 期级门禁的**独立核验**由 Verifier 两阶段执行，结论与整改记在 PR #635 及其 review 记录里。原「本文件只承载 M7.8 子期证据」的定位已作废。
