@@ -197,8 +197,9 @@ agent 级 overlay 留 P1；首版只有 gateway 一级，避免与 scheduling ov
 | WP5 | e2e：TUI 活跃 turn 中 `/stop` 生效、email 引用中 `/stop` 不触发、未授权 `/approve` 拒绝、未知命令回执；文档回写 §6.3.2 与 §9 | 1–1.5 pd |
 | WP6（P1） | `/queue`、`/btw`、`/archive confirm`、控制行不进 history、TUI 补全 | 另计 |
 
-合计 5.5–8 pd。依赖：无外部依赖；`/new` 的摘要质量受 #424（LLMCompactor）影响——占位压缩器下
-封段仍生效，但摘要是非 LLM 拼接，验收只查「上下文不再含旧段原文」，不查摘要质量。
+合计 5.5–8 pd。依赖：无外部依赖，也不以 #160 为前置——话题段封口已随 #539–#542 落地
+（`Store#seal_topic_segment`、`Lifecycle::Store#seal_segment`、`IdleSealer` 均在 main），`/new` 直接复用。
+摘要质量受 #424（LLMCompactor，已关闭）影响：封段仍生效，验收只查「上下文不再含旧段原文」，不查摘要质量。
 
 ## 8. 验收
 
