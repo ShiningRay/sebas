@@ -24,12 +24,12 @@
 - 10 条 pending 是既有口径（L4 真机用例在无凭据时跳过），不是本次新增。
 - 3 条失败在 main 上可复现，与本文件任何子期无关：`spec/plugins/runner_wp5_spec.cr:37`
   （进程树清理超时）、`spec/plugins/plugin_lifecycle_spec.cr:216`/`:360`（Windows symlink 权限）。
-  **三平台必检以 CI 为准**：`64c2d99` 的 `spec / ubuntu-latest`、`spec / macos-ci`、
+  **三平台必检以 CI 为准**：`64c2d99` 的 `spec / ubuntu-latest`、macOS spec job（job 名在不同 workflow 版本下为 `spec / macos-ci` 或 `spec / macos-latest`）、
   `spec / windows-latest`、`ameba`、`verify`、`docs` 全绿。
 - 本机跑 `crystal spec` / 构建前须把 sqlite 头与库指向本机安装：`$env:LIB="<sqlite-msvc>"`、`$env:PATH="<sqlite-msvc>;$env:PATH"`，否则链接期报 `Cannot locate the .lib files ... sqlite3`。\n- `./bin/ameba` 前须 `mkdir -p bin`：worktree 首次构建不带 `bin/`，直接 `crystal build -o bin/ameba`
   会以 `ld.exe: cannot open output file ...bin\ameba.exe: No such file or directory` 失败。
 - 三平台必检以 CI 为准（PR #596 / #597 / #598 / #600 / #601 与 #585 自身的
-  `spec / ubuntu-latest`、`spec / macos-ci`、`spec / windows-latest`、`ameba`、`verify`、`docs`）。
+  `spec / ubuntu-latest`、macOS spec job、`spec / windows-latest`、`ameba`、`verify`、`docs`）。
   期间 Windows job 多次以 `Invalid memory access (C0000005)` 在 `run_evloop`（`iocp.cr:155`）
   崩溃，与 main 上的既有签名一致，归因 #367（上游 IOCP 缺陷），`--failed` 重跑即恢复；
   **不作为本子期的失败归因**，也不据此豁免任何包。
@@ -245,8 +245,8 @@ Windows 上 reparse/symlink 防护用例依赖管理员权限（与 `plugin_life
 | `crystal spec` | `1609 examples, 1 failures, 2 errors, 10 pending`（3 条为本机 Windows 基线：`spec/plugins/runner_wp5_spec.cr:37` 进程树超时、`plugin_lifecycle_spec.cr:216`/`:360` symlink 权限；同一 head 在 main 上可复现） |
 | `./bin/ameba` | `494 inspected, 0 failures` |
 | `ruby tools/check_docs.rb` | FAIL 0，WARN 53（历史存档长行存量） |
-| 三平台 CI | `spec / ubuntu-latest`、`spec / macos-ci`、`spec / windows-latest` 全绿（macOS job 历史上曾名 `macos-latest`）（head `da4efa0`） |
-| 三平台 spec | 以 CI 为准（`spec / ubuntu-latest`、`spec / macos-ci`、`spec / windows-latest`） |
+| 三平台 CI | `spec / ubuntu-latest`、macOS spec job、`spec / windows-latest` 全绿（head `da4efa0`） |
+| 三平台 spec | 以 CI 为准（ubuntu / macOS / windows 三个 spec job） |
 
 ### 未实测 / 已登记
 
