@@ -8,7 +8,7 @@
 > M7.5 五包（#451–#455）、M7.6 五包（#480–#484）、M7.8 六包（#580–#585）。
 > 期级条件与 v0.5.0 判定见「M7 期级门禁」节。
 >
-> **当前判定：No-Go——待 E.1#11（专职可写 Sebas 日历账户，用户侧动作）跑真机写→撤销 round-trip。**
+> **当前判定：No-Go——两处阻塞：①E.1#11（专职可写 Sebas 日历账户，用户侧动作）未就绪，真机写→撤销 round-trip 未跑；②M7 写路径产品面缺「实验/未验证」标注（#637）。**
 >
 > 最近一次全量复核：**2026-12-09，`64c2d99`**。
 
@@ -24,7 +24,7 @@
 - 10 条 pending 是既有口径（L4 真机用例在无凭据时跳过），不是本次新增。
 - 3 条失败在 main 上可复现，与本文件任何子期无关：`spec/plugins/runner_wp5_spec.cr:37`
   （进程树清理超时）、`spec/plugins/plugin_lifecycle_spec.cr:216`/`:360`（Windows symlink 权限）。
-  **三平台必检以 CI 为准**：`64c2d99` 的 `spec / ubuntu-latest`、macOS spec job（job 名在不同 workflow 版本下为 `spec / macos-ci` 或 `spec / macos-latest`）、
+  **三平台必检以 CI 为准**：`64c2d99` 的 `spec / ubuntu-latest`、`spec / macos-latest`（PR 事件下的 job 名；main 上为 `spec / macos-ci`，见 `ci.yml` 按事件类型分派）、
   `spec / windows-latest`、`ameba`、`verify`、`docs` 全绿。
 - 本机跑 `crystal spec` / 构建前须把 sqlite 头与库指向本机安装：`$env:LIB="<sqlite-msvc>"`、`$env:PATH="<sqlite-msvc>;$env:PATH"`，否则链接期报 `Cannot locate the .lib files ... sqlite3`。
 - `./bin/ameba` 前须 `mkdir -p bin`：worktree 首次构建不带 `bin/`，直接 `crystal build -o bin/ameba`
@@ -62,8 +62,9 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 53**（均为历史
 | M7.3 六包 / M7.4 五包 / M7.5 五包 / M7.6 五包 / M7.8 六包 | 逐包 issue 全部 `CLOSED`（#429–#434、#443–#447、#451–#455、#480–#484、#580–#585）；各子期证据见本文件对应节 | ✅ |
 | fail-closed 实测 | `privacy_failure_spec.cr`：四类失败态 + `revoked` 不被遮蔽、连接器停用保留本地数据、HTTP 鉴权 fail-closed；`projection_revoke_spec.cr`：目标不在允许清单时 fail-closed | ✅（规格级实测，非真机） |
 | **真机写→撤销 round-trip** | **未执行**：E.1#11（专职可写 Sebas 日历账户）属用户侧动作，当前未就绪 | ❌ 未验证 |
+| **产品面标「实验/未验证」**（B.3 第 6 条配套） | **未满足**：`verification.cr` 只覆盖 M6 读路径的 provider 状态；M7 写/撤销批次（`src/admin/projection_admin.cr`）无验证标注 → #637 |
 | 非目标拒绝口径（B.3 第 7 条） | 抽查 M7.1 投影实现：只写目标 Sebas 日历、按批次撤销、不接管外部对象所有权，未引入「全功能日历 / 默认全量双向 / 自动重排 / 红点代处理 / 送达当完成」（证据：`projection_revoke_spec.cr` 的「未知批次/允许清单外拒绝」与 `privacy_failure_spec.cr` 的隐私档） | ✅（抽查，非逐条审计） |
-| Go/No-Go 判据 | B.3 只给了 M5/M6 的专属判据；M7 按第 6 条硬约束执行——真机段缺失即 No-Go | ⚠️ 按第 6 条判 No-Go |
+| Go/No-Go 判据（B.3 专属五条） | M7 判据：整批撤销失败仍报全成功 / 投影写入无幂等键 / skill 自动写绕过审批 / 运行指标把缺失值显示为 0·泄露正文·错归 attempt / 网页工具默认暴露或绕过传输守卫——逐条对照：撤销部分失败如实报（`projection_revoke_spec.cr`）、幂等键有 spec、skill 写走审批（M7.4）、指标缺失显示 `n/a`（M7.5）、web 工具默认关闭且走传输守卫（M7.6） | ✅ 五条均未触发 |
 
 ### v0.5.0 发版判定：No-Go（两处阻塞：E.1#11 真机段、#637 写路径产品面标注）
 
@@ -76,9 +77,10 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 53**（均为历史
   三值状态（`external.failures.list` / `today.view` 消费），M7 写/撤销的批次字段（`src/admin/projection_admin.cr`）
   没有任何验证状态，投影/撤销结果在管理面看起来与已验证能力无异；已开 **#637** 跟进；
   ③「未实测越界当已测即 No-Go」—— 本文件按此执行。
-- 因此 No-Go 有**两个**阻塞，不是「唯一阻塞 E.1#11」：真机 round-trip 缺失（E.1#11）+ 写路径产品面标注缺失（#637）。
-- 解除条件（唯一）：E.1#11 就绪后跑一轮「写 → 读回 → 整批撤销 → 读回为空」，把命令输出与真机小节补进本节；
+- 因此 No-Go 是**两个阻塞**：①真机 round-trip 缺失（E.1#11）；②写路径产品面标注缺失（#637）。两者都不是文档待办，而是能力/证据缺项。
+- 解除条件①：E.1#11 就绪后跑一轮「写 → 读回 → 整批撤销 → 读回为空」，把命令输出与真机小节补进本节；
   随后由 Maintainer 触发发版（`workflow_dispatch` minor），tag 与 Release 产物核验另记。
+- 解除条件②：#637 完成后，写路径的投影/撤销结果在产品面带「实验/未验证」标注，本条阻塞划掉。
 - 发版说明（Release notes）同样随发版补齐，须列明**「不做全字段/全对象双向同步」**这条边界（验收项之一）。
 - 不做的事：不把回放当实测，不因「其余条件全绿」宣布发版就绪。
 
