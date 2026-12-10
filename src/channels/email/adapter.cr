@@ -63,44 +63,24 @@ module Sebas
           @smtp_tls = smtp_tls || account.smtp.try(&.tls) || "implicit"
           @running = Atomic(Bool).new(false)
           @health = "offline"
-          @worker_done = Channel(Nil).new(2)
-          @worker_count = 0
         end
 
         # 启动收信循环（幂等防御重复 start）
-        #
-        # `stop` 要能等到循环真正退出再返回：Windows 上残留的 fiber 与已关闭的
-        # socket 在进程退出/下一次 Teardown 时相遇，会以 IOCP 级别的内存错误崩掉
-        # 整个 spec 进程（表现为「Process terminated abnormally」）。因此每个循环
-        # 退出时向 `@worker_done` 报一次，`stop` 按启动的 worker 数收齐。
         def start : Nil
           return if @running.swap(true)
-          @worker_count = 1
           spawn(name: "sebas-account:email:#{@account.id}") do
             receive_loop
-          ensure
-            @worker_done.send(nil)
           end
           if @enable_poll
-            @worker_count += 1
             spawn(name: "sebas-account:email-poll:#{@account.id}") do
               poll_loop
-            ensure
-              @worker_done.send(nil)
             end
           end
         end
 
         def stop : Nil
           @running.set(false)
-          @worker_count.times do
-            select
-            when @worker_done.receive
-              # worker 已退出
-            when timeout(1.second)
-              # 卡在阻塞读上：由下轮 running 检查兜底，不再等
-            end
-          end
+          # 断开由 receive_loop 下轮检测 running=false 完成；无长连接句柄暴露
         end
 
         # 出站：markdown → text/plain（A8），SMTP 465/587
