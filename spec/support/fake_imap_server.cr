@@ -23,6 +23,12 @@ class FakeImapServer
   # 拒绝 LOGIN（模拟密码失效/应用专用密码被吊销的 IMAP 应答）
   property? reject_logins : Bool = false
 
+  # 收到 DONE 也不回 tagged OK（模拟收尾期限用例：连接还在，但收尾装死）
+  property? ignore_done : Bool = false
+
+  # 进入 IDLE 后彻底静默：不推 EXISTS、也不回 DONE（模拟假活：TCP 通、协议装死）
+  property? mangle_idle : Bool = false
+
   # 切到新 UID 命名空间：旧空间的邮件不复存在，UIDNEXT 也从新空间重新计。
   # 只改 uidvalidity 而留着旧邮件，max_uid 会按旧空间算，测不出真实行为。
   def reset_namespace(uidvalidity : String) : Nil
@@ -163,6 +169,13 @@ class FakeImapServer
   # 返回 true 表示会话可继续。
   private def idle(io : TCPSocket, tag : String) : Bool
     io.puts "+ idling"
+    if mangle_idle?
+      # 假活剧本：不读不写，直到对端关闭（客户端应主动放弃这条连接）
+      loop do
+        sleep 20.milliseconds
+        return false if io.closed?
+      end
+    end
     io.read_timeout = 50.milliseconds
     loop do
       case poll_done(io, tag)
@@ -183,7 +196,7 @@ class FakeImapServer
   private def poll_done(io : TCPSocket, tag : String) : Symbol
     line = io.gets
     return :closed if line.nil?
-    io.puts "#{tag} OK idle done"
+    io.puts "#{tag} OK idle done" unless ignore_done?
     :done
   rescue IO::TimeoutError
     :waiting

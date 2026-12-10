@@ -38,11 +38,20 @@ module Sebas
                        smtp_host : String? = nil, smtp_port : Int32? = nil, smtp_tls : String? = nil,
                        backoff : Time::Span = 5.seconds, max_backoff : Time::Span = 60.seconds,
                        backoff_jitter : Float64 = 0.2,
-                       sleeper : Proc(Time::Span, Nil)? = nil)
+                       sleeper : Proc(Time::Span, Nil)? = nil,
+                       idle_finish_timeout : Time::Span = 30.seconds,
+                       poll_interval : Time::Span = 5.minutes,
+                       enable_poll : Bool = true)
           super("email", account.id)
           @account = account
           @provider = provider || Common::StaticTokenProvider.new(account.credentials["password"]? || "")
           @idle_poll = idle_poll
+          @idle_finish_timeout = idle_finish_timeout
+          @poll_interval = poll_interval
+          @enable_poll = enable_poll
+          # 游标由 IDLE 会话与兜底轮询两路并发读写，必须串行化：
+          # 同时 drain 会把同一封邮件投两遍。
+          @cursor_mutex = Mutex.new
           @backoff = ReconnectBackoff.new(initial: backoff, max: max_backoff, jitter: backoff_jitter)
           # 默认退避可被 stop 打断（否则 60s 退避期间 stop 要等满才退出）
           @sleeper = sleeper || ->(delay : Time::Span) { interruptible_sleep(delay) }
@@ -54,19 +63,44 @@ module Sebas
           @smtp_tls = smtp_tls || account.smtp.try(&.tls) || "implicit"
           @running = Atomic(Bool).new(false)
           @health = "offline"
+          @worker_done = Channel(Nil).new(2)
+          @worker_count = 0
         end
 
         # 启动收信循环（幂等防御重复 start）
+        #
+        # `stop` 要能等到循环真正退出再返回：Windows 上残留的 fiber 与已关闭的
+        # socket 在进程退出/下一次 Teardown 时相遇，会以 IOCP 级别的内存错误崩掉
+        # 整个 spec 进程（表现为「Process terminated abnormally」）。因此每个循环
+        # 退出时向 `@worker_done` 报一次，`stop` 按启动的 worker 数收齐。
         def start : Nil
           return if @running.swap(true)
+          @worker_count = 1
           spawn(name: "sebas-account:email:#{@account.id}") do
             receive_loop
+          ensure
+            @worker_done.send(nil)
+          end
+          if @enable_poll
+            @worker_count += 1
+            spawn(name: "sebas-account:email-poll:#{@account.id}") do
+              poll_loop
+            ensure
+              @worker_done.send(nil)
+            end
           end
         end
 
         def stop : Nil
           @running.set(false)
-          # 断开由 receive_loop 下轮检测 running=false 完成；无长连接句柄暴露
+          @worker_count.times do
+            select
+            when @worker_done.receive
+              # worker 已退出
+            when timeout(1.second)
+              # 卡在阻塞读上：由下轮 running 检查兜底，不再等
+            end
+          end
         end
 
         # 出站：markdown → text/plain（A8），SMTP 465/587
@@ -161,18 +195,34 @@ module Sebas
           end
         end
 
+        # IDLE 会话主循环：整体 deadline + 有界收尾 + 假活判定（§5.4 差距表 1–3）。
         private def idle_session(client : ImapClient) : Nil
           establish_baseline(client)
           # 先把断线窗口里到的邮件补收掉，再进 IDLE——IDLE 只在邮件数变化时
           # 推 EXISTS（RFC 2177），不保证重发 SELECT 已通报的状态，光等
           # EXISTS 会让「断线期间到信、重连后不再到信」永久漏收。
           drain_inbox(client)
+          # 窗口里预留收尾时间，保证「IDLE → DONE」整体不超 @idle_poll；
+          # idle_poll 比收尾期限还短时（测试常见）不预扣，否则窗口为负、空转重连。
+          window = @idle_poll - @idle_finish_timeout
+          window = @idle_poll if window < 1.second
           while @running.get
-            event = client.idle
-            if event.nil?
-              client.noop # IDLE 超时窗口到点：重发 IDLE（c1：≤29 分钟）
-              next
+            outcome = client.idle(
+              deadline: window,
+              finish_timeout: @idle_finish_timeout
+            )
+            unless outcome.finish_ok
+              unless outcome.responsive
+                # 整窗零响应（无未标记事件、DONE 也换不回 tagged 应答）：假活。
+                # 不等 TCP 层失败，主动断开让外层按指数退避重连。
+                @health = "backoff"
+                raise ImapError.new("idle fake-alive (zero responses in window, account=#{@account.id})")
+              end
+              # 收尾超时：连接协议状态已不可信，必须重连，不能原连接重发 IDLE
+              raise ImapError.new("idle finish timeout (account=#{@account.id})")
             end
+            event = outcome.event
+            next unless event
             next unless event.includes?("EXISTS")
             drain_inbox(client)
           end
@@ -183,12 +233,51 @@ module Sebas
           client.close
         end
 
+        # 兜底轮询（§5.4 差距表第 4 项）：IDLE 静默失效时，独立 watchdog 每
+        # @poll_interval 用短连接 SELECT 比对 UIDNEXT，有新增即补收一次。
+        # 不复用 IDLE 那条连接——它可能正假活着，要靠上面的判定收掉。
+        private def poll_loop : Nil
+          while @running.get
+            interruptible_sleep(@poll_interval)
+            break unless @running.get
+            poll_once
+          end
+        end
+
+        private def poll_once : Nil
+          user = @account.credentials["user"]?
+          if user.nil? || user.empty?
+            return
+          end
+          client = ImapClient.new(@imap_host, @imap_port, user, @provider.token.value,
+            tls: @imap_tls, read_timeout: 30.seconds)
+          begin
+            client.login
+            client.select
+            if (next_uid = client.last_uidnext) && (last = @cursor_mutex.synchronize { @last_uid }) &&
+               next_uid > last + 1
+              drain_inbox(client)
+            end
+          ensure
+            client.logout
+            client.close
+          end
+        rescue ex : ::Exception
+          # 轮询失败不改变 health、也不占 IDLE 会话的重连退避：
+          # 它只是兜底，主链路仍按自己的节奏重连。
+          Log.debug { "idle watchdog poll failed (account=#{@account.id}): #{ex.message}" }
+        end
+
         # 定基线：首连或 UIDVALIDITY 变化时以 UIDNEXT - 1 起算（历史视为已读），
         # 否则沿用游标补收。UIDVALIDITY 不同则旧游标不可比，必须作废。
         # 没有 UIDNEXT 就建立不了可靠基线：此时宁可本次会话不投递，也不能退回
         # UID 0 —— 那会把整个历史分批当新件重放（RFC 3501 §6.3.1 要求 SELECT
         # 必带 UIDNEXT；真缺了说明服务端不规范，按不可用处理）。
         private def establish_baseline(client : ImapClient) : Nil
+          @cursor_mutex.synchronize { establish_baseline_locked(client) }
+        end
+
+        private def establish_baseline_locked(client : ImapClient) : Nil
           uidvalidity = client.last_uidvalidity
           uidnext = client.last_uidnext
           if @cursor_uidvalidity != uidvalidity
@@ -206,6 +295,12 @@ module Sebas
         # 循环取批直到没有新邮件：单批 FETCH_BATCH 上限之上还要继续，否则
         # 积压超过一批时新邮件永远排在老邮件后面取不到。
         private def drain_inbox(client : ImapClient) : Nil
+          @cursor_mutex.synchronize do
+            drain_inbox_locked(client)
+          end
+        end
+
+        private def drain_inbox_locked(client : ImapClient) : Nil
           loop do
             # 每轮重读游标：循环内 advance_cursor 会推进它，用快照会把同一封
             # 重复投递，直到耗尽 FETCH_BATCH 上限才停。

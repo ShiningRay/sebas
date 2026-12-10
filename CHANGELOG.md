@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### Fixed
+- **IMAP IDLE 健壮性（#239，M8.1-WP6）**：整个 IDLE 窗口按 `idle_poll`（默认 29 分钟）的整体 deadline 控制并逐次收紧读超时，
+  不再等 30 分钟读超时才结束；`DONE` 后等标签响应有独立的收尾期限，超时记 error、置连接不可用并由调用方断开重连，
+  不在原连接重发 IDLE；整窗零响应（假活）判 `health = backoff` 后重连；新增兜底轮询，每 `poll_interval`（默认 5 分钟）
+  用短连接比对 `UIDNEXT`，有新邮件才 drain，与 IDLE 的 drain 经互斥锁串行以免重复投递。
+  新增 `idle_finish_timeout` / `poll_interval` / `enable_poll` 三个适配器参数，`05-multi-account.md` §5.4 差距表同步更新。(#239)
+
 ## [0.5.0] - 2026-12-10
 
 ### Documentation
