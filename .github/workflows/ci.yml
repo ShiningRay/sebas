@@ -123,7 +123,10 @@ jobs:
         include:
           - runner: ubuntu-latest
           - runner: ${{ github.event_name == 'pull_request' && 'macos-latest' || 'macos-ci' }}
-          - runner: windows-latest
+          # 固定 windows-2022：windows-2025-vs2026 镜像自 2026-12-10 12:18 UTC 起让 spec
+          # 进程启动即崩（#367 / #686）。main 不带任何改动直接 dispatch 同样必败，
+          # 证明与代码无关；本 pin 是恢复必检的绕行，根因另案。
+          - runner: windows-2022
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     steps:
@@ -465,7 +468,7 @@ jobs:
         include:
           - runner: ubuntu-latest
           - runner: macos-ci
-          - runner: windows-latest
+          - runner: windows-2022
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
