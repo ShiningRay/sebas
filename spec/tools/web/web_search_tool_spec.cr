@@ -1,3 +1,4 @@
+# spec-external-ok: 同名指纹字符串用于区分工具实例，搜索走桩 provider
 require "spec"
 require "json"
 require "../../../src/tools/web/web_search_tool"

@@ -1,3 +1,4 @@
+# spec-external-ok: 只断言传输层拼出的 URL 与请求行，桩 HttpTransport 收走全部请求，不发外网
 require "spec"
 require "../../../src/orchestration/calendar/caldav_transport"
 

@@ -1,3 +1,4 @@
+# spec-external-ok: 向导提示与默认值断言，URL 只出现在被解析的配置里
 # 行式问答（M4x-Setup-WP2，#558）。
 #
 # 覆盖契约 `interactive-setup.md` 的状态机与「退/取消/EOF」语义：

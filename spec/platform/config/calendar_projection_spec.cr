@@ -1,3 +1,4 @@
+# spec-external-ok: 断言配置加载与校验，base_url 只是被解析的字符串
 require "spec"
 require "../../../src/platform/config/loader"
 

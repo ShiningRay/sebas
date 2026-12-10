@@ -1,3 +1,4 @@
+# spec-external-ok: iCloud 地址是待校验的 YAML 配置文本，用例只跑装配与 503/404 语义
 require "spec"
 require "file_utils"
 require "json"
