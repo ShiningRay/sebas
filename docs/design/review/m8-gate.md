@@ -72,9 +72,29 @@
 - mock server 为进程内 `HTTP::Server`（`bind_tcp 127.0.0.1:0`），同一份 spec 三平台可跑。
 - 9 例在 `crystal spec spec/mcp/streamable_http_spec.cr` 下全绿；`allow_private` 仅测试显式打开。
 
+## M8.3-WP5 OAuth 2.1 与 token_ref 验收（#466）
+
+契约：`docs/design/proposals/mcp-protocol-support.md` §10.1；实现注见 §10.1 末条。
+
+| 验收项 | 证据（spec/mcp/auth_spec.cr） | 结果 |
+| --- | --- | --- |
+| protected resource metadata 的 resource 与端点不符即拒绝 | 「resource 与端点不符时拒绝」 | 通过 |
+| 授权服务器未声明 S256、非 https 端点拒绝 | 「授权服务器未声明 S256 时拒绝」「非 https 授权端点拒绝（环回除外）」 | 通过 |
+| PKCE challenge = S256(verifier) | 「challenge 是 verifier 的 S256 base64url」 | 通过 |
+| state 一次性且绑定 client/resource | 「state 一次性消费」「state 与 client/resource 不匹配时拒绝」 | 通过 |
+| 回调只允许环回 http，`iss` 必须与授权服务器一致 | 「只接受环回 http 地址」「iss 必须与授权服务器一致」 | 通过 |
+| token 不跨 AS / 资源复用 | 「ref 不透明且绑定 issuer/resource」「跨 AS / 资源保存或读回都拒绝」 | 通过 |
+| 秘密不出现在 inspect/错误消息 | 「inspect 不包含令牌」「刷新失败 fail-closed 且错误不泄漏令牌」 | 通过 |
+| 刷新失败 fail-closed（删除坏令牌，不拿旧令牌重试） | 「刷新失败时删除坏令牌（不拿旧令牌重试）」 | 通过 |
+| vault 适配器按 ref 往返读写 | 「vault 适配器按 ref 往返读写」 | 通过 |
+
+- 18 例在 `crystal spec spec/mcp/auth_spec.cr` 下全绿；vault 适配用 `EncryptedFileVault` + 临时目录，fake 令牌端点不触网。
+
 ## 未实测（诚实记录）
 
 - **未与真实 HTTP MCP server 互操作**：mock server 覆盖协议与护栏（私网/重定向/超大/429），未对第三方 server 做真机握手与 SSE 长连接。
 - **未接网关与审批**：工具调用经审批中心的往返、`tools/list` 的账号作用域过滤归后续包；本轮只验证协议层纯函数。
 - **未与真实 MCP server 互操作**：fixture 来自 §16-8 的样本，未对真实第三方 server 做握手与调用。
 - **未跑 release build 与真机 transport 冒烟**：以 CI 的 verify/release 为准，本轮本机未执行。
+- **未与真实授权服务器互操作**：PKCE/state/刷新用 fake 端点验证，未对真实 AS 跑授权码往返。
+- **未接网关**：`token_ref` 配置字段与 HTTP client 的 401→刷新→重试链路归 M8.3-WP6 及后续包。
