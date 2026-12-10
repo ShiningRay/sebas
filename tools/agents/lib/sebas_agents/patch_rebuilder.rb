@@ -21,9 +21,12 @@ module SebasAgents
         head_path = File.join(dir, "head")
         File.write(base_path, base)
         File.write(head_path, head)
-        out, = Open3.capture3("git", "diff", "--no-index", "--unified=3", "--no-color", "--no-ext-diff", base_path, head_path)
+        # 用相对文件名跑 diff：git 会把前缀固定为 `a/`、`b/`，跨平台一致；
+        # 绝对路径在 Windows（`a/C:/…`）与 POSIX（`a/tmp/…`）生成的头部不同。
+        out, = Open3.capture3("git", "diff", "--no-index", "--unified=3", "--no-color", "--no-ext-diff",
+                              "base", "head", chdir: dir)
         # --no-index 在两侧不同时退出码为 1，diff 仍写在 stdout。
-        out.to_s.gsub(base_path, path).gsub(head_path, path)
+        out.to_s.gsub("a/base", "a/#{path}").gsub("b/head", "b/#{path}")
       end
     end
   end
