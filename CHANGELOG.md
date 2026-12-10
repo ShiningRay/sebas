@@ -4,7 +4,6 @@
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
 ## [Unreleased]
-
 ### Documentation
 - **M7 门禁真机写→撤销 round-trip 证据（#90）**：自建 CalDAV（Radicale 3.9.3）跑通写→读回 200→整批撤销→读回 404→重复撤销幂等，transport 与 writer 两级留证；`m7-gate.md` 的 v0.5.0 判定改为「门禁条件在证据层面已满足、发版动作待 Maintainer」，并登记 #647（结果词不在 store 白名单）与 #649（Windows 反斜杠 URL）。(#648)
 - **#622 对话层斜杠命令集定稿并排入 M8.6**：Proposal #622 裁决 accepted-design 并挂 M8；
@@ -24,7 +23,6 @@
   `query` 改为 `query` 与 `url`（`web.fetch` 的完整 URL 含 path 与 query，同样不得进 `Executor` 的 `args=` 日志）。(#634)
 - **CHANGELOG 压缩到 400 行内并合并重复的 0.3.0 段（#662）**：463 → 394 行（含本条）；只删条目之间与连续的空行（89 → 20），并把无日期的重复 `## [0.3.0]` 并入 `## [0.3.0] - 2026-12-01`（版本段头只留一处，`### Added` / `### Documentation` 分节与 167 条既有条目逐条不动，压缩前后非空行多重集比对零差异）；`verify docs CHANGELOG.md` 由「打回」转 `ok: true`，解除「动 CHANGELOG 即红」对 v0.5.0 发版 notes（#652）的阻塞。(#664)
 - **M7 收口：v0.5.0 发版前置就绪，风险登记第 21 条 No-Go 解除（#652）**：`spec/15-risks.md` 第 21 条由「产品面须标『实验/未验证』、且不得据此发 v0.5.0」改为记录**已解除**——自建 CalDAV 真机写→撤销 round-trip 已补、产品面「实验/未验证」标注（#637）已落地、#647 / #649 裁决为发版前置并修复合入（PR #661 / #660）；`review/m7-gate.md` 头部判定与「v0.5.0 发版判定」节同步为「门禁条件已满足、准予发版、动作待 Maintainer」，两条缺陷改记为已裁决已修并保留取值级影响面，同时登记新发现的一处缺口：Release 正文由 `release.yml` 的 `generate_release_notes` 生成，不含「不做全字段/全对象双向同步」边界声明，须发版后手工补上。(#667)
-
 ### Added
 - **网页工具的网关装配与可观测性（M7.6-WP4，[#484](https://github.com/ShiningRay/sebas/issues/484)）**：
   `web.search` / `web.fetch` 现在按配置接入每个 turn 的工具面。
@@ -270,13 +268,11 @@
 - **流程工具 plan 子命令**（M4x-Parallel-WP1，[#218](https://github.com/ShiningRay/sebas/issues/218)）：`sebas-process plan` 只读多候选视图——与 `next` 同快照同策略同评估结果，输出全部就绪候选（`issue/title/order/scope_conflict/selected`，capacity 固定 1）、带枚举码的排除集（`depends_on_unmet/has_pr/needs_human/already_in_progress` 等）与 `verifier_queue_depth`（待验收 PR 数，验收背压可观察，[Proposal §7](docs/design/proposals/parallel-implementers.md)）；首选与 `next` 恒等，不改任何写行为。
 - **M3-WP4 插件层产品化**：每动作裁剪 mruby 子进程 runner（合成 prelude+plugin.rb 程序、stdin 单行 request、NDJSON 帧协议、watchdog 超时 kill、崩溃隔离、结构化错误）；`on_action`/`on_hook` 声明式 DSL 与 `capability` 同步 host-call（帧字段闭集、manifest 双重授权、未声明/未注册/重复注册拒绝）；manifest fail-closed 校验（id/SemVer/api_version/钩子闭集/超时上限）；`plugins:` 配置段接入 gateway（`plugin.<id>.<action>` 进宿主工具面，生命周期动作不进）；沙箱解释器 gembox 扩展 `sebas_read` 与自研 `mruby-sebas-json`（`mruby-sandbox` workflow 构建发布 + 插件验收 spec 注解释器直跑）（[#16](https://github.com/ShiningRay/sebas/issues/16)）。
 - **M4x Agent 分类与标签**：`AgentConfig` 新增 `category`/`tags`（词法 `[a-z0-9][a-z0-9-]*` 1..64，loader 先验后换逐条校验，重复标签报错不去重）；`AgentInstance` 首建时固化元数据（热更新不刷新存量实例，避免人格/标签漂移）；IPC 新增 `agents.list` 只读命令（读当前 `Config.agents` 真相源，按 id 字典序，未分类输出 JSON `null`）（[#261](https://github.com/ShiningRay/sebas/pull/261)）。
-
 ### Documentation
 - #366 M5.5 Lesson 经验档案与规则固化：4 包 #369–#372 纳入 v0.3.0；`lesson` + `kind:manual` 不入选卡，`LESSONS.md` 只读索引，规则只落现有落点；不做自动计数或完成门禁。
 - #349 M6.6 运行性能基线设计与排期：7 包 #351–#357；首批持久 admission 与 FakeProvider 突发/低频，后续恢复、容量扫描、fork/join；M6.4-WP1 发版前置同步更新。
 
 ## [0.2.0] - 2026-11-26
-
 ### Added
 - **M3-WP7 Telegram 渠道扩展点定稿**：`CHANNEL_TYPES` 登记 `telegram`，配置 schema 新增
   `channels.telegram.accounts[]`（`bot_token` 必填、`api_base_url`/`token_ref` 可选，loader 逐条校验），
@@ -321,7 +317,6 @@
 - 文档门禁体量口径扩为三项：物理行 ≤ 400、等效屏幕行 ≤ 400（100 列视口，CJK 记 2 列）、单行显示宽度 ≤ 400 列。`check_docs.rb` 此前只数换行符，长段落能绕过阈值；新增 `--display-columns` / `--max-line-columns` 选项，传 `0` 表示该项不设上限；`docs/design/review/` 存档豁免后两项。`read_lines` 改用 `lines(chomp: true)`，与 `verify docs` 的行数口径对齐（[#188](https://github.com/ShiningRay/sebas/pull/188)）。
 - Verifier 与 Reviewer 合并为单一角色并真接入 checker（[#132](https://github.com/ShiningRay/sebas/pull/132)）。
 - Ruby 版本钉至 3.4.13，守卫改从 `.ruby-version` 推导下限，不再写死常量（[#104](https://github.com/ShiningRay/sebas/pull/104)）。
-
 ### Fixed
 - 工作包依赖节标题写成「依赖关系」这类变体时，`prose_dependencies` 返回 `nil`，正文与 `Automation.depends_on`、
   原生 `blocked_by` 的核对被整段跳过且不报警（看着绿灯，实际没校验）。现在 `kind=work_package` 遇到标题不合规
@@ -387,7 +382,6 @@
 - **M2 编排**：触发→条件→动作 DSL 解析与校验、持久工作流引擎、统一触发器（cron/事件/webhook/账号）、
   审批中心（fail-closed）、账本与预算熔断、lease、runs 视图（replay + audit）。
 - **M3 协作与插件**：多 agent 协作与 `message_agent` 防环、subagent 信号量、mrb.cr 插件沙箱可行性预研与降级结论。
-
 ### Documentation
 - 设计与开发计划：`docs/design/design.md`、`docs/design/development-plan.md`。
 - 里程碑门禁证据：`docs/design/review/m0-gate.md
