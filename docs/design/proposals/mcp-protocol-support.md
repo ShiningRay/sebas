@@ -363,6 +363,15 @@ MCP HTTP server 是 OAuth protected resource；授权服务器独立发现，Seb
 4. **OAuth 注册**：支持预注册 client 与 CIMD；不做 Dynamic Client Registration。
 5. **资源暴露**：resources/prompts 协议层开放；默认 expose 列表为空。
 6. **MCP Apps / Tasks**：首版只预留扩展点，不实现 UI 与 Tasks。
+7. **JSON Schema 路线（M8.3-WP1 裁决）**：**不引第三方 shard**，WP2 在 `src/mcp/protocol/` 内实现受限 validator；支持子集为
+   `type` / `properties` / `required` / `additionalProperties` / `items` / `enum` / `minimum` / `maximum` / `minLength` / `maxLength` / `pattern`，
+   其余关键字（含 `$ref`、`oneOf`、`allOf`）一律 fail-closed 拒收，不静默忽略。理由是 shard 生态缺少可长期托付的维护者，
+   而 MCP 只用到 JSON Schema 的很小子集；引入全量实现会把三平台构建面一起拉大。
+8. **协议 fixture**：`spec/fixtures/mcp/protocol/<version>/` 下 3 版本 × 6 类共 18 份样本，由
+   `spec/mcp/protocol_fixtures_spec.cr` 固化形状与版本差异（`ttlMs` / `cacheScope` 只出现在 `2026-07-28`；`2025-06-18`
+   客户端请求在响应里回落到 `2025-11-25`）。任何协议改版都必须先改 fixture 再改实现。
+9. **SDK 版本与 hash**：本卡执行环境离线且未安装官方 Python / TypeScript SDK，**「fixture 可被官方 SDK 消费」尚未实测**；
+   固定版本与 hash 的记录方式推迟到引入 SDK 的那一包，不在此处伪造结论。
 
 ## 17. 来源
 

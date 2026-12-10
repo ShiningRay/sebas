@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "result": {
+    "resources": [],
+    "ttlMs": 60000,
+    "cacheScope": "public"
+  }
+}
