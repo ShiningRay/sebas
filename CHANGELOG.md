@@ -6,6 +6,11 @@
 ## [Unreleased]
 
 ### Fixed
+- **email 配置域收口（#240，M8.1-WP7）**：`smtp` 段新增可选 `host`，适配器按 `smtp.host → platform` 回退解析，
+  Gmail 可用规范的 `smtp.gmail.com:587/starttls`；TLS 证书仍按实际连接主机名校验。`receive: gmail-api`
+  改为 **fail-closed 拒载**（该路线零实现，放行等于静默降级），`05-multi-account.md` §5.4 差距表同步清零。(#240)
+
+### Fixed
 - **IMAP IDLE 健壮性（#239，M8.1-WP6）**：整个 IDLE 窗口按 `idle_poll`（默认 29 分钟）的整体 deadline 控制并逐次收紧读超时，
   不再等 30 分钟读超时才结束；`DONE` 后等标签响应有独立的收尾期限，超时记 error、置连接不可用并由调用方断开重连，
   不在原连接重发 IDLE；整窗零响应（假活）判 `health = backoff` 后重连；新增兜底轮询，每 `poll_interval`（默认 5 分钟）

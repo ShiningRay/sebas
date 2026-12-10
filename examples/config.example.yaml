@@ -7,8 +7,9 @@ channels:
       - id: personal-mailbox
         platform: imap.example.com    # 同时作 IMAP 与 SMTP 主机（Gmail 用 imap.gmail.com + 465/implicit，
                                       # 该组合依赖非规范的 SMTPS 支持，正确解是加 smtp.host，见 design.md §5.4）
-        receive: imap-idle            # imap-idle | gmail-api（后者未实现，见 design.md §5.4）
+        receive: imap-idle            # 目前只有 imap-idle；gmail-api 未实现，配置会报错（docs/design/spec/05-multi-account.md §5.4）
         smtp:
+          # host: smtp.example.com      # 可选；缺省回退 platform（证书按实际连接主机名校验）
           port: 465
           tls: implicit               # implicit | starttls | none
         credentials:                  # M0 明文过渡（keyring M1-WP7）
