@@ -181,13 +181,13 @@ disabled → connecting → ready ⇄ degraded → stopped
 - POSIX spawn 后 `setpgid`，停止时递归杀后代并清扫进程组；Windows 使用调用级 Job Object。
 - 请求超时只取消该调用；连续超时、协议违规或进程退出才销毁连接并触发重连。
 - gateway 异常退出时 POSIX 不承诺父死联动；Windows Job 的 `KILL_ON_JOB_CLOSE` 作为额外兜底。
+- **实施注（#464）**：`src/mcp/transport/stdio_client.cr` 管 spawn/环境白名单/stderr 尾部/`stop` 回收；`src/mcp/client/stdio_client.cr` 管握手（discover→initialize 回退）、四类发现、按 id 派发与退避重连；假 server 用 `spec/support/mcp_fake_server.cr` 编译。
 
 ### 7.3 Streamable HTTP
 
-- 每请求独立 POST，按协议版本设置 `MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name`。
+- 每请求独立 POST，按协议版本设置 `MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name`；不支持旧 GET 流端点，服务端推送用现行 subscription/listen 语义。
 - 请求体与响应体均设字节上限；SSE 响应按事件解析，单事件与总时长有界。
-- 不支持旧 GET 流端点；需要服务端推送时使用现行 subscription/listen 语义。
-- 取消通过关闭请求与 fiber 实现；旧版本可发送 cancellation notification。远端不支持取消时标记 `outcome_unknown`，不伪报已取消。
+- 取消通过关闭请求与 fiber 实现；旧版本可发 cancellation notification，远端不支持取消时标记 `outcome_unknown`，不伪报已取消。
 - 401 走统一 OAuth/token 刷新流程；不得回退到无鉴权重试。
 
 ### 7.4 发现、缓存与目录
