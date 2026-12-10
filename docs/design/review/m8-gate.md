@@ -90,6 +90,23 @@
 
 - 18 例在 `crystal spec spec/mcp/auth_spec.cr` 下全绿；vault 适配用 `EncryptedFileVault` + 临时目录，fake 令牌端点不触网。
 
+## M8.3-WP6 工具桥接与治理验收（#467）
+
+契约：`docs/design/proposals/mcp-protocol-support.md` §8；实现注见 §8.1 首条。
+
+| 验收项 | 证据（spec/mcp/bridge_spec.cr） | 结果 |
+| --- | --- | --- |
+| 默认 Effectful/High/NetWrite | 「默认元数据 Effectful/High/NetWrite，描述标记不可信」 | 通过 |
+| L3 不可逆未批拒绝（Executor 接线） | 「L3 不可逆工具未批拒绝（Executor 接线）」 | 通过 |
+| 输出截断并标记 | 「结果映射：文本 + 结构化 JSON + 非文本摘要 + 截断 + isError」 | 通过 |
+| 工具描述标记不可信 | 同「默认元数据」用例 `description.should contain("不可信数据")` | 通过 |
+| 命名冲突直接拒绝 | 「重名注册直接拒绝，不覆盖、不加后缀」 | 通过 |
+| 远端提示不降级、宿主覆盖才可降级 | 「远端提示不能降级；只有宿主显式覆盖才可降为 Safe/ReadOnly」「destructive 提示把宿主降级顶回 NetWrite」 | 通过 |
+| schema 预校验先于远端调用 | 「schema 预校验失败不调用远端」 | 通过 |
+| 白名单与 fork 衰减生效 | 「白名单裁剪只保留放行项（fork 衰减同一口径）」 | 通过 |
+
+- 9 例在 `crystal spec spec/mcp/bridge_spec.cr` 下全绿；调用端口是 `Proc`，spec 用 lambda，不触网。
+
 ## 未实测（诚实记录）
 
 - **未与真实 HTTP MCP server 互操作**：mock server 覆盖协议与护栏（私网/重定向/超大/429），未对第三方 server 做真机握手与 SSE 长连接。
@@ -97,4 +114,5 @@
 - **未与真实 MCP server 互操作**：fixture 来自 §16-8 的样本，未对真实第三方 server 做握手与调用。
 - **未跑 release build 与真机 transport 冒烟**：以 CI 的 verify/release 为准，本轮本机未执行。
 - **未与真实授权服务器互操作**：PKCE/state/刷新用 fake 端点验证，未对真实 AS 跑授权码往返。
-- **未接网关**：`token_ref` 配置字段与 HTTP client 的 401→刷新→重试链路归 M8.3-WP6 及后续包。
+- **未接网关**：`token_ref` 配置字段与 HTTP client 的 401→刷新→重试链路归 M8.3-WP7 及后续包。
+- **未接生产装配**：`src/mcp/bridge/` 目前只提供注册入口与 `Proc` 端口，网关侧 `mcp.<server>.*` 的真实装配归 M8.3-WP7；resources/prompts 四工具（§8.4）不在本包。
