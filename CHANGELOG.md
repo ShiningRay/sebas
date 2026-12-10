@@ -4,6 +4,9 @@
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
 ## [Unreleased]
+
+## [0.5.0] - 2026-12-10
+
 ### Documentation
 - **M7 门禁真机写→撤销 round-trip 证据（#90）**：自建 CalDAV（Radicale 3.9.3）跑通写→读回 200→整批撤销→读回 404→重复撤销幂等，transport 与 writer 两级留证；`m7-gate.md` 的 v0.5.0 判定改为「门禁条件在证据层面已满足、发版动作待 Maintainer」，并登记 #647（结果词不在 store 白名单）与 #649（Windows 反斜杠 URL）。(#648)
 - **#622 对话层斜杠命令集定稿并排入 M8.6**：Proposal #622 裁决 accepted-design 并挂 M8；
@@ -387,3 +390,4 @@
 - 里程碑门禁证据：`docs/design/review/m0-gate.md
 [0.3.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.3.0
 [0.4.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.4.0
+[0.5.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.5.0
