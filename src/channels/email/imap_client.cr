@@ -21,6 +21,16 @@ module Sebas
 
         @io : ::IO
 
+        # 底层 TCP socket：IDLE 需要按剩余窗口动态调读超时（整体 deadline 与
+        # 收尾期限分离），TLS 包装层的 read_timeout 不能单独表达「读完这一段」。
+        @socket : ::TCPSocket
+
+        # 连接是否仍可复用：收尾超时/服务端拒绝 IDLE 后置 false，调用方必须重连
+        # 而不是在原连接上重发 IDLE（否则会卡在半收尾的协议状态里）。
+        @usable : Bool = true
+
+        getter? usable : Bool
+
         getter last_uidvalidity : String?
 
         # SELECT 响应里的 UIDNEXT：下一个将要分配的 UID。调用方用它跳过既有邮件历史
@@ -39,11 +49,11 @@ module Sebas
           @last_uidvalidity = nil
           @last_uidnext = nil
           @next_tag = 0
-          @io = ImapClient.dial(host, port, tls, connect_timeout, read_timeout)
+          @socket, @io = ImapClient.dial_pair(host, port, tls, connect_timeout, read_timeout)
         end
 
-        def self.dial(host : String, port : Int32, tls : Bool,
-                      connect_timeout : Time::Span, read_timeout : Time::Span) : ::IO
+        def self.dial_pair(host : String, port : Int32, tls : Bool,
+                           connect_timeout : Time::Span, read_timeout : Time::Span) : Tuple(::TCPSocket, ::IO)
           socket : TCPSocket? = nil
           begin
             socket = TCPSocket.new(host, port, connect_timeout)
@@ -53,7 +63,7 @@ module Sebas
             greeting = read_line_io(io)
             raise ImapError.new("imap greeting not OK: #{greeting}") unless greeting.includes?("OK")
             Log.debug { "imap greeting: #{greeting}" }
-            io
+            {socket, io}
           rescue ex : ::Exception
             # 握手/问候阶段失败同样要关 socket：半开连接若不关，上层每轮重连
             # 都会泄漏一个 fd（TLS 升级失败时只能关原始 socket）。
@@ -82,43 +92,72 @@ module Sebas
           @last_uidnext = resp["uidnext"]?.try(&.to_s.to_i64?)
         end
 
-        # 进入 IDLE：阻塞至出现 EXISTS/EXPUNGE/FLAGS 事件，或 read_timeout 到点。
-        # 返回事件行（如 "* 12 EXISTS"）；等待窗口耗尽返回 nil（调用方重发 IDLE）。
-        def idle : String?
+        # 一轮 IDLE 的结果（§5.4 差距表第 1–3 项）：
+        # - event：触发退出的未标记事件行（EXISTS/EXPUNGE/FLAGS）；到点无事件为 nil
+        # - responsive：窗口内是否收到过任何服务端行（含 DONE 的 tagged 应答）。
+        #   零响应即「假活」——Gmail 静默失效时连接看着正常、却再也不推任何东西
+        # - finish_ok：DONE 收尾是否在期限内拿到 tagged 应答；false 表示连接不可再用
+        record IdleOutcome, event : String?, responsive : Bool, finish_ok : Bool
+
+        # 收尾期限与整体 deadline 分离：DONE 之后服务端可能同样装死，
+        # 不能无限 read_line 把整个会话卡在收尾阶段。
+        IDLE_FINISH_TIMEOUT = 30.seconds
+
+        # 进入 IDLE：从发出 IDLE 到 DONE 收尾完成全程受 deadline 约束（§5.4：
+        # ≤29 分钟）。返回事件行；到点无事件返回 event=nil，由调用方按届重发。
+        def idle(deadline : Time::Span = 29.minutes,
+                 finish_timeout : Time::Span = IDLE_FINISH_TIMEOUT) : IdleOutcome
           tag = "I#{next_tag}"
           write_command("#{tag} IDLE")
           line = read_line
-          return unless line.starts_with?("+") # 服务端拒绝 idling
-          begin
-            loop do
-              untagged = read_line
-              if untagged.includes?("EXISTS") || untagged.includes?("EXPUNGE") || untagged.includes?("FLAGS")
-                return finish_idle(tag, untagged)
-              end
+          unless line.starts_with?("+") # 服务端拒绝 idling：连接状态已不可信
+            @usable = false
+            return IdleOutcome.new(nil, true, false)
+          end
+          started = Time.instant
+          untagged_seen = false
+          loop do
+            remaining = deadline - (Time.instant - started)
+            if remaining <= Time::Span.zero
+              ok = finish_idle(tag, finish_timeout)
+              return IdleOutcome.new(nil, untagged_seen || ok, ok)
             end
-          rescue ImapTimeout
-            abort_idle(tag)
-            return
+            set_read_timeout(remaining)
+            begin
+              untagged = read_line
+            rescue ImapTimeout
+              # 窗口读超时：可能整窗零响应（假活），也可能只是没邮件。
+              # DONE 的 tagged 应答算一次响应——正常无邮件时它总会回来。
+              ok = finish_idle(tag, finish_timeout)
+              return IdleOutcome.new(nil, untagged_seen || ok, ok)
+            end
+            untagged_seen = true
+            if untagged.includes?("EXISTS") || untagged.includes?("EXPUNGE") || untagged.includes?("FLAGS")
+              return IdleOutcome.new(untagged, true, finish_idle(tag, finish_timeout))
+            end
           end
         end
 
-        private def finish_idle(tag : String, event : String) : String
+        # 有界收尾：DONE 后只在 finish_timeout 内等 tagged 应答。
+        # 超时/异常一律置连接不可用并返回 false——调用方重连，不在原连接重发 IDLE
+        # （旧实现 abort_idle 静默吞异常，调用方以为连接还好，继续在上面 IDLE）。
+        private def finish_idle(tag : String, finish_timeout : Time::Span) : Bool
+          set_read_timeout(finish_timeout)
           write_command("DONE")
           loop do
             line = read_line
-            break if line.starts_with?(tag)
-          end
-          event
-        end
-
-        private def abort_idle(tag : String) : Nil
-          write_command("DONE")
-          loop do
-            line = read_line
-            break if line.starts_with?(tag)
+            return true if line.starts_with?(tag)
           end
         rescue ::Exception
-          # 超时收尾失败留给上层重连
+          Log.error { "imap idle finish failed: no tagged response within #{finish_timeout}" }
+          @usable = false
+          false
+        end
+
+        # IDLE 读超时按「剩余窗口」逐次设定：整体 deadline 由调用方传入，
+        # 这里只负责让每次 read 不超过剩余时间。
+        private def set_read_timeout(span : Time::Span) : Nil
+          @socket.read_timeout = span > Time::Span.zero ? span : 1.milliseconds
         end
 
         # 拉取 uid > since_uid 的整封邮件（BODY.PEEK[] 不动 \Seen）
