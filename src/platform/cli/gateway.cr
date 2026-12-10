@@ -172,10 +172,10 @@ module Sebas
           # 会撞 IPC 回环白名单令 gateway 启动失败；IPC 明文 TCP 只应本机可达。
           @ipc = Admin::IPC::Server.new(@store, @data_dir,
             host: "127.0.0.1",
-            port: @config.gateway.ipc.port,
-            &->trigger_reload)
+            port: @config.gateway.ipc.port, &->trigger_reload)
           @ipc.approvals_center = @approvals
-          @ipc.fork_handler = ->(payload : JSON::Any) { handle_fork_command(payload) }
+          @ipc.mcp_executor = @executor
+          @ipc.fork_handler = ->(payload : JSON::Any) { handle_fork_command(payload) }; @ipc.mcp_tool_lister = -> { @tools_registry.names }
           wire_steer_handler
           http_cfg = @config.gateway.http
           @http = Admin::HTTP::Server.new(@channels, @ipc.tap,

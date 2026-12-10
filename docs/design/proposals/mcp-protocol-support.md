@@ -246,7 +246,7 @@ disabled → connecting → ready ⇄ degraded → stopped
 
 - HTTP：复用 gateway 现有监听器，新增独立 `/mcp` 路由与独立鉴权，不复用 Admin token。
 - stdio：新增 `sebas mcp serve`，作为薄 IPC client 连接本机 gateway；不直接打开 SQLite，保持单写者进程模型。
-- Server 只暴露 `mcp.server.expose` 白名单；默认关闭，默认不暴露任何工具。
+- Server 只暴露 `mcp.server.expose` 白名单；默认关闭，默认不暴露任何工具。（#469 落地：`src/mcp/server/` 的 `TokenAuth`+`Facade`+`HttpHandler`；`sebas mcp serve` 经 IPC `mcp.tools.call` 复用 gateway Executor，principal 缺省即拒）
 
 ### 9.2 外部身份与 scope
 
