@@ -57,12 +57,15 @@
     `docs/design/proposals/calendar-adapter-contract.md` §6.1/§7 尚未反映 #524 的 auth 退避与
     恢复入口，§10 正文仍在 `docs/528-contract-s10`（`b1ee18a`）等 Maintainer 落稿——提案面
     仅 Maintainer/Scribe 可改，不随本卡越权。
-21. **M7 写路径未做真机写→撤销 round-trip**（M7.1/M7.2，E.1#11，2026-12-09）：投影与撤销当前只有
-    假 provider 回放证据（`spec/orchestration/calendar/projection_spec.cr` / `projection_revoke_spec.cr`
+21. **M7 写路径真机写→撤销 round-trip 已补齐**（M7.1/M7.2，E.1#11；2026-12-09 立，2026-12-10 解除）：原风险为——
+    投影与撤销只有假 provider 回放证据（`spec/orchestration/calendar/projection_spec.cr` / `projection_revoke_spec.cr`
     / `revaluation_spec.cr` / `privacy_failure_spec.cr` / `spec/admin/projection_admin_spec.cr`，共 36 例），
-    真机段需要一个**专职可写 Sebas 日历账户**（E.1#11，用户侧动作；不能复用 M6 的只读授权）。
-    按 [gates.md](../plan/schedule/gates.md) B.3 第 6 条，无真机 round-trip 只能记「回放就绪」，产品面
-    须标「实验/未验证」，且**不得据此发 v0.5.0**。解除条件见 `review/m7-gate.md`「v0.5.0 发版判定」节。
+    真机段需要一个**专职可写 Sebas 日历账户**（E.1#11，用户侧动作；不能复用 M6 的只读授权），故按
+    [gates.md](../plan/schedule/gates.md) B.3 第 6 条只能记「回放就绪」、产品面须标「实验/未验证」、且不得据此发 v0.5.0。
+    **解除依据**：Maintainer 裁断自建 CalDAV 算 E.1#11 后，2026-12-09 用 Radicale 3.9.3 跑通真机
+    「写→读回 200→整批撤销→读回 404→重复撤销幂等」；真机探查新发现的两条缺陷 #647 / #649 裁决为发版前置并已修复合入
+    （PR #661 / #660），产品面「实验/未验证」标注（#637）同日落地。证据见 `review/m7-gate.md`
+    「v0.5.0 发版判定」与「真机写→撤销 round-trip」节。v0.5.0 准予发版，发版动作由 Maintainer 执行（#652）。
 
 ### 15.2 架构与性能风险
 

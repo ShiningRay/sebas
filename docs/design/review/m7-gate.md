@@ -8,11 +8,11 @@
 > M7.5 五包（#451–#455）、M7.6 五包（#480–#484）、M7.8 六包（#580–#585）。
 > 期级条件与 v0.5.0 判定见「M7 期级门禁」节。
 >
-> **当前判定：门禁条件在证据层面已满足；v0.5.0 的发版动作待 Maintainer，且 §15.1 第 21 条的 No-Go 表述需在发版前同步。** 真机写→撤销 round-trip 已于 2026-12-09
-> 用自建 CalDAV（Radicale 3.9.3）跑通，证据见「真机写→撤销 round-trip」节；#637（写路径「实验/未验证」标注）
-> 已于同日修复。真机探查新发现两个缺陷：**#647**（非 happy-path 的 transport 结果词不在 store 白名单）与
-> **#649**（Windows 下集合路径不带尾斜杠时 `member_url` 产出反斜杠 URL 被 400）。两者都已登记，是否作为发版
-> 前置由 Maintainer 裁决。真机证据的复现配置（集合路径**带尾斜杠**）写在「真机写→撤销 round-trip」节。
+> **当前判定：门禁条件已满足；两条待裁决缺陷已裁决为发版前置并修复合入，v0.5.0 准予发版；发版动作待 Maintainer 在 Actions 触发（#652）。**
+> 真机写→撤销 round-trip 已于 2026-12-09 用自建 CalDAV（Radicale 3.9.3）跑通，证据见「真机写→撤销 round-trip」节；
+> #637（写路径「实验/未验证」标注）已于同日修复。真机探查新发现两个缺陷：**#647**（非 happy-path 的 transport 结果词不在
+> store 白名单）与 **#649**（Windows 下集合路径不带尾斜杠时 `member_url` 产出反斜杠 URL 被 400）——均已裁决为发版前置，
+> 分别由 PR #661 / #660 修复合入；`spec/15-risks.md` 第 21 条的 No-Go 表述已随本文件同步解除。
 >
 > 最近一次全量复核：**2026-12-09**——调度四条在 `64c2d99` 上执行，CI 与最终门禁基线取当期 main `77a337c`（三平台 CI 全绿）。
 
@@ -81,22 +81,21 @@ docs 同步：`ruby tools/check_docs.rb` → **FAIL 0，WARN 53**（均为历史
   `write_annotation` 覆盖到写路径，`projections.list` / `projections.revoke` 输出 `verification{status,label,experimental}`，
   TUI Commitments Tab 在批次未验证时显示「⚠ 投影写入：实验/未验证」；未知 provider 一律按未验证处理（#637）；
   ③「未实测越界当已测即 No-Go」—— 本文件按此执行，真机证据已落。
-- 剩余动作：①**发版本身**由 Maintainer 在 Actions 走 `workflow_dispatch`（minor），tag 与 Release 产物核验另记；②下面两条待裁决缺陷是否作为发版前置。
+- 剩余动作：**发版本身**由 Maintainer 在 Actions 走 `workflow_dispatch`（minor），tag 与 Release 产物核验另记；
+  两条缺陷已裁决为发版前置并修复合入（见下）。Release 正文由 `release.yml` 的 `generate_release_notes` 生成，
+  不含本文件的边界声明——发版后须由 Maintainer 手工补上「不做全字段/全对象双向同步」一条。
 - 发版说明（Release notes）随发版补齐，须列明**「不做全字段/全对象双向同步」**这条边界（验收项之一）。
-- **待 Maintainer 裁决的已知缺陷**：真机探查出 **#647**——CalDAV transport 产出的 `delete` 成员结果词
-  （`deleted` / `absent`）与冲突结果（`conflicted`）不在 `projection_members.result` 的 CHECK 白名单，
-  落库抛异常后被宽 rescue 掩成 `unknown`/`transport_error`。影响面**按取值分别说清**：
-  ①`conflicted`（create 撞同名 412 / update 用过期 etag 412）、`deleted`、`absent`（PUT 撞 404/410 与 delete 成员都产 `absent`）**不在白名单 → 落库必撞**，
-  真机实测结果被掩成 `unknown`；②`failed`（如 400）在白名单内，**落库正常，但 `error_code` 为空**，现场无法诊断；
-  ③「create/update 一次成功」与整批撤销（走 `RevokeOutcome` 独立映射）不受影响，已实测通过。
-  建议作为发版前置修掉；若按「已知限制」登记，
-  发版说明里必须写明。
+- **两条缺陷的裁决与处置（已执行）**：
+  - **#647 → 发版前置，已修（PR #661）**：CalDAV transport 产出的 `delete` 成员结果词（`deleted` / `absent`）与
+    冲突结果（`conflicted`）原不在 `projection_members.result` 的 CHECK 白名单，落库抛异常后被宽 rescue 掩成
+    `unknown`/`transport_error`；`failed`（如 400）在白名单内但 `error_code` 为空。影响面覆盖 create 撞同名 412 /
+    update 用过期 etag 412 / PUT 撞 404·410 / delete 成员 `absent`；「create/update 一次成功」与整批撤销
+    （走 `RevokeOutcome` 独立映射）不受影响。现补全白名单并留失败证据。
+  - **#649 → 发版前置，已修（PR #660）**：Windows 下集合路径不带尾斜杠时 `member_url` 用 `File.join` 产出反斜杠 URL
+    被服务器 400。改为按 POSIX 拼接后，带尾斜杠与不带尾斜杠两种配置都可写。本文件记录的复现配置仍为带尾斜杠形式。
 - 不做的事：不把回放当实测，也不因「条件满足」代替 Maintainer 的发版决定。
-- **第二处待裁决缺陷**：**#649**——Windows 下集合路径不带尾斜杠时 `member_url` 用 `File.join` 产出反斜杠 URL
-  被服务器 400，`failed` 又没带 `error_code`。本文件记录的复现配置用了带尾斜杠形式，故真机证据成立；但配置面若允许
-  不带尾斜杠，普通用户会直接踩到。建议与 #647 一并作为发版前置，或至少在配置校验里拒绝该形式。
-- **待同步的一处旧表述**：[spec/15-risks.md](../spec/15-risks.md) 第 21 条仍写「不得据此发 v0.5.0」——该结论已被
-  本节的真机证据解除。本卡 scope 只含本文件，故未就地修改；下次触碰 15-risks 时应把该条改为「真机段已补，见 m7-gate」。
+- **旧表述已同步**：[spec/15-risks.md](../spec/15-risks.md) 第 21 条不再写「不得据此发 v0.5.0」，改为记录真机段已补、
+  解除依据与「两条缺陷裁决为发版前置并已修」。
 
 ### 真机写→撤销 round-trip（自建 CalDAV / Radicale，2026-12-09）
 
