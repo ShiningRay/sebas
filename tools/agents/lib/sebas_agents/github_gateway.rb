@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "json"
+require "base64"
+require_relative "patch_rebuilder"
 
 module SebasAgents
   # 从 gh CLI 构造 GitHub 事实源快照。
@@ -863,6 +865,8 @@ end
           command: ["gh", "api", "pulls/#{number}/files"]
         )
       end
+      base_sha = pr.is_a?(Hash) ? pr["base_sha"].to_s : ""
+      files = backfill_patches(files, base_sha: base_sha, head_sha: pr.is_a?(Hash) ? pr["head_sha"].to_s : "")
       {"body" => pr.is_a?(Hash) ? pr["body"].to_s : "", "files" => files}
     end
 
@@ -874,9 +878,38 @@ end
       %(query { repository(owner: "#{owner}", name: "#{name}") { #{fields.join(" ")} } })
     end
 
+    # 缺 patch 的文件用 base/head 内容重建 diff（#665）。取不到内容时保留 nil，
+    # 让 PathChecks 继续按 fail-closed 记 blocker——重建失败不等于可放行。
+    def backfill_patches(files, base_sha:, head_sha:)
+      files.map do |file|
+        next file unless file.is_a?(Hash)
+        next file if file["patch"]
+        path = file["filename"].to_s
+        next file if path.empty?
+
+        base = file_content(path, base_sha)
+        head = file_content(path, head_sha)
+        next file if base.nil? && head.nil?
+
+        file.merge("patch" => PatchRebuilder.rebuild(base.to_s, head.to_s, path))
+      end
+    end
+
+    # 取某一版文件内容；文件不存在或请求失败都返回 nil（交由调用方 fail-closed）。
+    def file_content(path, sha)
+      return nil if sha.nil? || sha.empty?
+
+      encoded = @runner.json!("gh", "api", "repos/#{@repo}/contents/#{path}?ref=#{sha}", "--jq", ".content")
+      return nil if encoded.nil? || encoded.to_s.strip.empty? || encoded.to_s.strip == "null"
+
+      Base64.strict_decode64(encoded.to_s.delete("\n"))
+    rescue CommandError, ArgumentError
+      nil
+    end
+
     def read_pr_detail(number)
       @runner.json!("gh", "api", "repos/#{@repo}/pulls/#{number}",
-        "--jq", "{body: .body, head_sha: .head.sha}")
+        "--jq", "{body: .body, head_sha: .head.sha, base_sha: .base.sha}")
     end
 
     def ensure_head_unchanged!(number, pr, expected_head)
