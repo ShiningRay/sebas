@@ -1,3 +1,4 @@
+# spec-external-ok: OpenAI 端点是事务写入的配置值，vault 与文件桩，不发请求
 require "spec"
 require "file_utils"
 require "yaml"

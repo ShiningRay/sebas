@@ -1,3 +1,4 @@
+# spec-external-ok: deepseek 端点是 setup 生成的配置文本，e2e 用桩 provider，不发请求
 # 首次启动的端到端验收（M4x-Setup-WP3，#559）。
 #
 # 断言 user story 的四步：空目录 → `sebas setup` 落出配置 → 真实 `gateway` 初始化

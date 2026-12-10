@@ -1,3 +1,4 @@
+# spec-external-ok: searx.local 与 10.0.0.9 是配置校验的样本值（含必须被拒的私网地址），不发请求
 require "spec"
 require "../../../src/tools/web/config"
 require "../../../src/platform/config/loader"

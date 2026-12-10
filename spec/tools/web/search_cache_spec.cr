@@ -1,3 +1,4 @@
+# spec-external-ok: 管道分隔的缓存键指纹字符串，不是可解析的 URL，缓存层不建连接
 require "spec"
 require "json"
 require "../../../src/tools/web/search_cache"

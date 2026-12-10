@@ -1,3 +1,4 @@
+# spec-external-ok: OpenAI 端点是文档生成/解析的输入文本，不建连接
 require "spec"
 require "yaml"
 require "../../../src/platform/setup/document"
