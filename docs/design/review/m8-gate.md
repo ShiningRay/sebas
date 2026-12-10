@@ -123,6 +123,22 @@
 - 9 例在 `crystal spec spec/mcp/resource_prompt_spec.cr` 下全绿；读取端口是 `Proc`，spec 不触网。
 - 四工具命名 `mcp.<server>.resource.list|read`、`mcp.<server>.prompt.list|get`，由 `Naming.generic` 校验点分层。
 
+## M8.3-WP8 MCP Server Facade 验收（#469）
+
+契约：`docs/design/proposals/mcp-protocol-support.md` §9；实现注见 §9.1 末句。
+
+| 验收项 | 证据（spec/mcp/server_spec.cr） | 结果 |
+| --- | --- | --- |
+| 未授权 principal 拒绝 | 「TokenAuth 接受 Bearer、拒绝未知与缺失」「无凭据 401…」 | 通过 |
+| tools/list 按白名单过滤 | 「tools/list 只暴露 principal 白名单内工具」 | 通过 |
+| 外部调用经 Executor | 「tools/call 经 executor 执行并返回 content」；生产路径 = IPC `mcp.tools.call` → gateway `Tools::Executor` | 通过（spec 用注入端口；gateway 侧为真实 Executor） |
+| 不直接打开 SQLite | `Facade` 构造器无 Store 参数；`sebas mcp serve` 只持 IPC client | 通过（结构约束） |
+| resources/prompts provider | 「resources/read 未知资源 -32002，已知资源返回正文」「prompts/get 只返回模板内容并标注不执行」 | 通过 |
+| IPC 薄桥 | 「握手后把 tools/call 转给 gateway 并取回结果」（真 TCP 假 gateway） | 通过 |
+
+- 9 例在 `crystal spec spec/mcp/server_spec.cr` 下全绿。
+- 未实测：官方 Python/TypeScript client 互操作（本机无外部 client 运行时）；HTTP 路由未挂到 gateway 监听器（当前由 `sebas mcp serve` 独立监听，契约 §9.1 的「复用 gateway 监听器」待接线）。
+
 ## 未实测（诚实记录）
 
 - **未与真实 HTTP MCP server 互操作**：mock server 覆盖协议与护栏（私网/重定向/超大/429），未对第三方 server 做真机握手与 SSE 长连接。

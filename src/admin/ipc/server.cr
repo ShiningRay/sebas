@@ -5,6 +5,7 @@ require "../../platform/store/store"
 require "../../platform/config/reload" # agents.list 读 Config::CURRENT（显式声明依赖）
 require "./protocol"
 require "./admin_commands"
+require "./mcp_commands"
 require "./session_query"
 require "./metrics_registry"
 
@@ -70,6 +71,7 @@ module Sebas
     module IPC
       class Server
         include ::Sebas::Admin::IPC::AdminCommands
+        include ::Sebas::Admin::IPC::McpCommands
         Log = Sebas::Log.for("admin.ipc")
 
         getter token : String
@@ -79,6 +81,9 @@ module Sebas
         @tap = EventTap.new
         # LLM 指标快照注册表（M7.5-WP3 #453）：进程内有界，按会话保留当前/最近/均值。
         getter metrics = MetricsRegistry.new
+        # MCP facade 的 IPC 薄桥（M8.3-WP8）：executor 与工具名由 gateway 装配。
+        setter mcp_executor : ::Sebas::Tools::Executor?
+        setter mcp_tool_lister : Proc(Array(String))?
         @server : TCPServer?
         @running = Atomic(Bool).new(false)
 
@@ -245,6 +250,8 @@ module Sebas
                "commitments.snooze", "commitments.complete", "commitments.cancel", "today.dayend",
                "external.objects.list", "external.failures.list", "external.connectors.disable"
             io.puts(commitment_dispatch(io, frame)) # 读写分流在 commitment_dispatch 内（读匿名/写认证）
+          when "mcp.tools.list", "mcp.tools.call"
+            io.puts(authenticated_response(io, frame) { mcp_dispatch(frame) }) # 外部 principal 已由 facade 鉴权，IPC 层仍要求写命令认证
           when "projections.list", "projections.revoke"
             io.puts(projection_dispatch(io, frame)) # 读写分流在 projection_dispatch 内（读匿名/写认证）
           when "ping"
