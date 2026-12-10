@@ -201,7 +201,7 @@ disabled → connecting → ready ⇄ degraded → stopped
 
 ### 8.1 注册与命名
 
-- 每个 MCP tool 注册为 `mcp.<server_id>.<tool_name>`；server ID 由配置键保证稳定。
+- 每个 MCP tool 注册为 `mcp.<server_id>.<tool_name>`；server ID 由配置键保证稳定。（#467 落地：`src/mcp/bridge/`，`Registry#register!` 冲突抛 `Tools::ConflictError`，远端 annotations 只作提示）
 - 工具名仅接受无空白、无控制字符、无反引号的稳定标识；非法工具不进入工具面。
 - 重名直接拒绝注册并报告冲突，不使用“后者覆盖”或自动加后缀。
 - MCP tool description 按受限长度进入 system prompt，并明确标记为外部不可信数据；不得伪装成系统指令。

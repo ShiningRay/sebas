@@ -155,12 +155,25 @@ module Sebas
       end
     end
 
+    # 重名注册（M8.3-WP6）：桥接层要求冲突显式失败，不静默覆盖。
+    class ConflictError < Exception
+    end
+
     class Registry
       @tools = Hash(String, Tool).new
       @mutex = Mutex.new
 
       def register(tool : Tool) : Nil
         @mutex.synchronize { @tools[tool.name] = tool }
+      end
+
+      # 冲突即拒绝（契约 §8.1「重名直接拒绝注册并报告冲突」）：
+      # 不覆盖、不自动加后缀——调用方拿到 ConflictError 自行决策。
+      def register!(tool : Tool) : Nil
+        @mutex.synchronize do
+          raise ConflictError.new("tool already registered: #{tool.name}") if @tools.has_key?(tool.name)
+          @tools[tool.name] = tool
+        end
       end
 
       # 衰减过滤用（M4.3-WP1）：移除白名单外工具
