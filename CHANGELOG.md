@@ -5,6 +5,11 @@
 
 ## [Unreleased]
 
+### Added
+- **MCP 协议核心（M8.3-WP2 #463）**：新增 `src/mcp/protocol/` 纯函数协议层——JSON-RPC 2.0 严格帧
+  （顶层字段闭集、单帧 1 MiB / 总量 16 MiB）、约定子集 schema 校验（未知关键字即拒绝）、
+  工具/资源/模板/提示词类型与内容块、三版本协商与错误闭集。transport、网关与审批接线归后续包。(#463)
+
 ### Fixed
 - **email 配置域收口（#240，M8.1-WP7）**：`smtp` 段新增可选 `host`，适配器按 `smtp.host → platform` 回退解析，
   Gmail 可用规范的 `smtp.gmail.com:587/starttls`；TLS 证书仍按实际连接主机名校验。`receive: gmail-api`
