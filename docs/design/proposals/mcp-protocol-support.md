@@ -367,7 +367,7 @@ MCP HTTP server 是 OAuth protected resource；授权服务器独立发现，Seb
 
 - stdio 子进程、孙进程在超时、停止与 gateway shutdown 时均被回收；Windows 使用 Job Object。
 - 热更新不丢在途调用身份；新调用使用新 generation；删除 server 有界 drain。
-- macOS / Linux / Windows 三平台 spec、互操作冒烟与 release build 通过；未实测项明确登记。
+- macOS / Linux / Windows 三平台 spec、互操作冒烟与 release build 通过；未实测项明确登记。（#470：互操作由 `spec/mcp/interop_spec.cr` 按官方 client 调用序列与帧形状验收 2025-06-18/2025-11-25；示例与用法见 `examples/mcp/`；未实测项见 `docs/design/review/m8-gate.md` WP9 段。）
 
 ## 16. 已裁决问题
 
