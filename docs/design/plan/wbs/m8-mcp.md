@@ -29,6 +29,8 @@ M8.3 交付 Sebas 作为 MCP Client 与 Server 的双向能力：
 - 依赖：无。
 - 验收：fixture 可被官方 Python/TypeScript SDK 消费；依赖决策写入 Proposal §16；`check_docs` FAIL=0。
 - 风险：SDK 版本漂移；固定版本并记录 hash。[推演]
+- 状态：**已交付**（#462）。fixture 18 份 + `spec/mcp/protocol_fixtures_spec.cr` 7 例 + `src/mcp/protocol/version.cr` 骨架；
+  JSON Schema 路线与 SDK 未实测的边界记在 Proposal §16-7/8/9。
 
 ### M8.3-WP2 MCP 协议核心（3–5 pd）
 
