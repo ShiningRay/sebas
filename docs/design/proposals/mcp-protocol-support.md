@@ -238,7 +238,7 @@ disabled → connecting → ready ⇄ degraded → stopped
 - `mcp.<server>.prompt.list`
 - `mcp.<server>.prompt.get`
 
-`resource.read` 可读取当前 client 已发现的具体 URI，或由已发现 resource template 展开且仍通过 session/account scope 检查的 URI；两种都受字节上限约束。`prompt.get` 返回消息模板，不自动执行。资源正文与 prompt 内容均按外部不可信文本处理。
+`resource.read` 可读取当前 client 已发现的具体 URI，或由已发现 resource template 展开且仍通过 session/account scope 检查的 URI；两种都受字节上限约束。`prompt.get` 返回消息模板，不自动执行。资源正文与 prompt 内容均按外部不可信文本处理。（#468 落地：`src/mcp/client/catalog.cr` 做 URI/模板解析、scope 与字节上限；`src/mcp/bridge/resource_tools.cr`、`prompt_tools.cr` 提供四个工具；超限拒绝而非截断）
 
 ## 9. MCP Server Facade
 
