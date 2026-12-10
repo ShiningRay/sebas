@@ -313,6 +313,14 @@
 - 成员路径拼接（#649）：集合路径与派生文件名一律按 POSIX 拼接（去尾斜杠后补一个 `/`），
   不使用 `File.join`——Windows 上它产出反斜杠 URL，服务器直接 400；集合不带尾斜杠时也不会
   拼出 `.../workxxx.ics`。回归见 `spec/orchestration/calendar/caldav_transport_spec.cr`。
+- 成员结局与证据（#647）：`projection_members.result` 的白名单在 v17 迁移里补上
+  `conflicted`（412/409）、`absent`（404/410）、`deleted`（DELETE 成功）——此前这三类结局
+  落不进 CHECK，写端口的宽 rescue 把它们掩成 `unknown`，真机 412/404 的证据当场丢失。
+  同时 `WriteOutcome`/`RevokeOutcome` 带 `error_code`（`conflicted`/`absent`/`http_<code>`），
+  由写端口原样落库；`deleted` 计入批次成功，`conflicted`/`absent` 计入失败面。
+  SQLite 改不了 CHECK，迁移按「建新表 → 全列拷贝（含 v16 的 `sync_state`）→ 删旧 → 改名 →
+  重建索引」执行，老库升级后行与同步态都在（`spec/platform/store/projection_v17_spec.cr`）。
+
 - 未落地（E 项）：① 管理面尚无批次写入命令，写端口由调用方持 `ProjectionWriter` 发起；
-  ② `partial_failure` 与 412 `conflicted` 仍只在假 provider 上验证过，真机路径待 E.1#11 收口；
+  ② `partial_failure` 与 412 `conflicted` 已能落库留证（#647），但真机造这两条路径仍待 E.1#11 收口；
   ③ `CHANGELOG.md` 已超 400 行闸（453 行），本包未写条目，待独立清理卡。

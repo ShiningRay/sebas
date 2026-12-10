@@ -760,6 +760,7 @@ module Sebas
         # §9.5 的 conflicted/stale，batch.revoked_by/revoked_at 记录撤销发起人
         # 与时刻（撤销本身也是审计记录）。
         Migration.new(16, PROJECTION_SCHEMA_V16),
+        Migration.new(17, PROJECTION_SCHEMA_V17),
       ]
 
       class Store

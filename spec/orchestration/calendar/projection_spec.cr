@@ -53,6 +53,9 @@ module Sebas
         property conflict_refs = [] of String
         property absent_refs = [] of String
         property fail_revoke_code : String? = nil
+        # 按 subject 注入指定结局（#647）：conflicted/absent/deleted 等原先落不进
+        # result 白名单，只能从传输层注入才复现得出来。
+        property outcomes = {} of String => ::Sebas::Orchestration::Calendar::WriteOutcome
 
         def probe(target : ProjectionTarget) : CapabilityProbe?
           @probe_calls += 1
@@ -68,6 +71,9 @@ module Sebas
           end
           @writes << {target: target.key, operation: member.operation,
                       subject: member.subject_id, key: idempotency_key}
+          if outcome = @outcomes[member.subject_id]?
+            return outcome
+          end
           WriteOutcome.new("created", "remote-#{member.subject_id}", "etag-#{@writes.size}")
         end
 
@@ -269,6 +275,59 @@ module Sebas
           store.close
         end
       end
+    end
+  end
+
+  describe "投影成员结局白名单（#647）" do
+    it "冲突写入落 conflicted 并保留 error_code" do
+      store = proj_store("conflict")
+      transport = ::Sebas::Orchestration::Calendar::RecordingProjectionTransport.new
+      transport.outcomes["ws-1"] = ::Sebas::Orchestration::Calendar::WriteOutcome.new("conflicted", "remote-ws-1", "etag-1", "conflicted")
+      writer = ::Sebas::Orchestration::Calendar::ProjectionWriter.new(store, transport, enabled: true)
+
+      # 一条成功一条冲突 → partial_failure（全失败才是 failed）
+      report = writer.write(proj_request([proj_member("ws-0", 0), proj_member("ws-1", 1)]))
+      report.committed?.should be_false
+
+      members = store.projection_members(report.batch_id)
+      members.size.should eq 2
+      member = members.find! { |row| row.subject_id == "ws-1" }
+      member.result.should eq "conflicted"
+      member.error_code.should eq "conflicted"
+      member.remote_etag.should eq "etag-1"
+      (store.projection_batch(report.batch_id) || raise "缺少批次").status.should eq "partial_failure"
+      store.close
+    end
+
+    it "删除成功落 deleted 且批次算提交" do
+      store = proj_store("deleted")
+      transport = ::Sebas::Orchestration::Calendar::RecordingProjectionTransport.new
+      transport.outcomes["ws-2"] = ::Sebas::Orchestration::Calendar::WriteOutcome.new("deleted", "remote-ws-2")
+      writer = ::Sebas::Orchestration::Calendar::ProjectionWriter.new(store, transport, enabled: true)
+
+      report = writer.write(proj_request([proj_member("ws-2", 0, "delete")]))
+      report.committed?.should be_true
+
+      member = store.projection_members(report.batch_id)[0]
+      member.result.should eq "deleted"
+      member.error_code.should be_nil
+      store.close
+    end
+
+    it "目标已不存在落 absent 且批次失败" do
+      store = proj_store("absent")
+      transport = ::Sebas::Orchestration::Calendar::RecordingProjectionTransport.new
+      transport.outcomes["ws-3"] = ::Sebas::Orchestration::Calendar::WriteOutcome.new("absent", nil, nil, "absent")
+      writer = ::Sebas::Orchestration::Calendar::ProjectionWriter.new(store, transport, enabled: true)
+
+      report = writer.write(proj_request([proj_member("ws-3", 0, "update")]))
+      report.committed?.should be_false
+
+      member = store.projection_members(report.batch_id)[0]
+      member.result.should eq "absent"
+      member.error_code.should eq "absent"
+      (store.projection_batch(report.batch_id) || raise "缺少批次").status.should eq "failed"
+      store.close
     end
   end
 end

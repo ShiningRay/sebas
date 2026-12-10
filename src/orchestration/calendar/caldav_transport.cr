@@ -63,9 +63,9 @@ module Sebas
           when 200, 204, 207
             RevokeOutcome.new("revoked", etag)
           when 404, 410
-            RevokeOutcome.new("absent")
+            RevokeOutcome.new("absent", nil, "absent")
           when 412
-            RevokeOutcome.new("conflicted", response.header("ETag"))
+            RevokeOutcome.new("conflicted", response.header("ETag"), "conflicted")
           else
             RevokeOutcome.new("failed", nil, "http_#{response.status_code}")
           end
@@ -129,13 +129,13 @@ module Sebas
               WriteOutcome.new("created", path, etag_of(response, uid))
             end
           when 412
-            WriteOutcome.new("conflicted", path, response.header("ETag"))
+            WriteOutcome.new("conflicted", path, response.header("ETag"), "conflicted")
           when 409
-            WriteOutcome.new("conflicted", path, response.header("ETag"))
+            WriteOutcome.new("conflicted", path, response.header("ETag"), "conflicted")
           when 404
-            WriteOutcome.new("absent", path)
+            WriteOutcome.new("absent", path, nil, "absent")
           else
-            WriteOutcome.new("failed", nil)
+            WriteOutcome.new("failed", nil, nil, "http_#{response.status_code}")
           end
         end
 
@@ -145,11 +145,11 @@ module Sebas
           when 200, 204, 207
             WriteOutcome.new("deleted", path)
           when 404, 410
-            WriteOutcome.new("absent", path)
+            WriteOutcome.new("absent", path, nil, "absent")
           when 412
-            WriteOutcome.new("conflicted", path, response.header("ETag"))
+            WriteOutcome.new("conflicted", path, response.header("ETag"), "conflicted")
           else
-            WriteOutcome.new("failed", nil)
+            WriteOutcome.new("failed", nil, nil, "http_#{response.status_code}")
           end
         end
 
