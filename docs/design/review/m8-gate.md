@@ -1,0 +1,47 @@
+# M8 门禁记录（design.md §14 M8 展开勾稽）
+
+> 环境：Windows 11 x64、Crystal 1.22.3 `x86_64-pc-windows-msvc`（CI 钉版）、
+> MSVC 14.44、sqlite3 3.45.1。本机无 `make`，下表四条以等价命令执行（命令列同时给出 `make` 目标名）。
+>
+> 本文件由 **M8.3-WP2（#463）建立**，逐子期追加验收证据；期级条件与 vX.Y.Z 判定在 M8 收口时补。
+> 口径沿用 `m7-gate.md`：允许「未实测」，不许编证据。
+
+## 门禁调度四条
+
+| 命令 | 本机等价命令 | 结果（2026-12-11 在 `10b51ad` 上执行） |
+| --- | --- | --- |
+| `make format-check` | `crystal tool format --check` | 通过（exit 0） |
+| `make spec` | `crystal spec` | `1730 examples, 0 failures, 0 errors, 11 pending`（2:36） |
+| `make lint` | `./bin/ameba` | `12 inspected, 0 failures`（仅 `src/mcp` 与 `spec/mcp`；全仓基线见 CI） |
+| `make release` | `crystal build --release -o bin/sebas src/main.cr` | 本轮未跑，交由 CI `verify` 与 release build 覆盖 |
+
+- 11 条 pending 是既有口径（L4 真机用例在无凭据/无日历环境时跳过），非本次新增。
+- `./bin/ameba` 前须 `mkdir -p bin`：worktree 首次构建不带 `bin/`，直接 `crystal build -o bin/ameba`
+  会以 `ld.exe: cannot open output file ...bin\ameba.exe: No such file or directory` 失败。
+
+## M8.3-WP2 协议核心验收（#463）
+
+契约：`docs/design/proposals/mcp-protocol-support.md` §4/§5；实现注见同文 §4.3。
+
+| 验收项 | 证据（spec/mcp/protocol/） | 结果 |
+| --- | --- | --- |
+| 严格 JSON-RPC 2.0 帧：字段闭集、`jsonrpc` 版本、id 类型、请求/通知/响应互斥 | `jsonrpc_spec.cr` | 6 例通过 |
+| 单帧 1 MiB / 单连接 16 MiB 上限，超限即 `limit_exceeded` | `jsonrpc_spec.cr` | 通过 |
+| 受限 schema 子集：必需字段、闭合对象、enum、数值/长度/pattern 边界 | `schema_spec.cr` | 5 例通过 |
+| 未知关键字、未知类型 fail-closed 拒绝（不静默忽略） | `schema_spec.cr` | 通过 |
+| 工具/资源/模板/提示词列表类型与名称校验 | `types_spec.cr` | 6 例通过 |
+| 内容块：非文本只给 MIME 与字节摘要，不泄漏 base64 | `types_spec.cr` | 通过 |
+| 列表信封 `ttlMs/cacheScope` 仅新版本接受 | `types_spec.cr`、`fixtures_spec.cr` | 通过 |
+| 三版本协商：服务端选版、客户端交集取最新、未知版本结构化错误 | `negotiation_spec.cr` | 5 例通过 |
+| WP1 的 18 份 fixture 逐份过帧解析与 initialize 版本校验 | `fixtures_spec.cr` | 5 例通过 |
+
+- **判别力验证**：临时删除「旧版本出现 ttlMs/cacheScope 即拒绝」的守卫，
+  `types_spec.cr` 与 `fixtures_spec.cr` 各有 1 例立刻失败；恢复后 35 例全绿——用例确实咬住该行为。
+- 全量 `crystal spec`：1730 examples / 0 failures / 0 errors / 11 pending（2:36）。
+
+## 未实测（诚实记录）
+
+- **未接 transport**：`src/mcp/transport/`（Streamable HTTP、session header、SSE 响应流）归 M8.3-WP3，#463 不含。
+- **未接网关与审批**：工具调用经审批中心的往返、`tools/list` 的账号作用域过滤归后续包；本轮只验证协议层纯函数。
+- **未与真实 MCP server 互操作**：fixture 来自 §16-8 的样本，未对真实第三方 server 做握手与调用。
+- **未跑 release build 与真机 transport 冒烟**：以 CI 的 verify/release 为准，本轮本机未执行。

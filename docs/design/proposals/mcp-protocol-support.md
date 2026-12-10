@@ -60,6 +60,21 @@ MCP 生态已经形成大量外部工具服务器。Sebas 需要两类能力：
 
 版本协商必须由协议层统一实现，transport 不自行猜测版本。未知版本返回结构化错误，不静默降级。
 
+
+### 4.3 协议层实现（M8.3-WP2 #463）
+
+已按 §4.1/§4.2 落地纯函数协议层，transport 与网关接线归后续包：
+
+- 版本：`src/mcp/protocol/version.cr` 维护支持集（`2025-06-18` 归一为 `2025-11-25`）；
+  `negotiation.cr` 提供服务端选版（未知版本抛 `unsupported_protocol_version`）与客户端交集取最新。
+- 帧：`frame.cr` 严格 JSON-RPC 2.0——顶层字段闭集、`jsonrpc` 必须为 `"2.0"`、id 仅字符串/整数、
+  请求禁带 `result/error`、通知不得回应；单帧上限 1 MiB、单连接总量 16 MiB。
+- 类型：`types.cr` 覆盖 discover/initialize、工具/资源/模板/提示词列表、内容块与 `tools/call` 结果；
+  非文本内容只给 MIME 与字节摘要，不回显 base64；列表信封的 `ttlMs/cacheScope` 在旧版本出现即拒绝。
+- schema：`schema.cr` 只接受约定子集（type/properties/required/additionalProperties/items/enum/最小最大/长度/pattern），
+  未知关键字、未知类型一律 `schema_violation` 拒绝，不静默忽略。
+- 错误：`errors.cr` 闭集码表（-32700/-32600/-32601/-32602/-32603/-32002/-32800），错误对象不夹带敏感 data。
+
 ## 5. 总体架构
 
 ```text
