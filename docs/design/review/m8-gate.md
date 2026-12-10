@@ -54,9 +54,27 @@
 - 假 server 由 `spec/support/mcp_fake_server.cr` 在用例内编译（`crystal build`），三平台同一份源码。
 - 5 例在 `crystal spec spec/mcp/stdio_client_spec.cr` 下全绿；全量 `crystal spec` 1735 例 0 failures。
 
+## M8.3-WP4 Streamable HTTP 验收（#465）
+
+契约：`docs/design/proposals/mcp-protocol-support.md` §7.3；实现注见 §7.3。
+
+| 验收项 | 证据（spec/mcp/streamable_http_spec.cr） | 结果 |
+| --- | --- | --- |
+| 现代无状态请求带 `MCP-Protocol-Version` / `Mcp-Method` 头 | 「现代无状态请求带 MCP 版本与 Mcp-Method 头」 | 通过 |
+| SSE 响应按事件解析（2 事件） | 「SSE 响应按事件解析」 | 通过 |
+| 401 直接上抛、不回退无鉴权重试 | 「401 直接上抛，不回退无鉴权重试」 | 通过 |
+| 429 仅只读调用有界重试（2 次），写调用直接失败 | 「429 仅只读调用有界重试，写调用直接失败」 | 通过 |
+| 私网/回环目标被拒 | 「私网/回环目标被拒」 | 通过 |
+| 重定向被拒 | 「重定向被拒」 | 通过 |
+| 超大响应被拒（> 4 MiB） | 「超大响应被拒」 | 通过 |
+| Client 骨架：发现目录 + `tools/call` | 「发现目录并调用工具（无状态 POST）」 | 通过 |
+
+- mock server 为进程内 `HTTP::Server`（`bind_tcp 127.0.0.1:0`），同一份 spec 三平台可跑。
+- 9 例在 `crystal spec spec/mcp/streamable_http_spec.cr` 下全绿；`allow_private` 仅测试显式打开。
+
 ## 未实测（诚实记录）
 
-- **未接 Streamable HTTP**：HTTP transport（session header、SSE 响应流、401 刷新）归 M8.3-WP4；本轮只落地 stdio。
+- **未与真实 HTTP MCP server 互操作**：mock server 覆盖协议与护栏（私网/重定向/超大/429），未对第三方 server 做真机握手与 SSE 长连接。
 - **未接网关与审批**：工具调用经审批中心的往返、`tools/list` 的账号作用域过滤归后续包；本轮只验证协议层纯函数。
 - **未与真实 MCP server 互操作**：fixture 来自 §16-8 的样本，未对真实第三方 server 做握手与调用。
 - **未跑 release build 与真机 transport 冒烟**：以 CI 的 verify/release 为准，本轮本机未执行。
