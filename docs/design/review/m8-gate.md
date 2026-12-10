@@ -11,8 +11,8 @@
 | 命令 | 本机等价命令 | 结果（2026-12-11 在 `10b51ad` 上执行） |
 | --- | --- | --- |
 | `make format-check` | `crystal tool format --check` | 通过（exit 0） |
-| `make spec` | `crystal spec` | `1730 examples, 0 failures, 0 errors, 11 pending`（2:36） |
-| `make lint` | `./bin/ameba` | `12 inspected, 0 failures`（仅 `src/mcp` 与 `spec/mcp`；全仓基线见 CI） |
+| `make spec` | `crystal spec` | `1735 examples, 0 failures, 0 errors, 11 pending`（2:32，#464 分支） |
+| `make lint` | `./bin/ameba` | `540 inspected, 0 failures`（#464 分支全仓） |
 | `make release` | `crystal build --release -o bin/sebas src/main.cr` | 本轮未跑，交由 CI `verify` 与 release build 覆盖 |
 
 - 11 条 pending 是既有口径（L4 真机用例在无凭据/无日历环境时跳过），非本次新增。
@@ -39,9 +39,24 @@
   `types_spec.cr` 与 `fixtures_spec.cr` 各有 1 例立刻失败；恢复后 35 例全绿——用例确实咬住该行为。
 - 全量 `crystal spec`：1730 examples / 0 failures / 0 errors / 11 pending（2:36）。
 
+## M8.3-WP3 stdio Client 与进程生命周期验收（#464）
+
+契约：`docs/design/proposals/mcp-protocol-support.md` §7.1/§7.2；实现注见 §7.2。
+
+| 验收项 | 证据（spec/mcp/stdio_client_spec.cr） | 结果 |
+| --- | --- | --- |
+| 常驻子进程 spawn → 握手 → 发现 → `tools/call` → stop 后进程退出 | 「完成握手、发现并调用工具」 | 通过 |
+| stdout 非协议行即销毁连接并降级 | 「stdout 出现非协议行即销毁连接并降级」 | 通过 |
+| 停止时回收 server 派生的孙进程（5s 内消失） | 「停止时回收 server 派生的孙进程」 | 通过 |
+| 进程退出后重连并重新发现能力（不复用旧快照） | 「进程退出后重连并重新发现能力」 | 通过 |
+| 空闲超时回收连接 | 「空闲超时回收连接」 | 通过 |
+
+- 假 server 由 `spec/support/mcp_fake_server.cr` 在用例内编译（`crystal build`），三平台同一份源码。
+- 5 例在 `crystal spec spec/mcp/stdio_client_spec.cr` 下全绿；全量 `crystal spec` 1735 例 0 failures。
+
 ## 未实测（诚实记录）
 
-- **未接 transport**：`src/mcp/transport/`（Streamable HTTP、session header、SSE 响应流）归 M8.3-WP3，#463 不含。
+- **未接 Streamable HTTP**：HTTP transport（session header、SSE 响应流、401 刷新）归 M8.3-WP4；本轮只落地 stdio。
 - **未接网关与审批**：工具调用经审批中心的往返、`tools/list` 的账号作用域过滤归后续包；本轮只验证协议层纯函数。
 - **未与真实 MCP server 互操作**：fixture 来自 §16-8 的样本，未对真实第三方 server 做握手与调用。
 - **未跑 release build 与真机 transport 冒烟**：以 CI 的 verify/release 为准，本轮本机未执行。
