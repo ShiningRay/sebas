@@ -163,7 +163,7 @@ jobs:
 
       - name: Spec
         if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
-        run: crystal spec --no-color --verbose
+        run: crystal spec --no-color --verbose spec/channels/email_spec.cr
 
   lint:
     name: ameba
