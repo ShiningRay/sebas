@@ -77,6 +77,8 @@ describe "CalDAV 条件写传输（#643）" do
     outcome = writer.write(caldav_target, caldav_member, "key-3")
 
     outcome.result.should eq("conflicted")
+    # #647：conflicted 必须带稳定短码，落库后才留得下 412 的证据
+    outcome.error_code.should eq("conflicted")
     outcome.remote_etag.should eq("\"remote\"")
     transport.calls.size.should eq(1)
   end
@@ -90,6 +92,7 @@ describe "CalDAV 条件写传输（#643）" do
       caldav_member("delete", remote_ref: "/cal/evt-42.ics", etag: "\"v1\""), "key-4")
 
     outcome.result.should eq("absent")
+    outcome.error_code.should eq("absent")
     transport.calls.first.method.should eq("DELETE")
     transport.calls.first.body.should be_nil
   end
@@ -114,10 +117,13 @@ describe "CalDAV 条件写传输（#643）" do
     writer = ::Sebas::Orchestration::Calendar::CalDAVProjectionTransport.new(
       "https://caldav.example.test", "/cal/", transport: transport)
 
-    writer.revoke(caldav_target, "/cal/a.ics", nil).result.should eq("absent")
+    absent = writer.revoke(caldav_target, "/cal/a.ics", nil)
+    absent.result.should eq("absent")
+    absent.error_code.should eq("absent")
     conflicted = writer.revoke(caldav_target, "/cal/b.ics", "\"stale\"")
     conflicted.result.should eq("conflicted")
     conflicted.remote_etag.should eq("\"remote\"")
+    conflicted.error_code.should eq("conflicted")
   end
 
   it "能力探测恒报 supported（条件写由 If-Match 语义保证）" do

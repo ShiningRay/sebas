@@ -67,6 +67,54 @@ module Sebas
         "ALTER TABLE projection_batches ADD COLUMN revoked_at TEXT",
       ]
 
+      # v17（#647）：成员 result 白名单补 conflicted/absent/deleted。
+      # 传输层的三种结局原本落不进 CHECK，UPDATE 触发违例后被写端口宽 rescue
+      # 掩成 unknown/transport_error，真机 412/404/delete 的证据就此丢失。
+      # SQLite 改不了 CHECK，只能「建新表 → 全列拷贝 → 删旧 → 改名 → 重建索引」；
+      # 拷贝列必须含 v16 的 sync_state，否则升级会丢同步态。
+      PROJECTION_SCHEMA_V17 = [
+        <<-SQL,
+          CREATE TABLE projection_members_v17 (
+            member_id       TEXT PRIMARY KEY CHECK (member_id != ''),
+            batch_id        TEXT NOT NULL REFERENCES projection_batches(batch_id),
+            member_index    INTEGER NOT NULL CHECK (member_index >= 0),
+            operation       TEXT NOT NULL CHECK (operation IN ('create','update','delete')),
+            subject_type    TEXT NOT NULL CHECK (subject_type != ''),
+            subject_id      TEXT NOT NULL CHECK (subject_id != ''),
+            idempotency_key TEXT NOT NULL UNIQUE CHECK (idempotency_key != ''),
+            payload_digest  TEXT NOT NULL CHECK (payload_digest != ''),
+            payload         TEXT NOT NULL,
+            remote_ref      TEXT,
+            remote_etag     TEXT,
+            attempt         INTEGER NOT NULL DEFAULT 0,
+            result          TEXT NOT NULL DEFAULT 'pending' CHECK (result IN
+                              ('pending','created','updated','adopted','skipped','failed','unknown',
+                               'conflicted','absent','deleted')),
+            error_code      TEXT,
+            revoke_state    TEXT NOT NULL DEFAULT 'not_applicable' CHECK (revoke_state IN
+                              ('not_applicable','pending','revoked','revoke_failed')),
+            created_at      TEXT NOT NULL,
+            updated_at      TEXT NOT NULL,
+            sync_state      TEXT NOT NULL DEFAULT 'current',
+            UNIQUE (batch_id, member_index)
+          )
+          SQL
+        <<-SQL,
+          INSERT INTO projection_members_v17 (
+            member_id, batch_id, member_index, operation, subject_type, subject_id,
+            idempotency_key, payload_digest, payload, remote_ref, remote_etag, attempt,
+            result, error_code, revoke_state, created_at, updated_at, sync_state
+          )
+            SELECT member_id, batch_id, member_index, operation, subject_type, subject_id,
+                   idempotency_key, payload_digest, payload, remote_ref, remote_etag, attempt,
+                   result, error_code, revoke_state, created_at, updated_at, sync_state
+            FROM projection_members
+          SQL
+        "DROP TABLE projection_members",
+        "ALTER TABLE projection_members_v17 RENAME TO projection_members",
+        "CREATE INDEX IF NOT EXISTS idx_projection_members_batch ON projection_members(batch_id)",
+      ]
+
       PROJECTION_BATCH_COLUMNS = "batch_id, provider, account_id, collection_id, source_type, " \
                                  "source_id, decided_at, approved_by, status, created_at, updated_at, " \
                                  "revoked_by, revoked_at"
@@ -249,7 +297,7 @@ module Sebas
         # 批次成员的撤销/失败计数（管理面展示「4 成功 1 失败」的事实来源）
         def projection_batch_summary(batch : ProjectionBatchRow) : ProjectionBatchSummary
           members = projection_members(batch.batch_id)
-          written = members.count { |member| member.result.in?("created", "updated", "adopted") }
+          written = members.count { |member| member.result.in?("created", "updated", "adopted", "deleted") }
           revoked = members.count { |member| member.revoke_state == "revoked" }
           failed_revoke = members.count { |member| member.revoke_state == "revoke_failed" }
           conflicted = members.count { |member| member.sync_state == "conflicted" }

@@ -54,9 +54,12 @@ module Sebas
       record WriteOutcome,
         result : String,
         remote_ref : String? = nil,
-        remote_etag : String? = nil do
+        remote_etag : String? = nil,
+        # 稳定短码（#647）：conflicted/absent/http_<code> 等，落库后作为审计证据；
+        # 成功结局为 nil。原先没有这个字段，failed 落库时 error_code 只能是空。
+        error_code : String? = nil do
         def ok? : Bool
-          result.in?("created", "updated", "adopted", "skipped")
+          result.in?("created", "updated", "adopted", "skipped", "deleted")
         end
       end
 
@@ -87,7 +90,7 @@ module Sebas
         remote_etag : String? = nil,
         error_code : String? = nil do
         def ok? : Bool
-          result.in?("created", "updated", "adopted", "skipped")
+          result.in?("created", "updated", "adopted", "skipped", "deleted")
         end
       end
 
@@ -260,7 +263,8 @@ module Sebas
           begin
             outcome = @transport.write(target, write_member, member.idempotency_key)
             @store.update_projection_member_result!(
-              member.member_id, outcome.result, outcome.remote_ref, outcome.remote_etag, nil
+              member.member_id, outcome.result, outcome.remote_ref, outcome.remote_etag,
+              outcome.error_code
             )
           rescue ex : ProjectionError
             @store.update_projection_member_result!(member.member_id, "failed", nil, nil, ex.code)
@@ -304,7 +308,7 @@ module Sebas
         end
 
         private def outcome_ok?(result : String) : Bool
-          result.in?("created", "updated", "adopted", "skipped")
+          result.in?("created", "updated", "adopted", "skipped", "deleted")
         end
 
         private def target_of(batch : ::Sebas::Platform::Store::ProjectionBatchRow) : ProjectionTarget
