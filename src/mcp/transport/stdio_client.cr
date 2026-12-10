@@ -160,7 +160,7 @@ module Sebas
           process = @process
           # POSIX：graceful 退出前先快照后代——server 自然退出后 pgrep 已不可达，
           # 且 track_call_root 的 setpgid 若在 exec 后落位会 EACCES，进程组清扫缺席。
-          descendants = process.try { |p| Platform::ProcessTree.descendants(@pid || p.pid.to_i32) }
+          descendants = process.try { |started| Platform::ProcessTree.descendants(@pid || started.pid.to_i32) }
           @stdin.try(&.close) rescue nil
           if process
             deadline = Time.monotonic + graceful
