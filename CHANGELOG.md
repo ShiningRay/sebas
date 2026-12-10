@@ -6,8 +6,9 @@
 ## [Unreleased]
 
 ### Added
-- **MCP 协议核心（M8.3-WP2 #463）**：新增 `src/mcp/protocol/` 纯函数协议层——JSON-RPC 2.0 严格帧（顶层字段闭集、单帧 1 MiB / 总量 16 MiB）、约定子集 schema 校验（未知关键字即拒绝）、工具/资源/模板/提示词类型与内容块、三版本协商与错误闭集。transport、网关与审批接线归后续包。(#463)
+- **MCP OAuth 2.1 与 token_ref（M8.3-WP5 #466）**：新增 `src/mcp/auth/`——RFC 9728 protected resource metadata、RFC 8414/9207 授权服务器 metadata 与 `iss` 校验、PKCE S256、一次性 state、环回回调校验、令牌绑定与刷新；`src/platform/keys/mcp_token_store.cr` 提供 vault 适配。配置只存 `token_ref`（`mcp:<server>:<digest>`），令牌只进 vault，`inspect` 与错误消息脱敏；刷新失败删除坏令牌并上抛（fail-closed）。`spec/mcp/auth_spec.cr` 18 例覆盖跨 AS/资源复用拒绝、state 复用拒绝、iss 不符拒绝、刷新失败清空与 vault 往返。(#466)
 - **MCP stdio Client 与进程生命周期（M8.3-WP3 #464）**：新增 `src/mcp/transport/stdio_client.cr` 与`src/mcp/client/stdio_client.cr`——argv spawn + 环境白名单、stdout 逐行帧读（非协议行/超大行即销毁连接）、stderr 有界诊断尾部、`stop` 复用 `Platform::ProcessTree` 回收进程树（POSIX 进程组 / Windows Job Object）；
+- **MCP 协议核心（M8.3-WP2 #463）**：新增 `src/mcp/protocol/` 纯函数协议层——JSON-RPC 2.0 严格帧（顶层字段闭集、单帧 1 MiB / 总量 16 MiB）、约定子集 schema 校验（未知关键字即拒绝）、工具/资源/模板/提示词类型与内容块、三版本协商与错误闭集。transport、网关与审批接线归后续包。(#463)
   client 侧 `disabled→connecting→ready⇄degraded→stopped` 状态机、discover→initialize 握手回退、四类目录发现、按 id 派发与单次超时取消、指数退避重连后重新发现。`spec/mcp/stdio_client_spec.cr` 用编译出的假 server覆盖正常调用、stdout 污染、孙进程回收、断线重连与空闲超时。(#464)
 
 ### Fixed

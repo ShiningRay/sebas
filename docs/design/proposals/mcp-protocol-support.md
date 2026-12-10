@@ -282,7 +282,7 @@ MCP HTTP server 是 OAuth protected resource；授权服务器独立发现，Seb
 - 授权码 + PKCE；回调只允许环回地址，state 一次性绑定 client、resource 与 PKCE verifier。
 - 建议支持预注册 client 与 Client ID Metadata Documents；不实现已弃用的 Dynamic Client Registration。
 - access/refresh token 写入 vault，配置只保存 `token_ref`；日志、错误、transcript 与指标不得包含令牌。
-- scope 按 server / tool / resource / prompt 最小化；远端 scope 不足时 fail-closed，不自动扩大。
+- scope 按 server / tool / resource / prompt 最小化；远端 scope 不足时 fail-closed，不自动扩大。（#466 落地：`src/mcp/auth/` 与 `src/platform/keys/mcp_token_store.cr`，vault 命名空间 `mcp/<server>/<digest>`，配置只存 `token_ref`）
 
 ### 10.2 威胁与护栏
 
