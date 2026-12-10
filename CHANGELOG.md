@@ -23,6 +23,7 @@
   实际已由 `GatewayWebFace#register_web_face` 每 turn 按 `@config.web` 注册，并受 `agent.tools.allow` 裁剪；「接线前置」也由只写
   `query` 改为 `query` 与 `url`（`web.fetch` 的完整 URL 含 path 与 query，同样不得进 `Executor` 的 `args=` 日志）。(#634)
 - **CHANGELOG 压缩到 400 行内并合并重复的 0.3.0 段（#662）**：463 → 394 行（含本条）；只删条目之间与连续的空行（89 → 20），并把无日期的重复 `## [0.3.0]` 并入 `## [0.3.0] - 2026-12-01`（版本段头只留一处，`### Added` / `### Documentation` 分节与 167 条既有条目逐条不动，压缩前后非空行多重集比对零差异）；`verify docs CHANGELOG.md` 由「打回」转 `ok: true`，解除「动 CHANGELOG 即红」对 v0.5.0 发版 notes（#652）的阻塞。(#664)
+- **M7 收口：v0.5.0 发版前置就绪，风险登记第 21 条 No-Go 解除（#652）**：`spec/15-risks.md` 第 21 条由「产品面须标『实验/未验证』、且不得据此发 v0.5.0」改为记录**已解除**——自建 CalDAV 真机写→撤销 round-trip 已补、产品面「实验/未验证」标注（#637）已落地、#647 / #649 裁决为发版前置并修复合入（PR #661 / #660）；`review/m7-gate.md` 头部判定与「v0.5.0 发版判定」节同步为「门禁条件已满足、准予发版、动作待 Maintainer」，两条缺陷改记为已裁决已修并保留取值级影响面，同时登记新发现的一处缺口：Release 正文由 `release.yml` 的 `generate_release_notes` 生成，不含「不做全字段/全对象双向同步」边界声明，须发版后手工补上。(#667)
 
 ### Added
 - **网页工具的网关装配与可观测性（M7.6-WP4，[#484](https://github.com/ShiningRay/sebas/issues/484)）**：
