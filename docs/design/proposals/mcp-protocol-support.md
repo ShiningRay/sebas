@@ -185,10 +185,10 @@ disabled → connecting → ready ⇄ degraded → stopped
 
 ### 7.3 Streamable HTTP
 
-- 每请求独立 POST，按协议版本设置 `MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name`；不支持旧 GET 流端点，服务端推送用现行 subscription/listen 语义。
-- 请求体与响应体均设字节上限；SSE 响应按事件解析，单事件与总时长有界。
+- 每请求独立 POST，按协议版本设置 `MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name`；不支持旧 GET 流端点，服务端推送用现行 subscription/listen 语义。请求体/响应体/单 SSE 事件/事件数/总时长均有界（1 MiB / 4 MiB / 1 MiB / 1000 / 120s，#465）。
 - 取消通过关闭请求与 fiber 实现；旧版本可发 cancellation notification，远端不支持取消时标记 `outcome_unknown`，不伪报已取消。
-- 401 走统一 OAuth/token 刷新流程；不得回退到无鉴权重试。
+- 401 走统一 OAuth/token 刷新流程，不得回退无鉴权重试；429 仅只读方法有界重试（2 次，优先 `Retry-After`），写调用直接失败。
+- 护栏：默认拒绝私网/回环/链路本地目标（`allow_private` 仅测试显式打开）、不跟随 3xx、TLS 校验走默认上下文；实现见 `src/mcp/transport/streamable_http_client.cr` 与 `src/mcp/client/http_client.cr`。
 
 ### 7.4 发现、缓存与目录
 
