@@ -52,7 +52,9 @@ module Sebas
         @stdin : IO?
         @stdout : IO?
         @stderr : IO?
-        @job : Platform::ProcessTree::JobObject::JobHandle?
+        {% if flag?(:windows) %}
+          @job : Platform::ProcessTree::JobObject::JobHandle?
+        {% end %}
         @stderr_tail : Deque(String)
         @stderr_bytes : Int32
         @stderr_mutex : Mutex
@@ -69,7 +71,9 @@ module Sebas
           @stdout = nil
           @stderr = nil
           @process = nil
-          @job = nil
+          {% if flag?(:windows) %}
+            @job = nil
+          {% end %}
           @stopped = false
         end
 
