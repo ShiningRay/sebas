@@ -158,6 +158,9 @@ module Sebas
           return if @stopped
           @stopped = true
           process = @process
+          # POSIX：graceful 退出前先快照后代——server 自然退出后 pgrep 已不可达，
+          # 且 track_call_root 的 setpgid 若在 exec 后落位会 EACCES，进程组清扫缺席。
+          descendants = process.try { |p| Platform::ProcessTree.descendants(@pid || p.pid.to_i32) }
           @stdin.try(&.close) rescue nil
           if process
             deadline = Time.monotonic + graceful
@@ -166,6 +169,7 @@ module Sebas
             end
             # 无论是否自然退出都回收一次进程树：孤儿后代不会因父进程退出而消失。
             pid = @pid || process.pid.to_i32
+            descendants.try { |kids| kids.each { |child| Platform::ProcessTree.kill_tree(child) } }
             Platform::ProcessTree.kill_tree(pid)
             {% if flag?(:windows) %}
               @job.try(&.terminate_and_close_once?)
