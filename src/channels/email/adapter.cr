@@ -63,6 +63,8 @@ module Sebas
           @smtp_tls = smtp_tls || account.smtp.try(&.tls) || "implicit"
           @running = Atomic(Bool).new(false)
           @health = "offline"
+          @client_mutex = Mutex.new
+          @current_client = nil.as(ImapClient?)
         end
 
         # SMTP 主机解析：显式参数 → `smtp.host` → `platform`（§5.4 主机与端口约束）。
@@ -87,9 +89,13 @@ module Sebas
           end
         end
 
+        # 收尾必须显式关闭在途连接：receive_loop 的 fiber 常阻塞在 socket read
+        # （IDLE 等 EXISTS）上，只置 @running=false 唤不醒它——stop 返回后它仍
+        # 持着连接继续 I/O，进程退出时会在别的 fiber 里炸成「异常终止」。
+        # 关闭句柄让阻塞读立刻抛错退出，且多个实例反复 start/stop 不再累积遗留 fiber。
         def stop : Nil
           @running.set(false)
-          # 断开由 receive_loop 下轮检测 running=false 完成；无长连接句柄暴露
+          @client_mutex.synchronize { @current_client }.try(&.close)
         end
 
         # 出站：markdown → text/plain（A8），SMTP 465/587
@@ -116,17 +122,23 @@ module Sebas
           while @running.get
             client = connect
             next unless client
+            @client_mutex.synchronize { @current_client = client }
             begin
               idle_session(client)
             rescue ex : ImapError | ::Socket::Error | IO::Error
+              # stop 关闭连接引发的读错误属正常收尾：不进退避、不记 error
+              break unless @running.get
               wait_after_failure("imap session error (account=#{@account.id}): #{ex.message}")
             rescue ex : ::Exception
               # 非预期异常（NoMethodError / TypeCastError 等编程缺陷）：仍退避
               # 重试以保持账号可用——逃出 fiber 即账号永久停收，且 supervisor
               # 只观察 health、不重启 fiber。但按 error 记录异常类，让缺陷不被
               # 当成普通网络抖动静默掩盖。
+              break unless @running.get
               wait_after_failure(
                 "imap session crashed (account=#{@account.id}, #{ex.class}): #{ex.message}", as_error: true)
+            ensure
+              @client_mutex.synchronize { @current_client = nil }
             end
           end
         end
