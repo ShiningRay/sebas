@@ -12,7 +12,7 @@ module Sebas
               - id: personal-mailbox
                 platform: imap.example.com
                 receive: imap-idle
-                smtp: { port: 465, tls: implicit }
+                smtp: { host: smtp.example.com, port: 465, tls: implicit }
                 credentials:
                   user: someone@example.com
                   password: secret
@@ -31,12 +31,28 @@ module Sebas
         YAML
 
       describe Loader do
+        it "rejects receive: gmail-api fail-closed (M8.1-WP7 #240)" do
+          yaml = VALID_YAML.sub("receive: imap-idle", "receive: gmail-api")
+          ex = expect_raises(ValidationError) { Loader.from_content(yaml) }
+          ex.message.to_s.should contain("Gmail API 路线未实现")
+          ex.message.to_s.should contain("imap-idle")
+        end
+
+        it "keeps smtp.host optional so legacy configs still load" do
+          yaml = VALID_YAML.sub("smtp: { host: smtp.example.com, port: 465, tls: implicit }",
+            "smtp: { port: 465, tls: implicit }")
+          config = Loader.from_content(yaml)
+          account = config.channels.email.try(&.accounts.first?)
+          account.try(&.smtp).try(&.host).should be_nil
+          account.try(&.platform).should eq("imap.example.com")
+        end
         it "parses a valid config into typed objects" do
           config = Loader.from_content(VALID_YAML)
           account = config.channels.email.try(&.accounts.first?)
           account.try(&.id).should eq("personal-mailbox")
           account.try(&.platform).should eq("imap.example.com")
           account.try(&.receive).should eq("imap-idle")
+          account.try(&.smtp).try(&.host).should eq("smtp.example.com")
           account.try(&.smtp).try(&.port).should eq(465)
           account.try(&.credentials["password"]).should eq("secret")
           config.agents["main"].model.should eq("deepseek/chat")
@@ -89,7 +105,7 @@ module Sebas
           joined.should contain("channels.email.accounts[0].id must not be empty")
           joined.should contain("accounts[0].platform (IMAP host) is required")
           joined.should contain("accounts[0].credentials.user is required")
-          joined.should contain("accounts[1].receive must be imap-idle or gmail-api")
+          joined.should contain("accounts[1].receive must be imap-idle")
           joined.should contain("channel 'pigeon' is not a known channel")
           joined.should contain("agent 'ghost' references an undefined agent")
           joined.should contain("account 'ghost-mailbox' does not exist")

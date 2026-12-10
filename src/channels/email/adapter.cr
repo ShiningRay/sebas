@@ -58,12 +58,21 @@ module Sebas
           @imap_host = imap_host || account.platform || ""
           @imap_port = imap_port
           @imap_tls = imap_tls
-          @smtp_host = smtp_host || account.platform || ""
+          @smtp_host = resolve_smtp_host(smtp_host, account)
           @smtp_port = smtp_port || account.smtp.try(&.port) || 465
           @smtp_tls = smtp_tls || account.smtp.try(&.tls) || "implicit"
           @running = Atomic(Bool).new(false)
           @health = "offline"
         end
+
+        # SMTP 主机解析：显式参数 → `smtp.host` → `platform`（§5.4 主机与端口约束）。
+        # 单独成方法是为了不在 initialize 里堆分支（Metrics/CyclomaticComplexity）。
+        private def resolve_smtp_host(smtp_host : String?, account : Platform::Config::EmailAccount) : String
+          smtp_host || account.smtp.try(&.host) || account.platform || ""
+        end
+
+        # 显式标注：initialize 里经辅助方法赋值，Crystal 无法仅凭调用点推断。
+        @smtp_host : String
 
         # 启动收信循环（幂等防御重复 start）
         def start : Nil

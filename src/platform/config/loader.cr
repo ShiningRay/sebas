@@ -370,7 +370,12 @@ module Sebas
         end
 
         private def validate_email_account(account : EmailAccount, tag : String, errors : Array(String)) : Nil
-          errors << "#{tag}.receive must be imap-idle or gmail-api (got '#{account.receive}')" unless {"imap-idle", "gmail-api"}.includes?(account.receive)
+          if account.receive == "gmail-api"
+            # 该路线零实现（§5.4）：放行只会让配置者以为已切换成功，故直接拒载。
+            errors << "#{tag}.receive: Gmail API 路线未实现，请用 imap-idle（见 docs/design/spec/05-multi-account.md §5.4）"
+          elsif account.receive != "imap-idle"
+            errors << "#{tag}.receive must be imap-idle (got '#{account.receive}')"
+          end
           if account.receive == "imap-idle"
             errors << "#{tag}.platform (IMAP host) is required for imap-idle" if account.platform.nil? || account.platform.try(&.strip.empty?)
             errors << "#{tag}.credentials.user is required for imap-idle" unless credential?(account.credentials, account.credential_refs, "user")

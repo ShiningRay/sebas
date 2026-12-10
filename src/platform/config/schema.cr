@@ -166,13 +166,16 @@ module Sebas
 
       class EmailAccount < AccountBase
         getter platform : String?
-        getter receive : String = "imap-idle" # imap-idle | gmail-api（§5.4）
+        getter receive : String = "imap-idle" # 仅 imap-idle；gmail-api 未实现，loader 直接拒绝（§5.4）
         getter smtp : SmtpConfig?
         getter credentials : Hash(String, String) = {} of String => String
       end
 
       class SmtpConfig
         include YAML::Serializable
+        # 规范 SMTP 主机（Gmail 为 smtp.gmail.com）。缺省回退 `AccountBase#platform`，
+        # 既有「只给 platform」的配置零改动可加载；TLS 证书仍按实际连接主机名校验。
+        getter host : String?
         getter port : Int32 = 465
         getter tls : String = "implicit" # implicit | starttls | none
       end

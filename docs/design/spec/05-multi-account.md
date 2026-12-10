@@ -135,8 +135,8 @@ Outlook.com 2024-09-16 起 IMAP/POP/SMTP 密码登录停用（渠道笔记 c2/c3
 - 应用专用密码依赖两步验证，Google 账户安全策略可致其失效（#20 实测遇到过一次）。
 - 发送限额：500 封/日（超限封 1–24 小时）；第三方 IMAP 客户端另有约 100 封/24h 的更低口径
   （未逐字核对，渠道笔记 c2）。
-- 配置项 `receive` 的 `gmail-api` 值**尚无实现**：校验层放行但适配器不读取，等效静默降级为
-  IMAP IDLE；实现该值时必须同时补 fail-closed 校验。
+- 配置项 `receive` 的 `gmail-api` 值**尚无实现**，loader 已改为 **fail-closed 拒载**（2026-12-10，M8.1-WP7 #240）：
+  报错提示改用 `imap-idle`，不再静默降级；实现 Gmail API 路线时须同时放开该校验。
 
 **设计口径与当前实现的差距**（截至 2026-12-06）：
 
@@ -149,10 +149,10 @@ Outlook.com 2024-09-16 起 IMAP/POP/SMTP 密码登录停用（渠道笔记 c2/c3
 | 兜底轮询 5 分钟 | 有 | **已实现（2026-12-10，#239）**：`poll_loop` 每 `poll_interval`（默认 5 分钟）用短连接比对 `UIDNEXT`，有新邮件才 drain；失败只记 debug，不改 health、不触发退避 |
 | 假活判定 | 有 | **已实现（2026-12-10，#239）**：整窗零响应（无 untagged、`DONE` 无 tagged OK）判假活，`health = "backoff"` 后重连；有响应但收尾超时只重连、不退避 |
 | 指数退避 5s→60s | 有 | **已实现（2026-12-06，退避部分）**：`ReconnectBackoff` 按 5s→10s→20s→40s→60s 递增、±20% 抖动、`SELECT` 成功后重置；连接/会话失败统一走该退避，日志记录本次实际等待。顺带修复登录被拒时半开连接未关闭的问题（每轮重试泄漏一条 TCP/TLS，撞 Gmail 15 连接上限） |
-| SMTP 独立主机配置（`smtp.host`） | 本轮补记 | **未实现**：适配器只有 `platform` 一个主机字段，见上文约束段 |
+| SMTP 独立主机配置（`smtp.host`） | 本轮补记 | **已实现（2026-12-10，M8.1-WP7 #240）**：`SmtpConfig#host` 可选，适配器按 `smtp.host → platform` 回退解析；TLS 证书按实际连接主机名校验，`587`/`starttls` 可用 |
 
 以上差距表中 IDLE 侧四项已随 M8.1-WP6（#239，2026-12-10）落地，指数退避已随 E.1-4 回写补记；
-仅剩「SMTP 独立主机配置」未实现，仍待另开工作包。
+SMTP 独立主机配置与 `gmail-api` fail-closed 已随 M8.1-WP7（#240，2026-12-10）落地，差距表全部清零（Gmail API 路线本身仍待单独裁决）。
 
 **切换 Gmail API 的触发条件**（满足任一即重开 E.1-4；第 1、3 条要先补齐上文差距表的三项实现，
 否则量不到真实基线）：
@@ -168,7 +168,7 @@ Outlook.com 2024-09-16 起 IMAP/POP/SMTP 密码登录停用（渠道笔记 c2/c3
 切换时清单（两条子路线二选一，`watch` 推送优先、`history.list` 轮询作降级）：GCP 项目 + OAuth 客户端；
 受限 scope 最小集（`gmail.readonly` + `gmail.send`，优先于完整邮箱 `https://mail.google.com/`）；
 `watch` 路线另需 Pub/Sub topic + 订阅 + `users.watch` 续期（官方上限 7 天）；refresh token 入 vault；
-`receive: gmail-api` 接线与 fail-closed 校验。
+`receive: gmail-api` 接线，并同步放开 loader 的 fail-closed 校验（该拒载已由 #240 先行落地）。
 
 ### 5.5 企业微信（WeCom）接入方案
 
