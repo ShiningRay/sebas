@@ -146,3 +146,38 @@ describe "CalDAV 条件写传输（#643）" do
     other.write(caldav_target, caldav_member, "key-6").remote_etag.should be_nil
   end
 end
+
+describe "CalDAV 成员路径拼接（#649）" do
+  it "集合路径不带尾斜杠时仍拼出一层目录，且不含反斜杠" do
+    transport = RecordingCalDAVHttp.new([caldav_response(201, {"ETag" => "\"v1\""})])
+    writer = ::Sebas::Orchestration::Calendar::CalDAVProjectionTransport.new(
+      "https://caldav.icloud.com", "/123/calendars/work", "user@example.com", "app-pass",
+      transport: transport)
+
+    writer.write(caldav_target, caldav_member, "key-9").result.should eq("created")
+
+    url = transport.calls.first.url
+    url.should_not contain("\\")
+    url.should start_with("https://caldav.icloud.com/123/calendars/work/")
+    url.should_not contain("/work-")
+  end
+
+  it "根集合与带尾斜杠集合都产出单斜杠路径" do
+    transport = RecordingCalDAVHttp.new([caldav_response(201), caldav_response(201)])
+    root = ::Sebas::Orchestration::Calendar::CalDAVProjectionTransport.new(
+      "https://caldav.icloud.com", "/", "user@example.com", "app-pass", transport: transport)
+    nested = ::Sebas::Orchestration::Calendar::CalDAVProjectionTransport.new(
+      "https://caldav.icloud.com", "/123/calendars/work/", "user@example.com", "app-pass",
+      transport: transport)
+
+    root.write(caldav_target, caldav_member, "key-root").result.should eq("created")
+    nested.write(caldav_target, caldav_member, "key-nested").result.should eq("created")
+
+    root_url = transport.calls[0].url
+    nested_url = transport.calls[1].url
+    root_url.should contain("caldav.icloud.com/evt-")
+    root_url.should_not contain("\\")
+    nested_url.should contain("/123/calendars/work/evt-")
+    nested_url.sub("https://caldav.icloud.com", "").should_not contain("//")
+  end
+end
