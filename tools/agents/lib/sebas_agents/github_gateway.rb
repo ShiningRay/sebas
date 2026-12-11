@@ -852,22 +852,37 @@ end
     def fetch_pr_details(number, expected_head: nil)
       pr = read_pr_detail(number)
       ensure_head_unchanged!(number, pr, expected_head)
-      files = @runner.json!("gh", "api", "repos/#{@repo}/pulls/#{number}/files?per_page=100")
+      files = fetch_pr_files(number)
       # files 请求期间若 PR 推进了 head，取到的 files 已属于新 head——
       # 必须再次比对（CodeRabbit：两次请求夹缝同样会形成混合快照）。
       ensure_head_unchanged!(number, read_pr_detail(number), expected_head)
-      unless files.is_a?(Array)
-        raise CommandError.new("PR ##{number} files 返回非数组", command: ["gh", "api", "pulls/#{number}/files"])
-      end
-      if files.length >= 100
-        raise CommandError.new(
-          "PR ##{number} 变更文件达到单页上限 100，可能截断；路径联动检查需要全量文件",
-          command: ["gh", "api", "pulls/#{number}/files"]
-        )
-      end
       base_sha = pr.is_a?(Hash) ? pr["base_sha"].to_s : ""
       files = backfill_patches(files, base_sha: base_sha, head_sha: pr.is_a?(Hash) ? pr["head_sha"].to_s : "")
       {"body" => pr.is_a?(Hash) ? pr["body"].to_s : "", "files" => files}
+    end
+
+    # 全量变更文件：逐页拉取直到某页不足 100（GitHub 上限 3000），取不全即
+    # fail-closed。仅「超过一页」不再视为截断——无关大 PR 不得卡死选卡（#730）。
+    MAX_PR_FILES = 3000
+
+    def fetch_pr_files(number)
+      files = []
+      page = 1
+      loop do
+        page_files = @runner.json!("gh", "api", "repos/#{@repo}/pulls/#{number}/files?per_page=100&page=#{page}")
+        unless page_files.is_a?(Array)
+          raise CommandError.new("PR ##{number} files 返回非数组", command: ["gh", "api", "pulls/#{number}/files"])
+        end
+        files.concat(page_files)
+        return files if page_files.length < 100
+        page += 1
+        if files.length >= MAX_PR_FILES
+          raise CommandError.new(
+            "PR ##{number} 变更文件超过 #{MAX_PR_FILES} 上限，无法完整核验",
+            command: ["gh", "api", "pulls/#{number}/files"]
+          )
+        end
+      end
     end
 
     private

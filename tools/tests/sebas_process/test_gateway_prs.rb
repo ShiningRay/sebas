@@ -239,6 +239,41 @@ class EnsureHeadGuardTest < Minitest::Test
   end
 
 end
+class PrFilesPaginationTest < Minitest::Test
+  include GatewayStubs
+
+  def page(count, prefix)
+    Array.new(count) { |i| { "filename" => "#{prefix}#{i}.rb", "patch" => "+x" } }.to_json
+  end
+
+  # #730：文件列表超过一页时必须继续翻页，而不是把「满页」当成截断。
+  def test_multi_page_files_are_collected
+    gateway = SebasAgents::GithubGateway.new(
+      GatewayStubs::SequenceRunner.new([
+        '{"body": "b", "head_sha": "same"}',
+        page(100, "a"),
+        page(3, "b"),
+        '{"body": "b", "head_sha": "same"}'
+      ]), repo: "o/r"
+    )
+    details = gateway.send(:fetch_pr_details, 10, expected_head: "same")
+    assert_equal 103, details["files"].length
+  end
+
+  def test_full_page_without_remainder_stops_after_short_page
+    gateway = SebasAgents::GithubGateway.new(
+      GatewayStubs::SequenceRunner.new([
+        '{"body": "b", "head_sha": "same"}',
+        page(100, "a"),
+        page(0, "b"),
+        '{"body": "b", "head_sha": "same"}'
+      ]), repo: "o/r"
+    )
+    details = gateway.send(:fetch_pr_details, 10, expected_head: "same")
+    assert_equal 100, details["files"].length
+  end
+end
+
 class BlockedByBatchTest < Minitest::Test
   include SnapshotHelpers
   include CliHelpers
