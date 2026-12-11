@@ -14,6 +14,13 @@
   `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
   用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
 ### Added
+- **M8.6-WP3 配置、白名单与聊天内审批（#655）**：`gateway.commands` 子块（`enabled`
+  缺省 true、`elevated_allow_from` 缺省空数组，条目须三段 `channel:account:peer`，
+  非法值加载期拒绝）；白名单匹配复用 `Routing::Table` 的 most-specific 口径；
+  `/approve <id>` `/deny <id>` 接 `Approvals::Center`，`by` 记渠道身份（审计行）；
+  空白名单 fail-closed 回 `not authorized` 且不改审批状态；未知/已决/过期 id 三类
+  回执可辨；`enabled: false` 时全部命令按普通聊天文本处理；热更新下一条命令生效。
+  spec 5 例。(#655)
 - **M8.6-WP2 `/status` 只读聚合（#654）**：命令注册表增 `read_only` 标记（`/help`、`/status`），
   `/status` 单条多行纯文本聚合会话 lifecycle、活跃 turn 与 stop 标记、pending 批次/字节、
   in-flight 批次、queued steer 数与 `batch_mode`/steer 开关；归档会话上只读命令放行且
