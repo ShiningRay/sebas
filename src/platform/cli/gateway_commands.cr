@@ -14,13 +14,21 @@ module Sebas
       module GatewayCommands
         Log = Sebas::Log.for("gateway.commands")
 
+        # 命令判定用文本：email 入站先剥离引用块与签名（#656，只影响判定）。
+        private def command_dispatch_content(message : Bus::InboundMessage) : String
+          return message.content unless message.channel_type == "email"
+          CommandRegistry.strip_email_quote_junk(message.content)
+        end
+
         # 统一命令入口：返回 true = 已按命令处理（调用方直接返回，不进批次）。
         private def dispatch_chat_command(message : Bus::InboundMessage, session_key : String,
                                           record_intent : Bool = false) : Bool
           # 总开关（#655 §6）：false 时全部命令按普通聊天文本处理（回到现状）。
           return false unless @config.gateway.commands.enabled?
 
-          lookup = CommandRegistry.parse(message.content)
+          # email 引用剥离（#656）：引用块里的 `/stop` 是引用内容而非指令；剥离只影响
+          # 判定，入会话正文保持原样（message.content 不改）。
+          lookup = CommandRegistry.parse(command_dispatch_content(message))
           case lookup.kind
           when CommandRegistry::Kind::NotACommand
             false
@@ -30,17 +38,25 @@ module Sebas
             true
           else
             spec = lookup.spec
-            return true unless spec
-            case spec.name
-            when "help"    then handle_help_command(message, session_key, record_intent)
-            when "status"  then handle_status_command(message, session_key, record_intent)
-            when "stop"    then handle_stop_command(message, session_key, record_intent)
-            when "flush"   then handle_flush_command(message, session_key, record_intent)
-            when "steer"   then handle_steer_command(message, session_key, record_intent, lookup.args)
-            when "approve" then handle_approval_command(message, session_key, "approve", lookup.args, record_intent)
-            when "deny"    then handle_approval_command(message, session_key, "deny", lookup.args, record_intent)
-            else                false
-            end
+            return false unless spec
+            run_command_handler(message, session_key, spec, lookup.args, record_intent)
+          end
+        end
+
+        # 命令分发表：spec 名 → handler（注册表为唯一事实源，此处只做路由）。
+        private def run_command_handler(message : Bus::InboundMessage, session_key : String,
+                                        spec : CommandRegistry::Spec, args : String,
+                                        record_intent : Bool) : Bool
+          case spec.name
+          when "help"    then handle_help_command(message, session_key, record_intent)
+          when "status"  then handle_status_command(message, session_key, record_intent)
+          when "new"     then handle_new_command(message, session_key, record_intent)
+          when "stop"    then handle_stop_command(message, session_key, record_intent)
+          when "flush"   then handle_flush_command(message, session_key, record_intent)
+          when "steer"   then handle_steer_command(message, session_key, record_intent, args)
+          when "approve" then handle_approval_command(message, session_key, "approve", args, record_intent)
+          when "deny"    then handle_approval_command(message, session_key, "deny", args, record_intent)
+          else                false
           end
         end
 
@@ -48,7 +64,7 @@ module Sebas
         # 放行。命中拒绝返回 true（调用方直接 return）。
         private def reject_archived_write(message : Bus::InboundMessage, session_key : String) : Bool
           return false unless @lifecycle_store.archived?(session_key)
-          return false if CommandRegistry.parse(message.content).spec.try(&.read_only?)
+          return false if CommandRegistry.parse(command_dispatch_content(message)).spec.try(&.read_only?)
           Log.warn { "audit: write rejected for archived session #{session_key} (event=#{message.event_id})" }
           @store.finish_intent(message.event_id, "failed")
           true
@@ -108,6 +124,81 @@ module Sebas
           parts = session_key.split(':', 5)
           agent = parts.size > 1 ? @config.agents[parts[1]]? : nil
           Sessions::Scheduling::Policy.resolve_session(@config.gateway.session, agent.try(&.session))
+        end
+
+        # /new（M8.6-WP4 #656）：封存当前话题段并开启新话题。摘要走与闲置封口
+        # 同一套 runner/compactor（锚点口径一致）；空段直接封口不花 LLM；有
+        # collecting 桶先隐式 /flush 再封段；活跃 turn / fork / 归档均拒绝。
+        private def handle_new_command(message : Bus::InboundMessage, session_key : String,
+                                       record_intent : Bool = false) : Bool
+          return true unless begin_control_intent(message, record_intent)
+          return true if reject_control_on_archived(message, session_key, "new")
+
+          if reason = new_command_rejection(session_key)
+            reply_control_receipt(message, session_key, reason)
+            @store.finish_intent(message.event_id, "failed") if record_intent
+            Log.info { "new rejected (event=#{message.event_id} session=#{session_key} reason=#{reason})" }
+            return true
+          end
+
+          # 收集态没有生命：/new 的最终决定权威，先封存桶再封段，防桶内消息跨段。
+          @scheduling.flush_current_bucket(session_key, message.peer, message.channel_type)
+
+          if open = @store.open_topic_segment(session_key)
+            seal_for_new_command(message, session_key, open, record_intent)
+          else
+            reply_control_receipt(message, session_key, "new: no open topic segment")
+            @store.finish_intent(message.event_id, "done") if record_intent
+          end
+          true
+        end
+
+        # 会话态拒绝原因（nil = 可执行）：fork 只读；活跃 turn 提示先 /stop。
+        private def new_command_rejection(session_key : String) : String?
+          if @lifecycle_store.get(session_key).try(&.kind) == "fork_child"
+            return "new rejected: fork sessions are read-only"
+          end
+          if lease = @steer_registry.lease(session_key)
+            return "new rejected: turn in flight (turn=#{lease.turn_id}); send /stop first"
+          end
+          nil
+        end
+
+        # 封段 + 回执：锚点取封口前最后一行的快照尾；压缩失败与锚点越界显式失败，
+        # 不静默封错段。
+        private def seal_for_new_command(message : Bus::InboundMessage, session_key : String,
+                                         open : ::Sebas::Platform::Store::TopicSegment,
+                                         record_intent : Bool) : Nil
+          anchor = @store.last_transcript_id(session_key) || (open.first_transcript_id - 1)
+          transcript = @store.transcripts(session_key, open.first_transcript_id - 1).map(&.content)
+          result = seal_new_segment(session_key, anchor, transcript)
+          if result
+            reply_control_receipt(message, session_key, "sealed segment #{result.sealed.segment_id}")
+            Log.info { "new command sealed segment #{result.sealed.segment_id} (event=#{message.event_id} session=#{session_key})" }
+            @store.finish_intent(message.event_id, "done") if record_intent
+          else
+            reply_control_receipt(message, session_key, "new: no open topic segment")
+            @store.finish_intent(message.event_id, "done") if record_intent
+          end
+        rescue ex : ::Exception
+          Log.error(exception: ex) { "new: seal failed (session=#{session_key})" }
+          reply_control_receipt(message, session_key, "new failed: seal error (#{ex.message})")
+          @store.finish_intent(message.event_id, "failed") if record_intent
+        end
+
+        # 摘要压缩仅对非空段生效；压缩器未装配（测试/降级）按 §12.11 只封段。
+        private def seal_new_segment(session_key : String, anchor : Int64,
+                                     transcript : Array(String)) : ::Sebas::Platform::Store::TopicSegmentSeal?
+          return @lifecycle_store.seal_segment(session_key, anchor) if transcript.empty?
+          sealer = @idle_sealer
+          return @lifecycle_store.seal_segment(session_key, anchor) unless sealer
+
+          sealed = nil.as(::Sebas::Platform::Store::TopicSegmentSeal?)
+          sealer.runner.run(sealer.compactor, session_key, transcript) do |result|
+            sealed = @lifecycle_store.seal_segment(session_key, anchor,
+              ::Sebas::Platform::Store::TopicSegmentSummary.new(result.summary, result.summary_tokens))
+          end
+          sealed
         end
 
         # A3 未知命令回执：单行、纯文本；不写 transcript。记录 intent 仅为

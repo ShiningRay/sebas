@@ -14,6 +14,12 @@
   `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
   用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
 ### Added
+- **M8.6-WP4 `/new` 封段与 email 引用剥离（#656）**：命令注册表增 `new`；`/new` 走与闲置封口
+  同一 `CompactionRunner`+`Lifecycle::Store#seal_segment` 路径（摘要落段行、不写转写），
+  锚点取封口前最后一行的快照尾；封口后无新原文即 dormant，下条原文从锚点+1 开新段；
+  活跃 turn / 归档 / fork 会话拒绝；有 collecting 桶时先隐式 `/flush` 再封段；回执
+  `sealed segment <id>`，压缩失败与锚点越界显式 `new failed`。email 入站命令判定前剥离
+  引用块与签名（`>` 行、`On ... wrote:` 之后、`-- ` 之后），正文原样入会话。spec 5 例。(#656)
 - **M8.6-WP3 配置、白名单与聊天内审批（#655）**：`gateway.commands` 子块（`enabled`
   缺省 true、`elevated_allow_from` 缺省空数组，条目须三段 `channel:account:peer`，
   非法值加载期拒绝）；白名单匹配复用 `Routing::Table` 的 most-specific 口径；
