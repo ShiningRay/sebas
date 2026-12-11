@@ -2,6 +2,7 @@ require "spec"
 require "json"
 require "yaml"
 
+require "../../src/log"
 require "../../src/tools/command/command_tool"
 
 # 测试辅助：describe 块里不能声明方法，统一放模块。

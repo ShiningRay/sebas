@@ -1,5 +1,6 @@
 require "spec"
 require "json"
+require "../../src/log"
 require "../../src/tools/command/runner"
 
 # M8.4-WP2 #497：执行器的行为面（契约 §4/§7）。
@@ -20,7 +21,9 @@ end
 private def remove_tree(path : String) : Nil
   Dir.each_child(path) do |child|
     full = File.join(path, child)
-    if Dir.exists?(full)
+    if File.symlink?(full) # symlink 先删，Dir.exists? 会跟随到目标目录
+      File.delete?(full)
+    elsif Dir.exists?(full)
       remove_tree(full)
     else
       File.delete?(full)
@@ -100,9 +103,18 @@ describe Sebas::Tools::Command::CommandRunner do
       script = "sh -c 'sleep 30 #{marker}' & sleep 30; wait"
       result = runner.run_shell(script, timeout_ms: 400)
       result.timed_out.should be_true
-      sleep 300.milliseconds
-      survivors = `pgrep -f #{marker}`.split('\n').reject(&.empty?)
-      survivors.should be_empty
+      # 轮询到 3s：杀信号到达 + 内核回收有窗口，单点采样会偶发假失败。
+      deadline = Time.monotonic + 3.seconds
+      survivors = [] of String
+      loop do
+        survivors = `pgrep -f #{marker}`.split('\n').reject(&.empty?)
+        break if survivors.empty? || Time.monotonic > deadline
+        sleep 50.milliseconds
+      end
+      unless survivors.empty?
+        ps = `ps -o pid,ppid,pgid,stat,args -p #{survivors.join(",")} 2>/dev/null`
+        fail "survivors: #{survivors.join(",")} / #{ps}"
+      end
     end
   {% end %}
 

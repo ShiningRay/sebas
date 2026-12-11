@@ -181,19 +181,24 @@ module Sebas
         end
 
         # 杀整棵树：POSIX 上 setpgid 可能因 exec 太快而失败，组杀失效；先快照
-        # 现有后代（repkg -P 递归）再逐个收，最后收根，孙进程才不会逃逸。
+        # 现有后代（pgrep -P 递归）收掉，再收根——根最后死，后代不会被提前收养。
+        # 最多三轮：sh 在收尾阶段可能再 fork，单轮快照会漏新生的。
         private def kill_tree_safely(pid : Int32) : Nil
-          snapshot = begin
-            {% if flag?(:windows) %}
+          3.times do
+            snapshot = begin
+              {% if flag?(:windows) %}
+                [] of Int32
+              {% else %}
+                Platform::ProcessTree.descendants(pid) || [] of Int32
+              {% end %}
+            rescue
               [] of Int32
-            {% else %}
-              Platform::ProcessTree.descendants(pid) || [] of Int32
-            {% end %}
-          rescue
-            [] of Int32
+            end
+            break if snapshot.empty?
+            snapshot.each { |child| Platform::ProcessTree.kill_tree(child) }
+            sleep 20.milliseconds
           end
           Platform::ProcessTree.kill_tree(pid)
-          snapshot.each { |child| Platform::ProcessTree.kill_tree(child) }
         end
 
         # 两路输出各自 64 KiB 上限：超限后继续读空（否则子进程写满管道阻塞），
