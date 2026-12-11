@@ -6,6 +6,13 @@
 
 ## [Unreleased]
 
+### Documentation
+- **M8.4-WP4 三平台验收与文档回写（#499）**：补三平台证据矩阵（ubuntu 24.04 docker / macOS CI /
+  Windows 11，`spec/tools/command_*` 全绿含 POSIX 孙进程回收）、命令路径证据（argv、shell、`rm -rf .`
+  hardline 拒绝与 `rm -rf ./build` 放行对照、白名单、超时杀树双平台、并发闸、UTF-8 替换解码）；
+  `command-execution.md` §12 三项裁决定稿（Windows 默认 `cmd.exe`、超限立即拒绝、ledger 每 turn 新建）；
+  `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
+  用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
 ### Added
 - **M8.4-WP3 命令工具审批接线与工具面装配（#498）**：`command.exec` 声明
   `Irreversible/High/Effectful` 且不适用审批 memo（同一命令重复调用仍需人工批准）；

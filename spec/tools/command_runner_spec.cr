@@ -161,4 +161,18 @@ describe Sebas::Tools::Command::CommandRunner do
       result.stdout.should contain("done")
     end
   {% end %}
+
+  it "decode 把非法 UTF-8 字节替换为 U+FFFD 而不抛异常（§12-1）" do
+    bytes = Bytes[0x68, 0x69, 0xFF, 0xFE]
+    decoded = Sebas::Tools::Command::CommandRunner.decode(bytes)
+    decoded.should contain("hi")
+    decoded.valid_encoding?.should be_true
+    decoded.should contain("\uFFFD")
+  end
+
+  it "shell kind 归一：大小写与空白不敏感（§12-1）" do
+    runner = Sebas::Tools::Command::CommandRunner.new(Dir.tempdir)
+    runner.normalize_shell_kind(" PwSh ").should eq("pwsh")
+    runner.normalize_shell_kind("CMD").should eq("cmd")
+  end
 end

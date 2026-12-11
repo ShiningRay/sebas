@@ -181,7 +181,7 @@ module Sebas
           errors << "command.max_timeout_ms 必须不小于 timeout_ms" unless command.max_timeout_ms >= command.timeout_ms
           errors << "command.max_concurrent 必须为正数" unless command.max_concurrent.positive?
           if command.shell.enabled?
-            unless ["bash", "sh", "pwsh", "cmd"].includes?(command.shell.kind)
+            unless ["auto", "bash", "sh", "pwsh", "powershell", "cmd"].includes?(command.shell.kind)
               errors << "command.shell.kind 非法：#{command.shell.kind}"
             end
           end
