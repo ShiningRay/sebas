@@ -1,7 +1,7 @@
 # M9.7 WBS：插件管理面（v0.7.0）
 
 > 导航：[计划索引](../README.md) ｜ [WBS 总览](README.md) ｜ 契约：[plugins-admin.md](../../proposals/plugins-admin.md)
-> 里程碑：M9 · v0.7.0（order 9，track main）｜ 提案 issue：[#694](https://github.com/ShiningRay/sebas/issues/694)
+> 里程碑：M9 · v0.7.0（order 9，track main）｜ 提案 issue：[#694](https://github.com/ShiningRay/sebas/issues/694)｜ 期子卡：[#742](https://github.com/ShiningRay/sebas/issues/742)
 
 ## 期目标与口径
 
@@ -16,13 +16,13 @@
 
 ## 包总览
 
-| 包 | 主题 | 估时 | 前置 |
-|---|---|---|---|
-| M9.7-WP1 | `plugins.list / get / validate` 只读面与形状 | 2–3 pd | #677 |
-| M9.7-WP2 | `capability_diff` 与服务端确认闸门 | 2.5–3.5 pd | WP1 |
-| M9.7-WP3 | 状态机写命令 `install / enable / disable / activate / rollback` | 2–3 pd | WP2 |
-| M9.7-WP4 | `uninstall` 引用检查透传与 `purge` 确认 | 1.5–2 pd | WP1 |
-| M9.7-WP5 | spec §9.2 契约行与文档回写 | 0.5–1 pd | WP3、WP4 |
+| 包 | 主题 | 估时 | 前置 | issue |
+|---|---|---|---|---|
+| M9.7-WP1 | `plugins.list / get / validate` 只读面与形状 | 2–3 pd | #677 | [#743](https://github.com/ShiningRay/sebas/issues/743) |
+| M9.7-WP2 | `capability_diff` 与服务端确认闸门 | 2.5–3.5 pd | WP1 | [#744](https://github.com/ShiningRay/sebas/issues/744) |
+| M9.7-WP3 | 状态机写命令 `install / enable / disable / activate / rollback` | 2–3 pd | WP2 | [#745](https://github.com/ShiningRay/sebas/issues/745) |
+| M9.7-WP4 | `uninstall` 引用检查透传与 `purge` 确认 | 1.5–2 pd | WP1 | [#746](https://github.com/ShiningRay/sebas/issues/746) |
+| M9.7-WP5 | spec §9.2 契约行与文档回写 | 0.5–1 pd | WP3、WP4 | [#747](https://github.com/ShiningRay/sebas/issues/747) |
 
 依赖 DAG（与原生 `blocked_by` 一致，无环）：
 
