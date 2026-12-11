@@ -356,6 +356,49 @@ crystal spec spec/platform/process_registry_spec.cr spec/admin/process_admin_spe
 - Windows 上 `command.exec` 仍无 Job 句柄（按 pid `TerminateProcess`）；Job Object 树终止只在插件宿主路径。
 - 三平台门禁以本 PR CI 运行结果为准，本机只跑 Windows 片段与文档门禁。
 
+## M8.6-WP5 端到端验收与文档回写（#657）
+
+- 契约：`docs/design/proposals/chat-slash-commands.md` §8 验收与 §11 排期、
+  `docs/design/plan/wbs/m8-commandset.md` M8.6-WP5。
+- 范围：四条 e2e + 失败路径负例 + 文档回写；不改 `src/`。
+
+### 端到端逐项
+
+| 验收项 | 实测方式 | 结果 |
+| --- | --- | --- |
+| TUI 活跃 turn 中间 `/stop` 在轮边界生效，turn 落 `stopped` 而非排到 turn 结束后 | `command_e2e_spec` 例 1：模型 delay 800ms、首轮工具调用，断言 `turn:tui:a:busy` 落 `stopped`、`provider.calls == 1`、提交落 `handled`、命令不进调度面 | 通过 |
+| email 真实引用块（`>` 行 + `On ... wrote:` + `-- ` 签名）中的 `/stop` 不触发命令 | `command_e2e_spec` 例 2：引用正文含 `> /stop`，断言走聊天（turn `done`）、原文入 transcript、无 `stop requested`/`no active turn` 回执 | 通过 |
+| 未授权 `/approve` 拒绝 | `command_e2e_spec` 例 3：空白名单下回 `not authorized`，审批保持 pending 且无 decision memo；白名单命中后同一命令生效（`approved by email:test-acc:zoe@example.com`） | 通过 |
+| 未知命令回执且不写 transcript、不送 LLM | `command_e2e_spec` 例 4：`/bogus` 回执精确匹配，无 turn、不进调度面；`/etc/hosts` 照常聊天（对照负例） | 通过 |
+| 负例：TUI 提交记录缺失或 `session_key` 损坏时不误触发命令 | `command_e2e_spec` 例 5：无记录直接丢弃；损坏记录原子转 `recovery_required`；均无 stop 标记/回执、`provider.calls == 0` | 通过 |
+
+证据行（本机，Windows 11 / Crystal 1.22.x）：
+
+```
+crystal spec spec/platform/cli/command_e2e_spec.cr
+→ 5 examples, 0 failures, 0 errors, 0 pending
+```
+
+完整门禁（本 PR）：`crystal spec` 全量 0 failures、`crystal tool format --check`、
+`bin/ameba` 0 issues、`ruby tools/check_docs.rb` FAIL=0、`verify merge --pre` ok。
+
+### 文档回写
+
+- `docs/design/spec/06-session-memory.md` §6.3.2：补 `/new` 封段语义与 email 引用剥离口径，
+  补本包 e2e 证据指向。
+- `docs/design/spec/09-admin-protocol.md` §9.2：命令面一行（`commands.list` 匿名读，
+  与 `/help` 同源，只读元数据）。
+- `docs/design/review/m8-gate.md`：本段。
+- `CHANGELOG.md`：M8.6-WP5 条目。
+- 需 Scribe 另行同步的 Proposal 节号（按 proposal-lifecycle §7，本卡不改）：
+  `docs/design/proposals/tui-conversational-console.md` §5.4、
+  `docs/design/proposals/session-input-scheduling.md` §4.5。
+
+### 范围外（如实）
+
+- 不新增命令或行为；P1（`/queue`、`/btw`、`/archive confirm`、控制行过滤、TUI 补全）不做。
+- 不修改既有 spec 断言以下调门槛。
+
 ## 未实测（诚实记录）
 
 - **进程域真实生产者已接三个**：`command.exec`（#588）、插件 runner（#589）与 MCP stdio server（#590）；
@@ -372,3 +415,6 @@ crystal spec spec/platform/process_registry_spec.cr spec/admin/process_admin_spe
 - **未与真实授权服务器互操作**：PKCE/state/刷新用 fake 端点验证，未对真实 AS 跑授权码往返。
 - **未接网关**：`token_ref` 配置字段与 HTTP client 的 401→刷新→重试链路归 M8.3-WP7 及后续包。
 - **未接生产装配**：`src/mcp/bridge/` 目前只提供注册入口与 `Proc` 端口，网关侧 `mcp.<server>.*` 的真实装配与 401→刷新→重试链路归 M8.3-WP8 及后续包；resources/prompts 四工具（§8.4）已在本包落地。
+- **M8.6-WP5 覆盖边界**：e2e 走真实 Gateway + IPC/bus + SQLite，但未装配 TUI 适配器（TUI 用例经
+  `tui.input` IPC 提交）、未连真实 IMAP（email 用例把已解析正文直接投 bus，MIME 解析不在本包）；
+  未观测 `/approve` 超时 deny 的完整 30s 路径（以既有 `command_approval_spec` 覆盖）。

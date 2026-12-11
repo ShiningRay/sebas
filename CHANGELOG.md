@@ -7,6 +7,12 @@
 ## [Unreleased]
 
 ### Documentation
+- **M8.6-WP5 端到端验收与文档回写（#657）**：新增 `spec/platform/cli/command_e2e_spec.cr` 五例
+  覆盖 TUI 活跃 turn 中间 `/stop`（边界生效、`stopped` 终态）、email 真实引用块中 `/stop`
+  不触发、未授权 `/approve` 拒绝与白名单命中对照、未知命令回执不写 transcript/不进批次，
+  以及 TUI 提交记录缺失或损坏时的 fail-closed 负例；回写 `06-session-memory.md` §6.3.2
+  （`/new` 与引用剥离口径）、`09-admin-protocol.md` §9.2（`commands.list`），证据并入
+  `docs/design/review/m8-gate.md`。(#657)
 - **M8.4-WP4 三平台验收与文档回写（#499）**：补三平台证据矩阵（ubuntu 24.04 docker / macOS CI /
   Windows 11，`spec/tools/command_*` 全绿含 POSIX 孙进程回收）、命令路径证据（argv、shell、`rm -rf .`
   hardline 拒绝与 `rm -rf ./build` 放行对照、白名单、超时杀树双平台、并发闸、UTF-8 替换解码）；
