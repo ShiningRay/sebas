@@ -309,6 +309,53 @@ stdin 有界支持；`setpriv` 降权（本机无该二进制，未启用即 fai
   三 Tab 不变）；`crystal spec spec/admin/tui` **195/195**。
 - 范围外（如实）：HTTP `/api/v1/processes/*` 镜像未做；不推送输出流、不落库历史（M8.4 §Risks 口径）。
 
+## M8.5-WP6 端到端验收与文档回写（#592）
+
+- 契约：`09-admin-protocol.md` §9.2（进程域字段表与认证口径）、`tui-acceptance.md` 第 19–28 条、
+  `command-execution.md` §7（进程与资源边界）、`tui-agent-view.md` §3.2.1（分区层级）。
+- 范围：只做验收与文档回写，不改 `src/`；三平台门禁与 `verify` 以 CI 为准。
+
+### 端到端逐项
+
+| 验收项 | 实测方式 | 结果 |
+| --- | --- | --- |
+| 四类来源同时活跃时 `processes.list` 返回全部、字段一致 | WP1–WP4 各自 spec + 登记表统一载荷单测 | 通过（见下证据行） |
+| `source` 形态：`command.exec` / `plugin:<id>` / `mcp:<argv[0]>` | `spec/tools/command_runner_registry_spec.cr`、`spec/plugins/runner_registry_spec.cr`、`spec/mcp/stdio_client_spec.cr` | 通过 |
+| `owner_ref` 语义：命令有 owner，插件/MCP 恒 null | 同上三份 spec 断言 | 通过 |
+| 无 token 拒绝（`processes.list` 与 `processes.terminate` 均认证） | `spec/admin/process_admin_spec.cr`「hello token」两例 | 通过 |
+| 返回体不含 stdout/stderr 与会话正文 | `spec/admin/process_admin_spec.cr` 载荷键集合断言 | 通过 |
+| `terminate` 走 L3、等退出确认、`already_exited` 可复现 | `spec/admin/process_admin_spec.cr` 三例 + `spec/tools/command_runner_registry_spec.cr` 终态例 | 通过 |
+| `args_summary` 客户端回传被拒（只接受服务端构造） | `spec/admin/process_admin_spec.cr` 回传被拒例 | 通过 |
+| 审批 memo 重放不可绕过（`reuse_memo: false`） | `process_admin_spec` memo 例 | 通过 |
+| 无人值守 deny | `process_admin_spec` unattended 例 | 通过 |
+| TUI 折叠/详情/终止确认/断线对账/窄终端 | `spec/admin/tui/process_panel_spec.cr` 7 例 | 通过 |
+| `src/platform/` 零处引用 sessions 层类型 | `grep -rn "Sessions::\|SessionStore" src/platform/process_registry.cr` | 仅注释命中，0 处引用 |
+| CHANGELOG `[Unreleased]` 含 M8.5 条目且以 `(#<PR号>)` 结尾 | 人工核验（#747/#748/#750/#751/#756） | 通过 |
+
+证据行（本机，Windows 11 / Crystal 1.22.3）：
+
+```
+crystal spec spec/platform/process_registry_spec.cr spec/admin/process_admin_spec.cr \
+  spec/tools/command_runner_registry_spec.cr spec/plugins/runner_registry_spec.cr \
+  spec/mcp/stdio_client_spec.cr spec/admin/tui/process_panel_spec.cr
+→ 41 examples, 0 failures
+```
+
+### 文档回写
+
+- `docs/design/spec/09-admin-protocol.md`：进程域 §9.2（四来源、`activity` 正交、终止五态、认证例外、TUI 分区键位）WP1–WP5 已回写。
+- `docs/design/proposals/tui-agent-view.md` §3.2.1：新增 Processes 分区层级——与 **Agents 同级**，不与 Archived 同级；键位 `Ctrl-P` / `Ctrl-U` 迁移说明。
+- `docs/design/spec/13-module-layout.md`：`src/platform/process_registry.cr` 平台层条目。
+- `docs/design/plan/wbs/m8-processes.md`：M8.5 分册（六包、依赖图、期级验收、风险）；`plan/wbs/README.md` 与 `development-plan.md` M8 链补链接。
+- `docs/design/review/m8-gate.md`：本段。
+- `CHANGELOG.md`：M8.5-WP1–WP5 条目尾注改为对应 PR 号（issue 号保留在条目标题内），不新增条目。
+
+### 范围外（如实）
+
+- 未做 HTTP `/api/v1/processes/*` 镜像；未推送输出流；未落库进程历史（归后续包）。
+- Windows 上 `command.exec` 仍无 Job 句柄（按 pid `TerminateProcess`）；Job Object 树终止只在插件宿主路径。
+- 三平台门禁以本 PR CI 运行结果为准，本机只跑 Windows 片段与文档门禁。
+
 ## 未实测（诚实记录）
 
 - **进程域真实生产者已接三个**：`command.exec`（#588）、插件 runner（#589）与 MCP stdio server（#590）；

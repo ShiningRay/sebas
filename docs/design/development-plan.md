@@ -19,7 +19,7 @@
 | M5 承诺与提醒闭环 + Lesson 经验档案 | v0.3.0 | 27–44 pd | 20 | [plan/wbs/m5-commitments.md](plan/wbs/m5-commitments.md) + [M5.5](plan/wbs/m5-lessons.md) |
 | M6 外部日历只读镜像 + 对话式 TUI + 运行性能基线 + 分身归档 | v0.4.0 | 36.5–64 pd | 27 | [plan/wbs/m6-calendar-mirror.md](plan/wbs/m6-calendar-mirror.md) + [M6.6](plan/wbs/m6-runtime-benchmark.md) + [M6.7](plan/wbs/m6-fork-join-lifecycle.md) |
 | M7 受控投影、撤销审计、TUI Agent、Skill 沉淀、运行指标与网页工具 | v0.5.0 | 31–50.5 pd | 25 | [plan/wbs/m7-projection.md](plan/wbs/m7-projection.md) |
-| M8 渠道补齐、MCP、命令执行与进程视图 | v0.6.0 | 66.5–107.5 pd | 34 | [plan/wbs/m8-channels.md](plan/wbs/m8-channels.md) + [M8.3](plan/wbs/m8-mcp.md) + [M8.4](plan/wbs/m8-command.md) + [M8.6](plan/wbs/m8-commandset.md) |
+| M8 渠道补齐、MCP、命令执行与进程视图 | v0.6.0 | 66.5–107.5 pd | 34 | [plan/wbs/m8-channels.md](plan/wbs/m8-channels.md) + [M8.3](plan/wbs/m8-mcp.md) + [M8.4](plan/wbs/m8-command.md) + [M8.5](plan/wbs/m8-processes.md) + [M8.6](plan/wbs/m8-commandset.md) |
 | M9 本机 Web Agent 管理台、展示元数据、编排写命令、能力面、Provider、Models、工作流执行 Agent 与插件管理面 | v0.7.0 | 68.5–101 pd | 34 | [plan/wbs/m9-web-console.md](plan/wbs/m9-web-console.md) + [M9.2](plan/wbs/m9-orchestration-write.md) + [M9.3](plan/wbs/m9-capability-view.md) + [M9.4](plan/wbs/m9-provider-admin.md) + [M9.5](plan/wbs/m9-models.md) + [M9.6](plan/wbs/m9-workflow-agent.md) + [M9.7](plan/wbs/m9-plugins.md)（M9.0 设计卡不计入 pd） |
 | **合计 M0–M9** | — | **324.5–511.5 pd** | **190** | 64.9–102.3 周（324.5/5=64.9、511.5/5=102.3），M5.5/M6.5/M6.6/M6.7/M7.3–M7.6/M8.3/M8.4/M8.5/M8.6 与 M9 已纳入单人串行口径，见 B.2 |
 

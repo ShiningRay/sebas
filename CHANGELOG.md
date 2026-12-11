@@ -21,8 +21,8 @@
   `t` 进终止确认（`y`/Enter 发 `processes.terminate`，`n`/Esc 取消）。数据源为 `processes.list`
   快照 + `process.started`/`process.exited` 事件 + 启动/5 秒 tick/重连对账，快照失败保留旧数据。
   窄终端折叠优先级：`< 80` 列展开态也只保留计数行且不出详情，`80–99` 列 3 行，`≥ 100` 列 6 行。
-  键位迁移：`Ctrl-P` 由「分身回上游」改为进程分区开关，分身回上游移至 `Ctrl-U`。spec 7 例。(#591)
-- MCP stdio server 连接接入统一进程登记表：`source=mcp:<command>`、argv 合成命令、`cwd` 取配置、`owner_ref` 恒 null；`stop`/`degrade!`/重连注销且 `id` 不复用。登记表新增活动级 `activity=idle|busy`（与进程级 `running|terminating` 正交），`processes.list` 同步返回；`idle` 只展示不回收（#590）。
+  键位迁移：`Ctrl-P` 由「分身回上游」改为进程分区开关，分身回上游移至 `Ctrl-U`。spec 7 例。(#756)
+- MCP stdio server 连接接入统一进程登记表：`source=mcp:<command>`、argv 合成命令、`cwd` 取配置、`owner_ref` 恒 null；`stop`/`degrade!`/重连注销且 `id` 不复用。登记表新增活动级 `activity=idle|busy`（与进程级 `running|terminating` 正交），`processes.list` 同步返回；`idle` 只展示不回收（#590）。(#751)
 - **M8.5-WP3 插件 runner 来源接入登记表（#589）**：`Plugins::Runner` 新增可选
   `platform/process_registry` 注入；每次 action/hook 在解释器 spawn（POSIX 立组 /
   Windows 调用级 Job 指派）后登记，`source="plugin:<id>"`、`command` 取
@@ -30,7 +30,7 @@
   本次调用预算、`owner_ref` 恒 null（`Dispatch` 签名未透传 session）；读帧循环累加
   `bytes_out`（只计数不留内容），`ensure` 按 `terminating→terminated` / `timeout` /
   `terminated`（协议违规）/ `exited` / `crashed` 写终态并注销；`Finished` 增
-  `bytes_out`，`process.exited` 事件同步携带。spec 5 例覆盖四条退出路径与并发独立登记。(#589)
+  `bytes_out`，`process.exited` 事件同步携带。spec 5 例覆盖四条退出路径与并发独立登记。(#750)
 - **M8.5-WP2 command.exec 来源接入登记表（#588）**：`CommandRunner` 新增可选
   `platform/process_registry` 注入（`CommandTool` 传 `shared`），spawn 成功并
   `track_call_root` 后登记、`ensure` 里 `Handle#finish` 注销；`source="command.exec"`，
@@ -38,14 +38,14 @@
   `session:<key>/account:<id>`，`timeout_ms` 取请求与 `max_timeout_ms` 较小者；
   `bytes_out` 按实际读取累加（截断后继续计数，只计数不存内容）；终态原因区分
   `exited`/`timeout`/`terminated`/`crashed`，`processes.terminate` 等到退出确认才落终态。
-  spec 6 例。(#588)
+  spec 6 例。(#748)
 - **M8.5-WP1 进程登记表与受控终止（#587）**：新增 `src/platform/process_registry.cr`（id `proc:<n>`
   单调不复用、运行表 + 最近 50 条已结束环形窗口、`finish` 幂等、`terminate` 五态返回、事件只携
   source/pid/state 不含输出）与 `src/admin/ipc/process_commands.cr` / `server.cr` 接线：
   `processes.list {state?, limit?}` 与 `processes.terminate {process_id, unattended?}`，两条都要求
   token（进程表含 pid 与命令行，属本机运维面，是「读也认证」的唯一显式例外）；`terminate` 走
   `Approvals::Center` L3 且不复用 memo，`args_summary` 只由服务端从登记表构造；字段名用
-  `process_id` 避开帧信封 `id` 的响应关联键。spec 15 例（登记表 9 + 管理面 6）。(#587)
+  `process_id` 避开帧信封 `id` 的响应关联键。spec 15 例（登记表 9 + 管理面 6）。(#747)
 - **M8.4-WP3 命令工具审批接线与工具面装配（#498）**：`command.exec` 声明
   `Irreversible/High/Effectful` 且不适用审批 memo（同一命令重复调用仍需人工批准）；
   新增 `Tool#preflight` 规则闸，在 `Executor#irreversible_gate?` 之前跑

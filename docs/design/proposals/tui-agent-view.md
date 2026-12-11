@@ -56,6 +56,7 @@
 - `Tab` 左栏显隐；`Ctrl-T` 三 Tab 循环（Agent → Today → Commitments）；`↑` / `↓` 列表移动；`Enter` 选中 / 进入
 - `Esc` 取消编辑 / 回退；`Ctrl-N` New Agent 向导（§3.7）；`Ctrl-E` 编辑元数据（仅 Agent，§3.4）
 - `Ctrl-A` 折叠 Archived；`Ctrl-D` 日终四操作（仅 Today，§3.5）
+- `Ctrl-P` 折叠/展开 Processes 分区：左栏第三层顶部的全局分区，**与 Agents 同级**（不与 Archived 同级，Archived 是 Session 折叠层）；折叠行贴主输入框上方、0 也显示，展开行为 `proc:<n>`/`source`/`state`；分身回上游迁 `Ctrl-U`。契约见 [m8-processes.md](../plan/wbs/m8-processes.md) 与 `09-admin-protocol.md` §9.2
 
 ### 3.2 左栏：Agent 列表
 

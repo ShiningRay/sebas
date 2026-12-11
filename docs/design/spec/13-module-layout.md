@@ -14,6 +14,9 @@ src/platform/
                            # duration.cr：配置时长串解析（30m/2h/90s；M4x-TopicSeg-WP2 #540）
   bus/                     # 事件总线：有界 Channel + 账号上下文路由
   supervisor/              # 账号监督器：fiber-per-account、退避重连、健康上报
+  process_registry.cr      # 进程登记表：平台级进程元数据（id/source/state/pid/owner/时间戳），
+                           # spawn→running→finished 事件 + 最近 50 条已结束环，不持输出
+                           # （M8.5-WP1 #587；契约 command-execution.md §7）
   store/                   # SQLite(WAL) 持久层：会话/任务/账本/审批/承诺提醒/持久调度/外部镜像 + FTS5
                            # store.cr：SCHEMA 幂等建表 DDL + COMMITMENTS_SCHEMA_V2/WAKE_SCHEMA_V3/
                            # TODAY_SCHEMA_V5/EXTERNAL_MIRROR_SCHEMA_V6；schema_migrations.cr：
