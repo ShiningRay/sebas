@@ -14,6 +14,14 @@
   `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
   用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
 ### Added
+- **M8.5-WP3 插件 runner 来源接入登记表（#589）**：`Plugins::Runner` 新增可选
+  `platform/process_registry` 注入；每次 action/hook 在解释器 spawn（POSIX 立组 /
+  Windows 调用级 Job 指派）后登记，`source="plugin:<id>"`、`command` 取
+  `spawn_command` 合成后的实际命令行、`cwd` 取 runner 当前目录、`timeout_ms` 取
+  本次调用预算、`owner_ref` 恒 null（`Dispatch` 签名未透传 session）；读帧循环累加
+  `bytes_out`（只计数不留内容），`ensure` 按 `terminating→terminated` / `timeout` /
+  `terminated`（协议违规）/ `exited` / `crashed` 写终态并注销；`Finished` 增
+  `bytes_out`，`process.exited` 事件同步携带。spec 5 例覆盖四条退出路径与并发独立登记。(#589)
 - **M8.5-WP2 command.exec 来源接入登记表（#588）**：`CommandRunner` 新增可选
   `platform/process_registry` 注入（`CommandTool` 传 `shared`），spawn 成功并
   `track_call_root` 后登记、`ensure` 里 `Handle#finish` 注销；`source="command.exec"`，

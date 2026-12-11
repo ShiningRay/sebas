@@ -28,8 +28,11 @@ module PluginSpecSupport
     [ruby, SHIM.to_s] if ruby
   end
 
-  def self.make_runner(interpreter : Array(String)) : ::Sebas::Plugins::Runner
-    runner = ::Sebas::Plugins::Runner.new(interpreter, global_timeout_ms: 5_000_i64)
+  def self.make_runner(interpreter : Array(String),
+                       registry : ::Sebas::Platform::ProcessRegistry? = nil,
+                       timeout_ms : Int64 = 5_000_i64) : ::Sebas::Plugins::Runner
+    runner = ::Sebas::Plugins::Runner.new(interpreter, global_timeout_ms: timeout_ms,
+      registry: registry)
     runner.capability_handler = ->(_plugin : ::Sebas::Plugins::LoadedPlugin, capability : String, params : JSON::Any, _replay_key : String?) do
       case capability
       when "test.echo"
@@ -47,11 +50,14 @@ module PluginSpecSupport
 
   # 夹具注册表 + 派发服务（夹具必须全部合法——单份坏 manifest 的容错
   # 在 registry_spec 用临时目录单独验证）
-  def self.make_dispatch(interpreter : Array(String)) : ::Sebas::Plugins::Dispatch
+  def self.make_dispatch(interpreter : Array(String),
+                         processes : ::Sebas::Platform::ProcessRegistry? = nil,
+                         timeout_ms : Int64 = 5_000_i64) : ::Sebas::Plugins::Dispatch
     registry = ::Sebas::Plugins::Registry.new
     report = registry.load_dir(FIXTURES)
     report.errors.each { |e| fail("fixture load error: #{e}") }
-    dispatch = ::Sebas::Plugins::Dispatch.new(registry, make_runner(interpreter))
+    dispatch = ::Sebas::Plugins::Dispatch.new(registry,
+      make_runner(interpreter, processes, timeout_ms))
     dispatch
   end
 

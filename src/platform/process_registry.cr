@@ -60,7 +60,8 @@ module Sebas
         exit_code : Int32?,
         duration_ms : Int64,
         reason : String,
-        finished_at : Time
+        finished_at : Time,
+        bytes_out : Int64
 
       # terminate 返回：`status` ∈ already_exited / exited / terminating / not_found。
       # 只有 `exited` 代表退出确认已到达（终态已落环形缓冲）。
@@ -237,7 +238,7 @@ module Sebas
           next unless entry
           duration_ms = (status.finished_at - entry.started_at).total_milliseconds.to_i64
           record = Finished.new(entry.id, entry.source, entry.pid, entry.command,
-            status.exit_code, duration_ms, status.reason, status.finished_at)
+            status.exit_code, duration_ms, status.reason, status.finished_at, entry.bytes_out)
           @finished << record
           while @finished.size > RING_SIZE
             @finished.shift
@@ -253,6 +254,7 @@ module Sebas
           "exit_code"   => code ? JSON::Any.new(code.to_i64) : JSON::Any.new(nil),
           "duration_ms" => JSON::Any.new(finished.duration_ms),
           "reason"      => JSON::Any.new(finished.reason),
+          "bytes_out"   => JSON::Any.new(finished.bytes_out),
         })
       end
 
