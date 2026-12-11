@@ -13,6 +13,7 @@
 # - 无参命令必须整条精确匹配（`/stop now` 不是命令）；带参命令参数同首行。
 # - 未注册但符合文法的名字 = 未知命令（A3 回执），不进批次、不送 LLM。
 require "../../log"
+require "../../routing/binding"
 
 module Sebas
   module Platform
@@ -89,6 +90,10 @@ module Sebas
           Spec.new(name: "flush", usage: "/flush", summary: "立即封存当前收集中的批次"),
           Spec.new(name: "steer", usage: "/steer <text>", summary: "向在途 turn 注入纠偏，或转入队列",
             arity: Arity::SingleLine),
+          Spec.new(name: "approve", usage: "/approve <id>", summary: "批准一条 pending 审批",
+            elevated: true, arity: Arity::SingleLine),
+          Spec.new(name: "deny", usage: "/deny <id>", summary: "拒绝一条 pending 审批",
+            elevated: true, arity: Arity::SingleLine),
         ]
 
         # 名字文法：整条消息以命令名起首，名字后可跟空白与参数（单行）。
@@ -136,10 +141,26 @@ module Sebas
           name
         end
 
-        # /help 渲染（纯文本单条多行，email 可直接读）。
+        # /help 渲染（纯文本单条多行，email 可直接读）。提升命令附授权提示（A6）。
         def self.help_text(channel : String = "*") : String
-          lines = available(channel).map { |spec| "#{spec.usage} — #{spec.summary}" }
+          lines = available(channel).map do |spec|
+            line = "#{spec.usage} — #{spec.summary}"
+            spec.elevated? ? "#{line}（提升命令，需 elevated_allow_from 授权）" : line
+          end
           lines.join("\n")
+        end
+
+        # 提升命令白名单（M8.6-WP3 #655，A4）：条目文法 channel:account:peer，各段
+        # 允许 `*`；匹配复用 routing 的 most-specific 口径（
+        # BindingRule + Table.resolve），不再造第二套模式语言。空 = 全拒（fail-closed）。
+        def self.elevated_allowed?(entries : Array(String), channel : String,
+                                   account : String, peer : String) : Bool
+          rules = entries.compact_map do |entry|
+            parts = entry.split(':', 3)
+            next unless parts.size == 3
+            Routing::BindingRule.new(parts[0], parts[1], parts[2], "allowed")
+          end
+          !rules.empty? && Routing::Table.resolve(rules, channel, account, peer) == "allowed"
         end
 
         # commands.list 载荷（只读元数据，供 TUI 补全与渠道注册消费）。

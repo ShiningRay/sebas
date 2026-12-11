@@ -43,24 +43,25 @@ def cmd_dispatch_tui_config : ::Sebas::Platform::Config::Config
 end
 
 def cmd_dispatch_email_config : ::Sebas::Platform::Config::Config
-  yaml = gw_random_port_yaml + "\n" + <<-YAML
-    channels:
-      email:
-        accounts:
-          - id: test-acc
-            platform: 127.0.0.1
-            receive: imap-idle
-            smtp: { port: 2525, tls: none }
-            credentials: { user: me@example.com, password: p }
-    agents:
-      main:
-        model: fake/chat
-        session:
-          batch_mode: queue
-    bindings:
-      - { channel: email, account: test-acc, peer: "*", agent: main }
-    YAML
-  ::Sebas::Platform::Config::Loader.from_content(yaml)
+  lines = [
+    gw_random_port_yaml,
+    "channels:",
+    "  email:",
+    "    accounts:",
+    "      - id: test-acc",
+    "        platform: 127.0.0.1",
+    "        receive: imap-idle",
+    "        smtp: { port: 2525, tls: none }",
+    "        credentials: { user: me@example.com, password: p }",
+    "agents:",
+    "  main:",
+    "    model: fake/chat",
+    "    session:",
+    "      batch_mode: queue",
+    "bindings:",
+    "  - { channel: email, account: test-acc, peer: \"*\", agent: main }",
+  ]
+  ::Sebas::Platform::Config::Loader.from_content(lines.join('\n'))
 end
 
 def cmd_dispatch_payload(id : String, session : String, peer : String,
@@ -200,10 +201,11 @@ module Sebas
       gateway.shutdown
       response["ok"].as_bool.should be_true
       entries = response["payload"].as_h["commands"].as_a
-      entries.map(&.["name"].as_s).should eq(["help", "status", "stop", "flush", "steer"])
+      entries.map(&.["name"].as_s).should eq(["help", "status", "stop", "flush", "steer", "approve", "deny"])
       entries.map(&.["usage"].as_s).should eq(
         ::Sebas::Platform::CLI::CommandRegistry.all.map(&.usage))
-      entries.each(&.["elevated"].as_bool.should(be_false))
+      elevated = entries.select(&.["elevated"].as_bool).map(&.["name"].as_s)
+      elevated.should eq(["approve", "deny"])
       read_only = entries.select(&.["read_only"].as_bool).map(&.["name"].as_s)
       read_only.should eq(["help", "status"])
     end

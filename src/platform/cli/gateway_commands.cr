@@ -17,6 +17,9 @@ module Sebas
         # 统一命令入口：返回 true = 已按命令处理（调用方直接返回，不进批次）。
         private def dispatch_chat_command(message : Bus::InboundMessage, session_key : String,
                                           record_intent : Bool = false) : Bool
+          # 总开关（#655 §6）：false 时全部命令按普通聊天文本处理（回到现状）。
+          return false unless @config.gateway.commands.enabled?
+
           lookup = CommandRegistry.parse(message.content)
           case lookup.kind
           when CommandRegistry::Kind::NotACommand
@@ -29,12 +32,14 @@ module Sebas
             spec = lookup.spec
             return true unless spec
             case spec.name
-            when "help"   then handle_help_command(message, session_key, record_intent)
-            when "status" then handle_status_command(message, session_key, record_intent)
-            when "stop"   then handle_stop_command(message, session_key, record_intent)
-            when "flush"  then handle_flush_command(message, session_key, record_intent)
-            when "steer"  then handle_steer_command(message, session_key, record_intent, lookup.args)
-            else               false
+            when "help"    then handle_help_command(message, session_key, record_intent)
+            when "status"  then handle_status_command(message, session_key, record_intent)
+            when "stop"    then handle_stop_command(message, session_key, record_intent)
+            when "flush"   then handle_flush_command(message, session_key, record_intent)
+            when "steer"   then handle_steer_command(message, session_key, record_intent, lookup.args)
+            when "approve" then handle_approval_command(message, session_key, "approve", lookup.args, record_intent)
+            when "deny"    then handle_approval_command(message, session_key, "deny", lookup.args, record_intent)
+            else                false
             end
           end
         end
@@ -114,6 +119,65 @@ module Sebas
           send_receipt(message, session_key, receipt)
           @store.finish_intent(message.event_id, "done") if record_intent
           Log.info { "audit: unknown command /#{name} (event=#{message.event_id} session=#{session_key})" }
+        end
+
+        # /approve、/deny（M8.6-WP3 #655，A4/A5）：提升命令，先过白名单
+        # （fail-closed，空 = 全拒）；未授权显式回执并记审计，不产生审批副作用。
+        # 回执只声明「已受理」事实（approved/denied/拒绝原因），不改审批语义。
+        private def handle_approval_command(message : Bus::InboundMessage, session_key : String,
+                                            command : String, args : String,
+                                            record_intent : Bool = false) : Bool
+          return true unless begin_control_intent(message, record_intent)
+          return true if reject_control_on_archived(message, session_key, command)
+
+          receipt = approval_receipt(message, command, args)
+          reply_control_receipt(message, session_key, receipt)
+          @store.finish_intent(message.event_id, "done") if record_intent
+          Log.info { "audit: #{command} command (event=#{message.event_id} session=#{session_key} result=#{receipt})" }
+          true
+        end
+
+        # 回执判定顺序：授权 → 参数 → 目标状态（未知/已决/过期/deny-only）→ 决策。
+        # 过期与已决分开解释：过期由 center 收口（decide 移除 pending 并广播
+        # expired），已决指 memo 已存在（重复投递 / 另一入口先决）。
+        private def approval_receipt(message : Bus::InboundMessage, command : String,
+                                     args : String) : String
+          id = args.strip
+          return "usage: /#{command} <id>" if id.empty?
+
+          identity = approval_identity(message)
+          allowlist = @config.gateway.commands.elevated_allow_from
+          unless CommandRegistry.elevated_allowed?(allowlist, message.channel_type,
+                   message.account_id, message.peer)
+            Log.warn { "audit: #{command} not authorized (event=#{message.event_id} peer=#{identity})" }
+            return "not authorized: /#{command} requires gateway.commands.elevated_allow_from"
+          end
+
+          request = @approvals.pending_requests.find { |pending| pending.id == id }
+          if request.nil?
+            memo = @store.memo_get("decision:#{id}")
+            return "unknown approval id: #{id}" unless memo
+            # 超时路径也写 memo（timeout deny，fail-closed）：语义是过期而非「已决」
+            return memo.starts_with?("timeout deny") ? "expired: #{id} (no decision applied)" : "already decided: #{id}"
+          end
+
+          if request.deadline <= Orchestration::Approvals.now
+            # 收口 center 侧 pending（decide 对过期决策不写 memo，等待侧仍 deny）
+            command == "approve" ? @approvals.approve(id, identity) : @approvals.deny(id, identity)
+            return "expired: #{id} (no decision applied)"
+          end
+
+          if command == "approve"
+            return "approval refused: summary truncated, deny only (#{id})" if request.deny_only
+            @approvals.approve(id, identity) ? "approved #{id}" : "already decided: #{id}"
+          else
+            @approvals.deny(id, identity) ? "denied #{id}" : "already decided: #{id}"
+          end
+        end
+
+        # by 记为渠道身份（A4）：channel:account:peer，例如 email:main:boss@example.com。
+        private def approval_identity(message : Bus::InboundMessage) : String
+          "#{message.channel_type}:#{message.account_id}:#{message.peer}"
         end
 
         # 只发回执、不写 transcript 的发送路径（未知命令专用）。

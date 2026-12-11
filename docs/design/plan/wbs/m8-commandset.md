@@ -93,6 +93,13 @@ TUI `/flush` 不被 admit、email 未知命令回执且不写 transcript、`/hel
   热更新后下一条命令用新白名单；未授权命令不产生审批副作用。
 - 风险：白名单匹配若自造一套 glob 语义，会与 routing 的 most-specific 口径分叉；必须复用同一实现。
 
+**实施证据（2026-12-12）**：`spec/platform/cli/command_approval_spec.cr` 5 例（空白名单
+`not authorized` 且 pending 保留、白名单内 approve/deny 生效且 `by` 为渠道身份、未知/已决/
+过期三类回执、`commands.enabled=false` 时 `/stop` 走聊天、非法白名单条目 Loader 拒绝）；
+白名单经 `Routing::Table.resolve` 复用三段通配；空白名单 fail-closed 不产生审批请求；
+配置热更新沿用 `gateway_reload.cr` 的 `@config` 替换，下一条命令读新值。handler 落点
+`src/platform/cli/gateway_commands.cr`，schema 在 `src/platform/config/{schema,loader}.cr`。
+
 ### M8.6-WP4 `/new` 封段与 email 引用剥离（1.5–2 pd）
 
 - 目标：聊天内开新话题，且回复邮件里的引用不误触发命令。

@@ -361,10 +361,26 @@ module Sebas
         getter agent : String
       end
 
+      # 聊天内命令面（M8.6-WP3 #655，Proposal chat-slash-commands §6）：
+      # enabled = 总开关，false 时全部命令按普通聊天文本处理；elevated_allow_from
+      # 是提升命令（/approve、/deny）白名单，空 = 全拒（fail-closed）。条目文法
+      # `channel:account:peer`，三段各允许 `*`，匹配复用 routing 的 most-specific 口径。
+      class CommandsConfig
+        include YAML::Serializable
+        getter? enabled : Bool = true
+        getter elevated_allow_from : Array(String) = [] of String
+
+        def initialize(@enabled = true, @elevated_allow_from = [] of String)
+        end
+      end
+
       class GatewayConfig
         include YAML::Serializable
         getter http : HttpConfig?
         getter ipc : IpcConfig = IpcConfig.new
+        # 聊天内命令配置（#655）：缺省 enabled=true、白名单空（提升命令全拒）
+        getter commands : CommandsConfig = CommandsConfig.new
+
         # data_dir 省略（nil）= 解析期取 <home>/data（M5.0-WP3 sebas-home.md §2.2）；
         # 显式值保持原样（相对值由消费方相对实际配置文件目录解析），不向配置树
         # 注入机器相关绝对路径——热更新仍比较配置本身的语义
@@ -377,7 +393,8 @@ module Sebas
         getter collaboration : CollaborationConfig = CollaborationConfig.new
 
         def initialize(@http = nil, @ipc = IpcConfig.new, @data_dir = nil, @session = nil,
-                       @collaboration = CollaborationConfig.new, @compaction = nil)
+                       @collaboration = CollaborationConfig.new, @compaction = nil,
+                       @commands = CommandsConfig.new)
         end
       end
 

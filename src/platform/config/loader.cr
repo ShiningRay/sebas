@@ -473,6 +473,13 @@ module Sebas
           # agent 间协作防环上限（#185 WP1 §8.1）：0/负数会让所有投递被拒，先验后换即拦
           max_hops = config.gateway.collaboration.max_hops
           errors << "gateway.collaboration.max_hops must be >= 1 (got #{max_hops})" unless max_hops >= 1
+          # 提升命令白名单（M8.6-WP3 #655）：条目须为 channel:account:peer 三段，
+          # 各段非空且允许 `*`；格式非法时加载期拒绝并保留旧配置（fail-closed）
+          config.gateway.commands.elevated_allow_from.each do |entry|
+            parts = entry.split(':', 3)
+            next if parts.size == 3 && parts.all? { |part| !part.empty? }
+            errors << "gateway.commands.elevated_allow_from 条目非法：#{entry}（须为 channel:account:peer，各段允许 *）"
+          end
         end
       end
     end
