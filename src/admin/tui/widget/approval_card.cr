@@ -47,8 +47,15 @@ module Sebas
             {column, top, width, height}
           end
 
-          # 提示行各按钮的列区间（相对卡片左边界）
-          BUTTONS = [{"y 批准", :approve}, {"n 拒绝", :deny}, {"Esc 稍后", :later}]
+          # 提示行各按钮的列区间（相对卡片左边界）。`deny_only` 卡片收起批准入口：
+          # 摘要展示不完整时只允许拒绝（契约 §6.1）。
+          BUTTONS           = [{"y 批准", :approve}, {"n 拒绝", :deny}, {"Esc 稍后", :later}]
+          DENY_ONLY_BUTTONS = [{"n 拒绝", :deny}, {"Esc 稍后", :later}]
+
+          # 当前卡片实际可点的按钮集
+          def self.buttons_for(card : ::Sebas::Admin::TUI::ApprovalCard) : Array(Tuple(String, Symbol))
+            card.approve_allowed ? BUTTONS : DENY_ONLY_BUTTONS
+          end
 
           # 卡片内坐标 → 动作；不在卡片上或不在提示行返回 nil
           def hit(state : ConsoleState, card : ::Sebas::Admin::TUI::ApprovalCard,
@@ -62,7 +69,7 @@ module Sebas
             return if offset.negative?
             segments = body_lines(state, card).last
             cursor = 0
-            BUTTONS.each do |(label, action)|
+            buttons_for(card).each do |(label, action)|
               index = segments.index(label, cursor)
               next if index.nil?
               start = index
@@ -99,7 +106,7 @@ module Sebas
               "工具：#{card.tool}",
               "参数：#{card.args}",
               "时限：#{card.deadline}",
-              "y 批准 · n 拒绝 · Esc 稍后 · ↑↓ 切换",
+              card.approve_allowed ? "y 批准 · n 拒绝 · Esc 稍后 · ↑↓ 切换" : "参数展示不全，仅可拒绝 · n 拒绝 · Esc 稍后",
             ]
           end
 

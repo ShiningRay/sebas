@@ -283,5 +283,59 @@ module Sebas
       decided.first[1]["approved"].as_bool.should be_true
       store.close
     end
+
+    # M8.4-WP3 #498 / 契约 §6.1：摘要展示不全 → 只允许拒绝。
+    it "truncated args summary is deny-only: approve refused, deny accepted" do
+      store = approval_tmp_store
+      center = ::Sebas::Orchestration::Approvals::Center.new(store)
+      long = "x" * (::Sebas::Orchestration::Approvals::DISPLAY_LIMIT + 1)
+      done = Channel(::Sebas::Orchestration::Approvals::Decision).new
+      spawn do
+        done.send(center.request("command.exec", long, "run:trunc", false, "manual"))
+      end
+
+      request = wait_pending_request(center)
+      request.deny_only.should be_true
+      request.args_summary.size.should be > ::Sebas::Orchestration::Approvals::DISPLAY_LIMIT
+      request.args_summary.should end_with(::Sebas::Orchestration::Approvals::TRUNCATION_MARKER)
+
+      center.approve(request.id, "boss").should be_false
+      # 拒绝批准后请求仍在 pending，可改走拒绝
+      center.pending_requests.map(&.id).should contain request.id
+      center.deny(request.id, "boss").should be_true
+
+      decision = receive_decision(done)
+      decision.approved.should be_false
+      decision.reason.should contain("denied")
+      store.close
+    end
+
+    it "approvable_ids skips deny-only requests (管理面收起批准入口的口径)" do
+      plain = ::Sebas::Orchestration::Approvals::Request.new(
+        "a", "memory.save", %({"k": 1}), "run:1", false, "manual", Time.utc, Time.utc)
+      truncated = ::Sebas::Orchestration::Approvals::Request.new(
+        "b", "command.exec", "y" * 600, "run:2", false, "manual", Time.utc, Time.utc,
+        deny_only: true)
+      ::Sebas::Orchestration::Approvals.approvable_ids([plain, truncated]).should eq Set{"a"}
+    end
+  end
+end
+
+private def wait_pending_request(center) : ::Sebas::Orchestration::Approvals::Request
+  deadline = Time.instant + 5.seconds
+  while Time.instant < deadline
+    pending = center.pending_requests
+    return pending.first if pending.size == 1
+    sleep 20.milliseconds
+  end
+  raise "no pending approval appeared"
+end
+
+private def receive_decision(chan) : ::Sebas::Orchestration::Approvals::Decision
+  select
+  when d = chan.receive
+    d
+  when timeout 5.seconds
+    raise "approval did not return"
   end
 end

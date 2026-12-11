@@ -254,8 +254,10 @@ end
 
 # M6.5-WP6 #269：审批卡片（模态、pending 对账、推迟）
 private def tui_card(id : String, tool : String = "memory.save",
-                     deadline : String = "2026-12-04T00:10:00Z") : ::Sebas::Admin::TUI::ApprovalCard
-  ::Sebas::Admin::TUI::ApprovalCard.new(id, tool, %({"key": "k"}), "run-1", deadline)
+                     deadline : String = "2026-12-04T00:10:00Z",
+                     approve_allowed : Bool = true) : ::Sebas::Admin::TUI::ApprovalCard
+  ::Sebas::Admin::TUI::ApprovalCard.new(id, tool, %({"key": "k"}), "run-1", deadline,
+    approve_allowed: approve_allowed)
 end
 
 private def tui_tui_state : ::Sebas::Admin::TUI::ConsoleState

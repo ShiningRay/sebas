@@ -8,8 +8,9 @@
 # 技能库装配（M7.4-WP1 #447）在 GatewaySkills（gateway_skills.cr）：本文件只调
 # turn_system_prompt / fork_skills_text，保持 400 行体量纪律。
 require "./gateway_skills"
-require "./gateway_fork"     # fork 命令面（#632 拆分）
-require "./gateway_web_face" # web 工具面装配（M7.6-WP4 #484）
+require "./gateway_fork"                   # fork 命令面（#632 拆分）
+require "./gateway_web_face"               # web 工具面装配（M7.6-WP4 #484）
+require "../../tools/command/command_tool" # 命令工具面（M8.4-WP3 #498）
 
 module Sebas
   module Platform
@@ -251,9 +252,10 @@ module Sebas
           registry = register_skills_face(Tools.default_registry(@channels))
           Orchestration::Collaboration.register_tool_face(registry, @collaboration_messenger)
           register_web_face(registry, agent.tools.try(&.allow) || ["*"])
-          # 命令执行面（M8.4-WP2 #497）：command.enabled 才注册；未开时工具面
-          # 里没有 command.exec，模型无从调用（fail-closed）。
-          Tools::Command.register_tool(registry, @config.command)
+          # 命令执行面（M8.4-WP2 #497 / M8.4-WP3 #498）：command.enabled 才注册；
+          # 未开时工具面里没有 command.exec。apply_face 先注册再 restrict_to，
+          # 保证 `tools.allow` 未放行时命令工具同样被裁掉（顺序即契约）。
+          Tools::Command.apply_face(registry, @config.command, agent.tools.try(&.allow) || ["*"])
           registry
         end
 

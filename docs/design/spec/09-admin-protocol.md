@@ -53,7 +53,10 @@
 **事件载荷（M6.5-WP2 #265，[tui-conversational-console.md](../proposals/tui-conversational-console.md) §4.1 / §4.2）**：
 
 - `event.transcript.appended`：`{session_key, cursor, role, content, created_at}`。`cursor` 即 `transcripts.id`，严格递增；发出时机为事务提交之后（持锁路径内不发布），因此收到事件再去 `sessions.read` 一定读得到该行。
-- `event.approval.requested`：`{id, tool, args, run_id, deadline}`，字段与 `approvals.pending` 单项一致（`deadline` 为 RFC3339）；发出时该请求已在 pending 中。
+- `event.approval.requested`：`{id, tool, args, run_id, deadline, deny_only}`，字段与 `approvals.pending` 单项一致（`deadline` 为 RFC3339）；发出时该请求已在 pending 中。
+  `deny_only=true` 表示 `args` 未完整展示（见 [command-execution.md](../proposals/command-execution.md) §6.1），
+  管理面须收起批准入口，只留拒绝；中心侧同样拒绝批准（`approvals.approve` 返回
+  `no pending approval <id>`，pending 保留到超时或被拒绝）。
 - `event.approval.decided`：`{id, tool, run_id, approved, reason}`。审批终态是权威来源（`approvals.pending` 只描述当下），事件仅作提示；迟到的批准被拒（deadline 已过）同样发出 `approved=false` 的 decided。
 - 事件是旁路：sink 未装配或抛错都不影响事务提交与审计账本。
 
@@ -80,6 +83,8 @@
 - 审批交互：模态期间输入框禁用；`y` 发 `approvals.approve`、`n` 发 `approvals.deny`（`by: "tui"`）、
   `Esc` 推迟当前卡片、`↑↓` 在多张卡片间切换。`approvals.approve|deny` 的审批 id 与 IPC 帧 `id`
   是同一字段，客户端须按审批 id 关联响应。弹层叠在对话流区域之上（左栏可见时不压左栏），光标收在左上角。
+- 仅可拒绝（M8.4-WP3 #498）：`deny_only=true` 的卡片提示行换成「参数展示不全，仅可拒绝」，`y`
+  与点击批准位都不再发出 `approvals.approve`（状态行提示原因），只有 `n`／`Esc` 有效。
 - 键位：`src/admin/tui/keys.cr` 增量解码 ANSI 序列（CSI/SS3：方向键、PgUp/PgDn、Home/End、Delete，含 `1;5A` 这类带修饰参数的写法）与控制字节；缓冲超过 32 字节仍无终结符即丢弃，避免杂散字节无限增长。输入框空时 `q` 退出（只读会话同样生效）、`Ctrl-C` 清空当前输入、`Tab` 收起左栏、`Ctrl-E` 切换事件尾栏（尾栏内容显示在提示行）、`Ctrl-A` 折叠/展开归档分区、`Ctrl-P` 从分身退回上一次的非分身上游会话。
 - 手动验收：`sebas tui --config <path> [--peer <peer>]` 已是正式入口（M6.5-WP7 #270），
   步骤见 [tui-acceptance.md](../process/tui-acceptance.md)。

@@ -55,7 +55,7 @@ module Sebas
           # 目标本身存在时先 realpath 消解 symlink：link -> 工作区外 必须拒
           # （父目录 realpath 检查发现不了「link 自身就是逃逸」）。
           resolved_real = begin
-            File.real_path(resolved)
+            File.realpath(resolved)
           rescue
             nil
           end
@@ -67,7 +67,7 @@ module Sebas
           end
           parent = File.dirname(resolved)
           parent_real = begin
-            File.real_path(parent)
+            File.realpath(parent)
           rescue
             raise CwdError.new("cwd does not exist: #{raw}")
           end
@@ -91,7 +91,7 @@ module Sebas
 
         # 校验层的 root：必须存在，realpath 消解 symlink。
         private def workspace_root : String
-          File.real_path(@workspace_root)
+          File.realpath(@workspace_root)
         rescue
           raise CwdError.new("workspace root does not exist: #{@workspace_root}")
         end
@@ -168,9 +168,9 @@ module Sebas
 
         # 到点先杀树再 terminate（直接 terminate 只杀组长，孙进程会逃逸）。
         private def wait_with_timeout(process : Process, pid : Int32, limit_ms : Int32) : Bool
-          deadline = Time.monotonic + limit_ms.milliseconds
+          deadline = Time.instant + limit_ms.milliseconds
           until process.terminated?
-            if Time.monotonic > deadline
+            if Time.instant > deadline
               kill_tree_safely(pid)
               process.terminate rescue nil
               return true

@@ -41,8 +41,10 @@ module Sebas
       # 追加结果：用于区分「正常追加」「游标断档（需对账）」「忽略（重复/非当前会话）」。
       # 审批卡片（M6.5-WP6 #269）：与 `approvals.pending` 单项字段同形
       # （`args` 即 Request#args_summary，见 09-admin-protocol 事件载荷小节）。
+      # `approve_allowed` 由管理面据 `deny_only` 计算（见 09-admin-protocol 事件载荷），
+      # 为 false 时卡片收起批准入口——摘要展示不全的请求只能拒绝（§6.1）。
       record ApprovalCard, id : String, tool : String, args : String, run_id : String,
-        deadline : String
+        deadline : String, approve_allowed : Bool = true
 
       enum AppendResult
         Applied
@@ -637,10 +639,16 @@ module Sebas
           card = ApprovalCard.new(id, payload["tool"]?.try(&.as_s?) || "?",
             payload["args"]?.try(&.as_s?) || "",
             payload["run_id"]?.try(&.as_s?) || "",
-            payload["deadline"]?.try(&.as_s?) || "")
+            payload["deadline"]?.try(&.as_s?) || "",
+            approve_allowed: !truthy?(payload["deny_only"]?))
           replacements = @approvals.reject { |existing| existing.id == id }
           @approvals = (replacements + [card]).sort_by { |each| {each.deadline, each.id} }
           @approval_index = @approval_index.clamp(0, {@approvals.size - 1, 0}.max)
+        end
+
+        # 载荷里的 deny_only 可能是 JSON bool 也可能缺省；缺省视为可批准。
+        private def truthy?(value : JSON::Any?) : Bool
+          value.nil? ? false : value.raw != false
         end
 
         # `approval.decided` 事件：无论通过还是拒绝，卡片都不该再等待决策。

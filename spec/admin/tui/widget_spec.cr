@@ -209,6 +209,30 @@ describe "TUI widget 层（M7.8-WP2 #581）" do
       joined.should contain "审批请求 1/1"
       joined.should contain "工具：memory.save"
     end
+
+    it "摘要展示不全（deny_only）时卡片收起批准入口，只留拒绝" do
+      state = widget_state
+      state.approvals = [Sebas::Admin::TUI::ApprovalCard.new(id: "a2", tool: "command.exec",
+        args: %({"command": "echo hi"}), run_id: "r2", deadline: "2026-12-07T12:00:00Z",
+        approve_allowed: false)]
+      card = state.pending_approval.should_not be_nil
+      lines = Sebas::Admin::TUI::Widget::ApprovalDialog.body_lines(state, card)
+      lines.last.should contain "仅可拒绝"
+      Sebas::Admin::TUI::Widget::ApprovalDialog.buttons_for(card).map(&.last).should_not contain :approve
+      text_card = Sebas::Admin::TUI::ApprovalCard.new(id: "a3", tool: "memory.save",
+        args: "{}", run_id: "r3", deadline: "2026-12-07T12:00:00Z")
+      Sebas::Admin::TUI::Widget::ApprovalDialog.buttons_for(text_card).map(&.last).should contain :approve
+      # 真实矩形 + 真实提示行：点「n 拒绝」命中 :deny，点原本批准位不再命中 :approve
+      rect = Sebas::Admin::TUI::Widget::ApprovalDialog.rect(state, card, 80, 16, 0, 80)
+      left, top, _width, height = rect
+      hint_row = top + height - 2
+      label = Sebas::Admin::TUI::Widget::ApprovalDialog.body_lines(state, card).last
+      deny_column = left + 1 + Sebas::Admin::TUI::Widget::ApprovalDialog::PADDING + label.index!("n 拒绝")
+      Sebas::Admin::TUI::Widget::ApprovalDialog.hit(state, card, rect, deny_column, hint_row).should eq(:deny)
+      approve_slot = {0, 0, 80, 16}
+      Sebas::Admin::TUI::Widget::ApprovalDialog.hit(state, card, approve_slot,
+        left + 1 + Sebas::Admin::TUI::Widget::ApprovalDialog::PADDING, hint_row).should_not eq(:approve)
+    end
   end
 
   describe "Palette / Theme" do
