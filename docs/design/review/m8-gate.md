@@ -211,8 +211,8 @@ stdin 有界支持；`setpriv` 降权（本机无该二进制，未启用即 fai
 
 | 平台 | 编译 | `spec/tools/command_*` | argv 往返 | shell 往返 | 证据 |
 | --- | --- | --- | --- | --- | --- |
-| ubuntu 24.04（docker `crystallang/crystal:1.22.1`，装 `libsqlite3-dev`） | 通过 | 30 examples / 0 failures（含 POSIX 孙进程回收） | `/bin/echo hi` → ok, exit 0 | `echo 中文-utf8` → 输出正确 | 本机 docker 运行记录（PR #<n> 评论附命令） |
-| macOS（CI `spec / macos-latest`） | 通过 | 随 CI 全量 spec 通过 | — | — | PR #<n> 的 `spec / macos-latest` 绿 |
+| ubuntu 24.04（docker `crystallang/crystal:1.22.1`，装 `libsqlite3-dev`） | 通过 | 30 examples / 0 failures（含 POSIX 孙进程回收） | `/bin/echo hi` → ok, exit 0 | `echo 中文-utf8` → 输出正确 | 本机 docker 运行记录（PR #751 评论附命令） |
+| macOS（CI `spec / macos-latest`） | 通过 | 随 CI 全量 spec 通过 | — | — | PR #751 的 `spec / macos-latest` 绿 |
 | Windows 11（中文区域，本机） | 通过 | 41 examples / 0 failures（runner/tool/e2e/approval/config/rules） | `cmd.exe /c echo hi` → ok, exit 0 | `echo 中文-utf8` → 输出正确（`chcp 65001` 生效） | 本机运行记录 |
 
 ### 命令路径证据
