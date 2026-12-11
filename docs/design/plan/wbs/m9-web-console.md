@@ -1,0 +1,137 @@
+# M9 WBS：本机 Web Agent 管理台（v0.7.0）
+
+> 导航：[计划索引](../README.md) ｜ [WBS 总览](README.md) ｜ 提案：[web-agent-console.md](../../proposals/web-agent-console.md)
+> 里程碑：M9 · v0.7.0（order 9，track main）｜ 提案 issue：#650、#659
+
+## 期目标与口径
+
+- **目标**：本机单用户 Web Agent 管理台——把已在 IPC 落地的管理语义抽成共享命令服务并暴露到 `/api/v1/`，
+  再以同源静态资产交付浏览器面板；含 Agent 展示元数据 avatar（#659 并入）。
+- **门禁**：标准四条（`make format-check` + `crystal spec` + `make lint` + `make release`）+
+  `ruby tools/check_docs.rb` FAIL=0；纯文档 / 设计包以评审通过替代命令门禁。
+- **周期**：M9.1 八包合计 23–33.5 pd（M9.2 编排写命令四包 9.5–14 pd 另计，见
+  [m9-orchestration-write.md](m9-orchestration-write.md)）；周块待 M8 收口后按单人容量重排（见 [B.2](../schedule/weekly.md)），
+  本表不预设容量。
+- **发版**：milestone 清零后 manual minor 打 tag v0.7.0。
+- **设计前置**：全部实现包以 M9.0-WP1 为前置（原生 `blocked_by`）。设计已于 2026-12-11 定稿
+  （[#650](https://github.com/ShiningRay/sebas/issues/650#issuecomment-7604629295) /
+  [#659](https://github.com/ShiningRay/sebas/issues/659#issuecomment-7604693551) 裁决）；该卡清零后 `blocked_by` 自然解除。
+
+## 包总览
+
+| 包 | 主题 | kind | 估时 | 前置 |
+|---|---|---|---|---|
+| M9.0-WP1 | Web 管理台设计定稿 | design | — | — |
+| M9.1-WP1 | 共享命令服务与 HTTP 接线 | — | 4–6 pd | M9.0-WP1 |
+| M9.1-WP2 | 静态资产装配与安全骨架 | — | 3–5 pd | M9.0-WP1 |
+| M9.1-WP3 | Agent 展示元数据 avatar | — | 1–1.5 pd | M9.0-WP1、M9.1-WP1 |
+| M9.1-WP4 | 只读视图接线 | — | 4–6 pd | M9.1-WP1、M9.1-WP2 |
+| M9.1-WP5 | 对话提交与状态找回 | — | 4–5 pd | M9.1-WP1、M9.1-WP2 |
+| M9.1-WP6 | 写操作与审批决策 | — | 4–6 pd | M9.1-WP1、M9.1-WP2 |
+| M9.1-WP7 | 三平台打包与浏览器端到端验收 | — | 3–4 pd | M9.1-WP4、M9.1-WP5、M9.1-WP6 |
+
+依赖 DAG（与原生 `blocked_by` 一致，无环）：
+
+```
+M9.0-WP1 ─┬─> M9.1-WP1 ─┬─> M9.1-WP3
+          │             ├─> M9.1-WP4 ─┐
+          │             ├─> M9.1-WP5 ─┼─> M9.1-WP7
+          │             └─> M9.1-WP6 ─┘
+          └─> M9.1-WP2 ─┬─> M9.1-WP4
+                        ├─> M9.1-WP5
+                        └─> M9.1-WP6
+```
+
+## M9.0-WP1 Web 管理台设计定稿（kind:design）
+
+- **目标**：把 #650 / #659 的讨论收敛成可实现的契约，定稿 §9 的 Q1–Q9。
+- **范围**：`docs/design/proposals/web-agent-console.md` 与本文；不改 `src/`。
+- **交付物**：定稿候选文档、Q1–Q9 裁决回写与工作包回链（2026-12-11 完成，裁决链接见上）。
+- **验收**：Q1–Q9 逐条有裁决结论并回写文档；状态行改为 accepted 并记录裁决链接。
+- **估时**：不单独计量（随裁决进行）。
+
+## M9.1-WP1 共享命令服务与 HTTP 接线
+
+- **目标**：建立 `src/admin/service/` 命令服务层，把 agents / sessions / approvals / tui / fork-join / metrics
+  六域语义从 IPC handler 抽出，IPC 行为不变，HTTP 新增同名路由。
+- **范围**：`src/admin/service/`（新增）、`src/admin/ipc/`（改薄适配）、`src/admin/http/`（新增路由）。
+- **交付物**：命令服务层、HTTP 路由与认证口径、两种传输共用的响应形状断言。
+- **非目标**：前端页面、静态资产、`agents.get`（明确不新增）。
+- **依赖**：M9.0-WP1。
+- **验收**：同一命令 IPC 与 HTTP 响应一致；写命令无 token 401；匿名读命令行为不放宽也不收紧；旧 IPC 客户端回归全绿；
+  `crystal spec` 覆盖两传输。
+- **估时**：4–6 pd。
+
+## M9.1-WP2 静态资产装配与安全骨架
+
+- **目标**：同源提供面板：静态资产编译期嵌入、CSP 与安全头、token 仅内存、SSE 用带 header 的 fetch 流。
+- **范围**：`src/admin/http/`（静态路由与头）、`src/admin/service/`（事件流适配）、资产目录与嵌入宏。
+- **交付物**：静态路由 + 嵌入产物 + 安全头 + 断线重连与对账骨架。
+- **非目标**：具体视图实现；不引入 Node 构建链（Q2 已裁决：零构建）。
+- **依赖**：M9.0-WP1。
+- **验收**：无 token 时静态页可开、API 401；CSP 生效且无内联脚本；SSE 断线重连按 `after_cursor` 对账；
+  资产体积在三平台 release 中记录实测值。
+- **估时**：3–5 pd。
+
+## M9.1-WP3 Agent 展示元数据 avatar
+
+- **目标**：落地 `agents.<id>.avatar`：配置 schema、形态校验、IPC / HTTP 暴露。
+- **范围**：`src/platform/config/schema.cr`、`src/platform/config/loader.cr`（`validate_agents`）、
+  `src/admin/service/` 与 `agents.list` 条目、`spec/`。
+- **交付物**：`avatar : String?` 与现算的 `avatar_kind`、校验与错误定位、`agents.list` 字段与 spec。
+- **非目标**：TUI 渲染；`agents.create` / `agents.update` 写入（Q9 裁决先只读）；相对路径形态（Q6 裁决不纳入）；
+  资源可达性校验；任何持久化。
+- **依赖**：M9.0-WP1、M9.1-WP1。
+- **验收**：1 字素簇 emoji 与 http/https URL 通过；空串、控制字符、非 http(s)、多字素簇被拒并定位到
+  `agents.<id>.avatar`；未设置时 `agents.list` 返回 `null`；热更新后读出值跟随配置；TUI 渲染快照不变。
+- **估时**：1–1.5 pd。
+
+## M9.1-WP4 只读视图接线
+
+- **目标**：面板的只读面：Agents（含 avatar 与分类树派生视图）、Sessions（三分区、cursor 增量、归档回放）、
+  Fork-Join、Approvals 待决队列。
+- **范围**：前端视图与数据层、必要的分页参数；`spec/` 补前端契约的形状断言。
+- **交付物**：四组只读视图、归档会话只读与拒绝 `after_cursor` 的前端处理、未暴露字段显式「未暴露」。
+- **非目标**：写操作；Calendar / Bindings / Tools 等非首版视图。
+- **依赖**：M9.1-WP1、M9.1-WP2。
+- **验收**：大 transcript 分页与虚拟滚动阈值有实测值；归档会话只读；`args_complete` 为假时审批只出现 deny；
+  窄屏（390 / 320）页面级横向溢出为 0。
+- **估时**：4–6 pd。
+
+## M9.1-WP5 对话提交与状态找回
+
+- **目标**：面板内本地对话：提交准入、幂等重发、状态找回、SSE 提示与断线对账。
+- **范围**：前端对话视图与提交状态机、`src/admin/service/` 的提交适配。
+- **交付物**：提交与重发、`client_submission_conflict` 如实呈现、`submissions.get` 轮询与 SSE 混合策略。
+- **非目标**：新 channel 语义；不改 admission 判据。
+- **依赖**：M9.1-WP1、M9.1-WP2。
+- **验收**：`ok` 只显示「已入 bus」；同键同文重发返回既有状态；同键不同文报冲突；断线重连后无缺口。
+- **估时**：4–5 pd。
+
+## M9.1-WP6 写操作与审批决策
+
+- **目标**：面板内写路径：Agent 元数据编辑（`agents.update` 四字段）、New Agent（`agents.create`）、
+  审批 approve / deny、Today 日终四操作；avatar 写入随本包放开（若 Q9 裁决为开放）。
+- **范围**：前端写表单与校验回显、`src/admin/service/` 写适配、`spec/`。
+- **交付物**：四类写操作、失败保留草稿、`agent_id` 不可改的显式拒绝、审批决策与超时口径。
+- **非目标**：`agents.delete`；批量导入（#161）；模板治理（#162）。
+- **依赖**：M9.1-WP1、M9.1-WP2。
+- **验收**：写失败保留用户输入并显示服务端原文错误；`agent_id` 修改被拒；审批决策需 token 且无待决时报错可读；
+  日终四操作与 TUI 口径一致。
+- **估时**：4–6 pd。
+
+## M9.1-WP7 三平台打包与浏览器端到端验收
+
+- **目标**：收口：release 产物含面板、三平台冒烟、浏览器端到端脚本、文档回写与 CHANGELOG 条目。
+- **范围**：`release.yml` 资产与冒烟脚本、e2e 脚本、`docs/design/proposals/web-agent-console.md` 状态行回写。
+- **交付物**：三平台产物实测记录、e2e 脚本与报告、文档与实现的偏差回写。
+- **非目标**：真机移动端手势验收（原型已列为未验证项，本包只做桌面浏览器）。
+- **依赖**：M9.1-WP4、M9.1-WP5、M9.1-WP6。
+- **验收**：三平台 release 产物可启动并渲染面板；e2e 在无网络环境跑通；产物体积与启动开销有实测数字。
+- **估时**：3–4 pd。
+
+## 与其它期的边界
+
+- M8 的渠道与 MCP 工作不因本期改动语义；本期只从 IPC 抽服务，不改 IPC 协议。
+- #159（ContextBuilder 可插拔）、#161（AMF 批量导入）、#162（Agent Template 治理）仍是独立提案，不并入 M9。
+- TUI 的 Agent 主轴（#417 / M7.3）是本期信息架构的来源，本期不修改其渲染路径。
