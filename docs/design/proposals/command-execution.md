@@ -121,6 +121,20 @@ token 级规则放在 `Approvals::Center` 之外的新模块（如 `src/orchestr
 - **stdin**：首版默认关闭（等价 `/dev/null`），不支持有界 stdin。
 - **并发**：同会话天然串行（每轮只解析一个工具调用并同步执行）；新增跨会话 `max_concurrent` 信号量，默认 1，超限排队或拒绝由 WP 决定并写入文档。
 
+> **实施注（M8.4-WP2 #497）**：落点为 `src/tools/command/runner.cr`（`CommandRunner`）与
+> `src/tools/command/command_tool.cr`（`command.exec`）。
+> ① POSIX wrapper 只前置 `ulimit -v/-t`，用户脚本随后在同一 shell 执行，不经位置参数层——
+> `run(可执行文件, 参数)` 的 argv 形态根本不进 shell，双形态的边界比本节原稿更窄。
+> ② 进程树：POSIX 调 `Platform::ProcessTree.track_call_root` + `kill_tree`，Windows 同 API 走
+> Job Object；两者都只在**到点终止**时触发，正常退出不杀树。
+> ③ **Windows 内存上限与 CPU 秒数首版未实现**（契约允许）：Job Object 只承载回收，
+> `ulimit` 在 Windows 无对应物；该缺口按 §12 留待后续卡，不阻塞本卡。
+> ④ 输出截断实现为「超限后继续读空、只丢弃多余字节」，避免子进程写满管道阻塞；
+> 两路截断位经 `Channel(Bool)` 回传（`Atomic` 是值类型结构体，跨 fiber 传引用无效）。
+> ⑤ 语料库：`spec/tools/command_runner_spec.cr` 12 例 + `spec/tools/command_tool_spec.cr`
+> 6 例；POSIX-only 的孙进程回收、symlink 逃逸、stdin 关闭用 `{% unless flag?(:windows) %}`
+> 包整个 `it`（在 `it` 内写 `pending` 会触发 spec 宏的「嵌套 it」错误）。
+
 ## 8. 取消语义（Q3=A）
 
 保持协作式：`AgentRuntime` 的 steer 只在轮边界注入，不取消运行中的工具；`/stop` 的最小实现也不硬杀在途命令。

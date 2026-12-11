@@ -87,6 +87,10 @@ module Sebas
                              provider : Providers::Provider, executor : Tools::Executor,
                              messages : Array(Providers::Message), task_id : String?, event_id : String,
                              collab_hops : Int64? = nil) : String
+        # 主对话路径副作用台账（M8.4-WP2 #497 契约 §7/§9）：此前 round_ctx 传
+        # nil，L3 工具的审批凭证无处落账。台账按 turn 累积，每次工具执行后写回
+        # 任务 effects 列（与 fork 成员同口径，_store.update_task_effects_）。
+        ledger = Tools::EffectsLedger.new
         (1..MAX_TOOL_ROUNDS).each do |round|
           # /stop 边界一（M6.5-WP3 #266）：provider 调用前——已标记停止则不再
           # 发起新的模型请求，直接收口（在途工具调用不受影响）
@@ -107,7 +111,7 @@ module Sebas
           # 对话上下文人工在场（unattended=false）：L3 审批走 pending 等人
           # 工，approvals 装配使 fork 的 L3 门可达（M4.2-WP3 fail-closed）。
           round_ctx = Tools::ToolContext.new(session_key, "", "#{event_id}:r#{round}", @store,
-            nil, @approvals, false, "deny", collab_hops)
+            ledger, @approvals, false, "deny", collab_hops)
           # /stop 边界二（M6.5-WP3 #266）：工具启动前——已标记停止则不再启动
           # 尚未执行的工具（在途调用不受影响），落一条 cancelled 结果供审计
           if stop_requested?(session_key, turn)
@@ -115,6 +119,7 @@ module Sebas
             return finish_stopped(task_id, round)
           end
           result = executor.run(call.tool, call.args, round_ctx)
+          persist_turn_effects(task_id, ledger)
           outcome = result.ok? ? result.output : "error: #{result.error}"
           Log.info { "react round #{round}: #{call.tool} -> #{result.ok? ? "ok" : "failed"}" }
           # 工具结果持久化到 transcript（role=tool）——checkpoint 语义 =
@@ -234,6 +239,14 @@ module Sebas
       end
 
       # 终答轮收尾：checkpoint（终答轮也计入 phase）+ 返回终答
+      # 台账写回（M8.4-WP2 #497）：无 task_id 的临时轮次不落账（没有可挂的审计
+      # 载体）；有 task_id 时整份覆盖，值是本 turn 累积的 full ledger。
+      private def persist_turn_effects(task_id : String?, ledger : Tools::EffectsLedger) : Nil
+        return unless task_id
+        return if ledger.entries.empty?
+        @store.update_task_effects(task_id, ledger.entries.map(&.to_json_object).to_json)
+      end
+
       private def finish_round(task_id : String?, round : Int32, text : String) : String
         @store.checkpoint(task_id, round) if task_id
         text
