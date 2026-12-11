@@ -9,10 +9,12 @@
   再以同源静态资产交付浏览器面板；含 Agent 展示元数据 avatar（#659 并入）。
 - **门禁**：标准四条（`make format-check` + `crystal spec` + `make lint` + `make release`）+
   `ruby tools/check_docs.rb` FAIL=0；纯文档 / 设计包以评审通过替代命令门禁。
-- **周期**：8 个实现包合计 23–33.5 pd，周块待设计定稿后重排；本表不预设容量。
+- **周期**：8 个实现包合计 23–33.5 pd；周块待 M8 收口后按单人容量重排（见 [B.2](../schedule/weekly.md)），
+  本表不预设容量。
 - **发版**：milestone 清零后 manual minor 打 tag v0.7.0。
-- **设计前置**：全部实现包以 M9.0-WP1 为前置（原生 `blocked_by`）。设计未定稿时 `claim` 应判 blocked，
-  这是有意设计，不得用「先开工后补文档」绕过。
+- **设计前置**：全部实现包以 M9.0-WP1 为前置（原生 `blocked_by`）。设计已于 2026-12-11 定稿
+  （[#650](https://github.com/ShiningRay/sebas/issues/650#issuecomment-7604629295) /
+  [#659](https://github.com/ShiningRay/sebas/issues/659#issuecomment-7604693551) 裁决）；该卡清零后 `blocked_by` 自然解除。
 
 ## 包总览
 
@@ -43,7 +45,7 @@ M9.0-WP1 ─┬─> M9.1-WP1 ─┬─> M9.1-WP3
 
 - **目标**：把 #650 / #659 的讨论收敛成可实现的契约，定稿 §9 的 Q1–Q9。
 - **范围**：`docs/design/proposals/web-agent-console.md` 与本文；不改 `src/`。
-- **交付物**：定稿候选文档（已随排期交付初稿）、待裁决清单、Maintainer 裁决后的回写。
+- **交付物**：定稿候选文档、Q1–Q9 裁决回写与工作包回链（2026-12-11 完成，裁决链接见上）。
 - **验收**：Q1–Q9 逐条有裁决结论并回写文档；状态行改为 accepted 并记录裁决链接。
 - **估时**：不单独计量（随裁决进行）。
 
@@ -64,7 +66,7 @@ M9.0-WP1 ─┬─> M9.1-WP1 ─┬─> M9.1-WP3
 - **目标**：同源提供面板：静态资产编译期嵌入、CSP 与安全头、token 仅内存、SSE 用带 header 的 fetch 流。
 - **范围**：`src/admin/http/`（静态路由与头）、`src/admin/service/`（事件流适配）、资产目录与嵌入宏。
 - **交付物**：静态路由 + 嵌入产物 + 安全头 + 断线重连与对账骨架。
-- **非目标**：具体视图实现；不引入 Node 构建链（除非 Q2 裁决改为构建链，届时本包范围随之调整）。
+- **非目标**：具体视图实现；不引入 Node 构建链（Q2 已裁决：零构建）。
 - **依赖**：M9.0-WP1。
 - **验收**：无 token 时静态页可开、API 401；CSP 生效且无内联脚本；SSE 断线重连按 `after_cursor` 对账；
   资产体积在三平台 release 中记录实测值。
@@ -76,7 +78,7 @@ M9.0-WP1 ─┬─> M9.1-WP1 ─┬─> M9.1-WP3
 - **范围**：`src/platform/config/schema.cr`、`src/platform/config/loader.cr`（`validate_agents`）、
   `src/admin/service/` 与 `agents.list` 条目、`spec/`。
 - **交付物**：`avatar : String?` 与现算的 `avatar_kind`、校验与错误定位、`agents.list` 字段与 spec。
-- **非目标**：TUI 渲染；`agents.create` / `agents.update` 写入（Q9 候选先只读）；相对路径形态（Q6 候选不纳入）；
+- **非目标**：TUI 渲染；`agents.create` / `agents.update` 写入（Q9 裁决先只读）；相对路径形态（Q6 裁决不纳入）；
   资源可达性校验；任何持久化。
 - **依赖**：M9.0-WP1、M9.1-WP1。
 - **验收**：1 字素簇 emoji 与 http/https URL 通过；空串、控制字符、非 http(s)、多字素簇被拒并定位到

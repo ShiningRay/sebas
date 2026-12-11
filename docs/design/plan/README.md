@@ -9,7 +9,7 @@
 | 文件 | 内容 |
 |---|---|
 | [00-baseline.md](00-baseline.md) | 0. 输入与证据基线：输入文档、事实锚、估算口径、证据标注纪律 |
-| [wbs/README.md](wbs/README.md) | A. WBS 总览：8 期表、期与版本对应、拆包依据 |
+| [wbs/README.md](wbs/README.md) | A. WBS 总览：期表（M0–M9）、期与版本对应、拆包依据 |
 
 各期分册（一期一文件，含全部 `M*-WP*` 包）：
 

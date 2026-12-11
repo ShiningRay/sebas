@@ -1,10 +1,13 @@
 # 本机单用户 Web Agent 管理台
 
-> 状态：**draft**（定稿候选；2026-12-10 Scribe 起草，待 Maintainer 裁决后才算 accepted）。
+> 状态：**accepted**（2026-12-11 定稿）。
 > 提案：[#650](https://github.com/ShiningRay/sebas/issues/650)；§6 的 Agent 展示元数据并入自
-> [#659](https://github.com/ShiningRay/sebas/issues/659)（其 Q5 的候选口径为「并入本文」）。
-> 排期：M9 · v0.7.0 规划中；工作包见 [m9-web-console.md](../plan/wbs/m9-web-console.md)。
-> 修订记录：2026-12-10 初稿（合并 #650 正文与 #659 字段定义，并按 prototypes/web-console/ 核对交互口径）。
+> [#659](https://github.com/ShiningRay/sebas/issues/659)（其 Q5 的候选口径「并入本文」已采纳）。
+> 排期：M9 · v0.7.0（8 个实现包合计 23–33.5 pd）；工作包见 [m9-web-console.md](../plan/wbs/m9-web-console.md)。
+> 裁决：[#650 裁决评论](https://github.com/ShiningRay/sebas/issues/650#issuecomment-7604629295)、
+> [#659 裁决评论](https://github.com/ShiningRay/sebas/issues/659#issuecomment-7604693551)（2026-12-11，Q1–Q9 全取候选口径）。
+> 修订记录：2026-12-10 初稿（合并 #650 正文与 #659 字段定义，并按 prototypes/web-console/ 核对交互口径）；
+> 2026-12-11 定稿（accepted-design，回写 Q1–Q9 裁决与工作包回链）。
 
 ## 1 背景与现状
 
@@ -123,7 +126,7 @@ scheduling、commitments、projections 三组）保持路径、方法与响应�
 
 ## 5 静态资产与安全骨架
 
-### 5.1 同源与嵌入（候选口径，待裁决 Q1 / Q2）
+### 5.1 同源与嵌入（Q1 嵌入、Q2 零构建，2026-12-11 已裁决）
 
 - 静态资产与 API 同源同端口提供，避免 CORS 与第二份鉴权。
 - 首选**编译期嵌入**：把构建产物作为静态资源编进二进制，release 包不新增运行时目录依赖，三平台一致。
@@ -149,7 +152,7 @@ SSE 只发「有变化」的提示与游标，不承担权威状态：页面加�
 
 ## 6 Agent 展示元数据 avatar
 
-本节并入自 [#659](https://github.com/ShiningRay/sebas/issues/659)，其 Q1–Q5 候选口径见 §9。
+本节并入自 [#659](https://github.com/ShiningRay/sebas/issues/659)，其 Q1–Q5 对应本文 Q6–Q9，裁决见 §9。
 
 ### 6.1 字段
 
@@ -159,7 +162,7 @@ SSE 只发「有变化」的提示与游标，不承担权威状态：页面加�
 |---|---|---|
 | emoji 字面量 | `🦊` | `emoji` |
 | 绝对 URL（仅 http/https） | `https://example.com/fox.png` | `url` |
-| 相对路径 | `agents/main/avatar.png` | `path`（**本期候选口径不纳入**，见 Q6） |
+| 相对路径 | `agents/main/avatar.png` | `path`（**本期不纳入**，Q6 已裁决） |
 
 未设置时 IPC / HTTP 返回 `null`，前端回落占位（首字母或通用图标）。
 
@@ -210,9 +213,9 @@ TUI 不消费该字段，本次不改 `src/admin/tui/` 任何渲染路径；avat
 | [tui-conversational-console.md](tui-conversational-console.md) | 提交 `ok` 只表示入 bus；终态看 admission 与 `submissions.get` |
 | [spec §9](../spec/09-admin-protocol.md) | Web 消费同一 HTTP API 的既有承诺，本文是其落地 |
 
-## 9 风险与开放问题（待裁决）
+## 9 风险与开放问题（2026-12-11 已裁决）
 
-| 编号 | 问题 | 候选口径 |
+| 编号 | 问题 | 裁决口径（2026-12-11） |
 |---|---|---|
 | Q1 | 静态资产用编译期嵌入，还是运行时目录 | 嵌入（release 不新增运行时依赖） |
 | Q2 | 前端零构建原生 JS，还是 TS 构建链 | 零构建（CI / release 不装 Node） |
@@ -224,8 +227,8 @@ TUI 不消费该字段，本次不改 `src/admin/tui/` 任何渲染路径；avat
 | Q8 | 是否允许 `data:` URL（#659 Q3） | 不允许 |
 | Q9 | avatar 是否随本期开放写（#659 Q4） | 先只读，写入口并入切片 6 |
 
-以上候选口径来自 #650 / #659 的讨论与勾选项，**未经 accepted-design 裁决前不生效**；本文只把它们整理成
-可裁决的条目。
+以上九条为 #650 / #659 的候选口径，已由 Maintainer 于 2026-12-11 以 accepted-design 全部接受（裁决评论见文首）。
+后续若需改判，走新提案，不回改本文结论。
 
 其他风险：
 
