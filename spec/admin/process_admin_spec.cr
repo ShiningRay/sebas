@@ -215,7 +215,9 @@ module Sebas
         # 登记者：进程真正退出后才落终态（模拟工具执行器 ensure 里的 finish）
         spawn do
           status = process.wait
-          handle.finish(status.exit_code, "terminated")
+          # POSIX 上被 SIGKILL 的进程没有 exit code，`exit_code` 会抛
+          # "Abnormal exit has no exit code"；登记者必须用可空读法。
+          handle.finish(status.exit_code?, "terminated")
         end
         client = Admin::TUI::Client.new(server.discovery_path)
         client.handshake.should_not be_nil
