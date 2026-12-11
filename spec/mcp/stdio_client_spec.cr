@@ -24,12 +24,13 @@ private class FakeServer
 end
 
 private def build_client(mode : String, marker : String? = nil,
-                         idle_timeout : Time::Span = 0.seconds) : Sebas::Mcp::Client::StdioClient
+                         idle_timeout : Time::Span = 0.seconds,
+                         registry : Sebas::Platform::ProcessRegistry? = nil) : Sebas::Mcp::Client::StdioClient
   args = [mode]
   args << marker if marker
   spec = Sebas::Mcp::Client::ServerSpec.new(FakeServer.bin, args)
   Sebas::Mcp::Client::StdioClient.new(spec,
-    call_timeout: 5.seconds, idle_timeout: idle_timeout)
+    call_timeout: 5.seconds, idle_timeout: idle_timeout, registry: registry)
 end
 
 private def wait_until(timeout : Time::Span, &block : -> Bool) : Bool
@@ -95,6 +96,71 @@ describe Sebas::Mcp::Client::StdioClient do
     client.ensure_ready
     client.state.should eq(Sebas::Mcp::Client::StdioClient::State::Ready)
     client.tools.map(&.name).should eq(["recovered"])
+  ensure
+    client.try(&.stop)
+    File.delete(marker) if marker && File.exists?(marker)
+  end
+
+  it "启动后登记为 idle，停止注销并落 terminated" do
+    registry = Sebas::Platform::ProcessRegistry.new
+    client = build_client("ok", registry: registry)
+    client.start
+    entries = registry.list
+    entries.size.should eq(1)
+    entry = entries.first
+    entry.source.should eq("mcp:#{FakeServer.bin}")
+    entry.owner_ref.should be_nil
+    entry.command.should contain(FakeServer.bin)
+    entry.state.should eq("running")
+    entry.activity.should eq("idle")
+    entry.pgid_or_job.should_not be_empty
+
+    client.call_tool("echo", JSON.parse("{}"))
+    registry.list.first.activity.should eq("idle")
+
+    client.stop
+    registry.list.should be_empty
+    registry.finished_list.map(&.reason).should contain("terminated")
+  ensure
+    client.try(&.stop)
+  end
+
+  it "调用在途时登记为 busy，结束后回到 idle" do
+    registry = Sebas::Platform::ProcessRegistry.new
+    client = build_client("hang", registry: registry)
+    client.start
+    done = Channel(Bool).new(1)
+    spawn do
+      client.call_tool("echo", JSON.parse("{}"), 300.milliseconds)
+    rescue
+    ensure
+      done.send(true)
+    end
+    wait_until(3.seconds) { registry.list.first?.try(&.activity) == "busy" }.should be_true
+    done.receive
+    wait_until(3.seconds) { registry.list.first?.try(&.activity) == "idle" }.should be_true
+  ensure
+    client.try(&.stop)
+  end
+
+  it "断线重连注销旧登记，新登记 id 不复用" do
+    registry = Sebas::Platform::ProcessRegistry.new
+    marker = File.join(Dir.tempdir, "mcp_registry_marker_#{Process.pid}_#{Random.rand(1_000_000)}")
+    File.delete(marker) if File.exists?(marker)
+    client = build_client("crash_once", marker, registry: registry)
+    client.start
+    old_id = registry.list.first.id
+
+    expect_raises(Sebas::Mcp::Client::ConnectionError) do
+      client.call_tool("echo", JSON.parse("{}"))
+    end
+    registry.list.should be_empty
+    registry.finished_list.map(&.id).should contain(old_id)
+
+    client.ensure_ready
+    fresh = registry.list.first
+    fresh.id.should_not eq(old_id)
+    fresh.activity.should eq("idle")
   ensure
     client.try(&.stop)
     File.delete(marker) if marker && File.exists?(marker)

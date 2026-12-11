@@ -175,13 +175,13 @@ disabled → connecting → ready ⇄ degraded → stopped
 ### 7.2 stdio 进程管理
 
 复用 `Platform::ProcessTree`，必要时从插件 Runner 提取通用 `ManagedProcess`，不复制第二套 kill 逻辑。
-
 - stdin/stdout 只传 MCP JSON-RPC 消息；stdout 非协议输出视为协议违规并终止连接。
 - stderr 独立 fiber 排空，保留受限诊断尾部；不得写入 Agent 上下文。
 - POSIX spawn 后 `setpgid`，停止时递归杀后代并清扫进程组；Windows 使用调用级 Job Object。
 - 请求超时只取消该调用；连续超时、协议违规或进程退出才销毁连接并触发重连。
 - gateway 异常退出时 POSIX 不承诺父死联动；Windows Job 的 `KILL_ON_JOB_CLOSE` 作为额外兜底。
 - **实施注（#464）**：`src/mcp/transport/stdio_client.cr` 管 spawn/环境白名单/stderr 尾部/`stop` 回收；`src/mcp/client/stdio_client.cr` 管握手（discover→initialize 回退）、四类发现、按 id 派发与退避重连；假 server 用 `spec/support/mcp_fake_server.cr` 编译。
+- **实施注（#590，M8.5-WP4）**：连接就绪后登记进 `Platform::ProcessRegistry`（`source=mcp:<command>`、argv 合成命令行、`cwd` 取 `chdir`、`timeout_ms` 取预算、`owner_ref` 恒 null）；`stop`/`degrade!`/重连前注销，重连后新 `id` 不复用。**两维状态**：进程级 `state` 仍为 `running|terminating`，活动级新增 `activity=idle|busy`（登记即 idle，`request` 在途 busy，全部结束回 idle；只展示不回收）；`processes.list` 同返。
 
 ### 7.3 Streamable HTTP
 

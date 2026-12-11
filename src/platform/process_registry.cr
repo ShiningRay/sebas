@@ -23,8 +23,9 @@ module Sebas
       # 终态环形缓冲容量：最近 50 条，不 unbounded 增长，也不落库。
       RING_SIZE = 50
 
-      STATES  = {"running", "terminating"}
-      REASONS = {"exited", "timeout", "terminated", "crashed"}
+      STATES     = {"running", "terminating"}
+      ACTIVITIES = {"idle", "busy"}
+      REASONS    = {"exited", "timeout", "terminated", "crashed"}
 
       # 字段最小集（Proposal #511 §1）：不含 stdout/stderr 内容。
       record Entry,
@@ -38,15 +39,21 @@ module Sebas
         started_at : Time,
         timeout_ms : Int32,
         state : String,
-        bytes_out : Int64 do
+        bytes_out : Int64,
+        activity : String do
         def with_state(new_state : String) : Entry
           Entry.new(id, source, pid, pgid_or_job, command, cwd, owner_ref,
-            started_at, timeout_ms, new_state, bytes_out)
+            started_at, timeout_ms, new_state, bytes_out, activity)
         end
 
         def with_bytes(delta : Int64) : Entry
           Entry.new(id, source, pid, pgid_or_job, command, cwd, owner_ref,
-            started_at, timeout_ms, state, bytes_out + delta)
+            started_at, timeout_ms, state, bytes_out + delta, activity)
+        end
+
+        def with_activity(new_activity : String) : Entry
+          Entry.new(id, source, pid, pgid_or_job, command, cwd, owner_ref,
+            started_at, timeout_ms, state, bytes_out, new_activity)
         end
       end
 
@@ -138,7 +145,7 @@ module Sebas
 
         id = self.class.next_id
         entry = Entry.new(id, source, pid, pgid_or_job, command, cwd, owner_ref,
-          Time.utc, timeout_ms, "running", 0_i64)
+          Time.utc, timeout_ms, "running", 0_i64, "busy")
         handle = Handle.new(self, id, pid)
         @mutex.synchronize do
           @entries[id] = entry
@@ -190,6 +197,19 @@ module Sebas
         @mutex.synchronize do
           if entry = @entries[id]?
             @entries[id] = entry.with_bytes(delta)
+          end
+        end
+      end
+
+      # 活动级状态：与进程级 `state` 正交（Proposal #511 §Risks 5）。
+      # 常驻来源（MCP stdio server）空闲时记 `idle`，处理调用期间记 `busy`；
+      # 一次性来源（command.exec / 插件调用）全程 `busy`，只在退出路径落终态。
+      # 只改活动态，不改进程级 `state`，也不参与 `terminate` 判定。
+      def set_activity(id : String, activity : String) : Nil
+        raise ArgumentError.new("未知 activity: #{activity}") unless ACTIVITIES.includes?(activity)
+        @mutex.synchronize do
+          if entry = @entries[id]?
+            @entries[id] = entry.with_activity(activity) unless entry.activity == activity
           end
         end
       end

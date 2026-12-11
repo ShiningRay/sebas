@@ -97,6 +97,7 @@ module Sebas
             "started_at"  => JSON::Any.new(entry.started_at.to_rfc3339),
             "timeout_ms"  => JSON::Any.new(entry.timeout_ms.to_i64),
             "state"       => JSON::Any.new(entry.state),
+            "activity"    => JSON::Any.new(entry.activity),
             "bytes_out"   => JSON::Any.new(entry.bytes_out),
           })
         end

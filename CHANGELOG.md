@@ -14,6 +14,7 @@
   `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
   用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
 ### Added
+- MCP stdio server 连接接入统一进程登记表：`source=mcp:<command>`、argv 合成命令、`cwd` 取配置、`owner_ref` 恒 null；`stop`/`degrade!`/重连注销且 `id` 不复用。登记表新增活动级 `activity=idle|busy`（与进程级 `running|terminating` 正交），`processes.list` 同步返回；`idle` 只展示不回收（#590）。
 - **M8.5-WP3 插件 runner 来源接入登记表（#589）**：`Plugins::Runner` 新增可选
   `platform/process_registry` 注入；每次 action/hook 在解释器 spawn（POSIX 立组 /
   Windows 调用级 Job 指派）后登记，`source="plugin:<id>"`、`command` 取
