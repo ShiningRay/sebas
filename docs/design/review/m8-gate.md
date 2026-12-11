@@ -168,6 +168,22 @@
 
 本包不启动进程、不改 `Approvals::Center` 既有规则链；`CommandRules` 为后续 WP2 执行器的前置判定。全量 `crystal spec`、`crystal tool format --check`、`ameba` 结果见 PR 门禁记录。
 
+## M8.4-WP2 命令执行器与进程治理验收（#497）
+
+| 条目 | 证据 | 结果 |
+| --- | --- | --- |
+| argv 形态不经 shell、退出码非零当正常结果 | `spec/tools/command_runner_spec.cr`（argv/stdout/stderr/退出码） | 通过 |
+| 可执行文件缺失转 `spawn_error` 而非异常 | 同上 | 通过 |
+| 输出超限截断并置 `truncated`（stdout/stderr 各 64 KiB） | 同上 | 通过 |
+| 到点先杀树再 terminate，标记 `timed_out` | 同上（POSIX 用唯一标记断言孙进程回收） | 通过 |
+| cwd 三层校验：上跳/绝对/盘符拒绝、root 内子目录放行、symlink 逃逸拒绝 | 同上 | 通过 |
+| stdin 默认关闭，读输入的脚本不挂死 | 同上（POSIX-only，Windows 同一 `Close` 路径） | 通过 |
+| `command.enabled=false` 不注册、shell 未开拒绝 shell 形态、白名单外可执行拒绝 | `spec/tools/command_tool_spec.cr` | 通过 |
+| 主对话 turn 结束把 ledger 写回 task.effects | `src/agents/runtime.cr`（`persist_turn_effects`） | 通过（全量 spec） |
+
+本包**未实现**：Windows 内存上限与 CPU 秒数（Job Object 只承载回收，契约 §7 允许首版不做）；
+stdin 有界支持；`setpriv` 降权（本机无该二进制，未启用即 fail-closed 路径不存在）。
+
 ## 未实测（诚实记录）
 
 - **未与真实 HTTP MCP server 互操作**：mock server 覆盖协议与护栏（私网/重定向/超大/429），未对第三方 server 做真机握手与 SSE 长连接。
