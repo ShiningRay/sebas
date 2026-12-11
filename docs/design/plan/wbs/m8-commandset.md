@@ -53,6 +53,13 @@ P1 的 `/queue` `/btw` `/archive confirm`、控制行过滤与 TUI 补全。
 - 风险：TUI 分支前置识别要处理「提交记录缺失/损坏」的两条既有降级路径，不能把命令识别塞在
   `tui_submission` 读取之前，否则 `session_key` 来源不成立。
 
+**实施证据（2026-12-12）**：`spec/platform/cli/command_registry_spec.cr` 12 例、
+`spec/platform/cli/command_dispatch_spec.cr` 5 例（TUI 活跃 turn `/stop` 落停止终态、
+TUI `/flush` 不被 admit、email 未知命令回执且不写 transcript、`/help` 回执、多行与
+`/etc/hosts` 走聊天、`commands.list` 与 `/help` 同源）；既有 `control_commands_spec`
+5 例零回归；`gateway.cr` 399 行守住 400 行闸。入口落点
+`src/platform/cli/{command_registry,gateway_commands,gateway_tui}.cr`。
+
 ### M8.6-WP2 `/status` 只读聚合（0.5–1 pd）
 
 - 目标：给用户一条可复制的会话状态摘要。

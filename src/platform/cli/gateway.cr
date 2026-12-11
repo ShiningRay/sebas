@@ -35,6 +35,7 @@ require "../../agents/runtime"
 require "./gateway_dispatch"
 require "./gateway_steer"
 require "./gateway_control"
+require "./gateway_commands"
 require "./gateway_tui"
 require "./gateway_hooks"
 require "./gateway_reload"
@@ -74,6 +75,7 @@ module Sebas
         include GatewayMessengers # 企微/飞书装配（M4x-Setup-前置B #561）
         include GatewaySteer
         include GatewayControl
+        include GatewayCommands
         include GatewayTui
         include GatewayHooks
         include GatewaySchedulingAdmin
@@ -329,11 +331,8 @@ module Sebas
         # 闲置封口后台作业（M4x-TopicSeg-WP2 #540）：run 启动 / shutdown 停止
         @idle_sealer : Sessions::Compaction::IdleSealer?
 
-        # ReAct 工具循环（M4.3-WP1）+ busy steer（M4.5-WP4）：循环本体在
-        # AgentRuntime（provider/tool 循环 + TurnContext）；本方法只负责
-        # 依赖组装与 turn 生命周期——注册 lease（generation 权威发放）→
-        # runtime.run（drain 回调注 steer）→ finally 注销 + 未注入 pending
-        # 转 queued 后续批次（验收：turn 结束不丢消息）。
+        # ReAct 工具循环 + busy steer：循环本体在 AgentRuntime；本方法负责依赖
+        # 组装与 turn 生命周期（lease 注册 → runtime.run → 注销并转 queued 尾批）。
         private def agent_turn(agent_name : String, agent : Config::AgentConfig,
                                session_key : String, task_id : String? = nil,
                                event_id : String = "", collab_hops : Int64? = nil) : String

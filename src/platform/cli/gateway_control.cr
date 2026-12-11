@@ -17,10 +17,12 @@ module Sebas
         STOP_COMMAND  = "/stop"
         FLUSH_COMMAND = "/flush"
 
-        # 控制命令识别：整词匹配（不带参数），与 /steer 的前缀语义不同
+        # 控制命令识别（M8.6-WP1 #653）：由 CommandRegistry 判定后限定 /stop、/flush。
+        # 保留此谓词供兼容路径与既有 spec 使用；新入口统一走 dispatch_chat_command。
         private def control_command?(content : String) : Bool
-          command = content.strip
-          command == STOP_COMMAND || command == FLUSH_COMMAND
+          lookup = ::Sebas::Platform::CLI::CommandRegistry.parse(content)
+          return false unless lookup.kind.matched?
+          lookup.spec.try { |spec| %w[stop flush].includes?(spec.name) } || false
         end
 
         # 两个控制命令的统一入口（仅一个能命中，逐条判定）
@@ -30,10 +32,10 @@ module Sebas
           handle_flush_command(message, session_key, record_intent)
         end
 
-        # 命令类消息（/stop、/flush、/steer）在入批前短路：命中任一即返回 true
+        # 命令类消息（/stop、/flush、/steer）在入批前短路：命中任一即返回 true。
+        # M8.6-WP1：#help 与未知命令同样由统一入口处理（批次兜底路径共用）。
         private def handle_command_message(message : Bus::InboundMessage, session_key : String) : Bool
-          return true if handle_control_commands(message, session_key)
-          handle_steer_command(message, session_key)
+          dispatch_chat_command(message, session_key)
         end
 
         # /stop（M6.5-WP3 #266）：只标记当前活跃 turn——协作式中断，在下一个

@@ -6,8 +6,9 @@
 # - 主键 event_id = `tui:<peer>:<client_submission_id>`，由服务端派生后回显；
 # - (peer, client_submission_id) 唯一：同一键重发不二次入 bus，只回放既有终态；
 # - 同一键不同正文拒绝（client_submission_conflict），不覆盖已冻结的 content；
-# - 状态机 pending → admitted | duplicate | rejected，另有 recovery_required
-#   （记录损坏或无法安全重放时的原子终态）。
+# - 状态机 pending → admitted | duplicate | rejected | handled，另有
+#   recovery_required（记录损坏或无法安全重放时的原子终态）。handled 表示命中
+#   对话层命令并已在 admission 前短路（M8.6-WP1 #653）：不进批次、无 turn。
 #
 # 与 session_inputs 的分工：session_inputs 是调度面的去重事实源（event_id 唯一
 # 约束），本表是「客户端提交」的可查询视图——ok_response 丢失后客户端按
@@ -16,7 +17,7 @@ module Sebas
   module Platform
     module Store
       # 提交状态（契约 §3.1 状态机）
-      TUI_SUBMISSION_STATUSES = %w[pending admitted duplicate rejected recovery_required]
+      TUI_SUBMISSION_STATUSES = %w[pending admitted duplicate rejected handled recovery_required]
 
       # 列顺序与 TUI_SUBMISSION_COLUMNS 一致，读取处按同序构造
       alias TuiSubmissionRow = {String, String, String, String, String, String, String?, String, String}
