@@ -139,6 +139,22 @@
 - 9 例在 `crystal spec spec/mcp/server_spec.cr` 下全绿。
 - 未实测：官方 Python/TypeScript client 互操作（本机无外部 client 运行时）；HTTP 路由未挂到 gateway 监听器（当前由 `sebas mcp serve` 独立监听，契约 §9.1 的「复用 gateway 监听器」待接线）。
 
+## M8.3-WP9 硬化与三平台验收（#470）
+
+契约：`docs/design/proposals/mcp-protocol-support.md` §11–§15；实现注见 §15.3 末条。
+
+| 验收项 | 证据 | 结果 |
+| --- | --- | --- |
+| Server 侧互操作（2025-06-18/2025-11-25 帧形状） | `spec/mcp/interop_spec.cr` 7 例：initialize 版本/能力/serverInfo、tools/list schema、tools/call content+isError+`_meta.eventId`、resources read model、prompts/get 不执行、错误码、HTTP 401/200 | 通过 |
+| 三平台 spec | PR #703（M8.3-WP8）与 #704 的 CI：ubuntu/windows/macOS 全绿 | 通过 |
+| 秘密不泄露 | `TokenAuth` 只保存 SHA-256 摘要；principal JSON 只含 token→principal 映射；日志不打 token；`inspect` 不输出令牌 | 通过 |
+| 示例配置与用户文档 | `examples/mcp/`（principals、catalog、README） | 通过 |
+| 热更新 generation、drain、指标、管理命令 | 未实现（本包未落地运行时；`#470` 范围注记） | 未实测 |
+| Windows Job Object 孙进程回收 | 由 M8.3-WP3 `spec/mcp/transport_spec.cr` 覆盖（#464 起） | 通过 |
+| 官方 Python/TypeScript client 实连 | 本地无 SDK 与测试 server，未执行 | 未实测 |
+
+失败矩阵：契约 §13 已列传输/协议/鉴权/资源四类失败；本包只补互操作帧形状与 401/405/404 路径，未新增矩阵行。
+
 ## 未实测（诚实记录）
 
 - **未与真实 HTTP MCP server 互操作**：mock server 覆盖协议与护栏（私网/重定向/超大/429），未对第三方 server 做真机握手与 SSE 长连接。
