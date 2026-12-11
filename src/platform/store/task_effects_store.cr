@@ -18,7 +18,11 @@ module Sebas
       # any 模式获胜成员按 tasks.updated_at 最小值判定（expectations.cr），
       # 副作用落库刷新时间戳会扰动先后证据。
       def update_task_effects(task_id : String, effects : String) : Nil
-        changed = @db.exec("UPDATE tasks SET payload = json_set(payload, '$.effects', json(?)) WHERE id = ?",
+        # payload 可能是 NULL 或非 JSON 文本（主对话生成的任务不写成员 payload）：
+        # 非 JSON 一律回落 '{}'，否则 json() 会以 malformed JSON 失败。
+        changed = @db.exec(
+          "UPDATE tasks SET payload = json_set(" \
+          "CASE WHEN json_valid(payload) THEN payload ELSE '{}' END, '$.effects', json(?)) WHERE id = ?",
           effects, task_id).rows_affected
         raise ::Sebas::Platform::Store::StoreError.new("unknown task #{task_id}") if changed == 0
       end

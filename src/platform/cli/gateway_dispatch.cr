@@ -251,6 +251,9 @@ module Sebas
           registry = register_skills_face(Tools.default_registry(@channels))
           Orchestration::Collaboration.register_tool_face(registry, @collaboration_messenger)
           register_web_face(registry, agent.tools.try(&.allow) || ["*"])
+          # 命令执行面（M8.4-WP2 #497）：command.enabled 才注册；未开时工具面
+          # 里没有 command.exec，模型无从调用（fail-closed）。
+          Tools::Command.register_tool(registry, @config.command)
           registry
         end
 
