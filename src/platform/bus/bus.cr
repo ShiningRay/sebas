@@ -8,13 +8,19 @@ module Sebas
       # 入站消息事件：requestId = 渠道侧事件 ID（幂等三件套提交级，§7.3）
       # message_id（M3-WP7 扩展点定稿，m8 提案 §4.1）：渠道侧消息定位 ID
       # （Telegram 的 message.message_id 等）。尾置默认 nil——旧适配器五参构造零改动。
+      # team_id / ts（M8.1-WP1 扩展点定稿 #235，m8 提案 §5.7）：Slack 的 workspace
+      # 归属与消息时间戳（既是消息定位 ID 也是 thread 回复锚点）；`channel` 由 peer
+      # 承载（§5.7 明确 channel 层即 peer）。尾置默认 nil——旧适配器与旧 intent
+      # payload 反序列化零改动。
       record InboundMessage,
         event_id : String,
         channel_type : String,
         account_id : String,
         peer : String,
         content : String,
-        message_id : String? = nil do
+        message_id : String? = nil,
+        team_id : String? = nil,
+        ts : String? = nil do
         include ::JSON::Serializable
       end
 

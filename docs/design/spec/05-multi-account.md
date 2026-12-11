@@ -221,6 +221,24 @@ SMTP 独立主机配置与 `gmail-api` fail-closed 已随 M8.1-WP7（#240，2026
   `agent:<agent_id>:<account_id>:slack:<peer>`。
 - **非目标**：HTTP Request URLs 形态（需公网）；Slack Incoming Webhook 单向出站沿用既有账号 CRUD 机制，不新增抽象。
 
+**适配层扩展点定稿（M8.1-WP1 #235，2026-12-12）**：
+
+- **方法集不变**：`abstract class ChannelAdapter` 的 `start` / `stop` / `send` / `health`
+  四个方法足以承载 Socket Mode；出站契约即 `send(peer, content, idempotency_key)`，
+  **不引入独立 OutboundMessage 结构**（与 email/企微/飞书同路）。
+- **入站字段**：`Bus::InboundMessage` 尾置新增 `team_id`（workspace 归属）与 `ts`
+  （消息时间戳，兼作消息定位 ID 与 thread 回复锚点），默认 `nil`——旧适配器五/六参
+  构造零改动，旧 intent payload 反序列化零改动；`channel` 由 `peer` 承载（DM 与频道
+  均取频道 ID），`message_id` 亦承载 `ts`。
+- **命名凭据集**：`SlackAccount < AccountBase` 只提供 `credentials` 与 `credential_refs`
+  两个字典，键为 `app_token` / `bot_token`；**不提供单 token 字段**（单 token 假设会
+  顶破双 token 形态）。keyring 按 `(channel_type, account_id, name)` 三参存取，装配前
+  解析、缺失 fail-closed。
+- **配置校验**：`channels.slack.accounts[]` 两键必填（缺键或空串均拒绝）；`slack` 登记
+  进 `CHANNEL_TYPES` 后，bindings 的 account 校验与 `account_ids` 与其他渠道同口径。
+- **非破坏**：email / 企微 / 飞书适配器零改动（全量 spec 回归）；Slack 适配器本体属
+  WP5，装配前发送走 Registry 查无适配器的 fail-loud。
+
 ### 5.8 Telegram 接入方案（M3-WP8 落地，2026-11-27）
 
 长连接型（出站 long-poll，免公网，与 §5.2 长连接优先一致）；完整设计与恢复语义契约见

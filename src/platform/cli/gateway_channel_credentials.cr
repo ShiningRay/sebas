@@ -36,6 +36,13 @@ module Sebas
               resolve_account_credentials("lark", account.id, account.credentials, account.credential_refs)
             end
           end
+          # slack（M8.1-WP1 #235）：双 token 命名凭据集与 email/wecom/lark 同路——
+          # credential_refs 在装配前解析进 credentials，适配器拿到的始终是真值。
+          config.channels.slack.try do |channel|
+            channel.accounts.each do |account|
+              resolve_account_credentials("slack", account.id, account.credentials, account.credential_refs)
+            end
+          end
           # telegram 的 bot_token 是必填字段本身（配 token_ref 走既有 keyring
           # 命名空间），没有 credentials 字典，故不参与本解析。
         end
