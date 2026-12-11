@@ -30,6 +30,7 @@
 | Webhook | `POST /hooks/wake`、`POST /hooks/<name>`（带鉴权，触发 workflow） |
 | 编排 | `workflows.list / create / update / delete / enable`；`runs.list / get / replay`（账本回放）；`runs.cancel` |
 | 审批 | `approvals.list / approve / deny`（含 pending 队列、超时策略展示） |
+| 命令面（M8.6，#653） | `commands.list`（匿名读）：返回注册表 `name/usage/summary/elevated/read_only/channels`，与聊天内 `/help` 同源，供 TUI 补全与渠道注册消费；只读元数据，不含会话内容 |
 | 事件流 | `events.subscribe`（SSE / NDJSON 推送，按域过滤） |
 | LLM 指标（M7.5 §8） | `llm.metrics.snapshot {session_key}` 只读快照；`event.llm.request.*` 四类事件按 `llm.metrics` capability 过滤后推送 |
 | 会话 | `sessions.list / read`（只读查看，转录归档；过滤与回放契约见下方「会话查询」）；`sessions.ensure {session_key, peer}`（TUI 写命令，预登记空历史会话，见 TUI 提案 §2） |

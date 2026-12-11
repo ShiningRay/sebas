@@ -356,19 +356,45 @@ crystal spec spec/platform/process_registry_spec.cr spec/admin/process_admin_spe
 - Windows 上 `command.exec` 仍无 Job 句柄（按 pid `TerminateProcess`）；Job Object 树终止只在插件宿主路径。
 - 三平台门禁以本 PR CI 运行结果为准，本机只跑 Windows 片段与文档门禁。
 
+## M8.6-WP5 端到端验收与文档回写（#657）
+
+- 契约：`chat-slash-commands.md` §8/§11、`m8-commandset.md` M8.6-WP5；范围四条 e2e +
+  失败路径负例 + 文档回写，不改 `src/`。
+
+### 端到端逐项
+
+| 验收项 | 实测方式 | 结果 |
+| --- | --- | --- |
+| TUI 活跃 turn 中间 `/stop` 在轮边界生效 | 例 1：模型 delay 800ms 首轮调工具，`turn:tui:a:busy` 落 `stopped`、`provider.calls == 1`、提交 `handled`、命令不进调度面 | 通过 |
+| email 引用块中 `/stop` 不触发 | 例 2：`> /stop` 走聊天（turn `done`）、原文入 transcript、无回执 | 通过 |
+| 未授权 `/approve` 拒绝 | 例 3：空白名单回 `not authorized`、审批 pending、无 memo；白名单命中后生效 | 通过 |
+| 未知命令回执且不写 transcript、不送 LLM | 例 4：`/bogus` 回执精确、无 turn；`/etc/hosts` 照常聊天 | 通过 |
+| 负例：TUI 提交记录缺失/损坏不误触发 | 例 5：无记录丢弃、损坏记录转 `recovery_required`、`provider.calls == 0` | 通过 |
+
+证据（本机 Windows 11 / Crystal 1.22.x）：`command_e2e_spec` 5/5；全量 `crystal spec`
+1925 examples 0 failures；format/ameba/docs 门禁全过；`verify` 以本 PR CI 为准。
+
+### 文档回写
+
+- `06-session-memory.md` §6.3.2（`/new` 封段语义、email 引用剥离、e2e 证据指向）；
+  `09-admin-protocol.md` §9.2（`commands.list` 匿名读）。
+- `m8-gate.md` 本段；`CHANGELOG.md` M8.6-WP5 条目。
+- Proposal §5.4/§4.5（`tui-conversational-console.md`/`session-input-scheduling.md`）由 Scribe 同步。
+
+- 范围外：不新增命令或行为；P1（`/queue`、`/btw`、`/archive confirm`、控制行过滤、TUI 补全）
+  不做；不改既有 spec 断言以下调门槛。
+
 ## 未实测（诚实记录）
 
 - **进程域真实生产者已接三个**：`command.exec`（#588）、插件 runner（#589）与 MCP stdio server（#590）；
-  TUI 面板已接（#591）。
+  TUI 面板已接（#591）；HTTP `/api/v1/processes/*` 镜像归后续包。
 - **Windows 无 Job 句柄**：`command.exec` 的 `pgid_or_job` 在 Windows 留空，终止按 pid 走
   `TerminateProcess`；Job Object 承载的树终止仍只在插件宿主路径。
-
-- **未接 HTTP API**：HTTP `/api/v1/processes/*` 镜像归后续包（TUI 面板 #591 已接）。
-
 - **未与真实 HTTP MCP server 互操作**：mock server 覆盖协议与护栏（私网/重定向/超大/429），未对第三方 server 做真机握手与 SSE 长连接。
-- **未接网关与审批**：工具调用经审批中心的往返、`tools/list` 的账号作用域过滤归后续包；本轮只验证协议层纯函数。
-- **未与真实 MCP server 互操作**：fixture 来自 §16-8 的样本，未对真实第三方 server 做握手与调用。
-- **未跑 release build 与真机 transport 冒烟**：以 CI 的 verify/release 为准，本轮本机未执行。
-- **未与真实授权服务器互操作**：PKCE/state/刷新用 fake 端点验证，未对真实 AS 跑授权码往返。
-- **未接网关**：`token_ref` 配置字段与 HTTP client 的 401→刷新→重试链路归 M8.3-WP7 及后续包。
-- **未接生产装配**：`src/mcp/bridge/` 目前只提供注册入口与 `Proc` 端口，网关侧 `mcp.<server>.*` 的真实装配与 401→刷新→重试链路归 M8.3-WP8 及后续包；resources/prompts 四工具（§8.4）已在本包落地。
+- **未接网关与生产装配**：`src/mcp/bridge/` 目前只提供注册入口与 `Proc` 端口，网关侧 `mcp.<server>.*`
+  的真实装配、审批往返、`tools/list` 作用域过滤与 401→刷新→重试链路归后续包；本轮只验证协议层
+  纯函数，resources/prompts 四工具（§8.4）已落地。
+- **未跑 release build / 真机 transport / 真实 AS 互操作**：以 CI verify/release 为准；PKCE/state/刷新用 fake 端点验证。
+- **M8.6-WP5 覆盖边界**：e2e 走真实 Gateway + IPC/bus + SQLite，但未装配 TUI 适配器（TUI 用例经
+  `tui.input` IPC 提交）、未连真实 IMAP（email 用例把已解析正文直接投 bus，MIME 解析不在本包）；
+  未观测 `/approve` 超时 deny 的完整 30s 路径（以既有 `command_approval_spec` 覆盖）。

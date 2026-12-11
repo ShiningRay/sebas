@@ -105,6 +105,19 @@
   输出单条多行纯文本（字段 `status/lifecycle/batch_mode/steer/turn/stop_requested/
   pending_batches/pending_bytes/in_flight/queued_steers`）；不写 transcript 之外的状态，
   结构化日志只记命令名/session/结果。批次计数为内存计数器，多进程场景只反映本进程。
+- **`/new`（M8.6-WP4，#656 已实施）**：把当前 open 话题段封口并在下一条原文处开新段。
+  封口走与闲置封口同一路径——`CompactionRunner` 生成段摘要，经
+  `Lifecycle::Store#seal_segment` 原子落段行（摘要不写 transcript）；锚点取封口前
+  转写尾的快照，封口后没有新原文即 dormant，下条原文从锚点 +1 开新段。活跃 turn、
+  归档会话与 fork 只读会话拒绝（回执显式说明原因）；存在 collecting 桶时先隐式
+  `/flush` 再封段；空段或 sealer 缺省只封段、不调 LLM；压缩失败与锚点越界回
+  `new failed`。**email 入站**在命令判定前剥离引用块与签名（`>` 行、`On ... wrote:`
+  之后、`-- ` 之后），剥离只影响判定，正文原样入会话——引用块里的 `/stop` 不会
+  触发命令。
+- **端到端证据（M8.6-WP5，#657）**：`spec/platform/cli/command_e2e_spec.cr` 五例覆盖
+  TUI 活跃 turn 中间的 `/stop`（轮边界生效、turn 落 `stopped`）、email 真实引用块中的
+  `/stop` 不触发、未授权 `/approve` 拒绝与白名单命中后生效的对照、未知命令回执
+  （不写 transcript / 不进批次 / 不送 LLM）与 TUI 提交记录缺失或损坏时的 fail-closed。
 - 归档会话上写类命令（`/stop` `/flush` `/steer`）一律拒绝（fail-closed + 审计）；
   只读命令（`/help` `/status`）放行且不写 transcript，与
   [proposals/fork-join-lifecycle.md](../proposals/fork-join-lifecycle.md) §9 的
