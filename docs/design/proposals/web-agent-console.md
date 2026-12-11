@@ -3,7 +3,8 @@
 > 状态：**accepted**（2026-12-11 定稿）。
 > 提案：[#650](https://github.com/ShiningRay/sebas/issues/650)；§6 的 Agent 展示元数据并入自
 > [#659](https://github.com/ShiningRay/sebas/issues/659)（其 Q5 的候选口径「并入本文」已采纳）。
-> 排期：M9 · v0.7.0（8 个实现包合计 23–33.5 pd）；工作包见 [m9-web-console.md](../plan/wbs/m9-web-console.md)。
+> 排期：M9 · v0.7.0（M9.1 八包合计 23–33.5 pd）；工作包见 [m9-web-console.md](../plan/wbs/m9-web-console.md)。
+> 同日 M9.2 编排写命令四包（9.5–14 pd）并入 M9，见 [m9-orchestration-write.md](../plan/wbs/m9-orchestration-write.md)。
 > 裁决：[#650 裁决评论](https://github.com/ShiningRay/sebas/issues/650#issuecomment-7604629295)、
 > [#659 裁决评论](https://github.com/ShiningRay/sebas/issues/659#issuecomment-7604693551)（2026-12-11，Q1–Q9 全取候选口径）。
 > 修订记录：2026-12-10 初稿（合并 #650 正文与 #659 字段定义，并按 prototypes/web-console/ 核对交互口径）；

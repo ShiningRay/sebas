@@ -9,7 +9,8 @@
   再以同源静态资产交付浏览器面板；含 Agent 展示元数据 avatar（#659 并入）。
 - **门禁**：标准四条（`make format-check` + `crystal spec` + `make lint` + `make release`）+
   `ruby tools/check_docs.rb` FAIL=0；纯文档 / 设计包以评审通过替代命令门禁。
-- **周期**：8 个实现包合计 23–33.5 pd；周块待 M8 收口后按单人容量重排（见 [B.2](../schedule/weekly.md)），
+- **周期**：M9.1 八包合计 23–33.5 pd（M9.2 编排写命令四包 9.5–14 pd 另计，见
+  [m9-orchestration-write.md](m9-orchestration-write.md)）；周块待 M8 收口后按单人容量重排（见 [B.2](../schedule/weekly.md)），
   本表不预设容量。
 - **发版**：milestone 清零后 manual minor 打 tag v0.7.0。
 - **设计前置**：全部实现包以 M9.0-WP1 为前置（原生 `blocked_by`）。设计已于 2026-12-11 定稿
