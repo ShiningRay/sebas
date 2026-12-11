@@ -9,7 +9,7 @@
 | 文件 | 内容 |
 |---|---|
 | [00-baseline.md](00-baseline.md) | 0. 输入与证据基线：输入文档、事实锚、估算口径、证据标注纪律 |
-| [wbs/README.md](wbs/README.md) | A. WBS 总览：8 期表、期与版本对应、拆包依据 |
+| [wbs/README.md](wbs/README.md) | A. WBS 总览：期表（M0–M9）、期与版本对应、拆包依据 |
 
 各期分册（一期一文件，含全部 `M*-WP*` 包）：
 
@@ -17,7 +17,7 @@
 - [wbs/m3-collab-plugins.md](wbs/m3-collab-plugins.md) · [wbs/m4-fork-join.md](wbs/m4-fork-join.md) · [wbs/m4x-platform.md](wbs/m4x-platform.md)
 - [wbs/m5-commitments.md](wbs/m5-commitments.md) · [wbs/m5-lessons.md](wbs/m5-lessons.md) · [wbs/m6-calendar-mirror.md](wbs/m6-calendar-mirror.md)
 - [wbs/m6-runtime-benchmark.md](wbs/m6-runtime-benchmark.md) · [wbs/m6-fork-join-lifecycle.md](wbs/m6-fork-join-lifecycle.md)
-- [wbs/m7-projection.md](wbs/m7-projection.md) · [wbs/m8-channels.md](wbs/m8-channels.md)
+- [wbs/m7-projection.md](wbs/m7-projection.md) · [wbs/m8-channels.md](wbs/m8-channels.md) · [wbs/m9-web-console.md](wbs/m9-web-console.md)
 
 ## B 节：排期与门禁
 
