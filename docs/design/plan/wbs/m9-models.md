@@ -1,0 +1,73 @@
+# M9.5 WBS：Models 管理面（v0.7.0）
+
+> 导航：[计划索引](../README.md) ｜ [WBS 总览](README.md) ｜ 契约：[models-admin.md](../../proposals/models-admin.md)
+> 里程碑：M9 · v0.7.0（order 9，track main）｜ 提案 issue：[#696](https://github.com/ShiningRay/sebas/issues/696)
+
+## 期目标与口径
+
+- **目标**：补 `models.list` / `models.refresh`——按 provider 拉取远端模型清单，带来源、时间与缓存标记；
+  失败显式返回 `unsupported` / `unauthorized` / `unreachable`，不返回空数组冒充；`agents.create/update`
+  在缓存命中时做软警告。
+- **门禁**：标准四条（`make format-check` + `crystal spec` + `make lint` + `make release`）+
+  `ruby tools/check_docs.rb` FAIL=0。
+- **周期**：4 个实现包合计 6.5–9.5 pd；与 M9.1–M9.4 共用 M9 周块，按单人容量在 B.2 重排。
+- **设计前置**：契约已于 2026-12-11 定稿（[#696 裁决](https://github.com/ShiningRay/sebas/issues/696)）。
+- **共享前置**：四包都以 M9.1-WP1（共享命令服务，[#677](https://github.com/ShiningRay/sebas/issues/677)）
+  为前置；与 #695 协同（复用 provider 解析视图），非硬依赖。
+
+## 包总览
+
+| 包 | 主题 | 估时 | 前置 |
+|---|---|---|---|
+| M9.5-WP1 | 拉取与解析（协议分派、传输守卫抽取、显式错误码） | 3–4 pd | #677 |
+| M9.5-WP2 | 缓存与 models.list / models.refresh 接线 | 2–3 pd | #677、WP1 |
+| M9.5-WP3 | agents.create / update 软校验 warning | 1–1.5 pd | #677、WP2 |
+| M9.5-WP4 | spec §9.2 契约行与文档回写 | 0.5–1 pd | WP2、WP3 |
+
+依赖 DAG（与原生 `blocked_by` 一致，无环）：
+
+```
+#677 ─┬─> WP1 ─> WP2 ─┬─> WP3 ─┐
+      │               └────────┴─> WP4
+```
+
+## M9.5-WP1 拉取与解析
+
+- **目标**：`GET <base_url>/models` 两种 wire 的分派与解析；`Providers::Transport.guard` 从
+  `HttpProvider#transport_guard` 抽出共用；四类显式错误码。
+- **范围**：`src/providers/`（新增 models 拉取模块 + 守卫抽取）、`spec/providers/`。
+- **交付物**：openai/anthropic 解析器、认证头、10s 超时、`data[].id` 解析、错误码映射、守卫单点。
+- **非目标**：缓存；命令接线；模型元数据承诺。
+- **验收**：两种 wire 的 stub 响应解析正确；401/404/非 JSON/明文 http 四类错误码；环回放行；
+  不跟随重定向；`crystal spec`、`make lint`、`make release` 全绿。
+- **估时**：3–4 pd。
+
+## M9.5-WP2 缓存与命令接线
+
+- **目标**：进程内缓存（键含 base_url，TTL 600s）与 `models.list` / `models.refresh` 两命令。
+- **范围**：`src/admin/service/`、`src/admin/ipc/`、`src/admin/http/` 接线、缓存模块。
+- **交付物**：两命令（token 认证）、`cached`/`fetched_at` 字段、refresh 绕过、端点变更失效。
+- **非目标**：缓存持久化；TTL 配置键；跨进程共享。
+- **验收**：命中 `cached:true`；refresh 后 `cached:false` 且 `fetched_at` 前进；换 base_url 后旧缓存不命中；
+  无 token 401；IPC/HTTP 形状一致。
+- **估时**：2–3 pd。
+
+## M9.5-WP3 agents.create / update 软校验
+
+- **目标**：写成功后只读缓存检查 model 是否在清单；缺失加 `warnings`，不拒绝；未命中不拉取。
+- **范围**：`src/admin/`（agents 写路径）、`spec/admin/`。
+- **交付物**：warning 字段与检查路径；不改变 `model` 自由字符串语义。
+- **非目标**：硬校验；写路径触发网络请求。
+- **验收**：缓存命中且模型不存在 → warning 且配置写入；缓存未命中 → 无 warning 无请求；
+  `crystal spec`、`make lint`、`make release` 全绿。
+- **估时**：1–1.5 pd。
+
+## M9.5-WP4 spec §9.2 契约行与文档回写
+
+- **目标**：§9.2 增「模型」行，契约正文与实现载荷对齐。
+- **范围**：`docs/design/spec/09-admin-protocol.md`、`docs/design/proposals/models-admin.md`、
+  `docs/design/plan/wbs/m9-models.md` 交叉引用。
+- **交付物**：契约行、分组更新、文档一致性自检。
+- **非目标**：其他管理面命令的契约行；行号锚（docs 门禁拦截）。
+- **验收**：`check_docs` FAIL=0；`verify docs` 改动文件 0 blocker；spec 字段与实现载荷一一对应。
+- **估时**：0.5–1 pd。
