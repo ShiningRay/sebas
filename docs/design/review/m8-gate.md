@@ -248,9 +248,25 @@ stdin 有界支持；`setpriv` 降权（本机无该二进制，未启用即 fai
 - 证据：`crystal spec spec/platform/process_registry_spec.cr` **9/9**（id 唯一、事件幂等与载荷、真实子进程终止需等登记确认、已死未清 `already_exited`、`wait_seconds: 0` 不谎报、并发一致）；`crystal spec spec/admin/process_admin_spec.cr` **6/6**（无 token 拒绝、形状与 512 截断、unattended deny 不产生 pending、deny/approve 路径、未装配报错）。
 - 审批：`processes.terminate` 走 `Approvals::Center` L3、`reuse_memo: false`；审批卡 `args_summary` 只由服务端从登记表构造，客户端不传命令行。
 
+## M8.5-WP2 command.exec 来源接入登记表验收（#588）
+
+- 契约：Proposal #511 §Suggested approach 3（三个来源接入 · `command.exec` 行）。
+- 实现：`src/tools/command/runner.cr`（spawn 后登记、`ensure` 注销、`bytes_out` 累加、终态原因）、
+  `src/tools/command/command_tool.cr`（传 `ProcessRegistry.shared` 与 `session:<key>/account:<id>` 的 `owner_ref`）。
+- 证据：`crystal spec spec/tools/command_runner_registry_spec.cr` **6/6**——字段与 `Render` 渲染同源、
+  运行中 `processes.list` 可见（source/owner_ref/cwd/钳制后 timeout）、正常退出 `exited` 且登记与注销
+  严格配对、watchdog `timeout`、`processes.terminate` 等到退出确认且终态 `terminated`、`bytes_out`
+  在 4 KiB 上限截断后仍继续计数（8 字节输出 ≥ 8）且登记表不含输出、spawn 失败不登记。
+- 回归：`spec/tools/command_runner_spec.cr`、`spec/tools/command_tool_spec.cr`、
+  `spec/platform/process_registry_spec.cr` 与新增 spec 同批 **31/31** 通过。
+
 ## 未实测（诚实记录）
 
-- **进程域未接真实生产者**：本包只落登记表与管理面命令；MCP stdio / 命令执行器等真实登记点在 M8.5-WP2/WP3（#588/#589）。
+- **进程域真实生产者只接了一个**：`command.exec` 已接（#588）；插件来源（#589）、MCP stdio 来源（#589）、
+  TUI（#590）与 HTTP 镜像（#591）仍未接。
+- **Windows 无 Job 句柄**：`command.exec` 的 `pgid_or_job` 在 Windows 留空，终止按 pid 走
+  `TerminateProcess`；Job Object 承载的树终止仍只在插件宿主路径。
+
 - **未接 TUI 与 HTTP API**：进程面板（#590）与 HTTP `/api/v1/processes/*` 镜像（#591）归后续包。
 
 - **未与真实 HTTP MCP server 互操作**：mock server 覆盖协议与护栏（私网/重定向/超大/429），未对第三方 server 做真机握手与 SSE 长连接。

@@ -1,6 +1,8 @@
 require "json"
 require "digest"
 require "../../platform/process_tree"
+require "../../platform/process_registry"
+require "./render"
 
 module Sebas
   module Tools
@@ -40,10 +42,16 @@ module Sebas
         CMD_UTF8_PREFIX  = "chcp 65001 >NUL & "
         PWSH_UTF8_PREFIX = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
 
+        Log = ::Sebas::Log.for("tools.command.runner")
+
         def initialize(@workspace_root : String,
                        @max_timeout_ms : Int32 = 600_000,
                        @default_timeout_ms : Int32 = DEFAULT_TIMEOUT_MS,
-                       @max_output_bytes : Int32 = DEFAULT_OUTPUT_BYTES)
+                       @max_output_bytes : Int32 = DEFAULT_OUTPUT_BYTES,
+                       # M8.5-WP2 #588：进程登记表。nil = 不登记（既有 spec 与
+                       # 独立使用场景保持零副作用）；生产装配传
+                       # `Platform::ProcessRegistry.shared`。
+                       @registry : Platform::ProcessRegistry? = nil)
         end
 
         # 解析调用的 cwd（契约 §7 = file.write 的三层校验）：
@@ -102,11 +110,13 @@ module Sebas
         end
 
         # argv 形态：command 必须是单个可执行名或路径，不得含空白。
+        # owner_ref（#588）：调用方渲染的不透明归属串（如 `session:<key>`），
+        # 登记表只存不解释；nil = 未提供。
         def run(command : String, args : Array(String), cwd : String? = nil,
-                timeout_ms : Int32? = nil) : Result
+                timeout_ms : Int32? = nil, owner_ref : String? = nil) : Result
           raise SpawnError.new("command must not be empty") if command.empty?
           raise SpawnError.new("command must not contain whitespace in argv mode: #{command}") if command.matches?(/\s/)
-          execute(command, args, cwd, timeout_ms)
+          execute(command, args, cwd, timeout_ms, owner_ref)
         end
 
         # shell 形态：显式二阶能力，仅由 command.shell.enabled 打开后可达。
@@ -117,20 +127,22 @@ module Sebas
         # POSIX 与 `auto` 同口径。两平台都在脚本前注入 UTF-8 会话前缀，
         # 输出按 UTF-8 解码、非法序列替换（见 `decode`）。
         def run_shell(script : String, cwd : String? = nil, timeout_ms : Int32? = nil,
-                      kind : String = "auto") : Result
+                      kind : String = "auto", owner_ref : String? = nil) : Result
           raise SpawnError.new("script must not be empty") if script.empty?
           {% if flag?(:windows) %}
             case normalize_shell_kind(kind)
             when "pwsh", "powershell"
               execute("powershell.exe",
                 ["-NoProfile", "-NonInteractive", "-Command", PWSH_UTF8_PREFIX + script],
-                cwd, timeout_ms)
+                cwd, timeout_ms, owner_ref, shell: true, display: script)
             else
-              execute("cmd.exe", ["/c", CMD_UTF8_PREFIX + script], cwd, timeout_ms)
+              execute("cmd.exe", ["/c", CMD_UTF8_PREFIX + script],
+                cwd, timeout_ms, owner_ref, shell: true, display: script)
             end
           {% else %}
             # POSIX 一律 `/bin/sh`：`bash` 与 `sh` 都归到这里，不另起 bash 依赖。
-            execute("/bin/sh", ["-c", posix_wrapper(script)], cwd, timeout_ms)
+            execute("/bin/sh", ["-c", posix_wrapper(script)], cwd, timeout_ms, owner_ref,
+              shell: true, display: script)
           {% end %}
         end
 
@@ -156,9 +168,17 @@ module Sebas
         end
 
         private def execute(command : String, args : Array(String), cwd : String?,
-                            timeout_ms : Int32?) : Result
+                            timeout_ms : Int32?, owner_ref : String? = nil,
+                            shell : Bool = false, display : String? = nil) : Result
           dir = resolve_cwd(cwd)
           limit = effective_timeout(timeout_ms)
+          # 登记表的 command 与审批卡同源（#588 契约）：shell 形态展示脚本原文，
+          # argv 形态展示 shell-quoted 命令行。
+          line = if shell
+                   Render.shell_line(display || command)
+                 else
+                   Render.argv_line(command, args)
+                 end
           stdout_io = IO::Memory.new
           stderr_io = IO::Memory.new
           process = begin
@@ -172,24 +192,68 @@ module Sebas
 
           pid = process.pid.to_i32
           Platform::ProcessTree.track_call_root(pid)
+          handle = register_process(pid, line, dir, limit, owner_ref)
+          handle_id = handle.try(&.id)
           # Atomic 是值类型结构体，跨 fiber 传引用无效；用 Channel 回传各自截断位。
           finished = Channel(Bool).new(2)
-          spawn(name: "cmd-stdout") { finished.send(drain(process.output, stdout_io)) }
-          spawn(name: "cmd-stderr") { finished.send(drain(process.error, stderr_io)) }
+          spawn(name: "cmd-stdout") { finished.send(drain(process.output, stdout_io, handle_id)) }
+          spawn(name: "cmd-stderr") { finished.send(drain(process.error, stderr_io, handle_id)) }
 
-          timed_out = wait_with_timeout(process, pid, limit)
-          status = begin
-            process.wait
-          rescue
-            nil
+          # 终态原因（#588 契约）：正常 exited、watchdog timeout、经登记表
+          # terminate 的 terminated、登记后异常 crashed。
+          status : Process::Status? = nil
+          reason = "crashed"
+          begin
+            timed_out = wait_with_timeout(process, pid, limit)
+            status = begin
+              process.wait
+            rescue
+              nil
+            end
+            # 读端在 EOF/被杀后自然收口；guard 防极端情况下挂住。
+            truncated = finished.receive || finished.receive
+            reason = if terminating?(handle)
+                       "terminated"
+                     elsif timed_out
+                       "timeout"
+                     else
+                       "exited"
+                     end
+            Result.new(CommandRunner.decode(stdout_io.to_slice),
+              CommandRunner.decode(stderr_io.to_slice), status.try(&.exit_code?), timed_out,
+              truncated, nil)
+          ensure
+            # 注销必须等输出收口之后：add_bytes 在条目删除后是 no-op，先注销会
+            # 丢最后一截字节数。finish 幂等，异常路径同样落终态。
+            handle.try(&.finish(status.try(&.exit_code?), reason))
+            [stdout_io, stderr_io].each { |io| io.try(&.close) }
           end
-          # 读端在 EOF/被杀后自然收口；guard 防极端情况下挂住。
-          truncated = finished.receive || finished.receive
-          Result.new(CommandRunner.decode(stdout_io.to_slice),
-            CommandRunner.decode(stderr_io.to_slice), status.try(&.exit_code?), timed_out,
-            truncated, nil)
-        ensure
-          [stdout_io, stderr_io].each { |io| io.try(&.close) }
+        end
+
+        # 登记 command.exec 进程：source / command / cwd / owner_ref / 钳制后的
+        # 超时；pgid_or_job 在 POSIX 记进程组号（track_call_root 立组后 = pid），
+        # Windows 首版无 Job 句柄，留空——终止仍走 pid。
+        private def register_process(pid : Int32, line : String, dir : String,
+                                     limit : Int32, owner_ref : String?) : Platform::ProcessRegistry::Handle?
+          registry = @registry
+          return unless registry
+          group = {% if flag?(:windows) %}
+                    ""
+                  {% else %}
+                    pid.to_s
+                  {% end %}
+          registry.register("command.exec", pid, line, dir, owner_ref, limit, group)
+        rescue ex : Exception
+          # 登记失败不应让命令执行失败（治理面降级，执行面照常）。
+          Log.warn(exception: ex) { "process registry: command.exec registration failed (pid=#{pid})" }
+          nil
+        end
+
+        # terminate 把条目状态先置 terminating；登记者据此把终态原因写成
+        # terminated 而非 exited。
+        private def terminating?(handle : Platform::ProcessRegistry::Handle?) : Bool
+          return false unless handle
+          @registry.try(&.find(handle.id)).try(&.state) == "terminating"
         end
 
         # 到点先杀树再 terminate（直接 terminate 只杀组长，孙进程会逃逸）。
@@ -229,13 +293,18 @@ module Sebas
 
         # 两路输出各自 64 KiB 上限：超限后继续读空（否则子进程写满管道阻塞），
         # 只丢弃多余字节并置 truncated。
-        private def drain(io : IO, buffer : IO::Memory) : Bool
+        # bytes_out（#588）：按**实际读取**的字节累加，截断后继续计数——
+        # 登记表要回答「这次调用产出了多少」，不是「保留了多少」；只计数不留内容。
+        private def drain(io : IO, buffer : IO::Memory, handle_id : String? = nil) : Bool
           truncated = false
           chunk = Bytes.new(8192)
           begin
             loop do
               read = io.read(chunk)
               break if read.zero?
+              if id = handle_id
+                @registry.try(&.add_bytes(id, read.to_i64))
+              end
               remain = @max_output_bytes - buffer.size
               if read <= remain
                 buffer.write(chunk[0, read])

@@ -153,6 +153,22 @@ token 级规则放在 `Approvals::Center` 之外的新模块（如 `src/orchestr
 > 6 例；POSIX-only 的孙进程回收、symlink 逃逸、stdin 关闭用 `{% unless flag?(:windows) %}`
 > 包整个 `it`（在 `it` 内写 `pending` 会触发 spec 宏的「嵌套 it」错误）。
 
+> **实施注（M8.5-WP2 #588）**：`command.exec` 接入统一进程登记表（#587 落地）。
+> ① 接线点：`CommandRunner` 新增可选 `registry`（`nil` = 不登记，既有 spec 与独立使用零副作用；
+> `CommandTool` 传 `Platform::ProcessRegistry.shared`），spawn 成功并 `track_call_root` 之后登记，
+> `ensure` 里 `Handle#finish` 注销——先等两路输出收口再注销，否则最后一截 `bytes_out` 丢失。
+> ② 字段：`source="command.exec"`；`command` 与审批卡同源（argv 用 `Render.argv_line`，shell 用
+> `Render.shell_line`）；`cwd` 为三层校验后的实际目录；`owner_ref` 由调用方渲染为
+> `session:<key>/account:<id>`（platform 层只存不解释）；`timeout_ms` 取请求值与 `max_timeout_ms` 较小者；
+> `pgid_or_job` 在 POSIX 记进程组号（= pid），**Windows 首版无 Job 句柄留空**（终止仍按 pid）。
+> ③ `bytes_out`：按实际读取字节累加，**截断后继续计数**（登记表回答「产出了多少」，不是「保留了多少」），
+> 只计数不存内容；`add_bytes` 在条目注销后是 no-op，故注销顺序在输出收口之后。
+> ④ 终态原因：正常 `exited`、watchdog `timeout`、经 `processes.terminate` 的 `terminated`
+> （`terminate` 先把状态置 `terminating`，登记者据此区分）、登记后异常 `crashed`。
+> ⑤ 与既有治理共存：不替换 `track_call_root` / `kill_tree`，登记表只回答「谁在跑」。
+> ⑥ 语料库：`spec/tools/command_runner_registry_spec.cr` 6 例（字段与渲染同源、运行中可见、
+> 超时终态、terminate 等到退出确认、截断后 `bytes_out` 继续计数、spawn 失败不登记）。
+
 ## 8. 取消语义（Q3=A）
 
 保持协作式：`AgentRuntime` 的 steer 只在轮边界注入，不取消运行中的工具；`/stop` 的最小实现也不硬杀在途命令。

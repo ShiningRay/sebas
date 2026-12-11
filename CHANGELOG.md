@@ -14,6 +14,14 @@
   `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
   用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
 ### Added
+- **M8.5-WP2 command.exec 来源接入登记表（#588）**：`CommandRunner` 新增可选
+  `platform/process_registry` 注入（`CommandTool` 传 `shared`），spawn 成功并
+  `track_call_root` 后登记、`ensure` 里 `Handle#finish` 注销；`source="command.exec"`，
+  `command` 与审批卡同源渲染，`cwd` 为三层校验后的实际目录，`owner_ref` 由调用方渲染为
+  `session:<key>/account:<id>`，`timeout_ms` 取请求与 `max_timeout_ms` 较小者；
+  `bytes_out` 按实际读取累加（截断后继续计数，只计数不存内容）；终态原因区分
+  `exited`/`timeout`/`terminated`/`crashed`，`processes.terminate` 等到退出确认才落终态。
+  spec 6 例。(#588)
 - **M8.5-WP1 进程登记表与受控终止（#587）**：新增 `src/platform/process_registry.cr`（id `proc:<n>`
   单调不复用、运行表 + 最近 50 条已结束环形窗口、`finish` 幂等、`terminate` 五态返回、事件只携
   source/pid/state 不含输出）与 `src/admin/ipc/process_commands.cr` / `server.cr` 接线：
