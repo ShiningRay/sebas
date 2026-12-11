@@ -69,7 +69,7 @@ module Sebas
               "command_busy: #{gate.active}/#{gate.limit} commands already running (command.max_concurrent)")
           end
           begin
-            execute(command, shell, cwd, timeout_ms, argv)
+            execute(command, shell, cwd, timeout_ms, argv, ctx)
           ensure
             gate.release
           end
@@ -117,13 +117,18 @@ module Sebas
         end
 
         private def execute(command : String, shell : Bool, cwd : String?, timeout_ms : Int32?,
-                            argv : Array(String)) : ToolResult
+                            argv : Array(String), ctx : ToolContext) : ToolResult
+          # 登记表默认取进程内单例（M8.5-WP2 #588）：装配面统一接
+          # `Platform::ProcessRegistry.shared`，与插件/MCP 来源同表。
           runner = CommandRunner.new(@workspace_root, @config.max_timeout_ms,
-            @config.timeout_ms, @config.max_output_bytes)
+            @config.timeout_ms, @config.max_output_bytes, Platform::ProcessRegistry.shared)
+          # owner_ref 由调用方渲染（platform 层不解释）：会话键 + 账号，便于
+          # processes.list 定位「谁在跑」。
+          owner_ref = "session:#{ctx.session_key}/account:#{ctx.account_id}"
           result = if shell
-                     runner.run_shell(command, cwd, timeout_ms, @config.shell.kind)
+                     runner.run_shell(command, cwd, timeout_ms, @config.shell.kind, owner_ref)
                    else
-                     runner.run(command, argv, cwd, timeout_ms)
+                     runner.run(command, argv, cwd, timeout_ms, owner_ref)
                    end
           format_result(result, shell, command, argv)
         end
