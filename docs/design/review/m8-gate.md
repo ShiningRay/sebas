@@ -260,10 +260,26 @@ stdin 有界支持；`setpriv` 降权（本机无该二进制，未启用即 fai
 - 回归：`spec/tools/command_runner_spec.cr`、`spec/tools/command_tool_spec.cr`、
   `spec/platform/process_registry_spec.cr` 与新增 spec 同批 **31/31** 通过。
 
+## M8.5-WP3 插件 runner 来源接入登记表验收（#589）
+
+- 契约：Proposal #511 §Suggested approach 3（三个来源接入 · 插件行）；硬约束 2/3 见 #586。
+- 实现：`src/plugins/runner.cr`（`run_plugin` 在 `track_call_root`/Job 指派后登记，`source` 形如
+  `plugin:<id>`，`command` 为 `spawn_command` 合成后的命令行，`cwd` 取 runner 当前目录，`timeout_ms`
+  取本次调用预算，`owner_ref` 恒 null；`exchange_frames` 读帧循环累加 `bytes_out`，`ensure` 按
+  `terminating/timeout/terminated/exited/crashed` 写终态并注销）、`src/platform/process_registry.cr`
+  （`Finished` 增 `bytes_out`，`process.exited` 事件带 `bytes_out`）。
+- 证据：`crystal spec spec/plugins/runner_registry_spec.cr` **5/5**——正常返回字段可见（source/owner=null/
+  command 含合成程序名）且 `bytes_out > 0`、超时 `timeout`、崩溃 `crashed`、协议违规 `terminated`、
+  并发两调用各自 id 独立且全部终态后表清空。
+- 回归：`spec/plugins/`（139 examples，含 runner 全套）与 `spec/platform/process_registry_spec.cr` 全绿；
+  既有 NDJSON 帧格式零改动。
+- 未实测：Windows Job 句柄只以 `job:0x<addr>` 不透明串登记（未在 Windows 真机跑配对断言，
+  以 CI windows spec 为准）；`owner_ref` 恒 null 是首版口径（`Dispatch` 签名未透传 session）。
+
 ## 未实测（诚实记录）
 
-- **进程域真实生产者只接了一个**：`command.exec` 已接（#588）；插件来源（#589）、MCP stdio 来源（#589）、
-  TUI（#590）与 HTTP 镜像（#591）仍未接。
+- **进程域真实生产者已接两个**：`command.exec`（#588）与插件 runner（#589）；MCP stdio 来源（#590）、
+  TUI（#591）与 HTTP 镜像（#592）仍未接。
 - **Windows 无 Job 句柄**：`command.exec` 的 `pgid_or_job` 在 Windows 留空，终止按 pid 走
   `TerminateProcess`；Job Object 承载的树终止仍只在插件宿主路径。
 

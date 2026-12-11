@@ -3,6 +3,7 @@ require "json"
 require "atomic"
 require "../log"
 require "../platform/process_tree"
+require "../platform/process_registry"
 require "./manifest"
 require "./multi_file"
 require "./protocol"
@@ -116,7 +117,8 @@ module Sebas
       getter context_capability_handler : (LoadedPlugin, String, JSON::Any, JSON::Any, String? -> JSON::Any)?
 
       def initialize(@interpreter : Array(String), @global_timeout_ms : Int64 = 10_000i64,
-                     @limits : ResourceLimits? = nil)
+                     @limits : ResourceLimits? = nil,
+                     @registry : Platform::ProcessRegistry? = Platform::ProcessRegistry.shared)
       end
 
       def call(plugin : LoadedPlugin, request : Protocol::Request,
@@ -186,6 +188,8 @@ module Sebas
         command = interpreter.first?
         raise RunnerError.new("interpreter command is empty") unless command
         command, args = spawn_command(program_path)
+        # 展示用命令行（登记表只存元数据）：合成后的真实命令，非转义精确的 shell 串。
+        display = ([command] + args).join(' ')
         process = Process.new(command, args,
           input: Process::Redirect::Pipe,
           output: Process::Redirect::Pipe,
@@ -218,6 +222,9 @@ module Sebas
             process.terminate(graceful: false) rescue nil
             raise RunnerError.new("job object assign failed (pid=#{process.pid}); plugin process recycled")
           end
+          # 登记在 Job 指派生效之后：句柄经登记表只暴露不透明字符串。
+          registry_handle = register_plugin(plugin, process.pid.to_i32, display,
+            timeout_ms_for(plugin), "job:0x#{handle.job.address.to_s(16)}")
           # 终态（含 watchdog 超时后的 process.terminate）统一由本 ensure 的
           # JobHandle 收口：恰好一次终止+关闭，双重调用幂等。Job 指派已生效，
           # TerminateJobObject 覆盖全部后代（含脱离 pgrep 视野的）。
@@ -226,15 +233,43 @@ module Sebas
               compose_ms: compose_ms, spawn_started: spawn_started,
               lib_file_count: lib_file_count, program_bytes: program_bytes,
               approved_capabilities: approved_capabilities,
+              registry_handle: registry_handle,
               job_terminate: -> { handle.terminate_and_close_once?; true })
           ensure
             handle.terminate_and_close_once? # 终态统一收口：恰好一次终止+关闭
           end
         {% end %}
+        # POSIX：track_call_root 已立组，pgid 即 pid。
+        registry_handle = register_plugin(plugin, process.pid.to_i32, display,
+          timeout_ms_for(plugin), process.pid.to_i32.to_s)
         exchange_frames(process, plugin, request, started,
           compose_ms: compose_ms, spawn_started: spawn_started,
           lib_file_count: lib_file_count, program_bytes: program_bytes,
-          approved_capabilities: approved_capabilities)
+          approved_capabilities: approved_capabilities,
+          registry_handle: registry_handle)
+      end
+
+      # 登记活跃插件调用（M8.5-WP3 #589）：source 形如 plugin:<id>，owner 恒 null
+      # （Runner#call 签名无 session，Dispatch 是工具面与生命周期动作共用入口）。
+      # 登记失败不打断插件调用（治理面降级，执行面照常），终态由 exchange_frames
+      # 的 ensure 经 Handle#finish 收口。
+      private def register_plugin(plugin : LoadedPlugin, pid : Int32, command : String,
+                                  limit_ms : Int64,
+                                  pgid_or_job : String) : Platform::ProcessRegistry::Handle?
+        registry = @registry
+        return unless registry
+        clamped = limit_ms.clamp(0_i64, Int32::MAX.to_i64).to_i32
+        registry.register("plugin:#{plugin.manifest.id}", pid, command, Dir.current,
+          nil, clamped, pgid_or_job)
+      rescue ex : ::Exception
+        Log.warn(exception: ex) { "process registry: plugin registration failed (pid=#{pid})" }
+        nil
+      end
+
+      # terminate 先把条目置 terminating；登记者据此写 terminated 而非 timeout。
+      private def terminating?(handle : Platform::ProcessRegistry::Handle?) : Bool
+        return false unless handle
+        @registry.try(&.find(handle.id)).try(&.state) == "terminating"
       end
 
       # spawn 命令合成：limits 存在时 POSIX 以 ulimit 包装（-v 虚存 KB /
@@ -290,8 +325,13 @@ module Sebas
                                   compose_ms : Float64, spawn_started : Time::Instant,
                                   lib_file_count : Int32, program_bytes : Int32,
                                   approved_capabilities : Array(String)? = nil,
-                                  job_terminate : Proc(Bool)? = nil) : CallOutcome
+                                  job_terminate : Proc(Bool)? = nil,
+                                  registry_handle : Platform::ProcessRegistry::Handle? = nil) : CallOutcome
         duration = -> { (Time.instant - started).total_milliseconds.to_i64 }
+        # 提前声明：ensure 的终态收口要读，异常早退路径也必须可见。
+        violation : {String, String}? = nil
+        result_frame : Protocol::ResultFrame? = nil
+        timed_out = Atomic(Bool).new(false)
         diagnostics = StderrDrainer.new(process.error)
         diagnostics.drain
 
@@ -302,7 +342,6 @@ module Sebas
         spawn_ms = (request_sent_at - spawn_started).total_milliseconds
 
         finished = Channel(Nil).new(1) # 带缓冲：watchdog 走 timeout 分支后 send 不阻塞
-        timed_out = Atomic(Bool).new(false)
         timeout_ms = timeout_ms_for(plugin)
         spawn(name: "plugin-call-watchdog") do
           select
@@ -323,11 +362,9 @@ module Sebas
           end
         end
 
-        violation : {String, String}? = nil
         registered_seen = false
         registered_at : Time::Instant? = nil
         result_at : Time::Instant? = nil
-        result_frame : Protocol::ResultFrame? = nil
         capability_calls = 0
         capability_rtt_ms = 0.0
         stdout_total = 0
@@ -337,6 +374,10 @@ module Sebas
             break unless line
             line = line.chomp
             stdout_total += line.bytesize
+            # 只计数、不留内容（M8.5-WP3）：不含行尾换行符。
+            if registry_handle
+              @registry.try(&.add_bytes(registry_handle.id, line.bytesize.to_i64))
+            end
             if stdout_total > Protocol::MAX_STDOUT_TOTAL
               violation = {"output_overflow", "stdout exceeds #{Protocol::MAX_STDOUT_TOTAL} bytes"}
               break
@@ -432,6 +473,22 @@ module Sebas
         return result_outcome(result_frame, duration.call, metrics) if result_frame
         crash_outcome(exit_code, duration.call, stderr_tail, metrics)
       ensure
+        # 终态收口（M8.5-WP3）：四条路径（正常返回/超时/协议违规/崩溃）都在
+        # 此写终态；terminate 标记优先于超时，幂等由 Handle#finish 保证。
+        if registry_handle
+          reason = if terminating?(registry_handle)
+                     "terminated"
+                   elsif timed_out.try(&.get)
+                     "timeout"
+                   elsif violation
+                     "terminated"
+                   elsif result_frame
+                     "exited"
+                   else
+                     "crashed"
+                   end
+          registry_handle.finish(exit_code, reason)
+        end
         # 兜底资源回收：正常路径已在主循环后收尾；异常路径就地关闭并 kill
         process.input.close rescue nil
         process.output.close rescue nil

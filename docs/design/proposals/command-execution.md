@@ -169,6 +169,16 @@ token 级规则放在 `Approvals::Center` 之外的新模块（如 `src/orchestr
 > ⑥ 语料库：`spec/tools/command_runner_registry_spec.cr` 6 例（字段与渲染同源、运行中可见、
 > 超时终态、terminate 等到退出确认、截断后 `bytes_out` 继续计数、spawn 失败不登记）。
 
+> **实施注（M8.5-WP3 #589）**：插件 runner 接入统一进程登记表（#587 落地）。`src/plugins/runner.cr`
+> 在 `run_plugin` 的 `track_call_root`（POSIX）或调用级 Job 指派（Windows）之后登记，`source` 为
+> `plugin:<manifest.id>`，`command` 取 `spawn_command` 合成后的实际命令行，`cwd` 取 runner 当前目录，
+> `timeout_ms` 取本次调用预算，`owner_ref` **恒 null**（`Runner#call` 无 session 身份，`Dispatch` 是
+> 工具面与生命周期动作共用入口，首版不改签名）；`exchange_frames` 的读帧循环累加 `bytes_out`
+> （只计数、不留内容），`ensure` 经 `Handle#finish` 按 `terminating → terminated` / `timeout` /
+> `terminated`（协议违规）/ `exited` / `crashed` 写终态并注销。`Finished` 增 `bytes_out` 字段，
+> `process.exited` 事件同步携带。spec `spec/plugins/runner_registry_spec.cr` 5 例覆盖四条退出路径
+> 与并发独立登记。
+
 ## 8. 取消语义（Q3=A）
 
 保持协作式：`AgentRuntime` 的 steer 只在轮边界注入，不取消运行中的工具；`/stop` 的最小实现也不硬杀在途命令。
