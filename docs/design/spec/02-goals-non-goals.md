@@ -6,7 +6,9 @@
 
 ### 2.1 目标（本期设计范围）
 
-1. **多账号**：email / 企业微信（WeCom）/ 飞书（Feishu）/ Lark 三类渠道，每类支持 N 账号并存、互不串扰；接收侧优先长连接形态（免公网）。
+1. **多账号**：email / 企业微信（WeCom）/ 飞书（Feishu）/ Lark / Slack 五类产品面——
+   对应 `channel_type` 四种（Feishu 归 `lark` 的 platform，Slack 用 `app_token + bot_token` 命名凭据集）；
+   每类支持 N 账号并存、互不串扰；接收侧优先长连接形态（免公网）。
 2. **可编排**：用户以声明式 DSL 定义「触发→条件→动作」自动化；触发源覆盖 cron、消息事件、外部 webhook；动作可发消息、调工具、派 subagent、请求人工审批。
 3. **多 agent**：平台内可定义多个 agent（大脑），经 binding 路由到不同账号/会话；agent 间可互发消息（带防环）；subagent 并行执行（带并发上限）。
 4. **持久与恢复**：进程崩溃后从中断处精确续跑；发消息类副作用不因恢复而重复。

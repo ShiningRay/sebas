@@ -47,6 +47,8 @@
 >
 > 影响：三 Tab 同屏最小可用宽度 48 列；M7 扩为 31 包 / 39.5–64.5 pd，v0.5.0 发版须等 M7.8 六包一并验收。契约见 [tui-conversational-console.md](../proposals/tui-conversational-console.md)，证据见 [m7-gate.md](../review/m7-gate.md)。
 >
+> **2026-12-12 调整（M8.0-WP1 终审 #139）**：M8 渠道清单终审——产品面 5 类（email / WeCom / Feishu / Lark / Slack），`channel_type` 4 种（Feishu 归 `lark` 的 platform）；Slack 接入方案定稿于 [spec/05](05-multi-account.md) §5.7（Telegram 顺延 §5.8，仍属 M3 轨）。M5–M7 行欠账已于 2026-11-27 补齐，本期无新增欠账；M8 行范围与验收维持 2026-11-26 口径。
+>
 > **2026-12-02 调整**：M6 追加 M6.7 分身生命周期归档与只读界面（#403，4 包 2.5–5 pd，期子卡 #409）。Join 完成即归档，`sessions.list` 默认只返回 active/dormant，已 GC 归档会话经 `archived_path` 全量回放，TUI 左栏三分区且归档会话只读。契约见 [fork-join-lifecycle.md](../proposals/fork-join-lifecycle.md)，WBS 见 [m6-fork-join-lifecycle.md](../plan/wbs/m6-fork-join-lifecycle.md)。
 >
 > **2026-12-04 调整**：M6 追加 M6.8 日历适配器测试分层（#522，3 包 2–4.5 pd，期子卡 #527）。CalDAV 补进程内假服务 + 真实传输集成 spec（L3），Google/Graph 补 fixture 外置与请求形状基线（L2），分层口径落契约 §10 与 m6-gate；`experimental_unverified` 与真机门禁不变，v0.4.0 tag 由 M6-W14 移至 M6-W16。契约见 [calendar-test-layering.md](../proposals/calendar-test-layering.md)，WBS 见 [m6-calendar-test-layering.md](../plan/wbs/m6-calendar-test-layering.md)。
