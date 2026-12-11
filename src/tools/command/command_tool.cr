@@ -1,5 +1,6 @@
 require "./runner"
 require "./render"
+require "./concurrency_gate"
 require "../registry"
 require "../../orchestration/approvals/command_rules"
 require "../../platform/config/schema"
@@ -61,7 +62,17 @@ module Sebas
           cwd = args["cwd"]?.try(&.as_s?)
           timeout_ms = args["timeout_ms"]?.try(&.as_i?)
           argv = args["args"]?.try(&.as_a?).try(&.compact_map(&.as_s?)) || [] of String
-          execute(command, shell, cwd, timeout_ms, argv)
+          # 并发闸（§12-2）：超限立即拒绝，不排队。占槽与归还夹住整段执行。
+          gate = concurrency_gate
+          unless gate.try_acquire
+            return ToolResult.error(
+              "command_busy: #{gate.active}/#{gate.limit} commands already running (command.max_concurrent)")
+          end
+          begin
+            execute(command, shell, cwd, timeout_ms, argv)
+          ensure
+            gate.release
+          end
         rescue error : CwdError
           ToolResult.error("invalid cwd: #{error.message}")
         rescue error : SpawnError
@@ -89,6 +100,20 @@ module Sebas
             return "command not allowed: #{command}"
           end
           nil
+        end
+
+        # 并发闸（§12-2）：进程级单闸，按配置 `max_concurrent` 创建；上限热更
+        # 时换新闸，旧闸计数由在途调用的 ensure 归还，不跨闸混算。
+        @@gate : ConcurrencyGate? = nil
+        @@gate_limit : Int32 = 0
+
+        private def concurrency_gate : ConcurrencyGate
+          if (gate = @@gate) && @@gate_limit == @config.max_concurrent
+            gate
+          else
+            @@gate_limit = @config.max_concurrent
+            @@gate = ConcurrencyGate.new(@config.max_concurrent)
+          end
         end
 
         private def execute(command : String, shell : Bool, cwd : String?, timeout_ms : Int32?,

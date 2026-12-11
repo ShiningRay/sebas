@@ -67,7 +67,7 @@ module Sebas
       class ShellConfig
         include YAML::Serializable
         getter? enabled : Bool = false
-        getter kind : String = "bash"
+        getter kind : String = "auto"
 
         def initialize
         end

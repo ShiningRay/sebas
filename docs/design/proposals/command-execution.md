@@ -48,7 +48,7 @@ Sebas 当前没有任何执行外部命令的能力，agent 无法完成跑测�
 - `shell: true` 需要 `command.shell.enabled: true` 二次开关才生效；只开 `command.enabled` 不放开 shell。未开时该参数返回 `shell_disabled` 错误，不降级为 argv 解释。
 - argv 形态下 `command` 必须是单个可执行文件名或路径，不含空格；`args` 为数组。宿主不把任何用户输入拼进 shell 字符串。
 - shell 形态是显式二阶能力：平台差异（引号、编码、内置命令、退出码语义）在文档与审批卡中标明。
-- Windows 的默认 shell kind 由 WP3 落地时以实测确定并写入配置默认值；`cmd.exe` 与 PowerShell 都必须给可运行的 spec，不允许只支持其中一种而不说明。编码按 UTF-8 解码，非法序列替换，退出码取 shell 返回码。
+- Windows 的默认 shell kind 已定为 `cmd.exe`（缺省 `kind: auto`，见 §12-1）；PowerShell 经显式 `pwsh` / `powershell` 可选，二者都必须有可运行的 spec。两平台都在脚本前注入 UTF-8 会话前缀，输出按 UTF-8 解码、非法序列替换，退出码取 shell 返回码。
 
 ## 5. 配置形状
 
@@ -64,10 +64,10 @@ command:
   timeout_ms: 60000
   max_timeout_ms: 300000
   max_output_bytes: 65536        # 64 KiB（Q6=A）
-  max_concurrent: 1
+  max_concurrent: 2            # 同进程在途命令上限；超限立即拒绝（§12-2）
   shell:
     enabled: false               # 默认关闭
-    kind: auto                   # auto | sh | cmd | powershell
+    kind: auto                   # auto | bash | sh | cmd | pwsh | powershell
 
 approval:
   mode: manual                   # manual | smart | off
@@ -192,13 +192,28 @@ M8.3 的 stdio Client 会 spawn MCP server 进程，但那是运维配置的 arg
 | 退出码非零 | `ok: true` + `exit_code`，不是工具错误 |
 | 输出超限 | 截断 + `truncated: true` |
 
-## 12. 待实现裁决（不阻塞设计接受）
+## 12. 实现裁决（M8.4-WP4 #499 定稿，2026-12-11）
 
-以下三项随 M8.4 工作包落地时由实测确定，结论回写本文：
+以下三项随 M8.4 落地实测确定，结论回写如下。
 
-1. Windows 默认 shell kind 取 `cmd.exe` 还是 PowerShell，以及控制台代码页与 UTF-8 解码的兼容策略。
-2. `max_concurrent` 超限是排队还是立即拒绝；与 `Agents::Reception` 的并发语义是否需要对齐。
-3. 主对话路径 ledger 装配的最小改动面：是每轮新建还是每会话复用一个 `EffectsLedger`。
+1. **Windows 默认 shell kind 取 `cmd.exe`，`auto` 是缺省值。** `command.shell.kind` 缺省
+   `auto`：POSIX 落 `/bin/sh -c`，Windows 落 `cmd.exe /c`（系统自带、无 profile、启动开销
+   小于 PowerShell）。显式 `pwsh` / `powershell` 走
+   `powershell.exe -NoProfile -NonInteractive -Command`；`bash` / `sh` 在 POSIX 与 `auto`
+   同口径。编码策略：shell 脚本前注入 UTF-8 会话前缀（cmd 为 `chcp 65001 >NUL &`，
+   PowerShell 为 `[Console]::OutputEncoding=[Text.Encoding]::UTF8;`），输出统一按 UTF-8
+   解码、非法序列替换为 U+FFFD（`CommandRunner.decode`）——截断或非 UTF-8 字节不会让工具
+   抛异常。实测：Windows 11 中文（默认代码页 936）下 `echo 中文-utf8` 往返不乱码；
+   PowerShell 5.1 通过；PowerShell 7（`pwsh`）本机未安装，登记为未实测，配置词表保留别名。
+2. **`max_concurrent` 超限立即拒绝，不排队。** 命令总在 L3 人工审批之后同步执行，排队会把
+   等槽时间混进 `timeout_ms` 语义，也掩盖「忙」这一可重试信号；`gateway_fork` 的并发闸同为
+   「超限整体拒绝」，两者一致。实现为进程级 `ConcurrencyGate`（`Atomic(Int32)` CAS 计数），
+   超限返回 `command_busy: n/m`，不产生审批、不 spawn 进程；`max_concurrent` 热更时换新闸。
+   与 Reception 无需对齐：reception 管会话 turn 的并发，命令闸管同进程在途子进程数，更窄。
+3. **主对话路径 ledger 每 turn 新建、轮内跨工具往返累积。** `AgentRuntime#run_rounds` 进
+   工具循环前 `ledger = Tools::EffectsLedger.new`，同一 turn 的多轮调用共享一份，每次工具
+   执行后 `persist_turn_effects` 写回任务 `effects` 列（与 fork 成员同口径）；下一 turn 换
+   新台账。理由：凭证与命令记录要能按 turn 审计，跨会话复用会混入无关条目。
 
 ## 13. 验收口径
 
@@ -209,5 +224,18 @@ M8.3 的 stdio Client 会 spawn MCP server 进程，但那是运维配置的 arg
 - cwd 三类越界（`..`、绝对路径、symlink）全部拒绝。
 - 三平台编译；mruby 插件与既有工具面零回归。
 - `check_docs.rb` FAIL=0，`verify docs` 0 blocker。
+
+实现注（M8.4-WP4 #499，三平台证据见 `docs/design/review/m8-gate.md` 的 M8.4-WP4 表）：
+
+- 三平台：ubuntu 24.04（容器 `crystallang/crystal:1.22.1`）、macOS（CI `spec / macos-latest`）、
+  Windows 11（本机，中文区域）编译与 spec 均通过；argv / shell 各有一条成功路径，`rm -rf .`
+  与 `rm -rf /` 在两边都被 hardline 拒绝，`rm -rf ./build` 放行。
+- 超时杀树：POSIX 用「子进程再 spawn 孙进程 + 唯一标记」fixture，`pgrep` 轮询 3s 内无幸存者
+  （`spec/tools/command_runner_spec.cr`）；Windows 走调用级 Job Object，`ping -n 10` 在
+  400ms 超时下返回 `exit_code: 1` + `flags: timed_out`。
+- 并发：`spec/tools/command_e2e_spec.cr` 锁「到上限即拒、释放后复用」；`command_busy`
+  在真机探针里未触发（单会话串行），登记为未实测的负载场景。
+- 编码：`CommandRunner.decode` 的替换语义有单测；`chcp 65001` 前缀在中文 Windows 上
+  往返实测通过。
 
 实现注（M8.4-WP1 #496）：hardline 现由 `src/orchestration/approvals/command_rules.cr` 前置于 `Approvals::Center`，`CommandRules.evaluate(argv)` 与 `evaluate_shell(text)` 是纯函数（不启动进程）。argv 与 shell 两种形态同口径；短选项合并（`-fr`）与长选项（`--recursive --force`）等价命中；`rm -rf ./build` 放行、`rm -rf .` 与 `rm -rf /` 拒绝；未知选项、引号不闭合、尾随转义、空 token 一律 fail-closed。spec：`spec/orchestration/command_rules_spec.cr` 与 `spec/platform/config/command_config_spec.cr`。

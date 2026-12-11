@@ -34,6 +34,11 @@ module Sebas
         # ——用户能调的只有超时（仍受 max_timeout_ms 钳制）。
         MEMORY_LIMIT_KB = 2_097_152
         CPU_SECONDS     =        60
+        # Windows UTF-8 会话前缀（§12-1）：cmd 的代码页默认跟随系统区域（中文
+        # Windows 是 936/GBK），不切 65001 时输出按 UTF-8 解会乱码；PowerShell
+        # 用 `[Console]::OutputEncoding` 固定管道编码。
+        CMD_UTF8_PREFIX  = "chcp 65001 >NUL & "
+        PWSH_UTF8_PREFIX = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
 
         def initialize(@workspace_root : String,
                        @max_timeout_ms : Int32 = 600_000,
@@ -105,19 +110,39 @@ module Sebas
         end
 
         # shell 形态：显式二阶能力，仅由 command.shell.enabled 打开后可达。
+        #
+        # kind 口径（§12-1 裁决）：`auto` 是缺省值——POSIX 落 `/bin/sh -c`，
+        # Windows 落 `cmd.exe /c`（系统必带、无 profile、启动最快）；显式
+        # `pwsh` / `powershell` 才走 Windows PowerShell，`bash` / `sh` 在
+        # POSIX 与 `auto` 同口径。两平台都在脚本前注入 UTF-8 会话前缀，
+        # 输出按 UTF-8 解码、非法序列替换（见 `decode`）。
         def run_shell(script : String, cwd : String? = nil, timeout_ms : Int32? = nil,
-                      kind : String = "bash") : Result
+                      kind : String = "auto") : Result
           raise SpawnError.new("script must not be empty") if script.empty?
           {% if flag?(:windows) %}
-            if kind == "powershell"
+            case normalize_shell_kind(kind)
+            when "pwsh", "powershell"
               execute("powershell.exe",
-                ["-NoProfile", "-NonInteractive", "-Command", script], cwd, timeout_ms)
+                ["-NoProfile", "-NonInteractive", "-Command", PWSH_UTF8_PREFIX + script],
+                cwd, timeout_ms)
             else
-              execute("cmd.exe", ["/c", script], cwd, timeout_ms)
+              execute("cmd.exe", ["/c", CMD_UTF8_PREFIX + script], cwd, timeout_ms)
             end
           {% else %}
+            # POSIX 一律 `/bin/sh`：`bash` 与 `sh` 都归到这里，不另起 bash 依赖。
             execute("/bin/sh", ["-c", posix_wrapper(script)], cwd, timeout_ms)
           {% end %}
+        end
+
+        # 配置词表 `auto|bash|sh|cmd|pwsh|powershell` 归一（大小写不敏感）。
+        def normalize_shell_kind(kind : String) : String
+          kind.strip.downcase
+        end
+
+        # stdout/stderr 解码（§12-1）：按 UTF-8 解，非法序列替换为 U+FFFD，
+        # 不抛异常——截断或非 UTF-8 子进程输出不应让工具崩。
+        def self.decode(bytes : Bytes) : String
+          String.new(bytes).scrub
         end
 
         private def posix_wrapper(script : String) : String
@@ -160,7 +185,8 @@ module Sebas
           end
           # 读端在 EOF/被杀后自然收口；guard 防极端情况下挂住。
           truncated = finished.receive || finished.receive
-          Result.new(stdout_io.to_s, stderr_io.to_s, status.try(&.exit_code?), timed_out,
+          Result.new(CommandRunner.decode(stdout_io.to_slice),
+            CommandRunner.decode(stderr_io.to_slice), status.try(&.exit_code?), timed_out,
             truncated, nil)
         ensure
           [stdout_io, stderr_io].each { |io| io.try(&.close) }

@@ -57,6 +57,8 @@ M8.4 交付 `command.exec`：把一次工具调用映射为一个受控的本机
 - 依赖：M8.4-WP3。
 - 验收：三平台编译与 spec 通过；argv 与 shell 各有一条成功路径与一条 hardline 拒绝路径；`rm -rf ./build` 与 `rm -rf .` 真机对照；超时杀树有孙进程回收证据；§12 三项结论已回写且无「未实测」冒充通过；调度四条、verify docs、check_docs 全绿。
 - 风险：Windows 控制台编码是最可能返工点，必须在 WP4 前拿到实测结论；不能靠「Linux 通过」代替三平台结论。
+- 状态：**已交付**（#499）。三平台矩阵与命令路径证据见 [m8-gate.md](../../review/m8-gate.md)「M8.4-WP4」；
+  §12 三项已裁决并回写 `command-execution.md`；`examples/config.example.yaml` 与 README 用户文档同步。
 
 ## 4. DAG
 

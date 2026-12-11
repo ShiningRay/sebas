@@ -219,6 +219,25 @@ backoff. Set `agents.<name>.fallbacks` for ordered same-provider or cross-provid
 fallback. Authentication and request errors fail immediately. Fallback never replays the
 tool loop or changes the configured primary model. See design §4.2.1 for the error matrix.
 
+### Local command execution (`command.exec`)
+
+M8.4 adds a single-tool bridge to a local process. It is **off by default** (`command.enabled`),
+must be allowlisted per agent through `tools.allow`, and every call is an L3 approval —
+`manual`/`smart` both ask a human, unattended paths deny. argv mode and shell mode are separate
+switches; `command.shell.kind: auto` runs `/bin/sh -c` on POSIX and `cmd.exe /c` on Windows,
+with UTF-8 output decoding (invalid bytes replace with U+FFFD).
+
+- **Not a sandbox.** The tool does not restrict egress; run the gateway in a container or a
+  separate network namespace when a command must be network-isolated. `allowed_commands` is an
+  exact-token allowlist plus a token-level hardline (destructive `rm -rf` on critical roots),
+  and unparsable command strings fail closed.
+- **No interactive programs.** stdin is empty and there is no PTY; programs that prompt hang
+  until `timeout_ms` and are killed (process tree, including grandchildren).
+- **Output is bounded.** stdout/stderr are truncated at `max_output_bytes` (64 KiB default) and
+  never spilled to disk; long output therefore loses the tail.
+- `max_concurrent` (default 2) rejects immediately rather than queueing; the rejection surfaces
+  as `command_busy` with no approval request.
+
 ## Architecture
 
 ```

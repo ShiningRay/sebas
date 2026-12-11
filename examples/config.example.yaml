@@ -100,3 +100,27 @@ web:
     ttl_minutes: 15
     max_entries: 256
     max_total_bytes: 33554432
+
+# 本地命令执行（M8.4 #493，契约 command-execution.md）：默认全关，关闭时不注册 command.exec。
+# 打开后每次调用仍须 L3 人工审批；allowed_commands 精确白名单 + token 级 hardline 双闸，
+# 解析不了的命令串 fail-closed。不支持交互式程序（stdin 置空），没有 PTY。
+# 网络：本工具不是沙箱，不限制出网；需要断网隔离时请把 gateway 跑在独立容器/网络命名空间。
+command:
+  enabled: false                      # 总开关；为真才注册 command.exec
+  shell:
+    enabled: false                    # shell 模式二次开关（argv 模式只需 enabled）
+    kind: auto                        # auto | bash | sh | cmd | pwsh | powershell
+  workspace_root: "."                 # argv.cwd 的根；默认进程工作目录
+  allowed_roots: []                   # 额外放行的 cwd 根（仍走 real_path 三层校验）
+  env_allowlist: []                   # 子进程只继承这些环境变量；空 = 只留最小集
+  timeout_ms: 30000                   # 默认超时；上限 max_timeout_ms
+  max_timeout_ms: 600000
+  max_output_bytes: 65536             # stdout/stderr 各自截断，不落盘
+  allowed_commands: []                # 精确白名单，如 ["git", "rg"]；空 = 全部拒绝
+  max_concurrent: 2                   # 同进程在途命令上限；超限立即拒绝（§12-2）
+
+# 工具审批（M8.4 #496）：manual 逐次问人、smart 只问高风险、off 不问。
+# 命令工具声明 Irreversible，manual/smart 下都要人放行；无人值守路径一律 deny。
+approval:
+  mode: manual                        # manual | smart | off
+  timeout_seconds: 300                # 等待审批的上限，超时按拒绝处理

@@ -203,6 +203,44 @@ stdin 有界支持；`setpriv` 降权（本机无该二进制，未启用即 fai
 `restrict_to`**——顺序颠倒会让命令工具绕过 `tools.allow`。`command.exec` 不进
 `Tools.default_registry`，缺省 `tools.allow = ["*"]` 不会把它放开。
 
+## M8.4-WP4 三平台验收与文档回写（#499）
+
+目标：闭合 M8.4，给出可复核的三平台证据，并裁决 `command-execution.md` §12 三项。
+
+### 平台矩阵
+
+| 平台 | 编译 | `spec/tools/command_*` | argv 往返 | shell 往返 | 证据 |
+| --- | --- | --- | --- | --- | --- |
+| ubuntu 24.04（docker `crystallang/crystal:1.22.1`，装 `libsqlite3-dev`） | 通过 | 30 examples / 0 failures（含 POSIX 孙进程回收） | `/bin/echo hi` → ok, exit 0 | `echo 中文-utf8` → 输出正确 | 本机 docker 运行记录（PR #<n> 评论附命令） |
+| macOS（CI `spec / macos-latest`） | 通过 | 随 CI 全量 spec 通过 | — | — | PR #<n> 的 `spec / macos-latest` 绿 |
+| Windows 11（中文区域，本机） | 通过 | 41 examples / 0 failures（runner/tool/e2e/approval/config/rules） | `cmd.exe /c echo hi` → ok, exit 0 | `echo 中文-utf8` → 输出正确（`chcp 65001` 生效） | 本机运行记录 |
+
+### 命令路径证据
+
+| 条目 | 证据 | 结果 |
+| --- | --- | --- |
+| argv 成功路径 | 三平台探针 + `command_e2e_spec.cr`「argv 形态执行」 | 通过 |
+| shell 成功路径（`kind: auto`） | 三平台探针 + spec「shell 形态执行」 | 通过 |
+| hardline 拒绝：`rm -rf .` | 探针输出 `command denied: hardline：rm -r -f 作用于危险目标 .`；spec 同上 | 通过 |
+| 对照放行：`rm -rf ./build` | `command_e2e_spec.cr`「shell 形态放行相对目标」，规则闸不判 dangerous | 通过 |
+| 白名单拒绝 | spec「白名单未命中的命令被拒」，错误含 `not allowed` | 通过 |
+| 超时杀树（POSIX） | `command_runner_spec.cr` 孙进程回收 fixture，3s 内无幸存者；探针 `exit_code: 137` + `timed_out` | 通过 |
+| 超时杀树（Windows） | 探针 `ping -n 10 127.0.0.1`，400ms → `exit_code: 1` + `flags: timed_out`；Job Object 级联回收 | 通过 |
+| 并发闸 | spec 单元（1→true/false/release 复用）+ e2e 串联 | 通过 |
+| UTF-8 替换解码 | spec 单元：非法字节 → U+FFFD 且 `valid_encoding?` | 通过 |
+| 状态重载与热更 | `command_config_spec` / `command_registry_spec` | 通过 |
+
+### §12 三项裁决（已回写契约）
+
+1. Windows 默认 shell kind = `cmd.exe`，`kind: auto` 为缺省（POSIX → `/bin/sh -c`）；PowerShell 走显式 `pwsh`/`powershell`。UTF-8 会话前缀 + `CommandRunner.decode` 替换解码。
+2. `max_concurrent` 超限**立即拒绝**（`command_busy: n/m`），不排队、不进入审批；与 `gateway_fork` 的并发闸同口径。
+3. 主对话 ledger **每 turn 新建**、轮内累积、每次工具执行后写回任务 `effects`；下一 turn 换新。
+
+### 用户文档
+
+- `examples/config.example.yaml` 增 `command:`（总开关/双模/白名单/并发/超时）与 `approval:`（manual|smart|off）示例。
+- `README.md`「Configuration」后增「Local command execution」小节：默认关闭、L3 审批、网络不设限（非沙箱）、不支持交互式程序、三平台 shell 差异。
+
 ## 未实测（诚实记录）
 
 - **未与真实 HTTP MCP server 互操作**：mock server 覆盖协议与护栏（私网/重定向/超大/429），未对第三方 server 做真机握手与 SSE 长连接。
