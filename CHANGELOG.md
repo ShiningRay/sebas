@@ -1,5 +1,6 @@
 # Changelog
 
+- **M8.4-WP1 #496 命令执行配置面与 hardline 双闸**：新增顶层 `command:`（默认关闭）与 `approval:`（`manual|smart|off`）配置块、加载期严格校验（`deny` 不再是合法 mode）；新增 `CommandRules` 纯函数模块做 argv/shell 同口径归一化与 token 级 hardline（`-fr`、`--recursive --force` 等价命中，解析失败 fail-closed）。spec 14 例。
 本文件记录本项目的显著变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 

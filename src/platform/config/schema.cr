@@ -34,10 +34,51 @@ module Sebas
         # web 面（M7.6-WP1 #481）：值对象定义在 src/tools/web/config.cr，
         # 本处只挂引用——工具面不得反向依赖平台配置层。
         getter web : ::Sebas::Tools::Web::Config = ::Sebas::Tools::Web::Config.new
+        # 命令执行配置面（M8.4-WP1 #496）：默认关闭，先于任何进程启动代码生效。
+        getter command : CommandConfig = CommandConfig.new
+        # 审批配置（M8.4-WP1 #496）：mode 仅 manual | smart | off；"deny" 不再合法。
+        getter approval : ApprovalConfig = ApprovalConfig.new
         # 日历写目标（M7 #645）：只声明「往哪写」，读适配器口径仍走各自渠道配置。
         getter calendar : CalendarConfig = CalendarConfig.new
 
         # 热更新整根替换需要可空构造（CURRENT 初始占位）
+        def initialize
+        end
+      end
+
+      # 命令执行配置面（M8.4-WP1 #496，契约 command-execution.md §5）。
+      class CommandConfig
+        include YAML::Serializable
+        getter? enabled : Bool = false
+        getter workspace_root : String?
+        getter allowed_commands : Array(String) = [] of String
+        getter allowed_roots : Array(String) = [] of String
+        getter env_allowlist : Array(String) = [] of String
+        getter timeout_ms : Int32 = 30_000
+        getter max_timeout_ms : Int32 = 600_000
+        getter max_output_bytes : Int32 = 65_536
+        getter max_concurrent : Int32 = 2
+        getter shell : ShellConfig = ShellConfig.new
+
+        def initialize
+        end
+      end
+
+      class ShellConfig
+        include YAML::Serializable
+        getter? enabled : Bool = false
+        getter kind : String = "bash"
+
+        def initialize
+        end
+      end
+
+      # 审批配置（M8.4-WP1 #496）：manual | smart | off，默认 manual。
+      class ApprovalConfig
+        include YAML::Serializable
+        getter mode : String = "manual"
+        getter timeout_seconds : Int32 = 300
+
         def initialize
         end
       end

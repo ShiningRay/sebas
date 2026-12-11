@@ -83,6 +83,8 @@ approval:
 - 非法配置在加载期拒绝并保留旧配置（与既有热更新先验后换同口径）。
 - `approval.mode` 是**新增配置面**，当前代码没有该配置项（`src/tools/registry.cr` 的 `ToolContext.approval_mode` 默认 `"deny"`，`src/agents/runtime.cr` 硬编码 `unattended=false, mode="deny"`）。本 Proposal 把词表收敛为 `manual | smart | off`，`"deny"` 不再作为合法配置值；解析失败 fail-closed 保旧值。
 
+> **实现注（M8.4-WP1 #496）**：`command:` / `approval:` 块已落 `src/platform/config/schema.cr`（`command.enabled` 与 `command.shell.enabled` 缺省均 false，`approval.mode` 缺省 `manual`）；加载期校验在 `src/platform/config/loader.cr`，非法 `approval.mode`（含旧值 `deny`）、`shell.kind`、超时上限、并发与输出字节计入配置错误，整份拒绝并保留旧配置。
+
 ## 6. 审批与 hardline
 
 ### 6.1 审批顺序
@@ -175,3 +177,5 @@ M8.3 的 stdio Client 会 spawn MCP server 进程，但那是运维配置的 arg
 - cwd 三类越界（`..`、绝对路径、symlink）全部拒绝。
 - 三平台编译；mruby 插件与既有工具面零回归。
 - `check_docs.rb` FAIL=0，`verify docs` 0 blocker。
+
+实现注（M8.4-WP1 #496）：hardline 现由 `src/orchestration/approvals/command_rules.cr` 前置于 `Approvals::Center`，`CommandRules.evaluate(argv)` 与 `evaluate_shell(text)` 是纯函数（不启动进程）。argv 与 shell 两种形态同口径；短选项合并（`-fr`）与长选项（`--recursive --force`）等价命中；`rm -rf ./build` 放行、`rm -rf .` 与 `rm -rf /` 拒绝；未知选项、引号不闭合、尾随转义、空 token 一律 fail-closed。spec：`spec/orchestration/command_rules_spec.cr` 与 `spec/platform/config/command_config_spec.cr`。

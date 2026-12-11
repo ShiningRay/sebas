@@ -168,7 +168,35 @@ module Sebas
           errors.concat(config.web.validate) # M7.6-WP1 #481：值对象自带校验，默认关闭不豁免
           validate_session_policies(config, errors)
           validate_compaction(config, errors)
+          validate_command(config, errors)
+          validate_approval(config, errors)
           errors
+        end
+
+        # 命令执行配置（M8.4-WP1 #496）：默认关闭；打开即要求 workspace_root 与合法 shell.kind。
+        private def validate_command(config : Config, errors : Array(String)) : Nil
+          command = config.command
+          errors << "command.max_output_bytes 必须为正数" unless command.max_output_bytes.positive?
+          errors << "command.timeout_ms 必须为正数" unless command.timeout_ms.positive?
+          errors << "command.max_timeout_ms 必须不小于 timeout_ms" unless command.max_timeout_ms >= command.timeout_ms
+          errors << "command.max_concurrent 必须为正数" unless command.max_concurrent.positive?
+          if command.shell.enabled?
+            unless ["bash", "sh", "pwsh", "cmd"].includes?(command.shell.kind)
+              errors << "command.shell.kind 非法：#{command.shell.kind}"
+            end
+          end
+          return unless command.enabled?
+
+          errors << "command.enabled 为 true 但未声明 workspace_root" if command.workspace_root.nil?
+        end
+
+        # 审批配置（M8.4-WP1 #496）：manual | smart | off；"deny" 不再是合法值。
+        private def validate_approval(config : Config, errors : Array(String)) : Nil
+          approval = config.approval
+          unless ["manual", "smart", "off"].includes?(approval.mode)
+            errors << "approval.mode 非法：#{approval.mode}（仅 manual | smart | off）"
+          end
+          errors << "approval.timeout_seconds 必须为正数" unless approval.timeout_seconds.positive?
         end
 
         # 插件面配置校验（M3-WP4，#16）：dir/interpreter 非空、dir 无控制

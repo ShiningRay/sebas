@@ -155,6 +155,19 @@
 
 失败矩阵：契约 §13 已列传输/协议/鉴权/资源四类失败；本包只补互操作帧形状与 401/405/404 路径，未新增矩阵行。
 
+## M8.4-WP1 配置面与 hardline 双闸验收（#496）
+
+| 条目 | 证据 | 结果 |
+| --- | --- | --- |
+| `command:` 块缺省关闭（含 `shell.enabled`）、`approval.mode` 缺省 `manual` | `spec/platform/config/command_config_spec.cr` | 通过 |
+| 非法 `approval.mode`（含 `deny`）、`shell.kind`、超时上限、并发、输出字节加载期拒绝 | 同上 | 通过 |
+| `rm -rf ./build` 放行、`rm -rf .` 与 `rm -rf /` 拒绝 | `spec/orchestration/command_rules_spec.cr` | 通过 |
+| flag 乱序与等价写法（`-fr`、`--recursive --force`）同样命中 | 同上 | 通过 |
+| 引号不闭合、尾随转义、空 token 序列 fail-closed | 同上 | 通过 |
+| 未知选项 fail-closed | 同上 | 通过 |
+
+本包不启动进程、不改 `Approvals::Center` 既有规则链；`CommandRules` 为后续 WP2 执行器的前置判定。全量 `crystal spec`、`crystal tool format --check`、`ameba` 结果见 PR 门禁记录。
+
 ## 未实测（诚实记录）
 
 - **未与真实 HTTP MCP server 互操作**：mock server 覆盖协议与护栏（私网/重定向/超大/429），未对第三方 server 做真机握手与 SSE 长连接。
