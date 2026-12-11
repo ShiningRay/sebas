@@ -60,6 +60,20 @@ MCP 生态已经形成大量外部工具服务器。Sebas 需要两类能力：
 
 版本协商必须由协议层统一实现，transport 不自行猜测版本。未知版本返回结构化错误，不静默降级。
 
+
+### 4.3 协议层实现（M8.3-WP2 #463）
+
+已按 §4.1/§4.2 落地纯函数协议层，transport 与网关接线归后续包：
+- 版本：`src/mcp/protocol/version.cr` 维护支持集（`2025-06-18` 归一为 `2025-11-25`）；
+  `negotiation.cr` 提供服务端选版（未知版本抛 `unsupported_protocol_version`）与客户端交集取最新。
+- 帧：`frame.cr` 严格 JSON-RPC 2.0——顶层字段闭集、`jsonrpc` 必须为 `"2.0"`、id 仅字符串/整数、
+  请求禁带 `result/error`、通知不得回应；单帧上限 1 MiB、单连接总量 16 MiB。
+- 类型：`types.cr` 覆盖 discover/initialize、工具/资源/模板/提示词列表、内容块与 `tools/call` 结果；
+  非文本内容只给 MIME 与字节摘要，不回显 base64；列表信封的 `ttlMs/cacheScope` 在旧版本出现即拒绝。
+- schema 与错误：`schema.cr` 只接受约定子集（type/properties/required/additionalProperties/items/enum/最小最大/长度/pattern），
+  未知关键字与类型一律 `schema_violation` 拒绝；`errors.cr` 为闭集码表（-32700/-32600/-32601/-32602/-32603/-32002/-32800），
+  错误对象不夹带敏感 data。
+
 ## 5. 总体架构
 
 ```text
@@ -167,14 +181,14 @@ disabled → connecting → ready ⇄ degraded → stopped
 - POSIX spawn 后 `setpgid`，停止时递归杀后代并清扫进程组；Windows 使用调用级 Job Object。
 - 请求超时只取消该调用；连续超时、协议违规或进程退出才销毁连接并触发重连。
 - gateway 异常退出时 POSIX 不承诺父死联动；Windows Job 的 `KILL_ON_JOB_CLOSE` 作为额外兜底。
+- **实施注（#464）**：`src/mcp/transport/stdio_client.cr` 管 spawn/环境白名单/stderr 尾部/`stop` 回收；`src/mcp/client/stdio_client.cr` 管握手（discover→initialize 回退）、四类发现、按 id 派发与退避重连；假 server 用 `spec/support/mcp_fake_server.cr` 编译。
 
 ### 7.3 Streamable HTTP
 
-- 每请求独立 POST，按协议版本设置 `MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name`。
-- 请求体与响应体均设字节上限；SSE 响应按事件解析，单事件与总时长有界。
-- 不支持旧 GET 流端点；需要服务端推送时使用现行 subscription/listen 语义。
-- 取消通过关闭请求与 fiber 实现；旧版本可发送 cancellation notification。远端不支持取消时标记 `outcome_unknown`，不伪报已取消。
-- 401 走统一 OAuth/token 刷新流程；不得回退到无鉴权重试。
+- 每请求独立 POST，按协议版本设置 `MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name`；不支持旧 GET 流端点，服务端推送用现行 subscription/listen 语义。请求体/响应体/单 SSE 事件/事件数/总时长均有界（1 MiB / 4 MiB / 1 MiB / 1000 / 120s，#465）。
+- 取消通过关闭请求与 fiber 实现；旧版本可发 cancellation notification，远端不支持取消时标记 `outcome_unknown`，不伪报已取消。
+- 401 走统一 OAuth/token 刷新流程，不得回退无鉴权重试；429 仅只读方法有界重试（2 次，优先 `Retry-After`），写调用直接失败。
+- 护栏：默认拒绝私网/回环/链路本地目标（`allow_private` 仅测试显式打开）、不跟随 3xx、TLS 校验走默认上下文；实现见 `src/mcp/transport/streamable_http_client.cr` 与 `src/mcp/client/http_client.cr`。
 
 ### 7.4 发现、缓存与目录
 
@@ -187,7 +201,7 @@ disabled → connecting → ready ⇄ degraded → stopped
 
 ### 8.1 注册与命名
 
-- 每个 MCP tool 注册为 `mcp.<server_id>.<tool_name>`；server ID 由配置键保证稳定。
+- 每个 MCP tool 注册为 `mcp.<server_id>.<tool_name>`；server ID 由配置键保证稳定。（#467 落地：`src/mcp/bridge/`，`Registry#register!` 冲突抛 `Tools::ConflictError`，远端 annotations 只作提示）
 - 工具名仅接受无空白、无控制字符、无反引号的稳定标识；非法工具不进入工具面。
 - 重名直接拒绝注册并报告冲突，不使用“后者覆盖”或自动加后缀。
 - MCP tool description 按受限长度进入 system prompt，并明确标记为外部不可信数据；不得伪装成系统指令。
@@ -224,7 +238,7 @@ disabled → connecting → ready ⇄ degraded → stopped
 - `mcp.<server>.prompt.list`
 - `mcp.<server>.prompt.get`
 
-`resource.read` 可读取当前 client 已发现的具体 URI，或由已发现 resource template 展开且仍通过 session/account scope 检查的 URI；两种都受字节上限约束。`prompt.get` 返回消息模板，不自动执行。资源正文与 prompt 内容均按外部不可信文本处理。
+`resource.read` 可读取当前 client 已发现的具体 URI，或由已发现 resource template 展开且仍通过 session/account scope 检查的 URI；两种都受字节上限约束。`prompt.get` 返回消息模板，不自动执行。资源正文与 prompt 内容均按外部不可信文本处理。（#468 落地：`src/mcp/client/catalog.cr` 做 URI/模板解析、scope 与字节上限；`src/mcp/bridge/resource_tools.cr`、`prompt_tools.cr` 提供四个工具；超限拒绝而非截断）
 
 ## 9. MCP Server Facade
 
@@ -232,7 +246,7 @@ disabled → connecting → ready ⇄ degraded → stopped
 
 - HTTP：复用 gateway 现有监听器，新增独立 `/mcp` 路由与独立鉴权，不复用 Admin token。
 - stdio：新增 `sebas mcp serve`，作为薄 IPC client 连接本机 gateway；不直接打开 SQLite，保持单写者进程模型。
-- Server 只暴露 `mcp.server.expose` 白名单；默认关闭，默认不暴露任何工具。
+- Server 只暴露 `mcp.server.expose` 白名单；默认关闭，默认不暴露任何工具。（#469 落地：`src/mcp/server/` 的 `TokenAuth`+`Facade`+`HttpHandler`；`sebas mcp serve` 经 IPC `mcp.tools.call` 复用 gateway Executor，principal 缺省即拒）
 
 ### 9.2 外部身份与 scope
 
@@ -268,7 +282,7 @@ MCP HTTP server 是 OAuth protected resource；授权服务器独立发现，Seb
 - 授权码 + PKCE；回调只允许环回地址，state 一次性绑定 client、resource 与 PKCE verifier。
 - 建议支持预注册 client 与 Client ID Metadata Documents；不实现已弃用的 Dynamic Client Registration。
 - access/refresh token 写入 vault，配置只保存 `token_ref`；日志、错误、transcript 与指标不得包含令牌。
-- scope 按 server / tool / resource / prompt 最小化；远端 scope 不足时 fail-closed，不自动扩大。
+- scope 按 server / tool / resource / prompt 最小化；远端 scope 不足时 fail-closed，不自动扩大。（#466 落地：`src/mcp/auth/` 与 `src/platform/keys/mcp_token_store.cr`，vault 命名空间 `mcp/<server>/<digest>`，配置只存 `token_ref`）
 
 ### 10.2 威胁与护栏
 
@@ -353,7 +367,7 @@ MCP HTTP server 是 OAuth protected resource；授权服务器独立发现，Seb
 
 - stdio 子进程、孙进程在超时、停止与 gateway shutdown 时均被回收；Windows 使用 Job Object。
 - 热更新不丢在途调用身份；新调用使用新 generation；删除 server 有界 drain。
-- macOS / Linux / Windows 三平台 spec、互操作冒烟与 release build 通过；未实测项明确登记。
+- macOS / Linux / Windows 三平台 spec、互操作冒烟与 release build 通过；未实测项明确登记。（#470：互操作由 `spec/mcp/interop_spec.cr` 按官方 client 调用序列与帧形状验收 2025-06-18/2025-11-25；示例与用法见 `examples/mcp/`；未实测项见 `docs/design/review/m8-gate.md` WP9 段。）
 
 ## 16. 已裁决问题
 

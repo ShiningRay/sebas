@@ -5,102 +5,57 @@
 
 ## [Unreleased]
 
-### Fixed
-- **email 配置域收口（#240，M8.1-WP7）**：`smtp` 段新增可选 `host`，适配器按 `smtp.host → platform` 回退解析，
-  Gmail 可用规范的 `smtp.gmail.com:587/starttls`；TLS 证书仍按实际连接主机名校验。`receive: gmail-api`
-  改为 **fail-closed 拒载**（该路线零实现，放行等于静默降级），`05-multi-account.md` §5.4 差距表同步清零。(#240)
+### Added
+- **MCP Server Facade（M8.3-WP8 #469）**：新增 `src/mcp/server/`（`TokenAuth` 独立 Bearer 鉴权 + principal 白名单、`Facade` 的 initialize/tools/resources/prompts 方法表与 scope 校验、`HttpHandler` 的 `/mcp` POST 路由、`StaticCatalog` 只读目录、`IpcExecutor` NDJSON 薄桥）与 `sebas mcp serve`；gateway IPC 新增 `mcp.tools.list`/`mcp.tools.call`，经既有 `Tools::Executor` 执行（hook/L3 审批/台账/预算复用）。`spec/mcp/server_spec.cr` 9 例。(#469)
+- **MCP 互操作验收与示例（M8.3-WP9 #470）**：新增 `spec/mcp/interop_spec.cr`（按官方 client 调用序列验收 2025-06-18/2025-11-25 帧形状：initialize、tools/list、tools/call、resources、prompts、错误码、HTTP 鉴权）；新增 `examples/mcp/`（principals、catalog、README 用法）；`m8-gate.md` 补 WP9 验收表并登记未实测项（热更新 generation/drain、官方 SDK 实连）。(#470)
+- **MCP Resources 与 Prompts（M8.3-WP7 #468）**：新增 `src/mcp/client/catalog.cr`（具体 URI 与 RFC 6570 简单模板展开、scope 检查、字节上限超限拒绝）与 `src/mcp/bridge/resource_tools.cr`/`prompt_tools.cr`（每 server 四工具 `mcp.<server>.resource.list|read`、`prompt.list|get`；正文与模板按不可信数据标记，prompt 只返回内容不执行）；`Naming.generic` 支持点分层工具名。`spec/mcp/resource_prompt_spec.cr` 9 例。(#468)
+- **MCP 工具桥接与治理（M8.3-WP6 #467）**：新增 `src/mcp/bridge/`——`mcp.<server>.<tool>` 命名与冲突拒绝、schema 预校验、远端 annotations 只作提示（默认 Effectful/High/NetWrite，仅宿主覆盖可降级，destructive 顶回 NetWrite）、结果映射（文本合并 + 结构化 JSON + 非文本摘要 + 上限截断 + isError）、描述标「不可信数据」；`Registry#register!` 冲突抛 `Tools::ConflictError`。L3 不可逆工具经既有 Executor 审批链，未批拒绝。`spec/mcp/bridge_spec.cr` 9 例。(#467)
+- **MCP OAuth 2.1 与 token_ref（M8.3-WP5 #466）**：新增 `src/mcp/auth/`——RFC 9728 protected resource metadata、RFC 8414/9207 授权服务器 metadata 与 `iss` 校验、PKCE S256、一次性 state、环回回调校验、令牌绑定与刷新；`src/platform/keys/mcp_token_store.cr` 提供 vault 适配。配置只存 `token_ref`（`mcp:<server>:<digest>`），令牌只进 vault，`inspect` 与错误消息脱敏；刷新失败删除坏令牌并上抛（fail-closed）。`spec/mcp/auth_spec.cr` 18 例覆盖跨 AS/资源复用拒绝、state 复用拒绝、iss 不符拒绝、刷新失败清空与 vault 往返。(#466)
+- **MCP stdio Client 与进程生命周期（M8.3-WP3 #464）**：新增 `src/mcp/transport/stdio_client.cr` 与`src/mcp/client/stdio_client.cr`——argv spawn + 环境白名单、stdout 逐行帧读（非协议行/超大行即销毁连接）、stderr 有界诊断尾部、`stop` 复用 `Platform::ProcessTree` 回收进程树（POSIX 进程组 / Windows Job Object）；
+- **MCP 协议核心（M8.3-WP2 #463）**：新增 `src/mcp/protocol/` 纯函数协议层——JSON-RPC 2.0 严格帧（顶层字段闭集、单帧 1 MiB / 总量 16 MiB）、约定子集 schema 校验（未知关键字即拒绝）、工具/资源/模板/提示词类型与内容块、三版本协商与错误闭集。transport、网关与审批接线归后续包。(#463)
+  client 侧 `disabled→connecting→ready⇄degraded→stopped` 状态机、discover→initialize 握手回退、四类目录发现、按 id 派发与单次超时取消、指数退避重连后重新发现。`spec/mcp/stdio_client_spec.cr` 用编译出的假 server覆盖正常调用、stdout 污染、孙进程回收、断线重连与空闲超时。(#464)
 
 ### Fixed
-- **IMAP IDLE 健壮性（#239，M8.1-WP6）**：整个 IDLE 窗口按 `idle_poll`（默认 29 分钟）的整体 deadline 控制并逐次收紧读超时，
-  不再等 30 分钟读超时才结束；`DONE` 后等标签响应有独立的收尾期限，超时记 error、置连接不可用并由调用方断开重连，
-  不在原连接重发 IDLE；整窗零响应（假活）判 `health = backoff` 后重连；新增兜底轮询，每 `poll_interval`（默认 5 分钟）
-  用短连接比对 `UIDNEXT`，有新邮件才 drain，与 IDLE 的 drain 经互斥锁串行以免重复投递。
-  新增 `idle_finish_timeout` / `poll_interval` / `enable_poll` 三个适配器参数，`05-multi-account.md` §5.4 差距表同步更新。(#239)
+- **email 配置域收口（#240，M8.1-WP7）**：`smtp` 段新增可选 `host`，适配器按 `smtp.host → platform` 回退解析，Gmail 可用规范的 `smtp.gmail.com:587/starttls`；TLS 证书仍按实际连接主机名校验。`receive: gmail-api`改为 **fail-closed 拒载**（该路线零实现，放行等于静默降级），`05-multi-account.md` §5.4 差距表同步清零。(#240)
+
+### Fixed
+- **IMAP IDLE 健壮性（#239，M8.1-WP6）**：整个 IDLE 窗口按 `idle_poll`（默认 29 分钟）的整体 deadline 控制并逐次收紧读超时，不再等 30 分钟读超时才结束；`DONE` 后等标签响应有独立的收尾期限，超时记 error、置连接不可用并由调用方断开重连，不在原连接重发 IDLE；整窗零响应（假活）判 `health = backoff` 后重连；新增兜底轮询，每 `poll_interval`（默认 5 分钟）
+  用短连接比对 `UIDNEXT`，有新邮件才 drain，与 IDLE 的 drain 经互斥锁串行以免重复投递。新增 `idle_finish_timeout` / `poll_interval` / `enable_poll` 三个适配器参数，`05-multi-account.md` §5.4 差距表同步更新。(#239)
 
 ## [0.5.0] - 2026-12-10
 
 ### Documentation
 - **M7 门禁真机写→撤销 round-trip 证据（#90）**：自建 CalDAV（Radicale 3.9.3）跑通写→读回 200→整批撤销→读回 404→重复撤销幂等，transport 与 writer 两级留证；`m7-gate.md` 的 v0.5.0 判定改为「门禁条件在证据层面已满足、发版动作待 Maintainer」，并登记 #647（结果词不在 store 白名单）与 #649（Windows 反斜杠 URL）。(#648)
-- **#622 对话层斜杠命令集定稿并排入 M8.6**：Proposal #622 裁决 accepted-design 并挂 M8；
-  新增 `docs/design/proposals/chat-slash-commands.md`（状态 accepted，七项裁决结论回写）、
-  `docs/design/plan/wbs/m8-commandset.md`（M8.6 五包 5.5–8 pd 与 DAG）与期子卡 #651 / 工作包
-  #653–#657。同步 development-plan 规模表、WBS 总览、m8-channels 子期节、B.1 DAG、B.2 周排期、
-  B.3 门禁、覆盖矩阵 D.1.7 与 spec/14 路线图；M8 扩为 34 包 / 66.5–107.5 pd，
-  #144 增加 #657 为发版前置。裁决口径：未知命令显式回执、审批白名单 fail-closed、`/steer`
-  补单行回执、只保留 `/new`、别名首版不启用。(#658)
-- **M7 期级门禁证据与 v0.5.0 判定（#90）**：`docs/design/review/m7-gate.md` 补齐期级门禁节——调度四条在 `64c2d99`
-  重测（`crystal spec` 1609 例 / ameba 494 文件 / release 构建 8,170,496 B；三条失败为本机 Windows 基线，CI 三平台全绿）、
-  五个子期包验收全部 `CLOSED`、fail-closed 规格级实测（撤销允许清单外拒绝、HTTP 鉴权 fail-closed 等）、M7.0–M7.2
-  投影与撤销回放就绪 36 例。**判定 No-Go**，两处阻塞：①E.1#11（专职可写 Sebas 日历账户）未就绪，真机写→撤销
-  round-trip 未执行；②M7 写路径产品面缺「实验/未验证」标注（#637）。按 B.3 第 6 条不把回放当实测，不发 v0.5.0。(#635)
-- **修正 web 工具装配的文档口径（#633，#484 收尾）**：`docs/design/spec/04-architecture.md` §4.2.2 不再声称「装配尚无调用者」——
-  实际已由 `GatewayWebFace#register_web_face` 每 turn 按 `@config.web` 注册，并受 `agent.tools.allow` 裁剪；「接线前置」也由只写
-  `query` 改为 `query` 与 `url`（`web.fetch` 的完整 URL 含 path 与 query，同样不得进 `Executor` 的 `args=` 日志）。(#634)
+- **#622 对话层斜杠命令集定稿并排入 M8.6**：Proposal #622 裁决 accepted-design 并挂 M8；新增 `docs/design/proposals/chat-slash-commands.md`（状态 accepted，七项裁决结论回写）、`docs/design/plan/wbs/m8-commandset.md`（M8.6 五包 5.5–8 pd 与 DAG）与期子卡 #651 / 工作包#653–#657。同步 development-plan 规模表、WBS 总览、m8-channels 子期节、B.1 DAG、B.2 周排期、
+  B.3 门禁、覆盖矩阵 D.1.7 与 spec/14 路线图；M8 扩为 34 包 / 66.5–107.5 pd，#144 增加 #657 为发版前置。裁决口径：未知命令显式回执、审批白名单 fail-closed、`/steer`补单行回执、只保留 `/new`、别名首版不启用。(#658)
+- **M7 期级门禁证据与 v0.5.0 判定（#90）**：`docs/design/review/m7-gate.md` 补齐期级门禁节——调度四条在 `64c2d99`重测（`crystal spec` 1609 例 / ameba 494 文件 / release 构建 8,170,496 B；三条失败为本机 Windows 基线，CI 三平台全绿）、五个子期包验收全部 `CLOSED`、fail-closed 规格级实测（撤销允许清单外拒绝、HTTP 鉴权 fail-closed 等）、M7.0–M7.2
+  投影与撤销回放就绪 36 例。**判定 No-Go**，两处阻塞：①E.1#11（专职可写 Sebas 日历账户）未就绪，真机写→撤销round-trip 未执行；②M7 写路径产品面缺「实验/未验证」标注（#637）。按 B.3 第 6 条不把回放当实测，不发 v0.5.0。(#635)
+- **修正 web 工具装配的文档口径（#633，#484 收尾）**：`docs/design/spec/04-architecture.md` §4.2.2 不再声称「装配尚无调用者」——实际已由 `GatewayWebFace#register_web_face` 每 turn 按 `@config.web` 注册，并受 `agent.tools.allow` 裁剪；「接线前置」也由只写`query` 改为 `query` 与 `url`（`web.fetch` 的完整 URL 含 path 与 query，同样不得进 `Executor` 的 `args=` 日志）。(#634)
 - **CHANGELOG 压缩到 400 行内并合并重复的 0.3.0 段（#662）**：463 → 394 行（含本条）；只删条目之间与连续的空行（89 → 20），并把无日期的重复 `## [0.3.0]` 并入 `## [0.3.0] - 2026-12-01`（版本段头只留一处，`### Added` / `### Documentation` 分节与 167 条既有条目逐条不动，压缩前后非空行多重集比对零差异）；`verify docs CHANGELOG.md` 由「打回」转 `ok: true`，解除「动 CHANGELOG 即红」对 v0.5.0 发版 notes（#652）的阻塞。(#664)
 - **M7 收口：v0.5.0 发版前置就绪，风险登记第 21 条 No-Go 解除（#652）**：`spec/15-risks.md` 第 21 条由「产品面须标『实验/未验证』、且不得据此发 v0.5.0」改为记录**已解除**——自建 CalDAV 真机写→撤销 round-trip 已补、产品面「实验/未验证」标注（#637）已落地、#647 / #649 裁决为发版前置并修复合入（PR #661 / #660）；`review/m7-gate.md` 头部判定与「v0.5.0 发版判定」节同步为「门禁条件已满足、准予发版、动作待 Maintainer」，两条缺陷改记为已裁决已修并保留取值级影响面，同时登记新发现的一处缺口：Release 正文由 `release.yml` 的 `generate_release_notes` 生成，不含「不做全字段/全对象双向同步」边界声明，须发版后手工补上。(#667)
 ### Added
-- **网页工具的网关装配与可观测性（M7.6-WP4，[#484](https://github.com/ShiningRay/sebas/issues/484)）**：
-  `web.search` / `web.fetch` 现在按配置接入每个 turn 的工具面。
-  - **装配**：`GatewayDispatch#attenuated_registry` 每 turn 读当前配置快照，两个能力各自 `enabled` 为真才注册；
-    不进 `Tools.default_registry`，注册后仍受 `agent.tools.allow` 白名单裁剪。热更新天然生效——`trigger_reload`
-    后下一 turn 就用新配置，停用后下一 turn 直接不出现，无需重启。
-  - **两个缓存跨 turn 复用**：新增 `Tools::Web::Face`，`web.cache` 配置不变就复用同一对（搜索 + 抓取）
-    缓存实例，TTL/条目数/总字节变化才重建；否则每 turn 新建缓存会让「同一 URL / 查询命中缓存」永远不成立。
-  - **日志**：`web.fetch` 补上契约 §13 字段（host / 状态 / 耗时 / 字节数 / 两个截断标志 / 是否缓存），
-    `web.search` 沿用 provider / 状态 / 耗时 / 结果数；不记 URL path、query、正文与响应头。
-  - **脱敏**：`Registry::SENSITIVE_KEYS` 增加 `query` 与 `url`，`Executor` 的 `args=` 行不再打印搜索词与完整 URL。
-  - 文档：`review/m7-gate.md` 补 M7.6 五包验收与真机证据，`plan/wbs/m7-projection.md` 补落地记录。
-  - spec：装配（默认关闭 / 启用 / 热更新）、注册顺序与缓存注入、缓存复用、日志与 `query`/`url` 脱敏共 14 例。
-  - 未实测（已在 m7-gate 登记）：本地 SearXNG ≥5 条真实结果（可达实例当前 429）、网关级白名单 e2e（被既有缺陷
+- **网页工具的网关装配与可观测性（M7.6-WP4，[#484](https://github.com/ShiningRay/sebas/issues/484)）**：`web.search` / `web.fetch` 现在按配置接入每个 turn 的工具面。- **装配**：`GatewayDispatch#attenuated_registry` 每 turn 读当前配置快照，两个能力各自 `enabled` 为真才注册；
+    不进 `Tools.default_registry`，注册后仍受 `agent.tools.allow` 白名单裁剪。热更新天然生效——`trigger_reload`后下一 turn 就用新配置，停用后下一 turn 直接不出现，无需重启。- **两个缓存跨 turn 复用**：新增 `Tools::Web::Face`，`web.cache` 配置不变就复用同一对（搜索 + 抓取）缓存实例，TTL/条目数/总字节变化才重建；否则每 turn 新建缓存会让「同一 URL / 查询命中缓存」永远不成立。
+  - **日志**：`web.fetch` 补上契约 §13 字段（host / 状态 / 耗时 / 字节数 / 两个截断标志 / 是否缓存），`web.search` 沿用 provider / 状态 / 耗时 / 结果数；不记 URL path、query、正文与响应头。- **脱敏**：`Registry::SENSITIVE_KEYS` 增加 `query` 与 `url`，`Executor` 的 `args=` 行不再打印搜索词与完整 URL。
+  - 文档：`review/m7-gate.md` 补 M7.6 五包验收与真机证据，`plan/wbs/m7-projection.md` 补落地记录。- spec：装配（默认关闭 / 启用 / 热更新）、注册顺序与缓存注入、缓存复用、日志与 `query`/`url` 脱敏共 14 例。- 未实测（已在 m7-gate 登记）：本地 SearXNG ≥5 条真实结果（可达实例当前 429）、网关级白名单 e2e（被既有缺陷
     [#630](https://github.com/ShiningRay/sebas/issues/630) 挡住）、客户端限流（`web.limits` 仍无消费者）。(#484)
-- **`web.search` 与 SearchProvider 接口（M7.6-WP3，[#483](https://github.com/ShiningRay/sebas/issues/483)，契约
-  [web-search-fetch.md](docs/design/proposals/web-search-fetch.md) §6.2/§8/§9.3/§12）**：新增
-  `src/tools/web/search/provider.cr`（provider 抽象 + 规范化结果值对象 + 统一错误码）、
-  `search/searxng.cr`（`GET {base_url}/search?format=json`，映射 title/url/content→snippet/engine）、
-  `web_search_tool.cr` 与 `search_cache.cr`。
-  - **输入**：`query` 1–512（去首尾空白）、`count` 1–10 默认 5、`language`、`time_range`（day/week/month/year）。
-    不合法的参数一律 `invalid_argument`，消息不含搜索词。
-  - **输出**：`[UNTRUSTED_WEB_SEARCH provider=...]` + JSON（provider/query/results/cached/truncated）+ 闭标记；
-    缺字段留空不编造。`count` 在工具侧切片，`truncated` 只表示「provider 给的比要的多」。
-  - **失败语义**：不可达 `provider_unavailable`、403/非法 JSON/缺 `results` `provider_configuration_error`、
-    429 `rate_limited`（不自动重试）、超时 `timeout`、空结果正常返回空数组。provider 地址只来自运维配置，
-    工具参数不能覆盖。
-  - **缓存**：键 = provider 指纹（`base_url`/`categories`/`language`）+ 规范化查询参数；配置一变键即变，
-    失败结果不入缓存；进程内、TTL + LRU 双重有界。
-  - **可观测性**：只记 provider、状态、耗时、结果数、是否缓存，不记搜索词与 provider 地址。
-  - 装配：`register_web_tools` 改为按能力独立注册，但 `src/tools/executor.cr` 不在本包 scope 内，
-    接线仍待后续包（如实登记未上线）。
-  - spec：`spec/tools/web/` 29 例（SearXNG 映射/空结果/403/429/超时/不可达/非法 JSON/非对象响应/请求拼装/指纹、
-    工具参数与外壳、真实 provider+工具的切片与 truncated 组合探针、缓存键/TTL/淘汰/字节上限），
+- **`web.search` 与 SearchProvider 接口（M7.6-WP3，[#483](https://github.com/ShiningRay/sebas/issues/483)，契约[web-search-fetch.md](docs/design/proposals/web-search-fetch.md) §6.2/§8/§9.3/§12）**：新增`src/tools/web/search/provider.cr`（provider 抽象 + 规范化结果值对象 + 统一错误码）、
+  `search/searxng.cr`（`GET {base_url}/search?format=json`，映射 title/url/content→snippet/engine）、`web_search_tool.cr` 与 `search_cache.cr`。- **输入**：`query` 1–512（去首尾空白）、`count` 1–10 默认 5、`language`、`time_range`（day/week/month/year）。不合法的参数一律 `invalid_argument`，消息不含搜索词。
+  - **输出**：`[UNTRUSTED_WEB_SEARCH provider=...]` + JSON（provider/query/results/cached/truncated）+ 闭标记；缺字段留空不编造。`count` 在工具侧切片，`truncated` 只表示「provider 给的比要的多」。- **失败语义**：不可达 `provider_unavailable`、403/非法 JSON/缺 `results` `provider_configuration_error`、
+    429 `rate_limited`（不自动重试）、超时 `timeout`、空结果正常返回空数组。provider 地址只来自运维配置，工具参数不能覆盖。- **缓存**：键 = provider 指纹（`base_url`/`categories`/`language`）+ 规范化查询参数；配置一变键即变，失败结果不入缓存；进程内、TTL + LRU 双重有界。- **可观测性**：只记 provider、状态、耗时、结果数、是否缓存，不记搜索词与 provider 地址。
+  - 装配：`register_web_tools` 改为按能力独立注册，但 `src/tools/executor.cr` 不在本包 scope 内，接线仍待后续包（如实登记未上线）。- spec：`spec/tools/web/` 29 例（SearXNG 映射/空结果/403/429/超时/不可达/非法 JSON/非对象响应/请求拼装/指纹、工具参数与外壳、真实 provider+工具的切片与 truncated 组合探针、缓存键/TTL/淘汰/字节上限），
     fixture 见 `spec/fixtures/web/searxng_*.json`。(#483)
-- **TUI 实时 LLM 指标栏（M7.5-WP4 #454）**：Agent Tab 正文区底部新增按会话隔离的
-  指标栏，折叠显示 `ctx / ttft / tok/s / cache` 与状态后缀（进行中/失败/stale），
-  `Ctrl-L` 展开模型、轮次、最近 5 次均值与快照对账状态。事件按 `request_id`
-  丢弃迟到进度与旧终态，请求进行中不估算上下文 tokens，缺失值显示 `n/a`、
-  断流 5 秒标 `stale`；切会话与游标断档时调用 `llm.metrics.snapshot` 对账，
-  同一 `last_request_id` 去重。窄于 48 列只保留吞吐，指标栏按行让对话区收缩，
-  不遮挡输入框。未包含真机截图验收（需真实 provider 凭据）。
+- **TUI 实时 LLM 指标栏（M7.5-WP4 #454）**：Agent Tab 正文区底部新增按会话隔离的指标栏，折叠显示 `ctx / ttft / tok/s / cache` 与状态后缀（进行中/失败/stale），`Ctrl-L` 展开模型、轮次、最近 5 次均值与快照对账状态。事件按 `request_id`丢弃迟到进度与旧终态，请求进行中不估算上下文 tokens，缺失值显示 `n/a`、断流 5 秒标 `stale`；切会话与游标断档时调用 `llm.metrics.snapshot` 对账，
+  同一 `last_request_id` 去重。窄于 48 列只保留吞吐，指标栏按行让对话区收缩，不遮挡输入框。未包含真机截图验收（需真实 provider 凭据）。
 
 ### Added
 - 技能沉淀审查与渐进式披露（M7.4-WP3 #446）：turn 结束后异步跑一次受限 review，捕获用户纠正、可复用流程、有效排障路径与旧技能缺口，产出 `create`/`patch` 候选；候选默认进入`skills.manage` 审批（600 秒超时、无人值守拒绝），批准后原子提交并写 `.ledger.jsonl`，用户在当前消息里明确要求「保存为技能」时直写。system prompt 改为只注入紧凑技能索引
   （名称 + 描述 + 角色/锁定标记 + `skills.view` 提示），正文与 references 按需读取；索引按摘要比对，仅在变化时追加一行变更通知，未变化时字节稳定以保住 prompt cache。开关读 `SEBAS_SKILLS_REVIEW` / `SEBAS_SKILLS_REVIEW_EVERY`，默认关闭。
-- **初始化事务核心（M4x-Setup-WP1，[#557](https://github.com/ShiningRay/sebas/issues/557)，契约
-  [interactive-setup.md](docs/design/proposals/interactive-setup.md) §2/§4/§5）**：新增 `src/platform/setup/`，
-  把「配置写入」与「凭据事务」做成可被交互与非交互入口共用的服务层（终端问答属 M4x-Setup-WP2/WP3）。
-  - **答案 schema 只放非秘密**：`Answers.parse` 拒绝未知字段与任何秘密形状的键（`api_key`/`token`/`secret` 等），
-    秘密由 `Secret` 单独包装，`inspect`/`to_s` 恒脱敏；草稿与 `answers.json` 只序列化非秘密答案。
-  - **YAML AST 结构合并**：整份文档读成 AST、按路径改子树，无关段（插件、其他 provider/agent、未知字段）原样保留；
-    同名对象字段不同默认报冲突，只有显式 `adopt_existing` 才覆盖；重跑幂等（不重复 agent/binding/vault 条目）。
-  - **提交事务**：筹备 → 私有暂存区 + 提交标记 → 从暂存 YAML 走 `Config::Loader.from_content` →
-    同目录 temp + fsync + rename 发布 → 写 vault；任一阶段失败按 vault → 配置 → persona 逆序补偿，
-    回滚不彻底时保留提交标记并报残留路径，不声称已清理。
-  - **并发与崩溃**：`data_dir` 级排他锁（规范化路径——同一目录经 `..`/符号链接的不同写法也只允许一个 setup）；
-    问答期间配置或 vault 被外部修改则提交前失败；崩溃残留由 `Setup::Recovery` 的「恢复上次状态／放弃草稿」处置。
-    vault 已写入时拒绝假回滚：旧秘密只在进程内存里，`compare-and-restore` 仅在当前值仍是本次写入值时还原。
-  - **vault 落盘原子化**：`EncryptedFileVault#persist` 从整份 `File.write` 改为同目录 temp + fsync + rename + 0600
-    （原先写入期间崩溃会留下半截 JSON，让**所有**凭据一起解不开）。
-  - spec：`spec/platform/setup/` 66 例 + `spec/platform/keys/vault_atomic_spec.cr` 4 例。关键用例做了反证：
-    去掉外部修改守卫、去掉 compare 判据（含跨进程回读）、去掉 intent 记录、把意图态改成事后态、
+- **初始化事务核心（M4x-Setup-WP1，[#557](https://github.com/ShiningRay/sebas/issues/557)，契约[interactive-setup.md](docs/design/proposals/interactive-setup.md) §2/§4/§5）**：新增 `src/platform/setup/`，把「配置写入」与「凭据事务」做成可被交互与非交互入口共用的服务层（终端问答属 M4x-Setup-WP2/WP3）。
+  - **答案 schema 只放非秘密**：`Answers.parse` 拒绝未知字段与任何秘密形状的键（`api_key`/`token`/`secret` 等），秘密由 `Secret` 单独包装，`inspect`/`to_s` 恒脱敏；草稿与 `answers.json` 只序列化非秘密答案。- **YAML AST 结构合并**：整份文档读成 AST、按路径改子树，无关段（插件、其他 provider/agent、未知字段）原样保留；
+    同名对象字段不同默认报冲突，只有显式 `adopt_existing` 才覆盖；重跑幂等（不重复 agent/binding/vault 条目）。- **提交事务**：筹备 → 私有暂存区 + 提交标记 → 从暂存 YAML 走 `Config::Loader.from_content` →同目录 temp + fsync + rename 发布 → 写 vault；任一阶段失败按 vault → 配置 → persona 逆序补偿，回滚不彻底时保留提交标记并报残留路径，不声称已清理。
+  - **并发与崩溃**：`data_dir` 级排他锁（规范化路径——同一目录经 `..`/符号链接的不同写法也只允许一个 setup）；问答期间配置或 vault 被外部修改则提交前失败；崩溃残留由 `Setup::Recovery` 的「恢复上次状态／放弃草稿」处置。vault 已写入时拒绝假回滚：旧秘密只在进程内存里，`compare-and-restore` 仅在当前值仍是本次写入值时还原。
+  - **vault 落盘原子化**：`EncryptedFileVault#persist` 从整份 `File.write` 改为同目录 temp + fsync + rename + 0600（原先写入期间崩溃会留下半截 JSON，让**所有**凭据一起解不开）。- spec：`spec/platform/setup/` 66 例 + `spec/platform/keys/vault_atomic_spec.cr` 4 例。关键用例做了反证：去掉外部修改守卫、去掉 compare 判据（含跨进程回读）、去掉 intent 记录、把意图态改成事后态、
     把基线改回猜测路径（含单改 Session 调用点）、去掉目录回收后，对应用例分别失败。(#557)
 - **技能 usage 与 curator 治理**（M7.4-WP4，[#444](https://github.com/ShiningRay/sebas/issues/444)，契约 skill-sedimentation.md §8/§9）：新增 `src/agents/skills/usage.cr` 与 `src/agents/skills/curator.cr`，把「计数」与「判断」分成两层——usage 只维护 `<库根>/.usage.json` 的 `use_count`/`view_count`/`patch_count`/`last_activity_at` 事实，curator 才决定哪些该 stale/archive，理由是阈值会被反复调而执行手续（原子写、ledger）不该跟着抖。usage 写入走「临时文件 + rename」原子替换、同进程 `Mutex` 加跨进程 `.usage.lock` 串行化；拿不到锁只 WARN 跳过本次计数而不是阻塞 Agent 主流程——usage 是旁路证据。sidecar 损坏/不可解析时 **fail-open 为空表**（契约 §8 末段），因为把「读不出来」当成「从未使用」会导致一次 sidecar 损坏就批量归档正常技能。`stale_candidates` 的关键一条是**无 usage 条目不算候选**：缺证据 ≠ 未使用，可能是刚创建或 sidecar 坏了；`pin: true` 与 `lock: true` 的技能一律不进自动归档（pin 只拦自动归档、不阻止显式编辑，lock 拒绝一切 Agent 写）。`archive` 只移动到 `.archive/<name>/`，`restore` 先校验目标不存在（避免覆盖归档期间新建的同名技能）、再校验归档副本本身能被 loader 解析，否则拒绝把坏数据搬回活跃集；两者都写 `.ledger.jsonl`。工具面接线：`skills.view` 读到正文时记 `use`/`view`（失败调用不记，免得污染 stale 判定），`skills.manage` 只在 `patch` 落盘成功时记 `patch`（create 是新建、write_file 是附件，都不代表技能被修正）。LLM 合并/去重按契约默认关闭，`llm_merge_enabled?` 恒为 false 而不是留一个「预留开关」。新增 `spec/agents/skills_curator_spec.cr`（16 例：计数/并发不丢/损坏 fail-open/stale/pin/lock/archive-restore/不覆盖/ledger）。(#619)
 - **web.fetch 抓取、正文提取与进程内缓存（M7.6-WP2 [#482](https://github.com/ShiningRay/sebas/issues/482)）**：新增`Tools::Web::Extractor`（`article` → `main` → `[role=main]` → `body` 候选根，剔除 `script`/`style`/`nav`/`footer`/`aside`/`form`与 `hidden`/`aria-hidden`/`display:none`/`visibility:hidden`，代码块保留原缩进；提取为空时给 `empty_extraction`，绝不回退原始 HTML）、
@@ -108,11 +63,8 @@
   `Tools::Web::WebFetchTool`（`web.fetch`，只读副作用 + `Safe` 重放语义，输出包 `[UNTRUSTED_WEB_FETCH url=...]` 标记）。抓取用 `HTTP::Client::Response.from_io` 的**块形式**自行解析响应——`HTTP::Client#exec` 走连接池会接管 IO，`body_io` 恒为 nil；无块形式会先 `consume_body_io` 把正文读空。
   工具**尚未装配**：`register_web_tools` 未在 `src/tools/executor.cr` 调用，运行时行为不变（装配归后续包）。回归：`spec/tools/web/extractor_spec.cr` 10 例、`cache_spec.cr` 9 例、`fetcher_spec.cr` 14 例、`web_fetch_tool_spec.cr` 5 例，fixture 见 `spec/fixtures/web/`。
 - **会话压缩器从占位换成 LLM 摘要（M7.9-WP1 [#424](https://github.com/ShiningRay/sebas/issues/424)）**：新增`Sessions::Compaction::LLMCompactor`，按会话键第二段取 agent，经 `Providers::Pool#for_agent` 拿该 agent 绑定 Provider生成结构化摘要（关键事实 / 决策 / 待办 / 未决问题，空段写「无」）；`PROMPT_VERSION = 1`、`DEFAULT_INPUT_LIMIT = 48_000`、
-  `DEFAULT_SUMMARY_TOKENS = 600`、`MAX_SUMMARY_CHARS = 8_000`。
-  - **失败不阻断归档**：provider 返回错误、空摘要均抛 `CompactionError`，由 `CompactionRunner` 跳过 `session.compact.after`且不写 `role=compaction` 转写，归档照常完成。
-  - **超长输入保尾部**：转写总量超 `@input_limit` 时从最新一条往前累加、丢弃最老部分，并 `Log.info` 记录截断位置。
-  - **token 计数与既有一致**：CJK 按 1 token、其余按 `(chars + 3) // 4`，与 `IdleSealer.estimate_tokens` 同口径。
-  - **装配**：`Gateway#wire_compaction` 注入 `LLMCompactor`（lambda 内按 agent 取 `Pool#for_agent`），`CompactionTailCompactor` 退为离线 / 确定性桩，不再是生产路径。
+  `DEFAULT_SUMMARY_TOKENS = 600`、`MAX_SUMMARY_CHARS = 8_000`。- **失败不阻断归档**：provider 返回错误、空摘要均抛 `CompactionError`，由 `CompactionRunner` 跳过 `session.compact.after`且不写 `role=compaction` 转写，归档照常完成。- **超长输入保尾部**：转写总量超 `@input_limit` 时从最新一条往前累加、丢弃最老部分，并 `Log.info` 记录截断位置。
+  - **token 计数与既有一致**：CJK 按 1 token、其余按 `(chars + 3) // 4`，与 `IdleSealer.estimate_tokens` 同口径。- **装配**：`Gateway#wire_compaction` 注入 `LLMCompactor`（lambda 内按 agent 取 `Pool#for_agent`），`CompactionTailCompactor` 退为离线 / 确定性桩，不再是生产路径。
   - spec：`spec/sessions/compaction/llm_compactor_spec.cr` 10 例（摘要生成、agent 路由、失败上抛、空摘要、空转写不调 provider、超长保尾部、剥代码围栏、token 口径、归档失败不写转写、归档成功写入）。
 - **auto-release minor 路径幂等化**（[#569](https://github.com/ShiningRay/sebas/issues/569)）：v0.4.0 的minor 发版连着失败两次——run 47554298951 因仓库未开「Allow GitHub Actions to create and approve pull requests」使 `gh pr create` 失败，而 `2>/dev/null` 把原因吞掉、回退的 `gh pr view` 报「no pull
   requests found for branch」把排查带偏；run 47554473486 在手工建好 PR 后重跑，脚本于 main 重新commit bump 并强推同名分支，被 non-fast-forward 拒绝。把「提交 → 建 PR → 自动合并 → 打 tag」搬进`scripts/minor-release.sh`：① 建 PR 前先读 `actions/permissions/workflow` 的`can_approve_pull_request_reviews`，未开启时 fail-closed 并给出 Settings → Actions 入口；② 发版 PR

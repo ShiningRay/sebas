@@ -1,0 +1,13 @@
+{
+  "replace-with-a-long-random-token": {
+    "id": "tui-readonly",
+    "agent_id": "main",
+    "account_id": "local",
+    "session_key": "mcp-external-1",
+    "allowed_tools": ["read", "web.fetch"],
+    "allowed_resources": ["sebas://readme"],
+    "allowed_prompts": ["summarize"],
+    "approval_mode": "deny",
+    "unattended": true
+  }
+}

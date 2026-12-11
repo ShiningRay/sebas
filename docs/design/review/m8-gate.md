@@ -1,0 +1,166 @@
+# M8 门禁记录（design.md §14 M8 展开勾稽）
+
+> 环境：Windows 11 x64、Crystal 1.22.3 `x86_64-pc-windows-msvc`（CI 钉版）、
+> MSVC 14.44、sqlite3 3.45.1。本机无 `make`，下表四条以等价命令执行（命令列同时给出 `make` 目标名）。
+>
+> 本文件由 **M8.3-WP2（#463）建立**，逐子期追加验收证据；期级条件与 vX.Y.Z 判定在 M8 收口时补。
+> 口径沿用 `m7-gate.md`：允许「未实测」，不许编证据。
+
+## 门禁调度四条
+
+| 命令 | 本机等价命令 | 结果（2026-12-11 在 `10b51ad` 上执行） |
+| --- | --- | --- |
+| `make format-check` | `crystal tool format --check` | 通过（exit 0） |
+| `make spec` | `crystal spec` | `1735 examples, 0 failures, 0 errors, 11 pending`（2:32，#464 分支） |
+| `make lint` | `./bin/ameba` | `540 inspected, 0 failures`（#464 分支全仓） |
+| `make release` | `crystal build --release -o bin/sebas src/main.cr` | 本轮未跑，交由 CI `verify` 与 release build 覆盖 |
+
+- 11 条 pending 是既有口径（L4 真机用例在无凭据/无日历环境时跳过），非本次新增。
+- `./bin/ameba` 前须 `mkdir -p bin`：worktree 首次构建不带 `bin/`，直接 `crystal build -o bin/ameba`
+  会以 `ld.exe: cannot open output file ...bin\ameba.exe: No such file or directory` 失败。
+
+## M8.3-WP2 协议核心验收（#463）
+
+契约：`docs/design/proposals/mcp-protocol-support.md` §4/§5；实现注见同文 §4.3。
+
+| 验收项 | 证据（spec/mcp/protocol/） | 结果 |
+| --- | --- | --- |
+| 严格 JSON-RPC 2.0 帧：字段闭集、`jsonrpc` 版本、id 类型、请求/通知/响应互斥 | `jsonrpc_spec.cr` | 6 例通过 |
+| 单帧 1 MiB / 单连接 16 MiB 上限，超限即 `limit_exceeded` | `jsonrpc_spec.cr` | 通过 |
+| 受限 schema 子集：必需字段、闭合对象、enum、数值/长度/pattern 边界 | `schema_spec.cr` | 5 例通过 |
+| 未知关键字、未知类型 fail-closed 拒绝（不静默忽略） | `schema_spec.cr` | 通过 |
+| 工具/资源/模板/提示词列表类型与名称校验 | `types_spec.cr` | 6 例通过 |
+| 内容块：非文本只给 MIME 与字节摘要，不泄漏 base64 | `types_spec.cr` | 通过 |
+| 列表信封 `ttlMs/cacheScope` 仅新版本接受 | `types_spec.cr`、`fixtures_spec.cr` | 通过 |
+| 三版本协商：服务端选版、客户端交集取最新、未知版本结构化错误 | `negotiation_spec.cr` | 5 例通过 |
+| WP1 的 18 份 fixture 逐份过帧解析与 initialize 版本校验 | `fixtures_spec.cr` | 5 例通过 |
+
+- **判别力验证**：临时删除「旧版本出现 ttlMs/cacheScope 即拒绝」的守卫，
+  `types_spec.cr` 与 `fixtures_spec.cr` 各有 1 例立刻失败；恢复后 35 例全绿——用例确实咬住该行为。
+- 全量 `crystal spec`：1730 examples / 0 failures / 0 errors / 11 pending（2:36）。
+
+## M8.3-WP3 stdio Client 与进程生命周期验收（#464）
+
+契约：`docs/design/proposals/mcp-protocol-support.md` §7.1/§7.2；实现注见 §7.2。
+
+| 验收项 | 证据（spec/mcp/stdio_client_spec.cr） | 结果 |
+| --- | --- | --- |
+| 常驻子进程 spawn → 握手 → 发现 → `tools/call` → stop 后进程退出 | 「完成握手、发现并调用工具」 | 通过 |
+| stdout 非协议行即销毁连接并降级 | 「stdout 出现非协议行即销毁连接并降级」 | 通过 |
+| 停止时回收 server 派生的孙进程（5s 内消失） | 「停止时回收 server 派生的孙进程」 | 通过 |
+| 进程退出后重连并重新发现能力（不复用旧快照） | 「进程退出后重连并重新发现能力」 | 通过 |
+| 空闲超时回收连接 | 「空闲超时回收连接」 | 通过 |
+
+- 假 server 由 `spec/support/mcp_fake_server.cr` 在用例内编译（`crystal build`），三平台同一份源码。
+- 5 例在 `crystal spec spec/mcp/stdio_client_spec.cr` 下全绿；全量 `crystal spec` 1735 例 0 failures。
+
+## M8.3-WP4 Streamable HTTP 验收（#465）
+
+契约：`docs/design/proposals/mcp-protocol-support.md` §7.3；实现注见 §7.3。
+
+| 验收项 | 证据（spec/mcp/streamable_http_spec.cr） | 结果 |
+| --- | --- | --- |
+| 现代无状态请求带 `MCP-Protocol-Version` / `Mcp-Method` 头 | 「现代无状态请求带 MCP 版本与 Mcp-Method 头」 | 通过 |
+| SSE 响应按事件解析（2 事件） | 「SSE 响应按事件解析」 | 通过 |
+| 401 直接上抛、不回退无鉴权重试 | 「401 直接上抛，不回退无鉴权重试」 | 通过 |
+| 429 仅只读调用有界重试（2 次），写调用直接失败 | 「429 仅只读调用有界重试，写调用直接失败」 | 通过 |
+| 私网/回环目标被拒 | 「私网/回环目标被拒」 | 通过 |
+| 重定向被拒 | 「重定向被拒」 | 通过 |
+| 超大响应被拒（> 4 MiB） | 「超大响应被拒」 | 通过 |
+| Client 骨架：发现目录 + `tools/call` | 「发现目录并调用工具（无状态 POST）」 | 通过 |
+
+- mock server 为进程内 `HTTP::Server`（`bind_tcp 127.0.0.1:0`），同一份 spec 三平台可跑。
+- 9 例在 `crystal spec spec/mcp/streamable_http_spec.cr` 下全绿；`allow_private` 仅测试显式打开。
+
+## M8.3-WP5 OAuth 2.1 与 token_ref 验收（#466）
+
+契约：`docs/design/proposals/mcp-protocol-support.md` §10.1；实现注见 §10.1 末条。
+
+| 验收项 | 证据（spec/mcp/auth_spec.cr） | 结果 |
+| --- | --- | --- |
+| protected resource metadata 的 resource 与端点不符即拒绝 | 「resource 与端点不符时拒绝」 | 通过 |
+| 授权服务器未声明 S256、非 https 端点拒绝 | 「授权服务器未声明 S256 时拒绝」「非 https 授权端点拒绝（环回除外）」 | 通过 |
+| PKCE challenge = S256(verifier) | 「challenge 是 verifier 的 S256 base64url」 | 通过 |
+| state 一次性且绑定 client/resource | 「state 一次性消费」「state 与 client/resource 不匹配时拒绝」 | 通过 |
+| 回调只允许环回 http，`iss` 必须与授权服务器一致 | 「只接受环回 http 地址」「iss 必须与授权服务器一致」 | 通过 |
+| token 不跨 AS / 资源复用 | 「ref 不透明且绑定 issuer/resource」「跨 AS / 资源保存或读回都拒绝」 | 通过 |
+| 秘密不出现在 inspect/错误消息 | 「inspect 不包含令牌」「刷新失败 fail-closed 且错误不泄漏令牌」 | 通过 |
+| 刷新失败 fail-closed（删除坏令牌，不拿旧令牌重试） | 「刷新失败时删除坏令牌（不拿旧令牌重试）」 | 通过 |
+| vault 适配器按 ref 往返读写 | 「vault 适配器按 ref 往返读写」 | 通过 |
+
+- 18 例在 `crystal spec spec/mcp/auth_spec.cr` 下全绿；vault 适配用 `EncryptedFileVault` + 临时目录，fake 令牌端点不触网。
+
+## M8.3-WP6 工具桥接与治理验收（#467）
+
+契约：`docs/design/proposals/mcp-protocol-support.md` §8；实现注见 §8.1 首条。
+
+| 验收项 | 证据（spec/mcp/bridge_spec.cr） | 结果 |
+| --- | --- | --- |
+| 默认 Effectful/High/NetWrite | 「默认元数据 Effectful/High/NetWrite，描述标记不可信」 | 通过 |
+| L3 不可逆未批拒绝（Executor 接线） | 「L3 不可逆工具未批拒绝（Executor 接线）」 | 通过 |
+| 输出截断并标记 | 「结果映射：文本 + 结构化 JSON + 非文本摘要 + 截断 + isError」 | 通过 |
+| 工具描述标记不可信 | 同「默认元数据」用例 `description.should contain("不可信数据")` | 通过 |
+| 命名冲突直接拒绝 | 「重名注册直接拒绝，不覆盖、不加后缀」 | 通过 |
+| 远端提示不降级、宿主覆盖才可降级 | 「远端提示不能降级；只有宿主显式覆盖才可降为 Safe/ReadOnly」「destructive 提示把宿主降级顶回 NetWrite」 | 通过 |
+| schema 预校验先于远端调用 | 「schema 预校验失败不调用远端」 | 通过 |
+| 白名单与 fork 衰减生效 | 「白名单裁剪只保留放行项（fork 衰减同一口径）」 | 通过 |
+
+- 9 例在 `crystal spec spec/mcp/bridge_spec.cr` 下全绿；调用端口是 `Proc`，spec 用 lambda，不触网。
+
+## M8.3-WP7 Resources 与 Prompts 验收（#468）
+
+契约：`docs/design/proposals/mcp-protocol-support.md` §8.4；实现注见 §8.4 末句。
+
+| 验收项 | 证据（spec/mcp/resource_prompt_spec.cr） | 结果 |
+| --- | --- | --- |
+| 具体 URI 与模板展开 URI 均可读 | 「具体 URI 与模板展开 URI 都可解析」 | 通过 |
+| 未知 URI 拒绝 | 「未知 URI 拒绝，模板不匹配也拒绝」 | 通过 |
+| session/account scope 检查 | 「scope 拒绝：越权 URI 即使存在也不可读」 | 通过 |
+| 字节上限约束 | 「读取受字节上限约束：超限拒绝、未超限放行」 | 通过 |
+| resource.list / resource.read 工具 | 「resource.list 输出清单并标记不可信」「resource.read 成功带不可信标记，未知 URI 报错」 | 通过 |
+| prompt.list / prompt.get，内容不扩大权限 | 「prompt.list 列出名称与参数」「prompt.get 只返回模板内容、明确不执行；未知 prompt 报错」 | 通过 |
+
+- 9 例在 `crystal spec spec/mcp/resource_prompt_spec.cr` 下全绿；读取端口是 `Proc`，spec 不触网。
+- 四工具命名 `mcp.<server>.resource.list|read`、`mcp.<server>.prompt.list|get`，由 `Naming.generic` 校验点分层。
+
+## M8.3-WP8 MCP Server Facade 验收（#469）
+
+契约：`docs/design/proposals/mcp-protocol-support.md` §9；实现注见 §9.1 末句。
+
+| 验收项 | 证据（spec/mcp/server_spec.cr） | 结果 |
+| --- | --- | --- |
+| 未授权 principal 拒绝 | 「TokenAuth 接受 Bearer、拒绝未知与缺失」「无凭据 401…」 | 通过 |
+| tools/list 按白名单过滤 | 「tools/list 只暴露 principal 白名单内工具」 | 通过 |
+| 外部调用经 Executor | 「tools/call 经 executor 执行并返回 content」；生产路径 = IPC `mcp.tools.call` → gateway `Tools::Executor` | 通过（spec 用注入端口；gateway 侧为真实 Executor） |
+| 不直接打开 SQLite | `Facade` 构造器无 Store 参数；`sebas mcp serve` 只持 IPC client | 通过（结构约束） |
+| resources/prompts provider | 「resources/read 未知资源 -32002，已知资源返回正文」「prompts/get 只返回模板内容并标注不执行」 | 通过 |
+| IPC 薄桥 | 「握手后把 tools/call 转给 gateway 并取回结果」（真 TCP 假 gateway） | 通过 |
+
+- 9 例在 `crystal spec spec/mcp/server_spec.cr` 下全绿。
+- 未实测：官方 Python/TypeScript client 互操作（本机无外部 client 运行时）；HTTP 路由未挂到 gateway 监听器（当前由 `sebas mcp serve` 独立监听，契约 §9.1 的「复用 gateway 监听器」待接线）。
+
+## M8.3-WP9 硬化与三平台验收（#470）
+
+契约：`docs/design/proposals/mcp-protocol-support.md` §11–§15；实现注见 §15.3 末条。
+
+| 验收项 | 证据 | 结果 |
+| --- | --- | --- |
+| Server 侧互操作（2025-06-18/2025-11-25 帧形状） | `spec/mcp/interop_spec.cr` 7 例：initialize 版本/能力/serverInfo、tools/list schema、tools/call content+isError+`_meta.eventId`、resources read model、prompts/get 不执行、错误码、HTTP 401/200 | 通过 |
+| 三平台 spec | PR #703（M8.3-WP8）与 #704 的 CI：ubuntu/windows/macOS 全绿 | 通过 |
+| 秘密不泄露 | `TokenAuth` 只保存 SHA-256 摘要；principal JSON 只含 token→principal 映射；日志不打 token；`inspect` 不输出令牌 | 通过 |
+| 示例配置与用户文档 | `examples/mcp/`（principals、catalog、README） | 通过 |
+| 热更新 generation、drain、指标、管理命令 | 未实现（本包未落地运行时；`#470` 范围注记） | 未实测 |
+| Windows Job Object 孙进程回收 | 由 M8.3-WP3 `spec/mcp/transport_spec.cr` 覆盖（#464 起） | 通过 |
+| 官方 Python/TypeScript client 实连 | 本地无 SDK 与测试 server，未执行 | 未实测 |
+
+失败矩阵：契约 §13 已列传输/协议/鉴权/资源四类失败；本包只补互操作帧形状与 401/405/404 路径，未新增矩阵行。
+
+## 未实测（诚实记录）
+
+- **未与真实 HTTP MCP server 互操作**：mock server 覆盖协议与护栏（私网/重定向/超大/429），未对第三方 server 做真机握手与 SSE 长连接。
+- **未接网关与审批**：工具调用经审批中心的往返、`tools/list` 的账号作用域过滤归后续包；本轮只验证协议层纯函数。
+- **未与真实 MCP server 互操作**：fixture 来自 §16-8 的样本，未对真实第三方 server 做握手与调用。
+- **未跑 release build 与真机 transport 冒烟**：以 CI 的 verify/release 为准，本轮本机未执行。
+- **未与真实授权服务器互操作**：PKCE/state/刷新用 fake 端点验证，未对真实 AS 跑授权码往返。
+- **未接网关**：`token_ref` 配置字段与 HTTP client 的 401→刷新→重试链路归 M8.3-WP7 及后续包。
+- **未接生产装配**：`src/mcp/bridge/` 目前只提供注册入口与 `Proc` 端口，网关侧 `mcp.<server>.*` 的真实装配与 401→刷新→重试链路归 M8.3-WP8 及后续包；resources/prompts 四工具（§8.4）已在本包落地。

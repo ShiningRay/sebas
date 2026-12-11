@@ -8,6 +8,7 @@ require "../../admin/tui/app"
 require "../../routing/binding"
 require "./tui_bindings"
 require "./setup_command"
+require "./mcp"
 
 module Sebas
   module Platform
@@ -41,6 +42,8 @@ module Sebas
           run_plugin(args[1..])
         when "crashwrite"
           run_crashwrite(args[1..])
+        when "mcp"
+          McpCommand.run(args[1..])
         else
           Log.error { "unknown command: #{args.first}" }
           print_help
