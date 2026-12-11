@@ -19,7 +19,10 @@ module Sebas
       # tui（M6.5-WP4 #267）为本地渠道：account 固定 local，绑定写
       # `{ channel: tui, account: local, peer: <peer>, agent: <agent> }`；
       # 无网络凭据，收发经管理面 IPC（tui.input / tui.output）。
-      CHANNEL_TYPES = %w[email wecom lark telegram tui]
+      # slack 为 M8.1-WP1 扩展点定稿先行登记（#235）：双 token 命名凭据集
+      # （app_token + bot_token）走 credentials/credential_refs 字典校验，
+      # 适配器接线属 M8.1-WP5（接入前配置可校验、发送时 Registry 查无适配器 fail-loud）。
+      CHANNEL_TYPES = %w[email wecom lark telegram slack tui]
 
       class Config
         include YAML::Serializable
@@ -170,6 +173,7 @@ module Sebas
         getter wecom : WecomChannel?
         getter lark : LarkChannel?
         getter telegram : TelegramChannel?
+        getter slack : SlackChannel?
         getter tui : TuiChannel?
 
         def initialize
@@ -177,13 +181,38 @@ module Sebas
 
         def account_ids(channel_type : String) : Array(String)
           case channel_type
-          when "email"    then email.try(&.accounts.map(&.id)) || [] of String
-          when "wecom"    then wecom.try(&.accounts.map(&.id)) || [] of String
-          when "lark"     then lark.try(&.accounts.map(&.id)) || [] of String
-          when "telegram" then telegram.try(&.accounts.map(&.id)) || [] of String
-          when "tui"      then tui.try(&.accounts.map(&.id)) || [] of String
+          when "email"    then email_account_ids
+          when "wecom"    then wecom_account_ids
+          when "lark"     then lark_account_ids
+          when "telegram" then telegram_account_ids
+          when "slack"    then slack_account_ids
+          when "tui"      then tui_account_ids
           else                 [] of String
           end
+        end
+
+        private def email_account_ids : Array(String)
+          email.try { |channel| channel.accounts.map(&.id) } || [] of String
+        end
+
+        private def wecom_account_ids : Array(String)
+          wecom.try { |channel| channel.accounts.map(&.id) } || [] of String
+        end
+
+        private def lark_account_ids : Array(String)
+          lark.try { |channel| channel.accounts.map(&.id) } || [] of String
+        end
+
+        private def telegram_account_ids : Array(String)
+          telegram.try { |channel| channel.accounts.map(&.id) } || [] of String
+        end
+
+        private def slack_account_ids : Array(String)
+          slack.try { |channel| channel.accounts.map(&.id) } || [] of String
+        end
+
+        private def tui_account_ids : Array(String)
+          tui.try { |channel| channel.accounts.map(&.id) } || [] of String
         end
       end
 
@@ -242,6 +271,16 @@ module Sebas
         getter api_base_url : String?
 
         getter token_ref : String?
+      end
+
+      # Slack（M8.1-WP1 扩展点定稿 #235，m8 提案 §4.1/§5.7）：双 token 命名凭据集——
+      # `app_token`（Socket Mode）与 `bot_token`（Web API）都放 `credentials` /
+      # `credential_refs` 字典，不设单 token 字段（单 token 假设会顶破双 token 形态）。
+      # 两键都必填：缺 `bot_token` 或 `app_token` 由 loader 拒绝；命名凭据集使
+      # keyring 按 (channel_type, account_id, name) 存取（Vault#get 三参）。
+      # 适配器接线属 M8.1-WP5；接入前配置可校验、发送时 Registry 查无适配器 fail-loud。
+      class SlackAccount < AccountBase
+        getter credentials : Hash(String, String) = {} of String => String
       end
 
       # TUI 本地渠道（M6.5-WP4 #267）：无凭据、无网络连接；account id 惯例为

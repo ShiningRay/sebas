@@ -341,6 +341,114 @@ module Sebas
           end
         end
 
+        # M8.1-WP1 扩展点定稿（#235，m8 提案 §5.7）：Slack 双 token 命名凭据集，
+        # app_token + bot_token 都必填；单 token 字段不提供（顶破双 token 假设）。
+        it "accepts a slack account with named credential set (app_token + bot_token)" do
+          yaml = <<-YAML
+            channels:
+              slack:
+                accounts:
+                  - id: team-a
+                    credentials:
+                      app_token: "xapp-1-A123"
+                      bot_token: "xoxb-1-B456"
+            agents:
+              main: { model: deepseek/chat }
+            bindings:
+              - { channel: slack, account: team-a, agent: main }
+            YAML
+          config = Loader.from_content(yaml)
+          account = config.channels.slack.try(&.accounts.first)
+          account.try(&.credentials["app_token"]).should eq("xapp-1-A123")
+          account.try(&.credentials["bot_token"]).should eq("xoxb-1-B456")
+          config.channels.account_ids("slack").should eq(["team-a"])
+          Loader.validate(config).should be_empty
+        end
+
+        it "accepts slack credential_refs as named credential set" do
+          yaml = <<-YAML
+            channels:
+              slack:
+                accounts:
+                  - id: team-a
+                    credential_refs:
+                      app_token: "keyring:slack/team-a/app_token"
+                      bot_token: "keyring:slack/team-a/bot_token"
+            agents:
+              main: { model: deepseek/chat }
+            YAML
+          config = Loader.from_content(yaml)
+          Loader.validate(config).should be_empty
+        end
+
+        it "rejects a slack account missing bot_token" do
+          yaml = <<-YAML
+            channels:
+              slack:
+                accounts:
+                  - id: broken
+                    credentials:
+                      app_token: "xapp-1-A123"
+            agents:
+              main: { model: deepseek/chat }
+            YAML
+          expect_raises(ValidationError, /credentials\.bot_token is required/) do
+            Loader.from_content(yaml)
+          end
+        end
+
+        it "rejects a slack account missing app_token" do
+          yaml = <<-YAML
+            channels:
+              slack:
+                accounts:
+                  - id: broken
+                    credentials:
+                      bot_token: "xoxb-1-B456"
+            agents:
+              main: { model: deepseek/chat }
+            YAML
+          expect_raises(ValidationError, /credentials\.app_token is required/) do
+            Loader.from_content(yaml)
+          end
+        end
+
+        it "rejects a slack account with blank bot_token" do
+          yaml = <<-YAML
+            channels:
+              slack:
+                accounts:
+                  - id: broken
+                    credentials:
+                      app_token: "xapp-1-A123"
+                      bot_token: "   "
+            agents:
+              main: { model: deepseek/chat }
+            YAML
+          expect_raises(ValidationError, /credentials\.bot_token is required/) do
+            Loader.from_content(yaml)
+          end
+        end
+
+        it "rejects a binding to an unknown slack account" do
+          yaml = <<-YAML
+            channels:
+              slack:
+                accounts:
+                  - id: team-a
+                    credentials:
+                      app_token: "xapp-1-A123"
+                      bot_token: "xoxb-1-B456"
+            agents:
+              main: { model: deepseek/chat }
+            bindings:
+              - { channel: slack, account: nope-team, agent: main }
+            YAML
+          expect_raises(ValidationError, /does not exist in channel 'slack'/) do
+            Loader.from_content(yaml)
+          end
+        end
+
         it "loads from a file and rejects a missing path" do
           path = Path[Dir.tempdir, "sebas-spec-config.yaml"]
           File.write(path, VALID_YAML)

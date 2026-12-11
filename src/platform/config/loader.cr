@@ -442,6 +442,15 @@ module Sebas
           errors << "#{tag}.token_ref must not be empty when set" if account.token_ref.try(&.strip.empty?)
         end
 
+        # Slack（M8.1-WP1 #235）：双 token 命名凭据集——app_token 与 bot_token
+        # 都必须可从 credentials 明文字典或 credential_refs 取得（引用能否取到值
+        # 由 gateway 装配时 fail-closed 检查）；不接受单 token 字段。
+        private def validate_slack_account(account : SlackAccount, tag : String, errors : Array(String)) : Nil
+          {"app_token", "bot_token"}.each do |key|
+            errors << "#{tag}.credentials.#{key} is required" unless credential?(account.credentials, account.credential_refs, key)
+          end
+        end
+
         # TUI 本地渠道（M6.5-WP4 #267）：无凭据、无网络，除通用 id 校验外没有
         # 额外字段；保留本方法是因为 validate_channels 的宏按渠道名生成调用。
         private def validate_tui_account(account : TuiAccount, tag : String, errors : Array(String)) : Nil

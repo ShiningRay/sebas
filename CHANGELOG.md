@@ -20,6 +20,12 @@
   `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
   用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
 ### Added
+- **M8.1-WP1 ChannelAdapter 扩展点定稿（#235）**：`CHANNEL_TYPES` 登记 `slack`
+  （双 token 命名凭据集，`channels.slack.accounts[]` 缺 `app_token` / `bot_token`
+  拒绝，支持 `credentials` 与 `credential_refs` 两种来源）；`Bus::InboundMessage`
+  尾置新增 `team_id` / `ts`（默认 nil，旧适配器与旧 intent payload 零改动），
+  `channel` 由 `peer` 承载；装配前凭据引用解析覆盖 slack。设计稿落 `05-multi-account.md`
+  §5.7 适配层扩展点定稿段。spec 8 例。(#235)
 - **M8.6-WP4 `/new` 封段与 email 引用剥离（#656）**：命令注册表增 `new`；`/new` 走与闲置封口
   同一 `CompactionRunner`+`Lifecycle::Store#seal_segment` 路径（摘要落段行、不写转写），
   锚点取封口前最后一行的快照尾；封口后无新原文即 dormant，下条原文从锚点+1 开新段；
