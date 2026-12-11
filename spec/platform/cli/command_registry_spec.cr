@@ -70,8 +70,10 @@ module Sebas
     describe "A6 注册表即文档" do
       it "P0 命令面齐全且 canonical 名为小写" do
         names = ::Sebas::Platform::CLI::CommandRegistry.all.map(&.name)
-        names.should eq(["help", "stop", "flush", "steer"])
+        names.should eq(["help", "status", "stop", "flush", "steer"])
         names.each { |name| name.should eq(::Sebas::Platform::CLI::CommandRegistry.canonical(name)) }
+        read_only = ::Sebas::Platform::CLI::CommandRegistry.all.select(&.read_only?).map(&.name)
+        read_only.should eq(["help", "status"])
       end
 
       it "/help 渲染与注册表同源（每条命令一行 usage — summary）" do

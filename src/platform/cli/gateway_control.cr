@@ -95,10 +95,15 @@ module Sebas
 
         # 回执走与正常回复相同的 message.send 通道（email 与 TUI 一致）；
         # 渠道不可达（如 tui 适配器尚未装配）只记日志，不影响命令已生效。
+        # 归档会话只读（A4）：只发回执、不写 transcript（归档不可变）。
         private def reply_control_receipt(message : Bus::InboundMessage, session_key : String,
                                           receipt : String) : Nil
-          @store.append_transcript(session_key, "user", message.content.strip)
-          @store.append_transcript(session_key, "agent", receipt)
+          if @lifecycle_store.archived?(session_key)
+            Log.info { "read-only command receipt for archived session #{session_key} (event=#{message.event_id})" }
+          else
+            @store.append_transcript(session_key, "user", message.content.strip)
+            @store.append_transcript(session_key, "agent", receipt)
+          end
           send_args = JSON.parse({channel: message.channel_type, peer: message.peer, content: receipt}.to_json)
           result = @executor.run("message.send", send_args,
             Tools::ToolContext.new(session_key, message.account_id, message.event_id, @store))
