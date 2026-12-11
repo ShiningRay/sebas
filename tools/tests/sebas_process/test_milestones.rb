@@ -40,6 +40,20 @@ track: main
     assert_includes error.message, "重复"
   end
 
+  # #731：closed milestone 的描述被误写成与 open 主线同 order 时不参与唯一性。
+  def test_closed_milestone_duplicate_order_is_ignored
+    items = normalize([
+      {"number" => 2, "title" => "M6", "state" => "closed", "order" => "9", "track" => "main", "open_issues" => 0, "description" => "order: 9
+track: main
+"},
+      {"number" => 8, "title" => "M9", "state" => "open", "order" => "9", "track" => "main", "open_issues" => 5, "description" => "order: 9
+track: main
+"}
+    ])
+    assert_equal 2, items.length
+    assert_equal [:select, 8], SebasAgents::Policy::Milestones.active(items).then { |(state, item)| [state, item.number] }
+  end
+
   def test_missing_metadata_is_invalid
     assert_raises(SebasAgents::InvalidPlan) do
       normalize([{"number" => 2, "title" => "a", "state" => "open", "description" => ""}])

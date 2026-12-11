@@ -62,7 +62,9 @@ module SebasAgents
           milestone.with(order: order, track: track)
         end
 
-        main = normalized.select(&:main?)
+        # 只有 open 的主线 milestone 参与唯一性：closed 不可能是 active，其描述
+        # 被误写（如历史 M6 被写成 M9.1）不应永久阻塞全仓选卡（#731）。
+        main = normalized.select { |milestone| milestone.main? && milestone.open? }
         # 用数值比较，避免 "4" 与 "04" 绕过重复检测。
         duplicate = main.group_by(&:sort_key).select { |_order, items| items.length > 1 }
         if duplicate.any?
