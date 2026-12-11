@@ -202,7 +202,26 @@ SMTP 独立主机配置与 `gmail-api` fail-closed 已随 M8.1-WP7（#240，2026
 - **每租户各建一个自建应用**（多组 `app_id/app_secret` 并存，单进程分别取 token）——个人平台多飞书账号的最简路径（渠道笔记 b2）；商店应用（ISV）模式不采用（本轮未展开）。
 - **base_url 必须入账号配置**：飞书 `open.feishu.cn` / Lark `open.larksuite.com`，用错报 `1000040351 Incorrect domain name`；**飞书与 Lark 是不同主体运营的独立产品，账号体系完全不互通**（渠道笔记 b4）——渠道类型统一为 `lark`，`platform` 字段区分。
 
-### 5.7 Telegram 接入方案（M3-WP8 落地，2026-11-27）
+### 5.7 Slack 接入方案（M8.1-WP5 落地，2026-12-12）
+
+长连接型（Socket Mode WSS，出站连接，免公网，与 §5.2 长连接优先一致）；完整设计与恢复语义契约见
+[proposals/m8-channel-expansion-slack-telegram.md](../proposals/m8-channel-expansion-slack-telegram.md) §4.1/§4.2。
+
+- **接收**：`apps.connections.open` 换取 WSS endpoint，每账号一条连接；服务端 ping 心跳，断线指数退避 5s→60s。
+  ACK 顺序固定为「先落库 → 再 ACK → 再入总线」，防 ACK 后崩溃丢消息。
+- **排重与恢复**：`slack_events(event_id, account_id, envelope_id, raw_payload, dispatched, created_at)`，
+  `event_id` 排重、`envelope_id` 对应 ACK；落库 `dispatched=false`，消费者 `record_intent` 成功后置位。
+  启动扫未确认行按 `created_at` 升序重投，运行期每 60s 扫描重投（与 §5.8 Telegram 同构，不绕过 admission 串行约束）。
+- **凭据**：双 token——`app_token`（Socket Mode）与 `bot_token`（Web API），长期凭据无 refresh，
+  失效由人工在 api.slack.com 重置；keyring 按 `(channel_type, account_id)` 命名空间存，
+  `channels.slack.accounts[]` 校验缺 `bot_token` 即拒绝。
+- **出站**：`chat.postMessage`，幂等键 `send:slack:<account_id>:<channel>:<client_msg_id>`（客户端 UUID），
+  复用 intent 幂等表；限流按 `(account_id, method, target)` 分 Tier 建桶。发送类 `outcome_unknown` 不自动重放。
+- **Binding**：`guild` 层对应 `team_id`，其余层级沿用 §3.4 most-specific；session_key
+  `agent:<agent_id>:<account_id>:slack:<peer>`。
+- **非目标**：HTTP Request URLs 形态（需公网）；Slack Incoming Webhook 单向出站沿用既有账号 CRUD 机制，不新增抽象。
+
+### 5.8 Telegram 接入方案（M3-WP8 落地，2026-11-27）
 
 长连接型（出站 long-poll，免公网，与 §5.2 长连接优先一致）；完整设计与恢复语义契约见
 [proposals/m8-channel-expansion-slack-telegram.md](../proposals/m8-channel-expansion-slack-telegram.md) §4.2。
@@ -215,7 +234,7 @@ SMTP 独立主机配置与 `gmail-api` fail-closed 已随 M8.1-WP7（#240，2026
 - **配置**：`channels.telegram.accounts[]`（`bot_token` 必填、`api_base_url` 可选自建反代——非回环必须 https，bot_token 随请求路径传输不可明文；配置树见提案 §4.1）。
 - **非目标**：webhook 形态（需公网）；运行期 `record_intent` 失败恢复依赖调度器 failed 批次重试扩展（独立卡跟踪）。
 
-### 5.8 企微 / 飞书 生产装配现状（M4x-Setup-前置B #561，2026-12-08）
+### 5.9 企微 / 飞书 生产装配现状（M4x-Setup-前置B #561，2026-12-08）
 
 §5.5 / §5.6 给出两形态（长连接优先、回调备选）的方案叙述，但本卡之前「配置校验通过」
 与「账号实际绑定」并不等价：`Gateway#spawn_adapters` 只装配 email / telegram / tui，

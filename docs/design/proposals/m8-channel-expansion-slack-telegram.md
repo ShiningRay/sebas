@@ -1,6 +1,8 @@
 # M8 渠道扩展（Slack + Telegram）——对标 Hermes/OpenClaw
 
-> 状态：**Proposal**（设计提案，2026-11-23）。
+> 状态：**Accepted（M8 侧评审通过，2026-12-12，#139）**——结论：同意。理由：候选矩阵与「长连接优先」口径
+> 与 §5.2 一致，Slack Socket Mode 满足免公网首期约束；限流分级与国内可达性保留为实现期补研与降级风险。
+> 原状态 Proposal（设计提案，2026-11-23）；Telegram 侧迁 M3 轨（M3-WP7/WP8）。
 > 关联：[design.md §5 多账号设计](../spec/05-multi-account.md)、[research/hermes-agent.md](../research/hermes-agent.md)、[research/openclaw.md](../research/openclaw.md)。
 > 本文职责：在 Email / WeCom / Lark 三渠道之外扩展 Slack 与 Telegram 两个新渠道，对齐 Hermes 21+ 与 OpenClaw 33+ 渠道矩阵中已验证多账号形态的两个最常见入口。
 >
