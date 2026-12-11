@@ -241,7 +241,17 @@ stdin 有界支持；`setpriv` 降权（本机无该二进制，未启用即 fai
 - `examples/config.example.yaml` 增 `command:`（总开关/双模/白名单/并发/超时）与 `approval:`（manual|smart|off）示例。
 - `README.md`「Configuration」后增「Local command execution」小节：默认关闭、L3 审批、网络不设限（非沙箱）、不支持交互式程序、三平台 shell 差异。
 
+## M8.5-WP1 进程登记表与受控终止验收（#587）
+
+- 契约：`09-admin-protocol.md` §9.2「进程域」——`processes.list` / `processes.terminate` 均要求 token（读也认证的唯一显式例外），`process_id` 字段命名理由，`args_summary` 服务端构造。
+- 实现：`src/platform/process_registry.cr`（id 单调不复用、运行表 + 最近 50 条环、`finish` 幂等、`terminate` 五态、事件不携输出）、`src/admin/ipc/process_commands.cr`、`src/admin/ipc/server.cr` 接线。
+- 证据：`crystal spec spec/platform/process_registry_spec.cr` **9/9**（id 唯一、事件幂等与载荷、真实子进程终止需等登记确认、已死未清 `already_exited`、`wait_seconds: 0` 不谎报、并发一致）；`crystal spec spec/admin/process_admin_spec.cr` **6/6**（无 token 拒绝、形状与 512 截断、unattended deny 不产生 pending、deny/approve 路径、未装配报错）。
+- 审批：`processes.terminate` 走 `Approvals::Center` L3、`reuse_memo: false`；审批卡 `args_summary` 只由服务端从登记表构造，客户端不传命令行。
+
 ## 未实测（诚实记录）
+
+- **进程域未接真实生产者**：本包只落登记表与管理面命令；MCP stdio / 命令执行器等真实登记点在 M8.5-WP2/WP3（#588/#589）。
+- **未接 TUI 与 HTTP API**：进程面板（#590）与 HTTP `/api/v1/processes/*` 镜像（#591）归后续包。
 
 - **未与真实 HTTP MCP server 互操作**：mock server 覆盖协议与护栏（私网/重定向/超大/429），未对第三方 server 做真机握手与 SSE 长连接。
 - **未接网关与审批**：工具调用经审批中心的往返、`tools/list` 的账号作用域过滤归后续包；本轮只验证协议层纯函数。
