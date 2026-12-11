@@ -78,7 +78,9 @@ describe Sebas::Tools::Command::CommandRunner do
       actual = entry.as(Sebas::Platform::ProcessRegistry::Entry)
       actual.source.should eq("command.exec")
       actual.owner_ref.should eq("session:s1/account:a1")
-      actual.cwd.should eq(Dir.tempdir)
+      # cwd 是三层校验后的实际目录：root 经 realpath 消解（macOS 的
+      # /var 是 /private/var 的 symlink）。
+      actual.cwd.should eq(File.realpath(Dir.tempdir))
       # 请求 1_000ms 与 max_timeout 600_000ms 取小 → 1_000。
       actual.timeout_ms.should eq(1_000)
       actual.command.should eq(Sebas::Tools::Command::Render.argv_line(command, args))
