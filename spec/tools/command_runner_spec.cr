@@ -107,7 +107,12 @@ describe Sebas::Tools::Command::CommandRunner do
       deadline = Time.monotonic + 3.seconds
       survivors = [] of String
       loop do
-        survivors = `pgrep -f #{marker}`.split('\n').reject(&.empty?)
+        # pgrep -x sleep + ps args 过滤：`pgrep -f marker` 会匹配到执行 pgrep
+        # 的 shell 自身（其 cmdline 里就有 marker），形成假幸存者。
+        pids = `pgrep -x sleep`.split('\n').reject(&.empty?)
+        survivors = pids.select do |pid|
+          `ps -o args= -p #{pid} 2>/dev/null`.includes?(marker)
+        end
         break if survivors.empty? || Time.monotonic > deadline
         sleep 50.milliseconds
       end
