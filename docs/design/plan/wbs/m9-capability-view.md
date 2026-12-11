@@ -1,0 +1,84 @@
+# M9.3 WBS：能力面管理视图（只读切片，v0.7.0）
+
+> 导航：[计划索引](../README.md) ｜ [WBS 总览](README.md) ｜ 契约：[capability-admin-view.md](../../proposals/capability-admin-view.md)
+> 里程碑：M9 · v0.7.0（order 9，track main）｜ 提案 issue：[#697](https://github.com/ShiningRay/sebas/issues/697)
+
+## 期目标与口径
+
+- **目标**：给运维一个**可信的生效面**——`tools.list` 报 turn 期真值（含 allow 裁剪、未装配、插件禁用、
+  front-desk 收窄四类排除原因），管理面 `skills.list` / `skills.view` 读技能库但不写 usage；
+  并把 `Tools::Face.build` 抽成 agent_turn 与管理面共用的单点装配。
+- **范围**：只读切片。`tools.allow.update` 不排（提权写入另立提案，Q2=A、Q3=A 仅作约束）。
+- **门禁**：标准四条（`make format-check` + `crystal spec` + `make lint` + `make release`）+
+  `ruby tools/check_docs.rb` FAIL=0。
+- **周期**：4 个实现包 6.5–9.5 pd；与 M9.1/M9.2 共用 M9 周块，按单人容量在 B.2 重排。
+- **共享前置**：全部包以 M9.1-WP1（共享命令服务，#677）为前置。
+
+## 包总览
+
+| 包 | 主题 | kind | 估时 | 前置 |
+|---|---|---|---|---|
+| M9.3-WP1 | `Tools::Face.build` 抽取与双 registry 差集 | — | 2.5–3.5 pd | M9.1-WP1 |
+| M9.3-WP2 | `tools.list` 命令与来源/排除标注 | — | 1.5–2 pd | M9.1-WP1、WP1 |
+| M9.3-WP3 | 管理面 skills 读侧（list + view） | — | 2–3 pd | M9.1-WP1 |
+| M9.3-WP4 | spec §9.2 契约行与文档回写 | — | 0.5–1 pd | WP2、WP3 |
+
+依赖 DAG（与原生 `blocked_by` 一致，无环）：
+
+```
+M9.1-WP1 ─┬─> M9.3-WP1 ─> M9.3-WP2 ─┐
+          │                          ├─> M9.3-WP4
+          └─> M9.3-WP3 ───────────────┘
+```
+
+## M9.3-WP1 `Tools::Face.build` 抽取与双 registry 差集
+
+- **目标**：把 `gateway.cr` 里逐 turn 的装配序列（`default_registry` → skills 面 → collaboration →
+  web 面 → dialog fork 面 → front-desk 收窄）抽成 `Tools::Face.build`，`agent_turn` 改用之；另建全集
+  registry（`allow=["*"]`）与真 allow 的差集，输出 `{effective, excluded[]}`。
+- **范围**：`src/tools/`（Face 模块）、`src/orchestration/collaboration/`（装配钩子签名不变）、
+  `src/platform/cli/gateway*.cr`、`src/orchestration/fork/`（fork 面装配复用）；spec 断言两处一致。
+- **交付物**：`Tools::Face.build` 纯装配函数与 `ExcludedEntry{name, source, reason}`；`agent_turn`
+  改为调用方；单测：同一 agent 两次装配集合一致，且 front-desk / web 禁用 / collaboration 失败三种
+  分支的排除原因正确。
+- **非目标**：改变装配顺序或工具集合；引入全局缓存。
+- **验收**：`agent_turn` 行为与改动前一致（既有 spec 全绿）；`excluded.reason` 四类词准确；
+  `crystal spec` 全绿。
+- **估时**：2.5–3.5 pd。
+
+## M9.3-WP2 `tools.list` 命令与来源/排除标注
+
+- **目标**：`tools.list { agent? }` 返回生效面 + `allow{raw,normalized}` + 每项 `source` / `side_effect` /
+  `risk` / `included` / `excluded_by`；`agent` 省略取主 agent 并明写。
+- **范围**：`src/admin/service/`、`src/admin/ipc/`、`src/admin/http/`；契约 §3.1、§3.2。
+- **交付物**：命令实现与两传输接线、来源映射（builtin / skills / assembly / web / dialog_fork；
+  plugin / mcp 未装配不虚构）、allow 归一化函数。
+- **非目标**：写命令；Tools 前端视图。
+- **验收**：同一 agent 的 `tools.list` 与 turn 期下发集合一致；allow 为空数组时生效面为空且回执
+  `normalized: []`；IPC 与 HTTP 形状一致、匿名可读。
+- **估时**：1.5–2 pd。
+
+## M9.3-WP3 管理面 skills 读侧（list + view）
+
+- **目标**：`skills.list` = `Manager#index` + usage 计数 + `stale`（照搬 `Curator#stale_candidates` 口径，
+  无 usage 不算候选、locked/pinned 跳过）+ `usage_available`；`skills.view` 直读 `Manager#view`，
+  不写 usage、不过审批、不受 allow。
+- **范围**：`src/agents/skills/`（只读组合，不改写路径）、`src/admin/service/`、两传输接线；契约 §3.3–§3.4。
+- **交付物**：两命令、stale 单一实现、`usage_available` 兜底。
+- **非目标**：`skills.archive` / `skills.manage` 管理面化；前端视图。
+- **验收**：`stale` 与 curator 完全一致（无 usage / locked / pinned 三例）；`skills.view` 前后
+  `.usage.json` 不变；`skills.view` 未知名称 `not_found`。
+- **估时**：2–3 pd。
+
+## M9.3-WP4 spec §9.2 契约行与文档回写
+
+- **目标**：在 spec §9.2 契约表补 `tools.list` / `skills.list` / `skills.view` 三行（认证栏与只读命令
+  一致），并把实现回写进 `docs/design/spec/09-admin-protocol.md` 命令分组；同批 #692–#697 的其余
+  行由各自提案补，不在本包代写。
+- **范围**：`docs/design/spec/09-admin-protocol.md`、`docs/design/proposals/capability-admin-view.md`
+  状态与排期行、WBS 交叉引用。
+- **交付物**：三行契约 + 命令分组更新 + 文档一致性自检。
+- **非目标**：其他管理面命令的契约行；行号锚（`tools/check_docs.rb` 拦截）。
+- **验收**：`ruby tools/check_docs.rb` FAIL=0；`verify docs` 对改动文件 0 blocker；spec 行与实现
+  载荷字段一一对应。
+- **估时**：0.5–1 pd。
