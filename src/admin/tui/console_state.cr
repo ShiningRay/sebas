@@ -6,6 +6,7 @@ require "./today_data"
 require "./dayend_form"
 require "./commitments_data"
 require "./metrics_state"
+require "./process_data"
 
 # TUI 对话界面的状态模型（M6.5-WP5 #268）：
 # 与终端解耦的纯逻辑——会话列表/选中项、对话流缓冲与游标对账、输入行编辑。
@@ -455,6 +456,120 @@ module Sebas
 
         def close_commitment : Nil
           @commitment_detail = nil
+        end
+
+        # --- 进程分区（M8.5-WP5 #591）------------------------------------------
+        #
+        # 左栏顶层与 Agents 同级、跨 agent 全局。默认折叠只显示计数；展开后
+        # ↑↓ 选择、主区显示详情、`t` 走确认后发 `processes.terminate`（审批链
+        # 在服务端，TUI 不直连 OS）。数据是登记表快照 + 事件增量，靠周期对账兜底。
+
+        getter processes = [] of ProcessData::Entry
+        getter finished_processes = [] of ProcessData::Finished
+        getter? processes_expanded = false
+        getter? process_focus = false
+        getter selected_process_id : String?
+        getter process_confirm_id : String?
+        # 详情里「最近 N 条终态记录」的上限（非目标：不落库）
+        MAX_FINISHED_PROCESSES = 5
+
+        # `processes.list` 全量快照：结构不符返回 false，调用方保留旧数据
+        def apply_process_list(payload : JSON::Any?) : Bool
+          parsed = ProcessData.parse_list(payload)
+          return false unless parsed
+          @processes = parsed[0].sort_by(&.started_at)
+          @finished_processes = parsed[1].last(MAX_FINISHED_PROCESSES)
+          normalize_process_selection
+          true
+        end
+
+        # `event.process.started`：增量插入（同 id 覆盖，不重复计）
+        def process_started(payload : JSON::Any?) : Bool
+          entry = ProcessData.parse_entry(payload.try(&.as_h?))
+          return false unless entry
+          @processes = (@processes.reject { |each| each.id == entry.id } << entry).sort_by(&.started_at)
+          normalize_process_selection
+          true
+        end
+
+        # `event.process.exited`：移除活跃项并把终态记进详情用的环形缓冲。
+        # 事件载荷没有 finished_at（登记表事件只带退出码/耗时/原因），收到即视为
+        # 观察时刻——不拿 started_at 冒充退出时间。
+        def process_exited(payload : JSON::Any?) : Bool
+          hash = payload.try(&.as_h?)
+          return false unless hash
+          id = hash["id"]?.try(&.as_s?)
+          return false unless id
+          @processes = @processes.reject { |each| each.id == id }
+          record = ProcessData.parse_finished(hash, Time.utc)
+          @finished_processes = (@finished_processes + [record]).last(MAX_FINISHED_PROCESSES) if record
+          @process_confirm_id = nil if @process_confirm_id == id
+          normalize_process_selection
+          true
+        end
+
+        def process_count : Int32
+          @processes.size
+        end
+
+        def selected_process : ProcessData::Entry?
+          id = @selected_process_id
+          return if id.nil?
+          @processes.find { |entry| entry.id == id }
+        end
+
+        # Ctrl-P：折叠 ↔ 展开；展开即把焦点交给进程分区（选中项决定主区详情）
+        def toggle_processes : Nil
+          @processes_expanded = !@processes_expanded
+          @process_focus = @processes_expanded
+          @process_confirm_id = nil
+          normalize_process_selection
+          @status = @processes_expanded ? "进程分区已展开（↑↓ 选择，t 终止，Esc 退出焦点）" : "进程分区已收起"
+        end
+
+        def release_process_focus : Nil
+          @process_focus = false
+          @process_confirm_id = nil
+        end
+
+        def move_process(delta : Int32) : Nil
+          return if @processes.empty?
+          index = @processes.index { |entry| entry.id == @selected_process_id } || -1
+          target = (index + delta).clamp(0, @processes.size - 1)
+          @selected_process_id = @processes[target].id
+          @process_confirm_id = nil
+        end
+
+        def begin_process_terminate : Bool
+          entry = selected_process
+          return false unless entry
+          @process_confirm_id = entry.id
+          true
+        end
+
+        def process_confirm? : Bool
+          !@process_confirm_id.nil?
+        end
+
+        def cancel_process_terminate : Nil
+          @process_confirm_id = nil
+        end
+
+        # 取走待确认的进程 id（确认后调用方发 IPC；重复按键不会重复发）
+        def take_process_terminate : String?
+          id = @process_confirm_id
+          @process_confirm_id = nil
+          id
+        end
+
+        private def normalize_process_selection : Nil
+          if @processes.empty?
+            @selected_process_id = nil
+            @process_confirm_id = nil
+            return
+          end
+          return if @selected_process_id && @processes.any? { |entry| entry.id == @selected_process_id }
+          @selected_process_id = @processes.first.id
         end
 
         # 选中项索引（渲染高亮用）；未选中返回 nil

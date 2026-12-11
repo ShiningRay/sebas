@@ -116,6 +116,15 @@ module Sebas
             channel.try(&.close)
           end
 
+          # 只发不等：响应帧会因没有等待者被丢弃。用于必须由审批链阻塞的服务端
+          # 命令（`processes.terminate`）——主循环不能被审批等待卡住，审批卡经
+          # `event.approval.requested` 到达，决策走 `approvals.approve`。
+          def fire(type : String, payload : Hash(String, JSON::Any) = {} of String => JSON::Any) : Nil
+            body = {"type" => JSON::Any.new(type), "id" => JSON::Any.new(Random::Secure.hex(6))}
+            payload.each { |key, value| body[key] = value }
+            @client.send_frame(body)
+          end
+
           def closed? : Bool
             @events.closed?
           end
@@ -176,6 +185,7 @@ module Sebas
             load_history(pump, state)
             # 断线/重启后先把待决策审批补回来（提案 §6.1：启动与周期都走 approvals.pending）
             refresh_approvals(pump, state)
+            refresh_processes(pump, state)
             refresh_today(pump, state)
             refresh_commitments(pump, state)
             refresh_metrics(pump, state)
@@ -242,9 +252,10 @@ module Sebas
             return false if frame.nil?
             case handle_event(state, frame)
             when :gap
-              # 游标断档说明事件可能丢过：指标也按快照对账一次
+              # 游标断档说明事件可能丢过：指标与进程表都按快照对账一次
               reconcile(pump, state)
               refresh_metrics(pump, state, force: true)
+              refresh_processes(pump, state)
             when :refresh
               refresh_sessions(pump, state)
               load_history(pump, state) if state.archived?
@@ -270,6 +281,7 @@ module Sebas
             refresh_approvals(pump, state)
             refresh_today(pump, state)       # 30 秒节流，见 TODAY_REFRESH_INTERVAL
             refresh_commitments(pump, state) # 同一套节流，见 COMMITMENTS_REFRESH_INTERVAL
+            refresh_processes(pump, state)   # 5 秒对账：事件丢帧后靠快照收敛
             reconcile(pump, state)
             draw(screen, state, viewport.columns, viewport.rows)
             true
@@ -315,6 +327,15 @@ module Sebas
           return if agents.nil?
           rows = session_rows(pump)
           state.agents = AgentRoster.entries(agents, rows)
+        end
+
+        # 进程登记表快照（M8.5-WP5 #591）：启动与每 5 秒对账各拉一次。
+        # 失败保留旧数据（与 today/commitments 同一口径）；`processes.list` 要 token，
+        # 走的是已鉴权的 IPC 通道，不另开匿名路径。
+        private def refresh_processes(pump : Pump, state : ConsoleState) : Nil
+          response = pump.request("processes.list", timeout: QUERY_TIMEOUT)
+          return unless response.try(&.["ok"]?).try(&.as_bool?) == true
+          state.apply_process_list(response.try(&.["payload"]?))
         end
 
         # Today Tab 数据（#432）：`today.view` 一份回执就是整页。失败时保留上一次
@@ -579,6 +600,17 @@ module Sebas
         private def handle_event(state : ConsoleState, frame : Frame) : Symbol
           type = payload_text(frame, "type") || ""
           payload = frame["payload"]?.try(&.as_h?) || {} of String => JSON::Any
+          dispatch_event(state, type, payload, frame)
+        rescue ::Exception
+          :none
+        end
+
+        private def dispatch_event(state : ConsoleState, type : String,
+                                   payload : Hash(String, JSON::Any), frame : Frame) : Symbol
+          # 进程登记事件（M8.5-WP5 #591）：增量维护，不整表重拉
+          return handle_process_event(state, type, frame) if type.starts_with?("event.process.")
+          # 实时指标（M7.5-WP4 #454）：只折进状态，不改状态行也不进事件尾栏
+          return handle_llm_event(state, type, payload) if type.starts_with?("event.llm.request.")
           case type
           when "event.transcript.appended"
             session_key = payload_text(payload, "session_key") || ""
@@ -587,11 +619,6 @@ module Sebas
             apply_approval_requested(state, payload)
           when "event.session.archived"
             apply_archive_event(state, payload)
-          when "event.llm.request.started", "event.llm.request.progress",
-               "event.llm.request.completed", "event.llm.request.failed"
-            # 实时指标（M7.5-WP4 #454）：只折进状态，不改状态行也不进事件尾栏
-            state.metrics.apply(type, payload)
-            :none
           else
             if type == "event.approval.decided"
               id = payload_text(payload, "id")
@@ -600,7 +627,21 @@ module Sebas
             apply_status_event(state, type, payload)
             :none
           end
-        rescue ::Exception
+        end
+
+        private def handle_llm_event(state : ConsoleState, type : String,
+                                     payload : Hash(String, JSON::Any)) : Symbol
+          state.metrics.apply(type, payload)
+          :none
+        end
+
+        private def handle_process_event(state : ConsoleState, type : String, frame : Frame) : Symbol
+          payload = frame["payload"]?
+          if type == "event.process.started"
+            state.process_started(payload)
+          else
+            state.process_exited(payload)
+          end
           :none
         end
 
@@ -654,6 +695,10 @@ module Sebas
           return handle_dayend_key(event, state) if state.dayend_open?
           # 元数据编辑（#431）独占按键：此时字符进草稿，不进对话输入框
           return handle_agent_edit_key(event, state) if state.agent_editing?
+          # 进程分区（#591）：确认态优先于焦点导航；焦点态先处理自己的键，
+          # 其余键落回既有的会话/Tab 处理，不改三 Tab 信息架构。
+          return handle_process_confirm_key(event, state) if state.process_confirm?
+          return handle_process_key(event, state) if state.process_focus?
           # Commitments Tab（#433）多一层「详情屏 / 过滤栏」，单独分派
           return handle_commitment_tab_key(event, state) if state.tab.commitments?
           handle_session_key(event, state)
@@ -857,14 +902,24 @@ module Sebas
           when Backdrop::Key::Tab
             state.toggle_list
             :none
-          when Backdrop::Key::CtrlE then ctrl_e(state)
-          when Backdrop::Key::CtrlT then cycle_tab(state)
-          when Backdrop::Key::CtrlA then toggle_archived(state)
-          when Backdrop::Key::CtrlN then :open_wizard
-          when Backdrop::Key::CtrlP then jump_upstream(state)
+          when Backdrop::Key::CtrlE                       then ctrl_e(state)
+          when Backdrop::Key::CtrlT                       then cycle_tab(state)
+          when Backdrop::Key::CtrlA                       then toggle_archived(state)
+          when Backdrop::Key::CtrlN                       then :open_wizard
+          when Backdrop::Key::CtrlP, Backdrop::Key::CtrlU then ctrl_process_key(state, kind)
           when Backdrop::Key::CtrlD, Backdrop::Key::CtrlR, Backdrop::Key::CtrlL
             ctrl_day(state, kind)
           else :none
+          end
+        end
+
+        # Ctrl-P 进程分区开关（#591）、Ctrl-U 分身回上游（#413 让位后迁移）
+        private def ctrl_process_key(state : ConsoleState, kind : Backdrop::Key) : Symbol
+          if kind.ctrl_p?
+            state.toggle_processes
+            :none
+          else
+            jump_upstream(state)
           end
         end
 
@@ -1128,6 +1183,51 @@ module Sebas
           end
           state.status = "没有可回退的上游会话（服务端未向客户端暴露父会话键）"
           :none
+        end
+
+        # 终止确认（#591）：y/Enter 才发 `processes.terminate`；n/Esc 只取消。
+        private def handle_process_confirm_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
+          case event.key
+          when Backdrop::Key::Char
+            case event.char
+            when 'y', 'Y' then :process_terminate
+            when 'n', 'N'
+              state.cancel_process_terminate
+              :none
+            else :none
+            end
+          when Backdrop::Key::Escape, Backdrop::Key::CtrlC
+            state.cancel_process_terminate
+            :none
+          else :none
+          end
+        end
+
+        # 进程分区焦点态（#591）：↑↓ 选择、t 进确认、Esc 退出焦点、Ctrl-P 收起；
+        # 其余键落回会话处理，输入框仍可编辑。
+        private def handle_process_key(event : Backdrop::KeyEvent, state : ConsoleState) : Symbol
+          case event.key
+          when Backdrop::Key::Up
+            state.move_process(-1)
+            :none
+          when Backdrop::Key::Down
+            state.move_process(1)
+            :none
+          when Backdrop::Key::Escape
+            state.release_process_focus
+            :none
+          when Backdrop::Key::CtrlP
+            state.toggle_processes
+            :none
+          when Backdrop::Key::Char
+            if event.char.try(&.downcase) == 't'
+              state.status = "没有选中进程" unless state.begin_process_terminate
+              return :none
+            end
+            handle_session_key(event, state)
+          else
+            handle_session_key(event, state)
+          end
         end
 
         # ---- 发送 ----

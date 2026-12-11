@@ -293,14 +293,30 @@ stdin 有界支持；`setpriv` 降权（本机无该二进制，未启用即 fai
   同批 **119/119** 通过；`idle` 不触发回收（回收仍由 `idle_timeout_ms` 决定）。
 - 未实测：未在 Windows 真机跑 `job:0x<addr>` 配对断言，以 CI windows spec 为准。
 
+## M8.5-WP5 TUI 进程面板验收（#591）
+
+- 契约：`09-admin-protocol.md`（进程域 + TUI 进程分区）、`tui-acceptance.md` 第 22–28 条。
+- 实现：`src/admin/tui/process_data.cr`（快照/已完成载荷解析与时长格式化）、
+  `console_state.cr`（进程集合、展开焦点、选中/终止确认状态机）、
+  `widget/process_panel.cr`（折叠计数行 / 展开行 / 主区七项详情 / 窄终端行数配额）、
+  `widget/composer.cr`（左栏底部贴底、主区详情优先、`< 80` 列不出详情）、
+  `app.cr`（`Ctrl-P` 折叠展开、`↑↓`/`Esc`/`t`+`y` 键位、`process.started/exited` 事件、启动与 tick 对账、
+  `processes.terminate` 发包）与 `app_input.cr`（`:process_terminate` 动作）。
+- 键位迁移：`Ctrl-P` 由「分身回上游」改为进程分区开关，分身回上游移至 `Ctrl-U`（`09-admin-protocol.md`、
+  `tui-acceptance.md` 第 19 条同步）。
+- 证据：`crystal spec spec/admin/tui/process_panel_spec.cr` **7/7**（折叠计数与 0 计数、展开六字段与
+  owner=null 占位、详情七项与 ↑↓、窄终端 0/3/6 行配额、事件增量与快照失败保留、终止确认取走 id、
+  三 Tab 不变）；`crystal spec spec/admin/tui` **195/195**。
+- 范围外（如实）：HTTP `/api/v1/processes/*` 镜像未做；不推送输出流、不落库历史（M8.4 §Risks 口径）。
+
 ## 未实测（诚实记录）
 
 - **进程域真实生产者已接三个**：`command.exec`（#588）、插件 runner（#589）与 MCP stdio server（#590）；
-  TUI 面板（#591）仍未接。
+  TUI 面板已接（#591）。
 - **Windows 无 Job 句柄**：`command.exec` 的 `pgid_or_job` 在 Windows 留空，终止按 pid 走
   `TerminateProcess`；Job Object 承载的树终止仍只在插件宿主路径。
 
-- **未接 TUI 与 HTTP API**：进程面板（#590）与 HTTP `/api/v1/processes/*` 镜像（#591）归后续包。
+- **未接 HTTP API**：HTTP `/api/v1/processes/*` 镜像归后续包（TUI 面板 #591 已接）。
 
 - **未与真实 HTTP MCP server 互操作**：mock server 覆盖协议与护栏（私网/重定向/超大/429），未对第三方 server 做真机握手与 SSE 长连接。
 - **未接网关与审批**：工具调用经审批中心的往返、`tools/list` 的账号作用域过滤归后续包；本轮只验证协议层纯函数。

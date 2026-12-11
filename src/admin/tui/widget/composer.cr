@@ -14,6 +14,7 @@ require "./today_view"
 require "./commitments_view"
 require "./agent_wizard_dialog"
 require "./dayend_dialog"
+require "./process_panel"
 require "../console_state"
 
 # 帧合成（M7.8-WP2 #581）：把各 widget 铺到同一张字符网格上。
@@ -47,7 +48,7 @@ module Sebas
 
             draw_header(grid, state, sidebar, total_width)
             draw_tab_bar(grid, state, total_width)
-            draw_body(grid, state, sidebar, main, body_height, Layout::HEADER_HEIGHT)
+            draw_body(grid, state, sidebar, main, body_height, Layout::HEADER_HEIGHT, total_width)
             draw_input(grid, state, total_width, body_height)
             draw_status(grid, state, total_width, total_height)
             overlay_modal(grid, state, sidebar, main)
@@ -96,9 +97,9 @@ module Sebas
 
           private def draw_body(grid : Grid, state : ConsoleState,
                                 sidebar : Int32, main : Int32, body_height : Int32,
-                                top : Int32) : Nil
+                                top : Int32, total_width : Int32) : Nil
             if sidebar > 0
-              left_rows = left_panel(state, sidebar, body_height)
+              left_rows = left_panel(state, sidebar, body_height, total_width)
               left_rows.each_with_index do |line, index|
                 break if index >= body_height
                 apply_spans(grid, line, 0, top + index)
@@ -107,7 +108,7 @@ module Sebas
                 grid.put(sidebar, index, Glyph::GUTTER, Backdrop::Tone::Border)
               end
             end
-            right_rows = right_panel(state, main, body_height)
+            right_rows = right_panel(state, main, body_height, total_width)
             right_rows.each_with_index do |line, index|
               break if index >= body_height
               apply_spans(grid, line, sidebar > 0 ? sidebar + 1 : 0, top + index)
@@ -120,17 +121,30 @@ module Sebas
           # `agents.list` 还没回来（或网关拒绝该命令）时退回会话列表：
           # 此时没有可信的 Agent 主数据，画一张空左栏只会让人以为配置没了。
           private def left_panel(state : ConsoleState, sidebar : Int32,
-                                 body_height : Int32) : Array(Backdrop::Line)
-            if state.tab.agent? && !state.agents.empty?
-              return AgentList.render(state, sidebar, body_height)
-            end
-            SessionList.render(state, sidebar, body_height)
+                                 body_height : Int32, total_width : Int32) : Array(Backdrop::Line)
+            base = if state.tab.agent? && !state.agents.empty?
+                     AgentList.render(state, sidebar, body_height)
+                   else
+                     SessionList.render(state, sidebar, body_height)
+                   end
+            # 进程分区（M8.5-WP5 #591）：左栏顶层、与 Agents 同级。折叠时恰好
+            # 一行计数；展开时按窄终端上限列行，超出正文高的部分不进本帧。
+            section = ProcessPanel.section(state, sidebar, total_width, body_height)
+            return base if section.empty?
+            keep = body_height - section.size
+            rows = keep.positive? ? base.first(keep) : Array(Backdrop::Line).new
+            rows + section.first(body_height - rows.size)
           end
 
           # 主区：Agent Tab 上半是元数据 + 该 Agent 的 Session 列表（#431），
           # 下半仍是对话流；其余 Tab 显示占位页。
           private def right_panel(state : ConsoleState, main : Int32,
-                                  body_height : Int32) : Array(Backdrop::Line)
+                                  body_height : Int32, total_width : Int32) : Array(Backdrop::Line)
+            # 进程详情优先于 Tab 内容：选中进程后主区就是它的明细（Esc 退出焦点
+            # 即回到原 Tab 页面，Tab 与三 Tab 信息架构不变）。
+            if state.process_focus? && state.selected_process && Widget::ProcessPanel.row_limit(total_width) > 0
+              return ProcessPanel.detail(state, main, body_height)
+            end
             return TodayView.render(state, main, body_height) if state.tab.today?
             return CommitmentsView.render(state, main, body_height) if state.tab.commitments?
             return tab_placeholder_panel(state, main, body_height) unless state.tab.agent?

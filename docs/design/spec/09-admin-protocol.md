@@ -94,7 +94,7 @@
   是同一字段，客户端须按审批 id 关联响应。弹层叠在对话流区域之上（左栏可见时不压左栏），光标收在左上角。
 - 仅可拒绝（M8.4-WP3 #498）：`deny_only=true` 的卡片提示行换成「参数展示不全，仅可拒绝」，`y`
   与点击批准位都不再发出 `approvals.approve`（状态行提示原因），只有 `n`／`Esc` 有效。
-- 键位：`src/admin/tui/keys.cr` 增量解码 ANSI 序列（CSI/SS3：方向键、PgUp/PgDn、Home/End、Delete，含 `1;5A` 这类带修饰参数的写法）与控制字节；缓冲超过 32 字节仍无终结符即丢弃，避免杂散字节无限增长。输入框空时 `q` 退出（只读会话同样生效）、`Ctrl-C` 清空当前输入、`Tab` 收起左栏、`Ctrl-E` 切换事件尾栏（尾栏内容显示在提示行）、`Ctrl-A` 折叠/展开归档分区、`Ctrl-P` 从分身退回上一次的非分身上游会话。
+- 键位：`src/admin/tui/keys.cr` 增量解码 ANSI 序列（CSI/SS3：方向键、PgUp/PgDn、Home/End、Delete，含 `1;5A` 这类带修饰参数的写法）与控制字节；缓冲超过 32 字节仍无终结符即丢弃，避免杂散字节无限增长。输入框空时 `q` 退出（只读会话同样生效）、`Ctrl-C` 清空当前输入、`Tab` 收起左栏、`Ctrl-E` 切换事件尾栏（尾栏内容显示在提示行）、`Ctrl-A` 折叠/展开归档分区、`Ctrl-U` 从分身退回上一次的非分身上游会话、`Ctrl-P` 折叠/展开左栏进程分区（M8.5-WP5 #591；原 `Ctrl-P` 的分身回上游移至 `Ctrl-U`）。
 - 手动验收：`sebas tui --config <path> [--peer <peer>]` 已是正式入口（M6.5-WP7 #270），
   步骤见 [tui-acceptance.md](../process/tui-acceptance.md)。
 - 分区与只读（M6.7-WP4 #413）：左栏按 Active / Fork (running) / Archived 三段呈现，分区由
@@ -107,6 +107,14 @@
     控制命令（`/steer`、`/stop`、`/flush`）由 TUI 原样转发、不做解析，因此这里靠输入禁用整体挡住。
   - 只读会话里按 Enter 只把原因写进状态行，输入内容保留不清空。
   - dormant 不是只读，横幅标 `[DORMANT]`；运行中分身横幅标 `[FORK]` 并列出 `fork_id`/`member`。
+  - 进程分区（M8.5-WP5 #591）：左栏顶层、跨 agent 全局，折叠态一行 `▸ Processes (N)`，`Ctrl-P` 展开为
+    `▾ Processes (N)` 并进入进程焦点。行内六项：来源图标（工具/插件/MCP）、可执行名、owner
+    （`null` 显示「（无归属会话）」）、cwd 短形式、已运行时长、状态（`running/idle` 等）。主区详情七项：
+    命令行、pid、pgid_or_job、启动时间（RFC3339）、stdout+stderr 字节、超时预算、状态；`t` 弹终止确认，
+    `y`/Enter 发 `processes.terminate`，`n`/Esc 取消，批准后等 `process.exited` 再撤行。数据源为
+    `processes.list` 快照 + `process.started`/`process.exited` 事件 + 启动/5 秒 tick/重连对账；快照失败保留
+    旧数据。窄终端折叠优先级：`< 80` 列展开态也只保留计数行且主区不出详情，`80–99` 列最多 3 行，
+    `≥ 100` 列 6 行。空登记表只显示 `▸ Processes (0)`，不出空面板。
   - dormant 可逆（M4x-TopicSeg-WP1 #539）：非分身会话的新消息经 `Lifecycle#touch` 翻回 active，`[DORMANT]` 横幅随 `sessions.list` 返回的 status 变化撤下；分身不参与。口径见 [06-session-memory.md](06-session-memory.md) §6.1.1。
   - `event.session.archived` 到达即重排分区、当前选中转只读；`sessions.read` 对归档会话是
     全量回放（不接受 `after_cursor`），因此归档后不再做增量对账。
