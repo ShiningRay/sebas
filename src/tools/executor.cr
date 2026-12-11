@@ -37,6 +37,11 @@ module Sebas
         hooked = hook_before(tool, args, ctx)
         return ToolResult.error("tool hook denied: #{hooked.reason}") if hooked.denied
         args = hooked.args
+        # 审批前置规则闸（M8.4-WP3 #498）：命中即拒，不进入 Approvals::Center
+        if denial = tool.preflight(args, ctx)
+          Log.warn { "tool #{name} preflight denied: #{denial}" }
+          return ToolResult.error(denial)
+        end
         deny_result, approval_reason = irreversible_gate?(tool, args, ctx)
         return deny_result if deny_result
         tool_started = Time.instant
@@ -139,7 +144,7 @@ module Sebas
         return unless ledger
         return if tool.side_effect == SideEffect::ReadOnly
         return if tool.self_records_effects? # 自记账工具（file.write）自理路径与摘要
-        target = args.as_h?.try(&.[]?("path")).try(&.as_s?) || Registry.redact(args)[0, 120]
+        target = args.as_h?.try(&.[]?("path")).try(&.as_s?) || tool.approval_summary(args)[0, 120]
         reason = tool.side_effect == SideEffect::Irreversible ? approval_reason : ""
         ledger.record(tool.name, tool.side_effect, target, result.digest || "", "", reason)
       end
@@ -156,8 +161,9 @@ module Sebas
         unless approvals
           return {ToolResult.error("L3 irreversible tool requires an approvals assembly; none wired"), ""}
         end
-        decision = approvals.request(tool.name, Registry.redact(args), ctx.session_key,
-          unattended: ctx.unattended, mode: ctx.approval_mode)
+        decision = approvals.request(tool.name, tool.approval_summary(args), ctx.session_key,
+          unattended: ctx.unattended, mode: ctx.approval_mode,
+          reuse_memo: tool.reuses_approval_memo?)
         unless decision.approved
           return {ToolResult.error("approval denied: #{decision.reason}"), decision.reason}
         end

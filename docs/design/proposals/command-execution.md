@@ -111,6 +111,24 @@ approval:
 
 token 级规则放在 `Approvals::Center` 之外的新模块（如 `src/orchestration/approvals/command_rules.cr`），由审批前调用；硬规则不可被 `approval.mode=off` 或 memo 覆盖。单测必须含 `rm -rf ./build`（放行）与 `rm -rf .`（拒绝）的对照。
 
+> **实施注（M8.4-WP3 #498）**：审批接线与工具面装配落点如下。
+> ① 声明：`command.exec` 为 `SideEffect::Irreversible` + `Risk::High` +
+> `ReplaySemantics::Effectful`，`reuses_approval_memo?` 为 false（§6.1「不为命令开持久免询问」）。
+> ② 规则闸前移：`Tool#preflight` 在 `Executor#irreversible_gate?` 之前调用，`CommandTool`
+> 覆写它以跑 `CommandRules` 白名单 + token 级 hardline；命中即拒，**不产生审批请求**。
+> ③ 摘要：`Tool#approval_summary` 覆写为 `mode/cwd/command` 三行，超 512 字符打
+> `（展示不全，仅可拒绝）` 标记；`Approvals.preview` 是唯一截断口径，`Approvals.deny_only?`
+> 据此派生 `Request#deny_only`。
+> ④ 只可拒绝：中心侧 `decide` 对 `deny_only` 的批准一律驳回（pending 保留待拒绝）；
+> IPC `approvals.pending` 与 `approval.requested` 均带 `deny_only`；TUI 卡片据此收起 `y`
+> 与点击批准位，提示行改为「参数展示不全，仅可拒绝」。
+> ⑤ 装配：`Tools::Command.apply_face` 先注册再 `restrict_to`，`command.enabled` 为假时
+> **不注册**；`command.exec` 不进 `Tools.default_registry`，故缺省 `tools.allow = ["*"]`
+> 也不会把它放开。reception `READ_ONLY_TOOLS` 与 fork `DEFAULT_READ_ONLY` 均不含该工具。
+> ⑥ 语料库：`spec/tools/command_approval_spec.cr`（6 例）+ `spec/tools/command_registry_spec.cr`
+> （7 例）+ `spec/orchestration/approvals_spec.cr` 的 deny-only 两例，覆盖 L3 声明、
+> hardline 不进审批、无人值守 deny、memo 不复用、摘要形状、装配裁剪与只读档负例。
+
 ## 7. 进程与资源边界
 
 - **cwd（Q5=A）**：首版单 `workspace_root`，复用 `file.write` 的三层校验（语法层拒上跳与 UNC/盘符、解析层 `File.expand_path` 后仍在 root 内、链接层父目录 realpath 仍在 root realpath 内）。多 root 留待后续 Proposal。

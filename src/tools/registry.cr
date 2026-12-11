@@ -153,6 +153,25 @@ module Sebas
       def self_records_effects? : Bool
         false
       end
+
+      # 审批前置规则闸（M8.4-WP3 #498，契约 command-execution.md §6.2）：
+      # Executor 在 Approvals::Center 之前调用。返回非 nil 即拒绝——不产生
+      # 审批请求，也不受 approval.mode=off / memo 影响。默认无闸。
+      def preflight(args : JSON::Any, ctx : ToolContext) : String?
+        nil
+      end
+
+      # 审批卡摘要（契约 §6.1）：默认脱敏参数 JSON；工具可渲染成更完整的
+      # 可读形态（如命令行的完整命令与 cwd）。
+      def approval_summary(args : JSON::Any) : String
+        Registry.redact(args)
+      end
+
+      # 审批决策是否可复用 memo（§6.1）：命令类工具不复用，避免「重复调用
+      # 免询问」；其余工具维持既有 first-write-wins 语义。
+      def reuses_approval_memo? : Bool
+        true
+      end
     end
 
     # 重名注册（M8.3-WP6）：桥接层要求冲突显式失败，不静默覆盖。

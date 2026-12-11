@@ -75,6 +75,7 @@ module Sebas
             rect = Widget::ApprovalDialog.rect(state, card, total_width, rows, sidebar, main)
             case Widget::ApprovalDialog.hit(state, card, rect, column, row)
             when :approve
+              return true unless card.approve_allowed
               decide_approval(pump, state, true)
               return true
             when :deny
@@ -197,6 +198,7 @@ module Sebas
           when :submit_wizard
             submit_wizard(pump, state)
           when :approve
+            return unless state.pending_approval.try(&.approve_allowed)
             decide_approval(pump, state, true)
           when :deny
             decide_approval(pump, state, false)

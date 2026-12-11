@@ -7,6 +7,17 @@
 ## [Unreleased]
 
 ### Added
+- **M8.4-WP3 命令工具审批接线与工具面装配（#498）**：`command.exec` 声明
+  `Irreversible/High/Effectful` 且不适用审批 memo（同一命令重复调用仍需人工批准）；
+  新增 `Tool#preflight` 规则闸，在 `Executor#irreversible_gate?` 之前跑
+  `CommandRules` 白名单与 token 级 hardline——命中即拒且不产生审批请求，`approval.mode=off`
+  也不能越过。审批摘要统一为 `mode/cwd/command`，超 512 字符打「（展示不全，仅可拒绝）」
+  标记并派生 `Request#deny_only`：中心侧驳回批准、`approvals.pending` 与
+  `approval.requested` 带 `deny_only`、TUI 卡片收起 `y` 与点击批准位。
+  `Tools::Command.apply_face` 改为先注册再 `restrict_to`，修复命令工具绕过 `tools.allow`
+  的顺序缺陷；`command.enabled=false` 时不注册，不进 `Tools.default_registry`。
+  `spec/tools/command_approval_spec.cr` 6 例 + `spec/tools/command_registry_spec.cr` 7 例 +
+  approvals 的 deny-only 2 例。(#498)
 - **M8.4-WP2 命令执行器与进程治理（#497）**：新增 `src/tools/command/`——`CommandRunner`（argv 直接 `Process.new`、shell 仅 `command.shell.enabled` 后可达；POSIX `ulimit -v/-t` 固定 wrapper；cwd 三层校验含 root 自身特判与 symlink 逃逸拒绝；到点先 `kill_tree` 再 terminate；stdout/stderr 各 64 KiB 截断）、`CommandTool`（`command.exec`，Effectful/High/NetWrite，`CommandRules` 前置 hardline + 白名单 + shell 开关）、`Render` 引号转义；`gateway_dispatch` 按 `command.enabled` 注册；主对话 `AgentRuntime` 每 turn `Tools::EffectsLedger` 写回 `task.effects`。`spec/tools/command_runner_spec.cr` + `spec/tools/command_tool_spec.cr` 14 例。(#497)
 - **MCP Server Facade（M8.3-WP8 #469）**：新增 `src/mcp/server/`（`TokenAuth` 独立 Bearer 鉴权 + principal 白名单、`Facade` 的 initialize/tools/resources/prompts 方法表与 scope 校验、`HttpHandler` 的 `/mcp` POST 路由、`StaticCatalog` 只读目录、`IpcExecutor` NDJSON 薄桥）与 `sebas mcp serve`；gateway IPC 新增 `mcp.tools.list`/`mcp.tools.call`，经既有 `Tools::Executor` 执行（hook/L3 审批/台账/预算复用）。`spec/mcp/server_spec.cr` 9 例。(#469)
 - **MCP 互操作验收与示例（M8.3-WP9 #470）**：新增 `spec/mcp/interop_spec.cr`（按官方 client 调用序列验收 2025-06-18/2025-11-25 帧形状：initialize、tools/list、tools/call、resources、prompts、错误码、HTTP 鉴权）；新增 `examples/mcp/`（principals、catalog、README 用法）；`m8-gate.md` 补 WP9 验收表并登记未实测项（热更新 generation/drain、官方 SDK 实连）。(#470)

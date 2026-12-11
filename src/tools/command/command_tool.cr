@@ -7,27 +7,56 @@ require "../../platform/config/schema"
 module Sebas
   module Tools
     module Command
-      # command.exec 工具适配（M8.4-WP2 #497）：把调用参数落到受控执行器。
+      # command.exec 工具适配（M8.4-WP2 #497 / M8.4-WP3 #498）：把调用参数落
+      # 到受控执行器。
       #
-      # 归属：NetWrite + Irreversible——执行一次即可能改变外部世界且不可回滚，
-      # 走 L3 审批门（Executor 的 irreversible_gate），审批凭证随
-      # EffectsLedger 条目回写（契约 §7/§9）。
+      # 归属：Irreversible——执行一次即可能改变外部世界且不可回滚，走 L3 审批
+      # 门（Executor 的 irreversible_gate）；审批凭证随 EffectsLedger 条目回写
+      # （契约 §7/§9）。规则闸在审批之前（`preflight`，§6.2），命中即拒且不产生
+      # 审批请求。
       class CommandTool < Tool
+        # 审批卡摘要的单行上限（§6.1）：超长命令行不在卡片上完整展示，此时
+        # 摘要显式标注「仅可拒绝」，由管理面据此收起批准入口。
+        MAX_SUMMARY_CHARS = ::Sebas::Orchestration::Approvals::DISPLAY_LIMIT
+        DENY_ONLY_MARKER  = ::Sebas::Orchestration::Approvals::TRUNCATION_MARKER
+
         def initialize(@config : ::Sebas::Platform::Config::CommandConfig,
                        @workspace_root : String)
           super("command.exec",
             "Execute a command in the workspace (argv mode by default; shell only when enabled)",
-            ReplaySemantics::Effectful, Risk::High, SideEffect::NetWrite)
+            ReplaySemantics::Effectful, Risk::High, SideEffect::Irreversible)
+        end
+
+        # 命令不复用审批决策 memo（契约 §6.1「不为命令开持久免询问」）：
+        # 同一命令重复调用仍需人工裁决。
+        def reuses_approval_memo? : Bool
+          false
+        end
+
+        # 审批前置闸（§6.2：白名单闸 + token 级 hardline 闸，先于 Approvals::Center）。
+        def preflight(args : JSON::Any, ctx : ToolContext) : String?
+          gate_reason(args)
+        end
+
+        # 审批卡摘要（§6.1）：完整命令行 + cwd。argv 形态渲染为 shell-quoted
+        # 单行，shell 形态原样展示；超长时标注仅可拒绝。
+        def approval_summary(args : JSON::Any) : String
+          command = args["command"]?.try(&.as_s?) || "(missing command)"
+          shell = args["shell"]?.try(&.as_bool?) || false
+          argv = args["args"]?.try(&.as_a?).try(&.compact_map(&.as_s?)) || [] of String
+          line = shell ? Render.shell_line(command) : Render.argv_line(command, argv)
+          display = ::Sebas::Orchestration::Approvals.preview(line, MAX_SUMMARY_CHARS)
+          cwd = args["cwd"]?.try(&.as_s?) || "."
+          "mode: #{shell ? "shell" : "argv"}\ncwd: #{cwd}\ncommand: #{display}"
         end
 
         def run(args : JSON::Any, ctx : ToolContext) : ToolResult
-          command = args["command"]?.try(&.as_s?)
-          return ToolResult.error("command is required") unless command
-
-          unless @config.enabled?
-            return ToolResult.error("command.exec is disabled (command.enabled = false)")
+          # 双闸：Executor 已跑过 preflight；直接调用（spec/内部路径）时同样
+          # fail-closed，避免绕过审批的入口靠调用方自觉。
+          if reason = gate_reason(args)
+            return ToolResult.error(reason)
           end
-
+          command = args["command"].as_s
           shell = args["shell"]?.try(&.as_bool?) || false
           cwd = args["cwd"]?.try(&.as_s?)
           timeout_ms = args["timeout_ms"]?.try(&.as_i?)
@@ -39,26 +68,38 @@ module Sebas
           ToolResult.error("command not started: #{error.message}")
         end
 
+        # 白名单闸 + token 级 hardline 闸（§6.2）。返回 nil = 放行。
+        private def gate_reason(args : JSON::Any) : String?
+          command = args["command"]?.try(&.as_s?)
+          return "command is required" unless command
+          unless @config.enabled?
+            return "command.exec is disabled (command.enabled = false)"
+          end
+          shell = args["shell"]?.try(&.as_bool?) || false
+          argv = args["args"]?.try(&.as_a?).try(&.compact_map(&.as_s?)) || [] of String
+          if shell
+            return "shell_disabled: command.shell.enabled = false" unless @config.shell.enabled?
+            verdict = ::Sebas::Orchestration::Approvals::CommandRules.evaluate_shell(command)
+          else
+            verdict = ::Sebas::Orchestration::Approvals::CommandRules.evaluate([command] + argv)
+          end
+          return "command denied: #{verdict.reason}" if verdict.denied?
+          unless shell || @config.allowed_commands.empty? ||
+                 @config.allowed_commands.includes?(File.basename(command))
+            return "command not allowed: #{command}"
+          end
+          nil
+        end
+
         private def execute(command : String, shell : Bool, cwd : String?, timeout_ms : Int32?,
                             argv : Array(String)) : ToolResult
           runner = CommandRunner.new(@workspace_root, @config.max_timeout_ms,
             @config.timeout_ms, @config.max_output_bytes)
-
-          if shell
-            return ToolResult.error("shell_disabled: command.shell.enabled = false") unless @config.shell.enabled?
-            verdict = ::Sebas::Orchestration::Approvals::CommandRules.evaluate_shell(command)
-            return ToolResult.error("command denied: #{verdict.reason}") if verdict.denied?
-            result = runner.run_shell(command, cwd, timeout_ms, @config.shell.kind)
-          else
-            full_argv = [command] + argv
-            verdict = ::Sebas::Orchestration::Approvals::CommandRules.evaluate(full_argv)
-            return ToolResult.error("command denied: #{verdict.reason}") if verdict.denied?
-            unless @config.allowed_commands.empty? ||
-                   @config.allowed_commands.includes?(File.basename(command))
-              return ToolResult.error("command not allowed: #{command}")
-            end
-            result = runner.run(command, argv, cwd, timeout_ms)
-          end
+          result = if shell
+                     runner.run_shell(command, cwd, timeout_ms, @config.shell.kind)
+                   else
+                     runner.run(command, argv, cwd, timeout_ms)
+                   end
           format_result(result, shell, command, argv)
         end
 
@@ -84,6 +125,16 @@ module Sebas
         return unless config.enabled?
         root = config.workspace_root || Dir.current
         registry.register(CommandTool.new(config, root))
+      end
+
+      # 装配 + 裁剪一步到位（M8.4-WP3 #498）：**顺序本身就是契约**——先注册
+      # 再 restrict_to，`tools.allow` 白名单才能裁掉刚注册的命令工具；反过来
+      # 白名单没放行也照样可见。与 Web.apply_face 同一口径。
+      def self.apply_face(registry : ::Sebas::Tools::Registry,
+                          config : ::Sebas::Platform::Config::CommandConfig,
+                          allow : Array(String)) : Nil
+        register_tool(registry, config)
+        registry.restrict_to(allow)
       end
     end
   end

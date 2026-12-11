@@ -20,8 +20,31 @@ module Sebas
         @@clock.call
       end
 
+      # 审批卡展示上限与截断标记（契约 command-execution.md §6.1）：
+      # 摘要超长时管理面不完整展示，此时**只允许拒绝**——批准入口必须收起，
+      # 否则操作员是在看不到完整命令行的情况下放行。
+      DISPLAY_LIMIT     = 512
+      TRUNCATION_MARKER = "（展示不全，仅可拒绝）"
+
+      # 渲染带截断标记的单行展示串（纯函数，供工具与序列化层共用）。
+      def self.preview(text : String, limit : Int32 = DISPLAY_LIMIT) : String
+        text.size > limit ? "#{text[0, limit]}#{TRUNCATION_MARKER}" : text
+      end
+
+      # 摘要是否因截断而不完整（是则只允许 Deny）。
+      def self.deny_only?(args_summary : String) : Bool
+        args_summary.includes?(TRUNCATION_MARKER)
+      end
+
+      # 待决请求里可被批准的子集 id（展示不全者不进批准入口）。
+      def self.approvable_ids(requests : Enumerable(Request)) : Set(String)
+        requests.reject(&.deny_only).map(&.id).to_set
+      end
+
       record Request, id : String, tool : String, args_summary : String,
-        run_id : String, unattended : Bool, mode : String, deadline : Time, created_at : Time
+        run_id : String, unattended : Bool, mode : String, deadline : Time, created_at : Time,
+        # 摘要展示不全时只允许拒绝（§6.1）：管理面收起批准入口，中心侧同样拒批。
+        deny_only : Bool = false
       record Decision, approved : Bool, reason : String
 
       class Center
@@ -62,7 +85,8 @@ module Sebas
         # hardline deny > mode off（放行）> 无人值守 deny > 已有 memo 决策 > 超时 deny > 等待人工
         def request(tool : String, args_summary : String, run_id : String,
                     unattended : Bool, mode : String,
-                    timeout_seconds : Int32 = DEFAULT_TIMEOUT) : Decision
+                    timeout_seconds : Int32 = DEFAULT_TIMEOUT,
+                    reuse_memo : Bool = true) : Decision
           # ① hardline：不可 override（在一切模式之上仍拒绝）
           if hardline?(tool, args_summary)
             return Decision.new(false, "hardline blocklist: command is forbidden regardless of approval mode")
@@ -76,15 +100,25 @@ module Sebas
             return Decision.new(false, "unattended run: dangerous action denied by default")
           end
 
+          # 摘要长度保险（§6.1）：超长即截断并打标，后续 deny_only 由此派生。
+          # 放在 hardline 判定之后——截断不得让关键词漏过硬线匹配。
+          args_summary = Approvals.preview(args_summary) if args_summary.size > DISPLAY_LIMIT
+
           request_id = "approval:#{run_id}:#{tool}:#{::Digest::SHA1.hexdigest(args_summary)}"
-          # 决策级 memo first-write-wins：重放读已存答案不重复决策（§7.3）
+          # reuse_memo=false（命令类 L3，契约 §6.1「不为命令开持久免询问」）：
+          # memo 既是决策存储也是等待侧的唤醒通道，不能整体停用；改为给每次
+          # 调用换一个唯一的 request_id——历史决策落在旧 key 上，本次等待只会
+          # 看到本次的裁决，同一命令重复调用仍需人工批准。
+          request_id = "#{request_id}:#{Random::Secure.hex(6)}" unless reuse_memo
+          # 决策级 memo first-write-wins：重放读已存答案不重复决策（§7.3）。
           memo = @store.try(&.memo_get(memo_key(request_id)))
           if memo
             return Decision.new(memo.starts_with?("approved"), "memo: #{memo}")
           end
 
           deadline = Approvals.now + timeout_seconds.seconds
-          request = Request.new(request_id, tool, args_summary, run_id, unattended, mode, deadline, Approvals.now)
+          request = Request.new(request_id, tool, args_summary, run_id, unattended, mode, deadline,
+            Approvals.now, deny_only: Approvals.deny_only?(args_summary))
           @mutex.synchronize { @pending[request_id] = request }
           Log.info { "approval requested: #{tool} (run=#{run_id} deadline=#{deadline})" }
           # 锁外发布：注册已完成，订阅方拿到事件即能对上 approvals.pending
@@ -103,7 +137,7 @@ module Sebas
             Decision.new(false, "timeout deny (fail-closed)")
           end
           @mutex.synchronize { @pending.delete(request_id) }
-          record_decision(memo_key(request_id), decision)
+          record_decision(memo_key(request_id), decision) if reuse_memo
           emit_decided_once(request, decision)
           decision
         end
@@ -136,25 +170,28 @@ module Sebas
         end
 
         private def decide(id : String, decision : Decision) : Bool
-          request = nil
-          removed = @mutex.synchronize do
-            request = @pending.delete(id)
-            !request.nil?
+          request = @mutex.synchronize { @pending.delete(id) }
+          return false if request.nil?
+          req = request
+          # 展示不全即只放行拒绝（§6.1）：批准一律驳回，pending 保留供操作员拒绝。
+          if req.deny_only && decision.approved
+            Log.warn { "approval refused: args summary truncated (deny-only): #{id}" }
+            @mutex.synchronize { @pending[id] = req }
+            return false
           end
-          return false unless removed
           # 超时后的批准不得生效（CodeRabbit）：wait 侧超时 deny 与人工
           # approve 存在竞态窗口——deadline 已过即拒绝该决策（pending 已移除，
           # 操作员从 false 返回值感知「已过期」），不写 memo 防过期决策固化。
-          if request.try(&.deadline).try { |deadline| Approvals.now >= deadline }
+          if Approvals.now >= req.deadline
             Log.warn { "approval decided after deadline, rejected: #{id}" }
             # pending 已移除、决策未落库：仍需告知订阅方该 pending 终结（否则
             # TUI 只能等下一次 approvals.pending 轮询才发现它消失）。
-            request.try { |req| emit_decided_once(req, Decision.new(false, "expired before decision")) }
+            emit_decided_once(req, Decision.new(false, "expired before decision"))
             return false
           end
           record_decision(memo_key(id), decision)
           Log.info { "approval decided: #{id} -> #{decision.reason}" }
-          request.try { |req| emit_decided_once(req, decision) }
+          emit_decided_once(req, decision)
           true
         end
 
@@ -172,11 +209,12 @@ module Sebas
           sink = @on_event
           return unless sink
           payload = {
-            "id"       => JSON::Any.new(request.id),
-            "tool"     => JSON::Any.new(request.tool),
-            "args"     => JSON::Any.new(request.args_summary),
-            "run_id"   => JSON::Any.new(request.run_id),
-            "deadline" => JSON::Any.new(request.deadline.to_rfc3339),
+            "id"        => JSON::Any.new(request.id),
+            "tool"      => JSON::Any.new(request.tool),
+            "args"      => JSON::Any.new(request.args_summary),
+            "run_id"    => JSON::Any.new(request.run_id),
+            "deadline"  => JSON::Any.new(request.deadline.to_rfc3339),
+            "deny_only" => JSON::Any.new(request.deny_only),
           }
           emit("approval.requested", payload)
         end

@@ -184,6 +184,25 @@
 本包**未实现**：Windows 内存上限与 CPU 秒数（Job Object 只承载回收，契约 §7 允许首版不做）；
 stdin 有界支持；`setpriv` 降权（本机无该二进制，未启用即 fail-closed 路径不存在）。
 
+## M8.4-WP3 审批接线与工具面装配验收（#498）
+
+| 条目 | 证据 | 结果 |
+| --- | --- | --- |
+| L3 声明：`Irreversible` + `High` + `Effectful`，`reuses_approval_memo?` 为 false | `spec/tools/command_approval_spec.cr` | 通过 |
+| 规则闸先于审批：hardline 命中直接拒，`approvals.pending` 为空 | 同上（`mode: "off"` 下仍拒） | 通过 |
+| 无人值守直接 deny，不进 pending | 同上 | 通过 |
+| 同一命令两次调用各需一次人工批准（无 memo 免询问） | 同上 | 通过 |
+| 摘要含 `mode/cwd/command`，超 512 字符带「仅可拒绝」标记 | 同上 | 通过 |
+| 展示不全可拒绝但不可批准：中心侧 approve 返回 false、pending 保留，deny 生效 | `spec/orchestration/approvals_spec.cr`（deny-only 两例） | 通过 |
+| 管理面序列化带 `deny_only`，TUI 收起批准入口（`y` 与点击批准位均无效） | `spec/admin/tui/widget_spec.cr` | 通过 |
+| 默认关闭时工具不可见；全局开但 agent 未放行被移除；`*` 才可见 | `spec/tools/command_registry_spec.cr` | 通过 |
+| reception `READ_ONLY_TOOLS` 与 fork `DEFAULT_READ_ONLY` 不含 `command.exec` | 同上（负例） | 通过 |
+| 热更新：配置快照变化后下一 turn 生效（在途工具面不重排） | 同上 | 通过 |
+
+装配口径：`Tools::Command.apply_face` 在 `command.enabled` 为真时才注册，且**先注册再
+`restrict_to`**——顺序颠倒会让命令工具绕过 `tools.allow`。`command.exec` 不进
+`Tools.default_registry`，缺省 `tools.allow = ["*"]` 不会把它放开。
+
 ## 未实测（诚实记录）
 
 - **未与真实 HTTP MCP server 互操作**：mock server 覆盖协议与护栏（私网/重定向/超大/429），未对第三方 server 做真机握手与 SSE 长连接。

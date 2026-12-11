@@ -503,7 +503,8 @@ module Sebas
             ApprovalCard.new(id, parsed["tool"]?.try(&.as_s?) || "?",
               parsed["args"]?.try(&.as_s?) || "",
               parsed["run_id"]?.try(&.as_s?) || "",
-              parsed["deadline"]?.try(&.as_s?) || "")
+              parsed["deadline"]?.try(&.as_s?) || "",
+              approve_allowed: parsed["deny_only"]?.try(&.as_bool?) != true)
           end
           state.approvals = cards
         end
@@ -512,6 +513,12 @@ module Sebas
         private def decide_approval(pump : Pump, state : ConsoleState, approved : Bool) : Nil
           card = state.pending_approval
           return if card.nil?
+          # 摘要展示不全的请求只能拒绝（契约 §6.1）：批准在此统一挡下，
+          # 键盘与鼠标两条入口之外也不会被别的调用方绕过。
+          if approved && !card.approve_allowed
+            state.status = "#{card.tool} 参数展示不全，仅可拒绝"
+            return
+          end
           command = approved ? "approvals.approve" : "approvals.deny"
           response = pump.request(command,
             {"id" => JSON::Any.new(card.id), "by" => JSON::Any.new("tui")} of String => JSON::Any,
@@ -755,7 +762,9 @@ module Sebas
 
         private def handle_modal_char(char : Char?, state : ConsoleState) : Symbol
           case char
-          when 'y', 'Y' then :approve
+          when 'y', 'Y'
+            # 摘要展示不全的请求只能拒绝：y 在卡片不可批准时按无效键处理。
+            state.pending_approval.try(&.approve_allowed) ? :approve : :none
           when 'n', 'N' then :deny
           else
             :none

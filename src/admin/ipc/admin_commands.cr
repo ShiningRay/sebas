@@ -183,11 +183,12 @@ module Sebas
 
           items = center.pending_requests.map do |req|
             JSON::Any.new({
-              "id"       => JSON::Any.new(req.id),
-              "tool"     => JSON::Any.new(req.tool),
-              "args"     => JSON::Any.new(req.args_summary),
-              "run_id"   => JSON::Any.new(req.run_id),
-              "deadline" => JSON::Any.new(req.deadline.to_rfc3339),
+              "id"        => JSON::Any.new(req.id),
+              "tool"      => JSON::Any.new(req.tool),
+              "args"      => JSON::Any.new(req.args_summary),
+              "run_id"    => JSON::Any.new(req.run_id),
+              "deadline"  => JSON::Any.new(req.deadline.to_rfc3339),
+              "deny_only" => JSON::Any.new(req.deny_only),
             }.as(Hash(String, JSON::Any)))
           end
           ok_response(frame.id, {"pending" => JSON::Any.new(items)})
