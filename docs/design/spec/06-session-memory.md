@@ -100,7 +100,13 @@
   `/help` 与 IPC 读命令 `commands.list` 由同一注册表渲染（首版无别名）；
   `/steer` 回 `steer accepted` / `steer queued` / `steer rejected: <reason>`，空参回
   `usage: /steer <text>`。handler 落点 `src/platform/cli/gateway_commands.cr`。
-- 归档会话上两条命令一律拒绝（fail-closed + 审计），与
+- **`/status`（M8.6-WP2，#654 已实施）**：只读聚合会话 lifecycle、`TurnRegistry`
+  活跃 turn 与 stop 标记、pending 批次/字节、queued steer 数、`batch_mode` 与 steer 开关，
+  输出单条多行纯文本（字段 `status/lifecycle/batch_mode/steer/turn/stop_requested/
+  pending_batches/pending_bytes/in_flight/queued_steers`）；不写 transcript 之外的状态，
+  结构化日志只记命令名/session/结果。批次计数为内存计数器，多进程场景只反映本进程。
+- 归档会话上写类命令（`/stop` `/flush` `/steer`）一律拒绝（fail-closed + 审计）；
+  只读命令（`/help` `/status`）放行且不写 transcript，与
   [proposals/fork-join-lifecycle.md](../proposals/fork-join-lifecycle.md) §9 的
   「归档可查不可写」一致。
 

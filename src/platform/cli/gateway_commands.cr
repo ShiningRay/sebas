@@ -29,13 +29,24 @@ module Sebas
             spec = lookup.spec
             return true unless spec
             case spec.name
-            when "help"  then handle_help_command(message, session_key, record_intent)
-            when "stop"  then handle_stop_command(message, session_key, record_intent)
-            when "flush" then handle_flush_command(message, session_key, record_intent)
-            when "steer" then handle_steer_command(message, session_key, record_intent, lookup.args)
-            else              false
+            when "help"   then handle_help_command(message, session_key, record_intent)
+            when "status" then handle_status_command(message, session_key, record_intent)
+            when "stop"   then handle_stop_command(message, session_key, record_intent)
+            when "flush"  then handle_flush_command(message, session_key, record_intent)
+            when "steer"  then handle_steer_command(message, session_key, record_intent, lookup.args)
+            else               false
             end
           end
+        end
+
+        # 归档会话写拒绝（M4.4-WP3：归档可查不可写）；A4 只读命令（/help、/status）
+        # 放行。命中拒绝返回 true（调用方直接 return）。
+        private def reject_archived_write(message : Bus::InboundMessage, session_key : String) : Bool
+          return false unless @lifecycle_store.archived?(session_key)
+          return false if CommandRegistry.parse(message.content).spec.try(&.read_only?)
+          Log.warn { "audit: write rejected for archived session #{session_key} (event=#{message.event_id})" }
+          @store.finish_intent(message.event_id, "failed")
+          true
         end
 
         # /help：由注册表渲染（与 commands.list 同源，A6）。
@@ -47,6 +58,51 @@ module Sebas
           @store.finish_intent(message.event_id, "done") if record_intent
           Log.info { "help command (event=#{message.event_id} session=#{session_key})" }
           true
+        end
+
+        # /status（A7）：只读聚合当前会话状态。单条多行纯文本；不写 transcript
+        # （归档会话上也可用），不触发调度副作用。字段口径与 §6：lifecycle、
+        # batch_mode/steer、在途 turn 与 stop 标记、pending 队列负载、queued steer。
+        private def handle_status_command(message : Bus::InboundMessage, session_key : String,
+                                          record_intent : Bool = false) : Bool
+          return true unless begin_control_intent(message, record_intent)
+          reply_control_receipt(message, session_key, status_receipt(session_key))
+          @store.finish_intent(message.event_id, "done") if record_intent
+          Log.info { "status command (event=#{message.event_id} session=#{session_key} result=ok)" }
+          true
+        end
+
+        # 状态聚合：全部字段取自既有状态源，不缓存、不写库（A7 可核对）。
+        private def status_receipt(session_key : String) : String
+          lifecycle_status = (@lifecycle_store.get(session_key).try(&.status)) || "unknown"
+          snapshot = status_policy_snapshot(session_key)
+          lease = @steer_registry.lease(session_key)
+          turn = lease ? lease.turn_id : "none"
+          stop = if lease
+                   @steer_registry.stop_requested?(session_key, lease.turn_id) ? "yes" : "no"
+                 else
+                   "n/a"
+                 end
+          load = @scheduling.pending_load(session_key)
+          batches = load["batches"].as_i64? || 0_i64
+          bytes = load["bytes"].as_i64? || 0_i64
+          in_flight = @scheduling.in_flight_batch(session_key) || "none"
+          queued = @store.session_steers(session_key, "queued").size
+          [
+            "status session=#{session_key}",
+            "lifecycle=#{lifecycle_status}",
+            "batch_mode=#{snapshot.batch_mode} steer=#{snapshot.steer_enabled? ? "on" : "off"}",
+            "turn=#{turn} stop_requested=#{stop}",
+            "pending_batches=#{batches} pending_bytes=#{bytes} in_flight=#{in_flight}",
+            "queued_steers=#{queued}",
+          ].join('\n')
+        end
+
+        # 与 admission 同源的策略解析（gateway 默认 + agent 会话覆盖）。
+        private def status_policy_snapshot(session_key : String)
+          parts = session_key.split(':', 5)
+          agent = parts.size > 1 ? @config.agents[parts[1]]? : nil
+          Sessions::Scheduling::Policy.resolve_session(@config.gateway.session, agent.try(&.session))
         end
 
         # A3 未知命令回执：单行、纯文本；不写 transcript。记录 intent 仅为

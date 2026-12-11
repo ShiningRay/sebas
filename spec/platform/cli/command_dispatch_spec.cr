@@ -200,10 +200,12 @@ module Sebas
       gateway.shutdown
       response["ok"].as_bool.should be_true
       entries = response["payload"].as_h["commands"].as_a
-      entries.map(&.["name"].as_s).should eq(["help", "stop", "flush", "steer"])
+      entries.map(&.["name"].as_s).should eq(["help", "status", "stop", "flush", "steer"])
       entries.map(&.["usage"].as_s).should eq(
         ::Sebas::Platform::CLI::CommandRegistry.all.map(&.usage))
       entries.each(&.["elevated"].as_bool.should(be_false))
+      read_only = entries.select(&.["read_only"].as_bool).map(&.["name"].as_s)
+      read_only.should eq(["help", "status"])
     end
   end
 end

@@ -302,11 +302,12 @@ module Sebas
         private def commands_list_response(frame : Frame) : String
           entries = ::Sebas::Platform::CLI::CommandRegistry.all.map do |spec|
             JSON::Any.new({
-              "name"     => JSON::Any.new(spec.name),
-              "usage"    => JSON::Any.new(spec.usage),
-              "summary"  => JSON::Any.new(spec.summary),
-              "elevated" => JSON::Any.new(spec.elevated?),
-              "channels" => JSON::Any.new(spec.channels.map { |channel| JSON::Any.new(channel) }),
+              "name"      => JSON::Any.new(spec.name),
+              "usage"     => JSON::Any.new(spec.usage),
+              "summary"   => JSON::Any.new(spec.summary),
+              "elevated"  => JSON::Any.new(spec.elevated?),
+              "read_only" => JSON::Any.new(spec.read_only?),
+              "channels"  => JSON::Any.new(spec.channels.map { |channel| JSON::Any.new(channel) }),
             } of String => JSON::Any)
           end
           ok_response(frame.id, {"commands" => JSON::Any.new(entries)})

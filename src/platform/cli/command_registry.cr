@@ -41,12 +41,15 @@ module Sebas
           getter summary : String
           getter? elevated : Bool
           getter arity : Arity
+          # 只读命令（A4）：归档会话上放行（归档可查不可写）；只读命令不得
+          # 写 transcript 之外的会话状态。
+          getter? read_only : Bool
           # 渠道可用性：空数组 = 全部渠道可用（首版 P0 命令全渠道同语义）。
           getter channels : Array(String)
 
           def initialize(@name : String, @usage : String, @summary : String,
                          @elevated : Bool = false, @arity : Arity = Arity::None,
-                         @channels : Array(String) = [] of String)
+                         @read_only : Bool = false, @channels : Array(String) = [] of String)
           end
 
           def available_on?(channel : String) : Bool
@@ -59,6 +62,7 @@ module Sebas
               json.field "usage", @usage
               json.field "summary", @summary
               json.field "elevated", @elevated
+              json.field "read_only", @read_only
               json.field "channels", @channels
             end
           end
@@ -79,7 +83,8 @@ module Sebas
         # P0 命令面（§5）。顺序即 /help 展示顺序；提升命令首版无（WP3 再加
         # /approve /deny，届时 elevated: true 与白名单同包落地）。
         SPECS = [
-          Spec.new(name: "help", usage: "/help", summary: "列出当前渠道可用命令"),
+          Spec.new(name: "help", usage: "/help", summary: "列出当前渠道可用命令", read_only: true),
+          Spec.new(name: "status", usage: "/status", summary: "当前会话状态摘要（只读）", read_only: true),
           Spec.new(name: "stop", usage: "/stop", summary: "协作式中止当前 turn（轮边界生效）"),
           Spec.new(name: "flush", usage: "/flush", summary: "立即封存当前收集中的批次"),
           Spec.new(name: "steer", usage: "/steer <text>", summary: "向在途 turn 注入纠偏，或转入队列",

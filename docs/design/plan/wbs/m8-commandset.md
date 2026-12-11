@@ -72,6 +72,12 @@ TUI `/flush` 不被 admit、email 未知命令回执且不写 transcript、`/hel
   不把输出内容打进结构化日志。
 - 风险：`metrics.scheduling` 是内存计数器，多进程场景需说明只反映本进程。
 
+**实施证据（2026-12-12）**：`spec/platform/cli/status_command_spec.cr` 4 例（空闲字段齐全、
+活跃 turn + stop 标记、debounce pending 负载、归档只读放行且 `/stop` 仍被拒）；
+`CommandRegistry::Spec` 增 `read_only`（/help、/status），归档门放行只读命令；
+`reply_control_receipt` 在归档会话只发回执不写 transcript；输出多行纯文本，结构化日志
+只记命令名/session/结果。handler 落点 `src/platform/cli/gateway_commands.cr`。
+
 ### M8.6-WP3 配置、白名单与聊天内审批（1–1.5 pd）
 
 - 目标：让异步渠道能在聊天内决策审批，且默认拒绝。

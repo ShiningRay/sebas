@@ -290,12 +290,8 @@ module Sebas
             @store.finish_intent(message.event_id, "failed")
             return
           end
-          # 归档会话写拒绝（M4.4-WP3：归档可查不可写）
-          if @lifecycle_store.archived?(session_key)
-            Log.warn { "audit: write rejected for archived session #{session_key} (event=#{message.event_id})" }
-            @store.finish_intent(message.event_id, "failed")
-            return
-          end
+          # 归档会话写拒绝（M4.4-WP3：归档可查不可写）；A4 只读命令放行
+          return if reject_archived_write(message, session_key)
           # 控制命令（M6.5-WP3 #266）：/stop 标记当前 turn、/flush 封存当前桶——
           # 与 /steer 同族，命令本身不进批次、不写 user transcript
           return if handle_command_message(message, session_key)

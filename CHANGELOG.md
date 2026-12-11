@@ -14,6 +14,11 @@
   `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
   用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
 ### Added
+- **M8.6-WP2 `/status` 只读聚合（#654）**：命令注册表增 `read_only` 标记（`/help`、`/status`），
+  `/status` 单条多行纯文本聚合会话 lifecycle、活跃 turn 与 stop 标记、pending 批次/字节、
+  in-flight 批次、queued steer 数与 `batch_mode`/steer 开关；归档会话上只读命令放行且
+  不写 transcript（写类命令仍 fail-closed），结构化日志只记命令名/session/结果。
+  spec 4 例（空闲/活跃/待聚合负载/归档三态）。(#759)
 - **M8.6-WP1 命令注册表与统一入口（#653）**：新增 `CommandRegistry`（name/usage/summary/
   elevated/arity/channels + A2 文法判定 + canonical 位）作为对话层唯一的命令识别入口，
   在 `schedule_input` 的 TUI 分支之前判定（TUI 用提交记录冻结的 `session_key`，命中即落
