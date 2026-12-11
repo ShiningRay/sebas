@@ -276,10 +276,27 @@ stdin 有界支持；`setpriv` 降权（本机无该二进制，未启用即 fai
 - 未实测：Windows Job 句柄只以 `job:0x<addr>` 不透明串登记（未在 Windows 真机跑配对断言，
   以 CI windows spec 为准）；`owner_ref` 恒 null 是首版口径（`Dispatch` 签名未透传 session）。
 
+## M8.5-WP4 MCP stdio 来源接入登记表验收（#590）
+
+- 契约：Proposal #511 §Suggested approach 3（MCP 行）、§Risks 5（常驻进程展示语义）。
+- 实现：`src/mcp/client/stdio_client.cr` 连接就绪后 `register`（`source=mcp:<command>`、`owner_ref` 恒 null、
+  `cwd` 取 `ServerSpec#chdir`、`timeout_ms` 取调用预算、`pgid_or_job` 取 pid / Windows `job:0x<addr>`）；
+  `stop`、`degrade!`、`reconnect!` 三处注销，重连后新 `id`；`request` 前后维护活动级
+  `idle`/`busy`（并发计数，只有首个在途调用转 `busy`、最后一个结束转 `idle`）。
+- 两维状态：`src/platform/process_registry.cr` 的 `Entry` 增 `activity`（`idle|busy`，登记即 `idle`）
+  与 `set_activity`；进程级 `state` 语义不变。`src/admin/ipc/process_commands.cr` 的
+  `processes.list` 载荷增 `activity`。
+- 证据：`crystal spec spec/mcp/stdio_client_spec.cr` **8/8**——启动后单条登记可见（source/owner=null/
+  command 含 argv/`activity=idle`/`pgid_or_job` 非空）、调用结束回 `idle`、`hang` 在途转 `busy` 且
+  超时后回 `idle`、崩溃后 `degrade!` 即注销（`finished` 含 `terminated`）、重连后新 `id` 且不复用。
+- 回归：`spec/mcp/`、`spec/platform/process_registry_spec.cr`、`spec/admin/process_admin_spec.cr`
+  同批 **119/119** 通过；`idle` 不触发回收（回收仍由 `idle_timeout_ms` 决定）。
+- 未实测：未在 Windows 真机跑 `job:0x<addr>` 配对断言，以 CI windows spec 为准。
+
 ## 未实测（诚实记录）
 
-- **进程域真实生产者已接两个**：`command.exec`（#588）与插件 runner（#589）；MCP stdio 来源（#590）、
-  TUI（#591）与 HTTP 镜像（#592）仍未接。
+- **进程域真实生产者已接三个**：`command.exec`（#588）、插件 runner（#589）与 MCP stdio server（#590）；
+  TUI 面板（#591）仍未接。
 - **Windows 无 Job 句柄**：`command.exec` 的 `pgid_or_job` 在 Windows 留空，终止按 pid 走
   `TerminateProcess`；Job Object 承载的树终止仍只在插件宿主路径。
 

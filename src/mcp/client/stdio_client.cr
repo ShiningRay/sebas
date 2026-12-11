@@ -5,6 +5,7 @@ require "../protocol/types"
 require "../protocol/version"
 require "../protocol/negotiation"
 require "../transport/stdio_client"
+require "../../platform/process_registry"
 
 # 常驻 stdio MCP client（M8.3-WP3 #464；契约 §7.1）。
 #
@@ -14,7 +15,9 @@ require "../transport/stdio_client"
 # - 调用：请求按 id 派发，单次超时只取消该调用；
 # - 断线：进程退出/协议违规 → degraded，下次请求按指数退避+抖动重连，
 #   重连后重新握手与发现，不复用旧快照；
-# - 停止：回收进程树（transport.stop 负责），状态置 stopped。
+# - 停止：回收进程树（transport.stop 负责），状态置 stopped；
+# - 登记（M8.5-WP4 #590）：连接建立后登记进统一进程表（source=mcp:<command>），
+#   shutdown 与重连注销；活动级 `idle`/`busy` 只展示、不干预（Proposal #511 §Risks 5）。
 #
 # stdout 只认 JSON-RPC 帧：非 JSON 行、非法帧、超大帧一律视为协议违规并销毁连接
 # （契约 §7.2）。stderr 由 transport 独立排空，不进 Agent 上下文。
@@ -94,10 +97,15 @@ module Sebas
         @violation : String?
         @idle_fiber : Fiber?
         @catalog_stale = false
+        @handle : ::Sebas::Platform::ProcessRegistry::Handle?
+        @activity_mutex = Mutex.new
+        @busy = 0
 
         def initialize(@spec : ServerSpec, @call_timeout : Time::Span = DEFAULT_CALL_TIMEOUT,
                        @idle_timeout : Time::Span = DEFAULT_IDLE_TIMEOUT,
-                       @max_reconnect_attempts : Int32 = MAX_RECONNECT_ATTEMPTS)
+                       @max_reconnect_attempts : Int32 = MAX_RECONNECT_ATTEMPTS,
+                       @registry : ::Sebas::Platform::ProcessRegistry? = ::Sebas::Platform::ProcessRegistry.shared)
+          @handle = nil
         end
 
         # 首次连接。失败抛 ConnectionError 并置 degraded（监督方可重试），不阻塞启动方。
@@ -141,6 +149,7 @@ module Sebas
           # connecting 阶段（握手/发现）走本方法，不能再触发 ensure_ready 自锁。
           ensure_ready unless @state.connecting?
           touch
+          mark_busy
           id = next_id
           channel = Channel(Protocol::Message | Exception).new(1)
           @pending_mutex.synchronize { @pending[id] = channel }
@@ -164,6 +173,7 @@ module Sebas
           raise ConnectionError.new(ex.message.to_s)
         ensure
           @pending_mutex.synchronize { @pending.delete(id) }
+          mark_idle
         end
 
         # tools/call：参数原样透传，结果按协议解析（内容/structuredContent/isError）。
@@ -189,6 +199,7 @@ module Sebas
         def stop : Nil
           return if @state.stopped?
           @state = State::Stopped
+          unregister("terminated")
           @transport.try(&.stop)
           @transport = nil
           fail_pending(ConnectionError.new("client 已停止"))
@@ -201,6 +212,7 @@ module Sebas
         # 断线重连：指数退避 + 抖动，成功后重新握手与发现。
         def reconnect! : Nil
           return if @state.stopped?
+          unregister("terminated")
           @transport.try(&.stop)
           @transport = nil
           attempt = 0
@@ -233,6 +245,7 @@ module Sebas
           start_reader(transport)
           handshake
           discover_catalogs
+          register(transport)
         rescue ex : Transport::StdioError
           transport.try(&.stop)
           @transport = nil
@@ -393,6 +406,7 @@ module Sebas
           @violation = reason
           @last_error = reason
           @state = State::Degraded
+          unregister("terminated")
           @transport.try(&.stop)
           @transport = nil
           fail_pending(ConnectionError.new(reason))
@@ -432,6 +446,63 @@ module Sebas
           jitter = Time::Span.new(nanoseconds: jitter_ns)
           span = base + jitter
           span > MAX_BACKOFF ? MAX_BACKOFF : span
+        end
+
+        # 连接建立后登记。source/command/cwd 由 client 侧给出；owner 恒 nil
+        # （stdio server 属 gateway 级资源，无特定 session）。
+        private def register(transport : Transport::StdioTransport) : Nil
+          registry = @registry
+          return unless registry
+          pid = transport.pid
+          return unless pid
+          unregister("terminated")
+          command = ([@spec.command] + @spec.args).join(' ')
+          @handle = registry.register(
+            source: "mcp:#{@spec.command}",
+            pid: pid,
+            command: command,
+            cwd: @spec.chdir,
+            owner_ref: nil,
+            timeout_ms: @call_timeout.total_milliseconds.to_i32,
+            pgid_or_job: transport.job_ref || pid.to_s)
+          @handle.try { |handle| registry.set_activity(handle.id, "idle") }
+          Log.debug { "MCP server #{@spec.command} 已登记为 #{@handle.try(&.id)}" }
+        end
+
+        # 注销当前登记；幂等（Handle#finish 二次调用返回 false）。
+        private def unregister(reason : String) : Nil
+          handle = @handle
+          return unless handle
+          @handle = nil
+          handle.finish(nil, reason)
+        rescue ex
+          Log.debug { "注销 MCP server 登记失败: #{ex.message}" }
+        end
+
+        # 活动级状态：仅展示，不参与 lifecycle；未登记时静默跳过。
+        private def mark_busy : Nil
+          handle = @handle
+          return unless handle
+          registry = @registry
+          return unless registry
+          first = @activity_mutex.synchronize do
+            previous = @busy
+            @busy += 1
+            previous.zero?
+          end
+          registry.set_activity(handle.id, "busy") if first
+        end
+
+        private def mark_idle : Nil
+          handle = @handle
+          return unless handle
+          registry = @registry
+          return unless registry
+          last = @activity_mutex.synchronize do
+            @busy = @busy - 1 if @busy.positive?
+            @busy.zero?
+          end
+          registry.set_activity(handle.id, "idle") if last
         end
 
         private def next_id : String

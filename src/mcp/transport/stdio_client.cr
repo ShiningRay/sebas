@@ -48,6 +48,9 @@ module Sebas
 
         getter pid : Int32?
 
+        # Windows Job Object 的不透明引用（登记表只展示，不解释；POSIX 恒 nil）。
+        getter job_ref : String?
+
         @process : Process?
         @stdin : IO?
         @stdout : IO?
@@ -109,6 +112,7 @@ module Sebas
               raise SpawnError.new("job object assign failed (pid=#{pid})")
             end
             @job = handle
+            @job_ref = "job:0x#{handle.job.address.to_s(16)}"
           {% end %}
           spawn stderr_drain
         rescue ex : ::Exception
