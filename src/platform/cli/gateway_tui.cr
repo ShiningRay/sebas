@@ -133,6 +133,13 @@ module Sebas
             transition_and_publish(submission, "rejected", "unknown_agent")
             return
           end
+          # 命令识别先于 admission（M8.6-WP1 #653，A1 缺口修复）：TUI 活跃 turn
+          # 期间的 /stop 必须在此短路，否则会排在在途批次之后、turn 结束后才
+          # 回 no active turn。命中命令的提交记录落 handled 终态（不进批次）。
+          if dispatch_chat_command(event, session_key, record_intent: true)
+            transition_and_publish(submission, "handled", "command")
+            return
+          end
           snapshot = Sessions::Scheduling::Policy.resolve_session(@config.gateway.session, agent.session)
           env = Sessions::Scheduling::InputEnvelope.new(
             event.event_id, session_key, TUI_CHANNEL, submission.peer, 0,

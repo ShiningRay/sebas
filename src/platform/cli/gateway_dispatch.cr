@@ -130,18 +130,10 @@ module Sebas
             return
           end
           session_key = Agents.session_key(agent_name, event.account_id, event.channel_type, event.peer)
-          # 显式 /steer 短路（M4.5-WP4）：绕过批次排序直达 steer 中心——
-          # 活跃 turn 在途时可 pending 注入（走批次会被在途批次卡到 turn 结束
-          # 之后，永远 no_active_turn，CodeRabbit PRRT_kwDOVzNPQM67PQMr）
-          if event.content.starts_with?("/steer ")
-            handle_steer_command(event, session_key, record_intent: true)
-            return
-          end
-          # 控制命令短路（M6.5-WP3 #266）：/stop 与 /flush 必须在 admission 前
-          # 处理——否则 /flush 会把自身 admit 进它要 seal 的 collecting 桶，
-          # /stop 也会排在在途批次之后（永远晚于它想中止的 turn）
-          if control_command?(event.content)
-            handle_control_commands(event, session_key, record_intent: true)
+          # 统一命令入口（M8.6-WP1 #653，A1）：/steer、/stop、/flush、/help 与
+          # 未知命令都在 admission 前处理——/flush 不会把自身 admit 进它要 seal
+          # 的 collecting 桶，/stop 不排在在途批次之后。
+          if dispatch_chat_command(event, session_key, record_intent: true)
             return
           end
           snapshot = Sessions::Scheduling::Policy.resolve_session(@config.gateway.session, agent.session)

@@ -20,9 +20,12 @@ module Sebas
         # steer_id 派生自 event_id：重放（intent dispatched 崩溃兜底）时
         # INSERT OR IGNORE 主键相同，不产生第二行（CodeRabbit PQMw）。
         # 返回 true = 已按 steer 处理（调用方直接返回）。
+        # payload_override 由 CommandRegistry 判定后传入（M8.6-WP1 #653）：
+        # 参数已在注册表文法层剥离，handler 不再用 starts_with? 做第一判定。
         private def handle_steer_command(message : Bus::InboundMessage, session_key : String,
-                                         record_intent : Bool = false) : Bool
-          return false unless message.content.starts_with?("/steer ")
+                                         record_intent : Bool = false,
+                                         payload_override : String? = nil) : Bool
+          return false if payload_override.nil? && !message.content.starts_with?("/steer ")
           if record_intent
             unless @store.record_intent(message.event_id, "message", message.to_json)
               # 重复投递：done=原提交已完成只收口；dispatched=首次提交未完成
@@ -38,14 +41,35 @@ module Sebas
             @store.finish_intent(message.event_id, "failed")
             return true
           end
-          steer_payload = message.content[7..].to_s.strip
+          steer_payload = (payload_override || message.content[7..].to_s).strip
+          # 空参数：显式用法回执，不提交空纠偏（A2 带参命令允许名字单独出现，
+          # 语义上仍须有正文）。
+          if steer_payload.empty?
+            reply_control_receipt(message, session_key, "usage: /steer <text>")
+            @store.finish_intent(message.event_id, "done") if record_intent
+            return true
+          end
           receipt = @steer_center.submit(session_key, steer_payload,
             steer_id: "steer-#{message.event_id}")
           Log.info { "steer submitted (event=#{message.event_id} id=#{receipt.steer_id} status=#{receipt.status} reason=#{receipt.reason})" }
+          reply_control_receipt(message, session_key, steer_receipt_text(receipt))
           # queued（outbox）由派发扫描器统一接管（100ms 粒度，持久可重试），
           # 各入口语义一致——此处只收口 intent（CodeRabbit P2Zb/P2Zo）
           @store.finish_intent(message.event_id, "done")
           true
+        end
+
+        # 单行回执（§9 裁决 Q4）：accepted / queued / rejected 三态；只声明
+        # 「已受理/已排队」，不声明已注入生效。
+        private def steer_receipt_text(receipt : ::Sebas::Sessions::Scheduling::SteerReceipt) : String
+          case receipt.status
+          when ::Sebas::Sessions::Scheduling::SteerStatus::Queued
+            "steer queued"
+          when ::Sebas::Sessions::Scheduling::SteerStatus::Rejected
+            "steer rejected: #{receipt.reason || "policy rejected"}"
+          else
+            "steer accepted"
+          end
         end
 
         # queued steer 派发扫描器（M4.5-WP4 outbox，三轮 QWvD/QWvI/QWvO +

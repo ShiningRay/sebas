@@ -235,7 +235,10 @@ module Sebas
       steers.first.reason.should eq("steer disabled")
       # 普通消息照常进 turn（steer 命令不占 turn，普通正文不被误判）
       gateway.store.task("turn:evt-steer-3").kind.should eq("turn")
-      gateway.store.transcripts(session).map(&.role).should eq(["user", "agent"])
+      # A5/Q4（#653）：命令与单行回执按现状写 transcript（user 命令行 + agent 回执行）
+      lines = gateway.store.transcripts(session)
+      lines.map(&.role).should eq(["user", "agent", "user", "agent"])
+      lines[1].content.should eq("steer rejected: steer disabled")
     end
   end
 end

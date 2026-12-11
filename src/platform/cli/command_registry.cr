@@ -1,0 +1,147 @@
+# 对话层命令注册表（M8.6-WP1 #653，Proposal chat-slash-commands A1/A2/A3/A6）。
+#
+# 职责：注册命令的元数据（canonical 名 / 参数文法 / 一句说明 / 是否提升 /
+# 渠道可用性），并提供 A2 的判定文法与 A6 的 canonical 归一化位。注册表只做
+# 「是不是命令、是哪个命令、参数是什么」，不执行命令——执行仍由 Gateway 的
+# handler 承担（注册表不持有 store/gateway 状态，便于 IPC 侧匿名读元数据）。
+#
+# 判定口径（A2，保守优先）：
+# - 整条消息 `strip` 后以 `/` 起首；含换行的一律不视为命令（多行正文，
+#   避免邮件引用/粘贴多行被当成命令）。
+# - 名字文法 `^/([a-z][a-z0-9-]*)(?:[ \t]+(.*))?$`；`/etc/hosts` 这类路径因
+#   名字后紧跟 `/` 不匹配，照常作为聊天文本。
+# - 无参命令必须整条精确匹配（`/stop now` 不是命令）；带参命令参数同首行。
+# - 未注册但符合文法的名字 = 未知命令（A3 回执），不进批次、不送 LLM。
+require "../../log"
+
+module Sebas
+  module Platform
+    module CLI
+      # 对话层命令注册表：唯一命令清单与判定入口。
+      class CommandRegistry
+        Log = Sebas::Log.for("gateway.commands")
+
+        # 参数形态：无参（整条精确匹配）或单行带参（首行即命令，参数同行）。
+        enum Arity
+          None
+          SingleLine
+        end
+
+        # 判定结果类别。
+        enum Kind
+          NotACommand
+          Matched
+          Unknown
+        end
+
+        # 一条命令的元数据（A6：注册表即文档，/help 与 commands.list 同源）。
+        class Spec
+          getter name : String
+          getter usage : String
+          getter summary : String
+          getter? elevated : Bool
+          getter arity : Arity
+          # 渠道可用性：空数组 = 全部渠道可用（首版 P0 命令全渠道同语义）。
+          getter channels : Array(String)
+
+          def initialize(@name : String, @usage : String, @summary : String,
+                         @elevated : Bool = false, @arity : Arity = Arity::None,
+                         @channels : Array(String) = [] of String)
+          end
+
+          def available_on?(channel : String) : Bool
+            @channels.empty? || @channels.includes?(channel)
+          end
+
+          def to_json(json : JSON::Builder) : Nil
+            json.object do
+              json.field "name", @name
+              json.field "usage", @usage
+              json.field "summary", @summary
+              json.field "elevated", @elevated
+              json.field "channels", @channels
+            end
+          end
+        end
+
+        # 判定结果：kind 决定分支；命中时 spec/args 有效，未知时 name 有效。
+        struct Lookup
+          getter kind : Kind
+          getter spec : Spec?
+          getter args : String
+          getter name : String
+
+          def initialize(@kind : Kind, @spec : Spec? = nil, @args : String = "",
+                         @name : String = "")
+          end
+        end
+
+        # P0 命令面（§5）。顺序即 /help 展示顺序；提升命令首版无（WP3 再加
+        # /approve /deny，届时 elevated: true 与白名单同包落地）。
+        SPECS = [
+          Spec.new(name: "help", usage: "/help", summary: "列出当前渠道可用命令"),
+          Spec.new(name: "stop", usage: "/stop", summary: "协作式中止当前 turn（轮边界生效）"),
+          Spec.new(name: "flush", usage: "/flush", summary: "立即封存当前收集中的批次"),
+          Spec.new(name: "steer", usage: "/steer <text>", summary: "向在途 turn 注入纠偏，或转入队列",
+            arity: Arity::SingleLine),
+        ]
+
+        # 名字文法：整条消息以命令名起首，名字后可跟空白与参数（单行）。
+        NAME_PATTERN = /\A\/([a-z][a-z0-9-]*)(?:[ \t]+(.*))?\z/
+
+        # 全部注册项（canonical 顺序）。
+        def self.all : Array(Spec)
+          SPECS
+        end
+
+        # 指定渠道可见的命令（/help 与 commands.list 共用过滤口径）。
+        def self.available(channel : String = "*") : Array(Spec)
+          SPECS.select(&.available_on?(channel))
+        end
+
+        # 按 canonical 名查找。
+        def self.find(name : String) : Spec?
+          SPECS.find { |spec| spec.name == name }
+        end
+
+        # A2 判定：返回 NotACommand / Matched(spec, args) / Unknown(name)。
+        def self.parse(content : String) : Lookup
+          text = content.strip
+          return Lookup.new(Kind::NotACommand) if text.empty? || !text.starts_with?('/')
+          # 多行正文一律不视为命令（带参命令首版只支持单行）。
+          return Lookup.new(Kind::NotACommand) if text.includes?('\n')
+
+          match = text.match(NAME_PATTERN)
+          # `/etc/hosts`、相对路径、URL 路径等名字后跟 `/` 的文本不匹配文法。
+          return Lookup.new(Kind::NotACommand) unless match
+
+          name = match[1]
+          args = match[2]?.to_s.strip
+          spec = find(name)
+          return Lookup.new(Kind::Unknown, name: name) unless spec
+          # 无参命令必须整条精确匹配：`/stop now` 是聊天文本，不是命令。
+          return Lookup.new(Kind::NotACommand) if spec.arity.none? && !args.empty?
+
+          Lookup.new(Kind::Matched, spec: spec, args: args)
+        end
+
+        # A6 canonical 归一化位：首版无别名，返回原名；后续加别名时在此归一化，
+        # 判定顺序固定 normalize → 权限 → 分发（§9 裁决 3）。
+        def self.canonical(name : String) : String
+          name
+        end
+
+        # /help 渲染（纯文本单条多行，email 可直接读）。
+        def self.help_text(channel : String = "*") : String
+          lines = available(channel).map { |spec| "#{spec.usage} — #{spec.summary}" }
+          lines.join("\n")
+        end
+
+        # commands.list 载荷（只读元数据，供 TUI 补全与渠道注册消费）。
+        def self.metadata : Array(Spec)
+          SPECS
+        end
+      end
+    end
+  end
+end

@@ -91,6 +91,15 @@
   一个发送者不应 seal 他人还在聚合中的批次；无匹配桶回执 `no collecting batch`。
   注意 `session` 分组模式（`group_by: session`）下桶键不含 sender，此时 `/flush`
   加速的是整个会话的混合桶——这是分组语义的直接结果，不额外做发送者拆分。
+- **统一入口与会话命令（M8.6-WP1，#653 已实施）**：命令识别收敛到
+  `src/platform/cli/command_registry.cr`，在 `schedule_input` 的 TUI 分支**之前**判定
+  （TUI 用提交记录冻结的 `session_key`）；命中命令的 TUI 提交直接落 `handled`，不进批次。
+  无参命令整条 `strip` 精确匹配，带参命令只支持单行；含换行或不符 `^/([a-z][a-z0-9-]*)`
+  文法的文本按聊天处理（`/etc/hosts` 不触发）。未注册命令回
+  `unknown command: /xxx（可用 /help 查看）`，不进批次、不送 LLM、不写 transcript。
+  `/help` 与 IPC 读命令 `commands.list` 由同一注册表渲染（首版无别名）；
+  `/steer` 回 `steer accepted` / `steer queued` / `steer rejected: <reason>`，空参回
+  `usage: /steer <text>`。handler 落点 `src/platform/cli/gateway_commands.cr`。
 - 归档会话上两条命令一律拒绝（fail-closed + 审计），与
   [proposals/fork-join-lifecycle.md](../proposals/fork-join-lifecycle.md) §9 的
   「归档可查不可写」一致。

@@ -14,6 +14,13 @@
   `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
   用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
 ### Added
+- **M8.6-WP1 命令注册表与统一入口（#653）**：新增 `CommandRegistry`（name/usage/summary/
+  elevated/arity/channels + A2 文法判定 + canonical 位）作为对话层唯一的命令识别入口，
+  在 `schedule_input` 的 TUI 分支之前判定（TUI 用提交记录冻结的 `session_key`，命中即落
+  `handled` 不进批次）；`/help` 与 IPC 匿名读命令 `commands.list` 由同一注册表渲染；
+  未知命令回 `unknown command: /xxx（可用 /help 查看）`，不写 transcript、不进批次；
+  `/steer` 补 `steer accepted|queued|rejected: <reason>` 单行回执与空参用法回执；
+  `control_command?` 改走注册表。spec 17 例（注册表 12、TUI/email 双路径 e2e 5）。(#758)
 - **M8.5-WP5 TUI 进程面板（#591）**：左栏顶层新增跨 agent 的 `Processes` 分区，折叠态一行
   `▸ Processes (N)`；`Ctrl-P` 展开为 `▾ Processes (N)` 进入进程焦点，行内展示来源图标、可执行名、
   owner（null 显示「（无归属会话）」）、cwd、已运行时长与状态；主区详情七项（命令行、pid、

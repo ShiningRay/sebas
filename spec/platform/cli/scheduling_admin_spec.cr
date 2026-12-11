@@ -166,7 +166,12 @@ module Sebas
       code, body = gateway.handle_scheduling_admin("sessions.steer.get", params)
       code.should eq(200)
       payload = JSON.parse(body)
-      payload["counts"]["queued"].as_i.should eq(1) # 无活跃 turn → queued（accepted≠injected 可区分）
+      # 无活跃 turn → 先 queued；#653 起 /steer 自动回执（A5）使收口稍晚，
+      # 100ms 派发扫描可能已把该 steer 分批（dispatched）——两者都未注入，
+      # 断言非 injected 且恰有一条，保持 accepted≠injected 可区分。
+      counts = payload["counts"]
+      ((counts["queued"]?.try(&.as_i) || 0) + (counts["dispatched"]?.try(&.as_i) || 0)).should eq(1)
+      counts["injected"]?.should be_nil
 
       code_q, body_q = gateway.handle_scheduling_admin("sessions.queue.get", params)
       code_q.should eq(200)
@@ -177,7 +182,8 @@ module Sebas
       gateway.shutdown
       code_m.should eq(200)
       metrics = JSON.parse(body_m)
-      metrics["steer_by_status"]["queued"].as_i.should eq(1)
+      steer_status = metrics["steer_by_status"]
+      ((steer_status["queued"]?.try(&.as_i) || 0) + (steer_status["dispatched"]?.try(&.as_i) || 0)).should eq(1)
       # /steer 短路不经 admission 不触 scheduler——内存计数器允许为空
       metrics["scheduler_counters"].as_a.size.should be >= 0
     end

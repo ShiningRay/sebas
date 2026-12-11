@@ -9,6 +9,7 @@ require "./mcp_commands"
 require "./process_commands"
 require "./session_query"
 require "./metrics_registry"
+require "../../platform/cli/command_registry" # commands.list 读命令（M8.6-WP1 #653）
 
 # 事件广播（M0-WP7）：bus → 多订阅者扇出；订阅者队列有界，满则丢弃（TUI 只读视图可容忍，
 # 不反压总线主链路）。
@@ -267,6 +268,8 @@ module Sebas
                                            "sessions" => JSON::Any.new(@store.session_keys.size.to_i64)}))
           when "sessions.list"
             io.puts(sessions_list_response(frame))
+          when "commands.list"
+            io.puts(commands_list_response(frame))
           when "tui.input", "sessions.ensure"
             io.puts(authenticated_response(io, frame) { tui_dispatch(frame) })
           when "tui.submissions.get"
@@ -292,6 +295,21 @@ module Sebas
           else
             io.puts(error_response(frame.id, "unknown command: #{frame.type}"))
           end
+        end
+
+        # commands.list（M8.6-WP1 #653）：匿名读命令，只返回注册表元数据——
+        # 与 /help 同源（A6），不含 handler、store 状态或任何会话内容。
+        private def commands_list_response(frame : Frame) : String
+          entries = ::Sebas::Platform::CLI::CommandRegistry.all.map do |spec|
+            JSON::Any.new({
+              "name"     => JSON::Any.new(spec.name),
+              "usage"    => JSON::Any.new(spec.usage),
+              "summary"  => JSON::Any.new(spec.summary),
+              "elevated" => JSON::Any.new(spec.elevated?),
+              "channels" => JSON::Any.new(spec.channels.map { |channel| JSON::Any.new(channel) }),
+            } of String => JSON::Any)
+          end
+          ok_response(frame.id, {"commands" => JSON::Any.new(entries)})
         end
 
         # LLM 指标事件入口（M7.5-WP3 #453）：Runtime 的 metrics sink 接到这里。
