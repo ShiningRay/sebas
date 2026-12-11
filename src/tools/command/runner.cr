@@ -52,6 +52,19 @@ module Sebas
             raise CwdError.new("cwd escapes the workspace: #{raw}")
           end
           return resolved if resolved == root # 就是 root 本身：不查其父目录
+          # 目标本身存在时先 realpath 消解 symlink：link -> 工作区外 必须拒
+          # （父目录 realpath 检查发现不了「link 自身就是逃逸」）。
+          resolved_real = begin
+            File.real_path(resolved)
+          rescue
+            nil
+          end
+          if real = resolved_real
+            unless inside?(real, root)
+              raise CwdError.new("cwd escapes the workspace via a symlink: #{raw}")
+            end
+            return real
+          end
           parent = File.dirname(resolved)
           parent_real = begin
             File.real_path(parent)
@@ -158,13 +171,29 @@ module Sebas
           deadline = Time.monotonic + limit_ms.milliseconds
           until process.terminated?
             if Time.monotonic > deadline
-              Platform::ProcessTree.kill_tree(pid)
+              kill_tree_safely(pid)
               process.terminate rescue nil
               return true
             end
             sleep POLL
           end
           false
+        end
+
+        # 杀整棵树：POSIX 上 setpgid 可能因 exec 太快而失败，组杀失效；先快照
+        # 现有后代（repkg -P 递归）再逐个收，最后收根，孙进程才不会逃逸。
+        private def kill_tree_safely(pid : Int32) : Nil
+          snapshot = begin
+            {% if flag?(:windows) %}
+              [] of Int32
+            {% else %}
+              Platform::ProcessTree.descendants(pid) || [] of Int32
+            {% end %}
+          rescue
+            [] of Int32
+          end
+          Platform::ProcessTree.kill_tree(pid)
+          snapshot.each { |child| Platform::ProcessTree.kill_tree(child) }
         end
 
         # 两路输出各自 64 KiB 上限：超限后继续读空（否则子进程写满管道阻塞），
