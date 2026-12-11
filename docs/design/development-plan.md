@@ -20,8 +20,8 @@
 | M6 外部日历只读镜像 + 对话式 TUI + 运行性能基线 + 分身归档 | v0.4.0 | 36.5–64 pd | 27 | [plan/wbs/m6-calendar-mirror.md](plan/wbs/m6-calendar-mirror.md) + [M6.6](plan/wbs/m6-runtime-benchmark.md) + [M6.7](plan/wbs/m6-fork-join-lifecycle.md) |
 | M7 受控投影、撤销审计、TUI Agent、Skill 沉淀、运行指标与网页工具 | v0.5.0 | 31–50.5 pd | 25 | [plan/wbs/m7-projection.md](plan/wbs/m7-projection.md) |
 | M8 渠道补齐、MCP、命令执行与进程视图 | v0.6.0 | 66.5–107.5 pd | 34 | [plan/wbs/m8-channels.md](plan/wbs/m8-channels.md) + [M8.3](plan/wbs/m8-mcp.md) + [M8.4](plan/wbs/m8-command.md) + [M8.6](plan/wbs/m8-commandset.md) |
-| M9 本机 Web Agent 管理台、展示元数据、编排写命令、能力面、Provider、Models 与工作流执行 Agent | v0.7.0 | 60–88 pd | 29 | [plan/wbs/m9-web-console.md](plan/wbs/m9-web-console.md) + [M9.2](plan/wbs/m9-orchestration-write.md) + [M9.3](plan/wbs/m9-capability-view.md) + [M9.4](plan/wbs/m9-provider-admin.md) + [M9.5](plan/wbs/m9-models.md) + [M9.6](plan/wbs/m9-workflow-agent.md)（M9.0 设计卡不计入 pd） |
-| **合计 M0–M9** | — | **316–498.5 pd** | **185** | 63.2–99.7 周（316/5=63.2、498.5/5=99.7），M5.5/M6.5/M6.6/M6.7/M7.3–M7.6/M8.3/M8.4/M8.5/M8.6 与 M9 已纳入单人串行口径，见 B.2 |
+| M9 本机 Web Agent 管理台、展示元数据、编排写命令、能力面、Provider、Models、工作流执行 Agent 与插件管理面 | v0.7.0 | 68.5–101 pd | 34 | [plan/wbs/m9-web-console.md](plan/wbs/m9-web-console.md) + [M9.2](plan/wbs/m9-orchestration-write.md) + [M9.3](plan/wbs/m9-capability-view.md) + [M9.4](plan/wbs/m9-provider-admin.md) + [M9.5](plan/wbs/m9-models.md) + [M9.6](plan/wbs/m9-workflow-agent.md) + [M9.7](plan/wbs/m9-plugins.md)（M9.0 设计卡不计入 pd） |
+| **合计 M0–M9** | — | **324.5–511.5 pd** | **190** | 64.9–102.3 周（324.5/5=64.9、511.5/5=102.3），M5.5/M6.5/M6.6/M6.7/M7.3–M7.6/M8.3/M8.4/M8.5/M8.6 与 M9 已纳入单人串行口径，见 B.2 |
 
 > **2026-11-26 范围调整**（Maintainer 裁决）：Telegram 相关任务由 M8 迁入 M3（M3-WP7/WP8 追加包 **3.5–5 pd**，未开工；提案 §4.2 的「调度器 failed 批次重试扩展」无估时无 issue，不计入）；企业微信、飞书相关功能与任务由 M1 欠账迁入 M8（M8.1-WP2–WP4，10–16 pd），M8 另含 WP1 扩展点定稿与 Slack WP5。
 >
@@ -54,8 +54,9 @@
 > **2026-12-11 M9.5 入排**（Maintainer 裁决）：Models 管理面 Proposal [#696](https://github.com/ShiningRay/sebas/issues/696) accepted-design（Q1–Q5 取 A：§9.2 增 models 域、软警告不硬校验、协议级分派失败即失败、两命令均 token 认证 TTL 600s、不过滤非对话模型），新增 M9.5 四包 **6.5–9.5 pd**（期子卡与工作包见 [m9-models.md](plan/wbs/m9-models.md)）；M9 扩为 24 包 / 52.5–76.5 pd。契约 [models-admin.md](proposals/models-admin.md)。
 
 > **2026-12-11 M9.6 入排**（Maintainer 裁决）：工作流执行 Agent Proposal [#689](https://github.com/ShiningRay/sebas/issues/689) accepted-design（Q1 顶层 `agent : String?`；Q2 未知 agent 装载拒绝；Q3 hook 键不迁移；Q4 四路径同派生、唯一派生点 `Engine#ctx_session_for`；Q5 首期不做 workflow→agent 白名单，安全基线＝agent 自身 `tools.allow`），新增 M9.6 五包 **7.5–11.5 pd**（子卡见 [m9-workflow-agent.md](plan/wbs/m9-workflow-agent.md)）；M9 扩为 29 包 / 60–88 pd。契约 [workflow-exec-agent.md](proposals/workflow-exec-agent.md)。
+> **2026-12-11 M9.7 入排**（Maintainer 裁决）：插件管理面 Proposal [#694](https://github.com/ShiningRay/sebas/issues/694) accepted-design（Q1 disable 不 fail-closed、只回执引用；Q2 新增 `capability_diff` 由服务端比对清单；Q3 写命令鉴权随 #675；Q4 rollback 按 spec 两版口径），新增 M9.7 五包 **8.5–13 pd**（子卡见 [m9-plugins.md](plan/wbs/m9-plugins.md)）；M9 扩为 34 包 / 68.5–101 pd。契约 [plugins-admin.md](proposals/plugins-admin.md)。
 >
-> 合计按规模表逐行重算：M0 17–25 + M1 19.5–30 + M2 12.5–19 + M3 含追加 18.5–29 + M4 27.5–44.5 + M5 27–44 + M6 36.5–64 + M7 31–50.5 + M8 66.5–107.5 + M9 60–88 = **316–498.5 pd**；包数 9 + 9 + 6 + 8 + 18 + 20 + 27 + 25 + 34 + 29 = **185**（M6 的 27、M7 的 25 与 M8 的 34 是工作包数，不含 #263 / #409 / #428 / #442 / #450 / #479 / #527 / #532 / #586 / #651 等各期子卡）。
+> 合计按规模表逐行重算：M0 17–25 + M1 19.5–30 + M2 12.5–19 + M3 含追加 18.5–29 + M4 27.5–44.5 + M5 27–44 + M6 36.5–64 + M7 31–50.5 + M8 66.5–107.5 + M9 68.5–101 = **324.5–511.5 pd**；包数 9 + 9 + 6 + 8 + 18 + 20 + 27 + 25 + 34 + 34 = **190**（M6 的 27、M7 的 25 与 M8 的 34 是工作包数，不含 #263 / #409 / #428 / #442 / #450 / #479 / #527 / #532 / #586 / #651 等各期子卡）。
 
 ## 章节索引
 
@@ -91,6 +92,10 @@
   [web-agent-console.md](proposals/web-agent-console.md)、
   [orchestration-write-commands.md](proposals/orchestration-write-commands.md)、
   [capability-admin-view.md](proposals/capability-admin-view.md)。
+- **M9 同日继续并入（2026-12-11）**：M9.5 Models 管理面（#696）四包 6.5–9.5 pd、M9.6 工作流执行 Agent
+  （#689）五包 7.5–11.5 pd、M9.7 插件管理面（#694）五包 8.5–13 pd 依次并入；M9 共 **34 包 /
+  68.5–101 pd**，v0.7.0 发版待 M9 清零。契约 [models-admin.md](proposals/models-admin.md)、
+  [workflow-exec-agent.md](proposals/workflow-exec-agent.md)、[plugins-admin.md](proposals/plugins-admin.md)。
 - **M6 范围于 2026-11-27 扩充**：追加 M6.5「对话式 TUI」7 包（M6.5-WP1–WP7），期名扩为「外部日历只读镜像与重估 + 对话式 TUI」。提案 [tui-conversational-console.md](proposals/tui-conversational-console.md)。
 - **M6 范围于 2026-11-30 扩充**：追加 M6.6「运行性能基线」7 包 #351–#357，期名扩为「外部日历只读镜像与重估 + 对话式 TUI + 运行性能基线」。Proposal [#349](https://github.com/ShiningRay/sebas/issues/349)，本批工作包未开工。
 - **M6 范围于 2026-12-02 扩充**：追加 M6.7「分身生命周期归档与只读界面」4 包 #410–#413（期子卡 #409）**2.5–5 pd**；
