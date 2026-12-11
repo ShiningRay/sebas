@@ -1,0 +1,83 @@
+# M9.6 WBS：Workflow 执行 Agent（v0.7.0）
+
+> 导航：[计划索引](../README.md) ｜ [WBS 总览](README.md) ｜ 契约：[workflow-exec-agent.md](../../proposals/workflow-exec-agent.md)
+> 里程碑：M9 · v0.7.0（order 9，track main）｜ 提案 issue：[#689](https://github.com/ShiningRay/sebas/issues/689)
+
+## 期目标与口径
+
+- **目标**：`workflows/*.yaml` 可选声明 `agent`，cron / webhook / event / account 四条触发路径按它派生执行上下文；
+  不写时行为与今天完全一致（落 `main`）；未知 agent 拒绝装载（fail-closed）。
+- **门禁**：标准四条（`make format-check` + `crystal spec` + `make lint` + `make release`）+
+  `ruby tools/check_docs.rb` FAIL=0。
+- **周期**：5 个实现包合计 7.5–11.5 pd；与 M9.1–M9.5 共用 M9 周块，按单人容量在 B.2 重排。
+- **设计前置**：契约已于 2026-12-11 定稿（[#689 裁决](https://github.com/ShiningRay/sebas/issues/689)）。
+- **无管理面前置**：本包不动 `src/admin/`，不依赖 #677；属 orchestration 核心路径。
+
+## 包总览
+
+| 包 | 主题 | 估时 | 前置 |
+|---|---|---|---|
+| M9.6-WP1 | DSL 字段、Parser 与 Validator 存在性校验 | 2–3 pd | 无 |
+| M9.6-WP2 | Engine 单一派生点（`ctx_session_for` + 三处默认值） | 1.5–2.5 pd | WP1 |
+| M9.6-WP3 | webhook 会话键按 workflow 派生与提交顺序调整 | 1.5–2 pd | WP1、WP2 |
+| M9.6-WP4 | cron / event / account 触发路径与端到端 spec | 2–3 pd | WP2、WP3 |
+| M9.6-WP5 | spec §7 与契约文档回写 | 0.5–1 pd | WP4 |
+
+依赖 DAG（与原生 `blocked_by` 一致，无环）：
+
+```
+WP1 ─> WP2 ─> WP3 ─> WP4 ─> WP5
+```
+
+## M9.6-WP1 DSL 字段、Parser 与 Validator
+
+- **目标**：`Workflow` 增 `agent : String? = nil`（六参调用零改动）；Parser 读 `agent` 键；
+  Validator 对未知 agent 记 `workflow.<id>.agent: unknown agent '<name>'`。
+- **范围**：`src/orchestration/dsl/dsl.cr`（record + Parser + Validator）、`spec/orchestration/dsl*`。
+- **交付物**：字段、解析、校验错误；空串视同 nil。
+- **非目标**：Engine 派生（WP2）；webhook 键（WP3）；disabled/装配状态校验。
+- **验收**：合法 / 未知 agent / 缺省三态 spec；尾部默认参保证 `Workflow.new` 六参调用不破；
+  `crystal spec`、`make lint`、`make release` 全绿。
+- **估时**：2–3 pd。
+
+## M9.6-WP2 Engine 单一派生点
+
+- **目标**：`Engine#ctx_session_for` 单一实现；`start` / `run_sync` 的 `ctx_session` 改 `String? = nil`，
+  内部 `ctx_session || ctx_session_for(workflow)`；`spawn_run` 与 `resume_interrupted` 沿用 payload 的 session。
+- **范围**：`src/orchestration/engine.cr`、`spec/orchestration/engine*`。
+- **交付物**：派生方法、默认值变更、显式传参优先。
+- **非目标**：webhook 键构造（WP3）。
+- **验收**：不写 `agent` 回归仍落 `agent:main:engine:orchestration`；写 `agent: scribe` 落
+  `agent:scribe:engine:orchestration`；续跑读 payload 不重算；`fork` 的 `parent_agent_id` 随之。
+- **估时**：1.5–2.5 pd。
+
+## M9.6-WP3 webhook 会话键
+
+- **目标**：`hook_session_key(name, workflow)` 按 owner 派生；`handle_hook_submission` 先取
+  `hook_workflow(name)` 再构造键。
+- **范围**：`src/platform/cli/gateway_hooks.cr`、`spec/platform/cli/gateway_hooks*`。
+- **交付物**：新键 `agent:<owner>:hooks:webhook:<name>`、调用顺序调整。
+- **非目标**：历史键迁移；改五段形状。
+- **验收**：写 agent 的 hook 键 agent 段正确；不写仍 `main`；`run_batch_job` 的 channel 段判定不变；
+  kind=webhook 查询仍命中。
+- **估时**：1.5–2 pd。
+
+## M9.6-WP4 cron / event / account 端到端
+
+- **目标**：`cron_loop` 不传 `ctx_session` 由 Engine 派生；`bus_loop` 的 event/account 触发同样生效；
+  端到端 spec 覆盖「写 agent → run 在 owner 上下文」。
+- **范围**：`src/orchestration/triggers/triggers.cr`、`spec/orchestration/triggers*`、e2e。
+- **交付物**：三条触发路径的派生覆盖、端到端 spec。
+- **非目标**：改绑定路由。
+- **验收**：cron / event / account 三路径各一条 spec 断言 `ctx_session` agent 段；
+  非法 agent 的 workflow 不产生 run。
+- **估时**：2–3 pd。
+
+## M9.6-WP5 spec §7 与文档回写
+
+- **目标**：`docs/design/spec/07-orchestration.md` 增 `workflow.agent` 字段与派生规则；契约正文与实现对齐。
+- **范围**：`docs/design/spec/07-orchestration.md`、`docs/design/proposals/workflow-exec-agent.md`。
+- **交付物**：字段说明、派生规则、安全边界段；WBS 交叉引用。
+- **非目标**：其他章节；行号锚（docs 门禁拦截）。
+- **验收**：`check_docs` FAIL=0；`verify docs` 改动文件 0 blocker；字段与实现一致。
+- **估时**：0.5–1 pd。
