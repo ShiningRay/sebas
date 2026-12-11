@@ -14,6 +14,14 @@
   `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
   用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
 ### Added
+- **M8.5-WP5 TUI 进程面板（#591）**：左栏顶层新增跨 agent 的 `Processes` 分区，折叠态一行
+  `▸ Processes (N)`；`Ctrl-P` 展开为 `▾ Processes (N)` 进入进程焦点，行内展示来源图标、可执行名、
+  owner（null 显示「（无归属会话）」）、cwd、已运行时长与状态；主区详情七项（命令行、pid、
+  pgid_or_job、启动时间、stdout/stderr 字节、超时预算、状态），`↑↓` 换选中、`Esc` 退出焦点、
+  `t` 进终止确认（`y`/Enter 发 `processes.terminate`，`n`/Esc 取消）。数据源为 `processes.list`
+  快照 + `process.started`/`process.exited` 事件 + 启动/5 秒 tick/重连对账，快照失败保留旧数据。
+  窄终端折叠优先级：`< 80` 列展开态也只保留计数行且不出详情，`80–99` 列 3 行，`≥ 100` 列 6 行。
+  键位迁移：`Ctrl-P` 由「分身回上游」改为进程分区开关，分身回上游移至 `Ctrl-U`。spec 7 例。(#591)
 - MCP stdio server 连接接入统一进程登记表：`source=mcp:<command>`、argv 合成命令、`cwd` 取配置、`owner_ref` 恒 null；`stop`/`degrade!`/重连注销且 `id` 不复用。登记表新增活动级 `activity=idle|busy`（与进程级 `running|terminating` 正交），`processes.list` 同步返回；`idle` 只展示不回收（#590）。
 - **M8.5-WP3 插件 runner 来源接入登记表（#589）**：`Plugins::Runner` 新增可选
   `platform/process_registry` 注入；每次 action/hook 在解释器 spawn（POSIX 立组 /

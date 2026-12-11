@@ -177,7 +177,20 @@ token 级规则放在 `Approvals::Center` 之外的新模块（如 `src/orchestr
 > （只计数、不留内容），`ensure` 经 `Handle#finish` 按 `terminating → terminated` / `timeout` /
 > `terminated`（协议违规）/ `exited` / `crashed` 写终态并注销。`Finished` 增 `bytes_out` 字段，
 > `process.exited` 事件同步携带。spec `spec/plugins/runner_registry_spec.cr` 5 例覆盖四条退出路径
-> 与并发独立登记。
+> > **实施注（M8.5-WP5 #591）**：TUI 进程分区（左栏顶层，跨 agent 全局）。
+> ① 形态：左栏底部固定 `Processes` 分区，折叠态一行 `▸ Processes (N)`；`Ctrl-P` 展开为 `▾ Processes (N)`
+> 并进入进程焦点，主区改显选中进程七项详情（命令行、pid、pgid_or_job、启动时间、stdout/stderr 字节、
+> 超时预算、状态）；`↑↓` 换选中、`Esc` 退出焦点、`t` 进入终止确认（`y`/Enter 发
+> `processes.terminate`，`n`/Esc 取消）。这是主区内容替换，不新增第四 Tab、不改 M7.3 三 Tab 主轴。
+> ② 数据源：`processes.list` 快照 + `process.started`/`process.exited` 增量 + 启动/5 秒 tick/断线重连对账；
+> 快照解析失败保留旧数据，不清空面板。TUI 不直连 OS，终止只经 IPC。
+> ③ 键位迁移：`Ctrl-P` 原为「分身回上游」（#413），本 WP 起让位给进程分区，分身回上游移到 `Ctrl-U`；
+> 已同步 `09-admin-protocol.md` 与 `tui-acceptance.md`。
+> ④ 窄终端折叠优先级：`< 80` 列展开态也只保留计数行（`row_limit = 0`，主区详情同时隐藏）；
+> `80–99` 列最多 3 行；`≥ 100` 列 6 行，其余进程以计数提示不再列出。
+> ⑤ 空登记表不出空面板（`▸ Processes (0)` 一行即全部）；已完成记录保留最近 5 条仅在详情区可见。
+> ⑥ 语料库：`spec/admin/tui/process_panel_spec.cr` 7 例（折叠计数、展开六字段与 null owner 占位、
+> 详情七项与切换、窄终端行数、事件增量与快照失败保留、终止确认、三 Tab 不变）。
 
 ## 8. 取消语义（Q3=A）
 

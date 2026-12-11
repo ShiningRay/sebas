@@ -161,6 +161,8 @@ module Sebas
             apply_view_action(action, pump, state)
           when :open_wizard, :submit_wizard, :approve, :deny
             apply_modal_action(action, pump, state)
+          when :process_terminate
+            terminate_process(pump, state)
           end
         end
 
@@ -189,6 +191,15 @@ module Sebas
           when :apply_filter
             state.apply_filter
           end
+        end
+
+        # 终止进程（M8.5-WP5 #591）：只发不等。服务端在审批链上阻塞等待决策，
+        # 审批卡经 `event.approval.requested` 到达，主循环不能被请求超时冻住。
+        private def terminate_process(pump : Pump, state : ConsoleState) : Nil
+          id = state.take_process_terminate
+          return if id.nil?
+          pump.fire("processes.terminate", {"process_id" => JSON::Any.new(id)})
+          state.status = "已请求终止 #{id}：等待审批（审批卡到达后 y 通过 / n 拒绝）"
         end
 
         private def apply_modal_action(action : Symbol, pump : Pump, state : ConsoleState) : Nil

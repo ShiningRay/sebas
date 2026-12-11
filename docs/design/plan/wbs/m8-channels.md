@@ -150,7 +150,7 @@
 
 ## M8.5 进程视图与受控终止
 
-六包 8–12 pd 已建卡（期子卡 #586，子包 #587–#592；capacity 口径见 [weekly.md](../../plan/schedule/weekly.md)），分册待 M8.5-WP6 回写。#587（进程登记表与受控终止）、#588（`command.exec` 来源接入）、#589（插件 runner 来源接入）与 #590（MCP stdio 来源接入）已交付：契约见 [09-admin-protocol.md](../../spec/09-admin-protocol.md) §9.2「进程域」，证据见 [m8-gate.md](../../review/m8-gate.md)「M8.5-WP1」「M8.5-WP2」「M8.5-WP3」「M8.5-WP4」；活动级 `idle|busy` 与进程级 `running|terminating` 两维语义见 mcp 提案 §7.2 实施注（#590）。
+六包 8–12 pd 已建卡（期子卡 #586，子包 #587–#592；capacity 口径见 [weekly.md](../../plan/schedule/weekly.md)），分册待 M8.5-WP6 回写。#587（进程登记表与受控终止）、#588（`command.exec` 来源接入）、#589（插件 runner 来源接入）、#590（MCP stdio 来源接入）与 #591（TUI 进程面板）已交付：契约见 [09-admin-protocol.md](../../spec/09-admin-protocol.md) §9.2「进程域」与 TUI 进程分区小节，证据见 [m8-gate.md](../../review/m8-gate.md)「M8.5-WP1」「M8.5-WP2」「M8.5-WP3」「M8.5-WP4」「M8.5-WP5」；活动级 `idle|busy` 与进程级 `running|terminating` 两维语义见 mcp 提案 §7.2 实施注（#590）。
 
 ## M8.6 对话层斜杠命令集
 
