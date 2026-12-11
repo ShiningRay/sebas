@@ -14,6 +14,13 @@
   `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
   用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
 ### Added
+- **M8.5-WP1 进程登记表与受控终止（#587）**：新增 `src/platform/process_registry.cr`（id `proc:<n>`
+  单调不复用、运行表 + 最近 50 条已结束环形窗口、`finish` 幂等、`terminate` 五态返回、事件只携
+  source/pid/state 不含输出）与 `src/admin/ipc/process_commands.cr` / `server.cr` 接线：
+  `processes.list {state?, limit?}` 与 `processes.terminate {process_id, unattended?}`，两条都要求
+  token（进程表含 pid 与命令行，属本机运维面，是「读也认证」的唯一显式例外）；`terminate` 走
+  `Approvals::Center` L3 且不复用 memo，`args_summary` 只由服务端从登记表构造；字段名用
+  `process_id` 避开帧信封 `id` 的响应关联键。spec 15 例（登记表 9 + 管理面 6）。(#587)
 - **M8.4-WP3 命令工具审批接线与工具面装配（#498）**：`command.exec` 声明
   `Irreversible/High/Effectful` 且不适用审批 memo（同一命令重复调用仍需人工批准）；
   新增 `Tool#preflight` 规则闸，在 `Executor#irreversible_gate?` 之前跑

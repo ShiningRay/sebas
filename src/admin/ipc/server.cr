@@ -6,6 +6,7 @@ require "../../platform/config/reload" # agents.list 读 Config::CURRENT（显�
 require "./protocol"
 require "./admin_commands"
 require "./mcp_commands"
+require "./process_commands"
 require "./session_query"
 require "./metrics_registry"
 
@@ -72,6 +73,7 @@ module Sebas
       class Server
         include ::Sebas::Admin::IPC::AdminCommands
         include ::Sebas::Admin::IPC::McpCommands
+        include ::Sebas::Admin::IPC::ProcessCommands
         Log = Sebas::Log.for("admin.ipc")
 
         getter token : String
@@ -252,6 +254,10 @@ module Sebas
             io.puts(commitment_dispatch(io, frame)) # 读写分流在 commitment_dispatch 内（读匿名/写认证）
           when "mcp.tools.list", "mcp.tools.call"
             io.puts(authenticated_response(io, frame) { mcp_dispatch(frame) }) # 外部 principal 已由 facade 鉴权，IPC 层仍要求写命令认证
+          when "processes.list", "processes.terminate"
+            # #587：list 是「读命令匿名」口径的显式例外（进程表含命令行/owner，
+            # 等同本地运维面，Proposal #511 Q2=A 要求 token）；terminate 是写命令。
+            io.puts(authenticated_response(io, frame) { process_dispatch(frame) })
           when "projections.list", "projections.revoke"
             io.puts(projection_dispatch(io, frame)) # 读写分流在 projection_dispatch 内（读匿名/写认证）
           when "ping"
@@ -330,6 +336,21 @@ module Sebas
         # 审批装配接线（M4.2-WP3）：approvals.approve/deny/pending 命令的处理体。
         setter approvals_center
         getter approvals_center : ::Sebas::Orchestration::Approvals::Center?
+
+        # 进程登记表接线（M8.5-WP1 #587）：装配时把 registry 事件接到 EventTap，
+        # 订阅方经 `event.process.started/exited` 收到；nil = 未装配，processes.* 回 not available。
+        getter process_registry : ::Sebas::Platform::ProcessRegistry?
+        # 进程终止的审批模式由 gateway 按 `approval.mode` 注入，**不接受客户端回传**
+        # （否则客户端可用 mode=off 绕过 L3）。
+        property process_approval_mode : String = "manual"
+
+        def process_registry=(registry : ::Sebas::Platform::ProcessRegistry?) : Nil
+          @process_registry = registry
+          registry.try(&.on_event = ->(kind : String, payload : Hash(String, ::JSON::Any)) {
+            @tap.publish(::Sebas::Admin::IPC.event_line(kind, payload))
+            nil
+          })
+        end
 
         # 会话生命周期接线（M4.4-WP4）：sessions.dormant/archive/gc 命令的处理体。
         setter lifecycle_store

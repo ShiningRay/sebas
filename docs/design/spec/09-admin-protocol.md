@@ -35,6 +35,7 @@
 | 会话 | `sessions.list / read`（只读查看，转录归档；过滤与回放契约见下方「会话查询」）；`sessions.ensure {session_key, peer}`（TUI 写命令，预登记空历史会话，见 TUI 提案 §2） |
 | 插件 | `plugins.list / get / validate / install / enable / disable / activate / rollback / uninstall`；安装/升级传本地包路径，新增 capability 必须显式确认；卸载前执行引用检查（§12.7~§12.10） |
 | 系统 | `system.health`（进程、SQLite、fiber 概况） |
+| 进程（M8.5，#511） | `processes.list {state?, limit?}`（运行中登记 + 最近 50 条已结束）；`processes.terminate {process_id, unattended?}`（受控终止，L3 审批）。两条都**必须带 token**——本域是写/代理域的首个读也认证例外，理由见下方「进程域」 |
 | 会话归档事件（M6.7，[fork-join-lifecycle.md](../proposals/fork-join-lifecycle.md) §6） | `event.session.archived`：载荷 `{session_key, kind, fork_id, archived_path, reason}`，`reason ∈ joined / manual / dormant_expired`；Join 事务提交后与 `archive` 出口发出，GC 完成后再发一次（带新 `archived_path`） |
 | 厂商 | `providers.list / get / create / update / delete`；`providers.rotate-key`（密钥只写 vault，命令永不回显值），契约见 [provider-admin.md](../proposals/provider-admin.md) |
 | 配置 | `config.reload`（触发 §11.2 先验后换管线，返回接受/拒绝与原因）；`config.status`（当前配置摘要哈希、最近 reload 结果、restart 类待生效项） |
@@ -47,6 +48,14 @@
 - **默认 `status=["active","dormant"]`**：`archived` 须显式列出；非法元素 `error_response` 拒绝。
 - `sessions.read` 走 SQLite 时返回 transcript id 游标（entries 每项带 `cursor`）并支持 `after_cursor` 对账：只返回 `id > after_cursor` 的行、保持 id 升序；追平后返回空数组而不是报错，非法游标（负数/非整数）`error_response`。游标能力由 M6.5-WP2（#265）落地。
 - **已 GC 的归档会话从 `archived_path` 按数组原序全量回放、不带 cursor**，此时传 `after_cursor` 一律 `error_response`。
+
+**进程域（M8.5，#511）**：
+
+- **Q2=A 例外：读也认证**。进程登记表含 pid、命令行与 owner，等同本机运维面；admin socket 只证明本机可达，不证明身份，故 `processes.list` 与 `processes.terminate` 一样要求 token。这是「只读口令免 token」集合里唯一的显式例外，新增读命令不得照此类推。
+- `processes.list {state?, limit?}`：`state` 只接受单值 `running` / `terminating`，其他值 `error_response`（不做模糊匹配）；`limit` 缺省 100、钳制在 1–200。返回 `{processes: [...], finished: [...]}`，`finished` 是最近 50 条已结束记录的环形窗口、最新在前。
+- `processes.terminate {process_id, unattended?}`：字段名是 `process_id` 而非 `id`——帧信封的 `id` 是请求关联键（客户端按载荷 `id` 匹配回包），复用会导致响应错位。走 `Approvals::Center` 的 L3 审批，`reuse_memo: false`（同一进程重复终止仍需重新批）。**`args_summary` 由服务端从登记表构造**（`terminate <id> source=<source> pid=<pid> <command>`），不接受客户端传命令行——memo key 含 `args_summary` 摘要，客户端可控文本等于可伪造他人的审批决策。
+- 返回 `status ∈ exited / already_exited / terminating / not_found`；超时未退按 `terminating` 如实返回，不谎报已结束。
+- 事件 `process.started` / `process.exited` 经 `events.subscribe` 旁路推送，载荷只含 `{id, source, pid, command, owner?, started_at}` 与 `{id, source, command, exit_code, duration_ms, reason}`——**不含 stdout / stderr / output**；publish 失败只记日志，不影响登记与终止。`command` 同样按 512 字符截断。
 
 契约版本化：协议带版本号与 caps 协商（NDJSON 首帧 hello 已有此机制；HTTP 走 `/api/v1/` 前缀）。TUI 对话帧在 IPC caps 中追加 `tui.subscribe`。
 
