@@ -113,6 +113,16 @@ TUI `/flush` 不被 admit、email 未知命令回执且不写 transcript、`/hel
   有 collecting 桶时先封存再封段（顺序断言）；email 回复引用块里的 `/stop` 不触发、独立命令邮件正常触发；
   剥离后普通消息正文原样入会话。
 - 风险：锚点若用当前转写尾而非快照尾，会把未进摘要的消息封进已封段（#554 核验 m1 的同一坑）。
+- 实施证据（2026-12-12）：`CommandRegistry` 增 `new` 条目与 `strip_email_quote_junk`
+  （`>` 行 / `On ... wrote:` 之后 / `-- ` 签名之后，仅用于判定）；`gateway_commands.cr`
+  `#dispatch_chat_command` 对 email 先剥离再 parse，`#handle_new_command` 依次：归档拒绝 →
+  fork 拒绝 → 活跃 turn 拒绝 → 隐式 `flush_current_bucket` → 快照锚点
+  `last_transcript_id` 与 `open.first_transcript_id` 之后的转写 → `CompactionRunner.run`
+  交 `Lifecycle::Store#seal_segment`（空段不花 LLM；压缩失败/锚点越界回执显式 `new failed`）。
+  spec `spec/platform/cli/new_command_spec.cr` 5 例：封段摘要落段行且不写转写、封口后 dormant、
+  下条原文开新段首 id=封口锚点+1；email 引用中的 `/stop` 不触发且正文原样；活跃 turn 拒绝；
+  collecting 桶以 `flush` 原因先封存；归档/fork 拒绝。`command_registry_spec` /
+  `command_dispatch_spec` 的 canonical 列表同步加 `new`。
 
 ### M8.6-WP5 e2e 与文档回写（1–1.5 pd）
 

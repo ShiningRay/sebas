@@ -86,6 +86,7 @@ module Sebas
         SPECS = [
           Spec.new(name: "help", usage: "/help", summary: "列出当前渠道可用命令", read_only: true),
           Spec.new(name: "status", usage: "/status", summary: "当前会话状态摘要（只读）", read_only: true),
+          Spec.new(name: "new", usage: "/new", summary: "封存当前话题段，开启新话题"),
           Spec.new(name: "stop", usage: "/stop", summary: "协作式中止当前 turn（轮边界生效）"),
           Spec.new(name: "flush", usage: "/flush", summary: "立即封存当前收集中的批次"),
           Spec.new(name: "steer", usage: "/steer <text>", summary: "向在途 turn 注入纠偏，或转入队列",
@@ -112,6 +113,22 @@ module Sebas
         # 按 canonical 名查找。
         def self.find(name : String) : Spec?
           SPECS.find { |spec| spec.name == name }
+        end
+
+        # email 引用剥离（M8.6-WP4 #656）：命令判定前移除引用块——`>` 起首行、
+        # `On ... wrote:` 之后的部分、`-- ` 签名分隔之后的部分。剥离只用于判定，
+        # 入会话正文保持原样。
+        def self.strip_email_quote_junk(content : String) : String
+          kept = [] of String
+          content.split('\n').each do |raw|
+            line = raw.chomp('\r')
+            break if line.matches?(/\AOn .+wrote:\s*\z/i)
+            break if line == "-- "
+            break if line == "--"
+            next if line.lstrip.starts_with?('>')
+            kept << line
+          end
+          kept.join('\n').strip
         end
 
         # A2 判定：返回 NotACommand / Matched(spec, args) / Unknown(name)。
