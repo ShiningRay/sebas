@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sebas 管理台</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header>
+  <h1>Sebas 管理台</h1>
+  <form id="token-form" autocomplete="off">
+    <label for="token">管理 token</label>
+    <input id="token" name="token" type="password" autocomplete="off" spellcheck="false" placeholder="只存本页内存，刷新即失效">
+    <button type="submit">连接</button>
+  </form>
+  <p id="status" role="status" data-state="idle">未连接</p>
+</header>
+<main>
+  <section aria-labelledby="sessions-title">
+    <h2 id="sessions-title">会话</h2>
+    <ul id="sessions"><li class="empty">尚未加载</li></ul>
+  </section>
+  <section aria-labelledby="transcript-title">
+    <h2 id="transcript-title">转录</h2>
+    <pre id="transcript" aria-live="polite"></pre>
+  </section>
+  <section aria-labelledby="events-title">
+    <h2 id="events-title">事件</h2>
+    <ol id="events" reversed></ol>
+  </section>
+</main>
+<p class="foot">只读视图骨架：写命令需要 token；SSE 断线按指数退避重连并做一次游标对账。</p>
+<script type="module" src="/assets/app.js"></script>
+</body>
+</html>

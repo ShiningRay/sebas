@@ -7,6 +7,9 @@
 
 ### Added
 
+- **管理台静态资产与安全骨架（M9.1-WP2 #678）**：`/` 与 `/assets/*` 三个入口编译期嵌入（合计 12,006 B，
+  release 无运行时目录依赖），统一 CSP/nosniff/no-referrer/X-Frame-Options/no-store；零构建前端骨架含
+  token 仅内存、`fetch` 读事件流、指数退避重连与 `after_cursor` 对账。
 - **共享命令服务与 HTTP 管理面（M9.1-WP1 #677）**：新增 `src/admin/service/`，把 agents / sessions /
   approvals / tui / fork-join / llm.metrics 六域的校验、错误文案与载荷形状收敛到一处；IPC 变薄适配，
   HTTP 新增同名 `/api/v1/` 路由（读命令匿名、写命令 401），两传输共用一个实例，形状由同一份 spec 断言。

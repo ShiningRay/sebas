@@ -154,3 +154,13 @@ M9.0-WP1 ─┬─> M9.1-WP1 ─┬─> M9.1-WP3
   `after_cursor` 非整数双传输同文案、`client_submission_conflict` 双传输同文案）；
   `crystal spec` 全量、`ameba`、`crystal tool format --check`、`check_docs` 全绿。
 - 未做（本包范围外）：面板静态资产（M9.1-WP2）、浏览器端到端（M9.1-WP7）。
+
+### M9.1-WP2 静态资产装配与安全骨架（#678，2026-12-13）
+
+- 新增 `src/admin/web/{assets.cr,static/*}`：三个入口编译期嵌入（合计 12,006 B），白名单查表。
+- 新增 `src/admin/http/static_routes.cr`：路由分流 + 安全头（CSP/nosniff/no-referrer/X-Frame-Options/no-store）。
+- `src/admin/http/server.cr`：`include StaticRoutes`，在 `/hooks`、`/cb`、`/api/v1` 之前分流，其它路径语义不变。
+- 前端骨架 `app.js` 导出 `backoffDelay` / `parseSseChunk` / `ReconnectSkeleton`，便于无浏览器环境验证。
+- 验证：`spec/admin/web_console_static_spec.cr` 6 例（免 token 开页面、四入口安全头、HEAD/405、404 穿越、
+  API 401 边界、资产不变量）；`tools/web_console_reconnect_probe.mjs` 探针输出退避与无缺口对账日志。
+- 未做（本包范围外）：业务视图（WP4–WP6）、浏览器端到端（WP7）。

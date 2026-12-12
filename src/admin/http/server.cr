@@ -2,6 +2,7 @@ require "http/server"
 require "./scheduling_http"
 require "./commitment_http"
 require "./projection_http"
+require "./static_routes"
 require "../commitment_admin"
 require "../projection_admin"
 require "../service/commands"
@@ -21,6 +22,7 @@ module Sebas
         include ::Sebas::Admin::HTTP::SchedulingHTTPMethods
         include ::Sebas::Admin::HTTP::CommitmentHTTPMethods
         include ::Sebas::Admin::HTTP::ProjectionHTTPMethods
+        include ::Sebas::Admin::HTTP::StaticRoutes
         Log = Sebas::Log.for("admin.http")
 
         getter port : Int32
@@ -104,6 +106,8 @@ module Sebas
             mcp.call(ctx)
             return
           end
+          # 静态面板（M9.1-WP2）：同源、免 token；白名单路径 + 安全头，其余仍走 API 闸。
+          return if serve_static(ctx)
           if path.starts_with?("/hooks/") && ctx.request.method == "POST"
             # webhook 会话接入（M4.5-WP5）：hooks 入口**独立强制**管理 token
             # （不随 gateway.http.auth 配置放宽——CWE-306 fail-closed）；未知

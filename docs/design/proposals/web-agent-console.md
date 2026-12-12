@@ -134,6 +134,29 @@ scheduling、commitments、projections 三组）保持路径、方法与响应�
 - 首选**零构建前端**：原生 ES 模块 + `fetch`，不引 Node 构建链。当前 CI 与三平台 release 都不装 Node，
   为一个本地面板引入构建链会让 `make check` 与 release 都多一层依赖；若首版之后确实需要框架，走新提案升级。
 
+**实施补记（M9.1-WP2 #678，2026-12-13）**：
+
+- 路由白名单：`GET /` 与 `GET /index.html` 同一份 HTML，`GET /assets/app.js`、`GET /assets/app.css`；
+  其余路径 404（不回落到文件系统），非 `GET`/`HEAD` 返回 405 + `Allow: GET, HEAD`。
+- 嵌入方式：`src/admin/web/assets.cr` 在编译期用 `read_file` 把三份资产读进 `FILES` 常量，
+  release 包不新增运行时目录；查表即响应，目录穿越没有入口。
+- 安全头（四个入口一律带）：CSP `default-src 'self'; script-src 'self'; style-src 'self';
+  img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none';
+  form-action 'self'; frame-ancestors 'none'`，另加 `X-Content-Type-Options: nosniff`、
+  `Referrer-Policy: no-referrer`、`X-Frame-Options: DENY`、`Cache-Control: no-store`。
+  CSP 不含 `unsafe-inline` / `unsafe-eval`；HTML 无内联 `<script>`/`<style>`，脚本与样式各一条同源外链。
+- 体积实测：编译期嵌入合计 **12,006 B**（`index.html` 1,269 / `app.css` 1,725 / `app.js` 9,012）。
+  三平台编入同一份字节；本机 Windows `--release --no-debug` 实测：基线（main `896e9b3`）9,090,238 B →
+  本卡 9,108,119 B，增量 17,881 B（+0.20%，其中资产载荷 12,006 B，其余为静态路由与安全头代码）。
+- token 处置：只存模块作用域，不进 URL、本地存储或日志；写命令带 `Authorization: Bearer`；
+  事件流用带 header 的 `fetch` 读流，模块内不出现 `EventSource`。
+- 对账骨架：`after_cursor` 只用于非归档会话；服务端对归档会话回 400
+  （`after_cursor is not accepted for archived session …`），骨架据此改走整份回放；
+  断线退避 `1000, 2000, 4000, 8000, 16000, 30000` ms，重连后按游标对账一次。
+- 证据：`spec/admin/web_console_static_spec.cr` 6 例（真实 HTTP 往返）；
+  `tools/web_console_reconnect_probe.mjs`（Node 探针，dev-only，不进 CI 门禁）给出退避序列与
+  `42 → 43,44,45` 无缺口对账日志。
+
 ### 5.2 token 处置
 
 - token 只由用户手动填入，只存页面内存，刷新即失效重填；不进 URL、不进 `localStorage`、不落日志。

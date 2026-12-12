@@ -1,0 +1,25 @@
+:root {
+  color-scheme: light dark;
+  font-family: ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  line-height: 1.5;
+}
+body { margin: 0 auto; max-width: 68rem; padding: 1.5rem; }
+header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; }
+h1 { font-size: 1.1rem; margin: 0 1rem 0 0; }
+h2 { font-size: 0.95rem; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.7; }
+form { display: flex; gap: 0.5rem; align-items: center; }
+input[type="password"] { min-width: 16rem; padding: 0.35rem 0.5rem; }
+#status { margin: 0; padding: 0.15rem 0.5rem; border-radius: 0.25rem; font-size: 0.85rem; }
+#status[data-state="ok"] { background: #1f7a3c; color: #fff; }
+#status[data-state="error"] { background: #a02c2c; color: #fff; }
+#status[data-state="retry"] { background: #8a6d00; color: #fff; }
+main { display: grid; gap: 1.25rem; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
+section { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 0.5rem; padding: 0.75rem 1rem; min-height: 12rem; }
+#sessions { list-style: none; margin: 0; padding: 0; }
+#sessions li { padding: 0.35rem 0.4rem; border-radius: 0.25rem; cursor: pointer; display: flex; gap: 0.5rem; }
+#sessions li[aria-selected="true"] { background: color-mix(in srgb, currentColor 12%, transparent); }
+#sessions li .meta { opacity: 0.65; font-size: 0.8rem; margin-left: auto; }
+#sessions li.empty { cursor: default; opacity: 0.6; }
+#transcript { margin: 0; white-space: pre-wrap; word-break: break-word; max-height: 24rem; overflow: auto; font-size: 0.85rem; }
+#events { margin: 0; padding-left: 1.2rem; max-height: 24rem; overflow: auto; font-size: 0.8rem; }
+.foot { opacity: 0.6; font-size: 0.8rem; }
