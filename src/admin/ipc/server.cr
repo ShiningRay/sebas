@@ -9,6 +9,7 @@ require "./mcp_commands"
 require "./process_commands"
 require "./session_query"
 require "./metrics_registry"
+require "../service/commands"                 # M9.1-WP1 #677：命令语义单点（IPC/HTTP 共用）
 require "../../platform/cli/command_registry" # commands.list 读命令（M8.6-WP1 #653）
 
 # 事件广播（M0-WP7）：bus → 多订阅者扇出；订阅者队列有界，满则丢弃（TUI 只读视图可容忍，
@@ -89,6 +90,9 @@ module Sebas
         setter mcp_tool_lister : Proc(Array(String))?
         @server : TCPServer?
         @running = Atomic(Bool).new(false)
+        # 命令服务（M9.1-WP1 #677）：IPC 只做帧编解码与认证闸，语义单点在
+        # Service::Commands；HTTP 侧复用同一实例（gateway 取本 getter 注入）。
+        getter commands : ::Sebas::Admin::Service::Commands
 
         # fork/join 触发面（M4.1-WP5，Q3：用户显式命令，不动生产 agent_turn）；
         # nil 时 fork/join 命令回 not available（gateway 未装配 fork 组件的旧链路）。
@@ -113,6 +117,9 @@ module Sebas
           # 归档回放（M6.7-WP2）：归档目录相对 data_dir（与 lifecycle 的
           # base_dir 同源），故保留 data_dir 供 sessions.read 做越界校验。
           @data_dir = data_dir
+          # 命令服务（M9.1-WP1 #677）：IPC 与 HTTP 共用同一份语义实现；本类
+          # 只负责帧编解码与认证闸，语义不再各写一份。
+          @commands = ::Sebas::Admin::Service::Commands.new(@store, data_dir, @metrics)
           write_discovery("tcp", @host, @port)
         end
 
@@ -234,13 +241,24 @@ module Sebas
           hello
         end
 
+        # 命令服务的 IPC 适配（M9.1-WP1 #677）：只做 Result → 帧的编解码。
+        # 语义、校验、错误文案都在 Service::Commands，本方法不得再长出分支判断。
+        private def service_response(frame : Frame) : String
+          command = frame.type.to_s
+          result = @commands.call(command, frame.data)
+          return error_response(frame.id, "unknown command: #{frame.type}") unless result
+          return ok_response(frame.id, result.payload || {} of String => JSON::Any) if result.ok?
+          error_response(frame.id, result.error.to_s)
+        end
+
         # ameba:disable Metrics/CyclomaticComplexity — 命令表分发，分支即命令本身
         private def dispatch(io : TCPSocket, frame : Frame) : Nil
           case frame.type
           when "fork", "join"
-            io.puts(authenticated_response(io, frame) { fork_join_response(frame) })
-          when "approvals.approve", "approvals.deny", "approvals.pending",
-               "sessions.dormant", "sessions.archive", "sessions.gc", "sessions.lifecycle",
+            io.puts(authenticated_response(io, frame) { service_response(frame) })
+          when "approvals.approve", "approvals.deny", "approvals.pending"
+            io.puts(frame.type == "approvals.pending" ? service_response(frame) : authenticated_response(io, frame) { service_response(frame) })
+          when "sessions.dormant", "sessions.archive", "sessions.gc", "sessions.lifecycle",
                "sessions.steer", "templates.clone", "templates.list"
             io.puts(admin_dispatch(io, frame))
           when "sessions.queue.get", "sessions.steer.get", "metrics.scheduling",
@@ -267,22 +285,22 @@ module Sebas
             io.puts(ok_response(frame.id, {"status"   => JSON::Any.new("ok"),
                                            "sessions" => JSON::Any.new(@store.session_keys.size.to_i64)}))
           when "sessions.list"
-            io.puts(sessions_list_response(frame))
+            io.puts(service_response(frame))
           when "commands.list"
             io.puts(commands_list_response(frame))
           when "tui.input", "sessions.ensure"
-            io.puts(authenticated_response(io, frame) { tui_dispatch(frame) })
+            io.puts(authenticated_response(io, frame) { service_response(frame) })
           when "tui.submissions.get"
-            io.puts(tui_dispatch(frame))
+            io.puts(service_response(frame))
           when "agents.list"
-            io.puts(ok_response(frame.id, {"agents" => JSON::Any.new(agents_list_entries)}))
+            io.puts(service_response(frame))
           when "agents.create", "agents.update"
             # 写命令（#429）：token 认证与 agents.* 其它写命令同口径
-            io.puts(authenticated_response(io, frame) { agent_admin_dispatch(frame) })
+            io.puts(authenticated_response(io, frame) { service_response(frame) })
           when "sessions.read"
-            io.puts(sessions_read_response(frame))
+            io.puts(service_response(frame))
           when "llm.metrics.snapshot"
-            io.puts(llm_metrics_snapshot_response(frame))
+            io.puts(service_response(frame))
           when "events.subscribe"
             io.puts(ok_response(frame.id, {"subscribed" => JSON::Any.new(true)}))
           when "config.status"
@@ -344,14 +362,6 @@ module Sebas
         end
 
         # 只读命令 llm.metrics.snapshot（契约 §8.3）：与会话读命令同口径匿名可用。
-        private def llm_metrics_snapshot_response(frame : Frame) : String
-          session_key = frame.field("session_key").try(&.as_s?)
-          if session_key.nil? || session_key.empty?
-            return error_response(frame.id, "session_key required")
-          end
-          ok_response(frame.id, @metrics.snapshot(session_key).as_h)
-        end
-
         # 写命令认证包装（CWE-306）：调用者须在 hello 里提供匹配 token——
         # 读命令维持匿名可用，写命令认证强制（CodeRabbit）。
         # 匿名可用。
@@ -363,13 +373,18 @@ module Sebas
         # 返回结果 JSON）。
         def fork_handler=(handler : JSON::Any -> JSON::Any) : Nil
           @fork_handler = handler
+          @commands.fork_handler = handler
         end
 
         setter steer_handler : (String, String, String?, Int64? -> ::Sebas::Sessions::Scheduling::SteerReceipt)?
 
         # 审批装配接线（M4.2-WP3）：approvals.approve/deny/pending 命令的处理体。
-        setter approvals_center
         getter approvals_center : ::Sebas::Orchestration::Approvals::Center?
+
+        def approvals_center=(center : ::Sebas::Orchestration::Approvals::Center?) : Nil
+          @approvals_center = center
+          @commands.approvals_center = center
+        end
 
         # 进程登记表接线（M8.5-WP1 #587）：装配时把 registry 事件接到 EventTap，
         # 订阅方经 `event.process.started/exited` 收到；nil = 未装配，processes.* 回 not available。
@@ -393,7 +408,16 @@ module Sebas
         # agent 写命令接线（#429）：agents.create / agents.update 的处理体。
         # 事件在 handler 返回之后发布（AgentAdmin 已释放写锁并落账），
         # 符合契约「提交后发布」。
-        setter agent_admin : ::Sebas::Agents::AgentAdmin?
+        getter agent_admin : ::Sebas::Agents::AgentAdmin?
+
+        def agent_admin=(admin : ::Sebas::Agents::AgentAdmin?) : Nil
+          @agent_admin = admin
+          @commands.agent_admin = admin
+          @commands.event_sink = ->(kind : String, payload : Hash(String, ::JSON::Any)) {
+            @tap.publish(::Sebas::Admin::IPC.event_line(kind, payload))
+            nil
+          }
+        end
 
         # 模板注册表接线（M4.4-WP4）：templates.clone/list 命令的处理体。
         setter template_registry
@@ -403,28 +427,14 @@ module Sebas
         setter accounts_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
         # TUI 本地渠道接线（M6.5-WP4 #267）：tui.input / tui.submissions.get /
         # sessions.ensure 的处理体由 gateway 注入（校验与幂等落库在 GatewayTui）。
-        setter tui_handler : (String, ::JSON::Any -> ::JSON::Any)?
-        getter template_registry : ::Sebas::Agents::AgentRegistry?
+        getter tui_handler : (String, ::JSON::Any -> ::JSON::Any)?
 
-        # agents.list 条目（M4x-WP2，#148；提案 agent-category-tags.md §4.2）：
-        # 只读无副作用，数据取自当前 Config.agents（配置真相源，不读 registry
-        # 缓存——热更新后立即可见），按 id 字典序；未分类 category 输出 JSON
-        # null（不是字符串 "null"）。
-        private def agents_list_entries : Array(JSON::Any)
-          config = ::Sebas::Platform::Config::CURRENT.get
-          ids = config.agents.keys
-          ids.sort!
-          ids.map do |id|
-            agent = config.agents[id]
-            JSON::Any.new({
-              "id"           => JSON::Any.new(id),
-              "display_name" => JSON::Any.new(agent.display_name),
-              "model"        => JSON::Any.new(agent.model),
-              "category"     => JSON::Any.new(agent.category),
-              "tags"         => JSON::Any.new(agent.tags.map { |tag| JSON::Any.new(tag) }),
-            } of String => JSON::Any)
-          end
+        def tui_handler=(handler : (String, ::JSON::Any -> ::JSON::Any)?) : Nil
+          @tui_handler = handler
+          @commands.tui_handler = handler
         end
+
+        getter template_registry : ::Sebas::Agents::AgentRegistry?
 
         # token 匹配则本连接视为已认证（写命令 fork/join 的前置条件）。
         # 认证绑定 socket 引用本身（非 object_id——内存地址可复用）。

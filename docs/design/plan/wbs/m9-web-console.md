@@ -135,3 +135,22 @@ M9.0-WP1 ─┬─> M9.1-WP1 ─┬─> M9.1-WP3
 - M8 的渠道与 MCP 工作不因本期改动语义；本期只从 IPC 抽服务，不改 IPC 协议。
 - #159（ContextBuilder 可插拔）、#161（AMF 批量导入）、#162（Agent Template 治理）仍是独立提案，不并入 M9。
 - TUI 的 Agent 主轴（#417 / M7.3）是本期信息架构的来源，本期不修改其渲染路径。
+
+## 交付记录
+
+### M9.1-WP1 共享命令服务与 HTTP 接线（#677，2026-12-13）
+
+- 新增 `src/admin/service/{result,sessions,commands}.cr`：`Result`（200/400/404/501 单点）、
+  `Sessions.list/read`（过滤解析、缺省 status、归档拒 `after_cursor`）、`Commands`
+  （13 条命令表、`AUTH_REQUIRED` 八条写命令、agents/approvals/tui/fork-join/metrics 分派）。
+- IPC 改为薄适配：`admin_commands.cr` 删除六域重复实现（429→约 200 行），
+  `server.cr` 增 `service_response` 与 `@commands`；setter 同步注入 `Commands`
+  （approvals_center / tui_handler / fork_handler / agent_admin + 事件 sink）。
+- HTTP 新增 14 条 `/api/v1/` 路由（上表 13 条 + `sessions.ensure` 已在列），
+  读命令在 token 闸前分流、写命令闸后；`gateway_admin_faces.cr` 把 IPC 的 `Commands`
+  注入 HTTP，保证同一实例。
+- 契约回写：`09-admin-protocol.md` 新增 §9.3（命令表、认证口径、形状约束、501 语义）。
+- 验证：`spec/admin/service_spec.cr` 五例（agents.list / sessions.list 双传输等形、写命令双传输 401、
+  `after_cursor` 非整数双传输同文案、`client_submission_conflict` 双传输同文案）；
+  `crystal spec` 全量、`ameba`、`crystal tool format --check`、`check_docs` 全绿。
+- 未做（本包范围外）：面板静态资产（M9.1-WP2）、浏览器端到端（M9.1-WP7）。

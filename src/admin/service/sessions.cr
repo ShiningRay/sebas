@@ -1,0 +1,113 @@
+require "json"
+require "./result"
+require "../../platform/store/store"
+require "../ipc/session_query"
+
+# 会话域命令服务（M9.1-WP1 #677，契约 web-agent-console.md §3.1/§4.2）。
+#
+# `sessions.list` / `sessions.read` 的校验、缺省值、错误文案与载荷形状原先写在
+# IPC handler（`src/admin/ipc/admin_commands.cr`）里；HTTP 要提供同名路由就必须
+# 有第二份实现，而验收要求「归档会话拒绝 after_cursor 等语义只有一处实现」。
+# 因此把这段逻辑整体搬到这里，IPC 与 HTTP 都只做编解码。
+module Sebas
+  module Admin
+    module Service
+      # 会话查询语义。字段读取失败的文案与 IPC 时代逐字一致（既有客户端依赖）。
+      module Sessions
+        # 缺省 status 为 active+dormant（Q4=A）：archived 必须显式列出，
+        # 不传时不用隐式全量兜底。
+        DEFAULT_STATUSES = %w[active dormant]
+
+        # 列表项是两路兼容的返回（#429 契约 §4.2 option B）：`sessions` 仍是
+        # 旧客户端认识的字符串键数组（未改语义），另加 `entries` 对象数组承载
+        # agent_id / kind / status / last_active_at / archived_path。
+        def self.list(store : ::Sebas::Platform::Store::Store,
+                      params : Hash(String, JSON::Any)) : Result
+          begin
+            status_filter = ::Sebas::Admin::IPC::SessionFilterParser.parse(params["status"]?, "status",
+              ::Sebas::Admin::IPC::SessionFilterParser::STATUSES)
+            kind_filter = ::Sebas::Admin::IPC::SessionFilterParser.parse(params["kind"]?, "kind",
+              ::Sebas::Admin::IPC::SessionFilterParser::KINDS)
+            # agent_id 无固定枚举（agent 可增删），不传 allowed 表 = 任意值可过滤
+            agent_filter = ::Sebas::Admin::IPC::SessionFilterParser.parse(params["agent_id"]?, "agent_id", nil)
+          rescue ex : ArgumentError
+            return Result.invalid(ex.message.to_s)
+          end
+          # 解析式过滤到查询状态的收敛（#502 review 发现）：
+          # - 未传 status → 缺省 active+dormant；
+          # - 显式 `*`（includes=nil 且无排除项）→ 不限（含 archived）；
+          # - 只给排除项（如 `status=!dormant`）→ 从缺省 active+dormant 出发
+          #   减集——archived 仍必须显式点名，不得经排除表达式被静默带出。
+          statuses = resolve_statuses(status_filter)
+          rows = store.session_query_rows(
+            statuses: statuses,
+            excluded_statuses: status_filter.try(&.excludes),
+            kinds: kind_filter.try(&.includes),
+            excluded_kinds: kind_filter.try(&.excludes),
+            agent_ids: agent_filter.try(&.includes),
+            excluded_agent_ids: agent_filter.try(&.excludes),
+          )
+          Result.ok({
+            "sessions" => JSON::Any.new(rows.map { |row| JSON::Any.new(row.session_key) }),
+            "entries"  => JSON::Any.new(rows.map { |row| JSON::Any.new(entry_json(row)) }),
+          })
+        end
+
+        # 归档会话（archived_path 非空）从 GC 导出的 JSON 全量回放：
+        # 按数组原序、不带 cursor、不写 SQLite；缺失/损坏/越界显式报错。
+        def self.read(store : ::Sebas::Platform::Store::Store, data_dir : Path,
+                      params : Hash(String, JSON::Any)) : Result
+          key = params["session_key"]?.try(&.as_s?) || ""
+          row = store.session_query_row(key)
+          if archived_path = row.try(&.archived_path)
+            if params["after_cursor"]?
+              return Result.invalid("after_cursor is not accepted for archived session #{key} (archive replay is full-only)")
+            end
+            begin
+              entries = ::Sebas::Admin::IPC::SessionArchive.replay(archived_path, data_dir)
+            rescue ex : ::Sebas::Admin::IPC::ArchiveUnavailable
+              return Result.invalid(ex.message.to_s)
+            end
+            return Result.ok({"entries" => JSON::Any.new(entries)})
+          end
+          # SQLite 路径：entries 带持久 cursor（transcripts.id），after_cursor
+          # 只取更新行（M6.5-WP2 #265，契约 09 §会话查询）。
+          after_cursor = params["after_cursor"]?
+          cursor : Int64? = nil
+          if after_cursor
+            # JSON 整数在 Crystal 一律解析为 Int64（`JSON::Any::Type` 无 Int32），
+            # 故只认 Int64；其它类型/负数一律拒绝，不静默退化成全量。
+            parsed = after_cursor.raw.as?(Int64)
+            return Result.invalid("after_cursor must be a non-negative integer") unless parsed && parsed >= 0
+            cursor = parsed
+          end
+          rows = store.transcripts(key, cursor).map do |entry|
+            JSON::Any.new({cursor: entry.id, created_at: entry.created_at, role: entry.role,
+                           content: entry.content}.to_json)
+          end
+          Result.ok({"entries" => JSON::Any.new(rows)})
+        end
+
+        private def self.entry_json(row : ::Sebas::Platform::Store::SessionQueryRow) : Hash(String, JSON::Any)
+          archived = row.archived_path
+          {
+            "session_key"    => JSON::Any.new(row.session_key),
+            "agent_id"       => JSON::Any.new(row.agent_id),
+            "kind"           => JSON::Any.new(row.kind),
+            "status"         => JSON::Any.new(row.status),
+            "last_active_at" => JSON::Any.new(row.last_active_at),
+            "archived_path"  => archived ? JSON::Any.new(archived) : JSON::Any.new(nil),
+          }
+        end
+
+        private def self.resolve_statuses(filter : ::Sebas::Admin::IPC::SessionFilter?) : Array(String)?
+          return DEFAULT_STATUSES unless filter
+          return filter.includes if filter.includes
+          # 显式 `*` = 不限（含 archived）
+          return if filter.excludes.empty?
+          DEFAULT_STATUSES.reject { |status| filter.excludes.includes?(status) }
+        end
+      end
+    end
+  end
+end

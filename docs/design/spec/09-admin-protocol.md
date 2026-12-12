@@ -119,3 +119,26 @@
   - dormant 可逆（M4x-TopicSeg-WP1 #539）：非分身会话的新消息经 `Lifecycle#touch` 翻回 active，`[DORMANT]` 横幅随 `sessions.list` 返回的 status 变化撤下；分身不参与。口径见 [06-session-memory.md](06-session-memory.md) §6.1.1。
   - `event.session.archived` 到达即重排分区、当前选中转只读；`sessions.read` 对归档会话是
     全量回放（不接受 `after_cursor`），因此归档后不再做增量对账。
+
+### 9.3 共享命令服务与 HTTP 对齐（M9.1-WP1 #677）
+
+§9.2 的语义原先只存在于 IPC handler；HTTP 要提供同名路由就必须再写一份，形状必然漂移。
+本版把六域（agents / sessions / approvals / tui / fork-join / llm.metrics）的校验、缺省值、
+错误文案与载荷形状收敛到 `src/admin/service/`（`Result` + `Sessions` + `Commands`），两个传输只做编解码：
+
+- IPC：`src/admin/ipc/server.cr` 的 `service_response` 把帧送进 `Commands#call`，按 `Result` 回帧；
+  认证闸仍在传输层（写命令要求 hello token，读命令匿名），顺序与 M8 一致。
+- HTTP：`Admin::HTTP::Server` 持有**同一个** `Commands` 实例（gateway 装配时注入），
+  读命令在既有 token 闸之前分流、写命令在闸后分流；`Commands.auth_required?` 是唯一认证口径。
+- 命令表（13 条，点号命名，不做 RESTful 资源化）：`agents.list/create/update`、
+  `sessions.list/read`、`approvals.pending/approve/deny`、`tui.input`、`tui.submissions.get`、
+  `sessions.ensure`、`fork`、`join`、`llm.metrics.snapshot`。HTTP 方法：读 `GET`、写 `POST`；
+  参数来自查询串或 JSON body，`after_cursor` 只在能解析为整数时转整数。
+- 认证口径：写命令与提交、审批决策（`agents.create/update`、`tui.input`、`sessions.ensure`、
+  `approvals.approve/deny`、`fork`、`join`）无 token 一律 401；其余读命令匿名，
+  行为与 IPC 既有口径逐字一致，不因新增路由放宽或收紧。
+- 形状约束：同一命令在两种传输上返回同一份 JSON（`{"sessions":[...],"entries":[...]}`、
+  `{"agents":[...]}`、`{"pending":[...]}`、`{"entries":[...]}`、`{"result":...}`），
+  由 `spec/admin/service_spec.cr` 在同一用例里同时起 IPC 与 HTTP 断言相等；
+  归档会话拒绝 `after_cursor`、`client_submission_conflict` 等语义只此一份实现。
+- 组件未装配：`501` + 可读原因（与既有 HTTP 管理面一致），不静默返回空态。
