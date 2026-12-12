@@ -40,7 +40,8 @@ module SebasAgents
         observed = routing.observed
         milestones = routing.milestones
 
-        state, milestone = Milestones.active(milestones, open_issue_counts: open_counts(snapshot, milestones))
+        state, milestone = Milestones.active(milestones, open_issue_counts: open_counts(snapshot, milestones),
+          work_issue_counts: work_counts(snapshot, milestones))
         case state
         when :idle
           return action("idle", observed, "所有主线 milestone 均已收口")
@@ -82,7 +83,8 @@ module SebasAgents
         observed = routing.observed
         milestones = routing.milestones
 
-        state, milestone = Milestones.active(milestones, open_issue_counts: open_counts(snapshot, milestones))
+        state, milestone = Milestones.active(milestones, open_issue_counts: open_counts(snapshot, milestones),
+          work_issue_counts: work_counts(snapshot, milestones))
         case state
         when :idle
           return PlanView.new(next_action: "idle", next_issue: nil, ready: [], excluded: [],
@@ -109,7 +111,8 @@ module SebasAgents
         # 主线 blocked：并行轨按序补位（与 select_parallel 逐分支一致；
         # invalid_plan 不换轨掩盖，全部 blocked 时维持 main 的 excluded）。
         excluded = main.excluded
-        Milestones.parallel_tracks(milestones, open_issue_counts: open_counts(snapshot, milestones)).each do |track|
+        Milestones.parallel_tracks(milestones, open_issue_counts: open_counts(snapshot, milestones),
+            work_issue_counts: work_counts(snapshot, milestones)).each do |track|
           outcome = evaluate_milestone(track, snapshot, "并行轨", active_leases: active_leases,
             coordinator_login: login_for(snapshot, coordinator_id))
           if outcome.invalid_reason
@@ -163,7 +166,8 @@ module SebasAgents
       # blocked 可以继续试下一轨（只是这条轨暂无可做卡），
       # 但 invalid_plan 是配置错误，必须立即上报——跳过它会掩盖非法依赖图。
       def select_parallel(snapshot, milestones, observed, active_leases: [], coordinator_id: nil)
-        Milestones.parallel_tracks(milestones, open_issue_counts: open_counts(snapshot, milestones)).each do |track|
+        Milestones.parallel_tracks(milestones, open_issue_counts: open_counts(snapshot, milestones),
+            work_issue_counts: work_counts(snapshot, milestones)).each do |track|
           outcome = milestone_action(
             evaluate_milestone(track, snapshot, "并行轨", active_leases: active_leases,
               coordinator_login: login_for(snapshot, coordinator_id)), observed)
@@ -180,6 +184,31 @@ module SebasAgents
         milestones.to_h do |item|
           [item.number, counts.fetch(item.number, item.open_issues)]
         end
+      end
+
+      # 只数「工作卡」：proposal 与 kind=tracking/manual/design 留在 milestone 里
+      # 不该让 active 主线继续占位（implementer-loop §2.1 的「工作卡已清」）。
+      # 缺 Automation 的工作卡仍然计数——元数据缺口要修，不能靠不计它蒙混过去。
+      # 快照未覆盖该 milestone 时退回 open 卡计数（缓存字段分不出卡种）。
+      def work_counts(snapshot, milestones)
+        covered = snapshot.issues.select(&:open?).group_by(&:milestone)
+        fallback = open_counts(snapshot, milestones)
+        milestones.to_h do |item|
+          rows = covered[item.number]
+          count = rows ? rows.count { |issue| work_card?(issue) } : fallback.fetch(item.number, 0)
+          [item.number, count]
+        end
+      end
+
+      # 工作卡 = 不是 proposal、且 kind 不是 non-work（tracking/manual/design）。
+      # 与 exclusion_reason 的排除口径同源，避免「排除它却不认它已被排除」。
+      def work_card?(issue)
+        return false if issue.proposal?
+
+        kinds = issue.kind_labels
+        return false if kinds.length == 1 && NON_WORK_KINDS.include?(kinds.first.delete_prefix(Model::KIND_LABEL_PREFIX))
+
+        true
       end
 
       # ---- milestone 评估（select_action 与 plan 的单一事实源）----

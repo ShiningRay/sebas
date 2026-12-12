@@ -54,10 +54,11 @@ class MetadataGapsTest < Minitest::Test
   end
 
   # 小修不进自动选卡：主线 blocked 时不会拿它补位，只报主线 blocked。
+  # 主线这里留一张仍有工作属性的卡（needs:human），否则主线会被判工作卡已清。
   def test_small_fix_is_never_auto_selected
     data = snapshot(
       issues: [
-        issue(1, labels: ["kind:manual"], body: automation(order: [4, 1])),
+        issue(1, labels: ["needs:human"], body: automation(order: [4, 1])),
         issue(905, body: automation(order: [4, 1]), milestone: nil, type: "Task")
       ],
       milestones: [
