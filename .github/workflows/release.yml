@@ -58,13 +58,15 @@ jobs:
         run: mkdir -p bin
 
       # Linux: static-link the C libraries a stock distro may not have
-      # (sqlite3, yaml, pcre2). OpenSSL and zlib stay dynamic — every distro
-      # ships them, and static OpenSSL needs extra provider setup.
+      # (sqlite3, yaml, pcre2, libxml2). OpenSSL and zlib stay dynamic —
+      # every distro ships them, and static OpenSSL needs extra provider
+      # setup. libxml2's own dependencies (zlib/liblzma/libm) therefore stay
+      # dynamic too; iconv lives in glibc.
       - name: Build release binary (Linux, static C libs)
         if: runner.os == 'Linux'
         run: >
           crystal build --release --no-debug
-          --link-flags '-Wl,-Bstatic -lsqlite3 -lyaml -lpcre2-8 -Wl,-Bdynamic'
+          --link-flags '-Wl,-Bstatic -lsqlite3 -lyaml -lpcre2-8 -lxml2 -Wl,-Bdynamic -lz -llzma -lm'
           -o bin/sebas src/main.cr
 
       - name: Build release binary
@@ -77,6 +79,15 @@ jobs:
           bin="./bin/sebas"
           [ "$RUNNER_OS" = "Windows" ] && bin="./bin/sebas.exe"
           "$bin" version
+
+      # Runner 镜像自带 libxml2 等库，本机可执行不等于发行可用。裸容器跑版本，
+      # 把 AGENTS.md「裸 ubuntu:24.04 跑 sebas version」的验收口径真正放进 CI。
+      - name: Smoke test the binary (bare ubuntu)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --platform linux/amd64 -v "$PWD/bin:/app" -w /app ubuntu:24.04 ./sebas version
 
       - name: Package (unix)
         if: runner.os != 'Windows'
