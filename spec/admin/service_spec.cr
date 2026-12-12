@@ -1,0 +1,147 @@
+require "spec"
+require "http/client"
+require "file_utils"
+require "../../src/admin/service/commands"
+require "../../src/admin/ipc/server"
+require "../../src/admin/http/server"
+require "../../src/admin/tui/client"
+require "../../src/platform/store/store"
+require "../../src/platform/bus/bus"
+require "../../src/channels/registry"
+require "../../src/orchestration/approvals/approvals"
+require "../../src/agents/agents"
+require "../../src/sessions/compaction/compactor" # lifecycle 的 compaction_runner 字段类型
+require "../../src/sessions/lifecycle/lifecycle"
+require "../../src/sessions/scheduling/steer"
+
+# 同一命令、两种传输（M9.1-WP1 #677，契约 web-agent-console.md §3.1/§4.2）。
+#
+# 本文件刻意在**一个用例里同时起 IPC 与 HTTP**：验收要求「同一份 spec 断言两种
+# 传输」，若分文件写，形状漂移只会在生产上暴露。两侧共用一个
+# `Service::Commands` 实例（gateway 装配同款），比较的是同一语义的两种编码。
+def with_dual_transports(&block : ::Sebas::Admin::IPC::Server, ::Sebas::Admin::HTTP::Server, ::Sebas::Platform::Store::Store, Path -> Nil) : Nil
+  dir = Path[Dir.tempdir, "sebas-service-spec", Random::Secure.hex(4)]
+  Dir.mkdir_p(dir)
+  store = ::Sebas::Platform::Store::Store.new(dir / "sebas.db")
+  ipc = ::Sebas::Admin::IPC::Server.new(store, dir, port: 0, token: "tok-svc") { {} of String => JSON::Any }
+  channels = ::Sebas::Channels::Registry.new
+  http = ::Sebas::Admin::HTTP::Server.new(channels, ::Sebas::Admin::IPC::EventTap.new,
+    "127.0.0.1", 0, "token", "tok-svc") { {} of String => JSON::Any }
+  http.commands = ipc.commands
+  ipc.listen
+  http.listen
+  begin
+    block.call(ipc, http, store, dir)
+  ensure
+    http.close
+    ipc.close
+    store.close
+  end
+end
+
+def http_json(server : ::Sebas::Admin::HTTP::Server, method : String, path : String,
+              body : String? = nil, token : String? = nil) : ::HTTP::Client::Response
+  headers = HTTP::Headers{"Content-Type" => "application/json"}
+  headers["Authorization"] = "Bearer #{token}" if token
+  url = "http://127.0.0.1:#{server.port}#{path}"
+  case method
+  when "GET"  then HTTP::Client.get(url, headers: headers)
+  when "POST" then HTTP::Client.post(url, headers: headers, body: body)
+  else             raise "unsupported method #{method}"
+  end
+end
+
+module Sebas
+  describe "admin command service over IPC + HTTP (M9.1-WP1)" do
+    it "returns the same agents.list payload on both transports" do
+      with_dual_transports do |ipc, http, _store, _dir|
+        client = Admin::TUI::Client.new(ipc.discovery_path)
+        client.handshake.should_not be_nil
+        ipc_payload = (client.request("agents.list") || raise "no agents.list reply")["payload"]
+
+        response = http_json(http, "GET", "/api/v1/agents.list")
+        response.status_code.should eq(200)
+        JSON.parse(response.body).should eq(ipc_payload)
+
+        client.close
+      end
+    end
+
+    it "returns the same sessions.list payload on both transports" do
+      with_dual_transports do |ipc, http, store, _dir|
+        store.append_transcript("agent:main:acc1:email:p1", "user", "hello")
+        client = Admin::TUI::Client.new(ipc.discovery_path)
+        client.handshake.should_not be_nil
+        ipc_payload = (client.request("sessions.list") || raise "no sessions.list reply")["payload"]
+
+        response = http_json(http, "GET", "/api/v1/sessions.list")
+        response.status_code.should eq(200)
+        JSON.parse(response.body).should eq(ipc_payload)
+
+        client.close
+      end
+    end
+
+    it "rejects write commands without a token on both transports" do
+      with_dual_transports do |ipc, http, _store, _dir|
+        response = http_json(http, "POST", "/api/v1/approvals.approve", %({"id":"a-1"}))
+        response.status_code.should eq(401)
+
+        # IPC：未带 token 的 hello 之后发送写命令 → 与既有用语一致
+        raw = TCPSocket.new("127.0.0.1", ipc.port)
+        raw.sync = true
+        raw.read_timeout = 3.seconds
+        raw.puts({type: "hello", protocol: Admin::IPC::PROTOCOL, version: Admin::IPC::VERSION,
+                  caps: [] of String}.to_json)
+        raw.gets.should_not be_nil
+        raw.puts({id: "r1", type: "approvals.approve", data: {"id" => "a-1"}}.to_json)
+        reply = JSON.parse(raw.gets || raise "no reply")
+        reply["error"].as_s.should contain("requires an authenticated hello handshake")
+        raw.close
+      end
+    end
+
+    it "rejects a non-integer after_cursor identically on both transports" do
+      with_dual_transports do |ipc, http, store, _dir|
+        store.append_transcript("agent:main:acc1:email:p1", "user", "hello")
+        client = Admin::TUI::Client.new(ipc.discovery_path)
+        client.handshake.should_not be_nil
+        ipc_reply = (client.request("sessions.read", {
+          "session_key"  => JSON::Any.new("agent:main:acc1:email:p1"),
+          "after_cursor" => JSON::Any.new("abc"),
+        }) || raise "no sessions.read reply")
+        ipc_error = ipc_reply["error"].as_s
+
+        response = http_json(http, "GET", "/api/v1/sessions.read?session_key=agent:main:acc1:email:p1&after_cursor=abc")
+        response.status_code.should eq(400)
+        JSON.parse(response.body)["error"].as_s.should eq(ipc_error)
+        ipc_error.should contain("after_cursor must be a non-negative integer")
+
+        client.close
+      end
+    end
+
+    it "maps client_submission_conflict from the shared tui handler on both transports" do
+      with_dual_transports do |ipc, http, _store, _dir|
+        ipc.commands.tui_handler = ->(_command : String, _params : JSON::Any) {
+          raise ::Sebas::Platform::Store::StoreError.new("client_submission_conflict: same client_submission_id with different payload")
+        }
+        client = Admin::TUI::Client.new(ipc.discovery_path)
+        client.handshake.should_not be_nil
+        ipc_reply = (client.request("tui.input", {
+          "client_submission_id" => JSON::Any.new("s-1"),
+          "text"                 => JSON::Any.new("hi"),
+        }) || raise "no tui.input reply")
+        ipc_error = ipc_reply["error"].as_s
+        ipc_error.should contain("client_submission_conflict")
+
+        response = http_json(http, "POST", "/api/v1/tui.input",
+          %({"client_submission_id":"s-1","text":"hi"}), token: "tok-svc")
+        response.status_code.should eq(400)
+        JSON.parse(response.body)["error"].as_s.should eq(ipc_error)
+
+        client.close
+      end
+    end
+  end
+end

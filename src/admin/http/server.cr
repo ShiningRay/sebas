@@ -4,6 +4,7 @@ require "./commitment_http"
 require "./projection_http"
 require "../commitment_admin"
 require "../projection_admin"
+require "../service/commands"
 require "json"
 require "../../log"
 require "../../platform/bus/bus"
@@ -41,6 +42,10 @@ module Sebas
 
         @server : ::HTTP::Server?
         @running = Atomic(Bool).new(false)
+
+        # 命令服务（M9.1-WP1 #677）：与 IPC 共用同一实例（gateway 装配时注入），
+        # 保证同一命令在两种传输上形状一致。nil = 未装配（命令路由 501）。
+        setter commands : ::Sebas::Admin::Service::Commands?
 
         def initialize(@channels : Channels::Registry, @tap : IPC::EventTap,
                        @bind : String = "127.0.0.1", @port : Int32 = 18790,
@@ -140,16 +145,92 @@ module Sebas
             ctx.response.print(%({"error": "not found"}))
             return
           end
+          # 读命令匿名（契约 web-agent-console.md §4.2）；写命令一律走闸后分支，
+          # 无 token 401，与既有 /api/v1 口径一致（CWE-306）。
+          return if command_route(ctx, authenticated: false)
           unless authorized?(ctx.request)
             ctx.response.status_code = 401
             ctx.response.headers["WWW-Authenticate"] = "Bearer"
             ctx.response.print(%({"error": "unauthorized"}))
             return
           end
+          return if command_route(ctx, authenticated: true)
           return if scheduling_routes(ctx) # 调度管理面（/api/v1 闸后——token 统一，CWE-862）
           return if commitment_routes(ctx) # 承诺与提醒管理面（同闸后，401 统一）
           return if projection_routes(ctx) # 受控投影管理面（同闸后，401 统一）
           route_api(ctx, path)
+        end
+
+        # 命令路由表（M9.1-WP1 #677）：与 IPC 同名同参数，唯一区别是编解码。
+        COMMAND_ROUTES = {
+          {"GET", "/api/v1/agents.list"}          => "agents.list",
+          {"POST", "/api/v1/agents.create"}       => "agents.create",
+          {"POST", "/api/v1/agents.update"}       => "agents.update",
+          {"GET", "/api/v1/sessions.list"}        => "sessions.list",
+          {"GET", "/api/v1/sessions.read"}        => "sessions.read",
+          {"GET", "/api/v1/approvals.pending"}    => "approvals.pending",
+          {"POST", "/api/v1/approvals.approve"}   => "approvals.approve",
+          {"POST", "/api/v1/approvals.deny"}      => "approvals.deny",
+          {"POST", "/api/v1/tui.input"}           => "tui.input",
+          {"GET", "/api/v1/tui.submissions.get"}  => "tui.submissions.get",
+          {"POST", "/api/v1/sessions.ensure"}     => "sessions.ensure",
+          {"POST", "/api/v1/fork"}                => "fork",
+          {"POST", "/api/v1/join"}                => "join",
+          {"GET", "/api/v1/llm.metrics.snapshot"} => "llm.metrics.snapshot",
+        }
+
+        # 按命令的认证要求分流：authenticated=false 只处理读命令，=true 只处理写命令。
+        # 返回 false 表示「不是本层该处理的命令」，调用方继续既有分支（未知路由 404/401）。
+        private def command_route(ctx : ::HTTP::Server::Context, authenticated : Bool) : Bool
+          command = COMMAND_ROUTES[{ctx.request.method, ctx.request.path}]?
+          return false unless command
+          return false unless ::Sebas::Admin::Service::Commands.auth_required?(command) == authenticated
+          serve_command(ctx, command)
+          true
+        end
+
+        # 传输适配：查询串/JSON body → params，Result → 状态码 + JSON。
+        # 参数类型收敛在服务层；这里只把 GET 的已知整数字段转成 JSON 整数。
+        private def serve_command(ctx : ::HTTP::Server::Context, command : String) : Nil
+          commands = @commands
+          ctx.response.content_type = "application/json"
+          unless commands
+            ctx.response.status_code = 501
+            ctx.response.print(%({"error": "#{command} not available: command service 未装配"}))
+            return
+          end
+          params = command_params(ctx)
+          result = commands.call(command, params)
+          if result.nil?
+            ctx.response.status_code = 404
+            ctx.response.print(%({"error": "unknown command"}))
+            return
+          end
+          ctx.response.status_code = result.status
+          ctx.response.print((result.payload || {"error" => JSON::Any.new(result.error.to_s)}).to_json)
+        end
+
+        private def command_params(ctx : ::HTTP::Server::Context) : Hash(String, JSON::Any)
+          params = {} of String => JSON::Any
+          ctx.request.query_params.each do |key, value|
+            # 只把「确实是整数」的已知整数字段转成 JSON 整数；非法值保持字符串，
+            # 交给服务层按同一份校验报错（不在传输层各写一遍错误文案）。
+            converted = integer_param?(key) ? value.to_i64? : nil
+            params[key] = converted ? JSON::Any.new(converted) : JSON::Any.new(value)
+          end
+          if body = ctx.request.body
+            text = body.gets_to_end
+            unless text.empty?
+              parsed = JSON.parse(text)
+              parsed.as_h?.try { |hash| params.merge!(hash) }
+            end
+          end
+          params
+        end
+
+        # 只对已知整数参数做转换（after_cursor），其余保持字符串，交给服务层校验。
+        private def integer_param?(key : String) : Bool
+          key == "after_cursor"
         end
 
         # ameba:disable Metrics/CyclomaticComplexity — 纯路由表转发，分支即路由本身

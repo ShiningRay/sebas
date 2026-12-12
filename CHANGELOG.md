@@ -7,6 +7,10 @@
 
 ### Added
 
+- **共享命令服务与 HTTP 管理面（M9.1-WP1 #677）**：新增 `src/admin/service/`，把 agents / sessions /
+  approvals / tui / fork-join / llm.metrics 六域的校验、错误文案与载荷形状收敛到一处；IPC 变薄适配，
+  HTTP 新增同名 `/api/v1/` 路由（读命令匿名、写命令 401），两传输共用一个实例，形状由同一份 spec 断言。
+
 - `sebas mcp token {set,delete,status}`：把 gateway `/mcp` 的 Bearer token 写进 vault（标准输入读入、
   不回显、幂等删除），补上 `mcp.server.auth.token_ref` 的供给手段。
 - MCP 服务端可挂载到 gateway 现有 HTTP 监听器（`mcp.server` 配置：`enabled`/`http_path`/`auth.token_ref`/

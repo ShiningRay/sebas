@@ -26,6 +26,8 @@ module Sebas
         )
 
         private def wire_admin_faces : Nil
+          # 命令服务共用同一实例（M9.1-WP1 #677）：HTTP 与 IPC 走同一份语义实现。
+          @http.commands = @ipc.commands
           commitment_admin = Admin::CommitmentAdmin.new(@store)
           @commitment_admin = commitment_admin
           @ipc.commitment_admin_handler = ->(command : String, params : JSON::Any) { commitment_admin.handle(command, params) }

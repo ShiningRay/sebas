@@ -113,8 +113,6 @@ module Sebas
           end
           return error_response(frame.id, "missing frame type") if frame_type.nil?
           case frame_type
-          when .starts_with?("approvals.")
-            approvals_dispatch(io, frame)
           when "sessions.steer"
             steer_dispatch(frame)
           when .starts_with?("sessions.")
@@ -152,63 +150,6 @@ module Sebas
             "generation" => JSON::Any.new(receipt.target_generation),
           })
         end
-
-        # approvals 命令路由：approve/deny 是写操作（与 fork/join 同级认证，
-
-        private def approvals_dispatch(io : TCPSocket, frame : Frame) : String
-          needs_auth = frame.type != "approvals.pending"
-          if needs_auth && !caller_authenticated?(io)
-            return error_response(frame.id, "#{frame.type} requires an authenticated hello handshake")
-          end
-          frame.type == "approvals.pending" ? approvals_pending_response(frame) : approvals_response(frame)
-        end
-
-        # approvals.approve/deny：data.id 必带，data.by 可选；决策写 memo +
-
-        private def approvals_response(frame : Frame) : String
-          center = @approvals_center
-          return error_response(frame.id, "#{frame.type} not available: approvals 组件未装配") unless center
-
-          id = frame.data["id"]?.try(&.as_s?)
-          return error_response(frame.id, "id is required") unless id
-          by = frame.data["by"]?.try(&.as_s?) || "operator"
-          ok = frame.type == "approvals.approve" ? center.approve(id, by) : center.deny(id, by)
-          ok ? ok_response(frame.id, {"id"       => JSON::Any.new(id),
-                                      "decision" => JSON::Any.new(frame.type == "approvals.approve" ? "approved" : "denied")}) : error_response(frame.id, "no pending approval #{id}")
-        end
-
-        private def approvals_pending_response(frame : Frame) : String
-          center = @approvals_center
-          return error_response(frame.id, "approvals.pending not available: approvals 组件未装配") unless center
-
-          items = center.pending_requests.map do |req|
-            JSON::Any.new({
-              "id"        => JSON::Any.new(req.id),
-              "tool"      => JSON::Any.new(req.tool),
-              "args"      => JSON::Any.new(req.args_summary),
-              "run_id"    => JSON::Any.new(req.run_id),
-              "deadline"  => JSON::Any.new(req.deadline.to_rfc3339),
-              "deny_only" => JSON::Any.new(req.deny_only),
-            }.as(Hash(String, JSON::Any)))
-          end
-          ok_response(frame.id, {"pending" => JSON::Any.new(items)})
-        end
-
-        private def fork_join_response(frame : Frame) : String
-          handler = @fork_handler
-          return error_response(frame.id, "#{frame.type} not available: fork 组件未装配") unless handler
-
-          begin
-            result = handler.call(JSON::Any.new(frame.data))
-            ok_response(frame.id, {"result" => result})
-          rescue ex : ::Sebas::Platform::Store::StoreError
-            # 校验异常（缺 task / 缺 main agent 配置）转错误响应——保留连接，
-            # 客户端拿到该请求的失败原因而非断连（CodeRabbit）
-            error_response(frame.id, ex.message.to_s)
-          end
-        end
-
-        # 注册 fork/join 命令处理器（gateway 装配后接线；handler 收 IPC 帧数据
 
         private def runs_response(frame : Frame) : String
           if frame.type == "runs.list"
@@ -251,177 +192,12 @@ module Sebas
           code == 200 || code == 202 ? ok_response(frame.id, JSON.parse(body).as_h) : error_response(frame.id, body)
         end
 
-        # TUI 会话命令（M6.5-WP4 #267）：tui.input / tui.submissions.get /
-        # sessions.ensure。写命令的认证在 dispatch 分流；校验与幂等落库在
-        # gateway 注入的 handler 里（失败以 StoreError 表达，这里统一转 error_response）。
-        private def tui_dispatch(frame : Frame) : String
-          handler = @tui_handler
-          return error_response(frame.id, "#{frame.type} not available: tui 组件未装配") unless handler
-          result = handler.call(frame.type.to_s, ::JSON::Any.new(frame.data))
-          ok_response(frame.id, result.as_h? || {} of String => ::JSON::Any)
-        rescue ex : ::Sebas::Platform::Store::StoreError
-          error_response(frame.id, ex.message.to_s)
-        end
-
         private def ok_response(id : String?, payload : Hash(String, JSON::Any)) : String
           IPC.ok(id, payload)
         end
 
         private def error_response(id : String?, message : String) : String
           IPC.error(id, message)
-        end
-
-        # agent 写命令（#429 · 提案 tui-agent-view.md §4.3）：create/update 的
-        # 参数校验与事务在 AgentAdmin 内；这里只做帧解析、错误映射与事件发布。
-        private def agent_admin_dispatch(frame : Frame) : String
-          admin = @agent_admin
-          return error_response(frame.id, "#{frame.type} not available: agent admin 未装配") unless admin
-          agent_id_field = frame.field("agent_id").try(&.as_s?)
-          return error_response(frame.id, "agent_id is required") unless agent_id_field
-          agent_id = agent_id_field
-          case frame.type
-          when "agents.create"
-            template = frame.field("template").try(&.as_s?)
-            return error_response(frame.id, "template is required") unless template
-            receipt = admin.create(
-              template: template,
-              agent_id: agent_id,
-              display_name: frame.field("display_name").try(&.as_s?),
-              model: frame.field("model").try(&.as_s?),
-              tags: string_array_field(frame, "tags"),
-              persona_patch: frame.field("persona_patch").try(&.as_s?),
-            )
-            # 事件在事务提交后发布（AgentAdmin 已释放写锁并落账）
-            @tap.publish(::Sebas::Admin::IPC.event_line("agent.created", {
-              "agent_id" => ::JSON::Any.new(receipt["agent_id"].as_s),
-              "template" => ::JSON::Any.new(receipt["template"].as_s),
-            }))
-            ok_response(frame.id, receipt)
-          when "agents.update"
-            patch_field = frame.field("patch")
-            return error_response(frame.id, "patch is required") unless patch_field
-            patch = patch_field.as_h?
-            return error_response(frame.id, "patch must be an object") unless patch
-            receipt = admin.update(agent_id, patch)
-            @tap.publish(::Sebas::Admin::IPC.event_line("agent.updated", {
-              "agent_id" => ::JSON::Any.new(receipt["agent_id"].as_s),
-              "changed"  => receipt["changed"],
-            }))
-            ok_response(frame.id, receipt)
-          else
-            error_response(frame.id, "unknown command: #{frame.type}")
-          end
-        rescue ex : ::Sebas::Agents::AgentAdminError
-          error_response(frame.id, ex.message.to_s)
-        rescue ex : ArgumentError
-          error_response(frame.id, ex.message.to_s)
-        end
-
-        # 可选字符串数组字段：缺省 nil；非数组/非字符串元素一律 ArgumentError
-        private def string_array_field(frame : Frame, name : String) : Array(String)?
-          field = frame.field(name)
-          return unless field
-          values = field.as_a?
-          raise ArgumentError.new("#{name} must be an array of strings") unless values
-          values.map do |value|
-            value.as_s? || raise ArgumentError.new("#{name} must be an array of strings")
-          end
-        end
-
-        # ---- 会话查询（M6.7-WP2，契约 fork-join-lifecycle.md §4.2 / §4.3）----
-        # 读命令，保持匿名可用（与既有 sessions.list / sessions.read 一致）。
-
-        # 缺省 status 为 active+dormant（Q4=A）：archived 必须显式列出，
-        # 不传时不用隐式全量兜底。
-        SESSION_LIST_DEFAULT_STATUSES = %w[active dormant]
-
-        # 列表项是两路兼容的返回（#429 契约 §4.2 option B）：`sessions` 仍是
-        # 旧客户端认识的字符串键数组（未改语义），另加 `entries` 对象数组承载
-        # agent_id / kind / status / last_active_at / archived_path；TUI 消费在
-        # #430 落地，届时只读 entries 即可。
-        private def sessions_list_response(frame : Frame) : String
-          begin
-            status_filter = SessionFilterParser.parse(frame.field("status"), "status",
-              SessionFilterParser::STATUSES)
-            kind_filter = SessionFilterParser.parse(frame.field("kind"), "kind",
-              SessionFilterParser::KINDS)
-            # agent_id 无固定枚举（agent 可增删），不传 allowed 表 = 任意值可过滤
-            agent_filter = SessionFilterParser.parse(frame.field("agent_id"), "agent_id", nil)
-          rescue ex : ArgumentError
-            return error_response(frame.id, ex.message.to_s)
-          end
-          # 解析式过滤到查询状态的收敛（#502 review 发现）：
-          # - 未传 status → 缺省 active+dormant；
-          # - 显式 `*`（includes=nil 且无排除项）→ 不限（含 archived）；
-          # - 只给排除项（如 `status=!dormant`）→ 从缺省 active+dormant 出发
-          #   减集——archived 仍必须显式点名，不得经排除表达式被静默带出。
-          statuses = resolve_session_statuses(status_filter)
-          rows = @store.session_query_rows(
-            statuses: statuses,
-            excluded_statuses: status_filter.try(&.excludes),
-            kinds: kind_filter.try(&.includes),
-            excluded_kinds: kind_filter.try(&.excludes),
-            agent_ids: agent_filter.try(&.includes),
-            excluded_agent_ids: agent_filter.try(&.excludes),
-          )
-          ok_response(frame.id, {
-            "sessions" => JSON::Any.new(rows.map { |row| JSON::Any.new(row.session_key) }),
-            "entries"  => JSON::Any.new(rows.map { |row| JSON::Any.new(session_entry_json(row)) }),
-          })
-        end
-
-        private def session_entry_json(row : ::Sebas::Platform::Store::SessionQueryRow) : Hash(String, JSON::Any)
-          archived = row.archived_path
-          {
-            "session_key"    => JSON::Any.new(row.session_key),
-            "agent_id"       => JSON::Any.new(row.agent_id),
-            "kind"           => JSON::Any.new(row.kind),
-            "status"         => JSON::Any.new(row.status),
-            "last_active_at" => JSON::Any.new(row.last_active_at),
-            "archived_path"  => archived ? JSON::Any.new(archived) : JSON::Any.new(nil),
-          }
-        end
-
-        private def resolve_session_statuses(filter : ::Sebas::Admin::IPC::SessionFilter?) : Array(String)?
-          return SESSION_LIST_DEFAULT_STATUSES unless filter
-          return filter.includes if filter.includes
-          # 显式 `*` = 不限（含 archived）
-          return if filter.excludes.empty?
-          SESSION_LIST_DEFAULT_STATUSES.reject { |status| filter.excludes.includes?(status) }
-        end
-
-        # 归档会话（archived_path 非空）从 GC 导出的 JSON 全量回放：
-        # 按数组原序、不带 cursor、不写 SQLite；缺失/损坏/越界显式报错。
-        private def sessions_read_response(frame : Frame) : String
-          key = frame.field("session_key").try(&.as_s?) || ""
-          row = @store.session_query_row(key)
-          if archived_path = row.try(&.archived_path)
-            if frame.field("after_cursor")
-              return error_response(frame.id, "after_cursor is not accepted for archived session #{key} (archive replay is full-only)")
-            end
-            begin
-              entries = SessionArchive.replay(archived_path, @data_dir)
-            rescue ex : ArchiveUnavailable
-              return error_response(frame.id, ex.message.to_s)
-            end
-            return ok_response(frame.id, {"entries" => JSON::Any.new(entries)})
-          end
-          # SQLite 路径：entries 带持久 cursor（transcripts.id），after_cursor
-          # 只取更新行（M6.5-WP2 #265，契约 09 §会话查询）。
-          after_cursor = frame.field("after_cursor")
-          cursor : Int64? = nil
-          if after_cursor
-            # JSON 整数在 Crystal 一律解析为 Int64（`JSON::Any::Type` 无 Int32），
-            # 故只认 Int64；其它类型/负数一律拒绝，不静默退化成全量。
-            parsed = after_cursor.raw.as?(Int64)
-            return error_response(frame.id, "after_cursor must be a non-negative integer") unless parsed && parsed >= 0
-            cursor = parsed
-          end
-          rows = @store.transcripts(key, cursor).map do |entry|
-            JSON::Any.new({cursor: entry.id, created_at: entry.created_at, role: entry.role,
-                           content: entry.content}.to_json)
-          end
-          ok_response(frame.id, {"entries" => JSON::Any.new(rows)})
         end
       end
     end

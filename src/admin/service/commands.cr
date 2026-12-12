@@ -1,0 +1,249 @@
+require "json"
+require "./result"
+require "./sessions"
+require "../ipc/metrics_registry"
+require "../../agents/agent_admin"
+require "../../orchestration/approvals/approvals"
+require "../../platform/store/store"
+
+# 管理命令服务（M9.1-WP1 #677，契约 web-agent-console.md §3）。
+#
+# 六域命令的唯一语义实现：入参校验、认证要求、结果形状、错误码都收敛在这里。
+# IPC 只做 NDJSON 帧编解码，HTTP 只做请求/响应编解码；两个传输共用同一份
+# `call`，验收要求的「同一份 spec 断言两种传输」才有意义。
+#
+# 认证口径与 IPC 现状一一对应（§4.2 表），由 `AUTH_REQUIRED` 单点声明：
+# 写命令与提交、审批决策要 token；只读查询匿名。传输层不得各自维护一张表。
+module Sebas
+  module Admin
+    module Service
+      class Commands
+        # 需要 token 的命令（写命令、提交、审批决策）。其余已注册命令匿名可读。
+        AUTH_REQUIRED = %w[
+          agents.create agents.update
+          tui.input sessions.ensure
+          approvals.approve approvals.deny
+          fork join
+        ]
+
+        # 命令表：缺省可见性判定与「未知命令」同源，避免两个传输对同一命令
+        # 给出不同口径（HTTP 404 vs IPC unknown command）。
+        COMMANDS = %w[
+          agents.list agents.create agents.update
+          sessions.list sessions.read
+          approvals.pending approvals.approve approvals.deny
+          tui.input tui.submissions.get sessions.ensure
+          fork join
+          llm.metrics.snapshot
+        ]
+
+        getter store : ::Sebas::Platform::Store::Store
+        getter data_dir : Path
+        getter metrics : ::Sebas::Admin::IPC::MetricsRegistry
+
+        setter approvals_center : ::Sebas::Orchestration::Approvals::Center?
+        # TUI 三个命令的处理体（GatewayTui）：校验与幂等落库在那里，服务层
+        # 不复制一份准入逻辑。
+        setter tui_handler : (String, ::JSON::Any -> ::JSON::Any)?
+        # fork / join：网关注入的编排实现（与 IPC 时代同一份）。
+        setter fork_handler : (::JSON::Any -> ::JSON::Any)?
+        # agents.create / update：配置写路径（AgentAdmin）。
+        setter agent_admin : ::Sebas::Agents::AgentAdmin?
+        # 事件发布（agent.created / agent.updated）：在事务提交之后由服务层发出。
+        setter event_sink : (String, Hash(String, JSON::Any) -> Nil)?
+
+        def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
+                       @metrics : ::Sebas::Admin::IPC::MetricsRegistry = ::Sebas::Admin::IPC::MetricsRegistry.new)
+        end
+
+        def self.known?(command : String) : Bool
+          COMMANDS.includes?(command)
+        end
+
+        def self.auth_required?(command : String) : Bool
+          AUTH_REQUIRED.includes?(command)
+        end
+
+        # 返回 nil 表示命令不在本服务管辖（传输层按 unknown command 处理）。
+        def call(command : String, params : Hash(String, JSON::Any)) : Result?
+          case command
+          when "agents.list"       then agents_list
+          when "agents.create"     then agents_create(params)
+          when "agents.update"     then agents_update(params)
+          when "sessions.list"     then Sessions.list(@store, params)
+          when "sessions.read"     then Sessions.read(@store, @data_dir, params)
+          when "approvals.pending" then approvals_pending
+          when "approvals.approve" then approvals_decide("approvals.approve", params)
+          when "approvals.deny"    then approvals_decide("approvals.deny", params)
+          when "tui.input", "tui.submissions.get", "sessions.ensure"
+            tui_dispatch(command, params)
+          when "fork", "join"         then fork_join(command, params)
+          when "llm.metrics.snapshot" then metrics_snapshot(params)
+          end
+        end
+
+        # ---- agents ----
+
+        # 只读无副作用，数据取自当前 Config.agents（配置真相源，不读 registry
+        # 缓存——热更新后立即可见），按 id 字典序；未分类 category 输出 JSON null。
+        private def agents_list : Result
+          config = ::Sebas::Platform::Config::CURRENT.get
+          ids = config.agents.keys
+          ids.sort!
+          entries = ids.map do |id|
+            agent = config.agents[id]
+            JSON::Any.new({
+              "id"           => JSON::Any.new(id),
+              "display_name" => JSON::Any.new(agent.display_name),
+              "model"        => JSON::Any.new(agent.model),
+              "category"     => JSON::Any.new(agent.category),
+              "tags"         => JSON::Any.new(agent.tags.map { |tag| JSON::Any.new(tag) }),
+            } of String => JSON::Any)
+          end
+          Result.ok({"agents" => JSON::Any.new(entries)})
+        end
+
+        private def agents_create(params : Hash(String, JSON::Any)) : Result
+          admin = @agent_admin
+          return Result.unavailable("agents.create not available: agent admin 未装配") unless admin
+
+          agent_id = params["agent_id"]?.try(&.as_s?)
+          return Result.invalid("agent_id is required") if agent_id.nil? || agent_id.empty?
+          template = params["template"]?.try(&.as_s?)
+          return Result.invalid("template is required") if template.nil? || template.empty?
+          display_name = optional_string(params, "display_name")
+          model = optional_string(params, "model")
+          persona_patch = optional_string(params, "persona_patch")
+          begin
+            tags = string_array(params, "tags")
+            receipt = admin.create(template, agent_id, display_name, model, tags, persona_patch)
+            @event_sink.try(&.call("agent.created", {
+              "agent_id" => JSON::Any.new(receipt["agent_id"].as_s),
+              "template" => JSON::Any.new(receipt["template"].as_s),
+            }))
+            Result.ok(receipt)
+          rescue ex : ::Sebas::Agents::AgentAdminError
+            Result.invalid(ex.message.to_s)
+          rescue ex : ArgumentError
+            Result.invalid(ex.message.to_s)
+          end
+        end
+
+        private def agents_update(params : Hash(String, JSON::Any)) : Result
+          admin = @agent_admin
+          return Result.unavailable("agents.update not available: agent admin 未装配") unless admin
+
+          agent_id = params["agent_id"]?.try(&.as_s?)
+          return Result.invalid("agent_id is required") if agent_id.nil? || agent_id.empty?
+          patch_field = params["patch"]?
+          return Result.invalid("patch is required") unless patch_field
+          patch = patch_field.as_h?
+          return Result.invalid("patch must be an object") unless patch
+          begin
+            receipt = admin.update(agent_id, patch)
+            @event_sink.try(&.call("agent.updated", {
+              "agent_id" => JSON::Any.new(receipt["agent_id"].as_s),
+              "changed"  => receipt["changed"],
+            }))
+            Result.ok(receipt)
+          rescue ex : ::Sebas::Agents::AgentAdminError
+            Result.invalid(ex.message.to_s)
+          rescue ex : ArgumentError
+            Result.invalid(ex.message.to_s)
+          end
+        end
+
+        # ---- approvals ----
+
+        private def approvals_pending : Result
+          center = @approvals_center
+          return Result.unavailable("approvals.pending not available: approvals 组件未装配") unless center
+
+          items = center.pending_requests.map do |req|
+            JSON::Any.new({
+              "id"        => JSON::Any.new(req.id),
+              "tool"      => JSON::Any.new(req.tool),
+              "args"      => JSON::Any.new(req.args_summary),
+              "run_id"    => JSON::Any.new(req.run_id),
+              "deadline"  => JSON::Any.new(req.deadline.to_rfc3339),
+              "deny_only" => JSON::Any.new(req.deny_only),
+            }.as(Hash(String, JSON::Any)))
+          end
+          Result.ok({"pending" => JSON::Any.new(items)})
+        end
+
+        private def approvals_decide(command : String, params : Hash(String, JSON::Any)) : Result
+          center = @approvals_center
+          return Result.unavailable("#{command} not available: approvals 组件未装配") unless center
+
+          id = params["id"]?.try(&.as_s?)
+          return Result.invalid("id is required") unless id
+          by = params["by"]?.try(&.as_s?) || "operator"
+          approved = command == "approvals.approve"
+          ok = approved ? center.approve(id, by) : center.deny(id, by)
+          return Result.failure("no pending approval #{id}", 404) unless ok
+          Result.ok({
+            "id"       => JSON::Any.new(id),
+            "decision" => JSON::Any.new(approved ? "approved" : "denied"),
+          })
+        end
+
+        # ---- tui ----
+
+        # 校验与幂等落库在 GatewayTui（handler）；这里只做错误形状归一：
+        # StoreError 一律 400，与 IPC 时代 error_response 的语义对齐。
+        private def tui_dispatch(command : String, params : Hash(String, JSON::Any)) : Result
+          handler = @tui_handler
+          return Result.unavailable("#{command} not available: tui 组件未装配") unless handler
+
+          begin
+            result = handler.call(command, JSON::Any.new(params))
+            Result.ok(result.as_h? || {} of String => JSON::Any)
+          rescue ex : ::Sebas::Platform::Store::StoreError
+            Result.invalid(ex.message.to_s)
+          end
+        end
+
+        # ---- fork / join ----
+
+        private def fork_join(command : String, params : Hash(String, JSON::Any)) : Result
+          handler = @fork_handler
+          return Result.unavailable("#{command} not available: fork 组件未装配") unless handler
+
+          begin
+            Result.ok({"result" => handler.call(JSON::Any.new(params))})
+          rescue ex : ::Sebas::Platform::Store::StoreError
+            # 校验异常（缺 task / 缺 main agent 配置）转可读错误，不静默空结果。
+            Result.invalid(ex.message.to_s)
+          end
+        end
+
+        # ---- metrics ----
+
+        private def metrics_snapshot(params : Hash(String, JSON::Any)) : Result
+          session_key = params["session_key"]?.try(&.as_s?)
+          return Result.invalid("session_key required") if session_key.nil? || session_key.empty?
+          Result.ok(@metrics.snapshot(session_key).as_h)
+        end
+
+        # 可选字符串字段：缺省 nil；显式 null 视为未传；非字符串一律 400。
+        private def optional_string(params : Hash(String, JSON::Any), name : String) : String?
+          raw = params[name]?
+          return unless raw
+          raw.as_s? || raise ArgumentError.new("#{name} must be a string")
+        end
+
+        # 可选字符串数组字段：缺省 nil；非数组/非字符串元素一律 ArgumentError
+        private def string_array(params : Hash(String, JSON::Any), name : String) : Array(String)?
+          raw = params[name]?
+          return unless raw
+          values = raw.as_a?
+          raise ArgumentError.new("#{name} must be an array of strings") unless values
+          values.map do |value|
+            value.as_s? || raise ArgumentError.new("#{name} must be an array of strings")
+          end
+        end
+      end
+    end
+  end
+end
