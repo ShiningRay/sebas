@@ -6,6 +6,16 @@ describe Sebas do
     Sebas::VERSION.should match(/^\d+\.\d+\.\d+$/)
   end
 
+  # 版本号两处同步（AGENTS.md「发版」）：shard.yml 与 src/version.cr 必须一致，
+  # 否则 tag / release 资产与 `sebas version` 会各说各话。
+  it "keeps shard.yml and src/version.cr in sync" do
+    shard_version = File.read(File.join(__DIR__, "..", "shard.yml"))
+      .lines
+      .find(&.starts_with?("version:"))
+      .try(&.split(':', 2).last.strip)
+    shard_version.should eq(Sebas::VERSION)
+  end
+
   # 构建期注入：仓库内构建解析 `.git` 的 HEAD 取前 12 位（不调用 git，见 src/version.cr）；
   # 读不到时退化为 "unknown"，构建不因此中断。
   it "records the git revision of the build" do

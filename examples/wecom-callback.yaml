@@ -1,0 +1,35 @@
+# 企业微信 · 自建应用回调（`mode: app-callback`）
+#
+# 复制为 config.yaml 后：sebas gateway --config config.yaml
+# 回调 URL 需在企业微信后台配置为 http(s)://<公网地址>/cb/wecom/corp-bot，
+# 并在「应用 → 接收消息」里填入同一 Token / EncodingAESKey。
+# 凭据只从环境变量或 <home>/.env 读取，不要写进文件。
+channels:
+  wecom:
+    accounts:
+      - id: corp-bot
+        mode: app-callback
+        callback_path: /cb/wecom/corp-bot
+        credentials:
+          corpid: ${WECOM_CORPID}
+          agentid: ${WECOM_AGENTID}
+          token: ${WECOM_TOKEN}
+          aes_key: ${WECOM_AES_KEY}
+          secret: ${WECOM_SECRET}
+
+providers:
+  deepseek:
+    api_key: ${LLM_API_KEY}
+
+agents:
+  main:
+    provider: deepseek
+    model: deepseek-chat
+
+bindings:
+  - { channel: wecom, account: corp-bot, peer: "*", agent: main }
+
+gateway:
+  http: { bind: 127.0.0.1, port: 18790, auth: token }
+  ipc: { mode: auto, port: 18791 }
+  data_dir: data

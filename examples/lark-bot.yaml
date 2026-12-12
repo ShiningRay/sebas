@@ -1,0 +1,31 @@
+# 飞书 / Lark · 自建应用长连接（`receive: ws-longconn`）
+#
+# 复制为 config.yaml 后：sebas gateway --config config.yaml
+# 本机只需能访问 open.feishu.cn / open.larksuite.com，无需公网 IP 或内网穿透。
+# platform 必须与 app_id 所属主体一致：feishu.cn 或 larksuite.com（账号体系不互通）。
+channels:
+  lark:
+    accounts:
+      - id: feishu-main
+        platform: feishu.cn
+        receive: ws-longconn
+        credentials:
+          app_id: ${LARK_APP_ID}
+          app_secret: ${LARK_APP_SECRET}
+
+providers:
+  deepseek:
+    api_key: ${LLM_API_KEY}
+
+agents:
+  main:
+    provider: deepseek
+    model: deepseek-chat
+
+bindings:
+  - { channel: lark, account: feishu-main, peer: "*", agent: main }
+
+gateway:
+  http: { bind: 127.0.0.1, port: 18790, auth: token }
+  ipc: { mode: auto, port: 18791 }
+  data_dir: data

@@ -47,7 +47,12 @@ Sebas takes the opposite stance:
 
 ## Features
 
-- **Channels** — Email (IMAP IDLE / SMTP), WeCom (企业微信), Lark/Feishu; N accounts each.
+- **Channels** — Email (IMAP IDLE / SMTP), WeCom (企业微信, AIBot long connection or app
+  callback), Lark/Feishu (WS long connection or webhook), Slack (Socket Mode), Telegram;
+  N accounts each, hot-reloadable.
+- **MCP** — Expose a token-scoped MCP facade over IPC (`sebas mcp serve`) and consume external
+  MCP servers as bridged tools; every call keeps the gateway's hooks, L3 approvals, ledger and
+  budget.
 - **Routing** — Most-specific binding resolution across `channel / account / peer → agent`.
 - **Orchestration** — Durable workflow engine with cron, event, webhook, and account triggers;
   conditions; approval center (fail-closed); ledger, budget circuit-breaker, and leases.
@@ -59,6 +64,25 @@ Sebas takes the opposite stance:
   file fallback on other platforms.
 - **Admin surfaces** — Local HTTP + IPC admin API and a terminal UI (NDJSON).
 - **Commitments & reminders** — One-sentence capture of long-lived intents (dormant / waiting-condition / clarification states); persistent wake schedules with catch-up policies, silent-until-changed checkpoint evaluation, deadline-escalating reminders; admin command set over IPC/HTTP.
+
+## Channel matrix
+
+Every channel binds N accounts of the same `channel_type`; routing matches
+`channel / account / peer → agent`. Minimal, copy-paste runnable configs for each inbound form live
+under [`examples/`](examples/):
+
+| Channel | `channel_type` | Receive forms | Required credentials | Example |
+| --- | --- | --- | --- | --- |
+| Email | `email` | `imap-idle` + SMTP send | `user`, `password` | [`examples/config.example.yaml`](examples/config.example.yaml) |
+| 企业微信 | `wecom` | `aibot-longconn` (default), `app-callback` | aibot: `corpid` + `aibot_secret`; callback: `corpid`, `agentid`, `secret`, `token`, `aes_key` | [`examples/wecom-callback.yaml`](examples/wecom-callback.yaml) |
+| Lark / Feishu | `lark` | `ws-longconn` (default), `webhook` | `app_id`, `app_secret`, `platform` (`feishu.cn` or `larksuite.com`) | [`examples/lark-bot.yaml`](examples/lark-bot.yaml) |
+| Slack | `slack` | Socket Mode only | `app_token` (xapp-, `connections:write`), `bot_token` (xoxb-) | [`examples/slack-bot.yaml`](examples/slack-bot.yaml) |
+| Telegram | `telegram` | Bot API long polling | `bot_token` | see [`examples/config.example.yaml`](examples/config.example.yaml) |
+
+Long-connection forms need no public IP, domain or tunnel; callback forms require the gateway's
+HTTP listener to be reachable from the vendor platform. Credentials are always read from the
+environment (or `<home>/.env`) and stored in the encrypted vault — never write secrets into
+`config.yaml`.
 
 ## Requirements
 
@@ -161,7 +185,9 @@ Hot reload never re-reads `SEBAS_HOME` and never switches the database/vault pat
 ## Configuration
 
 See [`examples/config.example.yaml`](examples/config.example.yaml) for the full shape and
-[`docs/design/design.md`](docs/design/design.md) §3.4 for the config tree.
+[`docs/design/design.md`](docs/design/design.md) §3.4 for the config tree. Per-channel minimal
+configs are in the [channel matrix](#channel-matrix); MCP server examples, client snippets and the
+security boundary are in [`examples/mcp/README.md`](examples/mcp/README.md).
 
 ```yaml
 channels:
@@ -243,7 +269,8 @@ with UTF-8 output decoding (invalid bytes replace with U+FFFD).
 ```
 src/
   platform/       config, store (SQLite), keys/vault, supervisor, bus, CLI, admin
-  channels/       email, wecom, lark + shared rate limiting / markdown
+  channels/       email, wecom, lark, slack, telegram + shared rate limiting / markdown
+  mcp/            MCP facade (serve) and outbound MCP client bridge
   routing/        binding resolution
   agents/         persona pool, skills, subagents
   orchestration/  DSL, engine, triggers, approvals, ledger, runs view
