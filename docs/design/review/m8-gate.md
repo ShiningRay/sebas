@@ -1,400 +1,292 @@
 # M8 门禁记录（design.md §14 M8 展开勾稽）
 
-> 环境：Windows 11 x64、Crystal 1.22.3 `x86_64-pc-windows-msvc`（CI 钉版）、
-> MSVC 14.44、sqlite3 3.45.1。本机无 `make`，下表四条以等价命令执行（命令列同时给出 `make` 目标名）。
+> 环境：Windows 11 x64、Crystal 1.22.x `x86_64-pc-windows-msvc`、MSVC 14.44、sqlite3 3.45.1。
+> 本机无 `make`，下表四条以等价命令执行（命令列同时给出 `make` 目标名）。
 >
-> 本文件由 **M8.3-WP2（#463）建立**，逐子期追加验收证据；期级条件与 vX.Y.Z 判定在 M8 收口时补。
-> 口径沿用 `m7-gate.md`：允许「未实测」，不许编证据。
+> 本文件由 **M8.3-WP2（#463）建立**，逐子期追加验收证据；**期级条件与 v0.6.0 判定于 2026-12-12
+> 在 `c03cbbe` 收口时补**。口径沿用 `m7-gate.md`：允许「未实测」，不许编证据；引用一律用路径或 §锚，不用行号。
 
-## 门禁调度四条
+## 门禁调度四条（2026-12-12 在 `c03cbbe` 上执行）
 
-| 命令 | 本机等价命令 | 结果（2026-12-11 在 `10b51ad` 上执行） |
+| 命令 | 本机等价命令 | 结果 |
 | --- | --- | --- |
 | `make format-check` | `crystal tool format --check` | 通过（exit 0） |
-| `make spec` | `crystal spec` | `1735 examples, 0 failures, 0 errors, 11 pending`（2:32，#464 分支） |
-| `make lint` | `./bin/ameba` | `540 inspected, 0 failures`（#464 分支全仓） |
-| `make release` | `crystal build --release -o bin/sebas src/main.cr` | 本轮未跑，交由 CI `verify` 与 release build 覆盖 |
+| `make spec` | `crystal spec` | `1977 examples, 0 failures, 0 errors, 10 pending`（3:54） |
+| `make lint` | `./bin/ameba --no-color` | `626 inspected, 0 failures`（6.9s） |
+| `make release` | `crystal build --release --no-debug -o <tmp>/sebas src/main.cr` | 通过（164s，9,061,454 B） |
 
-- 11 条 pending 是既有口径（L4 真机用例在无凭据/无日历环境时跳过），非本次新增。
+- 同 HEAD CI：run 48945823118 共 11 job 全 success（三平台 spec、三平台 release build、ameba、docs、
+  verify、e2e static）。
+- 10 条 pending = 日历真机 9 例（E.1#9 凭据未就绪）+ Windows symlink 特权 1 例，无新增。
 - `./bin/ameba` 前须 `mkdir -p bin`：worktree 首次构建不带 `bin/`，直接 `crystal build -o bin/ameba`
   会以 `ld.exe: cannot open output file ...bin\ameba.exe: No such file or directory` 失败。
+- 旧口径（`10b51ad`：1735 例 / 540 文件）已被本表取代；历史数字留在 `m7-gate.md` 与 PR 记录，不回填。
+
+## M8.0–M8.2 包一览（证据段随包并入，本表收口核对）
+
+| 包 | issue | 交付要点 | 证据位置 |
+| --- | --- | --- | --- |
+| M8.0-WP1 | — | 期级设计回写：Slack/Telegram 进渠道面，长连接优先 | `proposals/m8-channel-expansion-slack-telegram.md`（Accepted） |
+| M8.1-WP1 | #235 | ChannelAdapter 扩展点：`InboundMessage` 增 `team_id`/`channel`/`ts`，凭据集命名 | `spec/channels/lark_spec.cr`、`slack_socket_mode_spec.cr` |
+| M8.1-WP2 | #232 | 企微自建应用回调生产接线：验签→解密→receiveid→msgid 排重→总线；令牌缓存与热更新 | `src/channels/wecom/`、`spec/channels/wecom_*` |
+| M8.1-WP3 | #233 | 企微 AIBot 长连接：`aibot_subscribe` 认证、ping/pong、事件回执；mock WSS 5 例 | `src/channels/wecom/aibot_longconn.cr`、`spec/channels/wecom_aibot_spec.cr` |
+| M8.1-WP4 | #234 | 飞书 WS 长连接 + 回调装配 + 出站；两账号隔离 | `src/channels/lark/`、`spec/channels/lark_spec.cr` |
+| M8.1-WP5 | #141 | Slack Socket Mode 收信（先落库→ACK→总线，重投补发）+ Web API 发送（1 msg/s、429 冷却） | `src/channels/slack/`、`spec/channels/slack_*` |
+| M8.1-WP6 | — | email IDLE 健壮性：29 分钟重连、DONE 收尾、5 分钟兜底、5s→60s 退避 | `src/channels/email/`、`spec/channels/email_idle_spec.cr` |
+| M8.1-WP7 | — | email 配置域与多账号装配 | `src/platform/config/schema.cr`、`spec/platform/config/` |
+| M8.2-WP1 | #143 | 管理面与运维闭环：`accounts` 子命令 + `AccountsAdmin` + IPC/HTTP 五命令 | `spec/admin/accounts_admin_spec.cr`、PR #769 |
+| M8.2-WP2 | #144 | 渠道矩阵文档、三份示例配置、spec 05 回写、版本 0.6.0 | PR #770、`examples/*.yaml` |
+| M8.3-WP1 | — | 协议 spike 与 18 份 fixture | `spec/mcp/protocol/fixtures_spec.cr` |
+| M8.6-WP1 | #653 | 命令注册表、统一入口与判定（elevated / 吃参 / 只读、引用剥离） | `src/platform/cli/command_registry.cr`、`spec/platform/cli/command_dispatch_spec.cr` |
+| M8.6-WP2 | #654 | `/status` 只读聚合与归档会话放行 | `spec/platform/cli/command_dispatch_spec.cr`、`command_registry_spec.cr` |
+| M8.6-WP3 | #655 | `commands:` 配置、白名单与聊天内 `/approve` `/deny` | `spec/platform/config/command_config_spec.cr` |
+| M8.6-WP4 | #656 | `/new` 封段与 email 引用剥离 | `spec/platform/cli/command_e2e_spec.cr`、`06-session-memory.md` §6.3.2 |
+
+## 期级条件与 v0.6.0 判定（2026-12-12）
+
+期级验收条目取自 `spec/14-roadmap.md` §M8 与 `plan/wbs/m8-channels.md` 期门禁，逐条对账如下。
+
+| # | 期级条目 | 判定 | 证据 / 缺口 |
+| --- | --- | --- | --- |
+| 1 | 同渠道 N 账号互不串扰（WeCom/Lark/Slack 各两账号） | 部分通过 | 有：`spec/channels/lark_spec.cr`、`slack_socket_mode_spec.cr` 各含两账号隔离例；缺：WeCom 两账号隔离例与三渠道真机互不串扰 |
+| 2 | 长连接三形态跑通、不新增公网 IP 依赖 | **待裁决**（未通过） | 有：三形态代码与 mock WSS spec；缺：真机（#21/#22/E.1#13 凭据未提供）与降级裁决 |
+| 3 | TokenProvider 抽象未破坏 | 通过 | `src/channels/common/token_provider.cr` + spec，全量绿 |
+| 4 | 配置热更新覆盖新渠道 | 通过（spec 级） | `spec/platform/cli/messenger_wiring_spec.cr` 改形态 / 改凭据 / 删账号三例 |
+| 5 | email IDLE 五要素 | 部分通过 | 有：代码与 `email_idle_spec` / `email_backoff_spec`；缺：真机长稳 |
+| 6 | MCP 双向（tools/resources/prompts、OAuth2.1、进程树、热更新、三平台） | 部分通过 | 有：M8.3-WP2…WP9 九段；缺：HTTP 路由挂 gateway 监听器（现为独立 `sebas mcp serve`）、官方 Python/TS client 实连（E.1#15） |
+| 7 | 命令执行（默认关闭、双闸、超时杀树、64 KiB 截断） | 通过 | M8.4-WP1…WP4；`DEFAULT_OUTPUT_BYTES = 65_536`、hardline 先于 Approvals |
+| 8 | 进程面板（三类来源一致、无 token 拒绝、terminate L3、TUI 分区） | 通过（假 provider） | M8.5-WP1…WP6；真实 OS 生产者与 Windows Job 句柄见「未实测」 |
+| 9 | 斜杠命令四类 e2e | 部分通过 | M8.6-WP5 四条 e2e + 负例；真实 TUI 适配器 / IMAP / 30s deny 未观测 |
+| 10 | 三平台 | 通过 | CI run 48945823118：spec×3 与 release build×3 全 success |
+| 11 | 文档 / CHANGELOG / 版本号 | 部分通过 | docs FAIL=0；`shard.yml` 与 `src/version.cr` 均 0.6.0；**CHANGELOG 仍 `[Unreleased]`，发版 PR 转正** |
+
+### 长连接降级裁决（待 Maintainer）
+
+按 `m8-channels.md` 降级例外三条附带条件，需裁定：
+
+> M8.1-WP3 企微 AIBot、M8.1-WP4 飞书 WS、M8.1-WP5 Slack Socket Mode 本期只有 mock/spec 证据、无真机
+>（依赖 #21、#22、E.1#13），是否按降级例外裁定「本期以回调 / 未验证收口」？
+
+三条件当前状态：① 裁决记录写入本文件——待补；② 计入「长连接未实现」显式未验证项——本段与「未实测」已列；
+③ v0.6.0 release notes 注明该渠道形态——发版时补。三条齐备后方可计入通过。
+
+### 判定
+
+- **质量面**：format / spec / ameba / docs / release 四条 + 三平台 CI 全绿，无代码阻断。
+- **门禁面**：期级 11 条中 5 条通过、4 条部分、1 条待裁决（长连接）、1 条随发版 PR 完成（CHANGELOG）。
+- **结论**：**暂不进入 v0.6.0 发版流程**。解除顺序：长连接裁决（或真机证据）→ CHANGELOG 转
+  `[0.6.0] - 日期` 并开新 Unreleased → 本段回填裁决结论 → 终验复跑。
 
 ## M8.3-WP2 协议核心验收（#463）
 
 契约：`docs/design/proposals/mcp-protocol-support.md` §4/§5；实现注见同文 §4.3。
 
-| 验收项 | 证据（spec/mcp/protocol/） | 结果 |
+| 验收项 | 证据（`spec/mcp/protocol/`） | 结果 |
 | --- | --- | --- |
-| 严格 JSON-RPC 2.0 帧：字段闭集、`jsonrpc` 版本、id 类型、请求/通知/响应互斥 | `jsonrpc_spec.cr` | 6 例通过 |
+| 严格 JSON-RPC 2.0 帧：字段闭集、`jsonrpc` 版本、id 类型、请求/通知/响应互斥 | `jsonrpc_spec.cr`（6 例） | 通过 |
 | 单帧 1 MiB / 单连接 16 MiB 上限，超限即 `limit_exceeded` | `jsonrpc_spec.cr` | 通过 |
-| 受限 schema 子集：必需字段、闭合对象、enum、数值/长度/pattern 边界 | `schema_spec.cr` | 5 例通过 |
-| 未知关键字、未知类型 fail-closed 拒绝（不静默忽略） | `schema_spec.cr` | 通过 |
-| 工具/资源/模板/提示词列表类型与名称校验 | `types_spec.cr` | 6 例通过 |
-| 内容块：非文本只给 MIME 与字节摘要，不泄漏 base64 | `types_spec.cr` | 通过 |
+| 受限 schema 子集：必需字段、闭合对象、enum、数值/长度/pattern 边界；未知关键字 fail-closed | `schema_spec.cr`（5 例） | 通过 |
+| 工具/资源/模板/提示词类型与名称校验；内容块非文本只给 MIME 与字节摘要 | `types_spec.cr`（6 例） | 通过 |
 | 列表信封 `ttlMs/cacheScope` 仅新版本接受 | `types_spec.cr`、`fixtures_spec.cr` | 通过 |
-| 三版本协商：服务端选版、客户端交集取最新、未知版本结构化错误 | `negotiation_spec.cr` | 5 例通过 |
-| WP1 的 18 份 fixture 逐份过帧解析与 initialize 版本校验 | `fixtures_spec.cr` | 5 例通过 |
+| 三版本协商；WP1 的 18 份 fixture 逐份过帧与 initialize 校验 | `negotiation_spec.cr`（5 例）、`fixtures_spec.cr`（5 例） | 通过 |
 
-- **判别力验证**：临时删除「旧版本出现 ttlMs/cacheScope 即拒绝」的守卫，
-  `types_spec.cr` 与 `fixtures_spec.cr` 各有 1 例立刻失败；恢复后 35 例全绿——用例确实咬住该行为。
-- 全量 `crystal spec`：1730 examples / 0 failures / 0 errors / 11 pending（2:36）。
+- 判别力：临时删「旧版本出现 ttlMs/cacheScope 即拒绝」守卫，`types_spec` 与 `fixtures_spec` 各 1 例立刻失败；
+  恢复后 35 例全绿。
 
 ## M8.3-WP3 stdio Client 与进程生命周期验收（#464）
 
-契约：`docs/design/proposals/mcp-protocol-support.md` §7.1/§7.2；实现注见 §7.2。
+契约：`docs/design/proposals/mcp-protocol-support.md` §7.1/§7.2。证据：`spec/mcp/stdio_client_spec.cr` 5 例。
 
-| 验收项 | 证据（spec/mcp/stdio_client_spec.cr） | 结果 |
-| --- | --- | --- |
-| 常驻子进程 spawn → 握手 → 发现 → `tools/call` → stop 后进程退出 | 「完成握手、发现并调用工具」 | 通过 |
-| stdout 非协议行即销毁连接并降级 | 「stdout 出现非协议行即销毁连接并降级」 | 通过 |
-| 停止时回收 server 派生的孙进程（5s 内消失） | 「停止时回收 server 派生的孙进程」 | 通过 |
-| 进程退出后重连并重新发现能力（不复用旧快照） | 「进程退出后重连并重新发现能力」 | 通过 |
-| 空闲超时回收连接 | 「空闲超时回收连接」 | 通过 |
+| 验收项 | 结果 |
+| --- | --- |
+| spawn → 握手 → 发现 → `tools/call` → stop 后进程退出 | 通过 |
+| stdout 非协议行即销毁连接并降级 | 通过 |
+| 停止时回收 server 派生的孙进程（5s 内消失） | 通过 |
+| 进程退出后重连并重新发现能力（不复用旧快照）、空闲超时回收 | 通过 |
 
-- 假 server 由 `spec/support/mcp_fake_server.cr` 在用例内编译（`crystal build`），三平台同一份源码。
-- 5 例在 `crystal spec spec/mcp/stdio_client_spec.cr` 下全绿；全量 `crystal spec` 1735 例 0 failures。
+- 假 server 由 `spec/support/mcp_fake_server.cr` 用例内编译，三平台同一份源码；全量 `crystal spec` 绿。
 
-## M8.3-WP4 Streamable HTTP 验收（#465）
+## M8.3-WP4/WP5 传输与鉴权验收（#465/#466）
 
-契约：`docs/design/proposals/mcp-protocol-support.md` §7.3；实现注见 §7.3。
-
-| 验收项 | 证据（spec/mcp/streamable_http_spec.cr） | 结果 |
-| --- | --- | --- |
-| 现代无状态请求带 `MCP-Protocol-Version` / `Mcp-Method` 头 | 「现代无状态请求带 MCP 版本与 Mcp-Method 头」 | 通过 |
-| SSE 响应按事件解析（2 事件） | 「SSE 响应按事件解析」 | 通过 |
-| 401 直接上抛、不回退无鉴权重试 | 「401 直接上抛，不回退无鉴权重试」 | 通过 |
-| 429 仅只读调用有界重试（2 次），写调用直接失败 | 「429 仅只读调用有界重试，写调用直接失败」 | 通过 |
-| 私网/回环目标被拒 | 「私网/回环目标被拒」 | 通过 |
-| 重定向被拒 | 「重定向被拒」 | 通过 |
-| 超大响应被拒（> 4 MiB） | 「超大响应被拒」 | 通过 |
-| Client 骨架：发现目录 + `tools/call` | 「发现目录并调用工具（无状态 POST）」 | 通过 |
-
-- mock server 为进程内 `HTTP::Server`（`bind_tcp 127.0.0.1:0`），同一份 spec 三平台可跑。
-- 9 例在 `crystal spec spec/mcp/streamable_http_spec.cr` 下全绿；`allow_private` 仅测试显式打开。
-
-## M8.3-WP5 OAuth 2.1 与 token_ref 验收（#466）
-
-契约：`docs/design/proposals/mcp-protocol-support.md` §10.1；实现注见 §10.1 末条。
-
-| 验收项 | 证据（spec/mcp/auth_spec.cr） | 结果 |
-| --- | --- | --- |
-| protected resource metadata 的 resource 与端点不符即拒绝 | 「resource 与端点不符时拒绝」 | 通过 |
-| 授权服务器未声明 S256、非 https 端点拒绝 | 「授权服务器未声明 S256 时拒绝」「非 https 授权端点拒绝（环回除外）」 | 通过 |
-| PKCE challenge = S256(verifier) | 「challenge 是 verifier 的 S256 base64url」 | 通过 |
-| state 一次性且绑定 client/resource | 「state 一次性消费」「state 与 client/resource 不匹配时拒绝」 | 通过 |
-| 回调只允许环回 http，`iss` 必须与授权服务器一致 | 「只接受环回 http 地址」「iss 必须与授权服务器一致」 | 通过 |
-| token 不跨 AS / 资源复用 | 「ref 不透明且绑定 issuer/resource」「跨 AS / 资源保存或读回都拒绝」 | 通过 |
-| 秘密不出现在 inspect/错误消息 | 「inspect 不包含令牌」「刷新失败 fail-closed 且错误不泄漏令牌」 | 通过 |
-| 刷新失败 fail-closed（删除坏令牌，不拿旧令牌重试） | 「刷新失败时删除坏令牌（不拿旧令牌重试）」 | 通过 |
-| vault 适配器按 ref 往返读写 | 「vault 适配器按 ref 往返读写」 | 通过 |
-
-- 18 例在 `crystal spec spec/mcp/auth_spec.cr` 下全绿；vault 适配用 `EncryptedFileVault` + 临时目录，fake 令牌端点不触网。
-
-## M8.3-WP6 工具桥接与治理验收（#467）
-
-契约：`docs/design/proposals/mcp-protocol-support.md` §8；实现注见 §8.1 首条。
-
-| 验收项 | 证据（spec/mcp/bridge_spec.cr） | 结果 |
-| --- | --- | --- |
-| 默认 Effectful/High/NetWrite | 「默认元数据 Effectful/High/NetWrite，描述标记不可信」 | 通过 |
-| L3 不可逆未批拒绝（Executor 接线） | 「L3 不可逆工具未批拒绝（Executor 接线）」 | 通过 |
-| 输出截断并标记 | 「结果映射：文本 + 结构化 JSON + 非文本摘要 + 截断 + isError」 | 通过 |
-| 工具描述标记不可信 | 同「默认元数据」用例 `description.should contain("不可信数据")` | 通过 |
-| 命名冲突直接拒绝 | 「重名注册直接拒绝，不覆盖、不加后缀」 | 通过 |
-| 远端提示不降级、宿主覆盖才可降级 | 「远端提示不能降级；只有宿主显式覆盖才可降为 Safe/ReadOnly」「destructive 提示把宿主降级顶回 NetWrite」 | 通过 |
-| schema 预校验先于远端调用 | 「schema 预校验失败不调用远端」 | 通过 |
-| 白名单与 fork 衰减生效 | 「白名单裁剪只保留放行项（fork 衰减同一口径）」 | 通过 |
-
-- 9 例在 `crystal spec spec/mcp/bridge_spec.cr` 下全绿；调用端口是 `Proc`，spec 用 lambda，不触网。
-
-## M8.3-WP7 Resources 与 Prompts 验收（#468）
-
-契约：`docs/design/proposals/mcp-protocol-support.md` §8.4；实现注见 §8.4 末句。
-
-| 验收项 | 证据（spec/mcp/resource_prompt_spec.cr） | 结果 |
-| --- | --- | --- |
-| 具体 URI 与模板展开 URI 均可读 | 「具体 URI 与模板展开 URI 都可解析」 | 通过 |
-| 未知 URI 拒绝 | 「未知 URI 拒绝，模板不匹配也拒绝」 | 通过 |
-| session/account scope 检查 | 「scope 拒绝：越权 URI 即使存在也不可读」 | 通过 |
-| 字节上限约束 | 「读取受字节上限约束：超限拒绝、未超限放行」 | 通过 |
-| resource.list / resource.read 工具 | 「resource.list 输出清单并标记不可信」「resource.read 成功带不可信标记，未知 URI 报错」 | 通过 |
-| prompt.list / prompt.get，内容不扩大权限 | 「prompt.list 列出名称与参数」「prompt.get 只返回模板内容、明确不执行；未知 prompt 报错」 | 通过 |
-
-- 9 例在 `crystal spec spec/mcp/resource_prompt_spec.cr` 下全绿；读取端口是 `Proc`，spec 不触网。
-- 四工具命名 `mcp.<server>.resource.list|read`、`mcp.<server>.prompt.list|get`，由 `Naming.generic` 校验点分层。
-
-## M8.3-WP8 MCP Server Facade 验收（#469）
-
-契约：`docs/design/proposals/mcp-protocol-support.md` §9；实现注见 §9.1 末句。
-
-| 验收项 | 证据（spec/mcp/server_spec.cr） | 结果 |
-| --- | --- | --- |
-| 未授权 principal 拒绝 | 「TokenAuth 接受 Bearer、拒绝未知与缺失」「无凭据 401…」 | 通过 |
-| tools/list 按白名单过滤 | 「tools/list 只暴露 principal 白名单内工具」 | 通过 |
-| 外部调用经 Executor | 「tools/call 经 executor 执行并返回 content」；生产路径 = IPC `mcp.tools.call` → gateway `Tools::Executor` | 通过（spec 用注入端口；gateway 侧为真实 Executor） |
-| 不直接打开 SQLite | `Facade` 构造器无 Store 参数；`sebas mcp serve` 只持 IPC client | 通过（结构约束） |
-| resources/prompts provider | 「resources/read 未知资源 -32002，已知资源返回正文」「prompts/get 只返回模板内容并标注不执行」 | 通过 |
-| IPC 薄桥 | 「握手后把 tools/call 转给 gateway 并取回结果」（真 TCP 假 gateway） | 通过 |
-
-- 9 例在 `crystal spec spec/mcp/server_spec.cr` 下全绿。
-- 未实测：官方 Python/TypeScript client 互操作（本机无外部 client 运行时）；HTTP 路由未挂到 gateway 监听器（当前由 `sebas mcp serve` 独立监听，契约 §9.1 的「复用 gateway 监听器」待接线）。
-
-## M8.3-WP9 硬化与三平台验收（#470）
-
-契约：`docs/design/proposals/mcp-protocol-support.md` §11–§15；实现注见 §15.3 末条。
+契约：`docs/design/proposals/mcp-protocol-support.md` §7.3（HTTP）、§10.1（OAuth 2.1）。
 
 | 验收项 | 证据 | 结果 |
 | --- | --- | --- |
-| Server 侧互操作（2025-06-18/2025-11-25 帧形状） | `spec/mcp/interop_spec.cr` 7 例：initialize 版本/能力/serverInfo、tools/list schema、tools/call content+isError+`_meta.eventId`、resources read model、prompts/get 不执行、错误码、HTTP 401/200 | 通过 |
-| 三平台 spec | PR #703（M8.3-WP8）与 #704 的 CI：ubuntu/windows/macOS 全绿 | 通过 |
-| 秘密不泄露 | `TokenAuth` 只保存 SHA-256 摘要；principal JSON 只含 token→principal 映射；日志不打 token；`inspect` 不输出令牌 | 通过 |
-| 示例配置与用户文档 | `examples/mcp/`（principals、catalog、README） | 通过 |
-| 热更新 generation、drain、指标、管理命令 | 未实现（本包未落地运行时；`#470` 范围注记） | 未实测 |
-| Windows Job Object 孙进程回收 | 由 M8.3-WP3 `spec/mcp/transport_spec.cr` 覆盖（#464 起） | 通过 |
-| 官方 Python/TypeScript client 实连 | 本地无 SDK 与测试 server，未执行 | 未实测 |
+| 现代无状态请求带 `MCP-Protocol-Version` / `Mcp-Method` 头；SSE 按事件解析 | `spec/mcp/streamable_http_spec.cr` | 通过 |
+| 401 直接上抛；429 仅只读有界重试（2 次），写调用失败；私网/回环/重定向/超大响应拒绝 | 同上（9 例） | 通过 |
+| Client 骨架：发现目录 + `tools/call`（无状态 POST） | 同上 | 通过 |
+| resource 与端点不符拒绝；非 S256、非 https 授权端点拒绝（环回除外）；PKCE = S256 | `spec/mcp/auth_spec.cr` | 通过 |
+| state 一次性且绑定 client/resource；回调只允许环回 http；`iss` 一致 | 同上 | 通过 |
+| token 不跨 AS / 资源复用；秘密不进 inspect/错误；刷新失败 fail-closed；vault 按 ref 往返 | 同上（18 例） | 通过 |
 
-失败矩阵：契约 §13 已列传输/协议/鉴权/资源四类失败；本包只补互操作帧形状与 401/405/404 路径，未新增矩阵行。
+- HTTP mock 为进程内 `HTTP::Server`（`bind_tcp 127.0.0.1:0`）；auth 用 `EncryptedFileVault` + 临时目录，fake 端点不触网。
+
+## M8.3-WP6 工具桥接与治理验收（#467）
+
+契约：`docs/design/proposals/mcp-protocol-support.md` §8。证据：`spec/mcp/bridge_spec.cr` 9 例。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 默认 Effectful/High/NetWrite，描述标记不可信 | 通过 |
+| L3 不可逆未批拒绝（Executor 接线）；schema 预校验先于远端调用 | 通过 |
+| 输出截断并标记；非文本给摘要 | 通过 |
+| 命名冲突直接拒绝（不覆盖、不加后缀） | 通过 |
+| 远端提示不降级，宿主显式覆盖才可降为 Safe/ReadOnly；destructive 提示把降级顶回 NetWrite | 通过 |
+| 白名单裁剪只保留放行项（fork 衰减同一口径） | 通过 |
+
+## M8.3-WP7 Resources 与 Prompts 验收（#468）
+
+契约：§8.4。证据：`spec/mcp/resource_prompt_spec.cr` 9 例。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 具体 URI 与模板展开 URI 均可读；未知 URI/不匹配模板拒绝；scope 越权拒绝 | 通过 |
+| 读取受字节上限约束（超限拒绝、未超限放行） | 通过 |
+| `resource.list/read`、`prompt.list/get` 四工具：不可信标记、模板不执行、未知报错 | 通过 |
+
+- 命名 `mcp.<server>.resource.list|read`、`mcp.<server>.prompt.list|get`，由 `Naming.generic` 分层校验。
+
+## M8.3-WP8 MCP Server Facade 验收（#469）
+
+契约：§9。证据：`spec/mcp/server_spec.cr` 9 例。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 未授权 principal 拒绝（Bearer 未知/缺失 → 401） | 通过 |
+| `tools/list` 按 principal 白名单过滤；`tools/call` 经 Executor（生产路径 IPC `mcp.tools.call` → gateway Executor） | 通过（spec 注入端口；gateway 侧为真实 Executor） |
+| 不直接打开 SQLite（Facade 无 Store 参数，`sebas mcp serve` 只持 IPC client） | 通过（结构约束） |
+| resources/prompts provider 与 IPC 薄桥（真 TCP 假 gateway） | 通过 |
+
+- 未实测：官方 Python/TypeScript client 互操作；HTTP 路由未挂 gateway 监听器（现为 `sebas mcp serve` 独立监听，
+  契约 §9.1「复用 gateway 监听器」待接线）。
+
+## M8.3-WP9 硬化与三平台验收（#470）
+
+契约：§11–§15。证据：`spec/mcp/interop_spec.cr` 7 例、CI。
+
+| 验收项 | 结果 |
+| --- | --- |
+| Server 侧互操作（2025-06-18 / 2025-11-25 帧形状） | 通过 |
+| 秘密不泄露（TokenAuth 只存 SHA-256；日志与 inspect 不打 token） | 通过 |
+| 示例配置与用户文档（`examples/mcp/`） | 通过 |
+| 三平台 spec（PR #703/#704 CI） | 通过 |
+| 热更新 generation / drain / 指标 / 管理命令 | 未实测（本包未落地运行时） |
+| 官方 Python/TypeScript client 实连 | 未实测（本地无 SDK 与测试 server） |
 
 ## M8.4-WP1 配置面与 hardline 双闸验收（#496）
 
 | 条目 | 证据 | 结果 |
 | --- | --- | --- |
 | `command:` 块缺省关闭（含 `shell.enabled`）、`approval.mode` 缺省 `manual` | `spec/platform/config/command_config_spec.cr` | 通过 |
-| 非法 `approval.mode`（含 `deny`）、`shell.kind`、超时上限、并发、输出字节加载期拒绝 | 同上 | 通过 |
-| `rm -rf ./build` 放行、`rm -rf .` 与 `rm -rf /` 拒绝 | `spec/orchestration/command_rules_spec.cr` | 通过 |
-| flag 乱序与等价写法（`-fr`、`--recursive --force`）同样命中 | 同上 | 通过 |
-| 引号不闭合、尾随转义、空 token 序列 fail-closed | 同上 | 通过 |
-| 未知选项 fail-closed | 同上 | 通过 |
-
-本包不启动进程、不改 `Approvals::Center` 既有规则链；`CommandRules` 为后续 WP2 执行器的前置判定。全量 `crystal spec`、`crystal tool format --check`、`ameba` 结果见 PR 门禁记录。
+| 非法 `approval.mode`/`shell.kind`/超时上限/并发/输出字节加载期拒绝 | 同上 | 通过 |
+| `rm -rf ./build` 放行、`rm -rf .` 与 `rm -rf /` 拒绝；`-fr`、`--recursive --force` 等价命中 | `spec/orchestration/command_rules_spec.cr` | 通过 |
+| 引号不闭合、尾随转义、空 token、未知选项 fail-closed | 同上 | 通过 |
 
 ## M8.4-WP2 命令执行器与进程治理验收（#497）
 
 | 条目 | 证据 | 结果 |
 | --- | --- | --- |
-| argv 形态不经 shell、退出码非零当正常结果 | `spec/tools/command_runner_spec.cr`（argv/stdout/stderr/退出码） | 通过 |
-| 可执行文件缺失转 `spawn_error` 而非异常 | 同上 | 通过 |
+| argv 形态不经 shell、退出码非零当正常结果；可执行缺失转 `spawn_error` | `spec/tools/command_runner_spec.cr` | 通过 |
 | 输出超限截断并置 `truncated`（stdout/stderr 各 64 KiB） | 同上 | 通过 |
-| 到点先杀树再 terminate，标记 `timed_out` | 同上（POSIX 用唯一标记断言孙进程回收） | 通过 |
+| 到点先杀树再 terminate，标记 `timed_out`（POSIX 用唯一标记断言孙进程回收） | 同上 | 通过 |
 | cwd 三层校验：上跳/绝对/盘符拒绝、root 内子目录放行、symlink 逃逸拒绝 | 同上 | 通过 |
-| stdin 默认关闭，读输入的脚本不挂死 | 同上（POSIX-only，Windows 同一 `Close` 路径） | 通过 |
-| `command.enabled=false` 不注册、shell 未开拒绝 shell 形态、白名单外可执行拒绝 | `spec/tools/command_tool_spec.cr` | 通过 |
+| stdin 默认关闭；`command.enabled=false` 不注册、shell 未开拒绝、白名单外拒绝 | 同上、`spec/tools/command_tool_spec.cr` | 通过 |
 | 主对话 turn 结束把 ledger 写回 task.effects | `src/agents/runtime.cr`（`persist_turn_effects`） | 通过（全量 spec） |
 
-本包**未实现**：Windows 内存上限与 CPU 秒数（Job Object 只承载回收，契约 §7 允许首版不做）；
-stdin 有界支持；`setpriv` 降权（本机无该二进制，未启用即 fail-closed 路径不存在）。
+- 未实现：Windows 内存上限与 CPU 秒数（Job Object 只承载回收）；stdin 有界；`setpriv` 降权。
 
 ## M8.4-WP3 审批接线与工具面装配验收（#498）
 
 | 条目 | 证据 | 结果 |
 | --- | --- | --- |
 | L3 声明：`Irreversible` + `High` + `Effectful`，`reuses_approval_memo?` 为 false | `spec/tools/command_approval_spec.cr` | 通过 |
-| 规则闸先于审批：hardline 命中直接拒，`approvals.pending` 为空 | 同上（`mode: "off"` 下仍拒） | 通过 |
-| 无人值守直接 deny，不进 pending | 同上 | 通过 |
-| 同一命令两次调用各需一次人工批准（无 memo 免询问） | 同上 | 通过 |
-| 摘要含 `mode/cwd/command`，超 512 字符带「仅可拒绝」标记 | 同上 | 通过 |
-| 展示不全可拒绝但不可批准：中心侧 approve 返回 false、pending 保留，deny 生效 | `spec/orchestration/approvals_spec.cr`（deny-only 两例） | 通过 |
-| 管理面序列化带 `deny_only`，TUI 收起批准入口（`y` 与点击批准位均无效） | `spec/admin/tui/widget_spec.cr` | 通过 |
-| 默认关闭时工具不可见；全局开但 agent 未放行被移除；`*` 才可见 | `spec/tools/command_registry_spec.cr` | 通过 |
-| reception `READ_ONLY_TOOLS` 与 fork `DEFAULT_READ_ONLY` 不含 `command.exec` | 同上（负例） | 通过 |
-| 热更新：配置快照变化后下一 turn 生效（在途工具面不重排） | 同上 | 通过 |
+| 规则闸先于审批：hardline 命中直接拒，`approvals.pending` 为空（`mode: "off"` 下仍拒） | 同上 | 通过 |
+| 无人值守直接 deny 不进 pending；同一命令两次调用各需一次批准（无 memo） | 同上 | 通过 |
+| 摘要含 `mode/cwd/command`，超 512 字符带「仅可拒绝」标记；deny-only 时 approve 无效 | 同上、`spec/orchestration/approvals_spec.cr` | 通过 |
+| 管理面序列化带 `deny_only`，TUI 收起批准入口；默认关闭不可见、agent 未放行被移除 | `spec/admin/tui/widget_spec.cr`、`spec/tools/command_registry_spec.cr` | 通过 |
+| reception `READ_ONLY_TOOLS` 与 fork `DEFAULT_READ_ONLY` 不含 `command.exec`；热更新下一 turn 生效 | `spec/tools/command_registry_spec.cr` | 通过 |
 
-装配口径：`Tools::Command.apply_face` 在 `command.enabled` 为真时才注册，且**先注册再
-`restrict_to`**——顺序颠倒会让命令工具绕过 `tools.allow`。`command.exec` 不进
-`Tools.default_registry`，缺省 `tools.allow = ["*"]` 不会把它放开。
+- 装配口径：`Tools::Command.apply_face` 在 `command.enabled` 为真时注册，且**先注册再 `restrict_to`**——
+  顺序颠倒会让命令工具绕过 `tools.allow`；`command.exec` 不进 `Tools.default_registry`。
 
 ## M8.4-WP4 三平台验收与文档回写（#499）
 
-目标：闭合 M8.4，给出可复核的三平台证据，并裁决 `command-execution.md` §12 三项。
-
-### 平台矩阵
-
-| 平台 | 编译 | `spec/tools/command_*` | argv 往返 | shell 往返 | 证据 |
-| --- | --- | --- | --- | --- | --- |
-| ubuntu 24.04（docker `crystallang/crystal:1.22.1`，装 `libsqlite3-dev`） | 通过 | 30 examples / 0 failures（含 POSIX 孙进程回收） | `/bin/echo hi` → ok, exit 0 | `echo 中文-utf8` → 输出正确 | 本机 docker 运行记录（PR #751 评论附命令） |
-| macOS（CI `spec / macos-latest`） | 通过 | 随 CI 全量 spec 通过 | — | — | PR #751 的 `spec / macos-latest` 绿 |
-| Windows 11（中文区域，本机） | 通过 | 41 examples / 0 failures（runner/tool/e2e/approval/config/rules） | `cmd.exe /c echo hi` → ok, exit 0 | `echo 中文-utf8` → 输出正确（`chcp 65001` 生效） | 本机运行记录 |
-
-### 命令路径证据
-
-| 条目 | 证据 | 结果 |
-| --- | --- | --- |
-| argv 成功路径 | 三平台探针 + `command_e2e_spec.cr`「argv 形态执行」 | 通过 |
-| shell 成功路径（`kind: auto`） | 三平台探针 + spec「shell 形态执行」 | 通过 |
-| hardline 拒绝：`rm -rf .` | 探针输出 `command denied: hardline：rm -r -f 作用于危险目标 .`；spec 同上 | 通过 |
-| 对照放行：`rm -rf ./build` | `command_e2e_spec.cr`「shell 形态放行相对目标」，规则闸不判 dangerous | 通过 |
-| 白名单拒绝 | spec「白名单未命中的命令被拒」，错误含 `not allowed` | 通过 |
-| 超时杀树（POSIX） | `command_runner_spec.cr` 孙进程回收 fixture，3s 内无幸存者；探针 `exit_code: 137` + `timed_out` | 通过 |
-| 超时杀树（Windows） | 探针 `ping -n 10 127.0.0.1`，400ms → `exit_code: 1` + `flags: timed_out`；Job Object 级联回收 | 通过 |
-| 并发闸 | spec 单元（1→true/false/release 复用）+ e2e 串联 | 通过 |
-| UTF-8 替换解码 | spec 单元：非法字节 → U+FFFD 且 `valid_encoding?` | 通过 |
-| 状态重载与热更 | `command_config_spec` / `command_registry_spec` | 通过 |
-
-### §12 三项裁决（已回写契约）
-
-1. Windows 默认 shell kind = `cmd.exe`，`kind: auto` 为缺省（POSIX → `/bin/sh -c`）；PowerShell 走显式 `pwsh`/`powershell`。UTF-8 会话前缀 + `CommandRunner.decode` 替换解码。
-2. `max_concurrent` 超限**立即拒绝**（`command_busy: n/m`），不排队、不进入审批；与 `gateway_fork` 的并发闸同口径。
-3. 主对话 ledger **每 turn 新建**、轮内累积、每次工具执行后写回任务 `effects`；下一 turn 换新。
-
-### 用户文档
-
-- `examples/config.example.yaml` 增 `command:`（总开关/双模/白名单/并发/超时）与 `approval:`（manual|smart|off）示例。
-- `README.md`「Configuration」后增「Local command execution」小节：默认关闭、L3 审批、网络不设限（非沙箱）、不支持交互式程序、三平台 shell 差异。
+- 平台矩阵：ubuntu 24.04（docker `crystallang/crystal:1.22.1`）30 examples / 0 failures，argv 与 shell
+  往返通过；macOS 随 CI 全量绿；Windows 11 本机 41 examples / 0 failures（runner/tool/e2e/approval/config/rules），
+  `chcp 65001` 下中文往返正确。
+- 命令路径：argv / shell 成功、`rm -rf .` hardline 拒绝与 `rm -rf ./build` 放行对照、白名单拒绝、
+  超时杀树（POSIX 3s 内无幸存者、Windows Job 级联）、并发闸、UTF-8 替换解码、热更——全部通过。
+- §12 三项裁决已回写契约：Windows 默认 `cmd.exe`（`auto` 缺省，POSIX → `/bin/sh -c`）；`max_concurrent`
+  超限立即拒绝（`command_busy: n/m`）；主对话 ledger 每 turn 新建、轮内累积、每次执行后写回 `effects`。
+- 用户文档：`examples/config.example.yaml` 增 `command:` / `approval:`；README 增「Local command execution」。
 
 ## M8.5-WP1 进程登记表与受控终止验收（#587）
 
-- 契约：`09-admin-protocol.md` §9.2「进程域」——`processes.list` / `processes.terminate` 均要求 token（读也认证的唯一显式例外），`process_id` 字段命名理由，`args_summary` 服务端构造。
-- 实现：`src/platform/process_registry.cr`（id 单调不复用、运行表 + 最近 50 条环、`finish` 幂等、`terminate` 五态、事件不携输出）、`src/admin/ipc/process_commands.cr`、`src/admin/ipc/server.cr` 接线。
-- 证据：`crystal spec spec/platform/process_registry_spec.cr` **9/9**（id 唯一、事件幂等与载荷、真实子进程终止需等登记确认、已死未清 `already_exited`、`wait_seconds: 0` 不谎报、并发一致）；`crystal spec spec/admin/process_admin_spec.cr` **6/6**（无 token 拒绝、形状与 512 截断、unattended deny 不产生 pending、deny/approve 路径、未装配报错）。
-- 审批：`processes.terminate` 走 `Approvals::Center` L3、`reuse_memo: false`；审批卡 `args_summary` 只由服务端从登记表构造，客户端不传命令行。
+- 契约：`09-admin-protocol.md` §9.2 进程域——`processes.list` / `processes.terminate` 均要 token（读也认证的
+  唯一显式例外），`process_id` 命名理由，`args_summary` 服务端构造。
+- 实现：`src/platform/process_registry.cr`（id 单调不复用、运行表 + 最近 50 条环、`finish` 幂等、`terminate`
+  五态、事件不携输出）、`src/admin/ipc/process_commands.cr`、`src/admin/ipc/server.cr` 接线。
+- 证据：`spec/platform/process_registry_spec.cr` 9/9、`spec/admin/process_admin_spec.cr` 6/6（无 token 拒绝、
+  512 截断、unattended deny 不产生 pending、deny/approve、未装配报错）。
+- 审批：`processes.terminate` 走 L3、`reuse_memo: false`；`args_summary` 只由服务端从登记表构造。
 
-## M8.5-WP2 command.exec 来源接入登记表验收（#588）
+## M8.5-WP2/WP3/WP4 三来源接入登记表验收（#588/#589/#590）
 
-- 契约：Proposal #511 §Suggested approach 3（三个来源接入 · `command.exec` 行）。
-- 实现：`src/tools/command/runner.cr`（spawn 后登记、`ensure` 注销、`bytes_out` 累加、终态原因）、
-  `src/tools/command/command_tool.cr`（传 `ProcessRegistry.shared` 与 `session:<key>/account:<id>` 的 `owner_ref`）。
-- 证据：`crystal spec spec/tools/command_runner_registry_spec.cr` **6/6**——字段与 `Render` 渲染同源、
-  运行中 `processes.list` 可见（source/owner_ref/cwd/钳制后 timeout）、正常退出 `exited` 且登记与注销
-  严格配对、watchdog `timeout`、`processes.terminate` 等到退出确认且终态 `terminated`、`bytes_out`
-  在 4 KiB 上限截断后仍继续计数（8 字节输出 ≥ 8）且登记表不含输出、spawn 失败不登记。
-- 回归：`spec/tools/command_runner_spec.cr`、`spec/tools/command_tool_spec.cr`、
-  `spec/platform/process_registry_spec.cr` 与新增 spec 同批 **31/31** 通过。
+| 来源 | 实现 | 证据 |
+| --- | --- | --- |
+| `command.exec` | `src/tools/command/runner.cr` spawn 登记、`ensure` 注销、`bytes_out` 累加、终态原因 | `spec/tools/command_runner_registry_spec.cr` 6/6（运行中可见、注销配对、timeout/terminate、4 KiB 截断后仍计数、spawn 失败不登记） |
+| 插件 runner | `src/plugins/runner.cr` 在 `track_call_root`/Job 指派后登记，`source=plugin:<id>`；`ensure` 按五态写终态 | `spec/plugins/runner_registry_spec.cr` 5/5（正常/超时/崩溃/协议违规/并发独立） |
+| MCP stdio | `src/mcp/client/stdio_client.cr` 连接就绪登记、`stop`/`degrade!`/`reconnect!` 注销，重连新 id | `spec/mcp/stdio_client_spec.cr` 8/8（`activity` idle↔busy、崩溃即注销、重连不复用） |
 
-## M8.5-WP3 插件 runner 来源接入登记表验收（#589）
-
-- 契约：Proposal #511 §Suggested approach 3（三个来源接入 · 插件行）；硬约束 2/3 见 #586。
-- 实现：`src/plugins/runner.cr`（`run_plugin` 在 `track_call_root`/Job 指派后登记，`source` 形如
-  `plugin:<id>`，`command` 为 `spawn_command` 合成后的命令行，`cwd` 取 runner 当前目录，`timeout_ms`
-  取本次调用预算，`owner_ref` 恒 null；`exchange_frames` 读帧循环累加 `bytes_out`，`ensure` 按
-  `terminating/timeout/terminated/exited/crashed` 写终态并注销）、`src/platform/process_registry.cr`
-  （`Finished` 增 `bytes_out`，`process.exited` 事件带 `bytes_out`）。
-- 证据：`crystal spec spec/plugins/runner_registry_spec.cr` **5/5**——正常返回字段可见（source/owner=null/
-  command 含合成程序名）且 `bytes_out > 0`、超时 `timeout`、崩溃 `crashed`、协议违规 `terminated`、
-  并发两调用各自 id 独立且全部终态后表清空。
-- 回归：`spec/plugins/`（139 examples，含 runner 全套）与 `spec/platform/process_registry_spec.cr` 全绿；
-  既有 NDJSON 帧格式零改动。
-- 未实测：Windows Job 句柄只以 `job:0x<addr>` 不透明串登记（未在 Windows 真机跑配对断言，
-  以 CI windows spec 为准）；`owner_ref` 恒 null 是首版口径（`Dispatch` 签名未透传 session）。
-
-## M8.5-WP4 MCP stdio 来源接入登记表验收（#590）
-
-- 契约：Proposal #511 §Suggested approach 3（MCP 行）、§Risks 5（常驻进程展示语义）。
-- 实现：`src/mcp/client/stdio_client.cr` 连接就绪后 `register`（`source=mcp:<command>`、`owner_ref` 恒 null、
-  `cwd` 取 `ServerSpec#chdir`、`timeout_ms` 取调用预算、`pgid_or_job` 取 pid / Windows `job:0x<addr>`）；
-  `stop`、`degrade!`、`reconnect!` 三处注销，重连后新 `id`；`request` 前后维护活动级
-  `idle`/`busy`（并发计数，只有首个在途调用转 `busy`、最后一个结束转 `idle`）。
-- 两维状态：`src/platform/process_registry.cr` 的 `Entry` 增 `activity`（`idle|busy`，登记即 `idle`）
-  与 `set_activity`；进程级 `state` 语义不变。`src/admin/ipc/process_commands.cr` 的
-  `processes.list` 载荷增 `activity`。
-- 证据：`crystal spec spec/mcp/stdio_client_spec.cr` **8/8**——启动后单条登记可见（source/owner=null/
-  command 含 argv/`activity=idle`/`pgid_or_job` 非空）、调用结束回 `idle`、`hang` 在途转 `busy` 且
-  超时后回 `idle`、崩溃后 `degrade!` 即注销（`finished` 含 `terminated`）、重连后新 `id` 且不复用。
-- 回归：`spec/mcp/`、`spec/platform/process_registry_spec.cr`、`spec/admin/process_admin_spec.cr`
-  同批 **119/119** 通过；`idle` 不触发回收（回收仍由 `idle_timeout_ms` 决定）。
-- 未实测：未在 Windows 真机跑 `job:0x<addr>` 配对断言，以 CI windows spec 为准。
+- 两维状态：`Entry.activity`（`idle|busy`，登记即 `idle`）与进程级 `state` 正交；`processes.list` 载荷增 `activity`。
+- 回归：`command_runner_spec`、`command_tool_spec`、`process_registry_spec`、`plugins/`、`mcp/` 同批全绿。
+- 未实测：Windows Job 句柄只以 `job:0x<addr>` 不透明串登记，未在真机跑配对断言（以 CI windows spec 为准）；
+  插件 `owner_ref` 恒 null 是首版口径。
 
 ## M8.5-WP5 TUI 进程面板验收（#591）
 
-- 契约：`09-admin-protocol.md`（进程域 + TUI 进程分区）、`tui-acceptance.md` 第 22–28 条。
-- 实现：`src/admin/tui/process_data.cr`（快照/已完成载荷解析与时长格式化）、
-  `console_state.cr`（进程集合、展开焦点、选中/终止确认状态机）、
-  `widget/process_panel.cr`（折叠计数行 / 展开行 / 主区七项详情 / 窄终端行数配额）、
-  `widget/composer.cr`（左栏底部贴底、主区详情优先、`< 80` 列不出详情）、
-  `app.cr`（`Ctrl-P` 折叠展开、`↑↓`/`Esc`/`t`+`y` 键位、`process.started/exited` 事件、启动与 tick 对账、
-  `processes.terminate` 发包）与 `app_input.cr`（`:process_terminate` 动作）。
-- 键位迁移：`Ctrl-P` 由「分身回上游」改为进程分区开关，分身回上游移至 `Ctrl-U`（`09-admin-protocol.md`、
-  `tui-acceptance.md` 第 19 条同步）。
-- 证据：`crystal spec spec/admin/tui/process_panel_spec.cr` **7/7**（折叠计数与 0 计数、展开六字段与
-  owner=null 占位、详情七项与 ↑↓、窄终端 0/3/6 行配额、事件增量与快照失败保留、终止确认取走 id、
-  三 Tab 不变）；`crystal spec spec/admin/tui` **195/195**。
-- 范围外（如实）：HTTP `/api/v1/processes/*` 镜像未做；不推送输出流、不落库历史（M8.4 §Risks 口径）。
+- 契约：`09-admin-protocol.md` 进程域 + TUI 分区、`tui-acceptance.md` 第 22–28 条。
+- 实现：`src/admin/tui/process_data.cr`、`console_state.cr`（集合/展开焦点/终止确认）、`widget/process_panel.cr`
+  （折叠计数行 / 展开行 / 七项详情 / 窄终端配额）、`widget/composer.cr`（左栏贴底、`< 80` 列不出详情）、
+  `app.cr`（`Ctrl-P`、`↑↓`/`Esc`/`t`+`y`、事件增量、tick 对账、`processes.terminate` 发包）、`app_input.cr`。
+- 键位迁移：`Ctrl-P` 由「分身回上游」改为进程分区开关，分身移至 `Ctrl-U`（两份规格同步）。
+- 证据：`spec/admin/tui/process_panel_spec.cr` 7/7；`spec/admin/tui` 195/195。
+- 范围外：HTTP `/api/v1/processes/*` 镜像未做；不推送输出流、不落库历史。
 
 ## M8.5-WP6 端到端验收与文档回写（#592）
 
-- 契约：`09-admin-protocol.md` §9.2（进程域字段表与认证口径）、`tui-acceptance.md` 第 19–28 条、
-  `command-execution.md` §7（进程与资源边界）、`tui-agent-view.md` §3.2.1（分区层级）。
-- 范围：只做验收与文档回写，不改 `src/`；三平台门禁与 `verify` 以 CI 为准。
-
-### 端到端逐项
-
-| 验收项 | 实测方式 | 结果 |
-| --- | --- | --- |
-| 四类来源同时活跃时 `processes.list` 返回全部、字段一致 | WP1–WP4 各自 spec + 登记表统一载荷单测 | 通过（见下证据行） |
-| `source` 形态：`command.exec` / `plugin:<id>` / `mcp:<argv[0]>` | `spec/tools/command_runner_registry_spec.cr`、`spec/plugins/runner_registry_spec.cr`、`spec/mcp/stdio_client_spec.cr` | 通过 |
-| `owner_ref` 语义：命令有 owner，插件/MCP 恒 null | 同上三份 spec 断言 | 通过 |
-| 无 token 拒绝（`processes.list` 与 `processes.terminate` 均认证） | `spec/admin/process_admin_spec.cr`「hello token」两例 | 通过 |
-| 返回体不含 stdout/stderr 与会话正文 | `spec/admin/process_admin_spec.cr` 载荷键集合断言 | 通过 |
-| `terminate` 走 L3、等退出确认、`already_exited` 可复现 | `spec/admin/process_admin_spec.cr` 三例 + `spec/tools/command_runner_registry_spec.cr` 终态例 | 通过 |
-| `args_summary` 客户端回传被拒（只接受服务端构造） | `spec/admin/process_admin_spec.cr` 回传被拒例 | 通过 |
-| 审批 memo 重放不可绕过（`reuse_memo: false`） | `process_admin_spec` memo 例 | 通过 |
-| 无人值守 deny | `process_admin_spec` unattended 例 | 通过 |
-| TUI 折叠/详情/终止确认/断线对账/窄终端 | `spec/admin/tui/process_panel_spec.cr` 7 例 | 通过 |
-| `src/platform/` 零处引用 sessions 层类型 | `grep -rn "Sessions::\|SessionStore" src/platform/process_registry.cr` | 仅注释命中，0 处引用 |
-| CHANGELOG `[Unreleased]` 含 M8.5 条目且以 `(#<PR号>)` 结尾 | 人工核验（#747/#748/#750/#751/#756） | 通过 |
-
-证据行（本机，Windows 11 / Crystal 1.22.3）：
-
-```
-crystal spec spec/platform/process_registry_spec.cr spec/admin/process_admin_spec.cr \
-  spec/tools/command_runner_registry_spec.cr spec/plugins/runner_registry_spec.cr \
-  spec/mcp/stdio_client_spec.cr spec/admin/tui/process_panel_spec.cr
-→ 41 examples, 0 failures
-```
-
-### 文档回写
-
-- `docs/design/spec/09-admin-protocol.md`：进程域 §9.2（四来源、`activity` 正交、终止五态、认证例外、TUI 分区键位）WP1–WP5 已回写。
-- `docs/design/proposals/tui-agent-view.md` §3.2.1：新增 Processes 分区层级——与 **Agents 同级**，不与 Archived 同级；键位 `Ctrl-P` / `Ctrl-U` 迁移说明。
-- `docs/design/spec/13-module-layout.md`：`src/platform/process_registry.cr` 平台层条目。
-- `docs/design/plan/wbs/m8-processes.md`：M8.5 分册（六包、依赖图、期级验收、风险）；`plan/wbs/README.md` 与 `development-plan.md` M8 链补链接。
-- `docs/design/review/m8-gate.md`：本段。
-- `CHANGELOG.md`：M8.5-WP1–WP5 条目尾注改为对应 PR 号（issue 号保留在条目标题内），不新增条目。
-
-### 范围外（如实）
-
-- 未做 HTTP `/api/v1/processes/*` 镜像；未推送输出流；未落库进程历史（归后续包）。
-- Windows 上 `command.exec` 仍无 Job 句柄（按 pid `TerminateProcess`）；Job Object 树终止只在插件宿主路径。
-- 三平台门禁以本 PR CI 运行结果为准，本机只跑 Windows 片段与文档门禁。
+- 契约：`09-admin-protocol.md` §9.2、`tui-acceptance.md` 第 19–28 条、`command-execution.md` §7、
+  `tui-agent-view.md` §3.2.1；只做验收与文档回写，不改 `src/`。
+- 端到端 12 项全通过（四来源同活跃、`source` 三形态、`owner_ref` 语义、无 token 拒绝、载荷不含输出、
+  `terminate` L3、`args_summary` 回传被拒、memo 重放不可绕过、无人值守 deny、TUI 交互、`src/platform/`
+  零 sessions 引用、CHANGELOG 条目）；本机 6 份 spec 同批 `41 examples, 0 failures`。
+- 文档回写：`09-admin-protocol.md` §9.2、`tui-agent-view.md` §3.2.1、`13-module-layout.md`、
+  `plan/wbs/m8-processes.md`、`plan/wbs/README.md`、`development-plan.md`、本文件、`CHANGELOG.md`。
+- 范围外：HTTP `/api/v1/processes/*`；Windows 上 `command.exec` 无 Job 句柄（按 pid `TerminateProcess`）；
+  三平台门禁以 CI 为准。
 
 ## M8.6-WP5 端到端验收与文档回写（#657）
 
-- 契约：`chat-slash-commands.md` §8/§11、`m8-commandset.md` M8.6-WP5；范围四条 e2e +
-  失败路径负例 + 文档回写，不改 `src/`。
-
-### 端到端逐项
-
-| 验收项 | 实测方式 | 结果 |
-| --- | --- | --- |
-| TUI 活跃 turn 中间 `/stop` 在轮边界生效 | 例 1：模型 delay 800ms 首轮调工具，`turn:tui:a:busy` 落 `stopped`、`provider.calls == 1`、提交 `handled`、命令不进调度面 | 通过 |
-| email 引用块中 `/stop` 不触发 | 例 2：`> /stop` 走聊天（turn `done`）、原文入 transcript、无回执 | 通过 |
-| 未授权 `/approve` 拒绝 | 例 3：空白名单回 `not authorized`、审批 pending、无 memo；白名单命中后生效 | 通过 |
-| 未知命令回执且不写 transcript、不送 LLM | 例 4：`/bogus` 回执精确、无 turn；`/etc/hosts` 照常聊天 | 通过 |
-| 负例：TUI 提交记录缺失/损坏不误触发 | 例 5：无记录丢弃、损坏记录转 `recovery_required`、`provider.calls == 0` | 通过 |
-
-证据（本机 Windows 11 / Crystal 1.22.x）：`command_e2e_spec` 5/5；全量 `crystal spec`
-1925 examples 0 failures；format/ameba/docs 门禁全过；`verify` 以本 PR CI 为准。
-
-### 文档回写
-
-- `06-session-memory.md` §6.3.2（`/new` 封段语义、email 引用剥离、e2e 证据指向）；
-  `09-admin-protocol.md` §9.2（`commands.list` 匿名读）。
-- `m8-gate.md` 本段；`CHANGELOG.md` M8.6-WP5 条目。
-- Proposal §5.4/§4.5（`tui-conversational-console.md`/`session-input-scheduling.md`）由 Scribe 同步。
-
-- 范围外：不新增命令或行为；P1（`/queue`、`/btw`、`/archive confirm`、控制行过滤、TUI 补全）
-  不做；不改既有 spec 断言以下调门槛。
+- 契约：`chat-slash-commands.md` §8/§11、`m8-commandset.md` M8.6-WP5；四条 e2e + 失败路径 + 文档回写，不改 `src/`。
+- 端到端 5 项全通过：TUI 活跃 turn 中间 `/stop` 轮边界生效；email 引用块中 `/stop` 不触发；未授权 `/approve`
+  拒绝且无 memo；未知命令回执不写 transcript 不入 LLM；提交记录缺失/损坏不误触发。
+- 证据：`command_e2e_spec` 5/5；当时全量 `crystal spec` 1925 examples 0 failures；format/ameba/docs 全过。
+- 文档回写：`06-session-memory.md` §6.3.2、`09-admin-protocol.md` §9.2（`commands.list` 匿名读）、本文件、
+  `CHANGELOG.md`；Proposal §5.4/§4.5 由 Scribe 同步。
+- 范围外：不新增命令或行为；P1（`/queue`、`/btw`、`/archive confirm`、控制行过滤、TUI 补全）不做。
 
 ## 未实测（诚实记录）
 
-- **进程域真实生产者已接三个**：`command.exec`（#588）、插件 runner（#589）与 MCP stdio server（#590）；
-  TUI 面板已接（#591）；HTTP `/api/v1/processes/*` 镜像归后续包。
-- **Windows 无 Job 句柄**：`command.exec` 的 `pgid_or_job` 在 Windows 留空，终止按 pid 走
-  `TerminateProcess`；Job Object 承载的树终止仍只在插件宿主路径。
-- **未与真实 HTTP MCP server 互操作**：mock server 覆盖协议与护栏（私网/重定向/超大/429），未对第三方 server 做真机握手与 SSE 长连接。
-- **未接网关与生产装配**：`src/mcp/bridge/` 目前只提供注册入口与 `Proc` 端口，网关侧 `mcp.<server>.*`
-  的真实装配、审批往返、`tools/list` 作用域过滤与 401→刷新→重试链路归后续包；本轮只验证协议层
-  纯函数，resources/prompts 四工具（§8.4）已落地。
-- **未跑 release build / 真机 transport / 真实 AS 互操作**：以 CI verify/release 为准；PKCE/state/刷新用 fake 端点验证。
-- **M8.6-WP5 覆盖边界**：e2e 走真实 Gateway + IPC/bus + SQLite，但未装配 TUI 适配器（TUI 用例经
-  `tui.input` IPC 提交）、未连真实 IMAP（email 用例把已解析正文直接投 bus，MIME 解析不在本包）；
-  未观测 `/approve` 超时 deny 的完整 30s 路径（以既有 `command_approval_spec` 覆盖）。
+- **长连接真机**：企微 AIBot、飞书 WS、Slack Socket Mode 只有 mock/spec 证据；真机依赖 #21、#22、E.1#13，
+  按「长连接降级裁决」待 Maintainer 裁定，未裁定前不计入期级通过。
+- **WeCom 两账号隔离**：spec 尚无对应例，三渠道真机互不串扰未测。
+- **email IDLE 真机长稳**：代码与 spec 覆盖五要素，30 分钟级真机稳定性未测（`15-risks.md` §15.1 已列）。
+- **MCP HTTP 路由未挂 gateway 监听器**：现为 `sebas mcp serve` 独立监听；契约 §9.1 的复用待接线。
+- **MCP 真实互操作**：未与官方 Python/TypeScript client 或第三方 server 做真机握手与 SSE 长连接（E.1#15 未就绪）。
+- **进程域真实生产者**：`command.exec`、插件 runner、MCP stdio 三来源已接，TUI 已接；HTTP
+  `/api/v1/processes/*` 镜像归后续包；Windows `command.exec` 无 Job 句柄（按 pid 终止）。
+- **未接网关与生产装配（MCP 桥）**：`src/mcp/bridge/` 只提供注册入口与 `Proc` 端口，网关侧 `mcp.<server>.*`
+  装配、审批往返、`tools/list` 作用域过滤与 401→刷新→重试链路归后续包；本轮只验证协议层。
+- **release 产物运行**：本机 release 构建通过但未运行；发版时以 tag 触发的 `release.yml` 与裸容器 smoke 为准。
+- **M8.6-WP5 覆盖边界**：e2e 走真实 Gateway + IPC/bus + SQLite，但未装配 TUI 适配器、未连真实 IMAP、
+  未观测 `/approve` 超时 deny 的完整 30s 路径（以 `command_approval_spec` 覆盖）。
