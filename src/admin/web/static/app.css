@@ -95,6 +95,7 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .agent-form-actions { display: flex; gap: 0.4rem; margin-top: 0.2rem; }
 .form-error, .approval-error, .today-error { color: #a02c2c; font-size: 0.8rem; min-height: 1rem; margin: 0.2rem 0 0; }
 .agent-edit { margin-top: 0.2rem; }
+.today-group { margin: 0.6rem 0 0.2rem; font-size: 0.85rem; font-weight: 600; opacity: 0.75; list-style: none; }
 .today-item { display: grid; gap: 0.3rem; margin-bottom: 0.5rem; }
 .today-item .actions { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
 .today-item .actions input[type="text"] { flex: 1 1 8rem; min-width: 6rem; }

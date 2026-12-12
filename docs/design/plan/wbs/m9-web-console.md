@@ -196,6 +196,7 @@ M9.0-WP1 ─┬─> M9.1-WP1 ─┬─> M9.1-WP3
 - `src/admin/web/static/app.js`：写面板纯函数 `AGENT_EDIT_FIELDS`、`modelGroups`
   （provider 分组、无斜杠归「其它」）、`agentPatch`（只收显式改动、`agent_id` 变即拒、
   无改动即拒）、`serverErrorText`（error → message → HTTP 码）、`approvalRequest`、
+  `todaySections`（按 `today.view` 的 current/tasks/inbox 分组，空组不渲染）、
   `todayActions`（终态无动作）；DOM 侧 `agentForm`/`editingAgentId`/`agentDraft`、
   `renderModelOptions` + `syncModelCustom`、`startEditAgent`/`startCreateAgent`/
   `loadTemplates`/`submitAgentForm`（失败只回显原文并保留草稿）、`decideApproval`

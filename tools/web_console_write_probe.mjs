@@ -10,6 +10,7 @@ import {
   modelGroups,
   serverErrorText,
   todayActions,
+  todaySections,
   approvalRequest,
 } from "../src/admin/web/static/app.js";
 
@@ -54,6 +55,21 @@ function check(name, pass, detail = "") {
   check("error 字段优先", serverErrorText(400, { error: "template is required" }) === "template is required");
   check("message 兜底", serverErrorText(500, { message: "boom" }) === "boom");
   check("空体回落到状态码", serverErrorText(502, {}) === "HTTP 502");
+}
+
+// 3.5) today.view 载荷分三组：current / tasks / inbox；空组不渲染。
+{
+  const sections = todaySections({
+    current: [{ id: "a", state: "active" }],
+    tasks: [],
+    inbox: [{ id: "b", state: "dormant" }],
+    projections: [{ commitment_id: "a" }],
+    risks: ["r"],
+  });
+  check("today 三组只保留非空", sections.map((section) => section.key).join(",") === "current,inbox",
+    sections.map((section) => section.key).join(","));
+  check("空载荷无分组", todaySections({}).length === 0);
+  check("非数组字段被忽略", todaySections({ current: "oops" }).length === 0);
 }
 
 // 4) 日终操作与状态映射：终态没有可执行操作。

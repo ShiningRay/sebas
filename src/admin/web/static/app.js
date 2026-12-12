@@ -122,6 +122,17 @@ export function agentPatch(original, form) {
   return Object.keys(patch).length === 0 ? { error: "没有需要保存的改动" } : { patch };
 }
 
+// `today.view` 的载荷按 TodayView 语义分三组：current（今日固定）/ tasks / inbox。
+// 面板只呈现这三组；projections / risks / external_* 留给后续切片，不在本包硬塞。
+export function todaySections(payload) {
+  const pick = (value) => (Array.isArray(value) ? value : []);
+  return [
+    { key: "current", label: "今日固定", items: pick(payload?.current) },
+    { key: "tasks", label: "任务", items: pick(payload?.tasks) },
+    { key: "inbox", label: "收件箱", items: pick(payload?.inbox) },
+  ].filter((section) => section.items.length > 0);
+}
+
 // Today 日终四操作：与 `today.dayend` 接受的 op 集合一致；终态不再给动作。
 export function todayActions(state) {
   const value = String(state ?? "");
@@ -860,40 +871,48 @@ function createPanel(root = globalThis.document) {
 
   function renderToday(payload) {
     todayEl.replaceChildren();
-    const commitments = payload?.commitments ?? payload?.entries ?? [];
-    if (todayMeta) todayMeta.textContent = `${payload?.date ?? "今天"} · ${commitments.length} 条`;
-    if (commitments.length === 0) {
+    const sections = todaySections(payload);
+    const total = sections.reduce((sum, section) => sum + section.items.length, 0);
+    if (todayMeta) {
+      todayMeta.textContent = sections.map((section) => `${section.label} ${section.items.length}`).join(" · ") ||
+        "今天没有待办承诺";
+    }
+    if (total === 0) {
       todayEl.append(el("li", "empty", "今天没有待办承诺"));
       return;
     }
-    for (const item of commitments) {
-      const li = el("li", "today-item");
-      li.dataset.id = String(item.id);
-      li.append(el("strong", null, String(item.outcome ?? item.id)),
-        el("span", "meta", `${item.state ?? ""} · ${item.due_at ?? ""}`));
-      const controls = el("div", "actions");
-      const condition = el("input");
-      condition.type = "text";
-      condition.placeholder = "narrow 条件";
-      condition.dataset.field = "completion_condition";
-      const plannedAt = el("input");
-      plannedAt.type = "datetime-local";
-      plannedAt.dataset.field = "new_planned_at";
-      for (const op of todayActions(item.state)) {
-        const button = el("button", `action-${op}`, TODAY_LABELS[op] ?? op);
-        button.type = "button";
-        button.dataset.action = op;
-        button.addEventListener("click", () => dayEnd(item.id, op, {
-          completion_condition: condition.value.trim(),
-          new_planned_at: plannedAt.value,
-        }, li));
-        controls.append(button);
+    for (const section of sections) {
+      const heading = el("li", "today-group", section.label);
+      todayEl.append(heading);
+      for (const item of section.items) {
+        const li = el("li", "today-item");
+        li.dataset.id = String(item.id);
+        li.append(el("strong", null, String(item.outcome ?? item.id)),
+          el("span", "meta", `${item.state ?? ""} · ${item.due_at ?? ""}`));
+        const controls = el("div", "actions");
+        const condition = el("input");
+        condition.type = "text";
+        condition.placeholder = "narrow 条件";
+        condition.dataset.field = "completion_condition";
+        const plannedAt = el("input");
+        plannedAt.type = "datetime-local";
+        plannedAt.dataset.field = "new_planned_at";
+        for (const op of todayActions(item.state)) {
+          const button = el("button", `action-${op}`, TODAY_LABELS[op] ?? op);
+          button.type = "button";
+          button.dataset.action = op;
+          button.addEventListener("click", () => dayEnd(item.id, op, {
+            completion_condition: condition.value.trim(),
+            new_planned_at: plannedAt.value,
+          }, li));
+          controls.append(button);
+        }
+        const error = el("p", "today-error");
+        error.setAttribute("role", "alert");
+        controls.append(condition, plannedAt);
+        li.append(controls, error);
+        todayEl.append(li);
       }
-      const error = el("p", "today-error");
-      error.setAttribute("role", "alert");
-      controls.append(condition, plannedAt);
-      li.append(controls, error);
-      todayEl.append(li);
     }
   }
 
