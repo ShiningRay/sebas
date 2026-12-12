@@ -287,6 +287,9 @@
   `/api/v1/processes/*` 镜像归后续包；Windows `command.exec` 无 Job 句柄（按 pid 终止）。
 - **未接网关与生产装配（MCP 桥）**：`src/mcp/bridge/` 只提供注册入口与 `Proc` 端口，网关侧 `mcp.<server>.*`
   装配、审批往返、`tools/list` 作用域过滤与 401→刷新→重试链路归后续包；本轮只验证协议层。
-- **release 产物运行**：本机 release 构建通过但未运行；发版时以 tag 触发的 `release.yml` 与裸容器 smoke 为准。
+- **release 产物运行**：本机已跑通——`sebas version` → `sebas 0.6.0 (2e2e006a5bfc)` 退出 0，`--help` 列出
+  `gateway/tui/setup/accounts/plugin/crashwrite`，无配置时 `accounts list` 报
+  `config not found: C:\Users\ShiningRay\.sebas\config.yaml` 且退出 1（fail-closed）。
+  发版仍以 tag 触发的 `release.yml` 与裸容器 smoke 为准。
 - **M8.6-WP5 覆盖边界**：e2e 走真实 Gateway + IPC/bus + SQLite，但未装配 TUI 适配器、未连真实 IMAP、
   未观测 `/approve` 超时 deny 的完整 30s 路径（以 `command_approval_spec` 覆盖）。
