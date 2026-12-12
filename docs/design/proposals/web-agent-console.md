@@ -253,11 +253,13 @@ TUI 不消费该字段，本次不改 `src/admin/tui/` 任何渲染路径；avat
   `paginate` / `windowed` / `fieldState`。
 - 未暴露字段：`agents.list` 条目显式带 `persona: null`、`skills: null`（§4.3），前端按 null
   渲染「未暴露」，不把 null 当空值吞掉。
+- Fork-Join 只呈现一级：`sessions.list` 条目不含父会话键，一级归属按 `agent_id` 分组
+  （同 agent 的 fork 子会话挂到其根会话下），不做递归展开。
 - 分页：`sessions.read` 新增 `limit`（1..1000，非法一律 400，不静默退化全量），返回
   `has_more` 与 `next_cursor`；归档回放不受 `limit` 影响（整份回放是归档的唯一语义）。
 - 实测口径（`tools/web_console_layout_probe.mjs`，Edge 159 / CDP 真排版）：390 / 320 / 280
   三档页面级横向溢出均为 0；追加渲染 200 / 400 / 800 / 1600 条，三次实测落在
-  2.6–5.0 ms（≤800 条）与 10.1–12.8 ms（1600 条）——1600 条已用掉 60–77% 的一帧预算
+  2.6–7.0 ms（≤800 条）与 9.1–12.8 ms（1600 条）——1600 条已用掉 55–77% 的一帧预算
   （16.7 ms），故 `PAGE_SIZE=200`、DOM 窗口上限 `VIRTUAL_THRESHOLD=800`。
 - 只读约束的运行时抽查：夹具里 `deny_only=true` 的审批行只渲染出 `deny` 一个按钮。
 

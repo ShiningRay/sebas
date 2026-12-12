@@ -80,13 +80,15 @@ export function approvalActions(item) {
 
 // 只呈现一级 fork：根会话（非 fork_child）+ 其一级 fork_child；不递归展开，
 // 二级 fork 不出现在本视图（由会话列表承载）。
+// `sessions.list` 的条目不含父会话键（payload 无 fork_id），一级归属只能按
+// agent_id 归组——同一 agent 的 fork 子会话挂到该 agent 的根会话下。
 export function forkBranches(entries) {
   const list = entries ?? [];
   const roots = list.filter((entry) => String(entry.kind ?? "") !== "fork_child");
   const children = list.filter((entry) => String(entry.kind ?? "") === "fork_child");
   return roots.map((root) => ({
     root,
-    branches: children.filter((child) => !child.fork_id || child.fork_id === root.session_key),
+    branches: children.filter((child) => child.agent_id && child.agent_id === root.agent_id),
   }));
 }
 
@@ -259,6 +261,8 @@ function createPanel(root = globalThis.document) {
       group.dataset.partition = id;
       group.append(el("h3", null, `${label}（${items.length}）`));
       if (items.length === 0) group.append(el("p", "empty", "无"));
+      // 分区本身是 <li>，会话行另包一层 <ul>：<li> 不得直接嵌 <li>。
+      const rows = el("ul", "session-rows");
       for (const entry of items) {
         const li = el("li", "session");
         li.dataset.key = entry.session_key ?? entry.key;
@@ -267,8 +271,9 @@ function createPanel(root = globalThis.document) {
         li.setAttribute("aria-selected", String(li.dataset.key === selected));
         li.append(el("span", "key", li.dataset.key), el("span", "meta", [entry.agent_id, entry.kind, entry.status].filter(Boolean).join(" · ")));
         li.addEventListener("click", () => selectSession(li.dataset.key, li.dataset.status));
-        group.append(li);
+        rows.append(li);
       }
+      group.append(rows);
       sessionsEl.append(group);
     }
   }
@@ -300,9 +305,10 @@ function createPanel(root = globalThis.document) {
   // 对账：先拉持久快照，再按 after_cursor 补增量；归档会话拒绝游标，只能整份回放。
   async function reconcileSession(archived, afterCursor = cursor) {
     const params = { session_key: selected };
-    if (afterCursor !== null && afterCursor !== undefined && !archived) {
-      params.after_cursor = afterCursor;
+    if (!archived) {
+      // 首屏与续页统一按 PAGE_SIZE 取一页；归档回放忽略 limit，整份返回。
       params.limit = PAGE_SIZE;
+      if (afterCursor !== null && afterCursor !== undefined) params.after_cursor = afterCursor;
     }
     const { status, payload, } = await api("/api/v1/sessions.read", { params });
     if (status === 400 && String(payload.error ?? "").includes("after_cursor")) {
@@ -320,7 +326,12 @@ function createPanel(root = globalThis.document) {
       entries.push(value);
     }
     renderTranscript(archived);
-    return { ok: true, appended: incoming.length, cursor };
+    // 分页按钮：只有服务端明确 has_more 且游标有效时出现（归档恒隐藏）。
+    const moreButton = byId("load-more");
+    if (moreButton) {
+      moreButton.hidden = archived || String(payload.has_more ?? "") !== "true" || cursor === null;
+    }
+    return { ok: true, appended: incoming.length, cursor, hasMore: String(payload.has_more ?? "") === "true" };
   }
 
   function renderTranscript(archived) {
@@ -400,7 +411,7 @@ function createPanel(root = globalThis.document) {
       return;
     }
     const path = action === "approve" ? "/api/v1/approvals.approve" : "/api/v1/approvals.deny";
-    const { status, payload } = await api(path, { method: "POST", body: { request_id: item.id } });
+    const { status, payload } = await api(path, { method: "POST", body: { id: item.id } });
     if (status !== 200) { setStatus(`审批 ${action} 失败 ${status}`, "error"); return; }
     console.log(`[approvals] ${action} ${item.id} ${JSON.stringify(payload).slice(0, 120)}`);
     await loadApprovals();
