@@ -7,6 +7,13 @@
 ### 15.1 关键依赖未验证（实现前须补研）
 
 1. **企微智能机器人主动发消息 API**：官方接口文档页未逐页核对（渠道笔记未验证 #3）；AIBot 为较新形态，API 有变动风险。
+   **2026-12-12 部分核对（#233）**：握手帧（`aibot_subscribe`：`headers.req_id` + `body.bot_id/secret`）、
+   心跳（30s `ping`，回执 `req_id` 前缀 `ping_*`，连续 2 次无 pong 判死）、推送（`aibot_msg_callback`）、
+   事件（`aibot_event_callback`，`disconnected_event` 为被踢下线）、回复（`aibot_respond_msg`，
+   `headers.req_id` 透传回调原值）、主动发送（`aibot_send_msg`：`body.chatid`）、素材上传
+   （`aibot_upload_media_*`，单文件 ≤512KB、每次 ≤100 个）已按官方 Node SDK 源码逐项核对并落
+   `src/channels/wecom/aibot_longconn.cr`；mock WSS spec 5 例全绿。**真机段（#21）未实测**——
+   主动发送的频控与错误码语义仍需真机确认；多媒体下载与 `from.userid` 加密值转换未实现。
 2. **Gmail IMAP IDLE 不可靠**为社区长期报告（渠道笔记未实测）。**#23 已裁决定线**：Gmail 继续走 IMAP IDLE + 应用专用密码；
    设计的兜底手段（5 分钟轮询 + 假活判定 + 指数退避）**尚未全部实现**——指数退避已补（2026-12-06），
    轮询与假活判定仍在 M8.1-WP6 / #239；补齐前仍要防「IDLE 静默失效、

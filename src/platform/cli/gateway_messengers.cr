@@ -5,8 +5,8 @@
 # `LarkCallbackAdapter` 仅在 spec 里构造。配置能过 Loader 却静默不接线，
 # 比缺引导更危险（用户以为账号已就绪）。本 module 按渠道形态分派：
 #
-#   wecom app-callback   → WecomCallbackAdapter（已落地的回调形态）
-#   wecom aibot-longconn → 无适配器实现（§15.1.1 AIBot 主路待核对）
+#   wecom app-callback   → WecomCallbackAdapter（回调形态）
+#   wecom aibot-longconn → AibotLongconnAdapter（AI Bot WSS 长连接，M8.1-WP3 #233）
 #   lark  webhook        → LarkCallbackAdapter（已落地）
 #   lark  ws-longconn    → 无适配器实现（WS 协议帧待核对）
 #
@@ -14,6 +14,7 @@
 # error 级日志（含"该改成哪种形态"的可操作提示），管理面与 spec 可查。
 # 装配失败按账号隔离——一个账号凭据坏不阻断其它账号与其它渠道。
 require "../../channels/wecom/app_callback"
+require "../../channels/wecom/aibot_longconn"
 require "../../channels/lark/callback"
 
 module Sebas
@@ -91,6 +92,10 @@ module Sebas
         end
 
         private def register_wecom_adapter(account : Config::WecomAccount) : Nil
+          if account.mode == "aibot-longconn"
+            attach_channel_adapter(Channels::Wecom::AibotLongconnAdapter.new(account, @bus, @store))
+            return
+          end
           unless account.mode == "app-callback"
             reject_channel_form("wecom", account.id, account.mode,
               "企微适配器目前只实现 mode: app-callback；mode: #{account.mode} 的" \

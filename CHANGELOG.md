@@ -20,6 +20,14 @@
   `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
   用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
 ### Added
+- **M8.1-WP3 企微 AIBot 长连接主路（#233）**：新增 `src/channels/wecom/aibot_longconn.cr`，
+  按官方 Node SDK 源码核对帧协议后实现：`aibot_subscribe` 认证（`headers.req_id` +
+  `body.bot_id/secret`）、30s 心跳且连续 2 次无回执判死、`aibot_msg_callback` 入总线
+  （会话键含 account 维度）、`aibot_respond_msg` 回复透传回调 `req_id`（5 分钟 TTL，过期
+  退化为 `aibot_send_msg` 主动发送）、errcode 非零转 typed error（`aibot errcode=…`）、
+  断线退避 5s→10s→…→60s 封顶、`disconnected_event` 被踢下线不重连、`msgid` 经 store memo
+  重连不重放；`gateway_messengers.cr` 按 `mode: aibot-longconn` 装配并与 app-callback 按
+  账号互斥。`spec/channels/wecom_aibot_spec.cr` 5 例 + 装配/热更新 4 例。(#233)
 - **M8.1-WP2 企微 app-callback 生产接线（#232）**：入站兼容企微 **XML 密文信封**
   （`<xml><Encrypt>…</Encrypt></xml>`，保留 JSON 形态），验签/解密后仍走既有排重→总线；
   出站实装 `message/send`（`corpid+secret` 经 `TokenProvider` 换 `access_token` 并缓存，
