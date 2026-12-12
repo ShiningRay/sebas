@@ -7,6 +7,11 @@
 
 ### Added
 
+- **管理台写操作与审批决策（M9.1-WP6 #682）**：Agent 元数据编辑只提交显式改动
+  （`display_name`/`model`/`tags`/`persona_file`），`agent_id` 前端拦一次、服务端再拒一次
+  （400 `immutable`）；新建 Agent 走模板向导；审批 approve/deny 需 token，无待决时原文
+  `no pending approval`；Today 日终四操作接 `commitments` 路由，改期/收窄缺参数前端拦截、
+  服务端 400 兜底；写失败保留草稿并回显服务端原文。
 - **管理台对话提交与状态找回（M9.1-WP5 #681）**：composer 仅对 tui 本地会话可用；`tui.input`
   的 200 只显示「已入 bus」，终态以 `tui.submissions.get` 与 `tui.admission` 为准；同键重试
   幂等、同键不同文呈现 `client_submission_conflict`；待决快照存 `sessionStorage`（不含 token），

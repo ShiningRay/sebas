@@ -191,6 +191,28 @@ M9.0-WP1 ─┬─> M9.1-WP1 ─┬─> M9.1-WP3
 - 验证：`spec/admin/web_console_views_spec.cr` 6 例（形状 + 分页 + 资产不变量）。
 - 未做（本包范围外）：对话提交与状态找回（WP5）、写操作（WP6）、浏览器端到端（WP7）。
 
+### M9.1-WP6 写操作与审批决策（#682，2026-12-13）
+
+- `src/admin/web/static/app.js`：写面板纯函数 `AGENT_EDIT_FIELDS`、`modelGroups`
+  （provider 分组、无斜杠归「其它」）、`agentPatch`（只收显式改动、`agent_id` 变即拒、
+  无改动即拒）、`serverErrorText`（error → message → HTTP 码）、`approvalRequest`、
+  `todaySections`（按 `today.view` 的 current/tasks/inbox 分组，空组不渲染）、
+  `todayActions`（终态无动作）；DOM 侧 `agentForm`/`editingAgentId`/`agentDraft`、
+  `renderModelOptions` + `syncModelCustom`、`startEditAgent`/`startCreateAgent`/
+  `loadTemplates`/`submitAgentForm`（失败只回显原文并保留草稿）、`decideApproval`
+  （行内禁用与原文错误）、Today 面板 `loadToday`/`renderToday`/`dayEnd`。
+- `index.html` / `app.css`：`#agent-form` 八字段 + 保存/新建，`#today` 列表与逐条操作、
+  行内条件/改期输入；`.form-error`/`.approval-error`/`.today-error` 统一红字提示。
+- 后端零改动：写语义全部复用 `Service::Commands` 与 `CommitmentAdmin`；`agent_id` 不可改
+  由 `AgentAdmin` 兜底（400 `immutable`），Web 只做前置拦截。
+- 验证：`spec/admin/web_console_write_spec.cr` 7 例（真 Store + 真 AgentAdmin + 真 HTTP
+  往返：`immutable`、`unknown patch field`、`at least one field`、`unknown agent`、
+  `template is required`、无 token 401、无待决 404 `no pending approval`、日终 400/404、
+  只改 `display_name` 时 `changed == ["display_name"]` 且 model/tags 不变、资产不变量）；
+  `tools/web_console_write_probe.mjs` 16/16。
+- 未做（包外）：`agents.delete`、批量导入、模板治理、avatar 写入（Q9 未裁决）、
+  浏览器端到端全链（WP7）。
+
 ### M9.1-WP5 对话提交与状态找回（#681，2026-12-13）
 
 - `src/admin/web/static/app.js`：`SubmissionTracker`（提交/刷新/快照）、`submissionView`

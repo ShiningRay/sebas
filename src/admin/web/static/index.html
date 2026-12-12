@@ -20,6 +20,27 @@
   <section aria-labelledby="agents-title">
     <h2 id="agents-title">Agents</h2>
     <ul id="agents"><li class="empty">尚未加载</li></ul>
+    <form id="agent-form" class="agent-form" autocomplete="off">
+      <h3 id="agent-form-title">编辑 Agent</h3>
+      <label for="agent-id">agent_id</label>
+      <input id="agent-id" name="agent_id" type="text" spellcheck="false" placeholder="小写字母开头的小写短横线标识">
+      <label for="agent-template">模板（仅新建）</label>
+      <select id="agent-template" disabled></select>
+      <label for="agent-display-name">display_name</label>
+      <input id="agent-display-name" name="display_name" type="text">
+      <label for="agent-model">model（按 provider 分组）</label>
+      <select id="agent-model"></select>
+      <input id="agent-model-custom" type="text" placeholder="自定义 model（provider/model）" hidden disabled>
+      <label for="agent-tags">tags（逗号分隔）</label>
+      <input id="agent-tags" name="tags" type="text">
+      <label for="agent-persona-file">persona_file</label>
+      <input id="agent-persona-file" name="persona_file" type="text" placeholder="相对 agents 目录的文件名（新建后设置）" disabled>
+      <div class="agent-form-actions">
+        <button id="agent-save" type="submit">保存</button>
+        <button id="agent-reset" type="button">新建 Agent</button>
+      </div>
+      <p id="agent-form-error" class="form-error" role="alert"></p>
+    </form>
   </section>
   <section aria-labelledby="sessions-title">
     <h2 id="sessions-title">Sessions</h2>
@@ -48,12 +69,18 @@
     <h2 id="approvals-title">Approvals</h2>
     <ul id="approvals"><li class="empty">尚未加载</li></ul>
   </section>
+  <section aria-labelledby="today-title">
+    <h2 id="today-title">Today</h2>
+    <p id="today-meta" class="meta"></p>
+    <ul id="today"><li class="empty">尚未加载</li></ul>
+  </section>
   <section aria-labelledby="events-title">
     <h2 id="events-title">事件</h2>
     <ol id="events" reversed></ol>
   </section>
 </main>
-<p class="foot">只读视图：Agents 的 persona / skills 未暴露时显式标注；归档会话整份回放且拒绝游标；
+<p class="foot">写操作需管理 token：Agent 编辑只更新显式字段，agent_id 不可改；写失败保留草稿并回显服务端原文。
+只读视图：Agents 的 persona / skills 未暴露时显式标注；归档会话整份回放且拒绝游标；
 审批 args_complete 为假时只出现拒绝。</p>
 <script type="module" src="/assets/app.js"></script>
 </body>
