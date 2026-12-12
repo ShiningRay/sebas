@@ -52,6 +52,19 @@ describe "MCP server facade" do
     auth.authenticate("Basic secret").should be_nil
   end
 
+  it "通知（无 id）返回 202 且无响应体" do
+    facade = build_facade([] of String)
+    response = facade.handle(%q({"jsonrpc":"2.0","method":"notifications/initialized"}), build_principal)
+    response.status.should eq 202
+    response.body.should eq ""
+  end
+
+  it "缺 method 的帧仍按 Invalid Request 拒绝" do
+    response = build_facade([] of String).handle(%q({"jsonrpc":"2.0","id":"9"}), build_principal)
+    response.status.should eq 400
+    JSON.parse(response.body)["error"]["code"].as_i.should eq(-32600)
+  end
+
   it "tools/list 只暴露 principal 白名单内工具" do
     facade = build_facade([] of String)
     body = facade.handle(rpc("tools/list"), build_principal(tools: [] of String)).body
