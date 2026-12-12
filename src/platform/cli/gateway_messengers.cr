@@ -16,6 +16,7 @@
 require "../../channels/wecom/app_callback"
 require "../../channels/wecom/aibot_longconn"
 require "../../channels/lark/callback"
+require "../../channels/lark/ws_longconn"
 
 module Sebas
   module Platform
@@ -119,16 +120,35 @@ module Sebas
           reject_channel_form("wecom", account.id, account.mode, "凭据无效：#{error.message}")
         end
 
+        # 飞书两形态（M8.1-WP4 #234）：ws-longconn 主路 + webhook 备选；出站共用
+        # `LarkOutbound`（tenant token + `(account, chat)` 5/s + 230020 退避）。
         private def register_lark_adapter(account : Config::LarkAccount) : Nil
-          unless account.receive == "webhook"
+          domain = Channels::Lark::WsEndpoint.domain_for(account.platform)
+          outbound = build_lark_outbound(account, domain)
+          case account.receive
+          when "ws-longconn"
+            adapter = Channels::Lark::LarkWsAdapter.new(account, @bus, @store, outbound: outbound)
+            attach_channel_adapter(adapter)
+          when "webhook"
+            callback = Channels::Lark::LarkCallbackAdapter.new(account, @bus, @store)
+            callback.with_outbound(outbound) if outbound
+            attach_channel_adapter(callback)
+          else
             reject_channel_form("lark", account.id, account.receive,
-              "飞书适配器目前只实现 receive: webhook；receive: #{account.receive} 的" \
-              "WS 长连接形态待协议帧核对（§5.6）——把账号改成 receive: webhook 后方能绑定")
-            return
+              "飞书适配器支持 receive: ws-longconn | webhook；receive: #{account.receive} " \
+              "未实现——改成 ws-longconn（主路）或 webhook（备选）后方能绑定")
           end
-          attach_channel_adapter(Channels::Lark::LarkCallbackAdapter.new(account, @bus, @store))
         rescue error : ::Exception
           reject_channel_form("lark", account.id, account.receive, "装配失败：#{error.message}")
+        end
+
+        private def build_lark_outbound(account : Config::LarkAccount,
+                                        domain : String) : Channels::Lark::LarkOutbound?
+          app_id = account.credentials["app_id"]?
+          app_secret = account.credentials["app_secret"]?
+          return unless app_id && app_secret
+          provider = Channels::Common::LarkTokenProvider.new(app_id, app_secret, domain)
+          Channels::Lark::LarkOutbound.new(domain, provider)
         end
 
         # Registry（回调路由按 `/cb/<channel>/<account>` 查表）+ 监督体（fiber 与

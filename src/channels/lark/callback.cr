@@ -5,6 +5,7 @@ require "json"
 require "../../platform/bus/bus"
 require "../base"
 require "../common/token_provider"
+require "./outbound"
 
 # 飞书/Lark 渠道（M1-WP5，design.md §5.6；渠道笔记 b1/b2/b4）：
 # webhook 回调形态（完整落地）：challenge 应答 + X-Lark-Signature 验签
@@ -24,6 +25,7 @@ module Sebas
           super("lark", account.id)
           @account = account
           @health = "offline"
+          @outbound = nil.as(LarkOutbound?)
         end
 
         def credential_fingerprint : String
@@ -38,8 +40,15 @@ module Sebas
           @health = "stopped"
         end
 
+        # 出站（M8.1-WP4 #234）：与 WS 形态共用 `LarkOutbound`；未注入即 typed error。
+        def with_outbound(outbound : LarkOutbound) : Nil
+          @outbound = outbound
+        end
+
         def send(peer : String, content : String, idempotency_key : String? = nil) : SendResult
-          SendResult.error("outbound im/v1/messages send lands with M1-WP5 real-account integration")
+          outbound = @outbound
+          return SendResult.error("lark outbound not configured (account=#{@account.id})") if outbound.nil?
+          outbound.send(@account.id, peer, content)
         end
 
         # URL 校验挑战 + 事件接收（3 秒内响应口径：验签+落库+入总线即返回）

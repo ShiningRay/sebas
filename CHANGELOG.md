@@ -28,6 +28,13 @@
   断线退避 5s→10s→…→60s 封顶、`disconnected_event` 被踢下线不重连、`msgid` 经 store memo
   重连不重放；`gateway_messengers.cr` 按 `mode: aibot-longconn` 装配并与 app-callback 按
   账号互斥。`spec/channels/wecom_aibot_spec.cr` 5 例 + 装配/热更新 4 例。(#233)
+- **M8.1-WP4 飞书/Lark 生产接线（#234）**：新增 `src/channels/lark/ws_longconn.cr`（`pbbp2.Frame`
+  编解码、`WsEndpoint.fetch`、WS 适配器：5s→60s 退避、心跳、`event_id` memo 排重先写后投、
+  回执回写）、`src/channels/lark/outbound.cr`（`im/v1/messages` + Bearer tenant token、
+  `(account_id, peer)` 5 次/秒桶、230020/429 退避重试、typed error）；`LarkCallbackAdapter#send`
+  委托同一出站；`gateway_messengers.cr` 的 lark 装配按 `receive` 分 `ws-longconn`/`webhook`，
+  并由 `app_id`/`app_secret` 注入 `LarkTokenProvider`。`spec/channels/lark_ws_spec.cr` 6 例；
+  真机段（#22）未实测，单应用 ≤50 连接计数与平台混用检测未实现。(#234)
 - **M8.1-WP2 企微 app-callback 生产接线（#232）**：入站兼容企微 **XML 密文信封**
   （`<xml><Encrypt>…</Encrypt></xml>`，保留 JSON 形态），验签/解密后仍走既有排重→总线；
   出站实装 `message/send`（`corpid+secret` 经 `TokenProvider` 换 `access_token` 并缓存，
