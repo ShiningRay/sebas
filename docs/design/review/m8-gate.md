@@ -289,7 +289,9 @@
   装配、审批往返、`tools/list` 作用域过滤与 401→刷新→重试链路归后续包；本轮只验证协议层。
 - **release 产物运行**：本机已跑通——`sebas version` → `sebas 0.6.0 (2e2e006a5bfc)` 退出 0，`--help` 列出
   `gateway/tui/setup/accounts/plugin/crashwrite`，无配置时 `accounts list` 报
-  `config not found: C:\Users\ShiningRay\.sebas\config.yaml` 且退出 1（fail-closed）。
-  发版仍以 tag 触发的 `release.yml` 与裸容器 smoke 为准。
+  `config not found: C:\Users\ShiningRay\.sebas\config.yaml` 且退出 1（fail-closed）。Linux 按
+  `release.yml` 口径静态链接（`-Wl,-Bstatic -lsqlite3 -lyaml -lpcre2-8 -lxml2 -Wl,-Bdynamic -lz -llzma -lm`，
+  13,405,856 B）后在裸 `ubuntu:24.04` 容器跑 `./sebas-linux-static version` → `sebas 0.6.0 (91a0c3485138)`
+  exit 0、`--help` 正常。macOS 产物与三平台 tag CI 仍以 `release.yml` 为准（本机无 macOS runner）。
 - **M8.6-WP5 覆盖边界**：e2e 走真实 Gateway + IPC/bus + SQLite，但未装配 TUI 适配器、未连真实 IMAP、
   未观测 `/approve` 超时 deny 的完整 30s 路径（以 `command_approval_spec` 覆盖）。
