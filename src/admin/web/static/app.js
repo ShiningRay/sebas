@@ -78,6 +78,76 @@ export function approvalActions(item) {
   return item && item.deny_only === true ? ["deny"] : ["approve", "deny"];
 }
 
+// 写路径（M9.1-WP6 #682）：编辑补丁只收显式改动字段；`agent_id` 进补丁即拒
+// （后端 `AgentAdmin#update` 同样拒绝，前端只是不生成非法请求）。
+export const AGENT_EDIT_FIELDS = ["display_name", "model", "tags", "persona_file"];
+
+// model 目录按 "provider/model" 的 provider 段分组；无斜杠的归入「其它」。
+export function modelGroups(models) {
+  const groups = new Map();
+  for (const model of models ?? []) {
+    const text = String(model ?? "").trim();
+    if (text === "") continue;
+    const slash = text.indexOf("/");
+    const provider = slash > 0 ? text.slice(0, slash) : "其它";
+    if (!groups.has(provider)) groups.set(provider, new Set());
+    groups.get(provider).add(text);
+  }
+  return [...groups.entries()]
+    .map(([provider, set]) => ({ provider, models: [...set].sort((a, b) => a.localeCompare(b)) }))
+    .sort((a, b) => a.provider.localeCompare(b.provider));
+}
+
+export function agentPatch(original, form) {
+  if (String(form?.agent_id ?? "") !== String(original?.id ?? "")) {
+    return { error: "agent_id 不可修改；需要新身份请用新建 Agent" };
+  }
+  const patch = {};
+  if (form.display_name !== undefined && form.display_name !== (original?.display_name ?? "")) {
+    patch.display_name = form.display_name;
+  }
+  if (form.model !== undefined && form.model !== (original?.model ?? "")) {
+    patch.model = form.model;
+  }
+  if (form.tags !== undefined) {
+    const next = String(form.tags).split(",").map((tag) => tag.trim()).filter(Boolean);
+    const before = (original?.tags ?? []).map(String);
+    if (next.join("\u0000") !== before.join("\u0000")) patch.tags = next;
+  }
+  if (form.persona_file !== undefined && String(form.persona_file).trim() !== "") {
+    patch.persona_file = String(form.persona_file).trim();
+  }
+  const unknown = Object.keys(patch).filter((key) => !AGENT_EDIT_FIELDS.includes(key));
+  if (unknown.length > 0) return { error: `不可编辑字段：${unknown.join(", ")}` };
+  return Object.keys(patch).length === 0 ? { error: "没有需要保存的改动" } : { patch };
+}
+
+// Today 日终四操作：与 `today.dayend` 接受的 op 集合一致；终态不再给动作。
+export function todayActions(state) {
+  const value = String(state ?? "");
+  if (value === "completed" || value === "cancelled") return [];
+  return ["complete", "reschedule", "narrow", "to_inbox"];
+}
+
+// 服务端错误原文：优先 error 字段，其次 message，最后状态码；不吞错、不编造。
+export function serverErrorText(status, payload) {
+  const text = payload && (payload.error ?? payload.message);
+  if (typeof text === "string" && text.trim() !== "") return text;
+  return `HTTP ${status}`;
+}
+
+export function approvalRequest(action, id) {
+  const path = action === "approve" ? "/api/v1/approvals.approve" : "/api/v1/approvals.deny";
+  return { path, body: { id: String(id) } };
+}
+
+export const TODAY_LABELS = {
+  complete: "完成",
+  reschedule: "改期",
+  narrow: "收窄",
+  to_inbox: "退回收件箱",
+};
+
 // 只呈现一级 fork：根会话（非 fork_child）+ 其一级 fork_child；不递归展开，
 // 二级 fork 不出现在本视图（由会话列表承载）。
 // `sessions.list` 的条目不含父会话键（payload 无 fork_id），一级归属只能按
@@ -288,6 +358,19 @@ function createPanel(root = globalThis.document) {
   const agentsEl = byId("agents");
   const forkEl = byId("forks");
   const approvalsEl = byId("approvals");
+  const agentForm = byId("agent-form");
+  const agentFormTitle = byId("agent-form-title");
+  const agentIdInput = byId("agent-id");
+  const agentTemplateInput = byId("agent-template");
+  const agentDisplayNameInput = byId("agent-display-name");
+  const agentModelSelect = byId("agent-model");
+  const agentModelCustom = byId("agent-model-custom");
+  const agentTagsInput = byId("agent-tags");
+  const agentPersonaInput = byId("agent-persona-file");
+  const agentFormError = byId("agent-form-error");
+  const agentResetButton = byId("agent-reset");
+  const todayEl = byId("today");
+  const todayMeta = byId("today-meta");
   const transcriptMeta = byId("transcript-meta");
   const composerInput = byId("composer");
   const sendButton = byId("send");
@@ -303,6 +386,10 @@ function createPanel(root = globalThis.document) {
   const tracker = new SubmissionTracker({ api, storage: safeSessionStorage() });
   let activeSubmission = null; // { clientSubmissionId, sessionKey, content, status, reason }
   let pollTimer = null;
+  // 写路径状态（M9.1-WP6）：编辑草稿与创建草稿共用同一表单；失败不清空输入。
+  let agentsCache = [];
+  let editingAgentId = null; // null = 新建模式
+  let agentDraft = null;     // 失败后保留的表单值（重新渲染不清空）
 
   const setStatus = (text, state) => {
     statusEl.textContent = text;
@@ -366,6 +453,10 @@ function createPanel(root = globalThis.document) {
           ...(Array.isArray(agent.tags) ? agent.tags.map((tag) => el("span", "tag", String(tag))) : []),
         );
         item.append(meta);
+        const edit = el("button", "agent-edit", "编辑");
+        edit.type = "button";
+        edit.addEventListener("click", () => startEditAgent(agent));
+        item.append(edit);
         ul.append(item);
       }
       section.append(ul);
@@ -376,7 +467,154 @@ function createPanel(root = globalThis.document) {
   async function loadAgents() {
     const { status, payload } = await api("/api/v1/agents.list");
     if (status !== 200) { console.log(`[agents] ${status}`); return; }
-    renderAgents(payload.agents ?? []);
+    agentsCache = payload.agents ?? [];
+    renderAgents(agentsCache);
+    renderModelOptions();
+  }
+
+  // ---------- Agents 写路径（M9.1-WP6 #682） ----------
+
+  function renderModelOptions() {
+    if (!agentModelSelect) return;
+    const selected = agentModelSelect.value;
+    agentModelSelect.replaceChildren(el("option", null, "（沿用模板）"), el("option", null, "自定义…"));
+    agentModelSelect.firstElementChild.value = "";
+    agentModelSelect.lastElementChild.value = "__custom__";
+    for (const group of modelGroups(agentsCache.map((agent) => agent.model))) {
+      const optgroup = el("optgroup");
+      optgroup.label = group.provider;
+      for (const model of group.models) {
+        const option = el("option", null, model);
+        option.value = model;
+        optgroup.append(option);
+      }
+      agentModelSelect.append(optgroup);
+    }
+    if (selected && [...agentModelSelect.options].some((option) => option.value === selected)) {
+      agentModelSelect.value = selected;
+    }
+    syncModelCustom();
+  }
+
+  function syncModelCustom() {
+    if (!agentModelCustom) return;
+    const custom = agentModelSelect?.value === "__custom__";
+    agentModelCustom.hidden = !custom;
+    agentModelCustom.disabled = !custom;
+  }
+
+  function agentFormValues() {
+    return {
+      agent_id: agentIdInput?.value.trim() ?? "",
+      template: agentTemplateInput?.value ?? "",
+      display_name: agentDisplayNameInput?.value.trim() ?? "",
+      model: agentModelSelect?.value === "__custom__"
+        ? (agentModelCustom?.value.trim() ?? "")
+        : (agentModelSelect?.value ?? ""),
+      tags: agentTagsInput?.value ?? "",
+      persona_file: agentPersonaInput?.value.trim() ?? "",
+    };
+  }
+
+  function fillAgentForm(values) {
+    if (!values) return;
+    if (agentIdInput) agentIdInput.value = values.agent_id ?? "";
+    if (agentDisplayNameInput) agentDisplayNameInput.value = values.display_name ?? "";
+    if (agentTagsInput) agentTagsInput.value = values.tags ?? "";
+    if (agentPersonaInput) agentPersonaInput.value = values.persona_file ?? "";
+    if (agentModelSelect) {
+      const model = values.model ?? "";
+      const known = [...agentModelSelect.options].some((option) => option.value === model);
+      if (model !== "" && !known) {
+        agentModelSelect.value = "__custom__";
+        if (agentModelCustom) agentModelCustom.value = model;
+      } else {
+        agentModelSelect.value = model;
+      }
+      syncModelCustom();
+    }
+  }
+
+  function startEditAgent(agent) {
+    editingAgentId = String(agent?.id ?? "");
+    agentDraft = null;
+    if (agentFormTitle) agentFormTitle.textContent = `编辑 Agent · ${editingAgentId}`;
+    if (agentTemplateInput) { agentTemplateInput.disabled = true; agentTemplateInput.value = ""; }
+    if (agentIdInput) agentIdInput.readOnly = true;
+    if (agentPersonaInput) { agentPersonaInput.disabled = false; }
+    if (agentFormError) agentFormError.textContent = "";
+    fillAgentForm({
+      agent_id: editingAgentId,
+      display_name: agent?.display_name ?? "",
+      model: agent?.model ?? "",
+      tags: (agent?.tags ?? []).join(", "),
+      persona_file: "",
+    });
+  }
+
+  function startCreateAgent() {
+    editingAgentId = null;
+    agentDraft = agentDraft ?? null;
+    if (agentFormTitle) agentFormTitle.textContent = "新建 Agent";
+    if (agentTemplateInput) agentTemplateInput.disabled = false;
+    if (agentIdInput) { agentIdInput.readOnly = false; agentIdInput.value = ""; }
+    // 新建接口只收模板 + display_name/model/tags（persona 走创建后的编辑态），
+    // 这里禁用输入而不是把文件名当正文静默写进 SOUL.md。
+    if (agentPersonaInput) { agentPersonaInput.disabled = true; agentPersonaInput.value = ""; }
+    if (agentFormError) agentFormError.textContent = "";
+    fillAgentForm(agentDraft ?? { agent_id: "", display_name: "", model: "", tags: "", persona_file: "" });
+  }
+
+  async function loadTemplates() {
+    if (!agentTemplateInput) return;
+    const { status, payload } = await api("/api/v1/templates.list");
+    if (status !== 200) return;
+    agentTemplateInput.replaceChildren(el("option", null, "（选择模板）"));
+    agentTemplateInput.firstElementChild.value = "";
+    for (const id of payload.templates ?? []) {
+      const option = el("option", null, String(id));
+      option.value = String(id);
+      agentTemplateInput.append(option);
+    }
+  }
+
+  async function submitAgentForm() {
+    if (!agentForm) return;
+    const values = agentFormValues();
+    agentDraft = values; // 失败后保留草稿（不清空、不重置焦点）
+    if (agentFormError) agentFormError.textContent = "";
+    let path = "";
+    let body = null;
+    if (editingAgentId === null) {
+      if (values.agent_id === "" || values.template === "") {
+        if (agentFormError) agentFormError.textContent = "agent_id 与模板都必填";
+        return;
+      }
+      path = "/api/v1/agents.create";
+      body = { agent_id: values.agent_id, template: values.template };
+      if (values.display_name !== "") body.display_name = values.display_name;
+      if (values.model !== "") body.model = values.model;
+      if (values.tags.trim() !== "") body.tags = values.tags.split(",").map((tag) => tag.trim()).filter(Boolean);
+    } else {
+      const original = agentsCache.find((agent) => String(agent.id) === editingAgentId);
+      const built = agentPatch(original ?? { id: editingAgentId }, values);
+      if (built.error) { if (agentFormError) agentFormError.textContent = built.error; return; }
+      path = "/api/v1/agents.update";
+      body = { agent_id: editingAgentId, patch: built.patch };
+    }
+    const { status, payload } = await api(path, { method: "POST", body });
+    if (status !== 200) {
+      // 服务端原文回显；表单保留用户输入（StatusCode 400/404/501 都走这里）。
+      if (agentFormError) agentFormError.textContent = serverErrorText(status, payload);
+      return;
+    }
+    agentDraft = null;
+    await loadAgents();
+    const savedId = String(payload?.agent_id ?? values.agent_id);
+    const saved = agentsCache.find((agent) => String(agent.id) === savedId);
+    if (saved) startEditAgent(saved);
+    else startCreateAgent();
+    if (agentFormError) agentFormError.textContent = editingAgentId === null ? `已创建 ${savedId}` : `已保存 ${savedId}`;
   }
 
   // ---------- Sessions ----------
@@ -611,6 +849,74 @@ function createPanel(root = globalThis.document) {
     await sendMessage(reuse);
   }
 
+  // ---------- Today 日终（M9.1-WP6 #682） ----------
+
+  async function loadToday() {
+    if (!todayEl) return;
+    const { status, payload } = await api("/api/v1/today.view");
+    if (status !== 200) { console.log(`[today] ${status}`); return; }
+    renderToday(payload);
+  }
+
+  function renderToday(payload) {
+    todayEl.replaceChildren();
+    const commitments = payload?.commitments ?? payload?.entries ?? [];
+    if (todayMeta) todayMeta.textContent = `${payload?.date ?? "今天"} · ${commitments.length} 条`;
+    if (commitments.length === 0) {
+      todayEl.append(el("li", "empty", "今天没有待办承诺"));
+      return;
+    }
+    for (const item of commitments) {
+      const li = el("li", "today-item");
+      li.dataset.id = String(item.id);
+      li.append(el("strong", null, String(item.outcome ?? item.id)),
+        el("span", "meta", `${item.state ?? ""} · ${item.due_at ?? ""}`));
+      const controls = el("div", "actions");
+      const condition = el("input");
+      condition.type = "text";
+      condition.placeholder = "narrow 条件";
+      condition.dataset.field = "completion_condition";
+      const plannedAt = el("input");
+      plannedAt.type = "datetime-local";
+      plannedAt.dataset.field = "new_planned_at";
+      for (const op of todayActions(item.state)) {
+        const button = el("button", `action-${op}`, TODAY_LABELS[op] ?? op);
+        button.type = "button";
+        button.dataset.action = op;
+        button.addEventListener("click", () => dayEnd(item.id, op, {
+          completion_condition: condition.value.trim(),
+          new_planned_at: plannedAt.value,
+        }, li));
+        controls.append(button);
+      }
+      const error = el("p", "today-error");
+      error.setAttribute("role", "alert");
+      controls.append(condition, plannedAt);
+      li.append(controls, error);
+      todayEl.append(li);
+    }
+  }
+
+  async function dayEnd(id, op, extra, row) {
+    const errorEl = row?.querySelector(".today-error");
+    if (errorEl) errorEl.textContent = "";
+    const body = { id: String(id), op };
+    if (op === "reschedule") {
+      if (!extra.new_planned_at) { if (errorEl) errorEl.textContent = "改期需要 new_planned_at"; return; }
+      body.new_planned_at = extra.new_planned_at;
+    }
+    if (op === "narrow") {
+      if (!extra.completion_condition) { if (errorEl) errorEl.textContent = "收窄需要 completion_condition"; return; }
+      body.completion_condition = extra.completion_condition;
+    }
+    const { status, payload } = await api("/api/v1/today.dayend", { method: "POST", body });
+    if (status !== 200) {
+      if (errorEl) errorEl.textContent = serverErrorText(status, payload);
+      return;
+    }
+    await loadToday();
+  }
+
   // ---------- Fork-Join ----------
 
   function renderForks(list) {
@@ -667,11 +973,28 @@ function createPanel(root = globalThis.document) {
       console.log(`[approvals] ${action} not allowed for ${item.id}`);
       return;
     }
-    const path = action === "approve" ? "/api/v1/approvals.approve" : "/api/v1/approvals.deny";
-    const { status, payload } = await api(path, { method: "POST", body: { id: item.id } });
-    if (status !== 200) { setStatus(`审批 ${action} 失败 ${status}`, "error"); return; }
-    console.log(`[approvals] ${action} ${item.id} ${JSON.stringify(payload).slice(0, 120)}`);
-    await loadApprovals();
+    const row = approvalsEl.querySelector(`li[data-id="${CSS.escape(String(item.id))}"]`);
+    const errorEl = row?.querySelector(".approval-error");
+    for (const button of row?.querySelectorAll("button.action-approve, button.action-deny") ?? []) {
+      button.disabled = true;
+    }
+    if (errorEl) errorEl.textContent = "";
+    try {
+      const { path, body } = approvalRequest(action, item.id);
+      const { status, payload } = await api(path, { method: "POST", body });
+      if (status !== 200) {
+        // 无待决 → 后端 404「no pending approval <id>」，原样回显，不静默成功。
+        if (errorEl) errorEl.textContent = serverErrorText(status, payload);
+        else setStatus(`审批 ${action} 失败 ${status}`, "error");
+        return;
+      }
+      await loadApprovals();
+    } finally {
+      for (const button of row?.querySelectorAll("button.action-approve, button.action-deny") ?? []) {
+        if (!approvalActions(item).includes(button.dataset.action)) continue;
+        button.disabled = false;
+      }
+    }
   }
 
   async function loadApprovals() {
@@ -745,6 +1068,13 @@ function createPanel(root = globalThis.document) {
     }
   }
 
+  agentForm?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void submitAgentForm();
+  });
+  agentResetButton?.addEventListener("click", () => startCreateAgent());
+  agentModelSelect?.addEventListener("change", () => syncModelCustom());
+
   byId("load-more")?.addEventListener("click", () => loadMore());
   sendButton?.addEventListener("click", () => onSend());
   composerInput?.addEventListener("keydown", (event) => {
@@ -760,12 +1090,12 @@ function createPanel(root = globalThis.document) {
     token = tokenInput.value.trim();
     tokenInput.value = "";
     setStatus(token ? "校验中" : "未连接", token ? "retry" : "idle");
-    await Promise.all([loadSessions(), loadAgents(), loadApprovals()]);
+    await Promise.all([loadSessions(), loadAgents(), loadApprovals(), loadTemplates(), loadToday()]);
     if (!stopped) eventLoop();
   });
 
   return {
-    start: async () => { await Promise.all([loadSessions(), loadAgents(), loadApprovals()]); },
+    start: async () => { await Promise.all([loadSessions(), loadAgents(), loadApprovals(), loadTemplates(), loadToday()]); },
     stop: () => { stopped = true; skeleton.stop(); },
   };
 }

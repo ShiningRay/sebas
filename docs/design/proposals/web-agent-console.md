@@ -281,6 +281,28 @@ TUI 不消费该字段，本次不改 `src/admin/tui/` 任何渲染路径；avat
   （幂等重发、冲突、刷新找回、幽灵记录清理）。
 - 未做（包外）：写操作与 Agent/日终入口（WP6）、浏览器端到端全链（WP7）。
 
+**实施补记（M9.1-WP6 #682，2026-12-13）**：
+
+- 写路径只做四类，全部复用 `Service::Commands` 既有语义，不新增 Web 专用校验：
+  `agents.update`（`display_name` / `model` / `tags` / `persona_file` 四字段）、`agents.create`
+  （模板必选，model 按 provider 分组）、`approvals.approve` / `approvals.deny`、
+  `today.dayend`（complete / reschedule / narrow / to_inbox）。
+- `agent_id` 不可改：前端 `agentPatch` 在提交前拦一次（form 的 `agent_id` 与当前编辑对象不一致
+  即报错），服务端 `AgentAdmin` 在补丁含 `agent_id` 时再拒一次（400 `immutable`）——两层都保留，
+  不因前端拦到就放松服务端。
+- 失败保留草稿：提交失败只把服务端原文写进 `#agent-form-error` / `.approval-error` /
+  `.today-error`，不清空输入；成功后才按回执重载并回到该 agent 的编辑态。
+- 审批：`approve` / `deny` 需 token；无待决时服务端 404 `no pending approval <id>`，前端
+  如实呈现且不伪造成功；超时口径仍完全由 `Approvals::Center` 决定，Web 不自造。
+- 日终：`reschedule` 需 `new_planned_at`、`narrow` 需 `completion_condition`，缺失在前端拦截
+  不发请求；非法 op / 未知承诺由服务端 400 / 404 兜底，错误原文回显。
+- avatar 写入仍不开放（Q9 未裁决），§6 的「首版不写 avatar」结论不变。
+- 证据：`spec/admin/web_console_write_spec.cr` 7 例（真 Store + 真 AgentAdmin + 真 HTTP 往返：
+  `immutable` / `unknown patch field` / `at least one field` / `unknown agent` /
+  `template is required` / 401 / 404 / `op` 与承诺校验 / 只改显式字段 / 资产不变量）；
+  `tools/web_console_write_probe.mjs` 16/16（model 分组、补丁字段、原文错误优先级、日终映射、
+  审批路径）。
+
 合计 23–33.5 pd。**依赖**：切片 1、2 可并行；切片 3 依赖 1；切片 4–6 依赖 1 与 2；切片 7 依赖 4–6。
 全部工作包以 M9.0-WP1（本文定稿）为前置，设计未定稿时不可认领。
 
