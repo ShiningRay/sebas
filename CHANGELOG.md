@@ -40,6 +40,10 @@
   `command-execution.md` §12 三项裁决定稿（Windows 默认 `cmd.exe`、超限立即拒绝、ledger 每 turn 新建）；
   `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
   用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
+### Fixed
+- **Linux 发行产物缺 `libxml2` 导致裸机不可用（#671）**：`release.yml` 的 Linux 静态链接清单补
+  `-lxml2`（zlib / liblzma / libm 保持动态），并新增裸 `ubuntu:24.04` 容器跑 `sebas version`
+  的 smoke 步骤，把「runner 可执行 ≠ 发行可用」纳回 CI 验收口径。(#671)
 ### Added
 - **M8.1-WP3 企微 AIBot 长连接主路（#233）**：新增 `src/channels/wecom/aibot_longconn.cr`，
   按官方 Node SDK 源码核对帧协议后实现：`aibot_subscribe` 认证（`headers.req_id` +
