@@ -29,7 +29,7 @@ def wecom_callback_account(id : String = "corp-aaa", token : String = "tok") : S
           - id: #{id}
             mode: app-callback
             callback_path: /msg
-            credentials: { corpid: #{id}, agentid: ag-1, token: #{token}, aes_key: #{WECOM_AES_KEY} }
+            credentials: { corpid: #{id}, agentid: ag-1, token: #{token}, aes_key: #{WECOM_AES_KEY}, secret: #{token}-secret }
     YAML
 end
 

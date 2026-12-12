@@ -20,6 +20,13 @@
   `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
   用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
 ### Added
+- **M8.1-WP2 企微 app-callback 生产接线（#232）**：入站兼容企微 **XML 密文信封**
+  （`<xml><Encrypt>…</Encrypt></xml>`，保留 JSON 形态），验签/解密后仍走既有排重→总线；
+  出站实装 `message/send`（`corpid+secret` 经 `TokenProvider` 换 `access_token` 并缓存，
+  40014/42001 失效重取、60020 映射为带账号 id 的 typed error，错误串不含 secret），
+  幂等键透传 `X-Idempotency-Key`；配置 app-callback 凭据集增 `secret`（装配期 fail-loud），
+  新增可选 `api_base_url`。spec 6 例（XML 信封+排重、出站字段+token 缓存、60020/42001、
+  无 provider fail-loud、配置校验）。(#232)
 - **M8.1-WP1 ChannelAdapter 扩展点定稿（#235）**：`CHANNEL_TYPES` 登记 `slack`
   （双 token 命名凭据集，`channels.slack.accounts[]` 缺 `app_token` / `bot_token`
   拒绝，支持 `credentials` 与 `credential_refs` 两种来源）；`Bus::InboundMessage`

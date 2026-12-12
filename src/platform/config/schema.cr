@@ -253,6 +253,9 @@ module Sebas
       class WecomAccount < AccountBase
         getter mode : String = "aibot-longconn" # aibot-longconn | app-callback（§5.5）
         getter callback_path : String?
+        # 出站 API base（M8.1-WP2 #232，与 Telegram 的 api_base_url 同范式）：
+        # 缺省官方 qyapi.weixin.qq.com；自建反代/测试 mock 时显式配置。
+        getter api_base_url : String?
         getter credentials : Hash(String, String) = {} of String => String
       end
 
