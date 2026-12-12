@@ -91,13 +91,13 @@ module Sebas
       gateway.shutdown
     end
 
-    it "ws-longconn 形态不绑定并记为显式拒绝" do
+    it "把 ws-longconn 形态的飞书账号绑进渠道注册表（M8.1-WP4 #234）" do
       dir = gateway_tmp_dir("messenger-lark-ws")
       gateway = Platform::CLI::Gateway.new(messenger_config(nil, lark_ws_account), dir) do |_agent, _key|
         Providers::FakeProvider.new("fake", ["ok"])
       end
-      gateway.channels.find("lark", "feishu-ws").should be_nil
-      gateway.unsupported_channel_forms.should eq(["lark/feishu-ws:ws-longconn"])
+      gateway.channels.find("lark", "feishu-ws").should be_a(Channels::Lark::LarkWsAdapter)
+      gateway.unsupported_channel_forms.should be_empty
       gateway.shutdown
     end
 
