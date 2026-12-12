@@ -59,6 +59,23 @@ def lark_ws_account(id : String = "feishu-ws") : String
     YAML
 end
 
+def slack_account(id : String = "team-a") : String
+  <<-YAML
+          - id: #{id}
+            credentials: { app_token: xapp-1, bot_token: xoxb-1 }
+    YAML
+end
+
+def messenger_slack_config(account : String) : ::Sebas::Platform::Config::Config
+  yaml = gw_random_port_yaml + "\n"
+  yaml += "channels:\n  slack:\n    accounts:\n#{account}\n"
+  yaml += <<-YAML
+    agents:
+      main: { model: fake/chat }
+    YAML
+  ::Sebas::Platform::Config::Loader.from_content(yaml)
+end
+
 module Sebas
   describe "gateway messenger channel wiring (M4x-Setup-前置B #561)" do
     it "把 app-callback 形态的企微账号绑进渠道注册表（可在 /cb 回调面路由）" do
@@ -97,6 +114,16 @@ module Sebas
         Providers::FakeProvider.new("fake", ["ok"])
       end
       gateway.channels.find("lark", "feishu-ws").should be_a(Channels::Lark::LarkWsAdapter)
+      gateway.unsupported_channel_forms.should be_empty
+      gateway.shutdown
+    end
+
+    it "把 Slack Socket Mode 账号绑进渠道注册表（M8.1-WP5 #141）" do
+      dir = gateway_tmp_dir("messenger-slack")
+      gateway = Platform::CLI::Gateway.new(messenger_slack_config(slack_account), dir) do |_agent, _key|
+        Providers::FakeProvider.new("fake", ["ok"])
+      end
+      gateway.channels.find("slack", "team-a").should be_a(Channels::Slack::SlackChannelAdapter)
       gateway.unsupported_channel_forms.should be_empty
       gateway.shutdown
     end

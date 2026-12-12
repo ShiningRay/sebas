@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+### Added
+- **Slack 渠道适配器（Socket Mode 收信 + Web API 发送，M8.1-WP5 #141）**：新增
+  `src/channels/slack/{adapter,socket_mode,web_api,markdown}.cr`。收信按「先落库
+  （`slack_events`，`event_id` 主键）→ 再按 `envelope_id` ACK → 再入总线」顺序，
+  启动扫描 `dispatched=0` 补投，覆盖 ACK 后进程被杀窗口；同 `event_id` 重投只 ACK
+  不二次入总线，`bot_id`/`subtype` 消息只 ACK 不落库。出站 `chat.postMessage`
+  按 `(account, channel)` 1 msg/s 限流，429 读 `Retry-After` 冷却后重试一次；
+  Markdown 子集转 Slack mrkdwn，超长按 39000 字符切分。网关装配按账号绑定，
+  缺 `app_token`/`bot_token` 显式拒绝；`SlackAccount` 增可选 `api_base_url`。(#141)
+
 ### Documentation
 - **M8.6-WP5 端到端验收与文档回写（#657）**：新增 `spec/platform/cli/command_e2e_spec.cr` 五例
   覆盖 TUI 活跃 turn 中间 `/stop`（边界生效、`stopped` 终态）、email 真实引用块中 `/stop`
