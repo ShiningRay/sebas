@@ -164,3 +164,15 @@ M9.0-WP1 ─┬─> M9.1-WP1 ─┬─> M9.1-WP3
 - 验证：`spec/admin/web_console_static_spec.cr` 6 例（免 token 开页面、四入口安全头、HEAD/405、404 穿越、
   API 401 边界、资产不变量）；`tools/web_console_reconnect_probe.mjs` 探针输出退避与无缺口对账日志。
 - 未做（本包范围外）：业务视图（WP4–WP6）、浏览器端到端（WP7）。
+
+### M9.1-WP3 Agent 展示元数据 avatar（#679，2026-12-13）
+
+- 新增 `src/platform/config/avatar.cr`：`Kind`（emoji/url）、`kind?`、`error?`，
+  形态判定与校验单点。
+- `src/platform/config/schema.cr`：`AgentConfig#avatar : String?`。
+- `src/platform/config/loader.cr`：`validate_avatar` 定位到 `agents.<id>.avatar`；
+  控制字符判定放行 ZWJ（Crystal `Char#control?` 的既有口径）。
+- `src/admin/service/commands.cr`：`agents.list` 条目新增 `avatar` / `avatar_kind`，未设置为 null。
+- 验证：`avatar_spec.cr` 22 例、`avatar_exposure_spec.cr` 3 例、`agent_roster_spec.cr` 不变量 1 例。
+- 未做（本包范围外）：`agents.create` / `agents.update` 写入 avatar（随 M9.1-WP6，Q9）、
+  相对路径形态（Q6）、可达性校验、TUI 展示（明确不消费）。

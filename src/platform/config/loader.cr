@@ -376,6 +376,7 @@ module Sebas
                 errors << "agents.#{name}.category must be lowercase [a-z0-9][a-z0-9-]* of 1..64 chars (got '#{category}')"
               end
             end
+            validate_avatar(name, agent, errors)
             seen_tags = Set(String).new
             agent.tags.each_with_index do |tag, i|
               unless agent_category_valid?(tag)
@@ -384,6 +385,15 @@ module Sebas
               errors << "agents.#{name}.tags[#{i}] '#{tag}' duplicates an earlier tag" unless seen_tags.add?(tag)
             end
           end
+        end
+
+        # avatar（M9.1-WP3 #679）：只判形态，不校验可达性（提案 §6.2）。
+        # 形态分类与 agents.list 的 avatar_kind 共用 Config::Avatar 单点。
+        private def validate_avatar(name : String, agent : AgentConfig, errors : Array(String)) : Nil
+          avatar = agent.avatar
+          return if avatar.nil?
+          return unless reason = ::Sebas::Platform::Config::Avatar.error?(avatar)
+          errors << "agents.#{name}.avatar #{reason}"
         end
 
         private def validate_channels(config : Config, errors : Array(String)) : Nil

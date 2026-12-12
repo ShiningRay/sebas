@@ -7,6 +7,9 @@
 
 ### Added
 
+- **Agent 展示元数据 avatar（M9.1-WP3 #679）**：配置层 `agents.<id>.avatar` 支持 emoji（单字素簇，
+  含 ZWJ/旗帜/肤色）与绝对 http(s) URL，非法形态在加载期定位到 `agents.<id>.avatar` 拒绝；
+  `agents.list` 增加 `avatar` / `avatar_kind`（读取现算，不进实例），TUI 渲染路径零改动。
 - **管理台静态资产与安全骨架（M9.1-WP2 #678）**：`/` 与 `/assets/*` 三个入口编译期嵌入（合计 12,006 B，
   release 无运行时目录依赖），统一 CSP/nosniff/no-referrer/X-Frame-Options/no-store；零构建前端骨架含
   token 仅内存、`fetch` 读事件流、指数退避重连与 `after_cursor` 对账。
