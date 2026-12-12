@@ -963,7 +963,9 @@ function createPanel(root = globalThis.document) {
         button.addEventListener("click", () => decideApproval(item, action));
         actions.append(button);
       }
-      li.append(actions);
+      const error = el("p", "approval-error");
+      error.setAttribute("role", "alert");
+      li.append(actions, error);
       approvalsEl.append(li);
     }
   }

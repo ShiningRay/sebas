@@ -218,6 +218,8 @@ module Sebas
           .each { |id| html.should contain(%(id="#{id}")) }
         # 写失败保留草稿：提交函数在失败分支只回显错误、不重置表单值。
         js.should contain("服务端原文回显")
+        # 审批行内错误槽：无待决/决策失败在行内呈现，不退化成全局状态条。
+        js.should contain(%(el("p", "approval-error")))
         js.should_not contain("localStorage")
         js.matches?(/fetch\([^)]*token=/i).should be_false
       end
