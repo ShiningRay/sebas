@@ -78,6 +78,19 @@
 - 依赖：M8.1-WP1。
 - 验收：mock WS 下两账号（`feishu.cn` / `larksuite.com` 各一）事件各自入会话不串扰；重复 `event_id` 不二投；入总线即返回（3 秒约束）；mock `im/v1/messages` 断言 tenant token header 与请求体；运行中加 lark 账号不重启生效。真机段（依赖 #22）单列。
 - 风险：WS 帧协议细节依赖官方 SDK 对照，若 Crystal 侧无可用 WS 客户端需退化为 webhook 备选，估时不变但真机验收依赖公网 URL。[推演]
+- 交付记录（2026-12-12，#234）：协议按官方 Go SDK（`ws/`）逐项核对——建连
+  `POST {domain}/callback/ws/endpoint`（响应 `URL` + `ClientConfig`）、二进制帧
+  `pbbp2.Frame`（protobuf：seq/log/service/method/headers/payload）、method 0 控制帧
+  （`type=ping` 回 `pong`）、method 1 数据帧（`type=event` 排重后入总线，回同帧
+  `{"code":200}` 与 `biz_rt`）、握手失败经 `Handshake-Status` 头；`src/channels/lark/ws_longconn.cr`
+  落 `Pbbp2` 编解码、`WsEndpoint.fetch`、`LarkWsAdapter`（5s→60s 退避、心跳、event_id
+  memo 排重先写后投、回执回写）；`src/channels/lark/outbound.cr` 落 `im/v1/messages`
+  出站（Bearer tenant token、`(account_id, peer)` 5 次/秒桶、230020/429 退避重试、
+  typed error）；`gateway_messengers.cr` 的 lark 装配按 `receive` 分 `ws-longconn`/`webhook`，
+  出站共用 `LarkOutbound`（`app_id`/`app_secret` 注入 `LarkTokenProvider`）；mock spec 6 例
+  （帧编解码、ping/pong 与 event 回执排重、双账号不串扰、出站头与请求体、230020/429 退避、
+  限流桶）全绿。真机段（#22）**未实测**；单应用 ≤50 连接计数、平台混用
+  `1000040351` 检测、非文本 `msg_type` 未实现。
 
 **M8.1-WP5 Slack 适配器：Socket Mode 接收 + Web API 发送**（3–4.5 pd；对应 #141）
 - 目标：跑通 Slack 多账号收发。
