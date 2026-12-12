@@ -7,6 +7,8 @@
 
 ### Added
 
+- `sebas mcp token {set,delete,status}`：把 gateway `/mcp` 的 Bearer token 写进 vault（标准输入读入、
+  不回显、幂等删除），补上 `mcp.server.auth.token_ref` 的供给手段。
 - MCP 服务端可挂载到 gateway 现有 HTTP 监听器（`mcp.server` 配置：`enabled`/`http_path`/`auth.token_ref`/
   `expose`），独立 Bearer 鉴权先于 Admin token 闸；首版暴露工具面（契约 §9.1，M8.3-WP5 收尾）。
 - **渠道账号管理面（M8.2-WP1 #143）**：新增 `sebas accounts {list,probe,disable,enable,rotate-credential}`
