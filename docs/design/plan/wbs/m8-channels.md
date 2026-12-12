@@ -154,6 +154,13 @@
 - 依赖：M8.1-WP2、M8.1-WP4、M8.1-WP5。
 - 验收：`sebas accounts list` 输出四渠道账号状态；`sebas accounts disable <id>` 后该账号 fiber 优雅停止；`sebas channels probe` 报告可达性。
 - 风险：TUI 现有代码若硬编码渠道枚举需要逐一展开——必须改为遍历 adapter registry。[推演]
+- **交付记录（2026-12-12，#143）**：
+  - 落点：`src/admin/accounts_admin.cr`（`AccountsAdmin`：entries/probe/disable/enable/rotate，渠道遍历 `CHANNELS`）、`src/platform/cli/accounts_command.cr`（`sebas accounts {list,probe,disable,enable,rotate-credential}`，目标口径 `<channel>/<account_id>`，有 gateway 走 TUI IPC、无 gateway 时 list 退化为配置视图）、`src/platform/cli/gateway_accounts_admin.cr`（装配与 IPC/HTTP 分发）。
+  - 语义：disable 先 `registry.remove` 再 `supervisor.remove_account`（stop 在锁外），health 报 `disabled`；enable 经注入 `rebuild` 重建适配器；rotate 写 `Vault` 后按渠道更新子类凭据再重建；probe 输出 `disabled / not bound / unhealthy` 的 typed error。
+  - 入口：IPC 5 命令（写命令走 authenticated_response），HTTP `GET accounts.list|channels.probe`、`POST accounts.disable|enable|rotate-credential`（未装配 501）；TUI 用同一 `AccountsAdmin` 注入。
+  - setup：`CHANNEL_KINDS` 增 `slack` 并加凭据字段，向导改为遍历该常量（不再硬编码三渠道）。
+  - 健康数据：gateway dispatch 记录每条入站事件时刻，`accounts list` 的 `last_event` 取自该表；健康探针走适配器 `health`。
+  - 证据：accounts/wiring 共 22 例 0 fail，ameba 626 files 0 failures，format 通过。
 
 **M8.2-WP2 文档、示例与发布准备**（1.5–2.5 pd；对应 #144）
 - 目标：让用户能照着文档接入 WeCom / Lark / Slack 账号。

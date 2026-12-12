@@ -1,0 +1,174 @@
+require "json"
+require "../config/loader"
+require "../../admin/tui/client"
+
+# `sebas accounts`（M8.2-WP1 #143）：账号管理面的 CLI 入口。
+#
+# 口径：
+# - 有 gateway 时一律经 IPC（与 TUI/HTTP 同一份语义）；无 gateway 时 list 退化为
+#   「按配置列出」，状态标 gateway-offline——宁可显示配置事实，也不假装有运行时状态；
+# - 写命令（disable/enable/rotate-credential）必须有 gateway：没有运行时就没有
+#   fiber 可停、没有适配器可重建，直接 typed error，不落任何半态；
+# - 输出是给人看的表格行，秘密永不回显。
+module Sebas
+  module Platform
+    module CLI
+      module AccountsCommand
+        Log = Sebas::Log.for("cli.accounts")
+
+        def self.run(args : Array(String), data_dir : Path, config_path : Path?,
+                     config_dir : Path?) : Int32
+          sub = args.first? || "list"
+          case sub
+          when "list"              then run_list(data_dir, config_path, config_dir)
+          when "probe"             then run_request(data_dir, "channels.probe", {} of String => ::JSON::Any)
+          when "disable", "enable" then run_toggle(data_dir, sub, args[1]?)
+          when "rotate-credential" then run_rotate(data_dir, args[1]?, args[2]?, args[3]?)
+          else
+            STDERR.puts "usage: sebas accounts <list|probe|disable|enable|rotate-credential> ..."
+            1
+          end
+        end
+
+        # "channel/account" → {channel, account}；格式不对返回 nil（typed error 在调用方）。
+        def self.split_target(target : String?) : {String, String}?
+          return if target.nil?
+          parts = target.split('/', 2)
+          return unless parts.size == 2
+          return if parts[0].empty? || parts[1].empty?
+          {parts[0], parts[1]}
+        end
+
+        # 列表渲染（list/probe 共用；spec 直接测这个纯函数）。
+        def self.render_entries(entries : Array(::JSON::Any), probe : Bool) : String
+          lines = entries.map do |entry|
+            hash = entry.as_h
+            channel = hash["channel"]?.try(&.as_s?) || "?"
+            account = hash["account_id"]?.try(&.as_s?) || "?"
+            health = hash["health"]?.try(&.as_s?) || "unknown"
+            last = hash["last_event_at"]?.try(&.as_s?) || "-"
+            error = hash["error"]?.try(&.as_s?)
+            status = if error
+                       "error: #{error}"
+                     elsif probe
+                       "ok"
+                     else
+                       hash["bound"]?.try(&.as_bool?) ? "bound" : "unbound"
+                     end
+            "#{channel}/#{account}\t#{status}\t#{health}\t#{last}"
+          end
+          lines.join('\n')
+        end
+
+        private def self.discovery_path(data_dir : Path) : Path
+          data_dir / "ipc" / "discovery.json"
+        end
+
+        private def self.run_list(data_dir : Path, config_path : Path?, config_dir : Path?) : Int32
+          path = discovery_path(data_dir)
+          if File.exists?(path)
+            return run_request(data_dir, "accounts.list", {} of String => ::JSON::Any)
+          end
+          fallback_list(config_path, config_dir)
+        end
+
+        # 无 gateway：按配置列出（四渠道），状态标 gateway-offline。
+        private def self.fallback_list(config_path : Path?, config_dir : Path?) : Int32
+          config = ::Sebas::Platform::Config::Loader.load(config_path || Path[""], config_dir: config_dir)
+          entries = [] of ::JSON::Any
+          {
+            "email" => config.channels.email,
+            "wecom" => config.channels.wecom,
+            "lark"  => config.channels.lark,
+            "slack" => config.channels.slack,
+          }.each do |channel, section|
+            section.try(&.accounts.each do |account|
+              entries << ::JSON::Any.new({
+                "channel"       => ::JSON::Any.new(channel),
+                "account_id"    => ::JSON::Any.new(account.id),
+                "bound"         => ::JSON::Any.new(false),
+                "health"        => ::JSON::Any.new("gateway-offline"),
+                "last_event_at" => ::JSON::Any.new(nil.as(String?)),
+                "error"         => ::JSON::Any.new(nil.as(String?)),
+              })
+            end)
+          end
+          puts render_entries(entries, false)
+          entries.empty? ? 1 : 0
+        rescue ex : ::Sebas::Platform::Config::ConfigError
+          STDERR.puts "config rejected: #{ex.message}"
+          1
+        end
+
+        private def self.run_toggle(data_dir : Path, sub : String, target : String?) : Int32
+          pair = split_target(target)
+          return usage_error("accounts #{sub} <channel>/<account>") unless pair
+          payload = {
+            "channel"    => ::JSON::Any.new(pair[0]),
+            "account_id" => ::JSON::Any.new(pair[1]),
+          }
+          run_request(data_dir, "accounts.#{sub}", payload)
+        end
+
+        private def self.run_rotate(data_dir : Path, target : String?, name : String?, secret : String?) : Int32
+          pair = split_target(target)
+          return usage_error("accounts rotate-credential <channel>/<account> <credential-name> <secret>") unless pair && name
+          secret = secret || STDIN.gets(chomp: true)
+          return usage_error("secret required") if secret.nil? || secret.empty?
+          payload = {
+            "channel"    => ::JSON::Any.new(pair[0]),
+            "account_id" => ::JSON::Any.new(pair[1]),
+            "name"       => ::JSON::Any.new(name),
+            "secret"     => ::JSON::Any.new(secret),
+          }
+          run_request(data_dir, "accounts.rotate-credential", payload)
+        end
+
+        private def self.run_request(data_dir : Path, command : String,
+                                     payload : Hash(String, ::JSON::Any)) : Int32
+          path = discovery_path(data_dir)
+          unless File.exists?(path)
+            STDERR.puts "gateway not running: #{path} missing; start `sebas gateway` first"
+            return 1
+          end
+          client = ::Sebas::Admin::TUI::Client.new(path)
+          begin
+            ack = client.handshake
+            unless ack
+              STDERR.puts "gateway handshake failed (protocol mismatch?)"
+              return 1
+            end
+            response = client.request(command, payload)
+            return handshake_error(command) unless response
+            unless response["ok"]?.try(&.as_bool?)
+              STDERR.puts "error: #{response["error"]?.try(&.as_s?) || "unknown"}"
+              return 1
+            end
+            body = response["payload"]?.try(&.as_h?) || {} of String => ::JSON::Any
+            if accounts = body["accounts"]?
+              puts render_entries(accounts.as_a, command == "channels.probe")
+            else
+              puts "ok"
+            end
+            0
+          rescue ex : ::Exception
+            STDERR.puts "gateway request failed: #{ex.message}"
+            1
+          ensure
+            client.close
+          end
+        end
+
+        private def self.handshake_error(command : String) : Int32
+          STDERR.puts "no response for #{command} (gateway closed or timeout)"
+          1
+        end
+
+        private def self.usage_error(text : String) : Int32
+          STDERR.puts "usage: sebas #{text}"
+          1
+        end
+      end
+    end
+  end
+end
