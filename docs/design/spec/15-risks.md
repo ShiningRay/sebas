@@ -73,6 +73,12 @@
     「写→读回 200→整批撤销→读回 404→重复撤销幂等」；真机探查新发现的两条缺陷 #647 / #649 裁决为发版前置并已修复合入
     （PR #661 / #660），产品面「实验/未验证」标注（#637）同日落地。证据见 `review/m7-gate.md`
     「v0.5.0 发版判定」与「真机写→撤销 round-trip」节。v0.5.0 准予发版，发版动作由 Maintainer 执行（#652）。
+22. **M8 长连接真机与 MCP 互操作未实测**（M8 收口，2026-12-12 立）：企微 AIBot、飞书 WS、Slack Socket Mode
+    三形态只有 mock/spec 证据，真机依赖 #21、#22、E.1#13；WeCom 两账号隔离 spec 尚无对应例；
+    MCP 的 HTTP 路由未挂 gateway 监听器（现为 `sebas mcp serve` 独立监听），与官方 Python/TypeScript
+    client 或第三方 server 的真机握手、SSE 长连接未跑（E.1#15 未就绪）；release 产物只验证构建通过、
+    未在本机运行。按 [review/m8-gate.md](../review/m8-gate.md)「长连接降级裁决」待 Maintainer 裁定，
+    裁定前不计入 M8 期级通过、不得据此发 v0.6.0。
 
 ### 15.2 架构与性能风险
 
