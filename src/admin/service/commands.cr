@@ -103,6 +103,10 @@ module Sebas
               # 出现「配置已改、实例未变」的双份状态（提案 §6.3）。
               "avatar"      => JSON::Any.new(agent.avatar),
               "avatar_kind" => JSON::Any.new(::Sebas::Platform::Config::Avatar.kind?(agent.avatar || "").try(&.to_wire)),
+              # 未暴露字段显式 null，不留空键（提案 §4.3）：Web 端据此区分
+              # 「没有」与「未暴露」，M9.1-WP4 的只读视图按 null 渲染「未暴露」。
+              "persona" => JSON::Any.new(nil),
+              "skills"  => JSON::Any.new(nil),
             } of String => JSON::Any)
           end
           Result.ok({"agents" => JSON::Any.new(entries)})

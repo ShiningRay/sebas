@@ -244,6 +244,23 @@ TUI 不消费该字段，本次不改 `src/admin/tui/` 任何渲染路径；avat
 | 6 写入 | Agent 元数据编辑、New Agent、审批决策、日终 | M9.1-WP6 | 4–6 pd |
 | 7 收口 | 三平台打包、浏览器端到端验收、文档回写 | M9.1-WP7 | 3–4 pd |
 
+**实施补记（M9.1-WP4 #680，2026-12-13）**：
+
+- 四组只读面落在同一份 `src/admin/web/static/app.js`（零构建 ES 模块），分区/派生/按钮态
+  全部做成纯函数导出，便于无浏览器断言：`partitionSessions`（active / fork / archived，
+  与 `sessions.list` 过滤口径一致）、`categoryTree`（category 缺省归「未分类」并排最后）、
+  `approvalActions`（`deny_only` 为真时只返回 `deny`）、`forkBranches`（只一级，不递归）、
+  `paginate` / `windowed` / `fieldState`。
+- 未暴露字段：`agents.list` 条目显式带 `persona: null`、`skills: null`（§4.3），前端按 null
+  渲染「未暴露」，不把 null 当空值吞掉。
+- 分页：`sessions.read` 新增 `limit`（1..1000，非法一律 400，不静默退化全量），返回
+  `has_more` 与 `next_cursor`；归档回放不受 `limit` 影响（整份回放是归档的唯一语义）。
+- 实测口径（`tools/web_console_layout_probe.mjs`，Edge 159 / CDP 真排版）：390 / 320 / 280
+  三档页面级横向溢出均为 0；追加渲染 200 / 400 / 800 / 1600 条，三次实测落在
+  2.6–5.0 ms（≤800 条）与 10.1–12.8 ms（1600 条）——1600 条已用掉 60–77% 的一帧预算
+  （16.7 ms），故 `PAGE_SIZE=200`、DOM 窗口上限 `VIRTUAL_THRESHOLD=800`。
+- 只读约束的运行时抽查：夹具里 `deny_only=true` 的审批行只渲染出 `deny` 一个按钮。
+
 合计 23–33.5 pd。**依赖**：切片 1、2 可并行；切片 3 依赖 1；切片 4–6 依赖 1 与 2；切片 7 依赖 4–6。
 全部工作包以 M9.0-WP1（本文定稿）为前置，设计未定稿时不可认领。
 

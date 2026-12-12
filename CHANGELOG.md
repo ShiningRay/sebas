@@ -7,6 +7,9 @@
 
 ### Added
 
+- **管理台只读视图（M9.1-WP4 #680）**：Agents（avatar 与分类派生树、persona/skills 显式「未暴露」）、
+  Sessions（三分区、`limit` 续页、归档整份回放）、Fork-Join（只呈现一级）、Approvals（`deny_only`
+  只出拒绝）；`sessions.read` 增 `limit` / `has_more` / `next_cursor`，宽屏与 320/390 窄屏均无页面级横向溢出。
 - **Agent 展示元数据 avatar（M9.1-WP3 #679）**：配置层 `agents.<id>.avatar` 支持 emoji（单字素簇，
   含 ZWJ/旗帜/肤色）与绝对 http(s) URL，非法形态在加载期定位到 `agents.<id>.avatar` 拒绝；
   `agents.list` 增加 `avatar` / `avatar_kind`（读取现算，不进实例），TUI 渲染路径零改动。

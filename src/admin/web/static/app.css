@@ -3,23 +3,46 @@
   font-family: ui-sans-serif, system-ui, "Segoe UI", sans-serif;
   line-height: 1.5;
 }
-body { margin: 0 auto; max-width: 68rem; padding: 1.5rem; }
+/* 窄屏（320/390）不产生页面级横向滚动：容器可收缩，内部块自行滚动。 */
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 68rem; padding: 1.5rem; overflow-x: clip; }
 header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; }
 h1 { font-size: 1.1rem; margin: 0 1rem 0 0; }
 h2 { font-size: 0.95rem; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.7; }
-form { display: flex; gap: 0.5rem; align-items: center; }
-input[type="password"] { min-width: 16rem; padding: 0.35rem 0.5rem; }
+h3 { font-size: 0.85rem; margin: 0.6rem 0 0.3rem; opacity: 0.8; }
+form { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; min-width: 0; }
+input[type="password"] { min-width: min(16rem, 100%); padding: 0.35rem 0.5rem; }
 #status { margin: 0; padding: 0.15rem 0.5rem; border-radius: 0.25rem; font-size: 0.85rem; }
 #status[data-state="ok"] { background: #1f7a3c; color: #fff; }
 #status[data-state="error"] { background: #a02c2c; color: #fff; }
 #status[data-state="retry"] { background: #8a6d00; color: #fff; }
-main { display: grid; gap: 1.25rem; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
-section { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 0.5rem; padding: 0.75rem 1rem; min-height: 12rem; }
-#sessions { list-style: none; margin: 0; padding: 0; }
-#sessions li { padding: 0.35rem 0.4rem; border-radius: 0.25rem; cursor: pointer; display: flex; gap: 0.5rem; }
-#sessions li[aria-selected="true"] { background: color-mix(in srgb, currentColor 12%, transparent); }
-#sessions li .meta { opacity: 0.65; font-size: 0.8rem; margin-left: auto; }
-#sessions li.empty { cursor: default; opacity: 0.6; }
+main { display: grid; gap: 1.25rem; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); }
+section { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 0.5rem; padding: 0.75rem 1rem; min-height: 12rem; min-width: 0; overflow-wrap: anywhere; }
+ul, ol { list-style: none; margin: 0; padding: 0; }
+#agents li.category > h3 { border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
+#agents li.agent { padding: 0.35rem 0; }
+.agent-head { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; }
+.agent-head code { opacity: 0.65; font-size: 0.8rem; }
+.avatar { display: inline-flex; width: 1.5rem; height: 1.5rem; align-items: center; justify-content: center; font-size: 1.2rem; flex: none; }
+.avatar img { width: 1.5rem; height: 1.5rem; border-radius: 50%; object-fit: cover; }
+.agent-meta { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.2rem; }
+.tag { font-size: 0.75rem; padding: 0 0.35rem; border-radius: 0.25rem; background: color-mix(in srgb, currentColor 10%, transparent); }
+#sessions li.partition > h3 { margin-top: 0.5rem; }
+#sessions li.session { padding: 0.3rem 0.4rem; border-radius: 0.25rem; cursor: pointer; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+#sessions li.session[aria-selected="true"] { background: color-mix(in srgb, currentColor 12%, transparent); }
+#sessions li.session .meta { opacity: 0.65; font-size: 0.8rem; margin-left: auto; }
+#sessions li.empty, li.empty { opacity: 0.6; list-style: none; }
+.meta { opacity: 0.65; font-size: 0.8rem; margin: 0.2rem 0; }
 #transcript { margin: 0; white-space: pre-wrap; word-break: break-word; max-height: 24rem; overflow: auto; font-size: 0.85rem; }
+#forks li.fork-children { margin-left: 1rem; }
+#forks li.fork-child { display: flex; flex-wrap: wrap; gap: 0.5rem; font-size: 0.85rem; }
+#approvals li.approval { display: flex; flex-direction: column; gap: 0.3rem; padding: 0.4rem 0; }
+#approvals .actions { display: flex; gap: 0.5rem; }
+#approvals button { padding: 0.2rem 0.6rem; }
 #events { margin: 0; padding-left: 1.2rem; max-height: 24rem; overflow: auto; font-size: 0.8rem; }
 .foot { opacity: 0.6; font-size: 0.8rem; }
+@media (max-width: 26rem) {
+  body { padding: 1rem 0.75rem; }
+  main { grid-template-columns: 1fr; }
+  #sessions li.session .meta { margin-left: 0; }
+}
