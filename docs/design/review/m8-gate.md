@@ -53,7 +53,7 @@
 | 3 | TokenProvider 抽象未破坏 | 通过 | `src/channels/common/token_provider.cr` + spec，全量绿 |
 | 4 | 配置热更新覆盖新渠道 | 通过（spec 级） | `spec/platform/cli/messenger_wiring_spec.cr` 改形态 / 改凭据 / 删账号三例 |
 | 5 | email IDLE 五要素 | 部分通过 | 有：代码与 `email_idle_spec` / `email_backoff_spec`；缺：真机长稳 |
-| 6 | MCP 双向（tools/resources/prompts、OAuth2.1、进程树、热更新、三平台） | 部分通过 | 有：M8.3-WP2…WP9 九段、官方 TS SDK 1.32.2 实连（initialize/resources/prompts）；缺：HTTP 路由挂 gateway 监听器（现为独立 `sebas mcp serve`）、`tools/call` 经 IPC 端到端、Python SDK（E.1#15） |
+| 6 | MCP 双向（tools/resources/prompts、OAuth2.1、进程树、热更新、三平台） | 部分通过 | 有：M8.3-WP2…WP9 九段、官方 TS SDK 1.32.2 实连（initialize/resources/prompts）、HTTP `/mcp` 挂 gateway 监听器（`mcp.server` 配置，工具面）；缺：`tools/call` 经 gateway IPC 端到端、Python SDK（E.1#15） |
 | 7 | 命令执行（默认关闭、双闸、超时杀树、64 KiB 截断） | 通过 | M8.4-WP1…WP4；`DEFAULT_OUTPUT_BYTES = 65_536`、hardline 先于 Approvals |
 | 8 | 进程面板（三类来源一致、无 token 拒绝、terminate L3、TUI 分区） | 通过（假 provider） | M8.5-WP1…WP6；真实 OS 生产者与 Windows Job 句柄见「未实测」 |
 | 9 | 斜杠命令四类 e2e | 部分通过 | M8.6-WP5 四条 e2e + 负例；真实 TUI 适配器 / IMAP / 30s deny 未观测 |
@@ -157,8 +157,10 @@
 | 不直接打开 SQLite（Facade 无 Store 参数，`sebas mcp serve` 只持 IPC client） | 通过（结构约束） |
 | resources/prompts provider 与 IPC 薄桥（真 TCP 假 gateway） | 通过 |
 
-- 未实测：`tools/call` 经 gateway IPC 的端到端（TS SDK 已连 initialize/resources/prompts）；HTTP 路由未挂 gateway 监听器（现为 `sebas mcp serve` 独立监听，
-  契约 §9.1「复用 gateway 监听器」待接线）。
+- 未实测：`tools/call` 经 gateway IPC 的端到端（TS SDK 已连 initialize/resources/prompts）。
+- 2026-12-12 补：HTTP `/mcp` 已挂 gateway 监听器（契约 §9.1）——`mcp.server` 配置 + vault `token_ref`，
+  独立 Bearer 鉴权先于 Admin token 闸；首版只暴露工具面（resources/prompts 需 catalog，契约 §6 未定义
+  gateway 侧来源，按空集返回）。`sebas mcp serve` 仍保留为独立进程形态。
 
 ## M8.3-WP9 硬化与三平台验收（#470）
 
@@ -281,7 +283,8 @@
   按「长连接降级裁决」待 Maintainer 裁定，未裁定前不计入期级通过。
 - **WeCom 两账号隔离**：spec 尚无对应例，三渠道真机互不串扰未测。
 - **email IDLE 真机长稳**：代码与 spec 覆盖五要素，30 分钟级真机稳定性未测（`15-risks.md` §15.1 已列）。
-- **MCP HTTP 路由未挂 gateway 监听器**：现为 `sebas mcp serve` 独立监听；契约 §9.1 的复用待接线。
+- **MCP gateway 挂载的 resources/prompts**：`/mcp` 已挂 gateway（工具面），resources/prompts 因契约未定义
+  gateway 侧 catalog 来源按空集返回；`sebas mcp serve` 仍保留独立形态。
 - **MCP 真实互操作**：官方 TypeScript SDK client（`@modelcontextprotocol/sdk` 1.32.2）已实连 `sebas mcp serve`：
   `initialize` → `resources/list` → `resources/read` → `prompts/list` 全通过（资源正文与提示词名一致）。
   实连发现并修复一处协议缺陷：无 `id` 的通知帧（`notifications/initialized`）原先返回 400 Invalid Request，

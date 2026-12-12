@@ -60,7 +60,6 @@ MCP 生态已经形成大量外部工具服务器。Sebas 需要两类能力：
 
 版本协商必须由协议层统一实现，transport 不自行猜测版本。未知版本返回结构化错误，不静默降级。
 
-
 ### 4.3 协议层实现（M8.3-WP2 #463）
 
 已按 §4.1/§4.2 落地纯函数协议层，transport 与网关接线归后续包：
@@ -148,6 +147,7 @@ mcp:
       prompts: []
 ```
 
+实现注（2026-12-12）：gateway 已挂 `/mcp`（`mcp.server` + vault `token_ref`，独立鉴权先于 Admin token 闸；`expose.tools` 过滤 `tools/list`，resources/prompts 按空集返回）。
 约束：
 
 - `command` 与 `args` 是 argv，不经 shell；`cwd` 必须存在且为目录。
