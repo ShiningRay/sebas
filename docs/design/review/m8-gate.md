@@ -53,7 +53,7 @@
 | 3 | TokenProvider 抽象未破坏 | 通过 | `src/channels/common/token_provider.cr` + spec，全量绿 |
 | 4 | 配置热更新覆盖新渠道 | 通过（spec 级） | `spec/platform/cli/messenger_wiring_spec.cr` 改形态 / 改凭据 / 删账号三例 |
 | 5 | email IDLE 五要素 | 部分通过 | 有：代码与 `email_idle_spec` / `email_backoff_spec`；缺：真机长稳 |
-| 6 | MCP 双向（tools/resources/prompts、OAuth2.1、进程树、热更新、三平台） | 部分通过 | 有：M8.3-WP2…WP9 九段、官方 TS SDK 1.32.2 实连（initialize/resources/prompts）、HTTP `/mcp` 挂 gateway 监听器（`mcp.server` 配置，工具面）；缺：`tools/call` 经 gateway IPC 端到端、Python SDK（E.1#15） |
+| 6 | MCP 双向（tools/resources/prompts、OAuth2.1、进程树、热更新、三平台） | 部分通过 | 有：M8.3-WP2…WP9 九段、官方 TS SDK 1.32.2 实连（initialize/resources/prompts）、HTTP `/mcp` 挂 gateway 监听器（`mcp.server` 配置，工具面）、`tools/call` 经 gateway IPC 端到端（`spec/mcp/ipc_gateway_spec.cr`，真 IPC + 真 Executor）；缺：Python SDK（E.1#15） |
 | 7 | 命令执行（默认关闭、双闸、超时杀树、64 KiB 截断） | 通过 | M8.4-WP1…WP4；`DEFAULT_OUTPUT_BYTES = 65_536`、hardline 先于 Approvals |
 | 8 | 进程面板（三类来源一致、无 token 拒绝、terminate L3、TUI 分区） | 通过（假 provider） | M8.5-WP1…WP6；真实 OS 生产者与 Windows Job 句柄见「未实测」 |
 | 9 | 斜杠命令四类 e2e | 部分通过 | M8.6-WP5 四条 e2e + 负例；真实 TUI 适配器 / IMAP / 30s deny 未观测 |
@@ -148,16 +148,19 @@
 
 ## M8.3-WP8 MCP Server Facade 验收（#469）
 
-契约：§9。证据：`spec/mcp/server_spec.cr` 9 例。
+契约：§9。证据：`spec/mcp/server_spec.cr` 9 例、`spec/mcp/ipc_gateway_spec.cr` 4 例。
 
 | 验收项 | 结果 |
 | --- | --- |
 | 未授权 principal 拒绝（Bearer 未知/缺失 → 401） | 通过 |
-| `tools/list` 按 principal 白名单过滤；`tools/call` 经 Executor（生产路径 IPC `mcp.tools.call` → gateway Executor） | 通过（spec 注入端口；gateway 侧为真实 Executor） |
+| `tools/list` 按 principal 白名单过滤；`tools/call` 经 Executor（生产路径 IPC `mcp.tools.call` → gateway Executor） | 通过 |
+| `tools/call` 经 gateway IPC 端到端（Facade → IpcExecutor → 真 IPC server → 真 Executor，不 mock 任一跳） | 通过（`ipc_gateway_spec.cr`；`event_id` 跨边界为 `ext:"1"`） |
 | 不直接打开 SQLite（Facade 无 Store 参数，`sebas mcp serve` 只持 IPC client） | 通过（结构约束） |
 | resources/prompts provider 与 IPC 薄桥（真 TCP 假 gateway） | 通过 |
 
-- 未实测：`tools/call` 经 gateway IPC 的端到端（TS SDK 已连 initialize/resources/prompts）。
+- 2026-12-12 补：端到端已由进程内真装配补齐——IPC token 不符时桥接返回错误结果而非静默降级，
+  principal 白名单外工具在 Facade 层 403、不落到 Executor。TS SDK 实连仍只覆盖
+  initialize/resources/prompts。
 - 2026-12-12 补：HTTP `/mcp` 已挂 gateway 监听器（契约 §9.1）——`mcp.server` 配置 + vault `token_ref`，
   独立 Bearer 鉴权先于 Admin token 闸；首版只暴露工具面（resources/prompts 需 catalog，契约 §6 未定义
   gateway 侧来源，按空集返回）。`sebas mcp serve` 仍保留为独立进程形态。
@@ -173,7 +176,7 @@
 | 示例配置与用户文档（`examples/mcp/`） | 通过 |
 | 三平台 spec（PR #703/#704 CI） | 通过 |
 | 热更新 generation / drain / 指标 / 管理命令 | 未实测（本包未落地运行时） |
-| 官方 Python/TypeScript client 实连 | 部分通过（TS SDK 1.32.2 已连：initialize/resources/prompts；tools/call 需 gateway IPC 未跑；Python SDK 未测） |
+| 官方 Python/TypeScript client 实连 | 部分通过（TS SDK 1.32.2 已连：initialize/resources/prompts；Python SDK 未测） |
 
 ## M8.4-WP1 配置面与 hardline 双闸验收（#496）
 
@@ -289,7 +292,7 @@
   `initialize` → `resources/list` → `resources/read` → `prompts/list` 全通过（资源正文与提示词名一致）。
   实连发现并修复一处协议缺陷：无 `id` 的通知帧（`notifications/initialized`）原先返回 400 Invalid Request，
   现按 Streamable HTTP 口径返回 202 且无响应体（`src/mcp/server/facade.cr` + `spec/mcp/server_spec.cr` 两例）。
-  仍缺：`tools/call` 经 gateway IPC 的端到端（本机未起 gateway）、Python SDK 与第三方 server 握手（E.1#15）。
+  仍缺：Python SDK 与第三方 server 握手（E.1#15）。
 - **进程域真实生产者**：`command.exec`、插件 runner、MCP stdio 三来源已接，TUI 已接；HTTP
   `/api/v1/processes/*` 镜像归后续包；Windows `command.exec` 无 Job 句柄（按 pid 终止）。
 - **未接网关与生产装配（MCP 桥）**：`src/mcp/bridge/` 只提供注册入口与 `Proc` 端口，网关侧 `mcp.<server>.*`
