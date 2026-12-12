@@ -17,20 +17,35 @@
   <p id="status" role="status" data-state="idle">未连接</p>
 </header>
 <main>
+  <section aria-labelledby="agents-title">
+    <h2 id="agents-title">Agents</h2>
+    <ul id="agents"><li class="empty">尚未加载</li></ul>
+  </section>
   <section aria-labelledby="sessions-title">
-    <h2 id="sessions-title">会话</h2>
+    <h2 id="sessions-title">Sessions</h2>
     <ul id="sessions"><li class="empty">尚未加载</li></ul>
   </section>
   <section aria-labelledby="transcript-title">
     <h2 id="transcript-title">转录</h2>
+    <p id="transcript-meta" class="meta"></p>
     <pre id="transcript" aria-live="polite"></pre>
+    <button id="load-more" type="button" hidden>加载更多</button>
+  </section>
+  <section aria-labelledby="forks-title">
+    <h2 id="forks-title">Fork-Join</h2>
+    <ul id="forks"><li class="empty">尚未加载</li></ul>
+  </section>
+  <section aria-labelledby="approvals-title">
+    <h2 id="approvals-title">Approvals</h2>
+    <ul id="approvals"><li class="empty">尚未加载</li></ul>
   </section>
   <section aria-labelledby="events-title">
     <h2 id="events-title">事件</h2>
     <ol id="events" reversed></ol>
   </section>
 </main>
-<p class="foot">只读视图骨架：写命令需要 token；SSE 断线按指数退避重连并做一次游标对账。</p>
+<p class="foot">只读视图：Agents 的 persona / skills 未暴露时显式标注；归档会话整份回放且拒绝游标；
+审批 args_complete 为假时只出现拒绝。</p>
 <script type="module" src="/assets/app.js"></script>
 </body>
 </html>

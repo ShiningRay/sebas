@@ -60,15 +60,7 @@ module Sebas
           key = params["session_key"]?.try(&.as_s?) || ""
           row = store.session_query_row(key)
           if archived_path = row.try(&.archived_path)
-            if params["after_cursor"]?
-              return Result.invalid("after_cursor is not accepted for archived session #{key} (archive replay is full-only)")
-            end
-            begin
-              entries = ::Sebas::Admin::IPC::SessionArchive.replay(archived_path, data_dir)
-            rescue ex : ::Sebas::Admin::IPC::ArchiveUnavailable
-              return Result.invalid(ex.message.to_s)
-            end
-            return Result.ok({"entries" => JSON::Any.new(entries)})
+            return read_archive(archived_path, data_dir, params, key)
           end
           # SQLite 路径：entries 带持久 cursor（transcripts.id），after_cursor
           # 只取更新行（M6.5-WP2 #265，契约 09 §会话查询）。
@@ -81,11 +73,53 @@ module Sebas
             return Result.invalid("after_cursor must be a non-negative integer") unless parsed && parsed >= 0
             cursor = parsed
           end
-          rows = store.transcripts(key, cursor).map do |entry|
+          if reason = limit_error(params)
+            return Result.invalid(reason)
+          end
+          rows = store.transcripts(key, cursor)
+          # 分页（M9.1-WP4 #680）：`limit` 只约束一次返回的条数与载荷，不改变
+          # cursor 语义；`has_more` 为真时给 `next_cursor`，前端拿它续页。
+          limit = limit_of(params)
+          has_more = limit > 0 && rows.size > limit
+          visible = limit > 0 ? rows.first(limit) : rows
+          entries = visible.map do |entry|
             JSON::Any.new({cursor: entry.id, created_at: entry.created_at, role: entry.role,
                            content: entry.content}.to_json)
           end
-          Result.ok({"entries" => JSON::Any.new(rows)})
+          payload = {"entries" => JSON::Any.new(entries), "has_more" => JSON::Any.new(has_more)}
+          if has_more && (last = visible.last?)
+            payload["next_cursor"] = JSON::Any.new(last.id)
+          end
+          Result.ok(payload)
+        end
+
+        # 归档回放：整份返回，不接受 after_cursor、不受 limit 影响。
+        private def self.read_archive(archived_path : String, data_dir : Path,
+                                      params : Hash(String, JSON::Any), key : String) : Result
+          if params["after_cursor"]?
+            return Result.invalid("after_cursor is not accepted for archived session #{key} (archive replay is full-only)")
+          end
+          begin
+            entries = ::Sebas::Admin::IPC::SessionArchive.replay(archived_path, data_dir)
+          rescue ex : ::Sebas::Admin::IPC::ArchiveUnavailable
+            return Result.invalid(ex.message.to_s)
+          end
+          Result.ok({"entries" => JSON::Any.new(entries), "has_more" => JSON::Any.new(false)})
+        end
+
+        # `limit` 校验与取值分离，避免 `read` 圈复杂度继续膨胀（ameba 上限 12）。
+        private def self.limit_error(params : Hash(String, JSON::Any)) : String?
+          raw = params["limit"]?
+          return unless raw
+          parsed = raw.raw.as?(Int64)
+          return if parsed && parsed >= 1 && parsed <= 1000
+          "limit must be an integer between 1 and 1000"
+        end
+
+        private def self.limit_of(params : Hash(String, JSON::Any)) : Int32
+          raw = params["limit"]?
+          parsed = raw ? raw.raw.as?(Int64) : nil
+          parsed ? parsed.to_i : 0
         end
 
         private def self.entry_json(row : ::Sebas::Platform::Store::SessionQueryRow) : Hash(String, JSON::Any)

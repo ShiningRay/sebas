@@ -176,3 +176,17 @@ M9.0-WP1 ─┬─> M9.1-WP1 ─┬─> M9.1-WP3
 - 验证：`avatar_spec.cr` 22 例、`avatar_exposure_spec.cr` 3 例、`agent_roster_spec.cr` 不变量 1 例。
 - 未做（本包范围外）：`agents.create` / `agents.update` 写入 avatar（随 M9.1-WP6，Q9）、
   相对路径形态（Q6）、可达性校验、TUI 展示（明确不消费）。
+
+### M9.1-WP4 只读视图接线（#680，2026-12-13）
+
+- `src/admin/web/static/{app.js,index.html,app.css}`：Agents（avatar + 分类派生树）、
+  Sessions（三分区、cursor 续页、归档整份回放）、Fork-Join（只一级）、Approvals（deny_only 只出 deny）。
+- 纯函数导出：`partitionSessions` / `categoryTree` / `approvalActions` / `forkBranches` /
+  `paginate` / `windowed` / `fieldState`；常量 `PAGE_SIZE=200`、`VIRTUAL_THRESHOLD=800`。
+- `src/admin/service/sessions.cr`：`sessions.read` 增 `limit`（1..1000，非法 400）与
+  `has_more` / `next_cursor`；归档回放不受 `limit` 影响。
+- `src/admin/service/commands.cr`：`agents.list` 条目显式带 `persona` / `skills` 为 null。
+- 实测：`tools/web_console_layout_probe.mjs`（Edge + CDP）给出 390/320/280 溢出 0 与
+  200/400/800/1600 条渲染 2.6–7.0 ms / 9.1–12.8 ms（四次实测区间）；夹具 `deny_only` 行只出 deny 按钮。
+- 验证：`spec/admin/web_console_views_spec.cr` 6 例（形状 + 分页 + 资产不变量）。
+- 未做（本包范围外）：对话提交与状态找回（WP5）、写操作（WP6）、浏览器端到端（WP7）。
