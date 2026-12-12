@@ -17,24 +17,25 @@ def build_crypto : ::Sebas::Channels::Wecom::WecomCrypto
   ::Sebas::Channels::Wecom::WecomCrypto.new(TOKEN, AES_KEY_43, CORPID)
 end
 
-def build_adapter(store)
+def build_adapter(store, id = "corp-aaa", corpid = CORPID, bus = nil)
   account = ::Sebas::Platform::Config::WecomAccount.from_yaml(<<-YAML
-    id: corp-aaa
+    id: #{id}
     mode: app-callback
     credentials:
-      corpid: #{CORPID}
+      corpid: #{corpid}
       token: #{TOKEN}
       aes_key: #{AES_KEY_43}
     YAML
   )
-  bus = ::Sebas::Platform::Bus::Bus.new(16)
+  bus ||= ::Sebas::Platform::Bus::Bus.new(16)
   adapter = ::Sebas::Channels::Wecom::WecomCallbackAdapter.new(account, bus, store)
   {adapter, bus}
 end
 
-def post_request(body : String, signature : String, ts = "1700000000", nonce = "n1") : HTTP::Request
+def post_request(body : String, signature : String, ts = "1700000000", nonce = "n1",
+                 path = "/cb/wecom/corp-aaa/msg") : HTTP::Request
   HTTP::Request.new("POST",
-    "/cb/wecom/corp-aaa/msg?msg_signature=#{signature}&timestamp=#{ts}&nonce=#{nonce}",
+    "#{path}?msg_signature=#{signature}&timestamp=#{ts}&nonce=#{nonce}",
     body: body, headers: HTTP::Headers{"Content-Type" => "application/json"})
 end
 
@@ -106,6 +107,38 @@ module Sebas
       bus.receive?(300.milliseconds).should be_nil
       store.close
       bus.close
+      FileUtils.rm_rf(dir)
+    end
+
+    it "isolates two accounts on the same channel (§14 M8 期级第 1 条)" do
+      dir = Path[Dir.tempdir, "sebas-wecom-spec", Random::Secure.hex(4)]
+      FileUtils.rm_rf(dir)
+      store = ::Sebas::Platform::Store::Store.new(dir / "sebas.db")
+      adapter_a, bus_a = build_adapter(store, "corp-aaa", CORPID)
+      adapter_b, bus_b = build_adapter(store, "corp-bbb", OTHER_CORPID)
+
+      crypto_a = build_crypto
+      xml = %(<xml><msgid>iso-1</msgid><from>userid:zhang</from><text>for a only</text></xml>)
+      encrypt = crypto_a.encrypt(xml, CORPID)
+      sig = crypto_a.signature("1700000000", "n1", encrypt)
+
+      # 投给 A：A 的适配器入总线，B 的总线不受影响
+      result_a = adapter_a.handle_callback(post_request(%({"encrypt": "#{encrypt}"}), sig))
+      result_a.status.should eq(200)
+      event = bus_a.receive?(2.seconds)
+      event.should be_a(::Sebas::Platform::Bus::InboundMessage)
+      event.as(::Sebas::Platform::Bus::InboundMessage).content.should eq("for a only")
+      bus_b.receive?(300.milliseconds).should be_nil
+
+      # A 的密文投给 B：receiveid 不匹配，403 拒绝且 B 不入总线
+      result_cross = adapter_b.handle_callback(
+        post_request(%({"encrypt": "#{encrypt}"}), sig, path: "/cb/wecom/corp-bbb/msg"))
+      result_cross.status.should eq(403)
+      bus_b.receive?(300.milliseconds).should be_nil
+
+      store.close
+      bus_a.close
+      bus_b.close
       FileUtils.rm_rf(dir)
     end
 

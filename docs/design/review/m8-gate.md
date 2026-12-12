@@ -48,7 +48,7 @@
 
 | # | 期级条目 | 判定 | 证据 / 缺口 |
 | --- | --- | --- | --- |
-| 1 | 同渠道 N 账号互不串扰（WeCom/Lark/Slack 各两账号） | 部分通过 | 有：`spec/channels/lark_spec.cr`、`slack_socket_mode_spec.cr` 各含两账号隔离例；缺：WeCom 两账号隔离例与三渠道真机互不串扰 |
+| 1 | 同渠道 N 账号互不串扰（WeCom/Lark/Slack 各两账号） | 部分通过 | 有：`spec/channels/wecom_spec.cr`（两账号同渠道、A 的密文投 B 被 403）、`lark_spec.cr`、`slack_socket_mode_spec.cr` 各含两账号隔离例；缺：三渠道真机互不串扰 |
 | 2 | 长连接三形态跑通、不新增公网 IP 依赖 | **待裁决**（未通过） | 有：三形态代码与 mock WSS spec；缺：真机（#21/#22/E.1#13 凭据未提供）与降级裁决 |
 | 3 | TokenProvider 抽象未破坏 | 通过 | `src/channels/common/token_provider.cr` + spec，全量绿 |
 | 4 | 配置热更新覆盖新渠道 | 通过（spec 级） | `spec/platform/cli/messenger_wiring_spec.cr` 改形态 / 改凭据 / 删账号三例 |
