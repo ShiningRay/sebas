@@ -112,6 +112,14 @@
   - 进程强杀重启后 offset 恢复，未 ACK 的 envelope 重推可被消费；
   - **ACK 后、入总线前强杀进程**：用 fault-injection 在 ACK 帧发出后立即 `kill -9`，重启后从持久化记录恢复该事件并入总线（不依赖 Slack 重推，因为 Slack 已收到 ACK）——验证「先落库再 ACK」顺序真的挡住了静默丢失窗口。
 - 风险：Crystal `HTTP::WebSocket` 客户端长连接稳定性——若发现 keepalive 不足，退化为「心跳超时后主动断线重连」。[推演]
+- **交付记录（2026-12-12，#141）**：
+  - 落点：`src/channels/slack/{adapter,socket_mode,web_api,markdown}.cr`；存储 `src/platform/store/slack_store.cr` + 迁移 v18（`slack_accounts`/`slack_events`，`dispatched` 索引）；装配 `gateway_messengers.cr` 的 `register_slack_adapter`/`reapply_slack_accounts`（缺双 token 走显式拒绝）；`SlackAccount` 增可选 `api_base_url`。
+  - 顺序：`handle_events_api` 内 `persist_slack_event`（`event_id` 主键）→ `transport.ack(envelope_id)` → `Bus#publish` → `mark_slack_event_dispatched`；ACK 前不投递。启动 `recover_pending` 扫 `dispatched=0` 重投（覆盖 ACK 后被杀窗口）。
+  - 排重与过滤：同 `event_id` 重投只 ACK 不二次入总线；`bot_id`/`subtype` 消息只 ACK 不落库；非消息事件照常 ACK。
+  - 出站：`chat.postMessage` Bearer bot token，`(account, channel)` 1 msg/s 桶，429 读 `Retry-After` 冷却后重试一次；Markdown→mrkdwn（粗体/链接/删除线，围栏内不转）；>39000 字符切分。
+  - 连接：`apps.connections.open` 只接受 `wss://`；`hello`/`disconnect` 状态处理；断线 `backoff` 重连。
+  - spec：`slack_socket_mode_spec.cr` 4 例（顺序、重投排重、机器人只 ACK、恢复扫描）、`slack_web_api_spec.cr` 4 例（头/表单、429 重试、错误码、1 msg/s 节流）、`slack_markdown_spec.cr` 2 例、`slack_events_spec.cr` 1 例、`messenger_wiring_spec.cr` Slack 绑定 1 例；`spec/channels/ + spec/platform/store/ + wiring` 共 202 examples 0 failures；ameba 620 文件 0 issues；`format --check` 干净。
+  - **未实测**：真实 Slack workspace 双账号联调（E.1#13/#14）、真机 kill -9 fault injection（本机 Windows 以重建客户端 + 恢复扫描替代验证，未对真实进程下杀手）。
 
 **M8.1-WP6 email IMAP IDLE 健壮性**（2–3 pd；对应 #239；**指数退避已交付，#239 余四项**）
 - 目标：把 [spec/05-multi-account.md](../../spec/05-multi-account.md) §5.4 差距表里 IDLE 侧的 5 项补齐，让 E.1-4 的「继续应用专用密码」裁决有真实兜底。

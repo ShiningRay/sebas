@@ -11,6 +11,7 @@ require "./task_effects_store"
 require "./steer_store"
 require "./scheduling_overlay_store"
 require "./telegram_store"
+require "./slack_store"
 require "./session_query_store"
 require "./tui_submission_store"
 require "./topic_segment_store"
@@ -761,6 +762,35 @@ module Sebas
         # 与时刻（撤销本身也是审计记录）。
         Migration.new(16, PROJECTION_SCHEMA_V16),
         Migration.new(17, PROJECTION_SCHEMA_V17),
+        # v18（M8.1-WP5 #141）：Slack Socket Mode 事件幂等与恢复。先落库 →
+        # 再 ACK → 再入总线（提案 §5.7）：event_id 主键即去重键，dispatched
+        # 支撑「ACK 后进程被杀」的启动补投；team_id/channel/ts 供会话与线程
+        # 归属，raw_payload 保留原始 envelope 供审计与重放。status 索引供恢复
+        # 扫描命中未投递行（行数小，仍避免全表扫）。
+        Migration.new(18, [
+          <<-SQL,
+            CREATE TABLE IF NOT EXISTS slack_accounts (
+              account_id TEXT PRIMARY KEY,
+              created_at TEXT NOT NULL
+            )
+            SQL
+          <<-SQL,
+            CREATE TABLE IF NOT EXISTS slack_events (
+              event_id TEXT PRIMARY KEY,
+              account_id TEXT NOT NULL,
+              team_id TEXT,
+              channel TEXT NOT NULL,
+              ts TEXT,
+              user TEXT,
+              text TEXT NOT NULL,
+              raw_payload TEXT NOT NULL,
+              dispatched INTEGER NOT NULL DEFAULT 0,
+              status TEXT NOT NULL DEFAULT 'pending',
+              created_at TEXT NOT NULL
+            )
+            SQL
+          "CREATE INDEX IF NOT EXISTS idx_slack_events_pending ON slack_events(dispatched, created_at)",
+        ]),
       ]
 
       class Store
@@ -769,6 +799,7 @@ module Sebas
         include ::Sebas::Platform::SchedulingOverlayStoreMethods
         include ::Sebas::Platform::ExpectationStoreMethods
         include ::Sebas::Platform::TelegramStoreMethods
+        include ::Sebas::Platform::Store::SlackStoreMethods
         include ::Sebas::Platform::Store::CommitmentStoreMethods
         include ::Sebas::Platform::Store::WakeStoreMethods
         include ::Sebas::Platform::Store::RunRecoveryStoreMethods

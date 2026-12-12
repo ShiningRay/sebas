@@ -284,6 +284,9 @@ module Sebas
       # 适配器接线属 M8.1-WP5；接入前配置可校验、发送时 Registry 查无适配器 fail-loud。
       class SlackAccount < AccountBase
         getter credentials : Hash(String, String) = {} of String => String
+        # 出站/建连 API base（M8.1-WP5 #141，与 Telegram/企微同范式）：
+        # 缺省官方 slack.com/api；自建反代或测试 mock 时显式配置。
+        getter api_base_url : String?
       end
 
       # TUI 本地渠道（M6.5-WP4 #267）：无凭据、无网络连接；account id 惯例为

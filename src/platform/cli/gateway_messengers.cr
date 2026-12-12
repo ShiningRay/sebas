@@ -17,6 +17,7 @@ require "../../channels/wecom/app_callback"
 require "../../channels/wecom/aibot_longconn"
 require "../../channels/lark/callback"
 require "../../channels/lark/ws_longconn"
+require "../../channels/slack/adapter"
 
 module Sebas
   module Platform
@@ -40,6 +41,7 @@ module Sebas
         private def spawn_messenger_channels : Nil
           @config.channels.wecom.try(&.accounts.each { |account| register_wecom_adapter(account) })
           @config.channels.lark.try(&.accounts.each { |account| register_lark_adapter(account) })
+          @config.channels.slack.try(&.accounts.each { |account| register_slack_adapter(account) })
         end
 
         # 热更新：增删=监督体启停；形态或凭据变更重建适配器（适配器持有配置快照，
@@ -47,6 +49,27 @@ module Sebas
         private def reapply_messenger_accounts(new_config : Config::Config) : Nil
           reapply_wecom_accounts(new_config)
           reapply_lark_accounts(new_config)
+          reapply_slack_accounts(new_config)
+        end
+
+        private def reapply_slack_accounts(new_config : Config::Config) : Nil
+          old_accounts = @config.channels.slack.try(&.accounts) || [] of Config::SlackAccount
+          new_accounts = new_config.channels.slack.try(&.accounts) || [] of Config::SlackAccount
+          new_ids = new_accounts.map(&.id)
+          old_accounts.each do |old|
+            detach_channel_account("slack", old.id) unless new_ids.includes?(old.id)
+          end
+          new_accounts.each do |account|
+            existing = old_accounts.find(&.id.==(account.id))
+            next if existing && slack_same?(existing, account)
+            detach_channel_account("slack", account.id) if existing
+            register_slack_adapter(account)
+          end
+        end
+
+        private def slack_same?(old_account : Config::SlackAccount, new_account : Config::SlackAccount) : Bool
+          old_account.credentials == new_account.credentials &&
+            old_account.api_base_url == new_account.api_base_url
         end
 
         private def reapply_wecom_accounts(new_config : Config::Config) : Nil
@@ -140,6 +163,22 @@ module Sebas
           end
         rescue error : ::Exception
           reject_channel_form("lark", account.id, account.receive, "装配失败：#{error.message}")
+        end
+
+        # Slack（M8.1-WP5 #141）：Socket Mode 主路；双 token 由 credentials 提供，
+        # 缺任一键则在装配期 fail-loud（记显式失败，不静默跳过）。
+        private def register_slack_adapter(account : Config::SlackAccount) : Nil
+          missing = ["app_token", "bot_token"].reject { |key| account.credentials[key]?.try(&.strip.empty?) == false }
+          unless missing.empty?
+            reject_channel_form("slack", account.id, "socket-mode",
+              "Slack 账号缺少凭据：#{missing.join(", ")}——在 credentials/credential_refs 补齐双 token 后方能绑定")
+            return
+          end
+          adapter = Channels::Slack::SlackChannelAdapter.new(account, @bus, @store,
+            api_base: account.api_base_url.try(&.strip.rstrip('/')) || "https://slack.com/api")
+          attach_channel_adapter(adapter)
+        rescue error : ::Exception
+          reject_channel_form("slack", account.id, "socket-mode", "装配失败：#{error.message}")
         end
 
         private def build_lark_outbound(account : Config::LarkAccount,
