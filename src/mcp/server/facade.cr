@@ -55,8 +55,11 @@ module Sebas
           return error(400, -32700, "Parse error") unless request
           id = request["id"]?
           method = request["method"]?.try(&.as_s?)
-          return error(400, -32600, "Invalid Request") if method.nil? || id.nil?
+          return error(400, -32600, "Invalid Request") if method.nil?
           params = request["params"]?.try(&.as_h?) || {} of String => JSON::Any
+          # 通知（无 id）：Streamable HTTP 口径返回 202 且无响应体（契约 §11：
+          # 请求/通知/响应互斥；官方 client 的 notifications/initialized 即此形态）。
+          return Response.new(202, "") if id.nil?
           dispatch(method, id, params, principal)
         end
 

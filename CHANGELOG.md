@@ -44,6 +44,10 @@
 - **Linux 发行产物缺 `libxml2` 导致裸机不可用（#671）**：`release.yml` 的 Linux 静态链接清单补
   `-lxml2`（zlib / liblzma / libm 保持动态），并新增裸 `ubuntu:24.04` 容器跑 `sebas version`
   的 smoke 步骤，把「runner 可执行 ≠ 发行可用」纳回 CI 验收口径。(#671)
+- **MCP 通知帧被当作非法请求（互操作修复）**：`sebas mcp serve` 对无 `id` 的 JSON-RPC 通知
+  （如 `notifications/initialized`）原先返回 400 Invalid Request，导致官方 TypeScript SDK client
+  握手失败；现按 Streamable HTTP 口径返回 202 且无响应体，缺 `method` 的帧仍按 Invalid Request 拒绝。
+  官方 `@modelcontextprotocol/sdk` 1.32.2 已实连验证 initialize / resources / prompts。
 ### Added
 - **M8.1-WP3 企微 AIBot 长连接主路（#233）**：新增 `src/channels/wecom/aibot_longconn.cr`，
   按官方 Node SDK 源码核对帧协议后实现：`aibot_subscribe` 认证（`headers.req_id` +
