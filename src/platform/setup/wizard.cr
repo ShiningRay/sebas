@@ -280,7 +280,7 @@ class Sebas::Platform::Setup::Wizard
     @ui.section("外部渠道账号")
     @ui.puts "可为企业微信 / 飞书 / 邮箱各建账号；秘密写入 vault，配置里只留引用。"
     loop do
-      choice = ask_index("添加账号？", ["不再添加", "邮箱（email）", "企业微信（wecom）", "飞书（lark）"], 0)
+      choice = ask_index("添加账号？", ["不再添加"] + CHANNEL_KINDS.map { |kind| CHANNEL_LABELS[kind] }, 0)
       return choice if choice.is_a?(Symbol)
       return :ok if choice.zero?
 

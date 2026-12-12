@@ -28,6 +28,8 @@ module Sebas
         setter steer_center : ::Sebas::Sessions::Scheduling::SteerCenter?
         setter hook_handler : (String, String, String? -> Tuple(Int32, String))?
         setter scheduling_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
+        # 渠道账号管理面（M8.2-WP1 #143）：与 IPC 共用 gateway 注入的语义实现。
+        setter accounts_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
         # 承诺与提醒管理面（M5.3-WP2 #74）：语义实现注入（IPC 同一份）
         setter commitment_admin : ::Sebas::Admin::CommitmentAdmin?
         # 受控投影管理面（M7.1-WP2 #89）：语义实现注入（IPC 同一份）
@@ -149,8 +151,15 @@ module Sebas
             ctx.response.content_type = "application/json"
             ctx.response.print({status: "ok"}.to_json)
           when {"GET", "/api/v1/accounts.list"}
-            ctx.response.content_type = "application/json"
-            ctx.response.print({accounts: @channels.all.map { |a| {channel: a.channel_type, account_id: a.account_id, health: a.health} }}.to_json)
+            serve_accounts_admin(ctx, "accounts.list")
+          when {"POST", "/api/v1/accounts.disable"}
+            serve_accounts_admin(ctx, "accounts.disable")
+          when {"POST", "/api/v1/accounts.enable"}
+            serve_accounts_admin(ctx, "accounts.enable")
+          when {"POST", "/api/v1/accounts.rotate-credential"}
+            serve_accounts_admin(ctx, "accounts.rotate-credential")
+          when {"GET", "/api/v1/channels.probe"}
+            serve_accounts_admin(ctx, "channels.probe")
           when {"POST", "/api/v1/config.reload"}
             ctx.response.content_type = "application/json"
             ctx.response.print(@on_reload.call.to_json)
@@ -338,6 +347,41 @@ module Sebas
             ctx.response.content_type = "application/json"
             ctx.response.print(%({"error": #{ex.message.inspect}}))
           end
+        end
+
+        # 渠道账号管理面（M8.2-WP1 #143）：HTTP 与 IPC 共用语义实现；
+        # 参数走 query（读）或 JSON body（写），未装配时 501。
+        private def serve_accounts_admin(ctx : ::HTTP::Server::Context, command : String) : Nil
+          ctx.response.content_type = "application/json"
+          handler = @accounts_admin_handler
+          unless handler
+            # 未装配控制面时 accounts.list 仍按注册表只读投影（无秘密字段），
+            # 其余 operation 明示 501，不静默返回空态。
+            if command == "accounts.list"
+              ctx.response.status_code = 200
+              ctx.response.print({accounts: @channels.all.map { |a| {channel: a.channel_type, account_id: a.account_id, health: a.health} }}.to_json)
+              return
+            end
+            ctx.response.status_code = 501
+            ctx.response.print(%({"error": "accounts admin not wired"}))
+            return
+          end
+          params = {} of String => ::JSON::Any
+          ctx.request.query_params.each { |key, value| params[key] = ::JSON::Any.new(value) }
+          if ctx.request.method == "POST"
+            raw = ctx.request.body.try(&.gets_to_end) || ""
+            unless raw.empty?
+              body = begin
+                ::JSON.parse(raw).as_h?
+              rescue ::JSON::ParseException
+                nil
+              end
+              body.try(&.each { |key, value| params[key] = value })
+            end
+          end
+          status, payload = handler.call(command, ::JSON::Any.new(params))
+          ctx.response.status_code = status
+          ctx.response.print(payload)
         end
 
         private def serve_run(ctx : ::HTTP::Server::Context) : Nil

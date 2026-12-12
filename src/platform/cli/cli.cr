@@ -8,6 +8,7 @@ require "../../admin/tui/app"
 require "../../routing/binding"
 require "./tui_bindings"
 require "./setup_command"
+require "./accounts_command"
 require "./mcp"
 
 module Sebas
@@ -44,6 +45,8 @@ module Sebas
           run_crashwrite(args[1..])
         when "mcp"
           McpCommand.run(args[1..])
+        when "accounts"
+          run_accounts(args[1..])
         else
           Log.error { "unknown command: #{args.first}" }
           print_help
@@ -274,6 +277,22 @@ module Sebas
         selected
       end
 
+      private def run_accounts(args : Array(String)) : Int32
+        explicit_config =
+          begin
+            arg_value(args, "--config", "-c")
+          rescue ex : ArgumentError
+            Log.error { ex.message.to_s }
+            return 1
+          end
+
+        resolved = resolve_tui_context(explicit_config)
+        return 1 unless resolved
+        ctx, config = resolved
+        data_dir = ctx.with_data_dir(config.gateway.data_dir).data_dir
+        AccountsCommand.run(args, data_dir, ctx.config_path, ctx.config_dir)
+      end
+
       private def print_help : Nil
         puts "sebas #{::Sebas.version_string} - Crystal multi-account orchestratable personal agent platform"
         puts
@@ -284,6 +303,7 @@ module Sebas
         puts "                                      Run the resident gateway (-c is an alias)"
         puts "  sebas tui [--config config.yaml] [--peer <peer>] [--agent <id>]  Open the conversational TUI"
         puts "  sebas setup [--config config.yaml]  Interactive first-run wizard (needs a TTY)"
+        puts "  sebas accounts <list|probe|disable|enable|rotate-credential>  Channel accounts via the running gateway"
         puts "  sebas plugin <subcommand>           Plugin lifecycle (help: sebas plugin)"
         puts "  sebas crashwrite <store-path>       Crash-drill writer (test aid)"
         puts

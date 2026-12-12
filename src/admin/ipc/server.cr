@@ -292,9 +292,24 @@ module Sebas
             io.puts(ok_response(frame.id, result))
           when "runs.list", "runs.get"
             io.puts(runs_response(frame))
+          when "accounts.list", "channels.probe"
+            io.puts(accounts_dispatch(frame)) # 读命令：只含渠道/账号/状态，不含秘密
+          when "accounts.disable", "accounts.enable", "accounts.rotate-credential"
+            io.puts(authenticated_response(io, frame) { accounts_dispatch(frame) })
           else
             io.puts(error_response(frame.id, "unknown command: #{frame.type}"))
           end
+        end
+
+        # 渠道账号管理面（M8.2-WP1 #143）：转发给 gateway 注入的语义实现；
+        # 未装配时 fail-loud 501，不静默返回空列表。
+        private def accounts_dispatch(frame : Frame) : String
+          handler = @accounts_admin_handler
+          return error_response(frame.id, "accounts admin not wired") unless handler
+          params = ::JSON::Any.new(frame.data.reject { |key, _| key == "type" || key == "id" })
+          status, payload = handler.call(frame.type.to_s, params)
+          parsed = JSON.parse(payload).as_h
+          status >= 200 && status < 300 ? ok_response(frame.id, parsed) : error_response(frame.id, parsed["error"]?.try(&.as_s?) || payload)
         end
 
         # commands.list（M8.6-WP1 #653）：匿名读命令，只返回注册表元数据——
@@ -383,6 +398,9 @@ module Sebas
         # 模板注册表接线（M4.4-WP4）：templates.clone/list 命令的处理体。
         setter template_registry
         setter scheduling_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
+        # 渠道账号管理面（M8.2-WP1 #143）：accounts.list / disable / enable /
+        # rotate-credential / channels.probe 的语义实现由 gateway 注入（与 HTTP 同一份）。
+        setter accounts_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
         # TUI 本地渠道接线（M6.5-WP4 #267）：tui.input / tui.submissions.get /
         # sessions.ensure 的处理体由 gateway 注入（校验与幂等落库在 GatewayTui）。
         setter tui_handler : (String, ::JSON::Any -> ::JSON::Any)?

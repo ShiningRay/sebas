@@ -165,6 +165,7 @@ module Sebas
               break if event.nil?
               case event
               when Bus::InboundMessage
+                record_channel_event(event.channel_type, event.account_id) # #143 健康「最近 event」
                 begin
                   schedule_input(event)
                 rescue ex

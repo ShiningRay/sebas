@@ -7,6 +7,11 @@
 ## [Unreleased]
 
 ### Added
+- **渠道账号管理面（M8.2-WP1 #143）**：新增 `sebas accounts {list,probe,disable,enable,rotate-credential}`
+  与 IPC/HTTP 双入口——`accounts list` 返回四渠道账号状态，`channels probe` 探测可达性，disable 优雅停掉该账号
+  的连接 fiber 并拒绝后续启动，enable 重建适配器，rotate-credential 写 keyring 后热重建；
+  未装配管理面时 HTTP 返回 501。setup 向导的渠道枚举改为遍历 `CHANNEL_KINDS`（含 Slack），
+  不再硬编码 email/wecom/lark。
 - **Slack 渠道适配器（Socket Mode 收信 + Web API 发送，M8.1-WP5 #141）**：新增
   `src/channels/slack/{adapter,socket_mode,web_api,markdown}.cr`。收信按「先落库
   （`slack_events`，`event_id` 主键）→ 再按 `envelope_id` ACK → 再入总线」顺序，

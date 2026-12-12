@@ -22,6 +22,7 @@ require "../../sessions/compaction/compactor"
 require "../../sessions/compaction/llm_compactor"
 require "../../sessions/compaction/idle_sealer"
 require "./gateway_topic"
+require "./gateway_accounts_admin"
 require "../../channels/registry"
 require "../../providers/providers"
 require "../../providers/pool"
@@ -85,6 +86,7 @@ module Sebas
         include GatewayReload
         include GatewayPlugins
         include GatewayTopic
+        include GatewayAccountsAdmin # 账号管理面（M8.2-WP1 #143）
 
         Log = Sebas::Log.for("gateway")
 
@@ -210,6 +212,7 @@ module Sebas
           @http.templates = @agent_registry
           @http.steer_center = @steer_center
           wire_hook_handler; wire_scheduling_admin; wire_agent_admin # #429 agent 写命令装配
+          wire_accounts_admin                                        # #143 账号管理面（IPC 与 HTTP 共用一份语义）
           wire_event_sinks                                           # M6.5-WP2 #265：transcript.appended / approval.* 事件出口
           @fork_manager = Orchestration::Fork::ForkManager.new(@store, @agent_registry, @providers, @approvals)
           @join_writer = Orchestration::Fork::JoinWriter.new(@store) # fork/join 装配

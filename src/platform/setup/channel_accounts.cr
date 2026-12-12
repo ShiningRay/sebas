@@ -13,13 +13,24 @@ module Sebas
   module Platform
     module Setup
       # 渠道种类是闭集：多一类就得多一条联调口径，不能靠字符串自由发挥。
-      CHANNEL_KINDS = %w[email wecom lark]
+      # Slack（M8.2-WP1 #143）与 email/wecom/lark 同路：双 token 都是命名凭据集，
+      # 走 credential_refs；telegram 不在此列（bot_token 是直接字段，另走 M3 轨）。
+      CHANNEL_KINDS = %w[email wecom lark slack]
+
+      # 向导展示名（渠道枚举与展示文案一处维护）。
+      CHANNEL_LABELS = {
+        "email" => "邮箱（email）",
+        "wecom" => "企业微信（wecom）",
+        "lark"  => "飞书（lark）",
+        "slack" => "Slack（slack）",
+      }
 
       # 每个渠道允许的**非秘密**字段（直接写成账号上的标量）。
       CHANNEL_FIELDS = {
         "email" => %w[platform receive],
         "wecom" => %w[mode callback_path],
         "lark"  => %w[platform receive],
+        "slack" => %w[api_base_url],
       }
 
       # 必填的凭据名（全部经 `credential_refs` 指向 vault，不写明文）。
@@ -27,6 +38,7 @@ module Sebas
         "email" => %w[user password],
         "wecom" => %w[corpid agentid token aes_key],
         "lark"  => %w[app_id app_secret],
+        "slack" => %w[app_token bot_token],
       }
 
       # 字段默认值：与 schema 的默认保持一致，免得向导自造语义。
