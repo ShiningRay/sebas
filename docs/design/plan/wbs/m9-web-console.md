@@ -190,3 +190,21 @@ M9.0-WP1 ─┬─> M9.1-WP1 ─┬─> M9.1-WP3
   200/400/800/1600 条渲染 2.6–7.0 ms / 9.1–12.8 ms（四次实测区间）；夹具 `deny_only` 行只出 deny 按钮。
 - 验证：`spec/admin/web_console_views_spec.cr` 6 例（形状 + 分页 + 资产不变量）。
 - 未做（本包范围外）：对话提交与状态找回（WP5）、写操作（WP6）、浏览器端到端（WP7）。
+
+### M9.1-WP5 对话提交与状态找回（#681，2026-12-13）
+
+- `src/admin/web/static/app.js`：`SubmissionTracker`（提交/刷新/快照）、`submissionView`
+  （pending 只说「已入 bus」）、`isTuiSession`（五段会话文法）、`newSubmissionId`；
+  composer 只在 tui 会话可用，Enter 发送、同键重试复用、冲突不重发。
+- `index.html` / `app.css`：composer 区（`composer` / `send` / `submit-status` / `submit-hint`），
+  默认禁用；状态色按 `data-tone`（queued/ok/error）。
+- 状态找回：pending 期间 1s 轮询 `tui.submissions.get`；SSE 的 `event.tui.admission` 只做
+  低延迟提示，权威仍为查询；终态后按 `after_cursor` 对账转录。
+- 刷新恢复：`sessionStorage["sebas.pending.<session_key>"]` 存幂等键/正文/状态（不含 token），
+  重开页面先找回再以服务端覆盖；400（not found）清快照。
+- 实测：`tools/web_console_submission_probe.mjs` 16/16（幂等、冲突、终态、刷新找回、幽灵清理）；
+  `tools/web_console_layout_probe.mjs` 真浏览器断言「非 tui 禁用 → tui 可用 → 已入 bus → 已准入」。
+- 验证：`spec/admin/web_console_views_spec.cr` 新增提交状态机导出与 composer 默认禁用两例；
+  `web_console_static_spec.cr` 的存储不变量改为「localStorage/EventSource 禁用 + sessionStorage
+  仅待决快照命名空间 + storage 写入不得带 token」。
+- 未做（包外）：写操作（WP6）、浏览器端到端全链（WP7）。

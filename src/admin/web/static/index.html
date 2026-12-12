@@ -30,6 +30,15 @@
     <p id="transcript-meta" class="meta"></p>
     <pre id="transcript" aria-live="polite"></pre>
     <button id="load-more" type="button" hidden>加载更多</button>
+    <form id="composer-form" class="composer" autocomplete="off">
+      <label for="composer">发送到当前会话</label>
+      <textarea id="composer" rows="3" spellcheck="false" disabled placeholder="Enter 发送，Shift+Enter 换行；仅 tui 本地会话可提交"></textarea>
+      <div class="composer-actions">
+        <button id="send" type="submit" disabled>发送</button>
+        <p id="submit-status" class="submit-status" role="status"></p>
+      </div>
+      <p id="submit-hint" class="meta"></p>
+    </form>
   </section>
   <section aria-labelledby="forks-title">
     <h2 id="forks-title">Fork-Join</h2>

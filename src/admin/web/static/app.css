@@ -46,3 +46,43 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
   main { grid-template-columns: 1fr; }
   #sessions li.session .meta { margin-left: 0; }
 }
+
+/* 对话提交（M9.1-WP5 #681）：状态只表达「已入 bus / 准入 / 拒绝」，颜色跟随数据属性。 */
+.composer {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.composer textarea {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font: inherit;
+  padding: 0.5rem;
+}
+
+.composer textarea:disabled {
+  opacity: 0.6;
+}
+
+.composer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.submit-status {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+}
+
+.submit-status[data-tone="queued"] { opacity: 0.7; }
+.submit-status[data-tone="ok"] { color: #1f7a3c; }
+.submit-status[data-tone="error"] { color: #a02c2c; }

@@ -42,6 +42,7 @@ const FIXTURES = {
       { session_key: "agent:main:acc1:email:p1", agent_id: "main", kind: "user", status: "active", last_active_at: "2026-12-13T05:00:00Z", archived_path: null },
       { session_key: "agent:main:acc1:fork:p2", agent_id: "main", kind: "fork_child", status: "active", last_active_at: "2026-12-13T05:01:00Z", archived_path: null },
       { session_key: "agent:main:acc1:email:old", agent_id: "main", kind: "user", status: "archived", last_active_at: "2026-12-01T00:00:00Z", archived_path: "archive.jsonl" },
+      { session_key: "agent:ops:local:tui:operator", agent_id: "ops", kind: "user", status: "active", last_active_at: "2026-12-13T05:02:00Z", archived_path: null },
     ],
   },
   "approvals.pending": {
@@ -58,6 +59,44 @@ const FIXTURES = {
     has_more: false,
   },
 };
+
+function viewOf(row) {
+  return {
+    event_id: `tui:operator:${row.id}`,
+    client_submission_id: row.id,
+    session_key: row.session_key,
+    status: row.status,
+    reason: row.reason,
+  };
+}
+
+function serve(command, method, url, input, submissions) {
+  if (command === "tui.input" && method === "POST") {
+    const id = input.client_submission_id;
+    const existing = submissions.get(id);
+    if (existing) {
+      if (existing.content !== input.content) {
+        return { status: 400, payload: { ok: false, error: "client_submission_conflict" } };
+      }
+      return { payload: { ok: true, payload: viewOf(existing) } };
+    }
+    const row = { id, content: input.content, session_key: input.session_key, status: "pending", reason: null };
+    submissions.set(id, row);
+    // 400ms 后由「执行面」推进到终态，客户端只能靠查询或事件得知。
+    setTimeout(() => { row.status = "admitted"; }, 400);
+    return { payload: { ok: true, payload: viewOf(row) } };
+  }
+  if (command === "tui.submissions.get") {
+    const row = submissions.get(url.searchParams.get("client_submission_id"));
+    return row
+      ? { payload: { ok: true, payload: viewOf(row) } }
+      : { status: 400, payload: { ok: false, error: "tui submission not found" } };
+  }
+  const body = FIXTURES[command];
+  return body
+    ? { payload: body }
+    : { status: 404, payload: { error: `no fixture for ${command}` } };
+}
 
 function loadAsset(path) {
   const table = {
@@ -76,14 +115,24 @@ function contentType(path) {
   return "text/html; charset=utf-8";
 }
 
+// M9.1-WP5 提交面：与 GatewayTui 同语义的假服务端（pending→admitted、同键同文幂等、
+// 同键不同文 client_submission_conflict、查询 not found 400）。
 function startServer() {
+  const submissions = new Map();
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
     if (url.pathname.startsWith("/api/v1/")) {
       const command = url.pathname.slice("/api/v1/".length);
-      const body = FIXTURES[command];
-      res.writeHead(body ? 200 : 404, { "Content-Type": "application/json; charset=utf-8" });
-      res.end(JSON.stringify(body ?? { error: `no fixture for ${command}` }));
+      const chunks = [];
+      req.on("data", (chunk) => chunks.push(chunk));
+      req.on("end", () => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        let input = {};
+        try { input = text ? JSON.parse(text) : {}; } catch { input = {}; }
+        const served = serve(command, req.method, url, input, submissions);
+        res.writeHead(served.status ?? 200, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify(served.payload));
+      });
       return;
     }
     const asset = loadAsset(url.pathname);
@@ -245,6 +294,21 @@ async function main() {
       return [...row.querySelectorAll("button")].map((button) => button.dataset.action);
     })()`);
     report.denyOnlyActions = denyOnlyButtons;
+
+    // 提交面（M9.1-WP5）：非 tui 会话禁用 composer；tui 会话可发送，状态先「已入 bus」、
+    // 轮询到 admission 终态后变「已准入」。
+    await cdp.evaluate(`document.querySelector('#sessions li.session[data-key^="agent:main:"]')?.click()`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const disabledForNonTui = await cdp.evaluate(`document.getElementById("composer")?.disabled`);
+    await cdp.evaluate(`document.querySelector('#sessions li.session[data-key="agent:ops:local:tui:operator"]')?.click()`);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const enabledForTui = await cdp.evaluate(`document.getElementById("composer")?.disabled === false`);
+    await cdp.evaluate(`(() => { const box = document.getElementById("composer"); box.value = "探针消息"; box.dispatchEvent(new Event("input", { bubbles: true })); document.getElementById("send").click(); return null; })()`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const queuedText = await cdp.evaluate(`document.getElementById("submit-status")?.textContent ?? ""`);
+    await new Promise((resolve) => setTimeout(resolve, 1800));
+    const terminalText = await cdp.evaluate(`document.getElementById("submit-status")?.textContent ?? ""`);
+    report.submission = { disabledForNonTui, enabledForTui, queuedText, terminalText };
 
     console.log(JSON.stringify(report, null, 2));
     ws.close();

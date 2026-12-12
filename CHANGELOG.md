@@ -7,6 +7,10 @@
 
 ### Added
 
+- **管理台对话提交与状态找回（M9.1-WP5 #681）**：composer 仅对 tui 本地会话可用；`tui.input`
+  的 200 只显示「已入 bus」，终态以 `tui.submissions.get` 与 `tui.admission` 为准；同键重试
+  幂等、同键不同文呈现 `client_submission_conflict`；待决快照存 `sessionStorage`（不含 token），
+  刷新后按快照找回、SSE 断线按 `after_cursor` 对账。
 - **管理台只读视图（M9.1-WP4 #680）**：Agents（avatar 与分类派生树、persona/skills 显式「未暴露」）、
   Sessions（三分区、`limit` 续页、归档整份回放）、Fork-Join（只呈现一级）、Approvals（`deny_only`
   只出拒绝）；`sessions.read` 增 `limit` / `has_more` / `next_cursor`，宽屏与 320/390 窄屏均无页面级横向溢出。

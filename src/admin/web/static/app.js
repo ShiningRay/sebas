@@ -145,6 +145,131 @@ export class ReconnectSkeleton {
   }
 }
 
+
+// ---------- 对话提交与状态找回（M9.1-WP5 #681） ----------
+//
+// 语义（提案 §3.1 / tui-conversational-console.md）：`tui.input` 返回 200 只表示
+// 「已入 bus」，不是完成；终态以 admission 与 `tui.submissions.get` 为准。
+// 幂等键 = client_submission_id：同键同文重发返回既有状态、绝不二次入 bus；
+// 同键不同文返回 `client_submission_conflict`，界面如实呈现且不静默重发。
+export const SUBMISSION_TERMINAL = ["admitted", "handled", "duplicate", "rejected", "recovery_required"];
+export const PENDING_STORAGE_PREFIX = "sebas.pending.";
+export const TUI_SESSION_PATTERN = /^agent:[^:]+:local:tui:[^:]+$/;
+
+// 只有 `agent:<agent>:local:tui:<peer>` 五段会话可提交（GatewayTui 的同一文法）。
+export function isTuiSession(sessionKey) {
+  return TUI_SESSION_PATTERN.test(String(sessionKey ?? ""));
+}
+
+// 提交幂等键：浏览器侧生成一次、重试复用；不含内容摘要，避免同文不同键。
+export function newSubmissionId(now = () => Date.now(), random = () => Math.random()) {
+  return `web-${now().toString(36)}-${Math.floor(random() * 1e9).toString(36)}`;
+}
+
+// 状态 → 展示。pending 只说「已入 bus」，终态才说完成。
+export function submissionView(status, reason) {
+  const value = String(status ?? "");
+  if (value === "pending") return { label: "已入 bus", detail: "等待准入（未完成）", terminal: false, tone: "queued" };
+  if (value === "admitted") return { label: "已准入", detail: "", terminal: true, tone: "ok" };
+  if (value === "handled") return { label: "已处理（命令）", detail: "", terminal: true, tone: "ok" };
+  if (value === "duplicate") return { label: "重复提交（已受理过）", detail: "", terminal: true, tone: "ok" };
+  if (value === "rejected") return { label: "被拒", detail: String(reason ?? ""), terminal: true, tone: "error" };
+  if (value === "recovery_required") return { label: "需人工恢复", detail: String(reason ?? ""), terminal: true, tone: "error" };
+  return { label: value || "未知", detail: "", terminal: false, tone: "queued" };
+}
+
+// 服务端统一信封 `{ok, payload}`；兼容直接返回载荷的假 api（探针/测试）。
+function unwrapPayload(envelope) {
+  if (envelope && typeof envelope === "object" && "payload" in envelope) return envelope.payload ?? {};
+  return envelope ?? {};
+}
+
+// 提交状态机：与面板解耦，可用假 api 在 Node 里直接测（tools/web_console_submission_probe.mjs）。
+export class SubmissionTracker {
+  constructor({ api, storage = null }) {
+    this.api = api;
+    this.storage = storage;
+  }
+
+  // 发送或重试：同一 clientSubmissionId 复用；200 → 已入 bus（或既有终态）。
+  async submit(sessionKey, content, clientSubmissionId = null) {
+    const id = clientSubmissionId ?? newSubmissionId();
+    const { status, payload } = await this.api("/api/v1/tui.input", {
+      method: "POST",
+      body: { client_submission_id: id, content, session_key: sessionKey },
+    });
+    const error = String(payload?.error ?? "");
+    if (status === 200) {
+      const data = unwrapPayload(payload);
+      const record = { clientSubmissionId: id, sessionKey, content, status: String(data.status ?? ""), reason: data.reason ?? null };
+      this.remember(record);
+      return { kind: "ok", record, clientSubmissionId: id };
+    }
+    if (status === 400 && error.includes("client_submission_conflict")) return { kind: "conflict", error, clientSubmissionId: id };
+    return { kind: "error", status, error: error || `tui.input ${status}`, clientSubmissionId: id };
+  }
+
+  // 状态找回：先查持久快照（刷新恢复），再以服务端为准刷新一次。
+  async restore(sessionKey) {
+    const saved = this.load(sessionKey);
+    if (!saved) return null;
+    return (await this.refresh(saved)) ?? null;
+  }
+
+  // 轮询/事件驱动的单次刷新；400（not found）视为记录不存在并清掉本地快照。
+  async refresh(record) {
+    const { status, payload } = await this.api("/api/v1/tui.submissions.get", {
+      params: { client_submission_id: record.clientSubmissionId },
+    });
+    if (status !== 200) {
+      if (status === 400) this.forget(record);
+      return null;
+    }
+    const data = unwrapPayload(payload);
+    const next = { ...record, status: String(data.status ?? ""), reason: data.reason ?? null };
+    this.remember(next);
+    return next;
+  }
+
+  remember(record) {
+    if (!this.storage) return;
+    if (SUBMISSION_TERMINAL.includes(record.status)) {
+      this.storage.removeItem(PENDING_STORAGE_PREFIX + record.sessionKey);
+      return;
+    }
+    this.storage.setItem(PENDING_STORAGE_PREFIX + record.sessionKey, JSON.stringify(record));
+  }
+
+  forget(record) {
+    this.storage?.removeItem(PENDING_STORAGE_PREFIX + record.sessionKey);
+  }
+
+  load(sessionKey) {
+    const raw = this.storage?.getItem(PENDING_STORAGE_PREFIX + sessionKey);
+    if (!raw) return null;
+    try {
+      const value = JSON.parse(raw);
+      return value && value.clientSubmissionId ? value : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+// 刷新恢复用的 sessionStorage：不可用（无痕/禁用）时退化为 null，不影响只读面。
+function safeSessionStorage() {
+  try {
+    const storage = globalThis.sessionStorage;
+    if (!storage) return null;
+    const probe = "__sebas_storage_probe__";
+    storage.setItem(probe, "1");
+    storage.removeItem(probe);
+    return storage;
+  } catch {
+    return null;
+  }
+}
+
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -164,12 +289,20 @@ function createPanel(root = globalThis.document) {
   const forkEl = byId("forks");
   const approvalsEl = byId("approvals");
   const transcriptMeta = byId("transcript-meta");
+  const composerInput = byId("composer");
+  const sendButton = byId("send");
+  const submitStatus = byId("submit-status");
+  const submitHint = byId("submit-hint");
 
   let token = ""; // 只存内存
   let selected = null;
   let cursor = null;
   let stopped = false;
   const entries = []; // 当前会话已加载的转录条目（windowed 渲染）
+  // 提交状态机（M9.1-WP5）：token 不落盘，快照只存幂等键与状态。
+  const tracker = new SubmissionTracker({ api, storage: safeSessionStorage() });
+  let activeSubmission = null; // { clientSubmissionId, sessionKey, content, status, reason }
+  let pollTimer = null;
 
   const setStatus = (text, state) => {
     statusEl.textContent = text;
@@ -299,6 +432,19 @@ function createPanel(root = globalThis.document) {
     for (const li of sessionsEl.querySelectorAll("li[data-key]")) {
       li.setAttribute("aria-selected", String(li.dataset.key === key));
     }
+    updateComposerState();
+    stopPoll();
+    activeSubmission = null;
+    renderSubmission();
+    if (isTuiSession(key)) {
+      // 刷新恢复：先按持久快照找回，再以服务端状态为准。
+      const restored = await tracker.restore(key);
+      if (restored) {
+        activeSubmission = restored;
+        renderSubmission();
+        if (!submissionView(restored.status).terminal) schedulePoll();
+      }
+    }
     await reconcileSession(sessionStatus === "archived");
   }
 
@@ -352,6 +498,117 @@ function createPanel(root = globalThis.document) {
   async function loadMore() {
     if (cursor === null || selected === null) return;
     await reconcileSession(false, cursor);
+  }
+
+  // ---------- 对话提交与状态找回（M9.1-WP5） ----------
+
+  function updateComposerState() {
+    const tui = isTuiSession(selected);
+    if (composerInput) composerInput.disabled = !tui || stopped;
+    if (sendButton) sendButton.disabled = !tui || stopped;
+    if (submitHint) {
+      submitHint.textContent = tui
+        ? "Enter 发送；打开状态只代表「已入 bus」，终态看准入状态"
+        : "该会话不是 tui 本地会话（agent:<id>:local:tui:<peer>），不能提交";
+    }
+  }
+
+  function renderSubmission() {
+    if (!submitStatus) return;
+    if (!activeSubmission) {
+      submitStatus.textContent = "";
+      submitStatus.dataset.tone = "";
+      return;
+    }
+    const view = submissionView(activeSubmission.status, activeSubmission.reason);
+    const detail = view.detail ? ` · ${view.detail}` : "";
+    submitStatus.textContent = `${view.label}${detail}`;
+    submitStatus.dataset.tone = view.tone;
+    submitStatus.dataset.submissionId = activeSubmission.clientSubmissionId ?? "";
+  }
+
+  async function sendMessage(clientSubmissionId = null) {
+    if (!isTuiSession(selected) || !composerInput) return;
+    const content = composerInput.value.trim();
+    if (content === "") return;
+    if (sendButton) sendButton.disabled = true;
+    try {
+      const result = await tracker.submit(selected, content, clientSubmissionId);
+      if (result.kind === "ok") {
+        activeSubmission = result.record;
+        composerInput.value = "";
+        renderSubmission();
+        schedulePoll();
+      } else if (result.kind === "conflict") {
+        // 同键不同文：如实呈现，不静默换键重发（换键等于二次入 bus）。
+        activeSubmission = null;
+        renderSubmission();
+        if (submitStatus) {
+          submitStatus.textContent = "client_submission_conflict · 同一提交键内容不同，未重发";
+          submitStatus.dataset.tone = "error";
+        }
+      } else {
+        activeSubmission = {
+          clientSubmissionId: result.clientSubmissionId ?? null,
+          sessionKey: selected,
+          content,
+          status: "error",
+          reason: result.error,
+        };
+        renderSubmission();
+        if (submitStatus) {
+          submitStatus.textContent = `发送失败：${result.error}（可重试，复用同一提交键）`;
+          submitStatus.dataset.tone = "error";
+        }
+      }
+    } finally {
+      if (sendButton) sendButton.disabled = false;
+      updateComposerState();
+    }
+  }
+
+  function stopPoll() {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = null;
+  }
+
+  // 状态找回：pending 期间每秒查一次提交状态；终态即停，并按持久快照对账转录。
+  function schedulePoll() {
+    stopPoll();
+    if (!activeSubmission) return;
+    if (submissionView(activeSubmission.status).terminal) return;
+    pollTimer = setInterval(async () => {
+      const current = activeSubmission;
+      if (!current) { stopPoll(); return; }
+      const next = await tracker.refresh(current);
+      if (!next) { stopPoll(); return; }
+      activeSubmission = next;
+      renderSubmission();
+      if (submissionView(next.status).terminal) {
+        stopPoll();
+        await reconcileSession(false);
+      }
+    }, 1000);
+  }
+
+  // SSE 只作低延迟提示：`event.tui.admission` 到达时立即更新，权威仍是查询。
+  function applyAdmission(payload) {
+    if (!activeSubmission) return;
+    if (String(payload?.client_submission_id ?? "") !== String(activeSubmission.clientSubmissionId ?? "")) return;
+    activeSubmission = { ...activeSubmission, status: String(payload.status ?? activeSubmission.status), reason: payload.reason ?? null };
+    renderSubmission();
+    if (submissionView(activeSubmission.status).terminal) {
+      stopPoll();
+      void reconcileSession(false);
+    }
+  }
+
+  async function onSend() {
+    const content = composerInput ? composerInput.value.trim() : "";
+    const reuse = activeSubmission && activeSubmission.status === "error" && activeSubmission.content === content
+      ? activeSubmission.clientSubmissionId
+      : null;
+    await sendMessage(reuse);
   }
 
   // ---------- Fork-Join ----------
@@ -455,6 +712,7 @@ function createPanel(root = globalThis.document) {
     let text = raw;
     try {
       const parsed = JSON.parse(raw);
+      if (parsed.type === "event.tui.admission") applyAdmission(parsed.payload ?? {});
       text = `${parsed.type ?? "event"} ${JSON.stringify(parsed).slice(0, 240)}`;
     } catch { /* 非 JSON 事件原样展示 */ }
     li.textContent = text;
@@ -488,6 +746,14 @@ function createPanel(root = globalThis.document) {
   }
 
   byId("load-more")?.addEventListener("click", () => loadMore());
+  sendButton?.addEventListener("click", () => onSend());
+  composerInput?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      onSend();
+    }
+  });
+  updateComposerState();
 
   tokenForm.addEventListener("submit", async (event) => {
     event.preventDefault();
