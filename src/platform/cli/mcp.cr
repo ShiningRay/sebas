@@ -5,6 +5,7 @@ require "../../mcp/server/catalog"
 require "../../mcp/server/facade"
 require "../../mcp/server/http_handler"
 require "../../mcp/server/ipc_executor"
+require "./mcp_token_command"
 
 module Sebas
   module Platform
@@ -43,9 +44,16 @@ module Sebas
           ipc : {String, Int32}? = nil,
           ipc_token_env : String = "SEBAS_ADMIN_TOKEN"
 
-        def self.run(args : Array(String)) : Int32
+        def self.run(args : Array(String), data_dir : Path? = nil) : Int32
           case args.first?
           when "serve" then serve(args[1..])
+          when "token"
+            dir = data_dir
+            unless dir
+              STDERR.puts "无法确定数据目录（需要 --config 或 SEBAS_HOME）"
+              return 1
+            end
+            McpTokenCommand.run(args[1..], dir)
           when nil, "help", "--help", "-h"
             puts USAGE
             0

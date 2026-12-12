@@ -44,7 +44,7 @@ module Sebas
         when "crashwrite"
           run_crashwrite(args[1..])
         when "mcp"
-          McpCommand.run(args[1..])
+          run_mcp(args[1..])
         when "accounts"
           run_accounts(args[1..])
         else
@@ -293,6 +293,31 @@ module Sebas
         AccountsCommand.run(args, data_dir, ctx.config_path, ctx.config_dir)
       end
 
+      private def run_mcp(args : Array(String)) : Int32
+        explicit_config =
+          begin
+            arg_value(args, "--config", "-c")
+          rescue ex : ArgumentError
+            Log.error { ex.message.to_s }
+            return 1
+          end
+
+        # token 子命令只写 vault，不依赖完整配置：未显式给配置且默认配置不存在时
+        # 直接取 <home>/data，免得为了 seed 一个 token 还得先搭一份能跑起来的 config。
+        home = Config::HomeResolver.resolve_home(ENV["SEBAS_HOME"]?, nil, Path[Dir.current])
+        default_config = home / "config.yaml"
+        data_dir =
+          if args.first? == "token" && explicit_config.nil? && !File.exists?(default_config)
+            home / "data"
+          else
+            resolved = resolve_tui_context(explicit_config)
+            return 1 unless resolved
+            ctx, config = resolved
+            ctx.with_data_dir(config.gateway.data_dir).data_dir
+          end
+        McpCommand.run(args, data_dir)
+      end
+
       private def print_help : Nil
         puts "sebas #{::Sebas.version_string} - Crystal multi-account orchestratable personal agent platform"
         puts
@@ -304,6 +329,7 @@ module Sebas
         puts "  sebas tui [--config config.yaml] [--peer <peer>] [--agent <id>]  Open the conversational TUI"
         puts "  sebas setup [--config config.yaml]  Interactive first-run wizard (needs a TTY)"
         puts "  sebas accounts <list|probe|disable|enable|rotate-credential>  Channel accounts via the running gateway"
+        puts "  sebas mcp <serve|token>             MCP server (help: sebas mcp)"
         puts "  sebas plugin <subcommand>           Plugin lifecycle (help: sebas plugin)"
         puts "  sebas crashwrite <store-path>       Crash-drill writer (test aid)"
         puts
