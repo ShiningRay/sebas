@@ -6,6 +6,7 @@ require "../keys/vault"
 require "../keys/win_credential_manager"
 require "../supervisor/supervisor"
 require "./gateway_secrets"
+require "./gateway_mcp_face"
 require "./gateway_channel_credentials"
 require "./gateway_telegram"
 require "./gateway_messengers"
@@ -188,6 +189,7 @@ module Sebas
             lifecycle: @lifecycle_store,
             &->trigger_reload)
           wire_admin_faces # 承诺与提醒 / 受控投影管理面（M5.3-WP2 #74、M7.1-WP2 #89）
+          GatewayMcpFace.mount(@http, @config.mcp.server, @tools_registry, @store, @vault, @executor)
           @store.recover!
           Sessions::Scheduling::Recovery.recover_stale(@store)
           @steer_center.recover_unconfirmed

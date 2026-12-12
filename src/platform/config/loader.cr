@@ -170,6 +170,7 @@ module Sebas
           validate_compaction(config, errors)
           validate_command(config, errors)
           validate_approval(config, errors)
+          validate_mcp(config, errors)
           errors
         end
 
@@ -188,6 +189,36 @@ module Sebas
           return unless command.enabled?
 
           errors << "command.enabled 为 true 但未声明 workspace_root" if command.workspace_root.nil?
+        end
+
+        # MCP 服务端挂载（M8.3-WP5）：enabled 时路径、鉴权与暴露清单必须齐全，
+        # 缺项 fail-closed——不让「开关打开但不可用」的配置通过加载期。
+        private def validate_mcp(config : Config, errors : Array(String)) : Nil
+          server = config.mcp.server
+          return unless server.enabled?
+
+          unless server.transport == "streamable-http"
+            errors << "mcp.server.transport 仅支持 streamable-http（got #{server.transport}）"
+          end
+          validate_mcp_path(server, errors)
+          validate_mcp_auth(server, errors)
+          expose = server.expose
+          if expose.tools.empty? && expose.resources.empty? && expose.prompts.empty?
+            errors << "mcp.server.expose 至少声明 tools/resources/prompts 之一"
+          end
+        end
+
+        private def validate_mcp_path(server : McpServerConfig, errors : Array(String)) : Nil
+          path = server.http_path
+          errors << "mcp.server.http_path 必须以 / 开头" unless path.starts_with?("/")
+          errors << "mcp.server.http_path 不能为 /" if path == "/"
+          errors << "mcp.server.http_path 不能以 / 结尾" if path.size > 1 && path.ends_with?("/")
+        end
+
+        private def validate_mcp_auth(server : McpServerConfig, errors : Array(String)) : Nil
+          errors << "mcp.server.auth.mode 仅支持 token（got #{server.auth.mode}）" unless server.auth.mode == "token"
+          ref = server.auth.token_ref
+          errors << "mcp.server.auth.token_ref 必须声明 vault 引用" if ref.nil? || ref.strip.empty?
         end
 
         # 审批配置（M8.4-WP1 #496）：manual | smart | off；"deny" 不再是合法值。

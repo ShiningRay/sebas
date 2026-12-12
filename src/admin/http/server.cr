@@ -24,6 +24,10 @@ module Sebas
 
         getter port : Int32
         setter lifecycle : ::Sebas::Sessions::Lifecycle::Store?
+        # MCP 服务端挂载（M8.3-WP5，契约 §9.1）：独立路由 + 独立鉴权，先于
+        # Admin token 闸分发；未装配时该路径按 404 走原逻辑。
+        property mcp_path : String = "/mcp"
+        property mcp_handler : ::HTTP::Handler?
         setter templates : ::Sebas::Agents::AgentRegistry?
         setter steer_center : ::Sebas::Sessions::Scheduling::SteerCenter?
         setter hook_handler : (String, String, String? -> Tuple(Int32, String))?
@@ -91,6 +95,10 @@ module Sebas
         # ameba:disable Metrics/CyclomaticComplexity — 回调/API/管理面路由分流，分支即入口本身
         private def route(ctx : ::HTTP::Server::Context) : Nil
           path = ctx.request.path
+          if (mcp = @mcp_handler) && path == @mcp_path
+            mcp.call(ctx)
+            return
+          end
           if path.starts_with?("/hooks/") && ctx.request.method == "POST"
             # webhook 会话接入（M4.5-WP5）：hooks 入口**独立强制**管理 token
             # （不随 gateway.http.auth 配置放宽——CWE-306 fail-closed）；未知

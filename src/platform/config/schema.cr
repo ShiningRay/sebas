@@ -43,6 +43,8 @@ module Sebas
         getter approval : ApprovalConfig = ApprovalConfig.new
         # 日历写目标（M7 #645）：只声明「往哪写」，读适配器口径仍走各自渠道配置。
         getter calendar : CalendarConfig = CalendarConfig.new
+        # MCP 服务端挂载（M8.3-WP5）：缺省关闭，不改变现有装配。
+        getter mcp : McpConfig = McpConfig.new
 
         # 热更新整根替换需要可空构造（CURRENT 初始占位）
         def initialize
@@ -404,6 +406,51 @@ module Sebas
         getter account : String? # 省略仅匹配该渠道默认账号（§3.2）
         getter peer : String?
         getter agent : String
+      end
+
+      # MCP 服务端挂载（M8.3-WP5 收尾，Proposal mcp-protocol-support §6/§9.1）：
+      # 只定义 gateway 侧 `/mcp` 的开关、路径、鉴权与暴露清单；缺省关闭。
+      # 鉴权令牌只存 vault 引用（token_ref），明文永不进配置。
+      class McpConfig
+        include YAML::Serializable
+        getter server : McpServerConfig = McpServerConfig.new
+
+        def initialize
+        end
+      end
+
+      class McpServerConfig
+        include YAML::Serializable
+        getter? enabled : Bool = false
+        # 首版只支持 streamable-http（stdio 由 `sebas mcp serve` 独立进程承载）
+        getter transport : String = "streamable-http"
+        getter http_path : String = "/mcp"
+        getter auth : McpServerAuthConfig = McpServerAuthConfig.new
+        getter expose : McpServerExposeConfig = McpServerExposeConfig.new
+
+        def initialize
+        end
+      end
+
+      class McpServerAuthConfig
+        include YAML::Serializable
+        getter mode : String = "token"
+        # vault 引用；enabled 时必须声明
+        getter token_ref : String?
+
+        def initialize
+        end
+      end
+
+      class McpServerExposeConfig
+        include YAML::Serializable
+        # 工具/资源/提示词白名单；空 = 不暴露对应类别（fail-closed）
+        getter tools : Array(String) = [] of String
+        getter resources : Array(String) = [] of String
+        getter prompts : Array(String) = [] of String
+
+        def initialize
+        end
       end
 
       # 聊天内命令面（M8.6-WP3 #655，Proposal chat-slash-commands §6）：

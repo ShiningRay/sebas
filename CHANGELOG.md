@@ -6,6 +6,9 @@
 ## [Unreleased]
 
 ### Added
+
+- MCP 服务端可挂载到 gateway 现有 HTTP 监听器（`mcp.server` 配置：`enabled`/`http_path`/`auth.token_ref`/
+  `expose`），独立 Bearer 鉴权先于 Admin token 闸；首版暴露工具面（契约 §9.1，M8.3-WP5 收尾）。
 - **渠道账号管理面（M8.2-WP1 #143）**：新增 `sebas accounts {list,probe,disable,enable,rotate-credential}`
   与 IPC/HTTP 双入口——`accounts list` 返回四渠道账号状态，`channels probe` 探测可达性，disable 优雅停掉该账号
   的连接 fiber 并拒绝后续启动，enable 重建适配器，rotate-credential 写 keyring 后热重建；
