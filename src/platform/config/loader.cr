@@ -422,10 +422,13 @@ module Sebas
             errors << "#{tag}.credentials.aibot_secret is required" unless credential?(account.credentials, account.credential_refs, "aibot_secret")
           else
             errors << "#{tag}.callback_path is required for app-callback" if account.callback_path.nil?
-            {"corpid", "agentid", "token", "aes_key"}.each do |key|
+            # agentid 出站必填；secret 供 gettoken 换 access_token（M8.1-WP2 #232
+            # 接线后 send 才真正可用，缺 secret 在装配期 fail-loud 而非运行期静默）。
+            {"corpid", "agentid", "token", "aes_key", "secret"}.each do |key|
               errors << "#{tag}.credentials.#{key} is required for app-callback" unless credential?(account.credentials, account.credential_refs, key)
             end
           end
+          errors << "#{tag}.api_base_url must not be empty when set" if account.api_base_url.try(&.strip.empty?)
         end
 
         private def validate_lark_account(account : LarkAccount, tag : String, errors : Array(String)) : Nil

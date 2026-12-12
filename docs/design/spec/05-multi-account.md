@@ -189,6 +189,14 @@ SMTP 独立主机配置与 `gmail-api` fail-closed 已随 M8.1-WP7（#240，2026
 
 **主动发消息**：`POST /cgi-bin/message/send`，agentid 必填，touser 最多 1000 人（渠道笔记 a7）。智能机器人主动发消息接口本轮调研**未逐页核对**（渠道笔记未验证 #3），实现前需补研。
 
+**生产接线（M8.1-WP2 #232，2026-12-12）**：回调分发与热更新由 §5 之外的管理面完成（`/cb/wecom/<account>`
+路由 + `spawn_messenger_channels`/`reapply_wecom_accounts`），本卡补齐三处断点——
+① 入站外层是 **XML 密文信封**（`<xml><Encrypt><![CDATA[..]]></Encrypt></xml>`），不能只按 JSON 解析；
+② 出站 `send` 实装 `message/send`，`access_token` 由账号 `corpid + secret` 经 `TokenProvider` 换取并缓存，
+过期（40014/42001）失效重取、60020（可信 IP 未配）映射为带账号 id 的 typed error（错误串不含 secret）；
+③ 配置校验 app-callback 凭据集增 `secret`（装配期 fail-loud），新增可选 `api_base_url`（反代/测试 mock）。
+幂等键沿 `SendRequest.idempotency_key` 透传为 `X-Idempotency-Key`。真机联调仍依赖 #21（企业可信 IP/应用配置）。
+
 ### 5.6 飞书 / Lark 接入方案
 
 **主推：WebSocket 长连接**（渠道笔记 b1）：

@@ -98,7 +98,18 @@ module Sebas
               "callback_path 与 token/aes_key/agentid 后方能绑定")
             return
           end
-          attach_channel_adapter(Channels::Wecom::WecomCallbackAdapter.new(account, @bus, @store))
+          adapter = Channels::Wecom::WecomCallbackAdapter.new(account, @bus, @store)
+          # 出站注入 TokenProvider（M8.1-WP2 #232）：corpid + secret 换 access_token，
+          # agentid 已在 adapter 内取；api_base_url 缺省官方 qyapi（反代/mock 可配）。
+          if secret = account.credentials["secret"]?
+            provider = Channels::Common::WecomTokenProvider.new(
+              account.credentials["corpid"]? || "",
+              secret,
+              account.api_base_url.try(&.strip.rstrip('/')) || "https://qyapi.weixin.qq.com"
+            )
+            adapter.with_token_provider(provider)
+          end
+          attach_channel_adapter(adapter)
         rescue error : ::Sebas::Channels::Wecom::CryptoError
           reject_channel_form("wecom", account.id, account.mode, "凭据无效：#{error.message}")
         end

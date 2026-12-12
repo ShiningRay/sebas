@@ -48,6 +48,10 @@
 - 依赖：M8.1-WP1（共用适配层扩展点）。
 - 验收：配置含 app-callback 账号时启动后 registry 可查到；`POST /cb/wecom/<account>` 走完验签→解密→receiveid→msgid 排重→入总线，重复投递 200 但不二投；mock server 断言 `message/send` 请求体含 `agentid`；`60020` 转 typed error 且日志脱敏；运行中加/删账号不重启生效。真机段（依赖 #21）单列：URL 验证 1 秒回显、POST 5 秒内响应、跨企业密文 403；未实测时卡面列「未实测」。
 - 风险：回调体是 XML 而现实现按 JSON 解析——真机会落通用 rescue 的 500；本包须先以真机抓包确认再改。[推演]
+- 交付记录（2026-12-12，#232）：装配/路由/热更新由 #561 先行落地（`gateway_messengers.cr`、`/cb/<channel>/<account>`），
+  本包补齐 XML 密文信封解析、`message/send` 出站（TokenProvider 注入、`agentid`、幂等键透传、
+  60020/40014/42001 处理）、配置 `secret` 必填与可选 `api_base_url`；spec 6 例。真机段（URL 验证 1 秒、
+  POST 5 秒、跨企业 403）依赖 #21，**未实测**。
 
 **M8.1-WP3 企微 AIBot 长连接主路**（3–5 pd，含开工首日核对 0.5–1 pd；对应 #233）
 - 目标：`cmd=aibot_msg_callback` / `cmd=aibot_event_callback` 出站长连接接收，回透传 `headers.req_id`。

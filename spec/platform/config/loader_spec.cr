@@ -238,6 +238,40 @@ module Sebas
           Loader.validate(config).should be_empty
         end
 
+        # M8.1-WP2 #232：app-callback 出站要 gettoken（corpid+secret），缺 secret
+        # 装配期 fail-loud；api_base_url 可配（反代/测试 mock）。
+        it "rejects app-callback wecom without secret and accepts api_base_url" do
+          missing = <<-YAML
+            channels:
+              wecom:
+                accounts:
+                  - id: company-a
+                    mode: app-callback
+                    callback_path: /msg
+                    credentials: { corpid: c1, agentid: 1000002, token: t1, aes_key: abcdefghijklmnopqrstuvwxyzabcdefghijklmnopq }
+            agents:
+              main: { model: deepseek/chat }
+            YAML
+          ex = expect_raises(ValidationError) { Loader.from_content(missing) }
+          ex.errors.join("\n").should contain("channels.wecom.accounts[0].credentials.secret is required for app-callback")
+
+          full = <<-YAML
+            channels:
+              wecom:
+                accounts:
+                  - id: company-a
+                    mode: app-callback
+                    callback_path: /msg
+                    api_base_url: http://127.0.0.1:18080
+                    credentials: { corpid: c1, agentid: 1000002, token: t1, aes_key: abcdefghijklmnopqrstuvwxyzabcdefghijklmnopq, secret: s1 }
+            agents:
+              main: { model: deepseek/chat }
+            YAML
+          full_config = Loader.from_content(full)
+          Loader.validate(full_config).should be_empty
+          full_config.channels.wecom.try(&.accounts.first.api_base_url).should eq("http://127.0.0.1:18080")
+        end
+
         # M3-WP7 扩展点定稿（m8 提案 §4.1）：telegram schema/绑定校验先行，
         # 适配器接线属 M8.1-WP3。
         it "accepts a telegram account with bot_token and optional api_base_url" do

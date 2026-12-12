@@ -12,6 +12,17 @@ require "../../platform/store/store"
 module Sebas
   module Channels
     module Wecom
+      # 出站 API typed error（M8.1-WP2 #232）：errcode 60020 = 出口 IP 不在企业
+      # 可信 IP 列表——显式上报不静默；异常消息只含 errcode/errmsg 与账号 id，
+      # 永不携带 secret（secret 只出现在 gettoken 的 URL 查询串，不进异常/日志）。
+      class WecomApiError < ::Exception
+        getter errcode : Int32
+
+        def initialize(@errcode : Int32, message : String)
+          super(message)
+        end
+      end
+
       class WecomCallbackAdapter < ChannelAdapter
         Log = Sebas::Log.for("channels.wecom")
 
@@ -43,11 +54,76 @@ module Sebas
         end
 
         def send(peer : String, content : String, idempotency_key : String? = nil) : SendResult
-          # 主动发送：message/send 接口（agentid 必填）；secret 走 TokenProvider。
-          # AIBot 主路待 §15.1.1 首日核对——此处实现自建应用 message/send 兜底。
-          token = @token_provider.try(&.token.value)
-          return SendResult.error("token provider not configured") if token.nil?
-          SendResult.error("outbound send requires M1-WP4 首日 API 核对（§15.1.1）") # 占位：不静默失败
+          # 主动发送：POST /cgi-bin/message/send（agentid 必填、touser ≤1000）；
+          # access_token 走 TokenProvider（corpid + secret），token 401 由 provider 失效重取。
+          provider = @token_provider
+          return SendResult.error("wecom token provider not configured (account=#{@account.id})") if provider.nil?
+          agentid = @account.credentials["agentid"]?.try(&.strip) || ""
+          return SendResult.error("wecom agentid missing (account=#{@account.id})") if agentid.empty?
+          payload = message_payload(peer, content, agentid)
+          response = post_message(provider, payload, idempotency_key)
+          handle_send_response(provider, response)
+        rescue ex : WecomApiError
+          Log.error { "outbound send failed (account=#{@account.id}, errcode=#{ex.errcode}): #{ex.message}" }
+          SendResult.error("wecom errcode=#{ex.errcode} (account=#{@account.id}): #{ex.message}")
+        rescue ex : Common::TokenFetchError
+          Log.error { "wecom gettoken failed (account=#{@account.id}): #{ex.message}" }
+          SendResult.error("wecom gettoken failed (account=#{@account.id}): #{ex.message}")
+        rescue ex : ::Exception
+          Log.error(exception: ex) { "outbound send error (account=#{@account.id})" }
+          SendResult.error("wecom send failed (account=#{@account.id})")
+        end
+
+        # 企微 message/send 请求体：agentid 数字按数字发、非数字原样发（真机为数字）。
+        private def message_payload(peer : String, content : String, agentid : String) : String
+          JSON.build do |json|
+            json.object do
+              json.field "touser", peer
+              json.field "msgtype", "text"
+              if numeric = agentid.to_i?
+                json.field "agentid", numeric
+              else
+                json.field "agentid", agentid
+              end
+              json.field "text" do
+                json.object { json.field "content", content }
+              end
+            end
+          end
+        end
+
+        private def post_message(provider : Common::TokenProvider, payload : String,
+                                 idempotency_key : String?) : HTTP::Client::Response
+          token = provider.token.value
+          base = @account.api_base_url.try(&.strip.rstrip('/')) || "https://qyapi.weixin.qq.com"
+          headers = HTTP::Headers{"Content-Type" => "application/json"}
+          # 幂等键透传（审计/链路追踪用途；企微接口本身无幂等参数，不承诺上游去重）
+          headers["X-Idempotency-Key"] = idempotency_key if idempotency_key
+          client = HTTP::Client.new(URI.parse(base))
+          client.connect_timeout = 5.seconds
+          client.read_timeout = 5.seconds
+          begin
+            client.post("/cgi-bin/message/send?access_token=#{URI.encode_www_form(token)}",
+              headers: headers, body: payload)
+          ensure
+            client.close
+          end
+        end
+
+        # 响应判定：errcode=0 取 msgid；60020（可信 IP）与 token 失效显式转 typed error。
+        private def handle_send_response(provider : Common::TokenProvider,
+                                         response : HTTP::Client::Response) : SendResult
+          body = JSON.parse(response.body)
+          errcode = body["errcode"]?.try(&.as_i?) || 0
+          errmsg = body["errmsg"]?.try(&.as_s?) || response.status.to_s
+          if errcode.zero? && response.success?
+            return SendResult.success(body["msgid"]?.try(&.as_s?))
+          end
+          # token 失效：下次调用重新 gettoken（40014/42001 为企微 token 失效码）
+          provider.invalidate if {40014, 42001}.includes?(errcode)
+          raise WecomApiError.new(errcode, errmsg)
+        rescue JSON::ParseException
+          raise WecomApiError.new(response.status.value, "unparsable response (http #{response.status.value})")
         end
 
         def with_token_provider(provider : Common::TokenProvider) : self
@@ -97,9 +173,18 @@ module Sebas
         end
 
         private def extract_encrypt(request : HTTP::Request) : String?
-          body = request.body.try(&.gets_to_end) || ""
-          payload = JSON.parse(body.empty? ? "{}" : body)
-          payload["encrypt"]?.try(&.as_s?)
+          body = request.body.try(&.gets_to_end).to_s.strip
+          return if body.empty?
+          if body.starts_with?('<')
+            # 企微 POST 外层是 XML 密文信封：
+            # <xml><ToUserName>..</ToUserName><Encrypt><![CDATA[..]]></Encrypt>..</xml>
+            parse_callback_xml(body)["encrypt"]?
+          else
+            # 兼容既有 JSON 形态（旧 spec / 自建网关转发）
+            JSON.parse(body)["encrypt"]?.try(&.as_s?)
+          end
+        rescue JSON::ParseException
+          nil
         end
 
         # msgid 排重（企微重试 3 次口径）：memo 首写为准，重复投递直接 200 不重发
