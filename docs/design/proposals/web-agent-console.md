@@ -263,6 +263,24 @@ TUI 不消费该字段，本次不改 `src/admin/tui/` 任何渲染路径；avat
   （16.7 ms），故 `PAGE_SIZE=200`、DOM 窗口上限 `VIRTUAL_THRESHOLD=800`。
 - 只读约束的运行时抽查：夹具里 `deny_only=true` 的审批行只渲染出 `deny` 一个按钮。
 
+**实施补记（M9.1-WP5 #681，2026-12-13）**：
+
+- 提交面沿用 GatewayTui 的既有语义，不新建 Web 专用状态机：`tui.input` 的 200 只说明
+  「已入 bus」，终态（admitted / handled / duplicate / rejected / recovery_required）
+  以 `tui.submissions.get` 与 `tui.admission` 事件为准。
+- 幂等键 `client_submission_id` 由浏览器生成（`web-<时间36>-<随机36>`），重试复用同一键；
+  同键同文返回既有状态且不二次入 bus，同键不同文呈现 `client_submission_conflict` 且不换键重发。
+- 刷新恢复：待决快照存 `sessionStorage` 的 `sebas.pending.<session_key>`（只含幂等键、
+  正文与状态，**不含 token**；关标签即清），重开页面先按快照找回，再以服务端状态覆盖；
+  服务端查不到（400）时清掉本地快照，不伪造状态。
+- README/静态不变量随之调整：`localStorage` 与 `EventSource` 仍禁用，`sessionStorage`
+  仅允许该命名空间写入，并对「storage 写入带 token」加了文本级否决断言。
+- 实测（真浏览器 + 假服务端，`tools/web_console_layout_probe.mjs`）：非 tui 会话 composer
+  禁用；tui 会话可发送；发送后状态先为「已入 bus · 等待准入（未完成）」，轮询到 admitted
+  后变「已准入」。状态机另有 Node 级探针 `tools/web_console_submission_probe.mjs` 16 项断言
+  （幂等重发、冲突、刷新找回、幽灵记录清理）。
+- 未做（包外）：写操作与 Agent/日终入口（WP6）、浏览器端到端全链（WP7）。
+
 合计 23–33.5 pd。**依赖**：切片 1、2 可并行；切片 3 依赖 1；切片 4–6 依赖 1 与 2；切片 7 依赖 4–6。
 全部工作包以 M9.0-WP1（本文定稿）为前置，设计未定稿时不可认领。
 

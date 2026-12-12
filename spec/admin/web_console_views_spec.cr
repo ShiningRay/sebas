@@ -108,7 +108,7 @@ module Sebas
     describe "资产不变量" do
       it "四组只读视图挂载点齐全，index 无内联事件处理器" do
         html = ::Sebas::Admin::Web::Assets::FILES["/"].body
-        %w[agents sessions forks approvals transcript load-more transcript-meta].each do |id|
+        %w[agents sessions forks approvals transcript load-more transcript-meta composer send submit-status submit-hint].each do |id|
           html.should contain(%(id="#{id}"))
         end
         html.matches?(/\son[a-z]+="/).should be_false
@@ -123,6 +123,26 @@ module Sebas
         js.should contain("deny_only")
         js.should contain("未暴露")
         js.should contain("归档只读")
+      end
+
+      it "提交状态机导出齐全：只把 pending 说成已入 bus，冲突文案如实" do
+        js = ::Sebas::Admin::Web::Assets::FILES["/assets/app.js"].body
+        %w[SubmissionTracker submissionView isTuiSession newSubmissionId SUBMISSION_TERMINAL
+          PENDING_STORAGE_PREFIX TUI_SESSION_PATTERN].each do |name|
+          js.should contain(name)
+        end
+        js.should contain("已入 bus")
+        js.should contain("client_submission_conflict")
+        js.should contain("/api/v1/tui.input")
+        js.should contain("/api/v1/tui.submissions.get")
+        js.should contain("event.tui.admission")
+      end
+
+      it "composer 默认禁用：不是 tui 会话不能提交" do
+        html = ::Sebas::Admin::Web::Assets::FILES["/"].body
+        html.should contain(%(id="composer"))
+        html.should match(/id="composer"[^>]*disabled/m)
+        html.should match(/id="send"[^>]*disabled/m)
       end
     end
   end

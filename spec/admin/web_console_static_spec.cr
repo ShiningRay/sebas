@@ -140,8 +140,11 @@ module Sebas
       end
       js = ::Sebas::Admin::Web::Assets::FILES["/assets/app.js"].body
       js.should_not contain("localStorage")
-      js.should_not contain("sessionStorage")
       js.should_not contain("EventSource")
+      # M9.1-WP5 #681：待决提交快照存 sessionStorage（关标签即清），
+      # 只允许幂等键/正文/状态；token 仍只存内存，任何 storage 写入都不得带 token。
+      js.should contain("sebas.pending.")
+      js.matches?(/sessionStorage\.[a-zA-Z]+\([^)]*token/i).should be_false
       js.should contain("after_cursor")
       js.should contain("parseSseChunk")
       js.should contain("ReconnectSkeleton")
