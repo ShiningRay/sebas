@@ -61,6 +61,14 @@
 - 依赖：M8.1-WP2（共用装配点、路由、排重 memo、TokenProvider 注入点，先落一套再扩展）。
 - 验收：mock WSS 单账号入总线且会话键含 account 维度；两账号同 peer 不串扰；心跳超时按 5s→60s 退避重连且不重放已消费消息；回复帧字段齐全。真机段（依赖 #21 + 机器人）单列。
 - 风险：**AIBot 主动发消息 API 官方页未逐页核对**（§15.1 未验证 #1）——若形态与调研不符，按原口径把回调备选升级为主路，估时内含不扩期；本包范围相应收窄为「核对结论 + 风险回写」。
+- 交付记录（2026-12-12，#233）：协议帧已按官方 Node SDK 源码逐项核对（订阅 `aibot_subscribe`、
+  心跳 `ping` + 2 次无回执判死、回调 `aibot_msg_callback`、事件 `aibot_event_callback`
+  （`disconnected_event` 被踢下线不重连）、回复 `aibot_respond_msg` 透传 `req_id`、主动
+  `aibot_send_msg`、素材上传）；`src/channels/wecom/aibot_longconn.cr` 落建连/退避 5s→60s 封顶/
+  `msgid` memo 排重/`req_id` 5 分钟 TTL/errcode typed error；`gateway_messengers.cr` 按
+  `mode: aibot-longconn` 装配（与 app-callback 按账号互斥）；mock WSS spec 5 例
+  （认证帧、入总线、重连不重放、回复透传 + errcode、被踢不重连）全绿。真机段（#21）**未实测**；
+  多媒体下载、`from.userid` 加密值转换、主动发送频控未实现。
 
 **M8.1-WP4 飞书/Lark 生产接线**（4–6 pd，含 WS 帧协议核对；对应 #234）
 - 目标：WS 长连接主路 + `LarkCallbackAdapter` 装配 + 出站实装。

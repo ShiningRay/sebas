@@ -81,13 +81,13 @@ module Sebas
       gateway.shutdown
     end
 
-    it "AIBot 长连接形态不绑定并记为显式拒绝（不静默跳过）" do
+    it "把 AIBot 长连接形态的企微账号绑进渠道注册表（M8.1-WP3 #233）" do
       dir = gateway_tmp_dir("messenger-wecom-longconn")
       gateway = Platform::CLI::Gateway.new(messenger_config(wecom_longconn_account, nil), dir) do |_agent, _key|
         Providers::FakeProvider.new("fake", ["ok"])
       end
-      gateway.channels.find("wecom", "corp-bot").should be_nil
-      gateway.unsupported_channel_forms.should eq(["wecom/corp-bot:aibot-longconn"])
+      gateway.channels.find("wecom", "corp-bot").should be_a(Channels::Wecom::AibotLongconnAdapter)
+      gateway.unsupported_channel_forms.should be_empty
       gateway.shutdown
     end
 
@@ -101,28 +101,28 @@ module Sebas
       gateway.shutdown
     end
 
-    it "支持的账号照常绑定，同批不支持形态记拒绝（逐账号隔离）" do
+    it "支持的账号照常绑定，同批各形态按渠道装配（逐账号隔离）" do
       # Crystal heredoc 不含结尾换行，多条账号必须显式补 "\n"
       accounts = wecom_callback_account("corp-aaa") + "\n" + wecom_longconn_account("corp-bot")
       dir = gateway_tmp_dir("messenger-mixed")
       gateway = Platform::CLI::Gateway.new(messenger_config(accounts, lark_webhook_account), dir) do |_agent, _key|
         Providers::FakeProvider.new("fake", ["ok"])
       end
-      gateway.channels.find("wecom", "corp-aaa").should_not be_nil
-      gateway.channels.find("wecom", "corp-bot").should be_nil
+      gateway.channels.find("wecom", "corp-aaa").should be_a(Channels::Wecom::WecomCallbackAdapter)
+      gateway.channels.find("wecom", "corp-bot").should be_a(Channels::Wecom::AibotLongconnAdapter)
       gateway.channels.find("lark", "feishu-main").should_not be_nil
-      gateway.unsupported_channel_forms.should eq(["wecom/corp-bot:aibot-longconn"])
+      gateway.unsupported_channel_forms.should be_empty
       gateway.shutdown
     end
 
-    it "热更新改装为受支持形态后账号被绑定，拒绝标记消失" do
+    it "热更新改装形态后重建适配器，拒绝标记消失" do
       dir = gateway_tmp_dir("messenger-hot-form")
       config_path = dir / "config.yaml"
       File.write(config_path, messenger_yaml(wecom_longconn_account, nil))
       gateway = Platform::CLI::Gateway.new(messenger_config(wecom_longconn_account, nil), dir, config_path.to_s) do |_agent, _key|
         Providers::FakeProvider.new("fake", ["ok"])
       end
-      gateway.channels.find("wecom", "corp-bot").should be_nil
+      gateway.channels.find("wecom", "corp-bot").should be_a(Channels::Wecom::AibotLongconnAdapter)
 
       File.write(config_path, messenger_yaml(wecom_callback_account("corp-bot"), nil))
       gateway.trigger_reload
