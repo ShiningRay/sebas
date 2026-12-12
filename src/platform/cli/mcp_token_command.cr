@@ -36,11 +36,22 @@ module Sebas
               STDERR.puts "ref 形态应为 <channel_type>/<account_id>/<name>"
               return 1
             end
-            store = vault || open_vault(data_dir)
-            case sub
-            when "set"    then run_set(store, parts)
-            when "delete" then delete_token(store, parts)
-            else               status_token(store, parts)
+            store =
+              begin
+                vault || open_vault(data_dir)
+              rescue ex : ::Sebas::Platform::Keys::VaultError
+                STDERR.puts "vault 打不开：#{ex.message}"
+                return 1
+              end
+            begin
+              case sub
+              when "set"    then run_set(store, parts)
+              when "delete" then delete_token(store, parts)
+              else               status_token(store, parts)
+              end
+            rescue ex : ::Sebas::Platform::Keys::VaultError
+              STDERR.puts "vault 写入失败：#{ex.message}"
+              1
             end
           else
             STDERR.puts USAGE

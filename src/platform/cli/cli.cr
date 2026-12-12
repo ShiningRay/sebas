@@ -302,10 +302,19 @@ module Sebas
             return 1
           end
 
-        resolved = resolve_tui_context(explicit_config)
-        return 1 unless resolved
-        ctx, config = resolved
-        data_dir = ctx.with_data_dir(config.gateway.data_dir).data_dir
+        # token 子命令只写 vault，不依赖完整配置：未显式给配置且默认配置不存在时
+        # 直接取 <home>/data，免得为了 seed 一个 token 还得先搭一份能跑起来的 config。
+        home = Config::HomeResolver.resolve_home(ENV["SEBAS_HOME"]?, nil, Path[Dir.current])
+        default_config = home / "config.yaml"
+        data_dir =
+          if args.first? == "token" && explicit_config.nil? && !File.exists?(default_config)
+            home / "data"
+          else
+            resolved = resolve_tui_context(explicit_config)
+            return 1 unless resolved
+            ctx, config = resolved
+            ctx.with_data_dir(config.gateway.data_dir).data_dir
+          end
         McpCommand.run(args, data_dir)
       end
 
