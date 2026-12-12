@@ -98,6 +98,11 @@ module Sebas
               "model"        => JSON::Any.new(agent.model),
               "category"     => JSON::Any.new(agent.category),
               "tags"         => JSON::Any.new(agent.tags.map { |tag| JSON::Any.new(tag) }),
+              # avatar（M9.1-WP3 #679）：原文 + 现算 kind；未设置时两者都是 null。
+              # kind 不进实例：实例只在首建固化，热更新不刷新，放进去必然
+              # 出现「配置已改、实例未变」的双份状态（提案 §6.3）。
+              "avatar"      => JSON::Any.new(agent.avatar),
+              "avatar_kind" => JSON::Any.new(::Sebas::Platform::Config::Avatar.kind?(agent.avatar || "").try(&.to_wire)),
             } of String => JSON::Any)
           end
           Result.ok({"agents" => JSON::Any.new(entries)})

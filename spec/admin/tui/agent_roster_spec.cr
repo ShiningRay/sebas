@@ -194,3 +194,32 @@ describe "AgentList widget（M7.3-WP2 #430）" do
     slots[2].agent.should be_nil
   end
 end
+
+module Sebas
+  describe "agent roster ignores avatar (M9.1-WP3 #679)" do
+    # TUI 不消费 avatar：带与不带该字段，左栏条目逐字相同。
+    # 这条断言是「TUI 渲染快照不变」的可执行版本——roster 是左栏与其他 Agent Tab
+    # 的唯一数据入口，它不读这两个键，渲染路径就不会因新增字段而变。
+    it "avatar / avatar_kind 存在与否不改变 AgentEntry" do
+      now = ::Time.parse_rfc3339("2026-12-07T08:00:00Z")
+      plain = JSON.parse(%([{"id":"main","display_name":"Main","category":"core","tags":["a"]}]))
+      with_avatar = JSON.parse(
+        %([{"id":"main","display_name":"Main","category":"core","tags":["a"],"avatar":"🦊","avatar_kind":"emoji"}]))
+
+      sessions = [::Sebas::Admin::TUI::AgentSessionRow.new("main", "active", "2026-12-07T07:59:00Z")]
+      before = ::Sebas::Admin::TUI::AgentRoster.entries(plain.as_a, sessions, now)
+      after = ::Sebas::Admin::TUI::AgentRoster.entries(with_avatar.as_a, sessions, now)
+
+      after.size.should eq before.size
+      before.zip(after).each do |pair|
+        pair[0].agent_id.should eq pair[1].agent_id
+        pair[0].display_name.should eq pair[1].display_name
+        pair[0].category.should eq pair[1].category
+        pair[0].tags.should eq pair[1].tags
+        pair[0].status.should eq pair[1].status
+        pair[0].last_active_at.should eq pair[1].last_active_at
+        pair[0].model.should eq pair[1].model
+      end
+    end
+  end
+end

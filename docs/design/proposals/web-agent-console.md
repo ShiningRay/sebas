@@ -198,6 +198,26 @@ SSE 只发「有变化」的提示与游标，不承担权威状态：页面加�
 - 非法值（空串、控制字符、非 http/https scheme、多于一个字素簇）拒绝加载，错误定位到 `agents.<id>.avatar`。
 - 不接受 `data:` URL：大 base64 会把 IPC / HTTP 响应撑大，也绕过传输守卫的形状假设（Q8）。
 
+**实施补记（M9.1-WP3 #679，2026-12-13）**：
+
+- 判定单点：`src/platform/config/avatar.cr` 的 `Config::Avatar.kind?` / `.error?`，
+  `Loader#validate_agents`（经 `validate_avatar`）与 `agents.list` 共用，避免「校验放行、
+  序列化又算成另一种 kind」。
+- emoji 判定：标准库 `String#graphemes.size == 1` + 每个码位落在 emoji 区段表
+  （符号/表情/旗帜/变体选择符/ZWJ/肤色修饰），**不校验显示宽度**（Q7）、不引宽度库。
+- 实现坑（实测）：Crystal 的 `Char#control?` 把 ZWJ（U+200D）也算控制字符，
+  家庭 emoji `👨‍👩‍👧‍👦` 会被误判成含控制字符；`Avatar` 里显式放行 ZWJ。
+- URL 判定：`URI.parse` 且 scheme ∈ {http, https}（大小写不敏感）+ host 非空；
+  `data:` / `file:` / `javascript:` / 相对路径一律拒绝。不校验可达性。
+- 暴露：`agents.list` 条目新增 `avatar`（原文或 null）与 `avatar_kind`
+  （`emoji` / `url` / null）；kind 每次读取现算，不进 `AgentInstance`。
+  §6.3 的写入范围未变：`agents.create` / `agents.update` 仍不写 avatar（Q9）。
+- TUI 不变：`src/admin/tui/` 零改动；`spec/admin/tui/agent_roster_spec.cr` 增加一条不变量
+  ——带不带 `avatar`/`avatar_kind`，`AgentRoster.entries` 输出的 `AgentEntry` 逐字段相同。
+- 证据：`spec/platform/config/avatar_spec.cr`（22 例：合法/非法矩阵 + 配置校验定位）、
+  `spec/admin/avatar_exposure_spec.cr`（3 例：null 双传输一致、emoji/url 分类、热更新换根后跟随）、
+  `spec/admin/tui/agent_roster_spec.cr`（16 例，含新增不变量）。
+
 ### 6.3 暴露与只读
 
 - `agents.list` 条目增加 `avatar` 与 `avatar_kind`，未设置时均为 `null`。
