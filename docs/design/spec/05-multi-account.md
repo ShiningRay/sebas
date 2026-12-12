@@ -197,6 +197,13 @@ SMTP 独立主机配置与 `gmail-api` fail-closed 已随 M8.1-WP7（#240，2026
 ③ 配置校验 app-callback 凭据集增 `secret`（装配期 fail-loud），新增可选 `api_base_url`（反代/测试 mock）。
 幂等键沿 `SendRequest.idempotency_key` 透传为 `X-Idempotency-Key`。真机联调仍依赖 #21（企业可信 IP/应用配置）。
 
+**限流与排重（核实引用，M8.2-WP2 #144）**：群机器人 webhook 形态单租户单机器人 **20 条/分钟**，
+超限报 `45009`（`api freq out of limit`），本地滑动窗口限流 + 触发后约 65 秒再试；应用消息
+`message/send` 的精确阈值官方未公开（未核实，实现期以 `45009` 为退避信号）。回调最多重试
+**3 次**、重试与并发投递都可能重复，排重键为 **`msgid`**；长连接形态复用同一键
+（`wecom:msgid:<account>:<msgid>`），两形态共享去重面。引用：
+`docs/design/research/channels-wecom-lark-email.md` 企微条目（官方社区回复与 45009 实践）。
+
 ### 5.6 飞书 / Lark 接入方案
 
 **主推：WebSocket 长连接**（渠道笔记 b1）：
@@ -209,6 +216,20 @@ SMTP 独立主机配置与 `gmail-api` fail-closed 已随 M8.1-WP7（#240，2026
 **多账号要点**：
 - **每租户各建一个自建应用**（多组 `app_id/app_secret` 并存，单进程分别取 token）——个人平台多飞书账号的最简路径（渠道笔记 b2）；商店应用（ISV）模式不采用（本轮未展开）。
 - **base_url 必须入账号配置**：飞书 `open.feishu.cn` / Lark `open.larksuite.com`，用错报 `1000040351 Incorrect domain name`；**飞书与 Lark 是不同主体运营的独立产品，账号体系完全不互通**（渠道笔记 b4）——渠道类型统一为 `lark`，`platform` 字段区分。
+
+**生产接线（M8.1-WP4 #234，2026-12-12）**：`receive: ws-longconn` 已实装
+（`src/channels/lark/ws_longconn.cr`），逐帧按官方 Go SDK 核对：
+① 建连前 `POST {domain}/callback/ws/endpoint`（body `AppID`/`AppSecret`）换 `data.URL`(wss) 与
+`ClientConfig.PingInterval`（缺省 120s）；**只连下发地址、不跟随重定向**；
+② 二进制帧为 protobuf `pbbp2.Frame`（`SeqID`/`LogID`/`service`/`method`/`headers`/`payload`），
+控制帧 `type=ping` 回 `pong`，数据帧 `type=event` 处理完回同帧（`biz_rt` + `{"code":200}`）；
+③ 入总线即回执（3 秒约束，业务异步），`header.event_id` 排重；
+④ 出站 `(account_id, chat_id)` **5 次/秒**令牌桶，`429`/`230020`（频控）指数退避重试，
+穷尽后转 typed error（错误串不含 `app_secret`）。
+限流依据：飞书「每 API × 每应用 × 每租户」分级频控，L5=1 次/秒、L6=5 次/秒，
+机器人对同一用户/同一群 ≤5 次/秒（研究笔记与官方频控页，见 §16 来源）。
+配置校验随形态收紧：`platform` 必填，`credentials.app_id` + `app_secret` 必填；
+缺凭据的账号在装配期 fail-loud，不静默跳过。
 
 ### 5.7 Slack 接入方案（M8.1-WP5 落地，2026-12-12）
 
@@ -260,26 +281,27 @@ SMTP 独立主机配置与 `gmail-api` fail-closed 已随 M8.1-WP7（#240，2026
 - **配置**：`channels.telegram.accounts[]`（`bot_token` 必填、`api_base_url` 可选自建反代——非回环必须 https，bot_token 随请求路径传输不可明文；配置树见提案 §4.1）。
 - **非目标**：webhook 形态（需公网）；运行期 `record_intent` 失败恢复依赖调度器 failed 批次重试扩展（独立卡跟踪）。
 
-### 5.9 企微 / 飞书 生产装配现状（M4x-Setup-前置B #561，2026-12-08）
+### 5.9 企微 / 飞书 生产装配现状（M4x-Setup-前置B #561；M8.1-WP3/WP4 #233/#234 补齐长连接，2026-12-12）
 
-§5.5 / §5.6 给出两形态（长连接优先、回调备选）的方案叙述，但本卡之前「配置校验通过」
+§5.5 / §5.6 给出两形态（长连接优先、回调备选）的方案叙述。`#561` 之前「配置校验通过」
 与「账号实际绑定」并不等价：`Gateway#spawn_adapters` 只装配 email / telegram / tui，
 wecom / lark 账号即使通过 `Loader` 校验也不会进 `ChannelRegistry`，回调面 `/cb/<channel>/<account>`
-永远 404——比缺配置引导更危险，因为它看起来是成功的。
+永远 404。该断点已闭合，当前装配口径（`src/platform/cli/gateway_messengers.cr`）：
 
-落地口径（`src/platform/cli/gateway_messengers.cr`）：
-
-- **已装配形态**：wecom `mode: app-callback` → `Channels::Wecom::WecomCallbackAdapter`；
-  lark `receive: webhook` → `Channels::Lark::LarkCallbackAdapter`。两者注册进 `ChannelRegistry`
-  同时向 `Supervisor` 登记（同凭据已被 park 时只记日志，不重复起）。
-- **显式拒绝形态**：wecom `aibot-longconn` 与 lark `ws-longconn` 尚无适配器实现。
-  这类账号**不绑定、不静默跳过**，而是记入 `Gateway#unsupported_channel_forms`
-  （形如 `wecom/<account>:aibot-longconn`）并 `Log.error` 输出可操作提示。
-  静默绑定一个不会收发消息的适配器比直接报错更糟。
+- **已装配形态**：wecom `aibot-longconn` → `Channels::Wecom::AibotLongconnAdapter`
+  （心跳 30s、断线退避 5s→60s、被踢不重连）；wecom `app-callback` →
+  `Channels::Wecom::WecomCallbackAdapter`；lark `ws-longconn` → `Channels::Lark::LarkWsAdapter`
+  （endpoint 换 wss、protobuf 帧、ping/pong、事件回执、`event_id` 排重）；
+  lark `webhook` → `Channels::Lark::LarkCallbackAdapter`；slack → `SlackChannelAdapter`。
+  注册进 `ChannelRegistry` 同时向 `Supervisor` 登记（同凭据已被 park 时只记日志，不重复起）。
+- **显式拒绝形态**：只保留尚无适配器的形态（当前为空）；若未来新增未实现的
+  `mode`/`receive`，账号**不绑定、不静默跳过**，而是记入 `Gateway#unsupported_channel_forms`
+  并 `Log.error` 输出可操作提示。静默绑定一个不会收发消息的适配器比直接报错更糟。
 - **热更新**：`apply_config` 后按「旧−新摘除、新−旧或凭据变更重建」对齐（与 telegram 同范式）；
   形态从长连接改为回调后，账号自动从拒绝列表转入绑定，反向则退出注册表并重新标记。
 - **回调面**：注册即生效，`/cb/wecom/<account>` 与 `/cb/lark/<account>` 直接可达，
   未注册账号继续 404 fail-closed。
 
-**未覆盖（诚实记录）**：长连接的连接管理与重连属后续包；`Supervisor#remove_account`
-按 `account_id` 删除不分渠道，多渠道同名账号会互相干扰，是既有缺陷，本卡未修。
+**未覆盖（诚实记录）**：飞书长连接「每应用最多 50 个连接」的横向扩展上限未做配额管理（单机单连接，
+见 §15）；`Supervisor#remove_account` 按 `account_id` 删除不分渠道，多渠道同名账号会互相干扰，
+是既有缺陷，仍未修。

@@ -1,6 +1,5 @@
 # Changelog
 
-- **M8.4-WP1 #496 命令执行配置面与 hardline 双闸**：新增顶层 `command:`（默认关闭）与 `approval:`（`manual|smart|off`）配置块、加载期严格校验（`deny` 不再是合法 mode）；新增 `CommandRules` 纯函数模块做 argv/shell 同口径归一化与 token 级 hardline（`-fr`、`--recursive --force` 等价命中，解析失败 fail-closed）。spec 14 例。
 本文件记录本项目的显著变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
@@ -22,6 +21,13 @@
   缺 `app_token`/`bot_token` 显式拒绝；`SlackAccount` 增可选 `api_base_url`。(#141)
 
 ### Documentation
+- **渠道接入文档与示例、v0.6.0 发布准备（M8.2-WP2 #144）**：README 新增 Channel matrix
+  （email / wecom / lark / slack / telegram × 接收形态 × 必填凭据 × 示例），Features 补
+  Slack、Telegram 与 MCP，指向 `examples/mcp/README.md`；`examples/` 新增
+  `wecom-callback.yaml`、`lark-bot.yaml`、`slack-bot.yaml` 三份可直接启动的最小配置；
+  spec 05 §5.5 补限流/排重核实引用（20 条/分、45009、`msgid`）、§5.6 补长连接生产接线
+  （endpoint 换 wss、protobuf 帧、事件回执与 5 次/秒频控）、§5.9 改写为五形态全部装配；
+  `shard.yml` 与 `src/version.cr` 同步 0.6.0；`spec/sebas_spec.cr` 增加两处版本号一致性守卫，防止后续发版漂移。(#144)
 - **M8.6-WP5 端到端验收与文档回写（#657）**：新增 `spec/platform/cli/command_e2e_spec.cr` 五例
   覆盖 TUI 活跃 turn 中间 `/stop`（边界生效、`stopped` 终态）、email 真实引用块中 `/stop`
   不触发、未授权 `/approve` 拒绝与白名单命中对照、未知命令回执不写 transcript/不进批次，

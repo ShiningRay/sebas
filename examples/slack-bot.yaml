@@ -1,0 +1,30 @@
+# Slack · Socket Mode（出站 WSS，免公网回调）
+#
+# 复制为 config.yaml 后：sebas gateway --config config.yaml
+# 需要 Slack App 同时开启 Socket Mode、Event Subscriptions 与 Interactivity；
+# app_token 是 App-Level Token（xapp-，connections:write），
+# bot_token 是 Bot User OAuth Token（xoxb-）。
+channels:
+  slack:
+    accounts:
+      - id: team-main
+        credentials:
+          app_token: ${SLACK_APP_TOKEN}
+          bot_token: ${SLACK_BOT_TOKEN}
+
+providers:
+  deepseek:
+    api_key: ${LLM_API_KEY}
+
+agents:
+  main:
+    provider: deepseek
+    model: deepseek-chat
+
+bindings:
+  - { channel: slack, account: team-main, peer: "*", agent: main }
+
+gateway:
+  http: { bind: 127.0.0.1, port: 18790, auth: token }
+  ipc: { mode: auto, port: 18791 }
+  data_dir: data

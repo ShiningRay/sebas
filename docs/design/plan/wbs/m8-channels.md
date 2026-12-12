@@ -178,6 +178,19 @@
 - 验收：`ruby tools/check_docs.rb` FAIL=0；新用户按 README 配置示例即可启动；`make release` 全绿。
 - 风险：文档与代码漂移——发布前 Verifier 逐条对照示例配置字段名与代码 schema。[推演]
 
+**交付记录（2026-12-12，M8.2-WP2 #144）**
+- README：Features 补 Slack/Telegram 与 MCP；新增「Channel matrix」表（渠道 × 接收形态 × 必填凭据 × 示例文件），
+  Configuration 段指向矩阵与 `examples/mcp/README.md`；Architecture 目录树补 `slack`/`telegram` 与 `mcp/`。
+- 示例：仓库实际示例目录是根 `examples/`（原计划写的 `docs/examples/` 不存在），新增
+  `examples/wecom-callback.yaml`（app-callback 五凭据）、`examples/lark-bot.yaml`（ws-longconn + platform）、
+  `examples/slack-bot.yaml`（双 token），均为可直接 `sebas gateway --config` 的完整最小配置。
+- spec 05：§5.5 补「限流与排重（核实引用）」——群机器人 20 条/分、45009、~65s 重试、`msgid` 排重；
+  §5.6 补「生产接线（M8.1-WP4 #234）」——endpoint 换 wss、protobuf 帧、ping/pong、事件回执、
+  `event_id` 排重、出站 5 次/秒 + 429/230020 退避；§5.9 由「长连接尚无适配器实现」改写为
+  「五形态全部已装配 + 显式拒绝列表当前为空」，未覆盖项如实保留（50 连接上限、Supervisor 同名账号缺陷）。
+- 版本：`shard.yml` 与 `src/version.cr` 同步 `0.6.0`。
+- 说明：Slack 方案 §5.7 的填实与扩展点定稿已随 #235 落地，本包只做交叉引用核对，不重复改写。
+
 ---
 
 ## M8.3 MCP 协议支持
