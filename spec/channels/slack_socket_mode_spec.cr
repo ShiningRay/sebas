@@ -179,5 +179,27 @@ module Sebas
         FileUtils.rm_rf(dir)
       end
     end
+    it "两账号各连各的：A 收的消息不进 B 的待投队列" do
+      store, dir = make_slack_store
+      begin
+        bus = Platform::Bus::Bus.new(16)
+        transport_a = SlackFakeTransport.new(store)
+        transport_b = SlackFakeTransport.new(store)
+        client_a = Channels::Slack::SocketModeClient.new("acc-a", "xapp-a", store, bus,
+          factory: SlackFakeFactory.new(transport_a))
+        client_b = Channels::Slack::SocketModeClient.new("acc-b", "xapp-b", store, bus,
+          factory: SlackFakeFactory.new(transport_b))
+        transport_a.on_message { |raw| client_a.handle_envelope(transport_a, raw) }
+        transport_b.on_message { |raw| client_b.handle_envelope(transport_b, raw) }
+        transport_a.push(slack_envelope("EvA"))
+        transport_b.acks.should be_empty
+        store.pending_slack_events(account_id: "acc-b").should be_empty
+        event = bus.receive?(1.second).as(Platform::Bus::InboundMessage)
+        event.account_id.should eq("acc-a")
+      ensure
+        store.db.close
+        FileUtils.rm_rf(dir)
+      end
+    end
   end
 end
