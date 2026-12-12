@@ -96,10 +96,12 @@ class PlanCommandTest < Minitest::Test
     assert_equal "already_in_progress", view.excluded.first["code"]
   end
 
+  # 主线仍不可执行但「还有工作卡」时（这里是一张被 needs:human 挡住的卡），
+  # 才轮到并行轨补位；主线只剩非工作卡时应走 handoff_release（见下一条）。
   def test_parallel_fallback_candidates_identical_to_next
     data = snapshot(
       issues: [
-        issue(1, labels: ["kind:tracking"], body: automation(order: [4, 1])),
+        issue(1, labels: ["needs:human"], body: automation(order: [4, 1])),
         issue(9, milestone: 1, body: automation(order: [4, 1]))
       ],
       milestones: [

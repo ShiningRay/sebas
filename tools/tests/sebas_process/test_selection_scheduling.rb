@@ -395,11 +395,52 @@ track: main
     assert_equal "handoff_release", select(data).action
   end
 
+  # 主线只剩非工作卡（proposal / tracking / manual / design）时，工作卡已清，
+  # 必须进 handoff_release，不能被这些卡无限占位（#782）。
+  def test_handoff_release_when_only_non_work_cards_remain
+    data = snapshot(
+      issues: [
+        issue(1, labels: ["proposal"], body: automation(order: [4, 1])),
+        issue(2, labels: ["kind:tracking"], body: automation(order: [4, 2])),
+        issue(3, labels: ["kind:manual"], body: automation(order: [4, 3])),
+        issue(4, labels: ["kind:design"], body: automation(order: [4, 4]))
+      ],
+      milestones: [milestone(number: 2, order: "4", track: "main", open_issues: 4)]
+    )
+    action = select(data)
+    assert_equal "handoff_release", action.action
+  end
+
+  # 缺 Automation 的工作卡仍算工作：元数据缺口要修，不能靠不计数蒙混过去。
+  def test_card_without_automation_still_counts_as_work
+    data = snapshot(
+      issues: [issue(1)],
+      milestones: [milestone(number: 2, order: "4", track: "main", open_issues: 1)]
+    )
+    action = select(data)
+    refute_equal "handoff_release", action.action
+  end
+
+  # 主线只剩非工作卡时同样不得被并行轨截走。
+  def test_handoff_release_from_non_work_cards_is_not_hijacked
+    data = snapshot(
+      issues: [
+        issue(1, labels: ["proposal"], body: automation(order: [4, 1])),
+        issue(9, milestone: 1, body: automation(order: [4, 1]))
+      ],
+      milestones: [
+        milestone(number: 2, order: "4", track: "main", open_issues: 1),
+        milestone(number: 1, order: "4x", track: "parallel", open_issues: 1)
+      ]
+    )
+    assert_equal "handoff_release", select(data).action
+  end
+
   def test_falls_back_to_parallel_track_when_main_blocked
     data = snapshot(
       issues: [
-        # 主线只有 tracking 卡（不可认领）→ main 评估为 blocked
-        issue(1, labels: ["kind:tracking"], body: automation(order: [4, 1])),
+        # 主线只有 needs:human 卡（不可认领但仍是工作卡）→ main 评估为 blocked
+        issue(1, labels: ["needs:human"], body: automation(order: [4, 1])),
         # 并行轨有可执行卡
         issue(9, milestone: 1, body: automation(order: [4, 1]))
       ],
@@ -448,7 +489,7 @@ track: main
   # 并行轨也无卡可做时，仍报主线的 blocked，不吞掉原始原因。
   def test_blocked_reported_when_parallel_track_also_empty
     data = snapshot(
-      issues: [issue(1, labels: ["kind:manual"], body: automation(order: [4, 1]))],
+      issues: [issue(1, labels: ["needs:human"], body: automation(order: [4, 1]))],
       milestones: [
         milestone(number: 2, order: "4", track: "main", open_issues: 1),
         milestone(number: 1, order: "4x", track: "parallel", open_issues: 1)
@@ -480,7 +521,7 @@ track: main
 def test_invalid_parallel_track_is_reported_not_skipped
   data = snapshot(
     issues: [
-      issue(1, labels: ["kind:manual"], body: automation(order: [4, 1])),
+      issue(1, labels: ["needs:human"], body: automation(order: [4, 1])),
       # 并行轨依赖快照外的前置 → validate_graph 判非法
       issue(9, milestone: 1, body: automation(order: [4, 1]), blocked_by: [99])
     ],

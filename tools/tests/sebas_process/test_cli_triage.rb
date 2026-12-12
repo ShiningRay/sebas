@@ -443,7 +443,11 @@ end
 def test_selection_excludes_proposal_even_with_valid_automation
   block = "```json automation\n" \
     "{\"schema\":1,\"kind\":\"work_package\",\"order\":[4,1],\"depends_on\":[],\"external\":[]}\n```\n"
-  data = snapshot(issues: [issue(8, body: block, labels: ["proposal"])])
+  # 同 milestone 里另有一张仍待办的工作卡，主线才不会整体判成「工作卡已清」。
+  data = snapshot(issues: [
+    issue(8, body: block, labels: ["proposal"]),
+    issue(9, labels: ["needs:human"], body: automation(order: [4, 2]))
+  ])
   action = select(data)
   refute_equal "claim_issue", action.action
   assert(action.excluded.any? { |row| row["reason"].to_s.include?("proposal") }, action.excluded.inspect)
