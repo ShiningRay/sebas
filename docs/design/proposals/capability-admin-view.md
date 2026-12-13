@@ -4,6 +4,8 @@
 > 状态：**accepted**（2026-12-11 定稿）。排期 M9（M9.3，4 个实现包 6.5–9.5 pd），裁决见
 > [#697 裁决评论](https://github.com/ShiningRay/sebas/issues/697#issuecomment-7605508448)。
 > 修订记录：2026-12-11 初稿并定稿（Q1–Q4 按候选 A）；首期**只读切片**，`tools.allow.update` 另立提案。
+> 2026-12-13 实现落地：三条命令已进 spec §9.2 契约表与命令表（`tools.list` #715、`skills.list` /
+> `skills.view` #716；契约行与文档回写 #717）。
 
 ## 1. 问题与现状
 

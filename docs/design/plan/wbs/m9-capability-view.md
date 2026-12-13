@@ -162,3 +162,13 @@ M9.1-WP1 ─┬─> M9.3-WP1 ─> M9.3-WP2 ─┐
   直调同形。
 - 验证：`crystal spec` 全绿（输出见下）；`crystal tool format --check` 通过；`ameba`
   660 files 0 issues；`ruby tools/check_docs.rb` FAIL 0。
+
+### M9.3-WP4 spec §9.2 契约行与文档回写（#717，2026-12-13）
+
+- `docs/design/spec/09-admin-protocol.md` §9.2 契约表新增「能力面（M9.3，#697）」行：
+  `tools.list {agent?}`、`skills.list`、`skills.view {name}` 三条均匿名读，形状指回契约
+  §3.2–§3.4；命令表口径由 21 条改为 24 条并补入三命令。
+- `docs/design/proposals/capability-admin-view.md` 修订记录补 2026-12-13 实现落地行
+  （#715 / #716 / #717）。
+- 验证：`ruby tools/check_docs.rb` FAIL 0（WARN 58 既有存档）；`verify docs` 对改动文件
+  0 blocker。文档-only 包，无源码变更。
