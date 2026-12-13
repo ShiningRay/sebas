@@ -5,6 +5,7 @@ require "../tools/executor"
 require "./ledger"
 require "./dsl/dsl"
 require "./run_recovery"
+require "./run_cancellations"
 require "../log"
 require "../sessions/lifecycle/lifecycle"
 
@@ -29,11 +30,16 @@ module Sebas
       # provider_factory：DSL fork 分身 provider 装配入口（M4.1-WP5 复审——
       # gateway 构造 Engine 时注入；缺省抛错 fail-closed，DSL fork 明确报
       # 「工厂未接线」而非静默跳过）。
+      # 协作式取消标记（M9.2-WP3 #710）：gateway 构造时与命令面共享同一实例；
+      # 缺省自建一份，既有直接构造 Engine 的调用方行为不变（无命令登记即不取消）。
+      getter cancellations : RunCancellations
+
       def initialize(@store : ::Sebas::Platform::Store::Store,
                      @executor : Tools::Executor, @account_id : String = "engine",
                      @ledger : Ledger? = nil,
                      @fork_provider_factory : -> Providers::Provider = -> { raise ::Sebas::Platform::Store::StoreError.new("engine fork provider 工厂未接线（gateway 构造时注入）") },
-                     @lifecycle : ::Sebas::Sessions::Lifecycle::Store? = nil)
+                     @lifecycle : ::Sebas::Sessions::Lifecycle::Store? = nil,
+                     @cancellations : RunCancellations = RunCancellations.new)
       end
 
       # 启动一次 workflow run：意图先落库（效应三明治第①步）→ 逐动作执行（第②步）→ 结果落库（第③步）
@@ -258,12 +264,29 @@ module Sebas
         end
       end
 
+      # 协作式取消收口（M9.2-WP3 #710，proposal §3.9）：清标记 → 终态落
+      # `stopped`（区别于 failed/done，审计可区分人工中止）→ ledger
+      # `run.cancelled`；intent 保持 dispatched，由 run 终态单独表达中止。
+      private def stop_cancelled_run(run_id : String, phase : Int32) : Tools::ToolResult
+        @cancellations.clear(run_id)
+        @store.stop_task(run_id, %({"cancelled": true, "phase": #{phase}}))
+        @ledger.try(&.append(run_id, "run.cancelled", %({"phase": #{phase}, "mode": "cooperative"})))
+        Log.info { "run #{run_id} cancelled at phase #{phase} (cooperative)" }
+        Tools::ToolResult.error("run #{run_id}: cancelled at phase #{phase}")
+      end
+
       private def execute_phases(run_id : String, workflow : DSL::Workflow,
                                  ctx_session : String, from_phase : Int32 = 0,
                                  lease_owner : String? = nil) : Tools::ToolResult
         @ledger.try(&.append(run_id, "run.start", %({"workflow": "#{workflow.id}", "actions": #{workflow.actions.size}})))
         workflow.actions.each_with_index do |action, index|
           next if index < from_phase # 重放：跳过已 checkpoint 的 phase（不重复执行）
+
+          # 协作式取消（M9.2-WP3 #710）：每个动作开始前查标记，命中即不再
+          # 开始后续动作；上一步动作已跑完才走到这里，不存在半途打断。
+          if @cancellations.cancelled?(run_id)
+            return stop_cancelled_run(run_id, index)
+          end
 
           # 续跑租约保活（#350 review 意见①）：租约失守（过期被他者接管）即停，
           # 不带病执行后续动作——执行权竞争由下方 memo 原子认领兜底
@@ -336,6 +359,7 @@ module Sebas
           end
         end
         @store.complete_task(run_id, %({"workflow": "#{workflow.id}", "actions": #{workflow.actions.size}}))
+        @cancellations.clear(run_id) # 正常终态也清理标记，避免集合条目泄漏
         @ledger.try(&.append(run_id, "run.done", %({"workflow": "#{workflow.id}"})))
         hook_bus.observe("task.end", JSON.parse("{}"),
           JSON.parse(%({"task_id": #{run_id.to_json}, "status": "done"})))

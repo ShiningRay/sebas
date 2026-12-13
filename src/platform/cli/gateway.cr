@@ -208,7 +208,7 @@ module Sebas
           @engine.hook_bus = @hook_bus   # task 域 hook 注入（M3-WP5，#17）
           @triggers = Orchestration::TriggerManager.new(@engine, @bus)
           load_workflows(@engine)
-          wire_workflows_list
+          wire_workflows_list                                                                               # M9.2-WP3 #710：runs.cancel 命令面在 hooks 内一并装配
           @ipc.lifecycle_store = @lifecycle_store; @ipc.template_registry = @agent_registry                 # 管理面注入（M4.4-WP4）
           @ipc.tui_handler = ->(type : String, payload : ::JSON::Any) { handle_tui_command(type, payload) } # TUI 本地渠道（M6.5-WP4 #267）
           @http.lifecycle = @lifecycle_store; @http.templates = @agent_registry
