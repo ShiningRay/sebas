@@ -94,6 +94,9 @@ module Sebas
         # Service::Commands；HTTP 侧复用同一实例（gateway 取本 getter 注入）。
         getter commands : ::Sebas::Admin::Service::Commands
 
+        # runs 视图（M9.2-WP4 #711）：网关注入后 runs.list/runs.get 生效。
+        setter runs_view : ::Sebas::Orchestration::RunsView?
+
         # fork/join 触发面（M4.1-WP5，Q3：用户显式命令，不动生产 agent_turn）；
         # nil 时 fork/join 命令回 not available（gateway 未装配 fork 组件的旧链路）。
         @fork_handler : (JSON::Any -> JSON::Any)?
@@ -310,6 +313,8 @@ module Sebas
             io.puts(ok_response(frame.id, result))
           when "runs.list", "runs.get"
             io.puts(runs_response(frame))
+          when "runs.replay"
+            io.puts(authenticated_response(io, frame) { service_response(frame) })
           when "accounts.list", "channels.probe"
             io.puts(accounts_dispatch(frame)) # 读命令：只含渠道/账号/状态，不含秘密
           when "accounts.disable", "accounts.enable", "accounts.rotate-credential"

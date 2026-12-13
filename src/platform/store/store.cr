@@ -35,9 +35,15 @@ module Sebas
       # 崩溃循环防护上限（§7.3，Pi §4）：连续被打断 N 次的任务终止而非再跑
       DEFAULT_RESTART_LIMIT = 5
 
+      # run 终态集合（runs.list state=terminal / 重放前置共用口径）
+      TERMINAL_RUN_STATUSES = %w[done failed stopped cancelled interrupted]
+
       record TaskRow,
         id : String, parent_id : String?, kind : String, status : String,
         phase : Int32, restart_count : Int32, owner_task_id : String?
+
+      # run 行（M9.2-WP4 #711 runs.list state 过滤）：只取 runs 视图需要的三列。
+      record RunRow, id : String, status : String, updated_at : String
 
       record TranscriptRow, id : Int64, session_key : String, role : String, content : String, created_at : String
 
@@ -966,6 +972,33 @@ module Sebas
             "run:#{workflow_id}:%"
           ) do |result_set|
             result_set.each { rows << result_set.read(String) }
+          end
+          rows
+        end
+
+        # 终态 run 行（M9.2-WP4 #711 runs.list state=terminal）：kind='run' 且状态
+        # 在终态集合（done/failed/stopped/cancelled/interrupted），按 updated_at 倒序。
+        # interrupted 是 RunRecovery 待裁决态，单列可见（契约 §3.8）。
+        def terminal_runs : Array(RunRow)
+          runs_with_status(TERMINAL_RUN_STATUSES)
+        end
+
+        # 全部 run 行（state=all 的并集口径）：kind='run' 任意状态，按 updated_at 倒序。
+        # unfinished 段以 task 行为准；无 task 行的纯 intent run 不在本表（runs.get 仍可见）。
+        def all_runs : Array(RunRow)
+          runs_with_status(nil)
+        end
+
+        private def runs_with_status(statuses : Array(String)?) : Array(RunRow)
+          rows = [] of RunRow
+          sql = "SELECT id, status, updated_at FROM tasks WHERE kind = 'run'"
+          sql += " AND status IN (#{statuses.map { "?" }.join(", ")})" if statuses
+          sql += " ORDER BY updated_at DESC, id DESC"
+          args = statuses || [] of String
+          @db.query(sql, args: args) do |result_set|
+            result_set.each do
+              rows << RunRow.new(result_set.read(String), result_set.read(String), result_set.read(String))
+            end
           end
           rows
         end

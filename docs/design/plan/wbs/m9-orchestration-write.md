@@ -167,3 +167,41 @@ M9.1-WP1 ─┬─> M9.2-WP1 ─> M9.2-WP2
   `check_docs.rb` FAIL 0。
 - 未做（本包范围外）：中断正在执行的动作（进程内无可抢占点）、跨进程取消；
   `runs.replay` 与 `runs.list` 状态过滤（WP4）。
+
+### M9.2-WP4 runs.replay 与 runs.list 状态过滤（#711，2026-12-13）
+
+- `RunsView` 增 `state` 三档：`unfinished`（缺省，沿用 intent 对账口径，只列未结 intent）、
+  `terminal`（`tasks.kind='run'` 且状态属 done/failed/stopped/cancelled/interrupted）、
+  `all`（两者合并）。终态档返回 `{run_id, status, updated_at}`，按 `updated_at` 倒序；
+  词表进 `STATES`/`DEFAULT_STATE`，非法值 HTTP 400、IPC `error_response`，`RunsView#list`
+  自身也抛 `ArgumentError`（谁先到都拦）。
+- `Store` 增 `RunRow` 与 `terminal_runs`/`all_runs`：按 `tasks.kind='run'` 查状态，终态词表
+  收敛为常量 `TERMINAL_RUN_STATUSES`（含 `cancelled`/`interrupted`）。
+- `Engine#replay(workflow, run_id, replay_of, attempt, trigger_event_id, ctx_session)`：
+  新 run id 形状 `run:<workflow>:<event>:replay:<attempt>`，payload 记 `replay_of`/`attempt`，
+  走 `record_intent → create_task → spawn_run`。**幂等键作用域取原触发**：`action_args` 把
+  `${trigger.event_id}` 展开成原事件的 `trigger_scope_for(原 id)`，非 effectful 动作第二次
+  重放命中已完成键时直接复用上次 run（幂等）；effectful 动作的键必须在 workflow 里显式写
+  `idempotency_key`，由 writer 前置拦下。
+- 新增 `src/admin/service/run_replay_writer.cr`：前置校验顺序固定——不存在 404；
+  `outcome_unknown` 412（交 RunRecovery 裁决，重放会叠加副作用）；非终态 409（「requires a
+  terminal run」）；状态 `interrupted` 409（恢复路径先收口）；workflow 未注册 412；
+  effectful 动作缺 `idempotency_key` 412 并列出动作列表。attempt 由既有 `:replay:` intent
+  数递增（重启后仍准确）；ledger 记 `run.replay_requested`（含 `replay_run_id`/`attempt`/
+  `operator`）与 `run.replay_started`（含 `replay_of`/`attempt`），回执
+  `{run_id, replay_of, attempt, status:"started"}`。
+- 接线：`Commands` 增 `runs.replay`（`AUTH_REQUIRED` 写命令）与 `run_replay_writer` setter；
+  IPC `runs.list` 透传 `state` 字段并校验；HTTP `runs.list` 读 `?state=` 非法 400、
+  `COMMAND_ROUTES` 增 `POST /api/v1/runs.replay`；网关 `wire_runs_view`（`RunsView` 同时注入
+  IPC 与 HTTP）与 `wire_run_replay`（共享 `Engine` + ledger lambda）装配。
+- 验证：`spec/orchestration/run_replay_spec.cr` 五例——非终态 409 / `outcome_unknown` 412 /
+  effectful 缺键 412 / 同一 run 重放两次：两次 run id `:replay:1`、`:replay:2` 均 done、
+  `message.send` 只发生一次（幂等键 `notify:evt-1`）且 ledger 两事件齐全 / 列表三档与非法
+  state 抛错。`spec/orchestration/{run_replay,runs_view,workflow_write,run_cancel}_spec.cr`
+  合计 18 examples, 0 failures；`runs_view_spec` 补 HTTP `?state=terminal` 200（`updated_at`
+  非空）、`?state=bogus` 400 与 IPC 带/不带 state 两例。全量门禁：`crystal spec` 2072
+  examples 0 failures 0 errors（11 pending 为既有真机/平台跳过）、`ameba` 654 files 0 issues、
+  `format --check` 通过、`check_docs.rb` FAIL 0；§9.3 命令表同步为 21 条并补 `runs.list`
+  state 与 `runs.replay` 前置条件。
+- 未做（本包范围外）：中断正在执行的 run 后重放（`interrupted` 先交恢复收口）；跨进程
+  重放；重放中途的 partial replay（整 run 重跑）。

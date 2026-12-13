@@ -97,6 +97,15 @@ module Sebas
         list.status_code.should eq(200)
         JSON.parse(list.body)["runs"].as_a.size.should eq(1)
 
+        # state 过滤（M9.2-WP4 #711）：terminal 三列 + 非法值 400
+        terminal = HTTP::Client.get("http://127.0.0.1:#{server.port}/api/v1/runs.list?state=terminal", headers: headers)
+        terminal.status_code.should eq(200)
+        terminal_rows = JSON.parse(terminal.body)["runs"].as_a
+        terminal_rows.size.should eq(1)
+        JSON.parse(terminal_rows.first.to_json)["updated_at"].as_s.should_not be_empty
+        HTTP::Client.get("http://127.0.0.1:#{server.port}/api/v1/runs.list?state=bogus",
+          headers: headers).status_code.should eq(400)
+
         get = HTTP::Client.get("http://127.0.0.1:#{server.port}/api/v1/runs.get?run_id=run:wf-http:evt-http-1",
           headers: headers)
         get.status_code.should eq(200)
@@ -132,6 +141,12 @@ module Sebas
         client.handshake
         list = client.request("runs.list").should_not be_nil
         JSON.parse(list.to_json)["payload"]["runs"].as_a.size.should eq(1)
+
+        # state 过滤（M9.2-WP4 #711）：IPC 与 HTTP 同语义
+        terminal = client.request("runs.list", {"state" => JSON::Any.new("terminal")}).should_not be_nil
+        JSON.parse(terminal.to_json)["payload"]["runs"].as_a.size.should eq(1)
+        invalid = client.request("runs.list", {"state" => JSON::Any.new("bogus")}).should_not be_nil
+        invalid["error"].as_s.should contain("invalid state")
 
         get = client.request("runs.get", {"run_id" => JSON::Any.new("run:wf-ipc:evt-ipc-1")}).should_not be_nil
         get["payload"]["task_status"].as_s.should eq("done")

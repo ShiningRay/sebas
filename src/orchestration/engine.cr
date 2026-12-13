@@ -68,12 +68,38 @@ module Sebas
         run_id
       end
 
+      # run id → 原 trigger event id（M9.2-WP4 #711）：`${trigger.event_id}` 的
+      # 展开源。去 `run:<workflow>:` 前缀与 `:replay:<n>` 后缀——重放 run 的
+      # 副作用去重必须与原始 run 同一组键。
+      def self.trigger_scope_for(run_id : String) : String
+        rest = run_id.sub(/^run:[^:]+:/, "")
+        rest.sub(/:replay:\d+\z/, "")
+      end
+
+      # 重放（M9.2-WP4 #711，契约 §3.10）：新 run id 形状 `<orig>:replay:<n>`，
+      # 整 run 从 phase 0 重跑（memo 按新 run id 天然空）；副作用唯一防线是
+      # idempotency_key，展开源沿用原 run 的 trigger event id。
+      # 前置校验（终态/outcome_unknown/effectful 键）由调用方 RunReplayWriter 负责。
+      def replay(workflow : DSL::Workflow, run_id : String, replay_of : String, attempt : Int32,
+                 trigger_event_id : String,
+                 ctx_session : String = "agent:main:engine:orchestration") : String?
+        return unless @store.record_intent(run_id, "workflow_run", workflow.id)
+        @store.finish_intent(run_id, "dispatched")
+        payload = {workflow: workflow.id, session: ctx_session, replay_of: replay_of, attempt: attempt}.to_json
+        @store.create_task(run_id, "run", payload: payload)
+        hook_bus.observe("task.start", JSON.parse("{}"),
+          JSON.parse(%({"run_id": #{run_id.to_json}, "workflow_id": #{workflow.id.to_json}})),
+          idempotency_key: "task.start:#{run_id}")
+        spawn_run(run_id, workflow, trigger_event_id, ctx_session)
+        run_id
+      end
+
       # 异步启动（gateway 口径）：spawn 逐动作执行
-      private def spawn_run(run_id : String, workflow : DSL::Workflow, trigger_event_id : String,
+      private def spawn_run(run_id : String, workflow : DSL::Workflow, idempotency_scope : String,
                             ctx_session : String = "agent:main:engine:orchestration") : Nil
         spawn(name: "sebas-run:#{run_id}") do
-          execute_phases(run_id, workflow, ctx_session)
-          @store.finish_intent("run:#{workflow.id}:#{trigger_event_id}", "done")
+          execute_phases(run_id, workflow, ctx_session, idempotency_scope: idempotency_scope)
+          @store.finish_intent(run_id, "done")
         rescue ex : ::Exception
           Log.error(exception: ex) { "run #{run_id} crashed" }
         end
@@ -91,7 +117,7 @@ module Sebas
         hook_bus.observe("task.start", JSON.parse("{}"),
           JSON.parse(%({"run_id": #{run_id.to_json}, "workflow_id": #{workflow.id.to_json}})),
           idempotency_key: "task.start:#{run_id}")
-        execute_phases(task.id, workflow, ctx_session)
+        execute_phases(task.id, workflow, ctx_session, idempotency_scope: trigger_event_id)
       end
 
       # 崩溃恢复（M5.1-WP4 Run 恢复层）：interrupted 的 run 先经恢复裁决再续跑——
@@ -130,7 +156,8 @@ module Sebas
             rescue
               "agent:main:engine:orchestration"
             end
-            execute_phases(task.id, workflow, resume_session, from_phase: task.phase, lease_owner: owner)
+            execute_phases(task.id, workflow, resume_session, from_phase: task.phase, lease_owner: owner,
+              idempotency_scope: self.class.trigger_scope_for(task.id))
             resumed += 1
           ensure
             @store.lease_release(task.id, owner)
@@ -275,9 +302,28 @@ module Sebas
         Tools::ToolResult.error("run #{run_id}: cancelled at phase #{phase}")
       end
 
+      # 动作实参（M9.2-WP4 #711）：DSL `idempotency_key` 展开 `${trigger.event_id}`
+      # 后注入 message.send 实参；显式 args 已有键时不覆盖（动作级声明优先）。
+      # 其余工具不额外注入，避免无关工具收到未知字段。
+      private def action_args(action : DSL::Action, idempotency_scope : String) : ::JSON::Any
+        args = ::JSON.parse(action.args)
+        key = expand_idempotency_key(action.idempotency_key, idempotency_scope)
+        return args if key.empty?
+        if hash = args.as_h?
+          hash["idempotency_key"] = ::JSON::Any.new(key) unless hash.has_key?("idempotency_key")
+        end
+        args
+      end
+
+      private def expand_idempotency_key(key : String, scope : String) : String
+        return "" if key.empty?
+        scope.empty? ? key : key.gsub("${trigger.event_id}", scope)
+      end
+
       private def execute_phases(run_id : String, workflow : DSL::Workflow,
                                  ctx_session : String, from_phase : Int32 = 0,
-                                 lease_owner : String? = nil) : Tools::ToolResult
+                                 lease_owner : String? = nil,
+                                 idempotency_scope : String = "") : Tools::ToolResult
         @ledger.try(&.append(run_id, "run.start", %({"workflow": "#{workflow.id}", "actions": #{workflow.actions.size}})))
         workflow.actions.each_with_index do |action, index|
           next if index < from_phase # 重放：跳过已 checkpoint 的 phase（不重复执行）
@@ -334,7 +380,7 @@ module Sebas
           result = if {"fork", "join"}.includes?(action.tool)
                      fork_join_action(action, run_id, ctx_session)
                    else
-                     @executor.run(action.tool, ::JSON.parse(action.args),
+                     @executor.run(action.tool, action_args(action, idempotency_scope),
                        Tools::ToolContext.new(ctx_session, @account_id, run_id, @store))
                    end
 

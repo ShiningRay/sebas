@@ -3,6 +3,7 @@ require "./gateway_dispatch"
 require "../../orchestration/workflow_directory"
 require "../../orchestration/reload/workflow_reloader"
 require "../../admin/service/workflow_writer"
+require "../../admin/service/run_replay_writer"
 require "../../sessions/scheduling/steer"
 require "../../sessions/scheduling/policy"
 require "../../log"
@@ -53,8 +54,28 @@ module Sebas
         # 负责「有文件但没装载」的 skipped 段。
         private def wire_workflows_list : Nil
           @ipc.commands.workflow_ids_getter = -> { @engine.workflows.keys }
+          wire_runs_view
           wire_workflow_writer
           wire_run_cancel
+          wire_run_replay
+        end
+
+        # runs 查询视图装配（M9.2-WP4 #711）：IPC/HTTP 共用同一实例，生产
+        # runs.list 不再恒空；账本与其它管理面同源。
+        private def wire_runs_view : Nil
+          view = ::Sebas::Orchestration::RunsView.new(@store, Orchestration::Ledger.new(@store))
+          @ipc.runs_view = view
+          @http.runs_view = view
+        end
+
+        # runs.replay 装配（M9.2-WP4 #711）：语义在 RunReplayWriter（前置校验 +
+        # attempt 计数 + 账本两事件），执行复用 Engine#replay。
+        private def wire_run_replay : Nil
+          ledger = Orchestration::Ledger.new(@store)
+          @ipc.commands.run_replay_writer = ::Sebas::Admin::Service::RunReplayWriter.new(
+            @store, @engine,
+            ->(task_id : String, event : String, payload : String) { ledger.append(task_id, event, payload) }
+          )
         end
 
         # workflow 写命令装配（M9.2-WP2 #709）：全量重载器 + 四写命令共用一份
