@@ -237,31 +237,23 @@ module Sebas
           text
         end
 
-        # 衰减工具面（M4.3-WP1）：agent.tools.allow 白名单过滤（"*" 现状
-        # 口径 = 全量）——白名单外工具从注册表移除，工具面即生效面。
-        # 协作工具（#185 WP1）与 web 工具（M7.6-WP4 #484）都先注册、
-        # 再由 `Tools::Web.apply_face` 内的 restrict_to 统一裁剪。
-        private def attenuated_registry(agent : Config::AgentConfig) : Tools::Registry
-          registry = register_skills_face(Tools.default_registry(@channels))
-          Orchestration::Collaboration.register_tool_face(registry, @collaboration_messenger)
-          register_web_face(registry, agent.tools.try(&.allow) || ["*"])
-          # 命令执行面（M8.4-WP2 #497 / M8.4-WP3 #498）：command.enabled 才注册；
-          # 未开时工具面里没有 command.exec。apply_face 先注册再 restrict_to，
-          # 保证 `tools.allow` 未放行时命令工具同样被裁掉（顺序即契约）。
-          Tools::Command.apply_face(registry, @config.command, agent.tools.try(&.allow) || ["*"])
-          registry
+        # 工具面单点装配（M9.3-WP1 #714）：`Tools::Face#build` 管顺序与差集，
+        # 依赖注入在本方法落地——web 缓存持有者 @web_face 跨 turn 复用、
+        # fork 面的 provider 工厂/审批都在 Gateway 手里；front-desk 收窄在 Face 内最后一道。
+        private def build_tool_face(agent_name : String, agent : Config::AgentConfig) : Tools::Face
+          front_desk = agent_name == ::Sebas::Agents::Reception::FRONT_DESK_AGENT
+          face = Tools::Face.build(@channels, @collaboration_messenger, agent, front_desk,
+            config: @config, skills_root: @skills_root, web_face: @web_face,
+            fork_registrar: ->(registry : Tools::Registry) do
+              register_dialog_fork_tool(registry, agent_name, agent)
+              nil
+            end)
+          @web_face = face.web_face
+          face
         end
 
         # 工具协议提示（M4.3-WP1）：可用工具清单 + fenced JSON 调用格式——
         # 模型据此发起工具调用（新会话无工具知识则循环永不触发）。
-        # 前台默认档（M4.3-WP3）：只读工具面——移除全部非只读工具
-        # （写副作用/网络写/不可逆均不出前台）
-        private def restrict_registry_to_read_only(registry : Tools::Registry) : Nil
-          registry.names.reject { |name| ::Sebas::Agents::Reception::READ_ONLY_TOOLS.includes?(name) }.each do |name|
-            registry.unregister(name)
-          end
-        end
-
         private def tool_protocol_prompt(registry : Tools::Registry) : String
           String.build do |io|
             io << "You can call tools. Available tools:\n"

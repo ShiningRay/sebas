@@ -78,7 +78,7 @@ module Sebas
       # 句柄；缓存由装配方注入（`Tools::Web::Face` 跨 turn 复用），不传就各建一个
       # 只活一个 turn 的实例——那种情况等于不缓存，仅用于单测。
       #
-      # 生产接线在 `GatewayDispatch#attenuated_registry`（M7.6-WP4 #484）。
+      # 生产接线在 `Tools::Face#build`（#714 起；此前是 GatewayDispatch#attenuated_registry）。
       def self.register_web_tools(registry : Registry, config : Config,
                                   search_cache : SearchCache? = nil,
                                   fetch_cache : FetchCache? = nil) : Nil

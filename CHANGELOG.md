@@ -7,6 +7,14 @@
 
 ### Added
 
+- **工具面单点装配（M9.3-WP1 #714）**：新增 `Tools::Face.build`（`src/tools/face.cr`）——
+  基础/技能/协作/web/命令/fork 六面按固定顺序装配，`tools.allow` 裁剪与 front-desk 收窄
+  在装配内完成，并输出 `ExcludedEntry{name, source, reason}` 差集（`allow_diff` /
+  `front_desk_narrowed` / `assembly_absent` / `web_disabled` / `skills_absent` /
+  `plugin_disabled`）。`agent_turn` 改调 `build_tool_face`，删除 dispatch 内三份并行序列
+  （`attenuated_registry` / `restrict_registry_to_read_only` / `register_skills_face` /
+  `register_web_face`）；`spec/support/collaboration_spec_helper.cr` 同步走单点。装配顺序
+  与生效工具集合与改动前一致（既有 spec 全绿）。
 - **runs.replay 与 runs.list 状态过滤（M9.2-WP4 #711）**：`runs.list` 增 `state` 三档——
 `unfinished`（缺省，intent 对账口径）、`terminal`（done/failed/stopped/cancelled/interrupted，
 按 `updated_at` 倒序）、`all`；终态档返回 `run_id/status/updated_at`，非法值 HTTP 400、IPC

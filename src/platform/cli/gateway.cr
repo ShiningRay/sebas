@@ -46,6 +46,7 @@ require "./gateway_scheduling_admin"
 require "./gateway_admin_faces"
 require "./gateway_collaboration"
 require "../../tools/executor"
+require "../../tools/face"
 require "../../orchestration/approvals/approvals"
 require "../../orchestration/fork/fork_manager"
 require "../../orchestration/fork/expectations"
@@ -195,7 +196,7 @@ module Sebas
           @steer_center.recover_unconfirmed
           @agent_registry = Agents::AgentRegistry.new(@data_dir / "agents")
           # agent 间消息装配（#185 WP1）：registry/store 就绪后接线，工具面由
-          # GatewayDispatch#attenuated_registry 按 agent.tools.allow 裁剪
+          # `Tools::Face#build` 按 agent.tools.allow 统一裁剪（#714）
           @collaboration_messenger = build_collaboration_messenger
           fork_factory = -> do # workflow 触发子系统（M4.5-WP5/WP6，装载在 hooks）
  cfg = Config::CURRENT.get.agents["main"]?
@@ -339,10 +340,9 @@ module Sebas
                                event_id : String = "", collab_hops : Int64? = nil) : String
           # 每 turn 取配置快照纪律（§11.2④）：M0 单配置整根即快照；M1 起 Atomic(Config).get
           history = turn_history(session_key, agent.memory.try(&.window) || 50, agent_name)
-          registry = attenuated_registry(agent)
-          register_dialog_fork_tool(registry, agent_name, agent)
-          front_desk = agent_name == ::Sebas::Agents::Reception::FRONT_DESK_AGENT
-          restrict_registry_to_read_only(registry) if front_desk
+          # 工具面单点装配（M9.3-WP1 #714）：依赖注入在 GatewayDispatch#build_tool_face。
+          face = build_tool_face(agent_name, agent)
+          registry = face.effective
           # 每 turn 共享 Budget（M3-WP5 review，§12.11 预算按 turn 划界）：
           # agent/llm、tool、message 三域 hook 派发绑定同一预算实例，turn 级
           # 累计上限生效；turn 结束随局部变量丢弃
@@ -357,7 +357,7 @@ module Sebas
 
           # 工具协议 + 技能索引（M4.3-WP1 / M7.4-WP3 #446）：组装见 turn_system_prompt。
           messages = [Providers::Message.new("system",
-            turn_system_prompt(registry, agent_name, agent, front_desk, session_key))] + history
+            turn_system_prompt(registry, agent_name, agent, face.front_desk?, session_key))] + history
 
           # steer drain 回调（M4.5-WP4）：固定顺序「工具结果落库 → drain →
           # 下一次模型调用」的轮边界唯一注入点
