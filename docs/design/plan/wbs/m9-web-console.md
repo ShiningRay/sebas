@@ -191,6 +191,23 @@ M9.0-WP1 ─┬─> M9.1-WP1 ─┬─> M9.1-WP3
 - 验证：`spec/admin/web_console_views_spec.cr` 6 例（形状 + 分页 + 资产不变量）。
 - 未做（本包范围外）：对话提交与状态找回（WP5）、写操作（WP6）、浏览器端到端（WP7）。
 
+### M9.1-WP7 三平台打包与浏览器端到端验收（#683，2026-12-13）
+
+- 产物实测（Windows，`crystal build --release --no-debug`）：`bin/sebas.exe` 9,154,553 B；
+  `sebas version` → `sebas 0.6.0 (89e9100)`，子命令 37ms；启动到面板就绪 559ms（3 次 529/559/564 取中位）。
+  运行时须 `sqlite3.dll` 与 exe 同目录（`release.yml` 打包步骤已复制）；缺则 `DB::ConnectionRefused`。
+- 面板冒烟（release 产物）：`/` 200、4,121 B、五个 DOM 标记齐全；`/assets/app.js`、`/assets/app.css`
+  200 且带 CSP/nosniff/X-Frame-Options/Cache-Control；读命令无 token 200、写命令 401、未知 `/api/v1` 401。
+- e2e：`tools/web_console_acceptance_probe.mjs`（零依赖、自起夹具、Edge + CDP 真 DOM）四段全过：
+  只读面、对话提交（`tui.input` 记录正文并刷新转录）、审批批准（产生 `approvals.approve` 且列表清空）、
+  写操作（`agents.update` 只提交显式字段）。
+- Linux：Ubuntu 26.04 + Crystal 1.22.3 容器按 `release.yml` 静态链接口径产出 `bin/sebas-linux`
+  13,521,616 B；`ldd` 仅余 `libz/libm/libc/libgmp/libssl/libcrypto/libgcc_s/libzstd`；
+  裸 `ubuntu:24.04` 容器 `./sebas-linux version` → `sebas 0.6.0 (unknown)`、退出码 0。
+  （`unknown` 是容器内构建无 git 元数据所致，与产物无关。）
+- macOS：本机无 macOS runner，未实测；`release.yml` 走自托管 `macos-ci`，记为未实测。
+- 未做（非目标）：真机移动端手势。
+
 ### M9.1-WP6 写操作与审批决策（#682，2026-12-13）
 
 - `src/admin/web/static/app.js`：写面板纯函数 `AGENT_EDIT_FIELDS`、`modelGroups`
