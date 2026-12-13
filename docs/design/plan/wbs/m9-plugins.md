@@ -160,3 +160,12 @@
   （token 命令）、`POST /api/v1/plugins.uninstall`。
 - 测试：`spec/admin/plugins_writer_spec.cr` 4 例（referenced 409 全未动、enabled 409、
   purge 缺确认 409 目录仍在、正常卸载保留 config/data）。
+
+### M9.7-WP5 §9.2 契约行与文档回写（#747，2026-12-14）
+
+- `docs/design/spec/09-admin-protocol.md` §9.2 插件行替换为契约 §8 完整行：九命令、写命令 token
+  认证（口径随 §9.1 与 #675）、本地路径、`capability_confirmation_mismatch`、卸载引用检查
+  fail-closed（§12.7~§12.10）。
+- `docs/design/proposals/plugins-admin.md` 状态行补实现进度（WP1 #743 / WP2 #744 / WP3 #745 /
+  WP4 #746 已合并，WP5 #747 回写），§8 行与 spec 逐字一致，并注明写命令鉴权随 #675 统一裁决、
+  IPC 与 HTTP 共用 `Commands` 单点，不预先决定网络可达性。
