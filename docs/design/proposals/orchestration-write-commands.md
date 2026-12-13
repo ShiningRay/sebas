@@ -3,7 +3,8 @@
 > 导航：[提案索引](../README.md) ｜ [WBS M9.2](../plan/wbs/m9-orchestration-write.md) ｜ 提案 issue：[#693](https://github.com/ShiningRay/sebas/issues/693)
 > 状态：**accepted**（2026-12-11 定稿）。排期 M9（M9.2，4 个实现包 9.5–14 pd），裁决见
 > [#693 裁决评论](https://github.com/ShiningRay/sebas/issues/693#issuecomment-7605277369)。
-> 修订记录：2026-12-11 初稿并定稿（Q1–Q6 按候选 A）。
+> 修订记录：2026-12-11 初稿并定稿（Q1–Q6 按候选 A）；2026-12-13 §3.2 `workflows.list`
+> 按本契约落地（M9.2-WP1 #708），形状未变。
 
 ## 1. 问题与现状
 

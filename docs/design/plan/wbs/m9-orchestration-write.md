@@ -82,3 +82,28 @@ M9.1-WP1 ─┬─> M9.2-WP1 ─> M9.2-WP2
 - **验收**：同一 run 重放两次不产生两份 `message.send`（同幂等键）；`outcome_unknown` 被拒并
   给出原因；无幂等键的 effectful 动作被拒；`state=all` 能列出已终态 run。
 - **估时**：2.5–3.5 pd。
+
+## 交付记录
+
+### M9.2-WP1 workflows.list 与装载对账（#708，2026-12-13）
+
+- 新增 `src/orchestration/workflow_directory.cr`：`Status`（Loaded/Disabled/ParseError/Invalid/
+  DuplicateId/Unreadable，`reason` 与契约词表一一对应）与 `scan(dir, agent_ids)`——单次判定
+  六种结果，返回 `Entry{file, status, workflow, revision, errors}`；`revision` 为文件内容 sha256，
+  `unreadable` 无 revision。目录不存在返回空数组（无 workflow 部署时行为不变）。
+- 网关装载改为复用同一判定：`GatewayHooks#load_workflows` 由 `scan` 驱动，Loaded 才 `register`，
+  其余按状态 log（warn/error），不再有第二套 parse/validate 口径。
+- 新增 `src/admin/service/workflows.cr`：`Workflows.list(data_dir, agent_ids, registered_ids?)`
+  返回两段载荷；`registered_ids` 由网关注入（`Engine#workflows.keys`），未注入时取扫描
+  Loaded 集合，保证只读传输与测试场景自洽。`workflows[]` 只列已装载的 id，`directory.loaded`
+  始终是扫描真值——两者可不同，正是对账要暴露的差集。
+- 接线：`Commands` 增 `workflows.list`（读命令，匿名）、`workflow_ids_getter` setter 与分派；
+  IPC `dispatch` 并入读命令分支；HTTP `COMMAND_ROUTES` 增 `GET /api/v1/workflows.list`；
+  网关装配在 `load_workflows(@engine)` 之后注入 `->{ @engine.workflows.keys }`。
+- 契约回写：`09-admin-protocol.md` §9.3 命令表 13 → 14 条。
+- 验证：`spec/admin/workflows_list_spec.cr` 五例（六种判定与 revision=sha256、两段载荷与
+  reason 词表、`registered_ids` 只过滤 `workflows[]`、命令服务可识别且读命令匿名、目录不存在空态）；
+  `spec/admin/service_spec.cr` 新增双传输例（同一用例起 IPC 与 HTTP，断言
+  `workflows.list` 载荷逐字段相等、`directory.loaded` 为 `["spec-flow"]`）；
+  `spec/admin/` + gateway + DSL 合计 331 examples, 0 failures。全量门禁见 PR。
+- 未做（本包范围外）：写命令与热重载（WP2）、`runs.cancel`（WP3）、`runs.replay`（WP4）。

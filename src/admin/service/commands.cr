@@ -1,6 +1,7 @@
 require "json"
 require "./result"
 require "./sessions"
+require "./workflows"
 require "../ipc/metrics_registry"
 require "../../agents/agent_admin"
 require "../../orchestration/approvals/approvals"
@@ -35,6 +36,7 @@ module Sebas
           tui.input tui.submissions.get sessions.ensure
           fork join
           llm.metrics.snapshot
+          workflows.list
         ]
 
         getter store : ::Sebas::Platform::Store::Store
@@ -51,6 +53,9 @@ module Sebas
         setter agent_admin : ::Sebas::Agents::AgentAdmin?
         # 事件发布（agent.created / agent.updated）：在事务提交之后由服务层发出。
         setter event_sink : (String, Hash(String, JSON::Any) -> Nil)?
+        # 当前引擎已注册的 workflow id（M9.2-WP1 #708）：网关注入；未注入时
+        # workflows.list 以目录扫描的 Loaded 集合为准（只读视图自洽）。
+        setter workflow_ids_getter : (-> Array(String))?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
                        @metrics : ::Sebas::Admin::IPC::MetricsRegistry = ::Sebas::Admin::IPC::MetricsRegistry.new)
@@ -65,6 +70,7 @@ module Sebas
         end
 
         # 返回 nil 表示命令不在本服务管辖（传输层按 unknown command 处理）。
+        # ameba:disable Metrics/CyclomaticComplexity — 命令分派表，一条命令一个分支即契约
         def call(command : String, params : Hash(String, JSON::Any)) : Result?
           case command
           when "agents.list"       then agents_list
@@ -79,7 +85,17 @@ module Sebas
             tui_dispatch(command, params)
           when "fork", "join"         then fork_join(command, params)
           when "llm.metrics.snapshot" then metrics_snapshot(params)
+          when "workflows.list"       then workflows_list
           end
+        end
+
+        # ---- workflows ----
+
+        # 只读视图（契约 §3.2）：workflows[] 的 revision 是文件 sha256，directory
+        # 段把「目录里有但没装载」的文件连同 reason 一起还给运维。
+        private def workflows_list : Result
+          agent_ids = ::Sebas::Platform::Config::CURRENT.get.agents.keys
+          Workflows.list(@data_dir, agent_ids, @workflow_ids_getter.try(&.call))
         end
 
         # ---- agents ----

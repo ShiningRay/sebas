@@ -1,5 +1,6 @@
 require "json"
 require "./gateway_dispatch"
+require "../../orchestration/workflow_directory"
 require "../../sessions/scheduling/steer"
 require "../../sessions/scheduling/policy"
 require "../../log"
@@ -27,31 +28,29 @@ module Sebas
         # 测试里跑，生产装载从不校验——非法工作流会注册成功、run 中途才失败
         # （前序动作副作用已发生）。校验不过按装载失败同口径 fail-logged 跳过。
         private def load_workflows(engine : Orchestration::Engine) : Nil
-          workflow_dir = @data_dir / "workflows"
-          return unless Dir.exists?(workflow_dir)
-          # Dir.children + Path 拼接（glob 反斜杠模式 windows 不匹配——
-          # windows CI 实测 workflow 全部漏载）
-          files = Dir.children(workflow_dir).select(&.ends_with?(".yaml")).sort!
-          files.each do |file|
-            workflow = Orchestration::DSL::Parser.parse_workflow(File.read(workflow_dir / file))
-            unless workflow.enabled
-              Log.warn { "workflow disabled, skipped: #{workflow.id}" }
-              next
+          entries = Orchestration::WorkflowDirectory.scan(@data_dir / "workflows", @config.agents.keys)
+          entries.each do |entry|
+            workflow = entry.workflow
+            label = workflow.try(&.id) || entry.file
+            case entry.status
+            when .loaded?
+              engine.register(workflow.as(::Sebas::Orchestration::DSL::Workflow))
+            when .disabled?
+              Log.warn { "workflow disabled, skipped: #{label}" }
+            when .duplicate_id?
+              Log.error { "workflow duplicate id, skipped: #{label} (#{entry.file})" }
+            else
+              detail = entry.errors.join("; ")
+              Log.error { "workflow #{entry.status.reason}, skipped: #{label} (#{detail})" }
             end
-            if workflow.trigger.type == "webhook" && workflow.trigger.source.includes?(":")
-              Log.error { "webhook source must not contain ':', skipped: #{workflow.id} (#{workflow.trigger.source})" }
-              next
-            end
-            errors = Orchestration::DSL::Validator.validate(workflow, @config.agents.keys)
-            unless errors.empty?
-              Log.error { "workflow invalid, skipped: #{workflow.id} (#{errors.join("；")})" }
-              next
-            end
-            engine.register(workflow)
-          rescue ex
-            Log.error(exception: ex) { "workflow load failed: #{file}" }
           end
           triggers.load_from_registry
+        end
+
+        # workflows.list 对账（M9.2-WP1 #708）：装载集合以引擎为准，目录扫描只
+        # 负责「有文件但没装载」的 skipped 段。
+        private def wire_workflows_list : Nil
+          @ipc.commands.workflow_ids_getter = -> { @engine.workflows.keys }
         end
 
         # HTTP hook_handler 接线（gateway 构造调用）：回执转 (code, body)

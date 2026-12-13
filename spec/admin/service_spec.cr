@@ -82,6 +82,41 @@ module Sebas
       end
     end
 
+    it "returns the same workflows.list payload on both transports (M9.2-WP1 #708)" do
+      with_dual_transports do |ipc, http, _store, dir|
+        workflows_dir = dir / "workflows"
+        Dir.mkdir_p(workflows_dir)
+        File.write(workflows_dir / "ok.yaml", <<-HEREDOC)
+          id: spec-flow
+          trigger:
+            type: event
+            source: email.work-account.message.received
+          actions:
+            - id: notify
+              tool: message.send
+              args: { channel: email, peer: "me@example.com", content: "x" }
+              idempotency_key: "notify:${trigger.event_id}"
+          HEREDOC
+        previous = ::Sebas::Platform::Config::CURRENT.get
+        begin
+          config = ::Sebas::Platform::Config::Loader.from_content("agents:\n  main:\n    model: \"test/model\"\n", dir)
+          ::Sebas::Platform::Config::CURRENT.set(config)
+
+          client = Admin::TUI::Client.new(ipc.discovery_path)
+          client.handshake.should_not be_nil
+          ipc_payload = (client.request("workflows.list") || raise "no workflows.list reply")["payload"]
+
+          response = http_json(http, "GET", "/api/v1/workflows.list")
+          response.status_code.should eq(200)
+          JSON.parse(response.body).should eq(ipc_payload)
+          JSON.parse(response.body)["directory"]["loaded"].as_a.map(&.as_s).should eq(["spec-flow"])
+          client.close
+        ensure
+          ::Sebas::Platform::Config::CURRENT.set(previous)
+        end
+      end
+    end
+
     it "rejects write commands without a token on both transports" do
       with_dual_transports do |ipc, http, _store, _dir|
         response = http_json(http, "POST", "/api/v1/approvals.approve", %({"id":"a-1"}))
