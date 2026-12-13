@@ -35,7 +35,7 @@
 | 事件流 | `events.subscribe`（SSE / NDJSON 推送，按域过滤） |
 | LLM 指标（M7.5 §8） | `llm.metrics.snapshot {session_key}` 只读快照；`event.llm.request.*` 四类事件按 `llm.metrics` capability 过滤后推送 |
 | 会话 | `sessions.list / read`（只读查看，转录归档；过滤与回放契约见下方「会话查询」）；`sessions.ensure {session_key, peer}`（TUI 写命令，预登记空历史会话，见 TUI 提案 §2） |
-| 插件 | `plugins.list / get / validate / install / enable / disable / activate / rollback / uninstall`；安装/升级传本地包路径，新增 capability 必须显式确认；卸载前执行引用检查（§12.7~§12.10） |
+| 插件 | `plugins.list / get / validate / install / enable / disable / activate / rollback / uninstall`；写命令 token 认证（鉴权口径随 §9.1 与 #675）；install/validate 只接受服务器本地路径；新增 capability 由服务端差集比对确认（`capability_confirmation_mismatch`）；卸载前引用检查 fail-closed（§12.7~§12.10） |
 | 系统 | `system.health`（进程、SQLite、fiber 概况） |
 | 进程（M8.5，#511） | `processes.list {state?, limit?}`（运行中登记 + 最近 50 条已结束）；`processes.terminate {process_id, unattended?}`（受控终止，L3 审批）。两条都**必须带 token**——本域是写/代理域的首个读也认证例外，理由见下方「进程域」 |
 | 会话归档事件（M6.7，[fork-join-lifecycle.md](../proposals/fork-join-lifecycle.md) §6） | `event.session.archived`：载荷 `{session_key, kind, fork_id, archived_path, reason}`，`reason ∈ joined / manual / dormant_expired`；Join 事务提交后与 `archive` 出口发出，GC 完成后再发一次（带新 `archived_path`） |

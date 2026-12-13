@@ -3,6 +3,8 @@
 > 状态：**accepted-design**（2026-12-11，[#694 裁决](https://github.com/ShiningRay/sebas/issues/694#issuecomment-7611661947)）
 > 排期：M9.7（v0.7.0，order 9），5 个实现包 8.5–13 pd，全部以 [M9.1-WP1 #677](https://github.com/ShiningRay/sebas/issues/677) 为前置
 > 工作包：[m9-plugins.md](../plan/wbs/m9-plugins.md)｜协同：#675（写命令鉴权口径）、#676（Plugins 视图）
+> 实现进度（2026-12-14）：WP1 #743、WP2 #744、WP3 #745、WP4 #746 均已合并，WP5 #747 完成 §9.2 契约行回写；
+> 包表与交付记录见 [m9-plugins.md](../plan/wbs/m9-plugins.md)
 
 ## 1. 背景
 
@@ -104,6 +106,10 @@ POST plugins.enable {id, confirm_new_capabilities: ["cache_store.get", "hooks.ti
 ```
 | 插件 | `plugins.list / get / validate / install / enable / disable / activate / rollback / uninstall`；写命令 token 认证（鉴权口径随 §9.1 与 #675）；install/validate 只接受服务器本地路径；新增 capability 由服务端差集比对确认（`capability_confirmation_mismatch`）；卸载前引用检查 fail-closed（§12.7~§12.10） |
 ```
+
+该行与 `09-admin-protocol.md` §9.2 逐字一致。写命令鉴权口径随 #675 统一裁决：本契约只声明
+「写命令必须 token」，不预先决定 gateway 的网络可达性与 token 发放范围；IPC 与 HTTP 两种传输
+共用同一命令语义（`src/admin/service/commands.cr` 是单点）。
 
 ## 9. 非目标
 
