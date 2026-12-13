@@ -16,6 +16,17 @@ require "./cache_store"
 # plugin-data/<id>/（状态，卸载默认保留）。
 module Sebas
   module Plugins
+    # 管理面确认清单与 capability_diff 不一致（§9.2）：missing 为漏报，
+    # unexpected 为盲发/失效项；两者任一非空即拒绝，registry 不变。
+    class CapabilityConfirmationMismatch < InstallError
+      getter missing : Array(String)
+      getter unexpected : Array(String)
+
+      def initialize(@missing : Array(String), @unexpected : Array(String))
+        super("capability confirmation mismatch; missing=#{@missing.join(", ")} unexpected=#{@unexpected.join(", ")}")
+      end
+    end
+
     class PluginService
       Log = Sebas::Log.for("plugins.service")
 
@@ -155,6 +166,9 @@ module Sebas
         target_ver = rec.active_version || rec.version_list.last
         # §12.3：重复 enable 幂等，已启用同版本直接短路，不重跑 enable 动作
         return if rec.enabled? && rec.active_version == target_ver
+        # §9.2 确认闸门：CLI 布尔语义保留，但拒绝消息逐项列出新增能力名
+        # （管理面必须走 enable_with_confirmation 的清单比对）。
+        reject_unapproved_enable!(id, target_ver) unless approve_new_capabilities
 
         if executor = @lifecycle
           loaded = loaded_version(id, target_ver)
@@ -181,6 +195,63 @@ module Sebas
       # 显式批准 capability（升级新增能力激活的前置，§12.8）。
       def approve_capabilities(id : String, capabilities : Array(String)) : Nil
         installer.approve(id, capabilities)
+      end
+
+      # §9.2 能力差集：目标集取目标版本 manifest 的 capabilities_list，
+      # 已授权集取 registry 的 approved_capabilities；new = 差集，already = 交集。
+      def capability_diff(id : String, version : String? = nil) : NamedTuple(new: Array(String), already: Array(String))
+        rec = installer.registry[id]?
+        raise InstallError.new("plugin not installed: #{id}") if rec.nil?
+        target_ver = version || rec.active_version || rec.version_list.last?
+        raise InstallError.new("plugin has no versions: #{id}") if target_ver.nil?
+        target = installer.version_manifest(id, target_ver).capabilities_list
+        approved = rec.approved_capabilities
+        {new: (target - approved).sort, already: (target & approved).sort}
+      end
+
+      # 管理面 install：先从包内 manifest 取目标集比对确认清单，通过后才落盘；
+      # 拒绝路径 registry 与版本目录均无变化（闸门在 install 之前）。
+      def install_with_confirmation(path : String | Path,
+                                    confirm_new_capabilities : Array(String)? = nil) : {String, String, String, Bool}
+        manifest = Package.read_manifest(path)
+        rec = installer.registry[manifest.id]?
+        approved = rec.try(&.approved_capabilities) || [] of String
+        check_capability_confirmation!(manifest.capabilities_list - approved, confirm_new_capabilities)
+        install(path)
+      end
+
+      # 管理面 enable：确认清单与 capability_diff 的 new 集合排序后逐项比对，
+      # 不等即抛 CapabilityConfirmationMismatch，不调用 installer.enable、不写 registry。
+      def enable_with_confirmation(id : String,
+                                   confirm_new_capabilities : Array(String)? = nil) : Nil
+        diff = capability_diff(id)
+        check_capability_confirmation!(diff[:new], confirm_new_capabilities)
+        enable(id, approve_new_capabilities: true)
+      end
+
+      # CLI enable 的确认闸门：首装首次 enable 与 installer 口径一致
+      # （无 active 且无历史批准即自动登记），不在此拒绝。
+      private def reject_unapproved_enable!(id : String, target_ver : String) : Nil
+        rec = installer.registry[id]?
+        return if rec.nil?
+        return if rec.active_version.nil? && rec.approved_capabilities.empty?
+        pending = capability_diff(id, target_ver)[:new]
+        return if pending.empty?
+        raise InstallError.new("unapproved capabilities:\n#{format_capability_lines(pending)}\napprove explicitly")
+      end
+
+      private def check_capability_confirmation!(new_capabilities : Array(String),
+                                                 confirm : Array(String)?)
+        expected = new_capabilities.sort
+        provided = (confirm || [] of String).uniq.sort!
+        missing = expected - provided
+        unexpected = provided - expected
+        return if missing.empty? && unexpected.empty?
+        raise CapabilityConfirmationMismatch.new(missing, unexpected)
+      end
+
+      private def format_capability_lines(capabilities : Array(String)) : String
+        capabilities.sort.map { |capability| "  - #{capability}" }.join("\n")
       end
 
       # 禁用（§12.9 / 演进 P2 §3.1）：已禁用时幂等短路；活动插件尽力触发

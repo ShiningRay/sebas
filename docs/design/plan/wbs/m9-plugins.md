@@ -104,3 +104,20 @@
 - 证据：`spec/admin/plugins_view_spec.cr` 7 例全绿；全仓 `crystal spec` 2119 examples 0 failures；
   `crystal tool format --check` 通过；`./bin/ameba` 666 files 0 issues。
 
+### M9.7-WP2 capability 差集与确认闸门（#744，2026-12-13）
+
+- `PluginService#capability_diff(id, version?)`：目标集取目标版本 manifest 的
+  `capabilities_list`（`Installer#version_manifest`），已授权集取 registry 的
+  `approved_capabilities`；回 `{new: Array(String), already: Array(String)}`（均排序）。
+- `PluginService#install_with_confirmation(path, confirm_new_capabilities)`：先用
+  `Package.read_manifest` 取包内目标集比对确认清单，通过才调 `install`；拒绝路径
+  registry 与版本目录均不变（闸门在落盘之前）。
+- `PluginService#enable_with_confirmation(id, confirm_new_capabilities)`：清单与
+  `capability_diff` 的 `new` 排序后逐项比对，不等抛 `CapabilityConfirmationMismatch`
+  （`missing[]` 漏报 / `unexpected[]` 盲发，含空差集传非空清单），不调用 `installer.enable`、
+  不写 registry；通过后调 `enable(id, approve_new_capabilities: true)`。
+- `enable` 的 CLI 布尔语义保留，拒绝消息改为逐项列出新增能力名（`  - <capability>`）；
+  `capability_driver_missing` 与 `Installer#enable` 登记逻辑不变（闸门前移服务层）。
+- 证据：`spec/plugins/capability_confirmation_spec.cr` 8 例全绿（差集空/非空、清单缺项/多项/
+  乱序、差集空传清单、拒绝路径 registry 不变）；全仓 `crystal spec` 2127 examples 0 failures；
+  `crystal tool format --check` 通过；`./bin/ameba` 666 files 0 issues。

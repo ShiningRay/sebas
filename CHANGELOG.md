@@ -7,6 +7,13 @@
 
 ### Added
 
+- **插件 capability 确认闸门 `capability_diff` / `install` / `enable`（M9.7-WP2 #744）**：
+  新增 `PluginService#capability_diff(id, version?)`（目标集 − 已授权集 → `new`，交集 → `already`）、
+  `install_with_confirmation(path, confirm_new_capabilities)` 与
+  `enable_with_confirmation(id, confirm_new_capabilities)`。确认清单与差集排序后逐项比对，
+  缺项/多项/空差集传清单均拒绝为 `CapabilityConfirmationMismatch`（`missing[]` / `unexpected[]`），
+  拒绝路径不调 `installer.enable`、不写 registry、不落版本目录；空差集可省略清单。
+  CLI `plugin enable --approve-capabilities` 布尔语义不变，拒绝消息改为逐项列出新增能力名。
 - **插件只读管理面 `plugins.list` / `plugins.get` / `plugins.validate`（M9.7-WP1 #743）**：
   新增两条匿名只读命令（`plugins.list`、`plugins.get`）与一条 token 命令
   （`plugins.validate`；HTTP `GET /api/v1/plugins.list`、`GET /api/v1/plugins.get`、
