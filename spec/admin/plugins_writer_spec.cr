@@ -204,4 +204,98 @@ describe "插件状态机写命令 PluginsWriter（M9.7-WP3 #745）" do
     result = commands.call("plugins.install", {"path" => JSON::Any.new("/tmp/x")})
     (result || raise "expected result").status.should eq(501)
   end
+
+  it "uninstall：被引用 → referenced 409，registry/版本目录/config/data 全部未动" do
+    pw_tmp do |tmp|
+      config_root = tmp / "config"
+      FileUtils.mkdir_p(config_root)
+      File.write(config_root / "workflows.yaml", "workflows:\n  - action: plugin:state-gate\n")
+      writer = pw_writer(tmp, config_root)
+      pkg = pw_package(tmp, "1.0.0", ["cache_store.get"])
+      writer.install(pw_params({
+        "path"                     => JSON::Any.new(pkg.to_s),
+        "confirm_new_capabilities" => JSON::Any.new([JSON::Any.new("cache_store.get")]),
+      }))
+      data_dir = tmp / "data"
+      FileUtils.mkdir_p(data_dir / "plugin-config" / "state-gate")
+      FileUtils.mkdir_p(data_dir / "plugin-data" / "state-gate")
+
+      result = writer.uninstall(pw_params({"id" => JSON::Any.new("state-gate")}))
+      result.status.should eq(409)
+      payload = pw_json(result)
+      payload["code"].as_s.should eq("referenced")
+      payload["references"].as_a.map(&.as_s).first.should contain("plugin:state-gate")
+      ::Sebas::Plugins::PluginService.new(data_dir).installer.registry["state-gate"]?.should_not be_nil
+      Dir.exists?(data_dir / "plugins" / "installed" / "state-gate").should be_true
+      Dir.exists?(data_dir / "plugin-config" / "state-gate").should be_true
+      Dir.exists?(data_dir / "plugin-data" / "state-gate").should be_true
+    end
+  end
+
+  it "uninstall：仍 enabled → enabled 409" do
+    pw_tmp do |tmp|
+      writer = pw_writer(tmp)
+      pkg = pw_package(tmp, "1.0.0", ["cache_store.get"])
+      writer.install(pw_params({
+        "path"                     => JSON::Any.new(pkg.to_s),
+        "confirm_new_capabilities" => JSON::Any.new([JSON::Any.new("cache_store.get")]),
+      }))
+      writer.enable(pw_params({
+        "id"                       => JSON::Any.new("state-gate"),
+        "confirm_new_capabilities" => JSON::Any.new([JSON::Any.new("cache_store.get")]),
+      }))
+
+      result = writer.uninstall(pw_params({"id" => JSON::Any.new("state-gate")}))
+      result.status.should eq(409)
+      pw_json(result)["code"].as_s.should eq("enabled")
+    end
+  end
+
+  it "uninstall：purge 缺 confirm_purge → purge_confirmation_required，目录仍在" do
+    pw_tmp do |tmp|
+      writer = pw_writer(tmp)
+      pkg = pw_package(tmp, "1.0.0", ["cache_store.get"])
+      writer.install(pw_params({
+        "path"                     => JSON::Any.new(pkg.to_s),
+        "confirm_new_capabilities" => JSON::Any.new([JSON::Any.new("cache_store.get")]),
+      }))
+      data_dir = tmp / "data"
+      FileUtils.mkdir_p(data_dir / "plugin-config" / "state-gate")
+      FileUtils.mkdir_p(data_dir / "plugin-data" / "state-gate")
+
+      result = writer.uninstall(pw_params({
+        "id"    => JSON::Any.new("state-gate"),
+        "purge" => JSON::Any.new(true),
+      }))
+      result.status.should eq(409)
+      payload = pw_json(result)
+      payload["code"].as_s.should eq("purge_confirmation_required")
+      payload["scope"].as_a.size.should eq(2)
+      Dir.exists?(data_dir / "plugin-config" / "state-gate").should be_true
+      Dir.exists?(data_dir / "plugin-data" / "state-gate").should be_true
+    end
+  end
+
+  it "uninstall：正常卸载移除代码与注册项，保留 config/data" do
+    pw_tmp do |tmp|
+      writer = pw_writer(tmp)
+      pkg = pw_package(tmp, "1.0.0", ["cache_store.get"])
+      writer.install(pw_params({
+        "path"                     => JSON::Any.new(pkg.to_s),
+        "confirm_new_capabilities" => JSON::Any.new([JSON::Any.new("cache_store.get")]),
+      }))
+      data_dir = tmp / "data"
+      FileUtils.mkdir_p(data_dir / "plugin-config" / "state-gate")
+      FileUtils.mkdir_p(data_dir / "plugin-data" / "state-gate")
+
+      payload = pw_json(writer.uninstall(pw_params({"id" => JSON::Any.new("state-gate")})))
+      payload["removed_code"].as_bool.should be_true
+      payload["purged"].as_bool.should be_false
+      payload["references"].as_a.should be_empty
+      ::Sebas::Plugins::PluginService.new(data_dir).installer.registry["state-gate"]?.should be_nil
+      Dir.exists?(data_dir / "plugins" / "installed" / "state-gate").should be_false
+      Dir.exists?(data_dir / "plugin-config" / "state-gate").should be_true
+      Dir.exists?(data_dir / "plugin-data" / "state-gate").should be_true
+    end
+  end
 end

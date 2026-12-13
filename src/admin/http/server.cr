@@ -209,6 +209,7 @@ module Sebas
           {"POST", "/api/v1/plugins.disable"}      => "plugins.disable",
           {"POST", "/api/v1/plugins.activate"}     => "plugins.activate",
           {"POST", "/api/v1/plugins.rollback"}     => "plugins.rollback",
+          {"POST", "/api/v1/plugins.uninstall"}    => "plugins.uninstall",
         }
 
         # 按命令的认证要求分流：authenticated=false 只处理读命令，=true 只处理写命令。

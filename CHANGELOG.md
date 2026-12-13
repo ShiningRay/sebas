@@ -7,6 +7,12 @@
 
 ### Added
 
+- **插件卸载 `plugins.uninstall`（M9.7-WP4 #746）**：透传 `PluginService#uninstall` 的
+  fail-closed 引用检查与 purge 确认。被 agent / workflow / binding 引用 → `referenced` 409
+  （回执 `references[]`）；仍 enabled → `enabled` 409；`purge` 缺 `confirm_purge` →
+  `purge_confirmation_required` 409（回执 `scope[]` 列出 config / data 删除范围）；正常卸载回执
+  `{id, removed_code, purged, references[]}` 并保留 `plugin-config/` 与 `plugin-data/`。拒绝路径
+  不删除文件、不写 registry。
 - **插件状态机写命令 `plugins.install / enable / disable / activate / rollback`（M9.7-WP3 #745）**：
   新增 `PluginsWriter` 薄封装 `PluginService`，五命令共用同一状态机（install 只落版本不启用，
   enable 走确认清单闸门，disable 摘指针并回引用提示，activate/rollback 走迁移事务）。回执

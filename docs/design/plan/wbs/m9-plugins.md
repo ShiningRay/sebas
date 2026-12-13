@@ -146,3 +146,17 @@
   registry 不变、enable 缺确认 409、disable 引用提示、activate 迁移 migrated、rollback 低
   schema `not_compatible`、未安装 404、认证口径与 501）；全仓 `crystal spec` 0 failures；
   `crystal tool format --check` 通过；`./bin/ameba` 0 issues。
+
+### M9.7-WP4 uninstall 引用与 purge（#746，2026-12-14）
+
+- `src/admin/service/plugins_writer.cr` 增 `uninstall {id, purge?, confirm_purge?}`：先
+  `PluginService#references(id, config_root)` 取引用，再 `uninstall(...)` 透传；回执
+  `{id, removed_code, purged, references[]}`。`referenced` 409 回 `references[]`；
+  `enabled` 409 提示先 disable；`purge` 缺 `confirm_purge` → `purge_confirmation_required` 409，
+  回执 `scope[]` 列出将被删除的 config / data 目录（消息 `scope: A + B` 解析）。新增 `boolean`
+  参数 helper：缺省 false、类型错 400。
+- 拒绝路径 fail-before-mutate：registry 记录、版本目录、`plugin-config/`、`plugin-data/` 均未变；
+  正常卸载只移除代码与注册项，保留 config / data。接线：`Commands` 加 `plugins.uninstall`
+  （token 命令）、`POST /api/v1/plugins.uninstall`。
+- 测试：`spec/admin/plugins_writer_spec.cr` 4 例（referenced 409 全未动、enabled 409、
+  purge 缺确认 409 目录仍在、正常卸载保留 config/data）。
