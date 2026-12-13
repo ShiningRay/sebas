@@ -186,6 +186,7 @@ module Sebas
           {"POST", "/api/v1/join"}                => "join",
           {"GET", "/api/v1/llm.metrics.snapshot"} => "llm.metrics.snapshot",
           {"GET", "/api/v1/workflows.list"}       => "workflows.list",
+          {"GET", "/api/v1/tools.list"}           => "tools.list",
           {"POST", "/api/v1/workflows.create"}    => "workflows.create",
           {"POST", "/api/v1/workflows.update"}    => "workflows.update",
           {"POST", "/api/v1/workflows.delete"}    => "workflows.delete",

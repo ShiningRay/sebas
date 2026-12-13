@@ -58,6 +58,14 @@ module Sebas
           wire_workflow_writer
           wire_run_cancel
           wire_run_replay
+          wire_tools_view
+        end
+
+        # tools.list 只读视图装配（M9.3-WP2 #715）：IPC/HTTP 共用同一实例；
+        # 装配参数与 turn 期 Face 同源（渠道表 / 协作面 / 技能根 / 配置热值）。
+        private def wire_tools_view : Nil
+          @ipc.commands.tools_view = ::Sebas::Admin::Service::ToolsView.new(
+            @channels, @collaboration_messenger, @skills_root)
         end
 
         # runs 查询视图装配（M9.2-WP4 #711）：IPC/HTTP 共用同一实例，生产

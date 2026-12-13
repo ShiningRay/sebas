@@ -90,6 +90,8 @@ module Sebas
       end
 
       # 一次装配（顺序即契约）。返回结果自带 web 缓存持有者，调用方负责存回。
+      # `agent` 只提供 `tools.allow` 口径；须指定别的 allow（管理面全集差集）时
+      # 用 `build_with_allow`。
       def self.build(channels : ::Sebas::Channels::Registry,
                      collaboration : ::Sebas::Orchestration::Collaboration::Messenger?,
                      agent : ::Sebas::Platform::Config::AgentConfig,
@@ -99,6 +101,22 @@ module Sebas
                      skills_root : String? | Path? = nil,
                      web_face : Web::Face? = nil,
                      fork_registrar : Proc(Registry, Nil)? = nil) : Face
+        build_with_allow(channels, collaboration, agent.tools.try(&.allow) || ["*"], front_desk,
+          config: config, skills_root: skills_root, web_face: web_face, fork_registrar: fork_registrar)
+      end
+
+      # 装配单点的 allow 显式版（M9.3-WP2 #715）：管理面要「全集（allow=["*"]）对
+      # 生效面」的双 registry 差集，而 `restrict_to` 是不可逆删除、不记清单，
+      # 只能按同一顺序重建两次再相减——这里开放 allow 就是为了两次重建同源。
+      def self.build_with_allow(channels : ::Sebas::Channels::Registry,
+                                collaboration : ::Sebas::Orchestration::Collaboration::Messenger?,
+                                allow : Array(String),
+                                front_desk : Bool,
+                                *,
+                                config : ::Sebas::Platform::Config::Config = ::Sebas::Platform::Config::CURRENT.get,
+                                skills_root : String? | Path? = nil,
+                                web_face : Web::Face? = nil,
+                                fork_registrar : Proc(Registry, Nil)? = nil) : Face
         # 1) 基础面 + 技能面。基础面自带一次 skills 注册（nil 根），这里用真实根
         #    重注册——`register` 覆盖同名，不会出现两套。
         registry = Tools.default_registry(channels)
@@ -119,7 +137,6 @@ module Sebas
         fork_registrar.try(&.call(registry))
 
         # 6) allow 裁剪：先记全量，裁完再记有效集——差集就是白名单裁掉的。
-        allow = agent.tools.try(&.allow) || ["*"]
         before_allow = registry.names
         registry.restrict_to(allow)
         after_allow = registry.names

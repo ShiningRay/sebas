@@ -92,8 +92,8 @@ M9.1-WP1 ─┬─> M9.3-WP1 ─> M9.3-WP2 ─┐
   （基础 → 技能 → 协作 → web → 命令 → fork）收成单点，顺序与改动前一致；`tools.allow`
   裁剪在装配内做（`restrict_to`），front-desk 收窄在最后一道（只留 `session.read`）。
   装配结果 `Face{effective, excluded, web_face, front_desk}`；`excluded[]` 每项
-  `{name, source, reason}`，`reason` 词表固定为 `allow_diff` / `front_desk_narrowed` /
-  `assembly_absent` / `web_disabled` / `skills_absent` / `plugin_disabled`，由
+  `{name, source, reason}`，`reason` 词表固定为 `tools.allow` / `front_desk_narrowed` /
+  `not_assembled` / `plugin_disabled`，由
   `Face.reason_for` 统一映射，调用方不各自拼口径。`Face.source_of` 是来源单点映射
   （builtin / skills / collaboration / web / dialog_fork / command），plugin / mcp
   因未装配不虚构来源。
@@ -112,3 +112,28 @@ M9.1-WP1 ─┬─> M9.3-WP1 ─> M9.3-WP2 ─┐
   （`gateway_dispatch_spec.cr` 断言）。
 - 未做（本包范围外）：`tools.list` 命令与 HTTP 形状（WP2 #715）、管理面 skills 读侧
   （WP3 #716）、spec §9.2 三行契约（WP4 #717）。
+
+### M9.3-WP2 `tools.list` 命令与来源/排除标注（#715，2026-12-13）
+
+- 新增 `src/admin/service/tools_view.cr`：`ToolsView#list` 用同一 `Tools::Face.build_with_allow`
+  装两次——全集（`allow=["*"]`、不收窄）与生效面（agent 的 allow + front-desk 收窄）——差集
+  即「被 allow 裁掉 / 被前台档收窄」的部分。`Registry#restrict_to` 不可逆且不记清单，只能
+  这样重建；`source` 按契约收口为 `builtin / skills / assembly / web / dialog_fork / plugin`
+  （`contract_source` 映射 `Face.source_of` 的 base/collaboration/command/fork 等装配来源），
+  `excluded_by` 取 `Face::REASONS`。allow 归一化：`nil` 与 `["*"]` → `"*"`、`[]` → `[]`、
+  名单原样；省略 `agent` 取主 agent（本仓库约定 `config.agents["main"]`）并在回执明写，
+  未知 agent 404 `not_found`，非字符串/空串 400。
+- 两传输接线：`Commands` 加 `tools.list`（`COMMANDS` / dispatch / `setter tools_view`，未注入
+  回 501），HTTP `COMMAND_ROUTES` 加 `{"GET", "/api/v1/tools.list"} => "tools.list"`（读命令，
+  匿名可读），`GatewayHooks#wire_tools_view` 用 `@channels` / `@collaboration_messenger` /
+  `@skills_root` 装配（与 turn 期 Face 同源）。IPC 与 HTTP 都经 `Commands#call`，形状单点。
+- 测试 `spec/admin/tools_view_spec.cr` 九例：省略 agent 取主并归一 `"*"`；白名单外
+  `excluded_by=tools.allow`；`allow: []` 生效面为空且 `normalized: []`；前台档
+  `front_desk_narrowed`；未知 agent 404 / 非字符串与空串 400；`side_effect`/`risk` 不越词表；
+  `included` 集合与 turn 期 `Face.build` 下发集合逐名一致；`Commands` 未注入 501、注入后与
+  视图同形。
+- 验证：`crystal spec` 2086 examples, 0 failures, 0 errors（10 pending 为既有真机/平台跳过）；
+  `crystal tool format --check` 通过；`ameba` 658 files 0 issues；`ruby tools/check_docs.rb`
+  FAIL 0。
+- 未做（本包范围外）：`skills.list` / `skills.view`（WP3 #716）、spec §9.2 三行契约
+  （WP4 #717）、Tools 前端视图（非目标）。
