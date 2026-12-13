@@ -7,6 +7,14 @@
 
 ### Added
 
+- **插件状态机写命令 `plugins.install / enable / disable / activate / rollback`（M9.7-WP3 #745）**：
+  新增 `PluginsWriter` 薄封装 `PluginService`，五命令共用同一状态机（install 只落版本不启用，
+  enable 走确认清单闸门，disable 摘指针并回引用提示，activate/rollback 走迁移事务）。回执
+  `{id, version, enabled, new_capabilities[], already_approved[], installed}` 等按契约整形；
+  错误码 `not_found` 404 / `invalid_package` 422 / `capability_confirmation_mismatch` 409 /
+  `not_compatible` 409 / `enabled` 409 / `referenced` 409 / `lifecycle_failed` 500。
+  `PluginService` 增 `package_capability_diff(path)` 与 `references(id, config_root)`；
+  IPC 与 `POST /api/v1/plugins.*` 同语义，五命令均要求 token，未装配时 501。
 - **插件 capability 确认闸门 `capability_diff` / `install` / `enable`（M9.7-WP2 #744）**：
   新增 `PluginService#capability_diff(id, version?)`（目标集 − 已授权集 → `new`，交集 → `already`）、
   `install_with_confirmation(path, confirm_new_capabilities)` 与
