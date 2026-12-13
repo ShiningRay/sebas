@@ -33,7 +33,7 @@ module Sebas
           fork join
           workflows.create workflows.update workflows.delete workflows.enable
           runs.cancel runs.replay
-          providers.create providers.update providers.delete
+          providers.create providers.update providers.delete providers.rotate-key
         ]
 
         # 命令表：缺省可见性判定与「未知命令」同源，避免两个传输对同一命令
@@ -49,7 +49,7 @@ module Sebas
           tools.list
           skills.list skills.view
           providers.list providers.get
-          providers.create providers.update providers.delete
+          providers.create providers.update providers.delete providers.rotate-key
           workflows.create workflows.update workflows.delete workflows.enable
           runs.cancel runs.replay
         ]
@@ -131,6 +131,7 @@ module Sebas
           when "providers.create"     then providers_write("providers.create", params)
           when "providers.update"     then providers_write("providers.update", params)
           when "providers.delete"     then providers_write("providers.delete", params)
+          when "providers.rotate-key" then providers_rotate(params)
           end
         end
 
@@ -174,6 +175,13 @@ module Sebas
           else
             Result.invalid("unknown provider command: #{command}")
           end
+        end
+
+        # rotate-key（契约 §7）：只写 vault；未注入实现时 501。载荷不进日志。
+        private def providers_rotate(params : Hash(String, JSON::Any)) : Result
+          writer = @providers_writer
+          return Result.unavailable("provider write commands not wired") if writer.nil?
+          writer.rotate_key(JSON::Any.new(params))
         end
 
         # 只读视图（契约 provider-admin.md §3）：未注入时 501；密钥只回状态。

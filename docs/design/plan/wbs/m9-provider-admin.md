@@ -118,3 +118,15 @@
   不注入，不自行写文件）。
 - 证据：`spec/admin/providers_writer_spec.cr` 十例全绿（create/重名/非法入参/远程明文 http/
   update/404/引用 409/delete 清 vault/reload 拒绝保文件/vault 缺失 warnings 不含密钥）。
+
+### M9.4-WP3 rotate-key 与密钥脱敏（#722，2026-12-13）
+
+- 新增 `ProvidersWriter#rotate_key`：`{name, api_key}` 只写 `vault.set("provider", name,
+  "api_key", secret)`，不碰 YAML、不触发热重载；provider 不存在 `not_found`（先查配置）。
+- fail-closed：vault 未装配或抛 `VaultError` 时回 `internal`（500），配置与旧值都不动；
+  回执与日志只带 provider 名，密钥值不进回执、日志或错误消息。
+- 接线：`Commands#providers_rotate`（`providers.rotate-key` 入 `AUTH_REQUIRED`/`COMMANDS`，
+  未注入 501）+ `COMMAND_ROUTES` 一条 POST；载荷不进日志（传输层只记命令名）。
+- 证据：`spec/admin/providers_writer_spec.cr` 新增四例（rotate 只写 vault 且 YAML 不动、
+  回执不含密钥；未知 provider 404 且不写 vault；缺 `api_key` 400；vault 失败 500 且回执无密钥、
+  文件不动），全套十四例全绿；`ameba` 0 issues、`crystal tool format --check` 通过。

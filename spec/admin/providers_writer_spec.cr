@@ -160,6 +160,59 @@ module Sebas
       warnings.join.should_not contain("sk-x")
       FileUtils.rm_rf(env[:dir])
     end
+
+    it "rotate-key 只写 vault 并回执状态，不动 YAML" do
+      env = pw_env("rotate")
+      vault = pw_fake_vault
+      writer = pw_writer(env[:path], env[:manager], vault)
+      vault.set("provider", "deepseek", "api_key", "sk-old")
+      before = File.read(env[:path])
+
+      result = writer.rotate_key(JSON.parse(%({"name": "deepseek", "api_key": "sk-new"})))
+
+      result.status.should eq(200)
+      pw_payload(result)["name"].as_s.should eq("deepseek")
+      pw_payload(result)["api_key"]["status"].as_s.should eq("configured")
+      vault.get("provider", "deepseek", "api_key").should eq("sk-new")
+      File.read(env[:path]).should eq(before)
+      pw_payload(result).to_s.should_not contain("sk-new")
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "rotate-key 未知 provider 返回 404 且不写 vault" do
+      env = pw_env("rotate-unknown")
+      vault = pw_fake_vault
+      writer = pw_writer(env[:path], env[:manager], vault)
+
+      result = writer.rotate_key(JSON.parse(%({"name": "nope", "api_key": "sk-new"})))
+
+      result.status.should eq(404)
+      vault.get("provider", "nope", "api_key").should be_nil
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "rotate-key 缺 api_key 返回 400" do
+      env = pw_env("rotate-missing")
+      writer = pw_writer(env[:path], env[:manager], pw_fake_vault)
+
+      writer.rotate_key(JSON.parse(%({"name": "deepseek"}))).status.should eq(400)
+      writer.rotate_key(JSON.parse(%({"api_key": "sk-x"}))).status.should eq(400)
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "rotate-key vault 不可用时 500，回执不含密钥且配置不动" do
+      env = pw_env("rotate-fail")
+      before = File.read(env[:path])
+      writer = pw_writer(env[:path], env[:manager], FailingVault.new)
+
+      result = writer.rotate_key(JSON.parse(%({"name": "deepseek", "api_key": "sk-secret"})))
+
+      result.status.should eq(500)
+      result.payload.should be_nil
+      (result.error || raise "expected error text").should_not contain("sk-secret")
+      File.read(env[:path]).should eq(before)
+      FileUtils.rm_rf(env[:dir])
+    end
   end
 end
 
@@ -169,6 +222,19 @@ end
 
 def pw_fake_vault : FakeVault
   FakeVault.new
+end
+
+class FailingVault < ::Sebas::Platform::Keys::Vault
+  def set(channel_type : String, account_id : String, name : String, secret : String) : Nil
+    raise ::Sebas::Platform::Keys::VaultError.new("store is locked")
+  end
+
+  def get(channel_type : String, account_id : String, name : String) : String?
+    nil
+  end
+
+  def delete(channel_type : String, account_id : String, name : String) : Nil
+  end
 end
 
 class FakeVault < ::Sebas::Platform::Keys::Vault

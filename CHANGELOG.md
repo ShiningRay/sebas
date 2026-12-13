@@ -7,6 +7,11 @@
 
 ### Added
 
+- **厂商密钥轮换 `providers.rotate-key`（M9.4-WP3 #722）**：token 写命令
+  （IPC 与 `POST /api/v1/providers.rotate-key` 同语义），载荷 `{name, api_key}` 只写
+  `vault("provider", name, "api_key")`，不碰 YAML、不触发热重载。`provider` 不存在 404
+  `not_found`；vault 未装配或 `VaultError` 时 fail-closed 回 `internal`，配置与旧值都不动；
+  回执 `{name, api_key:{status}}`，密钥值不进回执、日志或错误消息（错误只带 provider 名）。
 - **厂商写命令 `providers.create` / `providers.update` / `providers.delete`（M9.4-WP2 #721）**：
   三条 token 写命令（IPC 与 `POST /api/v1/providers.{create,update,delete}` 同语义）。写管线为
   「入参校验 → `Providers.resolve` 预检 → `YAML::Any` 合并 `providers.<name>` 段 →
