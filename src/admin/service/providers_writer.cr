@@ -331,7 +331,7 @@ module Sebas
           vault = @vault
           return unless vault
           vault.delete(PROVIDER_NS, name, "api_key")
-          rescue : ::Sebas::Platform::Keys::VaultError
+        rescue ex : ::Sebas::Platform::Keys::VaultError
           Log.warn { "provider '#{name}': vault cleanup failed (#{ex.message})" }
           warnings << "vault cleanup failed: residual provider key may remain (provider '#{name}')"
         end
