@@ -84,21 +84,30 @@ module Sebas
         # fail-open 是契约要求，不是容错偷懒：把「读不出来」当成「从未使用」
         # 会导致技能被自动归档，那是不可逆的后果。
         def all : Hash(String, Usage)
+          all_with_status[0]
+        end
+
+        # 同 `all`，但把「读失败 fail-open」这一事实一并交出去（M9.3-WP3 #716）。
+        # 管理面要把「读不出来」显示成 `usage_available: false`，而不是让它看起来
+        # 像「所有技能都没用过」——后者会让操作者误判并批量归档。
+        def all_with_status : Tuple(Hash(String, Usage), Bool)
           path = @root / USAGE_FILE
-          return {} of String => Usage unless File.file?(path)
+          return {({} of String => Usage), true} unless File.file?(path)
           parsed = JSON.parse(File.read(path))
           hash = parsed.as_h?
-          return {} of String => Usage if hash.nil?
+          return {({} of String => Usage), false} if hash.nil?
           stats = hash["skills"]?.try(&.as_h?)
-          return {} of String => Usage if stats.nil?
-          stats.each_with_object({} of String => Usage) do |(name, value), acc|
+          return {({} of String => Usage), false} if stats.nil?
+          entries = {} of String => Usage
+          stats.each do |name, value|
             inner = value.as_h?
             next if inner.nil?
-            acc[name] = Usage.from_json_object(inner)
+            entries[name] = Usage.from_json_object(inner)
           end
+          {entries, true}
         rescue ex : ::Exception
           Log.warn(exception: ex) { "usage sidecar unreadable, treating as no evidence" }
-          {} of String => Usage
+          {({} of String => Usage), false}
         end
 
         def get(name : String) : Usage
