@@ -1,6 +1,8 @@
 require "json"
 require "./gateway_dispatch"
 require "../../orchestration/workflow_directory"
+require "../../orchestration/reload/workflow_reloader"
+require "../../admin/service/workflow_writer"
 require "../../sessions/scheduling/steer"
 require "../../sessions/scheduling/policy"
 require "../../log"
@@ -51,6 +53,24 @@ module Sebas
         # 负责「有文件但没装载」的 skipped 段。
         private def wire_workflows_list : Nil
           @ipc.commands.workflow_ids_getter = -> { @engine.workflows.keys }
+          wire_workflow_writer
+        end
+
+        # workflow 写命令装配（M9.2-WP2 #709）：全量重载器 + 四写命令共用一份
+        # 语义（parse/validate → tmp+fsync → rename → reload）。agent 白名单取
+        # Config::CURRENT（热更新后立即可见），不冻结构造期快照。
+        private def wire_workflow_writer : Nil
+          workflows_dir = @data_dir / "workflows"
+          agent_ids = -> { ::Sebas::Platform::Config::CURRENT.get.agents.keys }
+          reloader = Orchestration::WorkflowReloader.new(@engine, @triggers, workflows_dir, agent_ids)
+          reloader.prime_revisions
+          ledger = Orchestration::Ledger.new(@store)
+          writer = ::Sebas::Admin::Service::WorkflowWriter.new(
+            @store, workflows_dir, -> { reloader.reload },
+            ->(id : String) { reloader.registered?(id) }, agent_ids,
+            ->(task_id : String, event : String, payload : String) { ledger.append(task_id, event, payload) }
+          )
+          @ipc.commands.workflow_writer = writer
         end
 
         # HTTP hook_handler 接线（gateway 构造调用）：回执转 (code, body)

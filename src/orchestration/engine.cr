@@ -146,6 +146,12 @@ module Sebas
         @workflows[workflow.id] = workflow
       end
 
+      # 注销：workflow 文件被删除/改型后由热重载调用（契约 §3.7 三段 diff 的
+      # 「消失注销」）。返回是否确有该条目，便于对账报告只记真实变更。
+      def unregister(workflow_id : String) : Bool
+        @workflows.delete(workflow_id) != nil
+      end
+
       # fork/join 编排动作处理（M4.1-WP5）：登记 expectation（fork）/ 返回
       # 汇聚状态（join）。分身执行由 ForkManager 执行体在触发面完成。
       # 派发异常收口：已创建的 fork_child 任务 fail 落终态、expectation 置

@@ -7,6 +7,14 @@
 
 ### Added
 
+- **workflow 写命令与热重载（M9.2-WP2 #709）**：新增 `workflows.create/update/delete/enable`
+  四写命令（IPC 与 `POST /api/v1/workflows.*` 同形状、写命令要 token），共用「parse/validate
+  → 同目录 tmp+fsync → rename → 全量对账」管线：非法内容不落盘、重名与 `if_revision` 不匹配
+  返回 `conflict`、`delete` 遇在途 run 返回 `conflict` 并列出 `run_ids[]`。新增
+  `WorkflowReloader`：目录 → 引擎注册表 + 触发面一次对账（新增注册、revision 变化替换、
+  消失注销），删除/禁用/改型运行期即时生效——`@webhook_names` 重建、`sched:cron:` 行停用，
+  无需重启；单文件解析失败保留旧注册，重载失败回执 `internal` 且不回滚文件，账本记
+  `workflow.created/updated/deleted/enabled/disabled/reload_failed`。
 - **workflows.list 与装载对账（M9.2-WP1 #708）**：新增只读命令 `workflows.list`（IPC 与
   `GET /api/v1/workflows.list` 同形状、读命令匿名）：`workflows[]` 给已装载项的
   `id/description/enabled/trigger/actions_count/revision`（`revision` 为文件内容 sha256），

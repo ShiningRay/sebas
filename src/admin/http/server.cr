@@ -182,6 +182,10 @@ module Sebas
           {"POST", "/api/v1/join"}                => "join",
           {"GET", "/api/v1/llm.metrics.snapshot"} => "llm.metrics.snapshot",
           {"GET", "/api/v1/workflows.list"}       => "workflows.list",
+          {"POST", "/api/v1/workflows.create"}    => "workflows.create",
+          {"POST", "/api/v1/workflows.update"}    => "workflows.update",
+          {"POST", "/api/v1/workflows.delete"}    => "workflows.delete",
+          {"POST", "/api/v1/workflows.enable"}    => "workflows.enable",
         }
 
         # 按命令的认证要求分流：authenticated=false 只处理读命令，=true 只处理写命令。

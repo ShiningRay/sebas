@@ -2,6 +2,7 @@ require "json"
 require "./result"
 require "./sessions"
 require "./workflows"
+require "./workflow_writer"
 require "../ipc/metrics_registry"
 require "../../agents/agent_admin"
 require "../../orchestration/approvals/approvals"
@@ -25,6 +26,7 @@ module Sebas
           tui.input sessions.ensure
           approvals.approve approvals.deny
           fork join
+          workflows.create workflows.update workflows.delete workflows.enable
         ]
 
         # 命令表：缺省可见性判定与「未知命令」同源，避免两个传输对同一命令
@@ -37,6 +39,7 @@ module Sebas
           fork join
           llm.metrics.snapshot
           workflows.list
+          workflows.create workflows.update workflows.delete workflows.enable
         ]
 
         getter store : ::Sebas::Platform::Store::Store
@@ -56,6 +59,8 @@ module Sebas
         # 当前引擎已注册的 workflow id（M9.2-WP1 #708）：网关注入；未注入时
         # workflows.list 以目录扫描的 Loaded 集合为准（只读视图自洽）。
         setter workflow_ids_getter : (-> Array(String))?
+        # workflow 写命令实现（M9.2-WP2 #709）：网关注入（需要引擎/触发器/账本）。
+        setter workflow_writer : ::Sebas::Admin::Service::WorkflowWriter?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
                        @metrics : ::Sebas::Admin::IPC::MetricsRegistry = ::Sebas::Admin::IPC::MetricsRegistry.new)
@@ -86,10 +91,43 @@ module Sebas
           when "fork", "join"         then fork_join(command, params)
           when "llm.metrics.snapshot" then metrics_snapshot(params)
           when "workflows.list"       then workflows_list
+          when "workflows.create"     then workflows_write("workflows.create", params)
+          when "workflows.update"     then workflows_write("workflows.update", params)
+          when "workflows.delete"     then workflows_write("workflows.delete", params)
+          when "workflows.enable"     then workflows_write("workflows.enable", params)
           end
         end
 
         # ---- workflows ----
+
+        # 写命令分派（契约 §3.3–§3.6）：参数校验留在服务层，传输层只解码。
+        # 未注入实现时 501，与其余组件未装配口径一致。
+        private def workflows_write(command : String, params : Hash(String, JSON::Any)) : Result
+          writer = @workflow_writer
+          return Result.unavailable("workflow write commands not wired") if writer.nil?
+          id = params["id"]?.try(&.as_s?)
+          case command
+          when "workflows.create"
+            source = params["source"]?.try(&.as_s?)
+            return Result.invalid("source is required") if source.nil?
+            writer.create(source)
+          when "workflows.update"
+            return Result.invalid("id is required") if id.nil?
+            source = params["source"]?.try(&.as_s?)
+            return Result.invalid("source is required") if source.nil?
+            writer.update(id, source, params["if_revision"]?.try(&.as_s?))
+          when "workflows.delete"
+            return Result.invalid("id is required") if id.nil?
+            writer.delete(id)
+          when "workflows.enable"
+            return Result.invalid("id is required") if id.nil?
+            enabled = params["enabled"]?.try(&.as_bool?)
+            return Result.invalid("enabled is required") if enabled.nil?
+            writer.enable(id, enabled)
+          else
+            Result.invalid("unknown workflow command: #{command}")
+          end
+        end
 
         # 只读视图（契约 §3.2）：workflows[] 的 revision 是文件 sha256，directory
         # 段把「目录里有但没装载」的文件连同 reason 一起还给运维。

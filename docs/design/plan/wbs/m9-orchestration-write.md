@@ -107,3 +107,37 @@ M9.1-WP1 ─┬─> M9.2-WP1 ─> M9.2-WP2
   `workflows.list` 载荷逐字段相等、`directory.loaded` 为 `["spec-flow"]`）；
   `spec/admin/` + gateway + DSL 合计 331 examples, 0 failures。全量门禁见 PR。
 - 未做（本包范围外）：写命令与热重载（WP2）、`runs.cancel`（WP3）、`runs.replay`（WP4）。
+
+### M9.2-WP2 workflow 写管线与热重载（#709，2026-12-13）
+
+- 新增 `src/orchestration/reload/workflow_reloader.cr`：一次全量对账——`WorkflowDirectory.scan`
+  结果经 `classify` 分成「可装载 / 基线 revision / 文件映射 / skipped / retained」，
+  与 `Engine#workflows` 做三段 diff（新增注册、revision 变化替换、消失注销），随后
+  `TriggerManager#reload!` 重建触发面。
+  - 单文件失败**保留旧注册**：文件仍在但 parse/validate 失败时只计入 `skipped`；
+    显式 `enabled: false` 属禁用语义，照常注销并停用 `sched:cron:` 行。
+  - `Report{added, updated, removed, skipped, failed}` 作为回执与日志口径；
+    `failed` 只在重载自身异常（IO/竞态）时出现，不回滚已 rename 的文件。
+- `Engine#unregister`（消失注销）、`TriggerManager#reload!`（清空 `@webhook_names` 后按注册表
+  重建，workflow 删除/改型后旧 webhook 名即时失效；cron 行沿用既有 stale 对账停用）。
+- 新增 `src/admin/service/workflow_writer.cr`：四写命令共用一条写盘管线——
+  `parse_workflow` + `Validator.validate`（失败不落盘）→ 同目录 `.tmp` 写入并 `flush/fsync`
+  → `rename` → `reload`。
+  - `create`：id 取 YAML 字段；文件或注册表已有同 id → `conflict`；成功 201。
+  - `update`：源内 id 必须等于入参（改 id 走 delete + create）；`if_revision` 与当前文件
+    sha256 不一致 → `conflict`。
+  - `delete`：文件不存在或未装载 → `not_found`；`Store#unfinished_runs_for` 非空 →
+    `conflict` 且载荷带 `run_ids[]`。
+  - `enable`：YAML 唯一真源，重写 `enabled` 字段后走同一管线；启用/禁用即时生效。
+  - 重载失败回执 `internal`（500）并记 `workflow.reload_failed`，文件不回滚；成功路径记
+    `workflow.created/updated/deleted/enabled/disabled`（ledger task id `workflow:<id>`）。
+- 接线：`Commands` 四命令进 `COMMANDS` 与 `AUTH_REQUIRED`（写命令要 token）、`workflow_writer`
+  setter 与分派；HTTP `COMMAND_ROUTES` 增四条 POST；网关 `wire_workflow_writer` 装配
+  重载器与写命令，agent 白名单取 `Config::CURRENT`（热更新可见）。
+- 验证：`spec/orchestration/workflow_write_spec.cr` 十例——create 落盘并启用 cron 行、非法内容
+  400 且不落盘、重名 409、`if_revision` 409/匹配替换、源内 id 不符 400、在途 run 409 列 run id
+  且清障后可删（文件消失、注册注销、cron 行停用）、webhook 名删除即时失效、禁用/启用往返、
+  解析失败保留旧注册、重载失败 500 不回滚并记 `workflow.reload_failed`；
+  `spec/orchestration/workflow_write_spec.cr` 十例全绿，`ameba` 0 issues，`format --check` 通过。
+- 未做（本包范围外）：`runs.cancel`（WP3）、`runs.replay` 与状态过滤（WP4）、软删除、
+  `workflow.agent` 字段（#689）、Deep rename 原子化。
