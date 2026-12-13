@@ -82,3 +82,33 @@ M9.1-WP1 ─┬─> M9.3-WP1 ─> M9.3-WP2 ─┐
 - **验收**：`ruby tools/check_docs.rb` FAIL=0；`verify docs` 对改动文件 0 blocker；spec 行与实现
   载荷字段一一对应。
 - **估时**：0.5–1 pd。
+
+## 交付记录
+
+### M9.3-WP1 `Tools::Face.build` 抽取与双 registry 差集（#714，2026-12-13）
+
+- 新增 `src/tools/face.cr`：`Face.build(channels, collaboration, agent, front_desk,
+  *, config, skills_root, web_face, fork_registrar)` 把 `gateway.cr` 里逐 turn 的装配序列
+  （基础 → 技能 → 协作 → web → 命令 → fork）收成单点，顺序与改动前一致；`tools.allow`
+  裁剪在装配内做（`restrict_to`），front-desk 收窄在最后一道（只留 `session.read`）。
+  装配结果 `Face{effective, excluded, web_face, front_desk}`；`excluded[]` 每项
+  `{name, source, reason}`，`reason` 词表固定为 `allow_diff` / `front_desk_narrowed` /
+  `assembly_absent` / `web_disabled` / `skills_absent` / `plugin_disabled`，由
+  `Face.reason_for` 统一映射，调用方不各自拼口径。`Face.source_of` 是来源单点映射
+  （builtin / skills / collaboration / web / dialog_fork / command），plugin / mcp
+  因未装配不虚构来源。
+- `agent_turn` 改调 `build_tool_face`（`gateway_dispatch.cr`）：依赖注入（`@config` 快照、
+  `@skills_root`、`@web_face` 缓存持有者、fork provider 工厂）留在 Gateway，装配顺序在
+  Face；删除 dispatch 内并行的三份序列——`attenuated_registry`、
+  `restrict_registry_to_read_only`、`register_skills_face`、`register_web_face`，以及
+  `gateway_web_face.cr` 的重复装配体。
+- 测试走同一装配单点：`spec/support/collaboration_spec_helper.cr` 的 `collab_tool_face`
+  改调 `Tools::Face.build`（不再复制序列）；新增 `spec/tools/face_spec.cr` 五例——
+  未装配差集 / `tools.allow` 差集 / front-desk 收窄 / `command.enabled` 后不再差集 /
+  同 agent 两次装配集合一致且 `to_h` 序列化可读。
+- 验证：`crystal spec` 2077 examples, 0 failures, 0 errors（11 pending 为既有真机/平台
+  跳过）；`crystal tool format --check` 通过；`ameba` 656 files 0 issues；
+  `ruby tools/check_docs.rb` FAIL 0（WARN 58 为既有存档）。`gateway.cr` 守住 400 行闸
+  （`gateway_dispatch_spec.cr` 断言）。
+- 未做（本包范围外）：`tools.list` 命令与 HTTP 形状（WP2 #715）、管理面 skills 读侧
+  （WP3 #716）、spec §9.2 三行契约（WP4 #717）。
