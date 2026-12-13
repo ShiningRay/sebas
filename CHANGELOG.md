@@ -7,6 +7,14 @@
 
 ### Added
 
+- **runs.replay 与 runs.list 状态过滤（M9.2-WP4 #711）**：`runs.list` 增 `state` 三档——
+`unfinished`（缺省，intent 对账口径）、`terminal`（done/failed/stopped/cancelled/interrupted，
+按 `updated_at` 倒序）、`all`；终态档返回 `run_id/status/updated_at`，非法值 HTTP 400、IPC
+`error`。新增 `runs.replay`（IPC 与 `POST /api/v1/runs.replay` 同形状、写命令要 token）：
+前置拒绝——不存在 404、`outcome_unknown` 412（交 RunRecovery 裁决）、非终态 409、
+`interrupted` 409、workflow 未注册 412、effectful 动作缺 `idempotency_key` 412；通过后
+attempt 递增生成 `run:<workflow>:<event>:replay:<n>`，幂等键作用域取原触发（effectful
+必须显式写键），ledger 记 `run.replay_requested` 与 `run.replay_started`。
 - **runs.cancel 协作式取消（M9.2-WP3 #710）**：新增 `runs.cancel`（IPC 与
   `POST /api/v1/runs.cancel` 同形状、写命令要 token）。默认协作式：登记进程内取消标记，
   执行循环在每个动作开始前检查，命中即不再开始后续动作、当前动作跑完，终态 `stopped`，

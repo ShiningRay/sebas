@@ -153,7 +153,11 @@ module Sebas
 
         private def runs_response(frame : Frame) : String
           if frame.type == "runs.list"
-            runs = @runs_view.try(&.list) || [] of JSON::Any
+            state = frame.field("state").try(&.as_s?) || ::Sebas::Orchestration::RunsView::DEFAULT_STATE
+            unless ::Sebas::Orchestration::RunsView.valid_state?(state)
+              return error_response(frame.id, "invalid state: #{state} (allowed: #{::Sebas::Orchestration::RunsView::STATES.join("/")})")
+            end
+            runs = @runs_view.try(&.list(state)) || [] of JSON::Any
             return ok_response(frame.id, {"runs" => JSON::Any.new(runs)})
           end
           run_id = frame.field("run_id").try(&.as_s?) || ""

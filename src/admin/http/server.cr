@@ -49,6 +49,10 @@ module Sebas
         # 保证同一命令在两种传输上形状一致。nil = 未装配（命令路由 501）。
         setter commands : ::Sebas::Admin::Service::Commands?
 
+        # runs 查询视图（M9.2-WP4 #711）：网关注入同一实例（IPC/HTTP 同口径）；
+        # nil 时 runs.list 返回空列表（未装配不报错，保持既有调用方行为）。
+        setter runs_view : ::Sebas::Orchestration::RunsView?
+
         def initialize(@channels : Channels::Registry, @tap : IPC::EventTap,
                        @bind : String = "127.0.0.1", @port : Int32 = 18790,
                        @auth_mode : String = "token", @token : String? = nil,
@@ -187,6 +191,7 @@ module Sebas
           {"POST", "/api/v1/workflows.delete"}    => "workflows.delete",
           {"POST", "/api/v1/workflows.enable"}    => "workflows.enable",
           {"POST", "/api/v1/runs.cancel"}         => "runs.cancel",
+          {"POST", "/api/v1/runs.replay"}         => "runs.replay",
         }
 
         # 按命令的认证要求分流：authenticated=false 只处理读命令，=true 只处理写命令。
@@ -264,7 +269,13 @@ module Sebas
             ctx.response.print(@on_reload.call.to_json)
           when {"GET", "/api/v1/runs.list"}
             ctx.response.content_type = "application/json"
-            ctx.response.print({runs: @runs_view.try(&.list) || [] of JSON::Any}.to_json)
+            state = ctx.request.query_params["state"]? || ::Sebas::Orchestration::RunsView::DEFAULT_STATE
+            unless ::Sebas::Orchestration::RunsView.valid_state?(state)
+              ctx.response.status_code = 400
+              ctx.response.print(%({"error": "invalid state: #{state} (allowed: #{::Sebas::Orchestration::RunsView::STATES.join("/")})"}))
+              return
+            end
+            ctx.response.print({runs: @runs_view.try(&.list(state)) || [] of JSON::Any}.to_json)
           when {"GET", "/api/v1/runs.get"}
             serve_run(ctx)
           when {"GET", "/api/v1/events"}

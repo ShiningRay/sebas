@@ -28,7 +28,7 @@ module Sebas
           approvals.approve approvals.deny
           fork join
           workflows.create workflows.update workflows.delete workflows.enable
-          runs.cancel
+          runs.cancel runs.replay
         ]
 
         # 命令表：缺省可见性判定与「未知命令」同源，避免两个传输对同一命令
@@ -42,7 +42,7 @@ module Sebas
           llm.metrics.snapshot
           workflows.list
           workflows.create workflows.update workflows.delete workflows.enable
-          runs.cancel
+          runs.cancel runs.replay
         ]
 
         getter store : ::Sebas::Platform::Store::Store
@@ -66,6 +66,8 @@ module Sebas
         setter workflow_writer : ::Sebas::Admin::Service::WorkflowWriter?
         # runs.cancel 实现（M9.2-WP3 #710）：网关注入（与引擎共享取消标记）。
         setter run_cancel_writer : ::Sebas::Admin::Service::RunCancelWriter?
+        # runs.replay 实现（M9.2-WP4 #711）：网关注入（需要引擎注册表新城 run）。
+        setter run_replay_writer : ::Sebas::Admin::Service::RunReplayWriter?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
                        @metrics : ::Sebas::Admin::IPC::MetricsRegistry = ::Sebas::Admin::IPC::MetricsRegistry.new)
@@ -101,6 +103,7 @@ module Sebas
           when "workflows.delete"     then workflows_write("workflows.delete", params)
           when "workflows.enable"     then workflows_write("workflows.enable", params)
           when "runs.cancel"          then runs_cancel(params)
+          when "runs.replay"          then runs_replay(params)
           end
         end
 
@@ -149,6 +152,20 @@ module Sebas
           writer.cancel(run_id, force)
         rescue ex : JSON::ParseException
           Result.invalid("runs.cancel: invalid params (#{ex.message})")
+        end
+
+        # runs.replay（M9.2-WP4 #711）：run_id 必填；operator 记入账本载荷。
+        private def runs_replay(params : Hash(String, JSON::Any)) : Result
+          writer = @run_replay_writer
+          return Result.unavailable("runs.replay not available: run replay writer 未装配") unless writer
+
+          run_id = params["run_id"]?.try(&.as_s?)
+          return Result.invalid("run_id is required") if run_id.nil? || run_id.empty?
+
+          operator = params["operator"]?.try(&.as_s?) || "token-authenticated"
+          writer.replay(run_id, operator)
+        rescue ex : JSON::ParseException
+          Result.invalid("runs.replay: invalid params (#{ex.message})")
         end
 
         private def workflows_list : Result
