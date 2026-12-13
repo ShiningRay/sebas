@@ -322,7 +322,7 @@ module Sebas
           begin
             vault.set(PROVIDER_NS, name, "api_key", api_key)
           rescue ex : ::Sebas::Platform::Keys::VaultError
-            Log.warn { "provider '#{name}': api_key store failed (#{ex.message})" }
+            Log.warn { "provider '#{name}': api_key store failed" }
             warnings << "api_key was not stored: vault error (provider '#{name}')"
           end
         end
