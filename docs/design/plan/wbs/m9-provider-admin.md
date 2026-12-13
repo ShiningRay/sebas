@@ -130,3 +130,19 @@
 - 证据：`spec/admin/providers_writer_spec.cr` 新增四例（rotate 只写 vault 且 YAML 不动、
   回执不含密钥；未知 provider 404 且不写 vault；缺 `api_key` 400；vault 失败 500 且回执无密钥、
   文件不动），全套十四例全绿；`ameba` 0 issues、`crystal tool format --check` 通过。
+
+### M9.4-WP4 spec §9.2 契约行与文档回写（#723，2026-12-13）
+
+- 契约行核对：`docs/design/spec/09-admin-protocol.md` 的「厂商」行列出六命令
+  （`providers.list / get / create / update / delete`、`providers.rotate-key`）并注明
+  「密钥只写 vault，命令永不回显值」，与实现一一对应；只读命令 `list` / `get` 在
+  「匿名可读命令」分组，四条写命令（`create` / `update` / `delete` / `rotate-key`）在
+  token 命令分组，与 §3 认证栏一致。
+- 字段对照：`providers.list` 回执 `{providers:[{name, protocol, base_url, base_url_source,
+  allow_insecure_http, api_key:{status}}]}`（`providers_view.cr` 逐字段核对）；
+  create/update/delete 回执 `{name, applied, restart_required, degraded, warnings}`；
+  delete 冲突载荷 `{referenced_by:[{agent, field}]}`；rotate-key 回执
+  `{name, api_key:{status}}`——与 §3 表一致。
+- 文档回写：提案状态行保留 `accepted-design` 并增「2026-12-13 实现落地」修订记录，
+  §12 排期补落地日期；本文件交付记录补 WP4。
+- 证据：`ruby tools/check_docs.rb` FAIL=0（WARN 58 既有）；`verify docs` 三个改动文件均 ok。

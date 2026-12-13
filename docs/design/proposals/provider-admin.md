@@ -3,6 +3,9 @@
 > 状态：**accepted-design**（2026-12-11，[#695 裁决](https://github.com/ShiningRay/sebas/issues/695#issuecomment-7605704305)）
 > 排期：M9.4（v0.7.0，order 9），4 个实现包 7–10 pd，全部以 [M9.1-WP1 #677](https://github.com/ShiningRay/sebas/issues/677) 为前置
 > 工作包：[m9-provider-admin.md](../plan/wbs/m9-provider-admin.md)｜相关：#214（ProviderConfig）、#650（Web 管理台 Models 视图）
+> 修订记录：2026-12-11 定稿（accepted-design，#695）。2026-12-13 实现落地：六命令已进
+> spec §9.2 契约表与命令表（`providers.list` / `get` #720、`create` / `update` / `delete` #721、
+> `rotate-key` #722；契约行与文档回写 #723）。
 
 ## 1. 背景
 
@@ -101,3 +104,4 @@ vault 不可用 fail-closed，配置不动。
 ## 12. 排期
 
 M9.4 四包 7–10 pd：WP1 只读视图 2–2.5｜WP2 写管线（含引用检查）3.5–5｜WP3 rotate-key 1–1.5｜WP4 契约行与文档 0.5–1。
+2026-12-13 四包全部落地（#720–#723）。
