@@ -1,0 +1,188 @@
+require "spec"
+require "file_utils"
+require "../../src/sebas"
+
+# provider 写管线（M9.4-WP2 #721）：入参校验 → resolve 预检 → YAML 合并 →
+# reload 先验后换 → 原子写回；delete 的引用检查与 vault 残留清理。
+def pw_base_yaml : String
+  <<-YAML
+    channels:
+      email:
+        accounts:
+          - id: acc-a
+            platform: h1
+            receive: imap-idle
+            credentials: { user: u, password: p }
+    agents:
+      main: { model: fake/chat }
+      other: { model: fake/chat, provider: deepseek }
+    bindings:
+      - { channel: email, account: acc-a, peer: "*", agent: main }
+    providers:
+      deepseek: { protocol: openai-compatible }
+    gateway:
+      http: { bind: 127.0.0.1, port: 18790 }
+    YAML
+end
+
+def pw_env(name : String, yaml : String = pw_base_yaml)
+  dir = Path[Dir.tempdir, "sebas-providers-writer", "#{name}-#{Random::Secure.hex(4)}"]
+  FileUtils.rm_rf(dir)
+  Dir.mkdir_p(dir)
+  path = dir / "config.yaml"
+  File.write(path, yaml)
+  manager = ::Sebas::Platform::Config::ReloadManager.new(path.to_s) do |_config|
+    ::Sebas::Platform::Config::ApplyOutcome.new([] of String, [] of String)
+  end
+  manager.reload_from_file.accepted.should be_true
+  writer = pw_writer(path, manager)
+  {dir: dir, path: path, manager: manager, writer: writer}
+end
+
+def pw_writer(path : Path, manager : ::Sebas::Platform::Config::ReloadManager,
+              vault : ::Sebas::Platform::Keys::Vault? = nil) : ::Sebas::Admin::Service::ProvidersWriter
+  ::Sebas::Admin::Service::ProvidersWriter.new(
+    path,
+    ->(text : String) { manager.reload_from_content(text) },
+    -> { ::Sebas::Platform::Config::CURRENT.get.providers },
+    -> { ::Sebas::Platform::Config::CURRENT.get.agents },
+    vault
+  )
+end
+
+module Sebas
+  describe "provider 写命令 (M9.4-WP2 #721)" do
+    it "create 落盘并热更新 CURRENT.providers" do
+      env = pw_env("create")
+      writer = env[:writer]
+      result = writer.create(JSON.parse(%({"name": "relay", "protocol": "openai-compatible", "base_url": "https://relay.example/v1"})))
+      result.status.should eq(200)
+      pw_payload(result)["applied"].as_bool.should be_true
+      ::Sebas::Platform::Config::CURRENT.get.providers.has_key?("relay").should be_true
+      File.read(env[:path]).should contain("relay:")
+      File.read(env[:path]).should contain("https://relay.example/v1")
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "create 重名返回 409" do
+      env = pw_env("dup")
+      writer = env[:writer]
+      writer.create(JSON.parse(%({"name": "deepseek", "protocol": "openai-compatible"}))).status.should eq(409)
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "非法 name / protocol / 缺 base_url 返回 400 且不落盘" do
+      env = pw_env("invalid")
+      writer = env[:writer]
+      before = File.read(env[:path])
+      writer.create(JSON.parse(%({"name": "Bad", "protocol": "openai-compatible"}))).status.should eq(400)
+      writer.create(JSON.parse(%({"name": "x", "protocol": "weird"}))).status.should eq(400)
+      writer.create(JSON.parse(%({"name": "x", "protocol": "openai-compatible"}))).status.should eq(400)
+      File.read(env[:path]).should eq(before)
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "远程明文 http 需要 allow_insecure_http" do
+      env = pw_env("http")
+      writer = env[:writer]
+      writer.create(JSON.parse(%({"name": "remote", "protocol": "openai-compatible", "base_url": "http://10.0.0.8/v1"}))).status.should eq(400)
+      ok = writer.create(JSON.parse(%({"name": "remote", "protocol": "openai-compatible", "base_url": "http://10.0.0.8/v1", "allow_insecure_http": true})))
+      ok.status.should eq(200)
+      File.read(env[:path]).should contain("allow_insecure_http: true")
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "update 改 base_url 生效，改 protocol 返回 400" do
+      env = pw_env("update")
+      writer = env[:writer]
+      writer.create(JSON.parse(%({"name": "relay", "protocol": "openai-compatible", "base_url": "https://a.example/v1"}))).status.should eq(200)
+      writer.update(JSON.parse(%({"name": "relay", "base_url": "https://b.example/v1"}))).status.should eq(200)
+      ::Sebas::Platform::Config::CURRENT.get.providers["relay"].base_url.should eq("https://b.example/v1")
+      writer.update(JSON.parse(%({"name": "relay", "protocol": "anthropic"}))).status.should eq(400)
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "update 未知 provider 返回 404" do
+      env = pw_env("update-404")
+      writer = env[:writer]
+      writer.update(JSON.parse(%({"name": "nope", "base_url": "https://n.example/v1"}))).status.should eq(404)
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "delete 被 agents 引用返回 409 带 referenced_by" do
+      env = pw_env("delete-ref")
+      writer = env[:writer]
+      result = writer.delete("deepseek")
+      result.status.should eq(409)
+      refs = pw_payload(result)["referenced_by"].as_a
+      refs.map { |item| {item["agent"].as_s, item["field"].as_s} }.should contain({"other", "provider"})
+      ::Sebas::Platform::Config::CURRENT.get.providers.has_key?("deepseek").should be_true
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "delete 未被引用时删段并清 vault" do
+      env = pw_env("delete-ok")
+      vault = pw_fake_vault
+      writer = pw_writer(env[:path], env[:manager], vault)
+      writer.create(JSON.parse(%({"name": "tmp", "protocol": "openai-compatible", "base_url": "https://tmp.example/v1", "api_key": "sk-secret"}))).status.should eq(200)
+      vault.get("provider", "tmp", "api_key").should eq("sk-secret")
+      writer.delete("tmp").status.should eq(200)
+      ::Sebas::Platform::Config::CURRENT.get.providers.has_key?("tmp").should be_false
+      File.read(env[:path]).should_not contain("tmp:")
+      vault.get("provider", "tmp", "api_key").should be_nil
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "reload 拒绝时返回 400 且文件不动" do
+      env = pw_env("reject")
+      rejecting = ::Sebas::Admin::Service::ProvidersWriter.new(
+        env[:path],
+        ->(_text : String) { ::Sebas::Platform::Config::ReloadResult.new(false, ["boom"], [] of String, [] of String) },
+        -> { ::Sebas::Platform::Config::CURRENT.get.providers },
+        -> { ::Sebas::Platform::Config::CURRENT.get.agents },
+        nil
+      )
+      before = File.read(env[:path])
+      result = rejecting.create(JSON.parse(%({"name": "relay", "protocol": "openai-compatible", "base_url": "https://r.example/v1"})))
+      result.status.should eq(400)
+      result.error.to_s.should contain("boom")
+      File.read(env[:path]).should eq(before)
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "vault 不可用时 create 成功但回执 warnings 明示密钥未存" do
+      env = pw_env("vault-warn")
+      writer = env[:writer]
+      result = writer.create(JSON.parse(%({"name": "relay", "protocol": "openai-compatible", "base_url": "https://r.example/v1", "api_key": "sk-x"})))
+      result.status.should eq(200)
+      warnings = pw_payload(result)["warnings"].as_a.map(&.as_s)
+      warnings.any?(&.includes?("vault unavailable")).should be_true
+      warnings.join.should_not contain("sk-x")
+      FileUtils.rm_rf(env[:dir])
+    end
+  end
+end
+
+def pw_payload(result : ::Sebas::Admin::Service::Result) : Hash(String, JSON::Any)
+  result.payload || raise "expected a payload (status #{result.status})"
+end
+
+def pw_fake_vault : FakeVault
+  FakeVault.new
+end
+
+class FakeVault < ::Sebas::Platform::Keys::Vault
+  @entries = {} of String => String
+
+  def set(channel_type : String, account_id : String, name : String, secret : String) : Nil
+    @entries[namespaced_key(channel_type, account_id, name)] = secret
+  end
+
+  def get(channel_type : String, account_id : String, name : String) : String?
+    @entries[namespaced_key(channel_type, account_id, name)]?
+  end
+
+  def delete(channel_type : String, account_id : String, name : String) : Nil
+    @entries.delete(namespaced_key(channel_type, account_id, name))
+  end
+end

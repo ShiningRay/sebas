@@ -61,6 +61,7 @@ module Sebas
           wire_tools_view
           wire_skills_view
           wire_providers_view
+          wire_providers_writer
         end
 
         # providers.list / providers.get 装配（M9.4-WP1 #720）：配置真相源取
@@ -69,6 +70,23 @@ module Sebas
         private def wire_providers_view : Nil
           @ipc.commands.providers_view = ::Sebas::Admin::Service::ProvidersView.new(
             -> { ::Sebas::Platform::Config::CURRENT.get.providers }, @vault)
+        end
+
+        # providers.create / update / delete 装配（M9.4-WP2 #721）：与运行中的
+        # ReloadManager 共用同一份「先验后换」通道；无热重载上下文（config 未落盘
+        # 或嵌入式）时不注入，命令回 501，不自行写配置文件。
+        private def wire_providers_writer : Nil
+          manager = @reload_manager
+          return if manager.nil?
+          path = @config_path
+          return if path.empty?
+          @ipc.commands.providers_writer = ::Sebas::Admin::Service::ProvidersWriter.new(
+            Path[path],
+            ->(text : String) { manager.reload_from_content(text) },
+            -> { ::Sebas::Platform::Config::CURRENT.get.providers },
+            -> { ::Sebas::Platform::Config::CURRENT.get.agents },
+            @vault
+          )
         end
 
         # tools.list 只读视图装配（M9.3-WP2 #715）：IPC/HTTP 共用同一实例；

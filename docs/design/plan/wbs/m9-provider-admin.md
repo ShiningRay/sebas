@@ -95,3 +95,26 @@
 - 证据：`spec/admin/providers_view_spec.cr` 六例全绿（spec_table/config/空白串、vault 两态与读取键、
   无 vault、404/400、Commands 注入前后同形）；全仓 `crystal spec` 2098 examples 0 failures
   （10 pending 既有）；`ameba` 0 issues；`crystal tool format --check` 通过；`check_docs` FAIL=0。
+
+### M9.4-WP2 create / update / delete 写管线与引用检查（#721，2026-12-13）
+
+- 新增 `src/admin/service/providers_writer.cr`：三段式写管线。① 入参校验（name 正则/长度、
+  protocol 白名单、base_url 绝对 http(s)、远程明文 http 须 allow、新 provider 不在规格表时
+  base_url 必填）→ ② `Providers.resolve(name, nil, "<name>/probe", cfg, spec, nil, nil)` 预检，
+  解析失败整体拒绝且不落盘 → ③ `YAML::Any` 合并 `providers.<name>` 段（只改该段，其余键保留；
+  往返丢注释与 `setup/document.cr` 同口径）→ `reload_from_content` 先验后换（拒绝时进程内配置
+  不动）→ 同目录 tmp+fsync+rename 原子写回；写盘失败用旧文本回滚配置引用并回 `internal`。
+- 回执（create/update/delete 同形）：`{name, applied:true, restart_required, degraded, warnings}`
+  ——`restart_required`/`degraded` 透传 `ReloadResult`。delete 的 `referenced_by` 载荷为
+  `[{agent, field}]`（`provider` / `provider_ref` / `fallbacks` 三字段），409。
+- `update` 只改 `base_url` / `allow_insecure_http`（显式传不同 `protocol` → 400）；`base_url`
+  传空串 = 回退规格表；省略 `allow_insecure_http` = 保持现值。改 base_url 不做引用检查
+  （契约 §6：同一 provider 换端点不阻断）。
+- 密钥：create/update 的 `api_key` 在文件写成功后才写 `vault("provider", name, "api_key")`，
+  vault 未装配或报错只进回执 `warnings`（不改进程内配置、不回显密钥值、不落日志）；delete
+  落盘后 `vault.delete` 清残留，失败同样只警告。
+- 接线：`Commands` 三写命令（`AUTH_REQUIRED` + 未注入 501 + 入参分派）、`COMMAND_ROUTES` 三条
+  POST、`GatewayHooks#wire_providers_writer`（复用运行中 `ReloadManager`；config 未落盘或嵌入式
+  不注入，不自行写文件）。
+- 证据：`spec/admin/providers_writer_spec.cr` 十例全绿（create/重名/非法入参/远程明文 http/
+  update/404/引用 409/delete 清 vault/reload 拒绝保文件/vault 缺失 warnings 不含密钥）。
