@@ -7,6 +7,13 @@
 
 ### Added
 
+- **管理台三平台打包与浏览器端到端验收（M9.1-WP7 #683）**：Windows release 产物
+  `bin/sebas.exe` 9,154,553 B、`sebas version` 37ms、启动到面板就绪 559ms（中位），运行时
+  需 `sqlite3.dll` 同目录；Linux 按 `release.yml` 静态链接口径产出 `bin/sebas-linux`
+  13,521,616 B，裸 `ubuntu:24.04` 跑 `sebas version` 退出码 0；面板 `/` 200 / 4,121 B、
+  资产带 CSP 等安全头，读命令匿名 200、写命令无 token 401；新增零依赖
+  `tools/web_console_acceptance_probe.mjs`（Edge + CDP 真 DOM）四段全过——只读面、对话提交、
+  审批批准、写操作。macOS 本机未实测（CI 走自托管 `macos-ci`）。
 - **管理台写操作与审批决策（M9.1-WP6 #682）**：Agent 元数据编辑只提交显式改动
   （`display_name`/`model`/`tags`/`persona_file`），`agent_id` 前端拦一次、服务端再拒一次
   （400 `immutable`）；新建 Agent 走模板向导；审批 approve/deny 需 token，无待决时原文

@@ -8,7 +8,8 @@
 > 裁决：[#650 裁决评论](https://github.com/ShiningRay/sebas/issues/650#issuecomment-7604629295)、
 > [#659 裁决评论](https://github.com/ShiningRay/sebas/issues/659#issuecomment-7604693551)（2026-12-11，Q1–Q9 全取候选口径）。
 > 修订记录：2026-12-10 初稿（合并 #650 正文与 #659 字段定义，并按 prototypes/web-console/ 核对交互口径）；
-> 2026-12-11 定稿（accepted-design，回写 Q1–Q9 裁决与工作包回链）。
+> 2026-12-11 定稿（accepted-design，回写 Q1–Q9 裁决与工作包回链）；
+> 2026-12-13 M9.1 八包全部交付（#677–#683），实测与偏差见 [m9-web-console.md](../plan/wbs/m9-web-console.md) 交付记录。
 
 ## 1 背景与现状
 
