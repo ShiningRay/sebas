@@ -6,6 +6,7 @@ require "./workflow_writer"
 require "./run_cancel_writer"
 require "./tools_view"
 require "./skills_view"
+require "./providers_view"
 require "../ipc/metrics_registry"
 require "../../agents/agent_admin"
 require "../../orchestration/approvals/approvals"
@@ -45,6 +46,7 @@ module Sebas
           workflows.list
           tools.list
           skills.list skills.view
+          providers.list providers.get
           workflows.create workflows.update workflows.delete workflows.enable
           runs.cancel runs.replay
         ]
@@ -76,6 +78,9 @@ module Sebas
         setter tools_view : ::Sebas::Admin::Service::ToolsView?
         # skills.list / skills.view 只读视图（M9.3-WP3 #716）：网关注入（技能库根）。
         setter skills_view : ::Sebas::Admin::Service::SkillsView?
+        # providers.list / providers.get 只读视图（M9.4-WP1 #720）：网关注入
+        # （配置真相源 + vault 密钥状态）。
+        setter providers_view : ::Sebas::Admin::Service::ProvidersView?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
                        @metrics : ::Sebas::Admin::IPC::MetricsRegistry = ::Sebas::Admin::IPC::MetricsRegistry.new)
@@ -115,6 +120,8 @@ module Sebas
           when "tools.list"           then tools_list(params)
           when "skills.list"          then skills_list(params)
           when "skills.view"          then skills_view_read(params)
+          when "providers.list"       then providers_list(params)
+          when "providers.get"        then providers_get(params)
           end
         end
 
@@ -140,6 +147,21 @@ module Sebas
           view = @skills_view
           return Result.unavailable("skills.view not wired") if view.nil?
           view.view(params)
+        end
+
+        # ---- providers ----
+
+        # 只读视图（契约 provider-admin.md §3）：未注入时 501；密钥只回状态。
+        private def providers_list(params : Hash(String, JSON::Any)) : Result
+          view = @providers_view
+          return Result.unavailable("providers.list not wired") if view.nil?
+          view.list(params)
+        end
+
+        private def providers_get(params : Hash(String, JSON::Any)) : Result
+          view = @providers_view
+          return Result.unavailable("providers.get not wired") if view.nil?
+          view.get(params)
         end
 
         # ---- workflows ----

@@ -60,6 +60,15 @@ module Sebas
           wire_run_replay
           wire_tools_view
           wire_skills_view
+          wire_providers_view
+        end
+
+        # providers.list / providers.get 装配（M9.4-WP1 #720）：配置真相源取
+        # `Config::CURRENT`（热更新后立即可见），密钥状态与 GatewaySecrets 同源
+        # （同一 vault 实例）。只注入读视图，写命令不在本卡范围。
+        private def wire_providers_view : Nil
+          @ipc.commands.providers_view = ::Sebas::Admin::Service::ProvidersView.new(
+            -> { ::Sebas::Platform::Config::CURRENT.get.providers }, @vault)
         end
 
         # tools.list 只读视图装配（M9.3-WP2 #715）：IPC/HTTP 共用同一实例；

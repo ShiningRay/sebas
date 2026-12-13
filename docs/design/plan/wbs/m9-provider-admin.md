@@ -77,3 +77,21 @@
 - **非目标**：其他管理面命令的契约行；行号锚（docs 门禁拦截）。
 - **验收**：`check_docs` FAIL=0；`verify docs` 改动文件 0 blocker；spec 字段与实现载荷一一对应。
 - **估时**：0.5–1 pd。
+
+## 交付记录
+
+### M9.4-WP1 providers.list / get 只读视图与来源标注（#720，2026-12-13）
+
+- 新增 `src/admin/service/providers_view.cr`：`ProvidersView#list` / `#get`。配置侧由注入 proc 提供
+  `Hash(String, Config::ProviderConfig)`（生产取 `Config::CURRENT.providers`，热更新后立即可见，
+  不另读 YAML 原文）；密钥侧只调 `vault.get("provider", name, "api_key")` 回答有无。
+- `base_url_source` 两态定死：配置 `base_url` 非空白 → `config`；缺省/空白且 `SPEC_TABLE` 命中
+  → `spec_table`（`deepseek` 无 base_url 时回退规格表地址）；两者皆无 → `base_url: null`、
+  来源记 `config`（无值可来源），resolve 侧仍 fail-closed。
+- `api_key.status` 只有 `configured | missing`：vault 未装配或读取抛 `VaultError` 一律 `missing`
+  （fail-closed，不猜）。密钥值不出视图——载荷、错误消息、404 文案都不含值，spec 断言
+  `to_json` 不含测试密钥。
+- 接线：`Commands` 两命令（未注入 501）、`COMMAND_ROUTES` 两条 GET、`GatewayHooks#wire_providers_view`。
+- 证据：`spec/admin/providers_view_spec.cr` 六例全绿（spec_table/config/空白串、vault 两态与读取键、
+  无 vault、404/400、Commands 注入前后同形）；全仓 `crystal spec` 2098 examples 0 failures
+  （10 pending 既有）；`ameba` 0 issues；`crystal tool format --check` 通过；`check_docs` FAIL=0。
