@@ -6,6 +6,7 @@ require "./workflow_writer"
 require "./run_cancel_writer"
 require "./tools_view"
 require "./skills_view"
+require "./plugins_view"
 require "./providers_view"
 require "./providers_writer"
 require "../ipc/metrics_registry"
@@ -34,6 +35,7 @@ module Sebas
           workflows.create workflows.update workflows.delete workflows.enable
           runs.cancel runs.replay
           providers.create providers.update providers.delete providers.rotate-key
+          plugins.validate
         ]
 
         # 命令表：缺省可见性判定与「未知命令」同源，避免两个传输对同一命令
@@ -50,6 +52,7 @@ module Sebas
           skills.list skills.view
           providers.list providers.get
           providers.create providers.update providers.delete providers.rotate-key
+          plugins.list plugins.get plugins.validate
           workflows.create workflows.update workflows.delete workflows.enable
           runs.cancel runs.replay
         ]
@@ -84,6 +87,9 @@ module Sebas
         # providers.list / providers.get 只读视图（M9.4-WP1 #720）：网关注入
         # （配置真相源 + vault 密钥状态）。
         setter providers_view : ::Sebas::Admin::Service::ProvidersView?
+        # plugins.list / get / validate 只读视图（M9.7-WP1 #743）：网关注入
+        # （data_dir 装配的 PluginService；validate 读本地目录不写盘）。
+        setter plugins_view : ::Sebas::Admin::Service::PluginsView?
         # providers.create / update / delete 写管线（M9.4-WP2 #721）：网关注入
         # （config 路径 + 热重载 + vault 清理）。
         setter providers_writer : ::Sebas::Admin::Service::ProvidersWriter?
@@ -132,6 +138,9 @@ module Sebas
           when "providers.update"     then providers_write("providers.update", params)
           when "providers.delete"     then providers_write("providers.delete", params)
           when "providers.rotate-key" then providers_rotate(params)
+          when "plugins.list"         then plugins_list(params)
+          when "plugins.get"          then plugins_get(params)
+          when "plugins.validate"     then plugins_validate(params)
           end
         end
 
@@ -195,6 +204,28 @@ module Sebas
           view = @providers_view
           return Result.unavailable("providers.get not wired") if view.nil?
           view.get(params)
+        end
+
+        # ---- plugins ----
+
+        # 只读视图（契约 plugins-admin.md §4）：未注入时 501；list/get 匿名只读
+        # registry，validate 读本地目录（token 由 AUTH_REQUIRED 声明）。
+        private def plugins_list(params : Hash(String, JSON::Any)) : Result
+          view = @plugins_view
+          return Result.unavailable("plugins.list not wired") if view.nil?
+          view.list(params)
+        end
+
+        private def plugins_get(params : Hash(String, JSON::Any)) : Result
+          view = @plugins_view
+          return Result.unavailable("plugins.get not wired") if view.nil?
+          view.get(params)
+        end
+
+        private def plugins_validate(params : Hash(String, JSON::Any)) : Result
+          view = @plugins_view
+          return Result.unavailable("plugins.validate not wired") if view.nil?
+          view.validate(params)
         end
 
         # ---- workflows ----

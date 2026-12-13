@@ -7,6 +7,16 @@
 
 ### Added
 
+- **插件只读管理面 `plugins.list` / `plugins.get` / `plugins.validate`（M9.7-WP1 #743）**：
+  新增两条匿名只读命令（`plugins.list`、`plugins.get`）与一条 token 命令
+  （`plugins.validate`；HTTP `GET /api/v1/plugins.list`、`GET /api/v1/plugins.get`、
+  `POST /api/v1/plugins.validate` 同语义）。`list` 按 id 升序回
+  `{id, versions[], active, enabled, approved_capabilities[]}`；`get` 附
+  `version_details[{version, api_version, capabilities[], hooks[], entry, sha256}]`，未安装 404
+  `not_found`；`validate {path}` 复用 `Manifest.parse` 与包根白名单（`spec`/`examples` 容忍），
+  不写盘，回 `{valid, id?, version?, capabilities[], hooks[], errors[]}`；空 `errors` 才 `valid:true`。
+  未装配视图时三条命令均 501。
+
 - **厂商密钥轮换 `providers.rotate-key`（M9.4-WP3 #722）**：token 写命令
   （IPC 与 `POST /api/v1/providers.rotate-key` 同语义），载荷 `{name, api_key}` 只写
   `vault("provider", name, "api_key")`，不碰 YAML、不触发热重载。`provider` 不存在 404

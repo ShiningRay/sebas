@@ -191,6 +191,8 @@ module Sebas
           {"GET", "/api/v1/skills.view"}           => "skills.view",
           {"GET", "/api/v1/providers.list"}        => "providers.list",
           {"GET", "/api/v1/providers.get"}         => "providers.get",
+          {"GET", "/api/v1/plugins.list"}          => "plugins.list",
+          {"GET", "/api/v1/plugins.get"}           => "plugins.get",
           {"POST", "/api/v1/workflows.create"}     => "workflows.create",
           {"POST", "/api/v1/workflows.update"}     => "workflows.update",
           {"POST", "/api/v1/workflows.delete"}     => "workflows.delete",
@@ -201,6 +203,7 @@ module Sebas
           {"POST", "/api/v1/providers.update"}     => "providers.update",
           {"POST", "/api/v1/providers.delete"}     => "providers.delete",
           {"POST", "/api/v1/providers.rotate-key"} => "providers.rotate-key",
+          {"POST", "/api/v1/plugins.validate"}     => "plugins.validate",
         }
 
         # 按命令的认证要求分流：authenticated=false 只处理读命令，=true 只处理写命令。

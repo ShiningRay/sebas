@@ -84,3 +84,23 @@
 - **非目标**：其他章节；行号锚（docs 门禁拦截）。
 - **验收**：`check_docs` FAIL=0；`verify docs` 改动文件 0 blocker；契约行与实现一致。
 - **估时**：0.5–1 pd。
+
+## 交付记录
+
+### M9.7-WP1 只读面与形状（#743，2026-12-13）
+
+- `src/admin/service/plugins_view.cr`：`PluginsView` 薄封装 `PluginService`。
+  `list` 按 id 升序回 `{plugins:[{id, versions[], active, enabled, approved_capabilities[]}]}`；
+  `get {id}` 附 `version_details[{version, api_version, capabilities[], hooks[], entry, sha256}]`
+  （manifest 来自 `Installer#version_manifest`，摘要取 registry 的 `versions[version].sha256`），
+  未安装 `404 not_found`，registry 损坏/未知 schema → `500 registry unavailable`（不静默空态）。
+- `validate {path}`：token 命令；`Manifest.parse` 语义校验 + 包根白名单（`Package::WHITELIST`，
+  manifest 声明 `multi-file-v1` 才放行 `lib`；`spec`/`examples` 与 CLI 同口径容忍），不写盘；
+  缺 path → 400；缺 manifest / 非法 manifest / 非白名单条目均回 200 + `valid:false` + `errors[]`。
+- 接线：`Commands` 增 `plugins.list`/`plugins.get`/`plugins.validate`（`plugins.validate` 进
+  `AUTH_REQUIRED`）、`plugins_view` setter 与三分支；HTTP `GET /api/v1/plugins.list`、
+  `GET /api/v1/plugins.get`、`POST /api/v1/plugins.validate`；`GatewayHooks#wire_plugins_view`
+  按 gateway `data_dir` 装配 `PluginService`。
+- 证据：`spec/admin/plugins_view_spec.cr` 7 例全绿；全仓 `crystal spec` 2119 examples 0 failures；
+  `crystal tool format --check` 通过；`./bin/ameba` 666 files 0 issues。
+
