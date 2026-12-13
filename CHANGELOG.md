@@ -7,6 +7,12 @@
 
 ### Added
 
+- **workflows.list 与装载对账（M9.2-WP1 #708）**：新增只读命令 `workflows.list`（IPC 与
+  `GET /api/v1/workflows.list` 同形状、读命令匿名）：`workflows[]` 给已装载项的
+  `id/description/enabled/trigger/actions_count/revision`（`revision` 为文件内容 sha256），
+  `directory{loaded,skipped}` 暴露「目录里有、但没装载」的差集，`skipped.reason` 取
+  `disabled / parse_error / invalid / duplicate_id / unreadable` 词表。网关装载与对账共用
+  `WorkflowDirectory.scan`，不再有两套 parse/validate 口径；重复 id 只认首个并记 `duplicate_id`。
 - **管理台三平台打包与浏览器端到端验收（M9.1-WP7 #683）**：Windows release 产物
   `bin/sebas.exe` 9,154,553 B、`sebas version` 37ms、启动到面板就绪 559ms（中位），运行时
   需 `sqlite3.dll` 同目录；Linux 按 `release.yml` 静态链接口径产出 `bin/sebas-linux`

@@ -181,6 +181,7 @@ module Sebas
           {"POST", "/api/v1/fork"}                => "fork",
           {"POST", "/api/v1/join"}                => "join",
           {"GET", "/api/v1/llm.metrics.snapshot"} => "llm.metrics.snapshot",
+          {"GET", "/api/v1/workflows.list"}       => "workflows.list",
         }
 
         # 按命令的认证要求分流：authenticated=false 只处理读命令，=true 只处理写命令。

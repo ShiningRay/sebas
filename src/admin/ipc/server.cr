@@ -292,7 +292,7 @@ module Sebas
             io.puts(authenticated_response(io, frame) { service_response(frame) })
           when "tui.submissions.get"
             io.puts(service_response(frame))
-          when "agents.list"
+          when "agents.list", "workflows.list"
             io.puts(service_response(frame))
           when "agents.create", "agents.update"
             # 写命令（#429）：token 认证与 agents.* 其它写命令同口径
