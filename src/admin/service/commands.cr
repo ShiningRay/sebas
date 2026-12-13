@@ -37,7 +37,7 @@ module Sebas
           runs.cancel runs.replay
           providers.create providers.update providers.delete providers.rotate-key
           plugins.validate
-          plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback
+          plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback plugins.uninstall
         ]
 
         # 命令表：缺省可见性判定与「未知命令」同源，避免两个传输对同一命令
@@ -55,7 +55,7 @@ module Sebas
           providers.list providers.get
           providers.create providers.update providers.delete providers.rotate-key
           plugins.list plugins.get plugins.validate
-          plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback
+          plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback plugins.uninstall
           workflows.create workflows.update workflows.delete workflows.enable
           runs.cancel runs.replay
         ]
@@ -152,6 +152,7 @@ module Sebas
           when "plugins.disable"      then plugins_write("plugins.disable", params)
           when "plugins.activate"     then plugins_write("plugins.activate", params)
           when "plugins.rollback"     then plugins_write("plugins.rollback", params)
+          when "plugins.uninstall"    then plugins_write("plugins.uninstall", params)
           end
         end
 
@@ -248,7 +249,8 @@ module Sebas
           when "plugins.enable"   then writer.enable(params)
           when "plugins.disable"  then writer.disable(params)
           when "plugins.activate" then writer.activate(params)
-          else                         writer.rollback(params)
+          when "plugins.rollback" then writer.rollback(params)
+          else                         writer.uninstall(params)
           end
         end
 

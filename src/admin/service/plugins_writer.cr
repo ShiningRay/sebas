@@ -96,6 +96,33 @@ module Sebas
           switch(params, "rollback")
         end
 
+        # §4 plugins.uninstall：purge 需显式 confirm_purge；引用与 enabled 在删除前
+        # 拒绝（fail-before-mutate 由服务层保证，这里只补回执与错误码）。
+        def uninstall(params : Hash(String, JSON::Any)) : Result
+          id = required_string(params, "id")
+          return id if id.is_a?(Result)
+          purge = boolean(params, "purge")
+          return purge if purge.is_a?(Result)
+          confirm_purge = boolean(params, "confirm_purge")
+          return confirm_purge if confirm_purge.is_a?(Result)
+
+          references = [] of String
+          begin
+            references = @service.references(id.as(String), @config_root)
+            outcome = @service.uninstall(id.as(String), purge: purge.as(Bool),
+              confirmed: confirm_purge.as(Bool), config_root: @config_root)
+            payload = {
+              "id"           => JSON::Any.new(id.as(String)),
+              "removed_code" => JSON::Any.new(outcome[:removed_code]),
+              "purged"       => JSON::Any.new(outcome[:purged]),
+              "references"   => JSON::Any.new(references.map { |reference| JSON::Any.new(reference) }),
+            }
+            Result.ok(payload)
+          rescue e : ::Sebas::Plugins::InstallError
+            failure(e, references)
+          end
+        end
+
         private def switch(params : Hash(String, JSON::Any), operation : String) : Result
           id = required_string(params, "id")
           return id if id.is_a?(Result)
@@ -137,6 +164,13 @@ module Sebas
           items
         end
 
+        # 可选布尔：缺省 false；类型错 → 400。
+        private def boolean(params : Hash(String, JSON::Any), key : String) : Bool | Result
+          value = params[key]?
+          return false if value.nil? || value.raw.nil?
+          value.as_bool? || Result.invalid("#{key} must be a boolean")
+        end
+
         # ---- 错误映射（契约 §7） ----
 
         private def mismatch(e : ::Sebas::Plugins::CapabilityConfirmationMismatch) : Result
@@ -148,7 +182,8 @@ module Sebas
           Result.new(409, payload, "capability_confirmation_mismatch")
         end
 
-        private def failure(e : ::Sebas::Plugins::InstallError) : Result
+        private def failure(e : ::Sebas::Plugins::InstallError,
+                            references : Array(String) = [] of String) : Result
           message = e.message.to_s
           code, status = classify(message)
           payload = {
@@ -157,11 +192,24 @@ module Sebas
           }
           if code == "invalid_package"
             payload["errors"] = JSON::Any.new([JSON::Any.new(message)])
+          elsif code == "referenced"
+            payload["references"] = JSON::Any.new(references.map { |reference| JSON::Any.new(reference) })
+          elsif code == "purge_confirmation_required"
+            payload["scope"] = JSON::Any.new(purge_scope_of(message))
           elsif code == "lifecycle_failed"
             payload["error_code"] = JSON::Any.new(error_code_of(message))
             payload["error_message"] = JSON::Any.new(message)
           end
           Result.new(status, payload, "#{code}: #{message}")
+        end
+
+        # 服务层消息形如 "purge requires explicit confirmation (scope: <config> + <data>)"。
+        private def purge_scope_of(message : String) : Array(JSON::Any)
+          if match = message.match(/scope: (.+?)\)/)
+            match[1].split(" + ").map { |path| JSON::Any.new(path.strip) }
+          else
+            [] of JSON::Any
+          end
         end
 
         # 消息分类与 §7 表一一对应；顺序有意义（enabled 先于 referenced 等）。
@@ -171,6 +219,7 @@ module Sebas
           return {"enabled", 409} if message.includes?("is enabled; disable first")
           return {"referenced", 409} if message.includes?("referenced by:")
           return {"capability_driver_missing", 409} if message.includes?("capability_driver_missing")
+          return {"purge_confirmation_required", 409} if message.includes?("purge requires explicit confirmation")
           return {"invalid_package", 422} if package_error?(message)
           {"lifecycle_failed", 500}
         end
