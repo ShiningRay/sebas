@@ -59,6 +59,7 @@ module Sebas
           wire_run_cancel
           wire_run_replay
           wire_tools_view
+          wire_skills_view
         end
 
         # tools.list 只读视图装配（M9.3-WP2 #715）：IPC/HTTP 共用同一实例；
@@ -66,6 +67,15 @@ module Sebas
         private def wire_tools_view : Nil
           @ipc.commands.tools_view = ::Sebas::Admin::Service::ToolsView.new(
             @channels, @collaboration_messenger, @skills_root)
+        end
+
+        # skills.list / skills.view 只读视图装配（M9.3-WP3 #716）：技能库根与
+        # agent 侧 Face 同源，避免管理面看到另一份目录。显式 `use_default_skills_root`
+        # 之外 `skills_root` 可能为 nil 时保持未注入（命令回 501），不猜路径。
+        private def wire_skills_view : Nil
+          root = @skills_root
+          return if root.nil?
+          @ipc.commands.skills_view = ::Sebas::Admin::Service::SkillsView.new(root)
         end
 
         # runs 查询视图装配（M9.2-WP4 #711）：IPC/HTTP 共用同一实例，生产

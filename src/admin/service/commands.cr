@@ -5,6 +5,7 @@ require "./workflows"
 require "./workflow_writer"
 require "./run_cancel_writer"
 require "./tools_view"
+require "./skills_view"
 require "../ipc/metrics_registry"
 require "../../agents/agent_admin"
 require "../../orchestration/approvals/approvals"
@@ -43,6 +44,7 @@ module Sebas
           llm.metrics.snapshot
           workflows.list
           tools.list
+          skills.list skills.view
           workflows.create workflows.update workflows.delete workflows.enable
           runs.cancel runs.replay
         ]
@@ -72,6 +74,8 @@ module Sebas
         setter run_replay_writer : ::Sebas::Admin::Service::RunReplayWriter?
         # tools.list 只读视图（M9.3-WP2 #715）：网关注入（需要渠道表/协作面/技能根）。
         setter tools_view : ::Sebas::Admin::Service::ToolsView?
+        # skills.list / skills.view 只读视图（M9.3-WP3 #716）：网关注入（技能库根）。
+        setter skills_view : ::Sebas::Admin::Service::SkillsView?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
                        @metrics : ::Sebas::Admin::IPC::MetricsRegistry = ::Sebas::Admin::IPC::MetricsRegistry.new)
@@ -109,6 +113,8 @@ module Sebas
           when "runs.cancel"          then runs_cancel(params)
           when "runs.replay"          then runs_replay(params)
           when "tools.list"           then tools_list(params)
+          when "skills.list"          then skills_list(params)
+          when "skills.view"          then skills_view_read(params)
           end
         end
 
@@ -119,6 +125,21 @@ module Sebas
           view = @tools_view
           return Result.unavailable("tools.list not wired") if view.nil?
           view.list(params)
+        end
+
+        # ---- skills ----
+
+        # 只读视图（契约 §3.3–§3.4）：未注入时 501；读取不写 usage、不过审批门。
+        private def skills_list(params : Hash(String, JSON::Any)) : Result
+          view = @skills_view
+          return Result.unavailable("skills.list not wired") if view.nil?
+          view.list(params)
+        end
+
+        private def skills_view_read(params : Hash(String, JSON::Any)) : Result
+          view = @skills_view
+          return Result.unavailable("skills.view not wired") if view.nil?
+          view.view(params)
         end
 
         # ---- workflows ----

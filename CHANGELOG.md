@@ -7,6 +7,14 @@
 
 ### Added
 
+- **技能库管理视图 `skills.list` / `skills.view`（M9.3-WP3 #716）**：新增两条只读命令
+  （IPC 与 `GET /api/v1/skills.list`、`GET /api/v1/skills.view` 同形状、匿名可读、不受
+  `tools.allow` 裁剪）。`skills.list` 返回 `{skills:[{name,description,role,path,locked,
+  usage{count,last_activity},stale}], usage_available}`——`stale` 直接复用
+  `Curator#stale_candidates`（无 usage 证据不算、locked/pinned 跳过），`usage_available=false`
+  表示 usage sidecar 读失败而不是「都没用过」；`skills.view {name}` 回 `{name,body,
+  front_matter,role,path,locked}`，不写 usage、不过审批门，未知名称 404 `not_found`。
+  未装配时 501。
 - **工具面管理视图 `tools.list`（M9.3-WP2 #715）**：新增只读命令 `tools.list { agent? }`（IPC 与
   `GET /api/v1/tools.list` 同形状、匿名可读）。返回 `{agent, allow{raw,normalized},
   tools[{name,source,side_effect,risk,included,excluded_by?}], excluded[{name,source,reason}]}`：

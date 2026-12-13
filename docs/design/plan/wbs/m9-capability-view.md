@@ -137,3 +137,28 @@ M9.1-WP1 ─┬─> M9.3-WP1 ─> M9.3-WP2 ─┐
   FAIL 0。
 - 未做（本包范围外）：`skills.list` / `skills.view`（WP3 #716）、spec §9.2 三行契约
   （WP4 #717）、Tools 前端视图（非目标）。
+
+### M9.3-WP3 管理面 skills 读侧（#716，2026-12-13）
+
+- 新增 `src/admin/service/skills_view.cr`：`SkillsView#list` = `Manager#index` + usage 计数
+  + `stale` + `usage_available`；`#view` 直读 `Skills.parse`（不写 usage、不过审批、不受
+  `tools.allow`）。`stale` **不重写判定**——直接调 `Curator#stale_candidates`，与自动归档
+  同一段代码：无 usage 条目不算候选（缺证据 ≠ 未使用）、locked/pinned 跳过。
+- `UsageStore#all_with_status : Tuple(Hash(String, Usage), Bool)`（`all` 委托之）：侧车
+  文件缺失 → `{空表, true}`；顶层不是 object / 缺 `skills` 映射 / 解析异常 → `{空表, false}`
+  ——管理面据此回 `usage_available: false`，避免把「读不出来」显示成「都没用过」而误导
+  批量归档。`usage.count` = use + view + patch，`last_activity` 为 RFC3339 或 null。
+- `skills.view { name }` 回 `{name, body, front_matter, role, path, locked}`：`front_matter`
+  用 `YAML.parse(...).to_json` 原样转对象；`body` 取 `Skill#instructions`（已 strip）；
+  名称缺失/空串 400，目录或 `SKILL.md` 缺失、frontmatter 非法 404 `not_found`。
+- 两传输接线：`Commands` 加 `skills.list` / `skills.view`（`COMMANDS` / dispatch /
+  `setter skills_view`，未注入 501）；HTTP `COMMAND_ROUTES` 加 `{"GET",
+  "/api/v1/skills.list"}` 与 `{"GET", "/api/v1/skills.view"}`（只读、匿名可读）；
+  `GatewayHooks#wire_skills_view` 用 `@skills_root` 装配（与 agent 侧 Face 同源）。
+- 测试 `spec/admin/skills_view_spec.cr` 六例：`stale` 与 `Curator#stale_candidates`
+  逐条一致且无 usage / locked / pinned 三例都不算；计数为三类之和、无记录给 0/null；
+  侧车坏掉时 `usage_available=false` 且 stale 全 false；`skills.view` 前后 `.usage.json`
+  字节不变；缺失/空名 400、未知技能 404 `not_found`；`Commands` 未注入 501、注入后与
+  直调同形。
+- 验证：`crystal spec` 全绿（输出见下）；`crystal tool format --check` 通过；`ameba`
+  660 files 0 issues；`ruby tools/check_docs.rb` FAIL 0。
