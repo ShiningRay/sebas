@@ -121,3 +121,28 @@
 - 证据：`spec/plugins/capability_confirmation_spec.cr` 8 例全绿（差集空/非空、清单缺项/多项/
   乱序、差集空传清单、拒绝路径 registry 不变）；全仓 `crystal spec` 2127 examples 0 failures；
   `crystal tool format --check` 通过；`./bin/ameba` 666 files 0 issues。
+
+### M9.7-WP3 状态机写命令（#745，2026-12-13）
+
+- `src/admin/service/plugins_writer.cr`：`PluginsWriter` 薄封装 `PluginService`，五命令
+  `install / enable / disable / activate / rollback` 共用同一份状态机实现；入参校验、
+  回执整形、确认清单比对与 §7 错误码映射收敛在这里，传输层不各自翻译。
+- 回执：`install` 回 `{id, version, enabled:false, new_capabilities[], already_approved[],
+  installed:true}`（差集由 `PluginService#package_capability_diff` 按包内 manifest 与
+  registry 计算）；`enable` 回 `{id, enabled:true, active_version, approved_capabilities[]}`；
+  `disable` 回 `{id, enabled:false, references[]}`（引用只提示不阻断）；
+  `activate` / `rollback` 回 `{id, active_version, migrated, restored}`。
+- 错误映射（§7）：未安装 `not_found` 404；确认清单缺项/多项 `capability_confirmation_mismatch`
+  409（附 `missing[]` / `unexpected[]`）；包校验失败 `invalid_package` 422（附 `errors[]`）；
+  `data schema` 回退 `not_compatible` 409；启用中卸载 `enabled` 409；引用未迁走
+  `referenced` 409；其余生命周期失败 `lifecycle_failed` 500（附 `error_code` / `error_message`）。
+- `PluginService` 增两个公开入口：`package_capability_diff(path)`（install 回执与确认闸门
+  共用同一份减法）与 `references(id, config_root)`（disable 回执与 uninstall 引用裁决同源）。
+- 接线：`Commands` 增五条命令（全部进 `AUTH_REQUIRED` 与 `COMMANDS`）、`plugins_writer`
+  setter 与 `plugins_write` 分支；HTTP `POST /api/v1/plugins.{install,enable,disable,activate,
+  rollback}`；`GatewayHooks#wire_plugins_writer` 按 gateway `data_dir` 装配服务，config 根取
+  配置文件所在目录（引用扫描口径与 uninstall 一致），未注入时 501。
+- 证据：`spec/admin/plugins_writer_spec.cr` 7 例全绿（install 回执/幂等、确认不匹配 409 且
+  registry 不变、enable 缺确认 409、disable 引用提示、activate 迁移 migrated、rollback 低
+  schema `not_compatible`、未安装 404、认证口径与 501）；全仓 `crystal spec` 0 failures；
+  `crystal tool format --check` 通过；`./bin/ameba` 0 issues。

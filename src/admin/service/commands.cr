@@ -7,6 +7,7 @@ require "./run_cancel_writer"
 require "./tools_view"
 require "./skills_view"
 require "./plugins_view"
+require "./plugins_writer"
 require "./providers_view"
 require "./providers_writer"
 require "../ipc/metrics_registry"
@@ -36,6 +37,7 @@ module Sebas
           runs.cancel runs.replay
           providers.create providers.update providers.delete providers.rotate-key
           plugins.validate
+          plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback
         ]
 
         # 命令表：缺省可见性判定与「未知命令」同源，避免两个传输对同一命令
@@ -53,6 +55,7 @@ module Sebas
           providers.list providers.get
           providers.create providers.update providers.delete providers.rotate-key
           plugins.list plugins.get plugins.validate
+          plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback
           workflows.create workflows.update workflows.delete workflows.enable
           runs.cancel runs.replay
         ]
@@ -90,6 +93,9 @@ module Sebas
         # plugins.list / get / validate 只读视图（M9.7-WP1 #743）：网关注入
         # （data_dir 装配的 PluginService；validate 读本地目录不写盘）。
         setter plugins_view : ::Sebas::Admin::Service::PluginsView?
+        # plugins 状态机写命令（M9.7-WP3 #745）：网关注入（同一 PluginService +
+        # config 根，引用扫描与 uninstall 同源）。
+        setter plugins_writer : ::Sebas::Admin::Service::PluginsWriter?
         # providers.create / update / delete 写管线（M9.4-WP2 #721）：网关注入
         # （config 路径 + 热重载 + vault 清理）。
         setter providers_writer : ::Sebas::Admin::Service::ProvidersWriter?
@@ -141,6 +147,11 @@ module Sebas
           when "plugins.list"         then plugins_list(params)
           when "plugins.get"          then plugins_get(params)
           when "plugins.validate"     then plugins_validate(params)
+          when "plugins.install"      then plugins_write("plugins.install", params)
+          when "plugins.enable"       then plugins_write("plugins.enable", params)
+          when "plugins.disable"      then plugins_write("plugins.disable", params)
+          when "plugins.activate"     then plugins_write("plugins.activate", params)
+          when "plugins.rollback"     then plugins_write("plugins.rollback", params)
           end
         end
 
@@ -226,6 +237,19 @@ module Sebas
           view = @plugins_view
           return Result.unavailable("plugins.validate not wired") if view.nil?
           view.validate(params)
+        end
+
+        # 状态机写命令（契约 §4/§6）：未注入时 501，与其余写命令同口径。
+        private def plugins_write(command : String, params : Hash(String, JSON::Any)) : Result
+          writer = @plugins_writer
+          return Result.unavailable("#{command} not wired") if writer.nil?
+          case command
+          when "plugins.install"  then writer.install(params)
+          when "plugins.enable"   then writer.enable(params)
+          when "plugins.disable"  then writer.disable(params)
+          when "plugins.activate" then writer.activate(params)
+          else                         writer.rollback(params)
+          end
         end
 
         # ---- workflows ----

@@ -63,6 +63,7 @@ module Sebas
           wire_providers_view
           wire_providers_writer
           wire_plugins_view
+          wire_plugins_writer
         end
 
         # providers.list / providers.get 装配（M9.4-WP1 #720）：配置真相源取
@@ -79,6 +80,15 @@ module Sebas
         private def wire_plugins_view : Nil
           @ipc.commands.plugins_view = ::Sebas::Admin::Service::PluginsView.new(
             ::Sebas::Plugins::PluginService.new(@ipc.commands.data_dir))
+        end
+
+        # plugins 状态机写命令装配（M9.7-WP3 #745）：与只读视图共用同一份
+        # data_dir 服务；config 根取配置文件所在目录（引用扫描口径与 uninstall
+        # 一致），未落盘时按无引用处理。
+        private def wire_plugins_writer : Nil
+          service = ::Sebas::Plugins::PluginService.new(@ipc.commands.data_dir)
+          config_root = @config_path.empty? ? nil : Path[Path[@config_path].dirname]
+          @ipc.commands.plugins_writer = ::Sebas::Admin::Service::PluginsWriter.new(service, config_root)
         end
 
         # providers.create / update / delete 装配（M9.4-WP2 #721）：与运行中的

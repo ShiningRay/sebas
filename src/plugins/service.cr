@@ -213,11 +213,25 @@ module Sebas
       # 拒绝路径 registry 与版本目录均无变化（闸门在 install 之前）。
       def install_with_confirmation(path : String | Path,
                                     confirm_new_capabilities : Array(String)? = nil) : {String, String, String, Bool}
+        diff = package_capability_diff(path)
+        check_capability_confirmation!(diff[:new], confirm_new_capabilities)
+        install(path)
+      end
+
+      # 包级差集（M9.7-WP3 #745）：目标集取包内 manifest，已授权集取 registry。
+      # 管理面 install 回执与确认闸门共用同一份减法，避免两处口径漂移。
+      def package_capability_diff(path : String | Path) : NamedTuple(new: Array(String), already: Array(String))
         manifest = Package.read_manifest(path)
         rec = installer.registry[manifest.id]?
         approved = rec.try(&.approved_capabilities) || [] of String
-        check_capability_confirmation!(manifest.capabilities_list - approved, confirm_new_capabilities)
-        install(path)
+        target = manifest.capabilities_list
+        {new: (target - approved).sort, already: (target & approved).sort}
+      end
+
+      # 引用扫描公开入口（M9.7-WP3 #745）：disable 回执与 uninstall 的引用
+      # 裁决共用 find_references，不复制扫描逻辑。
+      def references(id : String, config_root : Path? = nil) : Array(String)
+        find_references(id, config_root)
       end
 
       # 管理面 enable：确认清单与 capability_diff 的 new 集合排序后逐项比对，

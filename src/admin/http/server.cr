@@ -204,6 +204,11 @@ module Sebas
           {"POST", "/api/v1/providers.delete"}     => "providers.delete",
           {"POST", "/api/v1/providers.rotate-key"} => "providers.rotate-key",
           {"POST", "/api/v1/plugins.validate"}     => "plugins.validate",
+          {"POST", "/api/v1/plugins.install"}      => "plugins.install",
+          {"POST", "/api/v1/plugins.enable"}       => "plugins.enable",
+          {"POST", "/api/v1/plugins.disable"}      => "plugins.disable",
+          {"POST", "/api/v1/plugins.activate"}     => "plugins.activate",
+          {"POST", "/api/v1/plugins.rollback"}     => "plugins.rollback",
         }
 
         # 按命令的认证要求分流：authenticated=false 只处理读命令，=true 只处理写命令。
