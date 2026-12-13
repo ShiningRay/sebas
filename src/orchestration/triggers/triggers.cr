@@ -26,6 +26,14 @@ module Sebas
       def initialize(@engine : Engine, @bus : ::Sebas::Platform::Bus::Bus)
       end
 
+      # 触发面全量重载（M9.2-WP2 #709 热重载）：webhook 名集合先清空再按当前
+      # 注册表重建——workflow 删除/改型后旧 webhook 名即时失效（不重启）；
+      # cron 行由 load_from_registry 的对账逻辑停用/重建。幂等，可反复调用。
+      def reload! : Nil
+        @mutex.synchronize { @webhook_names.clear }
+        load_from_registry
+      end
+
       # 从注册的 workflows 装载触发源
       def load_from_registry : Nil
         cron_workflows = Set(String).new

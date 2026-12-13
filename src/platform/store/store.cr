@@ -955,6 +955,21 @@ module Sebas
           rows
         end
 
+        # 某 workflow 的非终态 run（M9.2-WP2 #709 delete 的 in-flight 保护，
+        # 契约 §3.5）：kind='run' 且 id 前缀 run:<workflow_id>:，状态不在终态集合。
+        # 终态集合与 runs 口径一致：done / failed / stopped / cancelled。
+        def unfinished_runs_for(workflow_id : String) : Array(String)
+          rows = [] of String
+          @db.query(
+            "SELECT id FROM tasks WHERE kind = 'run' AND id LIKE ? " \
+            "AND status NOT IN ('done', 'failed', 'stopped', 'cancelled') ORDER BY id",
+            "run:#{workflow_id}:%"
+          ) do |result_set|
+            result_set.each { rows << result_set.read(String) }
+          end
+          rows
+        end
+
         def unfinished_intents : Array(IntentRow)
           rows = [] of IntentRow
           @db.query("SELECT id, kind, payload, status FROM intents WHERE status IN ('pending', 'dispatched') ORDER BY created_at") do |result_set|
