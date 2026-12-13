@@ -186,6 +186,39 @@ module Sebas
           Result.failure("internal: #{ex.message}")
         end
 
+        # POST providers.rotate-key（契约 §7）：只写 vault，不碰 YAML；provider 不存在
+        # not_found；vault 不可用 fail-closed（internal），配置与旧值都不动。错误与日志
+        # 只带 provider 名，密钥值不进任何输出。
+        def rotate_key(params : JSON::Any) : Result
+          name = params["name"]?.try(&.as_s?)
+          return Result.invalid("name is required") if name.nil? || name.strip.empty?
+          name = name.strip
+          unless NAME_RE.matches?(name) && name.size <= NAME_MAX
+            return Result.invalid("invalid name '#{name}': must match #{NAME_RE.inspect} and be at most #{NAME_MAX} characters")
+          end
+
+          secret = params["api_key"]?.try(&.as_s?)
+          return Result.invalid("api_key is required") if secret.nil? || secret.strip.empty?
+
+          return not_found(name) unless @providers.call.has_key?(name)
+
+          vault = @vault
+          return Result.failure("key store unavailable for provider '#{name}'", 500) if vault.nil?
+
+          begin
+            vault.set("provider", name, "api_key", secret)
+          rescue error : ::Sebas::Platform::Keys::VaultError
+            # 回执只带 provider 名；异常文本可能含实现细节，不进入任何输出。
+            Log.debug { "provider '#{name}': key store unavailable (#{error.class.name})" }
+            return Result.failure("key store unavailable for provider '#{name}'", 500)
+          end
+
+          Result.ok({
+            "name"    => JSON::Any.new(name),
+            "api_key" => JSON::Any.new({"status" => JSON::Any.new("configured")}),
+          })
+        end
+
         # 写盘前预检：解析失败即整体拒绝（不落盘、不改进程内配置）。
         private def precheck(name : String, base_url : String?, protocol : String, allow : Bool) : Nil
           cfg = ::Sebas::Providers::ProviderCfg.new(nil, base_url, protocol, allow)
