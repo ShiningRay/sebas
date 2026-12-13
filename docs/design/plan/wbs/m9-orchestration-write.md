@@ -141,3 +141,29 @@ M9.1-WP1 ─┬─> M9.2-WP1 ─> M9.2-WP2
   `spec/orchestration/workflow_write_spec.cr` 十例全绿，`ameba` 0 issues，`format --check` 通过。
 - 未做（本包范围外）：`runs.cancel`（WP3）、`runs.replay` 与状态过滤（WP4）、软删除、
   `workflow.agent` 字段（#689）、Deep rename 原子化。
+
+### M9.2-WP3 runs.cancel（#710，2026-12-13）
+
+- 新增 `src/orchestration/run_cancellations.cr`：进程内取消标记（`Set` + `Mutex`，不新增库列/表）。
+  `request` 返回是否新登记（重复请求幂等）、`cancelled?` 供执行循环查询、终态后 `clear` 防泄漏。
+- `Engine` 增 `cancellations` 命名参数与 getter（缺省自建，既有构造方行为不变）：
+  `execute_phases` 在每个动作开始前查标记，命中即 `stop_cancelled_run`——清标记、`stop_task`
+  落 `stopped`（result 带 `phase`）、ledger `run.cancelled`，intent 保持 `dispatched`；
+  正常跑完也清标记。取消只拦「后续动作」，当前动作跑完（不可逆动作不半途打断）。
+- 新增 `src/admin/service/run_cancel_writer.cr`：`cancel(run_id, force)`——不存在 404；
+  已终态（done/failed/stopped/cancelled）幂等回当前状态、不登记不记账；协作式为登记标记 +
+  ledger `run.cancel_requested`，回执 `cancel_requested` 并说明「当前动作跑完、下一动作边界停」；
+  `force:true` 走 `RunRecovery.unknown_result` → `record_run_outcome_unknown`（状态保持 running，
+  交 RunRecovery 裁决）+ ledger `run.cancel_forced`，回执 `outcome_unknown` 明写「相位副作用
+  未知，需 RunRecovery 复核」；标记失败回 409。
+- 接线：`Commands` 增 `runs.cancel`（`AUTH_REQUIRED` 写命令）与 `run_cancel_writer` setter；
+  HTTP `COMMAND_ROUTES` 增 `POST /api/v1/runs.cancel`；网关在构造引擎前建共享
+  `RunCancellations` 实例（`cancellations:` 传入 Engine），`wire_run_cancel` 装配命令面。
+- 验证：`spec/orchestration/run_cancel_spec.cr` 五例——动作中登记取消后下一动作不开始、
+  终态 `stopped`、ledger 有 `run.cancelled`、标记被清理；执行前已登记则零动作直接 stopped；
+  404 与已终态幂等；协作取消登记并只记一次账；force 标 `outcome_unknown` 且回执明写副作用未知。
+  相关域 `spec/orchestration/{run_cancel,engine,workflow_write}_spec.cr` + `spec/admin/`
+  合计 331 examples, 0 failures；`ameba` 652 files 0 issues；`format --check` 通过；
+  `check_docs.rb` FAIL 0。
+- 未做（本包范围外）：中断正在执行的动作（进程内无可抢占点）、跨进程取消；
+  `runs.replay` 与 `runs.list` 状态过滤（WP4）。

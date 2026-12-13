@@ -7,6 +7,13 @@
 
 ### Added
 
+- **runs.cancel 协作式取消（M9.2-WP3 #710）**：新增 `runs.cancel`（IPC 与
+  `POST /api/v1/runs.cancel` 同形状、写命令要 token）。默认协作式：登记进程内取消标记，
+  执行循环在每个动作开始前检查，命中即不再开始后续动作、当前动作跑完，终态 `stopped`，
+  账本记 `run.cancel_requested`（登记）与 `run.cancelled`（终态）；重复取消幂等，已终态
+  run 直接回当前状态。`force:true` 第二档走 `record_run_outcome_unknown`（状态保持运行态，
+  交 RunRecovery 复核），账本记 `run.cancel_forced`，回执明写「相位副作用未知」。
+  取消标记是进程内状态，不新增库列/表；重启后由 `resume_interrupted` 的恢复裁决收口。
 - **workflow 写命令与热重载（M9.2-WP2 #709）**：新增 `workflows.create/update/delete/enable`
   四写命令（IPC 与 `POST /api/v1/workflows.*` 同形状、写命令要 token），共用「parse/validate
   → 同目录 tmp+fsync → rename → 全量对账」管线：非法内容不落盘、重名与 `if_revision` 不匹配

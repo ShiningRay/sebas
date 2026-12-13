@@ -3,6 +3,7 @@ require "./result"
 require "./sessions"
 require "./workflows"
 require "./workflow_writer"
+require "./run_cancel_writer"
 require "../ipc/metrics_registry"
 require "../../agents/agent_admin"
 require "../../orchestration/approvals/approvals"
@@ -27,6 +28,7 @@ module Sebas
           approvals.approve approvals.deny
           fork join
           workflows.create workflows.update workflows.delete workflows.enable
+          runs.cancel
         ]
 
         # 命令表：缺省可见性判定与「未知命令」同源，避免两个传输对同一命令
@@ -40,6 +42,7 @@ module Sebas
           llm.metrics.snapshot
           workflows.list
           workflows.create workflows.update workflows.delete workflows.enable
+          runs.cancel
         ]
 
         getter store : ::Sebas::Platform::Store::Store
@@ -61,6 +64,8 @@ module Sebas
         setter workflow_ids_getter : (-> Array(String))?
         # workflow 写命令实现（M9.2-WP2 #709）：网关注入（需要引擎/触发器/账本）。
         setter workflow_writer : ::Sebas::Admin::Service::WorkflowWriter?
+        # runs.cancel 实现（M9.2-WP3 #710）：网关注入（与引擎共享取消标记）。
+        setter run_cancel_writer : ::Sebas::Admin::Service::RunCancelWriter?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
                        @metrics : ::Sebas::Admin::IPC::MetricsRegistry = ::Sebas::Admin::IPC::MetricsRegistry.new)
@@ -95,6 +100,7 @@ module Sebas
           when "workflows.update"     then workflows_write("workflows.update", params)
           when "workflows.delete"     then workflows_write("workflows.delete", params)
           when "workflows.enable"     then workflows_write("workflows.enable", params)
+          when "runs.cancel"          then runs_cancel(params)
           end
         end
 
@@ -131,6 +137,20 @@ module Sebas
 
         # 只读视图（契约 §3.2）：workflows[] 的 revision 是文件 sha256，directory
         # 段把「目录里有但没装载」的文件连同 reason 一起还给运维。
+        # runs.cancel（M9.2-WP3 #710）：run_id 必填，force 缺省 false。
+        private def runs_cancel(params : Hash(String, JSON::Any)) : Result
+          writer = @run_cancel_writer
+          return Result.unavailable("runs.cancel not available: run cancel writer 未装配") unless writer
+
+          run_id = params["run_id"]?.try(&.as_s?)
+          return Result.invalid("run_id is required") if run_id.nil? || run_id.empty?
+
+          force = params["force"]?.try(&.as_bool?) || false
+          writer.cancel(run_id, force)
+        rescue ex : JSON::ParseException
+          Result.invalid("runs.cancel: invalid params (#{ex.message})")
+        end
+
         private def workflows_list : Result
           agent_ids = ::Sebas::Platform::Config::CURRENT.get.agents.keys
           Workflows.list(@data_dir, agent_ids, @workflow_ids_getter.try(&.call))

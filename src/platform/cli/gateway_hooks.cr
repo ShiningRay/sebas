@@ -54,6 +54,7 @@ module Sebas
         private def wire_workflows_list : Nil
           @ipc.commands.workflow_ids_getter = -> { @engine.workflows.keys }
           wire_workflow_writer
+          wire_run_cancel
         end
 
         # workflow 写命令装配（M9.2-WP2 #709）：全量重载器 + 四写命令共用一份
@@ -71,6 +72,16 @@ module Sebas
             ->(task_id : String, event : String, payload : String) { ledger.append(task_id, event, payload) }
           )
           @ipc.commands.workflow_writer = writer
+        end
+
+        # runs.cancel 装配（M9.2-WP3 #710）：与引擎共享同一份取消标记实例，
+        # 命令登记后由执行循环在动作边界消费；账本复用配置面同一入口。
+        private def wire_run_cancel : Nil
+          ledger = Orchestration::Ledger.new(@store)
+          @ipc.commands.run_cancel_writer = ::Sebas::Admin::Service::RunCancelWriter.new(
+            @store, @engine.cancellations,
+            ->(task_id : String, event : String, payload : String) { ledger.append(task_id, event, payload) }
+          )
         end
 
         # HTTP hook_handler 接线（gateway 构造调用）：回执转 (code, body)
