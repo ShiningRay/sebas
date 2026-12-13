@@ -62,6 +62,7 @@ module Sebas
           wire_skills_view
           wire_providers_view
           wire_providers_writer
+          wire_plugins_view
         end
 
         # providers.list / providers.get 装配（M9.4-WP1 #720）：配置真相源取
@@ -70,6 +71,14 @@ module Sebas
         private def wire_providers_view : Nil
           @ipc.commands.providers_view = ::Sebas::Admin::Service::ProvidersView.new(
             -> { ::Sebas::Platform::Config::CURRENT.get.providers }, @vault)
+        end
+
+        # plugins.list / get / validate 装配（M9.7-WP1 #743）：服务实例按 gateway
+        # data_dir 装配（plugins/registry.json 的根）。只装配只读视图；写命令
+        # 由后续工作包注入，未注入时回 501。
+        private def wire_plugins_view : Nil
+          @ipc.commands.plugins_view = ::Sebas::Admin::Service::PluginsView.new(
+            ::Sebas::Plugins::PluginService.new(@ipc.commands.data_dir))
         end
 
         # providers.create / update / delete 装配（M9.4-WP2 #721）：与运行中的
