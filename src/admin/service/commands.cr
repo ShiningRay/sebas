@@ -7,6 +7,7 @@ require "./run_cancel_writer"
 require "./tools_view"
 require "./skills_view"
 require "./providers_view"
+require "./providers_writer"
 require "../ipc/metrics_registry"
 require "../../agents/agent_admin"
 require "../../orchestration/approvals/approvals"
@@ -32,6 +33,7 @@ module Sebas
           fork join
           workflows.create workflows.update workflows.delete workflows.enable
           runs.cancel runs.replay
+          providers.create providers.update providers.delete
         ]
 
         # 命令表：缺省可见性判定与「未知命令」同源，避免两个传输对同一命令
@@ -47,6 +49,7 @@ module Sebas
           tools.list
           skills.list skills.view
           providers.list providers.get
+          providers.create providers.update providers.delete
           workflows.create workflows.update workflows.delete workflows.enable
           runs.cancel runs.replay
         ]
@@ -81,6 +84,9 @@ module Sebas
         # providers.list / providers.get 只读视图（M9.4-WP1 #720）：网关注入
         # （配置真相源 + vault 密钥状态）。
         setter providers_view : ::Sebas::Admin::Service::ProvidersView?
+        # providers.create / update / delete 写管线（M9.4-WP2 #721）：网关注入
+        # （config 路径 + 热重载 + vault 清理）。
+        setter providers_writer : ::Sebas::Admin::Service::ProvidersWriter?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
                        @metrics : ::Sebas::Admin::IPC::MetricsRegistry = ::Sebas::Admin::IPC::MetricsRegistry.new)
@@ -122,6 +128,9 @@ module Sebas
           when "skills.view"          then skills_view_read(params)
           when "providers.list"       then providers_list(params)
           when "providers.get"        then providers_get(params)
+          when "providers.create"     then providers_write("providers.create", params)
+          when "providers.update"     then providers_write("providers.update", params)
+          when "providers.delete"     then providers_write("providers.delete", params)
           end
         end
 
@@ -150,6 +159,22 @@ module Sebas
         end
 
         # ---- providers ----
+
+        # 写命令分派（契约 §3–§6）：未注入实现时 501；入参校验在 writer 内单点。
+        private def providers_write(command : String, params : Hash(String, JSON::Any)) : Result
+          writer = @providers_writer
+          return Result.unavailable("provider write commands not wired") if writer.nil?
+          case command
+          when "providers.create" then writer.create(JSON::Any.new(params))
+          when "providers.update" then writer.update(JSON::Any.new(params))
+          when "providers.delete"
+            name = params["name"]?.try(&.as_s?)
+            return Result.invalid("name is required") if name.nil? || name.strip.empty?
+            writer.delete(name.strip)
+          else
+            Result.invalid("unknown provider command: #{command}")
+          end
+        end
 
         # 只读视图（契约 provider-admin.md §3）：未注入时 501；密钥只回状态。
         private def providers_list(params : Hash(String, JSON::Any)) : Result

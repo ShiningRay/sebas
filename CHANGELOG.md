@@ -7,6 +7,15 @@
 
 ### Added
 
+- **厂商写命令 `providers.create` / `providers.update` / `providers.delete`（M9.4-WP2 #721）**：
+  三条 token 写命令（IPC 与 `POST /api/v1/providers.{create,update,delete}` 同语义）。写管线为
+  「入参校验 → `Providers.resolve` 预检 → `YAML::Any` 合并 `providers.<name>` 段 →
+  `reload_from_content` 先验后换 → tmp+fsync+rename 原子写回」，预检或重载失败整体拒绝且不落盘，
+  写盘失败回滚配置引用并回 `internal`。`delete` 被 `agents`（provider/provider_ref/fallbacks）
+  引用时 409 `conflict` 并回 `referenced_by:[{agent,field}]`。回执
+  `{name,applied,restart_required,degraded,warnings}`；`api_key` 只写 vault（vault 失败仅 warnings，
+  明文不落 YAML、不回显、不进日志）。
+
 - **厂商管理视图 `providers.list` / `providers.get`（M9.4-WP1 #720）**：新增两条只读命令
   （IPC 与 `GET /api/v1/providers.list`、`GET /api/v1/providers.get` 同形状、匿名可读）。返回
   `{name, protocol, base_url, base_url_source, allow_insecure_http, api_key:{status}}`：

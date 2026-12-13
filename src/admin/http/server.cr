@@ -197,6 +197,9 @@ module Sebas
           {"POST", "/api/v1/workflows.enable"}    => "workflows.enable",
           {"POST", "/api/v1/runs.cancel"}         => "runs.cancel",
           {"POST", "/api/v1/runs.replay"}         => "runs.replay",
+          {"POST", "/api/v1/providers.create"}    => "providers.create",
+          {"POST", "/api/v1/providers.update"}    => "providers.update",
+          {"POST", "/api/v1/providers.delete"}    => "providers.delete",
         }
 
         # 按命令的认证要求分流：authenticated=false 只处理读命令，=true 只处理写命令。
