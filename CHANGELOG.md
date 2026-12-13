@@ -7,6 +7,13 @@
 
 ### Added
 
+- **厂商管理视图 `providers.list` / `providers.get`（M9.4-WP1 #720）**：新增两条只读命令
+  （IPC 与 `GET /api/v1/providers.list`、`GET /api/v1/providers.get` 同形状、匿名可读）。返回
+  `{name, protocol, base_url, base_url_source, allow_insecure_http, api_key:{status}}`：
+  `base_url_source` 区分 `config`（显式配置）与 `spec_table`（缺省回退规格表，如 `deepseek`），
+  `api_key.status` 只看 vault 有无（`configured|missing`），**任何字段都不回显密钥值**；
+  未知 name 404 `not_found`。未装配时 501。
+
 - **技能库管理视图 `skills.list` / `skills.view`（M9.3-WP3 #716）**：新增两条只读命令
   （IPC 与 `GET /api/v1/skills.list`、`GET /api/v1/skills.view` 同形状、匿名可读、不受
   `tools.allow` 裁剪）。`skills.list` 返回 `{skills:[{name,description,role,path,locked,
