@@ -203,8 +203,15 @@ module Sebas
           end
         end
 
-        private def hook_session_key(name : String) : String
-          "agent:main:hooks:webhook:#{name}"
+        # hook 会话键（M9.6-WP3 #738，契约 §5–§6）：五段形状
+        # `agent:<owner>:hooks:webhook:<name>` 不变，agent 段按 workflow 配置
+        # 派生，缺省主账号。纯函数便于 spec 直接断言。
+        def self.hook_session_key(name : String, agent : String? = nil) : String
+          "agent:#{agent.presence || "main"}:hooks:webhook:#{name}"
+        end
+
+        private def hook_session_key(name : String, agent : String? = nil) : String
+          GatewayHooks.hook_session_key(name, agent)
         end
 
         # /hooks/<name> 提交（任务书范围①③）：查 workflow（未知 fail-closed
@@ -216,8 +223,8 @@ module Sebas
           return HookReceipt.new(404, %({"error": "unknown hook"})) unless @triggers.webhook?(name)
           key = idempotency_key.try(&.strip).presence || "recv-#{::Random::Secure.hex(8)}"
           event_id = "webhook:#{name}:#{key}"
-          session_key = hook_session_key(name)
           workflow = hook_workflow(name)
+          session_key = hook_session_key(name, workflow.try(&.agent))
           snapshot = Sessions::Scheduling::Policy.resolve_workflow(workflow.try(&.batch))
           envelope = Sessions::Scheduling::InputEnvelope.new(
             event_id, session_key, "webhook", "hooks", 0, ::Time.utc.to_rfc3339, nil,

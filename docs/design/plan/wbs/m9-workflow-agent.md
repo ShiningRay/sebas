@@ -90,6 +90,18 @@ WP1 ─> WP2 ─> WP3 ─> WP4 ─> WP5
   kind=webhook 查询仍命中。
 - **估时**：1.5–2 pd。
 
+**交付记录（2026-12-14，#738）**：
+
+- `GatewayHooks.hook_session_key(name, agent : String? = nil)`：纯函数，agent 段 =
+  `agent.presence || "main"`，五段形状 `agent:<owner>:hooks:webhook:<name>` 不变。
+- `handle_hook_submission` 先取 `hook_workflow(name)`，再按 `workflow.agent` 派生会话键；
+  `run_hooks_batch` 的 channel 段判定（`split(":", 5)[4]`）不受影响。
+- `spec/platform/cli/hook_session_key_spec.cr` 3 例：缺省 `main`、写 `agent: scribe`、
+  空串视同缺省且五段形状不变；`hooks_e2e_spec` 3 例回归通过（既有 e2e 无会话键断言，
+  运行期键由本轮新单测覆盖）。
+- 验证：ameba 677 files 0 issues；`crystal tool format --check` 通过；全仓 `crystal spec`
+  仅既有 `spec/tools/command_runner_spec.cr:68`（Windows 环境既有失败）1 例；release 构建通过。
+
 ## M9.6-WP4 cron / event / account 端到端
 
 - **目标**：`cron_loop` 不传 `ctx_session` 由 Engine 派生；`bus_loop` 的 event/account 触发同样生效；
