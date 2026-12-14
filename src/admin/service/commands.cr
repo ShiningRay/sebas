@@ -96,6 +96,9 @@ module Sebas
         # models.list / models.refresh（M9.5-WP2 #727）：网关注入（provider 配置 +
         # vault 密钥 + 进程内缓存；refresh 恒拉取）。
         setter models_view : ::Sebas::Admin::Service::ModelsView?
+        # agents.create / update 的模型软校验（M9.5-WP3 #728）：网关注入
+        # 「provider → 缓存中的模型 id 列表（未命中回 nil）」；只读缓存，不拉取。
+        setter model_catalog : (String -> Array(String)?)?
         # plugins.list / get / validate 只读视图（M9.7-WP1 #743）：网关注入
         # （data_dir 装配的 PluginService；validate 读本地目录不写盘）。
         setter plugins_view : ::Sebas::Admin::Service::PluginsView?
@@ -390,7 +393,7 @@ module Sebas
               "agent_id" => JSON::Any.new(receipt["agent_id"].as_s),
               "template" => JSON::Any.new(receipt["template"].as_s),
             }))
-            Result.ok(receipt)
+            Result.ok(with_model_warnings(receipt))
           rescue ex : ::Sebas::Agents::AgentAdminError
             Result.invalid(ex.message.to_s)
           rescue ex : ArgumentError
@@ -414,12 +417,40 @@ module Sebas
               "agent_id" => JSON::Any.new(receipt["agent_id"].as_s),
               "changed"  => receipt["changed"],
             }))
-            Result.ok(receipt)
+            Result.ok(with_model_warnings(receipt))
           rescue ex : ::Sebas::Agents::AgentAdminError
             Result.invalid(ex.message.to_s)
           rescue ex : ArgumentError
             Result.invalid(ex.message.to_s)
           end
+        end
+
+        # agents.create / update 软校验（models-admin.md §6）：写成功后只读缓存，
+        # 缓存命中且 model 不在清单中 → 回执加 warnings；未命中/不可解析不警告、
+        # 不拉取、不阻断（model 仍是自由字符串）。
+        private def with_model_warnings(receipt : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
+          catalog = @model_catalog
+          return receipt unless catalog
+          agent_id = receipt["agent_id"]?.try(&.as_s?) || return receipt
+          cfg = ::Sebas::Platform::Config::CURRENT.get.agents[agent_id]?
+          return receipt unless cfg
+          model = cfg.model
+          return receipt if model.empty?
+          provider = cfg.provider || cfg.provider_ref || provider_prefix(model)
+          return receipt unless provider
+          ids = catalog.call(provider)
+          return receipt unless ids
+          return receipt if ids.includes?(model)
+          receipt.merge({"warnings" => JSON::Any.new(
+            ["model '#{model}' not found in #{provider} model list"].map { |text| JSON::Any.new(text) }
+          )})
+        end
+
+        # `provider/model` 旧写法的前缀推断（#214 之后 provider 字段优先）。
+        private def provider_prefix(model : String) : String?
+          index = model.index('/')
+          return unless index && index > 0
+          model[0, index]
         end
 
         # ---- approvals ----

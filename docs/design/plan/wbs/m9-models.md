@@ -98,6 +98,26 @@
   `crystal spec`、`make lint`、`make release` 全绿。
 - **估时**：1–1.5 pd。
 
+**交付记录（2026-12-14，#728）**：
+
+- `ModelsView#cached_model_ids(provider)`：缓存命中且端点可解析时回模型 id 列表，
+  未命中/不可解析回 `nil`——只读缓存，不触发拉取（契约 §6「不拉取、不阻断」）。
+- `Commands` 增 `model_catalog : (String -> Array(String)?)?` setter 与
+  `with_model_warnings(receipt)`：`agents.create` / `agents.update` 写成功后读
+  `Config::CURRENT` 的 provider/model，缓存命中且 model 不在清单 →
+  回执加 `warnings: ["model '<x>' not found in <provider> model list"]`；未命中、
+  未注入、provider 不可解析均不加警告。provider 取值顺序
+  `provider` → `provider_ref` → `model` 前缀（`provider/model` 旧写法）。
+- `GatewayHooks#wire_models_view` 装配同一缓存实例为 `model_catalog`（与
+  `models.list` 共用，无额外拉取）。
+- `spec/admin/agents_model_warning_spec.cr`：5 例——create 命中且缺模型带 warning
+  且配置写入、命中且存在无 warning、未命中不警告且回调仅调一次、未注入无
+  warnings 字段、update 改清单外 model 带 warning 且配置写入。
+- 验证：该 spec 5 例绿；`spec/admin/models_view_spec.cr` 10 例绿；
+  `spec/agents/agent_admin_spec.cr` 15 例绿；ameba 675 files 0 issues；
+  format 通过；全仓 spec 与 `--release` 见门禁日志（除既有
+  `spec/tools/command_runner_spec.cr:68` Windows 失败外 0 failures）。
+
 ## M9.5-WP4 spec §9.2 契约行与文档回写
 
 - **目标**：§9.2 增「模型」行，契约正文与实现载荷对齐。
