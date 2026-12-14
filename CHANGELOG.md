@@ -7,6 +7,9 @@
 
 ### Added
 
+- **工作流 agent 字段与装载校验（M9.6-WP1 #736）**：`Workflow` 增可选 `agent`（尾部默认参，
+  六参构造兼容）；YAML 顶层 `agent` 键经 Parser 解析（空串视同缺省）；装载期 Validator 对
+  未配置 agent 记 `workflow.<id>.agent: unknown agent '<name>'` 整条拒绝，只校验存在性。
 - **agents 写路径的模型软校验（M9.5-WP3 #728）**：`agents.create` / `agents.update`
   写成功后只读模型缓存；缓存命中且 `model` 不在清单中 → 回执加
   `warnings: ["model '<x>' not found in <provider> model list"]`，配置照常写入。
