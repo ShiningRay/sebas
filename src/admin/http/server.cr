@@ -191,6 +191,8 @@ module Sebas
           {"GET", "/api/v1/skills.view"}           => "skills.view",
           {"GET", "/api/v1/providers.list"}        => "providers.list",
           {"GET", "/api/v1/providers.get"}         => "providers.get",
+          {"POST", "/api/v1/models.list"}          => "models.list",
+          {"POST", "/api/v1/models.refresh"}       => "models.refresh",
           {"GET", "/api/v1/plugins.list"}          => "plugins.list",
           {"GET", "/api/v1/plugins.get"}           => "plugins.get",
           {"POST", "/api/v1/workflows.create"}     => "workflows.create",

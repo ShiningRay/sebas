@@ -70,6 +70,24 @@
   无 token 401；IPC/HTTP 形状一致。
 - **估时**：2–3 pd。
 
+**交付记录（2026-12-14，#727）**：
+
+- `src/providers/models.cr` 增 `Models::Cache`：进程内每 provider 一条 `{models, fetched_at, base_url}`，
+  TTL 固定 600s；命中要求 provider + base_url 一致且未过期（换端点即失效）；`reset` 供测试清空。
+- `src/admin/service/models_view.cr`：`models.list` / `models.refresh`。
+  - `list` 命中缓存回 `cached:true`；未命中拉取并写缓存（`cached:false`）。
+  - `refresh` 恒拉取，成功才覆盖；失败保留旧缓存。
+  - 载荷 `{provider, base_url, fetched_at, cached, models:[{id, owned_by?}]}`；provider 不存在 →
+    `not_found` 404 且不出站；401/403 → `unauthorized` 401；其余上游失败 → `unreachable` 502。
+- 接线：`Commands` 两命令（token 认证，AUTH_REQUIRED）+ `models_view` setter；HTTP
+  `POST /api/v1/models.list|models.refresh`；`GatewayHooks#wire_models_view` 按 `Config::CURRENT`
+  配置快照 + 同一 vault 装配，缓存实例随网关进程存活。
+- `spec/admin/models_view_spec.cr`：10 例——未命中拉取后命中不重复请求、refresh 覆盖、端点变更失效、
+  not_found/unauthorized/unreachable、空 provider 400、未注入 501、缓存 TTL 与 reset。
+- 验证：该 spec 10 例绿；`spec/providers/models_spec.cr` 12 例绿；全仓 `crystal spec` 除既有
+  `spec/tools/command_runner_spec.cr:68`（Windows 环境既有失败，`main` 复现）外 0 failures；
+  ameba 674 files 0 issues；`crystal tool format --check` 通过；`--release` 构建通过。
+
 ## M9.5-WP3 agents.create / update 软校验
 
 - **目标**：写成功后只读缓存检查 model 是否在清单；缺失加 `warnings`，不拒绝；未命中不拉取。

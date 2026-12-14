@@ -87,6 +87,46 @@ module Sebas
       rescue JSON::ParseException
         Failure.new("unreachable", "models response is not valid JSON")
       end
+
+      # 进程内缓存（契约 models-admin.md §5）：每 provider 一条，TTL 固定 600s；
+      # 键含 base_url——配置热更新换端点后旧缓存按未命中处理（不跨端点复用）。
+      # 不落 SQLite：远端易失事实，落库引入同步与失效问题。
+      class Cache
+        TTL = 600.seconds
+
+        record Entry, models : Array(Models::Entry), fetched_at : Time, base_url : String do
+          def fresh?(now : Time = Time.utc) : Bool
+            now - fetched_at < TTL
+          end
+        end
+
+        def initialize
+          @mutex = Mutex.new
+          @entries = {} of String => Entry
+        end
+
+        # 命中条件：同 provider、base_url 一致、未过期；任一不满足按未命中。
+        def lookup(provider : String, base_url : String, now : Time = Time.utc) : Entry?
+          @mutex.synchronize do
+            entry = @entries[provider]?
+            next if entry.nil?
+            next unless entry.base_url == base_url
+            next unless entry.fresh?(now)
+            entry
+          end
+        end
+
+        def store(provider : String, base_url : String,
+                  models : Array(Models::Entry), now : Time = Time.utc) : Entry
+          entry = Entry.new(models, now, base_url)
+          @mutex.synchronize { @entries[provider] = entry }
+          entry
+        end
+
+        def reset : Nil
+          @mutex.synchronize { @entries.clear }
+        end
+      end
     end
   end
 end
