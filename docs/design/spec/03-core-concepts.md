@@ -116,7 +116,11 @@ bindings:                            # Binding：路由表（数组，most-speci
   - { channel: wecom, account: company-a, peer: "*", agent: main }
   - { channel: lark,  account: "*",       peer: "oc_review_group", agent: work }
 
-workflows: [ /* 编排定义，见 §7.6 */ ]
+workflows:                          # 编排定义，见 §7.6
+  - id: digest-daily
+    agent: scribe                   # 可选执行身份；缺省 main，工具面按该 agent 的 tools.allow（§7.6）
+    trigger: { type: cron, schedule: "0 9 * * *" }
+    actions: [ /* 动作序列，见 §7.6 */ ]
 
 plugins:                             # 插件面（M3-WP4，§12；缺省关闭）
   dir: plugins                       # 开发/源码布局目录；未配置 = 不扫描不注册

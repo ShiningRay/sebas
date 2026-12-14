@@ -133,3 +133,11 @@ WP1 ─> WP2 ─> WP3 ─> WP4 ─> WP5
 - **非目标**：其他章节；行号锚（docs 门禁拦截）。
 - **验收**：`check_docs` FAIL=0；`verify docs` 改动文件 0 blocker；字段与实现一致。
 - **估时**：0.5–1 pd。
+- **交付记录（2026-12-14）**：`docs/design/spec/07-orchestration.md` §7.6 增 workflow 字段表
+  （含 `agent` 行与 `batch` 行）、执行身份派生规则段（单点 `Engine#ctx_session_for`、四路径、
+  hook 键五段、未知 agent 装载拒绝、工具面按 `tools.allow` 裁剪不扩权），`weekly-report`
+  示例补 `agent: scribe`；`docs/design/spec/03-core-concepts.md` §3.4 配置树把
+  `workflows: [ /* ... */ ]` 展开为带 `agent` 的示例并注明裁剪关系。数字复核：M9.6 五包
+  合计 7.5–11.5 pd，M9 期表为 34 包 / 68.5–101 pd（M9.7 入排后口径），WBS 与期表一致；
+  文档不写行号锚。门禁：`ruby tools/check_docs.rb` FAIL 0（WARN 58 既有存档）、
+  `ruby tools/tests/verify/run.rb docs` 与 `anchors` 退出码 0。
