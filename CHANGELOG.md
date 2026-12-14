@@ -7,6 +7,9 @@
 
 ### Added
 
+- **spec 回写 workflow.agent（M9.6-WP5 #740）**：`07-orchestration.md` §7.6 增 workflow
+  字段表与执行身份派生规则（四路径、hook 键五段、未知 agent 装载拒绝、工具面按 `tools.allow`
+  裁剪）；`03-core-concepts.md` §3.4 配置树补带 `agent` 的 workflows 示例。
 - **cron / event / account 触发路径的归属会话（M9.6-WP4 #739）**：`TriggerManager` 的
   `cron_loop` 与 `bus_loop` 的 event / account 分支都显式传
   `ctx_session: @engine.ctx_session_for(workflow)`，四条触发路径（webhook / cron / event /

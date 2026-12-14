@@ -55,7 +55,28 @@ TriggerEvent ──→ [条件求值] ──→ [动作序列执行（持久 Tas
 - **hardline blocklist**（不可 override 的地板）：`rm -rf /` 及变体、fork bomb、mkfs 活动根、Windows `Format-Volume`/`rd /s /q C:\`、`Restart/Stop-Computer` 等——在一切模式之上仍拒绝。
 - 审批通道：管理面（TUI/HTTP）+ 绑定的消息渠道（审批卡）双通道；**看不全的命令只给 Deny 选项**（Hermes 细节级借鉴：绝不让人批准被截断的命令）。
 
-### 7.6 DSL 示例（YAML）
+### 7.6 Workflow 字段、执行身份与 DSL 示例（YAML）
+
+**workflow 字段**：
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `id` | 是 | 唯一标识；错误定位用 `workflow.<id>` |
+| `description` | 否 | 人类可读说明 |
+| `enabled` | 否 | 缺省 `true`；`false` 时不装载触发器 |
+| `trigger` | 是 | 统一触发模型：`cron` / `webhook` / `event` / `account` |
+| `condition` | 否 | 声明式谓词（v1 不做图灵完备） |
+| `actions` | 是 | 工具调用序列（含内置工具） |
+| `batch` | 否 | 会话批处理策略（§5.5 会话输入调度） |
+| `agent` | 否 | 执行身份，缺省 `main`；见下方派生规则 |
+
+**执行身份 `agent`（M9.6 契约，实现 #737–#740）**：workflow 可选声明 `agent`，run 的 `ctx_session`
+由 `Engine#ctx_session_for` 单点派生——`agent:<owner>:engine:orchestration`，未声明落
+`agent:main:engine:orchestration`；cron / webhook / event / account 四条触发路径同派生，
+webhook 的 hook 会话键为 `agent:<owner>:hooks:webhook:<name>`（五段形状不变）。未知 agent
+在装载期由 `Validator` 整条拒绝（fail-closed），不静默落回 `main`；工具面按该 agent 自己的
+`agents.<id>.tools.allow` 裁剪，workflow 声明不扩权。契约见
+[workflow-exec-agent.md](../proposals/workflow-exec-agent.md)。
 
 ```yaml
 workflows:
@@ -88,6 +109,7 @@ workflows:
         args: { mailbox: work-outlook, label: processed }
 
   - id: weekly-report
+    agent: scribe                          # 执行身份（可选；缺省 main）——工具面按 scribe 的 allow 裁剪
     trigger:
       type: cron
       schedule: "0 9 * * 1-5"              # 工作日 9 点（cron 三态之表达式态，A10）
