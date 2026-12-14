@@ -90,7 +90,7 @@ module Sebas
       # 缺省用明确的服务端一次接收 ID——不宣称跨重试去重（原 SHA1+时间戳
       # 每次重试生成新 id，非幂等语义移除）
       def fire_webhook(name : String, payload : String, event_id : String? = nil,
-                       ctx_session : String = "agent:main:engine:orchestration") : Bool
+                       ctx_session : String? = nil) : Bool
         wf_id = nil
         @mutex.synchronize do
           next unless @webhook_names.includes?(name)
@@ -98,6 +98,8 @@ module Sebas
         end
         return false unless wf_id
         final_event = event_id || "webhook:#{name}:recv-#{::Random::Secure.hex(8)}"
+        # 显式会话（hook 路径已按 workflow.agent 派生）优先，缺省由 Engine 派生
+        # （M9.6-WP4 #739，契约 §8 不变量 3–4）
         @engine.start(@engine.workflows[wf_id], final_event, ctx_session: ctx_session) != nil
       end
 
@@ -139,7 +141,8 @@ module Sebas
               next unless workflow.trigger.type == "cron"
               event_id = "cron:#{wf_id}:#{slot_unix_ms(occurrence.slot)}"
               Log.info { "cron fired: #{wf_id} (slot #{occurrence.slot})" }
-              @engine.start(workflow, event_id)
+              # 显式传派生值（同一 Engine 单点，不复制会话串）——M9.6-WP4 #739
+              @engine.start(workflow, event_id, ctx_session: @engine.ctx_session_for(workflow))
               # 消费面持久接收已完成（engine intent 幂等兜底重复投递）：
               # occurrence 收口 done——崩溃在收口前由租约过期回收重投（#348 review）
               @engine.store.transition_occurrence!(occurrence.id, "claimed", "done")
@@ -170,13 +173,13 @@ module Sebas
             @engine.workflows.each_value do |workflow|
               next unless workflow.trigger.type == "event"
               next unless match_event(workflow.trigger.source, event.channel_type, "message.received")
-              @engine.start(workflow, event.event_id)
+              @engine.start(workflow, event.event_id, ctx_session: @engine.ctx_session_for(workflow))
             end
           when ::Sebas::Platform::Bus::AccountEvent
             @engine.workflows.each_value do |workflow|
               next unless workflow.trigger.type == "account"
               next unless workflow.trigger.source == event.kind || workflow.trigger.source == "*"
-              @engine.start(workflow, event.event_id)
+              @engine.start(workflow, event.event_id, ctx_session: @engine.ctx_session_for(workflow))
             end
           end
         end

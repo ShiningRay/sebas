@@ -112,6 +112,18 @@ WP1 ─> WP2 ─> WP3 ─> WP4 ─> WP5
 - **验收**：cron / event / account 三路径各一条 spec 断言 `ctx_session` agent 段；
   非法 agent 的 workflow 不产生 run。
 - **估时**：2–3 pd。
+- **交付记录（2026-12-14）**：`triggers.cr` 的 `cron_loop` 与 `bus_loop` 的 event / account
+  两个 case 均显式传 `ctx_session: @engine.ctx_session_for(workflow)`——显式传参而非依赖
+  Engine 默认派生，避免日后新增触发路径漏派生；webhook 路径沿用 WP3 的
+  `fire_webhook(..., ctx_session:)`。新增 `spec/orchestration/triggers_ctx_session_spec.cr`
+  4 例：webhook 直接断言 run payload 的 `session`；event / account 经真实 `Bus` +
+  `manager.start` 异步跑起来后轮询 `store.task_payload`；cron 用 `register_cron` 把起始时间
+  拨到 1 分钟前，按分钟对齐 slot 生成 run id 轮询；第 4 例断言非法 agent 由
+  `DSL::Validator.validate` 拒绝（`unknown agent 'ghost'`）。踩坑：`DSL::Trigger` 字段顺序是
+  `(type, schedule, source)`，spec 里按 `(type, source, schedule)` 传会静默不匹配、run 永不产生。
+  验证：`crystal spec spec/orchestration/triggers_spec.cr spec/orchestration/triggers_ctx_session_spec.cr`
+  9 例 0 失败；ameba 678 files 0 issues；`crystal tool format --check` 通过；
+  `ruby tools/check_docs.rb` FAIL 0（WARN 58 为既有存档）。
 
 ## M9.6-WP5 spec §7 与文档回写
 

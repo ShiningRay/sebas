@@ -7,6 +7,11 @@
 
 ### Added
 
+- **cron / event / account 触发路径的归属会话（M9.6-WP4 #739）**：`TriggerManager` 的
+  `cron_loop` 与 `bus_loop` 的 event / account 分支都显式传
+  `ctx_session: @engine.ctx_session_for(workflow)`，四条触发路径（webhook / cron / event /
+  account）的 run 会话派生闭合；新增 `spec/orchestration/triggers_ctx_session_spec.cr`
+  四例端到端断言 payload `session` 的 agent 段。
 - **webhook hook 会话键按 workflow 派生（M9.6-WP3 #738）**：`hook_session_key(name, agent)`
   的 agent 段取 `workflow.agent`（缺省 `main`），五段形状
   `agent:<owner>:hooks:webhook:<name>` 不变；未知 agent 仍由装载期 Validator 整条拒绝。
