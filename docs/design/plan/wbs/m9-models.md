@@ -127,3 +127,10 @@
 - **非目标**：其他管理面命令的契约行；行号锚（docs 门禁拦截）。
 - **验收**：`check_docs` FAIL=0；`verify docs` 改动文件 0 blocker；spec 字段与实现载荷一一对应。
 - **估时**：0.5–1 pd。
+
+**交付记录（2026-12-14，#729）**：
+
+- `docs/design/spec/09-admin-protocol.md` §9.2 增「模型」行（紧邻厂商域，token 认证、600s 进程内缓存、
+  显式错误码、agents 软校验 warning），字段与契约 §3 载荷一一对应。
+- `docs/design/proposals/models-admin.md` §11 补四包落地记录与 PR/commit 指针。
+- 本 WBS 与提案交叉引用无死链；`check_docs.rb` FAIL 0、`verify docs` 0 blocker。

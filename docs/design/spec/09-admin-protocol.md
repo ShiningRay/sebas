@@ -40,6 +40,7 @@
 | 进程（M8.5，#511） | `processes.list {state?, limit?}`（运行中登记 + 最近 50 条已结束）；`processes.terminate {process_id, unattended?}`（受控终止，L3 审批）。两条都**必须带 token**——本域是写/代理域的首个读也认证例外，理由见下方「进程域」 |
 | 会话归档事件（M6.7，[fork-join-lifecycle.md](../proposals/fork-join-lifecycle.md) §6） | `event.session.archived`：载荷 `{session_key, kind, fork_id, archived_path, reason}`，`reason ∈ joined / manual / dormant_expired`；Join 事务提交后与 `archive` 出口发出，GC 完成后再发一次（带新 `archived_path`） |
 | 厂商 | `providers.list / get / create / update / delete`；`providers.rotate-key`（密钥只写 vault，命令永不回显值），契约见 [provider-admin.md](../proposals/provider-admin.md) |
+| 模型（M9.5，[models-admin.md](../proposals/models-admin.md)） | `models.list {provider}` / `models.refresh {provider}`（两条均 token 认证，IPC/HTTP 同形）：进程内缓存 600s、键含 `provider` + `base_url`；载荷 `{provider, base_url, fetched_at, cached, models:[{id, owned_by?}]}`；`refresh` 恒拉取、成功才覆盖；失败显式 `not_found` / `unauthorized` / `unsupported` / `unreachable`，不以空清单冒充；`agents.create` / `agents.update` 写成功后按缓存做软校验，缺失模型回 `warnings` 不阻断（同提案 §6） |
 | 配置 | `config.reload`（触发 §11.2 先验后换管线，返回接受/拒绝与原因）；`config.status`（当前配置摘要哈希、最近 reload 结果、restart 类待生效项） |
 | TUI 对话（M6.5，[tui-conversational-console.md](../proposals/tui-conversational-console.md)） | `tui.input {client_submission_id, session_key, peer, content}`（认证写命令；固定会话并持久去重）；`tui.submissions.get {peer, client_submission_id}`（找回提交状态）；`tui.admission {event_id, client_submission_id, session_key, status, reason}`（最终接受/拒绝）；`tui.output`、`transcript.appended`（持久 cursor 对账）；`approval.requested/decided`（提示，权威状态走 `approvals.pending`） |
 
