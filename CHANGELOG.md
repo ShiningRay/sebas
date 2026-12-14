@@ -7,6 +7,10 @@
 
 ### Added
 
+- **workflow run 的归属会话单点派生（M9.6-WP2 #737）**：`Engine#ctx_session_for` 按
+  `workflow.agent` 派生 `<agent>:engine:orchestration`，未配置落 `main`；`start` /
+  `run_sync` 的 `ctx_session` 改为可选，显式传参（恢复/重放/批量）优先于配置，
+  `spawn_run` / `resume_interrupted` 继续读 payload 的 `session`。
 - **工作流 agent 字段与装载校验（M9.6-WP1 #736）**：`Workflow` 增可选 `agent`（尾部默认参，
   六参构造兼容）；YAML 顶层 `agent` 键经 Parser 解析（空串视同缺省）；装载期 Validator 对
   未配置 agent 记 `workflow.<id>.agent: unknown agent '<name>'` 整条拒绝，只校验存在性。

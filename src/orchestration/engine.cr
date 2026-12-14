@@ -42,11 +42,25 @@ module Sebas
                      @cancellations : RunCancellations = RunCancellations.new)
       end
 
+      # run 归属会话的缺省值（M9.6-WP2 #737，契约 §6）：未配置 agent 的
+      # workflow 继续落主账号会话。
+      DEFAULT_CTX_SESSION = "agent:main:engine:orchestration"
+
+      # run 的归属会话唯一派生点（M9.6-WP2 #737，契约 §6）：配置了 agent
+      # 的 workflow 落 `<agent>:engine:orchestration`，否则走主账号；显式
+      # 传参（恢复/重放/批量）优先于配置——再看 start/run_sync 的参数处理。
+      def ctx_session_for(workflow : DSL::Workflow) : String
+        agent = workflow.agent
+        return DEFAULT_CTX_SESSION if agent.nil? || agent.empty?
+        "agent:#{agent}:engine:orchestration"
+      end
+
       # 启动一次 workflow run：意图先落库（效应三明治第①步）→ 逐动作执行（第②步）→ 结果落库（第③步）
       # 返回 run task id。幂等：同 trigger_event_id 二次启动不重跑。
       def start(workflow : DSL::Workflow, trigger_event_id : String,
                 batch_id : String? = nil, batch_event_ids : Array(String)? = nil,
-                ctx_session : String = "agent:main:engine:orchestration") : String?
+                ctx_session : String? = nil) : String?
+        session = ctx_session || ctx_session_for(workflow)
         run_id = "run:#{workflow.id}:#{trigger_event_id}"
         return unless @store.record_intent(run_id, "workflow_run", workflow.id)
         @store.finish_intent(run_id, "dispatched")
@@ -54,9 +68,9 @@ module Sebas
         # batch→run→events 完整审计；ctx_session 持久化（hook 准入会话贯通
         # 执行上下文，恢复续跑同上下文——CodeRabbit bn4j）；逐事件保持精简
         payload = if batch_event_ids
-                    {workflow: workflow.id, batch_id: batch_id, event_ids: batch_event_ids, session: ctx_session}.to_json
+                    {workflow: workflow.id, batch_id: batch_id, event_ids: batch_event_ids, session: session}.to_json
                   else
-                    {workflow: workflow.id, session: ctx_session}.to_json
+                    {workflow: workflow.id, session: session}.to_json
                   end
         task = @store.create_task(run_id, "run", payload: payload)
         # task.start（M3-WP5，#17 §12.11）：持久 workflow 创建并落库后；
@@ -64,7 +78,7 @@ module Sebas
         hook_bus.observe("task.start", JSON.parse("{}"),
           JSON.parse(%({"run_id": #{run_id.to_json}, "workflow_id": #{workflow.id.to_json}})),
           idempotency_key: "task.start:#{run_id}")
-        spawn_run(task.id, workflow, trigger_event_id, ctx_session)
+        spawn_run(task.id, workflow, trigger_event_id, session)
         run_id
       end
 
@@ -96,7 +110,7 @@ module Sebas
 
       # 异步启动（gateway 口径）：spawn 逐动作执行
       private def spawn_run(run_id : String, workflow : DSL::Workflow, idempotency_scope : String,
-                            ctx_session : String = "agent:main:engine:orchestration") : Nil
+                            ctx_session : String) : Nil
         spawn(name: "sebas-run:#{run_id}") do
           execute_phases(run_id, workflow, ctx_session, idempotency_scope: idempotency_scope)
           @store.finish_intent(run_id, "done")
@@ -107,7 +121,8 @@ module Sebas
 
       # 同步执行（spec/测试口径）：逐动作推进，phase 尾 checkpoint
       def run_sync(workflow : DSL::Workflow, trigger_event_id : String,
-                   ctx_session : String = "agent:main:engine:orchestration") : Tools::ToolResult
+                   ctx_session : String? = nil) : Tools::ToolResult
+        session = ctx_session || ctx_session_for(workflow)
         run_id = "run:#{workflow.id}:#{trigger_event_id}"
         unless @store.record_intent(run_id, "workflow_run", workflow.id)
           return Tools::ToolResult.success("already dispatched (intent exists)")
@@ -117,7 +132,7 @@ module Sebas
         hook_bus.observe("task.start", JSON.parse("{}"),
           JSON.parse(%({"run_id": #{run_id.to_json}, "workflow_id": #{workflow.id.to_json}})),
           idempotency_key: "task.start:#{run_id}")
-        execute_phases(task.id, workflow, ctx_session, idempotency_scope: trigger_event_id)
+        execute_phases(task.id, workflow, session, idempotency_scope: trigger_event_id)
       end
 
       # 崩溃恢复（M5.1-WP4 Run 恢复层）：interrupted 的 run 先经恢复裁决再续跑——

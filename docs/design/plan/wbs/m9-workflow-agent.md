@@ -64,6 +64,21 @@ WP1 ─> WP2 ─> WP3 ─> WP4 ─> WP5
   `agent:scribe:engine:orchestration`；续跑读 payload 不重算；`fork` 的 `parent_agent_id` 随之。
 - **估时**：1.5–2.5 pd。
 
+**交付记录（2026-12-14，#737）**：
+
+- `Engine#ctx_session_for(workflow)`：`agent` 非空 → `agent:<agent>:engine:orchestration`，
+  否则 `DEFAULT_CTX_SESSION`（`agent:main:engine:orchestration`），唯一派生点。
+- `start` / `run_sync` 的 `ctx_session` 改 `String? = nil`，首行
+  `session = ctx_session || ctx_session_for(workflow)`；`spawn_run` 收已解析的会话串；
+  `replay` 与 `resume_interrupted` 继续读 payload 的 `session`（历史 run 语义不变）。
+- `spec/orchestration/engine_ctx_session_spec.cr` 3 例：缺省落 `agent:main:...`、写
+  `agent: scribe` 落 `agent:scribe:...`、显式 `ctx_session:` 覆盖配置（经执行上下文的
+  `ToolContext#session_key` 观测）。
+- 验证：该 spec + `engine_spec` + `run_replay_spec` 12 例全绿；全仓 `crystal spec` 除既有
+  `spec/tools/command_runner_spec.cr:68`（Windows 环境既有失败，`main` 复现）外 0 failures；
+  ameba 676 files 0 issues；`crystal tool format --check` 通过；`--release` 构建通过
+  （本机 MSYS 无 `make`，等价 `crystal build --release -o bin/sebas.exe src/main.cr`）。
+
 ## M9.6-WP3 webhook 会话键
 
 - **目标**：`hook_session_key(name, workflow)` 按 owner 派生；`handle_hook_submission` 先取
