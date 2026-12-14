@@ -42,6 +42,24 @@
   不跟随重定向；`crystal spec`、`make lint`、`make release` 全绿。
 - **估时**：3–4 pd。
 
+**交付记录（2026-12-14，#726）**：
+
+- `src/providers/transport.cr`：`Providers::Transport.guard(uri, allow_insecure)` 守卫单点，
+  由 `HttpProvider#transport_guard` 与模型拉取共用；https 放行、环回（`localhost`/`127.0.0.1`/`::1`，
+  IPv6 方括号先剥离）放行、远程明文 http 默认拒绝、`allow_insecure_http: true` 显式放行；
+  host 为空/缺省 fail-closed。
+- `src/providers/models.cr`：`Models.fetch?(base_url, format, api_key, allow_insecure_http, timeout)`，
+  返回 `Ok{models:[{id, owned_by?}], fetched_at}` 或 `Failure{code, message}`；openai 用
+  `Authorization: Bearer`、anthropic 用 `x-api-key` + `anthropic-version: 2023-06-01`；路径
+  `<base_url path>/models`；超时 10s、不重试、不跟随重定向；401/403→`unauthorized`、404→`unsupported`、
+  非 JSON/缺 data 数组/网络与超时→`unreachable`、非白名单协议→`unsupported`，绝不以空清单冒充成功。
+- `src/providers/providers.cr`：`transport_guard` 改为委托 `Transport.guard`（删 7 行重复判定）。
+- `spec/providers/models_spec.cr`：12 例——两种 wire 的 stub 解析与认证头、401/404/非 JSON/缺 data、
+  未知协议、远程明文拒绝、守卫单点四类（https/环回/allow_insecure/缺 host）。
+- 验证：`crystal spec spec/providers/models_spec.cr` 12 例绿；`crystal spec spec/providers/` 66 例绿；
+  `crystal tool format --check` 通过；全仓 `crystal spec` 除既有 `spec/tools/command_runner_spec.cr:68`
+  （Windows 环境既有失败，`main` 同样复现，与本改动无关）外 0 failures；ameba 0 issues；`--release` 构建通过。
+
 ## M9.5-WP2 缓存与命令接线
 
 - **目标**：进程内缓存（键含 base_url，TTL 600s）与 `models.list` / `models.refresh` 两命令。

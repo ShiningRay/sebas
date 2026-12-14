@@ -7,6 +7,12 @@
 
 ### Added
 
+- **模型清单拉取与传输守卫（M9.5-WP1 #726）**：新增 `Providers::Models.fetch?`，按 wire 格式
+  （openai `Authorization: Bearer`、anthropic `x-api-key` + `anthropic-version: 2023-06-01`）拉取
+  `GET <base_url>/models`，解析 `data[].id` 与可选 `owned_by`；失败显式返回
+  `unsupported` / `unauthorized` / `unreachable`，绝不以空清单冒充成功；10s 超时、不重试、不跟随重定向。
+  原 `HttpProvider#transport_guard` 抽成 `Providers::Transport.guard` 单点，发送路径与清单拉取共用
+  （https 放行、环回 http 放行、远程明文 http 默认拒绝、`allow_insecure_http: true` 显式放行）。
 - **插件卸载 `plugins.uninstall`（M9.7-WP4 #746）**：透传 `PluginService#uninstall` 的
   fail-closed 引用检查与 purge 确认。被 agent / workflow / binding 引用 → `referenced` 409
   （回执 `references[]`）；仍 enabled → `enabled` 409；`purge` 缺 `confirm_purge` →
