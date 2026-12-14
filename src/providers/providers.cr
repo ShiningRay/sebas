@@ -4,6 +4,7 @@ require "http/client"
 require "crystal_llm"
 require "../log"
 require "./stream"
+require "./transport"
 
 # Provider 层（M0-WP5 骨架）：规格表（编译期常量，A2）+ 实例池（A1：单实例→实例池）。
 # design.md §4.1——每 agent 可绑不同模型/厂商；M1-WP8 的 provider key 热换以实例池为宿主。
@@ -202,14 +203,9 @@ module Sebas
       # 两个 wire 路径共用此守卫。
       # host 归一化：URI#host 对 IPv6 返回带方括号的 "[::1]"（Crystal 1.22 实测），
       # 先剥括号再比对环回表，否则环回 IPv6 被误拒（CodeRabbit）。
+      # 判定唯一实现在 Providers::Transport（#726 抽取），发送路径与模型清单拉取共用。
       private def transport_guard(uri : URI) : String?
-        return if uri.scheme == "https"
-        host = uri.host
-        return "provider base_url missing host" if host.nil? # fail-closed
-        host = host[1...-1] if host.starts_with?("[") && host.ends_with?("]")
-        return if {"localhost", "127.0.0.1", "::1"}.includes?(host)
-        return if @allow_insecure_http
-        "provider endpoint '#{uri}' uses plain HTTP; refusing to send api_key (use https://; loopback http:// is allowed; set providers.<name>.allow_insecure_http: true to override at your own risk)"
+        Transport.guard(uri, @allow_insecure_http)
       end
 
       # 未写端口的 base_url 按 scheme 取默认（http→80 / https→443）：
