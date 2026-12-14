@@ -96,6 +96,40 @@ module Sebas
       joined.should contain("approval.mode must be manual/smart/off")
     end
 
+    # M9.6-WP1 #736（契约 workflow-exec-agent.md §3）：顶层 agent 可省；存在性
+    # 错即整条拒绝，空串视同缺省，六参 Workflow.new 兼容。
+    it "parses agent and validates existence" do
+      wf = ::Sebas::Orchestration::DSL::Parser.parse_workflow(valid_workflow_yaml.sub(
+        "description: 工作邮箱收件分流摘要",
+        "description: 工作邮箱收件分流摘要\nagent: ops"))
+      wf.agent.should eq("ops")
+      ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main", "ops"]).should be_empty
+    end
+
+    it "defaults agent to nil when absent or blank" do
+      wf = ::Sebas::Orchestration::DSL::Parser.parse_workflow(valid_workflow_yaml)
+      wf.agent.should be_nil
+      blank = ::Sebas::Orchestration::DSL::Parser.parse_workflow(valid_workflow_yaml.sub(
+        "description: 工作邮箱收件分流摘要",
+        "description: 工作邮箱收件分流摘要\nagent: \"   \""))
+      blank.agent.should be_nil
+    end
+
+    it "rejects unknown agent at load validation" do
+      wf = ::Sebas::Orchestration::DSL::Parser.parse_workflow(valid_workflow_yaml.sub(
+        "description: 工作邮箱收件分流摘要",
+        "description: 工作邮箱收件分流摘要\nagent: ghost"))
+      errors = ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main"])
+      errors.should eq(["workflow.inbox-triage.agent: unknown agent 'ghost'"])
+    end
+
+    it "keeps six-argument Workflow.new callers working" do
+      wf = ::Sebas::Orchestration::DSL::Parser.parse_workflow(valid_workflow_yaml)
+      rebuilt = ::Sebas::Orchestration::DSL::Workflow.new(
+        wf.id, wf.description, wf.enabled, wf.trigger, wf.actions, wf.batch)
+      rebuilt.agent.should be_nil
+    end
+
     it "rejects subagent.ask even when the target agent exists" do
       # 守卫：哪怕目标 agent 合法，移除案也不放行——防止未来有人把工具名加回
       # KNOWN_TOOLS 却不接执行体（白名单有、执行无的回归闸）。

@@ -21,9 +21,11 @@ module Sebas
       record Trigger, type : String, schedule : String, source : String
       record Action, id : String, tool : String, args : String, replay : String,
         idempotency_key : String, approval_mode : String, approval_timeout : Int32
+      # agent：可省（M9.6-WP1 #736，契约 workflow-exec-agent.md §3）；非空时必须是
+      # 已配置 agent，装载期只校验存在性，disabled/装配状态留运行期监督体。
       record Workflow, id : String, description : String, enabled : Bool,
         trigger : Trigger, actions : Array(Action),
-        batch : ::Sebas::Sessions::Scheduling::SessionPolicyConfig?
+        batch : ::Sebas::Sessions::Scheduling::SessionPolicyConfig?, agent : String? = nil
 
       module Parser
         extend self
@@ -48,8 +50,16 @@ module Sebas
           Workflow.new(
             id, doc["description"]?.try(&.as_s?) || "",
             doc["enabled"]?.try(&.as_bool?) != false,
-            trigger, actions, parse_batch(doc, id)
+            trigger, actions, parse_batch(doc, id), parse_agent(doc)
           )
+        end
+
+        # 顶层 agent 键（M9.6-WP1 #736）：strip 后空串视同缺省。
+        private def parse_agent(doc : YAML::Any) : String?
+          raw = doc["agent"]?.try(&.as_s?)
+          return unless raw
+          value = raw.strip
+          value.empty? ? nil : value
         end
 
         private def parse_batch(doc : YAML::Any, wf_id : String) : ::Sebas::Sessions::Scheduling::SessionPolicyConfig?
@@ -124,6 +134,7 @@ module Sebas
           validate_trigger(workflow, errors)
           validate_actions(workflow, agents, errors)
           validate_batch(workflow, errors)
+          validate_agent(workflow, agents, errors)
           errors
         end
 
@@ -138,6 +149,14 @@ module Sebas
               errors << "workflow.#{workflow.id}.batch: #{line.strip.lchop("- ").strip}"
             end
           end
+        end
+
+        # agent 只校验存在性（M9.6-WP1 #736）：运行期派生与 disabled/装配判定不在
+        # 装载期（引擎/监督体各自负责）。
+        private def validate_agent(workflow : Workflow, agents : Array(String), errors : Array(String)) : Nil
+          agent = workflow.agent
+          return unless agent
+          errors << "workflow.#{workflow.id}.agent: unknown agent '#{agent}'" unless agents.includes?(agent)
         end
 
         private def validate_trigger(workflow : Workflow, errors : Array(String)) : Nil

@@ -40,6 +40,19 @@ WP1 ─> WP2 ─> WP3 ─> WP4 ─> WP5
   `crystal spec`、`make lint`、`make release` 全绿。
 - **估时**：2–3 pd。
 
+**交付记录（2026-12-14，#736）**：
+
+- `Workflow` 尾部加 `agent : String? = nil`——六参 `Workflow.new(...)` 调用零改动。
+- `Parser.parse_agent`：读顶层 `agent` 键，`strip` 后空串视同缺省。
+- `Validator.validate_agent`：`agent` 非空且不在 `agent_names` → 记
+  `workflow.<id>.agent: unknown agent '<name>'`，随既有「非法工作流跳过并 fail-logged」
+  口径整条拒绝；只校验存在性，disabled/装配状态留运行期。
+- `spec/orchestration/dsl_spec.cr` 增 4 例：解析并校验合法、缺省/空串为 nil、未知 agent
+  整条拒绝、六参 `Workflow.new` 兼容。
+- 验证：该 spec 10 例全绿；全仓 `crystal spec` 除既有
+  `spec/tools/command_runner_spec.cr:68`（Windows 环境既有失败，`main` 复现）外 0 failures；
+  ameba 675 files 0 issues；`crystal tool format --check` 通过；`--release` 构建通过。
+
 ## M9.6-WP2 Engine 单一派生点
 
 - **目标**：`Engine#ctx_session_for` 单一实现；`start` / `run_sync` 的 `ctx_session` 改 `String? = nil`，
