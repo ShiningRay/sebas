@@ -7,6 +7,10 @@
 
 ### Added
 
+- **agents 写路径的模型软校验（M9.5-WP3 #728）**：`agents.create` / `agents.update`
+  写成功后只读模型缓存；缓存命中且 `model` 不在清单中 → 回执加
+  `warnings: ["model '<x>' not found in <provider> model list"]`，配置照常写入。
+  未命中、不可解析或未装配时不警告、不拉取、不阻断（`model` 仍是自由字符串）。
 - **模型清单命令与进程内缓存（M9.5-WP2 #727）**：新增 `models.list` / `models.refresh` 两命令
   （token 认证，IPC/HTTP 同形）：`models.list {provider}` 命中进程内缓存回 `cached:true`，未命中
   拉取并写入；`models.refresh` 恒拉取并覆盖（成功才覆盖）。缓存每 provider 一条、TTL 600s、

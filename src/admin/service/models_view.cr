@@ -41,6 +41,16 @@ module Sebas
           fetch(name, target, now)
         end
 
+        # 软校验（models-admin.md §6）：缓存命中且端点可解析时回该 provider 的
+        # 模型 id 列表；未命中或不可解析回 nil——不拉取、不阻断，由调用方决定是否告警。
+        def cached_model_ids(name : String) : Array(String)?
+          cfg = @providers.call[name]?
+          spec = ::Sebas::Providers.spec_for(name)
+          base = configured_base_url(cfg) || spec.try(&.base_url)
+          return if base.nil? || base.strip.empty?
+          @cache.lookup(name, base, Time.utc).try(&.models.map(&.id))
+        end
+
         # `models.refresh {provider}`：恒拉取并覆盖缓存；失败保留旧缓存不动。
         def refresh(params : Hash(String, JSON::Any)) : Result
           name = provider_name(params)

@@ -79,8 +79,12 @@ module Sebas
         # providers 视图（Config::CURRENT 热更新可见），密钥与 GatewaySecrets 同源。
         # 缓存实例随网关注入，进程内每 provider 一条（TTL 600s）。
         private def wire_models_view : Nil
-          @ipc.commands.models_view = ::Sebas::Admin::Service::ModelsView.new(
+          view = ::Sebas::Admin::Service::ModelsView.new(
             -> { ::Sebas::Platform::Config::CURRENT.get.providers }, @vault)
+          @ipc.commands.models_view = view
+          # agents.create / update 软校验（M9.5-WP3 #728）：共用同一缓存实例，
+          # 只读缓存不拉取。
+          @ipc.commands.model_catalog = ->(provider : String) { view.cached_model_ids(provider) }
         end
 
         # plugins.list / get / validate 装配（M9.7-WP1 #743）：服务实例按 gateway
