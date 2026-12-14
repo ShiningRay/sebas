@@ -61,6 +61,7 @@ module Sebas
           wire_tools_view
           wire_skills_view
           wire_providers_view
+          wire_models_view
           wire_providers_writer
           wire_plugins_view
           wire_plugins_writer
@@ -71,6 +72,14 @@ module Sebas
         # （同一 vault 实例）。只注入读视图，写命令不在本卡范围。
         private def wire_providers_view : Nil
           @ipc.commands.providers_view = ::Sebas::Admin::Service::ProvidersView.new(
+            -> { ::Sebas::Platform::Config::CURRENT.get.providers }, @vault)
+        end
+
+        # models.list / models.refresh 装配（M9.5-WP2 #727）：配置真相源同
+        # providers 视图（Config::CURRENT 热更新可见），密钥与 GatewaySecrets 同源。
+        # 缓存实例随网关注入，进程内每 provider 一条（TTL 600s）。
+        private def wire_models_view : Nil
+          @ipc.commands.models_view = ::Sebas::Admin::Service::ModelsView.new(
             -> { ::Sebas::Platform::Config::CURRENT.get.providers }, @vault)
         end
 

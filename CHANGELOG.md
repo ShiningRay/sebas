@@ -7,6 +7,12 @@
 
 ### Added
 
+- **模型清单命令与进程内缓存（M9.5-WP2 #727）**：新增 `models.list` / `models.refresh` 两命令
+  （token 认证，IPC/HTTP 同形）：`models.list {provider}` 命中进程内缓存回 `cached:true`，未命中
+  拉取并写入；`models.refresh` 恒拉取并覆盖（成功才覆盖）。缓存每 provider 一条、TTL 600s、
+  键含 `base_url`（配置热更新换端点即失效），不落 SQLite。载荷
+  `{provider, base_url, fetched_at, cached, models:[{id, owned_by?}]}`；错误码 `not_found` /
+  `unauthorized` / `unsupported` / `unreachable` 显式返回，不以空清单冒充。
 - **模型清单拉取与传输守卫（M9.5-WP1 #726）**：新增 `Providers::Models.fetch?`，按 wire 格式
   （openai `Authorization: Bearer`、anthropic `x-api-key` + `anthropic-version: 2023-06-01`）拉取
   `GET <base_url>/models`，解析 `data[].id` 与可选 `owned_by`；失败显式返回

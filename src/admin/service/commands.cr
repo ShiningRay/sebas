@@ -10,6 +10,7 @@ require "./plugins_view"
 require "./plugins_writer"
 require "./providers_view"
 require "./providers_writer"
+require "./models_view"
 require "../ipc/metrics_registry"
 require "../../agents/agent_admin"
 require "../../orchestration/approvals/approvals"
@@ -38,6 +39,7 @@ module Sebas
           providers.create providers.update providers.delete providers.rotate-key
           plugins.validate
           plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback plugins.uninstall
+          models.list models.refresh
         ]
 
         # 命令表：缺省可见性判定与「未知命令」同源，避免两个传输对同一命令
@@ -53,6 +55,7 @@ module Sebas
           tools.list
           skills.list skills.view
           providers.list providers.get
+          models.list models.refresh
           providers.create providers.update providers.delete providers.rotate-key
           plugins.list plugins.get plugins.validate
           plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback plugins.uninstall
@@ -90,6 +93,9 @@ module Sebas
         # providers.list / providers.get 只读视图（M9.4-WP1 #720）：网关注入
         # （配置真相源 + vault 密钥状态）。
         setter providers_view : ::Sebas::Admin::Service::ProvidersView?
+        # models.list / models.refresh（M9.5-WP2 #727）：网关注入（provider 配置 +
+        # vault 密钥 + 进程内缓存；refresh 恒拉取）。
+        setter models_view : ::Sebas::Admin::Service::ModelsView?
         # plugins.list / get / validate 只读视图（M9.7-WP1 #743）：网关注入
         # （data_dir 装配的 PluginService；validate 读本地目录不写盘）。
         setter plugins_view : ::Sebas::Admin::Service::PluginsView?
@@ -140,6 +146,8 @@ module Sebas
           when "skills.view"          then skills_view_read(params)
           when "providers.list"       then providers_list(params)
           when "providers.get"        then providers_get(params)
+          when "models.list"          then models_list(params)
+          when "models.refresh"       then models_refresh(params)
           when "providers.create"     then providers_write("providers.create", params)
           when "providers.update"     then providers_write("providers.update", params)
           when "providers.delete"     then providers_write("providers.delete", params)
@@ -216,6 +224,20 @@ module Sebas
           view = @providers_view
           return Result.unavailable("providers.get not wired") if view.nil?
           view.get(params)
+        end
+
+        # models.list / models.refresh（契约 models-admin.md §3）：未注入时 501；
+        # 失败错误码由视图给出（404/401/502），不返回空清单。
+        private def models_list(params : Hash(String, JSON::Any)) : Result
+          view = @models_view
+          return Result.unavailable("models.list not wired") if view.nil?
+          view.list(params)
+        end
+
+        private def models_refresh(params : Hash(String, JSON::Any)) : Result
+          view = @models_view
+          return Result.unavailable("models.refresh not wired") if view.nil?
+          view.refresh(params)
         end
 
         # ---- plugins ----
