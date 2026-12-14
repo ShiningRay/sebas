@@ -7,6 +7,9 @@
 
 ### Added
 
+- **webhook hook 会话键按 workflow 派生（M9.6-WP3 #738）**：`hook_session_key(name, agent)`
+  的 agent 段取 `workflow.agent`（缺省 `main`），五段形状
+  `agent:<owner>:hooks:webhook:<name>` 不变；未知 agent 仍由装载期 Validator 整条拒绝。
 - **workflow run 的归属会话单点派生（M9.6-WP2 #737）**：`Engine#ctx_session_for` 按
   `workflow.agent` 派生 `<agent>:engine:orchestration`，未配置落 `main`；`start` /
   `run_sync` 的 `ctx_session` 改为可选，显式传参（恢复/重放/批量）优先于配置，
