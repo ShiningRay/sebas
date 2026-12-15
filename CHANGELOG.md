@@ -10,6 +10,37 @@
 - **无人值守任务自动恢复提案定稿并排入 M10（#827）**：新增结构化错误、持久恢复、
   Attempt 谱系、安全动作重试、等待用户、结果对账与受控重计划契约；M10 七包 #829–#835
   共 16–24 pd，期父卡 #828，v0.8.0 发版须通过故障矩阵与 m10-gate (#836)
+- **企微智能机器人扫码适配器与 `bot_id` 字段（M8.7-WP3 #822）**：新增
+  `src/platform/onboarding/wecom.cr`（`work.weixin.qq.com` 白名单写死，
+  `generate?source=sebas&plat=<os>` 取 `scode`/`auth_url`，`query_result?scode=` 轮询；
+  仅 `success` 取 `bot_info.botid`/`secret`，缺字段抛 `CredentialMissingError` 且不写凭据；
+  `expired`/`timeout`→`Expired`、`fail`→`Denied`、其余→`Waiting`；`errcode` 非 0 或非 2xx 判
+  `RegistrationError`；凭据形状 `{bot_id, aibot_secret}`）。`loader.cr` 的 aibot 校验接受
+  `bot_id` 或 `corpid` 任一（旧配置零改动可用），`aibot_longconn.cr` 取 bot id 先读 `bot_id`
+  再回落 `corpid`。spec 33 例覆盖协议字段、异常状态、旧字段兼容与重复扫码互斥。
+- **飞书设备授权适配器（M8.7-WP2 #821）**：新增
+  `src/platform/onboarding/provider.cr`（`PollState`、抽象 `Provider` 契约、
+  `CredentialMissingError`）与 `src/platform/onboarding/feishu.cr`（
+  `accounts.feishu.cn` / `accounts.larksuite.com` 白名单写死，构造与轮询双重校验，
+  越界抛 `EndpointNotAllowedError` 且不发请求；`action=begin` 发
+  `archetype=PersonalAgent`、`auth_method=client_secret`、`request_user_info=open_id`、
+  `createOnly=true`、来源标识与 `addons`；`poll` 映射
+  `authorization_pending→Waiting`、`slow_down→SlowDown`（取平台间隔增量）、
+  `access_denied→Denied`、`expired_token→Expired`、成功→`Authorized` 并记
+  `{app_id, app_secret}`；`tenant_brand="lark"` 且凭据缺失只切域一次，再次缺失抛
+  `CredentialMissingError`，非 Lark 租户成功标 `larksuite.com`；`addons` 为 gzip+base64url，
+  默认租户 scope `["im:message:send_as_bot", "im:message"]`、事件 `im.message.receive_v1`、
+  回调 `card.action.trigger`）；spec 20 例覆盖六条状态路径、白名单、凭据缺失与 `addons`
+  逐字段相等。
+- **onboarding 内核与自带二维码编码器（M8.7-WP1 #820）**：新增
+  `src/platform/onboarding/state.cr`（`Phase` 十一态状态机：`qr_ready → polling → authorized →
+  credential_store → config_commit → probe → done`，外加 `cancelled/expired/denied/failed`；
+  `Attempt` 单活、`Session` 按 attempt id 绑定 `poll`/`cancel`，旧 attempt 的 device code 抛
+  `StaleAttemptError`；`slow_down` 按平台增量或兜底 5s 放大间隔；`tenant_brand` 域切换只允许一次；
+  过期刷新上限 3 次；取消幂等且终止后不再可推进）与 `src/platform/onboarding/qr.cr`
+  （byte mode、纠错 L/M、版本 1–40 自动选版、掩码按 ISO 四条惩罚分择优、半块字符渲染与静区；
+  非 TTY 或 `--non-interactive` 只回 URL 并说明「未渲染二维码」，不静默卡住）。
+  QR 实现以 node `qrcode` 生成的参考矩阵逐位对拍，并补 UTF-8 中文内容；spec 29 例全绿。
 
 - **渠道扫码建 Bot 提案定稿并排入 M8.7（#817）**：新增 `docs/design/proposals/channel-qr-onboarding.md`（onboarding 状态机、飞书设备授权、企微智能机器人、`bot_id` 字段与 `corpid` 读回退、默认访问仅扫码者本人）与 `docs/design/plan/wbs/m8-onboarding.md`（五包 7.5–12.5 pd，期子卡 #819、工作包 #820–#825）；M8 扩为 39 包 / 74–120 pd，总量 332–527 pd / 195 包 (#0)
 
@@ -220,6 +251,13 @@ attempt 递增生成 `run:<workflow>:<event>:replay:<n>`，幂等键作用域取
   `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
   用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
 ### Fixed
+- **setup 向导写出的 wecom 配置自过不了 Loader（#818）**：`CHANNEL_CREDENTIALS["wecom"]` 补齐
+  `secret`（app-callback 的第 5 项，供 gettoken）与 `aibot_secret`，并新增 `MODE_CREDENTIALS` /
+  `MODE_FIELDS` 按 `mode` 分流必填集——向导只问所选形态的项，aibot 形态不再被问 `callback_path`；
+  `ChannelAccount#missing` 同步按形态判定，不再「向导一路绿灯、下次启动报 ValidationError」。
+  `wizard.cr` 的 lark platform 默认值改为复用 `CHANNEL_DEFAULTS`（删掉重复的 `"feishu"` case），
+  `with_credential` 不再丢既有凭据引用。`spec/platform/setup/channel_config_spec.cr` 补两种形态
+  的向导→Loader 联调用例。(#818)
 - **Linux 发行产物缺 `libxml2` 导致裸机不可用（#671）**：`release.yml` 的 Linux 静态链接清单补
   `-lxml2`（zlib / liblzma / libm 保持动态），并新增裸 `ubuntu:24.04` 容器跑 `sebas version`
   的 smoke 步骤，把「runner 可执行 ≠ 发行可用」纳回 CI 验收口径。(#671)

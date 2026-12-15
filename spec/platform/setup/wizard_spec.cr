@@ -8,9 +8,11 @@
 # - `:cancel` 与 EOF 都取消，不产生配置；
 # - 秘密不回显（走隐藏输入后输出流里不出现明文）。
 require "spec"
+require "file_utils"
 require "../../../src/platform/config/loader"
 require "../../../src/platform/setup/ui"
 require "../../../src/platform/setup/wizard"
+require "../../../src/platform/setup/document"
 
 private def setup_feed(lines : Array(String)) : IO::Memory
   IO::Memory.new(lines.join("\n") + "\n")
@@ -126,5 +128,45 @@ describe Sebas::Platform::Setup::Wizard do
     answers = setup_run(["1", "1", "sk-secret-value", "", "", "", "", "", "", ""], output)
     answers.credential.should_not be_nil
     output.to_s.should_not contain("sk-secret-value")
+  end
+
+  # #818：aibot 形态只问 mode + corpid/aibot_secret，不再问 callback_path，
+  # 且问答流产出的账号直接可被 Loader 接受。
+  it "wecom aibot 形态只问必需项，产出可过 Loader" do
+    output = IO::Memory.new
+    feed = [
+      "1", "1", "sk-secret-value", # provider / 新 key / 秘密
+      "", "",                      # model / agent id
+      "",                          # 显示名
+      "",                          # 首个渠道 tui
+      "3",                         # 添加 wecom 账号（选项 = 不再添加 + email/wecom/lark/slack）
+      "corp-bot",                  # 账号 id
+      "aibot-longconn",            # mode
+      "c1", "bot-secret",          # corpid / aibot_secret
+      "1",                         # 不再添加
+      "",                          # peer 默认 *
+      "1",                         # 确认保存
+    ]
+    answers = setup_run(feed, output)
+    account = answers.channels.first
+    account.channel.should eq("wecom")
+    account.fields["mode"].should eq("aibot-longconn")
+    account.fields.has_key?("callback_path").should be_false
+    account.credential_refs.keys.sort!.should eq(%w[aibot_secret corpid])
+
+    dir = File.join(Dir.tempdir, "sebas-wizard-aibot-#{Random::Secure.hex(6)}")
+    Dir.mkdir_p(dir)
+    begin
+      yaml = Sebas::Platform::Setup::Document.new(Path[dir], "").merge(answers).yaml
+      yaml.should_not contain("bot-secret")
+      path = Path[dir, "config.yaml"]
+      File.write(path, yaml)
+      Dir.mkdir_p(File.join(dir, "agents", "main"))
+      File.write(File.join(dir, "agents", "main", "SOUL.md"), "test persona\n")
+      config = Sebas::Platform::Config::Loader.load(path, Path[dir])
+      config.channels.wecom.try(&.accounts.first.mode).should eq("aibot-longconn")
+    ensure
+      FileUtils.rm_rf(dir)
+    end
   end
 end

@@ -304,13 +304,19 @@ class Sebas::Platform::Setup::Wizard
 
     fields = {} of String => String
     CHANNEL_FIELDS[channel].each do |field|
+      # 形态决定字段集（#818）：`mode` 排在最前，选定之后 aibot 形态就不再问
+      # `callback_path`——那是 app-callback 独有的。
+      next unless Sebas::Platform::Setup.required_fields(channel, fields).includes?(field)
+
       default = channel_field_default(channel, field)
       value = @ui.ask("#{field}#{default ? "（回车用 #{default}）" : ""}", default: default)
       return :cancel if value.nil?
       fields[field] = value unless value.empty?
     end
     account = ChannelAccount.new(channel, id, fields)
-    CHANNEL_CREDENTIALS[channel].each do |name|
+    # 凭据按形态取（#818）：wecom 的 app-callback 与 aibot-longconn 必填项不同，
+    # 用渠道凭据全集问会把无关项也问一遍，还会漏掉 aibot_secret。
+    account.required_credentials.each do |name|
       secret = @ui.ask_secret("#{name}（输入不回显；留空表示已在 vault 里）")
       return :cancel if secret.nil?
       next if secret.empty?
@@ -323,13 +329,11 @@ class Sebas::Platform::Setup::Wizard
     nil
   end
 
+  # 字段默认值只有一处来源：`CHANNEL_DEFAULTS`（`channel_accounts.cr`）。
+  # 这里不再自造同名默认值——#818 的 `lark.platform` = "feishu" vs "feishu.cn"
+  # 就是这么漂出来的。
   private def channel_field_default(channel : String, field : String) : String?
-    case {channel, field}
-    when {"email", "imap_port"}, {"email", "smtp_port"} then "993"
-    when {"wecom", "mode"}                              then "app-callback"
-    when {"lark", "receive"}                            then "webhook"
-    when {"lark", "platform"}                           then "feishu"
-    end
+    CHANNEL_DEFAULTS[{channel, field}]?
   end
 
   private def ask_binding : Symbol

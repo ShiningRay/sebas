@@ -44,6 +44,27 @@ setup 的 Provider/Model/Agent/Binding 四步改造。
 - 验收：两个并发 attempt 时旧 attempt 的 device code 被拒；`slow_down` 增大间隔；取消后不再有任何写入；
   QR 输出的每个版本都能被手机相机识别（用固定向量 + 至少 3 个真实 URL 长度档实测）。
 
+- **交付记录（2026-12-15，#820）**：
+  - 状态机 `src/platform/onboarding/state.cr`：`Phase` 十一态（`qr_ready`/`polling`/`authorized`/
+    `credential_store`/`config_commit`/`probe`/`done` + `cancelled`/`expired`/`denied`/`failed`），
+    `Attempt` 承载 `id/phase/interval/next_poll_at/expires_at/refresh_count/domain`，
+    `Session` 保证单活并按 id 拒绝跨 attempt 的 `poll`/`cancel`（`StaleAttemptError`）。
+    `slow_down` 取平台 `interval_delta`，缺省兜底 `DEFAULT_SLOW_DOWN_DELTA = 5` 秒；
+    `DomainSwitch` 二次触发抛 `InvalidTransitionError`；`refresh!` 超过 `MAX_REFRESHES = 3` 抛
+    `RefreshLimitError`；`cancel` 幂等，终态后 `advance` 抛错。
+  - QR 编码器 `src/platform/onboarding/qr.cr`：byte mode、`EcLevel::{L,M,Q,H}` 表、版本 1–40
+    容量表自动选版、RS 分块与交织、BCH 格式/版本位、8 种掩码按四条惩罚分择优、半块字符渲染
+    （`render(matrix, margin: 4)`）。纯 Crystal 实现，不引第三方 shard。
+  - 非交互降级：`Onboarding.interactive_output?(tty, non_interactive)` 与
+    `non_interactive_notice(url, platform)` —— 非 TTY 或带 `--non-interactive` 时只输出 URL 并写明
+    「未渲染二维码」，不阻塞等待。
+  - 对拍与实测：`spec/fixtures/qr_reference.json` 来自 node `qrcode` 的参考矩阵，逐位比较通过；
+    另外用 jsQR 对飞书/企微授权 URL、短 v3 载荷、中文 UTF-8 内容四个样本实解码成功。
+  - 门禁：`crystal spec spec/platform/onboarding/` 29 例 0 失败；ameba 0 issues；`crystal tool format
+    --check` 通过；`ruby tools/check_docs.rb` FAIL 0。全仓 `crystal spec` 2215 例中
+    `spec/tools/command_runner_spec.cr:68` 在 Windows 上失败，该例在本分支基线 `33ae261` 上同样失败，
+    与本包无关。
+
 ### M8.7-WP2 飞书设备授权适配器（2–3 pd）
 
 - 目标：`begin/poll` 走官方设备授权，`addons` 预置 lark 适配器实际需要的 scope、事件与回调。
@@ -58,6 +79,38 @@ setup 的 Provider/Model/Agent/Binding 四步改造。
 - 验收：模拟服务端覆盖六条状态路径；`addons` 解压后与期望 JSON 逐字段相等；
   真实扫码一次（依赖 #22），扫码后 App ID/Secret 可换到 tenant_access_token 并读到 bot info。
 
+- **交付记录（2026-12-15，#821）**：
+  - 契约 `src/platform/onboarding/provider.cr`：`PollState(domain, device_code)`、抽象类 `Provider`
+    （`platform` / `begin_authorization(now)` / `poll(state)` / `credentials`）、
+    `CredentialMissingError`；其余结果类型复用 WP1 的 `BeginResult`/`PollOutcome`/`PollStatus`。
+  - 飞书适配器 `src/platform/onboarding/feishu.cr`：
+    `FEISHU_ACCOUNTS = "https://accounts.feishu.cn"`、
+    `LARK_ACCOUNTS = "https://accounts.larksuite.com"`、`ALLOWED_HOSTS` 写死，
+    构造与轮询两处校验主机，越界抛 `EndpointNotAllowedError`（不联网、不回退）。
+    `begin_authorization` 向 `/oauth/v1/app/registration` 发
+    `action=begin` + `archetype=PersonalAgent` + `auth_method=client_secret` +
+    `request_user_info=open_id` + `createOnly=true` + `from/source/tp=sebas` + `addons`，
+    并在 `verification_uri_complete` 上补 `from`/`source`（不覆盖既有值）。
+    `poll` 映射 `authorization_pending → Waiting`、`slow_down → SlowDown`（取平台 `interval` 增量）、
+    `access_denied → Denied`、`expired_token → Expired`；成功回 `Authorized` 并记
+    `{app_id: client_id, app_secret: client_secret}`。`tenant_brand="lark"` 且凭据缺失时
+    只切一次域到 larksuite（`DomainSwitch`），再次缺凭据或凭据字段不全一律抛
+    `CredentialMissingError`；非 Lark 租户成功时平台标为 `larksuite.com`。
+    `addons` 用 gzip + base64url（无 padding），默认租户 scope
+    `["im:message:send_as_bot", "im:message"]`、事件 `im.message.receive_v1`、回调
+    `card.action.trigger`；`Addons.decode` 供逐字段比对。
+  - spec `spec/platform/onboarding/feishu_spec.cr`：`FakeTransport` 回放预置响应并记录表单，
+    覆盖白名单拒绝/轮询域越界、begin 九字段与 URL 来源标识、缺 `device_code`、非 2xx、
+    poll 六条状态路径、凭据缺失与切域一次、`addons` 编码往返与 JSON 形状、三个纯函数，
+    末尾另有状态机联调（`begin → pending → slow_down` 间隔 5→10 → `authorized` →
+    `advance` 到 `CredentialStore`）共 20 例。
+  - 门禁：`crystal spec spec/platform/onboarding/` 49 例 0 失败（含 WP1 的 29 例）；
+    ameba 0 issues；`crystal tool format --check` 通过；`ruby tools/check_docs.rb` FAIL 0。
+    全仓 `crystal spec` 2235 例：`spec/tools/command_runner_spec.cr:68` 在 Windows 上失败
+    （基线 `33ae261` 已有，与本包无关）；`spec/sebas_spec.cr:30` 因本次运行 PATH 缺 `git`
+    报 `File::NotFoundError`，把 `git` 加入 PATH 后该文件 7 例 0 失败。
+    真实扫码（依赖 #22）未做，属真机验收段。
+
 ### M8.7-WP3 企微智能机器人扫码适配器与 `bot_id` 字段（2–3 pd）
 
 - 目标：`generate/query_result` 扫码建机器人；凭据形状改成 `bot_id` + `aibot_secret` 并兼容旧 `corpid`。
@@ -69,6 +122,31 @@ setup 的 Provider/Model/Agent/Binding 四步改造。
 - 依赖：M8.7-WP1。
 - 验收：只写 `bot_id` 的配置可加载；只写 `corpid` 的旧配置零改动可加载且适配器取到同一 bot id；
   真实扫码一次（依赖 #21），建出的机器人与 `sebas` 双向收发各一次。
+
+- **交付记录（2026-12-15，#822）**：
+  - 适配器 `src/platform/onboarding/wecom.cr`：`ACCOUNTS_BASE = "https://work.weixin.qq.com"`、
+    `ALLOWED_HOSTS` 写死，构造与轮询两处校验，越界抛 `EndpointNotAllowedError` 且不发请求；
+    `begin_authorization` 走 `/ai/qc/generate?source=sebas&plat=<1|2|3>`（按编译平台选 mac/win/linux，
+    缺省 `expires_in=300`、`interval=3`），取 `data.scode` 与 `data.auth_url`，缺任一判
+    `RegistrationError`；`poll` 走 `/ai/qc/query_result?scode=...`，`success` 才从
+    `data.bot_info.botid/secret` 取凭据并映射 `Authorized`，缺字段抛 `CredentialMissingError`
+    且不写凭据；`expired`/`timeout` → `Expired`、`fail` → `Denied`、其余状态 → `Waiting`；
+    `errcode` 非 0 或非 2xx 判 `RegistrationError`。凭据形状 `{bot_id, aibot_secret}`。
+  - `Transport` 抽象类默认 `HttpTransport`，spec 用 `WecomFakeTransport` 回放响应并记录 URL，
+    不联网覆盖各条路径。
+  - 兼容读路径：`loader.cr` 的 aibot 校验接受 `bot_id` 或 `corpid` 任一（皆缺报
+    `credentials.bot_id or corpid is required`）；`aibot_longconn.cr` 的 `bot_id` 先读
+    `bot_id`、缺失回落 `corpid`、再回落账号 id，`credential_fingerprint` 随 `bot_id` 变化。
+  - spec：`wecom_spec.cr` 21 例（白名单、generate 字段与 URL、异常状态路径、缺字段、errcode、
+    非 2xx、纯函数、状态机联调、重复扫码互斥）；`wecom_aibot_credentials_spec.cr` 6 例
+    （bot_id 单写、旧 corpid 零改动、引用、缺两字段、缺 secret、空串）；
+    `wecom_aibot_spec.cr` 增 1 例（bot_id 优先于 corpid）。
+  - 门禁：`crystal spec spec/platform/onboarding/wecom_spec.cr
+    spec/platform/config/wecom_aibot_credentials_spec.cr spec/channels/wecom_aibot_spec.cr`
+    33 例 0 失败；ameba 689 inspected 0 issues；`crystal tool format --check` 通过；
+    `ruby tools/check_docs.rb` FAIL 0。全仓 `crystal spec` 2263 例中仅
+    `spec/tools/command_runner_spec.cr:68` 失败（Windows 基线既有，WP1 已记录）。
+    真实扫码（依赖 #21）未做，属真机验收段。
 
 ### M8.7-WP4 落地服务与两条入口（1.5–2.5 pd）
 

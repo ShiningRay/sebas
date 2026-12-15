@@ -150,7 +150,7 @@ module Sebas
         end
 
         def credential_fingerprint : String
-          Digest::SHA1.hexdigest("#{@account.id}:#{@account.credentials["corpid"]?}")
+          Digest::SHA1.hexdigest("#{@account.id}:#{bot_id}")
         end
 
         def start : Nil
@@ -351,7 +351,9 @@ module Sebas
         end
 
         private def bot_id : String
-          @account.credentials["corpid"]? || @account.id
+          @account.credentials["bot_id"]?.try(&.presence) ||
+            @account.credentials["corpid"]?.try(&.presence) ||
+            @account.id
         end
 
         private def secret : String
