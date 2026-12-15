@@ -26,6 +26,19 @@ module Sebas
 
         # 授权成功后的凭据（形状由平台定，落地服务负责校验与写入）。
         abstract def credentials : Hash(String, String)
+
+        # 当前设备码 / 扫码会话标识：扫码驱动把它与 attempt 的当前域一起回填进
+        # `PollState`。开始授权时由适配器自己保存（飞书 device_code、企微 scode）。
+        def device_code : String
+          ""
+        end
+
+        # 平台返回的扫码者标识（飞书 `user_info.open_id`）。平台不给（如企微）
+        # 时为 nil——落地服务据此决定是否生成「仅本人单聊」的默认访问绑定，
+        # 不降级成全开放（提案 §4 Q4=A）。
+        def creator : String?
+          nil
+        end
       end
 
       # 平台返回凭据但这些字段不可用：禁止「看起来成功」，按失败处理。

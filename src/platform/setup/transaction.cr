@@ -39,6 +39,15 @@ module Sebas
         def self.capture(config_path : Path, vault_path : Path, now : Time = Time.utc) : Baseline
           new(Transaction.file_digest(config_path), Transaction.file_digest(vault_path), now)
         end
+
+        # 摘要对比判据只有一份：setup 事务与扫码落地服务共用，错误文本各自决定。
+        def config_changed?(config_path : Path) : Bool
+          Transaction.file_digest(config_path) != @config_digest
+        end
+
+        def vault_changed?(vault_path : Path) : Bool
+          Transaction.file_digest(vault_path) != @vault_digest
+        end
       end
 
       # 提交结果（脱敏）：只有路径、步骤名、警告与计数。
@@ -273,7 +282,7 @@ module Sebas
         # 外部并发修改检测（§5）：配置或 vault 在问答期间变了就停手，不基于
         # 旧快照覆盖别人的改动。此时还什么都没发布，补偿只可能删自己建的 persona。
         private def guard_external_changes : Nil
-          if Transaction.file_digest(@config_path) != @baseline.config_digest
+          if @baseline.config_changed?(@config_path)
             raise ::Exception.new("config #{@config_path} changed while setup was running; " \
                                   "re-review the answers and retry (nothing was published)")
           end
@@ -291,7 +300,7 @@ module Sebas
         end
 
         private def guard_vault_unchanged : Nil
-          return if Transaction.file_digest(@vault_path) == @baseline.vault_digest
+          return unless @baseline.vault_changed?(@vault_path)
 
           raise ::Exception.new("vault #{@vault_path} changed while setup was running; " \
                                 "re-review the answers and retry (nothing was published)")
@@ -304,7 +313,7 @@ module Sebas
           # 用来证明发布前的复核真的在拦人（钩子放在复核之后等于没钉）。
           @hooks.fire("before_config_recheck")
           # 发布前最后一刻再核一次：guard 与 rename 之间还有一个窗口。
-          if Transaction.file_digest(@config_path) != @baseline.config_digest
+          if @baseline.config_changed?(@config_path)
             raise ::Exception.new("config #{@config_path} changed just before publishing; " \
                                   "re-review the answers and retry")
           end

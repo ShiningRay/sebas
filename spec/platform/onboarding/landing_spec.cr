@@ -1,0 +1,231 @@
+require "spec"
+require "base64"
+require "file_utils"
+require "yaml"
+require "../../../src/platform/keys/win_credential_manager"
+require "../../../src/platform/setup/session"
+require "../../../src/platform/onboarding/landing"
+
+alias LandNS = Sebas::Platform::Onboarding
+
+class FakeLandingProber < LandNS::Prober
+  getter calls = 0
+
+  def initialize(@result : LandNS::ProbeResult)
+  end
+
+  def probe(channel : String, platform : String?, credentials : Hash(String, String)) : LandNS::ProbeResult
+    @calls += 1
+    @result
+  end
+end
+
+class ExplodingLandingVault < ::Sebas::Platform::Keys::EncryptedFileVault
+  def set(channel_type : String, account_id : String, name : String, secret : String) : Nil
+    raise ::Sebas::Platform::Keys::VaultError.new("simulated vault failure")
+  end
+end
+
+private record LandingEnv, root : Path, config_path : Path, data_dir : Path,
+  vault : ::Sebas::Platform::Keys::EncryptedFileVault
+
+# 用既有 Setup 事务建立一份合法的最小配置（provider+凭据+agent+tui binding）。
+private def landing_env(name : String) : LandingEnv
+  root = Path[Dir.tempdir, "sebas-landing", "#{name}-#{Random::Secure.hex(4)}"]
+  FileUtils.rm_rf(root)
+  Dir.mkdir_p(root)
+  config_path = root / "cfg" / "config.yaml"
+  data_dir = root / "data"
+  vault = ::Sebas::Platform::Keys::EncryptedFileVault.open(data_dir / "secrets.vault", nil)
+  answers = ::Sebas::Platform::Setup::Answers.new(
+    provider_id: "deepseek", model: "deepseek-chat",
+    channels: [] of ::Sebas::Platform::Setup::ChannelAccount).with_credential("sk-provider")
+  outcome = ::Sebas::Platform::Setup::Transaction.open(config_path, data_dir, vault).commit(answers)
+  raise "base config commit failed: #{outcome.errors}" unless outcome.ready
+  LandingEnv.new(root, config_path, data_dir, vault)
+end
+
+private def landing_doc(env : LandingEnv) : YAML::Any
+  YAML.parse(File.read(env.config_path))
+end
+
+private def landing_accounts(env : LandingEnv, channel : String) : Array(YAML::Any)
+  landing_doc(env)["channels"][channel]["accounts"].as_a
+end
+
+private def landing_bindings(env : LandingEnv) : Array(YAML::Any)
+  landing_doc(env)["bindings"].as_a
+end
+
+private def landing_request(channel : String = "lark", account : String = "team",
+                            creator : String? = "ou_scan", platform : String? = nil,
+                            agent : String = "main",
+                            credentials : Hash(String, String)? = nil) : LandNS::LandingRequest
+  creds = credentials || (channel == "lark" ? {"app_id" => "cli_a1", "app_secret" => "sec_lark"} : {"bot_id" => "bot-1", "aibot_secret" => "sec_wc"})
+  plat = platform || (channel == "lark" ? "feishu.cn" : "wecom")
+  LandNS::LandingRequest.new(channel: channel, account_id: account, platform: plat,
+    credentials: creds, creator: creator, agent_id: agent)
+end
+
+describe LandNS::Landing do
+  it "lark 扫码落地：写 keyring 引用、vault 密文、绑定并发起探测" do
+    env = landing_env("lark-ok")
+    prober = FakeLandingProber.new(LandNS::ProbeResult.ok)
+    receipt = LandNS::Landing.new(env.config_path, env.vault, prober).land(landing_request)
+    receipt.status.should eq(LandNS::ReceiptStatus::Accepted)
+    receipt.ok?.should be_true
+    receipt.summary_line.should contain("lark/team")
+    prober.calls.should eq(1)
+    text = File.read(env.config_path)
+    text.should contain("keyring:lark/team/app_id")
+    text.should contain("keyring:lark/team/app_secret")
+    text.should_not contain("sec_lark")
+    env.vault.reload!
+    env.vault.get("lark", "team", "app_id").should eq("cli_a1")
+    env.vault.get("lark", "team", "app_secret").should eq("sec_lark")
+    accounts = landing_accounts(env, "lark")
+    accounts.size.should eq(1)
+    accounts[0]["id"].as_s.should eq("team")
+    accounts[0]["platform"].as_s.should eq("feishu.cn")
+    accounts[0]["receive"].as_s.should eq("ws-longconn")
+    refs = accounts[0]["credential_refs"].as_h
+    refs["app_id"].as_s.should eq("keyring:lark/team/app_id")
+    refs["app_secret"].as_s.should eq("keyring:lark/team/app_secret")
+    landing_bindings(env).any? do |b|
+      b["channel"].as_s == "lark" && b["account"].as_s == "team" &&
+        b["peer"].as_s == "ou_scan" && b["agent"].as_s == "main"
+    end.should be_true
+    loaded = ::Sebas::Platform::Config::Loader.from_content(text, env.config_path.parent)
+    loaded.should_not be_nil
+  end
+
+  it "wecom aibot 扫码落地：platform wecom、aibot-longconn 与 bot_id/aibot_secret 引用" do
+    env = landing_env("wecom-ok")
+    prober = FakeLandingProber.new(LandNS::ProbeResult.ok("aibot 已订阅"))
+    receipt = LandNS::Landing.new(env.config_path, env.vault, prober)
+      .land(landing_request(channel: "wecom", account: "bot-1", creator: "zhangsan"))
+    receipt.status.should eq(LandNS::ReceiptStatus::Accepted)
+    env.vault.reload!
+    env.vault.get("wecom", "bot-1", "bot_id").should eq("bot-1")
+    env.vault.get("wecom", "bot-1", "aibot_secret").should eq("sec_wc")
+    account = landing_accounts(env, "wecom")[0]
+    account["mode"].as_s.should eq("aibot-longconn")
+    account["credential_refs"]["bot_id"].as_s.should eq("keyring:wecom/bot-1/bot_id")
+    landing_bindings(env).any? do |b|
+      b["channel"].as_s == "wecom" && b["peer"].as_s == "zhangsan" && b["agent"].as_s == "main"
+    end.should be_true
+  end
+
+  it "探测失败回执含已保存连接未验证并保留账号" do
+    env = landing_env("probe-fail")
+    prober = FakeLandingProber.new(LandNS::ProbeResult.failed("invalid app secret"))
+    receipt = LandNS::Landing.new(env.config_path, env.vault, prober).land(landing_request)
+    receipt.status.should eq(LandNS::ReceiptStatus::Unverified)
+    receipt.ok?.should be_true
+    receipt.message.should contain("已保存、连接未验证")
+    (receipt.probe || raise "expected probe result").verified.should be_false
+    File.read(env.config_path).should contain("lark/team/app_id")
+    env.vault.reload!
+    env.vault.get("lark", "team", "app_id").should eq("cli_a1")
+  end
+
+  it "未返回创建者标识：不放行任何发送者并给出提示" do
+    env = landing_env("no-creator")
+    prober = FakeLandingProber.new(LandNS::ProbeResult.ok)
+    receipt = LandNS::Landing.new(env.config_path, env.vault, prober).land(landing_request(creator: nil))
+    receipt.status.should eq(LandNS::ReceiptStatus::Accepted)
+    receipt.notes.any?(&.includes?("未返回创建者标识")).should be_true
+    landing_bindings(env).any? do |b|
+      b["channel"].as_s == "lark" && b["account"].as_s == "team"
+    end.should be_false
+  end
+
+  it "相同账号与凭据重复落地返回 Duplicate 且不写文件" do
+    env = landing_env("dup")
+    prober = FakeLandingProber.new(LandNS::ProbeResult.ok)
+    landing = LandNS::Landing.new(env.config_path, env.vault, prober)
+    landing.land(landing_request).status.should eq(LandNS::ReceiptStatus::Accepted)
+    before = File.read(env.config_path)
+    receipt = landing.land(landing_request)
+    receipt.status.should eq(LandNS::ReceiptStatus::Duplicate)
+    receipt.ok?.should be_true
+    File.read(env.config_path).should eq(before)
+    prober.calls.should eq(1)
+  end
+
+  it "同账号不同凭据返回 Rejected 并提示先删除旧账号" do
+    env = landing_env("conflict")
+    prober = FakeLandingProber.new(LandNS::ProbeResult.ok)
+    landing = LandNS::Landing.new(env.config_path, env.vault, prober)
+    landing.land(landing_request).status.should eq(LandNS::ReceiptStatus::Accepted)
+    before = File.read(env.config_path)
+    changed = landing_request(credentials: {"app_id" => "cli_a1", "app_secret" => "sec_new"})
+    receipt = landing.land(changed)
+    receipt.status.should eq(LandNS::ReceiptStatus::Rejected)
+    receipt.message.should contain("先删除")
+    receipt.message.should contain("team")
+    File.read(env.config_path).should eq(before)
+    prober.calls.should eq(1)
+  end
+
+  it "同 app_id 已绑定其他账号时拒绝" do
+    env = landing_env("app-dup")
+    prober = FakeLandingProber.new(LandNS::ProbeResult.ok)
+    landing = LandNS::Landing.new(env.config_path, env.vault, prober)
+    landing.land(landing_request(account: "team-a")).status.should eq(LandNS::ReceiptStatus::Accepted)
+    receipt = landing.land(landing_request(account: "team-b"))
+    receipt.status.should eq(LandNS::ReceiptStatus::Rejected)
+    receipt.message.should contain("同一应用")
+  end
+
+  it "凭据缺失在写 vault 前拒绝" do
+    env = landing_env("bad-shape")
+    prober = FakeLandingProber.new(LandNS::ProbeResult.ok)
+    landing = LandNS::Landing.new(env.config_path, env.vault, prober)
+    before = File.read(env.config_path)
+    receipt = landing.land(landing_request(credentials: {"app_id" => "cli_a2"}))
+    receipt.status.should eq(LandNS::ReceiptStatus::Rejected)
+    env.vault.reload!
+    env.vault.get("lark", "team", "app_id").should be_nil
+    File.read(env.config_path).should eq(before)
+    prober.calls.should eq(0)
+  end
+
+  it "不支持的渠道在写入前拒绝" do
+    env = landing_env("bad-channel")
+    prober = FakeLandingProber.new(LandNS::ProbeResult.ok)
+    receipt = LandNS::Landing.new(env.config_path, env.vault, prober).land(landing_request(channel: "email"))
+    receipt.status.should eq(LandNS::ReceiptStatus::Rejected)
+    prober.calls.should eq(0)
+  end
+
+  it "配置发布失败时回滚已写入的 vault 条目" do
+    env = landing_env("config-fail")
+    prober = FakeLandingProber.new(LandNS::ProbeResult.ok)
+    hooks = ::Sebas::Platform::Setup::Transaction::Hooks.new(at: ->(step : String) {
+      raise "simulated config publish failure" if step == "after_vault_write"
+      nil
+    })
+    receipt = LandNS::Landing.new(env.config_path, env.vault, prober, hooks).land(landing_request)
+    receipt.status.should eq(LandNS::ReceiptStatus::Failed)
+    receipt.ok?.should be_false
+    env.vault.reload!
+    env.vault.get("lark", "team", "app_id").should be_nil
+    env.vault.get("lark", "team", "app_secret").should be_nil
+    File.read(env.config_path).should_not contain("lark/team")
+    prober.calls.should eq(0)
+  end
+
+  it "vault 写入失败时不残留条目、配置未变" do
+    env = landing_env("vault-fail")
+    key = Base64.decode(File.read(env.data_dir / "master.key").strip)
+    vault = ExplodingLandingVault.new(env.vault.file, key)
+    prober = FakeLandingProber.new(LandNS::ProbeResult.ok)
+    receipt = LandNS::Landing.new(env.config_path, vault, prober).land(landing_request)
+    receipt.status.should eq(LandNS::ReceiptStatus::Failed)
+    receipt.message.should contain("回滚")
+    env.vault.reload!
+    env.vault.get("lark", "team", "app_id").should be_nil
+    File.read(env.config_path).should_not contain("lark/team")
+  end
+end

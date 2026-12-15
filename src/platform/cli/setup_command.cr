@@ -8,6 +8,7 @@ require "../setup/next_steps"
 require "../setup/session"
 require "../setup/ui"
 require "../setup/wizard"
+require "../onboarding/landing"
 
 # `sebas setup`（M4x-Setup-WP2，#558）。
 #
@@ -63,13 +64,14 @@ module Sebas
           session = open_session(config_path, data_dir, stdout, keyring)
           return 1 if session.nil?
 
+          wizard = ::Sebas::Platform::Setup::Wizard.new(
+            ui, config_path, data_dir,
+            existing: existing.config,
+            existing_error: existing.error,
+            vault: session.vault,
+          )
           answers = begin
-            ::Sebas::Platform::Setup::Wizard.new(
-              ui, config_path, data_dir,
-              existing: existing.config,
-              existing_error: existing.error,
-              vault: session.vault,
-            ).run
+            wizard.run
           rescue ex
             stdout.puts "问答中断：#{ex.class}"
             session.abort
@@ -80,7 +82,7 @@ module Sebas
             session.abort
             return 1
           end
-          commit(session, answers, config_path, stdout)
+          commit(session, answers, config_path, stdout, wizard.qr_landings)
         end
 
         private def run_non_interactive(config_path : Path, data_dir : Path,
@@ -111,7 +113,7 @@ module Sebas
             # 只说明「沿用了既有条目」，不打印条目路径与值（避免把凭据坐标写进日志/终端）。
             stdout.puts "已沿用既有 vault 条目：provider #{answers.provider_id}（值不可查看）"
           end
-          commit(session, answers, config_path, stdout)
+          commit(session, answers, config_path, stdout, [] of ::Sebas::Platform::Onboarding::LandingRequest)
         end
 
         private def open_session(config_path : Path, data_dir : Path, stdout : IO,
@@ -127,7 +129,8 @@ module Sebas
         end
 
         private def commit(session : ::Sebas::Platform::Setup::Session, answers : ::Sebas::Platform::Setup::Answers,
-                           config_path : Path, stdout : IO) : Int32
+                           config_path : Path, stdout : IO,
+                           landings : Array(::Sebas::Platform::Onboarding::LandingRequest)) : Int32
           if session.pending_recovery?
             stdout.puts "检测到未完成的 setup 事务；为避免把两份改动混在一起，本次不写入。"
             session.abort
@@ -138,8 +141,18 @@ module Sebas
           stdout.puts
           stdout.puts "提交结果："
           outcome.summary_lines.each { |line| stdout.puts "  #{line}" }
+          unless outcome.ready
+            session.close
+            return 1
+          end
+
+          landed = land_qr_accounts(session, landings, stdout)
           session.close
-          return 1 unless outcome.ready
+          unless landed
+            stdout.puts
+            stdout.puts "配置已写入，但部分扫码账号未落地；请按上面的提示处理后重试。"
+            return 1
+          end
 
           stdout.puts
           stdout.puts "完成：#{config_path}"
@@ -153,6 +166,26 @@ module Sebas
           session.close
           stdout.puts "提交失败：#{ex.class}"
           1
+        end
+
+        # 扫码账号逐条落地（#823）：失败只影响该条回执，不改外层已提交的基础配置。
+        private def land_qr_accounts(session : ::Sebas::Platform::Setup::Session,
+                                     requests : Array(::Sebas::Platform::Onboarding::LandingRequest),
+                                     stdout : IO) : Bool
+          return true if requests.empty?
+
+          landing = ::Sebas::Platform::Onboarding::Landing.new(
+            session.config_path, session.vault)
+          stdout.puts
+          stdout.puts "扫码账号落地："
+          all_ok = true
+          requests.each do |request|
+            receipt = landing.land(request)
+            stdout.puts "  #{receipt.summary_line}"
+            receipt.notes.each { |note| stdout.puts "    · #{note}" }
+            all_ok = false unless receipt.ok?
+          end
+          all_ok
         end
 
         private def load_existing(config_path : Path) : Existing
