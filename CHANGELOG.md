@@ -7,6 +7,9 @@
 
 ### Added
 
+- **无人值守任务自动恢复提案定稿并排入 M10（#827）**：新增结构化错误、持久恢复、
+  Attempt 谱系、安全动作重试、等待用户、结果对账与受控重计划契约；M10 七包 #829–#835
+  共 16–24 pd，期父卡 #828，v0.8.0 发版须通过故障矩阵与 m10-gate (#836)
 - **扫码落地服务与 setup 扫码分支（M8.7-WP4 #823）**：新增
   `src/platform/onboarding/landing.cr`（`Landing#land` 五态回执 `Accepted/Unverified/Duplicate/
   Rejected/Failed`：校验凭据形状 → 检查重复/同应用冲突 → 写 vault 并留 `keyring:` 引用 → 原子发布配置，
