@@ -7,6 +7,14 @@
 
 ### Added
 
+- **企微智能机器人扫码适配器与 `bot_id` 字段（M8.7-WP3 #822）**：新增
+  `src/platform/onboarding/wecom.cr`（`work.weixin.qq.com` 白名单写死，
+  `generate?source=sebas&plat=<os>` 取 `scode`/`auth_url`，`query_result?scode=` 轮询；
+  仅 `success` 取 `bot_info.botid`/`secret`，缺字段抛 `CredentialMissingError` 且不写凭据；
+  `expired`/`timeout`→`Expired`、`fail`→`Denied`、其余→`Waiting`；`errcode` 非 0 或非 2xx 判
+  `RegistrationError`；凭据形状 `{bot_id, aibot_secret}`）。`loader.cr` 的 aibot 校验接受
+  `bot_id` 或 `corpid` 任一（旧配置零改动可用），`aibot_longconn.cr` 取 bot id 先读 `bot_id`
+  再回落 `corpid`。spec 33 例覆盖协议字段、异常状态、旧字段兼容与重复扫码互斥。
 - **飞书设备授权适配器（M8.7-WP2 #821）**：新增
   `src/platform/onboarding/provider.cr`（`PollState`、抽象 `Provider` 契约、
   `CredentialMissingError`）与 `src/platform/onboarding/feishu.cr`（

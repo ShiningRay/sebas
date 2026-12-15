@@ -259,6 +259,8 @@ module Sebas
         # 出站 API base（M8.1-WP2 #232，与 Telegram 的 api_base_url 同范式）：
         # 缺省官方 qyapi.weixin.qq.com；自建反代/测试 mock 时显式配置。
         getter api_base_url : String?
+        # aibot-longconn 凭据：`bot_id` + `aibot_secret`（扫码新写路径，M8.7-WP3 #822）；
+        # 只写 `corpid` 的旧配置由 loader 接受并零改动可用。
         getter credentials : Hash(String, String) = {} of String => String
       end
 

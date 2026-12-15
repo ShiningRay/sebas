@@ -123,6 +123,31 @@ setup 的 Provider/Model/Agent/Binding 四步改造。
 - 验收：只写 `bot_id` 的配置可加载；只写 `corpid` 的旧配置零改动可加载且适配器取到同一 bot id；
   真实扫码一次（依赖 #21），建出的机器人与 `sebas` 双向收发各一次。
 
+- **交付记录（2026-12-15，#822）**：
+  - 适配器 `src/platform/onboarding/wecom.cr`：`ACCOUNTS_BASE = "https://work.weixin.qq.com"`、
+    `ALLOWED_HOSTS` 写死，构造与轮询两处校验，越界抛 `EndpointNotAllowedError` 且不发请求；
+    `begin_authorization` 走 `/ai/qc/generate?source=sebas&plat=<1|2|3>`（按编译平台选 mac/win/linux，
+    缺省 `expires_in=300`、`interval=3`），取 `data.scode` 与 `data.auth_url`，缺任一判
+    `RegistrationError`；`poll` 走 `/ai/qc/query_result?scode=...`，`success` 才从
+    `data.bot_info.botid/secret` 取凭据并映射 `Authorized`，缺字段抛 `CredentialMissingError`
+    且不写凭据；`expired`/`timeout` → `Expired`、`fail` → `Denied`、其余状态 → `Waiting`；
+    `errcode` 非 0 或非 2xx 判 `RegistrationError`。凭据形状 `{bot_id, aibot_secret}`。
+  - `Transport` 抽象类默认 `HttpTransport`，spec 用 `WecomFakeTransport` 回放响应并记录 URL，
+    不联网覆盖各条路径。
+  - 兼容读路径：`loader.cr` 的 aibot 校验接受 `bot_id` 或 `corpid` 任一（皆缺报
+    `credentials.bot_id or corpid is required`）；`aibot_longconn.cr` 的 `bot_id` 先读
+    `bot_id`、缺失回落 `corpid`、再回落账号 id，`credential_fingerprint` 随 `bot_id` 变化。
+  - spec：`wecom_spec.cr` 21 例（白名单、generate 字段与 URL、异常状态路径、缺字段、errcode、
+    非 2xx、纯函数、状态机联调、重复扫码互斥）；`wecom_aibot_credentials_spec.cr` 6 例
+    （bot_id 单写、旧 corpid 零改动、引用、缺两字段、缺 secret、空串）；
+    `wecom_aibot_spec.cr` 增 1 例（bot_id 优先于 corpid）。
+  - 门禁：`crystal spec spec/platform/onboarding/wecom_spec.cr
+    spec/platform/config/wecom_aibot_credentials_spec.cr spec/channels/wecom_aibot_spec.cr`
+    33 例 0 失败；ameba 689 inspected 0 issues；`crystal tool format --check` 通过；
+    `ruby tools/check_docs.rb` FAIL 0。全仓 `crystal spec` 2263 例中仅
+    `spec/tools/command_runner_spec.cr:68` 失败（Windows 基线既有，WP1 已记录）。
+    真实扫码（依赖 #21）未做，属真机验收段。
+
 ### M8.7-WP4 落地服务与两条入口（1.5–2.5 pd）
 
 - 目标：把凭据写入、配置原子提交、探测与回执接起来，setup 与 `accounts create --qr` 共用同一服务。

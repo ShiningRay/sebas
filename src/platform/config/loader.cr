@@ -459,7 +459,12 @@ module Sebas
         private def validate_wecom_account(account : WecomAccount, tag : String, errors : Array(String)) : Nil
           errors << "#{tag}.mode must be aibot-longconn or app-callback (got '#{account.mode}')" unless {"aibot-longconn", "app-callback"}.includes?(account.mode)
           if account.mode == "aibot-longconn"
-            errors << "#{tag}.credentials.corpid is required" unless credential?(account.credentials, account.credential_refs, "corpid")
+            # M8.7-WP3 #822：扫码新写路径落 bot_id；只写 corpid 的旧配置零改动兼容，
+            # 两者皆缺才报错。
+            unless credential?(account.credentials, account.credential_refs, "bot_id") ||
+                   credential?(account.credentials, account.credential_refs, "corpid")
+              errors << "#{tag}.credentials.bot_id or corpid is required"
+            end
             errors << "#{tag}.credentials.aibot_secret is required" unless credential?(account.credentials, account.credential_refs, "aibot_secret")
           else
             errors << "#{tag}.callback_path is required for app-callback" if account.callback_path.nil?
