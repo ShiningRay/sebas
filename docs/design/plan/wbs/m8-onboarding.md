@@ -1,0 +1,115 @@
+# development-plan M8.7 · 渠道扫码建 Bot（7.5–12.5 pd）
+
+> 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md)
+> ｜ [M8.6 对话层命令](m8-commandset.md) ｜ [M8.5 进程视图](m8-processes.md)
+> 契约：[channel-qr-onboarding.md](../../proposals/channel-qr-onboarding.md)；
+> Proposal [#817](https://github.com/ShiningRay/sebas/issues/817) 已 accepted-design 并排入 M8。
+
+## 1. 范围与裁决
+
+M8.7 把「扫码建 Bot」做成 setup 与管理面共用的一条 onboarding 内核，首期覆盖已有渠道。
+
+- 范围：飞书（设备授权）与企微智能机器人（扫码建机器人）；钉钉 Stream Mode、个人微信 iLink
+  不在本期（缺渠道适配器），另立渠道 Proposal。
+- 入口（裁决 Q2=B）：`sebas setup` 渠道步骤的「扫码创建」分支与 `sebas accounts create --qr`
+  同期做，两者复用同一内核与同一落地服务；命令整体形状随 #692 定稿。
+- 凭据（裁决 Q3=A）：企微新增 `bot_id` 承载扫码返回的 botid，`corpid` 保留为读回退。
+- 访问（裁决 Q4=A）：扫码新建账号默认只允许扫码者本人单聊；群聊默认关闭；扫码者不自动成为管理员。
+- 关联缺陷（裁决 Q5=A）：setup 的 wecom 凭据表缺 `secret`、aibot 凭据表缺失的既有缺陷
+  单独开 bug 卡先修，不属于本子期工作包。
+
+非目标：钉钉/个人微信渠道、Web 管理台扫码入口（#650 之后复用同一设备流）、浏览器 OAuth、凭据云同步、
+setup 的 Provider/Model/Agent/Binding 四步改造。
+
+## 2. 外部依赖
+
+| 编号 | 依赖项 | 就绪时点 | 说明 |
+|---|---|---|---|
+| #692 | 账号写命令族定稿（`create --qr` 的形状、落点、鉴权与回执） | M8.7-WP4 开工前 | 裁决 Q2=B 要求同期推动；未定稿则 WP4 只交 setup 分支，`accounts create --qr` 顺延 |
+| #21 | 企微测试企业 + 可创建智能机器人的管理员账号 | WP3 真机段前 | 用户侧动作；与既有 E.1-2 同源 |
+| #22 | 飞书自建应用权限（管理员可扫码创建/发布） | WP2 真机段前 | 用户侧动作；与既有 E.1-3 同源 |
+
+## 3. 工作包
+
+### M8.7-WP1 onboarding 内核与二维码编码（2–3 pd）
+
+- 目标：定义并实现与平台无关的状态机、attempt 单活、过期刷新、取消与节流，以及不依赖第三方 shard 的 QR 编码与终端渲染。
+- 范围：`src/platform/onboarding/state.cr`（attempt 状态机：`begin → qr_ready → polling →
+  authorized → credential_store → config_commit → probe → done`，含 `cancelled/expired/denied/failed`；
+  attempt id 与 `poll`/`cancel` 绑定，跨 attempt 的 device code 拒绝）；`src/platform/onboarding/qr.cr`
+  （byte mode、纠错 L/M、自动版本、半块字符渲染、静区）；非 TTY 与 `--non-interactive` 回 URL 不渲染。
+- 交付物：状态机 + QR 编码器 + spec（状态迁移矩阵、并发 attempt 拒绝、过期刷新上限 3 次、取消幂等、
+  QR 已知向量与边界版本）。
+- 依赖：无本期前置。
+- 验收：两个并发 attempt 时旧 attempt 的 device code 被拒；`slow_down` 增大间隔；取消后不再有任何写入；
+  QR 输出的每个版本都能被手机相机识别（用固定向量 + 至少 3 个真实 URL 长度档实测）。
+
+### M8.7-WP2 飞书设备授权适配器（2–3 pd）
+
+- 目标：`begin/poll` 走官方设备授权，`addons` 预置 lark 适配器实际需要的 scope、事件与回调。
+- 范围：`src/platform/onboarding/feishu.cr`（`accounts.feishu.cn` / `accounts.larksuite.com`；
+  `action=init/begin/poll`；`archetype=PersonalAgent`、`auth_method=client_secret`、
+  `request_user_info=open_id`；URL 追加来源标识与 `createOnly=true`；`addons`（gzip+base64url）
+  按 `src/channels/lark/` 现用能力列出租户 scope、事件 `im.message.receive_v1`、回调 `card.action.trigger`；
+  `tenant_brand` 驱动域切换且只切一次）。
+- 交付物：适配器、`addons` 编码器、spec（伪造 registration 服务的协议级用例：pending/slow_down/
+  denied/expired/域切换/凭据缺字段）。
+- 依赖：M8.7-WP1。
+- 验收：模拟服务端覆盖六条状态路径；`addons` 解压后与期望 JSON 逐字段相等；
+  真实扫码一次（依赖 #22），扫码后 App ID/Secret 可换到 tenant_access_token 并读到 bot info。
+
+### M8.7-WP3 企微智能机器人扫码适配器与 `bot_id` 字段（2–3 pd）
+
+- 目标：`generate/query_result` 扫码建机器人；凭据形状改成 `bot_id` + `aibot_secret` 并兼容旧 `corpid`。
+- 范围：`src/platform/onboarding/wecom.cr`（`work.weixin.qq.com/ai/qc/generate?source=sebas&plat=<os>`、
+  `query_result?scode=`；`success` 才取 `bot_info.botid`/`secret`，缺字段判失败）；
+  `src/platform/config/schema.cr` 与 `loader.cr` 的 aibot 校验接受 `bot_id` 或 `corpid`；
+  `src/channels/wecom/aibot_longconn.cr` 取 bot id 时先读 `bot_id` 再回落 `corpid`。
+- 交付物：适配器、字段兼容改动、spec（新字段、旧配置回落、平台异常状态、重复扫码同 app 互斥）。
+- 依赖：M8.7-WP1。
+- 验收：只写 `bot_id` 的配置可加载；只写 `corpid` 的旧配置零改动可加载且适配器取到同一 bot id；
+  真实扫码一次（依赖 #21），建出的机器人与 `sebas` 双向收发各一次。
+
+### M8.7-WP4 落地服务与两条入口（1.5–2.5 pd）
+
+- 目标：把凭据写入、配置原子提交、探测与回执接起来，setup 与 `accounts create --qr` 共用同一服务。
+- 范围：`src/platform/onboarding/landing.cr`（凭据形状校验 → 生成 `credential_refs` → 先写 vault →
+  写配置（复用 `Setup::Transaction` 的原子替换与基线守卫）→ 失败按引用回滚 → 探测 → 回执
+  `accepted/restart_required/unverified`）；`src/platform/setup/wizard.cr` 渠道步骤插入「扫码创建/手工填写」
+  分支；`src/platform/cli/accounts_command.cr` 增 `create --qr`（形状随 #692）。
+- 交付物：落地服务、setup 分支、`accounts create --qr`、spec（vault 写失败回滚、配置提交失败回滚、
+  探测失败回执为未验证、重复账号拒绝）。
+- 依赖：M8.7-WP1；M8.7-WP4 的 `accounts create --qr` 部分等 #692 定稿。
+- 验收：vault 写失败后无残留条目、配置未变；配置提交失败后已写 vault 条目被回滚；
+  探测失败时回执含「已保存、连接未验证」；同一 app_id 已存在时拒绝并提示先删除。
+
+### M8.7-WP5 端到端验收、安全核验与文档回写（1–2 pd）
+
+- 目标：两平台各跑通一次真实扫码全链路，核验安全与默认访问口径，回写文档与证据。
+- 范围：飞书、企微各一次「终端二维码 → 手机扫码 → 自动写配置 → 探测成功」；
+  五条失败路径（取消/过期/拒绝/网络中断/探测失败）逐条复现并留证；
+  默认访问策略实测（未返回创建者标识时不放行任何人）；
+  文档回写：`spec/05-multi-account.md`（`bot_id` 与 aibot 凭据表）、`spec/09-admin-protocol.md`
+  （`accounts create --qr` 命令形状，随 #692）、`spec/10-security.md`（设备码与端点白名单口径）、
+  `spec/14-roadmap.md` M8 行、`docs/design/README.md` 提案索引。
+- 交付物：端到端记录、五条失败路径证据、文档回写 diff、`m8-gate.md` 证据段。
+- 依赖：M8.7-WP2、M8.7-WP3、M8.7-WP4。
+- 验收：两平台真实扫码各成功一次；五条失败路径全部有可复现记录且无残留；
+  `crystal spec`、`crystal tool format --check`、ameba 0 issues、`make release` 三平台绿；
+  `ruby tools/check_docs.rb` FAIL=0。
+
+## 4. 开工闸与发版前置
+
+- M8.7-WP1 无本期前置；WP2、WP3 等 WP1；WP4 等 WP1；WP5 等 WP2/WP3/WP4。
+- 外部：#22 于 WP2 真机段前就绪；#21 于 WP3 真机段前就绪；#692 于 WP4 的 `accounts create --qr` 前定稿。
+- 硬约束：设备码与 secret 不得进 answers.json、日志、回执或终端重放；端点白名单写死；
+  取消与失败路径不得留下半态；探测失败不得报成功；默认访问策略不得在缺创建者标识时降级为全开放；
+  `bot_id` 与 `corpid` 双路径必须都过 spec。
+- 发版：`#144` 增加 M8.7-WP5 为发版前置；真机未跑通时不得宣称扫码接入可用。
+
+## 5. 风险
+
+- 企微扫码端点是依赖 `source` 标识与灰度的生态接入端点，无公开通用 API 文档，可能变动或被限流。
+- 飞书扫码页可能要求租户管理员发布/审批；企微创建智能机器人可能只有管理员可操作。
+- 自带 QR 编码器是新增自研面，编码错误会直接表现为「扫不出」，必须以测试向量锁住。
+- 平台返回的创建者标识形状未在真实扫码中验证，WP5 需要按实况补齐。

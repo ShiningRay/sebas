@@ -37,6 +37,7 @@
 | [calendar-test-layering.md](proposals/calendar-test-layering.md) | 133 | 外部日历适配器测试分层：CalDAV 进程内假服务 + 真实传输集成 spec（L3）、Google/Graph fixture 外置与请求形状基线（L2）、L1–L4 证据口径与「什么不算验证」（#522 accepted，M6.8） |
 | [command-execution.md](proposals/command-execution.md) | 177 | 本地命令执行：argv + shell 双模、allowed_commands 与 token 级 hardline 双闸、L3 审批与进程树治理（#493 accepted，M8.4） |
 | [chat-slash-commands.md](proposals/chat-slash-commands.md) | — | 对话层斜杠命令集：服务端唯一入口、A2 判定与引用剥离、三级权限、注册表驱动 `/help` 与 `commands.list`（#622 accepted，M8.6） |
+| [channel-qr-onboarding.md](proposals/channel-qr-onboarding.md) | — | 渠道扫码建 Bot：统一 onboarding 状态机、飞书设备授权与企微智能机器人、`bot_id` 字段与默认访问范围（#817 accepted，M8.7） |
 | [mcp-protocol-support.md](proposals/mcp-protocol-support.md) | 377 | MCP 双向接入：Client/Server、stdio/Streamable HTTP、工具桥接与 OAuth 2.1 治理（#456 accepted，M8.3） |
 | [web-search-fetch.md](proposals/web-search-fetch.md) | — | 本地优先的网页搜索与正文抓取：SearXNG + HTTP 提取，明确排除浏览器（#458 accepted，M7.6） |
 | [calendar-adapter-contract.md](proposals/calendar-adapter-contract.md) | — | 外部日历与 TODO 适配器契约、六类同步元数据、三值能力矩阵与隐私/失败语义（M6.0-WP1，#78） |
