@@ -7,6 +7,8 @@
 
 ### Added
 
+- **渠道扫码建 Bot 提案定稿并排入 M8.7（#817）**：新增 `docs/design/proposals/channel-qr-onboarding.md`（onboarding 状态机、飞书设备授权、企微智能机器人、`bot_id` 字段与 `corpid` 读回退、默认访问仅扫码者本人）与 `docs/design/plan/wbs/m8-onboarding.md`（五包 7.5–12.5 pd，期子卡 #819、工作包 #820–#825）；M8 扩为 39 包 / 74–120 pd，总量 332–527 pd / 195 包 (#0)
+
 - **spec 回写 workflow.agent（M9.6-WP5 #740）**：`07-orchestration.md` §7.6 增 workflow
   字段表与执行身份派生规则（四路径、hook 键五段、未知 agent 装载拒绝、工具面按 `tools.allow`
   裁剪）；`03-core-concepts.md` §3.4 配置树补带 `agent` 的 workflows 示例。
