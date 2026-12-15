@@ -2,6 +2,10 @@ require "path"
 require "../config/schema"
 require "../keys/vault"
 require "../../routing/binding"
+require "../onboarding/flow"
+require "../onboarding/landing"
+require "../onboarding/feishu"
+require "../onboarding/wecom"
 require "./answers"
 require "./ui"
 
@@ -33,6 +37,10 @@ class Sebas::Platform::Setup::Wizard
 
   getter config_path : Path
   getter data_dir : Path
+  # 扫码创建且已授权的账号：配置提交成功后由 CLI 逐条落地（#823）。
+  getter qr_landings : Array(::Sebas::Platform::Onboarding::LandingRequest)
+
+  QR_CHANNELS = {"wecom", "lark"}
 
   @provider_id = "deepseek"
   @protocol = "openai-compatible"
@@ -46,11 +54,13 @@ class Sebas::Platform::Setup::Wizard
   @vault : ::Sebas::Platform::Keys::EncryptedFileVault?
   # 渠道账号（#560）：秘密留在内存，只随答案进事务写 vault。
   @channel_accounts = [] of ChannelAccount
+  @qr_landings = [] of ::Sebas::Platform::Onboarding::LandingRequest
 
   def initialize(@ui : Ui, @config_path : Path, @data_dir : Path,
                  @existing : ::Sebas::Platform::Config::Config? = nil,
                  @existing_error : String? = nil,
-                 @vault : ::Sebas::Platform::Keys::EncryptedFileVault? = nil)
+                 @vault : ::Sebas::Platform::Keys::EncryptedFileVault? = nil,
+                 @qr_provider_factory : Proc(String, ::Sebas::Platform::Onboarding::Provider)? = nil)
   end
 
   # 返回完整答案；取消或 EOF 返回 nil。
@@ -155,6 +165,7 @@ class Sebas::Platform::Setup::Wizard
     @peer = "*"
     @credential = nil
     @channel_accounts = [] of ChannelAccount
+    @qr_landings = [] of ::Sebas::Platform::Onboarding::LandingRequest
   end
 
   private def ask_provider : Symbol
@@ -284,18 +295,45 @@ class Sebas::Platform::Setup::Wizard
       return choice if choice.is_a?(Symbol)
       return :ok if choice.zero?
 
-      channel = CHANNEL_KINDS[choice - 1]
-      account = ask_account(channel)
-      return :cancel if account.nil?
-      return :back if account == :back
-
-      unless account.is_a?(ChannelAccount)
-        next
-      end
-      @channel_accounts.reject! { |item| item.channel == account.channel && item.id == account.id }
-      @channel_accounts << account
-      @ui.puts "  已添加 #{account.channel}/#{account.id}"
+      outcome = add_channel_account(CHANNEL_KINDS[choice - 1])
+      return outcome if outcome.is_a?(Symbol)
     end
+  end
+
+  private def add_channel_account(channel : String) : Symbol?
+    if QR_CHANNELS.includes?(channel)
+      method = ask_index("创建 #{CHANNEL_LABELS[channel]} 账号的方式",
+        ["手工填写凭据", "扫码创建（推荐）"], 0)
+      return method if method.is_a?(Symbol)
+      return register_qr_account(channel) if method == 1
+    end
+    add_manual_account(channel)
+  end
+
+  private def register_qr_account(channel : String) : Symbol?
+    landing = ask_qr_account(channel)
+    return :cancel if landing == :cancel
+    return :back if landing == :back
+    return unless landing.is_a?(::Sebas::Platform::Onboarding::LandingRequest)
+
+    @qr_landings.reject! do |item|
+      item.channel == landing.channel && item.account_id == landing.account_id
+    end
+    @qr_landings << landing
+    @ui.puts "  已登记扫码账号 #{landing.channel}/#{landing.account_id}（配置提交后写入凭据与配置）"
+    nil
+  end
+
+  private def add_manual_account(channel : String) : Symbol?
+    account = ask_account(channel)
+    return :cancel if account.nil?
+    return :back if account == :back
+    return unless account.is_a?(ChannelAccount)
+
+    @channel_accounts.reject! { |item| item.channel == account.channel && item.id == account.id }
+    @channel_accounts << account
+    @ui.puts "  已添加 #{account.channel}/#{account.id}"
+    nil
   end
 
   private def ask_account(channel : String) : ChannelAccount | Symbol?
@@ -327,6 +365,56 @@ class Sebas::Platform::Setup::Wizard
   rescue ex : AnswerError
     ex.problems.each { |problem| @ui.puts "  #{problem}" }
     nil
+  end
+
+  # 扫码创建分支：账号 id → 状态机驱动 Flow（渲染二维码/URL → 轮询到授权）
+  # → 产出待落地草稿。扫码不直接写配置（外层 Setup 事务仍持有基线）。
+  private def ask_qr_account(channel : String) : ::Sebas::Platform::Onboarding::LandingRequest | Symbol?
+    id = ask_identifier("账号 id（小写字母/数字/-/_)", channel)
+    return id if id.is_a?(Symbol)
+
+    provider = qr_provider(channel)
+    unless provider
+      @ui.puts "  当前平台不支持扫码创建，请改用手工填写。"
+      return
+    end
+
+    flow = ::Sebas::Platform::Onboarding::Flow.new(
+      provider,
+      ->(line : String) { @ui.puts(line) },
+      interactive: true,
+      session: ::Sebas::Platform::Onboarding::Session.new,
+    )
+    result = begin
+      flow.run
+    rescue ex
+      @ui.puts "  扫码创建失败：#{ex.message || ex.class.name}"
+      return
+    end
+    unless result.status == ::Sebas::Platform::Onboarding::FlowStatus::Authorized
+      @ui.puts "  扫码未完成（#{result.status.to_s.downcase}），未登记账号。"
+      return
+    end
+
+    @ui.puts "  账号 #{channel}/#{id} 已授权；配置提交后写入凭据与配置。"
+    ::Sebas::Platform::Onboarding::LandingRequest.new(
+      channel: channel,
+      account_id: id,
+      platform: result.platform,
+      credentials: result.credentials,
+      creator: result.creator,
+      agent_id: @agent_id,
+    )
+  end
+
+  private def qr_provider(channel : String) : ::Sebas::Platform::Onboarding::Provider?
+    if factory = @qr_provider_factory
+      return factory.call(channel)
+    end
+    case channel
+    when "lark"  then ::Sebas::Platform::Onboarding::Feishu::Provider.new
+    when "wecom" then ::Sebas::Platform::Onboarding::Wecom::Provider.new
+    end
   end
 
   # 字段默认值只有一处来源：`CHANNEL_DEFAULTS`（`channel_accounts.cr`）。
@@ -361,6 +449,9 @@ class Sebas::Platform::Setup::Wizard
     return :back if built.nil?
 
     built.review_lines.each { |line| @ui.puts "  #{line}" }
+    @qr_landings.each do |landing|
+      @ui.puts "  扫码账号待落地：#{landing.channel}/#{landing.account_id} -> agent #{landing.agent_id}"
+    end
     @ui.puts "  Checks     schema passed; provider request not run"
     @ui.puts
     index = ask_index("确认保存？", ["保存并写入", "重新填写", "取消"], 0)

@@ -7,6 +7,15 @@
 
 ### Added
 
+- **扫码落地服务与 setup 扫码分支（M8.7-WP4 #823）**：新增
+  `src/platform/onboarding/landing.cr`（`Landing#land` 五态回执 `Accepted/Unverified/Duplicate/
+  Rejected/Failed`：校验凭据形状 → 检查重复/同应用冲突 → 写 vault 并留 `keyring:` 引用 → 原子发布配置，
+  失败回滚本次凭据；探测失败回执含「已保存、连接未验证」；未返回创建者标识时不生成访问绑定并提示
+  不会放行任何发送者）、`src/platform/onboarding/flow.cr`（二维码/URL 展示与轮询状态机，到期刷新
+  最多 3 次、`slow_down` 按增量、取消幂等）、`src/platform/onboarding/probe.cr`（飞书 tenant token
+  探测与企微 aibot 长连接握手探测）。`src/platform/setup/wizard.cr` 的 wecom/lark 账号步骤新增
+  「手工填写/扫码创建」选择，扫码只产 `LandingRequest` 不直接写盘；`src/platform/cli/setup_command.cr`
+  在配置提交成功后逐条落地扫码账号。`accounts create --qr` 因 #692 未定稿顺延。spec 18 例。
 - **企微智能机器人扫码适配器与 `bot_id` 字段（M8.7-WP3 #822）**：新增
   `src/platform/onboarding/wecom.cr`（`work.weixin.qq.com` 白名单写死，
   `generate?source=sebas&plat=<os>` 取 `scode`/`auth_url`，`query_result?scode=` 轮询；

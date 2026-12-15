@@ -161,6 +161,41 @@ setup 的 Provider/Model/Agent/Binding 四步改造。
 - 验收：vault 写失败后无残留条目、配置未变；配置提交失败后已写 vault 条目被回滚；
   探测失败时回执含「已保存、连接未验证」；同一 app_id 已存在时拒绝并提示先删除。
 
+- **交付记录（2026-12-16，#823）**：
+  - 落地服务 `src/platform/onboarding/landing.cr`：`Landing#land(LandingRequest) : Receipt` 永不抛；
+    校验渠道 ∈ {lark, wecom}、凭据键集精确匹配（lark `{app_id, app_secret}`、wecom
+    `{bot_id, aibot_secret}`）、lark platform ∈ {feishu.cn, larksuite.com}、agent_id 非空；
+    `ReceiptStatus` 五态 `Accepted/Unverified/Duplicate/Rejected/Failed`，`Receipt#ok?` 接受
+    未验证与重复，`#summary_line` 供 CLI 打印。
+    - 重复：同 id 且凭据全等 → `Duplicate`；同 id 不同凭据、或同 `app_id`（lark）/
+      `bot_id|corpid`（wecom）已绑在其他账号 → `Rejected` 并提示先删除旧账号（避免长连接互踢）。
+    - 合并：`Setup::Document#merge_landing`（拆出 `merge_channel_account`），`Setup::AccessBinding`
+      写入 bindings；`creator` 缺失时不写绑定并在 notes 提示「平台未返回创建者标识…不会放行任何发送者」。
+    - 写入：先写 vault（每条 `reload!` + digest 校验 + 记录 previous），再原子 `write_atomic` 发布配置；
+      失败 `rollback_vault` 恢复旧值/删除新值；`Baseline#config_changed?/vault_changed?` 复用；
+      探测异常转 `ProbeResult.failed`；探测失败回执 `Unverified` 文案含「已保存、连接未验证」。
+  - 流程 `src/platform/onboarding/flow.cr`：`Flow#run` 驱动 `Session` 状态机
+    （begin → 交互 QR/非交互提示 → poll_loop：到期刷新上限 3 次、slow_down 按增量、cancel 幂等）；
+    `FlowResult` 带 attempt/credentials/platform/creator/device_code/detail。
+  - 探测 `src/platform/onboarding/probe.cr`：`Prober` 抽象 + `NetworkProber`
+    （飞书 POST `/auth/v3/tenant_access_token/internal`；企微 WSS
+    `wss://openws.work.weixin.qq.com` `aibot_subscribe` ack，5s 超时）。
+  - 向导 `src/platform/setup/wizard.cr`：`QR_CHANNELS = {"wecom","lark"}` 的「手工填写/扫码创建」选择；
+    扫码分支经 `Flow` 产 `LandingRequest` 存入 `qr_landings`（同 id 覆盖去重），不写文件；
+    构造可注入 `qr_provider_factory` 供 spec 离线驱动。
+  - CLI `src/platform/cli/setup_command.cr`：setup 提交事务 ready 后逐条 `Landing#land` 落扫码账号，
+    任一 `!ok?` 返回 1 并提示；`accounts create --qr` 因 #692（proposal:needs-design）未定稿顺延，
+    本卡只交 setup 分支。
+  - spec：`flow_spec.cr` 6 例（交互/非交互渲染、slow_down、刷新 3 次过期、denied、取消）；
+    `landing_spec.cr` 11 例（lark/wecom 成功、探测失败文案、无创建者不放行、重复、冲突、同 app 拒绝、
+    缺凭据、非法渠道、配置发布失败回滚、vault 写失败回滚）；`wizard_spec.cr` 增 1 例（扫码分支只登记不写盘）。
+  - 门禁：`spec/platform/onboarding spec/platform/setup spec/platform/cli` 374 例 0 失败
+    （1 pending 为既有 gateway 真杀进程用例）；ameba 694 inspected 0 issues；
+    `crystal tool format --check` 通过；`ruby tools/check_docs.rb` FAIL 0；
+    全仓 `crystal spec`（PATH 带 Ruby）2281 例仅 `spec/tools/command_runner_spec.cr:68`
+    失败（Windows 基线既有，同 #821/#822 记录），0 errors。真实扫码（#21）与端到端未做，
+    属 WP5 真机验收段。
+
 ### M8.7-WP5 端到端验收、安全核验与文档回写（1–2 pd）
 
 - 目标：两平台各跑通一次真实扫码全链路，核验安全与默认访问口径，回写文档与证据。

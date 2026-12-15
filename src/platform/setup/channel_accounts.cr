@@ -39,7 +39,7 @@ module Sebas
       # 具体要哪几项由 `required_credentials` 决定）。
       CHANNEL_CREDENTIALS = {
         "email" => %w[user password],
-        "wecom" => %w[corpid agentid token aes_key secret aibot_secret],
+        "wecom" => %w[corpid agentid token aes_key secret aibot_secret bot_id],
         "lark"  => %w[app_id app_secret],
         "slack" => %w[app_token bot_token],
       }
@@ -170,6 +170,11 @@ module Sebas
           end
           required_credentials.each do |name|
             next if @secrets.has_key?(name) || @refs.has_key?(name)
+            # aibot 形态的机器人标识二选一：#822 新写路径用 bot_id，旧路径用 corpid。
+            if @channel == "wecom" && name == "corpid" &&
+               (@secrets.has_key?("bot_id") || @refs.has_key?("bot_id"))
+              next
+            end
 
             problems << "#{@channel}:#{@id}.credential_refs.#{name} is required"
           end

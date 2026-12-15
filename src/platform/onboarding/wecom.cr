@@ -83,6 +83,7 @@ module Sebas
 
         class Provider < Onboarding::Provider
           getter platform : String
+          getter scode : String
 
           # `base` 必须是白名单主机；spec 通过替换 `transport` 注入响应，
           # 而不是改 base，从而保持白名单在测试里同样生效。
@@ -92,6 +93,7 @@ module Sebas
               raise EndpointNotAllowedError.new("企微扫码端点不在白名单：#{@base}")
             end
             @platform = "wecom"
+            @scode = ""
             @credentials = {} of String => String
           end
 
@@ -102,6 +104,7 @@ module Sebas
             auth_url = data["auth_url"]?.try(&.as_s?).presence
             raise RegistrationError.new("generate 未返回 scode") if scode.empty?
             raise RegistrationError.new("generate 未返回 auth_url") if auth_url.nil?
+            @scode = scode
             BeginResult.new(
               verification_url: auth_url,
               expires_in: int_of(data["expires_in"]?, DEFAULT_EXPIRES_IN),
@@ -133,6 +136,10 @@ module Sebas
           def credentials : Hash(String, String)
             raise CredentialMissingError.new("尚未完成授权，无凭据可写") if @credentials.empty?
             @credentials
+          end
+
+          def device_code : String
+            @scode
           end
 
           private def authorized_outcome(data : JSON::Any) : PollOutcome
