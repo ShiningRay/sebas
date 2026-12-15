@@ -33,12 +33,29 @@ module Sebas
         "slack" => %w[api_base_url],
       }
 
-      # 必填的凭据名（全部经 `credential_refs` 指向 vault，不写明文）。
+      # 渠道**全部已知**的凭据名（全部经 `credential_refs` 指向 vault，不写明文）。
+      # 这是「允许出现」的闭集，不等于「必填」——wecom 按 `mode` 分流的必填集
+      # 在 `MODE_CREDENTIALS`（#818：两种形态的凭据名互不通用，用并集当白名单，
+      # 具体要哪几项由 `required_credentials` 决定）。
       CHANNEL_CREDENTIALS = {
         "email" => %w[user password],
-        "wecom" => %w[corpid agentid token aes_key],
+        "wecom" => %w[corpid agentid token aes_key secret aibot_secret],
         "lark"  => %w[app_id app_secret],
         "slack" => %w[app_token bot_token],
+      }
+
+      # 形态相关的必填凭据名（#818）。`Loader#validate_wecom_account` 是权威：
+      # app-callback 要 corpid/agentid/token/aes_key/secret（secret 供 gettoken），
+      # aibot-longconn 只要 corpid/aibot_secret。表不覆盖的形态回落到渠道全集。
+      MODE_CREDENTIALS = {
+        {"wecom", "app-callback"}   => %w[corpid agentid token aes_key secret],
+        {"wecom", "aibot-longconn"} => %w[corpid aibot_secret],
+      }
+
+      # 形态相关的必填非秘密字段（#818）：aibot 形态没有回调地址，问
+      # `callback_path` 只会写出一项 Loader 不认、用户也不需要的东西。
+      MODE_FIELDS = {
+        {"wecom", "aibot-longconn"} => %w[mode],
       }
 
       # 字段默认值：与 schema 的默认保持一致，免得向导自造语义。
@@ -48,6 +65,34 @@ module Sebas
         {"lark", "receive"}  => "webhook",
         {"lark", "platform"} => "feishu.cn",
       }
+
+      # 某账号形态下的必填凭据名。`fields` 缺 `mode` 时按 `CHANNEL_DEFAULTS` 取默认，
+      # 与向导「回车用默认值」的行为一致。
+      def self.required_credentials(channel : String,
+                                    fields : Hash(String, String) = {} of String => String) : Array(String)
+        mode = effective_mode(channel, fields)
+        unless mode.nil?
+          names = MODE_CREDENTIALS[{channel, mode}]?
+          return names if names
+        end
+        CHANNEL_CREDENTIALS[channel]
+      end
+
+      # 某账号形态下的必填非秘密字段（同上口径）。
+      def self.required_fields(channel : String,
+                               fields : Hash(String, String) = {} of String => String) : Array(String)
+        mode = effective_mode(channel, fields)
+        unless mode.nil?
+          names = MODE_FIELDS[{channel, mode}]?
+          return names if names
+        end
+        CHANNEL_FIELDS[channel]
+      end
+
+      # 形态解析的单点：已填的 `mode` 优先，否则取渠道默认（没有默认则无形态）。
+      def self.effective_mode(channel : String, fields : Hash(String, String)) : String?
+        fields["mode"]? || CHANNEL_DEFAULTS[{channel, "mode"}]?
+      end
 
       # 引用前缀：渠道凭据在 YAML/answers 里只以 `keyring:<channel>/<id>/<name>`
       # 出现。带前缀的字符串不是秘密，可以安全落盘——`Answers.parse` 据此
@@ -118,12 +163,12 @@ module Sebas
         # 这里只在向导/摘要里提示用户还差什么。
         def missing : Array(String)
           problems = [] of String
-          CHANNEL_FIELDS[@channel].each do |field|
+          required_fields.each do |field|
             next if CHANNEL_DEFAULTS.has_key?({@channel, field})
 
             problems << "#{@channel}:#{@id}.#{field} is required" if @fields[field]?.try(&.strip).to_s.empty?
           end
-          CHANNEL_CREDENTIALS[@channel].each do |name|
+          required_credentials.each do |name|
             next if @secrets.has_key?(name) || @refs.has_key?(name)
 
             problems << "#{@channel}:#{@id}.credential_refs.#{name} is required"
@@ -131,10 +176,23 @@ module Sebas
           problems
         end
 
+        # 本账号形态下必填的凭据名（wecom 按 `mode` 分流，#818）。
+        def required_credentials : Array(String)
+          Sebas::Platform::Setup.required_credentials(@channel, @fields)
+        end
+
+        # 本账号形态下必填的非秘密字段（同上口径）。
+        def required_fields : Array(String)
+          Sebas::Platform::Setup.required_fields(@channel, @fields)
+        end
+
         def credential_ref(name : String) : String
           "keyring:#{@channel}/#{@id}/#{name}"
         end
 
+        # 已填的凭据引用（只列**已提供**的，不做形态裁剪）：这里若按形态过滤，
+        # 换 mode 时会静默丢掉用户已存的引用——序列化保持「给什么写什么」，
+        # 「该有哪些」由 `missing` 判定。
         def credential_refs : Hash(String, String)
           refs = {} of String => String
           CHANNEL_CREDENTIALS[@channel].each do |name|
@@ -150,7 +208,9 @@ module Sebas
         def with_credential(name : String, value : String) : ChannelAccount
           secrets = @secrets.dup
           secrets[name] = Secret.new(value)
-          ChannelAccount.new(@channel, @id, @fields, secrets)
+          # 引用要一起带上：`Answers.parse` 出来的账号可能有 refs，补一个秘密
+          # 不能把其余引用抹掉。
+          ChannelAccount.new(@channel, @id, @fields, secrets, @refs)
         end
 
         def to_json(json : JSON::Builder) : Nil

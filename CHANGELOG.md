@@ -214,6 +214,13 @@ attempt 递增生成 `run:<workflow>:<event>:replay:<n>`，幂等键作用域取
   `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
   用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
 ### Fixed
+- **setup 向导写出的 wecom 配置自过不了 Loader（#818）**：`CHANNEL_CREDENTIALS["wecom"]` 补齐
+  `secret`（app-callback 的第 5 项，供 gettoken）与 `aibot_secret`，并新增 `MODE_CREDENTIALS` /
+  `MODE_FIELDS` 按 `mode` 分流必填集——向导只问所选形态的项，aibot 形态不再被问 `callback_path`；
+  `ChannelAccount#missing` 同步按形态判定，不再「向导一路绿灯、下次启动报 ValidationError」。
+  `wizard.cr` 的 lark platform 默认值改为复用 `CHANNEL_DEFAULTS`（删掉重复的 `"feishu"` case），
+  `with_credential` 不再丢既有凭据引用。`spec/platform/setup/channel_config_spec.cr` 补两种形态
+  的向导→Loader 联调用例。(#818)
 - **Linux 发行产物缺 `libxml2` 导致裸机不可用（#671）**：`release.yml` 的 Linux 静态链接清单补
   `-lxml2`（zlib / liblzma / libm 保持动态），并新增裸 `ubuntu:24.04` 容器跑 `sebas version`
   的 smoke 步骤，把「runner 可执行 ≠ 发行可用」纳回 CI 验收口径。(#671)
