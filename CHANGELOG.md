@@ -7,6 +7,16 @@
 
 ### Added
 
+- **onboarding 内核与自带二维码编码器（M8.7-WP1 #820）**：新增
+  `src/platform/onboarding/state.cr`（`Phase` 十一态状态机：`qr_ready → polling → authorized →
+  credential_store → config_commit → probe → done`，外加 `cancelled/expired/denied/failed`；
+  `Attempt` 单活、`Session` 按 attempt id 绑定 `poll`/`cancel`，旧 attempt 的 device code 抛
+  `StaleAttemptError`；`slow_down` 按平台增量或兜底 5s 放大间隔；`tenant_brand` 域切换只允许一次；
+  过期刷新上限 3 次；取消幂等且终止后不再可推进）与 `src/platform/onboarding/qr.cr`
+  （byte mode、纠错 L/M、版本 1–40 自动选版、掩码按 ISO 四条惩罚分择优、半块字符渲染与静区；
+  非 TTY 或 `--non-interactive` 只回 URL 并说明「未渲染二维码」，不静默卡住）。
+  QR 实现以 node `qrcode` 生成的参考矩阵逐位对拍，并补 UTF-8 中文内容；spec 29 例全绿。
+
 - **渠道扫码建 Bot 提案定稿并排入 M8.7（#817）**：新增 `docs/design/proposals/channel-qr-onboarding.md`（onboarding 状态机、飞书设备授权、企微智能机器人、`bot_id` 字段与 `corpid` 读回退、默认访问仅扫码者本人）与 `docs/design/plan/wbs/m8-onboarding.md`（五包 7.5–12.5 pd，期子卡 #819、工作包 #820–#825）；M8 扩为 39 包 / 74–120 pd，总量 332–527 pd / 195 包 (#0)
 
 - **spec 回写 workflow.agent（M9.6-WP5 #740）**：`07-orchestration.md` §7.6 增 workflow

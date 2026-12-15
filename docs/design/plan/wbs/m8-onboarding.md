@@ -44,6 +44,27 @@ setup 的 Provider/Model/Agent/Binding 四步改造。
 - 验收：两个并发 attempt 时旧 attempt 的 device code 被拒；`slow_down` 增大间隔；取消后不再有任何写入；
   QR 输出的每个版本都能被手机相机识别（用固定向量 + 至少 3 个真实 URL 长度档实测）。
 
+- **交付记录（2026-12-15，#820）**：
+  - 状态机 `src/platform/onboarding/state.cr`：`Phase` 十一态（`qr_ready`/`polling`/`authorized`/
+    `credential_store`/`config_commit`/`probe`/`done` + `cancelled`/`expired`/`denied`/`failed`），
+    `Attempt` 承载 `id/phase/interval/next_poll_at/expires_at/refresh_count/domain`，
+    `Session` 保证单活并按 id 拒绝跨 attempt 的 `poll`/`cancel`（`StaleAttemptError`）。
+    `slow_down` 取平台 `interval_delta`，缺省兜底 `DEFAULT_SLOW_DOWN_DELTA = 5` 秒；
+    `DomainSwitch` 二次触发抛 `InvalidTransitionError`；`refresh!` 超过 `MAX_REFRESHES = 3` 抛
+    `RefreshLimitError`；`cancel` 幂等，终态后 `advance` 抛错。
+  - QR 编码器 `src/platform/onboarding/qr.cr`：byte mode、`EcLevel::{L,M,Q,H}` 表、版本 1–40
+    容量表自动选版、RS 分块与交织、BCH 格式/版本位、8 种掩码按四条惩罚分择优、半块字符渲染
+    （`render(matrix, margin: 4)`）。纯 Crystal 实现，不引第三方 shard。
+  - 非交互降级：`Onboarding.interactive_output?(tty, non_interactive)` 与
+    `non_interactive_notice(url, platform)` —— 非 TTY 或带 `--non-interactive` 时只输出 URL 并写明
+    「未渲染二维码」，不阻塞等待。
+  - 对拍与实测：`spec/fixtures/qr_reference.json` 来自 node `qrcode` 的参考矩阵，逐位比较通过；
+    另外用 jsQR 对飞书/企微授权 URL、短 v3 载荷、中文 UTF-8 内容四个样本实解码成功。
+  - 门禁：`crystal spec spec/platform/onboarding/` 29 例 0 失败；ameba 0 issues；`crystal tool format
+    --check` 通过；`ruby tools/check_docs.rb` FAIL 0。全仓 `crystal spec` 2215 例中
+    `spec/tools/command_runner_spec.cr:68` 在 Windows 上失败，该例在本分支基线 `33ae261` 上同样失败，
+    与本包无关。
+
 ### M8.7-WP2 飞书设备授权适配器（2–3 pd）
 
 - 目标：`begin/poll` 走官方设备授权，`addons` 预置 lark 适配器实际需要的 scope、事件与回调。
