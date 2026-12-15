@@ -215,6 +215,27 @@ module Sebas
         server.close
       end
     end
+
+    # M8.7-WP3 #822：扫码新写路径给 bot_id；旧的 corpid 仅作回退。
+    it "bot_id 凭据优先，缺失时回落 corpid" do
+      dir = File.join(Dir.tempdir, "aibot-botid-") + Random::Secure.hex(4)
+      server = AibotMockServer.new
+      bus = Platform::Bus::Bus.new
+      store = Platform::Store::Store.new(File.join(dir, "sebas.db"))
+      account = Platform::Config::WecomAccount.from_yaml("id: bot-a\nmode: aibot-longconn\ncredentials: { bot_id: new-bot, corpid: legacy-corp, aibot_secret: s1 }\n")
+      adapter = Channels::Wecom::AibotLongconnAdapter.new(account, bus, store,
+        url: server.url, heartbeat_interval: 30.seconds, ack_timeout: 2.seconds)
+      begin
+        adapter.start
+        wait_until(5.seconds) { adapter.health == "online" }.should be_true
+        frame = server.frames_with("aibot_subscribe").first
+        frame.should contain(%("bot_id":"new-bot"))
+        frame.should_not contain("legacy-corp")
+      ensure
+        adapter.stop
+        server.close
+      end
+    end
   end
 
   def self.wait_until(timeout : Time::Span, &block : -> Bool) : Bool
