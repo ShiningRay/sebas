@@ -204,6 +204,15 @@ SMTP 独立主机配置与 `gmail-api` fail-closed 已随 M8.1-WP7（#240，2026
 （`wecom:msgid:<account>:<msgid>`），两形态共享去重面。引用：
 `docs/design/research/channels-wecom-lark-email.md` 企微条目（官方社区回复与 45009 实践）。
 
+**配置入口与 Loader 同源（#818，2026-12-15）**：`src/platform/setup/channel_accounts.cr` 的援引表
+按 `mode` 分流——`app-callback` 要 `corpid/agentid/token/aes_key/secret`，`aibot-longconn` 只要
+`corpid/aibot_secret`（`MODE_CREDENTIALS`，与 `Loader#validate_wecom_account` 逐项对应）；
+字段表同理（`MODE_FIELDS`：aibot 形态不问 `callback_path`）。向导只问所选形态的项，
+默认值只有 `CHANNEL_DEFAULTS` 一处来源。`ChannelAccount#credential_refs` 仍按凭据全集序列化
+（已提供即写出、不按形态裁剪），否则切换 mode 会静默丢引用；「还缺什么」由 `missing` 判定。
+两边同源由 `spec/platform/setup/channel_config_spec.cr` 的两种形态联调用例守着——向导产出的
+YAML 必须自己过 `Loader.load`。
+
 ### 5.6 飞书 / Lark 接入方案
 
 **主推：WebSocket 长连接**（渠道笔记 b1）：
