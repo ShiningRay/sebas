@@ -7,6 +7,10 @@
 
 ### Added
 
+- **无人值守任务自动恢复提案定稿并排入 M10（#827）**：新增结构化错误、持久恢复、
+  Attempt 谱系、安全动作重试、等待用户、结果对账与受控重计划契约；M10 七包 #829–#835
+  共 16–24 pd，期父卡 #828，v0.8.0 发版须通过故障矩阵与 m10-gate (#0)
+
 - **渠道扫码建 Bot 提案定稿并排入 M8.7（#817）**：新增 `docs/design/proposals/channel-qr-onboarding.md`（onboarding 状态机、飞书设备授权、企微智能机器人、`bot_id` 字段与 `corpid` 读回退、默认访问仅扫码者本人）与 `docs/design/plan/wbs/m8-onboarding.md`（五包 7.5–12.5 pd，期子卡 #819、工作包 #820–#825）；M8 扩为 39 包 / 74–120 pd，总量 332–527 pd / 195 包 (#0)
 
 - **spec 回写 workflow.agent（M9.6-WP5 #740）**：`07-orchestration.md` §7.6 增 workflow

@@ -18,6 +18,7 @@
 - [wbs/m5-commitments.md](wbs/m5-commitments.md) · [wbs/m5-lessons.md](wbs/m5-lessons.md) · [wbs/m6-calendar-mirror.md](wbs/m6-calendar-mirror.md)
 - [wbs/m6-runtime-benchmark.md](wbs/m6-runtime-benchmark.md) · [wbs/m6-fork-join-lifecycle.md](wbs/m6-fork-join-lifecycle.md)
 - [wbs/m7-projection.md](wbs/m7-projection.md) · [wbs/m8-channels.md](wbs/m8-channels.md) · [wbs/m9-web-console.md](wbs/m9-web-console.md)
+- [wbs/m10-unattended-recovery.md](wbs/m10-unattended-recovery.md) · M10 无人值守任务自动恢复（#827，7 包 16–24 pd）
 
 ## B 节：排期与门禁
 

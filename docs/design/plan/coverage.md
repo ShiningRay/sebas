@@ -13,10 +13,10 @@
 | §4 分层架构+Crystal 要点 | M0-WP5（总线/worker）→ M0-WP3（持久层）→ 各渠道/管理面 WP 分层落位 |
 | §5 多账号（生命周期/三渠道） | M1-WP1~WP7 |
 | §6 会话与记忆 | M0-WP3（FTS5+JSONL 双写）→ M0-WP6（记忆读写工具）→ M0-WP6b（SKILL.md 加载器，A7） |
-| §7 编排 | M2-WP1~WP6 |
+| §7 编排 | M2-WP1~WP6 → M10-WP1–WP7（无人值守恢复与对账） |
 | §8 协作 | M3-WP1~WP3 |
-| §9 管理面 | M0-WP7（NDJSON）→ M1-WP9（HTTP）→ M1-WP8（reload 命令）→ M2-WP6（runs API）→ M3-WP6（插件生命周期 API） |
-| §10 安全模型 | M0-WP6（registry risk/replay）→ M1-WP7（keyring）→ M2-WP4（审批）→ M3-WP5（沙箱） |
+| §9 管理面 | M0-WP7（NDJSON）→ M1-WP9（HTTP）→ M1-WP8（reload 命令）→ M2-WP6（runs API）→ M3-WP6（插件生命周期 API）→ M10-WP2/WP4（恢复投影与处置） |
+| §10 安全模型 | M0-WP6（registry risk/replay）→ M1-WP7（keyring）→ M2-WP4（审批）→ M3-WP5（沙箱）→ M10-WP3–WP7（恢复防重、对账与负例） |
 | §11 配置热更新 | M1-WP8（+EX-W1-03 前置冒烟）→ M5.0-WP3（启动根目录与数据路径固定，变更须重启） |
 | §12 插件脚本层 | M3-WP4（子进程/DSL/精确 action+hook 派发）→ M3-WP5（21 hook 注入与沙箱）→ M3-WP6（包与生命周期） |
 | §13 目录结构 | 全 WP 的模块归属总表（A 节各包「范围」字段已逐一对齐 §13 目录；**skills/ 归 M0-WP6b、providers/ 归 M0-WP5 实例池骨架——原隐含承载现显式声明**） |
@@ -150,6 +150,21 @@
 | §7 风险 / §9 未验证 | M8.7-WP5 真机复核后回写 |
 | §8 与 #692 的关系 | M8.7-WP4（`accounts create --qr` 形状随 #692） |
 | §10 工作包与排期 | M8.7-WP1–WP5；#144 发版闸 |
+
+### D.1.9 无人值守任务自动恢复提案 §→WP 映射（#827，2026-12-15 accepted-design）
+
+| [unattended-recovery.md](../proposals/unattended-recovery.md) 章节 | 实现承载 WP |
+|---|---|
+| §1–§3 背景、裁决、目标与非目标 | M10 全包；M10-WP7 复核非目标 |
+| §4 结构化工具错误 | M10-WP1 |
+| §5 恢复记录与 Attempt / §6 确定性裁决 | M10-WP2，WP3 接生产 |
+| §7 分层预算与时间 | M10-WP2 / WP3 / WP6 |
+| §8 Attempt、幂等与并发 | M10-WP3 / WP5 / WP7 |
+| §9 等待用户与审批边界 / §10 管理面与通知 | M10-WP4 |
+| §11 结果对账与幂等写 | M10-WP5 |
+| §12 受控重计划 | M10-WP6 |
+| §13 故障矩阵 / §14 兼容安全 / §15 验收主线 | M10-WP7；m10-gate 与 v0.8.0 发版闸 |
+| §16 工作包与排期 | #828 与 #829–#835；原生 blocked_by 链 |
 
 ### D.2 开放问题（计划视角发现，**不发明新设计决策**——设计变更归属 design.md 修订）
 
