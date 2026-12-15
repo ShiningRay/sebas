@@ -79,6 +79,38 @@ setup 的 Provider/Model/Agent/Binding 四步改造。
 - 验收：模拟服务端覆盖六条状态路径；`addons` 解压后与期望 JSON 逐字段相等；
   真实扫码一次（依赖 #22），扫码后 App ID/Secret 可换到 tenant_access_token 并读到 bot info。
 
+- **交付记录（2026-12-15，#821）**：
+  - 契约 `src/platform/onboarding/provider.cr`：`PollState(domain, device_code)`、抽象类 `Provider`
+    （`platform` / `begin_authorization(now)` / `poll(state)` / `credentials`）、
+    `CredentialMissingError`；其余结果类型复用 WP1 的 `BeginResult`/`PollOutcome`/`PollStatus`。
+  - 飞书适配器 `src/platform/onboarding/feishu.cr`：
+    `FEISHU_ACCOUNTS = "https://accounts.feishu.cn"`、
+    `LARK_ACCOUNTS = "https://accounts.larksuite.com"`、`ALLOWED_HOSTS` 写死，
+    构造与轮询两处校验主机，越界抛 `EndpointNotAllowedError`（不联网、不回退）。
+    `begin_authorization` 向 `/oauth/v1/app/registration` 发
+    `action=begin` + `archetype=PersonalAgent` + `auth_method=client_secret` +
+    `request_user_info=open_id` + `createOnly=true` + `from/source/tp=sebas` + `addons`，
+    并在 `verification_uri_complete` 上补 `from`/`source`（不覆盖既有值）。
+    `poll` 映射 `authorization_pending → Waiting`、`slow_down → SlowDown`（取平台 `interval` 增量）、
+    `access_denied → Denied`、`expired_token → Expired`；成功回 `Authorized` 并记
+    `{app_id: client_id, app_secret: client_secret}`。`tenant_brand="lark"` 且凭据缺失时
+    只切一次域到 larksuite（`DomainSwitch`），再次缺凭据或凭据字段不全一律抛
+    `CredentialMissingError`；非 Lark 租户成功时平台标为 `larksuite.com`。
+    `addons` 用 gzip + base64url（无 padding），默认租户 scope
+    `["im:message:send_as_bot", "im:message"]`、事件 `im.message.receive_v1`、回调
+    `card.action.trigger`；`Addons.decode` 供逐字段比对。
+  - spec `spec/platform/onboarding/feishu_spec.cr`：`FakeTransport` 回放预置响应并记录表单，
+    覆盖白名单拒绝/轮询域越界、begin 九字段与 URL 来源标识、缺 `device_code`、非 2xx、
+    poll 六条状态路径、凭据缺失与切域一次、`addons` 编码往返与 JSON 形状、三个纯函数，
+    末尾另有状态机联调（`begin → pending → slow_down` 间隔 5→10 → `authorized` →
+    `advance` 到 `CredentialStore`）共 20 例。
+  - 门禁：`crystal spec spec/platform/onboarding/` 49 例 0 失败（含 WP1 的 29 例）；
+    ameba 0 issues；`crystal tool format --check` 通过；`ruby tools/check_docs.rb` FAIL 0。
+    全仓 `crystal spec` 2235 例：`spec/tools/command_runner_spec.cr:68` 在 Windows 上失败
+    （基线 `33ae261` 已有，与本包无关）；`spec/sebas_spec.cr:30` 因本次运行 PATH 缺 `git`
+    报 `File::NotFoundError`，把 `git` 加入 PATH 后该文件 7 例 0 失败。
+    真实扫码（依赖 #22）未做，属真机验收段。
+
 ### M8.7-WP3 企微智能机器人扫码适配器与 `bot_id` 字段（2–3 pd）
 
 - 目标：`generate/query_result` 扫码建机器人；凭据形状改成 `bot_id` + `aibot_secret` 并兼容旧 `corpid`。

@@ -7,6 +7,20 @@
 
 ### Added
 
+- **飞书设备授权适配器（M8.7-WP2 #821）**：新增
+  `src/platform/onboarding/provider.cr`（`PollState`、抽象 `Provider` 契约、
+  `CredentialMissingError`）与 `src/platform/onboarding/feishu.cr`（
+  `accounts.feishu.cn` / `accounts.larksuite.com` 白名单写死，构造与轮询双重校验，
+  越界抛 `EndpointNotAllowedError` 且不发请求；`action=begin` 发
+  `archetype=PersonalAgent`、`auth_method=client_secret`、`request_user_info=open_id`、
+  `createOnly=true`、来源标识与 `addons`；`poll` 映射
+  `authorization_pending→Waiting`、`slow_down→SlowDown`（取平台间隔增量）、
+  `access_denied→Denied`、`expired_token→Expired`、成功→`Authorized` 并记
+  `{app_id, app_secret}`；`tenant_brand="lark"` 且凭据缺失只切域一次，再次缺失抛
+  `CredentialMissingError`，非 Lark 租户成功标 `larksuite.com`；`addons` 为 gzip+base64url，
+  默认租户 scope `["im:message:send_as_bot", "im:message"]`、事件 `im.message.receive_v1`、
+  回调 `card.action.trigger`）；spec 20 例覆盖六条状态路径、白名单、凭据缺失与 `addons`
+  逐字段相等。
 - **onboarding 内核与自带二维码编码器（M8.7-WP1 #820）**：新增
   `src/platform/onboarding/state.cr`（`Phase` 十一态状态机：`qr_ready → polling → authorized →
   credential_store → config_commit → probe → done`，外加 `cancelled/expired/denied/failed`；
