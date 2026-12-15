@@ -19,9 +19,9 @@
 | M5 承诺与提醒闭环 + Lesson 经验档案 | v0.3.0 | 27–44 pd | 20 | [plan/wbs/m5-commitments.md](plan/wbs/m5-commitments.md) + [M5.5](plan/wbs/m5-lessons.md) |
 | M6 外部日历只读镜像 + 对话式 TUI + 运行性能基线 + 分身归档 | v0.4.0 | 36.5–64 pd | 27 | [plan/wbs/m6-calendar-mirror.md](plan/wbs/m6-calendar-mirror.md) + [M6.6](plan/wbs/m6-runtime-benchmark.md) + [M6.7](plan/wbs/m6-fork-join-lifecycle.md) |
 | M7 受控投影、撤销审计、TUI Agent、Skill 沉淀、运行指标与网页工具 | v0.5.0 | 31–50.5 pd | 25 | [plan/wbs/m7-projection.md](plan/wbs/m7-projection.md) |
-| M8 渠道补齐、MCP、命令执行与进程视图 | v0.6.0 | 66.5–107.5 pd | 34 | [plan/wbs/m8-channels.md](plan/wbs/m8-channels.md) + [M8.3](plan/wbs/m8-mcp.md) + [M8.4](plan/wbs/m8-command.md) + [M8.5](plan/wbs/m8-processes.md) + [M8.6](plan/wbs/m8-commandset.md) |
+| M8 渠道补齐、MCP、命令执行、进程视图与扫码建 Bot | v0.6.0 | 74–120 pd | 39 | [plan/wbs/m8-channels.md](plan/wbs/m8-channels.md) + [M8.3](plan/wbs/m8-mcp.md) + [M8.4](plan/wbs/m8-command.md) + [M8.5](plan/wbs/m8-processes.md) + [M8.6](plan/wbs/m8-commandset.md) + [M8.7](plan/wbs/m8-onboarding.md) |
 | M9 本机 Web Agent 管理台、展示元数据、编排写命令、能力面、Provider、Models、工作流执行 Agent 与插件管理面 | v0.7.0 | 68.5–101 pd | 34 | [plan/wbs/m9-web-console.md](plan/wbs/m9-web-console.md) + [M9.2](plan/wbs/m9-orchestration-write.md) + [M9.3](plan/wbs/m9-capability-view.md) + [M9.4](plan/wbs/m9-provider-admin.md) + [M9.5](plan/wbs/m9-models.md) + [M9.6](plan/wbs/m9-workflow-agent.md) + [M9.7](plan/wbs/m9-plugins.md)（M9.0 设计卡不计入 pd） |
-| **合计 M0–M9** | — | **324.5–511.5 pd** | **190** | 64.9–102.3 周（324.5/5=64.9、511.5/5=102.3），M5.5/M6.5/M6.6/M6.7/M7.3–M7.6/M8.3/M8.4/M8.5/M8.6 与 M9 已纳入单人串行口径，见 B.2 |
+| **合计 M0–M9** | — | **332–527 pd** | **195** | 66.4–105.4 周（332/5=66.4、527/5=105.4），M5.5/M6.5/M6.6/M6.7/M7.3–M7.6/M8.3–M8.7 与 M9 已纳入单人串行口径，见 B.2 |
 
 > **2026-11-26 范围调整**（Maintainer 裁决）：Telegram 相关任务由 M8 迁入 M3（M3-WP7/WP8 追加包 **3.5–5 pd**，未开工；提案 §4.2 的「调度器 failed 批次重试扩展」无估时无 issue，不计入）；企业微信、飞书相关功能与任务由 M1 欠账迁入 M8（M8.1-WP2–WP4，10–16 pd），M8 另含 WP1 扩展点定稿与 Slack WP5。
 >
@@ -45,6 +45,8 @@
 >
 > **2026-12-10 M8.6 范围调整**（Maintainer 裁决）：对话层斜杠命令集 Proposal #622 accepted-design，新增 M8.6 五包 **5.5–8 pd**（期子卡与工作包见 [m8-commandset.md](plan/wbs/m8-commandset.md)）；M8 扩为 34 包 / 66.5–107.5 pd（同时并入 2026-12-07 的 M8.5 六包 8–12 pd），v0.6.0 发版须等 M8.6 全部验收。契约 [chat-slash-commands.md](proposals/chat-slash-commands.md)。
 >
+> **2026-12-15 M8.7 范围调整**（Maintainer 裁决）：渠道扫码建 Bot Proposal #817 accepted-design（Q1=A 首期只做飞书 + 企微、Q2=B setup 与 `accounts create --qr` 同期、Q3=A 新增 `bot_id` 并保留 `corpid` 读回退、Q4=A 默认只允许扫码者单聊、Q5=A wecom 向导缺陷单独开 #818），新增 M8.7 五包 **7.5–12.5 pd**（期子卡 #819，工作包 #820–#825）；M8 扩为 39 包 / 74–120 pd，v0.6.0 发版须等 M8.7 全部验收。契约 [channel-qr-onboarding.md](proposals/channel-qr-onboarding.md)。
+>
 > **2026-12-11 M9 入排**（Maintainer 裁决）：Web 管理台 Proposal #650 与 avatar #659 accepted-design，M9 定稿 8 个实现包 **23–33.5 pd**（期子卡 #676，工作包 #677–#683，设计卡 #675 不计 pd）；M9 期名「本机 Web Agent 管理台与展示元数据」，v0.7.0 发版须等 M9 清零。契约 [web-agent-console.md](proposals/web-agent-console.md)。（当日晚 M9.2 并入后为 12 包 / 32.5–47.5 pd，见下条。）
 >
 > **2026-12-11 M9.2 入排**（Maintainer 裁决）：编排写命令 Proposal [#693](https://github.com/ShiningRay/sebas/issues/693) accepted-design（Q1–Q6 取候选 A），新增 M9.2 四包 **9.5–14 pd**（期子卡与工作包见 [m9-orchestration-write.md](plan/wbs/m9-orchestration-write.md)）；M9 扩为 12 包 / 32.5–47.5 pd，v0.7.0 发版须等 M9.2 全部验收。契约 [orchestration-write-commands.md](proposals/orchestration-write-commands.md)。
@@ -56,7 +58,7 @@
 > **2026-12-11 M9.6 入排**（Maintainer 裁决）：工作流执行 Agent Proposal [#689](https://github.com/ShiningRay/sebas/issues/689) accepted-design（Q1 顶层 `agent : String?`；Q2 未知 agent 装载拒绝；Q3 hook 键不迁移；Q4 四路径同派生、唯一派生点 `Engine#ctx_session_for`；Q5 首期不做 workflow→agent 白名单，安全基线＝agent 自身 `tools.allow`），新增 M9.6 五包 **7.5–11.5 pd**（子卡见 [m9-workflow-agent.md](plan/wbs/m9-workflow-agent.md)）；M9 扩为 29 包 / 60–88 pd。契约 [workflow-exec-agent.md](proposals/workflow-exec-agent.md)。
 > **2026-12-11 M9.7 入排**（Maintainer 裁决）：插件管理面 Proposal [#694](https://github.com/ShiningRay/sebas/issues/694) accepted-design（Q1 disable 不 fail-closed、只回执引用；Q2 新增 `capability_diff` 由服务端比对清单；Q3 写命令鉴权随 #675；Q4 rollback 按 spec 两版口径），新增 M9.7 五包 **8.5–13 pd**（子卡见 [m9-plugins.md](plan/wbs/m9-plugins.md)）；M9 扩为 34 包 / 68.5–101 pd。契约 [plugins-admin.md](proposals/plugins-admin.md)。
 >
-> 合计按规模表逐行重算：M0 17–25 + M1 19.5–30 + M2 12.5–19 + M3 含追加 18.5–29 + M4 27.5–44.5 + M5 27–44 + M6 36.5–64 + M7 31–50.5 + M8 66.5–107.5 + M9 68.5–101 = **324.5–511.5 pd**；包数 9 + 9 + 6 + 8 + 18 + 20 + 27 + 25 + 34 + 34 = **190**（M6 的 27、M7 的 25 与 M8 的 34 是工作包数，不含 #263 / #409 / #428 / #442 / #450 / #479 / #527 / #532 / #586 / #651 等各期子卡）。
+> 合计按规模表逐行重算：M0 17–25 + M1 19.5–30 + M2 12.5–19 + M3 含追加 18.5–29 + M4 27.5–44.5 + M5 27–44 + M6 36.5–64 + M7 31–50.5 + M8 74–120 + M9 68.5–101 = **332–527 pd**；包数 9 + 9 + 6 + 8 + 18 + 20 + 27 + 25 + 39 + 34 = **195**（M6 的 27、M7 的 25 与 M8 的 39 是工作包数，不含 #263 / #409 / #428 / #442 / #450 / #479 / #527 / #532 / #586 / #651 / #819 等各期子卡）。
 
 ## 章节索引
 
