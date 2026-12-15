@@ -33,6 +33,29 @@ private def setup_run(feed : Array(String), output : IO::Memory) : Sebas::Platfo
   answers
 end
 
+# #823：扫码分支只登记 LandingRequest，不直接写配置/vault——
+# 落地由外层提交事务之后的 Landing 判定。
+class WizardQrProvider < Sebas::Platform::Onboarding::Provider
+  getter platform : String = "wecom"
+  getter device_code : String = "dev-qr"
+
+  def begin_authorization(now : Int64) : Sebas::Platform::Onboarding::BeginResult
+    Sebas::Platform::Onboarding::BeginResult.new("https://example.test/wizard-qr", 300, 5, "wecom")
+  end
+
+  def poll(state : Sebas::Platform::Onboarding::PollState) : Sebas::Platform::Onboarding::PollOutcome
+    Sebas::Platform::Onboarding::PollOutcome.new(Sebas::Platform::Onboarding::PollStatus::Authorized)
+  end
+
+  def credentials : Hash(String, String)
+    {"bot_id" => "bot-1", "aibot_secret" => "sec_wc"}
+  end
+
+  def creator : String?
+    "zhangsan"
+  end
+end
+
 describe Sebas::Platform::Setup::Wizard do
   it "合法输入走完六步并得到可提交的 Answers" do
     output = IO::Memory.new
@@ -140,6 +163,7 @@ describe Sebas::Platform::Setup::Wizard do
       "",                          # 显示名
       "",                          # 首个渠道 tui
       "3",                         # 添加 wecom 账号（选项 = 不再添加 + email/wecom/lark/slack）
+      "1",                         # 创建方式：手工填写凭据
       "corp-bot",                  # 账号 id
       "aibot-longconn",            # mode
       "c1", "bot-secret",          # corpid / aibot_secret
@@ -168,5 +192,41 @@ describe Sebas::Platform::Setup::Wizard do
     ensure
       FileUtils.rm_rf(dir)
     end
+  end
+
+  it "扫码分支只登记 LandingRequest，不直接写配置或 vault" do
+    output = IO::Memory.new
+    feed = [
+      "1", "1", "sk-secret-value", # provider / 新 key / 秘密
+      "", "",                      # model / agent id
+      "",                          # 显示名
+      "",                          # 首个渠道 tui
+      "3",                         # 添加 wecom 账号
+      "2",                         # 创建方式：扫码创建
+      "",                          # 账号 id 默认 wecom
+      "1",                         # 不再添加
+      "",                          # peer 默认 *
+      "1",                         # 确认保存
+    ]
+    config_path = setup_config_path
+    dir = setup_dir
+    wizard = Sebas::Platform::Setup::Wizard.new(
+      Sebas::Platform::Setup::Ui.new(setup_feed(feed), output), config_path, dir,
+      qr_provider_factory: ->(_channel : String) {
+        WizardQrProvider.new.as(Sebas::Platform::Onboarding::Provider)
+      })
+    answers = wizard.run
+    answers = answers || raise "expected the wizard to finish"
+    answers.channels.should be_empty
+    wizard.qr_landings.size.should eq(1)
+    landing = wizard.qr_landings.first
+    landing.channel.should eq("wecom")
+    landing.account_id.should eq("wecom")
+    landing.credentials["bot_id"].should eq("bot-1")
+    landing.creator.should eq("zhangsan")
+    landing.agent_id.should eq("main")
+    File.exists?(config_path).should be_false
+    File.exists?(dir).should be_false
+    output.to_s.should contain("扫码账号待落地")
   end
 end

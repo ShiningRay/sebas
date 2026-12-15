@@ -1,0 +1,356 @@
+# 扫码落地服务（M8.7-WP4 #823；提案 §3.3、§3.4；issue #823 验收口径）。
+#
+# 一条链路：凭据形状校验 → 生成 `credential_refs` → 先写 vault → 写配置
+# （复用 `Setup::Rollback#write_atomic` 与 `Setup::Transaction` 的基线守卫）
+# → 失败按引用回滚已写 vault 条目 → 探测 → 回执。
+#
+# 安全口径：
+# - 回执、消息、notes 一律不含 secret 或完整凭据；
+# - 同 app_id / bot_id 已挂在别的账号上时拒绝写入（避免长连接互踢）；
+# - 平台未返回创建者标识时不写任何访问绑定（不降级成全开放）。
+require "yaml"
+require "path"
+require "../../log"
+require "../config/loader"
+require "../keys/vault"
+require "../setup/answers"
+require "../setup/channel_accounts"
+require "../setup/document"
+require "../setup/rollback"
+require "../setup/staging"
+require "../setup/transaction"
+require "./probe"
+
+module Sebas
+  module Platform
+    module Onboarding
+      # 落地请求：扫码流程（或未来的 `accounts create --qr`）产出的账号草稿。
+      # `platform` 目前只有 lark 用到（feishu.cn / larksuite.com）。
+      record LandingRequest,
+        channel : String,
+        account_id : String,
+        platform : String,
+        credentials : Hash(String, String),
+        creator : String?,
+        agent_id : String
+
+      enum ReceiptStatus
+        Accepted
+        Unverified
+        Duplicate
+        Rejected
+        Failed
+      end
+
+      record Receipt,
+        status : ReceiptStatus,
+        channel : String,
+        account_id : String,
+        message : String,
+        notes : Array(String) = [] of String,
+        probe : ProbeResult? = nil do
+        # Duplicate 也视为成功（已存在即幂等目标态），其余成功态只有 Accepted/Unverified。
+        def ok? : Bool
+          {ReceiptStatus::Accepted, ReceiptStatus::Unverified, ReceiptStatus::Duplicate}.includes?(@status)
+        end
+
+        def summary_line : String
+          "扫码落地 #{@channel}/#{@account_id}：#{@message}"
+        end
+      end
+
+      class Landing
+        include Setup::Rollback
+
+        Log = ::Sebas::Log.for("onboarding.landing")
+
+        SUPPORTED_CHANNELS = {"lark", "wecom"}
+
+        # 新写路径的凭据形状（提案 §3.2/§3.3）：键集必须精确一致。
+        CREDENTIAL_KEYS = {
+          "lark"  => %w[app_id app_secret],
+          "wecom" => %w[bot_id aibot_secret],
+        }
+
+        LARK_PLATFORMS = {"feishu.cn", "larksuite.com"}
+
+        getter config_path : Path
+        getter vault : Keys::EncryptedFileVault
+        getter prober : Prober
+        getter vault_path : Path
+
+        def initialize(@config_path : Path, @vault : Keys::EncryptedFileVault,
+                       @prober : Prober = NetworkProber.new,
+                       @hooks : Setup::Transaction::Hooks = Setup::Transaction::Hooks.new)
+          @vault_path = @vault.file
+        end
+
+        # 落地一条扫码请求，绝不抛异常：所有失败转成 Rejected / Failed 回执。
+        def land(request : LandingRequest) : Receipt
+          if problem = validate_request(request)
+            return rejected(request, problem)
+          end
+
+          account = begin
+            build_account(request)
+          rescue ex : Setup::AnswerError
+            return rejected(request, "账号形状不合法：#{ex.problems.join("; ")}")
+          end
+
+          if error = reload_vault
+            return failed(request, "无法读取 vault：#{error}")
+          end
+
+          original = read_config
+          existing = existing_accounts(original, request.channel)
+          if conflict = check_existing(request, existing)
+            return conflict
+          end
+
+          merge = build_merged(request, account, original)
+          return merge if merge.is_a?(Receipt)
+          merge = merge.as(Setup::MergeResult)
+          @hooks.fire("after_validate")
+
+          notes = merge.notes.dup
+          if request.creator.nil?
+            notes << "平台未返回创建者标识：未自动生成访问绑定，当前不会放行任何发送者；请手工配置 bindings 后再使用。"
+          end
+
+          if failure = publish(request, merge.yaml, notes)
+            return failure
+          end
+          probe_and_receipt(request, notes)
+        end
+
+        private def read_config : String
+          File.exists?(@config_path) ? File.read(@config_path) : ""
+        end
+
+        private def reload_vault : String?
+          @vault.reload!
+          nil
+        rescue ex : Keys::VaultError
+          ex.message || ex.class.name
+        end
+
+        private def build_merged(request : LandingRequest, account : Setup::ChannelAccount,
+                                 original : String) : Setup::MergeResult | Receipt
+          binding = request.creator.try do |creator|
+            Setup::AccessBinding.new(request.channel, request.account_id, creator, request.agent_id)
+          end
+          merge = Setup::Document.new(@config_path.parent, original).merge_landing([account], binding)
+          begin
+            Config::Loader.from_content(merge.yaml, @config_path.parent)
+          rescue ex : Config::ConfigError
+            return rejected(request, "合并后的配置未通过校验，未写入：#{ex.message}")
+          end
+          merge
+        rescue ex : Setup::DocumentError
+          failed(request, "合并配置失败：#{ex.message}")
+        end
+
+        # 返回 nil 表示写入成功；非 nil 为失败回执（已回滚本次凭据）。
+        private def publish(request : LandingRequest, yaml : String,
+                            notes : Array(String)) : Receipt?
+          baseline = Setup::Baseline.capture(@config_path, @vault_path)
+          if baseline.config_changed?(@config_path) || baseline.vault_changed?(@vault_path)
+            return failed(request, "写入前检测到配置或 vault 被外部修改，未写入；请重试。", notes)
+          end
+          written = [] of {name: String, previous: String?}
+          begin
+            last_vault_digest = write_vault_entries(request, baseline, written)
+            @hooks.fire("after_vault_write")
+            if baseline.config_changed?(@config_path) ||
+               Setup::Transaction.file_digest(@vault_path) != last_vault_digest
+              raise "配置或 vault 在写入期间被外部修改"
+            end
+            write_atomic(@config_path, yaml, 0o600)
+            nil
+          rescue ex
+            rollback_vault(request, written)
+            failed(request, "写入失败，已回滚本次凭据：#{ex.message}", notes)
+          end
+        end
+
+        private def write_vault_entries(request : LandingRequest, baseline : Setup::Baseline,
+                                        written : Array({name: String, previous: String?})) : String?
+          last_vault_digest = baseline.vault_digest
+          request.credentials.each do |name, value|
+            @vault.reload!
+            if Setup::Transaction.file_digest(@vault_path) != last_vault_digest
+              raise "vault 在写入期间被外部修改"
+            end
+            previous = @vault.get(request.channel, request.account_id, name)
+            written << {name: name, previous: previous}
+            @vault.set(request.channel, request.account_id, name, value)
+            last_vault_digest = Setup::Transaction.file_digest(@vault_path)
+          end
+          last_vault_digest
+        end
+
+        private def probe_and_receipt(request : LandingRequest,
+                                      notes : Array(String)) : Receipt
+          probe_result = begin
+            @prober.probe(request.channel, request.platform, request.credentials)
+          rescue ex
+            ProbeResult.failed("探测异常：#{ex.message || ex.class.name}")
+          end
+
+          if probe_result.verified
+            Receipt.new(ReceiptStatus::Accepted, request.channel, request.account_id,
+              "accepted：账号已写入并探测通过", notes, probe_result)
+          else
+            Receipt.new(ReceiptStatus::Unverified, request.channel, request.account_id,
+              "已保存、连接未验证：账号已写入，但探测未通过（#{probe_result.message}）",
+              notes, probe_result)
+          end
+        end
+
+        private def rejected(request : LandingRequest, message : String,
+                             notes : Array(String) = [] of String) : Receipt
+          Receipt.new(ReceiptStatus::Rejected, request.channel, request.account_id, message, notes)
+        end
+
+        private def failed(request : LandingRequest, message : String,
+                           notes : Array(String) = [] of String) : Receipt
+          Receipt.new(ReceiptStatus::Failed, request.channel, request.account_id, message, notes)
+        end
+
+        private def validate_request(request : LandingRequest) : String?
+          unless SUPPORTED_CHANNELS.includes?(request.channel)
+            return "渠道 #{request.channel} 不支持扫码落地"
+          end
+          expected = CREDENTIAL_KEYS[request.channel]
+          keys = request.credentials.keys.sort!
+          unless keys == expected.sort
+            return "凭据形状不合法：期望 #{expected.sort.join(", ")}，实际 #{keys.join(", ")}"
+          end
+          if request.credentials.any? { |_, value| value.strip.empty? }
+            return "凭据含空值，已拒绝写入"
+          end
+          if request.channel == "lark" && !request.platform.empty? &&
+             !LARK_PLATFORMS.includes?(request.platform)
+            return "lark 账号 platform 只能是 #{LARK_PLATFORMS.join(" / ")}（实际 #{request.platform}）"
+          end
+          if request.agent_id.strip.empty?
+            return "缺少访问绑定目标 agent_id"
+          end
+          nil
+        end
+
+        private def build_account(request : LandingRequest) : Setup::ChannelAccount
+          fields = if request.channel == "lark"
+                     platform = request.platform.empty? ? "feishu.cn" : request.platform
+                     {"platform" => platform, "receive" => "ws-longconn"}
+                   else
+                     {"mode" => "aibot-longconn"}
+                   end
+          account = Setup::ChannelAccount.new(request.channel, request.account_id, fields)
+          request.credentials.each do |name, value|
+            account = account.with_credential(name, value)
+          end
+          account
+        end
+
+        private def existing_accounts(original : String,
+                                      channel : String) : Array(ExistingAccount)
+          list = [] of ExistingAccount
+          return list if original.strip.empty?
+          root = begin
+            YAML.parse(original)
+          rescue YAML::ParseException
+            return list
+          end
+          accounts_node = root["channels"]?.try(&.[channel]?).try(&.["accounts"]?)
+          return list unless accounts_node
+          array = accounts_node.as_a?
+          return list unless array
+          array.each do |node|
+            id = node["id"]?.try(&.as_s?)
+            next unless id
+            values = {} of String => String
+            if refs = node["credential_refs"]?.try(&.as_h?)
+              refs.each do |key, value|
+                ref = value.as_s?
+                next unless ref
+                if resolved = resolve_reference(ref)
+                  values[key.to_s] = resolved
+                end
+              end
+            end
+            if creds = node["credentials"]?.try(&.as_h?)
+              creds.each do |key, value|
+                plain = value.as_s?
+                next unless plain
+                values[key.to_s] ||= plain
+              end
+            end
+            list << ExistingAccount.new(id, values)
+          end
+          list
+        end
+
+        private def resolve_reference(ref : String) : String?
+          return unless ref.starts_with?("keyring:")
+          parts = ref.lchop("keyring:").split("/")
+          return unless parts.size == 3
+          @vault.get(parts[0], parts[1], parts[2])
+        rescue Keys::VaultError
+          nil
+        end
+
+        # 同账号 id 且凭据一致 → Duplicate；同 id 不同凭据或同应用挂在别的账号 →
+        # Rejected（提案 §5：避免长连接互踢）。
+        private def check_existing(request : LandingRequest,
+                                   existing : Array(ExistingAccount)) : Receipt?
+          if same = existing.find { |account| account.id == request.account_id }
+            if request.credentials.all? { |name, value| same.value(name) == value }
+              return Receipt.new(ReceiptStatus::Duplicate, request.channel, request.account_id,
+                "已存在：账号 #{request.channel}/#{request.account_id} 及凭据一致，未重复写入。")
+            end
+            return Receipt.new(ReceiptStatus::Rejected, request.channel, request.account_id,
+              "账号 #{request.channel}/#{request.account_id} 已存在且凭据不同；" \
+              "请先删除旧账号再创建（避免长连接互踢）。")
+          end
+
+          identity_names = request.channel == "lark" ? ["app_id"] : ["bot_id", "corpid"]
+          identity_value = request.channel == "lark" ? request.credentials["app_id"]? : request.credentials["bot_id"]?
+          return unless identity_value
+
+          existing.each do |account|
+            next unless identity_names.any? { |name| account.value(name) == identity_value }
+            return Receipt.new(ReceiptStatus::Rejected, request.channel, request.account_id,
+              "同一应用（#{identity_names.first}）已绑定在账号 #{request.channel}/#{account.id}；" \
+              "请先删除旧账号再创建（避免长连接互踢）。")
+          end
+          nil
+        end
+
+        private def rollback_vault(request : LandingRequest,
+                                   written : Array({name: String, previous: String?})) : Nil
+          begin
+            @vault.reload!
+          rescue ex
+            Log.warn { "落地回滚：vault reload 失败（#{ex.message}），按内存快照继续" }
+          end
+          written.reverse_each do |entry|
+            if previous = entry[:previous]
+              @vault.set(request.channel, request.account_id, entry[:name], previous)
+            else
+              @vault.delete(request.channel, request.account_id, entry[:name])
+            end
+          rescue ex
+            Log.warn { "落地回滚：vault 条目恢复失败（#{entry[:name]}）：#{ex.message}" }
+          end
+        end
+
+        record ExistingAccount, id : String, values : Hash(String, String) do
+          def value(name : String) : String?
+            @values[name]?
+          end
+        end
+      end
+    end
+  end
+end

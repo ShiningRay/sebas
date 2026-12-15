@@ -49,6 +49,9 @@ module Sebas
         end
       end
 
+      # 扫码落地默认访问策略的绑定（提案 §4 Q4=A）：只放行扫码者本人的单聊。
+      record AccessBinding, channel : String, account : String, peer : String, agent : String
+
       class Document
         getter config_dir : Path
         getter existing : String
@@ -95,6 +98,20 @@ module Sebas
           merge_channel_accounts(doc, answers, changes)
           merge_gateway(doc, answers, changes)
           note_plaintext_secrets(doc, warnings)
+          MergeResult.new(doc.to_yaml, changes, notes, warnings)
+        end
+
+        # 扫码落地（M8.7-WP4 #823）：只合并一个渠道账号；默认访问绑定有创建者
+        # 标识时追加，已有同特异度绑定则保留既有（先声明者优先，与 Routing::Table 一致）。
+        # 返回的 YAML 尚未经过 `Config::Loader` 校验（由落地服务在写 vault 前校验）。
+        def merge_landing(accounts : Array(ChannelAccount), binding : AccessBinding?) : MergeResult
+          doc = parse_root
+          changes = [] of String
+          notes = [] of String
+          warnings = [] of String
+
+          accounts.each { |account| merge_channel_account(doc, account, changes) }
+          merge_landing_binding(doc, binding, changes, notes) if binding
           MergeResult.new(doc.to_yaml, changes, notes, warnings)
         end
 
@@ -235,21 +252,51 @@ module Sebas
                                            changes : Array(String)) : Nil
           return if answers.channels.empty?
 
-          answers.channels.each do |account|
-            label = "channels.#{account.channel}.accounts[id=#{account.id}]"
-            kind = ensure_mapping(ensure_mapping(doc, "channels", "channels"),
-              account.channel, "channels.#{account.channel}")
-            accounts = ensure_sequence(kind, "accounts", "channels.#{account.channel}.accounts")
-            entry = ensure_account(accounts, account.id, changes, label)
-            fields = account.fields.keys
-            fields.sort!
-            fields.each do |field|
-              set_scalar(entry, field, account.fields[field], "#{label}.#{field}", changes)
-            end
-            refs = ensure_mapping(entry, "credential_refs", "#{label}.credential_refs")
-            account.credential_refs.each do |name, reference|
-              set_scalar(refs, name, reference, "#{label}.credential_refs.#{name}", changes)
-            end
+          answers.channels.each { |account| merge_channel_account(doc, account, changes) }
+        end
+
+        # 单个渠道账号：非秘密字段直接落盘，秘密只留下 `keyring:` 引用。
+        private def merge_channel_account(doc : YAML::Any, account : ChannelAccount,
+                                          changes : Array(String)) : Nil
+          label = "channels.#{account.channel}.accounts[id=#{account.id}]"
+          kind = ensure_mapping(ensure_mapping(doc, "channels", "channels"),
+            account.channel, "channels.#{account.channel}")
+          accounts = ensure_sequence(kind, "accounts", "channels.#{account.channel}.accounts")
+          entry = ensure_account(accounts, account.id, changes, label)
+          fields = account.fields.keys
+          fields.sort!
+          fields.each do |field|
+            set_scalar(entry, field, account.fields[field], "#{label}.#{field}", changes)
+          end
+          refs = ensure_mapping(entry, "credential_refs", "#{label}.credential_refs")
+          account.credential_refs.each do |name, reference|
+            set_scalar(refs, name, reference, "#{label}.credential_refs.#{name}", changes)
+          end
+        end
+
+        private def merge_landing_binding(doc : YAML::Any, binding : AccessBinding,
+                                          changes : Array(String), notes : Array(String)) : Nil
+          bindings = ensure_sequence(doc, "bindings", "bindings")
+          existing = bindings.compact_map do |node|
+            next unless scalar_any(node, "channel") == binding.channel
+            next unless scalar_any(node, "account") == binding.account
+            next unless scalar_any(node, "peer") == binding.peer
+
+            scalar_any(node, "agent")
+          end
+          if existing.empty?
+            bindings << mapping_node({
+              "channel" => binding.channel,
+              "account" => binding.account,
+              "peer"    => binding.peer,
+              "agent"   => binding.agent,
+            })
+            changes << "bindings[channel=#{binding.channel},account=#{binding.account},peer=#{binding.peer}]"
+          elsif existing.all? { |agent| agent == binding.agent }
+            notes << "binding #{binding.channel}/#{binding.account}/#{binding.peer} already routes to #{binding.agent} (reused)"
+          else
+            notes << "binding #{binding.channel}/#{binding.account}/#{binding.peer} already routes to " \
+                     "#{existing.uniq.join(", ")}; kept as-is"
           end
         end
 

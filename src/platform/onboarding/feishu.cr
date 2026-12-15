@@ -136,6 +136,8 @@ module Sebas
           getter platform : String
           getter? domain_switched : Bool
           getter brand : String?
+          getter device_code : String
+          getter creator : String?
 
           # `base` 必须是白名单主机；spec 通过替换 `transport` 注入响应，
           # 而不是改 base，从而保持白名单在测试里同样生效。
@@ -150,6 +152,7 @@ module Sebas
             @domain_switched = false
             @brand = nil
             @device_code = ""
+            @creator = nil
             @credentials = {} of String => String
           end
 
@@ -188,6 +191,7 @@ module Sebas
             end
             body = request({"action" => "poll", "device_code" => state.device_code})
             @brand = Feishu.brand_of(body) || @brand
+            @creator = body.dig?("user_info", "open_id").try(&.as_s?).presence || @creator
             error = Feishu.error_of(body)
             return poll_error(error, body) if error
             authorized_outcome(body)
