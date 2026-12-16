@@ -47,3 +47,7 @@ tmp/
 # e2e 执行面：真实配置与运行产物都不入库（模板见 e2e/config.example.yaml）
 e2e/config.local.yaml
 e2e/reports/
+
+# 前端子项目 web/：Node 构建链依赖与产物不入库
+node_modules/
+web/dist/

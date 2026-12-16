@@ -156,6 +156,37 @@ module Sebas
       end
     end
 
+    it "sessions.read 的 limit 经 HTTP query 收敛为整数（两种传输同语义）" do
+      with_dual_transports do |ipc, http, store, _dir|
+        key = "agent:main:acc1:email:p1"
+        3.times { store.append_transcript(key, "user", "hello") }
+        client = Admin::TUI::Client.new(ipc.discovery_path)
+        client.handshake.should_not be_nil
+
+        # HTTP query 里的 limit 是字符串；传输层必须转成 JSON 整数再交服务层，
+        # 否则服务层按「非整数」一律 400，limit 在 HTTP 上永远不可用
+        # （web_console_views_spec 只覆盖服务层直调的整数口径，此处补传输层）。
+        response = http_json(http, "GET", "/api/v1/sessions.read?session_key=#{key}&limit=2")
+        response.status_code.should eq(200)
+        payload = JSON.parse(response.body)
+        payload["entries"].as_a.size.should eq(2)
+        payload["has_more"].as_bool.should be_true
+
+        ipc_reply = (client.request("sessions.read", {
+          "session_key" => JSON::Any.new(key),
+          "limit"       => JSON::Any.new(2_i64),
+        }) || raise "no sessions.read reply")
+        payload.should eq(ipc_reply["payload"])
+
+        # 非法 limit 与 IPC 同文案（不静默退化全量）。
+        bad = http_json(http, "GET", "/api/v1/sessions.read?session_key=#{key}&limit=0")
+        bad.status_code.should eq(400)
+        JSON.parse(bad.body)["error"].as_s.should contain("limit must be an integer between 1 and 1000")
+
+        client.close
+      end
+    end
+
     it "maps client_submission_conflict from the shared tui handler on both transports" do
       with_dual_transports do |ipc, http, _store, _dir|
         ipc.commands.tui_handler = ->(_command : String, _params : JSON::Any) {

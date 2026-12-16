@@ -9,7 +9,10 @@
 > [#659 裁决评论](https://github.com/ShiningRay/sebas/issues/659#issuecomment-7604693551)（2026-12-11，Q1–Q9 全取候选口径）。
 > 修订记录：2026-12-10 初稿（合并 #650 正文与 #659 字段定义，并按 prototypes/web-console/ 核对交互口径）；
 > 2026-12-11 定稿（accepted-design，回写 Q1–Q9 裁决与工作包回链）；
-> 2026-12-13 M9.1 八包全部交付（#677–#683），实测与偏差见 [m9-web-console.md](../plan/wbs/m9-web-console.md) 交付记录。
+> 2026-12-13 M9.1 八包全部交付（#677–#683），实测与偏差见 [m9-web-console.md](../plan/wbs/m9-web-console.md) 交付记录；
+> 2026-12-15 Q2 修订（Maintainer 裁决）：原型评审后决定新建 web/ 前端子项目（React 19 + Vite +
+> TypeScript + Tailwind 4，pnpm），推翻「零构建」；零构建面板仍随网关发布，React 版产物接入
+> 编译期嵌入与 CI/release 装 Node 门禁为后续工作（见仓库 web/README.md）。
 
 ## 1 背景与现状
 
@@ -128,12 +131,16 @@ scheduling、commitments、projections 三组）保持路径、方法与响应�
 
 ## 5 静态资产与安全骨架
 
-### 5.1 同源与嵌入（Q1 嵌入、Q2 零构建，2026-12-11 已裁决）
+### 5.1 同源与嵌入（Q1 嵌入，2026-12-11 已裁决；Q2 2026-12-15 修订为 TS 构建链）
 
 - 静态资产与 API 同源同端口提供，避免 CORS 与第二份鉴权。
 - 首选**编译期嵌入**：把构建产物作为静态资源编进二进制，release 包不新增运行时目录依赖，三平台一致。
 - 首选**零构建前端**：原生 ES 模块 + `fetch`，不引 Node 构建链。当前 CI 与三平台 release 都不装 Node，
   为一个本地面板引入构建链会让 `make check` 与 release 都多一层依赖；若首版之后确实需要框架，走新提案升级。
+- **Q2 修订（2026-12-15，Maintainer 裁决）**：原型评审后决定建 web/ React 子项目
+  （React 19 + Vite + TypeScript + Tailwind 4，pnpm），推翻上一条「零构建」口径；上条所述
+  零构建面板继续随网关发布，React 版 dist 接入编译期嵌入、CI/release 装 Node 的构建门禁
+  为后续工作。
 
 **实施补记（M9.1-WP2 #678，2026-12-13）**：
 
@@ -322,7 +329,7 @@ TUI 不消费该字段，本次不改 `src/admin/tui/` 任何渲染路径；avat
 | 编号 | 问题 | 裁决口径（2026-12-11） |
 |---|---|---|
 | Q1 | 静态资产用编译期嵌入，还是运行时目录 | 嵌入（release 不新增运行时依赖） |
-| Q2 | 前端零构建原生 JS，还是 TS 构建链 | 零构建（CI / release 不装 Node） |
+| Q2 | 前端零构建原生 JS，还是 TS 构建链 | 2026-12-11 定零构建；2026-12-15 修订：建 web/ React 构建链子项目（pnpm），零构建面板仍随网关发布 |
 | Q3 | 路由命名沿用点号命令名，还是 RESTful | 点号命令名 |
 | Q4 | 首版写操作范围 | 含 Agent 编辑 / New Agent / 审批决策 / 日终 |
 | Q5 | token 存放 | 仅内存，刷新重填 |
