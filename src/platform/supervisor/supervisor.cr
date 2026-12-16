@@ -14,15 +14,22 @@ module Sebas
 
       record HealthState, account_id : String, channel_type : String, status : String
 
+      # 账号运行态复合键（M8 #844）：跨渠道同名账号（如 email 与 lark 各一个
+      # main）的 health、park 与移除互不串扰，运行态一律按 (channel_type, account_id) 存取。
+      private alias AccountKey = Tuple(String, String)
+
       class Supervisor
-        getter health : Hash(String, String)
+        # 健康查询（双键）：指定账号当前健康态，未注册或已移除返回 nil
+        def health_status(channel_type : String, account_id : String) : String?
+          @mutex.synchronize { @health[{channel_type, account_id}]? }
+        end
 
         def initialize(@bus : ::Sebas::Platform::Bus::Bus? = nil)
           @adapters = [] of Channels::ChannelAdapter
-          @fingerprint_owner = Hash(String, String).new
-          @parked = Set(String).new
-          @health = {} of String => String
-          @last_health = {} of String => String
+          @fingerprint_owner = Hash(String, AccountKey).new
+          @parked = Set(AccountKey).new
+          @health = {} of AccountKey => String
+          @last_health = {} of AccountKey => String
           @mutex = Mutex.new
           @running = Atomic(Bool).new(false)
         end
@@ -30,34 +37,42 @@ module Sebas
         # 注册账号适配器；同渠道同凭据的第二个账号 park 拒启（Hermes 口径，不崩溃）
         def register(adapter : Channels::ChannelAdapter) : Symbol
           @mutex.synchronize do
+            key = account_key(adapter)
             fingerprint = "#{adapter.channel_type}:#{adapter.credential_fingerprint}"
             if owner = @fingerprint_owner[fingerprint]?
-              Log.warn { "duplicate credentials parked (account=#{adapter.account_id} duplicates=#{owner})" }
-              @parked << adapter.account_id
-              @health[adapter.account_id] = "parked"
+              Log.warn { "duplicate credentials parked (account=#{adapter.channel_type}/#{adapter.account_id} duplicates=#{owner[0]}/#{owner[1]})" }
+              @parked << key
+              @health[key] = "parked"
               return :parked
             end
-            @fingerprint_owner[fingerprint] = adapter.account_id
+            @fingerprint_owner[fingerprint] = key
             @adapters << adapter
-            @health[adapter.account_id] = "registered"
+            @parked.delete(key) # 移除账号后同凭据重注册成功，清掉陈旧 parked 态（#844）
+            @health[key] = "registered"
             :registered
           end
         end
 
-        # 账号删除：drain 停止（§11.3 账号删除行）
-        def remove_account(account_id : String) : Nil
+        # 账号删除：drain 停止（§11.3 账号删除行）；只摘目标渠道的账号，并释放其
+        # 凭据指纹记录——不释放则同凭据重注册会被误 park（#844）
+        def remove_account(channel_type : String, account_id : String) : Nil
           target = nil
           @mutex.synchronize do
-            target = @adapters.find(&.account_id.==(account_id))
-            @adapters.reject!(&.account_id.==(account_id))
-            @health.delete(account_id)
-            @last_health.delete(account_id)
+            key = {channel_type, account_id}
+            target = @adapters.find { |a| a.channel_type == channel_type && a.account_id == account_id }
+            @adapters.reject! { |a| a.channel_type == channel_type && a.account_id == account_id }
+            @health.delete(key)
+            @last_health.delete(key)
+            if target
+              fingerprint = "#{target.channel_type}:#{target.credential_fingerprint}"
+              @fingerprint_owner.delete(fingerprint) if @fingerprint_owner[fingerprint]? == key
+            end
           end
           target.try(&.stop)
         end
 
-        def parked?(account_id : String) : Bool
-          @mutex.synchronize { @parked.includes?(account_id) }
+        def parked?(channel_type : String, account_id : String) : Bool
+          @mutex.synchronize { @parked.includes?({channel_type, account_id}) }
         end
 
         def start_all : Nil
@@ -81,7 +96,7 @@ module Sebas
             adapters.each do |adapter|
               status = adapter.health
               next unless status_changed?(adapter, status)
-              @mutex.synchronize { @health[adapter.account_id] = status }
+              @mutex.synchronize { @health[account_key(adapter)] = status }
               publish_transition(adapter, status)
             end
             sleep 2.seconds
@@ -90,10 +105,15 @@ module Sebas
 
         private def status_changed?(adapter : Channels::ChannelAdapter, status : String) : Bool
           @mutex.synchronize do
-            changed = @last_health[adapter.account_id]? != status
-            @last_health[adapter.account_id] = status
+            key = account_key(adapter)
+            changed = @last_health[key]? != status
+            @last_health[key] = status
             changed
           end
+        end
+
+        private def account_key(adapter : Channels::ChannelAdapter) : AccountKey
+          {adapter.channel_type, adapter.account_id}
         end
 
         private def publish_transition(adapter : Channels::ChannelAdapter, status : String) : Nil

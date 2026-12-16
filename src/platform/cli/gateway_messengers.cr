@@ -202,12 +202,11 @@ module Sebas
           end
         end
 
-        # 摘除沿用 telegram/email 的现行口径（先 Registry 再监督体）。注意
-        # `remove_account` 只按 account_id 匹配、不分渠道——跨渠道同名账号的
-        # 干扰是既有缺陷，不在本卡修。
+        # 摘除沿用 telegram/email 的现行口径（先 Registry 再监督体）。监督体按
+        # 复合键 (channel_type, account_id) 摘除，跨渠道同名账号互不干扰（#844）。
         private def detach_channel_account(channel_type : String, account_id : String) : Nil
           @channels.remove(channel_type, account_id)
-          @supervisor.remove_account(account_id)
+          @supervisor.remove_account(channel_type, account_id)
           forget_unsupported(channel_type, account_id)
         end
 

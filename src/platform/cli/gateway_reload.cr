@@ -40,7 +40,7 @@ module Sebas
             next if previous.credentials == account.credentials && previous.platform == account.platform
 
             @channels.remove("email", account.id)
-            @supervisor.remove_account(account.id)
+            @supervisor.remove_account("email", account.id)
             adapter = Channels::Email::EmailChannelAdapter.new(account, @bus)
             @channels.register(adapter)
             @supervisor.register(adapter)
@@ -95,7 +95,7 @@ module Sebas
           new_accounts = new_config.channels.email.try(&.accounts.map(&.id)) || [] of String
           (old_accounts - new_accounts).each do |removed|
             @channels.remove("email", removed)
-            @supervisor.remove_account(removed)
+            @supervisor.remove_account("email", removed)
           end
           (new_accounts - old_accounts).each do |added|
             account = new_config.channels.email.try(&.accounts.find(&.id.==(added)))

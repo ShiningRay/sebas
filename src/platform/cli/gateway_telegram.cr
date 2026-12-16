@@ -35,7 +35,7 @@ module Sebas
           new_ids = new_config.channels.telegram.try(&.accounts.map(&.id)) || [] of String
           (old_ids - new_ids).each do |removed|
             @channels.remove("telegram", removed)
-            @supervisor.remove_account(removed)
+            @supervisor.remove_account("telegram", removed)
           end
           (new_ids - old_ids).each do |added|
             account = new_config.channels.telegram.try(&.accounts.find(&.id.==(added)))
