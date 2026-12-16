@@ -25,7 +25,8 @@ module Sebas
         Log = Sebas::Log.for("admin.providers_writer")
 
         NAME_RE     = /\A[a-z][a-z0-9_-]*\z/
-        NAME_MAX    = 32
+        NAME_MAX    =  32
+        MODEL_MAX   = 128
         LOOPBACK    = {"localhost", "127.0.0.1", "::1", "[::1]"}
         PROVIDER_NS = "provider"
 
@@ -155,6 +156,118 @@ module Sebas
           else
             mapping.delete(YAML::Any.new("allow_insecure_http"))
           end
+        end
+
+        # POST models.add {name, model}：手动补充模型条目（远端拉取之外的本地/
+        # 私有模型）。追加 extra_models 去重；该条目若在 hidden_models 中则同时
+        # 解除隐藏。与 providers.* 同一先验后换管线：只改 providers.<name> 节点。
+        def add_model(params : JSON::Any) : Result
+          name, model = model_params(params)
+          cfg = @providers.call[name]?
+          return not_found(name) unless cfg
+
+          extra = cfg.extra_models.dup
+          hidden = cfg.hidden_models.dup
+          if extra.includes?(model)
+            return Result.ok(model_receipt(name, model, extra, hidden))
+          end
+          extra << model
+          hidden.delete(model)
+          write_model_lists(name, extra, hidden)
+          Result.ok(model_receipt(name, model, extra, hidden))
+        rescue ex : ArgumentError
+          Result.invalid(ex.message.to_s)
+        rescue ex : Rejected
+          Result.invalid(ex.errors.join("; "))
+        rescue ex : WriteFailure
+          Result.failure("internal: #{ex.message}")
+        end
+
+        # POST models.remove {name, model}：extra 里的条目直接移除；远端拉取
+        # 条目写入 hidden_models 隐藏（不碰缓存本体，刷新后仍隐藏）。
+        def remove_model(params : JSON::Any) : Result
+          name, model = model_params(params)
+          cfg = @providers.call[name]?
+          return not_found(name) unless cfg
+
+          extra = cfg.extra_models.dup
+          hidden = cfg.hidden_models.dup
+          if extra.includes?(model)
+            extra.delete(model)
+          else
+            hidden << model unless hidden.includes?(model)
+          end
+          write_model_lists(name, extra, hidden)
+          Result.ok(model_receipt(name, model, extra, hidden))
+        rescue ex : ArgumentError
+          Result.invalid(ex.message.to_s)
+        rescue ex : Rejected
+          Result.invalid(ex.errors.join("; "))
+        rescue ex : WriteFailure
+          Result.failure("internal: #{ex.message}")
+        end
+
+        # POST models.enable {name, model}（滑块「启用」侧）：从 hidden_models
+        # 移除隐藏标记；条目本就未隐藏时幂等 200。不碰 extra_models。
+        def enable_model(params : JSON::Any) : Result
+          name, model = model_params(params)
+          cfg = @providers.call[name]?
+          return not_found(name) unless cfg
+
+          hidden = cfg.hidden_models.dup
+          return Result.ok(model_receipt(name, model, cfg.extra_models, hidden)) unless hidden.includes?(model)
+          hidden.delete(model)
+          write_model_lists(name, cfg.extra_models, hidden)
+          Result.ok(model_receipt(name, model, cfg.extra_models, hidden))
+        rescue ex : ArgumentError
+          Result.invalid(ex.message.to_s)
+        rescue ex : Rejected
+          Result.invalid(ex.errors.join("; "))
+        rescue ex : WriteFailure
+          Result.failure("internal: #{ex.message}")
+        end
+
+        # 两个模型命令共用的参数校验：provider 名沿用 NAME_RE；model 为非空串。
+        private def model_params(params : JSON::Any) : {String, String}
+          name = required_name(params)
+          model = string_param(params, "model")
+          raise ArgumentError.new("model is required") unless model
+          model = model.strip
+          raise ArgumentError.new("model is required") if model.empty?
+          raise ArgumentError.new("model is too long (max #{MODEL_MAX} characters)") if model.size > MODEL_MAX
+          {name, model}
+        end
+
+        # 只改 providers.<name> 节点的 extra_models / hidden_models 两个键，
+        # 走与 providers.update 相同的先验后换落盘路径。
+        private def write_model_lists(name : String, extra : Array(String), hidden : Array(String)) : Reload
+          raw = read_config
+          doc = parse_document(raw)
+          providers = ensure_mapping(doc, "providers")
+          mapping = providers[YAML::Any.new(name)]?.try(&.as_h?)
+          raise WriteFailure.new("providers.#{name} is not a YAML mapping") unless mapping
+          set_string_list(mapping, "extra_models", extra)
+          set_string_list(mapping, "hidden_models", hidden)
+          commit(name, raw, doc.to_yaml)
+        end
+
+        private def set_string_list(mapping : Hash(YAML::Any, YAML::Any), key : String, values : Array(String)) : Nil
+          if values.empty?
+            mapping.delete(YAML::Any.new(key)) # 空列表不落键，配置保持最小
+          else
+            wrapped = values.map { |v| YAML::Any.new(v) }
+            mapping[YAML::Any.new(key)] = YAML::Any.new(wrapped)
+          end
+        end
+
+        private def model_receipt(name : String, model : String, extra : Array(String), hidden : Array(String)) : Hash(String, JSON::Any)
+          {
+            "name"          => JSON::Any.new(name),
+            "model"         => JSON::Any.new(model),
+            "applied"       => JSON::Any.new(true),
+            "extra_models"  => JSON::Any.new(extra.map { |v| JSON::Any.new(v) }),
+            "hidden_models" => JSON::Any.new(hidden.map { |v| JSON::Any.new(v) }),
+          }
         end
 
         # POST providers.delete：被 agents 引用即 409 带 referenced_by；删除落盘后

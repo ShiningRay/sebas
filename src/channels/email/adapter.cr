@@ -103,7 +103,7 @@ module Sebas
           smtp = smtp_client
           begin
             smtp.send_mail(smtp_from, peer, "Sebas", Common.markdown_to_text(content))
-            Log.info { "email sent to #{peer} (account=#{@account.id}, key=#{idempotency_key || "none"})" }
+            Log.info { "email sent to #{peer} (account=#{@account.id}, user=#{@account.masked_user}, key=#{idempotency_key || "none"})" }
             SendResult.success
           ensure
             smtp.close
@@ -128,7 +128,7 @@ module Sebas
             rescue ex : ImapError | ::Socket::Error | IO::Error
               # stop 关闭连接引发的读错误属正常收尾：不进退避、不记 error
               break unless @running.get
-              wait_after_failure("imap session error (account=#{@account.id}): #{ex.message}")
+              wait_after_failure("imap session error (account=#{@account.id}, user=#{@account.masked_user}): #{ex.message}")
             rescue ex : ::Exception
               # 非预期异常（NoMethodError / TypeCastError 等编程缺陷）：仍退避
               # 重试以保持账号可用——逃出 fiber 即账号永久停收，且 supervisor
@@ -136,7 +136,7 @@ module Sebas
               # 当成普通网络抖动静默掩盖。
               break unless @running.get
               wait_after_failure(
-                "imap session crashed (account=#{@account.id}, #{ex.class}): #{ex.message}", as_error: true)
+                "imap session crashed (account=#{@account.id}, user=#{@account.masked_user}, #{ex.class}): #{ex.message}", as_error: true)
             ensure
               @client_mutex.synchronize { @current_client = nil }
             end
@@ -163,12 +163,12 @@ module Sebas
           @backoff.reset # SELECT 成功即视为连接已恢复（§5.4）
           client
         rescue ex : ImapError | ::Socket::Error | IO::Error
-          wait_after_failure("imap connect failed (account=#{@account.id}): #{ex.message}", as_error: true)
+          wait_after_failure("imap connect failed (account=#{@account.id}, user=#{@account.masked_user}): #{ex.message}", as_error: true)
           nil
         rescue ex : ::Exception
           # 同 receive_loop：非预期异常按 error 记录异常类后继续退避重试
           wait_after_failure(
-            "imap connect crashed (account=#{@account.id}, #{ex.class}): #{ex.message}", as_error: true)
+            "imap connect crashed (account=#{@account.id}, user=#{@account.masked_user}, #{ex.class}): #{ex.message}", as_error: true)
           nil
         end
 
@@ -217,10 +217,10 @@ module Sebas
                 # 整窗零响应（无未标记事件、DONE 也换不回 tagged 应答）：假活。
                 # 不等 TCP 层失败，主动断开让外层按指数退避重连。
                 @health = "backoff"
-                raise ImapError.new("idle fake-alive (zero responses in window, account=#{@account.id})")
+                raise ImapError.new("idle fake-alive (zero responses in window, account=#{@account.id}, user=#{@account.masked_user})")
               end
               # 收尾超时：连接协议状态已不可信，必须重连，不能原连接重发 IDLE
-              raise ImapError.new("idle finish timeout (account=#{@account.id})")
+              raise ImapError.new("idle finish timeout (account=#{@account.id}, user=#{@account.masked_user})")
             end
             event = outcome.event
             next unless event
@@ -266,7 +266,7 @@ module Sebas
         rescue ex : ::Exception
           # 轮询失败不改变 health、也不占 IDLE 会话的重连退避：
           # 它只是兜底，主链路仍按自己的节奏重连。
-          Log.debug { "idle watchdog poll failed (account=#{@account.id}): #{ex.message}" }
+          Log.debug { "idle watchdog poll failed (account=#{@account.id}, user=#{@account.masked_user}): #{ex.message}" }
         end
 
         # 定基线：首连或 UIDVALIDITY 变化时以 UIDNEXT - 1 起算（历史视为已读），
@@ -283,7 +283,7 @@ module Sebas
           uidnext = client.last_uidnext
           if @cursor_uidvalidity != uidvalidity
             if uidvalidity && @cursor_uidvalidity
-              Log.warn { "uidvalidity changed (#{@cursor_uidvalidity} -> #{uidvalidity}); resetting cursor (account=#{@account.id})" }
+              Log.warn { "uidvalidity changed (#{@cursor_uidvalidity} -> #{uidvalidity}); resetting cursor (account=#{@account.id}, user=#{@account.masked_user})" }
             end
             @cursor_uidvalidity = uidvalidity
             @last_uid = uidnext.try(&.-(1_i64))
@@ -307,7 +307,7 @@ module Sebas
             # 重复投递，直到耗尽 FETCH_BATCH 上限才停。
             current = @last_uid
             if current.nil?
-              Log.warn { "no UIDNEXT baseline; skip fetch this session (account=#{@account.id})" }
+              Log.warn { "no UIDNEXT baseline; skip fetch this session (account=#{@account.id}, user=#{@account.masked_user})" }
               return
             end
             mails = client.fetch_since(current.to_s, ImapClient::FETCH_BATCH)
@@ -329,7 +329,7 @@ module Sebas
           if self_sent?(mail.from)
             # 自己发出的信被 IMAP 收回（含副本同步、自投递测试）：并入站会与自身
             # 无限对聊。游标照常推进，只是不投总线。
-            Log.info { "skip self-sent mail (account=#{@account.id}, uid=#{mail.uid}, subject=#{mail.subject})" }
+            Log.info { "skip self-sent mail (account=#{@account.id}, user=#{@account.masked_user}, uid=#{mail.uid}, subject=#{mail.subject})" }
             return
           end
           @bus.publish(Platform::Bus::InboundMessage.new(

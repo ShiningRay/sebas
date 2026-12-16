@@ -1,4 +1,5 @@
 require "spec"
+require "../../src/sebas"
 require "file_utils"
 require "json"
 require "http/client"

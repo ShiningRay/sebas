@@ -35,6 +35,8 @@ module Sebas
             commitment_admin_call(ctx, "checkpoints.list", query_json(ctx))
           when {"GET", "/api/v1/deliveries.list"}
             commitment_admin_call(ctx, "deliveries.list", query_json(ctx))
+          when {"GET", "/api/v1/reminders.list"}
+            commitment_admin_call(ctx, "reminders.list", query_json(ctx))
           when {"GET", "/api/v1/today.view"}
             commitment_admin_call(ctx, "today.view", query_json(ctx))
           when {"POST", "/api/v1/today.dayend"}

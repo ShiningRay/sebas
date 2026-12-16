@@ -213,6 +213,90 @@ module Sebas
       File.read(env[:path]).should eq(before)
       FileUtils.rm_rf(env[:dir])
     end
+
+    # models.add / models.remove（M9.5 扩展）：手动模型条目写 providers.<name>
+    # 的 extra_models / hidden_models，同一先验后换管线落盘。
+    it "models.add 追加 extra_models 并落盘回读" do
+      env = pw_env("models-add")
+      writer = env[:writer]
+
+      result = writer.add_model(JSON.parse(%({"name": "deepseek", "model": "deepseek-local-7b"})))
+
+      result.status.should eq(200)
+      payload = pw_payload(result)
+      payload["applied"].as_bool.should be_true
+      payload["extra_models"].as_a.map(&.as_s).should eq(["deepseek-local-7b"])
+      payload["hidden_models"].as_a.should be_empty
+      File.read(env[:path]).should contain("extra_models")
+      ::Sebas::Platform::Config::CURRENT.get.providers["deepseek"].extra_models.should eq(["deepseek-local-7b"])
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "models.add 重复条目幂等 200，配置不动" do
+      env = pw_env("models-add-dup")
+      writer = env[:writer]
+      writer.add_model(JSON.parse(%({"name": "deepseek", "model": "m1"})))
+
+      before = File.read(env[:path])
+      result = writer.add_model(JSON.parse(%({"name": "deepseek", "model": "m1"})))
+
+      result.status.should eq(200)
+      pw_payload(result)["extra_models"].as_a.map(&.as_s).should eq(["m1"])
+      File.read(env[:path]).should eq(before)
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "models.remove：extra 条目直接移除；非 extra 条目进 hidden_models" do
+      env = pw_env("models-remove")
+      writer = env[:writer]
+      writer.add_model(JSON.parse(%({"name": "deepseek", "model": "m1"})))
+
+      result = writer.remove_model(JSON.parse(%({"name": "deepseek", "model": "m1"})))
+      result.status.should eq(200)
+      payload = pw_payload(result)
+      payload["extra_models"].as_a.should be_empty
+      payload["hidden_models"].as_a.should be_empty
+
+      hidden_result = writer.remove_model(JSON.parse(%({"name": "deepseek", "model": "deepseek-chat"})))
+      hidden_result.status.should eq(200)
+      pw_payload(hidden_result)["hidden_models"].as_a.map(&.as_s).should eq(["deepseek-chat"])
+      ::Sebas::Platform::Config::CURRENT.get.providers["deepseek"].hidden_models.should eq(["deepseek-chat"])
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "models.enable 从 hidden 解除隐藏，未隐藏条目幂等 200" do
+      env = pw_env("models-enable")
+      writer = env[:writer]
+      writer.remove_model(JSON.parse(%({"name": "deepseek", "model": "deepseek-chat"})))
+
+      enable_result = writer.enable_model(JSON.parse(%({"name": "deepseek", "model": "deepseek-chat"})))
+      enable_result.status.should eq(200)
+      pw_payload(enable_result)["hidden_models"].as_a.should be_empty
+      ::Sebas::Platform::Config::CURRENT.get.providers["deepseek"].hidden_models.should be_empty
+
+      again = writer.enable_model(JSON.parse(%({"name": "deepseek", "model": "deepseek-chat"})))
+      again.status.should eq(200)
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "models.enable 参数缺失或 provider 不存在按 400/404 拒绝" do
+      env = pw_env("models-enable-bad")
+      writer = env[:writer]
+
+      writer.enable_model(JSON.parse(%({"name": "deepseek"}))).status.should eq(400)
+      writer.enable_model(JSON.parse(%({"name": "nope", "model": "m"}))).status.should eq(404)
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "models.add/remove 参数缺失或 provider 不存在按 400/404 拒绝" do
+      env = pw_env("models-bad")
+      writer = env[:writer]
+
+      writer.add_model(JSON.parse(%({"name": "deepseek"}))).status.should eq(400)
+      writer.remove_model(JSON.parse(%({"model": "m"}))).status.should eq(400)
+      writer.add_model(JSON.parse(%({"name": "nope", "model": "m"}))).status.should eq(404)
+      FileUtils.rm_rf(env[:dir])
+    end
   end
 end
 

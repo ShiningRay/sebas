@@ -63,6 +63,8 @@ module Sebas
           wire_providers_view
           wire_models_view
           wire_providers_writer
+          wire_bindings_writer
+          wire_accounts_writer
           wire_plugins_view
           wire_plugins_writer
         end
@@ -107,6 +109,23 @@ module Sebas
         # providers.create / update / delete 装配（M9.4-WP2 #721）：与运行中的
         # ReloadManager 共用同一份「先验后换」通道；无热重载上下文（config 未落盘
         # 或嵌入式）时不注入，命令回 501，不自行写配置文件。
+        # bindings.list / create / remove 装配（M9.5 扩展）：与 providers writer
+        # 同一份 ReloadManager 通道；绑定规则随 reload 热换（build_rules），
+        # 无热重载上下文时不注入，命令回 501。
+        private def wire_bindings_writer : Nil
+          manager = @reload_manager
+          return if manager.nil?
+          path = @config_path
+          return if path.empty?
+          @ipc.commands.bindings_writer = ::Sebas::Admin::Service::BindingsWriter.new(
+            Path[path],
+            ->(text : String) { manager.reload_from_content(text) },
+            -> { ::Sebas::Platform::Config::CURRENT.get.bindings },
+            -> { ::Sebas::Platform::Config::CURRENT.get.channels },
+            -> { ::Sebas::Platform::Config::CURRENT.get.agents }
+          )
+        end
+
         private def wire_providers_writer : Nil
           manager = @reload_manager
           return if manager.nil?
@@ -117,6 +136,22 @@ module Sebas
             ->(text : String) { manager.reload_from_content(text) },
             -> { ::Sebas::Platform::Config::CURRENT.get.providers },
             -> { ::Sebas::Platform::Config::CURRENT.get.agents },
+            @vault
+          )
+        end
+
+        # accounts.create 装配（渠道账号创建写管线）：与 providers / bindings
+        # writer 同一份 ReloadManager 通道；新增账号随 reload 差量热启动
+        # （gateway_reload），无热重载上下文时不注入，命令回 501。
+        private def wire_accounts_writer : Nil
+          manager = @reload_manager
+          return if manager.nil?
+          path = @config_path
+          return if path.empty?
+          @ipc.commands.accounts_writer = ::Sebas::Admin::Service::AccountsWriter.new(
+            Path[path],
+            ->(text : String) { manager.reload_from_content(text) },
+            -> { ::Sebas::Platform::Config::CURRENT.get.channels },
             @vault
           )
         end

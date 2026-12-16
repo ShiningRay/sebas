@@ -69,7 +69,11 @@ module Sebas
             Log.warn { "http auth=token but no token configured; API routes disabled (callbacks still served)" }
           end
           server = ::HTTP::Server.new do |ctx|
+            started = Time.monotonic
             route(ctx)
+          ensure
+            # ensure 里局部变量按可 nil 推导：守卫一次（route 前不会触发）
+            log_http_request(ctx, started) if started
           end
           @server = server
           address = server.bind_tcp(@bind, @port)
@@ -85,6 +89,16 @@ module Sebas
         def close : Nil
           @running.set(false)
           @server.try(&.close)
+        end
+
+        # 访问日志：方法 + 路径 + 状态码 + 耗时。路径不含 query（回调/查询串可能
+        # 带令牌或签名，不进日志）；不记录请求头与响应体（Authorization/凭据不落
+        # 日志）。静态面板路径不刷屏。SSE 长连接断开时才记，耗时即存活时长。
+        private def log_http_request(ctx : ::HTTP::Server::Context, started : ::Time::Span) : Nil
+          path = ctx.request.path
+          return if STATIC_PATHS.includes?(path)
+          elapsed = (Time.monotonic - started).total_milliseconds.round.to_i
+          Log.info { "#{ctx.request.method} #{path} → #{ctx.response.status.code} (#{elapsed}ms)" }
         end
 
         # hooks 请求体限读（1 MiB）；超限返回 nil 由调用方回 413
@@ -193,6 +207,12 @@ module Sebas
           {"GET", "/api/v1/providers.get"}         => "providers.get",
           {"POST", "/api/v1/models.list"}          => "models.list",
           {"POST", "/api/v1/models.refresh"}       => "models.refresh",
+          {"POST", "/api/v1/models.add"}           => "models.add",
+          {"POST", "/api/v1/models.remove"}        => "models.remove",
+          {"POST", "/api/v1/models.enable"}        => "models.enable",
+          {"GET", "/api/v1/bindings.list"}         => "bindings.list",
+          {"POST", "/api/v1/bindings.create"}      => "bindings.create",
+          {"POST", "/api/v1/bindings.remove"}      => "bindings.remove",
           {"GET", "/api/v1/plugins.list"}          => "plugins.list",
           {"GET", "/api/v1/plugins.get"}           => "plugins.get",
           {"POST", "/api/v1/workflows.create"}     => "workflows.create",
@@ -205,6 +225,7 @@ module Sebas
           {"POST", "/api/v1/providers.update"}     => "providers.update",
           {"POST", "/api/v1/providers.delete"}     => "providers.delete",
           {"POST", "/api/v1/providers.rotate-key"} => "providers.rotate-key",
+          {"POST", "/api/v1/accounts.create"}      => "accounts.create",
           {"POST", "/api/v1/plugins.validate"}     => "plugins.validate",
           {"POST", "/api/v1/plugins.install"}      => "plugins.install",
           {"POST", "/api/v1/plugins.enable"}       => "plugins.enable",
@@ -277,6 +298,8 @@ module Sebas
             ctx.response.print({status: "ok"}.to_json)
           when {"GET", "/api/v1/accounts.list"}
             serve_accounts_admin(ctx, "accounts.list")
+          when {"GET", "/api/v1/accounts.get"}
+            serve_accounts_admin(ctx, "accounts.get")
           when {"POST", "/api/v1/accounts.disable"}
             serve_accounts_admin(ctx, "accounts.disable")
           when {"POST", "/api/v1/accounts.enable"}

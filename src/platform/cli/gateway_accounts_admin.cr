@@ -34,6 +34,7 @@ module Sebas
           case command
           when "accounts.list"              then accounts_ok(admin.entries)
           when "channels.probe"             then accounts_ok(admin.probe)
+          when "accounts.get"               then account_detail(admin, params)
           when "accounts.disable"           then toggle_accounts(admin, params, enable: false)
           when "accounts.enable"            then toggle_accounts(admin, params, enable: true)
           when "accounts.rotate-credential" then rotate_account(admin, params)
@@ -44,6 +45,15 @@ module Sebas
 
         private def accounts_ok(entries : Array(::Sebas::Admin::AccountsAdmin::Entry)) : Tuple(Int32, String)
           {200, %({"accounts":#{entries_json(entries)}})}
+        end
+
+        # accounts.get：单账号事实（只读，凭据只给引用名不回显值）；账号不存在 404。
+        private def account_detail(admin : ::Sebas::Admin::AccountsAdmin, params : ::JSON::Any) : Tuple(Int32, String)
+          channel, account_id = split_account(params)
+          return {400, %({"error":"expected params.channel and params.account_id"})} unless channel && account_id
+          detail = admin.detail(channel, account_id)
+          return {404, %({"error":"account not found: #{channel}/#{account_id}"})} unless detail
+          {200, detail.to_json}
         end
 
         private def toggle_accounts(admin : ::Sebas::Admin::AccountsAdmin, params : ::JSON::Any,
@@ -84,6 +94,8 @@ module Sebas
                   json.field "health", entry.health
                   json.field "last_event_at", entry.last_event_at
                   json.field "error", entry.error
+                  # 展示用身份地址（email 收发地址），非秘密；无统一地址的渠道为 null
+                  json.field "address", entry.address
                 end
               end
             end

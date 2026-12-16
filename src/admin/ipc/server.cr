@@ -270,9 +270,10 @@ module Sebas
           when "sessions.queue.flush", "config.scheduling.update", "config.scheduling.reset"
             io.puts(authenticated_response(io, frame) { scheduling_dispatch(io, frame) })
           when "commitments.list", "commitments.get", "checkpoints.list", "deliveries.list",
-               "today.view", "commitments.create", "commitments.update", "commitments.pause",
-               "commitments.snooze", "commitments.complete", "commitments.cancel", "today.dayend",
-               "external.objects.list", "external.failures.list", "external.connectors.disable"
+               "reminders.list", "today.view", "commitments.create", "commitments.update",
+               "commitments.pause", "commitments.snooze", "commitments.complete",
+               "commitments.cancel", "today.dayend", "external.objects.list",
+               "external.failures.list", "external.connectors.disable"
             io.puts(commitment_dispatch(io, frame)) # 读写分流在 commitment_dispatch 内（读匿名/写认证）
           when "mcp.tools.list", "mcp.tools.call"
             io.puts(authenticated_response(io, frame) { mcp_dispatch(frame) }) # 外部 principal 已由 facade 鉴权，IPC 层仍要求写命令认证
@@ -317,7 +318,7 @@ module Sebas
             io.puts(authenticated_response(io, frame) { service_response(frame) })
           when "accounts.list", "channels.probe"
             io.puts(accounts_dispatch(frame)) # 读命令：只含渠道/账号/状态，不含秘密
-          when "accounts.disable", "accounts.enable", "accounts.rotate-credential"
+          when "accounts.disable", "accounts.enable", "accounts.rotate-credential", "accounts.get"
             io.puts(authenticated_response(io, frame) { accounts_dispatch(frame) })
           else
             io.puts(error_response(frame.id, "unknown command: #{frame.type}"))

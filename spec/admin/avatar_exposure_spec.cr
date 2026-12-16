@@ -67,7 +67,7 @@ module Sebas
             entry["avatar_kind"].raw.should be_nil
           end
 
-          response = HTTP::Client.get("http://127.0.0.1:#{http.port}/api/v1/agents.list")
+          response = HTTP::Client.get("http://127.0.0.1:#{http.port}/api/v1/agents.list", headers: HTTP::Headers{"Authorization" => "Bearer tok-avatar"})
           response.status_code.should eq 200
           JSON.parse(response.body).should eq ipc_payload
           client.close
@@ -93,7 +93,7 @@ module Sebas
           other = payload["agents"].as_a.find! { |entry| entry["id"].as_s == "other" }
           other["avatar"].raw.should be_nil
 
-          response = HTTP::Client.get("http://127.0.0.1:#{http.port}/api/v1/agents.list")
+          response = HTTP::Client.get("http://127.0.0.1:#{http.port}/api/v1/agents.list", headers: HTTP::Headers{"Authorization" => "Bearer tok-avatar"})
           JSON.parse(response.body).should eq payload
           client.close
         end

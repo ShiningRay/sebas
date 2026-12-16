@@ -50,3 +50,8 @@ e2e/reports/
 
 # sebas-web 已拆为独立仓库（ShiningRay/sebas-web，2026-12-17）；本地克隆挂回 web/，整目录不入库
 /web/
+/prototypes/
+/artifacts/
+/config.yaml
+/agents/
+/.vscode/

@@ -59,7 +59,7 @@ module Sebas
         client.handshake.should_not be_nil
         ipc_payload = (client.request("agents.list") || raise "no agents.list reply")["payload"]
 
-        response = http_json(http, "GET", "/api/v1/agents.list")
+        response = http_json(http, "GET", "/api/v1/agents.list", token: "tok-svc")
         response.status_code.should eq(200)
         JSON.parse(response.body).should eq(ipc_payload)
 
@@ -106,7 +106,7 @@ module Sebas
           client.handshake.should_not be_nil
           ipc_payload = (client.request("workflows.list") || raise "no workflows.list reply")["payload"]
 
-          response = http_json(http, "GET", "/api/v1/workflows.list")
+          response = http_json(http, "GET", "/api/v1/workflows.list", token: "tok-svc")
           response.status_code.should eq(200)
           JSON.parse(response.body).should eq(ipc_payload)
           JSON.parse(response.body)["directory"]["loaded"].as_a.map(&.as_s).should eq(["spec-flow"])
@@ -114,6 +114,17 @@ module Sebas
         ensure
           ::Sebas::Platform::Config::CURRENT.set(previous)
         end
+      end
+    end
+
+    # 认证口径收紧（2026-12-16）：非白名单读命令无 token → 401；探针白名单匿名。
+    it "requires a token for data-plane read commands; only sessions.list stays anonymous" do
+      with_dual_transports do |_ipc, http, _store, _dir|
+        response = http_json(http, "GET", "/api/v1/agents.list")
+        response.status_code.should eq(401)
+
+        probe = http_json(http, "GET", "/api/v1/sessions.list")
+        probe.status_code.should eq(200)
       end
     end
 
@@ -147,7 +158,7 @@ module Sebas
         }) || raise "no sessions.read reply")
         ipc_error = ipc_reply["error"].as_s
 
-        response = http_json(http, "GET", "/api/v1/sessions.read?session_key=agent:main:acc1:email:p1&after_cursor=abc")
+        response = http_json(http, "GET", "/api/v1/sessions.read?session_key=agent:main:acc1:email:p1&after_cursor=abc", token: "tok-svc")
         response.status_code.should eq(400)
         JSON.parse(response.body)["error"].as_s.should eq(ipc_error)
         ipc_error.should contain("after_cursor must be a non-negative integer")
@@ -166,7 +177,7 @@ module Sebas
         # HTTP query 里的 limit 是字符串；传输层必须转成 JSON 整数再交服务层，
         # 否则服务层按「非整数」一律 400，limit 在 HTTP 上永远不可用
         # （web_console_views_spec 只覆盖服务层直调的整数口径，此处补传输层）。
-        response = http_json(http, "GET", "/api/v1/sessions.read?session_key=#{key}&limit=2")
+        response = http_json(http, "GET", "/api/v1/sessions.read?session_key=#{key}&limit=2", token: "tok-svc")
         response.status_code.should eq(200)
         payload = JSON.parse(response.body)
         payload["entries"].as_a.size.should eq(2)
@@ -179,7 +190,7 @@ module Sebas
         payload.should eq(ipc_reply["payload"])
 
         # 非法 limit 与 IPC 同文案（不静默退化全量）。
-        bad = http_json(http, "GET", "/api/v1/sessions.read?session_key=#{key}&limit=0")
+        bad = http_json(http, "GET", "/api/v1/sessions.read?session_key=#{key}&limit=0", token: "tok-svc")
         bad.status_code.should eq(400)
         JSON.parse(bad.body)["error"].as_s.should contain("limit must be an integer between 1 and 1000")
 

@@ -170,10 +170,11 @@ describe "plugins 只读视图 PluginsView（M9.7-WP1 #743）" do
     JSON::Any.new(via.payload || raise "expected payload").should eq(direct)
   end
 
-  it "认证口径：validate 要 token，list/get 匿名" do
+  it "认证口径：非白名单命令一律要 token（读收紧，仅 sessions.list 匿名）" do
     Sebas::Admin::Service::Commands.auth_required?("plugins.validate").should be_true
-    Sebas::Admin::Service::Commands.auth_required?("plugins.list").should be_false
-    Sebas::Admin::Service::Commands.auth_required?("plugins.get").should be_false
+    Sebas::Admin::Service::Commands.auth_required?("plugins.list").should be_true
+    Sebas::Admin::Service::Commands.auth_required?("plugins.get").should be_true
+    Sebas::Admin::Service::Commands.auth_required?("sessions.list").should be_false
     Sebas::Admin::Service::Commands.known?("plugins.list").should be_true
     Sebas::Admin::Service::Commands.known?("plugins.get").should be_true
   end

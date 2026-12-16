@@ -147,9 +147,9 @@ module Sebas
       payload["directory"]["loaded"].as_a.map(&.as_s).sort!.should eq(["dup-flow", "ok-flow"])
     end
 
-    it "命令服务接线：workflows.list 可识别且读命令匿名" do
+    it "命令服务接线：workflows.list 可识别且非白名单读命令一律要 token" do
       ::Sebas::Admin::Service::Commands.known?("workflows.list").should be_true
-      ::Sebas::Admin::Service::Commands.auth_required?("workflows.list").should be_false
+      ::Sebas::Admin::Service::Commands.auth_required?("workflows.list").should be_true
 
       result = fixture.commands.call("workflows.list", {} of String => JSON::Any)
       result.should_not be_nil

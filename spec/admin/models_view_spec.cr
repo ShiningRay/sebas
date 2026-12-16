@@ -92,6 +92,44 @@ describe "models 视图 ModelsView（M9.5-WP2 #727）" do
     end
   end
 
+  # models.add / models.remove 写入面（M9.5 扩展）：payload 合并 extra − hidden，
+  # extra 条目 owned_by="manual"，缓存本体不动（桩命中数不增）。
+  it "payload 合并 extra_models，hidden 条目返回 enabled:false 供滑块灰显" do
+    address, server, hits = ModelsViewStub.start
+    begin
+      view = Sebas::Admin::Service::ModelsView.new(
+        models_view_providers({"openai" => models_view_provider("openai", "http://127.0.0.1:#{address.port}/v1",
+          <<-YAML
+            extra_models:
+              - local-7b
+            hidden_models:
+              - gpt-4o-mini
+            YAML
+        )}),
+        ModelsViewFakeVault.new({"provider/openai/api_key" => "sk-test"}))
+
+      first = models_view_payload(view.list({"provider" => JSON::Any.new("openai")}))
+      ids = first["models"].as_a.map(&.["id"].as_s)
+      ids.should contain("gpt-4o")
+      ids.should contain("local-7b")
+      ids.should contain("gpt-4o-mini") # hidden 条目仍返回（enabled:false），禁用行留在清单才滑得回来
+      manual = first["models"].as_a.find! { |entry| entry["id"].as_s == "local-7b" }
+      manual["owned_by"].as_s.should eq("manual")
+      hidden_entry = first["models"].as_a.find! { |entry| entry["id"].as_s == "gpt-4o-mini" }
+      hidden_entry["enabled"].as_bool.should be_false
+      visible_entry = first["models"].as_a.find! { |entry| entry["id"].as_s == "gpt-4o" }
+      visible_entry["enabled"].as_bool.should be_true
+      hits.call.should eq(1)
+
+      second = models_view_payload(view.list({"provider" => JSON::Any.new("openai")}))
+      second["cached"].as_bool.should be_true
+      second["models"].as_a.map(&.["id"].as_s).sort!.should eq(first["models"].as_a.map(&.["id"].as_s).sort!)
+      hits.call.should eq(1)
+    ensure
+      server.close
+    end
+  end
+
   it "refresh 恒拉取并覆盖缓存（cached:false，fetched_at 前进）" do
     address, server, hits = ModelsViewStub.start
     begin

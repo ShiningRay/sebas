@@ -238,7 +238,18 @@ module Sebas
         # `.env` 里写 `SEBAS_HOME` 时，技能根会走 `.env` 而 data_dir/vault 走
         # `ctx.home`，同一份应用根解析成两个值。用启动期结论覆盖，消除时序二义性。
         gateway.use_default_skills_root(ctx.home)
+        GatewayPidFile.write(ctx.data_dir) # pid 文件：运维定位用（见 gateway_pid_file.cr）
         gateway.run
+        # 优雅停机（INT/TERM → Gateway#shutdown，含 pid 清理）；run 返回后接管，
+        # 启动窗口内 Ctrl-C 仍立即终止。重复信号不再重复清理。
+        shutdown_once = Atomic(Bool).new(false)
+        Process.on_terminate do
+          unless shutdown_once.swap(true)
+            gateway.shutdown
+            GatewayPidFile.remove(ctx.data_dir)
+            exit(0)
+          end
+        end
         sleep # 常驻
         0
       rescue ex : Config::ConfigError

@@ -359,6 +359,25 @@ module Sebas
           rows
         end
 
+        # 全量提醒清单（管理面 reminders.list 无过滤口径），created_at 升序带上限
+        def reminders_list(limit : Int32 = 200) : Array(ReminderRow)
+          rows = [] of ReminderRow
+          @db.query(
+            "SELECT id, commitment_id, why, escalate_budget, due_at, state, created_at " \
+            "FROM reminders ORDER BY created_at LIMIT ?",
+            limit
+          ) do |result_set|
+            result_set.each do
+              rows << ReminderRow.new(
+                result_set.read(String), result_set.read(String), result_set.read(String),
+                result_set.read(Int64).to_i32, result_set.read(String?), result_set.read(String),
+                result_set.read(String)
+              )
+            end
+          end
+          rows
+        end
+
         # 提醒收口（guarded）：仅 pending → cancelled；completed/delivered 不动。
         def cancel_reminder!(id : String) : Nil
           changed = @db.exec(
