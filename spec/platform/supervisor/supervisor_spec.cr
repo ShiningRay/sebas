@@ -7,8 +7,8 @@ class FakeSupervisedAdapter < ::Sebas::Channels::ChannelAdapter
   getter started = Channel(Nil).new(4)
   getter stopped = Channel(Nil).new(4)
 
-  def initialize(account_id : String, @fingerprint : String? = nil)
-    super("email", account_id)
+  def initialize(account_id : String, @fingerprint : String? = nil, channel_type : String = "email")
+    super(channel_type, account_id)
   end
 
   def credential_fingerprint : String
@@ -53,7 +53,7 @@ module Sebas
 
       supervisor.start_all
       wait_for { adapter.health_status == "online" }
-      wait_for { supervisor.health["acc-1"]? == "online" }.should be_true
+      wait_for { supervisor.health_status("email", "acc-1") == "online" }.should be_true
 
       # 首次上线转换 → AccountEvent 上报（管理面可见）
       online_event = bus.receive?(5.seconds)
@@ -78,9 +78,56 @@ module Sebas
       supervisor.register(a).should eq(:registered)
       supervisor.register(b).should eq(:parked)
       supervisor.register(c).should eq(:registered)
-      supervisor.parked?("acc-b").should be_true
-      supervisor.parked?("acc-c").should be_false
+      supervisor.parked?("email", "acc-b").should be_true
+      supervisor.parked?("email", "acc-c").should be_false
       supervisor.adapters.map(&.account_id).sort!.should eq(["acc-a", "acc-c"]) # parked 不启动
+    end
+
+    it "isolates same-name accounts across channels (M8.8 前置 #844)" do
+      supervisor = Platform::Supervisor::Supervisor.new
+      email_main = FakeSupervisedAdapter.new("main", "fp-email")
+      lark_main = FakeSupervisedAdapter.new("main", "fp-lark", "lark")
+      supervisor.register(email_main).should eq(:registered)
+      supervisor.register(lark_main).should eq(:registered)
+
+      supervisor.start_all
+      wait_for { supervisor.health_status("email", "main") == "online" }
+      wait_for { supervisor.health_status("lark", "main") == "online" }
+
+      # email 侧健康变化不串写 lark 侧同名账号
+      email_main.health_status = "backoff"
+      wait_for { supervisor.health_status("email", "main") == "backoff" }
+      supervisor.health_status("lark", "main").should eq("online")
+
+      # 移除 email 侧只摘 email 适配器与运行态，lark 侧不受影响
+      supervisor.remove_account("email", "main")
+      supervisor.adapters.map { |a| "#{a.channel_type}/#{a.account_id}" }.sort!.should eq(["lark/main"])
+      supervisor.health_status("lark", "main").should eq("online")
+      supervisor.health_status("email", "main").should be_nil
+      supervisor.stop_all
+    end
+
+    it "parks duplicates per channel and keeps other channels unparked (M8.8 前置 #844)" do
+      supervisor = Platform::Supervisor::Supervisor.new
+      a = FakeSupervisedAdapter.new("acc-a", "fp-1")
+      b = FakeSupervisedAdapter.new("acc-b", "fp-1")              # 同渠道同凭据 → park
+      lark_b = FakeSupervisedAdapter.new("acc-b", "fp-1", "lark") # 跨渠道同凭据指纹不碰撞 → 不 park
+      supervisor.register(a).should eq(:registered)
+      supervisor.register(b).should eq(:parked)
+      supervisor.register(lark_b).should eq(:registered)
+      supervisor.parked?("email", "acc-b").should be_true
+      supervisor.parked?("lark", "acc-b").should be_false
+    end
+
+    it "releases the fingerprint owner on removal so re-registration is not parked (M8.8 前置 #844)" do
+      supervisor = Platform::Supervisor::Supervisor.new
+      first = FakeSupervisedAdapter.new("acc-a", "fp-1")
+      supervisor.register(first).should eq(:registered)
+      supervisor.remove_account("email", "acc-a")
+
+      second = FakeSupervisedAdapter.new("acc-a", "fp-1")
+      supervisor.register(second).should eq(:registered)
+      supervisor.parked?("email", "acc-a").should be_false
     end
 
     it "stops all adapters gracefully" do

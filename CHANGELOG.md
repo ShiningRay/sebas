@@ -260,6 +260,11 @@ attempt 递增生成 `run:<workflow>:<event>:replay:<n>`，幂等键作用域取
   `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
   用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
 ### Fixed
+- **Supervisor 账号运行态按 account_id 单键致跨渠道同名串写误删（#844）**：`@health`/
+  `@last_health`/`@parked` 与健康查询改 `(channel_type, account_id)` 复合键，跨渠道同名账号的
+  健康、park 与移除互不串扰；`remove_account` 释放 `@fingerprint_owner` 记录，同凭据重注册
+  不再误 park，重注册成功清陈旧 parked 态；accounts_admin / gateway_messengers / gateway_reload /
+  gateway_telegram 四处调用点同步双键化。(#852)
 - **setup 向导写出的 wecom 配置自过不了 Loader（#818）**：`CHANNEL_CREDENTIALS["wecom"]` 补齐
   `secret`（app-callback 的第 5 项，供 gettoken）与 `aibot_secret`，并新增 `MODE_CREDENTIALS` /
   `MODE_FIELDS` 按 `mode` 分流必填集——向导只问所选形态的项，aibot 形态不再被问 `callback_path`；
