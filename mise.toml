@@ -3,5 +3,3 @@
 # OpenSSL::Cipher#gcm_tag，该 API 在 1.22.0 才进入 stdlib。
 [tools]
 crystal = "1.22.3"
-# web/ 前端子项目（React + Vite）构建链；本机实测 24.7.0
-node = "24.7.0"
