@@ -1,14 +1,15 @@
 # 账号写命令族：accounts.* 命令契约（Proposal）
 
-> 状态：**draft**（2026-12-16 初稿，待 Maintainer 定稿）。
+> 状态：**accepted**（2026-12-16 定稿，[裁决](https://github.com/ShiningRay/sebas/issues/692#issuecomment-7764560018)）；
+> 排期 M8.8，工作包见 [m8-accounts-admin.md](../plan/wbs/m8-accounts-admin.md)。
 > 提案：[#692](https://github.com/ShiningRay/sebas/issues/692)；
 > 关联：[#143](https://github.com/ShiningRay/sebas/issues/143)（已关闭）、
 > [#677](https://github.com/ShiningRay/sebas/issues/677)（已关闭）、
 > [#817](https://github.com/ShiningRay/sebas/issues/817)（accepted-design，M8.7）；
 > 扫码契约见 [channel-qr-onboarding.md](channel-qr-onboarding.md)。
 > 本文职责：定义 accounts 域七条新增或修订命令的契约、配置写管线、凭据落点与运行期状态口径；
-> 不决定实现排期，不修改 #817 的 onboarding 内核。
-> 修订记录：2026-12-16 初稿（PR #843；事实基线 main `275efbf`；Q1–Q6 按当日在 #692 勾选的 A；未决项见 §10）。
+> 不修改 #817 的 onboarding 内核。
+> 修订记录：2026-12-16 初稿（PR #843）；同日按 Maintainer 裁决定稿（Q1–Q6=A，O2–O5 按初稿 §10 建议收敛，排入 M8.8）。
 
 ## 1. 事实基线（2026-12-16）
 
@@ -39,12 +40,12 @@
 
 | 编号 | 决定 | 本稿执行方式 |
 |---|---|---|
-| Q1 | 独立 Bug 卡修同名跨渠道四键，本提案只依赖修复后的 API | 复合键 `(channel_type, account_id)` 是全部新命令的前置；Bug 卡尚未见到（见 §10 O1）。 |
-| Q2 | 渠道凭据迁 vault，配置只留引用 | 沿用现行 `credential_refs`（不新增 `token_ref`）；存量明文迁移与是否继续接受明文见 §10 O2。 |
+| Q1 | 独立 Bug 卡修同名跨渠道四键，本提案只依赖修复后的 API | 复合键 `(channel_type, account_id)` 是全部新命令的前置；独立 Bug 卡 #844。 |
+| Q2 | 渠道凭据迁 vault，配置只留引用 | 沿用现行 `credential_refs`（不新增 `token_ref`）；存量明文迁移口径见 §4.3、§6、§10 O2。 |
 | Q3 | rotate 只接受来源，不接受明文上传 | `accounts.rotate-credential` 载荷改为 `source`；`stdin` 边界与既有 API 替换见 §4.3、§10 O3。 |
-| Q4 | create 与首轮凭据分两步 | `accounts.create` 不接凭据；凭据由 rotate 写入；create 的「无凭据」表示与 Loader 策略见 §10 O4。 |
+| Q4 | create 与首轮凭据分两步 | `accounts.create` 不接凭据；显式待补凭据状态与 Loader 策略见 §4.2、§10 O4。 |
 | Q5 | enable 支持解 park | enable 同时清 `@parked` 与 `@fingerprint_owner`（Q1 复合键化后按 `(channel, account)` 清理）。 |
-| Q6 | 作为 #143 的增量契约，只补 update/delete/status + service 层，实现并入 #143 | #143 已 closed，且其交付未含 `accounts.create`；Q6 的边界假设不成立，见 §10 O1。 |
+| Q6 | 作为 #143 的增量契约，只补 update/delete/status + service 层，实现并入 #143 | #143 已 closed 且其交付未含 `accounts.create`；排期按 2026-12-16 裁决改为 M8.8（#845、#846–#850）。 |
 
 ## 3. 目标与非目标
 
@@ -116,14 +117,15 @@
 | `accounts.enable` | `{channel, account_id}` | 将配置账号开关置为启用并重建适配器；若曾 park，同时解 park（Q5） |
 | `accounts.disable` | `{channel, account_id}` | 将配置账号开关置为停用并摘除适配器；停止是协作式 drain，不删除账号与凭据 |
 
-配置层开关：本稿在 `AccountBase` 增可选 `enabled: Bool = true`（缺省保持既有配置全启用）。
-enable/disable 写的是这个字段并经热更新管线生效，不再只维护进程内 `@disabled` 集合。
+配置层开关：本稿在 `AccountBase` 增 `enabled: Bool = true`（缺省保持既有配置全启用）。
+enable/disable 写这个字段并经热更新管线生效，不再只维护进程内 `@disabled` 集合。
 现有 `AccountsAdmin` 的进程内实现是待替换的现状，不构成本契约的兼容面。
 
-`accounts.create` 的 Q4 语义：创建时账号配置已落在 `config.yaml` 并可见，凭据由后续
-`rotate-credential` 写入 vault；账号不因「还没有凭据」而启动适配器。**无凭据账号的配置表示与 Loader
-策略（是否只对管理面创建/停用账号放宽必填校验）尚未裁决，见 §10 O4**；本稿建议给「待补凭据」一个显式状态，
-不放宽手工配置账号的 fail-closed 校验，也不让选卡路径把缺凭据账号当可运行。
+`accounts.create` 的 Q4 语义（定稿）：`AccountBase` 同时增 `allow_missing_credentials: Bool = false`。
+create 写账号时置其为 true、不写凭据，账号在配置中可见并报 `health: "missing"`；Loader 只对此显式账号
+跳过缺必填凭据的拒绝，gateway 对必需凭据不齐的账号不装配 adapter；普通配置账号继续 fail-closed。
+`rotate-credential` 写入后重建，凭据齐全且 `enabled=true` 即启动，不要求额外 enable；
+该字段是显式许可，rotate 不在配置里清它，也不得因它放宽普通账号的校验。
 
 ### 4.3 `accounts.rotate-credential`
 
@@ -132,22 +134,23 @@ enable/disable 写的是这个字段并经热更新管线生效，不再只维�
 - `name` 必须是该渠道/形态当前需要的凭据名（如 email `password`、lark `app_secret`、
   slack `bot_token`、wecom `aibot_secret`）；未知名字 `invalid_argument`。
 - `source` 是新值来源，不是值：`{kind:"file", path}`（gateway 本机可读文件）、
-  `{kind:"env", name}`（gateway 进程环境变量）、`{kind:"stdin"}`。
-  三种来源都不把 secret 放进 HTTP body；`stdin` 只能来自本地 CLI 进程，服务侧如何取得其内容（见 §10 O3）。
-- 服务先定位账号并写出 vault 的 `(channel, account_id, name)`，再重建适配器（账号 disabled 时不启动）；
-  任一步失败不回滚配置（配置未改），回执只给错误码与脱敏原因，绝不回显值。
-- 轮换只应作用于配置走 `credential_refs` 的账号；明文配置账号必须先迁移，否则
-  「vault 写入成功但重启后不被消费」是假成功。是否允许自动迁移/拒绝运行时不在此命令内隐式决定，见 §10 O2。
-- 既有 `secret` 载荷与 CLI 位置参数是 v0.6.0 尚未发布代码的行为（main 版本 0.6.0、最近发布 v0.5.0），
-  按 Q3 在本提案实现时替换；不保留明文上传的兼容分支。
+  `{kind:"env", name}`（gateway 进程环境变量）、`{kind:"stdin"}`。HTTP/IPC 只接受 file/env；
+  `stdin` 只用于本地 CLI，由 CLI 在本机读取后经本地可信通道交给 gateway，不进入 HTTP body、参数列表或回执。
+- 服务定位账号与 vault 命名空间 `(channel, account_id, name)`；`credential_refs` 配置的账号只写 vault、
+  不改配置，再重建适配器（disabled 账号不启动）；失败只给错误码与脱敏原因，绝不回显值。
+- 存量明文账号的首次 rotate 是显式迁移：在同一配置写事务内把该账号整组明文凭据写入 vault 并改写为
+  `credential_refs`，成功后应用轮换值；任一步失败配置与 vault 都回滚。读取/启动路径不隐式改盘，
+  未迁移账号不得报 rotate 生效。
+- 既有 `secret` 载荷与 CLI 位置参数是 v0.6.0 未发布代码的行为（main 版本 0.6.0、最近发布 v0.5.0），
+  按 Q3 在实现时移除；不保留明文上传的兼容分支。
 
 ## 5. 身份、服务层与传输
 
 - 复合键 `(channel_type, account_id)`：新代码的 registry、supervisor、配置定位、CLI 目标、错误回执
-  全部使用双键；修 Q1 的独立 Bug 卡负责把现有 `@health` / `@last_health` / `@parked` /
+  全部使用双键；Q1 的独立 Bug 卡 #844 负责把现有 `@health` / `@last_health` / `@parked` /
   `remove_account` 等单键面迁移到双键。未合入该修复前，本提案的 delete/disable/enable 不得上线。
 - 同处发现：`remove_account` 也未释放 `@fingerprint_owner`，删号后重注册会被重复凭据检测误 park；
-  Q5 只覆盖 enable，delete/disable 的 owner 清理建议一并纳入独立 Bug 卡的范围。
+  Q5 只覆盖 enable，delete/disable 的 owner 清理一并纳入 #844 的范围。
 - 服务层：在 `src/admin/service/` 新增账号服务（七命令的校验、认证要求、结果形状、错误码、
   配置/凭据读写编排），注册进 `Commands::COMMANDS` 与 `AUTH_REQUIRED`；IPC/HTTP 只做编解码，
   旧 `AccountsAdmin` 的语义迁入该服务，不并行留两份。
@@ -169,32 +172,31 @@ enable/disable 写的是这个字段并经热更新管线生效，不再只维�
 - `create`：写候选配置 → 校验通过 → 原子写回 → 不启动适配器（缺凭据）；Q4 的「凭据缺失」显式可见。
 - `update`：写候选配置 → 校验 → 原子写回 → 仅当账号启用且装配输入变化时重建适配器；身份字段拒绝。
 - `delete`：先查引用 → 写候选配置删账号 → 应用热更新摘除适配器；摘除须用双键（Q1），
-  `drain` 尊重既有协作式停止。vault 是否一并清理见 §10 O5。
+  `drain` 尊重既有协作式停止。不自动清理 vault 条目，回执警告账号命名空间残留（§10 O5）。
 - `enable`：写 `enabled: true` → 校验（必需凭据是否齐全）→ 原子写回 → 重建适配器并解 park；
   凭据缺失时 `precondition_failed`，不改配置。
 - `disable`：写 `enabled: false` → 热更新停止并摘除适配器；不删除 vault 条目。
-- `rotate-credential`：不写 `config.yaml`（除非 O2 决定自动迁移）；只写 vault 并重建。目标账号若配置仍是明文，
-  不得报告已生效。
+- `rotate-credential`：已迁移账号只写 vault 并重建、不写 `config.yaml`；存量明文账号的首次迁移
+  按 §4.3 在同一配置写事务内完成，失败回滚；未迁移账号不得报告已生效。
 
 ## 7. 与 #817 / M8.7 的衔接
 
 - #817 §8 把账号命令族整体形状、落点与凭据存放裁决归 #692；`sebas accounts create --qr`
   的扫码分支与 `setup` 共用 `src/platform/onboarding/landing.cr` 的落地服务与校验，不另造写配置路径。
 - 本提案不改变 #817 的 onboarding 内核、默认访问策略与先写 vault 后写配置的顺序。
-  `create --qr` 的 CLI 承载，以及它是「组合流程」还是普通 `accounts.create` 的可选入口，
-  属于命令形状；在 §10 O1/O4 定稿后（或同一次定稿）一并确定，并回写
-  `channel-qr-onboarding.md` 与 `spec/09-admin-protocol.md`。
-- M8.7-WP4 #823 已交付 setup 分支，`accounts create --qr` 因 #692 顺延；本提案不把 #692 的实现排期写进自身，
-  也不改 #823 的验收状态。
+  `sebas accounts create --qr` 由本地 CLI 驱动现有 Flow，取得的凭据经与 `accounts.create` /
+  `accounts.rotate-credential` 相同的账号写入服务与事务落 vault/配置；不保留第二条配置写入路径。
+  命令的鉴权、回执、失败与回滚形状同 accounts.*；M8.8-WP4 收口该入口。
+- M8.7-WP4 #823 已交付 setup 分支，`accounts create --qr` 由 M8.8-WP4 承接；本提案不改 #823 的验收状态。
 
-## 8. 对 spec 的回写请求（accepted 后执行）
+## 8. spec 回写（M8.8-WP5 执行）
 
 - `docs/design/spec/09-admin-protocol.md` §9.2 账号行补 `accounts.rotate-credential`
   （当前只在 §10 的轮换句出现），并补 status 的只读与运行期事实口径引本提案。
 - `docs/design/spec/05-multi-account.md` §5.1 补账号级 `enabled` 开关与 `health=missing` 的账号生命周期；
   §5.3/§5.4 的凭据落点引 vault/`credential_refs`。
 - `docs/design/spec/10-security.md` 的成功标准补「rotate 来源输入、不回显、明文迁移完成前不生效」的口径。
-- 以上只在 Maintainer 明确 `accepted-design` 后回写；本初稿 PR 只新增本文，不预改 spec。
+- 以上随 M8.8-WP5 验收回写；本设计入库 PR 不预改 spec。
 
 ## 9. 验收要点（设计契约，不是排期）
 
@@ -210,15 +212,18 @@ enable/disable 写的是这个字段并经热更新管线生效，不再只维�
   不因查询而触发刷新/发送/落库；gateway 未启动时不伪造空状态。
 - `accounts.create --qr` 不与 setup 形成两条写配置路径；#817 的取消/失败不留半态与本提案的写管线可共存。
 
-## 10. 待 Maintainer 裁决（阻塞定稿）
+## 10. 定稿结论与落点（2026-12-16）
 
-| 编号 | 问题 | 本稿建议/现状 |
+Q1–Q6 取 A；O1–O5 按初稿建议在定稿中收敛。排期：M8.8，期子卡 #845，工作包 #846–#850；
+实现承载见 [m8-accounts-admin.md](../plan/wbs/m8-accounts-admin.md)。
+
+| 编号 | 定稿结论 | 落点 |
 |---|---|---|
-| O1 | Q6 的 #143 已关闭且未交付 create；Q1 的独立 Bug 卡也尚未建。增量实现落到何处（新工作包/哪个期）？Scribe 不自行决定排期 | 在未有明确排期前，本提案只作设计契约，不建实现卡；先补 Bug 卡与实现归宿裁决 |
-| O2 | Q2 的「配置只留 token_ref」与现行 `credential_refs` 不一致；存量明文渠道凭据如何迁移（启动自动、setup 重跑、显式命令）？迁移前 rotate 如何处理明文账号？ | 用 `credential_refs`；迁移必须是显式且可回滚的动作；迁移前不假成功 |
-| O3 | Q3 的 `stdin` 来源只能由本地调用进程读取；HTTP/IPC 如何承载才既不回显又不把 secret 当普通载荷？既有明文 `secret` 载荷是否直接移除？ | 非明文的 source 由 gateway 解析文件/env；`stdin` 仅本地 CLI；现有 `secret` 不兼容保留 |
-| O4 | Q4 的「create 后账号 health=missing」需要 Loader/配置能表示缺凭据账号；以及 rotate 后何时允许启动（是否需要 enable）？ | 加显式「待补凭据」状态，不放宽手工配置的 fail-closed；或另定其一 |
-| O5 | `accounts.delete` 是否清除该账号在 vault 的命名空间条目？ | 首版默认不删，回执警告残留；若要清理须同事务语义明确 |
+| O1 | 本设计定稿并排入 M8.8（期子卡 #845、五包 #846–#850）；Q1 双键缺陷独立开 #844 先修，不计入五包 | #844 → #846；#850 为 v0.6.0 发版前置 |
+| O2 | 渠道引用字段为 `credential_refs`，不引入 `token_ref`；存量明文首次 rotate 同事务显式迁移整组凭据并改写 refs，失败回滚；读取/启动路径不隐式改盘，未迁移不报生效 | M8.8-WP3（#848） |
+| O3 | rotate 载荷为 `{channel, account_id, name, source}`，只收来源：file/env 由 gateway 就地读取，stdin 仅本地 CLI 不经 HTTP body；旧 secret 载荷与 CLI 位置参数移除（v0.6.0 未发布，无兼容分支） | M8.8-WP3（#848） |
+| O4 | `AccountBase` 增 `enabled: Bool = true` 与 `allow_missing_credentials: Bool = false`；create 写后者为 true 且不写凭据，Loader 仅对此显式账号允许缺失，gateway 对缺凭据账号不装配 adapter 并报 `health: missing`；凭据补齐并重建后按 `enabled` 启动；普通配置账号继续 fail-closed | M8.8-WP1（#846） |
+| O5 | delete 只删配置并摘除运行态，不自动清 vault 条目；回执警告账号命名空间残留，后续清理另办 | M8.8-WP1（#846） |
 
 ## 11. 风险
 
@@ -227,8 +232,8 @@ enable/disable 写的是这个字段并经热更新管线生效，不再只维�
 - **热更新竞态**：配置写回与运行态重建之间 gateway 可能正在处理在途消息；
   delete/disable 必须停/摘顺序明确，失败不能留下「配置已删、适配器还在收消息」。
 - **Q1 前置未完成时**：双键 API 缺失会直接导致同名跨渠道误删；
-  在独立 Bug 卡合入前不得把本提案的 delete/enable/disable 打开。
-- **#817 的依赖**：`accounts create --qr` 继续被本提案的 O1/O3/O4 阻塞；
+  在独立 Bug 卡 #844 合入前不得把本提案的 delete/enable/disable 打开。
+- **#817 的依赖**：`accounts create --qr` 由 M8.8-WP4（#849）收口；
   M8.7 的真实扫码验收不得用 setup 分支的成功冒充 `accounts create --qr` 完成。
 - **文档一致性**：实现落地后须同步 spec §9.2 / §5.1 / §10 与本提案、#817 的关系；
   本稿的事实基线过期时先回写。
