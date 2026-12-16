@@ -138,8 +138,8 @@ Loader 对 `mode: aibot-longconn` 接受 `bot_id` 或 `corpid` 任一（二者�
 
 - `sebas setup`：在渠道步骤内按渠道提供「扫码创建 / 手工填写」二选一；扫码分支复用
   Detect → Channel → Review → Commit 的既有框架，插入 §3.1 子状态机，不扩成超长问卷。
-- `sebas accounts create --qr`：与 setup 共用 §3.1 内核与 §3.3 落地服务；命令形状随 #692
-  的账号写命令族定稿（本期一并推动其定稿，见 §8）。
+- `sebas accounts create --qr`：与 setup 共用 §3.1 内核与 §3.3 落地服务；命令形状已随 #692
+  定稿（[accounts-admin-write.md](accounts-admin-write.md) §7），入口由 M8.8-WP4（#849）承接。
 
 ## 4. 二维码渲染
 
@@ -187,12 +187,13 @@ Loader 对 `mode: aibot-longconn` 接受 `bot_id` 或 `corpid` 任一（二者�
 ## 8. 与 #692 的关系
 
 裁决 Q2=B：本期同时提供 `sebas setup` 扫码与 `sebas accounts create --qr`，并推动 #692
-（账号写命令族）定稿。边界：
+（账号写命令族）定稿。2026-12-16 #692 accepted-design，边界如下：
 
-- #692 负责命令族整体形状（`status/create/update/delete/enable/disable/rotate-credential`）、
-  落点（管理面 service）、以及渠道凭据存放位置的裁决。
-- 本提案只负责 `create --qr` 的扫码分支与 onboarding 内核；命令的鉴权、回执、幂等形状跟 #692。
-- 若 #692 定稿结果与本提案 §3.3 的落点冲突，按 #692 为准并回写本文；不并行造两套写路径。
+- #692 契约见 [accounts-admin-write.md](accounts-admin-write.md)：负责命令族整体形状
+  （`status/create/update/delete/enable/disable/rotate-credential`）、管理面 service 落点与 vault 凭据落点。
+- 本提案负责 `create --qr` 的扫码分支与 onboarding 内核；`sebas setup` 分支已随 #823 交付，
+  `accounts create --qr` 顺延部分由 M8.8-WP4（#849）承接并复用同一套账号写入原语。
+- 命令的鉴权、回执、幂等形状跟 #692；不并行造两套写路径。
 
 ## 9. 未验证
 
@@ -203,5 +204,4 @@ Loader 对 `mode: aibot-longconn` 接受 `bot_id` 或 `corpid` 任一（二者�
 
 ## 10. 工作包与排期
 
-见 [plan/wbs/m8-onboarding.md](../plan/wbs/m8-onboarding.md)：M8.7 五包（含期子卡），
-依赖 `#692` 定稿与 Q5 的 bug 卡修复；`#144` 增加发版前置。
+见 [plan/wbs/m8-onboarding.md](../plan/wbs/m8-onboarding.md)：M8.7 五包（含期子卡）；原依赖 `#692` 定稿与 Q5 的 bug 卡修复均已解除（#692 于 2026-12-16 accepted-design；#818 已修）。`accounts create --qr` 后续入口由 [m8-accounts-admin.md](../plan/wbs/m8-accounts-admin.md) 的 M8.8-WP4（#849）承接。

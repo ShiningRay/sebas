@@ -59,6 +59,16 @@ def lark_ws_account(id : String = "feishu-ws") : String
     YAML
 end
 
+def email_plain_account(id : String = "mail-main") : String
+  <<-YAML
+          - id: #{id}
+            platform: 127.0.0.1
+            receive: imap-idle
+            smtp: { port: 2525, tls: none }
+            credentials: { user: u@example.com, password: p }
+    YAML
+end
+
 def slack_account(id : String = "team-a") : String
   <<-YAML
           - id: #{id}
@@ -189,6 +199,49 @@ module Sebas
       gateway.trigger_reload
       gateway.channels.find("lark", "feishu-main").should be_nil
       gateway.channels.find("wecom", "corp-aaa").should_not be_nil
+      gateway.shutdown
+    end
+
+    it "热更新删除同名跨渠道账号只摘目标渠道，监督体不误删他渠道（M8 #844）" do
+      # email 与 lark 各一个 id: main——运行态复合键回归（热更新删除路径）
+      samename_yaml = gw_random_port_yaml + "\n" + <<-YAML
+        channels:
+          email:
+            accounts:
+        #{email_plain_account("main")}
+          lark:
+            accounts:
+        #{lark_webhook_account("main")}
+        agents:
+          main: { model: fake/chat }
+        YAML
+      dir = gateway_tmp_dir("messenger-hot-samename")
+      config_path = dir / "config.yaml"
+      File.write(config_path, samename_yaml)
+      gateway = Platform::CLI::Gateway.new(
+        ::Sebas::Platform::Config::Loader.from_content(samename_yaml), dir, config_path.to_s
+      ) do |_agent, _key|
+        Providers::FakeProvider.new("fake", ["ok"])
+      end
+      gateway.channels.find("email", "main").should_not be_nil
+      gateway.channels.find("lark", "main").should_not be_nil
+      gateway.supervisor.health_status("email", "main").should_not be_nil
+      gateway.supervisor.health_status("lark", "main").should_not be_nil
+
+      email_only_yaml = gw_random_port_yaml + "\n" + <<-YAML
+        channels:
+          email:
+            accounts:
+        #{email_plain_account("main")}
+        agents:
+          main: { model: fake/chat }
+        YAML
+      File.write(config_path, email_only_yaml)
+      gateway.trigger_reload
+      gateway.channels.find("lark", "main").should be_nil
+      gateway.channels.find("email", "main").should_not be_nil
+      gateway.supervisor.health_status("lark", "main").should be_nil
+      gateway.supervisor.health_status("email", "main").should_not be_nil
       gateway.shutdown
     end
   end

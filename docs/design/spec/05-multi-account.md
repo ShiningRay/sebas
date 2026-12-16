@@ -24,6 +24,8 @@
 
 **重复凭据检测**：同渠道同凭据的第二个账号注册时 **park（拒绝启动）而非进程崩溃**（Hermes：duplicate adapter 被 park，gateway 不退出）。
 
+**账号运行态身份**（#844）：监督体内的健康态、重复凭据 parked 集与移除动作一律按复合键 `(channel_type, account_id)` 存取——跨渠道同名账号（如 email 与 lark 各一个 `main`）的健康读写、park 与移除互不串扰；移除账号同时释放其凭据指纹记录，删除后同凭据重注册不会被误 park。
+
 **渠道枚举**（`channel_type`）：`email` / `wecom` / `lark` / `telegram` / `tui`。前四者对应有外部适配器与凭据的渠道（§5.2 两形态 + 单向出站 webhook）；`tui` 是 M6.5 对话式 TUI 引入的本地渠道（M6.5-WP4 已落地：`src/platform/config/schema.cr` 的 `CHANNEL_TYPES` 已登记 `tui`，`binding.channel: tui` 通过配置校验；适配器在 `src/channels/tui/bridge.cr`）：
 
 - 无外部 adapter、无渠道凭据、无公网端口——传输走本机 NDJSON over IPC（IPC 连接本身的 `hello` 握手 token 不算渠道凭据）（[09-admin-protocol.md](09-admin-protocol.md) §9.1 入口 A）；

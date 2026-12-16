@@ -25,7 +25,7 @@ setup 的 Provider/Model/Agent/Binding 四步改造。
 
 | 编号 | 依赖项 | 就绪时点 | 说明 |
 |---|---|---|---|
-| #692 | 账号写命令族定稿（`create --qr` 的形状、落点、鉴权与回执） | M8.7-WP4 开工前 | 裁决 Q2=B 要求同期推动；未定稿则 WP4 只交 setup 分支，`accounts create --qr` 顺延 |
+| #692（已解除） | 账号写命令族定稿（`create --qr` 的形状、落点、鉴权与回执） | 2026-12-16 accepted-design | `accounts create --qr` 顺延部分由 M8.8-WP4（#849）承接；本子期 WP4 只交 setup 分支 |
 | #21 | 企微测试企业 + 可创建智能机器人的管理员账号 | WP3 真机段前 | 用户侧动作；与既有 E.1-2 同源 |
 | #22 | 飞书自建应用权限（管理员可扫码创建/发布） | WP2 真机段前 | 用户侧动作；与既有 E.1-3 同源 |
 
@@ -157,7 +157,8 @@ setup 的 Provider/Model/Agent/Binding 四步改造。
   分支；`src/platform/cli/accounts_command.cr` 增 `create --qr`（形状随 #692）。
 - 交付物：落地服务、setup 分支、`accounts create --qr`、spec（vault 写失败回滚、配置提交失败回滚、
   探测失败回执为未验证、重复账号拒绝）。
-- 依赖：M8.7-WP1；M8.7-WP4 的 `accounts create --qr` 部分等 #692 定稿。
+- 依赖：M8.7-WP1；2026-12-16 更新：#692 已 accepted-design，本卡只交 setup 分支，
+  `accounts create --qr` 后续由 M8.8-WP4（#849）承接。
 - 验收：vault 写失败后无残留条目、配置未变；配置提交失败后已写 vault 条目被回滚；
   探测失败时回执含「已保存、连接未验证」；同一 app_id 已存在时拒绝并提示先删除。
 
@@ -214,7 +215,7 @@ setup 的 Provider/Model/Agent/Binding 四步改造。
 ## 4. 开工闸与发版前置
 
 - M8.7-WP1 无本期前置；WP2、WP3 等 WP1；WP4 等 WP1；WP5 等 WP2/WP3/WP4。
-- 外部：#22 于 WP2 真机段前就绪；#21 于 WP3 真机段前就绪；#692 于 WP4 的 `accounts create --qr` 前定稿。
+- 外部：#22 于 WP2 真机段前就绪；#21 于 WP3 真机段前就绪；#692 已于 2026-12-16 accepted-design，`accounts create --qr` 顺延部分由 M8.8-WP4（#849）承接。
 - 硬约束：设备码与 secret 不得进 answers.json、日志、回执或终端重放；端点白名单写死；
   取消与失败路径不得留下半态；探测失败不得报成功；默认访问策略不得在缺创建者标识时降级为全开放；
   `bot_id` 与 `corpid` 双路径必须都过 spec。

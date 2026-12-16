@@ -115,7 +115,7 @@ module Sebas
         return "account not found: #{channel}/#{account_id}" if account_config(channel, account_id).nil?
         return "already disabled: #{channel}/#{account_id}" if @disabled.includes?(key(channel, account_id))
         @registry.remove(channel, account_id)
-        @supervisor.remove_account(account_id)
+        @supervisor.remove_account(channel, account_id)
         @disabled << key(channel, account_id)
         Log.info { "channel account disabled (channel=#{channel}, account=#{account_id}#{user_tag(channel, account_id)})" }
         nil

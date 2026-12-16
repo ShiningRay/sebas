@@ -58,6 +58,10 @@ def accounts_yaml : String
             platform: imap
             receive: imap-idle
             credentials: { user: u@example.com, password: p }
+          - id: main
+            platform: imap
+            receive: imap-idle
+            credentials: { user: main@example.com, password: p }
       wecom:
         accounts:
           - id: corp-main
@@ -127,6 +131,22 @@ describe Sebas::Admin::AccountsAdmin do
     admin.enable("slack", "slack-main").should be_nil
     entries = admin.entries
     entries.find { |entry| entry.account_id == "slack-main" }.try(&.health).should eq("unbound")
+  end
+
+  it "disable removes only the target channel account even with a same-name cross-channel account (M8 #844)" do
+    admin, registry, supervisor = accounts_admin_setup
+    email_adapter = FakeChannelAdapter.new("email", "main")
+    slack_adapter = FakeChannelAdapter.new("slack", "slack-main")
+    registry.register(email_adapter)
+    registry.register(slack_adapter)
+    supervisor.register(email_adapter)
+    supervisor.register(slack_adapter)
+
+    admin.disable("email", "main").should be_nil
+    registry.find("email", "main").should be_nil
+    supervisor.health_status("email", "main").should be_nil
+    supervisor.health_status("slack", "slack-main").should eq("registered")
+    FakeChannelAdapter.stops.should eq(1)
   end
 
   it "rejects enable on an account that was never disabled" do

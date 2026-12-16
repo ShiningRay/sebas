@@ -7,6 +7,11 @@
 
 ### Added
 
+- **账号写命令族提案定稿并排入 M8.8（#692）**：`docs/design/proposals/accounts-admin-write.md`
+  转 accepted（accounts.* 七命令、共用服务层、`enabled` / 显式待补凭据、`credential_refs`
+  vault 与 source-only 轮换），新增 `docs/design/plan/wbs/m8-accounts-admin.md`（五包
+  8–14 pd，期子卡 #845、工作包 #846–#850，前置 #844）；M8 扩为 44 包 / 82–134 pd，
+  总量 356–565 pd / 207 包 (#851)
 - **无人值守任务自动恢复提案定稿并排入 M10（#827）**：新增结构化错误、持久恢复、
   Attempt 谱系、安全动作重试、等待用户、结果对账与受控重计划契约；M10 七包 #829–#835
   共 16–24 pd，期父卡 #828，v0.8.0 发版须通过故障矩阵与 m10-gate (#836)
@@ -260,6 +265,11 @@ attempt 递增生成 `run:<workflow>:<event>:replay:<n>`，幂等键作用域取
   `examples/config.example.yaml` 增 `command:` / `approval:` 示例，README 增「Local command execution」
   用户文档（默认关闭、L3 审批、非沙箱不限制出网、不支持交互式、输出截断）。(#499)
 ### Fixed
+- **Supervisor 账号运行态按 account_id 单键致跨渠道同名串写误删（#844）**：`@health`/
+  `@last_health`/`@parked` 与健康查询改 `(channel_type, account_id)` 复合键，跨渠道同名账号的
+  健康、park 与移除互不串扰；`remove_account` 释放 `@fingerprint_owner` 记录，同凭据重注册
+  不再误 park，重注册成功清陈旧 parked 态；accounts_admin / gateway_messengers / gateway_reload /
+  gateway_telegram 四处调用点同步双键化。(#852)
 - **setup 向导写出的 wecom 配置自过不了 Loader（#818）**：`CHANNEL_CREDENTIALS["wecom"]` 补齐
   `secret`（app-callback 的第 5 项，供 gettoken）与 `aibot_secret`，并新增 `MODE_CREDENTIALS` /
   `MODE_FIELDS` 按 `mode` 分流必填集——向导只问所选形态的项，aibot 形态不再被问 `callback_path`；
