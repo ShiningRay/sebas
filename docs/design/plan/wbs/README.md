@@ -14,12 +14,12 @@
 | M5 | [持久意图、唤醒与提醒闭环 + 应用根目录 + Lesson 经验档案](m5-commitments.md) | — | 27–44 pd | v0.3.0；九态生命周期、提醒纪律、cron 归位、`~/.sebas` / `SEBAS_HOME`、M5.5 Lesson 流程 |
 | M6 | [外部日历/TODO 只读镜像、TUI、运行性能基线](m6-calendar-mirror.md) + [M6.8 测试分层](m6-calendar-test-layering.md) + [M6.9 e2e 执行面](m6-e2e-harness.md) | 160 | 42–76 pd | v0.4.0；三 provider 适配器、变化只触发评估、对话式 TUI、M6.6 可复现运行基线、M6.7 分身归档与只读界面、M6.8 测试分层基线、M6.9 e2e 执行面 |
 | M7 | [受控投影、撤销审计、TUI Agent、Skill 沉淀、运行指标与网页工具](m7-projection.md) | — | 39.5–64.5 pd | v0.5.0；写路径启停、整批撤销、审计、TUI Agent 主轴与三 Tab、skill 沉淀闭环、实时运行指标、本地优先网页搜索与正文抓取、M7.8 TUI 渲染底座重构 |
-| M8 | [渠道补齐与 MCP 协议支持](m8-channels.md) + [M8.3 MCP](m8-mcp.md) + [M8.4 命令执行](m8-command.md) + [M8.5 进程视图](m8-processes.md) + [M8.6 对话层命令](m8-commandset.md) + [M8.7 扫码建 Bot](m8-onboarding.md) | — | 74–120 pd | v0.6.0；企微回调/AIBot 长连接 + 飞书 WS + Slack Socket Mode 多账号收发 + email IDLE 健壮性 + MCP Client/Server 双向互通 + 本地命令执行 + 进程视图（M8.5）+ 对话层斜杠命令集（M8.6）+ 渠道扫码建 Bot（M8.7：飞书设备授权、企微智能机器人） |
+| M8 | [渠道补齐与 MCP 协议支持](m8-channels.md) + [M8.3 MCP](m8-mcp.md) + [M8.4 命令执行](m8-command.md) + [M8.5 进程视图](m8-processes.md) + [M8.6 对话层命令](m8-commandset.md) + [M8.7 扫码建 Bot](m8-onboarding.md) + [M8.8 账号写命令族](m8-accounts-admin.md) | — | 82–134 pd | v0.6.0；企微回调/AIBot 长连接 + 飞书 WS + Slack Socket Mode 多账号收发 + email IDLE 健壮性 + MCP Client/Server 双向互通 + 本地命令执行 + 进程视图（M8.5）+ 对话层斜杠命令集（M8.6）+ 渠道扫码建 Bot（M8.7：飞书设备授权、企微智能机器人）+ 账号写命令族（M8.8：accounts.* 七命令、配置生命周期、credential_refs vault） |
 | M9 | [本机 Web Agent 管理台](m9-web-console.md) + [M9.2 编排写命令](m9-orchestration-write.md) + [M9.3 能力面管理视图](m9-capability-view.md) + [M9.4 Provider 管理面](m9-provider-admin.md) + [M9.5 Models 管理面](m9-models.md) + [M9.6 工作流执行 Agent](m9-workflow-agent.md) + [M9.7 插件管理面](m9-plugins.md) | — | 68.5–101 pd（34 包） | v0.7.0；共享命令服务 + `/api/v1/` 接线 + 同源静态面板 + avatar 展示元数据（#659 并入）+ 编排写命令 workflows.* 与 runs.cancel/replay（#693）+ 能力面只读视图 tools.list 与管理面 skills.list/view（#697，写入不排）+ providers.* 六命令与密钥轮换（#695）+ 模型枚举与抓取 models.list/refresh（#696）+ workflow 执行 Agent 字段与四触发路径派生（#689，M9.6）+ 插件九命令与 capability 差集确认（#694，M9.7） |
 | M10 | [无人值守任务自动恢复](m10-unattended-recovery.md) | — | 16–24 pd（7 包） | v0.8.0；结构化错误、持久恢复、安全动作重试、等待用户、幂等写与对账、受控重计划、故障注入门禁（#827） |
 | M4x | [插件与平台演进（并行轨）](m4x-platform.md) | — | 按卡估算 | 平台能力扩展；交互式初始化 #145 已细化 |
 
-合计**待整体重排**（M0–M10 全程序；逐期区间见上表，M9 为 34 个实现包 68.5–101 pd，M10 为 7 个实现包 16–24 pd。M5 含 M5.0-WP3 路径包 1–2 pd，M6 含 M6.5 TUI、M6.6 基准、M6.8 测试分层与 M6.9 e2e 执行面，M7 含 M7.3–M7.6 四个子期与 M7.8 TUI 渲染底座重构，M8 含 email 两包、M8.3 MCP、M8.4 命令执行、M8.5 进程视图、M8.6 对话层命令与 M8.7 扫码建 Bot；本行不另造与逐期区间不一致的总数），逐周排期见 [B.2](../schedule/weekly.md)，依赖图见 [B.1](../schedule/dag.md)。
+合计**待整体重排**（M0–M10 全程序；逐期区间见上表，M9 为 34 个实现包 68.5–101 pd，M10 为 7 个实现包 16–24 pd。M5 含 M5.0-WP3 路径包 1–2 pd，M6 含 M6.5 TUI、M6.6 基准、M6.8 测试分层与 M6.9 e2e 执行面，M7 含 M7.3–M7.6 四个子期与 M7.8 TUI 渲染底座重构，M8 含 email 两包、M8.3 MCP、M8.4 命令执行、M8.5 进程视图、M8.6 对话层命令、M8.7 扫码建 Bot 与 M8.8 账号写命令族；本行不另造与逐期区间不一致的总数），逐周排期见 [B.2](../schedule/weekly.md)，依赖图见 [B.1](../schedule/dag.md)。
 
 ## 期与版本的对应
 
@@ -31,6 +31,6 @@
 | M5 | v0.3.0 | #3 v0.3.0（承诺与提醒闭环 + `~/.sebas` 路径约定） |
 | M6 | v0.4.0 | #4 v0.4.0（外部日历只读镜像与重估 + TUI + 运行性能基线） |
 | M7 | v0.5.0 | #5 v0.5.0（受控投影、撤销审计、TUI Agent 视图、Skill 沉淀、运行指标与网页工具） |
-| M8 | v0.6.0 | M8 v0.6.0（渠道补齐 WeCom + Lark + Slack + MCP 协议支持 + 命令执行 + 进程视图 + 对话层命令 + 扫码建 Bot） |
+| M8 | v0.6.0 | M8 v0.6.0（渠道补齐 WeCom + Lark + Slack + MCP 协议支持 + 命令执行 + 进程视图 + 对话层命令 + 扫码建 Bot + 账号写命令族） |
 | M9 | v0.7.0 | `M9 · v0.7.0 本机 Web Agent 管理台与展示元数据`（order 9，track main） |
 | M10 | v0.8.0 | `M10 · v0.8.0 无人值守任务自动恢复`（order 10，track main） |
