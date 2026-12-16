@@ -263,9 +263,10 @@ module Sebas
           params
         end
 
-        # 只对已知整数参数做转换（after_cursor），其余保持字符串，交给服务层校验。
+        # 只对已知整数参数做转换（after_cursor / limit），其余保持字符串，交给
+        # 服务层按同一份校验报错（不在传输层各写一遍错误文案）。
         private def integer_param?(key : String) : Bool
-          key == "after_cursor"
+          key == "after_cursor" || key == "limit"
         end
 
         # ameba:disable Metrics/CyclomaticComplexity — 纯路由表转发，分支即路由本身
