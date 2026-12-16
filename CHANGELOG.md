@@ -7,6 +7,11 @@
 
 ### Added
 
+- **账号写命令族提案定稿并排入 M8.8（#692）**：`docs/design/proposals/accounts-admin-write.md`
+  转 accepted（accounts.* 七命令、共用服务层、`enabled` / 显式待补凭据、`credential_refs`
+  vault 与 source-only 轮换），新增 `docs/design/plan/wbs/m8-accounts-admin.md`（五包
+  8–14 pd，期子卡 #845、工作包 #846–#850，前置 #844）；M8 扩为 44 包 / 82–134 pd，
+  总量 356–565 pd / 207 包 (#851)
 - **无人值守任务自动恢复提案定稿并排入 M10（#827）**：新增结构化错误、持久恢复、
   Attempt 谱系、安全动作重试、等待用户、结果对账与受控重计划契约；M10 七包 #829–#835
   共 16–24 pd，期父卡 #828，v0.8.0 发版须通过故障矩阵与 m10-gate (#836)
