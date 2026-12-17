@@ -10,6 +10,8 @@ require "./plugins_view"
 require "./plugins_writer"
 require "./providers_view"
 require "./providers_writer"
+require "./accounts"
+require "./accounts_pipeline"
 require "./models_view"
 require "../ipc/metrics_registry"
 require "../../agents/agent_admin"
@@ -40,6 +42,7 @@ module Sebas
           plugins.validate
           plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback plugins.uninstall
           models.list models.refresh
+          accounts.create accounts.update accounts.delete accounts.enable accounts.disable accounts.rotate-credential
         ]
 
         # 命令表：缺省可见性判定与「未知命令」同源，避免两个传输对同一命令
@@ -61,6 +64,9 @@ module Sebas
           plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback plugins.uninstall
           workflows.create workflows.update workflows.delete workflows.enable
           runs.cancel runs.replay
+          accounts.list accounts.status
+          accounts.create accounts.update accounts.delete accounts.enable accounts.disable accounts.rotate-credential
+          channels.probe
         ]
 
         getter store : ::Sebas::Platform::Store::Store
@@ -108,6 +114,10 @@ module Sebas
         # providers.create / update / delete 写管线（M9.4-WP2 #721）：网关注入
         # （config 路径 + 热重载 + vault 清理）。
         setter providers_writer : ::Sebas::Admin::Service::ProvidersWriter?
+        # accounts 域七命令（M8.8-WP1 #846）：网关注入（config 路径 + 热重载 +
+        # registry/supervisor 双键摘除 + vault + 重建回调）。status 实现归
+        # M8.8-WP2 #847，未注入实现前命令存在但回 501。
+        setter accounts_service : ::Sebas::Admin::Service::AccountsService?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
                        @metrics : ::Sebas::Admin::IPC::MetricsRegistry = ::Sebas::Admin::IPC::MetricsRegistry.new)
@@ -135,35 +145,69 @@ module Sebas
           when "approvals.deny"    then approvals_decide("approvals.deny", params)
           when "tui.input", "tui.submissions.get", "sessions.ensure"
             tui_dispatch(command, params)
-          when "fork", "join"         then fork_join(command, params)
-          when "llm.metrics.snapshot" then metrics_snapshot(params)
-          when "workflows.list"       then workflows_list
-          when "workflows.create"     then workflows_write("workflows.create", params)
-          when "workflows.update"     then workflows_write("workflows.update", params)
-          when "workflows.delete"     then workflows_write("workflows.delete", params)
-          when "workflows.enable"     then workflows_write("workflows.enable", params)
-          when "runs.cancel"          then runs_cancel(params)
-          when "runs.replay"          then runs_replay(params)
-          when "tools.list"           then tools_list(params)
-          when "skills.list"          then skills_list(params)
-          when "skills.view"          then skills_view_read(params)
-          when "providers.list"       then providers_list(params)
-          when "providers.get"        then providers_get(params)
-          when "models.list"          then models_list(params)
-          when "models.refresh"       then models_refresh(params)
-          when "providers.create"     then providers_write("providers.create", params)
-          when "providers.update"     then providers_write("providers.update", params)
-          when "providers.delete"     then providers_write("providers.delete", params)
-          when "providers.rotate-key" then providers_rotate(params)
-          when "plugins.list"         then plugins_list(params)
-          when "plugins.get"          then plugins_get(params)
-          when "plugins.validate"     then plugins_validate(params)
-          when "plugins.install"      then plugins_write("plugins.install", params)
-          when "plugins.enable"       then plugins_write("plugins.enable", params)
-          when "plugins.disable"      then plugins_write("plugins.disable", params)
-          when "plugins.activate"     then plugins_write("plugins.activate", params)
-          when "plugins.rollback"     then plugins_write("plugins.rollback", params)
-          when "plugins.uninstall"    then plugins_write("plugins.uninstall", params)
+          when "fork", "join"               then fork_join(command, params)
+          when "llm.metrics.snapshot"       then metrics_snapshot(params)
+          when "workflows.list"             then workflows_list
+          when "workflows.create"           then workflows_write("workflows.create", params)
+          when "workflows.update"           then workflows_write("workflows.update", params)
+          when "workflows.delete"           then workflows_write("workflows.delete", params)
+          when "workflows.enable"           then workflows_write("workflows.enable", params)
+          when "runs.cancel"                then runs_cancel(params)
+          when "runs.replay"                then runs_replay(params)
+          when "tools.list"                 then tools_list(params)
+          when "skills.list"                then skills_list(params)
+          when "skills.view"                then skills_view_read(params)
+          when "providers.list"             then providers_list(params)
+          when "providers.get"              then providers_get(params)
+          when "models.list"                then models_list(params)
+          when "models.refresh"             then models_refresh(params)
+          when "providers.create"           then providers_write("providers.create", params)
+          when "providers.update"           then providers_write("providers.update", params)
+          when "providers.delete"           then providers_write("providers.delete", params)
+          when "providers.rotate-key"       then providers_rotate(params)
+          when "plugins.list"               then plugins_list(params)
+          when "plugins.get"                then plugins_get(params)
+          when "plugins.validate"           then plugins_validate(params)
+          when "plugins.install"            then plugins_write("plugins.install", params)
+          when "plugins.enable"             then plugins_write("plugins.enable", params)
+          when "plugins.disable"            then plugins_write("plugins.disable", params)
+          when "plugins.activate"           then plugins_write("plugins.activate", params)
+          when "plugins.rollback"           then plugins_write("plugins.rollback", params)
+          when "plugins.uninstall"          then plugins_write("plugins.uninstall", params)
+          when "accounts.list"              then accounts_dispatch("accounts.list", params)
+          when "accounts.status"            then accounts_status(params)
+          when "accounts.create"            then accounts_dispatch("accounts.create", params)
+          when "accounts.update"            then accounts_dispatch("accounts.update", params)
+          when "accounts.delete"            then accounts_dispatch("accounts.delete", params)
+          when "accounts.enable"            then accounts_dispatch("accounts.enable", params)
+          when "accounts.disable"           then accounts_dispatch("accounts.disable", params)
+          when "accounts.rotate-credential" then accounts_dispatch("accounts.rotate-credential", params)
+          when "channels.probe"             then accounts_dispatch("channels.probe", params)
+          end
+        end
+
+        # ---- accounts ----
+
+        # 运行期状态内省（契约 §4.1）：实现归 M8.8-WP2 #847（TokenProvider/
+        # limiter 快照/事件环）。先注册占位，未装配即 501，不用空对象冒充。
+        private def accounts_status(params : Hash(String, JSON::Any)) : Result
+          Result.unavailable("accounts.status not wired (M8.8-WP2 #847)")
+        end
+
+        private def accounts_dispatch(command : String, params : Hash(String, JSON::Any)) : Result
+          service = @accounts_service
+          return Result.unavailable("accounts commands not wired") if service.nil?
+          case command
+          when "accounts.list"              then service.list
+          when "channels.probe"             then service.probe
+          when "accounts.create"            then service.create(JSON::Any.new(params))
+          when "accounts.update"            then service.update(JSON::Any.new(params))
+          when "accounts.delete"            then service.delete(JSON::Any.new(params))
+          when "accounts.enable"            then service.enable(JSON::Any.new(params))
+          when "accounts.disable"           then service.disable(JSON::Any.new(params))
+          when "accounts.rotate-credential" then service.rotate(JSON::Any.new(params))
+          else
+            Result.invalid("unknown accounts command: #{command}")
           end
         end
 
