@@ -12,7 +12,8 @@ require "./plugins_writer"
 require "./providers_view"
 require "./providers_writer"
 require "./bindings_writer"
-require "./accounts_writer"
+require "./accounts"
+require "./accounts_pipeline"
 require "./models_view"
 require "../ipc/metrics_registry"
 require "../../agents/agent_admin"
@@ -35,7 +36,8 @@ module Sebas
   module Admin
     module Service
       class Commands
-        # 匿名可调白名单：仅连接探针。其余已注册命令一律要 token。
+        # 匿名可调白名单：仅连接探针。其余已注册命令一律要 token
+        # （2026-12-16 Maintainer 收紧裁决；accounts 读命令亦不匿名）。
         ANONYMOUS_READ = %w[
           sessions.list
         ]
@@ -60,7 +62,9 @@ module Sebas
           plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback plugins.uninstall
           workflows.create workflows.update workflows.delete workflows.enable
           runs.cancel runs.replay
-          accounts.create
+          accounts.list accounts.status accounts.get
+          accounts.create accounts.update accounts.delete accounts.enable accounts.disable accounts.rotate-credential
+          channels.probe
         ]
 
         getter store : ::Sebas::Platform::Store::Store
@@ -111,9 +115,10 @@ module Sebas
         # bindings.list / create / remove（M9.5 扩展：概览画布连线落盘）：网关注入
         # （与 providers writer 同一份 reload 通道；绑定规则热换无需重启）。
         setter bindings_writer : ::Sebas::Admin::Service::BindingsWriter?
-        # accounts.create（渠道账号创建写管线，本期仅 email）：网关注入
-        # （同一份 reload 通道 + vault；新增账号随 reload 差量热启动）。
-        setter accounts_writer : ::Sebas::Admin::Service::AccountsWriter?
+        # accounts 域七命令（M8.8-WP1 #846）：网关注入（config 路径 + 热重载 +
+        # registry/supervisor 双键摘除 + vault + 重建回调）。status 实现归
+        # M8.8-WP2 #847，未注入实现前命令存在但回 501。
+        setter accounts_service : ::Sebas::Admin::Service::AccountsService?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
                        @metrics : ::Sebas::Admin::IPC::MetricsRegistry = ::Sebas::Admin::IPC::MetricsRegistry.new)
@@ -141,42 +146,51 @@ module Sebas
           when "approvals.deny"    then approvals_decide("approvals.deny", params)
           when "tui.input", "tui.submissions.get", "sessions.ensure"
             tui_dispatch(command, params)
-          when "fork", "join"         then fork_join(command, params)
-          when "llm.metrics.snapshot" then metrics_snapshot(params)
-          when "workflows.list"       then workflows_list
-          when "workflows.create"     then workflows_write("workflows.create", params)
-          when "workflows.update"     then workflows_write("workflows.update", params)
-          when "workflows.delete"     then workflows_write("workflows.delete", params)
-          when "workflows.enable"     then workflows_write("workflows.enable", params)
-          when "runs.cancel"          then runs_cancel(params)
-          when "runs.replay"          then runs_replay(params)
-          when "tools.list"           then tools_list(params)
-          when "skills.list"          then skills_list(params)
-          when "skills.view"          then skills_view_read(params)
-          when "providers.list"       then providers_list(params)
-          when "providers.get"        then providers_get(params)
-          when "models.list"          then models_list(params)
-          when "models.refresh"       then models_refresh(params)
-          when "models.add"           then models_write("models.add", params)
-          when "models.remove"        then models_write("models.remove", params)
-          when "models.enable"        then models_write("models.enable", params)
-          when "bindings.list"        then bindings_list
-          when "bindings.create"      then bindings_write("bindings.create", params)
-          when "bindings.remove"      then bindings_write("bindings.remove", params)
-          when "accounts.create"      then accounts_write(params)
-          when "providers.create"     then providers_write("providers.create", params)
-          when "providers.update"     then providers_write("providers.update", params)
-          when "providers.delete"     then providers_write("providers.delete", params)
-          when "providers.rotate-key" then providers_rotate(params)
-          when "plugins.list"         then plugins_list(params)
-          when "plugins.get"          then plugins_get(params)
-          when "plugins.validate"     then plugins_validate(params)
-          when "plugins.install"      then plugins_write("plugins.install", params)
-          when "plugins.enable"       then plugins_write("plugins.enable", params)
-          when "plugins.disable"      then plugins_write("plugins.disable", params)
-          when "plugins.activate"     then plugins_write("plugins.activate", params)
-          when "plugins.rollback"     then plugins_write("plugins.rollback", params)
-          when "plugins.uninstall"    then plugins_write("plugins.uninstall", params)
+          when "fork"                       then fork_join(command, params)
+          when "join"                       then fork_join(command, params)
+          when "llm.metrics.snapshot"       then metrics_snapshot(params)
+          when "workflows.list"             then workflows_list
+          when "workflows.create"           then workflows_write("workflows.create", params)
+          when "workflows.update"           then workflows_write("workflows.update", params)
+          when "workflows.delete"           then workflows_write("workflows.delete", params)
+          when "workflows.enable"           then workflows_write("workflows.enable", params)
+          when "runs.cancel"                then runs_cancel(params)
+          when "runs.replay"                then runs_replay(params)
+          when "tools.list"                 then tools_list(params)
+          when "skills.list"                then skills_list(params)
+          when "skills.view"                then skills_view_read(params)
+          when "providers.list"             then providers_list(params)
+          when "providers.get"              then providers_get(params)
+          when "models.list"                then models_list(params)
+          when "models.refresh"             then models_refresh(params)
+          when "providers.create"           then providers_write("providers.create", params)
+          when "providers.update"           then providers_write("providers.update", params)
+          when "providers.delete"           then providers_write("providers.delete", params)
+          when "providers.rotate-key"       then providers_rotate(params)
+          when "plugins.list"               then plugins_list(params)
+          when "plugins.get"                then plugins_get(params)
+          when "plugins.validate"           then plugins_validate(params)
+          when "plugins.install"            then plugins_write("plugins.install", params)
+          when "plugins.enable"             then plugins_write("plugins.enable", params)
+          when "plugins.disable"            then plugins_write("plugins.disable", params)
+          when "plugins.activate"           then plugins_write("plugins.activate", params)
+          when "plugins.rollback"           then plugins_write("plugins.rollback", params)
+          when "plugins.uninstall"          then plugins_write("plugins.uninstall", params)
+          when "accounts.list"              then service.list
+          when "accounts.status"            then accounts_status(params)
+          when "accounts.create"            then accounts_dispatch("accounts.create", params)
+          when "accounts.update"            then service.update(JSON::Any.new(params))
+          when "accounts.delete"            then service.delete(JSON::Any.new(params))
+          when "accounts.enable"            then service.enable(JSON::Any.new(params))
+          when "accounts.disable"           then service.disable(JSON::Any.new(params))
+          when "accounts.rotate-credential" then service.rotate(JSON::Any.new(params))
+          when "channels.probe"             then service.probe
+          when "models.add"                 then models_write("models.add", params)
+          when "models.remove"              then models_write("models.remove", params)
+          when "models.enable"              then models_write("models.enable", params)
+          when "bindings.list"              then bindings_list
+          when "bindings.create"            then bindings_write("bindings.create", params)
+          when "bindings.remove"            then bindings_write("bindings.remove", params)
           end
         end
 
@@ -242,14 +256,6 @@ module Sebas
           else
             Result.invalid("unknown bindings command: #{command}")
           end
-        end
-
-        # accounts.create（渠道账号创建写管线）：writer 未装配（无热重载上下文）
-        # 时 501，不静默失败。
-        private def accounts_write(params : Hash(String, JSON::Any)) : Result
-          writer = @accounts_writer
-          return Result.unavailable("accounts write commands not wired") if writer.nil?
-          writer.create(JSON::Any.new(params))
         end
 
         # ---- models（手动条目管理） ----

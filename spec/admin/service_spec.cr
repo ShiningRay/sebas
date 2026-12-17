@@ -147,6 +147,31 @@ module Sebas
       end
     end
 
+    it "accounts 域双传输同形：读匿名、写需 token、未装配 501（M8.8-WP1 #846）" do
+      with_dual_transports do |ipc, http, _store, _dir|
+        # 读命令匿名：未装配实现时两侧都回 501（不是 401，也不是空态）
+        anon_http = http_json(http, "GET", "/api/v1/accounts.list")
+        anon_http.status_code.should eq(501)
+        ipc_result = ipc.commands.call("accounts.list", {} of String => JSON::Any)
+        raise "nil ipc result" if ipc_result.nil?
+        ipc_result.status.should eq(501)
+        ipc_result.error.should eq(JSON.parse(anon_http.body)["error"].as_s)
+
+        # status 已注册但未装配（M8.8-WP2 #847），同样 501 且双传输同文案
+        status_http = http_json(http, "GET", "/api/v1/accounts.status", %({"channel":"email","account_id":"a"}), "tok-svc")
+        status_http.status_code.should eq(501)
+        ipc_status = ipc.commands.call("accounts.status", ::JSON.parse(%({"channel":"email","account_id":"a"})).as_h)
+        raise "nil ipc status result" if ipc_status.nil?
+        ipc_status.error.should eq(JSON.parse(status_http.body)["error"].as_s)
+
+        # 写命令无 token：HTTP 401（CWE-306 闸）；认证口径单源在 AUTH_REQUIRED
+        unauth = http_json(http, "POST", "/api/v1/accounts.create", %({"channel":"email","account_id":"x"}))
+        unauth.status_code.should eq(401)
+        ::Sebas::Admin::Service::Commands.auth_required?("accounts.create").should be_true
+        ::Sebas::Admin::Service::Commands.auth_required?("accounts.rotate-credential").should be_true
+      end
+    end
+
     it "rejects a non-integer after_cursor identically on both transports" do
       with_dual_transports do |ipc, http, store, _dir|
         store.append_transcript("agent:main:acc1:email:p1", "user", "hello")

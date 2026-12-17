@@ -439,6 +439,21 @@ module Sebas
           !raw.nil? && !raw.strip.empty?
         end
 
+        # 必填凭据组校验（M8.8-WP1 #846）：组内名字任选其一即齐备，判定单源在
+        # AccountBase#required_credential_groups（gateway 装配 skip 与 enable 校验
+        # 共用同一份）。allow_missing_credentials 的显式账号跳过本检查（Q4，
+        # accounts-admin-write.md §4.2）——结构校验（platform/callback_path 等）
+        # 不在本方法，不受该字段豁免。
+        private def validate_required_credentials(account : ::Sebas::Platform::Config::AccountBase,
+                                                  credentials : Hash(String, String), tag : String,
+                                                  errors : Array(String), suffix : String = "") : Nil
+          return if account.allow_missing_credentials?
+          account.required_credential_groups.each do |group|
+            next if group.any? { |name| credential?(credentials, account.credential_refs, name) }
+            errors << "#{tag}.credentials.#{group.join(" or ")} is required#{suffix}"
+          end
+        end
+
         private def validate_email_account(account : EmailAccount, tag : String, errors : Array(String)) : Nil
           if account.receive == "gmail-api"
             # 该路线零实现（§5.4）：放行只会让配置者以为已切换成功，故直接拒载。
@@ -448,8 +463,7 @@ module Sebas
           end
           if account.receive == "imap-idle"
             errors << "#{tag}.platform (IMAP host) is required for imap-idle" if account.platform.nil? || account.platform.try(&.strip.empty?)
-            errors << "#{tag}.credentials.user is required for imap-idle" unless credential?(account.credentials, account.credential_refs, "user")
-            errors << "#{tag}.credentials.password is required for imap-idle" unless credential?(account.credentials, account.credential_refs, "password")
+            validate_required_credentials(account, account.credentials, tag, errors, " for imap-idle")
           end
           if smtp = account.smtp
             errors << "#{tag}.smtp.tls must be implicit, starttls or none (got '#{smtp.tls}')" unless {"implicit", "starttls", "none"}.includes?(smtp.tls)
@@ -461,19 +475,13 @@ module Sebas
           errors << "#{tag}.mode must be aibot-longconn or app-callback (got '#{account.mode}')" unless {"aibot-longconn", "app-callback"}.includes?(account.mode)
           if account.mode == "aibot-longconn"
             # M8.7-WP3 #822：扫码新写路径落 bot_id；只写 corpid 的旧配置零改动兼容，
-            # 两者皆缺才报错。
-            unless credential?(account.credentials, account.credential_refs, "bot_id") ||
-                   credential?(account.credentials, account.credential_refs, "corpid")
-              errors << "#{tag}.credentials.bot_id or corpid is required"
-            end
-            errors << "#{tag}.credentials.aibot_secret is required" unless credential?(account.credentials, account.credential_refs, "aibot_secret")
+            # 组内二选一皆缺才报错。
+            validate_required_credentials(account, account.credentials, tag, errors)
           else
             errors << "#{tag}.callback_path is required for app-callback" if account.callback_path.nil?
             # agentid 出站必填；secret 供 gettoken 换 access_token（M8.1-WP2 #232
             # 接线后 send 才真正可用，缺 secret 在装配期 fail-loud 而非运行期静默）。
-            {"corpid", "agentid", "token", "aes_key", "secret"}.each do |key|
-              errors << "#{tag}.credentials.#{key} is required for app-callback" unless credential?(account.credentials, account.credential_refs, key)
-            end
+            validate_required_credentials(account, account.credentials, tag, errors, " for app-callback")
           end
           errors << "#{tag}.api_base_url must not be empty when set" if account.api_base_url.try(&.strip.empty?)
         end
@@ -481,8 +489,7 @@ module Sebas
         private def validate_lark_account(account : LarkAccount, tag : String, errors : Array(String)) : Nil
           errors << "#{tag}.platform must not be empty (feishu.cn or larksuite.com)" if account.platform.strip.empty?
           errors << "#{tag}.receive must be ws-longconn or webhook (got '#{account.receive}')" unless {"ws-longconn", "webhook"}.includes?(account.receive)
-          errors << "#{tag}.credentials.app_id is required" unless credential?(account.credentials, account.credential_refs, "app_id")
-          errors << "#{tag}.credentials.app_secret is required" unless credential?(account.credentials, account.credential_refs, "app_secret")
+          validate_required_credentials(account, account.credentials, tag, errors)
         end
 
         private def validate_telegram_account(account : TelegramAccount, tag : String, errors : Array(String)) : Nil
@@ -496,9 +503,7 @@ module Sebas
         # 都必须可从 credentials 明文字典或 credential_refs 取得（引用能否取到值
         # 由 gateway 装配时 fail-closed 检查）；不接受单 token 字段。
         private def validate_slack_account(account : SlackAccount, tag : String, errors : Array(String)) : Nil
-          {"app_token", "bot_token"}.each do |key|
-            errors << "#{tag}.credentials.#{key} is required" unless credential?(account.credentials, account.credential_refs, key)
-          end
+          validate_required_credentials(account, account.credentials, tag, errors)
         end
 
         # TUI 本地渠道（M6.5-WP4 #267）：无凭据、无网络，除通用 id 校验外没有

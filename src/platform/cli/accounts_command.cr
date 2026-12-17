@@ -24,8 +24,11 @@ module Sebas
           when "probe"             then run_request(data_dir, "channels.probe", {} of String => ::JSON::Any)
           when "disable", "enable" then run_toggle(data_dir, sub, args[1]?)
           when "rotate-credential" then run_rotate(data_dir, args[1]?, args[2]?, args[3]?)
+          when "create"            then run_fields(data_dir, "accounts.create", args[1]?, args.skip(2))
+          when "update"            then run_fields(data_dir, "accounts.update", args[1]?, args.skip(2))
+          when "delete"            then run_delete(data_dir, args[1]?)
           else
-            STDERR.puts "usage: sebas accounts <list|probe|disable|enable|rotate-credential> ..."
+            STDERR.puts "usage: sebas accounts <list|probe|create|update|delete|enable|disable|rotate-credential> ..."
             1
           end
         end
@@ -122,6 +125,35 @@ module Sebas
             "secret"     => ::JSON::Any.new(secret),
           }
           run_request(data_dir, "accounts.rotate-credential", payload)
+        end
+
+        # create / update：`<channel>/<account> key=value ...`；值一律按字符串
+        # 传（端口等整数字段走 HTTP 或后续 JSON 支持），凭据字段服务层拒绝。
+        private def self.run_fields(data_dir : Path, command : String, target : String?,
+                                    pairs : Array(String)) : Int32
+          pair = split_target(target)
+          usage = "accounts #{command.sub("accounts.", "")} <channel>/<account> [key=value ...]"
+          return usage_error(usage) unless pair
+          payload = {
+            "channel"    => ::JSON::Any.new(pair[0]),
+            "account_id" => ::JSON::Any.new(pair[1]),
+          } of String => ::JSON::Any
+          pairs.each do |pair_text|
+            key, value = pair_text.split('=', 2)
+            return usage_error("#{usage} (bad pair '#{pair_text}')") if key.nil? || key.empty? || value.nil?
+            payload[key] = ::JSON::Any.new(value)
+          end
+          run_request(data_dir, command, payload)
+        end
+
+        private def self.run_delete(data_dir : Path, target : String?) : Int32
+          pair = split_target(target)
+          return usage_error("accounts delete <channel>/<account>") unless pair
+          payload = {
+            "channel"    => ::JSON::Any.new(pair[0]),
+            "account_id" => ::JSON::Any.new(pair[1]),
+          }
+          run_request(data_dir, "accounts.delete", payload)
         end
 
         private def self.run_request(data_dir : Path, command : String,

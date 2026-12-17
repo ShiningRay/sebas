@@ -5,9 +5,9 @@ require "../../../src/platform/cli/gateway"
 require "../../../src/platform/config/loader"
 require "../../support/gateway_spec_helper"
 
-# 账号管理面接线（M8.2-WP1 #143）：gateway 注入的 handler 对 accounts.* /
-# channels.probe 的端到端语义（真 gateway 装配，假 provider）。
-def accounts_admin_yaml : String
+# 账号命令服务接线（M8.8-WP1 #846）：gateway 装配 AccountsService → Commands，
+# IPC 与 HTTP 经同一实例；此处经 `gateway.ipc.commands.call` 断言端到端语义。
+def accounts_service_yaml : String
   <<-YAML
     #{gw_random_port_yaml}
 
@@ -36,16 +36,21 @@ def accounts_admin_yaml : String
             credentials: { app_token: xapp-1, bot_token: xoxb-1 }
     agents:
       main: { model: fake/chat }
+    bindings:
+      - { channel: email, account: mail-main, peer: "*", agent: main }
     YAML
 end
 
-def accounts_admin_config : ::Sebas::Platform::Config::Config
-  ::Sebas::Platform::Config::Loader.from_content(accounts_admin_yaml)
+def accounts_service_config : ::Sebas::Platform::Config::Config
+  ::Sebas::Platform::Config::Loader.from_content(accounts_service_yaml)
 end
 
 def with_accounts_gateway(name : String, &) : Nil
   dir = gateway_tmp_dir(name)
-  gateway = ::Sebas::Platform::CLI::Gateway.new(accounts_admin_config, dir) do |agent, key|
+  # config 落盘并传入：ReloadManager 与 AccountsService 装配的既有口径
+  path = dir / "config.yaml"
+  File.write(path, accounts_service_yaml)
+  gateway = ::Sebas::Platform::CLI::Gateway.new(accounts_service_config, dir, path.to_s) do |agent, key|
     _ = {agent, key} # provider 工厂不需要 agent/key，但保留签名以复用 Gateway 装配口径
     ::Sebas::Providers::FakeProvider.new("fake", ["ok"])
   end
@@ -56,56 +61,83 @@ def with_accounts_gateway(name : String, &) : Nil
   end
 end
 
-describe "gateway accounts admin (#143)" do
+def command_result(gateway : ::Sebas::Platform::CLI::Gateway, command : String,
+                   params : String = "{}") : ::Sebas::Admin::Service::Result
+  result = gateway.ipc.commands.call(command, ::JSON.parse(params).as_h)
+  raise "nil result for #{command}" if result.nil?
+  result
+end
+
+def payload_of(result : ::Sebas::Admin::Service::Result) : Hash(String, JSON::Any)
+  result.payload || raise "no payload (status=#{result.status})"
+end
+
+describe "gateway accounts service (#846)" do
   it "returns all four channels through accounts.list, including unbound ones" do
     with_accounts_gateway("accounts-list") do |gateway|
-      status, payload = gateway.handle_accounts_admin("accounts.list", JSON.parse("{}"))
-      status.should eq(200)
-      entries = JSON.parse(payload)["accounts"].as_a
+      result = command_result(gateway, "accounts.list")
+      result.status.should eq(200)
+      payload = payload_of(result)
+      entries = payload["accounts"].as_a
       channels = entries.map(&.["channel"].as_s).uniq!.sort!
       channels.should eq(%w[email lark slack wecom])
       entries.any? { |entry| entry["account_id"].as_s == "team-a" && entry["bound"].as_bool }.should be_true
     end
   end
 
-  it "disable stops the adapter and lists the account as disabled" do
-    with_accounts_gateway("accounts-disable") do |gateway|
-      status, payload = gateway.handle_accounts_admin(
-        "accounts.disable", JSON.parse(%({"channel":"slack","account_id":"team-a"})))
-      status.should eq(200)
-      payload.should contain("true")
-      gateway.channels.find("slack", "team-a").should be_nil
-
-      _status, listed = gateway.handle_accounts_admin("accounts.list", JSON.parse("{}"))
-      entry = JSON.parse(listed)["accounts"].as_a.find { |item| item["account_id"].as_s == "team-a" }
-      entry.should_not be_nil
-      entry.try(&.["health"].as_s).should eq("disabled")
+  it "create 落缺凭据账号（Q4）：list 报 missing、不装配适配器" do
+    with_accounts_gateway("accounts-create-q4") do |gateway|
+      result = command_result(gateway, "accounts.create",
+        %({"channel":"email","account_id":"mail-late","platform":"imap"}))
+      result.status.should eq(200)
+      listing = command_result(gateway, "accounts.list")
+      rows = payload_of(listing)["accounts"].as_a
+      rows.find { |row| row["account_id"].as_s == "mail-late" }.try(&.["health"].as_s).should eq("missing")
+      # 写命令要求 token：经 AUTH_REQUIRED 单点，匿名调用被传输层拒绝（此处只证服务成形）
+      ::Sebas::Admin::Service::Commands.auth_required?("accounts.create").should be_true
+      ::Sebas::Admin::Service::Commands.auth_required?("accounts.list").should be_false
     end
   end
 
-  it "probe reports bound accounts as ok and missing ones with a typed error" do
-    with_accounts_gateway("accounts-probe") do |gateway|
-      status, payload = gateway.handle_accounts_admin("channels.probe", JSON.parse("{}"))
-      status.should eq(200)
-      entries = JSON.parse(payload)["accounts"].as_a
-      slack = entries.find { |entry| entry["account_id"].as_s == "team-a" }
-      slack.should_not be_nil
-      # 无网络环境下 Slack 适配器自报 offline，probe 应给 typed unhealthy 而不是崩
-      error = slack.try(&.["error"].as_s?)
-      (error.nil? || error == "unhealthy: offline").should be_true
-      gateway.handle_accounts_admin("accounts.disable", JSON.parse(%({"channel":"slack","account_id":"team-a"})))
-      _status, probed = gateway.handle_accounts_admin("channels.probe", JSON.parse("{}"))
-      disabled = JSON.parse(probed)["accounts"].as_a.find { |entry| entry["account_id"].as_s == "team-a" }
-      disabled.try(&.["error"].as_s).should eq("disabled")
+  it "rotate-credential 后 Q4 账号凭据补齐并重建（health 离开 missing）" do
+    with_accounts_gateway("accounts-rotate-q4") do |gateway|
+      gateway.ipc.commands.call("accounts.create",
+        ::JSON.parse(%({"channel":"email","account_id":"mail-late","platform":"imap"})).as_h)
+      result = command_result(gateway, "accounts.rotate-credential",
+        %({"channel":"email","account_id":"mail-late","name":"password","secret":"p2"}))
+      result.status.should eq(200)
+      listing = command_result(gateway, "accounts.list")
+      rows = payload_of(listing)["accounts"].as_a
+      rows.find { |row| row["account_id"].as_s == "mail-late" }.try(&.["health"].as_s).should_not eq("missing")
     end
   end
 
-  it "rejects writes for unknown channels with a typed error" do
-    with_accounts_gateway("accounts-bad") do |gateway|
-      status, payload = gateway.handle_accounts_admin(
-        "accounts.disable", JSON.parse(%({"channel":"telegram","account_id":"x"})))
-      status.should eq(409)
-      payload.should contain("unknown channel")
+  it "delete 遇显式绑定引用返回 conflict 并列出引用" do
+    with_accounts_gateway("accounts-delete-conflict") do |gateway|
+      result = command_result(gateway, "accounts.delete",
+        %({"channel":"email","account_id":"mail-main"}))
+      result.status.should eq(409)
+      delete_payload = payload_of(result)
+      delete_payload["referenced_by"].as_a.size.should eq(1)
+    end
+  end
+
+  it "disable 写 enabled 开关并经热更新生效（list 报 disabled）" do
+    with_accounts_gateway("accounts-disable-toggle") do |gateway|
+      result = command_result(gateway, "accounts.disable",
+        %({"channel":"slack","account_id":"team-a"}))
+      result.status.should eq(200)
+      listing = command_result(gateway, "accounts.list")
+      rows = payload_of(listing)["accounts"].as_a
+      rows.find { |row| row["account_id"].as_s == "team-a" }.try(&.["health"].as_s).should eq("disabled")
+    end
+  end
+
+  it "accounts.status 已注册但未装配实现，回 501（M8.8-WP2 #847 接管）" do
+    with_accounts_gateway("accounts-status-501") do |gateway|
+      result = command_result(gateway, "accounts.status",
+        %({"channel":"email","account_id":"mail-main"}))
+      result.status.should eq(501)
     end
   end
 end

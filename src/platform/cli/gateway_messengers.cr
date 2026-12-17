@@ -37,11 +37,12 @@ module Sebas
         end
 
         # spawn_adapters 与 apply_config 共用的入口：按渠道分发，形态不支持的
-        # 账号记显式失败，其余照常绑定。
+        # 账号记显式失败，其余照常绑定。Q4（M8.8-WP1 #846）：凭据不齐的显式
+        # 账号不装配（accounts.create 落盘即此形态）。
         private def spawn_messenger_channels : Nil
-          @config.channels.wecom.try(&.accounts.each { |account| register_wecom_adapter(account) })
-          @config.channels.lark.try(&.accounts.each { |account| register_lark_adapter(account) })
-          @config.channels.slack.try(&.accounts.each { |account| register_slack_adapter(account) })
+          @config.channels.wecom.try(&.accounts.each { |account| register_wecom_adapter(account) if account.credentials_complete? })
+          @config.channels.lark.try(&.accounts.each { |account| register_lark_adapter(account) if account.credentials_complete? })
+          @config.channels.slack.try(&.accounts.each { |account| register_slack_adapter(account) if account.credentials_complete? })
         end
 
         # 热更新：增删=监督体启停；形态或凭据变更重建适配器（适配器持有配置快照，
@@ -61,6 +62,11 @@ module Sebas
           end
           new_accounts.each do |account|
             existing = old_accounts.find(&.id.==(account.id))
+            if !account.credentials_complete?
+              # Q4（M8.8-WP1 #846）：凭据不齐的显式账号不装配；曾在册则摘除
+              detach_channel_account("slack", account.id) if existing
+              next
+            end
             next if existing && slack_same?(existing, account)
             detach_channel_account("slack", account.id) if existing
             register_slack_adapter(account)
@@ -81,6 +87,10 @@ module Sebas
           end
           new_accounts.each do |account|
             existing = old_accounts.find(&.id.==(account.id))
+            if !account.credentials_complete?
+              detach_channel_account("wecom", account.id) if existing
+              next
+            end
             next if existing && wecom_same?(existing, account)
             detach_channel_account("wecom", account.id) if existing
             register_wecom_adapter(account)
@@ -96,6 +106,10 @@ module Sebas
           end
           new_accounts.each do |account|
             existing = old_accounts.find(&.id.==(account.id))
+            if !account.credentials_complete?
+              detach_channel_account("lark", account.id) if existing
+              next
+            end
             next if existing && lark_same?(existing, account)
             detach_channel_account("lark", account.id) if existing
             register_lark_adapter(account)
