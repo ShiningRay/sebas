@@ -76,10 +76,14 @@ module Sebas
           # （CURRENT 由 ReloadManager 恢复）。路由只计算不提交。
           snapshot = snapshot_secrets(new_config)
           begin
+            # 先重开 vault 再迁移与解析（#560/#848）：常驻实例的内存快照不含
+            # 其他写入方刚落盘的条目——setup 另进程写的、accounts.rotate-credential
+            # 同进程经旧实例写的都一样；migrate_secrets 末尾就做 refs 解析，
+            # 不先重开就会拿旧实例判「条目不存在」。
+            reload_vault
             migrate_secrets(new_config)
             # #560：渠道凭据引用在新 root 上重新解析——vault 里轮换过的值于是
             # 在本次重建适配器时生效；缺条目仍 fail-closed（回滚密钥快照后抛）。
-            reload_vault
             resolve_channel_credentials(new_config)
             rebuilt_providers = new_config.agents.map do |name, agent|
               {name, @provider_factory.call(agent, nil)}

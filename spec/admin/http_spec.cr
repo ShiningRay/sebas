@@ -115,6 +115,33 @@ module Sebas
       end
     end
 
+    it "rotate 的 stdin 来源经 HTTP 拒绝（值不进 HTTP body，#848 契约 §4.3）" do
+      server, _channels, bus = started_server("tok-1")
+      begin
+        dir = Path[Dir.tempdir, "sebas-http-rotate-spec", Random::Secure.hex(4)]
+        FileUtils.mkdir_p(dir)
+        store = ::Sebas::Platform::Store::Store.new(dir / "sebas.db")
+        server.commands = ::Sebas::Admin::Service::Commands.new(store, dir)
+        headers = HTTP::Headers{"Authorization" => "Bearer tok-1"}
+        base = "http://127.0.0.1:#{server.port}"
+
+        by_kind = HTTP::Client.post("#{base}/api/v1/accounts.rotate-credential", headers: headers,
+          body: %({"channel":"email","account_id":"a","name":"password","source":{"kind":"stdin"}}))
+        by_kind.status_code.should eq(400)
+        JSON.parse(by_kind.body)["error"].as_s.should contain("local-CLI only")
+
+        by_value = HTTP::Client.post("#{base}/api/v1/accounts.rotate-credential", headers: headers,
+          body: %({"channel":"email","account_id":"a","name":"password","source":{"kind":"file","path":"/x"},"stdin_value":"v"}))
+        by_value.status_code.should eq(400)
+        JSON.parse(by_value.body)["error"].as_s.should contain("local-CLI only")
+      ensure
+        server.close
+        bus.close
+        store.try(&.close)
+        FileUtils.rm_rf(dir) unless dir.nil?
+      end
+    end
+
     it "serves callbacks and API on the same port; 404 without adapter (同端口共存)" do
       server, channels, bus = started_server(nil) # 回调面在 token 模式下仍必须可用
       adapter = CallbackAdapter.new("acc-1")

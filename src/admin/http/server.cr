@@ -262,6 +262,14 @@ module Sebas
             return
           end
           params = command_params(ctx)
+          # accounts.rotate-credential（M8.8-WP3 #848，契约 §4.3）：stdin 来源
+          # 只走本地 CLI 与 IPC 可信通道，值不进 HTTP body——fail-closed，在
+          # 进入服务层前就拒绝。
+          if command == "accounts.rotate-credential" && stdin_source?(params)
+            ctx.response.status_code = 400
+            ctx.response.print(%({"error": "invalid_argument: stdin source is local-CLI only; use file or env over HTTP"}))
+            return
+          end
           result = commands.call(command, params)
           if result.nil?
             ctx.response.status_code = 404
@@ -294,6 +302,12 @@ module Sebas
         # 服务层按同一份校验报错（不在传输层各写一遍错误文案）。
         private def integer_param?(key : String) : Bool
           key == "after_cursor" || key == "limit"
+        end
+
+        # rotate 的 stdin 来源判定：显式 stdin_value 字段，或 source.kind == "stdin"。
+        private def stdin_source?(params : Hash(String, JSON::Any)) : Bool
+          return true if params.has_key?("stdin_value")
+          params["source"]?.try(&.as_h?).try(&.["kind"]?).try(&.as_s?) == "stdin"
         end
 
         # ameba:disable Metrics/CyclomaticComplexity — 纯路由表转发，分支即路由本身

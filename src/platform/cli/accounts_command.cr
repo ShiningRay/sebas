@@ -24,7 +24,7 @@ module Sebas
           when "probe"             then run_request(data_dir, "channels.probe", {} of String => ::JSON::Any)
           when "status"            then run_status(data_dir, args[1]?)
           when "disable", "enable" then run_toggle(data_dir, sub, args[1]?)
-          when "rotate-credential" then run_rotate(data_dir, args[1]?, args[2]?, args[3]?)
+          when "rotate-credential" then run_rotate(data_dir, args.skip(1))
           when "create"            then run_fields(data_dir, "accounts.create", args[1]?, args.skip(2))
           when "update"            then run_fields(data_dir, "accounts.update", args[1]?, args.skip(2))
           when "delete"            then run_delete(data_dir, args[1]?)
@@ -147,18 +147,79 @@ module Sebas
           run_request(data_dir, "accounts.#{sub}", payload)
         end
 
-        private def self.run_rotate(data_dir : Path, target : String?, name : String?, secret : String?) : Int32
-          pair = split_target(target)
-          return usage_error("accounts rotate-credential <channel>/<account> <credential-name> <secret>") unless pair && name
-          secret = secret || STDIN.gets(chomp: true)
-          return usage_error("secret required") if secret.nil? || secret.empty?
+        # rotate-credential（M8.8-WP3 #848，契约 §4.3）：只收来源不收明文——
+        # 位置参数 secret 已随 source-only 移除（v0.6.0 未发布，无兼容分支）。
+        # `--source file:<path>|env:<NAME>` 原样声明给 gateway 就地读取；
+        # `--source stdin` 由 CLI 在本机读 stdin，值经 IPC 可信通道
+        # （stdin_value 字段）交给 gateway，不进参数列表与回执。
+        private def self.run_rotate(data_dir : Path, args : Array(String)) : Int32
+          usage = "accounts rotate-credential <channel>/<account> <name> --source file:<path>|env:<NAME>|stdin"
+          pair = split_target(args[0]?)
+          name = args[1]?
+          return usage_error(usage) unless pair && name
+          spec, parse_error = parse_rotate_source(args.skip(2))
+          return usage_error("#{usage} (#{parse_error})") if parse_error
+          return usage_error(usage) if spec.nil? || spec.empty?
+
           payload = {
             "channel"    => ::JSON::Any.new(pair[0]),
             "account_id" => ::JSON::Any.new(pair[1]),
             "name"       => ::JSON::Any.new(name),
-            "secret"     => ::JSON::Any.new(secret),
-          }
+          } of String => ::JSON::Any
+          failure = apply_rotate_source(payload, spec, usage)
+          return failure if failure
           run_request(data_dir, "accounts.rotate-credential", payload)
+        end
+
+        # 把 --source 声明写进 payload（file/env 原样声明，stdin 本机读值走
+        # stdin_value）；失败返回退出码，成功返回 nil。
+        private def self.apply_rotate_source(payload : Hash(String, ::JSON::Any),
+                                             spec : String, usage : String) : Int32?
+          kind, _, detail = spec.partition(":")
+          case kind
+          when "file"
+            return usage_error("#{usage} (file source needs a path)") if detail.empty?
+            payload["source"] = ::JSON.parse(%({"kind":"file","path":#{detail.to_json}}))
+          when "env"
+            return usage_error("#{usage} (env source needs a name)") if detail.empty?
+            payload["source"] = ::JSON.parse(%({"kind":"env","name":#{detail.to_json}}))
+          when "stdin"
+            value = STDIN.gets(chomp: true)
+            if value.nil? || value.empty?
+              STDERR.puts "error: no value on stdin"
+              return 1
+            end
+            payload["source"] = ::JSON.parse(%({"kind":"stdin"}))
+            payload["stdin_value"] = ::JSON::Any.new(value)
+          else
+            return usage_error("accounts rotate-credential unknown --source '#{spec}' (file:<path>|env:<NAME>|stdin)")
+          end
+          nil
+        end
+
+        # 解析 --source 声明；返回 {spec, error}，error 非空即用法错误文本。
+        # 旧位置参数 secret 一律拒绝：值不进 CLI 参数列表（§4.3）。
+        private def self.parse_rotate_source(rest : Array(String)) : {String?, String?}
+          spec : String? = nil
+          i = 0
+          while i < rest.size
+            arg = rest[i]
+            if arg.starts_with?("--source=")
+              return {nil, "duplicate --source"} unless spec.nil?
+              spec = arg.sub("--source=", "")
+            elsif arg == "--source"
+              return {nil, "missing value after --source"} if i + 1 >= rest.size
+              return {nil, "duplicate --source"} unless spec.nil?
+              i += 1
+              spec = rest[i]
+            elsif arg.starts_with?("-")
+              return {nil, "unknown flag '#{arg}'"}
+            else
+              return {nil, "secrets are not accepted as arguments; use --source"}
+            end
+            i += 1
+          end
+          {spec, nil}
         end
 
         # create / update：`<channel>/<account> key=value ...`；值一律按字符串

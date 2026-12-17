@@ -55,7 +55,7 @@ def with_accounts_gateway(name : String, &) : Nil
     ::Sebas::Providers::FakeProvider.new("fake", ["ok"])
   end
   begin
-    yield gateway
+    yield gateway, path
   ensure
     gateway.shutdown
   end
@@ -74,7 +74,7 @@ end
 
 describe "gateway accounts service (#846)" do
   it "returns all four channels through accounts.list, including unbound ones" do
-    with_accounts_gateway("accounts-list") do |gateway|
+    with_accounts_gateway("accounts-list") do |gateway, _path|
       result = command_result(gateway, "accounts.list")
       result.status.should eq(200)
       payload = payload_of(result)
@@ -86,7 +86,7 @@ describe "gateway accounts service (#846)" do
   end
 
   it "create 落缺凭据账号（Q4）：list 报 missing、不装配适配器" do
-    with_accounts_gateway("accounts-create-q4") do |gateway|
+    with_accounts_gateway("accounts-create-q4") do |gateway, _path|
       result = command_result(gateway, "accounts.create",
         %({"channel":"email","account_id":"mail-late","platform":"imap"}))
       result.status.should eq(200)
@@ -100,13 +100,16 @@ describe "gateway accounts service (#846)" do
     end
   end
 
-  it "rotate-credential 后 Q4 账号凭据补齐并重建（health 离开 missing）" do
-    with_accounts_gateway("accounts-rotate-q4") do |gateway|
+  it "rotate-credential（source-only）后 Q4 账号凭据补齐并重建（health 离开 missing，refs 落盘）" do
+    with_accounts_gateway("accounts-rotate-q4") do |gateway, path|
       gateway.ipc.commands.call("accounts.create",
         ::JSON.parse(%({"channel":"email","account_id":"mail-late","platform":"imap"})).as_h)
+      # stdin 来源：值经 IPC 可信通道（stdin_value），不进 HTTP/参数列表（#848 契约 §4.3）
       result = command_result(gateway, "accounts.rotate-credential",
-        %({"channel":"email","account_id":"mail-late","name":"password","secret":"p2"}))
+        %({"channel":"email","account_id":"mail-late","name":"password","source":{"kind":"stdin"},"stdin_value":"p2"}))
       result.status.should eq(200)
+      # Q4 首填落 credential_refs：重启后的行为由 vault/refs 决定
+      File.read(path).should contain("keyring:email/mail-late/password")
       listing = command_result(gateway, "accounts.list")
       rows = payload_of(listing)["accounts"].as_a
       rows.find { |row| row["account_id"].as_s == "mail-late" }.try(&.["health"].as_s).should_not eq("missing")
@@ -114,7 +117,7 @@ describe "gateway accounts service (#846)" do
   end
 
   it "delete 遇显式绑定引用返回 conflict 并列出引用" do
-    with_accounts_gateway("accounts-delete-conflict") do |gateway|
+    with_accounts_gateway("accounts-delete-conflict") do |gateway, _path|
       result = command_result(gateway, "accounts.delete",
         %({"channel":"email","account_id":"mail-main"}))
       result.status.should eq(409)
@@ -124,7 +127,7 @@ describe "gateway accounts service (#846)" do
   end
 
   it "disable 写 enabled 开关并经热更新生效（list 报 disabled）" do
-    with_accounts_gateway("accounts-disable-toggle") do |gateway|
+    with_accounts_gateway("accounts-disable-toggle") do |gateway, _path|
       result = command_result(gateway, "accounts.disable",
         %({"channel":"slack","account_id":"team-a"}))
       result.status.should eq(200)
@@ -135,7 +138,7 @@ describe "gateway accounts service (#846)" do
   end
 
   it "accounts.status 经 gateway 装配后返回运行期真值（M8.8-WP2 #847 实现）" do
-    with_accounts_gateway("accounts-status-live") do |gateway|
+    with_accounts_gateway("accounts-status-live") do |gateway, _path|
       result = command_result(gateway, "accounts.status",
         %({"channel":"email","account_id":"mail-main"}))
       result.status.should eq(200)
