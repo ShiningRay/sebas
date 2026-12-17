@@ -36,14 +36,14 @@ module Sebas
 
         # 注册账号适配器；同渠道同凭据的第二个账号 park 拒启（Hermes 口径，不崩溃）
         def register(adapter : Channels::ChannelAdapter) : Symbol
-          @mutex.synchronize do
+          result = @mutex.synchronize do
             key = account_key(adapter)
             fingerprint = "#{adapter.channel_type}:#{adapter.credential_fingerprint}"
             if owner = @fingerprint_owner[fingerprint]?
               Log.warn { "duplicate credentials parked (account=#{adapter.channel_type}/#{adapter.account_id} duplicates=#{owner[0]}/#{owner[1]})" }
               @parked << key
               @health[key] = "parked"
-              return :parked
+              next :parked
             end
             @fingerprint_owner[fingerprint] = key
             @adapters << adapter
@@ -51,6 +51,10 @@ module Sebas
             @health[key] = "registered"
             :registered
           end
+          # 运行态事件环（M8.8-WP2 #847）：注册/park 即连接生命周期事件。
+          record_runtime_event(adapter, "connect", result == :registered,
+            result == :registered ? nil : "parked (duplicate credentials)")
+          result
         end
 
         # 账号删除：drain 停止（§11.3 账号删除行）；只摘目标渠道的账号，并释放其
@@ -97,10 +101,26 @@ module Sebas
               status = adapter.health
               next unless status_changed?(adapter, status)
               @mutex.synchronize { @health[account_key(adapter)] = status }
+              record_health_transition(adapter, status)
               publish_transition(adapter, status)
             end
             sleep 2.seconds
           end
+        end
+
+        # 运行态事件环（M8.8-WP2 #847）：确定性的连接结局喂环——online 记成功，
+        # offline/degraded/stopped/kicked 记失败；connecting 等中间态不记。
+        CONNECT_OK     = %w[online registered connected]
+        CONNECT_FAILED = %w[offline degraded stopped kicked]
+
+        private def record_health_transition(adapter : Channels::ChannelAdapter, status : String) : Nil
+          return unless CONNECT_OK.includes?(status) || CONNECT_FAILED.includes?(status)
+          record_runtime_event(adapter, "connect", CONNECT_OK.includes?(status), status)
+        end
+
+        private def record_runtime_event(adapter : Channels::ChannelAdapter, operation : String,
+                                         ok : Bool, message : String? = nil) : Nil
+          Channels::Common::ACCOUNT_EVENTS.record(adapter.channel_type, adapter.account_id, operation, ok, message)
         end
 
         private def status_changed?(adapter : Channels::ChannelAdapter, status : String) : Bool

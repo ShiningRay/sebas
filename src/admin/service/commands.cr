@@ -116,8 +116,8 @@ module Sebas
         # （与 providers writer 同一份 reload 通道；绑定规则热换无需重启）。
         setter bindings_writer : ::Sebas::Admin::Service::BindingsWriter?
         # accounts 域七命令（M8.8-WP1 #846）：网关注入（config 路径 + 热重载 +
-        # registry/supervisor 双键摘除 + vault + 重建回调）。status 实现归
-        # M8.8-WP2 #847，未注入实现前命令存在但回 501。
+        # registry/supervisor 双键摘除 + vault + 重建回调）。status 运行期内省
+        # 随 M8.8-WP2 #847 落在同一服务；未注入实现前命令存在但回 501。
         setter accounts_service : ::Sebas::Admin::Service::AccountsService?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
@@ -197,10 +197,12 @@ module Sebas
 
         # ---- accounts ----
 
-        # 运行期状态内省（契约 §4.1）：实现归 M8.8-WP2 #847（TokenProvider/
-        # limiter 快照/事件环）。先注册占位，未装配即 501，不用空对象冒充。
+        # 运行期状态内省（契约 §4.1，M8.8-WP2 #847）：与 accounts 域共用
+        # AccountsService；未装配（gateway 未启动）即 501，不用空对象冒充。
         private def accounts_status(params : Hash(String, JSON::Any)) : Result
-          Result.unavailable("accounts.status not wired (M8.8-WP2 #847)")
+          service = @accounts_service
+          return Result.unavailable("accounts.status not wired") if service.nil?
+          service.status(JSON::Any.new(params))
         end
 
         # accounts 域分派：网关注入 AccountsService（#846）时按命令转接；

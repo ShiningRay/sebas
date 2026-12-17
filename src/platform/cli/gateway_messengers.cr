@@ -150,6 +150,8 @@ module Sebas
               secret,
               account.api_base_url.try(&.strip.rstrip('/')) || "https://qyapi.weixin.qq.com"
             )
+            # 刷新成功/失败喂账号事件环（M8.8-WP2 #847）：provider 需账号身份。
+            provider.observes("wecom", account.id)
             adapter.with_token_provider(provider)
           end
           attach_channel_adapter(adapter)
@@ -201,6 +203,8 @@ module Sebas
           app_secret = account.credentials["app_secret"]?
           return unless app_id && app_secret
           provider = Channels::Common::LarkTokenProvider.new(app_id, app_secret, domain)
+          # 刷新成功/失败喂账号事件环（M8.8-WP2 #847）：provider 需账号身份。
+          provider.observes("lark", account.id)
           Channels::Lark::LarkOutbound.new(domain, provider)
         end
 

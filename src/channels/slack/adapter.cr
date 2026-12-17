@@ -66,10 +66,17 @@ module Sebas
             ts = @api.post_message(peer, chunk)
           end
           Log.info { "slack sent (account=#{@account.id}, channel=#{peer}, key=#{idempotency_key || "none"})" }
+          record_event("send", true)
           SendResult.success(ts)
         rescue ex : SlackApiError
           Log.error { "slack send failed: #{ex.message}" }
+          record_event("send", false, ex.code ? "slack api error: #{ex.code}" : "slack api error")
           SendResult.error(ex.message || ex.class.to_s)
+        end
+
+        # 限流只读快照（M8.8-WP2 #847）：chat.postMessage 单桶（rate=burst=1）。
+        def rate_limit_snapshot : Common::LimitSnapshot?
+          @api.limiter_snapshot
         end
 
         private def chunks(text : String) : Array(String)
