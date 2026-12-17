@@ -133,9 +133,6 @@ module Sebas
           @rules = rebuilt_rules
           rebuilt_providers.each { |name, provider| @providers.replace(name, provider) }
           @config = new_config
-          # 账号管理面持有配置引用快照：不跟换则 reload 后 accounts.list 仍枚举
-          # 旧账号（accounts.create 热路径实测踩中）。
-          @accounts_admin.try(&.config = new_config)
           Config::ApplyOutcome.new(restart_required, degraded)
         end
       end

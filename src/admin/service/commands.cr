@@ -176,21 +176,50 @@ module Sebas
           when "plugins.activate"           then plugins_write("plugins.activate", params)
           when "plugins.rollback"           then plugins_write("plugins.rollback", params)
           when "plugins.uninstall"          then plugins_write("plugins.uninstall", params)
-          when "accounts.list"              then service.list
+          when "accounts.list"              then accounts_dispatch("accounts.list", params)
+          when "accounts.get"               then accounts_dispatch("accounts.get", params)
           when "accounts.status"            then accounts_status(params)
           when "accounts.create"            then accounts_dispatch("accounts.create", params)
-          when "accounts.update"            then service.update(JSON::Any.new(params))
-          when "accounts.delete"            then service.delete(JSON::Any.new(params))
-          when "accounts.enable"            then service.enable(JSON::Any.new(params))
-          when "accounts.disable"           then service.disable(JSON::Any.new(params))
-          when "accounts.rotate-credential" then service.rotate(JSON::Any.new(params))
-          when "channels.probe"             then service.probe
+          when "accounts.update"            then accounts_dispatch("accounts.update", params)
+          when "accounts.delete"            then accounts_dispatch("accounts.delete", params)
+          when "accounts.enable"            then accounts_dispatch("accounts.enable", params)
+          when "accounts.disable"           then accounts_dispatch("accounts.disable", params)
+          when "accounts.rotate-credential" then accounts_dispatch("accounts.rotate-credential", params)
+          when "channels.probe"             then accounts_dispatch("channels.probe", params)
           when "models.add"                 then models_write("models.add", params)
           when "models.remove"              then models_write("models.remove", params)
           when "models.enable"              then models_write("models.enable", params)
           when "bindings.list"              then bindings_list
           when "bindings.create"            then bindings_write("bindings.create", params)
           when "bindings.remove"            then bindings_write("bindings.remove", params)
+          end
+        end
+
+        # ---- accounts ----
+
+        # 运行期状态内省（契约 §4.1）：实现归 M8.8-WP2 #847（TokenProvider/
+        # limiter 快照/事件环）。先注册占位，未装配即 501，不用空对象冒充。
+        private def accounts_status(params : Hash(String, JSON::Any)) : Result
+          Result.unavailable("accounts.status not wired (M8.8-WP2 #847)")
+        end
+
+        # accounts 域分派：网关注入 AccountsService（#846）时按命令转接；
+        # 未装配统一 501（无热重载上下文的嵌入式场景），不返回空对象。
+        private def accounts_dispatch(command : String, params : Hash(String, JSON::Any)) : Result
+          service = @accounts_service
+          return Result.unavailable("accounts commands not wired") if service.nil?
+          case command
+          when "accounts.list"              then service.list
+          when "accounts.get"               then service.get(JSON::Any.new(params))
+          when "channels.probe"             then service.probe
+          when "accounts.create"            then service.create(JSON::Any.new(params))
+          when "accounts.update"            then service.update(JSON::Any.new(params))
+          when "accounts.delete"            then service.delete(JSON::Any.new(params))
+          when "accounts.enable"            then service.enable(JSON::Any.new(params))
+          when "accounts.disable"           then service.disable(JSON::Any.new(params))
+          when "accounts.rotate-credential" then service.rotate(JSON::Any.new(params))
+          else
+            Result.invalid("unknown accounts command: #{command}")
           end
         end
 

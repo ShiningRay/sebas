@@ -64,7 +64,6 @@ module Sebas
           wire_models_view
           wire_providers_writer
           wire_bindings_writer
-          wire_accounts_writer
           wire_plugins_view
           wire_plugins_writer
         end
@@ -136,22 +135,6 @@ module Sebas
             ->(text : String) { manager.reload_from_content(text) },
             -> { ::Sebas::Platform::Config::CURRENT.get.providers },
             -> { ::Sebas::Platform::Config::CURRENT.get.agents },
-            @vault
-          )
-        end
-
-        # accounts.create 装配（渠道账号创建写管线）：与 providers / bindings
-        # writer 同一份 ReloadManager 通道；新增账号随 reload 差量热启动
-        # （gateway_reload），无热重载上下文时不注入，命令回 501。
-        private def wire_accounts_writer : Nil
-          manager = @reload_manager
-          return if manager.nil?
-          path = @config_path
-          return if path.empty?
-          @ipc.commands.accounts_writer = ::Sebas::Admin::Service::AccountsWriter.new(
-            Path[path],
-            ->(text : String) { manager.reload_from_content(text) },
-            -> { ::Sebas::Platform::Config::CURRENT.get.channels },
             @vault
           )
         end

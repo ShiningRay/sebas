@@ -147,15 +147,22 @@ module Sebas
       end
     end
 
-    it "accounts 域双传输同形：读匿名、写需 token、未装配 501（M8.8-WP1 #846）" do
+    it "accounts 域双传输同形：读命令需 token（收紧裁决）、未装配 501（M8.8-WP1 #846 + #853 收紧）" do
       with_dual_transports do |ipc, http, _store, _dir|
-        # 读命令匿名：未装配实现时两侧都回 501（不是 401，也不是空态）
+        # 2026-12-16 收紧裁决（#853）：除 sessions.list 外全部命令要 token——
+        # accounts 读命令不再匿名，HTTP 无 token 401（fail-closed）
         anon_http = http_json(http, "GET", "/api/v1/accounts.list")
-        anon_http.status_code.should eq(501)
+        anon_http.status_code.should eq(401)
+        ::Sebas::Admin::Service::Commands.auth_required?("accounts.list").should be_true
+
+        # 带 token：未装配实现时两侧都回 501（不是空态）；IPC 走 socket 边界
+        # 不查 ANONYMOUS_READ（与本仓 IPC 既有口径一致）
+        auth_http = http_json(http, "GET", "/api/v1/accounts.list", nil, "tok-svc")
+        auth_http.status_code.should eq(501)
         ipc_result = ipc.commands.call("accounts.list", {} of String => JSON::Any)
         raise "nil ipc result" if ipc_result.nil?
         ipc_result.status.should eq(501)
-        ipc_result.error.should eq(JSON.parse(anon_http.body)["error"].as_s)
+        ipc_result.error.should eq(JSON.parse(auth_http.body)["error"].as_s)
 
         # status 已注册但未装配（M8.8-WP2 #847），同样 501 且双传输同文案
         status_http = http_json(http, "GET", "/api/v1/accounts.status", %({"channel":"email","account_id":"a"}), "tok-svc")
