@@ -1,0 +1,288 @@
+require "spec"
+require "file_utils"
+require "../../src/sebas"
+
+# 账号命令服务（M8.8-WP1 #846，契约 accounts-admin-write.md §4–§6）：
+# list/probe 只读投影；create 的 Q4 缺凭据语义；enable/disable 写配置开关经
+# 热更新管线；delete 的绑定引用 conflict 与双键摘除；update 的身份/凭据拒绝；
+# rotate 迁移 M8.2 语义（vault 先写 + 内存补丁 + 重建）；失败路径回滚。
+class ServiceFakeChannelAdapter < Sebas::Channels::ChannelAdapter
+  @@stops = 0
+
+  def self.stops : Int32
+    @@stops
+  end
+
+  def self.reset : Nil
+    @@stops = 0
+  end
+
+  def initialize(channel_type : String, account_id : String, @health_value : String = "online")
+    super(channel_type, account_id)
+  end
+
+  def start : Nil
+  end
+
+  def stop : Nil
+    @@stops += 1
+  end
+
+  def send(peer : String, content : String, idempotency_key : String? = nil) : Sebas::Channels::SendResult
+    Sebas::Channels::SendResult.success
+  end
+
+  def health : String
+    @health_value
+  end
+end
+
+class ServiceFakeVault < Sebas::Platform::Keys::Vault
+  getter store = Hash(String, String).new
+
+  def set(channel_type : String, account_id : String, name : String, secret : String) : Nil
+    @store["#{channel_type}/#{account_id}/#{name}"] = secret
+  end
+
+  def get(channel_type : String, account_id : String, name : String) : String?
+    @store["#{channel_type}/#{account_id}/#{name}"]?
+  end
+
+  def delete(channel_type : String, account_id : String, name : String) : Nil
+    @store.delete("#{channel_type}/#{account_id}/#{name}")
+  end
+end
+
+AS_BASE_YAML = <<-YAML
+  channels:
+    email:
+      accounts:
+        - id: mail-main
+          platform: imap
+          receive: imap-idle
+          credentials: { user: u@example.com, password: p }
+    wecom:
+      accounts:
+        - id: corp-main
+          mode: app-callback
+          callback_path: /msg
+          credentials: { corpid: c1, agentid: a1, token: t1, aes_key: abcdefghijklmnopqrstuvwxyzabcdefghijklmnopq, secret: s1 }
+    lark:
+      accounts:
+        - id: feishu-main
+          platform: feishu.cn
+          receive: webhook
+          credentials: { app_id: cli_a1, app_secret: s1 }
+    slack:
+      accounts:
+        - id: slack-main
+          credentials: { app_token: xapp-1, bot_token: xoxb-1 }
+  agents:
+    main: { model: fake/chat }
+  bindings:
+    - { channel: email, account: mail-main, peer: "*", agent: main }
+  YAML
+
+def accounts_service_env(name : String, yaml : String = AS_BASE_YAML, vault : Bool = false)
+  dir = Path[Dir.tempdir, "sebas-accounts-service", "#{name}-#{Random::Secure.hex(4)}"]
+  FileUtils.rm_rf(dir)
+  Dir.mkdir_p(dir)
+  path = dir / "config.yaml"
+  File.write(path, yaml)
+  manager = ::Sebas::Platform::Config::ReloadManager.new(path.to_s) do |_config|
+    ::Sebas::Platform::Config::ApplyOutcome.new([] of String, [] of String)
+  end
+  manager.reload_from_file.accepted.should be_true
+  registry = ::Sebas::Channels::Registry.new
+  supervisor = ::Sebas::Platform::Supervisor::Supervisor.new
+  rebuilds = [] of String
+  fake_vault = vault ? ServiceFakeVault.new : nil
+  service = ::Sebas::Admin::Service::AccountsService.new(
+    path,
+    ->(text : String) { manager.reload_from_content(text) },
+    -> { ::Sebas::Platform::Config::CURRENT.get.channels },
+    -> { ::Sebas::Platform::Config::CURRENT.get.bindings },
+    registry, supervisor, fake_vault,
+    ->(_channel : String, _account_id : String) { nil.as(String?) },
+    ->(channel : String, account_id : String) { rebuilds << "#{channel}/#{account_id}"; nil })
+  {
+    service: service, path: path,
+    registry: registry, supervisor: supervisor,
+    rebuilds: rebuilds, vault: fake_vault,
+  }
+end
+
+def service_rows(service : ::Sebas::Admin::Service::AccountsService) : Array(JSON::Any)
+  payload = service.list.payload || raise "accounts.list has no payload"
+  payload["accounts"].raw.as(Array(JSON::Any))
+end
+
+def service_list_health(service : ::Sebas::Admin::Service::AccountsService,
+                        channel : String, account_id : String) : String
+  rows = service_rows(service)
+  row = rows.find { |entry| entry["channel"].as_s == channel && entry["account_id"].as_s == account_id } ||
+        raise "row not found: #{channel}/#{account_id}"
+  row["health"].as_s
+end
+
+module Sebas
+  describe "账号命令服务 (M8.8-WP1 #846)" do
+    it "list 覆盖四渠道且未绑定账号可见；Q4 缺凭据账号报 missing" do
+      env = accounts_service_env("list")
+      env[:service].create(::JSON.parse(%({"channel":"email","account_id":"mail-late","platform":"imap"})))
+      rows = service_rows(env[:service])
+      rows.map(&.["channel"].as_s).uniq!.sort!.should eq(%w[email lark slack wecom])
+      rows.find { |row| row["account_id"].as_s == "mail-late" }.try(&.["health"].as_s).should eq("missing")
+      rows.find { |row| row["account_id"].as_s == "mail-main" }.try(&.["health"].as_s).should eq("unbound")
+    end
+
+    it "create 拒绝 credentials/credential_refs、未知字段、坏 id、未知渠道与重复" do
+      env = accounts_service_env("create-reject")
+      env[:service].create(::JSON.parse(%({"channel":"email","account_id":"m2","platform":"imap","credentials":{}}))).status.should eq(400)
+      env[:service].create(::JSON.parse(%({"channel":"email","account_id":"m2","platform":"imap","bogus":1}))).status.should eq(400)
+      env[:service].create(::JSON.parse(%({"channel":"email","account_id":"Bad_ID","platform":"imap"}))).status.should eq(400)
+      env[:service].create(::JSON.parse(%({"channel":"telegram","account_id":"t1"}))).status.should eq(400)
+      env[:service].create(::JSON.parse(%({"channel":"email","account_id":"mail-main","platform":"imap"}))).status.should eq(409)
+    end
+
+    it "create 落盘 allow_missing_credentials 且 Loader 先验通过；结构缺项仍拒绝" do
+      env = accounts_service_env("create-q4")
+      result = env[:service].create(::JSON.parse(%({"channel":"email","account_id":"mail-late","platform":"imap"})))
+      result.status.should eq(200)
+      create_payload = result.payload || raise "create has no payload"
+      create_payload["health"].as_s.should eq("missing")
+      File.read(env[:path]).should contain("allow_missing_credentials")
+      # 结构校验不豁免：缺 platform 的 email 账号即便置位也拒绝
+      bad = env[:service].create(::JSON.parse(%({"channel":"email","account_id":"m3"})))
+      bad.status.should eq(400)
+      bad.error.to_s.should contain("platform (IMAP host) is required")
+    end
+
+    it "rotate 补齐凭据后重建、写入 vault，账号 health 离开 missing" do
+      env = accounts_service_env("rotate-q4", vault: true)
+      env[:service].create(::JSON.parse(%({"channel":"email","account_id":"mail-late","platform":"imap"})))
+      adapter = ServiceFakeChannelAdapter.new("email", "mail-late")
+      env[:rebuilds].clear
+      result = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-late","name":"password","secret":"p2"})))
+      result.status.should eq(200)
+      rotated_vault = env[:vault] || raise "vault not wired in spec env"
+      rotated_vault.store["email/mail-late/password"].should eq("p2")
+      env[:rebuilds].should contain("email/mail-late")
+      env[:registry].register(adapter)
+      env[:supervisor].register(adapter)
+      service_list_health(env[:service], "email", "mail-late").should eq("online")
+      env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-late","name":"password","secret":" "}))).status.should eq(400)
+      env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"ghost","name":"password","secret":"p"}))).status.should eq(404)
+    end
+
+    it "rotate 无 vault 时 fail-closed 且配置不动" do
+      env = accounts_service_env("rotate-novault")
+      result = env[:service].rotate(::JSON.parse(%({"channel":"slack","account_id":"slack-main","name":"bot_token","secret":"xoxb-2"})))
+      result.status.should eq(500)
+      File.read(env[:path]).should contain("xoxb-1")
+    end
+
+    it "enable 缺凭据 precondition_failed 且不改配置；disable 写开关并摘适配器" do
+      env = accounts_service_env("toggle")
+      adapter = ServiceFakeChannelAdapter.new("slack", "slack-main")
+      env[:registry].register(adapter)
+      env[:supervisor].register(adapter)
+      env[:service].create(::JSON.parse(%({"channel":"wecom","account_id":"corp-late","mode":"aibot-longconn"})))
+      ServiceFakeChannelAdapter.reset
+      result = env[:service].enable(::JSON.parse(%({"channel":"wecom","account_id":"corp-late"})))
+      result.status.should eq(412)
+      File.read(env[:path]).should contain("corp-late")    # create 已落盘
+      File.read(env[:path]).should_not contain("enabled:") # 412 不改配置
+
+      disable_result = env[:service].disable(::JSON.parse(%({"channel":"slack","account_id":"slack-main"})))
+      disable_result.status.should eq(200)
+      env[:registry].find("slack", "slack-main").should be_nil
+      ServiceFakeChannelAdapter.stops.should eq(1)
+      File.read(env[:path]).should contain("enabled: false")
+      service_list_health(env[:service], "slack", "slack-main").should eq("disabled")
+      # 幂等：再 disable 无变更成功
+      idem = env[:service].disable(::JSON.parse(%({"channel":"slack","account_id":"slack-main"})))
+      (idem.payload || raise "idem has no payload")["applied"].raw.should be_false
+    end
+
+    it "enable 重建已停用账号并经热更新生效" do
+      env = accounts_service_env("enable")
+      adapter = ServiceFakeChannelAdapter.new("email", "mail-main")
+      env[:registry].register(adapter)
+      env[:supervisor].register(adapter)
+      env[:service].disable(::JSON.parse(%({"channel":"email","account_id":"mail-main"})))
+      env[:registry].find("email", "mail-main").should be_nil
+      env[:rebuilds].clear
+      result = env[:service].enable(::JSON.parse(%({"channel":"email","account_id":"mail-main"})))
+      result.status.should eq(200)
+      env[:rebuilds].should contain("email/mail-main")
+    end
+
+    it "delete 遇显式绑定引用 conflict 并列出引用；无引用则删配置摘适配器" do
+      env = accounts_service_env("delete")
+      conflict = env[:service].delete(::JSON.parse(%({"channel":"email","account_id":"mail-main"})))
+      conflict.status.should eq(409)
+      delete_payload = conflict.payload || raise "conflict has no payload"
+      delete_payload["referenced_by"].as_a.size.should eq(1)
+      adapter = ServiceFakeChannelAdapter.new("slack", "slack-main")
+      env[:registry].register(adapter)
+      env[:supervisor].register(adapter)
+      result = env[:service].delete(::JSON.parse(%({"channel":"slack","account_id":"slack-main"})))
+      result.status.should eq(200)
+      File.read(env[:path]).should_not contain("slack-main")
+      env[:registry].find("slack", "slack-main").should be_nil
+      result_payload = result.payload || raise "delete has no payload"
+      result_payload["warnings"].as_a.first.as_s.should contain("vault namespace")
+      env[:service].delete(::JSON.parse(%({"channel":"slack","account_id":"ghost"}))).status.should eq(404)
+    end
+
+    it "update 拒绝身份字段、凭据字段与 enabled；白名单字段可改且落盘" do
+      env = accounts_service_env("update")
+      env[:service].update(::JSON.parse(%({"channel":"email","account_id":"mail-main","account_id2":1})))
+      # 身份字段与目标同值视为无改动放行（不同值等价于不存在该账号 → 404）
+      env[:service].update(::JSON.parse(%({"channel":"email","account_id":"mail-main","platform":"imap2"}))).status.should eq(200)
+      env[:service].update(::JSON.parse(%({"channel":"email","account_id":"mail-main","credentials":{}}))).status.should eq(400)
+      env[:service].update(::JSON.parse(%({"channel":"email","account_id":"mail-main","enabled":true}))).status.should eq(400)
+      result = env[:service].update(::JSON.parse(%({"channel":"email","account_id":"mail-main","platform":"imap2.example"})))
+      result.status.should eq(200)
+      File.read(env[:path]).should contain("imap2.example")
+      env[:service].update(::JSON.parse(%({"channel":"email","account_id":"ghost","platform":"x"}))).status.should eq(404)
+    end
+
+    it "候选被 Loader 拒绝时文件与运行态都不动（先验后换）" do
+      env = accounts_service_env("rollback")
+      before = File.read(env[:path])
+      result = env[:service].update(::JSON.parse(%({"channel":"email","account_id":"mail-main","receive":"gmail-api"})))
+      result.status.should eq(400)
+      File.read(env[:path]).should eq(before)
+    end
+
+    it "跨渠道同名账号互不串扰（双键，M8 #844 回归）" do
+      extra = AS_BASE_YAML.gsub("  wecom:", "      - id: same-name\n        platform: imap\n        receive: imap-idle\n        credentials: { user: same@example.com, password: p }\n  wecom:")
+      env = accounts_service_env("dual-key", extra)
+      email_adapter = ServiceFakeChannelAdapter.new("email", "same-name")
+      slack_adapter = ServiceFakeChannelAdapter.new("slack", "slack-main")
+      env[:registry].register(email_adapter)
+      env[:registry].register(slack_adapter)
+      env[:supervisor].register(email_adapter)
+      env[:supervisor].register(slack_adapter)
+      ServiceFakeChannelAdapter.reset
+      env[:service].disable(::JSON.parse(%({"channel":"email","account_id":"same-name"}))).status.should eq(200)
+      env[:registry].find("email", "same-name").should be_nil
+      env[:registry].find("slack", "slack-main") || raise "slack adapter should stay registered"
+      env[:supervisor].health_status("slack", "slack-main").should eq("registered")
+      ServiceFakeChannelAdapter.stops.should eq(1)
+    end
+
+    it "probe 对未绑定与 disabled 账号给 typed error" do
+      env = accounts_service_env("probe")
+      probe_payload = env[:service].probe.payload || raise "probe has no payload"
+      rows = probe_payload["accounts"].raw.as(Array(JSON::Any))
+      rows.find { |row| row["account_id"].as_s == "slack-main" }.try(&.["error"].as_s).should eq("not bound")
+      env[:service].disable(::JSON.parse(%({"channel":"email","account_id":"mail-main"})))
+      probe_payload2 = env[:service].probe.payload || raise "probe has no payload"
+      rows2 = probe_payload2["accounts"].raw.as(Array(JSON::Any))
+      rows2.find { |row| row["account_id"].as_s == "mail-main" }.try(&.["error"].as_s).should eq("disabled")
+    end
+  end
+end

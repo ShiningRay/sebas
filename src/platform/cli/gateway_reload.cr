@@ -38,6 +38,8 @@ module Sebas
             previous = old_email.accounts.find(&.id.==(account.id))
             next if previous.nil?
             next if previous.credentials == account.credentials && previous.platform == account.platform
+            # Q4（M8.8-WP1 #846）：凭据仍不齐的账号不装配，等 rotate 补齐
+            next unless account.credentials_complete?
 
             @channels.remove("email", account.id)
             @supervisor.remove_account("email", account.id)
@@ -100,6 +102,8 @@ module Sebas
           (new_accounts - old_accounts).each do |added|
             account = new_config.channels.email.try(&.accounts.find(&.id.==(added)))
             next unless account
+            # Q4（M8.8-WP1 #846）：凭据不齐的显式账号不装配
+            next unless account.credentials_complete?
             adapter = Channels::Email::EmailChannelAdapter.new(account, @bus)
             @channels.register(adapter)
             @supervisor.register(adapter)

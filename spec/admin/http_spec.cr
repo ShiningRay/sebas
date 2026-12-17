@@ -97,8 +97,11 @@ module Sebas
         health.status_code.should eq(200)
         JSON.parse(health.body)["status"].as_s.should eq("ok")
 
+        # accounts.list 走命令服务（M8.8-WP1 #846）：Commands 未装配时统一 501，
+        # 不再退化为注册表只读投影（accounts-admin-write.md §5 未装配口径）。
         accounts = HTTP::Client.get("http://127.0.0.1:#{server.port}/api/v1/accounts.list", headers: headers)
-        JSON.parse(accounts.body)["accounts"].as_a.size.should eq(1)
+        accounts.status_code.should eq(501)
+        JSON.parse(accounts.body)["error"].as_s.should contain("accounts.list not available")
 
         reload = HTTP::Client.post("http://127.0.0.1:#{server.port}/api/v1/config.reload", headers: headers)
         JSON.parse(reload.body)["accepted"].as_bool.should be_true

@@ -186,6 +186,9 @@ module Sebas
         private def spawn_adapters : Nil
           if email = @config.channels.email
             email.accounts.each do |account|
+              # Q4（M8.8-WP1 #846）：显式缺凭据账号不装配（accounts.create 落盘
+              # 即此形态）；凭据补齐并经 enable/rotate 重建后才注册。
+              next unless account.credentials_complete?
               adapter = Channels::Email::EmailChannelAdapter.new(account, @bus)
               @channels.register(adapter)
               @supervisor.register(adapter)

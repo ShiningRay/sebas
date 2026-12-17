@@ -235,6 +235,47 @@ module Sebas
         # 与 `credentials` 同名键冲突时引用优先（引用是显式指针，明文是兼容路径）；
         # 缺失条目 fail-closed，由 gateway 在装配前解析。
         getter credential_refs : Hash(String, String) = {} of String => String
+
+        # 账号启停开关（M8.8-WP1 #846，accounts-admin-write.md §4.2）：缺省 true
+        # 保持既有配置全启用。enable/disable 写此字段并经热更新管线生效，
+        # 替代旧 AccountsAdmin 的进程内 @disabled 集合。
+        getter? enabled : Bool = true
+
+        # 显式缺凭据许可（Q4，§4.2）：accounts.create 落账号时置 true 且不写凭据，
+        # Loader 只对此显式账号跳过缺必填凭据的拒绝（结构校验不豁免）；
+        # gateway 对必需凭据不齐的账号不装配 adapter。凭据补齐（如 rotate）且
+        # enabled=true 即随重建启动；该字段是显式许可，rotate 不在配置里清它，
+        # 也不得因它放宽普通账号的校验。
+        getter? allow_missing_credentials : Bool = false
+
+        # 必需凭据组（每组内的名字任选其一即视为该组齐备；空数组 = 无凭据要求）。
+        # 凭据型子类各自覆写；loader 校验、gateway 装配 skip 与 enable 校验共用
+        # 同一份判定，不在三处各写一套。
+        def required_credential_groups : Array(Array(String))
+          [] of Array(String)
+        end
+
+        # 凭据是否齐备：所有组各至少命中一个名字（明文 credentials 或
+        # credential_refs 皆可，与 loader 的 credential? 同口径）。
+        def credentials_complete? : Bool
+          required_credential_groups.all? do |group|
+            group.any? { |name| credential_present?(name) }
+          end
+        end
+
+        # 子类凭据名字面呈现（带 credentials 字典的子类覆写；基类无字典恒缺）。
+        protected def credential_present?(name : String) : Bool
+          false
+        end
+
+        # 明文/引用二选一的公共判定（与 loader credential? 同口径）。
+        private def plain_or_ref_present?(credentials : Hash(String, String), name : String) : Bool
+          if plain = credentials[name]?
+            return true unless plain.strip.empty?
+          end
+          raw = @credential_refs[name]?
+          !raw.nil? && !raw.strip.empty?
+        end
       end
 
       class EmailAccount < AccountBase
@@ -242,6 +283,14 @@ module Sebas
         getter receive : String = "imap-idle" # 仅 imap-idle；gmail-api 未实现，loader 直接拒绝（§5.4）
         getter smtp : SmtpConfig?
         getter credentials : Hash(String, String) = {} of String => String
+
+        def required_credential_groups : Array(Array(String))
+          [["user"], ["password"]]
+        end
+
+        protected def credential_present?(name : String) : Bool
+          plain_or_ref_present?(@credentials, name)
+        end
       end
 
       class SmtpConfig
@@ -262,12 +311,32 @@ module Sebas
         # aibot-longconn 凭据：`bot_id` + `aibot_secret`（扫码新写路径，M8.7-WP3 #822）；
         # 只写 `corpid` 的旧配置由 loader 接受并零改动可用。
         getter credentials : Hash(String, String) = {} of String => String
+
+        def required_credential_groups : Array(Array(String))
+          if mode == "aibot-longconn"
+            [["bot_id", "corpid"], ["aibot_secret"]]
+          else
+            [["corpid"], ["agentid"], ["token"], ["aes_key"], ["secret"]]
+          end
+        end
+
+        protected def credential_present?(name : String) : Bool
+          plain_or_ref_present?(@credentials, name)
+        end
       end
 
       class LarkAccount < AccountBase
         getter platform : String                # feishu.cn | larksuite.com（base_url 必须入账号配置 §5.6）
         getter receive : String = "ws-longconn" # ws-longconn | webhook
         getter credentials : Hash(String, String) = {} of String => String
+
+        def required_credential_groups : Array(Array(String))
+          [["app_id"], ["app_secret"]]
+        end
+
+        protected def credential_present?(name : String) : Bool
+          plain_or_ref_present?(@credentials, name)
+        end
       end
 
       # Telegram（M3-WP7 扩展点定稿，m8 提案 §4.1/§4.3）：bot_token 必填（缺键 YAML
@@ -292,6 +361,14 @@ module Sebas
         # 出站/建连 API base（M8.1-WP5 #141，与 Telegram/企微同范式）：
         # 缺省官方 slack.com/api；自建反代或测试 mock 时显式配置。
         getter api_base_url : String?
+
+        def required_credential_groups : Array(Array(String))
+          [["app_token"], ["bot_token"]]
+        end
+
+        protected def credential_present?(name : String) : Bool
+          plain_or_ref_present?(@credentials, name)
+        end
       end
 
       # TUI 本地渠道（M6.5-WP4 #267）：无凭据、无网络连接；account id 惯例为

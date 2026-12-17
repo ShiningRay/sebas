@@ -35,8 +35,6 @@ module Sebas
         setter steer_center : ::Sebas::Sessions::Scheduling::SteerCenter?
         setter hook_handler : (String, String, String? -> Tuple(Int32, String))?
         setter scheduling_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
-        # 渠道账号管理面（M8.2-WP1 #143）：与 IPC 共用 gateway 注入的语义实现。
-        setter accounts_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
         # 承诺与提醒管理面（M5.3-WP2 #74）：语义实现注入（IPC 同一份）
         setter commitment_admin : ::Sebas::Admin::CommitmentAdmin?
         # 受控投影管理面（M7.1-WP2 #89）：语义实现注入（IPC 同一份）
@@ -171,47 +169,56 @@ module Sebas
 
         # 命令路由表（M9.1-WP1 #677）：与 IPC 同名同参数，唯一区别是编解码。
         COMMAND_ROUTES = {
-          {"GET", "/api/v1/agents.list"}           => "agents.list",
-          {"POST", "/api/v1/agents.create"}        => "agents.create",
-          {"POST", "/api/v1/agents.update"}        => "agents.update",
-          {"GET", "/api/v1/sessions.list"}         => "sessions.list",
-          {"GET", "/api/v1/sessions.read"}         => "sessions.read",
-          {"GET", "/api/v1/approvals.pending"}     => "approvals.pending",
-          {"POST", "/api/v1/approvals.approve"}    => "approvals.approve",
-          {"POST", "/api/v1/approvals.deny"}       => "approvals.deny",
-          {"POST", "/api/v1/tui.input"}            => "tui.input",
-          {"GET", "/api/v1/tui.submissions.get"}   => "tui.submissions.get",
-          {"POST", "/api/v1/sessions.ensure"}      => "sessions.ensure",
-          {"POST", "/api/v1/fork"}                 => "fork",
-          {"POST", "/api/v1/join"}                 => "join",
-          {"GET", "/api/v1/llm.metrics.snapshot"}  => "llm.metrics.snapshot",
-          {"GET", "/api/v1/workflows.list"}        => "workflows.list",
-          {"GET", "/api/v1/tools.list"}            => "tools.list",
-          {"GET", "/api/v1/skills.list"}           => "skills.list",
-          {"GET", "/api/v1/skills.view"}           => "skills.view",
-          {"GET", "/api/v1/providers.list"}        => "providers.list",
-          {"GET", "/api/v1/providers.get"}         => "providers.get",
-          {"POST", "/api/v1/models.list"}          => "models.list",
-          {"POST", "/api/v1/models.refresh"}       => "models.refresh",
-          {"GET", "/api/v1/plugins.list"}          => "plugins.list",
-          {"GET", "/api/v1/plugins.get"}           => "plugins.get",
-          {"POST", "/api/v1/workflows.create"}     => "workflows.create",
-          {"POST", "/api/v1/workflows.update"}     => "workflows.update",
-          {"POST", "/api/v1/workflows.delete"}     => "workflows.delete",
-          {"POST", "/api/v1/workflows.enable"}     => "workflows.enable",
-          {"POST", "/api/v1/runs.cancel"}          => "runs.cancel",
-          {"POST", "/api/v1/runs.replay"}          => "runs.replay",
-          {"POST", "/api/v1/providers.create"}     => "providers.create",
-          {"POST", "/api/v1/providers.update"}     => "providers.update",
-          {"POST", "/api/v1/providers.delete"}     => "providers.delete",
-          {"POST", "/api/v1/providers.rotate-key"} => "providers.rotate-key",
-          {"POST", "/api/v1/plugins.validate"}     => "plugins.validate",
-          {"POST", "/api/v1/plugins.install"}      => "plugins.install",
-          {"POST", "/api/v1/plugins.enable"}       => "plugins.enable",
-          {"POST", "/api/v1/plugins.disable"}      => "plugins.disable",
-          {"POST", "/api/v1/plugins.activate"}     => "plugins.activate",
-          {"POST", "/api/v1/plugins.rollback"}     => "plugins.rollback",
-          {"POST", "/api/v1/plugins.uninstall"}    => "plugins.uninstall",
+          {"GET", "/api/v1/agents.list"}                 => "agents.list",
+          {"POST", "/api/v1/agents.create"}              => "agents.create",
+          {"POST", "/api/v1/agents.update"}              => "agents.update",
+          {"GET", "/api/v1/sessions.list"}               => "sessions.list",
+          {"GET", "/api/v1/sessions.read"}               => "sessions.read",
+          {"GET", "/api/v1/approvals.pending"}           => "approvals.pending",
+          {"POST", "/api/v1/approvals.approve"}          => "approvals.approve",
+          {"POST", "/api/v1/approvals.deny"}             => "approvals.deny",
+          {"POST", "/api/v1/tui.input"}                  => "tui.input",
+          {"GET", "/api/v1/tui.submissions.get"}         => "tui.submissions.get",
+          {"POST", "/api/v1/sessions.ensure"}            => "sessions.ensure",
+          {"POST", "/api/v1/fork"}                       => "fork",
+          {"POST", "/api/v1/join"}                       => "join",
+          {"GET", "/api/v1/llm.metrics.snapshot"}        => "llm.metrics.snapshot",
+          {"GET", "/api/v1/workflows.list"}              => "workflows.list",
+          {"GET", "/api/v1/tools.list"}                  => "tools.list",
+          {"GET", "/api/v1/skills.list"}                 => "skills.list",
+          {"GET", "/api/v1/skills.view"}                 => "skills.view",
+          {"GET", "/api/v1/providers.list"}              => "providers.list",
+          {"GET", "/api/v1/providers.get"}               => "providers.get",
+          {"POST", "/api/v1/models.list"}                => "models.list",
+          {"POST", "/api/v1/models.refresh"}             => "models.refresh",
+          {"GET", "/api/v1/plugins.list"}                => "plugins.list",
+          {"GET", "/api/v1/plugins.get"}                 => "plugins.get",
+          {"POST", "/api/v1/workflows.create"}           => "workflows.create",
+          {"POST", "/api/v1/workflows.update"}           => "workflows.update",
+          {"POST", "/api/v1/workflows.delete"}           => "workflows.delete",
+          {"POST", "/api/v1/workflows.enable"}           => "workflows.enable",
+          {"POST", "/api/v1/runs.cancel"}                => "runs.cancel",
+          {"POST", "/api/v1/runs.replay"}                => "runs.replay",
+          {"POST", "/api/v1/providers.create"}           => "providers.create",
+          {"POST", "/api/v1/providers.update"}           => "providers.update",
+          {"POST", "/api/v1/providers.delete"}           => "providers.delete",
+          {"POST", "/api/v1/providers.rotate-key"}       => "providers.rotate-key",
+          {"POST", "/api/v1/plugins.validate"}           => "plugins.validate",
+          {"POST", "/api/v1/plugins.install"}            => "plugins.install",
+          {"POST", "/api/v1/plugins.enable"}             => "plugins.enable",
+          {"POST", "/api/v1/plugins.disable"}            => "plugins.disable",
+          {"POST", "/api/v1/plugins.activate"}           => "plugins.activate",
+          {"POST", "/api/v1/plugins.rollback"}           => "plugins.rollback",
+          {"POST", "/api/v1/plugins.uninstall"}          => "plugins.uninstall",
+          {"GET", "/api/v1/accounts.list"}               => "accounts.list",
+          {"GET", "/api/v1/accounts.status"}             => "accounts.status",
+          {"POST", "/api/v1/accounts.create"}            => "accounts.create",
+          {"POST", "/api/v1/accounts.update"}            => "accounts.update",
+          {"POST", "/api/v1/accounts.delete"}            => "accounts.delete",
+          {"POST", "/api/v1/accounts.enable"}            => "accounts.enable",
+          {"POST", "/api/v1/accounts.disable"}           => "accounts.disable",
+          {"POST", "/api/v1/accounts.rotate-credential"} => "accounts.rotate-credential",
+          {"GET", "/api/v1/channels.probe"}              => "channels.probe",
         }
 
         # 按命令的认证要求分流：authenticated=false 只处理读命令，=true 只处理写命令。
@@ -275,16 +282,6 @@ module Sebas
           when {"GET", "/api/v1/system.health"}
             ctx.response.content_type = "application/json"
             ctx.response.print({status: "ok"}.to_json)
-          when {"GET", "/api/v1/accounts.list"}
-            serve_accounts_admin(ctx, "accounts.list")
-          when {"POST", "/api/v1/accounts.disable"}
-            serve_accounts_admin(ctx, "accounts.disable")
-          when {"POST", "/api/v1/accounts.enable"}
-            serve_accounts_admin(ctx, "accounts.enable")
-          when {"POST", "/api/v1/accounts.rotate-credential"}
-            serve_accounts_admin(ctx, "accounts.rotate-credential")
-          when {"GET", "/api/v1/channels.probe"}
-            serve_accounts_admin(ctx, "channels.probe")
           when {"POST", "/api/v1/config.reload"}
             ctx.response.content_type = "application/json"
             ctx.response.print(@on_reload.call.to_json)
@@ -482,39 +479,6 @@ module Sebas
 
         # 渠道账号管理面（M8.2-WP1 #143）：HTTP 与 IPC 共用语义实现；
         # 参数走 query（读）或 JSON body（写），未装配时 501。
-        private def serve_accounts_admin(ctx : ::HTTP::Server::Context, command : String) : Nil
-          ctx.response.content_type = "application/json"
-          handler = @accounts_admin_handler
-          unless handler
-            # 未装配控制面时 accounts.list 仍按注册表只读投影（无秘密字段），
-            # 其余 operation 明示 501，不静默返回空态。
-            if command == "accounts.list"
-              ctx.response.status_code = 200
-              ctx.response.print({accounts: @channels.all.map { |a| {channel: a.channel_type, account_id: a.account_id, health: a.health} }}.to_json)
-              return
-            end
-            ctx.response.status_code = 501
-            ctx.response.print(%({"error": "accounts admin not wired"}))
-            return
-          end
-          params = {} of String => ::JSON::Any
-          ctx.request.query_params.each { |key, value| params[key] = ::JSON::Any.new(value) }
-          if ctx.request.method == "POST"
-            raw = ctx.request.body.try(&.gets_to_end) || ""
-            unless raw.empty?
-              body = begin
-                ::JSON.parse(raw).as_h?
-              rescue ::JSON::ParseException
-                nil
-              end
-              body.try(&.each { |key, value| params[key] = value })
-            end
-          end
-          status, payload = handler.call(command, ::JSON::Any.new(params))
-          ctx.response.status_code = status
-          ctx.response.print(payload)
-        end
-
         private def serve_run(ctx : ::HTTP::Server::Context) : Nil
           run_id = ctx.request.query_params["run_id"]? || ""
           result = @runs_view.try(&.get(run_id))
