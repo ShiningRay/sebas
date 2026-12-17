@@ -22,15 +22,49 @@ module Sebas
           case sub
           when "list"              then run_list(data_dir, config_path, config_dir)
           when "probe"             then run_request(data_dir, "channels.probe", {} of String => ::JSON::Any)
+          when "status"            then run_status(data_dir, args[1]?)
           when "disable", "enable" then run_toggle(data_dir, sub, args[1]?)
           when "rotate-credential" then run_rotate(data_dir, args[1]?, args[2]?, args[3]?)
           when "create"            then run_fields(data_dir, "accounts.create", args[1]?, args.skip(2))
           when "update"            then run_fields(data_dir, "accounts.update", args[1]?, args.skip(2))
           when "delete"            then run_delete(data_dir, args[1]?)
           else
-            STDERR.puts "usage: sebas accounts <list|probe|create|update|delete|enable|disable|rotate-credential> ..."
+            STDERR.puts "usage: sebas accounts <list|status|probe|create|update|delete|enable|disable|rotate-credential> ..."
             1
           end
+        end
+
+        # status（M8.8-WP2 #847）：运行期快照，必须有 gateway（无运行时无真值，
+        # 不伪造空状态——§4.1 口径）。
+        private def self.run_status(data_dir : Path, target : String?) : Int32
+          pair = split_target(target)
+          return usage_error("accounts status <channel>/<account>") unless pair
+          payload = {
+            "channel"    => ::JSON::Any.new(pair[0]),
+            "account_id" => ::JSON::Any.new(pair[1]),
+          }
+          run_request(data_dir, "accounts.status", payload)
+        end
+
+        # status 渲染：单账号面板行（list 渲染器处理的是 accounts[] 数组，不共用）。
+        def self.render_status(payload : ::JSON::Any) : String
+          hash = payload.as_h
+          lines = ["#{hash["channel"]?}/#{hash["account_id"]?}\t#{hash["health"]?}\tbound=#{hash["bound"]?}"]
+          # null 段（未绑定无 token/限流、无失败无 last_error）跳过：as_h? 过滤 null。
+          if token = hash["token"]?.try(&.as_h?)
+            expires = token["expires_at"]?.try(&.as_s?) || "-"
+            lines << "token: #{token["state"]?} (expires #{expires})"
+          end
+          if rate = hash["rate_limit"]?.try(&.as_h?)
+            buckets = rate["buckets"]?.try(&.as_a?.try(&.size)) || 0
+            lines << "rate_limit: rate=#{rate["rate"]?} burst=#{rate["burst"]?} buckets=#{buckets}"
+          end
+          if error = hash["last_error"]?.try(&.as_h?)
+            lines << "last_error: #{error["at"]?} #{error["operation"]?} #{error["message"]?}"
+          end
+          lines << "last_success_at: #{hash["last_success_at"]? || "-"}"
+          lines << "last_event_at: #{hash["last_event_at"]? || "-"}"
+          lines.join('\n')
         end
 
         # "channel/account" → {channel, account}；格式不对返回 nil（typed error 在调用方）。
@@ -179,6 +213,9 @@ module Sebas
             body = response["payload"]?.try(&.as_h?) || {} of String => ::JSON::Any
             if accounts = body["accounts"]?
               puts render_entries(accounts.as_a, command == "channels.probe")
+            elsif command == "accounts.status"
+              # 单账号面板：payload 即 status 对象本身
+              puts render_status(::JSON::Any.new(body))
             else
               puts "ok"
             end

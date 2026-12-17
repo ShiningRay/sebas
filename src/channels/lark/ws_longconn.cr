@@ -260,6 +260,17 @@ module Sebas
           outbound.send(@account.id, peer, content)
         end
 
+        # 只读内省（M8.8-WP2 #847，accounts.status）：透传出站 token/限流快照；
+        # 未注入出站时 token 报 not_applicable（无刷新流）、限流为 nil。
+        def token_snapshot : Common::TokenSnapshot
+          @outbound.try(&.token_provider).try(&.snapshot) ||
+            Common::TokenSnapshot.new("not_applicable", nil)
+        end
+
+        def rate_limit_snapshot : Common::LimitSnapshot?
+          @outbound.try(&.limiter.snapshot(@account_id))
+        end
+
         # 退避序列：5s 起、封顶 60s（与企微 AIBot 同口径）。
         def self.next_backoff(current : ::Time::Span, max : ::Time::Span) : ::Time::Span
           {current * 2, max}.min

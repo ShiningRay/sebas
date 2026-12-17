@@ -38,6 +38,12 @@ module Sebas
           @limiter = Common::RateLimiter.new(@channel_rate, 1)
         end
 
+        # 只读限流快照（M8.8-WP2 #847，accounts.status）：按本账号过滤，
+        # 查询不消耗令牌。
+        def limiter_snapshot : Common::LimitSnapshot
+          @limiter.snapshot(@account_id)
+        end
+
         # 发送文本消息，返回消息 ts。thread_ts 非空时作为线程回复。
         def post_message(channel : String, text : String, thread_ts : String? = nil) : String
           form = {"channel" => channel, "text" => text}

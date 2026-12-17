@@ -2,7 +2,9 @@ require "json"
 require "yaml"
 require "./result"
 require "./accounts_pipeline"
+require "./accounts_status_view"
 require "../../channels/registry"
+require "../../channels/common/account_events"
 require "../../platform/config/schema"
 require "../../platform/config/reload"
 require "../../platform/keys/vault"
@@ -17,6 +19,11 @@ require "../../log"
 # 语义（vault 先写 + 内存凭据补丁 + 按配置 enabled 重建），source-only 改造与
 # 存量明文迁移归 M8.8-WP3 #848，本类不提前实现。
 #
+# status 是运行期内省（M8.8-WP2 #847，§4.1）：health/bound 来自监督体双键
+# 只读快照 + 适配器，token/限流来自渠道只读 API，last_error/last_success_at
+# 来自进程内事件环；全部只读，不触发刷新/发送/探测，不落 SQLite，不返回任何
+# token 或凭据值。
+#
 # 口径（§4/§5）：身份定位一律 `(channel, account_id)` 双键；读命令匿名，写命令
 # 经 AUTH_REQUIRED 单点要求 token；凭据真值只进 vault，`credentials`/
 # `credential_refs` 不接受客户端提交，回执、日志与错误永不回显凭据值；
@@ -26,6 +33,7 @@ module Sebas
     module Service
       class AccountsService
         include ::Sebas::Admin::Service::ConfigWritePipeline
+        include ::Sebas::Admin::Service::AccountsStatusView
 
         Log = Sebas::Log.for("admin.accounts")
 
@@ -59,27 +67,45 @@ module Sebas
         end
 
         def probe : Result
-          Result.ok({"accounts" => JSON::Any.new(rows(probe: true))})
+          entries = CHANNELS.flat_map { |channel| channel_entries(channel) }
+          entries.each { |entry| record_probe(entry) }
+          Result.ok({"accounts" => JSON::Any.new(entries.map { |entry| row(entry, probe: true) })})
         end
 
         # health 映射：disabled（配置开关）> 绑定适配器健康 > missing（Q4 显式
         # 缺凭据账号，凭据待 rotate）> unbound。
         private def rows(probe : Bool) : Array(JSON::Any)
-          CHANNELS.flat_map { |channel| channel_entries(channel) }.map do |entry|
-            error = entry.error
-            if probe && error.nil?
-              error = "not bound" unless entry.bound
-              error = "unhealthy: #{entry.health}" if error.nil? && {"offline", "degraded"}.includes?(entry.health)
-            end
-            JSON::Any.new({
-              "channel"       => JSON::Any.new(entry.channel),
-              "account_id"    => JSON::Any.new(entry.account_id),
-              "bound"         => JSON::Any.new(entry.bound),
-              "health"        => JSON::Any.new(entry.health),
-              "last_event_at" => JSON::Any.new(entry.last_event_at),
-              "error"         => JSON::Any.new(error),
-              "address"       => JSON::Any.new(entry.address),
-            } of String => JSON::Any)
+          CHANNELS.flat_map { |channel| channel_entries(channel) }.map { |entry| row(entry, probe) }
+        end
+
+        private def row(entry : Entry, probe : Bool) : JSON::Any
+          error = entry.error
+          if probe && error.nil?
+            error = "not bound" unless entry.bound
+            error = "unhealthy: #{entry.health}" if error.nil? && {"offline", "degraded"}.includes?(entry.health)
+          end
+          JSON::Any.new({
+            "channel"       => JSON::Any.new(entry.channel),
+            "account_id"    => JSON::Any.new(entry.account_id),
+            "bound"         => JSON::Any.new(entry.bound),
+            "health"        => JSON::Any.new(entry.health),
+            "last_event_at" => JSON::Any.new(entry.last_event_at),
+            "error"         => JSON::Any.new(error),
+            "address"       => JSON::Any.new(entry.address),
+          } of String => JSON::Any)
+        end
+
+        # probe 喂运行态事件环（M8.8-WP2 #847）：探测的成功/失败按行内既证
+        # 记录（error 行失败；未绑定/离线退化为失败），不新增网络探测。
+        private def record_probe(entry : Entry) : Nil
+          if error = entry.error
+            ::Sebas::Channels::Common::ACCOUNT_EVENTS.record(entry.channel, entry.account_id, "probe", false, error)
+          elsif !entry.bound
+            ::Sebas::Channels::Common::ACCOUNT_EVENTS.record(entry.channel, entry.account_id, "probe", false, "not bound")
+          elsif {"offline", "degraded"}.includes?(entry.health)
+            ::Sebas::Channels::Common::ACCOUNT_EVENTS.record(entry.channel, entry.account_id, "probe", false, "unhealthy: #{entry.health}")
+          else
+            ::Sebas::Channels::Common::ACCOUNT_EVENTS.record(entry.channel, entry.account_id, "probe", true, nil)
           end
         end
 
@@ -224,6 +250,8 @@ module Sebas
             raise WriteFailure.new("failed to detach adapter for #{channel}/#{account_id}: #{ex.message}")
           end
           warnings = ["vault namespace keyring:#{channel}/#{account_id}/* is not cleaned automatically"]
+          # 运行态事件环回收（M8.8-WP2 #847）：账号注销后环条目一并清空。
+          ::Sebas::Channels::Common::ACCOUNT_EVENTS.clear(channel, account_id)
           receipt(channel, account_id, reloaded, "deleted", warnings)
         rescue ex : Rejected
           Result.invalid(ex.errors.join("; "))

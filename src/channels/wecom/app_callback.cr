@@ -62,16 +62,27 @@ module Sebas
           return SendResult.error("wecom agentid missing (account=#{@account.id})") if agentid.empty?
           payload = message_payload(peer, content, agentid)
           response = post_message(provider, payload, idempotency_key)
-          handle_send_response(provider, response)
+          result = handle_send_response(provider, response)
+          record_event("send", result.ok?, result.ok? ? nil : "wecom message/send failed")
+          result
         rescue ex : WecomApiError
           Log.error { "outbound send failed (account=#{@account.id}, errcode=#{ex.errcode}): #{ex.message}" }
+          record_event("send", false, "wecom errcode=#{ex.errcode}")
           SendResult.error("wecom errcode=#{ex.errcode} (account=#{@account.id}): #{ex.message}")
         rescue ex : Common::TokenFetchError
           Log.error { "wecom gettoken failed (account=#{@account.id}): #{ex.message}" }
+          record_event("send", false, "wecom gettoken failed")
           SendResult.error("wecom gettoken failed (account=#{@account.id}): #{ex.message}")
         rescue ex : ::Exception
           Log.error(exception: ex) { "outbound send error (account=#{@account.id})" }
+          record_event("send", false, "wecom send failed")
           SendResult.error("wecom send failed (account=#{@account.id})")
+        end
+
+        # token 只读快照（M8.8-WP2 #847）：出站 provider 由装配点注入
+        # （with_token_provider）；未注入即 not_applicable。
+        def token_snapshot : Common::TokenSnapshot
+          @token_provider.try(&.snapshot) || Common::TokenSnapshot.new("not_applicable", nil)
         end
 
         # 企微 message/send 请求体：agentid 数字按数字发、非数字原样发（真机为数字）。
