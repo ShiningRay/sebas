@@ -298,10 +298,11 @@ module Sebas
           hints
         end
 
-        # category/tags 词法（M4x-WP1，#147）：小写字母或数字开头，之后小写字母/
-        # 数字/连字符；长度 1..64。\A\z 严格锚定整串（PCRE2 的 $ 允许末尾换行前
+        # category 词法（2026-12-16 Maintainer 裁决放开）：Unicode 字母/数字开头，
+        # 之后 Unicode 字母/数字/连字符（中文分类名合法）。tags 仍保持小写 ASCII
+        # 词法（命令标识语义）。\A\z 严格锚定整串（PCRE2 的 $ 允许末尾换行前
         # 匹配，YAML block scalar 带尾换行的值会漏过 $）。常量放模块级供 spec 对齐。
-        AGENT_CATEGORY_PATTERN = /\A[a-z0-9][a-z0-9-]*\z/
+        AGENT_CATEGORY_PATTERN = /\A[\p{L}\p{N}][\p{L}\p{N}-]*\z/
 
         private def agent_category_valid?(value : String) : Bool
           (1..64).covers?(value.size) && value.matches?(AGENT_CATEGORY_PATTERN)

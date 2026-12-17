@@ -284,6 +284,18 @@ module Sebas
         getter smtp : SmtpConfig?
         getter credentials : Hash(String, String) = {} of String => String
 
+        # 日志展示用掩码地址（非秘密也不完整暴露）：本地部分首尾字符保留、中间 ***，
+        # 域名全显。例：pingfan.ray@gmail.com → p***y@gmail.com；缺 user 或格式
+        # 异常返回 "-"（日志可恒定插值，不产生 nil 分支）。
+        def masked_user : String
+          user = credentials["user"]?
+          return "-" if user.nil? || user.empty?
+          local, sep, domain = user.partition("@")
+          return "-" if sep.empty? || local.empty? || domain.empty?
+          masked = local.size >= 4 ? "#{local[0]}***#{local[-1]}" : "#{local[0]}***"
+          "#{masked}@#{domain}"
+        end
+
         def required_credential_groups : Array(Array(String))
           [["user"], ["password"]]
         end
@@ -390,6 +402,11 @@ module Sebas
         # 仅用于局域网/自建 relay 等无法提供 TLS 的端点，装配时 WARN 提示密钥明文风险。
         # 方法名 allow_insecure_http?（Boolean getter 命名约定）。
         getter? allow_insecure_http : Bool = false
+        # 手动模型条目（models.add / models.remove 写入面，M9.5 扩展）：extra 与
+        # 远端拉取清单合并展示（去重），hidden 把远端/extra 条目从清单隐藏。
+        # 随 config 文件落盘，热更新经 reload_from_content 生效。
+        getter extra_models : Array(String) = [] of String
+        getter hidden_models : Array(String) = [] of String
       end
 
       class AgentConfig

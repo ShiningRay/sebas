@@ -4,12 +4,14 @@ require "./sessions"
 require "./workflows"
 require "./workflow_writer"
 require "./run_cancel_writer"
+require "./run_replay_writer"
 require "./tools_view"
 require "./skills_view"
 require "./plugins_view"
 require "./plugins_writer"
 require "./providers_view"
 require "./providers_writer"
+require "./bindings_writer"
 require "./accounts"
 require "./accounts_pipeline"
 require "./models_view"
@@ -24,25 +26,20 @@ require "../../platform/store/store"
 # IPC 只做 NDJSON 帧编解码，HTTP 只做请求/响应编解码；两个传输共用同一份
 # `call`，验收要求的「同一份 spec 断言两种传输」才有意义。
 #
-# 认证口径与 IPC 现状一一对应（§4.2 表），由 `AUTH_REQUIRED` 单点声明：
-# 写命令与提交、审批决策要 token；只读查询匿名。传输层不得各自维护一张表。
+# 认证口径（2026-12-16 Maintainer 裁决收紧，原 §4.2「只读匿名」口径废止）：
+# 除匿名白名单外的全部命令都要 token——数据面读命令（agents/workflows/
+# plugins/providers/工具技能等）不再匿名暴露；sessions.list 保持匿名，
+# 供控制台连接探针徽标使用。fail-closed：新增命令默认需 token，
+# 显式进 `ANONYMOUS_READ` 才匿名。IPC 分派不查本表（socket 既有边界），
+# 传输层不得再各自另立 HTTP 口径。
 module Sebas
   module Admin
     module Service
       class Commands
-        # 需要 token 的命令（写命令、提交、审批决策）。其余已注册命令匿名可读。
-        AUTH_REQUIRED = %w[
-          agents.create agents.update
-          tui.input sessions.ensure
-          approvals.approve approvals.deny
-          fork join
-          workflows.create workflows.update workflows.delete workflows.enable
-          runs.cancel runs.replay
-          providers.create providers.update providers.delete providers.rotate-key
-          plugins.validate
-          plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback plugins.uninstall
-          models.list models.refresh
-          accounts.create accounts.update accounts.delete accounts.enable accounts.disable accounts.rotate-credential
+        # 匿名可调白名单：仅连接探针。其余已注册命令一律要 token
+        # （2026-12-16 Maintainer 收紧裁决；accounts 读命令亦不匿名）。
+        ANONYMOUS_READ = %w[
+          sessions.list
         ]
 
         # 命令表：缺省可见性判定与「未知命令」同源，避免两个传输对同一命令
@@ -59,12 +56,13 @@ module Sebas
           skills.list skills.view
           providers.list providers.get
           models.list models.refresh
+          models.add models.remove models.enable
           providers.create providers.update providers.delete providers.rotate-key
           plugins.list plugins.get plugins.validate
           plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback plugins.uninstall
           workflows.create workflows.update workflows.delete workflows.enable
           runs.cancel runs.replay
-          accounts.list accounts.status
+          accounts.list accounts.status accounts.get
           accounts.create accounts.update accounts.delete accounts.enable accounts.disable accounts.rotate-credential
           channels.probe
         ]
@@ -114,6 +112,9 @@ module Sebas
         # providers.create / update / delete 写管线（M9.4-WP2 #721）：网关注入
         # （config 路径 + 热重载 + vault 清理）。
         setter providers_writer : ::Sebas::Admin::Service::ProvidersWriter?
+        # bindings.list / create / remove（M9.5 扩展：概览画布连线落盘）：网关注入
+        # （与 providers writer 同一份 reload 通道；绑定规则热换无需重启）。
+        setter bindings_writer : ::Sebas::Admin::Service::BindingsWriter?
         # accounts 域七命令（M8.8-WP1 #846）：网关注入（config 路径 + 热重载 +
         # registry/supervisor 双键摘除 + vault + 重建回调）。status 实现归
         # M8.8-WP2 #847，未注入实现前命令存在但回 501。
@@ -128,7 +129,7 @@ module Sebas
         end
 
         def self.auth_required?(command : String) : Bool
-          AUTH_REQUIRED.includes?(command)
+          !ANONYMOUS_READ.includes?(command)
         end
 
         # 返回 nil 表示命令不在本服务管辖（传输层按 unknown command 处理）。
@@ -145,7 +146,8 @@ module Sebas
           when "approvals.deny"    then approvals_decide("approvals.deny", params)
           when "tui.input", "tui.submissions.get", "sessions.ensure"
             tui_dispatch(command, params)
-          when "fork", "join"               then fork_join(command, params)
+          when "fork"                       then fork_join(command, params)
+          when "join"                       then fork_join(command, params)
           when "llm.metrics.snapshot"       then metrics_snapshot(params)
           when "workflows.list"             then workflows_list
           when "workflows.create"           then workflows_write("workflows.create", params)
@@ -175,6 +177,7 @@ module Sebas
           when "plugins.rollback"           then plugins_write("plugins.rollback", params)
           when "plugins.uninstall"          then plugins_write("plugins.uninstall", params)
           when "accounts.list"              then accounts_dispatch("accounts.list", params)
+          when "accounts.get"               then accounts_dispatch("accounts.get", params)
           when "accounts.status"            then accounts_status(params)
           when "accounts.create"            then accounts_dispatch("accounts.create", params)
           when "accounts.update"            then accounts_dispatch("accounts.update", params)
@@ -183,6 +186,12 @@ module Sebas
           when "accounts.disable"           then accounts_dispatch("accounts.disable", params)
           when "accounts.rotate-credential" then accounts_dispatch("accounts.rotate-credential", params)
           when "channels.probe"             then accounts_dispatch("channels.probe", params)
+          when "models.add"                 then models_write("models.add", params)
+          when "models.remove"              then models_write("models.remove", params)
+          when "models.enable"              then models_write("models.enable", params)
+          when "bindings.list"              then bindings_list
+          when "bindings.create"            then bindings_write("bindings.create", params)
+          when "bindings.remove"            then bindings_write("bindings.remove", params)
           end
         end
 
@@ -194,11 +203,14 @@ module Sebas
           Result.unavailable("accounts.status not wired (M8.8-WP2 #847)")
         end
 
+        # accounts 域分派：网关注入 AccountsService（#846）时按命令转接；
+        # 未装配统一 501（无热重载上下文的嵌入式场景），不返回空对象。
         private def accounts_dispatch(command : String, params : Hash(String, JSON::Any)) : Result
           service = @accounts_service
           return Result.unavailable("accounts commands not wired") if service.nil?
           case command
           when "accounts.list"              then service.list
+          when "accounts.get"               then service.get(JSON::Any.new(params))
           when "channels.probe"             then service.probe
           when "accounts.create"            then service.create(JSON::Any.new(params))
           when "accounts.update"            then service.update(JSON::Any.new(params))
@@ -253,6 +265,45 @@ module Sebas
           end
         end
 
+        # ---- bindings ----
+
+        # 绑定管理（M9.5 扩展）：list 只读 CURRENT bindings 段；create/remove
+        # 走 bindings writer 同一 reload 先验后换通道（规则热换无需重启）；
+        # 未注入实现时 501。
+        private def bindings_list : Result
+          writer = @bindings_writer
+          return Result.unavailable("bindings.list not wired") if writer.nil?
+          writer.list
+        end
+
+        private def bindings_write(command : String, params : Hash(String, JSON::Any)) : Result
+          writer = @bindings_writer
+          return Result.unavailable("bindings write commands not wired") if writer.nil?
+          case command
+          when "bindings.create" then writer.create(JSON::Any.new(params))
+          when "bindings.remove" then writer.remove(JSON::Any.new(params))
+          else
+            Result.invalid("unknown bindings command: #{command}")
+          end
+        end
+
+        # ---- models（手动条目管理） ----
+
+        # models.add / models.remove（M9.5 扩展）：手动补充/隐藏模型条目，
+        # 走 providers 同一写管线（providers.<name>.extra_models / hidden_models
+        # 落盘）；未注入实现时 501。
+        private def models_write(command : String, params : Hash(String, JSON::Any)) : Result
+          writer = @providers_writer
+          return Result.unavailable("model write commands not wired") if writer.nil?
+          case command
+          when "models.add"    then writer.add_model(JSON::Any.new(params))
+          when "models.remove" then writer.remove_model(JSON::Any.new(params))
+          when "models.enable" then writer.enable_model(JSON::Any.new(params))
+          else
+            Result.invalid("unknown model command: #{command}")
+          end
+        end
+
         # rotate-key（契约 §7）：只写 vault；未注入实现时 501。载荷不进日志。
         private def providers_rotate(params : Hash(String, JSON::Any)) : Result
           writer = @providers_writer
@@ -290,7 +341,7 @@ module Sebas
         # ---- plugins ----
 
         # 只读视图（契约 plugins-admin.md §4）：未注入时 501；list/get 匿名只读
-        # registry，validate 读本地目录（token 由 AUTH_REQUIRED 声明）。
+        # registry，validate 读本地目录（token 口径见 auth_required?）。
         private def plugins_list(params : Hash(String, JSON::Any)) : Result
           view = @plugins_view
           return Result.unavailable("plugins.list not wired") if view.nil?

@@ -138,7 +138,7 @@ bench/                     # 运行基准 harness 与场景（M6.6，新增目�
 src/admin/
   commitment_admin.cr      # 承诺与提醒管理面（M5.3-WP2 / M6.3-WP2）：命令闭集
                            # commitments.list/get/create/update/pause/snooze/
-                           # complete/cancel、checkpoints/deliveries.list、
+                           # complete/cancel、checkpoints/deliveries/reminders.list、
                            # today.view/dayend 与 external.objects.list/failures.list/
                            # connectors.disable——IPC/HTTP 双入口同一语义实现；
                            # 状态迁移只经矩阵入口，snooze 必须形成新时间或条件；

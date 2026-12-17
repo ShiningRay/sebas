@@ -34,8 +34,9 @@ module Sebas
       TAG_PATTERN      = /\A[a-z0-9][a-z0-9-]*\z/
       TAG_MAX_SIZE     = 32
       DISPLAY_NAME_MAX = 80
+      CATEGORY_MAX     = 64
       # update 只接受补丁里显式出现的字段；agent_id 出现即拒绝（不可改身份）
-      UPDATE_FIELDS = %w[display_name model tags persona_file]
+      UPDATE_FIELDS = %w[display_name model tags persona_file category]
 
       getter config_path : Path
 
@@ -195,6 +196,8 @@ module Sebas
             tags = parse_tags(raw) || raise AgentAdminError.new("tags must be an array of strings")
             validate_tags!(tags)
             fields[key] = ::YAML::Any.new(tags.map { |tag| ::YAML::Any.new(tag) })
+          when "category"
+            fields[key] = category_field(raw)
           end
         end
         fields
@@ -261,6 +264,25 @@ module Sebas
         if agent_id.empty? || agent_id.size > ID_MAX_SIZE || !(agent_id =~ ID_PATTERN)
           raise AgentAdminError.new("invalid agent_id: #{agent_id.inspect} " \
                                     "(expected #{ID_PATTERN.source}, max #{ID_MAX_SIZE} chars)")
+        end
+      end
+
+      # category 写入值：空串/null → null（清除分类回到未分类）；非空走长度校验。
+      private def category_field(raw : ::JSON::Any) : ::YAML::Any
+        if raw.nil? || raw.as_s?.try(&.strip.empty?)
+          ::YAML::Any.new(nil)
+        else
+          value = raw.as_s? || raise AgentAdminError.new("category must be a string")
+          validate_category!(value)
+          ::YAML::Any.new(value)
+        end
+      end
+
+      # 分类口径与 loader 装配校验一致（2026-12-16 裁决放开）：Unicode 字母/数字
+      # 开头、之后可含连字符，1..64 字符（中文分类名合法）；先验后换仍 fail-closed。
+      private def validate_category!(category : String) : Nil
+        if category.strip.empty? || category.size > CATEGORY_MAX || !(category =~ /\A[\p{L}\p{N}][\p{L}\p{N}-]*\z/)
+          raise AgentAdminError.new("category must be 1..#{CATEGORY_MAX} characters of unicode letters/digits/hyphen (got '#{category}')")
         end
       end
 

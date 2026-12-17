@@ -13,6 +13,10 @@
 > 2026-12-15 Q2 修订（Maintainer 裁决）：原型评审后决定新建 web/ 前端子项目（React 19 + Vite +
 > TypeScript + Tailwind 4，pnpm），推翻「零构建」；零构建面板仍随网关发布，React 版产物接入
 > 编译期嵌入与 CI/release 装 Node 门禁为后续工作（见仓库 web/README.md）。
+> 2026-12-17 仓库拆分（Maintainer 裁决）：web/ 前端迁出为独立仓库
+> [ShiningRay/sebas-web](https://github.com/ShiningRay/sebas-web)；主仓 CI/release 不装 Node
+> 口径不变，构建产物按快照（manifest + sha256）接回编译期嵌入，接线工作包待建；
+> 本文历史小节中的 `web/` 自该日起均指 sebas-web 仓。
 
 ## 1 背景与现状
 
@@ -140,7 +144,8 @@ scheduling、commitments、projections 三组）保持路径、方法与响应�
 - **Q2 修订（2026-12-15，Maintainer 裁决）**：原型评审后决定建 web/ React 子项目
   （React 19 + Vite + TypeScript + Tailwind 4，pnpm），推翻上一条「零构建」口径；上条所述
   零构建面板继续随网关发布，React 版 dist 接入编译期嵌入、CI/release 装 Node 的构建门禁
-  为后续工作。
+  为后续工作。2026-12-17 起该子项目拆为独立仓库 ShiningRay/sebas-web，主仓不装 Node，
+  产物快照回嵌待建（见文首修订记录）。
 
 **实施补记（M9.1-WP2 #678，2026-12-13）**：
 
@@ -329,7 +334,7 @@ TUI 不消费该字段，本次不改 `src/admin/tui/` 任何渲染路径；avat
 | 编号 | 问题 | 裁决口径（2026-12-11） |
 |---|---|---|
 | Q1 | 静态资产用编译期嵌入，还是运行时目录 | 嵌入（release 不新增运行时依赖） |
-| Q2 | 前端零构建原生 JS，还是 TS 构建链 | 2026-12-11 定零构建；2026-12-15 修订：建 web/ React 构建链子项目（pnpm），零构建面板仍随网关发布 |
+| Q2 | 前端零构建原生 JS，还是 TS 构建链 | 2026-12-11 定零构建；2026-12-15 修订：建 web/ React 构建链子项目（pnpm），零构建面板仍随网关发布；2026-12-17 该子项目拆为独立仓 sebas-web |
 | Q3 | 路由命名沿用点号命令名，还是 RESTful | 点号命令名 |
 | Q4 | 首版写操作范围 | 含 Agent 编辑 / New Agent / 审批决策 / 日终 |
 | Q5 | token 存放 | 仅内存，刷新重填 |

@@ -11,7 +11,8 @@ require "../orchestration/calendar/privacy_view"
 # 本类只产 (code, body)，两个入口各自负责认证闸与传输封装。
 #
 # 命令集闭集（卡面风险条款：新增走后续包）：
-#   读：commitments.list/get、checkpoints.list、deliveries.list、today.view
+#   读：commitments.list/get、checkpoints.list、deliveries.list、reminders.list、
+#       today.view
 #   写：commitments.create/update/pause/snooze/complete/cancel、today.dayend
 #
 # 归属边界（卡面）：Today 取数/排序/容量缺口与四操作语义归 #72（TodayView +
@@ -27,7 +28,8 @@ module Sebas
       Log = ::Sebas::Log.for("admin.commitments")
 
       READ_COMMANDS = %w[commitments.list commitments.get checkpoints.list
-        deliveries.list today.view external.objects.list external.failures.list]
+        deliveries.list reminders.list today.view
+        external.objects.list external.failures.list]
       WRITE_COMMANDS = %w[commitments.create commitments.update commitments.pause
         commitments.snooze commitments.complete commitments.cancel
         today.dayend external.connectors.disable external.collections.restore]
@@ -60,6 +62,7 @@ module Sebas
           finish(params, command == "commitments.complete" ? "completed" : "cancelled")
         when "checkpoints.list"             then checkpoints(params)
         when "deliveries.list"              then deliveries(params)
+        when "reminders.list"               then reminders(params)
         when "today.view"                   then today_view(params)
         when "today.dayend"                 then dayend(params)
         when "external.objects.list"        then external_objects_list(params)
@@ -100,6 +103,16 @@ module Sebas
         rows = id ? store.deliveries_for(id) : store.deliveries_recent
         {200, {
           deliveries:      rows.map { |dlv| delivery_json(dlv) },
+          channel_notices: [ADMISSION_NOTICE],
+        }.to_json}
+      end
+
+      # 提醒清单（月历摊平用）：全量 created_at 升序带上限，无过滤口径；
+      # 未决提醒按承诺过滤走 store.pending_reminders_for（捕获侧口径），不经本命令
+      private def reminders(params : JSON::Any) : Tuple(Int32, String)
+        rows = store.reminders_list
+        {200, {
+          reminders:       rows.map { |row| reminder_json(row) },
           channel_notices: [ADMISSION_NOTICE],
         }.to_json}
       end
@@ -331,6 +344,8 @@ module Sebas
           "owner"                => JSON::Any.new(row.owner),
           "state"                => JSON::Any.new(row.state),
           "due_at"               => JSON::Any.new(row.due_at),
+          "due_wall"             => JSON::Any.new(row.due_wall),
+          "due_tz"               => JSON::Any.new(row.due_tz),
           "prepare_window"       => JSON::Any.new(row.prepare_window),
           "completion_condition" => JSON::Any.new(row.completion_condition),
           "followup_policy"      => JSON::Any.new(row.followup_policy),
@@ -367,6 +382,18 @@ module Sebas
           "state"          => JSON::Any.new(d.state),
           "sent_at"        => JSON::Any.new(d.sent_at),
           "created_at"     => JSON::Any.new(d.created_at),
+        }.as(Hash(String, JSON::Any)))
+      end
+
+      private def reminder_json(r : ::Sebas::Platform::Store::ReminderRow) : JSON::Any
+        JSON::Any.new({
+          "id"              => JSON::Any.new(r.id),
+          "commitment_id"   => JSON::Any.new(r.commitment_id),
+          "why"             => JSON::Any.new(r.why),
+          "escalate_budget" => JSON::Any.new(r.escalate_budget.to_i64),
+          "due_at"          => JSON::Any.new(r.due_at),
+          "state"           => JSON::Any.new(r.state),
+          "created_at"      => JSON::Any.new(r.created_at),
         }.as(Hash(String, JSON::Any)))
       end
 

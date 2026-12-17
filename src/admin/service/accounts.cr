@@ -37,7 +37,7 @@ module Sebas
         alias Reload = ::Sebas::Platform::Config::ReloadResult
 
         record Entry, channel : String, account_id : String, bound : Bool, health : String,
-          last_event_at : String?, error : String?
+          last_event_at : String?, error : String?, address : String? = nil
 
         # channels/bindings 走取值 proc（热更新整根替换后恒为新快照，不用启动期
         # 的旧对象）；rebuild 由 gateway 注入（按渠道重建适配器）。
@@ -78,6 +78,7 @@ module Sebas
               "health"        => JSON::Any.new(entry.health),
               "last_event_at" => JSON::Any.new(entry.last_event_at),
               "error"         => JSON::Any.new(error),
+              "address"       => JSON::Any.new(entry.address),
             } of String => JSON::Any)
           end
         end
@@ -95,7 +96,8 @@ module Sebas
                        "unbound"
                      end
             Entry.new(channel, account.id, !bound.nil?, health,
-              @last_event_at.call(channel, account.id), account.enabled? ? nil : "disabled")
+              @last_event_at.call(channel, account.id), account.enabled? ? nil : "disabled",
+              address_of(channel, account))
           end
         end
 
@@ -252,11 +254,74 @@ module Sebas
           # 重建即注册；同凭据冲突的 park 仍由监督体判定（Q5：enable 重建后
           # supervisor.register 成功路径会清自己的 parked 陈旧态）。
           @rebuild.call(channel, account_id)
+          Log.info { "channel account enabled (channel=#{channel}, account=#{account_id}#{user_tag(channel, account_id)})" }
           receipt(channel, account_id, reloaded)
         rescue ex : Rejected
           Result.invalid(ex.errors.join("; "))
         rescue ex : WriteFailure
           Result.failure("internal: #{ex.message}")
+        end
+
+        # ---- accounts.get：单账号事实面板（只读，凭据只给引用名不回显值）----
+
+        # 回执字段按渠道逐项填充（email 展开.smtp 五件），分支即字段，不并块。
+        # ameba:disable Metrics/CyclomaticComplexity
+        def get(params : JSON::Any) : Result
+          channel, account_id = target(params)
+          return unknown_channel(channel) unless channel && CHANNELS.includes?(channel)
+          account = find_account(channel, account_id)
+          return not_found_account(channel, account_id) unless account
+
+          bound_adapter = @registry.find(channel, account.id)
+          health = if !account.enabled?
+                     "disabled"
+                   elsif bound_adapter
+                     bound_adapter.health
+                   elsif !account.credentials_complete?
+                     "missing"
+                   else
+                     "unbound"
+                   end
+          last_event = @last_event_at.call(channel, account.id)
+          address = address_of(channel, account) || @vault.try(&.get(channel, account.id, "user"))
+          payload = {
+            "channel"         => JSON::Any.new(channel),
+            "account_id"      => JSON::Any.new(account.id),
+            "address"         => JSON::Any.new(address),
+            "bound"           => JSON::Any.new(!bound_adapter.nil?),
+            "health"          => JSON::Any.new(health),
+            "last_event_at"   => JSON::Any.new(last_event),
+            "platform"        => JSON::Any.new(nil),
+            "receive"         => JSON::Any.new(nil),
+            "smtp_host"       => JSON::Any.new(nil),
+            "smtp_port"       => JSON::Any.new(nil),
+            "smtp_tls"        => JSON::Any.new(nil),
+            "credential_refs" => JSON::Any.new([] of JSON::Any),
+          } of String => JSON::Any
+          if email = account.as?(::Sebas::Platform::Config::EmailAccount)
+            smtp = email.smtp
+            payload["platform"] = JSON::Any.new(email.platform) if email.platform
+            payload["receive"] = JSON::Any.new(email.receive)
+            payload["smtp_host"] = JSON::Any.new(smtp.try(&.host)) if smtp.try(&.host)
+            payload["smtp_port"] = JSON::Any.new(smtp.try(&.port).to_i64) if smtp
+            payload["smtp_tls"] = JSON::Any.new(smtp.try(&.tls)) if smtp.try(&.tls)
+            payload["credential_refs"] = JSON::Any.new(email.credential_refs.keys.sort!.map { |name| JSON::Any.new(name) })
+          end
+          Result.ok(payload)
+        end
+
+        # 展示用身份地址（非秘密）：email 渠道取收发地址 credentials["user"]；
+        # 其他渠道无统一地址形态，保持 nil（诚实缺省，不造示意值）。
+        private def address_of(channel : String, account : ::Sebas::Platform::Config::AccountBase) : String?
+          return unless channel == "email"
+          addr = account.as?(::Sebas::Platform::Config::EmailAccount).try(&.credentials["user"]?)
+          addr.nil? || addr.empty? ? nil : addr
+        end
+
+        # 日志里账号标识旁附掩码邮箱（email 渠道，非秘密）；非邮箱渠道返回空串。
+        private def user_tag(channel : String, account_id : String) : String
+          masked = find_account(channel, account_id).as?(::Sebas::Platform::Config::EmailAccount).try(&.masked_user)
+          masked && masked != "-" ? ", user=#{masked}" : ""
         end
 
         def disable(params : JSON::Any) : Result
@@ -281,6 +346,7 @@ module Sebas
             rollback_to(old_text: raw)
             raise WriteFailure.new("failed to drain adapter for #{channel}/#{account_id}: #{ex.message}")
           end
+          Log.info { "channel account disabled (channel=#{channel}, account=#{account_id}#{user_tag(channel, account_id)})" }
           receipt(channel, account_id, reloaded, "disabled")
         rescue ex : Rejected
           Result.invalid(ex.errors.join("; "))

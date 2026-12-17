@@ -1,4 +1,5 @@
 require "spec"
+require "../../src/sebas"
 require "file_utils"
 require "../../src/admin/ipc/server"
 require "../../src/admin/tui/client"
@@ -198,6 +199,33 @@ module Sebas
         updated.should_not be_nil
         updated_event = updated || raise "missing event.agent.updated"
         updated_event["payload"]["changed"].as_a.map(&.as_s).should eq(["display_name"])
+
+        # category（M9.5 扩展）：设置/中文（Unicode 词法裁决）/清除
+        category_receipt = client.request("agents.update", {
+          "agent_id" => JSON::Any.new("main"),
+          "patch"    => JSON::Any.new({
+            "category" => JSON::Any.new("实验组"),
+          } of String => JSON::Any),
+        }).should_not be_nil
+        category_receipt["payload"]["changed"].as_a.map(&.as_s).should eq(["category"])
+        fixture.config.agents["main"].category.as(String).should eq("实验组")
+
+        dashes = client.request("agents.update", {
+          "agent_id" => JSON::Any.new("main"),
+          "patch"    => JSON::Any.new({
+            "category" => JSON::Any.new("---"),
+          } of String => JSON::Any),
+        }).should_not be_nil
+        dashes["error"].as_s.should contain("category")
+
+        cleared = client.request("agents.update", {
+          "agent_id" => JSON::Any.new("main"),
+          "patch"    => JSON::Any.new({
+            "category" => JSON::Any.new(""),
+          } of String => JSON::Any),
+        }).should_not be_nil
+        cleared["payload"]["changed"].as_a.map(&.as_s).should eq(["category"])
+        fixture.config.agents["main"].category.should be_nil
 
         # agent_id 在 patch 内 → 拒绝（agent_id 不可变）
         rejected = client.request("agents.update", {

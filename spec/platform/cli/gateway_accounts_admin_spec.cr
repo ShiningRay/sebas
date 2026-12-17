@@ -95,7 +95,8 @@ describe "gateway accounts service (#846)" do
       rows.find { |row| row["account_id"].as_s == "mail-late" }.try(&.["health"].as_s).should eq("missing")
       # 写命令要求 token：经 AUTH_REQUIRED 单点，匿名调用被传输层拒绝（此处只证服务成形）
       ::Sebas::Admin::Service::Commands.auth_required?("accounts.create").should be_true
-      ::Sebas::Admin::Service::Commands.auth_required?("accounts.list").should be_false
+      # 收紧裁决（#853）：accounts 读命令不再匿名
+      ::Sebas::Admin::Service::Commands.auth_required?("accounts.list").should be_true
     end
   end
 

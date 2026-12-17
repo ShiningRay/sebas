@@ -23,6 +23,16 @@ Web/TUI 给不出候选清单。本契约补两个只读命令，把「远端模
 |---|---|---|
 | `models.list { provider }` | token | `{provider, base_url, fetched_at, cached, models:[{id, owned_by?}]}` |
 | `models.refresh { provider }` | token | 同上，`cached:false` |
+| `models.add { name, model }` | token | `{name, model, applied, extra_models, hidden_models}` |
+| `models.remove { name, model }` | token | 同上 |
+| `models.enable { name, model }` | token | 同上 |
+
+手动条目管理（M9.5 扩展）：`models.add` 追加 `providers.<name>.extra_models`（与远端拉取合并去重，
+解除同名隐藏）；`models.remove` 对 extra 条目直接移除、对远端拉取条目写入 `hidden_models` 隐藏
+（不碰缓存本体）；`models.enable` 从 `hidden_models` 移除隐藏（未隐藏时幂等 200）。三者走
+providers 写管线同一份「reload 先验后换 + 原子落盘」；空列表不落键。展示层合并：payload 返回
+全集（远端 ∪ extra ∪ hidden），hidden 条目 `enabled: false` 供滑块灰显——禁用条目留在清单里
+才滑得回来；extra 条目 `owned_by: "manual"`。
 
 错误码（`error_response`，不返回空清单）：
 

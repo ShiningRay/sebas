@@ -83,14 +83,24 @@ module Sebas
           end
         end
 
-        # 载荷形状（契约 §3）：{provider, base_url, fetched_at, cached, models:[{id, owned_by?}]}
+        # 载荷形状（契约 §3）：{provider, base_url, fetched_at, cached,
+        # models:[{id, owned_by?, enabled}]}
+        # 展示层合并手动条目（models.add / models.remove / models.enable 写入面）：
+        # 全集 = 远端拉取 ∪ extra ∪ hidden（hidden 条目也返回，enabled:false 供
+        # 滑块灰显——禁用条目留在清单里才滑得回来）；排序保持远端序 + extra 追加。
         private def payload(name : String, base_url : String,
                             models : Array(::Sebas::Providers::Models::Entry),
                             fetched_at : Time, cached : Bool) : Hash(String, JSON::Any)
-          entries = models.map do |model|
+          cfg = @providers.call[name]?
+          extra = cfg.try(&.extra_models) || [] of String
+          hidden = cfg.try(&.hidden_models) || [] of String
+          all_ids = (models.map(&.id) + extra + hidden).uniq
+          by_id = models.to_h { |entry| {entry.id, entry} }
+          entries = all_ids.map do |id|
             JSON::Any.new({
-              "id"       => JSON::Any.new(model.id),
-              "owned_by" => JSON::Any.new(model.owned_by),
+              "id"       => JSON::Any.new(id),
+              "owned_by" => JSON::Any.new(by_id[id]?.try(&.owned_by) || "manual"),
+              "enabled"  => JSON::Any.new(!hidden.includes?(id)),
             } of String => JSON::Any)
           end
           {
