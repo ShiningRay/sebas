@@ -2,6 +2,9 @@
 # （design.md §4.1/§5.2；两形态归并：长连接型/回调型；M0 落 email，M1 落企微/飞书）
 require "http"
 
+require "./common/account_events"
+require "./common/token_provider"
+
 module Sebas
   module Channels
     Log = Sebas::Log.for("channels")
@@ -57,6 +60,23 @@ module Sebas
       # 健康状态（§5.1 监督体上报；M1-WP2 起 TUI 可查）
       def health : String
         "unknown"
+      end
+
+      # 只读内省（M8.8-WP2 #847，accounts.status）：token 快照缺省
+      # not_applicable——无 token 刷新流的渠道（email 静态口令、Slack 直接持
+      # token、无出站 token 的长连接）；有缓存 provider 的适配器覆盖。
+      def token_snapshot : Common::TokenSnapshot
+        Common::TokenSnapshot.new("not_applicable", nil)
+      end
+
+      # 限流器只读快照：无限流器的渠道返回 nil（status 输出 null，不造示意值）。
+      def rate_limit_snapshot : Common::LimitSnapshot?
+        nil
+      end
+
+      # 出站/连接等运行态事件喂环（连接与 token 刷新在监督体/Provider 内喂）。
+      protected def record_event(operation : String, ok : Bool, message : String? = nil) : Nil
+        Common::ACCOUNT_EVENTS.record(@channel_type, @account_id, operation, ok, message)
       end
 
       def handle_callback(request : HTTP::Request) : CallbackResult

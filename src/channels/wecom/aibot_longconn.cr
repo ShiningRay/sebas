@@ -175,12 +175,15 @@ module Sebas
           begin
             errcode = send_and_wait(socket, frame, acked_req)
             raise AibotError.new(errcode, "errcode=#{errcode}") unless errcode.zero?
+            record_event("send", true)
             SendResult.success(acked_req)
           rescue ex : AibotError
             Log.error { "aibot send failed (account=#{@account.id}, errcode=#{ex.errcode})" }
+            record_event("send", false, "wecom aibot errcode=#{ex.errcode}")
             SendResult.error("wecom aibot errcode=#{ex.errcode} (account=#{@account.id})")
           rescue ex : ::Exception
             Log.error(exception: ex) { "aibot send error (account=#{@account.id})" }
+            record_event("send", false, "wecom aibot send failed")
             SendResult.error("wecom aibot send failed (account=#{@account.id})")
           end
         end

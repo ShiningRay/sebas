@@ -25,7 +25,7 @@
 
 | 域 | 操作 |
 |---|---|
-| 账号 | `accounts.list / create / update / delete / enable / disable`；`accounts.status`（连接状态、token 状态、限流水位、最近错误） |
+| 账号（M8.8，#846/#847，形状见下方「账号域」） | `accounts.list / get / status / create / update / delete / enable / disable / rotate-credential` |
 | 渠道回调 | `POST /cb/<channel>/<account_id>/<path>`（验签→落库→入总线，§5.2） |
 | Webhook | `POST /hooks/wake`、`POST /hooks/<name>`（带鉴权，触发 workflow） |
 | 编排 | `workflows.list / create / update / delete / enable`；`runs.list / get / replay`（账本回放）；`runs.cancel` |
@@ -59,6 +59,21 @@
 - `processes.terminate {process_id, unattended?}`：字段名是 `process_id` 而非 `id`——帧信封的 `id` 是请求关联键（客户端按载荷 `id` 匹配回包），复用会导致响应错位。走 `Approvals::Center` 的 L3 审批，`reuse_memo: false`（同一进程重复终止仍需重新批）。**`args_summary` 由服务端从登记表构造**（`terminate <id> source=<source> pid=<pid> <command>`），不接受客户端传命令行——memo key 含 `args_summary` 摘要，客户端可控文本等于可伪造他人的审批决策。
 - 返回 `status ∈ exited / already_exited / terminating / not_found`；超时未退按 `terminating` 如实返回，不谎报已结束。
 - 事件 `process.started` / `process.exited` 经 `events.subscribe` 旁路推送，载荷只含 `{id, source, pid, command, owner?, started_at}` 与 `{id, source, command, exit_code, duration_ms, reason}`——**不含 stdout / stderr / output**；publish 失败只记日志，不影响登记与终止。`command` 同样按 512 字符截断。
+
+**账号域（M8.8，#846/#847，契约 [accounts-admin-write.md](../proposals/accounts-admin-write.md) §4/§5）**：
+
+- 身份定位一律 `(channel, account_id)` 双键；身份字段不可改，凭据只走 `rotate-credential`（source-only，M8.8-WP3），
+  enable/disable 写配置开关经热更新管线生效；写命令要求 token，读命令匿名口径随 2026-12-16 收紧裁决（§9.1 表外不再假设匿名读）。
+- `accounts.status {channel, account_id}` 只读运行期快照（IPC 查询串/NDJSON、HTTP GET `/api/v1/accounts.status` 同形）：
+  - `health` / `bound`：监督体双键只读快照 + 适配器；`disabled` / `parked` 是独立状态，不伪装 `offline`；`missing` = Q4 显式缺凭据账号。
+  - `token`：`state ∈ valid / expiring / expired / unknown / not_applicable` + `expires_at`；只读缓存不触发刷新（30 分钟提前刷新缓冲沿用），
+    静态凭据渠道（email/Slack 直接持 token）报 `not_applicable`。
+  - `rate_limit`：限流器只读桶快照（rate/burst/逐 target tokens/cooling_until），查询不消耗令牌；未建桶 `buckets: []`；无限流器的渠道为 null。
+  - `last_error` / `last_success_at`：进程内事件环（容量 20 条/账号，双键独立，不落 SQLite），喂入点为连接（监督体）、token 刷新、
+    出站发送、探测（`channels.probe`）；消息脱敏截断，不含堆栈/凭据/原文 payload。
+  - `last_event_at`：沿用入站事件记录。
+- 查询无副作用：不触发刷新/发送/探测，不写 SQLite，不回显任何凭据值；未绑定运行态 `token` / `rate_limit` 为 null，不伪造空对象；
+  gateway 未装配统一 501。`accounts.delete` 注销后清空该账号事件环（限流桶随适配器实例消亡）；CLI 面板 `sebas accounts status <channel>/<account>`。
 
 契约版本化：协议带版本号与 caps 协商（NDJSON 首帧 hello 已有此机制；HTTP 走 `/api/v1/` 前缀）。TUI 对话帧在 IPC caps 中追加 `tui.subscribe`。
 

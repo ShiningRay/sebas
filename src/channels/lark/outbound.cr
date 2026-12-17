@@ -41,12 +41,36 @@ module Sebas
             sleep wait
           end
         end
+
+        # 只读快照（M8.8-WP2 #847）：窗口计数折算成 tokens（不 prune、不记账，
+        # 查询不消耗配额）；窗口满时 cooling_until 取最老一次发送滑出窗口的时刻。
+        def snapshot(account_id : String) : Common::LimitSnapshot
+          now = @clock.call
+          prefix = "lark:#{account_id}:"
+          @mutex.synchronize do
+            buckets = @sent.compact_map do |key, times|
+              next unless key.starts_with?(prefix)
+              recent = times.count { |time| now - time < @window }
+              next if recent.zero? # 窗口外残键不当成已建桶
+              tokens = (@limit - recent).to_f
+              oldest_recent = times.find { |time| now - time < @window }
+              cooling_until = recent >= @limit && oldest_recent ? Time.utc + (@window - (now - oldest_recent)) : nil
+              Common::BucketSnapshot.new(key[prefix.size..], tokens, cooling_until)
+            end
+            rate = @limit.to_f / @window.total_seconds
+            Common::LimitSnapshot.new(rate, @limit, buckets)
+          end
+        end
       end
 
       class LarkOutbound
         Log = Sebas::Log.for("channels.lark.outbound")
 
         getter base_url : String
+
+        # 内省（accounts.status，M8.8-WP2 #847）：token 与限流器只读暴露。
+        getter token_provider : Common::TokenProvider?
+        getter limiter : LarkRateLimiter
 
         # `sleep_fn` 供 spec 注入，避免真等退避。
         def initialize(@base_url : String, @provider : Common::TokenProvider? = nil,
@@ -80,6 +104,7 @@ module Sebas
               code = body["code"]?.try(&.as_i?) || 0
               if resp.success? && code.zero?
                 message_id = body["data"]?.try(&.["message_id"]?).try(&.as_s?)
+                Common::ACCOUNT_EVENTS.record("lark", account_id, "send", true, nil)
                 return SendResult.success(message_id)
               end
               if resp.status_code == 429 || code == 230020
@@ -90,15 +115,18 @@ module Sebas
             rescue ex : LarkRateLimited
               Log.warn { "lark outbound rate limited (account=#{account_id}): #{ex.message}" }
               if attempt >= @max_attempts
+                Common::ACCOUNT_EVENTS.record("lark", account_id, "send", false, "lark rate limited")
                 return SendResult.error("lark rate limited (account=#{account_id}, attempts=#{attempt})")
               end
               @sleep_fn.call(backoff)
               backoff = {backoff * 2, 30.seconds}.min
             rescue ex : LarkOutboundError
               Log.error { "lark outbound failed (account=#{account_id}, code=#{ex.code})" }
+              Common::ACCOUNT_EVENTS.record("lark", account_id, "send", false, "lark code=#{ex.code}")
               return SendResult.error("lark code=#{ex.code} (account=#{account_id})")
             rescue ex : ::Exception
               Log.error(exception: ex) { "lark outbound error (account=#{account_id})" }
+              Common::ACCOUNT_EVENTS.record("lark", account_id, "send", false, "lark outbound failed")
               return SendResult.error("lark outbound failed (account=#{account_id})")
             end
           end

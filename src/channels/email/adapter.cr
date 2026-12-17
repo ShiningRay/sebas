@@ -104,13 +104,22 @@ module Sebas
           begin
             smtp.send_mail(smtp_from, peer, "Sebas", Common.markdown_to_text(content))
             Log.info { "email sent to #{peer} (account=#{@account.id}, user=#{@account.masked_user}, key=#{idempotency_key || "none"})" }
+            record_event("send", true)
             SendResult.success
           ensure
             smtp.close
           end
         rescue ex : SmtpError | ::Socket::Error | IO::Error
           Log.error { "email send failed: #{ex.message}" }
+          # 喂环只留类型级摘要：SMTP 错误文本可能回显服务器问候，不进事件环。
+          record_event("send", false, "smtp send failed")
           SendResult.error(ex.message || ex.class.to_s)
+        end
+
+        # token 只读快照（M8.8-WP2 #847）：email 默认 StaticTokenProvider →
+        # not_applicable；spec 注入缓存型 provider 时透传其真实状态。
+        def token_snapshot : Common::TokenSnapshot
+          @provider.snapshot
         end
 
         # 连接信息（收发地址）

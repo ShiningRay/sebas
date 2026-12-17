@@ -134,11 +134,21 @@ describe "gateway accounts service (#846)" do
     end
   end
 
-  it "accounts.status 已注册但未装配实现，回 501（M8.8-WP2 #847 接管）" do
-    with_accounts_gateway("accounts-status-501") do |gateway|
+  it "accounts.status 经 gateway 装配后返回运行期真值（M8.8-WP2 #847 实现）" do
+    with_accounts_gateway("accounts-status-live") do |gateway|
       result = command_result(gateway, "accounts.status",
         %({"channel":"email","account_id":"mail-main"}))
-      result.status.should eq(501)
+      result.status.should eq(200)
+      payload = payload_of(result)
+      payload["channel"].as_s.should eq("email")
+      payload["account_id"].as_s.should eq("mail-main")
+      payload["health"].as_s.should_not be_empty
+      # 未绑定运行态不伪造 token/限流快照；成功回执不带错误文本
+      unless payload["bound"].as_bool
+        payload["token"].raw.should be_nil
+        payload["rate_limit"].raw.should be_nil
+      end
+      result.error.should be_nil
     end
   end
 end

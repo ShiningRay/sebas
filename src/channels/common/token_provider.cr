@@ -1,9 +1,12 @@
 # TokenProvider 统一抽象（M0-WP4 骨架，M1-WP3 全量：design.md §5.3）。
 # 三渠道 token 生命周期同构：缓存 + 临期提前刷新 + 失效重取。
 # email 应用专用密码路线无 token 流——StaticTokenProvider 占位。
+# M8.8-WP2 #847：`snapshot` 只读内省（不触发刷新），刷新成功/失败喂账号事件环。
 require "http/client"
 require "json"
 require "uri"
+
+require "./account_events"
 
 module Sebas
   module Channels
@@ -14,12 +17,23 @@ module Sebas
         end
       end
 
+      # token 只读快照（accounts.status 契约 §4.1）：
+      # state ∈ valid / expiring / expired / unknown / not_applicable。
+      # expires_at 仅缓存型 provider 可知时给出；静态凭据为 nil。
+      record TokenSnapshot, state : String, expires_at : Time?
+
       abstract class TokenProvider
         # 返回有效 token：缓存命中直返；临期（剩余<30min）提前刷新
         abstract def token : Token
 
         # 上游报失效（401/错误码）时标记失效，下次 token 重取
         abstract def invalidate : Nil
+
+        # 只读快照：读当前缓存状态，不触发刷新、不消耗任何配额。
+        # 缺省 unknown（子类按各自语义覆盖）。
+        def snapshot : TokenSnapshot
+          TokenSnapshot.new("unknown", nil)
+        end
       end
 
       # 静态 token（email 应用专用密码；永不过期）
@@ -33,6 +47,11 @@ module Sebas
 
         def invalidate : Nil
           # 静态凭据无可刷新语义；换 secret 走配置热更新（M1-WP8）
+        end
+
+        def snapshot : TokenSnapshot
+          # 无 token 刷新流的渠道（契约 §4.1）：不报 3650 天假到期。
+          TokenSnapshot.new("not_applicable", nil)
         end
       end
 
@@ -48,12 +67,48 @@ module Sebas
           @mutex.synchronize do
             cached = @cached
             return cached if cached && !cached.expired?(@refresh_buffer)
-            @cached = @fetch.call
+            begin
+              token = @fetch.call
+            rescue ex
+              record_event(false, ex)
+              raise ex
+            end
+            record_event(true, nil)
+            @cached = token
           end
         end
 
         def invalidate : Nil
           @mutex.synchronize { @cached = nil }
+        end
+
+        def snapshot : TokenSnapshot
+          @mutex.synchronize do
+            cached = @cached
+            # 从不读取缓存之外的状态，不触发 fetch（查询无副作用口径）。
+            return TokenSnapshot.new("unknown", nil) if cached.nil?
+            if Time.utc >= cached.expires_at
+              TokenSnapshot.new("expired", cached.expires_at)
+            elsif cached.expired?(@refresh_buffer)
+              TokenSnapshot.new("expiring", cached.expires_at)
+            else
+              TokenSnapshot.new("valid", cached.expires_at)
+            end
+          end
+        end
+
+        # 绑定账号身份：设置后刷新成功/失败喂账号事件环（operation=token_refresh）。
+        # 由装配点（gateway）注入；未绑定则不喂环。
+        def observes(channel_type : String, account_id : String) : Nil
+          @observes = {channel_type, account_id}
+        end
+
+        private def record_event(ok : Bool, ex : ::Exception?) : Nil
+          identity = @observes
+          return unless identity
+          # 摘要只留异常类短名（如 TokenFetchError）：异常文本可能含上游细节。
+          message = ex ? ex.class.name.split("::").last : nil
+          ACCOUNT_EVENTS.record(identity[0], identity[1], "token_refresh", ok, message)
         end
       end
 
