@@ -78,7 +78,9 @@ def with_m7_env(enabled : String, every : String, &)
 end
 
 def m7_config : ::Sebas::Platform::Config::Config
-  ::Sebas::Platform::Config::Loader.from_content(<<-YAML
+  # 随机端口（#859）：开发机/runner 常驻 gateway 时默认 18791/18790 必撞；
+  # 助手头注同款口径，实际端口在 listen 后回写。
+  ::Sebas::Platform::Config::Loader.from_content(gw_random_port_yaml + "\n" + <<-YAML
     channels:
       email:
         accounts:

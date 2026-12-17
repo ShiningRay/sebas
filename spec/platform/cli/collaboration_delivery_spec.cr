@@ -80,6 +80,8 @@ def collab_config : ::Sebas::Platform::Config::Config
       - { channel: email, account: test-acc, peer: "*", agent: main }
     gateway:
       collaboration: { max_hops: 4 }
+      ipc: { port: 0 }
+      http: { port: 0 }
     YAML
   )
 end
