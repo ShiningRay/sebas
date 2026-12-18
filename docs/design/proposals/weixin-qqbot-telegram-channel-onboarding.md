@@ -95,9 +95,8 @@ channels:
   HTTPS 主机；`bot_token` 是必需秘密。媒体 CDN 首版不接入。
 - `QqbotAccount`：`app_id` / `app_secret` 为必需凭据；`api_base_url` 仅供测试反代。生产主机在
   实现期用测试 Bot 确认后固定白名单，不凭文档与 SDK 的差异自动回退。
-- `TelegramAccount` 拟新增 `credentials` / `credential_refs` 与可选 `bot_username`；新写路径只存
-  `credential_refs.bot_token`。旧 `bot_token` / `token_ref` 配置继续可读，但 secret 不再新写明文。
-- `telegram.manager_bot` 是独立引导配置，不进入普通 Binding/路由；manager token 只进 vault。
+- `TelegramAccount` 拟新增 `credentials` / `credential_refs` 与可选 `bot_username`；读取优先级为 `credential_refs > credentials > 旧 bot_token`。`token_ref` 仅保留 deprecated 兼容，不猜映射；新写只存 `credential_refs.bot_token`。
+- `telegram.manager_bot` 保存 `token_ref` 与 `owner_user_id`，不进入 Registry/Binding；manager token 只进 vault且不得与 child token 相同。
 - `LandingRequest.account_fields` 是内部扩展点，只把平台返回的非秘密元数据映射到显式账号字段；
   它不作为用户 YAML 的任意透传口，secret 仍只进 vault。
 - 账号 `id` 沿用现有正则；同一 `ilink_bot_id` / `app_id` 只允许绑定一个账号，避免多连接互踢。
@@ -264,9 +263,9 @@ connector 不返回 TTL/interval，且 SDK 会无限刷新。Sebas 侧拟设 10 
 Telegram Bot API 9.6 引入 Managed Bots，当前 10.5 仍支持。默认自托管 manager bot，不运营托管 pairing API。
 - 用户用 @BotFather 创建 manager bot 并开启 Bot Management Mode；token 写入 `telegram.manager_bot.token_ref`，`getMe` 验证 `can_manage_bots=true`；通过一次 `/start` 配对记录 `owner_user_id`。
 - `begin` 生成建议 username/显示名与 `t.me/newbot/<manager>/<username>?name=...` 深链；用户确认后独立 listener 收到 `Update.managed_bot`。
-- 用 manager token 调 `getManagedBotToken(user_id)`，可设 `setManagedBotAccessSettings` 限制 owner，再交 Landing/探测。
-- 深链无 request id 且属能力链接：每个 manager 单活跃 attempt，只接受 `user.id == owner_user_id` 的 update；username 仅作提示。取消/过期、错误账号与 unsolicited update 都不建账号；链接不写日志。
-- 复用现有 Telegram适配器；listener 订阅 `message/managed_bot`，仅处理 `/start` 配对与受管 Bot 更新，使用独立 token/offset；manager token 不得同时作为普通账号。token 轮换更新 vault 并热重载；旧配置可读，新写只用 `credential_refs`。
+- 用 manager token 调 `getManagedBotToken(user.id)`，以 child token 调 `getMe` 校验 id 等于 `update.bot.id`，可设 access settings 限制 owner，再交 Landing/探测。
+- 深链无 request id 且属能力链接：attempt 按 `manager_account_id + owner_user_id` 持久化，每 owner 单活跃；只接受同 owner update，username 仅作提示。取消/过期、错误账号与无/多 attempt 的 update 进入隔离，不建账号；链接不写日志。
+- 复用现有 Telegram适配器；独立 listener 不注册 Registry/Supervisor，订阅 `message/managed_bot`，仅处理 `/start` 与受管更新，使用独立 token/offset。Landing 以 bot id/username 作 immutable identity；token 轮换走 rotate+reload，不按 token 判重。
 
 ## 7. 持久化、恢复与热更新
 拟新增按渠道隔离的表/字段：
@@ -276,7 +275,7 @@ Telegram Bot API 9.6 引入 Managed Bots，当前 10.5 仍支持。默认自托�
 | `weixin` | `get_updates_buf`、原始消息、`dispatched`、加密 `context_token`、TTL | 游标恢复、去重、回复上下文 |
 | `weixin` | per-chunk outbox、稳定 client_id、发送状态 | 分片崩溃恢复与未知态保护 |
 | `qqbot` | `session_id`、`last_seq`、原始 envelope、`dispatched` | Resume、去重、崩溃恢复 |
-| `telegram` | manager listener offset、已处理 `managed_bot`、子 Bot token 版本 | 去重、轮换、崩溃恢复 |
+| `telegram` | manager offset、attempt、已处理 `managed_bot`、子 Bot token 版本 | 去重、关联、轮换、崩溃恢复 |
 
 共同约束：
 
@@ -334,7 +333,7 @@ Telegram Bot API 9.6 引入 Managed Bots，当前 10.5 仍支持。默认自托�
 | Telegram manager 未配置 / 无管理权限 | 扫码不可用，提示一次性配置；手工路径仍可用 |
 | Telegram 扫码超时 / 取消 / 用户名被改 | 不写配置；迟到 update 不建账号，改名仍关联当前 attempt |
 | Telegram 非 owner 账号确认创建 | 忽略并审计，不取 token、不建账号 |
-| Telegram token 获取失败 / 轮换 | 不写半套凭据；轮换更新 vault 并热重载，失败显式回执 |
+| Telegram token 获取失败 / 轮换 | 不写半套凭据；按 bot identity 更新 vault 并热重载，失败显式回执 |
 
 ## 10. 验收口径
 
@@ -342,7 +341,7 @@ Telegram Bot API 9.6 引入 Managed Bots，当前 10.5 仍支持。默认自托�
 - [ ] 微信真实扫码绑定成功；验证码、redirect、过期、取消、`binded_redirect` 各有可复现证据。
 - [ ] QQ 按裁决选项交付扫码或手工路径；UI 明确「网页创建 + 扫码绑定」，不宣称扫码新建。
 - [ ] QQ token 主机、intents 权限、C2C/群聊被动回复与 `msg_id` 传递有真机或协议 fixture 证据。
-- [ ] Telegram 真实完成 manager 引导、深链扫码创建、自动落 token/账号、探测与首条收发；owner 绑定、错误账号、取消、unsolicited update、轮换有 fixture。
+- [ ] Telegram 旧 bot_token、credentials、credential_refs 三形态可读；真实完成 manager 引导、扫码创建、child identity 校验、落 token/账号、探测与收发；owner/错误账号/取消/轮换有 fixture。
 - [ ] 微信 `getupdates` 与 QQ WebSocket 各完成一次真实文本往返，并验证多账号不串号。
 - [ ] 落库前崩溃、落库后未发布、发布后未确认三类故障注入均可恢复且不重复处理。
 - [ ] 热更新新增/删除/轮换凭据后，适配器启停与健康状态符合 §7。
@@ -360,7 +359,7 @@ Telegram Bot API 9.6 引入 Managed Bots，当前 10.5 仍支持。默认自托�
 2. **微信渠道**：配置/Loader、iLink provider、长轮询 store、出站与探测、真实扫码验收。
 3. **QQ 渠道**：配置/Loader、token/WSS adapter、C2C/群聊文本、探测与真实往返。
 4. **QQ 扫码**：按 Q2 裁决实现 A 或 C；B 若被选择须另评发布与依赖成本。
-5. **Telegram Managed Bots**：manager 配置/校验、listener、provider、Landing/probe、token 轮换。
+5. **Telegram Managed Bots**：manager 配置/校验、独立 listener、provider、Landing/probe、账号管理面与热重建、token 轮换。
 6. **入口与文档**：setup、`accounts create --qr`、Web 面板、i18n、示例配置与运维排障。
 7. **独立验收**：故障注入、多账号、热更新、三平台门禁与未验证项清单。
 
@@ -382,6 +381,7 @@ Telegram Bot API 9.6 引入 Managed Bots，当前 10.5 仍支持。默认自托�
 | Q9 | Telegram manager bot 形态？ | A：自托管 manager bot（建议）；B：Sebas 托管 manager + pairing API；C：暂只手工 |
 | Q10 | Telegram 凭据模型？ | A：新增 `credentials/credential_refs`，兼容旧 `bot_token/token_ref`（建议） |
 | Q11 | Managed Bot 关联规则？ | A：manager 绑定 owner_user_id + 单活跃 attempt，只接受同 owner update（建议） |
+| Q12 | CLI 与 gateway 的 listener 边界？ | A：Telegram 扫码要求 gateway 运行，CLI 委托 IPC（建议）；B：本进程 session listener + 跨进程锁 |
 
 ## 13. 未验证与来源
 

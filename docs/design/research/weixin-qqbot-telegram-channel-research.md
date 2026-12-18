@@ -167,6 +167,8 @@ SDK 轮询间隔 2 秒，没有总时限与刷新上限；网络/轮询业务错
 - Bot API 10.0 起可用 `setManagedBotAccessSettings(user_id, is_access_restricted, added_user_ids)`
   限制子 Bot 仅 owner 与最多 10 个额外用户访问。
 - `KeyboardButtonRequestManagedBot` 是聊天内替代入口，但返回同样没有 request id。
+- Bot API 10.5 起也可用 `setMySettings(can_manage_bots=true)` 开启管理能力；`getMe` 返回
+  `BotFullInfo`，`can_manage_bots` 位于其中。
 
 官方页面：<https://core.telegram.org/bots/api-changelog>、<https://core.telegram.org/bots/features#managed-bots>、
 <https://core.telegram.org/bots/api>。本轮直接连接超时；上述字段由官方引用摘录、telego/aiogram 类型与
@@ -188,11 +190,16 @@ Hermes `hermes_cli/telegram_managed_bot.py`（commit `8a5e9b2`）：
 
 深链没有 request id，`ManagedBotUpdated` 只有 creator 与 bot。Sebas 拟采用：
 
-1. manager bot 通过一次 `/start` 配对记录 `owner_user_id`；每个 manager 同时只有一个活跃 attempt。
+1. manager bot 通过一次 `/start` 配对记录 `owner_user_id`；attempt 持久化键为
+   `manager_account_id + owner_user_id`，每 owner 同时只有一个活跃 attempt。
 2. 只接受 `ManagedBotUpdated.user.id == owner_user_id` 的 update；username 仅作提示与二次校验。
-3. cancel/expired 后迟到 update、错误账号与无活跃 attempt 的 update 都不自动建账号，只记脱敏审计。
-4. manager listener 与普通 Telegram adapter 使用不同 token/offset，避免互吃 update。
+3. cancel/expired 后迟到 update、错误账号与无/多 attempt 的 update 进入隔离，不自动建账号。
+4. manager listener 与普通 Telegram adapter 使用不同 token/offset，且不注册 Registry/Supervisor。
 5. 深链不含 token 但可创建受管 Bot，属能力链接：短 TTL、不写日志、不分享；首个 update 后立即失效。
+6. 收到 update 后先 `getManagedBotToken(user.id)`，再用 child token `getMe` 校验 id 等于
+   `update.bot.id`，最后设 access restricted、写 vault、建账号并启动 adapter。
+7. 同一 manager token 只允许一个 poller leader，避免并发 `getUpdates` 409；CLI/Web 的 listener
+   生命周期边界需 Maintainer 裁决。
 
 托管 manager + pairing API 可作为后续选项，但会增加 token 托管、隐私、可用性与服务运维边界，
 不能作为本机单二进制默认依赖。
@@ -204,15 +211,21 @@ Hermes `hermes_cli/telegram_managed_bot.py`（commit `8a5e9b2`）：
 - 新增 `telegram.manager_bot.token_ref` 与 `owner_user_id`，manager bot 不作为普通路由账号。
 - manager token 不得同时出现在普通 `accounts[]`，否则两个 getUpdates 循环会互吃 update。
 - 扩展 BotApi/Update 解析 `managed_bot`，实现 `getManagedBotToken`、`replaceManagedBotToken`、
-  access settings 与 `getMe.can_manage_bots` 校验。
-- 新增 `ManagedBotListener` 与 onboarding provider；listener 仅处理 `/start` 配对与 `managed_bot`，Landing/probe 增加 Telegram。
-- manager listener offset、已处理 update 与 token 版本持久化；轮换更新 vault 并热重载。
+  access settings 与 `getMe.can_manage_bots` 校验；在通用「非消息丢弃」前分流。
+- 新增独立 `ManagedBotListener + ManagedBotInbox` 与 onboarding provider；不复用 LongPoll/telegram_updates。
+- Landing 以 child bot id/username 作 immutable identity；token 轮换走 rotate+reload，不按 token 判重。
+- probe 只用 child token 调 `getMe`，禁止 `getUpdates` 抢 child adapter 更新流。
+- AccountsService、setup、rebuild 与热更新补 Telegram；新增/rotate 后必须真正 start。
+- manager offset、attempt、已处理 update 与 token 版本持久化；表不存 token。
 
 ### 3.5 未实测
 
 - 真实 manager bot 的 Bot Management Mode、深链创建、`getManagedBotToken` 与 access settings。
 - 无 request id 时多用户/旧链接/并发创建的精确行为与速率限制。
 - token 轮换 update 的交付次数、顺序与失败重试语义。
+- owner 变化时 `getManagedBotToken` 应传新 owner 还是原 creator，文档描述有歧义。
+- 第三方库对参数名有 `user_id` / `bot_id` 分歧；实现前须核官方 9.6 语义。
+- 旧 Telegram 客户端对 `t.me/newbot` 的展示、每账号创建上限与实际限流。
 
 ## 4. Sebas 当前集成事实
 
@@ -225,7 +238,10 @@ Hermes `hermes_cli/telegram_managed_bot.py`（commit `8a5e9b2`）：
 - `src/platform/onboarding/landing.cr`：只支持 `lark/wecom`，凭据键集固定，无非秘密 `account_fields`。
 - `src/platform/onboarding/probe.cr`：只有飞书与企微探测。
 - `src/channels/telegram/bot_api.cr`：只有 getUpdates/sendMessage，未解析 `managed_bot`。
+- `src/channels/telegram/long_poll.cr`：非 message update 会直接 dispatched，`managed_bot` 当前被静默丢弃。
 - `src/platform/config/schema.cr`：TelegramAccount 仍要求直接 `bot_token`，`token_ref` 无运行期解析。
+- `src/admin/service/accounts_pipeline.cr` / `accounts.cr` / `gateway_accounts_admin.cr`：账号管理面排除 Telegram。
+- `src/platform/cli/gateway_telegram.cr`：热更新只增删，不重建 token/api_base_url 变化。
 - `src/platform/cli/gateway_messengers.cr`：只装配 wecom/lark/slack；新渠道需同时接入启动与热更新。
 - `src/platform/store/`：Telegram/Slack 有事件落库与恢复模式，可复用；微信游标/context token、QQ session/seq 需新增。
 - `src/platform/cli/gateway.cr`：`process_message` 构造 `message.send` 参数时未传来源 `account_id`。
