@@ -21,8 +21,8 @@
 | M7 受控投影、撤销审计、TUI Agent、Skill 沉淀、运行指标与网页工具 | v0.5.0 | 31–50.5 pd | 25 | [plan/wbs/m7-projection.md](plan/wbs/m7-projection.md) |
 | M8 渠道补齐、MCP、命令执行、进程视图、扫码建 Bot 与账号写命令族 | v0.6.0 | 82–134 pd | 44 | [plan/wbs/m8-channels.md](plan/wbs/m8-channels.md) + [M8.3](plan/wbs/m8-mcp.md) + [M8.4](plan/wbs/m8-command.md) + [M8.5](plan/wbs/m8-processes.md) + [M8.6](plan/wbs/m8-commandset.md) + [M8.7](plan/wbs/m8-onboarding.md) + [M8.8](plan/wbs/m8-accounts-admin.md) |
 | M9 本机 Web Agent 管理台、展示元数据、编排写命令、能力面、Provider、Models、工作流执行 Agent 与插件管理面 | v0.7.0 | 68.5–101 pd | 34 | [plan/wbs/m9-web-console.md](plan/wbs/m9-web-console.md) + [M9.2](plan/wbs/m9-orchestration-write.md) + [M9.3](plan/wbs/m9-capability-view.md) + [M9.4](plan/wbs/m9-provider-admin.md) + [M9.5](plan/wbs/m9-models.md) + [M9.6](plan/wbs/m9-workflow-agent.md) + [M9.7](plan/wbs/m9-plugins.md)（M9.0 设计卡不计入 pd） |
-| M10 无人值守任务自动恢复 | v0.8.0 | 16–24 pd | 7 | [plan/wbs/m10-unattended-recovery.md](plan/wbs/m10-unattended-recovery.md) |
-| **合计 M0–M10** | — | **356–565 pd** | **207** | 71.2–113.0 周（356/5=71.2、565/5=113.0），M5.5/M6.5/M6.6/M6.7/M7.3–M7.6/M8.3–M8.8、M9 与 M10 已纳入单人串行口径，见 B.2 |
+| M10 无人值守任务自动恢复与渠道接入 | v0.8.0 | 41–62.5 pd | 16 | [plan/wbs/m10-unattended-recovery.md](plan/wbs/m10-unattended-recovery.md) + [M10.2](plan/wbs/m10-channel-onboarding.md) |
+| **合计 M0–M10** | — | **381–603.5 pd** | **216** | 76.2–120.7 周（381/5=76.2、603.5/5=120.7），M5.5/M6.5/M6.6/M6.7/M7.3–M7.6/M8.3–M8.8、M9 与 M10（含 M10.2）已纳入单人串行口径，见 B.2 |
 
 > **2026-11-26 范围调整**（Maintainer 裁决）：Telegram 相关任务由 M8 迁入 M3（M3-WP7/WP8 追加包 **3.5–5 pd**，未开工；提案 §4.2 的「调度器 failed 批次重试扩展」无估时无 issue，不计入）；企业微信、飞书相关功能与任务由 M1 欠账迁入 M8（M8.1-WP2–WP4，10–16 pd），M8 另含 WP1 扩展点定稿与 Slack WP5。
 >
@@ -63,7 +63,9 @@
 >
 > **2026-12-15 M10 入排**（Maintainer 裁决）：无人值守任务自动恢复 Proposal [#827](https://github.com/ShiningRay/sebas/issues/827) accepted-design（Q7=C 安全错误默认恢复、Q5=A 目标等待用户、Q4=A 不开放等待审批，其余按研判建议复用现有基座），新建 M10 七包 **16–24 pd**（期父卡 #828，工作包 #829–#835）；不改变当前 active 主线，v0.8.0 发版须等 M10 清零。契约 [unattended-recovery.md](proposals/unattended-recovery.md)。
 >
-> 合计按规模表逐行重算：M0 17–25 + M1 19.5–30 + M2 12.5–19 + M3 含追加 18.5–29 + M4 27.5–44.5 + M5 27–44 + M6 36.5–64 + M7 31–50.5 + M8 82–134 + M9 68.5–101 + M10 16–24 = **356–565 pd**；包数 9 + 9 + 6 + 8 + 18 + 20 + 27 + 25 + 44 + 34 + 7 = **207**（M6 的 27、M7 的 25 与 M8 的 44 是工作包数，不含 #263 / #409 / #428 / #442 / #450 / #479 / #527 / #532 / #586 / #651 / #819 / #828 / #845 等各期子卡）。
+> **2026-12-19 M10.2 入排**（Maintainer 裁决）：微信、QQ 与 Telegram 渠道 Proposal [#871](https://github.com/ShiningRay/sebas/issues/871) accepted-design（§12 十二项全取研判建议项：Q2 未获书面许可前只交付 QQ 手工凭据与创建指引，Q9 自托管 manager bot，Q12 Telegram 扫码要求 gateway 运行），新增子期 M10.2 九包 **25–38.5 pd**（期子卡 #874，工作包 #875–#883）；M10 扩为 16 包 / 41–62.5 pd，现有 M10-WP1–WP7 与 M10 标题不动，不改变当前 active 主线，v0.8.0 发版须等 M10 清零。契约 [weixin-qqbot-telegram-channel-onboarding.md](proposals/weixin-qqbot-telegram-channel-onboarding.md)。
+>
+> 合计按规模表逐行重算：M0 17–25 + M1 19.5–30 + M2 12.5–19 + M3 含追加 18.5–29 + M4 27.5–44.5 + M5 27–44 + M6 36.5–64 + M7 31–50.5 + M8 82–134 + M9 68.5–101 + M10 41–62.5 = **381–603.5 pd**；包数 9 + 9 + 6 + 8 + 18 + 20 + 27 + 25 + 44 + 34 + 16 = **216**（M6 的 27、M7 的 25 与 M8 的 44 是工作包数，不含 #263 / #409 / #428 / #442 / #450 / #479 / #527 / #532 / #586 / #651 / #819 / #828 / #845 / #874 等各期子卡）。
 
 ## 章节索引
 
@@ -105,6 +107,9 @@
   [workflow-exec-agent.md](proposals/workflow-exec-agent.md)、[plugins-admin.md](proposals/plugins-admin.md)。
 - **M10 于 2026-12-15 定稿入排**：#827 accepted-design，期父卡 #828，七包 #829–#835 /
   16–24 pd；未开工，v0.8.0 发版待 M10 清零。契约 [unattended-recovery.md](proposals/unattended-recovery.md)。
+- **M10.2 于 2026-12-19 定稿入排**：#871 accepted-design，期子卡 #874，九包 #875–#883 /
+  25–38.5 pd；未开工，v0.8.0 发版待 M10 清零。契约
+  [weixin-qqbot-telegram-channel-onboarding.md](proposals/weixin-qqbot-telegram-channel-onboarding.md)。
 - **M6 范围于 2026-11-27 扩充**：追加 M6.5「对话式 TUI」7 包（M6.5-WP1–WP7），期名扩为「外部日历只读镜像与重估 + 对话式 TUI」。提案 [tui-conversational-console.md](proposals/tui-conversational-console.md)。
 - **M6 范围于 2026-11-30 扩充**：追加 M6.6「运行性能基线」7 包 #351–#357，期名扩为「外部日历只读镜像与重估 + 对话式 TUI + 运行性能基线」。Proposal [#349](https://github.com/ShiningRay/sebas/issues/349)，本批工作包未开工。
 - **M6 范围于 2026-12-02 扩充**：追加 M6.7「分身生命周期归档与只读界面」4 包 #410–#413（期子卡 #409）**2.5–5 pd**；
