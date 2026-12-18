@@ -126,7 +126,7 @@ describe OSV do
     payload["attempt_id"].as_s.should_not be_empty
     qr = payload["qr_matrix"].as_a
     qr.size.should be >= 21
-    qr.all? { |row| row.as_s.size == qr[0].as_s.size && row.as_s.chars.all? { |c| c == '0' || c == '1' } }.should be_true
+    qr.all? { |row| row.as_s.size == qr[0].as_s.size && row.as_s.chars.all? { |ch| ch == '0' || ch == '1' } }.should be_true
     payload.has_key?("device_code").should be_false
     payload.to_s.should_not contain("dev-svc-1")
     payload.to_s.should_not contain("sec_svc")
