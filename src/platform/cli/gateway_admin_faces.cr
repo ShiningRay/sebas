@@ -3,6 +3,7 @@ require "../../admin/projection_admin"
 require "../../orchestration/calendar/caldav_transport"
 require "../../orchestration/calendar/multi_target_transport"
 require "../../orchestration/calendar/projection_revoke"
+require "./gateway_calendar"
 
 # 管理面装配（M5.3-WP2 #74 承诺与提醒、M7.1-WP2 #89 受控投影）。
 #
@@ -49,6 +50,8 @@ module Sebas
 
           @http.commitment_admin = @commitment_admin
           @http.projection_admin = @projection_admin
+          # 只读镜像同步驱动（契约 §9.13）：依赖上面建好的 commitment_admin 注入状态与唤醒闭包
+          wire_calendar_mirror
         end
 
         # 按 calendar.projection 组装写传输（M7 #645）。

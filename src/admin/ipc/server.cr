@@ -273,7 +273,8 @@ module Sebas
                "reminders.list", "today.view", "commitments.create", "commitments.update",
                "commitments.pause", "commitments.snooze", "commitments.complete",
                "commitments.cancel", "today.dayend", "external.objects.list",
-               "external.failures.list", "external.connectors.disable"
+               "external.failures.list", "external.connectors.disable",
+               "external.collections.list", "external.collections.restore", "external.sync.trigger"
             io.puts(commitment_dispatch(io, frame)) # 读写分流在 commitment_dispatch 内（读匿名/写认证）
           when "mcp.tools.list", "mcp.tools.call"
             io.puts(authenticated_response(io, frame) { mcp_dispatch(frame) }) # 外部 principal 已由 facade 鉴权，IPC 层仍要求写命令认证

@@ -107,6 +107,10 @@ src/orchestration/
                            # privacy_view.cr：隐私档裁切（跨账户默认 busy_only 禁透详情与纯忙碌容量窗口）、对象六元可观测性、
                            # 四失败态视图/管理面汇总与连接器停用服务（projection_policy 显式选择、不删本地意图，M6.3-WP2）；
                           # 停用与凭据失效分列：后者走 auth 退避可自愈，恢复入口 external.collections.restore（#524）
+                           # connector.cr：MirrorConnector 值对象 + 作用域策略（provider 差异收敛在装配层，引擎不分叉）；
+                           # sync_runner.cr：只读镜像同步驱动（列集合→白名单→sync_account→隐私档回写，整轮互斥、
+                           # 唤醒合并、按代退出；契约 §9.13）；oauth_token_provider.cr：OAuth refresh_token 刷新器
+                           # （缓存与过期、400/401/403 → AuthRevokedError、其余 fail-closed）
   triggers/                # cron【A10】/ event / webhook / 账号生命周期事件
   approvals/               # 审批节点（超时 deny、无人值守 deny、hardline）
   ledger.cr                # append-only 事件账本 + 预算记账
@@ -144,6 +148,9 @@ src/admin/
                            # 状态迁移只经矩阵入口，snooze 必须形成新时间或条件；
                            # create 的 needs_clarification 须带非空 missing_fields
                            # 与合法 clarify_by（#414），缺字段 400 而非撞 DB CHECK 500
+  external_mirror_admin.cr  # 并入 CommitmentAdmin 的外部镜像可观测面（契约 §9.13）：external.collections.list
+                           # （集合通道 + 驱动状态 + provider 验证标注，游标值与订阅 id 不出管理面）与
+                           # external.sync.trigger（异步唤醒，未装配 503 / 未运行 409）；闭包由 gateway 注入
   ipc/                     # NDJSON 协议（hello/caps/8MiB 帧，autobot 713ed632 模式）+ reload 命令【§11】
   http/                    # HTTP API + 回调面 + SSE；commitment_http.cr 承诺命令路由（token 闸后）
   tui/                     # TUI：终端底座 termisu（MIT 零传递依赖，避开 AGPL 的 crysterm）+ 自写

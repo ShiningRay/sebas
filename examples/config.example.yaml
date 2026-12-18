@@ -124,3 +124,25 @@ command:
 approval:
   mode: manual                        # manual | smart | off
   timeout_seconds: 300                # 等待审批的上限，超时按拒绝处理
+
+# 外部日历只读镜像（契约 calendar-adapter-contract.md §9.13）：一条连接器 = 一个外部账户，
+# gateway 启动即同步首轮、此后按 poll_interval_seconds 轮询；管理台日历页可见状态并可手动同步。
+# 凭据不进配置文件：写入 vault，如 printf '…' | sebas mcp token set calendar/work/password
+# privacy 缺省 busy_only（月历只显示忙闲色块）；要看到事件标题须显式设为 details。
+# calendar:
+#   sync:
+#     poll_interval_seconds: 900       # 下限 30
+#   connectors:
+#     - account: work                  # 唯一；也是 vault 命名空间 calendar/<account>/
+#       provider: caldav               # caldav | google | microsoft
+#       base_url: https://caldav.example.com
+#       calendar_home_path: /dav/
+#       username: me@example.com       # 缺省读 vault 的 calendar/<account>/username
+#       privacy: details
+#       collections: []                # 集合白名单（collection_id）；留空 = 全部
+#     - account: gmail
+#       provider: google
+#       auth:
+#         token_url: https://oauth2.googleapis.com/token
+#         # 给出 token_url 即走 OAuth 刷新；vault 须备 calendar/gmail/ 下的
+#         # client_id、client_secret、refresh_token 三件

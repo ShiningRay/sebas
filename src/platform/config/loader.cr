@@ -48,9 +48,10 @@ module Sebas
           expanded, missing = expand_env_vars_with_missing(raw, env_lookup)
           config = Config.from_yaml(expanded)
           errors = validate(config, config_dir)
-          # 日历写目标（M7 #645）：启用即要求目标完整；未启用时整段留空也必须无害
+          # 日历写目标与只读连接器（M7 #645 / §9.13）：声明即要求完整；整段留空也必须无害
           begin
             config.calendar.validate_projection!
+            config.calendar.validate_connectors!
           rescue ex : ValidationError
             errors.concat(ex.errors)
           end
