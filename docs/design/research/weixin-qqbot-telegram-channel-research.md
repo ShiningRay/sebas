@@ -1,10 +1,11 @@
-# 微信与 QQ 渠道调研：扫码绑定、运行时协议与 Sebas 集成约束
+# 微信、QQ 与 Telegram 渠道调研：扫码绑定/创建、运行时协议与 Sebas 集成约束
 
 - 调研日期：2026-12-18
-- 方法：读取官方 npm 包源码、官方文档与 Sebas 当前源码；未使用真实账号扫码，未建立真实长连接。
+- 方法：读取官方 npm 包源码、Telegram 官方页面引用与 SDK 类型、Hermes 实现及 Sebas 当前源码；
+  未使用真实账号扫码，未建立真实长连接。Telegram 官方页面本轮连接超时。
 - 证据分级：**包元数据/源码**、**官方文档**、**仓库源码**、**未实测** 分开标注。
 - 结论：微信可做 iLink 扫码绑定与 HTTP 长轮询；QQ 可做官方 WebSocket 渠道，但扫码 connector 的
-  `UNLICENSED` 许可与「只绑定已有 Bot」语义必须先裁决。
+  `UNLICENSED` 许可与「只绑定已有 Bot」语义必须先裁决；Telegram 已正式支持 Managed Bots 扫码创建。
 
 ## 1. 微信官方插件核验
 
@@ -151,7 +152,69 @@ SDK 轮询间隔 2 秒，没有总时限与刷新上限；网络/轮询业务错
 - 扫码 `source` 白名单、品牌展示、限流与反滥用策略。
 - 群主授权、主动消息、全量群消息权限的实际生效范围。
 
-## 3. Sebas 当前集成事实
+## 3. Telegram Managed Bots 核验
+
+### 3.1 官方能力
+
+- Bot API 9.6（2026-04-03）引入 Managed Bots；当前 Bot API 10.5（2026-11-22）仍保留。
+- manager bot 需在 @BotFather Mini App 开启 **Bot Management Mode**；`getMe` 返回
+  `can_manage_bots=true`。
+- 深链：`https://t.me/newbot/<manager_bot>/<suggested_username>?name=<suggested_name>`；
+  用户可修改建议名与 username，确认后创建子 Bot。
+- manager 收到 `Update.managed_bot`（`ManagedBotUpdated {user, bot}`）；调用
+  `getManagedBotToken(user_id)` 返回子 Bot token 字符串。
+- `replaceManagedBotToken(user_id)` 会使旧 token 失效并返回新 token。
+- Bot API 10.0 起可用 `setManagedBotAccessSettings(user_id, is_access_restricted, added_user_ids)`
+  限制子 Bot 仅 owner 与最多 10 个额外用户访问。
+- `KeyboardButtonRequestManagedBot` 是聊天内替代入口，但返回同样没有 request id。
+
+官方页面：<https://core.telegram.org/bots/api-changelog>、<https://core.telegram.org/bots/features#managed-bots>、
+<https://core.telegram.org/bots/api>。本轮直接连接超时；上述字段由官方引用摘录、telego/aiogram 类型与
+Hermes 源码交叉核实。
+
+### 3.2 Hermes 实现
+
+Hermes `hermes_cli/telegram_managed_bot.py`（commit `8a5e9b2`）：
+
+- 生成建议 username 与 `t.me/newbot` 深链，终端打印 QR。
+- 使用 Nous 托管 manager bot `HermesSetupBot` 与 Cloudflare pairing API：
+  `POST /pair {nonce}` 注册，`GET /pair/{nonce}` 轮询 token。
+- manager bot 收到创建 update 后取 token 并写入 pairing API；CLI 90–180 秒超时。
+- 该实现证明流程可行，但依赖托管服务，不适合 Sebas 默认的单二进制本机交付。
+- 其样例只向 pairing API POST `{nonce}`，未提交 suggested_username；深链又不含 nonce，注释中的
+  「按 username 查 nonce」关联链不闭合。Sebas 不照抄该关联方式。
+
+### 3.3 自托管方案与关联难题
+
+深链没有 request id，`ManagedBotUpdated` 只有 creator 与 bot。Sebas 拟采用：
+
+1. manager bot 通过一次 `/start` 配对记录 `owner_user_id`；每个 manager 同时只有一个活跃 attempt。
+2. 只接受 `ManagedBotUpdated.user.id == owner_user_id` 的 update；username 仅作提示与二次校验。
+3. cancel/expired 后迟到 update、错误账号与无活跃 attempt 的 update 都不自动建账号，只记脱敏审计。
+4. manager listener 与普通 Telegram adapter 使用不同 token/offset，避免互吃 update。
+5. 深链不含 token 但可创建受管 Bot，属能力链接：短 TTL、不写日志、不分享；首个 update 后立即失效。
+
+托管 manager + pairing API 可作为后续选项，但会增加 token 托管、隐私、可用性与服务运维边界，
+不能作为本机单二进制默认依赖。
+
+### 3.4 Seba 改造点
+
+- `TelegramAccount` 新增 `credentials/credential_refs` 与可选 `bot_username`；旧 `bot_token/token_ref`
+  兼容读取，新扫码只写 vault 引用。
+- 新增 `telegram.manager_bot.token_ref` 与 `owner_user_id`，manager bot 不作为普通路由账号。
+- manager token 不得同时出现在普通 `accounts[]`，否则两个 getUpdates 循环会互吃 update。
+- 扩展 BotApi/Update 解析 `managed_bot`，实现 `getManagedBotToken`、`replaceManagedBotToken`、
+  access settings 与 `getMe.can_manage_bots` 校验。
+- 新增 `ManagedBotListener` 与 onboarding provider；listener 仅处理 `/start` 配对与 `managed_bot`，Landing/probe 增加 Telegram。
+- manager listener offset、已处理 update 与 token 版本持久化；轮换更新 vault 并热重载。
+
+### 3.5 未实测
+
+- 真实 manager bot 的 Bot Management Mode、深链创建、`getManagedBotToken` 与 access settings。
+- 无 request id 时多用户/旧链接/并发创建的精确行为与速率限制。
+- token 轮换 update 的交付次数、顺序与失败重试语义。
+
+## 4. Sebas 当前集成事实
 
 以下均为 2026-12-18 仓库源码核实：
 
@@ -161,6 +224,8 @@ SDK 轮询间隔 2 秒，没有总时限与刷新上限；网络/轮询业务错
 - `src/admin/service/onboarding.cr`：只支持 `lark/wecom` 与 begin/poll/cancel。
 - `src/platform/onboarding/landing.cr`：只支持 `lark/wecom`，凭据键集固定，无非秘密 `account_fields`。
 - `src/platform/onboarding/probe.cr`：只有飞书与企微探测。
+- `src/channels/telegram/bot_api.cr`：只有 getUpdates/sendMessage，未解析 `managed_bot`。
+- `src/platform/config/schema.cr`：TelegramAccount 仍要求直接 `bot_token`，`token_ref` 无运行期解析。
 - `src/platform/cli/gateway_messengers.cr`：只装配 wecom/lark/slack；新渠道需同时接入启动与热更新。
 - `src/platform/store/`：Telegram/Slack 有事件落库与恢复模式，可复用；微信游标/context token、QQ session/seq 需新增。
 - `src/platform/cli/gateway.cr`：`process_message` 构造 `message.send` 参数时未传来源 `account_id`。
@@ -173,18 +238,18 @@ SDK 轮询间隔 2 秒，没有总时限与刷新上限；网络/轮询业务错
 - `src/platform/supervisor/supervisor.cr`：`register` 不自动 start；`start_all` 才启动。
 - `src/platform/cli/gateway_reload.cr`：热新增路径只 register；新渠道必须显式解决启动语义并加回归。
 
-## 4. 对照与建议
+## 5. 对照与建议
 
-| 维度 | 微信 `weixin` | QQ `qqbot` |
-|---|---|---|
-| 扫码语义 | 绑定 iLink 身份 | 绑定已有机器人 |
-| 新建 Bot | 不在 Sebas 内完成 | 开放平台网页完成 |
-| 运行时 | HTTP 长轮询 | WebSocket |
-| 官方插件许可 | MIT | connector `UNLICENSED`；runtime MIT |
-| 额外交互 | 可能需要数字验证码 | 无验证码；过期刷新 |
-| 首版会话 | 单聊 | C2C + 群聊 @ |
-| 主要恢复状态 | `get_updates_buf` + context token | `session_id` + `last_seq` |
-| 主要风险 | 协议灰度、context token、redirect | 许可、source、平台权限、Resume |
+| 维度 | 微信 `weixin` | QQ `qqbot` | Telegram |
+|---|---|---|---|
+| 扫码语义 | 绑定 iLink 身份 | 绑定已有机器人 | 创建 manager 代管的子 Bot |
+| 新建 Bot | 不在 Sebas 内完成 | 开放平台网页完成 | 深链确认创建 |
+| 运行时 | HTTP 长轮询 | WebSocket | 既有 getUpdates long-poll |
+| 官方实现许可 | MIT | connector `UNLICENSED`；runtime MIT | 官方 Bot API，无第三方 SDK 依赖 |
+| 额外交互 | 可能需要数字验证码 | 无验证码；过期刷新 | 一次 manager bot 引导 |
+| 首版会话 | 单聊 | C2C + 群聊 @ | DM + 群聊 @ |
+| 主要恢复状态 | `get_updates_buf` + context token | `session_id` + `last_seq` | update offset + token 版本 |
+| 主要风险 | 协议灰度、context token、redirect | 许可、source、平台权限、Resume | manager 引导、无 request id、轮换 |
 
 建议实施顺序：
 
@@ -192,8 +257,9 @@ SDK 轮询间隔 2 秒，没有总时限与刷新上限；网络/轮询业务错
 2. 扩展共享 onboarding verify 与 Landing account_fields。
 3. 微信先落地，验证扫码、长轮询、context token 与恢复。
 4. QQ 运行时与许可研判并行；扫码在许可闸通过前不进入分发实现。
+5. Telegram 复用既有适配器，先补凭据模型与 manager listener，再接扫码 provider。
 
-## 5. 来源
+## 6. 来源
 
 - [QQ Agent 接入](https://bot.q.qq.com/wiki/agent-qqbot/)
 - [QQ WebSocket 方式](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/event-emit/websocket.html)
@@ -202,3 +268,7 @@ SDK 轮询间隔 2 秒，没有总时限与刷新上限；网络/轮询业务错
 - [OpenClaw 微信渠道](https://docs.openclaw.ai/zh-CN/channels/wechat.md)
 - npm：`@tencent-weixin/openclaw-weixin@2.4.10`、`@tencent-connect/qqbot-connector@1.2.0`、
   `@tencent-connect/qqbot-nodejs@1.1.0`
+- [Telegram Bot API](https://core.telegram.org/bots/api)、
+  [Managed Bots](https://core.telegram.org/bots/features#managed-bots)、
+  [Hermes Managed Bot 源码](https://github.com/NousResearch/hermes-agent/blob/8a5e9b214b719b2278c7af0c6261a72f68db54af/hermes_cli/telegram_managed_bot.py)
+- [Telegram Managed Bots 官方引用摘录](https://github.com/Latand/delegatus/blob/e87017cfd54ec1f69a6dd56a80e1286b13959879/docs/research/celestia-clone-creation.md)

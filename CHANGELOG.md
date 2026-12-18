@@ -7,9 +7,9 @@
 
 ### Added
 
-- **微信与 QQ 渠道提案草案（#871）**：新增 `weixin` iLink 长轮询与 `qqbot` WebSocket
-  Channel 的扫码绑定、恢复、安全与许可设计；明确 QQ 为网页创建 + 扫码绑定已有 Bot，
-  `UNLICENSED` connector 未获许可前只交付手工凭据路径 (#872)
+- **微信、QQ 与 Telegram 渠道提案草案（#871）**：新增 `weixin` iLink 长轮询、`qqbot`
+  WebSocket 与 Telegram Managed Bots 扫码创建的接入设计、恢复、安全与许可边界；明确 QQ 为网页创建 +
+  扫码绑定已有 Bot，`UNLICENSED` connector 未获许可前只交付手工凭据路径 (#872)
 - **账号写命令族提案定稿并排入 M8.8（#692）**：`docs/design/proposals/accounts-admin-write.md`
   转 accepted（accounts.* 七命令、共用服务层、`enabled` / 显式待补凭据、`credential_refs`
   vault 与 source-only 轮换），新增 `docs/design/plan/wbs/m8-accounts-admin.md`（五包

@@ -1,28 +1,30 @@
-# 微信与 QQ 渠道：扫码绑定 Bot、统一接入与运行时适配（Proposal）
+# 微信、QQ 与 Telegram 渠道：扫码绑定/创建 Bot、统一接入与运行时适配（Proposal）
 
 > 状态：**draft**（2026-12-18 初稿；待 Triager 研判与 Maintainer 裁决）。
 > Tracking：[Proposal #871](https://github.com/ShiningRay/sebas/issues/871)。
 > 关联：[#817 渠道扫码](channel-qr-onboarding.md)、[#692 账号写命令](accounts-admin-write.md)、
 > [spec/05 多账号](../spec/05-multi-account.md)、[spec/09 管理协议](../spec/09-admin-protocol.md)、
 > [spec/10 安全](../spec/10-security.md)。
-> 依据调研：[weixin-qqbot-channel-research.md](../research/weixin-qqbot-channel-research.md)、
+> 依据调研：[weixin-qqbot-telegram-channel-research.md](../research/weixin-qqbot-telegram-channel-research.md)、
 > [IM 扫码调研](../research/im-qr-bot-onboarding.md)。
-> 本文职责：定义 `weixin` / `qqbot` 两个新 Channel、扫码绑定契约与运行时恢复语义；
+> 本文职责：定义 `weixin` / `qqbot` 新 Channel、Telegram Managed Bots、扫码契约与运行时恢复语义；
 > 复用 #817 的 onboarding / Landing，不另造配置写入路径。
-> 修订记录：2026-12-18 初稿。
+> 修订记录：2026-12-18 初稿；2026-12-18 增补 Telegram Managed Bots。
 
 ## 1. 背景与边界
 
-#817 已交付飞书与企微的扫码 onboarding，但 `CHANNEL_TYPES` 仍只有
-`email/wecom/lark/telegram/slack/tui`。个人微信与 QQ 既无配置模型，也无运行时适配器；
-只加扫码 provider 会再次产生「凭据已保存、账号连不上」的半成品。
+#817 已交付飞书与企微的扫码 onboarding。`CHANNEL_TYPES` 已有
+`email/wecom/lark/telegram/slack/tui`，但个人微信与 QQ 既无配置模型，也无运行时适配器；
+Telegram 已有 long-poll 适配器，却仍只能手工填 bot token。只加扫码 provider 会再次产生
+「凭据已保存、账号连不上」的半成品。
 
-两家平台的扫码语义不同，必须分开表述：
+四个平台的扫码语义不同，必须分开表述：
 
 | 平台 | 扫码动作 | 是否在 Sebas 内新建 Bot | 接收形态 | 官方实现依据 |
 |---|---|---|---|---|
 | 微信个人号 | 微信扫码确认，把 iLink 机器人身份绑定到本机 | 否 | `getupdates` HTTP 长轮询 | `@tencent-weixin/openclaw-weixin`，MIT |
 | QQ | 手机 QQ 扫码，选择已有机器人并授权 | 否；新建在 QQ 开放平台网页完成 | WebSocket Gateway | `@tencent-connect/qqbot-nodejs`，MIT |
+| Telegram | 扫描 `t.me/newbot/<manager>/<username>` 深链并确认 | 是；创建由 manager bot 代管的子 Bot | 既有 `getUpdates` long-poll | Bot API 9.6 Managed Bots；当前 10.5 |
 
 QQ 另有 `@tencent-connect/qqbot-connector` 扫码 SDK，但包声明为 `UNLICENSED`，且只提供
 Node.js 入口。Sebas 是 Crystal 单二进制，不能把该包复制、打包或默认引入 Node sidecar。
@@ -34,6 +36,8 @@ Node.js 入口。Sebas 是 Crystal 单二进制，不能把该包复制、打包
 
 - 新增 canonical channel type `weixin` 与 `qqbot`，支持同渠道 N 账号、显式 Binding、热更新、
   账号状态、重复凭据 park 与现有 `message.send` 出站。
+- 为已有 `telegram` Channel 增加 Managed Bots 扫码创建：一次配置 manager bot 后，用户扫描深链
+  即可创建子 Bot，Sebas 自动取 token、落 vault、建账号并探测；手工 token 路径保持可用。
 - 微信提供 iLink 扫码绑定；QQ 提供开放平台创建指引与扫码绑定已有机器人。两条路径都保留
   手工凭据入口，不用扫码替代手动排障。
 - 复用 #817 的 `Provider` / `Flow` / `Landing` / vault / `accounts create --qr` / setup / Web
@@ -44,6 +48,7 @@ Node.js 入口。Sebas 是 Crystal 单二进制，不能把该包复制、打包
 非目标：
 
 - 不在 Sebas 内新建 QQ 机器人，不绕过 QQ 开放平台的主体认证与审核。
+- 不默认运营托管 manager bot / pairing API；自托管 manager bot 为默认方案，托管服务作为后续选项。
 - 不把个人微信等同于企业微信；`weixin` 与 `wecom` 是两条独立渠道。
 - 不做媒体、语音、文件、流式输出、按钮交互、QQ guild/频道复杂路由；首版文本闭环后再切片。
 - 不默认引入 Node/Python sidecar，不改变 Crystal 单二进制与三平台发布约束；Q2 的 B 若被选中
@@ -53,7 +58,7 @@ Node.js 入口。Sebas 是 Crystal 单二进制，不能把该包复制、打包
 
 ## 3. 拟议配置与账号模型
 
-channel type 只在配置与 Binding 中使用 `weixin` / `qqbot`；UI 显示「微信 / QQ」。不引入
+channel type 只在配置与 Binding 中使用 `weixin` / `qqbot` / `telegram`；UI 显示「微信 / QQ / Telegram」。不引入
 `wechat` 别名，避免同一账号出现两个 Binding 命名空间。
 平台侧的 Bot 在 Sebas 中落为 Channel Account，不新增独立 Bot 配置对象；Agent 与 Binding 沿用现有模型。
 
@@ -73,6 +78,15 @@ channels:
         credential_refs:
           app_id: keyring:qqbot/main/app_id
           app_secret: keyring:qqbot/main/app_secret
+  telegram:
+    manager_bot:
+      token_ref: keyring:telegram/__manager__/bot_token
+      owner_user_id: 123456789
+    accounts:
+      - id: main
+        bot_username: sebas_main_bot
+        credential_refs:
+          bot_token: keyring:telegram/main/bot_token
 ```
 
 字段契约：
@@ -81,6 +95,9 @@ channels:
   HTTPS 主机；`bot_token` 是必需秘密。媒体 CDN 首版不接入。
 - `QqbotAccount`：`app_id` / `app_secret` 为必需凭据；`api_base_url` 仅供测试反代。生产主机在
   实现期用测试 Bot 确认后固定白名单，不凭文档与 SDK 的差异自动回退。
+- `TelegramAccount` 拟新增 `credentials` / `credential_refs` 与可选 `bot_username`；新写路径只存
+  `credential_refs.bot_token`。旧 `bot_token` / `token_ref` 配置继续可读，但 secret 不再新写明文。
+- `telegram.manager_bot` 是独立引导配置，不进入普通 Binding/路由；manager token 只进 vault。
 - `LandingRequest.account_fields` 是内部扩展点，只把平台返回的非秘密元数据映射到显式账号字段；
   它不作为用户 YAML 的任意透传口，secret 仍只进 vault。
 - 账号 `id` 沿用现有正则；同一 `ilink_bot_id` / `app_id` 只允许绑定一个账号，避免多连接互踢。
@@ -185,8 +202,7 @@ iLink 不返回 `expires_in/interval`。Sebas 侧拟采用 8 分钟 attempt 总�
 手工配置。此时 ingress 必须禁止 `weixin` 消息落入 front desk fallback；无 Binding 的外部消息
 只能审计丢弃，不能借前台接待绕过 owner-only。扫码者不自动成为管理员，群聊不自动开放。
 
-## 6. QQ `qqbot` 设计
-
+## 6. QQ 与 Telegram 设计
 ### 6.1 创建与绑定分开
 
 QQ 开放平台的「快速登录创建机器人」在网页完成：登录、创建机器人、完善主体认证，再通过手机
@@ -244,8 +260,15 @@ connector 不返回 TTL/interval，且 SDK 会无限刷新。Sebas 侧拟设 10 
 `user_openid` 作为 C2C allowlist；未返回时不自动放行。群聊默认关闭，需显式 Binding 与群主授权。
 同样禁止无 Binding 的 `qqbot` 消息进入 front desk fallback。
 
-## 7. 持久化、恢复与热更新
+### 6.5 Telegram Managed Bots
+Telegram Bot API 9.6 引入 Managed Bots，当前 10.5 仍支持。默认自托管 manager bot，不运营托管 pairing API。
+- 用户用 @BotFather 创建 manager bot 并开启 Bot Management Mode；token 写入 `telegram.manager_bot.token_ref`，`getMe` 验证 `can_manage_bots=true`；通过一次 `/start` 配对记录 `owner_user_id`。
+- `begin` 生成建议 username/显示名与 `t.me/newbot/<manager>/<username>?name=...` 深链；用户确认后独立 listener 收到 `Update.managed_bot`。
+- 用 manager token 调 `getManagedBotToken(user_id)`，可设 `setManagedBotAccessSettings` 限制 owner，再交 Landing/探测。
+- 深链无 request id 且属能力链接：每个 manager 单活跃 attempt，只接受 `user.id == owner_user_id` 的 update；username 仅作提示。取消/过期、错误账号与 unsolicited update 都不建账号；链接不写日志。
+- 复用现有 Telegram适配器；listener 订阅 `message/managed_bot`，仅处理 `/start` 配对与受管 Bot 更新，使用独立 token/offset；manager token 不得同时作为普通账号。token 轮换更新 vault 并热重载；旧配置可读，新写只用 `credential_refs`。
 
+## 7. 持久化、恢复与热更新
 拟新增按渠道隔离的表/字段：
 
 | 渠道 | 持久内容 | 用途 |
@@ -253,6 +276,7 @@ connector 不返回 TTL/interval，且 SDK 会无限刷新。Sebas 侧拟设 10 
 | `weixin` | `get_updates_buf`、原始消息、`dispatched`、加密 `context_token`、TTL | 游标恢复、去重、回复上下文 |
 | `weixin` | per-chunk outbox、稳定 client_id、发送状态 | 分片崩溃恢复与未知态保护 |
 | `qqbot` | `session_id`、`last_seq`、原始 envelope、`dispatched` | Resume、去重、崩溃恢复 |
+| `telegram` | manager listener offset、已处理 `managed_bot`、子 Bot token 版本 | 去重、轮换、崩溃恢复 |
 
 共同约束：
 
@@ -307,6 +331,10 @@ connector 不返回 TTL/interval，且 SDK 会无限刷新。Sebas 侧拟设 10 
 | 热更新新增账号 | 新 adapter 实际 start，健康状态可见 |
 | 多账号回复 | 使用入站来源 account_id，不落到同渠道首个账号 |
 | 无 Binding 的微信/QQ 消息 | 审计丢弃，不进入 front desk fallback |
+| Telegram manager 未配置 / 无管理权限 | 扫码不可用，提示一次性配置；手工路径仍可用 |
+| Telegram 扫码超时 / 取消 / 用户名被改 | 不写配置；迟到 update 不建账号，改名仍关联当前 attempt |
+| Telegram 非 owner 账号确认创建 | 忽略并审计，不取 token、不建账号 |
+| Telegram token 获取失败 / 轮换 | 不写半套凭据；轮换更新 vault 并热重载，失败显式回执 |
 
 ## 10. 验收口径
 
@@ -314,6 +342,7 @@ connector 不返回 TTL/interval，且 SDK 会无限刷新。Sebas 侧拟设 10 
 - [ ] 微信真实扫码绑定成功；验证码、redirect、过期、取消、`binded_redirect` 各有可复现证据。
 - [ ] QQ 按裁决选项交付扫码或手工路径；UI 明确「网页创建 + 扫码绑定」，不宣称扫码新建。
 - [ ] QQ token 主机、intents 权限、C2C/群聊被动回复与 `msg_id` 传递有真机或协议 fixture 证据。
+- [ ] Telegram 真实完成 manager 引导、深链扫码创建、自动落 token/账号、探测与首条收发；owner 绑定、错误账号、取消、unsolicited update、轮换有 fixture。
 - [ ] 微信 `getupdates` 与 QQ WebSocket 各完成一次真实文本往返，并验证多账号不串号。
 - [ ] 落库前崩溃、落库后未发布、发布后未确认三类故障注入均可恢复且不重复处理。
 - [ ] 热更新新增/删除/轮换凭据后，适配器启停与健康状态符合 §7。
@@ -331,11 +360,12 @@ connector 不返回 TTL/interval，且 SDK 会无限刷新。Sebas 侧拟设 10 
 2. **微信渠道**：配置/Loader、iLink provider、长轮询 store、出站与探测、真实扫码验收。
 3. **QQ 渠道**：配置/Loader、token/WSS adapter、C2C/群聊文本、探测与真实往返。
 4. **QQ 扫码**：按 Q2 裁决实现 A 或 C；B 若被选择须另评发布与依赖成本。
-5. **入口与文档**：setup、`accounts create --qr`、Web 面板、i18n、示例配置与运维排障。
-6. **独立验收**：故障注入、多账号、热更新、三平台门禁与未验证项清单。
+5. **Telegram Managed Bots**：manager 配置/校验、listener、provider、Landing/probe、token 轮换。
+6. **入口与文档**：setup、`accounts create --qr`、Web 面板、i18n、示例配置与运维排障。
+7. **独立验收**：故障注入、多账号、热更新、三平台门禁与未验证项清单。
 
-依赖顺序：共享前置 → 微信渠道 → QQ 运行时/配置 → QQ 扫码 → 入口与文档 → 独立验收。
-QQ 扫码依赖 QQ 配置/Loader、Landing/credential_refs 与 probe，不得与运行时并行。
+依赖顺序：共享前置 → 微信渠道 → QQ 运行时/配置 → QQ 扫码 → Telegram Managed Bots →
+入口与文档 → 独立验收。QQ 与 Telegram 扫码均依赖对应配置/Loader、Landing/credential_refs 与 probe。
 
 ## 12. 待裁决项
 
@@ -349,6 +379,9 @@ QQ 扫码依赖 QQ 配置/Loader、Landing/credential_refs 与 probe，不得与
 | Q6 | QQ 创建语义？ | A：网页创建 + 扫码绑定已有 Bot |
 | Q7 | QQ 会话范围？ | A：C2C + 群聊 @；guild/频道后续 |
 | Q8 | 共享前置缺陷是否纳入本提案？ | A：纳入，否则多账号与热更新验收不成立 |
+| Q9 | Telegram manager bot 形态？ | A：自托管 manager bot（建议）；B：Sebas 托管 manager + pairing API；C：暂只手工 |
+| Q10 | Telegram 凭据模型？ | A：新增 `credentials/credential_refs`，兼容旧 `bot_token/token_ref`（建议） |
+| Q11 | Managed Bot 关联规则？ | A：manager 绑定 owner_user_id + 单活跃 attempt，只接受同 owner update（建议） |
 
 ## 13. 未验证与来源
 
@@ -357,7 +390,11 @@ QQ 扫码依赖 QQ 配置/Loader、Landing/credential_refs 与 probe，不得与
   需真机复核。
 - QQ connector 的 `source` 白名单、品牌展示、灰度与反滥用限制未验证；许可闸未解除前不实现分发。
 - QQ C2C/群聊权限、主动消息与全量群消息依赖群主和平台配置，不能由 Sebas 单方面打开。
+- Telegram 官方页面本轮连接超时；Managed Bots 契约由官方引用摘录、SDK 类型与 Hermes 实现交叉核实。尚未用真实 manager bot 验证创建、取 token 与轮换。
 - 来源：[QQ Agent 接入](https://bot.q.qq.com/wiki/agent-qqbot/)、
   [QQ WebSocket 协议](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/interface-framework/reference.html)、
   [微信 iLink 协议规范](https://mp.weixin.qq.com/s?__biz=MzI3NjQyOTQ2Mg==&mid=2247494174&idx=1&sn=c919c20b585017798d1032aaf811cf66)、
-  [OpenClaw 微信渠道](https://docs.openclaw.ai/zh-CN/channels/wechat.md)。
+  [OpenClaw 微信渠道](https://docs.openclaw.ai/zh-CN/channels/wechat.md)、
+  [Telegram Bot API](https://core.telegram.org/bots/api)、
+  [Telegram Managed Bots](https://core.telegram.org/bots/features#managed-bots)、
+  [Hermes Managed Bot 实现](https://github.com/NousResearch/hermes-agent/blob/8a5e9b214b719b2278c7af0c6261a72f68db54af/hermes_cli/telegram_managed_bot.py)。
