@@ -5,6 +5,8 @@
 #     action=init  → supported_auth_methods
 #     action=begin → device_code / verification_uri_complete / interval / expires_in
 #     action=poll  → authorization_pending / slow_down / access_denied / expired_token
+#                    （RFC 8628：轮询态以非 2xx + error body 表达，2026-12-18 真机
+#                    实证 pending → HTTP 400 + {"error":...,"code":20094}）
 #                    成功回 client_id / client_secret / user_info.open_id / tenant_brand
 #
 # 硬约束（提案 §3.2 与 WBS §4）：
@@ -189,7 +191,8 @@ module Sebas
                 raise EndpointNotAllowedError.new("飞书轮询域越界：#{state.domain}")
               end
             end
-            body = request({"action" => "poll", "device_code" => state.device_code})
+            body = request({"action" => "poll", "device_code" => state.device_code},
+              allow_oauth_errors: true)
             @brand = Feishu.brand_of(body) || @brand
             @creator = body.dig?("user_info", "open_id").try(&.as_s?).presence || @creator
             error = Feishu.error_of(body)
@@ -247,17 +250,30 @@ module Sebas
             PollOutcome.new(PollStatus::DomainSwitch, domain: LARK_ACCOUNTS)
           end
 
-          private def request(form : Hash(String, String)) : JSON::Any
+          # RFC 8628 §3.5：authorization_pending / slow_down 等轮询态以非 2xx +
+          # error body 表达（2026-12-18 真机实证：pending → HTTP 400 +
+          # {"error":"authorization_pending","error_description":"","code":20094}）。
+          # `allow_oauth_errors`（poll 侧专用）放行带 error 字段的非 2xx，交
+          # poll_error 映射；begin 无等待语义，任何非 2xx 仍按失败。
+          private def request(form : Hash(String, String), allow_oauth_errors : Bool = false) : JSON::Any
             result = @transport.post("#{@base}#{REGISTRATION_PATH}", form)
-            unless (200..299).includes?(result.status)
-              raise RegistrationError.new("设备授权端点 http #{result.status}", result.status)
+            body = parse_body(result)
+            oauth_error = Feishu.error_of(body)
+            if (200..299).includes?(result.status)
+              code = body["code"]?.try(&.as_i?) || 0
+              raise RegistrationError.new(%(设备授权端点 code=#{code})) unless code.zero?
+              return body
             end
-            body = JSON.parse(result.body)
-            code = body["code"]?.try(&.as_i?) || 0
-            raise RegistrationError.new(%(设备授权端点 code=#{code})) unless code.zero?
-            body
+            return body if allow_oauth_errors && oauth_error
+            detail = oauth_error || body["code"]?.try(&.as_i?)
+            raise RegistrationError.new(
+              "设备授权端点 http #{result.status}#{": #{detail}" if detail}", result.status)
+          end
+
+          private def parse_body(result : HttpResult) : JSON::Any
+            JSON.parse(result.body)
           rescue JSON::ParseException
-            raise RegistrationError.new("设备授权端点返回非 JSON")
+            raise RegistrationError.new("设备授权端点返回非 JSON（http #{result.status}）")
           end
 
           private def int_of(value : JSON::Any?, fallback : Int32) : Int32

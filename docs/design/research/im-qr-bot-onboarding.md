@@ -28,6 +28,7 @@
   - `action=begin&archetype=PersonalAgent&auth_method=client_secret&request_user_info=open_id`：
     返回 `device_code`、`user_code`、`verification_uri(_complete)`（`open.feishu.cn/page/launcher?user_code=...`）、`interval`、`expires_in`（实测 3600 秒、间隔 5 秒）。
   - `action=poll&device_code=...`：`authorization_pending` / `slow_down` / `access_denied` / `expired_token`，成功返回 `client_id`、`client_secret`、`user_info.open_id`、`tenant_brand`。
+    轮询态按 RFC 8628 走非 2xx＋error body（2026-12-18 真机实证：未授权 poll → HTTP 400＋`{"error":"authorization_pending","error_description":"","code":20094}`；`init`/`begin` 均 200）。
 - 扫码页支持：新建应用或选已有应用；`addons`（gzip+base64url 的 scopes/events/callbacks）预置权限、`createOnly` 禁止选已有应用、`appId` 改为增量更新已有应用、`appPreset` 预填名称/头像/描述、`from`/`source`/`tp` 为调用方标识。
 - 现成 SDK：`@larksuiteoapi/node-sdk`（1.61.1+）的 `registerApp`，返回 `client_id` / `client_secret`，支持 `onQRCodeReady`、`onStatusChange`、`appPreset`、`addons`、`createOnly`、`appId`。
 - Hermes：官方 feishu 插件 `adapter.py` 自己实现了 init/begin/poll（`from=hermes&tp=hermes`），扫码后默认 WebSocket 长连接。
