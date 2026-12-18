@@ -206,9 +206,15 @@ SMTP 独立主机配置与 `gmail-api` fail-closed 已随 M8.1-WP7（#240，2026
 （`wecom:msgid:<account>:<msgid>`），两形态共享去重面。引用：
 `docs/design/research/channels-wecom-lark-email.md` 企微条目（官方社区回复与 45009 实践）。
 
-**配置入口与 Loader 同源（#818，2026-12-15）**：`src/platform/setup/channel_accounts.cr` 的援引表
-按 `mode` 分流——`app-callback` 要 `corpid/agentid/token/aes_key/secret`，`aibot-longconn` 只要
-`corpid/aibot_secret`（`MODE_CREDENTIALS`，与 `Loader#validate_wecom_account` 逐项对应）；
+**配置入口与 Loader 同源（#818，2026-12-15；M8.7-WP3 #822 增 `bot_id`）**：`src/platform/setup/channel_accounts.cr` 的援引表
+按 `mode` 分流——`app-callback` 要 `corpid/agentid/token/aes_key/secret`；`aibot-longconn` 的凭据组为
+`bot_id`/`corpid` 二选一 + `aibot_secret`：扫码新写路径一律落 `bot_id`（企微智能机器人
+`query_result` 返回的 `bot_info.botid`，`Landing` 凭据形状精确匹配 `{bot_id, aibot_secret}`），
+手工路径仍按 `MODE_CREDENTIALS` 问 `corpid`；`Loader#validate_wecom_account` 对 aibot 形态按组校验
+（`bot_id` 或 `corpid` 任一在即过，皆缺报 `credentials.bot_id or corpid is required`），
+`Channels::Wecom::AibotLongconnAdapter` 取 bot id 先读 `bot_id`、缺失回落 `corpid`
+（凭据指纹随 `bot_id` 变化），旧配置零改动可加载；`credential_refs` 键名随所写凭据走
+（扫码账号 `bot_id`、手工账号 `corpid`）。
 字段表同理（`MODE_FIELDS`：aibot 形态不问 `callback_path`）。向导只问所选形态的项，
 默认值只有 `CHANNEL_DEFAULTS` 一处来源。`ChannelAccount#credential_refs` 仍按凭据全集序列化
 （已提供即写出、不按形态裁剪），否则切换 mode 会静默丢引用；「还缺什么」由 `missing` 判定。

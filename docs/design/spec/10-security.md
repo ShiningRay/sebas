@@ -43,3 +43,36 @@
 - 机制：workspace_only 路径校验（工作区外的写需审批）+ 系统敏感目录屏蔽 + 外部内容一律按 untrusted 包装（OpenClaw 借鉴 8：joinIntro 零工具、网络读取 taint 当前 turn）。
 - **诚实文档化**：sandbox 自认非完美边界，写清「做不到什么」（OpenClaw 反面教训 4：read-only mount 只防改不防读等局限要在文档明示）。
 - Gateway 默认 localhost-only；远程走 Tailscale（§9.1）。
+
+### 10.5 扫码 onboarding 的设备码、凭据落地与端点白名单（M8.7-WP5 #825 核验）
+
+契约：[channel-qr-onboarding.md](../proposals/channel-qr-onboarding.md) §5/§6。本节为 #825 验收后回写的现行口径。
+
+- **端点白名单写死，两处校验**：飞书 `ALLOWED_HOSTS = {accounts.feishu.cn, accounts.larksuite.com}`
+  （`src/platform/onboarding/feishu.cr`），企微 `{work.weixin.qq.com}`（`wecom.cr`）；适配器**构造期**与
+  **每轮 poll** 都校验，越界抛 `EndpointNotAllowedError` 且不发请求、不回退别的主机。探测端点同样写死
+  （`open.feishu.cn`/`open.larksuite.com` 的 tenant_access_token、`wss://openws.work.weixin.qq.com` 握手，
+  `probe.cr`），不复用用户可配 `api_base_url`；本流程无用户可配 base URL。
+- **设备码生命周期（两平台不同）**：飞书 `device_code`（RFC 8628，514 字符量级）只存适配器内存，
+  终端展示的 `verification_uri_complete` 仅含 `user_code`——设备码不出进程（实测：真实 begin + 3 轮 poll
+  的全部输出中设备码出现 0 次）。企微 `scode` 是**二维码载荷本身**：`auth_url = …/ai/qc/c?s=<scode>`，
+  终端/管理台按协议必须展示该 URL 才能扫码；因此企微侧的重放面=「见到二维码/URL 的人可重新打开建
+  机器人页」，真正的凭据签发仍需扫码人（租户管理员）在手机端完成身份授权。`scode` 与 `bot secret`
+  不进日志、回执与异常消息（`wecom.cr` 头注约束，实测成立）。企微 `query_result` 对仅持有 `s` 的
+  第三方在他人授权后是否返回凭据，属平台侧行为，**未实测**（[m8-gate.md](../review/m8-gate.md) M8.7 节列风险）。
+- **凭据落地顺序与形状**：凭据（lark `{app_id, app_secret}` / wecom `{bot_id, aibot_secret}`）轮询成功后
+  仅存内存 → `Landing` 先写 vault（AES-256-GCM，主密钥走 OS keyring、不可用时 0600 master.key 回退）→
+  配置只写 `keyring:<channel>/<account>/<name>` 引用并 `write_atomic` 0600 发布；配置中实测 0 明文，
+  vault 密文实测不含敏感明文子串。失败按引用回滚，只回滚本次 attempt 自写内容（§5 契约）。
+- **answers.json 禁止秘密**：解析期任何键名匹配
+  `/api[_-]?key|token|secret|passwd|password|credential|private[_-]?key/i` 即拒绝
+  （`answers.cr` `reject_secret_keys`，实测 `answers.secret` 拒绝）；`credential_refs` 整块豁免但要求
+  全值 `keyring:` 前缀。setup **从不写出** answers.json（只读输入），扫码凭据不进 answers 流。
+- **失败路径零残留**：取消（幂等）、过期（平台侧或刷新 3 次耗尽）、拒绝、poll 传输异常均终止于
+  `cancelled/expired/denied/failed`，流程未到 `authorized` 前不触碰 vault 与配置（实测三路径运行前后
+  data_dir 逐文件哈希零变化）；探测失败不回滚已写账号，回执 `Unverified`「已保存、连接未验证」且
+  探测明细不进配置与日志（`probe.cr` 契约，实测回执文案与 vault/配置内容相符）。
+- **默认访问范围 fail-closed**：扫码新建账号仅当平台返回创建者标识时写一条 `bindings[]`
+  （peer=创建者，飞书为 `open_id`）；企微现版不解析创建者标识 → 一律不写绑定并回执提示
+  「不会放行任何发送者」，不降级为全开放（`landing.cr`，实测两路）。运行期由路由双键解析兜底：
+  入站 peer 不匹配 binding 即丢弃并记审计（§10.1 首行；群聊 `chatid` 不等于创建者 `open_id`，天然不匹配）。
