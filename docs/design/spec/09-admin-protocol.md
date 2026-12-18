@@ -72,7 +72,8 @@
   `credential_refs`——vault 先写，Loader 先验被拒或原子写失败时逆序恢复 vault 快照，配置与 vault 都回滚；Q4 缺凭据账号
   首填落 refs（只写 vault 会让重启丢凭据）。回执/日志/错误永不回显凭据值；disabled 账号不启动，重建失败如实报失败。
   CLI：`sebas accounts rotate-credential <channel>/<account> <name> --source file:<path>|env:<NAME>|stdin`。
-- `sebas accounts create --qr <channel>/<account_id> --agent <agent_id>`（M8.8-WP4 #849）：本地 CLI 驱动 onboarding
+- `sebas accounts create --qr <channel>/<account_id> [--agent <agent_id>]`（M8.8-WP4 #849；`--agent` 缺省
+  `main`，与 setup 的缺省一致，配置无该 agent 时合并校验拒绝）：本地 CLI 驱动 onboarding
   `Flow` 取得扫码凭据（设备码/轮询全内存态），经与 `sebas setup` 扫码分支共用的 `Landing` 落地服务写 vault 与
   `credential_refs`（先 vault 后配置、失败按引用回滚、五态回执 Accepted/Unverified/Duplicate/Rejected/Failed）——
   与 setup/admin 不存在第二条配置写路径。仅 lark/wecom；经 setup 的 data_dir 级排他锁互斥；`--non-interactive`

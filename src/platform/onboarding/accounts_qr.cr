@@ -24,9 +24,14 @@ module Sebas
       module AccountsQr
         Log = ::Sebas::Log.for("cli.accounts.qr")
 
-        USAGE = "accounts create --qr <channel>/<account_id> --agent <agent_id> [--non-interactive]"
+        USAGE = "accounts create --qr <channel>/<account_id> [--agent <agent_id>] [--non-interactive]"
 
         SUPPORTED_CHANNELS = %w[lark wecom]
+
+        # --agent 缺省与 setup 的 Answers 一致（同为 "main"）；绑定仍是落地事务
+        # 的一部分（Landing 契约不变），只是不再强制显式给出。配置缺该 agent 时
+        # 由 Loader 校验拒绝（bindings[].agent references an undefined agent）。
+        DEFAULT_AGENT_ID = "main"
 
         record Options, channel : String, account_id : String, agent_id : String,
           non_interactive : Bool
@@ -68,7 +73,7 @@ module Sebas
 
         private def self.parse_options(args : Array(String), stdout : IO) : Options?
           target, agent, non_interactive = parse_flags(args, stdout)
-          return unless target && agent
+          return unless target
           parts = target.split('/', 2)
           if parts.size != 2 || parts[0].empty? || parts[1].empty?
             stdout.puts "usage: sebas #{USAGE}（目标形如 <channel>/<account_id>）"
@@ -79,10 +84,11 @@ module Sebas
             stdout.puts "渠道 #{channel} 不支持扫码创建（支持：#{SUPPORTED_CHANNELS.join(" / ")}）。"
             return
           end
-          Options.new(channel, parts[1], agent, non_interactive)
+          Options.new(channel, parts[1], agent || DEFAULT_AGENT_ID, non_interactive)
         end
 
-        # flag 扫描：返回 {target, agent, non_interactive}；用法错误时 target/agent 为 nil。
+        # flag 扫描：返回 {target, agent, non_interactive}；agent 可缺省（落缺省
+        # main），用法错误时 target 为 nil。
         private def self.parse_flags(args : Array(String), stdout : IO) : {String?, String?, Bool}
           target : String? = nil
           agent : String? = nil
@@ -114,7 +120,7 @@ module Sebas
               index += 1
             end
           end
-          unless target && agent
+          unless target
             stdout.puts "usage: sebas #{USAGE}"
             return {nil, nil, non_interactive}
           end
