@@ -2,10 +2,11 @@ require "spec"
 require "file_utils"
 require "../../src/sebas"
 
-# 账号命令服务（M8.8-WP1 #846，契约 accounts-admin-write.md §4–§6）：
+# 账号命令服务（M8.8-WP1 #846 / M8.8-WP3 #848，契约 accounts-admin-write.md §4–§6）：
 # list/probe 只读投影；create 的 Q4 缺凭据语义；enable/disable 写配置开关经
 # 热更新管线；delete 的绑定引用 conflict 与双键摘除；update 的身份/凭据拒绝；
-# rotate 迁移 M8.2 语义（vault 先写 + 内存补丁 + 重建）；失败路径回滚。
+# rotate source-only（file/env/stdin）与存量明文迁移（vault 先写 + 同事务落
+# refs + 失败回滚）；失败路径回滚。
 class ServiceFakeChannelAdapter < Sebas::Channels::ChannelAdapter
   @@stops = 0
 
@@ -53,6 +54,15 @@ class ServiceFakeVault < Sebas::Platform::Keys::Vault
   end
 end
 
+# 迁移 vault 写失败注入：对轮换名 set 抛 VaultError（明文组先行写入已成功），
+# 用于验证逆序恢复快照、无半态（fail-closed）。
+class RotateFailOnPasswordVault < ServiceFakeVault
+  def set(channel_type : String, account_id : String, name : String, secret : String) : Nil
+    raise ::Sebas::Platform::Keys::VaultError.new("boom") if name == "password"
+    super
+  end
+end
+
 AS_BASE_YAML = <<-YAML
   channels:
     email:
@@ -83,7 +93,8 @@ AS_BASE_YAML = <<-YAML
     - { channel: email, account: mail-main, peer: "*", agent: main }
   YAML
 
-def accounts_service_env(name : String, yaml : String = AS_BASE_YAML, vault : Bool = false)
+def accounts_service_env(name : String, yaml : String = AS_BASE_YAML,
+                         vault : ::Sebas::Platform::Keys::Vault | Bool = false)
   dir = Path[Dir.tempdir, "sebas-accounts-service", "#{name}-#{Random::Secure.hex(4)}"]
   FileUtils.rm_rf(dir)
   Dir.mkdir_p(dir)
@@ -96,7 +107,7 @@ def accounts_service_env(name : String, yaml : String = AS_BASE_YAML, vault : Bo
   registry = ::Sebas::Channels::Registry.new
   supervisor = ::Sebas::Platform::Supervisor::Supervisor.new
   rebuilds = [] of String
-  fake_vault = vault ? ServiceFakeVault.new : nil
+  fake_vault = vault.is_a?(Bool) ? (vault ? ServiceFakeVault.new : nil) : vault
   service = ::Sebas::Admin::Service::AccountsService.new(
     path,
     ->(text : String) { manager.reload_from_content(text) },
@@ -106,7 +117,7 @@ def accounts_service_env(name : String, yaml : String = AS_BASE_YAML, vault : Bo
     ->(_channel : String, _account_id : String) { nil.as(String?) },
     ->(channel : String, account_id : String) { rebuilds << "#{channel}/#{account_id}"; nil })
   {
-    service: service, path: path,
+    service: service, path: path, manager: manager,
     registry: registry, supervisor: supervisor,
     rebuilds: rebuilds, vault: fake_vault,
   }
@@ -126,7 +137,7 @@ def service_list_health(service : ::Sebas::Admin::Service::AccountsService,
 end
 
 module Sebas
-  describe "账号命令服务 (M8.8-WP1 #846)" do
+  describe "账号命令服务 (M8.8-WP1 #846 / WP3 #848)" do
     it "list 覆盖四渠道且未绑定账号可见；Q4 缺凭据账号报 missing" do
       env = accounts_service_env("list")
       env[:service].create(::JSON.parse(%({"channel":"email","account_id":"mail-late","platform":"imap"})))
@@ -158,28 +169,196 @@ module Sebas
       bad.error.to_s.should contain("platform (IMAP host) is required")
     end
 
-    it "rotate 补齐凭据后重建、写入 vault，账号 health 离开 missing" do
+    it "rotate 只收来源（M8.8-WP3 #848）：secret 明文载荷显式拒绝且零副作用" do
+      env = accounts_service_env("rotate-legacy", vault: true)
+      before = File.read(env[:path])
+      result = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-main","name":"password","secret":"p2"})))
+      result.status.should eq(400)
+      result.error.to_s.should contain("takes 'source'")
+      File.read(env[:path]).should eq(before)
+      rotated_vault = env[:vault] || raise "vault not wired in spec env"
+      rotated_vault.store.should be_empty
+    end
+
+    it "rotate name 严格校验：只收该渠道/形态必需凭据名" do
+      env = accounts_service_env("rotate-name", vault: true)
+      result = env[:service].rotate(::JSON.parse(
+        %({"channel":"email","account_id":"mail-main","name":"api_key","source":{"kind":"stdin"},"stdin_value":"v"})
+      ))
+      result.status.should eq(400)
+      result.error.to_s.should contain("user, password")
+    end
+
+    it "rotate 来源三形态：file/env 由 gateway 就地读取，来源错误 typed 400" do
+      env = accounts_service_env("rotate-source", vault: true)
+      env[:service].create(::JSON.parse(%({"channel":"email","account_id":"mail-late","platform":"imap"})))
+      rotated_vault = env[:vault] || raise "vault not wired in spec env"
+      dir = Path[env[:path]].parent
+
+      # file：值由 gateway 读取，尾随换行去掉；值不进回执。
+      # Windows tempdir 路径含反斜杠，不能插进 JSON 字面量（\U 是非法转义，
+      # #575 同类可移植坑）——动态路径一律 JSON::Any 构造由序列化器转义。
+      secret_file = dir / "rotate-secret.txt"
+      File.write(secret_file, "p-file\n")
+      file_source = ::JSON::Any.new({
+        "channel"    => ::JSON::Any.new("email"),
+        "account_id" => ::JSON::Any.new("mail-late"),
+        "name"       => ::JSON::Any.new("password"),
+        "source"     => ::JSON::Any.new({
+          "kind" => ::JSON::Any.new("file"),
+          "path" => ::JSON::Any.new(secret_file.to_s),
+        } of String => ::JSON::Any),
+      } of String => ::JSON::Any)
+      result = env[:service].rotate(file_source)
+      result.status.should eq(200)
+      result.error.should be_nil
+      rotated_vault.store["email/mail-late/password"].should eq("p-file")
+
+      # env：读 gateway 进程环境
+      ENV["SEBAS_SPEC_ROTATE_SECRET"] = "p-env"
+      env_result = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-late","name":"user","source":{"kind":"env","name":"SEBAS_SPEC_ROTATE_SECRET"}})))
+      env_result.status.should eq(200)
+      rotated_vault.store["email/mail-late/user"].should eq("p-env")
+      ENV.delete("SEBAS_SPEC_ROTATE_SECRET")
+      unset = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-late","name":"user","source":{"kind":"env","name":"SEBAS_SPEC_ROTATE_SECRET"}})))
+      unset.status.should eq(400)
+      unset.error.to_s.should contain("not set or empty")
+
+      # 来源错误逐条 typed 400（缺 source、未知 kind、未知字段、stdin 值越权）
+      missing = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-late","name":"password"})))
+      missing.status.should eq(400)
+      missing.error.to_s.should contain("source is required")
+      unknown_kind = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-late","name":"password","source":{"kind":"paste","value":"x"}})))
+      unknown_kind.status.should eq(400)
+      unknown_kind.error.to_s.should contain("unknown source kind")
+      extra_field = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-late","name":"password","source":{"kind":"file","path":"/x","value":"y"}})))
+      extra_field.status.should eq(400)
+      extra_field.error.to_s.should contain("unknown source fields")
+      stray_source = ::JSON::Any.new({
+        "channel"    => ::JSON::Any.new("email"),
+        "account_id" => ::JSON::Any.new("mail-late"),
+        "name"       => ::JSON::Any.new("password"),
+        "source"     => ::JSON::Any.new({
+          "kind" => ::JSON::Any.new("file"),
+          "path" => ::JSON::Any.new(secret_file.to_s),
+        } of String => ::JSON::Any),
+        "stdin_value" => ::JSON::Any.new("z"),
+      } of String => ::JSON::Any)
+      stray_value = env[:service].rotate(stray_source)
+      stray_value.status.should eq(400)
+      stray_value.error.to_s.should contain("stdin_value is only valid")
+      ghost = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"ghost","name":"password","source":{"kind":"stdin"},"stdin_value":"p"})))
+      ghost.status.should eq(404)
+    end
+
+    it "rotate stdin 缺值 400；Q4 首填落 credential_refs，凭据补齐后 health 离开 missing" do
       env = accounts_service_env("rotate-q4", vault: true)
       env[:service].create(::JSON.parse(%({"channel":"email","account_id":"mail-late","platform":"imap"})))
       adapter = ServiceFakeChannelAdapter.new("email", "mail-late")
       env[:rebuilds].clear
-      result = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-late","name":"password","secret":"p2"})))
+      no_value = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-late","name":"password","source":{"kind":"stdin"}})))
+      no_value.status.should eq(400)
+      no_value.error.to_s.should contain("local CLI channel")
+
+      result = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-late","name":"password","source":{"kind":"stdin"},"stdin_value":"p2"})))
       result.status.should eq(200)
+      payload = result.payload || raise "rotate has no payload"
+      payload["migrated"].raw.should be_false
+      payload["applied"].raw.should be_true
       rotated_vault = env[:vault] || raise "vault not wired in spec env"
       rotated_vault.store["email/mail-late/password"].should eq("p2")
+      # Q4 首填必须落 refs：只写 vault 会让重启丢凭据
+      config_text = File.read(env[:path])
+      config_text.should contain("keyring:email/mail-late/password")
+      config_text.should contain("allow_missing_credentials")
       env[:rebuilds].should contain("email/mail-late")
       env[:registry].register(adapter)
       env[:supervisor].register(adapter)
       service_list_health(env[:service], "email", "mail-late").should eq("online")
-      env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-late","name":"password","secret":" "}))).status.should eq(400)
-      env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"ghost","name":"password","secret":"p"}))).status.should eq(404)
     end
 
     it "rotate 无 vault 时 fail-closed 且配置不动" do
       env = accounts_service_env("rotate-novault")
-      result = env[:service].rotate(::JSON.parse(%({"channel":"slack","account_id":"slack-main","name":"bot_token","secret":"xoxb-2"})))
+      result = env[:service].rotate(::JSON.parse(%({"channel":"slack","account_id":"slack-main","name":"bot_token","source":{"kind":"stdin"},"stdin_value":"xoxb-2"})))
       result.status.should eq(500)
       File.read(env[:path]).should contain("xoxb-1")
+    end
+
+    it "存量明文账号首次 rotate 显式迁移：整组明文迁 vault、配置只留 refs，再 rotate 只动 vault" do
+      env = accounts_service_env("rotate-migrate", vault: true)
+      result = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-main","name":"password","source":{"kind":"stdin"},"stdin_value":"p2"})))
+      result.status.should eq(200)
+      payload = result.payload || raise "rotate has no payload"
+      payload["migrated"].raw.should be_true
+      migrated_vault = env[:vault] || raise "vault not wired in spec env"
+      migrated_vault.store["email/mail-main/user"].should eq("u@example.com")
+      migrated_vault.store["email/mail-main/password"].should eq("p2")
+      config_text = File.read(env[:path])
+      config_text.should_not contain("user: u@example.com")
+      config_text.should contain("keyring:email/mail-main/user")
+      config_text.should contain("keyring:email/mail-main/password")
+      env[:rebuilds].should contain("email/mail-main")
+
+      # 已迁移账号再 rotate：只写 vault，配置一字不动
+      before = File.read(env[:path])
+      env[:rebuilds].clear
+      second = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-main","name":"password","source":{"kind":"stdin"},"stdin_value":"p3"})))
+      second.status.should eq(200)
+      (second.payload || raise "second has no payload")["migrated"].raw.should be_false
+      File.read(env[:path]).should eq(before)
+      migrated_vault.store["email/mail-main/password"].should eq("p3")
+      env[:rebuilds].should contain("email/mail-main")
+      service_list_health(env[:service], "email", "mail-main").should eq("unbound")
+    end
+
+    it "迁移 vault 写失败：明文与 vault 原样恢复，无半态（fail-closed）" do
+      env = accounts_service_env("rotate-vault-fail",
+        vault: RotateFailOnPasswordVault.new)
+      before = File.read(env[:path])
+      result = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-main","name":"password","source":{"kind":"stdin"},"stdin_value":"p2"})))
+      result.status.should eq(500)
+      result.error.to_s.should contain("key store unavailable")
+      File.read(env[:path]).should eq(before)
+      failed_vault = env[:vault] || raise "vault not wired in spec env"
+      failed_vault.store.should be_empty
+    end
+
+    it "迁移候选被 Loader 拒绝：vault 回滚快照、配置与运行态不动（§6 先验后换）" do
+      env = accounts_service_env("rotate-reject", vault: true)
+      before = File.read(env[:path])
+      reject_service = ::Sebas::Admin::Service::AccountsService.new(
+        env[:path],
+        ->(_text : String) { ::Sebas::Platform::Config::ReloadResult.new(false, ["boom"], [] of String, [] of String) },
+        -> { ::Sebas::Platform::Config::CURRENT.get.channels },
+        -> { ::Sebas::Platform::Config::CURRENT.get.bindings },
+        env[:registry], env[:supervisor], env[:vault],
+        ->(_channel : String, _account_id : String) { nil.as(String?) },
+        ->(channel : String, account_id : String) { env[:rebuilds] << "#{channel}/#{account_id}"; nil })
+      result = reject_service.rotate(::JSON.parse(%({"channel":"email","account_id":"mail-main","name":"password","source":{"kind":"stdin"},"stdin_value":"p2"})))
+      result.status.should eq(400)
+      result.error.to_s.should contain("boom")
+      File.read(env[:path]).should eq(before)
+      rejected_vault = env[:vault] || raise "vault not wired in spec env"
+      rejected_vault.store.should be_empty
+    end
+
+    it "已迁移账号 rotate 不写 config.yaml，vault 命名空间按渠道/账号隔离（跨渠道同名）" do
+      # heredoc 剥 2 空格基础缩进：运行时 lark 凭据行是 8 空格缩进
+      refs_yaml = AS_BASE_YAML.gsub("        credentials: { app_id: cli_a1, app_secret: s1 }",
+        "        credential_refs:\n          app_id: keyring:lark/feishu-main/app_id\n          app_secret: keyring:lark/feishu-main/app_secret")
+      env = accounts_service_env("rotate-refs-only", refs_yaml, vault: true)
+      before = File.read(env[:path])
+      result = env[:service].rotate(::JSON.parse(%({"channel":"lark","account_id":"feishu-main","name":"app_secret","source":{"kind":"stdin"},"stdin_value":"s2"})))
+      result.status.should eq(200)
+      (result.payload || raise "rotate has no payload")["migrated"].raw.should be_false
+      File.read(env[:path]).should eq(before)
+      refs_vault = env[:vault] || raise "vault not wired in spec env"
+      refs_vault.store.keys.should contain("lark/feishu-main/app_secret")
+
+      # 同名凭据在另一渠道另一账号：vault 键不串
+      env[:service].rotate(::JSON.parse(%({"channel":"slack","account_id":"slack-main","name":"bot_token","source":{"kind":"stdin"},"stdin_value":"xoxb-2"})))
+      refs_vault.store["slack/slack-main/bot_token"].should eq("xoxb-2")
+      refs_vault.store["lark/feishu-main/app_secret"].should eq("s2")
     end
 
     it "enable 缺凭据 precondition_failed 且不改配置；disable 写开关并摘适配器" do

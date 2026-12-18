@@ -60,10 +60,18 @@
 - 返回 `status ∈ exited / already_exited / terminating / not_found`；超时未退按 `terminating` 如实返回，不谎报已结束。
 - 事件 `process.started` / `process.exited` 经 `events.subscribe` 旁路推送，载荷只含 `{id, source, pid, command, owner?, started_at}` 与 `{id, source, command, exit_code, duration_ms, reason}`——**不含 stdout / stderr / output**；publish 失败只记日志，不影响登记与终止。`command` 同样按 512 字符截断。
 
-**账号域（M8.8，#846/#847，契约 [accounts-admin-write.md](../proposals/accounts-admin-write.md) §4/§5）**：
+**账号域（M8.8，#846/#847/#848，契约 [accounts-admin-write.md](../proposals/accounts-admin-write.md) §4/§5）**：
 
 - 身份定位一律 `(channel, account_id)` 双键；身份字段不可改，凭据只走 `rotate-credential`（source-only，M8.8-WP3），
   enable/disable 写配置开关经热更新管线生效；写命令要求 token，读命令匿名口径随 2026-12-16 收紧裁决（§9.1 表外不再假设匿名读）。
+- `accounts.rotate-credential {channel, account_id, name, source}`（M8.8-WP3 #848）：`name` 只收该渠道/形态
+  `required_credential_groups` 内的名字，未知名 `invalid_argument`；`source ∈ {kind:"file",path} / {kind:"env",name} / {kind:"stdin"}`，
+  file/env 由 gateway 就地读取；`stdin` 仅本地 CLI，值经 IPC `stdin_value` 可信通道传入，HTTP 载荷含 `stdin_value` 或
+  `kind:"stdin"` 一律 400 拒收；旧明文 `secret` 载荷与 CLI 位置参数显式拒绝（v0.6.0 未发布，无兼容分支）。
+  已迁移账号（配置只有 `credential_refs`）只写 vault 不改配置；存量明文账号首次 rotate 在同一配置写事务内整组迁
+  `credential_refs`——vault 先写，Loader 先验被拒或原子写失败时逆序恢复 vault 快照，配置与 vault 都回滚；Q4 缺凭据账号
+  首填落 refs（只写 vault 会让重启丢凭据）。回执/日志/错误永不回显凭据值；disabled 账号不启动，重建失败如实报失败。
+  CLI：`sebas accounts rotate-credential <channel>/<account> <name> --source file:<path>|env:<NAME>|stdin`。
 - `accounts.status {channel, account_id}` 只读运行期快照（IPC 查询串/NDJSON、HTTP GET `/api/v1/accounts.status` 同形）：
   - `health` / `bound`：监督体双键只读快照 + 适配器；`disabled` / `parked` 是独立状态，不伪装 `offline`；`missing` = Q4 显式缺凭据账号。
   - `token`：`state ∈ valid / expiring / expired / unknown / not_applicable` + `expires_at`；只读缓存不触发刷新（30 分钟提前刷新缓冲沿用），

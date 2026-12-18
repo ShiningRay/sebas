@@ -15,9 +15,10 @@ require "../../log"
 #
 # accounts 域的唯一语义实现：list/probe 是只读投影（配置为准，注册表补
 # bound/health）；create/update/delete/enable/disable 走「候选 YAML → Loader
-# 先验 → 原子写回 → 运行态变更（失败逆序回滚）」管线；rotate 迁移 M8.2 的既有
-# 语义（vault 先写 + 内存凭据补丁 + 按配置 enabled 重建），source-only 改造与
-# 存量明文迁移归 M8.8-WP3 #848，本类不提前实现。
+# 先验 → 原子写回 → 运行态变更（失败逆序回滚）」管线；rotate 是 source-only
+# 轮换（M8.8-WP3 #848，§4.3）：只接受来源（file/env/stdin）不接受明文载荷，
+# 已迁移账号只写 vault 不改配置，存量明文账号首次 rotate 在同一配置写事务内
+# 整组迁 `credential_refs`（vault 先写，任一步失败配置与 vault 都回滚）。
 #
 # status 是运行期内省（M8.8-WP2 #847，§4.1）：health/bound 来自监督体双键
 # 只读快照 + 适配器，token/限流来自渠道只读 API，last_error/last_success_at
@@ -382,62 +383,241 @@ module Sebas
           Result.failure("internal: #{ex.message}")
         end
 
-        # ---- accounts.rotate-credential：M8.2 既有语义（WP1 迁移，WP3 改造）----
+        # ---- accounts.rotate-credential：source-only（WP3 #848，§4.3）----
 
+        # 载荷 {channel, account_id, name, source}；stdin 值经 IPC 可信通道随
+        # `stdin_value` 传入（HTTP 层拒收，见 http/server.cr 守卫）。
         def rotate(params : JSON::Any) : Result
           channel, account_id = target(params)
           return unknown_channel(channel) unless channel && CHANNELS.includes?(channel)
           account = find_account(channel, account_id)
           return not_found_account(channel, account_id) unless account
 
-          name = string_param(params, "name")
-          return Result.invalid("name is required") if name.nil? || name.empty?
-          # secret 不 strip：凭据值可能与首尾空白字符语义相关，只拦空串。
-          secret = params.as_h?.try(&.["secret"]?).try(&.as_s?)
-          return Result.invalid("secret is required") if secret.nil? || secret.strip.empty?
-
+          name = validated_rotate_name(params, account, channel, account_id)
+          value = resolve_source_value(params)
           vault = @vault
+          # vault 不可用 fail-closed：任何路径都不产生半态。
           return Result.failure("key store unavailable for account '#{channel}/#{account_id}'", 500) if vault.nil?
+
+          # 形态判定以 YAML 节点（配置真值）为准：运行时 credentials 字典是
+          # 「明文 + refs 解析值」的合并结果，不能当迁移判据。
+          raw = read_config
+          doc = parse_document(raw)
+          mapping = find_account_node(doc, channel, account_id)
+          raise WriteFailure.new("channels.#{channel}.accounts entry '#{account_id}' is not a YAML mapping") unless mapping
+          plaintext = yaml_node_plaintext(mapping)
+          refs = mapping[YAML::Any.new("credential_refs")]?.try(&.as_h?)
+
+          if plaintext.empty? && !refs.nil? && !refs.empty?
+            return rotate_refs_only(vault, channel, account_id, name, value, account)
+          end
+          rotate_with_config_write(vault, channel, account_id, name, value, raw, doc, mapping,
+            plaintext, migrated: !plaintext.empty?)
+        rescue ex : ArgumentError
+          Result.invalid(ex.message.to_s)
+        rescue ex : WriteFailure
+          Result.failure("internal: #{ex.message}")
+        end
+
+        # name 严格校验（§4.3）：只收该渠道/形态当前需要的凭据名（与 loader/
+        # gateway 共用 required_credential_groups 单点）；Q3 的明文载荷显式
+        # 拒绝也在此分流（v0.6.0 未发布，无兼容分支）。
+        private def validated_rotate_name(params : JSON::Any, account : ::Sebas::Platform::Config::AccountBase,
+                                          channel : String, account_id : String) : String
+          if param_present?(params, "secret")
+            raise ArgumentError.new("secret is not accepted: rotate-credential takes 'source', not a plaintext value")
+          end
+          name = string_param(params, "name")
+          raise ArgumentError.new("name is required") if name.nil? || name.empty?
+          groups = account.required_credential_groups.flatten
+          allowed = groups.uniq
+          unless allowed.includes?(name)
+            raise ArgumentError.new("unknown credential name '#{name}' for #{channel}/#{account_id} (accepted: #{allowed.join(", ")})")
+          end
+          name
+        end
+
+        # 来源解析（§4.3）：file/env 由 gateway 就地读取；stdin 的值由本地 CLI
+        # 经 IPC 可信通道随 `stdin_value` 传入。校验失败 typed invalid；读取
+        # 错误只给定位，不回显内容。
+        private def resolve_source_value(params : JSON::Any) : String
+          hash = params.as_h?
+          source = hash.try(&.["source"]?).try(&.as_h?)
+          raise ArgumentError.new("source is required: {kind: file|env|stdin}") unless source
+          kind = source["kind"]?.try(&.as_s?)
+          stdin_value = hash.try(&.["stdin_value"]?)
+          if stdin_value && kind != "stdin"
+            raise ArgumentError.new("stdin_value is only valid with source kind 'stdin'")
+          end
+          case kind
+          when "file"  then file_source_value(source)
+          when "env"   then env_source_value(source)
+          when "stdin" then stdin_source_value(stdin_value)
+          else
+            raise ArgumentError.new("unknown source kind (accepted: file/env/stdin)")
+          end
+        end
+
+        # file 来源：gateway 本机可读文件；尾随换行去掉（与 stdin 口径一致）。
+        private def file_source_value(source : Hash(String, JSON::Any)) : String
+          raise ArgumentError.new("unknown source fields for kind 'file'") unless source.keys.sort! == %w[kind path]
+          path = source["path"]?.try(&.as_s?)
+          raise ArgumentError.new("source.file requires a non-empty path") if path.nil? || path.strip.empty?
           begin
-            vault.set(channel, account_id, name, secret)
+            value = File.read(path).chomp
+          rescue ex : ::File::Error
+            raise ArgumentError.new("source file not readable: #{path} (#{ex.class.name})")
+          end
+          raise ArgumentError.new("source file is empty: #{path}") if value.empty?
+          value
+        end
+
+        # env 来源：读 gateway 进程环境变量。
+        private def env_source_value(source : Hash(String, JSON::Any)) : String
+          raise ArgumentError.new("unknown source fields for kind 'env'") unless source.keys.sort! == %w[kind name]
+          env_name = source["name"]?.try(&.as_s?)
+          raise ArgumentError.new("source.env requires a non-empty name") if env_name.nil? || env_name.strip.empty?
+          value = ENV[env_name]?
+          raise ArgumentError.new("environment variable '#{env_name}' is not set or empty") if value.nil? || value.empty?
+          value
+        end
+
+        # stdin 来源：值只来自 IPC 可信通道的 stdin_value 字段。
+        private def stdin_source_value(stdin_value : JSON::Any?) : String
+          value = stdin_value.try(&.as_s?)
+          raise ArgumentError.new("stdin source requires the value via the local CLI channel (stdin_value)") if value.nil? || value.empty?
+          value
+        end
+
+        # 已迁移账号（引用在、明文无）：只写 vault、不改配置；内存补丁让重建
+        # 取到新值（M8.2 既有语义），disabled 账号不启动（§4.3）。
+        private def rotate_refs_only(vault : ::Sebas::Platform::Keys::Vault, channel : String,
+                                     account_id : String, name : String, value : String,
+                                     account : ::Sebas::Platform::Config::AccountBase) : Result
+          begin
+            vault.set(channel, account_id, name, value)
           rescue ex : ::Sebas::Platform::Keys::VaultError
-            # 回执只带定位与错误类名，异常文本可能含实现细节；凭据值永不出现。
+            Log.debug { "rotate '#{channel}/#{account_id}/#{name}': vault set failed (#{ex.class.name})" }
+            return Result.failure("key store unavailable for account '#{channel}/#{account_id}'", 500)
+          end
+          apply_rotated_credential(channel, account_id, name, value)
+          @rebuild.call(channel, account_id) if account.enabled?
+          Result.ok(rotate_receipt(channel, account_id, name, migrated: false))
+        end
+
+        # 配置写路径：存量明文账号首次 rotate 是显式迁移（整组明文 → vault +
+        # `credential_refs`，同一配置写事务）；无明文无引用的 Q4 账号首填轮换名
+        # 引用（只 vault 不落盘会让重启丢凭据）。顺序：先写 vault 再提交候选
+        # 配置；任一步失败配置与 vault 都回滚（§4.3/§6）。
+        private def rotate_with_config_write(vault : ::Sebas::Platform::Keys::Vault, channel : String,
+                                             account_id : String, name : String, value : String,
+                                             raw : String, doc : YAML::Any,
+                                             mapping : Hash(YAML::Any, YAML::Any),
+                                             plaintext : Hash(String, String), migrated : Bool) : Result
+          # 回滚快照 + vault 侧先行：明文组迁入，再写轮换值（覆盖同名迁移值）；
+          # 读快照或写条目任一失败都逆序恢复快照，配置不动（fail-closed）。
+          snapshot = {} of String => String?
+          begin
+            (plaintext.keys + [name]).uniq.each { |entry| snapshot[entry] = vault.get(channel, account_id, entry) }
+            plaintext.each { |entry, secret| vault.set(channel, account_id, entry, secret) }
+            vault.set(channel, account_id, name, value)
+          rescue ex : ::Sebas::Platform::Keys::VaultError
+            restore_vault_snapshot(vault, channel, account_id, snapshot)
             Log.debug { "rotate '#{channel}/#{account_id}/#{name}': vault set failed (#{ex.class.name})" }
             return Result.failure("key store unavailable for account '#{channel}/#{account_id}'", 500)
           end
 
-          # 内存凭据补丁（M8.2 语义）：明文账号不经落盘即让新值在重建后生效；
-          # 引用账号本就按命名空间读 vault。配置真值不改盘（迁移事务归 WP3）。
-          apply_rotated_credential(channel, account_id, name, secret)
-          # disabled 账号不启动；凭据已可用，enable 后随重建生效。
-          @rebuild.call(channel, account_id) if account.enabled?
-          Result.ok({"channel" => JSON::Any.new(channel), "account_id" => JSON::Any.new(account_id),
-                     "name" => JSON::Any.new(name), "applied" => JSON::Any.new(true),
-                     "status" => JSON::Any.new("rotated")} of String => JSON::Any)
-        rescue ex : ::Exception
-          Result.failure("rotate failed: #{ex.message}", 409)
+          # 候选配置：整组明文换成 keyring 引用（Q4 只加轮换名）；其余键不动。
+          mapping.delete(YAML::Any.new("credentials")) unless plaintext.empty?
+          refs = mapping[YAML::Any.new("credential_refs")]?.try(&.as_h?) || {} of YAML::Any => YAML::Any
+          (plaintext.keys + [name]).uniq.each do |entry|
+            refs[YAML::Any.new(entry)] = YAML::Any.new(::Sebas::Platform::Keys::CredentialRef.new(channel, account_id, entry).to_s)
+          end
+          mapping[YAML::Any.new("credential_refs")] = YAML::Any.new(refs)
+
+          begin
+            commit(raw, doc.to_yaml)
+          rescue ex : Rejected
+            restore_vault_snapshot(vault, channel, account_id, snapshot)
+            return Result.invalid(ex.errors.join("; "))
+          rescue ex : WriteFailure
+            restore_vault_snapshot(vault, channel, account_id, snapshot)
+            return Result.failure("internal: #{ex.message}")
+          end
+
+          # 内存补丁 + 重建（真 gateway 的 reload 已随 apply_config 重解析 refs
+          # 并重建；补丁保证无解析回调的嵌入式装配也一致）。重建失败如实报失败，
+          # 不谎报成功；vault/配置已落的新值由下次重建/重启生效。
+          apply_rotated_credential(channel, account_id, name, value)
+          begin
+            @rebuild.call(channel, account_id) if find_account(channel, account_id).try(&.enabled?)
+          rescue ex
+            return Result.failure("rotate failed: credential updated but adapter rebuild failed (#{ex.class.name})", 409)
+          end
+          Result.ok(rotate_receipt(channel, account_id, name, migrated: migrated))
         end
 
+        # vault 回滚：逐名恢复快照（旧值回写；本无条目则删除）；恢复失败只记
+        # 日志并如实带回执——回执携带可诊断信息，不谎报成功。
+        private def restore_vault_snapshot(vault : ::Sebas::Platform::Keys::Vault, channel : String,
+                                           account_id : String, snapshot : Hash(String, String?)) : Nil
+          snapshot.each do |entry, old|
+            restore_vault_entry(vault, channel, account_id, entry, old)
+          end
+        end
+
+        private def restore_vault_entry(vault : ::Sebas::Platform::Keys::Vault, channel : String,
+                                        account_id : String, entry : String, old : String?) : Nil
+          old.nil? ? vault.delete(channel, account_id, entry) : vault.set(channel, account_id, entry, old)
+        rescue ex : ::Sebas::Platform::Keys::VaultError
+          Log.error { "rotate vault restore failed for '#{channel}/#{account_id}/#{entry}' (#{ex.class.name})" }
+        end
+
+        private def rotate_receipt(channel : String, account_id : String, name : String,
+                                   migrated : Bool) : Hash(String, JSON::Any)
+          {
+            "channel"    => JSON::Any.new(channel),
+            "account_id" => JSON::Any.new(account_id),
+            "name"       => JSON::Any.new(name),
+            "applied"    => JSON::Any.new(true),
+            "status"     => JSON::Any.new("rotated"),
+            "migrated"   => JSON::Any.new(migrated),
+          } of String => JSON::Any
+        end
+
+        # 账号 YAML 节点里的明文凭据（迁移判据与整组迁出的数据源）：节点为准，
+        # 不看运行时合并后的 credentials 字典。非字符串标量按 loader 口径转字符串，
+        # null 跳过（无值条目不迁空值进 vault）。
+        private def yaml_node_plaintext(mapping : Hash(YAML::Any, YAML::Any)) : Hash(String, String)
+          raw = mapping[YAML::Any.new("credentials")]?.try(&.as_h?)
+          return {} of String => String unless raw
+          result = {} of String => String
+          raw.each do |key, value|
+            name = key.as_s?
+            next if name.nil?
+            text = value.as_s?
+            if text.nil? && !value.raw.nil?
+              text = value.to_s
+            end
+            result[name] = text if text
+          end
+          result
+        end
+
+        private def credentials_of(account : ::Sebas::Platform::Config::AccountBase) : Hash(String, String)?
+          case account
+          when ::Sebas::Platform::Config::EmailAccount then account.credentials
+          when ::Sebas::Platform::Config::WecomAccount then account.credentials
+          when ::Sebas::Platform::Config::LarkAccount  then account.credentials
+          when ::Sebas::Platform::Config::SlackAccount then account.credentials
+          end
+        end
+
+        # 内存凭据补丁按渠道分派到具体子类（credentials 字典在子类上，
+        # AccountBase 没有该字段——与 M8.2 rotate 同一约束）。
         private def apply_rotated_credential(channel : String, account_id : String, name : String, secret : String) : Nil
-          # 内存凭据补丁按渠道分派到具体子类（credentials 字典在子类上，
-          # AccountBase 没有该字段——与 M8.2 rotate 同一约束）。
-          case channel
-          when "email"
-            if account = find_account(channel, account_id).as?(::Sebas::Platform::Config::EmailAccount)
-              account.credentials[name] = secret
-            end
-          when "wecom"
-            if account = find_account(channel, account_id).as?(::Sebas::Platform::Config::WecomAccount)
-              account.credentials[name] = secret
-            end
-          when "lark"
-            if account = find_account(channel, account_id).as?(::Sebas::Platform::Config::LarkAccount)
-              account.credentials[name] = secret
-            end
-          when "slack"
-            if account = find_account(channel, account_id).as?(::Sebas::Platform::Config::SlackAccount)
-              account.credentials[name] = secret
-            end
+          if account = find_account(channel, account_id)
+            credentials_of(account).try { |credentials| credentials[name] = secret }
           end
         end
       end
