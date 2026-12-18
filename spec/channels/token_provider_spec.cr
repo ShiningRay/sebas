@@ -37,12 +37,58 @@ module Sebas
       end
     end
 
+    it "非 2xx 非 JSON body typed 报错（带状态码，不抛裸 JSON::ParseException）" do
+      # 2026-12-18 真机实证：旧路径 404 body "404 page not found" 会让裸
+      # JSON.parse 抛 Unexpected char 'p'，无状态码不可诊断。
+      [:lark, :wecom].each do |kind|
+        calls = Atomic(Int32).new(0)
+        server = HTTP::Server.new do |ctx|
+          calls.add(1)
+          ctx.response.status_code = 404
+          ctx.response.content_type = "text/plain"
+          ctx.response.print("404 page not found")
+        end
+        addr = server.bind_tcp("127.0.0.1", 0)
+        spawn { server.listen }
+        begin
+          provider = if kind == :lark
+                       Channels::Common::LarkTokenProvider.new("app", "secret", base_url: "http://127.0.0.1:#{addr.port}")
+                     else
+                       Channels::Common::WecomTokenProvider.new("corp", "secret", base_url: "http://127.0.0.1:#{addr.port}")
+                     end
+          error = expect_raises(Channels::Common::TokenFetchError) { provider.token }
+          error.message.to_s.should contain("http 404")
+          calls.get.should eq(1)
+        ensure
+          server.close
+        end
+      end
+    end
+
     it "fails typed on wecom errcode" do
       with_token_server([%({"errcode":40001,"errmsg":"invalid credential"})]) do |port, _|
         provider = Channels::Common::WecomTokenProvider.new("corp", "bad", base_url: "http://127.0.0.1:#{port}")
         expect_raises(Channels::Common::TokenFetchError, /40001/) do
           provider.token
         end
+      end
+    end
+
+    it "lark token 请求带 /open-apis 前缀（真实端点无前缀 404，2026-12-18 实证回归闸）" do
+      paths = [] of String
+      server = HTTP::Server.new do |ctx|
+        paths << ctx.request.path
+        ctx.response.content_type = "application/json"
+        ctx.response.print(%({"code":0,"msg":"ok","tenant_access_token":"t-path","expire":7200}))
+      end
+      addr = server.bind_tcp("127.0.0.1", 0)
+      spawn { server.listen }
+      begin
+        provider = Channels::Common::LarkTokenProvider.new("app", "secret", base_url: "http://127.0.0.1:#{addr.port}")
+        provider.token.value.should eq("t-path")
+        paths.should eq(["/open-apis/auth/v3/tenant_access_token/internal"])
+      ensure
+        server.close
       end
     end
 

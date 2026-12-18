@@ -29,9 +29,11 @@ module Sebas
       end
 
       class NetworkProber < Prober
-        FEISHU_OPEN     = "https://open.feishu.cn"
-        LARK_OPEN       = "https://open.larksuite.com"
-        TOKEN_PATH      = "/auth/v3/tenant_access_token/internal"
+        FEISHU_OPEN = "https://open.feishu.cn"
+        LARK_OPEN   = "https://open.larksuite.com"
+        # 官方路径带 /open-apis 前缀（2026-12-18 真机实证：无前缀恒 404，
+        # 假凭据打正确路径回 200 + code=10003 invalid param）。
+        TOKEN_PATH      = "/open-apis/auth/v3/tenant_access_token/internal"
         WECOM_AIBOT_WS  = "wss://openws.work.weixin.qq.com"
         CONNECT_TIMEOUT = 5.seconds
         READ_TIMEOUT    = 10.seconds

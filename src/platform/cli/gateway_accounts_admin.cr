@@ -1,4 +1,5 @@
 require "../../admin/service/accounts"
+require "../../admin/service/onboarding"
 require "../../channels/email/adapter"
 
 # 账号命令服务装配（M8.8-WP1 #846）：AccountsService 接入 Commands（IPC 与
@@ -25,6 +26,21 @@ module Sebas
             @channels, @supervisor, @vault,
             ->(channel : String, account_id : String) { channel_last_event[{channel, account_id}]? },
             ->(channel : String, account_id : String) { rebuild_channel_account(channel, account_id); nil })
+          wire_onboarding_service
+        end
+
+        # onboarding.begin / poll / cancel 装配（Web 扫码接线 #867）：会话与
+        # device_code 驻网关内存，落地复用 Landing（唯一扫码写路径），写后经
+        # 同一 ReloadManager 热生效；与 CLI setup/扫码经 Setup::Lock 互斥。
+        # 随 wire_accounts_service 一并挂上（同属账号域命令面，gateway.cr 受
+        # 400 行拆分回归闸约束不再单列调用点）。
+        private def wire_onboarding_service : Nil
+          manager = @reload_manager
+          path = @config_path
+          return if manager.nil? || path.empty?
+          @ipc.commands.onboarding_service = ::Sebas::Admin::Service::OnboardingService.new(
+            Path[path], @data_dir, @vault,
+            ->(text : String) { manager.reload_from_content(text) })
         end
 
         # 总线事件到达即记录（健康上报「最近 event 时刻」的唯一事实源）。

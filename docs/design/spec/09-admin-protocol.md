@@ -89,6 +89,17 @@
   - `last_event_at`：沿用入站事件记录。
 - 查询无副作用：不触发刷新/发送/探测，不写 SQLite，不回显任何凭据值；未绑定运行态 `token` / `rate_limit` 为 null，不伪造空对象；
   gateway 未装配统一 501。`accounts.delete` 注销后清空该账号事件环（限流桶随适配器实例消亡）；CLI 面板 `sebas accounts status <channel>/<account>`。
+- `onboarding.begin / onboarding.poll / onboarding.cancel`（Web 扫码接线，#867）：仅 lark/wecom，AUTH_REQUIRED，
+  IPC 查询串与 HTTP POST `/api/v1/onboarding.*` 同形。会话与 device_code 全程驻网关内存，web 只拿
+  `verification_url`（非机密）与轮询态；**凭据与设备码不出网关**。`begin {channel, account_id, agent_id?}`
+  （agent 缺省 `main`，#866 同口径）回 `{attempt_id, channel, platform, verification_url, qr_matrix, interval,
+  expires_in}`（`qr_matrix` 为 01 行矩阵渲染辅助，`verification_url` 才是规范事实）；
+  同渠道单活，新 begin 使旧 attempt 失效。`poll {attempt_id}` 推进一步回
+  `{status: waiting|slow_down|denied|expired|failed|accepted|unverified|duplicate|rejected, ...}`——authorized
+  时同步经 `Landing` 落地（唯一扫码写路径，#692 §7；经 Setup::Lock 与 CLI setup/扫码互斥）并回五态回执 +
+  `restart_required`/`degraded`（落地成功后热生效）。provider 异常按 `failed` 收会话（与 CLI Flow fail-fast
+  同语义）。`cancel {attempt_id}` 主动收会话。过期会话在 begin/poll 时惰性清除；网关重启即全部丢失（客户端
+  重新 begin）。已知窗口：Landing 原子写与并发 admin 写命令的理论竞态由 Loader 先验兜底，单管理员形态可接受。
 
 契约版本化：协议带版本号与 caps 协商（NDJSON 首帧 hello 已有此机制；HTTP 走 `/api/v1/` 前缀）。TUI 对话帧在 IPC caps 中追加 `tui.subscribe`。
 
