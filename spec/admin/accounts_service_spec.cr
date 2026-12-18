@@ -195,10 +195,21 @@ module Sebas
       rotated_vault = env[:vault] || raise "vault not wired in spec env"
       dir = Path[env[:path]].parent
 
-      # file：值由 gateway 读取，尾随换行去掉；值不进回执
+      # file：值由 gateway 读取，尾随换行去掉；值不进回执。
+      # Windows tempdir 路径含反斜杠，不能插进 JSON 字面量（\U 是非法转义，
+      # #575 同类可移植坑）——动态路径一律 JSON::Any 构造由序列化器转义。
       secret_file = dir / "rotate-secret.txt"
       File.write(secret_file, "p-file\n")
-      result = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-late","name":"password","source":{"kind":"file","path":"#{secret_file}"}})))
+      file_source = ::JSON::Any.new({
+        "channel"    => ::JSON::Any.new("email"),
+        "account_id" => ::JSON::Any.new("mail-late"),
+        "name"       => ::JSON::Any.new("password"),
+        "source"     => ::JSON::Any.new({
+          "kind" => ::JSON::Any.new("file"),
+          "path" => ::JSON::Any.new(secret_file.to_s),
+        } of String => ::JSON::Any),
+      } of String => ::JSON::Any)
+      result = env[:service].rotate(file_source)
       result.status.should eq(200)
       result.error.should be_nil
       rotated_vault.store["email/mail-late/password"].should eq("p-file")
@@ -223,7 +234,17 @@ module Sebas
       extra_field = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-late","name":"password","source":{"kind":"file","path":"/x","value":"y"}})))
       extra_field.status.should eq(400)
       extra_field.error.to_s.should contain("unknown source fields")
-      stray_value = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"mail-late","name":"password","source":{"kind":"file","path":"#{secret_file}"},"stdin_value":"z"})))
+      stray_source = ::JSON::Any.new({
+        "channel"    => ::JSON::Any.new("email"),
+        "account_id" => ::JSON::Any.new("mail-late"),
+        "name"       => ::JSON::Any.new("password"),
+        "source"     => ::JSON::Any.new({
+          "kind" => ::JSON::Any.new("file"),
+          "path" => ::JSON::Any.new(secret_file.to_s),
+        } of String => ::JSON::Any),
+        "stdin_value" => ::JSON::Any.new("z"),
+      } of String => ::JSON::Any)
+      stray_value = env[:service].rotate(stray_source)
       stray_value.status.should eq(400)
       stray_value.error.to_s.should contain("stdin_value is only valid")
       ghost = env[:service].rotate(::JSON.parse(%({"channel":"email","account_id":"ghost","name":"password","source":{"kind":"stdin"},"stdin_value":"p"})))
