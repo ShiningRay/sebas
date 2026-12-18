@@ -20,6 +20,16 @@ module Sebas
         # 因此不必再加一行 include（该文件已顶在 400 行上限）。
         include GatewayFork
 
+        # turn 任务获取：重放时上次 send 失败留下的 turn 行已在库（fail_task＋
+        # intent 保持 dispatched 的重试设计），复用原行并置回 running；再 INSERT
+        # 同 id 必撞 UNIQUE 约束崩掉重放（2026-12-18 真机实证，同协作路径
+        # CodeRabbit 复用口径）。新消息照常建行。
+        private def turn_task(message : Bus::InboundMessage, replay : Bool) : ::Sebas::Platform::Store::TaskRow
+          task_id = "turn:#{message.event_id}"
+          @store.create_task(task_id, "turn", payload: message.to_json) unless replay && @store.task_status?(task_id)
+          @store.task(task_id)
+        end
+
         # 技能库根目录覆盖（M7.4-WP1，#447）：默认 nil = 由 GatewaySkills 的
         # resolve_skills_root 按契约解析 `<SEBAS_HOME>/skills/`；显式赋值只用于
         # 测试或绕开 SEBAS_HOME（见 use_default_skills_root）。

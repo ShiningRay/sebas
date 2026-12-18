@@ -139,6 +139,48 @@ module Sebas
       gateway.shutdown
     end
 
+    it "replays a send-failed intent by reusing the turn task row（2026-12-18 UNIQUE 真机实证）" do
+      smtp = FakeSmtpServer.new
+      smtp.serve
+      dir = gateway_tmp_dir("sendfail-replay")
+      config = gw_test_config
+
+      # 第一进程：SMTP 端口不通 → send 失败 → task failed＋intent 保持 dispatched
+      # （重试设计：重启重放时 send 幂等键防重复投递）
+      gateway = Platform::CLI::Gateway.new(config, dir) do |agent, _key|
+        Providers::FakeProvider.new(agent.model, ["reply once"])
+      end
+      gateway.channels.register(Channels::Email::EmailChannelAdapter.new(
+        gw_smtp_account, gateway.bus, smtp_host: "127.0.0.1", smtp_port: 1, smtp_tls: "none"
+      ))
+      gateway.run
+      gateway.process_message(Platform::Bus::InboundMessage.new(
+        "evt-sendfail-1", "email", "test-acc", "carol@example.com", "ping"
+      ))
+      store1 = Platform::Store::Store.new(Path[dir, "sebas.db"])
+      store1.intent_status("evt-sendfail-1").should eq("dispatched")
+      store1.task("turn:evt-sendfail-1").status.should eq("failed")
+      store1.close
+      gateway.shutdown
+
+      # 第二进程：可用 SMTP → 重放必须复用 turn 行（再 INSERT 撞 UNIQUE 崩重放）
+      gateway2 = Platform::CLI::Gateway.new(config, dir) do |agent, _key|
+        Providers::FakeProvider.new(agent.model, ["recovered reply"])
+      end
+      gateway2.channels.register(Channels::Email::EmailChannelAdapter.new(
+        gw_smtp_account, gateway2.bus, smtp_host: "127.0.0.1", smtp_port: smtp.port, smtp_tls: "none"
+      ))
+      gateway2.run
+      gateway2.replay_unfinished
+      wait_for { smtp.mails.size == 1 }.should be_true
+      gateway2.shutdown
+      store2 = Platform::Store::Store.new(Path[dir, "sebas.db"])
+      store2.intent_status("evt-sendfail-1").should eq("done")
+      store2.task("turn:evt-sendfail-1").status.should eq("done")
+      store2.close
+      smtp.close
+    end
+
     it "schedules two same-session messages in FIFO order through the scheduler chain (调度 WP2)" do
       smtp = FakeSmtpServer.new
       smtp.serve

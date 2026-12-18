@@ -303,7 +303,7 @@ module Sebas
           return if handle_command_message(message, session_key)
           @store.append_transcript(session_key, "user", message.content)
 
-          task = @store.create_task("turn:#{message.event_id}", "turn", payload: message.to_json)
+          task = turn_task(message, replay) # 重放复用 turn 行（见 gateway_dispatch）
           reply = agent_turn(agent_name, agent, session_key, task_id: task.id, event_id: message.event_id)
           stopped = reply == ::Sebas::Agents::AgentRuntime::STOPPED_TEXT
 
