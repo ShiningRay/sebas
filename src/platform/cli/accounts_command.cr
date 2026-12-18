@@ -1,6 +1,7 @@
 require "json"
 require "../config/loader"
 require "../../admin/tui/client"
+require "../onboarding/accounts_qr"
 
 # `sebas accounts`（M8.2-WP1 #143）：账号管理面的 CLI 入口。
 #
@@ -9,6 +10,8 @@ require "../../admin/tui/client"
 #   「按配置列出」，状态标 gateway-offline——宁可显示配置事实，也不假装有运行时状态；
 # - 写命令（disable/enable/rotate-credential）必须有 gateway：没有运行时就没有
 #   fiber 可停、没有适配器可重建，直接 typed error，不落任何半态；
+# - 例外：`create --qr`（M8.8-WP4 #849）与 setup 共用本地落地服务（Landing），
+#   不经 gateway——扫码凭据经 onboarding Flow 取得后由 Landing 落 vault/配置；
 # - 输出是给人看的表格行，秘密永不回显。
 module Sebas
   module Platform
@@ -25,7 +28,7 @@ module Sebas
           when "status"            then run_status(data_dir, args[1]?)
           when "disable", "enable" then run_toggle(data_dir, sub, args[1]?)
           when "rotate-credential" then run_rotate(data_dir, args.skip(1))
-          when "create"            then run_fields(data_dir, "accounts.create", args[1]?, args.skip(2))
+          when "create"            then run_create(args, data_dir, config_path)
           when "update"            then run_fields(data_dir, "accounts.update", args[1]?, args.skip(2))
           when "delete"            then run_delete(data_dir, args[1]?)
           else
@@ -145,6 +148,16 @@ module Sebas
             "account_id" => ::JSON::Any.new(pair[1]),
           }
           run_request(data_dir, "accounts.#{sub}", payload)
+        end
+
+        # create 分流（M8.8-WP4 #849）：`--qr` 走本地 onboarding 落地（Landing，
+        # 不经 gateway），其余仍走 IPC accounts.create（Q4：不接凭据）。
+        private def self.run_create(args : Array(String), data_dir : Path,
+                                    config_path : Path?) : Int32
+          if args.includes?("--qr")
+            return ::Sebas::Platform::Onboarding::AccountsQr.run(args.skip(1), data_dir, config_path)
+          end
+          run_fields(data_dir, "accounts.create", args[1]?, args.skip(2))
         end
 
         # rotate-credential（M8.8-WP3 #848，契约 §4.3）：只收来源不收明文——

@@ -72,6 +72,12 @@
   `credential_refs`——vault 先写，Loader 先验被拒或原子写失败时逆序恢复 vault 快照，配置与 vault 都回滚；Q4 缺凭据账号
   首填落 refs（只写 vault 会让重启丢凭据）。回执/日志/错误永不回显凭据值；disabled 账号不启动，重建失败如实报失败。
   CLI：`sebas accounts rotate-credential <channel>/<account> <name> --source file:<path>|env:<NAME>|stdin`。
+- `sebas accounts create --qr <channel>/<account_id> --agent <agent_id>`（M8.8-WP4 #849）：本地 CLI 驱动 onboarding
+  `Flow` 取得扫码凭据（设备码/轮询全内存态），经与 `sebas setup` 扫码分支共用的 `Landing` 落地服务写 vault 与
+  `credential_refs`（先 vault 后配置、失败按引用回滚、五态回执 Accepted/Unverified/Duplicate/Rejected/Failed）——
+  与 setup/admin 不存在第二条配置写路径。仅 lark/wecom；经 setup 的 data_dir 级排他锁互斥；`--non-interactive`
+  不渲染二维码只给 URL；授权未完成不落盘；回执与终端输出不含 secret 与设备码。鉴权、幂等形状跟 accounts.create
+  （[accounts-admin-write.md](../proposals/accounts-admin-write.md) §7）。
 - `accounts.status {channel, account_id}` 只读运行期快照（IPC 查询串/NDJSON、HTTP GET `/api/v1/accounts.status` 同形）：
   - `health` / `bound`：监督体双键只读快照 + 适配器；`disabled` / `parked` 是独立状态，不伪装 `offline`；`missing` = Q4 显式缺凭据账号。
   - `token`：`state ∈ valid / expiring / expired / unknown / not_applicable` + `expires_at`；只读缓存不触发刷新（30 分钟提前刷新缓冲沿用），
