@@ -308,7 +308,7 @@
 | 探测失败 | 通过 | 真实探测：飞书 `tenant_access_token` 假凭据 → `code=10003`；企微 WSS `aibot_subscribe` 假凭据 → `errcode=853000`。回执 `Unverified`「已保存、连接未验证」、exit 0；配置仅 `keyring:` 引用（0 明文）、vault 密文扫描无敏感明文 |
 | 默认访问策略 | 通过 | `creator=nil` → 不写绑定 + 提示「不会放行任何发送者」；`creator=open_id` → binding `peer=创建者`。企微现版不解析创建者标识 → 恒 deny-all（见未实测第 3 条）；群聊 `chatid` ≠ 创建者 `open_id`，路由无匹配即丢弃 + 审计（§10.1 首行） |
 | 失败路径·取消 | 通过 | 两平台真实 begin + 3/4 轮真实 poll 后 cancel → `Cancelled`、凭据空、运行目录逐文件哈希零变化 |
-| 失败路径·过期 | 通过（wecom 真实） | wecom 400 次真实 poll（约 20 分钟）→ `Expired`「二维码已过期且刷新达上限」（刷新 3 次耗尽），零残留。飞书刷新耗尽路径同 `flow_spec`（refresh-limit→expired）+ `feishu_spec` poll 状态映射；真实等待复现另见未实测第 5 条 |
+| 失败路径·过期 | 通过（两平台真实） | wecom 400 次真实 poll（约 20 分钟）→ `Expired`「二维码已过期且刷新达上限」（刷新 3 次耗尽）；lark 2880 次真实 poll（约 2.4 小时，平台单轮 `expires_in` 明显长于企微，同样走完 4 轮刷新周期）→ 同一终态。两平台均零残留、设备码不落盘 |
 | 失败路径·网络中断 | 通过（注入标注） | 两平台真实 begin + 2 次真实 poll 后注入 IO 错误 → `Failed`、零残留、设备码不落盘 |
 | 失败路径·拒绝 | spec 级通过，真机待补 | `flow_spec` denied 终态、`feishu_spec` `access_denied`、`wecom_spec` `fail→Denied`、admin `onboarding_service_spec` denied 即收会话；真机点「拒绝」复现归补测（未实测第 2 条） |
 | 安全核验 | 通过（含一项口径澄清） | 飞书 `device_code` 全程内存——真实流程全部终端输出中出现 0 次（`verification_url` 仅含 `user_code`）；企微 `scode` 为**二维码载荷内嵌参数**（`…/ai/qc/c?s=<scode>`），终端/管理台展示该 URL 属协议必需——日志、回执、异常消息、answers 均不含（实测 URL 外全部 CLEAN）；重放面口径回写 `10-security.md` §10.5 |
@@ -343,9 +343,8 @@
 3. **企微 `bot_info` 创建者字段**：平台是否返回创建者标识未实测（现版恒 deny-all）；补测时一并观察。
 4. **企微 `query_result` 第三方持有 scode 行为**：仅持 `s` 的第三方在他人授权后能否取到凭据，平台侧行为未实测；
    文档已按 §10.5 如实标注重放面。
-5. **飞书真实等待过期**：wecom 已真实复现（刷新 3 次耗尽）；飞书长跑复现继续在本机后台进行
-   （平台单轮 `expires_in` 明显长于企微，落地后回填本节）；spec 级覆盖已具备
-   （`flow_spec` refresh-limit→expired、`feishu_spec` poll `expired_token` 映射）。
+5. ~~飞书真实等待过期~~ **已补**（2026-12-19）：lark 2880 次真实 poll（约 2.4 小时）真实到达 `Expired`
+   （刷新 3 次耗尽），零残留、device_code 全程内存（真实输出出现 0 次）——证据并入上表「失败路径·过期」行。
 
 ## 未实测（诚实记录）
 
