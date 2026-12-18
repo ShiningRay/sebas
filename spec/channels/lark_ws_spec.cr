@@ -55,7 +55,7 @@ module Sebas
 
   # mock HTTP 服务端：按预设响应队列返回 im/v1/messages。
   class LarkMockHttpServer
-    getter requests = [] of {String, String}
+    getter requests = [] of {String, String, String}
     @responses = [] of {Int32, String}
     @mutex = Mutex.new
 
@@ -65,7 +65,8 @@ module Sebas
     def initialize
       @server = HTTP::Server.new do |ctx|
         body = ctx.request.body.try(&.gets_to_end) || ""
-        @mutex.synchronize { @requests << {ctx.request.headers["Authorization"]? || "", body} }
+        # resource = path?query：receive_id_type 在查询串上，path 不含
+        @mutex.synchronize { @requests << {ctx.request.headers["Authorization"]? || "", body, ctx.request.resource} }
         status, payload = @mutex.synchronize do
           @responses.empty? ? {200, %({"code":0,"data":{"message_id":"om-1"}})} : @responses.shift
         end
@@ -85,7 +86,7 @@ module Sebas
       @mutex.synchronize { @responses << {status, payload} }
     end
 
-    def requests_snapshot : Array({String, String})
+    def requests_snapshot : Array({String, String, String})
       @mutex.synchronize { @requests.dup }
     end
 
@@ -225,6 +226,22 @@ module Sebas
         body["receive_id"].should eq("chat-9")
         body["msg_type"].should eq("text")
         body["content"].should eq(%({"text":"hello"}))
+      ensure
+        server.close
+      end
+    end
+
+    it "receive_id_type 按 peer 前缀推导：ou_→open_id、oc_→chat_id（230001 回归闸）" do
+      server = LarkMockHttpServer.new
+      provider = Channels::Common::StaticTokenProvider.new("t-id")
+      outbound = Channels::Lark::LarkOutbound.new(server.url, provider)
+      begin
+        # 扫码建号的绑定 peer 是扫码人 open_id（ou_ 前缀），DM 全走 open_id
+        outbound.send("fs-id", "ou_scan", "hi").ok?.should be_true
+        outbound.send("fs-id", "oc_room", "hi").ok?.should be_true
+        paths = server.requests_snapshot.last(2).map { |entry| entry[2] }
+        paths[0].should contain("receive_id_type=open_id")
+        paths[1].should contain("receive_id_type=chat_id")
       ensure
         server.close
       end

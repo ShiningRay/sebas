@@ -80,6 +80,19 @@ module Sebas
           @base_url = @base_url.rstrip('/')
         end
 
+        # receive_id_type 按 peer 前缀推导：oc_=chat_id、ou_=open_id、on_=union_id。
+        # 扫码建号的访问绑定 peer 是扫码人 open_id，DM 全走 ou_——写死 chat_id
+        # 会被飞书以 230001 拒收（2026-12-18 真机实证）。其余前缀维持 chat_id
+        # 兼容既有配置。
+        private def receive_id_type(peer : String) : String
+          case peer
+          when .starts_with?("oc_") then "chat_id"
+          when .starts_with?("ou_") then "open_id"
+          when .starts_with?("on_") then "union_id"
+          else                           "chat_id"
+          end
+        end
+
         def send(account_id : String, peer : String, content : String) : SendResult
           provider = @provider
           return SendResult.error("lark outbound not configured (account=#{account_id})") if provider.nil?
@@ -90,7 +103,7 @@ module Sebas
             attempt += 1
             begin
               token = provider.token
-              resp = HTTP::Client.post("#{@base_url}/open-apis/im/v1/messages?receive_id_type=chat_id",
+              resp = HTTP::Client.post("#{@base_url}/open-apis/im/v1/messages?receive_id_type=#{receive_id_type(peer)}",
                 headers: HTTP::Headers{
                   "Authorization" => "Bearer #{token.value}",
                   "Content-Type"  => "application/json",
