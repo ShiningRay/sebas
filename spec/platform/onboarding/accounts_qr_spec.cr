@@ -217,12 +217,27 @@ describe QrNS::AccountsQr do
     stdout2.to_s.should contain("不支持扫码创建")
   end
 
-  it "参数与互斥：缺 --agent、未知渠道、setup 锁占用均 typed 拒绝且零写入" do
+  it "缺 --agent 落缺省 main（与 setup 一致）：绑定写 main，探测通过 Accepted" do
+    env = qr_env("agent-default")
+    stdout = IO::Memory.new
+    code = qr_run(env, ["--qr", "lark/team"], stdout,
+      provider: qr_provider, prober: FakeQrProber.new(QrNS::ProbeResult.ok))
+    code.should eq(0)
+    doc = YAML.parse(File.read(env.config_path))
+    bindings = doc["bindings"].as_a
+    bindings.any? do |b|
+      b["channel"].as_s == "lark" && b["account"].as_s == "team" &&
+        b["peer"].as_s == "ou_scan" && b["agent"].as_s == "main"
+    end.should be_true
+    stdout.to_s.should contain("lark/team")
+  end
+
+  it "参数与互斥：缺目标、未知渠道、setup 锁占用均 typed 拒绝且零写入" do
     env = qr_env("guards")
     before = File.read(env.config_path)
 
     stdout1 = IO::Memory.new
-    qr_run(env, ["--qr", "lark/team"], stdout1).should eq(1)
+    qr_run(env, ["--qr"], stdout1).should eq(1)
     stdout1.to_s.should contain("usage")
 
     stdout2 = IO::Memory.new
