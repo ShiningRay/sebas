@@ -110,7 +110,54 @@ describe Sebas::Platform::Onboarding::Feishu do
       provider = provider_with(ok(%({"error":"expired_token"})))[0]
       provider.poll(OnboardingNS::PollState.new(FS::FEISHU_ACCOUNTS, "dev-1")).status.should eq(OnboardingNS::PollStatus::Expired)
     end
+  end
 
+  # RFC 8628 §3.5：轮询态以非 2xx + error body 表达。真实端点 2026-12-18 实证
+  # 未授权 poll → HTTP 400 + {"error":"authorization_pending","code":20094}，
+  # 此前非 2xx 一律 raise，首次真机扫码即中断（主用人手机端已建应用）。
+  describe "poll RFC 8628 non-2xx error bodies" do
+    it "maps a 400 authorization_pending body to waiting" do
+      provider = provider_with(FS::HttpResult.new(400,
+        %({"error":"authorization_pending","error_description":"","code":20094})))[0]
+      outcome = provider.poll(OnboardingNS::PollState.new(FS::FEISHU_ACCOUNTS, "dev-1"))
+      outcome.status.should eq(OnboardingNS::PollStatus::Waiting)
+    end
+
+    it "maps a 400 slow_down body to slow_down with server interval" do
+      provider = provider_with(FS::HttpResult.new(400,
+        %({"error":"slow_down","interval":10})))[0]
+      outcome = provider.poll(OnboardingNS::PollState.new(FS::FEISHU_ACCOUNTS, "dev-1"))
+      outcome.status.should eq(OnboardingNS::PollStatus::SlowDown)
+      outcome.interval_delta.should eq(10)
+    end
+
+    it "maps a 400 access_denied body to denied" do
+      provider = provider_with(FS::HttpResult.new(400, %({"error":"access_denied"})))[0]
+      provider.poll(OnboardingNS::PollState.new(FS::FEISHU_ACCOUNTS, "dev-1")).status.should eq(OnboardingNS::PollStatus::Denied)
+    end
+
+    it "maps a 400 expired_token body to expired" do
+      provider = provider_with(FS::HttpResult.new(400, %({"error":"expired_token"})))[0]
+      provider.poll(OnboardingNS::PollState.new(FS::FEISHU_ACCOUNTS, "dev-1")).status.should eq(OnboardingNS::PollStatus::Expired)
+    end
+
+    it "still fails on a 400 without an error field" do
+      provider = provider_with(FS::HttpResult.new(400, %({"code":12345})))[0]
+      error = expect_raises(FS::RegistrationError) do
+        provider.poll(OnboardingNS::PollState.new(FS::FEISHU_ACCOUNTS, "dev-1"))
+      end
+      error.message.to_s.should contain("http 400")
+    end
+  end
+
+  describe "begin non-2xx" do
+    it "keeps failing on a 400 error body" do
+      provider = provider_with(FS::HttpResult.new(400, %({"error":"invalid_request","code":20091})))[0]
+      expect_raises(FS::RegistrationError) { provider.begin_authorization(1000_i64) }
+    end
+  end
+
+  describe "poll outcomes" do
     it "returns authorized with app_id and app_secret" do
       provider = provider_with(ok(%({"client_id":"cli_1","client_secret":"sec_1","user_info":{"open_id":"ou_1"},"tenant_brand":"feishu"})))[0]
       provider.poll(OnboardingNS::PollState.new(FS::FEISHU_ACCOUNTS, "dev-1")).status.should eq(OnboardingNS::PollStatus::Authorized)
