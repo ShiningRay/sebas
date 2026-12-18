@@ -225,6 +225,7 @@ module Sebas
           {"POST", "/api/v1/plugins.rollback"}           => "plugins.rollback",
           {"POST", "/api/v1/plugins.uninstall"}          => "plugins.uninstall",
           {"GET", "/api/v1/accounts.list"}               => "accounts.list",
+          {"GET", "/api/v1/accounts.get"}                => "accounts.get",
           {"GET", "/api/v1/accounts.status"}             => "accounts.status",
           {"POST", "/api/v1/accounts.create"}            => "accounts.create",
           {"POST", "/api/v1/accounts.update"}            => "accounts.update",

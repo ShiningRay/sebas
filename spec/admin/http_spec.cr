@@ -103,6 +103,12 @@ module Sebas
         accounts.status_code.should eq(501)
         JSON.parse(accounts.body)["error"].as_s.should contain("accounts.list not available")
 
+        # accounts.get 是 GET 查询串路由（web 账号详情抽屉在用）；漏登记会
+        # 404 unknown api route（2026-12-18 真机实证），此处闸住路由表行。
+        detail = HTTP::Client.get("http://127.0.0.1:#{server.port}/api/v1/accounts.get?channel=lark&account_id=team", headers: headers)
+        detail.status_code.should eq(501)
+        JSON.parse(detail.body)["error"].as_s.should contain("accounts.get not available")
+
         reload = HTTP::Client.post("http://127.0.0.1:#{server.port}/api/v1/config.reload", headers: headers)
         JSON.parse(reload.body)["accepted"].as_bool.should be_true
 
