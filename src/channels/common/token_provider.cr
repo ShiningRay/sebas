@@ -130,7 +130,7 @@ module Sebas
       class LarkTokenProvider < CachedTokenProvider
         def initialize(app_id : String, app_secret : String, base_url : String = "https://open.feishu.cn")
           super(30.minutes) do
-            resp = HTTP::Client.post("#{base_url}/auth/v3/tenant_access_token/internal",
+            resp = HTTP::Client.post("#{base_url}/open-apis/auth/v3/tenant_access_token/internal",
               headers: HTTP::Headers{"Content-Type" => "application/json"},
               body: {app_id: app_id, app_secret: app_secret}.to_json)
             body = JSON.parse(resp.body)

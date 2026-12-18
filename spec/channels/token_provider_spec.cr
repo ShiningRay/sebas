@@ -46,6 +46,24 @@ module Sebas
       end
     end
 
+    it "lark token 请求带 /open-apis 前缀（真实端点无前缀 404，2026-12-18 实证回归闸）" do
+      paths = [] of String
+      server = HTTP::Server.new do |ctx|
+        paths << ctx.request.path
+        ctx.response.content_type = "application/json"
+        ctx.response.print(%({"code":0,"msg":"ok","tenant_access_token":"t-path","expire":7200}))
+      end
+      addr = server.bind_tcp("127.0.0.1", 0)
+      spawn { server.listen }
+      begin
+        provider = Channels::Common::LarkTokenProvider.new("app", "secret", base_url: "http://127.0.0.1:#{addr.port}")
+        provider.token.value.should eq("t-path")
+        paths.should eq(["/open-apis/auth/v3/tenant_access_token/internal"])
+      ensure
+        server.close
+      end
+    end
+
     it "fetches lark tenant_access_token and caches within validity" do
       with_token_server([
         %({"code":0,"msg":"ok","tenant_access_token":"t-abc","expire":7200}),
