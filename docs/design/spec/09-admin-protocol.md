@@ -92,7 +92,8 @@
 - `onboarding.begin / onboarding.poll / onboarding.cancel`（Web 扫码接线，#867）：仅 lark/wecom，AUTH_REQUIRED，
   IPC 查询串与 HTTP POST `/api/v1/onboarding.*` 同形。会话与 device_code 全程驻网关内存，web 只拿
   `verification_url`（非机密）与轮询态；**凭据与设备码不出网关**。`begin {channel, account_id, agent_id?}`
-  （agent 缺省 `main`，#866 同口径）回 `{attempt_id, channel, platform, verification_url, interval, expires_in}`；
+  （agent 缺省 `main`，#866 同口径）回 `{attempt_id, channel, platform, verification_url, qr_matrix, interval,
+  expires_in}`（`qr_matrix` 为 01 行矩阵渲染辅助，`verification_url` 才是规范事实）；
   同渠道单活，新 begin 使旧 attempt 失效。`poll {attempt_id}` 推进一步回
   `{status: waiting|slow_down|denied|expired|failed|accepted|unverified|duplicate|rejected, ...}`——authorized
   时同步经 `Landing` 落地（唯一扫码写路径，#692 §7；经 Setup::Lock 与 CLI setup/扫码互斥）并回五态回执 +

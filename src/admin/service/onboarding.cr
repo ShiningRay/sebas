@@ -4,6 +4,7 @@ require "random"
 require "../../log"
 require "../../platform/onboarding/feishu"
 require "../../platform/onboarding/landing"
+require "../../platform/onboarding/qr"
 require "../../platform/onboarding/probe"
 require "../../platform/onboarding/wecom"
 require "../../platform/setup/lock"
@@ -99,13 +100,22 @@ module Sebas
             "channel"          => jstr(input.channel),
             "platform"         => jstr(provider.platform),
             "verification_url" => jstr(began.verification_url),
-            "interval"         => jint(interval),
-            "expires_in"       => jint(began.expires_in),
+            # 渲染辅助：01 矩阵（无静区，前端画 SVG 时自加 padding）。URL 才是
+            # 规范事实，长 URL 时矩阵尺寸随之增大。
+            "qr_matrix"  => JSON::Any.new(begin_qr_matrix(began.verification_url)),
+            "interval"   => jint(interval),
+            "expires_in" => jint(began.expires_in),
           })
         rescue ex : ::Sebas::Platform::Onboarding::Error
           Result.failure("onboarding begin failed: #{ex.message}", 502)
         rescue ex
           Result.failure("onboarding begin failed: #{ex.message || ex.class.name}", 502)
+        end
+
+        # 验证 URL 的二维码 01 行矩阵（QR.encode 已有 spec 覆盖编码正确性）。
+        private def begin_qr_matrix(url : String) : Array(JSON::Any)
+          matrix = ::Sebas::Platform::Onboarding::QR.encode(url)
+          matrix.modules.map { |line| jstr(line.map { |cell| cell ? "1" : "0" }.join) }
         end
 
         private def begin_input(params : JSON::Any) : BeginInput | Result
