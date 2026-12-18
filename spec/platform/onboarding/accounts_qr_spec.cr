@@ -180,8 +180,10 @@ describe QrNS::AccountsQr do
 
   it "配置写失败：Failed 回执并回滚本次凭据，配置与 vault 无半态" do
     env = qr_env("writefail")
-    # 父目录只读挡住 write_atomic 的 tmp 写入（chmod 文件本身挡不住 rename）
+    # 跨平台写失败注入：POSIX 用只读父目录挡 write_atomic 的 tmp 写入；
+    # Windows chmod 父目录无效，用文件只读位挡 rename 覆盖（#849 CI 实证）。
     File.chmod(env.config_path.parent, 0o555)
+    File.chmod(env.config_path, 0o444)
     stdout = IO::Memory.new
     begin
       code = qr_run(env, ["--qr", "lark/team", "--agent", "main"], stdout,
@@ -194,6 +196,7 @@ describe QrNS::AccountsQr do
       File.read(env.config_path).should_not contain("lark:")
     ensure
       File.chmod(env.config_path.parent, 0o755)
+      File.chmod(env.config_path, 0o644)
     end
   end
 
