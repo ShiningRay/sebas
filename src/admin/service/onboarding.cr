@@ -1,0 +1,357 @@
+require "json"
+require "mutex"
+require "random"
+require "../../log"
+require "../../platform/onboarding/feishu"
+require "../../platform/onboarding/landing"
+require "../../platform/onboarding/qr"
+require "../../platform/onboarding/probe"
+require "../../platform/onboarding/wecom"
+require "../../platform/setup/lock"
+require "../../platform/setup/staging"
+require "../../platform/config/reload"
+require "./result"
+
+# onboarding.begin / poll / cancel（Web 扫码接线，#867）：网关注入。
+#
+# 会话与 device_code 全程驻网关内存，凭据不出网关——web 只拿 verification_url
+# （非机密）、轮询态与 Landing 五态回执（对齐 im-qr-bot-onboarding.md §4 的
+# 宿主态状态机口径）。落地复用 #823 `Landing`（唯一扫码写路径，#692 §7 不新增
+# 写机制），经 Setup::Lock 与 CLI setup / `accounts create --qr` 互斥；落地成功
+# 后经注入的 reload 通道热生效。provider 异常按 failed 收会话，与 CLI Flow 的
+# fail-fast 同语义。同渠道单活：新 begin 使旧 attempt 失效。
+#
+# 安全口径：device_code、client_secret/credentials、vault 命名空间不进任何
+# 回执；错误消息只含状态码/错误码，不含秘密。
+module Sebas
+  module Admin
+    module Service
+      class OnboardingService
+        SUPPORTED_CHANNELS = %w[lark wecom]
+
+        # 与 setup / `accounts create --qr` 同口径（#866）。
+        DEFAULT_AGENT_ID = "main"
+
+        ACCOUNT_ID_RE = /\A[a-z0-9][a-z0-9_-]{0,63}\z/
+
+        record Session,
+          id : String,
+          channel : String,
+          account_id : String,
+          agent_id : String,
+          provider : ::Sebas::Platform::Onboarding::Provider,
+          domain : String,
+          interval : Int32,
+          expires_at : Int64
+
+        record LandOutcome,
+          receipt : ::Sebas::Platform::Onboarding::Receipt,
+          restart_required : Array(String),
+          degraded : Array(String),
+          # 环境性失败（如 setup 锁占用）可原会话重试；落地真失败则收会话
+          retryable : Bool = false
+
+        @sessions = {} of String => Session
+        @mutex = Mutex.new
+
+        @config_path : Path
+        @data_dir : Path
+        @vault : ::Sebas::Platform::Keys::EncryptedFileVault?
+        @reload : (String -> ::Sebas::Platform::Config::ReloadResult)?
+        @prober : ::Sebas::Platform::Onboarding::Prober?
+        @provider_factory : Proc(String, ::Sebas::Platform::Onboarding::Provider?)?
+        @clock : Proc(Int64)?
+        @id_gen : Proc(String)?
+
+        def initialize(@config_path : Path, @data_dir : Path,
+                       @vault : ::Sebas::Platform::Keys::EncryptedFileVault?,
+                       @reload : (String -> ::Sebas::Platform::Config::ReloadResult)? = nil,
+                       @prober : ::Sebas::Platform::Onboarding::Prober? = nil,
+                       @provider_factory : Proc(String, ::Sebas::Platform::Onboarding::Provider?)? = nil,
+                       @clock : Proc(Int64)? = nil,
+                       @id_gen : Proc(String)? = nil)
+        end
+
+        record BeginInput, channel : String, account_id : String, agent_id : String
+
+        # begin：建会话并取验证 URL。同渠道旧会话即刻失效（单活）。
+        def begin_session(params : JSON::Any) : Result
+          input = begin_input(params)
+          return input if input.is_a?(Result)
+
+          now = clock_now
+          provider = resolve_provider(input.channel)
+          return Result.invalid("当前平台不支持 #{input.channel} 扫码创建") unless provider
+          began = provider.begin_authorization(now)
+
+          id_gen = @id_gen
+          id = id_gen ? id_gen.call : Random::Secure.hex(8)
+          domain = began.domain.presence || ""
+          interval = began.interval
+          expires_at = now + began.expires_in
+          @mutex.synchronize do
+            purge_expired(now)
+            @sessions.reject! { |_, existing| existing.channel == input.channel }
+            @sessions[id] = Session.new(id, input.channel, input.account_id, input.agent_id,
+              provider, domain, interval, expires_at)
+          end
+          Result.ok({
+            "attempt_id"       => jstr(id),
+            "channel"          => jstr(input.channel),
+            "platform"         => jstr(provider.platform),
+            "verification_url" => jstr(began.verification_url),
+            # 渲染辅助：01 矩阵（无静区，前端画 SVG 时自加 padding）。URL 才是
+            # 规范事实，长 URL 时矩阵尺寸随之增大。
+            "qr_matrix"  => JSON::Any.new(begin_qr_matrix(began.verification_url)),
+            "interval"   => jint(interval),
+            "expires_in" => jint(began.expires_in),
+          })
+        rescue ex : ::Sebas::Platform::Onboarding::Error
+          Result.failure("onboarding begin failed: #{ex.message}", 502)
+        rescue ex
+          Result.failure("onboarding begin failed: #{ex.message || ex.class.name}", 502)
+        end
+
+        # 验证 URL 的二维码 01 行矩阵（QR.encode 已有 spec 覆盖编码正确性）。
+        private def begin_qr_matrix(url : String) : Array(JSON::Any)
+          matrix = ::Sebas::Platform::Onboarding::QR.encode(url)
+          matrix.modules.map { |line| jstr(line.map { |cell| cell ? "1" : "0" }.join) }
+        end
+
+        private def begin_input(params : JSON::Any) : BeginInput | Result
+          channel = string_param(params, "channel")
+          account_id = string_param(params, "account_id")
+          agent_id = string_param(params, "agent_id") || DEFAULT_AGENT_ID
+          return Result.invalid("channel is required") unless channel
+          return Result.invalid("account_id is required") unless account_id
+          unless SUPPORTED_CHANNELS.includes?(channel)
+            return Result.invalid("channel '#{channel}' does not support QR onboarding (supported: #{SUPPORTED_CHANNELS.join("/")})")
+          end
+          unless ACCOUNT_ID_RE.matches?(account_id)
+            return Result.invalid("invalid account_id '#{account_id}': must match #{ACCOUNT_ID_RE.inspect}")
+          end
+          unless ACCOUNT_ID_RE.matches?(agent_id)
+            return Result.invalid("invalid agent_id '#{agent_id}': must match #{ACCOUNT_ID_RE.inspect}")
+          end
+          BeginInput.new(channel, account_id, agent_id)
+        end
+
+        # poll：推进一步。authorized 时同步落地并回五态回执（会话即收）。
+        def poll(params : JSON::Any) : Result
+          attempt_id = string_param(params, "attempt_id")
+          return Result.invalid("attempt_id is required") unless attempt_id
+          # 直读目标会话；过期在下方显式判定（purge 只在 begin 时惰性清理，
+          # 避免把「过期」吞成 not_found 丢语义）。
+          session = @mutex.synchronize { @sessions[attempt_id]? }
+          return Result.failure("not_found: attempt '#{attempt_id}'", 404) unless session
+          if clock_now > session.expires_at
+            drop(attempt_id)
+            return terminal(session, "expired")
+          end
+
+          begin
+            outcome = session.provider.poll(
+              ::Sebas::Platform::Onboarding::PollState.new(session.domain, session.provider.device_code))
+            status = outcome.status
+            return poll_ok(session, "waiting") if status.waiting?
+            if status.slow_down?
+              return apply_slow_down(session, attempt_id, outcome)
+            end
+            if status.domain_switch?
+              return apply_domain_switch(session, attempt_id, outcome)
+            end
+            if status.denied?
+              drop(attempt_id)
+              return terminal(session, "denied")
+            end
+            if status.expired?
+              drop(attempt_id)
+              return terminal(session, "expired")
+            end
+            # authorized：同步落地并收会话
+            landed = land(session)
+            drop(attempt_id) unless landed.retryable
+            land_result(session, landed)
+          rescue ex
+            drop(attempt_id)
+            Result.ok({
+              "status"     => jstr("failed"),
+              "attempt_id" => jstr(session.id),
+              "message"    => jstr(ex.message || ex.class.name),
+            })
+          end
+        end
+
+        private def apply_slow_down(session : Session, attempt_id : String,
+                                    outcome : ::Sebas::Platform::Onboarding::PollOutcome) : Result
+          delta = outcome.interval_delta > 0 ? outcome.interval_delta : ::Sebas::Platform::Onboarding::DEFAULT_SLOW_DOWN_DELTA
+          interval = session.interval + delta
+          @mutex.synchronize do
+            @sessions[attempt_id].try do |entry|
+              @sessions[attempt_id] = with_interval(entry, interval)
+            end
+          end
+          Result.ok({
+            "status"     => jstr("slow_down"),
+            "attempt_id" => jstr(session.id),
+            "interval"   => jint(interval),
+          })
+        end
+
+        private def apply_domain_switch(session : Session, attempt_id : String,
+                                        outcome : ::Sebas::Platform::Onboarding::PollOutcome) : Result
+          domain = outcome.domain
+          if domain
+            @mutex.synchronize do
+              @sessions[attempt_id].try do |entry|
+                @sessions[attempt_id] = with_domain(entry, domain)
+              end
+            end
+          end
+          poll_ok(session, "waiting")
+        end
+
+        # cancel：主动收会话（web 侧关闭面板 / 重选渠道时调用）。
+        def cancel(params : JSON::Any) : Result
+          attempt_id = string_param(params, "attempt_id")
+          return Result.invalid("attempt_id is required") unless attempt_id
+          return Result.failure("not_found: attempt '#{attempt_id}'", 404) unless drop(attempt_id)
+          Result.ok({"status" => jstr("cancelled"), "attempt_id" => jstr(attempt_id)})
+        end
+
+        # ---- 落地（唯一扫码写路径：#823 Landing）----
+
+        private def land(session : Session) : LandOutcome
+          vault = @vault
+          unless vault
+            raise ::Sebas::Platform::Onboarding::Error.new("onboarding service 未装配 vault")
+          end
+          begin
+            lock = ::Sebas::Platform::Setup::Lock.acquire(@data_dir,
+              ::Sebas::Platform::Setup::Staging.marker_path(@config_path.parent), wait: 0.seconds)
+          rescue ::Sebas::Platform::Setup::LockHeld
+            return LandOutcome.new(failed_receipt(session, "已有 setup 正在运行或残留锁；确认没有其它 setup 进程后再重试"),
+              [] of String, [] of String, true)
+          end
+
+          begin
+            request = ::Sebas::Platform::Onboarding::LandingRequest.new(
+              channel: session.channel, account_id: session.account_id,
+              platform: session.provider.platform, credentials: session.provider.credentials,
+              creator: session.provider.creator, agent_id: session.agent_id)
+            landing = ::Sebas::Platform::Onboarding::Landing.new(@config_path, vault,
+              prober: @prober || ::Sebas::Platform::Onboarding::NetworkProber.new)
+            receipt = landing.land(request)
+            reloaded = reload_after_landing(receipt)
+            LandOutcome.new(receipt,
+              reloaded ? reloaded.restart_required : [] of String,
+              reloaded ? reloaded.degraded : [] of String)
+          ensure
+            lock.release(prune: true)
+          end
+        end
+
+        # 落地成功（Accepted/Unverified/Duplicate）后热生效；失败态配置未变，
+        # 不触发 reload。reload 报错只记日志不吞回执（配置文件已是合法候选，
+        # 下次文件触发热更仍会装载）。
+        private def reload_after_landing(receipt : ::Sebas::Platform::Onboarding::Receipt) : ::Sebas::Platform::Config::ReloadResult?
+          return unless receipt.ok?
+          reload = @reload
+          return unless reload
+          begin
+            reload.call(File.read(@config_path))
+          rescue ex
+            Log.error { "onboarding post-landing reload failed: #{ex.message}" }
+            nil
+          end
+        end
+
+        private def land_result(session : Session, outcome : LandOutcome) : Result
+          receipt = outcome.receipt
+          Result.ok({
+            "status"           => jstr(receipt.status.to_s.downcase),
+            "attempt_id"       => jstr(session.id),
+            "channel"          => jstr(receipt.channel),
+            "account_id"       => jstr(receipt.account_id),
+            "ok"               => jbool(receipt.ok?),
+            "message"          => jstr(receipt.message),
+            "notes"            => JSON::Any.new(receipt.notes.map { |note| JSON::Any.new(note) }),
+            "restart_required" => JSON::Any.new(outcome.restart_required.map { |item| JSON::Any.new(item) }),
+            "degraded"         => JSON::Any.new(outcome.degraded.map { |item| JSON::Any.new(item) }),
+            "retryable"        => jbool(outcome.retryable),
+          })
+        end
+
+        private def failed_receipt(session : Session, message : String) : ::Sebas::Platform::Onboarding::Receipt
+          ::Sebas::Platform::Onboarding::Receipt.new(
+            ::Sebas::Platform::Onboarding::ReceiptStatus::Failed,
+            session.channel, session.account_id, message)
+        end
+
+        # ---- 会话簿记 ----
+
+        private def resolve_provider(channel : String) : ::Sebas::Platform::Onboarding::Provider?
+          if factory = @provider_factory
+            return factory.call(channel)
+          end
+          case channel
+          when "lark"  then ::Sebas::Platform::Onboarding::Feishu::Provider.new
+          when "wecom" then ::Sebas::Platform::Onboarding::Wecom::Provider.new
+          end
+        end
+
+        private def clock_now : Int64
+          clock = @clock
+          clock ? clock.call : Time.utc.to_unix
+        end
+
+        private def purge_expired(now : Int64) : Nil
+          @sessions.reject! { |_, session| session.expires_at < now }
+        end
+
+        private def drop(attempt_id : String) : Bool
+          @mutex.synchronize { @sessions.delete(attempt_id) } != nil
+        end
+
+        private def poll_ok(session : Session, status : String) : Result
+          Result.ok({"status" => jstr(status), "attempt_id" => jstr(session.id),
+                     "interval" => jint(session.interval)})
+        end
+
+        private def terminal(session : Session, status : String) : Result
+          Result.ok({"status" => jstr(status), "attempt_id" => jstr(session.id)})
+        end
+
+        private def with_interval(session : Session, interval : Int32) : Session
+          Session.new(session.id, session.channel, session.account_id, session.agent_id,
+            session.provider, session.domain, interval, session.expires_at)
+        end
+
+        private def with_domain(session : Session, domain : String) : Session
+          Session.new(session.id, session.channel, session.account_id, session.agent_id,
+            session.provider, domain, session.interval, session.expires_at)
+        end
+
+        private def string_param(params : JSON::Any, key : String) : String?
+          value = params.as_h?.try(&.[key]?)
+          return unless value
+          text = value.as_s?
+          return unless text
+          text.strip.presence
+        end
+
+        private def jstr(value : String) : JSON::Any
+          JSON::Any.new(value)
+        end
+
+        private def jint(value : Int32) : JSON::Any
+          JSON::Any.new(value.to_i64)
+        end
+
+        private def jbool(value : Bool) : JSON::Any
+          JSON::Any.new(value)
+        end
+      end
+    end
+  end
+end

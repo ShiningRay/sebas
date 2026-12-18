@@ -117,9 +117,13 @@ module Sebas
         def initialize(corpid : String, secret : String, base_url : String = "https://qyapi.weixin.qq.com")
           super(30.minutes) do
             resp = HTTP::Client.post("#{base_url}/cgi-bin/gettoken?corpid=#{URI.encode_www_form(corpid)}&secret=#{URI.encode_www_form(secret)}")
+            # 非 2xx 先 typed 报错：错误页 body 非 JSON，直接 parse 会抛裸
+            # JSON::ParseException（2026-12-18 lark 旧路径 404 body "404 page
+            # not found" 真机实证）；带状态码便于诊断，不回显秘密。
+            raise TokenFetchError.new("wecom gettoken endpoint http #{resp.status_code}") unless resp.success?
             body = JSON.parse(resp.body)
             errcode = body["errcode"]?.try(&.as_i?) || 0
-            raise TokenFetchError.new("wecom gettoken errcode=#{errcode} errmsg=#{body["errmsg"]?}") unless errcode.zero? && resp.success?
+            raise TokenFetchError.new("wecom gettoken errcode=#{errcode} errmsg=#{body["errmsg"]?}") unless errcode.zero?
             expires = body["expires_in"]?.try(&.as_i?) || 7200
             Token.new(body["access_token"].as_s, Time.utc + expires.seconds)
           end
@@ -130,12 +134,14 @@ module Sebas
       class LarkTokenProvider < CachedTokenProvider
         def initialize(app_id : String, app_secret : String, base_url : String = "https://open.feishu.cn")
           super(30.minutes) do
-            resp = HTTP::Client.post("#{base_url}/auth/v3/tenant_access_token/internal",
+            resp = HTTP::Client.post("#{base_url}/open-apis/auth/v3/tenant_access_token/internal",
               headers: HTTP::Headers{"Content-Type" => "application/json"},
               body: {app_id: app_id, app_secret: app_secret}.to_json)
+            # 同上：非 2xx 先 typed 报错再 parse（旧路径 404 body 真机实证）。
+            raise TokenFetchError.new("lark tenant_access_token endpoint http #{resp.status_code}") unless resp.success?
             body = JSON.parse(resp.body)
             code = body["code"]?.try(&.as_i?) || 0
-            raise TokenFetchError.new("lark tenant_access_token code=#{code} msg=#{body["msg"]?}") unless code.zero? && resp.success?
+            raise TokenFetchError.new("lark tenant_access_token code=#{code} msg=#{body["msg"]?}") unless code.zero?
             expires = body["expire"]?.try(&.as_i?) || 7200
             Token.new(body["tenant_access_token"].as_s, Time.utc + expires.seconds)
           end

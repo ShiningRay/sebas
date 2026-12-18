@@ -65,6 +65,7 @@ module Sebas
           accounts.list accounts.status accounts.get
           accounts.create accounts.update accounts.delete accounts.enable accounts.disable accounts.rotate-credential
           channels.probe
+          onboarding.begin onboarding.poll onboarding.cancel
         ]
 
         getter store : ::Sebas::Platform::Store::Store
@@ -119,6 +120,10 @@ module Sebas
         # registry/supervisor 双键摘除 + vault + 重建回调）。status 运行期内省
         # 随 M8.8-WP2 #847 落在同一服务；未注入实现前命令存在但回 501。
         setter accounts_service : ::Sebas::Admin::Service::AccountsService?
+        # onboarding.begin / poll / cancel（Web 扫码接线 #867）：网关注入
+        # （config 路径 + data_dir setup 锁 + vault + 热重载；会话簿记在服务
+        # 内部）。未注入实现前命令存在但回 501。
+        setter onboarding_service : ::Sebas::Admin::Service::OnboardingService?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
                        @metrics : ::Sebas::Admin::IPC::MetricsRegistry = ::Sebas::Admin::IPC::MetricsRegistry.new)
@@ -186,6 +191,9 @@ module Sebas
           when "accounts.disable"           then accounts_dispatch("accounts.disable", params)
           when "accounts.rotate-credential" then accounts_dispatch("accounts.rotate-credential", params)
           when "channels.probe"             then accounts_dispatch("channels.probe", params)
+          when "onboarding.begin"           then onboarding_dispatch("onboarding.begin", params)
+          when "onboarding.poll"            then onboarding_dispatch("onboarding.poll", params)
+          when "onboarding.cancel"          then onboarding_dispatch("onboarding.cancel", params)
           when "models.add"                 then models_write("models.add", params)
           when "models.remove"              then models_write("models.remove", params)
           when "models.enable"              then models_write("models.enable", params)
@@ -222,6 +230,22 @@ module Sebas
           when "accounts.rotate-credential" then service.rotate(JSON::Any.new(params))
           else
             Result.invalid("unknown accounts command: #{command}")
+          end
+        end
+
+        # ---- onboarding ----
+
+        # Web 扫码接线（#867）：网关注入 OnboardingService 时按命令转接；
+        # 未装配统一 501，不返回空对象。
+        private def onboarding_dispatch(command : String, params : Hash(String, JSON::Any)) : Result
+          service = @onboarding_service
+          return Result.unavailable("onboarding commands not wired") if service.nil?
+          case command
+          when "onboarding.begin"  then service.begin_session(JSON::Any.new(params))
+          when "onboarding.poll"   then service.poll(JSON::Any.new(params))
+          when "onboarding.cancel" then service.cancel(JSON::Any.new(params))
+          else
+            Result.invalid("unknown onboarding command: #{command}")
           end
         end
 
