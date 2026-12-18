@@ -12,7 +12,8 @@
 > 依据调研：[research/im-qr-bot-onboarding.md](../research/im-qr-bot-onboarding.md)。
 > 本文职责：定义扫码接入的状态机、平台适配器契约、凭据落地与安全边界；
 > 不重复定义 setup 事务与 vault 语义（归 interactive-setup 与 spec §10）。
-> 修订记录：2026-12-15 初稿并定稿（accepted-design，排期 M8.7）。
+> 修订记录：2026-12-15 初稿并定稿（accepted-design，排期 M8.7）；
+> 2026-12-19 补钉钉与个人微信另立 Proposal 的指引（小改，不改变本期范围）。
 
 ## 1. 背景与问题
 
@@ -37,7 +38,9 @@
 - **企业微信**：`GET https://work.weixin.qq.com/ai/qc/generate?source=&plat=` 取 `scode` 与 `auth_url`，
   `GET /ai/qc/query_result?scode=` 成功后返回 `bot_info.botid` 与 `bot_info.secret`（智能机器人）。
 - 钉钉（Stream Mode）与个人微信（iLink）也有同类通道，但 Sebas 尚无这两个渠道适配器：
-  `CHANNEL_TYPES` 只有 `email/wecom/lark/telegram/slack/tui`，扫码建完只会得到一个连不上的账号。
+  `CHANNEL_TYPES` 只有 `email/wecom/lark/telegram/slack/tui`，扫码建完只会得到一个连不上的账号；
+  两者后分别由 [#873](https://github.com/ShiningRay/sebas/issues/873) 与
+  [#871](https://github.com/ShiningRay/sebas/issues/871) 另立渠道 Proposal。
 
 ## 2. 目标与非目标
 
@@ -53,7 +56,9 @@
 
 非目标：
 
-- 不做钉钉与个人微信渠道（另立渠道 Proposal，先补适配器）。
+- 不做钉钉与个人微信渠道（另立渠道 Proposal，先补适配器：钉钉见
+  [dingtalk-channel-onboarding.md](dingtalk-channel-onboarding.md)，
+  个人微信见 [weixin-qqbot-telegram-channel-onboarding.md](weixin-qqbot-telegram-channel-onboarding.md)）。
 - 不做 Web 管理台扫码入口（#650 落地后复用同一设备流，不在本期）。
 - 不做浏览器 OAuth、不做图形安装器、不做凭据云同步。
 - 不改 setup 的 Provider/Model/Agent/Binding 四步，不改其事务与回滚语义。
