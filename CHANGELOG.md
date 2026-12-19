@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Agent 模板语义提案定稿并排入 M10.5（#162）**：新增 `docs/design/proposals/agent-template-semantics.md`
+  （accepted：模型 B 指定裁决——模板 = 角色卡同层、模板库独立根与治理字段、实例化统一 `agents.create`、
+  覆盖集八项与账本审计、SKILL.md `role:` 标签改称 fork 角色技能）与
+  `docs/design/plan/wbs/m10-agent-template-semantics.md`（五包 4–6 pd，期子卡 #915、工作包 #916–#920）；
+  M10 扩为 33 包 / 61.5–94.5 pd，总量 401.5–635.5 pd / 233 包 (#922)
+
 ## [0.6.0] - 2026-12-19
 
 ### Added
