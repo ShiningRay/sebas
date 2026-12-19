@@ -16,12 +16,14 @@ module RecoveryDecisionSpec
                  retry_after : Int32? = nil,
                  reconcile_capable : Bool = false,
                  now : ::Time = ::Time.utc(2026, 12, 19, 12, 0, 0),
-                 jitter : Float64 = 0.0) : ::Sebas::Orchestration::RecoveryDecision::Input
+                 jitter : Float64 = 0.0,
+                 max_attempts : Int32 = ::Sebas::Orchestration::RecoveryDecision::MAX_ATTEMPTS) : ::Sebas::Orchestration::RecoveryDecision::Input
     ::Sebas::Orchestration::RecoveryDecision::Input.new(
       code: code, category: category, replay: replay, idempotent: idempotent,
       checkpoint: checkpoint, attempts: attempts, elapsed: elapsed,
       deadline: deadline, retry_after: retry_after,
-      reconcile_capable: reconcile_capable, now: now, jitter: jitter)
+      reconcile_capable: reconcile_capable, now: now, jitter: jitter,
+      max_attempts: max_attempts)
   end
 
   def self.decide(**overrides)

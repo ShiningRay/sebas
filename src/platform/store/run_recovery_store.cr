@@ -137,6 +137,96 @@ module Sebas
           revived > 0 ? :revived : :active
         end
 
+        # 按目标态建恢复记录（M10-WP3 #831）：retry_wait 复用 create_run_recovery
+        # 语义；waiting_user / needs_attention 无自动唤醒——due_at 置空、
+        # original_wall 落失败时刻（表级 CHECK：无 due 态必带 wall/tz，
+        # settle_run_recovery 同约定）。终态/claimed 不在此入口（状态机入口只有
+        # retry_wait 与两个无唤醒态）。
+        def create_run_recovery_stateful(payload : RunRecoveryPayload, state : String,
+                                         due_at : String?, failed_wall : String) : Symbol
+          unless {"retry_wait", "waiting_user", "needs_attention"}.includes?(state)
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "恢复记录创建态非法：#{state}（允许 retry_wait/waiting_user/needs_attention）")
+          end
+          if state == "retry_wait"
+            due = due_at
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "恢复记录创建 retry_wait 必带 due_at") if due.nil?
+            return create_run_recovery(payload, due)
+          end
+          ensure_run_recovery_schedule
+          id, slot = run_recovery_identity(payload.original_run_id, payload.action_id)
+          changed = @db.exec(
+            "INSERT OR IGNORE INTO occurrences " \
+            "(id, schedule_id, slot, due_at, state, original_wall, original_tz, " \
+            "claimed_by, claim_expires_at, recovery_payload, created_at) " \
+            "VALUES (?, ?, ?, NULL, ?, ?, 'UTC', NULL, NULL, ?, ?)",
+            id, RECOVERY_SCHEDULE_ID, slot, state, failed_wall, payload.to_json, now
+          ).rows_affected
+          return :created if changed > 0
+          revived = @db.exec(
+            "UPDATE occurrences SET state = ?, due_at = NULL, " \
+            "original_wall = ?, original_tz = 'UTC', claimed_by = NULL, " \
+            "claim_expires_at = NULL, recovery_payload = ? " \
+            "WHERE id = ? AND state IN ('done','skipped','superseded','merged','invalid')",
+            state, failed_wall, payload.to_json, id
+          ).rows_affected
+          revived > 0 ? :revived : :active
+        end
+
+        # 失败事实刷新（M10-WP3 #831）：Attempt（含手工 replay）失败时由 Engine
+        # 失败路径调用——只换 payload（新错误码/分类/计数/失败时刻），不动
+        # state/due_at/claim（调度权归 dispatcher）。等待用户/预算耗尽等任何
+        # 活动态与 claimed（派发窗口）均可刷新；记录不存在（enabled 关闭期
+        # 首次失败等）返回 false，调用方按需走创建。
+        def refresh_run_recovery_payload(original_run_id : String, action_id : String,
+                                         payload : RunRecoveryPayload) : Bool
+          id, _ = run_recovery_identity(original_run_id, action_id)
+          changed = @db.exec(
+            "UPDATE occurrences SET recovery_payload = ? " \
+            "WHERE id = ? AND recovery_payload IS NOT NULL AND " \
+            "state IN ('retry_wait','waiting_user','reconciling','needs_attention','claimed')",
+            payload.to_json, id
+          ).rows_affected
+          changed > 0
+        end
+
+        # 恢复完成收口（M10-WP3 #831）：claimed → done 并清 payload。与
+        # settle_run_recovery 的「回持久恢复态」分列——Attempt 成功即恢复目标
+        # 达成，记录生命周期终结（消费语义与 wake occurrence claimed→done 同型；
+        # v19 payload CHECK 有意不含 done：终局行只留 ledger 审计）。worker 必须
+        # 与认领者一致；due_at/wall 原样保留满足表级 CHECK（retry_wait 认领而
+        # 来：due 非空、wall 空）。
+        def complete_run_recovery(id : String, worker : String) : Bool
+          changed = @db.exec(
+            "UPDATE occurrences SET state = 'done', recovery_payload = NULL, " \
+            "claimed_by = NULL, claim_expires_at = NULL " \
+            "WHERE id = ? AND state = 'claimed' AND claimed_by = ? AND recovery_payload IS NOT NULL",
+            id, worker
+          ).rows_affected
+          changed > 0
+        end
+
+        # 手工 replay 认领（M10-WP3 #831，§8「手工 replay 共用原子 claim」）：
+        # 从 retry_wait / needs_attention / reconciling 认领——用户 retry 权限
+        # 覆盖未到期退避与预算耗尽态；waiting_user 不在此列（须先补凭据/信息
+        # 显式 resume，直接 replay 只会原样再败）。租约口径与自动 claim 一致。
+        # v19 表级 CHECK 要求 claimed 行 due_at 非空、original_wall 空——从无
+        # due 态（needs_attention/reconciling）认领时以租约到期点充 due、清
+        # wall；收口 settle/complete 按目标态恢复正确形状。
+        def claim_run_recovery_manual(id : String, worker : String, ttl : Time::Span,
+                                      now : Time) : Bool
+          changed = @db.exec(
+            "UPDATE occurrences SET state = 'claimed', claimed_by = ?, claim_expires_at = ?, " \
+            "due_at = ?, original_wall = NULL, original_tz = NULL " \
+            "WHERE id = ? AND recovery_payload IS NOT NULL AND " \
+            "state IN ('retry_wait','needs_attention','reconciling') AND " \
+            "(claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at < ?)",
+            worker, (now + ttl).to_rfc3339, (now + ttl).to_rfc3339, id, now.to_rfc3339
+          ).rows_affected
+          changed > 0
+        end
+
         # 单条读取（payload 解析失败 fail-closed——坏行不可静默当不存在）。
         def run_recovery(id : String) : RunRecoveryRow?
           row = nil
@@ -252,6 +342,23 @@ module Sebas
             end
           end
           rows
+        end
+
+        # 下一个空闲 Attempt run id（M10-WP3 #831，§8「确定性 id 和回读对账」）：
+        # `<orig>:replay:<n>` 逐号回读——真实 Attempt（有任务）与孤儿意向
+        # （有意向无任务，创建中途崩溃）都跳号，首个空闲号即本轮 Attempt。
+        # 手工 replay 与自动恢复共用本口径，两侧编号不打架；孤儿意向留库作
+        # 审计，不删不改。返回 {run_id, attempt_no}。
+        def next_run_replay_id(original_run_id : String) : {String, Int32}
+          n = 1
+          while n < 10_000
+            candidate = "#{original_run_id}:replay:#{n}"
+            if task_status?(candidate).nil? && intent_status(candidate).nil?
+              return {candidate, n}
+            end
+            n += 1
+          end
+          raise ::Sebas::Platform::Store::StoreError.new("attempt id space exhausted for #{original_run_id}")
         end
 
         private def read_run_recovery(result_set) : RunRecoveryRow

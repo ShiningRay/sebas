@@ -19,6 +19,10 @@
 > 本文历史小节中的 `web/` 自该日起均指 sebas-web 仓。
 > 2026-12-19 收尾修订：文中「读命令匿名 / 匿名可读」是定稿时口径，已随 2026-12-16 Maintainer 收紧裁决（#853）废止——
 > HTTP 仅 `sessions.list` 匿名，其余读命令一律要求 token；正文保留定稿表述，现行口径以 [09-admin-protocol.md](../spec/09-admin-protocol.md) §9.3 为准。
+> 2026-12-19 Q9 写放开（Maintainer 裁决）：`agents.create` / `agents.update` 开放 `avatar`
+> 写入（emoji / 绝对 http(s) URL 双形态，校验仍走 `Config::Avatar` 单点；update 空串 = 清除），
+> §6「首版不写 avatar」与 §9 Q9「先只读」自该日起失效；同期 `create` 的 `template` 改为可空
+> （从零建档，改写 #162 模板语义）。规范口径见 `09-admin-protocol.md` §9.2 Agent 管理行。
 
 ## 1 背景与现状
 

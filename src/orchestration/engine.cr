@@ -20,7 +20,18 @@ module Sebas
       property hook_bus : ::Sebas::Plugins::HookBus = ::Sebas::Plugins::HookBus.disabled
       Log = Sebas::Log.for("orchestration.engine")
 
+      # 恢复服务挂钩（M10-WP3 #831，unattended-recovery.md §8「Engine 先保存原
+      # 失败 Run、memo 与账本，再建立恢复记录」）：动作失败落库后由失败路径调用，
+      # 由恢复服务裁决并落恢复记录。nil（缺省）= 不接恢复——未装配时失败行为与
+      # 既有完全一致（「显式禁用/未标注动作不变」兼容面）。Proc 类型避免 Engine
+      # ↔ Dispatcher 循环依赖，gateway 装配时闭包桥接。
+      property on_action_failed : Proc(DSL::Workflow, String, DSL::Action, Tools::ToolResult, Nil)? = nil
+
       getter store : ::Sebas::Platform::Store::Store
+
+      # 账本只读暴露（M10-WP3 #831）：恢复派发器与 Engine 共用同一实例（§13
+      # 恢复审计与 run.start/action.* 同账本）；nil = 未装配账本的测试构造。
+      getter ledger : Ledger?
 
       # 会话生命周期装配（M6.7-WP1b #505）：DSL fork 动作构造 Executor 时透传，
       # 使分身在 Join 之前即有 kind='fork_child' 的 sessions 行。nil 时 Executor
@@ -94,13 +105,16 @@ module Sebas
       # 整 run 从 phase 0 重跑（memo 按新 run id 天然空）；副作用唯一防线是
       # idempotency_key，展开源沿用原 run 的 trigger event id。
       # 前置校验（终态/outcome_unknown/effectful 键）由调用方 RunReplayWriter 负责。
+      # tasks.parent_id 落 replay_of（M10-WP3 #831，unattended-recovery.md §5
+      # 「tasks.parent_id 连接 Attempt 与原 Run」）——Attempt 谱系在 tasks 行
+      # 即可追溯，不依赖 payload JSON。
       def replay(workflow : DSL::Workflow, run_id : String, replay_of : String, attempt : Int32,
                  trigger_event_id : String,
                  ctx_session : String = "agent:main:engine:orchestration") : String?
         return unless @store.record_intent(run_id, "workflow_run", workflow.id)
         @store.finish_intent(run_id, "dispatched")
         payload = {workflow: workflow.id, session: ctx_session, replay_of: replay_of, attempt: attempt}.to_json
-        @store.create_task(run_id, "run", payload: payload)
+        @store.create_task(run_id, "run", parent_id: replay_of, payload: payload)
         hook_bus.observe("task.start", JSON.parse("{}"),
           JSON.parse(%({"run_id": #{run_id.to_json}, "workflow_id": #{workflow.id.to_json}})),
           idempotency_key: "task.start:#{run_id}")
@@ -407,24 +421,7 @@ module Sebas
             @store.checkpoint(run_id, index + 1)
             @ledger.try(&.append(run_id, "action.done", %({"id": "#{action.id}"})))
           else
-            # 动作失败：意图 memo 标 failed 允许重试；run 标 failed；intent 保持 dispatched
-            @store.memo_replace(memo_key, "failed:#{result.error}")
-            @store.fail_task(run_id, "action #{action.id} failed: #{result.error}")
-            @ledger.try(&.append(run_id, "action.failed", %({"id": "#{action.id}", "error": #{result.error.to_json}})))
-            # task.end（observe）：终态不得被改变，失败原因结构化（code 必带）。
-            # code 改传工具结果的稳定码（M10-WP1 §4「task.end 稳定码与 ToolResult
-            # 一致」）；未分类工具错误保留 action_failed 兼容映射与审计语义
-            end_code = result.code || "action_failed"
-            end_payload = {
-              "task_id": run_id, "status": "failed",
-              "error": {"code": end_code,
-                        "message": "action #{action.id} failed: #{result.error}"},
-            }
-            hook_bus.observe("task.end", JSON.parse("{}"), JSON.parse(end_payload.to_json))
-            # run 级返回值传播结构化错误面（code/category/retry_after 原样透传，
-            # 未分类保持 nil——不猜分类）；code 缺失时补 action_failed 兼容映射
-            return Tools::ToolResult.fail("run #{run_id} failed at #{action.id}: #{result.error}",
-              end_code, result.category, result.retry_after)
+            return action_failed(workflow, run_id, action, memo_key, result)
           end
         end
         @store.complete_task(run_id, %({"workflow": "#{workflow.id}", "actions": #{workflow.actions.size}}))
@@ -433,6 +430,40 @@ module Sebas
         hook_bus.observe("task.end", JSON.parse("{}"),
           JSON.parse(%({"task_id": #{run_id.to_json}, "status": "done"})))
         Tools::ToolResult.success("run #{run_id} completed")
+      end
+
+      # 动作失败收口（M10-WP3 #831 从 execute_phases 拆出守圈复杂度）：顺序即
+      # §8 契约——先失败审计（memo/fail_task/ledger/task.end），后恢复服务挂钩，
+      # run 级返回值原样透传结构化错误面。
+      private def action_failed(workflow : DSL::Workflow, run_id : String, action : DSL::Action,
+                                memo_key : String, result : Tools::ToolResult) : Tools::ToolResult
+        # 动作失败：意图 memo 标 failed 允许重试；run 标 failed；intent 保持 dispatched
+        @store.memo_replace(memo_key, "failed:#{result.error}")
+        @store.fail_task(run_id, "action #{action.id} failed: #{result.error}")
+        @ledger.try(&.append(run_id, "action.failed", %({"id": "#{action.id}", "error": #{result.error.to_json}})))
+        # task.end（observe）：终态不得被改变，失败原因结构化（code 必带）。
+        # code 改传工具结果的稳定码（M10-WP1 §4「task.end 稳定码与 ToolResult
+        # 一致」）；未分类工具错误保留 action_failed 兼容映射与审计语义
+        end_code = result.code || "action_failed"
+        end_payload = {
+          "task_id": run_id, "status": "failed",
+          "error": {"code": end_code,
+                    "message": "action #{action.id} failed: #{result.error}"},
+        }
+        hook_bus.observe("task.end", JSON.parse("{}"), JSON.parse(end_payload.to_json))
+        # 恢复服务挂钩（§8 顺序契约）：失败审计已全部落定，此后才允许建/刷新
+        # 恢复记录。挂钩异常不改变本次失败返回值（恢复是失败审计的下游）。
+        if handler = @on_action_failed
+          begin
+            handler.call(workflow, run_id, action, result)
+          rescue ex
+            Log.error(exception: ex) { "recovery hook failed for run #{run_id} action #{action.id}" }
+          end
+        end
+        # run 级返回值传播结构化错误面（code/category/retry_after 原样透传，
+        # 未分类保持 nil——不猜分类）；code 缺失时补 action_failed 兼容映射
+        Tools::ToolResult.fail("run #{run_id} failed at #{action.id}: #{result.error}",
+          end_code, result.category, result.retry_after)
       end
     end
   end
