@@ -24,6 +24,7 @@
 - [wbs/m10-workflow-write-consistency.md](wbs/m10-workflow-write-consistency.md) · M10.4 workflow 写命令闭环：校验同源、写后对账与文件可管（#899，6 包 3.5–5 pd）
 - [wbs/m10-agent-template-semantics.md](wbs/m10-agent-template-semantics.md) · M10.5 Agent 模板与角色卡同层语义：模板库、实例化契约与治理（#162，5 包 4–6 pd）
 - [wbs/m11-external-conversations.md](wbs/m11-external-conversations.md) · M11 全渠道外部对话会话模型与 Agent 会话视图：对话目标隔离、来源元数据与前端展示（#923，7 包 9.5–16 pd）
+- [wbs/m11-agent-manifest-import.md](wbs/m11-agent-manifest-import.md) · M11.2 Agent Manifest Format（AMF）与批量导入通路：格式标准、`agents.d` 装载与主配置节点级覆盖、原子导入与模板格式折回（#161，6 包 9.5–16 pd）
 
 ## B 节：排期与门禁
 

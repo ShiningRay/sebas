@@ -11,7 +11,12 @@
   （accepted：统一 ConversationTarget 与各渠道 peer 规范化、Lark 群聊按 `chat_id` 隔离、群绑定独占与回复回原群、
   `sessions.list` 结构化来源与面板分组只读视图；Q1–Q5 按研判建议项落地）与
   `docs/design/plan/wbs/m11-external-conversations.md`（七包 9.5–16 pd，期子卡 #926、工作包 #927–#933）；
-  新建 M11 · v0.9.0，总量 411–651.5 pd / 240 包 (#934)
+  新建 M11 · v0.9.0 (#934)
+- **AMF 与批量导入提案定稿并排入 M11.2（#161）**：新增 `docs/design/proposals/agent-manifest-format.md`
+  （accepted：AMF v1 字段闭集与人格来源四选一、`agents.d/<id>.yml` 装载与主配置节点级覆盖、
+  原子导入与 `agents.create` 共用发布原语、模板格式折回 AMF；第 2 项为指定裁决，其余取研判建议项）与
+  `docs/design/plan/wbs/m11-agent-manifest-import.md`（六包 9.5–16 pd，期子卡 #935、工作包 #936–#941）；
+  M11 扩为 13 包 / 19–32 pd，总量 420.5–667.5 pd / 246 包 (#934)
 - **Agent 模板语义提案定稿并排入 M10.5（#162）**：新增 `docs/design/proposals/agent-template-semantics.md`
   （accepted：模型 B 指定裁决——模板 = 角色卡同层、模板库独立根与治理字段、实例化统一 `agents.create`、
   覆盖集八项与账本审计、SKILL.md `role:` 标签改称 fork 角色技能）与
