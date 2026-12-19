@@ -39,11 +39,11 @@ crystal spec
 If you keep several worktrees of this repository at once, do not reinstall Shards dependencies
 and cold-compile in each one. Use a persistent virtual path per build lane, share `lib/` only
 when the lockfile and dependency declarations match, and give each parallel lane its own
-`CRYSTAL_CACHE_DIR`. The complete Windows recipe and cleanup rules are in the
-[worktree build cache guide](docs/design/process/worktree-build-cache.md) (Chinese; Windows
-steps are tested, Linux/macOS notes are adaptation principles only).
+`CRYSTAL_CACHE_DIR`. The complete Windows and macOS recipes and cleanup rules are in the
+[worktree build cache guide](docs/design/process/worktree-build-cache.md) (Chinese; Windows and
+macOS steps are tested, Linux notes are adaptation principles only).
 
-*中文要点：多 worktree 时固定一个虚拟路径（lane），lock 与依赖声明一致才共享 `lib/`，并行 lane 各用独立 `CRYSTAL_CACHE_DIR`；用法、清理和排查见[多 worktree 构建缓存规范](docs/design/process/worktree-build-cache.md)。*
+*中文要点：多 worktree 时固定一个虚拟路径（lane），lock 与依赖声明一致才共享 `lib/`，并行 lane 各用独立 `CRYSTAL_CACHE_DIR`；Windows/macOS 用法、清理和排查见[多 worktree 构建缓存规范](docs/design/process/worktree-build-cache.md)。*
 
 ## Quality gates
 
