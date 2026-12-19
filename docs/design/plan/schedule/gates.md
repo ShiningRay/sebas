@@ -78,6 +78,15 @@ QQ 只做「网页创建 + 绑定已有 Bot」，`UNLICENSED` connector 不复�
 对照组（正常 create / update / enable / delete、`if_revision` 冲突）不得回归。
 任一「回执 2xx 但目标未处于声称状态」复现判 No-Go。M10.4-WP6 未过，不得打 v0.8.0 tag；证据并入 `m10-gate.md`。
 
+**M10.5 开工闸与发版前置（2026-12-19 追加）**：#916（WP1）→ #917（WP2）→ #918（WP3）；#917（WP2）→ #919（WP4）；
+{#918, #919} → #920（WP5）。
+所有前置均为原生 blocked_by；M10.5 的 order 为 `[10, 5, n]`，排在 M10 无人值守恢复七包、M10.2 九包、M10.3 六包与 M10.4 六包之后，不提前开工。
+硬约束：`templates.list` 不得列出 agents_root 实例；克隆产物目录不得含 `template.yml`；
+快照语义不得回归（模板改写后已实例化 agent 的人格与配置不变）；同名实例化不得覆盖既有目录与配置；
+`api_key` 不得进入 create 覆盖集与配置（fail-closed）；对照组（IPC `templates.clone`、HTTP、TUI 向导、`agents.update`）不得回归。
+任一「templates.list 列出实例」「克隆产物混入治理字段」「api_key 进配置」复现判 No-Go。
+M10.5-WP5 未过，不得打 v0.8.0 tag；证据并入 `m10-gate.md`。
+
 **M8.3 开工闸与发版前置（2026-12-02 追加）**：M8.3-WP1 无前置；WP2 等 WP1；WP3/WP4 等 WP2；WP5 等 WP4；WP6 等 WP2/WP3/WP4/WP5；WP7 等 WP6；WP8 等 WP2/WP6/WP7；WP9 等 WP3–WP8。#144 增加 M8.3-WP9 为原生阻塞。MCP Client/Server 互操作、OAuth 2.1、进程树回收、热更新与三平台验收未过，不得打 v0.6.0 tag；证据并入 `m8-gate.md`。
 
 **开工闸逐子期对照表**（每个子期的开工条件都指名到具体门禁与证据，不留「依此类推」）：
