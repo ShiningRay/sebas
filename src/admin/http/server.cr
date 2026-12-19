@@ -266,6 +266,11 @@ module Sebas
             return
           end
           params = command_params(ctx)
+          unless params
+            ctx.response.status_code = 400
+            ctx.response.print(%({"error": "invalid_argument: request body must be a JSON object"}))
+            return
+          end
           # accounts.rotate-credential（M8.8-WP3 #848，契约 §4.3）：stdin 来源
           # 只走本地 CLI 与 IPC 可信通道，值不进 HTTP body——fail-closed，在
           # 进入服务层前就拒绝。
@@ -284,7 +289,10 @@ module Sebas
           ctx.response.print((result.payload || {"error" => JSON::Any.new(result.error.to_s)}).to_json)
         end
 
-        private def command_params(ctx : ::HTTP::Server::Context) : Hash(String, JSON::Any)
+        # body 非法 JSON 或根非对象 → nil（#897）：调用方回 400，文案对齐
+        # templates.clone 的既有口径（「as_h 抛异常会变 500」，同文件下方）。
+        # 之前 JSON.parse 裸抛 ParseException，客户端收 Crystal 默认 500 页且无访问日志。
+        private def command_params(ctx : ::HTTP::Server::Context) : Hash(String, JSON::Any)?
           params = {} of String => JSON::Any
           ctx.request.query_params.each do |key, value|
             # 只把「确实是整数」的已知整数字段转成 JSON 整数；非法值保持字符串，
@@ -295,8 +303,14 @@ module Sebas
           if body = ctx.request.body
             text = body.gets_to_end
             unless text.empty?
-              parsed = JSON.parse(text)
-              parsed.as_h?.try { |hash| params.merge!(hash) }
+              parsed = begin
+                JSON.parse(text)
+              rescue JSON::ParseException
+                return # 解析失败 → 上层回 400（#897）
+              end
+              hash = parsed.as_h?
+              return unless hash # 根非对象（数组/标量）同按 400 处理
+              params.merge!(hash)
             end
           end
           params

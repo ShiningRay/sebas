@@ -1,3 +1,4 @@
+# spec-external-ok: onboarding 协议固定端点 open.feishu.cn（verification_url 形状断言），零请求（#855）
 require "spec"
 require "../../../src/platform/onboarding/state"
 

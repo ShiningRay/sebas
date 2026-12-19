@@ -1,3 +1,4 @@
+# spec-external-ok: 0.0.0.0 是「形似环回实非环回」redirect_uri 拒绝用例的边界样本（只校验主机判定，零请求），白名单无等价替代（#855）
 require "spec"
 require "json"
 require "file_utils"
