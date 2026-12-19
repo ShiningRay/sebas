@@ -42,7 +42,7 @@ Agent → 账号 → 渠道 → 私聊 / 群聊只读展示。Maintainer 2026-12
 |---|---|---|
 | #234（Lark 生产接线）、#403（会话生命周期与只读界面） | 已交付 | 复用基座，不建跨期 blocked_by |
 | #677 / #680 / #681（M9.1 共享命令服务、只读视图与对话提交） | 已交付 | `Service::Sessions` 单点与只读边界 |
-| #924（在途 PR，消息来源元数据） | WP1 开工前核对 | 先合入则作 WP1 收口基线；未合入则 WP1 完整交付同等内容 |
+| #924（消息来源元数据，2026-12-19 合入 `bfb5f8b`） | 已交付 | WP1 在其之上收口（对齐字段名、读兼容旧键名）；复用基座，不建跨期 blocked_by |
 | M10.2 / M10.3 新渠道（`weixin` / `qqbot` / `dingtalk`） | WP1 开工前核对 | 已合入则纳入 WP1 适配器范围；未合入则其落地后按契约 §4.10 补齐 |
 | M10 · v0.8.0 主线 | M11 成为 active 主线前 | 排期顺序，不新增跨期代码依赖 |
 | E.1-20 外部对话真机条件 | WP4 / WP7 真机段前 | Lark 群聊往返与各平台名称查询权限均未实测 |
@@ -54,7 +54,7 @@ Agent → 账号 → 渠道 → 私聊 / 群聊只读展示。Maintainer 2026-12
 
 - 目标：渠道边界产出统一 `ConversationTarget`；`peer` 即 `conversation_id`，Lark 群聊按 `oc_<chat_id>` 建会话。
 - 范围：值对象与 `conversation_type` 四值判定；`InboundMessage.source` 字段名对齐契约并补 `thread_id`
-  （#924 先合入则读兼容旧键名）；Lark ws / callback 读取 `chat_id` / `chat_type`；Telegram 补 `chat.type`、
+  （#924 已合入，读兼容其写入的旧键名）；Lark ws / callback 读取 `chat_id` / `chat_type`；Telegram 补 `chat.type`、
   发送者与 `message_thread_id`；Slack 带 `user` 与 `thread_ts`；WeCom AIBot 带 `sender_id`、App 回调无会话标识
   标 `unknown`；Email / TUI 只标形态；届时已合入的新渠道按同一值对象输出；peer 形态分类器单点。
 - 交付物：`ConversationTarget`、全适配器入站规范化、Lark 群聊会话键、分类器、spec。
@@ -148,7 +148,7 @@ Agent → 账号 → 渠道 → 私聊 / 群聊只读展示。Maintainer 2026-12
 - 通配 Binding 不再匹配群会话是本期最大兼容风险：依赖通配服务群聊的存量配置需补显式 Binding；
   迁移指引随 WP6 交付，WP7 复核升级后群消息不被静默丢弃且审计可见。
 - 平台名称查询依赖应用权限与接口可用性：scope 不足时回退 ID，功能降级不报错；真机未验证前不得宣称可用。
-- 在途 #924 与 WP1 同改 `src/platform/bus/` 与各适配器入站点：先合入者作基线，后者 rebase，不并行改同一批文件。
+- #924 已合入（`bfb5f8b`），WP1 在其之上改 `src/platform/bus/` 与各适配器入站点；WP1 未合入前其余包不并行改同一批文件。
 - 与 M10.2 / M10.3 的新渠道同改 `src/channels/`：按 order 串行；新渠道落地后按契约 §4.10 补齐。
 - 收尾包同改 `docs/design/spec/`、`docs/design/plan/` 与 CHANGELOG，按 order 串行；在途卡占用这些 scope 时
   `claim` 报重叠，属并行限制而非元数据错误。

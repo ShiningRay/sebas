@@ -8,7 +8,7 @@
 > [#403](https://github.com/ShiningRay/sebas/issues/403) 会话生命周期与只读界面、
 > [#650](https://github.com/ShiningRay/sebas/issues/650) Web Agent 管理台、
 > [#160](https://github.com/ShiningRay/sebas/issues/160) 话题段；
-> 在途 [PR #924](https://github.com/ShiningRay/sebas/pull/924) 消息来源元数据；
+> [PR #924](https://github.com/ShiningRay/sebas/pull/924) 消息来源元数据（2026-12-19 合入 main `bfb5f8b`，作 WP1 收口基线）；
 > [spec/05](../spec/05-multi-account.md) §5.6、[spec/06](../spec/06-session-memory.md) §6.1、
 > [spec/09](../spec/09-admin-protocol.md) §9.2、[proposal-lifecycle.md](../process/proposal-lifecycle.md)、
 > [M11 WBS](../plan/wbs/m11-external-conversations.md)。
@@ -45,7 +45,7 @@
 | `sessions` 表无对话维度；`transcripts` 行只有 `role` / `content` / `created_at` | `src/platform/store/store.cr`、`src/sessions/lifecycle/lifecycle.cr` | 会话级类型与行级发送者无落点 |
 | 面板 Sessions 三分区直接渲染原始键，转录只打印 `content`；非 tui 会话 composer 禁用 | `src/admin/web/static/app.js` | 无分组、无标题、无发送者；只读已成立 |
 | 全仓无 SubChannel 概念 | 检索零命中 | 与提案一致，不引入 |
-| 在途 #924：`InboundMessage.source`（`chat_type` / `sender` / `subject`）、`transcripts.source` v20、LLM 首行来源标记 | `src/platform/bus/message_source.cr`（PR 分支） | 字段名与提案不一致；未改会话键、未投影到 `sessions.list` |
+| #924（已合入 `bfb5f8b`）：`InboundMessage.source`（`chat_type` / `sender` / `subject`）、`transcripts.source` v20、LLM 首行来源标记 | `src/platform/bus/message_source.cr`、`src/agents/transcript_messages.cr` | 字段名与提案不一致；未改会话键、未投影到 `sessions.list`；WP1 在其之上收口 |
 
 ## 3. 目标与非目标
 
@@ -86,7 +86,7 @@
 - 平台不支持线程时 `thread_id` 显式为 `null`；任何渠道不得用发送者替代对话目标。
 - 与 `InboundMessage` 的关系：`peer` 即 `conversation_id`；#924 引入的 `source` 上下文承载其余字段，
   字段名按本表统一——`chat_type` → `conversation_type`、`sender` → `sender_id`，`subject` 保留给 email。
-  `transcripts.source` 落库 JSON 写新键名；#924 若先合入并产生存量，读路径兼容旧键名。
+  `transcripts.source` 落库 JSON 写新键名；#924 已合入，其写入的存量（旧键名）由 WP1 读路径兼容。
 
 ### 4.2 peer 语义与各渠道规范化
 
@@ -294,16 +294,16 @@ Q1–Q5 取研判建议项，五项未经 Maintainer 逐项指定，按整体通
   真机未验证前文档不得宣称名称可取。
 - WeCom App 回调是否投递群消息未经实测；契约只要求无会话标识时标记 `unknown`，
   不对其形态下结论。
-- 在途 #924 与 WP1 同改 `src/platform/bus/` 与各适配器入站点：#924 先合入则作基线收口
-  （对齐字段名、读兼容），后合入则由其 rebase 到 WP1 之上；两者不并行改同一批文件。
+- #924 已合入（`bfb5f8b`），与 WP1 同改 `src/platform/bus/` 与各适配器入站点：WP1 在其之上收口
+  （对齐字段名、读兼容旧键名），不推倒重写；WP1 未合入前其余包不并行改同一批文件。
 - `sessions.list` 回执增大（`source` / `last_message`）：`last_message` 只取一条截断预览，
   列表查询增加一次相关子查询；会话量受单实例规模约束。
 - 与 M10.2 / M10.3 的新渠道同改 `src/channels/`：按 order 串行；新渠道落地后按 §4.10 补齐。
 
 ## 10. 未验证与来源
 
-- 代码事实核实：2026-12-19，macOS arm64，origin/main `4ae3110`；源码阅读。#924 事实取自 PR 分支
-  `22c2ebe`。
+- 代码事实核实：2026-12-19，macOS arm64，origin/main `4ae3110`；源码阅读。#924 事实初取自 PR 分支
+  `22c2ebe`，合入后按 main `bfb5f8b` 复核一致。
 - 未实测：各平台名称查询接口与权限、Lark 群聊真机往返、WeCom App 回调群消息形态、
   Telegram 论坛话题事件；本文为设计定稿而非实现验证，实现后由 M11-WP7 按契约 §6 复跑。
 - 源码依据：`src/platform/bus/bus.cr`、`src/agents/pool.cr`、`src/routing/binding.cr`、
