@@ -7,7 +7,20 @@
 
 ### Added
 
-- **多 worktree 的 Shards 与 Crystal 编译缓存规范**：新增 `docs/design/process/worktree-build-cache.md`，记录 Windows 下共享 `lib`、固定 `S:` 盘符和独立 `CRYSTAL_CACHE_DIR` 的操作步骤、并发约束与清理方法；更新 process/设计索引、`AGENTS.md` 与 `CONTRIBUTING.md` 入口 (#914)
+- **恢复裁决、持久状态与只读投影（M10-WP2 #830）**：`RecoveryDecision` 纯函数按
+  unattended-recovery.md §6 判定顺序输出闭集动作（retry_later/wait_user/reconcile/
+  needs_attention/fail），Action 层默认预算 3 次总 Attempt、30s/15m 指数退避加抖动、
+  2h max elapsed、最终 deadline 优先；恢复记录按 Q1 裁决落 `occurrences` 扩展
+  （schema v19 整表重建：state 扩四个持久恢复态、新增 `recovery_payload` 安全描述列，
+  不新建 RecoveryCase 表），恢复身份按原 Run+action 确定性派生、原子 claim 与租约
+  过期回收复用既有机制，恢复行挂 enabled=0 共享 schedule 对 wake 调度器不可见；
+  `RecoveriesView` 只读投影白名单脱敏，`recoveries.list/get` 经 IPC 与 HTTP 双入口
+  同源暴露（写面 resume/retry/skip/cancel 归 WP4，Engine 失败写路径接线归 WP3） (#921)
+- **多 worktree 的 Shards 与 Crystal 编译缓存规范**：新增
+  `docs/design/process/worktree-build-cache.md`，记录 Windows 的 `lib` junction、固定
+  `S:` 盘符与 macOS 的稳定符号链接 lane、共享 `lib` 符号链接方案，以及独立
+  `CRYSTAL_CACHE_DIR` 的操作步骤、并发约束与清理方法；更新 process/设计索引、
+  `AGENTS.md` 与 `CONTRIBUTING.md` 入口 (#914)
 
 ## [0.6.0] - 2026-12-19
 
