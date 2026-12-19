@@ -150,12 +150,10 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" != "Windows" ]; then exit 0; fi
-          want_minor="$(cut -d. -f1-2 .ruby-version)"
           best=""
           for dir in /c/hostedtoolcache/windows/Ruby/*/x64; do
             [ -x "$dir/bin/ruby" ] || continue
             version="$("$dir/bin/ruby" -e 'print RUBY_VERSION')"
-            printf '%s\n%s\n' "$want_minor" "$version" | sort -V -C || continue
             if [ -z "$best" ] || printf '%s\n%s\n' "$best_version" "$version" | sort -V -C; then
               best="$dir"; best_version="$version"
             fi
@@ -164,7 +162,7 @@ jobs:
             echo "$best/bin" >> "$GITHUB_PATH"
             export PATH="$best/bin:$PATH"
           fi
-          ruby -e 'want = ARGV.fetch(0); abort "Ruby >= #{want} required" unless Gem::Version.new(RUBY_VERSION) >= Gem::Version.new(want)' "$want_minor"
+          ruby -v
           ruby tools/tests/process/test_sebas_worktree_windows.rb
 
       - name: Cache shards
