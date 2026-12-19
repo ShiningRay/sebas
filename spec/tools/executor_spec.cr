@@ -152,5 +152,83 @@ module Sebas
       result.ok?.should be_false
       store.close
     end
+
+    it "结构化错误面：unknown tool=permanent，缺参=invalid_args（M10-WP1）" do
+      store = fresh_store
+      channels = Channels::Registry.new
+      executor = Tools::Executor.new(Tools.default_registry(channels), channels)
+      unknown = executor.run("nope.tool", JSON.parse(%({})), ctx_for(store))
+      unknown.code.should eq("unknown_tool")
+      unknown.category.should eq(Tools::ErrorCategory::Permanent)
+
+      missing = executor.run("message.send", JSON.parse(%({"channel": "email"})), ctx_for(store))
+      missing.code.should eq("invalid_args")
+      missing.category.should eq(Tools::ErrorCategory::Permanent)
+      missing.error.to_s.should contain("are required")
+      store.close
+    end
+
+    it "interrupted 发送短路带结构化面：code=interrupted + outcome_unknown，不再解析前缀（M10-WP1）" do
+      store = fresh_store
+      adapter = CountingAdapter.new
+      channels = Channels::Registry.new
+      channels.register(adapter)
+      executor = Tools::Executor.new(Tools.default_registry(channels), channels)
+      args = JSON.parse(%({"channel": "email", "peer": "x@y.z", "content": "hello", "idempotency_key": "send:acc1:evt-8"}))
+      store.memo_put("tool-send:send:acc1:evt-8", "intent") # 模拟崩溃残留
+      result = executor.run("message.send", args, ctx_for(store))
+      result.code.should eq("interrupted")
+      result.category.should eq(Tools::ErrorCategory::OutcomeUnknown)
+      # 消费者按 category 判定，无需解析 "interrupted: " 文本前缀
+      result.category.try(&.json_name).should eq("outcome_unknown")
+      adapter.send_count.should eq(0)
+      store.close
+    end
+
+    it "崩溃分类：effectful=outcome_unknown，只读=稳定码无分类；适配器失败透传保持未分类（M10-WP1）" do
+      store = fresh_store
+      channels = Channels::Registry.new
+      registry = Tools.default_registry(channels)
+      registry.register(CrashingTool.new(readonly: true))
+      registry.register(CrashingTool.new(readonly: false))
+      executor = Tools::Executor.new(registry, channels)
+      readonly = executor.run("crash.readonly", JSON.parse(%({})), ctx_for(store))
+      readonly.code.should eq("tool_crashed")
+      readonly.category.should be_nil
+      readonly.error.to_s.should contain("boom")
+      effectful = executor.run("crash.effectful", JSON.parse(%({})), ctx_for(store))
+      effectful.code.should eq("tool_crashed")
+      effectful.category.should eq(Tools::ErrorCategory::OutcomeUnknown)
+      store.close
+    end
+
+    it "适配器失败透传保持未分类：渠道侧效应状态工具层不可判定（M10-WP1 盘点口径）" do
+      store = fresh_store
+      adapter = CountingAdapter.new
+      adapter.fail_next = true
+      channels = Channels::Registry.new
+      channels.register(adapter)
+      executor = Tools::Executor.new(Tools.default_registry(channels), channels)
+      failed = executor.run("message.send",
+        JSON.parse(%({"channel": "email", "peer": "x@y.z", "content": "hi", "idempotency_key": "send:acc1:evt-f"})),
+        ctx_for(store))
+      failed.ok?.should be_false
+      failed.code.should be_nil
+      failed.category.should be_nil
+      store.close
+    end
+  end
+
+  # 崩溃分类测试用：按 readonly 声明只读/写面，run 必抛
+  class CrashingTool < Tools::Tool
+    def initialize(readonly : Bool)
+      side_effect = readonly ? Tools::SideEffect::ReadOnly : Tools::SideEffect::NetWrite
+      super("crash.#{readonly ? "readonly" : "effectful"}", "always crashes",
+        Tools::ReplaySemantics::Safe, Tools::Risk::Low, side_effect)
+    end
+
+    def run(args : JSON::Any, ctx : Tools::ToolContext) : Tools::ToolResult
+      raise "boom"
+    end
   end
 end

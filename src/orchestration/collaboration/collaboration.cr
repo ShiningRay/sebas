@@ -176,7 +176,7 @@ module Sebas
         def run(args : JSON::Any, ctx : ::Sebas::Tools::ToolContext) : ::Sebas::Tools::ToolResult
           to = args["agent"]?.try(&.as_s?)
           content = args["content"]?.try(&.as_s?)
-          return ::Sebas::Tools::ToolResult.error("agent/content are required") unless to && content
+          return ::Sebas::Tools::ToolResult.fail("agent/content are required", "invalid_args", ::Sebas::Tools::ErrorCategory::Permanent) unless to && content
           from = ctx.session_key.split(":")[1]? || "main"
           # expect_reply（#186）：缺省 false——单向通知不产生回声链
           expect_reply = args["expect_reply"]?.try(&.as_bool?) || false
@@ -189,12 +189,14 @@ module Sebas
             if message
               ::Sebas::Tools::ToolResult.success("queued #{message.delivery_id} hops=#{message.hops}")
             else
-              ::Sebas::Tools::ToolResult.error("unknown target agent '#{to}'")
+              ::Sebas::Tools::ToolResult.fail("unknown target agent '#{to}'", "unknown_agent", ::Sebas::Tools::ErrorCategory::Permanent)
             end
           rescue ex : LoopGuardExceeded
-            ::Sebas::Tools::ToolResult.error(ex.message || "loop guard") # 拒发（不投递）
+            ::Sebas::Tools::ToolResult.fail(ex.message || "loop guard", "loop_guard_exceeded", ::Sebas::Tools::ErrorCategory::Permanent) # 拒发（不投递）
           rescue ex : DeliveryRejected
-            ::Sebas::Tools::ToolResult.error("collaboration delivery rejected: #{ex.message}") # 无 ack 可重试
+            # admission 拒投=确定性拒绝（消息未入队）：permanent 而非 transient
+            # ——与未分类相比自动恢复资格不变（均无），口径由 §4 闭集承载
+            ::Sebas::Tools::ToolResult.fail("collaboration delivery rejected: #{ex.message}", "delivery_rejected", ::Sebas::Tools::ErrorCategory::Permanent)
           end
         end
       end

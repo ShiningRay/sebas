@@ -7,6 +7,21 @@ require "./web_search_tool"
 module Sebas
   module Tools
     module Web
+      # 既有稳定码 → 恢复分类映射（M10-WP1 §4）：只读抓取/检索的传输类失败
+      # 可安全重试 → transient；URL/内容/配置类确定性拒绝 → permanent。
+      # 未收录码返回 nil（不猜分类，无自动恢复资格）。
+      def self.category_for(code : String) : ErrorCategory?
+        case code
+        when "timeout", "transport_error", "resolve_failed", "tls_failed",
+             "provider_unavailable", "rate_limited"
+          ErrorCategory::Transient
+        when "invalid_argument", "invalid_url", "blocked_address", "blocked_redirect",
+             "host_blocked", "unsupported_content_type", "empty_extraction",
+             "provider_configuration_error"
+          ErrorCategory::Permanent
+        end
+      end
+
       # `web.fetch` 工具（M7.6-WP2 #482；契约 web-search-fetch.md §6.3）。
       #
       # 只读工具：GET 不改远端状态，可安全重跑（ReplaySemantics::Safe）。
@@ -25,15 +40,17 @@ module Sebas
 
         def run(args : JSON::Any, ctx : ToolContext) : ToolResult
           url = args["url"]?.try(&.as_s?)
-          return ToolResult.error("invalid_argument: url is required") if url.nil? || url.strip.empty?
+          return ToolResult.fail("invalid_argument: url is required", "invalid_argument", ErrorCategory::Permanent) if url.nil? || url.strip.empty?
 
           max_chars = read_max_chars(args)
           result = @fetcher.fetch(url, max_chars)
           ToolResult.success(render(url, result), digest(result))
         rescue ex : FetchError
-          ToolResult.error("#{ex.code}: #{ex.message}")
+          ToolResult.fail("#{ex.code}: #{ex.message}", ex.code, Web.category_for(ex.code))
         rescue ex : GuardError
-          ToolResult.error("#{ex.reason}: #{ex.message}")
+          # GuardError.reason 为守卫短码（transport_guard.cr §12 契约），fetcher
+          # 层会经 normalize_guard_code 归一并分类；此处直抛时同表映射
+          ToolResult.fail("#{ex.reason}: #{ex.message}", ex.reason, Web.category_for(ex.reason))
         end
 
         # `max_chars` 必须是正整数：`as_i?` 对 1.5 返回 nil，正好触发
