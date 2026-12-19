@@ -122,7 +122,7 @@ disable / rotate-credential`，以及 `sebas accounts create --qr` 的入口收�
     `JSON.parse` 未转 400）；③ 同账号两凭据轮换同值时 supervisor 自引用 duplicate park
     （`duplicates=email/qa2`），语义归裁决。
   - 门禁：`crystal spec` 2375/0（seed 77093）、format、ameba、check_docs FAIL 0、Windows release 通过；
-    三平台以 CI 为准。证据段与 #144 对账见 [m8-gate.md](../../review/m8-gate.md) M8.8 节。
+    三平台以 CI 为准。证据段与 #144 对账见 [m8-gate-m88.md](../../review/m8-gate-m88.md)。
 
 ## 4. 依赖 DAG、开工闸与发版前置
 
