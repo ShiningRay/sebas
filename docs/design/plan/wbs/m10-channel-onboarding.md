@@ -42,7 +42,7 @@ Node/Python sidecar、第二套账号写机制。
 | 前置 | 就绪时点 | 说明 |
 |---|---|---|
 | #817 扫码 onboarding、#692 账号写命令 | 已交付 | 复用 `Provider` / `Flow` / `Landing` 与 `accounts create --qr`，不建跨期 blocked_by |
-| M9 · v0.7.0 主线 | M10 成为 active 主线前 | 排期顺序，不新增跨期代码依赖 |
+| M9 主线（已随 v0.6.0 收尾） | M10 成为 active 主线前 | 排期顺序，不新增跨期代码依赖 |
 | E.1-16 微信 iLink 真机资格 | WP3 / WP4 / WP9 真机段前 | 用户侧：可扫码的个人微信与 iLink Bot 身份；`need_verifycode`、redirect、`context_token` 行为未实测 |
 | E.1-17 QQ 测试机器人 | WP5 / WP9 真机段前 | 用户侧：AppID/AppSecret、C2C 与群聊 @ 权限；token 主机以测试 Bot 实测后固定白名单 |
 | E.1-18 Telegram manager bot | WP7 / WP9 真机段前 | 用户侧：BotFather 建 manager 并开 Bot Management Mode；需科学上网环境（同 E.1-14） |

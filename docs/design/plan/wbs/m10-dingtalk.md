@@ -43,7 +43,7 @@ Maintainer 2026-12-19 指令「通过，排 M10」；Q1–Q10 取提案正文所
 | #876（M10.2-WP2） | WP2 开工前 | 来源 account_id 传递、热更新启停、`ReloadFailed` 回执、ingress 兜底 |
 | #878（M10.2-WP4） | WP3 开工前 | `ChannelAdapter#send_with_context` 与加密 inbox 取回复上下文 |
 | #817 扫码 onboarding、#692 账号写命令 | 已交付 | 复用状态机、Landing 与绑定写命令，不建跨期 blocked_by |
-| M9 · v0.7.0 主线 | M10 成为 active 主线前 | 排期顺序，不新增跨期代码依赖 |
+| M9 主线（已随 v0.6.0 收尾） | M10 成为 active 主线前 | 排期顺序，不新增跨期代码依赖 |
 | E.1-19 钉钉真机条件 | WP1 / WP6 真机段前 | 用户侧：钉钉组织内可扫码创建机器人的账号；扫码页品牌与创建物权限均未实测 |
 
 ## 3. 工作包

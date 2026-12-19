@@ -95,6 +95,7 @@
 | [m8-gate.md](review/m8-gate.md) | 323 | M8 门禁证据主文件（M8.0–M8.6；M8.7/M8.8 拆分文件见下两行） |
 | [m8-gate-m87.md](review/m8-gate-m87.md) | 91 | M8.7 扫码 onboarding 验收（#820–#825） |
 | [m8-gate-m88.md](review/m8-gate-m88.md) | 83 | M8.8 账号写命令族验收（#845–#850） |
+| [m9-gate.md](review/m9-gate.md) | 188 | M9 门禁证据（M9.1–M9.7，随 v0.6.0 交付；F1–F8 已知缺口） |
 | [plugin-evolution.md](review/plugin-evolution.md) | 193 | 插件层演进评估 |
 | [development-plan-verification.md](review/development-plan-verification.md) | 140 | 开发计划核验 |
 | [acceptance.md](review/acceptance.md) | 128 | 首轮验收报告 |

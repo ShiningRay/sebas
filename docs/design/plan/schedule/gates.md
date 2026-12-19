@@ -87,6 +87,16 @@ QQ 只做「网页创建 + 绑定已有 Bot」，`UNLICENSED` connector 不复�
 任一「templates.list 列出实例」「克隆产物混入治理字段」「api_key 进配置」复现判 No-Go。
 M10.5-WP5 未过，不得打 v0.8.0 tag；证据并入 `m10-gate.md`。
 
+**M9 期门禁口径与发版口径（2026-12-19 追加）**：期级门禁沿用 B.3 五项 + 标准四条 + docs-check + verify；
+M9.0-WP1（#675）为纯文档包，M9.2 契约随 #693 裁决定稿（无独立设计卡），均以评审通过替代命令门禁。
+特有条目：M9.1 浏览器端到端五探针（`tools/web_console_*probe.mjs`）；M9.6 不变量（归属会话由 `Engine#ctx_session_for` 单点派生且覆盖
+cron / webhook / event / account 四触发路径、不写 `agent` 时行为不变、未知 agent 装载拒绝、webhook hook 会话键五段、工具面按 `tools.allow` 裁剪不扩权）。
+硬约束（口径取自 milestone 描述与各子期 WBS）：Web 与 IPC/HTTP 共用业务语义，不绕过 gateway 直连 SQLite，不复制 admission、审批或配置写路径；
+workflow 以 `data_dir/workflows/*.yaml` 为唯一事实源，写命令产出与手写 YAML 同形。上述约束任一被绕过即 No-Go。
+发版口径：M9 七个子期成果已随 v0.6.0 发布（CHANGELOG `[0.6.0]`），不另发 v0.7.0（Maintainer 2026-12-19 裁决）；
+M9.2 落地后的八处缺口 F1–F8 归 M10.4 修复（登记 [15-risks.md](../../spec/15-risks.md) §15.1 第 23 条），不回溯改判 M9。
+证据归 `m9-gate.md`。
+
 **M11 开工闸与发版前置（2026-12-19 追加）**：#927（WP1）→ #928（WP2）；#927（WP1）→ #929（WP3）；#927（WP1）→ #930（WP4）；
 {#929, #930} → #931（WP5）；{#928, #929} → #932（WP6）；{#931, #932} → #933（WP7）。
 所有前置均为原生 blocked_by；M11 的 order 为 `[11, 0, n]`，排在 M10 之后，不提前开工。
