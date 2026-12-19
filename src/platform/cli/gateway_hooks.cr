@@ -55,6 +55,7 @@ module Sebas
         private def wire_workflows_list : Nil
           @ipc.commands.workflow_ids_getter = -> { @engine.workflows.keys }
           wire_runs_view
+          wire_recoveries_view
           wire_workflow_writer
           wire_run_cancel
           wire_run_replay
@@ -161,6 +162,14 @@ module Sebas
           view = ::Sebas::Orchestration::RunsView.new(@store, Orchestration::Ledger.new(@store))
           @ipc.runs_view = view
           @http.runs_view = view
+        end
+
+        # recoveries 只读投影装配（M10-WP2 #830）：IPC/HTTP 共用同一实例，
+        # runs_view 同款双入口。
+        private def wire_recoveries_view : Nil
+          view = ::Sebas::Orchestration::RecoveriesView.new(@store)
+          @ipc.recoveries_view = view
+          @http.recoveries_view = view
         end
 
         # runs.replay 装配（M9.2-WP4 #711）：语义在 RunReplayWriter（前置校验 +

@@ -13,7 +13,12 @@ def projection_v16_database(name : String) : String
   Dir.mkdir_p(PROJECTION_V17_DIR)
   path = PROJECTION_V17_DIR / "#{name}.db"
   db = DB.open("sqlite3:#{path}")
-  (::Sebas::Platform::Store::PROJECTION_SCHEMA_V15 + ::Sebas::Platform::Store::PROJECTION_SCHEMA_V16).each do |sql|
+  # 真实 v16 老库走过全量迁移链，occurrences（v3）已存在——合成库须补齐 wake
+  # 两表，否则后续版本（如 M10-WP2 的 v19 重建 occurrences）在 Store 打开时
+  # 找不到表。只建到 v16 形态，v17+ 仍由迁移器按 user_version 前推。
+  (::Sebas::Platform::Store::WAKE_SCHEMA_V3 +
+    ::Sebas::Platform::Store::PROJECTION_SCHEMA_V15 +
+    ::Sebas::Platform::Store::PROJECTION_SCHEMA_V16).each do |sql|
     db.exec(sql)
   end
   db.exec(
