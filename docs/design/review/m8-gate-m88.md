@@ -26,7 +26,7 @@
 | 验收项 | 判定 | 证据 |
 | --- | --- | --- |
 | 认证 fail-closed | 通过 | 无 token 的 `accounts.list` → 401（读命令也要求 token，2026-12-16 收紧口径） |
-| 七命令双传输同形 | **部分通过**（受登记位①阻塞） | list/status/enable/disable/delete/update/rotate：HTTP JSON 回执与 CLI 表格/`ok` 回执语义一致，HTTP 全 JSON 断言过；**create/rotate 经 IPC/CLI 全 400 `unknown fields: type, id`（帧控制字段泄漏，登记位①）——写命令双传输同形不成立**，修复卡落地并重跑 IPC 对照后方可转通过 |
+| 七命令双传输同形 | 通过（登记位①已修，#896） | list/status/enable/disable/delete/update/rotate：HTTP JSON 回执与 CLI 表格/`ok` 回执语义一致，HTTP 全 JSON 断言过；create/update/rotate 经 IPC/CLI 在帧字段泄漏修复后重跑通过（2026-12-19，macOS 本机真实 gateway，HTTP 28790 + IPC 28791 + CLI 三面：`create email/qa-ipc platform=imap`、`update email/qa-ipc receive=imap-idle`、`rotate email/qa password --source file:` 均 ok exit 0；修复前同环境复现 400 `unknown fields: type, id`）。信封键口径回写 `09-admin-protocol.md` §9.2（#896） |
 | create + Q4 | 通过 | `create email/qa2`、`create lark/qa`、`create lark/qa2`（HTTP，平铺字段）→ `applied:true` + `health=missing`、不启动适配器、`allow_missing_credentials:true` 落盘；凭据/引用载荷 400 拒收 |
 | status 零副作用 | 通过 | 同账号连续两次快照逐字节一致；`missing`/`disabled`/`parked`（重复凭据 park）为独立状态不伪装 |
 | rotate source-only 三源 | 通过 | file（email/qa2 user+password、lark/qa app_id）、env（lark/qa app_secret）、stdin（email/qa2 user，IPC `stdin_value` 可信通道）全 `rotated`；存量明文 `email/qa` rotate → `migrated:true`、配置整组换 `keyring:` 引用（明文消失） |
@@ -41,12 +41,13 @@
 
 ### 登记位（超出本卡范围，按非目标不改 `src/`）
 
-- **IPC 帧控制字段泄漏进写命令 params（缺陷，须另开卡修）**：IPC 客户端把载荷平铺进帧顶层（`{type, id, channel, ...}`，
+- **IPC 帧控制字段泄漏进写命令 params（缺陷，已修，#896）**：IPC 客户端把载荷平铺进帧顶层（`{type, id, channel, ...}`，
   `src/admin/tui/client.cr` `request`），服务端 `service_response(frame)` 把整帧 `frame.data` 作为 params 传服务层——
   带闭集校验的写命令经 **IPC/CLI** 全部 400 `unknown fields: type, id`（HTTP 路径无帧字段不受影响；enable/disable/delete/
-  status/list 无闭集校验故 IPC 可用）。位置：`src/admin/ipc/server.cr` `service_response`（params 应剥 `type/id`）与
-  `src/admin/tui/client.cr`（载荷入 `data` 键）。代价：七命令的 CLI/IPC 写面当前不可用（HTTP 面完好），双传输同形在写命令上不成立。
-  建议：服务端剥帧控制字段后透传，补 IPC 层写命令回归 spec。**本卡 E2E 的 create/rotate 双传输对照以 HTTP 为准，CLI/IPC
+  status/list 无闭集校验故 IPC 可用）。修复：`accounts_pipeline.cr` 闭集 unknown 校验豁免帧信封键 `type`/`id`
+  （信封键不属于业务参数；`approvals.approve|deny` 的审批 id 与帧 id 同字段是 §9.2 既有约定，不能剥 `id`），
+  信封键口径回写 `09-admin-protocol.md` §9.2；回归 spec `accounts_service_spec` IPC 平铺帧三命令例；
+  真实 gateway IPC 对照补跑通过（见「七命令双传输同形」行）。**本卡 E2E 的 create/rotate 双传输对照以 HTTP 为准，CLI/IPC
   侧证据为该 400 复现记录**（evidence-850/e2e-run.log STEP S03/S05）。
 - **HTTP 非法 JSON body → 裸 500**：`src/admin/http/server.cr` `command_params` 的 `JSON.parse` 未转 typed 错误——
   body 非法 JSON 时客户端收 Crystal 默认 500 页且无访问日志（本卡复现：闭集缺陷排除后以格式错误 body 复现，DEBUG 断言
@@ -68,9 +69,10 @@
 ### #144 发版前置对账（M8.8-WP5 交付物）
 
 `#144`（M8.2-WP2 发版准备）依赖链中的期级前置证据位置：M8.3-WP9（§M8.3-WP9）、M8.4-WP4（§M8.4-WP4）、
-M8.6-WP5（§M8.6-WP5）、M8.7-WP5（[m8-gate-m87.md](m8-gate-m87.md)）、M8.8-WP5（本节）。**未决项**：期级门禁
-「M8.8 七命令双传输同形」按上表为**部分通过**——IPC 写面受登记位①缺陷阻塞，修复卡（剥帧字段 + IPC 写命令
-回归 spec）落地并重跑 create/rotate IPC 对照后方可判通过；在此之前 v0.6.0 发版前置的 M8.8 项按**未闭合**对账。
+M8.6-WP5（§M8.6-WP5）、M8.7-WP5（[m8-gate-m87.md](m8-gate-m87.md)）、M8.8-WP5（本节）。~~**未决项**~~
+**已闭合**（2026-12-19，#896）：期级门禁「M8.8 七命令双传输同形」原为部分通过——IPC 写面受登记位①缺陷阻塞；
+修复卡（信封键豁免 + IPC 写命令回归 spec）落地并重跑 create/update/rotate IPC 对照通过后判**通过**，
+v0.6.0 发版前置的 M8.8 项按**已闭合**对账。
 其余（CHANGELOG 转正、release notes 注明）归发版 PR（期级条目 11，见 m8-gate.md「期级条件与 v0.6.0 判定」表）。
 
 ### 未实测（诚实记录）
@@ -78,6 +80,8 @@ M8.6-WP5（§M8.6-WP5）、M8.7-WP5（[m8-gate-m87.md](m8-gate-m87.md)）、M8.8
 1. `accounts create --qr` 的真机扫码链路已在 M8.7-WP5 真机补测覆盖（同一 Landing 写路径）；本卡 E2E 以
    脚本化 Provider 注入（`AccountsQr.run` 注入缝）验证 CLI 编排 Accepted/Unverified/Duplicate/Rejected/Failed
    五态与零落盘失败路径——与 `accounts_qr_spec` 同缝，不再重复真机扫码。
-2. IPC 写命令面（create/rotate）受登记位①缺陷阻塞，修复卡落地后需补 IPC 侧双传输对照（HTTP 侧证据已齐）。
+2. ~~IPC 写命令面（create/rotate）受登记位①缺陷阻塞~~ **已补**（2026-12-19，#896）：修复落地后在 macOS 本机
+   真实 gateway 重跑 create/update/rotate IPC 对照（见「七命令双传输同形」行），修复前同环境 400 复现记录
+   仍见 evidence-850/e2e-run.log STEP S03/S05。
 3. 三平台（ubuntu/macos）以 PR CI 为准；本节 E2E 证据产自 Windows 11 本机。
 

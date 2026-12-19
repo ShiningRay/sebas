@@ -1,5 +1,6 @@
 require "spec"
 require "file_utils"
+require "http/client"
 require "../../src/sebas"
 
 # 账号命令服务（M8.8-WP1 #846 / M8.8-WP3 #848，契约 accounts-admin-write.md §4–§6）：
@@ -462,6 +463,80 @@ module Sebas
       probe_payload2 = env[:service].probe.payload || raise "probe has no payload"
       rows2 = probe_payload2["accounts"].raw.as(Array(JSON::Any))
       rows2.find { |row| row["account_id"].as_s == "mail-main" }.try(&.["error"].as_s).should eq("disabled")
+    end
+  end
+
+  # IPC 帧信封键豁免（#896 回归）：TUI/CLI 的 client.request 把载荷平铺进
+  # {type, id, ...} 帧顶层，服务端 service_response 把整帧 data 当 params——
+  # 闭集校验曾把信封键当业务未知字段，create/update 经 IPC/CLI 全部误拒
+  # unknown fields: type, id（M8.8-WP5 #850 E2E 发现）。HTTP 直连不带信封键。
+  describe "IPC 帧信封键 (#896)" do
+    it "create/update/rotate 经 IPC 平铺帧成功；HTTP 同 service 行为不变" do
+      env = accounts_service_env("ipc-envelope", vault: ServiceFakeVault.new)
+      dir = Path[Dir.tempdir, "sebas-accounts-ipc", Random::Secure.hex(4)]
+      FileUtils.rm_rf(dir)
+      Dir.mkdir_p(dir)
+      store = ::Sebas::Platform::Store::Store.new(dir / "sebas.db")
+      ipc = ::Sebas::Admin::IPC::Server.new(store, dir, port: 0, token: "tok-ipc") { {} of String => JSON::Any }
+      ipc.commands.accounts_service = env[:service]
+      http = ::Sebas::Admin::HTTP::Server.new(env[:registry], ::Sebas::Admin::IPC::EventTap.new,
+        "127.0.0.1", 0, "token", "tok-ipc") { {} of String => JSON::Any }
+      http.commands = ipc.commands
+      ipc.listen
+      http.listen
+      secret_file = dir / "secret.txt"
+      File.write(secret_file, "rotated-pass")
+      begin
+        client = ::Sebas::Admin::TUI::Client.new(ipc.discovery_path)
+        client.handshake.should_not be_nil
+
+        reply = client.request("accounts.create", {
+          "channel"    => JSON::Any.new("email"),
+          "account_id" => JSON::Any.new("mail-ipc"),
+          "platform"   => JSON::Any.new("imap"),
+        } of String => JSON::Any)
+        reply.try(&.["ok"]?).try(&.as_bool?).should be_true,
+          "create 经 IPC 平铺帧应成功（信封键豁免）：#{reply.try(&.["error"]?)}"
+
+        reply = client.request("accounts.update", {
+          "channel"    => JSON::Any.new("email"),
+          "account_id" => JSON::Any.new("mail-ipc"),
+          "receive"    => JSON::Any.new("imap-idle"),
+        } of String => JSON::Any)
+        reply.try(&.["ok"]?).try(&.as_bool?).should be_true,
+          "update 经 IPC 平铺帧应成功（信封键豁免）：#{reply.try(&.["error"]?)}"
+
+        reply = client.request("accounts.rotate-credential", {
+          "channel"    => JSON::Any.new("email"),
+          "account_id" => JSON::Any.new("mail-main"),
+          "name"       => JSON::Any.new("password"),
+          "source"     => JSON.parse(%({"kind":"file","path":#{secret_file.to_json}})),
+        } of String => JSON::Any)
+        reply.try(&.["ok"]?).try(&.as_bool?).should be_true,
+          "rotate 经 IPC 平铺帧应成功：#{reply.try(&.["error"]?)}"
+
+        client.close
+
+        # 信封键不属于业务参数：闭集放行后也不产生落盘副作用
+        # （account_node / apply_patch 只读白名单键）。
+        File.read(env[:path]).should_not contain("type:")
+        service_rows(env[:service]).find { |row| row["account_id"].as_s == "mail-ipc" }
+          .try(&.["health"].as_s).should eq("missing")
+
+        # HTTP 同一 service：不带信封键的常规载荷行为不变（同形对照）。
+        headers = HTTP::Headers{"Content-Type" => "application/json", "Authorization" => "Bearer tok-ipc"}
+        response = HTTP::Client.post(
+          "http://127.0.0.1:#{http.port}/api/v1/accounts.create",
+          headers: headers,
+          body: %({"channel":"email","account_id":"mail-http","platform":"imap"}))
+        response.status_code.should eq(200)
+        JSON.parse(response.body)["applied"].as_bool.should be_true
+      ensure
+        http.close
+        ipc.close
+        store.close
+        FileUtils.rm_rf(dir)
+      end
     end
   end
 end
