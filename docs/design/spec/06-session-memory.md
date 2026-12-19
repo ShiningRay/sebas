@@ -11,8 +11,9 @@
 - **SQLite 主存储 + JSONL 转录双写**：SQLite（WAL）存平台权威状态（会话消息、任务、事件账本、审批）；JSONL 按会话键分文件作**人可读转录归档**（保留 autobot A4 的运维友好性：文件即会话、0o600 权限、可 grep）。
 - **消息来源元数据**（渠道 / 账号 / 会话形态 / 作者 / 标题）：Agent 此前只看到裸正文，无从得知消息经哪个渠道、哪个账号、谁发来。
   - **两层来源**：`Bus::InboundMessage.source` 是适配器在入站处选填的补充事实 `SourceContext`（会话形态 `chat_type`、作者 `sender`、标题 `subject`，尾置默认 nil）；完整来源 `MessageSource` = channel / account / peer 三元组 + 补充事实，落 `transcripts.source` 列（迁移 v20，JSON 文本）。
-  - **全程保真**：调度批次与重放按整记录 `from_json` 反序列化（逐字段手取会丢后来追加的尾置字段）；存量外部渠道会话的 user 行在 v20 首次应用时按五段键回填三元组，内部渠道（协作 / 分身 / 子任务 / hook）会话不回填。
-  - **正文不改写**：构造 provider 消息时由 `Agents::TranscriptMessages` 渲染首行来源标记 `[source channel=… account=… peer=… chat=… sender=… subject=… time=…]`——单行、空值不出现、私聊作者与 peer 相同不重复。
+  - **全程保真**：调度批次与重放按整记录 `from_json` 反序列化（逐字段手取会丢后来追加的尾置字段）。
+  - **存量回填可重入**：外部渠道会话的 user 行按五段键回填三元组，内部渠道（协作 / 分身 / 子任务 / hook）会话不回填；完成标记与回填同事务落 memo——版本已记而回填未完成时每次启动重试，失败只告警不阻断启动。
+  - **正文不改写**：构造 provider 消息时由 `Agents::TranscriptMessages` 渲染首行来源标记 `[source channel=… account=… peer=… chat=… sender=… subject=… time=…]`——单行、空值不出现、私聊作者与 peer 相同不重复；值做定界符百分号编码，外部字段伪造不出标记边界。
   - **同一映射**：主 turn 历史与 fork 快照共用 `Agents::TranscriptMessages`（快照的 tool 行同样转 user，此前各写一份且口径不一）；`session.read` / `session.topic_read` 行首附同一标记。
   - **读出口**：`sessions.read` 条目、`transcript.appended` 事件与归档文件带出 `source`（[§9](09-admin-protocol.md)）。
 - **working-set 内存模型**（Pi §2/§6）：只驻留活跃会话（活跃 transcript + live task + inbox），其余落盘；会话内存上界锚定「模型上下文窗口 + 固定余量」而非消息条数——支撑「数年消息史」。

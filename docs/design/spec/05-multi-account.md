@@ -287,7 +287,8 @@ YAML 必须自己过 `Loader.load`。
 - **来源上下文**（来源元数据）：`Bus::InboundMessage` 再尾置 `source : SourceContext?`
   （`chat_type` 会话形态 / `sender` 作者 / `subject` 标题，全可选），适配器按可得信息选填、
   未知留空不猜；落转录与渲染口径见 [§6.1](06-session-memory.md)。
-  - 飞书取 `message.chat_type`（作者即 peer）；Slack 带作者 `user`，会话形态按频道 ID 前缀判
+  - 飞书取 `message.chat_type` 并带作者（会话键当前取 sender open_id，作者即 peer，标记里不重复
+    出现）；Slack 带作者 `user`，会话形态按频道 ID 前缀判
     （D 一对一 / C 频道 / G 多人）。
   - Telegram 取 `chat.type`（private→p2p、supergroup→group）与 `from.id`；企微 aibot 按
     `chatid` 有无判群聊 / 单聊并带 `userid`；email 取主题。

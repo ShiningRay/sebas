@@ -108,6 +108,7 @@ module Sebas
             source: Bus::MessageSource.new("lark", "work", "ou_1", "group"))
 
           store.backfill_transcript_sources.should eq(2)
+          store.memo_get(TRANSCRIPT_SOURCE_BACKFILL_MEMO).should eq("done") # 完成标记与回填同事务提交
           rows = store.transcripts("agent:main:work:lark:ou_1")
           rows[0].source.should eq(Bus::MessageSource.new("lark", "work", "ou_1")) # 回填只有三元组
           rows[1].source.should be_nil                                             # agent 行不回填
@@ -134,6 +135,7 @@ module Sebas
             Bus::MessageSource.new("telegram", "work", "-100"))
           store.transcripts("agent:b:internal:collaboration:main")[0].source.should be_nil
           store.transcripts("not-a-session-key")[0].source.should be_nil
+          store.memo_get(TRANSCRIPT_SOURCE_BACKFILL_MEMO).should eq("done")
           # 升级后的新行照常带来源写入
           store.append_transcript("agent:main:work:lark:ou_1", "user", "new",
             source: Bus::MessageSource.new("lark", "work", "ou_1", "p2p"))
@@ -142,6 +144,47 @@ module Sebas
           reopened = Store.new(path)
           reopened.backfill_transcript_sources.should eq(0)
           reopened.close
+        end
+
+        it "完成标记缺失即重试：版本已记到 v20 但回填未完成的库，下次打开补做；完成后不再重跑" do
+          path = legacy_v19_database("interrupted")
+          # 模拟「迁移已提交、回填未做」：绕过 Store 直接把迁移链跑到最新
+          DB.open("sqlite3:#{path}") do |db|
+            SchemaMigrator.migrate(db)
+          end
+          store = Store.new(path)
+          store.transcripts("agent:main:work:lark:ou_1")[0].source.should eq(
+            Bus::MessageSource.new("lark", "work", "ou_1"))
+          store.memo_get(TRANSCRIPT_SOURCE_BACKFILL_MEMO).should eq("done")
+          # 完成后不再重跑：之后写入的无来源行（内部路径 / 直接写入）不会被回填
+          store.append_transcript("agent:main:work:lark:ou_1", "user", "written later")
+          store.close
+
+          reopened = Store.new(path)
+          reopened.transcripts("agent:main:work:lark:ou_1").last.source.should be_nil
+          reopened.backfill_transcript_sources_if_due(20).should be_nil
+          reopened.close
+        end
+
+        it "回填失败不阻断、不落完成标记：下次重试；版本未到不执行" do
+          store = transcript_source_store("retry")
+          # 新库打开时回填已跑完并落了标记；删掉标记 = 「版本已记、回填未完成」的残留态
+          store.db.exec("DELETE FROM memos WHERE key = ?", TRANSCRIPT_SOURCE_BACKFILL_MEMO)
+          store.append_transcript("agent:main:work:lark:ou_1", "user", "legacy row")
+          store.backfill_transcript_sources_if_due(19).should be_nil # 版本闸：未到 v20 不执行
+          store.memo_get(TRANSCRIPT_SOURCE_BACKFILL_MEMO).should be_nil
+
+          store.db.exec("PRAGMA query_only = ON") # 让回填的写入立即失败
+          store.backfill_transcript_sources_if_due(20).should be_nil
+          store.memo_get(TRANSCRIPT_SOURCE_BACKFILL_MEMO).should be_nil # 标记与回填同事务，一并回滚
+          store.transcripts("agent:main:work:lark:ou_1")[0].source.should be_nil
+
+          store.db.exec("PRAGMA query_only = OFF")
+          store.backfill_transcript_sources_if_due(20).should eq(1) # 下次重试成功
+          store.transcripts("agent:main:work:lark:ou_1")[0].source.should eq(
+            Bus::MessageSource.new("lark", "work", "ou_1"))
+          store.memo_get(TRANSCRIPT_SOURCE_BACKFILL_MEMO).should eq("done")
+          store.close
         end
       end
     end

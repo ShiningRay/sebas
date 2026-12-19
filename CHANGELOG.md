@@ -10,9 +10,10 @@
 - **消息来源元数据进 LLM 消息**：Agent 此前只看到裸正文，无从得知消息经哪个渠道、哪个账号、
   谁发来。`Bus::InboundMessage` 尾置 `source`（适配器选填的 `SourceContext`：会话形态 /
   作者 / 标题），落转录时与 channel / account / peer 合成 `MessageSource` 写入
-  `transcripts.source`（schema v20；存量外部渠道会话的 user 行按五段键回填三元组）；
+  `transcripts.source`（schema v20；存量外部渠道会话的 user 行按五段键回填三元组，回填带完成标记、
+  失败留待下次启动重试）；
   正文列不改写，构造 provider 消息时渲染首行来源标记 `[source channel=… account=… peer=…
-  chat=… sender=… subject=… time=…]`，主 turn 历史与 fork 快照收敛到同一映射
+  chat=… sender=… subject=… time=…]`（值做定界符百分号编码），主 turn 历史与 fork 快照收敛到同一映射
   `Agents::TranscriptMessages`（快照 tool 行同样转 user）；`session.read` / `session.topic_read`
   行首附标记，`sessions.read`、`transcript.appended` 事件与归档文件带出 `source`。调度批次与
   重放改按整记录 `from_json` 反序列化，`team_id` / `ts` / `source` 等尾置字段不再被逐字段

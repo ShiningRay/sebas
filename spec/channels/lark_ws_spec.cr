@@ -174,7 +174,7 @@ module Sebas
       bus.receive?(500.milliseconds).should be_nil
     end
 
-    it "入站事件带来源上下文：message.chat_type 原值带出（群聊 / 单聊），作者即 peer 不另填" do
+    it "入站事件带来源上下文：message.chat_type 原值带出（群聊 / 单聊），作者显式带出" do
       dir = File.join(Dir.tempdir, "lark-ws-source-") + Random::Secure.hex(4)
       store = Platform::Store::Store.new(File.join(dir, "sebas.db"))
       bus = Platform::Bus::Bus.new
@@ -183,7 +183,7 @@ module Sebas
       adapter.handle_frame(Channels::Lark::Pbbp2.decode(lark_event("ev-g", "hello group", chat_type: "group")))
       grouped = bus.receive?(2.seconds).as(Platform::Bus::InboundMessage)
       grouped.source.try(&.chat_type).should eq("group")
-      grouped.source.try(&.sender).should be_nil # 作者即 peer
+      grouped.source.try(&.sender).should eq("ou-1") # 会话键当前取 sender open_id：作者即 peer
       grouped.source.try(&.subject).should be_nil
 
       adapter.handle_frame(Channels::Lark::Pbbp2.decode(lark_event("ev-p", "hello dm", chat_type: "p2p")))
@@ -192,7 +192,7 @@ module Sebas
       # 事件未带 chat_type：上下文在，字段留空（不猜）
       adapter.handle_frame(Channels::Lark::Pbbp2.decode(lark_event("ev-n", "hello")))
       plain = bus.receive?(2.seconds).as(Platform::Bus::InboundMessage)
-      plain.source.should eq(Platform::Bus::SourceContext.new)
+      plain.source.should eq(Platform::Bus::SourceContext.new(sender: "ou-1"))
       store.close
     end
 

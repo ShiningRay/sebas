@@ -37,8 +37,13 @@ module Sebas
         subject : String? = nil do
         include ::JSON::Serializable
 
-        # 来源标记里单个值的字符上限：主题 / 标识异常长时截断，标记不撑爆上下文
+        # 来源标记里单个值的字符上限（编码前计）：主题 / 标识异常长时截断，标记
+        # 不撑爆上下文
         TAG_VALUE_MAX = 120
+
+        # 未加引号的值（key=value）额外编码的字符：空格是字段分隔，引号与反斜杠是
+        # 主题引号语法的转义符，等号是键值分隔
+        UNQUOTED_ESCAPE = {" " => "%20", '"' => "%22", "\\" => "%5C", "=" => "%3D"}
 
         # 内部渠道的账号段：协作、分身、子任务（internal）与 hook（hooks）会话不是
         # 外部消息来源
@@ -61,12 +66,13 @@ module Sebas
           new(parts[3], parts[2], parts[4])
         end
 
-        # 值归一：控制符、换行与双向覆盖符压成单空格后折叠——标记恒为单行，
-        # 正文无法借多行值伪造标记行；超长截断。
+        # 值归一：控制符、换行与双向覆盖符压成单空格后折叠——标记恒为单行，正文
+        # 无法借多行值伪造标记行；超长截断；最后把 `[` `]` 与裸 `%` 百分号编码——
+        # 值里不出现标记边界，外部字段（邮件主题、地址、平台 ID）伪造不出第二个边界。
         def self.clean(value : String) : String
           text = value.gsub(/[\s\p{Cc}\p{Zl}\p{Zp}\x{202A}-\x{202E}\x{2066}-\x{2069}]+/, " ").strip
-          return text if text.size <= TAG_VALUE_MAX
-          text[0, TAG_VALUE_MAX] + "…"
+          text = text[0, TAG_VALUE_MAX] + "…" if text.size > TAG_VALUE_MAX
+          text.gsub('%', "%25").gsub('[', "%5B").gsub(']', "%5D")
         end
 
         # LLM 消息首行的来源标记：`[source channel=… account=… peer=… …]`。
@@ -75,20 +81,26 @@ module Sebas
         def tag(time : String? = nil) : String
           String.build do |io|
             io << "[source"
-            io << " channel=" << MessageSource.clean(channel)
-            io << " account=" << MessageSource.clean(account)
-            io << " peer=" << MessageSource.clean(peer)
+            io << " channel=" << unquoted(channel)
+            io << " account=" << unquoted(account)
+            io << " peer=" << unquoted(peer)
             field(io, "chat", chat_type)
             field(io, "sender", sender == peer ? nil : sender)
-            field(io, "subject", subject.try { |text| MessageSource.clean(text).inspect })
+            subject.try { |text| io << " subject=" << MessageSource.clean(text).inspect }
             field(io, "time", time)
             io << ']'
           end
         end
 
+        # 未加引号的值：clean 之后再编码空格 / 引号 / 反斜杠 / 等号——值内不出现
+        # 任何字段或标记定界符
+        private def unquoted(value : String) : String
+          MessageSource.clean(value).gsub(/[\s"\\=]/) { |char| UNQUOTED_ESCAPE[char]? || char }
+        end
+
         private def field(io : String::Builder, key : String, value : String?) : Nil
           return if value.nil? || value.strip.empty?
-          io << ' ' << key << '=' << MessageSource.clean(value)
+          io << ' ' << key << '=' << unquoted(value)
         end
       end
     end

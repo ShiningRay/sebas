@@ -74,7 +74,7 @@ module Sebas
       event = event.as(::Sebas::Platform::Bus::InboundMessage)
       event.peer.should eq("ou_1")
       event.content.should eq("hello lark")
-      event.source.should eq(::Sebas::Platform::Bus::SourceContext.new) # 事件未带 chat_type
+      event.source.should eq(::Sebas::Platform::Bus::SourceContext.new(sender: "ou_1")) # 事件未带 chat_type，作者仍带出
 
       # 同 event_id 重推：200 但不二投
       result2 = adapter.handle_callback(lark_post(body, ENCRYPT_KEY))
@@ -91,6 +91,7 @@ module Sebas
       adapter.handle_callback(lark_post(body, ENCRYPT_KEY)).status.should eq(200)
       event = bus.receive?(2.seconds).as(::Sebas::Platform::Bus::InboundMessage)
       event.source.try(&.chat_type).should eq("group")
+      event.source.try(&.sender).should eq("ou_1") # 与 ws 同一字段口径
       store.close
       bus.close
     end

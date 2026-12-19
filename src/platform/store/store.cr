@@ -865,12 +865,8 @@ module Sebas
         # RecoveryCase 表）。SQLite 不能改 CHECK，整表重建（单事务，存量行
         # 原样拷贝）。恢复行隔离于 wake 调度器的口径见常量上方注释。
         Migration.new(19, OCCURRENCES_RECOVERY_SCHEMA_V19),
-        # v20（来源元数据）：transcripts 追加可空 source 列（Bus::MessageSource 的
-        # JSON 文本），承载转写行的渠道 / 账号 / peer 与会话形态、作者、标题。
-        # 正文列不改写，构造 provider 消息时才渲染成首行来源标记；存量行回填
-        # 由 Store#initialize 在 v20 首次应用时调用 backfill_transcript_sources
-        # 完成（按键解析，纯 SQL 难读难测，同 v14 口径）。DDL 见
-        # transcript_source_store.cr。
+        # v20（来源元数据）：transcripts 追加可空 source 列；DDL、存量回填（带完成
+        # 标记，失败留待下次启动重试）与读写在 transcript_source_store.cr。
         Migration.new(20, TRANSCRIPT_SOURCE_SCHEMA_V20),
       ]
 
@@ -927,11 +923,9 @@ module Sebas
               end
             end
           end
-          # v20 来源回填（来源元数据）：同 v14——只在本次真正前推到 20 时跑一次；
-          # 之后的行由写路径落来源，不再兜底扫描。回填须在日志块之外执行：
-          # Log.info 的块只在级别放行时才求值，放进去会在静默日志下被跳过。
-          if applied.includes?(20)
-            sourced = backfill_transcript_sources
+          # v20 来源回填（来源元数据）：完成标记未落即执行、失败留待下次启动重试。
+          # 先算后记——Log 块只在级别放行时才求值，副作用不得放进日志块。
+          if sourced = backfill_transcript_sources_if_due(SchemaMigrator.current_version(@db))
             Sebas::Log.info { "transcript source backfill (migration v20): rows=#{sourced}" }
           end
           Sebas::Log.info do
@@ -1354,17 +1348,6 @@ module Sebas
           content = result_set.read(String)
           created_at = result_set.read(String)
           TranscriptRow.new(id, session_key, role, content, created_at, read_source(result_set))
-        end
-
-        # source 列（JSON 文本）→ 完整来源；存量行为 NULL，内容损坏不炸读取——
-        # 按无来源处理并留 WARN。
-        private def read_source(result_set : ::DB::ResultSet) : Bus::MessageSource?
-          raw = result_set.read(String?)
-          return unless raw
-          Bus::MessageSource.from_json(raw)
-        rescue ex : ::JSON::ParseException | ::JSON::SerializableError
-          Sebas::Log.warn { "transcript source unparsable, treated as absent: #{ex.message}" }
-          nil
         end
 
         # 会话键含路径非法字符（":" 等），清洗并追加短哈希保证唯一（§3.3）

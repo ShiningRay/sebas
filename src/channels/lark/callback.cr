@@ -116,9 +116,9 @@ module Sebas
             account_id: @account.id,
             peer: peer,
             content: content,
-            # 来源上下文：单聊 / 群聊（与 ws 长连接同一字段口径）
+            # 来源上下文：单聊 / 群聊 + 作者（与 ws 长连接同一字段口径）
             source: ::Sebas::Platform::Bus::SourceContext.new(
-              chat_type: payload.dig?("event", "message", "chat_type").try(&.as_s?))
+              chat_type: payload.dig?("event", "message", "chat_type").try(&.as_s?), sender: peer)
           ))
           @health = "online"
         end
