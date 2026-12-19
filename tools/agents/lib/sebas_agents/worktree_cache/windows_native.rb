@@ -16,7 +16,7 @@ module SebasAgents
       extern "int RemoveDirectoryW(void*)"
 
       INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF
-      INVALID_HANDLE_VALUE = (1 << (8 * Fiddle::SIZEOF_POINTER)) - 1
+      INVALID_HANDLE_VALUE = (1 << (8 * [0].pack("J").bytesize)) - 1
       FILE_ATTRIBUTE_DIRECTORY = 0x10
       FILE_ATTRIBUTE_REPARSE_POINT = 0x400
       GENERIC_READ = 0x80000000
