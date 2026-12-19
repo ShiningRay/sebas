@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-19
+
 ### Added
 
 - **钉钉渠道提案定稿并排入 M10.3（#873）**：新增 `docs/design/proposals/dingtalk-channel-onboarding.md`
@@ -743,3 +745,4 @@ attempt 递增生成 `run:<workflow>:<event>:replay:<n>`，幂等键作用域取
 [0.3.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.3.0
 [0.4.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.4.0
 [0.5.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.5.0
+[0.6.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.6.0
