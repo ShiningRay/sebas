@@ -14,6 +14,20 @@
   `template` 为空串。同日 Q9 写放开：`avatar` 成为 `create` 可选参数与 `update` 补丁字段
   （emoji 单字素簇或绝对 http(s) URL，校验与 `agents.list` 同走 `Config::Avatar` 单点；
   update 空串 / null = 清除） (#942)
+- **安全动作自动恢复与 Attempt 接线（M10-WP3 #831）**：`RecoveryDispatcher` 把
+  WP2 裁决纯函数接成自动恢复闭环——Engine 失败路径在 memo/fail/ledger/task.end
+  全部落定后按 §8 顺序建/刷新恢复记录（transient+safe→retry_wait 带退避 due、
+  needs_user/outcome_unknown→waiting_user、预算耗尽→needs_attention，fail 与未
+  分类不落记录、行为与未接恢复一致）；到期扫描挂 TriggerManager cron 循环，
+  原子 claim 恰一执行者后按 Attempt 谱系回读对账：在途即 watch 轮询不双发、
+  done 收口（claimed→done 清 payload，审计留 ledger）、failed 重新裁决续期、
+  interrupted 转 waiting_user、用户中止或证据不足 fail-closed 转 needs_attention；
+  新 Attempt 复用 replay run id（确定性空闲号搜索，任务与孤儿意向逐号跳过）、
+  `replay_of`/`tasks.parent_id`、原 trigger scope 与幂等键；派发前置复核缺幂
+  等键 effectful 与 fork/join 编排原语（fork_id 随机）不自动重放；手工 replay
+  经同一原子 claim 互斥（在途/他者持有/waiting_user 拒绝，needs_attention 为
+  用户 retry 语义）；workflow 级 `recovery.enabled/max_attempts` 配置缺省 Q7=C
+  行为不变 (#831)
 - **Agent 模板语义提案定稿并排入 M10.5（#162）**：新增 `docs/design/proposals/agent-template-semantics.md`
   （accepted：模型 B 指定裁决——模板 = 角色卡同层、模板库独立根与治理字段、实例化统一 `agents.create`、
   覆盖集八项与账本审计、SKILL.md `role:` 标签改称 fork 角色技能）与
