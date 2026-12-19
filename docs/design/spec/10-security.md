@@ -25,6 +25,7 @@
   - 存量静态加密：AES-256-GCM 加密 secret 文件，主密钥入 keyring（OWASP Secrets Management 参考路线，渠道笔记 d1 工程建议）。
 - **命名空间隔离**：key 按 `(渠道类型, 账号ID)` 命名空间（渠道笔记 d1）；LLM provider 密钥按 `("provider", 名称)` 命名空间（#214，agent 级遗留密钥仍走 `("agent", 名称)`）；日志全程脱敏 token/secret（autobot 已有 `LogSanitizer.redact_credentials` 可搬，A9）。
 - **支持轮换**：企微/飞书 secret 均可在管理后台重置，OAuth refresh token 可撤销；管理面提供 `accounts.rotate-credential`；provider 密钥轮换（#214）改 `providers.<name>.api_key` 热更新即生效——一次轮换覆盖全部引用该 provider 的 agent，下一 turn 使用新密钥。
+- **轮换 source-only 与不回显口径**（M8.8-WP3 #848；M8.8-WP5 #850 端到端核验后回写）：`accounts.rotate-credential` 只收**来源引用**（`file:<path>` / `env:<NAME>` / `stdin`，file/env 由 gateway 就地读取），任何通道（HTTP 载荷、CLI 位置参数）出现明文 secret 一律 400 拒收——明文值只进 vault，永不出现在回执、日志、错误或响应里（端到端实测：轮换值在全部输出/日志/配置中零出现）。存量明文账号首次 rotate 是**显式迁移**：同一配置写事务内整组明文迁 `credential_refs`（vault 先写，Loader 先验被拒或原子写失败时逆序恢复 vault 快照，配置与 vault 都回滚）；Q4 缺凭据账号首填同样落 refs（只写 vault 会让重启丢凭据）。vault 写入失败 fail-closed（不产生半态）；账号命名空间 `keyring:<channel>/<account_id>/*` 隔离，跨渠道同名账号轮换互不串扰，`accounts.delete` 不自动清理 vault 命名空间（显式警告，防误删共享凭据）。
 - **最小权限**：企微应用可见范围最小化、secret 按能力拆分；飞书应用按需申请 scope；Gmail 走应用专用密码（#23 裁决）时不涉 OAuth scope，若日后切 Gmail API 须用细粒度受限 scope 而非完整邮箱 scope（渠道笔记 d2、[§5.4](05-multi-account.md)）。
 - 官方底线遵守：secret/token 只存服务端（本平台进程），不入前端/安装包/日志（渠道笔记 d1 三家一致原文）。
 
@@ -59,7 +60,7 @@
   终端/管理台按协议必须展示该 URL 才能扫码；因此企微侧的重放面=「见到二维码/URL 的人可重新打开建
   机器人页」，真正的凭据签发仍需扫码人（租户管理员）在手机端完成身份授权。`scode` 与 `bot secret`
   不进日志、回执与异常消息（`wecom.cr` 头注约束，实测成立）。企微 `query_result` 对仅持有 `s` 的
-  第三方在他人授权后是否返回凭据，属平台侧行为，**未实测**（[m8-gate.md](../review/m8-gate.md) M8.7 节列风险）。
+  第三方在他人授权后是否返回凭据，属平台侧行为，**未实测**（[m8-gate-m87.md](../review/m8-gate-m87.md) 列风险）。
 - **凭据落地顺序与形状**：凭据（lark `{app_id, app_secret}` / wecom `{bot_id, aibot_secret}`）轮询成功后
   仅存内存 → `Landing` 先写 vault（AES-256-GCM，主密钥走 OS keyring、不可用时 0600 master.key 回退）→
   配置只写 `keyring:<channel>/<account>/<name>` 引用并 `write_atomic` 0600 发布；配置中实测 0 明文，

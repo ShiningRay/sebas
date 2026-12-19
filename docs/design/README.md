@@ -85,11 +85,14 @@
 | [pi-durable.md](research/pi-durable.md) | 145 | Pi 持久化/恢复旁证 |
 | [prior-art-notes.md](research/prior-art-notes.md) | 108 | 旁证汇总 |
 
-## 核验与记录 `review/`（12 篇）
+## 核验与记录 `review/`（14 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
 | [verification.md](review/verification.md) | 382 | 三轮设计核验记录 |
+| [m8-gate.md](review/m8-gate.md) | 323 | M8 门禁证据主文件（M8.0–M8.6；M8.7/M8.8 拆分文件见下两行） |
+| [m8-gate-m87.md](review/m8-gate-m87.md) | 91 | M8.7 扫码 onboarding 验收（#820–#825） |
+| [m8-gate-m88.md](review/m8-gate-m88.md) | 83 | M8.8 账号写命令族验收（#845–#850） |
 | [plugin-evolution.md](review/plugin-evolution.md) | 193 | 插件层演进评估 |
 | [development-plan-verification.md](review/development-plan-verification.md) | 140 | 开发计划核验 |
 | [acceptance.md](review/acceptance.md) | 128 | 首轮验收报告 |

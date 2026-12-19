@@ -26,6 +26,14 @@
 
 **账号运行态身份**（#844）：监督体内的健康态、重复凭据 parked 集与移除动作一律按复合键 `(channel_type, account_id)` 存取——跨渠道同名账号（如 email 与 lark 各一个 `main`）的健康读写、park 与移除互不串扰；移除账号同时释放其凭据指纹记录，删除后同凭据重注册不会被误 park。
 
+**管理面账号写命令与账号级开关**（M8.8，#846–#849；M8.8-WP5 #850 核验后回写）：账号生命周期增加两个配置级字段与一条管理面写路径——
+
+- `enabled`（账号级开关，缺省 `true`）：`accounts.disable` 置 `false`（适配器协同摘除、`health=disabled`、`bound=false`），`accounts.enable` 置回 `true` 并重建适配器；凭据不完整时 `enable` 报 `precondition_failed`（提示先 `rotate-credential`），重复 enable 幂等返回 `applied=false`。
+- `allow_missing_credentials`（Q4，缺省 `false`）：`accounts.create` 建号时强制写入 `true` 且不接受 `credentials`/`credential_refs` 载荷——凭据补齐只走 `rotate-credential`（[10-security.md](10-security.md) §10.2 source-only）。带此标记的账号 Loader 跳过凭据完整性校验（结构校验仍生效），`health=missing` 直到凭据组补齐；旧配置（无此字段、凭据齐全）零改动可加载。
+- 生命周期总图：`create`（Q4，`missing`，不启动适配器）→ `rotate-credential` 补齐 → `bound`（按 `enabled` 装配）→ `disable`/`enable` 开关 → `delete`（binding 引用 → `409 conflict_account` 带 `referenced_by`；成功则配置行移除 + 运行态摘除 + 事件环清空，vault 命名空间 `keyring:<channel>/<account_id>/*` 不自动清理并显式警告）。
+- 双键身份在写命令中同样成立：`(channel, account_id)` 不可作为可更新字段（更新载荷含身份键/禁改键一律 400），跨渠道同名账号的 rotate/status/delete 互不影响（E2E 实证：email/qa 与 lark/qa 并存互不串扰）。
+- 命令形状与错误口径详见 [09-admin-protocol.md](09-admin-protocol.md) §9.2「账号域」。
+
 **渠道枚举**（`channel_type`）：`email` / `wecom` / `lark` / `telegram` / `tui`。前四者对应有外部适配器与凭据的渠道（§5.2 两形态 + 单向出站 webhook）；`tui` 是 M6.5 对话式 TUI 引入的本地渠道（M6.5-WP4 已落地：`src/platform/config/schema.cr` 的 `CHANNEL_TYPES` 已登记 `tui`，`binding.channel: tui` 通过配置校验；适配器在 `src/channels/tui/bridge.cr`）：
 
 - 无外部 adapter、无渠道凭据、无公网端口——传输走本机 NDJSON over IPC（IPC 连接本身的 `hello` 握手 token 不算渠道凭据）（[09-admin-protocol.md](09-admin-protocol.md) §9.1 入口 A）；
