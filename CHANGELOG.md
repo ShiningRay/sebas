@@ -7,6 +7,11 @@
 
 ### Added
 
+- **workflow 写命令闭环提案定稿并排入 M10.4（#899）**：新增 `docs/design/proposals/workflow-write-consistency.md`
+  （accepted：单文件判定单一真源、写前查重与写后对账、禁用态与异名手写文件可管、`workflows.list` 四段语义；
+  Q1–Q6 按提案建议项落地）与 `docs/design/plan/wbs/m10-workflow-write-consistency.md`（六包 3.5–5 pd，
+  期子卡 #903、工作包 #904–#909）；M10 扩为 28 包 / 57.5–88.5 pd，总量 397.5–629.5 pd / 228 包；
+  清理 M10.3 入排遗留的重复行（开发计划规模表、WBS 总览、周排期、覆盖矩阵） (#900)
 - **钉钉渠道提案定稿并排入 M10.3（#873）**：新增 `docs/design/proposals/dingtalk-channel-onboarding.md`
   （accepted：设备授权式扫码 Provider、`DingtalkAccount`、Stream 长连接运行时、`sessionWebhook` 出站与
   一次性 owner 配对码；Q1、Q3、Q9 按提案建议项落地）与 `docs/design/plan/wbs/m10-dingtalk.md`（六包

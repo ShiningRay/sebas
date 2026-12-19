@@ -1,13 +1,16 @@
 # workflow 写命令闭环：写前校验与装载同源、写后对账、禁用态与手写文件可管理（Proposal）
 
-> 状态：**draft**（2026-12-19 初稿；待 Triager 研判与 Maintainer 裁决）。
+> 状态：**accepted**（2026-12-19 定稿）；实现进度以 [#903](https://github.com/ShiningRay/sebas/issues/903) 为准。
 > Tracking：[Proposal #899](https://github.com/ShiningRay/sebas/issues/899)。
+> 裁决：[accepted-design 评论](https://github.com/ShiningRay/sebas/issues/899#issuecomment-7860100379) ｜
+> [研判](https://github.com/ShiningRay/sebas/issues/899#issuecomment-7859891948)。
 > 关联：[#693 编排写命令](orchestration-write-commands.md)——本提案修订其契约，不取代；
 > [spec/07 编排](../spec/07-orchestration.md)、[spec/09 管理协议](../spec/09-admin-protocol.md)、
-> [proposal-lifecycle.md](../process/proposal-lifecycle.md)。
+> [proposal-lifecycle.md](../process/proposal-lifecycle.md)、
+> [M10.4 WBS](../plan/wbs/m10-workflow-write-consistency.md)。
 > 本文职责：定义 workflow 写命令的四项契约——写前校验、写后对账、删除与定位前置、列表语义。
 > 工具白名单、幂等键、无人值守审批、cron 对账不在本文。
-> 修订记录：2026-12-19 初稿。
+> 修订记录：2026-12-19 初稿；2026-12-19 定稿并排入 M10.4（Q1–Q6 取建议项，§9 落卡号，§10 转裁决记录）。
 
 ## 1. 背景
 
@@ -213,36 +216,45 @@ ledger 新增 `workflow.not_loaded`，载荷 `{workflow_id, event, file, reason}
 - F2 的可见性：手写把已注册工作流的文件改坏后，`retained` 含它。
 - 对照组（§1.3）不回归；`scan` 输出在重构前后逐条相同。
 
-## 9. 建议工作包切片（未排期）
+## 9. 工作包切片（M10.4）
 
-| 包 | 内容 | 估时 |
-|---|---|---|
-| WP1 | 抽 `classify`，`scan` 与写前校验共用；错误文案 | 0.5–1 pd |
-| WP2 | 写前查重、`Report.entries` 与写后对账；ledger 事件 | 0.5–1 pd |
-| WP3 | 删除前置与 `file_for` | 0.5 pd |
-| WP4 | `workflows.list` 四段语义 | 0.5 pd |
-| WP5 | 契约回写、spec §9.2、CHANGELOG | 0.5 pd |
+2026-12-19 排入 M10 子期 M10.4，期子卡 [#903](https://github.com/ShiningRay/sebas/issues/903)；
+WBS 见 [m10-workflow-write-consistency.md](../plan/wbs/m10-workflow-write-consistency.md)。
 
-合计 2.5–3.5 pd。WP2 依赖 WP1；WP5 依赖 WP1–WP4。排期由 Maintainer 另行裁决。
-
-## 10. 待裁决项
-
-| 编号 | 问题 | 候选 | 建议 |
+| 包 | 内容 | 估时 | 卡 |
 |---|---|---|---|
-| Q1 | 校验前移的形态 | A 抽单文件判定纯函数、两处共用；B 只给 `Validator` 加冒号规则 | A |
-| Q2 | 对账失败的文件处置 | A create 删新文件、其余保留；B 一律不回滚；C 一律回滚 | A |
-| Q3 | `delete` 前置 | A 文件存在即可删；B 保留前置并加 `force` 参数；C 维持现状 | A |
-| Q4 | `workflows.list` 形状 | A `loaded` 收敛加 `pending` / `retained`；B 只改文档；C `workflows[]` 改为引擎驱动 | A |
-| Q5 | 手写文件的对账入口 | A 不在本提案范围；B 本提案加 `workflows.reload` | A |
-| Q6 | 文档归宿 | A 定稿后把修订折回母提案，本文档转 `implemented` 并指向它；B 两篇并存 | A |
+| WP1 | 抽 `classify`，`scan` 与写前校验共用；错误文案 | 0.5–1 pd | #904 |
+| WP2 | 写前查重、`Report.entries` 与写后对账；ledger 事件 | 0.5–1 pd | #905 |
+| WP3 | 删除前置与 `file_for` | 0.5 pd | #906 |
+| WP4 | `workflows.list` 四段语义 | 0.5 pd | #907 |
+| WP5 | 契约回写、spec §9.2、CHANGELOG | 0.5 pd | #908 |
+| WP6 | 独立验收：§8 验收口径、IPC 双传输、`m10-gate` 增补 | 1–1.5 pd | #909 |
 
-Q1 选 B 改动最小，但规则仍是两处，下次 `scan` 加规则会再漂移。
-Q2 选 C 需要 update / enable 在写前留存旧文本。Q6 选 A 是为了避免同一命令族出现两份平行说法。
+合计 3.5–5 pd。WP2 依赖 WP1；WP5 依赖 WP1–WP4；WP6 依赖 WP5。WP6 按 M10 各子期惯例新增。
+挂 milestone 不代表可提前开工，仍由 active milestone 与开工三闸决定。
+
+## 10. 裁决记录
+
+2026-12-19 Maintainer 指令「通过 #899，排 M10」，判 accepted-design。Q1–Q6 取本文建议项；
+六项未经 Maintainer 逐项指定，按整体通过取建议项。如需改动在裁决评论下追加说明，Scribe 据此修订。
+
+| 编号 | 问题 | 裁决 |
+|---|---|---|
+| Q1 | 校验前移的形态 | A：抽单文件判定纯函数，两处共用 |
+| Q2 | 对账失败的文件处置 | A：create 删新文件，update / enable 保留 |
+| Q3 | `delete` 前置 | A：文件存在即可删 |
+| Q4 | `workflows.list` 形状 | A：`loaded` 收敛，新增 `pending` / `retained` |
+| Q5 | 手写文件的对账入口 | A：不在本提案范围，另议 |
+| Q6 | 文档归宿 | A：修订折回母提案，本文档转 `implemented` 并指向它 |
+
+补充裁决：`sebas-web` 对 `directory` 段的消费在 WP4 落地前核对；IPC 与 Windows / Linux 验证列入 WP6。
+Q1 未选 B 是因为规则仍会是两处；Q2 未选 C 是因为它要求 update / enable 在写前留存旧文本；
+Q6 选 A 是为了避免同一命令族出现两份平行说法。
 
 ## 11. 风险与兼容性
 
 - **`directory` 形状变化**：本仓 `src/` 内按 `"directory"` / `"skipped"` / `"loaded"` 键检索，
-  除 `workflows.cr` 外没有消费点；`sebas-web` 是独立仓，未核对。Q4 落地前须核对，
+  除 `workflows.cr` 外没有消费点；`sebas-web` 是独立仓，未核对。M10.4-WP4 落地前须核对，
   必要时在过渡期同时保留旧字段。
 - **create 由 201 变 400 / 409**：只影响原本就不可用、或会顶掉别的定义的写入。
 - **`delete` 放宽**：禁用工作流若有在途 run 仍拒删；未注册者删除不触发注销以外的副作用。

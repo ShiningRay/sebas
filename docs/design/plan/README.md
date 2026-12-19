@@ -21,6 +21,7 @@
 - [wbs/m10-unattended-recovery.md](wbs/m10-unattended-recovery.md) · M10 无人值守任务自动恢复（#827，7 包 16–24 pd）
 - [wbs/m10-channel-onboarding.md](wbs/m10-channel-onboarding.md) · M10.2 微信、QQ 与 Telegram 渠道接入（#871，9 包 25–38.5 pd）
 - [wbs/m10-dingtalk.md](wbs/m10-dingtalk.md) · M10.3 钉钉渠道：扫码创建机器人与 Stream Mode 运行时（#873，6 包 13–21 pd）
+- [wbs/m10-workflow-write-consistency.md](wbs/m10-workflow-write-consistency.md) · M10.4 workflow 写命令闭环：校验同源、写后对账与文件可管（#899，6 包 3.5–5 pd）
 
 ## B 节：排期与门禁
 
