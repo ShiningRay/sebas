@@ -1,7 +1,7 @@
-# M9.2 WBS：编排写命令（v0.7.0）
+# M9.2 WBS：编排写命令（随 v0.6.0 交付）
 
 > 导航：[计划索引](../README.md) ｜ [WBS 总览](README.md) ｜ 契约：[orchestration-write-commands.md](../../proposals/orchestration-write-commands.md)
-> 里程碑：M9 · v0.7.0（order 9，track main）｜ 提案 issue：[#693](https://github.com/ShiningRay/sebas/issues/693)
+> 里程碑：M9 · 随 v0.6.0 交付（order 9，track main）｜ 提案 issue：[#693](https://github.com/ShiningRay/sebas/issues/693)
 
 ## 期目标与口径
 

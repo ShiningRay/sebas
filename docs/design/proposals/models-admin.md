@@ -1,8 +1,10 @@
 # Models 管理面契约：models.list / models.refresh
 
 > 状态：**accepted-design**（2026-12-11，[#696 裁决](https://github.com/ShiningRay/sebas/issues/696#issuecomment-7606202748)）
-> 排期：M9.5（v0.7.0，order 9），4 个实现包 6.5–9.5 pd，全部以 [M9.1-WP1 #677](https://github.com/ShiningRay/sebas/issues/677) 为前置
+> 排期：M9.5（随 v0.6.0 交付，order 9），4 个实现包 6.5–9.5 pd，全部以 [M9.1-WP1 #677](https://github.com/ShiningRay/sebas/issues/677) 为前置
 > 工作包：[m9-models.md](../plan/wbs/m9-models.md)｜协同：#695（Provider 管理面，非硬依赖）
+> 2026-12-19 收尾修订：文中「读命令匿名 / 匿名可读」是定稿时口径，已随 2026-12-16 Maintainer 收紧裁决（#853）废止——
+> HTTP 仅 `sessions.list` 匿名，其余读命令一律要求 token；正文保留定稿表述，现行口径以 [09-admin-protocol.md](../spec/09-admin-protocol.md) §9.3 为准。
 
 ## 1. 背景
 

@@ -20,7 +20,7 @@
 | M6 外部日历只读镜像 + 对话式 TUI + 运行性能基线 + 分身归档 | v0.4.0 | 36.5–64 pd | 27 | [plan/wbs/m6-calendar-mirror.md](plan/wbs/m6-calendar-mirror.md) + [M6.6](plan/wbs/m6-runtime-benchmark.md) + [M6.7](plan/wbs/m6-fork-join-lifecycle.md) |
 | M7 受控投影、撤销审计、TUI Agent、Skill 沉淀、运行指标与网页工具 | v0.5.0 | 31–50.5 pd | 25 | [plan/wbs/m7-projection.md](plan/wbs/m7-projection.md) |
 | M8 渠道补齐、MCP、命令执行、进程视图、扫码建 Bot 与账号写命令族 | v0.6.0 | 82–134 pd | 44 | [plan/wbs/m8-channels.md](plan/wbs/m8-channels.md) + [M8.3](plan/wbs/m8-mcp.md) + [M8.4](plan/wbs/m8-command.md) + [M8.5](plan/wbs/m8-processes.md) + [M8.6](plan/wbs/m8-commandset.md) + [M8.7](plan/wbs/m8-onboarding.md) + [M8.8](plan/wbs/m8-accounts-admin.md) |
-| M9 本机 Web Agent 管理台、展示元数据、编排写命令、能力面、Provider、Models、工作流执行 Agent 与插件管理面 | v0.7.0 | 68.5–101 pd | 34 | [plan/wbs/m9-web-console.md](plan/wbs/m9-web-console.md) + [M9.2](plan/wbs/m9-orchestration-write.md) + [M9.3](plan/wbs/m9-capability-view.md) + [M9.4](plan/wbs/m9-provider-admin.md) + [M9.5](plan/wbs/m9-models.md) + [M9.6](plan/wbs/m9-workflow-agent.md) + [M9.7](plan/wbs/m9-plugins.md)（M9.0 设计卡不计入 pd） |
+| M9 本机 Web Agent 管理台、展示元数据、编排写命令、能力面、Provider、Models、工作流执行 Agent 与插件管理面 | v0.6.0（随发，不另发 v0.7.0） | 68.5–101 pd | 34 | [plan/wbs/m9-web-console.md](plan/wbs/m9-web-console.md) + [M9.2](plan/wbs/m9-orchestration-write.md) + [M9.3](plan/wbs/m9-capability-view.md) + [M9.4](plan/wbs/m9-provider-admin.md) + [M9.5](plan/wbs/m9-models.md) + [M9.6](plan/wbs/m9-workflow-agent.md) + [M9.7](plan/wbs/m9-plugins.md)（M9.0 设计卡不计入 pd） |
 | M10 无人值守任务自动恢复、渠道接入、写命令闭环与 Agent 模板语义 | v0.8.0 | 61.5–94.5 pd | 33 | [plan/wbs/m10-unattended-recovery.md](plan/wbs/m10-unattended-recovery.md) + [M10.2](plan/wbs/m10-channel-onboarding.md) + [M10.3](plan/wbs/m10-dingtalk.md) + [M10.4](plan/wbs/m10-workflow-write-consistency.md) + [M10.5](plan/wbs/m10-agent-template-semantics.md) |
 | **合计 M0–M10** | — | **401.5–635.5 pd** | **233** | 80.3–127.1 周（401.5/5=80.3、635.5/5=127.1），M5.5/M6.5/M6.6/M6.7/M7.3–M7.6/M8.3–M8.8、M9 与 M10（含 M10.2、M10.3、M10.4、M10.5）已纳入单人串行口径，见 B.2 |
 
@@ -79,6 +79,12 @@
 > **4–6 pd**（期子卡 #915，工作包 #916–#920；模板库独立根与治理字段、实例化统一 `agents.create`、
 > SKILL.md `role:` 标签改称「fork 角色技能」）；M10 扩为 33 包 / 61.5–94.5 pd，现有卡名与 M10 标题不动，
 > 不改变当前 active 主线，v0.8.0 发版须等 M10 清零。契约 [agent-template-semantics.md](proposals/agent-template-semantics.md)。
+>
+> **2026-12-19 M9 收尾调整**（Maintainer 裁决）：M9 七个子期 34 包已全部交付，成果已随 v0.6.0 发布
+> （CHANGELOG `[0.6.0]` 收 M9.1–M9.7 共 29 条），**不另发 v0.7.0**，该版本号不使用；规模表 M9 行版本列同步改为
+> 「v0.6.0（随发）」。M10 标题、包数与 v0.8.0 发版口径不动。M9.2 写命令落地后的八处缺口 F1–F8 归 M10.4
+> （#903，六包 #904–#909）修复，登记 [15-risks.md](spec/15-risks.md) §15.1 第 23 条；期级门禁证据见
+> [m9-gate.md](review/m9-gate.md)。
 >
 > 合计按规模表逐行重算：M0 17–25 + M1 19.5–30 + M2 12.5–19 + M3 含追加 18.5–29 + M4 27.5–44.5 + M5 27–44 + M6 36.5–64 + M7 31–50.5 + M8 82–134 + M9 68.5–101 + M10 61.5–94.5 = **401.5–635.5 pd**；包数 9 + 9 + 6 + 8 + 18 + 20 + 27 + 25 + 44 + 34 + 33 = **233**（M6 的 27、M7 的 25 与 M8 的 44 是工作包数，不含 #263 / #409 / #428 / #442 / #450 / #479 / #527 / #532 / #586 / #651 / #819 / #828 / #845 / #874 / #886 / #903 / #915 等各期子卡）。
 

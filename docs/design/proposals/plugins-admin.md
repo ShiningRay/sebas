@@ -1,10 +1,12 @@
 # 插件管理面契约：plugins.* 九命令与 capability 服务端确认
 
 > 状态：**accepted-design**（2026-12-11，[#694 裁决](https://github.com/ShiningRay/sebas/issues/694#issuecomment-7611661947)）
-> 排期：M9.7（v0.7.0，order 9），5 个实现包 8.5–13 pd，全部以 [M9.1-WP1 #677](https://github.com/ShiningRay/sebas/issues/677) 为前置
+> 排期：M9.7（随 v0.6.0 交付，order 9），5 个实现包 8.5–13 pd，全部以 [M9.1-WP1 #677](https://github.com/ShiningRay/sebas/issues/677) 为前置
 > 工作包：[m9-plugins.md](../plan/wbs/m9-plugins.md)｜协同：#675（写命令鉴权口径）、#676（Plugins 视图）
 > 实现进度（2026-12-14）：WP1 #743、WP2 #744、WP3 #745、WP4 #746 均已合并，WP5 #747 完成 §9.2 契约行回写；
 > 包表与交付记录见 [m9-plugins.md](../plan/wbs/m9-plugins.md)
+> 2026-12-19 收尾修订：文中「读命令匿名 / 匿名可读」是定稿时口径，已随 2026-12-16 Maintainer 收紧裁决（#853）废止——
+> HTTP 仅 `sessions.list` 匿名，其余读命令一律要求 token；正文保留定稿表述，现行口径以 [09-admin-protocol.md](../spec/09-admin-protocol.md) §9.3 为准。
 
 ## 1. 背景
 
