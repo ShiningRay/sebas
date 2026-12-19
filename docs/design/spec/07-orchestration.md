@@ -69,6 +69,13 @@ TriggerEvent ──→ [条件求值] ──→ [动作序列执行（持久 Tas
 | `actions` | 是 | 工具调用序列（含内置工具） |
 | `batch` | 否 | 会话批处理策略（§5.5 会话输入调度） |
 | `agent` | 否 | 执行身份，缺省 `main`；见下方派生规则 |
+| `recovery` | 否 | 安全动作自动恢复（M10，[unattended-recovery.md](../proposals/unattended-recovery.md) §7）：`enabled`（缺省 `true`，`false` 显式禁用）/ `max_attempts`（缺省 3，含原 Run 的总 Attempt 预算）。缺省口径 Q7=C——只有 `replay: safe` 动作的结构化 transient 错误自动恢复；未标注动作、未分类错误与未启用配置行为不变 |
+
+**恢复预算 `recovery`（M10 契约，实现 #831）**：workflow 可选声明恢复预算与禁用开关。动作失败时
+Engine 在失败审计（memo / fail / ledger / task.end）落定后按 §8 顺序建恢复记录，到期扫描经原子
+claim 派发安全 Attempt（复用 replay run id、`replay_of`、`tasks.parent_id`、原 trigger scope 与
+幂等键）；effectful 动作缺稳定幂等键或含 fork/join 编排原语时不自动重放（fail-closed 转
+`needs_attention`）；手工 `runs.replay` 与自动恢复共用同一原子 claim，同一恢复记录只有一个执行者。
 
 **执行身份 `agent`（M9.6 契约，实现 #737–#740）**：workflow 可选声明 `agent`，run 的 `ctx_session`
 由 `Engine#ctx_session_for` 单点派生——`agent:<owner>:engine:orchestration`，未声明落
