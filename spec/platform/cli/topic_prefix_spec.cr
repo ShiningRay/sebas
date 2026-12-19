@@ -144,8 +144,13 @@ module Sebas
         summary.content.should_not contain("段1 摘要")
         # 其后为 open 段原文（预置行 + 本次提问），已封段原文（seg1–seg4）不重复进前缀
         originals = messages[2..]
-        originals.map(&.content).should eq(["open 段预置原文", "prefix 阶段的提问"])
-        originals.last.role.should eq("user")
+        originals.map(&.role).should eq(["user", "user"])
+        # 直接预置的行无来源，不带标记；渠道入站的提问带首行来源标记（来源元数据），
+        # 正文原样跟在后面
+        originals[0].content.should eq("open 段预置原文")
+        originals[1].content.should match(
+          /\A\[source channel=email account=test-acc peer=prefix@example\.com time=[^\]]+\]\nprefix 阶段的提问\z/
+        )
       ensure
         FileUtils.rm_rf(dir)
       end

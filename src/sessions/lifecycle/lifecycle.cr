@@ -369,6 +369,7 @@ module Sebas
                         json.field("created_at", entry.created_at)
                         json.field("role", entry.role)
                         json.field("content", entry.content)
+                        json.field("source", entry.source) if entry.source # 库行随后删除，来源随档保留
                       end
                     end
                   end

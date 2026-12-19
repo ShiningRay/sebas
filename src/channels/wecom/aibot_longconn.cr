@@ -288,7 +288,10 @@ module Sebas
             channel_type: "wecom",
             account_id: @account.id,
             peer: peer,
-            content: frame.content
+            content: frame.content,
+            # 来源上下文：chatid 在 = 群聊（作者 userid ≠ peer）；否则单聊
+            source: ::Sebas::Platform::Bus::SourceContext.new(
+              chat_type: frame.chatid ? "group" : "p2p", sender: frame.userid)
           ))
           @health = "online"
         end

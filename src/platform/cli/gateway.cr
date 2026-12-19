@@ -301,7 +301,7 @@ module Sebas
           # 控制命令（M6.5-WP3 #266）：/stop 标记当前 turn、/flush 封存当前桶——
           # 与 /steer 同族，命令本身不进批次、不写 user transcript
           return if handle_command_message(message, session_key)
-          @store.append_transcript(session_key, "user", message.content)
+          @store.append_transcript(session_key, "user", message.content, source: Bus::MessageSource.of(message))
 
           task = turn_task(message, replay) # 重放复用 turn 行（见 gateway_dispatch）
           reply = agent_turn(agent_name, agent, session_key, task_id: task.id, event_id: message.event_id)

@@ -110,8 +110,10 @@ module Sebas
       "credentials: { app_id: app-#{id}, app_secret: secret-#{id} }\n")
   end
 
-  def self.lark_event(event_id : String, content : String) : Bytes
-    payload = %({"schema":"2.0","header":{"event_id":"#{event_id}","event_type":"im.message.receive_v1"},"event":{"sender":{"sender_id":{"open_id":"ou-1"}},"message":{"content":"#{content}","message_id":"om-#{event_id}"}}})
+  # chat_type 给出时写进 message（来源上下文用例）；nil = 事件未带该字段。
+  def self.lark_event(event_id : String, content : String, chat_type : String? = nil) : Bytes
+    chat = chat_type ? %("chat_type":"#{chat_type}",) : ""
+    payload = %({"schema":"2.0","header":{"event_id":"#{event_id}","event_type":"im.message.receive_v1"},"event":{"sender":{"sender_id":{"open_id":"ou-1"}},"message":{#{chat}"content":"#{content}","message_id":"om-#{event_id}"}}})
     frame = Channels::Lark::Pbbp2::Frame.new
     frame.seq_id = 1_u64
     frame.service = 0
@@ -170,6 +172,28 @@ module Sebas
       # 同一 event_id 重投：不再入总线。
       adapter.handle_frame(Channels::Lark::Pbbp2.decode(lark_event("ev-1", "hello")))
       bus.receive?(500.milliseconds).should be_nil
+    end
+
+    it "入站事件带来源上下文：message.chat_type 原值带出（群聊 / 单聊），作者显式带出" do
+      dir = File.join(Dir.tempdir, "lark-ws-source-") + Random::Secure.hex(4)
+      store = Platform::Store::Store.new(File.join(dir, "sebas.db"))
+      bus = Platform::Bus::Bus.new
+      adapter = Channels::Lark::LarkWsAdapter.new(lark_account("fs-1", "feishu.cn"), bus, store)
+
+      adapter.handle_frame(Channels::Lark::Pbbp2.decode(lark_event("ev-g", "hello group", chat_type: "group")))
+      grouped = bus.receive?(2.seconds).as(Platform::Bus::InboundMessage)
+      grouped.source.try(&.chat_type).should eq("group")
+      grouped.source.try(&.sender).should eq("ou-1") # 会话键当前取 sender open_id：作者即 peer
+      grouped.source.try(&.subject).should be_nil
+
+      adapter.handle_frame(Channels::Lark::Pbbp2.decode(lark_event("ev-p", "hello dm", chat_type: "p2p")))
+      bus.receive?(2.seconds).as(Platform::Bus::InboundMessage).source.try(&.chat_type).should eq("p2p")
+
+      # 事件未带 chat_type：上下文在，字段留空（不猜）
+      adapter.handle_frame(Channels::Lark::Pbbp2.decode(lark_event("ev-n", "hello")))
+      plain = bus.receive?(2.seconds).as(Platform::Bus::InboundMessage)
+      plain.source.should eq(Platform::Bus::SourceContext.new(sender: "ou-1"))
+      store.close
     end
 
     it "两账号（feishu/larksuite）事件不串扰，重复 event_id 不二投" do

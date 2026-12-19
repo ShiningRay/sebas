@@ -143,6 +143,25 @@ module Sebas
       store.close
     end
 
+    it "session.read 行首带来源标记（来源元数据）：带来源的 user 行附 [source …]，正文仍是原文" do
+      store = fresh_store
+      key = "agent:main:acc1:email:peer"
+      store.append_transcript(key, "user", "hello there",
+        source: ::Sebas::Platform::Bus::MessageSource.new("email", "acc1", "peer", subject: "Re: x"))
+      store.append_transcript(key, "agent", "hi")
+      channels = Channels::Registry.new
+      executor = Tools::Executor.new(Tools.default_registry(channels), channels)
+      result = executor.run("session.read", JSON.parse(%({})), ctx_for(store))
+      result.ok?.should be_true
+      lines = result.output.split('\n')
+      lines.size.should eq(2)
+      lines[0].should match(
+        /\A\[[^\]]+\] user \[source channel=email account=acc1 peer=peer subject="Re: x"\]: hello there\z/
+      )
+      lines[1].should match(/\A\[[^\]]+\] agent: hi\z/)
+      store.close
+    end
+
     it "turns unknown tools and crashes into error values" do
       store = fresh_store
       channels = Channels::Registry.new

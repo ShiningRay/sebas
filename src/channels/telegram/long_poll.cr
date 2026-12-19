@@ -96,15 +96,18 @@ module Sebas
         def recover_pending : Int32
           count = 0
           @store.pending_telegram_updates(@account_id).each do |row|
-            chat_id, message_id, text = Telegram.parse_message_payload(row.raw_payload)
-            if chat_id.nil?
+            # raw_payload 即完整 update 条目：与活跃路径同一解析入口重建（来源
+            # 上下文随重建保真）
+            update = BotApi.parse_update(::JSON.parse(row.raw_payload))
+            if update.chat_id.nil?
               # 非消息类行（persist 后置位前崩溃的窗口残留）：自愈置位，不入总线
               # （无投递语义，空消息入总线只会产生空 intent）
               @store.mark_telegram_dispatched(row.event_id)
               next
             end
             @bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
-              row.event_id, "telegram", row.account_id, chat_id, text || "", message_id))
+              row.event_id, "telegram", row.account_id, update.chat_id || "", update.text || "", update.message_id,
+              source: update.source_context))
             count += 1
           end
           Log.info { "telegram recover scan re-published #{count} pending updates (account=#{@account_id})" } if count.positive?
@@ -188,24 +191,13 @@ module Sebas
           # 保持 false 直到消费者侧置位（gateway.process_message / scheduler 补确认）。
           return if !inserted && @store.telegram_dispatched?(event_id)
           @bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
-            event_id, "telegram", @account_id, update.chat_id || "", update.text || "", update.message_id))
+            event_id, "telegram", @account_id, update.chat_id || "", update.text || "", update.message_id,
+            source: update.source_context))
         end
 
         private def advance_offset_or_noop(update : Update, advance_offset : Bool) : Nil
           @store.advance_telegram_offset(@account_id, update.update_id) if advance_offset
         end
-      end
-
-      # raw_payload → (chat_id, message_id, text)（恢复扫描重建消息用；
-      # 与 BotApi#parse_update 同一字段口径）
-      def self.parse_message_payload(raw_payload : String) : Tuple(String?, String?, String?)
-        data = ::JSON.parse(raw_payload)
-        message = data["message"]?
-        return {nil, nil, nil} unless message
-        chat_id = message.dig?("chat", "id").try(&.to_s)
-        message_id = message["message_id"]?.try(&.to_s)
-        text = message["text"]?.try(&.as_s?) || message["caption"]?.try(&.as_s?)
-        {chat_id, message_id, text}
       end
     end
   end

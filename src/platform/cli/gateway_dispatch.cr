@@ -76,13 +76,12 @@ module Sebas
           scheduling.batch_crashed(parsed["session_key"].as_s, parsed["batch_id"].as_s)
         end
 
+        # 批次输入反序列化：整记录 from_json（而非逐字段手取）——message_id /
+        # team_id / ts / source 等尾置可选字段随调度载荷全程保真；手取会静默
+        # 丢掉后来追加的字段（M3-WP7 的 message_id 曾靠逐个补取才保住）。
+        # 旧 payload 缺可选键按 nil 读出，行为不变。
         private def message_from_payload(payload : String) : Bus::InboundMessage
-          data = JSON.parse(payload)
-          Bus::InboundMessage.new(
-            data["event_id"].as_s, data["channel_type"].as_s,
-            data["account_id"].as_s, data["peer"].as_s, data["content"].as_s,
-            data["message_id"]?.try(&.as_s?) # M3-WP7：渠道消息定位 ID 随回放保真
-          )
+          Bus::InboundMessage.from_json(payload)
         end
 
         # 前台 admission（M4.3-WP3）：复用 Scheduler.admit 同一事务路径——
@@ -298,11 +297,8 @@ module Sebas
                 process_collaboration_input(delivery, admitted, replay: true)
                 next
               end
-              message = Bus::InboundMessage.new(
-                data["event_id"].as_s, data["channel_type"].as_s,
-                data["account_id"].as_s, data["peer"].as_s, data["content"].as_s,
-                data["message_id"]?.try(&.as_s?) # M3-WP7：渠道消息定位 ID 随回放保真
-              )
+              # 整记录反序列化（同 message_from_payload）：可选字段随重放保真
+              message = Bus::InboundMessage.from_json(intent.payload)
               Log.info { "replaying unfinished intent #{intent.id} (#{intent.status})" }
               # admission 会话归属回查（#176）：有 envelope 行即按 admission 时
               # session_key 重放（binding 热换不影响归属）；无行（M0 直连 intent）
