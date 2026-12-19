@@ -21,6 +21,11 @@
 
 ### Added
 
+- **workflow 写命令闭环提案定稿并排入 M10.4（#899）**：新增 `docs/design/proposals/workflow-write-consistency.md`
+  （accepted：单文件判定单一真源、写前查重与写后对账、禁用态与异名手写文件可管、`workflows.list` 四段语义；
+  Q1–Q6 按提案建议项落地）与 `docs/design/plan/wbs/m10-workflow-write-consistency.md`（六包 3.5–5 pd，
+  期子卡 #903、工作包 #904–#909）；M10 扩为 28 包 / 57.5–88.5 pd，总量 397.5–629.5 pd / 228 包；
+  清理 M10.3 入排遗留的重复行（开发计划规模表、WBS 总览、周排期、覆盖矩阵） (#900)
 - **结构化工具错误契约（M10-WP1 #829）**：`ToolResult` 增稳定 `code`、闭集
   `category`（transient/permanent/needs_user/outcome_unknown）与可选 `retry_after`
   （仅 transient 存储）；`interrupted` 映射 `outcome_unknown`（error 文本保留前缀，
