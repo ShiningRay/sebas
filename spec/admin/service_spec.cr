@@ -1,18 +1,10 @@
 require "spec"
 require "http/client"
 require "file_utils"
-require "../../src/admin/service/commands"
-require "../../src/admin/ipc/server"
-require "../../src/admin/http/server"
-require "../../src/admin/tui/client"
-require "../../src/platform/store/store"
-require "../../src/platform/bus/bus"
-require "../../src/channels/registry"
-require "../../src/orchestration/approvals/approvals"
-require "../../src/agents/agents"
-require "../../src/sessions/compaction/compactor" # lifecycle 的 compaction_runner 字段类型
-require "../../src/sessions/lifecycle/lifecycle"
-require "../../src/sessions/scheduling/steer"
+# 全量 require（与 accounts_service_spec 同口径）：本文件依赖链碎
+# （OnboardingService/Fork::Executor/Agents::Semaphore…），逐个补 require
+# 是无底洞；单跑本文件时全量才能独立编译。
+require "../../src/sebas"
 
 # 同一命令、两种传输（M9.1-WP1 #677，契约 web-agent-console.md §3.1/§4.2）。
 #
@@ -250,6 +242,29 @@ module Sebas
         JSON.parse(response.body)["error"].as_s.should eq(ipc_error)
 
         client.close
+      end
+    end
+
+    # 非法 JSON body → 400 invalid_argument（#897）：之前 command_params 的
+    # JSON.parse 裸抛 ParseException，客户端收 Crystal 默认 500 页且无访问日志。
+    # 文案对齐 templates.clone 的既有 400 口径（「根非对象 → 400」同款）。
+    it "rejects a malformed or non-object JSON body with 400, not 500 (#897)" do
+      with_dual_transports do |_ipc, http, _store, _dir|
+        [
+          %({"channel": "email",}), # 语法错误（尾逗号）
+          "not json at all",        # 非 JSON 文本
+          %([1, 2, 3]),             # 根为数组
+          %("just a string"),       # 根为标量
+        ].each do |body|
+          response = http_json(http, "POST", "/api/v1/accounts.create", body, token: "tok-svc")
+          response.status_code.should eq(400),
+            "body #{body.inspect} 应回 400 而非 500：#{response.status_code} #{response.body[0, 120]}"
+          JSON.parse(response.body)["error"].as_s.should contain("JSON object")
+        end
+
+        # 合法空 body（GET 语义、query 传参）不受影响：命令照常进入服务层
+        response = http_json(http, "POST", "/api/v1/accounts.create", "", token: "tok-svc")
+        response.status_code.should_not eq(500)
       end
     end
   end
