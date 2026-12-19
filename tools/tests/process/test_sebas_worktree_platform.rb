@@ -51,4 +51,9 @@ class SebasWorktreePlatformTest < Minitest::Test
     refute File.symlink?(link)
     assert File.file?(canary)
   end
+
+  def test_runner_passes_environment_without_shell
+    output = @runner.capture!("ruby", "-e", "print ENV.fetch('SEBAS_TEST_ENV')", env: { "SEBAS_TEST_ENV" => "ok" })
+    assert_equal "ok", output
+  end
 end

@@ -135,10 +135,10 @@ module SebasAgents
             "SEBAS_MAIN_LIB" => %Q{"#{target}"}
           }
           @runner.capture!(
-            env,
             WindowsNative.system_exe("cmd"),
             "/d", "/v:off", "/e:on", "/s", "/c",
-            "mklink", "/J", "%SEBAS_WORKTREE_LIB%", "%SEBAS_MAIN_LIB%"
+            "mklink", "/J", "%SEBAS_WORKTREE_LIB%", "%SEBAS_MAIN_LIB%",
+            env: env
           )
         end
 

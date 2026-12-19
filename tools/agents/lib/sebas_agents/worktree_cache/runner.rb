@@ -13,7 +13,9 @@ module SebasAgents
       end
 
       def capture(*argv, env: {}, chdir: nil)
-        stdout, stderr, status = Open3.capture3(env, *argv, chdir: chdir)
+        options = {}
+        options[:chdir] = chdir if chdir
+        stdout, stderr, status = Open3.capture3(env, *argv, **options)
         Result.new(stdout: stdout, stderr: stderr, status: status)
       rescue Errno::ENOENT => e
         raise Error, "命令不存在：#{argv.first}（#{e.message}）"
@@ -28,7 +30,9 @@ module SebasAgents
 
       # 长任务保持输出直通，同时由调用方持有 lane 锁。
       def run(*argv, env: {}, chdir: nil)
-        system(env, *argv, chdir: chdir)
+        options = {}
+        options[:chdir] = chdir if chdir
+        system(env, *argv, **options)
       end
     end
   end
