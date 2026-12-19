@@ -102,7 +102,7 @@ module SebasAgents
           validate_local_path!(worktree)
           worktree = windows_path(worktree)
           drive = stable_path.delete_suffix(":")
-          existing = WindowsNative.query_dos_device(drive)
+          existing = WindowsNative.query_dos_device("#{drive}:")
           if existing && normalize(existing) != normalize(worktree)
             raise Error, "#{drive} 已映射到 #{existing}，拒绝切换到 #{worktree}"
           end
@@ -114,7 +114,7 @@ module SebasAgents
 
         def mapped_worktree(stable_path)
           drive = stable_path.delete_suffix(":")
-          WindowsNative.query_dos_device(drive)
+          WindowsNative.query_dos_device("#{drive}:")
         end
 
         def unmap(stable_path, expected_worktree)
