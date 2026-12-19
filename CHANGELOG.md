@@ -7,6 +7,16 @@
 
 ### Added
 
+- **全渠道外部对话会话模型提案定稿并排入 M11（#923）**：新增 `docs/design/proposals/external-conversation-session-model.md`
+  （accepted：统一 ConversationTarget 与各渠道 peer 规范化、Lark 群聊按 `chat_id` 隔离、群绑定独占与回复回原群、
+  `sessions.list` 结构化来源与面板分组只读视图；Q1–Q5 按研判建议项落地）与
+  `docs/design/plan/wbs/m11-external-conversations.md`（七包 9.5–16 pd，期子卡 #926、工作包 #927–#933）；
+  新建 M11 · v0.9.0 (#934)
+- **AMF 与批量导入提案定稿并排入 M11.2（#161）**：新增 `docs/design/proposals/agent-manifest-format.md`
+  （accepted：AMF v1 字段闭集与人格来源四选一、`agents.d/<id>.yml` 装载与主配置节点级覆盖、
+  原子导入与 `agents.create` 共用发布原语、模板格式折回 AMF；第 2 项为指定裁决，其余取研判建议项）与
+  `docs/design/plan/wbs/m11-agent-manifest-import.md`（六包 9.5–16 pd，期子卡 #935、工作包 #936–#941）；
+  M11 扩为 13 包 / 19–32 pd，总量 420.5–667.5 pd / 246 包 (#934)
 - **`agents.create` 免模板从零建档与 `avatar` 写入开放**：`template` 可空（2026-12-19 Maintainer 裁决，
   改写 #162 模板语义）——空 = 从零建档（默认 SOUL.md 与 registry 首建同源，`persona_patch` 照旧追加，
   `model` 缺省按「模板 → main」继承），非空 = 克隆该 agent 目录；此前缺 `template` 一律拒绝
