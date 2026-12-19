@@ -2,6 +2,7 @@
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md)
 > ｜ [M9 Web 管理台](m9-web-console.md) ｜ [M10.2 渠道接入](m10-channel-onboarding.md) ｜ [M10.3 钉钉渠道](m10-dingtalk.md)
+> ｜ [M9 Web 管理台](m9-web-console.md)
 > 契约：[unattended-recovery.md](../../proposals/unattended-recovery.md)；
 > Proposal [#827](https://github.com/ShiningRay/sebas/issues/827) 已 accepted-design 并排入 M10。
 > 期父卡 [#828](https://github.com/ShiningRay/sebas/issues/828)。

@@ -12,12 +12,16 @@
 | §3 三正交+路由+配置树 | M0-WP2（配置骨架）→ M1-WP1（数组化+路由）→ M5.0-WP3（#274 应用根目录与配置内相对路径） |
 | §4 分层架构+Crystal 要点 | M0-WP5（总线/worker）→ M0-WP3（持久层）→ 各渠道/管理面 WP 分层落位 |
 | §5 多账号（生命周期/三渠道） | M1-WP1~WP7 → M10.2-WP3–WP5/WP7（微信、QQ 新渠道与 Telegram Managed Bots）→ M10.3-WP1–WP3（钉钉 Stream 渠道） |
+| §5 多账号（生命周期/三渠道） | M1-WP1~WP7 |
 | §6 会话与记忆 | M0-WP3（FTS5+JSONL 双写）→ M0-WP6（记忆读写工具）→ M0-WP6b（SKILL.md 加载器，A7） |
 | §7 编排 | M2-WP1~WP6 → M10-WP1–WP7（无人值守恢复与对账） |
 | §8 协作 | M3-WP1~WP3 |
 | §9 管理面 | M0-WP7（NDJSON）→ M1-WP9（HTTP）→ M1-WP8（reload 命令）→ M2-WP6（runs API）→ M3-WP6（插件生命周期 API）→ M10-WP2/WP4（恢复投影与处置）→ M10.2-WP1/WP8（onboarding.verify 与渠道入口）→ M10.3-WP4/WP5（配对码命令与钉钉入口） |
 | §10 安全模型 | M0-WP6（registry risk/replay）→ M1-WP7（keyring）→ M2-WP4（审批）→ M3-WP5（沙箱）→ M10-WP3–WP7（恢复防重、对账与负例）→ M10.2-WP1–WP9（验证码与上下文秘密、端点白名单、默认访问与许可闸）→ M10.3-WP1–WP6（未配对 fail-closed、配对码一次性、`sessionWebhook` 保护） |
 | §11 配置热更新 | M1-WP8（+EX-W1-03 前置冒烟）→ M5.0-WP3（启动根目录与数据路径固定，变更须重启）→ M10.2-WP2/WP6（热更新启停与 Telegram 凭据迁移）→ M10.3-WP2（Stream 长连接启停幂等） |
+| §9 管理面 | M0-WP7（NDJSON）→ M1-WP9（HTTP）→ M1-WP8（reload 命令）→ M2-WP6（runs API）→ M3-WP6（插件生命周期 API）→ M10-WP2/WP4（恢复投影与处置） |
+| §10 安全模型 | M0-WP6（registry risk/replay）→ M1-WP7（keyring）→ M2-WP4（审批）→ M3-WP5（沙箱）→ M10-WP3–WP7（恢复防重、对账与负例） |
+| §11 配置热更新 | M1-WP8（+EX-W1-03 前置冒烟）→ M5.0-WP3（启动根目录与数据路径固定，变更须重启） |
 | §12 插件脚本层 | M3-WP4（子进程/DSL/精确 action+hook 派发）→ M3-WP5（21 hook 注入与沙箱）→ M3-WP6（包与生命周期） |
 | §13 目录结构 | 全 WP 的模块归属总表（A 节各包「范围」字段已逐一对齐 §13 目录；**skills/ 归 M0-WP6b、providers/ 归 M0-WP5 实例池骨架——原隐含承载现显式声明**） |
 | §14 路线图 | 本计划 A/B 节本体（验收勾稽） |
