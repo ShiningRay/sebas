@@ -502,14 +502,15 @@ module Sebas
 
           agent_id = params["agent_id"]?.try(&.as_s?)
           return Result.invalid("agent_id is required") if agent_id.nil? || agent_id.empty?
-          template = params["template"]?.try(&.as_s?)
-          return Result.invalid("template is required") if template.nil? || template.empty?
+          # template 可空（2026-12-19 裁决）：空 = 从零建档，非空 = 克隆该 agent 目录
+          template = params["template"]?.try(&.as_s?) || ""
           display_name = optional_string(params, "display_name")
           model = optional_string(params, "model")
           persona_patch = optional_string(params, "persona_patch")
+          avatar = optional_string(params, "avatar")
           begin
             tags = string_array(params, "tags")
-            receipt = admin.create(template, agent_id, display_name, model, tags, persona_patch)
+            receipt = admin.create(template, agent_id, display_name, model, tags, persona_patch, avatar)
             @event_sink.try(&.call("agent.created", {
               "agent_id" => JSON::Any.new(receipt["agent_id"].as_s),
               "template" => JSON::Any.new(receipt["template"].as_s),

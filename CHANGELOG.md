@@ -7,6 +7,13 @@
 
 ### Added
 
+- **`agents.create` 免模板从零建档与 `avatar` 写入开放**：`template` 可空（2026-12-19 Maintainer 裁决，
+  改写 #162 模板语义）——空 = 从零建档（默认 SOUL.md 与 registry 首建同源，`persona_patch` 照旧追加，
+  `model` 缺省按「模板 → main」继承），非空 = 克隆该 agent 目录；此前缺 `template` 一律拒绝
+  （HTTP 400 `template is required`），现按从零建档受理，免模板回执与 `agent.created` 事件的
+  `template` 为空串。同日 Q9 写放开：`avatar` 成为 `create` 可选参数与 `update` 补丁字段
+  （emoji 单字素簇或绝对 http(s) URL，校验与 `agents.list` 同走 `Config::Avatar` 单点；
+  update 空串 / null = 清除） (#942)
 - **安全动作自动恢复与 Attempt 接线（M10-WP3 #831）**：`RecoveryDispatcher` 把
   WP2 裁决纯函数接成自动恢复闭环——Engine 失败路径在 memo/fail/ledger/task.end
   全部落定后按 §8 顺序建/刷新恢复记录（transient+safe→retry_wait 带退避 due、

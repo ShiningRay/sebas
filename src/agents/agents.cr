@@ -18,6 +18,12 @@ module Sebas
       getter category : String?
       getter tags : Array(String)
 
+      # 默认人格起步文案：registry 首建与 agent_admin 免模板新建（#429 后续，
+      # template 空 = 从零建档）共用同一份，保证两条路径产物形状一致
+      def self.default_soul(id : String) : String
+        "# #{id}\n\nYou are agent #{id} of the Sebas personal agent platform.\n"
+      end
+
       # clone_from_template patch 后重读 SOUL.md（patch 落盘→内存一致）
       def reload_persona : Nil
         @persona = File.read(@memory_dir / "SOUL.md")
@@ -32,7 +38,7 @@ module Sebas
         if persona
           File.write(soul, persona) # 显式人格（测试注入）
         elsif !File.exists?(soul)
-          File.write(soul, default_soul(@id))
+          File.write(soul, AgentInstance.default_soul(@id))
         end
         @persona = File.read(soul)
       end
@@ -44,10 +50,6 @@ module Sebas
 
       def memory_write(name : String, content : String) : Nil
         File.write(@memory_dir / name, content)
-      end
-
-      private def default_soul(id : String) : String
-        "# #{id}\n\nYou are agent #{id} of the Sebas personal agent platform.\n"
       end
     end
 
