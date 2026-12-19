@@ -310,9 +310,24 @@
 | 失败路径·取消 | 通过 | 两平台真实 begin + 3/4 轮真实 poll 后 cancel → `Cancelled`、凭据空、运行目录逐文件哈希零变化 |
 | 失败路径·过期 | 通过（两平台真实） | wecom 400 次真实 poll（约 20 分钟）→ `Expired`「二维码已过期且刷新达上限」（刷新 3 次耗尽）；lark 2880 次真实 poll（约 2.4 小时，平台单轮 `expires_in` 明显长于企微，同样走完 4 轮刷新周期）→ 同一终态。两平台均零残留、设备码不落盘 |
 | 失败路径·网络中断 | 通过（注入标注） | 两平台真实 begin + 2 次真实 poll 后注入 IO 错误 → `Failed`、零残留、设备码不落盘 |
-| 失败路径·拒绝 | spec 级通过，真机待补 | `flow_spec` denied 终态、`feishu_spec` `access_denied`、`wecom_spec` `fail→Denied`、admin `onboarding_service_spec` denied 即收会话；真机点「拒绝」复现归补测（未实测第 2 条） |
+| 失败路径·拒绝 | spec 级通过，真机未复现 | `flow_spec` denied 终态、`feishu_spec` `access_denied`、`wecom_spec` `fail→Denied`、admin `onboarding_service_spec` denied 即收会话；真机点「拒绝」未留证，Maintainer 2026-12-19 按现有证据收口（未实测第 2 条） |
 | 安全核验 | 通过（含一项口径澄清） | 飞书 `device_code` 全程内存——真实流程全部终端输出中出现 0 次（`verification_url` 仅含 `user_code`）；企微 `scode` 为**二维码载荷内嵌参数**（`…/ai/qc/c?s=<scode>`），终端/管理台展示该 URL 属协议必需——日志、回执、异常消息、answers 均不含（实测 URL 外全部 CLEAN）；重放面口径回写 `10-security.md` §10.5 |
 | 全量门禁 | 通过 | `crystal spec` 2375 examples 0 failures 0 errors 11 pending（random seed 22848）；`crystal tool format --check` 通过；ameba 708 inspected 0 failures；`ruby tools/check_docs.rb` FAIL 0（WARN 58，均为既有）；release 本机 Windows 构建通过，三平台以 PR CI 为准 |
+
+### 真机补测（2026-12-19，Maintainer，macOS 本机）
+
+`accounts create --qr` 真机扫码，`tee` 逐步留痕，日志附件见 issue #825 评论（lark-scan.log / wecom-scan.log）：
+
+- 飞书（01:15 UTC）：终端渲染二维码 → 手机扫码「授权成功。feishu.cn」→「扫码落地 lark/qr-scan-e2e：
+  accepted：账号已写入并探测通过」。
+- 企微（01:17 UTC）：终端渲染二维码（载荷含内嵌 `scode`，§10.5 协议必需展示件）→「授权成功。wecom」→
+  「扫码落地 wecom/qr-scan-e2e：accepted：账号已写入并探测通过」→ 回执再现「平台未返回创建者标识…
+  不会放行任何发送者」（deny-all 口径真机再证，登记位②）。
+- 日志秘密核验：飞书 `device_code` 不出现在日志（仅 `user_code`）；企微 `scode` 仅出现在二维码载荷 URL；
+  `aibot_secret` 等秘密全程未出现——与 §10.5 口径一致。
+
+验收行「两平台真实扫码各成功一次，全程录屏或逐步记录」以满足（逐步记录）；「五条失败路径」中
+取消/过期/网络中断/探测失败四条见上表，拒绝路径真机未复现（见本节未实测第 2 条）。
 
 ### 文档回写（本卡 diff）
 
@@ -340,11 +355,13 @@
 
 ### 未实测（诚实记录）
 
-1. **两平台真实扫码补测**：Maintainer 2026-12-19 各跑通一次全链路（探测成功）但无逐步留痕；本卡以
-   `e2e-real` 驱动补测（真实二维码 → 真机扫码 → 真实 Landing → 真实探测 → 逐步日志），待执行后回填本节。
-2. **拒绝路径真机**：扫码时点「拒绝」的端到端复现，随补测执行。
+1. ~~两平台真实扫码补测~~ **已补**（2026-12-19，Maintainer 真机 `accounts create --qr`，`tee` 逐步留痕，
+   日志附件见 issue #825 评论）：两平台各一次「终端二维码 → 手机扫码 → 自动写配置 → 探测成功」，
+   企微回执再现 deny-all 口径——证据并入上文「真机补测」小节。
+2. **拒绝路径真机**：未复现。补测仅覆盖两平台成功链路，扫码点「拒绝」的端到端留证未取得；
+   spec 四处已覆盖（见上表「失败路径·拒绝」行），Maintainer 2026-12-19 按现有证据收口。
 3. **企微 `bot_info` 创建者字段**：真机扫码（12-18/19）已证实落地回执为「平台未返回创建者标识」、
-   协议注释无该字段（登记位②）；`query_result` 原文抓包核对仍未做——补测时一并确认，未文档化字段未证伪。
+   协议注释无该字段（登记位②）；`query_result` 原文抓包核对仍未做，未文档化字段未证伪。
 4. **企微 `query_result` 第三方持有 scode 行为**：仅持 `s` 的第三方在他人授权后能否取到凭据，平台侧行为未实测；
    文档已按 §10.5 如实标注重放面。
 5. ~~飞书真实等待过期~~ **已补**（2026-12-19）：lark 2880 次真实 poll（约 2.4 小时）真实到达 `Expired`
