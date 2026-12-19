@@ -6,6 +6,8 @@
 > 修订记录：2026-12-11 初稿并定稿（Q1–Q4 按候选 A）；首期**只读切片**，`tools.allow.update` 另立提案。
 > 2026-12-13 实现落地：三条命令已进 spec §9.2 契约表与命令表（`tools.list` #715、`skills.list` /
 > `skills.view` #716；契约行与文档回写 #717）。
+> 2026-12-19 收尾修订：文中「读命令匿名 / 匿名可读」是定稿时口径，已随 2026-12-16 Maintainer 收紧裁决（#853）废止——
+> HTTP 仅 `sessions.list` 匿名，其余读命令一律要求 token；正文保留定稿表述，现行口径以 [09-admin-protocol.md](../spec/09-admin-protocol.md) §9.3 为准。
 
 ## 1. 问题与现状
 

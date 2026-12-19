@@ -7,6 +7,11 @@
 
 ### Added
 
+- **Agent 模板语义提案定稿并排入 M10.5（#162）**：新增 `docs/design/proposals/agent-template-semantics.md`
+  （accepted：模型 B 指定裁决——模板 = 角色卡同层、模板库独立根与治理字段、实例化统一 `agents.create`、
+  覆盖集八项与账本审计、SKILL.md `role:` 标签改称 fork 角色技能）与
+  `docs/design/plan/wbs/m10-agent-template-semantics.md`（五包 4–6 pd，期子卡 #915、工作包 #916–#920）；
+  M10 扩为 33 包 / 61.5–94.5 pd，总量 401.5–635.5 pd / 233 包 (#922)
 - **消息来源元数据进 LLM 消息**：Agent 此前只看到裸正文，无从得知消息经哪个渠道、哪个账号、
   谁发来。`Bus::InboundMessage` 尾置 `source`（适配器选填的 `SourceContext`：会话形态 /
   作者 / 标题），落转录时与 channel / account / peer 合成 `MessageSource` 写入
@@ -27,6 +32,20 @@
   过期回收复用既有机制，恢复行挂 enabled=0 共享 schedule 对 wake 调度器不可见；
   `RecoveriesView` 只读投影白名单脱敏，`recoveries.list/get` 经 IPC 与 HTTP 双入口
   同源暴露（写面 resume/retry/skip/cancel 归 WP4，Engine 失败写路径接线归 WP3） (#921)
+- **多 worktree 的 Shards 与 Crystal 编译缓存规范**：新增
+  `docs/design/process/worktree-build-cache.md`，记录 Windows 的 `lib` junction、固定
+  `S:` 盘符与 macOS 的稳定符号链接 lane、共享 `lib` 符号链接方案，以及独立
+  `CRYSTAL_CACHE_DIR` 的操作步骤、并发约束与清理方法；新增 `tools/sebas-worktree`
+  确定性入口（默认 dry-run、依赖共享预检、lane 锁与安全清理）及跨平台测试；更新
+  process/设计索引、`AGENTS.md` 与 `CONTRIBUTING.md` 入口 (#914)
+
+### Documentation
+
+- **M9 期级门禁记录与收尾回写**：新增 `docs/design/review/m9-gate.md`——在 `2db3570` 上实跑调度四条与文档三查
+  全绿，34 包验收逐条对账，浏览器五探针 macOS 离线复跑通过，期级判定 Go；§14 路线图补 M9 行，M9 成果已随
+  v0.6.0 发布、不另发 v0.7.0（Maintainer 2026-12-19 裁决），规模表、七份 M9 WBS、五份提案排期行与四份 M10 WBS
+  依赖行同步改口径；§15.1 第 23 条登记 M9.2 写命令八处缺口 F1–F8（归 M10.4）；覆盖矩阵补 M9 七份提案与章节行；
+  admin 协议 §9.2/§9.3 按 `ANONYMOUS_READ` 现行口径回写匿名读表述并把命令表更正为 57 条，六份相关提案加修订注 (#925)
 
 ## [0.6.0] - 2026-12-19
 

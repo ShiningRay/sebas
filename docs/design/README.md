@@ -41,6 +41,7 @@
 | [weixin-qqbot-telegram-channel-onboarding.md](proposals/weixin-qqbot-telegram-channel-onboarding.md) | — | 微信/QQ/Telegram：扫码绑定与 Managed Bots 创建、Channel 运行时、验证码与许可闸（#871 accepted，M10.2） |
 | [dingtalk-channel-onboarding.md](proposals/dingtalk-channel-onboarding.md) | — | 钉钉渠道：设备授权式扫码 Provider、`DingtalkAccount`、Stream 长连接运行时、`sessionWebhook` 出站与一次性 owner 配对码（#873 accepted，M10.3） |
 | [workflow-write-consistency.md](proposals/workflow-write-consistency.md) | — | workflow 写命令闭环：单文件判定单一真源、写前查重与写后对账、禁用态与异名手写文件可管理、`workflows.list` 四段语义（#899 accepted，M10.4） |
+| [agent-template-semantics.md](proposals/agent-template-semantics.md) | — | Agent 模板与角色卡同层语义：模板 = 角色卡（模型 B）、模板库独立根与治理字段、实例化统一 `agents.create`、快照与同名拒绝、账本审计（#162 accepted，M10.5） |
 | [accounts-admin-write.md](proposals/accounts-admin-write.md) | — | 账号写命令族：accounts.* 七命令、服务层共享、enabled/待补凭据状态、`credential_refs` vault 与 source-only 轮换（#692 accepted，M8.8） |
 | [unattended-recovery.md](proposals/unattended-recovery.md) | — | 无人值守任务自动恢复：结构化错误、持久恢复、Attempt 谱系、结果对账与受控重计划（#827 accepted，M10） |
 | [mcp-protocol-support.md](proposals/mcp-protocol-support.md) | 377 | MCP 双向接入：Client/Server、stdio/Streamable HTTP、工具桥接与 OAuth 2.1 治理（#456 accepted，M8.3） |
@@ -93,6 +94,7 @@
 | [m8-gate.md](review/m8-gate.md) | 323 | M8 门禁证据主文件（M8.0–M8.6；M8.7/M8.8 拆分文件见下两行） |
 | [m8-gate-m87.md](review/m8-gate-m87.md) | 91 | M8.7 扫码 onboarding 验收（#820–#825） |
 | [m8-gate-m88.md](review/m8-gate-m88.md) | 83 | M8.8 账号写命令族验收（#845–#850） |
+| [m9-gate.md](review/m9-gate.md) | 188 | M9 门禁证据（M9.1–M9.7，随 v0.6.0 交付；F1–F8 已知缺口） |
 | [plugin-evolution.md](review/plugin-evolution.md) | 193 | 插件层演进评估 |
 | [development-plan-verification.md](review/development-plan-verification.md) | 140 | 开发计划核验 |
 | [acceptance.md](review/acceptance.md) | 128 | 首轮验收报告 |
@@ -106,13 +108,14 @@
 
 `review/` 下的报告是**存档证据**，其中出现的行号是当时那一版文件的行号，检索时按「行版」口径读，不再回改。
 
-## 开发流程 `process/`（12 篇）
+## 开发流程 `process/`（13 篇）
 
 | 文件 | 主题 |
 |---|---|
 | [process/README.md](process/README.md) | 流程索引与核心原则 |
 | [process/oneline.md](process/oneline.md) | 一句话开工速查表：每个角色一行，直接粘进 Harness |
 | [process/quickstart.md](process/quickstart.md) | 克隆后用 `tools/sebas-process` 起各角色 Agent |
+| [process/worktree-build-cache.md](process/worktree-build-cache.md) | 多 worktree 共用依赖与 Crystal 编译缓存的用法与规范 |
 | [process/implementer-loop.md](process/implementer-loop.md) | 单 Implementer 选卡、续跑与收口契约 |
 | [process/development-workflow.md](process/development-workflow.md) | 开发工作流总纲：分支模型、里程碑、issue、验收、发版 |
 | [process/maintainer.md](process/maintainer.md) | Maintainer（人）：决策与裁决 |

@@ -1,7 +1,7 @@
 # Workflow 执行 Agent 契约：`workflow.agent`
 
 > 状态：**accepted-design**（2026-12-11，[#689 裁决](https://github.com/ShiningRay/sebas/issues/689#issuecomment-7609936621)）
-> 排期：M9.6（v0.7.0，order 9），5 个实现包 7.5–11.5 pd
+> 排期：M9.6（随 v0.6.0 交付，order 9），5 个实现包 7.5–11.5 pd
 > 工作包：[m9-workflow-agent.md](../plan/wbs/m9-workflow-agent.md)
 
 ## 1. 背景

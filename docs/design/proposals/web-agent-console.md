@@ -3,7 +3,7 @@
 > 状态：**accepted**（2026-12-11 定稿）。
 > 提案：[#650](https://github.com/ShiningRay/sebas/issues/650)；§6 的 Agent 展示元数据并入自
 > [#659](https://github.com/ShiningRay/sebas/issues/659)（其 Q5 的候选口径「并入本文」已采纳）。
-> 排期：M9 · v0.7.0（M9.1 八包合计 23–33.5 pd）；工作包见 [m9-web-console.md](../plan/wbs/m9-web-console.md)。
+> 排期：M9 · 随 v0.6.0 交付（M9.1 八包合计 23–33.5 pd）；工作包见 [m9-web-console.md](../plan/wbs/m9-web-console.md)。
 > 同日 M9.2 编排写命令四包（9.5–14 pd）并入 M9，见 [m9-orchestration-write.md](../plan/wbs/m9-orchestration-write.md)。
 > 裁决：[#650 裁决评论](https://github.com/ShiningRay/sebas/issues/650#issuecomment-7604629295)、
 > [#659 裁决评论](https://github.com/ShiningRay/sebas/issues/659#issuecomment-7604693551)（2026-12-11，Q1–Q9 全取候选口径）。
@@ -17,6 +17,8 @@
 > [ShiningRay/sebas-web](https://github.com/ShiningRay/sebas-web)；主仓 CI/release 不装 Node
 > 口径不变，构建产物按快照（manifest + sha256）接回编译期嵌入，接线工作包待建；
 > 本文历史小节中的 `web/` 自该日起均指 sebas-web 仓。
+> 2026-12-19 收尾修订：文中「读命令匿名 / 匿名可读」是定稿时口径，已随 2026-12-16 Maintainer 收紧裁决（#853）废止——
+> HTTP 仅 `sessions.list` 匿名，其余读命令一律要求 token；正文保留定稿表述，现行口径以 [09-admin-protocol.md](../spec/09-admin-protocol.md) §9.3 为准。
 
 ## 1 背景与现状
 
