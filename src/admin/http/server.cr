@@ -11,6 +11,7 @@ require "../../log"
 require "../../platform/bus/bus"
 require "../../channels/registry"
 require "../../orchestration/runs_view"
+require "../../orchestration/recoveries_view"
 
 # HTTP 管理面（M1-WP9，design.md §9.1 入口 B）：与渠道回调面共用同一监听器；
 # 鉴权 token 模式（§9.1 子集，剔除 none/trusted-proxy）；SSE 事件流。
@@ -51,10 +52,15 @@ module Sebas
         # nil 时 runs.list 返回空列表（未装配不报错，保持既有调用方行为）。
         setter runs_view : ::Sebas::Orchestration::RunsView?
 
+        # recoveries 只读视图（M10-WP2 #830）：网关注入同一实例；nil 时
+        # recoveries.list 返回空列表（未装配不报错，runs.list 同口径）。
+        setter recoveries_view : ::Sebas::Orchestration::RecoveriesView?
+
         def initialize(@channels : Channels::Registry, @tap : IPC::EventTap,
                        @bind : String = "127.0.0.1", @port : Int32 = 18790,
                        @auth_mode : String = "token", @token : String? = nil,
                        @runs_view : ::Sebas::Orchestration::RunsView? = nil,
+                       @recoveries_view : ::Sebas::Orchestration::RecoveriesView? = nil,
                        @lifecycle : ::Sebas::Sessions::Lifecycle::Store? = nil,
                        @templates : ::Sebas::Agents::AgentRegistry? = nil,
                        &@on_reload : -> Hash(String, JSON::Any))
@@ -348,6 +354,10 @@ module Sebas
             ctx.response.print({runs: @runs_view.try(&.list(state)) || [] of JSON::Any}.to_json)
           when {"GET", "/api/v1/runs.get"}
             serve_run(ctx)
+          when {"GET", "/api/v1/recoveries.list"}
+            serve_recoveries(ctx)
+          when {"GET", "/api/v1/recoveries.get"}
+            serve_recovery(ctx)
           when {"GET", "/api/v1/events"}
             serve_sse(ctx)
           when {"GET", "/api/v1/sessions.lifecycle"}
@@ -540,6 +550,31 @@ module Sebas
           else
             ctx.response.status_code = 404
             ctx.response.print(%({"error": "run not found"}))
+          end
+        end
+
+        # recoveries 只读投影（M10-WP2 #830）：serve_run 同款；语义与脱敏
+        # 白名单单点在 RecoveriesView。
+        private def serve_recoveries(ctx : ::HTTP::Server::Context) : Nil
+          state = ctx.request.query_params["state"]? || ::Sebas::Orchestration::RecoveriesView::DEFAULT_STATE
+          ctx.response.content_type = "application/json"
+          unless ::Sebas::Orchestration::RecoveriesView.valid_state?(state)
+            ctx.response.status_code = 400
+            ctx.response.print(%({"error": "invalid state: #{state} (allowed: #{::Sebas::Orchestration::RecoveriesView::STATES.join("/")})"}))
+            return
+          end
+          ctx.response.print({recoveries: @recoveries_view.try(&.list(state)) || [] of JSON::Any}.to_json)
+        end
+
+        private def serve_recovery(ctx : ::HTTP::Server::Context) : Nil
+          id = ctx.request.query_params["recovery_id"]? || ""
+          result = @recoveries_view.try(&.get(id))
+          ctx.response.content_type = "application/json"
+          if result
+            ctx.response.print(result.to_json)
+          else
+            ctx.response.status_code = 404
+            ctx.response.print(%({"error": "recovery not found"}))
           end
         end
 

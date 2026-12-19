@@ -6,6 +6,7 @@ require "../commitment_admin"
 require "../projection_admin"
 require "../../platform/store/store"
 require "../../agents/agent_admin"
+require "../../orchestration/recoveries_view" # recoveries.list/get 投影（M10-WP2 #830，显式声明依赖）
 
 module Sebas
   module Admin
@@ -163,6 +164,25 @@ module Sebas
           run_id = frame.field("run_id").try(&.as_s?) || ""
           result = @runs_view.try(&.get(run_id))
           result ? ok_response(frame.id, result) : error_response(frame.id, "run not found")
+        end
+
+        # recoveries 只读投影（M10-WP2 #830）：runs_response 同款编解码——
+        # 语义与脱敏白名单单点在 RecoveriesView，本方法不得再长分支判断。
+        # get 参数名 recovery_id（不叫 id）：IPC 帧信封顶层 id 是帧号，payload
+        # 键与其同名会在 TUI client 合并 payload 时覆盖帧号，响应匹配器永远
+        # 失配（读超时回 nil）——runs.get 用 run_id 是同一道理。
+        private def recoveries_response(frame : Frame) : String
+          if frame.type == "recoveries.list"
+            state = frame.field("state").try(&.as_s?) || ::Sebas::Orchestration::RecoveriesView::DEFAULT_STATE
+            unless ::Sebas::Orchestration::RecoveriesView.valid_state?(state)
+              return error_response(frame.id, "invalid state: #{state} (allowed: #{::Sebas::Orchestration::RecoveriesView::STATES.join("/")})")
+            end
+            recoveries = @recoveries_view.try(&.list(state)) || [] of JSON::Any
+            return ok_response(frame.id, {"recoveries" => JSON::Any.new(recoveries)})
+          end
+          id = frame.field("recovery_id").try(&.as_s?) || ""
+          result = @recoveries_view.try(&.get(id))
+          result ? ok_response(frame.id, result) : error_response(frame.id, "recovery not found")
         end
 
         # 承诺与提醒管理面（M5.3-WP2 #74）：读命令匿名（语义与 HTTP /api/v1

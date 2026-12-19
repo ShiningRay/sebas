@@ -451,6 +451,65 @@ module Sebas
         "CREATE INDEX IF NOT EXISTS idx_occurrences_due ON occurrences (state, due_at)",
       ]
 
+      # ---- M10-WP2 #830：occurrences 扩展为恢复记录载体（unattended-recovery.md
+      # §5，Q1 裁决「复用 occurrences 扩展，不新建 RecoveryCase 表」）----
+      #
+      # 恢复记录 = occurrences 行：state 扩四个持久恢复态（retry_wait / waiting_user /
+      # reconciling / needs_attention），新增 recovery_payload 承载恢复描述
+      # （RunRecoveryPayload JSON——只含 id/稳定码/计数等安全字段，禁止参数正文）。
+      # SQLite 不能改 CHECK，走表重建：建新表（含扩展约束）→ 整表拷贝 → 换名 →
+      # 重建索引，单迁移事务内完成。既有三组 CHECK 语义逐字保留，另加两组恢复
+      # 约束：① 恢复态必带 payload；② payload 只允许出现在恢复态/共享 lease 态
+      # （claimed）/用户处置终态（skipped、superseded——记录进终态仍保留描述供
+      # all 视图审计），wake 专有态（pending/done/merged/invalid）不带 payload。
+      # retry_wait 沿用「due 集合」约束（due_at 必填、original_wall 必空），被
+      # wake 到期扫描看到的唯一入口仍受 s.enabled=1 JOIN 保护——恢复记录挂在
+      # enabled=0 的共享 schedule（run_recovery_store.RECOVERY_SCHEDULE_ID）下，
+      # expand_all 与 due_occurrences 均不可见（#830 持久层隔离契约）。
+      OCCURRENCES_RECOVERY_SCHEMA_V19 = [
+        <<-SQL,
+          CREATE TABLE IF NOT EXISTS occurrences_v19 (
+            id            TEXT PRIMARY KEY,
+            schedule_id   TEXT NOT NULL REFERENCES wake_schedules(id),
+            slot          TEXT NOT NULL,
+            due_at        TEXT,
+            state         TEXT NOT NULL CHECK (state IN
+                            ('pending','claimed','done','skipped','merged','invalid','superseded',
+                             'retry_wait','waiting_user','reconciling','needs_attention')),
+            original_wall TEXT,
+            original_tz   TEXT,
+            source_wall   TEXT,
+            source_tz     TEXT,
+            resolves_slot TEXT,
+            claimed_by    TEXT,
+            claim_expires_at TEXT,
+            generated_for TEXT,
+            recovery_payload TEXT,
+            created_at    TEXT NOT NULL,
+            UNIQUE (schedule_id, slot),
+            CHECK (state NOT IN ('pending','claimed','done','merged','retry_wait')
+                   OR (due_at IS NOT NULL AND original_wall IS NULL)),
+            CHECK (state != 'invalid'
+                   OR (original_wall IS NOT NULL AND original_tz IS NOT NULL AND due_at IS NULL)),
+            CHECK (due_at IS NOT NULL OR (original_wall IS NOT NULL AND original_tz IS NOT NULL)),
+            CHECK (state NOT IN ('retry_wait','waiting_user','reconciling','needs_attention')
+                   OR recovery_payload IS NOT NULL),
+            CHECK (recovery_payload IS NULL OR state IN
+                   ('retry_wait','waiting_user','reconciling','needs_attention','claimed',
+                    'skipped','superseded'))
+          )
+          SQL
+        "INSERT INTO occurrences_v19 " \
+        "(id, schedule_id, slot, due_at, state, original_wall, original_tz, source_wall, " \
+        "source_tz, resolves_slot, claimed_by, claim_expires_at, generated_for, created_at) " \
+        "SELECT id, schedule_id, slot, due_at, state, original_wall, original_tz, source_wall, " \
+        "source_tz, resolves_slot, claimed_by, claim_expires_at, generated_for, created_at " \
+        "FROM occurrences",
+        "DROP TABLE occurrences",
+        "ALTER TABLE occurrences_v19 RENAME TO occurrences",
+        "CREATE INDEX IF NOT EXISTS idx_occurrences_due ON occurrences (state, due_at)",
+      ]
+
       # ---- M5.2-WP4 延期历史表（commitments-calendar-integration.md §3.4）----
       #
       # 日终四操作（完成/改期/缩范围/退回 Inbox）的可查询迁移序列：「延期历史」
@@ -797,6 +856,11 @@ module Sebas
             SQL
           "CREATE INDEX IF NOT EXISTS idx_slack_events_pending ON slack_events(dispatched, created_at)",
         ]),
+        # v19（M10-WP2 #830）：occurrences 扩展为恢复记录载体——state 扩四个
+        # 持久恢复态、新增 recovery_payload 列（Q1：复用 occurrences，不新建
+        # RecoveryCase 表）。SQLite 不能改 CHECK，整表重建（单事务，存量行
+        # 原样拷贝）。恢复行隔离于 wake 调度器的口径见常量上方注释。
+        Migration.new(19, OCCURRENCES_RECOVERY_SCHEMA_V19),
       ]
 
       class Store
