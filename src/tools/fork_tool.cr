@@ -28,14 +28,14 @@ module Sebas
 
       def run(args : JSON::Any, ctx : ToolContext) : ToolResult
         task = args["task"]?.try(&.as_s?)
-        return ToolResult.error("task is required") if task.nil? || task.empty?
+        return ToolResult.fail("task is required", "invalid_args", ErrorCategory::Permanent) if task.nil? || task.empty?
         count = args["count"]?.try(&.as_i?) || 1
         max_concurrent = ::Sebas::Orchestration::Fork::Executor::DEFAULT_MAX_CONCURRENT
-        return ToolResult.error("count #{count} exceeds concurrency gate #{max_concurrent}") if count > max_concurrent
-        return ToolResult.error("count must be positive") if count <= 0
+        return ToolResult.fail("count #{count} exceeds concurrency gate #{max_concurrent}", "invalid_args", ErrorCategory::Permanent) if count > max_concurrent
+        return ToolResult.fail("count must be positive", "invalid_args", ErrorCategory::Permanent) if count <= 0
         mode = args["mode"]?.try(&.as_s?) || "allSettled"
         valid_mode = {"all", "any", "allSettled"}.includes?(mode)
-        return ToolResult.error("mode must be all/any/allSettled") unless valid_mode
+        return ToolResult.fail("mode must be all/any/allSettled", "invalid_args", ErrorCategory::Permanent) unless valid_mode
         deadline = args["deadline"]?.try(&.as_i?) || 3600
 
         input = ::Sebas::Orchestration::Fork::SnapshotBuilder::Input.new(
@@ -53,7 +53,8 @@ module Sebas
         summary = results.map { |res| "#{res.task_id}=#{res.state}" }.join(", ")
         ToolResult.success("forked #{results.size} subagent(s) [#{summary}]; join results will be written back to this conversation")
       rescue ex : ::Exception
-        ToolResult.error("fork failed: #{ex.message}")
+        # 派发中途失败可能有分身已启动（L3 Irreversible）：outcome_unknown
+        ToolResult.fail("fork failed: #{ex.message}", "fork_dispatch_failed", ErrorCategory::OutcomeUnknown)
       end
     end
   end

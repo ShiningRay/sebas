@@ -45,6 +45,18 @@ def engine_ctx(store) : ::Sebas::Tools::ToolContext
   ::Sebas::Tools::ToolContext.new("agent:main:engine:orchestration", "engine", "evt", store)
 end
 
+# observe 是异步 fiber：轮询收满超时窗，拿不到即 nil（不无限等）
+private def wait_for_task_end(captured : Channel(JSON::Any), seconds : Time::Span = 5.seconds) : JSON::Any?
+  deadline = Time.instant + seconds
+  until Time.instant > deadline
+    if payload = captured.receive?
+      return payload
+    end
+    sleep 10.milliseconds
+  end
+  nil
+end
+
 module Sebas
   describe "durable workflow engine (M2-WP2)" do
     it "runs all actions with phase checkpoints and completes the run (§7.2)" do
@@ -146,6 +158,89 @@ module Sebas
       # memo=failed 允许重试（重试≠重放重复投递）
       store.memo_get("action:run:wf-fail:evt-fail-1:boom").to_s.should contain("failed")
       store.close
+    end
+
+    it "task.end.error.code 传结构化稳定码，与 ToolResult 一致（M10-WP1）" do
+      store = engine_tmp_store
+      captured = Channel(JSON::Any).new(8)
+      dispatcher = ::Sebas::Plugins::HookDispatcher.new
+      dispatcher.dispatch = TaskEndCapture.new(captured)
+      dispatcher.subscribe("task.end", TaskEndCapture.manifest("cap"))
+      registry = ::Sebas::Tools::Registry.new
+      engine = ::Sebas::Orchestration::Engine.new(store, ::Sebas::Tools::Executor.new(registry, ::Sebas::Channels::Registry.new))
+      engine.hook_bus = ::Sebas::Plugins::HookBus.new(dispatcher)
+      actions = [
+        ::Sebas::Orchestration::DSL::Action.new("boom", "unknown.tool", "{}", "", "", "", 300),
+      ]
+      wf = ::Sebas::Orchestration::DSL::Workflow.new("wf-structured", "test", true,
+        ::Sebas::Orchestration::DSL::Trigger.new("webhook", "", "h"), actions, nil)
+      engine.register(wf)
+
+      result = engine.run_sync(wf, "evt-structured-1")
+      result.ok?.should be_false
+      # run 级返回值传播结构化错误面：稳定码与分类原样透传
+      result.code.should eq("unknown_tool")
+      result.category.should eq(::Sebas::Tools::ErrorCategory::Permanent)
+      # task.end 观察面：error.code 与工具结果稳定码一致（不再固定 action_failed）
+      payload = wait_for_task_end(captured) || raise "task.end payload not observed"
+      payload["error"]["code"].as_s.should eq("unknown_tool")
+      store.close
+    end
+
+    it "未分类工具错误保留 action_failed 兼容映射与审计语义（M10-WP1）" do
+      store = engine_tmp_store
+      captured = Channel(JSON::Any).new(8)
+      dispatcher = ::Sebas::Plugins::HookDispatcher.new
+      dispatcher.dispatch = TaskEndCapture.new(captured)
+      dispatcher.subscribe("task.end", TaskEndCapture.manifest("cap"))
+      registry = ::Sebas::Tools::Registry.new
+      registry.register(LegacyFailTool.new)
+      engine = ::Sebas::Orchestration::Engine.new(store, ::Sebas::Tools::Executor.new(registry, ::Sebas::Channels::Registry.new))
+      engine.hook_bus = ::Sebas::Plugins::HookBus.new(dispatcher)
+      actions = [
+        ::Sebas::Orchestration::DSL::Action.new("legacy", "legacy.fail", "{}", "", "", "", 300),
+      ]
+      wf = ::Sebas::Orchestration::DSL::Workflow.new("wf-legacy", "test", true,
+        ::Sebas::Orchestration::DSL::Trigger.new("webhook", "", "h"), actions, nil)
+      engine.register(wf)
+
+      result = engine.run_sync(wf, "evt-legacy-1")
+      result.ok?.should be_false
+      # 未分类错误：code 走 action_failed 兼容映射，category 保持 nil（无自动恢复资格）
+      result.code.should eq("action_failed")
+      result.category.should be_nil
+      payload = wait_for_task_end(captured) || raise "task.end payload not observed"
+      payload["error"]["code"].as_s.should eq("action_failed")
+      store.close
+    end
+  end
+
+  # task.end 观察捕获桩（M10-WP1）：脚本化派发，把 payload 转给测试通道
+  class TaskEndCapture < ::Sebas::Plugins::Dispatch
+    def initialize(@captured : Channel(JSON::Any))
+      super(::Sebas::Plugins::Registry.new, ::Sebas::Plugins::Runner.new(["stub-interpreter"]))
+    end
+
+    def call_plugin_for_hook(plugin_id : String, hook : String, context : JSON::Any,
+                             payload : JSON::Any, idempotency_key : String? = nil) : ::Sebas::Plugins::CallOutcome
+      @captured.send(payload) if hook == "task.end"
+      ::Sebas::Plugins::CallOutcome.success(nil, 0)
+    end
+
+    def self.manifest(id : String) : ::Sebas::Plugins::Manifest
+      ::Sebas::Plugins::Manifest.parse(%({"schema_version":1,"id":"#{id}","version":"1.0.0","api_version":"1","hooks":["task.end"],"capabilities":[]}))
+    end
+  end
+
+  # 未分类错误的兼容口径工具（M10-WP1）：旧式 error 工厂返回
+  class LegacyFailTool < ::Sebas::Tools::Tool
+    def initialize
+      super("legacy.fail", "unclassified failure",
+        ::Sebas::Tools::ReplaySemantics::Effectful, ::Sebas::Tools::Risk::Medium)
+    end
+
+    def run(args : JSON::Any, ctx : ::Sebas::Tools::ToolContext) : ::Sebas::Tools::ToolResult
+      ::Sebas::Tools::ToolResult.error("legacy boom")
     end
   end
 end

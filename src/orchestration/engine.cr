@@ -267,7 +267,7 @@ module Sebas
         when "fork"
           validation_errors = fork_arg_errors(args)
           unless validation_errors.empty?
-            return Tools::ToolResult.error("fork #{action.id}: #{validation_errors.join("；")}")
+            return Tools::ToolResult.fail("fork #{action.id}: #{validation_errors.join("；")}", "invalid_args", Tools::ErrorCategory::Permanent)
           end
 
           # 校验通过后字段必有值；从 args 重读（nil 已被 fork_arg_errors 拒绝）。
@@ -295,14 +295,16 @@ module Sebas
             fork_id, results = executor.run_with_fork_id(run_id, ctx_session, parent_agent_id, "", "", input)
           rescue ex
             close_dispersed_fork(executor, run_id)
-            return Tools::ToolResult.error("fork #{action.id} 派发失败：#{ex.message}")
+            # 派发失败但残留已确定性收口（子任务终态 + memo 不留 running，重放
+            # 重跑动作）：结果已定，瞬态/永久不可判定 → 稳定码不带分类
+            return Tools::ToolResult.fail("fork #{action.id} 派发失败：#{ex.message}", "fork_dispatch_failed", nil)
           end
           ::Sebas::Orchestration::Fork::JoinWriter.new(@store).write(fork_id)
           Tools::ToolResult.success(%({"fork_id": "#{fork_id}", "members": #{results.size}}))
         else # join
           fork_id = args["fork_id"]?.try(&.as_s?) || ""
           row = @store.expectation?(fork_id)
-          row ? Tools::ToolResult.success(%({"fork_id": "#{fork_id}", "status": "#{row.status}"})) : Tools::ToolResult.error("join: unknown fork_id #{fork_id}")
+          row ? Tools::ToolResult.success(%({"fork_id": "#{fork_id}", "status": "#{row.status}"})) : Tools::ToolResult.fail("join: unknown fork_id #{fork_id}", "join_unknown_fork", Tools::ErrorCategory::Permanent)
         end
       end
 
@@ -314,7 +316,7 @@ module Sebas
         @store.stop_task(run_id, %({"cancelled": true, "phase": #{phase}}))
         @ledger.try(&.append(run_id, "run.cancelled", %({"phase": #{phase}, "mode": "cooperative"})))
         Log.info { "run #{run_id} cancelled at phase #{phase} (cooperative)" }
-        Tools::ToolResult.error("run #{run_id}: cancelled at phase #{phase}")
+        Tools::ToolResult.fail("run #{run_id}: cancelled at phase #{phase}", "run_cancelled", Tools::ErrorCategory::Permanent)
       end
 
       # 动作实参（M9.2-WP4 #711）：DSL `idempotency_key` 展开 `${trigger.event_id}`
@@ -356,7 +358,7 @@ module Sebas
               detail = "recovery lease lost (taken over by another owner); stopping"
               @store.fail_task(run_id, detail)
               @ledger.try(&.append(run_id, "run.lease_lost", %({})))
-              return Tools::ToolResult.error("run #{run_id}: #{detail}")
+              return Tools::ToolResult.fail("run #{run_id}: #{detail}", "run_lease_lost", Tools::ErrorCategory::OutcomeUnknown)
             end
           end
 
@@ -378,14 +380,14 @@ module Sebas
             detail = "action #{action.id} previously failed (memo kept); recovery refuses retry"
             @store.fail_task(run_id, detail)
             @ledger.try(&.append(run_id, "action.retry_refused", %({"id": "#{action.id}"})))
-            return Tools::ToolResult.error("run #{run_id} failed at #{action.id}: previously failed")
+            return Tools::ToolResult.fail("run #{run_id} failed at #{action.id}: previously failed", "action_previously_failed", Tools::ErrorCategory::Permanent)
           end
           claimed = @store.memo_insert?(memo_key, "running")
           unless claimed || RunRecovery.replayable?(action.replay)
             detail = "action #{action.id} execution claim not acquired (interrupted residue or concurrent owner); outcome_unknown"
             @store.fail_task(run_id, detail)
             @ledger.try(&.append(run_id, "action.outcome_unknown", %({"id": "#{action.id}", "reason": "claim_lost"})))
-            return Tools::ToolResult.error("run #{run_id} outcome_unknown at #{action.id}")
+            return Tools::ToolResult.fail("run #{run_id} outcome_unknown at #{action.id}", "action_claim_lost", Tools::ErrorCategory::OutcomeUnknown)
           end
 
           @ledger.try(&.append(run_id, "action.start", %({"id": "#{action.id}", "tool": "#{action.tool}"})))
@@ -409,14 +411,20 @@ module Sebas
             @store.memo_replace(memo_key, "failed:#{result.error}")
             @store.fail_task(run_id, "action #{action.id} failed: #{result.error}")
             @ledger.try(&.append(run_id, "action.failed", %({"id": "#{action.id}", "error": #{result.error.to_json}})))
-            # task.end（observe）：终态不得被改变，失败原因结构化（code 必带）
+            # task.end（observe）：终态不得被改变，失败原因结构化（code 必带）。
+            # code 改传工具结果的稳定码（M10-WP1 §4「task.end 稳定码与 ToolResult
+            # 一致」）；未分类工具错误保留 action_failed 兼容映射与审计语义
+            end_code = result.code || "action_failed"
             end_payload = {
               "task_id": run_id, "status": "failed",
-              "error": {"code": "action_failed",
+              "error": {"code": end_code,
                         "message": "action #{action.id} failed: #{result.error}"},
             }
             hook_bus.observe("task.end", JSON.parse("{}"), JSON.parse(end_payload.to_json))
-            return Tools::ToolResult.error("run #{run_id} failed at #{action.id}: #{result.error}")
+            # run 级返回值传播结构化错误面（code/category/retry_after 原样透传，
+            # 未分类保持 nil——不猜分类）；code 缺失时补 action_failed 兼容映射
+            return Tools::ToolResult.fail("run #{run_id} failed at #{action.id}: #{result.error}",
+              end_code, result.category, result.retry_after)
           end
         end
         @store.complete_task(run_id, %({"workflow": "#{workflow.id}", "actions": #{workflow.actions.size}}))
