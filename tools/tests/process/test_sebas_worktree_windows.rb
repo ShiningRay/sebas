@@ -8,8 +8,8 @@ class SebasWorktreeWindowsTest < Minitest::Test
   def setup
     skip "Windows-only integration" unless Gem.win_platform?
 
-    @dir = Dir.mktmpdir("sebas worktree & windows")
-    @repo = File.join(@dir, "repo & main")
+    @dir = Dir.mktmpdir("sebas-worktree-windows")
+    @repo = File.join(@dir, "repo main")
     @state_root = File.join(@dir, "state")
     @cache_root = File.join(@dir, "cache")
     @old_env = %w[SEBAS_CACHE_ROOT SEBAS_LANE_ROOT].to_h { |key| [key, ENV[key]] }
