@@ -77,7 +77,9 @@
   `Flow` 取得扫码凭据（设备码/轮询全内存态），经与 `sebas setup` 扫码分支共用的 `Landing` 落地服务写 vault 与
   `credential_refs`（先 vault 后配置、失败按引用回滚、五态回执 Accepted/Unverified/Duplicate/Rejected/Failed）——
   与 setup/admin 不存在第二条配置写路径。仅 lark/wecom；经 setup 的 data_dir 级排他锁互斥；`--non-interactive`
-  不渲染二维码只给 URL；授权未完成不落盘；回执与终端输出不含 secret 与设备码。鉴权、幂等形状跟 accounts.create
+  不渲染二维码只给 URL；授权未完成不落盘；日志、回执与异常消息不含 secret 与设备码——终端/管理台
+  出于扫码目的展示 `verification_url` 本身（企微该 URL 即二维码载荷、内嵌 `scode`，见
+  [10-security.md](10-security.md) §10.5 的重放面口径）。鉴权、幂等形状跟 accounts.create
   （[accounts-admin-write.md](../proposals/accounts-admin-write.md) §7）。
 - `accounts.status {channel, account_id}` 只读运行期快照（IPC 查询串/NDJSON、HTTP GET `/api/v1/accounts.status` 同形）：
   - `health` / `bound`：监督体双键只读快照 + 适配器；`disabled` / `parked` 是独立状态，不伪装 `offline`；`missing` = Q4 显式缺凭据账号。
@@ -91,7 +93,8 @@
   gateway 未装配统一 501。`accounts.delete` 注销后清空该账号事件环（限流桶随适配器实例消亡）；CLI 面板 `sebas accounts status <channel>/<account>`。
 - `onboarding.begin / onboarding.poll / onboarding.cancel`（Web 扫码接线，#867）：仅 lark/wecom，AUTH_REQUIRED，
   IPC 查询串与 HTTP POST `/api/v1/onboarding.*` 同形。会话与 device_code 全程驻网关内存，web 只拿
-  `verification_url`（非机密）与轮询态；**凭据与设备码不出网关**。`begin {channel, account_id, agent_id?}`
+  `verification_url`（扫码必需的展示件；企微该 URL 内嵌 `scode`，重放面口径见
+  [10-security.md](10-security.md) §10.5）与轮询态；**凭据与设备码不出网关**。`begin {channel, account_id, agent_id?}`
   （agent 缺省 `main`，#866 同口径）回 `{attempt_id, channel, platform, verification_url, qr_matrix, interval,
   expires_in}`（`qr_matrix` 为 01 行矩阵渲染辅助，`verification_url` 才是规范事实）；
   同渠道单活，新 begin 使旧 attempt 失效。`poll {attempt_id}` 推进一步回
