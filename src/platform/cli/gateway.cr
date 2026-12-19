@@ -202,12 +202,12 @@ module Sebas
  cfg = Config::CURRENT.get.agents["main"]?
           raise Store::StoreError.new("engine fork factory: no main agent") unless cfg
           @provider_factory.call(cfg, nil)           end
-          # ledger 装配（M5.1-WP4：ledger 记录每次评估与动作——run.recover/
-          # outcome_unknown 与既有 run.start/action.* 同账本；§7.4 全记入口径）
+          # ledger 装配（M5.1-WP4：每次评估与动作同账本，§7.4 全记入口径）
           @engine = Orchestration::Engine.new(@store, @executor, "engine", Orchestration::Ledger.new(@store), fork_factory,
-            lifecycle: @lifecycle_store) # M6.7-WP1b #505：DSL fork 也写 fork_child 会话行
-          @engine.hook_bus = @hook_bus   # task 域 hook 注入（M3-WP5，#17）
-          @triggers = Orchestration::TriggerManager.new(@engine, @bus)
+            lifecycle: @lifecycle_store)                 # M6.7-WP1b #505：DSL fork 也写 fork_child 会话行
+          @engine.hook_bus = @hook_bus                   # task 域 hook 注入（M3-WP5，#17）
+          dispatcher = wire_recovery_dispatcher(@engine) # 恢复派发器（M10-WP3 #831，gateway_hooks.cr）
+          @triggers = Orchestration::TriggerManager.new(@engine, @bus, recovery: dispatcher)
           load_workflows(@engine)
           wire_workflows_list                                                                               # M9.2-WP3 #710：runs.cancel 命令面在 hooks 内一并装配
           @ipc.lifecycle_store = @lifecycle_store; @ipc.template_registry = @agent_registry                 # 管理面注入（M4.4-WP4）

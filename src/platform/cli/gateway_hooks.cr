@@ -2,6 +2,7 @@ require "json"
 require "./gateway_dispatch"
 require "../../orchestration/workflow_directory"
 require "../../orchestration/reload/workflow_reloader"
+require "../../orchestration/recovery_dispatcher"
 require "../../admin/service/workflow_writer"
 require "../../admin/service/run_replay_writer"
 require "../../sessions/scheduling/steer"
@@ -170,6 +171,24 @@ module Sebas
           view = ::Sebas::Orchestration::RecoveriesView.new(@store)
           @ipc.recoveries_view = view
           @http.recoveries_view = view
+        end
+
+        # 恢复派发器（M10-WP3 #831）：getter 供诊断/后续写命令面取用。
+        getter recovery_dispatcher : ::Sebas::Orchestration::RecoveryDispatcher? = nil
+
+        # 恢复派发器装配（M10-WP3 #831）：Engine 失败路径挂钩（失败审计落定后
+        # 建/刷新恢复记录）与到期扫描共用一份实例及其 ledger；TriggerManager
+        # cron 循环消费 dispatch_due。
+        private def wire_recovery_dispatcher(engine : ::Sebas::Orchestration::Engine) : ::Sebas::Orchestration::RecoveryDispatcher
+          unless ledger = engine.ledger
+            raise Store::StoreError.new("recovery dispatcher requires engine ledger（gateway 构造 Engine 时传入）")
+          end
+          dispatcher = ::Sebas::Orchestration::RecoveryDispatcher.new(@store, engine, ledger)
+          @recovery_dispatcher = dispatcher
+          engine.on_action_failed = ->(wf : ::Sebas::Orchestration::DSL::Workflow, run_id : String, action : ::Sebas::Orchestration::DSL::Action, result : ::Sebas::Tools::ToolResult) do
+            dispatcher.on_action_failed(wf, run_id, action, result)
+          end
+          dispatcher
         end
 
         # runs.replay 装配（M9.2-WP4 #711）：语义在 RunReplayWriter（前置校验 +

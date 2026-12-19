@@ -69,12 +69,14 @@ module Sebas
       # 幂等键存在性、checkpoint 引用、Attempt 谱系计数、失败时刻与 deadline）。
       # checkpoint 当前不参与 §6 分支——随记录持久化供对账/续跑消费（WP3+）；
       # jitter ∈ [0,1) 由调用方注入（随机不进纯函数）。
+      # max_attempts（M10-WP3 #831）：workflow 级有限预算覆盖（§7「workflow 可
+      # 声明有限预算」），缺省 MAX_ATTEMPTS 保持 WP2 口径。
       record Input,
         code : String?, category : ::Sebas::Tools::ErrorCategory?,
         replay : String, idempotent : Bool, checkpoint : String?,
         attempts : Int32, elapsed : Time::Span, deadline : Time?,
         retry_after : Int32?, reconcile_capable : Bool, now : Time,
-        jitter : Float64 = 0.0
+        jitter : Float64 = 0.0, max_attempts : Int32 = MAX_ATTEMPTS
 
       # 裁决输出：verdict 闭集；delay 仅 retry_later 携带（秒，含抖动与
       # retry_after 延后，未越 deadline），其余为 nil。
@@ -121,9 +123,10 @@ module Sebas
       end
 
       # 次数/elapsed/deadline 任一耗尽即 true（§6.5）。attempts 含原 Run；
+      # 上限取 input.max_attempts（workflow 级覆盖，缺省 MAX_ATTEMPTS）；
       # deadline 已过即耗尽（不得再安排新等待，§7）。
       def self.budget_exhausted?(input : Input) : Bool
-        return true if input.attempts >= MAX_ATTEMPTS
+        return true if input.attempts >= input.max_attempts
         return true if input.elapsed.total_seconds >= MAX_ELAPSED
         if deadline = input.deadline
           return true if deadline <= input.now

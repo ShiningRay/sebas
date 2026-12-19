@@ -23,7 +23,10 @@ module Sebas
       @mutex = Mutex.new
       @running = Atomic(Bool).new(false)
 
-      def initialize(@engine : Engine, @bus : ::Sebas::Platform::Bus::Bus)
+      # 恢复派发器（M10-WP3 #831）：cron 循环每轮消费 dispatch_due（与 wake
+      # 展开同节拍）；nil（缺省）= 不接自动恢复，既有调用方行为不变。
+      def initialize(@engine : Engine, @bus : ::Sebas::Platform::Bus::Bus,
+                     @recovery : RecoveryDispatcher? = nil)
       end
 
       # 触发面全量重载（M9.2-WP2 #709 热重载）：webhook 名集合先清空再按当前
@@ -147,6 +150,9 @@ module Sebas
               # occurrence 收口 done——崩溃在收口前由租约过期回收重投（#348 review）
               @engine.store.transition_occurrence!(occurrence.id, "claimed", "done")
             end
+            # 恢复到期扫描（M10-WP3 #831）：同一循环节拍消费 dispatch_due——
+            # 单轮异常由下方 rescue 兜住，不影响 wake 展开（CodeRabbit 同口径）
+            @recovery.try(&.dispatch_due)
           rescue ex : Cron::CronError
             # 单轮展开失败不终止扫描循环（下轮重试；表达式无效在登记期已拦）
             Log.error(exception: ex) { "scheduler pass failed: #{ex.message}" }
