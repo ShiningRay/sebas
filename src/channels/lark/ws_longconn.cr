@@ -403,7 +403,11 @@ module Sebas
             channel_type: "lark",
             account_id: @account.id,
             peer: peer,
-            content: content
+            content: content,
+            # 来源上下文：单聊 / 群聊；作者显式带出——会话键当前取 sender open_id
+            # （作者即 peer，标记里不重复出现），会话键改按 chat_id 后无需再动这里
+            source: ::Sebas::Platform::Bus::SourceContext.new(
+              chat_type: payload.dig?("event", "message", "chat_type").try(&.as_s?), sender: peer)
           ))
         end
 

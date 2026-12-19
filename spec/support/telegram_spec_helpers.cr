@@ -23,12 +23,14 @@ def build_store(tag : String) : ::Sebas::Platform::Store::Store
   ::Sebas::Platform::Store::Store.new(dir)
 end
 
+# chat_type / from 给出时写进 message（来源上下文用例）；不给 = update 未带该字段。
 def make_update(update_id : Int64, chat_id : String, text : String,
-                message_id : Int32 = 1) : ::JSON::Any
-  ::JSON.parse({
-    update_id: update_id,
-    message:   {message_id: message_id, chat: {id: chat_id.to_i64}, date: 1700000000, text: text},
-  }.to_json)
+                message_id : Int32 = 1, chat_type : String? = nil,
+                from : String? = nil) : ::JSON::Any
+  chat = chat_type ? {id: chat_id.to_i64, type: chat_type} : {id: chat_id.to_i64}
+  message = {message_id: message_id, chat: chat, date: 1700000000, text: text}
+  message = message.merge({from: {id: from.to_i64, is_bot: false}}) if from
+  ::JSON.parse({update_id: update_id, message: message}.to_json)
 end
 
 def make_non_message_update(update_id : Int64) : ::JSON::Any

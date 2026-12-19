@@ -114,8 +114,10 @@ module Sebas
             return message if callback.call(delivery)
             raise DeliveryRejected.new("collaboration delivery rejected (delivery=#{delivery_id})")
           end
-          # 未接线（#185 直投口径）：transcript 直落 + 内存 inbox（不进调度）
-          @store.append_transcript(receiver_session, "user", signed)
+          # 未接线（#185 直投口径）：transcript 直落 + 内存 inbox（不进调度）；
+          # 来源与接线路径（gateway_collaboration）同款
+          @store.append_transcript(receiver_session, "user", signed,
+            source: ::Sebas::Platform::Bus::MessageSource.new("collaboration", "internal", from_agent))
           inbox_for(to_agent).send(message)
           message
         end

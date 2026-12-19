@@ -159,6 +159,17 @@ module Sebas
           false
         end
 
+        # 来源上下文：作者与单聊 / 频道区分——events_api 消息体不带频道类型，
+        # 按频道 ID 前缀判：D 一对一、C 频道、G 多人（私聊群 / 私有频道）。
+        private def inbound_source(row : ::Sebas::Platform::Store::SlackStoreMethods::SlackEventRow) : ::Sebas::Platform::Bus::SourceContext
+          chat_type = case row.channel[0]?
+                      when 'D' then "p2p"
+                      when 'C' then "channel"
+                      when 'G' then "group"
+                      end
+          ::Sebas::Platform::Bus::SourceContext.new(chat_type: chat_type, sender: row.user)
+        end
+
         # Step 3：入总线并置 dispatched（幂等：已投递则跳过）。
         private def dispatch_pending_event(event_id : String) : Nil
           return if @store.slack_event_dispatched?(event_id)
@@ -167,7 +178,7 @@ module Sebas
           @bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
             event_id: row.event_id, channel_type: "slack", account_id: @account_id,
             peer: row.channel, content: row.text,
-            message_id: row.ts, team_id: row.team_id, ts: row.ts))
+            message_id: row.ts, team_id: row.team_id, ts: row.ts, source: inbound_source(row)))
           @store.mark_slack_event_dispatched(event_id)
         end
 
@@ -181,7 +192,7 @@ module Sebas
               @bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
                 event_id: row.event_id, channel_type: "slack", account_id: @account_id,
                 peer: row.channel, content: row.text,
-                message_id: row.ts, team_id: row.team_id, ts: row.ts))
+                message_id: row.ts, team_id: row.team_id, ts: row.ts, source: inbound_source(row)))
               @store.mark_slack_event_dispatched(row.event_id)
             end
             break if rows.size < 100

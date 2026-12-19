@@ -80,7 +80,10 @@ module Sebas
           injected = @store.transcripts(session_key).any? do |row|
             row.role == "user" && row.content.includes?("[delivery: #{delivery.delivery_id}]")
           end
-          @store.append_transcript(session_key, "user", delivery.content) unless injected
+          # 来源随行落库：协作消息来自另一 Agent（内部渠道），与外部渠道消息同一
+          # 套来源标记，收方据此分清「谁在哪个渠道说的」
+          @store.append_transcript(session_key, "user", delivery.content,
+            source: Bus::MessageSource.new("collaboration", "internal", delivery.from_agent)) unless injected
           # task 复用（CodeRabbit）：崩溃于建 task 后完成前时，重放再 INSERT 同 id
           # 必然主键冲突且 intent 永卡 dispatched——已存在即复用原任务行
           task_id = "turn:#{delivery.delivery_id}"

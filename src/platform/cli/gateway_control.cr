@@ -101,7 +101,9 @@ module Sebas
           if @lifecycle_store.archived?(session_key)
             Log.info { "read-only command receipt for archived session #{session_key} (event=#{message.event_id})" }
           else
-            @store.append_transcript(session_key, "user", message.content.strip)
+            # 命令原文同外部消息一样带来源落库（它也经同一渠道发来）
+            @store.append_transcript(session_key, "user", message.content.strip,
+              source: Bus::MessageSource.of(message))
             @store.append_transcript(session_key, "agent", receipt)
           end
           send_args = JSON.parse({channel: message.channel_type, peer: message.peer, content: receipt}.to_json)

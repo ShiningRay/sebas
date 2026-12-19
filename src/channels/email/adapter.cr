@@ -346,7 +346,9 @@ module Sebas
             channel_type: "email",
             account_id: @account.id,
             peer: mail.from,
-            content: mail.body
+            content: mail.body,
+            # 来源上下文：主题——正文列只带 body，模型此前看不到邮件标题
+            source: Platform::Bus::SourceContext.new(subject: mail.subject)
           ))
           @health = "online"
         end

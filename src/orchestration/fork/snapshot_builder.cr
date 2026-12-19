@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "../../agents/transcript_messages"
+
 module Sebas
   module Orchestration
     module Fork
@@ -57,11 +59,9 @@ module Sebas
           messages << Providers::Message.new("system", system)
           if includes.includes?("transcripts")
             window = input.window || DEFAULT_WINDOW
-            frozen_transcripts.last(window).each do |row|
-              # 存储角色 agent → provider 角色 assistant（gateway.agent_turn 同款转换）
-              role = row.role == "agent" ? "assistant" : row.role
-              messages << Providers::Message.new(role, row.content)
-            end
+            # 行 → 消息映射与主 turn 历史同一份（Agents::TranscriptMessages）：
+            # agent → assistant、tool → user，带来源的行前置首行来源标记
+            messages.concat(::Sebas::Agents::TranscriptMessages.build(frozen_transcripts.last(window)))
           end
           # 任务描述兜底为 user 消息（父会话无 transcripts 时任务仍可执行）
           messages << Providers::Message.new("user", input.task)

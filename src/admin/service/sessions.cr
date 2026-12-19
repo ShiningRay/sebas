@@ -83,8 +83,9 @@ module Sebas
           has_more = limit > 0 && rows.size > limit
           visible = limit > 0 ? rows.first(limit) : rows
           entries = visible.map do |entry|
-            JSON::Any.new({cursor: entry.id, created_at: entry.created_at, role: entry.role,
-                           content: entry.content}.to_json)
+            row = {cursor: entry.id, created_at: entry.created_at, role: entry.role, content: entry.content}
+            row = row.merge({source: JSON.parse(entry.source.to_json)}) if entry.source
+            JSON::Any.new(row.to_json)
           end
           payload = {"entries" => JSON::Any.new(entries), "has_more" => JSON::Any.new(has_more)}
           if has_more && (last = visible.last?)

@@ -65,6 +65,40 @@ module Sebas
       end
     end
 
+    it "入站带来源上下文：作者与聊天类型（private→p2p、supergroup→group），恢复扫描按 raw_payload 重建保真" do
+      store = build_store("source")
+      server = FakeBotApiServer.new
+      server.serve
+      begin
+        clock = FakeClock.new(::Time.utc(2026, 11, 27, 12, 0, 0))
+        tg, bus = build_tg_poll(store, server, "acct", clock)
+        server.queue_updates([
+          make_update(60, "-100", "group hello", chat_type: "supergroup", from: "42"),
+          make_update(61, "777", "dm hello", chat_type: "private", from: "777"),
+        ])
+        tg.poll_once
+        grouped = bus.receive?(1.second).as(::Sebas::Platform::Bus::InboundMessage)
+        grouped.content.should eq("group hello")
+        grouped.source.try(&.chat_type).should eq("group")
+        grouped.source.try(&.sender).should eq("42")
+        direct = bus.receive?(1.second).as(::Sebas::Platform::Bus::InboundMessage)
+        direct.source.try(&.chat_type).should eq("p2p")
+        direct.source.try(&.sender).should eq("777")
+
+        # 恢复扫描：两条都未被消费者确认（dispatched=false），按 raw_payload 重建
+        tg2, bus2 = build_tg_poll(store, server, "acct", clock)
+        tg2.recover_pending.should eq(2)
+        replayed = bus2.receive?(1.second).as(::Sebas::Platform::Bus::InboundMessage)
+        replayed.content.should eq("group hello")
+        replayed.source.try(&.chat_type).should eq("group")
+        replayed.source.try(&.sender).should eq("42")
+        bus2.receive?(1.second).as(::Sebas::Platform::Bus::InboundMessage).source.try(&.sender).should eq("777")
+      ensure
+        server.close
+        store.close
+      end
+    end
+
     it "消费者确认链：mark 直接置位；confirm 仅在 intent done/dispatched 时置位（窗口 C）" do
       store = build_store("confirm")
       server = FakeBotApiServer.new

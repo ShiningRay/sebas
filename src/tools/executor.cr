@@ -329,7 +329,8 @@ module Sebas
         end
         limit = args["limit"]?.try(&.as_i?) || 20
         rows = ctx.store.transcripts(key).last(limit)
-        output = rows.map { |row| "[#{row.created_at}] #{row.role}: #{row.content[0, 120]}" }.join("\n")
+        # 行首经 TranscriptMessages.label：带来源的行附来源标记（与历史消息同形）
+        output = rows.map { |row| "#{::Sebas::Agents::TranscriptMessages.label(row)}: #{row.content[0, 120]}" }.join("\n")
         ToolResult.success(output.empty? ? "(empty session)" : output)
       end
     end
