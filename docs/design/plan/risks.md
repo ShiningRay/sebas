@@ -23,6 +23,9 @@
 | 13 | Slack workspace + 2 个 Socket Mode App | **M8.1-WP5** | M8.1-WP5 开工前 |
 | 14 | 科学上网环境（仅本地实测；CI 走 mock） | M8.1-WP5 验收 | 同上 |
 | 15 | 官方 Python/TypeScript MCP SDK、本地 stdio / Streamable HTTP 测试 server、OAuth 测试授权服务器 | M8.3-WP1 spike 与 M8.3-WP9 互操作验收 | M8.3-WP1 前 |
+| 16 | 微信 iLink 真机资格：可扫码的个人微信与 iLink Bot 身份（2026-12-19 由 M10.2 引入；尚无独立 issue；#871 未做真实扫码） | **M10.2-WP3 / WP4 / WP9** 真机段 | M10.2-WP3 开工前 |
+| 17 | QQ 测试机器人：AppID/AppSecret、C2C 与群聊 @ 权限；token 主机须用测试 Bot 在 `api.bot.qq.com` 与 `bots.qq.com` 间确认后固定白名单（尚无独立 issue） | **M10.2-WP5 / WP9** 真机段 | M10.2-WP5 开工前 |
+| 18 | Telegram manager bot：BotFather 创建并开启 Bot Management Mode，另需科学上网环境（同 E.1-14）；Managed Bots 契约尚未真机验证（尚无独立 issue） | **M10.2-WP7 / WP9** 真机段 | M10.2-WP7 开工前 |
 
 ### E.2 §15.1 未验证项中影响 M0/M1 排期的前置冒烟（逐条挑出）
 

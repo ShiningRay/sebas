@@ -7,6 +7,10 @@
 
 ### Added
 
+- **微信、QQ 与 Telegram 渠道提案定稿并排入 M10.2（#871）**：契约转 accepted（§12 十二项全取
+  研判建议项：两个新 Channel 都做、QQ 未获书面许可前只交付手工凭据与创建指引、自托管 Telegram
+  manager bot）；新增 `docs/design/plan/wbs/m10-channel-onboarding.md`（九包 25–38.5 pd，期子卡 #874、
+  工作包 #875–#883）；M10 扩为 16 包 / 41–62.5 pd，总量 381–603.5 pd / 216 包 (#884)
 - **微信、QQ 与 Telegram 渠道提案草案（#871）**：新增 `weixin` iLink 长轮询、`qqbot`
   WebSocket 与 Telegram Managed Bots 扫码创建的接入设计、恢复、安全与许可边界；明确 QQ 为网页创建 +
   扫码绑定已有 Bot，`UNLICENSED` connector 未获许可前只交付手工凭据路径 (#872)
