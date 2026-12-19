@@ -15,7 +15,7 @@
   不新建 RecoveryCase 表），恢复身份按原 Run+action 确定性派生、原子 claim 与租约
   过期回收复用既有机制，恢复行挂 enabled=0 共享 schedule 对 wake 调度器不可见；
   `RecoveriesView` 只读投影白名单脱敏，`recoveries.list/get` 经 IPC 与 HTTP 双入口
-  同源暴露（写面 resume/retry/skip/cancel 归 WP4，Engine 失败写路径接线归 WP3） (#913)
+  同源暴露（写面 resume/retry/skip/cancel 归 WP4，Engine 失败写路径接线归 WP3） (#921)
 
 ## [0.6.0] - 2026-12-19
 
