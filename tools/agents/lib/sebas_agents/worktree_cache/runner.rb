@@ -25,7 +25,7 @@ module SebasAgents
         result = capture(*argv, env: env, chdir: chdir)
         return result.stdout if result.success?
 
-        raise Error, "命令失败：#{argv.join(' ')}\n#{result.stderr.strip}"
+        raise Error, "命令失败（exit #{result.status&.exitstatus}）：#{argv.join(' ')}\nstdout: #{result.stdout.strip}\nstderr: #{result.stderr.strip}"
       end
 
       # 长任务保持输出直通，同时由调用方持有 lane 锁。
