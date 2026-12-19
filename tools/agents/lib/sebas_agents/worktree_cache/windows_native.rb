@@ -87,7 +87,7 @@ module SebasAgents
       end
 
       def normalize(path)
-        expanded = File.expand_path(path).tr("\\", "/").sub(%r{/+\z}, "").downcase
+        expanded = path.to_s.tr("\\", "/").sub(%r{/+\z}, "").downcase
         expanded = expanded.sub(%r{\A//\?/}, "")
         expanded = expanded.sub(%r{\A//\./}, "")
         expanded = expanded.sub(/\A\/\?\?/, "")
