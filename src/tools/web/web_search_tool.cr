@@ -45,7 +45,7 @@ module Sebas
           perform(query)
         rescue ex : Search::SearchError
           Log.warn { "search failed provider=#{@provider.id} status=#{ex.code}" }
-          ToolResult.error("#{ex.code}: #{ex.message}")
+          ToolResult.fail("#{ex.code}: #{ex.message}", ex.code, Web.category_for(ex.code))
         end
 
         # 缓存 → provider → 渲染。只有成功且非空的结果进缓存：失败结果不缓存

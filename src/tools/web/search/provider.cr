@@ -14,7 +14,7 @@ module Sebas
       module Search
         # provider 统一错误。`code` 取契约 §12 的短码
         # （provider_unavailable / provider_configuration_error / rate_limited /
-        # timeout），由工具层原样转成 `ToolResult.error("#{code}: ...")`。
+        # timeout），由工具层原样转成 `ToolResult.fail("#{code}: ...", code, category)`（M10-WP1）。
         class SearchError < ::Exception
           getter code : String
 

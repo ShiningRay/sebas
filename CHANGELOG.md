@@ -7,6 +7,14 @@
 
 ### Added
 
+- **结构化工具错误契约（M10-WP1 #829）**：`ToolResult` 增稳定 `code`、闭集
+  `category`（transient/permanent/needs_user/outcome_unknown）与可选 `retry_after`
+  （仅 transient 存储）；`interrupted` 映射 `outcome_unknown`（error 文本保留前缀，
+  消费者改读机器分类）；src/tools 与 src/orchestration 错误调用点全量分类迁移
+  （85 处盘点，范围外保持未分类无自动恢复资格）；`task.end.error.code` 改传
+  工具结果稳定码（未分类保留 `action_failed` 兼容映射）；Executor 异常终态判定
+  改按结构化码，清退错误文本嗅探；spec/07-orchestration.md 增 §7.7 错误契约、
+  稳定码清单与调用点盘点 (#911)
 - **钉钉渠道提案定稿并排入 M10.3（#873）**：新增 `docs/design/proposals/dingtalk-channel-onboarding.md`
   （accepted：设备授权式扫码 Provider、`DingtalkAccount`、Stream 长连接运行时、`sessionWebhook` 出站与
   一次性 owner 配对码；Q1、Q3、Q9 按提案建议项落地）与 `docs/design/plan/wbs/m10-dingtalk.md`（六包

@@ -31,11 +31,11 @@ module Sebas
 
       def run(args : JSON::Any, ctx : ToolContext) : ToolResult
         key = args["session_key"]?.try(&.as_s?) || ctx.session_key
-        return ToolResult.error("session.topics 仅可读取当前会话") unless key == ctx.session_key
+        return ToolResult.fail("session.topics 仅可读取当前会话", "scope_denied", ErrorCategory::Permanent) unless key == ctx.session_key
         limit = DEFAULT_LIMIT
         if raw = args["limit"]?
           value = raw.as_i?
-          return ToolResult.error("session.topics limit 必须为正整数") unless value && value.positive?
+          return ToolResult.fail("session.topics limit 必须为正整数", "invalid_args", ErrorCategory::Permanent) unless value && value.positive?
           limit = value
         end
 
@@ -61,15 +61,15 @@ module Sebas
 
       def run(args : JSON::Any, ctx : ToolContext) : ToolResult
         key = args["session_key"]?.try(&.as_s?) || ctx.session_key
-        return ToolResult.error("session.topic_read 仅可读取当前会话") unless key == ctx.session_key
+        return ToolResult.fail("session.topic_read 仅可读取当前会话", "scope_denied", ErrorCategory::Permanent) unless key == ctx.session_key
         seq = args["seq"]?.try(&.as_i?)
-        return ToolResult.error("session.topic_read 需要 seq（段标识，见 session.topics）") if seq.nil?
-        return ToolResult.error("session.topic_read seq 非法：#{seq}") unless seq.positive?
+        return ToolResult.fail("session.topic_read 需要 seq（段标识，见 session.topics）", "invalid_args", ErrorCategory::Permanent) if seq.nil?
+        return ToolResult.fail("session.topic_read seq 非法：#{seq}", "invalid_args", ErrorCategory::Permanent) unless seq.positive?
         max_entries = parse_max_entries(args)
-        return ToolResult.error("session.topic_read max_entries 必须为正整数") if max_entries.nil?
+        return ToolResult.fail("session.topic_read max_entries 必须为正整数", "invalid_args", ErrorCategory::Permanent) if max_entries.nil?
 
         segment = ctx.store.topic_segment(key, seq.to_i32)
-        return ToolResult.error("会话无此话题段：seq=#{seq}") if segment.nil?
+        return ToolResult.fail("会话无此话题段：seq=#{seq}", "topic_not_found", ErrorCategory::Permanent) if segment.nil?
         page_result(ctx.store, key, segment, args, max_entries)
       end
 

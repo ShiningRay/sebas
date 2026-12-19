@@ -32,15 +32,15 @@ module Sebas
       # hook 异常绝不逃出 run——注入点自身按 observe 隔离口径兜底。
       def run(name : String, args : JSON::Any, ctx : ToolContext) : ToolResult
         tool = @registry.find(name)
-        return ToolResult.error("unknown tool: #{name}") unless tool
+        return ToolResult.fail("unknown tool: #{name}", "unknown_tool", ErrorCategory::Permanent) unless tool
         Log.info { "tool #{name} args=#{Registry.redact(args)} ctx=#{ctx.session_key}" }
         hooked = hook_before(tool, args, ctx)
-        return ToolResult.error("tool hook denied: #{hooked.reason}") if hooked.denied
+        return ToolResult.fail("tool hook denied: #{hooked.reason}", "tool_hook_denied", ErrorCategory::Permanent) if hooked.denied
         args = hooked.args
         # 审批前置规则闸（M8.4-WP3 #498）：命中即拒，不进入 Approvals::Center
         if denial = tool.preflight(args, ctx)
           Log.warn { "tool #{name} preflight denied: #{denial}" }
-          return ToolResult.error(denial)
+          return ToolResult.fail(denial, "preflight_denied", ErrorCategory::Permanent)
         end
         deny_result, approval_reason = irreversible_gate?(tool, args, ctx)
         return deny_result if deny_result
@@ -51,7 +51,7 @@ module Sebas
           # 异常就地转值（M3-WP5 review）：转结构化结果后仍走公共 after 通知
           # 路径——订阅者收到 exception 终态；错误返回口径不变
           Log.error(exception: ex) { "tool #{name} crashed" }
-          ToolResult.error("tool crashed: #{ex.message}")
+          crashed_result(tool, ex.message)
         end
         tool_duration_ms = (Time.instant - tool_started).total_milliseconds.to_i64
         record_side_effect(tool, args, ctx, result, approval_reason)
@@ -61,7 +61,18 @@ module Sebas
       rescue ex : ::Exception
         # typed rescue 转值：工具错误不炸进程（autobot registry.cr 先例）
         Log.error(exception: ex) { "tool #{name} crashed" }
-        ToolResult.error("tool crashed: #{ex.message}")
+        crashed_result(tool, ex.message)
+      end
+
+      # 崩溃分类（M10-WP1 §4）：effectful 工具中途崩溃=请求可能已生效但结果
+      # 无法确认 → outcome_unknown；只读工具崩溃=无未知效应但恢复面（瞬态/
+      # 永久）不可判定 → 稳定码不带分类（同样无自动恢复资格）。
+      private def crashed_result(tool : Tool?, message : String?) : ToolResult
+        if tool && tool.side_effect != SideEffect::ReadOnly
+          ToolResult.fail("tool crashed: #{message}", "tool_crashed", ErrorCategory::OutcomeUnknown)
+        else
+          ToolResult.fail("tool crashed: #{message}", "tool_crashed", nil)
+        end
       end
 
       # tool.call.before（gate+transform，§12.11）：deny（显式/异常/非法
@@ -84,7 +95,9 @@ module Sebas
       end
 
       private def hook_after(tool : Tool, ctx : ToolContext, result : ToolResult, duration_ms : Int64) : Nil
-        status = result.ok? ? "success" : (result.error.to_s.includes?("crashed") ? "exception" : "error")
+        # 异常终态判定（M10-WP1）：改按结构化码 tool_crashed 识别，不再从
+        # error 文本嗅探 "crashed" 字样（隐式前缀判断清退）
+        status = result.ok? ? "success" : (result.code == "tool_crashed" ? "exception" : "error")
         # result_summary 不含正文（M3-WP5 review，CWE-200）：tool.call.after 非
         # sensitive，摘要只承载非正文状态（digest/状态词）——输出/异常文本留在
         # 宿主日志与账本，插件读正文须走敏感批准面
@@ -116,12 +129,14 @@ module Sebas
         return result unless result.ok?
         payload = JSON.parse(%({"tool_id": #{tool.name.to_json}, "request_id": #{ctx.event_id.to_json}, "text": #{result.output.to_json}}))
         verdict = @hook_bus.transform("tool.result.transform", hook_context(ctx), payload)
-        return ToolResult.error("result transform denied: #{verdict.reason}") if verdict.denied
+        return ToolResult.fail("result transform denied: #{verdict.reason}", "result_transform_denied", ErrorCategory::Permanent) if verdict.denied
         replaced = verdict.payload.try(&.as_h?).try(&.[]?("text")).try(&.as_s?)
         replaced ? ToolResult.success(replaced, result.digest) : result
       rescue ex
         Log.warn { "tool.result.transform hook failed for #{tool.name}: #{ex.message} (deny fail-closed)" }
-        ToolResult.error("result transform failed: #{ex.message}")
+        # hook 异常转错误结果（fail-closed）：工具已执行完，效应状态已知但
+        # 恢复面不可判定——稳定码不带分类，不猜瞬态/永久（M10-WP1 §4）
+        ToolResult.fail("result transform failed: #{ex.message}", "result_transform_failed", nil)
       end
 
       private def tool_payload(tool_id : String, args : JSON::Any, ctx : ToolContext) : JSON::Any
@@ -159,13 +174,13 @@ module Sebas
         return {nil, ""} unless tool.side_effect == SideEffect::Irreversible
         approvals = ctx.approvals
         unless approvals
-          return {ToolResult.error("L3 irreversible tool requires an approvals assembly; none wired"), ""}
+          return {ToolResult.fail("L3 irreversible tool requires an approvals assembly; none wired", "approval_required", ErrorCategory::Permanent), ""}
         end
         decision = approvals.request(tool.name, tool.approval_summary(args), ctx.session_key,
           unattended: ctx.unattended, mode: ctx.approval_mode,
           reuse_memo: tool.reuses_approval_memo?)
         unless decision.approved
-          return {ToolResult.error("approval denied: #{decision.reason}"), decision.reason}
+          return {ToolResult.fail("approval denied: #{decision.reason}", "approval_denied", ErrorCategory::Permanent), decision.reason}
         end
         Log.info { "L3 approved: #{tool.name} (#{decision.reason})" }
         {nil, decision.reason}
@@ -187,10 +202,10 @@ module Sebas
         account = args["account"]?.try(&.as_s?)
         peer = args["peer"]?.try(&.as_s?)
         content = args["content"]?.try(&.as_s?)
-        return ToolResult.error("channel/account/peer/content are required") unless channel && peer && content
+        return ToolResult.fail("channel/account/peer/content are required", "invalid_args", ErrorCategory::Permanent) unless channel && peer && content
 
         adapter = @channels.resolve(channel, account)
-        return ToolResult.error("no adapter for #{channel}/#{account || "default"}") unless adapter
+        return ToolResult.fail("no adapter for #{channel}/#{account || "default"}", "no_adapter", ErrorCategory::Permanent) unless adapter
 
         # 幂等键：显式 key 或从事件上下文派生（send:<account_id>:<event_id>，§7.3）
         key = args["idempotency_key"]?.try(&.as_s?) || "send:#{adapter.account_id}:#{ctx.event_id}"
@@ -259,6 +274,9 @@ module Sebas
         rescue ex
           Log.warn { "message.sent hook skipped: #{ex.message} (observe isolation)" }
         end
+        # 适配器失败透传保持未分类（M10-WP1 盘点）：发送效应发生在 channels
+        # 适配层，本层无法判定「已拒绝未投递」还是「可能已投递」，未分类=
+        # 无自动恢复资格（fail-closed），分类归渠道层后续建卡
         result.ok? ? ToolResult.success("sent via #{adapter.channel_type}/#{adapter.account_id}") : ToolResult.error(result.error || "send failed")
       end
     end
@@ -271,7 +289,7 @@ module Sebas
 
       def run(args : JSON::Any, ctx : ToolContext) : ToolResult
         query = args["query"]?.try(&.as_s?)
-        return ToolResult.error("query is required") unless query
+        return ToolResult.fail("query is required", "invalid_args", ErrorCategory::Permanent) unless query
         rows = ctx.store.search_memory(query)
         output = rows.map { |row| "[#{row.kind}] #{row.key}: #{row.body[0, 120]}" }.join("\n")
         ToolResult.success(output.empty? ? "(no results)" : output)
@@ -289,7 +307,7 @@ module Sebas
         key = args["key"]?.try(&.as_s?)
         body = args["body"]?.try(&.as_s?)
         kind = args["kind"]?.try(&.as_s?) || "memory"
-        return ToolResult.error("key and body are required") unless key && body
+        return ToolResult.fail("key and body are required", "invalid_args", ErrorCategory::Permanent) unless key && body
         ctx.store.memo_put("memory:#{kind}:#{key}", body) # 决策级幂等：首写为准
         ctx.store.index_memory(kind, key, body)
         ToolResult.success("saved #{kind}/#{key}")
@@ -307,7 +325,7 @@ module Sebas
         # session_key 与上下文不符即拒绝（跨会话 transcript 是他人隐私面）
         key = args["session_key"]?.try(&.as_s?) || ctx.session_key
         unless key == ctx.session_key
-          return ToolResult.error("session.read 仅可读取当前会话")
+          return ToolResult.fail("session.read 仅可读取当前会话", "scope_denied", ErrorCategory::Permanent)
         end
         limit = args["limit"]?.try(&.as_i?) || 20
         rows = ctx.store.transcripts(key).last(limit)
