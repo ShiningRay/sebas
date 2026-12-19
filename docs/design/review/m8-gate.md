@@ -58,7 +58,7 @@
 | 8 | 进程面板（三类来源一致、无 token 拒绝、terminate L3、TUI 分区） | 通过（假 provider） | M8.5-WP1…WP6；真实 OS 生产者与 Windows Job 句柄见「未实测」 |
 | 9 | 斜杠命令四类 e2e | 部分通过 | M8.6-WP5 四条 e2e + 负例；真实 TUI 适配器 / IMAP / 30s deny 未观测 |
 | 10 | 三平台 | 通过 | CI run 48945823118：spec×3 与 release build×3 全 success |
-| 11 | 文档 / CHANGELOG / 版本号 | 部分通过 | docs FAIL=0；`shard.yml` 与 `src/version.cr` 均 0.6.0；**CHANGELOG 仍 `[Unreleased]`，发版 PR 转正** |
+| 11 | 文档 / CHANGELOG / 版本号 | 通过 | docs FAIL=0；`shard.yml` 与 `src/version.cr` 均 0.6.0；CHANGELOG 已随发版 PR 转 `[0.6.0] - 2026-12-19` 并开新 Unreleased |
 
 ### 长连接降级裁决（Maintainer，2026-12-19）
 
@@ -76,11 +76,14 @@
 
 ### 判定
 
-- **质量面**：format / spec / ameba / docs / release 四条 + 三平台 CI 全绿，无代码阻断。
-- **门禁面**：期级 11 条中 6 条通过（含长连接降级例外，2026-12-19 裁决）、4 条部分、1 条随发版 PR 完成
-  （CHANGELOG）。
-- **结论**：**暂不进入 v0.6.0 发版流程**。解除顺序：CHANGELOG 转 `[0.6.0] - 日期` 并开新 Unreleased →
-  本段终判回填（含 #850 证据）→ 终验复跑。
+- **质量面**：format / spec / ameba / docs / release 四条 + 三平台 CI 全绿，无代码阻断。M8.8-WP5 端到端
+  验收揭出的 #896（IPC 帧字段泄漏阻塞七命令写面）与 #897（HTTP 非法 JSON 裸 500）已随 PR #901/#902 修复
+  合入，「七命令双传输同形」转通过（[m8-gate-m88.md](m8-gate-m88.md)）；#855 测试白名单违规清零并补
+  e2e-static 门禁的 spec/ 触发（PR #910）。
+- **门禁面（终判，2026-12-19）**：期级 11 条中 **7 条通过**（含长连接降级例外裁决与 CHANGELOG 随发版 PR
+  转正）、**4 条部分**（条目 1/5/6/9，各缺一项真机或旁证，均如实入档「未实测」清单，不阻断发版）。
+- **结论**：**期级判定 Go，进入 v0.6.0 发版流程**。发版 release notes 须注明三渠道长连接形态未验证
+  （降级例外附带条件③）；真机缺口归后续期按需补测（条目 1/5/6/9 与长连接补测路径保留）。
 
 ## M8.3-WP2 协议核心验收（#463）
 

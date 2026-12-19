@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-19
+
 ### Added
 
 - **结构化工具错误契约（M10-WP1 #829）**：`ToolResult` 增稳定 `code`、闭集
@@ -751,3 +753,4 @@ attempt 递增生成 `run:<workflow>:<event>:replay:<n>`，幂等键作用域取
 [0.3.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.3.0
 [0.4.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.4.0
 [0.5.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.5.0
+[0.6.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.6.0
