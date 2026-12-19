@@ -108,7 +108,7 @@ module SebasAgents
           end
           return false if existing
 
-          @runner.capture!(WindowsNative.system_exe("subst"), drive, worktree)
+          @runner.capture!(WindowsNative.system_exe("subst"), "#{drive}:", worktree)
           true
         end
 
@@ -122,7 +122,7 @@ module SebasAgents
           return false unless current
           raise Error, "盘符映射指向其他 worktree，拒绝解除：#{stable_path}" unless same_path?(current, expected_worktree)
 
-          @runner.capture!(WindowsNative.system_exe("subst"), stable_path.delete_suffix(":"), "/D")
+          @runner.capture!(WindowsNative.system_exe("subst"), stable_path, "/D")
           true
         end
 
