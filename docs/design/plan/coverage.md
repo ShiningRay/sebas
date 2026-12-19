@@ -12,16 +12,12 @@
 | §3 三正交+路由+配置树 | M0-WP2（配置骨架）→ M1-WP1（数组化+路由）→ M5.0-WP3（#274 应用根目录与配置内相对路径） |
 | §4 分层架构+Crystal 要点 | M0-WP5（总线/worker）→ M0-WP3（持久层）→ 各渠道/管理面 WP 分层落位 |
 | §5 多账号（生命周期/三渠道） | M1-WP1~WP7 → M10.2-WP3–WP5/WP7（微信、QQ 新渠道与 Telegram Managed Bots）→ M10.3-WP1–WP3（钉钉 Stream 渠道） |
-| §5 多账号（生命周期/三渠道） | M1-WP1~WP7 |
 | §6 会话与记忆 | M0-WP3（FTS5+JSONL 双写）→ M0-WP6（记忆读写工具）→ M0-WP6b（SKILL.md 加载器，A7） |
-| §7 编排 | M2-WP1~WP6 → M10-WP1–WP7（无人值守恢复与对账） |
+| §7 编排 | M2-WP1~WP6 → M10-WP1–WP7（无人值守恢复与对账）→ M10.4-WP1–WP6（workflow 写命令闭环：校验同源、写后对账、文件可管与列表语义） |
 | §8 协作 | M3-WP1~WP3 |
-| §9 管理面 | M0-WP7（NDJSON）→ M1-WP9（HTTP）→ M1-WP8（reload 命令）→ M2-WP6（runs API）→ M3-WP6（插件生命周期 API）→ M10-WP2/WP4（恢复投影与处置）→ M10.2-WP1/WP8（onboarding.verify 与渠道入口）→ M10.3-WP4/WP5（配对码命令与钉钉入口） |
+| §9 管理面 | M0-WP7（NDJSON）→ M1-WP9（HTTP）→ M1-WP8（reload 命令）→ M2-WP6（runs API）→ M3-WP6（插件生命周期 API）→ M10-WP2/WP4（恢复投影与处置）→ M10.2-WP1/WP8（onboarding.verify 与渠道入口）→ M10.3-WP4/WP5（配对码命令与钉钉入口）→ M10.4-WP2–WP4（写前查重与写后对账、删除与定位前置、`workflows.list` 四段语义） |
 | §10 安全模型 | M0-WP6（registry risk/replay）→ M1-WP7（keyring）→ M2-WP4（审批）→ M3-WP5（沙箱）→ M10-WP3–WP7（恢复防重、对账与负例）→ M10.2-WP1–WP9（验证码与上下文秘密、端点白名单、默认访问与许可闸）→ M10.3-WP1–WP6（未配对 fail-closed、配对码一次性、`sessionWebhook` 保护） |
 | §11 配置热更新 | M1-WP8（+EX-W1-03 前置冒烟）→ M5.0-WP3（启动根目录与数据路径固定，变更须重启）→ M10.2-WP2/WP6（热更新启停与 Telegram 凭据迁移）→ M10.3-WP2（Stream 长连接启停幂等） |
-| §9 管理面 | M0-WP7（NDJSON）→ M1-WP9（HTTP）→ M1-WP8（reload 命令）→ M2-WP6（runs API）→ M3-WP6（插件生命周期 API）→ M10-WP2/WP4（恢复投影与处置） |
-| §10 安全模型 | M0-WP6（registry risk/replay）→ M1-WP7（keyring）→ M2-WP4（审批）→ M3-WP5（沙箱）→ M10-WP3–WP7（恢复防重、对账与负例） |
-| §11 配置热更新 | M1-WP8（+EX-W1-03 前置冒烟）→ M5.0-WP3（启动根目录与数据路径固定，变更须重启） |
 | §12 插件脚本层 | M3-WP4（子进程/DSL/精确 action+hook 派发）→ M3-WP5（21 hook 注入与沙箱）→ M3-WP6（包与生命周期） |
 | §13 目录结构 | 全 WP 的模块归属总表（A 节各包「范围」字段已逐一对齐 §13 目录；**skills/ 归 M0-WP6b、providers/ 归 M0-WP5 实例池骨架——原隐含承载现显式声明**） |
 | §14 路线图 | 本计划 A/B 节本体（验收勾稽） |
@@ -219,6 +215,20 @@
 | §12 验收口径 | M10.3-WP6；`m10-gate.md` M10.3 段与 v0.8.0 发版闸 |
 | §13 工作包切片 / §14 裁决项 | 期子卡 #886 与 M10.3-WP1–WP6（#887–#892） |
 | §15 未验证与来源 | M10.3-WP6 真机复核后回写 |
+
+### D.1.13 workflow 写命令闭环提案 §→WP 映射（#899，2026-12-19 accepted-design）
+
+| [workflow-write-consistency.md](../proposals/workflow-write-consistency.md) 章节 | 实现承载 WP |
+|---|---|
+| §1 背景 / §2 根因 / §3 目标与非目标 | M10.4 全包；M10.4-WP6 复核非目标 |
+| §4.1 单文件判定单一真源 / §4.6 错误文案 | M10.4-WP1 |
+| §4.2 写前查重与写后对账 | M10.4-WP2 |
+| §4.3 删除前置 / §4.4 按 id 定位文件 | M10.4-WP3 |
+| §4.5 列表语义 | M10.4-WP4 |
+| §5 契约变更清单 | M10.4-WP5 |
+| §6 失败矩阵 / §7 审计与安全边界 / §8 验收口径 | M10.4-WP1–WP4 各自范围；WP6 核验与竞态路径 |
+| §9 工作包切片 / §10 裁决记录 | 期子卡 #903 与 M10.4-WP1–WP6（#904–#909） |
+| §11 风险与兼容性 / §12 未验证与来源 | M10.4-WP4（`sebas-web` 消费核对）、WP6（IPC 与三平台验证）回写 |
 
 ### D.2 开放问题（计划视角发现，**不发明新设计决策**——设计变更归属 design.md 修订）
 
