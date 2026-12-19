@@ -98,7 +98,10 @@ fi
 # 不参与 spec/ameba 的 code 判定——e2e/ 改动不触发三平台 spec 矩阵。
 # 覆盖面必须包含「检查器自己」与「它依赖的接线」：只认 ^e2e/ 时，改
 # tools/tests/e2e/、Makefile 的 e2e 目标或本脚本都不会跑那套检查（核验方实测指出）。
-e2e_relevant='^(e2e/|tools/tests/e2e/|Makefile$|\.github/scripts/changes_detect\.sh$|\.github/workflows/ci\.yml$)'
+# spec/ 也在内（#855）：hermetic 四组断言的检查对象是 spec/**/*.cr，此前
+# 只在 e2e/ 变更时跑，spec 里新增违规 URL 会静默进 main（e2e 域仅 Makefile
+# 入口，CI 不跑）。
+e2e_relevant='^(spec/|e2e/|tools/tests/e2e/|Makefile$|\.github/scripts/changes_detect\.sh$|\.github/workflows/ci\.yml$)'
 if grep -qE "$e2e_relevant" <<< "$changed"; then
   e2e=true
 else

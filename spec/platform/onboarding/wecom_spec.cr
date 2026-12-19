@@ -1,3 +1,4 @@
+# spec-external-ok: onboarding 协议固定端点 work.weixin.qq.com（QR 载荷与端点白名单断言需要真实域），零请求（#855）
 require "spec"
 require "json"
 require "../../../src/platform/onboarding/wecom"

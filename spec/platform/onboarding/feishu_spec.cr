@@ -1,3 +1,4 @@
+# spec-external-ok: onboarding 协议固定端点 open.feishu.cn / accounts.feishu.cn 与填充样本，域语义与白名单覆盖需要真实平台域形状，零请求（#855）
 require "spec"
 require "json"
 require "base64"

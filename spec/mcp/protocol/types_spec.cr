@@ -31,7 +31,7 @@ describe "MCP 类型（M8.3-WP2）" do
   end
 
   it "列表信封：ttlMs/cacheScope 只允许出现在 2026-07-28" do
-    raw = types_any(%({"items":[{"uri":"file://a","name":"a"}],"ttlMs":60000,"cacheScope":"public"}))
+    raw = types_any(%({"items":[{"uri":"file://a.test","name":"a.test"}],"ttlMs":60000,"cacheScope":"public"}))
     latest = Sebas::Mcp::Protocol::Types::ListEnvelope.parse(
       raw, Sebas::Mcp::Protocol::LATEST)
     latest.ttl_ms.should eq(60_000_i64)
@@ -47,7 +47,7 @@ describe "MCP 类型（M8.3-WP2）" do
     tool.to_json_object.keys.sort!.should eq(%w[description inputSchema name])
 
     resource = Sebas::Mcp::Protocol::Types::Resource.parse(
-      types_any(%({"uri":"file:///a.txt","name":"a","mimeType":"text/plain"})))
+      types_any(%({"uri":"file:///a.txt","name":"a.test","mimeType":"text/plain"})))
     resource.mime_type.should eq("text/plain")
   end
 

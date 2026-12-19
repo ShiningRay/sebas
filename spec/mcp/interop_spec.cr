@@ -13,7 +13,7 @@ include Sebas::Mcp::Server
 # 2025-06-18 / 2025-11-25 两个 Server 兼容版本；不触网、不依赖官方 SDK 二进制。
 private def interop_principal : Principal
   Principal.new(id: "interop", agent_id: "main", account_id: "local", session_key: "s-interop",
-    allowed_tools: ["echo"], allowed_resources: ["mem://doc"], allowed_prompts: ["greet"])
+    allowed_tools: ["echo"], allowed_resources: ["mem://doc.test"], allowed_prompts: ["greet"])
 end
 
 private def interop_facade : Facade
@@ -27,9 +27,9 @@ private def interop_facade : Facade
       "required"   => JSON::Any.new([JSON::Any.new("q")]),
     } of String => JSON::Any))]
   end
-  resources = ->(_p : Principal) { [ExposedResource.new("mem://doc", "Doc", "text/plain")] }
+  resources = ->(_p : Principal) { [ExposedResource.new("mem://doc.test", "Doc", "text/plain")] }
   reader = ->(uri : String, _p : Principal) do
-    raise UnknownResource.new(uri) unless uri == "mem://doc"
+    raise UnknownResource.new(uri) unless uri == "mem://doc.test"
     "interop body"
   end
   prompts = ->(_p : Principal) { [ExposedPrompt.new("greet", "问候模板")] }
@@ -77,8 +77,8 @@ describe "MCP 互操作（Server 侧 2025-06-18/2025-11-25）" do
 
   it "resources/list 与 resources/read 遵循 read model" do
     list = interop_call(interop_facade, "resources/list")["result"]["resources"].as_a
-    list[0]["uri"].as_s.should eq "mem://doc"
-    read = interop_call(interop_facade, "resources/read", params: {"uri" => JSON::Any.new("mem://doc")})
+    list[0]["uri"].as_s.should eq "mem://doc.test"
+    read = interop_call(interop_facade, "resources/read", params: {"uri" => JSON::Any.new("mem://doc.test")})
     read["result"]["contents"][0]["text"].as_s.should eq "interop body"
   end
 
@@ -91,10 +91,10 @@ describe "MCP 互操作（Server 侧 2025-06-18/2025-11-25）" do
   it "官方 client 的错误路径：未知方法 -32601、未知资源 -32002" do
     interop_call(interop_facade, "nope")["error"]["code"].as_i.should eq -32601
     allowed = Principal.new(id: "interop", agent_id: "main", account_id: "local", session_key: "s-interop",
-      allowed_resources: ["mem://nope"])
+      allowed_resources: ["mem://nope.test"])
     body = {"jsonrpc" => JSON::Any.new("2.0"), "id" => JSON::Any.new("r2"),
             "method" => JSON::Any.new("resources/read"),
-            "params" => JSON::Any.new({"uri" => JSON::Any.new("mem://nope")})} of String => JSON::Any
+            "params" => JSON::Any.new({"uri" => JSON::Any.new("mem://nope.test")})} of String => JSON::Any
     JSON.parse(interop_facade.handle(JSON::Any.new(body).to_json, allowed).body)["error"]["code"].as_i.should eq -32002
   end
 

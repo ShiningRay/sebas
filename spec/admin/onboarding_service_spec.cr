@@ -1,3 +1,4 @@
+# spec-external-ok: FakeProvider 的 domain 返回真实平台域 accounts.feishu.cn，覆盖 onboarding 域语义（域切换/白名单形状），零请求（#855）
 require "spec"
 require "file_utils"
 require "yaml"

@@ -11,7 +11,7 @@ require "../../src/mcp/server/ipc_executor"
 
 include Sebas::Mcp::Server
 
-private def build_principal(tools = ["echo"], resources = ["mem://a"], prompts = ["greet"]) : Principal
+private def build_principal(tools = ["echo"], resources = ["mem://a.test"], prompts = ["greet"]) : Principal
   Principal.new(id: "p1", agent_id: "main", account_id: "local", session_key: "s-1",
     allowed_tools: tools, allowed_resources: resources, allowed_prompts: prompts)
 end
@@ -24,9 +24,9 @@ private def build_facade(calls : Array(String)) : Facade
   lister = ->(_p : Principal) do
     [ExposedTool.new("echo", "回显", JSON::Any.new({"type" => JSON::Any.new("object")} of String => JSON::Any))]
   end
-  resources = ->(_p : Principal) { [ExposedResource.new("mem://a", "A")] }
+  resources = ->(_p : Principal) { [ExposedResource.new("mem://a.test", "A")] }
   reader = ->(uri : String, _p : Principal) do
-    raise UnknownResource.new(uri) unless uri == "mem://a"
+    raise UnknownResource.new(uri) unless uri == "mem://a.test"
     "body-a"
   end
   prompts = ->(_p : Principal) { [ExposedPrompt.new("greet", "问候")] }
@@ -103,10 +103,10 @@ describe "MCP server facade" do
 
   it "resources/read 未知资源 -32002，已知资源返回正文" do
     facade = build_facade([] of String)
-    unknown = facade.handle(rpc("resources/read", params: {"uri" => JSON::Any.new("mem://zzz")}),
-      build_principal(resources: ["mem://a", "mem://zzz"]))
+    unknown = facade.handle(rpc("resources/read", params: {"uri" => JSON::Any.new("mem://zzz.test")}),
+      build_principal(resources: ["mem://a.test", "mem://zzz.test"]))
     JSON.parse(unknown.body)["error"]["code"].should eq -32002
-    ok = facade.handle(rpc("resources/read", params: {"uri" => JSON::Any.new("mem://a")}), build_principal)
+    ok = facade.handle(rpc("resources/read", params: {"uri" => JSON::Any.new("mem://a.test")}), build_principal)
     JSON.parse(ok.body)["result"]["contents"][0]["text"].should eq "body-a"
   end
 
