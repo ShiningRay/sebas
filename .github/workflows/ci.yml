@@ -143,6 +143,28 @@ jobs:
         if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
         uses: ./.github/actions/setup
 
+      # Windows helper 依赖 Win32 reparse point/subst，只有 windows-latest 能真机验证。
+      # 其他矩阵腿在此 no-op；仍沿用 BUILD_GATE，避免文档增量假绿。
+      - name: Test Windows worktree cache helper
+        if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" != "Windows" ]; then exit 0; fi
+          best=""
+          for dir in /c/hostedtoolcache/windows/Ruby/*/x64; do
+            [ -x "$dir/bin/ruby" ] || continue
+            version="$("$dir/bin/ruby" -e 'print RUBY_VERSION')"
+            if [ -z "$best" ] || printf '%s\n%s\n' "$best_version" "$version" | sort -V -C; then
+              best="$dir"; best_version="$version"
+            fi
+          done
+          if [ -n "$best" ]; then
+            echo "$best/bin" >> "$GITHUB_PATH"
+            export PATH="$best/bin:$PATH"
+          fi
+          ruby -v
+          ruby tools/tests/process/test_sebas_worktree_windows.rb
+
       - name: Cache shards
         if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
