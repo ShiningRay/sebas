@@ -1,3 +1,4 @@
+# spec-external-ok: 断言 SPEC_TABLE 规格表真实 base_url（api.deepseek.com / api.openai.com）字面量，纯配置断言零请求（#855）
 require "spec"
 require "../../src/sebas"
 require "../../src/admin/service/commands"
