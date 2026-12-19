@@ -64,6 +64,11 @@
 
 - 身份定位一律 `(channel, account_id)` 双键；身份字段不可改，凭据只走 `rotate-credential`（source-only，M8.8-WP3），
   enable/disable 写配置开关经热更新管线生效；写命令要求 token，读命令匿名口径随 2026-12-16 收紧裁决（§9.1 表外不再假设匿名读）。
+- **帧信封键不属于业务参数（#896）**：TUI/CLI 的 `client.request` 把载荷平铺进 `{type, id, ...}` 帧顶层，
+  服务端把整帧 `data` 当 params——`type`（纯控制键）与 `id`（请求关联键；`approvals.approve|deny` 的审批 id
+  与帧 id 同字段是 §9.2 既有约定，`processes.terminate` 用 `process_id` 规避复用是同款教训）不计入
+  `accounts.create/update` 的闭集 unknown 校验；信封键也无落盘消费者（account_node/apply_patch 只读白名单键）。
+  HTTP 直连不带信封键，行为不变。新增带闭集校验的命令沿用同一豁免，业务参数应避免占用 `type`/`id` 键名。
 - `accounts.rotate-credential {channel, account_id, name, source}`（M8.8-WP3 #848）：`name` 只收该渠道/形态
   `required_credential_groups` 内的名字，未知名 `invalid_argument`；`source ∈ {kind:"file",path} / {kind:"env",name} / {kind:"stdin"}`，
   file/env 由 gateway 就地读取；`stdin` 仅本地 CLI，值经 IPC `stdin_value` 可信通道传入，HTTP 载荷含 `stdin_value` 或

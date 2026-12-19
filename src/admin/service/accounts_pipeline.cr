@@ -196,10 +196,19 @@ module Sebas
           {channel, account_id}
         end
 
+        # IPC 帧信封键（#896）：`type` 是纯控制键；`id` 是请求关联键，且
+        # approvals.approve|deny 的审批 id 与帧 id 同字段（09-admin-protocol.md
+        # §9.2 既有约定；processes.terminate 用 process_id 规避复用是同款教训）。
+        # 信封键不属于业务参数——IPC 路径 `service_response` 把整帧 data 当
+        # params，闭集校验若把它们计入 unknown，create/rotate/update 经 IPC/CLI
+        # 全部误拒（HTTP 直连不带信封键，行为不变）。键也无消费者：account_node /
+        # apply_patch 只读白名单键，放行不产生落盘副作用。
+        ENVELOPE_KEYS = %w[type id]
+
         private def unknown_fields(params : JSON::Any, allowed : Array(String)) : Array(String)
           hash = params.as_h?
           return [] of String unless hash
-          hash.keys.reject { |key| allowed.includes?(key) }
+          hash.keys.reject { |key| allowed.includes?(key) || ENVELOPE_KEYS.includes?(key) }
         end
 
         # 各渠道可写的非标识字段（凭据与启停开关不在内，见 FORBIDDEN_UPDATE_KEYS）。
