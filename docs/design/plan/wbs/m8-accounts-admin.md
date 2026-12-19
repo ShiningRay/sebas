@@ -106,6 +106,24 @@ disable / rotate-credential`，以及 `sebas accounts create --qr` 的入口收�
   失败路径可回滚；docs-check FAIL 0、verify docs/anchors 0 blocker；标准四条全绿。
 - 估时：1–2 pd。
 
+- **交付记录（2026-12-19，#850）**：
+  - 端到端（Windows 11 本机，真实 gateway HTTP+IPC+CLI 三面，temp home，证据在 gitignored
+    `.sebas-agent/evidence-850/`）：create（HTTP 平铺字段 + Q4 `health=missing`）、status（`missing`/
+    `disabled`/`parked` 独立态、重复查询逐字节一致）、rotate（file/env/stdin 三源 + 存量明文迁移
+    `migrated:true` + 配置整组换 `keyring:` 引用）、enable 412 前置/补齐成功/disable→enable 幂等回开、
+    update 白名单 applied/身份键与 `credentials` 400、delete 绑定引用 409（附 `referenced_by`）+ 无引用
+    删除成功（vault 命名空间警告 + `health=deleted` + 再查 404）、非法渠道/未知名（附 accepted 清单）/
+    超长 id 400、无 token 401、CLI 无 gateway exit 1。安全清扫：3 个轮换秘密在全部输出/日志/配置零出现。
+    同名跨渠道 email/qa 与 lark/qa 双键隔离实证。
+  - **登记位（缺陷/观察，不改 `src/`）**：① IPC 帧控制字段 `type`/`id` 泄漏进写命令 params——经 IPC/CLI 的
+    create/rotate 全 400 `unknown fields: type, id`（HTTP 面完好；enable/disable/delete/list/status 不受
+    影响）；位置 `src/admin/ipc/server.cr` `service_response` + `src/admin/tui/client.cr` `request`，建议
+    服务端剥帧字段并补 IPC 写命令回归 spec；② HTTP 非法 JSON body → 裸 500 无日志（`command_params` 的
+    `JSON.parse` 未转 400）；③ 同账号两凭据轮换同值时 supervisor 自引用 duplicate park
+    （`duplicates=email/qa2`），语义归裁决。
+  - 门禁：`crystal spec` 2375/0（seed 77093）、format、ameba、check_docs FAIL 0、Windows release 通过；
+    三平台以 CI 为准。证据段与 #144 对账见 [m8-gate.md](../../review/m8-gate.md) M8.8 节。
+
 ## 4. 依赖 DAG、开工闸与发版前置
 
 - 原生边：#844 → #846；#846 → {#847, #848}；{#846, #848} → #849；{#847, #848, #849} → #850。
