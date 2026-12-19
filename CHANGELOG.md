@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **多 worktree 的 Shards 与 Crystal 编译缓存规范**：新增 `docs/design/process/worktree-build-cache.md`，记录 Windows 下共享 `lib`、固定 `S:` 盘符和独立 `CRYSTAL_CACHE_DIR` 的操作步骤、并发约束与清理方法；更新 process/设计索引、`AGENTS.md` 与 `CONTRIBUTING.md` 入口 (#914)
+
 ## [0.6.0] - 2026-12-19
 
 ### Added
