@@ -11,13 +11,17 @@
 | §1 执行摘要 / §2 目标与非目标 | 全局：各 M-gate（非目标=不建，无 WP） |
 | §3 三正交+路由+配置树 | M0-WP2（配置骨架）→ M1-WP1（数组化+路由）→ M5.0-WP3（#274 应用根目录与配置内相对路径） |
 | §4 分层架构+Crystal 要点 | M0-WP5（总线/worker）→ M0-WP3（持久层）→ 各渠道/管理面 WP 分层落位 |
-| §5 多账号（生命周期/三渠道） | M1-WP1~WP7 → M10.2-WP3–WP5/WP7（微信、QQ 新渠道与 Telegram Managed Bots） |
+| §5 多账号（生命周期/三渠道） | M1-WP1~WP7 → M10.2-WP3–WP5/WP7（微信、QQ 新渠道与 Telegram Managed Bots）→ M10.3-WP1–WP3（钉钉 Stream 渠道） |
+| §5 多账号（生命周期/三渠道） | M1-WP1~WP7 |
 | §6 会话与记忆 | M0-WP3（FTS5+JSONL 双写）→ M0-WP6（记忆读写工具）→ M0-WP6b（SKILL.md 加载器，A7） |
 | §7 编排 | M2-WP1~WP6 → M10-WP1–WP7（无人值守恢复与对账） |
 | §8 协作 | M3-WP1~WP3 |
-| §9 管理面 | M0-WP7（NDJSON）→ M1-WP9（HTTP）→ M1-WP8（reload 命令）→ M2-WP6（runs API）→ M3-WP6（插件生命周期 API）→ M10-WP2/WP4（恢复投影与处置）→ M10.2-WP1/WP8（onboarding.verify 与渠道入口） |
-| §10 安全模型 | M0-WP6（registry risk/replay）→ M1-WP7（keyring）→ M2-WP4（审批）→ M3-WP5（沙箱）→ M10-WP3–WP7（恢复防重、对账与负例）→ M10.2-WP1–WP9（验证码与上下文秘密、端点白名单、默认访问与许可闸） |
-| §11 配置热更新 | M1-WP8（+EX-W1-03 前置冒烟）→ M5.0-WP3（启动根目录与数据路径固定，变更须重启）→ M10.2-WP2/WP6（热更新启停与 Telegram 凭据迁移） |
+| §9 管理面 | M0-WP7（NDJSON）→ M1-WP9（HTTP）→ M1-WP8（reload 命令）→ M2-WP6（runs API）→ M3-WP6（插件生命周期 API）→ M10-WP2/WP4（恢复投影与处置）→ M10.2-WP1/WP8（onboarding.verify 与渠道入口）→ M10.3-WP4/WP5（配对码命令与钉钉入口） |
+| §10 安全模型 | M0-WP6（registry risk/replay）→ M1-WP7（keyring）→ M2-WP4（审批）→ M3-WP5（沙箱）→ M10-WP3–WP7（恢复防重、对账与负例）→ M10.2-WP1–WP9（验证码与上下文秘密、端点白名单、默认访问与许可闸）→ M10.3-WP1–WP6（未配对 fail-closed、配对码一次性、`sessionWebhook` 保护） |
+| §11 配置热更新 | M1-WP8（+EX-W1-03 前置冒烟）→ M5.0-WP3（启动根目录与数据路径固定，变更须重启）→ M10.2-WP2/WP6（热更新启停与 Telegram 凭据迁移）→ M10.3-WP2（Stream 长连接启停幂等） |
+| §9 管理面 | M0-WP7（NDJSON）→ M1-WP9（HTTP）→ M1-WP8（reload 命令）→ M2-WP6（runs API）→ M3-WP6（插件生命周期 API）→ M10-WP2/WP4（恢复投影与处置） |
+| §10 安全模型 | M0-WP6（registry risk/replay）→ M1-WP7（keyring）→ M2-WP4（审批）→ M3-WP5（沙箱）→ M10-WP3–WP7（恢复防重、对账与负例） |
+| §11 配置热更新 | M1-WP8（+EX-W1-03 前置冒烟）→ M5.0-WP3（启动根目录与数据路径固定，变更须重启） |
 | §12 插件脚本层 | M3-WP4（子进程/DSL/精确 action+hook 派发）→ M3-WP5（21 hook 注入与沙箱）→ M3-WP6（包与生命周期） |
 | §13 目录结构 | 全 WP 的模块归属总表（A 节各包「范围」字段已逐一对齐 §13 目录；**skills/ 归 M0-WP6b、providers/ 归 M0-WP5 实例池骨架——原隐含承载现显式声明**） |
 | §14 路线图 | 本计划 A/B 节本体（验收勾稽） |
@@ -197,6 +201,24 @@
 | §10 验收口径 | M10.2-WP9；`m10-gate.md` M10.2 段与 v0.8.0 发版闸 |
 | §11 工作包切片 / §12 裁决项 | 期子卡 #874 与 M10.2-WP1–WP9（#875–#883） |
 | §13 未验证与来源 | M10.2-WP9 真机复核后回写 |
+
+### D.1.12 钉钉渠道提案 §→WP 映射（#873，2026-12-19 accepted-design）
+
+| [dingtalk-channel-onboarding.md](../proposals/dingtalk-channel-onboarding.md) 章节 | 实现承载 WP |
+|---|---|
+| §1–§2 背景、目标与非目标 | M10.3 全包；M10.3-WP6 复核非目标 |
+| §3 平台事实 | M10.3-WP1（§3.1–§3.2、§3.4 探测）、WP2（§3.3 Stream 协议）；WP6 真机复核 |
+| §4 Onboarding 适配器 | M10.3-WP1 |
+| §5 配置与账号模型 | M10.3-WP1 |
+| §6 Stream 长连接运行时 | M10.3-WP2 |
+| §7.1 出站 | M10.3-WP3 |
+| §7.2 默认访问 / §7.3 Owner 配对码 | M10.3-WP4；WP2（ingress fail-closed） |
+| §8 持久化、恢复与热更新 | M10.3-WP2、WP4 |
+| §9 入口与文档 | M10.3-WP5 |
+| §10 安全边界 / §11 失败矩阵 | M10.3-WP1–WP5 各自范围；WP6 核验与故障注入 |
+| §12 验收口径 | M10.3-WP6；`m10-gate.md` M10.3 段与 v0.8.0 发版闸 |
+| §13 工作包切片 / §14 裁决项 | 期子卡 #886 与 M10.3-WP1–WP6（#887–#892） |
+| §15 未验证与来源 | M10.3-WP6 真机复核后回写 |
 
 ### D.2 开放问题（计划视角发现，**不发明新设计决策**——设计变更归属 design.md 修订）
 

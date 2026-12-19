@@ -11,6 +11,10 @@
 > - **Telegram 迁至 `M3 · Telegram 渠道补位`**（M3-WP7/WP8）；本文 §3 与 §4.2 关于 Telegram 的设计与恢复语义仍为权威契约来源，只是实施轨道换到 M3。
 > - **M8 同时纳入企微与飞书的生产接线**（M8.1-WP2 / WP3 / WP4）：M1-WP4/WP5 只交过协议层，`spawn_adapters` 从未装配 wecom/lark，真机验收一直挂 E.1 未闭环。该部分不在本文设计范围内，契约见 [spec/05-multi-account.md](../spec/05-multi-account.md) §5.5/§5.6 与 [plan/wbs/m8-channels.md](../plan/wbs/m8-channels.md)。
 > - 本文标题保留「M8 渠道扩展」以维持历史引用可解析；milestone 与父卡已改名「渠道补齐（WeCom + Lark + Slack）」。
+>
+> **2026-12-19 订正**（小改，不改变本期范围）：钉钉已另有官方 OpenClaw 连接器（MIT），§2 矩阵钉钉行的
+> OpenClaw 一栏随之更新；钉钉由 Proposal #873 另立并排入 M10.3，契约见
+> [dingtalk-channel-onboarding.md](dingtalk-channel-onboarding.md)，§3.1 非目标同步指向。
 
 ## 1. 背景与动机
 
@@ -69,7 +73,7 @@ Sebas 当前渠道数 = 3，对标对象成熟渠道数 ≥ 17（多账号一等
 | IRC | ✅ via plugin | ✅ official | ✅ | 长连接 | 国内可 | P3 |
 | Mattermost | — | ✅ official | ✅ | 长连接 | 自建可 | P3 |
 | QQ bot | ✅ native | ✅ official | ❌ 未列入 | 长连接 | 国内可 | P3 |
-| 钉钉 DingTalk | ✅ native | — | — | Stream 长连接 | 国内可 | P3 |
+| 钉钉 DingTalk | ✅ native | ✅ external plugin（钉钉官方，MIT） | — | Stream 长连接 | 国内可 | P3 → #873（M10.3） |
 | 个人微信 WeChat | ✅ via iLink | ✅ external plugin | — | iLink Bot API | 国内可，协议风险 | **不做**（OpenClaw 同款由社区在仓外维护，风险隔离） |
 | SMS（Twilio） | ✅ native | ✅ official | — | webhook | 付费 + 国内落地困难 | **本期排除**（用户决策） |
 
@@ -86,7 +90,7 @@ Sebas 当前渠道数 = 3，对标对象成熟渠道数 ≥ 17（多账号一等
 
 ### 3.1 非目标（本期不做）
 
-- 不做 Discord / Matrix / Teams / WhatsApp / Signal / LINE / Google Chat / iMessage / IRC / Mattermost / QQ bot / 钉钉（见 §2 优先级）。
+- 不做 Discord / Matrix / Teams / WhatsApp / Signal / LINE / Google Chat / iMessage / IRC / Mattermost / QQ bot / 钉钉（见 §2 优先级；钉钉已于 2026-12-19 由 #873 另立 Proposal 并排入 M10.3）。
 - 不做 SMS（用户决策排除）。
 - 不做个人微信 WeChat（协议风险渠道，按 OpenClaw 惯例由社区仓外维护）。
 - 不做 Slack Relay Mode / HTTP Request URLs（OpenClaw 已明列为三种 transport 中的历史形态，首期只做 Socket Mode）。
