@@ -51,6 +51,7 @@ module Sebas
         entries = read["payload"]["entries"].as_a
         entries.size.should eq(1)
         JSON.parse(entries[0].as_s)["content"].as_s.should eq("hello there")
+        JSON.parse(entries[0].as_s).as_h.has_key?("source").should be_false # 无来源的条目不带该键
 
         # 未握手客户端被拒绝
         raw = TCPSocket.new("127.0.0.1", server.port)
@@ -60,6 +61,30 @@ module Sebas
         reply = raw.gets.should_not be_nil
         JSON.parse(reply)["error"].as_s.should contain("handshake")
         raw.close
+        client.close
+      ensure
+        server.close
+        store.close
+      end
+    end
+
+    it "sessions.read 条目带出 source（来源元数据）" do
+      store = ipc_store
+      key = "agent:main:acc1:lark:p1"
+      store.append_transcript(key, "user", "from lark",
+        source: ::Sebas::Platform::Bus::MessageSource.new("lark", "acc1", "p1", "group", "u9"))
+      data_dir = Path[Dir.tempdir, "sebas-ipc-spec", Random::Secure.hex(4)]
+      server = Admin::IPC::Server.new(store, data_dir, port: 0) { {} of String => JSON::Any }
+      server.listen
+      begin
+        client = Admin::TUI::Client.new(server.discovery_path)
+        client.handshake.should_not be_nil
+        read = client.request("sessions.read", {"session_key" => JSON::Any.new(key)}).should_not be_nil
+        entry = JSON.parse(read["payload"]["entries"].as_a.first.as_s)
+        entry["content"].as_s.should eq("from lark")
+        entry["source"]["channel"].as_s.should eq("lark")
+        entry["source"]["chat_type"].as_s.should eq("group")
+        entry["source"]["sender"].as_s.should eq("u9")
         client.close
       ensure
         server.close

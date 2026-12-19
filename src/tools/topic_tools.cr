@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "./registry"
+require "../agents/transcript_messages"
 require "../platform/store/store"
 
 # 话题段取回工具（M4x-TopicSeg-WP4 #542，契约 topic-segment-compaction.md §6）。
@@ -99,7 +100,7 @@ module Sebas
         header = header_for(segment, total, page)
         return ToolResult.success("#{header}（空段）") if page.empty? && total.zero?
         return ToolResult.success("#{header}（游标之后无更多原文）") if page.empty?
-        body = page.map { |row| "[#{row.created_at}] #{row.role}: #{row.content}" }.join("\n")
+        body = page.map { |row| "#{::Sebas::Agents::TranscriptMessages.label(row)}: #{row.content}" }.join("\n")
         ToolResult.success("#{header}\n#{body}")
       end
 

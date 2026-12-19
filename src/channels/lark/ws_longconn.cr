@@ -403,7 +403,10 @@ module Sebas
             channel_type: "lark",
             account_id: @account.id,
             peer: peer,
-            content: content
+            content: content,
+            # 来源上下文：单聊 / 群聊（作者即 peer，不另填 sender）
+            source: ::Sebas::Platform::Bus::SourceContext.new(
+              chat_type: payload.dig?("event", "message", "chat_type").try(&.as_s?))
           ))
         end
 

@@ -5,7 +5,7 @@ require "../../../src/platform/store/store"
 
 # v17 迁移用例（#647）：真机 412/404/delete 的结局原本落不进成员 result 的
 # CHECK 白名单，被写端口的宽 rescue 掩成 unknown。这里验证「老库升级后行不丢、
-# 新结局能落库」——只碰投影两表，其余表由迁移器按 user_version 跳过。
+# 新结局能落库」——合成库按迁移器跑到 v16，v17+ 由迁移器按 user_version 前推。
 PROJECTION_V17_DIR = Path[Dir.tempdir, "sebas-projection-v17-spec"]
 
 def projection_v16_database(name : String) : String
@@ -13,14 +13,13 @@ def projection_v16_database(name : String) : String
   Dir.mkdir_p(PROJECTION_V17_DIR)
   path = PROJECTION_V17_DIR / "#{name}.db"
   db = DB.open("sqlite3:#{path}")
-  # 真实 v16 老库走过全量迁移链，occurrences（v3）已存在——合成库须补齐 wake
-  # 两表，否则后续版本（如 M10-WP2 的 v19 重建 occurrences）在 Store 打开时
-  # 找不到表。只建到 v16 形态，v17+ 仍由迁移器按 user_version 前推。
-  (::Sebas::Platform::Store::WAKE_SCHEMA_V3 +
-    ::Sebas::Platform::Store::PROJECTION_SCHEMA_V15 +
-    ::Sebas::Platform::Store::PROJECTION_SCHEMA_V16).each do |sql|
-    db.exec(sql)
-  end
+  # 真实 v16 老库走过全量迁移链——合成库同样交给迁移器跑到 v16（occurrences、
+  # transcripts 等表齐备），v17+ 仍由迁移器按 user_version 前推。此前手拼三份
+  # DDL 的合成库缺表，每加一个动到别表的迁移就红一次（v19 缺 occurrences、
+  # v20 缺 transcripts）。
+  ::Sebas::Platform::Store::SchemaMigrator.migrate(
+    db, ::Sebas::Platform::Store::MIGRATIONS.select(&.version.<= 16)
+  )
   db.exec(
     "INSERT INTO projection_batches (batch_id, provider, account_id, collection_id, source_type, " \
     "source_id, decided_at, approved_by, status, created_at, updated_at) VALUES " \

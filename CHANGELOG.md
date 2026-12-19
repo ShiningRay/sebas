@@ -7,6 +7,16 @@
 
 ### Added
 
+- **消息来源元数据进 LLM 消息**：Agent 此前只看到裸正文，无从得知消息经哪个渠道、哪个账号、
+  谁发来。`Bus::InboundMessage` 尾置 `source`（适配器选填的 `SourceContext`：会话形态 /
+  作者 / 标题），落转录时与 channel / account / peer 合成 `MessageSource` 写入
+  `transcripts.source`（schema v20；存量外部渠道会话的 user 行按五段键回填三元组）；
+  正文列不改写，构造 provider 消息时渲染首行来源标记 `[source channel=… account=… peer=…
+  chat=… sender=… subject=… time=…]`，主 turn 历史与 fork 快照收敛到同一映射
+  `Agents::TranscriptMessages`（快照 tool 行同样转 user）；`session.read` / `session.topic_read`
+  行首附标记，`sessions.read`、`transcript.appended` 事件与归档文件带出 `source`。调度批次与
+  重放改按整记录 `from_json` 反序列化，`team_id` / `ts` / `source` 等尾置字段不再被逐字段
+  手取丢掉 (#924)
 - **恢复裁决、持久状态与只读投影（M10-WP2 #830）**：`RecoveryDecision` 纯函数按
   unattended-recovery.md §6 判定顺序输出闭集动作（retry_later/wait_user/reconcile/
   needs_attention/fail），Action 层默认预算 3 次总 Attempt、30s/15m 指数退避加抖动、

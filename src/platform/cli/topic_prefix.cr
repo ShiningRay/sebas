@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "../../agents/transcript_messages"
+
 # turn 前缀组装（M4x-TopicSeg-WP3 #541，契约 topic-segment-compaction.md §5）。
 #
 # `Gateway#agent_turn` 的 history 重建处调用本模块：有 sealed 段时 history =
@@ -55,19 +57,10 @@ module Sebas
           messages + transcript_messages(original_rows.last(window))
         end
 
-        # 原文行 → provider 消息（既有映射：agent → assistant；tool 行转 user，
-        # 内容自带 "tool:" 前缀——HttpProvider 只序列化 role/content，tool 角色
-        # 无 tool_call_id 支撑会破坏后续对话）。gateway 原内联逻辑收编于此，
-        # 退回现状与新前缀共用同一映射。
+        # 原文行 → provider 消息：映射在 Agents::TranscriptMessages（与 fork 快照
+        # 同一份）——agent → assistant、tool → user，带来源的行前置首行来源标记。
         def self.transcript_messages(rows : Array(::Sebas::Platform::Store::TranscriptRow)) : Array(::Sebas::Providers::Message)
-          rows.map do |row|
-            role = case row.role
-                   when "agent" then "assistant"
-                   when "tool"  then "user"
-                   else              row.role
-                   end
-            ::Sebas::Providers::Message.new(role, row.content)
-          end
+          ::Sebas::Agents::TranscriptMessages.build(rows)
         end
       end
     end

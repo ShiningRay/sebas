@@ -132,6 +132,27 @@ module Sebas
       FileUtils.rm_rf(dir) if dir
     end
 
+    it "带 source 的条目原样透传（迁移 v20 后归档的会话）；无 source 的条目仍只三项" do
+      dir = Path[Dir.tempdir, "sebas-archive-spec", Random::Secure.hex(4)]
+      FileUtils.mkdir_p(dir)
+      archive = dir / "sess-src.json"
+      File.write(archive, <<-JSON)
+        [
+          {"created_at": "2026-12-19T00:00:00Z", "role": "user", "content": "from lark",
+           "source": {"channel": "lark", "account": "work", "peer": "ou_1", "chat_type": "group"}},
+          {"created_at": "2026-12-19T00:00:01Z", "role": "assistant", "content": "reply"}
+        ]
+        JSON
+
+      entries = Archive.replay(archive.to_s, dir)
+      first = JSON.parse(entries[0].as_s)
+      first["source"]["channel"].as_s.should eq("lark")
+      first["source"]["chat_type"].as_s.should eq("group")
+      JSON.parse(entries[1].as_s).as_h.keys.sort!.should eq(["content", "created_at", "role"])
+    ensure
+      FileUtils.rm_rf(dir) if dir
+    end
+
     it "文件缺失 → archive file missing or corrupted" do
       dir = Path[Dir.tempdir, "sebas-archive-spec", Random::Secure.hex(4)]
       FileUtils.mkdir_p(dir)

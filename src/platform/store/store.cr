@@ -16,6 +16,8 @@ require "./session_query_store"
 require "./tui_submission_store"
 require "./topic_segment_store"
 require "./projection_store"
+require "./transcript_source_store"
+require "../bus/message_source"
 require "digest/sha256"
 require "../../log"
 require "../../sessions/scheduling/policy"
@@ -45,7 +47,9 @@ module Sebas
       # run 行（M9.2-WP4 #711 runs.list state 过滤）：只取 runs 视图需要的三列。
       record RunRow, id : String, status : String, updated_at : String
 
-      record TranscriptRow, id : Int64, session_key : String, role : String, content : String, created_at : String
+      # source（消息来源元数据）：外部渠道入站的 user 行携带，其余行为 nil
+      record TranscriptRow, id : Int64, session_key : String, role : String, content : String, created_at : String,
+        source : Bus::MessageSource? = nil
 
       record SearchRow, kind : String, key : String, body : String
 
@@ -861,6 +865,13 @@ module Sebas
         # RecoveryCase 表）。SQLite 不能改 CHECK，整表重建（单事务，存量行
         # 原样拷贝）。恢复行隔离于 wake 调度器的口径见常量上方注释。
         Migration.new(19, OCCURRENCES_RECOVERY_SCHEMA_V19),
+        # v20（来源元数据）：transcripts 追加可空 source 列（Bus::MessageSource 的
+        # JSON 文本），承载转写行的渠道 / 账号 / peer 与会话形态、作者、标题。
+        # 正文列不改写，构造 provider 消息时才渲染成首行来源标记；存量行回填
+        # 由 Store#initialize 在 v20 首次应用时调用 backfill_transcript_sources
+        # 完成（按键解析，纯 SQL 难读难测，同 v14 口径）。DDL 见
+        # transcript_source_store.cr。
+        Migration.new(20, TRANSCRIPT_SOURCE_SCHEMA_V20),
       ]
 
       class Store
@@ -878,6 +889,7 @@ module Sebas
         include ::Sebas::Platform::Store::TuiSubmissionStoreMethods
         include ::Sebas::Platform::Store::ProjectionStoreMethods
         include ::Sebas::Platform::Store::TopicSegmentStoreMethods
+        include ::Sebas::Platform::Store::TranscriptSourceStoreMethods
 
         getter db : ::DB::Database
         getter path : Path
@@ -914,6 +926,13 @@ module Sebas
                 "agent_id; rows kept with agent_id='#{SessionKey::UNKNOWN_AGENT_ID}'"
               end
             end
+          end
+          # v20 来源回填（来源元数据）：同 v14——只在本次真正前推到 20 时跑一次；
+          # 之后的行由写路径落来源，不再兜底扫描。回填须在日志块之外执行：
+          # Log.info 的块只在级别放行时才求值，放进去会在静默日志下被跳过。
+          if applied.includes?(20)
+            sourced = backfill_transcript_sources
+            Sebas::Log.info { "transcript source backfill (migration v20): rows=#{sourced}" }
           end
           Sebas::Log.info do
             "store opened: #{@path} (journal_mode=#{@db.scalar("PRAGMA journal_mode")}, " \
@@ -1254,19 +1273,23 @@ module Sebas
         property on_transcript_appended : Proc(String, Hash(String, JSON::Any), Nil)? = nil
 
         # 返回落库行（含持久游标 id）：调用方可据此做增量对账或转发事件。
-        def append_transcript(session_key : String, role : String, content : String) : TranscriptRow
-          row = append_transcript_row(session_key, role, content)
-          append_jsonl(session_key, role, content, row.created_at)
+        # source：消息来源（外部渠道入站的 user 行必带，内部写入省略）；JSONL
+        # 归档与 transcript.appended 事件同步带出。
+        def append_transcript(session_key : String, role : String, content : String,
+                              source : Bus::MessageSource? = nil) : TranscriptRow
+          row = append_transcript_row(session_key, role, content, source)
+          append_jsonl(session_key, role, content, row.created_at, source)
           emit_transcript_appended(row)
           row
         end
 
         # DB 行写入（返回落库行；JSONL 归档与事件由调用方决定是否同批）
-        private def append_transcript_row(session_key : String, role : String, content : String) : TranscriptRow
+        private def append_transcript_row(session_key : String, role : String, content : String,
+                                          source : Bus::MessageSource? = nil) : TranscriptRow
           created = now
-          result = @db.exec("INSERT INTO transcripts (session_key, role, content, created_at) VALUES (?, ?, ?, ?)",
-            session_key, role, content, created)
-          TranscriptRow.new(result.last_insert_id, session_key, role, content, created)
+          result = @db.exec("INSERT INTO transcripts (session_key, role, content, created_at, source) VALUES (?, ?, ?, ?, ?)",
+            session_key, role, content, created, source.try(&.to_json))
+          TranscriptRow.new(result.last_insert_id, session_key, role, content, created, source)
         end
 
         private def emit_transcript_appended(row : TranscriptRow) : Nil
@@ -1278,7 +1301,8 @@ module Sebas
             "role"        => JSON::Any.new(row.role),
             "content"     => JSON::Any.new(row.content),
             "created_at"  => JSON::Any.new(row.created_at),
-          }
+          } of String => JSON::Any
+          payload["source"] = JSON.parse(row.source.to_json) if row.source
           begin
             sink.call("transcript.appended", payload)
           rescue ex
@@ -1286,10 +1310,13 @@ module Sebas
           end
         end
 
-        private def append_jsonl(session_key : String, role : String, content : String, created : String) : Nil
+        private def append_jsonl(session_key : String, role : String, content : String, created : String,
+                                 source : Bus::MessageSource? = nil) : Nil
           Dir.mkdir_p(@sessions_dir) unless Dir.exists?(@sessions_dir)
+          entry = {ts: created, session_key: session_key, role: role, content: content}
+          entry = entry.merge({source: source}) if source
           File.open(jsonl_path(session_key), "a") do |io|
-            io.puts({ts: created, session_key: session_key, role: role, content: content}.to_json)
+            io.puts(entry.to_json)
           end
         end
 
@@ -1306,7 +1333,7 @@ module Sebas
         # id 升序即提交顺序，游标因此可与事件里的 cursor 直接比较。
         def transcripts(session_key : String, after_cursor : Int64? = nil) : Array(TranscriptRow)
           rows = [] of TranscriptRow
-          sql = "SELECT id, session_key, role, content, created_at FROM transcripts WHERE session_key = ?"
+          sql = "SELECT id, session_key, role, content, created_at, source FROM transcripts WHERE session_key = ?"
           args = [] of ::DB::Any
           args << session_key
           if cursor = after_cursor
@@ -1314,11 +1341,30 @@ module Sebas
             args << cursor
           end
           @db.query("#{sql} ORDER BY id", args: args) do |result_set|
-            result_set.each do
-              rows << TranscriptRow.new(result_set.read(Int64), result_set.read(String), result_set.read(String), result_set.read(String), result_set.read(String))
-            end
+            result_set.each { rows << read_transcript(result_set) }
           end
           rows
+        end
+
+        # 位置式读取转写行（crystal-db 不支持任意 record 的 as: 映射）
+        private def read_transcript(result_set : ::DB::ResultSet) : TranscriptRow
+          id = result_set.read(Int64)
+          session_key = result_set.read(String)
+          role = result_set.read(String)
+          content = result_set.read(String)
+          created_at = result_set.read(String)
+          TranscriptRow.new(id, session_key, role, content, created_at, read_source(result_set))
+        end
+
+        # source 列（JSON 文本）→ 完整来源；存量行为 NULL，内容损坏不炸读取——
+        # 按无来源处理并留 WARN。
+        private def read_source(result_set : ::DB::ResultSet) : Bus::MessageSource?
+          raw = result_set.read(String?)
+          return unless raw
+          Bus::MessageSource.from_json(raw)
+        rescue ex : ::JSON::ParseException | ::JSON::SerializableError
+          Sebas::Log.warn { "transcript source unparsable, treated as absent: #{ex.message}" }
+          nil
         end
 
         # 会话键含路径非法字符（":" 等），清洗并追加短哈希保证唯一（§3.3）

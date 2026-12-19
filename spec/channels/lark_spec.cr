@@ -74,11 +74,23 @@ module Sebas
       event = event.as(::Sebas::Platform::Bus::InboundMessage)
       event.peer.should eq("ou_1")
       event.content.should eq("hello lark")
+      event.source.should eq(::Sebas::Platform::Bus::SourceContext.new) # 事件未带 chat_type
 
       # 同 event_id 重推：200 但不二投
       result2 = adapter.handle_callback(lark_post(body, ENCRYPT_KEY))
       result2.status.should eq(200)
       bus.receive?(300.milliseconds).should be_nil
+      store.close
+      bus.close
+    end
+
+    it "publishes inbound events with source context：message.chat_type 原值带出（与 ws 同一字段口径）" do
+      store = lark_tmp_store
+      adapter, bus = lark_adapter(store)
+      body = %({"header": {"event_id": "e-src", "event_type": "im.message.receive_v1"}, "event": {"sender": {"sender_id": {"open_id": "ou_1"}}, "message": {"content": "hello group", "chat_type": "group"}}})
+      adapter.handle_callback(lark_post(body, ENCRYPT_KEY)).status.should eq(200)
+      event = bus.receive?(2.seconds).as(::Sebas::Platform::Bus::InboundMessage)
+      event.source.try(&.chat_type).should eq("group")
       store.close
       bus.close
     end
