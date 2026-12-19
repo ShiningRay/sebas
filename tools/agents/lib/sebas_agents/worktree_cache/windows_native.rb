@@ -31,7 +31,7 @@ module SebasAgents
       module_function
 
       def system_exe(name)
-        File.join(ENV.fetch("SystemRoot"), "System32", "#{name}.exe")
+        File.join(ENV.fetch("SystemRoot"), "System32", "#{name}.exe").tr("/", "\\")
       end
 
       def query_dos_device(drive)

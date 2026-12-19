@@ -100,6 +100,7 @@ module SebasAgents
 
         def map(worktree, stable_path)
           validate_local_path!(worktree)
+          worktree = windows_path(worktree)
           drive = stable_path.delete_suffix(":")
           existing = WindowsNative.query_dos_device(drive)
           if existing && normalize(existing) != normalize(worktree)
@@ -128,6 +129,8 @@ module SebasAgents
         def link_lib(target, path)
           validate_local_path!(target)
           validate_local_path!(path)
+          target = windows_path(target)
+          path = windows_path(path)
           raise Error, "lib 路径已存在，拒绝覆盖：#{path}" if File.exist?(path)
 
           env = {
@@ -163,6 +166,10 @@ module SebasAgents
           raise Error, "Windows 只接受本地绝对路径：#{path.inspect}" unless path.match?(/\A[A-Za-z]:[\\\/]/)
           raise Error, "Windows 路径不能是驱动器根：#{path}" if path.match?(/\A[A-Za-z]:[\\\/]?\z/)
           raise Error, "Windows 路径含非法字符：#{path.inspect}" if path.match?(/[\x00-\x1f"]/)
+        end
+
+        def windows_path(path)
+          File.expand_path(path).tr("/", "\\")
         end
 
         def normalize(path)
