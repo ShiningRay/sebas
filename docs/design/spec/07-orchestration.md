@@ -136,3 +136,102 @@ workflows:
 > 示例已改用既有原语表达；`label.apply` 为预留形态（同不在白名单）。
 
 外部 webhook 触发示例：`POST /hooks/wake`、`POST /hooks/<name>`（带鉴权；OpenClaw §8 inbound webhooks 同构）。
+
+### 7.7 工具错误契约（M10-WP1 #829）
+
+`ToolResult`（src/tools/registry.cr）保留 `ok / output / error / digest` 四字段，新增
+结构化错误面 `code / category / retry_after`，为无人值守恢复（M10-WP2 起的恢复裁决）
+提供确定性输入。契约正文见 [proposals/unattended-recovery.md §4](../proposals/unattended-recovery.md)。
+
+**category 闭集**（`Tools::ErrorCategory`，机器可读名为小写 snake_case）：
+
+| category | 含义 | 自动恢复资格 |
+|---|---|---|
+| `transient` | 限流、临时不可用、明确未产生未知效应的传输失败 | 还须满足 replay、幂等和预算条件 |
+| `permanent` | 参数、权限、业务规则或确定性拒绝 | 无 |
+| `needs_user` | 凭据失效、缺少信息或需要用户选择 | 只进入 `waiting_user` |
+| `outcome_unknown` | 请求可能已生效，但结果无法确认 | 只可 reconcile 或等待用户 |
+
+**工厂契约**：
+
+- `ToolResult.fail(message, code, category, retry_after = nil)`：结构化工厂，`code`
+  稳定码必带；`retry_after` 仅 `transient` 语义有效，其余分类归一为 nil；
+  `category` 允许 nil（有稳定码但恢复面不可判定，同样无自动恢复资格）。
+- `ToolResult.error(message)`：兼容工厂保留，产出未分类错误（code/category nil）——
+  未分类错误不具自动恢复资格，禁止从自由文本猜「应该安全」。
+- `ToolResult.interrupted(message)`：兼容保留，error 文本仍带 `interrupted: ` 前缀
+  （人类可读）；机器面映射为 `code="interrupted"` + `category=outcome_unknown`，
+  消费者不再解析字符串前缀。
+- `ToolResult.success` 与四参位置构造不变。
+
+**task.end 稳定码**：编排引擎在动作失败路径（engine.cr）将 `task.end.error.code`
+改传工具结果的稳定码（与 ToolResult 一致）；未分类工具错误保留 `action_failed`
+兼容映射与审计语义。人类可读消息仍在 `error.message`，机器分类不进消息文本。
+
+**稳定码清单**（闭集；新码须回写本节）：
+
+| code | category | 语义与引入调用面 |
+|---|---|---|
+| `interrupted` | outcome_unknown | 中断残留短路（message.send 幂等键 intent 态 / hook deny 终态） |
+| `unknown_tool` | permanent | 注册表无此工具（Executor） |
+| `tool_hook_denied` | permanent | tool.call.before gate deny（Executor） |
+| `preflight_denied` | permanent | 工具前置规则闸（Executor，M8.4-WP3） |
+| `approval_required` | permanent | L3 无审批装配（Executor） |
+| `approval_denied` | permanent | L3 审批拒绝（Executor） |
+| `result_transform_denied` | permanent | tool.result.transform deny fail-closed（Executor） |
+| `result_transform_failed` | （nil） | result.transform hook 异常：工具已执行完，恢复面不可判定 |
+| `tool_crashed` | outcome_unknown（effectful）/ nil（只读） | 工具异常崩溃：effectful 中途崩溃=结果未知；只读工具无未知效应但瞬态/永久不可判定 |
+| `invalid_args` | permanent | 缺参/参数非法（message.send、memory.*、file.write、skills.*、topic、fork、engine fork 校验、message_agent） |
+| `no_adapter` | permanent | 渠道适配器未注册（Executor） |
+| `scope_denied` | permanent | 跨会话/越权读取（session.read、session.topics、session.topic_read） |
+| `not_configured` | permanent | 能力未装配（skills 库根缺省） |
+| `path_invalid` | permanent | 文件路径语法/解析/链接层逃逸（file.write 写前守卫） |
+| `io_error` | outcome_unknown | 写面失败：可能已部分落盘或批量/计数部分生效（file.write、skills.view 计数、skills.manage 批量） |
+| `not_found` | permanent | 目标不存在且确定性（skills.view） |
+| `manage_rejected` | permanent | skills 管理确定性拒绝（locked/未知 op 等 ManageError） |
+| `internal_error` | （nil） | 只读工具内部失败，瞬态/永久不可判定（skills.list） |
+| `topic_not_found` | permanent | 会话无此话题段（session.topic_read） |
+| `fork_dispatch_failed` | outcome_unknown（fork 工具）/ nil（engine fork 动作） | 派发中途失败：fork 工具路径残留未收口=结果未知；engine 路径 close_dispersed_fork 已确定性收口（子任务终态+memo 不留 running），恢复面不可判定 |
+| `join_unknown_fork` | permanent | join 引用未知 fork_id（engine） |
+| `run_cancelled` | permanent | 协作式取消收口（engine） |
+| `run_lease_lost` | outcome_unknown | 恢复租约被接管，本执行者视角结果未知（engine） |
+| `action_previously_failed` | permanent | memo failed 终态，恢复拒绝重试（engine） |
+| `action_claim_lost` | outcome_unknown | 执行权认领失败（interrupted 残留或并发持有者）（engine） |
+| `command_denied` | permanent | command.exec 双闸拒绝：禁用/策略/白名单（command.exec） |
+| `command_busy` | transient | 并发闸超限（可稍后重试） |
+| `invalid_cwd` | permanent | cwd 解析失败（command.exec） |
+| `command_spawn_failed` | （nil） | 进程未启动=无效应，但资源瞬态/命令缺失不可判定 |
+| `unknown_agent` | permanent | message_agent 目标不存在 |
+| `loop_guard_exceeded` | permanent | max_hops 防环拒发（不投递） |
+| `delivery_rejected` | permanent | admission 拒投：消息未入队的确定性拒绝 |
+| web 短码 | 见映射 | `timeout / transport_error / resolve_failed / tls_failed / provider_unavailable / rate_limited` → transient；`invalid_argument / invalid_url / blocked_address / blocked_redirect / host_blocked / unsupported_content_type / empty_extraction / provider_configuration_error` → permanent（Web.category_for） |
+
+**兼容保留（未分类，范围外调用面）**：`mcp/`（bridge/result_mapper、ipc_executor）、
+`platform/cli`（gateway_mcp_face、mcp.cr）、`plugins/tool.cr`、`executor.cr` 的适配器
+失败透传（渠道侧效应状态工具层不可判定）——均保持 `ToolResult.error` 未分类形态，
+无自动恢复资格，后续按渠道/插件层归属另建卡分类。
+
+**调用点盘点**（M10-WP1 交付，`grep "ToolResult\.error(\|ToolResult\.interrupted(\|ToolResult\.new(" src/`，共 85 处）：
+
+| 调用面 | 处数 | 迁移口径 |
+|---|---|---|
+| src/tools/executor.cr | 18 | 结构化迁移（unknown_tool / tool_hook_denied / preflight_denied / L3 双结果 / transform 双态 / 崩溃分类×2 / interrupted×3 / invalid_args×3 / no_adapter / scope_denied）；适配器失败透传 1 处兼容保留 |
+| src/tools/file_write.cr | 6 | 写前守卫 permanent，写失败 outcome_unknown |
+| src/tools/skills_tools.cr | 14 | 校验/未配置 permanent；批量与计数失败 outcome_unknown；只读列表失败无分类 |
+| src/tools/topic_tools.cr | 7 | scope_denied / invalid_args / topic_not_found，全 permanent |
+| src/tools/fork_tool.cr | 5 | 校验 permanent；派发失败 outcome_unknown |
+| src/tools/command/command_tool.cr | 5 | 双闸 permanent；并发闸 transient；spawn 失败无分类 |
+| src/tools/web/web_fetch_tool.cr + web_search_tool.cr | 4 | 既有短码原样入 code，按 Web.category_for 映射；错误文本不变 |
+| src/orchestration/engine.cr | 8 | 见稳定码清单 engine 行；task.end 改稳定码 |
+| src/orchestration/collaboration/collaboration.cr | 4 | invalid_args / unknown_agent / loop_guard / delivery_rejected，全 permanent |
+| src/mcp/、src/platform/cli/、src/plugins/ | 13 | 范围外兼容保留（未分类） |
+| src/tools/web/search/provider.cr（注释） | 1 | 文档注释随迁移更新，非调用点 |
+
+**隐式前缀/文本判断清退**：全部 `src/` 内对 `interrupted: ` 前缀的解析为 0（无既有
+消费点）；唯一一处错误文本嗅探（Executor#hook_after 对 `includes?("crashed")` 的
+异常终态判定）已改按结构化码 `tool_crashed` 判定。`src/agents/e2e_harness.cr` 对
+`(provider error` 前缀的判断针对 LLM provider 错误文本，非 ToolResult 面，不在本包范围。
+
+**序列化与脱敏**：code/category/retry_after 为闭集短码或数值，不含响应正文、secret
+或完整敏感参数；hook 与日志面字段集不变（`tool.call.after` / `task.end` 契约键集
+闭校验通过），仅在既有键上承载稳定码。
