@@ -21,6 +21,12 @@
   过期回收复用既有机制，恢复行挂 enabled=0 共享 schedule 对 wake 调度器不可见；
   `RecoveriesView` 只读投影白名单脱敏，`recoveries.list/get` 经 IPC 与 HTTP 双入口
   同源暴露（写面 resume/retry/skip/cancel 归 WP4，Engine 失败写路径接线归 WP3） (#921)
+- **多 worktree 的 Shards 与 Crystal 编译缓存规范**：新增
+  `docs/design/process/worktree-build-cache.md`，记录 Windows 的 `lib` junction、固定
+  `S:` 盘符与 macOS 的稳定符号链接 lane、共享 `lib` 符号链接方案，以及独立
+  `CRYSTAL_CACHE_DIR` 的操作步骤、并发约束与清理方法；新增 `tools/sebas-worktree`
+  确定性入口（默认 dry-run、依赖共享预检、lane 锁与安全清理）及跨平台测试；更新
+  process/设计索引、`AGENTS.md` 与 `CONTRIBUTING.md` 入口 (#914)
 
 ### Documentation
 

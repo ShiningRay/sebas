@@ -1,0 +1,126 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# sebas-worktree：多 worktree 构建缓存的确定性入口。
+# prepare/use/cleanup 默认 dry-run，显式 --apply 才写；run 执行调用方给出的命令。
+
+require "rubygems"
+require "json"
+require "optparse"
+require_relative "agents/lib/sebas_agents/worktree_cache"
+
+module WorktreeCacheCLI
+  module_function
+
+  class UsageError < StandardError; end
+
+  def run(argv)
+    command = argv.first
+    if %w[--help -h help].include?(command)
+      puts HELP
+      return 0
+    end
+    raise UsageError, "缺少子命令" unless command
+
+    args = argv.drop(1)
+    command_args = []
+    if command == "run"
+      separator = args.index("--")
+      command_args = separator ? args.drop(separator + 1) : []
+      args = separator ? args.take(separator) : args
+    end
+
+    options = {
+      root: File.expand_path("..", __dir__),
+      state_root: File.expand_path("~/.sebas-worktrees"),
+      apply: false,
+      force: false
+    }
+    parser = OptionParser.new do |opts|
+      opts.banner = "用法：ruby tools/sebas-worktree <prepare|use|run|cleanup|status> [选项]"
+      opts.on("--apply", "写操作：创建/切换映射、清理 worktree") { options[:apply] = true }
+      opts.on("--force", "cleanup 时允许丢弃未提交改动") { options[:force] = true }
+      opts.on("--lane LANE", "构建 lane 名称") { |value| options[:lane] = value }
+      opts.on("--branch BRANCH", "prepare 的分支名") { |value| options[:branch] = value }
+      opts.on("--worktree PATH", "worktree 绝对路径") { |value| options[:worktree] = value }
+      opts.on("--root PATH", "主仓路径（默认脚本所在仓库）") { |value| options[:root] = value }
+      opts.on("--state-root PATH", "lane 状态目录") { |value| options[:state_root] = value }
+      opts.on("-h", "--help", "显示帮助") { options[:help] = true }
+    end
+    parser.parse!(args)
+    if options[:help]
+      puts parser
+      return 0
+    end
+    raise UsageError, "存在未知位置参数：#{args.join(' ')}" unless args.empty?
+
+    service = SebasAgents::WorktreeCache::Service.new(
+      root: options[:root],
+      state_root: options[:state_root]
+    )
+    result = case command
+             when "prepare"
+               required!(options, :branch)
+               required!(options, :lane)
+               service.prepare(
+                 branch: options[:branch],
+                 lane: options[:lane],
+                 worktree: options[:worktree],
+                 apply: options[:apply]
+               )
+             when "use"
+               required!(options, :worktree)
+               required!(options, :lane)
+               service.use(worktree: options[:worktree], lane: options[:lane], apply: options[:apply])
+             when "run"
+               required!(options, :lane)
+               raise UsageError, "run 需要在 -- 后给出命令" if command_args.empty?
+
+               service.run(lane: options[:lane], command: command_args)
+             when "cleanup"
+               required!(options, :worktree)
+               required!(options, :lane)
+               service.cleanup(
+                 worktree: options[:worktree],
+                 lane: options[:lane],
+                 force: options[:force],
+                 apply: options[:apply]
+               )
+             when "status"
+               service.status(lane: options[:lane])
+             else
+               raise UsageError, "未知子命令 #{command.inspect}"
+             end
+    puts JSON.pretty_generate(result)
+    0
+  rescue UsageError => e
+    warn JSON.generate(error: e.message, code: "usage_error")
+    2
+  rescue SebasAgents::WorktreeCache::Error => e
+    warn JSON.generate(error: e.message, code: "worktree_cache_error")
+    1
+  rescue StandardError => e
+    warn JSON.generate(error: "#{e.class}: #{e.message}", code: "internal_error")
+    2
+  end
+
+  HELP = <<~HELP
+    用法：ruby tools/sebas-worktree <prepare|use|run|cleanup|status> [选项]
+
+    prepare  --branch <分支> --lane <lane> [--worktree <路径>] [--apply]
+    use      --worktree <路径> --lane <lane> [--apply]
+    run      --lane <lane> -- <命令> [参数...]
+    cleanup  --worktree <路径> --lane <lane> [--force] [--apply]
+    status   [--lane <lane>]
+
+    prepare/use/cleanup 默认 dry-run；--apply 才写。run 执行显式命令。
+    状态默认在 ~/.sebas-worktrees，缓存默认在 ~/.sebas-cache。
+  HELP
+
+  def required!(options, key)
+    value = options[key]
+    raise UsageError, "缺少 --#{key.to_s.tr('_', '-')}" if value.nil? || value.to_s.empty?
+  end
+end
+
+exit WorktreeCacheCLI.run(ARGV)
