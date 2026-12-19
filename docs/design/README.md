@@ -28,7 +28,7 @@
 - `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
 - 顶层四篇：首迭代、覆盖矩阵、外部依赖。
 
-## 提案 `proposals/`（37 篇）
+## 提案 `proposals/`（38 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
@@ -38,6 +38,8 @@
 | [command-execution.md](proposals/command-execution.md) | 177 | 本地命令执行：argv + shell 双模、allowed_commands 与 token 级 hardline 双闸、L3 审批与进程树治理（#493 accepted，M8.4） |
 | [chat-slash-commands.md](proposals/chat-slash-commands.md) | — | 对话层斜杠命令集：服务端唯一入口、A2 判定与引用剥离、三级权限、注册表驱动 `/help` 与 `commands.list`（#622 accepted，M8.6） |
 | [channel-qr-onboarding.md](proposals/channel-qr-onboarding.md) | — | 渠道扫码建 Bot：统一 onboarding 状态机、飞书设备授权与企微智能机器人、`bot_id` 字段与默认访问范围（#817 accepted，M8.7） |
+| [weixin-qqbot-telegram-channel-onboarding.md](proposals/weixin-qqbot-telegram-channel-onboarding.md) | — | 微信/QQ/Telegram：扫码绑定与 Managed Bots 创建、Channel 运行时、验证码与许可闸（#871 accepted，M10.2） |
+| [dingtalk-channel-onboarding.md](proposals/dingtalk-channel-onboarding.md) | — | 钉钉渠道：设备授权式扫码 Provider、`DingtalkAccount`、Stream 长连接运行时、`sessionWebhook` 出站与一次性 owner 配对码（#873 accepted，M10.3） |
 | [weixin-qqbot-telegram-channel-onboarding.md](proposals/weixin-qqbot-telegram-channel-onboarding.md) | — | 微信/QQ/Telegram：扫码绑定与 Managed Bots 创建、Channel 运行时、验证码与许可闸（#871 draft） |
 | [accounts-admin-write.md](proposals/accounts-admin-write.md) | — | 账号写命令族：accounts.* 七命令、服务层共享、enabled/待补凭据状态、`credential_refs` vault 与 source-only 轮换（#692 accepted，M8.8） |
 | [unattended-recovery.md](proposals/unattended-recovery.md) | — | 无人值守任务自动恢复：结构化错误、持久恢复、Attempt 谱系、结果对账与受控重计划（#827 accepted，M10） |

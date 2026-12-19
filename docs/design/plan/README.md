@@ -19,6 +19,8 @@
 - [wbs/m6-runtime-benchmark.md](wbs/m6-runtime-benchmark.md) · [wbs/m6-fork-join-lifecycle.md](wbs/m6-fork-join-lifecycle.md)
 - [wbs/m7-projection.md](wbs/m7-projection.md) · [wbs/m8-channels.md](wbs/m8-channels.md) · [wbs/m9-web-console.md](wbs/m9-web-console.md)
 - [wbs/m10-unattended-recovery.md](wbs/m10-unattended-recovery.md) · M10 无人值守任务自动恢复（#827，7 包 16–24 pd）
+- [wbs/m10-channel-onboarding.md](wbs/m10-channel-onboarding.md) · M10.2 微信、QQ 与 Telegram 渠道接入（#871，9 包 25–38.5 pd）
+- [wbs/m10-dingtalk.md](wbs/m10-dingtalk.md) · M10.3 钉钉渠道：扫码创建机器人与 Stream Mode 运行时（#873，6 包 13–21 pd）
 
 ## B 节：排期与门禁
 
