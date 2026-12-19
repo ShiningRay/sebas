@@ -5,6 +5,37 @@
 > 实测环境：Windows、Crystal 1.22.1、Shards 0.20.0；macOS arm64、Crystal 1.22.3（2026-12-19）。
 > 平台边界：第 3 节 Windows 命令与第 4 节 macOS 命令均已实测；Linux 只列不变量与适配方向，未做平台验收。
 
+## 推荐入口：tools/sebas-worktree
+
+LLM 与人类都不应凭记忆拼装 `subst`、`mklink`、`ln -s` 和清理顺序。仓库提供确定性入口：
+
+```sh
+# 先看计划；默认 dry-run，不创建 worktree、映射或状态文件
+ruby tools/sebas-worktree prepare --branch fix/123 --lane s
+
+# 确认计划后执行；Windows lane 用单个字母，macOS 可用命名 lane
+ruby tools/sebas-worktree prepare --branch fix/123 --lane s --apply
+
+# 构建与 spec 必须通过 run：它设置缓存/工具链环境、持 lane 锁并从稳定路径执行
+ruby tools/sebas-worktree run --lane s -- crystal build --no-debug -o bin/sebas src/main.cr
+ruby tools/sebas-worktree run --lane s -- crystal spec
+
+# 查看当前映射与状态；status 永远只读
+ruby tools/sebas-worktree status --lane s
+
+# 先 dry-run，再清理；worktree 路径取 prepare 输出
+ruby tools/sebas-worktree cleanup --worktree '<prepare 输出的 worktree>' --lane s
+ruby tools/sebas-worktree cleanup --worktree '<prepare 输出的 worktree>' --lane s --apply
+```
+
+- 状态默认在 `~/.sebas-worktrees/`，缓存默认在 `~/.sebas-cache/`，macOS lane 默认在
+  `~/.sebas-lanes/`；测试或隔离环境可用 `SEBAS_LANE_ROOT`、`SEBAS_CACHE_ROOT` 覆盖。
+- helper 会比较 `shard.yml`/`shard.lock`、拒绝 path 依赖、拒绝覆盖真实目录、只清理自己创建的
+  映射与依赖链接；dirty worktree 必须显式 `--force` 才能移除。
+- 共享 `lib` 时禁止通过 helper 执行 `shards install`，避免跨 lane 污染；需要改依赖时使用独立
+  lane。缓存默认保留，不随 worktree 删除。
+- 下列手动章节保留为平台原理与故障排查参考；日常操作优先使用 helper。
+
 ## 1. 重复下载与重复编译的来源
 
 - `shards install` 把依赖安装到当前 worktree 的 `lib/`。新 worktree 没有 `lib/`，默认每个都要重新安装。
