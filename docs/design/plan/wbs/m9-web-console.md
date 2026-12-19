@@ -1,7 +1,7 @@
-# M9 WBS：本机 Web Agent 管理台（v0.7.0）
+# M9 WBS：本机 Web Agent 管理台（随 v0.6.0 交付）
 
 > 导航：[计划索引](../README.md) ｜ [WBS 总览](README.md) ｜ 提案：[web-agent-console.md](../../proposals/web-agent-console.md)
-> 里程碑：M9 · v0.7.0（order 9，track main）｜ 提案 issue：#650、#659
+> 里程碑：M9 · 随 v0.6.0 交付（order 9，track main）｜ 提案 issue：#650、#659
 
 ## 期目标与口径
 
@@ -12,7 +12,7 @@
 - **周期**：M9.1 八包合计 23–33.5 pd（M9.2 编排写命令四包 9.5–14 pd 另计，见
   [m9-orchestration-write.md](m9-orchestration-write.md)）；周块待 M8 收口后按单人容量重排（见 [B.2](../schedule/weekly.md)），
   本表不预设容量。
-- **发版**：milestone 清零后 manual minor 打 tag v0.7.0。
+- **发版**：原定 milestone 清零后 manual minor 打 tag v0.7.0；2026-12-19 Maintainer 裁决不另发，七个子期成果已随 v0.6.0 发布（见 [14-roadmap.md](../../spec/14-roadmap.md) §14）。
 - **设计前置**：全部实现包以 M9.0-WP1 为前置（原生 `blocked_by`）。设计已于 2026-12-11 定稿
   （[#650](https://github.com/ShiningRay/sebas/issues/650#issuecomment-7604629295) /
   [#659](https://github.com/ShiningRay/sebas/issues/659#issuecomment-7604693551) 裁决）；该卡清零后 `blocked_by` 自然解除。

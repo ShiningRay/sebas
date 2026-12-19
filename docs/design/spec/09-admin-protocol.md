@@ -30,8 +30,8 @@
 | Webhook | `POST /hooks/wake`、`POST /hooks/<name>`（带鉴权，触发 workflow） |
 | 编排 | `workflows.list / create / update / delete / enable`；`runs.list / get / replay`（账本回放）；`runs.cancel` |
 | 审批 | `approvals.list / approve / deny`（含 pending 队列、超时策略展示） |
-| 命令面（M8.6，#653） | `commands.list`（匿名读）：返回注册表 `name/usage/summary/elevated/read_only/channels`，与聊天内 `/help` 同源，供 TUI 补全与渠道注册消费；只读元数据，不含会话内容 |
-| 能力面（M9.3，#697） | `tools.list {agent?}`、`skills.list`、`skills.view {name}`（三条均匿名读，形状见 [capability-admin-view.md](../proposals/capability-admin-view.md) §3.2–§3.4）：`tools.list` 报 turn 期真值生效面与 allow 归一化、每工具 `source/side_effect/risk/included/excluded_by?`；`skills.list` 只读技能库（`usage{count,last_activity}`、`stale`、`usage_available`），`skills.view` 直读正文——两者都不写 usage、不过审批门、不受 `tools.allow` 裁剪 |
+| 命令面（M8.6，#653） | `commands.list`（HTTP 要求 token——2026-12-16 收紧裁决后不在匿名白名单，IPC 沿用既有读命令口径）：返回注册表 `name/usage/summary/elevated/read_only/channels`，与聊天内 `/help` 同源，供 TUI 补全与渠道注册消费；只读元数据，不含会话内容 |
+| 能力面（M9.3，#697） | `tools.list {agent?}`、`skills.list`、`skills.view {name}`（三条 HTTP 均要求 token——2026-12-16 收紧后仅 `sessions.list` 匿名；形状见 [capability-admin-view.md](../proposals/capability-admin-view.md) §3.2–§3.4）：`tools.list` 报 turn 期真值生效面与 allow 归一化、每工具 `source/side_effect/risk/included/excluded_by?`；`skills.list` 只读技能库（`usage{count,last_activity}`、`stale`、`usage_available`），`skills.view` 直读正文——两者都不写 usage、不过审批门、不受 `tools.allow` 裁剪 |
 | 事件流 | `events.subscribe`（SSE / NDJSON 推送，按域过滤） |
 | LLM 指标（M7.5 §8） | `llm.metrics.snapshot {session_key}` 只读快照；`event.llm.request.*` 四类事件按 `llm.metrics` capability 过滤后推送 |
 | 会话 | `sessions.list / read`（只读查看，转录归档；过滤与回放契约见下方「会话查询」）；`sessions.ensure {session_key, peer}`（TUI 写命令，预登记空历史会话，见 TUI 提案 §2） |
@@ -178,22 +178,27 @@
 错误文案与载荷形状收敛到 `src/admin/service/`（`Result` + `Sessions` + `Commands`），两个传输只做编解码：
 
 - IPC：`src/admin/ipc/server.cr` 的 `service_response` 把帧送进 `Commands#call`，按 `Result` 回帧；
-  认证闸仍在传输层（写命令要求 hello token，读命令匿名），顺序与 M8 一致。
+  认证闸仍在传输层（IPC 侧写命令要求 hello token，读命令匿名，沿用 socket 边界），顺序与 M8 一致。
 - HTTP：`Admin::HTTP::Server` 持有**同一个** `Commands` 实例（gateway 装配时注入），
-  读命令在既有 token 闸之前分流、写命令在闸后分流；`Commands.auth_required?` 是唯一认证口径。
-- 命令表（24 条，点号命名，不做 RESTful 资源化）：`agents.list/create/update`、
+  匿名白名单（`Commands::ANONYMOUS_READ`，仅 `sessions.list`）在 token 闸之前分流，其余读写命令一律在闸后；
+  `Commands.auth_required?` 是唯一认证口径（2026-12-16 收紧裁决，随 #853 落地）。
+- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 注册表 2026-12-19 口径共 57 条）：`agents.list/create/update`、
   `sessions.list/read`、`approvals.pending/approve/deny`、`tui.input`、`tui.submissions.get`、
   `sessions.ensure`、`fork`、`join`、`llm.metrics.snapshot`、`workflows.list`、
   `workflows.create/update/delete/enable`、`runs.cancel`、`runs.replay`、`tools.list`、
-  `skills.list`、`skills.view`。HTTP 方法：读 `GET`、写 `POST`；
+  `skills.list`、`skills.view`（以上 24 条为首批），其后并入 `providers.list/get/create/update/delete/rotate-key`、
+  `models.list/refresh/add/remove/enable`、`plugins.list/get/validate/install/enable/disable/activate/rollback/uninstall`、
+  `accounts.list/status/get/create/update/delete/enable/disable/rotate-credential`、`channels.probe`、
+  `onboarding.begin/poll/cancel`（33 条）。HTTP 方法：读 `GET`、写 `POST`；
   参数来自查询串或 JSON body，`after_cursor` 只在能解析为整数时转整数。
 - `runs.list` 支持 `state ∈ unfinished|terminal|all`（缺省 `unfinished`，非法值
   HTTP 400 / IPC `error`）；`terminal`/`all` 的条目带 `status` 与 `updated_at`，按后者倒序。
   `runs.replay` 只接已终态 run：`outcome_unknown`、`interrupted`、workflow 未注册、
   effectful 动作缺 `idempotency_key` 均前置拒绝（412/409），通过后按 `:replay:<n>` 递增生成新 run。
-- 认证口径：写命令与提交、审批决策（`agents.create/update`、`tui.input`、`sessions.ensure`、
-  `approvals.approve/deny`、`fork`、`join`）无 token 一律 401；其余读命令匿名，
-  行为与 IPC 既有口径逐字一致，不因新增路由放宽或收紧。
+- 认证口径（2026-12-16 Maintainer 收紧裁决，随 #853 落地）：匿名白名单 `Commands::ANONYMOUS_READ` 仅 `sessions.list`
+  （供控制台连接探针），其余读写命令（含 `agents.list`、`workflows.list`、`tools.list`、`skills.list`、`plugins.list`、
+  `providers.list`、`commands.list` 等数据面读命令）无 token 一律 401；新增命令默认要 token，显式进白名单才匿名
+  （fail-closed）。IPC 侧沿用 socket 边界：写命令要求 hello token，读命令匿名。
 - 形状约束：同一命令在两种传输上返回同一份 JSON（`{"sessions":[...],"entries":[...]}`、
   `{"agents":[...]}`、`{"pending":[...]}`、`{"entries":[...]}`、`{"result":...}`），
   由 `spec/admin/service_spec.cr` 在同一用例里同时起 IPC 与 HTTP 断言相等；
