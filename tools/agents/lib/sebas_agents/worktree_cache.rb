@@ -155,7 +155,9 @@ module SebasAgents
         raise Error, "无法读取 worktree 状态：#{status_result.stderr.strip}" unless status_result.success?
 
         status = status_result.stdout
-        dirty = status.lines.reject { |line| ignored_build_output?(line) }.any?
+        dirty = status.lines.reject do |line|
+          ignored_build_output?(line) || helper_owned_lib_line?(line, state)
+        end.any?
         raise Error, "worktree 有未提交改动；确认要丢弃时显式传 --force" if dirty && !force
 
         plan = {
@@ -241,6 +243,13 @@ module SebasAgents
       def ignored_build_output?(line)
         path = line.sub(/\A!!\s*/, "").strip
         path == "bin/" || path.start_with?("bin/") || path == ".crystal/" || path.start_with?(".crystal/")
+      end
+
+      def helper_owned_lib_line?(line, state)
+        return false unless state["lib_owned"]
+
+        path = line.sub(/\A(?:!!|\?\?)\s*/, "").strip
+        path == "lib" || path == "lib/"
       end
 
       def ensure_shared_lib!(state, worktree)
