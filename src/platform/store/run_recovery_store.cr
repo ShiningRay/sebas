@@ -1,11 +1,77 @@
-# Run 恢复层仓储（M5.1-WP4）：Store 的 reopen 拆分——无新表（Run/ledger 复用
-# 既有 tasks/intents/leases/ledger，time-semantics-storage.md §4），本文件只承载
-# outcome_unknown 标记读写（循 wake_store.cr 同款拆分约定）。
+require "json"
+require "digest/sha256"
+
+# Run 恢复层仓储（M5.1-WP4 建，M10-WP2 #830 扩）：Store 的 reopen 拆分——无新表
+# （Q1 裁决「复用 occurrences 扩展，不新建 RecoveryCase 表」），本文件承载
+# outcome_unknown 标记读写与持久恢复记录（恢复 occurrence）读写（循 wake_store.cr
+# 同款拆分约定）。
+#
+# 恢复记录 = occurrences 行，挂在 enabled=0 的共享 schedule（RECOVERY_SCHEDULE_ID）
+# 下：wake 调度器的 expand_all 与 due_occurrences 都按 s.enabled=1 过滤，恢复行
+# 对其不可见；到期扫描用本文件的 due_run_recoveries（WP3 派发接线消费）。
+# 恢复身份按原 Run + 失败 action 确定性派生（SHA-256 前缀），slot 承载身份，
+# UNIQUE (schedule_id, slot) 保证同一组合至多一条记录；活动态冲突 fail-closed。
 module Sebas
   module Platform
     module Store
+      # 恢复记录描述（recovery_payload JSON 列，RunRecoveryPayload.from_json 读回）。
+      # 安全构造约束（卡面验收「列表与详情不泄露参数正文或凭据」）：只允许
+      # id / 稳定码 / 计数 / 标注 / 时间戳——禁止 args、output、URL 与任何
+      # 凭据类字段；脱敏投影只读这些字段，泄露面在写入口即收窄。
+      class RunRecoveryPayload
+        include JSON::Serializable
+
+        property original_run_id : String
+        property action_id : String
+        property tool : String
+        property replay : String
+        property? idempotent : Bool
+        property checkpoint : String?
+        property error_code : String
+        property error_category : String?
+        property attempts : Int32
+        property deadline_at : String?
+        property failed_at : String
+
+        # 程序化构造（JSON::Serializable 只给 from_json/to_json，不给关键字 new）。
+        def initialize(original_run_id : String, action_id : String, tool : String,
+                       replay : String, idempotent : Bool, checkpoint : String?,
+                       error_code : String, error_category : String?, attempts : Int32,
+                       deadline_at : String?, failed_at : String)
+          @original_run_id = original_run_id
+          @action_id = action_id
+          @tool = tool
+          @replay = replay
+          @idempotent = idempotent
+          @checkpoint = checkpoint
+          @error_code = error_code
+          @error_category = error_category
+          @attempts = attempts
+          @deadline_at = deadline_at
+          @failed_at = failed_at
+        end
+      end
+
+      # 恢复记录行（payload 已解析；坏 JSON fail-closed 抛 StoreError）。
+      record RunRecoveryRow, id : String, slot : String, due_at : String?, state : String,
+        original_wall : String?, claimed_by : String?, claim_expires_at : String?,
+        payload : RunRecoveryPayload, created_at : String
+
       # Store include 本 module 获得 Run 恢复层读写方法（include 行在 store.cr class Store 内）。
       module RunRecoveryStoreMethods
+        # 恢复记录共享 schedule（enabled=0：wake 调度器不可见，见文件头注释）。
+        RECOVERY_SCHEDULE_ID = "run-recovery"
+
+        # 持久恢复态闭集（§5）；'claimed' 是共享 lease 态不算持久恢复态。
+        ACTIVE_RECOVERY_STATES     = %w[retry_wait waiting_user reconciling needs_attention]
+        RECOVERY_TERMINAL_STATES   = %w[skipped superseded]
+        RECOVERY_SETTLEABLE_STATES = ACTIVE_RECOVERY_STATES + RECOVERY_TERMINAL_STATES
+
+        private RECOVERY_COLUMNS = "id, slot, due_at, state, original_wall, claimed_by, " \
+                                   "claim_expires_at, recovery_payload, created_at"
+
+        # ---- outcome_unknown 标记（M5.1-WP4）----
+
         # outcome_unknown 标记（验收②「走人工/下一检查点复核路径而非盲目重试」）：
         # result 写结构化 JSON（RunRecovery.unknown_result 产物）。仅非终态任务
         # 可标——done/failed 已有确定结果，不得覆写（终态保护，guard UPDATE）。
@@ -23,6 +89,185 @@ module Sebas
           @db.query_one?("SELECT result FROM tasks WHERE id = ?", task_id) do |reader|
             reader.read(String?)
           end
+        end
+
+        # ---- 恢复记录（M10-WP2 #830）----
+
+        # 恢复身份确定性派生（§5「恢复身份按原 Run 与失败 action 确定性派生」）：
+        # 同一组合恒得同一 id/slot——id 即主键，UNIQUE (schedule_id, slot) 双保险。
+        def run_recovery_identity(original_run_id : String, action_id : String) : {String, String}
+          digest = ::Digest::SHA256.hexdigest("run=#{original_run_id}|action=#{action_id}")[0, 24]
+          {"rec-#{digest}", digest}
+        end
+
+        # 共享 schedule 兜底（enabled=0、kind='once'、catch_up='skip'：任何
+        # 展开口径都不会为它生成行）。
+        def ensure_run_recovery_schedule : Nil
+          @db.exec(
+            "INSERT OR IGNORE INTO wake_schedules " \
+            "(id, kind, spec, tz, starts_at, ends_at, enabled, catch_up_policy, created_at) " \
+            "VALUES (?, 'once', '{\"kind\":\"run_recovery\"}', NULL, NULL, NULL, 0, 'skip', ?)",
+            RECOVERY_SCHEDULE_ID, now
+          )
+        end
+
+        # 建恢复记录（进 retry_wait，due_at=下次自动检查时间）。同一身份已有
+        # 活动记录（含 claimed）→ :active（fail-closed，不覆盖）；已有终态记录
+        # （skipped/superseded 等用户处置后同因复发）→ 原位复活为 retry_wait。
+        def create_run_recovery(payload : RunRecoveryPayload, due_at : String) : Symbol
+          ensure_run_recovery_schedule
+          id, slot = run_recovery_identity(payload.original_run_id, payload.action_id)
+          changed = @db.exec(
+            "INSERT OR IGNORE INTO occurrences " \
+            "(id, schedule_id, slot, due_at, state, original_wall, original_tz, " \
+            "claimed_by, claim_expires_at, recovery_payload, created_at) " \
+            "VALUES (?, ?, ?, ?, 'retry_wait', NULL, NULL, NULL, NULL, ?, ?)",
+            id, RECOVERY_SCHEDULE_ID, slot, due_at, payload.to_json, now
+          ).rows_affected
+          return :created if changed > 0
+          # 主键撞上既有记录：活动即冲突；终态即原位复活（guarded UPDATE，
+          # 并发下被抢先则仍按冲突处理）。
+          revived = @db.exec(
+            "UPDATE occurrences SET state = 'retry_wait', due_at = ?, " \
+            "original_wall = NULL, original_tz = NULL, claimed_by = NULL, " \
+            "claim_expires_at = NULL, recovery_payload = ? " \
+            "WHERE id = ? AND state IN ('done','skipped','superseded','merged','invalid')",
+            due_at, payload.to_json, id
+          ).rows_affected
+          revived > 0 ? :revived : :active
+        end
+
+        # 单条读取（payload 解析失败 fail-closed——坏行不可静默当不存在）。
+        def run_recovery(id : String) : RunRecoveryRow?
+          row = nil
+          @db.query(
+            "SELECT #{RECOVERY_COLUMNS} FROM occurrences WHERE id = ? AND recovery_payload IS NOT NULL", id
+          ) do |result_set|
+            result_set.each { row = read_run_recovery(result_set) }
+          end
+          row
+        end
+
+        # 恢复记录列表：active_only=true 只取四个持久恢复态（投影待办视角），
+        # false = 含用户终态的审计全集；有序 created_at 降序 + id 兜底稳定。
+        # 状态集合是本文件闭集常量的字面量（不拼调用方输入，无注入面）。
+        def run_recoveries(active_only : Bool = false) : Array(RunRecoveryRow)
+          rows = [] of RunRecoveryRow
+          sql = "SELECT #{RECOVERY_COLUMNS} FROM occurrences WHERE recovery_payload IS NOT NULL"
+          if active_only
+            sql += " AND state IN ('#{ACTIVE_RECOVERY_STATES.join("','")}')"
+          end
+          sql += " ORDER BY created_at DESC, id"
+          @db.query(sql) do |result_set|
+            result_set.each { rows << read_run_recovery(result_set) }
+          end
+          rows
+        end
+
+        # 到期可派发行（WP3 扫描入口）：retry_wait 到期或 claimed 租约过期
+        # （认领后崩溃即丢派发的恢复口径，与 claim_occurrence 同型）。
+        def due_run_recoveries(now_rfc3339 : String, limit : Int32 = 50) : Array(RunRecoveryRow)
+          rows = [] of RunRecoveryRow
+          @db.query(
+            "SELECT #{RECOVERY_COLUMNS} FROM occurrences " \
+            "WHERE recovery_payload IS NOT NULL AND " \
+            "((state = 'retry_wait' AND due_at IS NOT NULL AND due_at <= ?) OR " \
+            "(state = 'claimed' AND claim_expires_at IS NOT NULL AND claim_expires_at < ?)) " \
+            "ORDER BY due_at, id LIMIT ?", now_rfc3339, now_rfc3339, limit
+          ) do |result_set|
+            result_set.each { rows << read_run_recovery(result_set) }
+          end
+          rows
+        end
+
+        # 原子 claim（§5「claim_expires_at 与既有原子 claim 保证单执行者」）：
+        # guarded UPDATE，SQLite 写串行化背书恰一胜出；false = 已被他人持有或
+        # 不可认领（等待用户/预算耗尽态不得被自动扫描领走）。
+        def claim_run_recovery(id : String, worker : String, ttl : Time::Span, now : Time) : Bool
+          changed = @db.exec(
+            "UPDATE occurrences SET state = 'claimed', claimed_by = ?, claim_expires_at = ? " \
+            "WHERE id = ? AND recovery_payload IS NOT NULL AND " \
+            "(state = 'retry_wait' AND due_at IS NOT NULL AND due_at <= ? OR " \
+            "state = 'claimed' AND claim_expires_at IS NOT NULL AND claim_expires_at < ?)",
+            worker, (now + ttl).to_rfc3339, id, now.to_rfc3339, now.to_rfc3339
+          ).rows_affected
+          changed > 0
+        end
+
+        # 派发收口：claimed → 持久恢复态（或用户终态）。due_at 按目标态语义给：
+        # retry_wait 必带下次时间；waiting_user/needs_attention 无自动唤醒，
+        # due_at 置空并落 failed_wall/original_tz 满足表级 CHECK；终态同。
+        # worker 必须与认领者一致（租约所有权，不认匿名收口）；目标态闭集外
+        # fail-closed 抛错（状态机语义在 RecoveryDecision.TRANSITIONS，本层只
+        # 守闭集成员）。
+        def settle_run_recovery(id : String, worker : String, to_state : String,
+                                due_at : String?, failed_wall : String? = nil) : Bool
+          unless RECOVERY_SETTLEABLE_STATES.includes?(to_state)
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "恢复收口目标态非法：#{to_state}（闭集：#{RECOVERY_SETTLEABLE_STATES.join("/")}）")
+          end
+          if to_state == "retry_wait"
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "恢复收口 retry_wait 必带 due_at") if due_at.nil?
+          elsif due_at.nil? && failed_wall.nil?
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "恢复收口无 due 态（#{to_state}）必带 failed_wall")
+          end
+          wall, tz = due_at ? {nil, nil} : {failed_wall, "UTC"}
+          changed = @db.exec(
+            "UPDATE occurrences SET state = ?, due_at = ?, original_wall = ?, original_tz = ?, " \
+            "claimed_by = NULL, claim_expires_at = NULL " \
+            "WHERE id = ? AND state = 'claimed' AND claimed_by = ? AND recovery_payload IS NOT NULL",
+            to_state, due_at, wall, tz, id, worker
+          ).rows_affected
+          changed > 0
+        end
+
+        # 通用 guarded 迁移（WP4 用户命令入口用）：from→to 校验交给调用方
+        # （RecoveryDecision.valid_transition?），本层只守目标态闭集。
+        def transition_run_recovery(id : String, from : String, to : String) : Bool
+          unless RECOVERY_SETTLEABLE_STATES.includes?(to)
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "恢复迁移目标态非法：#{to}")
+          end
+          @db.exec(
+            "UPDATE occurrences SET state = ? WHERE id = ? AND state = ? AND recovery_payload IS NOT NULL",
+            to, id, from
+          ).rows_affected > 0
+        end
+
+        # Attempt 谱系读取（投影「最近 Attempt / 次数」）：原 Run + 其 replay
+        # 链（run id 形状 `run:<wf>:<event>`、replay 追加 `:replay:<n>`，
+        # run_replay_writer.cr 同口径）；kind='run' 排除 fork_child 等他类任务。
+        def attempt_runs(original_run_id : String) : Array(RunRow)
+          rows = [] of RunRow
+          @db.query(
+            "SELECT id, status, updated_at FROM tasks " \
+            "WHERE kind = 'run' AND (id = ? OR id LIKE ?) ORDER BY updated_at, id",
+            original_run_id, "#{original_run_id}:replay:%"
+          ) do |result_set|
+            result_set.each do
+              rows << RunRow.new(
+                result_set.read(String), result_set.read(String), result_set.read(String))
+            end
+          end
+          rows
+        end
+
+        private def read_run_recovery(result_set) : RunRecoveryRow
+          id = result_set.read(String)
+          slot = result_set.read(String)
+          due_at = result_set.read(String?)
+          state = result_set.read(String)
+          original_wall = result_set.read(String?)
+          claimed_by = result_set.read(String?)
+          claim_expires_at = result_set.read(String?)
+          payload = RunRecoveryPayload.from_json(result_set.read(String))
+          created_at = result_set.read(String)
+          RunRecoveryRow.new(id, slot, due_at, state, original_wall, claimed_by,
+            claim_expires_at, payload, created_at)
+        rescue ex : JSON::ParseException
+          raise ::Sebas::Platform::Store::StoreError.new("recovery payload 损坏：#{ex.message}")
         end
       end
     end
