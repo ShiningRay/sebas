@@ -7,6 +7,7 @@ require "../../platform/onboarding/landing"
 require "../../platform/onboarding/qr"
 require "../../platform/onboarding/probe"
 require "../../platform/onboarding/wecom"
+require "../../platform/onboarding/weixin"
 require "../../platform/setup/lock"
 require "../../platform/setup/staging"
 require "../../platform/config/reload"
@@ -27,7 +28,7 @@ module Sebas
   module Admin
     module Service
       class OnboardingService
-        SUPPORTED_CHANNELS = %w[lark wecom]
+        SUPPORTED_CHANNELS = %w[lark wecom weixin]
 
         # 与 setup / `accounts create --qr` 同口径（#866）。
         DEFAULT_AGENT_ID = "main"
@@ -368,10 +369,14 @@ module Sebas
           end
 
           begin
+            # 平台非秘密元数据（M10.2-WP3 #877）：weixin 的 bot_id/api_base_url
+            # 经 account_fields 白名单（Landing.ACCOUNT_FIELD_KEYS）落账号结构
+            # 字段；缺省空——lark/wecom 行为不变。
             request = ::Sebas::Platform::Onboarding::LandingRequest.new(
               channel: session.channel, account_id: session.account_id,
               platform: session.provider.platform, credentials: session.provider.credentials,
-              creator: session.provider.creator, agent_id: session.agent_id)
+              creator: session.provider.creator, agent_id: session.agent_id,
+              account_fields: session.provider.platform_metadata)
             landing = ::Sebas::Platform::Onboarding::Landing.new(@config_path, vault,
               prober: @prober || ::Sebas::Platform::Onboarding::NetworkProber.new)
             receipt = landing.land(request)
@@ -445,8 +450,9 @@ module Sebas
             return factory.call(channel)
           end
           case channel
-          when "lark"  then ::Sebas::Platform::Onboarding::Feishu::Provider.new
-          when "wecom" then ::Sebas::Platform::Onboarding::Wecom::Provider.new
+          when "lark"   then ::Sebas::Platform::Onboarding::Feishu::Provider.new
+          when "wecom"  then ::Sebas::Platform::Onboarding::Wecom::Provider.new
+          when "weixin" then ::Sebas::Platform::Onboarding::Weixin::Provider.new
           end
         end
 

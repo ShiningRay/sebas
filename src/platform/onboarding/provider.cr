@@ -56,6 +56,13 @@ module Sebas
         def verify(code : String, state : PollState) : PollOutcome
           raise Error.new("#{platform} 不支持验证码验证")
         end
+
+        # 平台返回的非秘密元数据（M10.2-WP1 #875 account_fields 内部扩展点，
+        # M10.2-WP3 #877 接线）：经 LandingRequest.account_fields 过白名单后
+        # 落账号结构字段；缺省空——secret 永不进此通道。
+        def platform_metadata : Hash(String, String)
+          {} of String => String
+        end
       end
 
       # 平台返回凭据但这些字段不可用：禁止「看起来成功」，按失败处理。

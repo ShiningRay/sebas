@@ -7,6 +7,17 @@
 
 ### Added
 
+- **微信配置模型与 iLink 扫码适配器（M10.2-WP3 #877）**：`weixin` 进 `CHANNEL_TYPES`——
+  `WeixinAccount`（`bot_type` 固定 3、`bot_id` 非秘密身份同渠道唯一、`api_base_url` 只接受
+  `WEIXIN_ALLOWED_API_HOSTS` 内固定 HTTPS 主机、`bot_token` 走 credential_refs 由 Loader
+  强制）；iLink `Provider`（`get_bot_qrcode` → `get_qrcode_status` → 可选 `verify_code` →
+  `confirmed`）按契约 §5.1 映射状态——`scaned` 只表示已扫码未确认不写凭据、
+  `verify_code_blocked` 失败可重新 begin、`scaned_but_redirect` 校验白名单后只切本次轮询
+  主机不写账号、`binded_redirect` 报错提示选择已有账号、`confirmed` 校验三字段齐全否则
+  拒写半套凭据；二维码只编码 `qrcode_img_content` URL，`local_token_list` ≤10 不进日志；
+  本地策略 8 分钟 attempt / 1 秒轮询 / 35 秒长轮询超时 / 3 次刷新（计数单点在状态机）；
+  落地探测用 `getconfig` 只读握手（未真机验证失败回执「已保存、连接未验证」）；
+  `Landing`/`OnboardingService`/CLI 向导渠道集合登记 `weixin`；真机扫码绑定留 M10.2-WP9 (#877)
 - **共享 onboarding 二次验证码与 Landing 账号字段（M10.2-WP1 #875）**：`Provider` 新增可选
   `verify_capable?` / `verify(code, state)`（缺省不支持，lark/wecom 行为不变），状态机新增
   `VerificationRequired` 状态——poll 回该状态暂停自动轮询，管理面新增 `onboarding.verify` 命令
