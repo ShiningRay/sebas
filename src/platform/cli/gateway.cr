@@ -212,8 +212,7 @@ module Sebas
           wire_workflows_list                                                                               # M9.2-WP3 #710：runs.cancel 命令面在 hooks 内一并装配
           @ipc.lifecycle_store = @lifecycle_store; @ipc.template_registry = @agent_registry                 # 管理面注入（M4.4-WP4）
           @ipc.tui_handler = ->(type : String, payload : ::JSON::Any) { handle_tui_command(type, payload) } # TUI 本地渠道（M6.5-WP4 #267）
-          @http.lifecycle = @lifecycle_store; @http.templates = @agent_registry
-          @http.steer_center = @steer_center
+          @http.lifecycle = @lifecycle_store; @http.templates = @agent_registry; @http.steer_center = @steer_center
           wire_hook_handler; wire_scheduling_admin; wire_agent_admin # #429 agent 写命令装配
           wire_accounts_service                                      # #846 账号命令服务（IPC 与 HTTP 经 Commands 共用一份语义）
           wire_event_sinks                                           # M6.5-WP2 #265：transcript.appended / approval.* 事件出口
@@ -235,8 +234,8 @@ module Sebas
           # TUI pending 重放必须先于 bus 消费（M6.5-WP4 #267）：先按创建顺序把
           # 崩溃前未终态的提交重投进 bus，再由 session_inputs.event_id 唯一约束去重
           replay_pending_tui_submissions
-          consume_bus
-          @idle_sealer.try(&.start) # M4x-TopicSeg-WP2 #540：闲置封口扫描
+          @triggers.start; consume_bus # cron 扫描循环（#952 此前无调用点）+ 总线消费（event/account 触发内联 dispatch_event）
+          @idle_sealer.try(&.start)    # M4x-TopicSeg-WP2 #540：闲置封口扫描
           if @config_path.empty?
             Log.info { "gateway running (data_dir=#{@data_dir}; config reload disabled: no config path)" }
           else
@@ -253,6 +252,7 @@ module Sebas
           @http.close
           @supervisor.stop_all
           scheduling.shutdown      # 停止派发；collecting 批保守封存（§5.2 shutdown 口径）
+          @triggers.stop           # cron 扫描循环先停（#952）：≤1s 后退出，不与下方 store.close 竞争
           @idle_sealer.try(&.stop) # M4x-TopicSeg-WP2 #540：退出前停扫
           @pool.shutdown
           @bus.close

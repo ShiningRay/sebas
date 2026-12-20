@@ -4,6 +4,7 @@ require "../../orchestration/workflow_directory"
 require "../../orchestration/reload/workflow_reloader"
 require "../../orchestration/recovery_dispatcher"
 require "../../admin/service/workflow_writer"
+require "../../admin/service/workflow_run_writer"
 require "../../admin/service/run_replay_writer"
 require "../../admin/service/recovery_writer"
 require "../../sessions/scheduling/steer"
@@ -59,6 +60,7 @@ module Sebas
           wire_runs_view
           wire_recoveries_view
           wire_workflow_writer
+          wire_workflow_run
           wire_run_cancel
           wire_run_replay
           wire_tools_view

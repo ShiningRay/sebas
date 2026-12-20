@@ -9,6 +9,7 @@
 # turn_system_prompt / fork_skills_text，保持 400 行体量纪律。
 require "./gateway_skills"
 require "./gateway_fork"                   # fork 命令面（#632 拆分）
+require "./gateway_workflow_run"           # workflows.run 装配面（体量纪律拆分）
 require "./gateway_web_face"               # web 工具面装配（M7.6-WP4 #484）
 require "../../tools/command/command_tool" # 命令工具面（M8.4-WP3 #498）
 
@@ -19,6 +20,7 @@ module Sebas
         # fork 命令面（#632 自本 module 拆出）：经传递包含进 Gateway，gateway.cr
         # 因此不必再加一行 include（该文件已顶在 400 行上限）。
         include GatewayFork
+        include GatewayWorkflowRun # workflows.run 装配面（转递包含，gateway.cr 已顶在 400 行）
 
         # turn 任务获取：重放时上次 send 失败留下的 turn 行已在库（fail_task＋
         # intent 保持 dispatched 的重试设计），复用原行并置回 running；再 INSERT
@@ -189,10 +191,20 @@ module Sebas
                   # fail-closed 丢弃并留错（契约 §6），后续事件继续处理
                   Log.error(exception: ex) { "admission failed, event dropped fail-closed (event=#{event.event_id})" }
                 end
+                begin
+                  @triggers.dispatch_event(event) # event 触发内联（#952）：总线单消费者，触发与聊天路由并存
+                rescue ex
+                  Log.error(exception: ex) { "event trigger dispatch failed, continue (event=#{event.event_id})" }
+                end
               when Bus::AccountEvent
                 @ipc.tap.publish(Admin::IPC.event_line("account.#{event.kind}", {
                   "account_id" => JSON::Any.new(event.account_id),
                 }))
+                begin
+                  @triggers.dispatch_event(event) # account 触发内联（#952，同上）
+                rescue ex
+                  Log.error(exception: ex) { "account trigger dispatch failed, continue (event=#{event.event_id})" }
+                end
               end
             end
           end

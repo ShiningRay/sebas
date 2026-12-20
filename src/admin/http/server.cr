@@ -218,6 +218,7 @@ module Sebas
           {"POST", "/api/v1/workflows.update"}           => "workflows.update",
           {"POST", "/api/v1/workflows.delete"}           => "workflows.delete",
           {"POST", "/api/v1/workflows.enable"}           => "workflows.enable",
+          {"POST", "/api/v1/workflows.run"}              => "workflows.run",
           {"POST", "/api/v1/runs.cancel"}                => "runs.cancel",
           {"POST", "/api/v1/runs.replay"}                => "runs.replay",
           {"POST", "/api/v1/recoveries.resume"}          => "recoveries.resume",
