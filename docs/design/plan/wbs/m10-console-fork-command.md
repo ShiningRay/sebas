@@ -110,8 +110,8 @@ sebas-web `ForksPage` 表单页。
 - 所有边使用 GitHub 原生 `blocked_by`，正文依赖节只作人读核对，Automation 不写 depends_on。
 - 四包均挂期子卡 986，期子卡挂 Proposal #946；父卡只聚合，不能替代依赖边。
 - 本子期无跨子期边，不指向前期或其他期。
-- WP1 与 WP2 同改 `src/platform/cli/` 与 `src/orchestration/fork/`，按依赖串行认领；M10.2-WP2（#876）已合入，
-  不再构成 scope 重叠。
+- WP1 与 WP2 同改 `src/platform/cli/`，WP1 另改 `src/orchestration/fork/`，按依赖串行认领；M10.2-WP2（#876）已合入，
+  不再构成 scope 重叠。WP4 的整目录 `spec/` 与在途 #832（M10-WP4）重叠，`claim` 在其清零前报并行限制。
 - 只有 active milestone、前置完成证据和外部依赖三项均满足时才可认领。
 
 ## 5. 期级门禁与发版
