@@ -2,7 +2,7 @@
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md)
 > ｜ [M11 全渠道外部对话](m11-external-conversations.md) ｜ [M11.3 Agent 记忆分层](m11-agent-memory-layers.md)
-> ｜ [M11.4 回执通道](m11-workflow-report-channel.md) ｜ [M11.6 动态压缩](m11-compaction-token-trigger.md)
+> ｜ [M11.4 回执通道](m11-workflow-report-channel.md) ｜ [M11.6 动态压缩](m11-compaction-token-trigger.md) ｜ [M11.7 run 终态封口](m11-compaction-run-terminal-seal.md)
 > 契约：[transcript-full-text-search.md](../../proposals/transcript-full-text-search.md)；
 > Proposal [#950](https://github.com/ShiningRay/sebas/issues/950) 已 accepted-design 并排入 M11。
 > 期子卡 #970。

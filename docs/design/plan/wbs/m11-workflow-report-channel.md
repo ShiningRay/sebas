@@ -3,7 +3,7 @@
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md)
 > ｜ [M10 无人值守恢复](m10-unattended-recovery.md) ｜ [M11 全渠道外部对话](m11-external-conversations.md)
 > ｜ [M11.2 AMF 与批量导入](m11-agent-manifest-import.md)
-> ｜ [M11.5 transcript 全文检索](m11-transcript-full-text-search.md) ｜ [M11.6 动态压缩](m11-compaction-token-trigger.md)
+> ｜ [M11.5 transcript 全文检索](m11-transcript-full-text-search.md) ｜ [M11.6 动态压缩](m11-compaction-token-trigger.md) ｜ [M11.7 run 终态封口](m11-compaction-run-terminal-seal.md)
 > 契约：[workflow-report-channel.md](../../proposals/workflow-report-channel.md)；
 > Proposal [#948](https://github.com/ShiningRay/sebas/issues/948) 已 accepted-design 并排入 M11。
 > 期子卡 #963。
@@ -130,10 +130,12 @@ run 中间态推送与前端横幅、恢复 `waiting_user` / `needs_attention` �
 - 五包均挂期子卡 #963，期子卡挂 Proposal #948；父卡只聚合，不能替代依赖边。
 - 跨期边指向 M10 的工作包，方向后指向前，不构成回依赖；#904 / #905 未清零前 WP1 不可认领，
   #832 未清零前 WP3 不可认领。
-- 在途的 #876（M10.2-WP2）与 WP1 / WP2 同改 `src/platform/cli/gateway_hooks.cr`，按 order 串行。
+- #876（M10.2-WP2）已于 2026-12-20 合入（#977），其与 WP1 / WP2 同改的 `src/platform/cli/gateway_hooks.cr` 不再构成 scope 重叠。
 - WP1–WP3 同改 `src/orchestration/`，WP1 与 M10.4 同改 `WorkflowDirectory` / `WorkflowWriter`，
   scope 重叠，按依赖串行认领。
 - M11 排在 M10 后；只有 active milestone、前置完成证据和外部依赖三项均满足时才可认领。
+- #985 已于同日排入 M11.7，其 WP3（#995）以本子期 #965 为前置：终态单一出口的第二个挂接方（run 终态封口），
+  方向后指向前，不构成回依赖（[m11-compaction-run-terminal-seal.md](m11-compaction-run-terminal-seal.md)）。
 
 ## 5. 期级门禁与发版
 

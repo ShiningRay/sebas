@@ -12,7 +12,7 @@
 | §3 三正交+路由+配置树 | M0-WP2（配置骨架）→ M1-WP1（数组化+路由）→ M5.0-WP3（#274 应用根目录与配置内相对路径）→ M11-WP2（路由对话形态维度与群绑定独占）→ M11.2-WP2（`agents.d/` 装载与主配置覆盖） |
 | §4 分层架构+Crystal 要点 | M0-WP5（总线/worker）→ M0-WP3（持久层）→ 各渠道/管理面 WP 分层落位 |
 | §5 多账号（生命周期/三渠道） | M1-WP1~WP7 → M10.2-WP3–WP5/WP7（微信、QQ 新渠道与 Telegram Managed Bots）→ M10.3-WP1–WP3（钉钉 Stream 渠道）→ M11-WP1（外部对话目标与全渠道入站规范化） |
-| §6 会话与记忆 | M0-WP3（FTS5+JSONL 双写）→ M0-WP6（记忆读写工具）→ M0-WP6b（SKILL.md 加载器，A7）→ M11-WP1/WP3（会话键 peer 即对话目标、来源投影）→ M11.5-WP1–WP6（会话消息自动入 FTS5、会话内检索与管理面全局检索）→ M11.6-WP1–WP5（活跃会话在 turn 边界按 token 阈值封口） |
+| §6 会话与记忆 | M0-WP3（FTS5+JSONL 双写）→ M0-WP6（记忆读写工具）→ M0-WP6b（SKILL.md 加载器，A7）→ M11-WP1/WP3（会话键 peer 即对话目标、来源投影）→ M11.5-WP1–WP6（会话消息自动入 FTS5、会话内检索与管理面全局检索）→ M11.6-WP1–WP5（活跃会话在 turn 边界按 token 阈值封口）→ M11.7-WP1–WP5（无人值守 run 终态即封口：run 起始登记、终态出口挂接与小段无摘要封口） |
 | §7 编排 | M2-WP1~WP6 → M9.2-WP1–WP4（编排写命令）→ M9.6-WP1–WP5（workflow 执行 Agent）→ M10-WP1–WP7（无人值守恢复与对账）→ M10.4-WP1–WP6（workflow 写命令闭环：校验同源、写后对账、文件可管与列表语义）→ M11.4-WP1–WP5（workflow 运行回执通道：`report` 块校验、终态回执与恢复收口单报） |
 | §8 协作 | M3-WP1~WP3 → M10.5-WP1–WP5（Agent 模板与角色卡同层：模板库、实例化契约与治理）→ M10.6-WP1–WP4（`/fork` 斜杠指令：对话层命令直发 fork） |
 | §9 管理面 | M0-WP7（NDJSON）→ M1-WP9（HTTP）→ M1-WP8（reload 命令）→ M2-WP6（runs API）→ M3-WP6（插件生命周期 API）→ M9.1（Web 管理台）→ M9.2–M9.5、M9.7（管理命令，见 D.1.15–D.1.21）→ M10-WP2/WP4（恢复投影与处置）→ M10.2-WP1/WP8（onboarding.verify 与渠道入口）→ M10.3-WP4/WP5（配对码命令与钉钉入口）→ M10.4-WP2–WP4（写前查重与写后对账、删除与定位前置、`workflows.list` 四段语义）→ M11-WP3/WP5（`sessions.list` 结构化来源与面板分组只读视图）→ M11.2-WP3/WP5（`agents.import` 与 `agents.list.origin`）→ M11.5-WP4（`sessions.search` 全局检索） |
@@ -49,7 +49,7 @@
 
 ### D.1.2 起：各提案 §→WP 映射（已拆出）
 
-各提案的章节 → 实现工作包映射（D.1.2–D.1.28）自 2026-12-20 起位于 [coverage-proposals.md](coverage-proposals.md)：
+各提案的章节 → 实现工作包映射（D.1.2–D.1.29）自 2026-12-20 起位于 [coverage-proposals.md](coverage-proposals.md)：
 本文件物理行数逼近 400 行上限，按「按章拆分、章号不变」拆出。小节号沿用；本文件与各计划文档里「见 D.1.x」的提法指向该分册，
 新增提案的映射追加在分册末尾。
 

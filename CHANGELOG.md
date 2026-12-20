@@ -54,6 +54,11 @@
   `compaction.token` 配置链按模型与 agent 可配、默认开启且默认窗口 32000；研判 Q1–Q4 取勾选项）与
   `docs/design/plan/wbs/m11-compaction-token-trigger.md`（五包 7–11.5 pd，期子卡 #979、工作包 #980–#984）；
   M11 扩为 36 包 / 50.5–82.5 pd，总量 452–718 pd / 269 包 (#978)
+- **compaction 触发补全提案定稿并排入 M11.7（#985）**：新增 `docs/design/proposals/compaction-run-terminal-seal.md`
+  （accepted：cron / webhook / event / account 的 run 在终态立即封口归属会话当前 open 段、run 起始登记并统一 hook 准入的 agent 口径、
+  低于 `min_tokens` 的段无摘要直接封口而空段不封、workflow 级 `compaction.seal_on_run_end` 关闭开关且默认开启；研判 Q1–Q4 取勾选项）与
+  `docs/design/plan/wbs/m11-compaction-run-terminal-seal.md`（五包 3.5–6.5 pd，期子卡 #992、工作包 #993–#997）；
+  M11 扩为 41 包 / 54–89 pd，总量 459.5–730.5 pd / 278 包 (#978)
 - **控制台 /fork 斜杠指令提案定稿并排入 M10.6（#946）**：`docs/design/proposals/console-fork-command.md` 转 accepted
   （对话层命令新注册 `/fork`：全渠道加 elevated 白名单准入、父会话固定当前会话、直发豁免审批、spawn 异步执行与 fork_id 前移；
   研判 Q1–Q6 取勾选项）与新增 `docs/design/plan/wbs/m10-console-fork-command.md`（四包 4–6 pd，期子卡 #986、工作包 #987–#990）；

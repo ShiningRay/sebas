@@ -2,7 +2,7 @@
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md)
 > ｜ [M11 全渠道外部对话](m11-external-conversations.md) ｜ [M11.3 Agent 记忆分层](m11-agent-memory-layers.md)
-> ｜ [M11.5 transcript 全文检索](m11-transcript-full-text-search.md)
+> ｜ [M11.5 transcript 全文检索](m11-transcript-full-text-search.md) ｜ [M11.7 run 终态封口](m11-compaction-run-terminal-seal.md)
 > 契约：[compaction-token-trigger.md](../../proposals/compaction-token-trigger.md)；
 > Proposal [#951](https://github.com/ShiningRay/sebas/issues/951) 已 accepted-design 并排入 M11。
 > 期子卡 979。
@@ -126,6 +126,8 @@ hook payload 扩展；管理面新命令。
 - WP1 与 WP2 同改 `src/sessions/compaction/`，WP2 与 WP3 同改 `src/platform/cli/`，WP1 与 WP3 同改 `src/agents/`，
   按依赖串行认领。M11.5-WP2（#972）与本子期 WP2 同改 `gateway_plugins.cr` 所在目录，按 order 串行。
 - M11 排在 M10 后；只有 active milestone、前置完成证据和外部依赖三项均满足时才可认领。
+- #985 已于同日排入 M11.7，其 WP3（#995）以本子期 #981 为前置：共用封口过程的第四个调用方（run 终态封口，
+  增「小段阈值」入参），方向后指向前，不构成回依赖（[m11-compaction-run-terminal-seal.md](m11-compaction-run-terminal-seal.md)）。
 
 ## 5. 期级门禁与发版
 
