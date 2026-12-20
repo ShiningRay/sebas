@@ -24,7 +24,8 @@ module Sebas
       # workflow 级恢复配置（M10-WP3 #831，unattended-recovery.md §7「workflow 可
       # 声明有限预算与显式禁用安全恢复」）。缺省 enabled、预算 3 次总 Attempt
       # （含原 Run）——Q7=C 缺省口径，未标注动作行为不变。
-      record RecoveryPolicy, enabled : Bool = true, max_attempts : Int32 = 3
+      record RecoveryPolicy, enabled : Bool = true, max_attempts : Int32 = 3,
+        deadline_seconds : Int32? = nil
       # agent：可省（M9.6-WP1 #736，契约 workflow-exec-agent.md §3）；非空时必须是
       # 已配置 agent，装载期只校验存在性，disabled/装配状态留运行期监督体。
       record Workflow, id : String, description : String, enabled : Bool,
@@ -81,7 +82,15 @@ module Sebas
             end
             max_attempts = int.to_i32
           end
-          RecoveryPolicy.new(enabled, max_attempts)
+          deadline_seconds = nil
+          if raw_deadline = node["deadline_seconds"]?
+            int = raw_deadline.as_i64?
+            if int.nil? || int <= 0
+              raise DSLError.new("workflow.#{wf_id}.recovery.deadline_seconds must be a positive integer")
+            end
+            deadline_seconds = int.to_i32
+          end
+          RecoveryPolicy.new(enabled, max_attempts, deadline_seconds)
         end
 
         # 顶层 agent 键（M9.6-WP1 #736）：strip 后空串视同缺省。

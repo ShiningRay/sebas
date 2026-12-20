@@ -19,6 +19,12 @@ module Sebas
         end
       end
 
+      # 只读查找（M10-WP6 #834）：不触发工厂构建——恢复重计划等旁路
+      # 消费者复用现有实例即可，缺省 nil 不装配。
+      def provider_for(agent_id : String) : Provider?
+        @mutex.synchronize { @instances[agent_id]? }
+      end
+
       # 热换入口（M1-WP8）：替换 agent 的 Provider 实例，下个 turn 生效
       def replace(agent_id : String, provider : Provider) : Nil
         @mutex.synchronize { @instances[agent_id] = provider }
