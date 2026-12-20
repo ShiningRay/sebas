@@ -3,11 +3,11 @@
 require "spec"
 require "json"
 require "file_utils"
-require "../../../src/channels/qqbot/gateway"
-require "../../../src/platform/store/qqbot_store"
-require "../../../src/platform/bus/bus"
-require "../../../src/platform/keys/vault"
-require "../../../src/platform/keys/win_credential_manager"
+require "../../src/channels/qqbot/gateway"
+require "../../src/platform/store/qqbot_store"
+require "../../src/platform/bus/bus"
+require "../../src/platform/keys/vault"
+require "../../src/platform/keys/win_credential_manager"
 
 alias QNS = Sebas::Channels::Qqbot
 
