@@ -115,7 +115,11 @@ lesson（新建，kind:manual + lesson 标签）
 
 只在角色文档加指针，不重写正文：
 
-- Scribe：建卡自检与索引维护见 [scribe.md](scribe.md)（#381 覆盖性校验与
-  本文件索引登记）；
+- Implementer：收口时自问本轮有无可复用教训；有则新建/追加 Lesson，无则跳过，
+  不做硬门禁，见 [implementer.md](implementer.md)；
+- Scribe：每个 milestone 归并一次候选、刷新索引、列出未决反例，见 [scribe.md](scribe.md)；
 - Triager：`support`/`scope`/`counterexample` 归并核对按本文件 §5 判据；
 - Maintainer：晋升裁决（严重例外与一次性例外）按本文件 §6 清单。
+
+Implementer 的收口检查和 Scribe 的 milestone 归并都是轻量流程节拍，不进入 CI、
+Verifier 结论或合并前置。无候选、无未决反例时明确记录并跳过。
