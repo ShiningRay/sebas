@@ -87,8 +87,10 @@ module Sebas
         "evt-ra-2", "email", "acc-b", "bob@example.com", "hi b"
       ))
       gateway.run
-      ok = reply_wait_for { gateway.store.intent_status("evt-ra-1") == "done" &&
-        gateway.store.intent_status("evt-ra-2") == "done" }
+      ok = reply_wait_for do
+        gateway.store.intent_status("evt-ra-1") == "done" &&
+          gateway.store.intent_status("evt-ra-2") == "done"
+      end
       gateway.shutdown
       ok.should be_true
 
