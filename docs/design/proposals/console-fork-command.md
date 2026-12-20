@@ -1,7 +1,7 @@
 # 控制台 `/fork` 斜杠指令：对话层命令直发 fork（Proposal）
 
 > 状态：**draft**（2026-12-20 初稿，待研判）。
-> Tracking：Proposal issue（提交后回填）。
+> Tracking：[Proposal #946](https://github.com/ShiningRay/sebas/issues/946)。
 > 关联：[chat-slash-commands.md](chat-slash-commands.md)（对话层命令框架，本提案的宿主机制）、
 > [fork-join-semantics.md](fork-join-semantics.md)（Join 语义矩阵）、
 > [fork-join-lifecycle.md](fork-join-lifecycle.md)（Join 即归档与只读界面）、
