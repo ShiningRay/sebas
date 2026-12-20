@@ -60,11 +60,12 @@ end
 private def landing_request(channel : String = "lark", account : String = "team",
                             creator : String? = "ou_scan", platform : String? = nil,
                             agent : String = "main",
-                            credentials : Hash(String, String)? = nil) : LandNS::LandingRequest
+                            credentials : Hash(String, String)? = nil,
+                            account_fields : Hash(String, String) = {} of String => String) : LandNS::LandingRequest
   creds = credentials || (channel == "lark" ? {"app_id" => "cli_a1", "app_secret" => "sec_lark"} : {"bot_id" => "bot-1", "aibot_secret" => "sec_wc"})
   plat = platform || (channel == "lark" ? "feishu.cn" : "wecom")
   LandNS::LandingRequest.new(channel: channel, account_id: account, platform: plat,
-    credentials: creds, creator: creator, agent_id: agent)
+    credentials: creds, creator: creator, agent_id: agent, account_fields: account_fields)
 end
 
 describe LandNS::Landing do
@@ -227,5 +228,50 @@ describe LandNS::Landing do
     env.vault.reload!
     env.vault.get("lark", "team", "app_id").should be_nil
     File.read(env.config_path).should_not contain("lark/team")
+  end
+
+  describe "账号字段与 binded_redirect（M10.2-WP1 #875）" do
+    it "lark/wecom 白名单为空集：account_fields 非空整单拒绝（不作透传口）" do
+      env = landing_env("fields-a")
+      landing = LandNS::Landing.new(env.config_path, env.vault,
+        prober: FakeLandingProber.new(LandNS::ProbeResult.ok))
+      request = landing_request(account_fields: {"wxid" => "wx_abc"})
+      receipt = landing.land(request)
+      receipt.status.should eq(LandNS::ReceiptStatus::Rejected)
+      receipt.message.should contain("不在渠道 lark 的可登记字段内")
+    end
+
+    it "account_fields 空值拒绝" do
+      env = landing_env("fields-b")
+      landing = LandNS::Landing.new(env.config_path, env.vault,
+        prober: FakeLandingProber.new(LandNS::ProbeResult.ok))
+      request = landing_request(account_fields: {"nickname" => "  "})
+      receipt = landing.land(request)
+      receipt.status.should eq(LandNS::ReceiptStatus::Rejected)
+      receipt.message.should contain("账号字段含空值")
+    end
+
+    it "account_fields 缺省空：lark/wecom 行为与既有 spec 完全一致" do
+      env = landing_env("fields-c")
+      landing = LandNS::Landing.new(env.config_path, env.vault,
+        prober: FakeLandingProber.new(LandNS::ProbeResult.ok))
+      receipt = landing.land(landing_request)
+      receipt.status.should eq(LandNS::ReceiptStatus::Accepted)
+      receipt.message.should contain("accepted")
+    end
+
+    it "binded_redirect 判定入口：恰一 duplicate，零/多 ambiguous，不猜测身份" do
+      one = LandNS::Landing.binded_redirect(["acct-a"])
+      one.duplicate?.should be_true
+      one.account_id.should eq("acct-a")
+
+      zero = LandNS::Landing.binded_redirect([] of String)
+      zero.duplicate?.should be_false
+      zero.account_id.should be_nil
+
+      many = LandNS::Landing.binded_redirect(["acct-a", "acct-b"])
+      many.duplicate?.should be_false
+      many.account_id.should be_nil # 不猜测：多候选不做选择
+    end
   end
 end

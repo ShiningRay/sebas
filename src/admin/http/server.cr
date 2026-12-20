@@ -248,6 +248,7 @@ module Sebas
           {"POST", "/api/v1/onboarding.begin"}           => "onboarding.begin",
           {"POST", "/api/v1/onboarding.poll"}            => "onboarding.poll",
           {"POST", "/api/v1/onboarding.cancel"}          => "onboarding.cancel",
+          {"POST", "/api/v1/onboarding.verify"}          => "onboarding.verify",
           {"POST", "/api/v1/models.add"}                 => "models.add",
           {"POST", "/api/v1/models.remove"}              => "models.remove",
           {"POST", "/api/v1/models.enable"}              => "models.enable",

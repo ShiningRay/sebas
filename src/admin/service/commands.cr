@@ -68,7 +68,7 @@ module Sebas
           accounts.list accounts.status accounts.get
           accounts.create accounts.update accounts.delete accounts.enable accounts.disable accounts.rotate-credential
           channels.probe
-          onboarding.begin onboarding.poll onboarding.cancel
+          onboarding.begin onboarding.poll onboarding.verify onboarding.cancel
         ]
 
         getter store : ::Sebas::Platform::Store::Store
@@ -205,6 +205,7 @@ module Sebas
           when "onboarding.begin"           then onboarding_dispatch("onboarding.begin", params)
           when "onboarding.poll"            then onboarding_dispatch("onboarding.poll", params)
           when "onboarding.cancel"          then onboarding_dispatch("onboarding.cancel", params)
+          when "onboarding.verify"          then onboarding_dispatch("onboarding.verify", params)
           when "models.add"                 then models_write("models.add", params)
           when "models.remove"              then models_write("models.remove", params)
           when "models.enable"              then models_write("models.enable", params)

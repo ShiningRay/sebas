@@ -14,9 +14,12 @@ module Sebas
     module Onboarding
       # 单次 attempt 的阶段。Done 之前的三个阶段（credential_store /
       # config_commit / probe）由落地服务逐步推进，失败即停。
+      # VerificationRequired（M10.2-WP1 #875）：平台要求二次验证码——暂停
+      # 自动轮询，提交 verify（受理→回 Polling；连错达上限→Failed）。
       enum Phase
         QrReady
         Polling
+        VerificationRequired
         Authorized
         CredentialStore
         ConfigCommit
@@ -65,6 +68,9 @@ module Sebas
         Authorized
         Expired
         Denied
+        # 平台要求二次验证码（M10.2-WP1 #875）：仅实现了 `Provider#verify`
+        # 能力的适配器会返回；未支持渠道保持现有行为（状态闭集向后兼容）。
+        VerificationRequired
       end
 
       # 单次轮询结果。`slow_down` 的增量为平台要求（飞书 +5s），缺省 5 秒。
@@ -78,6 +84,14 @@ module Sebas
 
       # 平台未给出 slow_down 增量时的兜底。
       DEFAULT_SLOW_DOWN_DELTA = 5
+
+      # 二次验证码的 attempt 内提交上限（M10.2-WP1 #875）：连错达上限转
+      # failed 且不写凭据——错误验证码不得无限重试。
+      MAX_VERIFY_ATTEMPTS = 3
+
+      # 同一 attempt 两次验证码提交的最小间隔秒（限速口径）；窗口内提交
+      # 被拒且不消耗错误计数。
+      MIN_VERIFY_INTERVAL = 5
 
       # 非 TTY 或 --non-interactive：不渲染二维码，只给 URL 并说明需人工扫码，
       # 不静默卡住（提案 §4）。
@@ -109,6 +123,11 @@ module Sebas
         # accounts.larksuite.com，之后再切即为异常。
         getter? domain_switched : Bool
 
+        # 二次验证码簿记（M10.2-WP1 #875）：attempt 内连错计数与上次提交
+        # 时刻（限速窗口）。
+        getter verify_failures : Int32
+        getter last_verify_at : Int64
+
         def initialize(@id : String, @result : BeginResult, now : Int64)
           @phase = Phase::QrReady
           @interval = result.interval
@@ -118,6 +137,8 @@ module Sebas
           @domain_switched = false
           @domain = result.domain
           @detail = nil
+          @verify_failures = 0
+          @last_verify_at = 0
         end
 
         def verification_url : String
@@ -159,26 +180,15 @@ module Sebas
           raise InvalidTransitionError.new("attempt 已终止（#{@phase}）") if terminal?
 
           case outcome.status
-          when PollStatus::Waiting
-            @phase = Phase::Polling
-            @next_poll_at = now + @interval
-          when PollStatus::SlowDown
-            delta = outcome.interval_delta
-            delta = DEFAULT_SLOW_DOWN_DELTA if delta <= 0
-            @interval += delta
-            @phase = Phase::Polling
-            @next_poll_at = now + @interval
-          when PollStatus::DomainSwitch
-            raise InvalidTransitionError.new("域切换只允许一次") if @domain_switched
-            next_domain = outcome.domain.try(&.strip)
-            raise InvalidTransitionError.new("域切换缺少目标域") if next_domain.nil? || next_domain.empty?
-            @domain = next_domain
-            @domain_switched = true
-            @phase = Phase::Polling
-            @next_poll_at = now + @interval
+          when PollStatus::Waiting, PollStatus::SlowDown, PollStatus::DomainSwitch
+            apply_poll_advance(outcome, now)
           when PollStatus::Authorized
             @phase = Phase::Authorized
             @next_poll_at = 0
+          when PollStatus::VerificationRequired
+            @phase = Phase::VerificationRequired
+            @next_poll_at = 0 # 暂停自动轮询，等 verify 提交
+            @detail = "平台要求二次验证码"
           when PollStatus::Expired
             @phase = Phase::Expired
             @detail = "平台返回设备码过期"
@@ -186,6 +196,24 @@ module Sebas
             @phase = Phase::Denied
             @detail = "扫码方拒绝授权"
           end
+        end
+
+        # 推进轮询组（waiting / slow_down / domain_switch）：统一回 Polling
+        # 并按间隔排下次轮询；域切换的一次性限制在此守门。
+        private def apply_poll_advance(outcome : PollOutcome, now : Int64) : Nil
+          if outcome.status.domain_switch?
+            raise InvalidTransitionError.new("域切换只允许一次") if @domain_switched
+            next_domain = outcome.domain.try(&.strip)
+            raise InvalidTransitionError.new("域切换缺少目标域") if next_domain.nil? || next_domain.empty?
+            @domain = next_domain
+            @domain_switched = true
+          elsif outcome.status.slow_down?
+            delta = outcome.interval_delta
+            delta = DEFAULT_SLOW_DOWN_DELTA if delta <= 0
+            @interval += delta
+          end
+          @phase = Phase::Polling
+          @next_poll_at = now + @interval
         end
 
         # 到期刷新：换新的二维码与新的过期时间，刷新计数 +1。
@@ -212,6 +240,36 @@ module Sebas
           @phase = Phase::Expired
           @detail = "二维码已过期且刷新达上限"
           true
+        end
+
+        # 限速闸（M10.2-WP1 #875）：距上次验证码提交不足 MIN_VERIFY_INTERVAL
+        # 秒时为 true——调用方拒收，不调用平台、不消耗错误计数。
+        def verify_rate_limited?(now : Int64) : Bool
+          return false if @last_verify_at.zero?
+          now - @last_verify_at < MIN_VERIFY_INTERVAL
+        end
+
+        # 应用一次验证码提交结果（M10.2-WP1 #875）：受理（平台回 waiting/
+        # authorized）→ 回 Polling 继续轮询并复位连错计数；平台判错误 →
+        # 停留 verification_required 并计数，连错达 MAX_VERIFY_ATTEMPTS 转
+        # failed（不写凭据）。last_verify_at 两种结果都记录（限速口径）。
+        def apply_verify!(accepted : Bool, now : Int64, reason : String = "") : Nil
+          ensure_phase!(Phase::VerificationRequired)
+          @last_verify_at = now
+          if accepted
+            @verify_failures = 0
+            @phase = Phase::Polling
+            @next_poll_at = now
+            @detail = nil
+          else
+            @verify_failures += 1
+            if @verify_failures >= MAX_VERIFY_ATTEMPTS
+              @phase = Phase::Failed
+              @detail = "验证码连续错误达上限 #{MAX_VERIFY_ATTEMPTS} 次#{reason.empty? ? "" : "：#{reason}"}"
+            else
+              @detail = reason
+            end
+          end
         end
 
         # 落地链：authorized → credential_store → config_commit → probe → done。
@@ -297,6 +355,15 @@ module Sebas
         def cancel(attempt_id : String, reason : String = "用户取消") : Attempt
           attempt = current_attempt!(attempt_id, "cancel")
           attempt.cancel(reason)
+          attempt
+        end
+
+        # 验证码提交结果落地（M10.2-WP1 #875）：跨 attempt 一律 StaleAttempt
+        # 拒绝——并发 `sebas setup` / Web 面板互吃验证码结果的口子。
+        def verify(attempt_id : String, accepted : Bool, now : Int64,
+                   reason : String = "") : Attempt
+          attempt = current_attempt!(attempt_id, "verify")
+          attempt.apply_verify!(accepted, now, reason)
           attempt
         end
 
