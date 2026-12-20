@@ -247,6 +247,15 @@ module Sebas
           @approvals.on_event = ->(kind : String, payload : Hash(String, JSON::Any)) do
             @ipc.tap.publish(::Sebas::Admin::IPC.event_line(kind, payload))
           end
+          # workflow.started（概览画布触发器脉冲）：每次真实 run 启动恰一帧；
+          # 载荷平铺（workflow/event_id/session），与 transcript.appended 同层。
+          @engine.on_run_started = ->(workflow_id : String, event_id : String, session : String) do
+            @ipc.tap.publish(::Sebas::Admin::IPC.event_line("workflow.started", {
+              "workflow" => JSON::Any.new(workflow_id),
+              "event_id" => JSON::Any.new(event_id),
+              "session"  => JSON::Any.new(session),
+            } of String => JSON::Any))
+          end
         end
 
         # hook 会话键（M9.6-WP3 #738，契约 §5–§6）：五段形状
