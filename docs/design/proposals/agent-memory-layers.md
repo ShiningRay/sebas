@@ -5,8 +5,8 @@
 > 裁决：[accepted-design 评论](https://github.com/ShiningRay/sebas/issues/949#issuecomment-7880589319)｜
 > [研判 1](https://github.com/ShiningRay/sebas/issues/949#issuecomment-7879389098)。
 > 关联：[#159](https://github.com/ShiningRay/sebas/issues/159) 上下文管理可插拔（本期为内建实现，接口抽取留该提案）；
-> [#950](https://github.com/ShiningRay/sebas/issues/950) transcript 自动入 FTS5 与
-> [#951](https://github.com/ShiningRay/sebas/issues/951) token 动态压缩（同批未排期，只对齐口径）；
+> [#950](https://github.com/ShiningRay/sebas/issues/950) transcript 自动入 FTS5（[transcript-full-text-search.md](transcript-full-text-search.md)，M11.5）与
+> [#951](https://github.com/ShiningRay/sebas/issues/951) token 动态压缩（同批提案；#951 未排期，只对齐口径）；
 > [topic-segment-compaction.md](topic-segment-compaction.md)（闲置封口与摘要压缩的既有契约）；
 > [external-conversation-session-model.md](external-conversation-session-model.md) §4.8（记忆与隐私边界）；
 > [spec/06](../spec/06-session-memory.md) §6.2、[proposal-lifecycle.md](../process/proposal-lifecycle.md)、
@@ -108,7 +108,11 @@ Maintainer 在研判评论逐项勾选后指令「通过排M11」。本契约据
   运行期对目录做非递归 watch，增、改、删同步索引。
 - 归属：`memory.search` 增可选 `kind` 过滤；`kind=note` 的条目按调用方 agent 归属过滤（key 前缀即
   agent_id），模型侧不得命中其他 Agent 的笔记。reception 默认档继续不含 `memory.search`。
-  既有的全局 `memory.save` 条目归属不在本期（#950 的检索权限模型）。
+  既有的全局 `memory.save` 条目归属不在本期；#950 的检索权限模型只裁决 transcript 检索并把该项列为非目标
+  （[transcript-full-text-search.md](transcript-full-text-search.md) §3），如需收口另案提案。
+- 与 M11.5 的衔接（#950，2026-12-20 排入）：会话行 `kind=session` 的键以 `agent:` 开头、以 `:<整数>` 结尾，与 note 键空间
+  不相交；`Store#index_memory` 的按 key 删除加 `kind` 限定、签名不变；M11.5-WP1 以本子期 #958 为前置，在其 kind 过滤与
+  笔记归属过滤之上加会话行排除。
 
 ### 4.5 巩固 fiber
 
@@ -241,7 +245,8 @@ WBS 见 [m11-agent-memory-layers.md](../plan/wbs/m11-agent-memory-layers.md)。
 
 合计 11–18 pd。WP1 → WP2；WP1 → WP3；WP1 → WP4；{WP3, WP4} → WP5；{WP2, WP5} → WP6 → WP7，
 GitHub 原生 `blocked_by`。无跨期边：记忆目录约定、supervisor 子树、agent 绑定 provider 取法与
-turn 收尾挂点均已交付，作复用基座；#950 / #951 / #159 未排期，不建边。
+turn 收尾挂点均已交付，作复用基座；#951 / #159 未排期，不建边；#950 已排入 M11.5，
+其 WP1 / WP4 以本子期 #958 / #960 为前置（见 [m11-transcript-full-text-search.md](../plan/wbs/m11-transcript-full-text-search.md)）。
 挂 milestone 不代表可提前开工，仍由 active milestone 与开工三闸决定。
 
 ## 8. 裁决记录
@@ -280,9 +285,10 @@ turn 收尾挂点均已交付，作复用基座；#950 / #951 / #159 未排期�
 - **巩固覆盖人手改**：靠写回前的文件指纹比对守住（E15）；管理面写命令靠 `expected_sha256` 守住。
 - **后台 LLM 成本**：巩固默认开启，按 Agent 周期扫描；阈值与闲置条件同时可配，可按 agent 关闭。
 - **笔记越权**：每日笔记入全局 `search` 虚表后，靠 key 前缀的归属过滤守住（E10）；既有的
-  `memory.save` 全局条目不在本期收口，归 #950 的检索权限模型。
+  `memory.save` 全局条目不在本期收口；#950 的检索权限模型把该项列为非目标，收口须另案提案。
 - **与 #950 / #951 的衔接**：三者都动检索层或 token 估算。本期复用 `Store#index_memory` 与
-  `IdleSealer` 的估算口径，不新增第二套；#950 / #951 排期后若改这些接口，须同步本契约 §4.4。
+  `IdleSealer` 的估算口径，不新增第二套；#951 排期后若改这些接口，须同步本契约 §4.4；#950（M11.5）只给 `index_memory`
+  的删除加 `kind` 限定、不改签名，已在 §4.4 同步。
 - 存量用户不受影响：未配置 `memory.*` 时，除注入外装载、热更新与 turn 历史截尾行为不变（对照组）。
 - 收尾包同改 `docs/design/spec/`、`docs/design/plan/` 与 CHANGELOG，按 order 串行；在途卡占用这些
   scope 时 `claim` 报重叠，属并行限制而非元数据错误。

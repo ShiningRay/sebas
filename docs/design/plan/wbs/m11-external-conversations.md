@@ -3,11 +3,12 @@
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md)
 > ｜ [M10 无人值守恢复](m10-unattended-recovery.md) ｜ [M10.5 Agent 模板语义](m10-agent-template-semantics.md)
 > ｜ [M11.2 AMF 与批量导入](m11-agent-manifest-import.md) ｜ [M11.3 记忆分层](m11-agent-memory-layers.md) ｜ [M11.4 回执通道](m11-workflow-report-channel.md)
+> ｜ [M11.5 transcript 全文检索](m11-transcript-full-text-search.md)
 > 契约：[external-conversation-session-model.md](../../proposals/external-conversation-session-model.md)；
 > Proposal [#923](https://github.com/ShiningRay/sebas/issues/923) 已 accepted-design 并排入 M11。
 > 期子卡 [#926](https://github.com/ShiningRay/sebas/issues/926)。
-> 本文件只覆盖 #923 七包；M11 另含子期 M11.2（#161）六包 9.5–16 pd、M11.3（#949）七包 11–18 pd 与 M11.4（#948）五包 4–6 pd，
-> M11 合计 25 包 / 34–56 pd。
+> 本文件只覆盖 #923 七包；M11 另含子期 M11.2（#161）六包 9.5–16 pd、M11.3（#949）七包 11–18 pd 与 M11.4（#948）五包 4–6 pd、M11.5（#950）六包 9.5–15 pd，
+> M11 合计 31 包 / 43.5–71 pd。
 
 ## 1. 范围与裁决
 

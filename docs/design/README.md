@@ -26,12 +26,13 @@
 - `plan/00-baseline.md`：输入与证据基线。
 - `plan/wbs/`：M0–M11 工作包分解，一期一文件；M6.6 运行基线与 M6.7 分身归档各单列扩展分册。
 - `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
-- 顶层四篇：首迭代、覆盖矩阵、外部依赖。
+- 顶层五篇：首迭代、覆盖矩阵、提案映射分册（`coverage-proposals.md`，2026-12-20 自覆盖矩阵拆出）、外部依赖。
 
-## 提案 `proposals/`（45 篇）
+## 提案 `proposals/`（46 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
+| [transcript-full-text-search.md](proposals/transcript-full-text-search.md) | — | transcript 全文检索：会话消息自动入 FTS5 与存量回填——CJK 单字预切分、游标驱动索引器、模型侧 `session.search` 限本会话、管理面 `sessions.search` 与 `memory.search` 收敛（#950 accepted，M11.5） |
 | [workflow-report-channel.md](proposals/workflow-report-channel.md) | — | workflow 运行回执通道：cron/webhook run 终态可配置回报——workflow 级 `report` 块（`on` 闭集 done / failed / stopped）、`${...}` 模板最小集、有活动恢复记录时暂缓而恢复收口后按原 Run 粒度单报、复用 message.send 通道与幂等键（#948 accepted，M11.4） |
 | [console-fork-command.md](proposals/console-fork-command.md) | 167 | 控制台 `/fork` 斜杠指令：注册对话层命令直发 fork——服务端唯一入口、elevated 白名单、父会话映射当前会话、复用 fork 执行管线与 L3 审批（未定稿） |
 | [env-file-loading.md](proposals/env-file-loading.md) | 128 | `.env` 环境变量来源：`<home>/.env` 定位、真实 ENV 优先、overlay 回滚、与 `config.yaml` 同管线热更新与未展开占位符 fail-closed（#223 accepted，M7） |

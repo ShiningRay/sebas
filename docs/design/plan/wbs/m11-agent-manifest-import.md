@@ -2,7 +2,8 @@
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md)
 > ｜ [M10.5 Agent 模板语义](m10-agent-template-semantics.md) ｜ [M11 全渠道外部对话](m11-external-conversations.md)
-> ｜ [M11.3 记忆分层](m11-agent-memory-layers.md)
+> ｜ [M11.3 记忆分层](m11-agent-memory-layers.md) ｜ [M11.4 回执通道](m11-workflow-report-channel.md)
+> ｜ [M11.5 transcript 全文检索](m11-transcript-full-text-search.md)
 > 契约：[agent-manifest-format.md](../../proposals/agent-manifest-format.md)；
 > Proposal [#161](https://github.com/ShiningRay/sebas/issues/161) 已 accepted-design 并排入 M11。
 > 期子卡 [#935](https://github.com/ShiningRay/sebas/issues/935)。
