@@ -2,6 +2,7 @@
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md)
 > ｜ [M11 全渠道外部对话](m11-external-conversations.md) ｜ [M11.2 AMF 与批量导入](m11-agent-manifest-import.md)
+> ｜ [M11.4 回执通道](m11-workflow-report-channel.md) ｜ [M11.5 transcript 全文检索](m11-transcript-full-text-search.md) ｜ [M11.6 动态压缩](m11-compaction-token-trigger.md) ｜ [M11.7 run 终态封口](m11-compaction-run-terminal-seal.md)
 > 契约：[agent-memory-layers.md](../../proposals/agent-memory-layers.md)；
 > Proposal [#949](https://github.com/ShiningRay/sebas/issues/949) 已 accepted-design 并排入 M11。
 > 期子卡 [#955](https://github.com/ShiningRay/sebas/issues/955)。
@@ -42,7 +43,9 @@ SessionCompactor / `memory.backend` 的插件接口（#159）；向量库与外�
 | #53（双轨统一）、#540（闲置封口作业）、#424（LLM 摘要压缩器）、#446（技能沉淀） | 已交付 | 记忆目录约定、supervisor 子树、agent 绑定 provider 取法与 turn 收尾挂点；作复用基座，不建跨期 blocked_by |
 | 来源元数据回填（PR #924 已合入） | 已交付 | 可重入回填的 memo 标记模式（`transcript_source_store.cr`），每日笔记回填照此 |
 | M10 · v0.8.0 主线 | M11 成为 active 主线前 | 排期顺序，不新增跨期代码依赖 |
-| #950 / #951 / #159 | 未排期 | 只对齐口径（复用 `Store#index_memory` 与 `IdleSealer` 的 token 估算），不建边 |
+| #159 | 未排期 | 只对齐口径（复用 `Store#index_memory`），不建边 |
+| #951（M11.6 compaction 触发补全，2026-12-20 排入） | 已排期 | 同改 `Gateway#agent_turn` 所在目录：M11.6-WP2 以本子期 #957 为前置，方向后指向前；M11.6-WP1 把 token 估算抽成 `TokenEstimate`，`IdleSealer#estimate_tokens` 保留为委托入口，本契约 §4.4 的引用继续有效（[compaction-token-trigger.md](../../proposals/compaction-token-trigger.md) §4.1） |
+| #950（M11.5 transcript 全文检索，2026-12-20 排入） | 已排期 | 同改 `Store#search_memory`、`memory.search` 与管理面分派表：M11.5-WP1 / WP4 以本子期 #958 / #960 为前置，方向后指向前；`index_memory` 的按 key 删除加 `kind` 限定、签名不变（[transcript-full-text-search.md](../../proposals/transcript-full-text-search.md) §4.4） |
 | 外部依赖 | 无 | 验收用隔离实例、临时目录与脚本化 provider |
 
 ## 3. 工作包
@@ -133,7 +136,7 @@ SessionCompactor / `memory.backend` 的插件接口（#159）；向量库与外�
 
 - 所有边使用 GitHub 原生 `blocked_by`，正文依赖节只作人读核对，Automation 不写 depends_on。
 - 七包均挂期子卡 #955，#955 挂 Proposal #949；父卡只聚合，不能替代依赖边。
-- 无跨期边。#950 / #951 / #159 未排期，本期只对齐口径。
+- 无指向前期或其他期的跨期边。#159 未排期，本期只对齐口径；#950 已于同日排入 M11.5，其 WP1 / WP4 以本子期 #958 / #960 为前置；#951 已于同日排入 M11.6，其 WP2 以本子期 #957 为前置（后指向前，不构成回依赖）。
 - WP1–WP4 同改 `src/agents/`，WP3 与 WP4 同改 `src/platform/cli/` 与 `src/platform/store/`，
   scope 重叠，按依赖串行认领。
 - M11 排在 M10 后；只有 active milestone、前置完成证据和外部依赖三项均满足时才可认领。
@@ -152,8 +155,9 @@ SessionCompactor / `memory.backend` 的插件接口（#159）；向量库与外�
 - **注入是行为变更**：存量 agent 的人格文案首次进入 prompt，回复风格可能变化；关闭开关即逐字节回到此前。
 - **巩固覆盖人手改**：靠写回前的文件指纹比对守住；管理面写命令靠 `expected_sha256` 守住。
 - **笔记越权**：每日笔记入全局 `search` 虚表后靠 key 前缀的归属过滤守住；既有 `memory.save`
-  全局条目的归属不在本期，归 #950 的检索权限模型。
+  全局条目的归属不在本期；#950 的检索权限模型只裁决 transcript 检索并把该项列为非目标，如需收口另案提案。
 - **与 #950 / #951 的衔接**：本期复用 `Store#index_memory` 与 `IdleSealer` 的估算口径，不新增第二套；
-  两者排期后若改这些接口，须同步契约 §4.4。
+  两者排期后若改这些接口，须同步契约 §4.4；#950（M11.5）只给 `index_memory` 的删除加 `kind` 限定、不改签名；
+  #951（M11.6）把估算抽成 `TokenEstimate`，`IdleSealer#estimate_tokens` 保留为委托入口、签名不变。两者均已同步。
 - 收尾包同改 `docs/design/spec/`、`docs/design/plan/` 与 CHANGELOG，按 order 串行；在途卡占用这些 scope 时
   `claim` 报重叠，属并行限制而非元数据错误。

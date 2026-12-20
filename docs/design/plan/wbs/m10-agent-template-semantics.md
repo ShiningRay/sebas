@@ -2,7 +2,7 @@
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md)
 > ｜ [M10 无人值守恢复](m10-unattended-recovery.md) ｜ [M10.2 渠道接入](m10-channel-onboarding.md)
-> ｜ [M10.3 钉钉渠道](m10-dingtalk.md) ｜ [M10.4 workflow 写命令](m10-workflow-write-consistency.md)
+> ｜ [M10.3 钉钉渠道](m10-dingtalk.md) ｜ [M10.4 workflow 写命令](m10-workflow-write-consistency.md) ｜ [M10.6 /fork 斜杠指令](m10-console-fork-command.md)
 > 契约：[agent-template-semantics.md](../../proposals/agent-template-semantics.md)；
 > Proposal [#162](https://github.com/ShiningRay/sebas/issues/162) 已 accepted-design 并排入 M10。
 > 期子卡 [#915](https://github.com/ShiningRay/sebas/issues/915)。
