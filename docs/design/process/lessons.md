@@ -12,7 +12,7 @@
 
 | 落点 | 判据 | 例 |
 |---|---|---|
-| **机器检查**（spec / lint / 校验器） | 违反可用代码或数据形状判定 | 正则插值反斜杠陷阱 → 单测锁定 |
+| **机器检查**（spec / lint / 校验器） | 违反可用代码或数据形状判定 | 字符串字面量未知转义陷阱 → 单测锁定 |
 | `AGENTS.md` | 每次编码都适用的工作约定，需 agent 开工即见 | 提交前门禁清单条目 |
 | `CONTRIBUTING.md` | 面向人类贡献者的流程与规范 | PR 描述、变更范围惯例 |
 | `docs/design/process/*.md` | 特定角色/流程环节的裁决与口径 | 选卡、合并队列口径修订 |
@@ -44,24 +44,27 @@ lesson（新建，kind:manual + lesson 标签）
 3. 索引行与 GitHub 状态不一致时提示重跑 `--apply` 再生（索引是派生物，
    冲突以 GitHub 为准重建）。
 
-## 4. 规则固化示例（#379 端到端演练）
+## 4. 规则固化与修订示例（#379 端到端演练）
 
 试点 Lesson [#379](https://github.com/ShiningRay/sebas/issues/379)
-（Crystal 正则字面量插值剥反斜杠——字符类数字段用 `0-9` 区间）按 §6 清单
-完成一次端到端晋升，作为后续 Lesson 的可引用样例：
+（Crystal 字符串字面量未知转义吞反斜杠——字符类数字段用 `0-9` 区间）按 §6 清单
+完成端到端晋升，并在有效反例出现后修订根因与适用范围，作为后续 Lesson 的可引用样例：
 
 - **案例与证据**：[#379 初始案例](https://github.com/ShiningRay/sebas/issues/379)
-  （症状/影响/根因/复现命令）+ 修复轮回归证据（#374 整改轮的
+  （症状/影响/根因/复现命令）+ [反例复核](https://github.com/ShiningRay/sebas/issues/379#issuecomment-7289785418)
+  + 修复轮回归证据（#374 整改轮的
   `capture_spec` / `cron_wake_regression_spec` 数字日期用例）；
-- **操作规则**：正则字面量插值里禁用依赖反斜杠的转义（`\d` 等一律改写为
-  `0-9` 区间等价）；改动后打印 `.source` 断言模式形状再跑用例；
+- **操作规则**：普通字符串字面量里的 `\d`、`\s` 等未知转义会折叠为 `d`、`s`，
+  与正则插值无关；字符类数字段用 `0-9`，或把字符串源码写成 `\\d`。
+  改动后打印 `.source` 断言模式形状再跑用例；
 - **验证（机器检查）**：`spec/orchestration/capture_spec.cr` 与
   `spec/orchestration/cron_wake_regression_spec.cr` 的数字日期与非法日期
   用例已随 #374/#381 落 main——违反即在 CI 必检被拒；
 - **落点**：机器检查已承载（上述 spec），本节是 process 文档落点的**索引
   与示例**，不复制规则正文之外的裁决。
 
-状态流转：`lesson` → `lesson:codified`（标签与本节同步更新）。
+本例同时覆盖修订路径：有效反例成立后，由规则 PR 修订正文、注释与索引，
+并将标签从 `lesson:codified` 改为 `lesson:revised`。
 
 ## 5. 索引
 
