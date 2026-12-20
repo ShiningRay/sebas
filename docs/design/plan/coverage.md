@@ -13,7 +13,7 @@
 | §4 分层架构+Crystal 要点 | M0-WP5（总线/worker）→ M0-WP3（持久层）→ 各渠道/管理面 WP 分层落位 |
 | §5 多账号（生命周期/三渠道） | M1-WP1~WP7 → M10.2-WP3–WP5/WP7（微信、QQ 新渠道与 Telegram Managed Bots）→ M10.3-WP1–WP3（钉钉 Stream 渠道）→ M11-WP1（外部对话目标与全渠道入站规范化） |
 | §6 会话与记忆 | M0-WP3（FTS5+JSONL 双写）→ M0-WP6（记忆读写工具）→ M0-WP6b（SKILL.md 加载器，A7）→ M11-WP1/WP3（会话键 peer 即对话目标、来源投影） |
-| §7 编排 | M2-WP1~WP6 → M9.2-WP1–WP4（编排写命令）→ M9.6-WP1–WP5（workflow 执行 Agent）→ M10-WP1–WP7（无人值守恢复与对账）→ M10.4-WP1–WP6（workflow 写命令闭环：校验同源、写后对账、文件可管与列表语义） |
+| §7 编排 | M2-WP1~WP6 → M9.2-WP1–WP4（编排写命令）→ M9.6-WP1–WP5（workflow 执行 Agent）→ M10-WP1–WP7（无人值守恢复与对账）→ M10.4-WP1–WP6（workflow 写命令闭环：校验同源、写后对账、文件可管与列表语义）→ M11.4-WP1–WP5（workflow 运行回执通道：`report` 块校验、终态回执与恢复收口单报） |
 | §8 协作 | M3-WP1~WP3 → M10.5-WP1–WP5（Agent 模板与角色卡同层：模板库、实例化契约与治理） |
 | §9 管理面 | M0-WP7（NDJSON）→ M1-WP9（HTTP）→ M1-WP8（reload 命令）→ M2-WP6（runs API）→ M3-WP6（插件生命周期 API）→ M9.1（Web 管理台）→ M9.2–M9.5、M9.7（管理命令，见 D.1.15–D.1.21）→ M10-WP2/WP4（恢复投影与处置）→ M10.2-WP1/WP8（onboarding.verify 与渠道入口）→ M10.3-WP4/WP5（配对码命令与钉钉入口）→ M10.4-WP2–WP4（写前查重与写后对账、删除与定位前置、`workflows.list` 四段语义）→ M11-WP3/WP5（`sessions.list` 结构化来源与面板分组只读视图）→ M11.2-WP3/WP5（`agents.import` 与 `agents.list.origin`） |
 | §10 安全模型 | M0-WP6（registry risk/replay）→ M1-WP7（keyring）→ M2-WP4（审批）→ M3-WP5（沙箱）→ M9.6-WP1/WP4（workflow `agent` 装载校验 fail-closed）→ M10-WP3–WP7（恢复防重、对账与负例）→ M10.2-WP1–WP9（验证码与上下文秘密、端点白名单、默认访问与许可闸）→ M10.3-WP1–WP6（未配对 fail-closed、配对码一次性、`sessionWebhook` 保护）→ M11-WP2/WP4（群绑定独占 fail-loud、名称缓存不进凭据与 LLM） |
@@ -356,6 +356,19 @@
 | §6 验收口径（E1–E15） | M11.2-WP1–WP4 各自范围；WP6 核验 |
 | §7 工作包切片 / §8 裁决记录 | 期子卡 #935 与 M11.2-WP1–WP6（#936–#941） |
 | §9 风险与兼容性 / §10 未验证与来源 | M11.2-WP3（写命令双落点）、WP6（三平台 watch 与导入耗时）回写 |
+
+### D.1.25 workflow 运行回执通道提案 §→WP 映射（#948，2026-12-20 accepted-design；D.1.24 归同日入排的 #949）
+
+| [workflow-report-channel.md](../proposals/workflow-report-channel.md) 章节 | 实现承载 WP |
+|---|---|
+| §1 背景 / §2 现状与差距 / §3 目标与非目标 | M11.4 全包；M11.4-WP5 复核非目标 |
+| §4.1 字段形态 / §4.5 装载期校验 | M11.4-WP1 |
+| §4.2 模板变量最小集 / §4.4 投递、幂等与账本 / §4.6 与审批、hook 门面的关系 | M11.4-WP2 |
+| §4.3 与恢复的时序 | M11.4-WP3 |
+| §4.7 兼容与迁移 / §5 契约变更清单 | M11.4-WP4 |
+| §6 验收口径（E1–E13） | M11.4-WP1–WP3 各自范围；WP5 核验 |
+| §7 工作包切片 / §8 裁决记录 | 期子卡 #963 与 M11.4-WP1–WP5（#964–#968） |
+| §9 风险与兼容性 / §10 未验证与来源 | M11.4-WP3（等待态无回执）、WP5（真实渠道出站与 cron 链路）回写 |
 
 ### D.2 开放问题（计划视角发现，**不发明新设计决策**——设计变更归属 design.md 修订）
 
