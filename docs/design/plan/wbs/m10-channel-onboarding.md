@@ -1,7 +1,7 @@
 # development-plan M10.2 · 微信、QQ 与 Telegram 渠道接入（25–38.5 pd）
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md)
-> ｜ [M10 无人值守恢复](m10-unattended-recovery.md) ｜ [M10.3 钉钉渠道](m10-dingtalk.md)
+> ｜ [M10 无人值守恢复](m10-unattended-recovery.md) ｜ [M10.3 钉钉渠道](m10-dingtalk.md) ｜ [M10.6 /fork 斜杠指令](m10-console-fork-command.md)
 > 契约：[weixin-qqbot-telegram-channel-onboarding.md](../../proposals/weixin-qqbot-telegram-channel-onboarding.md)；
 > Proposal [#871](https://github.com/ShiningRay/sebas/issues/871) 已 accepted-design 并排入 M10。
 > 期子卡 [#874](https://github.com/ShiningRay/sebas/issues/874)。

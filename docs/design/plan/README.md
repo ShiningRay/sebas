@@ -23,11 +23,13 @@
 - [wbs/m10-dingtalk.md](wbs/m10-dingtalk.md) · M10.3 钉钉渠道：扫码创建机器人与 Stream Mode 运行时（#873，6 包 13–21 pd）
 - [wbs/m10-workflow-write-consistency.md](wbs/m10-workflow-write-consistency.md) · M10.4 workflow 写命令闭环：校验同源、写后对账与文件可管（#899，6 包 3.5–5 pd）
 - [wbs/m10-agent-template-semantics.md](wbs/m10-agent-template-semantics.md) · M10.5 Agent 模板与角色卡同层语义：模板库、实例化契约与治理（#162，5 包 4–6 pd）
+- [wbs/m10-console-fork-command.md](wbs/m10-console-fork-command.md) · M10.6 控制台 /fork 斜杠指令：对话层命令直发 fork——注册表新注册、白名单准入、父会话固定、直发豁免审批、spawn 异步执行（#946，4 包 4–6 pd）
 - [wbs/m11-external-conversations.md](wbs/m11-external-conversations.md) · M11 全渠道外部对话会话模型与 Agent 会话视图：对话目标隔离、来源元数据与前端展示（#923，7 包 9.5–16 pd）
 - [wbs/m11-agent-manifest-import.md](wbs/m11-agent-manifest-import.md) · M11.2 Agent Manifest Format（AMF）与批量导入通路：格式标准、`agents.d` 装载与主配置节点级覆盖、原子导入与模板格式折回（#161，6 包 9.5–16 pd）
 - [wbs/m11-agent-memory-layers.md](wbs/m11-agent-memory-layers.md) · M11.3 Agent 记忆分层落地：五层 Markdown 读写、巩固流程与启动注入（#949，7 包 11–18 pd）
 - [wbs/m11-workflow-report-channel.md](wbs/m11-workflow-report-channel.md) · M11.4 workflow 运行回执通道：cron/webhook run 终态可配置回报出口——`report` 块、`${...}` 模板最小集、有活动恢复记录时暂缓而收口后按原 Run 粒度单报（#948，5 包 4–6 pd）
 - [wbs/m11-transcript-full-text-search.md](wbs/m11-transcript-full-text-search.md) · M11.5 transcript 全文检索：会话消息自动入 FTS5 与存量回填——CJK 单字预切分、游标驱动索引器、模型侧 `session.search` 限本会话与管理面 `sessions.search`（#950，6 包 9.5–15 pd）
+- [wbs/m11-compaction-token-trigger.md](wbs/m11-compaction-token-trigger.md) · M11.6 compaction 触发补全：接近上下文上限的动态压缩——turn 边界按 token 阈值封口、首轮 usage 校准与 `compaction.token` 配置链（#951，5 包 7–11.5 pd）
 
 ## B 节：排期与门禁
 
@@ -46,7 +48,7 @@
 | 节 | 文件 | 内容 |
 |---|---|---|
 | C | [first-iteration.md](first-iteration.md) | 首迭代执行计划（W1–W2）逐块任务与验证 |
-| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；各提案 §→WP 映射（D.1.2–D.1.26）在分册 |
+| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；各提案 §→WP 映射（D.1.2–D.1.28）在分册 |
 | E | [risks.md](risks.md) | 外部依赖 1–11 与前置冒烟 |
 
 ## 维护约定

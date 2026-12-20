@@ -11,7 +11,9 @@
 > 本文职责：定义对话层 `/` 命令的注册表、解析入口、权限与回执口径；不重复定义
 > interrupt/redirect 语义（归 busy-interrupt-redirect）。
 > 修订记录：2026-12-08 初稿；同日补 A6 别名口径（首版不启用 + 归一化规则）与开放问题 3、7；
-> 2026-12-10 Maintainer 裁决 accepted-design 并排期 M8.6，§9 七项裁决结论回写、§11 补工作包。
+> 2026-12-10 Maintainer 裁决 accepted-design 并排期 M8.6，§9 七项裁决结论回写、§11 补工作包；
+> 2026-12-20 修订：`/fork` 由 [console-fork-command.md](console-fork-command.md)（#946，M10.6）承载为注册命令——
+> 直发豁免审批、父会话固定、异步执行；下文非目标与「明确不做」两处同步，`/join` 仍不做（裁决 Q3=C、Q6=A）。
 
 ## 1. 背景与问题
 
@@ -63,7 +65,8 @@ TUI 端零解析（实现见 `src/platform/cli/gateway_control.cr`、`gateway_st
 
 - `/model`、`/agent`、`/config`、`/restart`：配置与路由权威在配置文件、binding 与管理面，
   聊天层不改配置。
-- `/fork`、`/join`：分身有审批门与 join 回写语义，不适合压缩成一条聊天命令。
+- `/join`：分身的 join 回写语义不适合压缩成一条聊天命令。`/fork` 原在同一裁定下不做，2026-12-20 修订：
+  由 [console-fork-command.md](console-fork-command.md)（#946，M10.6）承载为注册命令——直发豁免审批、父会话固定、异步执行。
 - `/interrupt`、`/redirect`：语义由 busy-interrupt-redirect.md 承载，本文只预留命令挂接位。
 - `/remember`、`/commit`：远期意图由 Commitment 自动捕获与管理面承担。
 - 技能动态命令（`/<skill-name>`）：技能面仍在演进，另立 Proposal。
@@ -170,8 +173,8 @@ P0 命令面小、email 等渠道无补全，别名只会放大 `/help`、文档
 
 ### 明确不做
 
-`/model`、`/agent`、`/config`、`/restart`、`/fork`、`/join`、`/reset`（由 `/new` 覆盖）、
-`/remember`、`/commit`、`/<skill-name>`。
+`/model`、`/agent`、`/config`、`/restart`、`/join`、`/reset`（由 `/new` 覆盖）、
+`/remember`、`/commit`、`/<skill-name>`（`/fork` 自 2026-12-20 起不再在此列，见上「非目标」的修订说明）。
 
 ## 6. 配置形状
 

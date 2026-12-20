@@ -3,7 +3,7 @@
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md)
 > ｜ [M10 无人值守恢复](m10-unattended-recovery.md) ｜ [M11 全渠道外部对话](m11-external-conversations.md)
 > ｜ [M11.2 AMF 与批量导入](m11-agent-manifest-import.md)
-> ｜ [M11.5 transcript 全文检索](m11-transcript-full-text-search.md)
+> ｜ [M11.5 transcript 全文检索](m11-transcript-full-text-search.md) ｜ [M11.6 动态压缩](m11-compaction-token-trigger.md)
 > 契约：[workflow-report-channel.md](../../proposals/workflow-report-channel.md)；
 > Proposal [#948](https://github.com/ShiningRay/sebas/issues/948) 已 accepted-design 并排入 M11。
 > 期子卡 #963。

@@ -2,7 +2,7 @@
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md)
 > ｜ [M11 全渠道外部对话](m11-external-conversations.md) ｜ [M11.3 Agent 记忆分层](m11-agent-memory-layers.md)
-> ｜ [M11.4 回执通道](m11-workflow-report-channel.md)
+> ｜ [M11.4 回执通道](m11-workflow-report-channel.md) ｜ [M11.6 动态压缩](m11-compaction-token-trigger.md)
 > 契约：[transcript-full-text-search.md](../../proposals/transcript-full-text-search.md)；
 > Proposal [#950](https://github.com/ShiningRay/sebas/issues/950) 已 accepted-design 并排入 M11。
 > 期子卡 #970。
@@ -144,7 +144,7 @@ Maintainer 2026-12-20 在研判评论勾选 Q1–Q4 并指令「通过 #950 并�
 - 跨期边指向同 milestone 的先行子期，方向后指向前，不构成回依赖；#958 未清零前 WP1（及其后继）不可认领，
   #960 未清零前 WP4 不可认领。
 - WP1 与 WP2 同改 `src/platform/store/`，WP2 与 WP4 经 `src/platform/cli/` 与 `src/admin/` 各自独立；
-  scope 重叠的包按依赖串行认领。在途的 #876（M10.2-WP2）与本子期多包同改 `src/platform/cli/`，按 order 串行。
+  scope 重叠的包按依赖串行认领。#876（M10.2-WP2）已于 2026-12-20 合入（#977），不再构成 scope 重叠。
 - M11 排在 M10 后；只有 active milestone、前置完成证据和外部依赖三项均满足时才可认领。
 
 ## 5. 期级门禁与发版

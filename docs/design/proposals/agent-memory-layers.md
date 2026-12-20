@@ -6,7 +6,7 @@
 > [研判 1](https://github.com/ShiningRay/sebas/issues/949#issuecomment-7879389098)。
 > 关联：[#159](https://github.com/ShiningRay/sebas/issues/159) 上下文管理可插拔（本期为内建实现，接口抽取留该提案）；
 > [#950](https://github.com/ShiningRay/sebas/issues/950) transcript 自动入 FTS5（[transcript-full-text-search.md](transcript-full-text-search.md)，M11.5）与
-> [#951](https://github.com/ShiningRay/sebas/issues/951) token 动态压缩（同批提案；#951 未排期，只对齐口径）；
+> [#951](https://github.com/ShiningRay/sebas/issues/951) token 动态压缩（[compaction-token-trigger.md](compaction-token-trigger.md)，M11.6）；
 > [topic-segment-compaction.md](topic-segment-compaction.md)（闲置封口与摘要压缩的既有契约）；
 > [external-conversation-session-model.md](external-conversation-session-model.md) §4.8（记忆与隐私边界）；
 > [spec/06](../spec/06-session-memory.md) §6.2、[proposal-lifecycle.md](../process/proposal-lifecycle.md)、
@@ -245,8 +245,9 @@ WBS 见 [m11-agent-memory-layers.md](../plan/wbs/m11-agent-memory-layers.md)。
 
 合计 11–18 pd。WP1 → WP2；WP1 → WP3；WP1 → WP4；{WP3, WP4} → WP5；{WP2, WP5} → WP6 → WP7，
 GitHub 原生 `blocked_by`。无跨期边：记忆目录约定、supervisor 子树、agent 绑定 provider 取法与
-turn 收尾挂点均已交付，作复用基座；#951 / #159 未排期，不建边；#950 已排入 M11.5，
-其 WP1 / WP4 以本子期 #958 / #960 为前置（见 [m11-transcript-full-text-search.md](../plan/wbs/m11-transcript-full-text-search.md)）。
+turn 收尾挂点均已交付，作复用基座；#159 未排期，不建边；#950 已排入 M11.5，
+其 WP1 / WP4 以本子期 #958 / #960 为前置（见 [m11-transcript-full-text-search.md](../plan/wbs/m11-transcript-full-text-search.md)）；
+#951 已排入 M11.6，其 WP2 以本子期 #957（启动注入）为前置（见 [m11-compaction-token-trigger.md](../plan/wbs/m11-compaction-token-trigger.md)）。
 挂 milestone 不代表可提前开工，仍由 active milestone 与开工三闸决定。
 
 ## 8. 裁决记录
@@ -288,7 +289,8 @@ turn 收尾挂点均已交付，作复用基座；#951 / #159 未排期，不建
   `memory.save` 全局条目不在本期收口；#950 的检索权限模型把该项列为非目标，收口须另案提案。
 - **与 #950 / #951 的衔接**：三者都动检索层或 token 估算。本期复用 `Store#index_memory` 与
   `IdleSealer` 的估算口径，不新增第二套；#951 排期后若改这些接口，须同步本契约 §4.4；#950（M11.5）只给 `index_memory`
-  的删除加 `kind` 限定、不改签名，已在 §4.4 同步。
+  的删除加 `kind` 限定、不改签名；#951（M11.6）把估算抽成 `TokenEstimate`，`IdleSealer#estimate_tokens` 保留为委托入口、
+  签名不变。两者已在 §4.4 同步。
 - 存量用户不受影响：未配置 `memory.*` 时，除注入外装载、热更新与 turn 历史截尾行为不变（对照组）。
 - 收尾包同改 `docs/design/spec/`、`docs/design/plan/` 与 CHANGELOG，按 order 串行；在途卡占用这些
   scope 时 `claim` 报重叠，属并行限制而非元数据错误。
