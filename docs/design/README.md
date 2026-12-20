@@ -32,7 +32,7 @@
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
-| [workflow-report-channel.md](proposals/workflow-report-channel.md) | 149 | workflow 运行回执通道：cron/webhook run 终态可配置回报——workflow 级 `report` 块、模板最小集（终态/失败摘要/触发上下文）、复用 message.send 通道与幂等键（未定稿） |
+| [workflow-report-channel.md](proposals/workflow-report-channel.md) | — | workflow 运行回执通道：cron/webhook run 终态可配置回报——workflow 级 `report` 块（`on` 闭集 done / failed / stopped）、`${...}` 模板最小集、有活动恢复记录时暂缓而恢复收口后按原 Run 粒度单报、复用 message.send 通道与幂等键（#948 accepted，M11.4） |
 | [env-file-loading.md](proposals/env-file-loading.md) | 128 | `.env` 环境变量来源：`<home>/.env` 定位、真实 ENV 优先、overlay 回滚、与 `config.yaml` 同管线热更新与未展开占位符 fail-closed（#223 accepted，M7） |
 | [e2e-harness.md](proposals/e2e-harness.md) | 165 | e2e 执行面：顶层目录、独立入口与配置契约、CI spec 零外部依赖护栏与机读报告，#522 的 L4 落地面（#523 accepted，M6.9） |
 | [calendar-test-layering.md](proposals/calendar-test-layering.md) | 133 | 外部日历适配器测试分层：CalDAV 进程内假服务 + 真实传输集成 spec（L3）、Google/Graph fixture 外置与请求形状基线（L2）、L1–L4 证据口径与「什么不算验证」（#522 accepted，M6.8） |
