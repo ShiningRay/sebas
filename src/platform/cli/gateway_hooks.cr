@@ -204,7 +204,7 @@ module Sebas
           end
           notifier = ::Sebas::Orchestration::RecoveryNotifier.new(@store, ledger, deliver)
           dispatcher = ::Sebas::Orchestration::RecoveryDispatcher.new(@store, engine, ledger,
-            notifier: notifier)
+            notifier: notifier, registry: @tools_registry)
           @recovery_dispatcher = dispatcher
           engine.on_action_failed = ->(wf : ::Sebas::Orchestration::DSL::Workflow, run_id : String, action : ::Sebas::Orchestration::DSL::Action, result : ::Sebas::Tools::ToolResult) do
             dispatcher.on_action_failed(wf, run_id, action, result)

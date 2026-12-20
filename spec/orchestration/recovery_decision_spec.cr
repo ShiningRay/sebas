@@ -45,8 +45,12 @@ describe "恢复裁决矩阵（M10-WP2 §6）" do
     RecoveryDecisionSpec.decide(replay: "").verdict.fail?.should be_true
   end
 
-  it "Q7=C：replay: effectful 不自动恢复" do
-    RecoveryDecisionSpec.decide(replay: "effectful").verdict.fail?.should be_true
+  it "Q7=C：replay: effectful 且无稳定键不自动恢复（§11 收紧面不变）" do
+    RecoveryDecisionSpec.decide(replay: "effectful", idempotent: false).verdict.fail?.should be_true
+  end
+
+  it "§11：effectful + 稳定键 + transient 开放自动重试（WP5 #833）" do
+    RecoveryDecisionSpec.decide(replay: "effectful", idempotent: true).verdict.retry_later?.should be_true
   end
 
   it "Q7=C：未分类错误（category nil）不得自动恢复——未知工具 fail-closed" do

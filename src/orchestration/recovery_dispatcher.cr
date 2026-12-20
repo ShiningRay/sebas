@@ -48,11 +48,20 @@ class Sebas::Orchestration::RecoveryDispatcher
   getter notifier : RecoveryNotifier?
 
   # clock/jitter 注入（裁决纯函数同口径：随机与时钟不进逻辑，spec 注入定值）。
+  # registry（M10-WP5 #833）：工具对账能力查找——outcome_unknown 错误时对
+  # 具备 reconcile 能力的工具先对账再裁决；nil = 无注册表（全部按无能力）。
   def initialize(@store : ::Sebas::Platform::Store::Store, @engine : Engine,
                  @ledger : Ledger? = nil,
                  @clock : -> ::Time = -> { ::Time.utc },
                  @jitter : -> Float64 = -> { Random.rand },
-                 @notifier : RecoveryNotifier? = nil)
+                 @notifier : RecoveryNotifier? = nil,
+                 @registry : ::Sebas::Tools::Registry? = nil)
+  end
+
+  # 当前时钟（WP4 写服务与派发器共用时间基，避免 watch due 与扫描
+  # 跨时钟漂移）。
+  def now : ::Time
+    @clock.call
   end
 
   def worker_id : String
@@ -113,7 +122,7 @@ class Sebas::Orchestration::RecoveryDispatcher
     end
 
     decision = RecoveryDecision.decide(decision_input(workflow, payload, lineage.size,
-      elapsed_seconds: 0, now: now))
+      elapsed_seconds: 0, now: now, tool_name: action.tool))
     ledger(orig, "recovery.decision",
       %({"action": #{action.id.to_json}, "verdict": "#{decision.verdict.json_name}", "delay": #{decision.delay}}))
     create_by_verdict(payload, decision, now, failed_wall: now.to_rfc3339)
@@ -138,6 +147,13 @@ class Sebas::Orchestration::RecoveryDispatcher
         # 留待用户处置（WP4 命令面），不静默改状态。
         next if workflow.nil? || !recovery_enabled?(workflow)
         next unless @store.claim_run_recovery(row.id, worker, CLAIM_TTL, now)
+        # reconciling 行（WP5）：认领后走对账流，而非谱系分流
+        if row.state == "reconciling"
+          if reconcile_flow(row, workflow, worker, now)
+            handled += 1
+          end
+          next
+        end
         if process(row, workflow, worker, now)
           handled += 1
         end
@@ -228,8 +244,10 @@ class Sebas::Orchestration::RecoveryDispatcher
       settle_attention(row.id, worker, now, orig,
         attention_reason(row, workflow, now, orig))
     when .reconcile?
-      # M10 无对账能力（reconcile_capable 恒 false），此分支防御性兜底。
-      settle_attention(row.id, worker, now, orig, "reconcile_unavailable")
+      # WP5（#833）：工具具备对账能力 → reconciling 态（due=now），下轮到期
+      # 扫描走 reconcile_flow；本轮已持 claim，直接对账亦可——统一走流保证
+      # 单执行者语义。
+      reconcile_flow(row, workflow, worker, now)
     else # .fail?
       # §6.3 保持失败不重试；记录转 needs_attention 让用户可见可处置
       # （fail 不清记录——原 Run 审计与恢复记录都在，静默消失不可审计）。
@@ -238,6 +256,105 @@ class Sebas::Orchestration::RecoveryDispatcher
   end
 
   # ---- Attempt 创建（确定性 id + 回读对账）----
+
+  # WP5 对账流（#833，§11）：claimed/reconciling 行调用失败动作工具的
+  # reconcile（可选能力），按三值收口：
+  # - applied  → 账本记脱敏证据，派发新 Attempt 继续后续动作（已生效副作用
+  #              靠逐字稳定幂等键去重，不双发）
+  # - not_applied → 仅当原重试条件满足（re-decide 得 retry_later）时重试
+  # - unknown  → waiting_user（§11「等待用户，不自动重放」）
+  # 先 settle claimed→reconciling 留审计痕，单执行者 claim 已持有。
+  private def reconcile_flow(row : ::Sebas::Platform::Store::RunRecoveryRow,
+                             workflow : DSL::Workflow, worker : String, now : ::Time) : Bool
+    orig = row.payload.original_run_id
+    begin
+      action = workflow.actions.find(&.id.==(row.payload.action_id))
+      return settle_attention(row.id, worker, now, orig, "reconcile_action_missing") unless action
+
+      @store.settle_run_recovery(row.id, worker, "reconciling", now.to_rfc3339)
+      verdict = call_reconcile(action, orig)
+
+      case verdict.try(&.outcome)
+      when :applied
+        evidence = verdict.try(&.evidence) || ""
+        ledger(orig, "recovery.reconciled",
+          %({"outcome": "applied", "evidence": #{evidence.to_json}}))
+        attempt_id = create_attempt(orig, workflow, now)
+        unless attempt_id
+          settle_watch(row.id, worker, now, orig, "attempt_create_conflict")
+          return true
+        end
+        ledger(orig, "recovery.attempt_started",
+          %({"attempt_run_id": #{attempt_id.to_json}, "after": "reconcile_applied"}))
+        settle_watch(row.id, worker, now, orig, "reconciled_applied")
+        Log.info { "reconcile applied: #{orig}/#{row.payload.action_id} → attempt #{attempt_id}" }
+        true
+      when :not_applied
+        # 原重试条件满足才重试（§11）：not_applied 证明重试安全（效应未发生），
+        # 按可恢复类重新裁决（预算/退避仍约束）；原错误类别不可恢复（permanent
+        # 等）则不重试，转 needs_attention。满足时直接派发 Attempt 重试该动作
+        # （不回对账循环——下轮 outcome_unknown 会再次对账成死循环）。
+        decision = decide_from_row(row.payload, @store.attempt_runs(orig).size, workflow, now,
+          category_override: ::Sebas::Tools::ErrorCategory::Transient)
+        unless decision.verdict.retry_later?
+          settle_attention(row.id, worker, now, orig, "reconciled_not_applied_no_retry")
+          return true
+        end
+        if reason = dispatch_blocker(workflow, orig)
+          settle_attention(row.id, worker, now, orig, reason)
+          return true
+        end
+        attempt_id = create_attempt(orig, workflow, now)
+        unless attempt_id
+          settle_watch(row.id, worker, now, orig, "attempt_create_conflict")
+          return true
+        end
+        ledger(orig, "recovery.reconciled",
+          %({"outcome": "not_applied", "attempt_run_id": #{attempt_id.to_json}}))
+        settle_watch(row.id, worker, now, orig, "reconciled_not_applied_retry")
+        true
+      else # :unknown 或工具未实现（nil）
+        settle_wait_user(row.id, worker, now, orig, "reconcile_unknown",
+          notify_reason: "reconcile_unavailable")
+        true
+      end
+    rescue ex
+      Log.error(exception: ex) { "reconcile flow failed: #{orig}" }
+      settle_attention(row.id, worker, now, orig, "reconcile_error")
+      true
+    end
+  end
+
+  # 调用失败动作工具的 reconcile；无注册表/工具/能力 → nil（unknown 路径）。
+  private def call_reconcile(action : DSL::Action, orig : String) : ::Sebas::Tools::ReconcileVerdict?
+    registry = @registry
+    return unless registry
+    tool = registry.find(action.tool)
+    return unless tool && tool.reconcile_capable?
+    ctx = ::Sebas::Tools::ToolContext.new(original_session(orig), "engine",
+      Engine.trigger_scope_for(orig), @store)
+    # 幂等键逐字稳定：对账所见键 = 执行时展开键（${trigger.event_id} 同源展开）
+    args = ::JSON.parse(action.args)
+    pattern = "$" + "{trigger.event_id}" # 字面量模板，避免 Crystal 插值
+    key = action.idempotency_key.gsub(pattern, Engine.trigger_scope_for(orig))
+    unless key.empty?
+      if hash = args.as_h?
+        hash["idempotency_key"] = ::JSON::Any.new(key) unless hash.has_key?("idempotency_key")
+        args = ::JSON::Any.new(hash)
+      end
+    end
+    verdict = tool.reconcile(args, ctx)
+    verdict
+  rescue ex
+    Log.warn(exception: ex) { "reconcile call failed for #{action.tool}（按 unknown 处理）" }
+    ::Sebas::Tools::ReconcileVerdict.new(:unknown, "reconcile raised")
+  end
+
+  # reconciling → retry_wait（对账 not_applied 且重试条件满足时专用；
+  # TRANSITIONS reconciling→retry_wait 合法，due 语义同 retry_wait）。
+  private def settle_run_retry_wait(id : String, worker : String, due : String) : Bool
+    @store.settle_run_recovery(id, worker, "retry_wait", due)
+  end
 
   # 派发前置（§8「自动 Attempt 必须满足现有 replay 前置」）：任一命中返回
   # 原因串（转 needs_attention），全过返回 nil。
@@ -324,7 +441,8 @@ class Sebas::Orchestration::RecoveryDispatcher
     payload = row.payload
     attempts = @store.attempt_runs(orig).size
     input = decision_input(workflow, payload, attempts,
-      elapsed_seconds: (now - ::Time.parse_rfc3339(payload.failed_at)).total_seconds.to_i, now: now)
+      elapsed_seconds: (now - ::Time.parse_rfc3339(payload.failed_at)).total_seconds.to_i, now: now,
+      tool_name: payload.tool)
     if input.attempts >= input.max_attempts || input.elapsed.total_seconds >= RecoveryDecision::MAX_ELAPSED
       "budget_exhausted"
     else
@@ -359,10 +477,12 @@ class Sebas::Orchestration::RecoveryDispatcher
       ledger(payload.original_run_id, "recovery.created",
         %({"action": #{payload.action_id.to_json}, "state": "needs_attention"}))
     when .reconcile?
-      # M10 无对账能力，防御性兜底：按等待用户落记录（§6.1 不直接 retry）。
-      @store.create_run_recovery_stateful(payload, "waiting_user", nil, failed_wall)
+      # WP5（#833）：工具具备对账能力 → reconciling 态落记录（due=now，
+      # 下轮到期扫描走对账流），不再是 waiting_user 兜底。
+      due = now.to_rfc3339
+      @store.create_run_recovery_stateful(payload, "reconciling", due, failed_wall)
       ledger(payload.original_run_id, "recovery.created",
-        %({"action": #{payload.action_id.to_json}, "state": "waiting_user", "note": "reconcile_unavailable"}))
+        %({"action": #{payload.action_id.to_json}, "state": "reconciling", "due": #{due.to_json}}))
     else # .fail? ——不落记录（原 Run 审计即终局，行为与未接恢复一致）
     end
   end
@@ -381,25 +501,39 @@ class Sebas::Orchestration::RecoveryDispatcher
   # watch 重裁决输入：错误事实取记录 payload（Engine 失败路径已刷新），
   # 计数取谱系现值（不信任陈旧 payload.attempts——刷新窗口可能滞后）。
   private def decide_from_row(payload : ::Sebas::Platform::Store::RunRecoveryPayload,
-                              attempts : Int32, workflow : DSL::Workflow, now : ::Time) : RecoveryDecision::Decision
+                              attempts : Int32, workflow : DSL::Workflow, now : ::Time,
+                              category_override : ::Sebas::Tools::ErrorCategory? = nil) : RecoveryDecision::Decision
     elapsed = now - ::Time.parse_rfc3339(payload.failed_at)
     RecoveryDecision.decide(decision_input(workflow, payload, attempts,
-      elapsed_seconds: elapsed.total_seconds.to_i, now: now))
+      elapsed_seconds: elapsed.total_seconds.to_i, now: now, tool_name: payload.tool,
+      category_override: category_override))
   end
 
   private def decision_input(workflow : DSL::Workflow,
                              payload : ::Sebas::Platform::Store::RunRecoveryPayload,
-                             attempts : Int32, elapsed_seconds : Int32, now : ::Time) : RecoveryDecision::Input
+                             attempts : Int32, elapsed_seconds : Int32, now : ::Time,
+                             tool_name : String? = nil,
+                             category_override : ::Sebas::Tools::ErrorCategory? = nil) : RecoveryDecision::Input
     RecoveryDecision::Input.new(
       code: payload.error_code,
-      category: payload.error_category.try { |raw| ::Sebas::Tools::ErrorCategory.from_json_name(raw) },
+      category: category_override ||
+                payload.error_category.try { |raw| ::Sebas::Tools::ErrorCategory.from_json_name(raw) },
       replay: payload.replay, idempotent: payload.idempotent?, checkpoint: payload.checkpoint,
       attempts: attempts, elapsed: elapsed_seconds.seconds,
       deadline: payload.deadline_at.try { |raw| ::Time.parse_rfc3339(raw) },
-      retry_after: nil, reconcile_capable: false, now: now,
+      retry_after: nil, reconcile_capable: reconcile_capable?(tool_name), now: now,
       jitter: @jitter.call.clamp(0.0, 1.0),
       max_attempts: workflow.recovery.try(&.max_attempts) || RecoveryDecision::MAX_ATTEMPTS
     )
+  end
+
+  # 工具对账能力（M10-WP5 #833）：registry 查找该工具；无注册表或工具未
+  # 注册 → 无能力（Q6 fail-closed）。
+  private def reconcile_capable?(tool_name : String?) : Bool
+    return false if tool_name.nil? || tool_name.empty?
+    registry = @registry
+    return false unless registry
+    registry.find(tool_name).try(&.reconcile_capable?) || false
   end
 
   # ---- 依赖 ----

@@ -137,16 +137,17 @@ module Sebas
           revived > 0 ? :revived : :active
         end
 
-        # 按目标态建恢复记录（M10-WP3 #831）：retry_wait 复用 create_run_recovery
-        # 语义；waiting_user / needs_attention 无自动唤醒——due_at 置空、
-        # original_wall 落失败时刻（表级 CHECK：无 due 态必带 wall/tz，
-        # settle_run_recovery 同约定）。终态/claimed 不在此入口（状态机入口只有
-        # retry_wait 与两个无唤醒态）。
+        # 按目标态建恢复记录（M10-WP3 #831；WP5 #833 扩 reconciling）：retry_wait
+        # 复用 create_run_recovery 语义；waiting_user / needs_attention 无自动
+        # 唤醒——due_at 置空、original_wall 落失败时刻（表级 CHECK：无 due 态
+        # 必带 wall/tz，settle_run_recovery 同约定）；reconciling 带即时 due
+        # （对账流由到期扫描认领，WP5）。终态/claimed 不在此入口（状态机入口
+        # 只有 retry_wait / 无唤醒态 / reconciling）。
         def create_run_recovery_stateful(payload : RunRecoveryPayload, state : String,
                                          due_at : String?, failed_wall : String) : Symbol
-          unless {"retry_wait", "waiting_user", "needs_attention"}.includes?(state)
+          unless {"retry_wait", "waiting_user", "needs_attention", "reconciling"}.includes?(state)
             raise ::Sebas::Platform::Store::StoreError.new(
-              "恢复记录创建态非法：#{state}（允许 retry_wait/waiting_user/needs_attention）")
+              "恢复记录创建态非法：#{state}（允许 retry_wait/waiting_user/needs_attention/reconciling）")
           end
           if state == "retry_wait"
             due = due_at
@@ -156,6 +157,27 @@ module Sebas
           end
           ensure_run_recovery_schedule
           id, slot = run_recovery_identity(payload.original_run_id, payload.action_id)
+          if state == "reconciling"
+            due = due_at
+            raise ::Sebas::Platform::Store::StoreError.new(
+              "恢复记录创建 reconciling 必带 due_at") if due.nil?
+            changed = @db.exec(
+              "INSERT OR IGNORE INTO occurrences " \
+              "(id, schedule_id, slot, due_at, state, original_wall, original_tz, " \
+              "claimed_by, claim_expires_at, recovery_payload, created_at) " \
+              "VALUES (?, ?, ?, ?, 'reconciling', NULL, NULL, NULL, NULL, ?, ?)",
+              id, RECOVERY_SCHEDULE_ID, slot, due, payload.to_json, now
+            ).rows_affected
+            return :created if changed > 0
+            revived = @db.exec(
+              "UPDATE occurrences SET state = 'reconciling', due_at = ?, " \
+              "original_wall = NULL, original_tz = NULL, claimed_by = NULL, " \
+              "claim_expires_at = NULL, recovery_payload = ? " \
+              "WHERE id = ? AND state IN ('done','skipped','superseded','merged','invalid')",
+              due, payload.to_json, id
+            ).rows_affected
+            return revived > 0 ? :revived : :active
+          end
           changed = @db.exec(
             "INSERT OR IGNORE INTO occurrences " \
             "(id, schedule_id, slot, due_at, state, original_wall, original_tz, " \
@@ -254,16 +276,18 @@ module Sebas
           rows
         end
 
-        # 到期可派发行（WP3 扫描入口）：retry_wait 到期或 claimed 租约过期
-        # （认领后崩溃即丢派发的恢复口径，与 claim_occurrence 同型）。
+        # 到期可派发行（WP3 扫描入口；WP5 #833 扩 reconciling）：retry_wait 到
+        # 期、reconciling 到期（对账流认领）或 claimed 租约过期（认领后崩溃即
+        # 丢派发的恢复口径，与 claim_occurrence 同型）。
         def due_run_recoveries(now_rfc3339 : String, limit : Int32 = 50) : Array(RunRecoveryRow)
           rows = [] of RunRecoveryRow
           @db.query(
             "SELECT #{RECOVERY_COLUMNS} FROM occurrences " \
             "WHERE recovery_payload IS NOT NULL AND " \
             "((state = 'retry_wait' AND due_at IS NOT NULL AND due_at <= ?) OR " \
+            "(state = 'reconciling' AND due_at IS NOT NULL AND due_at <= ?) OR " \
             "(state = 'claimed' AND claim_expires_at IS NOT NULL AND claim_expires_at < ?)) " \
-            "ORDER BY due_at, id LIMIT ?", now_rfc3339, now_rfc3339, limit
+            "ORDER BY due_at, id LIMIT ?", now_rfc3339, now_rfc3339, now_rfc3339, limit
           ) do |result_set|
             result_set.each { rows << read_run_recovery(result_set) }
           end
@@ -272,14 +296,16 @@ module Sebas
 
         # 原子 claim（§5「claim_expires_at 与既有原子 claim 保证单执行者」）：
         # guarded UPDATE，SQLite 写串行化背书恰一胜出；false = 已被他人持有或
-        # 不可认领（等待用户/预算耗尽态不得被自动扫描领走）。
+        # 不可认领（等待用户/预算耗尽态不得被自动扫描领走）。WP5 扩 reconciling
+        # 到期认领（对账流）。
         def claim_run_recovery(id : String, worker : String, ttl : Time::Span, now : Time) : Bool
           changed = @db.exec(
             "UPDATE occurrences SET state = 'claimed', claimed_by = ?, claim_expires_at = ? " \
             "WHERE id = ? AND recovery_payload IS NOT NULL AND " \
             "(state = 'retry_wait' AND due_at IS NOT NULL AND due_at <= ? OR " \
+            "state = 'reconciling' AND due_at IS NOT NULL AND due_at <= ? OR " \
             "state = 'claimed' AND claim_expires_at IS NOT NULL AND claim_expires_at < ?)",
-            worker, (now + ttl).to_rfc3339, id, now.to_rfc3339, now.to_rfc3339
+            worker, (now + ttl).to_rfc3339, id, now.to_rfc3339, now.to_rfc3339, now.to_rfc3339
           ).rows_affected
           changed > 0
         end
@@ -304,11 +330,15 @@ module Sebas
               "恢复收口无 due 态（#{to_state}）必带 failed_wall")
           end
           wall, tz = due_at ? {nil, nil} : {failed_wall, "UTC"}
+          # from 态闭集：claimed（自动/手工派发窗口）与 reconciling（WP5 对账
+          # 窗口）——两态都是 lease 态。落 reconciling 时保留 claimed_by/租约
+          # （对账仍由同一 worker 收口）；落其它态时清租约标记。
           changed = @db.exec(
             "UPDATE occurrences SET state = ?, due_at = ?, original_wall = ?, original_tz = ?, " \
-            "claimed_by = NULL, claim_expires_at = NULL " \
-            "WHERE id = ? AND state = 'claimed' AND claimed_by = ? AND recovery_payload IS NOT NULL",
-            to_state, due_at, wall, tz, id, worker
+            "claimed_by = CASE WHEN ? = 'reconciling' THEN claimed_by ELSE NULL END, " \
+            "claim_expires_at = CASE WHEN ? = 'reconciling' THEN claim_expires_at ELSE NULL END " \
+            "WHERE id = ? AND state IN ('claimed','reconciling') AND claimed_by = ? AND recovery_payload IS NOT NULL",
+            to_state, due_at, wall, tz, to_state, to_state, id, worker
           ).rows_affected
           changed > 0
         end
