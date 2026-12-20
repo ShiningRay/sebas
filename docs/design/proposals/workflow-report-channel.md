@@ -1,7 +1,7 @@
 # workflow 运行回执通道：cron/webhook run 终态的可配置回报出口（Proposal）
 
 > 状态：**draft**（2026-12-20 初稿，待研判）。
-> Tracking：Proposal issue（提交后回填）。
+> Tracking：[Proposal #948](https://github.com/ShiningRay/sebas/issues/948)。
 > 关联：[spec/07-orchestration.md](../spec/07-orchestration.md)（workflow 字段表与恢复契约）、
 > [workflow-write-consistency.md](workflow-write-consistency.md)（写命令与装载）、
 > [unattended-recovery.md](unattended-recovery.md)（恢复态通知边界）、
