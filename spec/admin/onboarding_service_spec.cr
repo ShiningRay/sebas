@@ -116,6 +116,35 @@ private def begin_ok(service : OSV, channel : String = "lark",
   os_payload(result)
 end
 
+class VerifyCapableOnboardProvider < ScriptedOnboardProvider
+  getter verify_codes = [] of String
+  getter verify_calls = 0
+
+  def initialize(poll_outcomes, @verify_outcomes : Array(ONB::PollOutcome))
+    super(poll_outcomes)
+  end
+
+  def verify_capable? : Bool
+    true
+  end
+
+  def verify(code : String, state : ONB::PollState) : ONB::PollOutcome
+    @verify_calls += 1
+    @verify_codes << code
+    @verify_outcomes.shift? || ONB::PollOutcome.new(ONB::PollStatus::VerificationRequired)
+  end
+end
+
+# 单活会话只有当前 id：begin 回执里的 attempt_id 即当前会话
+# （复用既有 begin_ok 助手，别处无 attempt_id 来源）。
+private def begin_attempt_id(service : OSV) : String
+  begin_ok(service)["attempt_id"].as_s
+end
+
+private def vr_service(env : OSEnv, provider : VerifyCapableOnboardProvider, clock = nil) : OSV
+  os_service(env, provider, clock: clock)
+end
+
 describe OSV do
   it "begin 回 URL/间隔/平台；device_code 与凭据不出现在载荷" do
     env = os_env("begin")
@@ -320,5 +349,175 @@ describe OSV do
     payload = os_payload(service.poll(os_params({"attempt_id" => attempt})))
     payload["reload"].as_s.should eq("applied")
     payload["reload_errors"].as_a.should be_empty
+  end
+
+  describe "onboarding.verify（M10.2-WP1 #875）" do
+    it "全链：verification_required → 错一次 → 受理 → 落地成功；验证码不落盘" do
+      provider = VerifyCapableOnboardProvider.new(
+        [ONB::PollOutcome.new(ONB::PollStatus::VerificationRequired),
+         ONB::PollOutcome.new(ONB::PollStatus::Waiting),
+         ONB::PollOutcome.new(ONB::PollStatus::Authorized)],
+        [ONB::PollOutcome.new(ONB::PollStatus::VerificationRequired),
+         ONB::PollOutcome.new(ONB::PollStatus::Waiting)])
+      env = os_env("verify-a")
+      config_before = File.read(env.config_path)
+      now = 1_700_000_000_i64
+      service = vr_service(env, provider, clock: -> { now })
+      code = "135790"
+      all_responses = [] of String
+
+      attempt_id = begin_attempt_id(service)
+      r1 = service.poll(os_params({"attempt_id" => attempt_id}))
+      r1.ok?.should be_true
+      p1 = os_payload(r1)
+      p1["status"].as_s.should eq("verification_required")
+      p1["verify_max"].as_i.should eq(3)
+      all_responses << r1.payload.to_s
+
+      r2 = service.verify(os_params({"attempt_id" => attempt_id, "code" => "24680"}))
+      r2.ok?.should be_true
+      os_payload(r2)["status"].as_s.should eq("verification_required")
+      os_payload(r2)["verify_failure"].as_i.should eq(1)
+      all_responses << r2.payload.to_s
+
+      now += 30
+      r3 = service.verify(os_params({"attempt_id" => attempt_id, "code" => code}))
+      r3.ok?.should be_true
+      os_payload(r3)["status"].as_s.should eq("polling")
+      all_responses << r3.payload.to_s
+
+      r4 = service.poll(os_params({"attempt_id" => attempt_id}))
+      os_payload(r4)["status"].as_s.should eq("waiting")
+      r5 = service.poll(os_params({"attempt_id" => attempt_id}))
+      os_payload(r5)["status"].as_s.should eq("accepted") # 落地回执
+      provider.verify_calls.should eq(2)
+      provider.verify_codes.should eq(["24680", code])
+
+      # 验证码不落盘：全部回执与配置都不含码文本；落地确实发生
+      all_responses.join("\n").should_not contain(code)
+      all_responses.join("\n").should_not contain("24680")
+      File.read(env.config_path).should_not contain(code)
+      config_before.should_not eq(File.read(env.config_path))
+    end
+
+    it "连错达上限转 failed 且不写凭据；会话收口后 verify 不再触平台" do
+      provider = VerifyCapableOnboardProvider.new(
+        [ONB::PollOutcome.new(ONB::PollStatus::VerificationRequired)],
+        [ONB::PollOutcome.new(ONB::PollStatus::VerificationRequired)] * 5)
+      env = os_env("verify-b")
+      config_before = File.read(env.config_path)
+      now = 1_800_000_000_i64
+      service = vr_service(env, provider, clock: -> { now })
+      attempt_id = begin_attempt_id(service)
+      service.poll(os_params({"attempt_id" => attempt_id}))
+
+      {"111111", "222222", "333333"}.each_with_index do |wrong, i|
+        now += 30
+        r = service.verify(os_params({"attempt_id" => attempt_id, "code" => wrong}))
+        r.ok?.should be_true
+        if i == 2
+          os_payload(r)["status"].as_s.should eq("failed")
+          os_payload(r)["message"].as_s.should contain("上限 3 次")
+        else
+          os_payload(r)["status"].as_s.should eq("verification_required")
+        end
+      end
+      r4 = service.verify(os_params({"attempt_id" => attempt_id, "code" => "444444"}))
+      r4.ok?.should be_false
+      r4.error.to_s.should contain("not_found") # 会话已收口
+
+      provider.verify_calls.should eq(3)                  # 上限后平台零调用
+      File.read(env.config_path).should eq(config_before) # 未写凭据：配置零变化
+    end
+
+    it "跨 attempt 提交被拒（新 begin 顶掉旧会话后旧 id 404）" do
+      provider = VerifyCapableOnboardProvider.new(
+        [ONB::PollOutcome.new(ONB::PollStatus::VerificationRequired),
+         ONB::PollOutcome.new(ONB::PollStatus::VerificationRequired)],
+        [ONB::PollOutcome.new(ONB::PollStatus::Waiting)])
+      env = os_env("verify-c")
+      service = vr_service(env, provider)
+      old_id = begin_attempt_id(service)
+      service.poll(os_params({"attempt_id" => old_id}))
+      new_id = begin_attempt_id(service) # 同渠道单活：旧会话即刻失效
+      new_id.should_not eq(old_id)
+      r = service.verify(os_params({"attempt_id" => old_id, "code" => "999999"}))
+      r.ok?.should be_false
+      r.error.to_s.should contain("not_found")
+    end
+
+    it "并发/重复提交只有一次生效：受理后相位闸拒绝后续提交" do
+      provider = VerifyCapableOnboardProvider.new(
+        [ONB::PollOutcome.new(ONB::PollStatus::VerificationRequired)],
+        [ONB::PollOutcome.new(ONB::PollStatus::Waiting),
+         ONB::PollOutcome.new(ONB::PollStatus::Waiting)])
+      env = os_env("verify-d")
+      service = vr_service(env, provider)
+      attempt_id = begin_attempt_id(service)
+      service.poll(os_params({"attempt_id" => attempt_id}))
+
+      r1 = service.verify(os_params({"attempt_id" => attempt_id, "code" => "111111"}))
+      r1.ok?.should be_true
+      os_payload(r1)["status"].as_s.should eq("polling")
+      provider.verify_calls.should eq(1)
+
+      r2 = service.verify(os_params({"attempt_id" => attempt_id, "code" => "222222"}))
+      r2.ok?.should be_false
+      r2.error.to_s.should contain("无待验证的验证码")
+      provider.verify_calls.should eq(1) # 第二次未触平台：单次生效
+    end
+
+    it "限速：窗口内提交 429 不计数，过窗后可再提交" do
+      provider = VerifyCapableOnboardProvider.new(
+        [ONB::PollOutcome.new(ONB::PollStatus::VerificationRequired)],
+        [ONB::PollOutcome.new(ONB::PollStatus::VerificationRequired),
+         ONB::PollOutcome.new(ONB::PollStatus::Waiting)])
+      env = os_env("verify-e")
+      now = 1_000_000_i64
+      service = vr_service(env, provider, clock: -> { now })
+      attempt_id = begin_attempt_id(service)
+      service.poll(os_params({"attempt_id" => attempt_id}))
+
+      r1 = service.verify(os_params({"attempt_id" => attempt_id, "code" => "111111"}))
+      r1.ok?.should be_true # 错误码：连错计数 1
+      os_payload(r1)["verify_failure"].as_i.should eq(1)
+
+      now += 2
+      r2 = service.verify(os_params({"attempt_id" => attempt_id, "code" => "222222"}))
+      r2.ok?.should be_false
+      r2.error.to_s.should contain("rate limited")
+      r2.status.should eq(429)
+
+      now += 10
+      r3 = service.verify(os_params({"attempt_id" => attempt_id, "code" => "333333"}))
+      r3.ok?.should be_true
+      os_payload(r3)["status"].as_s.should eq("polling")
+      provider.verify_calls.should eq(2)
+    end
+
+    it "非 verify 渠道与格式非法：invalid 拒绝，不触平台" do
+      provider = ScriptedOnboardProvider.new(
+        [ONB::PollOutcome.new(ONB::PollStatus::Waiting)])
+      env = os_env("verify-f")
+      service = os_service(env, provider)
+      attempt_id = begin_attempt_id(service)
+      r = service.verify(os_params({"attempt_id" => attempt_id, "code" => "123456"}))
+      r.ok?.should be_false
+      r.error.to_s.should contain("不支持验证码验证")
+
+      venv = os_env("verify-g")
+      vprovider = VerifyCapableOnboardProvider.new(
+        [ONB::PollOutcome.new(ONB::PollStatus::VerificationRequired)],
+        [] of ONB::PollOutcome)
+      vservice = vr_service(venv, vprovider)
+      vid = begin_attempt_id(vservice)
+      vservice.poll(os_params({"attempt_id" => vid}))
+      bad1 = vservice.verify(os_params({"attempt_id" => vid, "code" => "abc"}))
+      bad1.ok?.should be_false
+      bad1.error.to_s.should contain("4-8 digits")
+      bad2 = vservice.verify(os_params({"attempt_id" => vid, "code" => "123"}))
+      bad2.ok?.should be_false
+      vprovider.verify_calls.should eq(0) # 格式闸在平台调用之前
+    end
   end
 end
