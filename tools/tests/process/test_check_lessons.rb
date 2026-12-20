@@ -66,10 +66,10 @@ class CheckLessonsTest < Minitest::Test
   end
 
   def test_index_table_does_not_copy_rule_body
-
     rows = [{ number: 1, title: "t", state: "lesson", link: nil, updated: "2026-01-01" }]
-    table = build_index_table(rows).join("\n")
+    table = build_index_table(rows).join("\n") + "\n"
     # 索引只承载标题/状态/链接/更新时间，不复制正文
     assert_equal 9, table.lines.length
+    refute table.end_with?("\n\n"), "索引只保留单个末尾换行，避免 --apply 产生空白行伪差异"
   end
 end
