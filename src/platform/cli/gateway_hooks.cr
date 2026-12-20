@@ -5,6 +5,7 @@ require "../../orchestration/reload/workflow_reloader"
 require "../../orchestration/recovery_dispatcher"
 require "../../admin/service/workflow_writer"
 require "../../admin/service/run_replay_writer"
+require "../../admin/service/recovery_writer"
 require "../../sessions/scheduling/steer"
 require "../../sessions/scheduling/policy"
 require "../../log"
@@ -176,18 +177,41 @@ module Sebas
         # 恢复派发器（M10-WP3 #831）：getter 供诊断/后续写命令面取用。
         getter recovery_dispatcher : ::Sebas::Orchestration::RecoveryDispatcher? = nil
 
+        # 恢复写服务（M10-WP4 #832）：recoveries.resume/retry/skip/cancel 语义。
+        getter recovery_writer : ::Sebas::Admin::Service::RecoveryWriteService? = nil
+
         # 恢复派发器装配（M10-WP3 #831）：Engine 失败路径挂钩（失败审计落定后
         # 建/刷新恢复记录）与到期扫描共用一份实例及其 ledger；TriggerManager
-        # cron 循环消费 dispatch_due。
+        # cron 循环消费 dispatch_due。M10-WP4 #832 扩：通知器（四类迁移通知，
+        # 同因去重；投递走来源会话出站三元组——message.send 语义直发 adapter）
+        # 与恢复写服务一并装配，IPC/HTTP 双入口共用。
         private def wire_recovery_dispatcher(engine : ::Sebas::Orchestration::Engine) : ::Sebas::Orchestration::RecoveryDispatcher
           unless ledger = engine.ledger
             raise Store::StoreError.new("recovery dispatcher requires engine ledger（gateway 构造 Engine 时传入）")
           end
-          dispatcher = ::Sebas::Orchestration::RecoveryDispatcher.new(@store, engine, ledger)
+          # 通知投递：来源会话五段键解析出站三元组，直发 adapter（幂等键含
+          # recovery_id+reason；engine/orchestration 内部会话无外部收件人 →
+          # notifier 内仅账本留痕）
+          deliver = ->(notice : ::Sebas::Orchestration::RecoveryNotifier::Notice) do
+            target = notice.ctx_session.try(&.split(":"))
+            if target && target.size >= 5 && (adapter = @channels.resolve(target[3], target[2]))
+              adapter.send(target[4...].join(":"),
+                "恢复通知 [#{notice.reason}] #{notice.original_run_id}: #{notice.message}",
+                idempotency_key: "recovery-notify:#{notice.recovery_id}:#{notice.reason}")
+            else
+              ::Sebas::Channels::SendResult.error("no outbound target/adapter")
+            end
+          end
+          notifier = ::Sebas::Orchestration::RecoveryNotifier.new(@store, ledger, deliver)
+          dispatcher = ::Sebas::Orchestration::RecoveryDispatcher.new(@store, engine, ledger,
+            notifier: notifier)
           @recovery_dispatcher = dispatcher
           engine.on_action_failed = ->(wf : ::Sebas::Orchestration::DSL::Workflow, run_id : String, action : ::Sebas::Orchestration::DSL::Action, result : ::Sebas::Tools::ToolResult) do
             dispatcher.on_action_failed(wf, run_id, action, result)
           end
+          writer = ::Sebas::Admin::Service::RecoveryWriteService.new(@store, engine, dispatcher, ledger)
+          @recovery_writer = writer
+          @ipc.commands.recovery_writer = writer
           dispatcher
         end
 

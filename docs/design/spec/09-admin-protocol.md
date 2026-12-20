@@ -198,6 +198,16 @@
   HTTP 400 / IPC `error`）；`terminal`/`all` 的条目带 `status` 与 `updated_at`，按后者倒序。
   `runs.replay` 只接已终态 run：`outcome_unknown`、`interrupted`、workflow 未注册、
   effectful 动作缺 `idempotency_key` 均前置拒绝（412/409），通过后按 `:replay:<n>` 递增生成新 run。
+- 恢复写命令（M10-WP4 #832，unattended-recovery.md §10）：`recoveries.resume / retry / skip / cancel`
+  四条（写 POST、认证强制）。语义单点在 RecoveryWriteService（与自动派发共用 claim/审计/互斥，
+  展示层不直连 SQLite）：`resume` 仅 `waiting_user`（补凭据/信息后显式继续，派发 Attempt 不再弹回）；
+  `retry` 适用于 `needs_attention/retry_wait/reconciling`；`skip → skipped`、`cancel → superseded`
+  （终态不伪报原 Run 成功，后续不得再自动派发）。Attempt 在途（claimed 被他者持有）一律 409；
+  同一 guarded 状态机闭集（§5 TRANSITIONS）与原 Run 账本审计覆盖全部四命令。
+- 恢复通知（M10-WP4 #832）：仅在进入 `waiting_user`、无法自动对账、预算耗尽、deadline 风险四类迁移
+  通知；同一目标同一原因去重（账本 `recovery.notify` 尾条 reason 比对），状态变化才更新；投递走来源
+  会话出站三元组（engine/orchestration 内部会话无外部收件人则仅账本留痕），Delivery 失败只影响通知
+  本身，不改变恢复记录与 Run 状态。
 - 认证口径（2026-12-16 Maintainer 收紧裁决，随 #853 落地）：匿名白名单 `Commands::ANONYMOUS_READ` 仅 `sessions.list`
   （供控制台连接探针），其余读写命令（含 `agents.list`、`workflows.list`、`workflows.get`、`tools.list`、`skills.list`、`plugins.list`、
   `providers.list`、`commands.list` 等数据面读命令）无 token 一律 401；新增命令默认要 token，显式进白名单才匿名

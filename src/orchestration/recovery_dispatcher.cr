@@ -1,6 +1,7 @@
 require "json"
 require "./engine"
 require "./recovery_decision"
+require "./recovery_notifier"
 require "./run_recovery"
 require "../platform/store/store"
 require "../log"
@@ -41,15 +42,56 @@ class Sebas::Orchestration::RecoveryDispatcher
 
   getter store : ::Sebas::Platform::Store::Store
 
+  # 通知器（M10-WP4 #832）：waiting_user / reconcile_unavailable /
+  # budget_exhausted / deadline_risk 四类迁移通知，同因去重；nil = 未装配
+  # （仅无通知，既有调用方行为不变）。
+  getter notifier : RecoveryNotifier?
+
   # clock/jitter 注入（裁决纯函数同口径：随机与时钟不进逻辑，spec 注入定值）。
   def initialize(@store : ::Sebas::Platform::Store::Store, @engine : Engine,
                  @ledger : Ledger? = nil,
                  @clock : -> ::Time = -> { ::Time.utc },
-                 @jitter : -> Float64 = -> { Random.rand })
+                 @jitter : -> Float64 = -> { Random.rand },
+                 @notifier : RecoveryNotifier? = nil)
   end
 
   def worker_id : String
     "recovery:#{System.hostname}:#{Process.pid}"
+  end
+
+  # ---- 入口三：WP4 用户命令派发（resume/retry 共用，#832）----
+  #
+  # 前置：调用方（RecoveryWriteService）已完成状态校验/迁移与审计。此处
+  # 原子认领 → 派发前置复核 → 创建 Attempt → 回 watch。用户权威绕过 decide
+  # （needs_user 的记录 resume 后不再弹回 waiting_user——§9「从原记录继续」），
+  # 派发前置复核（effectful 缺键/fork 原语）仍生效。返回状态符号供命令面
+  # 映射 HTTP 语义：dispatched / in_flight(409) / blocked(409+原因) /
+  # not_found(404) / workflow_unregistered(412) / conflict / error。
+  def dispatch_user_command(recovery_id : String, operator : String,
+                            now : ::Time) : Symbol
+    row = @store.run_recovery(recovery_id)
+    return :not_found unless row
+    orig = row.payload.original_run_id
+    workflow = workflow_for(orig)
+    return :workflow_unregistered unless workflow
+    worker = "user-cmd:#{System.hostname}:#{Process.pid}"
+    return :in_flight unless @store.claim_run_recovery_manual(recovery_id, worker, CLAIM_TTL, now)
+    if reason = dispatch_blocker(workflow, orig)
+      settle_attention(recovery_id, worker, now, orig, "user_cmd_blocked:#{reason}")
+      return :blocked
+    end
+    attempt_id = create_attempt(orig, workflow, now)
+    unless attempt_id
+      settle_watch(recovery_id, worker, now, orig, "attempt_create_conflict")
+      return :conflict
+    end
+    ledger(orig, "recovery.user_dispatch",
+      %({"operator": #{operator.to_json}, "attempt_run_id": #{attempt_id.to_json}}))
+    settle_watch(recovery_id, worker, now, orig, "user_attempt_dispatched")
+    :dispatched
+  rescue ex
+    Log.error(exception: ex) { "user dispatch failed: #{recovery_id}" }
+    :error
   end
 
   # ---- 入口一：Engine 失败路径挂钩 ----
@@ -147,7 +189,8 @@ class Sebas::Orchestration::RecoveryDispatcher
     when "interrupted"
       # Run 级恢复层属主（重启 resume_interrupted）；结果未知且 M10 无对账
       # 能力 → waiting_user（§6.1：不得 retry_later）。
-      settle_wait_user(row.id, worker, now, orig, "attempt_interrupted")
+      settle_wait_user(row.id, worker, now, orig, "attempt_interrupted",
+        notify_reason: "reconcile_unavailable")
     when "stopped", "cancelled"
       # 用户中止目标 Run → needs_attention（TRANSITIONS claimed→needs_attention；
       # skip/cancel 的用户终态命令归 WP4）。
@@ -176,9 +219,14 @@ class Sebas::Orchestration::RecoveryDispatcher
         %({"attempt_run_id": #{attempt_id.to_json}, "due": #{decision.delay}}))
       settle_watch(row.id, worker, now, orig, "attempt_dispatched")
     when .wait_user?
-      settle_wait_user(row.id, worker, now, orig, "verdict_wait_user")
+      # §10 通知原因按错误分类分流：needs_user=补凭据/补信息（waiting_user）；
+      # outcome_unknown=无法自动对账（reconcile_unavailable）
+      settle_wait_user(row.id, worker, now, orig, "verdict_wait_user",
+        notify_reason: wait_user_reason(row.payload))
     when .needs_attention?
-      settle_attention(row.id, worker, now, orig, "budget_exhausted")
+      # §10：预算耗尽与 deadline 风险分列（decide 两者都折为 NeedsAttention）
+      settle_attention(row.id, worker, now, orig,
+        attention_reason(row, workflow, now, orig))
     when .reconcile?
       # M10 无对账能力（reconcile_capable 恒 false），此分支防御性兜底。
       settle_attention(row.id, worker, now, orig, "reconcile_unavailable")
@@ -237,16 +285,51 @@ class Sebas::Orchestration::RecoveryDispatcher
   end
 
   private def settle_wait_user(id : String, worker : String, now : ::Time,
-                               orig : String, reason : String) : Bool
+                               orig : String, reason : String,
+                               notify_reason : String? = nil) : Bool
     ledger(orig, "recovery.wait_user", %({"reason": #{reason.to_json}}))
-    @store.settle_run_recovery(id, worker, "waiting_user", nil, now.to_rfc3339)
+    settled = @store.settle_run_recovery(id, worker, "waiting_user", nil, now.to_rfc3339)
+    notify_transition(orig, id, notify_reason, now) if settled && notify_reason
+    settled
   end
 
   private def settle_attention(id : String, worker : String, now : ::Time,
-                               orig : String, reason : String) : Bool
+                               orig : String, reason : String,
+                               notify_reason : String? = nil) : Bool
     ledger(orig, "recovery.needs_attention", %({"reason": #{reason.to_json}}))
     Log.warn { "recovery needs_attention: #{orig} (#{reason})" }
-    @store.settle_run_recovery(id, worker, "needs_attention", nil, now.to_rfc3339)
+    settled = @store.settle_run_recovery(id, worker, "needs_attention", nil, now.to_rfc3339)
+    notify_transition(orig, id, notify_reason, now) if settled && notify_reason
+    settled
+  end
+
+  # §10 迁移通知（四类闭集；同因去重在 RecoveryNotifier 内）。失败只影响
+  # 通知本身（notifier 内部已兜），不改变恢复记录与 Run 状态。
+  private def notify_transition(orig : String, id : String, reason : String, now : ::Time) : Nil
+    return unless RecoveryNotifier::REASONS.includes?(reason)
+    @notifier.try(&.notify(orig, id, reason, reason, original_session(orig), now))
+  end
+
+  # §10 wait_user 原因分流：needs_user=waiting_user；outcome_unknown=无法自动对账
+  private def wait_user_reason(payload : ::Sebas::Platform::Store::RunRecoveryPayload) : String
+    payload.error_category == "needs_user" ? "waiting_user" : "reconcile_unavailable"
+  end
+
+  # §10 needs_attention 原因分流：decide 把预算耗尽与 deadline 越线都折为
+  # NeedsAttention——此处按输入拆分（次数/elapsed 耗尽 = budget_exhausted，
+  # 仅 deadline 越线 = deadline_risk）
+  private def attention_reason(row : ::Sebas::Platform::Store::RunRecoveryRow,
+                               workflow : DSL::Workflow, now : ::Time,
+                               orig : String) : String
+    payload = row.payload
+    attempts = @store.attempt_runs(orig).size
+    input = decision_input(workflow, payload, attempts,
+      elapsed_seconds: (now - ::Time.parse_rfc3339(payload.failed_at)).total_seconds.to_i, now: now)
+    if input.attempts >= input.max_attempts || input.elapsed.total_seconds >= RecoveryDecision::MAX_ELAPSED
+      "budget_exhausted"
+    else
+      "deadline_risk"
+    end
   end
 
   # ---- 裁决输入 ----
@@ -267,6 +350,10 @@ class Sebas::Orchestration::RecoveryDispatcher
       @store.create_run_recovery_stateful(payload, "waiting_user", nil, failed_wall)
       ledger(payload.original_run_id, "recovery.created",
         %({"action": #{payload.action_id.to_json}, "state": "waiting_user"}))
+      # 进入 waiting_user（§10 通知类 1；needs_user→waiting_user，
+      # outcome_unknown→reconcile_unavailable）
+      rid, _ = @store.run_recovery_identity(payload.original_run_id, payload.action_id)
+      notify_transition(payload.original_run_id, rid, wait_user_reason(payload), now)
     when .needs_attention?
       @store.create_run_recovery_stateful(payload, "needs_attention", nil, failed_wall)
       ledger(payload.original_run_id, "recovery.created",

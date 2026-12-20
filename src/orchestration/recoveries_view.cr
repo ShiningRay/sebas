@@ -50,12 +50,23 @@ module Sebas
       end
 
       # 字段白名单：投影闭集。出现任何非白名单键 = 计划错误（泄露 spec 以
-      # 此断言收口）。attempt 信息由 tasks 谱系现算（run id `:replay:<n>`
+      # 断言收口）。attempt 信息由 tasks 谱系现算（run id `:replay:<n>`
       # 链，attempt_runs 同源），不信任 payload 快照计数。
+      # next_action（M10-WP4 #832，§10「下一动作」）：按状态派生的适用操作
+      # 闭集——needs_attention→resume/retry/skip/cancel；waiting_user→resume
+      # （补凭据后）/cancel；retry_wait→（自动派发中）skip/cancel；
+      # reconciling→resume/skip/cancel；claimed→无（Attempt 在途）。
       private def recovery_json(row : ::Sebas::Platform::Store::RunRecoveryRow) : JSON::Any
         payload = row.payload
         attempts = @store.attempt_runs(payload.original_run_id)
         last = attempts.last?
+        next_action = case row.state
+                      when "needs_attention" then "resume/retry/skip/cancel"
+                      when "waiting_user"    then "resume/cancel"
+                      when "reconciling"     then "resume/skip/cancel"
+                      when "retry_wait"      then "skip/cancel"
+                      else                        ""
+                      end
         fields = {
           "id"                  => JSON::Any.new(row.id),
           "original_run_id"     => JSON::Any.new(payload.original_run_id),
@@ -76,6 +87,7 @@ module Sebas
           "created_at"          => JSON::Any.new(row.created_at),
           "claimed_by"          => JSON::Any.new(row.claimed_by),
           "claim_expires_at"    => JSON::Any.new(row.claim_expires_at),
+          "next_action"         => JSON::Any.new(next_action),
         } of String => JSON::Any
         JSON::Any.new(fields)
       end
