@@ -54,6 +54,65 @@ module Sebas
       transcripts[0].content.should eq("key check")
       store.close
     end
+
+    # #952 装配级回归：Gateway#run 之前从不调 TriggerManager#start，
+    # cron 扫描循环不运行、occurrences 永不展开（真实网关上 */5 零痕迹）。
+    # 断言 run 后窗口展开落行（前瞻 2 分钟内必有未来 slot，无需等整分钟到期）。
+    it "starts the cron trigger loop on run: occurrences expand (#952)" do
+      dir = gateway_tmp_dir("assembly-cron")
+      Dir.mkdir_p(dir / "workflows")
+      File.write(dir / "workflows" / "asm-cron.yaml", <<-YAML
+        id: asm-cron-wf
+        trigger:
+          type: cron
+          schedule: '* * * * *'
+        actions:
+          - id: save
+            tool: memory.save
+            args: { key: asm-cron-hit, body: hit }
+        enabled: true
+        YAML
+      )
+      gateway = Platform::CLI::Gateway.new(gw_test_config, dir) do |agent, _key|
+        Providers::FakeProvider.new(agent.model, ["ok"])
+      end
+      gateway.run
+      expanded = wait_for(5.seconds) { !gateway.store.latest_occurrence_due_at("sched:cron:asm-cron-wf").nil? }
+      gateway.shutdown
+      expanded.should be_true
+    end
+
+    # #952 装配级回归：event 触发由总线消费循环内联派发（dispatch_event），
+    # 与聊天路由并存观察同一事件流（§7.1 inbox-triage 形态）——而非
+    # TriggerManager 自建消费者与 consume_bus 竞争互抢事件。
+    it "dispatches event-triggered workflows from the bus consumer (#952)" do
+      dir = gateway_tmp_dir("assembly-event")
+      Dir.mkdir_p(dir / "workflows")
+      File.write(dir / "workflows" / "asm-event.yaml", <<-YAML
+        id: asm-event-wf
+        trigger:
+          type: event
+          source: email.*
+        actions:
+          - id: save
+            tool: memory.save
+            args: { key: asm-event-hit, body: hit }
+        enabled: true
+        YAML
+      )
+      gateway = Platform::CLI::Gateway.new(gw_test_config, dir) do |agent, _key|
+        Providers::FakeProvider.new(agent.model, ["ok"])
+      end
+      gateway.run
+      gateway.bus.publish(Platform::Bus::InboundMessage.new(
+        "evt-asm-trig-1", "email", "test-acc", "dave@example.com", "trigger me"
+      ))
+      started = wait_for { gateway.store.intent_status("run:asm-event-wf:evt-asm-trig-1") == "done" }
+      memo = gateway.store.memo_get("memory:memory:asm-event-hit") # run 终态先于断言落定（wait_for done），store.close 前读
+      gateway.shutdown
+      started.should be_true
+      memo.should eq("hit")
+    end
   end
 
   describe "ForkManager / JoinWriter key contract (semantics §1.3 / §3)" do
