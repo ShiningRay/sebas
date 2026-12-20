@@ -106,7 +106,7 @@ module Sebas
               source: Bus::MessageSource.of(message))
             @store.append_transcript(session_key, "agent", receipt)
           end
-          send_args = JSON.parse({channel: message.channel_type, peer: message.peer, content: receipt}.to_json)
+          send_args = JSON.parse({channel: message.channel_type, account: message.account_id, peer: message.peer, content: receipt}.to_json) # 回复显式带来源账号（M10.2-WP2 #876）：缺 account 会取同渠道首个 adapter 串号
           result = @executor.run("message.send", send_args,
             Tools::ToolContext.new(session_key, message.account_id, message.event_id, @store))
           Log.warn { "control receipt send failed (event=#{message.event_id}): #{result.error}" } unless result.ok?

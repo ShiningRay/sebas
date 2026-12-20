@@ -133,5 +133,50 @@ module Sebas
       gateway.store.intent_status("evt-recept-none").should be_nil
       provider_ran.should be_false
     end
+
+    it "owner-only 渠道闸：weixin 无 binding 不进前台 fallback，审计丢弃（#876）" do
+      dir = gateway_tmp_dir("reception-wx-gate")
+      config = ::Sebas::Platform::Config::Loader.from_content(<<-YAML
+        gateway:
+          http: { port: 0 }
+          ipc: { port: 0 }
+        channels:
+          email:
+            accounts:
+              - id: test-acc
+                platform: 127.0.0.1
+                receive: imap-idle
+                smtp: { port: 2525, tls: none }
+                credentials: { user: me@example.com, password: p }
+        agents:
+          main: { model: fake/chat }
+          reception: { model: fake/reception }
+        bindings:
+          - { channel: email, account: test-acc, peer: "known@example.com", agent: main }
+        YAML
+      )
+      gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) do |agent, _key|
+        ::Sebas::Providers::FakeProvider.new(agent.model, ["should not be reached"])
+      end
+      # 先发 weixin 无 binding 消息，再发一条已知绑定消息——总线 FIFO 消费，
+      # 后者被处理即证明前者已过闸（闸只审计丢弃，无正向可等事件）
+      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
+        "evt-wx-1", "weixin", "wx-acct", "wxid_stranger", "hello?"
+      ))
+      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
+        "evt-mail-1", "email", "test-acc", "known@example.com", "known peer"
+      ))
+      gateway.run
+      ok = wait_for do
+        main_session = "agent:main:test-acc:email:known@example.com"
+        gateway.store.transcripts(main_session).map(&.content).includes?("known peer")
+      end
+      gateway.shutdown
+      ok.should be_true
+
+      # 不产生前台会话（未借 front desk 绕过 owner-only）
+      front_session = "agent:reception:wx-acct:weixin:wxid_stranger"
+      gateway.store.transcripts(front_session).should be_empty
+    end
   end
 end
