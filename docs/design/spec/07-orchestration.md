@@ -91,6 +91,17 @@ Intent/Checkpoint 各层预算共同服从该 deadline，`retry_after` 可延后
 建议与闸结论落账本 `recovery.replan`（gate / explanation / actions）；provider 生成失败只降级跳过，
 不阻塞恢复派发。
 
+**恢复可观测性（M10 契约 §13，实现 #829–#835）**：恢复全链账本锚定原 Run 身份，事件 kind 闭集——
+创建/裁决 `recovery.created` / `recovery.decision`（verdict + delay）、派发 `recovery.attempt_started` /
+`recovery.watch`（在途 watch 不双发）、事实刷新 `recovery.failure_refreshed`（Attempt 失败回挂原 Run，
+调度权归扫描期谱系对账）、迁移 `recovery.wait_user` / `recovery.needs_attention`（reason 闭集：
+budget_exhausted / deadline_risk / verdict_fail / unreconciled_failure 等）、对账 `recovery.reconciled`、
+重计划 `recovery.replan`、用户操作 `recovery.resumed` / `recovery.retry_requested` / 终态（skip/cancel
+经写命令审计）、终局 `recovery.resolved`；通知 `recovery.notify`（载荷键闭集 reason / recovery_id /
+message，message=原因词本身）；手工派发 `recovery.user_dispatch`。记录完成后 payload 清空，单读
+`run_recovery` 不可见，终局以 `recovery.resolved` 账本锚定。日志与通知均不记录 secret 或完整敏感响应：
+通知只携带闭集原因词、投影走脱敏白名单（§9.2）、LLM 输入只含错误码与工具元数据（§12）。
+
 **执行身份 `agent`（M9.6 契约，实现 #737–#740）**：workflow 可选声明 `agent`，run 的 `ctx_session`
 由 `Engine#ctx_session_for` 单点派生——`agent:<owner>:engine:orchestration`，未声明落
 `agent:main:engine:orchestration`；cron / webhook / event / account 四条触发路径同派生，

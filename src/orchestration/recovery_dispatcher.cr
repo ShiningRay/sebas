@@ -246,9 +246,11 @@ class Sebas::Orchestration::RecoveryDispatcher
       settle_wait_user(row.id, worker, now, orig, "verdict_wait_user",
         notify_reason: wait_user_reason(row.payload))
     when .needs_attention?
-      # §10：预算耗尽与 deadline 风险分列（decide 两者都折为 NeedsAttention）
-      settle_attention(row.id, worker, now, orig,
-        attention_reason(row, workflow, now, orig))
+      # §10：预算耗尽与 deadline 风险分列（decide 两者都折为 NeedsAttention）；
+      # 四类迁移通知（WP4 #832 契约 §9.2）在此两类的进入迁移触发，同因去重
+      # 归 RecoveryNotifier。
+      reason = attention_reason(row, workflow, now, orig)
+      settle_attention(row.id, worker, now, orig, reason, notify_reason: reason)
     when .reconcile?
       # WP5（#833）：工具具备对账能力 → reconciling 态（due=now），下轮到期
       # 扫描走 reconcile_flow；本轮已持 claim，直接对账亦可——统一走流保证
