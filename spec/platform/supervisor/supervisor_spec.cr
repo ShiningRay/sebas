@@ -6,6 +6,12 @@ class FakeSupervisedAdapter < ::Sebas::Channels::ChannelAdapter
   property health_status : String = "offline"
   getter started = Channel(Nil).new(4)
   getter stopped = Channel(Nil).new(4)
+  @run_guard = Atomic(Bool).new(false)
+  @start_count = Atomic(Int32).new(0)
+
+  def start_count : Int32
+    @start_count.get
+  end
 
   def initialize(account_id : String, @fingerprint : String? = nil, channel_type : String = "email")
     super(channel_type, account_id)
@@ -19,8 +25,12 @@ class FakeSupervisedAdapter < ::Sebas::Channels::ChannelAdapter
     @health_status
   end
 
+  # start 自守卫（M10.2-WP2 #876 契约「适配器 start/stop 幂等」——与
+  # email/telegram/slack/lark-ws/wecom-aibot 的 @running.swap 同口径）
   def start : Nil
+    return if @run_guard.swap(true)
     @health_status = "online"
+    @start_count.add(1)
     @started.send(nil)
   end
 
@@ -139,6 +149,39 @@ module Sebas
       supervisor.stop_all
       wait_for { adapters.all? { |a| a.health_status == "stopped" } }.should be_true
       adapters.each(&.health_status.should(eq("stopped")))
+    end
+    it "replace_account 世代隔离：停旧对象→注册新→启动新，迟到旧代 stop 不伤新实例（#876）" do
+      supervisor = Platform::Supervisor::Supervisor.new
+      old = FakeSupervisedAdapter.new("acc-r", "fp-rot")
+      supervisor.register(old)
+      supervisor.start_account(old)
+      wait_for { old.health_status == "online" }.should be_true
+
+      new = FakeSupervisedAdapter.new("acc-r", "fp-rot")
+      supervisor.replace_account(old, new).should eq(:registered)
+      # 停旧实例：旧对象 stopped
+      wait_for { old.health_status == "stopped" }.should be_true
+      # 注册并启动新实例：新对象 online（断言适配器真实状态——监督体的
+      # health 追踪表只在 start_all 的 watch 循环里刷新，本用例未起 watch）
+      wait_for { new.health_status == "online" }.should be_true
+      supervisor.adapter_for("email", "acc-r").should eq(new) # 在册实例=新对象
+
+      # 迟到的旧代 stop 通知（仅持旧对象引用）不作用于新实例
+      old.stop
+      wait_for { new.health_status == "online" }.should be_true
+      supervisor.adapter_for("email", "acc-r").should eq(new)
+    end
+
+    it "start_account 单账号启动且幂等（#876 热新增路径）" do
+      supervisor = Platform::Supervisor::Supervisor.new
+      adapter = FakeSupervisedAdapter.new("acc-hot")
+      supervisor.register(adapter).should eq(:registered)
+      supervisor.start_account(adapter)
+      wait_for { adapter.health_status == "online" }.should be_true
+      started_before = adapter.start_count
+      supervisor.start_account(adapter) # 重复 start：适配器自守卫
+      adapter.start_count.should eq(started_before)
+      adapter.health_status.should eq("online")
     end
   end
 end

@@ -274,7 +274,9 @@ module Sebas
         # 只发回执、不写 transcript 的发送路径（未知命令专用）。
         private def send_receipt(message : Bus::InboundMessage, session_key : String,
                                  receipt : String) : Nil
-          send_args = JSON.parse({channel: message.channel_type, peer: message.peer, content: receipt}.to_json)
+          # 回复显式带来源账号（M10.2-WP2 #876）：缺 account 取同渠道首个 adapter 会串号
+          send_args = JSON.parse({channel: message.channel_type, account: message.account_id,
+                                  peer: message.peer, content: receipt}.to_json)
           result = @executor.run("message.send", send_args,
             Tools::ToolContext.new(session_key, message.account_id, message.event_id, @store))
           Log.warn { "command receipt send failed (event=#{message.event_id}): #{result.error}" } unless result.ok?
