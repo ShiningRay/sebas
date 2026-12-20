@@ -205,8 +205,12 @@ module Sebas
             end
           end
           notifier = ::Sebas::Orchestration::RecoveryNotifier.new(@store, ledger, deliver)
+          # replan provider 复用池内 main agent 实例（只读查找，不触发工厂——
+          # provider 装配次数不受影响）；池未命中 → 无重计划，恢复按确定性
+          # 路径继续。池随热换 replace，建议始终用当前密钥。
+          replan_provider = @providers.provider_for("main")
           dispatcher = ::Sebas::Orchestration::RecoveryDispatcher.new(@store, engine, ledger,
-            notifier: notifier, registry: @tools_registry)
+            notifier: notifier, registry: @tools_registry, replan_provider: replan_provider)
           @recovery_dispatcher = dispatcher
           engine.on_action_failed = ->(wf : ::Sebas::Orchestration::DSL::Workflow, run_id : String, action : ::Sebas::Orchestration::DSL::Action, result : ::Sebas::Tools::ToolResult) do
             dispatcher.on_action_failed(wf, run_id, action, result)
