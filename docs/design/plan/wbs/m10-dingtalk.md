@@ -1,7 +1,7 @@
 # development-plan M10.3 · 钉钉渠道：扫码创建机器人与 Stream Mode 运行时（13–21 pd）
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md)
-> ｜ [M10 无人值守恢复](m10-unattended-recovery.md) ｜ [M10.2 渠道接入](m10-channel-onboarding.md)
+> ｜ [M10 无人值守恢复](m10-unattended-recovery.md) ｜ [M10.2 渠道接入](m10-channel-onboarding.md) ｜ [M10.6 /fork 斜杠指令](m10-console-fork-command.md)
 > 契约：[dingtalk-channel-onboarding.md](../../proposals/dingtalk-channel-onboarding.md)；
 > Proposal [#873](https://github.com/ShiningRay/sebas/issues/873) 已 accepted-design 并排入 M10。
 > 期子卡 [#886](https://github.com/ShiningRay/sebas/issues/886)。
