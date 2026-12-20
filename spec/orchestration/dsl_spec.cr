@@ -174,8 +174,8 @@ module Sebas
         YAML
       )
       policy = wf.recovery.should_not be_nil
-      policy.not_nil!.enabled.should be_false
-      policy.not_nil!.max_attempts.should eq(2)
+      policy.enabled.should be_false
+      policy.max_attempts.should eq(2)
     end
 
     it "defaults to nil (Q7=C) when section missing" do
@@ -208,5 +208,4 @@ module Sebas
       end
     end
   end
-
 end
