@@ -160,6 +160,10 @@
 - **M11.2 于 2026-12-19 定稿入排**：#161 accepted-design（第 2 项 ii 为 Maintainer 指定裁决），作为 M11 子期追加六包
   #936–#941 / 9.5–16 pd（期子卡 #935），落 AMF 规范、`agents.d/` 装载与主配置节点级覆盖、原子导入与模板格式折回；
   M11 扩为 13 包 / 19–32 pd，未开工，v0.9.0 发版待 M11 清零。契约 [agent-manifest-format.md](proposals/agent-manifest-format.md)。
+- **M11.3 于 2026-12-20 定稿入排**：#949 accepted-design（Q1–Q6 取研判评论勾选项，勾选由 Maintainer 亲手修改），
+  作为 M11 子期追加七包 #956–#962 / 11–18 pd（期子卡 #955），落五层记忆文件原语、启动注入、HISTORY 追加与
+  每日笔记入 FTS5、巩固 fiber 与管理面 `memory.*` 命令；M11 扩为 20 包 / 30–50 pd，未开工，v0.9.0 发版待 M11 清零。
+  契约 [agent-memory-layers.md](proposals/agent-memory-layers.md)。
 - **M6 范围于 2026-11-27 扩充**：追加 M6.5「对话式 TUI」7 包（M6.5-WP1–WP7），期名扩为「外部日历只读镜像与重估 + 对话式 TUI」。提案 [tui-conversational-console.md](proposals/tui-conversational-console.md)。
 - **M6 范围于 2026-11-30 扩充**：追加 M6.6「运行性能基线」7 包 #351–#357，期名扩为「外部日历只读镜像与重估 + 对话式 TUI + 运行性能基线」。Proposal [#349](https://github.com/ShiningRay/sebas/issues/349)，本批工作包未开工。
 - **M6 范围于 2026-12-02 扩充**：追加 M6.7「分身生命周期归档与只读界面」4 包 #410–#413（期子卡 #409）**2.5–5 pd**；

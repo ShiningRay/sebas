@@ -35,4 +35,4 @@
 | M8 | v0.6.0 | M8 v0.6.0（渠道补齐 WeCom + Lark + Slack + MCP 协议支持 + 命令执行 + 进程视图 + 对话层命令 + 扫码建 Bot + 账号写命令族） |
 | M9 | 随 v0.6.0（不另发 v0.7.0） | `M9 · 本机 Web Agent 管理台与展示元数据（随 v0.6.0 交付）`（order 9，track main） |
 | M10 | v0.8.0 | `M10 · v0.8.0 无人值守任务自动恢复`（order 10，track main） |
-| M11 | v0.9.0 | `M11 · v0.9.0 全渠道外部对话会话模型与 Agent 会话视图`（order 11，track main；子期 M11.2 六包 order `[11, 2, n]`） |
+| M11 | v0.9.0 | `M11 · v0.9.0 全渠道外部对话会话模型与 Agent 会话视图`（order 11，track main；子期 M11.2 六包 order `[11, 2, n]`、M11.3 七包 order `[11, 3, n]`） |

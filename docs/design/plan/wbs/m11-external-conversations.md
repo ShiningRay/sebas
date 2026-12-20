@@ -6,7 +6,7 @@
 > 契约：[external-conversation-session-model.md](../../proposals/external-conversation-session-model.md)；
 > Proposal [#923](https://github.com/ShiningRay/sebas/issues/923) 已 accepted-design 并排入 M11。
 > 期子卡 [#926](https://github.com/ShiningRay/sebas/issues/926)。
-> 本文件只覆盖 #923 七包；M11 另含子期 M11.2（#161）六包 9.5–16 pd，M11 合计 13 包 / 19–32 pd。
+> 本文件只覆盖 #923 七包；M11 另含子期 M11.2（#161）六包 9.5–16 pd 与 M11.3（#949）七包 11–18 pd，M11 合计 20 包 / 30–50 pd。
 
 ## 1. 范围与裁决
 

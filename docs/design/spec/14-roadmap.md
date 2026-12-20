@@ -101,6 +101,11 @@
 > 第 7 项因事实变化修正），M11 追加子期 M11.2 六包 #936–#941 / 9.5–16 pd（期子卡 #935），落 AMF 规范、
 > `agents.d/` 装载与主配置节点级覆盖、原子导入与模板格式折回；M11 扩为 13 包 / 19–32 pd，现有七包与 Milestone 标题不动，
 > v0.9.0 仍以 M11 清零为准发版。契约 [agent-manifest-format.md](../proposals/agent-manifest-format.md)。
+>
+> **2026-12-20 M11.3 入排**：#949 accepted-design（Q1–Q6 取研判评论勾选项，勾选由 Maintainer 亲手修改；Q3 勾选 A + C 按 C 落地），
+> M11 追加子期 M11.3 七包 #956–#962 / 11–18 pd（期子卡 #955），落五层记忆文件原语、启动注入、HISTORY 追加与
+> 每日笔记索引、巩固 fiber 与管理面 `memory.*` 命令；M11 扩为 20 包 / 30–50 pd，现有十三包与 Milestone 标题不动，
+> v0.9.0 仍以 M11 清零为准发版。契约 [agent-memory-layers.md](../proposals/agent-memory-layers.md)。
 
 排期依据：热更新排 **M1**——「加账号」本身就是热更新组件矩阵的一行（账号增删=监督体 fiber 启停，§11.3），M1 核心验收要求账号数组「加了就生效」，四正交件必须同期落地（Hermes 无热重载的教训是「账号体系与重载割裂则用户必烦」）。插件层排 **M3**——可选模块后置：M0-M2 的扩展需求由 SKILL.md（A7）承接（§12.1 分工），主链路先稳。fork/join 排 **M4**——依赖 §8 协作层既有件（subagent 键先例、信号量、busy-interrupt 取消通道）与调度输入接口冻结（M4.1 开工条件 = 调度 WP1/WP2 已合或 admission/envelope 接口冻结，Q5 裁断）；语义定稿已随 M4.0 完成（[fork-join-semantics.md](../proposals/fork-join-semantics.md) 九问裁断 Q1–Q9）。
 
