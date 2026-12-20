@@ -34,13 +34,13 @@ describe "weixin 账号校验（M10.2-WP3 #877）" do
   end
 
   it "缺 bot_token credential_refs → 拒绝（必需秘密只走 vault）" do
-    yaml = weixin_yaml(<<-ACCT
+    acct_yaml = <<-ACCT
       - id: personal
         bot_type: 3
         bot_id: wxbot@im.bot
         api_base_url: https://ilinkai.weixin.qq.com
       ACCT
-    )
+    yaml = weixin_yaml(acct_yaml)
     errors = begin
       ::Sebas::Platform::Config::Loader.from_content(yaml)
       [] of String
@@ -51,7 +51,7 @@ describe "weixin 账号校验（M10.2-WP3 #877）" do
   end
 
   it "api_base_url 非白名单主机 / 非 HTTPS → 拒绝" do
-    yaml = weixin_yaml(<<-ACCT
+    acct_yaml = <<-ACCT
       - id: personal
         bot_type: 3
         bot_id: wxbot@im.bot
@@ -59,7 +59,7 @@ describe "weixin 账号校验（M10.2-WP3 #877）" do
         credential_refs:
           bot_token: keyring:weixin/personal/bot_token
       ACCT
-    )
+    yaml = weixin_yaml(acct_yaml)
     errors = begin
       ::Sebas::Platform::Config::Loader.from_content(yaml)
       [] of String
@@ -70,7 +70,7 @@ describe "weixin 账号校验（M10.2-WP3 #877）" do
   end
 
   it "bot_type 非 3 → 拒绝；bot_id 空 → 拒绝" do
-    yaml = weixin_yaml(<<-ACCT
+    acct_yaml = <<-ACCT
       - id: personal
         bot_type: 2
         bot_id: ""
@@ -78,7 +78,7 @@ describe "weixin 账号校验（M10.2-WP3 #877）" do
         credential_refs:
           bot_token: keyring:weixin/personal/bot_token
       ACCT
-    )
+    yaml = weixin_yaml(acct_yaml)
     errors = begin
       ::Sebas::Platform::Config::Loader.from_content(yaml)
       [] of String
@@ -91,22 +91,22 @@ describe "weixin 账号校验（M10.2-WP3 #877）" do
   end
 
   it "同 ilink bot_id 两个账号 → 拒绝（避免多连接互踢）" do
+    dup_yaml = <<-ACCT
+      - id: a
+        bot_type: 3
+        bot_id: dup@im.bot
+        api_base_url: https://ilinkai.weixin.qq.com
+        credential_refs:
+          bot_token: keyring:weixin/a/bot_token
+      - id: b
+        bot_type: 3
+        bot_id: dup@im.bot
+        api_base_url: https://ilinkai.weixin.qq.com
+        credential_refs:
+          bot_token: keyring:weixin/b/bot_token
+      ACCT
     errors = begin
-      ::Sebas::Platform::Config::Loader.from_content(weixin_yaml(<<-ACCT
-        - id: a
-          bot_type: 3
-          bot_id: dup@im.bot
-          api_base_url: https://ilinkai.weixin.qq.com
-          credential_refs:
-            bot_token: keyring:weixin/a/bot_token
-        - id: b
-          bot_type: 3
-          bot_id: dup@im.bot
-          api_base_url: https://ilinkai.weixin.qq.com
-          credential_refs:
-            bot_token: keyring:weixin/b/bot_token
-        ACCT
-      ))
+      ::Sebas::Platform::Config::Loader.from_content(weixin_yaml(dup_yaml))
       [] of String
     rescue ex : ::Sebas::Platform::Config::ConfigError
       ex.message.is_a?(String) ? [ex.message] : [] of String

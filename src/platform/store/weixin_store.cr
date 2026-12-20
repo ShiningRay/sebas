@@ -16,68 +16,28 @@
 # 保留策略（§7）：原始 inbox 7 天、context token 24 小时（自最后使用）、终态
 # outbox 7 天；未决 outbox 不清；删除账号立即清理全部。
 require "json"
+require "./store"
+require "../../log"
 
 module Sebas
   module Platform
     module Store
       # 微信 v21 建表（幂等；追加版本禁改既有语句 §6.6）。
-      WEIXIN_RUNTIME_SCHEMA_V21 = [
-        <<-SQL,
-        CREATE TABLE IF NOT EXISTS weixin_cursor (
-          account_id TEXT PRIMARY KEY,
-          buf        TEXT NOT NULL DEFAULT '',
-          updated_at TEXT NOT NULL
-        )
-        SQL
-        <<-SQL,
-        CREATE TABLE IF NOT EXISTS weixin_inbox (
-          id         INTEGER PRIMARY KEY AUTOINCREMENT,
-          account_id TEXT NOT NULL,
-          event_id   TEXT NOT NULL UNIQUE,
-          raw        TEXT NOT NULL,
-          dispatched INTEGER NOT NULL DEFAULT 0,
-          created_at TEXT NOT NULL
-        )
-        SQL
-        <<-SQL,
-        CREATE INDEX IF NOT EXISTS idx_weixin_inbox_pending
-          ON weixin_inbox(account_id, dispatched, created_at)
-        SQL
-        <<-SQL,
-        CREATE TABLE IF NOT EXISTS weixin_context (
-          event_id     TEXT PRIMARY KEY,
-          account_id   TEXT NOT NULL,
-          peer         TEXT NOT NULL,
-          run_id       TEXT,
-          last_used_at TEXT NOT NULL
-        )
-        SQL
-        <<-SQL,
-        CREATE INDEX IF NOT EXISTS idx_weixin_context_lru
-          ON weixin_context(account_id, last_used_at)
-        SQL
-        <<-SQL,
-        CREATE TABLE IF NOT EXISTS weixin_outbox (
-          id              INTEGER PRIMARY KEY AUTOINCREMENT,
-          idempotency_key TEXT NOT NULL,
-          chunk_index     INTEGER NOT NULL,
-          client_id       TEXT NOT NULL,
-          content         TEXT NOT NULL,
-          ctx_event_id    TEXT,
-          status          TEXT NOT NULL DEFAULT 'pending',
-          created_at      TEXT NOT NULL,
-          updated_at      TEXT NOT NULL,
-          UNIQUE(idempotency_key, chunk_index)
-        )
-        SQL
-        <<-SQL,
-        CREATE INDEX IF NOT EXISTS idx_weixin_outbox_pending
-          ON weixin_outbox(status, created_at)
-        SQL
-      ]
 
-      # 微信运行时仓储方法（Store include；调用方持 @db/@clock 形状同域）。
-      module WeixinStoreMethods
+      class WeixinStore
+        getter db : ::DB::Database
+
+        def initialize(@db : ::DB::Database)
+        end
+
+        def self.ensure_runtime_schema(db : ::DB::Database) : Nil
+          WEIXIN_RUNTIME_SCHEMA_V21.each { |stmt| db.exec(stmt) }
+        end
+
+        def ensure_runtime_schema : Nil
+          self.class.ensure_runtime_schema(@db)
+        end
+
         # 单轮入库（§5.2 写入顺序 1）：同一事务保存原始消息、新游标、
         # dispatched=0。`entries` 每项 = {event_id, message_id, raw}。
         # 返回新入库（未处理过）的 event_id 列表——重复 event_id 跳过
@@ -92,16 +52,14 @@ module Sebas
               "ON CONFLICT(account_id) DO UPDATE SET buf = excluded.buf, updated_at = excluded.updated_at",
               account_id, buf, now)
             entries.each do |entry|
-              begin
-                tx.connection.exec(
-                  "INSERT INTO weixin_inbox(account_id, event_id, raw, dispatched, created_at) " \
-                  "VALUES(?, ?, ?, 0, ?)",
-                  account_id, entry[0], entry[1], now)
-                accepted << entry[0]
-              rescue ex
-                # UNIQUE 冲突 = 重复投递：吞掉（兜底去重），其它错误上抛回滚。
-                raise ex unless entry_duplicated?(tx.connection, ex)
-              end
+              tx.connection.exec(
+                "INSERT INTO weixin_inbox(account_id, event_id, raw, dispatched, created_at) " \
+                "VALUES(?, ?, ?, 0, ?)",
+                account_id, entry[0], entry[1], now)
+              accepted << entry[0]
+            rescue ex
+              # UNIQUE 冲突 = 重复投递：吞掉（兜底去重），其它错误上抛回滚。
+              raise ex unless entry_duplicated?(tx.connection, ex)
             end
           end
           accepted
@@ -127,9 +85,9 @@ module Sebas
           @db.query(
             "SELECT event_id, raw, created_at FROM weixin_inbox " \
             "WHERE account_id = ? AND dispatched = 0 ORDER BY id LIMIT ?",
-            account_id, limit) do |rs|
-            rs.each do
-              rows << WeixinInboxRow.new(rs.read(String), rs.read(String), rs.read(String))
+            account_id, limit) do |result_set|
+            result_set.each do
+              rows << WeixinInboxRow.new(result_set.read(String), result_set.read(String), result_set.read(String))
             end
           end
           rows
@@ -141,10 +99,18 @@ module Sebas
 
         def weixin_cursor(account_id : String) : String
           row = nil
-          @db.query("SELECT buf FROM weixin_cursor WHERE account_id = ?", account_id) do |rs|
-            rs.each { row = rs.read(String) }
+          @db.query("SELECT buf FROM weixin_cursor WHERE account_id = ?", account_id) do |result_set|
+            result_set.each { row = result_set.read(String) }
           end
           row || ""
+        end
+
+        # 游标写（单轮入库时事务内维护；此方法供测试/显式校正）。
+        def weixin_cursor_set(account_id : String, buf : String) : Nil
+          @db.exec(
+            "INSERT INTO weixin_cursor(account_id, buf, updated_at) VALUES(?, ?, ?) " +
+            "ON CONFLICT(account_id) DO UPDATE SET buf = excluded.buf, updated_at = excluded.updated_at",
+            account_id, buf, ::Time.utc.to_rfc3339)
         end
 
         # ---- 回复上下文（token 实体在 vault，此处存非秘密索引）----
@@ -166,9 +132,9 @@ module Sebas
           row = nil
           @db.query(
             "SELECT peer, run_id, account_id FROM weixin_context WHERE event_id = ?",
-            event_id) do |rs|
-            rs.each do
-              row = WeixinContext.new(rs.read(String), rs.read(String?), rs.read(String))
+            event_id) do |result_set|
+            result_set.each do
+              row = WeixinContext.new(result_set.read(String), result_set.read(String?), result_set.read(String))
             end
           end
           if row
@@ -205,10 +171,10 @@ module Sebas
           @db.query(
             "SELECT id, idempotency_key, chunk_index, client_id, content, status, ctx_event_id " \
             "FROM weixin_outbox WHERE status = 'pending' ORDER BY id LIMIT ?",
-            limit) do |rs|
-            rs.each do
-              rows << WeixinOutboxRow.new(rs.read(Int64), rs.read(String), rs.read(Int32),
-                rs.read(String), rs.read(String), rs.read(String), rs.read(String))
+            limit) do |result_set|
+            result_set.each do
+              rows << WeixinOutboxRow.new(result_set.read(Int64), result_set.read(String), result_set.read(Int32),
+                result_set.read(String), result_set.read(String), result_set.read(String), result_set.read(String))
             end
           end
           rows
@@ -236,8 +202,8 @@ module Sebas
           expired = [] of {String, String}
           @db.query(
             "SELECT event_id, account_id FROM weixin_context WHERE last_used_at < ?",
-            lru_cutoff) do |rs|
-            rs.each { expired << {rs.read(String), rs.read(String)} }
+            lru_cutoff) do |result_set|
+            result_set.each { expired << {result_set.read(String), result_set.read(String)} }
           end
           expired.each do |event_id, account_id|
             vault.delete("weixin", account_id, "ctx:#{event_id}")
@@ -257,8 +223,8 @@ module Sebas
           pending_ctx = [] of {String, String}
           @db.query(
             "SELECT event_id, account_id FROM weixin_context WHERE account_id = ?",
-            account_id) do |rs|
-            rs.each { pending_ctx << {rs.read(String), rs.read(String)} }
+            account_id) do |result_set|
+            result_set.each { pending_ctx << {result_set.read(String), result_set.read(String)} }
           end
           pending_ctx.each do |event_id, acct|
             vault.delete("weixin", acct, "ctx:#{event_id}")

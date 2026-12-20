@@ -84,6 +84,7 @@ module Sebas
                        @sleeper : Proc(Int32, Nil) = ->(s : Int32) { sleep s.seconds },
                        @agent_id : String = "main")
           super("weixin", @account.id)
+          @wx_store = ::Sebas::Platform::Store::WeixinStore.new(@store.db)
           @running = Atomic(Bool).new(false)
           @started_gate = Atomic(Bool).new(false)
           @buf = ""
@@ -117,6 +118,7 @@ module Sebas
 
         def start : Nil
           return if @running.swap(true)
+          @wx_store.ensure_runtime_schema
           spawn(name: "sebas-weixin-runtime-#{@account.id}") { run_loop }
         end
 
@@ -137,7 +139,7 @@ module Sebas
         def send_with_context(event_id : String, peer : String, account_id : String,
                               content : String, idempotency_key : String) : SendResult
           return SendResult.error("context_missing: notifystart 未成功，出站闸关闭") unless started?
-          ctx = @store.weixin_context_find(event_id, ::Time.utc)
+          ctx = @wx_store.weixin_context_find(event_id, ::Time.utc)
           return SendResult.error("context_missing: event #{event_id} 无回复上下文") if ctx.nil?
           if ctx.peer != peer || ctx.account_id != account_id
             return SendResult.error("context_missing: 目标 peer/账号与来源不一致，不得复用授权上下文")
@@ -152,7 +154,7 @@ module Sebas
           results = [] of SendResult
           self.class.content_chunks(content).each_with_index do |chunk, idx|
             client_id = self.class.deterministic_client_id(key, idx)
-            unless @store.weixin_outbox_enqueue(key, idx, client_id,
+            unless @wx_store.weixin_outbox_enqueue(key, idx, client_id,
                      chunk, event_id, ::Time.utc)
               next # 已入簿（重放）→ 不重复发送
             end
@@ -165,7 +167,7 @@ module Sebas
 
         private def dispatch_chunk(client_id : String, ctx_token : String, peer : String,
                                    chunk : String, key : String, idx : Int32) : SendResult
-          row = @store.weixin_outbox_pending.find do |pending_row|
+          row = @wx_store.weixin_outbox_pending.find do |pending_row|
             pending_row.idempotency_key == key && pending_row.chunk_index == idx
           end
           return SendResult.error("outbox 行缺失") if row.nil?
@@ -176,14 +178,14 @@ module Sebas
           if result.status >= 200 && result.status < 300
             parsed = safe_json(result.body)
             if parsed && parsed["ret"]?.try(&.as_i?) == 0
-              @store.weixin_outbox_settle(row.id, "sent")
+              @wx_store.weixin_outbox_settle(row.id, "sent")
               return SendResult.success
             end
             # 未知态（响应丢失/不可解析）→ 落 unknown 不盲重发（§5.3）
-            @store.weixin_outbox_settle(row.id, "unknown")
+            @wx_store.weixin_outbox_settle(row.id, "unknown")
             SendResult.error("weixin sendmessage 未知态（已落 outbox）")
           else
-            @store.weixin_outbox_settle(row.id, "failed")
+            @wx_store.weixin_outbox_settle(row.id, "failed")
             SendResult.error("weixin sendmessage HTTP #{result.status}")
           end
         end
@@ -232,7 +234,7 @@ module Sebas
         # ---- 主循环（顺序见文件头）----
 
         private def run_loop : Nil
-          @buf = @store.weixin_cursor(@account.id) # 恢复 cursor
+          @buf = @wx_store.weixin_cursor(@account.id) # 恢复 cursor
           notify(NOTIFYSTART_PATH) && @started_gate.set(true)
           drain_pending
           @health = "online"
@@ -246,7 +248,7 @@ module Sebas
             end
             poll_once
             if @clock.call - last_sweep > RETENTION_INTERVAL_S
-              @store.weixin_retention_sweep(::Time.utc, @vault)
+              @wx_store.weixin_retention_sweep(::Time.utc, @vault)
               last_sweep = @clock.call
             end
             @sleeper.call(POLL_INTERVAL_SECONDS)
@@ -267,14 +269,14 @@ module Sebas
         # 补投：未确认 inbox（落库后未发布/发布后未确认）原样重放 + pending
         # outbox（崩在发送与收口之间）重发（§7 补投顺序）。
         private def drain_pending : Nil
-          @store.weixin_unpublished(@account.id).each do |row|
+          @wx_store.weixin_unpublished(@account.id).each do |row|
             publish_inbound(::JSON.parse(row.raw), row.event_id)
-            @store.weixin_mark_dispatched(row.event_id)
+            @wx_store.weixin_mark_dispatched(row.event_id)
           rescue ex
             Log.error(exception: ex) { "weixin 补投失败（保留待重试）：#{row.event_id}" }
             break
           end
-          @store.weixin_outbox_pending.each do |row|
+          @wx_store.weixin_outbox_pending.each do |row|
             ctx_token = row.ctx_event_id ? @vault.get(
               "weixin", @account.id, "ctx:#{row.ctx_event_id}") : nil
             result = @transport.post_json(
@@ -284,9 +286,9 @@ module Sebas
               bot_token, LONG_POLL_TIMEOUT_S)
             parsed = safe_json(result.body) if result.status >= 200 && result.status < 300
             if parsed && parsed["ret"]?.try(&.as_i?) == 0
-              @store.weixin_outbox_settle(row.id, "sent")
+              @wx_store.weixin_outbox_settle(row.id, "sent")
             else
-              @store.weixin_outbox_settle(row.id, "unknown")
+              @wx_store.weixin_outbox_settle(row.id, "unknown")
             end
           rescue ex
             Log.warn { "weixin outbox 补投失败（保留 pending）：#{ex.message}" }
@@ -339,7 +341,7 @@ module Sebas
           end
           @buf = body["get_updates_buf"]?.try(&.as_s?).to_s
           entries = normalize(body["messages"]?)
-          accepted = @store.weixin_save_incoming(@account.id, @buf, entries)
+          accepted = @wx_store.weixin_save_incoming(@account.id, @buf, entries)
           accepted.each do |event_id|
             publish_and_confirm(event_id)
           end
@@ -350,11 +352,11 @@ module Sebas
         end
 
         private def publish_and_confirm(event_id : String) : Nil
-          row = @store.weixin_unpublished(@account.id, 1).find { |pending_row| pending_row.event_id == event_id }
+          row = @wx_store.weixin_unpublished(@account.id, 1).find { |pending_row| pending_row.event_id == event_id }
           raw_text = row.try(&.raw) || ""
           return if raw_text.empty?
           publish_inbound(::JSON.parse(raw_text), event_id)
-          @store.weixin_mark_dispatched(event_id)
+          @wx_store.weixin_mark_dispatched(event_id)
         end
 
         # ---- 消息规范化（uint64 字符串保真）----
@@ -394,7 +396,7 @@ module Sebas
           context_token = msg["context_token"]?.try(&.as_s?).presence
           if context_token
             @vault.set("weixin", @account.id, "ctx:#{event_id}", context_token)
-            @store.weixin_context_save(event_id, @account.id, peer, nil, ::Time.utc)
+            @wx_store.weixin_context_save(event_id, @account.id, peer, nil, ::Time.utc)
           end
           event_id
         end
