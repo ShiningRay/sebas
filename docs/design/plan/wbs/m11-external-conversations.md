@@ -2,7 +2,7 @@
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md)
 > ｜ [M10 无人值守恢复](m10-unattended-recovery.md) ｜ [M10.5 Agent 模板语义](m10-agent-template-semantics.md)
-> ｜ [M11.2 AMF 与批量导入](m11-agent-manifest-import.md) ｜ [M11.4 回执通道](m11-workflow-report-channel.md)
+> ｜ [M11.2 AMF 与批量导入](m11-agent-manifest-import.md) ｜ [M11.3 记忆分层](m11-agent-memory-layers.md) ｜ [M11.4 回执通道](m11-workflow-report-channel.md)
 > 契约：[external-conversation-session-model.md](../../proposals/external-conversation-session-model.md)；
 > Proposal [#923](https://github.com/ShiningRay/sebas/issues/923) 已 accepted-design 并排入 M11。
 > 期子卡 [#926](https://github.com/ShiningRay/sebas/issues/926)。

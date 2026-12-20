@@ -22,7 +22,7 @@
 | M8 渠道补齐、MCP、命令执行、进程视图、扫码建 Bot 与账号写命令族 | v0.6.0 | 82–134 pd | 44 | [plan/wbs/m8-channels.md](plan/wbs/m8-channels.md) + [M8.3](plan/wbs/m8-mcp.md) + [M8.4](plan/wbs/m8-command.md) + [M8.5](plan/wbs/m8-processes.md) + [M8.6](plan/wbs/m8-commandset.md) + [M8.7](plan/wbs/m8-onboarding.md) + [M8.8](plan/wbs/m8-accounts-admin.md) |
 | M9 本机 Web Agent 管理台、展示元数据、编排写命令、能力面、Provider、Models、工作流执行 Agent 与插件管理面 | v0.6.0（随发，不另发 v0.7.0） | 68.5–101 pd | 34 | [plan/wbs/m9-web-console.md](plan/wbs/m9-web-console.md) + [M9.2](plan/wbs/m9-orchestration-write.md) + [M9.3](plan/wbs/m9-capability-view.md) + [M9.4](plan/wbs/m9-provider-admin.md) + [M9.5](plan/wbs/m9-models.md) + [M9.6](plan/wbs/m9-workflow-agent.md) + [M9.7](plan/wbs/m9-plugins.md)（M9.0 设计卡不计入 pd） |
 | M10 无人值守任务自动恢复、渠道接入、写命令闭环与 Agent 模板语义 | v0.8.0 | 61.5–94.5 pd | 33 | [plan/wbs/m10-unattended-recovery.md](plan/wbs/m10-unattended-recovery.md) + [M10.2](plan/wbs/m10-channel-onboarding.md) + [M10.3](plan/wbs/m10-dingtalk.md) + [M10.4](plan/wbs/m10-workflow-write-consistency.md) + [M10.5](plan/wbs/m10-agent-template-semantics.md) |
-| M11 全渠道外部对话会话模型与 Agent 会话视图、AMF 与批量导入、Agent 记忆分层（M11.3）与 workflow 运行回执通道 | v0.9.0 | 34–56 pd | 25 | [plan/wbs/m11-external-conversations.md](plan/wbs/m11-external-conversations.md) + [M11.2](plan/wbs/m11-agent-manifest-import.md) + [M11.4](plan/wbs/m11-workflow-report-channel.md)；M11.3 见 [#949](https://github.com/ShiningRay/sebas/issues/949) |
+| M11 全渠道外部对话会话模型与 Agent 会话视图、AMF 与批量导入、Agent 记忆分层（M11.3）与 workflow 运行回执通道 | v0.9.0 | 34–56 pd | 25 | [plan/wbs/m11-external-conversations.md](plan/wbs/m11-external-conversations.md) + [M11.2](plan/wbs/m11-agent-manifest-import.md) + [M11.3](plan/wbs/m11-agent-memory-layers.md) + [M11.4](plan/wbs/m11-workflow-report-channel.md) |
 | **合计 M0–M11** | — | **435.5–691.5 pd** | **258** | 87.1–138.3 周（435.5/5=87.1、691.5/5=138.3），M5.5/M6.5/M6.6/M6.7/M7.3–M7.6/M8.3–M8.8、M9、M10（含 M10.2、M10.3、M10.4、M10.5）与 M11 已纳入单人串行口径，见 B.2 |
 
 > **2026-11-26 范围调整**（Maintainer 裁决）：Telegram 相关任务由 M8 迁入 M3（M3-WP7/WP8 追加包 **3.5–5 pd**，未开工；提案 §4.2 的「调度器 failed 批次重试扩展」无估时无 issue，不计入）；企业微信、飞书相关功能与任务由 M1 欠账迁入 M8（M8.1-WP2–WP4，10–16 pd），M8 另含 WP1 扩展点定稿与 Slack WP5。
@@ -168,6 +168,10 @@
 - **M11.2 于 2026-12-19 定稿入排**：#161 accepted-design（第 2 项 ii 为 Maintainer 指定裁决），作为 M11 子期追加六包
   #936–#941 / 9.5–16 pd（期子卡 #935），落 AMF 规范、`agents.d/` 装载与主配置节点级覆盖、原子导入与模板格式折回；
   M11 扩为 13 包 / 19–32 pd，未开工，v0.9.0 发版待 M11 清零。契约 [agent-manifest-format.md](proposals/agent-manifest-format.md)。
+- **M11.3 于 2026-12-20 定稿入排**：#949 accepted-design（Q1–Q6 取研判评论勾选项，勾选由 Maintainer 亲手修改），
+  作为 M11 子期追加七包 #956–#962 / 11–18 pd（期子卡 #955），落五层记忆文件原语、启动注入、HISTORY 追加与
+  每日笔记入 FTS5、巩固 fiber 与管理面 `memory.*` 命令；M11 扩为 20 包 / 30–50 pd，未开工，v0.9.0 发版待 M11 清零。
+  契约 [agent-memory-layers.md](proposals/agent-memory-layers.md)。
 - **M11.4 于 2026-12-20 定稿入排**：#948 accepted-design（研判 Q1–Q5 取建议项，五项未经 Maintainer 逐项指定），作为 M11 子期追加五包
   #964–#968 / 4–6 pd（期子卡 #963），落 `report` 块解析与装载期校验、Engine 终态回执、恢复收口回执、文档回写与独立验收；
   与同日先行入排的 M11.3（#949）七包合计，M11 扩为 25 包 / 34–56 pd，未开工，v0.9.0 发版待 M11 清零。

@@ -102,6 +102,10 @@
 > `agents.d/` 装载与主配置节点级覆盖、原子导入与模板格式折回；M11 扩为 13 包 / 19–32 pd，现有七包与 Milestone 标题不动，
 > v0.9.0 仍以 M11 清零为准发版。契约 [agent-manifest-format.md](../proposals/agent-manifest-format.md)。
 >
+> **2026-12-20 M11.3 入排**：#949 accepted-design（Q1–Q6 取研判评论勾选项，勾选由 Maintainer 亲手修改；Q3 勾选 A + C 按 C 落地），
+> M11 追加子期 M11.3 七包 #956–#962 / 11–18 pd（期子卡 #955），落五层记忆文件原语、启动注入、HISTORY 追加与
+> 每日笔记索引、巩固 fiber 与管理面 `memory.*` 命令；M11 扩为 20 包 / 30–50 pd，现有十三包与 Milestone 标题不动，
+> v0.9.0 仍以 M11 清零为准发版。契约 [agent-memory-layers.md](../proposals/agent-memory-layers.md)。
 > **2026-12-20 M11.4 入排**：#948 accepted-design（研判 Q1–Q5 取建议项，五项未经 Maintainer 逐项指定），
 > M11 追加子期 M11.4 五包 #964–#968 / 4–6 pd（期子卡 #963），落 `report` 块解析与装载期校验、Engine 终态回执、
 > 恢复收口回执与文档回写；与同日先行入排的 M11.3（#949）七包合计，M11 扩为 25 包 / 34–56 pd，现有卡与 Milestone 标题不动，
