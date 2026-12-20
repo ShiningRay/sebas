@@ -36,7 +36,7 @@ module Sebas
 
         # resume：仅 waiting_user（§9——补凭据/信息补齐后的显式继续）。
         def resume(recovery_id : String, operator : String) : Result
-          now = ::Time.utc
+          now = @dispatcher.now
           row = require_active(recovery_id, "resume")
           return row unless row.is_a?(::Sebas::Platform::Store::RunRecoveryRow)
           unless row.state == "waiting_user"
@@ -52,7 +52,7 @@ module Sebas
 
         # retry：needs_attention / retry_wait / reconciling → 派发 Attempt。
         def retry(recovery_id : String, operator : String) : Result
-          now = ::Time.utc
+          now = @dispatcher.now
           row = require_active(recovery_id, "retry")
           return row unless row.is_a?(::Sebas::Platform::Store::RunRecoveryRow)
           unless %w[needs_attention retry_wait reconciling].includes?(row.state)

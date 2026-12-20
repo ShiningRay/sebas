@@ -93,6 +93,7 @@ module Sebas
       def self.decide(input : Input) : Decision
         category = input.category
         return Decision.new(Verdict::Fail, nil) if category.nil?
+        return transient_decision(input) if category.transient?
 
         case category
         when .outcome_unknown?
@@ -105,14 +106,18 @@ module Sebas
         when .permanent?
           # §6.3：参数/权限/业务拒绝——保持失败。
           return Decision.new(Verdict::Fail, nil)
-        when .transient?
-          # §6.4：Q7=C——只有 replay: safe 默认得到 retry_later；
-          # 未标注与 effectful fail-closed（未标注从严，design.md §7.3 同口径）。
-          return Decision.new(Verdict::Fail, nil) unless RunRecovery.replayable?(input.replay)
         end
+        Decision.new(Verdict::Fail, nil)
+      end
 
-        # §6.5：transient + safe 的退避受预算约束；耗尽转 needs_attention，
-        # Run 保持 failed（Q5=A）。
+      # §6.4：Q7=C——replay: safe 默认 retry_later；WP5（#833，§11）扩「明确
+      # 声明幂等的写动作」：effectful + 携带稳定键（idempotent）+ 错误可恢复 →
+      # 开放自动重试；未标注与无键 effectful 仍 fail-closed（未标注从严，
+      # design.md §7.3 同口径）。§6.5 预算约束与 deadline 越线同 safe 口径。
+      # （独立方法守 decide 圈复杂度；WP5 注释口径与注释块一并迁移。）
+      private def self.transient_decision(input : Input) : Decision
+        return Decision.new(Verdict::Fail, nil) unless RunRecovery.replayable?(input.replay) ||
+                                                       (input.replay == "effectful" && input.idempotent)
         return Decision.new(Verdict::NeedsAttention, nil) if budget_exhausted?(input)
 
         delay = backoff_seconds(input.attempts, input.jitter, input.retry_after)

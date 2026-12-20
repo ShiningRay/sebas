@@ -7,6 +7,16 @@
 
 ### Added
 
+- **结果对账与幂等写恢复（M10-WP5 #833）**：`Tool` 可选 `reconcile` 能力返回
+  `applied / not_applied / unknown` 三值与脱敏证据——`RecoveryDispatcher` 对
+  `outcome_unknown` 错误先对账再裁决：`applied` 记证据并派发新 Attempt 继续
+  （Attempt 间幂等键逐字稳定，外部服务按稳定键只记一次效应）；`not_applied`
+  仅在原重试条件满足（transient 可恢复）时直接派发重试该动作、不跳过后续；
+  `unknown`/无能力按 Q6 进入 `waiting_user` 不自动重放；对账异常归
+  `needs_attention`。`RecoveryDecision` 扩「明确声明幂等（effectful + 稳定键）+
+  错误可恢复」开放自动重试（无键 effectful 仍 fail-closed，attempt 键与原 Run
+  同源展开逐字稳定）；`reconciling` 态入到期扫描（原子 claim 单执行者），
+  `message.send` 落「声明幂等但无回执查询 → unknown」的诚实参考实现 (#833)
 - **恢复写命令、待办视图与迁移通知（M10-WP4 #832）**：`recoveries.resume / retry /
   skip / cancel` 四写命令（IPC/HTTP 双入口、认证强制、语义单点 RecoveryWriteService
   ——与自动派发共用 claim/审计/互斥：resume 仅 waiting_user 且派发 Attempt 不再弹回、

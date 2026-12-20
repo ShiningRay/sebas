@@ -129,6 +129,7 @@ module Sebas
       flaky.call_count.should eq(1) # 原不重跑；Attempt 恰一次
 
       # 套件收口：Attempt 成功 → 恢复记录终局；终态二次 resume/retry → 404
+      _box.now = RW_T0 + 500.seconds # watch due 之后（resume 的 now=box 时钟）
       dispatcher.dispatch_due.should eq(1)
       store.run_recovery(rid).should be_nil
       writer.retry(rid, "operator-1").status.should eq(404)

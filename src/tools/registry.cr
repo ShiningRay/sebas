@@ -162,6 +162,23 @@ module Sebas
       end
     end
 
+    # 对账三值（M10-WP5 #833，unattended-recovery.md §11）：applied=确定证据
+    # 证明效应已生效；not_applied=确定证据证明未发生；unknown=证据不足（远程
+    # 服务无可靠回执必须落此值）。evidence 脱敏后入恢复账本。
+    record ReconcileVerdict, outcome : Symbol, evidence : String do
+      def applied? : Bool
+        outcome == :applied
+      end
+
+      def not_applied? : Bool
+        outcome == :not_applied
+      end
+
+      def unknown? : Bool
+        outcome == :unknown
+      end
+    end
+
     # 工具运行上下文：会话/账号维度 + 持久层句柄（scope 由构造器保证，Hermes contextvar 教训反面）。
     # ledger（M4.2-WP2）：副作用台账可选挂载——nil 时 effectful 工具执行
     # 只返回结果不入账（非分身调用路径行为不变）。
@@ -220,6 +237,19 @@ module Sebas
       # 免询问」；其余工具维持既有 first-write-wins 语义。
       def reuses_approval_memo? : Bool
         true
+      end
+
+      # 结果对账（M10-WP5 #833，unattended-recovery.md §11）：可选能力——
+      # 工具覆写并在有确定证据时返回 applied/not_applied，无足够证据（含
+      # 远程服务无可靠回执）必须返回 unknown，不得以「调用没报错」推断
+      # applied。默认无能力（nil）→ 恢复路径按 Q6 进入 waiting_user。
+      # evidence 必须脱敏（不含参数正文/凭据），写账本前长度截断。
+      def reconcile_capable? : Bool
+        false
+      end
+
+      def reconcile(args : JSON::Any, ctx : ToolContext) : ReconcileVerdict?
+        nil
       end
     end
 
