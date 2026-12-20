@@ -13,6 +13,13 @@ private def begin_result(seconds : Int32 = 60, interval : Int32 = 5, domain : St
   )
 end
 
+private def vr_attempt(now : Int64 = 1000_i64) : OB::Attempt
+  attempt = OB::Attempt.new("v1", begin_result, now)
+  attempt.start_polling(now)
+  attempt.apply(OB::PollOutcome.new(OB::PollStatus::VerificationRequired), now)
+  attempt
+end
+
 describe Sebas::Platform::Onboarding do
   describe "Attempt 状态迁移" do
     it "begin 后停在 qr_ready，未过期前不轮询" do
@@ -226,6 +233,65 @@ describe Sebas::Platform::Onboarding do
       text.should contain("https://open.feishu.cn/scan/abc")
       text.should contain("未渲染二维码")
       text.should contain("飞书")
+    end
+  end
+
+  describe "二次验证码（M10.2-WP1 #875）" do
+    it "poll 回 VerificationRequired：相位迁移、暂停自动轮询" do
+      attempt = vr_attempt
+      attempt.phase.should eq(OB::Phase::VerificationRequired)
+      attempt.poll_due?(1005_i64).should be_false
+      attempt.needs_refresh?(2000_i64).should be_false
+      attempt.detail.to_s.should contain("二次验证码")
+    end
+
+    it "受理：回 polling 并复位连错计数；再次 verification_required 从零计" do
+      attempt = vr_attempt
+      attempt.apply_verify!(false, 1000_i64, "平台拒绝该验证码")
+      attempt.verify_failures.should eq(1)
+      attempt.apply_verify!(true, 1010_i64)
+      attempt.phase.should eq(OB::Phase::Polling)
+      attempt.verify_failures.should eq(0)
+      attempt.next_poll_at.should eq(1010_i64)
+      attempt.poll_due?(1010_i64).should be_true
+    end
+
+    it "错误验证码复位停留，连错达上限转 failed 且记录文案" do
+      attempt = vr_attempt
+      attempt.apply_verify!(false, 1000_i64, "wrong-1")
+      attempt.apply_verify!(false, 1010_i64, "wrong-2")
+      attempt.phase.should eq(OB::Phase::VerificationRequired)
+      attempt.verify_failures.should eq(2)
+      attempt.apply_verify!(false, 1020_i64, "wrong-3")
+      attempt.phase.should eq(OB::Phase::Failed)
+      attempt.detail.to_s.should contain("上限 3 次")
+    end
+
+    it "限速窗口：提交后窗口内 verify_rate_limited? 为真，过后为假" do
+      attempt = vr_attempt
+      attempt.verify_rate_limited?(1000_i64).should be_false
+      attempt.apply_verify!(false, 1000_i64)
+      attempt.verify_rate_limited?(1004_i64).should be_true
+      attempt.verify_rate_limited?(1005_i64).should be_false
+    end
+
+    it "Session.verify：跨 attempt 提交被 StaleAttempt 拒绝" do
+      session = OB::Session.new
+      a = session.begin_attempt(begin_result, 1000_i64)
+      session.start_polling(a.id, 1000_i64)
+      session.poll(a.id, OB::PollOutcome.new(OB::PollStatus::VerificationRequired), 1000_i64)
+      b = session.begin_attempt(begin_result, 1100_i64) # 新 begin 顶掉旧 attempt
+      expect_raises(OB::StaleAttemptError, /verify 被拒/) do
+        session.verify(a.id, true, 1200_i64)
+      end
+      b.id.should eq(session.current.as(OB::Attempt).id)
+    end
+
+    it "非 verification_required 相位拒绝 apply_verify（状态机守闸）" do
+      attempt = OB::Attempt.new("v2", begin_result, 1000_i64)
+      expect_raises(OB::InvalidTransitionError) do
+        attempt.apply_verify!(true, 1000_i64)
+      end
     end
   end
 end

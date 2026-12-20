@@ -7,6 +7,16 @@
 
 ### Added
 
+- **共享 onboarding 二次验证码与 Landing 账号字段（M10.2-WP1 #875）**：`Provider` 新增可选
+  `verify_capable?` / `verify(code, state)`（缺省不支持，lark/wecom 行为不变），状态机新增
+  `VerificationRequired` 状态——poll 回该状态暂停自动轮询，管理面新增 `onboarding.verify` 命令
+  （HTTP 路由 + 命令表，复用 attempt 单活与鉴权）：4–8 位数字验证码，受理回 polling 续跑；
+  平台判错误码停留复位并计数，attempt 内连错 3 次转 `failed` 且不写凭据，5s 提交限速窗口拒收
+  不计数，并发提交相位预留单次生效；CLI setup 从 stdin 读码（格式不合法就地重读，EOF/不可
+  交互按 failed 收会话）。验证码只在进程内存校验路径流转，不进日志/回执/配置。
+  `LandingRequest.account_fields`：非秘密元数据按渠道白名单（`ACCOUNT_FIELD_KEYS`，lark/wecom
+  空集行为不变）登记后并入账号结构字段，未知键/空值整单拒绝；`Landing.binded_redirect` 幂等
+  判定入口（恰一 duplicate、零/多 ambiguous 不猜测身份不覆盖 vault） (#875)
 - **故障矩阵、端到端验收与 M-gate（M10-WP7 #835）**：恢复域新增跨域故障矩阵与端到端串联
   套件（`recovery_fault_matrix_spec` 七例）——两次 transient 中途重启续跑（谱系恰三不双发）、
   401 `needs_user` 等待用户后凭据更新 resume 从原记录续跑、全 Attempt 审计连续（谱系 id 链

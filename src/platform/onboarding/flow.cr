@@ -42,7 +42,8 @@ module Sebas
                        @interactive : Bool = true,
                        @clock : Proc(Int64) = -> { Time.utc.to_unix },
                        @sleeper : Proc(Time::Span, Nil) = ->(span : Time::Span) { sleep span },
-                       @session : Session = Session.new)
+                       @session : Session = Session.new,
+                       @verify_reader : Proc(String)? = nil)
         end
 
         # 请求取消：下一轮循环起点生效；终态再取消为 no-op。
@@ -82,12 +83,58 @@ module Sebas
             if attempt.poll_due?(now)
               poll_once(attempt, now)
             end
+            if attempt.phase == Phase::VerificationRequired
+              handle_verification(attempt)
+            end
             case attempt.phase
             when Phase::Authorized, Phase::Expired, Phase::Denied,
                  Phase::Cancelled, Phase::Failed
               return finish(attempt)
             end
             wait(attempt)
+          end
+        end
+
+        # 二次验证码（M10.2-WP1 #875，契约 §4）：验证码只在进程内存流转——
+        # 提示语不含码、stdin 读取不回显记录；连错计数与限速由状态机登记。
+        # 无 verify_reader（非交互）或 EOF → 按 failed 收会话，不静默卡住。
+        private def handle_verification(attempt : Attempt) : Nil
+          reader = @verify_reader
+          unless reader
+            attempt.fail!("平台要求二次验证码，但当前终端不可交互输入")
+            return
+          end
+          @print.call("  平台要求二次验证码（4-8 位数字），请输入：")
+          code = read_code(reader)
+          unless code
+            attempt.fail!("验证码输入中断（EOF），未提交平台")
+            return
+          end
+          # 限速窗口：等满间隔再提交（交互场景两次输入天然间隔，测试假时钟
+          # 由 sleeper 推进）——不失败、不消耗连错计数。单次等待：假时钟冻结
+          # 时不打转，CLI 侧窗口为建议性等待（强制限速在 Web 服务面）。
+          if attempt.verify_rate_limited?(@clock.call)
+            remaining = Onboarding::MIN_VERIFY_INTERVAL - (@clock.call - attempt.last_verify_at)
+            @sleeper.call(remaining.seconds) if remaining.positive?
+          end
+          outcome = @provider.verify(code,
+            PollState.new(attempt.domain, @provider.device_code))
+          accepted = outcome.status.waiting? || outcome.status.authorized?
+          @session.verify(attempt.id, accepted, @clock.call,
+            accepted ? "" : "平台拒绝该验证码")
+          @print.call(accepted ? "  验证码已受理，继续轮询。" : "  验证码被平台拒绝，请查收新验证码后重试。")
+        rescue ex
+          @session.current_attempt(attempt.id).try(&.fail!("验证码提交失败：#{ex.message || ex.class.name}"))
+        end
+
+        # 读验证码：格式不合法就地重读（不消耗平台提交与连错计数），EOF
+        # 回 nil。
+        private def read_code(reader : Proc(String)) : String?
+          loop do
+            line = reader.call.strip
+            return if line.empty?
+            return line if line.matches?(/\A\d{4,8}\z/)
+            @print.call("  验证码格式不合法（须为 4-8 位数字），请重新输入：")
           end
         end
 
