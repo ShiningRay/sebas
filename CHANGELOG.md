@@ -7,6 +7,18 @@
 
 ### Added
 
+- **故障矩阵、端到端验收与 M-gate（M10-WP7 #835）**：恢复域新增跨域故障矩阵与端到端串联
+  套件（`recovery_fault_matrix_spec` 七例）——两次 transient 中途重启续跑（谱系恰三不双发）、
+  401 `needs_user` 等待用户后凭据更新 resume 从原记录续跑、全 Attempt 审计连续（谱系 id 链
+  与 `recovery.decision/resolved` 账本锚）、预算耗尽转 `needs_attention` 通知与同因去重串联、
+  needs_attention 用户 retry 同工具面派发、通知/LLM 输入脱敏钉子（载荷键闭集、prompt 不含
+  参数原文）、`deadline_seconds` 跨层传播；DSL 补 `deadline_seconds` 解析与非法值拒绝用例。
+  修复 WP4 缺口：needs_attention 进入迁移此前未触发四类迁移通知中的 `budget_exhausted` /
+  `deadline_risk` 两类（09 §9.2 契约已写、实现漏接 notify_reason）——现按契约在进入迁移
+  触发，同因去重口径不变。回写 07（恢复可观测性账本 kind 闭集）、10（§10.6 恢复与无人值守
+  安全）、15（外部 reconcile 未真机验证、内部会话通知仅留痕两条已知代价）、14（M10 主线
+  七包合并状态）、config 示例（workflows recovery 片段）；新建 `docs/design/review/m10-gate.md`
+  证据勾稽 (#835)
 - **受控重计划与跨层共享 deadline（M10-WP6 #834）**：进入 `waiting_user` 且装配 provider 时，
   `RecoveryDispatcher` 生成结构化「失败解释 + 重计划建议」——输入只含脱敏错误、允许的
   checkpoint 摘要、工具元数据、剩余预算与共享 deadline；模型只产出建议，retry / reconcile
