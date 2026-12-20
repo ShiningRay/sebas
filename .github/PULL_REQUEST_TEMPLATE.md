@@ -27,6 +27,10 @@ Fixes #
 - [ ] Design docs updated when architecture, config shape, or the DSL changed
 - [ ] `CHANGELOG.md` updated for user-visible changes
 
+## Lesson (optional, not a gate)
+
+Does this round have a reusable lesson? If yes, create or append to the same-topic Lesson and link it here; if no, skip. 本轮是否有可复用教训？有则新建或追加 Lesson，无则跳过；本条不参与合并门禁。
+
 ## Verification
 
 <!-- Commands you ran and their outcome; note anything you could not test. -->
