@@ -326,6 +326,19 @@ module Sebas
           ).rows_affected > 0
         end
 
+        # 用户侧 resume（M10-WP4 #832，§9「凭据更新或信息补齐后……显式 resume」）：
+        # waiting_user → retry_wait（due=now，下一次到期扫描即派发）。waiting_user
+        # 无 due 态（wall 落失败时刻）——回 due 集合须清 wall（表级 CHECK）。
+        def resume_run_recovery(id : String, due_at : String) : Bool
+          changed = @db.exec(
+            "UPDATE occurrences SET state = 'retry_wait', due_at = ?, " \
+            "original_wall = NULL, original_tz = NULL, claimed_by = NULL, claim_expires_at = NULL " \
+            "WHERE id = ? AND state = 'waiting_user' AND recovery_payload IS NOT NULL",
+            due_at, id
+          ).rows_affected
+          changed > 0
+        end
+
         # Attempt 谱系读取（投影「最近 Attempt / 次数」）：原 Run + 其 replay
         # 链（run id 形状 `run:<wf>:<event>`、replay 追加 `:replay:<n>`，
         # run_replay_writer.cr 同口径）；kind='run' 排除 fork_child 等他类任务。

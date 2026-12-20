@@ -5,6 +5,7 @@ require "./workflows"
 require "./workflow_writer"
 require "./run_cancel_writer"
 require "./run_replay_writer"
+require "./recovery_writer"
 require "./tools_view"
 require "./skills_view"
 require "./plugins_view"
@@ -63,6 +64,7 @@ module Sebas
           workflows.create workflows.update workflows.delete workflows.enable
           workflows.get
           runs.cancel runs.replay
+          recoveries.resume recoveries.retry recoveries.skip recoveries.cancel
           accounts.list accounts.status accounts.get
           accounts.create accounts.update accounts.delete accounts.enable accounts.disable accounts.rotate-credential
           channels.probe
@@ -92,6 +94,9 @@ module Sebas
         setter run_cancel_writer : ::Sebas::Admin::Service::RunCancelWriter?
         # runs.replay 实现（M9.2-WP4 #711）：网关注入（需要引擎注册表新城 run）。
         setter run_replay_writer : ::Sebas::Admin::Service::RunReplayWriter?
+        # recoveries.resume / retry / skip / cancel 写服务（M10-WP4 #832）：网关注入
+        # （同一恢复服务口径——guarded transition + 账本审计 + 与自动派发互斥）。
+        setter recovery_writer : ::Sebas::Admin::Service::RecoveryWriteService?
         # tools.list 只读视图（M9.3-WP2 #715）：网关注入（需要渠道表/协作面/技能根）。
         setter tools_view : ::Sebas::Admin::Service::ToolsView?
         # skills.list / skills.view 只读视图（M9.3-WP3 #716）：网关注入（技能库根）。
@@ -163,6 +168,10 @@ module Sebas
           when "workflows.enable"           then workflows_write("workflows.enable", params)
           when "runs.cancel"                then runs_cancel(params)
           when "runs.replay"                then runs_replay(params)
+          when "recoveries.resume"          then recoveries_write("resume", params)
+          when "recoveries.retry"           then recoveries_write("retry", params)
+          when "recoveries.skip"            then recoveries_write("skip", params)
+          when "recoveries.cancel"          then recoveries_write("cancel", params)
           when "tools.list"                 then tools_list(params)
           when "skills.list"                then skills_list(params)
           when "skills.view"                then skills_view_read(params)
@@ -461,6 +470,28 @@ module Sebas
           writer.replay(run_id, operator)
         rescue ex : JSON::ParseException
           Result.invalid("runs.replay: invalid params (#{ex.message})")
+        end
+
+        # recoveries.resume / retry / skip / cancel（M10-WP4 #832，§10「全部经
+        # 同一恢复服务、鉴权和 guarded transition」）：recovery_id 必填；operator
+        # 记入账本载荷。语义单点在 RecoveryWriteService（与自动派发共用
+        # claim/审计/互斥），传输层不得直连 SQLite 另造语义。
+        private def recoveries_write(action : String, params : Hash(String, JSON::Any)) : Result
+          writer = @recovery_writer
+          return Result.unavailable("recoveries.#{action} not available: recovery writer 未装配") unless writer
+
+          recovery_id = params["recovery_id"]?.try(&.as_s?)
+          return Result.invalid("recovery_id is required") if recovery_id.nil? || recovery_id.empty?
+
+          operator = params["operator"]?.try(&.as_s?) || "token-authenticated"
+          case action
+          when "resume" then writer.resume(recovery_id, operator)
+          when "retry"  then writer.retry(recovery_id, operator)
+          when "skip"   then writer.skip(recovery_id, operator)
+          else               writer.cancel(recovery_id, operator)
+          end
+        rescue ex : JSON::ParseException
+          Result.invalid("recoveries.#{action}: invalid params (#{ex.message})")
         end
 
         private def workflows_get(params : Hash(String, JSON::Any)) : Result
