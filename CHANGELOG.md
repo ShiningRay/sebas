@@ -7,6 +7,14 @@
 
 ### Added
 
+- **恢复写命令、待办视图与迁移通知（M10-WP4 #832）**：`recoveries.resume / retry /
+  skip / cancel` 四写命令（IPC/HTTP 双入口、认证强制、语义单点 RecoveryWriteService
+  ——与自动派发共用 claim/审计/互斥：resume 仅 waiting_user 且派发 Attempt 不再弹回、
+  retry 适用于 needs_attention/retry_wait/reconciling、skip/cancel 终态不伪报原 Run
+  成功且后续不可自动派发、Attempt 在途一律 409）；`recoveries.list/get` 投影补
+  `next_action` 按状态派生适用操作；恢复通知仅在进入 waiting_user、无法自动对账、
+  预算耗尽、deadline 风险四类迁移触发，同一目标同一原因去重（账本尾条 reason 比对），
+  投递走来源会话出站三元组、失败只影响通知本身不污染目标与 Run (#832)
 - **运行时共享前置：来源账号、热更新启停、reload 回执与 ingress 兜底（M10.2-WP2 #876）**：
   Gateway 三条回复发送路径显式传来源 `account_id`（同渠道双账号回复不串号）；
   `Supervisor` 新增 `start_account`（热新增显式启动，适配器自守卫幂等）与

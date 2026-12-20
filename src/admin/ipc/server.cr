@@ -321,6 +321,10 @@ module Sebas
             io.puts(recoveries_response(frame))
           when "runs.replay"
             io.puts(authenticated_response(io, frame) { service_response(frame) })
+          when "recoveries.resume", "recoveries.retry", "recoveries.skip", "recoveries.cancel"
+            # 恢复写命令（M10-WP4 #832）：认证强制（CWE-306 同口径），语义在
+            # Service::Commands → RecoveryWriteService（同一恢复服务口径）
+            io.puts(authenticated_response(io, frame) { service_response(frame) })
           when "accounts.list", "accounts.get", "channels.probe", "accounts.status"
             io.puts(service_response(frame)) # 读命令：只含渠道/账号/状态，不含秘密
           when "accounts.create", "accounts.update", "accounts.delete",

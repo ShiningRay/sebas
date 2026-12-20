@@ -28,7 +28,7 @@ module RecoveriesViewSpec
     id original_run_id action_id tool status error_code error_category replay
     idempotent checkpoint attempts last_attempt_id last_attempt_status
     next_wake_at deadline_at failed_at created_at claimed_by claim_expires_at
-    attempts_detail
+    next_action attempts_detail
   ]
 end
 
@@ -116,6 +116,22 @@ describe "recoveries 只读投影（M10-WP2）" do
     entry = view.get(id).should_not be_nil
     entry["claimed_by"].raw.should be_nil
     entry["claim_expires_at"].raw.should be_nil
+    store.close
+  end
+
+  it "next_action 按状态派生（M10-WP4 #832，§10 下一动作）" do
+    store = RecoveriesViewSpec.tmp_store("next-action")
+    store.create_run_recovery(RecoveriesViewSpec.payload, "2026-12-19T12:00:30Z")
+    view = ::Sebas::Orchestration::RecoveriesView.new(store)
+    view.list("active")[0].as_h["next_action"].as_s.should eq("skip/cancel") # retry_wait
+
+    id, _ = store.run_recovery_identity("run:wf1:evt1", "a1")
+    store.transition_run_recovery(id, "retry_wait", "skipped")
+    store.create_run_recovery(RecoveriesViewSpec.payload(run_id: "run:wf1:evt2"),
+      "2026-12-19T12:00:30Z")
+    id2, _ = store.run_recovery_identity("run:wf1:evt2", "a1")
+    store.transition_run_recovery(id2, "retry_wait", "needs_attention")
+    view.list("active")[0].as_h["next_action"].as_s.should eq("resume/retry/skip/cancel")
     store.close
   end
 end
