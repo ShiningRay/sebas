@@ -29,7 +29,7 @@
 | 账号（M8.8，#846/#847，形状见下方「账号域」） | `accounts.list / get / status / create / update / delete / enable / disable / rotate-credential` |
 | 渠道回调 | `POST /cb/<channel>/<account_id>/<path>`（验签→落库→入总线，§5.2） |
 | Webhook | `POST /hooks/wake`、`POST /hooks/<name>`（带鉴权，触发 workflow） |
-| 编排 | `workflows.list / get / create / update / delete / enable`；`runs.list / get / replay`（账本回放）；`runs.cancel` |
+| 编排 | `workflows.list / get / run / create / update / delete / enable`；`runs.list / get / replay`（账本回放）；`runs.cancel` |
 | 审批 | `approvals.list / approve / deny`（含 pending 队列、超时策略展示） |
 | 命令面（M8.6，#653） | `commands.list`（HTTP 要求 token——2026-12-16 收紧裁决后不在匿名白名单，IPC 沿用既有读命令口径）：返回注册表 `name/usage/summary/elevated/read_only/channels`，与聊天内 `/help` 同源，供 TUI 补全与渠道注册消费；只读元数据，不含会话内容 |
 | 能力面（M9.3，#697） | `tools.list {agent?}`、`skills.list`、`skills.view {name}`（三条 HTTP 均要求 token——2026-12-16 收紧后仅 `sessions.list` 匿名；形状见 [capability-admin-view.md](../proposals/capability-admin-view.md) §3.2–§3.4）：`tools.list` 报 turn 期真值生效面与 allow 归一化、每工具 `source/side_effect/risk/included/excluded_by?`；`skills.list` 只读技能库（`usage{count,last_activity}`、`stale`、`usage_available`），`skills.view` 直读正文——两者都不写 usage、不过审批门、不受 `tools.allow` 裁剪 |
@@ -185,19 +185,27 @@
 - HTTP：`Admin::HTTP::Server` 持有**同一个** `Commands` 实例（gateway 装配时注入），
   匿名白名单（`Commands::ANONYMOUS_READ`，仅 `sessions.list`）在 token 闸之前分流，其余读写命令一律在闸后；
   `Commands.auth_required?` 是唯一认证口径（2026-12-16 收紧裁决，随 #853 落地）。
-- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 注册表 2026-12-19 口径共 57 条）：`agents.list/create/update`、
+- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 注册表 2026-12-20 口径共 63 条）：`agents.list/create/update`、
   `sessions.list/read`、`approvals.pending/approve/deny`、`tui.input`、`tui.submissions.get`、
   `sessions.ensure`、`fork`、`join`、`llm.metrics.snapshot`、`workflows.list`、
-  `workflows.get`、`workflows.create/update/delete/enable`、`runs.cancel`、`runs.replay`、`tools.list`、
-  `skills.list`、`skills.view`（以上 24 条为首批），其后并入 `providers.list/get/create/update/delete/rotate-key`、
+  `workflows.get`、`workflows.create/update/delete/enable`、`workflows.run`、`runs.cancel`、`runs.replay`、`tools.list`、
+  `skills.list`、`skills.view`（以上 24 条为首批；`workflows.run` 为 2026-12-20
+  手动立即运行补入），其后并入 `providers.list/get/create/update/delete/rotate-key`、
   `models.list/refresh/add/remove/enable`、`plugins.list/get/validate/install/enable/disable/activate/rollback/uninstall`、
   `accounts.list/status/get/create/update/delete/enable/disable/rotate-credential`、`channels.probe`、
-  `onboarding.begin/poll/cancel`（33 条）。HTTP 方法：读 `GET`、写 `POST`；
+  `onboarding.begin/poll/cancel`（34 条；另有 `recoveries.resume/retry/skip/cancel`
+  四条见下节）。HTTP 方法：读 `GET`、写 `POST`；
   参数来自查询串或 JSON body，`after_cursor` 只在能解析为整数时转整数。
 - `runs.list` 支持 `state ∈ unfinished|terminal|all`（缺省 `unfinished`，非法值
   HTTP 400 / IPC `error`）；`terminal`/`all` 的条目带 `status` 与 `updated_at`，按后者倒序。
   `runs.replay` 只接已终态 run：`outcome_unknown`、`interrupted`、workflow 未注册、
   effectful 动作缺 `idempotency_key` 均前置拒绝（412/409），通过后按 `:replay:<n>` 递增生成新 run。
+- `workflows.run`（手动立即运行，2026-12-20）：`id` 必填，经引擎注册表 `Engine#start`
+  立即启动一次 run，`ctx_session` 按 `workflow.agent` 派生（与 cron/bus 触发同点）。
+  `event_id` 缺省一次性 `manual:<id>:<hex>`（一次调用一次新 run）；显式传时经
+  intent 幂等去重，重复调用不重跑（回执 `status=exists`）。未注册两态分流：
+  目录无 `<id>.yaml` 404，文件在但未装载 409（原因与 `workflows.list` 的
+  `directory.skipped` 同词表）。成功启动记账本 `run.manual_started`（operator 审计）。
 - 恢复写命令（M10-WP4 #832，unattended-recovery.md §10）：`recoveries.resume / retry / skip / cancel`
   四条（写 POST、认证强制）。语义单点在 RecoveryWriteService（与自动派发共用 claim/审计/互斥，
   展示层不直连 SQLite）：`resume` 仅 `waiting_user`（补凭据/信息后显式继续，派发 Attempt 不再弹回）；
