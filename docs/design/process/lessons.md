@@ -52,14 +52,12 @@ lesson（新建，kind:manual + lesson 标签）
 
 - **案例与证据**：[#379 初始案例](https://github.com/ShiningRay/sebas/issues/379)
   （症状/影响/根因/复现命令）+ [反例复核](https://github.com/ShiningRay/sebas/issues/379#issuecomment-7289785418)
-  + 修复轮回归证据（#374 整改轮的
-  `capture_spec` / `cron_wake_regression_spec` 数字日期用例）；
+  + 修复轮回归证据（#374 整改轮的 `capture_spec` 数字日期用例）；
 - **操作规则**：普通字符串字面量里的 `\d`、`\s` 等未知转义会折叠为 `d`、`s`，
   与正则插值无关；字符类数字段用 `0-9`，或把字符串源码写成 `\\d`。
   改动后打印 `.source` 断言模式形状再跑用例；
-- **验证（机器检查）**：`spec/orchestration/capture_spec.cr` 与
-  `spec/orchestration/cron_wake_regression_spec.cr` 的数字日期与非法日期
-  用例已随 #374/#381 落 main——违反即在 CI 必检被拒；
+- **验证（机器检查）**：`spec/orchestration/capture_spec.cr` 的数字日期与
+  非法日期用例已随 #374/#381 落 main——违反即在 CI 必检被拒；
 - **落点**：机器检查已承载（上述 spec），本节是 process 文档落点的**索引
   与示例**，不复制规则正文之外的裁决。
 
