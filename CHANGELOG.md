@@ -7,6 +7,16 @@
 
 ### Added
 
+- **受控重计划与跨层共享 deadline（M10-WP6 #834）**：进入 `waiting_user` 且装配 provider 时，
+  `RecoveryDispatcher` 生成结构化「失败解释 + 重计划建议」——输入只含脱敏错误、允许的
+  checkpoint 摘要、工具元数据、剩余预算与共享 deadline；模型只产出建议，retry / reconcile
+  与预算裁决权仍归 §6 纯函数。建议经确定性三值闸 `Replan.gate`：仅含既有安全动作
+  `auto_ok`、新增动作或既有动作改 effectful 语义 `needs_confirmation`（不得静默应用）、
+  建议重试已判 `outcome_unknown` 副作用 `rejected`；工具白名单、审批、hardline、执行身份
+  和幂等键不可由模型修改（`FORBIDDEN_KEYS` 解析层剥除）；建议与闸结论落账本
+  `recovery.replan`，provider 生成失败只降级不阻塞恢复派发。workflow 可声明
+  `recovery.deadline_seconds` 作为跨层共享最终 deadline（Provider / Action / Intent 各层
+  预算共同服从，到期不再安排新等待或新 Attempt），恢复 payload 携带 `deadline_at` (#834)
 - **结果对账与幂等写恢复（M10-WP5 #833）**：`Tool` 可选 `reconcile` 能力返回
   `applied / not_applied / unknown` 三值与脱敏证据——`RecoveryDispatcher` 对
   `outcome_unknown` 错误先对账再裁决：`applied` 记证据并派发新 Attempt 继续
