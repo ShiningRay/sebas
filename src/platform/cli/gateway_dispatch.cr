@@ -120,6 +120,13 @@ module Sebas
           end
           agent_name = Routing::Table.resolve(@rules, event.channel_type, event.account_id, event.peer)
           unless agent_name
+            # owner-only 渠道闸（M10.2-WP2 #876，契约 §5.4/§6.4）：无 Binding
+            # 的 weixin / qqbot 外部消息只能审计丢弃——不进前台接待 fallback，
+            # 不借匿名会话绕过 owner-only（扫码 allowlist 未配好时前台放水）。
+            if ::Sebas::Agents::Reception.no_fallback_channel?(event.channel_type)
+              Log.warn { "audit: owner-only channel inbound dropped without binding (channel=#{event.channel_type} account=#{event.account_id} peer=#{event.peer} event=#{event.event_id})" }
+              return
+            end
             # 前台接待（M4.3-WP3 §1.1）：配置了前台 agent 时，无 binding 消息
             # 改投前台（匿名/临时会话包装，Session 藏而不删）；原 fail-closed
             # 审计保留——无前台配置时行为与 M0 一致（丢弃 + 审计）。
@@ -219,11 +226,13 @@ module Sebas
         # Telegram 装配（spawn_adapters 与 apply_config 热换共用）：adapter 注册 +
         # 监督体登记。适配器持有 store（轮询状态持久化）；api_base_url 反代由
         # TelegramAccount 携带（缺省官方 api.telegram.org）。
-        private def register_telegram_adapter(account : Config::TelegramAccount) : Nil
+        private def register_telegram_adapter(account : Config::TelegramAccount, start : Bool = false) : Nil
           adapter = Channels::Telegram::TelegramChannelAdapter.new(account, @bus, @store)
           @store.ensure_telegram_account(account.id)
           @channels.register(adapter)
-          @supervisor.register(adapter)
+          # start（M10.2-WP2 #876，契约 §7）：热新增显式启动；boot 路径由
+          # start_all 统一启动，适配器 start 自守卫（@running.swap）幂等
+          @supervisor.register(adapter) == :parked || (start && @supervisor.start_account(adapter))
         end
 
         # 协作 messenger 装配（#185 WP1）：max_hops 取自 gateway.collaboration。

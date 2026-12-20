@@ -93,7 +93,7 @@ end
 
 private def os_service(env : OSEnv, provider : ONB::Provider,
                        prober : ONB::Prober? = FakeOnboardProber.new(ONB::ProbeResult.ok),
-                       reload : ReloadRecorder? = nil, clock : Proc(Int64)? = nil) : OSV
+                       reload : (ReloadRecorder | ReloadRejector)? = nil, clock : Proc(Int64)? = nil) : OSV
   vault = OPK::EncryptedFileVault.open(env.data_dir / "secrets.vault", nil)
   OSV.new(env.config_path, env.data_dir, vault,
     reload ? ->(text : String) { reload.call(text) } : nil,
@@ -267,5 +267,58 @@ describe OSV do
     waiting = begin_ok(service)["attempt_id"].as_s
     os_payload(service.cancel(os_params({"attempt_id" => waiting})))["status"].as_s.should eq("cancelled")
     service.poll(os_params({"attempt_id" => waiting})).ok?.should be_false
+  end
+end
+
+# reload 拒绝记录器（#876 ReloadFailed）：返回 accepted=false + 错误摘要。
+private class ReloadRejector
+  getter calls = [] of String
+
+  def call(text : String) : ::Sebas::Platform::Config::ReloadResult
+    @calls << text
+    ::Sebas::Platform::Config::ReloadResult.new(accepted: false,
+      errors: ["config apply failed: account pump broke"], restart_required: [] of String,
+      degraded: [] of String)
+  end
+end
+
+describe OSV do
+  it "reload 被拒 → 回执 reload=failed 且保留错误摘要，不被 ok? 吞掉（#876 ReloadFailed）" do
+    env = os_env("reload-reject")
+    reload = ReloadRejector.new
+    provider = ScriptedOnboardProvider.new([ONB::PollOutcome.new(ONB::PollStatus::Authorized)])
+    service = os_service(env, provider, reload: reload)
+    attempt = begin_ok(service, "lark", "team-rr")["attempt_id"].as_s
+    payload = os_payload(service.poll(os_params({"attempt_id" => attempt})))
+    payload["ok"].as_bool.should be_true # 落地（写盘）成功
+    # 回执三态：配置已写盘 ≠ 运行态已生效——reload=failed 且错误摘要保留
+    payload["reload"].as_s.should eq("failed")
+    payload["reload_errors"].as_a.map(&.as_s).should contain("config apply failed: account pump broke")
+  end
+
+  it "reload 抛异常 → 归一 failed ReloadResult，错误摘要随回执透出（#876）" do
+    env = os_env("reload-raise")
+    provider = ScriptedOnboardProvider.new([ONB::PollOutcome.new(ONB::PollStatus::Authorized)])
+    vault = OPK::EncryptedFileVault.open(env.data_dir / "secrets.vault", nil)
+    raising = ->(_text : String) { raise "channel registry explode" }
+    service = OSV.new(env.config_path, env.data_dir, vault, raising,
+      FakeOnboardProber.new(ONB::ProbeResult.ok),
+      ->(_c : String) { provider.as(ONB::Provider?) },
+      nil, -> { "attempt-#{Random::Secure.hex(4)}" })
+    attempt = begin_ok(service, "lark", "team-rx")["attempt_id"].as_s
+    payload = os_payload(service.poll(os_params({"attempt_id" => attempt})))
+    payload["reload"].as_s.should eq("failed")
+    payload["reload_errors"].as_a.map(&.as_s).join.should contain("channel registry explode")
+  end
+
+  it "reload 通过 → 回执 reload=applied（#876 区分两态的对照面）" do
+    env = os_env("reload-ok")
+    reload = ReloadRecorder.new
+    provider = ScriptedOnboardProvider.new([ONB::PollOutcome.new(ONB::PollStatus::Authorized)])
+    service = os_service(env, provider, reload: reload)
+    attempt = begin_ok(service, "lark", "team-ro")["attempt_id"].as_s
+    payload = os_payload(service.poll(os_params({"attempt_id" => attempt})))
+    payload["reload"].as_s.should eq("applied")
+    payload["reload_errors"].as_a.should be_empty
   end
 end

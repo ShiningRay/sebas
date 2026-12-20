@@ -7,6 +7,15 @@
 
 ### Added
 
+- **运行时共享前置：来源账号、热更新启停、reload 回执与 ingress 兜底（M10.2-WP2 #876）**：
+  Gateway 三条回复发送路径显式传来源 `account_id`（同渠道双账号回复不串号）；
+  `Supervisor` 新增 `start_account`（热新增显式启动，适配器自守卫幂等）与
+  `replace_account`（世代隔离热换：stop 锚定旧实例对象 → 注册新 → 启动新，
+  迟到的旧代 stop 通知不作用于新实例）；email 热新增与 telegram/messenger
+  热换新增分支补齐启动调用；onboarding 落地回执新增 `reload` 三态（applied/
+  failed/skipped）与 `reload_errors`——配置已写盘但热更新未接受时错误摘要
+  随回执透出，`ok` 不再被当作账号已上线；无 Binding 的 `weixin` / `qqbot`
+  消息审计丢弃、不进前台接待 fallback（owner-only 渠道闸），既有渠道行为不变 (#876)
 - **安全动作自动恢复与 Attempt 接线（M10-WP3 #831）**：`RecoveryDispatcher` 把
   WP2 裁决纯函数接成自动恢复闭环——Engine 失败路径在 memo/fail/ledger/task.end
   全部落定后按 §8 顺序建/刷新恢复记录（transient+safe→retry_wait 带退避 due、

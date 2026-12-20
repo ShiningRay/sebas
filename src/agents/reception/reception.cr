@@ -20,6 +20,16 @@ module Sebas
       # 公开数据范围的接待检索工具留后续卡。
       READ_ONLY_TOOLS = %w[session.read]
 
+      # owner-only 渠道（M10.2-WP2 #876，契约 §5.4/§6.4）：无 Binding 的
+      # weixin / qqbot 外部消息只能审计丢弃——扫码返回的 allowlist 未配好时
+      # 借前台接待绕过 owner-only 是放水面；这两类渠道永不进 front desk
+      # fallback（既有渠道行为不变）。
+      NO_FALLBACK_CHANNELS = %w[weixin qqbot]
+
+      def self.no_fallback_channel?(channel_type : String) : Bool
+        NO_FALLBACK_CHANNELS.includes?(channel_type)
+      end
+
       # 无 binding 消息的前台会话键：匿名/临时包装（peer 保留原始发件人
       # 便于转介）；结构与其余五段键一致（M4.4 sessions 表可按前缀识别）。
       def self.session_key_for(channel_type : String, account_id : String, peer : String) : String

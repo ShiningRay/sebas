@@ -307,7 +307,7 @@ module Sebas
           reply = agent_turn(agent_name, agent, session_key, task_id: task.id, event_id: message.event_id)
           stopped = reply == ::Sebas::Agents::AgentRuntime::STOPPED_TEXT
 
-          send_args = JSON.parse({channel: message.channel_type, peer: message.peer, content: reply}.to_json)
+          send_args = JSON.parse({channel: message.channel_type, account: message.account_id, peer: message.peer, content: reply}.to_json) # 回复显式带来源账号（M10.2-WP2 #876）：缺 account 会取同渠道首个 adapter 串号
           send_result = @executor.run("message.send", send_args,
             Tools::ToolContext.new(session_key, message.account_id, message.event_id, @store))
 

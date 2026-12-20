@@ -69,7 +69,7 @@ module Sebas
             end
             next if existing && slack_same?(existing, account)
             detach_channel_account("slack", account.id) if existing
-            register_slack_adapter(account)
+            register_slack_adapter(account, start: true)
           end
         end
 
@@ -93,7 +93,7 @@ module Sebas
             end
             next if existing && wecom_same?(existing, account)
             detach_channel_account("wecom", account.id) if existing
-            register_wecom_adapter(account)
+            register_wecom_adapter(account, start: true)
           end
         end
 
@@ -112,7 +112,7 @@ module Sebas
             end
             next if existing && lark_same?(existing, account)
             detach_channel_account("lark", account.id) if existing
-            register_lark_adapter(account)
+            register_lark_adapter(account, start: true)
           end
         end
 
@@ -129,9 +129,9 @@ module Sebas
             old_account.credentials == new_account.credentials
         end
 
-        private def register_wecom_adapter(account : Config::WecomAccount) : Nil
+        private def register_wecom_adapter(account : Config::WecomAccount, start : Bool = false) : Nil
           if account.mode == "aibot-longconn"
-            attach_channel_adapter(Channels::Wecom::AibotLongconnAdapter.new(account, @bus, @store))
+            attach_channel_adapter(Channels::Wecom::AibotLongconnAdapter.new(account, @bus, @store), start)
             return
           end
           unless account.mode == "app-callback"
@@ -161,17 +161,17 @@ module Sebas
 
         # 飞书两形态（M8.1-WP4 #234）：ws-longconn 主路 + webhook 备选；出站共用
         # `LarkOutbound`（tenant token + `(account, chat)` 5/s + 230020 退避）。
-        private def register_lark_adapter(account : Config::LarkAccount) : Nil
+        private def register_lark_adapter(account : Config::LarkAccount, start : Bool = false) : Nil
           domain = Channels::Lark::WsEndpoint.domain_for(account.platform)
           outbound = build_lark_outbound(account, domain)
           case account.receive
           when "ws-longconn"
             adapter = Channels::Lark::LarkWsAdapter.new(account, @bus, @store, outbound: outbound)
-            attach_channel_adapter(adapter)
+            attach_channel_adapter(adapter, start)
           when "webhook"
             callback = Channels::Lark::LarkCallbackAdapter.new(account, @bus, @store)
             callback.with_outbound(outbound) if outbound
-            attach_channel_adapter(callback)
+            attach_channel_adapter(callback, start)
           else
             reject_channel_form("lark", account.id, account.receive,
               "飞书适配器支持 receive: ws-longconn | webhook；receive: #{account.receive} " \
@@ -183,7 +183,7 @@ module Sebas
 
         # Slack（M8.1-WP5 #141）：Socket Mode 主路；双 token 由 credentials 提供，
         # 缺任一键则在装配期 fail-loud（记显式失败，不静默跳过）。
-        private def register_slack_adapter(account : Config::SlackAccount) : Nil
+        private def register_slack_adapter(account : Config::SlackAccount, start : Bool = false) : Nil
           missing = ["app_token", "bot_token"].reject { |key| account.credentials[key]?.try(&.strip.empty?) == false }
           unless missing.empty?
             reject_channel_form("slack", account.id, "socket-mode",
@@ -192,7 +192,7 @@ module Sebas
           end
           adapter = Channels::Slack::SlackChannelAdapter.new(account, @bus, @store,
             api_base: account.api_base_url.try(&.strip.rstrip('/')) || "https://slack.com/api")
-          attach_channel_adapter(adapter)
+          attach_channel_adapter(adapter, start)
         rescue error : ::Exception
           reject_channel_form("slack", account.id, "socket-mode", "装配失败：#{error.message}")
         end
@@ -210,13 +210,17 @@ module Sebas
 
         # Registry（回调路由按 `/cb/<channel>/<account>` 查表）+ 监督体（fiber 与
         # 健康上报）。parked 是重复凭据的正常归宿，只降级告警不抛。
-        private def attach_channel_adapter(adapter : Channels::ChannelAdapter) : Nil
+        # start（M10.2-WP2 #876，契约 §7）：热新增/轮换路径显式启动新实例
+        # （Supervisor#register 不自动 start）；boot 路径保持 register-only，
+        # 由 start_all 统一启动——适配器 start 自守卫，两路叠加幂等无害。
+        private def attach_channel_adapter(adapter : Channels::ChannelAdapter, start : Bool = false) : Nil
           @channels.register(adapter)
           forget_unsupported(adapter.channel_type, adapter.account_id)
           if @supervisor.register(adapter) == :parked
             Log.warn { "channel account parked (duplicate credentials): #{adapter.channel_type}/#{adapter.account_id}" }
           else
             Log.info { "channel account bound: #{adapter.channel_type}/#{adapter.account_id}" }
+            @supervisor.start_account(adapter) if start
           end
         end
 

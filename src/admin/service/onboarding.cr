@@ -49,7 +49,11 @@ module Sebas
           restart_required : Array(String),
           degraded : Array(String),
           # 环境性失败（如 setup 锁占用）可原会话重试；落地真失败则收会话
-          retryable : Bool = false
+          retryable : Bool = false,
+          # 落地后热生效结果（M10.2-WP2 #876，契约 §7「ReloadFailed」）：nil =
+          # 未触发（落地失败/无 reload 钩子）；accepted=false = 配置已写盘但
+          # 运行态未生效——错误摘要保留，不被 Receipt#ok? 吞掉
+          reload : ::Sebas::Platform::Config::ReloadResult? = nil
 
         @sessions = {} of String => Session
         @mutex = Mutex.new
@@ -245,15 +249,18 @@ module Sebas
             reloaded = reload_after_landing(receipt)
             LandOutcome.new(receipt,
               reloaded ? reloaded.restart_required : [] of String,
-              reloaded ? reloaded.degraded : [] of String)
+              reloaded ? reloaded.degraded : [] of String,
+              reload: reloaded)
           ensure
             lock.release(prune: true)
           end
         end
 
         # 落地成功（Accepted/Unverified/Duplicate）后热生效；失败态配置未变，
-        # 不触发 reload。reload 报错只记日志不吞回执（配置文件已是合法候选，
-        # 下次文件触发热更仍会装载）。
+        # 不触发 reload。reload 结果整体保留（M10.2-WP2 #876 ReloadFailed）：
+        # accepted=false（配置被拒/适配器装配失败）连同 errors 回传调用方，
+        # 区分「配置已保存」与「运行态已生效」；reload 本身抛异常也归一为
+        # failed ReloadResult，不再只留日志。
         private def reload_after_landing(receipt : ::Sebas::Platform::Onboarding::Receipt) : ::Sebas::Platform::Config::ReloadResult?
           return unless receipt.ok?
           reload = @reload
@@ -262,12 +269,24 @@ module Sebas
             reload.call(File.read(@config_path))
           rescue ex
             Log.error { "onboarding post-landing reload failed: #{ex.message}" }
-            nil
+            ::Sebas::Platform::Config::ReloadResult.new(
+              false, ["reload failed: #{ex.message}"], [] of String, [] of String)
           end
         end
 
         private def land_result(session : Session, outcome : LandOutcome) : Result
           receipt = outcome.receipt
+          # reload 三态（M10.2-WP2 #876）：applied=运行态已生效；failed=配置已
+          # 写盘但热更新未接受（含适配器装配失败），错误摘要随回执透出；
+          # skipped=落地失败或无 reload 钩子（此时不得宣称账号已上线）。
+          reload_status, reload_errors =
+            if (reloaded = outcome.reload).nil?
+              {"skipped", [] of String}
+            elsif reloaded.accepted
+              {"applied", [] of String}
+            else
+              {"failed", reloaded.errors}
+            end
           Result.ok({
             "status"           => jstr(receipt.status.to_s.downcase),
             "attempt_id"       => jstr(session.id),
@@ -278,6 +297,8 @@ module Sebas
             "notes"            => JSON::Any.new(receipt.notes.map { |note| JSON::Any.new(note) }),
             "restart_required" => JSON::Any.new(outcome.restart_required.map { |item| JSON::Any.new(item) }),
             "degraded"         => JSON::Any.new(outcome.degraded.map { |item| JSON::Any.new(item) }),
+            "reload"           => jstr(reload_status),
+            "reload_errors"    => JSON::Any.new(reload_errors.map { |item| JSON::Any.new(item) }),
             "retryable"        => jbool(outcome.retryable),
           })
         end
