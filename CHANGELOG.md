@@ -41,6 +41,15 @@
   模型侧 `session.search` 限当前会话、管理面 `sessions.search`、`memory.search` 命中不到会话行；研判 Q1–Q4 取勾选项）与
   `docs/design/plan/wbs/m11-transcript-full-text-search.md`（六包 9.5–15 pd，期子卡 #970、工作包 #971–#976）；
   M11 扩为 31 包 / 43.5–71 pd，总量 445–706.5 pd / 264 包 (#978)
+- **compaction 触发补全提案定稿并排入 M11.6（#951）**：新增 `docs/design/proposals/compaction-token-trigger.md`
+  （accepted：活跃会话在每个 turn 边界按 token 阈值自动封口、触发消息进新段、启发式兜底并以首轮 provider usage 校准、
+  `compaction.token` 配置链按模型与 agent 可配、默认开启且默认窗口 32000；研判 Q1–Q4 取勾选项）与
+  `docs/design/plan/wbs/m11-compaction-token-trigger.md`（五包 7–11.5 pd，期子卡 #979、工作包 #980–#984）；
+  M11 扩为 36 包 / 50.5–82.5 pd，总量 452–718 pd / 269 包 (#978)
+- **控制台 /fork 斜杠指令提案定稿并排入 M10.6（#946）**：`docs/design/proposals/console-fork-command.md` 转 accepted
+  （对话层命令新注册 `/fork`：全渠道加 elevated 白名单准入、父会话固定当前会话、直发豁免审批、spawn 异步执行与 fork_id 前移；
+  研判 Q1–Q6 取勾选项）与新增 `docs/design/plan/wbs/m10-console-fork-command.md`（四包 4–6 pd，期子卡 #986、工作包 #987–#990）；
+  `chat-slash-commands.md` 的「明确不做 /fork」一条随之修订；M10 扩为 37 包 / 65.5–100.5 pd，总量 456–724 pd / 273 包 (#978)
 - **`agents.create` 免模板从零建档与 `avatar` 写入开放**：`template` 可空（2026-12-19 Maintainer 裁决，
   改写 #162 模板语义）——空 = 从零建档（默认 SOUL.md 与 registry 首建同源，`persona_patch` 照旧追加，
   `model` 缺省按「模板 → main」继承），非空 = 克隆该 agent 目录；此前缺 `template` 一律拒绝
