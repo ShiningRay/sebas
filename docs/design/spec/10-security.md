@@ -77,3 +77,23 @@
   （peer=创建者，飞书为 `open_id`）；企微现版不解析创建者标识 → 一律不写绑定并回执提示
   「不会放行任何发送者」，不降级为全开放（`landing.cr`，实测两路）。运行期由路由双键解析兜底：
   入站 peer 不匹配 binding 即丢弃并记审计（§10.1 首行；群聊 `chatid` 不等于创建者 `open_id`，天然不匹配）。
+
+### 10.6 恢复与无人值守安全（M10，#829–#835）
+
+- **缺省行为不变**：未标注 `replay` 的动作、未分类错误与未启用恢复的 workflow 保持原行为；
+  Q7 安全集合（`replay: safe` + 结构化 transient）是唯一默认变化面——恢复自动重放永不触碰
+  未标注或 effectful 无稳定键的动作（派发前置复核 fail-closed 转 `needs_attention`）。
+- **写路径复用既有互斥**：自动恢复、手工 `runs.replay` 与四个 `recoveries.*` 写命令共用同一
+  原子 claim/租约与账本审计——同一恢复记录至多一个执行者，在途一律 409；用户终态（skipped/
+  superseded）后不再自动派发。
+- **鉴权闭集**：全部 `recoveries.*` 写命令（IPC/HTTP 双入口）强制 token 认证（CWE-306 口径，
+  认证闭集有自动化证据）；匿名白名单不含任何恢复写命令（§9.1 收紧口径不变）。
+- **脱敏三面同构**（通知、投影、LLM 输入）：通知只携带闭集原因词（载荷键 reason/recovery_id/
+  message）；`recoveries.list/get` 投影键 ⊆ 脱敏白名单（run 参数正文含 password 不外泄）；
+  重计划 prompt 只含错误码、checkpoint 摘要与工具元数据（id/replay），不含动作参数原文。
+  三面均有断言证据钉住（fault matrix §14 钉子用例）。
+- **模型无裁决权**：LLM 建议经确定性三值闸（§7.6 受控重计划），FORBIDDEN_KEYS（工具白名单/
+  审批/hardline/执行身份/幂等键）解析层剥除；建议重试已判 `outcome_unknown` 副作用被拒——
+  重复副作用的裁决权始终归确定性纯函数（§6）。
+- **真机边界（诚实口径）**：本地假服务与脚本化 provider 只证明协议与恢复逻辑，不替代外部
+  服务真机声明——未实测的外部 reconcile 路径显式列入 m10-gate 未验证项与 release notes。

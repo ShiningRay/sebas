@@ -207,5 +207,36 @@ module Sebas
           "id: w\ntrigger: {type: webhook, source: s}\nrecovery: {enabled: \"yes\"}\nactions: []\n")
       end
     end
+
+    it "parses deadline_seconds and rejects non-positive values（M10-WP6 #834）" do
+      wf = ::Sebas::Orchestration::DSL::Parser.parse_workflow(<<-YAML
+        id: rec-deadline
+        trigger:
+          type: webhook
+          source: hooks/rec-dl
+        recovery:
+          deadline_seconds: 7200
+        actions:
+          - id: a
+            tool: memory.save
+            args: { content: "x" }
+        YAML
+      )
+      policy = wf.recovery.should_not be_nil
+      policy.deadline_seconds.should eq(7200)
+
+      expect_raises(::Sebas::Orchestration::DSL::DSLError, /deadline_seconds/) do
+        ::Sebas::Orchestration::DSL::Parser.parse_workflow(
+          "id: w\ntrigger: {type: webhook, source: s}\nrecovery: {deadline_seconds: 0}\nactions: []\n")
+      end
+      expect_raises(::Sebas::Orchestration::DSL::DSLError, /deadline_seconds/) do
+        ::Sebas::Orchestration::DSL::Parser.parse_workflow(
+          "id: w\ntrigger: {type: webhook, source: s}\nrecovery: {deadline_seconds: -5}\nactions: []\n")
+      end
+      expect_raises(::Sebas::Orchestration::DSL::DSLError, /deadline_seconds/) do
+        ::Sebas::Orchestration::DSL::Parser.parse_workflow(
+          "id: w\ntrigger: {type: webhook, source: s}\nrecovery: {deadline_seconds: \"soon\"}\nactions: []\n")
+      end
+    end
   end
 end
