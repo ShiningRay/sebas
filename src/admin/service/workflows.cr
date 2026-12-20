@@ -1,4 +1,5 @@
 require "json"
+require "digest/sha256"
 require "./result"
 require "../../orchestration/workflow_directory"
 
@@ -16,6 +17,26 @@ module Sebas
         # `registered_ids` 为当前引擎里真正注册的 workflow id（网关注入）；
         # 未注入时按「本次扫描判定为 Loaded 的集合」返回，便于无引擎场景
         # （HTTP 只读、测试）仍得到自洽视图。
+        # `workflows.get`（编辑回填用读命令）：按 `<id>.yaml` 约定读源文全文，
+        # revision 与 list/update 同一口径（文件内容 sha256）。文件不存在 404；
+        # 只读磁盘，不碰引擎注册表——未装载的手写文件也能取到源文。
+        def get(data_dir : Path, id : String) : Result
+          return Result.invalid("id is required") if id.strip.empty?
+          path = data_dir / "workflows" / "#{id}.yaml"
+          return Result.failure("workflow not found: #{id}", 404) unless File.exists?(path)
+          source = begin
+            File.read(path)
+          rescue ex : IO::Error
+            # 目录冒充 .yaml 等不可读形态：与 list 的 unreadable 判定同源
+            return Result.failure("workflow unreadable: #{id} (#{ex.message})", 500)
+          end
+          Result.ok({
+            "id"       => JSON::Any.new(id),
+            "source"   => JSON::Any.new(source),
+            "revision" => JSON::Any.new(Digest::SHA256.hexdigest(source)),
+          })
+        end
+
         def list(data_dir : Path, agent_ids : Enumerable(String), registered_ids : Array(String)? = nil) : Result
           entries = ::Sebas::Orchestration::WorkflowDirectory.scan(data_dir / "workflows", agent_ids)
           loaded = entries.select(&.status.loaded?)

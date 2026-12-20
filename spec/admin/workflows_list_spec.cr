@@ -147,6 +147,39 @@ module Sebas
       payload["directory"]["loaded"].as_a.map(&.as_s).sort!.should eq(["dup-flow", "ok-flow"])
     end
 
+    it "workflows.get 返回源文全文与内容 sha256 revision（编辑回填读命令）" do
+      raw = File.read(fixture.dir / "ok.yaml")
+      result = ::Sebas::Admin::Service::Workflows.get(fixture.root, "ok-flow")
+      result.ok?.should be_true
+      payload = result.payload.as(Hash(String, JSON::Any))
+      payload["id"].as_s.should eq("ok-flow")
+      payload["source"].as_s.should eq(raw)
+      payload["revision"].as_s.should eq(Digest::SHA256.hexdigest(raw))
+    end
+
+    it "workflows.get 边界：缺 id 400、未知 id 404、不可读文件 500、白名单要 token" do
+      missing = ::Sebas::Admin::Service::Workflows.get(fixture.root, "")
+      missing.ok?.should be_false
+      missing.status.should eq(400)
+
+      unknown = ::Sebas::Admin::Service::Workflows.get(fixture.root, "no-such-flow")
+      unknown.ok?.should be_false
+      unknown.status.should eq(404)
+      err = unknown.error
+      err.should_not be_nil
+      err.as(String).should contain("workflow not found")
+
+      unreadable = ::Sebas::Admin::Service::Workflows.get(fixture.root, "dir")
+      unreadable.ok?.should be_false
+      unreadable.status.should eq(500)
+
+      ::Sebas::Admin::Service::Commands.known?("workflows.get").should be_true
+      ::Sebas::Admin::Service::Commands.auth_required?("workflows.get").should be_true
+      via_commands = fixture.commands.call("workflows.get", {"id" => JSON::Any.new("ok-flow")})
+      via_commands.should_not be_nil
+      via_commands.as(::Sebas::Admin::Service::Result).ok?.should be_true
+    end
+
     it "命令服务接线：workflows.list 可识别且非白名单读命令一律要 token" do
       ::Sebas::Admin::Service::Commands.known?("workflows.list").should be_true
       ::Sebas::Admin::Service::Commands.auth_required?("workflows.list").should be_true
