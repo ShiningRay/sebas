@@ -135,15 +135,18 @@ Scribe 在每个 milestone 收口时主动执行一次；这是治理节拍，�
 也不是 milestone 关闭或 PR 合并的硬门禁：
 
 1. **归并候选**：从本轮 PR/评论、复盘、角色交接和记忆库收集可复用教训。同题合并进
-   已有 Lesson，按 [lessons.md](lessons.md) §5 核对 `support` / `scope` /
-   `counterexample` 的独立证据；确无同题且有复用价值才新建。无候选就记录「无」并跳过；
-   不自动改规则、不代替 Maintainer 裁决。
-2. **刷新索引**：候选与标签处理后运行 `ruby tools/check_lessons.rb --apply`，
-   以 GitHub 标签为准重建 [`LESSONS.md`](../../../LESSONS.md) 并检查差异。
-   索引是派生物，不手改状态。
+   已有 Lesson：`support` 按 [lessons.md](lessons.md) §5 核对独立案例，
+   `scope` / `counterexample` 按[提案 §4](../proposals/lesson-experience-archive.md)
+   核对适用边界或失效证据；确无同题且有复用价值才新建。不自动改规则、不代替 Maintainer 裁决。
+2. **刷新索引**：候选与标签处理后（包括本轮无候选）都运行
+   `ruby tools/check_lessons.rb --apply`，以 GitHub 标签为准重建
+   [`LESSONS.md`](../../../LESSONS.md) 并检查差异。无候选只跳过第 1 步归并，
+   索引照常校验；索引是派生物，不手改状态。
 3. **列出未决反例**：逐条列出尚未裁决或尚未落入规则 PR 的有效 `counterexample`
    （Lesson 编号、评论链接、待裁决项），在对应 Lesson 留评论，并在向 Maintainer 的
    milestone 交接中汇总；未决项滚动到下一个 milestone，直至修订或明确驳回。
+
+交接记录至少含：候选处理与新建/合并链接、索引是否刷新、未决反例；对应项没有时明确写「无」。
 
 ## 工作逻辑
 

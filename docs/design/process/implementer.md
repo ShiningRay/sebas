@@ -58,12 +58,12 @@ ruby tools/sebas-process next              # 确定唯一动作，别自己挑
   → 按证据处理 CodeRabbit 建议（修复 / 驳回 / 转后续）→ reply → resolve
   → CI 与 review 并行；逐项核对必检实际成功，不等 bot 出结论
   → Verifier 核验 + Verifier 终验（独立进程阶段，缺一不合并）
-  → squash 合并
   → 收口前自问：本轮有可复用教训？有则建/追加 Lesson，无则跳过（非门禁）
+  → squash 合并
   → PR 描述保留「跑了什么」软证据（验证命令、结果、未实测项），不做其他回填
 ```
 
-收口时的 Lesson 检查只问一句：**本轮是否有可复用教训？** 有则新建 Lesson，或把新案例、
+收口前的 Lesson 检查只问一句：**本轮是否有可复用教训？** 有则新建 Lesson，或把新案例、
 适用范围或反例追加到同题 Lesson；无则跳过，不要求填「无」，也不为凑数造 Lesson。
 它不是合并前置、CI 或 Verifier 结论，不阻塞 PR；判据与状态流转见 [lessons.md](lessons.md)。
 
