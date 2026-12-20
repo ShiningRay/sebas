@@ -126,7 +126,7 @@ module Sebas
         it "v20 迁移：v19 存量库打开即补列并自动回填，再次打开不重跑" do
           path = legacy_v19_database("upgrade")
           store = Store.new(path)
-          SchemaMigrator.current_version(store.db).should eq(20)
+          SchemaMigrator.current_version(store.db).should be >= 20 # 迁移只前推，v21+ 追加不回退
           rows = store.transcripts("agent:main:work:lark:ou_1")
           rows[0].content.should eq("from lark")
           rows[0].source.should eq(Bus::MessageSource.new("lark", "work", "ou_1"))

@@ -57,6 +57,15 @@ module Sebas
       # 渠道层不自行排重，幂等三件套的提交级在 intents、工具级在 registry。
       abstract def send(peer : String, content : String, idempotency_key : String? = nil) : SendResult
 
+      # 回复上下文出站（M10.2-WP4 #878，weixin 契约 §5.3）：按 event_id 从
+      # 加密 inbox 取回 context_token/run_id，仅目标 peer、来源 peer 与
+      # account 一致时附加；缺省不可用（context_missing）——实现了上下文
+      # 回执的适配器覆写。
+      def send_with_context(event_id : String, peer : String, account_id : String,
+                            content : String, idempotency_key : String) : SendResult
+        SendResult.error("context_missing: 该渠道不支持回复上下文出站")
+      end
+
       # 健康状态（§5.1 监督体上报；M1-WP2 起 TUI 可查）
       def health : String
         "unknown"

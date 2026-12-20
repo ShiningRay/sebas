@@ -7,6 +7,8 @@
 
 ### Added
 
+- **微信运行时：长轮询、回复上下文、出站与恢复（M10.2-WP4 #878）**：`WeixinRuntimeAdapter` 受监督 fiber 长轮询 `getupdates`（35s 超时，空响应是心跳）；单轮写入顺序——同一 SQLite 事务保存原始消息、新游标与 `dispatched=false`，提交后发布 Bus，消费者确认后置 1（落库前崩溃/落库后未发布/发布后未确认三类崩溃注入均可恢复且不重复处理）；只处理 message_type=1 有效用户消息（跳过 Bot 自发、未完成 item、group_id 记 unsupported）；`event_id = weixin:<account>:<message_id>`，缺 ID 按派生哈希仍无则隔离区；uint64 字符串保真解析；`context_token` 经 vault 按 event 加密持久化（24h LRU）；`send_with_context` 三一致门（peer/账号不一致→ context_missing 不静默发）；出站 4000 字符分片 + per-chunk outbox（UNIQUE 幂等，未知态不盲重发）；启动顺序恢复→notifystart→补投→getupdates（notifystart 成功前出站闸关闭）；停止顺序 abort→drain→notifystop；ret=-14 冷却 degraded、结束不自愈提示重扫；保留策略 7d/24h/7d，删账号立即清理；媒体回「暂不支持」（真机往返留 WP9） (#878)
+  
 - **微信配置模型与 iLink 扫码适配器（M10.2-WP3 #877）**：`weixin` 进 `CHANNEL_TYPES`——
   `WeixinAccount`（`bot_type` 固定 3、`bot_id` 非秘密身份同渠道唯一、`api_base_url` 只接受
   `WEIXIN_ALLOWED_API_HOSTS` 内固定 HTTPS 主机、`bot_token` 走 credential_refs 由 Loader

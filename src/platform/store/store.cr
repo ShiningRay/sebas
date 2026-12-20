@@ -12,6 +12,7 @@ require "./steer_store"
 require "./scheduling_overlay_store"
 require "./telegram_store"
 require "./slack_store"
+require "./weixin_store"
 require "./session_query_store"
 require "./tui_submission_store"
 require "./topic_segment_store"
@@ -868,6 +869,7 @@ module Sebas
         # v20（来源元数据）：transcripts 追加可空 source 列；DDL、存量回填（带完成
         # 标记，失败留待下次启动重试）与读写在 transcript_source_store.cr。
         Migration.new(20, TRANSCRIPT_SOURCE_SCHEMA_V20),
+        Migration.new(21, WEIXIN_RUNTIME_SCHEMA_V21),
       ]
 
       class Store
@@ -877,6 +879,7 @@ module Sebas
         include ::Sebas::Platform::ExpectationStoreMethods
         include ::Sebas::Platform::TelegramStoreMethods
         include ::Sebas::Platform::Store::SlackStoreMethods
+        include ::Sebas::Platform::Store::WeixinStoreMethods
         include ::Sebas::Platform::Store::CommitmentStoreMethods
         include ::Sebas::Platform::Store::WakeStoreMethods
         include ::Sebas::Platform::Store::RunRecoveryStoreMethods
