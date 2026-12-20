@@ -36,7 +36,7 @@ module Sebas
       DISPLAY_NAME_MAX = 80
       CATEGORY_MAX     = 64
       # update 只接受补丁里显式出现的字段；agent_id 出现即拒绝（不可改身份）
-      UPDATE_FIELDS = %w[display_name model tags persona_file category]
+      UPDATE_FIELDS = %w[display_name model tags persona_file category avatar]
 
       getter config_path : Path
 
@@ -53,20 +53,29 @@ module Sebas
         @mutex = Mutex.new
       end
 
-      # 从模板创建 agent。成功返回回执（agent_id/template/created_at/display_name）。
+      # 创建 agent。template 非空 = 从该 agent 目录克隆；template 空 = 从零
+      # 建档（默认 SOUL.md 起步，2026-12-19 Maintainer 裁决，#162 模板语义改写）。
+      # avatar 可选（2026-12-19 Q9 写放开）：emoji 单字素簇或绝对 http(s) URL，
+      # 校验复用 Config::Avatar；空串等同未设置。
+      # 成功返回回执（agent_id/template/created_at/display_name）。
       # 失败抛 AgentAdminError；抛错时目录与配置文件都已回滚。
       def create(template : String, agent_id : String, display_name : String? = nil,
                  model : String? = nil, tags : Array(String)? = nil,
-                 persona_patch : String? = nil) : Hash(String, JSON::Any)
+                 persona_patch : String? = nil, avatar : String? = nil) : Hash(String, JSON::Any)
         validate_agent_id!(agent_id)
-        raise AgentAdminError.new("template is required") if template.strip.empty?
         validate_display_name!(display_name) if display_name
         validate_tags!(tags) if tags
+        validated_avatar = validated_avatar!(avatar)
         resolved_model = resolve_model!(template, model)
-        source_dir = template_dir!(template)
         @mutex.synchronize do
           ensure_agent_absent!(agent_id)
-          publish_clone(source_dir, template, agent_id, resolved_model, display_name, tags, persona_patch)
+          if template.strip.empty?
+            publish_staged(stage_fresh(agent_id, persona_patch), "", agent_id,
+              resolved_model, display_name, tags, validated_avatar)
+          else
+            publish_staged(stage_clone(template_dir!(template), agent_id, persona_patch),
+              template, agent_id, resolved_model, display_name, tags, validated_avatar)
+          end
         end
       end
 
@@ -129,13 +138,13 @@ module Sebas
         raise AgentAdminError.new("agent_id already exists: #{agent_id}") if exists
       end
 
-      # 克隆 → 写配置 → 原子 rename 发布 → reload 校验；任一步失败回滚目录与配置。
-      private def publish_clone(source_dir : Path, template : String, agent_id : String,
-                                model : String, display_name : String?, tags : Array(String)?,
-                                persona_patch : String?) : Hash(String, JSON::Any)
+      # 建档（克隆或从零）→ 写配置 → 原子 rename 发布 → reload 校验；
+      # 任一步失败回滚目录与配置。template 仅进回执/日志与事件（空 = 从零）。
+      private def publish_staged(staged : Path, template : String, agent_id : String,
+                                 model : String, display_name : String?,
+                                 tags : Array(String)?, avatar : String? = nil) : Hash(String, JSON::Any)
         target_dir = @registry.root / agent_id
         previous_raw = @document.raw
-        staged = stage_clone(source_dir, agent_id, persona_patch)
         begin
           apply_document(agent_id) do |entry|
             set_field(entry, "model", ::YAML::Any.new(model))
@@ -143,11 +152,12 @@ module Sebas
               set_field(entry, "tags", ::YAML::Any.new(tags.map { |tag| ::YAML::Any.new(tag) }))
             end
             set_field(entry, "display_name", ::YAML::Any.new(display_name)) if display_name
+            set_field(entry, "avatar", ::YAML::Any.new(avatar)) if avatar
           end
           # 原子发布：同一文件系统内的 rename，失败不会留下半成品目录
           File.rename(staged, target_dir)
           reload_or_rollback!(previous_raw, target_dir)
-          # 人格 patch 已由 stage_clone 写入发布后的 SOUL.md；注册时不再传 persona，
+          # 人格 patch 已由 staging 写入发布后的 SOUL.md；注册时不再传 persona，
           # 否则 AgentInstance 会用 patch 覆写整份 SOUL.md（模板人格丢失）。
           @registry.get_or_create(agent_id, category: nil, tags: tags || [] of String)
         rescue ex
@@ -159,7 +169,7 @@ module Sebas
         end
         receipt = build_create_receipt(agent_id, template, display_name)
         ledger(agent_id, "agent.created", receipt)
-        Log.info { "agent created: #{agent_id} (template=#{template})" }
+        Log.info { "agent created: #{agent_id} (template=#{template.empty? ? "none" : template})" }
         receipt
       end
 
@@ -198,6 +208,8 @@ module Sebas
             fields[key] = ::YAML::Any.new(tags.map { |tag| ::YAML::Any.new(tag) })
           when "category"
             fields[key] = category_field(raw)
+          when "avatar"
+            fields[key] = avatar_field(raw)
           end
         end
         fields
@@ -229,6 +241,23 @@ module Sebas
           if patch = persona_patch
             File.write(soul, File.read(soul) + "\n\n## Persona Patch\n\n" + patch)
           end
+          staged
+        rescue ex
+          FileUtils.rm_rf(staged) if Dir.exists?(staged)
+          raise ex
+        end
+      end
+
+      # 从零建档：默认 SOUL.md（与 registry 首建同文案，AgentInstance.default_soul）
+      # + 可选人格 patch（同为追加段）。
+      private def stage_fresh(agent_id : String, persona_patch : String?) : Path
+        staged = @registry.root / ".staging-#{agent_id}-#{::Random::Secure.hex(4)}"
+        begin
+          Dir.mkdir_p(staged)
+          soul = staged / "SOUL.md"
+          content = AgentInstance.default_soul(agent_id)
+          content = content + "\n\n## Persona Patch\n\n" + persona_patch if persona_patch
+          File.write(soul, content)
           staged
         rescue ex
           FileUtils.rm_rf(staged) if Dir.exists?(staged)
@@ -286,10 +315,32 @@ module Sebas
         end
       end
 
+      # avatar 写入值：空串/null → null（清除头像，同 category 清除口径）；
+      # 非空走 Config::Avatar 双形态校验（emoji / 绝对 http(s) URL），先验后换。
+      private def avatar_field(raw : ::JSON::Any) : ::YAML::Any
+        if raw.nil? || raw.as_s?.try(&.strip.empty?)
+          ::YAML::Any.new(nil)
+        else
+          value = raw.as_s? || raise AgentAdminError.new("avatar must be a string")
+          reason = ::Sebas::Platform::Config::Avatar.error?(value)
+          raise AgentAdminError.new("invalid avatar: #{reason}") if reason
+          ::YAML::Any.new(value)
+        end
+      end
+
       private def validate_display_name!(display_name : String) : Nil
         if display_name.strip.empty? || display_name.size > DISPLAY_NAME_MAX
           raise AgentAdminError.new("display_name must be 1..#{DISPLAY_NAME_MAX} characters")
         end
+      end
+
+      # avatar 写入校验单点走 Config::Avatar（与 Loader/agents.list 同一份判定）：
+      # 合法返回归一值；nil/空串归 nil（create 不写字段，update 语义在 patch 侧）。
+      private def validated_avatar!(avatar : String?) : String?
+        return if avatar.nil? || avatar.strip.empty?
+        reason = ::Sebas::Platform::Config::Avatar.error?(avatar)
+        raise AgentAdminError.new("invalid avatar: #{reason}") if reason
+        avatar
       end
 
       private def validate_model!(model : String?) : Nil

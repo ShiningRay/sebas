@@ -24,14 +24,16 @@
 [plan/README.md](plan/README.md) 是总入口，四组：
 
 - `plan/00-baseline.md`：输入与证据基线。
-- `plan/wbs/`：M0–M10 工作包分解，一期一文件；M6.6 运行基线与 M6.7 分身归档各单列扩展分册。
+- `plan/wbs/`：M0–M11 工作包分解，一期一文件；M6.6 运行基线与 M6.7 分身归档各单列扩展分册。
 - `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
 - 顶层四篇：首迭代、覆盖矩阵、外部依赖。
 
-## 提案 `proposals/`（39 篇）
+## 提案 `proposals/`（45 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
+| [workflow-report-channel.md](proposals/workflow-report-channel.md) | — | workflow 运行回执通道：cron/webhook run 终态可配置回报——workflow 级 `report` 块（`on` 闭集 done / failed / stopped）、`${...}` 模板最小集、有活动恢复记录时暂缓而恢复收口后按原 Run 粒度单报、复用 message.send 通道与幂等键（#948 accepted，M11.4） |
+| [console-fork-command.md](proposals/console-fork-command.md) | 167 | 控制台 `/fork` 斜杠指令：注册对话层命令直发 fork——服务端唯一入口、elevated 白名单、父会话映射当前会话、复用 fork 执行管线与 L3 审批（未定稿） |
 | [env-file-loading.md](proposals/env-file-loading.md) | 128 | `.env` 环境变量来源：`<home>/.env` 定位、真实 ENV 优先、overlay 回滚、与 `config.yaml` 同管线热更新与未展开占位符 fail-closed（#223 accepted，M7） |
 | [e2e-harness.md](proposals/e2e-harness.md) | 165 | e2e 执行面：顶层目录、独立入口与配置契约、CI spec 零外部依赖护栏与机读报告，#522 的 L4 落地面（#523 accepted，M6.9） |
 | [calendar-test-layering.md](proposals/calendar-test-layering.md) | 133 | 外部日历适配器测试分层：CalDAV 进程内假服务 + 真实传输集成 spec（L3）、Google/Graph fixture 外置与请求形状基线（L2）、L1–L4 证据口径与「什么不算验证」（#522 accepted，M6.8） |
@@ -42,6 +44,9 @@
 | [dingtalk-channel-onboarding.md](proposals/dingtalk-channel-onboarding.md) | — | 钉钉渠道：设备授权式扫码 Provider、`DingtalkAccount`、Stream 长连接运行时、`sessionWebhook` 出站与一次性 owner 配对码（#873 accepted，M10.3） |
 | [workflow-write-consistency.md](proposals/workflow-write-consistency.md) | — | workflow 写命令闭环：单文件判定单一真源、写前查重与写后对账、禁用态与异名手写文件可管理、`workflows.list` 四段语义（#899 accepted，M10.4） |
 | [agent-template-semantics.md](proposals/agent-template-semantics.md) | — | Agent 模板与角色卡同层语义：模板 = 角色卡（模型 B）、模板库独立根与治理字段、实例化统一 `agents.create`、快照与同名拒绝、账本审计（#162 accepted，M10.5） |
+| [external-conversation-session-model.md](proposals/external-conversation-session-model.md) | — | 全渠道外部对话会话模型与 Agent 会话视图：统一 ConversationTarget、Lark 群聊按 `chat_id` 隔离、群绑定独占、`sessions.list` 结构化来源、面板分组只读视图（#923 accepted，M11） |
+| [agent-manifest-format.md](proposals/agent-manifest-format.md) | — | AMF 与批量导入通路：AMF v1 字段闭集与人格来源四选一、`agents.d/<id>.yml` 装载与主配置节点级覆盖、原子导入与 `agents.create` 共用发布原语、模板格式折回 AMF（#161 accepted，M11.2） |
+| [agent-memory-layers.md](proposals/agent-memory-layers.md) | — | Agent 记忆分层落地：五层 Markdown 读写单点、turn 启动注入与独立预算、HISTORY 追加与每日笔记索引、巩固 fiber 的双触发与失败语义、管理面 `memory.*` 命令闭集（#949 accepted，M11.3） |
 | [accounts-admin-write.md](proposals/accounts-admin-write.md) | — | 账号写命令族：accounts.* 七命令、服务层共享、enabled/待补凭据状态、`credential_refs` vault 与 source-only 轮换（#692 accepted，M8.8） |
 | [unattended-recovery.md](proposals/unattended-recovery.md) | — | 无人值守任务自动恢复：结构化错误、持久恢复、Attempt 谱系、结果对账与受控重计划（#827 accepted，M10） |
 | [mcp-protocol-support.md](proposals/mcp-protocol-support.md) | 377 | MCP 双向接入：Client/Server、stdio/Streamable HTTP、工具桥接与 OAuth 2.1 治理（#456 accepted，M8.3） |

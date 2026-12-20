@@ -1,6 +1,6 @@
 # Seneschal 开发计划（WBS · 排期 · 门禁 · 首迭代）
 
-> 文档职责：回答「怎么建」——M0-M10 工作包分解（WBS）、依赖与排期、里程碑门禁、首迭代逐任务执行清单、覆盖自查与前置风险。
+> 文档职责：回答「怎么建」——M0-M11 工作包分解（WBS）、依赖与排期、里程碑门禁、首迭代逐任务执行清单、覆盖自查与前置风险。
 > **2026-11-20 拆分**：原 1051 行单文件按 A–E 节拆入 [plan/](plan/README.md)，本文件保留为总览与索引。各节标题编号未变（`B.3`、`B.9.2` 等仍可直接引用）。
 > 不负责什么：「是什么与怎么设计」见 [design.md](design.md) 与 [spec/](spec/README.md)；本文件不重复设计论证，所有模块语义、机制选型、来源依据以 design.md 为准。
 > 与 design.md 的关系：本计划 `M*-WP*` 工作包编号引用 design.md §13 目录结构与 §14 路线图验收条目；若实现中范围变化，须回写 design.md 对应章节。格式惯例沿用 Tessell 仓库已验收的 `plan.md`（B 节 WBS）与 `plan-execution.md`（D 节执行分块）。
@@ -22,7 +22,8 @@
 | M8 渠道补齐、MCP、命令执行、进程视图、扫码建 Bot 与账号写命令族 | v0.6.0 | 82–134 pd | 44 | [plan/wbs/m8-channels.md](plan/wbs/m8-channels.md) + [M8.3](plan/wbs/m8-mcp.md) + [M8.4](plan/wbs/m8-command.md) + [M8.5](plan/wbs/m8-processes.md) + [M8.6](plan/wbs/m8-commandset.md) + [M8.7](plan/wbs/m8-onboarding.md) + [M8.8](plan/wbs/m8-accounts-admin.md) |
 | M9 本机 Web Agent 管理台、展示元数据、编排写命令、能力面、Provider、Models、工作流执行 Agent 与插件管理面 | v0.6.0（随发，不另发 v0.7.0） | 68.5–101 pd | 34 | [plan/wbs/m9-web-console.md](plan/wbs/m9-web-console.md) + [M9.2](plan/wbs/m9-orchestration-write.md) + [M9.3](plan/wbs/m9-capability-view.md) + [M9.4](plan/wbs/m9-provider-admin.md) + [M9.5](plan/wbs/m9-models.md) + [M9.6](plan/wbs/m9-workflow-agent.md) + [M9.7](plan/wbs/m9-plugins.md)（M9.0 设计卡不计入 pd） |
 | M10 无人值守任务自动恢复、渠道接入、写命令闭环与 Agent 模板语义 | v0.8.0 | 61.5–94.5 pd | 33 | [plan/wbs/m10-unattended-recovery.md](plan/wbs/m10-unattended-recovery.md) + [M10.2](plan/wbs/m10-channel-onboarding.md) + [M10.3](plan/wbs/m10-dingtalk.md) + [M10.4](plan/wbs/m10-workflow-write-consistency.md) + [M10.5](plan/wbs/m10-agent-template-semantics.md) |
-| **合计 M0–M10** | — | **401.5–635.5 pd** | **233** | 80.3–127.1 周（401.5/5=80.3、635.5/5=127.1），M5.5/M6.5/M6.6/M6.7/M7.3–M7.6/M8.3–M8.8、M9 与 M10（含 M10.2、M10.3、M10.4、M10.5）已纳入单人串行口径，见 B.2 |
+| M11 全渠道外部对话会话模型与 Agent 会话视图、AMF 与批量导入、Agent 记忆分层（M11.3）与 workflow 运行回执通道 | v0.9.0 | 34–56 pd | 25 | [plan/wbs/m11-external-conversations.md](plan/wbs/m11-external-conversations.md) + [M11.2](plan/wbs/m11-agent-manifest-import.md) + [M11.3](plan/wbs/m11-agent-memory-layers.md) + [M11.4](plan/wbs/m11-workflow-report-channel.md) |
+| **合计 M0–M11** | — | **435.5–691.5 pd** | **258** | 87.1–138.3 周（435.5/5=87.1、691.5/5=138.3），M5.5/M6.5/M6.6/M6.7/M7.3–M7.6/M8.3–M8.8、M9、M10（含 M10.2、M10.3、M10.4、M10.5）与 M11 已纳入单人串行口径，见 B.2 |
 
 > **2026-11-26 范围调整**（Maintainer 裁决）：Telegram 相关任务由 M8 迁入 M3（M3-WP7/WP8 追加包 **3.5–5 pd**，未开工；提案 §4.2 的「调度器 failed 批次重试扩展」无估时无 issue，不计入）；企业微信、飞书相关功能与任务由 M1 欠账迁入 M8（M8.1-WP2–WP4，10–16 pd），M8 另含 WP1 扩展点定稿与 Slack WP5。
 >
@@ -86,14 +87,35 @@
 > （#903，六包 #904–#909）修复，登记 [15-risks.md](spec/15-risks.md) §15.1 第 23 条；期级门禁证据见
 > [m9-gate.md](review/m9-gate.md)。
 >
-> 合计按规模表逐行重算：M0 17–25 + M1 19.5–30 + M2 12.5–19 + M3 含追加 18.5–29 + M4 27.5–44.5 + M5 27–44 + M6 36.5–64 + M7 31–50.5 + M8 82–134 + M9 68.5–101 + M10 61.5–94.5 = **401.5–635.5 pd**；包数 9 + 9 + 6 + 8 + 18 + 20 + 27 + 25 + 44 + 34 + 33 = **233**（M6 的 27、M7 的 25 与 M8 的 44 是工作包数，不含 #263 / #409 / #428 / #442 / #450 / #479 / #527 / #532 / #586 / #651 / #819 / #828 / #845 / #874 / #886 / #903 / #915 等各期子卡）。
+> **2026-12-19 M11 入排**（Maintainer 指令「通过，排M11」；版本目标 v0.9.0 同日经询问确认）：
+> 全渠道外部对话会话模型 Proposal [#923](https://github.com/ShiningRay/sebas/issues/923) accepted-design
+> （Q1–Q5 取研判建议项，五项未经 Maintainer 逐项指定），新建 M11 · v0.9.0 七包 **9.5–16 pd**
+> （期子卡 #926，工作包 #927–#933）；不改变当前 active 主线，v0.9.0 发版须等 M11 清零。
+> 契约 [external-conversation-session-model.md](proposals/external-conversation-session-model.md)。
+>
+> **2026-12-19 M11.2 入排**（Maintainer 指令「通过，排M11」；配置归属第 2 项经询问指定为 ii）：
+> AMF 与批量导入 Proposal [#161](https://github.com/ShiningRay/sebas/issues/161) accepted-design
+> （第 2 项为指定裁决；第 1、4 项未经逐项指定取研判建议项；第 7 项因事实变化修正），M11 追加子期 M11.2
+> 六包 **9.5–16 pd**（期子卡 #935，工作包 #936–#941；AMF 规范、`agents.d/` 装载与覆盖、原子导入、模板格式折回）；
+> M11 扩为 13 包 / 19–32 pd，现有七包与 M11 标题不动，v0.9.0 发版仍须等 M11 清零。
+> 契约 [agent-manifest-format.md](proposals/agent-manifest-format.md)。
+>
+> **2026-12-20 M11.4 入排**（Maintainer 指令「通过，排 M11」）：
+> workflow 运行回执通道 Proposal [#948](https://github.com/ShiningRay/sebas/issues/948) accepted-design
+> （研判 Q1–Q5 取建议项，五项未经 Maintainer 逐项指定），M11 追加子期 M11.4
+> 五包 **4–6 pd**（期子卡 #963，工作包 #964–#968；`report` 块解析与装载期校验、Engine 终态回执、恢复收口回执、文档回写、独立验收）；
+> 同日先行入排的 M11.3（[#949](https://github.com/ShiningRay/sebas/issues/949)）七包 **11–18 pd** 一并计入，
+> M11 扩为 25 包 / 34–56 pd，现有卡与 M11 标题不动，v0.9.0 发版仍须等 M11 清零。
+> 契约 [workflow-report-channel.md](proposals/workflow-report-channel.md)。
+>
+> 合计按规模表逐行重算：M0 17–25 + M1 19.5–30 + M2 12.5–19 + M3 含追加 18.5–29 + M4 27.5–44.5 + M5 27–44 + M6 36.5–64 + M7 31–50.5 + M8 82–134 + M9 68.5–101 + M10 61.5–94.5 + M11 34–56 = **435.5–691.5 pd**；包数 9 + 9 + 6 + 8 + 18 + 20 + 27 + 25 + 44 + 34 + 33 + 25 = **258**（M6 的 27、M7 的 25 与 M8 的 44 是工作包数，不含 #263 / #409 / #428 / #442 / #450 / #479 / #527 / #532 / #586 / #651 / #819 / #828 / #845 / #874 / #886 / #903 / #915 / #926 / #935 / #955 / #963 等各期子卡）。
 
 ## 章节索引
 
 | 节 | 文件 | 内容 |
 |---|---|---|
 | 0 | [输入与证据基线](plan/00-baseline.md) | 输入文档、事实锚、门禁口径 |
-| A | [WBS 工作包分解 M0–M10](plan/wbs/README.md) | 各期文件 + 拆包依据 |
+| A | [WBS 工作包分解 M0–M11](plan/wbs/README.md) | 各期文件 + 拆包依据 |
 | B | [排期与门禁总览](plan/schedule/README.md) | B.1–B.9 的分节入口 |
 | B.1 | [依赖 DAG（无环）](plan/schedule/dag.md) | 依赖图、三条跨期长边、图-字段口径 |
 | B.2 | [逐周排期（双口径）](plan/schedule/weekly.md) | 下限/上限两张时间线、周号口径、算术自查 |
@@ -140,6 +162,20 @@
 - **M10.5 于 2026-12-19 定稿入排**：#162 accepted-design（模型 B 指定裁决），期子卡 #915，五包 #916–#920 /
   4–6 pd，落模板库独立根与治理字段、实例化统一 `agents.create`；未开工，v0.8.0 发版待 M10 清零。契约
   [agent-template-semantics.md](proposals/agent-template-semantics.md)。
+- **M11 于 2026-12-19 定稿入排**：#923 accepted-design（Q1–Q5 取研判建议项），新建 M11 · v0.9.0，期子卡 #926，
+  七包 #927–#933 / 9.5–16 pd，落外部对话目标隔离、群绑定独占、来源投影与面板展示；未开工，v0.9.0 发版待 M11 清零。
+  契约 [external-conversation-session-model.md](proposals/external-conversation-session-model.md)。
+- **M11.2 于 2026-12-19 定稿入排**：#161 accepted-design（第 2 项 ii 为 Maintainer 指定裁决），作为 M11 子期追加六包
+  #936–#941 / 9.5–16 pd（期子卡 #935），落 AMF 规范、`agents.d/` 装载与主配置节点级覆盖、原子导入与模板格式折回；
+  M11 扩为 13 包 / 19–32 pd，未开工，v0.9.0 发版待 M11 清零。契约 [agent-manifest-format.md](proposals/agent-manifest-format.md)。
+- **M11.3 于 2026-12-20 定稿入排**：#949 accepted-design（Q1–Q6 取研判评论勾选项，勾选由 Maintainer 亲手修改），
+  作为 M11 子期追加七包 #956–#962 / 11–18 pd（期子卡 #955），落五层记忆文件原语、启动注入、HISTORY 追加与
+  每日笔记入 FTS5、巩固 fiber 与管理面 `memory.*` 命令；M11 扩为 20 包 / 30–50 pd，未开工，v0.9.0 发版待 M11 清零。
+  契约 [agent-memory-layers.md](proposals/agent-memory-layers.md)。
+- **M11.4 于 2026-12-20 定稿入排**：#948 accepted-design（研判 Q1–Q5 取建议项，五项未经 Maintainer 逐项指定），作为 M11 子期追加五包
+  #964–#968 / 4–6 pd（期子卡 #963），落 `report` 块解析与装载期校验、Engine 终态回执、恢复收口回执、文档回写与独立验收；
+  与同日先行入排的 M11.3（#949）七包合计，M11 扩为 25 包 / 34–56 pd，未开工，v0.9.0 发版待 M11 清零。
+  契约 [workflow-report-channel.md](proposals/workflow-report-channel.md)。
 - **M6 范围于 2026-11-27 扩充**：追加 M6.5「对话式 TUI」7 包（M6.5-WP1–WP7），期名扩为「外部日历只读镜像与重估 + 对话式 TUI」。提案 [tui-conversational-console.md](proposals/tui-conversational-console.md)。
 - **M6 范围于 2026-11-30 扩充**：追加 M6.6「运行性能基线」7 包 #351–#357，期名扩为「外部日历只读镜像与重估 + 对话式 TUI + 运行性能基线」。Proposal [#349](https://github.com/ShiningRay/sebas/issues/349)，本批工作包未开工。
 - **M6 范围于 2026-12-02 扩充**：追加 M6.7「分身生命周期归档与只读界面」4 包 #410–#413（期子卡 #409）**2.5–5 pd**；

@@ -25,10 +25,11 @@
 
 | 域 | 操作 |
 |---|---|
+| Agent 管理（M7.3-WP1 #429；语义见 [tui-agent-view.md](../proposals/tui-agent-view.md) §4.3） | `agents.list / create / update`。`create` 的 `template` **可空**（2026-12-19 Maintainer 裁决，改写 #162 模板语义）：空 = 从零建档（默认 SOUL.md，起步文案与 registry 首建同源），非空 = 克隆该 agent 目录（须含 SOUL.md）；`model` 缺省按「模板 → main」继承，均缺则 400；免模板回执与 `agent.created` 事件的 `template` 字段为空串。`avatar` 写入开放（2026-12-19 Q9 放开，裁决见 [web-agent-console.md](../proposals/web-agent-console.md) §9）：`create` 可选参数、`update` 补丁字段，emoji 单字素簇或绝对 http(s) URL（校验与 `agents.list` 的 `avatar_kind` 同走 `Config::Avatar` 单点）；update 空串/null = 清除（落 YAML null） |
 | 账号（M8.8，#846/#847，形状见下方「账号域」） | `accounts.list / get / status / create / update / delete / enable / disable / rotate-credential` |
 | 渠道回调 | `POST /cb/<channel>/<account_id>/<path>`（验签→落库→入总线，§5.2） |
 | Webhook | `POST /hooks/wake`、`POST /hooks/<name>`（带鉴权，触发 workflow） |
-| 编排 | `workflows.list / create / update / delete / enable`；`runs.list / get / replay`（账本回放）；`runs.cancel` |
+| 编排 | `workflows.list / get / create / update / delete / enable`；`runs.list / get / replay`（账本回放）；`runs.cancel` |
 | 审批 | `approvals.list / approve / deny`（含 pending 队列、超时策略展示） |
 | 命令面（M8.6，#653） | `commands.list`（HTTP 要求 token——2026-12-16 收紧裁决后不在匿名白名单，IPC 沿用既有读命令口径）：返回注册表 `name/usage/summary/elevated/read_only/channels`，与聊天内 `/help` 同源，供 TUI 补全与渠道注册消费；只读元数据，不含会话内容 |
 | 能力面（M9.3，#697） | `tools.list {agent?}`、`skills.list`、`skills.view {name}`（三条 HTTP 均要求 token——2026-12-16 收紧后仅 `sessions.list` 匿名；形状见 [capability-admin-view.md](../proposals/capability-admin-view.md) §3.2–§3.4）：`tools.list` 报 turn 期真值生效面与 allow 归一化、每工具 `source/side_effect/risk/included/excluded_by?`；`skills.list` 只读技能库（`usage{count,last_activity}`、`stale`、`usage_available`），`skills.view` 直读正文——两者都不写 usage、不过审批门、不受 `tools.allow` 裁剪 |
@@ -120,6 +121,7 @@
   管理面须收起批准入口，只留拒绝；中心侧同样拒绝批准（`approvals.approve` 返回
   `no pending approval <id>`，pending 保留到超时或被拒绝）。
 - `event.approval.decided`：`{id, tool, run_id, approved, reason}`。审批终态是权威来源（`approvals.pending` 只描述当下），事件仅作提示；迟到的批准被拒（deadline 已过）同样发出 `approved=false` 的 decided。
+- `event.workflow.started`：`{workflow, event_id, session}`——每次真实 run 启动恰一帧（cron / webhook / event / account 触发与恢复重放同源，`Engine#start` 与 `run_sync` 两路都发）。发出时机在 intent 落库之后：重放/重复投递的同 `event_id` 二次启动不再发，事件与 run 一一对应；sink 抛错只记日志，不波及 run。消费方（概览画布触发器脉冲）按 `workflow` 对应画布触发器节点。
 - 事件是旁路：sink 未装配或抛错都不影响事务提交与审计账本。
 
 **TUI 入站与出口（M6.5-WP4 #267，[tui-conversational-console.md](../proposals/tui-conversational-console.md) §2 / §3.1）**：
@@ -186,7 +188,7 @@
 - 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 注册表 2026-12-19 口径共 57 条）：`agents.list/create/update`、
   `sessions.list/read`、`approvals.pending/approve/deny`、`tui.input`、`tui.submissions.get`、
   `sessions.ensure`、`fork`、`join`、`llm.metrics.snapshot`、`workflows.list`、
-  `workflows.create/update/delete/enable`、`runs.cancel`、`runs.replay`、`tools.list`、
+  `workflows.get`、`workflows.create/update/delete/enable`、`runs.cancel`、`runs.replay`、`tools.list`、
   `skills.list`、`skills.view`（以上 24 条为首批），其后并入 `providers.list/get/create/update/delete/rotate-key`、
   `models.list/refresh/add/remove/enable`、`plugins.list/get/validate/install/enable/disable/activate/rollback/uninstall`、
   `accounts.list/status/get/create/update/delete/enable/disable/rotate-credential`、`channels.probe`、
@@ -197,7 +199,7 @@
   `runs.replay` 只接已终态 run：`outcome_unknown`、`interrupted`、workflow 未注册、
   effectful 动作缺 `idempotency_key` 均前置拒绝（412/409），通过后按 `:replay:<n>` 递增生成新 run。
 - 认证口径（2026-12-16 Maintainer 收紧裁决，随 #853 落地）：匿名白名单 `Commands::ANONYMOUS_READ` 仅 `sessions.list`
-  （供控制台连接探针），其余读写命令（含 `agents.list`、`workflows.list`、`tools.list`、`skills.list`、`plugins.list`、
+  （供控制台连接探针），其余读写命令（含 `agents.list`、`workflows.list`、`workflows.get`、`tools.list`、`skills.list`、`plugins.list`、
   `providers.list`、`commands.list` 等数据面读命令）无 token 一律 401；新增命令默认要 token，显式进白名单才匿名
   （fail-closed）。IPC 侧沿用 socket 边界：写命令要求 hello token，读命令匿名。
 - 形状约束：同一命令在两种传输上返回同一份 JSON（`{"sessions":[...],"entries":[...]}`、

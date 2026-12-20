@@ -16,6 +16,33 @@
   failed/skipped）与 `reload_errors`——配置已写盘但热更新未接受时错误摘要
   随回执透出，`ok` 不再被当作账号已上线；无 Binding 的 `weixin` / `qqbot`
   消息审计丢弃、不进前台接待 fallback（owner-only 渠道闸），既有渠道行为不变 (#876)
+- **全渠道外部对话会话模型提案定稿并排入 M11（#923）**：新增 `docs/design/proposals/external-conversation-session-model.md`
+  （accepted：统一 ConversationTarget 与各渠道 peer 规范化、Lark 群聊按 `chat_id` 隔离、群绑定独占与回复回原群、
+  `sessions.list` 结构化来源与面板分组只读视图；Q1–Q5 按研判建议项落地）与
+  `docs/design/plan/wbs/m11-external-conversations.md`（七包 9.5–16 pd，期子卡 #926、工作包 #927–#933）；
+  新建 M11 · v0.9.0 (#934)
+- **AMF 与批量导入提案定稿并排入 M11.2（#161）**：新增 `docs/design/proposals/agent-manifest-format.md`
+  （accepted：AMF v1 字段闭集与人格来源四选一、`agents.d/<id>.yml` 装载与主配置节点级覆盖、
+  原子导入与 `agents.create` 共用发布原语、模板格式折回 AMF；第 2 项为指定裁决，其余取研判建议项）与
+  `docs/design/plan/wbs/m11-agent-manifest-import.md`（六包 9.5–16 pd，期子卡 #935、工作包 #936–#941）；
+  M11 扩为 13 包 / 19–32 pd，总量 420.5–667.5 pd / 246 包 (#934)
+- **Agent 记忆分层提案定稿并排入 M11.3（#949）**：新增 `docs/design/proposals/agent-memory-layers.md`
+  （accepted：五层 Markdown 读写单点、turn 启动注入 SOUL / MEMORY / USER 与独立预算、HISTORY 追加与每日笔记入 FTS5、
+  巩固 fiber 双触发与失败语义、管理面 `memory.*` 命令闭集；Q1–Q6 取研判评论勾选项）与
+  `docs/design/plan/wbs/m11-agent-memory-layers.md`（七包 11–18 pd，期子卡 #955、工作包 #956–#962）；
+  M11 扩为 20 包 / 30–50 pd，总量 431.5–685.5 pd / 253 包 (#969)
+- **workflow 运行回执通道提案定稿并排入 M11.4（#948）**：新增 `docs/design/proposals/workflow-report-channel.md`
+  （accepted：workflow 级 `report` 块与 `on` 闭集 done / failed / stopped、`${...}` 模板最小集、有活动恢复记录时暂缓而恢复收口后按原 Run 粒度单报、
+  复用 message.send 通道与幂等键、装载期出站账号 fail-closed；研判 Q1–Q5 取建议项）与
+  `docs/design/plan/wbs/m11-workflow-report-channel.md`（五包 4–6 pd，期子卡 #963、工作包 #964–#968）；
+  M11 扩为 25 包 / 34–56 pd（含同日入排的 M11.3 七包），总量 435.5–691.5 pd / 258 包 (#947)
+- **`agents.create` 免模板从零建档与 `avatar` 写入开放**：`template` 可空（2026-12-19 Maintainer 裁决，
+  改写 #162 模板语义）——空 = 从零建档（默认 SOUL.md 与 registry 首建同源，`persona_patch` 照旧追加，
+  `model` 缺省按「模板 → main」继承），非空 = 克隆该 agent 目录；此前缺 `template` 一律拒绝
+  （HTTP 400 `template is required`），现按从零建档受理，免模板回执与 `agent.created` 事件的
+  `template` 为空串。同日 Q9 写放开：`avatar` 成为 `create` 可选参数与 `update` 补丁字段
+  （emoji 单字素簇或绝对 http(s) URL，校验与 `agents.list` 同走 `Config::Avatar` 单点；
+  update 空串 / null = 清除） (#942)
 - **安全动作自动恢复与 Attempt 接线（M10-WP3 #831）**：`RecoveryDispatcher` 把
   WP2 裁决纯函数接成自动恢复闭环——Engine 失败路径在 memo/fail/ledger/task.end
   全部落定后按 §8 顺序建/刷新恢复记录（transient+safe→retry_wait 带退避 due、

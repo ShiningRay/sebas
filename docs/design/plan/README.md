@@ -9,7 +9,7 @@
 | 文件 | 内容 |
 |---|---|
 | [00-baseline.md](00-baseline.md) | 0. 输入与证据基线：输入文档、事实锚、估算口径、证据标注纪律 |
-| [wbs/README.md](wbs/README.md) | A. WBS 总览：期表（M0–M9）、期与版本对应、拆包依据 |
+| [wbs/README.md](wbs/README.md) | A. WBS 总览：期表（M0–M11）、期与版本对应、拆包依据 |
 
 各期分册（一期一文件，含全部 `M*-WP*` 包）：
 
@@ -23,6 +23,10 @@
 - [wbs/m10-dingtalk.md](wbs/m10-dingtalk.md) · M10.3 钉钉渠道：扫码创建机器人与 Stream Mode 运行时（#873，6 包 13–21 pd）
 - [wbs/m10-workflow-write-consistency.md](wbs/m10-workflow-write-consistency.md) · M10.4 workflow 写命令闭环：校验同源、写后对账与文件可管（#899，6 包 3.5–5 pd）
 - [wbs/m10-agent-template-semantics.md](wbs/m10-agent-template-semantics.md) · M10.5 Agent 模板与角色卡同层语义：模板库、实例化契约与治理（#162，5 包 4–6 pd）
+- [wbs/m11-external-conversations.md](wbs/m11-external-conversations.md) · M11 全渠道外部对话会话模型与 Agent 会话视图：对话目标隔离、来源元数据与前端展示（#923，7 包 9.5–16 pd）
+- [wbs/m11-agent-manifest-import.md](wbs/m11-agent-manifest-import.md) · M11.2 Agent Manifest Format（AMF）与批量导入通路：格式标准、`agents.d` 装载与主配置节点级覆盖、原子导入与模板格式折回（#161，6 包 9.5–16 pd）
+- [wbs/m11-agent-memory-layers.md](wbs/m11-agent-memory-layers.md) · M11.3 Agent 记忆分层落地：五层 Markdown 读写、巩固流程与启动注入（#949，7 包 11–18 pd）
+- [wbs/m11-workflow-report-channel.md](wbs/m11-workflow-report-channel.md) · M11.4 workflow 运行回执通道：cron/webhook run 终态可配置回报出口——`report` 块、`${...}` 模板最小集、有活动恢复记录时暂缓而收口后按原 Run 粒度单报（#948，5 包 4–6 pd）
 
 ## B 节：排期与门禁
 

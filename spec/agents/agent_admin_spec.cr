@@ -146,6 +146,87 @@ module Sebas
       end
     end
 
+    it "免模板（template 空）从零建档：默认 SOUL.md + 继承 main 模型 + 回执 template 空" do
+      AgentAdminSpecSupport.with_fixture do |fixture|
+        receipt = fixture.admin.create("", "scratch", display_name: "Scratch", tags: ["ops"],
+          persona_patch: "be curious")
+
+        receipt["agent_id"].as_s.should eq("scratch")
+        receipt["template"].as_s.should be_empty
+        receipt["display_name"].as_s.should eq("Scratch")
+
+        # 目录从零生成：默认人格（含 id）+ patch 追加段，无模板内容混入
+        soul = fixture.agent_root("scratch") / "SOUL.md"
+        File.read(soul).should contain("You are agent scratch")
+        File.read(soul).should contain("Persona Patch")
+        File.read(soul).should contain("be curious")
+
+        # model 缺省继承 main；配置只动 agents.scratch
+        config = fixture.config
+        config.agents["scratch"].model.should eq("test/model")
+        config.agents["main"].model.should eq("test/model")
+
+        fixture.reloads.should eq(1)
+        rows = fixture.store.ledger_replay("agent-admin:scratch")
+        rows.size.should eq(1)
+        JSON.parse(rows[0].payload)["template"].as_s.should be_empty
+      end
+    end
+
+    it "免模板显式 model 生效；staging 残留不落盘（失败回滚共用同一发布路径）" do
+      AgentAdminSpecSupport.with_fixture(:reject) do |fixture|
+        expect_raises(Agents::AgentAdminError, /config rejected/) do
+          fixture.admin.create("", "rejected", model: "test/model")
+        end
+        Dir.exists?(fixture.agent_root("rejected")).should be_false
+        fixture.raw.should eq(AgentAdminSpecSupport::CONFIG_YAML)
+      end
+    end
+
+    it "create 带 avatar 落配置（Q9 写放开）：emoji 与 URL 两形态" do
+      AgentAdminSpecSupport.with_fixture do |fixture|
+        fixture.admin.create("tpl", "with-emoji", avatar: "🦊")
+        fixture.admin.create("", "with-url", model: "test/model", avatar: "https://example.com/a.png")
+        fixture.config.agents["with-emoji"].avatar.should eq("🦊")
+        fixture.config.agents["with-url"].avatar.should eq("https://example.com/a.png")
+      end
+    end
+
+    it "create 非法 avatar（相对路径/data: URL）拒绝且不落盘" do
+      AgentAdminSpecSupport.with_fixture do |fixture|
+        expect_raises(Agents::AgentAdminError, /invalid avatar/) do
+          fixture.admin.create("tpl", "bad-avatar", avatar: "avatar.png")
+        end
+        expect_raises(Agents::AgentAdminError, /invalid avatar/) do
+          fixture.admin.create("tpl", "bad-data", avatar: "data:image/png;base64,AAAA")
+        end
+        Dir.exists?(fixture.agent_root("bad-avatar")).should be_false
+        fixture.raw.should eq(AgentAdminSpecSupport::CONFIG_YAML)
+      end
+    end
+
+    it "update 改 avatar 与清 avatar（空串落 null 同 category 口径）" do
+      AgentAdminSpecSupport.with_fixture do |fixture|
+        fixture.admin.create("tpl", "worker", avatar: "🦊")
+        receipt = fixture.admin.update("worker", JSON.parse(%({"avatar": "https://example.com/b.png"})).as_h)
+        receipt["changed"].as_a.should eq(["avatar"])
+        fixture.config.agents["worker"].avatar.should eq("https://example.com/b.png")
+
+        fixture.admin.update("worker", JSON.parse(%({"avatar": ""})).as_h)
+        fixture.config.agents["worker"].avatar.should be_nil
+      end
+    end
+
+    it "update 非法 avatar 拒绝且原值不动" do
+      AgentAdminSpecSupport.with_fixture do |fixture|
+        fixture.admin.create("tpl", "worker", avatar: "🦊")
+        expect_raises(Agents::AgentAdminError, /invalid avatar/) do
+          fixture.admin.update("worker", JSON.parse(%({"avatar": "相对/路径.png"})).as_h)
+        end
+        fixture.config.agents["worker"].avatar.should eq("🦊")
+      end
+    end
+
     it "重复 id 拒绝且不覆盖既有目录/配置（幂等冲突）" do
       AgentAdminSpecSupport.with_fixture do |fixture|
         first = fixture.admin.create("tpl", "worker", display_name: "First")

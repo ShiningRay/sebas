@@ -61,6 +61,7 @@ module Sebas
           plugins.list plugins.get plugins.validate
           plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback plugins.uninstall
           workflows.create workflows.update workflows.delete workflows.enable
+          workflows.get
           runs.cancel runs.replay
           accounts.list accounts.status accounts.get
           accounts.create accounts.update accounts.delete accounts.enable accounts.disable accounts.rotate-credential
@@ -155,6 +156,7 @@ module Sebas
           when "join"                       then fork_join(command, params)
           when "llm.metrics.snapshot"       then metrics_snapshot(params)
           when "workflows.list"             then workflows_list
+          when "workflows.get"              then workflows_get(params)
           when "workflows.create"           then workflows_write("workflows.create", params)
           when "workflows.update"           then workflows_write("workflows.update", params)
           when "workflows.delete"           then workflows_write("workflows.delete", params)
@@ -461,6 +463,12 @@ module Sebas
           Result.invalid("runs.replay: invalid params (#{ex.message})")
         end
 
+        private def workflows_get(params : Hash(String, JSON::Any)) : Result
+          id = params["id"]?.try(&.as_s?)
+          return Result.invalid("id is required") if id.nil?
+          Workflows.get(@data_dir, id)
+        end
+
         private def workflows_list : Result
           agent_ids = ::Sebas::Platform::Config::CURRENT.get.agents.keys
           Workflows.list(@data_dir, agent_ids, @workflow_ids_getter.try(&.call))
@@ -502,14 +510,15 @@ module Sebas
 
           agent_id = params["agent_id"]?.try(&.as_s?)
           return Result.invalid("agent_id is required") if agent_id.nil? || agent_id.empty?
-          template = params["template"]?.try(&.as_s?)
-          return Result.invalid("template is required") if template.nil? || template.empty?
+          # template 可空（2026-12-19 裁决）：空 = 从零建档，非空 = 克隆该 agent 目录
+          template = params["template"]?.try(&.as_s?) || ""
           display_name = optional_string(params, "display_name")
           model = optional_string(params, "model")
           persona_patch = optional_string(params, "persona_patch")
+          avatar = optional_string(params, "avatar")
           begin
             tags = string_array(params, "tags")
-            receipt = admin.create(template, agent_id, display_name, model, tags, persona_patch)
+            receipt = admin.create(template, agent_id, display_name, model, tags, persona_patch, avatar)
             @event_sink.try(&.call("agent.created", {
               "agent_id" => JSON::Any.new(receipt["agent_id"].as_s),
               "template" => JSON::Any.new(receipt["template"].as_s),

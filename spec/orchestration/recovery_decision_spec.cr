@@ -179,3 +179,16 @@ describe "恢复状态机闭集（M10-WP2 §5）" do
     names.sort.should eq(%w[fail needs_attention reconcile retry_later wait_user].sort)
   end
 end
+
+describe "workflow 级预算覆盖（M10-WP3 §7）" do
+  it "max_attempts=2：谱系 2 次即耗尽（默认仍为 3）" do
+    RecoveryDecisionSpec.decide(attempts: 2, max_attempts: 2).verdict.needs_attention?.should be_true
+    RecoveryDecisionSpec.decide(attempts: 1, max_attempts: 2).verdict.retry_later?.should be_true
+  end
+
+  it "缺省 max_attempts：Input 默认值 = MAX_ATTEMPTS(3)，WP2 口径不变" do
+    input = RecoveryDecisionSpec.input(attempts: 2)
+    ::Sebas::Orchestration::RecoveryDecision.budget_exhausted?(input).should be_false
+    RecoveryDecisionSpec.decide(attempts: 2).verdict.retry_later?.should be_true
+  end
+end
