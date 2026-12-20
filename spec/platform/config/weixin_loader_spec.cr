@@ -1,3 +1,5 @@
+# spec-external-ok: iLink API 固定端点 ilinkai.weixin.qq.com 与 §3 账号形状断言，
+# 白名单/装载校验需要真实平台域形状，零请求（#877，真机验证留 M10.2-WP9）。
 # 微信账号装载校验（M10.2-WP3 #877，契约 §3）：独立文件避免与 loader_spec
 # 既有 describe 顺序耦合。api_key 用明文测试值（env 引用会被 Loader fail-closed）。
 require "spec"

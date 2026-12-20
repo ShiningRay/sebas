@@ -1,3 +1,4 @@
+# spec-external-ok: 含真实平台域形状断言（lark accounts.feishu.cn 与 weixin ilinkai.weixin.qq.com），零请求（#855/#877）。
 require "spec"
 require "base64"
 require "file_utils"
