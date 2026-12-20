@@ -3,11 +3,11 @@
 require "spec"
 require "json"
 require "file_utils"
-require "../../../src/channels/weixin/runtime"
-require "../../../src/platform/keys/win_credential_manager"
-require "../../../src/platform/bus/bus"
-require "../../../src/platform/store/store"
-require "../../../src/platform/keys/vault"
+require "../../src/channels/weixin/runtime"
+require "../../src/platform/keys/win_credential_manager"
+require "../../src/platform/bus/bus"
+require "../../src/platform/store/store"
+require "../../src/platform/keys/vault"
 
 alias WRT = Sebas::Channels::Weixin::RuntimeAdapter
 alias WXTR = Sebas::Channels::Weixin::Transport
