@@ -27,7 +27,11 @@
   复用 message.send 通道与幂等键、装载期出站账号 fail-closed；研判 Q1–Q5 取建议项）与
   `docs/design/plan/wbs/m11-workflow-report-channel.md`（五包 4–6 pd，期子卡 #963、工作包 #964–#968）；
   M11 扩为 25 包 / 34–56 pd（含同日入排的 M11.3 七包），总量 435.5–691.5 pd / 258 包 (#947)
-- **`agents.create` 免模板从零建档与 `avatar` 写入开放**：`template` 可空（2026-12-19 Maintainer 裁决，
+- **transcript 全文检索提案定稿并排入 M11.5（#950）**：新增 `docs/design/proposals/transcript-full-text-search.md`
+  （accepted：会话消息 user / agent 行自动入 FTS5、CJK 单字预切分与短语查询、游标驱动后台索引器与存量分批回填、
+  模型侧 `session.search` 限当前会话、管理面 `sessions.search`、`memory.search` 命中不到会话行；研判 Q1–Q4 取勾选项）与
+  `docs/design/plan/wbs/m11-transcript-full-text-search.md`（六包 9.5–15 pd，期子卡 #970、工作包 #971–#976）；
+  M11 扩为 31 包 / 43.5–71 pd，总量 445–706.5 pd / 264 包 (#978)- **`agents.create` 免模板从零建档与 `avatar` 写入开放**：`template` 可空（2026-12-19 Maintainer 裁决，
   改写 #162 模板语义）——空 = 从零建档（默认 SOUL.md 与 registry 首建同源，`persona_patch` 照旧追加，
   `model` 缺省按「模板 → main」继承），非空 = 克隆该 agent 目录；此前缺 `template` 一律拒绝
   （HTTP 400 `template is required`），现按从零建档受理，免模板回执与 `agent.created` 事件的
