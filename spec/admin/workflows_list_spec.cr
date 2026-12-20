@@ -147,6 +147,49 @@ module Sebas
       payload["directory"]["loaded"].as_a.map(&.as_s).sort!.should eq(["dup-flow", "ok-flow"])
     end
 
+    it "workflows.get 返回源文全文与内容 sha256 revision（编辑回填读命令）" do
+      # get 与 writer 同约定按 <id>.yaml 定位（update/delete 同口径）；共享 Fixture
+      # 是异名风格（ok.yaml ≠ id ok-flow），这里自建按 id 命名的夹具。
+      root = Path[Dir.tempdir, "sebas-workflows-get-spec", Random::Secure.hex(6)]
+      dir = root / "workflows"
+      FileUtils.mkdir_p(dir)
+      raw = "id: get-me\ntrigger:\n  type: cron\n  schedule: \"*/5 * * * *\"\nactions:\n  - id: a\n    tool: memory.save\n"
+      File.write(dir / "get-me.yaml", raw)
+
+      result = ::Sebas::Admin::Service::Workflows.get(root, "get-me")
+      result.ok?.should be_true
+      payload = result.payload.as(Hash(String, JSON::Any))
+      payload["id"].as_s.should eq("get-me")
+      payload["source"].as_s.should eq(raw)
+      payload["revision"].as_s.should eq(Digest::SHA256.hexdigest(raw))
+      FileUtils.rm_rf(root)
+    end
+
+    it "workflows.get 边界：缺 id 400、未知 id 404、不可读文件 500、白名单要 token" do
+      missing = ::Sebas::Admin::Service::Workflows.get(fixture.root, "")
+      missing.ok?.should be_false
+      missing.status.should eq(400)
+
+      unknown = ::Sebas::Admin::Service::Workflows.get(fixture.root, "no-such-flow")
+      unknown.ok?.should be_false
+      unknown.status.should eq(404)
+      err = unknown.error
+      err.should_not be_nil
+      err.as(String).should contain("workflow not found")
+
+      unreadable = ::Sebas::Admin::Service::Workflows.get(fixture.root, "dir")
+      unreadable.ok?.should be_false
+      unreadable.status.should eq(500)
+
+      ::Sebas::Admin::Service::Commands.known?("workflows.get").should be_true
+      ::Sebas::Admin::Service::Commands.auth_required?("workflows.get").should be_true
+      # commands.call 路径：dir.yaml 的 workflow id 段是 "dir"（文件存在但不可读）
+      # → 500，证明命令分发与 service 直调同口径（ok-flow 是异名文件，404 属预期）
+      via_commands = fixture.commands.call("workflows.get", {"id" => JSON::Any.new("dir")})
+      via_commands.should_not be_nil
+      via_commands.as(::Sebas::Admin::Service::Result).status.should eq(500)
+    end
+
     it "命令服务接线：workflows.list 可识别且非白名单读命令一律要 token" do
       ::Sebas::Admin::Service::Commands.known?("workflows.list").should be_true
       ::Sebas::Admin::Service::Commands.auth_required?("workflows.list").should be_true

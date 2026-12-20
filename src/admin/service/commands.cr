@@ -61,6 +61,7 @@ module Sebas
           plugins.list plugins.get plugins.validate
           plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback plugins.uninstall
           workflows.create workflows.update workflows.delete workflows.enable
+          workflows.get
           runs.cancel runs.replay
           accounts.list accounts.status accounts.get
           accounts.create accounts.update accounts.delete accounts.enable accounts.disable accounts.rotate-credential
@@ -155,6 +156,7 @@ module Sebas
           when "join"                       then fork_join(command, params)
           when "llm.metrics.snapshot"       then metrics_snapshot(params)
           when "workflows.list"             then workflows_list
+          when "workflows.get"              then workflows_get(params)
           when "workflows.create"           then workflows_write("workflows.create", params)
           when "workflows.update"           then workflows_write("workflows.update", params)
           when "workflows.delete"           then workflows_write("workflows.delete", params)
@@ -459,6 +461,12 @@ module Sebas
           writer.replay(run_id, operator)
         rescue ex : JSON::ParseException
           Result.invalid("runs.replay: invalid params (#{ex.message})")
+        end
+
+        private def workflows_get(params : Hash(String, JSON::Any)) : Result
+          id = params["id"]?.try(&.as_s?)
+          return Result.invalid("id is required") if id.nil?
+          Workflows.get(@data_dir, id)
         end
 
         private def workflows_list : Result
