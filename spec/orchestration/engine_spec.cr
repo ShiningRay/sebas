@@ -83,6 +83,41 @@ module Sebas
       store.close
     end
 
+    it "emits workflow.started once per real run and not on duplicate intents (SSE 旁路)" do
+      store = engine_tmp_store
+      tool = CountingTool.new
+      registry = ::Sebas::Tools::Registry.new
+      registry.register(tool)
+      engine = ::Sebas::Orchestration::Engine.new(store, ::Sebas::Tools::Executor.new(registry, ::Sebas::Channels::Registry.new))
+      wf = engine_workflow("wf-event", 1)
+      engine.register(wf)
+
+      fired = [] of Tuple(String, String, String)
+      engine.on_run_started = ->(workflow_id : String, event_id : String, session : String) do
+        fired << {workflow_id, event_id, session}
+        nil
+      end
+
+      engine.run_sync(wf, "evt-event-1")
+      fired.size.should eq(1)
+      fired[0][0].should eq("wf-event")
+      fired[0][1].should eq("evt-event-1")
+      fired[0][2].should eq("agent:main:engine:orchestration")
+
+      # 同 event_id 二次启动：intent 已存在 → 无 run，事件不再发（与真实 run 一一对应）
+      engine.start(wf, "evt-event-1").should be_nil
+      fired.size.should eq(1)
+
+      # 发射异常不波及 run：回调抛错后动作照常执行
+      engine.on_run_started = ->(_workflow_id : String, _event_id : String, _session : String) do
+        raise "sink boom"
+      end
+      result = engine.run_sync(wf, "evt-event-2")
+      result.ok?.should be_true
+      tool.count.should eq(2)
+      store.close
+    end
+
     it "replays from the last checkpoint without re-executing completed phases (§14 M2 验收第 1 条)" do
       store = engine_tmp_store
       tool = CountingTool.new

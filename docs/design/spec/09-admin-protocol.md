@@ -121,6 +121,7 @@
   管理面须收起批准入口，只留拒绝；中心侧同样拒绝批准（`approvals.approve` 返回
   `no pending approval <id>`，pending 保留到超时或被拒绝）。
 - `event.approval.decided`：`{id, tool, run_id, approved, reason}`。审批终态是权威来源（`approvals.pending` 只描述当下），事件仅作提示；迟到的批准被拒（deadline 已过）同样发出 `approved=false` 的 decided。
+- `event.workflow.started`：`{workflow, event_id, session}`——每次真实 run 启动恰一帧（cron / webhook / event / account 触发与恢复重放同源，`Engine#start` 与 `run_sync` 两路都发）。发出时机在 intent 落库之后：重放/重复投递的同 `event_id` 二次启动不再发，事件与 run 一一对应；sink 抛错只记日志，不波及 run。消费方（概览画布触发器脉冲）按 `workflow` 对应画布触发器节点。
 - 事件是旁路：sink 未装配或抛错都不影响事务提交与审计账本。
 
 **TUI 入站与出口（M6.5-WP4 #267，[tui-conversational-console.md](../proposals/tui-conversational-console.md) §2 / §3.1）**：

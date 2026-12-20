@@ -45,6 +45,12 @@ module Sebas
       # 缺省自建一份，既有直接构造 Engine 的调用方行为不变（无命令登记即不取消）。
       getter cancellations : RunCancellations
 
+      # run 启动事件出口（管理面 SSE 旁路，#952 测试链发现画布需要）：gateway
+      # 经 wire_event_sinks 注入，把 workflow.started 推给 events.subscribe 订阅方
+      # （概览画布触发器脉冲）。参数 = (workflow_id, trigger_event_id, ctx_session)。
+      # 缺省 nil = 不发事件，既有调用方行为不变；发射异常由注入方兜（不波及 run）。
+      property on_run_started : Proc(String, String, String, Nil)? = nil
+
       def initialize(@store : ::Sebas::Platform::Store::Store,
                      @executor : Tools::Executor, @account_id : String = "engine",
                      @ledger : Ledger? = nil,
@@ -89,8 +95,22 @@ module Sebas
         hook_bus.observe("task.start", JSON.parse("{}"),
           JSON.parse(%({"run_id": #{run_id.to_json}, "workflow_id": #{workflow.id.to_json}})),
           idempotency_key: "task.start:#{run_id}")
+        emit_run_started(workflow.id, trigger_event_id, session)
         spawn_run(task.id, workflow, trigger_event_id, session)
         run_id
+      end
+
+      # workflow.started 事件（SSE 旁路）：record_intent 之后才发——重放/重复
+      # 投递的同 event_id 二次启动在此前已 return，事件与真实 run 一一对应。
+      # 发射失败只记日志，不波及 run 本身（与 emit_transcript_appended 同口径）。
+      private def emit_run_started(workflow_id : String, trigger_event_id : String, session : String) : Nil
+        sink = @on_run_started
+        return unless sink
+        begin
+          sink.call(workflow_id, trigger_event_id, session)
+        rescue ex
+          Log.warn(exception: ex) { "workflow.started event skipped (workflow=#{workflow_id})" }
+        end
       end
 
       # run id → 原 trigger event id（M9.2-WP4 #711）：`${trigger.event_id}` 的
@@ -146,6 +166,7 @@ module Sebas
         hook_bus.observe("task.start", JSON.parse("{}"),
           JSON.parse(%({"run_id": #{run_id.to_json}, "workflow_id": #{workflow.id.to_json}})),
           idempotency_key: "task.start:#{run_id}")
+        emit_run_started(workflow.id, trigger_event_id, session)
         execute_phases(task.id, workflow, session, idempotency_scope: trigger_event_id)
       end
 
