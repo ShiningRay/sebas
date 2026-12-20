@@ -8,6 +8,7 @@ require "http/web_socket"
 require "json"
 require "uri"
 require "random/secure"
+require "../config/schema"
 
 module Sebas
   module Platform
@@ -41,9 +42,10 @@ module Sebas
         def probe(channel : String, platform : String?,
                   credentials : Hash(String, String)) : ProbeResult
           case channel
-          when "lark"  then probe_lark(platform, credentials)
-          when "wecom" then probe_wecom(credentials)
-          else              ProbeResult.failed("渠道 #{channel} 不支持连接探测")
+          when "lark"   then probe_lark(platform, credentials)
+          when "wecom"  then probe_wecom(credentials)
+          when "weixin" then probe_weixin(platform, credentials)
+          else               ProbeResult.failed("#{channel} 不支持连接探测")
           end
         end
 
@@ -80,6 +82,35 @@ module Sebas
         end
 
         # 企微：WSS 建连 + aibot_subscribe 握手，等对应 req_id 的 ack 帧。
+        # 微信 iLink：getconfig 只读握手（M10.2-WP3 #877，契约 §5.3）。
+        # 尚未真机验证（M10.2-WP9）——失败按「已保存、连接未验证」回执，
+        # 不回显 token。base 主机取 platform（Provider confirmed.baseurl），
+        # 缺省官方主机。
+        private def probe_weixin(platform : String?,
+                                 credentials : Hash(String, String)) : ProbeResult
+          token = credentials["bot_token"]?.to_s
+          if token.empty?
+            return ProbeResult.failed("缺少 bot_token，未做连接验证")
+          end
+          host = platform.presence || ::Sebas::Platform::Config::WEIXIN_DEFAULT_API_BASE.sub("https://", "")
+          unless ::Sebas::Platform::Config::WEIXIN_ALLOWED_API_HOSTS.includes?(host)
+            return ProbeResult.failed("api_base_url 主机不在白名单，未做连接验证")
+          end
+          client = HTTP::Client.new(host, tls: true)
+          client.read_timeout = READ_TIMEOUT
+          resp = client.post("/ilink/bot/getconfig",
+            headers: HTTP::Headers{"Content-Type"  => "application/json",
+                                   "Authorization" => "Bearer #{token}"},
+            body: ({} of String => String).to_json)
+          if resp.status.success?
+            ProbeResult.ok
+          else
+            ProbeResult.failed("getconfig HTTP #{resp.status}")
+          end
+        rescue ex
+          ProbeResult.failed("微信连接探测失败：#{ex.message}")
+        end
+
         private def probe_wecom(credentials : Hash(String, String)) : ProbeResult
           bot_id = (credentials["bot_id"]? || credentials["corpid"]?).to_s
           secret = credentials["aibot_secret"]?.to_s

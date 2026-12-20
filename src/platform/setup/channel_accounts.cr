@@ -15,14 +15,15 @@ module Sebas
       # 渠道种类是闭集：多一类就得多一条联调口径，不能靠字符串自由发挥。
       # Slack（M8.2-WP1 #143）与 email/wecom/lark 同路：双 token 都是命名凭据集，
       # 走 credential_refs；telegram 不在此列（bot_token 是直接字段，另走 M3 轨）。
-      CHANNEL_KINDS = %w[email wecom lark slack]
+      CHANNEL_KINDS = %w[email wecom lark slack weixin]
 
       # 向导展示名（渠道枚举与展示文案一处维护）。
       CHANNEL_LABELS = {
-        "email" => "邮箱（email）",
-        "wecom" => "企业微信（wecom）",
-        "lark"  => "飞书（lark）",
-        "slack" => "Slack（slack）",
+        "email"  => "邮箱（email）",
+        "wecom"  => "企业微信（wecom）",
+        "lark"   => "飞书（lark）",
+        "slack"  => "Slack（slack）",
+        "weixin" => "微信（weixin）",
       }
 
       # 每个渠道允许的**非秘密**字段（直接写成账号上的标量）。
@@ -31,6 +32,9 @@ module Sebas
         "wecom" => %w[mode callback_path],
         "lark"  => %w[platform receive],
         "slack" => %w[api_base_url],
+        # weixin（M10.2-WP3 #877）：bot_id 为 ilink 身份、api_base_url 为
+        # confirmed.baseurl（白名单见 Config::WEIXIN_ALLOWED_API_HOSTS）。
+        "weixin" => %w[bot_id api_base_url],
       }
 
       # 渠道**全部已知**的凭据名（全部经 `credential_refs` 指向 vault，不写明文）。
@@ -38,10 +42,11 @@ module Sebas
       # 在 `MODE_CREDENTIALS`（#818：两种形态的凭据名互不通用，用并集当白名单，
       # 具体要哪几项由 `required_credentials` 决定）。
       CHANNEL_CREDENTIALS = {
-        "email" => %w[user password],
-        "wecom" => %w[corpid agentid token aes_key secret aibot_secret bot_id],
-        "lark"  => %w[app_id app_secret],
-        "slack" => %w[app_token bot_token],
+        "email"  => %w[user password],
+        "wecom"  => %w[corpid agentid token aes_key secret aibot_secret bot_id],
+        "lark"   => %w[app_id app_secret],
+        "slack"  => %w[app_token bot_token],
+        "weixin" => %w[bot_token],
       }
 
       # 形态相关的必填凭据名（#818）。`Loader#validate_wecom_account` 是权威：

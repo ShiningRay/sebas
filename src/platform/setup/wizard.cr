@@ -6,6 +6,7 @@ require "../onboarding/flow"
 require "../onboarding/landing"
 require "../onboarding/feishu"
 require "../onboarding/wecom"
+require "../onboarding/weixin"
 require "./answers"
 require "./ui"
 
@@ -414,8 +415,9 @@ class Sebas::Platform::Setup::Wizard
       return factory.call(channel)
     end
     case channel
-    when "lark"  then ::Sebas::Platform::Onboarding::Feishu::Provider.new
-    when "wecom" then ::Sebas::Platform::Onboarding::Wecom::Provider.new
+    when "lark"   then ::Sebas::Platform::Onboarding::Feishu::Provider.new
+    when "wecom"  then ::Sebas::Platform::Onboarding::Wecom::Provider.new
+    when "weixin" then ::Sebas::Platform::Onboarding::Weixin::Provider.new
     end
   end
 

@@ -33,6 +33,7 @@
 - **世代隔离热换**：凭据轮换走 `replace_account(old, new)`——stop 锚定旧实例对象（迟到的旧代 stop 通知不作用于新实例）→ 摘除按对象身份清账 → 注册新 → 启动新，顺序即契约「停止旧实例 → 注册新实例 → 启动新实例」。
 - **ReloadFailed 回执**：onboarding 落地回执新增 `reload`（`applied` / `failed` / `skipped`）与 `reload_errors`——配置已写盘但热更新未接受或适配器装配失败时错误摘要随回执透出，不被 `Receipt#ok?` 吞掉；`ok` 只代表落地（写盘），不宣称账号已上线。
 - **owner-only 渠道闸**：无 Binding 的 `weixin` / `qqbot` 外部消息只能审计丢弃，不进前台接待 fallback（扫码 allowlist 未配好时不借匿名会话绕过 owner-only）；既有渠道路径不变。
+- **微信配置模型与 iLink 扫码适配器**（M10.2-WP3 #877，同提案 §3/§5.1/§5.3）：`weixin` 进 `CHANNEL_TYPES`（装载期校验 bot_type=3、bot_id 同渠道唯一、api_base_url 白名单 HTTPS、bot_token 走 credential_refs）；iLink Provider 状态映射——scaned 未确认不写凭据、scaned_but_redirect 白名单外 fail-closed 且只切本次轮询主机、binded_redirect 报错提示选择已有账号、confirmed 三字段齐全才进 Landing；二维码只编码 qrcode_img_content URL、local_token_list ≤10 不进日志；本地策略 8 分钟/1 秒/35 秒/3 次刷新；探测用 getconfig 只读握手（失败回执「已保存、连接未验证」）；真机扫码绑定留 WP9。
 - **共享 onboarding 二次验证码与账号字段**（M10.2-WP1 #875，同提案 §4）：`Provider` 新增可选
   `verify_capable?` / `verify(code, state)`（缺省不支持——lark/wecom poll 永不回新状态），状态机新增
   `PollStatus::VerificationRequired` 与 `Phase::VerificationRequired`：poll 回该状态暂停自动轮询，

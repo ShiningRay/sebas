@@ -68,12 +68,13 @@ module Sebas
 
         Log = ::Sebas::Log.for("onboarding.landing")
 
-        SUPPORTED_CHANNELS = {"lark", "wecom"}
+        SUPPORTED_CHANNELS = {"lark", "wecom", "weixin"}
 
         # 新写路径的凭据形状（提案 §3.2/§3.3）：键集必须精确一致。
         CREDENTIAL_KEYS = {
-          "lark"  => %w[app_id app_secret],
-          "wecom" => %w[bot_id aibot_secret],
+          "lark"   => %w[app_id app_secret],
+          "wecom"  => %w[bot_id aibot_secret],
+          "weixin" => %w[bot_token], # M10.2-WP3 #877：iLink 唯一秘密（Loader 亦强制）
         }
 
         # 各渠道可登记的非秘密账号元数据字段（M10.2-WP1 #875，契约 §4）：
@@ -83,6 +84,9 @@ module Sebas
         ACCOUNT_FIELD_KEYS = {
           "lark"  => [] of String,
           "wecom" => [] of String,
+          # weixin（M10.2-WP3 #877）：bot_id 为 ilink 身份、api_base_url 为
+          # confirmed.baseurl（运行期出站主机）——均非秘密结构字段。
+          "weixin" => %w[bot_id api_base_url],
         }
 
         LARK_PLATFORMS = {"feishu.cn", "larksuite.com"}
@@ -273,6 +277,11 @@ module Sebas
           fields = if request.channel == "lark"
                      platform = request.platform.empty? ? "feishu.cn" : request.platform
                      {"platform" => platform, "receive" => "ws-longconn"}
+                   elsif request.channel == "weixin"
+                     # M10.2-WP3 #877：bot_type 是 schema 缺省（=3），不显式落
+                     # 字段（CHANNEL_FIELDS 白名单不含它）；bot_id/api_base_url
+                     # 由 confirmed 元数据经 account_fields 白名单并入（下方 merge）。
+                     {} of String => String
                    else
                      {"mode" => "aibot-longconn"}
                    end
@@ -350,7 +359,15 @@ module Sebas
           end
 
           identity_names = request.channel == "lark" ? ["app_id"] : ["bot_id", "corpid"]
-          identity_value = request.channel == "lark" ? request.credentials["app_id"]? : request.credentials["bot_id"]?
+          # weixin（M10.2-WP3 #877）：ilink 身份在账号字段 bot_id（非秘密），
+          # 不在凭据（唯一秘密 bot_token）；同 bot_id 只允许一个账号。
+          identity_value = if request.channel == "lark"
+                             request.credentials["app_id"]?
+                           elsif request.channel == "weixin"
+                             request.account_fields["bot_id"]?
+                           else
+                             request.credentials["bot_id"]?
+                           end
           return unless identity_value
 
           existing.each do |account|

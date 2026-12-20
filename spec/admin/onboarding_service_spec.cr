@@ -119,13 +119,41 @@ end
 class VerifyCapableOnboardProvider < ScriptedOnboardProvider
   getter verify_codes = [] of String
   getter verify_calls = 0
+  getter _credentials : Hash(String, String)? = nil
+  getter _metadata : Hash(String, String) = {} of String => String
 
   def initialize(poll_outcomes, @verify_outcomes : Array(ONB::PollOutcome))
     super(poll_outcomes)
   end
 
+  @_platform : String? = nil
+
+  def platform : String
+    @_platform || "feishu.cn"
+  end
+
+  def _platform=(v : String)
+    @_platform = v
+  end
+
+  def credentials : Hash(String, String)
+    @_credentials || super
+  end
+
+  def _credentials=(v : Hash(String, String))
+    @_credentials = v
+  end
+
   def verify_capable? : Bool
     true
+  end
+
+  def platform_metadata : Hash(String, String)
+    @_metadata
+  end
+
+  def _metadata=(v : Hash(String, String))
+    @_metadata = v
   end
 
   def verify(code : String, state : ONB::PollState) : ONB::PollOutcome
@@ -519,5 +547,38 @@ describe OSV do
       bad2.ok?.should be_false
       vprovider.verify_calls.should eq(0) # 格式闸在平台调用之前
     end
+  end
+
+  it "weixin 渠道经 onboarding 面可达：begin/poll verification_required/verify 全链（#877）" do
+    provider = VerifyCapableOnboardProvider.new(
+      [ONB::PollOutcome.new(ONB::PollStatus::VerificationRequired),
+       ONB::PollOutcome.new(ONB::PollStatus::Waiting),
+       ONB::PollOutcome.new(ONB::PollStatus::Authorized)],
+      [ONB::PollOutcome.new(ONB::PollStatus::Waiting)])
+    provider._platform = "ilinkai.weixin.qq.com"
+    provider._credentials = {"bot_token" => "sec_wx"}
+    provider._metadata = {"bot_id" => "wxbot@im.bot", "api_base_url" => "https://ilinkai.weixin.qq.com"}
+    env = os_env("verify-wx")
+    now = 1_900_000_000_i64
+    service = os_service(env, provider, clock: -> { now })
+    result = service.begin_session(os_params({"channel" => "weixin", "account_id" => "personal"}))
+    result.ok?.should be_true
+    attempt_id = os_payload(result)["attempt_id"].as_s
+
+    r1 = service.poll(os_params({"attempt_id" => attempt_id}))
+    os_payload(r1)["status"].as_s.should eq("verification_required")
+
+    now += 30
+    r2 = service.verify(os_params({"attempt_id" => attempt_id, "code" => "654321"}))
+    r2.ok?.should be_true
+    os_payload(r2)["status"].as_s.should eq("polling")
+
+    r3 = service.poll(os_params({"attempt_id" => attempt_id}))
+    os_payload(r3)["status"].as_s.should eq("waiting")
+    r4 = service.poll(os_params({"attempt_id" => attempt_id}))
+    payload = os_payload(r4)
+    payload["status"].as_s.should eq("accepted")
+    payload["channel"].as_s.should eq("weixin")
+    payload["account_id"].as_s.should eq("personal")
   end
 end

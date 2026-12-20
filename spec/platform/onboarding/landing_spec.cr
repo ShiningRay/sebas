@@ -1,3 +1,4 @@
+# spec-external-ok: 含真实平台域形状断言（lark accounts.feishu.cn 与 weixin ilinkai.weixin.qq.com），零请求（#855/#877）。
 require "spec"
 require "base64"
 require "file_utils"
@@ -272,6 +273,55 @@ describe LandNS::Landing do
       many = LandNS::Landing.binded_redirect(["acct-a", "acct-b"])
       many.duplicate?.should be_false
       many.account_id.should be_nil # 不猜测：多候选不做选择
+    end
+  end
+
+  describe "weixin 落地（M10.2-WP3 #877）" do
+    it "白名单两键 account_fields + bot_token 凭据 → Accepted，配置含结构字段与引用" do
+      env = landing_env("wx-ok")
+      landing = LandNS::Landing.new(env.config_path, env.vault,
+        prober: FakeLandingProber.new(LandNS::ProbeResult.ok))
+      request = landing_request("weixin", "personal", nil, nil, "main",
+        {"bot_token" => "sec_wx"},
+        {"bot_id" => "wxbot@im.bot", "api_base_url" => "https://ilinkai.weixin.qq.com"})
+      receipt = landing.land(request)
+      receipt.status.should eq(LandNS::ReceiptStatus::Accepted)
+      config = File.read(env.config_path)
+      config.should contain("bot_id: wxbot@im.bot")
+      config.should contain("api_base_url: https://ilinkai.weixin.qq.com")
+      config.should contain("bot_token: keyring:weixin/personal/bot_token")
+      config.should_not contain("sec_wx") # 秘密只进 vault
+      env.vault.reload!
+      env.vault.get("weixin", "personal", "bot_token").should eq("sec_wx")
+    end
+
+    it "weixin 未知 account_fields 键 → 整单拒绝" do
+      env = landing_env("wx-badfield")
+      landing = LandNS::Landing.new(env.config_path, env.vault,
+        prober: FakeLandingProber.new(LandNS::ProbeResult.ok))
+      request = landing_request("weixin", "personal", nil, nil, "main",
+        {"bot_token" => "sec_wx"}, {"nickname" => "x"})
+      receipt = landing.land(request)
+      receipt.status.should eq(LandNS::ReceiptStatus::Rejected)
+      receipt.message.should contain("不在渠道 weixin 的可登记字段内")
+    end
+
+    it "探测失败 → Unverified（已保存、连接未验证），不报 accepted" do
+      env = landing_env("wx-unverified")
+      landing = LandNS::Landing.new(env.config_path, env.vault,
+        prober: FakeLandingProber.new(LandNS::ProbeResult.failed("getconfig HTTP 503")))
+      request = landing_request("weixin", "personal", nil, nil, "main",
+        {"bot_token" => "sec_wx"},
+        {"bot_id" => "wxbot@im.bot", "api_base_url" => "https://ilinkai.weixin.qq.com"})
+      receipt = landing.land(request)
+      receipt.status.should eq(LandNS::ReceiptStatus::Unverified)
+      receipt.message.should contain("已保存、连接未验证")
+    end
+
+    it "NetworkProber 缺 bot_token：不做连接验证直接 failed（不触网）" do
+      result = LandNS::NetworkProber.new.probe("weixin", nil, {} of String => String)
+      result.verified.should be_false
+      result.message.should contain("缺少 bot_token")
     end
   end
 end
