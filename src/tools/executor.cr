@@ -197,6 +197,21 @@ module Sebas
           ReplaySemantics::Effectful, Risk::High, SideEffect::NetWrite)
       end
 
+      # 对账参考实现（M10-WP5 #833，§11）：message.send 是现有幂等写路径——
+      # 声明幂等、携带稳定键；但渠道层无可靠回执查询，按 §11「远程服务没有
+      # 可靠回执时必须返回 unknown，不能以调用没报错推断 applied」落 unknown。
+      # 这是对「现有幂等写路径」的诚实参考：声明可对账 ≠ 具备对账证据。
+      def reconcile_capable? : Bool
+        true
+      end
+
+      def reconcile(args : JSON::Any, ctx : ToolContext) : ReconcileVerdict?
+        key = args["idempotency_key"]?.try(&.as_s?) || ""
+        memo = ctx.store.memo_get("tool-send:#{key}")
+        return ReconcileVerdict.new(:applied, "memo done (key=#{key[0, 32]})") if memo.try(&.starts_with?("done:"))
+        ReconcileVerdict.new(:unknown, "channel #{args["channel"]?.try(&.as_s?)} has no receipt query")
+      end
+
       def run(args : JSON::Any, ctx : ToolContext) : ToolResult
         channel = args["channel"]?.try(&.as_s?)
         account = args["account"]?.try(&.as_s?)

@@ -33,6 +33,7 @@
 - **世代隔离热换**：凭据轮换走 `replace_account(old, new)`——stop 锚定旧实例对象（迟到的旧代 stop 通知不作用于新实例）→ 摘除按对象身份清账 → 注册新 → 启动新，顺序即契约「停止旧实例 → 注册新实例 → 启动新实例」。
 - **ReloadFailed 回执**：onboarding 落地回执新增 `reload`（`applied` / `failed` / `skipped`）与 `reload_errors`——配置已写盘但热更新未接受或适配器装配失败时错误摘要随回执透出，不被 `Receipt#ok?` 吞掉；`ok` 只代表落地（写盘），不宣称账号已上线。
 - **owner-only 渠道闸**：无 Binding 的 `weixin` / `qqbot` 外部消息只能审计丢弃，不进前台接待 fallback（扫码 allowlist 未配好时不借匿名会话绕过 owner-only）；既有渠道路径不变。
+- **结果对账与幂等写恢复**（M10-WP5 #833，[unattended-recovery.md](../proposals/unattended-recovery.md) §11）：工具可选覆写 `reconcile` 返回 `applied / not_applied / unknown` 三值与脱敏证据——`applied` 记证据并派发新 Attempt 继续（外部按稳定键去重，不双发）；`not_applied` 仅在原重试条件满足（transient 可恢复）时派发重试该动作，不跳过后续；`unknown`/无能力按 Q6 进入 `waiting_user` 不自动重放。`RecoveryDecision` 扩「明确声明幂等（effectful + 稳定键）+ 可恢复错误」开放自动重试（无键 effectful 仍 fail-closed）。对账引用执行时同源展开的幂等键，Attempt 间逐字稳定。
 
 **管理面账号写命令与账号级开关**（M8.8，#846–#849；M8.8-WP5 #850 核验后回写）：账号生命周期增加两个配置级字段与一条管理面写路径——
 
