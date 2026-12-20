@@ -189,10 +189,20 @@ module Sebas
                   # fail-closed 丢弃并留错（契约 §6），后续事件继续处理
                   Log.error(exception: ex) { "admission failed, event dropped fail-closed (event=#{event.event_id})" }
                 end
+                begin
+                  @triggers.dispatch_event(event) # event 触发内联（#952）：总线单消费者，触发与聊天路由并存
+                rescue ex
+                  Log.error(exception: ex) { "event trigger dispatch failed, continue (event=#{event.event_id})" }
+                end
               when Bus::AccountEvent
                 @ipc.tap.publish(Admin::IPC.event_line("account.#{event.kind}", {
                   "account_id" => JSON::Any.new(event.account_id),
                 }))
+                begin
+                  @triggers.dispatch_event(event) # account 触发内联（#952，同上）
+                rescue ex
+                  Log.error(exception: ex) { "account trigger dispatch failed, continue (event=#{event.event_id})" }
+                end
               end
             end
           end
