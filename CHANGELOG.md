@@ -7,7 +7,7 @@
 
 ### Added
 
-- **钉钉 Stream 长连接运行时（M10.3-WP2 #888）** (#TBD)：新增 `Dingtalk::StreamAdapter` 与
+- **钉钉 Stream 长连接运行时（M10.3-WP2 #888）** (#1076)：新增 `Dingtalk::StreamAdapter` 与
   `src/channels/dingtalk/{dingtalk,transport,stream_longconn}.cr`——每账号受监督 fiber，每次建连先
   `POST /v1.0/gateway/connections/open` 换一次性 ticket，endpoint 只接受官方 WSS 主机；`SYSTEM` ping
   回 `opaque`，`disconnect`/断线退避重连；`CALLBACK` 先落 `dingtalk_inbox`（`event_id` UNIQUE，跨重启
