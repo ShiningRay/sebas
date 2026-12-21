@@ -46,6 +46,27 @@ def bw_env(name : String, yaml : String = bw_base_yaml)
   {dir: dir, path: path, writer: writer}
 end
 
+def bw_dingtalk_yaml : String
+  <<-YAML
+    channels:
+      dingtalk:
+        accounts:
+          - id: main
+            client_id: ding-client-1
+            credential_refs:
+              client_id: keyring:dingtalk/main/client_id
+              client_secret: keyring:dingtalk/main/client_secret
+      tui:
+        accounts: [{ id: local }]
+    agents:
+      main: { model: fake/chat }
+    providers:
+      deepseek: { protocol: openai-compatible }
+    gateway:
+      http: { bind: 127.0.0.1, port: 18790 }
+    YAML
+end
+
 module Sebas
   describe "bindings 写命令 (M9.5 扩展)" do
     it "list 读 CURRENT bindings 段" do
@@ -99,6 +120,34 @@ module Sebas
       result = writer.remove(JSON.parse(%({"channel": "email", "account": "acc-a", "agent": "main"})))
       result.status.should eq(200)
       ::Sebas::Platform::Config::CURRENT.get.bindings.should be_empty
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "ensure_exact 支持 dingtalk 且 exact-peer 幂等；同账号不同 peer 不误伤（#890）" do
+      env = bw_env("exact-peer", bw_dingtalk_yaml)
+      writer = env[:writer]
+
+      first = writer.ensure_exact("dingtalk", "main", "c2c:staff-1", "main")
+      first.status.should eq(200)
+      first.payload.try(&.["applied"].as_bool).should be_true
+      again = writer.ensure_exact("dingtalk", "main", "c2c:staff-1", "main")
+      again.status.should eq(200)
+      again.payload.try(&.["applied"].as_bool).should be_false
+      again.payload.try(&.["existing"].as_bool).should be_true
+      ::Sebas::Platform::Config::CURRENT.get.bindings.size.should eq(1)
+
+      group = writer.ensure_exact("dingtalk", "main", "group:group-1", "main")
+      group.status.should eq(200)
+      group.payload.try(&.["applied"].as_bool).should be_true
+      ::Sebas::Platform::Config::CURRENT.get.bindings.size.should eq(2)
+      %w[c2c:staff-1 group:group-1].each do |peer|
+        ::Sebas::Platform::Config::CURRENT.get.bindings.any? { |b| b.peer == peer }.should be_true
+      end
+      File.read(env[:path]).should contain("c2c:staff-1")
+
+      writer.ensure_exact("pigeon", "main", "c2c:staff-1", "main").status.should eq(400)
+      writer.ensure_exact("dingtalk", "nope", "c2c:staff-1", "main").status.should eq(400)
+      writer.ensure_exact("dingtalk", "main", "c2c:staff-1", "ghost").status.should eq(400)
       FileUtils.rm_rf(env[:dir])
     end
   end

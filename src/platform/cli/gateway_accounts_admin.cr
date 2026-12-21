@@ -27,6 +27,7 @@ module Sebas
             ->(channel : String, account_id : String) { channel_last_event[{channel, account_id}]? },
             ->(channel : String, account_id : String) { rebuild_channel_account(channel, account_id); nil })
           wire_onboarding_service
+          wire_dingtalk_pairing_service
         end
 
         # onboarding.begin / poll / cancel 装配（Web 扫码接线 #867）：会话与

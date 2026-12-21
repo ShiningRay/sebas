@@ -52,6 +52,25 @@ module Sebas
               resolve_account_credentials("telegram", account.id, account.credentials, account.credential_refs)
             end
           end
+          # dingtalk（M10.3-WP4 #890）：client_id/client_secret 均只走 vault；
+          # 装配前逐条解析验证（缺条目 fail-closed，启动失败不留半可用）。
+          config.channels.dingtalk.try do |channel|
+            channel.accounts.each do |account|
+              resolve_dingtalk_credentials("dingtalk", account.id, account.credential_refs)
+            end
+          end
+        end
+
+        # DingtalkAccount 不设 credentials 字典（适配器运行期从 vault 取真值）：
+        # 这里校验引用格式/归属并解析两键，确认 vault 条目存在且非空。
+        private def resolve_dingtalk_credentials(channel_type : String, account_id : String,
+                                                 refs : Hash(String, String)) : Nil
+          refs.keys.sort!.each do |name|
+            label = "channels.#{channel_type}.accounts[id=#{account_id}].credential_refs.#{name}"
+            ::Sebas::Platform::Keys::CredentialRef.parse(refs[name])
+              .check!(channel_type, account_id, label)
+              .resolve(@vault)
+          end
         end
 
         private def resolve_account_credentials(channel_type : String, account_id : String,

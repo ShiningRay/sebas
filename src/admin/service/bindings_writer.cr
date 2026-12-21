@@ -127,6 +127,53 @@ module Sebas
           Result.failure("internal: #{ex.message}")
         end
 
+        # 配对等系统路径的 exact-peer 绑定写入（M10.3-WP4 #890）：与 create 同一
+        # 校验与 reload 先验后换/原子落盘通道；已存在完全相同的四元组时幂等
+        # 返回 applied=false，不重复追加，也不受同账号其它 peer 的三元组去重误伤。
+        def ensure_exact(channel : String, account : String, peer : String, agent : String) : Result
+          validate_channel_account(channel, account)
+          validate_agent(agent)
+          existing = @bindings.call
+          if existing.any? { |b| b.channel == channel && b.account == account && b.peer == peer && b.agent == agent }
+            return Result.ok({
+              "channel"  => JSON::Any.new(channel),
+              "account"  => JSON::Any.new(account),
+              "peer"     => JSON::Any.new(peer),
+              "agent"    => JSON::Any.new(agent),
+              "applied"  => JSON::Any.new(false),
+              "existing" => JSON::Any.new(true),
+              "total"    => JSON::Any.new(existing.size.to_i64),
+            } of String => JSON::Any)
+          end
+
+          raw = read_config
+          doc = parse_document(raw)
+          bindings_node = ensure_bindings_array(doc)
+          entry = {} of String => YAML::Any
+          entry["channel"] = YAML::Any.new(channel)
+          entry["account"] = YAML::Any.new(account)
+          entry["peer"] = YAML::Any.new(peer)
+          entry["agent"] = YAML::Any.new(agent)
+          bindings_node << mapping_to_any(entry)
+
+          commit(raw, doc.to_yaml)
+          Result.ok({
+            "channel"  => JSON::Any.new(channel),
+            "account"  => JSON::Any.new(account),
+            "peer"     => JSON::Any.new(peer),
+            "agent"    => JSON::Any.new(agent),
+            "applied"  => JSON::Any.new(true),
+            "existing" => JSON::Any.new(false),
+            "total"    => JSON::Any.new((existing.size + 1).to_i64),
+          } of String => JSON::Any)
+        rescue ex : ArgumentError
+          Result.invalid(ex.message.to_s)
+        rescue ex : Rejected
+          Result.invalid(ex.errors.join("; "))
+        rescue ex : WriteFailure
+          Result.failure("internal: #{ex.message}")
+        end
+
         # 三元组（account/peer 省略 = 万能匹配）定位第一条匹配绑定。
         private def find_binding_index(existing : Array(::Sebas::Platform::Config::BindingConfig),
                                        channel : String, account : String?, peer : String?, agent : String) : Int32?
@@ -168,6 +215,7 @@ module Sebas
             "slack"    => channels.slack,
             "telegram" => channels.telegram,
             "tui"      => channels.tui,
+            "dingtalk" => channels.dingtalk,
           }
           container = containers[channel]?
           container.nil? ? nil : container.accounts.map(&.as(::Sebas::Platform::Config::AccountBase))

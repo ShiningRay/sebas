@@ -47,6 +47,10 @@ module Sebas
         session_webhook : String?,
         session_webhook_expired_time : Int64?
 
+      # 前置入站闸：(normalized, replay) -> 是否允许落 inbox 并发布 Bus。
+      # 网关注入钉钉配对协调器；nil = 既有 #888 行为（直接落库/发布）。
+      alias InboundGate = Proc(NormalizedInbound, Bool, Bool)
+
       def self.event_id(account_id : String, msg_id : String) : String
         "dingtalk:#{account_id}:#{msg_id}"
       end

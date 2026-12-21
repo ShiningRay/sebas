@@ -28,4 +28,15 @@ describe Sebas::Platform::CLI::AccountsCommand do
     ] of ::JSON::Any
     Sebas::Platform::CLI::AccountsCommand.render_entries(entries, probe: true).should eq("slack/main\terror: not bound\tunbound\t-")
   end
+
+  it "renders pairing code display lines (terminal only, same command payload as panel)" do
+    payload = JSON.parse(%({"channel":"dingtalk","account_id":"main","agent_id":"main","code":"ABCD-EFGH","expires_at":"2026-12-21T12:00:00Z"}))
+    text = Sebas::Platform::CLI::AccountsCommand.render_pairing(payload)
+    text.should contain("dingtalk/main")
+    text.should contain("agent: main")
+    text.should contain("code: ABCD-EFGH")
+    text.should contain("2026-12-21T12:00:00Z")
+    text.should contain("单聊")
+    text.should_not contain("elevated")
+  end
 end

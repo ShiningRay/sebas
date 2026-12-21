@@ -117,17 +117,9 @@ module Sebas
         # 同一份 ReloadManager 通道；绑定规则随 reload 热换（build_rules），
         # 无热重载上下文时不注入，命令回 501。
         private def wire_bindings_writer : Nil
-          manager = @reload_manager
-          return if manager.nil?
-          path = @config_path
-          return if path.empty?
-          @ipc.commands.bindings_writer = ::Sebas::Admin::Service::BindingsWriter.new(
-            Path[path],
-            ->(text : String) { manager.reload_from_content(text) },
-            -> { ::Sebas::Platform::Config::CURRENT.get.bindings },
-            -> { ::Sebas::Platform::Config::CURRENT.get.channels },
-            -> { ::Sebas::Platform::Config::CURRENT.get.agents }
-          )
+          writer = gateway_bindings_writer
+          return if writer.nil?
+          @ipc.commands.bindings_writer = writer
         end
 
         private def wire_providers_writer : Nil

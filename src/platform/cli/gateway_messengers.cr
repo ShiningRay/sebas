@@ -23,11 +23,14 @@ require "../keys/credential_ref"
 
 require "../../channels/lark/ws_longconn"
 require "../../channels/slack/adapter"
+require "./gateway_dingtalk"
 
 module Sebas
   module Platform
     module CLI
       module GatewayMessengers
+        include GatewayDingtalk
+
         # 未装配形态标记的惰性容器（含入 Gateway 后即其实例变量）。
         @unsupported_forms : Array(String)?
 
@@ -53,6 +56,7 @@ module Sebas
           @config.channels.lark.try(&.accounts.each { |account| register_lark_adapter(account) if account.credentials_complete? })
           @config.channels.slack.try(&.accounts.each { |account| register_slack_adapter(account) if account.credentials_complete? })
           @config.channels.qqbot.try(&.accounts.each { |account| register_qqbot_adapter(account) if account.credentials_complete? })
+          @config.channels.dingtalk.try(&.accounts.each { |account| register_dingtalk_adapter(account) if account.credentials_complete? })
           spawn_telegram_manager_listener
         end
 
@@ -101,6 +105,7 @@ module Sebas
           reapply_telegram_manager(new_config)
           reapply_lark_accounts(new_config)
           reapply_slack_accounts(new_config)
+          reapply_dingtalk_accounts(new_config)
         end
 
         private def reapply_slack_accounts(new_config : Config::Config) : Nil

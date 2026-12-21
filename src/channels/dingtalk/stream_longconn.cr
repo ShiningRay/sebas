@@ -16,6 +16,7 @@ require "../../platform/store/dingtalk_store"
 require "../base"
 require "./dingtalk"
 require "./transport"
+require "./stream_inbound"
 
 module Sebas
   module Channels
@@ -67,6 +68,8 @@ module Sebas
       end
 
       class StreamAdapter < ChannelAdapter
+        include StreamInbound
+
         Log = ::Sebas::Log.for("channels.dingtalk.stream")
 
         OPEN_TIMEOUT_S = 10
@@ -78,6 +81,7 @@ module Sebas
         @ws_connector : WsConnector
         @token_provider : Common::TokenProvider?
         @generation : RunGeneration?
+        @inbound_gate : InboundGate?
         @lifecycle_mutex = Mutex.new
         @last_sweep_at : ::Time = ::Time.utc
 
@@ -93,17 +97,19 @@ module Sebas
                        @stop_timeout : ::Time::Span = 5.seconds,
                        @clock : Proc(::Time) = -> { ::Time.utc },
                        @sweep_interval : ::Time::Span = 1.hour,
-                       @sleeper : Proc(Int32, Nil) = ->(seconds : Int32) { sleep seconds.seconds })
+                       @sleeper : Proc(Int32, Nil) = ->(seconds : Int32) { sleep seconds.seconds },
+                       inbound_gate : InboundGate? = nil)
           super(CHANNEL_TYPE, @account.id)
           @api_transport = api_transport
           @ws_connector = ws_connector
           @token_provider = token_provider
+          @inbound_gate = inbound_gate
           @dingtalk_store = ::Sebas::Platform::Store::DingtalkStore.new(@store.db)
         end
 
         # 同 client_id 只允许一条连接（Supervisor 按指纹 park 第二个实例）。
         def credential_fingerprint : String
-          Digest::SHA256.hexdigest("dingtalk:#{@account.client_id}")
+          Digest::SHA256.hexdigest("dingtalk:#{effective_client_id}")
         end
 
         def token_snapshot : Common::TokenSnapshot
@@ -255,140 +261,6 @@ module Sebas
           end
         end
 
-        private def handle_frame(raw : String, session : WsSession) : Bool
-          parsed = JSON.parse(raw)
-          frame = parsed.as_h?
-          return true unless frame
-          type = Dingtalk.string_value(frame["type"]?)
-          headers = frame["headers"]?.try(&.as_h?) || {} of String => ::JSON::Any
-          message_id = Dingtalk.string_value(headers["messageId"]?)
-          topic = Dingtalk.string_value(headers["topic"]?)
-          data = parse_frame_data(frame["data"]?)
-          case type
-          when "SYSTEM"
-            handle_system(topic, data, message_id, session)
-          when "CALLBACK"
-            handle_callback(data, message_id, session) if topic == BOT_TOPIC
-            true
-          else
-            true
-          end
-        rescue ::JSON::ParseException
-          Log.warn { "dingtalk frame invalid (account=#{@account.id})" }
-          true
-        rescue ex : Exception
-          Log.warn { "dingtalk frame handling failed (account=#{@account.id}): #{ex.class.name}" }
-          true
-        end
-
-        # SYSTEM ping 回 opaque；disconnect 返回 false 让会话结束并由外层重新取
-        # ticket 建连。其它 SYSTEM 帧忽略。
-        private def handle_system(topic : String, data : ::JSON::Any?,
-                                  message_id : String, session : WsSession) : Bool
-          case topic
-          when "ping"
-            opaque = data.try(&.["opaque"]?)
-            send_ack(session, Dingtalk.ping_ack(message_id, opaque))
-            true
-          when "disconnect"
-            false
-          else
-            true
-          end
-        end
-
-        private def handle_callback(data : ::JSON::Any?, message_id : String,
-                                    session : WsSession) : Nil
-          return unless data
-          normalized = Dingtalk.normalize_inbound(@account.id, data)
-          return unless normalized
-
-          entry = ::Sebas::Platform::Store::DingtalkIncoming.new(
-            account_id: @account.id,
-            event_id: normalized.event_id,
-            msg_id: normalized.msg_id,
-            peer: normalized.peer,
-            chat_type: normalized.chat_type,
-            conversation_id: normalized.conversation_id,
-            conversation_type: normalized.conversation_type,
-            sender_staff_id: normalized.sender_staff_id,
-            sender_corp_id: normalized.sender_corp_id,
-            sender_nick: normalized.sender_nick,
-            robot_code: normalized.robot_code,
-            content: normalized.content,
-            raw: normalized.raw,
-            session_webhook: normalized.session_webhook,
-            session_webhook_expired_time: normalized.session_webhook_expired_time,
-          )
-          inserted = @dingtalk_store.incoming_save(entry, @vault)
-          # 只有落库事务提交（或确认已有同一行）之后才允许 ACK。
-          send_ack(session, Dingtalk.callback_ack(message_id)) unless message_id.empty?
-          publish_normalized(normalized) if inserted
-        end
-
-        private def parse_frame_data(node : ::JSON::Any?) : ::JSON::Any?
-          return unless node
-          if text = node.as_s?
-            parsed = JSON.parse(text)
-            return parsed.as_h? ? parsed : nil
-          end
-          node.as_h? ? node : nil
-        rescue ::JSON::ParseException
-          nil
-        end
-
-        private def send_ack(session : WsSession, frame : String) : Nil
-          session.send(frame)
-        rescue ex : Exception
-          # ACK 发送失败不阻止已落库消息发布；连接由外层重连/补投。
-          Log.warn { "dingtalk ack send failed (account=#{@account.id}): #{ex.class.name}" }
-        end
-
-        private def publish_normalized(normalized : NormalizedInbound) : Nil
-          inbound = ::Sebas::Platform::Bus::InboundMessage.new(
-            event_id: normalized.event_id,
-            channel_type: CHANNEL_TYPE,
-            account_id: @account.id,
-            peer: normalized.peer,
-            content: normalized.content,
-            message_id: normalized.msg_id,
-            source: ::Sebas::Platform::Bus::SourceContext.new(
-              chat_type: normalized.chat_type,
-              sender: normalized.sender_staff_id,
-            ),
-          )
-          @bus.publish(inbound)
-          @dingtalk_store.incoming_mark_dispatched(normalized.event_id)
-        end
-
-        # F1：循环分页直到空；一次启动/重连必须补投完全部未投递行，而不是只取
-        # 前 100 行。任一行发布/归一失败保留 dispatched=0 并停止本轮，避免越过
-        # 队首乱序；下一轮连接或帧循环重试。
-        private def replay_all_pending(generation : RunGeneration) : Nil
-          loop do
-            break unless generation.running?
-            rows = @dingtalk_store.incoming_unpublished(@account.id, 100)
-            break if rows.empty?
-            break unless replay_rows(generation, rows)
-          end
-        end
-
-        private def replay_rows(generation : RunGeneration,
-                                rows : Array(::Sebas::Platform::Store::DingtalkInboxRow)) : Bool
-          rows.each do |row|
-            return false unless generation.running?
-            begin
-              parsed = JSON.parse(row.raw)
-              normalized = Dingtalk.normalize_inbound(@account.id, parsed) || return false
-              publish_normalized(normalized)
-            rescue ex : Exception
-              Log.warn { "dingtalk replay failed (account=#{@account.id}, event=#{row.event_id}): #{ex.class.name}" }
-              return false
-            end
-          end
-          true
-        end
-
         # ---- 保留策略（§8）：启动即扫，运行期按可注入时钟周期扫；清理失败保留
         # webhook_present 标记，由下次 sweep 重试（见 DingtalkStore）。 ----
         private def sweep_retention(generation : RunGeneration) : Nil
@@ -410,11 +282,18 @@ module Sebas
           @vault.get("dingtalk", @account.id, "client_secret").presence
         end
 
+        # 凭据真值经 vault（credential_refs）：client_id 以 vault 为准，测试/旧
+        # 配置未写 vault client_id 时回退配置身份字段；secret 只从 vault 取。
+        private def effective_client_id : String
+          @vault.get("dingtalk", @account.id, "client_id").presence ||
+            @account.client_id
+        end
+
         private def ensure_token_provider : Common::TokenProvider?
           return @token_provider if @token_provider
           secret = client_secret
           return unless secret
-          provider = Common::DingtalkTokenProvider.new(@account.client_id, secret)
+          provider = Common::DingtalkTokenProvider.new(effective_client_id, secret)
           provider.observes("dingtalk", @account.id)
           @token_provider = provider
         end
@@ -427,7 +306,7 @@ module Sebas
                              "type"  => ::JSON::Any.new("CALLBACK")}),
           ]
           body = {
-            "clientId"      => ::JSON::Any.new(@account.client_id),
+            "clientId"      => ::JSON::Any.new(effective_client_id),
             "clientSecret"  => ::JSON::Any.new(secret),
             "subscriptions" => ::JSON::Any.new(subscriptions),
           }

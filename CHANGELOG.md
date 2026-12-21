@@ -7,6 +7,14 @@
 
 ### Added
 
+- **钉钉 Owner 配对码与未配对 fail-closed（M10.3-WP4 #890）** (#TBD)：新增
+  `Dingtalk::PairingCode`、`DingtalkPairingStore`（`dingtalk_pairings` 仅存加盐 SHA-256 码哈希/过期/失败计数限速，
+  一次一账号有效）与 `Admin::Service::DingtalkPairing`：未配对单聊/群聊及 replay 在写 inbox/Bus 前审计丢弃；
+  首个单聊正确码经 `BindingsWriter#ensure_exact` 写 `c2c:<senderStaffId>` 绑定并走既有 reload 热更新，配对消息
+  不触发 Agent；码一次性、10 分钟过期、错码 5 次失效、10 秒 3 次限速，重生成使旧码失效，群聊永不配对。
+  新管理命令 `dingtalk.pairing.regenerate`（HTTP/IPC 同源，CLI `sebas accounts pairing dingtalk/<account>` 仅
+  终端一次性显示码）；网关装配 DingTalk StreamAdapter 并仅绑定变更时不重启连接；`dingtalk` 加入
+  `Reception::NO_FALLBACK_CHANNELS`；落地回执自动展示留 WP5。
 - **钉钉 Stream 长连接运行时（M10.3-WP2 #888）** (#1076)：新增 `Dingtalk::StreamAdapter` 与
   `src/channels/dingtalk/{dingtalk,transport,stream_longconn}.cr`——每账号受监督 fiber，每次建连先
   `POST /v1.0/gateway/connections/open` 换一次性 ticket，endpoint 只接受官方 WSS 主机；`SYSTEM` ping

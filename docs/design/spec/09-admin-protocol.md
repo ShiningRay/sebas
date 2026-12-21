@@ -203,7 +203,7 @@
   子类构造 name 与 `{method, path}` 双索引，构造期校验重名/路由冲突/非法方法；
   原手工 `COMMAND_ROUTES` 表删除，`Commands::COMMANDS` 为 registry 派生口径）。
   表征基线改读 REGISTRY（`spec/admin/commands_manifest_spec.cr`：known/auth/
-  method+path/门面 501 可复跑快照——67 条）。**M10.1-WP3 #1022 只读域直调**：
+  method+path/门面 501 可复跑快照——67 条；**M10.3-WP4 #890 加 `dingtalk.pairing.regenerate` 后 68 条**）。**M10.1-WP3 #1022 只读域直调**：
   18 条只读命令（sessions/agents/workflows 读/approvals.pending/tools/skills/
   providers 与 models 读/plugins 读/accounts 读/bindings.list）的 handler 改直调
   域执行体（不经 call_legacy 字符串二次分派），legacy 读分支删除——只读命令的

@@ -31,10 +31,77 @@ module Sebas
           when "create"            then run_create(args, data_dir, config_path)
           when "update"            then run_fields(data_dir, "accounts.update", args[1]?, args.skip(2))
           when "delete"            then run_delete(data_dir, args[1]?)
+          when "pairing"           then run_pairing(args, data_dir)
           else
-            STDERR.puts "usage: sebas accounts <list|status|probe|create|update|delete|enable|disable|rotate-credential> ..."
+            STDERR.puts "usage: sebas accounts <list|status|probe|create|update|delete|enable|disable|rotate-credential|pairing> ..."
             1
           end
+        end
+
+        # 钉钉 owner 配对码生成/重发（M10.3-WP4 #890）：CLI 与零构建面板后端
+        # 同源同一管理命令 dingtalk.pairing.regenerate；明文码只打印到终端 stdout。
+        # 目标形如 dingtalk/<account>；--agent 缺省 main（与 accounts create --qr 一致）。
+        private def self.run_pairing(args : Array(String), data_dir : Path) : Int32
+          usage = "sebas accounts pairing <dingtalk>/<account> [--agent <agent_id>]"
+          target, agent = parse_pairing_args(args.skip(1))
+          pair = split_target(target)
+          return usage_error(usage) unless pair
+          return usage_error("accounts pairing 目前只支持 dingtalk/<account>") unless pair[0] == "dingtalk"
+
+          payload = {"account_id" => ::JSON::Any.new(pair[1])}
+          payload["agent_id"] = ::JSON::Any.new(agent) if agent
+          run_request(data_dir, "dingtalk.pairing.regenerate", payload)
+        rescue ex : ArgumentError
+          usage_error("#{usage} (#{ex.message})")
+        end
+
+        # 配对口令参数：忽略 --config/-c 及其值（顶层解析已使用同一路径上下文）。
+        private def self.parse_pairing_args(rest : Array(String)) : {String?, String?}
+          target : String? = nil
+          agent : String? = nil
+          i = 0
+          while i < rest.size
+            arg = rest[i]
+            if arg == "--agent"
+              value = rest[i + 1]?
+              raise ArgumentError.new("--agent needs a value") if value.nil? || value.starts_with?("-")
+              agent = value
+              i += 2
+            elsif arg.starts_with?("--agent=")
+              agent = arg.lchop("--agent=")
+              i += 1
+            elsif arg == "--config" || arg == "-c"
+              raise ArgumentError.new("#{arg} needs a value") if i + 1 >= rest.size
+              i += 2
+            elsif arg.starts_with?("-")
+              raise ArgumentError.new("unknown flag #{arg}")
+            elsif target.nil?
+              target = arg
+              i += 1
+            else
+              raise ArgumentError.new("unexpected argument #{arg}")
+            end
+          end
+          {target, agent}
+        end
+
+        # 配对码终端呈现（stdout）：仅操作者可见一次；不进日志。
+        def self.render_pairing(payload : ::JSON::Any) : String
+          hash = payload.as_h
+          channel = hash["channel"]?.try(&.as_s?) || "dingtalk"
+          account = hash["account_id"]?.try(&.as_s?) || "?"
+          agent = hash["agent_id"]?.try(&.as_s?) || "main"
+          code = hash["code"]?.try(&.as_s?) || ""
+          expires = hash["expires_at"]?.try(&.as_s?) || "-"
+          lines = [
+            "钉钉 owner 配对码（仅显示一次，勿写入日志/配置）：",
+            "  account: #{channel}/#{account}",
+            "  agent: #{agent}",
+            "  code: #{code}",
+            "  expires_at: #{expires}",
+            "在钉钉单聊中向该机器人发送上面的配对码完成 owner 绑定；配对前不会放行任何消息。",
+          ]
+          lines.join('\n')
         end
 
         # status（M8.8-WP2 #847）：运行期快照，必须有 gateway（无运行时无真值，
@@ -290,6 +357,8 @@ module Sebas
             elsif command == "accounts.status"
               # 单账号面板：payload 即 status 对象本身
               puts render_status(::JSON::Any.new(body))
+            elsif command == "dingtalk.pairing.regenerate"
+              puts render_pairing(::JSON::Any.new(body))
             else
               puts "ok"
             end

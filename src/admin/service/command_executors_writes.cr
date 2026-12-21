@@ -47,6 +47,15 @@ module Sebas
           end
         end
 
+        # ---- dingtalk 配对码（M10.3-WP4 #890）----
+
+        # 生成/重发一次性配对码；未注入服务时 501（不伪造码）。
+        def dingtalk_pairing_regenerate(params : Hash(String, JSON::Any)) : Result
+          service = @dingtalk_pairing_service
+          return Result.unavailable("dingtalk.pairing.regenerate not wired") if service.nil?
+          service.regenerate(JSON::Any.new(params))
+        end
+
         # ---- models（手动条目管理） ----
 
         # models.add / models.remove（M9.5 扩展）：手动补充/隐藏模型条目，

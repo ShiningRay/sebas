@@ -328,8 +328,7 @@ module Sebas
             io.puts(authenticated_response(io, frame) { service_response(frame) })
           when "accounts.list", "accounts.get", "channels.probe", "accounts.status"
             io.puts(service_response(frame)) # 读命令：只含渠道/账号/状态，不含秘密
-          when "accounts.create", "accounts.update", "accounts.delete",
-               "accounts.disable", "accounts.enable", "accounts.rotate-credential"
+          when "accounts.create", "accounts.update", "accounts.delete", "accounts.disable", "accounts.enable", "accounts.rotate-credential", "dingtalk.pairing.regenerate"
             io.puts(authenticated_response(io, frame) { service_response(frame) })
           else
             io.puts(error_response(frame.id, "unknown command: #{frame.type}"))

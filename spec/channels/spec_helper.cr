@@ -151,12 +151,13 @@ def dt_adapter(account : Sebas::Platform::Config::DingtalkAccount,
                initial_backoff_s : Int32 = 1, max_backoff_s : Int32 = 4,
                stop_timeout : ::Time::Span = 1.second,
                clock : Proc(::Time) = -> { ::Time.utc },
-               sweep_interval : ::Time::Span = 1.hour)
+               sweep_interval : ::Time::Span = 1.hour,
+               inbound_gate : DtCh::InboundGate? = nil)
   DtCh::StreamAdapter.new(account, bus, store, vault,
     api_transport: api, ws_connector: connector, token_provider: token_provider,
     initial_backoff_s: initial_backoff_s, max_backoff_s: max_backoff_s,
     stop_timeout: stop_timeout, clock: clock, sweep_interval: sweep_interval,
-    sleeper: ->(s : Int32) { sleeper.call(s) })
+    sleeper: ->(s : Int32) { sleeper.call(s) }, inbound_gate: inbound_gate)
 end
 
 def dt_run(adapter : DtCh::StreamAdapter, &)

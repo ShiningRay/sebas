@@ -21,6 +21,7 @@ require "./plugins_writer"
 require "./providers_view"
 require "./providers_writer"
 require "./bindings_writer"
+require "./dingtalk_pairing"
 require "./accounts"
 require "./accounts_pipeline"
 require "./models_view"
@@ -117,6 +118,9 @@ module Sebas
         # （config 路径 + data_dir setup 锁 + vault + 热重载；会话簿记在服务
         # 内部）。未注入实现前命令存在但回 501。
         setter onboarding_service : ::Sebas::Admin::Service::OnboardingService?
+        # dingtalk.pairing.regenerate（M10.3-WP4 #890）：网关注入（配对存储 +
+        # 同一 BindingsWriter/ReloadManager 通道）；未注入实现前命令存在但回 501。
+        setter dingtalk_pairing_service : ::Sebas::Admin::Service::DingtalkPairingService?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
                        @metrics : ::Sebas::Admin::IPC::MetricsRegistry = ::Sebas::Admin::IPC::MetricsRegistry.new)
