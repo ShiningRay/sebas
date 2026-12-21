@@ -148,6 +148,33 @@ module Sebas
         end
       end
 
+      # 钉钉企业内部应用 accessToken（M10.3-WP2 #888；契约 §6）：
+      # POST /v1.0/oauth2/accessToken，body {appKey, appSecret}，响应
+      # {accessToken, expireIn}。默认只访问固定官方主机；base_url 仅供测试
+      # 指向本机替身（与 Wecom/Lark provider 同口径）。错误只带状态码/短原因，
+      # 不把凭据或响应体写进异常。
+      class DingtalkTokenProvider < CachedTokenProvider
+        def initialize(client_id : String, client_secret : String,
+                       base_url : String = "https://api.dingtalk.com")
+          super(30.minutes) do
+            url = "#{base_url.rstrip('/')}/v1.0/oauth2/accessToken"
+            resp = HTTP::Client.post(url,
+              headers: HTTP::Headers{"Content-Type" => "application/json"},
+              body: {"appKey" => client_id, "appSecret" => client_secret}.to_json)
+            raise TokenFetchError.new("dingtalk accessToken endpoint http #{resp.status_code}") unless resp.success?
+            body = begin
+              JSON.parse(resp.body)
+            rescue
+              raise TokenFetchError.new("dingtalk accessToken response invalid JSON")
+            end
+            value = body["accessToken"]?.try(&.as_s?).presence
+            raise TokenFetchError.new("dingtalk accessToken response missing accessToken") if value.nil?
+            expires = body["expireIn"]?.try(&.as_i?) || 7200
+            Token.new(value, Time.utc + expires.seconds)
+          end
+        end
+      end
+
       class TokenFetchError < ::Exception; end
     end
   end
