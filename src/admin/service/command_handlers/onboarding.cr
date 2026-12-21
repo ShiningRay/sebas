@@ -17,7 +17,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.onboarding_dispatch("onboarding.begin", params)
           end
         end
 
@@ -31,7 +31,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.onboarding_dispatch("onboarding.cancel", params)
           end
         end
 
@@ -45,7 +45,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.onboarding_dispatch("onboarding.poll", params)
           end
         end
 
@@ -59,7 +59,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.onboarding_dispatch("onboarding.verify", params)
           end
         end
       end

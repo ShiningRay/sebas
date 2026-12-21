@@ -8,6 +8,9 @@ require "spec"
 require "file_utils"
 require "../../src/platform/store/store"
 require "../../src/sebas"
+require "../../src/orchestration/recovery_dispatcher"
+require "../../src/tools/executor"
+require "../../src/channels/registry"
 require "../../src/admin/service/commands"
 require "../../src/admin/http/server"
 
@@ -158,23 +161,19 @@ end
 
 describe Sebas::Admin::Service::Commands do
   describe "只读域直调迁移（M10.1-WP3 #1022）" do
-    it "已迁只读命令不再走 call_legacy（分支删除 → call_legacy 返回 nil）" do
+    it "已迁只读命令 registry 直调唯一路径（M10.1-WP3；WP4 后 call_legacy 已删除）" do
       dir = Path[Dir.tempdir, "sebas-cmds-readonly-#{Random::Secure.hex(4)}"]
       FileUtils.mkdir_p(dir)
       store = Sebas::Platform::Store::Store.new(dir / "store.db")
       commands = Sebas::Admin::Service::Commands.new(store, dir)
-      # 行为差异断言：call 正常（registry 直调），call_legacy 分支已删（nil）。
+      # 13 条已迁只读命令：registry 直调路径正常（未装配 501 或正常载荷）。
       ["agents.list", "sessions.list", "approvals.pending", "workflows.list",
        "tools.list", "skills.list", "providers.list", "models.list",
        "plugins.list", "accounts.list", "accounts.get", "accounts.status",
        "bindings.list"].each do |cmd|
         Sebas::Admin::Service::Commands::COMMANDS.should contain(cmd)
-        # registry 直调路径仍在（未装配 501 或正常载荷）
         via_registry = commands.call(cmd, {} of String => JSON::Any)
         via_registry.should_not be_nil
-        # legacy 分支已删（读命令不再有字符串二次分派入口）
-        via_legacy = commands.call_legacy(cmd, {} of String => JSON::Any)
-        via_legacy.should be_nil
       end
       FileUtils.rm_rf(dir)
     end
@@ -195,4 +194,108 @@ describe Sebas::Admin::Service::Commands do
       FileUtils.rm_rf(dir)
     end
   end
+end
+
+describe Sebas::Admin::Service::Commands do
+  describe "写域直调迁移与破坏性 fallback 修复（M10.1-WP4 #1023）" do
+    it "plugins.uninstall 真样例：writer 被调且路径经 handler 直调" do
+      dir = Path[Dir.tempdir, "sebas-cmds-wp4-#{Random::Secure.hex(4)}"]
+      FileUtils.mkdir_p(dir)
+      store = Sebas::Platform::Store::Store.new(dir / "store.db")
+      commands = Sebas::Admin::Service::Commands.new(store, dir)
+      spy = SpyPluginsWriter.new
+      commands.plugins_writer = spy
+      result = commands.call("plugins.uninstall", {} of String => JSON::Any)
+      result.should_not be_nil
+      spy.calls.should eq(["uninstall"])
+      FileUtils.rm_rf(dir)
+    end
+
+    it "plugins 未知 action 不触发破坏性 writer（else 默认 uninstall 已修复）" do
+      dir = Path[Dir.tempdir, "sebas-cmds-wp4-#{Random::Secure.hex(4)}"]
+      FileUtils.mkdir_p(dir)
+      store = Sebas::Platform::Store::Store.new(dir / "store.db")
+      commands = Sebas::Admin::Service::Commands.new(store, dir)
+      spy = SpyPluginsWriter.new
+      commands.plugins_writer = spy
+      # 未知 action 经 handler 显式绑定进 dispatch（registry 只收合法命令名，
+      # 未知整命令 call 返回 nil）——dispatch 层 else invalid 拦截。
+      result = commands.plugins_write("plugins.unknown-action", {} of String => JSON::Any)
+      result.should_not be_nil
+      result.try(&.status).should eq(400)
+      (result.try(&.error) || "").should contain("unknown plugins command")
+      spy.calls.size.should eq(0) # 未触发任何 writer 方法（含 uninstall）
+      FileUtils.rm_rf(dir)
+    end
+
+    it "recoveries 四 action 真样例：resume/retry/skip/cancel 各达 writer" do
+      dir = Path[Dir.tempdir, "sebas-cmds-wp4-#{Random::Secure.hex(4)}"]
+      FileUtils.mkdir_p(dir)
+      store = Sebas::Platform::Store::Store.new(dir / "store.db")
+      commands = Sebas::Admin::Service::Commands.new(store, dir)
+      spy = SpyRecoveryWriter.new
+      commands.recovery_writer = spy
+      params = {"recovery_id" => JSON::Any.new("rec-1"), "operator" => JSON::Any.new("tester")}
+      ["resume", "retry", "skip", "cancel"].each do |action|
+        commands.call("recoveries.#{action}", params)
+      end
+      spy.calls.should eq(["resume", "retry", "skip", "cancel"])
+      FileUtils.rm_rf(dir)
+    end
+
+    it "recoveries 未知 action 不触发破坏性 writer（else 默认 cancel 已修复）" do
+      dir = Path[Dir.tempdir, "sebas-cmds-wp4-#{Random::Secure.hex(4)}"]
+      FileUtils.mkdir_p(dir)
+      store = Sebas::Platform::Store::Store.new(dir / "store.db")
+      commands = Sebas::Admin::Service::Commands.new(store, dir)
+      spy = SpyRecoveryWriter.new
+      commands.recovery_writer = spy
+      params = {"recovery_id" => JSON::Any.new("rec-1"), "operator" => JSON::Any.new("tester")}
+      result = commands.recoveries_write("unknown-action", params)
+      result.should_not be_nil
+      result.try(&.status).should eq(400)
+      (result.try(&.error) || "").should contain("unknown recoveries action")
+      spy.calls.size.should eq(0) # 四个 action 均未触发
+      FileUtils.rm_rf(dir)
+    end
+  end
+end
+
+# spy writer：记录被调方法名（构造不调 super——只满足继承形状）。
+class SpyPluginsWriter < Sebas::Admin::Service::PluginsWriter
+  getter calls = [] of String
+
+  def initialize
+    super(Sebas::Plugins::PluginService.new(Path[Dir.tempdir, "sebas-spy-plugins-8f08c060"]))
+  end
+
+  {% for m in %w[install enable disable activate rollback uninstall] %}
+    def {{ m.id }}(params : Hash(String, JSON::Any)) : Sebas::Admin::Service::Result
+      calls << {{ m }}
+      Sebas::Admin::Service::Result.ok
+    end
+  {% end %}
+end
+
+class SpyRecoveryWriter < Sebas::Admin::Service::RecoveryWriteService
+  getter calls = [] of String
+
+  def initialize
+    # spy 覆盖全部四方法，父类状态（engine/dispatcher）不会被动用；
+    # 构造传轻量真对象以满足非空 ivar（借用 recovery_writer_spec 同款形状）。
+    store = ::Sebas::Platform::Store::Store.new(Path[Dir.tempdir, "sebas-spy-rec-#{Random::Secure.hex(4)}"] / "store.db")
+    engine = ::Sebas::Orchestration::Engine.new(store,
+      ::Sebas::Tools::Executor.new(::Sebas::Tools::Registry.new, ::Sebas::Channels::Registry.new),
+      ledger: ::Sebas::Orchestration::Ledger.new(store))
+    dispatcher = ::Sebas::Orchestration::RecoveryDispatcher.new(store, engine,
+      ::Sebas::Orchestration::Ledger.new(store), clock: -> { Time.utc }, jitter: -> { 0.0 })
+    super(store, engine, dispatcher)
+  end
+
+  {% for m in %w[resume retry skip cancel] %}
+    def {{ m.id }}(recovery_id : String, operator : String) : Sebas::Admin::Service::Result
+      calls << {{ m }}
+      Sebas::Admin::Service::Result.ok
+    end
+  {% end %}
 end
