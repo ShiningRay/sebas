@@ -43,12 +43,14 @@ module Sebas
           @config.channels.wecom.try(&.accounts.each { |account| register_wecom_adapter(account) if account.credentials_complete? })
           @config.channels.lark.try(&.accounts.each { |account| register_lark_adapter(account) if account.credentials_complete? })
           @config.channels.slack.try(&.accounts.each { |account| register_slack_adapter(account) if account.credentials_complete? })
+          @config.channels.qqbot.try(&.accounts.each { |account| register_qqbot_adapter(account) if account.credentials_complete? })
         end
 
         # 热更新：增删=监督体启停；形态或凭据变更重建适配器（适配器持有配置快照，
         # 不重建则旧凭据继续生效——与"配置免重启热更新"的产品承诺相违）。
         private def reapply_messenger_accounts(new_config : Config::Config) : Nil
           reapply_wecom_accounts(new_config)
+          reapply_qqbot_accounts(new_config)
           reapply_lark_accounts(new_config)
           reapply_slack_accounts(new_config)
         end
@@ -76,6 +78,10 @@ module Sebas
         private def slack_same?(old_account : Config::SlackAccount, new_account : Config::SlackAccount) : Bool
           old_account.credentials == new_account.credentials &&
             old_account.api_base_url == new_account.api_base_url
+        end
+
+        private def reapply_qqbot_accounts(new_config : Config::Config) : Nil
+          new_config.channels.qqbot.try(&.accounts.each { |account| register_qqbot_adapter(account) if account.credentials_complete? })
         end
 
         private def reapply_wecom_accounts(new_config : Config::Config) : Nil
@@ -127,6 +133,11 @@ module Sebas
           old_account.platform == new_account.platform &&
             old_account.receive == new_account.receive &&
             old_account.credentials == new_account.credentials
+        end
+
+        # QQ Gateway（M10.2-WP5 #879）：手工凭据 WebSocket 适配器装配。
+        private def register_qqbot_adapter(account : Config::QqbotAccount, start : Bool = false) : Nil
+          attach_channel_adapter(Channels::Qqbot::GatewayAdapter.new(account, @bus, @store, @vault), start)
         end
 
         private def register_wecom_adapter(account : Config::WecomAccount, start : Bool = false) : Nil
