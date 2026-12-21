@@ -6,10 +6,10 @@
 # onboarding.verify 两处漂移正因此漏网）。
 require "spec"
 require "file_utils"
-require "../../../src/platform/store/store"
+require "../../src/platform/store/store"
 require "../../src/sebas"
-require "../../../src/admin/service/commands"
-require "../../../src/admin/http/server"
+require "../../src/admin/service/commands"
+require "../../src/admin/http/server"
 
 # method+path 基线（从 COMMAND_ROUTES 现状快照锁定；三条 POST 例外
 # models.list / models.refresh / plugins.validate 在列——契约禁止按读写
