@@ -7,6 +7,7 @@ require "./spec_helper"
 
 class RegNotifyingSleeper < FakeDtSleeper
   getter entered = Channel(Int32).new(8)
+  getter woke = Channel(Int32).new(8)
 
   def initialize(wait : Time::Span = 10.milliseconds)
     super(wait)
@@ -15,6 +16,7 @@ class RegNotifyingSleeper < FakeDtSleeper
   def call(seconds : Int32) : Nil
     @entered.send(seconds)
     super
+    @woke.send(seconds)
   end
 end
 
@@ -66,7 +68,12 @@ describe DtCh::StreamAdapter do
 
       adapter.start
       dt_wait { connector.urls.size == 2 && adapter.health == "online" }.should be_true
-      sleep 250.milliseconds # 旧 fiber 的 700ms 退避已醒；它不得重连或关闭新 session
+      select
+      when sleeper.woke.receive
+      when timeout(2.seconds)
+        fail("old generation did not finish backoff")
+      end
+      sleep 50.milliseconds # 让旧 fiber 走完醒来后的退出路径
       connector.urls.size.should eq(2)
       api.urls.size.should eq(2)
       s_old.closed?.should be_true
