@@ -7,6 +7,15 @@
 
 ### Added
 
+- **钉钉 Stream 长连接运行时（M10.3-WP2 #888）** (#TBD)：新增 `Dingtalk::StreamAdapter` 与
+  `src/channels/dingtalk/{dingtalk,transport,stream_longconn}.cr`——每账号受监督 fiber，每次建连先
+  `POST /v1.0/gateway/connections/open` 换一次性 ticket，endpoint 只接受官方 WSS 主机；`SYSTEM` ping
+  回 `opaque`，`disconnect`/断线退避重连；`CALLBACK` 先落 `dingtalk_inbox`（`event_id` UNIQUE，跨重启
+  去重，`sessionWebhook` 加密 vault、raw 脱敏，`dispatched=0`）→ 提交后按帧 `headers.messageId` ACK →
+  发布 Bus → 置 `dispatched=1`；启动/重连补投同一 `event_id`。新增 `Common::DingtalkTokenProvider`
+  （accessToken 缓存、提前刷新、失效重取、token 快照）。入站归一锁定 `conversationType` 1/2 与
+  `c2c:`/`group:` peer 隔离、群聊仅 @；37 个新 spec 覆盖握手、ACK 顺序、去重重放、退避、非法主机与
+  密钥脱敏。网关装配、消费者确认钩子与真实往返留后续卡。
 - **钉钉配置模型、设备授权 Provider 与连接探测（M10.3-WP1 #887）** (#1072)：`dingtalk` 进 `CHANNEL_TYPES`——
   `DingtalkAccount` 仅 Stream（无 mode/receive），`client_id` 为非秘密身份且同渠道唯一（Loader 拒绝重复），
   `client_id`/`client_secret` 走 `credential_refs`（缺任一拒绝）；新增 `Onboarding::Dingtalk::Provider`
