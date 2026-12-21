@@ -56,23 +56,31 @@ module Sebas
           @dir / "#{id}.yaml"
         end
 
-        private def revision_for(id : String) : String?
-          path = path_for(id)
+        # 按 id 定位实际文件（M10.4-WP3 #906，契约 §4.4）：现扫目录，取
+        # workflow.id == id 的首个条目的 file，优先 Loaded / Disabled；无命中回退
+        # <id>.yaml。只在 data_dir/workflows/ 内解析，不接受调用方传入路径。
+        private def file_for(id : String) : Path
+          entries = ::Sebas::Orchestration::WorkflowDirectory.scan(@dir, @agent_ids.call)
+            .select { |entry| entry.workflow.try(&.id) == id }
+          entry = entries.find { |e| e.status.loaded? || e.status.disabled? } || entries.first?
+          @dir / (entry.try(&.file) || "#{id}.yaml")
+        end
+
+        private def revision_for(path : Path) : String?
           return unless File.exists?(path)
           Digest::SHA256.hexdigest(File.read(path))
         end
 
         # 写临时文件 → fsync → rename（同目录，保证同一文件系统）。
-        private def write_atomic(id : String, source : String) : Nil
+        private def write_atomic(path : Path, source : String) : Nil
           Dir.mkdir_p(@dir)
-          target = path_for(id)
-          tmp = @dir / "#{id}.yaml.tmp"
+          tmp = @dir / (path.stem + ".yaml.tmp")
           File.open(tmp, "w") do |file|
             file.print(source)
             file.flush
             file.fsync
           end
-          File.rename(tmp, target)
+          File.rename(tmp, path)
         end
 
         # 重载失败：文件已落盘但不回滚，回执 internal + ledger workflow.reload_failed。
@@ -100,7 +108,8 @@ module Sebas
         # 文件（此前不存在、从未注册，删除即恢复原状）；update/enable 保留文件
         # （重载失败不回滚的既定取舍），ledger 记 workflow.not_loaded。
         private def reconcile_after_write(id : String, event : String,
-                                          written_sha : String, is_create : Bool) : Result?
+                                          written_sha : String, target_file : String,
+                                          is_create : Bool) : Result?
           report = @reload.call
           unless report.failed.empty?
             @ledger.try(&.call("workflow:#{id}", "workflow.reload_failed",
@@ -109,12 +118,13 @@ module Sebas
             delete_new_file_if_create(id) if is_create
             return Result.failure(reason, 500)
           end
-          # 目标条目按本次写入的文件名定位（create/update/enable 均写 <id>.yaml）：
-          # 按 id 找会误取同 id 的已装载条目，DuplicateId 场景拿到的是冲突源而非目标。
-          target = report.entries.find { |entry| entry.file == "#{id}.yaml" }
+          # 目标条目按本次写入的文件名定位（create 写 <id>.yaml，update/enable 写
+          # file_for 定位的实际文件，M10.4-WP3 #906）：按 id 找会误取同 id 的已装载
+          # 条目，DuplicateId 场景拿到的是冲突源而非目标。
+          target = report.entries.find { |entry| entry.file == target_file }
           result = reconcile_entry(id, target, written_sha, report)
           if result
-            file = target.try(&.file) || "#{id}.yaml"
+            file = target.try(&.file) || target_file
             @ledger.try(&.call("workflow:#{id}", "workflow.not_loaded",
               %({"workflow_id": #{id.to_json}, "event": #{event.to_json}, "file": #{file.to_json}, "reason": #{result.error.to_s.to_json}})))
             delete_new_file_if_create(id) if is_create
@@ -162,18 +172,20 @@ module Sebas
           File.delete(path_for(id)) if File.exists?(path_for(id))
         end
 
-        private def workflow_payload(id : String, status : Int32) : Result
+        private def workflow_payload(id : String, status : Int32, file : String? = nil) : Result
+          actual_file = file || file_for(id).basename
           Result.ok({
             "workflow" => JSON::Any.new({
               "id"       => JSON::Any.new(id),
-              "revision" => JSON::Any.new(revision_for(id) || ""),
-              "file"     => JSON::Any.new("#{id}.yaml"),
+              "revision" => JSON::Any.new(revision_for(@dir / actual_file) || ""),
+              "file"     => JSON::Any.new(actual_file),
             }),
           }, status: status)
         end
 
         # §3.3 create：id 以 YAML 内字段为准；写前现扫目录查重（同 id 即 409 带
         # file，M10.4-WP2 #905）；写后对账落点不符回失败并按契约处置文件。
+        # create 恒写 <id>.yaml（§4.4）。
         def create(source : String) : Result
           workflow, errors = parse_source(source)
           return Result.invalid("workflow invalid: #{errors.join("; ")}") unless errors.empty?
@@ -185,22 +197,23 @@ module Sebas
               "file"  => JSON::Any.new(conflict.file),
             })
           end
-          write_atomic(id, source)
-          if failure = reconcile_after_write(id, "workflow.created", Digest::SHA256.hexdigest(source), true)
+          write_atomic(path_for(id), source)
+          if failure = reconcile_after_write(id, "workflow.created", Digest::SHA256.hexdigest(source),
+               "#{id}.yaml", true)
             return failure
           end
           @ledger.try(&.call("workflow:#{id}", "workflow.created",
-            %({"workflow_id": #{id.to_json}, "revision": #{(revision_for(id) || "").to_json}})))
-          workflow_payload(id, 201)
+            %({"workflow_id": #{id.to_json}, "revision": #{(revision_for(path_for(id)) || "").to_json}})))
+          workflow_payload(id, 201, "#{id}.yaml")
         end
 
         # §3.4 update：YAML 内 id 必须等于入参 id（改 id 走 delete + create）；
         # if_revision 与当前文件 sha256 不一致 → conflict（并发写保护）。
         def update(id : String, source : String, if_revision : String?) : Result
           return Result.invalid("id is required") if id.strip.empty?
-          path = path_for(id)
+          path = file_for(id)
           return Result.failure("workflow not found: #{id}", 404) unless File.exists?(path)
-          current = revision_for(id)
+          current = revision_for(path)
           if revision = if_revision
             return Result.failure("revision mismatch: #{id}", 409) unless revision == current
           end
@@ -208,21 +221,23 @@ module Sebas
           return Result.invalid("workflow invalid: #{errors.join("; ")}") unless errors.empty?
           workflow = workflow.as(::Sebas::Orchestration::DSL::Workflow)
           return Result.invalid("workflow id in source does not match: #{workflow.id}") unless workflow.id == id
-          write_atomic(id, source)
-          if failure = reconcile_after_write(id, "workflow.updated", Digest::SHA256.hexdigest(source), false)
+          write_atomic(path, source)
+          if failure = reconcile_after_write(id, "workflow.updated", Digest::SHA256.hexdigest(source),
+               path.basename, false)
             return failure
           end
           @ledger.try(&.call("workflow:#{id}", "workflow.updated",
-            %({"workflow_id": #{id.to_json}, "revision": #{(revision_for(id) || "").to_json}})))
-          workflow_payload(id, 200)
+            %({"workflow_id": #{id.to_json}, "revision": #{(revision_for(path) || "").to_json}})))
+          workflow_payload(id, 200, path.basename)
         end
 
-        # §3.5 delete：文件存在且已装载；有非终态 run → conflict 并附 run_ids。
+        # §3.5 delete：前置「文件存在」（M10.4-WP3 #906，契约 §4.3，修 F4——禁用
+        # 与被跳过的文件删得掉）；有非终态 run → conflict 并附 run_ids。删除后
+        # reload：已注册者注销（含「保留旧注册」者），未注册者无事。
         def delete(id : String) : Result
           return Result.invalid("id is required") if id.strip.empty?
-          path = path_for(id)
+          path = file_for(id)
           return Result.failure("workflow not found: #{id}", 404) unless File.exists?(path)
-          return Result.failure("workflow not loaded: #{id}", 404) unless @registered.call(id)
           runs = @store.unfinished_runs_for(id)
           unless runs.empty?
             return Result.new(409, {
@@ -230,20 +245,22 @@ module Sebas
               "run_ids" => JSON::Any.new(runs.map { |run_id| JSON::Any.new(run_id) }),
             })
           end
+          was_loaded = @registered.call(id)
           File.delete(path)
           if failure = reload_or_fail("workflow.deleted", id)
             return failure
           end
           @ledger.try(&.call("workflow:#{id}", "workflow.deleted",
-            %({"workflow_id": #{id.to_json}})))
+            %({"workflow_id": #{id.to_json}, "was_loaded": #{was_loaded.to_json}})))
           Result.ok({"deleted" => JSON::Any.new(true), "workflow_id" => JSON::Any.new(id)})
         end
 
         # §3.6 enable：只改 enabled 字段（其余值保留；serde 重排不保证字节一致，
         # revision 必然变化）。YAML 是唯一真源，不提供独立写 wake_schedules 的入口。
+        # 读写路径走 file_for（M10.4-WP3 #906，契约 §4.4）——异名手写文件可被改。
         def enable(id : String, enabled : Bool) : Result
           return Result.invalid("id is required") if id.strip.empty?
-          path = path_for(id)
+          path = file_for(id)
           return Result.failure("workflow not found: #{id}", 404) unless File.exists?(path)
           raw = File.read(path)
           rewritten =
@@ -257,14 +274,15 @@ module Sebas
           # 重写后仍须能解析且校验通过（改 enabled 不应引入新错误）。
           _, errors = parse_source(rewritten)
           return Result.invalid("workflow invalid: #{errors.join("; ")}") unless errors.empty?
-          write_atomic(id, rewritten)
+          write_atomic(path, rewritten)
           event = enabled ? "workflow.enabled" : "workflow.disabled"
-          if failure = reconcile_after_write(id, event, Digest::SHA256.hexdigest(rewritten), false)
+          if failure = reconcile_after_write(id, event, Digest::SHA256.hexdigest(rewritten),
+               path.basename, false)
             return failure
           end
           @ledger.try(&.call("workflow:#{id}", event,
             %({"workflow_id": #{id.to_json}, "enabled": #{enabled.to_json}})))
-          workflow_payload(id, 200)
+          workflow_payload(id, 200, path.basename)
         end
       end
     end
