@@ -15,7 +15,7 @@ module Sebas
       # 渠道种类是闭集：多一类就得多一条联调口径，不能靠字符串自由发挥。
       # Slack（M8.2-WP1 #143）与 email/wecom/lark 同路：双 token 都是命名凭据集，
       # 走 credential_refs；telegram 不在此列（bot_token 是直接字段，另走 M3 轨）。
-      CHANNEL_KINDS = %w[email wecom lark slack weixin]
+      CHANNEL_KINDS = %w[email wecom lark slack weixin qqbot]
 
       # 向导展示名（渠道枚举与展示文案一处维护）。
       CHANNEL_LABELS = {
@@ -24,6 +24,7 @@ module Sebas
         "lark"   => "飞书（lark）",
         "slack"  => "Slack（slack）",
         "weixin" => "微信（weixin）",
+        "qqbot"  => "QQ（qqbot）",
       }
 
       # 每个渠道允许的**非秘密**字段（直接写成账号上的标量）。
@@ -35,6 +36,7 @@ module Sebas
         # weixin（M10.2-WP3 #877）：bot_id 为 ilink 身份、api_base_url 为
         # confirmed.baseurl（白名单见 Config::WEIXIN_ALLOWED_API_HOSTS）。
         "weixin" => %w[bot_id api_base_url],
+        "qqbot"  => %w[api_base_url],
       }
 
       # 渠道**全部已知**的凭据名（全部经 `credential_refs` 指向 vault，不写明文）。
@@ -47,6 +49,7 @@ module Sebas
         "lark"   => %w[app_id app_secret],
         "slack"  => %w[app_token bot_token],
         "weixin" => %w[bot_token],
+        "qqbot"  => %w[app_id app_secret],
       }
 
       # 形态相关的必填凭据名（#818）。`Loader#validate_wecom_account` 是权威：

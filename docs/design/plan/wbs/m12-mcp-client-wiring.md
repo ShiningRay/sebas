@@ -44,8 +44,8 @@ M12 成为 active 主线的前置是 M11 清零；这只是排期顺序，不为
 - 目标：合法 stdio / Streamable HTTP server 能经同一 Loader 进入不可变配置快照；非法候选不替换旧配置。
 - 范围：`McpConfig` 增 `servers` mapping 与配置值对象；`Loader.validate` 增共同字段、未知键、标识、
   stdio argv/cwd/env、HTTP URL/userinfo/HTTPS 与显式测试例外、预算正数上限、`tool_policy=default-deny`、
-  auth/token_ref 静态校验：保留 #456 的 slash 引用并核对 server 段，不用会丢 issuer/resource 的
-  `TokenRef.parse`；完整 TokenRef.build 与 digest 核对由 WP2 完成，本包不发起网络连接。
+  auth/token_ref 静态校验：保留 #456 的 `mcp/<server>/<alias>` 稳定别名，alias 不是 digest；核对
+  server 段与标识符，不用会丢 issuer/resource 的 `TokenRef.parse`，本包不发起网络连接。
 - 交付物：schema/loader、配置快照、双 transport 合法与非法样例、失败原子性 spec、文档样例。
 - 依赖：无本期前置。
 - 验收：契约 §11 的 E1、E2；E10 的静态 URL 负例；旧 `mcp.server` 与既有配置对照组不回归。
@@ -55,14 +55,16 @@ M12 成为 active 主线的前置是 M11 清零；这只是排期顺序，不为
 
 - 目标：gateway 启动后两个 transport 都能发现并经显式 allow 调用；单点故障、热更新与停止均有界。
 - 范围：新增 `Mcp::Client::Manager` 与每 server 监督 fiber；启动、状态快照、重连、目录、并发预算、
-  token_ref/OAuth 生产解析：由 issuer/resource TokenRef.build 并核配置 digest；stdio
+  token_ref/OAuth 生产解析：以 server/alias 构造带 issuer/resource 的 bound ref，TokenStore 校验
+  绑定并写同一 slash vault 路径；stdio
   ProcessTree/ProcessRegistry 与 HTTP 独立请求客户端；HTTP 连接时
   userinfo/HTTPS/环回/私网/DNS 护栏补齐；Bridge 逐条 outcome 与冲突隔离；Face/Registry 的 MCP 来源投影；
   目录分页/ttl/cacheScope、list_changed 后 Catalog 替换与 scope fail-closed；有界 request_id 调用记录与
   安全结果摘要；RuntimeSnapshot prepare/commit/rollback，失败回收候选 Manager；
   default-deny 下 `"*"` 不启用 MCP、精确全名 allow 才投影；DSL 接受合法 `mcp.*`，Engine 按
-  `workflow.agent`（缺省 main）取得有效 Registry/Executor 并重查精确 allow，扩展执行上下文以带齐
-  request_id/审批/台账/会话，禁止全局 Registry 绕过；generation 原子切换、旧调用 drain、删除与 shutdown 回收。
+  `workflow.agent`（缺省 main）取得有效 Registry/Executor 并重查精确 allow；为 workflow 传入有效
+  ledger/approvals，并新增或派生 agent 与独立 request_id，禁止全局 Registry 绕过；generation 原子切换、
+  旧调用 drain、删除与 shutdown 回收。
 - 交付物：Manager、生产装配、双 transport 全链、桥接与治理、热更新/故障注入 spec、状态查询端口。
 - 依赖：M12-WP1（#1016）。
 - 验收：契约 §11 的 E3–E11，重点覆盖 default-deny 通配符、首条撞名后继续、单 server degraded、

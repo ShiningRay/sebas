@@ -21,10 +21,10 @@
 | M7 受控投影、撤销审计、TUI Agent、Skill 沉淀、运行指标与网页工具 | v0.5.0 | 31–50.5 pd | 25 | [plan/wbs/m7-projection.md](plan/wbs/m7-projection.md) |
 | M8 渠道补齐、MCP、命令执行、进程视图、扫码建 Bot 与账号写命令族 | v0.6.0 | 82–134 pd | 44 | [plan/wbs/m8-channels.md](plan/wbs/m8-channels.md) + [M8.3](plan/wbs/m8-mcp.md) + [M8.4](plan/wbs/m8-command.md) + [M8.5](plan/wbs/m8-processes.md) + [M8.6](plan/wbs/m8-commandset.md) + [M8.7](plan/wbs/m8-onboarding.md) + [M8.8](plan/wbs/m8-accounts-admin.md) |
 | M9 本机 Web Agent 管理台、展示元数据、编排写命令、能力面、Provider、Models、工作流执行 Agent 与插件管理面 | v0.6.0（随发，不另发 v0.7.0） | 68.5–101 pd | 34 | [plan/wbs/m9-web-console.md](plan/wbs/m9-web-console.md) + [M9.2](plan/wbs/m9-orchestration-write.md) + [M9.3](plan/wbs/m9-capability-view.md) + [M9.4](plan/wbs/m9-provider-admin.md) + [M9.5](plan/wbs/m9-models.md) + [M9.6](plan/wbs/m9-workflow-agent.md) + [M9.7](plan/wbs/m9-plugins.md)（M9.0 设计卡不计入 pd） |
-| M10 无人值守任务自动恢复、渠道接入、写命令闭环、Agent 模板语义与 /fork 斜杠指令 | v0.8.0 | 65.5–100.5 pd | 37 | [plan/wbs/m10-unattended-recovery.md](plan/wbs/m10-unattended-recovery.md) + [M10.2](plan/wbs/m10-channel-onboarding.md) + [M10.3](plan/wbs/m10-dingtalk.md) + [M10.4](plan/wbs/m10-workflow-write-consistency.md) + [M10.5](plan/wbs/m10-agent-template-semantics.md) + [M10.6](plan/wbs/m10-console-fork-command.md) |
+| M10 无人值守任务自动恢复、Admin 命令自动注册、渠道接入、写命令闭环、Agent 模板语义与 /fork 斜杠指令 | v0.8.0 | 74.5–115 pd | 42 | [plan/wbs/m10-unattended-recovery.md](plan/wbs/m10-unattended-recovery.md) + [M10.1](plan/wbs/m10-admin-command-registry.md) + [M10.2](plan/wbs/m10-channel-onboarding.md) + [M10.3](plan/wbs/m10-dingtalk.md) + [M10.4](plan/wbs/m10-workflow-write-consistency.md) + [M10.5](plan/wbs/m10-agent-template-semantics.md) + [M10.6](plan/wbs/m10-console-fork-command.md) |
 | M11 全渠道外部对话会话模型与 Agent 会话视图、AMF 与批量导入、Agent 记忆分层（M11.3）、workflow 运行回执通道、transcript 全文检索、接近上下文上限的动态压缩与无人值守 run 终态封口 | v0.9.0 | 54–89 pd | 41 | [plan/wbs/m11-external-conversations.md](plan/wbs/m11-external-conversations.md) + [M11.2](plan/wbs/m11-agent-manifest-import.md) + [M11.3](plan/wbs/m11-agent-memory-layers.md) + [M11.4](plan/wbs/m11-workflow-report-channel.md) + [M11.5](plan/wbs/m11-transcript-full-text-search.md) + [M11.6](plan/wbs/m11-compaction-token-trigger.md) + [M11.7](plan/wbs/m11-compaction-run-terminal-seal.md) |
 | M12 MCP 能力面接入收尾 | v0.10.0 | 8–14 pd | 3 | [plan/wbs/m12-mcp-client-wiring.md](plan/wbs/m12-mcp-client-wiring.md) |
-| **合计 M0–M12** | — | **467.5–744.5 pd** | **281** | 93.5–148.9 周（467.5/5=93.5、744.5/5=148.9），M5.5/M6.5/M6.6/M6.7/M7.3–M7.6/M8.3–M8.8、M9、M10（含 M10.2–M10.6）、M11 与 M12 已纳入单人串行口径，见 B.2 |
+| **合计 M0–M12** | — | **476.5–759 pd** | **286** | 95.3–151.8 周（476.5/5=95.3、759/5=151.8），M5.5/M6.5/M6.6/M6.7/M7.3–M7.6/M8.3–M8.8、M9、M10（含 M10.1–M10.6）、M11 与 M12 主期已纳入单人串行口径，见 B.2 |
 
 > **2026-11-26 范围调整**（Maintainer 裁决）：Telegram 相关任务由 M8 迁入 M3（M3-WP7/WP8 追加包 **3.5–5 pd**，未开工；提案 §4.2 的「调度器 failed 批次重试扩展」无估时无 issue，不计入）；企业微信、飞书相关功能与任务由 M1 欠账迁入 M8（M8.1-WP2–WP4，10–16 pd），M8 另含 WP1 扩展点定稿与 Slack WP5。
 >
@@ -64,6 +64,8 @@
 > **2026-12-11 M9.7 入排**（Maintainer 裁决）：插件管理面 Proposal [#694](https://github.com/ShiningRay/sebas/issues/694) accepted-design（Q1 disable 不 fail-closed、只回执引用；Q2 新增 `capability_diff` 由服务端比对清单；Q3 写命令鉴权随 #675；Q4 rollback 按 spec 两版口径），新增 M9.7 五包 **8.5–13 pd**（子卡见 [m9-plugins.md](plan/wbs/m9-plugins.md)）；M9 扩为 34 包 / 68.5–101 pd。契约 [plugins-admin.md](proposals/plugins-admin.md)。
 >
 > **2026-12-15 M10 入排**（Maintainer 裁决）：无人值守任务自动恢复 Proposal [#827](https://github.com/ShiningRay/sebas/issues/827) accepted-design（Q7=C 安全错误默认恢复、Q5=A 目标等待用户、Q4=A 不开放等待审批，其余按研判建议复用现有基座），新建 M10 七包 **16–24 pd**（期父卡 #828，工作包 #829–#835）；不改变当前 active 主线，v0.8.0 发版须等 M10 清零。契约 [unattended-recovery.md](proposals/unattended-recovery.md)。
+>
+> **2026-12-21 M10.1 高优先级入排**（Maintainer 指令「通过 #1010 排M10，优先级高」）：Admin 命令自动注册 Proposal [#1010](https://github.com/ShiningRay/sebas/issues/1010) accepted-design，新增五包 **9–14.5 pd**（期子卡 #1019，工作包 #1020–#1024）；编译期文件发现统一命令、认证、IPC 与 HTTP 路由，Automation order `[10,1,n]` 排在 M10.2–M10.6 之前。M10 扩为 42 包 / 74.5–115 pd，不改变 active 主线，v0.8.0 发版须等 M10 清零。契约 [admin-command-auto-registry.md](proposals/admin-command-auto-registry.md)。
 >
 > **2026-12-19 M10.2 入排**（Maintainer 裁决）：微信、QQ 与 Telegram 渠道 Proposal [#871](https://github.com/ShiningRay/sebas/issues/871) accepted-design（§12 十二项全取研判建议项：Q2 未获书面许可前只交付 QQ 手工凭据与创建指引，Q9 自托管 manager bot，Q12 Telegram 扫码要求 gateway 运行），新增子期 M10.2 九包 **25–38.5 pd**（期子卡 #874，工作包 #875–#883）；M10 扩为 16 包 / 41–62.5 pd，现有 M10-WP1–WP7 与 M10 标题不动，不改变当前 active 主线，v0.8.0 发版须等 M10 清零。契约 [weixin-qqbot-telegram-channel-onboarding.md](proposals/weixin-qqbot-telegram-channel-onboarding.md)。
 >
@@ -144,7 +146,7 @@
 > 配置模型 → 双 transport 监督/生产装配/桥接 → 只读管理面与独立验收）；不改变当前 active 主线，
 > v0.10.0 发版须等 M12 清零。契约 [mcp-client-wiring.md](proposals/mcp-client-wiring.md)。
 >
-> 合计按规模表逐行重算：M0 17–25 + M1 19.5–30 + M2 12.5–19 + M3 含追加 18.5–29 + M4 27.5–44.5 + M5 27–44 + M6 36.5–64 + M7 31–50.5 + M8 82–134 + M9 68.5–101 + M10 65.5–100.5 + M11 54–89 + M12 8–14 = **467.5–744.5 pd**；包数 9 + 9 + 6 + 8 + 18 + 20 + 27 + 25 + 44 + 34 + 37 + 41 + 3 = **281**（M6 的 27、M7 的 25 与 M8 的 44 是工作包数，不含 #263 / #409 / #428 / #442 / #450 / #479 / #527 / #532 / #586 / #651 / #819 / #828 / #845 / #874 / #886 / #903 / #915 / #926 / #935 / #955 / #963 / #970 / #979 / #986 / #992 / #1015 等各期子卡）。
+> 合计按规模表逐行重算：M0 17–25 + M1 19.5–30 + M2 12.5–19 + M3 含追加 18.5–29 + M4 27.5–44.5 + M5 27–44 + M6 36.5–64 + M7 31–50.5 + M8 82–134 + M9 68.5–101 + M10 74.5–115 + M11 54–89 + M12 主期 8–14 = **476.5–759 pd**；包数 9 + 9 + 6 + 8 + 18 + 20 + 27 + 25 + 44 + 34 + 42 + 41 + 3 = **286**（M6 的 27、M7 的 25 与 M8 的 44 是工作包数，不含 #263 / #409 / #428 / #442 / #450 / #479 / #527 / #532 / #586 / #651 / #819 / #828 / #845 / #874 / #886 / #903 / #915 / #926 / #935 / #955 / #963 / #970 / #979 / #986 / #992 / #1015 / #1019 等各期子卡）。
 
 ## 章节索引
 
@@ -160,7 +162,7 @@
 | B.8 | [M4 期排期与执行分块](plan/schedule/m4.md) | 提案原号映射、期级排期、周块表、算术自查 |
 | B.9 | [M5–M7 期排期与版本计划](plan/schedule/m5-m7.md) | 期级排期、周块表、算术自查、版本计划与 milestone 口径 |
 | C | [首迭代执行计划 W1–W2](plan/first-iteration.md) | 逐块任务、交付物、验证方式 |
-| D | [覆盖矩阵与开放问题](plan/coverage.md) + [提案映射分册](plan/coverage-proposals.md) | 16 章→WP、提案 §→WP（D.1.2–D.1.30，分册）、开放问题 1–10 |
+| D | [覆盖矩阵与开放问题](plan/coverage.md) + [提案映射分册](plan/coverage-proposals.md) | 16 章→WP、提案 §→WP（D.1.2–D.1.31，分册）、开放问题 1–10 |
 | E | [外部依赖与前置风险](plan/risks.md) | 外部依赖 1–26、§15.1 前置冒烟 |
 
 ## 状态
@@ -186,6 +188,9 @@
   [workflow-exec-agent.md](proposals/workflow-exec-agent.md)、[plugins-admin.md](proposals/plugins-admin.md)。
 - **M10 于 2026-12-15 定稿入排**：#827 accepted-design，期父卡 #828，七包 #829–#835 /
   16–24 pd；未开工，v0.8.0 发版待 M10 清零。契约 [unattended-recovery.md](proposals/unattended-recovery.md)。
+- **M10.1 于 2026-12-21 高优先级定稿入排**：#1010 accepted-design，期子卡 #1019，五包 #1020–#1024 /
+  9–14.5 pd，编译期文件发现统一命令、认证、IPC 与 HTTP 路由；order `[10,1,n]` 排在 M10.2–M10.6 之前。
+  契约 [admin-command-auto-registry.md](proposals/admin-command-auto-registry.md)。
 - **M10.2 于 2026-12-19 定稿入排**：#871 accepted-design，期子卡 #874，九包 #875–#883 /
   25–38.5 pd；未开工，v0.8.0 发版待 M10 清零。契约
   [weixin-qqbot-telegram-channel-onboarding.md](proposals/weixin-qqbot-telegram-channel-onboarding.md)。

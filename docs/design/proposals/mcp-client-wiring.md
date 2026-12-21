@@ -140,11 +140,15 @@ ASCII 字母、数字、`_`、`-`，最长 128 字节；通用 resource/prompt �
   防止把域名校验误当成 SSRF 防护。通过校验的地址必须与随后实际 dial 的地址一致，同时保留原
   hostname 的 Host / TLS SNI；仅预先解析一次不能宣称防住 DNS rebinding。IPv6 按地址范围判定，
   不以 `fe80` 字符串前缀代替 `fe80::/10`。配置加载本身不访问网络。
-- `auth.token_ref` 沿用 #456 的 `mcp/<server>/<digest>` vault 引用；WP1 校验 server 段与配置 key
-  一致，不把该字符串交给 `TokenRef.parse`。WP2 从 metadata 得到 issuer/resource 后用
-  `TokenRef.build(server_id, issuer, resource)` 生成完整绑定，并核对 digest 与配置引用一致；
-  `McpTokenStore` 再以 server/digest 命中同一 vault 路径。内部 colon 展示形与 Server 既有 slash
-  配置互不迁移，空 issuer/resource 的 parse 结果不得送入 TokenStore。
+- `auth.token_ref` 沿用 #456 的 `mcp/<server_id>/<alias>` 稳定 vault 别名；第三段是名称而非
+  `TokenRef.build` 的 16 位 digest。alias 只接受 `Bridge::Naming` 的标识符，WP1 校验形状、server
+  段与配置 key 一致，不把该字符串交给 `TokenRef.parse`。
+- WP2 从 metadata 得到 issuer/resource 后，以同一 server/alias 显式构造带完整 issuer/resource 的
+  bound ref（或等价对象），再交 TokenStore / Manager；不要求 alias 等于派生 digest。TokenStore 仍须
+  校验 bundle 的 issuer/resource，`McpTokenStore` 以 server/alias 命中同一 slash vault 路径。
+- OAuth 授权码交换成功后把 TokenBundle 写入该 alias；轮换覆盖同一 alias。既有 `TokenRef.build` 的
+  colon+digest 继续作内部规范/展示形，不是 Client 配置语法，也不与 slash 别名互相迁移；空
+  issuer/resource 的 parse 结果不得送入 TokenStore。
 - 日志、错误、状态快照、管理命令与 Web 均不得回显引用对应的秘密。
 - 401 即使 token 未过期也强制刷新一次，仅用新凭据重试原请求一次；失败进入 `degraded`，不得
   退化为无鉴权请求。每次新调用动态取当前凭据；reload 或外部 vault 轮换后的下一次调用不得沿用旧值。
@@ -238,9 +242,10 @@ default-deny 而丢弃目录，使显式 allow 无对象可装。`Tools::Face` �
   Registry/Executor 投影，再解析和派发工具；该 agent 的 `tools.allow` 未精确列出全名时返回权限错误，
   不进入远端 Caller。不得先查 allow 后仍用不含 MCP 的全局 Registry 得 unknown_tool，也不得使用
   其他 Agent 已投影的全局 Registry 绕过判定。
-- workflow 与 agent turn 复用同一 Executor 治理链。执行上下文须新增或扩展出该 workflow 的会话、
-  agent、request_id、审批与 EffectsLedger 归属；这些不是当前 ToolContext 已有字段。缺上下文或
-  授权无法判定时 fail-closed，不降级为只记日志后继续。
+- workflow 与 agent turn 复用同一 Executor 治理链。`ToolContext` 已有 `session_key` / `event_id` /
+  `ledger` / `approvals` / `approval_mode`，但当前 Engine 没有为 workflow 传入有效 ledger/approvals；
+  WP2 须构造有效上下文，并新增或派生明确的 agent 与独立 request_id。缺上下文或授权无法判定时
+  fail-closed，不降级为只记日志后继续。
 - 配置热更新后，新 workflow 调用使用新 generation 与新授权快照；在途调用沿用原身份至 drain。
 
 ## 7. generation 热更新（WP2）
