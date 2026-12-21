@@ -9,15 +9,15 @@
 | design.md 章节 | 实现承载 WP |
 |---|---|
 | §1 执行摘要 / §2 目标与非目标 | 全局：各 M-gate（非目标=不建，无 WP） |
-| §3 三正交+路由+配置树 | M0-WP2（配置骨架）→ M1-WP1（数组化+路由）→ M5.0-WP3（#274 应用根目录与配置内相对路径）→ M11-WP2（路由对话形态维度与群绑定独占）→ M11.2-WP2（`agents.d/` 装载与主配置覆盖） |
+| §3 三正交+路由+配置树 | M0-WP2（配置骨架）→ M1-WP1（数组化+路由）→ M5.0-WP3（#274 应用根目录与配置内相对路径）→ M11-WP2（路由对话形态维度与群绑定独占）→ M11.2-WP2（`agents.d/` 装载与主配置覆盖）→ M12-WP1（`mcp.servers` 与双 transport 配置） |
 | §4 分层架构+Crystal 要点 | M0-WP5（总线/worker）→ M0-WP3（持久层）→ 各渠道/管理面 WP 分层落位 |
 | §5 多账号（生命周期/三渠道） | M1-WP1~WP7 → M10.2-WP3–WP5/WP7（微信、QQ 新渠道与 Telegram Managed Bots）→ M10.3-WP1–WP3（钉钉 Stream 渠道）→ M11-WP1（外部对话目标与全渠道入站规范化） |
 | §6 会话与记忆 | M0-WP3（FTS5+JSONL 双写）→ M0-WP6（记忆读写工具）→ M0-WP6b（SKILL.md 加载器，A7）→ M11-WP1/WP3（会话键 peer 即对话目标、来源投影）→ M11.5-WP1–WP6（会话消息自动入 FTS5、会话内检索与管理面全局检索）→ M11.6-WP1–WP5（活跃会话在 turn 边界按 token 阈值封口）→ M11.7-WP1–WP5（无人值守 run 终态即封口：run 起始登记、终态出口挂接与小段无摘要封口） |
-| §7 编排 | M2-WP1~WP6 → M9.2-WP1–WP4（编排写命令）→ M9.6-WP1–WP5（workflow 执行 Agent）→ M10-WP1–WP7（无人值守恢复与对账）→ M10.4-WP1–WP6（workflow 写命令闭环：校验同源、写后对账、文件可管与列表语义）→ M11.4-WP1–WP5（workflow 运行回执通道：`report` 块校验、终态回执与恢复收口单报） |
+| §7 编排 | M2-WP1~WP6 → M9.2-WP1–WP4（编排写命令）→ M9.6-WP1–WP5（workflow 执行 Agent）→ M10-WP1–WP7（无人值守恢复与对账）→ M10.4-WP1–WP6（workflow 写命令闭环：校验同源、写后对账、文件可管与列表语义）→ M11.4-WP1–WP5（workflow 运行回执通道：`report` 块校验、终态回执与恢复收口单报）→ M12.2-WP1–WP5（webhook 入站安全：`trigger.security`、HMAC 验签与防重放、per-hook 限流与观测） |
 | §8 协作 | M3-WP1~WP3 → M10.5-WP1–WP5（Agent 模板与角色卡同层：模板库、实例化契约与治理）→ M10.6-WP1–WP4（`/fork` 斜杠指令：对话层命令直发 fork） |
-| §9 管理面 | M0-WP7（NDJSON）→ M1-WP9（HTTP）→ M1-WP8（reload 命令）→ M2-WP6（runs API）→ M3-WP6（插件生命周期 API）→ M9.1（Web 管理台）→ M9.2–M9.5、M9.7（管理命令，见 D.1.15–D.1.21）→ M10-WP2/WP4（恢复投影与处置）→ M10.2-WP1/WP8（onboarding.verify 与渠道入口）→ M10.3-WP4/WP5（配对码命令与钉钉入口）→ M10.4-WP2–WP4（写前查重与写后对账、删除与定位前置、`workflows.list` 四段语义）→ M11-WP3/WP5（`sessions.list` 结构化来源与面板分组只读视图）→ M11.2-WP3/WP5（`agents.import` 与 `agents.list.origin`）→ M11.5-WP4（`sessions.search` 全局检索） |
-| §10 安全模型 | M0-WP6（registry risk/replay）→ M1-WP7（keyring）→ M2-WP4（审批）→ M3-WP5（沙箱）→ M9.6-WP1/WP4（workflow `agent` 装载校验 fail-closed）→ M10-WP3–WP7（恢复防重、对账与负例）→ M10.2-WP1–WP9（验证码与上下文秘密、端点白名单、默认访问与许可闸）→ M10.3-WP1–WP6（未配对 fail-closed、配对码一次性、`sessionWebhook` 保护）→ M11-WP2/WP4（群绑定独占 fail-loud、名称缓存不进凭据与 LLM） |
-| §11 配置热更新 | M1-WP8（+EX-W1-03 前置冒烟）→ M5.0-WP3（启动根目录与数据路径固定，变更须重启）→ M9.2-WP2（workflow 热重载）→ M9.4-WP2（providers 写管线先验后换）→ M10.2-WP2/WP6（热更新启停与 Telegram 凭据迁移）→ M10.3-WP2（Stream 长连接启停幂等）→ M11.2-WP2（`agents.d/` 目录 watch） |
+| §9 管理面 | M0-WP7（NDJSON）→ M1-WP9（HTTP）→ M1-WP8（reload 命令）→ M2-WP6（runs API）→ M3-WP6（插件生命周期 API）→ M9.1（Web 管理台）→ M9.2–M9.5、M9.7（管理命令，见 D.1.15–D.1.21）→ M10.1-WP1–WP5（编译期文件发现、命令/认证/IPC/HTTP 单源与漂移回归）→ M10-WP2/WP4（恢复投影与处置）→ M10.2-WP1/WP8（onboarding.verify 与渠道入口）→ M10.3-WP4/WP5（配对码命令与钉钉入口）→ M10.4-WP2–WP4（写前查重与写后对账、删除与定位前置、`workflows.list` 四段语义）→ M11-WP3/WP5（`sessions.list` 结构化来源与面板分组只读视图）→ M11.2-WP3/WP5（`agents.import` 与 `agents.list.origin`）→ M11.5-WP4（`sessions.search` 全局检索）→ M12-WP3（MCP IPC/CLI/sebas-web 只读管理面）→ M12.2-WP3（`metrics.hooks` 只读命令） |
+| §10 安全模型 | M0-WP6（registry risk/replay）→ M1-WP7（keyring）→ M2-WP4（审批）→ M3-WP5（沙箱）→ M9.6-WP1/WP4（workflow `agent` 装载校验 fail-closed）→ M10-WP3–WP7（恢复防重、对账与负例）→ M10.2-WP1–WP9（验证码与上下文秘密、端点白名单、默认访问与许可闸）→ M10.3-WP1–WP6（未配对 fail-closed、配对码一次性、`sessionWebhook` 保护）→ M11-WP2/WP4（群绑定独占 fail-loud、名称缓存不进凭据与 LLM）→ M12.2-WP1–WP3（webhook per-hook 凭据、HMAC 验签、时间窗、per-hook 限流与审计） |
+| §11 配置热更新 | M1-WP8（+EX-W1-03 前置冒烟）→ M5.0-WP3（启动根目录与数据路径固定，变更须重启）→ M9.2-WP2（workflow 热重载）→ M9.4-WP2（providers 写管线先验后换）→ M10.2-WP2/WP6（热更新启停与 Telegram 凭据迁移）→ M10.3-WP2（Stream 长连接启停幂等）→ M11.2-WP2（`agents.d/` 目录 watch）→ M12-WP2（MCP Manager、双 transport 与 generation 热更新）→ M12.2-WP2（`trigger.security` 随 workflow 热重载生效） |
 | §12 插件脚本层 | M3-WP4（子进程/DSL/精确 action+hook 派发）→ M3-WP5（21 hook 注入与沙箱）→ M3-WP6（包与生命周期）→ M9.7-WP1–WP4（`plugins.*` 九命令与 capability 确认闸门） |
 | §13 目录结构 | 全 WP 的模块归属总表（A 节各包「范围」字段已逐一对齐 §13 目录；**skills/ 归 M0-WP6b、providers/ 归 M0-WP5 实例池骨架——原隐含承载现显式声明**） |
 | §14 路线图 | 本计划 A/B 节本体（验收勾稽） |
@@ -49,7 +49,9 @@
 
 ### D.1.2 起：各提案 §→WP 映射（已拆出）
 
-各提案的章节 → 实现工作包映射（D.1.2–D.1.29）自 2026-12-20 起位于 [coverage-proposals.md](coverage-proposals.md)：
+各提案的章节 → 实现工作包映射自 2026-12-20 起拆为两册：D.1.2–D.1.29 位于
+[coverage-proposals.md](coverage-proposals.md)，D.1.30–D.1.32 位于
+[coverage-proposals-m12.md](coverage-proposals-m12.md)：
 本文件物理行数逼近 400 行上限，按「按章拆分、章号不变」拆出。小节号沿用；本文件与各计划文档里「见 D.1.x」的提法指向该分册，
 新增提案的映射追加在分册末尾。
 

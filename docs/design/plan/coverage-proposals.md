@@ -4,6 +4,7 @@
 >
 > 2026-12-20 自 [coverage.md](coverage.md) 拆出（该文件物理行数逼近 400 行上限）：各提案的章节 → 实现工作包映射。
 > 小节号与表格内容原样保留；新增提案的映射按序号追加在本分册末尾，16 章 → WP 的总表与开放问题仍在 coverage.md。
+> 2026-12-21 同日入排的 D.1.30–D.1.32 续接在 [coverage-proposals-m12.md](coverage-proposals-m12.md)。
 
 ### D.1.2 应用根目录提案 §→WP 映射（#274，2026-11-27 accepted-design）
 
