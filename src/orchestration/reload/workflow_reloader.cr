@@ -19,8 +19,10 @@ module Sebas
 
       # 一次对账的结果。`skipped` 是目录里未能装载的文件/条目（disabled/parse/
       # invalid/duplicate，含「保留旧注册」者），`failed` 只在重载自身失败时出现。
+      # `entries` 是本次扫描的全量条目（M10.4-WP2 #905：写命令对账用）。
       record Report, added : Array(String), updated : Array(String), removed : Array(String),
-        skipped : Array(String), failed : Array(String)
+        skipped : Array(String), failed : Array(String),
+        entries : Array(WorkflowDirectory::Entry) = [] of WorkflowDirectory::Entry
 
       # 目录扫描的分类结果：可装载集合 + 基线 + 跳过/保留清单。
       private record ScanState,
@@ -41,7 +43,8 @@ module Sebas
 
       # 全量对账。目录不存在视为空（与 WorkflowDirectory.scan 同口径）。
       def reload : Report
-        state = classify(WorkflowDirectory.scan(@dir, @agent_ids.call))
+        entries = WorkflowDirectory.scan(@dir, @agent_ids.call)
+        state = classify(entries)
         before = @engine.workflows.keys
         added = [] of String
         updated = [] of String
@@ -67,7 +70,7 @@ module Sebas
         @revisions = state.revisions
         @files = state.files
         @triggers.reload!
-        report = Report.new(added, updated, removed, state.skipped, [] of String)
+        report = Report.new(added, updated, removed, state.skipped, [] of String, entries)
         Log.info { "workflow reload: +#{added.size} ~#{updated.size} -#{removed.size} skipped=#{state.skipped.size}" }
         report
       rescue ex : Exception
