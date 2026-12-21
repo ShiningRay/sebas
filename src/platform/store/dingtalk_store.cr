@@ -193,15 +193,14 @@ module Sebas
 
         # 保留策略（§8）：原始 inbox 7 天；webhook 随平台过期时间清理；
         # 未决行在保留期内保留供重放。返回 {删除 inbox 行数, 清理 webhook 数}。
-        def retention_sweep(now : ::Time = ::Time.utc,
-                            vault : ::Sebas::Platform::Keys::EncryptedFileVault? = nil,
+        def retention_sweep(now : ::Time,
+                            vault : ::Sebas::Platform::Keys::EncryptedFileVault,
                             retention_seconds : Int32 = RETENTION_SECONDS) : {Int32, Int32}
           now_ms = now.to_unix_ms
           cutoff_ms = now_ms - retention_seconds.to_i64 * 1000
           cleared_webhooks = 0
           deleted_rows = 0
 
-          with_vault = vault
           expired = [] of {String, String}
           @db.query(
             "SELECT account_id, event_id FROM dingtalk_inbox " \
@@ -210,13 +209,13 @@ module Sebas
             result_set.each { expired << {result_set.read(String), result_set.read(String)} }
           end
           expired.each do |account_id, event_id|
-            if v = with_vault
-              begin
-                v.delete("dingtalk", account_id, self.class.webhook_key(event_id))
-              rescue
-                Log.warn { "dingtalk retention webhook delete failed (event=#{event_id})" }
-                next
-              end
+            begin
+              vault.delete("dingtalk", account_id, self.class.webhook_key(event_id))
+            rescue ex
+              # 清理失败保留 webhook_present=1，下次 sweep 重试；不能删标记后
+              # 把密文永久遗留在 vault。
+              Log.warn { "dingtalk retention webhook delete failed (event=#{event_id}): #{ex.class.name}" }
+              next
             end
             @db.exec("UPDATE dingtalk_inbox SET webhook_present = 0 WHERE event_id = ?", event_id)
             cleared_webhooks += 1
@@ -229,11 +228,14 @@ module Sebas
             result_set.each { old_rows << {result_set.read(String), result_set.read(String), result_set.read(Int32)} }
           end
           old_rows.each do |account_id, event_id, present|
-            if present == 1 && (v = with_vault)
+            if present == 1
               begin
-                v.delete("dingtalk", account_id, self.class.webhook_key(event_id))
-              rescue
-                Log.warn { "dingtalk retention webhook delete failed (event=#{event_id})" }
+                vault.delete("dingtalk", account_id, self.class.webhook_key(event_id))
+              rescue ex
+                # vault 删除失败时保留 inbox 行（含 webhook_present 标记），
+                # 下次 sweep 仍能定位并重试，绝不留下无引用的密文。
+                Log.warn { "dingtalk retention webhook delete failed (event=#{event_id}): #{ex.class.name}" }
+                next
               end
             end
             @db.exec("DELETE FROM dingtalk_inbox WHERE event_id = ?", event_id)
@@ -251,15 +253,18 @@ module Sebas
             account_id) do |result_set|
             result_set.each { events << {result_set.read(String), result_set.read(Int32)} }
           end
+          failed = false
           events.each do |event_id, present|
             next unless present == 1
             begin
               vault.delete("dingtalk", account_id, self.class.webhook_key(event_id))
             rescue ex
               Log.warn { "dingtalk delete account webhook failed (event=#{event_id}): #{ex.class.name}" }
+              failed = true
             end
           end
-          @db.exec("DELETE FROM dingtalk_inbox WHERE account_id = ?", account_id)
+          # 任一 webhook 未清成功就不删 inbox 行/引用，保留重试线索。
+          @db.exec("DELETE FROM dingtalk_inbox WHERE account_id = ?", account_id) unless failed
         end
 
         private def select_rows(sql : String, *args) : Array(DingtalkInboxRow)
@@ -287,17 +292,32 @@ module Sebas
           rows
         end
 
-        # 防御性脱敏：绝不把 sessionWebhook 写进 SQLite raw 列。
+        # 防御性脱敏：绝不把 sessionWebhook 写进 SQLite raw 列。非 JSON 对象
+        # 或解析失败 fail-closed 抛 ArgumentError（调用方回滚事务、不落半行）。
         private def sanitize_raw(raw : String) : String
           parsed = JSON.parse(raw)
-          if hash = parsed.as_h?
-            if hash.delete("sessionWebhook")
-              return JSON::Any.new(hash).to_json
+          raise ArgumentError.new("dingtalk raw must be a JSON object") unless parsed.as_h?
+          sanitized = strip_session_webhooks(parsed)
+          sanitized.to_json
+        rescue ::JSON::ParseException
+          raise ArgumentError.new("dingtalk raw invalid JSON")
+        end
+
+        # 递归剔除 sessionWebhook（顶层协议字段 + 防御性嵌套），确保任何路径
+        # 都不会把回复密钥写进明文 raw。
+        private def strip_session_webhooks(node : ::JSON::Any) : ::JSON::Any
+          if hash = node.as_h?
+            clean = {} of String => ::JSON::Any
+            hash.each do |key, value|
+              next if key == "sessionWebhook"
+              clean[key] = strip_session_webhooks(value)
             end
+            return ::JSON::Any.new(clean)
           end
-          raw
-        rescue
-          raw
+          if array = node.as_a?
+            return ::JSON::Any.new(array.map { |item| strip_session_webhooks(item) })
+          end
+          node
         end
 
         private def unique_conflict?(ex : ::Exception) : Bool

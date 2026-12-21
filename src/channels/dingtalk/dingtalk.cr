@@ -28,6 +28,8 @@ module Sebas
 
       class StreamOpenError < StreamError; end
 
+      class GenerationStopped < StreamError; end
+
       # 归一后的机器人消息。raw 为剔除 sessionWebhook 的回调 data JSON。
       record NormalizedInbound,
         event_id : String,

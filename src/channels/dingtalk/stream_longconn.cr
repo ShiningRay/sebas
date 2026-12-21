@@ -4,8 +4,9 @@
 # 一次性 ticket，endpoint 只接受官方 WSS 主机。写入顺序：
 #   CALLBACK 归一 → 落 inbox（dispatched=0，webhook 加密）→ 提交 →
 #   按帧 headers.messageId ACK → 发布 Bus → 置 dispatched=1。
-# 启动/重连时先扫描未投递行（连接成功后补投）；disconnect 或断线后退避并
-# 重新取 ticket。ACK/重放使用同一 event_id，平台 fire-and-forget 不依赖重推。
+# 启动/重连时循环补投全部未投递行；disconnect 或断线后退避并重新取 ticket。
+# 每个 start 持有独立 generation：旧 fiber 的停止/唤醒只作用于自己的
+# session 与标志，绝不清除新 generation 的 @running/health/会话。
 require "digest/sha256"
 require "json"
 require "../../platform/bus/bus"
@@ -19,20 +20,66 @@ require "./transport"
 module Sebas
   module Channels
     module Dingtalk
+      # 一次 start 的生命周期边界。旧 generation 即使超时仍在 sleep/open，
+      # 也只能看到自己的 stopped 标志、关闭自己的 session、向自己的 done 发信号。
+      class RunGeneration
+        getter done = Channel(Nil).new(1)
+        @stopped = Atomic(Bool).new(false)
+        @session : WsSession?
+        @session_mutex = Mutex.new
+
+        def initialize(@account_id : String)
+        end
+
+        def running? : Bool
+          !@stopped.get
+        end
+
+        # 返回 true 仅首次请求停止（幂等 stop 只等待一次）。
+        def request_stop : Bool
+          !@stopped.swap(true)
+        end
+
+        def attach_session(session : WsSession) : Bool
+          @session_mutex.synchronize do
+            return false unless running?
+            @session = session
+            true
+          end
+        end
+
+        def close_session : Nil
+          session = @session_mutex.synchronize do
+            current = @session
+            @session = nil
+            current
+          end
+          session.try(&.close)
+        rescue
+          nil
+        end
+
+        def finish : Nil
+          @done.send(nil)
+        rescue
+          nil
+        end
+      end
+
       class StreamAdapter < ChannelAdapter
         Log = ::Sebas::Log.for("channels.dingtalk.stream")
 
         OPEN_TIMEOUT_S = 10
+        RECEIVE_POLL   = 100.milliseconds
         getter health : String = "offline"
 
         @dingtalk_store : ::Sebas::Platform::Store::DingtalkStore
         @api_transport : ApiTransport
         @ws_connector : WsConnector
         @token_provider : Common::TokenProvider?
-        @session : WsSession?
-        @session_mutex = Mutex.new
-        @stopped : Channel(Nil)?
-        @running = Atomic(Bool).new(false)
+        @generation : RunGeneration?
+        @lifecycle_mutex = Mutex.new
+        @last_sweep_at : ::Time = ::Time.utc
 
         def initialize(@account : ::Sebas::Platform::Config::DingtalkAccount,
                        @bus : ::Sebas::Platform::Bus::Bus,
@@ -44,6 +91,8 @@ module Sebas
                        @initial_backoff_s : Int32 = 1,
                        @max_backoff_s : Int32 = 60,
                        @stop_timeout : ::Time::Span = 5.seconds,
+                       @clock : Proc(::Time) = -> { ::Time.utc },
+                       @sweep_interval : ::Time::Span = 1.hour,
                        @sleeper : Proc(Int32, Nil) = ->(seconds : Int32) { sleep seconds.seconds })
           super(CHANNEL_TYPE, @account.id)
           @api_transport = api_transport
@@ -66,34 +115,47 @@ module Sebas
           SendResult.error("dingtalk outbound not configured (M10.3-WP3)")
         end
 
-        # ---- start/stop 幂等；单 fiber 逐帧同步处理，stop 关闭连接以停止接收，
-        # 已有 in-flight 回调在 stop 等待窗口内完成落库/ACK/发布。 ----
+        # ---- start/stop 幂等；每次 start 新 generation，stop 只等待/停止自己的。 ----
 
         def start : Nil
-          return if @running.swap(true)
-          begin
+          @lifecycle_mutex.synchronize do
+            if current = @generation
+              return if current.running?
+            end
             @dingtalk_store.ensure_runtime_schema
-          rescue ex
-            @running.set(false)
-            raise ex
+            generation = RunGeneration.new(@account.id)
+            @generation = generation
+            @last_sweep_at = @clock.call
+            @health = "connecting"
+            spawn(name: "sebas-dingtalk-stream-#{@account.id}") { run_loop(generation) }
           end
-          @stopped = Channel(Nil).new(1)
-          @health = "connecting"
-          spawn(name: "sebas-dingtalk-stream-#{@account.id}") { run_loop }
         end
 
         def stop : Nil
-          return unless @running.get
-          @running.set(false)
-          close_session
-          if stopped = @stopped
-            select
-            when stopped.receive
-            when timeout(@stop_timeout)
-              Log.warn { "dingtalk stop drain timeout (account=#{@account.id})" }
-            end
+          generation = @lifecycle_mutex.synchronize { @generation }
+          return unless generation
+          return unless generation.request_stop
+
+          finished = wait_for_done(generation, @stop_timeout)
+          unless finished
+            # 有界 drain 超时：关闭该 generation 自己的 session 解除 receive 阻塞；
+            # 旧 fiber 即使仍在 open/sleep，也只会看到自己的 stopped 标志后退出。
+            generation.close_session
+            finished = wait_for_done(generation, 500.milliseconds)
+            Log.warn { "dingtalk stop drain timeout (account=#{@account.id})" } unless finished
           end
-          @health = "stopped"
+          @lifecycle_mutex.synchronize do
+            @health = "stopped" if @generation.same?(generation)
+          end
+        end
+
+        private def wait_for_done(generation : RunGeneration, timeout : ::Time::Span) : Bool
+          select
+          when generation.done.receive
+            true
+          when timeout(timeout)
+            false
+          end
         end
 
         # 退避序列：1s 起、封顶 60s（可注入，spec 用假 sleeper 记录）。
@@ -105,65 +167,91 @@ module Sebas
           self.class.next_backoff(current, @max_backoff_s)
         end
 
-        private def run_loop : Nil
+        private def set_health(generation : RunGeneration, state : String) : Nil
+          @lifecycle_mutex.synchronize do
+            @health = state if @generation.same?(generation)
+          end
+        end
+
+        private def run_loop(generation : RunGeneration) : Nil
           delay = @initial_backoff_s
-          while @running.get
+          sweep_retention(generation)
+          while generation.running?
             connected = false
             begin
-              connected = connect_and_serve
+              connected = connect_and_serve(generation)
+            rescue GenerationStopped
+              break
             rescue MissingCredentialError
-              @health = "reauthorization_required"
+              set_health(generation, "reauthorization_required") if generation.running?
               Log.warn { "dingtalk stream credentials missing (account=#{@account.id})" }
               break
             rescue ex : Exception
-              @health = "offline"
+              set_health(generation, "offline") if generation.running?
               # 绝不记录 ex.message：可能含带一次性 ticket 的 URL 或上游细节。
               Log.warn { "dingtalk stream attempt failed (account=#{@account.id}): #{ex.class.name}" }
             ensure
-              close_session
+              generation.close_session
             end
-            break unless @running.get
+            break unless generation.running?
+            # 连接结束后（disconnect/连接关闭）到下一次建连之间报告 offline；
+            # 只有本次连接成功才重置退避，预连接失败继续指数退避。
+            set_health(generation, "offline") if connected
             delay = @initial_backoff_s if connected
             @sleeper.call(delay)
             delay = next_backoff(delay)
           end
         ensure
-          @running.set(false)
-          begin
-            @stopped.try(&.send(nil))
-          rescue
-            nil
-          end
+          generation.close_session
+          generation.finish
         end
 
         # 返回 true 表示本连接曾成功建立（用于重置退避）；连接前失败抛异常。
-        private def connect_and_serve : Bool
-          @health = "connecting"
+        private def connect_and_serve(generation : RunGeneration) : Bool
+          set_health(generation, "connecting")
+          raise GenerationStopped.new unless generation.running?
           provider = ensure_token_provider
           raise MissingCredentialError.new("dingtalk client_secret missing") unless provider
           # token 刷新失败抛 TokenFetchError → 外层按瞬时失败退避重试；快照只在
           # 实际 fetch 后变化，状态查询本身绝不触发网络。
           provider.token
-          pending = @dingtalk_store.incoming_unpublished(@account.id)
+          raise GenerationStopped.new unless generation.running?
           info = open_connection
+          raise GenerationStopped.new unless generation.running?
           url = Dingtalk.wss_url(info.endpoint, info.ticket)
           session = @ws_connector.connect(url)
-          @session_mutex.synchronize { @session = session }
-          @health = "online"
-          replay_rows(pending)
-          serve(session)
+          unless generation.attach_session(session)
+            session.close
+            raise GenerationStopped.new
+          end
+          set_health(generation, "online") if generation.running?
+          replay_all_pending(generation)
+          serve(generation, session)
           true
         ensure
-          close_session
+          generation.close_session
         end
 
-        private def serve(session : WsSession) : Nil
-          while @running.get
-            raw = session.receive
-            break if raw.nil?
+        # 有界轮询 receive：停止请求在 100ms 内可见；已到达/已排队的帧先处理
+        # 完（in-flight drain）再退出，不丢 transport 已交付的回调。
+        private def serve(generation : RunGeneration, session : WsSession) : Nil
+          loop do
+            raw = session.receive(RECEIVE_POLL)
+            if raw.nil?
+              break if session.closed? || !generation.running?
+              sweep_if_due(generation)
+              next
+            end
             keep = handle_frame(raw, session)
             break unless keep
-            replay_unpublished
+            while queued = session.try_receive
+              keep = handle_frame(queued, session)
+              break unless keep
+            end
+            break unless keep
+            break unless generation.running?
+            replay_all_pending(generation)
+            sweep_if_due(generation)
           end
         end
 
@@ -273,25 +361,47 @@ module Sebas
           @dingtalk_store.incoming_mark_dispatched(normalized.event_id)
         end
 
-        private def replay_unpublished : Nil
-          replay_rows(@dingtalk_store.incoming_unpublished(@account.id))
+        # F1：循环分页直到空；一次启动/重连必须补投完全部未投递行，而不是只取
+        # 前 100 行。任一行发布/归一失败保留 dispatched=0 并停止本轮，避免越过
+        # 队首乱序；下一轮连接或帧循环重试。
+        private def replay_all_pending(generation : RunGeneration) : Nil
+          loop do
+            break unless generation.running?
+            rows = @dingtalk_store.incoming_unpublished(@account.id, 100)
+            break if rows.empty?
+            break unless replay_rows(generation, rows)
+          end
         end
 
-        # 同一 event_id 重放；发布后确认置 1。任一行失败保留 dispatched=0，
-        # 停止本轮避免越过队首乱序，等下次连接/帧循环再试。
-        private def replay_rows(rows : Array(::Sebas::Platform::Store::DingtalkInboxRow)) : Nil
+        private def replay_rows(generation : RunGeneration,
+                                rows : Array(::Sebas::Platform::Store::DingtalkInboxRow)) : Bool
           rows.each do |row|
-            break unless @running.get
+            return false unless generation.running?
             begin
               parsed = JSON.parse(row.raw)
-              normalized = Dingtalk.normalize_inbound(@account.id, parsed)
-              next unless normalized
+              normalized = Dingtalk.normalize_inbound(@account.id, parsed) || return false
               publish_normalized(normalized)
             rescue ex : Exception
               Log.warn { "dingtalk replay failed (account=#{@account.id}, event=#{row.event_id}): #{ex.class.name}" }
-              break
+              return false
             end
           end
+          true
+        end
+
+        # ---- 保留策略（§8）：启动即扫，运行期按可注入时钟周期扫；清理失败保留
+        # webhook_present 标记，由下次 sweep 重试（见 DingtalkStore）。 ----
+        private def sweep_retention(generation : RunGeneration) : Nil
+          return unless generation.running?
+          @dingtalk_store.retention_sweep(@clock.call, @vault)
+          @last_sweep_at = @clock.call
+        rescue ex : Exception
+          Log.warn { "dingtalk retention sweep failed (account=#{@account.id}): #{ex.class.name}" }
+        end
+
+        private def sweep_if_due(generation : RunGeneration) : Nil
+          return unless @clock.call - @last_sweep_at >= @sweep_interval
+          sweep_retention(generation)
         end
 
         # ---- 凭据 / token / 建连 ----
@@ -338,17 +448,6 @@ module Sebas
             raise StreamOpenError.new("dingtalk connections/open response missing endpoint/ticket")
           end
           ConnectionInfo.new(endpoint, ticket)
-        end
-
-        private def close_session : Nil
-          session = @session_mutex.synchronize do
-            current = @session
-            @session = nil
-            current
-          end
-          session.try(&.close)
-        rescue ex : Exception
-          Log.warn { "dingtalk session close failed (account=#{@account.id}): #{ex.class.name}" }
         end
       end
 

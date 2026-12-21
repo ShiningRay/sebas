@@ -36,7 +36,14 @@ module Sebas
       # 一个已建连的 WebSocket：receive 阻塞至下一文本帧或连接关闭（nil），
       # send 写一帧，close 幂等中止接收。
       abstract class WsSession
-        abstract def receive : String?
+        abstract def receive(timeout : ::Time::Span? = nil) : String?
+
+        # 非阻塞取已到达的下一个帧；无缓冲帧返回 nil（用于停止时的有界 drain）。
+        def try_receive : String?
+          nil
+        end
+
+        abstract def closed? : Bool
         abstract def send(text : String) : Nil
         abstract def close : Nil
       end
@@ -63,8 +70,30 @@ module Sebas
           end
         end
 
-        def receive : String?
-          @frames.receive?
+        def receive(timeout : ::Time::Span? = nil) : String?
+          if timeout
+            select
+            when message = @frames.receive?
+              message
+            when timeout(timeout)
+              nil
+            end
+          else
+            @frames.receive?
+          end
+        end
+
+        def try_receive : String?
+          select
+          when message = @frames.receive?
+            message
+          else
+            nil
+          end
+        end
+
+        def closed? : Bool
+          !@open.get
         end
 
         def send(text : String) : Nil

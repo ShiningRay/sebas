@@ -42,8 +42,26 @@ class FakeDtSession < DtCh::WsSession
     @frames.send(frame)
   end
 
-  def receive : String?
-    @frames.receive?
+  def receive(timeout : Time::Span? = nil) : String?
+    if timeout
+      select
+      when frame = @frames.receive?
+        frame
+      when timeout(timeout)
+        nil
+      end
+    else
+      @frames.receive?
+    end
+  end
+
+  def try_receive : String?
+    select
+    when frame = @frames.receive?
+      frame
+    else
+      nil
+    end
   end
 
   def send(text : String) : Nil
@@ -130,11 +148,15 @@ def dt_adapter(account : Sebas::Platform::Config::DingtalkAccount,
                api : DtCh::ApiTransport, connector : DtCh::WsConnector,
                token_provider : Sebas::Channels::Common::TokenProvider? = Sebas::Channels::Common::StaticTokenProvider.new("tok-secret"),
                sleeper : FakeDtSleeper = FakeDtSleeper.new,
-               initial_backoff_s : Int32 = 1, max_backoff_s : Int32 = 4)
+               initial_backoff_s : Int32 = 1, max_backoff_s : Int32 = 4,
+               stop_timeout : ::Time::Span = 1.second,
+               clock : Proc(::Time) = -> { ::Time.utc },
+               sweep_interval : ::Time::Span = 1.hour)
   DtCh::StreamAdapter.new(account, bus, store, vault,
     api_transport: api, ws_connector: connector, token_provider: token_provider,
     initial_backoff_s: initial_backoff_s, max_backoff_s: max_backoff_s,
-    stop_timeout: 1.second, sleeper: ->(s : Int32) { sleeper.call(s) })
+    stop_timeout: stop_timeout, clock: clock, sweep_interval: sweep_interval,
+    sleeper: ->(s : Int32) { sleeper.call(s) })
 end
 
 def dt_run(adapter : DtCh::StreamAdapter, &)
@@ -194,8 +216,10 @@ def dt_system_frame(topic : String, message_id : String,
 end
 
 def dt_pending_entry(account_id : String, msg_id : String,
-                     content : String) : DtStoreNS::DingtalkIncoming
-  frame = JSON.parse(dt_callback_frame(msg_id: msg_id, content: content, webhook: nil))
+                     content : String, webhook : String? = nil,
+                     expiry : Int64? = nil) : DtStoreNS::DingtalkIncoming
+  frame = JSON.parse(dt_callback_frame(msg_id: msg_id, content: content,
+    webhook: webhook, expiry: expiry))
   data = JSON.parse(frame["data"].as_s)
   n = DtCh.normalize_inbound(account_id, data) || fail("expected normalized pending message")
   DtStoreNS::DingtalkIncoming.new(
