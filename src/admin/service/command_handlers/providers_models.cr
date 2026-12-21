@@ -45,7 +45,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.models_list(params)
           end
         end
 
@@ -115,7 +115,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.providers_get(params)
           end
         end
 
@@ -129,7 +129,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.providers_list(params)
           end
         end
 
