@@ -239,7 +239,7 @@ describe DtCh::StreamAdapter do
     end
   end
 
-  it "rejects non-official endpoint without connecting and logs no endpoint/ticket/secret" do
+  it "rejects non-official endpoint without connecting and does not expose its ticket" do
     store, vault, _dt = dt_env("evil")
     api = FakeDtApi.new([
       DtCh::HttpResult.new(200, %({"endpoint":"wss://evil.example/connect","ticket":"secret-ticket-xyz"})),
