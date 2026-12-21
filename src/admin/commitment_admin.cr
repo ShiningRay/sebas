@@ -5,6 +5,7 @@ require "../orchestration/capture"
 require "../orchestration/capture_clarification"
 require "../orchestration/today"
 require "../orchestration/calendar/privacy_view"
+require "./external_mirror_admin"
 
 # 承诺与提醒管理面（M5.3-WP2 #74，commitments-calendar-integration.md §1–§5、§9）：
 # IPC 与 HTTP 双入口**同一语义实现**（scheduling_admin 同款注入模式）——
@@ -14,6 +15,8 @@ require "../orchestration/calendar/privacy_view"
 #   读：commitments.list/get、checkpoints.list、deliveries.list、reminders.list、
 #       today.view
 #   写：commitments.create/update/pause/snooze/complete/cancel、today.dayend
+#   外部镜像（#85、§9.13）：读 external.objects/failures/collections.list，
+#       写 external.connectors.disable、external.collections.restore、external.sync.trigger
 #
 # 归属边界（卡面）：Today 取数/排序/容量缺口与四操作语义归 #72（TodayView +
 # store.day_end_operation!），本类只做命令暴露与渲染接线；延期历史读
@@ -25,14 +28,17 @@ require "../orchestration/calendar/privacy_view"
 module Sebas
   module Admin
     class CommitmentAdmin
+      include ExternalMirrorAdmin
+
       Log = ::Sebas::Log.for("admin.commitments")
 
       READ_COMMANDS = %w[commitments.list commitments.get checkpoints.list
         deliveries.list reminders.list today.view
-        external.objects.list external.failures.list]
+        external.objects.list external.failures.list external.collections.list]
       WRITE_COMMANDS = %w[commitments.create commitments.update commitments.pause
         commitments.snooze commitments.complete commitments.cancel
-        today.dayend external.connectors.disable external.collections.restore]
+        today.dayend external.connectors.disable external.collections.restore
+        external.sync.trigger]
       # 创建入口四态（语义 §3.2 T01–T04）
       CREATE_STATES = %w[dormant needs_clarification waiting_condition ready]
 
@@ -69,6 +75,8 @@ module Sebas
         when "external.failures.list"       then external_failures_list(params)
         when "external.connectors.disable"  then external_connector_disable(params)
         when "external.collections.restore" then external_collection_restore(params)
+        when "external.collections.list"    then external_collections_list(params)
+        when "external.sync.trigger"        then external_sync_trigger(params)
         else
           {400, %({"error": "unknown command: #{command}"})}
         end

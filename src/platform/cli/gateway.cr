@@ -234,8 +234,8 @@ module Sebas
           # TUI pending 重放必须先于 bus 消费（M6.5-WP4 #267）：先按创建顺序把
           # 崩溃前未终态的提交重投进 bus，再由 session_inputs.event_id 唯一约束去重
           replay_pending_tui_submissions
-          @triggers.start; consume_bus # cron 扫描循环（#952 此前无调用点）+ 总线消费（event/account 触发内联 dispatch_event）
-          @idle_sealer.try(&.start)    # M4x-TopicSeg-WP2 #540：闲置封口扫描
+          @triggers.start; consume_bus                   # cron 扫描循环（#952 此前无调用点）+ 总线消费（event/account 触发内联 dispatch_event）
+          @idle_sealer.try(&.start); start_calendar_sync # M4x-TopicSeg-WP2 #540 闲置封口扫描；只读镜像同步循环
           if @config_path.empty?
             Log.info { "gateway running (data_dir=#{@data_dir}; config reload disabled: no config path)" }
           else
@@ -251,9 +251,9 @@ module Sebas
           @reload_manager.try(&.stop_watching)
           @http.close
           @supervisor.stop_all
-          scheduling.shutdown      # 停止派发；collecting 批保守封存（§5.2 shutdown 口径）
-          @triggers.stop           # cron 扫描循环先停（#952）：≤1s 后退出，不与下方 store.close 竞争
-          @idle_sealer.try(&.stop) # M4x-TopicSeg-WP2 #540：退出前停扫
+          scheduling.shutdown                          # 停止派发；collecting 批保守封存（§5.2 shutdown 口径）
+          @triggers.stop                               # cron 扫描循环先停（#952）：≤1s 后退出，不与下方 store.close 竞争
+          @idle_sealer.try(&.stop); stop_calendar_sync # M4x-TopicSeg-WP2 #540 退出前停扫；镜像同步在途轮跑完即退
           @pool.shutdown
           @bus.close
           @ipc.close

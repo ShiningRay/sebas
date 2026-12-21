@@ -150,6 +150,7 @@ module Sebas
           @rules = rebuilt_rules
           rebuilt_providers.each { |name, provider| @providers.replace(name, provider) }
           @config = new_config
+          reapply_calendar_sync(new_config) # 只读镜像驱动：连接器签名变了才停旧起新；放末尾，失败路径不经过
           Config::ApplyOutcome.new(restart_required, degraded)
         end
       end

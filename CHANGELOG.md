@@ -7,6 +7,12 @@
 
 ### Added
 
+- **email 入站正文规范化提案定稿并排入 M12.3（#1011）**：新增 `docs/design/proposals/email-inbound-normalization.md`
+  （accepted：MIME 树/部件级 CTE/charset/RFC 2047 解码与正文渲染；原件 opt-in 留存 25 MiB/30 天/0700·0600；
+  `message.raw` 仅当前会话只读、不进前台档；体积预检、保留期清理与丢弃可观测；Q1–Q9 取 Maintainer 指令
+  「按推荐方案拆卡并排期」采纳的推荐口径）与 `docs/design/plan/wbs/m12-email-inbound-normalization.md`
+  （五包 9–15 pd，期子卡 #1037、工作包 #1038–#1042；原生 `blocked_by` 为 #1038 → #1039 → #1040 → #1041 → #1042，
+  五包另均被 #927 阻塞）；M12 扩为 13 包 / 25–41.5 pd，全程序总量 493.5–786.5 pd / 296 包 (#1043)
 - **MCP 能力面接入收尾定稿并排入 M12 主期（#1000）**：新增 `docs/design/proposals/mcp-client-wiring.md`
   与 `docs/design/plan/wbs/m12-mcp-client-wiring.md`；研判 Q1–Q6 取 Maintainer 勾选项，补裁决 Client
   `token_ref` 采用 `mcp/<server>/<alias>` 稳定别名并保留 issuer/resource 完整绑定；期子卡 #1015，

@@ -1,5 +1,6 @@
 require "yaml"
 require "./avatar"
+require "./calendar_connectors"
 require "../../sessions/scheduling/policy"
 require "../../tools/web/config"
 
@@ -109,7 +110,7 @@ module Sebas
         end
       end
 
-      # 日历写目标配置（M7 #645）。
+      # 日历配置面：写目标（M7 #645）+ 只读镜像连接器与同步节奏（§9.13）。
       #
       # 契约：docs/design/proposals/calendar-adapter-contract.md §9.8（写端口以批次身份为前提）
       # 与 §9.1（目标三元组 provider/account/collection）。凭据**不进配置文件**：这里只登记
@@ -117,12 +118,33 @@ module Sebas
       class CalendarConfig
         include YAML::Serializable
         getter projection : ProjectionConfig = ProjectionConfig.new
+        getter connectors : Array(ConnectorConfig) = [] of ConnectorConfig
+        getter sync : CalendarSyncConfig = CalendarSyncConfig.new
 
         def initialize
         end
 
         def validate_projection! : Nil
           projection.validate!
+        end
+
+        # 读侧连接器：声明完整、账号唯一（同账号两条会让镜像库的集合归属二义）
+        def validate_connectors! : Nil
+          errors = sync.errors
+          seen = Set(String).new
+          connectors.each do |connector|
+            errors.concat(connector.errors)
+            next if connector.account.strip.empty?
+            unless seen.add?(connector.account)
+              errors << "calendar.connectors 账号重复：#{connector.account}"
+            end
+          end
+          raise ValidationError.new(errors) unless errors.empty?
+        end
+
+        # 装配变化检测（热更新比较用；连接器与轮询间隔任一变化即重建同步驱动）
+        def connectors_signature : String
+          "#{sync.poll_interval_seconds}|#{connectors.map(&.signature).join("\n")}"
         end
       end
 
