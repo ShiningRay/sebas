@@ -15,8 +15,11 @@ module Sebas
   module Platform
     module Store
       # 列表项（不含 created_at：管理面列表只需排序键与身份维度）
+      # fork_id：kind='fork_child' 的会话所属 fork（其余 kind 恒 nil）——管理面
+      # 由 sessions.list 的 entries 暴露，供运行/分叉视图对齐 fork 谱系。
       record SessionQueryRow, session_key : String, agent_id : String, kind : String,
-        status : String, last_active_at : String, archived_path : String?
+        status : String, last_active_at : String, archived_path : String?,
+        fork_id : String? = nil
 
       # 回填结果（#429 sessions.list 迁移）：插入行数与无法解析会话键的条数。
       record SessionBackfill, inserted : Int64, unparsable : Int64
@@ -59,7 +62,7 @@ module Sebas
 
       # Store include 本 module 获得会话列表查询（include 行在 store.cr class Store 内）。
       module SessionQueryStoreMethods
-        SESSION_QUERY_COLUMNS = "session_key, agent_id, kind, status, last_active_at, archived_path"
+        SESSION_QUERY_COLUMNS = "session_key, agent_id, kind, status, last_active_at, archived_path, fork_id"
 
         # statuses / kinds / agent_ids 为 nil 表示不限；excluded_* 为排除集（`!value` 语义）。
         # 返回按 last_active_at 倒序的合并结果（sessions 表行优先于隐式补入行）。
@@ -199,7 +202,8 @@ module Sebas
         private def read_session_query_row(result_set) : SessionQueryRow
           SessionQueryRow.new(
             result_set.read(String), result_set.read(String), result_set.read(String),
-            result_set.read(String), result_set.read(String), result_set.read(String?)
+            result_set.read(String), result_set.read(String), result_set.read(String?),
+            result_set.read(String?)
           )
         end
       end

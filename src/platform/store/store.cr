@@ -48,6 +48,11 @@ module Sebas
       # run 行（M9.2-WP4 #711 runs.list state 过滤）：只取 runs 视图需要的三列。
       record RunRow, id : String, status : String, updated_at : String
 
+      # run 行 + payload（runs.list 展示归属会话用）：tasks.payload 是 run 归属
+      # 会话的唯一落库处（engine.start / engine.replay 写入 `session` 键），
+      # 单查询连同三列一起取回，避免列表逐行再查。
+      record RunRowWithPayload, id : String, status : String, updated_at : String, payload : String?
+
       # source（消息来源元数据）：外部渠道入站的 user 行携带，其余行为 nil
       record TranscriptRow, id : Int64, session_key : String, role : String, content : String, created_at : String,
         source : Bus::MessageSource? = nil
@@ -1065,28 +1070,21 @@ module Sebas
           rows
         end
 
-        # 终态 run 行（M9.2-WP4 #711 runs.list state=terminal）：kind='run' 且状态
-        # 在终态集合（done/failed/stopped/cancelled/interrupted），按 updated_at 倒序。
+        # run 行 + payload（runs.list 的唯一取数点）：kind='run'，按 updated_at 倒序。
+        # statuses 传终态集合（done/failed/stopped/cancelled/interrupted）即原
+        # terminal_runs 口径，传 nil 即原 all_runs 口径（任意状态）；
         # interrupted 是 RunRecovery 待裁决态，单列可见（契约 §3.8）。
-        def terminal_runs : Array(RunRow)
-          runs_with_status(TERMINAL_RUN_STATUSES)
-        end
-
-        # 全部 run 行（state=all 的并集口径）：kind='run' 任意状态，按 updated_at 倒序。
-        # unfinished 段以 task 行为准；无 task 行的纯 intent run 不在本表（runs.get 仍可见）。
-        def all_runs : Array(RunRow)
-          runs_with_status(nil)
-        end
-
-        private def runs_with_status(statuses : Array(String)?) : Array(RunRow)
-          rows = [] of RunRow
-          sql = "SELECT id, status, updated_at FROM tasks WHERE kind = 'run'"
+        # 无 task 行的纯 intent run 不在本表（runs.get 仍可见）。
+        def runs_with_payload(statuses : Array(String)?) : Array(RunRowWithPayload)
+          rows = [] of RunRowWithPayload
+          sql = "SELECT id, status, updated_at, payload FROM tasks WHERE kind = 'run'"
           sql += " AND status IN (#{statuses.map { "?" }.join(", ")})" if statuses
           sql += " ORDER BY updated_at DESC, id DESC"
           args = statuses || [] of String
           @db.query(sql, args: args) do |result_set|
             result_set.each do
-              rows << RunRow.new(result_set.read(String), result_set.read(String), result_set.read(String))
+              rows << RunRowWithPayload.new(result_set.read(String), result_set.read(String),
+                result_set.read(String), result_set.read(String?))
             end
           end
           rows

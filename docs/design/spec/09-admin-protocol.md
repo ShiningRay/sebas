@@ -50,6 +50,9 @@
 - `sessions.list` 支持 `status` / `kind` 两个过滤参数，均可为逗号分隔列表或数组；`*` 表示不限，`!<value>` 表示排除（如 `kind=!fork_child`）。
 - 事实来源是 sessions 表；只有 transcripts、从未登记过 sessions 行的历史会话按 `active` / `user` 并入结果（与 `Lifecycle#touch` 的缺省值同口径），保证旧库覆盖面不缩水。
 - **默认 `status=["active","dormant"]`**：`archived` 须显式列出；非法元素 `error_response` 拒绝。
+- `sessions.list` 的 `entries` 每项另带 `fork_id`：`kind='fork_child'` 的会话给出所属 fork（如 `fork:abc123`），
+  其余 kind 与「只有转录的隐式补入行」显式 `null`。该字段只做关联展示（运行记录 / 分叉视图对齐 fork 谱系），
+  不改变过滤语义。
 - `sessions.read` 走 SQLite 时返回 transcript id 游标（entries 每项带 `cursor`）并支持 `after_cursor` 对账：只返回 `id > after_cursor` 的行、保持 id 升序；追平后返回空数组而不是报错，非法游标（负数/非整数）`error_response`。游标能力由 M6.5-WP2（#265）落地。
 - `sessions.read` 条目在行带来源时（外部渠道入站的 user 行）另带 `source` 对象：`channel` / `account` / `peer` 必有，`chat_type` / `sender` / `subject` 可选；无来源的行不带该键。归档回放对带 `source` 的条目原样透传（口径见 [§6.1](06-session-memory.md)）。
 - **已 GC 的归档会话从 `archived_path` 按数组原序全量回放、不带 cursor**，此时传 `after_cursor` 一律 `error_response`。
@@ -211,6 +214,20 @@
   为整数时转整数。
 - `runs.list` 支持 `state ∈ unfinished|terminal|all`（缺省 `unfinished`，非法值
   HTTP 400 / IPC `error`）；`terminal`/`all` 的条目带 `status` 与 `updated_at`，按后者倒序。
+- 运行记录关联投影（2026-12-21 补齐：运行记录 → 归属会话 / 触发事件 / fork 谱系，数据均已在库，此处只读投影）：
+  - `runs.list` 三态条目统一带 `workflow` / `trigger_event_id` / `session`。`workflow` 与
+    `trigger_event_id` 由 run_id（`run:<workflow>:<trigger_event_id>`）解析，重放 run 的 `:replay:<n>`
+    尾缀经 `Engine.trigger_scope_for` 剥离（同一解析单点）；非 run: 形状的历史 id 显式 `null`。
+    `session` 取 `tasks.payload.session`（`engine.start` / `engine.replay` 落库的归属会话，cron 为
+    `agent:<agent>:engine:orchestration`，webhook 为 `agent:<agent>:hooks:webhook:<name>`）；
+    旧 run 或无该键的 payload 显式 `null`。列表不展开 fork 明细。
+  - `runs.get` 在 `intent` / `task_status` / `events` / `event_count` 之外另带同名字段
+    （`workflow` / `trigger_event_id` / `session`），以及 `replay_of` / `attempt`（重放谱系，非重放显式 `null`）
+    与 `forks[]`：`fork_id` / `status` / `mode` / `deadline` / `settled_count` / `result` / `parent_session` /
+    `members[]`；成员项为 `task_id` / `status`（成员未落任务行时显式 `null`）/ `session_key`
+    （与 `Fork::JoinWriter` 同一派生口径 `agent:<agent>:internal:fork:<fork_id>:<n>`）。
+    fork 数据源为 `expectations.parent_task_id = run_id`，run 未 fork 时 `forks` 为空数组；
+    成员结论正文不搬运，按会话键经 `sessions.read` 读取。
   `runs.replay` 只接已终态 run：`outcome_unknown`、`interrupted`、workflow 未注册、
   effectful 动作缺 `idempotency_key` 均前置拒绝（412/409），通过后按 `:replay:<n>` 递增生成新 run。
 - `workflows.run`（手动立即运行，2026-12-20）：`id` 必填，经引擎注册表 `Engine#start`

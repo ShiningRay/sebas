@@ -105,6 +105,35 @@ module Sebas
       end
     end
 
+    describe "sessions.list 关联字段" do
+      it "entries 带 fork_id：fork_child 给值，普通会话显式 null" do
+        store = views_store
+        store.db.exec(
+          "INSERT INTO sessions (session_key, agent_id, kind, fork_id, status, last_active_at, created_at) " \
+          "VALUES (?, ?, ?, ?, ?, ?, ?)",
+          "agent:main:internal:fork:fork:abc123:1", "main", "fork_child", "fork:abc123",
+          "active", "2026-12-21T00:00:00Z", "2026-12-21T00:00:00Z")
+        store.db.exec(
+          "INSERT INTO sessions (session_key, agent_id, kind, status, last_active_at, created_at) " \
+          "VALUES (?, ?, ?, ?, ?, ?)",
+          "agent:main:acc1:email:p1", "main", "user",
+          "active", "2026-12-21T00:00:00Z", "2026-12-21T00:00:00Z")
+
+        commands = Admin::Service::Commands.new(store, Path[Dir.tempdir])
+        result = commands.call("sessions.list", {} of String => JSON::Any) || raise "no sessions.list reply"
+        result.status.should eq 200
+        entries = payload_of(result)["entries"].as_a
+        fork_entry = entries.find! { |entry| entry["kind"].as_s == "fork_child" }
+        fork_entry["fork_id"].as_s.should eq("fork:abc123")
+
+        user_entry = entries.find! { |entry| entry["session_key"].as_s == "agent:main:acc1:email:p1" }
+        # 「没有 fork」显式 null，不留空键（与 agents.list 的 persona/skills 同口径）
+        user_entry.as_h.has_key?("fork_id").should be_true
+        user_entry["fork_id"].raw.should be_nil
+        store.close
+      end
+    end
+
     describe "资产不变量" do
       it "四组只读视图挂载点齐全，index 无内联事件处理器" do
         html = ::Sebas::Admin::Web::Assets::FILES["/"].body

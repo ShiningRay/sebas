@@ -2,10 +2,22 @@
 
 require "json"
 require "digest"
+require "../../agents/pool"
 
 module Sebas
   module Orchestration
     module Fork
+      # 成员会话键派生单点（Executor / JoinWriter / runs 视图共用）：
+      # 父 agent 段取自 parent_session 五段键第二段（分身以父人格运行，
+      # semantics §1.3）；peer 段 = fork_id:member_index，与 Executor 的
+      # member_peer 一致。task_id 形如 fork:<短码>:<序号>。
+      def self.member_session_key(parent_session : String, fork_id : String, task_id : String) : String
+        parent_agent_id = parent_session.split(":")[1]? || "unknown"
+        member_index = task_id.split(":").last
+        ::Sebas::Agents.session_key(parent_agent_id, "internal", "fork",
+          "#{fork_id}:#{member_index}")
+      end
+
       # join 三层回写（M4.1-WP4）+ 四时机语义：
       #
       # L1 主上下文：结构化 join.report 进父会话 append_transcript（下一 turn
@@ -243,15 +255,9 @@ module Sebas
           "deleted"
         end
 
-        # 成员会话键：与 Executor 派生同构——父 agent 段取自 parent_session
-        # 五段键首段（分身以父人格运行，agent 段 = 父 agent_id，semantics §1.3）。
-        # task_id 形如 fork:<短码>:<序号>，peer 段 = fork_id:member_index 与
-        # Executor 的 member_peer 一致。
+        # 成员会话键：派生口径收在 Fork.member_session_key（本类与 runs 视图共用）。
         private def member_session_key(row : ExpectationRow, task_id : String) : String
-          parent_agent_id = row.parent_session.split(":")[1]? || "unknown"
-          member_index = task_id.split(":").last
-          ::Sebas::Agents.session_key(parent_agent_id, "internal", "fork",
-            "#{row.fork_id}:#{member_index}")
+          Fork.member_session_key(row.parent_session, row.fork_id, task_id)
         end
       end
     end
