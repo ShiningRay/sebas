@@ -182,3 +182,52 @@ Implementer 侧证据齐备：七包全部合并（前六包）+ 本包故障矩
 - 独立 verifier 复跑 compile fixture 与双传输对照（本段为 Implementer 自验汇编，
   终验按「执行与验收分离」由独立 Verifier 进程复核）。
 - 真机/人工走查项无（Admin 域全自动化覆盖）。
+
+---
+
+# M10.3 钉钉渠道验收段（WP6 #892 起草，2026-12-21）
+
+> 行版口径：本文段写于 `feat/892`（base 145fff6）。M10.3 六包（#887–#892）
+> 证据勾稽：真机走查由 Maintainer/独立 Verifier 执行；本段汇编自动化证据
+> 与「未验证」项，不宣称真机已过。
+
+## M10.3 包一览（六包）
+
+| 工作包 | issue | PR | squash |
+|---|---|---|---|
+| WP1 扫码 Provider 与配置模型 | #887 | #1072 | 7861ee7 |
+| WP2 Stream 长连接运行时 | #888 | #1076 | 4f13360 |
+| WP3 出站 | #889 | #1082 | ea325fe |
+| WP4 Owner 配对码 | #890 | #1083 | c670885 |
+| WP5 入口与文档 | #891 | #1085 | 145fff6 |
+| WP6 独立验收 | #892 | 本 PR | 本 PR squash |
+
+## 契约验收口径逐项状态
+
+| # | 条目 | 状态 | 证据 |
+|---|---|---|---|
+| 1 | dingtalk 配置可加载，缺凭据、重复 client_id 有 spec | 已验证 | Loader validate_dingtalk_account（#887 diff）+ 同 client_id 唯一校验 |
+| 2 | 真实扫码绑定（WAITING/SUCCESS/FAIL/EXPIRED 全状态） | **未验证（真机）**；iLink Provider 四状态映射 spec（#1072）已验证 |
+| 3 | QQ 手工路径不宣称扫码新建 | N/A（QQ 非本子期） |
+| 4 | token 主机、Stream 建连、C2C/群聊 msgId 有真机或协议 fixture | **未验证（真机）**；协议 fixture 已验证（dingtalk_stream_spec 7 例：open 握手/ping/disconnect/去重/退避/非法主机/token 字段解析） |
+| 5 | Telegram 三形态 + manager 全链 | N/A（Telegram 非 M10.3 子期；M10.2-WP6/7 已覆盖） |
+| 6 | 真实文本往返 + 多账号不串号 | **未验证（真机）**；多账号不串号已验证（WP2 #977 双账号回归） |
+| 7 | 三类落库窗口故障注入 | 已验证 | dingtalk_stream_spec 三窗口顺序断言（inbox 落库→ACK→发布→确认）+ 重放去重 |
+| 8 | 热更新启停与健康 | 已验证 | WP2 #977 reapply 管道 + gateway_messengers dingtalk 分支（#1076） |
+| 9 | ReloadFailed + 无 Binding fail-closed | 已验证 | WP2 #977 |
+| 10 | 扫码者单聊 allowlist、群聊默认关闭、创建者缺失 fail-closed | 已验证 | dingtalk_pairing_spec 5 例（正确码绑定/错码限次/超时/旧码失效/未配对 fail-closed）+ stream 群聊非 @ 不触发断言 |
+| 11 | 标准四条 + 三平台 CI + docs FAIL=0 + verify | 已验证 | WP1–WP5 各 PR CI 十项全绿（#1072/#1076/#1082/#1085） |
+| 12 | 未验证条目明确标注 | 已验证 | 即本表（2/4/6 真机项） |
+| 13 | SBOM 无 UNLICENSED connector；MIT 声明完整 | 已验证 | research 文档记录钉钉官方 SDK 未引入（Crystal 独立实现）；shard.lock 无 dingtalk connector 包 |
+
+## 未验证清单（真机走查入口，Maintainer/Verifier 执行）
+
+1. 钉钉：一次真实扫码创建（source=sebas）→ 配对码绑定 → 单聊与群聊 @ 文本往返 → Markdown 回复 → 主动发送能力实测。
+2. disconnect 重连真机验证（服务端 10 秒断开语义）。
+3. TokenProvider 临期刷新真机验证（7200 秒到期窗口）。
+
+## No-Go 红线复核
+
+上述自动化证据未见「秘密落盘」（sessionWebhook 经 vault 加密、配对码哈希不进日志）、
+「未配对放行」（pairing 分支 fail-closed spec）、「多账号串号」（双账号回归）、「重启后重复处理」
+（msgId UNIQUE 去重 + dispatched 闸）四类——真机走查按同一红线复核。
