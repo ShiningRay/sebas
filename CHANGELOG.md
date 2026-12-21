@@ -7,6 +7,11 @@
 
 ### Added
 
+- **Sebas CLI 双模命令行工具提案改排入 M12.5（#419）**：2026-12-21 复核 accepted #419 仍停在 M7 且零工作包；按 Maintainer 指令改排 M12.5，
+  新增 `docs/design/plan/wbs/m12-sebas-cli.md`（六实现包 10.5–15.5 pd：CLI 核心/输出/退出码、P0 命令树、P1 已定缺口、
+  P1 `messages.send`、SKILL.md/doctor、独立验收；期子卡 #1053、工作包 #1055–#1060，前置设计卡 #1054 不计 pd）；
+  补落地基线：当前 CLI 无 P0 命令树，`messages.send`/`agents.get`/`docs/skills`/`doctor` 未做，`accounts.list` 与 `agents.create` IPC 已由前序期交付；
+  M12 扩为 24 个实现包 / 40.5–65.0 pd（含并发 M12.4），全程序总量 509–810 pd / 307 包 (#1063)
 - **Agent 同僚发现与目标校验提案定稿并排入 M12.4（#1034）**：新增 `docs/design/proposals/agent-roster-discovery.md`
   （accepted：`message_agent` 目标校验只认 `Config.agents`，`Messenger` 注入配置真值回调；只读工具 `agents.list` 与
   system prompt 紧凑名册两者都做；字段只出 id/display_name/category/tags，按 id 排序；所有 agent 默认可见全部配置
