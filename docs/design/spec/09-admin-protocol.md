@@ -205,7 +205,12 @@
   providers 与 models 读/plugins 读/accounts 读/bindings.list）的 handler 改直调
   域执行体（不经 call_legacy 字符串二次分派），legacy 读分支删除——只读命令的
   call 路径不再经过任何字符串分派；查询语义、载荷形状与 HTTP 方法不漂移。
-  HTTP 方法：读 `GET`、写 `POST`；
+  **M10.1-WP4 #1023 写域直调**：49 条写命令 handler 同步直调域执行体，原顶层
+  case 整体删除（`call_legacy` 不复存在）——写域 dispatch 的未知 action 一律
+  `invalid`，**不得落入破坏性 writer 默认分支**（`plugins_write` 原 else 默认
+  uninstall、`recoveries_write` 原 else 默认 cancel 两处已改显式分支 + invalid，
+  故障样例 spec 钉死 spy writer 零调用）；写回执、状态码、错误文案、事件与载荷
+  不变（除既定断链修复）。HTTP 方法：读 `GET`、写 `POST`；
   例外三条恒为 `POST`：`models.list`、`models.refresh`、`plugins.validate`
   （不得按读写语义推断）。参数来自查询串或 JSON body，`after_cursor` 只在能解析
   为整数时转整数。

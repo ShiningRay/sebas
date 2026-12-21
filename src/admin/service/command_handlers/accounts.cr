@@ -17,7 +17,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.accounts_dispatch("accounts.create", params)
           end
         end
 
@@ -31,7 +31,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.accounts_dispatch("accounts.delete", params)
           end
         end
 
@@ -45,7 +45,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.accounts_dispatch("accounts.disable", params)
           end
         end
 
@@ -59,7 +59,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.accounts_dispatch("accounts.enable", params)
           end
         end
 
@@ -101,7 +101,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.accounts_dispatch("accounts.rotate-credential", params)
           end
         end
 
@@ -129,7 +129,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.accounts_dispatch("accounts.update", params)
           end
         end
 
@@ -143,7 +143,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.accounts_dispatch("channels.probe", params)
           end
         end
       end

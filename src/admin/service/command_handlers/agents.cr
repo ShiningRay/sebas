@@ -17,7 +17,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.agents_create(params)
           end
         end
 
@@ -45,7 +45,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.agents_update(params)
           end
         end
       end

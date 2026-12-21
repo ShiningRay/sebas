@@ -17,7 +17,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.models_write("models.add", params)
           end
         end
 
@@ -31,7 +31,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.models_write("models.enable", params)
           end
         end
 
@@ -59,7 +59,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.models_refresh(params)
           end
         end
 
@@ -73,7 +73,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.models_write("models.remove", params)
           end
         end
 
@@ -87,7 +87,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.providers_write("providers.create", params)
           end
         end
 
@@ -101,7 +101,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.providers_write("providers.delete", params)
           end
         end
 
@@ -143,7 +143,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.providers_rotate(params)
           end
         end
 
@@ -157,7 +157,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.providers_write("providers.update", params)
           end
         end
       end
