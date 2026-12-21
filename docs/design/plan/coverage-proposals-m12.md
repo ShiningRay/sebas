@@ -12,6 +12,7 @@
 |---|---|
 | Problem / Desired outcome / 调研与定稿边界 | M10.1 全包；WP5 复核非目标 |
 | Suggested approach：自动发现 / 类型化 handler / 域 adapter / 增量迁移 | M10.1-WP1–WP4 |
+| Alternatives considered | M10.1-WP1–WP4 逐项复核取舍；WP5 核对未采纳路径不进入实现 |
 | Acceptance criteria / Risks and open questions | M10.1-WP1–WP4 各自范围；WP5 独立核验与回写 |
 | 排期与容量裁决 | 期子卡 #1019 与 M10.1-WP1–WP5（#1020–#1024） |
 

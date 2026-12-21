@@ -6,6 +6,7 @@
 > 裁决：[accepted-design 评论](https://github.com/ShiningRay/sebas/issues/1000#issuecomment-7897305174)｜
 > [原始指令](https://github.com/ShiningRay/sebas/issues/1000#issuecomment-7896526787)｜
 > [研判](https://github.com/ShiningRay/sebas/issues/1000#issuecomment-7888203639)。
+> 补裁决：[Client token_ref 形状](https://github.com/ShiningRay/sebas/issues/1000#issuecomment-7898217980)。
 > 上游契约：[mcp-protocol-support.md](mcp-protocol-support.md) §6–§8、§11–§13（#456）。
 > 管理面先例：[capability-admin-view.md](capability-admin-view.md)（#697）。
 > WBS：[m12-mcp-client-wiring.md](../plan/wbs/m12-mcp-client-wiring.md)。
@@ -372,10 +373,11 @@ WP1、WP2 随包覆盖对应用例；WP3 组织独立 Verifier 对全链复验�
 |---|---|---|---|
 | M12-WP1 | `mcp.servers` 配置模型、双 transport 字段、静态校验、凭据引用形状与失败原子性 | 2–3 pd | #1016 |
 | M12-WP2 | Client Manager、双 transport 生产装配、目录、有界调用记录、Agent/workflow 授权、热更新与回收 | 4–7 pd | #1017 |
-| M12-WP3 | IPC/CLI/sebas-web 只读管理面、文档回写、独立验收与 v0.10.0 门禁 | 2–4 pd | #1018 |
+| M12-WP3 | IPC/CLI/sebas-web 只读管理面、文档回写、独立验收与 M12 主期门禁 | 2–4 pd | #1018 |
 
 合计 8–14 pd。WP1 → WP2 → WP3，使用 GitHub 原生 `blocked_by`；三包挂 M12 期子卡，
 期子卡挂 Proposal #1000。#456 与 #697 是已交付基座，不建跨期边；#899 写侧不在本期，不建边。
+WP3 通过只代表 M12 主期收口；v0.10.0 还须 M12.2-WP5（#1030）与其余 M12.2 四包清零。
 挂 milestone 不代表可提前开工，仍须满足 active milestone、前置完成证据与外部依赖三闸。
 
 ## 13. 风险与未验证

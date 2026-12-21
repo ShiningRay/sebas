@@ -90,7 +90,7 @@ M12 成为 active 主线的前置是 M11 清零；这只是排期顺序，不为
 ## 4. DAG 与开工三闸
 
 ```text
-#1016（WP1）→ #1017（WP2）→ #1018（WP3，v0.10.0 发版）
+#1016（WP1）→ #1017（WP2）→ #1018（WP3，M12 主期收口）
 ```
 
 - 两条边均使用 GitHub 原生 `blocked_by`；正文「依赖」只供人读核对，Automation 不写 depends_on/kind。
@@ -104,10 +104,11 @@ M12 成为 active 主线的前置是 M11 清零；这只是排期顺序，不为
 - 标准四条：`make format-check` + `make spec` + `make lint` + `make release`；另跑
   `ruby tools/check_docs.rb` FAIL=0、verify docs 与 anchors；三平台 CI 全过。
 - WP3 把 E1–E16 逐项映射到证据并进入 `docs/design/review/m12-gate.md`；允许明确「未实测」，不许编证据。
+- WP3 通过只代表 M12 主期收口；v0.10.0 还须 M12.2 五包清零且 M12.2-WP5（#1030）通过。
 - 任一「MCP 因 allow 通配符默认可见」「token/env 秘密进入日志或回执」「首条撞名中断后续合法条目」
   「删除后新调用仍进入旧 generation」「Web 绕过共享服务直读存储」复现即 No-Go。
-- v0.10.0 使用 manual minor；M12 三包清零、m12-gate 通过后发布，并完成三平台资产、sha256 与
-  裸 ubuntu:24.04 容器冒烟。真实外部服务或浏览器未验收的限制须进入发版说明。
+- v0.10.0 使用 manual minor；M12 主期三包与 M12.2 五包全部清零、m12-gate 两段均通过后发布，
+  并完成三平台资产、sha256 与裸 ubuntu:24.04 容器冒烟。真实外部服务或浏览器未验收的限制须进入发版说明。
 
 ## 6. 风险
 
