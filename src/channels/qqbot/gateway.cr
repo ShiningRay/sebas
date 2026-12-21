@@ -286,7 +286,7 @@ module Sebas
         private def fetch_access_token : String?
           host = URI.parse(base_url).host || ""
           unless ALLOWED_API_HOSTS.includes?(host)
-            Log.error { "qqbot api_base_url '#{base_url}' 不在白名单，secret 不外发" }
+            Log.error { "qqbot api_base_url '#{base_url}' 不在白名单，凭据不外发" }
             return
           end
           app_secret = @vault.get("qqbot", @account.id, "app_secret")
@@ -354,7 +354,7 @@ module Sebas
           token = fetch_access_token
           unless token
             @health = "reauthorization_required"
-            Log.error { "qqbot access_token 未取得（检查 app_id/app_secret）" }
+            Log.error { "qqbot access_token 未取得（检查 app_id 与凭据引用）" }
             return
           end
           gateway = fetch_gateway_url(token)
