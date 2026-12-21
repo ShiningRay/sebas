@@ -68,7 +68,7 @@ module Sebas
 
         Log = ::Sebas::Log.for("onboarding.landing")
 
-        SUPPORTED_CHANNELS = {"lark", "wecom", "weixin", "qqbot"}
+        SUPPORTED_CHANNELS = {"lark", "wecom", "weixin", "qqbot", "telegram"}
 
         # 新写路径的凭据形状（提案 §3.2/§3.3）：键集必须精确一致。
         CREDENTIAL_KEYS = {
@@ -76,6 +76,9 @@ module Sebas
           "wecom"  => %w[bot_id aibot_secret],
           "weixin" => %w[bot_token],         # M10.2-WP3 #877：iLink 唯一秘密（Loader 亦强制）
           "qqbot"  => %w[app_id app_secret], # M10.2-WP5 #879
+          # telegram（M10.2-WP7 #881）：Managed Bots 唯一秘密同 weixin 形态
+          # （Loader 三形态强制 credential_refs > credentials > 旧 bot_token）。
+          "telegram" => %w[bot_token],
         }
 
         # 各渠道可登记的非秘密账号元数据字段（M10.2-WP1 #875，契约 §4）：
@@ -90,6 +93,9 @@ module Sebas
           "weixin" => %w[bot_id api_base_url],
           # qqbot（M10.2-WP5 #879）：手工凭据路径，暂无非秘密元数据字段。
           "qqbot" => [] of String,
+          # telegram（M10.2-WP7 #881）：bot_username 为非秘密 immutable 身份
+          # （Landing 以 bot id/username 判重，不按 token）。
+          "telegram" => %w[bot_username],
         }
 
         LARK_PLATFORMS = {"feishu.cn", "larksuite.com"}
