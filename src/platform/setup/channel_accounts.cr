@@ -15,8 +15,7 @@ module Sebas
       # 渠道种类是闭集：多一类就得多一条联调口径，不能靠字符串自由发挥。
       # Slack（M8.2-WP1 #143）与 email/wecom/lark 同路：双 token 都是命名凭据集，
       # 走 credential_refs；telegram 不在此列（bot_token 是直接字段，另走 M3 轨）。
-      CHANNEL_KINDS = %w[email wecom lark slack weixin qqbot telegram]
-
+      CHANNEL_KINDS = %w[email wecom lark slack weixin qqbot telegram dingtalk]
       # 向导展示名（渠道枚举与展示文案一处维护）。
       CHANNEL_LABELS = {
         "email"    => "邮箱（email）",
@@ -26,8 +25,8 @@ module Sebas
         "weixin"   => "微信（weixin）",
         "qqbot"    => "QQ（qqbot）",
         "telegram" => "Telegram（telegram）",
+        "dingtalk" => "钉钉（dingtalk）",
       }
-
       # 每个渠道允许的**非秘密**字段（直接写成账号上的标量）。
       CHANNEL_FIELDS = {
         "email" => %w[platform receive],
@@ -41,8 +40,8 @@ module Sebas
         # telegram（M10.2-WP8 #882）：bot_username 为可选非秘密身份；
         # api_base_url 仅供反代/测试（缺省官方 api.telegram.org）。
         "telegram" => %w[bot_username api_base_url],
+        "dingtalk" => %w[],
       }
-
       # 渠道**全部已知**的凭据名（全部经 `credential_refs` 指向 vault，不写明文）。
       # 这是「允许出现」的闭集，不等于「必填」——wecom 按 `mode` 分流的必填集
       # 在 `MODE_CREDENTIALS`（#818：两种形态的凭据名互不通用，用并集当白名单，
@@ -54,9 +53,9 @@ module Sebas
         "slack"    => %w[app_token bot_token],
         "weixin"   => %w[bot_token],
         "qqbot"    => %w[app_id app_secret],
+        "dingtalk" => %w[client_id client_secret],
         "telegram" => %w[bot_token],
       }
-
       # 形态相关的必填凭据名（#818）。`Loader#validate_wecom_account` 是权威：
       # app-callback 要 corpid/agentid/token/aes_key/secret（secret 供 gettoken），
       # aibot-longconn 只要 corpid/aibot_secret。表不覆盖的形态回落到渠道全集。
@@ -64,13 +63,11 @@ module Sebas
         {"wecom", "app-callback"}   => %w[corpid agentid token aes_key secret],
         {"wecom", "aibot-longconn"} => %w[corpid aibot_secret],
       }
-
       # 形态相关的必填非秘密字段（#818）：aibot 形态没有回调地址，问
       # `callback_path` 只会写出一项 Loader 不认、用户也不需要的东西。
       MODE_FIELDS = {
         {"wecom", "aibot-longconn"} => %w[mode],
       }
-
       # 字段默认值：与 schema 的默认保持一致，免得向导自造语义。
       CHANNEL_DEFAULTS = {
         {"email", "receive"} => "imap-idle",
@@ -145,7 +142,6 @@ module Sebas
           end
           @refs.each do |name, value|
             next if value.starts_with?(REFERENCE_PREFIX)
-
             raise AnswerError.new(["#{@channel}:#{@id} credential_refs.#{name} must be a " \
                                    "#{REFERENCE_PREFIX}<channel>/<account>/<name> reference"])
           end
@@ -178,7 +174,6 @@ module Sebas
           problems = [] of String
           required_fields.each do |field|
             next if CHANNEL_DEFAULTS.has_key?({@channel, field})
-
             problems << "#{@channel}:#{@id}.#{field} is required" if @fields[field]?.try(&.strip).to_s.empty?
           end
           required_credentials.each do |name|
@@ -188,7 +183,6 @@ module Sebas
                (@secrets.has_key?("bot_id") || @refs.has_key?("bot_id"))
               next
             end
-
             problems << "#{@channel}:#{@id}.credential_refs.#{name} is required"
           end
           problems
