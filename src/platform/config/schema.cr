@@ -281,6 +281,13 @@ module Sebas
         end
       {% end %}
 
+      # Telegram 渠道壳的 manager 扩展（M10.2-WP6 #880）：宏生成的通用壳只有
+      # accounts，manager_bot 按契约 §3 嵌在 telegram: 下，单独补挂（Crystal
+      # 部分类可重开；不影响其它渠道壳）。
+      class TelegramChannel
+        getter manager_bot : TelegramManagerBot?
+      end
+
       abstract class AccountBase
         include YAML::Serializable
         getter id : String
@@ -409,11 +416,45 @@ module Sebas
       # 解析即报）、api_base_url 可选（自建 Bot API server，缺省官方 api.telegram.org）、
       # token_ref 为 keyring 指针（按 (channel_type, account_id) 命名空间存取）。
       # 适配器接线属 M8.1-WP3；接入前配置可校验、发送时 Registry 查无适配器 fail-loud。
+      # Telegram（M10.2-WP6 #880，weixin-qqbot-telegram-channel-onboarding.md §3）：
+      # 凭据三形态——credential_refs（新写唯一口径）> credentials（明文兼容）>
+      # 旧 bot_token 直接字段（deprecated，只读不写）；token_ref 仅 deprecated
+      # 兼容，不猜映射。bot_username 是可选非秘密身份字段。
       class TelegramAccount < AccountBase
-        getter bot_token : String
+        getter bot_token : String = ""
+        getter credentials : Hash(String, String) = {} of String => String
         getter api_base_url : String?
 
         getter token_ref : String?
+
+        getter bot_username : String = ""
+
+        # bot_token 三形态任一即齐备（Loader 校验、gateway 装配 skip 与 enable
+        # 校验共用 required_credential_groups 单源）。
+        def required_credential_groups : Array(Array(String))
+          [["bot_token"]]
+        end
+
+        protected def credential_present?(name : String) : Bool
+          return true if plain_or_ref_present?(credentials, name)
+          name == "bot_token" && !bot_token.strip.empty?
+        end
+
+        # dual-read 真值（装配期）：resolve_channel_credentials 已把
+        # credential_refs.bot_token 解析进 credentials；优先明文字典，回退旧
+        # 直接字段。token_ref 不参与（deprecated，不猜映射）。
+        def effective_bot_token : String?
+          credentials["bot_token"]?.try(&.strip.presence) || bot_token.strip.presence
+        end
+      end
+
+      # Telegram manager bot（M10.2-WP6 #880，契约 §3/§6.5）：自托管 manager 的
+      # 配置对象——token_ref 指针与 owner_user_id（/start 配对得到）。只进配置
+      # 与校验，不进 Registry/Binding（WP7 才有独立 listener）。
+      class TelegramManagerBot
+        include YAML::Serializable
+        getter token_ref : String = ""
+        getter owner_user_id : Int64?
       end
 
       # 微信（M10.2-WP3 #877，weixin-qqbot-telegram-channel-onboarding.md §3）：

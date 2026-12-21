@@ -43,8 +43,15 @@ module Sebas
               resolve_account_credentials("slack", account.id, account.credentials, account.credential_refs)
             end
           end
-          # telegram 的 bot_token 是必填字段本身（配 token_ref 走既有 keyring
-          # 命名空间），没有 credentials 字典，故不参与本解析。
+          # telegram（M10.2-WP6 #880）：凭据三形态后 bot_token 也走命名凭据集
+          # ——credential_refs.bot_token 在装配前解析进 credentials（dual-read
+          # 真值见 TelegramAccount#effective_bot_token）；旧 bot_token 直接字段
+          # 与 deprecated token_ref 不经此处，兼容读路径不变。
+          config.channels.telegram.try do |channel|
+            channel.accounts.each do |account|
+              resolve_account_credentials("telegram", account.id, account.credentials, account.credential_refs)
+            end
+          end
         end
 
         private def resolve_account_credentials(channel_type : String, account_id : String,

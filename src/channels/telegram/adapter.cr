@@ -32,7 +32,10 @@ module Sebas
                        @send_api_factory : Proc(BotApi)? = nil)
           super("telegram", account.id)
           @account = account
-          @api = api || BotApi.new(account.bot_token, account.api_base_url, poll_timeout: poll_timeout)
+          # M10.2-WP6 #880 dual-read：credential_refs 已在装配前解析进
+          # credentials，effective_bot_token 按「解析明文 > 旧直接字段」取值；
+          # deprecated token_ref 不参与（不猜映射）。
+          @api = api || BotApi.new(account.effective_bot_token || "", account.api_base_url, poll_timeout: poll_timeout)
           @poll = LongPoll.new(account.id, @api, @store, @bus, clock: clock)
           @reset_after = reset_after
           @scan_interval = scan_interval
@@ -98,7 +101,7 @@ module Sebas
         end
 
         private def send_api : BotApi
-          @send_api_factory.try(&.call) || BotApi.new(@account.bot_token, @account.api_base_url)
+          @send_api_factory.try(&.call) || BotApi.new(@account.effective_bot_token || "", @account.api_base_url)
         end
 
         # 轮询状态机（spec 与管理面观测入口）

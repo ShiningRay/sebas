@@ -412,6 +412,13 @@ module Sebas
               validate_{{ ct.id }}_account(account, tag, errors)
             end
           {% end %}
+          # manager bot（M10.2-WP6 #880）：配置期静态校验（token_ref/owner_user_id
+          # 必填、指针不得与账号重复）；getMe 网络校验在探测期 ManagerProbe。
+          config.channels.telegram.try do |telegram_channel|
+            if manager = telegram_channel.manager_bot
+              validate_telegram_manager_bot(manager, telegram_channel.accounts, "channels.telegram.manager_bot", errors)
+            end
+          end
         end
 
         # 渠道凭据引用校验（M4x-Setup-WP4 #560）：格式、三段齐全、且必须指向
@@ -495,11 +502,40 @@ module Sebas
           validate_required_credentials(account, account.credentials, tag, errors)
         end
 
+        # Telegram（M10.2-WP6 #880，契约 §3）：bot_token 三形态任一即齐备——
+        # credential_refs > credentials > 旧直接字段；全缺时拒绝（显式
+        # allow_missing_credentials 账号豁免，与其它渠道同口径）。不走通用
+        # validate_required_credentials——其判定只看 credentials/refs 两形态，
+        # 会把只写旧 bot_token 直接字段的合法旧配置误判为缺。token_ref 仅
+        # deprecated 兼容，不猜映射、不参与齐备判定（齐备单源与装配闸
+        # TelegramAccount#credential_present? 同口径）。
         private def validate_telegram_account(account : TelegramAccount, tag : String, errors : Array(String)) : Nil
-          # bot_token 缺键由 YAML 反序列化拒绝（非空类型）；此处拦空串
-          errors << "#{tag}.bot_token must not be empty" if account.bot_token.strip.empty?
+          unless account.allow_missing_credentials?
+            has_token = credential?(account.credentials, account.credential_refs, "bot_token") ||
+                        !account.bot_token.strip.empty?
+            errors << "#{tag}.credentials.bot_token is required (credentials / credential_refs / legacy bot_token 任一)" unless has_token
+          end
           errors << "#{tag}.api_base_url must not be empty when set" if account.api_base_url.try(&.strip.empty?)
           errors << "#{tag}.token_ref must not be empty when set" if account.token_ref.try(&.strip.empty?)
+        end
+
+        # manager bot 配置校验（M10.2-WP6 #880，契约 §3/§6.5）：token_ref 与
+        # owner_user_id 必填；manager 指针不得与任何账号的 bot_token 指针或
+        # deprecated token_ref 相同（同一 token 双用 = getManagedBotToken 与
+        # 收发互相污染）。getMe can_manage_bots 的网络校验在探测期
+        # （Channels::Telegram::ManagerProbe），配置期只做静态部分。
+        private def validate_telegram_manager_bot(manager : TelegramManagerBot,
+                                                  accounts : Array(TelegramAccount),
+                                                  tag : String, errors : Array(String)) : Nil
+          errors << "#{tag}.token_ref must not be empty" if manager.token_ref.strip.empty?
+          errors << "#{tag}.owner_user_id is required (must be a positive integer)" if manager.owner_user_id.nil? || manager.owner_user_id.try(&.<=(0))
+          accounts.each_with_index do |account, i|
+            clash = account.credential_refs["bot_token"]? == manager.token_ref ||
+                    account.token_ref == manager.token_ref
+            if clash && !manager.token_ref.strip.empty?
+              errors << "#{tag}.token_ref must not be the same credential as accounts[#{i}] (manager token 不得同时作为普通账号)"
+            end
+          end
         end
 
         # Slack（M8.1-WP1 #235）：双 token 命名凭据集——app_token 与 bot_token
