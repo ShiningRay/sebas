@@ -294,7 +294,9 @@ module Sebas
           Loader.validate(config).should be_empty
         end
 
-        it "rejects a telegram account missing bot_token at parse time" do
+        # M10.2-WP6 #880 凭据三形态：缺键不再是 YAML 解析错误（直接字段改可缺省），
+        # 三形态全缺在校验期拒绝；错误口径与 credentials/credential_refs 渠道一致。
+        it "rejects a telegram account with no bot_token in any form (M10.2-WP6 #880)" do
           yaml = <<-YAML
             channels:
               telegram:
@@ -303,26 +305,102 @@ module Sebas
             agents:
               main: { model: deepseek/chat }
             YAML
-          # 非空类型缺键 → YAML 反序列化失败拒载（Crystal 宏报错不含字段名，
-          # 字段级提示由空串用例的 loader 校验承担）
-          expect_raises(ConfigError, /invalid YAML/) do
+          expect_raises(ValidationError, /bot_token is required/) do
             Loader.from_content(yaml)
           end
         end
 
-        it "rejects a telegram account with empty bot_token" do
+        it "rejects a telegram account with blank bot_token in every form (M10.2-WP6 #880)" do
           yaml = <<-YAML
             channels:
               telegram:
                 accounts:
                   - id: broken-bot
                     bot_token: "   "
+                    credentials:
+                      bot_token: ""
             agents:
               main: { model: deepseek/chat }
             YAML
-          expect_raises(ValidationError, /bot_token must not be empty/) do
+          expect_raises(ValidationError, /bot_token is required/) do
             Loader.from_content(yaml)
           end
+        end
+
+        it "rejects manager_bot with empty token_ref (M10.2-WP6 #880)" do
+          yaml = <<-YAML
+            channels:
+              telegram:
+                manager_bot:
+                  token_ref: ""
+                  owner_user_id: 42
+                accounts:
+                  - id: main
+                    bot_token: "123456:ABC"
+            agents:
+              main: { model: deepseek/chat }
+            YAML
+          expect_raises(ValidationError, /manager_bot.token_ref must not be empty/) do
+            Loader.from_content(yaml)
+          end
+        end
+
+        it "rejects manager_bot without owner_user_id (M10.2-WP6 #880)" do
+          yaml = <<-YAML
+            channels:
+              telegram:
+                manager_bot:
+                  token_ref: "keyring:telegram/__manager__/bot_token"
+                accounts:
+                  - id: main
+                    bot_token: "123456:ABC"
+            agents:
+              main: { model: deepseek/chat }
+            YAML
+          expect_raises(ValidationError, /owner_user_id is required/) do
+            Loader.from_content(yaml)
+          end
+        end
+
+        it "rejects manager_bot reusing an account credential pointer (M10.2-WP6 #880)" do
+          yaml = <<-YAML
+            channels:
+              telegram:
+                manager_bot:
+                  token_ref: "keyring:telegram/main/bot_token"
+                  owner_user_id: 42
+                accounts:
+                  - id: main
+                    credential_refs:
+                      bot_token: "keyring:telegram/main/bot_token"
+            agents:
+              main: { model: deepseek/chat }
+            YAML
+          expect_raises(ValidationError, /manager token/) do
+            Loader.from_content(yaml)
+          end
+        end
+
+        it "accepts manager_bot with token_ref and owner_user_id (M10.2-WP6 #880)" do
+          yaml = <<-YAML
+            channels:
+              telegram:
+                manager_bot:
+                  token_ref: "keyring:telegram/__manager__/bot_token"
+                  owner_user_id: 123456789
+                accounts:
+                  - id: main
+                    bot_username: sebas_main_bot
+                    credential_refs:
+                      bot_token: "keyring:telegram/main/bot_token"
+            agents:
+              main: { model: deepseek/chat }
+            YAML
+          config = Loader.from_content(yaml)
+          manager = config.channels.telegram.try(&.manager_bot)
+          manager.should_not be_nil
+          manager.try(&.token_ref).should eq("keyring:telegram/__manager__/bot_token")
+          manager.try(&.owner_user_id).should eq(123456789)
         end
 
         it "rejects a telegram account with empty api_base_url" do

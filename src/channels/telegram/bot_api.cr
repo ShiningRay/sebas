@@ -108,6 +108,14 @@ module Sebas
           request("getUpdates", params).as_a.map { |entry| BotApi.parse_update(entry) }
         end
 
+        # getMe（M10.2-WP6 #880，契约 §6.5）：manager token 探测用——校验
+        # can_manage_bots=true 才能托管创建子 Bot；返回原始 result 供调用方判字段。
+        def me : ::JSON::Any?
+          request("getMe", {} of String => String)
+        rescue BotApiError
+          nil
+        end
+
         # sendMessage 出站（提案 §4.6：chat_id 直接投递；限流在 adapter 层 token bucket）
         # 返回 message_id（服务端定位 ID；发送侧幂等键由调用方携带，本层不排重——§4.4）
         def send_message(chat_id : String, text : String) : String?
