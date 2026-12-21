@@ -1,0 +1,23 @@
+# Telegram 渠道示例（M10.2-WP6 #880 / M10.2-WP7 #881 / M10.2-WP8 #882）。
+#
+# 手工路径（@BotFather 创建 Bot 拿 token）：
+#   credential_refs.bot_token 指向 vault（token 唯一家），bot_username 为可选
+#   非秘密身份；api_base_url 仅供反代/测试（缺省官方 api.telegram.org）。
+#
+# 托管创建路径（可选，需 gateway 运行）：先配 manager bot（一次性配置，
+# setup 向导选 telegram 渠道时引导，或手工补 channels.telegram.manager_bot 段）；
+# gateway 启动后 listener 会用 manager token 处理 /start 配对与
+# t.me/newbot 深链的 managed_bot 更新，子 Bot token 自动写 vault。
+#   - @BotFather 创建 manager bot 并开启 Bot Management Mode；
+#   - token 写入 vault：sebas keys set telegram __manager__ bot_token；
+#   - owner_user_id 为你的 Telegram 数字 user id（/start 配对账号）。
+channels:
+  telegram:
+    manager_bot:
+      token_ref: keyring:telegram/__manager__/bot_token
+      owner_user_id: 123456789
+    accounts:
+      - id: main
+        bot_username: sebas_main_bot
+        credential_refs:
+          bot_token: keyring:telegram/main/bot_token

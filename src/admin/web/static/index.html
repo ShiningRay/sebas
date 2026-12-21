@@ -17,6 +17,34 @@
   <p id="status" role="status" data-state="idle">未连接</p>
 </header>
 <main>
+  <section aria-labelledby="onboarding-title">
+    <h2 id="onboarding-title">渠道扫码 onboarding</h2>
+    <p class="hint">Managed Bots 扫码创建需要 gateway 运行；验证码与凭据只在单次请求里流转，本页不显示、不保存。</p>
+    <form id="onboarding-form" autocomplete="off">
+      <label for="onb-channel">channel</label>
+      <select id="onb-channel">
+        <option value="lark">lark</option>
+        <option value="wecom">wecom</option>
+        <option value="weixin">weixin</option>
+        <option value="qqbot">qqbot</option>
+        <option value="telegram">telegram</option>
+      </select>
+      <label for="onb-account">account_id</label>
+      <input id="onb-account" name="account_id" type="text" spellcheck="false" placeholder="小写短横线标识">
+      <label for="onb-agent">agent_id</label>
+      <input id="onb-agent" name="agent_id" type="text" placeholder="默认 main">
+      <button type="submit" id="onb-begin">begin</button>
+    </form>
+    <form id="onboarding-verify-form" autocomplete="off" hidden>
+      <label for="onb-code">验证码（4–8 位数字；不回显不保存）</label>
+      <input id="onb-code" name="code" type="password" inputmode="numeric" maxlength="8" autocomplete="off">
+      <button type="submit" id="onb-verify">verify</button>
+    </form>
+    <div id="onb-actions" hidden>
+      <button id="onb-cancel" type="button">cancel</button>
+    </div>
+    <pre id="onb-output" aria-live="polite"></pre>
+  </section>
   <section aria-labelledby="agents-title">
     <h2 id="agents-title">Agents</h2>
     <ul id="agents"><li class="empty">尚未加载</li></ul>

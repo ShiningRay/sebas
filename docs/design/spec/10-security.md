@@ -61,6 +61,9 @@
   机器人页」，真正的凭据签发仍需扫码人（租户管理员）在手机端完成身份授权。`scode` 与 `bot secret`
   不进日志、回执与异常消息（`wecom.cr` 头注约束，实测成立）。企微 `query_result` 对仅持有 `s` 的
   第三方在他人授权后是否返回凭据，属平台侧行为，**未实测**（[m8-gate-m87.md](../review/m8-gate-m87.md) 列风险）。
+- **面板与验证码（M10.2-WP8 #882）**：零构建面板（`src/admin/web/static/`）的 onboarding 区只把验证码放进单次
+  请求体——输入框 `type=password`、提交后立即清空、不进 localStorage/sessionStorage、不回显；回执不回显
+  token 与 secret（服务端本就不回传）。attempt_id 只存本页内存，刷新即失效。
 - **凭据落地顺序与形状**：凭据（lark `{app_id, app_secret}` / wecom `{bot_id, aibot_secret}`）轮询成功后
   仅存内存 → `Landing` 先写 vault（AES-256-GCM，主密钥走 OS keyring、不可用时 0600 master.key 回退）→
   配置只写 `keyring:<channel>/<account>/<name>` 引用并 `write_atomic` 0600 发布；配置中实测 0 明文，

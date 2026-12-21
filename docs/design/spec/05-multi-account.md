@@ -33,6 +33,7 @@
 - **世代隔离热换**：凭据轮换走 `replace_account(old, new)`——stop 锚定旧实例对象（迟到的旧代 stop 通知不作用于新实例）→ 摘除按对象身份清账 → 注册新 → 启动新，顺序即契约「停止旧实例 → 注册新实例 → 启动新实例」。
 - **ReloadFailed 回执**：onboarding 落地回执新增 `reload`（`applied` / `failed` / `skipped`）与 `reload_errors`——配置已写盘但热更新未接受或适配器装配失败时错误摘要随回执透出，不被 `Receipt#ok?` 吞掉；`ok` 只代表落地（写盘），不宣称账号已上线。
 - **owner-only 渠道闸**：无 Binding 的 `weixin` / `qqbot` 外部消息只能审计丢弃，不进前台接待 fallback（扫码 allowlist 未配好时不借匿名会话绕过 owner-only）；既有渠道路径不变。
+- **入口与文档**（M10.2-WP8 #882，同提案 §4/§6.1/§10）：setup 加 telegram 渠道与 manager bot 一次性配置引导（answers.json 只带 owner_user_id，token 经事务写 vault telegram/__manager__/bot_token）；qqbot 手工路径前置 QQ 开放平台分步说明（无扫码新建表述）；accounts create --qr 三平台同 Landing；NetworkProber 补 qqbot（getAppAccessToken → /gateway 两步）；零构建面板接入 onboarding.begin/poll/verify/cancel 与 reload 三态回执（验证码不回显不保存）。
 - **Telegram Managed Bots：manager listener、扫码创建与 token 轮换**（M10.2-WP7 #881，同提案 §4/§6.5/§7）：独立 listener 不进 Registry/Supervisor（独立 token/offset 持久化，崩溃恢复）；attempt 按 manager+owner 单活跃 + managed_bot 去重 + 隔离审计（非 owner/无 attempt/畸形载荷不取 token 不建账号）；claim fail-closed（getManagedBotToken 失败或 child getMe 身份不一致不写半套凭据，成功回填 bot 身份经进程内单点交 vault）；Provider 深链 t.me/newbot/<manager>/<username>?name=（username 仅提示，按 owner 关联）；Landing telegram 登记（bot_token + bot_username）；探测只用 getMe；轮换走 rotate+reload 按 bot identity；CLI 按 Q12=A 提示走 gateway IPC，未运行保留手工路径；真机创建留 WP9。
 - **Telegram 凭据三形态与 manager bot 配置**（M10.2-WP6 #880，同提案 §3/§6.5）：`credential_refs > credentials > 旧 bot_token` 三形态 dual-read（`effective_bot_token`），新写只存 `credential_refs.bot_token`，`token_ref` 仅 deprecated 兼容不猜映射；telegram 并入 `resolve_channel_credentials`；`telegram.manager_bot`（token_ref + owner_user_id）不进 Registry/Binding——配置期静态校验 + 探测期 `ManagerProbe`（getMe can_manage_bots fail-closed）；manager token 不得与账号凭据指针重复；旧 bot_token-only 配置零改动可跑；manager listener 与扫码创建留 WP7。
 - **QQ 渠道：配置模型与 WebSocket Gateway 手工凭据路径**（M10.2-WP5 #879，同提案 §3/§6.2(A)/§6.3/§6.4）：`qqbot` 进 `CHANNEL_TYPES`（`app_id` 同渠道唯一、`api_base_url` 白名单 HTTPS、`app_secret` 走 credential_refs）；GatewayAdapter 受监督 fiber——token（白名单校验先行，secret 不外发未验证域名）→ GET /gateway（WSS 返回值只接受官方主机）→ Identify（intents GROUP_AND_C2C）；session_id + last_seq 先落库再确认/发布（qqbot_sessions），重连续传；close code 分流 4004/4010/4013/4014/4914/4915 显式失败、4008/4009 退避；事件 qqbot_events 先落库（event_id UNIQUE 去重，缺 packet.id 派生哈希）→Bus→确认置 1；peer 编码 c2c:/group: 前缀隔离；uint64 字符串保真；出站 C2C/群聊 messages 端点 msg_type=0 + msg_seq + 4000 分片；探测三关失败回「已保存、连接未验证」；生产装配与 onboarding 渠道集合登记 qqbot；WSS 帧口抽象化（替身零网络），真实 WSS 连接与真机往返留 WP9。
@@ -363,3 +364,21 @@ wecom / lark 账号即使通过 `Loader` 校验也不会进 `ChannelRegistry`，
 **未覆盖（诚实记录）**：飞书长连接「每应用最多 50 个连接」的横向扩展上限未做配额管理（单机单连接，
 见 §15）；`Supervisor#remove_account` 按 `account_id` 删除不分渠道，多渠道同名账号会互相干扰，
 是既有缺陷，仍未修。
+
+### 5.10 新渠道入口与运维排障（M10.2-WP8 #882）
+
+**入口总表**（三平台，统一走 #823 Landing——不存在第二条写配置/写 vault 的路径）：
+
+| 渠道 | setup 向导 | `accounts create --qr` | 面板 | 手工配置 |
+|---|---|---|---|---|
+| weixin | 渠道表可选，扫码走 iLink Provider | 支持（iLink 扫码） | begin/poll/verify 可用 | `credential_refs.bot_token`（Loader 强制） |
+| qqbot | 渠道表可选，前置 QQ 开放平台分步说明 | 提示无扫码创建（q.qq.com 网页创建 + 绑定已有 Bot） | begin/poll/cancel 可用（无扫码创建） | `credential_refs.app_id/app_secret` |
+| telegram | 渠道表可选 + manager bot 一次性配置引导 | 提示 managed 扫码需 gateway 运行（Q12=A），保留手工 bot_token 路径 | 同左 | `credential_refs.bot_token`（三形态） |
+
+**运维排障**（按症状）：
+
+- **微信 ret=-14 / 冷却**：会话转 degraded 并停止自愈，结束时间在回执里提示；冷却结束后重扫即可（§5.4 口径不变）。
+- **qqbot 连接验证失败**：探测两步——`getAppAccessToken`（AppID/AppSecret 换 token）与 `GET /gateway`（token 换官方 WSS URL）；任一步失败落地回执即「已保存、连接未验证」。AppID 跨账号重复会被 Loader 拒绝（避免多连接互踢）。
+- **telegram manager 未配置**：`channels.telegram.manager_bot`（token_ref + owner_user_id）缺任一项时，`onboarding.begin` 报「需要 manager_bot 配置」，提示走手工 bot_token 路径；gateway 未运行时 CLI 侧同样提示（listener 在 gateway 进程）。
+- **许可闸**：QQ 的 Connector 许可审查结论见提案 §13；未批准前不复制代码、不打包 npm 产物。
+- **未验证项回执**：所有渠道的「已保存、连接未验证」回执都来自探测失败（probe 只读、不发消息）；真实往返验收在 M10.2-WP9。

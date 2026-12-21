@@ -1124,3 +1124,159 @@ function createPanel(root = globalThis.document) {
 if (typeof document !== "undefined") {
   createPanel(document).start();
 }
+
+// ---- 渠道扫码 onboarding（M10.2-WP8 #882，契约 §4/§6.1）----
+// attempt_id 只存本页内存；验证码在单次请求体里流转，本页不显示、不保存；
+// 回执不回显 token/secret（服务端也不回传）。
+(function () {
+  const onbForm = document.getElementById("onboarding-form");
+  if (!onbForm) return;
+  const verifyForm = document.getElementById("onboarding-verify-form");
+  const actionsBox = document.getElementById("onb-actions");
+  const output = document.getElementById("onb-output");
+  let attemptId = null;
+  let pollTimer = null;
+
+  function render(lines) {
+    output.textContent = lines.join("\n");
+  }
+
+  function stopPolling() {
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  async function pollOnce(attemptId, intervalMs) {
+    let result;
+    try {
+      result = await api("/api/v1/onboarding.poll", { method: "POST", body: { attempt_id: attemptId } });
+    } catch (err) {
+      render([`轮询失败：${err.message || err}`]);
+      return;
+    }
+    if (!result.ok) {
+      render([`轮询失败（${result.status}）：${result.error && result.error.message ? result.error.message : "unknown"}`]);
+      stopPolling();
+      return;
+    }
+    const body = result.data || {};
+    const status = body.status || "unknown";
+    if (status === "waiting" || status === "slow_down") {
+      const wait = (body.interval ? body.interval * 1000 : intervalMs);
+      pollTimer = setTimeout(() => pollOnce(attemptId, intervalMs), wait);
+      render([`状态：${status}（继续轮询）`, `attempt_id：${attemptId}`, "在平台上完成扫码/确认后此处会自动推进。"]);
+      return;
+    }
+    if (status === "verification_required") {
+      verifyForm.hidden = false;
+      actionsBox.hidden = false;
+      render([`状态：需要二次验证码（连错 ${body.verify_failure || 0}/${body.verify_max || 3}）。`, "输入验证码后点 verify。"]);
+      return;
+    }
+    if (status === "authorized" || status === "accepted" || status === "unverified" || status === "duplicate") {
+      verifyForm.hidden = true;
+      actionsBox.hidden = false;
+      const lines = [`落地状态：${status}`, `渠道/账号：${body.channel || "-"}/${body.account_id || "-"}`, `ok：${body.ok}`, `message：${body.message || "-"}`];
+      lines.push(`reload：${body.reload || "skipped"}（applied=运行态已生效；failed=配置已写盘但热更新未接受；skipped=未触发）`);
+      if (body.reload === "failed" && Array.isArray(body.reload_errors) && body.reload_errors.length) {
+        lines.push("reload_errors：");
+        for (const item of body.reload_errors) lines.push(`  - ${item}`);
+      }
+      if (Array.isArray(body.restart_required) && body.restart_required.length) {
+        lines.push(`需重启项：${body.restart_required.join(", ")}`);
+      }
+      render(lines);
+      return;
+    }
+    // denied / expired / cancelled / failed 终态
+    verifyForm.hidden = true;
+    actionsBox.hidden = false;
+    render([`状态：${status}${body.message ? `（${body.message}）` : ""}`, "未写凭据或账号；可重新 begin。"]);
+  }
+
+  onbForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    stopPolling();
+    verifyForm.hidden = true;
+    actionsBox.hidden = true;
+    render(["begin 中…"]);
+    const channel = document.getElementById("onb-channel").value;
+    const accountId = document.getElementById("onb-account").value.trim();
+    const agentId = document.getElementById("onb-agent").value.trim() || "main";
+    if (!accountId) {
+      render(["account_id 必填"]);
+      return;
+    }
+    let result;
+    try {
+      result = await api("/api/v1/onboarding.begin", {
+        method: "POST",
+        body: { channel, account_id: accountId, agent_id: agentId },
+      });
+    } catch (err) {
+      render([`begin 失败：${err.message || err}`]);
+      return;
+    }
+    if (!result.ok) {
+      const msg = result.error && result.error.message ? result.error.message : "unknown";
+      render([`begin 失败（${result.status}）：${msg}`]);
+      return;
+    }
+    const body = result.data || {};
+    attemptId = body.attempt_id;
+    const lines = [
+      `attempt_id：${attemptId}`,
+      `verification_url：${body.verification_url || "-"}`,
+      "在平台完成扫码/确认后轮询自动推进（轮询在本页进行，URL 不写日志）。qqbot 无扫码创建——走手工 AppID/AppSecret 配置。",
+    ];
+    render(lines);
+    pollOnce(attemptId, (body.interval || 3) * 1000);
+  });
+
+  verifyForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!attemptId) return;
+    const code = document.getElementById("onb-code").value.trim();
+    if (!code) return;
+    let result;
+    try {
+      result = await api("/api/v1/onboarding.verify", { method: "POST", body: { attempt_id: attemptId, code } });
+    } catch (err) {
+      render([`verify 失败：${err.message || err}`]);
+      return;
+    }
+    document.getElementById("onb-code").value = ""; // 验证码不回显不保存
+    if (!result.ok) {
+      const msg = result.error && result.error.message ? result.error.message : "unknown";
+      render([`verify 失败（${result.status}）：${msg}`]);
+      return;
+    }
+    const status = (result.data || {}).status;
+    if (status === "verification_required") {
+      render([`验证码被平台拒绝（连错 ${(result.data || {}).verify_failure}/${(result.data || {}).verify_max}），可重试或 cancel。`]);
+      return;
+    }
+    if (status === "failed") {
+      verifyForm.hidden = true;
+      render([`验证码连续错误达上限，会话已收口：${(result.data || {}).message || ""}`]);
+      return;
+    }
+    render([`验证码受理，回到轮询（${status}）。`]);
+    pollOnce(attemptId, 3000);
+  });
+
+  document.getElementById("onb-cancel").addEventListener("click", async () => {
+    stopPolling();
+    verifyForm.hidden = true;
+    if (!attemptId) return;
+    try {
+      await api("/api/v1/onboarding.cancel", { method: "POST", body: { attempt_id: attemptId } });
+    } catch (_) {
+      // 忽略 cancel 网络错误：会话过期同样收口。
+    }
+    render([`已取消：${attemptId}`]);
+    attemptId = null;
+  });
+})();

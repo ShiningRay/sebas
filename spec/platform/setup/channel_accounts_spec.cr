@@ -16,7 +16,7 @@ end
 describe Sebas::Platform::Setup::ChannelAccount do
   it "拒绝未知渠道、非法 id 与多余字段" do
     expect_raises(Sebas::Platform::Setup::AnswerError) do
-      Sebas::Platform::Setup::ChannelAccount.new("telegram", "ops")
+      Sebas::Platform::Setup::ChannelAccount.new("irc", "ops")
     end
     expect_raises(Sebas::Platform::Setup::AnswerError) do
       Sebas::Platform::Setup::ChannelAccount.new("email", "Ops Team")
