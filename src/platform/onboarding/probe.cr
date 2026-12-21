@@ -9,6 +9,7 @@ require "json"
 require "uri"
 require "random/secure"
 require "../config/schema"
+require "../../channels/qqbot/gateway"
 
 module Sebas
   module Platform
@@ -46,6 +47,7 @@ module Sebas
           when "wecom"    then probe_wecom(credentials)
           when "weixin"   then probe_weixin(platform, credentials)
           when "telegram" then probe_telegram(credentials)
+          when "qqbot"    then probe_qqbot(credentials)
           else                 ProbeResult.failed("#{channel} 不支持连接探测")
           end
         end
@@ -110,6 +112,36 @@ module Sebas
           end
         rescue ex
           ProbeResult.failed("微信连接探测失败：#{ex.message}")
+        end
+
+        # QQ 探测（M10.2-WP8 #882，契约 §6.3）：appId/appSecret 换
+        # access_token 再 GET /gateway 换官方 WSS URL——两步都过才算连接
+        # 验证通过（只换到 token 不验证 gateway 主机白名单）。
+        private def probe_qqbot(credentials : Hash(String, String)) : ProbeResult
+          app_id = credentials["app_id"]?
+          app_secret = credentials["app_secret"]?
+          if app_id.nil? || app_id.strip.empty? || app_secret.nil? || app_secret.strip.empty?
+            return ProbeResult.new(false, "app_id/app_secret 缺失")
+          end
+          transport = ::Sebas::Channels::Qqbot::Transport::HttpApiTransport.new
+          base = ::Sebas::Platform::Config::QQBOT_DEFAULT_API_BASE
+          token_result = transport.post_json(base + "/app/getAppAccessToken",
+            {"appId" => ::JSON::Any.new(app_id), "clientSecret" => ::JSON::Any.new(app_secret)},
+            nil, 10)
+          unless token_result.status.to_s.starts_with?("2")
+            return ProbeResult.new(false, "getAppAccessToken HTTP #{token_result.status}")
+          end
+          parsed = ::JSON.parse(token_result.body)
+          token = parsed.dig?("token").try(&.as_s?) || parsed.dig?("access_token").try(&.as_s?) ||
+                  parsed.dig?("data", "token").try(&.as_s?)
+          return ProbeResult.new(false, "getAppAccessToken 响应无 token 字段") if token.nil? || token.empty?
+          gateway_result = transport.post_json(base + "/gateway", {} of String => ::JSON::Any, token, 10)
+          unless gateway_result.status.to_s.starts_with?("2")
+            return ProbeResult.new(false, "gateway HTTP #{gateway_result.status}")
+          end
+          ProbeResult.ok
+        rescue ex
+          ProbeResult.new(false, "qqbot 探测失败：#{ex.message}")
         end
 
         # Telegram 探测（M10.2-WP7 #881，卡面「Telegram 探测只用 getMe」）：

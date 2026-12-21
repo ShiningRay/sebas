@@ -201,6 +201,7 @@ module Sebas
 
             publish_secret(answers, secret, journal, marker, staging, steps)
             publish_channel_secrets(answers, journal, marker, staging)
+            publish_telegram_manager(answers, journal, marker, staging)
             @hooks.fire("after_vault_write")
 
             verify_final(answers, secret, verified)
@@ -392,6 +393,30 @@ module Sebas
           end
           return if written.zero?
 
+          marker.advance(MarkerState::VAULT_WRITTEN)
+          staging.write_marker(marker)
+        end
+
+        # manager bot token（M10.2-WP8 #882）：与渠道账号同一安全顺序写
+        # telegram/__manager__/bot_token；answers 只带 owner（非秘密）。
+        private def publish_telegram_manager(answers : Answers, journal : Journal,
+                                             marker : Marker, staging : Staging) : Nil
+          manager = answers.telegram_manager
+          return unless manager
+          # answers.json 回放路径（restored）token 已在 vault——占位值绝不落盘。
+          return if manager.restored
+
+          guard_vault_before_own_write(journal)
+          @vault.reload!
+          previous = @vault.get("telegram", "__manager__", "bot_token")
+          write = VaultWrite.new("telegram", "__manager__", "bot_token", previous, manager.token.digest)
+          journal.vault_writes << write
+          marker.vault_keys << VaultKey.new("telegram", "__manager__", "bot_token",
+            existed: !previous.nil?, new_digest: manager.token.digest)
+          marker.advance(MarkerState::VAULT_WRITING)
+          staging.write_marker(marker)
+          write.written = true
+          @vault.set("telegram", "__manager__", "bot_token", manager.token.reveal)
           marker.advance(MarkerState::VAULT_WRITTEN)
           staging.write_marker(marker)
         end

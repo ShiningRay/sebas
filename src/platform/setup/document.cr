@@ -96,6 +96,7 @@ module Sebas
           merge_agent(doc, answers, persona, changes, notes, warnings)
           merge_channel(doc, answers, changes, notes) if answers.tui?
           merge_channel_accounts(doc, answers, changes)
+          merge_telegram_manager(doc, answers, changes)
           merge_gateway(doc, answers, changes)
           note_plaintext_secrets(doc, warnings)
           MergeResult.new(doc.to_yaml, changes, notes, warnings)
@@ -272,6 +273,22 @@ module Sebas
           account.credential_refs.each do |name, reference|
             set_scalar(refs, name, reference, "#{label}.credential_refs.#{name}", changes)
           end
+        end
+
+        # manager bot 一次性配置（M10.2-WP8 #882）：配置只写 token_ref 指针
+        # （vault 条目由事务的 publish_telegram_manager 写）与 owner_user_id。
+        private def merge_telegram_manager(doc : YAML::Any, answers : Answers, changes : Array(String)) : Nil
+          manager = answers.telegram_manager
+          return unless manager
+
+          telegram = ensure_mapping(ensure_mapping(doc, "channels", "channels"),
+            "telegram", "channels.telegram")
+          manager_node = ensure_mapping(telegram, "manager_bot", "channels.telegram.manager_bot")
+          set_scalar(manager_node, "token_ref",
+            "keyring:telegram/__manager__/bot_token",
+            "channels.telegram.manager_bot.token_ref", changes)
+          set_scalar(manager_node, "owner_user_id", manager.owner_user_id.to_s,
+            "channels.telegram.manager_bot.owner_user_id", changes)
         end
 
         private def merge_landing_binding(doc : YAML::Any, binding : AccessBinding,

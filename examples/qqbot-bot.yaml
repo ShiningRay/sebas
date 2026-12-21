@@ -1,0 +1,19 @@
+# QQ（qqbot）手工凭据示例（M10.2-WP5 #879 / M10.2-WP8 #882）。
+#
+# 创建步骤（Q2=A：只讲网页创建 + 绑定已有 Bot）：
+#   1. 打开 QQ 开放平台 https://q.qq.com，登录后进入「机器人管理」；
+#   2. 网页创建机器人，拿到 AppID 与 AppSecret；
+#   3. 把两个凭据写进 vault（keyring 命名空间 telegram 同理见 setup 引导）：
+#        sebas keys set qqbot <account_id> app_id
+#        sebas keys set qqbot <account_id> app_secret
+#      或在 setup 向导里手工填写（只落 credential_refs，不落明文）。
+#   4. api_base_url 只接受官方 HTTPS 主机（api.bot.qq.com / bots.qq.com），
+#      反代/测试环境才显式改。
+channels:
+  qqbot:
+    accounts:
+      - id: main
+        api_base_url: https://api.bot.qq.com
+        credential_refs:
+          app_id: keyring:qqbot/main/app_id
+          app_secret: keyring:qqbot/main/app_secret

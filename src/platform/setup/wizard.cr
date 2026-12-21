@@ -52,6 +52,8 @@ class Sebas::Platform::Setup::Wizard
   @channel = "tui"
   @peer = "*"
   @credential : Secret? = nil
+  # manager bot 一次性配置（M10.2-WP8 #882）：秘密只进 vault。
+  @telegram_manager : ::Sebas::Platform::Setup::TelegramManagerAnswers? = nil
   @vault : ::Sebas::Platform::Keys::EncryptedFileVault?
   # 渠道账号（#560）：秘密留在内存，只随答案进事务写 vault。
   @channel_accounts = [] of ChannelAccount
@@ -302,6 +304,27 @@ class Sebas::Platform::Setup::Wizard
   end
 
   private def add_channel_account(channel : String) : Symbol?
+    if channel == "qqbot"
+      # M10.2-WP8 #882（契约 §6.1/Q2=A）：QQ 只讲网页创建 + 绑定已有 Bot，
+      # 不出现「扫码新建 QQ 机器人」表述。
+      @ui.puts "  QQ 渠道接入手册："
+      @ui.puts "    1. 打开 QQ 开放平台（https://q.qq.com）用 QQ 登录并进入「机器人管理」；"
+      @ui.puts "    2. 在网页上完成机器人创建（名称/头像/简介），拿到 AppID 与 AppSecret；"
+      @ui.puts "    3. 回到这里选「QQ（qqbot）」渠道，手工填写 AppID/AppSecret 完成绑定。"
+    end
+    if channel == "telegram"
+      # M10.2-WP8 #882（Q12=A）：Managed Bots 扫码要求 gateway 运行（listener
+      # 在 gateway 进程 claim）。setup 进程内起不了 listener——这里只做
+      # manager bot 的一次性配置引导，扫码本体走 gateway onboarding IPC。
+      @ui.puts "  Telegram 渠道接入手册："
+      @ui.puts "    - 手工路径：用 @BotFather 创建 Bot，把 Bot 凭据以 credential_refs 指针绑定到 vault（下一步）。"
+      @ui.puts "    - 托管创建路径（可选）：先配置 manager bot（@BotFather 开启 Bot Management Mode），"
+      @ui.puts "      gateway 启动后经 `sebas onboarding begin/poll` 扫 t.me/newbot 深链自动创建子 Bot。"
+      method = ask_index("是否现在配置 manager bot（托管创建的一次性配置）？",
+        ["跳过（可稍后手工补 channels.telegram.manager_bot）", "现在配置"], 0)
+      return method if method.is_a?(Symbol)
+      return configure_telegram_manager if method == 1
+    end
     if QR_CHANNELS.includes?(channel)
       method = ask_index("创建 #{CHANNEL_LABELS[channel]} 账号的方式",
         ["手工填写凭据", "扫码创建（推荐）"], 0)
@@ -322,6 +345,29 @@ class Sebas::Platform::Setup::Wizard
     end
     @qr_landings << landing
     @ui.puts "  已登记扫码账号 #{landing.channel}/#{landing.account_id}（配置提交后写入凭据与配置）"
+    nil
+  end
+
+  # manager bot 一次性配置（M10.2-WP8 #882）：token 经 vault 写入
+  # telegram/__manager__/bot_token；owner_user_id 为 manager 的 Telegram
+  # 数字 user id。配置进 setup 事务，与渠道账号同一落盘路径。
+  private def configure_telegram_manager : Symbol?
+    secret = @ui.ask_secret("manager bot token（输入不回显；写入 vault 的 telegram/__manager__/bot_token）")
+    return :cancel if secret.nil?
+    if secret.empty?
+      @ui.puts "  已跳过 manager bot 配置（可稍后手工补 channels.telegram.manager_bot）。"
+      return
+    end
+    owner_raw = @ui.ask("manager 归属的 Telegram user id（数字，配对 /start 的账号）", "")
+    return :cancel if owner_raw.nil?
+    owner = owner_raw.strip.to_i64?
+    if owner.nil? || owner <= 0
+      @ui.puts "  owner_user_id 必须是正整数，已跳过 manager bot 配置。"
+      return
+    end
+    @telegram_manager = ::Sebas::Platform::Setup::TelegramManagerAnswers.new(
+      owner, ::Sebas::Platform::Setup::Secret.new(secret))
+    @ui.puts "  已登记 manager bot 配置（配置提交后写入 vault 与 channels.telegram.manager_bot）。"
     nil
   end
 
@@ -481,6 +527,7 @@ class Sebas::Platform::Setup::Wizard
       channel: @channel,
       peer: @peer,
       channels: @channel_accounts,
+      telegram_manager: @telegram_manager,
     )
     if secret = @credential
       built = built.with_credential(secret.reveal)

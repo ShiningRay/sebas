@@ -64,11 +64,18 @@ module Sebas
       end
 
       # 非秘密答案（answers.json 形状见 `Answers.parse`）。
+      # Telegram manager bot 一次性配置（M10.2-WP8 #882）：token 以 Secret
+      # 包装（只进 vault 的 telegram/__manager__/bot_token）；owner_user_id
+      # 非秘密，进 answers.json 与配置（channels.telegram.manager_bot）。
+      # restored=true 表示 token 已在 vault（answers.json 回放路径）：事务的
+      # publish_telegram_manager 跳过它，绝不把占位值覆盖进 vault。
+      record TelegramManagerAnswers, owner_user_id : Int64, token : Secret, restored : Bool = false
+
       class Answers
         SCHEMA_VERSION = 1
         PROTOCOLS      = %w[openai-compatible anthropic]
         CHANNELS       = %w[tui skip]
-        TOP_LEVEL_KEYS = %w[schema provider model agent channel peer data_dir persona_file channels]
+        TOP_LEVEL_KEYS = %w[schema provider model agent channel peer data_dir persona_file channels telegram_manager]
         PROVIDER_KEYS  = %w[id protocol base_url]
         AGENT_KEYS     = %w[id display_name]
         # 秘密形状的键一律拒绝：answers.json 只放非秘密答案（proposal §2）。
@@ -93,6 +100,8 @@ module Sebas
         getter credential : Secret?
         # 渠道账号（#560）：秘密只进 vault，YAML 只留 `keyring:` 引用。
         getter channels : Array(ChannelAccount)
+        # manager bot 一次性配置（M10.2-WP8 #882）：token 只进 vault。
+        getter telegram_manager : TelegramManagerAnswers?
 
         def initialize(@provider_id : String, @model : String,
                        @protocol : String = "openai-compatible",
@@ -106,6 +115,7 @@ module Sebas
                        @adopt_existing : Bool = false,
                        @credential : Secret? = nil,
                        @channels : Array(ChannelAccount) = [] of ChannelAccount,
+                       @telegram_manager : TelegramManagerAnswers? = nil,
                        validate : Bool = true)
           validate! if validate
         end
@@ -117,7 +127,7 @@ module Sebas
             agent_display_name: @agent_display_name, persona_file: @persona_file,
             data_dir: @data_dir, channel: @channel, peer: @peer,
             adopt_existing: adopt_existing, credential: Secret.new(secret),
-            channels: @channels)
+            channels: @channels, telegram_manager: @telegram_manager)
         end
 
         def with_adopt_existing(adopt : Bool) : Answers
@@ -125,7 +135,8 @@ module Sebas
             base_url: @base_url, agent_id: @agent_id,
             agent_display_name: @agent_display_name, persona_file: @persona_file,
             data_dir: @data_dir, channel: @channel, peer: @peer,
-            adopt_existing: adopt, credential: @credential, channels: @channels)
+            adopt_existing: adopt, credential: @credential, channels: @channels,
+            telegram_manager: @telegram_manager)
         end
 
         def tui? : Bool
@@ -238,10 +249,37 @@ module Sebas
             json.field "persona_file", @persona_file if @persona_file
             json.field "data_dir", @data_dir if @data_dir
             json.field "channels", @channels unless @channels.empty?
+            if tm = @telegram_manager
+              json.field "telegram_manager" do
+                json.object do
+                  json.field "owner_user_id", tm.owner_user_id
+                end
+              end
+            end
           end
         end
 
         # 严格解析（proposal §2）：缺字段、额外字段、秘密值、非法值一律失败。
+        # manager bot（M10.2-WP8 #882）：answers.json 只带 owner_user_id（非
+        # 秘密）；token 不进 JSON——恢复路径 token 已在 vault，回填占位 Secret
+        # 仅为满足构造形状（publish_telegram_manager 只在带 token 时写 vault）。
+        private def self.parse_telegram_manager(hash : Hash(String, JSON::Any), problems : Array(String)) : Int64?
+          raw_tm = hash["telegram_manager"]?
+          return unless raw_tm
+          tm = raw_tm.as_h?
+          unless tm
+            problems << "answers.telegram_manager must be an object"
+            return
+          end
+          reject_extra_keys(tm, %w[owner_user_id], "answers.telegram_manager", problems)
+          value = tm["owner_user_id"]?.try(&.as_i64?)
+          if value.nil? || value <= 0
+            problems << "answers.telegram_manager.owner_user_id must be a positive integer"
+            return
+          end
+          value
+        end
+
         def self.parse(raw : String) : Answers
           parsed = begin
             JSON.parse(raw)
@@ -266,6 +304,7 @@ module Sebas
           peer = string_value(hash["peer"]?, "answers.peer", problems)
           channels = parse_channels(hash["channels"]?, problems)
           persona_file = string_value(hash["persona_file"]?, "answers.persona_file", problems)
+          telegram_owner = parse_telegram_manager(hash, problems)
           raise AnswerError.new(problems) unless problems.empty?
           # 缺字段与「值形状不对」分开报：缺整个 provider 时，报「provider.id 形状
           # 不对」会把用户往错方向引。分开 raise 也让后面的取值无需 `not_nil!`。
@@ -283,6 +322,7 @@ module Sebas
             model: model,
             agent_id: agent_id,
             channel: channel || "tui",
+            telegram_manager: telegram_owner ? TelegramManagerAnswers.new(telegram_owner, Secret.new("__restored_from_vault__"), restored: true) : nil,
             peer: peer || "*",
             persona_file: persona_file,
             data_dir: data_dir,
