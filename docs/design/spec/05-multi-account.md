@@ -384,3 +384,6 @@ wecom / lark 账号即使通过 `Loader` 校验也不会进 `ChannelRegistry`，
 - **telegram manager 未配置**：`channels.telegram.manager_bot`（token_ref + owner_user_id）缺任一项时，`onboarding.begin` 报「需要 manager_bot 配置」，提示走手工 bot_token 路径；gateway 未运行时 CLI 侧同样提示（listener 在 gateway 进程）。
 - **许可闸**：QQ 的 Connector 许可审查结论见提案 §13；未批准前不复制代码、不打包 npm 产物。
 - **未验证项回执**：所有渠道的「已保存、连接未验证」回执都来自探测失败（probe 只读、不发消息）；真实往返验收在 M10.2-WP9。
+  **M10.3-WP3 #889 钉钉出站**：会话内回复经 sessionWebhook POST（文本/Markdown，errcode 非 0 显式报错）；
+  主动发送降级（首版创建物未预置主动发送权限，显式 invalid 不报成功）；send_with_context 上下文闸
+  （peer/account 一致性检查 + webhook 过期检查，跨 peer/account 不发到别的会话）。
