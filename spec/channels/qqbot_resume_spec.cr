@@ -3,12 +3,12 @@
 require "spec"
 require "json"
 require "file_utils"
-require "../../../src/channels/qqbot/gateway"
-require "../../../src/platform/store/qqbot_store"
-require "../../../src/platform/store/store"
-require "../../../src/platform/bus/bus"
-require "../../../src/platform/keys/vault"
-require "../../../src/platform/keys/win_credential_manager"
+require "../../src/channels/qqbot/gateway"
+require "../../src/platform/store/qqbot_store"
+require "../../src/platform/store/store"
+require "../../src/platform/bus/bus"
+require "../../src/platform/keys/vault"
+require "../../src/platform/keys/win_credential_manager"
 
 # 记录 connect_and_identify 收到的 last_seq（断线重连续传断言）。
 class ResumeRecordingApi < Sebas::Channels::Qqbot::Transport::ApiTransport
