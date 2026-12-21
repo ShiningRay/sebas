@@ -4,7 +4,7 @@ require "spec"
 require "json"
 require "log"
 require "digest/sha256"
-require "../support/dingtalk_stream_fakes"
+require "./spec_helper"
 
 describe DtCh::StreamAdapter do
   it "open handshake posts clientId/clientSecret/subscriptions and appends encoded ticket" do
