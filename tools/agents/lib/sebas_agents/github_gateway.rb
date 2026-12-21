@@ -61,7 +61,7 @@ module SebasAgents
     # 必检集合（少核一项仍判绿）；常量改名只能是「全都缺失 → 停队」，方向安全。
     DEFAULT_REQUIRED_CONTEXTS = [
       "spec / ubuntu-latest",
-      "spec / macos-latest",
+      "spec / macos-ci",
       "spec / windows-latest",
       "ameba",
       "verify"

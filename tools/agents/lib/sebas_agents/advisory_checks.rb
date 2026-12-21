@@ -17,7 +17,7 @@ module SebasAgents
     # GitHub 的 SKIPPED 不能冒充已经跑过测试。
     REQUIRED_CONTEXTS = [
       "spec / ubuntu-latest",
-      "spec / macos-latest",
+      "spec / macos-ci",
       "spec / windows-latest",
       "ameba",
       "verify"

@@ -109,11 +109,11 @@ jobs:
 
   # spec 与 CodeRabbit 等第三方 review 并行（#317 Q2=A）。
   # 模型建议不进入 needs，也不影响确定性 CI 的触发和结论。
-  # 公开仓库的信任边界：PR 的 workflow 定义来自 PR 的 merge commit，贡献者可以改写它，
-  # 所以 pull_request 事件一律用 GitHub 托管的 macos-latest。只有 push:main、tag、
-  # workflow_dispatch 这类可信任 ref 才落到 self-hosted 的 macos-ci 上（那台机器上有
-  # 本机凭据、家目录与内网访问）。分支保护的必需检查名取自 matrix.runner，PR 上仍是
-  # "spec / macos-latest"。
+  # 公开仓库的信任边界：PR 的 workflow 定义来自 PR 的 merge commit，贡献者可以改写
+  # runs-on。macOS 自 2026-12-21 起一律走 self-hosted 的 macos-ci（含 pull_request），
+  # 那台机器上有本机凭据、家目录与内网访问。真正的边界不在 workflow 选择器，而在
+  # 仓库的 fork PR 审批策略（all_external_contributors）与批准运行前先审 .github/ diff。
+  # 分支保护的必需检查名取自 matrix.runner，即 "spec / macos-ci"。
   spec:
     name: spec / ${{ matrix.runner }}
     needs: changes
@@ -122,7 +122,7 @@ jobs:
       matrix:
         include:
           - runner: ubuntu-latest
-          - runner: ${{ github.event_name == 'pull_request' && 'macos-latest' || 'macos-ci' }}
+          - runner: macos-ci
           - runner: windows-latest
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
