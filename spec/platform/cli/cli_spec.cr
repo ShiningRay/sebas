@@ -5,16 +5,26 @@ module Sebas
   # 捕获 CLI 日志输出：日志后端默认写 STDERR，测试期间换成内存 IO 才能断言文案。
   # `CLI.run` 在 setup_logging 里把当时的 log_io 注册为全局后端，因此恢复时必须
   # 重新执行一次绑定（reset_logging），否则后续测试的日志会写进没人读的
-  # IO::Memory，诊断输出丢失。
+  # IO::Memory，诊断输出丢失。捕获期间提回 info；恢复原环境变量后以 none
+  # 重建绑定（若调用方原本设了 LOG_LEVEL 则照设），否则捕获后的默认 info
+  # 会继续把日志刷到 STDERR。
   def self.capture_cli_log(&) : String
     original = Platform::CLI.log_io
+    original_level = ENV["LOG_LEVEL"]?
     io = IO::Memory.new
     Platform::CLI.log_io = io
+    ENV["LOG_LEVEL"] = "info"
     begin
       yield
     ensure
       Platform::CLI.log_io = original
+      ENV["LOG_LEVEL"] = original_level || "none"
       Platform::CLI.reset_logging
+      if original_level
+        ENV["LOG_LEVEL"] = original_level
+      else
+        ENV.delete("LOG_LEVEL")
+      end
     end
     io.to_s
   end
