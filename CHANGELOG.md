@@ -7,6 +7,12 @@
 
 ### Added
 
+- **Agent 广播与系统状态通知提案定稿并排入 M12.6（#1035）**：新增 `docs/design/proposals/agent-broadcast-notices.md`
+  （accepted：`broadcasts`/`broadcast_deliveries` 持久化、notice 会话与内部投递、`notices.broadcast`/`notices.list` 管理面、
+  账号健康状态迁移合并限流；v1 无 agent 广播工具，账号健康 + 管理员命令，`broadcast_id` 幂等与逐目标聚合回执）与
+  `docs/design/plan/wbs/m12-agent-broadcast-notices.md`（六包 10–16 pd，期子卡 #1064、工作包 #1065–#1070；原生
+  `blocked_by` 为 #1065 → #1066 → #1067 → #1068 → #1069 → #1070）；M12 扩为 30 包 / 50.5–81 pd，全程序总量
+  519–826 pd / 313 包 (#1071)
 - **Sebas CLI 双模命令行工具提案改排入 M12.5（#419）**：2026-12-21 复核 accepted #419 仍停在 M7 且零工作包；按 Maintainer 指令改排 M12.5，
   新增 `docs/design/plan/wbs/m12-sebas-cli.md`（六实现包 10.5–15.5 pd：CLI 核心/输出/退出码、P0 命令树、P1 已定缺口、
   P1 `messages.send`、SKILL.md/doctor、独立验收；期子卡 #1053、工作包 #1055–#1060，前置设计卡 #1054 不计 pd）；
