@@ -146,12 +146,8 @@ module Sebas
         # ameba:disable Metrics/CyclomaticComplexity
         def call_legacy(command : String, params : Hash(String, JSON::Any)) : Result?
           case command
-          when "agents.list"       then agents_list
           when "agents.create"     then agents_create(params)
           when "agents.update"     then agents_update(params)
-          when "sessions.list"     then Sessions.list(@store, params)
-          when "sessions.read"     then Sessions.read(@store, @data_dir, params)
-          when "approvals.pending" then approvals_pending
           when "approvals.approve" then approvals_decide("approvals.approve", params)
           when "approvals.deny"    then approvals_decide("approvals.deny", params)
           when "tui.input", "tui.submissions.get", "sessions.ensure"
@@ -159,8 +155,6 @@ module Sebas
           when "fork"                       then fork_join(command, params)
           when "join"                       then fork_join(command, params)
           when "llm.metrics.snapshot"       then metrics_snapshot(params)
-          when "workflows.list"             then workflows_list
-          when "workflows.get"              then workflows_get(params)
           when "workflows.create"           then workflows_write("workflows.create", params)
           when "workflows.update"           then workflows_write("workflows.update", params)
           when "workflows.delete"           then workflows_write("workflows.delete", params)
@@ -172,19 +166,11 @@ module Sebas
           when "recoveries.retry"           then recoveries_write("retry", params)
           when "recoveries.skip"            then recoveries_write("skip", params)
           when "recoveries.cancel"          then recoveries_write("cancel", params)
-          when "tools.list"                 then tools_list(params)
-          when "skills.list"                then skills_list(params)
-          when "skills.view"                then skills_view_read(params)
-          when "providers.list"             then providers_list(params)
-          when "providers.get"              then providers_get(params)
-          when "models.list"                then models_list(params)
           when "models.refresh"             then models_refresh(params)
           when "providers.create"           then providers_write("providers.create", params)
           when "providers.update"           then providers_write("providers.update", params)
           when "providers.delete"           then providers_write("providers.delete", params)
           when "providers.rotate-key"       then providers_rotate(params)
-          when "plugins.list"               then plugins_list(params)
-          when "plugins.get"                then plugins_get(params)
           when "plugins.validate"           then plugins_validate(params)
           when "plugins.install"            then plugins_write("plugins.install", params)
           when "plugins.enable"             then plugins_write("plugins.enable", params)
@@ -192,9 +178,6 @@ module Sebas
           when "plugins.activate"           then plugins_write("plugins.activate", params)
           when "plugins.rollback"           then plugins_write("plugins.rollback", params)
           when "plugins.uninstall"          then plugins_write("plugins.uninstall", params)
-          when "accounts.list"              then accounts_dispatch("accounts.list", params)
-          when "accounts.get"               then accounts_dispatch("accounts.get", params)
-          when "accounts.status"            then accounts_status(params)
           when "accounts.create"            then accounts_dispatch("accounts.create", params)
           when "accounts.update"            then accounts_dispatch("accounts.update", params)
           when "accounts.delete"            then accounts_dispatch("accounts.delete", params)
@@ -209,7 +192,6 @@ module Sebas
           when "models.add"                 then models_write("models.add", params)
           when "models.remove"              then models_write("models.remove", params)
           when "models.enable"              then models_write("models.enable", params)
-          when "bindings.list"              then bindings_list
           when "bindings.create"            then bindings_write("bindings.create", params)
           when "bindings.remove"            then bindings_write("bindings.remove", params)
           end
@@ -219,7 +201,7 @@ module Sebas
 
         # 运行期状态内省（契约 §4.1，M8.8-WP2 #847）：与 accounts 域共用
         # AccountsService；未装配（gateway 未启动）即 501，不用空对象冒充。
-        private def accounts_status(params : Hash(String, JSON::Any)) : Result
+        def accounts_status(params : Hash(String, JSON::Any)) : Result
           service = @accounts_service
           return Result.unavailable("accounts.status not wired") if service.nil?
           service.status(JSON::Any.new(params))
@@ -245,6 +227,29 @@ module Sebas
           end
         end
 
+        # ---- 只读直调通道（M10.1-WP3 #1022）：handler 经此执行，不经
+        # call_legacy 字符串分派；accounts 走注入的 AccountsService 具体方法。
+
+        def sessions_list(params : Hash(String, JSON::Any)) : Result
+          Sessions.list(@store, params)
+        end
+
+        def sessions_read(params : Hash(String, JSON::Any)) : Result
+          Sessions.read(@store, @data_dir, params)
+        end
+
+        def accounts_list(params : Hash(String, JSON::Any)) : Result
+          service = @accounts_service
+          return Result.unavailable("accounts commands not wired") if service.nil?
+          service.list
+        end
+
+        def accounts_get(params : Hash(String, JSON::Any)) : Result
+          service = @accounts_service
+          return Result.unavailable("accounts commands not wired") if service.nil?
+          service.get(JSON::Any.new(params))
+        end
+
         # ---- onboarding ----
 
         # Web 扫码接线（#867）：网关注入 OnboardingService 时按命令转接；
@@ -265,7 +270,7 @@ module Sebas
         # ---- tools ----
 
         # 只读视图（契约 §3.2）：未注入时 501，与其余组件同口径。
-        private def tools_list(params : Hash(String, JSON::Any)) : Result
+        def tools_list(params : Hash(String, JSON::Any)) : Result
           view = @tools_view
           return Result.unavailable("tools.list not wired") if view.nil?
           view.list(params)
@@ -274,13 +279,13 @@ module Sebas
         # ---- skills ----
 
         # 只读视图（契约 §3.3–§3.4）：未注入时 501；读取不写 usage、不过审批门。
-        private def skills_list(params : Hash(String, JSON::Any)) : Result
+        def skills_list(params : Hash(String, JSON::Any)) : Result
           view = @skills_view
           return Result.unavailable("skills.list not wired") if view.nil?
           view.list(params)
         end
 
-        private def skills_view_read(params : Hash(String, JSON::Any)) : Result
+        def skills_view_read(params : Hash(String, JSON::Any)) : Result
           view = @skills_view
           return Result.unavailable("skills.view not wired") if view.nil?
           view.view(params)
@@ -309,7 +314,7 @@ module Sebas
         # 绑定管理（M9.5 扩展）：list 只读 CURRENT bindings 段；create/remove
         # 走 bindings writer 同一 reload 先验后换通道（规则热换无需重启）；
         # 未注入实现时 501。
-        private def bindings_list : Result
+        def bindings_list : Result
           writer = @bindings_writer
           return Result.unavailable("bindings.list not wired") if writer.nil?
           writer.list
@@ -351,13 +356,13 @@ module Sebas
         end
 
         # 只读视图（契约 provider-admin.md §3）：未注入时 501；密钥只回状态。
-        private def providers_list(params : Hash(String, JSON::Any)) : Result
+        def providers_list(params : Hash(String, JSON::Any)) : Result
           view = @providers_view
           return Result.unavailable("providers.list not wired") if view.nil?
           view.list(params)
         end
 
-        private def providers_get(params : Hash(String, JSON::Any)) : Result
+        def providers_get(params : Hash(String, JSON::Any)) : Result
           view = @providers_view
           return Result.unavailable("providers.get not wired") if view.nil?
           view.get(params)
@@ -365,7 +370,7 @@ module Sebas
 
         # models.list / models.refresh（契约 models-admin.md §3）：未注入时 501；
         # 失败错误码由视图给出（404/401/502），不返回空清单。
-        private def models_list(params : Hash(String, JSON::Any)) : Result
+        def models_list(params : Hash(String, JSON::Any)) : Result
           view = @models_view
           return Result.unavailable("models.list not wired") if view.nil?
           view.list(params)
@@ -381,13 +386,13 @@ module Sebas
 
         # 只读视图（契约 plugins-admin.md §4）：未注入时 501；list/get 匿名只读
         # registry，validate 读本地目录（token 口径见 auth_required?）。
-        private def plugins_list(params : Hash(String, JSON::Any)) : Result
+        def plugins_list(params : Hash(String, JSON::Any)) : Result
           view = @plugins_view
           return Result.unavailable("plugins.list not wired") if view.nil?
           view.list(params)
         end
 
-        private def plugins_get(params : Hash(String, JSON::Any)) : Result
+        def plugins_get(params : Hash(String, JSON::Any)) : Result
           view = @plugins_view
           return Result.unavailable("plugins.get not wired") if view.nil?
           view.get(params)
@@ -496,7 +501,7 @@ module Sebas
           Result.invalid("recoveries.#{action}: invalid params (#{ex.message})")
         end
 
-        private def workflows_get(params : Hash(String, JSON::Any)) : Result
+        def workflows_get(params : Hash(String, JSON::Any)) : Result
           id = params["id"]?.try(&.as_s?)
           return Result.invalid("id is required") if id.nil?
           Workflows.get(@data_dir, id)
@@ -515,7 +520,7 @@ module Sebas
           writer.run(id, operator, params["event_id"]?.try(&.as_s?))
         end
 
-        private def workflows_list : Result
+        def workflows_list : Result
           agent_ids = ::Sebas::Platform::Config::CURRENT.get.agents.keys
           Workflows.list(@data_dir, agent_ids, @workflow_ids_getter.try(&.call))
         end
@@ -524,7 +529,7 @@ module Sebas
 
         # 只读无副作用，数据取自当前 Config.agents（配置真相源，不读 registry
         # 缓存——热更新后立即可见），按 id 字典序；未分类 category 输出 JSON null。
-        private def agents_list : Result
+        def agents_list : Result
           config = ::Sebas::Platform::Config::CURRENT.get
           ids = config.agents.keys
           ids.sort!
@@ -631,7 +636,7 @@ module Sebas
 
         # ---- approvals ----
 
-        private def approvals_pending : Result
+        def approvals_pending : Result
           center = @approvals_center
           return Result.unavailable("approvals.pending not available: approvals 组件未装配") unless center
 

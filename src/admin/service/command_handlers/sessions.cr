@@ -36,7 +36,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.sessions_list(params)
           end
         end
 
@@ -50,7 +50,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.sessions_read(params)
           end
         end
 

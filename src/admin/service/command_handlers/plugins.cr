@@ -59,7 +59,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.plugins_get(params)
           end
         end
 
@@ -87,7 +87,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.plugins_list(params)
           end
         end
 

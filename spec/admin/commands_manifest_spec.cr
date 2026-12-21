@@ -155,3 +155,44 @@ describe Sebas::Admin::Service::Commands do
     FileUtils.rm_rf(dir)
   end
 end
+
+describe Sebas::Admin::Service::Commands do
+  describe "只读域直调迁移（M10.1-WP3 #1022）" do
+    it "已迁只读命令不再走 call_legacy（分支删除 → call_legacy 返回 nil）" do
+      dir = Path[Dir.tempdir, "sebas-cmds-readonly-#{Random::Secure.hex(4)}"]
+      FileUtils.mkdir_p(dir)
+      store = Sebas::Platform::Store::Store.new(dir / "store.db")
+      commands = Sebas::Admin::Service::Commands.new(store, dir)
+      # 行为差异断言：call 正常（registry 直调），call_legacy 分支已删（nil）。
+      ["agents.list", "sessions.list", "approvals.pending", "workflows.list",
+       "tools.list", "skills.list", "providers.list", "models.list",
+       "plugins.list", "accounts.list", "accounts.get", "accounts.status",
+       "bindings.list"].each do |cmd|
+        Sebas::Admin::Service::Commands::COMMANDS.should contain(cmd)
+        # registry 直调路径仍在（未装配 501 或正常载荷）
+        via_registry = commands.call(cmd, {} of String => JSON::Any)
+        via_registry.should_not be_nil
+        # legacy 分支已删（读命令不再有字符串二次分派入口）
+        via_legacy = commands.call_legacy(cmd, {} of String => JSON::Any)
+        via_legacy.should be_nil
+      end
+      FileUtils.rm_rf(dir)
+    end
+
+    it "sessions.list 与 models.list 代表性双传输形状不漂移" do
+      dir = Path[Dir.tempdir, "sebas-cmds-readonly-shape-#{Random::Secure.hex(4)}"]
+      FileUtils.mkdir_p(dir)
+      store = Sebas::Platform::Store::Store.new(dir / "store.db")
+      commands = Sebas::Admin::Service::Commands.new(store, dir)
+      # sessions.list：匿名读（未装配上下文返回空列表形状，不 404/unknown）
+      sessions = commands.call("sessions.list", {} of String => JSON::Any)
+      sessions.should_not be_nil
+      sessions.try(&.status).should eq(200)
+      # models.list：POST 例外只读（未装配 provider service → 501，不退化）
+      models = commands.call("models.list", {} of String => JSON::Any)
+      models.should_not be_nil
+      [200, 501].should contain(models.try(&.status))
+      FileUtils.rm_rf(dir)
+    end
+  end
+end
