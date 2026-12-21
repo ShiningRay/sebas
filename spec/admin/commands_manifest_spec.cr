@@ -1,0 +1,156 @@
+# spec-external-ok: Admin 命令 67 条表征基线，全部零网络（M10.1-WP1 #1020；
+# admin-command-auto-registry.md §Acceptance）。
+#
+# 门面口径：一律经 Commands#call / known? / auth_required? 断言，不直调
+# writer/service——直调测不到 known/call 断链（#1010 实证的 bindings.* 与
+# onboarding.verify 两处漂移正因此漏网）。
+require "spec"
+require "file_utils"
+require "../../src/platform/store/store"
+require "../../src/sebas"
+require "../../src/admin/service/commands"
+require "../../src/admin/http/server"
+
+# method+path 基线（从 COMMAND_ROUTES 现状快照锁定；三条 POST 例外
+# models.list / models.refresh / plugins.validate 在列——契约禁止按读写
+# 语义推断方法）。
+MANIFEST = [
+  {"accounts.create", "POST", "accounts.create"},
+  {"accounts.delete", "POST", "accounts.delete"},
+  {"accounts.disable", "POST", "accounts.disable"},
+  {"accounts.enable", "POST", "accounts.enable"},
+  {"accounts.get", "GET", "accounts.get"},
+  {"accounts.list", "GET", "accounts.list"},
+  {"accounts.rotate-credential", "POST", "accounts.rotate-credential"},
+  {"accounts.status", "GET", "accounts.status"},
+  {"accounts.update", "POST", "accounts.update"},
+  {"agents.create", "POST", "agents.create"},
+  {"agents.list", "GET", "agents.list"},
+  {"agents.update", "POST", "agents.update"},
+  {"approvals.approve", "POST", "approvals.approve"},
+  {"approvals.deny", "POST", "approvals.deny"},
+  {"approvals.pending", "GET", "approvals.pending"},
+  {"bindings.create", "POST", "bindings.create"},
+  {"bindings.list", "GET", "bindings.list"},
+  {"bindings.remove", "POST", "bindings.remove"},
+  {"channels.probe", "GET", "channels.probe"},
+  {"fork", "POST", "fork"},
+  {"join", "POST", "join"},
+  {"llm.metrics.snapshot", "GET", "llm.metrics.snapshot"},
+  {"models.add", "POST", "models.add"},
+  {"models.enable", "POST", "models.enable"},
+  {"models.list", "POST", "models.list"},
+  {"models.refresh", "POST", "models.refresh"},
+  {"models.remove", "POST", "models.remove"},
+  {"onboarding.begin", "POST", "onboarding.begin"},
+  {"onboarding.cancel", "POST", "onboarding.cancel"},
+  {"onboarding.poll", "POST", "onboarding.poll"},
+  {"onboarding.verify", "POST", "onboarding.verify"},
+  {"plugins.activate", "POST", "plugins.activate"},
+  {"plugins.disable", "POST", "plugins.disable"},
+  {"plugins.enable", "POST", "plugins.enable"},
+  {"plugins.get", "GET", "plugins.get"},
+  {"plugins.install", "POST", "plugins.install"},
+  {"plugins.list", "GET", "plugins.list"},
+  {"plugins.rollback", "POST", "plugins.rollback"},
+  {"plugins.uninstall", "POST", "plugins.uninstall"},
+  {"plugins.validate", "POST", "plugins.validate"},
+  {"providers.create", "POST", "providers.create"},
+  {"providers.delete", "POST", "providers.delete"},
+  {"providers.get", "GET", "providers.get"},
+  {"providers.list", "GET", "providers.list"},
+  {"providers.rotate-key", "POST", "providers.rotate-key"},
+  {"providers.update", "POST", "providers.update"},
+  {"recoveries.cancel", "POST", "recoveries.cancel"},
+  {"recoveries.resume", "POST", "recoveries.resume"},
+  {"recoveries.retry", "POST", "recoveries.retry"},
+  {"recoveries.skip", "POST", "recoveries.skip"},
+  {"runs.cancel", "POST", "runs.cancel"},
+  {"runs.replay", "POST", "runs.replay"},
+  {"sessions.ensure", "POST", "sessions.ensure"},
+  {"sessions.list", "GET", "sessions.list"},
+  {"sessions.read", "GET", "sessions.read"},
+  {"skills.list", "GET", "skills.list"},
+  {"skills.view", "GET", "skills.view"},
+  {"tools.list", "GET", "tools.list"},
+  {"tui.input", "POST", "tui.input"},
+  {"tui.submissions.get", "GET", "tui.submissions.get"},
+  {"workflows.create", "POST", "workflows.create"},
+  {"workflows.delete", "POST", "workflows.delete"},
+  {"workflows.enable", "POST", "workflows.enable"},
+  {"workflows.get", "GET", "workflows.get"},
+  {"workflows.list", "GET", "workflows.list"},
+  {"workflows.run", "POST", "workflows.run"},
+  {"workflows.update", "POST", "workflows.update"},
+]
+
+describe Sebas::Admin::Service::Commands do
+  it "COMMANDS 恰 67 条且与路由表双向完备（M10.1-WP1 #1020）" do
+    commands = Sebas::Admin::Service::Commands::COMMANDS
+    commands.size.should eq(67)
+    commands.uniq.size.should eq(67)
+    route_names = Sebas::Admin::HTTP::Server::COMMAND_ROUTES.values
+    commands.each { |cmd| route_names.should contain(cmd) }
+    # 反向：路由表里的 Commands 管辖命令不多不少（特殊路由 system.health /
+    # SSE / webhook 不在 COMMAND_ROUTES 形状内，天然排除）。
+    route_names.each { |name| commands.should contain(name) }
+  end
+
+  it "known? 全集为真；auth_required? 仅 sessions.list 匿名（fail-closed）" do
+    Sebas::Admin::Service::Commands::COMMANDS.each do |cmd|
+      Sebas::Admin::Service::Commands.known?(cmd).should be_true
+      expected = cmd == "sessions.list" ? false : true
+      Sebas::Admin::Service::Commands.auth_required?(cmd).should eq(expected)
+    end
+    Sebas::Admin::Service::Commands.known?("nonexistent.command").should be_false
+    Sebas::Admin::Service::Commands.auth_required?("nonexistent.command").should be_true
+  end
+
+  it "method+path 基线：67 条逐一与快照一致（POST 例外三条在列）" do
+    routes = Sebas::Admin::HTTP::Server::COMMAND_ROUTES
+    MANIFEST.each do |cmd, method, _command|
+      route = routes.invert[cmd]?
+      route.should_not be_nil
+      route.try(&.[0]).should eq(method)
+      route.try(&.[1]).should eq("/api/v1/#{cmd}")
+    end
+    routes.invert["models.list"].try(&.[0]).should eq("POST")
+    routes.invert["models.refresh"].try(&.[0]).should eq("POST")
+    routes.invert["plugins.validate"].try(&.[0]).should eq("POST")
+  end
+
+  it "门面 call：未知命令 nil；未装配 bindings.list / onboarding.verify 返回 501（known/call 一致性修复证据）" do
+    dir = Path[Dir.tempdir, "sebas-cmds-manifest-#{Random::Secure.hex(4)}"]
+    FileUtils.mkdir_p(dir)
+    store = Sebas::Platform::Store::Store.new(dir / "store.db")
+    commands = Sebas::Admin::Service::Commands.new(store, dir)
+
+    commands.call("nonexistent.command", {} of String => JSON::Any).should be_nil
+    # 修复前：known?("bindings.list") == false 但 call 可达 501——known/call 断链。
+    # 修复后：known 为真且未装配仍 501（命令存在、依赖未装配不得退化 unknown）。
+    Sebas::Admin::Service::Commands.known?("bindings.list").should be_true
+    result = commands.call("bindings.list", {} of String => JSON::Any)
+    result.should_not be_nil
+    result.try(&.status).should eq(501)
+
+    Sebas::Admin::Service::Commands.known?("onboarding.verify").should be_true
+    # 修复前：dispatch 落 else 报 400 unknown onboarding command——verify 断链。
+    # 修复后：未装配 service 仍 501（而非 400 unknown）。
+    unwired = Sebas::Admin::Service::Commands.new(store, dir)
+    verify_result = unwired.call("onboarding.verify", {"attempt_id" => JSON::Any.new("a"), "code" => JSON::Any.new("1234")})
+    verify_result.should_not be_nil
+    verify_result.try(&.status).should eq(501)
+    FileUtils.rm_rf(dir)
+  end
+
+  it "门面 call 参数错误：形状校验走 invalid（不因传输分叉）" do
+    dir = Path[Dir.tempdir, "sebas-cmds-manifest-#{Random::Secure.hex(4)}"]
+    FileUtils.mkdir_p(dir)
+    store = Sebas::Platform::Store::Store.new(dir / "store.db")
+    commands = Sebas::Admin::Service::Commands.new(store, dir)
+    result = commands.call("channels.probe", {} of String => JSON::Any)
+    result.should_not be_nil
+    [400, 501].should contain(result.try(&.status))
+    FileUtils.rm_rf(dir)
+  end
+end
