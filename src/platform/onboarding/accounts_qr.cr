@@ -27,7 +27,7 @@ module Sebas
 
         USAGE = "accounts create --qr <channel>/<account_id> [--agent <agent_id>] [--non-interactive]"
 
-        SUPPORTED_CHANNELS = %w[lark wecom weixin qqbot telegram]
+        SUPPORTED_CHANNELS = %w[lark wecom weixin qqbot telegram dingtalk]
 
         # --agent 缺省与 setup 的 Answers 一致（同为 "main"）；绑定仍是落地事务
         # 的一部分（Landing 契约不变），只是不再强制显式给出。配置缺该 agent 时
@@ -143,6 +143,9 @@ module Sebas
           when "qqbot"
             # M10.2-WP8 #882（Q2=A）：QQ 无扫码创建——网页创建 + 绑定已有 Bot。
             stdout.puts "QQ 渠道机器人请在 QQ 开放平台（https://q.qq.com）网页创建，拿到 AppID/AppSecret 后在这里手工配置（credential_refs.app_id/app_secret）。"
+            nil
+          when "dingtalk"
+            stdout.puts "钉钉 managed 扫码创建需要 gateway 运行：请启动 gateway 后经 onboarding IPC 操作；未运行时先用手工凭据配置。"
             nil
           when "telegram"
             # M10.2-WP7 #881（Q12=A）：Managed Bots 扫码要求 gateway 运行

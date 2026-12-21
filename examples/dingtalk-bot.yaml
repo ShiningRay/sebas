@@ -1,0 +1,14 @@
+# 钉钉渠道示例（M10.3-WP1 #887 / M10.3-WP2 #888 / M10.3-WP5 #891）。
+#
+# 手工路径：在钉钉开放平台创建应用，拿 Client ID 与 Client Secret。
+# credential_refs 指针指向 vault（token 唯一家）；无接收模式字段（仅 Stream）。
+#
+# Stream 长连接路径（可选，需 gateway 运行）：gateway 自动 connections/open
+# 建连；落地后经 onboarding 命令生成配对码绑定单聊 allowlist 本人。
+channels:
+  dingtalk:
+    accounts:
+      - id: main
+        credential_refs:
+          client_id: keyring:dingtalk/main/client_id
+          client_secret: keyring:dingtalk/main/client_secret

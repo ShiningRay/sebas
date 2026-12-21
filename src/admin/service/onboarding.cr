@@ -33,7 +33,7 @@ module Sebas
   module Admin
     module Service
       class OnboardingService
-        SUPPORTED_CHANNELS = %w[lark wecom weixin qqbot telegram]
+        SUPPORTED_CHANNELS = %w[lark wecom weixin qqbot telegram dingtalk]
 
         # 与 setup / `accounts create --qr` 同口径（#866）。
         DEFAULT_AGENT_ID = "main"
