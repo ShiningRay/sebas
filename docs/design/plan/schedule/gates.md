@@ -162,6 +162,22 @@ M11.6-WP5 未过，不得打 v0.9.0 tag；证据并入 `m11-gate.md`。
 任一「对话会话被封口」「封口失败改变 run 终态、账本或回执」「无写入的 run 留下空段」「关闭开关后仍登记或封口」「workflow.agent 非 main 的 hook 会话压缩配置与 provider 指向不同 agent」复现判 No-Go。
 M11.7-WP5 未过，不得打 v0.9.0 tag；证据并入 `m11-gate.md`。
 
+**M12 开工闸与 v0.10.0 发版（2026-12-21 追加）**：#1016（WP1）→ #1017（WP2）→ #1018（WP3）。
+两条前置均为原生 blocked_by；M12 的 order 为 `[12, 0, n]`，排在 M11 之后，不提前开工。
+期级门禁采用 B.3 五项 + 标准四条 + docs-check + verify docs/anchors，证据归 `m12-gate.md`。
+硬约束：stdio 与 Streamable HTTP 均须生产实连并可经显式 allow 调用；Agent 与 workflow 均不得被 `"*"` 隐式放权；
+配置失败保留旧 generation，连接失败只降级本 server；撞名逐条隔离；秘密不回显；IPC/CLI/sebas-web 只读且不绕过共享服务。
+任一「MCP 默认可见」「未授权 workflow 发出远端请求」「首条撞名中断后续合法条目」「删除后新调用进入旧代」复现判 No-Go。
+M12-WP3 未过，不得打 v0.10.0 tag。
+
+**M12.2 开工闸与 v0.10.0 发版（2026-12-21 追加）**：#1026（WP1）→ #1027（WP2）→ #1028（WP3）→ #1029（WP4）→ #1030（WP5）。
+全部为原生 blocked_by；M12.2 的 order 为 `[12, 2, n]`，排在主期 `[12, 0, n]` 之后，不提前开工。
+硬约束：无 `security` 的 hook 行为零变化；hmac 缺签名/越窗/缺 secret 一律 401 且不进入 admission；
+hmac 必须带 Idempotency-Key（缺 400）；rotate 后旧 secret 立即失效；per-hook 限流不串扰。
+任一「hmac 不带 Bearer 仍被 401」「验签失败进入 admission」「缺 Idempotency-Key 仍受理」「rotate 后旧 secret 仍可验签」
+「per-hook 限流串扰」「无 security 的 hook 行为变化」复现判 No-Go。
+M12.2-WP5 未过，不得打 v0.10.0 tag；证据并入 `m12-gate.md` 的 M12.2 段。
+
 **M8.3 开工闸与发版前置（2026-12-02 追加）**：M8.3-WP1 无前置；WP2 等 WP1；WP3/WP4 等 WP2；WP5 等 WP4；WP6 等 WP2/WP3/WP4/WP5；WP7 等 WP6；WP8 等 WP2/WP6/WP7；WP9 等 WP3–WP8。#144 增加 M8.3-WP9 为原生阻塞。MCP Client/Server 互操作、OAuth 2.1、进程树回收、热更新与三平台验收未过，不得打 v0.6.0 tag；证据并入 `m8-gate.md`。
 
 **开工闸逐子期对照表**（每个子期的开工条件都指名到具体门禁与证据，不留「依此类推」）：
