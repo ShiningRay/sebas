@@ -7,6 +7,13 @@
 
 ### Added
 
+- **Agent 同僚发现与目标校验提案定稿并排入 M12.4（#1034）**：新增 `docs/design/proposals/agent-roster-discovery.md`
+  （accepted：`message_agent` 目标校验只认 `Config.agents`，`Messenger` 注入配置真值回调；只读工具 `agents.list` 与
+  system prompt 紧凑名册两者都做；字段只出 id/display_name/category/tags，按 id 排序；所有 agent 默认可见全部配置
+  agent 并受 `agent.tools.allow` 裁剪，front desk 仍只留 `session.read`）与
+  `docs/design/plan/wbs/m12-agent-roster-discovery.md`（五包 5–8 pd，期子卡 #1047、工作包 #1048–#1052；原生
+  `blocked_by` 为 #1048 → #1049 → #1050 → #1051 → #1052）；M12 扩为 18 包 / 30–49.5 pd，全程序总量
+  498.5–794.5 pd / 301 包 (#1061)
 - **email 入站正文规范化提案定稿并排入 M12.3（#1011）**：新增 `docs/design/proposals/email-inbound-normalization.md`
   （accepted：MIME 树/部件级 CTE/charset/RFC 2047 解码与正文渲染；原件 opt-in 留存 25 MiB/30 天/0700·0600；
   `message.raw` 仅当前会话只读、不进前台档；体积预检、保留期清理与丢弃可观测；Q1–Q9 取 Maintainer 指令

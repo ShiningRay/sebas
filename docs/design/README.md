@@ -28,10 +28,11 @@
 - `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
 - 顶层六篇：首迭代、覆盖矩阵、提案映射两分册（2026-12-20 自覆盖矩阵拆出，2026-12-21 续拆 M12）、外部依赖。
 
-## 提案 `proposals/`（52 篇）
+## 提案 `proposals/`（53 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
+| [agent-roster-discovery.md](proposals/agent-roster-discovery.md) | — | Agent 同僚发现与目标校验：配置真值目标校验、只读 `agents.list` 名册与 system prompt 紧凑名册（#1034 accepted，M12.4） |
 | [email-inbound-normalization.md](proposals/email-inbound-normalization.md) | — | email 入站正文规范化：MIME 解码、text/plain 优先与 HTML 提取文本、附件清单、原件 opt-in 留存、`message.raw` 当前会话只读取用（#1011 accepted，M12.3） |
 | [webhook-ingress-security.md](proposals/webhook-ingress-security.md) | — | webhook 公网暴露安全加固：per-hook 凭据与 vault、`trigger.security`、HMAC 验签与时间戳窗、per-hook 限流、告警与 `metrics.hooks`（#1003 accepted，M12.2） |
 | [mcp-client-wiring.md](proposals/mcp-client-wiring.md) | — | MCP 能力面接入收尾：`mcp.servers`、双 transport 生产装配、Agent/workflow default-deny、generation 热更新与 IPC/CLI/sebas-web 只读管理面（#1000 accepted，M12） |
