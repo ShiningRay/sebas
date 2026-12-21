@@ -306,7 +306,7 @@ class Sebas::Platform::Setup::Wizard
   private def add_channel_account(channel : String) : Symbol?
     if channel == "dingtalk"
       @ui.puts "  钉钉渠道接入手册："
-      @ui.puts "    - 手工路径：在钉钉开放平台创建应用，把 Client ID 与 Client Secret"
+      @ui.puts "    - 手工路径：在钉钉开放平台创建应用，获取应用凭据"
       @ui.puts "      以 credential_refs 指针绑定到 vault（下一步）。"
       @ui.puts "    - Stream 长连接路径（可选）：gateway 启动后自动 connections/open 建连；"
       @ui.puts "      落地后经 onboarding 命令生成配对码绑定单聊 allowlist 本人。"
