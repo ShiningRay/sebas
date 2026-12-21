@@ -210,7 +210,10 @@
   `invalid`，**不得落入破坏性 writer 默认分支**（`plugins_write` 原 else 默认
   uninstall、`recoveries_write` 原 else 默认 cancel 两处已改显式分支 + invalid，
   故障样例 spec 钉死 spy writer 零调用）；写回执、状态码、错误文案、事件与载荷
-  不变（除既定断链修复）。HTTP 方法：读 `GET`、写 `POST`；
+  不变（除既定断链修复）。**M10.1-WP5 #1024 旧权威清理**：删除
+  `Commands::ANONYMOUS_READ`（匿名口径由 `SessionsListHandler#anonymous?` 经
+  registry 承载，全仓无第二份认证权威）；commands.cr 收口至组合根 164 行，47 个
+  域执行体按读/写/流程拆三 module（含 `CommandParams` mixin）。HTTP 方法：读 `GET`、写 `POST`；
   例外三条恒为 `POST`：`models.list`、`models.refresh`、`plugins.validate`
   （不得按读写语义推断）。参数来自查询串或 JSON body，`after_cursor` 只在能解析
   为整数时转整数。

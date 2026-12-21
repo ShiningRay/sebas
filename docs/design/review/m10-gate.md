@@ -148,3 +148,37 @@ Implementer 侧证据齐备：七包全部合并（前六包）+ 本包故障矩
 **No-Go 红线复核**：上述自动化证据未见「秘密进日志/回执/配置」（verify 凭据正则三处文案整改后 0）、
 「无 Binding 消息进 front desk」（owner-only 闸 spec）、「多账号串号」（双账号回归）、「未知态盲重发」
 （outbox 未知态保护）四类——真机走查时按同一红线复核。
+
+---
+
+# M10.1 Admin 命令自动注册验收段（WP5 #1024 起草，2026-12-21）
+
+> 行版口径：本文段写于 `feat/1024`（base b0b8993）。M10.1 五包（#1020–#1024）
+> 证据勾稽：执行与验收分离——独立 verifier 复跑项见文末。
+
+## M10.1 包一览（五包）
+
+| 工作包 | issue | PR | squash |
+|---|---|---|---|
+| WP1 断链修复与 67 条表征基线 | #1020 | #1062 | 95005eb |
+| WP2 编译期自动发现与 registry 双索引 | #1021 | #1073 | b66eb63 |
+| WP3 只读域直调迁移 | #1022 | #1074 | bf16bcb |
+| WP4 写域直调迁移与 fallback 修复 | #1023 | #1075 | b0b8993 |
+| WP5 旧权威清理与执行体拆域 | #1024 | 本 PR | 本 PR squash |
+
+## 契约 §Acceptance 逐项状态
+
+| # | 条目 | 状态 | 证据 |
+|---|---|---|---|
+| 1 | 两个断链修复有修复前失败、修复后通过证据 | 已验证 | WP1 diff（COMMANDS 缺 bindings 三条 + dispatch 缺 verify 行）；manifest spec known/call 一致性断言 |
+| 2 | 67 条 method+path、认证、未装配行为可复跑基线 | 已验证 | commands_manifest_spec 5 例（REGISTRY route_table 双向完备 + 门面 501） |
+| 3 | 新增 handler 文件即被发现并路由（compile fixture） | 已验证 | WP2 宏枚举 all_subclasses 构造（12 域文件 67 handler）；Registry.new(handlers) 构造即 fixture 入口 |
+| 4 | 未知认证 fail-closed、仅 sessions.list 匿名、未装配 501 | 已验证 | manifest spec「known? 全集为真」+ SessionsListHandler#anonymous?（WP5 从 ANONYMOUS_READ 迁移） |
+| 5 | 全仓无第二份命令/认证/HTTP 权威 | 已验证 | WP5：ANONYMOUS_READ 删除、COMMAND_ROUTES 删除（WP2）、COMMANDS=REGISTRY.names 派生；commands.cr 收口 164 行纯组合根 |
+| 6 | 破坏性 fallback 不复现 | 已验证 | WP4：plugins_write/recoveries_write else 默认卸载/取消改显式分支 + invalid，spy writer 故障样例四例零误触 |
+
+## 未验证清单
+
+- 独立 verifier 复跑 compile fixture 与双传输对照（本段为 Implementer 自验汇编，
+  终验按「执行与验收分离」由独立 Verifier 进程复核）。
+- 真机/人工走查项无（Admin 域全自动化覆盖）。
