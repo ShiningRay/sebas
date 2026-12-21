@@ -1,4 +1,4 @@
-# development-plan D. 提案 §→WP 映射分册（D.1.2–D.1.31）
+# development-plan D. 提案 §→WP 映射分册（D.1.2–D.1.32）
 
 > 导航：[设计总览](../design.md) ｜ [文档索引](../README.md) ｜ [计划总览](../development-plan.md) ｜ 所属：[D 覆盖矩阵](coverage.md) ｜ 下一节：[E](risks.md)
 >
@@ -390,7 +390,16 @@
 | §7 工作包切片 / §8 裁决记录 | 期子卡 #992 与 M11.7-WP1–WP5（#993–#997） |
 | §9 风险与兼容性 / §10 未验证与来源 | M11.7-WP5（实测段）回写 |
 
-### D.1.30 MCP 能力面接入收尾提案 §→WP 映射（#1000，2026-12-21 accepted-design）
+### D.1.30 Admin 命令自动注册提案 §→WP 映射（#1010，2026-12-21 accepted-design）
+
+| [admin-command-auto-registry.md](../proposals/admin-command-auto-registry.md) 章节 | 实现承载 WP |
+|---|---|
+| Problem / Desired outcome / 调研与定稿边界 | M10.1 全包；WP5 复核非目标 |
+| Suggested approach：自动发现 / 类型化 handler / 域 adapter / 增量迁移 | M10.1-WP1–WP4 |
+| Acceptance criteria / Risks and open questions | M10.1-WP1–WP4 各自范围；WP5 独立核验与回写 |
+| 排期与容量裁决 | 期子卡 #1019 与 M10.1-WP1–WP5（#1020–#1024） |
+
+### D.1.31 MCP 能力面接入收尾提案 §→WP 映射（#1000，2026-12-21 accepted-design）
 
 | [mcp-client-wiring.md](../proposals/mcp-client-wiring.md) 章节 | 实现承载 WP |
 |---|---|
@@ -399,7 +408,7 @@
 | §5 Client Manager / §6 工具桥接与权限 / §7 generation 热更新 | M12-WP2（#1017），含 workflow 授权 |
 | §8–§13 管理面、失败矩阵、回写、验收、切片与风险 | M12-WP3（#1018）聚合管理面、独立验收与 m12-gate；WP1/WP2 随包回写；期子卡 #1015 聚合 #1016–#1018 |
 
-### D.1.31 webhook 公网暴露安全加固提案 §→WP 映射（#1003，2026-12-21 accepted-design）
+### D.1.32 webhook 公网暴露安全加固提案 §→WP 映射（#1003，2026-12-21 accepted-design）
 
 | [webhook-ingress-security.md](../proposals/webhook-ingress-security.md) 章节 | 实现承载 WP |
 |---|---|

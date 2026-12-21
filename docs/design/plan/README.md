@@ -19,6 +19,7 @@
 - [wbs/m6-runtime-benchmark.md](wbs/m6-runtime-benchmark.md) · [wbs/m6-fork-join-lifecycle.md](wbs/m6-fork-join-lifecycle.md)
 - [wbs/m7-projection.md](wbs/m7-projection.md) · [wbs/m8-channels.md](wbs/m8-channels.md) · [wbs/m9-web-console.md](wbs/m9-web-console.md)
 - [wbs/m10-unattended-recovery.md](wbs/m10-unattended-recovery.md) · M10 无人值守任务自动恢复（#827，7 包 16–24 pd）
+- [wbs/m10-admin-command-registry.md](wbs/m10-admin-command-registry.md) · M10.1 Admin 命令自动注册：编译期文件发现、类型化 handler、域 adapter 与 IPC / HTTP 单源（#1010，5 包 9–14.5 pd，高优先级 `[10,1,n]`）
 - [wbs/m10-channel-onboarding.md](wbs/m10-channel-onboarding.md) · M10.2 微信、QQ 与 Telegram 渠道接入（#871，9 包 25–38.5 pd）
 - [wbs/m10-dingtalk.md](wbs/m10-dingtalk.md) · M10.3 钉钉渠道：扫码创建机器人与 Stream Mode 运行时（#873，6 包 13–21 pd）
 - [wbs/m10-workflow-write-consistency.md](wbs/m10-workflow-write-consistency.md) · M10.4 workflow 写命令闭环：校验同源、写后对账与文件可管（#899，6 包 3.5–5 pd）
@@ -51,7 +52,7 @@
 | 节 | 文件 | 内容 |
 |---|---|---|
 | C | [first-iteration.md](first-iteration.md) | 首迭代执行计划（W1–W2）逐块任务与验证 |
-| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；各提案 §→WP 映射（D.1.2–D.1.31）在分册 |
+| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；各提案 §→WP 映射（D.1.2–D.1.32）在分册 |
 | E | [risks.md](risks.md) | 外部依赖 1–27 与前置冒烟 |
 
 ## 维护约定
