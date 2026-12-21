@@ -21,6 +21,8 @@ data/
 .local/
 .zcode/
 .tmp-cabinet/
+.tmp-crystal-cache/
+.tmp-*/
 
 # Environment overrides — never commit real credentials
 .env
