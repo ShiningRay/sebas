@@ -33,6 +33,7 @@
 - [wbs/m11-compaction-token-trigger.md](wbs/m11-compaction-token-trigger.md) · M11.6 compaction 触发补全：接近上下文上限的动态压缩——turn 边界按 token 阈值封口、首轮 usage 校准与 `compaction.token` 配置链（#951，5 包 7–11.5 pd）
 - [wbs/m11-compaction-run-terminal-seal.md](wbs/m11-compaction-run-terminal-seal.md) · M11.7 compaction 触发补全：无人值守 run 终态即封口——run 起始登记与 agent 口径、终态出口挂接、小段无摘要封口与 `compaction.seal_on_run_end` 关闭开关（#985，5 包 3.5–6.5 pd）
 - [wbs/m12-mcp-client-wiring.md](wbs/m12-mcp-client-wiring.md) · M12 MCP 能力面接入收尾：`mcp.servers`、双 transport 生产装配、default-deny 与 generation、IPC/CLI/sebas-web 只读管理面（#1000，3 包 8–14 pd）
+- [wbs/m12-webhook-ingress-security.md](wbs/m12-webhook-ingress-security.md) · M12.2 webhook 公网暴露安全加固：per-hook 凭据、HMAC 验签与防重放、per-hook 限流、告警与 `metrics.hooks`（#1003，5 包 8–12.5 pd）
 
 ## B 节：排期与门禁
 
@@ -51,8 +52,8 @@
 | 节 | 文件 | 内容 |
 |---|---|---|
 | C | [first-iteration.md](first-iteration.md) | 首迭代执行计划（W1–W2）逐块任务与验证 |
-| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；各提案 §→WP 映射（D.1.2–D.1.31）在分册 |
-| E | [risks.md](risks.md) | 外部依赖 1–26 与前置冒烟 |
+| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；各提案 §→WP 映射（D.1.2–D.1.32）在分册 |
+| E | [risks.md](risks.md) | 外部依赖 1–27 与前置冒烟 |
 
 ## 维护约定
 

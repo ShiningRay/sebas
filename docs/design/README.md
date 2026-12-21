@@ -28,10 +28,11 @@
 - `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
 - 顶层五篇：首迭代、覆盖矩阵、提案映射分册（`coverage-proposals.md`，2026-12-20 自覆盖矩阵拆出）、外部依赖。
 
-## 提案 `proposals/`（50 篇）
+## 提案 `proposals/`（51 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
+| [webhook-ingress-security.md](proposals/webhook-ingress-security.md) | — | webhook 公网暴露安全加固：per-hook 凭据与 vault、`trigger.security`、HMAC 验签与时间戳窗、per-hook 限流、告警与 `metrics.hooks`（#1003 accepted，M12.2） |
 | [mcp-client-wiring.md](proposals/mcp-client-wiring.md) | — | MCP 能力面接入收尾：`mcp.servers`、双 transport 生产装配、Agent/workflow default-deny、generation 热更新与 IPC/CLI/sebas-web 只读管理面（#1000 accepted，M12） |
 | [admin-command-auto-registry.md](proposals/admin-command-auto-registry.md) | — | Admin 命令自动注册：编译期文件发现、类型化 handler 与域 adapter、命令/认证/IPC/HTTP 单源、67 条表征与漂移回归（#1010 accepted，M10.1 高优先级） |
 | [compaction-run-terminal-seal.md](proposals/compaction-run-terminal-seal.md) | — | compaction 触发补全：无人值守 run 终态即封口——cron / webhook / event / account 的归属会话在 run 终态立即封口、run 起始登记与 hook 准入 agent 口径统一、低于 `min_tokens` 的段无摘要直接封口、workflow 级 `compaction.seal_on_run_end` 关闭开关（#985 accepted，M11.7） |

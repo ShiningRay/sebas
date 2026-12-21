@@ -60,6 +60,7 @@ Maintainer 指令「通过，排M12」；版本目标 v0.10.0、`order: 12`、`t
 | Q4=A | 撞名隐藏并记发现错误 | 跨 server 由命名空间隔离；与内置、插件或重复发现撞名时不覆盖、不改名，其他条目继续 |
 | Q5=C | 双 transport 同批 | stdio 与 Streamable HTTP 都在 WP2 交付并做全链验收，不分先后批次 |
 | Q6=A | 运维命令改名 | 新增 `mcp.bridge.tools.list`；现有 `mcp.tools.list` 原样保留 |
+| 补裁决 | slash 别名 + 完整绑定 | 配置保持 `mcp/<server>/<alias>`；alias 不要求等于 16 位 digest，WP2 仍校验 issuer/resource |
 
 以下是对既有契约的必要落实，不另开决策面：MCP default-deny 与既有 `allow=["*"]` 的组合语义；
 逐条注册失败隔离；静态 URL 校验与连接时 IP 护栏的分层；Web 经 admin HTTP 使用共享服务。
@@ -140,9 +141,10 @@ ASCII 字母、数字、`_`、`-`，最长 128 字节；通用 resource/prompt �
   防止把域名校验误当成 SSRF 防护。通过校验的地址必须与随后实际 dial 的地址一致，同时保留原
   hostname 的 Host / TLS SNI；仅预先解析一次不能宣称防住 DNS rebinding。IPv6 按地址范围判定，
   不以 `fe80` 字符串前缀代替 `fe80::/10`。配置加载本身不访问网络。
-- `auth.token_ref` 沿用 #456 的 `mcp/<server_id>/<alias>` 稳定 vault 别名；第三段是名称而非
+- `auth.token_ref` 沿用 #456 §6 的 `mcp/<server_id>/<alias>` 稳定 vault 别名；第三段是名称而非
   `TokenRef.build` 的 16 位 digest。alias 只接受 `Bridge::Naming` 的标识符，WP1 校验形状、server
-  段与配置 key 一致，不把该字符串交给 `TokenRef.parse`。
+  段与配置 key 一致，不把该字符串交给 `TokenRef.parse`。本条按 Maintainer 2026-12-21 补裁决修正
+  #456 §10.1 的 `<digest>` 实现注：配置第三段是稳定 alias，内部派生 digest 不要求与之相等。
 - WP2 从 metadata 得到 issuer/resource 后，以同一 server/alias 显式构造带完整 issuer/resource 的
   bound ref（或等价对象），再交 TokenStore / Manager；不要求 alias 等于派生 digest。TokenStore 仍须
   校验 bundle 的 issuer/resource，`McpTokenStore` 以 server/alias 命中同一 slash vault 路径。
