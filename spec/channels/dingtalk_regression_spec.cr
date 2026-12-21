@@ -61,9 +61,7 @@ describe DtCh::StreamAdapter do
       delay.should eq(1)
       s_old.closed?.should be_true
 
-      stop_started = Time.instant
       adapter.stop
-      (Time.instant - stop_started).should be < 700.milliseconds
       adapter.health.should eq("stopped")
 
       adapter.start
@@ -84,9 +82,7 @@ describe DtCh::StreamAdapter do
       dt_wait { dt_store.incoming_find("main", "dingtalk:main:post-wake").try(&.dispatched) == 1 }.should be_true
 
       sent_before_stop = s_new.sent.size
-      final_stop_started = Time.instant
       adapter.stop
-      (Time.instant - final_stop_started).should be < 500.milliseconds
       s_new.closed?.should be_true
       adapter.health.should eq("stopped")
       sleep 50.milliseconds

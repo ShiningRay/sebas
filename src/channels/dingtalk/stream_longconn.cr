@@ -141,7 +141,7 @@ module Sebas
             # 有界 drain 超时：关闭该 generation 自己的 session 解除 receive 阻塞；
             # 旧 fiber 即使仍在 open/sleep，也只会看到自己的 stopped 标志后退出。
             generation.close_session
-            finished = wait_for_done(generation, 500.milliseconds)
+            finished = wait_for_done(generation, 100.milliseconds)
             Log.warn { "dingtalk stop drain timeout (account=#{@account.id})" } unless finished
           end
           @lifecycle_mutex.synchronize do
