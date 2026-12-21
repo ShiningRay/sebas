@@ -28,10 +28,11 @@
 - `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
 - 顶层六篇：首迭代、覆盖矩阵、提案映射两分册（2026-12-20 自覆盖矩阵拆出，2026-12-21 续拆 M12）、外部依赖。
 
-## 提案 `proposals/`（52 篇）
+## 提案 `proposals/`（53 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
+| [agent-roster-discovery.md](proposals/agent-roster-discovery.md) | — | Agent 同僚发现与目标校验：配置真值目标校验、只读 `agents.list` 名册与 system prompt 紧凑名册（#1034 accepted，M12.4） |
 | [email-inbound-normalization.md](proposals/email-inbound-normalization.md) | — | email 入站正文规范化：MIME 解码、text/plain 优先与 HTML 提取文本、附件清单、原件 opt-in 留存、`message.raw` 当前会话只读取用（#1011 accepted，M12.3） |
 | [webhook-ingress-security.md](proposals/webhook-ingress-security.md) | — | webhook 公网暴露安全加固：per-hook 凭据与 vault、`trigger.security`、HMAC 验签与时间戳窗、per-hook 限流、告警与 `metrics.hooks`（#1003 accepted，M12.2） |
 | [mcp-client-wiring.md](proposals/mcp-client-wiring.md) | — | MCP 能力面接入收尾：`mcp.servers`、双 transport 生产装配、Agent/workflow default-deny、generation 热更新与 IPC/CLI/sebas-web 只读管理面（#1000 accepted，M12） |
@@ -61,7 +62,7 @@
 | [calendar-adapter-contract.md](proposals/calendar-adapter-contract.md) | — | 外部日历与 TODO 适配器契约、六类同步元数据、三值能力矩阵与隐私/失败语义（M6.0-WP1，#78） |
 | [runtime-benchmark.md](proposals/runtime-benchmark.md) | — | 运行性能基线：调度、持久化、恢复、容量与 fork/join（#349 accepted，M6.6） |
 | [fork-join-lifecycle.md](proposals/fork-join-lifecycle.md) | — | Fork/Join 分身生命周期：Join 即归档 + 归档/休眠/分身会话只读界面（#403 accepted，M6.7） |
-| [sebas-cli-agent-facing.md](proposals/sebas-cli-agent-facing.md) | 288 | CLI 双模命令面：IPC 客户端、isatty 输出、退出码契约与 SKILL.md（#419 accepted，M7） |
+| [sebas-cli-agent-facing.md](proposals/sebas-cli-agent-facing.md) | 302 | CLI 双模命令面：IPC 客户端、isatty 输出、退出码契约与 SKILL.md（#419 accepted，2026-12-21 改排 M12.5） |
 | [skill-sedimentation.md](proposals/skill-sedimentation.md) | 200 | Skill 沉淀闭环：生产接线、技能工具面、后台 review、渐进式披露与 curator 治理（#441 accepted，M7.4） |
 | [lesson-experience-archive.md](proposals/lesson-experience-archive.md) | — | Lesson 经验档案、反例与规则固化（#366 accepted，M5.5） |
 | [ai-code-review-principles.md](proposals/ai-code-review-principles.md) | 124 | AI code review：建议、确定性验证与人工裁决分离（#317 accepted，#319 实施中） |
