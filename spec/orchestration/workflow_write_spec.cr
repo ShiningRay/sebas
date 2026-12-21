@@ -316,3 +316,72 @@ describe "workflow 写前查重与写后对账（M10.4-WP2 #905）" do
     env[:reloader].registered?("dis-create").should be_false
   end
 end
+
+# M10.4-WP3 #906：删除前置与按 id 定位（契约 workflow-write-consistency.md §4.3/§4.4）。
+describe "workflow 删除前置与 file_for 定位（M10.4-WP3 #906）" do
+  it "create enabled:false 回 201，随后 delete 回 200（禁用文件删得掉，F4）" do
+    env = wf_write_env
+    env[:writer].create(wf_yaml("dis-del", enabled: false)).status.should eq(201)
+    env[:reloader].registered?("dis-del").should be_false
+    result = env[:writer].delete("dis-del")
+    result.status.should eq(200)
+    File.exists?(env[:workflows] / "dis-del.yaml").should be_false
+  end
+
+  it "disable 后 delete 回 200，ledger was_loaded=false；已装载删除 was_loaded=true" do
+    env = wf_write_env
+    writer = ::Sebas::Admin::Service::WorkflowWriter.new(
+      env[:store], env[:workflows], -> { env[:reloader].reload },
+      ->(id : String) { env[:reloader].registered?(id) }, -> { ["main"] },
+      ->(key : String, event : String, payload : String) { env[:store].ledger_append(key, event, payload); nil })
+    writer.create(wf_yaml("wl-wf")).status.should eq(201)
+    writer.delete("wl-wf").status.should eq(200)
+    writer.create(wf_yaml("wl-wf2")).status.should eq(201)
+    writer.enable("wl-wf2", false).status.should eq(200)
+    writer.delete("wl-wf2").status.should eq(200)
+    payload_deleted = env[:store].ledger_replay("workflow:wl-wf").map(&.kind)
+    payload_deleted.should contain("workflow.deleted")
+    row = env[:store].ledger_replay("workflow:wl-wf2").reverse_each.find { |e| e.kind == "workflow.deleted" }
+    raise "no deleted event for wl-wf2" unless row
+    JSON.parse(row.payload)["was_loaded"].as_bool.should be_false
+    row_first = env[:store].ledger_replay("workflow:wl-wf").reverse_each.find { |e| e.kind == "workflow.deleted" }
+    raise "no deleted event for wl-wf" unless row_first
+    JSON.parse(row_first.payload)["was_loaded"].as_bool.should be_true
+  end
+
+  it "手写异名文件（zz-hand.yaml，id handmade）：enable/update/delete 均 200 且作用于该文件" do
+    env = wf_write_env
+    File.write(env[:workflows] / "zz-hand.yaml", wf_yaml("handmade", enabled: false))
+    result = env[:writer].enable("handmade", true)
+    result.status.should eq(200)
+    (result.payload || raise("no payload"))["workflow"]["file"].as_s.should eq("zz-hand.yaml")
+    env[:reloader].registered?("handmade").should be_true
+    raw = File.read(env[:workflows] / "zz-hand.yaml")
+    raw.should contain("enabled: true")
+
+    updated = env[:writer].update("handmade", wf_yaml("handmade").sub("description: spec", "description: handmade-v2"), nil)
+    updated.status.should eq(200)
+    File.read(env[:workflows] / "zz-hand.yaml").should contain("handmade-v2")
+    File.exists?(env[:workflows] / "handmade.yaml").should be_false
+
+    deleted = env[:writer].delete("handmade")
+    deleted.status.should eq(200)
+    File.exists?(env[:workflows] / "zz-hand.yaml").should be_false
+    env[:reloader].registered?("handmade").should be_false
+  end
+
+  it "删除不存在的 id 回 404（file_for 无命中回退 <id>.yaml 也不存在）" do
+    env = wf_write_env
+    env[:writer].delete("no-such").status.should eq(404)
+  end
+
+  it "异名文件有在途 run 时删除回 409 带 run_ids，文件保留" do
+    env = wf_write_env
+    File.write(env[:workflows] / "zz-run.yaml", wf_yaml("run-hand"))
+    env[:store].create_task("run:run-hand:evt-1", "run")
+    result = env[:writer].delete("run-hand")
+    result.status.should eq(409)
+    (result.payload || raise("no payload"))["run_ids"].as_a.map(&.as_s).should contain("run:run-hand:evt-1")
+    File.exists?(env[:workflows] / "zz-run.yaml").should be_true
+  end
+end
