@@ -1,0 +1,148 @@
+# development-plan M12.2 · webhook 公网暴露安全加固：per-hook 凭据、HMAC 验签与限流（8–12.5 pd）
+
+> 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md)
+> ｜ [M12 MCP 能力面接入收尾](m12-mcp-client-wiring.md)
+> 契约：[webhook-ingress-security.md](../../proposals/webhook-ingress-security.md)；
+> Proposal [#1003](https://github.com/ShiningRay/sebas/issues/1003) 已 accepted-design 并排入 M12。
+> 期子卡 #1025。
+
+## 1. 范围与裁决
+
+M12.2 把 `/hooks/<name>` 的 webhook 入站从「只认全局管理 token」补成可经 TLS 反代暴露公网的安全入口：
+per-hook 凭据存 vault、HMAC 验签与时间窗、hmac 模式去全局 Bearer 并强制 Idempotency-Key、per-hook 限流、
+启动告警与 `metrics.hooks` 可观测。Maintainer 2026-12-21 指令「通过 #1003 排 M12」；研判 Q1–Q7 取其勾选项 A。
+
+- Q1=A：缺省 none；bind 非回环且存在 mode=none 的 hook 时启动告警（契约 §4.6）。
+- Q2=A：即时失效 + `rotate` 命令，不做双 secret 宽限窗（契约 §4.2、§4.7）。
+- Q3=A：`X-Sebas-Signature` + `X-Sebas-Timestamp`，容差 300s 可配置（契约 §4.4）。
+- Q4=A：仅 per-hook token bucket 限流，默认有界（契约 §4.5）。
+- Q5=A：hmac 模式必须带 Idempotency-Key，缺则 400（契约 §4.4）。
+- Q6=A：v1 只做 hmac，per-hook bearer 另案（契约 §3）。
+- Q7=A：hmac 模式不要求全局管理 token，签名验过即可（契约 §4.3）。
+
+Scribe 按研判落定的落地细化（非新增裁决）：`trigger.security` 键名与缺省值；`security` 存在才启用限流；
+签名串 `timestamp + "." + raw body` 与 `sha256=<hex>` 头值；审计沿用 `audit:` 日志 + 进程内计数；
+`metrics.hooks` 命令形状；每请求读 vault 当前 secret；请求内顺序与 401/400/413/429 闭集（契约 §4、§8）。
+
+非目标：per-source-IP 限流与 `X-Forwarded-For` 信任链；per-hook bearer；OAuth / mTLS / IP allowlist；
+双 secret 宽限窗；新的持久化表、run ledger 事件、Web 面板；改既有 event_id 派生或去重语义（契约 §3）。
+
+边界：
+
+- 无 `security` 的 hook 行为零变化：Bearer、1 MiB、随机 event_id 缺省、容量 429、duplicate 去重全部照旧；
+  不给存量 hook 新增限流（契约 §4.8）。
+- `security: { mode: none }` 只启用 per-hook 限流并保留 Bearer，不是 hmac；不是所有 none 都限流，只有
+  `security` 段存在才建桶。
+- 现有 M12 主期三包（#1016–#1018，MCP 能力面）名称、契约与卡不动；M12 标题不改。
+- M12.2 五包 Automation order 取 `[12, 2, n]`，排在主期 `[12, 0, n]` 之后；不改变当前 active 主线。
+
+## 2. 前置与外部依赖
+
+| 前置 | 就绪时点 | 说明 |
+|---|---|---|
+| M12 主期（#1000，三包 8–14 pd） | M12.2 开工前 | 排期顺序，不建跨期 blocked_by；M12 清零后 v0.10.0 统一发版 |
+| 无代码级前置 | — | 不依赖 #466 OAuth、#697 管理面等既有提案；所需 HTTP/DSL/vault/命令面基座均已在 main |
+| 外部依赖 | 无 | 验收用本地隔离实例、脚本化 HTTP、可控时钟与固定 secret；不连真实外部服务 |
+
+## 3. 工作包
+
+### M12.2-WP1 per-hook secret 与 `trigger.security` 配置：vault 凭据、CLI 与装载校验（2–3 pd，1026）
+
+- 目标：`security` 有唯一解析与校验入口；per-hook secret 只存 vault，可由 CLI 管理且不回显。
+- 范围：`DSL::Trigger` 可选 `security`（`mode` / `timestamp_tolerance_seconds` / `rate_limit.rps|burst`）与
+  `parse_trigger` 解析、`Validator.validate` 纯函数校验；非法值/未知键/非 webhook 拒绝并定位
+  `workflow.<id>.trigger.security.<field>`；写命令与热重载同路径。vault 约定 `hooks/<name>/secret`；
+  CLI `sebas hooks secret set|delete|rotate <name>` 走 stdin：set 新建（已存在拒绝）、delete 幂等、rotate
+  要求已存在并即时覆盖、空值拒绝、不回显。缺 secret 不阻止装载（运行期 fail-closed 归 WP2）。
+- 交付物：DSL 解析与校验、vault 存取助手、CLI 三子命令、spec。
+- 依赖：无本期前置。
+- 验收：契约 §6 E2、E3、E14（配置/装载段）；对照组无 `security` 的 workflow 解析结果不变。
+
+### M12.2-WP2 HMAC 验签与防重放：签名/时间戳校验、hmac 去 Bearer 与 Idempotency-Key 强制（2.5–4 pd，1027）
+
+- 目标：`mode: hmac` fail-closed 验签；不要求全局 Bearer；强制 Idempotency-Key；时间窗 300s 可配。
+- 范围：`/hooks/<name>` 按当前策略分流（mode none/未知 hook 保留 Bearer 闸，hmac 不查 Bearer）；验签
+  `X-Sebas-Signature: sha256=<hex>`、`X-Sebas-Timestamp` 十进制 Unix 秒，签名串 `timestamp + "." + raw body`，
+  `Crypto::Subtle.constant_time_compare`；头缺失/格式错/签名不符/越窗/secret 不可用 → 401（统一 error）；
+  1 MiB 限读后、admission 前验签；hmac 缺/空 Idempotency-Key → 400；同 key 重放沿用 duplicate；
+  每次验签 `reload!`+`get` 读 vault 当前 secret（串行化）；rotate 后下一请求旧 401/新 202；每请求一份策略快照。
+- 交付物：hook 鉴权策略查询、HMAC 验签与时间窗、Idempotency-Key 强制、vault 当前值读取、spec。
+- 依赖：M12.2-WP1。
+- 验收：契约 §6 E4–E9、E14（模式/轮换热生效段）、E15；对照组 Bearer/未知 hook/413/429/duplicate 不变。
+
+### M12.2-WP3 限流、暴露告警与观测：per-hook token bucket、`metrics.hooks` 与审计（1.5–2.5 pd，1028）
+
+- 目标：per-hook 限流有界（429）；非回环 + effective mode=none 告警；`metrics.hooks` 与审计可观测。
+- 范围：per-hook token bucket（`burst` 容量、`rps` 回填，非阻塞），鉴权（和 hmac 幂等检查）通过后、
+  admission 前判定；security 存在才启用，默认 5 rps/10 burst；鉴权失败不扣令牌；超限 429
+  `{"error":"rate limited","retryable":true}`；按 hook 隔离；重载重建桶。非回环 bind（127.0.0.0/8、::1、
+  localhost 之外）且存在 effective mode=none 的已装载 webhook → 启动与重载各 `Log.warn` 一条，不阻断。
+  新增 `metrics.hooks` 只读命令（IPC + HTTP `/api/v1/metrics.hooks`，管理面 token 闸，`Commands` /
+  IPC 协议 / HTTP 路由同登记），按 hook 返回 mode、rate_limit、八个计数器；进程内、重启清零、查询无副作用。
+  拒绝路径写 `audit:` warn（hook/reason/status，不写 body、签名、时间戳原值、secret、Authorization），
+  不新建表、不写 run ledger。
+- 交付物：限流器、告警判定、`metrics.hooks` 命令、审计日志、spec。
+- 依赖：M12.2-WP2。
+- 验收：契约 §6 E10–E13；对照组 `metrics.scheduling`、无 security 的 hook 与既有日志路径不变。
+
+### M12.2-WP4 契约与文档回写：spec 07/09/10、示例与 CHANGELOG（0.5–1 pd，1029）
+
+- 目标：webhook 入站安全落进 spec，示例可装载，实现偏差回写契约。
+- 范围：`spec/07-orchestration.md` §7.6 字段表与 hmac 示例；`spec/09-admin-protocol.md` §9 `metrics.hooks`
+  命令/路由/认证；`spec/10-security.md` §10（vault、HMAC、时间窗、限流、审计、none 兼容、告警）；
+  `spec/11-hot-reload.md` 若涉及；`examples/`；CHANGELOG；`docs/design/README.md`；契约 §5 清单逐项销账。
+- 交付物：spec 回写、示例、CHANGELOG。
+- 依赖：M12.2-WP3。
+- 验收：契约 §6 E16；`check_docs` FAIL=0；verify docs 与 anchors 通过。
+
+### M12.2-WP5 独立验收：E1–E16 验收、故障注入与 M12 门禁增补（1.5–2 pd，1030）
+
+- 目标：对 M12.2 全链做独立验收，证据并入 `m12-gate.md`，未实测项如实标注。
+- 范围：隔离实例按契约 §6 复跑 E1–E16；故障注入（vault 不可读、secret 缺失/轮换竞态、时间戳边界、
+  重载与请求并发、桶满恢复、超限体/容量满）；对照组（无 security 的 hook、mode none Bearer、未知 hook、
+  1 MiB 413、容量 429、duplicate、`metrics.scheduling`、workflow 写命令与 DSL 解析）；标准四条 +
+  `check_docs` FAIL=0 + verify docs/anchors + 三平台 CI；`m12-gate.md` M12.2 段与未验证项清单。
+- 交付物：验收记录、`m12-gate.md` M12.2 段、未验证项清单、发布检查清单。
+- 依赖：M12.2-WP4。
+- 验收：契约 §6 每条有证据或标注未验证；任一「hmac 不带 Bearer 仍被 401」「验签失败进入 admission」
+  「缺 Idempotency-Key 仍受理」「rotate 后旧 secret 仍可验签」「per-hook 限流串扰」「无 security 的 hook 行为变化」
+  复现判 No-Go。
+
+## 4. DAG 与开工三闸
+
+```text
+#1026（WP1）→ #1027（WP2）→ #1028（WP3）→ #1029（WP4）→ #1030（WP5，v0.10.0 发版）
+无跨期边
+```
+
+- 所有边使用 GitHub 原生 `blocked_by`；正文依赖节只作人读核对，Automation 不写 depends_on。
+- 五包均挂期子卡 #1025，期子卡挂 Proposal #1003；父卡只聚合，不能替代依赖边。
+- 无跨期前置；`security` 与 `Admin::HTTP::Server` 的改动不影响 M12 主期 MCP 的契约（§9）。主线
+  M12 主期三包先行，M12.2 随后；挂 milestone 不代表可提前开工，仍由 active milestone 与开工三闸决定。
+- 各包同改 `src/orchestration/dsl/`、`src/platform/cli/` 或 `src/admin/http/`：按 order 串行，不并行改同一批文件。
+- 对 M12 主期 WBS 的接口：本子期只最终消费 `/hooks/` 分支和 DSL 装载；若主期调整 `Admin::HTTP::Server` 的
+  装配方式，WP2 以主期落地后的签名/钩子为准，不要求主期改契约。
+
+## 5. 期级门禁与发版
+
+- 五包验收逐项进入 `m12-gate.md` 的 M12.2 段，契约 §6 每项须映射到具体证据。
+- 标准四条：`make format-check` + `make spec` + `make lint` + `make release`；
+  另跑 `ruby tools/check_docs.rb` FAIL=0 与 verify docs/anchors；三平台 CI。
+- 任一「hmac 不带 Bearer 仍被 401」「验签失败进入 admission」「缺 Idempotency-Key 仍受理」
+  「rotate 后旧 secret 仍可验签」「per-hook 限流串扰」「无 security 的 hook 行为变化」复现判 No-Go。
+- v0.10.0 使用 manual minor；M12 清零（含 M12.2 五包）后发布并完成三平台资产、sha256 与裸 ubuntu:24.04 容器冒烟。
+- 发布说明注明行为面：无 security 的 hook 零变化；hmac 模式不再需要全局管理 token；security 段启用限流；
+  secret 管理方式（CLI）与未实测项。
+
+## 6. 风险
+
+- **限流默认值**：5 rps / 10 burst 是落地值，不是流量测量；按 hook 配置。没 security 段就没有限流，不要误以为
+  所有 webhook 都有桶（契约 §4.5）。
+- **每请求读 vault**：`reload!`+get 代价与并发锁粒度需实测；rotate 与在途请求的线性化点是 secret 读取，
+  不撤回已开始的请求。
+- **HMAC 的原始字节口径**：HTTP 层不得重排/转码 body；实现与调用方要按同一 `timestamp + "." + raw body` 计算。
+- **时钟漂移与公网反代**：时间窗合法请求可能因漂移被拒；代理不可信头不用于任何判断。
+- **告警不是阻断**：非回环 + mode=none 仍可启动，只 warn；运维需要真改配置。
+- **无 per-IP 防线**：Q4=A 只做 per-hook，公网入口需其他防护；本子期不加。
+- 收尾包同改 `docs/design/spec/`、`docs/design/plan/` 与 CHANGELOG，按 order 串行；在途卡占用这些 scope 时
+  `claim` 报重叠，属并行限制而非元数据错误。

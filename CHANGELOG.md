@@ -7,6 +7,12 @@
 
 ### Added
 
+- **webhook 公网暴露安全加固提案定稿并排入 M12.2（#1003）**：新增 `docs/design/proposals/webhook-ingress-security.md`
+  （accepted：`trigger.security` 的 `mode: none|hmac`、每 hook 的 vault 凭据与 `sebas hooks secret set|delete|rotate`、
+  `X-Sebas-Signature` / `X-Sebas-Timestamp` HMAC 验签与时间窗、hmac 模式去全局 Bearer 并强制 Idempotency-Key、
+  per-hook token bucket 限流、非回环 mode=none 告警、`metrics.hooks` 与 audit；研判 Q1–Q7 取 Maintainer 勾选项）与
+  `docs/design/plan/wbs/m12-webhook-ingress-security.md`（五包 8–12.5 pd，期子卡 #1025、工作包 #1026–#1030）；
+  M12 扩为 8 包 / 16–26.5 pd（含主期 #1000 三包 8–14 pd）
 - **QQ 渠道：配置模型与 WebSocket Gateway 手工凭据路径（M10.2-WP5 #879）**：`qqbot` 进 `CHANNEL_TYPES`——`QqbotAccount`（`app_id` 非秘密身份同渠道唯一、`api_base_url` 只接受 `QQBOT_ALLOWED_API_HOSTS` 内固定 HTTPS 主机（api.bot.qq.com / bots.qq.com）、`app_secret` 走 credential_refs 由 Loader 强制）；`GatewayAdapter` 受监督 fiber：token（getAppAccessToken，主机白名单校验先行、secret 不外发未验证域名）→ GET /gateway（返回 WSS 主机只接受官方 sgroup 域）→ WSS Identify（intents 首版只开 GROUP_AND_C2C），session_id + last_seq 按「先落库再确认/发布」持久化（qqbot_sessions），重连续传 last_seq；close code 分流常量——4004/4010/4013/4014/4914/4915 显式失败、4008/4009 退避；事件入库（qqbot_events，`event_id = qqbot:<account>:<packet.id>`，缺 ID 按事件类型/author/target/message id/timestamp/规范化 payload 派生哈希）→发布 Bus→确认置 1；`peer` 编码 `c2c:<openid>` / `group:<group_openid>` 前缀隔离防同值串聊；uint64 字符串保真；出站 C2C `/v2/users/{openid}/messages`、群聊 `/v2/groups/{group_openid}/messages`，msg_type=0 纯文本 + msg_seq、4000 字符分片，无回复上下文不带 msg_id（上下文回放留 WP6）；探测（§6.4）token + gateway + Identify READY 三关，失败回执「已保存、连接未验证」；gateway_messengers 生产装配登记 qqbot（credentials_complete 才装配），Landing / OnboardingService / CLI 向导渠道集合同步；WSS 帧回放口抽象化（spec 替身零网络），真实 WSS 网络连接与 C2C/群 @ 真机往返留 M10.2-WP9 (#879)
 - **微信运行时：长轮询、回复上下文、出站与恢复（M10.2-WP4 #878）**：`WeixinRuntimeAdapter` 受监督 fiber 长轮询 `getupdates`（35s 超时，空响应是心跳）；单轮写入顺序——同一 SQLite 事务保存原始消息、新游标与 `dispatched=false`，提交后发布 Bus，消费者确认后置 1（落库前崩溃/落库后未发布/发布后未确认三类崩溃注入均可恢复且不重复处理）；只处理 message_type=1 有效用户消息（跳过 Bot 自发、未完成 item、group_id 记 unsupported）；`event_id = weixin:<account>:<message_id>`，缺 ID 按派生哈希仍无则隔离区；uint64 字符串保真解析；`context_token` 经 vault 按 event 加密持久化（24h LRU）；`send_with_context` 三一致门（peer/账号不一致→ context_missing 不静默发）；出站 4000 字符分片 + per-chunk outbox（UNIQUE 幂等，未知态不盲重发）；启动顺序恢复→notifystart→补投→getupdates（notifystart 成功前出站闸关闭）；停止顺序 abort→drain→notifystop；ret=-14 冷却 degraded、结束不自愈提示重扫；保留策略 7d/24h/7d，删账号立即清理；媒体回「暂不支持」（真机往返留 WP9） (#878)
   
