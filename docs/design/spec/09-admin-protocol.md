@@ -271,6 +271,15 @@
   `update`/`delete`/`enable` 的「文件存在」判断与读写路径都走 `file_for`（手写异名
   文件管得到，修 F8）；`create` 仍写 `<id>.yaml`；回执 `file` 字段照实返回实际文件名。
   ledger `workflow.deleted` 载荷增加 `was_loaded : Bool` 供审计区分。
+- `workflows.list` directory 四段语义（M10.4-WP4 #907，workflow-write-consistency.md §4.5，
+  修 F6/F2 可见性）：`directory.loaded` 收敛为引擎已注册且目录条目 `Loaded`（与
+  `workflows[]` id 集合一致，不再「扫描即 loaded」）；新增 `directory.pending[]`
+  （条目 `Loaded` 但引擎未注册，元素 `{file, id, revision}`——「手写文件为什么没
+  生效」）与 `directory.retained[]`（引擎已注册但条目非 `Loaded` 或文件已不在目录，
+  元素 `{file, id, reason}`——「文件坏了 hook 为什么还在跑」）；`skipped[]` 与
+  `workflows[]` 形状不变；计算只用 `registered_ids` 与一次现扫。sebas-web 消费核对
+  （2026-12-22）：仅读 `directory.skipped`，新段不构成破坏。`registered_ids` 未注入时
+  （HTTP 只读、测试）按 `Loaded` 集合自洽：`loaded`=全部 `Loaded`、`pending`/`retained` 空。
 - 恢复写命令（M10-WP4 #832，unattended-recovery.md §10）：`recoveries.resume / retry / skip / cancel`
   四条（写 POST、认证强制）。语义单点在 RecoveryWriteService（与自动派发共用 claim/审计/互斥，
   展示层不直连 SQLite）：`resume` 仅 `waiting_user`（补凭据/信息后显式继续，派发 Attempt 不再弹回）；

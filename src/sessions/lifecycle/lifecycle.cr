@@ -2,6 +2,7 @@
 
 require "json"
 require "../../plugins/hook_bus"
+require "../compaction/compactor"
 require "file_utils"
 
 # 会话生命周期治理（M4.4-WP3，Q8 拆分第二块；提案 M4 门槛）：
