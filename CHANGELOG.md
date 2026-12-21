@@ -7,6 +7,14 @@
 
 ### Added
 
+- **钉钉配置模型、设备授权 Provider 与连接探测（M10.3-WP1 #887）** (#1072)：`dingtalk` 进 `CHANNEL_TYPES`——
+  `DingtalkAccount` 仅 Stream（无 mode/receive），`client_id` 为非秘密身份且同渠道唯一（Loader 拒绝重复），
+  `client_id`/`client_secret` 走 `credential_refs`（缺任一拒绝）；新增 `Onboarding::Dingtalk::Provider`
+  （init `source=sebas` → begin nonce 仅内存 → poll；WAITING/SUCCESS/FAIL/EXPIRED 状态映射，SUCCESS 缺凭据
+  拒绝写半套，FAIL 的 `fail_reason` 脱敏进回执 detail；`creator` 恒 nil、无 verify；固定 `oapi.dingtalk.com`
+  HTTPS 白名单）；Landing 登记 dingtalk（同 client_id 拒第二账号、creator=nil 不建绑定并提示待配对、
+  探测失败回「已保存、连接未验证」）；`NetworkProber` 新增钉钉探测（accessToken → users/me → 一次
+  connections/open 握手，不建长期连接）；入口接线与 Stream 运行时留 M10.3-WP5/WP2，真机留 WP6
 - **Agent 广播与系统状态通知提案定稿并排入 M12.6（#1035）**：新增 `docs/design/proposals/agent-broadcast-notices.md`
   （accepted：`broadcasts`/`broadcast_deliveries` 持久化、notice 会话与内部投递、`notices.broadcast`/`notices.list` 管理面、
   账号健康状态迁移合并限流；v1 无 agent 广播工具，账号健康 + 管理员命令，`broadcast_id` 幂等与逐目标聚合回执）与

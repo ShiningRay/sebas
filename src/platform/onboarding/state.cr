@@ -74,10 +74,13 @@ module Sebas
       end
 
       # 单次轮询结果。`slow_down` 的增量为平台要求（飞书 +5s），缺省 5 秒。
+      # `detail` 是适配器给出的可读拒绝原因（钉钉 FAIL 的 fail_reason），只用于
+      # 回执展示；适配器必须先脱敏，不得携带 nonce/device_code/凭据。
       record PollOutcome,
         status : PollStatus,
         interval_delta : Int32 = 0,
-        domain : String? = nil
+        domain : String? = nil,
+        detail : String? = nil
 
       # 到期前最多刷新次数，与 Hermes 的 wx 实现同口径。
       MAX_REFRESHES = 3
@@ -194,7 +197,7 @@ module Sebas
             @detail = "平台返回设备码过期"
           when PollStatus::Denied
             @phase = Phase::Denied
-            @detail = "扫码方拒绝授权"
+            @detail = outcome.detail.presence || "扫码方拒绝授权"
           end
         end
 

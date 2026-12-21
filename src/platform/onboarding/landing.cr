@@ -68,7 +68,7 @@ module Sebas
 
         Log = ::Sebas::Log.for("onboarding.landing")
 
-        SUPPORTED_CHANNELS = {"lark", "wecom", "weixin", "qqbot", "telegram"}
+        SUPPORTED_CHANNELS = {"lark", "wecom", "weixin", "qqbot", "telegram", "dingtalk"}
 
         # 新写路径的凭据形状（提案 §3.2/§3.3）：键集必须精确一致。
         CREDENTIAL_KEYS = {
@@ -79,6 +79,8 @@ module Sebas
           # telegram（M10.2-WP7 #881）：Managed Bots 唯一秘密同 weixin 形态
           # （Loader 三形态强制 credential_refs > credentials > 旧 bot_token）。
           "telegram" => %w[bot_token],
+          # dingtalk（M10.3-WP1 #887）：客户端身份与密钥成对写入 vault。
+          "dingtalk" => %w[client_id client_secret],
         }
 
         # 各渠道可登记的非秘密账号元数据字段（M10.2-WP1 #875，契约 §4）：
@@ -96,6 +98,9 @@ module Sebas
           # telegram（M10.2-WP7 #881）：bot_username 为非秘密 immutable 身份
           # （Landing 以 bot id/username 判重，不按 token）。
           "telegram" => %w[bot_username],
+          # dingtalk：平台不返回额外元数据；client_id 由 Landing 从凭据写入账号
+          # 身份字段（详见 build_account）。
+          "dingtalk" => [] of String,
         }
 
         LARK_PLATFORMS = {"feishu.cn", "larksuite.com"}
@@ -140,7 +145,12 @@ module Sebas
 
           notes = merge.notes.dup
           if request.creator.nil?
-            notes << "平台未返回创建者标识：未自动生成访问绑定，当前不会放行任何发送者；请手工配置 bindings 后再使用。"
+            if request.channel == "dingtalk"
+              notes << "平台未返回创建者标识：未自动生成访问绑定，账号尚未配对；" \
+                       "请完成钉钉 owner 配对后再使用（配对前不会放行任何发送者）。"
+            else
+              notes << "平台未返回创建者标识：未自动生成访问绑定，当前不会放行任何发送者；请手工配置 bindings 后再使用。"
+            end
           end
 
           if failure = publish(request, merge.yaml, notes)
@@ -160,12 +170,18 @@ module Sebas
           ex.message || ex.class.name
         end
 
-        private def build_merged(request : LandingRequest, account : Setup::ChannelAccount,
+        private def build_merged(request : LandingRequest,
+                                 account : Setup::ChannelAccount | LandingAccount,
                                  original : String) : Setup::MergeResult | Receipt
           binding = request.creator.try do |creator|
             Setup::AccessBinding.new(request.channel, request.account_id, creator, request.agent_id)
           end
-          merge = Setup::Document.new(@config_path.parent, original).merge_landing([account], binding)
+          document = Setup::Document.new(@config_path.parent, original)
+          merge = if account.is_a?(LandingAccount)
+                    document.merge_landing([account], binding)
+                  else
+                    document.merge_landing([account], binding)
+                  end
           begin
             Config::Loader.from_content(merge.yaml, @config_path.parent)
           rescue ex : Config::ConfigError
@@ -259,6 +275,9 @@ module Sebas
              !LARK_PLATFORMS.includes?(request.platform)
             return "lark 账号 platform 只能是 #{LARK_PLATFORMS.join(" / ")}（实际 #{request.platform}）"
           end
+          if request.channel == "dingtalk" && !request.account_id.matches?(Setup::Answers::ID_PATTERN)
+            return "dingtalk 账号 id 必须是稳定小写标识（实际 '#{request.account_id}'）"
+          end
           if request.agent_id.strip.empty?
             return "缺少访问绑定目标 agent_id"
           end
@@ -282,7 +301,7 @@ module Sebas
           nil
         end
 
-        private def build_account(request : LandingRequest) : Setup::ChannelAccount
+        private def build_account(request : LandingRequest) : Setup::ChannelAccount | LandingAccount
           fields = if request.channel == "lark"
                      platform = request.platform.empty? ? "feishu.cn" : request.platform
                      {"platform" => platform, "receive" => "ws-longconn"}
@@ -291,6 +310,10 @@ module Sebas
                      # 字段（CHANNEL_FIELDS 白名单不含它）；bot_id/api_base_url
                      # 由 confirmed 元数据经 account_fields 白名单并入（下方 merge）。
                      {} of String => String
+                   elsif request.channel == "dingtalk"
+                     # client_id 是非秘密身份字段，供 Loader 做同渠道唯一性校验；
+                     # client_id/client_secret 仍按凭据键集写入 vault 与引用。
+                     {"client_id" => request.credentials["client_id"]? || ""}
                    else
                      {"mode" => "aibot-longconn"}
                    end
@@ -298,6 +321,13 @@ module Sebas
           # 互不混写；lark/wecom 空集 → 行为与既有 spec 完全一致）。
           request.account_fields.each do |key, value|
             fields = fields.merge({key => value})
+          end
+          if request.channel == "dingtalk"
+            refs = {} of String => String
+            request.credentials.each_key do |name|
+              refs[name] = "keyring:dingtalk/#{request.account_id}/#{name}"
+            end
+            return LandingAccount.new(request.channel, request.account_id, fields, refs)
           end
           account = Setup::ChannelAccount.new(request.channel, request.account_id, fields)
           request.credentials.each do |name, value|
@@ -339,6 +369,11 @@ module Sebas
                 values[key.to_s] ||= plain
               end
             end
+            # dingtalk 的非秘密 client_id 身份字段（WP1）：即使 vault 引用暂时
+            # 解析不到，也能对已有账号做同 client_id 拒绝。
+            if cid = node["client_id"]?.try(&.as_s?)
+              values["client_id"] ||= cid
+            end
             list << ExistingAccount.new(id, values)
           end
           list
@@ -367,13 +402,21 @@ module Sebas
               "请先删除旧账号再创建（避免长连接互踢）。")
           end
 
-          identity_names = request.channel == "lark" ? ["app_id"] : ["bot_id", "corpid"]
+          identity_names = if request.channel == "lark"
+                             ["app_id"]
+                           elsif request.channel == "dingtalk"
+                             ["client_id"]
+                           else
+                             ["bot_id", "corpid"]
+                           end
           # weixin（M10.2-WP3 #877）：ilink 身份在账号字段 bot_id（非秘密），
           # 不在凭据（唯一秘密 bot_token）；同 bot_id 只允许一个账号。
           identity_value = if request.channel == "lark"
                              request.credentials["app_id"]?
                            elsif request.channel == "weixin"
                              request.account_fields["bot_id"]?
+                           elsif request.channel == "dingtalk"
+                             request.credentials["client_id"]?
                            else
                              request.credentials["bot_id"]?
                            end
@@ -436,3 +479,5 @@ module Sebas
     end
   end
 end
+
+require "./landing_dingtalk"
