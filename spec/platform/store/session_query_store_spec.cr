@@ -118,6 +118,24 @@ module Sebas
       end
     end
 
+    it "fork_id：fork_child 行读出所属 fork，其余会话与隐式补入行为 null" do
+      store = session_query_fixture
+      begin
+        store.db.exec("UPDATE sessions SET fork_id = ? WHERE session_key = ?", "fork:abc123", "s-active-fork")
+        fork_row = store.session_query_row("s-active-fork").should_not be_nil
+        fork_row.fork_id.should eq("fork:abc123")
+        user_row = store.session_query_row("s-active-user").should_not be_nil
+        user_row.fork_id.should be_nil
+
+        # 只有转录的隐式行没有 sessions 行元数据，fork_id 恒 nil
+        store.append_transcript("only-transcript", "user", "hi")
+        implicit = store.session_query_rows.find! { |row| row.session_key == "only-transcript" }
+        implicit.fork_id.should be_nil
+      ensure
+        store.close
+      end
+    end
+
     it "sessions 表索引随 v9 迁移建立（status / kind）" do
       store = session_query_fixture
       begin

@@ -125,6 +125,7 @@ module Sebas
 
         private def self.entry_json(row : ::Sebas::Platform::Store::SessionQueryRow) : Hash(String, JSON::Any)
           archived = row.archived_path
+          fork_id = row.fork_id
           {
             "session_key"    => JSON::Any.new(row.session_key),
             "agent_id"       => JSON::Any.new(row.agent_id),
@@ -132,6 +133,9 @@ module Sebas
             "status"         => JSON::Any.new(row.status),
             "last_active_at" => JSON::Any.new(row.last_active_at),
             "archived_path"  => archived ? JSON::Any.new(archived) : JSON::Any.new(nil),
+            # fork_child 会话带 fork_id；其余 kind 与「只有转录的隐式行」显式 null
+            # （契约 §4.3：区分「没有」与「未暴露」）。
+            "fork_id" => fork_id ? JSON::Any.new(fork_id) : JSON::Any.new(nil),
           }
         end
 
