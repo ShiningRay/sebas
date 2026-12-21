@@ -51,6 +51,8 @@ jobs:
         run: shards install --frozen
 
       - name: Verify gates
+        env:
+          LOG_LEVEL: none
         run: crystal spec --no-color
 
       - name: Create output directory

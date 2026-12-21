@@ -93,6 +93,7 @@ jobs:
         shell: pwsh
         env:
           SEBAS_PLUGIN_INTERPRETER: ${{ github.workspace }}\mruby\build\host\bin\mruby.exe
+          LOG_LEVEL: none
         run: |
           cd sebas
           crystal spec spec/plugins --no-color

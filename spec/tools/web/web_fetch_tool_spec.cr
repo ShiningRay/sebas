@@ -18,6 +18,9 @@ class ToolFetchStub
     end
     @address = @server.bind_tcp("127.0.0.1", 0)
     @fiber = spawn { @server.listen }
+    while !@server.listening?
+      Fiber.yield
+    end
   end
 
   def port : Int32

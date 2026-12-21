@@ -89,6 +89,11 @@ def observability_context : Sebas::Tools::ToolContext
 end
 
 describe "web 工具日志（M7.6-WP4 #484）" do
+  # 这些用例用 Log.setup 重设全局绑定；逐例还原，避免后续用例的日志泄漏到 CI。
+  after_each do
+    Log.setup_from_env(default_level: :none)
+  end
+
   it "logs host/status/bytes/flags for a fetch without leaking path or query" do
     backend = observability_backend
     backend.entries.clear

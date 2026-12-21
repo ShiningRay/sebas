@@ -25,6 +25,9 @@ class StaticHttpStub
     end
     @address = @server.bind_tcp("127.0.0.1", 0)
     @fiber = spawn { @server.listen }
+    while !@server.listening?
+      Fiber.yield
+    end
   end
 
   def port : Int32
@@ -55,6 +58,9 @@ class RouteHttpStub
     end
     @address = @server.bind_tcp("127.0.0.1", 0)
     @fiber = spawn { @server.listen }
+    while !@server.listening?
+      Fiber.yield
+    end
   end
 
   getter requests : Array(String)

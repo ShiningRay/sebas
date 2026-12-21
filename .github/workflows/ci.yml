@@ -183,8 +183,13 @@ jobs:
         if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
         run: crystal tool format --check
 
+      # 静音应用日志：store 迁移回填、recovery 等 INFO 日志会淹没 spec 结果。
+      # LOG_LEVEL 由 CLI 的 Log.setup_from_env 读取；需要断言日志文案的
+      # cli_spec 在捕获期间自行临时提回 info。
       - name: Spec
         if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.code_incremental != 'false' || needs.changes.outputs.verified_before != 'true')
+        env:
+          LOG_LEVEL: none
         run: crystal spec --no-color
 
   lint:
@@ -528,4 +533,6 @@ jobs:
           "$bin" version
 
       - name: Crash-recovery drill (M0-WP8)
+        env:
+          LOG_LEVEL: none
         run: crystal spec spec/platform/cli/gateway_spec.cr --no-color
