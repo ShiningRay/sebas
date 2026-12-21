@@ -35,6 +35,7 @@
 - [wbs/m12-mcp-client-wiring.md](wbs/m12-mcp-client-wiring.md) · M12 MCP 能力面接入收尾：`mcp.servers`、双 transport 生产装配、default-deny 与 generation、IPC/CLI/sebas-web 只读管理面（#1000，3 包 8–14 pd）
 - [wbs/m12-webhook-ingress-security.md](wbs/m12-webhook-ingress-security.md) · M12.2 webhook 公网暴露安全加固：per-hook 凭据、HMAC 验签与防重放、per-hook 限流、告警与 `metrics.hooks`（#1003，5 包 8–12.5 pd）
 - [wbs/m12-email-inbound-normalization.md](wbs/m12-email-inbound-normalization.md) · M12.3 email 入站正文规范化：MIME 解码与正文渲染、原件 opt-in 留存、`message.raw` 当前会话只读取用、体积预检与丢弃可观测（#1011，5 包 9–15 pd）
+- [wbs/m12-agent-roster-discovery.md](wbs/m12-agent-roster-discovery.md) · M12.4 Agent 同僚发现与目标校验：配置真值目标校验、只读 `agents.list` 名册与 system prompt 紧凑名册（#1034，5 包 5–8 pd）
 
 ## B 节：排期与门禁
 
@@ -53,8 +54,8 @@
 | 节 | 文件 | 内容 |
 |---|---|---|
 | C | [first-iteration.md](first-iteration.md) | 首迭代执行计划（W1–W2）逐块任务与验证 |
-| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) + [coverage-proposals-m12.md](coverage-proposals-m12.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；提案 §→WP 映射 D.1.2–D.1.29 与 D.1.30–D.1.33 分两册 |
-| E | [risks.md](risks.md) | 外部依赖 1–28 与前置冒烟 |
+| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) + [coverage-proposals-m12.md](coverage-proposals-m12.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；提案 §→WP 映射 D.1.2–D.1.29 与 D.1.30–D.1.34 分两册 |
+| E | [risks.md](risks.md) | 外部依赖 1–29 与前置冒烟 |
 
 ## 维护约定
 

@@ -187,6 +187,16 @@ M12.2-WP5 未过，不得打 v0.10.0 tag；证据并入 `m12-gate.md` 的 M12.2 
 任一「raw MIME/HTML 原样进正文」「>32 KiB 或非 UTF-8 邮件静默消失」「默认配置落原件」「前台档或跨会话可调
 message.raw」「附件路径穿越」「清理后仍可读」复现判 No-Go。M12.3-WP5 未过，不得打 v0.10.0 tag。
 
+**M12.4 开工闸与 v0.10.0 发版（2026-12-21 追加）**：#1048（WP1）→ #1049（WP2）→ #1050（WP3）→ #1051（WP4）→ #1052（WP5）。
+段内前置均为原生 blocked_by；M12.4 的 order 为 `[12, 4, n]`，排在 M12.3 `[12, 3, n]` 之后，不提前开工。
+期级门禁采用 B.3 五项 + 标准四条 + docs-check + verify docs/anchors，证据并入 `m12-gate.md` 的 M12.4 段。
+硬约束：目标存在性只认 `Config.agents`（重启 / 热重载 / 热增删后一致）；配置外与已删 agent fail-closed；
+`agents.list` 与 prompt 名册只出 id/display_name/category/tags，受 `agent.tools.allow` 裁剪，front desk 不开放；
+名册有界、稳定、净化，不含 persona/凭据/会话/模型密钥。
+任一「配置里的 agent 重启后仍 unknown」「已删 agent 仍可投」「名册泄露 persona/凭据/会话」「allow 排除或
+front desk 仍见名册」「system prompt 随 agent 数无界膨胀」「配置外目标被受理」复现判 No-Go。
+M12.4-WP5 未过，不得打 v0.10.0 tag。
+
 **M8.3 开工闸与发版前置（2026-12-02 追加）**：M8.3-WP1 无前置；WP2 等 WP1；WP3/WP4 等 WP2；WP5 等 WP4；WP6 等 WP2/WP3/WP4/WP5；WP7 等 WP6；WP8 等 WP2/WP6/WP7；WP9 等 WP3–WP8。#144 增加 M8.3-WP9 为原生阻塞。MCP Client/Server 互操作、OAuth 2.1、进程树回收、热更新与三平台验收未过，不得打 v0.6.0 tag；证据并入 `m8-gate.md`。
 
 **开工闸逐子期对照表**（每个子期的开工条件都指名到具体门禁与证据，不留「依此类推」）：
