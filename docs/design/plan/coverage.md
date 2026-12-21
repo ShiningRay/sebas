@@ -49,7 +49,9 @@
 
 ### D.1.2 起：各提案 §→WP 映射（已拆出）
 
-各提案的章节 → 实现工作包映射（D.1.2–D.1.32）自 2026-12-20 起位于 [coverage-proposals.md](coverage-proposals.md)：
+各提案的章节 → 实现工作包映射自 2026-12-20 起拆为两册：D.1.2–D.1.29 位于
+[coverage-proposals.md](coverage-proposals.md)，D.1.30–D.1.32 位于
+[coverage-proposals-m12.md](coverage-proposals-m12.md)：
 本文件物理行数逼近 400 行上限，按「按章拆分、章号不变」拆出。小节号沿用；本文件与各计划文档里「见 D.1.x」的提法指向该分册，
 新增提案的映射追加在分册末尾。
 

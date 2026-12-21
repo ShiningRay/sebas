@@ -169,7 +169,7 @@
 | B.8 | [M4 期排期与执行分块](plan/schedule/m4.md) | 提案原号映射、期级排期、周块表、算术自查 |
 | B.9 | [M5–M7 期排期与版本计划](plan/schedule/m5-m7.md) | 期级排期、周块表、算术自查、版本计划与 milestone 口径 |
 | C | [首迭代执行计划 W1–W2](plan/first-iteration.md) | 逐块任务、交付物、验证方式 |
-| D | [覆盖矩阵与开放问题](plan/coverage.md) + [提案映射分册](plan/coverage-proposals.md) | 16 章→WP、提案 §→WP（D.1.2–D.1.32，分册）、开放问题 1–10 |
+| D | [覆盖矩阵与开放问题](plan/coverage.md) + [提案映射分册](plan/coverage-proposals.md) + [M12 映射分册](plan/coverage-proposals-m12.md) | 16 章→WP、提案 §→WP（D.1.2–D.1.32，两册）、开放问题 1–10 |
 | E | [外部依赖与前置风险](plan/risks.md) | 外部依赖 1–27、§15.1 前置冒烟 |
 
 ## 状态

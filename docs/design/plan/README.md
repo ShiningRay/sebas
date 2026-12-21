@@ -52,7 +52,7 @@
 | 节 | 文件 | 内容 |
 |---|---|---|
 | C | [first-iteration.md](first-iteration.md) | 首迭代执行计划（W1–W2）逐块任务与验证 |
-| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；各提案 §→WP 映射（D.1.2–D.1.32）在分册 |
+| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) + [coverage-proposals-m12.md](coverage-proposals-m12.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；提案 §→WP 映射 D.1.2–D.1.29 与 D.1.30–D.1.32 分两册 |
 | E | [risks.md](risks.md) | 外部依赖 1–27 与前置冒烟 |
 
 ## 维护约定
