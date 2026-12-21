@@ -1,8 +1,8 @@
 # Sebas CLI：人类与 Agent 双模命令行工具（Proposal）
 
-> 状态：**accepted**（2026-12-02 定稿）；排期 M7 · v0.5.0；实现进度以 [#419](https://github.com/ShiningRay/sebas/issues/419) 关联工作包为准。
+> 状态：**accepted**（2026-12-02 定稿）；2026-12-21 按 Maintainer 指令由 M7 改排 **M12.5 · v0.10.0**；实现进度以 [#419](https://github.com/ShiningRay/sebas/issues/419) 与期子卡 [#1053](https://github.com/ShiningRay/sebas/issues/1053) 的工作包为准。
 > 裁决：[Maintainer 2026-12-02 accepted-design 与 M7 排期](https://github.com/ShiningRay/sebas/issues/419#issuecomment-7330287249)；原始指令见[「通过，排M7」](https://github.com/ShiningRay/sebas/issues/419#issuecomment-7330221545)。
-> 修订记录：2026-12-02 初稿（draft）；同日按 Triager 研判修正传输层、P0 命令面与环境变量命名，并落地 Q1–Q5 裁决。
+> 修订记录：2026-12-02 初稿（draft）；同日按 Triager 研判修正传输层、P0 命令面与环境变量命名，并落地 Q1–Q5 裁决；2026-12-21 排期修订：按 Maintainer 指令改排 M12.5，补落地基线与认证/M10.5 事实注（不改行为裁决，工作包见 WBS [#1053](https://github.com/ShiningRay/sebas/issues/1053)）。
 > 关联：
 >
 > - [src/platform/cli/cli.cr](../../../src/platform/cli/cli.cr)（现行 CLI 骨架）
@@ -143,6 +143,12 @@ sebas ipc <command> [--input <path|->] [--param key=value ...]
 只包装 `dispatch` 已存在的命令。**不存在的命令不得出现在 P0**：`agents.get` / `agents.clone` 当前没有 IPC 实现，
 归入 P1；`templates.clone` 才是现有克隆入口。
 
+> 落地基线注（2026-12-21 排期复查）：本表的「匿名/写」认证列是 2026-12-02 的现状记录。其后
+> 2026-12-16 已收紧为除 `sessions.list` 外需 token（[commands.cr](../../../src/admin/service/commands.cr)），
+> M10.1 #1010 在途统一命令/认证/IPC/HTTP 单源；实现以合并时的命令注册单源为准，不恢复本表的历史匿名口径。
+> `config.reload` 的既有 IPC 认证缺口仍按 §8 第 8 项另项，不在本期顺手改。命令范围仅承诺本表；
+> 2026-12-02 后新增的管理命令默认仍可经 `sebas ipc`，是否纳入一级命令由 M12.5-WP0 交回 Maintainer。
+
 | CLI | IPC 帧 | 认证 |
 |---|---|---|
 | `sebas agents list` | `agents.list` | 匿名 |
@@ -184,6 +190,11 @@ sebas ipc <command> [--input <path|->] [--param key=value ...]
 
 P1 的每一项都必须先落 `spec/09-admin-protocol.md`，再实现 IPC，最后接 CLI；顺序不可颠倒。
 
+> 落地基线注（2026-12-21）：`accounts.list` / `sebas accounts list` 已由 M8.2 交付，`agents.create` IPC 已由
+> M10.5 交付（模板/从零与失败回滚，CLI 参数以其实际契约为准，不照抄 12-02 的 `--persona-file` 草案）；
+> `messages.send`、`agents.get` 仍无实现。`messages.send` 的 admission 路径仍未决，须先由 M12.5-WP0
+> 在「新增保留 source」与「复用既有用户消息入口」之间由 Maintainer 裁决，再实现 WP4。
+
 | CLI | 新增 IPC | 语义要点 |
 |---|---|---|
 | `sebas message send <agent_id> --text <text> [--session-key <key>] [--idempotency-key <key>]` | `messages.send` | 异步 ACK，返回 `intent_id` / `status`；不等待 turn 完成 |
@@ -213,6 +224,9 @@ sebas memory ...
 
 P2 只登记方向，**不构成承诺**：日志、用量统计、凭据清单、调度与记忆这五类都需要新的 IPC 命令或
 独立数据源，逐项按 P1 流程先设计协议。`doctor` 可完全在客户端实现，优先做。
+
+> 落地基线注（2026-12-21）：仓库内 `docs/skills/sebas-cli/SKILL.md` 与 `doctor` 尚未实现，纳入 M12.5；
+> logs / usage / secrets list / cron / memory 仍只是方向，不排实现、不得写成已支持。
 
 ## 5. 事件订阅的有界消费（Q5=A）
 

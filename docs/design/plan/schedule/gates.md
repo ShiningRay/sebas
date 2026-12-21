@@ -197,6 +197,17 @@ message.raw」「附件路径穿越」「清理后仍可读」复现判 No-Go。
 front desk 仍见名册」「system prompt 随 agent 数无界膨胀」「配置外目标被受理」复现判 No-Go。
 M12.4-WP5 未过，不得打 v0.10.0 tag。
 
+**M12.5 开工闸与 v0.10.0 发版（2026-12-21 追加）**：#1055（WP1）→ #1056（WP2）→ #1057（WP3）→ #1058（WP4）
+→ #1059（WP5）→ #1060（WP6）；WP4 另被 #1054（WP0，kind:design）原生 `blocked_by` 阻塞。
+WP1 无前置；WP0 未给 `messages.send` admission/协议结论前 WP4 不得认领；其余按序等待前包完成。
+M12.5 order 为 `[12, 5, n]`，排在 M12.4 `[12, 4, n]` 之后，不提前开工。期级门禁采用 B.3 五项 + 标准四条 +
+docs-check + verify docs/anchors；证据并入 `docs/design/review/m12-gate.md` 的 M12.5 段。
+硬约束：只用 IPC 且 token/secret 不回显；旧入口不回归；读/写认证按合并时命令单源；写/审批不假成功；
+退出码 0–6 不做文案启发式伪造；events 订阅有界；P1 `messages.send` 不放宽 source 校验、幂等可选且不重复
+投递；SKILL.md/doctor 不超卖。任一「直连 SQLite/HTTP」「泄漏 token/secret」「写失败假成功」「退出码伪造」
+「events 无界」「messages.send 冒充 source 或同键重复投递」「帮助/文档列出未实现命令」复现判 No-Go。
+M12.5-WP6 未过，不得打 v0.10.0 tag。
+
 **M8.3 开工闸与发版前置（2026-12-02 追加）**：M8.3-WP1 无前置；WP2 等 WP1；WP3/WP4 等 WP2；WP5 等 WP4；WP6 等 WP2/WP3/WP4/WP5；WP7 等 WP6；WP8 等 WP2/WP6/WP7；WP9 等 WP3–WP8。#144 增加 M8.3-WP9 为原生阻塞。MCP Client/Server 互操作、OAuth 2.1、进程树回收、热更新与三平台验收未过，不得打 v0.6.0 tag；证据并入 `m8-gate.md`。
 
 **开工闸逐子期对照表**（每个子期的开工条件都指名到具体门禁与证据，不留「依此类推」）：

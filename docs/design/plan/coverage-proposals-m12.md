@@ -1,4 +1,4 @@
-# development-plan D. 提案 §→WP 映射分册：M10.1 与 M12（D.1.30–D.1.34）
+# development-plan D. 提案 §→WP 映射分册：M10.1 与 M12（D.1.30–D.1.35）
 
 > 导航：[设计总览](../design.md) ｜ [文档索引](../README.md) ｜ [计划总览](../development-plan.md)
 > ｜ 所属：[D 覆盖矩阵](coverage.md) ｜ 前一分册：[D.1.2–D.1.29](coverage-proposals.md) ｜ 下一节：[E](risks.md)
@@ -63,3 +63,19 @@
 | §6 契约变更清单 / §7 工作包切片 | M12.4-WP4（#1051）文档回写；期子卡 #1047 与五包 #1048–#1052 |
 | §8 验收口径（E1–E12） | M12.4-WP1–WP4 各自范围；WP5（#1052）独立核验并写 `m12-gate.md` M12.4 段 |
 | §9 风险与未验证项 | M12.4-WP5 实测段与未验证清单 |
+
+### D.1.35 Sebas CLI 双模命令行工具提案 §→WP 映射（#419，2026-12-02 accepted-design；2026-12-21 改排 M12.5）
+
+| [sebas-cli-agent-facing.md](../proposals/sebas-cli-agent-facing.md) 章节 | 实现承载 WP |
+|---|---|
+| §1 背景与问题 / §2 目标与非目标 | M12.5 全包；WP6 复核非目标与旧入口兼容 |
+| §3.1–§3.4 传输、输出、退出码 / §3.5–§3.7 环境、输入、逃生门 | M12.5-WP1（#1055）；认证与 M10.5 基线注先由 WP0（#1054）回写 |
+| §4.1 P0 命令树 | M12.5-WP2（#1056）；仅承诺表列命令，12-02 后新增管理命令不默认升格 |
+| §4.2 P1 新增 IPC 与幂等 | M12.5-WP3（#1057：`agents.get`/`agents.create` CLI/`accounts.list` 双模/错误 code）；WP4（#1058：`messages.send`，须 WP0 裁决）；既有 P1 交付由 WP3 对齐 |
+| §4.3 P2 方向与 §6 SKILL.md / §7 契约关系 | M12.5-WP5（#1059）：SKILL.md/doctor 与回写；logs/usage/secrets/cron/memory 不排；§6.1 自动发布不做 |
+| §5 有界事件订阅 | M12.5-WP2（#1056） |
+| §8 风险与开放问题 | WP0（#1054）收口 §8-1；认证现状/新命令范围交回；WP3/WP4 实现 §8-2/4；WP6 复核边界 |
+| §9 验收口径 | WP1–WP5 各自验收；WP6（#1060）独立验收 E1–E12 并写 `m12-gate.md` M12.5 段 |
+
+映射自查：§1–§9 全部有 WP 承载；未裁决的 `messages.send` admission 与新增管理命令范围不在实现卡内暗决，
+由 WP0 回 Maintainer；可选项 logs/usage/secrets/cron/memory 不构成承诺，不设 WP。
