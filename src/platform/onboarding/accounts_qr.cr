@@ -27,7 +27,7 @@ module Sebas
 
         USAGE = "accounts create --qr <channel>/<account_id> [--agent <agent_id>] [--non-interactive]"
 
-        SUPPORTED_CHANNELS = %w[lark wecom weixin]
+        SUPPORTED_CHANNELS = %w[lark wecom weixin telegram]
 
         # --agent 缺省与 setup 的 Answers 一致（同为 "main"）；绑定仍是落地事务
         # 的一部分（Landing 契约不变），只是不再强制显式给出。配置缺该 agent 时
@@ -140,6 +140,12 @@ module Sebas
           when "lark"   then Feishu::Provider.new
           when "wecom"  then Wecom::Provider.new
           when "weixin" then Weixin::Provider.new
+          when "telegram"
+            # M10.2-WP7 #881（Q12=A）：Managed Bots 扫码要求 gateway 运行
+            # （listener 在 gateway 进程 claim）。CLI 侧不进程内起 provider，
+            # 明确提示走 gateway IPC（sebas onboarding 命令）或手工 bot_token。
+            stdout.puts "Telegram Managed Bots 扫码创建需要 gateway 运行：请启动 gateway 后经 `sebas onboarding begin/poll`（IPC）操作；gateway 未运行时可先用手工 bot_token 配置（credential_refs.bot_token）。"
+            nil
           else
             stdout.puts "当前平台不支持扫码创建，请改用手工配置。"
             nil

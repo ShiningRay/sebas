@@ -42,10 +42,11 @@ module Sebas
         def probe(channel : String, platform : String?,
                   credentials : Hash(String, String)) : ProbeResult
           case channel
-          when "lark"   then probe_lark(platform, credentials)
-          when "wecom"  then probe_wecom(credentials)
-          when "weixin" then probe_weixin(platform, credentials)
-          else               ProbeResult.failed("#{channel} 不支持连接探测")
+          when "lark"     then probe_lark(platform, credentials)
+          when "wecom"    then probe_wecom(credentials)
+          when "weixin"   then probe_weixin(platform, credentials)
+          when "telegram" then probe_telegram(credentials)
+          else                 ProbeResult.failed("#{channel} 不支持连接探测")
           end
         end
 
@@ -109,6 +110,17 @@ module Sebas
           end
         rescue ex
           ProbeResult.failed("微信连接探测失败：#{ex.message}")
+        end
+
+        # Telegram 探测（M10.2-WP7 #881，卡面「Telegram 探测只用 getMe」）：
+        # token 有效（getMe ok）即连接验证通过；失败回执「已保存、连接未验证」。
+        private def probe_telegram(credentials : Hash(String, String)) : ProbeResult
+          token = credentials["bot_token"]?
+          return ProbeResult.new(false, "bot_token 缺失") if token.nil? || token.strip.empty?
+          api = ::Sebas::Channels::Telegram::BotApi.new(token, nil, poll_timeout: 10)
+          api.me ? ProbeResult.ok : ProbeResult.new(false, "getMe 失败：token 无效或网络不可达")
+        rescue ex : ::Sebas::Channels::Telegram::BotApiError
+          ProbeResult.new(false, "getMe 失败：#{ex.message}")
         end
 
         private def probe_wecom(credentials : Hash(String, String)) : ProbeResult

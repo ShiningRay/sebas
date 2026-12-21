@@ -16,6 +16,11 @@
 require "../../channels/wecom/app_callback"
 require "../../channels/wecom/aibot_longconn"
 require "../../channels/lark/callback"
+require "../../channels/telegram/bot_api"
+require "../../channels/telegram/manager_listener"
+require "../store/telegram_manager_store"
+require "../keys/credential_ref"
+
 require "../../channels/lark/ws_longconn"
 require "../../channels/slack/adapter"
 
@@ -25,6 +30,10 @@ module Sebas
       module GatewayMessengers
         # 未装配形态标记的惰性容器（含入 Gateway 后即其实例变量）。
         @unsupported_forms : Array(String)?
+
+        # Telegram manager listener（M10.2-WP7 #881）：不注册 Registry/
+        # Supervisor 的独立 fiber，热更按对象停旧起新。
+        @telegram_manager_listener : ::Sebas::Channels::Telegram::ManagerListener?
 
         # runtime 未支持、已显式拒绝装配的渠道形态（`<channel>/<account>:<form>`）。
         # 只反映当前配置状态：账号改装成受支持形态或删除后标记会消失。
@@ -44,6 +53,44 @@ module Sebas
           @config.channels.lark.try(&.accounts.each { |account| register_lark_adapter(account) if account.credentials_complete? })
           @config.channels.slack.try(&.accounts.each { |account| register_slack_adapter(account) if account.credentials_complete? })
           @config.channels.qqbot.try(&.accounts.each { |account| register_qqbot_adapter(account) if account.credentials_complete? })
+          spawn_telegram_manager_listener
+        end
+
+        # Telegram manager listener（M10.2-WP7 #881，§6.5）：manager_bot 配置
+        # 齐备才 spawn；独立 token/offset，不注册 Registry/Supervisor（manager
+        # 不是 Channel Account）。token 经 manager_bot.token_ref 解析 vault，
+        # 解析失败打 error 日志并跳过（不阻断其它渠道装配）。配置热更由
+        # reapply_telegram_manager 统一停旧起新。
+        private def spawn_telegram_manager_listener : Nil
+          manager = @config.channels.telegram.try(&.manager_bot)
+          return unless manager
+          owner = manager.owner_user_id
+          return unless owner
+          token = resolve_manager_token(manager.token_ref)
+          return unless token
+          store = ::Sebas::Platform::Store::TelegramManagerStore.new(Store::Store.new(@data_dir / "sebas.db").db)
+          ::Sebas::Platform::Store::TelegramManagerStore.ensure_runtime_schema(store.db)
+          api = ::Sebas::Channels::Telegram::BotApi.new(token, nil, poll_timeout: 35)
+          listener = ::Sebas::Channels::Telegram::ManagerListener.new(
+            ::Sebas::Channels::Telegram::ManagerListener::Setup.new(
+              ::Sebas::Channels::Telegram::ManagerListener::MANAGER_ACCOUNT_ID,
+              owner, token, nil, store),
+            api)
+          listener.start
+          @telegram_manager_listener = listener
+        end
+
+        private def resolve_manager_token(token_ref : String) : String?
+          ref = ::Sebas::Platform::Keys::CredentialRef.parse(token_ref)
+          token = @vault.get(ref.channel_type, ref.account_id, ref.name)
+          if token.nil? || token.strip.empty?
+            Log.error { "telegram manager 凭据引用在 vault 中无对应值（#{ref.channel_type}/#{ref.account_id}/#{ref.name}），listener 未启动" }
+            return
+          end
+          token
+        rescue ex
+          Log.error(exception: ex) { "telegram manager 凭据引用解析失败，listener 未启动" }
+          nil
         end
 
         # 热更新：增删=监督体启停；形态或凭据变更重建适配器（适配器持有配置快照，
@@ -51,6 +98,7 @@ module Sebas
         private def reapply_messenger_accounts(new_config : Config::Config) : Nil
           reapply_wecom_accounts(new_config)
           reapply_qqbot_accounts(new_config)
+          reapply_telegram_manager(new_config)
           reapply_lark_accounts(new_config)
           reapply_slack_accounts(new_config)
         end
@@ -82,6 +130,44 @@ module Sebas
 
         private def reapply_qqbot_accounts(new_config : Config::Config) : Nil
           new_config.channels.qqbot.try(&.accounts.each { |account| register_qqbot_adapter(account) if account.credentials_complete? })
+        end
+
+        # manager listener 热更：manager_bot 增删/owner/token 变更 → 停旧起新
+        # （stop 锚定旧实例；配置删除即停，不建半套）。
+        private def reapply_telegram_manager(new_config : Config::Config) : Nil
+          manager = new_config.channels.telegram.try(&.manager_bot)
+          old = @telegram_manager_listener
+          if manager.nil? || manager.owner_user_id.nil?
+            old.try(&.stop)
+            @telegram_manager_listener = nil
+            return
+          end
+          token = resolve_manager_token(manager.token_ref)
+          if token.nil?
+            old.try(&.stop)
+            @telegram_manager_listener = nil
+            return
+          end
+          owner = manager.owner_user_id
+          unless owner
+            old.try(&.stop)
+            @telegram_manager_listener = nil
+            return
+          end
+          if old && old.same_config?(owner, token)
+            return
+          end
+          old.try(&.stop)
+          store = ::Sebas::Platform::Store::TelegramManagerStore.new(Store::Store.new(@data_dir / "sebas.db").db)
+          ::Sebas::Platform::Store::TelegramManagerStore.ensure_runtime_schema(store.db)
+          api = ::Sebas::Channels::Telegram::BotApi.new(token, nil, poll_timeout: 35)
+          listener = ::Sebas::Channels::Telegram::ManagerListener.new(
+            ::Sebas::Channels::Telegram::ManagerListener::Setup.new(
+              ::Sebas::Channels::Telegram::ManagerListener::MANAGER_ACCOUNT_ID,
+              owner, token, nil, store),
+            api)
+          listener.start
+          @telegram_manager_listener = listener
         end
 
         private def reapply_wecom_accounts(new_config : Config::Config) : Nil

@@ -8,6 +8,11 @@ require "../../platform/onboarding/qr"
 require "../../platform/onboarding/probe"
 require "../../platform/onboarding/wecom"
 require "../../platform/onboarding/weixin"
+require "../../platform/onboarding/telegram_managed"
+require "../../platform/store/telegram_manager_store"
+require "../../channels/telegram/bot_api"
+require "../../channels/telegram/manager_listener"
+
 require "../../platform/setup/lock"
 require "../../platform/setup/staging"
 require "../../platform/config/reload"
@@ -28,7 +33,7 @@ module Sebas
   module Admin
     module Service
       class OnboardingService
-        SUPPORTED_CHANNELS = %w[lark wecom weixin qqbot]
+        SUPPORTED_CHANNELS = %w[lark wecom weixin qqbot telegram]
 
         # 与 setup / `accounts create --qr` 同口径（#866）。
         DEFAULT_AGENT_ID = "main"
@@ -450,10 +455,50 @@ module Sebas
             return factory.call(channel)
           end
           case channel
-          when "lark"   then ::Sebas::Platform::Onboarding::Feishu::Provider.new
-          when "wecom"  then ::Sebas::Platform::Onboarding::Wecom::Provider.new
-          when "weixin" then ::Sebas::Platform::Onboarding::Weixin::Provider.new
+          when "lark"     then ::Sebas::Platform::Onboarding::Feishu::Provider.new
+          when "wecom"    then ::Sebas::Platform::Onboarding::Wecom::Provider.new
+          when "weixin"   then ::Sebas::Platform::Onboarding::Weixin::Provider.new
+          when "telegram" then telegram_managed_provider
           end
+        end
+
+        # Telegram Managed（M10.2-WP7 #881，契约 §6.5/Q12=A）：provider 只在
+        # gateway 进程构造（listener 同进程 claim；CLI 侧经 IPC 委托本服务）。
+        # manager token 经 token_ref 解析 vault（不落日志）；manager username
+        # 由 getMe 探测（顺带验证 token 有效性）；attempt 状态落
+        # TelegramManagerStore（data_dir/sebas.db）。
+        private def telegram_managed_provider : ::Sebas::Platform::Onboarding::Provider?
+          config = ::Sebas::Platform::Config::Loader.from_content(File.read(@config_path), @config_path.parent)
+          manager = config.channels.telegram.try(&.manager_bot)
+          unless manager && manager.owner_user_id
+            raise ::Sebas::Platform::Onboarding::Error.new(
+              "telegram 扫码创建需要 channels.telegram.manager_bot 配置（token_ref + owner_user_id）；gateway 未配置时请用手工 bot_token 路径")
+          end
+          vault = @vault
+          unless vault
+            raise ::Sebas::Platform::Onboarding::Error.new("onboarding service 未装配 vault")
+          end
+          ref = ::Sebas::Platform::Keys::CredentialRef.parse(manager.token_ref)
+          token = vault.get(ref.channel_type, ref.account_id, ref.name)
+          if token.nil? || token.strip.empty?
+            raise ::Sebas::Platform::Onboarding::Error.new("manager token_ref 在 vault 中无值（#{ref.channel_type}/#{ref.account_id}/#{ref.name}）")
+          end
+          api = ::Sebas::Channels::Telegram::BotApi.new(token, nil, poll_timeout: 10)
+          me = api.me
+          username = me.try(&.dig?("result", "username")).try(&.as_s?) ||
+                     me.try(&.dig?("username")).try(&.as_s?)
+          owner = manager.owner_user_id
+          unless owner
+            raise ::Sebas::Platform::Onboarding::Error.new("manager_bot.owner_user_id 必须为正整数")
+          end
+          store = ::Sebas::Platform::Store::TelegramManagerStore.new(::Sebas::Platform::Store::Store.new(@data_dir / "sebas.db").db)
+          ::Sebas::Platform::Store::TelegramManagerStore.ensure_runtime_schema(store.db)
+          ::Sebas::Platform::Onboarding::TelegramManaged::Provider.new(
+            ::Sebas::Platform::Onboarding::TelegramManaged::Setup.new(
+              ::Sebas::Channels::Telegram::ManagerListener::MANAGER_ACCOUNT_ID,
+              owner,
+              username || "manager",
+              store))
         end
 
         private def clock_now : Int64

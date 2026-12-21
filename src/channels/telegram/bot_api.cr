@@ -108,6 +108,23 @@ module Sebas
           request("getUpdates", params).as_a.map { |entry| BotApi.parse_update(entry) }
         end
 
+        # get_raw_updates（M10.2-WP7 #881）：manager listener 专用——返回原始
+        # update JSON 数组（managed_bot 形态不进既有 Update 收发语义）。offset
+        # 语义与 getUpdates 相同（传已处理最大 id+1）。
+        def get_raw_updates(offset : Int64?) : Array(::JSON::Any)
+          params = {"timeout" => @poll_timeout.to_s}
+          params["offset"] = offset.to_s if offset
+          request("getUpdates", params).as_a
+        end
+
+        # getManagedBotToken（M10.2-WP7 #881，契约 §6.5）：manager token 代取
+        # 子 Bot token。返回 token 字符串；错误响应由 request 抛 BotApiError。
+        def get_managed_bot_token(user_id : Int64) : String?
+          result = request("getManagedBotToken", {"user_id" => user_id.to_s})
+          result.dig?("result", "token").try(&.as_s?) ||
+            result.dig?("token").try(&.as_s?)
+        end
+
         # getMe（M10.2-WP6 #880，契约 §6.5）：manager token 探测用——校验
         # can_manage_bots=true 才能托管创建子 Bot；返回原始 result 供调用方判字段。
         def me : ::JSON::Any?
