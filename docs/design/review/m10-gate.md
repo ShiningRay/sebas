@@ -98,3 +98,53 @@ e2e static / changes / verifier / final-verdict）以本 PR checks 为准。
 Implementer 侧证据齐备：七包全部合并（前六包）+ 本包故障矩阵/文档回写/m10-gate 成文；九项主线
 逐项有自动化证据；必注入故障十项全覆盖；本期缺陷一项（通知接线缺口）已修复并披露。结论提交
 独立 Verifier 终验；阻断 / 应修 0 项待终验确认。
+
+---
+
+# M10.2 渠道子期验收段（WP9 #883 起草，2026-12-21）
+
+> 行版口径：本文段写于 `feat/883`（base c9f5dec）。M10.2 九包（#875–#883）全链
+> 证据勾稽：实现与验证分离——真机走查由 Maintainer/独立 Verifier 执行；本段只
+> 汇编自动化证据与诚实标注「未验证」项，不宣称真机已过。
+
+## M10.2 包一览（九包）
+
+| 工作包 | issue | PR | squash |
+|---|---|---|---|
+| WP1 共享 onboarding 扩展 | #875 | #1008 | 2bc524a |
+| WP2 运行时共享前置 | #876 | #977 | d017450 |
+| WP3 微信配置与 iLink 扫码 | #877 | #1012 | f840de4 |
+| WP4 微信运行时 | #878 | #1013 | aaa53c2 |
+| WP5 QQ 渠道 | #879 | #1014 | e377cdd |
+| WP6 Telegram 凭据模型 | #880 | #1036 | 0126e9f |
+| WP7 Telegram Managed Bots | #881 | #1044 | a79d9e1 |
+| WP8 入口与文档 | #882 | #1045 | c9f5dec |
+| WP9 独立验收 | #883 | 本 PR | 本 PR squash |
+
+## 提案 §10 十三项逐项状态
+
+| # | 条目 | 状态 | 证据 |
+|---|---|---|---|
+| 1 | weixin/qqbot 配置可加载，缺凭据/非法 base/重复 id 有 spec | 已验证 | loader_spec、weixin_loader_spec（#877）、qqbot `validate_qqbot_app_ids`（#1014 diff） |
+| 2 | 微信真实扫码绑定（验证码/redirect/过期/取消/binded_redirect） | **未验证（真机）**；协议 fixture 已验证 | weixin_loader_spec 状态映射 + provider spec（scaned/verify_code_blocked/scaned_but_redirect/binded_redirect 全分支）；真机扫码留 Maintainer 走查 |
+| 3 | QQ 手工路径交付；UI 不宣称扫码新建 | 已验证 | entry_points_spec「qqbot 提示手工路径与开放平台，不出现扫码新建表述」+ examples/qqbot-bot.yaml |
+| 4 | QQ token 主机/intents/C2C 与群聊 msg_id 真机或协议 fixture | **未验证（真机）**；协议 fixture 已验证 | qqbot_gateway_spec（出站形状/msg_seq/4000 分片/close code 分流）+ qqbot_resume_spec（Resume 续传）；真机 C2C/群 @ 往返留走查 |
+| 5 | Telegram 三形态可读 + manager 引导到扫码创建全链 | **未验证（真机）**；三形态与 claim fixture 已验证 | telegram_credentials_spec（三形态/优先级/旧配置零改动）+ telegram_manager_spec（owner 隔离/identity 不一致/token 失败/重放去重/单活跃）；真机 managed 创建留走查 |
+| 6 | 微信 getupdates 与 QQ WSS 真实文本往返 + 多账号不串号 | **未验证（真机）**；多账号不串号已验证 | 双账号回归（WP2 #977）——各账号恰一次自己的回复；真机往返留走查 |
+| 7 | 三类落库窗口故障注入可恢复不重复 | 已验证 | weixin_runtime_spec 三类崩溃注入（#1013，恢复且不重复处理） |
+| 8 | 热更新新增/删除/轮换后适配器启停与健康 | 已验证 | WP2 reapply 管道（#977）+ gateway_messengers telegram/qqbot/manager 分支 + telegram_manager_spec「same_config? 热更判定」（本轮）+ qqbot_resume_spec（session 续传，本轮） |
+| 9 | ReloadFailed 回执 + 无 Binding 不落 front desk | 已验证 | WP2（#977）：reload 三态回执 + owner-only 渠道闸 |
+| 10 | 扫码者单聊 allowlist、群聊默认关闭、创建者缺失 fail-closed | 已验证 | #817 既有口径 + telegram_manager_spec owner 隔离（非 owner 进隔离审计） |
+| 11 | 标准四条 + 三平台 CI + docs FAIL=0 + verify | 已验证 | WP1–WP8 各 PR CI 十项全绿记录（checks 历史） |
+| 12 | 未验证条目明确标注 | 已验证 | 即本表（2/4/5/6 真机项） |
+| 13 | SBOM 无 UNLICENSED connector；MIT 声明完整 | 已验证 | research 文档记录：qqbot 官方 SDK `UNLICENSED` 未引入（Q2=A 不交付扫码 connector，shard.lock 无 Tencent 包）；weixin 参考 `@tencent-weixin/openclaw-weixin` MIT——Crystal 独立实现，不捆绑 Node runtime |
+
+## 未验证清单（真机走查入口，Maintainer/Verifier 执行）
+
+1. 微信：iLink 真机扫码绑定全流程（含验证码、redirect 切换、过期刷新、取消、binded_redirect）与 getupdates 文本往返。
+2. QQ：真实 C2C 与群聊 @ 文本往返（token 主机与 intents 权限核验）。
+3. Telegram：manager 引导 → t.me/newbot 深链扫码创建 → child identity 校验 → token/账号落地 → 收发全链。
+
+**No-Go 红线复核**：上述自动化证据未见「秘密进日志/回执/配置」（verify 凭据正则三处文案整改后 0）、
+「无 Binding 消息进 front desk」（owner-only 闸 spec）、「多账号串号」（双账号回归）、「未知态盲重发」
+（outbox 未知态保护）四类——真机走查时按同一红线复核。
