@@ -197,28 +197,28 @@ class MainChecksTest < Minitest::Test
     assert_equal "pending", result.state
   end
 
-  # main push 侧别名（ci.yml macos 矩阵按事件切 runner 名）：分支保护名单
-  # 叫 spec / macos-latest，main merge commit（push 侧）实际落名 macos-ci。
+  # 过渡期别名（ci.yml macos 矩阵曾按事件切 runner 名）：分支保护名单现为
+  # spec / macos-ci，切换期仍在飞的旧运行可能落名 spec / macos-latest。
   # 等待器必须认别名，否则永久超时（真机实测拦截案例）。
   def test_macos_push_alias_satisfies_required_context
-    full = ["spec / ubuntu-latest", "spec / macos-latest", "spec / windows-latest", "ameba", "verify"]
+    full = ["spec / ubuntu-latest", "spec / macos-ci", "spec / windows-latest", "ameba", "verify"]
     result = run_check(
       required: full,
       runs: [
         {"name" => "spec / ubuntu-latest", "status" => "COMPLETED", "conclusion" => "SUCCESS"},
-        {"name" => "spec / macos-ci", "status" => "COMPLETED", "conclusion" => "SUCCESS"},
+        {"name" => "spec / macos-latest", "status" => "COMPLETED", "conclusion" => "SUCCESS"},
         {"name" => "spec / windows-latest", "status" => "COMPLETED", "conclusion" => "SUCCESS"},
         {"name" => "ameba", "status" => "COMPLETED", "conclusion" => "SUCCESS"},
         {"name" => "verify", "status" => "COMPLETED", "conclusion" => "SUCCESS"}
       ])
-    assert result.green?, "macos-ci 别名应满足 macos-latest 必检：#{result.to_h}"
+    assert result.green?, "macos-latest 别名应满足 macos-ci 必检：#{result.to_h}"
 
     # 别名的失败同样判 failed。
     failed_alias = run_check(
       required: full,
-      runs: [{"name" => "spec / macos-ci", "status" => "COMPLETED", "conclusion" => "FAILURE"}])
+      runs: [{"name" => "spec / macos-latest", "status" => "COMPLETED", "conclusion" => "FAILURE"}])
     assert_equal "failed", failed_alias.state
-    assert_includes failed_alias.failed, "spec / macos-latest"
+    assert_includes failed_alias.failed, "spec / macos-ci"
   end
 
   # App 绑定（#336 review round 3/4）：绑定 App 的必检只认该 App 的 check
