@@ -17,7 +17,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.tui_dispatch("sessions.ensure", params)
           end
         end
 
@@ -64,7 +64,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.tui_dispatch("tui.input", params)
           end
         end
 
@@ -78,7 +78,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.tui_dispatch("tui.submissions.get", params)
           end
         end
       end

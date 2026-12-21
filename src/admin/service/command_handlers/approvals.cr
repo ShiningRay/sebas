@@ -17,7 +17,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.approvals_decide("approvals.approve", params)
           end
         end
 
@@ -31,7 +31,7 @@ module Sebas
           end
 
           def call(commands : Commands, params : Params) : Result?
-            commands.call_legacy(name, params)
+            commands.approvals_decide("approvals.deny", params)
           end
         end
 

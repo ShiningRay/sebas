@@ -140,63 +140,6 @@ module Sebas
           definition.handler.call(self, params)
         end
 
-        # 过渡期委托目标（WP3/WP4 逐域迁入 handler 后逐段删除）：原顶层 case
-        # 原样保留，LegacyHandler 变体经此执行既有业务方法。分支表复杂度即
-        # 「一条命令一个分支」的契约形状，豁免圈复杂度检查。
-        # ameba:disable Metrics/CyclomaticComplexity
-        def call_legacy(command : String, params : Hash(String, JSON::Any)) : Result?
-          case command
-          when "agents.create"     then agents_create(params)
-          when "agents.update"     then agents_update(params)
-          when "approvals.approve" then approvals_decide("approvals.approve", params)
-          when "approvals.deny"    then approvals_decide("approvals.deny", params)
-          when "tui.input", "tui.submissions.get", "sessions.ensure"
-            tui_dispatch(command, params)
-          when "fork"                       then fork_join(command, params)
-          when "join"                       then fork_join(command, params)
-          when "llm.metrics.snapshot"       then metrics_snapshot(params)
-          when "workflows.create"           then workflows_write("workflows.create", params)
-          when "workflows.update"           then workflows_write("workflows.update", params)
-          when "workflows.delete"           then workflows_write("workflows.delete", params)
-          when "workflows.enable"           then workflows_write("workflows.enable", params)
-          when "workflows.run"              then workflows_run(params)
-          when "runs.cancel"                then runs_cancel(params)
-          when "runs.replay"                then runs_replay(params)
-          when "recoveries.resume"          then recoveries_write("resume", params)
-          when "recoveries.retry"           then recoveries_write("retry", params)
-          when "recoveries.skip"            then recoveries_write("skip", params)
-          when "recoveries.cancel"          then recoveries_write("cancel", params)
-          when "models.refresh"             then models_refresh(params)
-          when "providers.create"           then providers_write("providers.create", params)
-          when "providers.update"           then providers_write("providers.update", params)
-          when "providers.delete"           then providers_write("providers.delete", params)
-          when "providers.rotate-key"       then providers_rotate(params)
-          when "plugins.validate"           then plugins_validate(params)
-          when "plugins.install"            then plugins_write("plugins.install", params)
-          when "plugins.enable"             then plugins_write("plugins.enable", params)
-          when "plugins.disable"            then plugins_write("plugins.disable", params)
-          when "plugins.activate"           then plugins_write("plugins.activate", params)
-          when "plugins.rollback"           then plugins_write("plugins.rollback", params)
-          when "plugins.uninstall"          then plugins_write("plugins.uninstall", params)
-          when "accounts.create"            then accounts_dispatch("accounts.create", params)
-          when "accounts.update"            then accounts_dispatch("accounts.update", params)
-          when "accounts.delete"            then accounts_dispatch("accounts.delete", params)
-          when "accounts.enable"            then accounts_dispatch("accounts.enable", params)
-          when "accounts.disable"           then accounts_dispatch("accounts.disable", params)
-          when "accounts.rotate-credential" then accounts_dispatch("accounts.rotate-credential", params)
-          when "channels.probe"             then accounts_dispatch("channels.probe", params)
-          when "onboarding.begin"           then onboarding_dispatch("onboarding.begin", params)
-          when "onboarding.poll"            then onboarding_dispatch("onboarding.poll", params)
-          when "onboarding.cancel"          then onboarding_dispatch("onboarding.cancel", params)
-          when "onboarding.verify"          then onboarding_dispatch("onboarding.verify", params)
-          when "models.add"                 then models_write("models.add", params)
-          when "models.remove"              then models_write("models.remove", params)
-          when "models.enable"              then models_write("models.enable", params)
-          when "bindings.create"            then bindings_write("bindings.create", params)
-          when "bindings.remove"            then bindings_write("bindings.remove", params)
-          end
-        end
-
         # ---- accounts ----
 
         # 运行期状态内省（契约 §4.1，M8.8-WP2 #847）：与 accounts 域共用
@@ -209,7 +152,7 @@ module Sebas
 
         # accounts 域分派：网关注入 AccountsService（#846）时按命令转接；
         # 未装配统一 501（无热重载上下文的嵌入式场景），不返回空对象。
-        private def accounts_dispatch(command : String, params : Hash(String, JSON::Any)) : Result
+        def accounts_dispatch(command : String, params : Hash(String, JSON::Any)) : Result
           service = @accounts_service
           return Result.unavailable("accounts commands not wired") if service.nil?
           case command
@@ -254,7 +197,7 @@ module Sebas
 
         # Web 扫码接线（#867）：网关注入 OnboardingService 时按命令转接；
         # 未装配统一 501，不返回空对象。
-        private def onboarding_dispatch(command : String, params : Hash(String, JSON::Any)) : Result
+        def onboarding_dispatch(command : String, params : Hash(String, JSON::Any)) : Result
           service = @onboarding_service
           return Result.unavailable("onboarding commands not wired") if service.nil?
           case command
@@ -294,7 +237,7 @@ module Sebas
         # ---- providers ----
 
         # 写命令分派（契约 §3–§6）：未注入实现时 501；入参校验在 writer 内单点。
-        private def providers_write(command : String, params : Hash(String, JSON::Any)) : Result
+        def providers_write(command : String, params : Hash(String, JSON::Any)) : Result
           writer = @providers_writer
           return Result.unavailable("provider write commands not wired") if writer.nil?
           case command
@@ -320,7 +263,7 @@ module Sebas
           writer.list
         end
 
-        private def bindings_write(command : String, params : Hash(String, JSON::Any)) : Result
+        def bindings_write(command : String, params : Hash(String, JSON::Any)) : Result
           writer = @bindings_writer
           return Result.unavailable("bindings write commands not wired") if writer.nil?
           case command
@@ -336,7 +279,7 @@ module Sebas
         # models.add / models.remove（M9.5 扩展）：手动补充/隐藏模型条目，
         # 走 providers 同一写管线（providers.<name>.extra_models / hidden_models
         # 落盘）；未注入实现时 501。
-        private def models_write(command : String, params : Hash(String, JSON::Any)) : Result
+        def models_write(command : String, params : Hash(String, JSON::Any)) : Result
           writer = @providers_writer
           return Result.unavailable("model write commands not wired") if writer.nil?
           case command
@@ -349,7 +292,7 @@ module Sebas
         end
 
         # rotate-key（契约 §7）：只写 vault；未注入实现时 501。载荷不进日志。
-        private def providers_rotate(params : Hash(String, JSON::Any)) : Result
+        def providers_rotate(params : Hash(String, JSON::Any)) : Result
           writer = @providers_writer
           return Result.unavailable("provider write commands not wired") if writer.nil?
           writer.rotate_key(JSON::Any.new(params))
@@ -376,7 +319,7 @@ module Sebas
           view.list(params)
         end
 
-        private def models_refresh(params : Hash(String, JSON::Any)) : Result
+        def models_refresh(params : Hash(String, JSON::Any)) : Result
           view = @models_view
           return Result.unavailable("models.refresh not wired") if view.nil?
           view.refresh(params)
@@ -398,23 +341,27 @@ module Sebas
           view.get(params)
         end
 
-        private def plugins_validate(params : Hash(String, JSON::Any)) : Result
+        def plugins_validate(params : Hash(String, JSON::Any)) : Result
           view = @plugins_view
           return Result.unavailable("plugins.validate not wired") if view.nil?
           view.validate(params)
         end
 
         # 状态机写命令（契约 §4/§6）：未注入时 501，与其余写命令同口径。
-        private def plugins_write(command : String, params : Hash(String, JSON::Any)) : Result
+        def plugins_write(command : String, params : Hash(String, JSON::Any)) : Result
           writer = @plugins_writer
           return Result.unavailable("#{command} not wired") if writer.nil?
+          # 未知 action 不得落入破坏性 writer（M10.1-WP4 #1023：proposal
+          # 问题 3——原 else 默认 uninstall，未知值会变成卸载操作）。
           case command
-          when "plugins.install"  then writer.install(params)
-          when "plugins.enable"   then writer.enable(params)
-          when "plugins.disable"  then writer.disable(params)
-          when "plugins.activate" then writer.activate(params)
-          when "plugins.rollback" then writer.rollback(params)
-          else                         writer.uninstall(params)
+          when "plugins.install"   then writer.install(params)
+          when "plugins.enable"    then writer.enable(params)
+          when "plugins.disable"   then writer.disable(params)
+          when "plugins.activate"  then writer.activate(params)
+          when "plugins.rollback"  then writer.rollback(params)
+          when "plugins.uninstall" then writer.uninstall(params)
+          else
+            Result.invalid("unknown plugins command: #{command}")
           end
         end
 
@@ -422,7 +369,7 @@ module Sebas
 
         # 写命令分派（契约 §3.3–§3.6）：参数校验留在服务层，传输层只解码。
         # 未注入实现时 501，与其余组件未装配口径一致。
-        private def workflows_write(command : String, params : Hash(String, JSON::Any)) : Result
+        def workflows_write(command : String, params : Hash(String, JSON::Any)) : Result
           writer = @workflow_writer
           return Result.unavailable("workflow write commands not wired") if writer.nil?
           id = params["id"]?.try(&.as_s?)
@@ -452,7 +399,7 @@ module Sebas
         # 只读视图（契约 §3.2）：workflows[] 的 revision 是文件 sha256，directory
         # 段把「目录里有但没装载」的文件连同 reason 一起还给运维。
         # runs.cancel（M9.2-WP3 #710）：run_id 必填，force 缺省 false。
-        private def runs_cancel(params : Hash(String, JSON::Any)) : Result
+        def runs_cancel(params : Hash(String, JSON::Any)) : Result
           writer = @run_cancel_writer
           return Result.unavailable("runs.cancel not available: run cancel writer 未装配") unless writer
 
@@ -466,7 +413,7 @@ module Sebas
         end
 
         # runs.replay（M9.2-WP4 #711）：run_id 必填；operator 记入账本载荷。
-        private def runs_replay(params : Hash(String, JSON::Any)) : Result
+        def runs_replay(params : Hash(String, JSON::Any)) : Result
           writer = @run_replay_writer
           return Result.unavailable("runs.replay not available: run replay writer 未装配") unless writer
 
@@ -483,7 +430,7 @@ module Sebas
         # 同一恢复服务、鉴权和 guarded transition」）：recovery_id 必填；operator
         # 记入账本载荷。语义单点在 RecoveryWriteService（与自动派发共用
         # claim/审计/互斥），传输层不得直连 SQLite 另造语义。
-        private def recoveries_write(action : String, params : Hash(String, JSON::Any)) : Result
+        def recoveries_write(action : String, params : Hash(String, JSON::Any)) : Result
           writer = @recovery_writer
           return Result.unavailable("recoveries.#{action} not available: recovery writer 未装配") unless writer
 
@@ -491,11 +438,15 @@ module Sebas
           return Result.invalid("recovery_id is required") if recovery_id.nil? || recovery_id.empty?
 
           operator = params["operator"]?.try(&.as_s?) || "token-authenticated"
+          # 未知 action 不得落入破坏性 writer（M10.1-WP4 #1023：proposal
+          # 问题 3——原 else 默认 cancel，未知值会变成取消操作）。
           case action
           when "resume" then writer.resume(recovery_id, operator)
           when "retry"  then writer.retry(recovery_id, operator)
           when "skip"   then writer.skip(recovery_id, operator)
-          else               writer.cancel(recovery_id, operator)
+          when "cancel" then writer.cancel(recovery_id, operator)
+          else
+            Result.invalid("unknown recoveries action: #{action}")
           end
         rescue ex : JSON::ParseException
           Result.invalid("recoveries.#{action}: invalid params (#{ex.message})")
@@ -509,7 +460,7 @@ module Sebas
 
         # workflows.run（手动立即运行）：id 必填；operator 记入账本载荷；
         # event_id 可选（显式传时经引擎 intent 幂等去重，缺省一次性新 run）。
-        private def workflows_run(params : Hash(String, JSON::Any)) : Result
+        def workflows_run(params : Hash(String, JSON::Any)) : Result
           writer = @workflow_run_writer
           return Result.unavailable("workflows.run not available: run writer 未装配") unless writer
 
@@ -555,7 +506,7 @@ module Sebas
           Result.ok({"agents" => JSON::Any.new(entries)})
         end
 
-        private def agents_create(params : Hash(String, JSON::Any)) : Result
+        def agents_create(params : Hash(String, JSON::Any)) : Result
           admin = @agent_admin
           return Result.unavailable("agents.create not available: agent admin 未装配") unless admin
 
@@ -582,7 +533,7 @@ module Sebas
           end
         end
 
-        private def agents_update(params : Hash(String, JSON::Any)) : Result
+        def agents_update(params : Hash(String, JSON::Any)) : Result
           admin = @agent_admin
           return Result.unavailable("agents.update not available: agent admin 未装配") unless admin
 
@@ -653,7 +604,7 @@ module Sebas
           Result.ok({"pending" => JSON::Any.new(items)})
         end
 
-        private def approvals_decide(command : String, params : Hash(String, JSON::Any)) : Result
+        def approvals_decide(command : String, params : Hash(String, JSON::Any)) : Result
           center = @approvals_center
           return Result.unavailable("#{command} not available: approvals 组件未装配") unless center
 
@@ -673,7 +624,7 @@ module Sebas
 
         # 校验与幂等落库在 GatewayTui（handler）；这里只做错误形状归一：
         # StoreError 一律 400，与 IPC 时代 error_response 的语义对齐。
-        private def tui_dispatch(command : String, params : Hash(String, JSON::Any)) : Result
+        def tui_dispatch(command : String, params : Hash(String, JSON::Any)) : Result
           handler = @tui_handler
           return Result.unavailable("#{command} not available: tui 组件未装配") unless handler
 
@@ -687,7 +638,7 @@ module Sebas
 
         # ---- fork / join ----
 
-        private def fork_join(command : String, params : Hash(String, JSON::Any)) : Result
+        def fork_join(command : String, params : Hash(String, JSON::Any)) : Result
           handler = @fork_handler
           return Result.unavailable("#{command} not available: fork 组件未装配") unless handler
 
@@ -701,7 +652,7 @@ module Sebas
 
         # ---- metrics ----
 
-        private def metrics_snapshot(params : Hash(String, JSON::Any)) : Result
+        def metrics_snapshot(params : Hash(String, JSON::Any)) : Result
           session_key = params["session_key"]?.try(&.as_s?)
           return Result.invalid("session_key required") if session_key.nil? || session_key.empty?
           Result.ok(@metrics.snapshot(session_key).as_h)
