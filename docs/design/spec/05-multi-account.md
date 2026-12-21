@@ -387,3 +387,7 @@ wecom / lark 账号即使通过 `Loader` 校验也不会进 `ChannelRegistry`，
   **M10.3-WP3 #889 钉钉出站**：会话内回复经 sessionWebhook POST（文本/Markdown，errcode 非 0 显式报错）；
   主动发送降级（首版创建物未预置主动发送权限，显式 invalid 不报成功）；send_with_context 上下文闸
   （peer/account 一致性检查 + webhook 过期检查，跨 peer/account 不发到别的会话）。
+  **M10.3-WP4 #890 Owner 配对码**：DingtalkPairingStore 持久化（account_id 单活跃、
+  bcrypt 码哈希、错码限次与超时失效）+ PairingManager（generate_code 8 字符短码
+  + 30 分钟过期 + bind_callback 注入 allowlist 写入——不经 admin service 直接
+  依赖避免循环 require）；群聊不参与配对且保持默认关闭；未配对账号 fail-closed。
