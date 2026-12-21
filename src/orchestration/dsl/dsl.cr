@@ -116,8 +116,8 @@ module Sebas
           unless {"cron", "event", "webhook", "account"}.includes?(type)
             raise DSLError.new("workflow.#{wf_id}.trigger.type must be cron/event/webhook/account (got '#{type}')")
           end
-          schedule = node["schedule"]?.try(&.as_s?) || ""
-          source = node["source"]?.try(&.as_s?) || ""
+          schedule = parse_string_field(node, "schedule", wf_id) || ""
+          source = parse_string_field(node, "source", wf_id) || ""
           if type == "cron" && schedule.empty?
             raise DSLError.new("workflow.#{wf_id}.trigger.schedule is required for cron")
           end
@@ -125,6 +125,16 @@ module Sebas
             raise DSLError.new("workflow.#{wf_id}.trigger.source is required for #{type}")
           end
           Trigger.new(type, schedule, source)
+        end
+
+        # F7（M10.4-WP1 #904）：裸 on/off/yes/no 会被 YAML 当布尔，给了值却
+        # 不是字符串时按 §4.6 提示加引号，不误报 "is required"。
+        private def parse_string_field(node : YAML::Any, key : String, wf_id : String) : String?
+          field = node[key]?
+          if field && !field.raw.nil? && field.as_s?.nil?
+            raise DSLError.new("workflow.#{wf_id}.trigger.#{key} must be a string (quote YAML literals such as on/off/yes/no)")
+          end
+          field.try(&.as_s?)
         end
 
         private def parse_action(node : YAML::Any, wf_id : String, index : Int32) : Action

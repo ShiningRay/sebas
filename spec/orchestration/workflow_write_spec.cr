@@ -151,3 +151,69 @@ module Sebas
     end
   end
 end
+
+describe "workflow classify 单一真源（M10.4-WP1 #904）" do
+  it "classify 对 webhook source 含冒号判 Invalid（F1：写盘前拦截）" do
+    source = wf_yaml("colon-wf", trigger_type: "webhook", source: "has:colon")
+    entry = ::Sebas::Orchestration::WorkflowDirectory.classify(source, "colon-wf.yaml", ["main"])
+    entry.status.should eq(::Sebas::Orchestration::WorkflowDirectory::Status::Invalid)
+  end
+
+  it "classify 判定序：Loaded/Disabled/Invalid 各归其位" do
+    ok = ::Sebas::Orchestration::WorkflowDirectory.classify(wf_yaml("a-ok"), "a-ok.yaml", ["main"])
+    ok.status.should eq(::Sebas::Orchestration::WorkflowDirectory::Status::Loaded)
+    dis = ::Sebas::Orchestration::WorkflowDirectory.classify(
+      wf_yaml("b-dis", enabled: false), "b-dis.yaml", ["main"]
+    )
+    dis.status.should eq(::Sebas::Orchestration::WorkflowDirectory::Status::Disabled)
+  end
+
+  it "scan 输出与 classify 一致（含跨文件 DuplicateId）" do
+    env = wf_write_env
+    dir = env[:workflows]
+    File.write(dir / "a-ok.yaml", wf_yaml("scan-ok"))
+    File.write(dir / "b-dup.yaml", wf_yaml("scan-ok"))
+    entries = ::Sebas::Orchestration::WorkflowDirectory.scan(dir, ["main"])
+    entries.size.should eq(2)
+    entries.first.status.should eq(::Sebas::Orchestration::WorkflowDirectory::Status::Loaded)
+    entries.last.status.should eq(::Sebas::Orchestration::WorkflowDirectory::Status::DuplicateId)
+  end
+
+  it "writer.create 拒绝含冒号 source（parse_source → classify 同一真源）" do
+    env = wf_write_env
+    source = wf_yaml("colon-create", trigger_type: "webhook", source: "has:colon")
+    result = env[:writer].create(source)
+    result.status.should eq(400)
+    result.ok?.should be_false
+    File.exists?(env[:workflows] / "colon-create.yaml").should be_false
+  end
+
+  it "F2：update 已装载工作流为含冒号 source 回 400，旧文件与旧 hook 注册保留" do
+    env = wf_write_env
+    env[:writer].create(wf_yaml("f2-wf", "webhook", "hook-f2")).status.should eq(201)
+    env[:triggers].webhook?("hook-f2").should be_true
+    before = File.read(env[:workflows] / "f2-wf.yaml")
+    result = env[:writer].update("f2-wf", wf_yaml("f2-wf", "webhook", "bad:colon"), nil)
+    result.status.should eq(400)
+    File.read(env[:workflows] / "f2-wf.yaml").should eq(before)
+    env[:triggers].webhook?("hook-f2").should be_true
+  end
+
+  it "F3：对目录里的非法文件 enable 回 400，文件不动" do
+    env = wf_write_env
+    bad = wf_yaml("f3-wf", "webhook", "bad:colon")
+    File.write(env[:workflows] / "f3-wf.yaml", bad)
+    result = env[:writer].enable("f3-wf", true)
+    result.status.should eq(400)
+    File.read(env[:workflows] / "f3-wf.yaml").should eq(bad)
+  end
+
+  it "F7：裸 on 作 source 回 400，文案提示加引号" do
+    env = wf_write_env
+    source = wf_yaml("f7-wf", "webhook", "on").sub(%(source: "on"), "source: on")
+    result = env[:writer].create(source)
+    result.status.should eq(400)
+    result.error.to_s.should contain("quote YAML literals")
+    File.exists?(env[:workflows] / "f7-wf.yaml").should be_false
+  end
+end

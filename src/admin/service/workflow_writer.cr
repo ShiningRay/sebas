@@ -28,17 +28,28 @@ module Sebas
                        @ledger : (String, String, String -> Nil)? = nil)
         end
 
-        # 源文本先 parse 再 validate（校验期即拦非法内容，不落盘）。
+        # 源文本判定走 WorkflowDirectory.classify（M10.4-WP1 #904 抽取的单一
+        # 真源）：与 scan 同序 parse → enabled → 冒号 → validator。
+        # Loaded → 返回 workflow；Disabled → 另跑 validator（禁用态也须合法）；
+        # 其余回 invalid_argument（errors 取 Entry.errors），不落盘。
         private def parse_source(source : String) : {::Sebas::Orchestration::DSL::Workflow?, Array(String)}
           return {nil, ["source is required"]} if source.strip.empty?
-          workflow =
-            begin
-              ::Sebas::Orchestration::DSL::Parser.parse_workflow(source)
-            rescue ex : ::Sebas::Orchestration::DSL::DSLError
-              return {nil, [ex.message || "parse error"]}
+          entry = ::Sebas::Orchestration::WorkflowDirectory.classify(
+            source, "inline", @agent_ids.call)
+          case entry.status
+          when .loaded?
+            {entry.workflow, [] of String}
+          when .disabled?
+            workflow = entry.workflow
+            if workflow
+              errors = ::Sebas::Orchestration::DSL::Validator.validate(workflow, @agent_ids.call)
+              errors.empty? ? {workflow, [] of String} : {nil, errors}
+            else
+              {nil, ["disabled workflow has no parsed body"]}
             end
-          errors = ::Sebas::Orchestration::DSL::Validator.validate(workflow, @agent_ids.call)
-          {workflow, errors}
+          else
+            {nil, entry.errors}
+          end
         end
 
         private def path_for(id : String) : Path

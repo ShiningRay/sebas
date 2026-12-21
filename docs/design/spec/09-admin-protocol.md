@@ -244,6 +244,14 @@
   intent 幂等去重，重复调用不重跑（回执 `status=exists`）。未注册两态分流：
   目录无 `<id>.yaml` 404，文件在但未装载 409（原因与 `workflows.list` 的
   `directory.skipped` 同词表）。成功启动记账本 `run.manual_started`（operator 审计）。
+- 写命令单文件判定同源（M10.4-WP1 #904，workflow-write-consistency.md §4.1/§4.6）：
+  `workflows.create/update/enable` 的写前校验改调 `WorkflowDirectory.classify`
+  （与装载扫描 `scan` 同一单点，判定序 parse → enabled → 冒号 → validator 不变）：
+  含冒号的 webhook `trigger.source` 写盘前即 400（不再 2xx 落盘后进 `directory.skipped`）；
+  `enabled: false` 的禁用态仍须合法（Disabled 另跑 validator，有错即拒）；
+  `trigger.schedule/source` 给了值但非字符串时文案改为
+  `must be a string (quote YAML literals such as on/off/yes/no)`
+  （裸 `on`/`off`/`yes`/`no` 不再误报 "source is required"）。
 - 恢复写命令（M10-WP4 #832，unattended-recovery.md §10）：`recoveries.resume / retry / skip / cancel`
   四条（写 POST、认证强制）。语义单点在 RecoveryWriteService（与自动派发共用 claim/审计/互斥，
   展示层不直连 SQLite）：`resume` 仅 `waiting_user`（补凭据/信息后显式继续，派发 Attempt 不再弹回）；
