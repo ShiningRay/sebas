@@ -1,5 +1,10 @@
 require "json"
 require "./result"
+require "./command_definition"
+require "./command_handler"
+require "./command_registry"
+require "./command_params"
+require "./command_handlers/**"
 require "./sessions"
 require "./workflows"
 require "./workflow_writer"
@@ -43,34 +48,13 @@ module Sebas
           sessions.list
         ]
 
-        # 命令表：缺省可见性判定与「未知命令」同源，避免两个传输对同一命令
-        # 给出不同口径（HTTP 404 vs IPC unknown command）。
-        COMMANDS = %w[
-          agents.list agents.create agents.update
-          sessions.list sessions.read
-          approvals.pending approvals.approve approvals.deny
-          tui.input tui.submissions.get sessions.ensure
-          fork join
-          llm.metrics.snapshot
-          workflows.list
-          tools.list
-          skills.list skills.view
-          providers.list providers.get
-          models.list models.refresh
-          models.add models.remove models.enable
-          providers.create providers.update providers.delete providers.rotate-key
-          plugins.list plugins.get plugins.validate
-          plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback plugins.uninstall
-          workflows.create workflows.update workflows.delete workflows.enable
-          workflows.get workflows.run
-          runs.cancel runs.replay
-          recoveries.resume recoveries.retry recoveries.skip recoveries.cancel
-          accounts.list accounts.status accounts.get
-          accounts.create accounts.update accounts.delete accounts.enable accounts.disable accounts.rotate-credential
-          channels.probe
-          bindings.list bindings.create bindings.remove
-          onboarding.begin onboarding.poll onboarding.verify onboarding.cancel
-        ]
+        # 67 条命令注册表（M10.1-WP2 #1021）：known/auth/call/IPC/HTTP 只读
+        # 本表——由 command_handlers/** 的全部 CommandHandler 子类构造（宏在
+        # 运行时枚举 all_subclasses），name 与 {method, path} 双索引构造期校验。
+        REGISTRY = build_registry
+
+        # 67 条命令名（registry 派生；manifest spec 以此为基线快照）。
+        COMMANDS = REGISTRY.names
 
         getter store : ::Sebas::Platform::Store::Store
         getter data_dir : Path
@@ -139,16 +123,28 @@ module Sebas
         end
 
         def self.known?(command : String) : Bool
-          COMMANDS.includes?(command)
+          !REGISTRY.find(command).nil?
         end
 
         def self.auth_required?(command : String) : Bool
-          !ANONYMOUS_READ.includes?(command)
+          definition = REGISTRY.find(command)
+          definition ? !definition.anonymous : true
         end
 
         # 返回 nil 表示命令不在本服务管辖（传输层按 unknown command 处理）。
-        # ameba:disable Metrics/CyclomaticComplexity — 命令分派表，一条命令一个分支即契约
+        # 统一入口（M10.1-WP2 #1021）：registry 查 definition 后调 handler。
+        # 未知命令返回 nil（传输层映射 unknown command，契约不变）。
         def call(command : String, params : Hash(String, JSON::Any)) : Result?
+          definition = REGISTRY.find(command)
+          return unless definition
+          definition.handler.call(self, params)
+        end
+
+        # 过渡期委托目标（WP3/WP4 逐域迁入 handler 后逐段删除）：原顶层 case
+        # 原样保留，LegacyHandler 变体经此执行既有业务方法。分支表复杂度即
+        # 「一条命令一个分支」的契约形状，豁免圈复杂度检查。
+        # ameba:disable Metrics/CyclomaticComplexity
+        def call_legacy(command : String, params : Hash(String, JSON::Any)) : Result?
           case command
           when "agents.list"       then agents_list
           when "agents.create"     then agents_create(params)
@@ -722,6 +718,19 @@ module Sebas
           values.map do |value|
             value.as_s? || raise ArgumentError.new("#{name} must be an array of strings")
           end
+        end
+
+        # 编译期发现（M10.1-WP2 #1021）：枚举 CommandHandler 全部具体子类，
+        # 实例化并交给 CommandRegistry 校验构造。abstract 过滤排除基类。
+        private def self.build_registry : CommandRegistry
+          {% begin %}
+            {% handlers = CommandHandler.all_subclasses.select { |_s| !_s.abstract? } %}
+            CommandRegistry.new([
+              {% for h in handlers %}
+                {{ h.id }}.new.as(CommandHandler),
+              {% end %}
+            ])
+          {% end %}
         end
       end
     end

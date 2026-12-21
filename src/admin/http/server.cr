@@ -188,83 +188,17 @@ module Sebas
         end
 
         # 命令路由表（M9.1-WP1 #677）：与 IPC 同名同参数，唯一区别是编解码。
-        COMMAND_ROUTES = {
-          {"GET", "/api/v1/agents.list"}                 => "agents.list",
-          {"POST", "/api/v1/agents.create"}              => "agents.create",
-          {"POST", "/api/v1/agents.update"}              => "agents.update",
-          {"GET", "/api/v1/sessions.list"}               => "sessions.list",
-          {"GET", "/api/v1/sessions.read"}               => "sessions.read",
-          {"GET", "/api/v1/approvals.pending"}           => "approvals.pending",
-          {"POST", "/api/v1/approvals.approve"}          => "approvals.approve",
-          {"POST", "/api/v1/approvals.deny"}             => "approvals.deny",
-          {"POST", "/api/v1/tui.input"}                  => "tui.input",
-          {"GET", "/api/v1/tui.submissions.get"}         => "tui.submissions.get",
-          {"POST", "/api/v1/sessions.ensure"}            => "sessions.ensure",
-          {"POST", "/api/v1/fork"}                       => "fork",
-          {"POST", "/api/v1/join"}                       => "join",
-          {"GET", "/api/v1/llm.metrics.snapshot"}        => "llm.metrics.snapshot",
-          {"GET", "/api/v1/workflows.list"}              => "workflows.list",
-          {"GET", "/api/v1/workflows.get"}               => "workflows.get",
-          {"GET", "/api/v1/tools.list"}                  => "tools.list",
-          {"GET", "/api/v1/skills.list"}                 => "skills.list",
-          {"GET", "/api/v1/skills.view"}                 => "skills.view",
-          {"GET", "/api/v1/providers.list"}              => "providers.list",
-          {"GET", "/api/v1/providers.get"}               => "providers.get",
-          {"POST", "/api/v1/models.list"}                => "models.list",
-          {"POST", "/api/v1/models.refresh"}             => "models.refresh",
-          {"GET", "/api/v1/plugins.list"}                => "plugins.list",
-          {"GET", "/api/v1/plugins.get"}                 => "plugins.get",
-          {"POST", "/api/v1/workflows.create"}           => "workflows.create",
-          {"POST", "/api/v1/workflows.update"}           => "workflows.update",
-          {"POST", "/api/v1/workflows.delete"}           => "workflows.delete",
-          {"POST", "/api/v1/workflows.enable"}           => "workflows.enable",
-          {"POST", "/api/v1/workflows.run"}              => "workflows.run",
-          {"POST", "/api/v1/runs.cancel"}                => "runs.cancel",
-          {"POST", "/api/v1/runs.replay"}                => "runs.replay",
-          {"POST", "/api/v1/recoveries.resume"}          => "recoveries.resume",
-          {"POST", "/api/v1/recoveries.retry"}           => "recoveries.retry",
-          {"POST", "/api/v1/recoveries.skip"}            => "recoveries.skip",
-          {"POST", "/api/v1/recoveries.cancel"}          => "recoveries.cancel",
-          {"POST", "/api/v1/providers.create"}           => "providers.create",
-          {"POST", "/api/v1/providers.update"}           => "providers.update",
-          {"POST", "/api/v1/providers.delete"}           => "providers.delete",
-          {"POST", "/api/v1/providers.rotate-key"}       => "providers.rotate-key",
-          {"POST", "/api/v1/plugins.validate"}           => "plugins.validate",
-          {"POST", "/api/v1/plugins.install"}            => "plugins.install",
-          {"POST", "/api/v1/plugins.enable"}             => "plugins.enable",
-          {"POST", "/api/v1/plugins.disable"}            => "plugins.disable",
-          {"POST", "/api/v1/plugins.activate"}           => "plugins.activate",
-          {"POST", "/api/v1/plugins.rollback"}           => "plugins.rollback",
-          {"POST", "/api/v1/plugins.uninstall"}          => "plugins.uninstall",
-          {"GET", "/api/v1/accounts.list"}               => "accounts.list",
-          {"GET", "/api/v1/accounts.get"}                => "accounts.get",
-          {"GET", "/api/v1/accounts.status"}             => "accounts.status",
-          {"POST", "/api/v1/accounts.create"}            => "accounts.create",
-          {"POST", "/api/v1/accounts.update"}            => "accounts.update",
-          {"POST", "/api/v1/accounts.delete"}            => "accounts.delete",
-          {"POST", "/api/v1/accounts.enable"}            => "accounts.enable",
-          {"POST", "/api/v1/accounts.disable"}           => "accounts.disable",
-          {"POST", "/api/v1/accounts.rotate-credential"} => "accounts.rotate-credential",
-          {"GET", "/api/v1/channels.probe"}              => "channels.probe",
-          {"POST", "/api/v1/onboarding.begin"}           => "onboarding.begin",
-          {"POST", "/api/v1/onboarding.poll"}            => "onboarding.poll",
-          {"POST", "/api/v1/onboarding.cancel"}          => "onboarding.cancel",
-          {"POST", "/api/v1/onboarding.verify"}          => "onboarding.verify",
-          {"POST", "/api/v1/models.add"}                 => "models.add",
-          {"POST", "/api/v1/models.remove"}              => "models.remove",
-          {"POST", "/api/v1/models.enable"}              => "models.enable",
-          {"GET", "/api/v1/bindings.list"}               => "bindings.list",
-          {"POST", "/api/v1/bindings.create"}            => "bindings.create",
-          {"POST", "/api/v1/bindings.remove"}            => "bindings.remove",
-        }
+        # HTTP 路由单源（M10.1-WP2 #1021）：查 Commands::REGISTRY 的
+        # {method, path} 双索引——known/auth/call/HTTP 只读同一 registry，
+        # 原手工 COMMAND_ROUTES 表删除（漂移源）。
 
         # 按命令的认证要求分流：authenticated=false 只处理读命令，=true 只处理写命令。
         # 返回 false 表示「不是本层该处理的命令」，调用方继续既有分支（未知路由 404/401）。
         private def command_route(ctx : ::HTTP::Server::Context, authenticated : Bool) : Bool
-          command = COMMAND_ROUTES[{ctx.request.method, ctx.request.path}]?
-          return false unless command
-          return false unless ::Sebas::Admin::Service::Commands.auth_required?(command) == authenticated
-          serve_command(ctx, command)
+          definition = ::Sebas::Admin::Service::Commands::REGISTRY.find_route(ctx.request.method, ctx.request.path)
+          return false unless definition
+          return false unless ::Sebas::Admin::Service::Commands.auth_required?(definition.name) == authenticated
+          serve_command(ctx, definition.name)
           true
         end
 
