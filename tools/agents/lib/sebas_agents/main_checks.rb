@@ -25,12 +25,13 @@ module SebasAgents
     # 「必检一项都不在」不能立即判死。超过该窗口仍凑不齐必检即 timeout。
     TIMEOUT_SECONDS = 1800
 
-    # 同一必检在 main push 侧的别名（ci.yml 矩阵：macos 的 runner 名按事件
-    # 切换——PR 事件叫 spec / macos-latest（分支保护名单即此），push 事件
-    # 用自托管 runner 叫 spec / macos-ci。等待器核的是 main merge commit
-    # （push 侧），两个名字是同一必检的两种落名；实测 main tip 只有 macos-ci。
+    # 同一必检在过渡期的别名（ci.yml 矩阵：macos 的 runner 名曾按事件切换——
+    # PR 事件叫 spec / macos-latest，push 事件用自托管 runner 叫 spec / macos-ci；
+    # 2026-12-21 起统一为 spec / macos-ci，分支保护名单亦已同步）。旧名保留为
+    # 别名，让切换时仍在飞的旧运行可被认领。等待器核的是 main merge commit，
+    # 新旧名字是同一必检的两种落名。
     CONTEXT_ALIASES = {
-      "spec / macos-latest" => ["spec / macos-latest", "spec / macos-ci"]
+      "spec / macos-ci" => ["spec / macos-ci", "spec / macos-latest"]
     }.freeze    # 分支保护对必检失败态的口径：这些结论不再可能变绿。
     # check runs 写 conclusion，commit status 写 state，统一小写比对。
     FAILED_CONCLUSIONS = %w[
