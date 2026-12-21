@@ -299,3 +299,27 @@ class SpyRecoveryWriter < Sebas::Admin::Service::RecoveryWriteService
     end
   {% end %}
 end
+
+describe Sebas::Admin::Service::Commands do
+  describe "执行体拆域（M10.1-WP5 #1024）" do
+    it "三执行体 module 经 include 生效：读/写/流程代表方法在 Commands 实例可见" do
+      dir = Path[Dir.tempdir, "sebas-cmds-split-#{Random::Secure.hex(4)}"]
+      FileUtils.mkdir_p(dir)
+      store = Sebas::Platform::Store::Store.new(dir / "store.db")
+      commands = Sebas::Admin::Service::Commands.new(store, dir)
+      # 读域（command_executors）与写域（writes/flows）代表方法抽样断言——
+      # 拆域后 Commands 组合根 164 行，方法经 include mixin 仍全部可达。
+      commands.responds_to?(:sessions_list).should be_true
+      commands.responds_to?(:accounts_status).should be_true
+      commands.responds_to?(:accounts_dispatch).should be_true
+      commands.responds_to?(:providers_write).should be_true
+      commands.responds_to?(:workflows_run).should be_true
+      commands.responds_to?(:agents_create).should be_true
+      commands.responds_to?(:approvals_decide).should be_true
+      commands.responds_to?(:tui_dispatch).should be_true
+      commands.responds_to?(:fork_join).should be_true
+      commands.responds_to?(:metrics_snapshot).should be_true
+      FileUtils.rm_rf(dir)
+    end
+  end
+end
