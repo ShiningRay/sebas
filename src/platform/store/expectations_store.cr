@@ -40,6 +40,18 @@ module Sebas
         rows
       end
 
+      # 某父任务派生的全部 expectation（runs 视图关联 fork 用）：engine 的 fork
+      # 动作把 run_id 作为 parent_task_id 传入（executor.cr#run），故按
+      # parent_task_id 查即得「这次 run 派生了哪些 fork」。按 created_at 升序，
+      # 与派发序一致；无匹配返回空数组（run 未 fork 是常态，不是错误）。
+      def expectations_by_parent_task(parent_task_id : String) : Array(::Sebas::Orchestration::Fork::ExpectationRow)
+        rows = [] of ::Sebas::Orchestration::Fork::ExpectationRow
+        @db.query("SELECT id, members_final, fork_id, parent_task_id, parent_session, mode, deadline, members, settled_count, status, result, created_at, updated_at FROM expectations WHERE parent_task_id = ? ORDER BY created_at", parent_task_id) do |result_set|
+          result_set.each { rows << read_expectation(result_set) }
+        end
+        rows
+      end
+
       # 状态机迁移（guarded：from 不符即拒绝，防止并发/重复迁移破坏状态机）。
       def transition_expectation(id : String, from : String, to : String,
                                  settled_count : Int32? = nil, result : String? = nil) : Nil
