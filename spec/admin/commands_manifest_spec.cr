@@ -85,15 +85,15 @@ MANIFEST = [
 ]
 
 describe Sebas::Admin::Service::Commands do
-  it "COMMANDS 恰 67 条且与路由表双向完备（M10.1-WP1 #1020）" do
-    commands = Sebas::Admin::Service::Commands::COMMANDS
-    commands.size.should eq(67)
-    commands.uniq.size.should eq(67)
-    route_names = Sebas::Admin::HTTP::Server::COMMAND_ROUTES.values
-    commands.each { |cmd| route_names.should contain(cmd) }
-    # 反向：路由表里的 Commands 管辖命令不多不少（特殊路由 system.health /
-    # SSE / webhook 不在 COMMAND_ROUTES 形状内，天然排除）。
-    route_names.each { |name| commands.should contain(name) }
+  it "REGISTRY 恰 67 条且与 name/{method,path} 双索引双向完备（M10.1-WP2 #1021）" do
+    registry = Sebas::Admin::Service::Commands::REGISTRY
+    registry.size.should eq(67)
+    registry.names.uniq.size.should eq(67)
+    # 双向完备：name 索引与 {method, path} 路由索引一一对应（HTTP 单源）。
+    route_table = registry.route_table
+    route_table.size.should eq(67)
+    registry.names.each { |cmd| route_table.keys.should contain(cmd) }
+    route_table.each_key { |cmd| registry.names.should contain(cmd) }
   end
 
   it "known? 全集为真；auth_required? 仅 sessions.list 匿名（fail-closed）" do
@@ -107,16 +107,16 @@ describe Sebas::Admin::Service::Commands do
   end
 
   it "method+path 基线：67 条逐一与快照一致（POST 例外三条在列）" do
-    routes = Sebas::Admin::HTTP::Server::COMMAND_ROUTES
+    table = Sebas::Admin::Service::Commands::REGISTRY.route_table
     MANIFEST.each do |cmd, method, _command|
-      route = routes.invert[cmd]?
-      route.should_not be_nil
-      route.try(&.[0]).should eq(method)
-      route.try(&.[1]).should eq("/api/v1/#{cmd}")
+      entry = table[cmd]?
+      entry.should_not be_nil
+      entry.try(&.[0]).should eq(method)
+      entry.try(&.[1]).should eq("/api/v1/#{cmd}")
     end
-    routes.invert["models.list"].try(&.[0]).should eq("POST")
-    routes.invert["models.refresh"].try(&.[0]).should eq("POST")
-    routes.invert["plugins.validate"].try(&.[0]).should eq("POST")
+    table["models.list"].try(&.[0]).should eq("POST")
+    table["models.refresh"].try(&.[0]).should eq("POST")
+    table["plugins.validate"].try(&.[0]).should eq("POST")
   end
 
   it "门面 call：未知命令 nil；未装配 bindings.list / onboarding.verify 返回 501（known/call 一致性修复证据）" do
@@ -128,6 +128,7 @@ describe Sebas::Admin::Service::Commands do
     commands.call("nonexistent.command", {} of String => JSON::Any).should be_nil
     # 修复前：known?("bindings.list") == false 但 call 可达 501——known/call 断链。
     # 修复后：known 为真且未装配仍 501（命令存在、依赖未装配不得退化 unknown）。
+    # M10.1-WP2 #1021：known/auth/call 只读同一 REGISTRY（修复后口径复验）。
     Sebas::Admin::Service::Commands.known?("bindings.list").should be_true
     result = commands.call("bindings.list", {} of String => JSON::Any)
     result.should_not be_nil
