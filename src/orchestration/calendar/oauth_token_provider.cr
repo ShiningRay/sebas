@@ -75,7 +75,7 @@ module Sebas
           @access_token = access_token
           @expires_at = @clock.call + lifetime.seconds
           @refresh_count += 1
-          Log.info { "oauth token refreshed (lifetime=#{lifetime}s)" }
+          Log.info { "oauth refresh completed (lifetime=#{lifetime}s)" }
           access_token
         rescue ex : SyncError
           raise ex

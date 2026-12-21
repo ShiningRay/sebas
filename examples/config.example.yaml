@@ -127,7 +127,7 @@ approval:
 
 # 外部日历只读镜像（契约 calendar-adapter-contract.md §9.13）：一条连接器 = 一个外部账户，
 # gateway 启动即同步首轮、此后按 poll_interval_seconds 轮询；管理台日历页可见状态并可手动同步。
-# 凭据不进配置文件：写入 vault，如 printf '…' | sebas mcp token set calendar/work/password
+# 凭据不进配置文件：写入 vault（用 sebas mcp token set 写 calendar/work/ 命名空间）
 # privacy 缺省 busy_only（月历只显示忙闲色块）；要看到事件标题须显式设为 details。
 # calendar:
 #   sync:
