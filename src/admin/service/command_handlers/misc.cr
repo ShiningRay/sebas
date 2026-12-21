@@ -1,0 +1,54 @@
+# misc 域命令 handler（M10.1-WP2 #1021）：元数据单源 + 过渡期
+# legacy 委托（call → Commands#call_legacy）。WP3/WP4 逐域把委托换成
+# 真实现——换的只是 call 体，name/http_method 元数据不动。
+require "../command_handler"
+
+module Sebas
+  module Admin
+    module Service
+      module CommandHandlers
+        class ForkHandler < CommandHandler
+          def name : String
+            "fork"
+          end
+
+          def http_method : String
+            "POST"
+          end
+
+          def call(commands : Commands, params : Params) : Result?
+            commands.call_legacy(name, params)
+          end
+        end
+
+        class JoinHandler < CommandHandler
+          def name : String
+            "join"
+          end
+
+          def http_method : String
+            "POST"
+          end
+
+          def call(commands : Commands, params : Params) : Result?
+            commands.call_legacy(name, params)
+          end
+        end
+
+        class LlmMetricsSnapshotHandler < CommandHandler
+          def name : String
+            "llm.metrics.snapshot"
+          end
+
+          def http_method : String
+            "GET"
+          end
+
+          def call(commands : Commands, params : Params) : Result?
+            commands.call_legacy(name, params)
+          end
+        end
+      end
+    end
+  end
+end

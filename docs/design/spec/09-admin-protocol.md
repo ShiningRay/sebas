@@ -195,9 +195,13 @@
   `accounts.list/status/get/create/update/delete/enable/disable/rotate-credential`、`channels.probe`、
   `onboarding.begin/poll/cancel`（34 条；另有 `recoveries.resume/retry/skip/cancel`
   四条见下节）。**M10.1-WP1 #1020 补齐 `bindings.list/create/remove` 并锁定 67 条
-  表征基线**（`spec/admin/commands_manifest_spec.cr`：known/auth/method+path/门面
-  501 可复跑快照——`Commands::COMMANDS` 现口径 67 条）。HTTP 方法：读 `GET`、写
-  `POST`；例外三条恒为 `POST`：`models.list`、`models.refresh`、`plugins.validate`
+  表征基线**；**M10.1-WP2 #1021 起 known/auth/call/IPC/HTTP 只读同一
+  `CommandRegistry`**（编译期发现：`command_handlers/**` 的全部 `CommandHandler`
+  子类构造 name 与 `{method, path}` 双索引，构造期校验重名/路由冲突/非法方法；
+  原手工 `COMMAND_ROUTES` 表删除，`Commands::COMMANDS` 为 registry 派生口径）。
+  表征基线改读 REGISTRY（`spec/admin/commands_manifest_spec.cr`：known/auth/
+  method+path/门面 501 可复跑快照——67 条）。HTTP 方法：读 `GET`、写 `POST`；
+  例外三条恒为 `POST`：`models.list`、`models.refresh`、`plugins.validate`
   （不得按读写语义推断）。参数来自查询串或 JSON body，`after_cursor` 只在能解析
   为整数时转整数。
 - `runs.list` 支持 `state ∈ unfinished|terminal|all`（缺省 `unfinished`，非法值
