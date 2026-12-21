@@ -24,14 +24,15 @@
 [plan/README.md](plan/README.md) 是总入口，四组：
 
 - `plan/00-baseline.md`：输入与证据基线。
-- `plan/wbs/`：M0–M11 工作包分解，一期一文件；M6.6 运行基线与 M6.7 分身归档各单列扩展分册。
+- `plan/wbs/`：M0–M12 工作包分解，一期一文件；M6.6 运行基线与 M6.7 分身归档各单列扩展分册。
 - `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
 - 顶层五篇：首迭代、覆盖矩阵、提案映射分册（`coverage-proposals.md`，2026-12-20 自覆盖矩阵拆出）、外部依赖。
 
-## 提案 `proposals/`（48 篇）
+## 提案 `proposals/`（49 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
+| [mcp-client-wiring.md](proposals/mcp-client-wiring.md) | — | MCP 能力面接入收尾：`mcp.servers`、双 transport 生产装配、Agent/workflow default-deny、generation 热更新与 IPC/CLI/sebas-web 只读管理面（#1000 accepted，M12） |
 | [compaction-run-terminal-seal.md](proposals/compaction-run-terminal-seal.md) | — | compaction 触发补全：无人值守 run 终态即封口——cron / webhook / event / account 的归属会话在 run 终态立即封口、run 起始登记与 hook 准入 agent 口径统一、低于 `min_tokens` 的段无摘要直接封口、workflow 级 `compaction.seal_on_run_end` 关闭开关（#985 accepted，M11.7） |
 | [compaction-token-trigger.md](proposals/compaction-token-trigger.md) | — | compaction 触发补全：接近上下文上限的动态压缩——活跃会话在 turn 边界按 token 阈值封口、触发消息进新段、启发式兜底并以首轮 usage 校准、`compaction.token` 配置链（#951 accepted，M11.6） |
 | [transcript-full-text-search.md](proposals/transcript-full-text-search.md) | — | transcript 全文检索：会话消息自动入 FTS5 与存量回填——CJK 单字预切分、游标驱动索引器、模型侧 `session.search` 限本会话、管理面 `sessions.search` 与 `memory.search` 收敛（#950 accepted，M11.5） |

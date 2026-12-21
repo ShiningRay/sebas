@@ -1,4 +1,4 @@
-# development-plan D. 提案 §→WP 映射分册（D.1.2–D.1.29）
+# development-plan D. 提案 §→WP 映射分册（D.1.2–D.1.30）
 
 > 导航：[设计总览](../design.md) ｜ [文档索引](../README.md) ｜ [计划总览](../development-plan.md) ｜ 所属：[D 覆盖矩阵](coverage.md) ｜ 下一节：[E](risks.md)
 >
@@ -389,3 +389,12 @@
 | §6 验收口径（E1–E18） | M11.7-WP1–WP4 各自范围；WP5 核验 |
 | §7 工作包切片 / §8 裁决记录 | 期子卡 #992 与 M11.7-WP1–WP5（#993–#997） |
 | §9 风险与兼容性 / §10 未验证与来源 | M11.7-WP5（实测段）回写 |
+
+### D.1.30 MCP 能力面接入收尾提案 §→WP 映射（#1000，2026-12-21 accepted-design）
+
+| [mcp-client-wiring.md](../proposals/mcp-client-wiring.md) 章节 | 实现承载 WP |
+|---|---|
+| §1 背景与事实边界 / §2 目标与非目标 / §3 裁决记录 | M12 全包；M12-WP3 复核非目标与裁决口径 |
+| §4 配置模型与装载校验 | M12-WP1（#1016） |
+| §5 Client Manager / §6 工具桥接与权限 / §7 generation 热更新 | M12-WP2（#1017），含 workflow 授权 |
+| §8–§13 管理面、失败矩阵、回写、验收、切片与风险 | M12-WP3（#1018）聚合管理面、独立验收与 m12-gate；WP1/WP2 随包回写；期子卡 #1015 聚合 #1016–#1018 |
