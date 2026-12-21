@@ -262,6 +262,15 @@
   （此前不存在、从未注册，删除即恢复原状）；update/enable 保留文件（不回滚的既定
   取舍）。ledger 新增 `workflow.not_loaded`
   （载荷 `{workflow_id, event, file, reason}`）；重载失败路径仍记 `workflow.reload_failed`。
+- 删除前置与按 id 定位（M10.4-WP3 #906，workflow-write-consistency.md §4.3/§4.4）：
+  `workflows.delete` 前置由「文件存在且已装载」改为「文件存在」（禁用与被跳过的文件
+  删得掉，修 F4）；不存在回 404；非终态 run 检查不变（按 `run:<id>:` 前缀查 `tasks`，
+  有在途回 409 附 `run_ids`）；删除后 reload 注销已注册者（含「保留旧注册」者），
+  未注册者无事。`WorkflowWriter` 增加 `file_for(id)`：现扫目录取 `workflow.id == id`
+  的首个条目 file（优先 `Loaded`/`Disabled`），无命中回退 `<id>.yaml`；
+  `update`/`delete`/`enable` 的「文件存在」判断与读写路径都走 `file_for`（手写异名
+  文件管得到，修 F8）；`create` 仍写 `<id>.yaml`；回执 `file` 字段照实返回实际文件名。
+  ledger `workflow.deleted` 载荷增加 `was_loaded : Bool` 供审计区分。
 - 恢复写命令（M10-WP4 #832，unattended-recovery.md §10）：`recoveries.resume / retry / skip / cancel`
   四条（写 POST、认证强制）。语义单点在 RecoveryWriteService（与自动派发共用 claim/审计/互斥，
   展示层不直连 SQLite）：`resume` 仅 `waiting_user`（补凭据/信息后显式继续，派发 Attempt 不再弹回）；
