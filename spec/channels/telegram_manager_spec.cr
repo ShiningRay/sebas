@@ -219,3 +219,33 @@ describe CNS::ManagerListener do
     mgr.offset_find("manager").should eq(555)
   end
 end
+
+describe "manager 崩溃恢复与热更判定（M10.2-WP9 #883 故障注入）" do
+  it "offset 持久化：listener 崩溃重启后从 store 续读（不重处理旧 update）" do
+    mgr, _ = manager_env("crash-offset")
+    listener = CNS::ManagerListener.new(
+      CNS::ManagerListener::Setup.new("manager", 42_i64, "manager-token", nil, mgr),
+      FakeManagerApi.new)
+    # 崩溃前：已处理 update 100（offset 推进到 101）且登记 handled
+    mgr.handled_mark("manager", 100_i64)
+    mgr.offset_save("manager", 101_i64)
+    # 崩溃重启：新 listener 实例从 store 续读 offset（get_raw_updates 起点断言
+    # 由 FakeManagerApi 捕获——此处直接断言仓储语义）
+    mgr.offset_find("manager").should eq(101_i64)
+    # 同 update 重放被 handled 去重丢弃（不重复 claim）
+    provider = ONS::Provider.new(setup_owner(mgr))
+    begin_result = provider.begin_authorization(1_000_000_i64)
+    listener.handle_raw(managed_bot_update(100, 777, "sebas_child_bot", 42))
+    mgr.attempt_find(begin_result.domain).try(&.status).should eq("waiting") # 重放未 claim
+  end
+
+  it "same_config? 热更判定：owner 或 token 指纹任一变化即重建" do
+    mgr, _ = manager_env("samecfg")
+    listener = CNS::ManagerListener.new(
+      CNS::ManagerListener::Setup.new("manager", 42_i64, "manager-token", nil, mgr),
+      FakeManagerApi.new)
+    listener.same_config?(42_i64, "manager-token").should be_true
+    listener.same_config?(43_i64, "manager-token").should be_false
+    listener.same_config?(42_i64, "rotated-token").should be_false
+  end
+end
