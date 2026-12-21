@@ -145,7 +145,9 @@ module Sebas
       result = failing.create(wf_yaml("wf-fail"))
       result.status.should eq(500)
       result.error.to_s.should contain("reload failed")
-      File.exists?(env[:workflows] / "wf-fail.yaml").should be_true
+      # M10.4-WP2 #905（契约 §4.2）：create 落失败行删除本次写入的新文件
+      # （此前不存在、从未注册，删除即恢复原状）；「不回滚保留文件」仅 update/enable。
+      File.exists?(env[:workflows] / "wf-fail.yaml").should be_false
       events = env[:store].ledger_replay("workflow:wf-fail").map(&.kind)
       events.should contain("workflow.reload_failed")
     end
@@ -215,5 +217,102 @@ describe "workflow classify 单一真源（M10.4-WP1 #904）" do
     result.status.should eq(400)
     result.error.to_s.should contain("quote YAML literals")
     File.exists?(env[:workflows] / "f7-wf.yaml").should be_false
+  end
+end
+
+def env_with_reload_ledger(env, &reload_hook)
+  events = [] of {String, String, String}
+  writer = ::Sebas::Admin::Service::WorkflowWriter.new(
+    env[:store], env[:workflows],
+    -> { reload_hook.call; env[:reloader].reload },
+    ->(id : String) { env[:reloader].registered?(id) },
+    -> { ["main"] },
+    ->(key : String, event : String, payload : String) { events << {key, event, payload}; nil },
+  )
+  {writer: writer, events: events}
+end
+
+# M10.4-WP2 #905：写前查重与写后对账（契约 workflow-write-consistency.md §4.2）。
+# 竞态用注入 reload 闭包模拟：reload 前改写目录，复现「写盘与重载之间」的窗口。
+describe "workflow 写前查重与写后对账（M10.4-WP2 #905）" do
+  it "F5a：异名同 id 手写文件排序在前，create 409 带 file，手写文件与注册不动" do
+    env = wf_write_env
+    File.write(env[:workflows] / "aa-hand.yaml", wf_yaml("f5-wf"))
+    writer = ::Sebas::Admin::Service::WorkflowWriter.new(
+      env[:store], env[:workflows], -> { env[:reloader].reload },
+      ->(id : String) { env[:reloader].registered?(id) }, -> { ["main"] })
+    result = writer.create(wf_yaml("f5-wf"))
+    result.status.should eq(409)
+    (result.payload || raise "no payload")["file"].as_s.should eq("aa-hand.yaml")
+    File.exists?(env[:workflows] / "aa-hand.yaml").should be_true
+    File.exists?(env[:workflows] / "f5-wf.yaml").should be_false
+    env[:reloader].registered?("f5-wf").should be_false
+  end
+
+  it "F5b：异名同 id 手写文件排序在后，create 仍 409（不写盘）" do
+    env = wf_write_env
+    File.write(env[:workflows] / "zz-hand.yaml", wf_yaml("f5-wf"))
+    writer = ::Sebas::Admin::Service::WorkflowWriter.new(
+      env[:store], env[:workflows], -> { env[:reloader].reload },
+      ->(id : String) { env[:reloader].registered?(id) }, -> { ["main"] })
+    result = writer.create(wf_yaml("f5-wf"))
+    result.status.should eq(409)
+    (result.payload || raise "no payload")["file"].as_s.should eq("zz-hand.yaml")
+    File.exists?(env[:workflows] / "f5-wf.yaml").should be_false
+  end
+
+  it "create 竞态落 DuplicateId 回 409 带 conflicts_with，新文件已删除" do
+    env = wf_write_env
+    pair = env_with_reload_ledger(env) do
+      File.write(env[:workflows] / "aa-race.yaml", wf_yaml("race-wf"))
+    end
+    result = pair[:writer].create(wf_yaml("race-wf"))
+    result.status.should eq(409)
+    (result.payload || raise "no payload")["conflicts_with"].as_s.should eq("aa-race.yaml")
+    File.exists?(env[:workflows] / "race-wf.yaml").should be_false
+    pair[:events].map(&.[1]).should contain("workflow.not_loaded")
+    File.exists?(env[:workflows] / "aa-race.yaml").should be_true
+  end
+
+  it "update 对账不符（revision 被竞态改写）回 500，文件保留，ledger 有 not_loaded" do
+    env = wf_write_env
+    env[:writer].create(wf_yaml("upd-wf")).status.should eq(201)
+    pair = env_with_reload_ledger(env) do
+      File.write(env[:workflows] / "upd-wf.yaml",
+        wf_yaml("upd-wf").sub("description: spec", "description: race-touched"))
+    end
+    result = pair[:writer].update("upd-wf", wf_yaml("upd-wf"), nil)
+    result.status.should eq(500)
+    File.exists?(env[:workflows] / "upd-wf.yaml").should be_true
+    event = pair[:events].find { |e| e[1] == "workflow.not_loaded" }
+    raise "no not_loaded event" unless event
+    payload = JSON.parse(event[2])
+    payload["workflow_id"].as_s.should eq("upd-wf")
+    payload["event"].as_s.should eq("workflow.updated")
+    payload["file"].as_s.should eq("upd-wf.yaml")
+    payload["reason"].as_s.should contain("revision_mismatch=true")
+  end
+
+  it "enable 对账不符回 500，文件保留，ledger 有 not_loaded" do
+    env = wf_write_env
+    env[:writer].create(wf_yaml("en-wf")).status.should eq(201)
+    pair = env_with_reload_ledger(env) do
+      File.delete(env[:workflows] / "en-wf.yaml")
+    end
+    result = pair[:writer].enable("en-wf", true)
+    result.status.should eq(500)
+    event = pair[:events].find { |e| e[1] == "workflow.not_loaded" }
+    raise "no not_loaded event" unless event
+    payload = JSON.parse(event[2])
+    payload["event"].as_s.should eq("workflow.enabled")
+    payload["reason"].as_s.should contain("absent from directory scan")
+  end
+
+  it "create 禁用工作流是合法终态：201、落盘、未注册（Disabled 且未注册 = 成功）" do
+    env = wf_write_env
+    result = env[:writer].create(wf_yaml("dis-create", enabled: false))
+    result.status.should eq(201)
+    File.exists?(env[:workflows] / "dis-create.yaml").should be_true
+    env[:reloader].registered?("dis-create").should be_false
   end
 end

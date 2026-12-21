@@ -84,6 +84,84 @@ module Sebas
           Result.failure("workflow #{id} written but reload failed: #{report.failed.join("; ")}", 500)
         end
 
+        # 写前查重（M10.4-WP2 #905，契约 §4.2）：现扫目录，存在 workflow.id == id
+        # 的条目即冲突（不论状态、不论文件名），载荷带 file。取代「<id>.yaml 存在」
+        # 与「已注册」两条判断——它们漏掉异名文件与未对账文件（F5）。
+        private def find_existing(id : String) : ::Sebas::Orchestration::WorkflowDirectory::Entry?
+          ::Sebas::Orchestration::WorkflowDirectory.scan(@dir, @agent_ids.call).find do |entry|
+            entry.workflow.try(&.id) == id
+          end
+        end
+
+        # 写后对账（M10.4-WP2 #905，契约 §4.2）：以对账落点为准，不看回执想当然。
+        # 目标条目 Loaded 且已注册，或 Disabled 且未注册，且 revision 等于本次写入
+        # 内容的 sha256，才算成功（nil）；DuplicateId 回 conflict 409 并带
+        # conflicts_with；其余回 internal 500。失败处置：create 删除本次写入的新
+        # 文件（此前不存在、从未注册，删除即恢复原状）；update/enable 保留文件
+        # （重载失败不回滚的既定取舍），ledger 记 workflow.not_loaded。
+        private def reconcile_after_write(id : String, event : String,
+                                          written_sha : String, is_create : Bool) : Result?
+          report = @reload.call
+          unless report.failed.empty?
+            @ledger.try(&.call("workflow:#{id}", "workflow.reload_failed",
+              %({"workflow_id": #{id.to_json}, "event": #{event.to_json}, "error": #{report.failed.join("; ").to_json}})))
+            reason = "workflow #{id} written but reload failed: #{report.failed.join("; ")}"
+            delete_new_file_if_create(id) if is_create
+            return Result.failure(reason, 500)
+          end
+          # 目标条目按本次写入的文件名定位（create/update/enable 均写 <id>.yaml）：
+          # 按 id 找会误取同 id 的已装载条目，DuplicateId 场景拿到的是冲突源而非目标。
+          target = report.entries.find { |entry| entry.file == "#{id}.yaml" }
+          result = reconcile_entry(id, target, written_sha, report)
+          if result
+            file = target.try(&.file) || "#{id}.yaml"
+            @ledger.try(&.call("workflow:#{id}", "workflow.not_loaded",
+              %({"workflow_id": #{id.to_json}, "event": #{event.to_json}, "file": #{file.to_json}, "reason": #{result.error.to_s.to_json}})))
+            delete_new_file_if_create(id) if is_create
+          end
+          result
+        end
+
+        # 对账单条目：契约 §4.2 判定表。Loaded/Disabled 看注册状态与 revision；
+        # DuplicateId 取已装载那份的 file 作 conflicts_with；其余兜底 internal。
+        private def reconcile_entry(id : String, target : ::Sebas::Orchestration::WorkflowDirectory::Entry?,
+                                    written_sha : String,
+                                    report : ::Sebas::Orchestration::WorkflowReloader::Report) : Result?
+          return Result.failure("workflow #{id} written but absent from directory scan", 500) if target.nil?
+          registered = @registered.call(id)
+          revision_ok = target.revision == written_sha
+          case target.status
+          when .loaded?
+            reconcile_ok(id, "loaded", registered, true, revision_ok)
+          when .disabled?
+            reconcile_ok(id, "disabled", registered, false, revision_ok)
+          when .duplicate_id?
+            loaded_file = report.entries
+              .find { |entry| entry.status.loaded? && entry.workflow.try(&.id) == id }
+              .try(&.file) || ""
+            Result.new(409, {
+              "error"          => JSON::Any.new("workflow id conflict: #{id}"),
+              "conflicts_with" => JSON::Any.new(loaded_file),
+            })
+          else
+            Result.failure("workflow #{id} written but reconcile failed: status=#{target.status}", 500)
+          end
+        end
+
+        # Loaded 行须已注册（want_registered=true）、Disabled 行须未注册（false）；
+        # revision 均须等于本次写入。两条件都满足即对账成功（nil），任一不满足
+        # 回 internal 500。
+        private def reconcile_ok(id : String, status : String, actual_registered : Bool,
+                                 want_registered : Bool, revision_ok : Bool) : Result?
+          return if actual_registered == want_registered && revision_ok
+          Result.failure("workflow #{id} written but reconcile failed: status=#{status} registered=#{actual_registered} revision_mismatch=#{!revision_ok}", 500)
+        end
+
+        # create 失败处置：删除本次写入的新文件（原状恢复）。
+        private def delete_new_file_if_create(id : String) : Nil
+          File.delete(path_for(id)) if File.exists?(path_for(id))
+        end
+
         private def workflow_payload(id : String, status : Int32) : Result
           Result.ok({
             "workflow" => JSON::Any.new({
@@ -94,16 +172,21 @@ module Sebas
           }, status: status)
         end
 
-        # §3.3 create：id 以 YAML 内字段为准；目录已存在同 id → conflict。
+        # §3.3 create：id 以 YAML 内字段为准；写前现扫目录查重（同 id 即 409 带
+        # file，M10.4-WP2 #905）；写后对账落点不符回失败并按契约处置文件。
         def create(source : String) : Result
           workflow, errors = parse_source(source)
           return Result.invalid("workflow invalid: #{errors.join("; ")}") unless errors.empty?
           workflow = workflow.as(::Sebas::Orchestration::DSL::Workflow)
           id = workflow.id
-          return Result.failure("workflow already exists: #{id}", 409) if File.exists?(path_for(id))
-          return Result.failure("workflow already registered: #{id}", 409) if @registered.call(id)
+          if conflict = find_existing(id)
+            return Result.new(409, {
+              "error" => JSON::Any.new("workflow already exists: #{id}"),
+              "file"  => JSON::Any.new(conflict.file),
+            })
+          end
           write_atomic(id, source)
-          if failure = reload_or_fail("workflow.created", id)
+          if failure = reconcile_after_write(id, "workflow.created", Digest::SHA256.hexdigest(source), true)
             return failure
           end
           @ledger.try(&.call("workflow:#{id}", "workflow.created",
@@ -126,7 +209,7 @@ module Sebas
           workflow = workflow.as(::Sebas::Orchestration::DSL::Workflow)
           return Result.invalid("workflow id in source does not match: #{workflow.id}") unless workflow.id == id
           write_atomic(id, source)
-          if failure = reload_or_fail("workflow.updated", id)
+          if failure = reconcile_after_write(id, "workflow.updated", Digest::SHA256.hexdigest(source), false)
             return failure
           end
           @ledger.try(&.call("workflow:#{id}", "workflow.updated",
@@ -176,7 +259,7 @@ module Sebas
           return Result.invalid("workflow invalid: #{errors.join("; ")}") unless errors.empty?
           write_atomic(id, rewritten)
           event = enabled ? "workflow.enabled" : "workflow.disabled"
-          if failure = reload_or_fail(event, id)
+          if failure = reconcile_after_write(id, event, Digest::SHA256.hexdigest(rewritten), false)
             return failure
           end
           @ledger.try(&.call("workflow:#{id}", event,

@@ -252,6 +252,16 @@
   `trigger.schedule/source` 给了值但非字符串时文案改为
   `must be a string (quote YAML literals such as on/off/yes/no)`
   （裸 `on`/`off`/`yes`/`no` 不再误报 "source is required"）。
+- 写命令写前查重与写后对账（M10.4-WP2 #905，workflow-write-consistency.md §4.2）：
+  `workflows.create` 写前现扫目录查重——目录里存在 `workflow.id == id` 的条目即 409，
+  载荷带 `file`（不论状态、不论文件名；异名手写文件不再被「`<id>.yaml` 存在」与
+  「已注册」两条旧判断漏过）；写后对账以落点为准（`Report` 新增 `entries` 全量条目，
+  目标按本次写入的 `<id>.yaml` 定位）：条目 `Loaded` 且已注册、或 `Disabled` 且未注册，
+  且 revision 等于本次写入内容的 sha256 才算成功；`DuplicateId` 回 409 带
+  `conflicts_with`；其余（含重载失败）回 500。失败处置：create 删除本次写入的新文件
+  （此前不存在、从未注册，删除即恢复原状）；update/enable 保留文件（不回滚的既定
+  取舍）。ledger 新增 `workflow.not_loaded`
+  （载荷 `{workflow_id, event, file, reason}`）；重载失败路径仍记 `workflow.reload_failed`。
 - 恢复写命令（M10-WP4 #832，unattended-recovery.md §10）：`recoveries.resume / retry / skip / cancel`
   四条（写 POST、认证强制）。语义单点在 RecoveryWriteService（与自动派发共用 claim/审计/互斥，
   展示层不直连 SQLite）：`resume` 仅 `waiting_user`（补凭据/信息后显式继续，派发 Attempt 不再弹回）；
