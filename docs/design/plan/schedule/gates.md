@@ -178,6 +178,15 @@ hmac 必须带 Idempotency-Key（缺 400）；rotate 后旧 secret 立即失效�
 「per-hook 限流串扰」「无 security 的 hook 行为变化」复现判 No-Go。
 M12.2-WP5 未过，不得打 v0.10.0 tag；证据并入 `m12-gate.md` 的 M12.2 段。
 
+**M12.3 开工闸与 v0.10.0 发版（2026-12-21 追加）**：#1038（WP1）→ #1039（WP2）→ #1040（WP3）→ #1041（WP4）→ #1042（WP5）。
+段内前置均为原生 blocked_by；五包另被 #927（M11-WP1，仍 OPEN）阻塞，须 #927 合入后解除。M12.3 的 order 为 `[12, 3, n]`，
+排在 M12.2 `[12, 2, n]` 之后，不提前开工。期级门禁采用 B.3 五项 + 标准四条 + docs-check + verify docs/anchors，
+证据并入 `m12-gate.md` 的 M12.3 段。
+硬约束：email 入站正文只有解码后可读文本；`inbound_raw` 默认关闭，启用后仅 event_id 索引的 0600 文件；
+`message.raw` 仅当前会话且不进前台档，附件不回 base64；超限与非 UTF-8 不静默丢失，丢弃有记录且提示一次。
+任一「raw MIME/HTML 原样进正文」「>32 KiB 或非 UTF-8 邮件静默消失」「默认配置落原件」「前台档或跨会话可调
+message.raw」「附件路径穿越」「清理后仍可读」复现判 No-Go。M12.3-WP5 未过，不得打 v0.10.0 tag。
+
 **M8.3 开工闸与发版前置（2026-12-02 追加）**：M8.3-WP1 无前置；WP2 等 WP1；WP3/WP4 等 WP2；WP5 等 WP4；WP6 等 WP2/WP3/WP4/WP5；WP7 等 WP6；WP8 等 WP2/WP6/WP7；WP9 等 WP3–WP8。#144 增加 M8.3-WP9 为原生阻塞。MCP Client/Server 互操作、OAuth 2.1、进程树回收、热更新与三平台验收未过，不得打 v0.6.0 tag；证据并入 `m8-gate.md`。
 
 **开工闸逐子期对照表**（每个子期的开工条件都指名到具体门禁与证据，不留「依此类推」）：
