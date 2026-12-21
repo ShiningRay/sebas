@@ -31,7 +31,7 @@ module Sebas
       # WebSocket Gateway——配置可校验、onboarding 可绑定；收发接线属
       # M10.2-WP6+（接入前 Registry 查无适配器 fail-loud）。真实 C2C 与群聊 @
       # 往返留 M10.2-WP9。
-      CHANNEL_TYPES = %w[email wecom lark telegram slack tui weixin qqbot]
+      CHANNEL_TYPES = %w[email wecom lark telegram slack tui weixin qqbot dingtalk]
 
       # 微信 iLink API 白名单（M10.2-WP3 #877，契约 §3「只接受固定 HTTPS 主机」）：
       # api_base_url 显式配置时主机必须在内；缺省官方主机。
@@ -222,6 +222,7 @@ module Sebas
         getter tui : TuiChannel?
         getter weixin : WeixinChannel?
         getter qqbot : QqbotChannel?
+        getter dingtalk : DingtalkChannel?
 
         def initialize
         end
@@ -236,6 +237,7 @@ module Sebas
           when "tui"      then tui_account_ids
           when "weixin"   then weixin_account_ids
           when "qqbot"    then qqbot_account_ids
+          when "dingtalk" then dingtalk_account_ids
           else                 [] of String
           end
         end
@@ -270,6 +272,10 @@ module Sebas
 
         private def qqbot_account_ids : Array(String)
           qqbot.try { |channel| channel.accounts.map(&.id) } || [] of String
+        end
+
+        private def dingtalk_account_ids : Array(String)
+          dingtalk.try { |channel| channel.accounts.map(&.id) } || [] of String
         end
       end
 
@@ -475,6 +481,25 @@ module Sebas
       class QqbotAccount < AccountBase
         getter app_id : String = ""
         getter api_base_url : String = ::Sebas::Platform::Config::QQBOT_DEFAULT_API_BASE
+      end
+
+      # 钉钉（M10.3-WP1 #887，dingtalk-channel-onboarding.md §5）：凭据键集
+      # {client_id, client_secret} 与 lark 同形，只经 credential_refs 指向 vault。
+      # 仅 Stream（无 receive/mode 字段）；同 client_id 只允许一个账号，因此
+      # client_id 另以非秘密身份字段落账号（真实值仍同时进 vault 供装配使用）。
+      class DingtalkAccount < AccountBase
+        getter client_id : String = ""
+
+        def required_credential_groups : Array(Array(String))
+          [["client_id"], ["client_secret"]]
+        end
+
+        # 凭据只接受 credential_refs（Loader 在 validate_dingtalk_account 强制
+        # 两键齐全）；此处与 AccountBase#credentials_complete? 共用同一判定。
+        protected def credential_present?(name : String) : Bool
+          raw = @credential_refs[name]?
+          !raw.nil? && !raw.strip.empty?
+        end
       end
 
       # Slack（M8.1-WP1 扩展点定稿 #235，m8 提案 §4.1/§5.7）：双 token 命名凭据集——

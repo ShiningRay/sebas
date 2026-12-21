@@ -10,6 +10,7 @@ require "uri"
 require "random/secure"
 require "../config/schema"
 require "../../channels/qqbot/gateway"
+require "../../channels/telegram/bot_api"
 
 module Sebas
   module Platform
@@ -40,6 +41,11 @@ module Sebas
         CONNECT_TIMEOUT = 5.seconds
         READ_TIMEOUT    = 10.seconds
 
+        # 钉钉探测的 transport 可注入（本文件内 DingtalkProbe），其余渠道保持
+        # 既有直连实现；缺省构造与既有调用完全兼容。
+        def initialize(@dingtalk_probe : DingtalkProbe = DingtalkProbe.new)
+        end
+
         def probe(channel : String, platform : String?,
                   credentials : Hash(String, String)) : ProbeResult
           case channel
@@ -48,6 +54,7 @@ module Sebas
           when "weixin"   then probe_weixin(platform, credentials)
           when "telegram" then probe_telegram(credentials)
           when "qqbot"    then probe_qqbot(credentials)
+          when "dingtalk" then @dingtalk_probe.probe(credentials)
           else                 ProbeResult.failed("#{channel} 不支持连接探测")
           end
         end
@@ -221,6 +228,151 @@ module Sebas
               end
             end
           end
+        end
+      end
+
+      # 钉钉探测单次 HTTP 往返结果（M10.3-WP1 #887）。
+      record DingtalkProbeReply, status : Int32, body : String
+
+      # 钉钉 token → users/me → connections/open 的可注入传输口；spec 用录制
+      # 替身验证三步顺序与请求形状，生产实现只连接固定 api.dingtalk.com。
+      abstract class DingtalkProbeTransport
+        abstract def post(url : String, body : Hash(String, JSON::Any),
+                          headers : HTTP::Headers) : DingtalkProbeReply
+
+        abstract def get(url : String, headers : HTTP::Headers) : DingtalkProbeReply
+      end
+
+      class DingtalkProbeHttpTransport < DingtalkProbeTransport
+        def initialize(@timeout_s : Int32 = 10)
+        end
+
+        def post(url : String, body : Hash(String, JSON::Any),
+                 headers : HTTP::Headers) : DingtalkProbeReply
+          request("POST", url, body, headers)
+        end
+
+        def get(url : String, headers : HTTP::Headers) : DingtalkProbeReply
+          request("GET", url, nil, headers)
+        end
+
+        private def request(method : String, url : String,
+                            body : Hash(String, JSON::Any)?,
+                            headers : HTTP::Headers) : DingtalkProbeReply
+          uri = URI.parse(url)
+          client = HTTP::Client.new(uri)
+          client.connect_timeout = @timeout_s.seconds
+          client.read_timeout = @timeout_s.seconds
+          begin
+            if method == "GET"
+              resp = client.get(uri.request_target, headers: headers)
+            else
+              post_headers = HTTP::Headers.new
+              headers.each do |key, values|
+                values.each { |value| post_headers.add(key, value) }
+              end
+              post_headers["Content-Type"] = "application/json"
+              resp = client.post(uri.request_target, headers: post_headers,
+                body: (body || {} of String => JSON::Any).to_json)
+            end
+            DingtalkProbeReply.new(resp.status_code, resp.body)
+          ensure
+            client.close
+          end
+        end
+      end
+
+      # 钉钉连接探测：POST accessToken → GET users/me → 一次 Stream
+      # connections/open 握手。只验证握手响应含 endpoint/ticket，不建立长期
+      # WebSocket，不做重连；任一步失败即 Unverified，不视为连接可用。
+      class DingtalkProbe
+        API_BASE              = "https://api.dingtalk.com"
+        TOKEN_PATH            = "/v1.0/oauth2/accessToken"
+        ME_PATH               = "/v1.0/contact/users/me"
+        CONNECTIONS_OPEN_PATH = "/v1.0/gateway/connections/open"
+        STREAM_TOPIC          = "/v1.0/im/bot/messages/get"
+
+        class ProbeFailure < Error
+        end
+
+        def initialize(@transport : DingtalkProbeTransport = DingtalkProbeHttpTransport.new)
+        end
+
+        def probe(credentials : Hash(String, String)) : ProbeResult
+          client_id = credentials["client_id"]?.to_s.strip
+          client_secret = credentials["client_secret"]?.to_s.strip
+          if client_id.empty? || client_secret.empty?
+            return ProbeResult.failed("缺少 client_id 或 client_secret，未做连接验证")
+          end
+
+          token = fetch_token(client_id, client_secret)
+          verify_user(token)
+          handshake(client_id, client_secret)
+          ProbeResult.ok("钉钉 token、users/me 与 Stream 握手探测通过")
+        rescue ex : ProbeFailure
+          ProbeResult.failed(ex.message.to_s)
+        rescue ex
+          # 不回显异常正文或响应体：它们可能含 token/secret。
+          ProbeResult.failed("钉钉连接探测失败（#{ex.class.name}）")
+        end
+
+        private def fetch_token(client_id : String, client_secret : String) : String
+          token_reply = @transport.post(API_BASE + TOKEN_PATH, {
+            "appKey"    => JSON::Any.new(client_id),
+            "appSecret" => JSON::Any.new(client_secret),
+          } of String => JSON::Any, HTTP::Headers.new)
+          unless success_status?(token_reply.status)
+            fail!("钉钉 accessToken 端点 HTTP #{token_reply.status}")
+          end
+          token_body = parse_object!(token_reply.body, "钉钉 accessToken 响应不是合法 JSON 对象")
+          token = token_body["accessToken"]?.try(&.as_s?).presence
+          fail!("钉钉 accessToken 响应缺少 accessToken") if token.nil?
+          token
+        end
+
+        private def verify_user(token : String) : Nil
+          me_reply = @transport.get(API_BASE + ME_PATH,
+            HTTP::Headers{"x-acs-dingtalk-access-token" => token})
+          unless success_status?(me_reply.status)
+            fail!("钉钉 users/me 端点 HTTP #{me_reply.status}")
+          end
+          parse_object!(me_reply.body, "钉钉 users/me 响应不是合法 JSON 对象")
+        end
+
+        private def handshake(client_id : String, client_secret : String) : Nil
+          open_reply = @transport.post(API_BASE + CONNECTIONS_OPEN_PATH, {
+            "clientId"      => JSON::Any.new(client_id),
+            "clientSecret"  => JSON::Any.new(client_secret),
+            "subscriptions" => JSON::Any.new([
+              JSON::Any.new({
+                "topic" => JSON::Any.new(STREAM_TOPIC),
+                "type"  => JSON::Any.new("CALLBACK"),
+              } of String => JSON::Any),
+            ]),
+          } of String => JSON::Any, HTTP::Headers.new)
+          unless success_status?(open_reply.status)
+            fail!("钉钉 connections/open 端点 HTTP #{open_reply.status}")
+          end
+          open_body = parse_object!(open_reply.body, "钉钉 connections/open 响应不是合法 JSON 对象")
+          endpoint = open_body["endpoint"]?.try(&.as_s?).presence
+          ticket = open_body["ticket"]?.try(&.as_s?).presence
+          fail!("钉钉 connections/open 响应缺少 endpoint/ticket") if endpoint.nil? || ticket.nil?
+        end
+
+        private def success_status?(status : Int32) : Bool
+          status >= 200 && status < 300
+        end
+
+        private def parse_object!(raw : String, message : String) : JSON::Any
+          parsed = JSON.parse(raw)
+          fail!(message) unless parsed.as_h?
+          parsed
+        rescue
+          fail!(message)
+        end
+
+        private def fail!(message : String) : NoReturn
+          raise ProbeFailure.new(message)
         end
       end
     end

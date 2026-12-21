@@ -164,7 +164,8 @@ module Sebas
           validate_agents(config, config_dir, errors)
           validate_channels(config, errors)
           validate_weixin_bot_ids(config, errors)
-          validate_qqbot_app_ids(config, errors) # M10.2-WP5 #879：同 app_id 唯一
+          validate_qqbot_app_ids(config, errors)       # M10.2-WP5 #879：同 app_id 唯一
+          validate_dingtalk_client_ids(config, errors) # M10.3-WP1 #887：同 client_id 唯一
           validate_bindings(config, errors)
           validate_gateway(config, errors)
           validate_plugins(config, errors)
@@ -591,6 +592,19 @@ module Sebas
           end
         end
 
+        # 钉钉（M10.3-WP1 #887，dingtalk-channel-onboarding.md §5）：仅 Stream，无
+        # receive/mode 字段；client_id 为非秘密身份字段（跨账号唯一，见
+        # validate_dingtalk_client_ids）；client_id/client_secret 的凭据真值只走
+        # credential_refs，两键缺任一即拒绝。
+        private def validate_dingtalk_account(account : DingtalkAccount, tag : String, errors : Array(String)) : Nil
+          errors << "#{tag}.client_id must not be empty" if account.client_id.strip.empty?
+          %w[client_id client_secret].each do |name|
+            unless account.credential_refs.has_key?(name)
+              errors << "#{tag}.credential_refs.#{name} is required (钉钉凭据只走 vault)"
+            end
+          end
+        end
+
         # 同一 app_id 只允许一个账号（契约 §3「避免多连接互踢」）。
         private def validate_qqbot_app_ids(config : Config, errors : Array(String)) : Nil
           seen = Set(String).new
@@ -613,6 +627,21 @@ module Sebas
             next if bot_id.empty?
             unless seen.add?(bot_id)
               errors << "channels.weixin.accounts[#{i}].bot_id '#{bot_id}' duplicates an earlier weixin account"
+            end
+          end
+        end
+
+        # 同一 client_id 只允许一个账号（契约 §5「避免多连接互踢、消息被分摊」）。
+        # Loader 不解析 vault，故比较账号上的非秘密 client_id 身份字段；真实
+        # client_id 同时作为凭据引用保存在 vault，Landing 写入两处同一值。
+        private def validate_dingtalk_client_ids(config : Config, errors : Array(String)) : Nil
+          seen = Set(String).new
+          channel = config.channels.dingtalk.try(&.accounts) || [] of DingtalkAccount
+          channel.each_with_index do |account, i|
+            client_id = account.client_id.strip
+            next if client_id.empty?
+            unless seen.add?(client_id)
+              errors << "channels.dingtalk.accounts[#{i}].client_id '#{client_id}' duplicates an earlier dingtalk account"
             end
           end
         end
