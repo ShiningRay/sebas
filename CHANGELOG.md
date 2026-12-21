@@ -16,8 +16,9 @@
   stop/会话归属与有界 drain；启动/周期清理过期 webhook 与 7 天原始行（失败保留标记重试），raw 递归脱敏
   fail-closed。新增 `Common::DingtalkTokenProvider`
   （accessToken 缓存、提前刷新、失效重取、token 快照）。入站归一锁定 `conversationType` 1/2 与
-  `c2c:`/`group:` peer 隔离、群聊仅 @；37 个新 spec 覆盖握手、ACK 顺序、去重重放、退避、非法主机与
-  密钥脱敏。网关装配、消费者确认钩子与真实往返留后续卡。
+  `c2c:`/`group:` peer 隔离、群聊仅 @；46 个新 spec 覆盖握手、ACK 顺序、去重重放、退避、非法主机、
+  密钥脱敏，以及 generation 隔离/有界 drain、>100 行分页补投、保留清理失败重试与 raw fail-closed。
+  网关装配、消费者确认钩子与真实往返留后续卡。
 - **钉钉配置模型、设备授权 Provider 与连接探测（M10.3-WP1 #887）** (#1072)：`dingtalk` 进 `CHANNEL_TYPES`——
   `DingtalkAccount` 仅 Stream（无 mode/receive），`client_id` 为非秘密身份且同渠道唯一（Loader 拒绝重复），
   `client_id`/`client_secret` 走 `credential_refs`（缺任一拒绝）；新增 `Onboarding::Dingtalk::Provider`
