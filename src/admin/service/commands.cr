@@ -68,6 +68,7 @@ module Sebas
           accounts.list accounts.status accounts.get
           accounts.create accounts.update accounts.delete accounts.enable accounts.disable accounts.rotate-credential
           channels.probe
+          bindings.list bindings.create bindings.remove
           onboarding.begin onboarding.poll onboarding.verify onboarding.cancel
         ]
 
@@ -259,6 +260,7 @@ module Sebas
           when "onboarding.begin"  then service.begin_session(JSON::Any.new(params))
           when "onboarding.poll"   then service.poll(JSON::Any.new(params))
           when "onboarding.cancel" then service.cancel(JSON::Any.new(params))
+          when "onboarding.verify" then service.verify(JSON::Any.new(params))
           else
             Result.invalid("unknown onboarding command: #{command}")
           end

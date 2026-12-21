@@ -194,8 +194,12 @@
   `models.list/refresh/add/remove/enable`、`plugins.list/get/validate/install/enable/disable/activate/rollback/uninstall`、
   `accounts.list/status/get/create/update/delete/enable/disable/rotate-credential`、`channels.probe`、
   `onboarding.begin/poll/cancel`（34 条；另有 `recoveries.resume/retry/skip/cancel`
-  四条见下节）。HTTP 方法：读 `GET`、写 `POST`；
-  参数来自查询串或 JSON body，`after_cursor` 只在能解析为整数时转整数。
+  四条见下节）。**M10.1-WP1 #1020 补齐 `bindings.list/create/remove` 并锁定 67 条
+  表征基线**（`spec/admin/commands_manifest_spec.cr`：known/auth/method+path/门面
+  501 可复跑快照——`Commands::COMMANDS` 现口径 67 条）。HTTP 方法：读 `GET`、写
+  `POST`；例外三条恒为 `POST`：`models.list`、`models.refresh`、`plugins.validate`
+  （不得按读写语义推断）。参数来自查询串或 JSON body，`after_cursor` 只在能解析
+  为整数时转整数。
 - `runs.list` 支持 `state ∈ unfinished|terminal|all`（缺省 `unfinished`，非法值
   HTTP 400 / IPC `error`）；`terminal`/`all` 的条目带 `status` 与 `updated_at`，按后者倒序。
   `runs.replay` 只接已终态 run：`outcome_unknown`、`interrupted`、workflow 未注册、
