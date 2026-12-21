@@ -84,12 +84,12 @@ module Sebas
           ref = ::Sebas::Platform::Keys::CredentialRef.parse(token_ref)
           token = @vault.get(ref.channel_type, ref.account_id, ref.name)
           if token.nil? || token.strip.empty?
-            Log.error { "telegram manager token_ref 在 vault 中无值（#{ref.channel_type}/#{ref.account_id}/#{ref.name}），listener 未启动" }
+            Log.error { "telegram manager 凭据引用在 vault 中无对应值（#{ref.channel_type}/#{ref.account_id}/#{ref.name}），listener 未启动" }
             return
           end
           token
         rescue ex
-          Log.error(exception: ex) { "telegram manager token_ref 解析失败，listener 未启动" }
+          Log.error(exception: ex) { "telegram manager 凭据引用解析失败，listener 未启动" }
           nil
         end
 
