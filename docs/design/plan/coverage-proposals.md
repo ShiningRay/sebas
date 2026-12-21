@@ -389,3 +389,12 @@
 | §6 验收口径（E1–E18） | M11.7-WP1–WP4 各自范围；WP5 核验 |
 | §7 工作包切片 / §8 裁决记录 | 期子卡 #992 与 M11.7-WP1–WP5（#993–#997） |
 | §9 风险与兼容性 / §10 未验证与来源 | M11.7-WP5（实测段）回写 |
+
+### D.1.30 Admin 命令自动注册提案 §→WP 映射（#1010，2026-12-21 accepted-design）
+
+| [admin-command-auto-registry.md](../proposals/admin-command-auto-registry.md) 章节 | 实现承载 WP |
+|---|---|
+| Problem / Desired outcome / 调研与定稿边界 | M10.1 全包；WP5 复核非目标 |
+| Suggested approach：自动发现 / 类型化 handler / 域 adapter / 增量迁移 | M10.1-WP1–WP4 |
+| Acceptance criteria / Risks and open questions | M10.1-WP1–WP4 各自范围；WP5 独立核验与回写 |
+| 排期与容量裁决 | 期子卡 #1019 与 M10.1-WP1–WP5（#1020–#1024） |
