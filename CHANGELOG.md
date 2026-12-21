@@ -7,7 +7,7 @@
 
 ### Added
 
-- **钉钉 Owner 配对码与未配对 fail-closed（M10.3-WP4 #890）** (#TBD)：新增
+- **钉钉 Owner 配对码与未配对 fail-closed（M10.3-WP4 #890）** (#1084)：新增
   `Dingtalk::PairingCode`、`DingtalkPairingStore`（`dingtalk_pairings` 仅存加盐 SHA-256 码哈希/过期/失败计数限速，
   一次一账号有效）与 `Admin::Service::DingtalkPairing`：未配对单聊/群聊及 replay 在写 inbox/Bus 前审计丢弃；
   首个单聊正确码经 `BindingsWriter#ensure_exact` 写 `c2c:<senderStaffId>` 绑定并走既有 reload 热更新，配对消息
