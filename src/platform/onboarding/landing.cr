@@ -275,6 +275,9 @@ module Sebas
              !LARK_PLATFORMS.includes?(request.platform)
             return "lark 账号 platform 只能是 #{LARK_PLATFORMS.join(" / ")}（实际 #{request.platform}）"
           end
+          if request.channel == "dingtalk" && !request.account_id.matches?(Setup::Answers::ID_PATTERN)
+            return "dingtalk 账号 id 必须是稳定小写标识（实际 '#{request.account_id}'）"
+          end
           if request.agent_id.strip.empty?
             return "缺少访问绑定目标 agent_id"
           end

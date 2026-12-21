@@ -122,7 +122,7 @@ module Sebas
             raise RegistrationError.new("poll 缺少 device_code") if device_code.empty?
             body = request(POLL_PATH, {"device_code" => JSON::Any.new(device_code)}, "poll")
             ensure_no_errcode!(body, "poll")
-            map_poll_status(body)
+            map_poll_status(body, device_code)
           end
 
           def credentials : Hash(String, String)
@@ -157,7 +157,7 @@ module Sebas
             raise EndpointNotAllowedError.new("钉钉轮询域非法：#{domain}")
           end
 
-          private def map_poll_status(body : JSON::Any) : PollOutcome
+          private def map_poll_status(body : JSON::Any, effective_device_code : String) : PollOutcome
             status = body["status"]?.try(&.as_s?).to_s
             case status
             when "WAITING"
@@ -172,7 +172,7 @@ module Sebas
               @nonce = ""
               PollOutcome.new(PollStatus::Authorized)
             when "FAIL"
-              reason = sanitize_detail(body["fail_reason"]?.try(&.as_s?))
+              reason = sanitize_detail(body["fail_reason"]?.try(&.as_s?), effective_device_code)
               PollOutcome.new(PollStatus::Denied, detail: reason)
             when "EXPIRED"
               PollOutcome.new(PollStatus::Expired)
@@ -206,10 +206,12 @@ module Sebas
 
           # FAIL 的 fail_reason 允许进回执以便排查，但必须移除本次会话的
           # nonce/device_code，并限制长度，避免平台把请求字段原样回显。
-          private def sanitize_detail(raw : String?) : String?
+          private def sanitize_detail(raw : String?, effective_device_code : String) : String?
             text = raw.to_s.strip
             return if text.empty?
-            [@nonce, @device_code].each do |secret|
+            # 覆盖实际发送的 state.device_code（可能不同于 begin 保存的值）、
+            # 本次 nonce，以及复用实例时上一轮可能残留的 credential 值。
+            [@nonce, @device_code, effective_device_code, *@credentials.values].each do |secret|
               next if secret.empty?
               text = text.gsub(secret, "[已脱敏]")
             end

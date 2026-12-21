@@ -177,6 +177,16 @@ describe Sebas::Platform::Onboarding::Dingtalk do
       attempt.detail.should eq(detail)
     end
 
+    it "FAIL 脱敏覆盖本次实际发送的 state.device_code（异值且未先 begin）" do
+      provider, _ = dt_provider(dt_ok(%({"status":"FAIL","fail_reason":"用户拒绝 effect-dev"})))
+      outcome = provider.poll(dt_poll_state(device_code: "effect-dev"))
+      outcome.status.denied?.should be_true
+      detail = outcome.detail || raise "expected fail detail"
+      detail.should contain("用户拒绝")
+      detail.should_not contain("effect-dev")
+      detail.should contain("[已脱敏]")
+    end
+
     it "非 2xx / 非 JSON 均拒绝且不回显响应正文" do
       provider, _ = dt_provider(Dt::HttpResult.new(429, %({"client_secret":"leak-me"})))
       error = expect_raises(Dt::RegistrationError) { provider.poll(dt_poll_state) }

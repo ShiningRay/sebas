@@ -146,4 +146,16 @@ describe "钉钉 Landing（M10.3-WP1 #887）" do
     File.read(env.config_path).should eq(before)
     prober.calls.should eq(1)
   end
+
+  it "非法账号 id 在写入前拒绝（与 Setup::ChannelAccount 同口径）" do
+    env = dingtalk_landing_env("bad-id")
+    prober = DingtalkLandingProber.new(DtLandNS::ProbeResult.ok)
+    before = File.read(env.config_path)
+    receipt = DtLandNS::Landing.new(env.config_path, env.vault, prober)
+      .land(dingtalk_land_request(account: "Bad_ID"))
+    receipt.status.should eq(DtLandNS::ReceiptStatus::Rejected)
+    receipt.message.should contain("稳定小写标识")
+    prober.calls.should eq(0)
+    File.read(env.config_path).should eq(before)
+  end
 end
