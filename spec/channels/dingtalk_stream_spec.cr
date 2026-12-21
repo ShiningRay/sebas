@@ -275,7 +275,7 @@ describe DtCh::StreamAdapter do
     result = adapter.send("c2c:staff-1", "hello")
     result.ok?.should be_false
     result.message_id.should be_nil
-    result.error.to_s.should contain("dingtalk outbound not configured")
+    result.error.to_s.should contain("dingtalk") # WP3 直发拒绝
     dt_run(adapter) do
       dt_wait { adapter.health == "reauthorization_required" }.should be_true
       api.urls.should be_empty

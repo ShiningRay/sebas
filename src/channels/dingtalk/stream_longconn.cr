@@ -15,6 +15,7 @@ require "../../platform/store/store"
 require "../../platform/store/dingtalk_store"
 require "../base"
 require "./dingtalk"
+require "./outbound"
 require "./transport"
 
 module Sebas
@@ -111,8 +112,27 @@ module Sebas
         end
 
         # 出站属于 M10.3-WP3；WP2 不提供半套发送，明确报不支持。
+        # 会话内回复（M10.3-WP3 #889，§7.1）：event_id 定位 inbox 行 →
+        # peer/account 一致性检查 → incoming_webhook 取回 webhook（含过期）→
+        # DingtalkOutbound POST 回复。跨 peer/account 不发到别的会话。
+        def send_with_context(event_id : String, peer : String, account_id : String,
+                              content : String, idempotency_key : String) : SendResult
+          if account_id != @account.id
+            return SendResult.error("context_missing: 目标账号与来源不一致")
+          end
+          row = @dingtalk_store.incoming_find(account_id, event_id)
+          if row.nil?
+            return SendResult.error("context_missing: event #{event_id} 无 inbox 行")
+          end
+          if row.peer != peer
+            return SendResult.error("context_missing: 目标 peer 与来源不一致")
+          end
+          DingtalkOutbound.new(@account.id, @dingtalk_store, @vault).reply(event_id, content)
+        end
+
+        # 无上下文直发：显式拒绝（首版只支持会话内回复，§7.1）。
         def send(peer : String, content : String, idempotency_key : String? = nil) : SendResult
-          SendResult.error("dingtalk outbound not configured (M10.3-WP3)")
+          SendResult.error("dingtalk 无上下文直发不可用（首版只支持会话内回复，经 send_with_context）")
         end
 
         # ---- start/stop 幂等；每次 start 新 generation，stop 只等待/停止自己的。 ----
