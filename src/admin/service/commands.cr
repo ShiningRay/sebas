@@ -62,13 +62,13 @@ module Sebas
           plugins.list plugins.get plugins.validate
           plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback plugins.uninstall
           workflows.create workflows.update workflows.delete workflows.enable
-          workflows.get
+          workflows.get workflows.run
           runs.cancel runs.replay
           recoveries.resume recoveries.retry recoveries.skip recoveries.cancel
           accounts.list accounts.status accounts.get
           accounts.create accounts.update accounts.delete accounts.enable accounts.disable accounts.rotate-credential
           channels.probe
-          onboarding.begin onboarding.poll onboarding.cancel
+          onboarding.begin onboarding.poll onboarding.verify onboarding.cancel
         ]
 
         getter store : ::Sebas::Platform::Store::Store
@@ -94,6 +94,8 @@ module Sebas
         setter run_cancel_writer : ::Sebas::Admin::Service::RunCancelWriter?
         # runs.replay 实现（M9.2-WP4 #711）：网关注入（需要引擎注册表新城 run）。
         setter run_replay_writer : ::Sebas::Admin::Service::RunReplayWriter?
+        # workflows.run 实现（手动立即运行）：网关注入（需要引擎注册表与账本）。
+        setter workflow_run_writer : ::Sebas::Admin::Service::WorkflowRunWriter?
         # recoveries.resume / retry / skip / cancel 写服务（M10-WP4 #832）：网关注入
         # （同一恢复服务口径——guarded transition + 账本审计 + 与自动派发互斥）。
         setter recovery_writer : ::Sebas::Admin::Service::RecoveryWriteService?
@@ -166,6 +168,7 @@ module Sebas
           when "workflows.update"           then workflows_write("workflows.update", params)
           when "workflows.delete"           then workflows_write("workflows.delete", params)
           when "workflows.enable"           then workflows_write("workflows.enable", params)
+          when "workflows.run"              then workflows_run(params)
           when "runs.cancel"                then runs_cancel(params)
           when "runs.replay"                then runs_replay(params)
           when "recoveries.resume"          then recoveries_write("resume", params)
@@ -205,6 +208,7 @@ module Sebas
           when "onboarding.begin"           then onboarding_dispatch("onboarding.begin", params)
           when "onboarding.poll"            then onboarding_dispatch("onboarding.poll", params)
           when "onboarding.cancel"          then onboarding_dispatch("onboarding.cancel", params)
+          when "onboarding.verify"          then onboarding_dispatch("onboarding.verify", params)
           when "models.add"                 then models_write("models.add", params)
           when "models.remove"              then models_write("models.remove", params)
           when "models.enable"              then models_write("models.enable", params)
@@ -498,6 +502,19 @@ module Sebas
           id = params["id"]?.try(&.as_s?)
           return Result.invalid("id is required") if id.nil?
           Workflows.get(@data_dir, id)
+        end
+
+        # workflows.run（手动立即运行）：id 必填；operator 记入账本载荷；
+        # event_id 可选（显式传时经引擎 intent 幂等去重，缺省一次性新 run）。
+        private def workflows_run(params : Hash(String, JSON::Any)) : Result
+          writer = @workflow_run_writer
+          return Result.unavailable("workflows.run not available: run writer 未装配") unless writer
+
+          id = params["id"]?.try(&.as_s?)
+          return Result.invalid("id is required") if id.nil? || id.empty?
+
+          operator = params["operator"]?.try(&.as_s?) || "token-authenticated"
+          writer.run(id, operator, params["event_id"]?.try(&.as_s?))
         end
 
         private def workflows_list : Result

@@ -6,6 +6,7 @@ require "../onboarding/flow"
 require "../onboarding/landing"
 require "../onboarding/feishu"
 require "../onboarding/wecom"
+require "../onboarding/weixin"
 require "./answers"
 require "./ui"
 
@@ -384,6 +385,8 @@ class Sebas::Platform::Setup::Wizard
       ->(line : String) { @ui.puts(line) },
       interactive: true,
       session: ::Sebas::Platform::Onboarding::Session.new,
+      # 二次验证码（M10.2-WP1 #875）：stdin 读取，EOF 交 Flow 按 failed 收会话。
+      verify_reader: -> { @ui.ask("请输入平台下发的验证码") || "" },
     )
     result = begin
       flow.run
@@ -412,8 +415,9 @@ class Sebas::Platform::Setup::Wizard
       return factory.call(channel)
     end
     case channel
-    when "lark"  then ::Sebas::Platform::Onboarding::Feishu::Provider.new
-    when "wecom" then ::Sebas::Platform::Onboarding::Wecom::Provider.new
+    when "lark"   then ::Sebas::Platform::Onboarding::Feishu::Provider.new
+    when "wecom"  then ::Sebas::Platform::Onboarding::Wecom::Provider.new
+    when "weixin" then ::Sebas::Platform::Onboarding::Weixin::Provider.new
     end
   end
 

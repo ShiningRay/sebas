@@ -7,6 +7,52 @@
 
 ### Added
 
+- **QQ 渠道：配置模型与 WebSocket Gateway 手工凭据路径（M10.2-WP5 #879）**：`qqbot` 进 `CHANNEL_TYPES`——`QqbotAccount`（`app_id` 非秘密身份同渠道唯一、`api_base_url` 只接受 `QQBOT_ALLOWED_API_HOSTS` 内固定 HTTPS 主机（api.bot.qq.com / bots.qq.com）、`app_secret` 走 credential_refs 由 Loader 强制）；`GatewayAdapter` 受监督 fiber：token（getAppAccessToken，主机白名单校验先行、secret 不外发未验证域名）→ GET /gateway（返回 WSS 主机只接受官方 sgroup 域）→ WSS Identify（intents 首版只开 GROUP_AND_C2C），session_id + last_seq 按「先落库再确认/发布」持久化（qqbot_sessions），重连续传 last_seq；close code 分流常量——4004/4010/4013/4014/4914/4915 显式失败、4008/4009 退避；事件入库（qqbot_events，`event_id = qqbot:<account>:<packet.id>`，缺 ID 按事件类型/author/target/message id/timestamp/规范化 payload 派生哈希）→发布 Bus→确认置 1；`peer` 编码 `c2c:<openid>` / `group:<group_openid>` 前缀隔离防同值串聊；uint64 字符串保真；出站 C2C `/v2/users/{openid}/messages`、群聊 `/v2/groups/{group_openid}/messages`，msg_type=0 纯文本 + msg_seq、4000 字符分片，无回复上下文不带 msg_id（上下文回放留 WP6）；探测（§6.4）token + gateway + Identify READY 三关，失败回执「已保存、连接未验证」；gateway_messengers 生产装配登记 qqbot（credentials_complete 才装配），Landing / OnboardingService / CLI 向导渠道集合同步；WSS 帧回放口抽象化（spec 替身零网络），真实 WSS 网络连接与 C2C/群 @ 真机往返留 M10.2-WP9 (#879)
+- **微信运行时：长轮询、回复上下文、出站与恢复（M10.2-WP4 #878）**：`WeixinRuntimeAdapter` 受监督 fiber 长轮询 `getupdates`（35s 超时，空响应是心跳）；单轮写入顺序——同一 SQLite 事务保存原始消息、新游标与 `dispatched=false`，提交后发布 Bus，消费者确认后置 1（落库前崩溃/落库后未发布/发布后未确认三类崩溃注入均可恢复且不重复处理）；只处理 message_type=1 有效用户消息（跳过 Bot 自发、未完成 item、group_id 记 unsupported）；`event_id = weixin:<account>:<message_id>`，缺 ID 按派生哈希仍无则隔离区；uint64 字符串保真解析；`context_token` 经 vault 按 event 加密持久化（24h LRU）；`send_with_context` 三一致门（peer/账号不一致→ context_missing 不静默发）；出站 4000 字符分片 + per-chunk outbox（UNIQUE 幂等，未知态不盲重发）；启动顺序恢复→notifystart→补投→getupdates（notifystart 成功前出站闸关闭）；停止顺序 abort→drain→notifystop；ret=-14 冷却 degraded、结束不自愈提示重扫；保留策略 7d/24h/7d，删账号立即清理；媒体回「暂不支持」（真机往返留 WP9） (#878)
+  
+- **微信配置模型与 iLink 扫码适配器（M10.2-WP3 #877）**：`weixin` 进 `CHANNEL_TYPES`——
+  `WeixinAccount`（`bot_type` 固定 3、`bot_id` 非秘密身份同渠道唯一、`api_base_url` 只接受
+  `WEIXIN_ALLOWED_API_HOSTS` 内固定 HTTPS 主机、`bot_token` 走 credential_refs 由 Loader
+  强制）；iLink `Provider`（`get_bot_qrcode` → `get_qrcode_status` → 可选 `verify_code` →
+  `confirmed`）按契约 §5.1 映射状态——`scaned` 只表示已扫码未确认不写凭据、
+  `verify_code_blocked` 失败可重新 begin、`scaned_but_redirect` 校验白名单后只切本次轮询
+  主机不写账号、`binded_redirect` 报错提示选择已有账号、`confirmed` 校验三字段齐全否则
+  拒写半套凭据；二维码只编码 `qrcode_img_content` URL，`local_token_list` ≤10 不进日志；
+  本地策略 8 分钟 attempt / 1 秒轮询 / 35 秒长轮询超时 / 3 次刷新（计数单点在状态机）；
+  落地探测用 `getconfig` 只读握手（未真机验证失败回执「已保存、连接未验证」）；
+  `Landing`/`OnboardingService`/CLI 向导渠道集合登记 `weixin`；真机扫码绑定留 M10.2-WP9 (#877)
+- **共享 onboarding 二次验证码与 Landing 账号字段（M10.2-WP1 #875）**：`Provider` 新增可选
+  `verify_capable?` / `verify(code, state)`（缺省不支持，lark/wecom 行为不变），状态机新增
+  `VerificationRequired` 状态——poll 回该状态暂停自动轮询，管理面新增 `onboarding.verify` 命令
+  （HTTP 路由 + 命令表，复用 attempt 单活与鉴权）：4–8 位数字验证码，受理回 polling 续跑；
+  平台判错误码停留复位并计数，attempt 内连错 3 次转 `failed` 且不写凭据，5s 提交限速窗口拒收
+  不计数，并发提交相位预留单次生效；CLI setup 从 stdin 读码（格式不合法就地重读，EOF/不可
+  交互按 failed 收会话）。验证码只在进程内存校验路径流转，不进日志/回执/配置。
+  `LandingRequest.account_fields`：非秘密元数据按渠道白名单（`ACCOUNT_FIELD_KEYS`，lark/wecom
+  空集行为不变）登记后并入账号结构字段，未知键/空值整单拒绝；`Landing.binded_redirect` 幂等
+  判定入口（恰一 duplicate、零/多 ambiguous 不猜测身份不覆盖 vault） (#875)
+- **故障矩阵、端到端验收与 M-gate（M10-WP7 #835）**：恢复域新增跨域故障矩阵与端到端串联
+  套件（`recovery_fault_matrix_spec` 七例）——两次 transient 中途重启续跑（谱系恰三不双发）、
+  401 `needs_user` 等待用户后凭据更新 resume 从原记录续跑、全 Attempt 审计连续（谱系 id 链
+  与 `recovery.decision/resolved` 账本锚）、预算耗尽转 `needs_attention` 通知与同因去重串联、
+  needs_attention 用户 retry 同工具面派发、通知/LLM 输入脱敏钉子（载荷键闭集、prompt 不含
+  参数原文）、`deadline_seconds` 跨层传播；DSL 补 `deadline_seconds` 解析与非法值拒绝用例。
+  修复 WP4 缺口：needs_attention 进入迁移此前未触发四类迁移通知中的 `budget_exhausted` /
+  `deadline_risk` 两类（09 §9.2 契约已写、实现漏接 notify_reason）——现按契约在进入迁移
+  触发，同因去重口径不变。回写 07（恢复可观测性账本 kind 闭集）、10（§10.6 恢复与无人值守
+  安全）、15（外部 reconcile 未真机验证、内部会话通知仅留痕两条已知代价）、14（M10 主线
+  七包合并状态）、config 示例（workflows recovery 片段）；新建 `docs/design/review/m10-gate.md`
+  证据勾稽 (#835)
+- **受控重计划与跨层共享 deadline（M10-WP6 #834）**：进入 `waiting_user` 且装配 provider 时，
+  `RecoveryDispatcher` 生成结构化「失败解释 + 重计划建议」——输入只含脱敏错误、允许的
+  checkpoint 摘要、工具元数据、剩余预算与共享 deadline；模型只产出建议，retry / reconcile
+  与预算裁决权仍归 §6 纯函数。建议经确定性三值闸 `Replan.gate`：仅含既有安全动作
+  `auto_ok`、新增动作或既有动作改 effectful 语义 `needs_confirmation`（不得静默应用）、
+  建议重试已判 `outcome_unknown` 副作用 `rejected`；工具白名单、审批、hardline、执行身份
+  和幂等键不可由模型修改（`FORBIDDEN_KEYS` 解析层剥除）；建议与闸结论落账本
+  `recovery.replan`，provider 生成失败只降级不阻塞恢复派发。workflow 可声明
+  `recovery.deadline_seconds` 作为跨层共享最终 deadline（Provider / Action / Intent 各层
+  预算共同服从，到期不再安排新等待或新 Attempt），恢复 payload 携带 `deadline_at` (#834)
 - **结果对账与幂等写恢复（M10-WP5 #833）**：`Tool` 可选 `reconcile` 能力返回
   `applied / not_applied / unknown` 三值与脱敏证据——`RecoveryDispatcher` 对
   `outcome_unknown` 错误先对账再裁决：`applied` 记证据并派发新 Attempt 继续

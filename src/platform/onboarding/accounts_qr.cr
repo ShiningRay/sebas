@@ -17,6 +17,7 @@ require "./feishu"
 require "./flow"
 require "./landing"
 require "./wecom"
+require "./weixin"
 
 module Sebas
   module Platform
@@ -26,7 +27,7 @@ module Sebas
 
         USAGE = "accounts create --qr <channel>/<account_id> [--agent <agent_id>] [--non-interactive]"
 
-        SUPPORTED_CHANNELS = %w[lark wecom]
+        SUPPORTED_CHANNELS = %w[lark wecom weixin]
 
         # --agent 缺省与 setup 的 Answers 一致（同为 "main"）；绑定仍是落地事务
         # 的一部分（Landing 契约不变），只是不再强制显式给出。配置缺该 agent 时
@@ -136,8 +137,9 @@ module Sebas
             return provider
           end
           case channel
-          when "lark"  then Feishu::Provider.new
-          when "wecom" then Wecom::Provider.new
+          when "lark"   then Feishu::Provider.new
+          when "wecom"  then Wecom::Provider.new
+          when "weixin" then Weixin::Provider.new
           else
             stdout.puts "当前平台不支持扫码创建，请改用手工配置。"
             nil

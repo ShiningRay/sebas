@@ -39,6 +39,30 @@ module Sebas
         def creator : String?
           nil
         end
+
+        # ---- 二次验证码能力（M10.2-WP1 #875，契约 §4；可选）----
+
+        # 是否支持验证码二次验证。缺省 false：未实现的平台 poll 永不回
+        # `PollStatus::VerificationRequired`，`verify` 调用不可达——现有
+        # lark/wecom 行为不变。
+        def verify_capable? : Bool
+          false
+        end
+
+        # 提交验证码并回一次平台判定：受理（验证码正确、会话推进）回
+        # `Waiting`/`Authorized`；平台判错误码回 `VerificationRequired`
+        # （停留待重试，连错计数由状态机登记）。验证码只经本方法进平台
+        # 请求，不进日志/回执/配置。
+        def verify(code : String, state : PollState) : PollOutcome
+          raise Error.new("#{platform} 不支持验证码验证")
+        end
+
+        # 平台返回的非秘密元数据（M10.2-WP1 #875 account_fields 内部扩展点，
+        # M10.2-WP3 #877 接线）：经 LandingRequest.account_fields 过白名单后
+        # 落账号结构字段；缺省空——secret 永不进此通道。
+        def platform_metadata : Hash(String, String)
+          {} of String => String
+        end
       end
 
       # 平台返回凭据但这些字段不可用：禁止「看起来成功」，按失败处理。

@@ -26,13 +26,17 @@ module Sebas
     module Onboarding
       # 落地请求：扫码流程（或未来的 `accounts create --qr`）产出的账号草稿。
       # `platform` 目前只有 lark 用到（feishu.cn / larksuite.com）。
+      # `account_fields`（M10.2-WP1 #875）：平台返回的非秘密元数据，按渠道
+      # 白名单（ACCOUNT_FIELD_KEYS）显式登记后并入账号字段；缺省空——lark/
+      # wecom 行为不变，不作任意透传口。
       record LandingRequest,
         channel : String,
         account_id : String,
         platform : String,
         credentials : Hash(String, String),
         creator : String?,
-        agent_id : String
+        agent_id : String,
+        account_fields : Hash(String, String) = {} of String => String
 
       enum ReceiptStatus
         Accepted
@@ -64,12 +68,28 @@ module Sebas
 
         Log = ::Sebas::Log.for("onboarding.landing")
 
-        SUPPORTED_CHANNELS = {"lark", "wecom"}
+        SUPPORTED_CHANNELS = {"lark", "wecom", "weixin", "qqbot"}
 
         # 新写路径的凭据形状（提案 §3.2/§3.3）：键集必须精确一致。
         CREDENTIAL_KEYS = {
-          "lark"  => %w[app_id app_secret],
-          "wecom" => %w[bot_id aibot_secret],
+          "lark"   => %w[app_id app_secret],
+          "wecom"  => %w[bot_id aibot_secret],
+          "weixin" => %w[bot_token],         # M10.2-WP3 #877：iLink 唯一秘密（Loader 亦强制）
+          "qqbot"  => %w[app_id app_secret], # M10.2-WP5 #879
+        }
+
+        # 各渠道可登记的非秘密账号元数据字段（M10.2-WP1 #875，契约 §4）：
+        # 显式白名单——平台返回的元数据只映射到登记过的键，未知键整单拒绝
+        # （不作任意透传口）；值不可为空。lark/wecom 现版为空集（行为不变）；
+        # weixin/qqbot/telegram 在各自 WP 登记自己的键集。
+        ACCOUNT_FIELD_KEYS = {
+          "lark"  => [] of String,
+          "wecom" => [] of String,
+          # weixin（M10.2-WP3 #877）：bot_id 为 ilink 身份、api_base_url 为
+          # confirmed.baseurl（运行期出站主机）——均非秘密结构字段。
+          "weixin" => %w[bot_id api_base_url],
+          # qqbot（M10.2-WP5 #879）：手工凭据路径，暂无非秘密元数据字段。
+          "qqbot" => [] of String,
         }
 
         LARK_PLATFORMS = {"feishu.cn", "larksuite.com"}
@@ -236,6 +256,23 @@ module Sebas
           if request.agent_id.strip.empty?
             return "缺少访问绑定目标 agent_id"
           end
+          if problem = validate_account_fields(request)
+            return problem
+          end
+          nil
+        end
+
+        # 账号元数据字段校验（M10.2-WP1 #875）：空值先拒（值卫生），未登记键
+        # 整单拒绝——非秘密元数据按渠道显式登记才可落账号字段。
+        private def validate_account_fields(request : LandingRequest) : String?
+          if request.account_fields.any? { |_, value| value.strip.empty? }
+            return "账号字段含空值，已拒绝写入"
+          end
+          allowed = ACCOUNT_FIELD_KEYS[request.channel]
+          unknown = request.account_fields.keys.reject { |key| allowed.includes?(key) }
+          unless unknown.empty?
+            return "账号字段不合法：#{unknown.sort.join(", ")} 不在渠道 #{request.channel} 的可登记字段内"
+          end
           nil
         end
 
@@ -243,9 +280,19 @@ module Sebas
           fields = if request.channel == "lark"
                      platform = request.platform.empty? ? "feishu.cn" : request.platform
                      {"platform" => platform, "receive" => "ws-longconn"}
+                   elsif request.channel == "weixin"
+                     # M10.2-WP3 #877：bot_type 是 schema 缺省（=3），不显式落
+                     # 字段（CHANNEL_FIELDS 白名单不含它）；bot_id/api_base_url
+                     # 由 confirmed 元数据经 account_fields 白名单并入（下方 merge）。
+                     {} of String => String
                    else
                      {"mode" => "aibot-longconn"}
                    end
+          # 白名单内的账号元数据并入结构字段（凭据走 credential_refs/vault，
+          # 互不混写；lark/wecom 空集 → 行为与既有 spec 完全一致）。
+          request.account_fields.each do |key, value|
+            fields = fields.merge({key => value})
+          end
           account = Setup::ChannelAccount.new(request.channel, request.account_id, fields)
           request.credentials.each do |name, value|
             account = account.with_credential(name, value)
@@ -315,7 +362,15 @@ module Sebas
           end
 
           identity_names = request.channel == "lark" ? ["app_id"] : ["bot_id", "corpid"]
-          identity_value = request.channel == "lark" ? request.credentials["app_id"]? : request.credentials["bot_id"]?
+          # weixin（M10.2-WP3 #877）：ilink 身份在账号字段 bot_id（非秘密），
+          # 不在凭据（唯一秘密 bot_token）；同 bot_id 只允许一个账号。
+          identity_value = if request.channel == "lark"
+                             request.credentials["app_id"]?
+                           elsif request.channel == "weixin"
+                             request.account_fields["bot_id"]?
+                           else
+                             request.credentials["bot_id"]?
+                           end
           return unless identity_value
 
           existing.each do |account|
@@ -348,6 +403,27 @@ module Sebas
         record ExistingAccount, id : String, values : Hash(String, String) do
           def value(name : String) : String?
             @values[name]?
+          end
+        end
+
+        # ---- binded_redirect 幂等判定入口（M10.2-WP1 #875，契约 §4）----
+
+        # 判定结果：恰一 → duplicate（幂等目标态，带唯一账号 id）；零/多 →
+        # ambiguous（失败并提示选择已有账号）。不猜测身份、不覆盖 vault。
+        record BindedRedirectDecision, duplicate : Bool, account_id : String? do
+          def duplicate? : Bool
+            @duplicate
+          end
+        end
+
+        # `binded_redirect` 的身份唯一性判定：调用方先按本地 token 解析候选
+        # 账号 id 集（解析机制归各渠道适配器），本入口只做闭集判定——仅当
+        # 「本次发送的本地 token 恰好对应一个账号」时返回 duplicate。
+        def self.binded_redirect(matches : Array(String)) : BindedRedirectDecision
+          if matches.size == 1
+            BindedRedirectDecision.new(true, matches[0])
+          else
+            BindedRedirectDecision.new(false, nil)
           end
         end
       end

@@ -2,6 +2,8 @@ require "json"
 require "./engine"
 require "./recovery_decision"
 require "./recovery_notifier"
+require "./replan"
+require "../providers/providers"
 require "./run_recovery"
 require "../platform/store/store"
 require "../log"
@@ -55,7 +57,8 @@ class Sebas::Orchestration::RecoveryDispatcher
                  @clock : -> ::Time = -> { ::Time.utc },
                  @jitter : -> Float64 = -> { Random.rand },
                  @notifier : RecoveryNotifier? = nil,
-                 @registry : ::Sebas::Tools::Registry? = nil)
+                 @registry : ::Sebas::Tools::Registry? = nil,
+                 @replan_provider : ::Sebas::Providers::Provider? = nil)
   end
 
   # 当前时钟（WP4 写服务与派发器共用时间基，避免 watch due 与扫描
@@ -126,6 +129,9 @@ class Sebas::Orchestration::RecoveryDispatcher
     ledger(orig, "recovery.decision",
       %({"action": #{action.id.to_json}, "verdict": "#{decision.verdict.json_name}", "delay": #{decision.delay}}))
     create_by_verdict(payload, decision, now, failed_wall: now.to_rfc3339)
+    if decision.verdict.wait_user? && @replan_provider
+      generate_replan_suggestion(workflow, orig, action, payload)
+    end
   rescue ex
     # 恢复创建失败不改变失败路径语义（Engine 已吞异常记账，此处双保险留日志）
     Log.error(exception: ex) { "recovery record failed: run=#{run_id} action=#{action.id}" }
@@ -240,9 +246,11 @@ class Sebas::Orchestration::RecoveryDispatcher
       settle_wait_user(row.id, worker, now, orig, "verdict_wait_user",
         notify_reason: wait_user_reason(row.payload))
     when .needs_attention?
-      # §10：预算耗尽与 deadline 风险分列（decide 两者都折为 NeedsAttention）
-      settle_attention(row.id, worker, now, orig,
-        attention_reason(row, workflow, now, orig))
+      # §10：预算耗尽与 deadline 风险分列（decide 两者都折为 NeedsAttention）；
+      # 四类迁移通知（WP4 #832 契约 §9.2）在此两类的进入迁移触发，同因去重
+      # 归 RecoveryNotifier。
+      reason = attention_reason(row, workflow, now, orig)
+      settle_attention(row.id, worker, now, orig, reason, notify_reason: reason)
     when .reconcile?
       # WP5（#833）：工具具备对账能力 → reconciling 态（due=now），下轮到期
       # 扫描走 reconcile_flow；本轮已持 claim，直接对账亦可——统一走流保证
@@ -489,12 +497,17 @@ class Sebas::Orchestration::RecoveryDispatcher
 
   private def build_payload(workflow : DSL::Workflow, orig : String, action : DSL::Action,
                             result : Tools::ToolResult, attempts : Int32, now : ::Time) : ::Sebas::Platform::Store::RunRecoveryPayload
+    # 共享 deadline（M10-WP6 #834，§7）：失败时刻 + workflow 声明的
+    # deadline_seconds；Provider/Action/Intent 各层预算共同服从该 deadline——
+    # decide 的 deadline 越线检查随之生效，到期不再安排新等待或新 Attempt。
+    deadline = ::Sebas::Orchestration::Replan.deadline_at(now,
+      workflow.recovery.try(&.deadline_seconds))
     ::Sebas::Platform::Store::RunRecoveryPayload.new(
       original_run_id: orig, action_id: action.id, tool: action.tool,
       replay: action.replay, idempotent: !action.idempotency_key.empty?,
       checkpoint: nil, error_code: result.code || "action_failed",
       error_category: result.category.try(&.json_name), attempts: attempts,
-      deadline_at: nil, failed_at: now.to_rfc3339
+      deadline_at: deadline.try(&.to_rfc3339), failed_at: now.to_rfc3339
     )
   end
 
@@ -534,6 +547,36 @@ class Sebas::Orchestration::RecoveryDispatcher
     registry = @registry
     return false unless registry
     registry.find(tool_name).try(&.reconcile_capable?) || false
+  end
+
+  # ---- 受控重计划（M10-WP6 #834，§12）----
+
+  # waiting_user 时生成「解释+重计划建议」：provider 失败/输出非法均不卡
+  # worker（rescue 归档后继续）；建议仅入账本供管理面确认，不静默执行。
+  def generate_replan_suggestion(workflow : DSL::Workflow, orig : String,
+                                 action : DSL::Action,
+                                 payload : ::Sebas::Platform::Store::RunRecoveryPayload) : Nil
+    provider = @replan_provider
+    return unless provider
+    tools_meta = workflow.actions.map { |a| {"name" => a.id, "replay" => a.replay} }
+    max_attempts = workflow.recovery.try(&.max_attempts) || RecoveryDecision::MAX_ATTEMPTS
+    input = ::Sebas::Orchestration::Replan::PromptInput.new(
+      orig, action.id, payload.error_code, payload.error_code, payload.checkpoint,
+      tools_meta, (max_attempts - payload.attempts), payload.deadline_at)
+    completion = provider.complete([::Sebas::Providers::Message.new("user", ::Sebas::Orchestration::Replan.build_prompt(input))])
+    return if completion.error
+    suggestion = ::Sebas::Orchestration::Replan.parse(completion.text)
+    return unless suggestion
+    outcome_unknown_id = payload.error_category == "outcome_unknown" ? action.id : nil
+    gate = ::Sebas::Orchestration::Replan.gate(suggestion,
+      workflow.actions.map { |a| ::Sebas::Orchestration::Replan::ReplanWorkflowAction.new(a.id, a.replay) },
+      outcome_unknown_id)
+    ledger(orig, "recovery.replan",
+      %({"gate": #{gate.verdict.to_s.downcase.to_json}, "reason": #{gate.reason.to_json}, "explanation": #{suggestion.explanation.to_json}, "actions": #{suggestion.actions.size}}))
+    Log.info { "replan suggestion gated: #{gate.verdict} (#{orig})" }
+  rescue ex
+    # 脚本化 provider 失败不卡恢复 worker（§13）：账本留痕后按确定性路径继续
+    Log.warn(exception: ex) { "replan generation failed（不卡恢复 worker）" }
   end
 
   # ---- 依赖 ----

@@ -52,6 +52,14 @@ M7 侧的 tag 实际在 M7-W11 执行（M7.2-WP1 承载发版动作），M7.3 �
 均判 No-Go。Proposal 九项验收主线、三类对账结果、各写入点强杀与跨层 deadline 必须逐项有证据。
 M10 清零后才允许 manual minor 发布 v0.8.0；本地假服务未覆盖的外部 reconcile 必须列为未验证项。
 
+**M10.1 高优先级开工闸与发版前置（2026-12-21 追加）**：#1020（WP1）→ #1021（WP2）→ #1022（WP3）→ #1023（WP4）→ #1024（WP5）。
+所有前置均为原生 blocked_by；order `[10, 1, n]` 排在 M10 基础恢复包之后、M10.2–M10.6 之前，不改变 active 主线。
+硬约束：67 条命令及 method+path 全量一致；仅 sessions.list 匿名，未知认证 fail-closed，未装配保持 501；
+`models.list`、`models.refresh`、`plugins.validate` 必须继续为 POST；普通命令新增一个 handler 文件即可自动发现和路由；
+迁移期 registry 必须全量单源，最终不得残留 `COMMANDS`、`ANONYMOUS_READ`、`COMMAND_ROUTES` 或破坏性 fallback。
+任一 known/call 漂移、onboarding.verify 断链、路由漏登记或未知值触发 uninstall/cancel 复现判 No-Go。
+M10.1-WP5 未过，不得打 v0.8.0 tag；证据并入 `m10-gate.md`。
+
 **M10.2 开工闸与发版前置（2026-12-19 追加）**：#875（WP1）→ #877（WP3）；{#876（WP2）, #877} → #878（WP4）；
 #876 → #879（WP5）；{#875, #876, #880（WP6）} → #881（WP7）；{#878, #879, #881} → #882（WP8）→ #883（WP9）。
 所有前置均为原生 blocked_by；M10.2 的 order 为 `[10, 2, n]`，排在 M10 无人值守恢复七包之后，不提前开工。

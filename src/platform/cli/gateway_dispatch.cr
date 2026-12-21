@@ -9,6 +9,7 @@
 # turn_system_prompt / fork_skills_text，保持 400 行体量纪律。
 require "./gateway_skills"
 require "./gateway_fork"                   # fork 命令面（#632 拆分）
+require "./gateway_workflow_run"           # workflows.run 装配面（体量纪律拆分）
 require "./gateway_web_face"               # web 工具面装配（M7.6-WP4 #484）
 require "../../tools/command/command_tool" # 命令工具面（M8.4-WP3 #498）
 
@@ -19,6 +20,7 @@ module Sebas
         # fork 命令面（#632 自本 module 拆出）：经传递包含进 Gateway，gateway.cr
         # 因此不必再加一行 include（该文件已顶在 400 行上限）。
         include GatewayFork
+        include GatewayWorkflowRun # workflows.run 装配面（转递包含，gateway.cr 已顶在 400 行）
 
         # turn 任务获取：重放时上次 send 失败留下的 turn 行已在库（fail_task＋
         # intent 保持 dispatched 的重试设计），复用原行并置回 running；再 INSERT

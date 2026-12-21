@@ -69,13 +69,38 @@ TriggerEvent ──→ [条件求值] ──→ [动作序列执行（持久 Tas
 | `actions` | 是 | 工具调用序列（含内置工具） |
 | `batch` | 否 | 会话批处理策略（§5.5 会话输入调度） |
 | `agent` | 否 | 执行身份，缺省 `main`；见下方派生规则 |
-| `recovery` | 否 | 安全动作自动恢复（M10，[unattended-recovery.md](../proposals/unattended-recovery.md) §7）：`enabled`（缺省 `true`，`false` 显式禁用）/ `max_attempts`（缺省 3，含原 Run 的总 Attempt 预算）。缺省口径 Q7=C——只有 `replay: safe` 动作的结构化 transient 错误自动恢复；未标注动作、未分类错误与未启用配置行为不变 |
+| `recovery` | 否 | 安全动作自动恢复（M10，[unattended-recovery.md](../proposals/unattended-recovery.md) §7）：`enabled`（缺省 `true`，`false` 显式禁用）/ `max_attempts`（缺省 3，含原 Run 的总 Attempt 预算）/ `deadline_seconds`（可选，跨层共享最终 deadline 秒数）。缺省口径 Q7=C——只有 `replay: safe` 动作的结构化 transient 错误自动恢复；未标注动作、未分类错误与未启用配置行为不变 |
 
 **恢复预算 `recovery`（M10 契约，实现 #831）**：workflow 可选声明恢复预算与禁用开关。动作失败时
 Engine 在失败审计（memo / fail / ledger / task.end）落定后按 §8 顺序建恢复记录，到期扫描经原子
 claim 派发安全 Attempt（复用 replay run id、`replay_of`、`tasks.parent_id`、原 trigger scope 与
 幂等键）；effectful 动作缺稳定幂等键或含 fork/join 编排原语时不自动重放（fail-closed 转
 `needs_attention`）；手工 `runs.replay` 与自动恢复共用同一原子 claim，同一恢复记录只有一个执行者。
+
+workflow 可选声明 `recovery.deadline_seconds` 作为跨层共享最终 deadline（M10 §7）：Provider / Action /
+Intent/Checkpoint 各层预算共同服从该 deadline，`retry_after` 可延后本次唤醒但不得越过；到期后不再
+安排新等待或新 Attempt，预算不能通过切换 Run id 重置。失败恢复 payload 携带 `deadline_at`
+（`Replan.deadline_at`，失败时刻 + `deadline_seconds`），供恢复建议与可观测面展示剩余窗口。
+
+**受控重计划（M10 契约 §12，实现 #834）**：进入 `waiting_user` 且装配 provider 时，`RecoveryDispatcher`
+生成结构化「失败解释 + 重计划建议」：输入只含脱敏错误、允许的 checkpoint 摘要、工具元数据、剩余预算
+与共享 deadline；模型只产出建议，retry / reconcile 与预算的裁决权仍归 §6 纯函数。建议经确定性三值闸
+`Replan.gate`——仅含既有安全动作 `auto_ok`；新增动作（无论 safe / effectful）或既有动作改 effectful
+语义 `needs_confirmation`，不得静默应用；建议重试已判 `outcome_unknown` 副作用 `rejected`。
+工具白名单、审批、hardline、执行身份和幂等键均不可由模型修改（`Replan::FORBIDDEN_KEYS` 在解析层剥除）。
+建议与闸结论落账本 `recovery.replan`（gate / explanation / actions）；provider 生成失败只降级跳过，
+不阻塞恢复派发。
+
+**恢复可观测性（M10 契约 §13，实现 #829–#835）**：恢复全链账本锚定原 Run 身份，事件 kind 闭集——
+创建/裁决 `recovery.created` / `recovery.decision`（verdict + delay）、派发 `recovery.attempt_started` /
+`recovery.watch`（在途 watch 不双发）、事实刷新 `recovery.failure_refreshed`（Attempt 失败回挂原 Run，
+调度权归扫描期谱系对账）、迁移 `recovery.wait_user` / `recovery.needs_attention`（reason 闭集：
+budget_exhausted / deadline_risk / verdict_fail / unreconciled_failure 等）、对账 `recovery.reconciled`、
+重计划 `recovery.replan`、用户操作 `recovery.resumed` / `recovery.retry_requested` / 终态（skip/cancel
+经写命令审计）、终局 `recovery.resolved`；通知 `recovery.notify`（载荷键闭集 reason / recovery_id /
+message，message=原因词本身）；手工派发 `recovery.user_dispatch`。记录完成后 payload 清空，单读
+`run_recovery` 不可见，终局以 `recovery.resolved` 账本锚定。日志与通知均不记录 secret 或完整敏感响应：
+通知只携带闭集原因词、投影走脱敏白名单（§9.2）、LLM 输入只含错误码与工具元数据（§12）。
 
 **执行身份 `agent`（M9.6 契约，实现 #737–#740）**：workflow 可选声明 `agent`，run 的 `ctx_session`
 由 `Engine#ctx_session_for` 单点派生——`agent:<owner>:engine:orchestration`，未声明落

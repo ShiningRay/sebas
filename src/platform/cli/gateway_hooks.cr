@@ -4,6 +4,7 @@ require "../../orchestration/workflow_directory"
 require "../../orchestration/reload/workflow_reloader"
 require "../../orchestration/recovery_dispatcher"
 require "../../admin/service/workflow_writer"
+require "../../admin/service/workflow_run_writer"
 require "../../admin/service/run_replay_writer"
 require "../../admin/service/recovery_writer"
 require "../../sessions/scheduling/steer"
@@ -59,6 +60,7 @@ module Sebas
           wire_runs_view
           wire_recoveries_view
           wire_workflow_writer
+          wire_workflow_run
           wire_run_cancel
           wire_run_replay
           wire_tools_view
@@ -203,8 +205,12 @@ module Sebas
             end
           end
           notifier = ::Sebas::Orchestration::RecoveryNotifier.new(@store, ledger, deliver)
+          # replan provider 复用池内 main agent 实例（只读查找，不触发工厂——
+          # provider 装配次数不受影响）；池未命中 → 无重计划，恢复按确定性
+          # 路径继续。池随热换 replace，建议始终用当前密钥。
+          replan_provider = @providers.provider_for("main")
           dispatcher = ::Sebas::Orchestration::RecoveryDispatcher.new(@store, engine, ledger,
-            notifier: notifier, registry: @tools_registry)
+            notifier: notifier, registry: @tools_registry, replan_provider: replan_provider)
           @recovery_dispatcher = dispatcher
           engine.on_action_failed = ->(wf : ::Sebas::Orchestration::DSL::Workflow, run_id : String, action : ::Sebas::Orchestration::DSL::Action, result : ::Sebas::Tools::ToolResult) do
             dispatcher.on_action_failed(wf, run_id, action, result)

@@ -33,6 +33,19 @@
 - **世代隔离热换**：凭据轮换走 `replace_account(old, new)`——stop 锚定旧实例对象（迟到的旧代 stop 通知不作用于新实例）→ 摘除按对象身份清账 → 注册新 → 启动新，顺序即契约「停止旧实例 → 注册新实例 → 启动新实例」。
 - **ReloadFailed 回执**：onboarding 落地回执新增 `reload`（`applied` / `failed` / `skipped`）与 `reload_errors`——配置已写盘但热更新未接受或适配器装配失败时错误摘要随回执透出，不被 `Receipt#ok?` 吞掉；`ok` 只代表落地（写盘），不宣称账号已上线。
 - **owner-only 渠道闸**：无 Binding 的 `weixin` / `qqbot` 外部消息只能审计丢弃，不进前台接待 fallback（扫码 allowlist 未配好时不借匿名会话绕过 owner-only）；既有渠道路径不变。
+- **QQ 渠道：配置模型与 WebSocket Gateway 手工凭据路径**（M10.2-WP5 #879，同提案 §3/§6.2(A)/§6.3/§6.4）：`qqbot` 进 `CHANNEL_TYPES`（`app_id` 同渠道唯一、`api_base_url` 白名单 HTTPS、`app_secret` 走 credential_refs）；GatewayAdapter 受监督 fiber——token（白名单校验先行，secret 不外发未验证域名）→ GET /gateway（WSS 返回值只接受官方主机）→ Identify（intents GROUP_AND_C2C）；session_id + last_seq 先落库再确认/发布（qqbot_sessions），重连续传；close code 分流 4004/4010/4013/4014/4914/4915 显式失败、4008/4009 退避；事件 qqbot_events 先落库（event_id UNIQUE 去重，缺 packet.id 派生哈希）→Bus→确认置 1；peer 编码 c2c:/group: 前缀隔离；uint64 字符串保真；出站 C2C/群聊 messages 端点 msg_type=0 + msg_seq + 4000 分片；探测三关失败回「已保存、连接未验证」；生产装配与 onboarding 渠道集合登记 qqbot；WSS 帧口抽象化（替身零网络），真实 WSS 连接与真机往返留 WP9。
+- **微信运行时：长轮询、回复上下文、出站与恢复**（M10.2-WP4 #878，同提案 §5.2/§5.3/§7）：每账号受监督 fiber 长轮询 getupdates（35s 超时，空响应心跳）；get_updates_buf 不透明上下文原样回传；单轮写入同事务（原始消息+游标+dispatched=0）→发布 Bus→确认置 1，三类崩溃注入均可恢复不重复；只处理 message_type=1（群聊记 unsupported、未完成 item 跳过）；event_id=weixin:<account>:<message_id>（缺 ID 派生哈希，无则隔离区）；uint64 字符串保真；context_token 经 vault 加密持久化 24h LRU；send_with_context 三一致门（不一致 context_missing 不静默发）；出站 4000 字符分片 + per-chunk outbox 未知态不盲重发；启动 恢复→notifystart→补投→getupdates（notifystart 前出站闸关闭）；停止 abort→drain→notifystop；ret=-14 冷却 degraded、结束不自愈提示重扫；保留 7d/24h/7d、删账号立即清理；媒体回暂不支持。
+- **微信配置模型与 iLink 扫码适配器**（M10.2-WP3 #877，同提案 §3/§5.1/§5.3）：`weixin` 进 `CHANNEL_TYPES`（装载期校验 bot_type=3、bot_id 同渠道唯一、api_base_url 白名单 HTTPS、bot_token 走 credential_refs）；iLink Provider 状态映射——scaned 未确认不写凭据、scaned_but_redirect 白名单外 fail-closed 且只切本次轮询主机、binded_redirect 报错提示选择已有账号、confirmed 三字段齐全才进 Landing；二维码只编码 qrcode_img_content URL、local_token_list ≤10 不进日志；本地策略 8 分钟/1 秒/35 秒/3 次刷新；探测用 getconfig 只读握手（失败回执「已保存、连接未验证」）；真机扫码绑定留 WP9。
+- **共享 onboarding 二次验证码与账号字段**（M10.2-WP1 #875，同提案 §4）：`Provider` 新增可选
+  `verify_capable?` / `verify(code, state)`（缺省不支持——lark/wecom poll 永不回新状态），状态机新增
+  `PollStatus::VerificationRequired` 与 `Phase::VerificationRequired`：poll 回该状态暂停自动轮询，
+  管理面 `onboarding.verify(attempt_id, code)`（4–8 位数字；复用 attempt 单活与鉴权；相位闸+互斥
+  预留保证并发提交单次生效）受理后回 polling 续跑，平台判错误码停留复位并计数（attempt 内连错
+  3 次转 `failed` 且不写凭据，5s 提交限速窗口拒收不计数）；CLI setup 同路径从 stdin 读码。验证码
+  只在进程内存校验路径流转，不进日志/回执/配置。`LandingRequest.account_fields`：平台返回的非
+  秘密元数据按渠道白名单（`ACCOUNT_FIELD_KEYS`，lark/wecom 现版空集行为不变）登记后并入账号
+  结构字段，未知键/空值整单拒绝；`Landing.binded_redirect` 提供「本地 token 恰对应一个账号」的
+  幂等判定入口（零/多候选 ambiguous 不猜测身份）。
 - **结果对账与幂等写恢复**（M10-WP5 #833，[unattended-recovery.md](../proposals/unattended-recovery.md) §11）：工具可选覆写 `reconcile` 返回 `applied / not_applied / unknown` 三值与脱敏证据——`applied` 记证据并派发新 Attempt 继续（外部按稳定键去重，不双发）；`not_applied` 仅在原重试条件满足（transient 可恢复）时派发重试该动作，不跳过后续；`unknown`/无能力按 Q6 进入 `waiting_user` 不自动重放。`RecoveryDecision` 扩「明确声明幂等（effectful + 稳定键）+ 可恢复错误」开放自动重试（无键 effectful 仍 fail-closed）。对账引用执行时同源展开的幂等键，Attempt 间逐字稳定。
 
 **管理面账号写命令与账号级开关**（M8.8，#846–#849；M8.8-WP5 #850 核验后回写）：账号生命周期增加两个配置级字段与一条管理面写路径——

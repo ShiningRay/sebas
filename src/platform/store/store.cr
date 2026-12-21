@@ -12,6 +12,7 @@ require "./steer_store"
 require "./scheduling_overlay_store"
 require "./telegram_store"
 require "./slack_store"
+require "./weixin_store"
 require "./session_query_store"
 require "./tui_submission_store"
 require "./topic_segment_store"
@@ -710,6 +711,16 @@ module Sebas
       # 墙钟，runtime-benchmark.md §3.1：Queued→Running 写 dispatched_at、Running→
       # Done/Failed 写 settled_at、Running→Queued 回退清空二者；批次级对账墙钟，
       # 不用于精确段耗时差值）。
+      WEIXIN_RUNTIME_SCHEMA_V21 = [
+        "CREATE TABLE IF NOT EXISTS weixin_cursor (account_id TEXT PRIMARY KEY, buf TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS weixin_inbox (id INTEGER PRIMARY KEY AUTOINCREMENT, account_id TEXT NOT NULL, event_id TEXT NOT NULL UNIQUE, raw TEXT NOT NULL, dispatched INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS idx_weixin_inbox_pending ON weixin_inbox(account_id, dispatched, created_at)",
+        "CREATE TABLE IF NOT EXISTS weixin_context (event_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, peer TEXT NOT NULL, run_id TEXT, last_used_at TEXT NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS idx_weixin_context_lru ON weixin_context(account_id, last_used_at)",
+        "CREATE TABLE IF NOT EXISTS weixin_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, idempotency_key TEXT NOT NULL, chunk_index INTEGER NOT NULL, client_id TEXT NOT NULL, content TEXT NOT NULL, ctx_event_id TEXT, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(idempotency_key, chunk_index))",
+        "CREATE INDEX IF NOT EXISTS idx_weixin_outbox_pending ON weixin_outbox(status, created_at)",
+      ]
+
       MIGRATIONS = [
         Migration.new(1, SCHEMA + [
           "ALTER TABLE expectations ADD COLUMN members_final INTEGER NOT NULL DEFAULT 0",
@@ -868,6 +879,7 @@ module Sebas
         # v20（来源元数据）：transcripts 追加可空 source 列；DDL、存量回填（带完成
         # 标记，失败留待下次启动重试）与读写在 transcript_source_store.cr。
         Migration.new(20, TRANSCRIPT_SOURCE_SCHEMA_V20),
+        Migration.new(21, WEIXIN_RUNTIME_SCHEMA_V21),
       ]
 
       class Store
