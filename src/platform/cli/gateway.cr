@@ -202,18 +202,17 @@ module Sebas
  cfg = Config::CURRENT.get.agents["main"]?
           raise Store::StoreError.new("engine fork factory: no main agent") unless cfg
           @provider_factory.call(cfg, nil)           end
-          # ledger 装配（M5.1-WP4：ledger 记录每次评估与动作——run.recover/
-          # outcome_unknown 与既有 run.start/action.* 同账本；§7.4 全记入口径）
+          # ledger 装配（M5.1-WP4：每次评估与动作同账本，§7.4 全记入口径）
           @engine = Orchestration::Engine.new(@store, @executor, "engine", Orchestration::Ledger.new(@store), fork_factory,
-            lifecycle: @lifecycle_store) # M6.7-WP1b #505：DSL fork 也写 fork_child 会话行
-          @engine.hook_bus = @hook_bus   # task 域 hook 注入（M3-WP5，#17）
-          @triggers = Orchestration::TriggerManager.new(@engine, @bus)
+            lifecycle: @lifecycle_store)                 # M6.7-WP1b #505：DSL fork 也写 fork_child 会话行
+          @engine.hook_bus = @hook_bus                   # task 域 hook 注入（M3-WP5，#17）
+          dispatcher = wire_recovery_dispatcher(@engine) # 恢复派发器（M10-WP3 #831，gateway_hooks.cr）
+          @triggers = Orchestration::TriggerManager.new(@engine, @bus, recovery: dispatcher)
           load_workflows(@engine)
           wire_workflows_list                                                                               # M9.2-WP3 #710：runs.cancel 命令面在 hooks 内一并装配
           @ipc.lifecycle_store = @lifecycle_store; @ipc.template_registry = @agent_registry                 # 管理面注入（M4.4-WP4）
           @ipc.tui_handler = ->(type : String, payload : ::JSON::Any) { handle_tui_command(type, payload) } # TUI 本地渠道（M6.5-WP4 #267）
-          @http.lifecycle = @lifecycle_store; @http.templates = @agent_registry
-          @http.steer_center = @steer_center
+          @http.lifecycle = @lifecycle_store; @http.templates = @agent_registry; @http.steer_center = @steer_center
           wire_hook_handler; wire_scheduling_admin; wire_agent_admin # #429 agent 写命令装配
           wire_accounts_service                                      # #846 账号命令服务（IPC 与 HTTP 经 Commands 共用一份语义）
           wire_event_sinks                                           # M6.5-WP2 #265：transcript.appended / approval.* 事件出口
@@ -235,7 +234,7 @@ module Sebas
           # TUI pending 重放必须先于 bus 消费（M6.5-WP4 #267）：先按创建顺序把
           # 崩溃前未终态的提交重投进 bus，再由 session_inputs.event_id 唯一约束去重
           replay_pending_tui_submissions
-          consume_bus
+          @triggers.start; consume_bus                   # cron 扫描循环（#952 此前无调用点）+ 总线消费（event/account 触发内联 dispatch_event）
           @idle_sealer.try(&.start); start_calendar_sync # M4x-TopicSeg-WP2 #540 闲置封口扫描；只读镜像同步循环
           if @config_path.empty?
             Log.info { "gateway running (data_dir=#{@data_dir}; config reload disabled: no config path)" }
@@ -253,6 +252,7 @@ module Sebas
           @http.close
           @supervisor.stop_all
           scheduling.shutdown                          # 停止派发；collecting 批保守封存（§5.2 shutdown 口径）
+          @triggers.stop                               # cron 扫描循环先停（#952）：≤1s 后退出，不与下方 store.close 竞争
           @idle_sealer.try(&.stop); stop_calendar_sync # M4x-TopicSeg-WP2 #540 退出前停扫；镜像同步在途轮跑完即退
           @pool.shutdown
           @bus.close
@@ -301,13 +301,13 @@ module Sebas
           # 控制命令（M6.5-WP3 #266）：/stop 标记当前 turn、/flush 封存当前桶——
           # 与 /steer 同族，命令本身不进批次、不写 user transcript
           return if handle_command_message(message, session_key)
-          @store.append_transcript(session_key, "user", message.content)
+          @store.append_transcript(session_key, "user", message.content, source: Bus::MessageSource.of(message))
 
           task = turn_task(message, replay) # 重放复用 turn 行（见 gateway_dispatch）
           reply = agent_turn(agent_name, agent, session_key, task_id: task.id, event_id: message.event_id)
           stopped = reply == ::Sebas::Agents::AgentRuntime::STOPPED_TEXT
 
-          send_args = JSON.parse({channel: message.channel_type, peer: message.peer, content: reply}.to_json)
+          send_args = JSON.parse({channel: message.channel_type, account: message.account_id, peer: message.peer, content: reply}.to_json) # 回复显式带来源账号（M10.2-WP2 #876）：缺 account 会取同渠道首个 adapter 串号
           send_result = @executor.run("message.send", send_args,
             Tools::ToolContext.new(session_key, message.account_id, message.event_id, @store))
 

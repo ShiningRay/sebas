@@ -24,20 +24,32 @@
 [plan/README.md](plan/README.md) 是总入口，四组：
 
 - `plan/00-baseline.md`：输入与证据基线。
-- `plan/wbs/`：M0–M10 工作包分解，一期一文件；M6.6 运行基线与 M6.7 分身归档各单列扩展分册。
+- `plan/wbs/`：M0–M11 工作包分解，一期一文件；M6.6 运行基线与 M6.7 分身归档各单列扩展分册。
 - `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
-- 顶层四篇：首迭代、覆盖矩阵、外部依赖。
+- 顶层五篇：首迭代、覆盖矩阵、提案映射分册（`coverage-proposals.md`，2026-12-20 自覆盖矩阵拆出）、外部依赖。
 
-## 提案 `proposals/`（36 篇）
+## 提案 `proposals/`（48 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
+| [compaction-run-terminal-seal.md](proposals/compaction-run-terminal-seal.md) | — | compaction 触发补全：无人值守 run 终态即封口——cron / webhook / event / account 的归属会话在 run 终态立即封口、run 起始登记与 hook 准入 agent 口径统一、低于 `min_tokens` 的段无摘要直接封口、workflow 级 `compaction.seal_on_run_end` 关闭开关（#985 accepted，M11.7） |
+| [compaction-token-trigger.md](proposals/compaction-token-trigger.md) | — | compaction 触发补全：接近上下文上限的动态压缩——活跃会话在 turn 边界按 token 阈值封口、触发消息进新段、启发式兜底并以首轮 usage 校准、`compaction.token` 配置链（#951 accepted，M11.6） |
+| [transcript-full-text-search.md](proposals/transcript-full-text-search.md) | — | transcript 全文检索：会话消息自动入 FTS5 与存量回填——CJK 单字预切分、游标驱动索引器、模型侧 `session.search` 限本会话、管理面 `sessions.search` 与 `memory.search` 收敛（#950 accepted，M11.5） |
+| [workflow-report-channel.md](proposals/workflow-report-channel.md) | — | workflow 运行回执通道：cron/webhook run 终态可配置回报——workflow 级 `report` 块（`on` 闭集 done / failed / stopped）、`${...}` 模板最小集、有活动恢复记录时暂缓而恢复收口后按原 Run 粒度单报、复用 message.send 通道与幂等键（#948 accepted，M11.4） |
+| [console-fork-command.md](proposals/console-fork-command.md) | — | 控制台 `/fork` 斜杠指令：注册对话层命令直发 fork——全渠道加 elevated 白名单准入、父会话固定当前会话、直发豁免审批、spawn 异步执行与 fork_id 前移（#946 accepted，M10.6） |
 | [env-file-loading.md](proposals/env-file-loading.md) | 128 | `.env` 环境变量来源：`<home>/.env` 定位、真实 ENV 优先、overlay 回滚、与 `config.yaml` 同管线热更新与未展开占位符 fail-closed（#223 accepted，M7） |
 | [e2e-harness.md](proposals/e2e-harness.md) | 165 | e2e 执行面：顶层目录、独立入口与配置契约、CI spec 零外部依赖护栏与机读报告，#522 的 L4 落地面（#523 accepted，M6.9） |
 | [calendar-test-layering.md](proposals/calendar-test-layering.md) | 133 | 外部日历适配器测试分层：CalDAV 进程内假服务 + 真实传输集成 spec（L3）、Google/Graph fixture 外置与请求形状基线（L2）、L1–L4 证据口径与「什么不算验证」（#522 accepted，M6.8） |
 | [command-execution.md](proposals/command-execution.md) | 177 | 本地命令执行：argv + shell 双模、allowed_commands 与 token 级 hardline 双闸、L3 审批与进程树治理（#493 accepted，M8.4） |
-| [chat-slash-commands.md](proposals/chat-slash-commands.md) | — | 对话层斜杠命令集：服务端唯一入口、A2 判定与引用剥离、三级权限、注册表驱动 `/help` 与 `commands.list`（#622 accepted，M8.6） |
+| [chat-slash-commands.md](proposals/chat-slash-commands.md) | — | 对话层斜杠命令集：服务端唯一入口、A2 判定与引用剥离、三级权限、注册表驱动 `/help` 与 `commands.list`（#622 accepted，M8.6；2026-12-20 修订「明确不做 /fork」一条，`/fork` 归 console-fork-command.md） |
 | [channel-qr-onboarding.md](proposals/channel-qr-onboarding.md) | — | 渠道扫码建 Bot：统一 onboarding 状态机、飞书设备授权与企微智能机器人、`bot_id` 字段与默认访问范围（#817 accepted，M8.7） |
+| [weixin-qqbot-telegram-channel-onboarding.md](proposals/weixin-qqbot-telegram-channel-onboarding.md) | — | 微信/QQ/Telegram：扫码绑定与 Managed Bots 创建、Channel 运行时、验证码与许可闸（#871 accepted，M10.2） |
+| [dingtalk-channel-onboarding.md](proposals/dingtalk-channel-onboarding.md) | — | 钉钉渠道：设备授权式扫码 Provider、`DingtalkAccount`、Stream 长连接运行时、`sessionWebhook` 出站与一次性 owner 配对码（#873 accepted，M10.3） |
+| [workflow-write-consistency.md](proposals/workflow-write-consistency.md) | — | workflow 写命令闭环：单文件判定单一真源、写前查重与写后对账、禁用态与异名手写文件可管理、`workflows.list` 四段语义（#899 accepted，M10.4） |
+| [agent-template-semantics.md](proposals/agent-template-semantics.md) | — | Agent 模板与角色卡同层语义：模板 = 角色卡（模型 B）、模板库独立根与治理字段、实例化统一 `agents.create`、快照与同名拒绝、账本审计（#162 accepted，M10.5） |
+| [external-conversation-session-model.md](proposals/external-conversation-session-model.md) | — | 全渠道外部对话会话模型与 Agent 会话视图：统一 ConversationTarget、Lark 群聊按 `chat_id` 隔离、群绑定独占、`sessions.list` 结构化来源、面板分组只读视图（#923 accepted，M11） |
+| [agent-manifest-format.md](proposals/agent-manifest-format.md) | — | AMF 与批量导入通路：AMF v1 字段闭集与人格来源四选一、`agents.d/<id>.yml` 装载与主配置节点级覆盖、原子导入与 `agents.create` 共用发布原语、模板格式折回 AMF（#161 accepted，M11.2） |
+| [agent-memory-layers.md](proposals/agent-memory-layers.md) | — | Agent 记忆分层落地：五层 Markdown 读写单点、turn 启动注入与独立预算、HISTORY 追加与每日笔记索引、巩固 fiber 的双触发与失败语义、管理面 `memory.*` 命令闭集（#949 accepted，M11.3） |
 | [accounts-admin-write.md](proposals/accounts-admin-write.md) | — | 账号写命令族：accounts.* 七命令、服务层共享、enabled/待补凭据状态、`credential_refs` vault 与 source-only 轮换（#692 accepted，M8.8） |
 | [unattended-recovery.md](proposals/unattended-recovery.md) | — | 无人值守任务自动恢复：结构化错误、持久恢复、Attempt 谱系、结果对账与受控重计划（#827 accepted，M10） |
 | [mcp-protocol-support.md](proposals/mcp-protocol-support.md) | 377 | MCP 双向接入：Client/Server、stdio/Streamable HTTP、工具桥接与 OAuth 2.1 治理（#456 accepted，M8.3） |
@@ -69,11 +81,12 @@
 | [agent-category-tags.md](proposals/agent-category-tags.md) | 109 | Agent 分类与标签：元数据模型与管理面查询 |
 | [busy-interrupt-redirect.md](proposals/busy-interrupt-redirect.md) | 84 | 忙时插话与转向 |
 
-## 调研 `research/`（7 篇）
+## 调研 `research/`（8 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
 | [channels-wecom-lark-email.md](research/channels-wecom-lark-email.md) | 277 | 企业微信 / 飞书 / email 渠道调研 |
+| [weixin-qqbot-telegram-channel-research.md](research/weixin-qqbot-telegram-channel-research.md) | — | 微信/QQ/Telegram：扫码协议、Managed Bots、SDK 许可、运行时与 Sebas 集成约束 |
 | [autobot-architecture.md](research/autobot-architecture.md) | 269 | autobot 架构与可复用件（A1–A10） |
 | [crystal-hot-reload.md](research/crystal-hot-reload.md) | 237 | Crystal 热重载机制 |
 | [openclaw.md](research/openclaw.md) | 225 | OpenClaw 旁证 |
@@ -81,11 +94,15 @@
 | [pi-durable.md](research/pi-durable.md) | 145 | Pi 持久化/恢复旁证 |
 | [prior-art-notes.md](research/prior-art-notes.md) | 108 | 旁证汇总 |
 
-## 核验与记录 `review/`（12 篇）
+## 核验与记录 `review/`（14 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
 | [verification.md](review/verification.md) | 382 | 三轮设计核验记录 |
+| [m8-gate.md](review/m8-gate.md) | 323 | M8 门禁证据主文件（M8.0–M8.6；M8.7/M8.8 拆分文件见下两行） |
+| [m8-gate-m87.md](review/m8-gate-m87.md) | 91 | M8.7 扫码 onboarding 验收（#820–#825） |
+| [m8-gate-m88.md](review/m8-gate-m88.md) | 83 | M8.8 账号写命令族验收（#845–#850） |
+| [m9-gate.md](review/m9-gate.md) | 188 | M9 门禁证据（M9.1–M9.7，随 v0.6.0 交付；F1–F8 已知缺口） |
 | [plugin-evolution.md](review/plugin-evolution.md) | 193 | 插件层演进评估 |
 | [development-plan-verification.md](review/development-plan-verification.md) | 140 | 开发计划核验 |
 | [acceptance.md](review/acceptance.md) | 128 | 首轮验收报告 |
@@ -99,13 +116,14 @@
 
 `review/` 下的报告是**存档证据**，其中出现的行号是当时那一版文件的行号，检索时按「行版」口径读，不再回改。
 
-## 开发流程 `process/`（12 篇）
+## 开发流程 `process/`（13 篇）
 
 | 文件 | 主题 |
 |---|---|
 | [process/README.md](process/README.md) | 流程索引与核心原则 |
 | [process/oneline.md](process/oneline.md) | 一句话开工速查表：每个角色一行，直接粘进 Harness |
 | [process/quickstart.md](process/quickstart.md) | 克隆后用 `tools/sebas-process` 起各角色 Agent |
+| [process/worktree-build-cache.md](process/worktree-build-cache.md) | 多 worktree 共用依赖与 Crystal 编译缓存的用法与规范 |
 | [process/implementer-loop.md](process/implementer-loop.md) | 单 Implementer 选卡、续跑与收口契约 |
 | [process/development-workflow.md](process/development-workflow.md) | 开发工作流总纲：分支模型、里程碑、issue、验收、发版 |
 | [process/maintainer.md](process/maintainer.md) | Maintainer（人）：决策与裁决 |

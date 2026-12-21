@@ -26,6 +26,36 @@
 
 **账号运行态身份**（#844）：监督体内的健康态、重复凭据 parked 集与移除动作一律按复合键 `(channel_type, account_id)` 存取——跨渠道同名账号（如 email 与 lark 各一个 `main`）的健康读写、park 与移除互不串扰；移除账号同时释放其凭据指纹记录，删除后同凭据重注册不会被误 park。
 
+**回复来源账号与热新增上线**（M10.2-WP2 #876，[weixin-qqbot-telegram-channel-onboarding.md](../proposals/weixin-qqbot-telegram-channel-onboarding.md) §7）：
+
+- **回复不串号**：Gateway 三条回复发送路径（turn 终答、控制命令回执、未知命令回执）向 `message.send` 显式传来源 `account_id`——缺 `account` 时出站解析会取同渠道首个注册 adapter，同渠道双账号回复必串号；双账号回归钉死「各账号恰一次自己的回复」。
+- **热新增上线**：`Supervisor#register` 不自动 start 的既有口径保持，新增 `start_account`（单账号显式启动，重复 start 由适配器自守卫幂等）——email 热新增、telegram/messenger 热换新增分支在注册后显式启动；boot 路径仍由 `start_all` 统一启动。
+- **世代隔离热换**：凭据轮换走 `replace_account(old, new)`——stop 锚定旧实例对象（迟到的旧代 stop 通知不作用于新实例）→ 摘除按对象身份清账 → 注册新 → 启动新，顺序即契约「停止旧实例 → 注册新实例 → 启动新实例」。
+- **ReloadFailed 回执**：onboarding 落地回执新增 `reload`（`applied` / `failed` / `skipped`）与 `reload_errors`——配置已写盘但热更新未接受或适配器装配失败时错误摘要随回执透出，不被 `Receipt#ok?` 吞掉；`ok` 只代表落地（写盘），不宣称账号已上线。
+- **owner-only 渠道闸**：无 Binding 的 `weixin` / `qqbot` 外部消息只能审计丢弃，不进前台接待 fallback（扫码 allowlist 未配好时不借匿名会话绕过 owner-only）；既有渠道路径不变。
+- **QQ 渠道：配置模型与 WebSocket Gateway 手工凭据路径**（M10.2-WP5 #879，同提案 §3/§6.2(A)/§6.3/§6.4）：`qqbot` 进 `CHANNEL_TYPES`（`app_id` 同渠道唯一、`api_base_url` 白名单 HTTPS、`app_secret` 走 credential_refs）；GatewayAdapter 受监督 fiber——token（白名单校验先行，secret 不外发未验证域名）→ GET /gateway（WSS 返回值只接受官方主机）→ Identify（intents GROUP_AND_C2C）；session_id + last_seq 先落库再确认/发布（qqbot_sessions），重连续传；close code 分流 4004/4010/4013/4014/4914/4915 显式失败、4008/4009 退避；事件 qqbot_events 先落库（event_id UNIQUE 去重，缺 packet.id 派生哈希）→Bus→确认置 1；peer 编码 c2c:/group: 前缀隔离；uint64 字符串保真；出站 C2C/群聊 messages 端点 msg_type=0 + msg_seq + 4000 分片；探测三关失败回「已保存、连接未验证」；生产装配与 onboarding 渠道集合登记 qqbot；WSS 帧口抽象化（替身零网络），真实 WSS 连接与真机往返留 WP9。
+- **微信运行时：长轮询、回复上下文、出站与恢复**（M10.2-WP4 #878，同提案 §5.2/§5.3/§7）：每账号受监督 fiber 长轮询 getupdates（35s 超时，空响应心跳）；get_updates_buf 不透明上下文原样回传；单轮写入同事务（原始消息+游标+dispatched=0）→发布 Bus→确认置 1，三类崩溃注入均可恢复不重复；只处理 message_type=1（群聊记 unsupported、未完成 item 跳过）；event_id=weixin:<account>:<message_id>（缺 ID 派生哈希，无则隔离区）；uint64 字符串保真；context_token 经 vault 加密持久化 24h LRU；send_with_context 三一致门（不一致 context_missing 不静默发）；出站 4000 字符分片 + per-chunk outbox 未知态不盲重发；启动 恢复→notifystart→补投→getupdates（notifystart 前出站闸关闭）；停止 abort→drain→notifystop；ret=-14 冷却 degraded、结束不自愈提示重扫；保留 7d/24h/7d、删账号立即清理；媒体回暂不支持。
+- **微信配置模型与 iLink 扫码适配器**（M10.2-WP3 #877，同提案 §3/§5.1/§5.3）：`weixin` 进 `CHANNEL_TYPES`（装载期校验 bot_type=3、bot_id 同渠道唯一、api_base_url 白名单 HTTPS、bot_token 走 credential_refs）；iLink Provider 状态映射——scaned 未确认不写凭据、scaned_but_redirect 白名单外 fail-closed 且只切本次轮询主机、binded_redirect 报错提示选择已有账号、confirmed 三字段齐全才进 Landing；二维码只编码 qrcode_img_content URL、local_token_list ≤10 不进日志；本地策略 8 分钟/1 秒/35 秒/3 次刷新；探测用 getconfig 只读握手（失败回执「已保存、连接未验证」）；真机扫码绑定留 WP9。
+- **共享 onboarding 二次验证码与账号字段**（M10.2-WP1 #875，同提案 §4）：`Provider` 新增可选
+  `verify_capable?` / `verify(code, state)`（缺省不支持——lark/wecom poll 永不回新状态），状态机新增
+  `PollStatus::VerificationRequired` 与 `Phase::VerificationRequired`：poll 回该状态暂停自动轮询，
+  管理面 `onboarding.verify(attempt_id, code)`（4–8 位数字；复用 attempt 单活与鉴权；相位闸+互斥
+  预留保证并发提交单次生效）受理后回 polling 续跑，平台判错误码停留复位并计数（attempt 内连错
+  3 次转 `failed` 且不写凭据，5s 提交限速窗口拒收不计数）；CLI setup 同路径从 stdin 读码。验证码
+  只在进程内存校验路径流转，不进日志/回执/配置。`LandingRequest.account_fields`：平台返回的非
+  秘密元数据按渠道白名单（`ACCOUNT_FIELD_KEYS`，lark/wecom 现版空集行为不变）登记后并入账号
+  结构字段，未知键/空值整单拒绝；`Landing.binded_redirect` 提供「本地 token 恰对应一个账号」的
+  幂等判定入口（零/多候选 ambiguous 不猜测身份）。
+- **结果对账与幂等写恢复**（M10-WP5 #833，[unattended-recovery.md](../proposals/unattended-recovery.md) §11）：工具可选覆写 `reconcile` 返回 `applied / not_applied / unknown` 三值与脱敏证据——`applied` 记证据并派发新 Attempt 继续（外部按稳定键去重，不双发）；`not_applied` 仅在原重试条件满足（transient 可恢复）时派发重试该动作，不跳过后续；`unknown`/无能力按 Q6 进入 `waiting_user` 不自动重放。`RecoveryDecision` 扩「明确声明幂等（effectful + 稳定键）+ 可恢复错误」开放自动重试（无键 effectful 仍 fail-closed）。对账引用执行时同源展开的幂等键，Attempt 间逐字稳定。
+
+**管理面账号写命令与账号级开关**（M8.8，#846–#849；M8.8-WP5 #850 核验后回写）：账号生命周期增加两个配置级字段与一条管理面写路径——
+
+- `enabled`（账号级开关，缺省 `true`）：`accounts.disable` 置 `false`（适配器协同摘除、`health=disabled`、`bound=false`），`accounts.enable` 置回 `true` 并重建适配器；凭据不完整时 `enable` 报 `precondition_failed`（提示先 `rotate-credential`），重复 enable 幂等返回 `applied=false`。
+- `allow_missing_credentials`（Q4，缺省 `false`）：`accounts.create` 建号时强制写入 `true` 且不接受 `credentials`/`credential_refs` 载荷——凭据补齐只走 `rotate-credential`（[10-security.md](10-security.md) §10.2 source-only）。带此标记的账号 Loader 跳过凭据完整性校验（结构校验仍生效），`health=missing` 直到凭据组补齐；旧配置（无此字段、凭据齐全）零改动可加载。
+- 生命周期总图：`create`（Q4，`missing`，不启动适配器）→ `rotate-credential` 补齐 → `bound`（按 `enabled` 装配）→ `disable`/`enable` 开关 → `delete`（binding 引用 → `409 conflict_account` 带 `referenced_by`；成功则配置行移除 + 运行态摘除 + 事件环清空，vault 命名空间 `keyring:<channel>/<account_id>/*` 不自动清理并显式警告）。
+- 双键身份在写命令中同样成立：`(channel, account_id)` 不可作为可更新字段（更新载荷含身份键/禁改键一律 400），跨渠道同名账号的 rotate/status/delete 互不影响（E2E 实证：email/qa 与 lark/qa 并存互不串扰）。
+- 命令形状与错误口径详见 [09-admin-protocol.md](09-admin-protocol.md) §9.2「账号域」。
+
 **渠道枚举**（`channel_type`）：`email` / `wecom` / `lark` / `telegram` / `tui`。前四者对应有外部适配器与凭据的渠道（§5.2 两形态 + 单向出站 webhook）；`tui` 是 M6.5 对话式 TUI 引入的本地渠道（M6.5-WP4 已落地：`src/platform/config/schema.cr` 的 `CHANNEL_TYPES` 已登记 `tui`，`binding.channel: tui` 通过配置校验；适配器在 `src/channels/tui/bridge.cr`）：
 
 - 无外部 adapter、无渠道凭据、无公网端口——传输走本机 NDJSON over IPC（IPC 连接本身的 `hello` 握手 token 不算渠道凭据）（[09-admin-protocol.md](09-admin-protocol.md) §9.1 入口 A）；
@@ -206,9 +236,15 @@ SMTP 独立主机配置与 `gmail-api` fail-closed 已随 M8.1-WP7（#240，2026
 （`wecom:msgid:<account>:<msgid>`），两形态共享去重面。引用：
 `docs/design/research/channels-wecom-lark-email.md` 企微条目（官方社区回复与 45009 实践）。
 
-**配置入口与 Loader 同源（#818，2026-12-15）**：`src/platform/setup/channel_accounts.cr` 的援引表
-按 `mode` 分流——`app-callback` 要 `corpid/agentid/token/aes_key/secret`，`aibot-longconn` 只要
-`corpid/aibot_secret`（`MODE_CREDENTIALS`，与 `Loader#validate_wecom_account` 逐项对应）；
+**配置入口与 Loader 同源（#818，2026-12-15；M8.7-WP3 #822 增 `bot_id`）**：`src/platform/setup/channel_accounts.cr` 的援引表
+按 `mode` 分流——`app-callback` 要 `corpid/agentid/token/aes_key/secret`；`aibot-longconn` 的凭据组为
+`bot_id`/`corpid` 二选一 + `aibot_secret`：扫码新写路径一律落 `bot_id`（企微智能机器人
+`query_result` 返回的 `bot_info.botid`，`Landing` 凭据形状精确匹配 `{bot_id, aibot_secret}`），
+手工路径仍按 `MODE_CREDENTIALS` 问 `corpid`；`Loader#validate_wecom_account` 对 aibot 形态按组校验
+（`bot_id` 或 `corpid` 任一在即过，皆缺报 `credentials.bot_id or corpid is required`），
+`Channels::Wecom::AibotLongconnAdapter` 取 bot id 先读 `bot_id`、缺失回落 `corpid`
+（凭据指纹随 `bot_id` 变化），旧配置零改动可加载；`credential_refs` 键名随所写凭据走
+（扫码账号 `bot_id`、手工账号 `corpid`）。
 字段表同理（`MODE_FIELDS`：aibot 形态不问 `callback_path`）。向导只问所选形态的项，
 默认值只有 `CHANNEL_DEFAULTS` 一处来源。`ChannelAccount#credential_refs` 仍按凭据全集序列化
 （已提供即写出、不按形态裁剪），否则切换 mode 会静默丢引用；「还缺什么」由 `missing` 判定。
@@ -270,6 +306,15 @@ YAML 必须自己过 `Loader.load`。
   （消息时间戳，兼作消息定位 ID 与 thread 回复锚点），默认 `nil`——旧适配器五/六参
   构造零改动，旧 intent payload 反序列化零改动；`channel` 由 `peer` 承载（DM 与频道
   均取频道 ID），`message_id` 亦承载 `ts`。
+- **来源上下文**（来源元数据）：`Bus::InboundMessage` 再尾置 `source : SourceContext?`
+  （`chat_type` 会话形态 / `sender` 作者 / `subject` 标题，全可选），适配器按可得信息选填、
+  未知留空不猜；落转录与渲染口径见 [§6.1](06-session-memory.md)。
+  - 飞书取 `message.chat_type` 并带作者（会话键当前取 sender open_id，作者即 peer，标记里不重复
+    出现）；Slack 带作者 `user`，会话形态按频道 ID 前缀判
+    （D 一对一 / C 频道 / G 多人）。
+  - Telegram 取 `chat.type`（private→p2p、supergroup→group）与 `from.id`；企微 aibot 按
+    `chatid` 有无判群聊 / 单聊并带 `userid`；email 取主题。
+  - TUI 与企微回调不填。
 - **命名凭据集**：`SlackAccount < AccountBase` 只提供 `credentials` 与 `credential_refs`
   两个字典，键为 `app_token` / `bot_token`；**不提供单 token 字段**（单 token 假设会
   顶破双 token 形态）。keyring 按 `(channel_type, account_id, name)` 三参存取，装配前

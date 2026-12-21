@@ -7,6 +7,7 @@ require "../../platform/onboarding/landing"
 require "../../platform/onboarding/qr"
 require "../../platform/onboarding/probe"
 require "../../platform/onboarding/wecom"
+require "../../platform/onboarding/weixin"
 require "../../platform/setup/lock"
 require "../../platform/setup/staging"
 require "../../platform/config/reload"
@@ -27,12 +28,19 @@ module Sebas
   module Admin
     module Service
       class OnboardingService
-        SUPPORTED_CHANNELS = %w[lark wecom]
+        SUPPORTED_CHANNELS = %w[lark wecom weixin qqbot]
 
         # 与 setup / `accounts create --qr` 同口径（#866）。
         DEFAULT_AGENT_ID = "main"
 
         ACCOUNT_ID_RE = /\A[a-z0-9][a-z0-9_-]{0,63}\z/
+
+        # 二次验证码口径（M10.2-WP1 #875，契约 §4）：4–8 位数字；attempt 内
+        # 连错上限与提交限速窗口（与状态机常量同源——ONBOARDING 命名空间引用
+        # 避免双写漂移）。
+        VERIFY_CODE_RE      = /\A\d{4,8}\z/
+        MAX_VERIFY_ATTEMPTS = ::Sebas::Platform::Onboarding::MAX_VERIFY_ATTEMPTS
+        MIN_VERIFY_INTERVAL = ::Sebas::Platform::Onboarding::MIN_VERIFY_INTERVAL
 
         record Session,
           id : String,
@@ -42,14 +50,24 @@ module Sebas
           provider : ::Sebas::Platform::Onboarding::Provider,
           domain : String,
           interval : Int32,
-          expires_at : Int64
+          expires_at : Int64,
+          # 会话态簿记（M10.2-WP1 #875）：qr_ready / polling /
+          # verification_required / verifying——verify 的相位闸与并发单次
+          # 生效靠它；验证码连错计数与上次提交时刻（限速窗口）。
+          phase : String = "qr_ready",
+          verify_failures : Int32 = 0,
+          last_verify_at : Int64 = 0
 
         record LandOutcome,
           receipt : ::Sebas::Platform::Onboarding::Receipt,
           restart_required : Array(String),
           degraded : Array(String),
           # 环境性失败（如 setup 锁占用）可原会话重试；落地真失败则收会话
-          retryable : Bool = false
+          retryable : Bool = false,
+          # 落地后热生效结果（M10.2-WP2 #876，契约 §7「ReloadFailed」）：nil =
+          # 未触发（落地失败/无 reload 钩子）；accepted=false = 配置已写盘但
+          # 运行态未生效——错误摘要保留，不被 Receipt#ok? 吞掉
+          reload : ::Sebas::Platform::Config::ReloadResult? = nil
 
         @sessions = {} of String => Session
         @mutex = Mutex.new
@@ -137,41 +155,39 @@ module Sebas
         end
 
         # poll：推进一步。authorized 时同步落地并回五态回执（会话即收）。
+        # verification_required（M10.2-WP1 #875）：仅 verify_capable? 的渠道
+        # 会出现——回执含 verify 限次口径，等 onboarding.verify 提交。
         def poll(params : JSON::Any) : Result
           attempt_id = string_param(params, "attempt_id")
           return Result.invalid("attempt_id is required") unless attempt_id
           # 直读目标会话；过期在下方显式判定（purge 只在 begin 时惰性清理，
           # 避免把「过期」吞成 not_found 丢语义）。
-          session = @mutex.synchronize { @sessions[attempt_id]? }
-          return Result.failure("not_found: attempt '#{attempt_id}'", 404) unless session
-          if clock_now > session.expires_at
-            drop(attempt_id)
-            return terminal(session, "expired")
-          end
+          session = poll_session(attempt_id)
+          return session if session.is_a?(Result)
 
           begin
             outcome = session.provider.poll(
               ::Sebas::Platform::Onboarding::PollState.new(session.domain, session.provider.device_code))
             status = outcome.status
-            return poll_ok(session, "waiting") if status.waiting?
+            if status.waiting?
+              set_phase(attempt_id, "polling")
+              return poll_ok(session, "waiting")
+            end
+            if status.verification_required?
+              return poll_verification_required(session, attempt_id)
+            end
             if status.slow_down?
               return apply_slow_down(session, attempt_id, outcome)
             end
             if status.domain_switch?
               return apply_domain_switch(session, attempt_id, outcome)
             end
-            if status.denied?
+            if status.denied? || status.expired?
               drop(attempt_id)
-              return terminal(session, "denied")
-            end
-            if status.expired?
-              drop(attempt_id)
-              return terminal(session, "expired")
+              return terminal(session, status.denied? ? "denied" : "expired")
             end
             # authorized：同步落地并收会话
-            landed = land(session)
-            drop(attempt_id) unless landed.retryable
-            land_result(session, landed)
+            poll_authorized(session, attempt_id)
           rescue ex
             drop(attempt_id)
             Result.ok({
@@ -180,6 +196,39 @@ module Sebas
               "message"    => jstr(ex.message || ex.class.name),
             })
           end
+        end
+
+        # 会话直读与过期判定（poll/verify 共用入口形状）：not_found 404 与
+        # 过期收会话语义单点。
+        private def poll_session(attempt_id : String) : Session | Result
+          session = @mutex.synchronize { @sessions[attempt_id]? }
+          return Result.failure("not_found: attempt '#{attempt_id}'", 404) unless session
+          if clock_now > session.expires_at
+            drop(attempt_id)
+            return terminal(session, "expired")
+          end
+          session
+        end
+
+        # verification_required 回执（M10.2-WP1 #875）：附 verify 限次/限速
+        # 口径与当前连错计数，等 onboarding.verify 提交。
+        private def poll_verification_required(session : Session, attempt_id : String) : Result
+          set_phase(attempt_id, "verification_required")
+          Result.ok({
+            "status"         => jstr("verification_required"),
+            "attempt_id"     => jstr(session.id),
+            "interval"       => jint(session.interval),
+            "verify_max"     => jint(MAX_VERIFY_ATTEMPTS),
+            "verify_window"  => jint(MIN_VERIFY_INTERVAL),
+            "verify_failure" => jint(session.verify_failures),
+          })
+        end
+
+        # authorized：同步落地并收会话（retryable 环境失败保留会话可重试）。
+        private def poll_authorized(session : Session, attempt_id : String) : Result
+          landed = land(session)
+          drop(attempt_id) unless landed.retryable
+          land_result(session, landed)
         end
 
         private def apply_slow_down(session : Session, attempt_id : String,
@@ -219,6 +268,91 @@ module Sebas
           Result.ok({"status" => jstr("cancelled"), "attempt_id" => jstr(attempt_id)})
         end
 
+        # onboarding.verify（M10.2-WP1 #875，契约 §4）：二次验证码提交。
+        # 复用 attempt 单活（@sessions 直读+互斥改写）与现有鉴权（命令面
+        # token 闸）；验证码只在进程内存校验路径流转，不进日志/回执/配置。
+        # 语义：错误验证码停留 verification_required 并计数（平台回执复位），
+        # 连错达上限转 failed 且不写凭据（会话收口）；窗口内重复提交 429
+        # 不计数；并发提交靠相位预留（verifying）单次生效。
+        def verify(params : JSON::Any) : Result
+          attempt_id = string_param(params, "attempt_id")
+          code = string_param(params, "code")
+          return Result.invalid("attempt_id is required") unless attempt_id
+          return Result.invalid("code is required") unless code
+          return Result.invalid("code must be 4-8 digits") unless VERIFY_CODE_RE.matches?(code)
+
+          now = clock_now
+          session = @mutex.synchronize { @sessions[attempt_id]? }
+          return Result.failure("not_found: attempt '#{attempt_id}'", 404) unless session
+          unless session.provider.verify_capable?
+            return Result.invalid("渠道 #{session.channel} 不支持验证码验证")
+          end
+          reserved = reserve_verify(attempt_id, session, now)
+          return reserved if reserved.is_a?(Result)
+
+          begin
+            outcome = session.provider.verify(code,
+              ::Sebas::Platform::Onboarding::PollState.new(session.domain, session.provider.device_code))
+          rescue ex
+            # 平台/网络异常不是「错误验证码」：不计连错，复位相位回待验证
+            set_phase(attempt_id, "verification_required")
+            return Result.failure("onboarding verify failed: #{ex.message || ex.class.name}", 502)
+          end
+          accepted = outcome.status.waiting? || outcome.status.authorized?
+          if accepted
+            finish_verify(attempt_id, "polling", 0, now)
+            return Result.ok({
+              "status"     => jstr("polling"),
+              "attempt_id" => jstr(attempt_id),
+              "interval"   => jint(session.interval),
+            })
+          end
+          failures = session.verify_failures + 1
+          if failures >= MAX_VERIFY_ATTEMPTS
+            drop(attempt_id)
+            return Result.ok({
+              "status"     => jstr("failed"),
+              "attempt_id" => jstr(attempt_id),
+              "message"    => jstr("验证码连续错误达上限 #{MAX_VERIFY_ATTEMPTS} 次，未写凭据"),
+            })
+          end
+          finish_verify(attempt_id, "verification_required", failures, now)
+          Result.ok({
+            "status"         => jstr("verification_required"),
+            "attempt_id"     => jstr(attempt_id),
+            "verify_max"     => jint(MAX_VERIFY_ATTEMPTS),
+            "verify_window"  => jint(MIN_VERIFY_INTERVAL),
+            "verify_failure" => jint(failures),
+          })
+        end
+
+        # 相位闸 + 限速 + 并发预留：verification_required → verifying（持锁
+        # 原子迁移）；窗口内提交或非待验证相位在此拒绝（不触平台、不计数）。
+        private def reserve_verify(attempt_id : String, session : Session,
+                                   now : Int64) : Result?
+          @mutex.synchronize do
+            current = @sessions[attempt_id]?
+            return Result.failure("not_found: attempt '#{attempt_id}'", 404) unless current
+            unless current.phase == "verification_required"
+              return Result.invalid("attempt #{attempt_id} 处于 #{current.phase}：无待验证的验证码")
+            end
+            if current.last_verify_at > 0 && now - current.last_verify_at < MIN_VERIFY_INTERVAL
+              return Result.failure("verify rate limited：每 #{MIN_VERIFY_INTERVAL}s 至多提交一次", 429)
+            end
+            @sessions[attempt_id] = with_verify(current, "verifying", current.verify_failures, now)
+          end
+          nil
+        end
+
+        private def finish_verify(attempt_id : String, phase : String,
+                                  failures : Int32, now : Int64) : Nil
+          @mutex.synchronize do
+            @sessions[attempt_id].try do |entry|
+              @sessions[attempt_id] = with_verify(entry, phase, failures, now)
+            end
+          end
+        end
+
         # ---- 落地（唯一扫码写路径：#823 Landing）----
 
         private def land(session : Session) : LandOutcome
@@ -235,25 +369,32 @@ module Sebas
           end
 
           begin
+            # 平台非秘密元数据（M10.2-WP3 #877）：weixin 的 bot_id/api_base_url
+            # 经 account_fields 白名单（Landing.ACCOUNT_FIELD_KEYS）落账号结构
+            # 字段；缺省空——lark/wecom 行为不变。
             request = ::Sebas::Platform::Onboarding::LandingRequest.new(
               channel: session.channel, account_id: session.account_id,
               platform: session.provider.platform, credentials: session.provider.credentials,
-              creator: session.provider.creator, agent_id: session.agent_id)
+              creator: session.provider.creator, agent_id: session.agent_id,
+              account_fields: session.provider.platform_metadata)
             landing = ::Sebas::Platform::Onboarding::Landing.new(@config_path, vault,
               prober: @prober || ::Sebas::Platform::Onboarding::NetworkProber.new)
             receipt = landing.land(request)
             reloaded = reload_after_landing(receipt)
             LandOutcome.new(receipt,
               reloaded ? reloaded.restart_required : [] of String,
-              reloaded ? reloaded.degraded : [] of String)
+              reloaded ? reloaded.degraded : [] of String,
+              reload: reloaded)
           ensure
             lock.release(prune: true)
           end
         end
 
         # 落地成功（Accepted/Unverified/Duplicate）后热生效；失败态配置未变，
-        # 不触发 reload。reload 报错只记日志不吞回执（配置文件已是合法候选，
-        # 下次文件触发热更仍会装载）。
+        # 不触发 reload。reload 结果整体保留（M10.2-WP2 #876 ReloadFailed）：
+        # accepted=false（配置被拒/适配器装配失败）连同 errors 回传调用方，
+        # 区分「配置已保存」与「运行态已生效」；reload 本身抛异常也归一为
+        # failed ReloadResult，不再只留日志。
         private def reload_after_landing(receipt : ::Sebas::Platform::Onboarding::Receipt) : ::Sebas::Platform::Config::ReloadResult?
           return unless receipt.ok?
           reload = @reload
@@ -262,12 +403,24 @@ module Sebas
             reload.call(File.read(@config_path))
           rescue ex
             Log.error { "onboarding post-landing reload failed: #{ex.message}" }
-            nil
+            ::Sebas::Platform::Config::ReloadResult.new(
+              false, ["reload failed: #{ex.message}"], [] of String, [] of String)
           end
         end
 
         private def land_result(session : Session, outcome : LandOutcome) : Result
           receipt = outcome.receipt
+          # reload 三态（M10.2-WP2 #876）：applied=运行态已生效；failed=配置已
+          # 写盘但热更新未接受（含适配器装配失败），错误摘要随回执透出；
+          # skipped=落地失败或无 reload 钩子（此时不得宣称账号已上线）。
+          reload_status, reload_errors =
+            if (reloaded = outcome.reload).nil?
+              {"skipped", [] of String}
+            elsif reloaded.accepted
+              {"applied", [] of String}
+            else
+              {"failed", reloaded.errors}
+            end
           Result.ok({
             "status"           => jstr(receipt.status.to_s.downcase),
             "attempt_id"       => jstr(session.id),
@@ -278,6 +431,8 @@ module Sebas
             "notes"            => JSON::Any.new(receipt.notes.map { |note| JSON::Any.new(note) }),
             "restart_required" => JSON::Any.new(outcome.restart_required.map { |item| JSON::Any.new(item) }),
             "degraded"         => JSON::Any.new(outcome.degraded.map { |item| JSON::Any.new(item) }),
+            "reload"           => jstr(reload_status),
+            "reload_errors"    => JSON::Any.new(reload_errors.map { |item| JSON::Any.new(item) }),
             "retryable"        => jbool(outcome.retryable),
           })
         end
@@ -295,8 +450,9 @@ module Sebas
             return factory.call(channel)
           end
           case channel
-          when "lark"  then ::Sebas::Platform::Onboarding::Feishu::Provider.new
-          when "wecom" then ::Sebas::Platform::Onboarding::Wecom::Provider.new
+          when "lark"   then ::Sebas::Platform::Onboarding::Feishu::Provider.new
+          when "wecom"  then ::Sebas::Platform::Onboarding::Wecom::Provider.new
+          when "weixin" then ::Sebas::Platform::Onboarding::Weixin::Provider.new
           end
         end
 
@@ -324,12 +480,30 @@ module Sebas
 
         private def with_interval(session : Session, interval : Int32) : Session
           Session.new(session.id, session.channel, session.account_id, session.agent_id,
-            session.provider, session.domain, interval, session.expires_at)
+            session.provider, session.domain, interval, session.expires_at,
+            session.phase, session.verify_failures, session.last_verify_at)
         end
 
         private def with_domain(session : Session, domain : String) : Session
           Session.new(session.id, session.channel, session.account_id, session.agent_id,
-            session.provider, domain, session.interval, session.expires_at)
+            session.provider, domain, session.interval, session.expires_at,
+            session.phase, session.verify_failures, session.last_verify_at)
+        end
+
+        # 会话态簿记（M10.2-WP1 #875）：相位迁移与验证码簿记（互斥内改写）。
+        private def set_phase(attempt_id : String, phase : String) : Nil
+          @mutex.synchronize do
+            @sessions[attempt_id].try do |entry|
+              @sessions[attempt_id] = with_verify(entry, phase, entry.verify_failures, entry.last_verify_at)
+            end
+          end
+        end
+
+        private def with_verify(session : Session, phase : String, failures : Int32,
+                                last_verify_at : Int64) : Session
+          Session.new(session.id, session.channel, session.account_id, session.agent_id,
+            session.provider, session.domain, session.interval, session.expires_at,
+            phase, failures, last_verify_at)
         end
 
         private def string_param(params : JSON::Any, key : String) : String?

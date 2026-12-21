@@ -100,6 +100,9 @@ module Sebas
         event.peer.should eq("C1")
         event.content.should eq("hi")
         event.team_id.should eq("T1")
+        # 来源上下文：作者 + 按频道 ID 前缀判的会话形态
+        event.source.try(&.sender).should eq("U1")
+        event.source.try(&.chat_type).should eq("channel")
       ensure
         store.db.close
         FileUtils.rm_rf(dir)
@@ -174,6 +177,29 @@ module Sebas
         event = bus.receive?(1.second).as(Platform::Bus::InboundMessage)
         event.event_id.should eq("Ev3")
         event.content.should eq("pending")
+        event.source.try(&.sender).should eq("U2") # 恢复路径来源上下文同样带出
+        event.source.try(&.chat_type).should eq("channel")
+      ensure
+        store.db.close
+        FileUtils.rm_rf(dir)
+      end
+    end
+
+    it "来源上下文的会话形态按频道 ID 前缀判：D 一对一、C 频道、G 多人" do
+      store, dir = make_slack_store
+      begin
+        bus = Platform::Bus::Bus.new(16)
+        transport = SlackFakeTransport.new(store)
+        client = Channels::Slack::SocketModeClient.new("acc", "xapp-test", store, bus,
+          factory: SlackFakeFactory.new(transport))
+        transport.on_message { |raw| client.handle_envelope(transport, raw) }
+        transport.push(slack_envelope("EvD", "D9"))
+        transport.push(slack_envelope("EvG", "G7"))
+        direct = bus.receive?(1.second).as(Platform::Bus::InboundMessage)
+        direct.peer.should eq("D9")
+        direct.source.try(&.chat_type).should eq("p2p")
+        multi = bus.receive?(1.second).as(Platform::Bus::InboundMessage)
+        multi.source.try(&.chat_type).should eq("group")
       ensure
         store.db.close
         FileUtils.rm_rf(dir)

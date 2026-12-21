@@ -1,6 +1,8 @@
 # development-plan M10 · 无人值守任务自动恢复（16–24 pd）
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md)
+> ｜ [M9 Web 管理台](m9-web-console.md) ｜ [M10.2 渠道接入](m10-channel-onboarding.md) ｜ [M10.3 钉钉渠道](m10-dingtalk.md)
+> ｜ [M10.6 /fork 斜杠指令](m10-console-fork-command.md)
 > ｜ [M9 Web 管理台](m9-web-console.md)
 > 契约：[unattended-recovery.md](../../proposals/unattended-recovery.md)；
 > Proposal [#827](https://github.com/ShiningRay/sebas/issues/827) 已 accepted-design 并排入 M10。
@@ -27,7 +29,7 @@ SessionScheduler 与 Agent turn 接线、放宽审批或工具权限。
 | 前置 | 就绪时点 | 说明 |
 |---|---|---|
 | #68 Run 持久恢复 | 已合入 | 提供 `RunRecovery`、memo、lease 与 `outcome_unknown` 基座 |
-| M9 · v0.7.0 主线 | M10 成为 active 主线前 | 排期顺序，不新增跨期代码依赖 |
+| M9 主线（已随 v0.6.0 收尾） | M10 成为 active 主线前 | 排期顺序，不新增跨期代码依赖 |
 | #252 / #824 | 无硬前置 | 两者独立交付，不阻塞 M10-WP1 |
 | 外部账户或服务 | 无 | 本地故障注入、环回服务与脚本化 provider 即可验收核心逻辑 |
 

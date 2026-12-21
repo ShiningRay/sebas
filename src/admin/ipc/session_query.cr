@@ -119,8 +119,11 @@ module Sebas
               unless created_at && role && body
                 raise ArchiveUnavailable.new(missing_message(archived_path))
               end
-              # 与 SQLite 路径同 schema：三项固定字段的 JSON 文本
-              entries << ::JSON::Any.new({created_at: created_at, role: role, content: body}.to_json)
+              # 与 SQLite 路径同 schema：三项固定字段的 JSON 文本；来源（迁移 v20
+              # 后归档的会话才有）原样透传
+              entry = {created_at: created_at, role: role, content: body}
+              entry = entry.merge({source: object["source"]}) if object["source"]?
+              entries << ::JSON::Any.new(entry.to_json)
             end
           rescue ex : ArchiveUnavailable
             raise ex

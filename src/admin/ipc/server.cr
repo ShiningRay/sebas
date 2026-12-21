@@ -97,6 +97,9 @@ module Sebas
         # runs 视图（M9.2-WP4 #711）：网关注入后 runs.list/runs.get 生效。
         setter runs_view : ::Sebas::Orchestration::RunsView?
 
+        # recoveries 只读视图（M10-WP2 #830）：网关注入后 recoveries.list/get 生效。
+        setter recoveries_view : ::Sebas::Orchestration::RecoveriesView?
+
         # fork/join 触发面（M4.1-WP5，Q3：用户显式命令，不动生产 agent_turn）；
         # nil 时 fork/join 命令回 not available（gateway 未装配 fork 组件的旧链路）。
         @fork_handler : (JSON::Any -> JSON::Any)?
@@ -315,7 +318,13 @@ module Sebas
             io.puts(ok_response(frame.id, result))
           when "runs.list", "runs.get"
             io.puts(runs_response(frame))
+          when "recoveries.list", "recoveries.get"
+            io.puts(recoveries_response(frame))
           when "runs.replay"
+            io.puts(authenticated_response(io, frame) { service_response(frame) })
+          when "recoveries.resume", "recoveries.retry", "recoveries.skip", "recoveries.cancel"
+            # 恢复写命令（M10-WP4 #832）：认证强制（CWE-306 同口径），语义在
+            # Service::Commands → RecoveryWriteService（同一恢复服务口径）
             io.puts(authenticated_response(io, frame) { service_response(frame) })
           when "accounts.list", "accounts.get", "channels.probe", "accounts.status"
             io.puts(service_response(frame)) # 读命令：只含渠道/账号/状态，不含秘密

@@ -11,6 +11,7 @@ require "../../log"
 require "../../platform/bus/bus"
 require "../../channels/registry"
 require "../../orchestration/runs_view"
+require "../../orchestration/recoveries_view"
 
 # HTTP 管理面（M1-WP9，design.md §9.1 入口 B）：与渠道回调面共用同一监听器；
 # 鉴权 token 模式（§9.1 子集，剔除 none/trusted-proxy）；SSE 事件流。
@@ -51,10 +52,15 @@ module Sebas
         # nil 时 runs.list 返回空列表（未装配不报错，保持既有调用方行为）。
         setter runs_view : ::Sebas::Orchestration::RunsView?
 
+        # recoveries 只读视图（M10-WP2 #830）：网关注入同一实例；nil 时
+        # recoveries.list 返回空列表（未装配不报错，runs.list 同口径）。
+        setter recoveries_view : ::Sebas::Orchestration::RecoveriesView?
+
         def initialize(@channels : Channels::Registry, @tap : IPC::EventTap,
                        @bind : String = "127.0.0.1", @port : Int32 = 18790,
                        @auth_mode : String = "token", @token : String? = nil,
                        @runs_view : ::Sebas::Orchestration::RunsView? = nil,
+                       @recoveries_view : ::Sebas::Orchestration::RecoveriesView? = nil,
                        @lifecycle : ::Sebas::Sessions::Lifecycle::Store? = nil,
                        @templates : ::Sebas::Agents::AgentRegistry? = nil,
                        &@on_reload : -> Hash(String, JSON::Any))
@@ -198,6 +204,7 @@ module Sebas
           {"POST", "/api/v1/join"}                       => "join",
           {"GET", "/api/v1/llm.metrics.snapshot"}        => "llm.metrics.snapshot",
           {"GET", "/api/v1/workflows.list"}              => "workflows.list",
+          {"GET", "/api/v1/workflows.get"}               => "workflows.get",
           {"GET", "/api/v1/tools.list"}                  => "tools.list",
           {"GET", "/api/v1/skills.list"}                 => "skills.list",
           {"GET", "/api/v1/skills.view"}                 => "skills.view",
@@ -211,8 +218,13 @@ module Sebas
           {"POST", "/api/v1/workflows.update"}           => "workflows.update",
           {"POST", "/api/v1/workflows.delete"}           => "workflows.delete",
           {"POST", "/api/v1/workflows.enable"}           => "workflows.enable",
+          {"POST", "/api/v1/workflows.run"}              => "workflows.run",
           {"POST", "/api/v1/runs.cancel"}                => "runs.cancel",
           {"POST", "/api/v1/runs.replay"}                => "runs.replay",
+          {"POST", "/api/v1/recoveries.resume"}          => "recoveries.resume",
+          {"POST", "/api/v1/recoveries.retry"}           => "recoveries.retry",
+          {"POST", "/api/v1/recoveries.skip"}            => "recoveries.skip",
+          {"POST", "/api/v1/recoveries.cancel"}          => "recoveries.cancel",
           {"POST", "/api/v1/providers.create"}           => "providers.create",
           {"POST", "/api/v1/providers.update"}           => "providers.update",
           {"POST", "/api/v1/providers.delete"}           => "providers.delete",
@@ -237,6 +249,7 @@ module Sebas
           {"POST", "/api/v1/onboarding.begin"}           => "onboarding.begin",
           {"POST", "/api/v1/onboarding.poll"}            => "onboarding.poll",
           {"POST", "/api/v1/onboarding.cancel"}          => "onboarding.cancel",
+          {"POST", "/api/v1/onboarding.verify"}          => "onboarding.verify",
           {"POST", "/api/v1/models.add"}                 => "models.add",
           {"POST", "/api/v1/models.remove"}              => "models.remove",
           {"POST", "/api/v1/models.enable"}              => "models.enable",
@@ -266,6 +279,11 @@ module Sebas
             return
           end
           params = command_params(ctx)
+          unless params
+            ctx.response.status_code = 400
+            ctx.response.print(%({"error": "invalid_argument: request body must be a JSON object"}))
+            return
+          end
           # accounts.rotate-credential（M8.8-WP3 #848，契约 §4.3）：stdin 来源
           # 只走本地 CLI 与 IPC 可信通道，值不进 HTTP body——fail-closed，在
           # 进入服务层前就拒绝。
@@ -284,7 +302,10 @@ module Sebas
           ctx.response.print((result.payload || {"error" => JSON::Any.new(result.error.to_s)}).to_json)
         end
 
-        private def command_params(ctx : ::HTTP::Server::Context) : Hash(String, JSON::Any)
+        # body 非法 JSON 或根非对象 → nil（#897）：调用方回 400，文案对齐
+        # templates.clone 的既有口径（「as_h 抛异常会变 500」，同文件下方）。
+        # 之前 JSON.parse 裸抛 ParseException，客户端收 Crystal 默认 500 页且无访问日志。
+        private def command_params(ctx : ::HTTP::Server::Context) : Hash(String, JSON::Any)?
           params = {} of String => JSON::Any
           ctx.request.query_params.each do |key, value|
             # 只把「确实是整数」的已知整数字段转成 JSON 整数；非法值保持字符串，
@@ -295,8 +316,14 @@ module Sebas
           if body = ctx.request.body
             text = body.gets_to_end
             unless text.empty?
-              parsed = JSON.parse(text)
-              parsed.as_h?.try { |hash| params.merge!(hash) }
+              parsed = begin
+                JSON.parse(text)
+              rescue JSON::ParseException
+                return # 解析失败 → 上层回 400（#897）
+              end
+              hash = parsed.as_h?
+              return unless hash # 根非对象（数组/标量）同按 400 处理
+              params.merge!(hash)
             end
           end
           params
@@ -334,6 +361,10 @@ module Sebas
             ctx.response.print({runs: @runs_view.try(&.list(state)) || [] of JSON::Any}.to_json)
           when {"GET", "/api/v1/runs.get"}
             serve_run(ctx)
+          when {"GET", "/api/v1/recoveries.list"}
+            serve_recoveries(ctx)
+          when {"GET", "/api/v1/recoveries.get"}
+            serve_recovery(ctx)
           when {"GET", "/api/v1/events"}
             serve_sse(ctx)
           when {"GET", "/api/v1/sessions.lifecycle"}
@@ -526,6 +557,31 @@ module Sebas
           else
             ctx.response.status_code = 404
             ctx.response.print(%({"error": "run not found"}))
+          end
+        end
+
+        # recoveries 只读投影（M10-WP2 #830）：serve_run 同款；语义与脱敏
+        # 白名单单点在 RecoveriesView。
+        private def serve_recoveries(ctx : ::HTTP::Server::Context) : Nil
+          state = ctx.request.query_params["state"]? || ::Sebas::Orchestration::RecoveriesView::DEFAULT_STATE
+          ctx.response.content_type = "application/json"
+          unless ::Sebas::Orchestration::RecoveriesView.valid_state?(state)
+            ctx.response.status_code = 400
+            ctx.response.print(%({"error": "invalid state: #{state} (allowed: #{::Sebas::Orchestration::RecoveriesView::STATES.join("/")})"}))
+            return
+          end
+          ctx.response.print({recoveries: @recoveries_view.try(&.list(state)) || [] of JSON::Any}.to_json)
+        end
+
+        private def serve_recovery(ctx : ::HTTP::Server::Context) : Nil
+          id = ctx.request.query_params["recovery_id"]? || ""
+          result = @recoveries_view.try(&.get(id))
+          ctx.response.content_type = "application/json"
+          if result
+            ctx.response.print(result.to_json)
+          else
+            ctx.response.status_code = 404
+            ctx.response.print(%({"error": "recovery not found"}))
           end
         end
 

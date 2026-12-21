@@ -41,7 +41,7 @@ module Sebas
       end
     end
 
-    it "event triggers start runs on matching source (消息事件归一)" do
+    it "dispatch_event starts runs on matching source (消息事件归一；#952 后宿主消费循环内联调用)" do
       store = trig_tmp_store
       registry = ::Sebas::Tools::Registry.new
       engine = ::Sebas::Orchestration::Engine.new(store, ::Sebas::Tools::Executor.new(registry, ::Sebas::Channels::Registry.new))
@@ -49,14 +49,15 @@ module Sebas
       bus = ::Sebas::Platform::Bus::Bus.new(16)
       manager = ::Sebas::Orchestration::TriggerManager.new(engine, bus)
       manager.load_from_registry
-      manager.start
 
-      bus.publish(::Sebas::Platform::Bus::InboundMessage.new("evt-trig-1", "email", "acc", "peer", "hi"))
-      # start 异步：等 run task 终态（intent 会流转 pending→dispatched→done）
+      # 总线是单 Channel 竞争消费：TriggerManager 不再自建 bus_loop（#952），
+      # 事件派发由宿主消费循环（gateway consume_bus）内联调 dispatch_event
+      manager.dispatch_event(::Sebas::Platform::Bus::InboundMessage.new("evt-trig-1", "email", "acc", "peer", "hi"))
+      # 触发异步：等 run task 终态（intent 会流转 pending→dispatched→done）
       wait_for { store.intent_status("run:wf-email:evt-trig-1") == "done" }.should be_true
 
       # 非匹配渠道不触发
-      bus.publish(::Sebas::Platform::Bus::InboundMessage.new("evt-trig-2", "wecom", "acc", "peer", "hi"))
+      manager.dispatch_event(::Sebas::Platform::Bus::InboundMessage.new("evt-trig-2", "wecom", "acc", "peer", "hi"))
       wait_for(1.seconds) { store.intent_status("run:wf-email:evt-trig-2") != nil }.should be_false
       manager.stop
       bus.close

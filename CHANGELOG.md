@@ -7,6 +7,208 @@
 
 ### Added
 
+- **QQ 渠道：配置模型与 WebSocket Gateway 手工凭据路径（M10.2-WP5 #879）**：`qqbot` 进 `CHANNEL_TYPES`——`QqbotAccount`（`app_id` 非秘密身份同渠道唯一、`api_base_url` 只接受 `QQBOT_ALLOWED_API_HOSTS` 内固定 HTTPS 主机（api.bot.qq.com / bots.qq.com）、`app_secret` 走 credential_refs 由 Loader 强制）；`GatewayAdapter` 受监督 fiber：token（getAppAccessToken，主机白名单校验先行、secret 不外发未验证域名）→ GET /gateway（返回 WSS 主机只接受官方 sgroup 域）→ WSS Identify（intents 首版只开 GROUP_AND_C2C），session_id + last_seq 按「先落库再确认/发布」持久化（qqbot_sessions），重连续传 last_seq；close code 分流常量——4004/4010/4013/4014/4914/4915 显式失败、4008/4009 退避；事件入库（qqbot_events，`event_id = qqbot:<account>:<packet.id>`，缺 ID 按事件类型/author/target/message id/timestamp/规范化 payload 派生哈希）→发布 Bus→确认置 1；`peer` 编码 `c2c:<openid>` / `group:<group_openid>` 前缀隔离防同值串聊；uint64 字符串保真；出站 C2C `/v2/users/{openid}/messages`、群聊 `/v2/groups/{group_openid}/messages`，msg_type=0 纯文本 + msg_seq、4000 字符分片，无回复上下文不带 msg_id（上下文回放留 WP6）；探测（§6.4）token + gateway + Identify READY 三关，失败回执「已保存、连接未验证」；gateway_messengers 生产装配登记 qqbot（credentials_complete 才装配），Landing / OnboardingService / CLI 向导渠道集合同步；WSS 帧回放口抽象化（spec 替身零网络），真实 WSS 网络连接与 C2C/群 @ 真机往返留 M10.2-WP9 (#879)
+- **微信运行时：长轮询、回复上下文、出站与恢复（M10.2-WP4 #878）**：`WeixinRuntimeAdapter` 受监督 fiber 长轮询 `getupdates`（35s 超时，空响应是心跳）；单轮写入顺序——同一 SQLite 事务保存原始消息、新游标与 `dispatched=false`，提交后发布 Bus，消费者确认后置 1（落库前崩溃/落库后未发布/发布后未确认三类崩溃注入均可恢复且不重复处理）；只处理 message_type=1 有效用户消息（跳过 Bot 自发、未完成 item、group_id 记 unsupported）；`event_id = weixin:<account>:<message_id>`，缺 ID 按派生哈希仍无则隔离区；uint64 字符串保真解析；`context_token` 经 vault 按 event 加密持久化（24h LRU）；`send_with_context` 三一致门（peer/账号不一致→ context_missing 不静默发）；出站 4000 字符分片 + per-chunk outbox（UNIQUE 幂等，未知态不盲重发）；启动顺序恢复→notifystart→补投→getupdates（notifystart 成功前出站闸关闭）；停止顺序 abort→drain→notifystop；ret=-14 冷却 degraded、结束不自愈提示重扫；保留策略 7d/24h/7d，删账号立即清理；媒体回「暂不支持」（真机往返留 WP9） (#878)
+  
+- **微信配置模型与 iLink 扫码适配器（M10.2-WP3 #877）**：`weixin` 进 `CHANNEL_TYPES`——
+  `WeixinAccount`（`bot_type` 固定 3、`bot_id` 非秘密身份同渠道唯一、`api_base_url` 只接受
+  `WEIXIN_ALLOWED_API_HOSTS` 内固定 HTTPS 主机、`bot_token` 走 credential_refs 由 Loader
+  强制）；iLink `Provider`（`get_bot_qrcode` → `get_qrcode_status` → 可选 `verify_code` →
+  `confirmed`）按契约 §5.1 映射状态——`scaned` 只表示已扫码未确认不写凭据、
+  `verify_code_blocked` 失败可重新 begin、`scaned_but_redirect` 校验白名单后只切本次轮询
+  主机不写账号、`binded_redirect` 报错提示选择已有账号、`confirmed` 校验三字段齐全否则
+  拒写半套凭据；二维码只编码 `qrcode_img_content` URL，`local_token_list` ≤10 不进日志；
+  本地策略 8 分钟 attempt / 1 秒轮询 / 35 秒长轮询超时 / 3 次刷新（计数单点在状态机）；
+  落地探测用 `getconfig` 只读握手（未真机验证失败回执「已保存、连接未验证」）；
+  `Landing`/`OnboardingService`/CLI 向导渠道集合登记 `weixin`；真机扫码绑定留 M10.2-WP9 (#877)
+- **共享 onboarding 二次验证码与 Landing 账号字段（M10.2-WP1 #875）**：`Provider` 新增可选
+  `verify_capable?` / `verify(code, state)`（缺省不支持，lark/wecom 行为不变），状态机新增
+  `VerificationRequired` 状态——poll 回该状态暂停自动轮询，管理面新增 `onboarding.verify` 命令
+  （HTTP 路由 + 命令表，复用 attempt 单活与鉴权）：4–8 位数字验证码，受理回 polling 续跑；
+  平台判错误码停留复位并计数，attempt 内连错 3 次转 `failed` 且不写凭据，5s 提交限速窗口拒收
+  不计数，并发提交相位预留单次生效；CLI setup 从 stdin 读码（格式不合法就地重读，EOF/不可
+  交互按 failed 收会话）。验证码只在进程内存校验路径流转，不进日志/回执/配置。
+  `LandingRequest.account_fields`：非秘密元数据按渠道白名单（`ACCOUNT_FIELD_KEYS`，lark/wecom
+  空集行为不变）登记后并入账号结构字段，未知键/空值整单拒绝；`Landing.binded_redirect` 幂等
+  判定入口（恰一 duplicate、零/多 ambiguous 不猜测身份不覆盖 vault） (#875)
+- **故障矩阵、端到端验收与 M-gate（M10-WP7 #835）**：恢复域新增跨域故障矩阵与端到端串联
+  套件（`recovery_fault_matrix_spec` 七例）——两次 transient 中途重启续跑（谱系恰三不双发）、
+  401 `needs_user` 等待用户后凭据更新 resume 从原记录续跑、全 Attempt 审计连续（谱系 id 链
+  与 `recovery.decision/resolved` 账本锚）、预算耗尽转 `needs_attention` 通知与同因去重串联、
+  needs_attention 用户 retry 同工具面派发、通知/LLM 输入脱敏钉子（载荷键闭集、prompt 不含
+  参数原文）、`deadline_seconds` 跨层传播；DSL 补 `deadline_seconds` 解析与非法值拒绝用例。
+  修复 WP4 缺口：needs_attention 进入迁移此前未触发四类迁移通知中的 `budget_exhausted` /
+  `deadline_risk` 两类（09 §9.2 契约已写、实现漏接 notify_reason）——现按契约在进入迁移
+  触发，同因去重口径不变。回写 07（恢复可观测性账本 kind 闭集）、10（§10.6 恢复与无人值守
+  安全）、15（外部 reconcile 未真机验证、内部会话通知仅留痕两条已知代价）、14（M10 主线
+  七包合并状态）、config 示例（workflows recovery 片段）；新建 `docs/design/review/m10-gate.md`
+  证据勾稽 (#835)
+- **受控重计划与跨层共享 deadline（M10-WP6 #834）**：进入 `waiting_user` 且装配 provider 时，
+  `RecoveryDispatcher` 生成结构化「失败解释 + 重计划建议」——输入只含脱敏错误、允许的
+  checkpoint 摘要、工具元数据、剩余预算与共享 deadline；模型只产出建议，retry / reconcile
+  与预算裁决权仍归 §6 纯函数。建议经确定性三值闸 `Replan.gate`：仅含既有安全动作
+  `auto_ok`、新增动作或既有动作改 effectful 语义 `needs_confirmation`（不得静默应用）、
+  建议重试已判 `outcome_unknown` 副作用 `rejected`；工具白名单、审批、hardline、执行身份
+  和幂等键不可由模型修改（`FORBIDDEN_KEYS` 解析层剥除）；建议与闸结论落账本
+  `recovery.replan`，provider 生成失败只降级不阻塞恢复派发。workflow 可声明
+  `recovery.deadline_seconds` 作为跨层共享最终 deadline（Provider / Action / Intent 各层
+  预算共同服从，到期不再安排新等待或新 Attempt），恢复 payload 携带 `deadline_at` (#834)
+- **结果对账与幂等写恢复（M10-WP5 #833）**：`Tool` 可选 `reconcile` 能力返回
+  `applied / not_applied / unknown` 三值与脱敏证据——`RecoveryDispatcher` 对
+  `outcome_unknown` 错误先对账再裁决：`applied` 记证据并派发新 Attempt 继续
+  （Attempt 间幂等键逐字稳定，外部服务按稳定键只记一次效应）；`not_applied`
+  仅在原重试条件满足（transient 可恢复）时直接派发重试该动作、不跳过后续；
+  `unknown`/无能力按 Q6 进入 `waiting_user` 不自动重放；对账异常归
+  `needs_attention`。`RecoveryDecision` 扩「明确声明幂等（effectful + 稳定键）+
+  错误可恢复」开放自动重试（无键 effectful 仍 fail-closed，attempt 键与原 Run
+  同源展开逐字稳定）；`reconciling` 态入到期扫描（原子 claim 单执行者），
+  `message.send` 落「声明幂等但无回执查询 → unknown」的诚实参考实现 (#833)
+- **恢复写命令、待办视图与迁移通知（M10-WP4 #832）**：`recoveries.resume / retry /
+  skip / cancel` 四写命令（IPC/HTTP 双入口、认证强制、语义单点 RecoveryWriteService
+  ——与自动派发共用 claim/审计/互斥：resume 仅 waiting_user 且派发 Attempt 不再弹回、
+  retry 适用于 needs_attention/retry_wait/reconciling、skip/cancel 终态不伪报原 Run
+  成功且后续不可自动派发、Attempt 在途一律 409）；`recoveries.list/get` 投影补
+  `next_action` 按状态派生适用操作；恢复通知仅在进入 waiting_user、无法自动对账、
+  预算耗尽、deadline 风险四类迁移触发，同一目标同一原因去重（账本尾条 reason 比对），
+  投递走来源会话出站三元组、失败只影响通知本身不污染目标与 Run (#832)
+- **运行时共享前置：来源账号、热更新启停、reload 回执与 ingress 兜底（M10.2-WP2 #876）**：
+  Gateway 三条回复发送路径显式传来源 `account_id`（同渠道双账号回复不串号）；
+  `Supervisor` 新增 `start_account`（热新增显式启动，适配器自守卫幂等）与
+  `replace_account`（世代隔离热换：stop 锚定旧实例对象 → 注册新 → 启动新，
+  迟到的旧代 stop 通知不作用于新实例）；email 热新增与 telegram/messenger
+  热换新增分支补齐启动调用；onboarding 落地回执新增 `reload` 三态（applied/
+  failed/skipped）与 `reload_errors`——配置已写盘但热更新未接受时错误摘要
+  随回执透出，`ok` 不再被当作账号已上线；无 Binding 的 `weixin` / `qqbot`
+  消息审计丢弃、不进前台接待 fallback（owner-only 渠道闸），既有渠道行为不变 (#876)
+- **全渠道外部对话会话模型提案定稿并排入 M11（#923）**：新增 `docs/design/proposals/external-conversation-session-model.md`
+  （accepted：统一 ConversationTarget 与各渠道 peer 规范化、Lark 群聊按 `chat_id` 隔离、群绑定独占与回复回原群、
+  `sessions.list` 结构化来源与面板分组只读视图；Q1–Q5 按研判建议项落地）与
+  `docs/design/plan/wbs/m11-external-conversations.md`（七包 9.5–16 pd，期子卡 #926、工作包 #927–#933）；
+  新建 M11 · v0.9.0 (#934)
+- **AMF 与批量导入提案定稿并排入 M11.2（#161）**：新增 `docs/design/proposals/agent-manifest-format.md`
+  （accepted：AMF v1 字段闭集与人格来源四选一、`agents.d/<id>.yml` 装载与主配置节点级覆盖、
+  原子导入与 `agents.create` 共用发布原语、模板格式折回 AMF；第 2 项为指定裁决，其余取研判建议项）与
+  `docs/design/plan/wbs/m11-agent-manifest-import.md`（六包 9.5–16 pd，期子卡 #935、工作包 #936–#941）；
+  M11 扩为 13 包 / 19–32 pd，总量 420.5–667.5 pd / 246 包 (#934)
+- **Agent 记忆分层提案定稿并排入 M11.3（#949）**：新增 `docs/design/proposals/agent-memory-layers.md`
+  （accepted：五层 Markdown 读写单点、turn 启动注入 SOUL / MEMORY / USER 与独立预算、HISTORY 追加与每日笔记入 FTS5、
+  巩固 fiber 双触发与失败语义、管理面 `memory.*` 命令闭集；Q1–Q6 取研判评论勾选项）与
+  `docs/design/plan/wbs/m11-agent-memory-layers.md`（七包 11–18 pd，期子卡 #955、工作包 #956–#962）；
+  M11 扩为 20 包 / 30–50 pd，总量 431.5–685.5 pd / 253 包 (#969)
+- **workflow 运行回执通道提案定稿并排入 M11.4（#948）**：新增 `docs/design/proposals/workflow-report-channel.md`
+  （accepted：workflow 级 `report` 块与 `on` 闭集 done / failed / stopped、`${...}` 模板最小集、有活动恢复记录时暂缓而恢复收口后按原 Run 粒度单报、
+  复用 message.send 通道与幂等键、装载期出站账号 fail-closed；研判 Q1–Q5 取建议项）与
+  `docs/design/plan/wbs/m11-workflow-report-channel.md`（五包 4–6 pd，期子卡 #963、工作包 #964–#968）；
+  M11 扩为 25 包 / 34–56 pd（含同日入排的 M11.3 七包），总量 435.5–691.5 pd / 258 包 (#947)
+- **transcript 全文检索提案定稿并排入 M11.5（#950）**：新增 `docs/design/proposals/transcript-full-text-search.md`
+  （accepted：会话消息 user / agent 行自动入 FTS5、CJK 单字预切分与短语查询、游标驱动后台索引器与存量分批回填、
+  模型侧 `session.search` 限当前会话、管理面 `sessions.search`、`memory.search` 命中不到会话行；研判 Q1–Q4 取勾选项）与
+  `docs/design/plan/wbs/m11-transcript-full-text-search.md`（六包 9.5–15 pd，期子卡 #970、工作包 #971–#976）；
+  M11 扩为 31 包 / 43.5–71 pd，总量 445–706.5 pd / 264 包 (#978)
+- **compaction 触发补全提案定稿并排入 M11.6（#951）**：新增 `docs/design/proposals/compaction-token-trigger.md`
+  （accepted：活跃会话在每个 turn 边界按 token 阈值自动封口、触发消息进新段、启发式兜底并以首轮 provider usage 校准、
+  `compaction.token` 配置链按模型与 agent 可配、默认开启且默认窗口 32000；研判 Q1–Q4 取勾选项）与
+  `docs/design/plan/wbs/m11-compaction-token-trigger.md`（五包 7–11.5 pd，期子卡 #979、工作包 #980–#984）；
+  M11 扩为 36 包 / 50.5–82.5 pd，总量 452–718 pd / 269 包 (#978)
+- **compaction 触发补全提案定稿并排入 M11.7（#985）**：新增 `docs/design/proposals/compaction-run-terminal-seal.md`
+  （accepted：cron / webhook / event / account 的 run 在终态立即封口归属会话当前 open 段、run 起始登记并统一 hook 准入的 agent 口径、
+  低于 `min_tokens` 的段无摘要直接封口而空段不封、workflow 级 `compaction.seal_on_run_end` 关闭开关且默认开启；研判 Q1–Q4 取勾选项）与
+  `docs/design/plan/wbs/m11-compaction-run-terminal-seal.md`（五包 3.5–6.5 pd，期子卡 #992、工作包 #993–#997）；
+  M11 扩为 41 包 / 54–89 pd，总量 459.5–730.5 pd / 278 包 (#978)
+- **控制台 /fork 斜杠指令提案定稿并排入 M10.6（#946）**：`docs/design/proposals/console-fork-command.md` 转 accepted
+  （对话层命令新注册 `/fork`：全渠道加 elevated 白名单准入、父会话固定当前会话、直发豁免审批、spawn 异步执行与 fork_id 前移；
+  研判 Q1–Q6 取勾选项）与新增 `docs/design/plan/wbs/m10-console-fork-command.md`（四包 4–6 pd，期子卡 #986、工作包 #987–#990）；
+  `chat-slash-commands.md` 的「明确不做 /fork」一条随之修订；M10 扩为 37 包 / 65.5–100.5 pd，总量 456–724 pd / 273 包 (#978)
+- **`agents.create` 免模板从零建档与 `avatar` 写入开放**：`template` 可空（2026-12-19 Maintainer 裁决，
+  改写 #162 模板语义）——空 = 从零建档（默认 SOUL.md 与 registry 首建同源，`persona_patch` 照旧追加，
+  `model` 缺省按「模板 → main」继承），非空 = 克隆该 agent 目录；此前缺 `template` 一律拒绝
+  （HTTP 400 `template is required`），现按从零建档受理，免模板回执与 `agent.created` 事件的
+  `template` 为空串。同日 Q9 写放开：`avatar` 成为 `create` 可选参数与 `update` 补丁字段
+  （emoji 单字素簇或绝对 http(s) URL，校验与 `agents.list` 同走 `Config::Avatar` 单点；
+  update 空串 / null = 清除） (#942)
+- **安全动作自动恢复与 Attempt 接线（M10-WP3 #831）**：`RecoveryDispatcher` 把
+  WP2 裁决纯函数接成自动恢复闭环——Engine 失败路径在 memo/fail/ledger/task.end
+  全部落定后按 §8 顺序建/刷新恢复记录（transient+safe→retry_wait 带退避 due、
+  needs_user/outcome_unknown→waiting_user、预算耗尽→needs_attention，fail 与未
+  分类不落记录、行为与未接恢复一致）；到期扫描挂 TriggerManager cron 循环，
+  原子 claim 恰一执行者后按 Attempt 谱系回读对账：在途即 watch 轮询不双发、
+  done 收口（claimed→done 清 payload，审计留 ledger）、failed 重新裁决续期、
+  interrupted 转 waiting_user、用户中止或证据不足 fail-closed 转 needs_attention；
+  新 Attempt 复用 replay run id（确定性空闲号搜索，任务与孤儿意向逐号跳过）、
+  `replay_of`/`tasks.parent_id`、原 trigger scope 与幂等键；派发前置复核缺幂
+  等键 effectful 与 fork/join 编排原语（fork_id 随机）不自动重放；手工 replay
+  经同一原子 claim 互斥（在途/他者持有/waiting_user 拒绝，needs_attention 为
+  用户 retry 语义）；workflow 级 `recovery.enabled/max_attempts` 配置缺省 Q7=C
+  行为不变 (#831)
+- **Agent 模板语义提案定稿并排入 M10.5（#162）**：新增 `docs/design/proposals/agent-template-semantics.md`
+  （accepted：模型 B 指定裁决——模板 = 角色卡同层、模板库独立根与治理字段、实例化统一 `agents.create`、
+  覆盖集八项与账本审计、SKILL.md `role:` 标签改称 fork 角色技能）与
+  `docs/design/plan/wbs/m10-agent-template-semantics.md`（五包 4–6 pd，期子卡 #915、工作包 #916–#920）；
+  M10 扩为 33 包 / 61.5–94.5 pd，总量 401.5–635.5 pd / 233 包 (#922)
+- **消息来源元数据进 LLM 消息**：Agent 此前只看到裸正文，无从得知消息经哪个渠道、哪个账号、
+  谁发来。`Bus::InboundMessage` 尾置 `source`（适配器选填的 `SourceContext`：会话形态 /
+  作者 / 标题），落转录时与 channel / account / peer 合成 `MessageSource` 写入
+  `transcripts.source`（schema v20；存量外部渠道会话的 user 行按五段键回填三元组，回填带完成标记、
+  失败留待下次启动重试）；
+  正文列不改写，构造 provider 消息时渲染首行来源标记 `[source channel=… account=… peer=…
+  chat=… sender=… subject=… time=…]`（值做定界符百分号编码），主 turn 历史与 fork 快照收敛到同一映射
+  `Agents::TranscriptMessages`（快照 tool 行同样转 user）；`session.read` / `session.topic_read`
+  行首附标记，`sessions.read`、`transcript.appended` 事件与归档文件带出 `source`。调度批次与
+  重放改按整记录 `from_json` 反序列化，`team_id` / `ts` / `source` 等尾置字段不再被逐字段
+  手取丢掉 (#924)
+- **恢复裁决、持久状态与只读投影（M10-WP2 #830）**：`RecoveryDecision` 纯函数按
+  unattended-recovery.md §6 判定顺序输出闭集动作（retry_later/wait_user/reconcile/
+  needs_attention/fail），Action 层默认预算 3 次总 Attempt、30s/15m 指数退避加抖动、
+  2h max elapsed、最终 deadline 优先；恢复记录按 Q1 裁决落 `occurrences` 扩展
+  （schema v19 整表重建：state 扩四个持久恢复态、新增 `recovery_payload` 安全描述列，
+  不新建 RecoveryCase 表），恢复身份按原 Run+action 确定性派生、原子 claim 与租约
+  过期回收复用既有机制，恢复行挂 enabled=0 共享 schedule 对 wake 调度器不可见；
+  `RecoveriesView` 只读投影白名单脱敏，`recoveries.list/get` 经 IPC 与 HTTP 双入口
+  同源暴露（写面 resume/retry/skip/cancel 归 WP4，Engine 失败写路径接线归 WP3） (#921)
+- **多 worktree 的 Shards 与 Crystal 编译缓存规范**：新增
+  `docs/design/process/worktree-build-cache.md`，记录 Windows 的 `lib` junction、固定
+  `S:` 盘符与 macOS 的稳定符号链接 lane、共享 `lib` 符号链接方案，以及独立
+  `CRYSTAL_CACHE_DIR` 的操作步骤、并发约束与清理方法；新增 `tools/sebas-worktree`
+  确定性入口（默认 dry-run、依赖共享预检、lane 锁与安全清理）及跨平台测试；更新
+  process/设计索引、`AGENTS.md` 与 `CONTRIBUTING.md` 入口 (#914)
+
+### Documentation
+
+- **M9 期级门禁记录与收尾回写**：新增 `docs/design/review/m9-gate.md`——在 `2db3570` 上实跑调度四条与文档三查
+  全绿，34 包验收逐条对账，浏览器五探针 macOS 离线复跑通过，期级判定 Go；§14 路线图补 M9 行，M9 成果已随
+  v0.6.0 发布、不另发 v0.7.0（Maintainer 2026-12-19 裁决），规模表、七份 M9 WBS、五份提案排期行与四份 M10 WBS
+  依赖行同步改口径；§15.1 第 23 条登记 M9.2 写命令八处缺口 F1–F8（归 M10.4）；覆盖矩阵补 M9 七份提案与章节行；
+  admin 协议 §9.2/§9.3 按 `ANONYMOUS_READ` 现行口径回写匿名读表述并把命令表更正为 57 条，六份相关提案加修订注 (#925)
+
+## [0.6.0] - 2026-12-19
+
+### Added
+
+- **workflow 写命令闭环提案定稿并排入 M10.4（#899）**：新增 `docs/design/proposals/workflow-write-consistency.md`
+  （accepted：单文件判定单一真源、写前查重与写后对账、禁用态与异名手写文件可管、`workflows.list` 四段语义；
+  Q1–Q6 按提案建议项落地）与 `docs/design/plan/wbs/m10-workflow-write-consistency.md`（六包 3.5–5 pd，
+  期子卡 #903、工作包 #904–#909）；M10 扩为 28 包 / 57.5–88.5 pd，总量 397.5–629.5 pd / 228 包；
+  清理 M10.3 入排遗留的重复行（开发计划规模表、WBS 总览、周排期、覆盖矩阵） (#900)
+- **结构化工具错误契约（M10-WP1 #829）**：`ToolResult` 增稳定 `code`、闭集
+  `category`（transient/permanent/needs_user/outcome_unknown）与可选 `retry_after`
+  （仅 transient 存储）；`interrupted` 映射 `outcome_unknown`（error 文本保留前缀，
+  消费者改读机器分类）；src/tools 与 src/orchestration 错误调用点全量分类迁移
+  （85 处盘点，范围外保持未分类无自动恢复资格）；`task.end.error.code` 改传
+  工具结果稳定码（未分类保留 `action_failed` 兼容映射）；Executor 异常终态判定
+  改按结构化码，清退错误文本嗅探；spec/07-orchestration.md 增 §7.7 错误契约、
+  稳定码清单与调用点盘点 (#911)
+- **钉钉渠道提案定稿并排入 M10.3（#873）**：新增 `docs/design/proposals/dingtalk-channel-onboarding.md`
+  （accepted：设备授权式扫码 Provider、`DingtalkAccount`、Stream 长连接运行时、`sessionWebhook` 出站与
+  一次性 owner 配对码；Q1、Q3、Q9 按提案建议项落地）与 `docs/design/plan/wbs/m10-dingtalk.md`（六包
+  13–21 pd，期子卡 #886、工作包 #887–#892，WP1 / WP2 / WP3 以 M10.2 的 #875 / #876 / #878 为前置）；
+  M10 扩为 22 包 / 54–83.5 pd，总量 394–624.5 pd / 222 包；订正 M8 渠道扩展矩阵的钉钉行 (#893)
+- **微信、QQ 与 Telegram 渠道提案定稿并排入 M10.2（#871）**：契约转 accepted（§12 十二项全取
+  研判建议项：两个新 Channel 都做、QQ 未获书面许可前只交付手工凭据与创建指引、自托管 Telegram
+  manager bot）；新增 `docs/design/plan/wbs/m10-channel-onboarding.md`（九包 25–38.5 pd，期子卡 #874、
+  工作包 #875–#883）；M10 扩为 16 包 / 41–62.5 pd，总量 381–603.5 pd / 216 包 (#884)
+- **微信、QQ 与 Telegram 渠道提案草案（#871）**：新增 `weixin` iLink 长轮询、`qqbot`
+  WebSocket 与 Telegram Managed Bots 扫码创建的接入设计、恢复、安全与许可边界；明确 QQ 为网页创建 +
+  扫码绑定已有 Bot，`UNLICENSED` connector 未获许可前只交付手工凭据路径 (#872)
 - **账号写命令族提案定稿并排入 M8.8（#692）**：`docs/design/proposals/accounts-admin-write.md`
   转 accepted（accounts.* 七命令、共用服务层、`enabled` / 显式待补凭据、`credential_refs`
   vault 与 source-only 轮换），新增 `docs/design/plan/wbs/m8-accounts-admin.md`（五包
@@ -731,3 +933,4 @@ attempt 递增生成 `run:<workflow>:<event>:replay:<n>`，幂等键作用域取
 [0.3.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.3.0
 [0.4.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.4.0
 [0.5.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.5.0
+[0.6.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.6.0

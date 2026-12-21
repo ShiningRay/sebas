@@ -92,7 +92,44 @@ module Sebas
       end
     end
 
-    record ToolResult, ok : Bool, output : String, error : String?, digest : String? = nil do
+    # 工具错误分类闭集（M10-WP1，unattended-recovery.md §4）：恢复裁决只认
+    # 机器可读 category，不从自由文本猜"应该安全"。自动恢复资格：
+    # transient=还须满足 replay/幂等/预算条件；permanent=无；needs_user=只进
+    # waiting_user；outcome_unknown=只可 reconcile 或等待用户。
+    enum ErrorCategory
+      Transient
+      Permanent
+      NeedsUser
+      OutcomeUnknown
+
+      # 机器可读名（JSON/日志/task.end）：小写 snake_case，闭集成员稳定。
+      def json_name : String
+        case self
+        in .transient?       then "transient"
+        in .permanent?       then "permanent"
+        in .needs_user?      then "needs_user"
+        in .outcome_unknown? then "outcome_unknown"
+        end
+      end
+
+      # json_name 逆映射：未知名返回 nil（不猜分类，fail-closed）。
+      def self.from_json_name(name : String) : ErrorCategory?
+        case name
+        when "transient"       then Transient
+        when "permanent"       then Permanent
+        when "needs_user"      then NeedsUser
+        when "outcome_unknown" then OutcomeUnknown
+        end
+      end
+    end
+
+    # 工具结果（M0-WP6）：ok/output/error/digest 四字段外，M10-WP1 增结构化
+    # 错误面 code/category/retry_after（unattended-recovery.md §4）。
+    # 兼容约束：四参位置构造不变；code/category 为 nil = 未分类错误，不具
+    # 自动恢复资格（旧式 error 工厂即此形态）；retry_after 仅 transient 语义
+    # 有效，非 transient 经 fail 归一为 nil。
+    record ToolResult, ok : Bool, output : String, error : String?, digest : String? = nil,
+      code : String? = nil, category : ErrorCategory? = nil, retry_after : Int32? = nil do
       # digest（M4.2-WP2）：文件写类工具随结果返回实际写入内容的摘要——
       # 冲突检测基线必须对应写入字节，写入后重读会被并发改动污染。
       def self.success(output : String, digest : String? = nil) : ToolResult
@@ -103,13 +140,42 @@ module Sebas
         ok
       end
 
+      # 兼容工厂：未分类错误（code/category nil）——无自动恢复资格。
       def self.error(message : String) : ToolResult
         new(false, "", message)
       end
 
-      # 上次运行被中断、状态未知——不重跑，交上层决策（fail-closed）
+      # 结构化错误工厂（M10-WP1）：code 稳定码 + category 闭集分类；category
+      # 允许 nil（有稳定码但不可判定恢复面，同样无自动恢复资格）。
+      # retry_after 仅 transient 存储其余归一 nil（§4：可选项只属于瞬态）。
+      def self.fail(message : String, code : String, category : ErrorCategory?,
+                    retry_after : Int32? = nil) : ToolResult
+        stored = category == ErrorCategory::Transient ? retry_after : nil
+        new(false, "", message, nil, code, category, stored)
+      end
+
+      # 上次运行被中断、状态未知——不重跑，交上层决策（fail-closed）。
+      # 兼容保留：error 文本仍带 "interrupted: " 前缀（人读）；机器面改走
+      # code="interrupted" + category=outcome_unknown（§4：消费者不再解析前缀）。
       def self.interrupted(message : String) : ToolResult
-        new(false, "", "interrupted: #{message}")
+        fail("interrupted: #{message}", "interrupted", ErrorCategory::OutcomeUnknown)
+      end
+    end
+
+    # 对账三值（M10-WP5 #833，unattended-recovery.md §11）：applied=确定证据
+    # 证明效应已生效；not_applied=确定证据证明未发生；unknown=证据不足（远程
+    # 服务无可靠回执必须落此值）。evidence 脱敏后入恢复账本。
+    record ReconcileVerdict, outcome : Symbol, evidence : String do
+      def applied? : Bool
+        outcome == :applied
+      end
+
+      def not_applied? : Bool
+        outcome == :not_applied
+      end
+
+      def unknown? : Bool
+        outcome == :unknown
       end
     end
 
@@ -171,6 +237,19 @@ module Sebas
       # 免询问」；其余工具维持既有 first-write-wins 语义。
       def reuses_approval_memo? : Bool
         true
+      end
+
+      # 结果对账（M10-WP5 #833，unattended-recovery.md §11）：可选能力——
+      # 工具覆写并在有确定证据时返回 applied/not_applied，无足够证据（含
+      # 远程服务无可靠回执）必须返回 unknown，不得以「调用没报错」推断
+      # applied。默认无能力（nil）→ 恢复路径按 Q6 进入 waiting_user。
+      # evidence 必须脱敏（不含参数正文/凭据），写账本前长度截断。
+      def reconcile_capable? : Bool
+        false
+      end
+
+      def reconcile(args : JSON::Any, ctx : ToolContext) : ReconcileVerdict?
+        nil
       end
     end
 

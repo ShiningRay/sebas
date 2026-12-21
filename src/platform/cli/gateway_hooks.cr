@@ -2,8 +2,11 @@ require "json"
 require "./gateway_dispatch"
 require "../../orchestration/workflow_directory"
 require "../../orchestration/reload/workflow_reloader"
+require "../../orchestration/recovery_dispatcher"
 require "../../admin/service/workflow_writer"
+require "../../admin/service/workflow_run_writer"
 require "../../admin/service/run_replay_writer"
+require "../../admin/service/recovery_writer"
 require "../../sessions/scheduling/steer"
 require "../../sessions/scheduling/policy"
 require "../../log"
@@ -55,7 +58,9 @@ module Sebas
         private def wire_workflows_list : Nil
           @ipc.commands.workflow_ids_getter = -> { @engine.workflows.keys }
           wire_runs_view
+          wire_recoveries_view
           wire_workflow_writer
+          wire_workflow_run
           wire_run_cancel
           wire_run_replay
           wire_tools_view
@@ -163,6 +168,59 @@ module Sebas
           @http.runs_view = view
         end
 
+        # recoveries 只读投影装配（M10-WP2 #830）：IPC/HTTP 共用同一实例，
+        # runs_view 同款双入口。
+        private def wire_recoveries_view : Nil
+          view = ::Sebas::Orchestration::RecoveriesView.new(@store)
+          @ipc.recoveries_view = view
+          @http.recoveries_view = view
+        end
+
+        # 恢复派发器（M10-WP3 #831）：getter 供诊断/后续写命令面取用。
+        getter recovery_dispatcher : ::Sebas::Orchestration::RecoveryDispatcher? = nil
+
+        # 恢复写服务（M10-WP4 #832）：recoveries.resume/retry/skip/cancel 语义。
+        getter recovery_writer : ::Sebas::Admin::Service::RecoveryWriteService? = nil
+
+        # 恢复派发器装配（M10-WP3 #831）：Engine 失败路径挂钩（失败审计落定后
+        # 建/刷新恢复记录）与到期扫描共用一份实例及其 ledger；TriggerManager
+        # cron 循环消费 dispatch_due。M10-WP4 #832 扩：通知器（四类迁移通知，
+        # 同因去重；投递走来源会话出站三元组——message.send 语义直发 adapter）
+        # 与恢复写服务一并装配，IPC/HTTP 双入口共用。
+        private def wire_recovery_dispatcher(engine : ::Sebas::Orchestration::Engine) : ::Sebas::Orchestration::RecoveryDispatcher
+          unless ledger = engine.ledger
+            raise Store::StoreError.new("recovery dispatcher requires engine ledger（gateway 构造 Engine 时传入）")
+          end
+          # 通知投递：来源会话五段键解析出站三元组，直发 adapter（幂等键含
+          # recovery_id+reason；engine/orchestration 内部会话无外部收件人 →
+          # notifier 内仅账本留痕）
+          deliver = ->(notice : ::Sebas::Orchestration::RecoveryNotifier::Notice) do
+            target = notice.ctx_session.try(&.split(":"))
+            if target && target.size >= 5 && (adapter = @channels.resolve(target[3], target[2]))
+              adapter.send(target[4...].join(":"),
+                "恢复通知 [#{notice.reason}] #{notice.original_run_id}: #{notice.message}",
+                idempotency_key: "recovery-notify:#{notice.recovery_id}:#{notice.reason}")
+            else
+              ::Sebas::Channels::SendResult.error("no outbound target/adapter")
+            end
+          end
+          notifier = ::Sebas::Orchestration::RecoveryNotifier.new(@store, ledger, deliver)
+          # replan provider 复用池内 main agent 实例（只读查找，不触发工厂——
+          # provider 装配次数不受影响）；池未命中 → 无重计划，恢复按确定性
+          # 路径继续。池随热换 replace，建议始终用当前密钥。
+          replan_provider = @providers.provider_for("main")
+          dispatcher = ::Sebas::Orchestration::RecoveryDispatcher.new(@store, engine, ledger,
+            notifier: notifier, registry: @tools_registry, replan_provider: replan_provider)
+          @recovery_dispatcher = dispatcher
+          engine.on_action_failed = ->(wf : ::Sebas::Orchestration::DSL::Workflow, run_id : String, action : ::Sebas::Orchestration::DSL::Action, result : ::Sebas::Tools::ToolResult) do
+            dispatcher.on_action_failed(wf, run_id, action, result)
+          end
+          writer = ::Sebas::Admin::Service::RecoveryWriteService.new(@store, engine, dispatcher, ledger)
+          @recovery_writer = writer
+          @ipc.commands.recovery_writer = writer
+          dispatcher
+        end
+
         # runs.replay 装配（M9.2-WP4 #711）：语义在 RunReplayWriter（前置校验 +
         # attempt 计数 + 账本两事件），执行复用 Engine#replay。
         private def wire_run_replay : Nil
@@ -218,6 +276,15 @@ module Sebas
           end
           @approvals.on_event = ->(kind : String, payload : Hash(String, JSON::Any)) do
             @ipc.tap.publish(::Sebas::Admin::IPC.event_line(kind, payload))
+          end
+          # workflow.started（概览画布触发器脉冲）：每次真实 run 启动恰一帧；
+          # 载荷平铺（workflow/event_id/session），与 transcript.appended 同层。
+          @engine.on_run_started = ->(workflow_id : String, event_id : String, session : String) do
+            @ipc.tap.publish(::Sebas::Admin::IPC.event_line("workflow.started", {
+              "workflow" => JSON::Any.new(workflow_id),
+              "event_id" => JSON::Any.new(event_id),
+              "session"  => JSON::Any.new(session),
+            } of String => JSON::Any))
           end
         end
 

@@ -24,7 +24,27 @@ module Sebas
       # slack 为 M8.1-WP1 扩展点定稿先行登记（#235）：双 token 命名凭据集
       # （app_token + bot_token）走 credentials/credential_refs 字典校验，
       # 适配器接线属 M8.1-WP5（接入前配置可校验、发送时 Registry 查无适配器 fail-loud）。
-      CHANNEL_TYPES = %w[email wecom lark telegram slack tui]
+      # weixin 为 M10.2-WP3 扩展（#877，weixin-qqbot-telegram-channel-onboarding.md
+      # §3）：iLink 扫码绑定——配置可校验、onboarding 可绑定；收发接线属
+      # M10.2-WP4（接入前 Registry 查无适配器 fail-loud）。
+      # qqbot 为 M10.2-WP5 扩展（#879，同提案 §3/§6.3）：手工 AppID/AppSecret
+      # WebSocket Gateway——配置可校验、onboarding 可绑定；收发接线属
+      # M10.2-WP6+（接入前 Registry 查无适配器 fail-loud）。真实 C2C 与群聊 @
+      # 往返留 M10.2-WP9。
+      CHANNEL_TYPES = %w[email wecom lark telegram slack tui weixin qqbot]
+
+      # 微信 iLink API 白名单（M10.2-WP3 #877，契约 §3「只接受固定 HTTPS 主机」）：
+      # api_base_url 显式配置时主机必须在内；缺省官方主机。
+      WEIXIN_ALLOWED_API_HOSTS = %w[ilinkai.weixin.qq.com]
+      WEIXIN_DEFAULT_API_BASE  = "https://ilinkai.weixin.qq.com"
+
+      # QQ Bot API 主机白名单（M10.2-WP5 #879，契约 §6.3）：官方文档列
+      # api.bot.qq.com、SDK 默认 bots.qq.com——两者都入白名单，实现期用测试
+      # Bot 确认后收敛；api_base_url 显式配置时主机必须在内。
+      QQBOT_ALLOWED_API_HOSTS = %w[api.bot.qq.com bots.qq.com]
+      QQBOT_DEFAULT_API_BASE  = "https://api.bot.qq.com"
+      # WSS 官方主机（GET /gateway 返回的 wss URL 只接受这些主机）。
+      QQBOT_ALLOWED_WSS_HOSTS = %w[api.sgroup.qq.com]
 
       class Config
         include YAML::Serializable
@@ -200,6 +220,8 @@ module Sebas
         getter telegram : TelegramChannel?
         getter slack : SlackChannel?
         getter tui : TuiChannel?
+        getter weixin : WeixinChannel?
+        getter qqbot : QqbotChannel?
 
         def initialize
         end
@@ -212,6 +234,8 @@ module Sebas
           when "telegram" then telegram_account_ids
           when "slack"    then slack_account_ids
           when "tui"      then tui_account_ids
+          when "weixin"   then weixin_account_ids
+          when "qqbot"    then qqbot_account_ids
           else                 [] of String
           end
         end
@@ -238,6 +262,14 @@ module Sebas
 
         private def tui_account_ids : Array(String)
           tui.try { |channel| channel.accounts.map(&.id) } || [] of String
+        end
+
+        private def weixin_account_ids : Array(String)
+          weixin.try { |channel| channel.accounts.map(&.id) } || [] of String
+        end
+
+        private def qqbot_account_ids : Array(String)
+          qqbot.try { |channel| channel.accounts.map(&.id) } || [] of String
         end
       end
 
@@ -382,6 +414,26 @@ module Sebas
         getter api_base_url : String?
 
         getter token_ref : String?
+      end
+
+      # 微信（M10.2-WP3 #877，weixin-qqbot-telegram-channel-onboarding.md §3）：
+      # iLink 扫码绑定——`bot_type` 固定 3（平台枚举）；`bot_id` 是非秘密身份
+      # 字段（ilink_bot_id，形如 ...@im.bot，同渠道至多一账号）；`api_base_url`
+      # 只接受 WEIXIN_ALLOWED_API_HOSTS 内的固定 HTTPS 主机（缺省官方）；
+      # `bot_token` 是必需秘密，走 credential_refs（Loader 强制）。
+      class WeixinAccount < AccountBase
+        getter bot_type : Int32 = 3
+        getter bot_id : String = ""
+        getter api_base_url : String = WEIXIN_DEFAULT_API_BASE
+      end
+
+      # QQ 港道（M10.2-WP5 #879，weixin-qqbot-telegram-channel-onboarding.md §3/§6.3）：
+      # 手工 AppID/AppSecret WebSocket Gateway——app_id/app_secret 为必需凭据走
+      # credential_refs（Loader 强制）；同一 app_id 只允许一个账号（避免多连接互踢）；
+      # api_base_url 仅供测试反代（白名单 QQBOT_ALLOWED_API_HOSTS，真机确认后收敛）。
+      class QqbotAccount < AccountBase
+        getter app_id : String = ""
+        getter api_base_url : String = ::Sebas::Platform::Config::QQBOT_DEFAULT_API_BASE
       end
 
       # Slack（M8.1-WP1 扩展点定稿 #235，m8 提案 §4.1/§5.7）：双 token 命名凭据集——

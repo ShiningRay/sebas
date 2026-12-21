@@ -25,6 +25,7 @@
   - 存量静态加密：AES-256-GCM 加密 secret 文件，主密钥入 keyring（OWASP Secrets Management 参考路线，渠道笔记 d1 工程建议）。
 - **命名空间隔离**：key 按 `(渠道类型, 账号ID)` 命名空间（渠道笔记 d1）；LLM provider 密钥按 `("provider", 名称)` 命名空间（#214，agent 级遗留密钥仍走 `("agent", 名称)`）；日志全程脱敏 token/secret（autobot 已有 `LogSanitizer.redact_credentials` 可搬，A9）。
 - **支持轮换**：企微/飞书 secret 均可在管理后台重置，OAuth refresh token 可撤销；管理面提供 `accounts.rotate-credential`；provider 密钥轮换（#214）改 `providers.<name>.api_key` 热更新即生效——一次轮换覆盖全部引用该 provider 的 agent，下一 turn 使用新密钥。
+- **轮换 source-only 与不回显口径**（M8.8-WP3 #848；M8.8-WP5 #850 端到端核验后回写）：`accounts.rotate-credential` 只收**来源引用**（`file:<path>` / `env:<NAME>` / `stdin`，file/env 由 gateway 就地读取），任何通道（HTTP 载荷、CLI 位置参数）出现明文 secret 一律 400 拒收——明文值只进 vault，永不出现在回执、日志、错误或响应里（端到端实测：轮换值在全部输出/日志/配置中零出现）。存量明文账号首次 rotate 是**显式迁移**：同一配置写事务内整组明文迁 `credential_refs`（vault 先写，Loader 先验被拒或原子写失败时逆序恢复 vault 快照，配置与 vault 都回滚）；Q4 缺凭据账号首填同样落 refs（只写 vault 会让重启丢凭据）。vault 写入失败 fail-closed（不产生半态）；账号命名空间 `keyring:<channel>/<account_id>/*` 隔离，跨渠道同名账号轮换互不串扰，`accounts.delete` 不自动清理 vault 命名空间（显式警告，防误删共享凭据）。
 - **最小权限**：企微应用可见范围最小化、secret 按能力拆分；飞书应用按需申请 scope；Gmail 走应用专用密码（#23 裁决）时不涉 OAuth scope，若日后切 Gmail API 须用细粒度受限 scope 而非完整邮箱 scope（渠道笔记 d2、[§5.4](05-multi-account.md)）。
 - 官方底线遵守：secret/token 只存服务端（本平台进程），不入前端/安装包/日志（渠道笔记 d1 三家一致原文）。
 
@@ -43,3 +44,56 @@
 - 机制：workspace_only 路径校验（工作区外的写需审批）+ 系统敏感目录屏蔽 + 外部内容一律按 untrusted 包装（OpenClaw 借鉴 8：joinIntro 零工具、网络读取 taint 当前 turn）。
 - **诚实文档化**：sandbox 自认非完美边界，写清「做不到什么」（OpenClaw 反面教训 4：read-only mount 只防改不防读等局限要在文档明示）。
 - Gateway 默认 localhost-only；远程走 Tailscale（§9.1）。
+
+### 10.5 扫码 onboarding 的设备码、凭据落地与端点白名单（M8.7-WP5 #825 核验）
+
+契约：[channel-qr-onboarding.md](../proposals/channel-qr-onboarding.md) §5/§6。本节为 #825 验收后回写的现行口径。
+
+- **端点白名单写死，两处校验**：飞书 `ALLOWED_HOSTS = {accounts.feishu.cn, accounts.larksuite.com}`
+  （`src/platform/onboarding/feishu.cr`），企微 `{work.weixin.qq.com}`（`wecom.cr`）；适配器**构造期**与
+  **每轮 poll** 都校验，越界抛 `EndpointNotAllowedError` 且不发请求、不回退别的主机。探测端点同样写死
+  （`open.feishu.cn`/`open.larksuite.com` 的 tenant_access_token、`wss://openws.work.weixin.qq.com` 握手，
+  `probe.cr`），不复用用户可配 `api_base_url`；本流程无用户可配 base URL。
+- **设备码生命周期（两平台不同）**：飞书 `device_code`（RFC 8628，514 字符量级）只存适配器内存，
+  终端展示的 `verification_uri_complete` 仅含 `user_code`——设备码不出进程（实测：真实 begin + 3 轮 poll
+  的全部输出中设备码出现 0 次）。企微 `scode` 是**二维码载荷本身**：`auth_url = …/ai/qc/c?s=<scode>`，
+  终端/管理台按协议必须展示该 URL 才能扫码；因此企微侧的重放面=「见到二维码/URL 的人可重新打开建
+  机器人页」，真正的凭据签发仍需扫码人（租户管理员）在手机端完成身份授权。`scode` 与 `bot secret`
+  不进日志、回执与异常消息（`wecom.cr` 头注约束，实测成立）。企微 `query_result` 对仅持有 `s` 的
+  第三方在他人授权后是否返回凭据，属平台侧行为，**未实测**（[m8-gate-m87.md](../review/m8-gate-m87.md) 列风险）。
+- **凭据落地顺序与形状**：凭据（lark `{app_id, app_secret}` / wecom `{bot_id, aibot_secret}`）轮询成功后
+  仅存内存 → `Landing` 先写 vault（AES-256-GCM，主密钥走 OS keyring、不可用时 0600 master.key 回退）→
+  配置只写 `keyring:<channel>/<account>/<name>` 引用并 `write_atomic` 0600 发布；配置中实测 0 明文，
+  vault 密文实测不含敏感明文子串。失败按引用回滚，只回滚本次 attempt 自写内容（§5 契约）。
+- **answers.json 禁止秘密**：解析期任何键名匹配
+  `/api[_-]?key|token|secret|passwd|password|credential|private[_-]?key/i` 即拒绝
+  （`answers.cr` `reject_secret_keys`，实测 `answers.secret` 拒绝）；`credential_refs` 整块豁免但要求
+  全值 `keyring:` 前缀。setup **从不写出** answers.json（只读输入），扫码凭据不进 answers 流。
+- **失败路径零残留**：取消（幂等）、过期（平台侧或刷新 3 次耗尽）、拒绝、poll 传输异常均终止于
+  `cancelled/expired/denied/failed`，流程未到 `authorized` 前不触碰 vault 与配置（实测三路径运行前后
+  data_dir 逐文件哈希零变化）；探测失败不回滚已写账号，回执 `Unverified`「已保存、连接未验证」且
+  探测明细不进配置与日志（`probe.cr` 契约，实测回执文案与 vault/配置内容相符）。
+- **默认访问范围 fail-closed**：扫码新建账号仅当平台返回创建者标识时写一条 `bindings[]`
+  （peer=创建者，飞书为 `open_id`）；企微现版不解析创建者标识 → 一律不写绑定并回执提示
+  「不会放行任何发送者」，不降级为全开放（`landing.cr`，实测两路）。运行期由路由双键解析兜底：
+  入站 peer 不匹配 binding 即丢弃并记审计（§10.1 首行；群聊 `chatid` 不等于创建者 `open_id`，天然不匹配）。
+
+### 10.6 恢复与无人值守安全（M10，#829–#835）
+
+- **缺省行为不变**：未标注 `replay` 的动作、未分类错误与未启用恢复的 workflow 保持原行为；
+  Q7 安全集合（`replay: safe` + 结构化 transient）是唯一默认变化面——恢复自动重放永不触碰
+  未标注或 effectful 无稳定键的动作（派发前置复核 fail-closed 转 `needs_attention`）。
+- **写路径复用既有互斥**：自动恢复、手工 `runs.replay` 与四个 `recoveries.*` 写命令共用同一
+  原子 claim/租约与账本审计——同一恢复记录至多一个执行者，在途一律 409；用户终态（skipped/
+  superseded）后不再自动派发。
+- **鉴权闭集**：全部 `recoveries.*` 写命令（IPC/HTTP 双入口）强制 token 认证（CWE-306 口径，
+  认证闭集有自动化证据）；匿名白名单不含任何恢复写命令（§9.1 收紧口径不变）。
+- **脱敏三面同构**（通知、投影、LLM 输入）：通知只携带闭集原因词（载荷键 reason/recovery_id/
+  message）；`recoveries.list/get` 投影键 ⊆ 脱敏白名单（run 参数正文含 password 不外泄）；
+  重计划 prompt 只含错误码、checkpoint 摘要与工具元数据（id/replay），不含动作参数原文。
+  三面均有断言证据钉住（fault matrix §14 钉子用例）。
+- **模型无裁决权**：LLM 建议经确定性三值闸（§7.6 受控重计划），FORBIDDEN_KEYS（工具白名单/
+  审批/hardline/执行身份/幂等键）解析层剥除；建议重试已判 `outcome_unknown` 副作用被拒——
+  重复副作用的裁决权始终归确定性纯函数（§6）。
+- **真机边界（诚实口径）**：本地假服务与脚本化 provider 只证明协议与恢复逻辑，不替代外部
+  服务真机声明——未实测的外部 reconcile 路径显式列入 m10-gate 未验证项与 release notes。

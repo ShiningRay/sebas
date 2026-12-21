@@ -194,6 +194,29 @@ module Sebas
       end
     end
 
+    it "session.topic_read 行首带来源标记（来源元数据）：带来源的 user 行附 [source …]" do
+      store = w4_store
+      begin
+        key = "agent:main:acc1:email:sourced"
+        w4_seed(store, key, sealed_count: 1, open_rows: 1)
+        store.append_transcript(key, "user", "sourced question",
+          source: ::Sebas::Platform::Bus::MessageSource.new("email", "acc1", "peer", subject: "Re: plan"))
+        ctx = w4_ctx(store, key)
+        tool = Tools::SessionTopicReadTool.new
+        sealed = tool.run(JSON.parse(%({"seq": 1})), ctx)
+        sealed.output.should_not contain("[source")
+
+        open_read = tool.run(JSON.parse(%({"seq": 2})), ctx)
+        open_read.ok?.should be_true
+        open_read.output.should contain(
+          %(] user [source channel=email account=acc1 peer=peer subject="Re: plan"]: sourced question)
+        )
+        open_read.output.should contain("] user: open-row1")
+      ensure
+        store.close
+      end
+    end
+
     it "注册面：两个工具进入默认 registry（只读/低风险），经 Executor 可执行" do
       store = w4_store
       begin

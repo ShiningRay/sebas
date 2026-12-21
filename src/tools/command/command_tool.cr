@@ -55,7 +55,7 @@ module Sebas
           # 双闸：Executor 已跑过 preflight；直接调用（spec/内部路径）时同样
           # fail-closed，避免绕过审批的入口靠调用方自觉。
           if reason = gate_reason(args)
-            return ToolResult.error(reason)
+            return ToolResult.fail(reason, "command_denied", ErrorCategory::Permanent)
           end
           command = args["command"].as_s
           shell = args["shell"]?.try(&.as_bool?) || false
@@ -65,8 +65,9 @@ module Sebas
           # 并发闸（§12-2）：超限立即拒绝，不排队。占槽与归还夹住整段执行。
           gate = concurrency_gate
           unless gate.try_acquire
-            return ToolResult.error(
-              "command_busy: #{gate.active}/#{gate.limit} commands already running (command.max_concurrent)")
+            return ToolResult.fail(
+              "command_busy: #{gate.active}/#{gate.limit} commands already running (command.max_concurrent)",
+              "command_busy", ErrorCategory::Transient)
           end
           begin
             execute(command, shell, cwd, timeout_ms, argv, ctx)
@@ -74,9 +75,11 @@ module Sebas
             gate.release
           end
         rescue error : CwdError
-          ToolResult.error("invalid cwd: #{error.message}")
+          ToolResult.fail("invalid cwd: #{error.message}", "invalid_cwd", ErrorCategory::Permanent)
         rescue error : SpawnError
-          ToolResult.error("command not started: #{error.message}")
+          # 进程未启动=无效应，但瞬态（资源占用）/永久（命令缺失）不可判定
+          # ——稳定码不带分类（M10-WP1 盘点）
+          ToolResult.fail("command not started: #{error.message}", "command_spawn_failed", nil)
         end
 
         # 白名单闸 + token 级 hardline 闸（§6.2）。返回 nil = 放行。
@@ -136,7 +139,7 @@ module Sebas
         private def format_result(result : Result, shell : Bool, command : String,
                                   argv : Array(String)) : ToolResult
           if error = result.spawn_error
-            return ToolResult.error("command not started: #{error}")
+            return ToolResult.fail("command not started: #{error}", "command_spawn_failed", nil)
           end
           line = shell ? Render.shell_line(command) : Render.argv_line(command, argv)
           flags = [] of String

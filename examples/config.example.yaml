@@ -146,3 +146,21 @@ approval:
 #         token_url: https://oauth2.googleapis.com/token
 #         # 给出 token_url 即走 OAuth 刷新；vault 须备 calendar/gmail/ 下的
 #         # client_id、client_secret、refresh_token 三件
+
+# 工作流（M10 #829–#835）：data_dir/workflows/*.yaml 为唯一事实源（此处示意）。
+# recovery 控制安全动作自动恢复：enabled 显式禁用；max_attempts 为谱系总
+# Attempt 预算（含原 Run，缺省 3）；deadline_seconds 为 Provider/Action/Intent
+# 各层共同服从的共享最终 deadline（到期不再安排新等待或新 Attempt）。
+# 只有 replay: safe 动作的结构化 transient 错误自动恢复；未标注动作行为不变。
+# workflows:
+#   - id: inbox-triage
+#     trigger: { type: event, source: email.work-outlook.message.received }
+#     actions:
+#       - id: record
+#         tool: memory.save
+#         args: { content: "${trigger.subject}" }
+#         replay: safe                  # 幂等，可安全重跑（自动恢复前置）
+#     recovery:
+#       enabled: true
+#       max_attempts: 3
+#       deadline_seconds: 7200

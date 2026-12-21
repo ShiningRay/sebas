@@ -23,7 +23,10 @@ module Sebas
       @mutex = Mutex.new
       @running = Atomic(Bool).new(false)
 
-      def initialize(@engine : Engine, @bus : ::Sebas::Platform::Bus::Bus)
+      # 恢复派发器（M10-WP3 #831）：cron 循环每轮消费 dispatch_due（与 wake
+      # 展开同节拍）；nil（缺省）= 不接自动恢复，既有调用方行为不变。
+      def initialize(@engine : Engine, @bus : ::Sebas::Platform::Bus::Bus,
+                     @recovery : RecoveryDispatcher? = nil)
       end
 
       # 触发面全量重载（M9.2-WP2 #709 热重载）：webhook 名集合先清空再按当前
@@ -112,16 +115,39 @@ module Sebas
         false
       end
 
-      # bus 消费循环（主循环挂入 gateway）
+      # cron 扫描循环启动（#952：此前全仓无调用点，cron/恢复扫描从不运行）。
+      # bus 事件（event/account 触发）不经本循环——总线是单 Channel 竞争消费，
+      # TriggerManager 自建消费者会与宿主（gateway consume_bus）互抢事件，
+      # 由宿主消费循环内联调 dispatch_event（§7.1 inbox-triage 形态：event
+      # workflow 与聊天路由并存观察同一事件流）。
       def start : Nil
         return if @running.swap(true)
         load_from_registry
         spawn(name: "sebas-triggers-cron") { cron_loop }
-        spawn(name: "sebas-triggers-bus") { bus_loop }
       end
 
       def stop : Nil
         @running.set(false)
+      end
+
+      # 事件触发派发（宿主总线消费循环内联调用，#952）：InboundMessage 匹配
+      # event 触发（通配尾段），AccountEvent 匹配 account 触发。幂等由
+      # engine.start 的 intent 提交级去重兜底（同事件重投不重跑）。
+      def dispatch_event(event : ::Sebas::Platform::Bus::Event) : Nil
+        case event
+        when ::Sebas::Platform::Bus::InboundMessage
+          @engine.workflows.each_value do |workflow|
+            next unless workflow.trigger.type == "event"
+            next unless match_event(workflow.trigger.source, event.channel_type, "message.received")
+            @engine.start(workflow, event.event_id, ctx_session: @engine.ctx_session_for(workflow))
+          end
+        when ::Sebas::Platform::Bus::AccountEvent
+          @engine.workflows.each_value do |workflow|
+            next unless workflow.trigger.type == "account"
+            next unless workflow.trigger.source == event.kind || workflow.trigger.source == "*"
+            @engine.start(workflow, event.event_id, ctx_session: @engine.ctx_session_for(workflow))
+          end
+        end
       end
 
       # cron 循环（M5.1-WP3 持久化）：窗口展开（幂等，重叠窗由 slot 唯一约束
@@ -147,6 +173,9 @@ module Sebas
               # occurrence 收口 done——崩溃在收口前由租约过期回收重投（#348 review）
               @engine.store.transition_occurrence!(occurrence.id, "claimed", "done")
             end
+            # 恢复到期扫描（M10-WP3 #831）：同一循环节拍消费 dispatch_due——
+            # 单轮异常由下方 rescue 兜住，不影响 wake 展开（CodeRabbit 同口径）
+            @recovery.try(&.dispatch_due)
           rescue ex : Cron::CronError
             # 单轮展开失败不终止扫描循环（下轮重试；表达式无效在登记期已拦）
             Log.error(exception: ex) { "scheduler pass failed: #{ex.message}" }
@@ -162,27 +191,6 @@ module Sebas
       rescue
         # 非 inst 形 slot（缺口实例不进唤醒链；防御性兜底取当前毫秒保 event_id 可用）
         ::Time.utc.to_unix_ms
-      end
-
-      private def bus_loop : Nil
-        while @running.get
-          event = @bus.receive?
-          break if event.nil?
-          case event
-          when ::Sebas::Platform::Bus::InboundMessage
-            @engine.workflows.each_value do |workflow|
-              next unless workflow.trigger.type == "event"
-              next unless match_event(workflow.trigger.source, event.channel_type, "message.received")
-              @engine.start(workflow, event.event_id, ctx_session: @engine.ctx_session_for(workflow))
-            end
-          when ::Sebas::Platform::Bus::AccountEvent
-            @engine.workflows.each_value do |workflow|
-              next unless workflow.trigger.type == "account"
-              next unless workflow.trigger.source == event.kind || workflow.trigger.source == "*"
-              @engine.start(workflow, event.event_id, ctx_session: @engine.ctx_session_for(workflow))
-            end
-          end
-        end
       end
     end
   end

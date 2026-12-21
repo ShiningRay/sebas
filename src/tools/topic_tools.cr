@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "./registry"
+require "../agents/transcript_messages"
 require "../platform/store/store"
 
 # 话题段取回工具（M4x-TopicSeg-WP4 #542，契约 topic-segment-compaction.md §6）。
@@ -31,11 +32,11 @@ module Sebas
 
       def run(args : JSON::Any, ctx : ToolContext) : ToolResult
         key = args["session_key"]?.try(&.as_s?) || ctx.session_key
-        return ToolResult.error("session.topics 仅可读取当前会话") unless key == ctx.session_key
+        return ToolResult.fail("session.topics 仅可读取当前会话", "scope_denied", ErrorCategory::Permanent) unless key == ctx.session_key
         limit = DEFAULT_LIMIT
         if raw = args["limit"]?
           value = raw.as_i?
-          return ToolResult.error("session.topics limit 必须为正整数") unless value && value.positive?
+          return ToolResult.fail("session.topics limit 必须为正整数", "invalid_args", ErrorCategory::Permanent) unless value && value.positive?
           limit = value
         end
 
@@ -61,15 +62,15 @@ module Sebas
 
       def run(args : JSON::Any, ctx : ToolContext) : ToolResult
         key = args["session_key"]?.try(&.as_s?) || ctx.session_key
-        return ToolResult.error("session.topic_read 仅可读取当前会话") unless key == ctx.session_key
+        return ToolResult.fail("session.topic_read 仅可读取当前会话", "scope_denied", ErrorCategory::Permanent) unless key == ctx.session_key
         seq = args["seq"]?.try(&.as_i?)
-        return ToolResult.error("session.topic_read 需要 seq（段标识，见 session.topics）") if seq.nil?
-        return ToolResult.error("session.topic_read seq 非法：#{seq}") unless seq.positive?
+        return ToolResult.fail("session.topic_read 需要 seq（段标识，见 session.topics）", "invalid_args", ErrorCategory::Permanent) if seq.nil?
+        return ToolResult.fail("session.topic_read seq 非法：#{seq}", "invalid_args", ErrorCategory::Permanent) unless seq.positive?
         max_entries = parse_max_entries(args)
-        return ToolResult.error("session.topic_read max_entries 必须为正整数") if max_entries.nil?
+        return ToolResult.fail("session.topic_read max_entries 必须为正整数", "invalid_args", ErrorCategory::Permanent) if max_entries.nil?
 
         segment = ctx.store.topic_segment(key, seq.to_i32)
-        return ToolResult.error("会话无此话题段：seq=#{seq}") if segment.nil?
+        return ToolResult.fail("会话无此话题段：seq=#{seq}", "topic_not_found", ErrorCategory::Permanent) if segment.nil?
         page_result(ctx.store, key, segment, args, max_entries)
       end
 
@@ -99,7 +100,7 @@ module Sebas
         header = header_for(segment, total, page)
         return ToolResult.success("#{header}（空段）") if page.empty? && total.zero?
         return ToolResult.success("#{header}（游标之后无更多原文）") if page.empty?
-        body = page.map { |row| "[#{row.created_at}] #{row.role}: #{row.content}" }.join("\n")
+        body = page.map { |row| "#{::Sebas::Agents::TranscriptMessages.label(row)}: #{row.content}" }.join("\n")
         ToolResult.success("#{header}\n#{body}")
       end
 

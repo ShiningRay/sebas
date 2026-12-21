@@ -14,8 +14,10 @@
 | **M5 · 承诺与提醒闭环 + Lesson 流程（v0.3.0）** | M5.0 语义与契约（语义文档、时间语义+DDL+迁移契约、`~/.sebas` 路径）→ M5.1 持久唤醒底座（schema 版本化迁移器、commitments/checkpoints/reminders/deliveries 四表仓储、WakeSchedule/Occurrence 持久调度、Run 恢复）→ M5.2 评估与投递（Checkpoint 评估器静默策略、admission 接线、Delivery 状态机、Today 视图）→ M5.3 捕获/管理面/cron 归位 → M5.4 门禁与 v0.3.0 发版 → M5.5 Lesson 经验档案与规则固化（标签/模板、落点与索引、判例、端到端演练）；契约见 [time-semantics-storage.md](../proposals/time-semantics-storage.md)；期条目与周块详表见 [plan/schedule/m5-m7.md](../plan/schedule/m5-m7.md) 与 [plan/wbs/m5-commitments.md](../plan/wbs/m5-commitments.md) | M5.0 期门禁（文档部分）= 文档评审通过，**不因 spec 未绿判本期 No-Go**（代码质量门禁 format/lint 照常在 CI 执行；调度四条对期门禁的取舍待计划负责人裁决，见 [time-semantics-storage.md §8.2](../proposals/time-semantics-storage.md)）；M5.1 开工闸 = `spec/platform/time_semantics_spec.cr` 全绿且 M5.0-WP2 完工；DST 三边界用例（缺口拒绝返回 needs_user_choice、歧义取 UTC 较早者并标注、全天跨时区不漂移）；不变式 1 由 DB 触发器强制（scheduled/sent/seen 且无替代者至多一条）；停机 3 天 pending 不丢且补跑可指认；两进程并发 claim 同一 Occurrence 仅一胜；`outcome_unknown` 不自动重放副作用；路径契约三平台测试隔离真实主目录；Lesson 不入选卡且规则落现有落点 |
 | **M6 · 日历镜像、对话式 TUI 与运行基线（v0.4.0）** | 子期 M6.0–M6.9 依次落地，M6.4-WP1 发版（tag 排 M6-W18）；范围见下方「M6 展开」 | 只读镜像、增量同步、评估触发、TUI 全链路、性能实测、分身归档、测试分层基线、e2e 执行面；逐条见「M6 展开」 |
 | **M7 · 受控投影、TUI Agent、Skill 沉淀、运行指标与网页工具（v0.5.0）** | M7.0 投影契约 → M7.1 写路径/撤销/审计 → M7.2 门禁与发版；并行纳入 M7.3 TUI Agent 三 Tab（#417）、M7.4 Skill 沉淀闭环（#441）、M7.5 TUI 实时运行指标（#449）与 M7.6 本地优先网页搜索与正文抓取（#458）、M7.8 TUI 渲染底座重构（#579）；期条目详表见 plan/ | 投影仅写独立 Sebas 日历/清单；撤销覆盖整批且可审计；无权限或结果不确定 fail-closed；三 Tab 与 New Agent 向导验收；skill 全链与审批/恢复验收；指标按 attempt 归属且缺失值不显示 0；网页工具默认关闭、SSRF/重定向拒绝与精确 allowlist 例外验收 |
-| **M8 · 渠道补齐与 MCP 协议支持（v0.6.0）** | 既有渠道补到生产可跑 + email 健壮性：企微自建回调接线、企微 AIBot 长连接（§5.5）、飞书 WS 长连接（§5.6）、Slack Socket Mode；**email IMAP IDLE 健壮性**（IDLE deadline + 收尾期限 + 假活判定 + 兜底轮询 + 指数退避，M8.1-WP6）与 **email 配置域**（`smtp.host` + `receive: gmail-api` fail-closed，M8.1-WP7）；四渠道纳入管理面与热更新；**M8.3 MCP Client/Server 双向接入**（stdio + Streamable HTTP、tools/resources/prompts、OAuth 2.1）；**M8.4 本地命令执行**（argv + shell 双模、`allowed_commands` 与 token 级 hardline 双闸、L3 审批、进程树治理，默认关闭）；**M8.6 对话层斜杠命令集**（`CommandRegistry` 服务端唯一入口、未知命令显式回执、`elevated_allow_from` fail-closed 审批、`/new` 封段）；**M8.7 渠道扫码建 Bot**（飞书设备授权 + 企微智能机器人扫码，onboarding 内核、`bot_id` 字段与 `corpid` 读回退、setup 与 `accounts create --qr` 双入口）；**M8.8 账号写命令族**（accounts.* 七命令、`credential_refs` vault、source-only 轮换与 Q1 双键修复） | 同渠道 N 账号互不串扰（WeCom / Lark / Slack 各两账号）；长连接跑通且不新增公网 IP 依赖；出站真实可发；运行中增删改账号不重启生效；**email IDLE 全程（含 DONE 收尾）≤29 分钟、收尾期限到点断连、兜底轮询 ≤5 分钟、退避 5s→60s 封顶；`receive: gmail-api` 不再静默降级**；MCP 双向互通、权限/审批/进程树/热更新/三平台验收通过；命令执行默认关闭、白名单与 hardline 双闸、超时杀树与 64 KiB 截断验证通过；对话层命令四类 e2e（TUI `/stop` 时序、email 引用不误触发、未授权审批拒绝、未知命令回执）通过；M8.7 两平台各一次真实扫码跑通、五条失败路径无残留、默认访问仅扫码者本人（未跑通不得宣称扫码接入可用）；M8.8 七命令双传输同形、同名跨渠道双键隔离、失败回滚、凭据不回显且 status 无副作用；标准四条 + docs-check 全绿。**降级例外**：AIBot 或飞书 WS 若经 Maintainer 书面裁决降级为回调/webhook 形态，**不阻塞 v0.6.0 发版**，但须在 gate 文档记「长连接未实现」并在 release notes 注明该渠道形态（详见 [m8-channels.md](../plan/wbs/m8-channels.md) 期级验收的降级例外节） |
-| **M10 · 无人值守任务自动恢复（v0.8.0）** | 七包：结构化工具错误 → 恢复裁决/持久状态/只读投影 → 安全动作自动恢复 → 等待用户与通知处置 → 幂等写与结果对账 → 受控重计划与跨层期限 → 故障注入和 M-gate；复用 tasks.parent_id、occurrences、memo、lease、replay scope 与 Delivery，详见 [m10-unattended-recovery.md](../plan/wbs/m10-unattended-recovery.md) | 安全 transient 可跨重启自动恢复；原 Run/memo/账本和幂等键稳定；并发恢复不双执行；未知效应不盲重放、不跳过未生效动作；预算耗尽进入 needs_attention；审批默认 deny 不变；Proposal 九项主线、标准四条、三平台 CI、docs-check 与 verify 全过，证据归 `m10-gate.md` |
+| **M8 · 渠道补齐与 MCP 协议支持（v0.6.0）** | 既有渠道补到生产可跑 + email 健壮性：企微自建回调接线、企微 AIBot 长连接（§5.5）、飞书 WS 长连接（§5.6）、Slack Socket Mode；**email IMAP IDLE 健壮性**（IDLE deadline + 收尾期限 + 假活判定 + 兜底轮询 + 指数退避，M8.1-WP6）与 **email 配置域**（`smtp.host` + `receive: gmail-api` fail-closed，M8.1-WP7）；四渠道纳入管理面与热更新；**M8.3 MCP Client/Server 双向接入**（stdio + Streamable HTTP、tools/resources/prompts、OAuth 2.1）；**M8.4 本地命令执行**（argv + shell 双模、`allowed_commands` 与 token 级 hardline 双闸、L3 审批、进程树治理，默认关闭）；**M8.6 对话层斜杠命令集**（`CommandRegistry` 服务端唯一入口、未知命令显式回执、`elevated_allow_from` fail-closed 审批、`/new` 封段）；**M8.7 渠道扫码建 Bot**（飞书设备授权 + 企微智能机器人扫码，onboarding 内核、`bot_id` 字段与 `corpid` 读回退、setup 与 `accounts create --qr` 双入口；实现已随 #820–#823 交付，期验收证据见 [m8-gate-m87.md](../review/m8-gate-m87.md)）；**M8.8 账号写命令族**（accounts.* 七命令、`credential_refs` vault、source-only 轮换与 Q1 双键修复；实现已随 #846–#849 交付，验收证据见 [m8-gate-m88.md](../review/m8-gate-m88.md)） | 同渠道 N 账号互不串扰（WeCom / Lark / Slack 各两账号）；长连接跑通且不新增公网 IP 依赖；出站真实可发；运行中增删改账号不重启生效；**email IDLE 全程（含 DONE 收尾）≤29 分钟、收尾期限到点断连、兜底轮询 ≤5 分钟、退避 5s→60s 封顶；`receive: gmail-api` 不再静默降级**；MCP 双向互通、权限/审批/进程树/热更新/三平台验收通过；命令执行默认关闭、白名单与 hardline 双闸、超时杀树与 64 KiB 截断验证通过；对话层命令四类 e2e（TUI `/stop` 时序、email 引用不误触发、未授权审批拒绝、未知命令回执）通过；M8.7 两平台各一次真实扫码跑通、五条失败路径无残留、默认访问仅扫码者本人（未跑通不得宣称扫码接入可用）；M8.8 七命令双传输同形、同名跨渠道双键隔离、失败回滚、凭据不回显且 status 无副作用；标准四条 + docs-check 全绿。**降级例外**：AIBot 或飞书 WS 若经 Maintainer 书面裁决降级为回调/webhook 形态，**不阻塞 v0.6.0 发版**，但须在 gate 文档记「长连接未实现」并在 release notes 注明该渠道形态（详见 [m8-channels.md](../plan/wbs/m8-channels.md) 期级验收的降级例外节） |
+| **M9 · 本机 Web Agent 管理台与展示元数据（随 v0.6.0 交付）** | 本机单用户 Web Agent 管理台（#650）含 Agent 展示元数据 avatar（#659）：共享命令服务与 `/api/v1/` 接线 → 同源静态资产与安全骨架 → avatar → 只读视图 → 对话提交与状态找回 → 写操作与审批决策 → 三平台打包与浏览器端到端（M9.1 七包，设计卡 M9.0-WP1 #675）；**M9.2 编排写命令**（`workflows.list/create/update/delete/enable` 与 `runs.cancel/replay`、`runs.list` 状态过滤，#693）；**M9.3 能力面管理视图**（只读切片：`Tools::Face.build` 单点装配、`tools.list` 报 turn 期真值与四类排除原因、管理面 `skills.list/view`，#697）；**M9.4 Provider 管理面**（`providers.*` 六命令，rotate-key 只写 vault，#695）；**M9.5 Models 管理面**（`models.list/refresh` 与 agents 写路径软警告，#696）；**M9.6 工作流执行 Agent**（`workflows/*.yaml` 可选 `agent`，cron / webhook / event / account 四触发路径按它派生执行上下文，#689）；**M9.7 插件管理面**（九个 `plugins.*` 命令、capability 服务端差集确认闸门、uninstall 引用与 purge，#694）。合计 34 包，子期 WBS 见 [m9-web-console.md](../plan/wbs/m9-web-console.md) 等。**发版**：七个子期成果已随 v0.6.0 发布，不另发 v0.7.0（2026-12-19 裁决） | 三平台 release 产物可启动并渲染面板，浏览器端到端五探针在无网络环境跑通，产物体积与启动开销有实测数字；Web 与 IPC/HTTP 共用业务语义，不绕过 gateway 直连 SQLite，不复制 admission、审批或配置写路径；workflow 以 `data_dir/workflows/*.yaml` 为唯一事实源，写命令产出与手写 YAML 同形，删除/禁用/改型运行期热生效；`tools.list` 生效面不扩权（`tools.allow.update` 不在本期）；`models.list` 失败显式返回 `unsupported` / `unauthorized` / `unreachable`；不写 `agent` 时行为与此前完全一致，未知 agent 拒绝装载（fail-closed），归属会话由单点派生、hook 键五段、工具面按 `tools.allow` 裁剪不扩权；首装 `enable` 不无条件登记全量 capability，disable 只回执引用不阻断，fail-closed 只在 uninstall；标准四条 + docs-check 全绿。**已知缺口**：M9.2 写命令落地后八处回执与装载不一致（F1–F8）归 M10.4 修复，不回溯改判 M9 |
+| **M10 · 无人值守任务自动恢复（v0.8.0）** | 七包：结构化工具错误 → 恢复裁决/持久状态/只读投影 → 安全动作自动恢复 → 等待用户与通知处置 → 幂等写与结果对账 → 受控重计划与跨层期限 → 故障注入和 M-gate；复用 tasks.parent_id、occurrences、memo、lease、replay scope 与 Delivery，详见 [m10-unattended-recovery.md](../plan/wbs/m10-unattended-recovery.md)；**M10.2 微信、QQ 与 Telegram 渠道接入**（子期九包：onboarding verify 与运行时共享前置 → 微信配置与 iLink 扫码 → 微信长轮询运行时 → QQ WebSocket 运行时 → Telegram 凭据模型与 Managed Bots → 入口与文档 → 独立验收，详见 [m10-channel-onboarding.md](../plan/wbs/m10-channel-onboarding.md)）；**M10.3 钉钉渠道**（六包：扫码 Provider 与配置模型 → Stream 长连接运行时 → `sessionWebhook` 出站 → owner 配对码 → 入口与文档 → 独立验收，详见 [m10-dingtalk.md](../plan/wbs/m10-dingtalk.md)）；**M10.4 workflow 写命令闭环**（六包：单文件判定同源 → 写前查重与写后对账 → 删除前置与按 id 定位 → `workflows.list` 四段语义 → 契约回写 → 独立验收，详见 [m10-workflow-write-consistency.md](../plan/wbs/m10-workflow-write-consistency.md)）；**M10.5 Agent 模板与角色卡同层语义**（五包：免模板建档收口 → 模板库根与治理字段 → 覆盖集与审计载荷 → 术语与文档统一 → 独立验收，详见 [m10-agent-template-semantics.md](../plan/wbs/m10-agent-template-semantics.md)）；**M10.6 控制台 /fork 斜杠指令**（四包：受理骨架 → 准入、会话态闸与异步派发 → 契约与文档回写 → 独立验收，详见 [m10-console-fork-command.md](../plan/wbs/m10-console-fork-command.md)）。**主线七包 #829–#835 已于 2026-12-20 全部合并（末包 #835 故障矩阵/m10-gate）**，子期 M10.2–M10.6 按各自验收推进；**发版**：v0.8.0 按「M10 全部 issue completed」冻结口径待 Maintainer 人工执行，未实测项见 `m10-gate.md` 未验证节 | 安全 transient 可跨重启自动恢复；原 Run/memo/账本和幂等键稳定；并发恢复不双执行；未知效应不盲重放、不跳过未生效动作；预算耗尽进入 needs_attention；审批默认 deny 不变；Proposal 九项主线、标准四条、三平台 CI、docs-check 与 verify 全过，证据归 `m10-gate.md`；M10.2 另须微信真实扫码绑定与文本往返、QQ C2C 与群聊 @ 往返、Telegram 从 manager 引导到扫码创建各有一次真机证据，多账号不串号、无 Binding 不落 front desk、三类落库窗口故障注入可恢复，`UNLICENSED` connector 不进发布物；M10.3 另须真实扫码创建一次、单聊与群聊 @ 各一次往返、配对前不放行任何人、消息落库后才回 ACK；M10.4 另须 F1–F8 验收口径逐项有证据，任一「回执 2xx 但目标未处于声称状态」不得复现；M10.5 另须 E1–E8 验收口径逐项有证据——`templates.list` 不列实例、克隆产物无 `template.yml`、快照不漂移、同名拒绝、`api_key` 拒收；M10.6 另须白名单外身份派发不了 fork、`/fork` 不产生 pending 审批、受理不同步等待 fork 终态、join.report 只落当前会话，E1–E10 逐项有证据 |
+| **M11 · 全渠道外部对话会话模型与 Agent 会话视图、AMF 与批量导入、Agent 记忆分层、workflow 运行回执通道、transcript 全文检索、接近上下文上限的动态压缩与无人值守 run 终态封口（v0.9.0）** | 四十一包——#923 七包：统一 ConversationTarget 与全渠道入站规范化（Lark 群聊按 `chat_id` 建会话）→ 群绑定独占与出站回复 → 管理面来源投影（`sessions.list` `source` / `last_message`、`sessions.read` `sender`）→ 名称元数据缓存 → 零构建面板分组只读视图 → 契约与文档回写 → 独立验收；详见 [m11-external-conversations.md](../plan/wbs/m11-external-conversations.md)；契约 [external-conversation-session-model.md](../proposals/external-conversation-session-model.md)；**M11.2 AMF 与批量导入**六包（#161）：AMF 规范与解析器 → `agents.d/` 装载、覆盖与热更新 → 原子导入通路 → 模板格式折回 AMF → 契约与文档回写 → 独立验收，详见 [m11-agent-manifest-import.md](../plan/wbs/m11-agent-manifest-import.md)，契约 [agent-manifest-format.md](../proposals/agent-manifest-format.md)；**M11.3 Agent 记忆分层**七包（#949）；**M11.4 workflow 运行回执通道**五包（#948）：`report` 块解析与装载期校验 → Engine 终态回执 → 恢复收口回执 → 契约与文档回写 → 独立验收，详见 [m11-workflow-report-channel.md](../plan/wbs/m11-workflow-report-channel.md)，契约 [workflow-report-channel.md](../proposals/workflow-report-channel.md)；**M11.5 transcript 全文检索**六包（#950）：检索原语 → 索引器 → 模型侧 `session.search` → 管理面 `sessions.search` → 契约与文档回写 → 独立验收，详见 [m11-transcript-full-text-search.md](../plan/wbs/m11-transcript-full-text-search.md)，契约 [transcript-full-text-search.md](../proposals/transcript-full-text-search.md)；**M11.6 compaction 触发补全**五包（#951）：配置链与估算口径 → turn 边界触发与封口 → usage 校准 → 契约与文档回写 → 独立验收，详见 [m11-compaction-token-trigger.md](../plan/wbs/m11-compaction-token-trigger.md)，契约 [compaction-token-trigger.md](../proposals/compaction-token-trigger.md)；**M11.7 run 终态封口**五包（#985）：关闭开关与适用判定 → run 起始登记与 agent 口径 → run 终态封口 → 契约与文档回写 → 独立验收，详见 [m11-compaction-run-terminal-seal.md](../plan/wbs/m11-compaction-run-terminal-seal.md)，契约 [compaction-run-terminal-seal.md](../proposals/compaction-run-terminal-seal.md) | 同一外部对话的多个发送者共用一个 Session、不同对话相互隔离；群聊回复发回来源对话；同一 Agent 不得同时服务群与私聊（装载期 fail-loud）；来源字段缺失显式 `null` / `unknown`；外部渠道会话在 Web 只读；E1–E17 逐项有证据，真机未跑通不得宣称 Lark 群聊可用或平台名称可取；M11.2 另须导入批次原子（任一失败零落盘）、`api_key` 不进配置与账本、主配置覆盖 `agents.d/` 不静默遮蔽、`agents.update` 写回真相文件，E1–E15 逐项有证据；M11.4 另须有活动恢复记录时不发回执、同一事件同一状态不双发、投递失败不改 run 终态，E1–E13 逐项有证据；M11.5 另须模型侧只命中当前会话、`memory.search` 命中不到会话行、回填不阻塞启动与 turn 写入，E1–E16 逐项有证据；M11.6 另须触发消息不被封进摘要、封口失败不阻塞 turn、usage 出口未装配时请求路径不变，E1–E15 逐项有证据；M11.7 另须对话会话不被封口、封口失败不改变 run 终态与回执、无写入的 run 不留空段、关闭开关后不登记不封口，E1–E18 逐项有证据；标准四条、三平台 CI、docs-check 与 verify 全过，证据归 `m11-gate.md` |
 
 **M6 展开**（2026-12-02；表格行只留主干，范围与验收细节移此）：
 
@@ -63,6 +65,69 @@
 > **2026-12-15 M10 入排**：#827 accepted-design，M10 · v0.8.0 新建七包 #829–#835 /
 > 16–24 pd（期父卡 #828），复用既有恢复基座；不改变 active 主线，#252/#824 独立。
 > 契约 [unattended-recovery.md](../proposals/unattended-recovery.md)。
+>
+> **2026-12-19 M10.2 入排**：#871 accepted-design（§12 十二项全取研判建议项），M10 追加子期 M10.2 九包 #875–#883 /
+> 25–38.5 pd（期子卡 #874）；M10 扩为 16 包 / 41–62.5 pd，现有七包与 M10 标题不动，v0.8.0 仍以 M10 清零为准发版。
+> 契约 [weixin-qqbot-telegram-channel-onboarding.md](../proposals/weixin-qqbot-telegram-channel-onboarding.md)。
+>
+> **2026-12-19 M10.3 入排**：#873 accepted-design（Q1–Q10 取提案所列建议项，其中 Q1、Q3、Q9 未经 Maintainer
+> 逐项指定），M10 追加子期 M10.3 六包 #887–#892 / 13–21 pd（期子卡 #886；WP1 / WP2 / WP3 以 M10.2 的
+> #875 / #876 / #878 为原生前置）；M10 扩为 22 包 / 54–83.5 pd，现有卡名与 M10 标题不动，v0.8.0 仍以 M10 清零为准发版。
+> 契约 [dingtalk-channel-onboarding.md](../proposals/dingtalk-channel-onboarding.md)。
+>
+> **2026-12-19 M10.4 入排**：#899 accepted-design（Q1–Q6 取提案所列建议项，六项未经 Maintainer 逐项指定），
+> M10 追加子期 M10.4 六包 #904–#909 / 3.5–5 pd（期子卡 #903），修 M9.2 写命令落地后的八处回执与装载不一致；
+> M10 扩为 28 包 / 57.5–88.5 pd，现有卡名与 M10 标题不动，v0.8.0 仍以 M10 清零为准发版。
+> 契约 [workflow-write-consistency.md](../proposals/workflow-write-consistency.md)。
+>
+> **2026-12-19 M10.5 入排**：#162 accepted-design（Q1=B 模型 B 为 Maintainer 指定；Q2–Q9 取提案建议项，
+> 八项未经逐项指定），M10 追加子期 M10.5 五包 #916–#920 / 4–6 pd（期子卡 #915），落模板库独立根与治理字段、
+> 实例化统一 `agents.create` 与 SKILL.md `role:` 标签术语改称「fork 角色技能」；
+> M10 扩为 33 包 / 61.5–94.5 pd，现有卡名与 M10 标题不动，v0.8.0 仍以 M10 清零为准发版。
+> 契约 [agent-template-semantics.md](../proposals/agent-template-semantics.md)。
+>
+> **2026-12-20 M10.6 入排**：#946 accepted-design（Q1–Q6 取研判评论勾选项，Q2 与 Q3 未取研判推荐项），
+> M10 追加子期 M10.6 四包 #987–#990 / 4–6 pd（期子卡 #986），落 `/fork` 注册与参数解析、fork_id 前移、
+> 白名单准入、会话态闸与异步派发；直发豁免审批，chat-slash-commands.md 的「明确不做 /fork」一条随之修订；
+> M10 扩为 37 包 / 65.5–100.5 pd，现有卡名与 M10 标题不动，v0.8.0 仍以 M10 清零为准发版。
+> 契约 [console-fork-command.md](../proposals/console-fork-command.md)。
+>
+> **2026-12-19 M9 收尾调整**（Maintainer 裁决）：M9 七个子期 34 包已全部交付，成果已随 v0.6.0 发布
+> （CHANGELOG `[0.6.0]` 收 M9.1–M9.7 共 29 条；M8 执行面收尾晚于 M9 交付，minor 转正时一并带走），
+> **不另发 v0.7.0**，该版本号不使用；M10 标题与 v0.8.0 发版口径不动。M9.2 写命令落地后的八处缺口
+> F1–F8 已排 M10.4（#903，六包 #904–#909），登记 [15-risks.md](15-risks.md) §15.1 第 23 条。
+> 期级门禁证据见 [m9-gate.md](../review/m9-gate.md)。
+>
+> **2026-12-19 M11 入排**：#923 accepted-design（Q1–Q5 取研判建议项，五项未经 Maintainer 逐项指定），
+> 新建 M11 · v0.9.0 七包 #927–#933 / 9.5–16 pd（期子卡 #926），落外部对话目标隔离、群绑定独占、
+> 来源投影与面板展示；不改变 active 主线，v0.9.0 以 M11 清零为准发版。
+> 契约 [external-conversation-session-model.md](../proposals/external-conversation-session-model.md)。
+>
+> **2026-12-19 M11.2 入排**：#161 accepted-design（第 2 项 ii 为 Maintainer 指定；第 1、4 项未经逐项指定取研判建议项；
+> 第 7 项因事实变化修正），M11 追加子期 M11.2 六包 #936–#941 / 9.5–16 pd（期子卡 #935），落 AMF 规范、
+> `agents.d/` 装载与主配置节点级覆盖、原子导入与模板格式折回；M11 扩为 13 包 / 19–32 pd，现有七包与 Milestone 标题不动，
+> v0.9.0 仍以 M11 清零为准发版。契约 [agent-manifest-format.md](../proposals/agent-manifest-format.md)。
+>
+> **2026-12-20 M11.3 入排**：#949 accepted-design（Q1–Q6 取研判评论勾选项，勾选由 Maintainer 亲手修改；Q3 勾选 A + C 按 C 落地），
+> M11 追加子期 M11.3 七包 #956–#962 / 11–18 pd（期子卡 #955），落五层记忆文件原语、启动注入、HISTORY 追加与
+> 每日笔记索引、巩固 fiber 与管理面 `memory.*` 命令；M11 扩为 20 包 / 30–50 pd，现有十三包与 Milestone 标题不动，
+> v0.9.0 仍以 M11 清零为准发版。契约 [agent-memory-layers.md](../proposals/agent-memory-layers.md)。
+> **2026-12-20 M11.4 入排**：#948 accepted-design（研判 Q1–Q5 取建议项，五项未经 Maintainer 逐项指定），
+> M11 追加子期 M11.4 五包 #964–#968 / 4–6 pd（期子卡 #963），落 `report` 块解析与装载期校验、Engine 终态回执、
+> 恢复收口回执与文档回写；与同日先行入排的 M11.3（#949）七包合计，M11 扩为 25 包 / 34–56 pd，现有卡与 Milestone 标题不动，
+> v0.9.0 仍以 M11 清零为准发版。契约 [workflow-report-channel.md](../proposals/workflow-report-channel.md)。
+> **2026-12-20 M11.5 入排**：#950 accepted-design（Q1–Q4 取研判评论勾选项，四个勾选不是研判首发态），
+> M11 追加子期 M11.5 六包 #971–#976 / 9.5–15 pd（期子卡 #970），落检索原语、索引器、模型侧 `session.search`、
+> 管理面 `sessions.search` 与文档回写；M11 扩为 31 包 / 43.5–71 pd，现有卡与 Milestone 标题不动，
+> v0.9.0 仍以 M11 清零为准发版。契约 [transcript-full-text-search.md](../proposals/transcript-full-text-search.md)。
+> **2026-12-20 M11.6 入排**：#951 accepted-design（Q1–Q4 取研判评论勾选项，勾选不是研判首发态），
+> M11 追加子期 M11.6 五包 #980–#984 / 7–11.5 pd（期子卡 #979），落配置链与估算口径、turn 边界触发与封口、
+> usage 校准与文档回写；M11 扩为 36 包 / 50.5–82.5 pd，现有卡与 Milestone 标题不动，
+> v0.9.0 仍以 M11 清零为准发版。契约 [compaction-token-trigger.md](../proposals/compaction-token-trigger.md)。
+> **2026-12-20 M11.7 入排**：#985 accepted-design（Q1–Q4 取研判评论勾选项，勾选不是研判首发态），
+> M11 追加子期 M11.7 五包 #993–#997 / 3.5–6.5 pd（期子卡 #992），落关闭开关与适用判定、run 起始登记与 agent 口径、
+> run 终态封口与文档回写；M11 扩为 41 包 / 54–89 pd，现有卡与 Milestone 标题不动，
+> v0.9.0 仍以 M11 清零为准发版。契约 [compaction-run-terminal-seal.md](../proposals/compaction-run-terminal-seal.md)。
 
 排期依据：热更新排 **M1**——「加账号」本身就是热更新组件矩阵的一行（账号增删=监督体 fiber 启停，§11.3），M1 核心验收要求账号数组「加了就生效」，四正交件必须同期落地（Hermes 无热重载的教训是「账号体系与重载割裂则用户必烦」）。插件层排 **M3**——可选模块后置：M0-M2 的扩展需求由 SKILL.md（A7）承接（§12.1 分工），主链路先稳。fork/join 排 **M4**——依赖 §8 协作层既有件（subagent 键先例、信号量、busy-interrupt 取消通道）与调度输入接口冻结（M4.1 开工条件 = 调度 WP1/WP2 已合或 admission/envelope 接口冻结，Q5 裁断）；语义定稿已随 M4.0 完成（[fork-join-semantics.md](../proposals/fork-join-semantics.md) 九问裁断 Q1–Q9）。
 

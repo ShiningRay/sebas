@@ -9,16 +9,16 @@
 | design.md 章节 | 实现承载 WP |
 |---|---|
 | §1 执行摘要 / §2 目标与非目标 | 全局：各 M-gate（非目标=不建，无 WP） |
-| §3 三正交+路由+配置树 | M0-WP2（配置骨架）→ M1-WP1（数组化+路由）→ M5.0-WP3（#274 应用根目录与配置内相对路径） |
+| §3 三正交+路由+配置树 | M0-WP2（配置骨架）→ M1-WP1（数组化+路由）→ M5.0-WP3（#274 应用根目录与配置内相对路径）→ M11-WP2（路由对话形态维度与群绑定独占）→ M11.2-WP2（`agents.d/` 装载与主配置覆盖） |
 | §4 分层架构+Crystal 要点 | M0-WP5（总线/worker）→ M0-WP3（持久层）→ 各渠道/管理面 WP 分层落位 |
-| §5 多账号（生命周期/三渠道） | M1-WP1~WP7 |
-| §6 会话与记忆 | M0-WP3（FTS5+JSONL 双写）→ M0-WP6（记忆读写工具）→ M0-WP6b（SKILL.md 加载器，A7） |
-| §7 编排 | M2-WP1~WP6 → M10-WP1–WP7（无人值守恢复与对账） |
-| §8 协作 | M3-WP1~WP3 |
-| §9 管理面 | M0-WP7（NDJSON）→ M1-WP9（HTTP）→ M1-WP8（reload 命令）→ M2-WP6（runs API）→ M3-WP6（插件生命周期 API）→ M10-WP2/WP4（恢复投影与处置） |
-| §10 安全模型 | M0-WP6（registry risk/replay）→ M1-WP7（keyring）→ M2-WP4（审批）→ M3-WP5（沙箱）→ M10-WP3–WP7（恢复防重、对账与负例） |
-| §11 配置热更新 | M1-WP8（+EX-W1-03 前置冒烟）→ M5.0-WP3（启动根目录与数据路径固定，变更须重启） |
-| §12 插件脚本层 | M3-WP4（子进程/DSL/精确 action+hook 派发）→ M3-WP5（21 hook 注入与沙箱）→ M3-WP6（包与生命周期） |
+| §5 多账号（生命周期/三渠道） | M1-WP1~WP7 → M10.2-WP3–WP5/WP7（微信、QQ 新渠道与 Telegram Managed Bots）→ M10.3-WP1–WP3（钉钉 Stream 渠道）→ M11-WP1（外部对话目标与全渠道入站规范化） |
+| §6 会话与记忆 | M0-WP3（FTS5+JSONL 双写）→ M0-WP6（记忆读写工具）→ M0-WP6b（SKILL.md 加载器，A7）→ M11-WP1/WP3（会话键 peer 即对话目标、来源投影）→ M11.5-WP1–WP6（会话消息自动入 FTS5、会话内检索与管理面全局检索）→ M11.6-WP1–WP5（活跃会话在 turn 边界按 token 阈值封口）→ M11.7-WP1–WP5（无人值守 run 终态即封口：run 起始登记、终态出口挂接与小段无摘要封口） |
+| §7 编排 | M2-WP1~WP6 → M9.2-WP1–WP4（编排写命令）→ M9.6-WP1–WP5（workflow 执行 Agent）→ M10-WP1–WP7（无人值守恢复与对账）→ M10.4-WP1–WP6（workflow 写命令闭环：校验同源、写后对账、文件可管与列表语义）→ M11.4-WP1–WP5（workflow 运行回执通道：`report` 块校验、终态回执与恢复收口单报） |
+| §8 协作 | M3-WP1~WP3 → M10.5-WP1–WP5（Agent 模板与角色卡同层：模板库、实例化契约与治理）→ M10.6-WP1–WP4（`/fork` 斜杠指令：对话层命令直发 fork） |
+| §9 管理面 | M0-WP7（NDJSON）→ M1-WP9（HTTP）→ M1-WP8（reload 命令）→ M2-WP6（runs API）→ M3-WP6（插件生命周期 API）→ M9.1（Web 管理台）→ M9.2–M9.5、M9.7（管理命令，见 D.1.15–D.1.21）→ M10-WP2/WP4（恢复投影与处置）→ M10.2-WP1/WP8（onboarding.verify 与渠道入口）→ M10.3-WP4/WP5（配对码命令与钉钉入口）→ M10.4-WP2–WP4（写前查重与写后对账、删除与定位前置、`workflows.list` 四段语义）→ M11-WP3/WP5（`sessions.list` 结构化来源与面板分组只读视图）→ M11.2-WP3/WP5（`agents.import` 与 `agents.list.origin`）→ M11.5-WP4（`sessions.search` 全局检索） |
+| §10 安全模型 | M0-WP6（registry risk/replay）→ M1-WP7（keyring）→ M2-WP4（审批）→ M3-WP5（沙箱）→ M9.6-WP1/WP4（workflow `agent` 装载校验 fail-closed）→ M10-WP3–WP7（恢复防重、对账与负例）→ M10.2-WP1–WP9（验证码与上下文秘密、端点白名单、默认访问与许可闸）→ M10.3-WP1–WP6（未配对 fail-closed、配对码一次性、`sessionWebhook` 保护）→ M11-WP2/WP4（群绑定独占 fail-loud、名称缓存不进凭据与 LLM） |
+| §11 配置热更新 | M1-WP8（+EX-W1-03 前置冒烟）→ M5.0-WP3（启动根目录与数据路径固定，变更须重启）→ M9.2-WP2（workflow 热重载）→ M9.4-WP2（providers 写管线先验后换）→ M10.2-WP2/WP6（热更新启停与 Telegram 凭据迁移）→ M10.3-WP2（Stream 长连接启停幂等）→ M11.2-WP2（`agents.d/` 目录 watch） |
+| §12 插件脚本层 | M3-WP4（子进程/DSL/精确 action+hook 派发）→ M3-WP5（21 hook 注入与沙箱）→ M3-WP6（包与生命周期）→ M9.7-WP1–WP4（`plugins.*` 九命令与 capability 确认闸门） |
 | §13 目录结构 | 全 WP 的模块归属总表（A 节各包「范围」字段已逐一对齐 §13 目录；**skills/ 归 M0-WP6b、providers/ 归 M0-WP5 实例池骨架——原隐含承载现显式声明**） |
 | §14 路线图 | 本计划 A/B 节本体（验收勾稽） |
 | §15 风险 | E 节前置冒烟+各 WP 风险栏+M-gate 第 5 条 |
@@ -47,139 +47,11 @@
 
 自查：提案 §1–§10 全部有承载；§9 七条首闭环保留第 7 条（「承认无解」的用户体验）由 M5.2-WP1 评估器的「请求审批/保持休眠」分支承接，不另设包。[推演]
 
-### D.1.2 应用根目录提案 §→WP 映射（#274，2026-11-27 accepted-design）
+### D.1.2 起：各提案 §→WP 映射（已拆出）
 
-| [sebas-home.md](../proposals/sebas-home.md) 章节 | 实现承载 WP |
-|---|---|
-| §1 问题与目标 / §2 解析契约 | M5.0-WP3：resolver、CLI 默认路径、显式路径优先级 |
-| §3 实现边界 | M5.0-WP3：Loader/Gateway/插件目录接线与启动资源固定 |
-| §4 兼容与迁移 | M5.0-WP3：受限旧布局回退与警告；不自动搬迁 |
-| §5 测试主目录隔离 | M5.0-WP3 全部 spec；M5.4-WP1 复核三平台证据 |
-| §6 验收与非目标 | M5.0-WP3 + M5.4-WP1；#145/#223 仅作后续消费者 |
-| §7 裁决记录 | Proposal #274 与文档 PR；不新建实现决策 |
-
-### D.1.3 MCP 协议支持提案 §→WP 映射（#456，2026-12-02 accepted-design）
-
-| [mcp-protocol-support.md](../proposals/mcp-protocol-support.md) 章节 | 实现承载 WP |
-|---|---|
-| §1–§3 背景、目标与非目标 | M8.3 全包；M8.3-WP9 复核非目标 |
-| §4 协议基线与兼容矩阵 | M8.3-WP1 / WP2 |
-| §5 总体架构 | M8.3-WP2–WP8 |
-| §6 配置模型 | M8.3-WP3 / WP4 / WP5 / WP8 |
-| §7 MCP Client | M8.3-WP3 / WP4 / WP5 |
-| §8 工具桥接 | M8.3-WP6 / WP7 |
-| §9 MCP Server Facade | M8.3-WP8 |
-| §10 授权与安全 | M8.3-WP3–WP9 |
-| §11 生命周期与热更新 | M8.3-WP9 |
-| §12 可观测性与运维 | M8.3-WP9 |
-| §13 失败矩阵 | M8.3-WP3–WP9 |
-| §14 实施阶段 / §15 验收 | M8.3-WP1–WP9；#144 发版闸 |
-| §16 已裁决问题 / §17 来源 | Proposal #456 与设计文档 PR #457 |
-
-### D.1.4 本地命令执行提案 §→WP 映射（#493，2026-12-03 accepted-design）
-
-| [command-execution.md](../proposals/command-execution.md) 章节 | 实现承载 WP |
-|---|---|
-| §1–§3 背景、目标与非目标 | M8.4 全包；M8.4-WP4 复核非目标 |
-| §4 形态（argv / shell 双模，Q1=B） | M8.4-WP2；shell 二次开关由 M8.4-WP1 与 WP3 共同锁定 |
-| §5 配置形状（`command:` / `approval:`） | M8.4-WP1 |
-| §6 审批与 hardline 双闸（Q2=A） | M8.4-WP1（规则）与 M8.4-WP3（接线） |
-| §7 进程与资源边界（Q5=A、Q6=A） | M8.4-WP2 |
-| §8 取消语义（Q3=A） | M8.4-WP3；后续 interrupt 提案再接入 |
-| §9 观测与审计（含主路径 ledger 装配） | M8.4-WP2 / WP3 |
-| §10 与 M8.3 MCP 的边界 | M8.3-WP6 与 M8.4-WP4 交叉复核 |
-| §11 失败语义 | M8.4-WP2 / WP3 / WP4 |
-| §12 待实现裁决（三项） | M8.4-WP4 结论回写 |
-| §13 验收口径 | M8.4-WP4；#144 发版闸 |
-
-### D.1.5 日历适配器测试分层提案 §→WP 映射（#522，2026-12-04 accepted-design）
-
-| [calendar-test-layering.md](../proposals/calendar-test-layering.md) 章节 | 实现承载 WP |
-|---|---|
-| §1 背景与现状 / §2 目标 | M6.8 全包 |
-| §3 分层模型（L1–L4 表、口径红线、选层判据、D1 默认全跑） | M6.8-WP1（契约 §10 落点）+ WP2（L3 实现）+ WP3（L2 实现） |
-| §4 CalDAV 进程内最小服务（方法表/可控状态/六组场景/Windows fallback） | M6.8-WP2 |
-| §5 Google/Graph fixture 外置与请求形状基线（`_meta.json`、桩抽取） | M6.8-WP3 |
-| §6 文档落点与门禁口径（契约 §10 + m6-gate + live-check，D3） | M6.8-WP1 |
-| §7 非目标 / §8 已裁决事项（D1–D4） | M6.8 全包复核；WP3 复核「不造状态机 mock」 |
-| §9 风险与缓解 / §10 验收口径 | M6.8 全包；#527 期门禁 |
-
-### D.1.6 e2e 执行面提案 §→WP 映射（#523，2026-12-04 accepted-design）
-
-| [e2e-harness.md](../proposals/e2e-harness.md) 章节 | 实现承载 WP |
-|---|---|
-| §1 背景与现状 / §2 目标 | M6.9 全包 |
-| §3 目录与入口（bin/run、退出码 0/1/2/3） | M6.9-WP1 |
-| §4 配置契约（凭据只存变量名、allow_write/assert_test_scope、不读 `~/.sebas`） | M6.9-WP1 |
-| §5 用例分层（首批 caldav/google/graph；email/telegram 随 M8.1） | M6.9-WP3 |
-| §6 CI 隔离三层（结构/流程/静态检查；Q1=A lint job 编译检查） | M6.9-WP2 |
-| §7 报告与门禁衔接（Q3=A schema:1 手写不进 git；Q4=A 不改 #86 口径） | M6.9-WP3 |
-| §8 与 #522 的关系（Q2=A 并存，L4 → e2e/ 行） | 排期 PR 落契约回写；M6.9-WP2 复核引用面 |
-| §9 已裁决事项 / §10 非目标 / §11 风险 / §12 验收口径 | M6.9 全包复核 |
-
-### D.1.7 对话层斜杠命令集提案 §→WP 映射（#622，2026-12-10 accepted-design）
-
-| [chat-slash-commands.md](../proposals/chat-slash-commands.md) 章节 | 实现承载 WP |
-|---|---|
-| §1–§3 背景、目标与非目标 | M8.6 全包；M8.6-WP5 复核非目标 |
-| §4 A1 解析入口唯一且在 admission 之前 | M8.6-WP1 |
-| §4 A2 命令消息判定与引用剥离 | M8.6-WP1（判定）与 WP4（email 剥离） |
-| §4 A3 未知命令显式回执 | M8.6-WP1 |
-| §4 A4 三级权限与 fail-closed 白名单 | M8.6-WP2（只读放行）与 WP3（白名单） |
-| §4 A5 回执与审计 | M8.6-WP1 / WP2 / WP3 / WP4 |
-| §4 A6 注册表与别名口径 | M8.6-WP1 |
-| §5 P0 命令集 | WP1（`/help` `/steer`）、WP2（`/status`）、WP3（`/approve` `/deny`）、WP4（`/new`） |
-| §5 P1 与非目标 | M8.6 全包复核；P1 另行拆卡 |
-| §6 配置形状 | M8.6-WP3 |
-| §7 实现规划与 §11 排期 | M8.6-WP1–WP5；#144 发版闸 |
-| §8 验收 / §9 裁决结论 | M8.6-WP5；Proposal #622 与本文档 PR |
-
-### D.1.8 渠道扫码建 Bot 提案 §→WP 映射（#817，2026-12-15 accepted-design）
-
-| [channel-qr-onboarding.md](../proposals/channel-qr-onboarding.md) 章节 | 实现承载 WP |
-|---|---|
-| §1–§2 背景、目标与非目标 | M8.7 全包；M8.7-WP5 复核非目标 |
-| §3.1 统一 onboarding 状态机 | M8.7-WP1 |
-| §3.2 平台适配器契约 | M8.7-WP2（飞书）、M8.7-WP3（企微） |
-| §3.3 凭据与配置落地 | M8.7-WP3（`bot_id` 字段）、M8.7-WP4（落地服务） |
-| §3.4 默认访问策略 | M8.7-WP4 |
-| §3.5 两条入口 | M8.7-WP4 |
-| §4 二维码渲染 | M8.7-WP1 |
-| §5 安全与失败语义 | M8.7-WP4、M8.7-WP5 核验 |
-| §6 验收口径 | M8.7-WP5；`m8-gate.md` 证据 |
-| §7 风险 / §9 未验证 | M8.7-WP5 真机复核后回写 |
-| §8 与 #692 的关系 | M8.8-WP4（`accounts create --qr` 收口；M8.7-WP4 已交付 setup 分支） |
-| §10 工作包与排期 | M8.7-WP1–WP5；#144 发版闸 |
-
-### D.1.9 无人值守任务自动恢复提案 §→WP 映射（#827，2026-12-15 accepted-design）
-
-| [unattended-recovery.md](../proposals/unattended-recovery.md) 章节 | 实现承载 WP |
-|---|---|
-| §1–§3 背景、裁决、目标与非目标 | M10 全包；M10-WP7 复核非目标 |
-| §4 结构化工具错误 | M10-WP1 |
-| §5 恢复记录与 Attempt / §6 确定性裁决 | M10-WP2，WP3 接生产 |
-| §7 分层预算与时间 | M10-WP2 / WP3 / WP6 |
-| §8 Attempt、幂等与并发 | M10-WP3 / WP5 / WP7 |
-| §9 等待用户与审批边界 / §10 管理面与通知 | M10-WP4 |
-| §11 结果对账与幂等写 | M10-WP5 |
-| §12 受控重计划 | M10-WP6 |
-| §13 故障矩阵 / §14 兼容安全 / §15 验收主线 | M10-WP7；m10-gate 与 v0.8.0 发版闸 |
-| §16 工作包与排期 | #828 与 #829–#835；原生 blocked_by 链 |
-
-### D.1.10 账号写命令族提案 §→WP 映射（#692，2026-12-16 accepted-design）
-
-| [accounts-admin-write.md](../proposals/accounts-admin-write.md) 章节 | 实现承载 WP |
-|---|---|
-| §1 事实基线 / §2 裁决 / §3 目标与非目标 | M8.8 全包；M8.8-WP5 复核非目标 |
-| §4.1 accounts.status 运行期状态 | M8.8-WP2 |
-| §4.2 create/update/delete/enable/disable 与账号生命周期 | M8.8-WP1 |
-| §4.3 rotate source-only 与存量明文迁移 | M8.8-WP3 |
-| §5 身份、服务层与传输 | M8.8-WP1（服务层）；M8.8-WP2（status 接线） |
-| §6 配置写管线与回滚 | M8.8-WP1；M8.8-WP3（迁移同事务） |
-| §7 与 #817 / M8.7 的衔接 | M8.8-WP4；#817 #825 真机验收保持原口径 |
-| §8 spec 回写 | M8.8-WP5 |
-| §9 验收要点 | M8.8-WP1–WP5；m8-gate 证据 |
-| §10 定稿结论与落点 | #844 前置、#845 期子卡、#846–#850；#850 为 v0.6.0 发版闸 |
+各提案的章节 → 实现工作包映射（D.1.2–D.1.29）自 2026-12-20 起位于 [coverage-proposals.md](coverage-proposals.md)：
+本文件物理行数逼近 400 行上限，按「按章拆分、章号不变」拆出。小节号沿用；本文件与各计划文档里「见 D.1.x」的提法指向该分册，
+新增提案的映射追加在分册末尾。
 
 ### D.2 开放问题（计划视角发现，**不发明新设计决策**——设计变更归属 design.md 修订）
 

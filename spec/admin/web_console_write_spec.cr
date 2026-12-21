@@ -168,11 +168,41 @@ module Sebas
         end
       end
 
-      it "agents.create 缺模板是 400 可读错误，不静默成功" do
+      it "agents.create/update 写 avatar 全链（Q9 写放开）：list 暴露 avatar/avatar_kind" do
+        with_write_fixture do |fixture|
+          response = fixture.post("/api/v1/agents.create",
+            %({"agent_id": "worker", "avatar": "🦊"}))
+          response.status_code.should eq 200
+
+          listed = fixture.get("/api/v1/agents.list")
+          agent = JSON.parse(listed.body)["agents"].as_a.find { |entry| entry["id"].as_s == "worker" }
+          agent ||= raise "worker missing from agents.list"
+          agent["avatar"].as_s.should eq "🦊"
+          agent["avatar_kind"].as_s.should eq "emoji"
+
+          updated = fixture.post("/api/v1/agents.update",
+            %({"agent_id": "worker", "patch": {"avatar": "https://example.com/a.png"}}))
+          updated.status_code.should eq 200
+          relisted = JSON.parse(fixture.get("/api/v1/agents.list").body)["agents"].as_a
+          changed = relisted.find { |entry| entry["id"].as_s == "worker" }
+          changed ||= raise "worker missing"
+          changed["avatar"].as_s.should eq "https://example.com/a.png"
+          changed["avatar_kind"].as_s.should eq "url"
+        end
+      end
+
+      it "agents.create 缺模板改走从零建档（2026-12-19 裁决）：200 且回执 template 空" do
         with_write_fixture do |fixture|
           response = fixture.post("/api/v1/agents.create", %({"agent_id": "worker"}))
-          response.status_code.should eq 400
-          JSON.parse(response.body)["error"].as_s.should contain "template is required"
+          response.status_code.should eq 200
+          payload = JSON.parse(response.body)
+          payload["template"].as_s.should be_empty
+          payload["agent_id"].as_s.should eq "worker"
+
+          listed = fixture.get("/api/v1/agents.list")
+          agent = JSON.parse(listed.body)["agents"].as_a.find { |entry| entry["id"].as_s == "worker" }
+          agent ||= raise "worker missing from agents.list"
+          agent["model"].as_s.should_not be_empty # 缺省继承 main，过 Loader 校验
         end
       end
     end

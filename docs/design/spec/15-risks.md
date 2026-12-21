@@ -83,6 +83,20 @@
     Linux 静态链接产物 13,405,856 B 在裸 `ubuntu:24.04` 容器跑 `version` 退出 0），
     发版仍以 tag 触发 CI 与裸容器 smoke 为准。按 [review/m8-gate.md](../review/m8-gate.md)「长连接降级裁决」待 Maintainer 裁定，
     裁定前不计入 M8 期级通过、不得据此发 v0.6.0。
+23. **M9 期级已知缺口与未验证项**（M9 收尾，2026-12-19 立；证据 [m9-gate.md](../review/m9-gate.md)）：
+    ① **编排写命令八处回执与装载不一致（F1–F8，M9.2 #693 落地后遗留，未修复）**：F1 create 含冒号 `trigger.source`
+    回 201 落盘却列入 `skipped: invalid`、hook 404；F2 update 回 200 但引擎保留旧注册、只读面看不出（最重）；
+    F3 对非法文件 enable 回 200 仍 invalid；F4 `enabled: false` 或 disable 后 delete 回 404；F5 异名同 id 手写文件
+    未对账时谁生效取决于文件名排序；F6 手写文件落盘后 `directory.loaded` 列出但引擎未注册；F7 hook 名裸
+    `on` / `off` 等 400 文案误导；F8 手写文件已注册运行但 `enable` / `update` / `delete` 全 404。
+    归属 M10.4 六包 #904–#909（期子卡 #903，契约 [workflow-write-consistency.md](../proposals/workflow-write-consistency.md)），
+    未开工；修复验收后在本条记解除。
+    ② **Web 控制台浏览器探针无 macOS 候选路径**：`tools/web_console_acceptance_probe.mjs` 与
+    `tools/web_console_layout_probe.mjs` 的浏览器路径只列 Windows / Linux，macOS 需在候选表补一行
+    `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` 才能跑（收尾核验以临时副本加该行复跑通过，断言未改）；未开卡。
+    ③ **Windows / Linux release 产物启动与面板渲染**：收尾核验只在 macOS 复现；Windows 与 Ubuntu 的体积、
+    启动耗时取 M9.1-WP7 交付记录（PR #790）与 release.yml 的 tag CI，未在收尾时重测。
+    管理面匿名读口径的文档偏差（#853 收紧后 spec 与提案仍写匿名读）已随 M9 收尾 PR 回写，不挂账。
 
 ### 15.2 架构与性能风险
 
@@ -99,3 +113,5 @@
 22. **v1 编排条件不做图灵完备**：仅声明式谓词（元数据匹配 + all/any/not 组合）——复杂逻辑引导用户写 subagent 工具而非 DSL 图灵完备（降低误配风险，能力边界明示）。
 23. **不做 profile 之上的多人鉴权**：个人平台假设（Hermes non-goals 同款）；家庭/团队共用是未来项。
 24. **A2A 不引入**：跨机协作留未来（旁证微软原则）；本期 agent 间原生消息已够用。
+25. **M10 外部 reconcile 未做真机验证**：applied/not_applied/unknown 三值对账与幂等键去重以本地假服务证明协议与恢复逻辑（§14 边界口径）；真实外部服务（支付/邮件回执类）的 reconcile 语义未实测——显式列入 m10-gate 未验证项，接入真实服务时须逐个真机验证后再声明自动恢复安全。
+26. **M10 engine/orchestration 内部会话通知仅账本留痕**：恢复迁移通知走来源会话出站三元组，恢复域内部会话无外部收件人则不投递（§10 口径）——无人值守场景的实际触达依赖 workflow 绑定真实出站渠道账号，未绑定时用户仅能经管理面 recoveries 视图感知。

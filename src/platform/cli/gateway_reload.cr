@@ -25,7 +25,26 @@ module Sebas
           reload_result_payload(result)
         end
 
-        # 组件重应用矩阵（§11.3）：数据类热换；账号增删=监督体启停；端口类标 restart
+        # email 账号热换（apply_config 调用，§11.3 组件重应用矩阵）：增删=监督体
+        # 启停；新增显式启动（M10.2-WP2 #876：boot 路径由 start_all 统一启动）
+        private def reapply_email_accounts(new_config : Config::Config) : Nil
+          old_accounts = @config.channels.email.try(&.accounts.map(&.id)) || [] of String
+          new_accounts = new_config.channels.email.try(&.accounts.map(&.id)) || [] of String
+          (old_accounts - new_accounts).each do |removed|
+            @channels.remove("email", removed)
+            @supervisor.remove_account("email", removed)
+          end
+          (new_accounts - old_accounts).each do |added|
+            account = new_config.channels.email.try(&.accounts.find(&.id.==(added)))
+            next unless account
+            # Q4（M8.8-WP1 #846）：凭据不齐的显式账号不装配
+            next unless account.credentials_complete?
+            adapter = Channels::Email::EmailChannelAdapter.new(account, @bus)
+            @channels.register(adapter)
+            @supervisor.register(adapter) == :parked || @supervisor.start_account(adapter)
+          end
+        end
+
         # #560：email 账号凭据轮换 = 重建适配器（适配器持有账号快照；只做增删会让
         # 旧密码继续生效）。比较的是解析后的 credentials。
         private def rotate_email_accounts(new_config : Config::Config) : Nil
@@ -41,11 +60,19 @@ module Sebas
             # Q4（M8.8-WP1 #846）：凭据仍不齐的账号不装配，等 rotate 补齐
             next unless account.credentials_complete?
 
-            @channels.remove("email", account.id)
-            @supervisor.remove_account("email", account.id)
+            # 世代隔离热换（M10.2-WP2 #876，契约 §7）：先锚定旧实例对象——
+            # stop 只作用于旧对象（迟到的旧代通知不伤新实例），再「停旧 →
+            # 注册新 → 启动新」（replace_account）
+            old_adapter = @supervisor.adapter_for("email", account.id)
             adapter = Channels::Email::EmailChannelAdapter.new(account, @bus)
+            @channels.remove("email", account.id)
+            if old_adapter
+              @supervisor.replace_account(old_adapter, adapter)
+            else
+              @supervisor.register(adapter)
+              @supervisor.start_account(adapter)
+            end
             @channels.register(adapter)
-            @supervisor.register(adapter)
           end
         end
 
@@ -97,21 +124,7 @@ module Sebas
           @collaboration_messenger.try(&.max_hops = new_config.gateway.collaboration.max_hops)
 
           # 账号增删 = 监督体启停（email 渠道；wecom/lark M1-WP4/5 合流）
-          old_accounts = @config.channels.email.try(&.accounts.map(&.id)) || [] of String
-          new_accounts = new_config.channels.email.try(&.accounts.map(&.id)) || [] of String
-          (old_accounts - new_accounts).each do |removed|
-            @channels.remove("email", removed)
-            @supervisor.remove_account("email", removed)
-          end
-          (new_accounts - old_accounts).each do |added|
-            account = new_config.channels.email.try(&.accounts.find(&.id.==(added)))
-            next unless account
-            # Q4（M8.8-WP1 #846）：凭据不齐的显式账号不装配
-            next unless account.credentials_complete?
-            adapter = Channels::Email::EmailChannelAdapter.new(account, @bus)
-            @channels.register(adapter)
-            @supervisor.register(adapter)
-          end
+          reapply_email_accounts(new_config)
 
           rotate_email_accounts(new_config)
           # Telegram 账号热换（M3-WP8 装配）：增删=监督体启停

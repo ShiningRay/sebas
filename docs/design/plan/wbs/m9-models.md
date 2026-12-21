@@ -1,7 +1,7 @@
-# M9.5 WBS：Models 管理面（v0.7.0）
+# M9.5 WBS：Models 管理面（随 v0.6.0 交付）
 
 > 导航：[计划索引](../README.md) ｜ [WBS 总览](README.md) ｜ 契约：[models-admin.md](../../proposals/models-admin.md)
-> 里程碑：M9 · v0.7.0（order 9，track main）｜ 提案 issue：[#696](https://github.com/ShiningRay/sebas/issues/696)
+> 里程碑：M9 · 随 v0.6.0 交付（order 9，track main）｜ 提案 issue：[#696](https://github.com/ShiningRay/sebas/issues/696)
 
 ## 期目标与口径
 

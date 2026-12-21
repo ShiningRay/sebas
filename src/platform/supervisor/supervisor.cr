@@ -79,6 +79,43 @@ module Sebas
           @mutex.synchronize { @parked.includes?({channel_type, account_id}) }
         end
 
+        # 当前实例取用（M10.2-WP2 #876）：热换路径先锚定旧实例对象再做世代
+        # 隔离的启停（replace_account），避免键控移除迟到时误伤新实例。
+        def adapter_for(channel_type : String, account_id : String) : Channels::ChannelAdapter?
+          @mutex.synchronize do
+            @adapters.find { |a| a.channel_type == channel_type && a.account_id == account_id }
+          end
+        end
+
+        # 单账号启动（M10.2-WP2 #876，契约 §7「Supervisor#register 不自动 start，
+        # 热新增路径显式补齐启动调用」）：重复 start 由适配器自守卫
+        # （@running.swap，email/telegram/slack/lark-ws/wecom-aibot 同口径）。
+        def start_account(adapter : Channels::ChannelAdapter) : Nil
+          adapter.start
+          record_runtime_event(adapter, "start", true)
+          Log.info { "account started (account=#{adapter.channel_type}/#{adapter.account_id})" }
+        end
+
+        # 世代隔离热换（M10.2-WP2 #876，契约 §7「停止旧实例 → 注册新实例 →
+        # 启动新实例；旧 generation 的 stop 通知不作用于新实例」）：stop 锚定
+        # 旧实例对象（迟到的旧代 stop 只作用于旧对象），摘除按对象身份清账，
+        # 再注册并显式启动新实例。
+        def replace_account(old_adapter : Channels::ChannelAdapter,
+                            new_adapter : Channels::ChannelAdapter) : Symbol
+          old_adapter.stop # 停止旧实例（对象锚定；stop 幂等，重复调用无害）
+          @mutex.synchronize do
+            key = account_key(old_adapter)
+            @adapters.reject!(&.same?(old_adapter))
+            @health.delete(key)
+            @last_health.delete(key)
+            fingerprint = "#{old_adapter.channel_type}:#{old_adapter.credential_fingerprint}"
+            @fingerprint_owner.delete(fingerprint) if @fingerprint_owner[fingerprint]? == key
+          end
+          result = register(new_adapter)
+          start_account(new_adapter) if result == :registered
+          result
+        end
+
         def start_all : Nil
           return if @running.swap(true)
           @mutex.synchronize { @adapters.each(&.start) }

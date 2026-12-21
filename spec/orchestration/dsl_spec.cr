@@ -157,4 +157,86 @@ module Sebas
       end
     end
   end
+  describe "workflow recovery 配置（M10-WP3 #831）" do
+    it "parses recovery section with enabled and max_attempts" do
+      wf = ::Sebas::Orchestration::DSL::Parser.parse_workflow(<<-YAML
+        id: rec-wf
+        trigger:
+          type: webhook
+          source: hooks/rec
+        recovery:
+          enabled: false
+          max_attempts: 2
+        actions:
+          - id: a
+            tool: memory.save
+            args: { content: "x" }
+        YAML
+      )
+      policy = wf.recovery.should_not be_nil
+      policy.enabled.should be_false
+      policy.max_attempts.should eq(2)
+    end
+
+    it "defaults to nil (Q7=C) when section missing" do
+      wf = ::Sebas::Orchestration::DSL::Parser.parse_workflow(<<-YAML
+        id: rec-default
+        trigger:
+          type: webhook
+          source: hooks/rec
+        actions:
+          - id: a
+            tool: memory.save
+            args: { content: "x" }
+        YAML
+      )
+      wf.recovery.should be_nil
+    end
+
+    it "rejects non-mapping and invalid values" do
+      expect_raises(::Sebas::Orchestration::DSL::DSLError, /must be a mapping/) do
+        ::Sebas::Orchestration::DSL::Parser.parse_workflow(
+          "id: w\ntrigger: {type: webhook, source: s}\nrecovery: true\nactions: []\n")
+      end
+      expect_raises(::Sebas::Orchestration::DSL::DSLError, /max_attempts/) do
+        ::Sebas::Orchestration::DSL::Parser.parse_workflow(
+          "id: w\ntrigger: {type: webhook, source: s}\nrecovery: {max_attempts: 0}\nactions: []\n")
+      end
+      expect_raises(::Sebas::Orchestration::DSL::DSLError, /enabled/) do
+        ::Sebas::Orchestration::DSL::Parser.parse_workflow(
+          "id: w\ntrigger: {type: webhook, source: s}\nrecovery: {enabled: \"yes\"}\nactions: []\n")
+      end
+    end
+
+    it "parses deadline_seconds and rejects non-positive values（M10-WP6 #834）" do
+      wf = ::Sebas::Orchestration::DSL::Parser.parse_workflow(<<-YAML
+        id: rec-deadline
+        trigger:
+          type: webhook
+          source: hooks/rec-dl
+        recovery:
+          deadline_seconds: 7200
+        actions:
+          - id: a
+            tool: memory.save
+            args: { content: "x" }
+        YAML
+      )
+      policy = wf.recovery.should_not be_nil
+      policy.deadline_seconds.should eq(7200)
+
+      expect_raises(::Sebas::Orchestration::DSL::DSLError, /deadline_seconds/) do
+        ::Sebas::Orchestration::DSL::Parser.parse_workflow(
+          "id: w\ntrigger: {type: webhook, source: s}\nrecovery: {deadline_seconds: 0}\nactions: []\n")
+      end
+      expect_raises(::Sebas::Orchestration::DSL::DSLError, /deadline_seconds/) do
+        ::Sebas::Orchestration::DSL::Parser.parse_workflow(
+          "id: w\ntrigger: {type: webhook, source: s}\nrecovery: {deadline_seconds: -5}\nactions: []\n")
+      end
+      expect_raises(::Sebas::Orchestration::DSL::DSLError, /deadline_seconds/) do
+        ::Sebas::Orchestration::DSL::Parser.parse_workflow(
+          "id: w\ntrigger: {type: webhook, source: s}\nrecovery: {deadline_seconds: \"soon\"}\nactions: []\n")
+      end
+    end
+  end
 end

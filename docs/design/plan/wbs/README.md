@@ -1,4 +1,4 @@
-# A. WBS 工作包分解总览（M0–M10）
+# A. WBS 工作包分解总览（M0–M11）
 
 > 导航：[设计总览](../../design.md) ｜ [文档索引](../../README.md) ｜ [计划总览](../../development-plan.md) ｜ 下一节：[0](../00-baseline.md)
 
@@ -15,11 +15,12 @@
 | M6 | [外部日历/TODO 只读镜像、TUI、运行性能基线](m6-calendar-mirror.md) + [M6.8 测试分层](m6-calendar-test-layering.md) + [M6.9 e2e 执行面](m6-e2e-harness.md) | 160 | 42–76 pd | v0.4.0；三 provider 适配器、变化只触发评估、对话式 TUI、M6.6 可复现运行基线、M6.7 分身归档与只读界面、M6.8 测试分层基线、M6.9 e2e 执行面 |
 | M7 | [受控投影、撤销审计、TUI Agent、Skill 沉淀、运行指标与网页工具](m7-projection.md) | — | 39.5–64.5 pd | v0.5.0；写路径启停、整批撤销、审计、TUI Agent 主轴与三 Tab、skill 沉淀闭环、实时运行指标、本地优先网页搜索与正文抓取、M7.8 TUI 渲染底座重构 |
 | M8 | [渠道补齐与 MCP 协议支持](m8-channels.md) + [M8.3 MCP](m8-mcp.md) + [M8.4 命令执行](m8-command.md) + [M8.5 进程视图](m8-processes.md) + [M8.6 对话层命令](m8-commandset.md) + [M8.7 扫码建 Bot](m8-onboarding.md) + [M8.8 账号写命令族](m8-accounts-admin.md) | — | 82–134 pd | v0.6.0；企微回调/AIBot 长连接 + 飞书 WS + Slack Socket Mode 多账号收发 + email IDLE 健壮性 + MCP Client/Server 双向互通 + 本地命令执行 + 进程视图（M8.5）+ 对话层斜杠命令集（M8.6）+ 渠道扫码建 Bot（M8.7：飞书设备授权、企微智能机器人）+ 账号写命令族（M8.8：accounts.* 七命令、配置生命周期、credential_refs vault） |
-| M9 | [本机 Web Agent 管理台](m9-web-console.md) + [M9.2 编排写命令](m9-orchestration-write.md) + [M9.3 能力面管理视图](m9-capability-view.md) + [M9.4 Provider 管理面](m9-provider-admin.md) + [M9.5 Models 管理面](m9-models.md) + [M9.6 工作流执行 Agent](m9-workflow-agent.md) + [M9.7 插件管理面](m9-plugins.md) | — | 68.5–101 pd（34 包） | v0.7.0；共享命令服务 + `/api/v1/` 接线 + 同源静态面板 + avatar 展示元数据（#659 并入）+ 编排写命令 workflows.* 与 runs.cancel/replay（#693）+ 能力面只读视图 tools.list 与管理面 skills.list/view（#697，写入不排）+ providers.* 六命令与密钥轮换（#695）+ 模型枚举与抓取 models.list/refresh（#696）+ workflow 执行 Agent 字段与四触发路径派生（#689，M9.6）+ 插件九命令与 capability 差集确认（#694，M9.7） |
-| M10 | [无人值守任务自动恢复](m10-unattended-recovery.md) | — | 16–24 pd（7 包） | v0.8.0；结构化错误、持久恢复、安全动作重试、等待用户、幂等写与对账、受控重计划、故障注入门禁（#827） |
+| M9 | [本机 Web Agent 管理台](m9-web-console.md) + [M9.2 编排写命令](m9-orchestration-write.md) + [M9.3 能力面管理视图](m9-capability-view.md) + [M9.4 Provider 管理面](m9-provider-admin.md) + [M9.5 Models 管理面](m9-models.md) + [M9.6 工作流执行 Agent](m9-workflow-agent.md) + [M9.7 插件管理面](m9-plugins.md) | — | 68.5–101 pd（34 包） | 随 v0.6.0（不另发 v0.7.0）；共享命令服务 + `/api/v1/` 接线 + 同源静态面板 + avatar 展示元数据（#659 并入）+ 编排写命令 workflows.* 与 runs.cancel/replay（#693）+ 能力面只读视图 tools.list 与管理面 skills.list/view（#697，写入不排）+ providers.* 六命令与密钥轮换（#695）+ 模型枚举与抓取 models.list/refresh（#696）+ workflow 执行 Agent 字段与四触发路径派生（#689，M9.6）+ 插件九命令与 capability 差集确认（#694，M9.7） |
+| M10 | [无人值守任务自动恢复](m10-unattended-recovery.md) + [M10.2 微信、QQ 与 Telegram 渠道接入](m10-channel-onboarding.md) + [M10.3 钉钉渠道](m10-dingtalk.md) + [M10.4 workflow 写命令闭环](m10-workflow-write-consistency.md) + [M10.5 Agent 模板与角色卡同层语义](m10-agent-template-semantics.md) + [M10.6 /fork 斜杠指令](m10-console-fork-command.md) | — | 65.5–100.5 pd（37 包） | v0.8.0；结构化错误、持久恢复、安全动作重试、等待用户、幂等写与对账、受控重计划、故障注入门禁（#827）+ 微信 iLink 与 QQ WebSocket 两个新 Channel、Telegram Managed Bots 扫码创建、onboarding verify 与四项运行时共享前置（M10.2：#871）+ 钉钉扫码 Provider、Stream 长连接运行时、`sessionWebhook` 出站与 owner 配对码（M10.3：#873）+ workflow 写命令闭环：单文件判定同源、写后对账、禁用态与异名文件可管、`workflows.list` 四段语义（M10.4：#899）+ Agent 模板与角色卡同层：模板库独立根与治理字段、实例化统一 `agents.create`、覆盖集八项与账本审计、fork 角色技能术语（M10.5：#162）+ 控制台 `/fork` 斜杠指令：注册表新注册、白名单准入、父会话固定、直发豁免审批与异步执行（M10.6：#946） |
+| M11 | [全渠道外部对话会话模型与 Agent 会话视图](m11-external-conversations.md) + [M11.2 AMF 与批量导入](m11-agent-manifest-import.md) + [M11.4 回执通道](m11-workflow-report-channel.md) + [M11.5 transcript 全文检索](m11-transcript-full-text-search.md) + [M11.6 动态压缩](m11-compaction-token-trigger.md) + [M11.7 run 终态封口](m11-compaction-run-terminal-seal.md) | — | 54–89 pd（41 包，含 M11.3 记忆分层七包，#949） | v0.9.0；统一 ConversationTarget 与 Lark 群聊按 `chat_id` 隔离、群绑定独占与回复回原群、`sessions.list` 结构化来源与 `sessions.read` 发送者、平台名称缓存、零构建面板分组只读视图、契约与接入检查表回写（#923）；AMF 规范、`agents.d/` 装载与主配置节点级覆盖、原子导入与模板格式折回（M11.2，#161）；workflow 级 `report` 块、`${...}` 模板最小集、Engine 终态回执与恢复收口后按原 Run 粒度单报（M11.4，#948）；会话消息自动入 FTS5、游标驱动回填、模型侧 `session.search` 与管理面 `sessions.search`（M11.5，#950）；turn 边界按 token 阈值自动封口、首轮 usage 校准与 `compaction.token` 配置链（M11.6，#951）；无人值守 run 终态即封口：run 起始登记、终态出口挂接、小段无摘要封口与 `compaction.seal_on_run_end` 关闭开关（M11.7，#985） |
 | M4x | [插件与平台演进（并行轨）](m4x-platform.md) | — | 按卡估算 | 平台能力扩展；交互式初始化 #145 已细化 |
 
-合计**待整体重排**（M0–M10 全程序；逐期区间见上表，M9 为 34 个实现包 68.5–101 pd，M10 为 7 个实现包 16–24 pd。M5 含 M5.0-WP3 路径包 1–2 pd，M6 含 M6.5 TUI、M6.6 基准、M6.8 测试分层与 M6.9 e2e 执行面，M7 含 M7.3–M7.6 四个子期与 M7.8 TUI 渲染底座重构，M8 含 email 两包、M8.3 MCP、M8.4 命令执行、M8.5 进程视图、M8.6 对话层命令、M8.7 扫码建 Bot 与 M8.8 账号写命令族；本行不另造与逐期区间不一致的总数），逐周排期见 [B.2](../schedule/weekly.md)，依赖图见 [B.1](../schedule/dag.md)。
+合计**待整体重排**（M0–M11 全程序；逐期区间见上表，M9 为 34 个实现包 68.5–101 pd，M10 为 37 个实现包 65.5–100.5 pd（含 M10.2 渠道接入九包、M10.3 钉钉六包、M10.4 写命令闭环六包、M10.5 模板语义五包与 M10.6 `/fork` 斜杠指令四包），M11 为 41 个实现包 54–89 pd（含 M11.2 AMF 与批量导入六包、M11.3 Agent 记忆分层七包、M11.4 回执通道五包、M11.5 transcript 全文检索六包、M11.6 动态压缩五包与 M11.7 run 终态封口五包）。M5 含 M5.0-WP3 路径包 1–2 pd，M6 含 M6.5 TUI、M6.6 基准、M6.8 测试分层与 M6.9 e2e 执行面，M7 含 M7.3–M7.6 四个子期与 M7.8 TUI 渲染底座重构，M8 含 email 两包、M8.3 MCP、M8.4 命令执行、M8.5 进程视图、M8.6 对话层命令、M8.7 扫码建 Bot 与 M8.8 账号写命令族；本行不另造与逐期区间不一致的总数），逐周排期见 [B.2](../schedule/weekly.md)，依赖图见 [B.1](../schedule/dag.md)。
 
 ## 期与版本的对应
 
@@ -32,5 +33,6 @@
 | M6 | v0.4.0 | #4 v0.4.0（外部日历只读镜像与重估 + TUI + 运行性能基线） |
 | M7 | v0.5.0 | #5 v0.5.0（受控投影、撤销审计、TUI Agent 视图、Skill 沉淀、运行指标与网页工具） |
 | M8 | v0.6.0 | M8 v0.6.0（渠道补齐 WeCom + Lark + Slack + MCP 协议支持 + 命令执行 + 进程视图 + 对话层命令 + 扫码建 Bot + 账号写命令族） |
-| M9 | v0.7.0 | `M9 · v0.7.0 本机 Web Agent 管理台与展示元数据`（order 9，track main） |
-| M10 | v0.8.0 | `M10 · v0.8.0 无人值守任务自动恢复`（order 10，track main） |
+| M9 | 随 v0.6.0（不另发 v0.7.0） | `M9 · 本机 Web Agent 管理台与展示元数据（随 v0.6.0 交付）`（order 9，track main） |
+| M10 | v0.8.0 | `M10 · v0.8.0 无人值守任务自动恢复`（order 10，track main；子期 M10.6 四包 order `[10, 6, n]`） |
+| M11 | v0.9.0 | `M11 · v0.9.0 全渠道外部对话会话模型与 Agent 会话视图`（order 11，track main；子期 M11.2 六包 order `[11, 2, n]`、M11.3 七包 order `[11, 3, n]`、M11.4 五包 order `[11, 4, n]`、M11.5 六包 order `[11, 5, n]`、M11.6 五包 order `[11, 6, n]`、M11.7 五包 order `[11, 7, n]`） |

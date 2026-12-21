@@ -80,7 +80,6 @@ def build_index_table(rows)
     title = "[##{row[:number]} #{row[:title].gsub("[lesson] ", "")}](https://github.com/#{REPO}/issues/#{row[:number]})"
     table << "| #{title} | `#{row[:state]}` | #{row[:link] ? "[规则 PR](#{row[:link]})" : "—"} | #{row[:updated]} |"
   end
-  table << ""
   table
 end
 

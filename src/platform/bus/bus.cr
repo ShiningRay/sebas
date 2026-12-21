@@ -1,6 +1,7 @@
 # 事件总线（M0-WP5）：有界 Channel，事件显式携带账号上下文（design.md §4.1，B3 反向断言：
 # 无全局单 Loop；autobot B4 教训——事件从 day one 带账号维度）
 require "json"
+require "./message_source"
 
 module Sebas
   module Platform
@@ -12,6 +13,8 @@ module Sebas
       # 归属与消息时间戳（既是消息定位 ID 也是 thread 回复锚点）；`channel` 由 peer
       # 承载（§5.7 明确 channel 层即 peer）。尾置默认 nil——旧适配器与旧 intent
       # payload 反序列化零改动。
+      # source（来源元数据）：适配器选填的会话形态 / 作者 / 标题（见 MessageSource），
+      # 落转录时与三元组合成完整来源。尾置默认 nil，同上零改动。
       record InboundMessage,
         event_id : String,
         channel_type : String,
@@ -20,7 +23,8 @@ module Sebas
         content : String,
         message_id : String? = nil,
         team_id : String? = nil,
-        ts : String? = nil do
+        ts : String? = nil,
+        source : SourceContext? = nil do
         include ::JSON::Serializable
       end
 

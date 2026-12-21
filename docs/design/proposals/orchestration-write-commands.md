@@ -4,7 +4,11 @@
 > 状态：**accepted**（2026-12-11 定稿）。排期 M9（M9.2，4 个实现包 9.5–14 pd），裁决见
 > [#693 裁决评论](https://github.com/ShiningRay/sebas/issues/693#issuecomment-7605277369)。
 > 修订记录：2026-12-11 初稿并定稿（Q1–Q6 按候选 A）；2026-12-13 §3.2 `workflows.list`
-> 按本契约落地（M9.2-WP1 #708），形状未变。
+> 按本契约落地（M9.2-WP1 #708），形状未变；2026-12-19 加后续指引。
+> 后续：落地后的八处边界缺口由 [#899 workflow 写命令闭环](workflow-write-consistency.md) 接续
+> （accepted，M10.4）；其契约 §5 列出对本文件的修订清单，随 M10.4-WP5 折回。
+> 2026-12-19 收尾修订：文中「读命令匿名 / 匿名可读」是定稿时口径，已随 2026-12-16 Maintainer 收紧裁决（#853）废止——
+> HTTP 仅 `sessions.list` 匿名，其余读命令一律要求 token；正文保留定稿表述，现行口径以 [09-admin-protocol.md](../spec/09-admin-protocol.md) §9.3 为准。
 
 ## 1. 问题与现状
 

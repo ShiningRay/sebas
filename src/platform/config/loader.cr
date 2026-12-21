@@ -163,6 +163,8 @@ module Sebas
           validate_providers(config, errors)
           validate_agents(config, config_dir, errors)
           validate_channels(config, errors)
+          validate_weixin_bot_ids(config, errors)
+          validate_qqbot_app_ids(config, errors) # M10.2-WP5 #879：同 app_id 唯一
           validate_bindings(config, errors)
           validate_gateway(config, errors)
           validate_plugins(config, errors)
@@ -510,6 +512,73 @@ module Sebas
         # TUI 本地渠道（M6.5-WP4 #267）：无凭据、无网络，除通用 id 校验外没有
         # 额外字段；保留本方法是因为 validate_channels 的宏按渠道名生成调用。
         private def validate_tui_account(account : TuiAccount, tag : String, errors : Array(String)) : Nil
+        end
+
+        # 微信（M10.2-WP3 #877，契约 §3）：bot_type 固定 3；bot_id 非秘密身份
+        # 必填（跨账号唯一在 validate_weixin_bot_ids）；api_base_url 显式配置时
+        # 主机必须在白名单内且为 HTTPS；bot_token 是必需秘密（credential_refs）。
+        private def validate_weixin_account(account : WeixinAccount, tag : String, errors : Array(String)) : Nil
+          errors << "#{tag}.bot_type must be 3 (got #{account.bot_type})" unless account.bot_type == 3
+          errors << "#{tag}.bot_id must not be empty" if account.bot_id.strip.empty?
+          if base = account.api_base_url.presence
+            uri = URI.parse(base)
+            host = uri.host || ""
+            if uri.scheme != "https" || !::Sebas::Platform::Config::WEIXIN_ALLOWED_API_HOSTS.includes?(host)
+              errors << "#{tag}.api_base_url '#{base}' is not allowed (must be https://#{::Sebas::Platform::Config::WEIXIN_ALLOWED_API_HOSTS.join(" / ")})"
+            end
+          else
+            errors << "#{tag}.api_base_url must not be empty"
+          end
+          unless account.credential_refs.has_key?("bot_token")
+            errors << "#{tag}.credential_refs.bot_token is required (bot_token 为必需秘密，只走 vault)"
+          end
+        end
+
+        # QQ（M10.2-WP5 #879，契约 §3）：app_id 非秘密身份必填（跨账号唯一在
+        # validate_qqbot_app_ids）；api_base_url 白名单 HTTPS；app_id/app_secret
+        # 为必需凭据走 credential_refs。
+        private def validate_qqbot_account(account : QqbotAccount, tag : String, errors : Array(String)) : Nil
+          errors << "#{tag}.app_id must not be empty" if account.app_id.strip.empty?
+          if base = account.api_base_url.presence
+            uri = URI.parse(base)
+            host = uri.host || ""
+            if uri.scheme != "https" || !::Sebas::Platform::Config::QQBOT_ALLOWED_API_HOSTS.includes?(host)
+              errors << "#{tag}.api_base_url '#{base}' is not allowed (must be https://#{::Sebas::Platform::Config::QQBOT_ALLOWED_API_HOSTS.join(" / ")})"
+            end
+          else
+            errors << "#{tag}.api_base_url must not be empty"
+          end
+          %w[app_id app_secret].each do |name|
+            unless account.credential_refs.has_key?(name)
+              errors << "#{tag}.credential_refs.#{name} is required (QQ 凭据只走 vault)"
+            end
+          end
+        end
+
+        # 同一 app_id 只允许一个账号（契约 §3「避免多连接互踢」）。
+        private def validate_qqbot_app_ids(config : Config, errors : Array(String)) : Nil
+          seen = Set(String).new
+          channel = config.channels.qqbot.try(&.accounts) || [] of QqbotAccount
+          channel.each_with_index do |account, i|
+            app_id = account.app_id.strip
+            next if app_id.empty?
+            unless seen.add?(app_id)
+              errors << "channels.qqbot.accounts[#{i}].app_id '#{app_id}' duplicates an earlier qqbot account"
+            end
+          end
+        end
+
+        # 同一 ilink bot_id 只允许一个账号（契约 §3「避免多连接互踢」）。
+        private def validate_weixin_bot_ids(config : Config, errors : Array(String)) : Nil
+          seen = Set(String).new
+          channel = config.channels.weixin.try(&.accounts) || [] of WeixinAccount
+          channel.each_with_index do |account, i|
+            bot_id = account.bot_id.strip
+            next if bot_id.empty?
+            unless seen.add?(bot_id)
+              errors << "channels.weixin.accounts[#{i}].bot_id '#{bot_id}' duplicates an earlier weixin account"
+            end
+          end
         end
 
         private def validate_bindings(config : Config, errors : Array(String)) : Nil

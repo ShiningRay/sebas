@@ -1,7 +1,7 @@
-# M9.6 WBS：Workflow 执行 Agent（v0.7.0）
+# M9.6 WBS：Workflow 执行 Agent（随 v0.6.0 交付）
 
 > 导航：[计划索引](../README.md) ｜ [WBS 总览](README.md) ｜ 契约：[workflow-exec-agent.md](../../proposals/workflow-exec-agent.md)
-> 里程碑：M9 · v0.7.0（order 9，track main）｜ 提案 issue：[#689](https://github.com/ShiningRay/sebas/issues/689)
+> 里程碑：M9 · 随 v0.6.0 交付（order 9，track main）｜ 提案 issue：[#689](https://github.com/ShiningRay/sebas/issues/689)
 
 ## 期目标与口径
 

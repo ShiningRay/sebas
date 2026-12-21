@@ -40,7 +40,7 @@ module Sebas
           (new_ids - old_ids).each do |added|
             account = new_config.channels.telegram.try(&.accounts.find(&.id.==(added)))
             next unless account
-            register_telegram_adapter(account)
+            register_telegram_adapter(account, start: true)
           end
         end
       end

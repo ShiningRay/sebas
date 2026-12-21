@@ -41,7 +41,9 @@ module Sebas
         end
         ToolResult.success(lines.join("\n"))
       rescue ex : ::Exception
-        ToolResult.error("skills.list failed: #{ex.message}")
+        # 只读工具内部失败（M10-WP1 盘点）：无未知效应，但瞬态/永久不可判定
+        # ——稳定码不带分类，不猜（无自动恢复资格）
+        ToolResult.fail("skills.list failed: #{ex.message}", "internal_error", nil)
       end
     end
 
@@ -60,10 +62,10 @@ module Sebas
 
       def run(args : JSON::Any, ctx : ToolContext) : ToolResult
         root = @root
-        return ToolResult.error("skills.view: no skills library configured") if root.nil?
+        return ToolResult.fail("skills.view: no skills library configured", "not_configured", ErrorCategory::Permanent) if root.nil?
 
         name = args["name"]?.try(&.as_s?)
-        return ToolResult.error("skills.view requires name") if name.nil? || name.empty?
+        return ToolResult.fail("skills.view requires name", "invalid_args", ErrorCategory::Permanent) if name.nil? || name.empty?
         file = args["file"]?.try(&.as_s?)
         body = ::Sebas::Agents::Skills::Manager.new(root).view(name, file)
         # usage 计数（M7.4-WP4 #444）：只记「读到了正文」这一次，不记失败——
@@ -71,9 +73,10 @@ module Sebas
         ::Sebas::Agents::Skills::UsageStore.new(root).record(name, file ? "view" : "use")
         ToolResult.success(body)
       rescue ex : ::Sebas::Agents::Skills::ManageError
-        ToolResult.error("skills.view: #{ex.message}")
+        ToolResult.fail("skills.view: #{ex.message}", "not_found", ErrorCategory::Permanent)
       rescue ex : ::Exception
-        ToolResult.error("skills.view failed: #{ex.message}")
+        # 正文已读但 usage 计数是否落盘未知（FileWrite 声明）：outcome_unknown
+        ToolResult.fail("skills.view failed: #{ex.message}", "io_error", ErrorCategory::OutcomeUnknown)
       end
     end
 
@@ -90,7 +93,7 @@ module Sebas
 
       def run(args : JSON::Any, ctx : ToolContext) : ToolResult
         root = @root
-        return ToolResult.error("skills.manage: no skills library configured") if root.nil?
+        return ToolResult.fail("skills.manage: no skills library configured", "not_configured", ErrorCategory::Permanent) if root.nil?
 
         ops = parse_ops(args)
         return ops if ops.is_a?(ToolResult)
@@ -103,9 +106,10 @@ module Sebas
         summary = results.map { |res| "#{res.op} #{res.detail}" }.join("; ")
         ToolResult.success("applied #{results.size} operation(s): #{summary}")
       rescue ex : ::Sebas::Agents::Skills::ManageError
-        ToolResult.error("skills.manage: #{ex.message}")
+        ToolResult.fail("skills.manage: #{ex.message}", "manage_rejected", ErrorCategory::Permanent)
       rescue ex : ::Exception
-        ToolResult.error("skills.manage failed: #{ex.message}")
+        # 批量提交中断可能部分生效（L3 Irreversible）：outcome_unknown
+        ToolResult.fail("skills.manage failed: #{ex.message}", "io_error", ErrorCategory::OutcomeUnknown)
       end
 
       # 操作者标识进 ledger：会话加账号足以追溯到「哪个会话改的」，
@@ -116,22 +120,22 @@ module Sebas
 
       private def parse_ops(args : JSON::Any) : Array(::Sebas::Agents::Skills::Op) | ToolResult
         raw = args["operations"]?
-        return ToolResult.error("skills.manage requires a non-empty operations array") if raw.nil?
+        return ToolResult.fail("skills.manage requires a non-empty operations array", "invalid_args", ErrorCategory::Permanent) if raw.nil?
         array = raw.as_a?
-        return ToolResult.error("skills.manage operations must be an array") if array.nil?
-        return ToolResult.error("skills.manage requires a non-empty operations array") if array.empty?
+        return ToolResult.fail("skills.manage operations must be an array", "invalid_args", ErrorCategory::Permanent) if array.nil?
+        return ToolResult.fail("skills.manage requires a non-empty operations array", "invalid_args", ErrorCategory::Permanent) if array.empty?
 
         ops = [] of ::Sebas::Agents::Skills::Op
         array.each_with_index do |item, index|
           hash = item.as_h?
-          return ToolResult.error("operations[#{index}] must be an object") if hash.nil?
+          return ToolResult.fail("operations[#{index}] must be an object", "invalid_args", ErrorCategory::Permanent) if hash.nil?
           op = hash["op"]?.try(&.as_s?)
           name = hash["name"]?.try(&.as_s?)
           if op.nil? || op.empty?
-            return ToolResult.error("operations[#{index}] requires op")
+            return ToolResult.fail("operations[#{index}] requires op", "invalid_args", ErrorCategory::Permanent)
           end
           if name.nil? || name.empty?
-            return ToolResult.error("operations[#{index}] requires name")
+            return ToolResult.fail("operations[#{index}] requires name", "invalid_args", ErrorCategory::Permanent)
           end
           ops << ::Sebas::Agents::Skills::Op.new(
             op: op, name: name,

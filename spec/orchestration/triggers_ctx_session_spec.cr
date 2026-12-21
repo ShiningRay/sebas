@@ -67,19 +67,17 @@ module Sebas
       manager = ::Sebas::Orchestration::TriggerManager.new(engine, bus)
       engine.register(triggers_workflow("wf-event", ::Sebas::Orchestration::DSL::Trigger.new("event", "", "email.message.received"), "scribe"))
       engine.register(triggers_workflow("wf-account", ::Sebas::Orchestration::DSL::Trigger.new("account", "", "disconnected"), "scribe"))
-      manager.start
 
-      begin
-        bus.publish(::Sebas::Platform::Bus::InboundMessage.new("evt-bus-1", "email", "acc-1", "peer", "hi"))
-        bus.publish(::Sebas::Platform::Bus::AccountEvent.new("evt-acc-1", "email", "acc-1", "disconnected"))
+      # #952：bus_loop 移除，事件派发由宿主消费循环内联调 dispatch_event
+      manager.dispatch_event(::Sebas::Platform::Bus::InboundMessage.new("evt-bus-1", "email", "acc-1", "peer", "hi"))
+      manager.dispatch_event(::Sebas::Platform::Bus::AccountEvent.new("evt-acc-1", "email", "acc-1", "disconnected"))
 
-        wait_until(10.seconds) { run_session(store, "run:wf-event:evt-bus-1") != nil }.should be_true
-        wait_until(10.seconds) { run_session(store, "run:wf-account:evt-acc-1") != nil }.should be_true
-        run_session(store, "run:wf-event:evt-bus-1").should eq("agent:scribe:engine:orchestration")
-        run_session(store, "run:wf-account:evt-acc-1").should eq("agent:scribe:engine:orchestration")
-      ensure
-        manager.stop
-      end
+      wait_until(10.seconds) { run_session(store, "run:wf-event:evt-bus-1") != nil }.should be_true
+      wait_until(10.seconds) { run_session(store, "run:wf-account:evt-acc-1") != nil }.should be_true
+      run_session(store, "run:wf-event:evt-bus-1").should eq("agent:scribe:engine:orchestration")
+      run_session(store, "run:wf-account:evt-acc-1").should eq("agent:scribe:engine:orchestration")
+      bus.close
+      store.close
     end
 
     it "cron path derives the owning agent session" do

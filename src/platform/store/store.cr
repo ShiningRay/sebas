@@ -12,10 +12,13 @@ require "./steer_store"
 require "./scheduling_overlay_store"
 require "./telegram_store"
 require "./slack_store"
+require "./weixin_store"
 require "./session_query_store"
 require "./tui_submission_store"
 require "./topic_segment_store"
 require "./projection_store"
+require "./transcript_source_store"
+require "../bus/message_source"
 require "digest/sha256"
 require "../../log"
 require "../../sessions/scheduling/policy"
@@ -45,7 +48,9 @@ module Sebas
       # run 行（M9.2-WP4 #711 runs.list state 过滤）：只取 runs 视图需要的三列。
       record RunRow, id : String, status : String, updated_at : String
 
-      record TranscriptRow, id : Int64, session_key : String, role : String, content : String, created_at : String
+      # source（消息来源元数据）：外部渠道入站的 user 行携带，其余行为 nil
+      record TranscriptRow, id : Int64, session_key : String, role : String, content : String, created_at : String,
+        source : Bus::MessageSource? = nil
 
       record SearchRow, kind : String, key : String, body : String
 
@@ -451,6 +456,65 @@ module Sebas
         "CREATE INDEX IF NOT EXISTS idx_occurrences_due ON occurrences (state, due_at)",
       ]
 
+      # ---- M10-WP2 #830：occurrences 扩展为恢复记录载体（unattended-recovery.md
+      # §5，Q1 裁决「复用 occurrences 扩展，不新建 RecoveryCase 表」）----
+      #
+      # 恢复记录 = occurrences 行：state 扩四个持久恢复态（retry_wait / waiting_user /
+      # reconciling / needs_attention），新增 recovery_payload 承载恢复描述
+      # （RunRecoveryPayload JSON——只含 id/稳定码/计数等安全字段，禁止参数正文）。
+      # SQLite 不能改 CHECK，走表重建：建新表（含扩展约束）→ 整表拷贝 → 换名 →
+      # 重建索引，单迁移事务内完成。既有三组 CHECK 语义逐字保留，另加两组恢复
+      # 约束：① 恢复态必带 payload；② payload 只允许出现在恢复态/共享 lease 态
+      # （claimed）/用户处置终态（skipped、superseded——记录进终态仍保留描述供
+      # all 视图审计），wake 专有态（pending/done/merged/invalid）不带 payload。
+      # retry_wait 沿用「due 集合」约束（due_at 必填、original_wall 必空），被
+      # wake 到期扫描看到的唯一入口仍受 s.enabled=1 JOIN 保护——恢复记录挂在
+      # enabled=0 的共享 schedule（run_recovery_store.RECOVERY_SCHEDULE_ID）下，
+      # expand_all 与 due_occurrences 均不可见（#830 持久层隔离契约）。
+      OCCURRENCES_RECOVERY_SCHEMA_V19 = [
+        <<-SQL,
+          CREATE TABLE IF NOT EXISTS occurrences_v19 (
+            id            TEXT PRIMARY KEY,
+            schedule_id   TEXT NOT NULL REFERENCES wake_schedules(id),
+            slot          TEXT NOT NULL,
+            due_at        TEXT,
+            state         TEXT NOT NULL CHECK (state IN
+                            ('pending','claimed','done','skipped','merged','invalid','superseded',
+                             'retry_wait','waiting_user','reconciling','needs_attention')),
+            original_wall TEXT,
+            original_tz   TEXT,
+            source_wall   TEXT,
+            source_tz     TEXT,
+            resolves_slot TEXT,
+            claimed_by    TEXT,
+            claim_expires_at TEXT,
+            generated_for TEXT,
+            recovery_payload TEXT,
+            created_at    TEXT NOT NULL,
+            UNIQUE (schedule_id, slot),
+            CHECK (state NOT IN ('pending','claimed','done','merged','retry_wait')
+                   OR (due_at IS NOT NULL AND original_wall IS NULL)),
+            CHECK (state != 'invalid'
+                   OR (original_wall IS NOT NULL AND original_tz IS NOT NULL AND due_at IS NULL)),
+            CHECK (due_at IS NOT NULL OR (original_wall IS NOT NULL AND original_tz IS NOT NULL)),
+            CHECK (state NOT IN ('retry_wait','waiting_user','reconciling','needs_attention')
+                   OR recovery_payload IS NOT NULL),
+            CHECK (recovery_payload IS NULL OR state IN
+                   ('retry_wait','waiting_user','reconciling','needs_attention','claimed',
+                    'skipped','superseded'))
+          )
+          SQL
+        "INSERT INTO occurrences_v19 " \
+        "(id, schedule_id, slot, due_at, state, original_wall, original_tz, source_wall, " \
+        "source_tz, resolves_slot, claimed_by, claim_expires_at, generated_for, created_at) " \
+        "SELECT id, schedule_id, slot, due_at, state, original_wall, original_tz, source_wall, " \
+        "source_tz, resolves_slot, claimed_by, claim_expires_at, generated_for, created_at " \
+        "FROM occurrences",
+        "DROP TABLE occurrences",
+        "ALTER TABLE occurrences_v19 RENAME TO occurrences",
+        "CREATE INDEX IF NOT EXISTS idx_occurrences_due ON occurrences (state, due_at)",
+      ]
+
       # ---- M5.2-WP4 延期历史表（commitments-calendar-integration.md §3.4）----
       #
       # 日终四操作（完成/改期/缩范围/退回 Inbox）的可查询迁移序列：「延期历史」
@@ -647,6 +711,16 @@ module Sebas
       # 墙钟，runtime-benchmark.md §3.1：Queued→Running 写 dispatched_at、Running→
       # Done/Failed 写 settled_at、Running→Queued 回退清空二者；批次级对账墙钟，
       # 不用于精确段耗时差值）。
+      WEIXIN_RUNTIME_SCHEMA_V21 = [
+        "CREATE TABLE IF NOT EXISTS weixin_cursor (account_id TEXT PRIMARY KEY, buf TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS weixin_inbox (id INTEGER PRIMARY KEY AUTOINCREMENT, account_id TEXT NOT NULL, event_id TEXT NOT NULL UNIQUE, raw TEXT NOT NULL, dispatched INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS idx_weixin_inbox_pending ON weixin_inbox(account_id, dispatched, created_at)",
+        "CREATE TABLE IF NOT EXISTS weixin_context (event_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, peer TEXT NOT NULL, run_id TEXT, last_used_at TEXT NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS idx_weixin_context_lru ON weixin_context(account_id, last_used_at)",
+        "CREATE TABLE IF NOT EXISTS weixin_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, idempotency_key TEXT NOT NULL, chunk_index INTEGER NOT NULL, client_id TEXT NOT NULL, content TEXT NOT NULL, ctx_event_id TEXT, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(idempotency_key, chunk_index))",
+        "CREATE INDEX IF NOT EXISTS idx_weixin_outbox_pending ON weixin_outbox(status, created_at)",
+      ]
+
       MIGRATIONS = [
         Migration.new(1, SCHEMA + [
           "ALTER TABLE expectations ADD COLUMN members_final INTEGER NOT NULL DEFAULT 0",
@@ -797,6 +871,15 @@ module Sebas
             SQL
           "CREATE INDEX IF NOT EXISTS idx_slack_events_pending ON slack_events(dispatched, created_at)",
         ]),
+        # v19（M10-WP2 #830）：occurrences 扩展为恢复记录载体——state 扩四个
+        # 持久恢复态、新增 recovery_payload 列（Q1：复用 occurrences，不新建
+        # RecoveryCase 表）。SQLite 不能改 CHECK，整表重建（单事务，存量行
+        # 原样拷贝）。恢复行隔离于 wake 调度器的口径见常量上方注释。
+        Migration.new(19, OCCURRENCES_RECOVERY_SCHEMA_V19),
+        # v20（来源元数据）：transcripts 追加可空 source 列；DDL、存量回填（带完成
+        # 标记，失败留待下次启动重试）与读写在 transcript_source_store.cr。
+        Migration.new(20, TRANSCRIPT_SOURCE_SCHEMA_V20),
+        Migration.new(21, WEIXIN_RUNTIME_SCHEMA_V21),
       ]
 
       class Store
@@ -814,6 +897,7 @@ module Sebas
         include ::Sebas::Platform::Store::TuiSubmissionStoreMethods
         include ::Sebas::Platform::Store::ProjectionStoreMethods
         include ::Sebas::Platform::Store::TopicSegmentStoreMethods
+        include ::Sebas::Platform::Store::TranscriptSourceStoreMethods
 
         getter db : ::DB::Database
         getter path : Path
@@ -850,6 +934,11 @@ module Sebas
                 "agent_id; rows kept with agent_id='#{SessionKey::UNKNOWN_AGENT_ID}'"
               end
             end
+          end
+          # v20 来源回填（来源元数据）：完成标记未落即执行、失败留待下次启动重试。
+          # 先算后记——Log 块只在级别放行时才求值，副作用不得放进日志块。
+          if sourced = backfill_transcript_sources_if_due(SchemaMigrator.current_version(@db))
+            Sebas::Log.info { "transcript source backfill (migration v20): rows=#{sourced}" }
           end
           Sebas::Log.info do
             "store opened: #{@path} (journal_mode=#{@db.scalar("PRAGMA journal_mode")}, " \
@@ -1190,19 +1279,23 @@ module Sebas
         property on_transcript_appended : Proc(String, Hash(String, JSON::Any), Nil)? = nil
 
         # 返回落库行（含持久游标 id）：调用方可据此做增量对账或转发事件。
-        def append_transcript(session_key : String, role : String, content : String) : TranscriptRow
-          row = append_transcript_row(session_key, role, content)
-          append_jsonl(session_key, role, content, row.created_at)
+        # source：消息来源（外部渠道入站的 user 行必带，内部写入省略）；JSONL
+        # 归档与 transcript.appended 事件同步带出。
+        def append_transcript(session_key : String, role : String, content : String,
+                              source : Bus::MessageSource? = nil) : TranscriptRow
+          row = append_transcript_row(session_key, role, content, source)
+          append_jsonl(session_key, role, content, row.created_at, source)
           emit_transcript_appended(row)
           row
         end
 
         # DB 行写入（返回落库行；JSONL 归档与事件由调用方决定是否同批）
-        private def append_transcript_row(session_key : String, role : String, content : String) : TranscriptRow
+        private def append_transcript_row(session_key : String, role : String, content : String,
+                                          source : Bus::MessageSource? = nil) : TranscriptRow
           created = now
-          result = @db.exec("INSERT INTO transcripts (session_key, role, content, created_at) VALUES (?, ?, ?, ?)",
-            session_key, role, content, created)
-          TranscriptRow.new(result.last_insert_id, session_key, role, content, created)
+          result = @db.exec("INSERT INTO transcripts (session_key, role, content, created_at, source) VALUES (?, ?, ?, ?, ?)",
+            session_key, role, content, created, source.try(&.to_json))
+          TranscriptRow.new(result.last_insert_id, session_key, role, content, created, source)
         end
 
         private def emit_transcript_appended(row : TranscriptRow) : Nil
@@ -1214,7 +1307,8 @@ module Sebas
             "role"        => JSON::Any.new(row.role),
             "content"     => JSON::Any.new(row.content),
             "created_at"  => JSON::Any.new(row.created_at),
-          }
+          } of String => JSON::Any
+          payload["source"] = JSON.parse(row.source.to_json) if row.source
           begin
             sink.call("transcript.appended", payload)
           rescue ex
@@ -1222,10 +1316,13 @@ module Sebas
           end
         end
 
-        private def append_jsonl(session_key : String, role : String, content : String, created : String) : Nil
+        private def append_jsonl(session_key : String, role : String, content : String, created : String,
+                                 source : Bus::MessageSource? = nil) : Nil
           Dir.mkdir_p(@sessions_dir) unless Dir.exists?(@sessions_dir)
+          entry = {ts: created, session_key: session_key, role: role, content: content}
+          entry = entry.merge({source: source}) if source
           File.open(jsonl_path(session_key), "a") do |io|
-            io.puts({ts: created, session_key: session_key, role: role, content: content}.to_json)
+            io.puts(entry.to_json)
           end
         end
 
@@ -1242,7 +1339,7 @@ module Sebas
         # id 升序即提交顺序，游标因此可与事件里的 cursor 直接比较。
         def transcripts(session_key : String, after_cursor : Int64? = nil) : Array(TranscriptRow)
           rows = [] of TranscriptRow
-          sql = "SELECT id, session_key, role, content, created_at FROM transcripts WHERE session_key = ?"
+          sql = "SELECT id, session_key, role, content, created_at, source FROM transcripts WHERE session_key = ?"
           args = [] of ::DB::Any
           args << session_key
           if cursor = after_cursor
@@ -1250,11 +1347,19 @@ module Sebas
             args << cursor
           end
           @db.query("#{sql} ORDER BY id", args: args) do |result_set|
-            result_set.each do
-              rows << TranscriptRow.new(result_set.read(Int64), result_set.read(String), result_set.read(String), result_set.read(String), result_set.read(String))
-            end
+            result_set.each { rows << read_transcript(result_set) }
           end
           rows
+        end
+
+        # 位置式读取转写行（crystal-db 不支持任意 record 的 as: 映射）
+        private def read_transcript(result_set : ::DB::ResultSet) : TranscriptRow
+          id = result_set.read(Int64)
+          session_key = result_set.read(String)
+          role = result_set.read(String)
+          content = result_set.read(String)
+          created_at = result_set.read(String)
+          TranscriptRow.new(id, session_key, role, content, created_at, read_source(result_set))
         end
 
         # 会话键含路径非法字符（":" 等），清洗并追加短哈希保证唯一（§3.3）

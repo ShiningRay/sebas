@@ -5,6 +5,7 @@ require "./workflows"
 require "./workflow_writer"
 require "./run_cancel_writer"
 require "./run_replay_writer"
+require "./recovery_writer"
 require "./tools_view"
 require "./skills_view"
 require "./plugins_view"
@@ -61,11 +62,13 @@ module Sebas
           plugins.list plugins.get plugins.validate
           plugins.install plugins.enable plugins.disable plugins.activate plugins.rollback plugins.uninstall
           workflows.create workflows.update workflows.delete workflows.enable
+          workflows.get workflows.run
           runs.cancel runs.replay
+          recoveries.resume recoveries.retry recoveries.skip recoveries.cancel
           accounts.list accounts.status accounts.get
           accounts.create accounts.update accounts.delete accounts.enable accounts.disable accounts.rotate-credential
           channels.probe
-          onboarding.begin onboarding.poll onboarding.cancel
+          onboarding.begin onboarding.poll onboarding.verify onboarding.cancel
         ]
 
         getter store : ::Sebas::Platform::Store::Store
@@ -91,6 +94,11 @@ module Sebas
         setter run_cancel_writer : ::Sebas::Admin::Service::RunCancelWriter?
         # runs.replay 实现（M9.2-WP4 #711）：网关注入（需要引擎注册表新城 run）。
         setter run_replay_writer : ::Sebas::Admin::Service::RunReplayWriter?
+        # workflows.run 实现（手动立即运行）：网关注入（需要引擎注册表与账本）。
+        setter workflow_run_writer : ::Sebas::Admin::Service::WorkflowRunWriter?
+        # recoveries.resume / retry / skip / cancel 写服务（M10-WP4 #832）：网关注入
+        # （同一恢复服务口径——guarded transition + 账本审计 + 与自动派发互斥）。
+        setter recovery_writer : ::Sebas::Admin::Service::RecoveryWriteService?
         # tools.list 只读视图（M9.3-WP2 #715）：网关注入（需要渠道表/协作面/技能根）。
         setter tools_view : ::Sebas::Admin::Service::ToolsView?
         # skills.list / skills.view 只读视图（M9.3-WP3 #716）：网关注入（技能库根）。
@@ -155,12 +163,18 @@ module Sebas
           when "join"                       then fork_join(command, params)
           when "llm.metrics.snapshot"       then metrics_snapshot(params)
           when "workflows.list"             then workflows_list
+          when "workflows.get"              then workflows_get(params)
           when "workflows.create"           then workflows_write("workflows.create", params)
           when "workflows.update"           then workflows_write("workflows.update", params)
           when "workflows.delete"           then workflows_write("workflows.delete", params)
           when "workflows.enable"           then workflows_write("workflows.enable", params)
+          when "workflows.run"              then workflows_run(params)
           when "runs.cancel"                then runs_cancel(params)
           when "runs.replay"                then runs_replay(params)
+          when "recoveries.resume"          then recoveries_write("resume", params)
+          when "recoveries.retry"           then recoveries_write("retry", params)
+          when "recoveries.skip"            then recoveries_write("skip", params)
+          when "recoveries.cancel"          then recoveries_write("cancel", params)
           when "tools.list"                 then tools_list(params)
           when "skills.list"                then skills_list(params)
           when "skills.view"                then skills_view_read(params)
@@ -194,6 +208,7 @@ module Sebas
           when "onboarding.begin"           then onboarding_dispatch("onboarding.begin", params)
           when "onboarding.poll"            then onboarding_dispatch("onboarding.poll", params)
           when "onboarding.cancel"          then onboarding_dispatch("onboarding.cancel", params)
+          when "onboarding.verify"          then onboarding_dispatch("onboarding.verify", params)
           when "models.add"                 then models_write("models.add", params)
           when "models.remove"              then models_write("models.remove", params)
           when "models.enable"              then models_write("models.enable", params)
@@ -461,6 +476,47 @@ module Sebas
           Result.invalid("runs.replay: invalid params (#{ex.message})")
         end
 
+        # recoveries.resume / retry / skip / cancel（M10-WP4 #832，§10「全部经
+        # 同一恢复服务、鉴权和 guarded transition」）：recovery_id 必填；operator
+        # 记入账本载荷。语义单点在 RecoveryWriteService（与自动派发共用
+        # claim/审计/互斥），传输层不得直连 SQLite 另造语义。
+        private def recoveries_write(action : String, params : Hash(String, JSON::Any)) : Result
+          writer = @recovery_writer
+          return Result.unavailable("recoveries.#{action} not available: recovery writer 未装配") unless writer
+
+          recovery_id = params["recovery_id"]?.try(&.as_s?)
+          return Result.invalid("recovery_id is required") if recovery_id.nil? || recovery_id.empty?
+
+          operator = params["operator"]?.try(&.as_s?) || "token-authenticated"
+          case action
+          when "resume" then writer.resume(recovery_id, operator)
+          when "retry"  then writer.retry(recovery_id, operator)
+          when "skip"   then writer.skip(recovery_id, operator)
+          else               writer.cancel(recovery_id, operator)
+          end
+        rescue ex : JSON::ParseException
+          Result.invalid("recoveries.#{action}: invalid params (#{ex.message})")
+        end
+
+        private def workflows_get(params : Hash(String, JSON::Any)) : Result
+          id = params["id"]?.try(&.as_s?)
+          return Result.invalid("id is required") if id.nil?
+          Workflows.get(@data_dir, id)
+        end
+
+        # workflows.run（手动立即运行）：id 必填；operator 记入账本载荷；
+        # event_id 可选（显式传时经引擎 intent 幂等去重，缺省一次性新 run）。
+        private def workflows_run(params : Hash(String, JSON::Any)) : Result
+          writer = @workflow_run_writer
+          return Result.unavailable("workflows.run not available: run writer 未装配") unless writer
+
+          id = params["id"]?.try(&.as_s?)
+          return Result.invalid("id is required") if id.nil? || id.empty?
+
+          operator = params["operator"]?.try(&.as_s?) || "token-authenticated"
+          writer.run(id, operator, params["event_id"]?.try(&.as_s?))
+        end
+
         private def workflows_list : Result
           agent_ids = ::Sebas::Platform::Config::CURRENT.get.agents.keys
           Workflows.list(@data_dir, agent_ids, @workflow_ids_getter.try(&.call))
@@ -502,14 +558,15 @@ module Sebas
 
           agent_id = params["agent_id"]?.try(&.as_s?)
           return Result.invalid("agent_id is required") if agent_id.nil? || agent_id.empty?
-          template = params["template"]?.try(&.as_s?)
-          return Result.invalid("template is required") if template.nil? || template.empty?
+          # template 可空（2026-12-19 裁决）：空 = 从零建档，非空 = 克隆该 agent 目录
+          template = params["template"]?.try(&.as_s?) || ""
           display_name = optional_string(params, "display_name")
           model = optional_string(params, "model")
           persona_patch = optional_string(params, "persona_patch")
+          avatar = optional_string(params, "avatar")
           begin
             tags = string_array(params, "tags")
-            receipt = admin.create(template, agent_id, display_name, model, tags, persona_patch)
+            receipt = admin.create(template, agent_id, display_name, model, tags, persona_patch, avatar)
             @event_sink.try(&.call("agent.created", {
               "agent_id" => JSON::Any.new(receipt["agent_id"].as_s),
               "template" => JSON::Any.new(receipt["template"].as_s),

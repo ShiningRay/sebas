@@ -49,7 +49,7 @@
 | # | 期级条目 | 判定 | 证据 / 缺口 |
 | --- | --- | --- | --- |
 | 1 | 同渠道 N 账号互不串扰（WeCom/Lark/Slack 各两账号） | 部分通过 | 有：`spec/channels/wecom_spec.cr`（两账号同渠道、A 的密文投 B 被 403）、`lark_spec.cr`、`slack_socket_mode_spec.cr` 各含两账号隔离例；缺：三渠道真机互不串扰 |
-| 2 | 长连接三形态跑通、不新增公网 IP 依赖 | **待裁决**（未通过） | 有：三形态代码与 mock WSS spec；缺：真机（#21/#22/E.1#13 凭据未提供）与降级裁决 |
+| 2 | 长连接三形态跑通、不新增公网 IP 依赖 | **通过（降级例外，2026-12-19 裁决）** | 三形态代码与 mock WSS spec 交付（M8.1-WP3/4/5），均免公网出站；真机未验按降级例外收口（见下节裁决），显式未验证项已列，release notes 随发版注明 |
 | 3 | TokenProvider 抽象未破坏 | 通过 | `src/channels/common/token_provider.cr` + spec，全量绿 |
 | 4 | 配置热更新覆盖新渠道 | 通过（spec 级） | `spec/platform/cli/messenger_wiring_spec.cr` 改形态 / 改凭据 / 删账号三例 |
 | 5 | email IDLE 五要素 | 部分通过 | 有：代码与 `email_idle_spec` / `email_backoff_spec`；缺：真机长稳 |
@@ -58,24 +58,32 @@
 | 8 | 进程面板（三类来源一致、无 token 拒绝、terminate L3、TUI 分区） | 通过（假 provider） | M8.5-WP1…WP6；真实 OS 生产者与 Windows Job 句柄见「未实测」 |
 | 9 | 斜杠命令四类 e2e | 部分通过 | M8.6-WP5 四条 e2e + 负例；真实 TUI 适配器 / IMAP / 30s deny 未观测 |
 | 10 | 三平台 | 通过 | CI run 48945823118：spec×3 与 release build×3 全 success |
-| 11 | 文档 / CHANGELOG / 版本号 | 部分通过 | docs FAIL=0；`shard.yml` 与 `src/version.cr` 均 0.6.0；**CHANGELOG 仍 `[Unreleased]`，发版 PR 转正** |
+| 11 | 文档 / CHANGELOG / 版本号 | 通过 | docs FAIL=0；`shard.yml` 与 `src/version.cr` 均 0.6.0；CHANGELOG 已随发版 PR 转 `[0.6.0] - 2026-12-19` 并开新 Unreleased |
 
-### 长连接降级裁决（待 Maintainer）
+### 长连接降级裁决（Maintainer，2026-12-19）
 
-按 `m8-channels.md` 降级例外三条附带条件，需裁定：
+**结论：三形态（企微 AIBot / 飞书 WS / Slack Socket Mode）本期以 mock/spec 证据按降级例外收口，期级条目 2 判「通过（降级例外）」。**
 
-> M8.1-WP3 企微 AIBot、M8.1-WP4 飞书 WS、M8.1-WP5 Slack Socket Mode 本期只有 mock/spec 证据、无真机
->（依赖 #21、#22、E.1#13），是否按降级例外裁定「本期以回调 / 未验证收口」？
-
-三条件当前状态：① 裁决记录写入本文件——待补；② 计入「长连接未实现」显式未验证项——本段与「未实测」已列；
-③ v0.6.0 release notes 注明该渠道形态——发版时补。三条齐备后方可计入通过。
+- **条款口径**：`m8-channels.md` 降级例外原文触发条件为「形态不可用」（官方 API 与调研不符无法按备选实现 /
+  Crystal 侧无可用客户端）；本期实际情形是三形态代码与 mock WSS spec 均已交付（M8.1-WP3/4/5），卡点为
+  #21、#22、E.1#13 外部凭据未就绪导致真机未验——系**扩展适用**该条款于「已实现未实测」情形，非条款原文情形。
+- **裁决理由**：#21/#22 已于 2026-12-19 关闭（企微/飞书凭据就绪），但三形态齐备的真机收发验证仍缺 Slack 侧
+  前置（E.1#13）；真机收发、隔离与长稳验证工作量大，归后续期按需补测转通过，不阻塞 v0.6.0。
+- **附带条件兑现**：① 裁决记录写入本文件——本节即兑现；② 「长连接未验证」显式未验证项——本节与
+  「未实测」清单已列；③ v0.6.0 release notes 注明三渠道长连接形态未验证——随发版 PR 兑现。
+- **后续路径**：补真机证据转通过的可选路径保留（企微/飞书凭据已就绪，Slack 待 E.1#13）；后续期如补齐，
+  在该期 gate 中升级判定。
 
 ### 判定
 
-- **质量面**：format / spec / ameba / docs / release 四条 + 三平台 CI 全绿，无代码阻断。
-- **门禁面**：期级 11 条中 5 条通过、4 条部分、1 条待裁决（长连接）、1 条随发版 PR 完成（CHANGELOG）。
-- **结论**：**暂不进入 v0.6.0 发版流程**。解除顺序：长连接裁决（或真机证据）→ CHANGELOG 转
-  `[0.6.0] - 日期` 并开新 Unreleased → 本段回填裁决结论 → 终验复跑。
+- **质量面**：format / spec / ameba / docs / release 四条 + 三平台 CI 全绿，无代码阻断。M8.8-WP5 端到端
+  验收揭出的 #896（IPC 帧字段泄漏阻塞七命令写面）与 #897（HTTP 非法 JSON 裸 500）已随 PR #901/#902 修复
+  合入，「七命令双传输同形」转通过（[m8-gate-m88.md](m8-gate-m88.md)）；#855 测试白名单违规清零并补
+  e2e-static 门禁的 spec/ 触发（PR #910）。
+- **门禁面（终判，2026-12-19）**：期级 11 条中 **7 条通过**（含长连接降级例外裁决与 CHANGELOG 随发版 PR
+  转正）、**4 条部分**（条目 1/5/6/9，各缺一项真机或旁证，均如实入档「未实测」清单，不阻断发版）。
+- **结论**：**期级判定 Go，进入 v0.6.0 发版流程**。发版 release notes 须注明三渠道长连接形态未验证
+  （降级例外附带条件③）；真机缺口归后续期按需补测（条目 1/5/6/9 与长连接补测路径保留）。
 
 ## M8.3-WP2 协议核心验收（#463）
 
@@ -280,10 +288,21 @@
   `CHANGELOG.md`；Proposal §5.4/§4.5 由 Scribe 同步。
 - 范围外：不新增命令或行为；P1（`/queue`、`/btw`、`/archive confirm`、控制行过滤、TUI 补全）不做。
 
+
+## M8.7 / M8.8 期中验收节（拆分至独立文件）
+
+体量口径（scribe.md §文档拆分原则）超限后按章拆分，主文件保留索引；期级判定与总未实测清单仍在主文件：
+
+- **M8.7 扫码 onboarding 验收（#820–#825）**：[m8-gate-m87.md](m8-gate-m87.md)——WP1–WP5 交付与端到端
+  验收、真机补测（Maintainer 两平台逐步留痕）、登记位、M8.7 未实测清单。
+- **M8.8 账号写命令族验收（#845–#850）**：[m8-gate-m88.md](m8-gate-m88.md)——WP1–WP4 交付一览、WP5
+  真实 gateway 端到端验收表（七命令、同名跨渠道、rotate 三源、安全清扫）、登记位（IPC 帧字段泄漏缺陷、
+  非法 JSON 裸 500、自引用 duplicate park）、#144 发版前置对账（**M8.8 双传输同形为部分通过，IPC 写面
+  修复卡落地前未闭合**）。
 ## 未实测（诚实记录）
 
-- **长连接真机**：企微 AIBot、飞书 WS、Slack Socket Mode 只有 mock/spec 证据；真机依赖 #21、#22、E.1#13，
-  按「长连接降级裁决」待 Maintainer 裁定，未裁定前不计入期级通过。
+- **长连接真机**：企微 AIBot、飞书 WS、Slack Socket Mode 只有 mock/spec 证据；真机依赖 #21、#22、E.1#13。
+  2026-12-19 Maintainer 已按降级例外裁决收口（见「长连接降级裁决」节），真机补测转通过路径保留。
 - **WeCom 两账号隔离**：spec 尚无对应例，三渠道真机互不串扰未测。
 - **email IDLE 真机长稳**：代码与 spec 覆盖五要素，30 分钟级真机稳定性未测（`15-risks.md` §15.1 已列）。
 - **MCP gateway 挂载的 resources/prompts**：`/mcp` 已挂 gateway（工具面），resources/prompts 因契约未定义

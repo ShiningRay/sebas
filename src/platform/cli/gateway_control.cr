@@ -101,10 +101,12 @@ module Sebas
           if @lifecycle_store.archived?(session_key)
             Log.info { "read-only command receipt for archived session #{session_key} (event=#{message.event_id})" }
           else
-            @store.append_transcript(session_key, "user", message.content.strip)
+            # 命令原文同外部消息一样带来源落库（它也经同一渠道发来）
+            @store.append_transcript(session_key, "user", message.content.strip,
+              source: Bus::MessageSource.of(message))
             @store.append_transcript(session_key, "agent", receipt)
           end
-          send_args = JSON.parse({channel: message.channel_type, peer: message.peer, content: receipt}.to_json)
+          send_args = JSON.parse({channel: message.channel_type, account: message.account_id, peer: message.peer, content: receipt}.to_json) # 回复显式带来源账号（M10.2-WP2 #876）：缺 account 会取同渠道首个 adapter 串号
           result = @executor.run("message.send", send_args,
             Tools::ToolContext.new(session_key, message.account_id, message.event_id, @store))
           Log.warn { "control receipt send failed (event=#{message.event_id}): #{result.error}" } unless result.ok?

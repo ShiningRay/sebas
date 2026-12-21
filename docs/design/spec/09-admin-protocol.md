@@ -25,13 +25,14 @@
 
 | 域 | 操作 |
 |---|---|
+| Agent 管理（M7.3-WP1 #429；语义见 [tui-agent-view.md](../proposals/tui-agent-view.md) §4.3） | `agents.list / create / update`。`create` 的 `template` **可空**（2026-12-19 Maintainer 裁决，改写 #162 模板语义）：空 = 从零建档（默认 SOUL.md，起步文案与 registry 首建同源），非空 = 克隆该 agent 目录（须含 SOUL.md）；`model` 缺省按「模板 → main」继承，均缺则 400；免模板回执与 `agent.created` 事件的 `template` 字段为空串。`avatar` 写入开放（2026-12-19 Q9 放开，裁决见 [web-agent-console.md](../proposals/web-agent-console.md) §9）：`create` 可选参数、`update` 补丁字段，emoji 单字素簇或绝对 http(s) URL（校验与 `agents.list` 的 `avatar_kind` 同走 `Config::Avatar` 单点）；update 空串/null = 清除（落 YAML null） |
 | 账号（M8.8，#846/#847，形状见下方「账号域」） | `accounts.list / get / status / create / update / delete / enable / disable / rotate-credential` |
 | 渠道回调 | `POST /cb/<channel>/<account_id>/<path>`（验签→落库→入总线，§5.2） |
 | Webhook | `POST /hooks/wake`、`POST /hooks/<name>`（带鉴权，触发 workflow） |
-| 编排 | `workflows.list / create / update / delete / enable`；`runs.list / get / replay`（账本回放）；`runs.cancel` |
+| 编排 | `workflows.list / get / run / create / update / delete / enable`；`runs.list / get / replay`（账本回放）；`runs.cancel` |
 | 审批 | `approvals.list / approve / deny`（含 pending 队列、超时策略展示） |
-| 命令面（M8.6，#653） | `commands.list`（匿名读）：返回注册表 `name/usage/summary/elevated/read_only/channels`，与聊天内 `/help` 同源，供 TUI 补全与渠道注册消费；只读元数据，不含会话内容 |
-| 能力面（M9.3，#697） | `tools.list {agent?}`、`skills.list`、`skills.view {name}`（三条均匿名读，形状见 [capability-admin-view.md](../proposals/capability-admin-view.md) §3.2–§3.4）：`tools.list` 报 turn 期真值生效面与 allow 归一化、每工具 `source/side_effect/risk/included/excluded_by?`；`skills.list` 只读技能库（`usage{count,last_activity}`、`stale`、`usage_available`），`skills.view` 直读正文——两者都不写 usage、不过审批门、不受 `tools.allow` 裁剪 |
+| 命令面（M8.6，#653） | `commands.list`（HTTP 要求 token——2026-12-16 收紧裁决后不在匿名白名单，IPC 沿用既有读命令口径）：返回注册表 `name/usage/summary/elevated/read_only/channels`，与聊天内 `/help` 同源，供 TUI 补全与渠道注册消费；只读元数据，不含会话内容 |
+| 能力面（M9.3，#697） | `tools.list {agent?}`、`skills.list`、`skills.view {name}`（三条 HTTP 均要求 token——2026-12-16 收紧后仅 `sessions.list` 匿名；形状见 [capability-admin-view.md](../proposals/capability-admin-view.md) §3.2–§3.4）：`tools.list` 报 turn 期真值生效面与 allow 归一化、每工具 `source/side_effect/risk/included/excluded_by?`；`skills.list` 只读技能库（`usage{count,last_activity}`、`stale`、`usage_available`），`skills.view` 直读正文——两者都不写 usage、不过审批门、不受 `tools.allow` 裁剪 |
 | 事件流 | `events.subscribe`（SSE / NDJSON 推送，按域过滤） |
 | LLM 指标（M7.5 §8） | `llm.metrics.snapshot {session_key}` 只读快照；`event.llm.request.*` 四类事件按 `llm.metrics` capability 过滤后推送 |
 | 会话 | `sessions.list / read`（只读查看，转录归档；过滤与回放契约见下方「会话查询」）；`sessions.ensure {session_key, peer}`（TUI 写命令，预登记空历史会话，见 TUI 提案 §2） |
@@ -50,6 +51,7 @@
 - 事实来源是 sessions 表；只有 transcripts、从未登记过 sessions 行的历史会话按 `active` / `user` 并入结果（与 `Lifecycle#touch` 的缺省值同口径），保证旧库覆盖面不缩水。
 - **默认 `status=["active","dormant"]`**：`archived` 须显式列出；非法元素 `error_response` 拒绝。
 - `sessions.read` 走 SQLite 时返回 transcript id 游标（entries 每项带 `cursor`）并支持 `after_cursor` 对账：只返回 `id > after_cursor` 的行、保持 id 升序；追平后返回空数组而不是报错，非法游标（负数/非整数）`error_response`。游标能力由 M6.5-WP2（#265）落地。
+- `sessions.read` 条目在行带来源时（外部渠道入站的 user 行）另带 `source` 对象：`channel` / `account` / `peer` 必有，`chat_type` / `sender` / `subject` 可选；无来源的行不带该键。归档回放对带 `source` 的条目原样透传（口径见 [§6.1](06-session-memory.md)）。
 - **已 GC 的归档会话从 `archived_path` 按数组原序全量回放、不带 cursor**，此时传 `after_cursor` 一律 `error_response`。
 
 **进程域（M8.5，#511）**：
@@ -64,6 +66,11 @@
 
 - 身份定位一律 `(channel, account_id)` 双键；身份字段不可改，凭据只走 `rotate-credential`（source-only，M8.8-WP3），
   enable/disable 写配置开关经热更新管线生效；写命令要求 token，读命令匿名口径随 2026-12-16 收紧裁决（§9.1 表外不再假设匿名读）。
+- **帧信封键不属于业务参数（#896）**：TUI/CLI 的 `client.request` 把载荷平铺进 `{type, id, ...}` 帧顶层，
+  服务端把整帧 `data` 当 params——`type`（纯控制键）与 `id`（请求关联键；`approvals.approve|deny` 的审批 id
+  与帧 id 同字段是 §9.2 既有约定，`processes.terminate` 用 `process_id` 规避复用是同款教训）不计入
+  `accounts.create/update` 的闭集 unknown 校验；信封键也无落盘消费者（account_node/apply_patch 只读白名单键）。
+  HTTP 直连不带信封键，行为不变。新增带闭集校验的命令沿用同一豁免，业务参数应避免占用 `type`/`id` 键名。
 - `accounts.rotate-credential {channel, account_id, name, source}`（M8.8-WP3 #848）：`name` 只收该渠道/形态
   `required_credential_groups` 内的名字，未知名 `invalid_argument`；`source ∈ {kind:"file",path} / {kind:"env",name} / {kind:"stdin"}`，
   file/env 由 gateway 就地读取；`stdin` 仅本地 CLI，值经 IPC `stdin_value` 可信通道传入，HTTP 载荷含 `stdin_value` 或
@@ -77,7 +84,9 @@
   `Flow` 取得扫码凭据（设备码/轮询全内存态），经与 `sebas setup` 扫码分支共用的 `Landing` 落地服务写 vault 与
   `credential_refs`（先 vault 后配置、失败按引用回滚、五态回执 Accepted/Unverified/Duplicate/Rejected/Failed）——
   与 setup/admin 不存在第二条配置写路径。仅 lark/wecom；经 setup 的 data_dir 级排他锁互斥；`--non-interactive`
-  不渲染二维码只给 URL；授权未完成不落盘；回执与终端输出不含 secret 与设备码。鉴权、幂等形状跟 accounts.create
+  不渲染二维码只给 URL；授权未完成不落盘；日志、回执与异常消息不含 secret 与设备码——终端/管理台
+  出于扫码目的展示 `verification_url` 本身（企微该 URL 即二维码载荷、内嵌 `scode`，见
+  [10-security.md](10-security.md) §10.5 的重放面口径）。鉴权、幂等形状跟 accounts.create
   （[accounts-admin-write.md](../proposals/accounts-admin-write.md) §7）。
 - `accounts.status {channel, account_id}` 只读运行期快照（IPC 查询串/NDJSON、HTTP GET `/api/v1/accounts.status` 同形）：
   - `health` / `bound`：监督体双键只读快照 + 适配器；`disabled` / `parked` 是独立状态，不伪装 `offline`；`missing` = Q4 显式缺凭据账号。
@@ -91,7 +100,8 @@
   gateway 未装配统一 501。`accounts.delete` 注销后清空该账号事件环（限流桶随适配器实例消亡）；CLI 面板 `sebas accounts status <channel>/<account>`。
 - `onboarding.begin / onboarding.poll / onboarding.cancel`（Web 扫码接线，#867）：仅 lark/wecom，AUTH_REQUIRED，
   IPC 查询串与 HTTP POST `/api/v1/onboarding.*` 同形。会话与 device_code 全程驻网关内存，web 只拿
-  `verification_url`（非机密）与轮询态；**凭据与设备码不出网关**。`begin {channel, account_id, agent_id?}`
+  `verification_url`（扫码必需的展示件；企微该 URL 内嵌 `scode`，重放面口径见
+  [10-security.md](10-security.md) §10.5）与轮询态；**凭据与设备码不出网关**。`begin {channel, account_id, agent_id?}`
   （agent 缺省 `main`，#866 同口径）回 `{attempt_id, channel, platform, verification_url, qr_matrix, interval,
   expires_in}`（`qr_matrix` 为 01 行矩阵渲染辅助，`verification_url` 才是规范事实）；
   同渠道单活，新 begin 使旧 attempt 失效。`poll {attempt_id}` 推进一步回
@@ -105,12 +115,13 @@
 
 **事件载荷（M6.5-WP2 #265，[tui-conversational-console.md](../proposals/tui-conversational-console.md) §4.1 / §4.2）**：
 
-- `event.transcript.appended`：`{session_key, cursor, role, content, created_at}`。`cursor` 即 `transcripts.id`，严格递增；发出时机为事务提交之后（持锁路径内不发布），因此收到事件再去 `sessions.read` 一定读得到该行。
+- `event.transcript.appended`：`{session_key, cursor, role, content, created_at}`；行带来源时附 `source`（与 `sessions.read` 条目同形）。`cursor` 即 `transcripts.id`，严格递增；发出时机为事务提交之后（持锁路径内不发布），因此收到事件再去 `sessions.read` 一定读得到该行。
 - `event.approval.requested`：`{id, tool, args, run_id, deadline, deny_only}`，字段与 `approvals.pending` 单项一致（`deadline` 为 RFC3339）；发出时该请求已在 pending 中。
   `deny_only=true` 表示 `args` 未完整展示（见 [command-execution.md](../proposals/command-execution.md) §6.1），
   管理面须收起批准入口，只留拒绝；中心侧同样拒绝批准（`approvals.approve` 返回
   `no pending approval <id>`，pending 保留到超时或被拒绝）。
 - `event.approval.decided`：`{id, tool, run_id, approved, reason}`。审批终态是权威来源（`approvals.pending` 只描述当下），事件仅作提示；迟到的批准被拒（deadline 已过）同样发出 `approved=false` 的 decided。
+- `event.workflow.started`：`{workflow, event_id, session}`——每次真实 run 启动恰一帧（cron / webhook / event / account 触发与恢复重放同源，`Engine#start` 与 `run_sync` 两路都发）。发出时机在 intent 落库之后：重放/重复投递的同 `event_id` 二次启动不再发，事件与 run 一一对应；sink 抛错只记日志，不波及 run。消费方（概览画布触发器脉冲）按 `workflow` 对应画布触发器节点。
 - 事件是旁路：sink 未装配或抛错都不影响事务提交与审计账本。
 
 **TUI 入站与出口（M6.5-WP4 #267，[tui-conversational-console.md](../proposals/tui-conversational-console.md) §2 / §3.1）**：
@@ -170,22 +181,45 @@
 错误文案与载荷形状收敛到 `src/admin/service/`（`Result` + `Sessions` + `Commands`），两个传输只做编解码：
 
 - IPC：`src/admin/ipc/server.cr` 的 `service_response` 把帧送进 `Commands#call`，按 `Result` 回帧；
-  认证闸仍在传输层（写命令要求 hello token，读命令匿名），顺序与 M8 一致。
+  认证闸仍在传输层（IPC 侧写命令要求 hello token，读命令匿名，沿用 socket 边界），顺序与 M8 一致。
 - HTTP：`Admin::HTTP::Server` 持有**同一个** `Commands` 实例（gateway 装配时注入），
-  读命令在既有 token 闸之前分流、写命令在闸后分流；`Commands.auth_required?` 是唯一认证口径。
-- 命令表（24 条，点号命名，不做 RESTful 资源化）：`agents.list/create/update`、
+  匿名白名单（`Commands::ANONYMOUS_READ`，仅 `sessions.list`）在 token 闸之前分流，其余读写命令一律在闸后；
+  `Commands.auth_required?` 是唯一认证口径（2026-12-16 收紧裁决，随 #853 落地）。
+- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 注册表 2026-12-20 口径共 63 条）：`agents.list/create/update`、
   `sessions.list/read`、`approvals.pending/approve/deny`、`tui.input`、`tui.submissions.get`、
   `sessions.ensure`、`fork`、`join`、`llm.metrics.snapshot`、`workflows.list`、
-  `workflows.create/update/delete/enable`、`runs.cancel`、`runs.replay`、`tools.list`、
-  `skills.list`、`skills.view`。HTTP 方法：读 `GET`、写 `POST`；
+  `workflows.get`、`workflows.create/update/delete/enable`、`workflows.run`、`runs.cancel`、`runs.replay`、`tools.list`、
+  `skills.list`、`skills.view`（以上 24 条为首批；`workflows.run` 为 2026-12-20
+  手动立即运行补入），其后并入 `providers.list/get/create/update/delete/rotate-key`、
+  `models.list/refresh/add/remove/enable`、`plugins.list/get/validate/install/enable/disable/activate/rollback/uninstall`、
+  `accounts.list/status/get/create/update/delete/enable/disable/rotate-credential`、`channels.probe`、
+  `onboarding.begin/poll/cancel`（34 条；另有 `recoveries.resume/retry/skip/cancel`
+  四条见下节）。HTTP 方法：读 `GET`、写 `POST`；
   参数来自查询串或 JSON body，`after_cursor` 只在能解析为整数时转整数。
 - `runs.list` 支持 `state ∈ unfinished|terminal|all`（缺省 `unfinished`，非法值
   HTTP 400 / IPC `error`）；`terminal`/`all` 的条目带 `status` 与 `updated_at`，按后者倒序。
   `runs.replay` 只接已终态 run：`outcome_unknown`、`interrupted`、workflow 未注册、
   effectful 动作缺 `idempotency_key` 均前置拒绝（412/409），通过后按 `:replay:<n>` 递增生成新 run。
-- 认证口径：写命令与提交、审批决策（`agents.create/update`、`tui.input`、`sessions.ensure`、
-  `approvals.approve/deny`、`fork`、`join`）无 token 一律 401；其余读命令匿名，
-  行为与 IPC 既有口径逐字一致，不因新增路由放宽或收紧。
+- `workflows.run`（手动立即运行，2026-12-20）：`id` 必填，经引擎注册表 `Engine#start`
+  立即启动一次 run，`ctx_session` 按 `workflow.agent` 派生（与 cron/bus 触发同点）。
+  `event_id` 缺省一次性 `manual:<id>:<hex>`（一次调用一次新 run）；显式传时经
+  intent 幂等去重，重复调用不重跑（回执 `status=exists`）。未注册两态分流：
+  目录无 `<id>.yaml` 404，文件在但未装载 409（原因与 `workflows.list` 的
+  `directory.skipped` 同词表）。成功启动记账本 `run.manual_started`（operator 审计）。
+- 恢复写命令（M10-WP4 #832，unattended-recovery.md §10）：`recoveries.resume / retry / skip / cancel`
+  四条（写 POST、认证强制）。语义单点在 RecoveryWriteService（与自动派发共用 claim/审计/互斥，
+  展示层不直连 SQLite）：`resume` 仅 `waiting_user`（补凭据/信息后显式继续，派发 Attempt 不再弹回）；
+  `retry` 适用于 `needs_attention/retry_wait/reconciling`；`skip → skipped`、`cancel → superseded`
+  （终态不伪报原 Run 成功，后续不得再自动派发）。Attempt 在途（claimed 被他者持有）一律 409；
+  同一 guarded 状态机闭集（§5 TRANSITIONS）与原 Run 账本审计覆盖全部四命令。
+- 恢复通知（M10-WP4 #832）：仅在进入 `waiting_user`、无法自动对账、预算耗尽、deadline 风险四类迁移
+  通知；同一目标同一原因去重（账本 `recovery.notify` 尾条 reason 比对），状态变化才更新；投递走来源
+  会话出站三元组（engine/orchestration 内部会话无外部收件人则仅账本留痕），Delivery 失败只影响通知
+  本身，不改变恢复记录与 Run 状态。
+- 认证口径（2026-12-16 Maintainer 收紧裁决，随 #853 落地）：匿名白名单 `Commands::ANONYMOUS_READ` 仅 `sessions.list`
+  （供控制台连接探针），其余读写命令（含 `agents.list`、`workflows.list`、`workflows.get`、`tools.list`、`skills.list`、`plugins.list`、
+  `providers.list`、`commands.list` 等数据面读命令）无 token 一律 401；新增命令默认要 token，显式进白名单才匿名
+  （fail-closed）。IPC 侧沿用 socket 边界：写命令要求 hello token，读命令匿名。
 - 形状约束：同一命令在两种传输上返回同一份 JSON（`{"sessions":[...],"entries":[...]}`、
   `{"agents":[...]}`、`{"pending":[...]}`、`{"entries":[...]}`、`{"result":...}`），
   由 `spec/admin/service_spec.cr` 在同一用例里同时起 IPC 与 HTTP 断言相等；

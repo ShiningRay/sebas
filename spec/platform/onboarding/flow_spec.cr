@@ -47,6 +47,31 @@ private def flow_poll(status : FlowNS::PollStatus, delta : Int32 = 0) : FlowNS::
   FlowNS::PollOutcome.new(status, delta)
 end
 
+private def vr_provider(poll_outcomes, verify_outcomes, capable : Bool = true) : VerifyFlowProvider
+  VerifyFlowProvider.new([flow_begin], poll_outcomes, verify_outcomes, capable)
+end
+
+class VerifyFlowProvider < ScriptedFlowProvider
+  getter verify_codes = [] of String
+  getter verify_calls = 0
+
+  def initialize(begin_results, poll_outcomes,
+                 @verify_outcomes : Array(FlowNS::PollOutcome),
+                 @capable : Bool = true)
+    super(begin_results, poll_outcomes)
+  end
+
+  def verify_capable? : Bool
+    @capable
+  end
+
+  def verify(code : String, state : FlowNS::PollState) : FlowNS::PollOutcome
+    @verify_calls += 1
+    @verify_codes << code
+    @verify_outcomes.shift? || FlowNS::PollOutcome.new(FlowNS::PollStatus::VerificationRequired)
+  end
+end
+
 describe FlowNS::Flow do
   it "交互模式渲染二维码与可点击 URL，授权成功后回传凭据与创建者" do
     provider = ScriptedFlowProvider.new(
@@ -148,5 +173,102 @@ describe FlowNS::Flow do
     result.status.should eq(FlowNS::FlowStatus::Cancelled)
     result.detail.should eq("用户取消")
     result.credentials.should be_empty
+  end
+
+  describe "二次验证码 CLI 流（M10.2-WP1 #875）" do
+    it "错一次后受理：验证码经 provider 提交平台，受理回 polling 续到 authorized" do
+      provider = vr_provider(
+        [flow_poll(FlowNS::PollStatus::Waiting),
+         flow_poll(FlowNS::PollStatus::VerificationRequired),
+         flow_poll(FlowNS::PollStatus::Waiting),
+         flow_poll(FlowNS::PollStatus::Authorized)],
+        [flow_poll(FlowNS::PollStatus::VerificationRequired),
+         flow_poll(FlowNS::PollStatus::Waiting)])
+      codes = ["0000", "9999"]
+      now = 1000_i64
+      lines = [] of String
+      flow = FlowNS::Flow.new(provider, ->(line : String) { lines << line; nil },
+        interactive: false,
+        clock: -> { now },
+        sleeper: ->(span : Time::Span) { now += span.total_seconds.to_i64; nil },
+        verify_reader: -> { codes.shift? || "" })
+      result = flow.run
+      result.status.should eq(FlowNS::FlowStatus::Authorized)
+      provider.verify_calls.should eq(2)
+      provider.verify_codes.should eq(["0000", "9999"])
+      lines.join("\n").should contain("验证码被平台拒绝")
+      lines.join("\n").should contain("验证码已受理")
+    end
+
+    it "连错达上限转 failed，不再轮询不再提交" do
+      provider = vr_provider(
+        [flow_poll(FlowNS::PollStatus::VerificationRequired)],
+        [flow_poll(FlowNS::PollStatus::VerificationRequired)] * 5)
+      codes = ["1111", "2222", "3333", "4444", "5555"]
+      now = 2000_i64
+      flow = FlowNS::Flow.new(provider, ->(_line : String) { nil },
+        interactive: false,
+        clock: -> { now },
+        sleeper: ->(span : Time::Span) { now += span.total_seconds.to_i64; nil },
+        verify_reader: -> { codes.shift? || "" })
+      result = flow.run
+      result.status.should eq(FlowNS::FlowStatus::Failed)
+      provider.verify_calls.should eq(3) # MAX_VERIFY_ATTEMPTS 封顶
+      result.attempt.detail.to_s.should contain("上限 3 次")
+    end
+
+    it "平台要求验证码但终端不可交互：按 failed 收会话，不提交平台" do
+      provider = vr_provider(
+        [flow_poll(FlowNS::PollStatus::VerificationRequired)],
+        [] of FlowNS::PollOutcome, capable: true)
+      now = 3000_i64
+      lines = [] of String
+      flow = FlowNS::Flow.new(provider, ->(line : String) { lines << line; nil },
+        interactive: false,
+        clock: -> { now },
+        sleeper: ->(_span : Time::Span) { nil })
+      result = flow.run
+      result.status.should eq(FlowNS::FlowStatus::Failed)
+      provider.verify_calls.should eq(0)
+      lines.join("\n").should contain("不可交互")
+    end
+
+    it "格式不合法就地重读：不消耗平台提交与连错计数" do
+      provider = vr_provider(
+        [flow_poll(FlowNS::PollStatus::VerificationRequired),
+         flow_poll(FlowNS::PollStatus::Waiting),
+         flow_poll(FlowNS::PollStatus::Authorized)],
+        [flow_poll(FlowNS::PollStatus::Waiting)])
+      codes = ["abcd", "12", "7777"]
+      now = 4000_i64
+      lines = [] of String
+      flow = FlowNS::Flow.new(provider, ->(line : String) { lines << line; nil },
+        interactive: false,
+        clock: -> { now },
+        sleeper: ->(span : Time::Span) { now += span.total_seconds.to_i64; nil },
+        verify_reader: -> { codes.shift? || "" })
+      result = flow.run
+      result.status.should eq(FlowNS::FlowStatus::Authorized)
+      provider.verify_calls.should eq(1)
+      provider.verify_codes.should eq(["7777"])
+      output = lines.join("\n")
+      output.should contain("格式不合法")
+      result.attempt.verify_failures.should eq(0)
+    end
+
+    it "EOF：验证码输入中断按 failed 收会话" do
+      provider = vr_provider(
+        [flow_poll(FlowNS::PollStatus::VerificationRequired)],
+        [] of FlowNS::PollOutcome)
+      now = 5000_i64
+      flow = FlowNS::Flow.new(provider, ->(_line : String) { nil },
+        interactive: false,
+        clock: -> { now },
+        sleeper: ->(_span : Time::Span) { nil },
+        verify_reader: -> { "" })
+      result = flow.run
+      result.status.should eq(FlowNS::FlowStatus::Failed)
+      result.attempt.detail.to_s.should contain("输入中断")
+    end
   end
 end

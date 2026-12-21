@@ -21,11 +21,17 @@ module Sebas
       record Trigger, type : String, schedule : String, source : String
       record Action, id : String, tool : String, args : String, replay : String,
         idempotency_key : String, approval_mode : String, approval_timeout : Int32
+      # workflow 级恢复配置（M10-WP3 #831，unattended-recovery.md §7「workflow 可
+      # 声明有限预算与显式禁用安全恢复」）。缺省 enabled、预算 3 次总 Attempt
+      # （含原 Run）——Q7=C 缺省口径，未标注动作行为不变。
+      record RecoveryPolicy, enabled : Bool = true, max_attempts : Int32 = 3,
+        deadline_seconds : Int32? = nil
       # agent：可省（M9.6-WP1 #736，契约 workflow-exec-agent.md §3）；非空时必须是
       # 已配置 agent，装载期只校验存在性，disabled/装配状态留运行期监督体。
       record Workflow, id : String, description : String, enabled : Bool,
         trigger : Trigger, actions : Array(Action),
-        batch : ::Sebas::Sessions::Scheduling::SessionPolicyConfig?, agent : String? = nil
+        batch : ::Sebas::Sessions::Scheduling::SessionPolicyConfig?, agent : String? = nil,
+        recovery : RecoveryPolicy? = nil
 
       module Parser
         extend self
@@ -50,8 +56,41 @@ module Sebas
           Workflow.new(
             id, doc["description"]?.try(&.as_s?) || "",
             doc["enabled"]?.try(&.as_bool?) != false,
-            trigger, actions, parse_batch(doc, id), parse_agent(doc)
+            trigger, actions, parse_batch(doc, id), parse_agent(doc), parse_recovery(doc, id)
           )
+        end
+
+        # 顶层 recovery 键（M10-WP3 #831）：enabled（缺省 true）+ max_attempts
+        # （缺省 3，含原 Run）。缺段 = Q7=C 缺省，行为与未配置完全一致。
+        private def parse_recovery(doc : YAML::Any, wf_id : String) : RecoveryPolicy?
+          node = doc["recovery"]?
+          return unless node
+          unless node.raw.is_a?(Hash)
+            raise DSLError.new("workflow.#{wf_id}.recovery must be a mapping")
+          end
+          enabled = true
+          if raw_enabled = node["enabled"]?
+            bool = raw_enabled.as_bool?
+            raise DSLError.new("workflow.#{wf_id}.recovery.enabled must be a boolean") if bool.nil?
+            enabled = bool
+          end
+          max_attempts = 3
+          if raw_max = node["max_attempts"]?
+            int = raw_max.as_i64?
+            if int.nil? || int <= 0
+              raise DSLError.new("workflow.#{wf_id}.recovery.max_attempts must be a positive integer")
+            end
+            max_attempts = int.to_i32
+          end
+          deadline_seconds = nil
+          if raw_deadline = node["deadline_seconds"]?
+            int = raw_deadline.as_i64?
+            if int.nil? || int <= 0
+              raise DSLError.new("workflow.#{wf_id}.recovery.deadline_seconds must be a positive integer")
+            end
+            deadline_seconds = int.to_i32
+          end
+          RecoveryPolicy.new(enabled, max_attempts, deadline_seconds)
         end
 
         # 顶层 agent 键（M9.6-WP1 #736）：strip 后空串视同缺省。

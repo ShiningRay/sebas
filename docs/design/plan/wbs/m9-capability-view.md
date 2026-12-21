@@ -1,7 +1,7 @@
-# M9.3 WBS：能力面管理视图（只读切片，v0.7.0）
+# M9.3 WBS：能力面管理视图（只读切片，随 v0.6.0 交付）
 
 > 导航：[计划索引](../README.md) ｜ [WBS 总览](README.md) ｜ 契约：[capability-admin-view.md](../../proposals/capability-admin-view.md)
-> 里程碑：M9 · v0.7.0（order 9，track main）｜ 提案 issue：[#697](https://github.com/ShiningRay/sebas/issues/697)
+> 里程碑：M9 · 随 v0.6.0 交付（order 9，track main）｜ 提案 issue：[#697](https://github.com/ShiningRay/sebas/issues/697)
 
 ## 期目标与口径
 

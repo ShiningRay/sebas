@@ -9,6 +9,7 @@
 # turn_system_prompt / fork_skills_text，保持 400 行体量纪律。
 require "./gateway_skills"
 require "./gateway_fork"                   # fork 命令面（#632 拆分）
+require "./gateway_workflow_run"           # workflows.run 装配面（体量纪律拆分）
 require "./gateway_web_face"               # web 工具面装配（M7.6-WP4 #484）
 require "../../tools/command/command_tool" # 命令工具面（M8.4-WP3 #498）
 
@@ -19,6 +20,7 @@ module Sebas
         # fork 命令面（#632 自本 module 拆出）：经传递包含进 Gateway，gateway.cr
         # 因此不必再加一行 include（该文件已顶在 400 行上限）。
         include GatewayFork
+        include GatewayWorkflowRun # workflows.run 装配面（转递包含，gateway.cr 已顶在 400 行）
 
         # turn 任务获取：重放时上次 send 失败留下的 turn 行已在库（fail_task＋
         # intent 保持 dispatched 的重试设计），复用原行并置回 running；再 INSERT
@@ -76,13 +78,12 @@ module Sebas
           scheduling.batch_crashed(parsed["session_key"].as_s, parsed["batch_id"].as_s)
         end
 
+        # 批次输入反序列化：整记录 from_json（而非逐字段手取）——message_id /
+        # team_id / ts / source 等尾置可选字段随调度载荷全程保真；手取会静默
+        # 丢掉后来追加的字段（M3-WP7 的 message_id 曾靠逐个补取才保住）。
+        # 旧 payload 缺可选键按 nil 读出，行为不变。
         private def message_from_payload(payload : String) : Bus::InboundMessage
-          data = JSON.parse(payload)
-          Bus::InboundMessage.new(
-            data["event_id"].as_s, data["channel_type"].as_s,
-            data["account_id"].as_s, data["peer"].as_s, data["content"].as_s,
-            data["message_id"]?.try(&.as_s?) # M3-WP7：渠道消息定位 ID 随回放保真
-          )
+          Bus::InboundMessage.from_json(payload)
         end
 
         # 前台 admission（M4.3-WP3）：复用 Scheduler.admit 同一事务路径——
@@ -121,6 +122,13 @@ module Sebas
           end
           agent_name = Routing::Table.resolve(@rules, event.channel_type, event.account_id, event.peer)
           unless agent_name
+            # owner-only 渠道闸（M10.2-WP2 #876，契约 §5.4/§6.4）：无 Binding
+            # 的 weixin / qqbot 外部消息只能审计丢弃——不进前台接待 fallback，
+            # 不借匿名会话绕过 owner-only（扫码 allowlist 未配好时前台放水）。
+            if ::Sebas::Agents::Reception.no_fallback_channel?(event.channel_type)
+              Log.warn { "audit: owner-only channel inbound dropped without binding (channel=#{event.channel_type} account=#{event.account_id} peer=#{event.peer} event=#{event.event_id})" }
+              return
+            end
             # 前台接待（M4.3-WP3 §1.1）：配置了前台 agent 时，无 binding 消息
             # 改投前台（匿名/临时会话包装，Session 藏而不删）；原 fail-closed
             # 审计保留——无前台配置时行为与 M0 一致（丢弃 + 审计）。
@@ -183,10 +191,20 @@ module Sebas
                   # fail-closed 丢弃并留错（契约 §6），后续事件继续处理
                   Log.error(exception: ex) { "admission failed, event dropped fail-closed (event=#{event.event_id})" }
                 end
+                begin
+                  @triggers.dispatch_event(event) # event 触发内联（#952）：总线单消费者，触发与聊天路由并存
+                rescue ex
+                  Log.error(exception: ex) { "event trigger dispatch failed, continue (event=#{event.event_id})" }
+                end
               when Bus::AccountEvent
                 @ipc.tap.publish(Admin::IPC.event_line("account.#{event.kind}", {
                   "account_id" => JSON::Any.new(event.account_id),
                 }))
+                begin
+                  @triggers.dispatch_event(event) # account 触发内联（#952，同上）
+                rescue ex
+                  Log.error(exception: ex) { "account trigger dispatch failed, continue (event=#{event.event_id})" }
+                end
               end
             end
           end
@@ -220,11 +238,13 @@ module Sebas
         # Telegram 装配（spawn_adapters 与 apply_config 热换共用）：adapter 注册 +
         # 监督体登记。适配器持有 store（轮询状态持久化）；api_base_url 反代由
         # TelegramAccount 携带（缺省官方 api.telegram.org）。
-        private def register_telegram_adapter(account : Config::TelegramAccount) : Nil
+        private def register_telegram_adapter(account : Config::TelegramAccount, start : Bool = false) : Nil
           adapter = Channels::Telegram::TelegramChannelAdapter.new(account, @bus, @store)
           @store.ensure_telegram_account(account.id)
           @channels.register(adapter)
-          @supervisor.register(adapter)
+          # start（M10.2-WP2 #876，契约 §7）：热新增显式启动；boot 路径由
+          # start_all 统一启动，适配器 start 自守卫（@running.swap）幂等
+          @supervisor.register(adapter) == :parked || (start && @supervisor.start_account(adapter))
         end
 
         # 协作 messenger 装配（#185 WP1）：max_hops 取自 gateway.collaboration。
@@ -298,11 +318,8 @@ module Sebas
                 process_collaboration_input(delivery, admitted, replay: true)
                 next
               end
-              message = Bus::InboundMessage.new(
-                data["event_id"].as_s, data["channel_type"].as_s,
-                data["account_id"].as_s, data["peer"].as_s, data["content"].as_s,
-                data["message_id"]?.try(&.as_s?) # M3-WP7：渠道消息定位 ID 随回放保真
-              )
+              # 整记录反序列化（同 message_from_payload）：可选字段随重放保真
+              message = Bus::InboundMessage.from_json(intent.payload)
               Log.info { "replaying unfinished intent #{intent.id} (#{intent.status})" }
               # admission 会话归属回查（#176）：有 envelope 行即按 admission 时
               # session_key 重放（binding 热换不影响归属）；无行（M0 直连 intent）

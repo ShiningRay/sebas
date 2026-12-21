@@ -166,6 +166,7 @@ module Sebas
         msg.peer.should eq("carol@example.com")
         msg.content.should eq("looks good to me")
         msg.event_id.should eq("email:test-mailbox:1:2")
+        msg.source.try(&.subject).should eq("PR merged") # 来源上下文：邮件主题
       ensure
         adapter.stop
         bus.close

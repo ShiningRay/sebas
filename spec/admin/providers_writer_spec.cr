@@ -85,8 +85,8 @@ module Sebas
     it "远程明文 http 需要 allow_insecure_http" do
       env = pw_env("http")
       writer = env[:writer]
-      writer.create(JSON.parse(%({"name": "remote", "protocol": "openai-compatible", "base_url": "http://10.0.0.8/v1"}))).status.should eq(400)
-      ok = writer.create(JSON.parse(%({"name": "remote", "protocol": "openai-compatible", "base_url": "http://10.0.0.8/v1", "allow_insecure_http": true})))
+      writer.create(JSON.parse(%({"name": "remote", "protocol": "openai-compatible", "base_url": "http://remote.example/v1"}))).status.should eq(400)
+      ok = writer.create(JSON.parse(%({"name": "remote", "protocol": "openai-compatible", "base_url": "http://remote.example/v1", "allow_insecure_http": true})))
       ok.status.should eq(200)
       File.read(env[:path]).should contain("allow_insecure_http: true")
       FileUtils.rm_rf(env[:dir])

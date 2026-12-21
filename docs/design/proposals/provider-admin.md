@@ -1,11 +1,13 @@
 # Provider 管理面契约：providers.* 六命令
 
 > 状态：**accepted-design**（2026-12-11，[#695 裁决](https://github.com/ShiningRay/sebas/issues/695#issuecomment-7605704305)）
-> 排期：M9.4（v0.7.0，order 9），4 个实现包 7–10 pd，全部以 [M9.1-WP1 #677](https://github.com/ShiningRay/sebas/issues/677) 为前置
+> 排期：M9.4（随 v0.6.0 交付，order 9），4 个实现包 7–10 pd，全部以 [M9.1-WP1 #677](https://github.com/ShiningRay/sebas/issues/677) 为前置
 > 工作包：[m9-provider-admin.md](../plan/wbs/m9-provider-admin.md)｜相关：#214（ProviderConfig）、#650（Web 管理台 Models 视图）
 > 修订记录：2026-12-11 定稿（accepted-design，#695）。2026-12-13 实现落地：六命令已进
 > spec §9.2 契约表与命令表（`providers.list` / `get` #720、`create` / `update` / `delete` #721、
 > `rotate-key` #722；契约行与文档回写 #723）。
+> 2026-12-19 收尾修订：文中「读命令匿名 / 匿名可读」是定稿时口径，已随 2026-12-16 Maintainer 收紧裁决（#853）废止——
+> HTTP 仅 `sessions.list` 匿名，其余读命令一律要求 token；正文保留定稿表述，现行口径以 [09-admin-protocol.md](../spec/09-admin-protocol.md) §9.3 为准。
 
 ## 1. 背景
 
