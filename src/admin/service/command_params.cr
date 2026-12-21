@@ -10,7 +10,7 @@ module Sebas
 
       module CommandParams
         # 取字符串参数；缺键/非字符串/空串返回 nil（strip 后判空）。
-        def self.optional_string(params : Params, key : String) : String?
+        def optional_string(params : Params, key : String) : String?
           value = params[key]?
           return unless value
           raw = value.as_s?
@@ -20,18 +20,18 @@ module Sebas
 
         # 取字符串数组参数；缺键返回 nil，元素含非字符串即 raise（形状错误
         # 由调用方转 invalid，不静默丢元素）。
-        def self.string_array(params : Params, key : String) : Array(String)?
+        def string_array(params : Params, key : String) : Array(String)?
           value = params[key]?
           return unless value
           raw = value.as_a?
           return unless raw
           raw.map do |item|
-            item.as_s? || raise Error.new("#{key} 数组元素必须是字符串")
+            item.as_s? || raise ArgumentError.new("#{key} 数组元素必须是字符串")
           end
         end
 
         # 取布尔参数；缺键返回 nil，非布尔 raise。
-        def self.optional_bool(params : Params, key : String) : Bool?
+        def optional_bool(params : Params, key : String) : Bool?
           value = params[key]?
           return unless value
           value.as_bool?
