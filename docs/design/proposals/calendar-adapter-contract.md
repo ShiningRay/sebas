@@ -324,3 +324,40 @@
 - 未落地（E 项）：① 管理面尚无批次写入命令，写端口由调用方持 `ProjectionWriter` 发起；
   ② `partial_failure` 与 412 `conflicted` 已能落库留证（#647），但真机造这两条路径仍待 E.1#11 收口；
   ③ `CHANGELOG.md` 已超 400 行闸（453 行），本包未写条目，待独立清理卡。
+
+## 9.13 连接器配置面与 gateway 装配（只读镜像，2026-12-18）
+
+M6.0–M6.3 交付的是适配器与引擎，真机装置直接构造适配器、不经 gateway
+（见 `process/calendar-live-check.md` §6）。本节把读侧补成产品面：配置声明从哪读，
+gateway 装配并按间隔驱动，管理面看得见状态。
+
+- 配置面：`calendar.connectors[]`，一条 = 一个外部账户。字段 `account`（唯一）/
+  `provider`（`caldav` / `google` / `microsoft`）/ `enabled`（默认 `true`）/
+  `privacy`（`busy_only` 默认，`details` 才在管理面显示标题）/ `base_url`
+  （CalDAV 必填；https 或回环 http）/ `calendar_home_path` / `mailbox` / `include_todo` /
+  `username` / `collections`（集合白名单，留空 = 全部）/ `window`（固定日期窗
+  `from` / `to`，UTC 日界，`to` 排他）/ `auth`（`token_url` 给出即走 OAuth 刷新，
+  `scope` 可选，`credential` 改静态凭据条目名）。`calendar.sync.poll_interval_seconds`
+  统一轮询间隔（默认 900，下限 30）。加载期校验账号唯一、闭集、窗口先后与 URL scheme。
+- 凭据只从 vault 的 `calendar/<account>/` 读：CalDAV 取 `password`（或 `credential`）与可选
+  `username`；Google / Microsoft 静态取 `access_token`，OAuth 取 `client_id` /
+  `client_secret` / `refresh_token` 三件。写入用既有的 `sebas mcp token set`。
+  缺条目、URL 非法、适配器构造失败一律记 issue 跳过该连接器，管理面报 `not_assembled`
+  与 vault 键路径（不含秘密）。
+- 装配：`CalendarConnectorFactory` 产出 `MirrorConnector`（适配器 + 作用域策略 + 白名单 +
+  隐私档），`SyncRunner` 在 gateway `run` 起循环：启动即跑首轮，此后按间隔轮询，
+  构造期零网络 I/O。provider 差异收敛在作用域策略（引擎仍不按 provider 分叉）：
+  CalDAV / Google 用不透明作用域，可带时间窗；Microsoft 的 `calendarView/delta` 窗口编进
+  `cursor_scope`，省略时取按月对齐的缺省窗口，进程存活期间保持稳定，增量才有效。
+- 隐私档回写：引擎登记新集合固定写 `busy_only`；连接器声明 `details` 时由驱动在同步后
+  经幂等 upsert 回写（游标、订阅、停用态与对账结果保留原值）。
+- 热更新：比较连接器签名（不含秘密），变了才停旧起新；签名不变保留同一驱动。
+  停机停循环，在途一轮跑完即退。
+- 管理面：读 `external.collections.list`（集合通道 + 驱动状态 + provider 验证标注；
+  游标值与订阅 id 不出管理面），写 `external.sync.trigger`（异步唤醒：未装配 503、
+  驱动未运行 409、受理 202）。停用与恢复沿用 §7 的 `external.connectors.disable` 与
+  `external.collections.restore`。
+- 未落地（E 项）：① 重估链路 `RevaluationPipeline` 仍无生产调用方，驱动只落镜像、
+  不派发评估；② `.ics` 订阅链接型适配器要新增 provider 值，镜像四表的 DDL `CHECK`
+  写死现有四值，须先做一次四表重建迁移；③ OAuth 刷新路径只过录制回放，未经真机；
+  ④ `CHANGELOG.md` 仍超行数闸，本包未写条目。

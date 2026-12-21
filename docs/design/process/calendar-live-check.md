@@ -155,9 +155,11 @@ SEBAS_LIVE_PROVIDER=google SEBAS_LIVE_TOKEN=... \
 ## 6. 已知限制
 
 - 适配器是只读的：本流程不写远端，改期/取消/完成/删除一律由验收人在 provider 侧操作。
-- 产品面尚无「外部日历账户」配置入口（M6.2 只交适配器与引擎，装配未接线），因此本装置**直接构造
-  适配器**、用 `tmp/` 下的独立镜像库，不经 gateway；这也意味着 v0.4.0 的能力矩阵是「引擎 + 适配器」级证据，
-  不是「产品已可连账户」级证据，发版说明须如实标注。
+- 产品面已有配置入口（`calendar.connectors`，gateway 装配并按间隔同步，见
+  `calendar-adapter-contract.md` §9.13），但本装置仍**直接构造适配器**、用 `tmp/` 下的独立镜像库、
+  不经 gateway：装置要的是可复核的 L4 证据，不该受本机配置与轮询节奏影响。v0.4.0 的能力矩阵
+  仍是「引擎 + 适配器」级证据；经配置入口跑通的同步目前只有 L3（进程内假服务）证据，
+  不得据此改写验证标注。
 - `SEBAS_LIVE_TOKEN` 走 bearer 直连，不做 OAuth 刷新；token 过期表现为 `401` → 重新取 token 重跑。
 - 单账户单集合：多集合/多账户往返归 M6.1 引擎 spec 覆盖，不在本装置内重复。
 - 三 provider 的 `delta_mode` 不同（Google `syncToken` / Graph `deltaLink` / CalDAV `ctag`），

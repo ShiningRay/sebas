@@ -45,6 +45,10 @@ module Sebas
             commitment_admin_call(ctx, "external.objects.list", query_json(ctx))
           when {"GET", "/api/v1/external.failures.list"}
             commitment_admin_call(ctx, "external.failures.list", query_json(ctx))
+          when {"GET", "/api/v1/external.collections.list"}
+            commitment_admin_call(ctx, "external.collections.list", query_json(ctx))
+          when {"POST", "/api/v1/external.sync.trigger"}
+            commitment_admin_call(ctx, "external.sync.trigger", body_json(ctx))
           when {"POST", "/api/v1/external.connectors.disable"}
             commitment_admin_call(ctx, "external.connectors.disable", body_json(ctx))
           when {"POST", "/api/v1/external.collections.restore"}
