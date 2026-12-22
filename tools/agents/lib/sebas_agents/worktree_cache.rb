@@ -143,6 +143,11 @@ module SebasAgents
         { action: "run", lane: lane, command: command, worktree: state["worktree"], cache_dir: state["cache_dir"] }
       end
 
+      # cleanup：正常路径（worktree 仍在 git worktree list）做 dirty 检查后整体
+      # 移除；残留路径（目录已删/已手工 git worktree remove——git worktree list
+      # 不再包含它）只释放稳定路径映射并注销 lane，不再因 ensure_worktree! 早退
+      # 导致盘符与注册残留（M10 循环实测：先删目录再 cleanup 会被拒，subst 盘符
+      # 全部悬空）。prune 在两条路径上都执行，清 git 侧残留注册。
       def cleanup(worktree:, lane:, force: false, apply: false)
         validate_lane!(lane)
         worktree = canonical_path(worktree)
@@ -150,15 +155,22 @@ module SebasAgents
         unless state["worktree"] == worktree
           raise Error, "lane #{lane} 绑定的是 #{state['worktree']}，不是 #{worktree}"
         end
-        ensure_worktree!(state["repo"], worktree)
-        status_result = @runner.capture("git", "status", "--porcelain", "--ignored", chdir: worktree)
-        raise Error, "无法读取 worktree 状态：#{status_result.stderr.strip}" unless status_result.success?
 
-        status = status_result.stdout
-        dirty = status.lines.reject do |line|
-          ignored_build_output?(line) || helper_owned_lib_line?(line, state)
-        end.any?
-        raise Error, "worktree 有未提交改动；确认要丢弃时显式传 --force" if dirty && !force
+        # 目录被手工删除后 git worktree list 仍含 prunable 条目——不能只看注册，
+        # 目录不在即按残留清理（unmap + prune + 注销，跳过 dirty/remove）
+        registered = File.directory?(worktree) && worktree_registered?(state["repo"], worktree)
+        dirty = false
+        if registered
+          ensure_worktree!(state["repo"], worktree)
+          status_result = @runner.capture("git", "status", "--porcelain", "--ignored", chdir: worktree)
+          raise Error, "无法读取 worktree 状态：#{status_result.stderr.strip}" unless status_result.success?
+
+          status = status_result.stdout
+          dirty = status.lines.reject do |line|
+            ignored_build_output?(line) || helper_owned_lib_line?(line, state)
+          end.any?
+          raise Error, "worktree 有未提交改动；确认要丢弃时显式传 --force" if dirty && !force
+        end
 
         plan = {
           action: "cleanup",
@@ -168,19 +180,28 @@ module SebasAgents
           stable_path: state["stable_path"],
           cache_dir: state["cache_dir"],
           dirty: dirty,
-          force: force
+          force: force,
+          rescued: !registered
         }
         return plan unless apply
 
         with_lock(lane) do
-          @platform.unmap(state["stable_path"], worktree)
-          if state["lib_owned"]
-            @platform.unlink_lib(File.join(worktree, "lib"), File.join(state["repo"], "lib"))
+          begin
+            @platform.unmap(state["stable_path"], worktree)
+          rescue Errno::ENOENT
+            # Unix 残留场景：稳定路径是悬空符号链接（目标已删，realpath 抛
+            # ENOENT）——链接本身指向已不存在的目录，直接移除不会误删。
+            File.unlink(state["stable_path"]) if File.symlink?(state["stable_path"])
           end
-          argv = ["git", "worktree", "remove"]
-          argv << "--force" if force || dirty
-          argv << worktree
-          @runner.capture!(*argv, chdir: state["repo"])
+          if registered
+            if state["lib_owned"]
+              @platform.unlink_lib(File.join(worktree, "lib"), File.join(state["repo"], "lib"))
+            end
+            argv = ["git", "worktree", "remove"]
+            argv << "--force" if force || dirty
+            argv << worktree
+            @runner.capture!(*argv, chdir: state["repo"])
+          end
           @runner.capture!("git", "worktree", "prune", chdir: state["repo"])
           @store.delete(lane)
         end
@@ -230,9 +251,14 @@ module SebasAgents
       end
 
       def ensure_worktree!(repo, worktree)
+        raise Error, "路径不是本仓 worktree：#{worktree}" unless worktree_registered?(repo, worktree)
+      end
+
+      # worktree 是否仍在 git worktree list（目录已删/手工 remove 后即为 false）
+      def worktree_registered?(repo, worktree)
         output = @runner.capture!("git", "worktree", "list", "--porcelain", "-z", chdir: repo)
         paths = output.split("\0").grep(/^worktree /).map { |entry| File.expand_path(entry.delete_prefix("worktree ")) }
-        raise Error, "路径不是本仓 worktree：#{worktree}" unless paths.include?(canonical_path(worktree))
+        paths.include?(canonical_path(worktree))
       end
 
       def canonical_path(path)
