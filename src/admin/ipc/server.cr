@@ -427,6 +427,7 @@ module Sebas
 
         # 模板注册表接线（M4.4-WP4）：templates.clone/list 命令的处理体。
         setter template_registry
+        setter template_library
         setter scheduling_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
         # TUI 本地渠道接线（M6.5-WP4 #267）：tui.input / tui.submissions.get /
         # sessions.ensure 的处理体由 gateway 注入（校验与幂等落库在 GatewayTui）。
@@ -438,6 +439,7 @@ module Sebas
         end
 
         getter template_registry : ::Sebas::Agents::AgentRegistry?
+        getter template_library : ::Sebas::Agents::TemplateLibrary?
 
         # token 匹配则本连接视为已认证（写命令 fork/join 的前置条件）。
         # 认证绑定 socket 引用本身（非 object_id——内存地址可复用）。

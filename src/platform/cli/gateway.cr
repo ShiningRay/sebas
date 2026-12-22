@@ -194,7 +194,7 @@ module Sebas
           @store.recover!
           Sessions::Scheduling::Recovery.recover_stale(@store)
           @steer_center.recover_unconfirmed
-          @agent_registry = Agents::AgentRegistry.new(@data_dir / "agents")
+          @agent_registry = Agents::AgentRegistry.new(@data_dir / "agents"); @template_library = Agents::TemplateLibrary.new(@data_dir / "templates", @data_dir / "agents") # M10.5-WP2 #917
           # agent 间消息装配（#185 WP1）：registry/store 就绪后接线，工具面由
           # `Tools::Face#build` 按 agent.tools.allow 统一裁剪（#714）
           @collaboration_messenger = build_collaboration_messenger
@@ -209,10 +209,10 @@ module Sebas
           dispatcher = wire_recovery_dispatcher(@engine) # 恢复派发器（M10-WP3 #831，gateway_hooks.cr）
           @triggers = Orchestration::TriggerManager.new(@engine, @bus, recovery: dispatcher)
           load_workflows(@engine)
-          wire_workflows_list                                                                               # M9.2-WP3 #710：runs.cancel 命令面在 hooks 内一并装配
-          @ipc.lifecycle_store = @lifecycle_store; @ipc.template_registry = @agent_registry                 # 管理面注入（M4.4-WP4）
-          @ipc.tui_handler = ->(type : String, payload : ::JSON::Any) { handle_tui_command(type, payload) } # TUI 本地渠道（M6.5-WP4 #267）
-          @http.lifecycle = @lifecycle_store; @http.templates = @agent_registry; @http.steer_center = @steer_center
+          wire_workflows_list                                                                                                                          # M9.2-WP3 #710：runs.cancel 命令面在 hooks 内一并装配
+          @ipc.lifecycle_store = @lifecycle_store; @ipc.template_registry = @agent_registry                                                            # 管理面注入（M4.4-WP4）
+          @ipc.template_library = @template_library; @ipc.tui_handler = ->(type : String, payload : ::JSON::Any) { handle_tui_command(type, payload) } # TUI 本地渠道（M6.5-WP4 #267）
+          @http.lifecycle = @lifecycle_store; @http.templates = @agent_registry; @http.steer_center = @steer_center; @http.template_library = @template_library
           wire_hook_handler; wire_scheduling_admin; wire_agent_admin # #429 agent 写命令装配
           wire_accounts_service                                      # #846 账号命令服务（IPC 与 HTTP 经 Commands 共用一份语义）
           wire_event_sinks                                           # M6.5-WP2 #265：transcript.appended / approval.* 事件出口

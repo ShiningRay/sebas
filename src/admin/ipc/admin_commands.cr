@@ -65,6 +65,28 @@ module Sebas
           end
         end
 
+        # templates.list 治理字段回执（M10.5-WP2 #917）：模板库根 entries；
+        # 库未装配时退化空表（不报错，契约「根不存在视为空库」）。
+        # templates 兼容 id 数组（sebas-web templatesList 消费 {templates: string[]}）
+        private def library_ids : Array(JSON::Any)
+          library = @template_library
+          return [] of JSON::Any unless library
+          library.ids.map { |id| JSON::Any.new(id) }
+        end
+
+        private def list_template_entries : Array(JSON::Any)
+          library = @template_library
+          return [] of JSON::Any unless library
+          library.entries.map do |entry|
+            JSON::Any.new({
+              "id"               => JSON::Any.new(entry.id),
+              "template_version" => JSON::Any.new(entry.template_version),
+              "description"      => JSON::Any.new(entry.description),
+              "deprecated"       => JSON::Any.new(entry.deprecated),
+            } of String => JSON::Any)
+          end
+        end
+
         private def templates_dispatch(frame : Frame) : String
           templates = @template_registry
           return error_response(frame.id, "#{frame.type} not available: template registry 未装配") unless templates
@@ -77,13 +99,18 @@ module Sebas
             patch = data["persona_patch"]?.try(&.as_s?)
             return error_response(frame.id, "template and new_id are required") unless template_id && new_id
             begin
-              clone = templates.clone_from_template(template_id, new_id, patch)
-              ok_response(frame.id, {"id" => JSON::Any.new(clone.id)})
+              clone = templates.clone_from_template(template_id, new_id, patch, @template_library)
+              ok_response(frame.id, {"id"     => JSON::Any.new(clone.instance.id),
+                                     "source" => JSON::Any.new(clone.source)})
             rescue ex : ::Sebas::Agents::RegistryError
               error_response(frame.id, ex.message.to_s)
             end
           else # templates.list
-            ok_response(frame.id, {"templates" => JSON::Any.new(templates.disk_ids.map { |k| JSON::Any.new(k) })})
+            ok_response(frame.id, {
+              # templates 兼容 id 数组（sebas-web templatesList 消费）；entries 带治理字段
+              "templates" => JSON::Any.new(library_ids),
+              "entries"   => JSON::Any.new(list_template_entries),
+            })
           end
         end
 

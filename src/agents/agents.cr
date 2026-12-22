@@ -79,26 +79,38 @@ module Sebas
         end
       end
 
+      record CloneResult, instance : AgentInstance, source : String
+
       # 从模板克隆 agent 一次成型（M4.4-WP2，Q 裁断）：复制模板目录全部
       # 文件（SOUL.md/记忆文件）到新 agent 目录 + 人格 patch（覆盖 SOUL.md
       # 的 persona 段——patch 为空则沿用模板人格）。模板不存在报错可读。
       # 新实例进内存注册（后续 get_or_create 幂等命中）。
+      # 基底双源解析（M10.5-WP2 #917，契约 §4.2）：library 非空时模板库优先、
+      # agents_root 现有目录回退，回执标明基底来源；克隆产物剥离 template.yml
+      # （实例目录不进模板清单，E4）。
       def clone_from_template(template_id : String, new_id : String,
-                              persona_patch : String? = nil) : AgentInstance
-        template_dir = @root / template_id
+                              persona_patch : String? = nil,
+                              library : TemplateLibrary? = nil) : CloneResult
+        resolved = library.try(&.resolve(template_id)) ||
+                   begin
+                     dir = @root / template_id
+                     Dir.exists?(dir) && File.exists?(dir / "SOUL.md") ? TemplateLibrary::Resolved.new(dir, "directory") : nil
+                   end
         raise ::Sebas::Agents::RegistryError.new(
-          "template agent not found: #{template_id} (#{template_dir})") unless Dir.exists?(template_dir)
+          "template agent not found: #{template_id}") unless resolved
+        template_dir = resolved.dir
         new_dir = @root / new_id
         raise ::Sebas::Agents::RegistryError.new(
           "agent already exists: #{new_id} (#{new_dir})") if Dir.exists?(new_dir)
         begin
           FileUtils.cp_r(template_dir, new_dir)
+          FileUtils.rm_rf(new_dir / "template.yml")
           instance = get_or_create(new_id)
           if patch = persona_patch
             instance.memory_write("SOUL.md", instance.persona + "\n\n## Persona Patch\n\n" + patch)
             instance.reload_persona
           end
-          instance
+          CloneResult.new(instance, resolved.source)
         rescue ex
           # 失败回滚（CodeRabbit J-Bq）：清目标目录 + 注册表，同参数重试可达
           FileUtils.rm_rf(new_dir)

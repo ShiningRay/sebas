@@ -68,8 +68,8 @@ module Sebas
 
           # 模板列表：窗口化显示，光标不离开可见区（列表可能比框高）
           def template_lines(wizard : AgentWizard) : Array(String)
-            return ["模板来自 templates.list（含已有 Agent：克隆其目录）", "（templates 目录为空，请先放置模板）"] of String if wizard.templates.empty?
-            lines = ["模板来自 templates.list（含已有 Agent：克隆其目录）"]
+            return ["模板来自模板库 templates/（或以现有 Agent 为原型克隆）", "（模板库为空，请先放置模板或选择现有 Agent）"] of String if wizard.templates.empty?
+            lines = ["模板来自模板库 templates/（或以现有 Agent 为原型克隆）"]
             start = window_start(wizard.cursor, wizard.templates.size)
             wizard.templates[start, TEMPLATE_ROWS]?.try do |window|
               window.each_with_index do |name, offset|

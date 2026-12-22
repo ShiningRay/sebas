@@ -2,6 +2,7 @@ require "spec"
 require "file_utils"
 require "http/client"
 require "../../src/admin/http/server"
+require "../../src/agents/template_library"
 require "../../src/channels/base"
 require "../../src/channels/registry"
 require "../../src/platform/bus/bus"
@@ -221,8 +222,13 @@ module Sebas
         lifecycle = ::Sebas::Sessions::Lifecycle::Store.new(store, dir)
         registry = ::Sebas::Agents::AgentRegistry.new(dir / "agents")
         registry.get_or_create("tpl-one")
+        # M10.5-WP2 #917（E1）：templates.list 只列模板库根，agents_root 实例不混列
+        FileUtils.mkdir_p(dir / "templates" / "tpl-lib")
+        File.write(dir / "templates" / "tpl-lib" / "SOUL.md", "# tpl-lib" + "\n")
+        library = ::Sebas::Agents::TemplateLibrary.new(dir / "templates", dir / "agents")
         server.lifecycle = lifecycle
         server.templates = registry
+        server.template_library = library
         headers = HTTP::Headers{"Authorization" => "Bearer tok-1"}
         base = "http://127.0.0.1:#{server.port}"
 
@@ -248,7 +254,12 @@ module Sebas
         JSON.parse(gc.body)["collected"].as_i.should eq(0) # confirm 闸缺省不放行
 
         list = HTTP::Client.get("#{base}/api/v1/templates.list", headers: headers)
-        JSON.parse(list.body)["templates"].as_a.should contain("tpl-one")
+        payload = JSON.parse(list.body)
+        payload["templates"].as_a.should eq(["tpl-lib"]) # 模板库根；tpl-one 不混列
+        entry = payload["entries"].as_a.first
+        entry["id"].as_s.should eq("tpl-lib")
+        entry["template_version"].as_s.should eq("v0") # template.yml 缺省容错
+        entry["deprecated"].as_bool.should be_false
 
         bad_json = HTTP::Client.post("#{base}/api/v1/templates.clone", headers: headers, body: "[1,2]")
         bad_json.status_code.should eq(400) # 根非对象 → 400 不再 500

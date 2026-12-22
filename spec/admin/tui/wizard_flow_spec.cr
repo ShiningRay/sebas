@@ -52,9 +52,9 @@ module Sebas
       config_path = dir / "config.yaml"
       File.write(config_path, wizard_flow_yaml)
 
-      # 模板来自 agents 目录（templates.list 返回含 SOUL.md 的子目录）
-      FileUtils.mkdir_p(dir / "agents" / "alpha")
-      File.write(dir / "agents" / "alpha" / "SOUL.md", "# Alpha\n")
+      # 模板来自模板库根（M10.5-WP2 #917：templates.list 只列模板库）
+      FileUtils.mkdir_p(dir / "templates" / "alpha")
+      File.write(dir / "templates" / "alpha" / "SOUL.md", "# Alpha\n")
 
       gateway = ::Sebas::Platform::CLI::Gateway.new(
         ::Sebas::Platform::Config::Loader.from_content(wizard_flow_yaml), dir, config_path.to_s) do |_agent, _key|
@@ -70,7 +70,7 @@ module Sebas
       input.flush
       wait_for(10.seconds) { output.current.includes?("步骤 1/2 选择模板") }.should be_true
       output.current.includes?("alpha").should be_true
-      output.current.includes?("含已有 Agent").should be_true
+      output.current.includes?("以现有 Agent 为原型").should be_true
 
       # Enter 进第二步，输入 ID
       input.print "\r"

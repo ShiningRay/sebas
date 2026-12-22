@@ -1,6 +1,7 @@
 require "spec"
 require "file_utils"
 require "../../src/agents/agents"
+require "../../src/agents/template_library"
 require "../../src/platform/config/schema"
 require "../../src/agents/skills/skills"
 
@@ -23,9 +24,11 @@ module Sebas
       template.persona.should contain("research-template")
 
       # 克隆 + patch 一次成型
-      clone = registry.clone_from_template("research-template", "research-alpha",
+      result = registry.clone_from_template("research-template", "research-alpha",
         persona_patch: "You specialize in fast research sprints.")
+      clone = result.instance
       clone.id.should eq("research-alpha")
+      result.source.should eq("directory")                        # 无 library 注入回退 agents_root
       clone.persona.should contain("research-template")           # 模板人格基底（patch 为追加段）
       clone.persona.should contain("Persona Patch")               # patch 段
       clone.persona.should contain("fast research sprints")       # patch 内容
@@ -109,5 +112,80 @@ module Sebas
       all.should contain("sprint body")
       all.should contain("ops body")
     end
+  end
+end
+
+def make_template(root : Path, id : String, meta : String? = nil) : Nil
+  FileUtils.mkdir_p(root / id)
+  File.write(root / id / "SOUL.md", "# #{id}" + "\n" + "template body" + "\n")
+  File.write(root / id / "template.yml", meta) if meta
+end
+
+describe "模板库根与治理字段（M10.5-WP2 #917，契约 §4.2）" do
+  it "E1：entries 解析治理字段；template.yml 缺失按缺省容错；根不存在空库" do
+    root = Path[Dir.tempdir, "sebas-tlib-spec", Random::Secure.hex(4)]
+    FileUtils.mkdir_p(root / "agents")
+    library = ::Sebas::Agents::TemplateLibrary.new(root / "templates", root / "agents")
+    library.ids.should be_empty # 根不存在视为空库
+
+    FileUtils.mkdir_p(root / "templates")
+    make_template(root / "templates", "web-writer",
+      "template_version: v2" + "\n" + "description: web writing card" + "\n" + "deprecated: false" + "\n")
+    make_template(root / "templates", "legacy")
+    library.ids.should eq(["legacy", "web-writer"])
+    entries = library.entries
+    web = entries.find { |e| e.id == "web-writer" }.should_not be_nil
+    web.template_version.should eq("v2")
+    web.description.should eq("web writing card")
+    web.deprecated.should be_false
+    legacy = entries.find { |e| e.id == "legacy" }.should_not be_nil
+    legacy.template_version.should eq("v0") # 缺省容错
+    legacy.description.should be_empty
+    legacy.deprecated.should be_false
+    FileUtils.rm_rf(root)
+  end
+
+  it "E2：双源解析 library 优先回退 directory；克隆回执标基底来源；两处皆无报错" do
+    root = Path[Dir.tempdir, "sebas-tlib-spec2", Random::Secure.hex(4)]
+    FileUtils.mkdir_p(root / "agents")
+    registry = ::Sebas::Agents::AgentRegistry.new(root / "agents")
+    library = ::Sebas::Agents::TemplateLibrary.new(root / "templates", root / "agents")
+    FileUtils.mkdir_p(root / "templates")
+    make_template(root / "templates", "web-writer")
+    registry.get_or_create("proto-agent") # agents_root 现有目录（回退源）
+
+    # library 基底：模板库优先
+    from_lib = library.resolve("web-writer").should_not be_nil
+    from_lib.source.should eq("library")
+    r1 = registry.clone_from_template("web-writer", "writer-a", library: library)
+    r1.source.should eq("library")
+    File.exists?(root / "agents" / "writer-a" / "SOUL.md").should be_true
+
+    # directory 基底：模板库无该 id 回退 agents_root
+    from_dir = library.resolve("proto-agent").should_not be_nil
+    from_dir.source.should eq("directory")
+    r2 = registry.clone_from_template("proto-agent", "writer-b", library: library)
+    r2.source.should eq("directory")
+
+    # 两处皆无：可读报错
+    ex = expect_raises(::Sebas::Agents::RegistryError) do
+      registry.clone_from_template("no-such", "writer-c", library: library)
+    end
+    ex.message.as(String).should contain("template agent not found")
+    FileUtils.rm_rf(root)
+  end
+
+  it "E4：library 基底克隆产物剥离 template.yml（实例目录不进模板清单）" do
+    root = Path[Dir.tempdir, "sebas-tlib-spec3", Random::Secure.hex(4)]
+    FileUtils.mkdir_p(root / "agents")
+    registry = ::Sebas::Agents::AgentRegistry.new(root / "agents")
+    library = ::Sebas::Agents::TemplateLibrary.new(root / "templates", root / "agents")
+    FileUtils.mkdir_p(root / "templates")
+    make_template(root / "templates", "meta-card", "template_version: v1\n")
+    registry.clone_from_template("meta-card", "inst-a", library: library)
+    File.exists?(root / "templates" / "meta-card" / "template.yml").should be_true # 模板不动
+    File.exists?(root / "agents" / "inst-a" / "template.yml").should be_false      # 产物剥离
+    library.ids.should eq(["meta-card"])                                           # 实例不进清单
+    FileUtils.rm_rf(root)
   end
 end

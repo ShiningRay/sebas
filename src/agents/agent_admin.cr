@@ -47,6 +47,7 @@ module Sebas
       def initialize(@registry : AgentRegistry,
                      @store : ::Sebas::Platform::Store::Store,
                      config_path : String | Path,
+                     @library : TemplateLibrary? = nil,
                      &@on_reload : -> Hash(String, JSON::Any))
         @document = AgentConfigDocument.new(config_path)
         @config_path = @document.path
@@ -71,10 +72,12 @@ module Sebas
           ensure_agent_absent!(agent_id)
           if template.strip.empty?
             publish_staged(stage_fresh(agent_id, persona_patch), "", agent_id,
-              resolved_model, display_name, tags, validated_avatar)
+              resolved_model, display_name, tags, validated_avatar, nil)
           else
-            publish_staged(stage_clone(template_dir!(template), agent_id, persona_patch),
-              template, agent_id, resolved_model, display_name, tags, validated_avatar)
+            resolved = resolve_template!(template)
+            publish_staged(stage_clone(resolved.dir, agent_id, persona_patch),
+              template, agent_id, resolved_model, display_name, tags, validated_avatar,
+              resolved.source)
           end
         end
       end
@@ -126,10 +129,18 @@ module Sebas
         resolved || raise AgentAdminError.new("model is required (no template/main default)")
       end
 
-      private def template_dir!(template : String) : Path
-        dir = @registry.root / template
-        return dir if Dir.exists?(dir) && File.exists?(dir / "SOUL.md")
-        raise AgentAdminError.new("template agent not found: #{template}")
+      # 克隆基底双源解析单点（M10.5-WP2 #917，契约 §4.2）：模板库优先，
+      # agents_root 现有目录回退（「以现有 agent 为原型」保留）。
+      private def resolve_template!(template : String) : TemplateLibrary::Resolved
+        @library.try(&.resolve(template)) ||
+          begin
+            dir = @registry.root / template
+            if Dir.exists?(dir) && File.exists?(dir / "SOUL.md")
+              TemplateLibrary::Resolved.new(dir, "directory")
+            else
+              raise AgentAdminError.new("template agent not found: #{template}")
+            end
+          end
       end
 
       private def ensure_agent_absent!(agent_id : String) : Nil
@@ -142,7 +153,8 @@ module Sebas
       # 任一步失败回滚目录与配置。template 仅进回执/日志与事件（空 = 从零）。
       private def publish_staged(staged : Path, template : String, agent_id : String,
                                  model : String, display_name : String?,
-                                 tags : Array(String)?, avatar : String? = nil) : Hash(String, JSON::Any)
+                                 tags : Array(String)?, avatar : String? = nil,
+                                 clone_source : String? = nil) : Hash(String, JSON::Any)
         target_dir = @registry.root / agent_id
         previous_raw = @document.raw
         begin
@@ -167,19 +179,21 @@ module Sebas
           @document.restore(previous_raw)
           raise ex
         end
-        receipt = build_create_receipt(agent_id, template, display_name)
+        receipt = build_create_receipt(agent_id, template, display_name, clone_source)
         ledger(agent_id, "agent.created", receipt)
         Log.info { "agent created: #{agent_id} (template=#{template.empty? ? "none" : template})" }
         receipt
       end
 
       private def build_create_receipt(agent_id : String, template : String,
-                                       display_name : String?) : Hash(String, JSON::Any)
+                                       display_name : String?,
+                                       clone_source : String? = nil) : Hash(String, JSON::Any)
         receipt = {
           "agent_id"   => JSON::Any.new(agent_id),
           "template"   => JSON::Any.new(template),
           "created_at" => JSON::Any.new(::Time.utc.to_rfc3339),
         } of String => JSON::Any
+        receipt["source"] = JSON::Any.new(clone_source) if clone_source
         if name = display_name
           receipt["display_name"] = JSON::Any.new(name)
         end
@@ -236,6 +250,8 @@ module Sebas
         staged = @registry.root / ".staging-#{agent_id}-#{::Random::Secure.hex(4)}"
         begin
           FileUtils.cp_r(template_dir, staged)
+          # 克隆产物剥离 template.yml（M10.5-WP2 #917，E4：实例目录不进模板清单）
+          FileUtils.rm_rf(staged / "template.yml")
           soul = staged / "SOUL.md"
           raise AgentAdminError.new("template lacks SOUL.md: #{template_dir}") unless File.exists?(soul)
           if patch = persona_patch
