@@ -46,29 +46,50 @@ ruby -v   # 必须 >= 3.4
 crystal --version   # 必须 >= 1.22
 ```
 
-macOS 上 OpenSSL 开发文件不在系统路径，需要把 Homebrew keg 直接交给 Crystal（**不要 `brew install`**，
-与 CI 的 `.github/actions/setup` 口径一致——那里只探测、不安装）：
+macOS 上 OpenSSL 开发文件不在系统路径，需要把 Homebrew keg 交给 Crystal。前提是已装
+`openssl@3`（或 `@4`）与 `pkg-config`（`brew install openssl@3 pkg-config`）；**不要因为构建失败
+顺手 `brew install` / `brew upgrade`**——`make` 与 CI 的 `.github/actions/setup` 同口径：
+只探测现成的 keg、不安装；缺包时由 CI setup 显式自举。
 
 ```sh
 mise install crystal@1.22.3    # 仓库根目录的 mise.toml 已钉版；勿 brew upgrade
-OSSL=/opt/homebrew/opt/openssl@3
+mise exec crystal@1.22.3 -- make check
+```
+
+`make` 在 macOS 上先查 `pkg-config --modversion libcrypto`；解析不到时自动探测 Homebrew 的
+`openssl@3`/`openssl@4` keg，并导出 `PKG_CONFIG_PATH`/`CRYSTAL_LIBRARY_PATH`/`LDFLAGS`/`CPPFLAGS`，
+所以上面两条通常就够。keg 不在标准位置或要覆盖自动探测时，用 `make OSSL=/path/to/keg check`
+或环境变量 `SEBAS_OPENSSL_PREFIX=/path/to/keg` 指定（二者都优先于自动探测）。keg 路径按机器而异：
+Apple Silicon 为 `/opt/homebrew/opt/openssl@3`，Intel 为 `/usr/local/opt/openssl@3`（用
+`brew --prefix openssl@3` 查）。只有**直接调用 `crystal build` / `crystal spec`，或直接跑
+`ruby tools/tests/run.rb`（不经 `make` / `tools/sebas-worktree run`）**时才必须自己导出这四件套
+（`tools/tests/e2e/test_spec_hermetic.rb` 会内部起 `crystal spec --dry-run`；`make e2e` 已带 env）：
+
+```sh
+OSSL="$(brew --prefix openssl@3)"   # Apple Silicon: /opt/homebrew/opt/openssl@3；Intel: /usr/local/opt/openssl@3
 CRYSTAL_LIBRARY_PATH=$OSSL/lib LDFLAGS=-L$OSSL/lib CPPFLAGS=-I$OSSL/include \
-  PKG_CONFIG_PATH=$OSSL/lib/pkgconfig mise exec crystal@1.22.3 -- make check
+  PKG_CONFIG_PATH=$OSSL/lib/pkgconfig mise exec crystal@1.22.3 -- crystal spec
 ```
 
 不想用 mise 时，直接用解释器绝对路径（`mise where crystal@1.22.3` 可查）：
 
 ```sh
-CRYSTAL_LIBRARY_PATH=/opt/homebrew/opt/openssl@3/lib \
-  make CRYSTAL="$(mise where crystal@1.22.3)/bin/crystal" check
+make CRYSTAL="$(mise where crystal@1.22.3)/bin/crystal" check
 ```
 
-`make` 的所有目标都先过 `crystal-version-check`：版本低于 1.22 时立刻报错退出，
-不会再让你等到编译 `vault.cr` 才看到 `undefined method 'gcm_tag'`。
+`make` 中调用 `crystal` 的目标都会先过 `crystal-version-check` 与 `openssl-env-check`：
+Crystal 低于 1.22，或 `pkg-config` 解析不到 libcrypto / 解析到非 3.x/4.x 时立刻报错退出，
+不会再让你等到编译 `vault.cr` 或 `openssl_ext` 才看到 `undefined method 'gcm_tag'` / `ctrl=`。
 `make` 默认取 PATH 上的 `crystal`，可用 `CRYSTAL=` 覆盖——这一路径**不继承** `mise exec` 的版本选择，
 所以要注意 PATH 上是哪一个。
 
-`OSSL` 必须每条命令重新赋值：`mise install` 与绝对路径写法都不保证它留在当前 shell 里。
+手写 `OSSL=`/`SEBAS_OPENSSL_PREFIX=` 时每条命令都要重新赋值：`mise install` 与绝对路径写法都不保证
+它们留在当前 shell 里；`make` 的自动探测则不需要。
+
+若仍报 `undefined method 'ctrl=' for LibCrypto::BioMethod`，说明 `pkg-config` 解析不到 libcrypto，
+或解析到的是非 3.x/4.x 版本（Crystal 据此把 `LibCrypto::OPENSSL_VERSION` 退化为 `0.0.0`，
+依赖库 openssl_ext 就回退到老 API 分支）。检查 `PKG_CONFIG_PATH` 与
+`pkg-config --modversion libcrypto`；`make` 的 preflight 会在编译前直接报出修复办法。
 
 `make release` 前先确认 spec 全绿；强杀演练 spec 需要 `bin/sebas` 存在才实跑（否则 pending），
 所以 `make release` 之后才能解锁。

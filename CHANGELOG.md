@@ -246,6 +246,15 @@
   确定性入口（默认 dry-run、依赖共享预检、lane 锁与安全清理）及跨平台测试；更新
   process/设计索引、`AGENTS.md` 与 `CONTRIBUTING.md` 入口 (#914)
 
+### Fixed
+
+- **macOS 构建不再依赖手导环境变量**：`pkg-config` 解析不到 `libcrypto` 时 `OPENSSL_VERSION` 会退化为
+  `0.0.0`，`lib/openssl_ext` 随之报 `undefined method 'ctrl=' for LibCrypto::BioMethod`。`Makefile` 新增
+  `openssl-env-check` 前置目标（校验 pkg-config 与 libcrypto 3.x/4.x，失败退出码 2 并给出修法），在 macOS
+  上自动探测 Homebrew `openssl@3`/`@4` keg 并导出 `PKG_CONFIG_PATH`/`CRYSTAL_LIBRARY_PATH`/`LDFLAGS`/
+  `CPPFLAGS`，支持 `OSSL=` / `SEBAS_OPENSSL_PREFIX=` 显式覆盖；不安装任何包，Windows 跳过。文档同步
+  `docs/design/process/quickstart.md` §1.1 与 `worktree-build-cache.md` §4.3/§6。
+
 ### Documentation
 
 - **M9 期级门禁记录与收尾回写**：新增 `docs/design/review/m9-gate.md`——在 `2db3570` 上实跑调度四条与文档三查
