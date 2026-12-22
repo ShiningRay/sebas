@@ -40,7 +40,7 @@
 
 里程碑门禁的初稿证据收集：
 
-- B.3 五项逐项跑（spec×3 / ameba / format / release build×3 / 文档同步）
+- B.3 逐项跑（spec×2 / ameba / format / release build×2 / 文档同步；macOS 腿暂停期间）
 - 本期特有验收条目逐项核验
 - 写 mX-gate.md 草稿，每条贴命令、输出、CI 链接
 - 标注每项状态：实测通过 / 未实测 / 冻结口径候选

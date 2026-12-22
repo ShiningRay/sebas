@@ -87,7 +87,7 @@ bug → 修代码 + 跑相关测试 + reply 说明改了什么 + resolve
 重复/风格意见若已有 formatter、linter 或仓库约定覆盖，不必展开讨论。
 
 同一轮有多条实质修改时，先批量改完再 push 一个 commit，避免无意义地多次触发审查。
-收尾核对 spec×3、ameba、verify 的实际 `SUCCESS`、独立核验与证据，并处理未解决 thread。
+收尾核对 spec×2（macOS 暂停期间）、ameba、verify 的实际 `SUCCESS`、独立核验与证据，并处理未解决 thread。
 不把 `mergeStateStatus=CLEAN` 或 bot 出结果作为必要条件：GitHub 可因非必检 CodeRabbit 的
 进行中或失败返回 `UNSTABLE`，这不改变确定性检查结论；反之，`SKIPPED` 也不能冒充测试成功。
 
@@ -156,7 +156,7 @@ PR 合并前，Implementer 自查 issue 的「验收」节每一条是否都有�
 - ameba 0 issues（CI run 链接）*
 - format 绿（CI run 链接）*
 - 文档更新（diff 链接）
-- 平台相关代码有三平台编译证据
+- 平台相关代码有 CI 覆盖平台的编译证据（macOS 腿暂停期间为 ubuntu/windows 两平台）
 
 \* 纯文档 PR（仅改 docs/、*.md、LICENSE 等）豁免 spec/ameba/format 三项——
 CI 的 changes job 会跳过这些步骤，以 docs-check 和 review 意见按证据处置作为验收依据。
@@ -178,7 +178,7 @@ review thread 全部解决（Evidence 已退出合并前置，#326）。必须�
 2. Verifier 核验结论无 `blocker` / `must_fix`。
 3. Verifier 终验阶段结论为 `通过`（`有条件通过` 需 Maintainer 裁决，Implementer 不得自行合并）。
    终验用 `verify merge <pr> <issue> --final --fixes <fixes.json>`，must_fix 由 checker 逐项复跑。
-4. spec×3、ameba、verify 均实际 `SUCCESS`，且未解决 review thread 为 0。
+4. spec×2（macOS 暂停期间）、ameba、verify 均实际 `SUCCESS`，且未解决 review thread 为 0。
    不以 `CLEAN` 或 `UNSTABLE` 统称代替逐项检查；必检 `SKIPPED` 视为未执行，不予放行。
 5. CodeRabbit 的任何状态或结论均不进入上述判定。未解决 thread 仍须处理；
    bot 缺席、故障、取消或失败不能替代确定性 CI，也不能阻塞它。

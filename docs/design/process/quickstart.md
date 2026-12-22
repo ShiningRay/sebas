@@ -289,7 +289,7 @@ ruby tools/sebas-process verify merge 95 87
 
 输入文件本身不存在也是硬错误，避免「文档没有锚点」与「文档没被读取」不可区分。
 
-CI 的 `verify` job 在每次 PR 上重跑这两步（必检，与 spec×3 + ameba 并列）。
+CI 的 `verify` job 在每次 PR 上重跑这两步（必检，与 spec×2 + ameba 并列；macOS 暂停期间）。
 
 ### 终验（#124，Reviewer 并入 Verifier）
 

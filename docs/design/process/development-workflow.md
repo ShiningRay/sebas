@@ -17,7 +17,7 @@ main ──●──●──●──●──●──●──●──●─
               │    ╲
               │     hotfix/x.y.z+1（从出问题的 tag 切出）
               ▼      ▼
-            tag vX.Y.Z + 三平台产物   修复同时合回 main
+            tag vX.Y.Z + 两平台产物（macOS 暂停）   修复同时合回 main
 ```
 
 ### 分支职责
@@ -221,7 +221,7 @@ issue 开工（status: Todo → In progress，tools/sebas-process claim）
 
 - squash / rebase（`allow_merge_commit=false`，`allow_squash_merge=true`，`allow_rebase_merge=true`）；流程默认 squash
 - `delete_branch_on_merge=true`
-- 必检 contexts：`spec / ubuntu-latest`、`spec / macos-ci`、`spec / windows-latest`、`ameba`、`verify`
+- 必检 contexts：`spec / ubuntu-latest`、`spec / windows-latest`、`ameba`、`verify`（macOS 自托管腿 `macos-ci` 自 2026-12-22 起暂停；恢复时把 `spec / macos-ci` 加回）
 - `strict=true`（要求 PR 与 main 同步）
 - `enforce_admins=true`（admin 也逃不过保护）
 - `required_approving_review_count=0`（不需要人工 approve）
@@ -295,7 +295,7 @@ Agent 自动修复 workflow 已内置此逻辑。
 3. 提 PR（`chore(release): vX.Y.Z`），CI 绿后 squash 合并
 4. 在合并后的 main 上打附注 tag：`git tag -a vX.Y.Z -m "..."`
 5. 推送 tag：`git push origin vX.Y.Z`
-6. release.yml 自动跑三平台构建 + 发 GitHub Release
+6. release.yml 自动跑两平台构建（macOS 腿暂停期间）+ 发 GitHub Release
 7. 产物校验：sha256 全过 + Linux 包在裸容器跑 `sebas version`（输出应含该次构建的 git rev）
 8. 关 milestone
 

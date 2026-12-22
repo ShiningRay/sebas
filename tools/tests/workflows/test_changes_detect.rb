@@ -199,7 +199,7 @@ class ChangesDetectTest < Minitest::Test
 
     out = detect(event_name: "push", before: Dir.chdir(@dir) { `git rev-parse HEAD~1`.strip })
 
-    assert_equal "false", out["code"], "e2e/ 不在 build_relevant，不该拉起三平台 spec"
+    assert_equal "false", out["code"], "e2e/ 不在 build_relevant，不该拉起 spec 矩阵"
     assert_equal "true", out["e2e"], "纯 e2e/ 改动必须触发 e2e 静态检查"
   end
 

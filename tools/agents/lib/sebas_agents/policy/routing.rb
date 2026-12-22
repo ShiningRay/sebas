@@ -327,7 +327,7 @@ module SebasAgents
           return action("wait", observed, "在途 PR ##{pr.number} 等待 CI", issue: number)
         end
         if pr.merge_state_status == "CLEAN" || pr.merge_state_status == "UNSTABLE"
-          # UNSTABLE 可来自非必检 CodeRabbit；队列仍会逐项验证五项必检，
+          # UNSTABLE 可来自非必检 CodeRabbit；队列仍会逐项验证必检清单（当前四项），
           # 且其他确定性检查失败/未完成不会通过。真正放行仍需 --pre 与独立核验。
           return action("merge_ready", observed,
             "在途 PR ##{pr.number} 为 #{pr.merge_state_status} 且 thread 清零，进入合并队列核对真实必检（仍需 verify merge --pre 与独立核验）",
