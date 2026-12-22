@@ -32,17 +32,25 @@ module Sebas
 
     # 厂商规格表（A2：编译期常量；新增厂商在此登记）
     record Spec, id : String, base_url : String, format : String,
-      allow_insecure_http : Bool = false
+      allow_insecure_http : Bool = false, default_model : String? = nil
 
     SPEC_TABLE = {
-      "deepseek"   => Spec.new("deepseek", "https://api.deepseek.com", "openai"),
-      "openai"     => Spec.new("openai", "https://api.openai.com/v1", "openai"),
-      "openrouter" => Spec.new("openrouter", "https://openrouter.ai/api/v1", "openai"),
-      "anthropic"  => Spec.new("anthropic", "https://api.anthropic.com/v1", "anthropic"),
+      "deepseek" => Spec.new("deepseek", "https://api.deepseek.com", "openai",
+        default_model: "deepseek-chat"),
+      "openai" => Spec.new("openai", "https://api.openai.com/v1", "openai",
+        default_model: "gpt-4o-mini"),
+      "openrouter" => Spec.new("openrouter", "https://openrouter.ai/api/v1", "openai",
+        default_model: "openrouter/auto"),
+      "anthropic" => Spec.new("anthropic", "https://api.anthropic.com/v1", "anthropic",
+        default_model: "claude-3-5-sonnet-20241022"),
     } of String => Spec
 
     def self.spec_for(provider_ref : String) : Spec?
       SPEC_TABLE[provider_ref]?
+    end
+
+    def self.default_model(provider_ref : String) : String?
+      spec_for(provider_ref).try(&.default_model)
     end
 
     # provider 级配置快照（#214）：GatewaySecrets 从 Config::ProviderConfig 映射；

@@ -27,6 +27,13 @@ module Sebas
       module Loader
         extend self
         Log = ::Sebas::Log.for("config.loader")
+        # 缺省 Agent（2026-12-22）：`agents` 缺失或为空对象时补 main，而不是拒启。
+        # 只在内存补全，不写回 YAML。provider 取已声明 providers 中的 deepseek 或
+        # 名字序第一；模型取规格表默认模型 / extra_models 首项。无 providers 时
+        # 用 legacy `<provider>/<model>` 形态，不虚构 provider 声明。
+        DEFAULT_AGENT_ID       = "main"
+        DEFAULT_AGENT_PROVIDER = "deepseek"
+        DEFAULT_AGENT_MODEL    = "deepseek-chat"
 
         # config_dir：实际配置文件目录（sebas-home.md §2.2）——相对 persona_file 的
         # 校验基准。nil 保留既有 cwd 相对语义（纯内容入口/既有测试）。
@@ -47,6 +54,7 @@ module Sebas
                          env_lookup : Proc(String, String?)? = nil) : Config
           expanded, missing = expand_env_vars_with_missing(raw, env_lookup)
           config = Config.from_yaml(expanded)
+          apply_default_agent(config)
           errors = validate(config, config_dir)
           # 日历写目标与只读连接器（M7 #645 / §9.13）：声明即要求完整；整段留空也必须无害
           begin
@@ -359,7 +367,6 @@ module Sebas
         end
 
         private def validate_agents(config : Config, config_dir : Path?, errors : Array(String)) : Nil
-          errors << "at least one agent must be defined" if config.agents.empty?
           config.agents.each do |name, agent|
             errors << "agents.#{name}.model must not be empty" if agent.model.strip.empty?
             validate_agent_resilience(config, name, agent, errors)
@@ -390,6 +397,35 @@ module Sebas
               errors << "agents.#{name}.tags[#{i}] '#{tag}' duplicates an earlier tag" unless seen_tags.add?(tag)
             end
           end
+        end
+
+        # agents 为空（缺键或显式 `agents: {}`）时生成默认 main。显式声明了任一 agent
+        # 就不补——避免覆盖用户的最小配置；生成结果不落盘，热更新重读时按新配置重算。
+        private def apply_default_agent(config : Config) : Nil
+          return unless config.agents.empty?
+
+          provider, model = default_agent_target(config)
+          payload = {} of String => String
+          payload["model"] = model
+          payload["provider"] = provider if provider
+          config.agents[DEFAULT_AGENT_ID] = AgentConfig.from_yaml(payload.to_yaml)
+          Log.warn do
+            "no agents defined; generated default agent '#{DEFAULT_AGENT_ID}' " \
+            "(provider=#{provider || "none"}, model=#{model}) in memory; " \
+            "add agents.#{DEFAULT_AGENT_ID} to config.yaml to customize it"
+          end
+        end
+
+        private def default_agent_target(config : Config) : {String?, String}
+          names = config.providers.keys.sort!
+          return {nil, "#{DEFAULT_AGENT_PROVIDER}/#{DEFAULT_AGENT_MODEL}"} if names.empty?
+
+          provider = names.includes?(DEFAULT_AGENT_PROVIDER) ? DEFAULT_AGENT_PROVIDER : names.first
+          pcfg = config.providers[provider]
+          model = Providers.default_model(provider)
+          model ||= pcfg.extra_models.find { |candidate| !candidate.strip.empty? }
+          model ||= DEFAULT_AGENT_MODEL
+          {provider, model}
         end
 
         # avatar（M9.1-WP3 #679）：只判形态，不校验可达性（提案 §6.2）。

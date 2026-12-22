@@ -34,7 +34,8 @@ module Sebas
         record Options, config : String?, data_dir : String?, non_interactive : Bool, input : String?
 
         def run_setup(args : Array(String), stdin : IO = STDIN, stdout : IO = STDOUT,
-                      keyring : ::Sebas::Platform::Keys::WinCredentialStore? = ::Sebas::Platform::Keys.platform_keyring) : Int32
+                      keyring : ::Sebas::Platform::Keys::WinCredentialStore? = ::Sebas::Platform::Keys.platform_keyring,
+                      gateway_continues : Bool = false) : Int32
           options = parse_options(args, stdout)
           return 1 if options.nil?
 
@@ -45,15 +46,16 @@ module Sebas
           existing = load_existing(config_path)
 
           if options.non_interactive
-            run_non_interactive(config_path, data_dir, options.input, stdout, keyring)
+            run_non_interactive(config_path, data_dir, options.input, stdout, keyring, gateway_continues)
           else
-            run_interactive(config_path, data_dir, existing, stdin, stdout, keyring)
+            run_interactive(config_path, data_dir, existing, stdin, stdout, keyring, gateway_continues)
           end
         end
 
         private def run_interactive(config_path : Path, data_dir : Path, existing : Existing,
                                     stdin : IO, stdout : IO,
-                                    keyring : ::Sebas::Platform::Keys::WinCredentialStore?) : Int32
+                                    keyring : ::Sebas::Platform::Keys::WinCredentialStore?,
+                                    gateway_continues : Bool) : Int32
           ui = ::Sebas::Platform::Setup::Ui.new(stdin, stdout)
           unless ui.tty?
             stdout.puts "sebas setup 需要交互终端（stdin 不是 TTY）；不改用任何默认值，也不会伪装成功。"
@@ -82,12 +84,13 @@ module Sebas
             session.abort
             return 1
           end
-          commit(session, answers, config_path, stdout, wizard.qr_landings)
+          commit(session, answers, config_path, stdout, wizard.qr_landings, gateway_continues)
         end
 
         private def run_non_interactive(config_path : Path, data_dir : Path,
                                         input : String?, stdout : IO,
-                                        keyring : ::Sebas::Platform::Keys::WinCredentialStore?) : Int32
+                                        keyring : ::Sebas::Platform::Keys::WinCredentialStore?,
+                                        gateway_continues : Bool) : Int32
           if input.nil?
             stdout.puts "缺少 --input answers.json（非交互模式不接受任何交互默认值）。"
             return 1
@@ -113,7 +116,8 @@ module Sebas
             # 只说明「沿用了既有条目」，不打印条目路径与值（避免把凭据坐标写进日志/终端）。
             stdout.puts "已沿用既有 vault 条目：provider #{answers.provider_id}（值不可查看）"
           end
-          commit(session, answers, config_path, stdout, [] of ::Sebas::Platform::Onboarding::LandingRequest)
+          commit(session, answers, config_path, stdout,
+            [] of ::Sebas::Platform::Onboarding::LandingRequest, gateway_continues)
         end
 
         private def open_session(config_path : Path, data_dir : Path, stdout : IO,
@@ -130,7 +134,8 @@ module Sebas
 
         private def commit(session : ::Sebas::Platform::Setup::Session, answers : ::Sebas::Platform::Setup::Answers,
                            config_path : Path, stdout : IO,
-                           landings : Array(::Sebas::Platform::Onboarding::LandingRequest)) : Int32
+                           landings : Array(::Sebas::Platform::Onboarding::LandingRequest),
+                           gateway_continues : Bool) : Int32
           if session.pending_recovery?
             stdout.puts "检测到未完成的 setup 事务；为避免把两份改动混在一起，本次不写入。"
             session.abort
@@ -158,7 +163,8 @@ module Sebas
           stdout.puts "完成：#{config_path}"
           # 下一步顺序与"先 gateway 再 TUI"的约束一致（interactive-setup.md §10）；
           # setup 本身不启动任何常驻进程。
-          ::Sebas::Platform::Setup::NextSteps.lines(answers, config_path, ready: true).each do |line|
+          ::Sebas::Platform::Setup::NextSteps.lines(answers, config_path, ready: true,
+            gateway_continues: gateway_continues).each do |line|
             stdout.puts "下一步：#{line}"
           end
           0

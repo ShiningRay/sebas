@@ -101,7 +101,6 @@ module Sebas
             ex.errors
           end
           joined = errors.join("\n")
-          joined.should contain("at least one agent must be defined")
           joined.should contain("channels.email.accounts[0].id must not be empty")
           joined.should contain("accounts[0].platform (IMAP host) is required")
           joined.should contain("accounts[0].credentials.user is required")
@@ -111,6 +110,53 @@ module Sebas
           joined.should contain("account 'ghost-mailbox' does not exist")
           joined.should contain("gateway.http.port must be 0..65535")
           joined.should contain("gateway.http.auth must be token, password or tailscale")
+        end
+
+        it "generates a default main agent from the declared provider when agents is omitted" do
+          config = Loader.from_content("providers:\n  deepseek:\n    api_key: sk-test\n")
+          config.agents.size.should eq(1)
+          main = config.agents["main"]
+          main.provider.should eq("deepseek")
+          main.model.should eq("deepseek-chat")
+        end
+
+        it "generates a default main agent for explicit agents: {} using the provider default model" do
+          yaml = <<-YAML
+            providers:
+              openai:
+                api_key: sk-test
+            agents: {}
+            YAML
+          config = Loader.from_content(yaml)
+          config.agents.size.should eq(1)
+          config.agents["main"].provider.should eq("openai")
+          config.agents["main"].model.should eq("gpt-4o-mini")
+        end
+
+        it "uses the sole custom provider and its first extra model as the default agent" do
+          yaml = <<-YAML
+            providers:
+              relay:
+                base_url: https://relay.example.com/v1
+                api_key: sk-test
+                extra_models: [relay-large, relay-small]
+            YAML
+          config = Loader.from_content(yaml)
+          config.agents["main"].provider.should eq("relay")
+          config.agents["main"].model.should eq("relay-large")
+        end
+
+        it "uses the legacy deepseek model form when no provider is declared" do
+          config = Loader.from_content("gateway: {}\n")
+          config.agents.size.should eq(1)
+          config.agents["main"].provider.should be_nil
+          config.agents["main"].model.should eq("deepseek/deepseek-chat")
+        end
+
+        it "does not add a default agent when agents were explicitly defined" do
+          config = Loader.from_content("agents:\n  worker: { model: m }\n")
+          config.agents.keys.should eq(["worker"])
+          config.agents.has_key?("main").should be_false
         end
 
         it "validates gateway.collaboration.max_hops and defaults to 4 (#185 WP1)" do

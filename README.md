@@ -137,6 +137,15 @@ the persona file and the vault entry — it does not start the gateway, open pub
 or install a service. It also does not call the provider, so a green wizard does not
 prove the key works: the first real turn does.
 
+If you run `sebas gateway` or `sebas tui` before the resolved config file exists, the CLI
+enters this same wizard instead of stopping at `config not found`. After a successful
+setup, `gateway` continues starting with the new config; `tui` prints the next steps and
+exits. Without a TTY the wizard still refuses and writes nothing.
+
+An `agents` block is optional: when it is missing or empty, loading synthesizes an in-memory
+`main` agent from the declared provider's default model (legacy `deepseek/deepseek-chat`
+when no provider is declared). Declare any agent explicitly to replace this fallback.
+
 Scripted and manual paths stay available:
 
 ```sh
