@@ -1,6 +1,6 @@
 # workflow 写命令闭环：写前校验与装载同源、写后对账、禁用态与手写文件可管理（Proposal）
 
-> 状态：**accepted**（2026-12-19 定稿）；实现进度以 [#903](https://github.com/ShiningRay/sebas/issues/903) 为准。
+> 状态：**implemented**（2026-12-22，M10.4-WP5 #908 转状态）；实现进度以 [#903](https://github.com/ShiningRay/sebas/issues/903) 为准。
 > Tracking：[Proposal #899](https://github.com/ShiningRay/sebas/issues/899)。
 > 裁决：[accepted-design 评论](https://github.com/ShiningRay/sebas/issues/899#issuecomment-7860100379) ｜
 > [研判](https://github.com/ShiningRay/sebas/issues/899#issuecomment-7859891948)。
@@ -10,7 +10,13 @@
 > [M10.4 WBS](../plan/wbs/m10-workflow-write-consistency.md)。
 > 本文职责：定义 workflow 写命令的四项契约——写前校验、写后对账、删除与定位前置、列表语义。
 > 工具白名单、幂等键、无人值守审批、cron 对账不在本文。
-> 修订记录：2026-12-19 初稿；2026-12-19 定稿并排入 M10.4（Q1–Q6 取建议项，§9 落卡号，§10 转裁决记录）。
+> 修订记录：2026-12-19 初稿；2026-12-19 定稿并排入 M10.4（Q1–Q6 取建议项，§9 落卡号，§10 转裁决记录）；
+> 2026-12-22 落地（M10.4-WP1–WP5，#908 转状态）：WP1 #904 PR [#1089](https://github.com/ShiningRay/sebas/pull/1089)
+> d7ae768（classify 单一真源 + F7 文案）、WP2 #905 PR [#1090](https://github.com/ShiningRay/sebas/pull/1090)
+> ce1c6d2（写前查重 + 写后对账）、WP3 #906 PR [#1091](https://github.com/ShiningRay/sebas/pull/1091)
+> 08e37ad（删除前置 + file_for）、WP4 #907 PR [#1094](https://github.com/ShiningRay/sebas/pull/1094)
+> a87e611（directory 四段语义）；母提案 [orchestration-write-commands.md](orchestration-write-commands.md)
+> 契约订正随 WP5 PR 回写。
 
 ## 1. 背景
 

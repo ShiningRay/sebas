@@ -29,7 +29,7 @@
 | 账号（M8.8，#846/#847，形状见下方「账号域」） | `accounts.list / get / status / create / update / delete / enable / disable / rotate-credential` |
 | 渠道回调 | `POST /cb/<channel>/<account_id>/<path>`（验签→落库→入总线，§5.2） |
 | Webhook | `POST /hooks/wake`、`POST /hooks/<name>`（带鉴权，触发 workflow） |
-| 编排 | `workflows.list / get / run / create / update / delete / enable`；`runs.list / get / replay`（账本回放）；`runs.cancel` |
+| 编排 | `workflows.list / get / run / create / update / delete / enable`；`runs.list / get / replay`（账本回放）；`runs.cancel`。写命令写前校验与装载同源、写前查重、写后对账——回执以对账落点为准（M10.4-WP1–WP4，#904–#907；契约 [workflow-write-consistency.md](../proposals/workflow-write-consistency.md)，行为段见本文件「写命令单文件判定同源」等条目） |
 | 审批 | `approvals.list / approve / deny`（含 pending 队列、超时策略展示） |
 | 命令面（M8.6，#653） | `commands.list`（HTTP 要求 token——2026-12-16 收紧裁决后不在匿名白名单，IPC 沿用既有读命令口径）：返回注册表 `name/usage/summary/elevated/read_only/channels`，与聊天内 `/help` 同源，供 TUI 补全与渠道注册消费；只读元数据，不含会话内容 |
 | 能力面（M9.3，#697） | `tools.list {agent?}`、`skills.list`、`skills.view {name}`（三条 HTTP 均要求 token——2026-12-16 收紧后仅 `sessions.list` 匿名；形状见 [capability-admin-view.md](../proposals/capability-admin-view.md) §3.2–§3.4）：`tools.list` 报 turn 期真值生效面与 allow 归一化、每工具 `source/side_effect/risk/included/excluded_by?`；`skills.list` 只读技能库（`usage{count,last_activity}`、`stale`、`usage_available`），`skills.view` 直读正文——两者都不写 usage、不过审批门、不受 `tools.allow` 裁剪 |

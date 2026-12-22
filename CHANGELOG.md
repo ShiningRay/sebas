@@ -7,6 +7,17 @@
 
 ### Added
 
+- **workflow 写命令闭环（M10.4，#899/#903）** (#1089/#1090/#1091/#1094)：装载分类与写前校验共用
+  `WorkflowDirectory.classify` 单一真源（判定序 parse → enabled → 冒号 → validator），含冒号
+  webhook `trigger.source` 写盘前即 400（F1/F2/F3 不再 2xx 落盘）；裸 `on/off/yes/no` 触发字段
+  文案订正为提示加引号（F7）；create 写前现扫目录查重（异名同 id 409 带 `file`，F5）；
+  写命令写后对账——回执以落点为准（`Loaded`+注册 / `Disabled`+未注册 且 revision 匹配才成功，
+  `DuplicateId` 409 带 `conflicts_with`，其余 500），create 失败删新文件、update/enable 保留，
+  ledger 新增 `workflow.not_loaded`；delete 前置改「文件存在」（F4），`file_for(id)` 按 id
+  定位实际文件（异名手写文件可改可删，F8），`workflow.deleted` 带 `was_loaded`；
+  `workflows.list` directory 四段语义（`loaded` 收敛引擎注册、`pending` 手写未生效、
+  `retained` 文件坏注册在跑，F6/F2 可见性）。
+
 - **钉钉 Stream 长连接运行时（M10.3-WP2 #888）** (#1076)：新增 `Dingtalk::StreamAdapter` 与
   `src/channels/dingtalk/{dingtalk,transport,stream_longconn}.cr`——每账号受监督 fiber，每次建连先
   `POST /v1.0/gateway/connections/open` 换一次性 ticket，endpoint 只接受官方 WSS 主机；`SYSTEM` ping
