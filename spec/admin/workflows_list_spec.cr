@@ -105,7 +105,14 @@ module Sebas
   end
 
   describe "workflows.list (M9.2-WP1 #708)" do
-    fixture = WorkflowsListSpecSupport::Fixture.new
+    # 夹具建库与配置加载会打日志；延到 before_all（spec 的 log_setup 之后）再构造。
+    fixture = uninitialized WorkflowsListSpecSupport::Fixture
+    before_all do
+      fixture = WorkflowsListSpecSupport::Fixture.new
+    end
+    after_all do
+      fixture.close
+    end
     agent_ids = ["main"]
 
     it "目录扫描把六种判定与文件一一对应，revision 是内容 sha256" do
