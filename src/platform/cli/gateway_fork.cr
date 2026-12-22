@@ -89,22 +89,85 @@ module Sebas
 
         getter fork_slash_error : String?
 
-        # 斜杠 /fork handler（M10.6-WP1 #987）：本包只回 usage / 未知参数回执；
-        # 合法参数不派发（派发、授权与会话态闸归 WP2 #988）。
+        # 斜杠 /fork handler 全链（M10.6-WP2 #988，契约 §2.3–§2.6）：判定顺序
+        # 固定 归档 → 授权 → 参数 → 会话态 → 受理。授权走 elevated_allow_from
+        # （空 = 全拒，fail-closed）；fork_child 会话与在途 turn 拒绝、不排队；
+        # 受理三步：取号 → 回执并收口 intent → spawn 独立 fiber 派发（不阻塞
+        # 总线，直发豁免 approvals.request）；fiber 内派发异常补发失败回执。
+        # 判定闸（归档/授权/参数/会话态）：通过返回 nil；不通过返回单行回执文案。
+        private def fork_slash_gate(message : Bus::InboundMessage, session_key : String,
+                                    args : String) : String?
+          # ① 归档会话拒绝（写命令）
+          return "fork rejected: session is archived" if @lifecycle_store.archived?(session_key)
+          # ② 授权（elevated 同 /approve 白名单闸；空 = 全拒）
+          allowlist = @config.gateway.commands.elevated_allow_from
+          unless CommandRegistry.elevated_allowed?(allowlist, message.channel_type,
+                   message.account_id, message.peer)
+            Log.warn { "audit: fork not authorized (event=#{message.event_id} session=#{session_key})" }
+            return "not authorized: /fork requires gateway.commands.elevated_allow_from"
+          end
+          # ③ 参数闭集（WP1 解析单点）
+          parsed = parse_fork_slash_args(args)
+          return @fork_slash_error || ForkSlash::USAGE if parsed.nil?
+          # ④ 会话态闸：fork_child 拒绝；父会话在途 turn 拒绝、不排队
+          return "fork rejected: /fork is not available in a fork_child session" if @lifecycle_store.get(session_key).try(&.kind) == "fork_child"
+          return "fork rejected: a turn is in flight in this session (try again after it settles)" if @steer_registry.lease(session_key)
+          nil
+        end
+
         def handle_fork_slash_command(message : Bus::InboundMessage, session_key : String,
                                       args : String, record_intent : Bool = false) : Bool
-          parsed = parse_fork_slash_args(args)
-          reply_text =
-            if parsed.nil?
-              @fork_slash_error || "usage: /fork <task> [--count N] [--mode all|any|allSettled] [--deadline 秒] [--role R]"
-            else
-              "fork 受理通道未开放（M10.6-WP2 派发接线中）；参数已通过校验: task=#{parsed.task.inspect} count=#{parsed.count} mode=#{parsed.mode} deadline=#{parsed.deadline}s" + (parsed.role.empty? ? "" : " role=#{parsed.role}")
-            end
           return false unless begin_control_intent(message, record_intent)
-          send_receipt(message, session_key, reply_text)
+          # 判定顺序固定（契约 §2.6）：归档 → 授权 → 参数 → 会话态 → 受理
+          if receipt = fork_slash_gate(message, session_key, args)
+            send_receipt(message, session_key, receipt)
+            @store.finish_intent(message.event_id, "done") if record_intent
+            return true
+          end
+          # gate 已确保参数合法；非 nil 断言失败即产品缺陷，显式失败优于静默
+          parsed = parse_fork_slash_args(args)
+          raise "fork gate passed but parse returned nil" unless parsed
+          # 受理三步：取号 → 回执并收口 intent → spawn 派发
+          fork_id = Orchestration::Fork::Executor.fork_id_generate
+          input = Orchestration::Fork::SnapshotBuilder::Input.new(task: parsed.task, count: parsed.count,
+            window: nil, include: nil, tools: nil,
+            role: parsed.role.empty? ? nil : parsed.role, mode: parsed.mode,
+            deadline: parsed.deadline)
+          send_receipt(message, session_key,
+            "fork accepted: #{fork_id} members=#{parsed.count} mode=#{parsed.mode} deadline=#{parsed.deadline}s parent=#{session_key}")
           @store.finish_intent(message.event_id, "done") if record_intent
-          Log.info { "audit: fork slash command (event=#{message.event_id} session=#{session_key})" }
+          Log.info { "audit: fork slash accepted (fork_id=#{fork_id} event=#{message.event_id} session=#{session_key})" }
+          spawn dispatch_slash_fork(fork_id, session_key, input, message)
           true
+        end
+
+        # 独立 fiber 派发（契约 §2.6 第 3 步）：与管理命令同一条执行路径，
+        # parent_task_id 记 slash-fork 区分来源；agent 与技能文本取 main 配置；
+        # 直发豁免 approvals.request（分身内工具回路的 unattended deny 不变）。
+        private def dispatch_slash_fork(fork_id : String, session_key : String,
+                                        input : Orchestration::Fork::SnapshotBuilder::Input,
+                                        message : Bus::InboundMessage) : Nil
+          main_agent = @config.agents["main"]?
+          if main_agent.nil?
+            Log.error { "fork failed: #{fork_id} (main agent missing)" }
+            send_receipt(message, session_key, "fork failed: #{fork_id} (main agent missing)")
+            return
+          end
+          # provider 预构建在派发同步段：factory 注入异常进 rescue 链，
+          # 失败回执可达（成员 fiber 内的异常由 Executor 吞为成员 failed）。
+          provider = @providers.for_agent("main") { @provider_factory.call(main_agent, nil) }
+          parent_allow = main_agent.tools.try(&.allow) || ["*"]
+          executor = Orchestration::Fork::Executor.new(@store, Orchestration::Fork::Expectations.new(@store),
+            -> { provider },
+            approvals: @approvals, lifecycle: @lifecycle_store)
+          executor.run(
+            "slash-fork", session_key, "main", "", fork_skills_text(main_agent, input.role), input,
+            parent_allow, fork_id
+          )
+          Log.info { "fork slash dispatched (fork_id=#{fork_id})" }
+        rescue ex
+          Log.error(exception: ex) { "fork failed: #{fork_id}" }
+          send_receipt(message, session_key, "fork failed: #{fork_id} (#{ex.message})")
         end
 
         def handle_fork_command(payload : JSON::Any) : JSON::Any # payload = frame.data 包裹为 JSON::Any.new(hash)
