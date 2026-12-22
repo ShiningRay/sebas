@@ -36,7 +36,7 @@ Hermes v0.23.4 已形成可参照的闭环：`SKILL.md` 持久化 + `skill_manag
 - 首版不执行 `scripts/` 中任意代码；`references/` 仅作为按需知识，代码能力仍走插件/工具层。
 - 不做项目级技能覆盖或技能命名空间层级；首版只支持全局库 + Agent allowlist。
 - 不做 LLM 自动合并/去重；首版只做确定性 usage、stale/archive 与人工恢复。
-- 不重做 #162 / #54 的 Agent Template 与角色卡语义；两者通过 `role` 字段协作。
+- 不重做 #162 / #54 的 Agent Template（角色卡同层，M10.5 已落地模板库）与 fork 角色技能语义；两者通过 `role` 字段协作。
 - 不把技能当作权限提升通道；技能不能声明或绕过 `tools.allow`、审批或 sandbox 边界。
 
 ## 3. 已定决策
@@ -95,7 +95,7 @@ role: researcher
 ### 4.3 Agent 与 fork 的作用域
 
 - `AgentConfig.skills` 是 Agent 级 allowlist：`nil` 表示通用技能全集，非空表示只注入指定名称。
-- `role` 继续作为 fork 角色卡挂点：通用技能与匹配角色的技能可注入分身。
+- `role` 继续作为 fork 角色技能挂点：通用技能与匹配角色的技能可注入分身。
 - `Gateway#agent_turn` 与 `handle_fork_command` 必须真实消费技能库；只测 loader 不算完成。
 - fork 快照只携带当前角色需要的技能索引或已加载正文，避免无关技能污染分身上下文。
 
@@ -210,7 +210,7 @@ sidecar 写入必须串行化或原子替换，避免多进程互相覆盖；损
 | 技能库污染 prompt | 渐进式披露；只注入紧凑索引；正文按需加载 |
 | sidecar 并发写入损坏 | 原子替换 + 串行锁；损坏时无证据不自动归档 |
 | 技能内容成为注入面 | 不可信输入处理、大小限制、明显注入扫描、人工审批 |
-| 与 Agent Template 语义重叠 | 本提案只补 skill 运行时闭环；模板与角色卡仍归 #162 / #54 |
+| 与 Agent Template 语义重叠 | 本提案只补 skill 运行时闭环；模板（角色卡同层）与 fork 角色技能仍归 #162 / #54 |
 
 ## 12. 实施边界
 

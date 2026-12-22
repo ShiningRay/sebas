@@ -69,3 +69,13 @@
 
 - `event.session.archived` 帧三个发布点全部在持锁路径外（与 approval 事件同规则）：Join 事务提交后由 `JoinWriter#on_archive` 逐成员发布（`reason=joined`，Duplicate 幂等路径零事件）；`Lifecycle::Store#archive` 出口发布（默认 `manual`，可显式 `dormant_expired`）；`gc_archived` 每行提交后二次发布同 `session_key` 事件带新 `archived_path`（归档原因经 memo `archive:<key>:reason` 回读，存量行回退 `manual`）。
 - 协议帧编码由组合根侧闭包完成（`Admin::IPC.event_line`），组件层不依赖 admin；未装配时 nil 跳过，不阻断 join / archive / GC（生产装配随 #505 走线）；sink 异常 observe 隔离，不回滚已提交 DB 事实。
+
+### 8.5 模板库与实例化（M10.5 #162，契约摘要）
+
+术语（模型 B，2026-12-19 裁决）：**模板 = 角色卡同层**——未实例化的 Agent 原型；实例（agents_root 下含 SOUL.md 的目录）由模板克隆生成，模板后续更新不影响已实例化 agent（快照语义）。SKILL.md `role:` 标签的措辞统一为「fork 角色技能」，机制不变（§8.4 的注入链）。
+
+- 模板库根 `<data_dir>/templates/`（与 agents/、skills/ 同构；根不存在视为空库）；模板条目 = 子目录 + SOUL.md，治理字段在 `template.yml`（template_version / description / deprecated，缺省 v0 / 空 / false）。
+- `templates.list` 只列模板库并带治理字段；agents_root 实例不混列；克隆基底双源解析（模板库优先回退 agents_root 现有目录，回执 `source: library / directory`）。
+- 实例化统一入口 `agents.create`：覆盖集首版八项（model / provider / display_name / tags / category / persona_patch / memory.window / tools.allow），`api_key` 拒收（凭据走 providers + vault）；同名（目录或配置任一存在）默认拒绝；克隆产物剥离 `template.yml`。
+- 审计：`agent.created` 载荷带 `source` 与 `template_version` / `template_sha256`（library 基底）或 `directory` + 目录 sha256（agents_root 回退基底）。
+- 契约与治理细节见 [agent-template-semantics.md](../proposals/agent-template-semantics.md) §4/§5。

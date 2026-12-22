@@ -38,7 +38,7 @@ fork 调用（DSL action / IPC / HTTP 显式命令，M4.1；对话流内自然�
 | `snapshot.window` | Int32? | 否 | 快照窗口行数，默认沿用父 `memory.window \|\| 50` 口径 [来源: 仓库:src/platform/cli/gateway.cr:214] |
 | `snapshot.include` | Array(String)? | 否 | 快照包含项白名单，默认 `["transcripts","system_prompt","skills"]`；可选 `"memos"`（近期决策记忆）。**不提供任何 secrets 包含项**（§5.3） |
 | `tools` | Array(String)? | 否 | 能力显式声明；缺省 = 默认只读档（§5.1）；生效 = 声明 ∩ 父 `tools.allow`（§5.2） |
-| `role` | String? | 否 | 角色卡名（M4.4 模板库落位后生效；M4.1–M4.3 仅校验存在性并注入 system prompt 后缀 [来源: 仓库:src/agents/skills/skills.cr:43-83]） |
+| `role` | String? | 否 | fork 角色技能名（M4.4 模板库落位后生效；M4.1–M4.3 仅校验存在性并注入 system prompt 后缀 [来源: 仓库:src/agents/skills/skills.cr:43-83]） |
 | `mode` | String | 是 | `all` / `any` / `allSettled`（§4.3） |
 | `deadline` | Int32 (秒) | 是 | 相对超时；DSL 必填，命令行缺省 3600s。[推演]：必填防 expectation 永久悬挂；3600s 默认值循 approvals DEFAULT_TIMEOUT=300 量级上调 [来源: 仓库:src/orchestration/approvals/approvals.cr:30] |
 
@@ -215,7 +215,7 @@ CREATE INDEX IF NOT EXISTS idx_expectations_fork ON expectations(fork_id);
 | 文件写 / 网络写 / 不可逆工具 | **无** | §2.1 |
 | secrets（api_key 等） | **不携带**（§5.3） | — |
 | fork 工具（递归） | **无**（§6 防递归） | — |
-| skills / 角色卡注入 | 有（只读 prompt 内容） | [来源: 仓库:src/agents/skills/skills.cr:43-83] |
+| skills / fork 角色技能注入 | 有（只读 prompt 内容） | [来源: 仓库:src/agents/skills/skills.cr:43-83] |
 
 默认档 = 「只读分身」：M4.1 最小闭环的分身全在此档运行（提案 M1 门槛「只读分身」）。
 
