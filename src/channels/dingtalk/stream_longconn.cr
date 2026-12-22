@@ -111,6 +111,12 @@ module Sebas
           @token_provider.try(&.snapshot) || Common::TokenSnapshot.new("unknown", nil)
         end
 
+        # 出站必须携带入站 event_id 上下文（首版只支持会话内回复，无上下文
+        # 直发不可用）：工具执行器据此改走 send_with_context。
+        def reply_context_required? : Bool
+          true
+        end
+
         # 出站属于 M10.3-WP3；WP2 不提供半套发送，明确报不支持。
         # 会话内回复（M10.3-WP3 #889，§7.1）：event_id 定位 inbox 行 →
         # peer/account 一致性检查 → incoming_webhook 取回 webhook（含过期）→

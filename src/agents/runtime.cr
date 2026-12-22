@@ -70,13 +70,17 @@ module Sebas
           return "(turn denied: #{verdict.reason})"
         end
         started = Time.instant
+        Log.debug { "agent turn start (session=#{session_key} agent=#{agent_id_of(session_key)} turn=#{turn.turn_id})" }
         text = run_rounds(session_key, turn, provider, executor, messages, task_id, event_id, collab_hops)
+        elapsed_ms = (Time.instant - started).total_milliseconds.to_i64
+        status = turn_status(text)
+        Log.debug { "agent turn end (session=#{session_key} status=#{status} duration_ms=#{elapsed_ms})" }
         # agent.turn.after（observe）：含成功/失败/中断，不再次启动隐式 turn
         after = JSON.parse(JSON.build do |json|
           json.object do
             json.field "agent_id", agent_id_of(session_key)
-            json.field "status", turn_status(text)
-            json.field "duration_ms", (Time.instant - started).total_milliseconds.to_i64
+            json.field "status", status
+            json.field "duration_ms", elapsed_ms
           end
         end)
         hook_bus.observe("agent.turn.after", hook_context(session_key), after)
@@ -98,7 +102,7 @@ module Sebas
           completion = llm_request(session_key, turn, provider, messages, round)
           unless completion.ok?
             Log.error { "provider error: #{completion.error}" }
-            return "(provider error: #{completion.error})"
+            return provider_error_reply(completion.error, session_key)
           end
           # llm.response.transform（§12.11 transform）：可替换文本；宿主再次
           # 解析与校验（ToolCallParser/终答即解析路径不变）
@@ -139,7 +143,7 @@ module Sebas
         # 轮数上限：不再解析工具调用，要求模型给终答
         final = llm_request(session_key, turn, provider, messages + [Providers::Message.new("user",
           "tool round limit (#{MAX_TOOL_ROUNDS}) reached; give your final answer now without tool calls.")], MAX_TOOL_ROUNDS)
-        final.ok? ? final.text : "(provider error: #{final.error})"
+        final.ok? ? final.text : provider_error_reply(final.error, session_key)
       end
 
       # llm.request 域三 hook（§12.11）：before（gate+transform——system_append
@@ -157,15 +161,23 @@ module Sebas
         if append_text && !append_text.empty?
           effective = [Providers::Message.new("system", append_text)] + messages
         end
+        Log.debug { "llm request (session=#{session_key} round=#{attempt} provider=#{provider.class.name.split("::").last} model=#{provider.model} messages=#{effective.size})" }
+        Log.debug { "llm messages (session=#{session_key} round=#{attempt}): #{::Sebas.debug_messages(effective.map { |message| {message.role, message.content} })}" }
         started = Time.instant
         metrics = build_metrics_tracker(session_key, turn, provider, effective, attempt)
         completion = metrics ? consume_stream(provider, effective, metrics) : provider.complete(effective)
+        elapsed_ms = (Time.instant - started).total_milliseconds.to_i64
+        if completion.ok?
+          Log.debug { "llm response (session=#{session_key} round=#{attempt} provider=#{provider.class.name.split("::").last} model=#{provider.model} duration_ms=#{elapsed_ms}): #{::Sebas.debug_text(completion.text)}" }
+        else
+          Log.debug { "llm error (session=#{session_key} round=#{attempt} provider=#{provider.class.name.split("::").last} model=#{provider.model} duration_ms=#{elapsed_ms}): #{completion.error}" }
+        end
         if completion.ok?
           after = JSON.parse(JSON.build do |json|
             json.object do
               json.field "provider", provider.class.name.split("::").last
               json.field "model", provider.model
-              json.field "duration_ms", (Time.instant - started).total_milliseconds.to_i64
+              json.field "duration_ms", elapsed_ms
               # 真实归一化 usage（#452）：没装配指标或 provider 未报 usage 时留空对象。
               json.field "usage", (metrics.try(&.usage_json) || JSON.parse("{}"))
             end
@@ -238,6 +250,13 @@ module Sebas
         session_key.split(":")[1]? || ""
       end
 
+      # Provider 失败的用户可见回复：模型不存在等可诊断错误用中文提示；
+      # 其它错误保持既有 (provider error: ...) 形态（turn_status / e2e 靠此前缀识别）。
+      private def provider_error_reply(error : String?, session_key : String) : String
+        reason = error.to_s
+        Providers::ErrorText.user_reply(reason, agent_id_of(session_key)) || "(provider error: #{reason})"
+      end
+
       # 终答轮收尾：checkpoint（终答轮也计入 phase）+ 返回终答
       # 台账写回（M8.4-WP2 #497）：无 task_id 的临时轮次不落账（没有可挂的审计
       # 载体）；有 task_id 时整份覆盖，值是本 turn 累积的 full ledger。
@@ -267,7 +286,8 @@ module Sebas
       # agent.turn.after 的状态口径（M6.5-WP3 #266 增 stopped）
       private def turn_status(text : String) : String
         return "stopped" if text == STOPPED_TEXT
-        return "error" if text.starts_with?("(provider error") || text.starts_with?("(turn denied")
+        return "error" if Providers::ErrorText.model_unavailable_reply?(text) ||
+                          text.starts_with?("(provider error") || text.starts_with?("(turn denied")
         "success"
       end
     end

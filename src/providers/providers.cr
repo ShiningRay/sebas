@@ -5,6 +5,7 @@ require "crystal_llm"
 require "../log"
 require "./stream"
 require "./transport"
+require "./error_text"
 
 # Provider 层（M0-WP5 骨架）：规格表（编译期常量，A2）+ 实例池（A1：单实例→实例池）。
 # design.md §4.1——每 agent 可绑不同模型/厂商；M1-WP8 的 provider key 热换以实例池为宿主。
@@ -174,7 +175,15 @@ module Sebas
       end
 
       private def http_error(response : HTTP::Client::Response) : Completion
-        Completion.error("provider HTTP #{response.status_code}",
+        # 模型不存在时返回受控摘要（配置模型 + 服务端候选）；其它错误仍只报
+        # 状态码，不把响应正文写进 error / 日志（§4.2.1 可观测性契约）。
+        # 非流式路径 body 已缓冲在 response.body；流式路径 exec 带 block，正文在
+        # body_io，需先读出才能分类（只读内存，不回显原文）。
+        body = response.body
+        if body.empty? && (io = response.body_io?)
+          body = io.gets_to_end
+        end
+        Completion.error(ErrorText.http_error_message(response.status_code, body, @model),
           self.class.retryable_status?(response.status_code),
           self.class.retry_after(response.headers))
       end

@@ -203,6 +203,27 @@ module Sebas
         server.close
         server_error.close
       end
+      it "模型不存在 404：受控摘要带候选模型，不回显响应正文" do
+        server = HTTP::Server.new do |context|
+          context.response.status_code = 404
+          context.response.print %({"error":{"code":null,"message":"magpie knows no model \\"deepseek-chat\\"; did you mean auto/deepseek-v4.1-flash, auto/deepseek-v4.1-flash-free?","type":"invalid_request_error"}})
+        end
+        address = server.bind_tcp("127.0.0.1", 0)
+        spawn { server.listen }
+        begin
+          provider = Providers::HttpProvider.new(
+            Providers::Spec.new("p", "http://#{address.address}:#{address.port}", "openai"), "deepseek-chat", "k")
+          result = provider.complete([Providers::Message.new("user", "hi")])
+          result.ok?.should be_false
+          result.retryable.should be_false
+          result.retry_after.should be_nil
+          result.error.to_s.should contain(%(model unavailable: "deepseek-chat" (HTTP 404)))
+          result.error.to_s.should contain("auto/deepseek-v4.1-flash")
+          result.error.to_s.should_not contain("magpie knows no model")
+        ensure
+          server.close
+        end
+      end
       it "HTTP 429/503 与 Retry-After 转为结构化重试元数据；401/400 不重试" do
         {% for status in [429, 503, 401, 400] %}
           server = HTTP::Server.new do |context|
