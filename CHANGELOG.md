@@ -259,13 +259,13 @@
   不存在时，不再只打 `config not found` 并以 1 退出，而是进入同一套 `sebas setup` 向导
   与事务（`src/platform/cli/first_run_setup.cr`）；无 TTY 时仍由 setup 拒绝且不写文件。
   gateway 在 setup 成功提交后继续加载新配置并启动（下一步不再提示重跑 gateway，TUI 提示
-  保留）；tui 打印下一步后退出。`accounts` / `mcp` 仍保持缺配置 fail-closed。
+  保留）；tui 打印下一步后退出。`accounts` / `mcp` 仍保持缺配置 fail-closed。 (#1109)
 
 - **空配置自动生成默认 Agent**：`Config::Loader` 在 `agents` 缺失或为空对象时不再报
   `at least one agent must be defined`，而是按已声明 providers 生成内存态 `main`
   （`deepseek` 优先，否则按名字序取第一；模型取厂商默认模型或 `extra_models` 首项），
   无 providers 时用 legacy `deepseek/deepseek-chat`；显式声明任一 agent 则原样不补。
-  生成不写回 YAML；`Providers::Spec` 登记各厂商的默认模型建议。
+  生成不写回 YAML；`Providers::Spec` 登记各厂商的默认模型建议。 (#1109)
 
 ### Documentation
 
