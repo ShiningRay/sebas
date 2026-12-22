@@ -39,6 +39,15 @@ class WizardQrProvider < Sebas::Platform::Onboarding::Provider
   getter platform : String = "wecom"
   getter device_code : String = "dev-qr"
 
+  # 假适配器可回传非秘密元数据，用于断言向导把 FlowResult.account_fields
+  # 原样放进 LandingRequest；真实 wecom 目前不返回平台元数据。
+  def initialize(@account_fields : Hash(String, String) = {} of String => String)
+  end
+
+  def platform_metadata : Hash(String, String)
+    @account_fields.dup
+  end
+
   def begin_authorization(now : Int64) : Sebas::Platform::Onboarding::BeginResult
     Sebas::Platform::Onboarding::BeginResult.new("https://example.test/wizard-qr", 300, 5, "wecom")
   end
@@ -213,7 +222,8 @@ describe Sebas::Platform::Setup::Wizard do
     wizard = Sebas::Platform::Setup::Wizard.new(
       Sebas::Platform::Setup::Ui.new(setup_feed(feed), output), config_path, dir,
       qr_provider_factory: ->(_channel : String) {
-        WizardQrProvider.new.as(Sebas::Platform::Onboarding::Provider)
+        WizardQrProvider.new(account_fields: {"bot_id" => "meta-bot-1"})
+          .as(Sebas::Platform::Onboarding::Provider)
       })
     answers = wizard.run
     answers = answers || raise "expected the wizard to finish"
@@ -225,6 +235,7 @@ describe Sebas::Platform::Setup::Wizard do
     landing.credentials["bot_id"].should eq("bot-1")
     landing.creator.should eq("zhangsan")
     landing.agent_id.should eq("main")
+    landing.account_fields.should eq({"bot_id" => "meta-bot-1"})
     File.exists?(config_path).should be_false
     File.exists?(dir).should be_false
     output.to_s.should contain("扫码账号待落地")

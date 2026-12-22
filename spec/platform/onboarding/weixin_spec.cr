@@ -19,6 +19,11 @@ class FakeWeixinTransport < WX::Transport
     @calls << {url, body.to_json}
     @responses.shift? || WX::HttpResult.new(500, %({"status":"wait"}))
   end
+
+  def get_json(url : String, timeout_s : Int32) : WX::HttpResult
+    @calls << {url, ""}
+    @responses.shift? || WX::HttpResult.new(500, %({"status":"wait"}))
+  end
 end
 
 private def wx_ok(body : String) : WX::HttpResult
@@ -77,16 +82,25 @@ describe Sebas::Platform::Onboarding::Weixin do
       began.interval.should eq(WX::POLL_INTERVAL_SECONDS)
       provider.device_code.should eq("aabbccdd") # hex 只作轮询标识
       transport.calls.size.should eq(1)
-      transport.calls[0][0].should contain("/ilink/bot/get_bot_qrcode")
+      transport.calls[0][0].should eq("https://ilinkai.weixin.qq.com/ilink/bot/get_bot_qrcode?bot_type=3")
+      transport.calls[0][1].should contain("local_token_list")
+    end
+
+    it "平台 ret 非 0：透出 err_msg，而不是笼统的未返回 qrcode" do
+      provider, _t = wx_provider(wx_ok(%({"ret":1,"err_msg":"missing bot_type"})))
+      expect_raises(WX::RegistrationError, /missing bot_type/) do
+        provider.begin_authorization(1000_i64)
+      end
     end
   end
 
   describe "状态映射（§5.1）" do
     it "wait/scaned → Waiting；scaned 未确认不得写凭据" do
-      provider, _t = wx_provider(
+      provider, transport = wx_provider(
         wx_ok(%({"status":"wait"})),
         wx_ok(%({"status":"scaned"})))
       provider.poll(wx_poll_state).status.waiting?.should be_true
+      transport.calls.last[0].should eq("https://ilinkai.weixin.qq.com/ilink/bot/get_qrcode_status?qrcode=qr-hex-1")
       provider.poll(wx_poll_state).status.waiting?.should be_true
       expect_raises(WXNS::CredentialMissingError) do
         provider.credentials
@@ -102,7 +116,7 @@ describe Sebas::Platform::Onboarding::Weixin do
 
       accepted = provider.verify("2468", wx_poll_state)
       accepted.status.waiting?.should be_true
-      transport.calls.last[1].should contain("\"code\":\"2468\"")
+      transport.calls.last[0].should eq("https://ilinkai.weixin.qq.com/ilink/bot/get_qrcode_status?qrcode=qr-hex-1&verify_code=2468")
     end
 
     it "verify_code_blocked → 失败（可重新 begin，不无限重试）" do

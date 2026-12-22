@@ -15,7 +15,8 @@ class ScriptedFlowProvider < FlowNS::Provider
                  @poll_outcomes : Array(FlowNS::PollOutcome),
                  @credentials : Hash(String, String) = {"app_id" => "cli_a", "app_secret" => "s"},
                  @creator : String? = "ou_scan",
-                 @on_poll : Proc(Nil)? = nil)
+                 @on_poll : Proc(Nil)? = nil,
+                 @account_fields : Hash(String, String) = {} of String => String)
   end
 
   def begin_authorization(now : Int64) : FlowNS::BeginResult
@@ -35,6 +36,10 @@ class ScriptedFlowProvider < FlowNS::Provider
 
   def creator : String?
     @creator
+  end
+
+  def platform_metadata : Hash(String, String)
+    @account_fields.dup
   end
 end
 
@@ -93,6 +98,29 @@ describe FlowNS::Flow do
     output.should contain("https://example.test/qr")
     (output.includes?('█') || output.includes?('▀') || output.includes?('▄')).should be_true
     provider.polls.should eq(1)
+  end
+
+  it "授权成功时把平台非秘密元数据带进 FlowResult；失败终态不带" do
+    fields = {"bot_id" => "wxbot@im.bot", "api_base_url" => "https://ilinkai.weixin.qq.com"}
+    ok_provider = ScriptedFlowProvider.new(
+      [flow_begin],
+      [flow_poll(FlowNS::PollStatus::Authorized)],
+      account_fields: fields,
+    )
+    ok = FlowNS::Flow.new(ok_provider, ->(_line : String) { nil },
+      interactive: false,
+      clock: -> { 1000_i64 },
+      sleeper: ->(_span : Time::Span) { nil }).run
+    ok.status.should eq(FlowNS::FlowStatus::Authorized)
+    ok.account_fields.should eq(fields)
+
+    failed = FlowNS::Flow.new(
+      ScriptedFlowProvider.new([flow_begin], [flow_poll(FlowNS::PollStatus::Denied)],
+        account_fields: fields),
+      ->(_line : String) { nil }, interactive: false,
+      clock: -> { 1000_i64 }, sleeper: ->(_span : Time::Span) { nil }).run
+    failed.status.should eq(FlowNS::FlowStatus::Denied)
+    failed.account_fields.should be_empty
   end
 
   it "非交互模式不画矩阵，只给 URL 与人工操作说明" do

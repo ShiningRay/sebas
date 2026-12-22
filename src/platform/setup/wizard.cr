@@ -460,6 +460,7 @@ class Sebas::Platform::Setup::Wizard
       credentials: result.credentials,
       creator: result.creator,
       agent_id: @agent_id,
+      account_fields: result.account_fields,
     )
   end
 

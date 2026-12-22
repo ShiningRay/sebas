@@ -187,7 +187,8 @@ module Sebas
             end
             request = LandingRequest.new(channel: options.channel, account_id: options.account_id,
               platform: result.platform, credentials: result.credentials,
-              creator: result.creator, agent_id: options.agent_id)
+              creator: result.creator, agent_id: options.agent_id,
+              account_fields: result.account_fields)
             landing = Landing.new(session.config_path, session.vault,
               prober: prober || NetworkProber.new)
             receipt = landing.land(request)
