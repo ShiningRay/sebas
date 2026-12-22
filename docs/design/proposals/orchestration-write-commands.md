@@ -46,7 +46,9 @@ spec §9.2 早已声明编排写命令，`src/` 里零实现：
 
 ### 3.1 写命令通则
 
-所有写命令为**认证命令**（hello 带 token，HTTP 带 Bearer），读命令保持现状匿名。
+所有写命令为**认证命令**（hello 带 token，HTTP 带 Bearer）。读命令口径随 2026-12-16
+Maintainer 收紧裁决（#853）：仅 `sessions.list` 匿名（控制台连接探针），其余一律要 token
+（M10.4-WP5 #908 订正，原「读命令保持现状匿名」已废止）。
 
 | 项 | 口径 |
 |---|---|
@@ -56,7 +58,7 @@ spec §9.2 早已声明编排写命令，`src/` 里零实现：
 | 审计 | ledger 追加 `workflow.*` / `run.*` 事件，带操作者可辨识标识与时间戳 |
 | 幂等 | `create` 同 id 冲突即 `conflict`；`cancel` 对已终态 run 返回当前状态（no-op） |
 
-ledger 事件族：`workflow.created / updated / deleted / enabled / reload_failed`、
+ledger 事件族：`workflow.created / updated / deleted / enabled / reload_failed / not_loaded`、
 `run.cancel_requested / cancelled / forced`、`run.replay_requested / replay_started`。
 
 ### 3.2 `workflows.list`（只读，含对账）
@@ -65,19 +67,28 @@ ledger 事件族：`workflow.created / updated / deleted / enabled / reload_fail
 
 - `workflows[]`：`id / description / enabled / trigger{type,schedule,source} / actions_count / revision`。
   `revision` 是该 YAML 文件内容的 sha256，供 `update` 做乐观锁。
-- `directory`：`{loaded: [id...], skipped: [{file, reason}...]}`——目录里存在但未装载的文件
-  必须出现（现有实现只进日志，运维看不到「我加的 workflow 为什么没生效」）。
-  `reason` 取词表：`disabled / parse_error / invalid / duplicate_id / unreadable`。
+- `directory` 四段语义（M10.4-WP4 #907 订正，原两段 `{loaded, skipped}` 表达反了）：
+  - `loaded: [id...]`——引擎已注册且目录条目 `Loaded`，与 `workflows[]` 的 id 集合一致；
+  - `pending: [{file, id, revision}...]`——目录条目 `Loaded` 但引擎未注册（「手写文件为什么没生效」）；
+  - `retained: [{file, id, reason}...]`——引擎已注册但条目非 `Loaded` 或文件已不在目录
+    （「文件坏了 hook 为什么还在跑」）；
+  - `skipped: [{file, reason}...]`——目录里未能装载的文件，`reason` 取词表：
+    `disabled / parse_error / invalid / duplicate_id / unreadable`。
 
 ### 3.3 `workflows.create`
 
 入参 `{source}`，`source` 是 YAML 源文本（与手写同形，可 diff、可 review）。
 
-1. `DSL::Parser.parse_workflow(source)` → `DSL::Validator.validate(workflow, agents.keys)`；
-   任一错误立即 `invalid_argument`，附错误列表，**不落盘**。
-2. `id` 以 YAML 内字段为准，不信任文件名；内存或目录已存在同 id → `conflict`。
+1. 写前校验走 `WorkflowDirectory.classify`（M10.4-WP1 #904：与装载扫描同序 parse →
+   enabled → 冒号 → validator 单一真源）；任一错误立即 `invalid_argument`，附错误列表，
+   **不落盘**。含冒号的 webhook `trigger.source` 在此拦截。
+2. `id` 以 YAML 内字段为准，不信任文件名；写前现扫目录查重（M10.4-WP2 #905）：
+   存在 `workflow.id == id` 的条目即 `conflict`，载荷带 `file`（不论状态、不论文件名）。
 3. 写 `<data_dir>/workflows/<id>.yaml.tmp`（同目录、fsync）→ `rename` 到目标名。
-4. 触发 §3.7 的 workflow 重载，成功后才回执 `ok_response`。
+4. 触发 §3.7 的 workflow 重载后**写后对账**（M10.4-WP2 #905）：目标条目 `Loaded` 且已注册
+   且 revision 等于本次写入内容的 sha256 才回执 `ok_response`；`DuplicateId` 回
+   `conflict` 并带 `conflicts_with`；其余回 `internal` 500。失败处置：删除本次写入的
+   新文件（此前不存在、从未注册，删除即恢复原状）。
 
 ### 3.4 `workflows.update`
 
@@ -85,25 +96,29 @@ ledger 事件族：`workflow.created / updated / deleted / enabled / reload_fail
 
 - YAML 内的 `id` 必须等于入参 `id`，否则 `invalid_argument`；改 id 请用 delete + create。
 - `if_revision` 给出时与当前文件 sha256 比对，不一致 `conflict`（并发写保护）。
-- 写入与校验流程同 create；`rename` 后重载，失败按 §3.7 回执。
+- 写前校验与写后对账同 create；读写路径走 `file_for(id)`（M10.4-WP3 #906：现扫目录按
+  `workflow.id == id` 定位实际文件，异名手写文件管得到）；对账失败回执并**保留文件**
+  （「重载失败不回滚」的既定取舍），ledger 记 `workflow.not_loaded`。
 
 ### 3.5 `workflows.delete`
 
 入参 `{id}`。
 
-1. 目标文件存在且已装载，否则 `not_found`。
+1. 目标文件存在（M10.4-WP3 #906 订正，原「文件存在且已装载」让禁用与被跳过的文件删不掉）；
+   不存在回 `not_found`。`file_for(id)` 定位实际文件。
 2. 查询该 workflow 的非终态 run（`tasks.kind='run'` 且 `status` 非 done/failed/stopped/cancelled
    且 id 前缀 `run:<id>:`）；非空 → `conflict`，载荷带 `run_ids[]`（Q4）。
-3. 删除 YAML 文件 → 重载：注销注册表条目、移除 `@webhook_names`、停用对应 `sched:cron:` 行
-   （保留行与历史，与现对账口径一致）。
-4. ledger `workflow.deleted`。
+3. 删除 YAML 文件 → 重载：注销注册表条目（含「保留旧注册」者）、移除 `@webhook_names`、
+   停用对应 `sched:cron:` 行（保留行与历史，与现对账口径一致）；未注册者无事可做。
+4. ledger `workflow.deleted`，载荷带 `was_loaded : Bool`（M10.4-WP3 #906）供审计区分。
 
 ### 3.6 `workflows.enable`
 
 入参 `{id, enabled: bool}`；`workflows.disable` 不单列命令（spec 只有 `enable`，语义由布尔参数承载）。
 
 - 只改 `enabled` 字段，其余字段值保留（serde 重排不保证字节一致，`revision` 必然变化）。
-- 写临时文件 → rename → 重载：启用时经 `load_from_registry` 重建 cron 行，禁用时由对账停用
+- 读写路径走 `file_for(id)`（M10.4-WP3 #906）；写后对账同 create，失败回执并保留文件
+  （M10.4-WP2 #905）。启用时经 `load_from_registry` 重建 cron 行，禁用时由对账停用
   `sched:cron:` 行（Q3：YAML 是唯一真源，不提供独立写 `wake_schedules` 的入口）。
 - 删除/禁用是运行期生效，不等待重启。
 
@@ -111,14 +126,19 @@ ledger 事件族：`workflow.created / updated / deleted / enabled / reload_fail
 
 `WorkflowReloader` 负责「目录 → 注册表 + 触发面」的一次全量对账：
 
-1. 扫描 `data_dir/workflows/*.yaml`，逐文件 parse + validate；单文件失败**保留旧注册**并计入
-   `skipped`，不中断其余文件。
+1. 扫描 `data_dir/workflows/*.yaml`，逐文件判定（`WorkflowDirectory.classify`：parse →
+   enabled → 冒号 → validator）；单文件失败**保留旧注册**并计入 `skipped`，不中断其余文件。
 2. 与 `Engine.workflows` 与 `TriggerManager.@webhook_names` 做三段 diff：新增注册、更新替换、
    消失注销；随后调用既有的 `load_from_registry` 做 cron 对账。
 3. `rename` 与重载之间没有事务边界：rename 后进程崩溃，文件已是新内容、内存是旧内容，
    重启后自然一致。运行期重载失败（IO/竞态）回执 `internal` + ledger `workflow.reload_failed`，
    **不回滚文件**——回滚会引入第三份事实，提示用 `config.reload` 或重启收口。
 4. 重载只作用于 workflow 面，不跑 `apply_config` 的其余步骤（密钥/插件面不受影响）。
+5. `Report` 增加 `entries`（本次扫描的全量条目，M10.4-WP2 #905）——写命令的**写后对账**
+   以落点为准：条目 `Loaded` 且已注册、或 `Disabled` 且未注册，且 revision 等于本次写入
+   内容的 sha256，才算成功；`DuplicateId` 回 `conflict` 带 `conflicts_with`；其余回
+   `internal` 500 并由调用方记 ledger `workflow.not_loaded`
+   （载荷 `{workflow_id, event, file, reason}`）。
 
 ### 3.8 `runs.list` 状态过滤
 
@@ -177,7 +197,8 @@ ledger 事件族：`workflow.created / updated / deleted / enabled / reload_fail
 
 ### 3.11 认证、审计与最小权限
 
-- 写命令一律认证；只读命令保持匿名（与 `runs.list`/`runs.get` 现状一致，不收紧也不放宽）。
+- 写命令一律认证；读命令仅 `sessions.list` 匿名（2026-12-16 收紧裁决 #853，M10.4-WP5 #908
+  订正；其余读命令一律要 token，fail-closed）。
 - 审计落 ledger，不新建表；操作者标识取命令发起方（IPC hello 的客户端标识 / HTTP token 名），
   记入载荷。
 - 本期**不接 approvals**：`Approvals::Center` 尚未装配进 engine，`approval_mode` 是死字段；
