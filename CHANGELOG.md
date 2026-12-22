@@ -248,6 +248,16 @@
 
 ### Fixed
 
+- **weixin 扫码创建打通 iLink 协议与落地元数据**：`accounts create --qr weixin/...` 此前因
+  `get_bot_qrcode` 未带 `bot_type=3` 拿不到二维码、状态轮询/验证码仍走 POST 老端点而报
+  `get_bot_qrcode 未返回 qrcode`；修通后又因 CLI/setup 落地未把平台非秘密元数据
+  `bot_id`/`api_base_url` 透传进 `LandingRequest`，扫码成功后配置校验报
+  `channels.weixin.accounts[0].bot_id must not be empty`。现改为
+  `get_bot_qrcode?bot_type=3` + GET `get_qrcode_status?qrcode=...`（验证码同端点加
+  `&verify_code=`）、`ret`/`err_msg` 可读错误与 35s 长轮询超时；`FlowResult.account_fields`
+  承载授权成功后的非秘密平台元数据，`accounts create --qr` 与 setup 向导原样带入
+  `LandingRequest`；补协议/元数据/落盘回归 spec (#1111)。
+
 - **macOS 构建不再依赖手导环境变量**：`pkg-config` 解析不到 `libcrypto` 时 `OPENSSL_VERSION` 会退化为
   `0.0.0`，`lib/openssl_ext` 随之报 `undefined method 'ctrl=' for LibCrypto::BioMethod`。`Makefile` 新增
   `openssl-env-check` 前置目标（校验 pkg-config 与 libcrypto 3.x/4.x，失败退出码 2 并给出修法），在 macOS

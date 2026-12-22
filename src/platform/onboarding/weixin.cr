@@ -54,6 +54,9 @@ module Sebas
           # JSON POST；`timeout_s` 为客户端超时（长轮询 35s；spec 替身忽略）。
           abstract def post_json(url : String, body : Hash(String, JSON::Any),
                                  timeout_s : Int32) : HttpResult
+
+          # JSON GET（状态轮询与验证码走查询参数；spec 替身忽略）。
+          abstract def get_json(url : String, timeout_s : Int32) : HttpResult
         end
 
         class HttpTransport < Transport
@@ -64,6 +67,13 @@ module Sebas
             resp = client.post(url,
               headers: HTTP::Headers{"Content-Type" => "application/json"},
               body: body.to_json)
+            HttpResult.new(resp.status_code, resp.body)
+          end
+
+          def get_json(url : String, timeout_s : Int32) : HttpResult
+            client = HTTP::Client.new(URI.parse(url))
+            client.read_timeout = timeout_s.seconds
+            resp = client.get(url)
             HttpResult.new(resp.status_code, resp.body)
           end
         end
@@ -125,7 +135,7 @@ module Sebas
           def begin_authorization(now : Int64) : BeginResult
             body = request("get_bot_qrcode", {
               "local_token_list" => JSON::Any.new(@local_token_list.map { |token| JSON::Any.new(token) }),
-            })
+            }, query: "bot_type=3")
             qrcode = body["qrcode"]?.try(&.as_s?).to_s
             url = body["qrcode_img_content"]?.try(&.as_s?).presence
             raise RegistrationError.new("get_bot_qrcode 未返回 qrcode") if qrcode.empty?
@@ -142,19 +152,20 @@ module Sebas
 
           def poll(state : PollState) : PollOutcome
             host = poll_host(state)
-            body = request("get_qrcode_status", {"qrcode" => JSON::Any.new(state.device_code)},
+            body = request_get("get_qrcode_status",
+              "qrcode=#{URI.encode_www_form(state.device_code)}",
               host: host, timeout_s: LONG_POLL_TIMEOUT_S)
             map_status(body)
           end
 
-          # 提交验证码：受理（平台推进/已确认）回 Waiting；平台判错误或拦截回
+          # 提交验证码：复用状态端点（`get_qrcode_status?qrcode=...&verify_code=...`）。
+          # 受理（平台推进/已确认）回 Waiting；平台判错误或拦截回
           # VerificationRequired（停留待重试，连错计数归状态机）。
           def verify(code : String, state : PollState) : PollOutcome
             host = poll_host(state)
-            body = request("verify_code", {
-              "qrcode" => JSON::Any.new(state.device_code),
-              "code"   => JSON::Any.new(code),
-            }, host: host)
+            body = request_get("get_qrcode_status",
+              "qrcode=#{URI.encode_www_form(state.device_code)}&verify_code=#{URI.encode_www_form(code)}",
+              host: host, timeout_s: LONG_POLL_TIMEOUT_S)
             outcome = map_status(body)
             case outcome.status
             when PollStatus::Authorized, PollStatus::Waiting
@@ -257,15 +268,51 @@ module Sebas
 
           private def request(path : String, body : Hash(String, JSON::Any),
                               host : String = Provider.host_of(@base),
-                              timeout_s : Int32 = POLL_INTERVAL_SECONDS) : JSON::Any
+                              timeout_s : Int32 = LONG_POLL_TIMEOUT_S,
+                              query : String? = nil) : JSON::Any
+            url = base_url(path, host, query)
+            result = begin
+              @transport.post_json(url, body, timeout_s)
+            rescue ex
+              raise RegistrationError.new("iLink #{path} 连接失败：#{ex.message}")
+            end
+            parse_result(path, result)
+          end
+
+          private def request_get(path : String, query : String,
+                                  host : String = Provider.host_of(@base),
+                                  timeout_s : Int32 = LONG_POLL_TIMEOUT_S) : JSON::Any
+            url = base_url(path, host, query)
+            result = begin
+              @transport.get_json(url, timeout_s)
+            rescue ex
+              raise RegistrationError.new("iLink #{path} 连接失败：#{ex.message}")
+            end
+            parse_result(path, result)
+          end
+
+          private def base_url(path : String, host : String, query : String?) : String
             url = "https://#{host}/ilink/bot/#{path}"
-            result = @transport.post_json(url, body, timeout_s)
+            if query && !query.empty?
+              url += "?#{query}"
+            end
+            url
+          end
+
+          private def parse_result(path : String, result : HttpResult) : JSON::Any
             unless result.status >= 200 && result.status < 300
               raise RegistrationError.new("iLink #{path} HTTP #{result.status}")
             end
-            JSON.parse(result.body)
-          rescue ex
-            raise RegistrationError.new("iLink #{path} 连接失败：#{ex.message}")
+            json = begin
+              JSON.parse(result.body)
+            rescue ex
+              raise RegistrationError.new("iLink #{path} 返回非 JSON：#{ex.message}")
+            end
+            if (ret = json["ret"]?.try(&.as_i?)) && ret != 0
+              detail = json["err_msg"]?.try(&.as_s?).presence || "ret=#{ret}"
+              raise RegistrationError.new("iLink #{path} 失败：#{detail}")
+            end
+            json
           end
         end
       end

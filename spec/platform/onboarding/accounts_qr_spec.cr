@@ -1,3 +1,4 @@
+# spec-external-ok: weixin 扫码回归构造 iLink 固定端点 ilinkai.weixin.qq.com 的账号元数据字面量，Provider 为脚本替身，零请求（#1110）
 require "spec"
 require "file_utils"
 require "yaml"
@@ -15,11 +16,17 @@ class ScriptedQrProvider < QrNS::Provider
   def initialize(@begin_result : QrNS::BeginResult,
                  @poll_outcomes : Array(QrNS::PollOutcome),
                  @credentials : Hash(String, String) = {"app_id" => "cli_qr", "app_secret" => "sec_qr"},
-                 @creator : String? = "ou_scan")
+                 @creator : String? = "ou_scan",
+                 @platform_value : String = "feishu.cn",
+                 @account_fields : Hash(String, String) = {} of String => String)
   end
 
   def platform : String
-    "feishu.cn"
+    @platform_value
+  end
+
+  def platform_metadata : Hash(String, String)
+    @account_fields.dup
   end
 
   def begin_authorization(now : Int64) : QrNS::BeginResult
@@ -124,6 +131,31 @@ describe QrNS::AccountsQr do
     output.should contain("lark/team")
     output.should_not contain("sec_qr")
     output.should_not contain("dev-qr-1")
+  end
+
+  it "weixin 扫码：挂到 weixin/personal 的元数据 bot_id/api_base_url 经 Flow → Landing 落盘" do
+    env = qr_env("weixin-meta")
+    stdout = IO::Memory.new
+    provider = ScriptedQrProvider.new(
+      QrNS::BeginResult.new("https://example.test/qr", 300, 5, "ilinkai.weixin.qq.com"),
+      [qr_poll(QrNS::PollStatus::Authorized)],
+      credentials: {"bot_token" => "sec_wx"},
+      creator: "wx-owner",
+      platform_value: "ilinkai.weixin.qq.com",
+      account_fields: {"bot_id" => "wxbot@im.bot", "api_base_url" => "https://ilinkai.weixin.qq.com"})
+    code = qr_run(env, ["--qr", "weixin/personal"], stdout,
+      provider: provider, prober: FakeQrProber.new(QrNS::ProbeResult.ok))
+    code.should eq(0)
+    text = File.read(env.config_path)
+    text.should contain("bot_id: wxbot@im.bot")
+    text.should contain("api_base_url: https://ilinkai.weixin.qq.com")
+    text.should contain("bot_token: keyring:weixin/personal/bot_token")
+    text.should_not contain("sec_wx")
+    doc = YAML.parse(text)
+    account = doc["channels"]["weixin"]["accounts"][0]
+    account["bot_id"].as_s.should eq("wxbot@im.bot")
+    account["api_base_url"].as_s.should eq("https://ilinkai.weixin.qq.com")
+    stdout.to_s.should contain("扫码落地 weixin/personal：accepted：账号已写入并探测通过")
   end
 
   it "探测失败标 Unverified（成功态）：账号已写入不回滚，回执可读" do

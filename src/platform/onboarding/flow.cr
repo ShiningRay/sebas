@@ -20,7 +20,9 @@ module Sebas
       end
 
       # 一次扫码流程的结果：授权成功时带凭据与创建者标识（可能为 nil），
-      # 失败时为根因文案（不含秘密）。
+      # 失败时为根因文案（不含秘密）。`account_fields` 是平台在授权完成时
+      # 返回的非秘密账号元数据（如 weixin 的 bot_id/api_base_url），由各落地
+      # 入口原样带入 LandingRequest，避免 CLI/setup 路径丢失。
       record FlowResult,
         status : FlowStatus,
         attempt : Attempt,
@@ -28,7 +30,8 @@ module Sebas
         platform : String,
         creator : String?,
         device_code : String,
-        detail : String?
+        detail : String?,
+        account_fields : Hash(String, String) = {} of String => String
 
       class Flow
         getter session : Session
@@ -187,8 +190,9 @@ module Sebas
           status = status_for(attempt.phase)
           credentials = status == FlowStatus::Authorized ? @provider.credentials : ({} of String => String)
           print_finish(status, attempt.detail)
+          account_fields = status == FlowStatus::Authorized ? @provider.platform_metadata : ({} of String => String)
           FlowResult.new(status, attempt, credentials, @provider.platform,
-            @provider.creator, @provider.device_code, attempt.detail)
+            @provider.creator, @provider.device_code, attempt.detail, account_fields)
         end
 
         private def status_for(phase : Phase) : FlowStatus
