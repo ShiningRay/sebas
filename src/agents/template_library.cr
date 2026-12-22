@@ -1,5 +1,6 @@
 require "file_utils"
 require "yaml"
+require "digest/sha256"
 require "./agents"
 
 # 模板库（M10.5-WP2 #917，契约 agent-template-semantics.md §4.2）：
@@ -51,6 +52,26 @@ module Sebas
 
       private def template_dir?(dir : Path) : Bool
         Dir.exists?(dir) && File.exists?(dir / "SOUL.md")
+      end
+
+      # 目录内容指纹（M10.5-WP3 #918 审计）：相对路径排序后拼接内容做 sha256——
+      # 同一模板两处副本可判同源，账本载荷可追溯模板版本。
+      def dir_sha256(dir : Path) : String
+        files = [] of Path
+        collect_files(dir, files)
+        digest = Digest::SHA256.new
+        files.sort_by!(&.relative_to(dir).to_s.gsub("\\", "/")).each do |file|
+          digest.update(file.relative_to(dir).to_s.gsub("\\", "/"))
+          digest.update(File.read(file))
+        end
+        digest.final.hexstring
+      end
+
+      private def collect_files(dir : Path, out_files : Array(Path)) : Nil
+        Dir.children(dir).each do |entry|
+          path = dir / entry
+          File.directory?(path) ? collect_files(path, out_files) : (out_files << path)
+        end
       end
 
       # template.yml 容错解析：缺省 version v0、无描述、非 deprecated。

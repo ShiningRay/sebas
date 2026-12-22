@@ -1,7 +1,9 @@
 require "json"
 require "yaml"
+require "digest/sha256"
 require "file_utils"
 require "./agents"
+require "./template_library"
 require "./agent_config_document"
 require "../platform/store/store"
 require "../platform/config/reload"
@@ -62,22 +64,28 @@ module Sebas
       # 失败抛 AgentAdminError；抛错时目录与配置文件都已回滚。
       def create(template : String, agent_id : String, display_name : String? = nil,
                  model : String? = nil, tags : Array(String)? = nil,
-                 persona_patch : String? = nil, avatar : String? = nil) : Hash(String, JSON::Any)
+                 persona_patch : String? = nil, avatar : String? = nil,
+                 provider : String? = nil, memory_window : Int32? = nil,
+                 tools_allow : Array(String)? = nil, category : String? = nil) : Hash(String, JSON::Any)
         validate_agent_id!(agent_id)
         validate_display_name!(display_name) if display_name
         validate_tags!(tags) if tags
         validated_avatar = validated_avatar!(avatar)
+        validate_category!(category) if category
+        validate_provider!(provider) if provider
+        validate_tools_allow!(tools_allow) if tools_allow
         resolved_model = resolve_model!(template, model)
+        overrides = build_create_overrides(provider, memory_window, tools_allow, category)
         @mutex.synchronize do
           ensure_agent_absent!(agent_id)
           if template.strip.empty?
             publish_staged(stage_fresh(agent_id, persona_patch), "", agent_id,
-              resolved_model, display_name, tags, validated_avatar, nil)
+              resolved_model, display_name, tags, validated_avatar, nil, overrides, nil, nil)
           else
             resolved = resolve_template!(template)
             publish_staged(stage_clone(resolved.dir, agent_id, persona_patch),
               template, agent_id, resolved_model, display_name, tags, validated_avatar,
-              resolved.source)
+              resolved.source, overrides, template_version_for(resolved) || template_version_label(resolved), resolved_sha(resolved))
           end
         end
       end
@@ -154,7 +162,10 @@ module Sebas
       private def publish_staged(staged : Path, template : String, agent_id : String,
                                  model : String, display_name : String?,
                                  tags : Array(String)?, avatar : String? = nil,
-                                 clone_source : String? = nil) : Hash(String, JSON::Any)
+                                 clone_source : String? = nil,
+                                 overrides : Hash(String, ::YAML::Any)? = nil,
+                                 template_version : String? = nil,
+                                 template_sha : String? = nil) : Hash(String, JSON::Any)
         target_dir = @registry.root / agent_id
         previous_raw = @document.raw
         begin
@@ -165,6 +176,7 @@ module Sebas
             end
             set_field(entry, "display_name", ::YAML::Any.new(display_name)) if display_name
             set_field(entry, "avatar", ::YAML::Any.new(avatar)) if avatar
+            overrides.try(&.each { |key, value| set_field(entry, key, value) })
           end
           # 原子发布：同一文件系统内的 rename，失败不会留下半成品目录
           File.rename(staged, target_dir)
@@ -179,25 +191,87 @@ module Sebas
           @document.restore(previous_raw)
           raise ex
         end
-        receipt = build_create_receipt(agent_id, template, display_name, clone_source)
+        receipt = build_create_receipt(agent_id, template, display_name, clone_source,
+          template_version, template_sha)
         ledger(agent_id, "agent.created", receipt)
         Log.info { "agent created: #{agent_id} (template=#{template.empty? ? "none" : template})" }
         receipt
       end
 
       private def build_create_receipt(agent_id : String, template : String,
-                                       display_name : String?,
-                                       clone_source : String? = nil) : Hash(String, JSON::Any)
+                                       display_name : String?, clone_source : String? = nil,
+                                       template_version : String? = nil,
+                                       template_sha : String? = nil) : Hash(String, JSON::Any)
         receipt = {
           "agent_id"   => JSON::Any.new(agent_id),
           "template"   => JSON::Any.new(template),
           "created_at" => JSON::Any.new(::Time.utc.to_rfc3339),
         } of String => JSON::Any
         receipt["source"] = JSON::Any.new(clone_source) if clone_source
+        # 审计载荷（M10.5-WP3 #918，契约 §4.3）：library 基底记 template_version
+        # 与目录 sha256；directory 回退基底记 directory 与目录 sha256。从零建档无模板，省略。
+        if clone_source
+          receipt["template_version"] = JSON::Any.new(template_version || "")
+          receipt["template_sha256"] = JSON::Any.new(template_sha || "")
+        end
         if name = display_name
           receipt["display_name"] = JSON::Any.new(name)
         end
         receipt
+      end
+
+      # 覆盖集 → YAML 字段（M10.5-WP3 #918 契约 §4.3 首版八项的剩余四项）：
+      # 写入仍只动 agents.<id> 子树；校验复用 loader 同判据。
+      private def build_create_overrides(provider : String?, memory_window : Int32?,
+                                         tools_allow : Array(String)?,
+                                         category : String?) : Hash(String, ::YAML::Any)
+        overrides = {} of String => ::YAML::Any
+        overrides["provider"] = ::YAML::Any.new(provider) if provider
+        if memory_window
+          window = memory_window
+          overrides["memory"] = ::YAML::Any.new({
+            ::YAML::Any.new("window") => ::YAML::Any.new(window.to_i64),
+          } of ::YAML::Any => ::YAML::Any)
+        end
+        if tools_allow
+          overrides["tools"] = ::YAML::Any.new({
+            ::YAML::Any.new("allow") => ::YAML::Any.new(tools_allow.map { |item| ::YAML::Any.new(item) }),
+          } of ::YAML::Any => ::YAML::Any)
+        end
+        overrides["category"] = ::YAML::Any.new(category) if category
+        overrides
+      end
+
+      # provider 引用装配校验：providers.<name> 必须已存在（契约 §4.3）。
+      private def validate_provider!(provider : String) : Nil
+        return if ::Sebas::Platform::Config::CURRENT.get.providers.has_key?(provider)
+        raise AgentAdminError.new("unknown provider: " + provider + " (providers.<name> must exist)")
+      end
+
+      # tools.allow 只收窄（契约非目标：不增面）；形状校验：非空字符串数组。
+      private def validate_tools_allow!(tools_allow : Array(String)) : Nil
+        raise AgentAdminError.new("tools_allow must be a non-empty array of strings") if tools_allow.empty?
+        tools_allow.each do |item|
+          raise AgentAdminError.new("tools_allow entries must be non-empty strings") if item.strip.empty?
+        end
+      end
+
+      private def template_version_for(resolved : TemplateLibrary::Resolved) : String?
+        return unless resolved.source == "library"
+        library = @library
+        return unless library
+        entry = library.entries.find { |e| e.id == File.basename(resolved.dir) }
+        entry.try(&.template_version)
+      end
+
+      private def template_version_label(resolved : TemplateLibrary::Resolved) : String?
+        resolved.source == "directory" ? "directory" : nil
+      end
+
+      private def resolved_sha(resolved : TemplateLibrary::Resolved) : String
+        library = @library
+        return Digest::SHA256.hexdigest(resolved.dir.to_s) unless library
+        library.dir_sha256(resolved.dir)
       end
 
       # patch → YAML 值：只收显式出现的字段，值不合法即拒绝（不静默忽略）。
