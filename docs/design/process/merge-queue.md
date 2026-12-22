@@ -83,7 +83,7 @@ ruby tools/sebas-process queue --apply      # 推进队首一步（update-branch
 | 步骤 | 判定 | 为什么在这一步 |
 |---|---|---|
 | `update_branch` | `merge_state_status=BEHIND` | main 前进后旧 base 上的核验结论全部作废，必须先 `gh pr update-branch`；它改 head，所以之后必须重跑 `verify merge --pre` 与独立核验 |
-| `verify_pre` | 归属、目标分支（必须明确 `main`）、失败检查、未完成检查、未解决 thread、五项必检实际成功、当前 head 已有核验记录 | `verify merge --pre` 是合并前唯一能判定的门禁；CLEAN 或仅非必检失败的 UNSTABLE 可继续，DIRTY/BLOCKED/UNKNOWN 不能进入合并 |
+| `verify_pre` | 归属、目标分支（必须明确 `main`）、失败检查、未完成检查、未解决 thread、四项必检（macOS 暂停期间）实际成功、当前 head 已有核验记录 | `verify merge --pre` 是合并前唯一能判定的门禁；CLEAN 或仅非必检失败的 UNSTABLE 可继续，DIRTY/BLOCKED/UNKNOWN 不能进入合并 |
 | `changelog` | PR 正文声明了条目而 PR 的 diff 里没有与声明一致的 CHANGELOG.md 增行（#309 起为只读核验） | 条目由 worker 随 PR 携带；核验不过卡在本步，由 worker 补提交，通过即直接落 merge |
 | `merge` | `gh pr merge --squash --match-head-commit <head>` | head 绑定让 GitHub 拒绝合并未核验的提交 |
 | `main_checks` | 上一张 merge commit 的 main 必需检查全绿（`MainChecks` 等待器：green/pending/failed/timeout 四态全 fail-closed） | main 侧每个并发组只有一个 pending 位；前一张的 CI 结论没落地就合下一张会顶掉它 |
@@ -196,7 +196,7 @@ CHANGELOG 条目随初始 PR 提交，享受本来就要跑的那轮 CI/review�
 
 触发条件（全满足才执行，任一不满足停在队外，不强推）：
 
-1. 队首 PR 下一步就绪：五项必检实际成功、其他确定性检查无失败或未完成、thread 清零、head 已核验
+1. 队首 PR 下一步就绪：四项必检（macOS 暂停期间）实际成功、其他确定性检查无失败或未完成、thread 清零、head 已核验
    （`next_step` 的既有判定；CLEAN 或仅非必检 CodeRabbit 导致的 UNSTABLE 都可继续）；
 2. `verify merge --pre` 退出码 0；
 3. 独立核验与终验两关结论为「通过」——终验 check 对「通过」与「有条件通过」同为绿，

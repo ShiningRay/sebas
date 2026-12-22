@@ -107,9 +107,9 @@ CI 上跑，把它塞进必检只会让门禁要么永远红要么被 Skip 成�
 `ci.yml` 有一个独立的 `e2e static` job，由 `changes_detect.sh` 新增的 `e2e` 输出驱动。
 触发面不只是 `e2e/`：`tools/tests/e2e/`（检查器自己）、`Makefile`、`changes_detect.sh`、
 `ci.yml` 改动同样会拉起它——否则「改检查器」这件事本身不受检（核验方实测指出）。
-因此**纯 `e2e/` 改动不会触发三平台 spec 矩阵**。这是对提案 §9「把 `e2e/` 加进
-`build_relevant`」的有意偏差：`build_relevant` 会连带打开 `spec`×3、`ameba`、`release build`
-五个 job，而它们对 `e2e/` 改动没有任何判别力。
+因此**纯 `e2e/` 改动不会触发 spec 矩阵**。这是对提案 §9「把 `e2e/` 加进
+`build_relevant`」的有意偏差：`build_relevant` 会连带打开 `spec`×2、`ameba`、`release build`
+三个 job（macOS 腿暂停期间），而它们对 `e2e/` 改动没有任何判别力。
 
 `e2e static` 目前不在分支保护的 5 项必检里（必检是 `spec`×3 + `ameba` + `verify`，
 改必检需要 Maintainer 动分支保护）。

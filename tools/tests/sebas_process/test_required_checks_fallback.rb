@@ -2,8 +2,9 @@
 
 # #508 回归：本仓库没有 classic branch protection（GET /branches/main/protection
 # 恒 404），旧实现把「未配置」当成命令失败，合并队列的 merge 步每次都崩、
-# 只能人工 `gh pr merge`。现在 404 降级为仓库固定五项必检（spec×3 + ameba +
-# verify），其余错误仍然 fail-closed——「没配置」≠「读不到」≠「没有必检」。
+# 只能人工 `gh pr merge`。现在 404 降级为仓库固定四项必检（spec×2 + ameba +
+# verify；2026-12-22 起 macOS 腿 macos-ci 暂停），其余错误仍然 fail-closed——
+# 「没配置」≠「读不到」≠「没有必检」。
 
 require_relative "../support/boot"
 require_relative "../../agents/lib/sebas_agents"
@@ -71,7 +72,7 @@ class RequiredChecksFallbackTest < Minitest::Test
       required: data["required"], check_runs: data["check_runs"], statuses: data["statuses"],
       merged_at: data["commit_date"]
     )
-    assert result.green?, "404 降级后，main 上五项必检全绿应放行（#{result.reason}）"
+    assert result.green?, "404 降级后，main 上四项必检全绿应放行（#{result.reason}）"
   end
 
   def test_protection_404_still_blocks_on_failed_required_check
@@ -118,6 +119,6 @@ class RequiredChecksFallbackTest < Minitest::Test
 
     assert_equal false, data["protection_missing"]
     assert_equal [{"context" => "ci", "app_id" => 7}], data["required"]
-    assert_equal 5, SebasAgents::GithubGateway::DEFAULT_REQUIRED_CONTEXTS.length
+    assert_equal 4, SebasAgents::GithubGateway::DEFAULT_REQUIRED_CONTEXTS.length
   end
 end

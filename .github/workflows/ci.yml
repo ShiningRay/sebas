@@ -31,7 +31,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # 分支保护要求 spec / ameba 四项始终报告状态，所以这些 job 不整体跳过，
+  # 分支保护要求 spec / ameba 必需检查始终报告状态，所以这些 job 不整体跳过，
   # 而是在内部判断「本次改动是否影响构建或测试」，纯文档改动直接成功返回。
   changes:
     name: changes
@@ -44,14 +44,14 @@ jobs:
       code: ${{ steps.detect.outputs.code }}
       # 本次 push 粒度（before..after 两点）的 build-relevant 判定（#310）。
       # 基线不可用时 fail-open 置 true；changelog/docs-only 的增量 push 由此
-      # 跳过 spec×3+ameba，必检占位由 job 内 Skip 步置绿。
+      # 跳过 spec 矩阵+ameba，必检占位由 job 内 Skip 步置绿。
       code_incremental: ${{ steps.detect.outputs.code_incremental }}
       # 上一构建相关 head 是否已有成功 CI 记录（#335 review）：没有它，
       # 「src 失败后补文档」会让必检占位假绿。只有三者同时成立
       # （code 且增量纯文档且上头已验证）才允许 Skip，缺证一律跑矩阵。
       verified_before: ${{ steps.verify_prev.outputs.verified_before }}
       # 顶层 e2e/ 是否被改动（M6.9-WP2 #534）：只驱动 e2e static job。
-      # e2e/ 不进 build_relevant，纯 e2e 改动照旧跳过 spec×3+ameba。
+      # e2e/ 不进 build_relevant，纯 e2e 改动照旧跳过 spec 矩阵+ameba。
       e2e: ${{ steps.detect.outputs.e2e }}
     steps:
       - name: Checkout
@@ -109,11 +109,13 @@ jobs:
 
   # spec 与 CodeRabbit 等第三方 review 并行（#317 Q2=A）。
   # 模型建议不进入 needs，也不影响确定性 CI 的触发和结论。
-  # 公开仓库的信任边界：PR 的 workflow 定义来自 PR 的 merge commit，贡献者可以改写
-  # runs-on。macOS 自 2026-12-21 起一律走 self-hosted 的 macos-ci（含 pull_request），
-  # 那台机器上有本机凭据、家目录与内网访问。真正的边界不在 workflow 选择器，而在
-  # 仓库的 fork PR 审批策略（all_external_contributors）与批准运行前先审 .github/ diff。
-  # 分支保护的必需检查名取自 matrix.runner，即 "spec / macos-ci"。
+  # 2026-12-22 起暂停自托管 macOS 腿（macos-ci）：矩阵只保留 ubuntu-latest 与
+  # windows-latest，分支保护与门禁必检清单同步移除 "spec / macos-ci"。恢复时把
+  # runner: macos-ci 加回矩阵，并恢复 development-workflow.md 必检 contexts、
+  # AdvisoryChecks::REQUIRED_CONTEXTS 与 GithubGateway::DEFAULT_REQUIRED_CONTEXTS。
+  # 重新启用自托管 runner 时注意信任边界：PR 的 workflow 来自 PR 的 merge commit，
+  # 贡献者可以改写 runs-on；边界在 fork PR 审批策略（all_external_contributors）
+  # 与批准运行前先审 .github/ diff。
   spec:
     name: spec / ${{ matrix.runner }}
     needs: changes
@@ -122,7 +124,6 @@ jobs:
       matrix:
         include:
           - runner: ubuntu-latest
-          - runner: macos-ci
           - runner: windows-latest
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -475,8 +476,9 @@ jobs:
           ruby tools/anchors_extract.rb --output /tmp/anchors.json "${files[@]}"
           ruby tools/sebas-process verify anchors /tmp/anchors.json
 
-  # 三平台 release 构建成本最高，只在 main 与手动触发时跑；PR 由 spec 覆盖
-  # 编译正确性。下面的 if 保证 PR 不会进入这里，因此 macOS 直接走 self-hosted。
+  # release 构建成本最高，只在 main 与手动触发时跑；PR 由 spec 覆盖编译正确性。
+  # 2026-12-22 起 macOS 腿（macos-ci）与 spec 矩阵一并暂停：矩阵只保留
+  # ubuntu-latest 与 windows-latest；恢复时把 macos-ci 条目加回。
   release-build:
     name: release build / ${{ matrix.runner }}
     needs: [changes, spec]
@@ -486,7 +488,6 @@ jobs:
       matrix:
         include:
           - runner: ubuntu-latest
-          - runner: macos-ci
           - runner: windows-latest
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45

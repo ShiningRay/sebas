@@ -54,14 +54,14 @@ module SebasAgents
     # 本仓库 `GET /branches/main/protection` 恒 404（没有配 classic protection，
     # rulesets 也是空），旧实现把「读不到清单」直接当命令失败，merge 步每次
     # 报错、只能人工 `gh pr merge`。修法按 issue 建议 1：404 时降级为仓库
-    # 固定的五项必检（AGENTS.md 质量门禁：spec×3 + ameba + verify），其余错误
-    # 仍然 fail-closed（鉴权失败、网络故障都不能被当成「没有必检」）。
+    # 固定的四项必检（AGENTS.md 质量门禁：spec×2 + ameba + verify；2026-12-22 起
+    # macOS 腿 macos-ci 暂停），其余错误仍然 fail-closed（鉴权失败、网络故障都不能
+    # 被当成「没有必检」）。
     #
     # 为什么是常量而不是从 workflow 反推：CI 改了 job 名时，反推会静默缩小
     # 必检集合（少核一项仍判绿）；常量改名只能是「全都缺失 → 停队」，方向安全。
     DEFAULT_REQUIRED_CONTEXTS = [
       "spec / ubuntu-latest",
-      "spec / macos-ci",
       "spec / windows-latest",
       "ameba",
       "verify"
