@@ -82,6 +82,12 @@
 > M10 扩为 28 包 / 57.5–88.5 pd，现有卡名与 M10 标题不动，v0.8.0 仍以 M10 清零为准发版。
 > 契约 [workflow-write-consistency.md](../proposals/workflow-write-consistency.md)。
 >
+> **2026-12-22 M10.4 自动化验收**：WP1–WP5 五包全链合并（#1089 d7ae768 / #1090 ce1c6d2 /
+> #1091 08e37ad / #1094 a87e611 / #1096 6606c3f），契约状态转 implemented；隔离实例真机
+> 复跑 F1–F8 + 对照组 + IPC 四段同形全过，竞态两路径由 spec 注入证据覆盖，证据归
+> `m10-gate.md` M10.4 段（未验证清单三项随段留档）；「回执 2xx 但目标未处于声称状态」
+> 未复现，No-Go 红线未触发。
+>
 > **2026-12-19 M10.5 入排**：#162 accepted-design（Q1=B 模型 B 为 Maintainer 指定；Q2–Q9 取提案建议项，
 > 八项未经逐项指定），M10 追加子期 M10.5 五包 #916–#920 / 4–6 pd（期子卡 #915），落模板库独立根与治理字段、
 > 实例化统一 `agents.create` 与 SKILL.md `role:` 标签术语改称「fork 角色技能」；
