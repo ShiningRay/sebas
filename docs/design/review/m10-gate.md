@@ -231,3 +231,47 @@ Implementer 侧证据齐备：七包全部合并（前六包）+ 本包故障矩
 上述自动化证据未见「秘密落盘」（sessionWebhook 经 vault 加密、配对码哈希不进日志）、
 「未配对放行」（pairing 分支 fail-closed spec）、「多账号串号」（双账号回归）、「重启后重复处理」
 （msgId UNIQUE 去重 + dispatched 闸）四类——真机走查按同一红线复核。
+
+## M10.4 包一览（六包）
+
+| 工作包 | issue | PR | squash |
+|---|---|---|---|
+| WP1 单文件判定单一真源（classify） | #904 | #1089 | d7ae768 |
+| WP2 写前查重与写后对账 | #905 | #1090 | ce1c6d2 |
+| WP3 删除前置与按 id 定位（file_for） | #906 | #1091 | 08e37ad |
+| WP4 workflows.list directory 四段语义 | #907 | #1094 | a87e611 |
+| WP5 契约回写 | #908 | #1096 | 6606c3f |
+| WP6 独立验收 | #909 | 本 PR | 本 PR squash |
+
+## 契约 §8 验收口径逐项状态（F1–F8）
+
+真机验收（2026-12-22）：隔离实例（独立 SEBAS_HOME、HTTP 18790 token 模式、IPC TCP 18791），
+main 代码 WP1–WP5 合并后产物，`curl` 逐条复跑 HTTP + python NDJSON 帧 IPC 同形。
+
+| # | 条目 | 状态 | 证据 |
+|---|---|---|---|
+| F1 | create 含冒号 source 回 400，目录无新文件 | 已验证（真机+spec） | HTTP 400 `must not contain ':'`，目录无 f1-wf.yaml；spec workflow_write_spec F1 例 |
+| F2 | update 已装载工作流为含冒号 source 回 400，文件与注册旧值，旧 hook 名 202 | 已验证（真机+spec） | HTTP 400；`POST /hooks/hook-f2-live` 回 202（event_id 批次递增）；spec F2 例断言文件字节不变 + hook 注册保留 |
+| F3 | 对目录非法文件 enable 回 400，文件不动 | 已验证（真机+spec） | HTTP 400 冒号拦截；spec F3 例断言文件字节不变 |
+| F4 | create `enabled:false` 201 → delete 200；disable 后 delete 200 | 已验证（真机+spec） | HTTP 201/200 与 disable=200+delete=200；spec 禁用删除 + Disabled 合法终态例 |
+| F5 | 异名同 id 手写文件前/后两种排序 create 均 409，手写文件与注册不动 | 已验证（真机+spec） | HTTP 409 带 `file`：后排序 `zz-last.yaml`、前排序 `aa-first.yaml`；spec F5a/F5b 例 |
+| F6 | 手写文件落盘 pending 含它 loaded 不含；写命令对账转 loaded；改坏 retained 含它 | 已验证（真机+spec） | 手写 f6-fresh.yaml → `pending:[(f6-fresh,f6-fresh.yaml)]` 且 loaded/workflows[] 不含；update 200 → loaded 含 pending 清空；改坏 enabled:false → `retained:[(f6-fresh.yaml,f6-fresh,disabled)]`；spec 四段语义三例 |
+| F7 | 裸 `on` 作 source 回 400，文案提示加引号 | 已验证（真机+spec） | HTTP 400 `must be a string (quote YAML literals such as on/off/yes/no)`；spec F7 例 |
+| F8 | 手写 zz-hand.yaml（id handmade）enable/update/delete 均回 200 作用于该文件 | 已验证（真机+spec） | 三命令回执 `file:"zz-hand.yaml"`；内容落该文件、无 `<id>.yaml` 副本；删除后文件移除；spec 异名全链例 |
+| 对照组 | 正常 create 201/update 200/enable 200/delete 200、stale if_revision 409、同 id 409 带 file、missing 404 | 已验证（真机+spec） | HTTP 全链回执；既有用例不回归（组 887/0） |
+| 竞态 | create 对账落 DuplicateId 409 带 conflicts_with（新文件已删除）与「其余」500（update/enable 保留文件） | 已验证（spec） | workflow_write_spec 注入 reload 闭包模拟写盘-重载窗口竞态，两路径回执/文件处置/ledger `workflow.not_loaded` 载荷四字段逐一断言；真机窗口不可稳定构造，标注「未实测（真机）」 |
+| scan 逐条相同 | scan 输出重构前后逐条相同 | 已验证（spec） | classify/scan 一致性例（含跨文件 DuplicateId）+ 六判定词表原样断言（workflows_list_spec） |
+| IPC 同形 | HTTP 与 IPC 同一服务层断言 | 已验证（真机+spec） | TCP 18791 NDJSON `sebas.ipc v1` 握手 → `workflows.list` 四段形状与值同 HTTP 一致（retained/skipped 完全对应）；service_spec 双传输既有覆盖 |
+| 标准四条 | 全量 spec / format / ameba / docs-check | 已验证 | WP1–WP5 各 PR CI 全绿；WP1–WP4 全量 spec 2792/2798/2803/2806 均 0 failures |
+
+## 未验证清单（真机走查入口，Maintainer/Verifier 执行）
+
+1. 竞态两路径（对账落 DuplicateId / 其余）真机复现：写盘与重载窗口需注入点，spec 已全覆盖；真机不可稳定构造，标注「未实测（真机）」。
+2. IPC 传输 `workflows.create` 写命令直调回 `unknown command`（同命令 HTTP 正常）——疑似 IPC 帧路由对写命令域的装配缺口，**建议另开研判卡**核实（不阻断本子期：F1–F8 口径的 IPC 同形以 list 形状断言为准，且 service_spec 双传输同形已覆盖写命令）。
+3. `hook 名 202` 的 webhook 投递实际执行（本轮验证注册保留语义；投递链路属 M9.2 既有面）。
+
+## No-Go 红线复核
+
+自动化证据未见「回执 2xx 但目标未处于声称状态」复现（写后对账以落点为准，四段语义如实反照）；
+未发现秘密落盘（vault 口径不变）；create 失败仅删除本次写入文件（spec 断言不触碰他文件）。
+真机走查按同一红线复核。
