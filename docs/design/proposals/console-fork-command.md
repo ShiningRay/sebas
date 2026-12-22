@@ -1,6 +1,7 @@
 # 控制台 `/fork` 斜杠指令：对话层命令直发 fork（Proposal）
 
 > 状态：**accepted**（2026-12-20 定稿）；实现进度以期子卡 #986 为准。
+> 落地：WP1 #1102 9b9152a（fork 斜杠注册、参数闭集解析、fork_id 取号单点与执行器注入）、WP2 斜杠全链（判定顺序 归档→授权→参数→会话态→受理、fork_child/在途 turn/归档三闸、spawn 异步派发 parent_task_id=slash-fork、直发豁免审批、派发异常 fork failed 回执）随 M10.6-WP2 #1103 合并；WP3 契约回写、WP4 独立验收进行中。
 > Tracking：[Proposal #946](https://github.com/ShiningRay/sebas/issues/946)。
 > 裁决：[accepted-design 评论](https://github.com/ShiningRay/sebas/issues/946#issuecomment-7882424370)｜
 > [研判 1](https://github.com/ShiningRay/sebas/issues/946#issuecomment-7879128335)。
