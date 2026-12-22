@@ -279,7 +279,7 @@
 
 - **`sebas setup` 读取 `.env`**：与 gateway 同口径在加载现有配置前并入 `<home>/.env`
   （`SEBAS_ENV_FILE` / `--env-file PATH` 覆盖，`--no-env-file` 关闭），配置里的
-  `${LLM_API_KEY}` 等占位符不再被 setup 入口误判为 unresolved；坏 `.env` 明确拒启。
+  `${LLM_API_KEY}` 等占位符不再被 setup 入口误判为 unresolved；坏 `.env` 明确拒启。 (#1114)
 
 ### Documentation
 
