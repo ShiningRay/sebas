@@ -31,6 +31,9 @@ sebas setup --non-interactive --input answers.json
   同一套 setup 向导（2026-12-22 起）。setup 成功提交后 gateway 继续启动；tui 打印下一步
   并退出。无 TTY 时仍由 setup 明确拒绝，不猜测默认值。`accounts` / `mcp` 等管理命令
   不自动进入 setup，保持 fail-closed。
+- 与 gateway 同口径读取 `.env`：`sebas setup` 在加载现有配置前先加载 `<home>/.env`
+  （`SEBAS_ENV_FILE` / `--env-file PATH` 覆盖，`--no-env-file` 关闭），使配置里的
+  `${LLM_API_KEY}` 等占位符在 setup 入口可解析；坏 `.env` 与 gateway 一样明确拒启。
 - `--config` 决定正式配置路径；相对 `gateway.data_dir` 与 vault 路径以该文件所在目录为基准，与 gateway 一致。
 - 待 #274 的路径 resolver 落地后，省略 `--config` 时使用同一解析结果 `<home>/config.yaml`；省略 `data_dir` 时使用 `<home>/data`。`setup` 不另写根目录推导规则。
 - 在此之前仍使用显式 `--config` 与相对 `data`；不得把尚未实现的新默认目录当作现有行为。

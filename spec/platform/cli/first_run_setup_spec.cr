@@ -94,7 +94,7 @@ describe "首次启动缺配置进入 setup" do
     seen = [] of Bool
     begin
       Sebas::Platform::CLI::FirstRunSetup.runner =
-        ->(ctx : Sebas::Platform::Config::PathContext, _stdin : IO, _stdout : IO, gateway_continues : Bool) do
+        ->(ctx : Sebas::Platform::Config::PathContext, _stdin : IO, _stdout : IO, gateway_continues : Bool, _env_file : String?, _no_env_file : Bool) do
           seen << gateway_continues
           File.write(ctx.config_path, "providers: [\n") # 故意非法：证明真的继续到了 Loader
           0
@@ -121,7 +121,7 @@ describe "首次启动缺配置进入 setup" do
     seen = [] of Bool
     begin
       Sebas::Platform::CLI::FirstRunSetup.runner =
-        ->(ctx : Sebas::Platform::Config::PathContext, _stdin : IO, _stdout : IO, gateway_continues : Bool) do
+        ->(ctx : Sebas::Platform::Config::PathContext, _stdin : IO, _stdout : IO, gateway_continues : Bool, _env_file : String?, _no_env_file : Bool) do
           seen << gateway_continues
           File.write(ctx.config_path, "agents:\n  main:\n    model: m\n")
           0
@@ -144,7 +144,7 @@ describe "首次启动缺配置进入 setup" do
     called = false
     begin
       Sebas::Platform::CLI::FirstRunSetup.runner =
-        ->(_ctx : Sebas::Platform::Config::PathContext, _stdin : IO, _stdout : IO, _gateway_continues : Bool) do
+        ->(_ctx : Sebas::Platform::Config::PathContext, _stdin : IO, _stdout : IO, _gateway_continues : Bool, _env_file : String?, _no_env_file : Bool) do
           called = true
           0
         end
