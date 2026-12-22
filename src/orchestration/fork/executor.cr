@@ -85,10 +85,17 @@ module Sebas
           {last_fork_id || "", members}
         end
 
+        # 取号函数单点（M10.6-WP1 #987，契约 console-fork-command.md §2.6）：
+        # 受理回执与执行器共用同一格式，fork_id 经参数注入时形状一致。
+        def self.fork_id_generate : String
+          "fork:" + ::Random::Secure.hex(4)
+        end
+
         def run(parent_task_id : String, parent_session_key : String,
                 parent_agent_id : String, parent_persona : String, skills_text : String,
-                input : SnapshotBuilder::Input, parent_tools_allow : Array(String) = ["*"]) : Array(MemberResult)
-          fork_id = "fork:" + ::Random::Secure.hex(4)
+                input : SnapshotBuilder::Input, parent_tools_allow : Array(String) = ["*"],
+                fork_id_injected : String? = nil) : Array(MemberResult)
+          fork_id = fork_id_injected || self.class.fork_id_generate
           @last_fork_id = fork_id
           # 能力衰减（M4.2-WP1 §5.2）：生效集 = 声明 ∩ 父 allow；未声明走默认
           # 只读档。剔除项随 payload 与 last_grant 回执列明。

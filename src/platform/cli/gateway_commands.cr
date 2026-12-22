@@ -56,6 +56,7 @@ module Sebas
           when "steer"   then handle_steer_command(message, session_key, record_intent, args)
           when "approve" then handle_approval_command(message, session_key, "approve", args, record_intent)
           when "deny"    then handle_approval_command(message, session_key, "deny", args, record_intent)
+          when "fork"    then handle_fork_slash_command(message, session_key, args, record_intent)
           else                false
           end
         end

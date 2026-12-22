@@ -188,4 +188,13 @@ module Sebas
       store.close
     end
   end
+
+  describe "fork_id 取号单点（M10.6-WP1 #987，契约 console-fork-command.md §2.6）" do
+    it "E10：fork_id_generate 单点生成与执行器自生成同形状（fork:<hex>）" do
+      generated = ::Sebas::Orchestration::Fork::Executor.fork_id_generate
+      generated.should start_with("fork:")
+      generated.size.should eq("fork:".size + 8)
+      ::Sebas::Orchestration::Fork::Executor.fork_id_generate.should_not eq(generated)
+    end
+  end
 end

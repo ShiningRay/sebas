@@ -11,6 +11,102 @@ module Sebas
         # IPC fork 命令处理（M4.1-WP5）：payload 字段 task/count/mode/deadline/
         # window；路由到当前装配的 ForkManager/Executor，join 回写由 Expectations
         # + JoinWriter 在终态判定后落父会话（默认父会话 = 命令指定或 "agent:main:internal:main:fork-cli"）。
+        # 斜杠 /fork 解析（M10.6-WP1 #987，契约 §2.2 参数闭集）：本包只回
+        # usage / 未知参数回执，不派发（派发与准入/会话态闸归 WP2）。
+        FORK_MODES = ["all", "any", "allSettled"]
+
+        # 纯函数解析单点（无实例状态，便于单测）：返回 {args, error} 二元组——
+        # args nil 表示解析失败（无参 → usage；未知 flag/非法值 → 闭集回执文案）。
+        module ForkSlash
+          record SlashForkArgs, task : String, count : Int32, mode : String,
+            deadline : Int32, role : String
+
+          USAGE = "usage: /fork <task> [--count N] [--mode all|any|allSettled] [--deadline 秒] [--role R]"
+
+          private class State
+            property count = 1, mode = "allSettled", deadline = 3600, role = ""
+          end
+
+          def self.parse(args : String) : Tuple(SlashForkArgs?, String?)
+            parts = args.strip.split(/\s+/).reject(&.empty?)
+            return {nil, USAGE} if parts.empty? # 无参 → usage
+            return {nil, USAGE} if parts.first == "--help"
+            task = parts.shift
+            state = State.new
+            until parts.empty?
+              err = apply_flag(parts.shift, parts.shift? || "", state)
+              return {nil, err} if err
+            end
+            {SlashForkArgs.new(task, state.count, state.mode, state.deadline, state.role), nil}
+          end
+
+          # 单 flag 校验与赋值：返回 nil 成功、非 nil 为单行回执文案。
+          private def self.apply_flag(flag : String, value : String, state : State) : String?
+            case flag
+            when "--count"
+              state.count = positive(value) || return positive_error("--count", value)
+            when "--mode"
+              return mode_error(value) unless MODES.includes?(value)
+              state.mode = value
+            when "--deadline"
+              state.deadline = positive(value) || return positive_error("--deadline", value)
+            when "--role"
+              return "未知参数或非法值: --role（须带角色名）" if value.empty?
+              state.role = value
+            else
+              return unknown_error(flag)
+            end
+            nil
+          end
+
+          MODES = ["all", "any", "allSettled"]
+
+          private def self.positive(value : String) : Int32?
+            n = value.to_i?
+            n if n && n > 0
+          end
+
+          private def self.positive_error(label : String, value : String) : String
+            "未知参数或非法值: #{label} #{value.inspect}（#{label} 须为正整数；合法闭集: --count N --mode all|any|allSettled --deadline 秒 --role R）"
+          end
+
+          private def self.mode_error(value : String) : String
+            "未知参数或非法值: --mode #{value.inspect}（合法闭集: --mode all|any|allSettled）"
+          end
+
+          private def self.unknown_error(flag : String) : String
+            hint = flag == "--parent" ? "（--parent 不提供：父会话即当前会话）" : "（合法闭集: --count N --mode all|any|allSettled --deadline 秒 --role R）"
+            "未知参数: #{flag}#{hint}"
+          end
+        end
+
+        # 解析失败回 nil 并置 @fork_slash_error（单行回执文案）。
+        def parse_fork_slash_args(args : String) : ForkSlash::SlashForkArgs?
+          result, error = ForkSlash.parse(args)
+          @fork_slash_error = error
+          result
+        end
+
+        getter fork_slash_error : String?
+
+        # 斜杠 /fork handler（M10.6-WP1 #987）：本包只回 usage / 未知参数回执；
+        # 合法参数不派发（派发、授权与会话态闸归 WP2 #988）。
+        def handle_fork_slash_command(message : Bus::InboundMessage, session_key : String,
+                                      args : String, record_intent : Bool = false) : Bool
+          parsed = parse_fork_slash_args(args)
+          reply_text =
+            if parsed.nil?
+              @fork_slash_error || "usage: /fork <task> [--count N] [--mode all|any|allSettled] [--deadline 秒] [--role R]"
+            else
+              "fork 受理通道未开放（M10.6-WP2 派发接线中）；参数已通过校验: task=#{parsed.task.inspect} count=#{parsed.count} mode=#{parsed.mode} deadline=#{parsed.deadline}s" + (parsed.role.empty? ? "" : " role=#{parsed.role}")
+            end
+          return false unless begin_control_intent(message, record_intent)
+          send_receipt(message, session_key, reply_text)
+          @store.finish_intent(message.event_id, "done") if record_intent
+          Log.info { "audit: fork slash command (event=#{message.event_id} session=#{session_key})" }
+          true
+        end
+
         def handle_fork_command(payload : JSON::Any) : JSON::Any # payload = frame.data 包裹为 JSON::Any.new(hash)
           data = payload.as_h? || {} of String => JSON::Any
           input, parent_session = parse_fork_input(data)

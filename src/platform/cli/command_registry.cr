@@ -95,6 +95,11 @@ module Sebas
             elevated: true, arity: Arity::SingleLine),
           Spec.new(name: "deny", usage: "/deny <id>", summary: "拒绝一条 pending 审批",
             elevated: true, arity: Arity::SingleLine),
+          # /fork（M10.6-WP1 #987，契约 console-fork-command.md §2.1）：elevated
+          # 与 /approve 同白名单闸；参数闭集见 §2.2，不提供 --parent。
+          Spec.new(name: "fork", usage: "/fork <task> [--count N] [--mode all|any|allSettled] [--deadline 秒] [--role R]",
+            summary: "在当前会话发起一次 fork 编排，join 结论回写本会话",
+            elevated: true, arity: Arity::SingleLine),
         ]
 
         # 名字文法：整条消息以命令名起首，名字后可跟空白与参数（单行）。
