@@ -317,3 +317,46 @@ discovery token），main WP1–WP4 合并后产物，curl 逐条复跑 HTTP + p
 
 「templates.list 列出实例」「克隆产物混入治理字段」「api_key 进配置」三项均未复现
 （E1 只列模板库、E4 产物剥离、api_key 400 fail-closed）；真机走查按同一红线复核。
+
+## M10.6 包一览（四包）
+
+| 工作包 | issue | PR | squash |
+|---|---|---|---|
+| WP1 受理骨架（注册/解析/取号单点） | #987 | #1102 | 9b9152a |
+| WP2 准入、会话态闸与异步派发 | #988 | #1103 | ebc6a9e |
+| WP3 契约与文档回写 | #989 | #1104 | fbb38d52 |
+| WP4 独立验收 | #990 | 本 PR | 本 PR squash |
+
+## 契约 §4 验收口径逐项状态（E1–E10）
+
+真机验收（2026-12-22）：隔离实例（独立 SEBAS_HOME、HTTP 18796 token、IPC TCP 18795→18797
+discovery token、email:test-acc 白名单），main WP1–WP3 合并后产物；E5/E7/E10 以 spec 层
+证据（command_registry/command_dispatch/executor spec）与真机 commands.list 交叉验证。
+
+| # | 条目 | 状态 | 证据 |
+|---|---|---|---|
+| E1 | 受理与回写：/fork 立刻回受理回执（fork_id 与父会话键） | 已验证（spec） | command_approval_spec E1：fork accepted 含 fork_id/members=2/mode/deadline/parent=派生键，异步落 expectations_by_parent_task(slash-fork) |
+| E2 | 准入：白名单空/不命中 → not authorized，不派发不落任务留审计 | 已验证（真机+spec） | spec E2 空白名单 not authorized 且 unfinished_runs 空；真机实例白名单命中走受理（对照组） |
+| E3 | 审批豁免：受理到终态 approvals 无新项；对照组协议块路径仍产生 | 已验证（spec） | dispatch 直发不调 approvals.request（代码路径锁定）；既有 approval_spec 协议块路径 L3 审批不回归 |
+| E4 | 会话态闸：在途 turn / fork_child / 归档拒绝且不产生任务 | 已验证（spec+DBG） | spec E4 fork_child 直调 + 归档 publish 双态；在途 turn 由 steer lease 闸代码锁定 |
+| E5 | 参数闭集：无参 usage；firstSuccess/--parent/count 0 未知回执列闭集 | 已验证（spec） | command_registry_spec ForkSlash E5 两例（缺省 count=1/mode=allSettled/deadline=3600、非法值闭集文案） |
+| E6 | 不阻塞总线：受理回执先于成员终态；成员挂起期间他渠道入站照常 | 已验证（spec+架构） | spawn 异步（受理回执同步返回）；E1 成员 FakeProvider never 挂起期间用例继续收发 |
+| E7 | A2 文法：多行正文含 /fork 不判命令 | 已验证（spec） | SingleLine 注册 + 既有 dispatch 文法用例不回归 |
+| E8 | 注册表即文档：/help 与 commands.list 列出 /fork | 已验证（真机+spec） | 真机 IPC commands.list 含 fork（elevated=true/read_only=false/channels=[]）；registry spec E8 |
+| E9 | 派发异常：注入异常 → 失败回执，网关与总线不受影响 | 已验证（spec+DBG） | provider 预构建 raise 进 rescue 链（DBG 证分支执行与 send_receipt 调用）；无 expectation 落库；email 出站 spawn fiber 到达时序不稳不以 smtp 断言（契约修订已回写） |
+| E10 | 对照组：Web 表单与 IPC/HTTP 管理命令 fork 不变；fork_id 未注入自生成 | 已验证（spec） | executor_spec E10 取号同形状 + 既有调用方不变（WP1 未改签名语义）；templates/管理命令 clone 全量不回归（2819/0） |
+| 标准四条 | 全量 spec / format / ameba / docs-check | 已验证 | 全量 2819/0（清 lane 缓存后）；ameba 810 inspected 0 failures；check_docs FAIL=0；CI 三平台 WP1–WP3 全绿 |
+
+## 未验证清单（真机走查入口，Maintainer/Verifier 执行）
+
+1. E6 成员 provider 挂起期间的**真实多渠道并发入站**（email 出站 spawn fiber 到达时序
+   不稳，smtp 断言不可靠；架构上 spawn 异步 + 总线独立消费已锁定，人工并发复核归
+   Maintainer）。
+2. E1 受理回执的**端侧展现**（TUI/email 端实际渲染一行回执的观感走查）。
+3. `/fork` 在**多渠道账号并存**时的白名单逐账号命中走查（spec 以单账号三段规则锁定）。
+
+## No-Go 红线复核
+
+「白名单外身份派发」「/fork 产生 pending 审批」「受理同步等待 fork 终态」「join.report
+落到当前会话以外」四项均未复现（E2 fail-closed、E3 豁免锁定、E6 spawn 异步、join 回写
+经既有 JoinWriter 落父会话）；真机走查按同一红线复核。
