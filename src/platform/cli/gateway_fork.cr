@@ -94,43 +94,40 @@ module Sebas
         # （空 = 全拒，fail-closed）；fork_child 会话与在途 turn 拒绝、不排队；
         # 受理三步：取号 → 回执并收口 intent → spawn 独立 fiber 派发（不阻塞
         # 总线，直发豁免 approvals.request）；fiber 内派发异常补发失败回执。
-        def handle_fork_slash_command(message : Bus::InboundMessage, session_key : String,
-                                      args : String, record_intent : Bool = false) : Bool
-          return false unless begin_control_intent(message, record_intent)
+        # 判定闸（归档/授权/参数/会话态）：通过返回 nil；不通过返回单行回执文案。
+        private def fork_slash_gate(message : Bus::InboundMessage, session_key : String,
+                                    args : String) : String?
           # ① 归档会话拒绝（写命令）
-          if @lifecycle_store.archived?(session_key)
-            send_receipt(message, session_key, "fork rejected: session is archived")
-            @store.finish_intent(message.event_id, "done") if record_intent
-            return true
-          end
+          return "fork rejected: session is archived" if @lifecycle_store.archived?(session_key)
           # ② 授权（elevated 同 /approve 白名单闸；空 = 全拒）
           allowlist = @config.gateway.commands.elevated_allow_from
           unless CommandRegistry.elevated_allowed?(allowlist, message.channel_type,
                    message.account_id, message.peer)
             Log.warn { "audit: fork not authorized (event=#{message.event_id} session=#{session_key})" }
-            send_receipt(message, session_key, "not authorized: /fork requires gateway.commands.elevated_allow_from")
-            @store.finish_intent(message.event_id, "done") if record_intent
-            return true
+            return "not authorized: /fork requires gateway.commands.elevated_allow_from"
           end
           # ③ 参数闭集（WP1 解析单点）
           parsed = parse_fork_slash_args(args)
-          if parsed.nil?
-            send_receipt(message, session_key, @fork_slash_error || ForkSlash::USAGE)
-            @store.finish_intent(message.event_id, "done") if record_intent
-            return true
-          end
+          return @fork_slash_error || ForkSlash::USAGE if parsed.nil?
           # ④ 会话态闸：fork_child 拒绝；父会话在途 turn 拒绝、不排队
-          if @lifecycle_store.get(session_key).try(&.kind) == "fork_child"
-            send_receipt(message, session_key, "fork rejected: /fork is not available in a fork_child session")
+          return "fork rejected: /fork is not available in a fork_child session" if @lifecycle_store.get(session_key).try(&.kind) == "fork_child"
+          return "fork rejected: a turn is in flight in this session (try again after it settles)" if @steer_registry.lease(session_key)
+          nil
+        end
+
+        def handle_fork_slash_command(message : Bus::InboundMessage, session_key : String,
+                                      args : String, record_intent : Bool = false) : Bool
+          return false unless begin_control_intent(message, record_intent)
+          # 判定顺序固定（契约 §2.6）：归档 → 授权 → 参数 → 会话态 → 受理
+          if receipt = fork_slash_gate(message, session_key, args)
+            send_receipt(message, session_key, receipt)
             @store.finish_intent(message.event_id, "done") if record_intent
             return true
           end
-          if @steer_registry.lease(session_key)
-            send_receipt(message, session_key, "fork rejected: a turn is in flight in this session (try again after it settles)")
-            @store.finish_intent(message.event_id, "done") if record_intent
-            return true
-          end
-          # ⑤ 受理三步：取号 → 回执并收口 intent → spawn 派发
+          # gate 已确保参数合法；非 nil 断言失败即产品缺陷，显式失败优于静默
+          parsed = parse_fork_slash_args(args)
+          raise "fork gate passed but parse returned nil" unless parsed
+          # 受理三步：取号 → 回执并收口 intent → spawn 派发
           fork_id = Orchestration::Fork::Executor.fork_id_generate
           input = Orchestration::Fork::SnapshotBuilder::Input.new(task: parsed.task, count: parsed.count,
             window: nil, include: nil, tools: nil,
@@ -151,7 +148,6 @@ module Sebas
                                         input : Orchestration::Fork::SnapshotBuilder::Input,
                                         message : Bus::InboundMessage) : Nil
           main_agent = @config.agents["main"]?
-          STDERR.puts "FORK-DBG2 dispatch main_nil=" + main_agent.nil?.to_s + " agents=" + @config.agents.keys.join(",")
           if main_agent.nil?
             Log.error { "fork failed: #{fork_id} (main agent missing)" }
             send_receipt(message, session_key, "fork failed: #{fork_id} (main agent missing)")

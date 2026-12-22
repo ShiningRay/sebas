@@ -237,7 +237,7 @@ module Sebas
       gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
         "fork-e1-accept", "email", "test-acc", "zoe@example.com", "/fork 复查账本 --count 2 --mode any --deadline 600"))
       wait_for(10.seconds) { smtp.mails.any? { |mail| mail[:payload].includes?("fork accepted: fork:") && mail[:payload].includes?("members=2") && mail[:payload].includes?("mode=any") && mail[:payload].includes?("deadline=600s") && mail[:payload].includes?("parent=" + session) } }.should be_true
-      wait_for(10.seconds) { gateway.store.expectations_by_parent_task("slash-fork").any? }.should be_true
+      wait_for(10.seconds) { gateway.store.expectations_by_parent_task("slash-fork").present? }.should be_true
       smtp.close
       gateway.store.close
       FileUtils.rm_rf(dir)
@@ -253,7 +253,7 @@ module Sebas
       # fork_child 会话键不经 email 派生到达，直调 handler（回执仍走 message.send）
       msg_child = ::Sebas::Platform::Bus::InboundMessage.new("fork-e4-child", "email", "test-acc", "zoe@example.com", "/fork 任务")
       gateway.handle_fork_slash_command(msg_child, child, "任务")
-      wait_for(10.seconds) { smtp.mails.any? { |mail| mail[:payload].includes?("fork_child") } }.should be_true
+      wait_for(10.seconds) { smtp.mails.any?(&.[:payload].includes?("fork_child")) }.should be_true
       archived = "agent:main:test-acc:email:archived-peer"
       gateway.lifecycle_store.touch(archived, "main")
       gateway.lifecycle_store.archive(archived, "spec")
@@ -292,7 +292,7 @@ module Sebas
             model: fake/secondary
         bindings:
           - { channel: email, account: test-acc, peer: "*", agent: secondary }
-      YAML
+        YAML
       config = ::Sebas::Platform::Config::Loader.from_content(yaml, dir)
       gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) do |_agent, _key|
         ::Sebas::Providers::FakeProvider.new("fake/chat", ["never"])
