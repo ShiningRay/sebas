@@ -1,3 +1,4 @@
+# spec-external-ok: weixin 扫码回归构造 iLink 固定端点 ilinkai.weixin.qq.com 的账号元数据字面量，Provider 为脚本替身，零请求（#1110）
 require "spec"
 require "file_utils"
 require "yaml"

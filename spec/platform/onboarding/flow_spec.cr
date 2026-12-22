@@ -1,3 +1,4 @@
+# spec-external-ok: FlowResult 元数据回归断言 iLink 固定端点 ilinkai.weixin.qq.com 的 api_base_url 字面量，Provider 为脚本替身，零请求（#1110）
 require "spec"
 require "../../../src/platform/onboarding/flow"
 
