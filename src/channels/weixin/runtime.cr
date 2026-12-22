@@ -10,11 +10,13 @@
 # 新行、`weixin_mark_dispatched` 确认）。三类崩溃窗口恢复：落库前崩溃（游标未
 # 进=平台重放）、落库后未发布 / 发布后未确认（dispatched=0 → 启动与运行期补投）。
 #
-# 消息契约（§5.2）：只处理 `message_type=1` 有效用户消息；跳过 Bot 自发与未
-# 完成 item；`group_id` 记 unsupported 不冒充群聊；`event_id =
-# weixin:<account_id>:<message_id>`（缺 ID 用 account/peer/create_time_ms/seq/
-# item ID/规范化原文派生哈希；仍无稳定身份进隔离区并报错）；`message_id`/
-# `msg_id`/`svr_id` 按 uint64 字符串保真（不经浮点或有符号截断）。
+# 消息契约（§5.2）：跳过 `message_type=2`（Bot 自发）与未完成 item；文本来自
+# `item_list[].text_item.text`（官方 iLink 字段，2026-12 实测核对）；`group_id` 记
+# unsupported 不冒充群聊；`event_id = weixin:<account_id>:<message_id>`（缺 ID 用
+# account/peer/create_time_ms/seq/item ID/规范化原文派生哈希；仍无稳定身份进隔离区
+# 并报错）；`message_id`/`msg_id`/`svr_id` 按 uint64 字符串保真（不经浮点或有符号
+# 截断）。协议字段/头对齐官方插件 `@tencent-weixin/openclaw-weixin` 2.4.10：
+# `getupdates` 响应消息数组为 `msgs`，`sendmessage` 请求体为 `{msg:{...}, base_info}`。
 #
 # 回复上下文（§5.3）：`context_token` 实体经 vault 按 event 加密持久化
 # （`ctx:<event_id>`），自最后使用 24h 过期；回复只在目标 peer/来源 peer/
@@ -24,13 +26,16 @@
 #
 # `ret=-14`：暂停并持久化冷却（health=degraded）；冷却结束转
 # `reauthorization_required` 停止自愈提示重扫（冷却 30 分钟，本地策略）。
+require "base64"
 require "http"
 require "json"
 require "digest/sha256"
+require "random/secure"
 require "../../platform/bus/bus"
 require "../../platform/config/schema"
 require "../../platform/store/store"
 require "../../platform/store/weixin_store"
+require "../../version"
 require "../base"
 
 module Sebas
@@ -40,11 +45,18 @@ module Sebas
 
       GETUPDATES_PATH  = "/ilink/bot/getupdates"
       SENDMESSAGE_PATH = "/ilink/bot/sendmessage"
-      NOTIFYSTART_PATH = "/ilink/bot/notifystart"
-      NOTIFYSTOP_PATH  = "/ilink/bot/notifystop"
+      NOTIFYSTART_PATH = "/ilink/bot/msg/notifystart"
+      NOTIFYSTOP_PATH  = "/ilink/bot/msg/notifystop"
+
+      # iLink 公共头/`base_info` 协议常量（对齐官方插件 2.4.10；调研文档 §1.3）。
+      ILINK_APP_ID             = "bot"
+      ILINK_APP_CLIENT_VERSION = 132_106_i64 # 0x00020A0A = (2<<16)|(4<<8)|10
+      CHANNEL_VERSION          = "2.4.10"
+      BOT_AGENT                = "Sebas/#{::Sebas::VERSION}"
 
       POLL_INTERVAL_SECONDS =    1
       LONG_POLL_TIMEOUT_S   =   35
+      API_TIMEOUT_S         =   15
       CHUNK_CHARS           = 4000
       RET_14_COOLDOWN_S     = 1800
       RETENTION_INTERVAL_S  = 3600
@@ -60,11 +72,20 @@ module Sebas
                       token : String, timeout_s : Int32) : HttpResult
           client = HTTP::Client.new(URI.parse(url))
           client.read_timeout = timeout_s.seconds
-          resp = client.post(url,
-            headers: HTTP::Headers{"Content-Type"  => "application/json",
-                                   "Authorization" => "Bearer #{token}"},
-            body: body.to_json)
+          resp = client.post(url, headers: headers(token), body: body.to_json)
           HttpResult.new(resp.status_code, resp.body)
+        end
+
+        # 官方插件同款公共头：AuthorizationType/随机 X-WECHAT-UIN/App 标识（§1.3）。
+        def headers(token : String) : HTTP::Headers
+          HTTP::Headers{
+            "Content-Type"            => "application/json",
+            "Authorization"           => "Bearer #{token}",
+            "AuthorizationType"       => "ilink_bot_token",
+            "X-WECHAT-UIN"            => Base64.strict_encode(Random::Secure.rand(UInt32).to_s),
+            "iLink-App-Id"            => ILINK_APP_ID,
+            "iLink-App-ClientVersion" => ILINK_APP_CLIENT_VERSION.to_s,
+          }
         end
       end
 
@@ -134,6 +155,10 @@ module Sebas
           SendResult.error("context_missing: 微信出站须经 send_with_context 携带回复上下文")
         end
 
+        def reply_context_required? : Bool
+          true
+        end
+
         # ---- 出站：上下文闸 + 4000 分片 + per-chunk outbox ----
 
         def send_with_context(event_id : String, peer : String, account_id : String,
@@ -159,7 +184,6 @@ module Sebas
               next # 已入簿（重放）→ 不重复发送
             end
             r = dispatch_chunk(client_id, ctx_token, peer, chunk, key, idx)
-            STDERR.puts "CHUNKDEBUG=#{r.inspect}" unless r.ok?
             results << r
           end
           results.empty? ? SendResult.success : results.all?(&.ok?) ? SendResult.success : SendResult.error("weixin send 存在失败分片")
@@ -173,13 +197,19 @@ module Sebas
           return SendResult.error("outbox 行缺失") if row.nil?
           result = @transport.post_json(
             base_url + SENDMESSAGE_PATH,
-            sendmessage_body(client_id, @account.bot_id, bot_token, peer, chunk, ctx_token),
-            bot_token, LONG_POLL_TIMEOUT_S)
+            sendmessage_body(client_id, peer, chunk, ctx_token),
+            bot_token, API_TIMEOUT_S)
           if result.status >= 200 && result.status < 300
             parsed = safe_json(result.body)
-            if parsed && parsed["ret"]?.try(&.as_i?) == 0
+            ret = parsed.try { |payload| payload["ret"]?.try(&.as_i?) }
+            if parsed && (ret.nil? || ret == 0)
               @wx_store.weixin_outbox_settle(row.id, "sent")
               return SendResult.success
+            end
+            if parsed && ret
+              @wx_store.weixin_outbox_settle(row.id, "failed")
+              errmsg = parsed["errmsg"]?.try(&.as_s?) || parsed["err_msg"]?.try(&.as_s?)
+              return SendResult.error("weixin sendmessage ret=#{ret} #{errmsg}".strip)
             end
             # 未知态（响应丢失/不可解析）→ 落 unknown 不盲重发（§5.3）
             @wx_store.weixin_outbox_settle(row.id, "unknown")
@@ -190,24 +220,35 @@ module Sebas
           end
         end
 
-        private def sendmessage_body(client_id : String, bot_id : String, token : String,
-                                     peer : String, content : String,
+        # 官方 iLink 出站形状（`{msg:{...}, base_info}`，text_item.text）。
+        private def sendmessage_body(client_id : String, peer : String, content : String,
                                      ctx_token : String?) : Hash(String, JSON::Any)
-          body = {
-            "client_id"     => JSON::Any.new(client_id),
-            "bot_id"        => JSON::Any.new(bot_id),
-            "msg_type"      => JSON::Any.new(2_i64),
-            "message_state" => JSON::Any.new(2_i64),
+          msg = {
+            "from_user_id"  => JSON::Any.new(""),
             "to_user_id"    => JSON::Any.new(peer),
+            "client_id"     => JSON::Any.new(client_id),
+            "message_type"  => JSON::Any.new(2_i64),
+            "message_state" => JSON::Any.new(2_i64),
             "item_list"     => JSON::Any.new([JSON::Any.new({
               "type"      => JSON::Any.new(1_i64),
               "text_item" => JSON::Any.new({"text" => JSON::Any.new(content)}),
             })]),
           }
           unless ctx_token.nil? || ctx_token.empty?
-            body["context_token"] = JSON::Any.new(ctx_token)
+            msg["context_token"] = JSON::Any.new(ctx_token)
           end
-          body
+          {
+            "msg"       => JSON::Any.new(msg),
+            "base_info" => base_info,
+          }
+        end
+
+        # 请求公共字段 `base_info`（§1.3）：channel_version + bot_agent。
+        private def base_info : JSON::Any
+          JSON::Any.new({
+            "channel_version" => JSON::Any.new(CHANNEL_VERSION),
+            "bot_agent"       => JSON::Any.new(BOT_AGENT),
+          })
         end
 
         # 保守 4000 字符分片（尽量在换行边界切，保留换行）。
@@ -277,28 +318,41 @@ module Sebas
             break
           end
           @wx_store.weixin_outbox_pending.each do |row|
-            ctx_token = row.ctx_event_id ? @vault.get(
-              "weixin", @account.id, "ctx:#{row.ctx_event_id}") : nil
-            result = @transport.post_json(
-              base_url + SENDMESSAGE_PATH,
-              sendmessage_body(row.client_id, @account.bot_id, bot_token,
-                "", row.content, ctx_token),
-              bot_token, LONG_POLL_TIMEOUT_S)
-            parsed = safe_json(result.body) if result.status >= 200 && result.status < 300
-            if parsed && parsed["ret"]?.try(&.as_i?) == 0
-              @wx_store.weixin_outbox_settle(row.id, "sent")
-            else
-              @wx_store.weixin_outbox_settle(row.id, "unknown")
-            end
+            retry_pending_outbox(row, bot_token)
           rescue ex
             Log.warn { "weixin outbox 补投失败（保留 pending）：#{ex.message}" }
           end
         end
 
+        # 补投单条 pending outbox（复杂度拆出，避免 drain_pending 超阈值）。
+        private def retry_pending_outbox(row : ::Sebas::Platform::Store::WeixinStore::WeixinOutboxRow,
+                                         bot_token : String) : Nil
+          ctx = row.ctx_event_id.try { |eid| @wx_store.weixin_context_find(eid, ::Time.utc) }
+          if ctx.nil?
+            Log.warn { "weixin outbox 补投缺上下文，落 failed：#{row.id}" }
+            @wx_store.weixin_outbox_settle(row.id, "failed")
+            return
+          end
+          ctx_token = @vault.get("weixin", @account.id, "ctx:#{row.ctx_event_id}")
+          result = @transport.post_json(
+            base_url + SENDMESSAGE_PATH,
+            sendmessage_body(row.client_id, ctx.peer, row.content, ctx_token),
+            bot_token, API_TIMEOUT_S)
+          parsed = safe_json(result.body) if result.status >= 200 && result.status < 300
+          ret = parsed.try { |payload| payload["ret"]?.try(&.as_i?) }
+          if result.status >= 200 && result.status < 300 && parsed && (ret.nil? || ret == 0)
+            @wx_store.weixin_outbox_settle(row.id, "sent")
+          elsif parsed && ret
+            @wx_store.weixin_outbox_settle(row.id, "failed")
+          else
+            @wx_store.weixin_outbox_settle(row.id, "unknown")
+          end
+        end
+
         private def notify(path : String) : Bool
           result = @transport.post_json(
-            base_url + path, {"bot_id" => JSON::Any.new(@account.bot_id)},
-            bot_token, LONG_POLL_TIMEOUT_S)
+            base_url + path, {"base_info" => base_info},
+            bot_token, API_TIMEOUT_S)
           ok = result.status >= 200 && result.status < 300
           Log.warn { "weixin #{path} 失败：HTTP #{result.status}" } unless ok
           ok
@@ -324,7 +378,7 @@ module Sebas
         private def poll_once : Nil
           result = @transport.post_json(
             base_url + GETUPDATES_PATH,
-            {"get_updates_buf" => JSON::Any.new(@buf)},
+            {"get_updates_buf" => JSON::Any.new(@buf), "base_info" => base_info},
             bot_token, LONG_POLL_TIMEOUT_S)
           unless result.status >= 200 && result.status < 300
             @health = "offline"
@@ -333,14 +387,24 @@ module Sebas
           end
           body = safe_json(result.body)
           return if body.nil?
-          if body["ret"]?.try(&.as_i?) == -14
+          ret = body["ret"]?.try(&.as_i?)
+          if ret == -14
             @ret14_until = @clock.call + RET_14_COOLDOWN_S
             @health = "degraded"
             Log.warn { "weixin ret=-14：暂停入站/出站 #{RET_14_COOLDOWN_S}s" }
             return
           end
-          @buf = body["get_updates_buf"]?.try(&.as_s?).to_s
-          entries = normalize(body["messages"]?)
+          if ret && ret != 0
+            @health = "offline"
+            errmsg = body["errmsg"]?.try(&.as_s?) || body["err_msg"]?.try(&.as_s?)
+            Log.warn { "weixin getupdates ret=#{ret} #{errmsg}" }
+            return
+          end
+          new_buf = body["get_updates_buf"]?.try(&.as_s?)
+          @buf = new_buf if new_buf && !new_buf.empty?
+          msgs = body["msgs"]?.try(&.as_a?) || [] of JSON::Any
+          Log.debug { getupdates_debug(msgs) }
+          entries = normalize(body["msgs"]?)
           accepted = @wx_store.weixin_save_incoming(@account.id, @buf, entries)
           accepted.each do |event_id|
             publish_and_confirm(event_id)
@@ -349,6 +413,18 @@ module Sebas
         rescue ex
           @health = "offline"
           Log.warn { "weixin poll 异常：#{ex.message}" }
+        end
+
+        # debug 预览：保留 from 与文本（每条至多 120 字符），不输出 context_token。
+        private def getupdates_debug(msgs : Array(JSON::Any)) : String
+          preview = msgs.map do |message|
+            text = message["item_list"]?.try(&.as_a?).try do |items|
+              items.compact_map { |entry| entry["text_item"]?.try(&.["text"]?.try(&.as_s?)) }.first?
+            end || ""
+            "#{message["from_user_id"]?.try(&.as_s?) || "?"}[id=#{message["message_id"]?.try(&.as_s?) || message["message_id"]?.try(&.as_i64?)}]: #{::Sebas.debug_text(text, 120)}"
+          end.join(" | ")
+          suffix = preview.empty? ? "" : " | #{preview}"
+          "weixin getupdates (account=#{@account.id}): msgs=#{msgs.size} buf=#{@buf.bytesize}B#{suffix}"
         end
 
         private def publish_and_confirm(event_id : String) : Nil
@@ -373,7 +449,7 @@ module Sebas
 
         # nil = 跳过（Bot 自发/未完成/群聊 unsupported/无稳定身份隔离区）。
         private def normalize_one(msg : JSON::Any) : String?
-          return unless msg["message_type"]?.try(&.as_i?) == 1
+          return if msg["message_type"]?.try(&.as_i?) == 2
           if msg["group_id"]?.try(&.as_s?).presence
             Log.info { "weixin 入站群聊消息记 unsupported（不冒充群聊）" }
             return
@@ -381,9 +457,10 @@ module Sebas
           list_items = msg["item_list"]?
           items = list_items && list_items.as_a? ? list_items.as_a : [] of JSON::Any
           complete = items.any? do |entry|
-            entry["text_item"]?.try(&.["content"]?.try(&.as_s?).presence)
+            entry["type"]?.try(&.as_i?) == 1 &&
+              entry["text_item"]?.try(&.["text"]?.try(&.as_s?).presence)
           end
-          return unless complete # 未完成 item
+          return unless complete # 未完成/非文本 item
           content = normalized_content(msg)
           peer = msg["from_user_id"]?.try(&.as_s?).to_s
           message_id = u64_text(msg["message_id"]?) || u64_text(msg["msg_id"]?) ||
@@ -405,17 +482,23 @@ module Sebas
           list = msg["item_list"]?
           items = list && list.as_a? ? list.as_a : [] of JSON::Any
           items.each do |entry|
-            text = entry["text_item"]?.try(&.["content"]?.try(&.as_s?).presence)
+            next unless entry["type"]?.try(&.as_i?) == 1
+            text = entry["text_item"]?.try(&.["text"]?.try(&.as_s?).presence)
             return text if text
           end
           ""
         end
 
-        # uint64 字符串保真：只接受字符串十进制数字（数字字面量可能已被上游
-        # 浮点截断——拒绝并回落派生哈希）。
+        # uint64 保真：字符串形式原样保留；JSON 整数在 Int64 范围内由 Crystal
+        # 精确解析，可安全使用；浮点或超出 Int64 数字可能已被上游截断——
+        # 拒绝并回落派生哈希。
         private def u64_text(node : JSON::Any?) : String?
-          s = node.try(&.as_s?).to_s
-          s.matches?(/\A\d+\z/) ? s : nil
+          return unless node
+          if value = node.as_i64?
+            return value.to_s if value >= 0
+          end
+          s = node.as_s?
+          s && s.matches?(/\A\d+\z/) ? s : nil
         end
 
         # 派生哈希（§5.2）：account/peer/create_time_ms/seq/item ID/规范化原文；

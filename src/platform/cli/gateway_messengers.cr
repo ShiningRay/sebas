@@ -23,6 +23,7 @@ require "../keys/credential_ref"
 
 require "../../channels/lark/ws_longconn"
 require "../../channels/slack/adapter"
+require "../../channels/weixin/runtime"
 
 module Sebas
   module Platform
@@ -53,6 +54,7 @@ module Sebas
           @config.channels.lark.try(&.accounts.each { |account| register_lark_adapter(account) if account.credentials_complete? })
           @config.channels.slack.try(&.accounts.each { |account| register_slack_adapter(account) if account.credentials_complete? })
           @config.channels.qqbot.try(&.accounts.each { |account| register_qqbot_adapter(account) if account.credentials_complete? })
+          @config.channels.weixin.try(&.accounts.each { |account| register_weixin_adapter(account) if account.credentials_complete? })
           spawn_telegram_manager_listener
         end
 
@@ -98,6 +100,7 @@ module Sebas
         private def reapply_messenger_accounts(new_config : Config::Config) : Nil
           reapply_wecom_accounts(new_config)
           reapply_qqbot_accounts(new_config)
+          reapply_weixin_accounts(new_config)
           reapply_telegram_manager(new_config)
           reapply_lark_accounts(new_config)
           reapply_slack_accounts(new_config)
@@ -221,9 +224,50 @@ module Sebas
             old_account.credentials == new_account.credentials
         end
 
+        # 微信 iLink（M10.2-WP4 #878）：增删/停用/字段或引用变更都重建适配器；
+        # bot_token 实体由运行时启动时按 ("weixin", account.id, "bot_token") 从
+        # vault 读取（Loader 已强制 credential_refs.bot_token）。凭据是 vault
+        # 实体而非适配器快照：仅 vault 轮换无需重建，下一次轮询即取新值。
+        private def reapply_weixin_accounts(new_config : Config::Config) : Nil
+          old_accounts = @config.channels.weixin.try(&.accounts) || [] of Config::WeixinAccount
+          new_accounts = new_config.channels.weixin.try(&.accounts) || [] of Config::WeixinAccount
+          new_ids = new_accounts.map(&.id)
+          old_accounts.each do |old|
+            detach_channel_account("weixin", old.id) unless new_ids.includes?(old.id)
+          end
+          new_accounts.each do |account|
+            existing = old_accounts.find(&.id.==(account.id))
+            if !account.enabled? || !account.credentials_complete?
+              detach_channel_account("weixin", account.id) if existing
+              next
+            end
+            next if existing && weixin_same?(existing, account)
+            detach_channel_account("weixin", account.id) if existing
+            register_weixin_adapter(account, start: true)
+          end
+        end
+
+        private def weixin_same?(old_account : Config::WeixinAccount, new_account : Config::WeixinAccount) : Bool
+          old_account.bot_type == new_account.bot_type &&
+            old_account.bot_id == new_account.bot_id &&
+            old_account.api_base_url == new_account.api_base_url &&
+            old_account.credential_refs == new_account.credential_refs &&
+            old_account.enabled? == new_account.enabled?
+        end
+
         # QQ Gateway（M10.2-WP5 #879）：手工凭据 WebSocket 适配器装配。
         private def register_qqbot_adapter(account : Config::QqbotAccount, start : Bool = false) : Nil
           attach_channel_adapter(Channels::Qqbot::GatewayAdapter.new(account, @bus, @store, @vault), start)
+        end
+
+        # 微信 iLink（M10.2-WP4 #878）：装配失败按账号隔离并记 error，不阻断其它
+        # 账号；微信只有 iLink 一途、无形态分派，不伪造 unsupported 形态标记。
+        private def register_weixin_adapter(account : Config::WeixinAccount, start : Bool = false) : Nil
+          adapter = Channels::Weixin::RuntimeAdapter.new(account, @bus, @store, @vault)
+          attach_channel_adapter(adapter, start)
+        rescue ex : ::Exception
+          Log.error(exception: ex) { "weixin channel account NOT bound: weixin/#{account.id}（装配失败）" }
+          detach_channel_account("weixin", account.id)
         end
 
         private def register_wecom_adapter(account : Config::WecomAccount, start : Bool = false) : Nil

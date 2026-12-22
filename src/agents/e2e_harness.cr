@@ -216,7 +216,11 @@ module Sebas
           store.append_transcript(job.session_key, "assistant", text)
           finished_ms = @monotonic_ms.call
 
-          failed_ids = text.starts_with?("(provider error") ? event_ids : [] of String
+          failed_ids = if text.starts_with?("(provider error") || Providers::ErrorText.model_unavailable_reply?(text)
+                         event_ids
+                       else
+                         [] of String
+                       end
           tracker.inc_provider_error_turns unless failed_ids.empty?
 
           row = store.session_batch(batch_id)

@@ -132,6 +132,26 @@ module Sebas
         end
       end
 
+      it "HTTP 404 模型不存在：流式失败事件携带受控摘要（不回显响应正文）" do
+        server = HTTP::Server.new do |context|
+          context.response.status_code = 404
+          context.response.print %({"error":{"code":null,"message":"magpie knows no model \\"deepseek-chat\\"; did you mean auto/deepseek-v4.1-flash?","type":"invalid_request_error"}})
+        end
+        address = server.bind_tcp("127.0.0.1", 0)
+        spawn { server.listen }
+        begin
+          events = collect_stream(sse_provider(address, "openai", "/openai", "deepseek-chat"), messages)
+          failed = events.last.as(Providers::StreamFailed)
+          failed.code.should eq("provider_http_error")
+          failed.retryable?.should be_false
+          failed.message.to_s.should contain(%(model unavailable: "deepseek-chat" (HTTP 404)))
+          failed.message.to_s.should contain("auto/deepseek-v4.1-flash")
+          failed.message.to_s.should_not contain("magpie knows no model")
+        ensure
+          server.close
+        end
+      end
+
       it "非 JSON 载荷判为解析失败而不是崩溃" do
         chunks = ["data: not-json\n\n", "data: [DONE]\n\n"]
         address, server = start_sse_server({"/openai/chat/completions" => chunks})
