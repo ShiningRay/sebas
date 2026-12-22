@@ -42,7 +42,7 @@
 | [compaction-token-trigger.md](proposals/compaction-token-trigger.md) | — | compaction 触发补全：接近上下文上限的动态压缩——活跃会话在 turn 边界按 token 阈值封口、触发消息进新段、启发式兜底并以首轮 usage 校准、`compaction.token` 配置链（#951 accepted，M11.6） |
 | [transcript-full-text-search.md](proposals/transcript-full-text-search.md) | — | transcript 全文检索：会话消息自动入 FTS5 与存量回填——CJK 单字预切分、游标驱动索引器、模型侧 `session.search` 限本会话、管理面 `sessions.search` 与 `memory.search` 收敛（#950 accepted，M11.5） |
 | [workflow-report-channel.md](proposals/workflow-report-channel.md) | — | workflow 运行回执通道：cron/webhook run 终态可配置回报——workflow 级 `report` 块（`on` 闭集 done / failed / stopped）、`${...}` 模板最小集、有活动恢复记录时暂缓而恢复收口后按原 Run 粒度单报、复用 message.send 通道与幂等键（#948 accepted，M11.4） |
-| [console-fork-command.md](proposals/console-fork-command.md) | — | 控制台 `/fork` 斜杠指令：注册对话层命令直发 fork——全渠道加 elevated 白名单准入、父会话固定当前会话、直发豁免审批、spawn 异步执行与 fork_id 前移（#946 accepted，M10.6） |
+| [console-fork-command.md（M10.6 实现中→已落地，见条目状态）](proposals/console-fork-command.md) | — | 控制台 `/fork` 斜杠指令：注册对话层命令直发 fork——全渠道加 elevated 白名单准入、父会话固定当前会话、直发豁免审批、spawn 异步执行与 fork_id 前移（#946 accepted，M10.6） |
 | [env-file-loading.md](proposals/env-file-loading.md) | 128 | `.env` 环境变量来源：`<home>/.env` 定位、真实 ENV 优先、overlay 回滚、与 `config.yaml` 同管线热更新与未展开占位符 fail-closed（#223 accepted，M7） |
 | [e2e-harness.md](proposals/e2e-harness.md) | 165 | e2e 执行面：顶层目录、独立入口与配置契约、CI spec 零外部依赖护栏与机读报告，#522 的 L4 落地面（#523 accepted，M6.9） |
 | [calendar-test-layering.md](proposals/calendar-test-layering.md) | 133 | 外部日历适配器测试分层：CalDAV 进程内假服务 + 真实传输集成 spec（L3）、Google/Graph fixture 外置与请求形状基线（L2）、L1–L4 证据口径与「什么不算验证」（#522 accepted，M6.8） |

@@ -7,6 +7,9 @@
 ```
 src/platform/
   cli/                     # 命令行入口（setup 初始化 / gateway 起 / 账号管理 / 审批）
+                           # gateway_fork.cr：/fork 斜杠全链（M10.6-WP1/WP2 #987/#988）——
+                           GatewayFork::ForkSlash 参数闭集解析单点（纯函数）、handle_fork_slash_command 判定顺序
+                           （归档→授权→参数→会话态→受理）与 spawn 异步派发；fork_id 取号函数单点——Orchestration::Fork::Executor.fork_id_generate（受理回执与执行器同形状，run 可选注入）
                            # topic_prefix.cr：turn 前缀组装——最近 N 段摘要列表 + open 段原文，
                            # 无 sealed 段 / 分身退回现状（M4x-TopicSeg-WP3 #541；契约 §5/§7.2）
   config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）

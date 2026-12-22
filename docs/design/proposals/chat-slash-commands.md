@@ -10,7 +10,7 @@
 > [06-session-memory.md](../spec/06-session-memory.md) §6.3.2。
 > 本文职责：定义对话层 `/` 命令的注册表、解析入口、权限与回执口径；不重复定义
 > interrupt/redirect 语义（归 busy-interrupt-redirect）。
-> 修订记录：2026-12-08 初稿；同日补 A6 别名口径（首版不启用 + 归一化规则）与开放问题 3、7；
+> 修订记录：2026-12-08 初稿；同日补 A6 别名口径（首版不启用 + 归一化规则）与开放问题 3、7；；2026-12-22 M10.6-WP1 #1102：`/fork` 注册进 SPECS（elevated、SingleLine、全渠道），参数闭集解析单点 `GatewayFork::ForkSlash`（usage/未知 flag/非法值回执口径与本提案 A1–A6 文法一致）
 > 2026-12-10 Maintainer 裁决 accepted-design 并排期 M8.6，§9 七项裁决结论回写、§11 补工作包；
 > 2026-12-20 修订：`/fork` 由 [console-fork-command.md](console-fork-command.md)（#946，M10.6）承载为注册命令——
 > 直发豁免审批、父会话固定、异步执行；下文非目标与「明确不做」两处同步，`/join` 仍不做（裁决 Q3=C、Q6=A）。
