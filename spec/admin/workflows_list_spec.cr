@@ -147,11 +147,16 @@ module Sebas
       reasons.should eq(["disabled", "duplicate_id", "invalid", "parse_error", "unreadable"])
     end
 
-    it "registered_ids 只过滤 workflows[]，directory.loaded 始终是扫描真值" do
+    it "registered_ids 收敛 directory.loaded（M10.4-WP4 #907 §4.5）：空注册 → loaded 空、pending 全量" do
       result = ::Sebas::Admin::Service::Workflows.list(fixture.root, agent_ids, [] of String)
       payload = result.payload.as(Hash(String, JSON::Any))
       payload["workflows"].as_a.should be_empty
-      payload["directory"]["loaded"].as_a.map(&.as_s).sort!.should eq(["dup-flow", "ok-flow"])
+      directory = payload["directory"]
+      directory["loaded"].as_a.should be_empty
+      pending = directory["pending"].as_a
+      pending.map(&.["id"].as_s).sort!.should eq(["dup-flow", "ok-flow"])
+      pending.first["file"].as_s.should_not be_empty
+      pending.first["revision"].as_s.should_not be_empty
     end
 
     it "workflows.get 返回源文全文与内容 sha256 revision（编辑回填读命令）" do
@@ -218,5 +223,120 @@ module Sebas
       empty_payload["workflows"].as_a.should be_empty
       empty_payload["directory"]["loaded"].as_a.should be_empty
     end
+  end
+end
+
+# M10.4-WP4 #907：directory 四段语义（契约 workflow-write-consistency.md §4.5）。
+describe "workflows.list 四段语义（M10.4-WP4 #907）" do
+  it "手写文件落盘后 pending 含它、loaded 不含；注册后转入 loaded" do
+    root = Path[Dir.tempdir, "sebas-wp4-pending", Random::Secure.hex(6)]
+    dir = root / "workflows"
+    FileUtils.mkdir_p(dir)
+    File.write(dir / "engine-flow.yaml", <<-ENGINE
+      id: engine-flow
+      trigger:
+        type: cron
+        schedule: "*/5 * * * *"
+      actions:
+        - id: a
+          tool: memory.save
+      ENGINE
+    )
+    before = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ["engine-flow"])
+    before_payload = before.payload.as(Hash(String, JSON::Any))
+    before_payload["directory"]["loaded"].as_a.map(&.as_s).should eq(["engine-flow"])
+    before_payload["directory"]["pending"].as_a.should be_empty
+    hand_raw = <<-HAND
+      id: hand-flow
+      trigger:
+        type: cron
+        schedule: "*/5 * * * *"
+      actions:
+        - id: a
+          tool: memory.save
+      HAND
+    File.write(dir / "zz-hand.yaml", hand_raw)
+    after = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ["engine-flow"])
+    after_payload = after.payload.as(Hash(String, JSON::Any))
+    after_payload["directory"]["loaded"].as_a.map(&.as_s).should eq(["engine-flow"])
+    pending = after_payload["directory"]["pending"].as_a
+    pending.map(&.["id"].as_s).should eq(["hand-flow"])
+    pending.first["file"].as_s.should eq("zz-hand.yaml")
+    pending.first["revision"].as_s.should eq(Digest::SHA256.hexdigest(hand_raw))
+    settled = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ["engine-flow", "hand-flow"])
+    settled_payload = settled.payload.as(Hash(String, JSON::Any))
+    settled_payload["directory"]["loaded"].as_a.map(&.as_s).sort!.should eq(["engine-flow", "hand-flow"])
+    settled_payload["directory"]["pending"].as_a.should be_empty
+    FileUtils.rm_rf(root)
+  end
+
+  it "手写把已注册工作流的文件改坏后 retained 含它（file/id/reason）" do
+    root = Path[Dir.tempdir, "sebas-wp4-retained", Random::Secure.hex(6)]
+    dir = root / "workflows"
+    FileUtils.mkdir_p(dir)
+    good = <<-GOOD
+      id: broke-flow
+      trigger:
+        type: cron
+        schedule: "*/5 * * * *"
+      actions:
+        - id: a
+          tool: memory.save
+      GOOD
+    File.write(dir / "broken.yaml", good)
+    intact = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ["broke-flow"])
+    intact.payload.as(Hash(String, JSON::Any))["directory"]["retained"].as_a.should be_empty
+    # 手写改坏（enabled: false，id 可识别）：引擎仍注册，条目 Disabled 不再 Loaded
+    # → retained。解析坏到 id 丢失的文件只能进 skipped（无 id 可关联）。
+    File.write(dir / "broken.yaml", good.sub("trigger:", "enabled: false\ntrigger:"))
+    damaged = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ["broke-flow"])
+    retained = damaged.payload.as(Hash(String, JSON::Any))["directory"]["retained"].as_a
+    retained.map(&.["id"].as_s).should eq(["broke-flow"])
+    retained.first["file"].as_s.should eq("broken.yaml")
+    retained.first["reason"].as_s.should eq("disabled")
+    # 文件被删（注册残留）也进 retained，reason 照实
+    File.delete(dir / "broken.yaml")
+    gone = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ["broke-flow"])
+    gone_retained = gone.payload.as(Hash(String, JSON::Any))["directory"]["retained"].as_a
+    gone_retained.map(&.["id"].as_s).should eq(["broke-flow"])
+    gone_retained.first["file"].as_s.should be_empty
+    gone_retained.first["reason"].as_s.should eq("file not present in directory")
+    FileUtils.rm_rf(root)
+  end
+
+  it "registered_ids 未注入时自洽：loaded=全部 Loaded，pending/retained 空" do
+    root = Path[Dir.tempdir, "sebas-wp4-selfset", Random::Secure.hex(6)]
+    dir = root / "workflows"
+    FileUtils.mkdir_p(dir)
+    File.write(dir / "ok.yaml", <<-OKF
+      id: self-flow
+      trigger:
+        type: cron
+        schedule: "*/5 * * * *"
+      actions:
+        - id: a
+          tool: memory.save
+      OKF
+    )
+    File.write(dir / "bad.yaml", "id: [oops")
+    File.write(dir / "dis.yaml", <<-DISF
+      id: dis-flow
+      enabled: false
+      trigger:
+        type: cron
+        schedule: "*/5 * * * *"
+      actions:
+        - id: a
+          tool: memory.save
+      DISF
+    )
+    result = ::Sebas::Admin::Service::Workflows.list(root, ["main"])
+    payload = result.payload.as(Hash(String, JSON::Any))
+    payload["directory"]["loaded"].as_a.map(&.as_s).should eq(["self-flow"])
+    payload["directory"]["pending"].as_a.should be_empty
+    payload["directory"]["retained"].as_a.should be_empty
+    skipped = payload["directory"]["skipped"].as_a.compact_map { |item| item["reason"]?.try(&.as_s) }.sort!
+    skipped.should eq(["disabled", "parse_error"])
+    FileUtils.rm_rf(root)
   end
 end
