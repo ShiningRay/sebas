@@ -57,9 +57,10 @@ crystal tool format --check
 crystal build bin/ameba lib/ameba/bin/ameba.cr && ./bin/ameba   # 0 issues
 ```
 
-CI additionally builds the binary in release mode on Windows, Linux and macOS.
+CI additionally builds the binary in release mode on Windows and Linux (macOS is
+temporarily paused as of 2026-12-22).
 
-*中文要点：提交前本地跑 spec、format --check、ameba 三道门禁（与 CI 一致）；CI 另做三平台 release 构建。*
+*中文要点：提交前本地跑 spec、format --check、ameba 三道门禁（与 CI 一致）；CI 另做两平台 release 构建（macOS 腿暂停期间）。*
 
 ## Coding conventions
 
