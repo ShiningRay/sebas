@@ -227,8 +227,8 @@ Filter: [all] [active] [waiting] [dormant] [at_risk] [overdue]
 
 规则：
 
-- **模板列表来源**：`templates.list` IPC（M4.4-WP4 已交付，读匿名，返回 `{"templates": [...]}`）：内容为 `AgentRegistry.disk_ids`，即 agents 根目录下含 `SOUL.md` 的全部目录
-- **显示范围**：现有 API 不区分模板与普通 agent 目录，向导直接显示其全量，Step 1 标题注明「含已有 Agent（克隆其目录）」——`clone_from_template` 本就接受任意 agent 目录，语义自洽。若后续要只显示模板目录，需后端加模板目录约定（`templates/` 前缀或 `TEMPLATE` 元数据）并给 `templates.list` 增过滤参数；本期不做
+- **模板列表来源**：`templates.list` IPC（M4.4-WP4 已交付，读匿名；M10.5-WP2 #917 起改为模板库根 `<data_dir>/templates/` 发现单点）：回执 `{"templates": [id...], "entries": [{id, template_version, description, deprecated}...]}`——`templates` 兼容保留 id 数组（sebas-web `templatesList` 消费 `{templates: string[]}` 不破坏），`entries` 为治理字段视图；agents_root 实例不再混列（E1），克隆基底双源解析（模板库优先回退 agents_root，回执 `source: library / directory`）
+- **显示范围**：向导 Step 1 显示模板库条目，文案「以现有 Agent 为原型克隆」保留（双源回退）；原「不区分模板与普通 agent 目录」的口径随 #917 废止
 - **Agent ID 校验**：小写字母 + 数字 + 连字符，长度 1–64；冲突时提示改名（#434 落地：`agent_wizard.cr` 先比 `agents.list`，服务端再判一次）
 - **创建动作**：调 `agents.create` IPC（#429 已交付）；可选字段 Tab 展开，空值不传（#434）
 - **创建完成**：自动选中新 Agent，主区切到 Agent Tab（#434 e2e：`spec/admin/tui/wizard_flow_spec.cr`）
@@ -238,7 +238,7 @@ Filter: [all] [active] [waiting] [dormant] [at_risk] [overdue]
 ### 4.1 复用既有 IPC
 
 - `agents.list`（#148 已交付，返回 id/category/tags）
-- `templates.list`（M4.4-WP4 已交付，读匿名，返回 `disk_ids`）
+- `templates.list`（M4.4-WP4 已交付；M10.5-WP2 #917 起返回模板库根治理字段视图）
 - `sessions.read {session_key}`（M1 已交付；`after_cursor` 归档回放属 #403 §4.3 提案，**未实现**）
 - `today.view` / `today.dayend`（#74 已交付）
 - `commitments.list` / `commitments.get`（#74 已交付）

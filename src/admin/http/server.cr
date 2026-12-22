@@ -10,6 +10,7 @@ require "json"
 require "../../log"
 require "../../platform/bus/bus"
 require "../../channels/registry"
+require "../../agents/template_library"
 require "../../orchestration/runs_view"
 require "../../orchestration/recoveries_view"
 
@@ -33,6 +34,7 @@ module Sebas
         property mcp_path : String = "/mcp"
         property mcp_handler : ::HTTP::Handler?
         setter templates : ::Sebas::Agents::AgentRegistry?
+        setter template_library : ::Sebas::Agents::TemplateLibrary?
         setter steer_center : ::Sebas::Sessions::Scheduling::SteerCenter?
         setter hook_handler : (String, String, String? -> Tuple(Int32, String))?
         setter scheduling_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
@@ -313,7 +315,7 @@ module Sebas
             serve_sessions_steer(ctx)
           when {"GET", "/api/v1/templates.list"}
             ctx.response.content_type = "application/json"
-            ctx.response.print({templates: @templates.try(&.disk_ids) || [] of String}.to_json)
+            ctx.response.print({templates: library_ids, entries: list_template_entries}.to_json)
           when {"POST", "/api/v1/templates.clone"}
             serve_template_clone(ctx)
           else
@@ -440,6 +442,27 @@ module Sebas
           ctx.response.print({collected: collected}.to_json)
         end
 
+        # templates.list 治理字段回执（M10.5-WP2 #917）：模板库根 entries；
+        # 库未装配时退化空表（契约「根不存在视为空库」）。
+        private def library_ids : Array(JSON::Any)
+          library = @template_library
+          return [] of JSON::Any unless library
+          library.ids.map { |id| JSON::Any.new(id) }
+        end
+
+        private def list_template_entries : Array(JSON::Any)
+          library = @template_library
+          return [] of JSON::Any unless library
+          library.entries.map do |entry|
+            JSON::Any.new({
+              "id"               => JSON::Any.new(entry.id),
+              "template_version" => JSON::Any.new(entry.template_version),
+              "description"      => JSON::Any.new(entry.description),
+              "deprecated"       => JSON::Any.new(entry.deprecated),
+            } of String => JSON::Any)
+          end
+        end
+
         private def serve_template_clone(ctx : ::HTTP::Server::Context) : Nil
           templates = @templates
           unless templates
@@ -470,9 +493,9 @@ module Sebas
             return
           end
           begin
-            clone = templates.clone_from_template(template_id, new_id, patch)
+            clone = templates.clone_from_template(template_id, new_id, patch, @template_library)
             ctx.response.content_type = "application/json"
-            ctx.response.print({id: clone.id, persona: clone.persona[0, 200]}.to_json)
+            ctx.response.print({id: clone.instance.id, source: clone.source, persona: clone.instance.persona[0, 200]}.to_json)
           rescue ex : ::Sebas::Agents::RegistryError
             ctx.response.status_code = 409
             ctx.response.content_type = "application/json"

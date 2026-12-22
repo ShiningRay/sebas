@@ -29,7 +29,7 @@ module Sebas
           registry = @agent_registry
           return if registry.nil?
           return if @config_path.empty?
-          @ipc.agent_admin = Agents::AgentAdmin.new(registry, @store, @config_path, &->trigger_reload)
+          @ipc.agent_admin = Agents::AgentAdmin.new(registry, @store, @config_path, @template_library, &->trigger_reload)
         end
 
         Log = Sebas::Log.for("gateway.tui")
