@@ -145,4 +145,5 @@ gateway:
 - **渠道配置**：`channels.<type>.accounts[]` 为**数组结构**，每项一个账号一套凭据（autobot B1 的改造方向：`accounts: Array[AccountConfig]`；OpenClaw 的具名账号条目同构）。
 - **敏感值**：配置加载沿用 autobot 的 `${VAR}` 展开 + chmod 0o600（autobot A 级件：`config/loader.cr` 机制），但敏感值改为 keyring 引用（`*_ref: keyring:<namespace>/<key>`，§10.2）。
 - **provider 配置**（#214）：厂商级密钥 / base_url / protocol 独立于 agent，`agents.<name>.provider` 引用 `providers.<name>`，model 为裸模型名。
+- **缺省 Agent**（2026-12-22）：`agents` 缺失或为空对象时，加载期自动生成内存态 `main`——provider 取已声明 providers 的 `deepseek`（没有则名字序第一），模型取厂商默认模型（`Providers::Spec.default_model`，否则 `extra_models` 首项）；无 providers 时用 legacy `deepseek/deepseek-chat`。显式声明任一 agent 不做补全，生成结果不写回 YAML。
 - **旧配置迁移**：旧形状（`agents.<name>.api_key` + `<provider>/<model>` 前缀推断、`provider_ref` 兼容字段）仍可加载并在启动时输出迁移指引，不静默失败。

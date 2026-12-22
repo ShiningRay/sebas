@@ -12,10 +12,11 @@ private def setup_cli_dir : Path
   end
 end
 
-private def setup_cli_run(args : Array(String), stdin_text : String = "") : {Int32, String}
+private def setup_cli_run(args : Array(String), stdin_text : String = "",
+                          gateway_continues : Bool = false) : {Int32, String}
   output = IO::Memory.new
   status = Sebas::Platform::CLI::SetupCommand.run_setup(args,
-    stdin: IO::Memory.new(stdin_text), stdout: output, keyring: nil)
+    stdin: IO::Memory.new(stdin_text), stdout: output, keyring: nil, gateway_continues: gateway_continues)
   {status, output.to_s}
 end
 
@@ -87,6 +88,23 @@ describe Sebas::Platform::CLI::SetupCommand do
     status.should eq(1)
     text.should contain("不合法")
     File.exists?(::Path[dir, "config.yaml"]).should be_false
+  end
+
+  it "gateway_continues: true 时不再让用户重跑 gateway，仍提示进入 TUI" do
+    dir = setup_cli_dir
+    config_path = ::Path[dir, "config.yaml"]
+    data_dir = ::Path[dir, "data"]
+    setup_cli_seed_vault(config_path, data_dir)
+    status, text = setup_cli_run([
+      "--config", config_path.to_s,
+      "--data-dir", data_dir.to_s,
+      "--non-interactive",
+      "--input", setup_cli_answers(dir).to_s,
+    ], gateway_continues: true)
+    status.should eq(0)
+    text.should contain("完成：")
+    text.should contain("另开一个终端进入 TUI：sebas tui")
+    text.should_not contain("启动常驻 gateway：sebas gateway --config")
   end
 
   it "未知参数直接失败" do

@@ -7,6 +7,8 @@
 ```
 src/platform/
   cli/                     # 命令行入口（setup 初始化 / gateway 起 / 账号管理 / 审批）
+                           # first_run_setup.cr：gateway / tui 解析出的配置不存在时直接进入
+                           # setup 向导（无 TTY 仍拒绝）；gateway 提交成功后继续启动，tui 退出
                            # gateway_fork.cr：/fork 斜杠全链（M10.6-WP1/WP2 #987/#988）——
                            GatewayFork::ForkSlash 参数闭集解析单点（纯函数）、handle_fork_slash_command 判定顺序
                            （归档→授权→参数→会话态→受理）与 spawn 异步派发；fork_id 取号函数单点——Orchestration::Fork::Executor.fork_id_generate（受理回执与执行器同形状，run 可选注入）
@@ -50,7 +52,8 @@ src/platform/
                            # 事务侧多密钥写入并逐条 compare-and-restore。
                            # 提交后的下一步提示在 next_steps.cr
                            # （M4x-Setup-WP3 #559）：只打印用户要自己执行的 gateway/TUI 命令，
-                           # 不启动常驻进程、不监听端口
+                           # 不启动常驻进程、不监听端口；gateway 首次启动接续时不再提示重跑
+                           # gateway 命令，TUI 等其余下一步保留
 src/channels/
   base.cr                  # abstract ChannelAdapter（start/stop/send + account 维度）
   common/                  # markdown 转换器【A8】、token_provider【§5.3】、限流桶

@@ -8,6 +8,7 @@ require "../../admin/tui/app"
 require "../../routing/binding"
 require "./tui_bindings"
 require "./setup_command"
+require "./first_run_setup"
 require "./accounts_command"
 require "./mcp"
 
@@ -23,7 +24,7 @@ module Sebas
       # 静默丢弃——配置拒启、连接失败、健康变化一律无输出。
       DEFAULT_LOG_SOURCES = "sebas,sebas.*"
 
-      def run(args = ARGV) : Int32
+      def run(args = ARGV, stdin : IO = STDIN, stdout : IO = STDOUT) : Int32
         setup_logging
 
         case args.first?
@@ -34,11 +35,11 @@ module Sebas
           puts "sebas #{::Sebas.version_string}"
           0
         when "gateway"
-          run_gateway(args[1..])
+          run_gateway(args[1..], stdin, stdout)
         when "tui"
-          run_tui(args[1..])
+          run_tui(args[1..], stdin, stdout)
         when "setup"
-          SetupCommand.run_setup(args[1..])
+          SetupCommand.run_setup(args[1..], stdin, stdout)
         when "plugin"
           run_plugin(args[1..])
         when "crashwrite"
@@ -83,7 +84,10 @@ module Sebas
 
       # `sebas tui` 的路径上下文 + 配置加载（#223：含 `.env`）。返回 nil
       # 表示已打印可读错误、调用方直接返回退出码 1。
-      private def resolve_tui_context(explicit_config : String?) : {Config::PathContext, Config::Config}?
+      # `setup` 非 nil 时（仅 tui）配置缺席先进入首次 setup；第三个返回值表示
+      # setup 已完成，调用方应直接结束而不是继续要求 discovery。
+      private def resolve_tui_context(explicit_config : String?,
+                                      setup : {IO, IO, Bool}? = nil) : {Config::PathContext, Config::Config, Bool}?
         ctx =
           begin
             Config::PathContext.resolve(explicit_config, cwd: Path[Dir.current])
@@ -96,9 +100,16 @@ module Sebas
         # gateway 同口径，否则「gateway 能起、tui 报 unresolved」会误导排障。
         return unless load_env_file(ctx.env_file)
 
+        setup_ran = false
         unless File.exists?(ctx.config_path)
-          Log.error { "config not found: #{ctx.config_path}" }
-          return
+          if setup
+            setup_in, setup_out, gateway_continues = setup
+            return unless FirstRunSetup.enter(ctx, setup_in, setup_out, gateway_continues) == 0
+            setup_ran = true
+          else
+            Log.error { "config not found: #{ctx.config_path}" }
+            return
+          end
         end
 
         config =
@@ -108,7 +119,7 @@ module Sebas
             Log.error { "config rejected: #{ex.message}" }
             return
           end
-        {ctx, config}
+        {ctx, config, setup_ran}
       end
 
       # 对话式 TUI（M6.5-WP7 #270）：按与 gateway 相同的路径上下文解析
@@ -124,9 +135,10 @@ module Sebas
             return 1
           end
 
-        resolved = resolve_tui_context(explicit_config)
+        resolved = resolve_tui_context(explicit_config, {stdin, stdout, false})
         return 1 unless resolved
-        ctx, config = resolved
+        ctx, config, setup_ran = resolved
+        return 0 if setup_ran # setup 已打印下一步（含先启动 gateway）
         data_dir = ctx.with_data_dir(config.gateway.data_dir).data_dir
         discovery_path = data_dir / "ipc" / "discovery.json"
         unless File.exists?(discovery_path)
@@ -153,20 +165,8 @@ module Sebas
             Log.error { ex.message.to_s }
             return 1
           end
-        if only_agent && !config.agents.has_key?(only_agent)
-          Log.error do
-            "unknown agent: #{only_agent}; configured agents: #{config.agents.keys.sort!.join(", ")}"
-          end
-          return 1
-        end
-
-        agent =
-          begin
-            only_agent || TuiBindings.resolve(config, peer)
-          rescue ex : TuiBindings::ResolveError
-            Log.error { ex.message.to_s }
-            return 1
-          end
+        agent = resolve_tui_agent(config, peer, only_agent)
+        return 1 unless agent
 
         session_key = ::Sebas::Agents.session_key(agent, TuiBindings::ACCOUNT, TuiBindings::CHANNEL, peer)
         # 多 agent 预登记：全部配置 agent 各登记一条 TUI 会话（--agent 时只登记该条）；
@@ -186,12 +186,28 @@ module Sebas
         end
       end
 
+      # `--agent` 显式限定先校验存在性；否则走 TuiBindings 的零配置默认
+      # （显式 binding > main > 唯一 agent）。nil 表示已记录错误、调用方返回 1。
+      private def resolve_tui_agent(config : Config::Config, peer : String,
+                                    only_agent : String?) : String?
+        if only_agent && !config.agents.has_key?(only_agent)
+          Log.error do
+            "unknown agent: #{only_agent}; configured agents: #{config.agents.keys.sort!.join(", ")}"
+          end
+          return
+        end
+        only_agent || TuiBindings.resolve(config, peer)
+      rescue ex : TuiBindings::ResolveError
+        Log.error { ex.message.to_s }
+        nil
+      end
+
       # 常驻网关（M0-WP8 装配；M5.0-WP3 路径上下文）：先构造路径上下文（home/
       # 配置文件/数据目录，sebas-home.md §2），再 fail-fast 缺配置 → 加载（配置
       # 目录作相对资源校验基准）→ 数据目录补全与告警 → Gateway 装配。
       # #223：`.env` 在配置加载前注入（默认 `<home>/.env`；`--env-file` 覆盖，
       # `--no-env-file` 关闭），热更新时与 config.yaml 同管线。
-      private def run_gateway(args : Array(String)) : Int32
+      private def run_gateway(args : Array(String), stdin : IO = STDIN, stdout : IO = STDOUT) : Int32
         explicit_config, explicit_env_file, no_env_file =
           begin
             {arg_value(args, "--config", "-c"), arg_value(args, "--env-file"), args.includes?("--no-env-file")}
@@ -222,8 +238,11 @@ module Sebas
         env_warnings.each { |warning| Log.warn { warning } }
 
         unless File.exists?(ctx.config_path)
-          Log.error { "config not found: #{ctx.config_path}" }
-          return 1
+          # 首次启动不拿「没配置」当拒启：进入同一套 setup 向导；成功提交后继续
+          # 这次的 gateway 启动（用户本来要的就是启动）。非 TTY 由 setup 自己拒。
+          status = FirstRunSetup.enter(ctx, stdin, stdout, gateway_continues: true)
+          return 1 unless status == 0
+          stdout.puts "配置已就绪，继续启动 gateway。"
         end
         config = Config::Loader.load(ctx.config_path, config_dir: ctx.config_dir)
         ctx = ctx.with_data_dir(config.gateway.data_dir)
@@ -299,7 +318,7 @@ module Sebas
 
         resolved = resolve_tui_context(explicit_config)
         return 1 unless resolved
-        ctx, config = resolved
+        ctx, config, _ = resolved
         data_dir = ctx.with_data_dir(config.gateway.data_dir).data_dir
         AccountsCommand.run(args, data_dir, ctx.config_path, ctx.config_dir)
       end
@@ -323,7 +342,7 @@ module Sebas
           else
             resolved = resolve_tui_context(explicit_config)
             return 1 unless resolved
-            ctx, config = resolved
+            ctx, config, _ = resolved
             ctx.with_data_dir(config.gateway.data_dir).data_dir
           end
         McpCommand.run(args, data_dir)

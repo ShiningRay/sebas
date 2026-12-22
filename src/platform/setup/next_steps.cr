@@ -12,11 +12,16 @@ module Sebas
     module Setup
       module NextSteps
         # `ready` 为 false（有残留项/回滚）时不提示下一步，避免把不完整配置当成可用配置。
-        def self.lines(answers : Answers, config_path : Path, ready : Bool) : Array(String)
+        # `gateway_continues: true` 用于 `sebas gateway` 首次启动：本次命令会接着
+        # 启动 gateway，所以不再提示用户重复执行启动命令；TUI 等其余下一步保留。
+        def self.lines(answers : Answers, config_path : Path, ready : Bool,
+                       gateway_continues : Bool = false) : Array(String)
           lines = [] of String
           return lines unless ready
 
-          lines << "启动常驻 gateway：sebas gateway --config #{config_path}"
+          unless gateway_continues
+            lines << "启动常驻 gateway：sebas gateway --config #{config_path}"
+          end
           if answers.tui?
             lines << "另开一个终端进入 TUI：sebas tui"
           else

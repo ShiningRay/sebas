@@ -27,6 +27,10 @@ sebas setup --non-interactive --input answers.json
 ```
 
 - 默认是逐屏问答；`Esc` 返回上一步，`Ctrl-C` / EOF 取消，未确认不写正式配置。
+- 配置缺失不是拒启：`sebas gateway` / `sebas tui` 解析出的配置文件不存在时，直接进入
+  同一套 setup 向导（2026-12-22 起）。setup 成功提交后 gateway 继续启动；tui 打印下一步
+  并退出。无 TTY 时仍由 setup 明确拒绝，不猜测默认值。`accounts` / `mcp` 等管理命令
+  不自动进入 setup，保持 fail-closed。
 - `--config` 决定正式配置路径；相对 `gateway.data_dir` 与 vault 路径以该文件所在目录为基准，与 gateway 一致。
 - 待 #274 的路径 resolver 落地后，省略 `--config` 时使用同一解析结果 `<home>/config.yaml`；省略 `data_dir` 时使用 `<home>/data`。`setup` 不另写根目录推导规则。
 - 在此之前仍使用显式 `--config` 与相对 `data`；不得把尚未实现的新默认目录当作现有行为。
