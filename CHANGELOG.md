@@ -256,7 +256,7 @@
   `get_bot_qrcode?bot_type=3` + GET `get_qrcode_status?qrcode=...`（验证码同端点加
   `&verify_code=`）、`ret`/`err_msg` 可读错误与 35s 长轮询超时；`FlowResult.account_fields`
   承载授权成功后的非秘密平台元数据，`accounts create --qr` 与 setup 向导原样带入
-  `LandingRequest`；补协议/元数据/落盘回归 spec。
+  `LandingRequest`；补协议/元数据/落盘回归 spec (#1111)。
 
 - **macOS 构建不再依赖手导环境变量**：`pkg-config` 解析不到 `libcrypto` 时 `OPENSSL_VERSION` 会退化为
   `0.0.0`，`lib/openssl_ext` 随之报 `undefined method 'ctrl=' for LibCrypto::BioMethod`。`Makefile` 新增
