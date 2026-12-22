@@ -250,6 +250,16 @@
 
 ### Fixed
 
+- **模型尝试调用会话外工具不再原样透传上游英文提示**：上游聚合端点（如 `free-first`）
+  在模型请求本会话未提供的工具（例如 bash）时会返回普通文本
+  `(The model asked for a tool this session doesn't have.)`；此前它被当作正常终答，
+  turn 记为 `success` 并原样发给用户。现 `Providers::ErrorText` 识别该受控文案并转为
+  中文失败提示（说明操作未执行、默认无 bash/shell、启用 `command.exec` 需配置与审批、
+  可用 `/new` 开新话题），`turn_status` 与 `e2e_harness` 将其计为 provider 失败轮；
+  `tool_protocol_prompt` 同时明确“只存在列出的工具、没有 shell/bash/terminal（除非列出）、
+  能力问题只按清单回答、禁止 native tool calling”。同时 `ErrorText.provider_failure_reply?`
+  统一三处失败终答识别，避免口径漂移。
+
 - **微信 iLink 收发链路接通**：`gateway start` 此前从未装配
   `Channels::Weixin::RuntimeAdapter`，`message.send` 对 weixin/dingtalk 也仍走 `send` 直发
   （恒返回 `context_missing`）；同时 iLink 入站字段（`msgs`/`text_item.text`）、公共头与

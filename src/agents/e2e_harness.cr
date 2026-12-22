@@ -216,7 +216,7 @@ module Sebas
           store.append_transcript(job.session_key, "assistant", text)
           finished_ms = @monotonic_ms.call
 
-          failed_ids = if text.starts_with?("(provider error") || Providers::ErrorText.model_unavailable_reply?(text)
+          failed_ids = if Providers::ErrorText.provider_failure_reply?(text)
                          event_ids
                        else
                          [] of String

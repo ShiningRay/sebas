@@ -3,6 +3,7 @@ require "../log"
 require "../platform/store/store"
 require "../plugins/hook_bus"
 require "../providers/providers"
+require "../providers/resilience"
 require "./request_metrics"
 require "../providers/tool_call_parser"
 require "../tools/registry"
@@ -100,9 +101,8 @@ module Sebas
           # 发起新的模型请求，直接收口（在途工具调用不受影响）
           return finish_stopped(task_id, round) if stop_requested?(session_key, turn)
           completion = llm_request(session_key, turn, provider, messages, round)
-          unless completion.ok?
-            Log.error { "provider error: #{completion.error}" }
-            return provider_error_reply(completion.error, session_key)
+          if failure = completion_failure(completion, session_key, round)
+            return failure
           end
           # llm.response.transform（§12.11 transform）：可替换文本；宿主再次
           # 解析与校验（ToolCallParser/终答即解析路径不变）
@@ -143,7 +143,7 @@ module Sebas
         # 轮数上限：不再解析工具调用，要求模型给终答
         final = llm_request(session_key, turn, provider, messages + [Providers::Message.new("user",
           "tool round limit (#{MAX_TOOL_ROUNDS}) reached; give your final answer now without tool calls.")], MAX_TOOL_ROUNDS)
-        final.ok? ? final.text : provider_error_reply(final.error, session_key)
+        completion_failure(final, session_key, MAX_TOOL_ROUNDS) || final.text
       end
 
       # llm.request 域三 hook（§12.11）：before（gate+transform——system_append
@@ -250,6 +250,19 @@ module Sebas
         session_key.split(":")[1]? || ""
       end
 
+      # provider 失败/上游“请求会话外工具”文本的终答拦截：nil = 可继续按正常文本
+      # 处理（工具循环或终答路径）。上游把该提示当普通 content 返回时不是最终回答，
+      # 转为中文失败提示，避免原文透传且 turn 被记成 success。
+      private def completion_failure(completion : Providers::Completion, session_key : String, round : Int32) : String?
+        unless completion.ok?
+          Log.error { "provider error: #{completion.error}" }
+          return provider_error_reply(completion.error, session_key)
+        end
+        return unless Providers::ErrorText.tool_unavailable_content?(completion.text)
+        Log.warn { "provider content requested an unavailable tool; converted to failure (session=#{session_key} round=#{round})" }
+        Providers::ErrorText.tool_unavailable_reply
+      end
+
       # Provider 失败的用户可见回复：模型不存在等可诊断错误用中文提示；
       # 其它错误保持既有 (provider error: ...) 形态（turn_status / e2e 靠此前缀识别）。
       private def provider_error_reply(error : String?, session_key : String) : String
@@ -286,8 +299,8 @@ module Sebas
       # agent.turn.after 的状态口径（M6.5-WP3 #266 增 stopped）
       private def turn_status(text : String) : String
         return "stopped" if text == STOPPED_TEXT
-        return "error" if Providers::ErrorText.model_unavailable_reply?(text) ||
-                          text.starts_with?("(provider error") || text.starts_with?("(turn denied")
+        return "error" if Providers::ErrorText.provider_failure_reply?(text) ||
+                          text.starts_with?("(turn denied")
         "success"
       end
     end
