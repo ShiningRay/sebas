@@ -258,7 +258,7 @@
   可用 `/new` 开新话题），`turn_status` 与 `e2e_harness` 将其计为 provider 失败轮；
   `tool_protocol_prompt` 同时明确“只存在列出的工具、没有 shell/bash/terminal（除非列出）、
   能力问题只按清单回答、禁止 native tool calling”。同时 `ErrorText.provider_failure_reply?`
-  统一三处失败终答识别，避免口径漂移。
+  统一 runtime 与 e2e 的失败轮识别，避免口径漂移 (#1119)。
 
 - **微信 iLink 收发链路接通**：`gateway start` 此前从未装配
   `Channels::Weixin::RuntimeAdapter`，`message.send` 对 weixin/dingtalk 也仍走 `send` 直发
