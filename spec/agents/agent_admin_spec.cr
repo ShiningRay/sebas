@@ -35,13 +35,13 @@ module Sebas
       def initialize(@reload_mode : Symbol = :accept)
         @root = Path[Dir.tempdir, "sebas-agent-admin-spec", Random::Secure.hex(6)]
         FileUtils.mkdir_p(@root)
-        @store = Platform::Store::Store.new(@root / "sebas.db")
-        @registry = Agents::AgentRegistry.new(@root / "agents")
+        @store = ::Sebas::Platform::Store::Store.new(@root / "sebas.db")
+        @registry = ::Sebas::Agents::AgentRegistry.new(@root / "agents")
         write_template("main", "main soul\n")
         write_template("tpl", "template soul\n")
         @config_path = @root / "config.yaml"
         File.write(@config_path, CONFIG_YAML)
-        @admin = Agents::AgentAdmin.new(@registry, @store, @config_path) { reload_config }
+        @admin = ::Sebas::Agents::AgentAdmin.new(@registry, @store, @config_path) { reload_config }
         load_and_publish
       end
 
@@ -50,13 +50,13 @@ module Sebas
       end
 
       def load_and_publish : Platform::Config::Config
-        config = Platform::Config::Loader.from_content(File.read(@config_path), @config_path.parent)
-        Platform::Config::CURRENT.set(config)
+        config = ::Sebas::Platform::Config::Loader.from_content(File.read(@config_path), @config_path.parent)
+        ::Sebas::Platform::Config::CURRENT.set(config)
         config
       end
 
       def config : Platform::Config::Config
-        Platform::Config::Loader.load(@config_path)
+        ::Sebas::Platform::Config::Loader.load(@config_path)
       end
 
       def raw : String
@@ -90,13 +90,13 @@ module Sebas
     end
 
     def self.with_fixture(reload_mode : Symbol = :accept, &)
-      previous = Platform::Config::CURRENT.get
+      previous = ::Sebas::Platform::Config::CURRENT.get
       fixture = Fixture.new(reload_mode)
       begin
         yield fixture
       ensure
         fixture.close
-        Platform::Config::CURRENT.set(previous)
+        ::Sebas::Platform::Config::CURRENT.set(previous)
       end
     end
   end
@@ -130,7 +130,7 @@ module Sebas
 
         # reload 只发生一次，且热生效进 CURRENT
         fixture.reloads.should eq(1)
-        Platform::Config::CURRENT.get.agents.has_key?("worker").should be_true
+        ::Sebas::Platform::Config::CURRENT.get.agents.has_key?("worker").should be_true
 
         rows = fixture.store.ledger_replay("agent-admin:worker")
         rows.size.should eq(1)
@@ -270,7 +270,7 @@ module Sebas
         Dir.exists?(fixture.agent_root("worker")).should be_false
         Dir.glob(fixture.registry.root / ".staging-*").should be_empty
         fixture.raw.should eq(before)
-        Platform::Config::CURRENT.get.agents.has_key?("worker").should be_false
+        ::Sebas::Platform::Config::CURRENT.get.agents.has_key?("worker").should be_false
         fixture.store.ledger_replay("agent-admin:worker").should be_empty
       end
     end
@@ -310,7 +310,7 @@ module Sebas
         config.agents["tpl"].tags.should eq(["seed"])
         config.agents["main"].model.should eq("test/model")
         fixture.reloads.should eq(1)
-        Platform::Config::CURRENT.get.agents["tpl"].model.should eq("next/model")
+        ::Sebas::Platform::Config::CURRENT.get.agents["tpl"].model.should eq("next/model")
 
         rows = fixture.store.ledger_replay("agent-admin:tpl")
         rows.size.should eq(1)
@@ -391,4 +391,87 @@ module Sebas
       end
     end
   end
+end
+
+# M10.5-WP3 #918：覆盖集首版全集 + 审计载荷（契约 §4.3）。
+describe "agents.create 覆盖集与审计载荷（M10.5-WP3 #918）" do
+  it "E7：provider/memory_window/tools_allow/category 各自生效并落 agents.<id> 对应字段" do
+    dir = Path[Dir.tempdir, "sebas-wp3-spec", Random::Secure.hex(6)]
+    FileUtils.mkdir_p(dir / "agents")
+    FileUtils.mkdir_p(dir / "agents" / "main")
+    File.write(dir / "agents" / "main" / "SOUL.md", "# main")
+    yaml = <<-YAML
+      providers:
+        deepseek:
+          api_key: k-test
+          base_url: https://api.deepseek.com
+          protocol: openai-compatible
+      agents:
+        main:
+          model: "test/model"
+      YAML
+    config_path = dir / "config.yaml"
+    File.write(config_path, yaml)
+    store = ::Sebas::Platform::Store::Store.new(dir / "sebas.db")
+    registry = ::Sebas::Agents::AgentRegistry.new(dir / "agents")
+    admin = ::Sebas::Agents::AgentAdmin.new(registry, store, config_path) do
+      config = ::Sebas::Platform::Config::Loader.from_content(File.read(config_path), config_path.parent)
+      ::Sebas::Platform::Config::CURRENT.set(config)
+      {"accepted" => JSON::Any.new(true)} of String => JSON::Any
+    end
+    preset_current(config_path, dir)
+    begin
+      receipt = admin.create("main", "ovr-wf", display_name: "Ovr",
+        provider: "deepseek", memory_window: 12,
+        tools_allow: ["memory.save"], category: "ops")
+      receipt["agent_id"].as_s.should eq("ovr-wf")
+      cfg = ::Sebas::Platform::Config::Loader.load(config_path)
+      agent = cfg.agents["ovr-wf"].should_not be_nil
+      agent.provider.should eq("deepseek")
+      agent.memory.not_nil!.window.should eq(12)
+      agent.tools.not_nil!.allow.should eq(["memory.save"])
+      agent.category.should eq("ops")
+    ensure
+      store.close
+    end
+    FileUtils.rm_rf(dir)
+  end
+
+  it "审计载荷：library 基底记 template_version 与目录 sha256；directory 回退记 directory" do
+    root = Path[Dir.tempdir, "sebas-wp3-audit", Random::Secure.hex(6)]
+    FileUtils.mkdir_p(root / "agents")
+    FileUtils.mkdir_p(root / "templates" / "card-a")
+    File.write(root / "templates" / "card-a" / "SOUL.md", "# card-a" + "\n" + "body")
+    File.write(root / "templates" / "card-a" / "template.yml", "template_version: v3")
+    yaml = "agents:" + "\n" + "  main:" + "\n" + "    model: test/model"
+    config_path = root / "config.yaml"
+    File.write(config_path, yaml)
+    store = ::Sebas::Platform::Store::Store.new(root / "sebas.db")
+    registry = ::Sebas::Agents::AgentRegistry.new(root / "agents")
+    library = ::Sebas::Agents::TemplateLibrary.new(root / "templates", root / "agents")
+    preset_current(config_path, root)
+    admin = ::Sebas::Agents::AgentAdmin.new(registry, store, config_path, library) do
+      config = ::Sebas::Platform::Config::Loader.from_content(File.read(config_path), config_path.parent)
+      ::Sebas::Platform::Config::CURRENT.set(config)
+      {"accepted" => JSON::Any.new(true)} of String => JSON::Any
+    end
+    begin
+      r1 = admin.create("card-a", "lib-clone")
+      r1["source"].as_s.should eq("library")
+      r1["template_version"].as_s.should eq("v3")
+      r1["template_sha256"].as_s.should eq(library.dir_sha256(root / "templates" / "card-a"))
+      r2 = admin.create("lib-clone", "dir-clone")
+      r2["source"].as_s.should eq("directory")
+      r2["template_version"].as_s.should eq("directory")
+      r2["template_sha256"].as_s.size.should eq(64)
+    ensure
+      store.close
+    end
+    FileUtils.rm_rf(root)
+  end
+end
+
+private def preset_current(config_path : Path, base : Path) : Nil
+  config = ::Sebas::Platform::Config::Loader.from_content(File.read(config_path), base)
+  ::Sebas::Platform::Config::CURRENT.set(config)
 end

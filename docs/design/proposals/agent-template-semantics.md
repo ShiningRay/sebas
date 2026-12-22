@@ -1,6 +1,7 @@
 # Agent 模板与角色卡同层语义：模板库、实例化契约与治理（Proposal）
 
 > 状态：**accepted**（2026-12-19 定稿）；实现进度以期子卡 #915 为准。
+> 落地：WP1 #942（免模板建档）、WP2 #1098（模板库根与治理字段）、WP3 覆盖集与审计载荷（覆盖集八项生效、api_key 拒收、"agent.created" 增 template_version / template_sha256 两基底口径）随 M10.5-WP3 #918 合并；WP4 文档统一、WP5 独立验收进行中。
 > Tracking：[Proposal #162](https://github.com/ShiningRay/sebas/issues/162)。
 > 裁决：[accepted-design 评论](https://github.com/ShiningRay/sebas/issues/162#issuecomment-7862686000)（模型 B 为 Maintainer 指定）｜
 > [研判 1](https://github.com/ShiningRay/sebas/issues/162#issuecomment-7092281723)｜
