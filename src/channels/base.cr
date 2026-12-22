@@ -66,6 +66,14 @@ module Sebas
         SendResult.error("context_missing: 该渠道不支持回复上下文出站")
       end
 
+      # 回复上下文能力声明：声明出站必须携带入站 event_id 上下文
+      # （weixin/dingtalk 覆写 true；缺省 false 保持既有 send 直发路径）。
+      # 工具执行器据此改走 send_with_context；不改变 send_with_context
+      # 缺省 context_missing 语义，避免影响其它渠道。
+      def reply_context_required? : Bool
+        false
+      end
+
       # 健康状态（§5.1 监督体上报；M1-WP2 起 TUI 可查）
       def health : String
         "unknown"

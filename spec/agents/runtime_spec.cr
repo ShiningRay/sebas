@@ -24,6 +24,19 @@ class RuntimeScriptedProvider < ::Sebas::Providers::Provider
   end
 end
 
+# 始终返回指定 Completion 的 Provider：验证 provider 失败的用户可见回复。
+class RuntimeErrorProvider < ::Sebas::Providers::Provider
+  @completion : ::Sebas::Providers::Completion
+
+  def initialize(model : String, @completion : ::Sebas::Providers::Completion)
+    super(model)
+  end
+
+  def complete(messages : Array(::Sebas::Providers::Message)) : ::Sebas::Providers::Completion
+    @completion
+  end
+end
+
 module Sebas
   describe "AgentRuntime（M4.5-WP4）" do
     it "循环顺序固定：模型响应 → 工具调用 → 结果落库 → drain steer 注入 → 下一次模型调用" do
@@ -81,6 +94,40 @@ module Sebas
       reply = runtime.run(turn.session_key, turn, provider, executor,
         [::Sebas::Providers::Message.new("user", "hi")], nil, "e2")
       reply.should eq("plain answer")
+      store.close
+    end
+
+    it "provider 模型不存在：回复可操作的中文提示，不回显原始错误" do
+      dir = Path[Dir.tempdir, "sebas-runtime-spec", Random::Secure.hex(4)]
+      FileUtils.mkdir_p(dir)
+      store = ::Sebas::Platform::Store::Store.new(dir / "sebas.db")
+      provider = RuntimeErrorProvider.new("deepseek-chat", ::Sebas::Providers::Completion.error(
+        %(model unavailable: "deepseek-chat" (HTTP 404); available: auto/deepseek-v4.1-flash), retryable: false))
+      runtime = ::Sebas::Agents::AgentRuntime.new(store, nil, nil)
+      turn = ::Sebas::Agents::TurnContext.new("agent:main:acc:weixin:rt4@example.com", "turn:e4", 1_i64)
+      channels = ::Sebas::Channels::Registry.new
+      executor = ::Sebas::Tools::Executor.new(::Sebas::Tools.default_registry(channels), channels)
+      reply = runtime.run(turn.session_key, turn, provider, executor,
+        [::Sebas::Providers::Message.new("user", "你好")], nil, "e4")
+      reply.should contain("模型不可用：")
+      reply.should contain("agents.main.model")
+      reply.should contain("auto/deepseek-v4.1-flash")
+      reply.should_not contain("(provider error")
+      store.close
+    end
+
+    it "其它 provider 错误保持 (provider error: ...) 形态" do
+      dir = Path[Dir.tempdir, "sebas-runtime-spec", Random::Secure.hex(4)]
+      FileUtils.mkdir_p(dir)
+      store = ::Sebas::Platform::Store::Store.new(dir / "sebas.db")
+      provider = RuntimeErrorProvider.new("m", ::Sebas::Providers::Completion.error("provider HTTP 500", retryable: true))
+      runtime = ::Sebas::Agents::AgentRuntime.new(store, nil, nil)
+      turn = ::Sebas::Agents::TurnContext.new("agent:main:acc:weixin:rt5@example.com", "turn:e5", 1_i64)
+      channels = ::Sebas::Channels::Registry.new
+      executor = ::Sebas::Tools::Executor.new(::Sebas::Tools.default_registry(channels), channels)
+      reply = runtime.run(turn.session_key, turn, provider, executor,
+        [::Sebas::Providers::Message.new("user", "hi")], nil, "e5")
+      reply.should eq("(provider error: provider HTTP 500)")
       store.close
     end
 

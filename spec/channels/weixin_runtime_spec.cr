@@ -31,7 +31,7 @@ class FakeWxGateTransport < WXTR
     when Sebas::Channels::Weixin::NOTIFYSTART_PATH
       @notify_ok ? WXTR::HttpResult.new(200, %({"ret":0})) : WXTR::HttpResult.new(500, "x")
     when Sebas::Channels::Weixin::GETUPDATES_PATH
-      WXTR::HttpResult.new(200, %({"ret":0,"get_updates_buf":"","messages":[]}))
+      WXTR::HttpResult.new(200, %({"ret":0,"get_updates_buf":"","msgs":[]}))
     when Sebas::Channels::Weixin::SENDMESSAGE_PATH
       WXTR::HttpResult.new(200, %({"ret":0}))
     else
@@ -72,7 +72,7 @@ describe Sebas::Channels::Weixin::RuntimeAdapter do
     bus = ::Sebas::Platform::Bus::Bus.new
     account = wx_account
 
-    message = %({"message_type":1,"from_user_id":"ou_peer","message_id":"18446744073709551615","item_list":[{"type":1,"text_item":{"content":"hello"}}],"context_token":"ctx_tok_1"})
+    message = %({"message_type":1,"from_user_id":"ou_peer","message_id":"18446744073709551615","item_list":[{"type":1,"text_item":{"text":"hello"}}],"context_token":"ctx_tok_1"})
     entries = [{"weixin:personal:18446744073709551615", message}]
 
     # 注入①：落库前崩溃重启——同 buf 同消息再入库：UNIQUE 兜底，恰一次。
@@ -129,21 +129,88 @@ describe Sebas::Channels::Weixin::RuntimeAdapter do
 
     r4 = adapter.send_with_context("weixin:personal:1", "ou_peer", "personal", "hi", "k4")
     r4.ok?.should be_true
+
+    # 官方 iLink 出站形状：{msg:{...}, base_info}；文本在 item_list[].text_item.text。
+    send_call = transport.calls.find { |call| call[0].ends_with?(Sebas::Channels::Weixin::SENDMESSAGE_PATH) }
+    send_call.should_not be_nil
+    if send_call
+      body = JSON.parse(send_call[1])
+      body["msg"]["to_user_id"].as_s.should eq("ou_peer")
+      body["msg"]["message_type"].as_i.should eq(2)
+      body["msg"]["item_list"][0]["type"].as_i.should eq(1)
+      body["msg"]["item_list"][0]["text_item"]["text"].as_s.should eq("hi")
+      body["msg"]["context_token"].as_s.should eq("ctx_tok")
+      body["base_info"]["channel_version"].as_s.should eq("2.4.10")
+      body["to_user_id"]?.should be_nil
+      body["bot_id"]?.should be_nil
+    end
     adapter.stop
   end
 
-  it "uint64 字符串保真：字符串形式落 message_id event_id；数字字面量回落派生哈希" do
+  it "iLink 公共头：AuthorizationType/App 标识/随机 X-WECHAT-UIN" do
+    headers = WXTR.new.headers("sec_token")
+    headers["Content-Type"].should eq("application/json")
+    headers["Authorization"].should eq("Bearer sec_token")
+    headers["AuthorizationType"].should eq("ilink_bot_token")
+    headers["iLink-App-Id"].should eq("bot")
+    headers["iLink-App-ClientVersion"].should eq("132106")
+    Base64.decode_string(headers["X-WECHAT-UIN"]).matches?(/\A\d+\z/).should be_true
+  end
+
+  it "getupdates 按官方 msgs/text 形状解析，请求带 base_info；空游标不清 cursor" do
+    store, vault, _wx_store = wx_env("official")
+    bus = ::Sebas::Platform::Bus::Bus.new
+    queue = [WXTR::HttpResult.new(200, %({"ret":0,"get_updates_buf":"buf-2","msgs":[{"message_type":1,"from_user_id":"ou_peer","message_id":"9","item_list":[{"type":1,"text_item":{"text":"你好"}}],"context_token":"ctx_9"}]}))]
+    transport = FakeWxGateTransport.new(notify_ok: true, getupdates_queue: queue)
+    adapter = WRT.new(wx_account, bus, store, vault, transport: transport,
+      clock: -> { 4_000_000_i64 }, sleeper: ->(_s : Int32) { sleep 5.milliseconds })
+    adapter.start
+    wait_started(adapter).should be_true
+    event = bus.receive?(2.seconds).as?(::Sebas::Platform::Bus::InboundMessage)
+    event.should_not be_nil
+    if event
+      event.event_id.should eq("weixin:personal:9")
+      event.content.should eq("你好")
+      event.peer.should eq("ou_peer")
+    end
+
+    poll_call = transport.calls.find { |call| call[0].ends_with?(Sebas::Channels::Weixin::GETUPDATES_PATH) }
+    poll_call.should_not be_nil
+    if poll_call
+      poll_body = JSON.parse(poll_call[1])
+      poll_body["base_info"]["channel_version"].as_s.should eq("2.4.10")
+      poll_body["base_info"]["bot_agent"].as_s.should start_with("Sebas/")
+    end
+
+    notify_call = transport.calls.find { |call| call[0].ends_with?(Sebas::Channels::Weixin::NOTIFYSTART_PATH) }
+    notify_call.should_not be_nil
+    if notify_call
+      notify_body = JSON.parse(notify_call[1])
+      notify_body["base_info"]["channel_version"].as_s.should eq("2.4.10")
+      notify_body["bot_id"]?.should be_nil
+    end
+    adapter.stop
+  end
+
+  it "uint64 保真：字符串与 Int64 message_id 精确落 event_id；同内容不同 id 不碰撞；浮点/超大数字回落派生哈希" do
     store, vault, _wx_store = wx_env("u64")
     bus = ::Sebas::Platform::Bus::Bus.new
     adapter = WRT.new(wx_account, bus, store, vault,
       transport: FakeWxGateTransport.new(notify_ok: true),
       clock: -> { 2_200_000_i64 }, sleeper: ->(_s : Int32) { sleep 5.milliseconds })
-    good = %({"message_type":1,"from_user_id":"ou_p","message_id":"18446744073709551615","item_list":[{"type":1,"text_item":{"content":"m1"}}]})
-    bad = %({"message_type":1,"from_user_id":"ou_p","message_id":42,"create_time_ms":1700000000,"item_list":[{"type":1,"text_item":{"content":"m2"}}]})
-    entries = adapter.normalize_public(::JSON.parse("[" + good + "," + bad + "]"))
-    entries.size.should eq(2)
+    good = %({"message_type":1,"from_user_id":"ou_p","message_id":"18446744073709551615","item_list":[{"type":1,"text_item":{"text":"m1"}}]})
+    numeric = %({"message_type":1,"from_user_id":"ou_p","message_id":7541158158087098760,"item_list":[{"type":1,"text_item":{"text":"你好"}}]})
+    numeric_again = %({"message_type":1,"from_user_id":"ou_p","message_id":7541158158087098761,"item_list":[{"type":1,"text_item":{"text":"你好"}}]})
+    huge = %({"message_type":1,"from_user_id":"ou_p","message_id":18446744073709551615.0,"create_time_ms":1700000000000,"seq":7,"item_list":[{"type":1,"text_item":{"text":"same"}}]})
+    huge_again = %({"message_type":1,"from_user_id":"ou_p","message_id":18446744073709551615.0,"create_time_ms":1700000000000,"seq":8,"item_list":[{"type":1,"text_item":{"text":"same"}}]})
+    entries = adapter.normalize_public(::JSON.parse("[" + [good, numeric, numeric_again, huge, huge_again].join(",") + "]"))
+    entries.size.should eq(5)
     entries[0][0].should eq("weixin:personal:18446744073709551615")
-    entries[1][0].should contain(":d-")
+    entries[1][0].should eq("weixin:personal:7541158158087098760")
+    entries[2][0].should eq("weixin:personal:7541158158087098761")
+    entries[3][0].should contain(":d-")
+    entries[4][0].should contain(":d-")
+    entries[3][0].should_not eq(entries[4][0])
     adapter.stop
   end
 
@@ -153,9 +220,9 @@ describe Sebas::Channels::Weixin::RuntimeAdapter do
     adapter = WRT.new(wx_account, bus, store, vault,
       transport: FakeWxGateTransport.new(notify_ok: true),
       clock: -> { 2_300_000_i64 }, sleeper: ->(_s : Int32) { sleep 5.milliseconds })
-    bot = %({"message_type":2,"from_user_id":"ou_p","message_id":"1","item_list":[{"type":1,"text_item":{"content":"self"}}]})
-    incomplete = %({"message_type":1,"from_user_id":"ou_p","message_id":"2","item_list":[{"type":1,"text_item":{"content":""}}]})
-    group = %({"message_type":1,"from_user_id":"ou_p","message_id":"3","group_id":"g1","item_list":[{"type":1,"text_item":{"content":"grp"}}]})
+    bot = %({"message_type":2,"from_user_id":"ou_p","message_id":"1","item_list":[{"type":1,"text_item":{"text":"self"}}]})
+    incomplete = %({"message_type":1,"from_user_id":"ou_p","message_id":"2","item_list":[{"type":1,"text_item":{"text":""}}]})
+    group = %({"message_type":1,"from_user_id":"ou_p","message_id":"3","group_id":"g1","item_list":[{"type":1,"text_item":{"text":"grp"}}]})
     entries = adapter.normalize_public(::JSON.parse("[" + bot + "," + incomplete + "," + group + "]"))
     entries.should be_empty
     adapter.stop
