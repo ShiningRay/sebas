@@ -7,6 +7,8 @@
 
 ### Added
 
+- **控制台 /fork 斜杠命令（M10.6，#946/#986）** (#1102/#1103)：会话直发 `/fork <task> [--count N] [--mode all|any|allSettled] [--deadline 秒] [--role R]` 发起 fork 编排，join 结论回写当前会话。判定顺序固定（归档 → 授权 → 参数 → 会话态 → 受理）；**直发不经 L3 审批，准入只靠 `gateway.commands.elevated_allow_from` 白名单（空 = 全拒）**；fork_child/在途 turn/归档三态拒绝不排队；受理回执后 spawn 异步派发（`parent_task_id=slash-fork`）不阻塞总线，派发异常补发 `fork failed` 回执。注意：/fork 为对话层命令，不在 IPC/HTTP 管理命令面。
+
 - **workflow 写命令闭环（M10.4，#899/#903）** (#1089/#1090/#1091/#1094)：装载分类与写前校验共用
   `WorkflowDirectory.classify` 单一真源（判定序 parse → enabled → 冒号 → validator），含冒号
   webhook `trigger.source` 写盘前即 400（F1/F2/F3 不再 2xx 落盘）；裸 `on/off/yes/no` 触发字段
