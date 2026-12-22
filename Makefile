@@ -14,7 +14,64 @@ BIN = bin/sebas
 export TMP := $(shell cygpath -w /tmp 2>/dev/null || echo /tmp)
 export TEMP := $(TMP)
 
-.PHONY: build spec lint lint-build release format format-check drill clean check docs-check agents-check crystal-version-check e2e
+.PHONY: build spec lint lint-build release format format-check drill clean check docs-check agents-check crystal-version-check openssl-env-check e2e
+
+# ---------------------------------------------------------------------------
+# OpenSSL / pkg-config（macOS 自动探测 + 全平台 preflight）
+#
+# Crystal 1.22 stdlib 用 `pkg-config --silence-errors --modversion libcrypto`
+# 决定 LibCrypto::OPENSSL_VERSION；解析不到时版本退化为 "0.0.0"，
+# lib/openssl_ext 2.8.5 因此走进 <1.1 分支 `crystal_bio.value.ctrl = ctrl`，
+# 而 1.22 的 LibCrypto::BioMethod 是 Void，编译期报
+# `undefined method 'ctrl=' for LibCrypto::BioMethod`。
+#
+# macOS 的 OpenSSL 开发文件不在系统路径。这里只在 Darwin 上、且没有显式
+# OSSL/SEBAS_OPENSSL_PREFIX 时 pkg-config 当前解析不到 libcrypto 的情况下，
+# 探测 Homebrew 带版本后缀的 keg（openssl@3 / openssl@4，排除可能指向旧版
+# 1.1 的无后缀 `openssl` 软链）。只探测、绝不安装；找不到就什么都不设，交给
+# openssl-env-check 报错。找到后把四件套相对已有环境前置合并（与 CI
+# .github/actions/setup/action.yml 口径一致：CRYSTAL_LIBRARY_PATH / LDFLAGS /
+# CPPFLAGS / PKG_CONFIG_PATH）。
+# ---------------------------------------------------------------------------
+SEBAS_OPENSSL_EXPLICIT := $(strip $(OSSL))
+ifeq ($(SEBAS_OPENSSL_EXPLICIT),)
+SEBAS_OPENSSL_EXPLICIT := $(strip $(SEBAS_OPENSSL_PREFIX))
+endif
+
+ifeq ($(OS),Windows_NT)
+# Windows：MSVC + vcpkg / MSYS2 自带 OpenSSL 开发文件，不探测，preflight 跳过。
+else ifeq ($(shell uname -s 2>/dev/null),Darwin)
+# 输出选中的 keg 前缀；没有输出表示保持用户现有环境不变。
+SEBAS_OPENSSL_AUTO := $(shell PATH="$(PATH)" PKG_CONFIG_PATH="$(PKG_CONFIG_PATH)" sh -c '\
+	explicit=$$1; explicit=$${explicit%/}; found=; \
+	if [ -n "$$explicit" ]; then \
+		[ -f "$$explicit/lib/pkgconfig/libcrypto.pc" ] && found=$$explicit; \
+	elif command -v pkg-config >/dev/null 2>&1 && pkg-config --silence-errors --modversion libcrypto >/dev/null 2>&1; then \
+		exit 0; \
+	else \
+		candidates=; \
+		brew_bin=$$(command -v brew 2>/dev/null || true); \
+		if [ -n "$$brew_bin" ]; then \
+			brew_prefix=$$(cd "$$(dirname "$$brew_bin")/.." 2>/dev/null && pwd || true); \
+			if [ -n "$$brew_prefix" ]; then \
+				candidates="$$brew_prefix/opt/openssl@3 $$brew_prefix/opt/openssl@4"; \
+			fi; \
+		fi; \
+		candidates="$$candidates /opt/homebrew/opt/openssl@3 /opt/homebrew/opt/openssl@4 /usr/local/opt/openssl@3 /usr/local/opt/openssl@4"; \
+		for dir in $$candidates; do \
+			if [ -f "$$dir/lib/pkgconfig/libcrypto.pc" ]; then found=$$dir; break; fi; \
+		done; \
+	fi; \
+	[ -n "$$found" ] && printf "%s" "$$found"' sh "$(SEBAS_OPENSSL_EXPLICIT)")
+ifneq ($(strip $(SEBAS_OPENSSL_AUTO)),)
+SEBAS_OPENSSL_PREFIX_FOUND := $(strip $(SEBAS_OPENSSL_AUTO))
+override PKG_CONFIG_PATH := $(SEBAS_OPENSSL_PREFIX_FOUND)/lib/pkgconfig$(if $(strip $(PKG_CONFIG_PATH)),:$(PKG_CONFIG_PATH))
+override CRYSTAL_LIBRARY_PATH := $(SEBAS_OPENSSL_PREFIX_FOUND)/lib$(if $(strip $(CRYSTAL_LIBRARY_PATH)),:$(CRYSTAL_LIBRARY_PATH))
+override LDFLAGS := -L$(SEBAS_OPENSSL_PREFIX_FOUND)/lib$(if $(strip $(LDFLAGS)), $(LDFLAGS))
+override CPPFLAGS := -I$(SEBAS_OPENSSL_PREFIX_FOUND)/include$(if $(strip $(CPPFLAGS)), $(CPPFLAGS))
+export PKG_CONFIG_PATH CRYSTAL_LIBRARY_PATH LDFLAGS CPPFLAGS
+endif
+endif
 
 # src/platform/keys/vault.cr 依赖 OpenSSL::Cipher#gcm_tag，该 API 自 Crystal
 # 1.22.0 才进入 stdlib。旧版会把错误推迟到编译期才报 undefined method，
@@ -35,11 +92,52 @@ crystal-version-check:
 		exit 1; \
 	fi
 
-build: crystal-version-check
+# OpenSSL 环境预检：所有调用 crystal 的编译/检查目标都依赖它。
+# 要求 pkg-config 能解析 libcrypto 且版本为 3.*/4.*；Windows 跳过。
+# 失败时说明症状（undefined method 'ctrl=' for LibCrypto::BioMethod）、原因
+# （OPENSSL_VERSION 退化为 0.0.0）与修复方式；这里只检查，绝不安装任何东西。
+openssl-env-check:
+	@if [ "$(OS)" = "Windows_NT" ]; then exit 0; fi; \
+	if ! command -v pkg-config >/dev/null 2>&1; then \
+		echo "错误：找不到 pkg-config，Crystal 无法探测 libcrypto 版本。" >&2; \
+		echo "  后果：LibCrypto::OPENSSL_VERSION 退化为 0.0.0，lib/openssl_ext 走 <1.1 分支，" >&2; \
+		echo "        编译期报 undefined method 'ctrl=' for LibCrypto::BioMethod。" >&2; \
+		echo "  修复（macOS）：brew install pkg-config openssl@3，然后 make OSSL=/usr/local/opt/openssl@3" >&2; \
+		echo "        （Apple Silicon 为 /opt/homebrew/opt/openssl@3），或设 PKG_CONFIG_PATH=<keg>/lib/pkgconfig。" >&2; \
+		echo "  修复（Linux）：安装 pkg-config 与 libssl-dev（如 sudo apt-get install pkg-config libssl-dev）。" >&2; \
+		exit 1; \
+	fi; \
+	version=$$(pkg-config --silence-errors --modversion libcrypto 2>/dev/null || true); \
+	pcfiledir=$$(pkg-config --variable=pcfiledir libcrypto 2>/dev/null || true); \
+	if [ -z "$$version" ]; then \
+		echo "错误：pkg-config 解析不到 libcrypto（PKG_CONFIG_PATH=$${PKG_CONFIG_PATH:-<未设置>}）。" >&2; \
+		echo "  后果：Crystal 把 LibCrypto::OPENSSL_VERSION 退化为 0.0.0，lib/openssl_ext 走 <1.1 分支，" >&2; \
+		echo "        编译期报 undefined method 'ctrl=' for LibCrypto::BioMethod。" >&2; \
+		if [ -n "$(SEBAS_OPENSSL_EXPLICIT)" ]; then \
+			echo "  注意：显式指定的 OSSL/SEBAS_OPENSSL_PREFIX=$(SEBAS_OPENSSL_EXPLICIT) 下没有 lib/pkgconfig/libcrypto.pc。" >&2; \
+		fi; \
+		echo "  修复（macOS）：brew install openssl@3，然后 make OSSL=/usr/local/opt/openssl@3" >&2; \
+		echo "        （Apple Silicon 为 /opt/homebrew/opt/openssl@3），或设 PKG_CONFIG_PATH=<keg>/lib/pkgconfig；" >&2; \
+		echo "        Makefile 已自动探测带版本后缀的 openssl@3/openssl@4 keg，但不自动安装。" >&2; \
+		echo "  修复（Linux）：安装 pkg-config 与 OpenSSL 3+ 开发包（libssl-dev），必要时设 PKG_CONFIG_PATH。" >&2; \
+		exit 1; \
+	fi; \
+	case "$$version" in \
+		3.*|4.*) ;; \
+		*) \
+			echo "错误：pkg-config 解析到 libcrypto $$version（来源 $${pcfiledir:-未知}），需要 OpenSSL 3.x 或 4.x。" >&2; \
+			echo "  旧版（如 1.1）同样会在编译期报 undefined method 'ctrl=' for LibCrypto::BioMethod。" >&2; \
+			echo "  修复（macOS）：brew install openssl@3，然后 make OSSL=/usr/local/opt/openssl@3，或设 PKG_CONFIG_PATH=<keg>/lib/pkgconfig。" >&2; \
+			echo "  修复（Linux）：确认 pkg-config 指向 OpenSSL 3+ 的 libcrypto.pc（安装 libssl-dev），必要时设 PKG_CONFIG_PATH。" >&2; \
+			exit 1 ;; \
+	esac; \
+	echo "openssl: libcrypto $$version（来源 $${pcfiledir:-未知}）；PKG_CONFIG_PATH=$(PKG_CONFIG_PATH)；CRYSTAL_LIBRARY_PATH=$(CRYSTAL_LIBRARY_PATH)；LDFLAGS=$(LDFLAGS)；CPPFLAGS=$(CPPFLAGS)"
+
+build: crystal-version-check openssl-env-check
 	@mkdir -p $(dir $(BIN))
 	"$(CRYSTAL)" build $(CRYSTAL_FLAGS) -o $(BIN) src/main.cr
 
-spec: crystal-version-check
+spec: crystal-version-check openssl-env-check
 	"$(CRYSTAL)" spec
 
 # 文档自检：死链、失效行号锚、单文件体量。只用 Ruby 标准库。
@@ -56,11 +154,11 @@ agents-check:
 lint: lint-build
 	./bin/ameba
 
-lint-build: crystal-version-check
+lint-build: crystal-version-check openssl-env-check
 	@mkdir -p bin
 	"$(CRYSTAL)" build -o bin/ameba lib/ameba/bin/ameba.cr
 
-release: crystal-version-check
+release: crystal-version-check openssl-env-check
 	@mkdir -p $(dir $(BIN))
 	"$(CRYSTAL)" build --release --progress -o $(BIN) src/main.cr
 
@@ -71,7 +169,7 @@ drill: release
 format:
 	"$(CRYSTAL)" tool format
 
-format-check: crystal-version-check
+format-check: crystal-version-check openssl-env-check
 	"$(CRYSTAL)" tool format --check
 
 # 与 CI 对齐的三道门禁
@@ -81,7 +179,7 @@ check: format-check spec lint
 # 不许依赖 e2e/）、e2e/cases 可编译、e2e/ 与 spec/ 格式。编译并加载顶层代码（常量初始化会执行），不执行任何 example。
 # 故意不并入 check：真实服务用例永远不可能在 CI 上跑，把它塞进必检会让门禁
 # 要么假绿要么永远红。CI 里由独立的 e2e static job 调本目标（见 ci.yml）。
-e2e: crystal-version-check
+e2e: crystal-version-check openssl-env-check
 	"$(CRYSTAL)" tool format --check e2e spec
 	ruby tools/tests/run.rb e2e
 	@set -e; \

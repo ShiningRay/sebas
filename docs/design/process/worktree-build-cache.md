@@ -204,7 +204,7 @@ if [ -e "$lane" ] && [ ! -L "$lane" ]; then
 fi
 ln -sfn "$wt" "$lane"
 
-OSSL=/opt/homebrew/opt/openssl@3
+OSSL="$(brew --prefix openssl@3)"   # Intel: /usr/local/opt/openssl@3；Apple Silicon: /opt/homebrew/opt/openssl@3
 export CRYSTAL_LIBRARY_PATH="$OSSL/lib"
 export LDFLAGS="-L$OSSL/lib"
 export CPPFLAGS="-I$OSSL/include"
@@ -214,8 +214,15 @@ export CRYSTAL_CACHE_DIR="$cache"
 cd "$lane"
 ```
 
-- `ln -sfn` 只用于替换符号链接；上面的守卫会拒绝把真实目录替换成 lane。Intel Mac 的 Homebrew
-  前缀不同，按实际安装位置调整 `OSSL`，其余依赖按 [quickstart.md](quickstart.md) 准备。
+- `ln -sfn` 只用于替换符号链接；上面的守卫会拒绝把真实目录替换成 lane。`OSSL` 用
+  `brew --prefix openssl@3` 定位（Intel 为 `/usr/local/opt/openssl@3`，Apple Silicon 为
+  `/opt/homebrew/opt/openssl@3`）；keg 不在标准位置时手动导出改用 `OSSL=/path/to/keg`，交给
+  `make` 或 `tools/sebas-worktree run` 时设 `SEBAS_OPENSSL_PREFIX=/path/to/keg`。
+  `tools/sebas-worktree run` 会自动注入这四件套：
+  `tools/agents/lib/sebas_agents/worktree_cache.rb` 的 `openssl_env` 读 `SEBAS_OPENSSL_PREFIX`，
+  否则依次探测 `/opt/homebrew/opt/openssl@3` 与 `/usr/local/opt/openssl@3`（只认 `@3`；`@4` 或
+  非常规位置必须用环境变量指定）。直接调用 `crystal`（不经 `make` / `tools/sebas-worktree`）时
+  仍须按上面手动导出；其余依赖按 [quickstart.md](quickstart.md) 准备。
 - 同一 lane 同一时刻只服务一个 worktree、一个构建。要切到另一个 worktree，先确认没有正在进行的
   build / spec，再执行 `ln -sfn "$wt" "$lane"`。
 - 必须通过 `$lane` 进入并执行构建。直接使用 `$wt` 物理路径会改变 Crystal 看到的绝对源路径，缓存无法命中。
@@ -287,7 +294,7 @@ git -C "$repo" worktree prune
 |---|---|---|
 | 新 worktree 仍然很慢，像冷编译 | 是否在固定盘符或 lane 符号链接下执行；`CRYSTAL_CACHE_DIR` 是否换过或清过 | 回到固定映射路径和该 lane 的缓存根 |
 | `sh: command not found`、找不到 `pkg-config` 或开发头 | MSYS2 两目录是否都在 PATH，`usr\bin` 是否在前 | 按 3.3 重排 PATH，并按 quickstart 补依赖 |
-| macOS 找不到 OpenSSL 头文件或库 | `OSSL`、`CRYSTAL_LIBRARY_PATH`、`LDFLAGS`、`CPPFLAGS`、`PKG_CONFIG_PATH` 是否指向实际 keg | 按 4.3 与 quickstart 重设环境变量 |
+| macOS 报 `undefined method 'ctrl=' for LibCrypto::BioMethod`，或找不到 OpenSSL 头文件/库 | `pkg-config --modversion libcrypto` 能否解析到 3.x/4.x；`PKG_CONFIG_PATH`、`OSSL`、`CRYSTAL_LIBRARY_PATH`、`LDFLAGS`、`CPPFLAGS` 是否指向实际 keg | 多半是 `PKG_CONFIG_PATH` 缺失或指向旧版本：`make` 在 macOS 会自动探测 Homebrew `openssl@3`/`@4` 并由 preflight 报错；直接 `crystal` 按 4.3 导出四件套（keg 非标准位置手动用 `OSSL=`；`make`/`tools/sebas-worktree run` 用 `SEBAS_OPENSSL_PREFIX=`） |
 | 构建退出码为 0，但没生成 `bin/sebas` 或 `bin\sebas.exe` | 输出目录 `bin` 是否存在 | 创建 `bin` 后重跑，并以 `test -x` 或 `Test-Path` 核对 |
 | 切分支后出现难以解释的编译错误 | 先用另一个空缓存根重跑 | 新缓存仍能复现才按代码问题排查；否则清理该 lane 缓存 |
 | 无法移除 worktree | 终端是否仍在 worktree 内；盘符、junction、lane 或 `lib` 链接是否还在 | 离开目录，解除对应映射与链接，再重试 `git worktree remove` |
