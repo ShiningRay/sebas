@@ -275,3 +275,45 @@ main 代码 WP1–WP5 合并后产物，`curl` 逐条复跑 HTTP + python NDJSON
 自动化证据未见「回执 2xx 但目标未处于声称状态」复现（写后对账以落点为准，四段语义如实反照）；
 未发现秘密落盘（vault 口径不变）；create 失败仅删除本次写入文件（spec 断言不触碰他文件）。
 真机走查按同一红线复核。
+
+## M10.5 包一览（五包）
+
+| 工作包 | issue | PR | squash |
+|---|---|---|---|
+| WP1 免模板建档收口 | #916 | #942 | dad6b31 |
+| WP2 模板库根与治理字段 | #917 | #1098 | 50bfc6e |
+| WP3 覆盖集与审计载荷 | #918 | #1099 | 6b72c04 |
+| WP4 术语统一与示例模板 | #919 | #1100 | 8ab1884 |
+| WP5 独立验收 | #920 | 本 PR | 本 PR squash |
+
+## 契约 §6 验收口径逐项状态（E1–E8）
+
+真机验收（2026-12-22）：隔离实例（独立 SEBAS_HOME、HTTP 18794 token 模式、IPC TCP 18795
+discovery token），main WP1–WP4 合并后产物，curl 逐条复跑 HTTP + python NDJSON IPC 同形。
+
+| # | 条目 | 状态 | 证据 |
+|---|---|---|---|
+| E1 | templates.list 只列模板库并带三治理字段；agents_root 实例不出现 | 已验证（真机+spec） | HTTP `{"templates":["card-a"],"entries":[{...v2,审查模板,false}]}`；agents_root proto 不出现；spec entries 例 |
+| E2 | 模板库无 X 回退 agents_root，回执标基底来源 | 已验证（真机+spec） | card-a 克隆 `source:"library"`；proto 克隆 `source:"directory"`；spec 双源例 |
+| E3 | 空 template 从零建档：默认人格 + patch 追加、无模板混入、model 继承 main | 已验证（真机+spec） | fresh-1 SOUL.md = default_soul + 补丁段、无 library 内容；回执 template 空串；spec 免模板例 |
+| E4 | 克隆产物目录不含 template.yml | 已验证（真机+spec） | lib-1/ 仅 SOUL.md；spec 剥离例 |
+| E5 | 快照语义：模板改写后实例 SOUL 与配置不变 | 已验证（真机+spec） | 改写 card-a SOUL 前后 lib-1/SOUL.md 字节相同；研判实测 2 结论复核成立 |
+| E6 | 重名拒绝：目录或配置任一存在即拒 | 已验证（真机+spec） | 目录态 409 `agent already exists`；配置态 400 `agent_id already exists` |
+| E7 | 覆盖集八项各自生效；api_key 出现回 400 | 已验证（真机+spec） | provider/memory.window/tools.allow/category 真机落盘（config.yaml 嵌套键可见）；api_key 400 `not accepted (credentials belong in providers.<name> + vault)`；spec E7 例 |
+| E8 | deprecated 双态：默认隐藏、--all 可见、克隆回执提示 | **未实现** | templates.list 现回执含 deprecated 字段展示，但「默认隐藏 / --all 可见 / 克隆提示」三态未实现（WP2 范围只做治理字段展示）；不触 No-Go 三红线（列实例/治理字段混入/api_key 进配置均未复现）；建议另开研判卡排期 |
+| 对照组 | IPC templates.clone 与 HTTP 同形；TUI 向导两入口不回归；agents.update 字段面不回归 | 已验证（真机+spec） | IPC discovery token 认证后 agents.create/templates.clone 均 ok:true 且 templates.list 四段同形；TUI 向导 wizard_flow_spec 更新后绿；update 回执 changed:[display_name] |
+| 标准四条 | 全量 spec / format / ameba / docs-check | 已验证 | WP1–WP4 各 PR CI 全绿；WP2/WP3 全量 2809/2811 均 0 failures |
+
+## 未验证清单（真机走查入口，Maintainer/Verifier 执行）
+
+1. E8 deprecated 双态未实现（默认隐藏 / --all 可见 / 克隆回执提示）——建议另开研判卡排期；
+   现状 deprecated 仅作为治理字段在 entries 中如实展示。
+2. TUI 向导两入口的人工走查（自动化覆盖 wizard_flow_spec：模板库列表 + 创建回执；
+   键盘交互流真机复核归 Maintainer）。
+3. 存量 agents_root 模板目录迁入 `<data_dir>/templates/` 的实际迁移操作（指引随
+   examples/templates/README.md；无自动迁移，人工执行后复核）。
+
+## No-Go 红线复核
+
+「templates.list 列出实例」「克隆产物混入治理字段」「api_key 进配置」三项均未复现
+（E1 只列模板库、E4 产物剥离、api_key 400 fail-closed）；真机走查按同一红线复核。
