@@ -1,3 +1,4 @@
+# spec-external-ok: api_base_url 只是 weixin 账号配置的字符串样本，装配测试用内存桩、不发起任何网络请求
 require "spec"
 require "file_utils"
 require "../../../src/platform/cli/gateway"
