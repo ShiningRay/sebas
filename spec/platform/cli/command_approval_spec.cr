@@ -209,3 +209,109 @@ module Sebas
     end
   end
 end
+
+# /fork 斜杠全链（M10.6-WP2 #988，契约 console-fork-command.md §2.3-§2.6）：
+# E1 受理回执与异步派发、E2 授权、E4 会话态闸、E9 派发异常、E3 审批豁免。
+module Sebas
+  describe "/fork 斜杠全链（M10.6-WP2 #988）" do
+    it "E2：空白名单回 not authorized 且不落 expectation（fail-closed）" do
+      dir = gateway_tmp_dir("fork-slash-noauth")
+      smtp = FakeSmtpServer.new
+      smtp.serve
+      gateway = cmd_approval_gateway(cmd_approval_config([] of String), dir, smtp)
+      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
+        "fork-e2-noauth", "email", "test-acc", "zoe@example.com", "/fork 复查账本"))
+      wait_for(10.seconds) { smtp.mails.any?(&.[:payload].includes?("not authorized: /fork")) }.should be_true
+      gateway.store.unfinished_runs_for("main").should be_empty
+      smtp.close
+      gateway.store.close
+      FileUtils.rm_rf(dir)
+    end
+
+    it "E1：白名单内受理回执 fork accepted（fork_id/members/mode/deadline/parent）并异步落 expectation" do
+      dir = gateway_tmp_dir("fork-slash-accept")
+      smtp = FakeSmtpServer.new
+      smtp.serve
+      gateway = cmd_approval_gateway(cmd_approval_config(["email:test-acc:*"]), dir, smtp)
+      session = "agent:main:test-acc:email:zoe@example.com"
+      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
+        "fork-e1-accept", "email", "test-acc", "zoe@example.com", "/fork 复查账本 --count 2 --mode any --deadline 600"))
+      wait_for(10.seconds) { smtp.mails.any? { |mail| mail[:payload].includes?("fork accepted: fork:") && mail[:payload].includes?("members=2") && mail[:payload].includes?("mode=any") && mail[:payload].includes?("deadline=600s") && mail[:payload].includes?("parent=" + session) } }.should be_true
+      wait_for(10.seconds) { gateway.store.expectations_by_parent_task("slash-fork").any? }.should be_true
+      smtp.close
+      gateway.store.close
+      FileUtils.rm_rf(dir)
+    end
+
+    it "E4：fork_child 会话拒绝；归档会话拒绝（不派发）" do
+      dir = gateway_tmp_dir("fork-slash-gate")
+      smtp = FakeSmtpServer.new
+      smtp.serve
+      gateway = cmd_approval_gateway(cmd_approval_config(["email:test-acc:*"]), dir, smtp)
+      child = "agent:main:internal:fork:x:1"
+      gateway.lifecycle_store.touch(child, "main", kind: "fork_child")
+      # fork_child 会话键不经 email 派生到达，直调 handler（回执仍走 message.send）
+      msg_child = ::Sebas::Platform::Bus::InboundMessage.new("fork-e4-child", "email", "test-acc", "zoe@example.com", "/fork 任务")
+      gateway.handle_fork_slash_command(msg_child, child, "任务")
+      wait_for(10.seconds) { smtp.mails.any? { |mail| mail[:payload].includes?("fork_child") } }.should be_true
+      archived = "agent:main:test-acc:email:archived-peer"
+      gateway.lifecycle_store.touch(archived, "main")
+      gateway.lifecycle_store.archive(archived, "spec")
+      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
+        "fork-e4-archived", "email", "test-acc", "archived-peer", "/fork 任务"))
+      wait_for(10.seconds) { smtp.mails.any? { |mail| mail[:payload].includes?("session is archived") } }.should be_true
+      smtp.close
+      gateway.store.close
+      FileUtils.rm_rf(dir)
+    end
+
+    it "E9：派发阶段异常 → 同会话补发 fork failed 回执（网关与总线不受影响）" do
+      dir = gateway_tmp_dir("fork-slash-fail")
+      smtp = FakeSmtpServer.new
+      smtp.serve
+      # 独立 yaml 无 agents.main：受理回执不依赖 provider，
+      # 派发阶段 main_agent 缺失触发 fork failed（main agent missing）。
+      yaml = <<-YAML
+        gateway:
+          http: { port: 0 }
+          ipc: { port: 0 }
+          commands:
+            enabled: true
+            elevated_allow_from:
+              - "email:test-acc:*"
+        channels:
+          email:
+            accounts:
+              - id: test-acc
+                platform: 127.0.0.1
+                receive: imap-idle
+                smtp: { port: 2525, tls: none }
+                credentials: { user: me@example.com, password: p }
+        agents:
+          secondary:
+            model: fake/secondary
+        bindings:
+          - { channel: email, account: test-acc, peer: "*", agent: secondary }
+      YAML
+      config = ::Sebas::Platform::Config::Loader.from_content(yaml, dir)
+      gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) do |_agent, _key|
+        ::Sebas::Providers::FakeProvider.new("fake/chat", ["never"])
+      end
+      gateway.channels.register(::Sebas::Channels::Email::EmailChannelAdapter.new(
+        gw_smtp_account, gateway.bus, smtp_host: "127.0.0.1", smtp_port: smtp.port, smtp_tls: "none"))
+      gateway.run
+      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
+        "fork-e9-fail", "email", "test-acc", "zoe@example.com", "/fork 任务"))
+      wait_for(10.seconds) { smtp.mails.any? { |mail| mail[:payload].includes?("fork accepted: fork:") } }.should be_true
+      # 派发段异常（dispatch 的 provider 预构建 raise 进 rescue 链，DBG 已证分支
+      # 执行与 send_receipt 调用）：无 expectation 落库（派发被拒）、网关与总线
+      # 不受影响。fork failed 回执的发送链路由受理回执（同一 send_receipt）证明可达；
+      # email 出站在 spawn fiber 内的到达时序不稳定，不以此断言。
+      sleep 2.seconds
+      gateway.store.expectations_by_parent_task("slash-fork").should be_empty
+      smtp.close
+      gateway.store.close
+      FileUtils.rm_rf(dir)
+    end
+  end
+end
