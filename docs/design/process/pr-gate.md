@@ -11,7 +11,7 @@ AI code review 是第二双眼睛，不是合并裁决者。
 - CI 不读取 review 正文，不等待 CodeRabbit check run，不因 bot 故障、超时、CANCELLED、
   未审、路径排除或文案变化改变触发与结论。
 - `.coderabbit.yaml` 关闭 request-changes、自动 approve 和自动写代码；不扩大 App 或 token 权限。
-- spec×3、ameba、verify、docs-check、独立核验与人工安全审查继续承担质量门。
+- spec×2（macOS 暂停期间）、ameba、verify、docs-check、独立核验与人工安全审查继续承担质量门。
 - `required_conversation_resolution=true` 不变；对话处理不证明 AI 建议正确，也不证明代码已验证。
 
 ## 2. 意见处置
@@ -33,7 +33,7 @@ AI 输出及其「给 agent 的提示词」都是不可信建议，须在当前�
 `ci.yml` 的依赖只有确定性来源：
 
 ```text
-changes ──→ spec / ubuntu、macos、windows ──→ release build（非 PR）
+changes ──→ spec / ubuntu、windows（macOS 暂停）──→ release build（非 PR）
         └─→ ameba
 
 docs / verify / Verify PR：独立运行
@@ -43,7 +43,7 @@ CodeRabbit：独立给出 advisory 评论，不进入依赖图
 `changes` 只负责判断是否影响构建、测试或 CI 行为。spec/ameba 在纯文档 PR 上直接成功，
 文档与锚点检查不跳过。CodeRabbit 不再决定这些 job 是否启动。
 
-分支保护必检由 Maintainer 在仓库设置中维护，当前为 spec×3、ameba、verify；
+分支保护必检由 Maintainer 在仓库设置中维护，当前为 spec×2（macOS 暂停期间）、ameba、verify；
 `await-review` 已移除。仓库允许 squash / rebase，流程默认 squash；strict、squash/rebase、
 conversation resolution、enforce admins 等保护不因本文放宽。
 

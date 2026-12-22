@@ -49,7 +49,7 @@ class CiWorkflowTest < Minitest::Test
     required = doc.lines.find { |line| line.include?("必检 contexts") }
     refute_nil required, "development-workflow.md 必须记录实际必检"
     refute_includes required, GATE
-    ["spec / ubuntu-latest", "spec / macos-ci", "spec / windows-latest", "ameba", "verify"].each do |name|
+    ["spec / ubuntu-latest", "spec / windows-latest", "ameba", "verify"].each do |name|
       assert_includes required, "`#{name}`"
     end
   end

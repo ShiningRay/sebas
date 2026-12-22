@@ -42,10 +42,10 @@ class AdvisoryChecksTest < Minitest::Test
     end
     assert_empty SebasAgents::AdvisoryChecks.unsatisfied_required(checks)
 
-    assert_equal ["spec / macos-ci"], SebasAgents::AdvisoryChecks.unsatisfied_required(
-      checks.reject { |check| check["name"] == "spec / macos-ci" }
+    assert_equal ["spec / windows-latest"], SebasAgents::AdvisoryChecks.unsatisfied_required(
+      checks.reject { |check| check["name"] == "spec / windows-latest" }
     )
-    checks[3]["conclusion"] = "SKIPPED"
+    checks[2]["conclusion"] = "SKIPPED"
     assert_equal ["ameba"], SebasAgents::AdvisoryChecks.unsatisfied_required(checks)
   end
 

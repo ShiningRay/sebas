@@ -14,10 +14,10 @@ module SebasAgents
 
     # main 的确定性必检（#317）。这不是把 UNSTABLE 当成失败，而是要求
     # 真实必检实际成功：旧 workflow 被 await-review 跳过 spec/ameba 时，
-    # GitHub 的 SKIPPED 不能冒充已经跑过测试。
+    # GitHub 的 SKIPPED 不能冒充已经跑过测试。2026-12-22 起暂停 macOS 腿
+    # （macos-ci），清单不含 "spec / macos-ci"；恢复时与分支保护同步加回。
     REQUIRED_CONTEXTS = [
       "spec / ubuntu-latest",
-      "spec / macos-ci",
       "spec / windows-latest",
       "ameba",
       "verify"
@@ -36,7 +36,7 @@ module SebasAgents
     end
 
     # 必检必须逐项实际成功。context 缺失不是「没有反证」，而是无法确认已运行，
-    # 与 pending/failure/SKIPPED 一样拒绝放行；旧快照也须补齐完整五项夹具。
+    # 与 pending/failure/SKIPPED 一样拒绝放行；旧快照也须补齐完整四项夹具。
     def unsatisfied_required(checks)
       by_name = checks.select { |check| REQUIRED_CONTEXTS.include?(check["name"].to_s) }
         .group_by { |check| check["name"].to_s }

@@ -70,7 +70,7 @@ end
     }
   end
 
-  # 「可合并」夹具显式具备当前五项必检；nil（未取回）与 []（取回但缺失）
+  # 「可合并」夹具显式具备当前四项必检（macOS 暂停期间）；nil（未取回）与 []（取回但缺失）
   # 仍由具体测试显式给出，不在通用 snapshot 中自动补全。
   def successful_required_checks
     SebasAgents::AdvisoryChecks::REQUIRED_CONTEXTS.map do |name|

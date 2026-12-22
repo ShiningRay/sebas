@@ -9,7 +9,7 @@ Sebas：Crystal 写的多账号可编排个人 agent 平台。
 绑定 email / 企业微信 / 飞书 N 个账号，用 trigger→condition→action DSL 编排持久工作流，
 配置免重启热更新，内嵌 mruby 插件沙箱。
 
-- 语言：Crystal >= 1.22（CI 钉 1.22.3——#367 上游 IOCP 期间不跟 latest，升级须单独 PR 并重跑三平台；`vault.cr` 用 `gcm_tag`，1.21 及更早编不过）
+- 语言：Crystal >= 1.22（CI 钉 1.22.3——#367 上游 IOCP 期间不跟 latest，升级须单独 PR 并重跑 CI 矩阵（macOS 腿暂停期间为两平台）；`vault.cr` 用 `gcm_tag`，1.21 及更早编不过）
 - 包管理：Shards（随 Crystal 附带）
 - 依赖：C 工具链 + libsqlite3 / OpenSSL / PCRE2 开发头
 - Windows：MSVC 版 Crystal + `vcpkg install "sqlite3[fts5]:x64-windows"`，或 MSYS2 UCRT64
@@ -25,11 +25,15 @@ crystal build -o bin/ameba lib/ameba/bin/ameba.cr && ./bin/ameba   # 0 issues
 ruby tools/check_docs.rb            # FAIL=0（WARN 可接受，仅限 docs/design/review/ 存档）
 ```
 
-CI 额外做：三平台（ubuntu/macos/windows）spec + ameba + verify + release build + docs-check。
+CI 额外做：两平台（ubuntu/windows）spec + ameba + verify + release build + docs-check。
 `make check` 跑 format-check + spec + lint（不含 docs-check）；`make docs-check` 单独跑文档门禁。
-`verify` 是确定性的第五项必检：跑 `verify docs`（行号锚/行数）与
+`verify` 是确定性必检之一：跑 `verify docs`（行号锚/行数）与
 `verify anchors`（文档声称的 `file:line` 内容是否对得上源码），入口详见
 `docs/design/process/quickstart.md` 的 Verifier 节。
+macOS 自托管腿（`macos-ci`）自 2026-12-22 起暂时停用：`ci.yml` / `release.yml` 矩阵只保留
+ubuntu 与 windows，分支保护与 `AdvisoryChecks` / `GithubGateway` 必检清单同步移除
+`spec / macos-ci`（当前 4 项必检）。恢复时把矩阵里的 `macos-ci` 条目加回，并把该 context
+加回分支保护、上述常量与各 process 文档的三平台口径。
 
 CodeRabbit 完全 advisory（#317）：CI 与 review 并行，模型建议不阻断 spec/ameba，
 bot 不出结果、故障或 actionable 数量不改变合并条件。意见按证据修复、驳回或转后续；
@@ -93,7 +97,7 @@ scripts/
 
 ## 分支与 PR
 
-- 主分支 `main`，受保护：squash-only + 5 项必检（spec×3 + ameba + verify）+ strict + conversation resolution。
+- 主分支 `main`，受保护：squash-only + 4 项必检（spec×2 + ameba + verify；macOS 腿暂停期间）+ strict + conversation resolution。
 - 分支命名：`feat/…` / `fix/…` / `docs/…` / `ci/…`，从 main 切出，合并即删。
 - PR body 写 `Fixes #<issue号>` 自动关联关闭。
 - commit 用 Conventional Commits（`feat(orchestration): …`）。
@@ -131,7 +135,7 @@ scripts/
 - **minor**：Maintainer 在 Actions 页面 `workflow_dispatch` 输入 `minor`，半自动。
 - **major**：人工走 `scripts/release.sh X.Y.Z`，完整九步流程。
 - 版本号两处同步：`shard.yml` 的 `version` + `src/version.cr` 的 `VERSION`。
-- tag 推送后 `release.yml` 自动构建三平台资产 + 发 GitHub Release。
+- tag 推送后 `release.yml` 自动构建两平台资产（macOS 腿暂停期间；恢复后为三平台）+ 发 GitHub Release。
 - 产物校验：sha256 全过 + Linux 包在裸 ubuntu:24.04 容器跑 `sebas version`。
 
 ## Agent 角色
