@@ -60,7 +60,7 @@ module Sebas
         files = [] of Path
         collect_files(dir, files)
         digest = Digest::SHA256.new
-        files.sort_by! { |file| file.relative_to(dir).to_s.gsub("\\", "/") }.each do |file|
+        files.sort_by!(&.relative_to(dir).to_s.gsub("\\", "/")).each do |file|
           digest.update(file.relative_to(dir).to_s.gsub("\\", "/"))
           digest.update(File.read(file))
         end

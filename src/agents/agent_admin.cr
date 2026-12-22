@@ -228,8 +228,9 @@ module Sebas
         overrides = {} of String => ::YAML::Any
         overrides["provider"] = ::YAML::Any.new(provider) if provider
         if memory_window
+          window = memory_window
           overrides["memory"] = ::YAML::Any.new({
-            ::YAML::Any.new("window") => ::YAML::Any.new(memory_window.not_nil!.to_i64),
+            ::YAML::Any.new("window") => ::YAML::Any.new(window.to_i64),
           } of ::YAML::Any => ::YAML::Any)
         end
         if tools_allow
@@ -256,9 +257,9 @@ module Sebas
       end
 
       private def template_version_for(resolved : TemplateLibrary::Resolved) : String?
-        return nil unless resolved.source == "library"
+        return unless resolved.source == "library"
         library = @library
-        return nil unless library
+        return unless library
         entry = library.entries.find { |e| e.id == File.basename(resolved.dir) }
         entry.try(&.template_version)
       end

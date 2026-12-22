@@ -176,7 +176,7 @@ module Sebas
           category = optional_string(params, "category")
           memory_window = params["memory_window"]?.try(&.as_i?)
           tools_allow = params["tools_allow"]?.try(&.as_a?).try do |items|
-            items.map { |item| item.as_s? }.compact
+            items.compact_map(&.as_s?)
           end
           begin
             tags = string_array(params, "tags")

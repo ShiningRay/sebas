@@ -404,7 +404,7 @@ describe "agents.create 覆盖集与审计载荷（M10.5-WP3 #918）" do
       providers:
         deepseek:
           api_key: k-test
-          base_url: https://api.deepseek.com
+          base_url: https://example.com
           protocol: openai-compatible
       agents:
         main:
@@ -428,8 +428,10 @@ describe "agents.create 覆盖集与审计载荷（M10.5-WP3 #918）" do
       cfg = ::Sebas::Platform::Config::Loader.load(config_path)
       agent = cfg.agents["ovr-wf"].should_not be_nil
       agent.provider.should eq("deepseek")
-      agent.memory.not_nil!.window.should eq(12)
-      agent.tools.not_nil!.allow.should eq(["memory.save"])
+      mem = agent.memory || raise "memory window missing"
+      mem.window.should eq(12)
+      tools = agent.tools || raise "tools allow missing"
+      tools.allow.should eq(["memory.save"])
       agent.category.should eq("ops")
     ensure
       store.close
