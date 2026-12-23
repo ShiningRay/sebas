@@ -89,12 +89,15 @@
   首填落 refs（只写 vault 会让重启丢凭据）。回执/日志/错误永不回显凭据值；disabled 账号不启动，重建失败如实报失败。
   CLI：`sebas accounts rotate-credential <channel>/<account> <name> --source file:<path>|env:<NAME>|stdin`。
 - `sebas accounts create --qr <channel>/<account_id> [--agent <agent_id>]`（M8.8-WP4 #849；`--agent` 缺省
-  `main`，与 setup 的缺省一致，配置无该 agent 时合并校验拒绝）：本地 CLI 驱动 onboarding
-  `Flow` 取得扫码凭据（设备码/轮询全内存态），经与 `sebas setup` 扫码分支共用的 `Landing` 落地服务写 vault 与
-  `credential_refs`（先 vault 后配置、失败按引用回滚、五态回执 Accepted/Unverified/Duplicate/Rejected/Failed）——
-  与 setup/admin 不存在第二条配置写路径。仅 lark/wecom；经 setup 的 data_dir 级排他锁互斥；`--non-interactive`
-  不渲染二维码只给 URL；授权未完成不落盘；日志、回执与异常消息不含 secret 与设备码——终端/管理台
-  出于扫码目的展示 `verification_url` 本身（企微该 URL 即二维码载荷、内嵌 `scode`，见
+  `main`，与 setup 的缺省一致，配置无该 agent 时合并校验拒绝）：lark/wecom/weixin 由本地 CLI 驱动 onboarding
+  `Flow` 取得扫码凭据（设备码/轮询全内存态），dingtalk/telegram 的扫码会话驻 gateway，CLI 经 onboarding IPC
+  委托（`GatewayQr`：`onboarding.begin/poll/verify/cancel`；gateway 未运行时先提示启动 gateway 或手工凭据配置，
+  不静默失败；telegram 还需 manager_bot）；qqbot 提示网页创建（无扫码）。两条路径最终都经与 `sebas setup` 扫码分支
+  共用的 `Landing` 落地服务写 vault 与 `credential_refs`（先 vault 后配置、失败按引用回滚、五态回执
+  Accepted/Unverified/Duplicate/Rejected/Failed）——与 setup/admin 不存在第二条配置写路径。本地 Flow 经 setup 的
+  data_dir 级排他锁互斥；`--non-interactive` 不渲染二维码只给 URL；授权未完成不落盘；本地 Flow 遇平台要求的
+  4–8 位验证码时交互终端从 stdin 读取、非交互终端取消并按失败退出；日志、回执与异常消息不含 secret 与设备码——
+  终端/管理台出于扫码目的展示 `verification_url` 本身（企微该 URL 即二维码载荷、内嵌 `scode`，见
   [10-security.md](10-security.md) §10.5 的重放面口径）。鉴权、幂等形状跟 accounts.create
   （[accounts-admin-write.md](../proposals/accounts-admin-write.md) §7）。
 - `accounts.status {channel, account_id}` 只读运行期快照（IPC 查询串/NDJSON、HTTP GET `/api/v1/accounts.status` 同形）：
@@ -107,8 +110,8 @@
   - `last_event_at`：沿用入站事件记录。
 - 查询无副作用：不触发刷新/发送/探测，不写 SQLite，不回显任何凭据值；未绑定运行态 `token` / `rate_limit` 为 null，不伪造空对象；
   gateway 未装配统一 501。`accounts.delete` 注销后清空该账号事件环（限流桶随适配器实例消亡）；CLI 面板 `sebas accounts status <channel>/<account>`。
-- `onboarding.begin / onboarding.poll / onboarding.cancel / onboarding.verify`（Web 扫码接线，#867；M10.2-WP1 #875 加 verify、M10.2-WP8 #882 扩三渠道）：lark/wecom/weixin/qqbot/telegram（qqbot 无扫码创建，begin 即报「不支持」；telegram managed 需 gateway 运行且 manager_bot 已配置），AUTH_REQUIRED，
-  IPC 查询串与 HTTP POST `/api/v1/onboarding.*` 同形。会话与 device_code 全程驻网关内存，web 只拿
+- `onboarding.begin / onboarding.poll / onboarding.cancel / onboarding.verify`（Web 扫码接线，#867；M10.2-WP1 #875 加 verify、M10.2-WP8 #882 扩三渠道、M10.3-WP5 #891 加 dingtalk）：lark/wecom/weixin/qqbot/telegram/dingtalk（qqbot 无扫码创建，begin 即报「不支持」；telegram managed 需 gateway 运行且 manager_bot 已配置；dingtalk 走设备授权），AUTH_REQUIRED，
+  IPC（`sebas accounts create --qr` 的 dingtalk/telegram 分流与管理台）与 HTTP POST `/api/v1/onboarding.*` 同形、共用同一 `Commands` 与 `OnboardingService` 语义。会话与 device_code 全程驻网关内存，web 只拿
   `verification_url`（扫码必需的展示件；企微该 URL 内嵌 `scode`，重放面口径见
   [10-security.md](10-security.md) §10.5）与轮询态；**凭据与设备码不出网关**。`begin {channel, account_id, agent_id?}`
   （agent 缺省 `main`，#866 同口径）回 `{attempt_id, channel, platform, verification_url, qr_matrix, interval,

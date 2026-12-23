@@ -8,6 +8,11 @@
 # 第二条配置写路径。setup 与本入口互斥：经 `Setup::Session` 的 data_dir 级
 # 排他锁；gateway 侧改动由配置热更新自行接管。
 #
+# 钉钉 managed 与 Telegram Managed Bots 的扫码会话/监听器只存在于 gateway
+# 进程（`OnboardingService`），`--qr dingtalk/<id>` / `--qr telegram/<id>`
+# 分流到 `GatewayQr` 经 onboarding IPC 完成同一套状态机与 Landing；其余渠道
+# 仍在本地进程内跑 `Flow`（见 `GatewayQr::GATEWAY_CHANNELS`）。
+#
 # 安全口径：回执、日志与终端输出不含 secret 与设备码；非 TTY / `--non-interactive`
 # 不渲染二维码，只给 URL 并说明需人工完成扫码；授权未完成时不落任何盘。
 require "path"
@@ -15,6 +20,7 @@ require "../keys/keys"
 require "../setup/session"
 require "./feishu"
 require "./flow"
+require "./gateway_qr"
 require "./landing"
 require "./wecom"
 require "./weixin"
@@ -38,26 +44,37 @@ module Sebas
           non_interactive : Bool
 
         # 返回退出码：0 = 回执成功态（Accepted/Unverified/Duplicate），1 = 失败。
-        # provider_factory / prober / clock / sleeper 供 spec 注入替身，缺省走真实
-        # 平台适配器与网络探测。
+        # provider_factory / prober / clock / sleeper / gateway_client_factory 供
+        # spec 注入替身，缺省走真实平台适配器、IPC 与网络探测。stdin 用于本地
+        # Flow 的二次验证码读取（非交互不读）。
         def self.run(args : Array(String), data_dir : Path, config_path : Path?,
                      stdout : IO = STDOUT,
                      provider_factory : Proc(String, Provider?)? = nil,
                      prober : Prober? = nil,
                      keyring = ::Sebas::Platform::Keys.platform_keyring,
                      clock : Proc(Int64)? = nil,
-                     sleeper : Proc(Time::Span, Nil)? = nil) : Int32
+                     sleeper : Proc(Time::Span, Nil)? = nil,
+                     stdin : IO = STDIN,
+                     gateway_client_factory : Proc(Path, GatewayQr::Client)? = nil) : Int32
           options = parse_options(args, stdout)
           return 1 unless options
+
+          if GatewayQr.handles?(options.channel)
+            return GatewayQr.run(options.channel, options.account_id, options.agent_id,
+              options.non_interactive, data_dir, stdout: stdout, stdin: stdin,
+              client_factory: gateway_client_factory, sleeper: sleeper)
+          end
 
           provider = resolve_provider(options.channel, provider_factory, stdout)
           return 1 unless provider
 
           # Flow 驱动扫码：非授权终态直接退出，未写任何盘（Flow 只持内存态）。
+          reader = options.non_interactive ? nil : -> { stdin.gets || "" }
           flow = Flow.new(provider, ->(line : String) { stdout.puts(line) },
             interactive: !options.non_interactive,
             clock: clock || -> { Time.utc.to_unix },
-            sleeper: sleeper || ->(span : Time::Span) { sleep span })
+            sleeper: sleeper || ->(span : Time::Span) { sleep span },
+            verify_reader: reader)
           result = begin
             flow.run
           rescue ex
@@ -144,16 +161,8 @@ module Sebas
             # M10.2-WP8 #882（Q2=A）：QQ 无扫码创建——网页创建 + 绑定已有 Bot。
             stdout.puts "QQ 渠道机器人请在 QQ 开放平台（https://q.qq.com）网页创建，拿到 AppID/AppSecret 后在这里手工配置（credential_refs.app_id/app_secret）。"
             nil
-          when "dingtalk"
-            stdout.puts "钉钉 managed 扫码创建需要 gateway 运行：请启动 gateway 后经 onboarding IPC 操作；未运行时先用手工凭据配置。"
-            nil
-          when "telegram"
-            # M10.2-WP7 #881（Q12=A）：Managed Bots 扫码要求 gateway 运行
-            # （listener 在 gateway 进程 claim）。CLI 侧不进程内起 provider，
-            # 明确提示走 gateway IPC（sebas onboarding 命令）或手工 bot_token。
-            stdout.puts "Telegram Managed Bots 扫码创建需要 gateway 运行：请启动 gateway 后经 `sebas onboarding begin/poll`（IPC）操作；gateway 未运行时可先用手工 bot_token 配置（credential_refs.bot_token）。"
-            nil
           else
+            # dingtalk / telegram 在 run 开头已分流到 GatewayQr；其余渠道无扫码。
             stdout.puts "当前平台不支持扫码创建，请改用手工配置。"
             nil
           end

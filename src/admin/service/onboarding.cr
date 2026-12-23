@@ -3,6 +3,7 @@ require "mutex"
 require "random"
 require "../../log"
 require "../../platform/onboarding/feishu"
+require "../../platform/onboarding/dingtalk"
 require "../../platform/onboarding/landing"
 require "../../platform/onboarding/qr"
 require "../../platform/onboarding/probe"
@@ -85,6 +86,9 @@ module Sebas
         @provider_factory : Proc(String, ::Sebas::Platform::Onboarding::Provider?)?
         @clock : Proc(Int64)?
         @id_gen : Proc(String)?
+        # 钉钉 provider 的 transport 注入（spec 用假 transport 验证默认
+        # resolve_provider 的 dingtalk 分支，不联网；线上缺省走 HttpTransport）。
+        @dingtalk_transport : ::Sebas::Platform::Onboarding::Dingtalk::Transport?
 
         def initialize(@config_path : Path, @data_dir : Path,
                        @vault : ::Sebas::Platform::Keys::EncryptedFileVault?,
@@ -92,7 +96,8 @@ module Sebas
                        @prober : ::Sebas::Platform::Onboarding::Prober? = nil,
                        @provider_factory : Proc(String, ::Sebas::Platform::Onboarding::Provider?)? = nil,
                        @clock : Proc(Int64)? = nil,
-                       @id_gen : Proc(String)? = nil)
+                       @id_gen : Proc(String)? = nil,
+                       @dingtalk_transport : ::Sebas::Platform::Onboarding::Dingtalk::Transport? = nil)
         end
 
         record BeginInput, channel : String, account_id : String, agent_id : String
@@ -455,9 +460,12 @@ module Sebas
             return factory.call(channel)
           end
           case channel
-          when "lark"     then ::Sebas::Platform::Onboarding::Feishu::Provider.new
-          when "wecom"    then ::Sebas::Platform::Onboarding::Wecom::Provider.new
-          when "weixin"   then ::Sebas::Platform::Onboarding::Weixin::Provider.new
+          when "lark"   then ::Sebas::Platform::Onboarding::Feishu::Provider.new
+          when "wecom"  then ::Sebas::Platform::Onboarding::Wecom::Provider.new
+          when "weixin" then ::Sebas::Platform::Onboarding::Weixin::Provider.new
+          when "dingtalk"
+            ::Sebas::Platform::Onboarding::Dingtalk::Provider.new(
+              @dingtalk_transport || ::Sebas::Platform::Onboarding::Dingtalk::HttpTransport.new)
           when "telegram" then telegram_managed_provider
           end
         end

@@ -326,7 +326,7 @@ class Sebas::Platform::Setup::Wizard
       @ui.puts "  Telegram 渠道接入手册："
       @ui.puts "    - 手工路径：用 @BotFather 创建 Bot，把 Bot 凭据以 credential_refs 指针绑定到 vault（下一步）。"
       @ui.puts "    - 托管创建路径（可选）：先配置 manager bot（@BotFather 开启 Bot Management Mode），"
-      @ui.puts "      gateway 启动后经 `sebas onboarding begin/poll` 扫 t.me/newbot 深链自动创建子 Bot。"
+      @ui.puts "      gateway 启动后经 `sebas accounts create --qr telegram/<account>`（onboarding IPC）扫 t.me/newbot 深链自动创建子 Bot。"
       method = ask_index("是否现在配置 manager bot（托管创建的一次性配置）？",
         ["跳过（可稍后手工补 channels.telegram.manager_bot）", "现在配置"], 0)
       return method if method.is_a?(Symbol)

@@ -46,6 +46,30 @@ class ScriptedQrProvider < QrNS::Provider
   end
 end
 
+# 本地 Flow 的二次验证码：weixin 经 accounts create --qr 时从 stdin 读码，
+# 不因缺 verify_reader 直接 failed（M10.2-WP1/WP3 接线回归）。
+class VerifyQrProvider < ScriptedQrProvider
+  getter codes = [] of String
+
+  def initialize(poll_outcomes : Array(QrNS::PollOutcome))
+    super(
+      QrNS::BeginResult.new("https://example.test/qr", 300, 5, "ilinkai.weixin.qq.com"),
+      poll_outcomes,
+      credentials: {"bot_token" => "sec_wx"},
+      platform_value: "ilinkai.weixin.qq.com",
+      account_fields: {"bot_id" => "wxbot@im.bot", "api_base_url" => "https://ilinkai.weixin.qq.com"})
+  end
+
+  def verify_capable? : Bool
+    true
+  end
+
+  def verify(code : String, state : QrNS::PollState) : QrNS::PollOutcome
+    @codes << code
+    QrNS::PollOutcome.new(QrNS::PollStatus::Waiting)
+  end
+end
+
 class FakeQrProber < QrNS::Prober
   getter calls = 0
 
@@ -288,5 +312,30 @@ describe QrNS::AccountsQr do
     ensure
       lock.release(prune: true)
     end
+  end
+
+  it "weixin 本地 Flow 遇 verification_required：从 stdin 读验证码并继续到落盘" do
+    env = qr_env("verify-stdin")
+    provider = VerifyQrProvider.new([
+      qr_poll(QrNS::PollStatus::VerificationRequired),
+      qr_poll(QrNS::PollStatus::Waiting),
+      qr_poll(QrNS::PollStatus::Authorized),
+    ])
+    stdout = IO::Memory.new
+    now = 1000_i64
+    code = QrNS::AccountsQr.run(["--qr", "weixin/personal"], env.data_dir, env.config_path,
+      stdout: stdout,
+      provider_factory: ->(_channel : String) { provider.as(QrNS::Provider) },
+      prober: FakeQrProber.new(QrNS::ProbeResult.ok), keyring: nil,
+      clock: -> { now += 10; now }, sleeper: ->(_span : Time::Span) { nil },
+      stdin: IO::Memory.new("654321\n"))
+    code.should eq(0)
+    provider.codes.should eq(["654321"])
+    text = stdout.to_s
+    text.should contain("平台要求二次验证码（4-8 位数字），请输入：")
+    text.should contain("扫码落地 weixin/personal：accepted")
+    doc = YAML.parse(File.read(env.config_path))
+    accounts = doc["channels"]["weixin"]["accounts"].as_a
+    accounts.any? { |a| a["id"].as_s == "personal" && a["bot_id"].as_s == "wxbot@im.bot" }.should be_true
   end
 end
