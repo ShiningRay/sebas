@@ -55,6 +55,12 @@ module Sebas
           row
         end
 
+        # 清掉失效 session（op9 Invalid Session / 4006 / 4007 / 4900~4913）：
+        # 下一次连接改走 Identify，不再无限 Resume 同一个无效 session。
+        def session_clear(account_id : String) : Nil
+          @db.exec("DELETE FROM qqbot_sessions WHERE account_id = ?", account_id)
+        end
+
         # 入库（§7 写入顺序 1）：同一事务保存原始消息、dispatched=0。
         # UNIQUE(event_id) 兜底去重；返回新入库的 event_id。
         def events_save(account_id : String,

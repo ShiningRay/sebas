@@ -1176,14 +1176,7 @@ if (typeof document !== "undefined") {
     }
   }
 
-  async function pollOnce(attemptId, intervalMs) {
-    let result;
-    try {
-      result = await api("/api/v1/onboarding.poll", { method: "POST", body: { attempt_id: attemptId } });
-    } catch (err) {
-      render([`轮询失败：${err.message || err}`]);
-      return;
-    }
+  async function handlePollResult(attemptId, intervalMs, result) {
     if (!result.ok) {
       clearQr();
       render([`轮询失败（${result.status}）：${result.error && result.error.message ? result.error.message : "unknown"}`]);
@@ -1203,6 +1196,29 @@ if (typeof document !== "undefined") {
       actionsBox.hidden = false;
       render([`状态：需要二次验证码（连错 ${body.verify_failure || 0}/${body.verify_max || 3}）。`, "输入验证码后点 verify。"]);
       return;
+    }
+    if (status === "overwrite_required") {
+      const label = `${body.channel || "-"}/${body.account_id || "-"}`;
+      const confirmed = typeof window.confirm === "function" &&
+        window.confirm(`账号 ${label} 已存在且凭据不同，是否覆盖原有配置？`);
+      if (!confirmed) {
+        clearQr();
+        verifyForm.hidden = true;
+        actionsBox.hidden = false;
+        render(["已取消覆盖，原账号保持不变。", `attempt_id：${attemptId}`]);
+        return;
+      }
+      let overwritten;
+      try {
+        overwritten = await api("/api/v1/onboarding.poll", {
+          method: "POST",
+          body: { attempt_id: attemptId, overwrite: true },
+        });
+      } catch (err) {
+        render([`覆盖请求失败：${err.message || err}`]);
+        return;
+      }
+      return handlePollResult(attemptId, intervalMs, overwritten);
     }
     if (status === "authorized" || status === "accepted" || status === "unverified" || status === "duplicate") {
       clearQr();
@@ -1225,6 +1241,17 @@ if (typeof document !== "undefined") {
     verifyForm.hidden = true;
     actionsBox.hidden = false;
     render([`状态：${status}${body.message ? `（${body.message}）` : ""}`, "未写凭据或账号；可重新 begin。"]);
+  }
+
+  async function pollOnce(attemptId, intervalMs) {
+    let result;
+    try {
+      result = await api("/api/v1/onboarding.poll", { method: "POST", body: { attempt_id: attemptId } });
+    } catch (err) {
+      render([`轮询失败：${err.message || err}`]);
+      return;
+    }
+    return handlePollResult(attemptId, intervalMs, result);
   }
 
   onbForm.addEventListener("submit", async (event) => {

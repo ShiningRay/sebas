@@ -88,7 +88,7 @@
   `credential_refs`——vault 先写，Loader 先验被拒或原子写失败时逆序恢复 vault 快照，配置与 vault 都回滚；Q4 缺凭据账号
   首填落 refs（只写 vault 会让重启丢凭据）。回执/日志/错误永不回显凭据值；disabled 账号不启动，重建失败如实报失败。
   CLI：`sebas accounts rotate-credential <channel>/<account> <name> --source file:<path>|env:<NAME>|stdin`。
-- `sebas accounts create --qr <channel>/<account_id> [--agent <agent_id>]`（M8.8-WP4 #849；`--agent` 缺省
+- `sebas accounts create --qr <channel>/<account_id> [--agent <agent_id>] [--yes]`（M8.8-WP4 #849；`--agent` 缺省
   `main`，与 setup 的缺省一致，配置无该 agent 时合并校验拒绝）：lark/wecom/weixin 由本地 CLI 驱动 onboarding
   `Flow` 取得扫码凭据（设备码/轮询全内存态），dingtalk/telegram 的扫码会话驻 gateway，CLI 经 onboarding IPC
   委托（`GatewayQr`：`onboarding.begin/poll/verify/cancel`；gateway 未运行时先提示启动 gateway 或手工凭据配置，
@@ -100,6 +100,10 @@
   终端/管理台出于扫码目的展示 `verification_url` 本身（企微该 URL 即二维码载荷、内嵌 `scode`，见
   [10-security.md](10-security.md) §10.5 的重放面口径）。鉴权、幂等形状跟 accounts.create
   （[accounts-admin-write.md](../proposals/accounts-admin-write.md) §7）。
+  同账号 id 但凭据不同时交互式询问是否覆盖；确认后 `Landing#land(overwrite: true)` 覆盖 vault/配置且不新增账号
+  （另一账号占用同一应用仍拒绝），并触发 gateway `config.reload` 同步重载；非交互必须显式 `--yes`。gateway
+  委托渠道由 `onboarding.poll {attempt_id, overwrite: true}` 确认（`overwrite_required` 状态等确认），迁移后
+  QQ 适配器按新凭据摘旧建新；`--yes` 可跳过本地/GatewayQr 的询问。
 - `accounts.status {channel, account_id}` 只读运行期快照（IPC 查询串/NDJSON、HTTP GET `/api/v1/accounts.status` 同形）：
   - `health` / `bound`：监督体双键只读快照 + 适配器；`disabled` / `parked` 是独立状态，不伪装 `offline`；`missing` = Q4 显式缺凭据账号。
   - `token`：`state ∈ valid / expiring / expired / unknown / not_applicable` + `expires_at`；只读缓存不触发刷新（30 分钟提前刷新缓冲沿用），
@@ -116,10 +120,11 @@
   [10-security.md](10-security.md) §10.5）与轮询态；**凭据与设备码不出网关**。`begin {channel, account_id, agent_id?}`
   （agent 缺省 `main`，#866 同口径）回 `{attempt_id, channel, platform, verification_url, qr_matrix, interval,
   expires_in}`（`qr_matrix` 为 01 行矩阵渲染辅助，`verification_url` 才是规范事实）；
-  同渠道单活，新 begin 使旧 attempt 失效。`poll {attempt_id}` 推进一步回
-  `{status: waiting|slow_down|denied|expired|failed|accepted|unverified|duplicate|rejected, ...}`——authorized
+  同渠道单活，新 begin 使旧 attempt 失效。`poll {attempt_id, overwrite?}` 推进一步回
+  `{status: waiting|slow_down|denied|expired|failed|accepted|unverified|duplicate|rejected|overwrite_required, ...}`——authorized
   时同步经 `Landing` 落地（唯一扫码写路径，#692 §7；经 Setup::Lock 与 CLI setup/扫码互斥）并回五态回执 +
-  `restart_required`/`degraded`（落地成功后热生效）。provider 异常按 `failed` 收会话（与 CLI Flow fail-fast
+  `restart_required`/`degraded`（落地成功后热生效）。同账号异凭据先回 `overwrite_required` 保留已授权 attempt；
+  `poll {attempt_id, overwrite: true}` 才覆盖并继续落地。provider 异常按 `failed` 收会话（与 CLI Flow fail-fast
   同语义）。`cancel {attempt_id}` 主动收会话。过期会话在 begin/poll 时惰性清除；网关重启即全部丢失（客户端
   重新 begin）。已知窗口：Landing 原子写与并发 admin 写命令的理论竞态由 Loader 先验兜底，单管理员形态可接受。
 

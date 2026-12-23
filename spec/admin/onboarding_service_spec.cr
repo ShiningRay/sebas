@@ -262,6 +262,39 @@ describe OSV do
     service.poll(os_params({"attempt_id" => attempt})).ok?.should be_false
   end
 
+  it "同账号异凭据：先回 overwrite_required 保留授权，确认 overwrite 后才覆盖并 reload" do
+    env = os_env("overwrite")
+    reload = ReloadRecorder.new
+    first = os_service(env, ScriptedOnboardProvider.new(
+      [ONB::PollOutcome.new(ONB::PollStatus::Authorized)],
+      credentials: {"app_id" => "svc_qr", "app_secret" => "sec_old"}), reload: reload)
+    first_attempt = begin_ok(first)["attempt_id"].as_s
+    os_payload(first.poll(os_params({"attempt_id" => first_attempt})))["status"].as_s.should eq("accepted")
+
+    second = os_service(env, ScriptedOnboardProvider.new(
+      [ONB::PollOutcome.new(ONB::PollStatus::Authorized)],
+      credentials: {"app_id" => "svc_qr", "app_secret" => "sec_new"}), reload: reload)
+    attempt = begin_ok(second)["attempt_id"].as_s
+    pending = os_payload(second.poll(os_params({"attempt_id" => attempt})))
+    pending["status"].as_s.should eq("overwrite_required")
+    pending["overwrite_required"].as_bool.should be_true
+    pending["ok"].as_bool.should be_false
+    reload.calls.size.should eq(1)
+
+    again = os_payload(second.poll(os_params({"attempt_id" => attempt})))
+    again["status"].as_s.should eq("overwrite_required")
+    confirmed = JSON.parse(%({"attempt_id": #{attempt.to_json}, "overwrite": true}))
+    accepted = os_payload(second.poll(confirmed))
+    accepted["status"].as_s.should eq("accepted")
+    accepted["reload"].as_s.should eq("applied")
+    reload.calls.size.should eq(2)
+
+    vault = OPK::EncryptedFileVault.open(env.data_dir / "secrets.vault", nil)
+    vault.reload!
+    vault.get("lark", "team", "app_secret").should eq("sec_new")
+    second.poll(os_params({"attempt_id" => attempt})).ok?.should be_false
+  end
+
   it "探测失败 → unverified 成功态，账号已写入不回滚" do
     env = os_env("unverified")
     provider = ScriptedOnboardProvider.new([ONB::PollOutcome.new(ONB::PollStatus::Authorized)])

@@ -43,10 +43,15 @@ private def gqr_accepted_payload(
   }.to_json)
 end
 
+private def gqr_overwrite_payload : Hash(String, JSON::Any)
+  gqr_json(%({"status": "overwrite_required", "attempt_id": "att-1", "channel": "dingtalk", "account_id": "bot1", "ok": false, "overwrite_required": true, "message": "账号 dingtalk/bot1 已存在且凭据不同；是否覆盖原有配置？"}))
+end
+
 # 记录调用并回放预置响应；begin/poll/verify 均可注入异常以测错误呈现。
 class ScriptedGatewayQrClient < GQr::Client
   getter begin_calls = [] of Tuple(String, String, String)
   getter poll_calls = [] of String
+  getter poll_overwrite_flags = [] of Bool
   getter verify_calls = [] of Tuple(String, String)
   getter cancel_calls = [] of String
 
@@ -65,8 +70,9 @@ class ScriptedGatewayQrClient < GQr::Client
     @begin_payload
   end
 
-  def poll(attempt_id : String) : Hash(String, JSON::Any)
+  def poll(attempt_id : String, overwrite : Bool = false) : Hash(String, JSON::Any)
     @poll_calls << attempt_id
+    @poll_overwrite_flags << overwrite
     if message = @poll_error
       raise GQr::Error.new(message)
     end
@@ -255,6 +261,50 @@ describe GQr do
     run = gqr_run(client)
     run.code.should eq(1)
     run.output.should contain("扫码未完成（failed）：钉钉 poll 返回 errcode=500，未写任何配置。")
+  end
+
+  it "overwrite_required：交互确认后带 overwrite=true 再 poll，成功落地" do
+    client = ScriptedGatewayQrClient.new(
+      gqr_begin_payload, [gqr_overwrite_payload, gqr_accepted_payload])
+    run = gqr_run(client, stdin: "y\n")
+    run.code.should eq(0)
+    run.output.should contain("是否覆盖原有配置？[y/N]")
+    client.poll_calls.should eq(["att-1", "att-1"])
+    client.poll_overwrite_flags.should eq([false, true])
+    client.cancel_calls.should be_empty
+  end
+
+  it "overwrite_required：答 n 或 --non-interactive 无 --yes 时取消会话、退出 1" do
+    declined = ScriptedGatewayQrClient.new(
+      gqr_begin_payload, [gqr_overwrite_payload])
+    run = gqr_run(declined, stdin: "n\n")
+    run.code.should eq(1)
+    run.output.should contain("已取消覆盖，原账号保持不变")
+    declined.cancel_calls.should eq(["att-1"])
+    declined.poll_overwrite_flags.should eq([false])
+
+    nonint = ScriptedGatewayQrClient.new(
+      gqr_begin_payload, [gqr_overwrite_payload])
+    stdout = IO::Memory.new
+    root = Path[Dir.tempdir, "sebas-gateway-qr-overwrite-nonint", Random::Secure.hex(6)]
+    FileUtils.mkdir_p(root / "ipc")
+    File.write(root / "ipc" / "discovery.json", "{}")
+    code = GQrNS::AccountsQr.run(["--qr", "dingtalk/bot1", "--non-interactive"], root, nil,
+      stdout: stdout, stdin: IO::Memory.new(""),
+      gateway_client_factory: ->(_path : Path) { nonint.as(GQr::Client) },
+      sleeper: ->(_span : Time::Span) { nil })
+    code.should eq(1)
+    stdout.to_s.should contain("--yes")
+    nonint.cancel_calls.should eq(["att-1"])
+  end
+
+  it "overwrite_required：--yes 直接确认并覆盖" do
+    client = ScriptedGatewayQrClient.new(
+      gqr_begin_payload, [gqr_overwrite_payload, gqr_accepted_payload])
+    run = gqr_run(client, args: ["--qr", "dingtalk/bot1", "--yes"], stdin: "")
+    run.code.should eq(0)
+    run.output.should_not contain("是否覆盖原有配置")
+    client.poll_overwrite_flags.should eq([false, true])
   end
 
   it "reload=failed：配置已写入但运行态未生效，逐条打印错误并退出 1" do

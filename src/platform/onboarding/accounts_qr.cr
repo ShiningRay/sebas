@@ -32,7 +32,7 @@ module Sebas
       module AccountsQr
         Log = ::Sebas::Log.for("cli.accounts.qr")
 
-        USAGE = "accounts create --qr <channel>/<account_id> [--agent <agent_id>] [--non-interactive]"
+        USAGE = "accounts create --qr <channel>/<account_id> [--agent <agent_id>] [--non-interactive] [--yes]"
 
         SUPPORTED_CHANNELS = %w[lark wecom weixin qqbot telegram dingtalk]
 
@@ -42,7 +42,7 @@ module Sebas
         DEFAULT_AGENT_ID = "main"
 
         record Options, channel : String, account_id : String, agent_id : String,
-          non_interactive : Bool
+          non_interactive : Bool, auto_confirm : Bool = false
 
         # 返回退出码：0 = 回执成功态（Accepted/Unverified/Duplicate），1 = 失败。
         # provider_factory / prober / clock / sleeper / gateway_client_factory 供
@@ -63,7 +63,8 @@ module Sebas
           if GatewayQr.handles?(options.channel)
             return GatewayQr.run(options.channel, options.account_id, options.agent_id,
               options.non_interactive, data_dir, stdout: stdout, stdin: stdin,
-              client_factory: gateway_client_factory, sleeper: sleeper)
+              client_factory: gateway_client_factory, sleeper: sleeper,
+              auto_confirm: options.auto_confirm)
           end
 
           provider = resolve_provider(options.channel, provider_factory, stdout)
@@ -87,11 +88,11 @@ module Sebas
             return 1
           end
 
-          land(options, result, data_dir, config_path, stdout, prober, keyring)
+          land(options, result, data_dir, config_path, stdout, prober, keyring, stdin)
         end
 
         private def self.parse_options(args : Array(String), stdout : IO) : Options?
-          target, agent, non_interactive = parse_flags(args, stdout)
+          target, agent, non_interactive, auto_confirm = parse_flags(args, stdout)
           return unless target
           parts = target.split('/', 2)
           if parts.size != 2 || parts[0].empty? || parts[1].empty?
@@ -103,15 +104,17 @@ module Sebas
             stdout.puts "渠道 #{channel} 不支持扫码创建（支持：#{SUPPORTED_CHANNELS.join(" / ")}）。"
             return
           end
-          Options.new(channel, parts[1], agent || DEFAULT_AGENT_ID, non_interactive)
+          Options.new(channel, parts[1], agent || DEFAULT_AGENT_ID, non_interactive, auto_confirm)
         end
 
-        # flag 扫描：返回 {target, agent, non_interactive}；agent 可缺省（落缺省
-        # main），用法错误时 target 为 nil。
-        private def self.parse_flags(args : Array(String), stdout : IO) : {String?, String?, Bool}
+        # flag 扫描：返回 {target, agent, non_interactive, auto_confirm}；agent
+        # 可缺省（落缺省 main），用法错误时 target 为 nil。--yes/-y 用于非交互
+        # 或跳过覆盖确认。
+        private def self.parse_flags(args : Array(String), stdout : IO) : {String?, String?, Bool, Bool}
           target : String? = nil
           agent : String? = nil
           non_interactive = false
+          auto_confirm = false
           index = 0
           while index < args.size
             arg = args[index]
@@ -120,11 +123,14 @@ module Sebas
             elsif arg == "--non-interactive"
               non_interactive = true
               index += 1
+            elsif arg == "--yes" || arg == "-y"
+              auto_confirm = true
+              index += 1
             elsif arg == "--agent"
               value = args[index + 1]?
               if value.nil? || value.starts_with?("-")
                 stdout.puts "usage: sebas #{USAGE}（--agent 需要一个值）"
-                return {nil, nil, non_interactive}
+                return {nil, nil, non_interactive, auto_confirm}
               end
               agent = value
               index += 2
@@ -133,7 +139,7 @@ module Sebas
               index += 1
             elsif arg.starts_with?("-")
               stdout.puts "usage: sebas #{USAGE}（未知参数 #{arg}）"
-              return {nil, nil, non_interactive}
+              return {nil, nil, non_interactive, auto_confirm}
             else
               target = arg
               index += 1
@@ -141,9 +147,9 @@ module Sebas
           end
           unless target
             stdout.puts "usage: sebas #{USAGE}"
-            return {nil, nil, non_interactive}
+            return {nil, nil, non_interactive, auto_confirm}
           end
-          {target, agent, non_interactive}
+          {target, agent, non_interactive, auto_confirm}
         end
 
         private def self.resolve_provider(channel : String,
@@ -173,7 +179,7 @@ module Sebas
         # Landing 内部校验凭据形状、重复/冲突与写入回滚；这里只编排与呈现。
         private def self.land(options : Options, result : FlowResult, data_dir : Path,
                               config_path : Path?, stdout : IO, prober : Prober?,
-                              keyring) : Int32
+                              keyring, stdin : IO) : Int32
           unless config_path
             stdout.puts "缺少配置文件路径：请先运行 `sebas setup` 或用 --config 指定。"
             return 1
@@ -202,12 +208,62 @@ module Sebas
             landing = Landing.new(session.config_path, session.vault,
               prober: prober || NetworkProber.new)
             receipt = landing.land(request)
+            overwritten = false
+            if receipt.overwrite_conflict?
+              unless confirm_overwrite(options, receipt, stdout, stdin)
+                return 1
+              end
+              receipt = landing.land(request, overwrite: true)
+              overwritten = true
+            end
             stdout.puts receipt.summary_line
             receipt.notes.each { |note| stdout.puts "    · #{note}" }
-            receipt.ok? ? 0 : 1
+            return 1 unless receipt.ok?
+            if overwritten
+              return 1 unless reload_gateway_after_overwrite(data_dir, stdout)
+            end
+            0
           ensure
             session.close
           end
+        end
+
+        # 同账号 id 凭据不同：默认询问是否覆盖；--yes 直接覆盖；--non-interactive
+        # 无法询问时明确要求 --yes，不能静默覆盖或静默失败。
+        private def self.confirm_overwrite(options : Options, receipt : Receipt,
+                                           stdout : IO, stdin : IO) : Bool
+          return true if options.auto_confirm
+          stdout.puts receipt.summary_line
+          if options.non_interactive
+            stdout.puts "    当前为 --non-interactive；如需覆盖原有配置请加 --yes，原账号保持不变。"
+            return false
+          end
+          stdout.print "是否覆盖原有配置？[y/N] "
+          stdout.flush
+          answer = stdin.gets
+          confirmed = answer.nil? ? false : {"y", "yes", "是", "确认", "覆盖"}.includes?(answer.strip.downcase)
+          stdout.puts "已取消覆盖，原账号保持不变。" unless confirmed
+          confirmed
+        end
+
+        # 覆盖已成功写盘后主动让 gateway 重载（不能只等文件 watcher）；handler 内
+        # 的 reload 会经 apply_config 同步重建 QQ 适配器。gateway 未运行则配置
+        # 下次启动生效。
+        private def self.reload_gateway_after_overwrite(data_dir : Path, stdout : IO) : Bool
+          result = GatewayQr.reload_gateway(data_dir)
+          if result.nil?
+            stdout.puts "    · gateway 未运行；新配置将在下次启动时生效。"
+            return true
+          end
+          unless result.accepted
+            stdout.puts "    · 配置已覆盖，但 gateway 重载失败："
+            result.errors.each { |error| stdout.puts "        - #{error}" }
+            return false
+          end
+          stdout.puts "    · gateway 已重载并应用新配置。"
+          result.restart_required.each { |item| stdout.puts "    · 需重启项：#{item}" }
+          result.degraded.each { |item| stdout.puts "    · 降级项：#{item}" }
+          true
         end
       end
     end

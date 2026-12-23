@@ -11,6 +11,7 @@ require "random/secure"
 require "../config/schema"
 require "../../channels/qqbot/gateway"
 require "../../channels/telegram/bot_api"
+require "./state"
 
 module Sebas
   module Platform
@@ -41,9 +42,10 @@ module Sebas
         CONNECT_TIMEOUT = 5.seconds
         READ_TIMEOUT    = 10.seconds
 
-        # 钉钉探测的 transport 可注入（本文件内 DingtalkProbe），其余渠道保持
-        # 既有直连实现；缺省构造与既有调用完全兼容。
-        def initialize(@dingtalk_probe : DingtalkProbe = DingtalkProbe.new)
+        # 钉钉探测与 QQ 探测的 transport 可注入，其余渠道保持既有直连实现；
+        # 缺省构造与既有调用完全兼容。
+        def initialize(@dingtalk_probe : DingtalkProbe = DingtalkProbe.new,
+                       @qqbot_transport : ::Sebas::Channels::Qqbot::Transport::ApiTransport = ::Sebas::Channels::Qqbot::Transport::HttpApiTransport.new)
         end
 
         def probe(channel : String, platform : String?,
@@ -130,25 +132,53 @@ module Sebas
           if app_id.nil? || app_id.strip.empty? || app_secret.nil? || app_secret.strip.empty?
             return ProbeResult.new(false, "app_id/app_secret 缺失")
           end
-          transport = ::Sebas::Channels::Qqbot::Transport::HttpApiTransport.new
           base = ::Sebas::Platform::Config::QQBOT_DEFAULT_API_BASE
-          token_result = transport.post_json(base + "/app/getAppAccessToken",
+          token_result = @qqbot_transport.post_json(base + "/app/getAppAccessToken",
             {"appId" => ::JSON::Any.new(app_id), "clientSecret" => ::JSON::Any.new(app_secret)},
             nil, 10)
-          unless token_result.status.to_s.starts_with?("2")
+          unless ok_status?(token_result.status)
             return ProbeResult.new(false, "getAppAccessToken HTTP #{token_result.status}")
           end
-          parsed = ::JSON.parse(token_result.body)
-          token = parsed.dig?("token").try(&.as_s?) || parsed.dig?("access_token").try(&.as_s?) ||
-                  parsed.dig?("data", "token").try(&.as_s?)
+          token = parse_qqbot_token(token_result.body)
           return ProbeResult.new(false, "getAppAccessToken 响应无 token 字段") if token.nil? || token.empty?
-          gateway_result = transport.post_json(base + "/gateway", {} of String => ::JSON::Any, token, 10)
-          unless gateway_result.status.to_s.starts_with?("2")
-            return ProbeResult.new(false, "gateway HTTP #{gateway_result.status}")
-          end
-          ProbeResult.ok
+          verify_qqbot_gateway(token)
         rescue ex
           ProbeResult.new(false, "qqbot 探测失败：#{ex.message}")
+        end
+
+        private def parse_qqbot_token(body : String) : String?
+          parsed = ::JSON.parse(body)
+          parsed.dig?("token").try(&.as_s?) || parsed.dig?("access_token").try(&.as_s?) ||
+            parsed.dig?("data", "token").try(&.as_s?)
+        rescue
+          nil
+        end
+
+        private def verify_qqbot_gateway(token : String) : ProbeResult
+          base = ::Sebas::Platform::Config::QQBOT_DEFAULT_API_BASE
+          gateway_result = @qqbot_transport.get_json(base + "/gateway", token, 10)
+          unless ok_status?(gateway_result.status)
+            return ProbeResult.new(false, "gateway HTTP #{gateway_result.status}")
+          end
+          gateway = ::JSON.parse(gateway_result.body)
+          url = gateway["url"]?.try(&.as_s?).presence
+          return ProbeResult.new(false, "gateway 响应缺少 url") if url.nil?
+          return ProbeResult.new(false, "gateway 返回的 WSS 主机不在白名单") unless qqbot_wss_url?(url)
+          ProbeResult.ok("QQ gateway 端点与 WSS 主机校验通过")
+        rescue ex : ::JSON::ParseException
+          ProbeResult.new(false, "gateway 响应不是合法 JSON（#{ex.message}）")
+        end
+
+        private def qqbot_wss_url?(url : String) : Bool
+          uri = ::URI.parse(url)
+          uri.scheme == "wss" &&
+            ::Sebas::Platform::Config::QQBOT_ALLOWED_WSS_HOSTS.includes?(uri.host || "")
+        rescue ::URI::Error
+          false
+        end
+
+        private def ok_status?(status : Int32) : Bool
+          status >= 200 && status < 300
         end
 
         # Telegram 探测（M10.2-WP7 #881，卡面「Telegram 探测只用 getMe」）：
