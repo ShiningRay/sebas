@@ -85,6 +85,11 @@ module Sebas
       Providers::ErrorText.provider_failure_reply?(reply).should be_true
       Providers::ErrorText.provider_failure_reply?("(provider error: x)").should be_true
       Providers::ErrorText.provider_failure_reply?("普通回答").should be_false
+
+      feedback = Providers::ErrorText.tool_unavailable_feedback
+      feedback.should contain("not available in this session")
+      feedback.should contain("fenced JSON protocol")
+      feedback.should_not start_with(Providers::ErrorText::TOOL_UNAVAILABLE_PREFIX)
     end
   end
 end

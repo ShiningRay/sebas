@@ -39,9 +39,12 @@
 旧配置无需增加字段即获得默认三次短暂错误重试；`fallbacks` 缺省为空，不自动发现或选择备用模型。
 
 **上游内容级错误与工具面边界**：部分聚合端点会把「模型请求了本会话未提供的工具」作为普通
-`content`（HTTP 200）返回，而不是错误状态。Sebas 在 Runtime 出口识别这类受控文案
-（`Providers::ErrorText`），转为中文失败提示并让 `turn_status`/`e2e_harness` 记为 provider
-失败轮，不把上游英文原文当最终回答透传，也不回显响应正文。
+`content`（HTTP 200）返回，而不是错误状态。Sebas 在 Runtime 的普通轮识别这类受控文案
+（`Providers::ErrorText`），不把上游英文原文当最终回答透传，也不回显响应正文：把该文本作为
+assistant 消息保留，追加固定 user 回注（工具调用未执行；只能用系统提示列出的工具或直接回答），
+再进入下一轮模型调用，让模型自我纠正。回注占用一次工具轮；轮数耗尽后仍收到该文案才返回中文
+失败提示，并由 `turn_status`/`e2e_harness` 记为 provider 失败轮。普通已解析工具调用的失败走
+`tool result (…): error: …` 回注，不在本分支。
 
 主 turn 的工具协议提示（`tool_protocol_prompt`）声明：本会话只存在清单列出的工具、没有
 shell/bash/terminal（除非列出）、能力问题只按清单回答、禁止 native tool/function calling；

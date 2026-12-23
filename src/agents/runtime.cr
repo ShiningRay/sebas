@@ -101,6 +101,9 @@ module Sebas
           # 发起新的模型请求，直接收口（在途工具调用不受影响）
           return finish_stopped(task_id, round) if stop_requested?(session_key, turn)
           completion = llm_request(session_key, turn, provider, messages, round)
+          # 上游把原生 tool call 丢弃后只回一条普通文本；不能把它当终答或
+          # 直接失败，把“未执行”的失败回注给模型，让它在下一次补全里改答。
+          next if feedback_tool_unavailable(completion, session_key, messages, task_id, round)
           if failure = completion_failure(completion, session_key, round)
             return failure
           end
@@ -302,6 +305,22 @@ module Sebas
         return "error" if Providers::ErrorText.provider_failure_reply?(text) ||
                           text.starts_with?("(turn denied")
         "success"
+      end
+
+      # 上游把原生 tool call 丢弃后只回一条普通文本：把“未执行”的失败回注
+      # 给模型并返回 true，由 round 循环 next 再请求一次补全。
+      private def feedback_tool_unavailable(completion : Providers::Completion,
+                                            session_key : String,
+                                            messages : Array(Providers::Message),
+                                            task_id : String?, round : Int32) : Bool
+        return false unless completion.ok? && Providers::ErrorText.tool_unavailable_content?(completion.text)
+        Log.warn { "provider content requested an unavailable tool; fed back to model (session=#{session_key} round=#{round})" }
+        messages << Providers::Message.new("assistant", completion.text)
+        messages << Providers::Message.new("user", Providers::ErrorText.tool_unavailable_feedback)
+        @store.append_transcript(session_key, "tool",
+          "unavailable tool: model attempted a tool not offered in this session; not executed")
+        @store.checkpoint(task_id, round) if task_id
+        true
       end
     end
   end
