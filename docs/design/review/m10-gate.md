@@ -88,10 +88,14 @@ e2e static / changes / verifier / final-verdict）以本 PR checks 为准。
 
 ## 发版口径与裁决
 
-- 冻结三条件：M10 全部 issue completed、标准五项 + 三平台 CI 全绿、本 gate 无未决阻断——前两者
-  以本 PR 合并后 GitHub 状态为准；「M10 全部 issue completed」含子期 M10.2–M10.6 各包清零。
-- v0.8.0 发版为 Maintainer 人工动作（minor 半自动：Actions `workflow_dispatch` 输入 `minor`），
-  本文件不代行裁决；未实测项须进 release notes。
+- 期级冻结条件（2026-12-23 口径修订）：M10 工作包与期子卡全部 completed（proposal 卡沿 M8/M9
+  先例打 `proposal:done` 后关闭）、标准门禁 + 两平台 CI（macOS 自托管腿 #1095 起暂停，CI 与 release
+  矩阵均为 Linux/Windows）全绿、本 gate 无未决阻断。原「三平台 CI / 三平台资产」表述随 #1095 修订为
+  两平台；macOS 产物不在本期 release 承诺内，三平台源码编译兼容纪律不变。
+- v0.8.0 发版执行方式订正：当前 main `shard.yml` / `VERSION` 为 `0.6.0`（M9 裁决跳过 `0.7.0`），
+  不能直接点 Auto Release 的 `track=minor`——`auto-release.yml` 会从 `0.6.0` 计算 `next_minor=0.7.0` 并查找
+  标题含 `0.7.0` 的 milestone 导致报错。应走显式 bump 发版 PR（`0.6.0` → `0.8.0`，同步 `shard.yml`、
+  `src/version.cr` 与 CHANGELOG 转正，沿 PR #912 先例）合并后打附注 tag `v0.8.0` 推送，触发 `release.yml`。
 
 ## 判定
 
@@ -126,25 +130,23 @@ Implementer 侧证据齐备：七包全部合并（前六包）+ 本包故障矩
 | # | 条目 | 状态 | 证据 |
 |---|---|---|---|
 | 1 | weixin/qqbot 配置可加载，缺凭据/非法 base/重复 id 有 spec | 已验证 | loader_spec、weixin_loader_spec（#877）、qqbot `validate_qqbot_app_ids`（#1014 diff） |
-| 2 | 微信真实扫码绑定（验证码/redirect/过期/取消/binded_redirect） | **未验证（真机）**；协议 fixture 已验证 | weixin_loader_spec 状态映射 + provider spec（scaned/verify_code_blocked/scaned_but_redirect/binded_redirect 全分支）；真机扫码留 Maintainer 走查 |
-| 3 | QQ 手工路径交付；UI 不宣称扫码新建 | 已验证 | entry_points_spec「qqbot 提示手工路径与开放平台，不出现扫码新建表述」+ examples/qqbot-bot.yaml |
-| 4 | QQ token 主机/intents/C2C 与群聊 msg_id 真机或协议 fixture | **未验证（真机）**；协议 fixture 已验证 | qqbot_gateway_spec（出站形状/msg_seq/4000 分片/close code 分流）+ qqbot_resume_spec（Resume 续传）；真机 C2C/群 @ 往返留走查 |
-| 5 | Telegram 三形态可读 + manager 引导到扫码创建全链 | **未验证（真机）**；三形态与 claim fixture 已验证 | telegram_credentials_spec（三形态/优先级/旧配置零改动）+ telegram_manager_spec（owner 隔离/identity 不一致/token 失败/重放去重/单活跃）；真机 managed 创建留走查 |
-| 6 | 微信 getupdates 与 QQ WSS 真实文本往返 + 多账号不串号 | **未验证（真机）**；多账号不串号已验证 | 双账号回归（WP2 #977）——各账号恰一次自己的回复；真机往返留走查 |
+| 2 | 微信真实扫码绑定 | **已验证（Maintainer 真机）** | Maintainer 2026-12-23 确认微信已验收通过（在 #1111 `55c14741` 协议修复与 #1116 `b35bdce3` 收发修复合并后的代码上验收）；状态分支由 provider spec 覆盖 |
+| 3 | QQ 手工路径与扫码绑定入口交付 | 已验证 | 手工 credential_refs 与 #1125（merge `a65b475d`）QQ 扫码绑定已有机器人双路径落地（Maintainer 2026-12-23 指令修订 Q2，扫码绑定非平台新建） |
+| 4 | QQ token 主机/intents 与真实收发 | **已验证（Maintainer 真机）** | Maintainer 2026-12-23 确认 QQ 已验收、收发信息正常（含 #1130 `e82927f2` 探测 GET / QQBot 鉴权修复）；出站分片与续传由 qqbot_gateway/resume_spec 覆盖 |
+| 5 | Telegram 凭据接入与 Managed 扫码 | **手工已验；Managed 扫码冻结顺延** | 手工 bot_token 路径 Maintainer 真机验收收发正常（三形态/优先级 spec 覆盖）；manager → t.me/newbot 深链创建子 Bot 全链未真机验收，2026-12-23 Maintainer 裁决顺延跳过、不作本期阻断（不得宣称 Managed 扫码已可用） |
+| 6 | 微信与 QQ 真实文本往返 + 多账号不串号 | **已验证（Maintainer 真机 + spec）** | Maintainer 确认微信与 QQ 真机收发信息正常；多账号不串号由双账号回归（WP2 #977）与回复回原 account_id 闸覆盖 |
 | 7 | 三类落库窗口故障注入可恢复不重复 | 已验证 | weixin_runtime_spec 三类崩溃注入（#1013，恢复且不重复处理） |
 | 8 | 热更新新增/删除/轮换后适配器启停与健康 | 已验证 | WP2 reapply 管道（#977）+ gateway_messengers telegram/qqbot/manager 分支 + telegram_manager_spec「same_config? 热更判定」（本轮）+ qqbot_resume_spec（session 续传，本轮） |
 | 9 | ReloadFailed 回执 + 无 Binding 不落 front desk | 已验证 | WP2（#977）：reload 三态回执 + owner-only 渠道闸 |
 | 10 | 扫码者单聊 allowlist、群聊默认关闭、创建者缺失 fail-closed | 已验证 | #817 既有口径 + telegram_manager_spec owner 隔离（非 owner 进隔离审计） |
 | 11 | 标准四条 + 三平台 CI + docs FAIL=0 + verify | 已验证 | WP1–WP8 各 PR CI 十项全绿记录（checks 历史） |
-| 12 | 未验证条目明确标注 | 已验证 | 即本表（2/4/5/6 真机项） |
-| 13 | SBOM 无 UNLICENSED connector；MIT 声明完整 | 已验证 | research 文档记录：qqbot 官方 SDK `UNLICENSED` 未引入（Q2=A 不交付扫码 connector，shard.lock 无 Tencent 包）；weixin 参考 `@tencent-weixin/openclaw-weixin` MIT——Crystal 独立实现，不捆绑 Node runtime |
+| 12 | 未验证/冻结条目明确标注 | 已验证 | 本表与下方清单如实区分已验项与 Managed 扫码冻结项 |
+| 13 | SBOM 无 UNLICENSED connector；MIT 声明完整 | 已验证 | research 文档记录：qqbot 官方 `UNLICENSED` npm connector 未引入（#1124 Crystal 独立实现按 MIT 依据署名，shard.lock 无 Tencent 包）；weixin 参考 `@tencent-weixin/openclaw-weixin` MIT——Crystal 独立实现，不捆绑 Node runtime |
 
-## 未验证清单（真机走查入口，Maintainer/Verifier 执行）
+## 真机走查结论与冻结未并入项（2026-12-23 Maintainer 裁决更新）
 
-1. 微信：iLink 真机扫码绑定全流程（含验证码、redirect 切换、过期刷新、取消、binded_redirect）与 getupdates 文本往返。
-2. QQ：真实 C2C 与群聊 @ 文本往返（token 主机与 intents 权限核验）。
-   - 增补（#1124，2026-12-23）：QQ 扫码绑定已有机器人全流程真机走查（手机 QQ 扫码确认 → 解密 AppSecret 落 vault、YAML 含顶层 `app_id` 与 `c2c:<user_openid>` Binding → 绑定生效后收发往返；`source` 为空时扫码页展示「第三方机器人」确认）。当前仅自动化证据（假 Transport + AES-256-GCM 实加解密 + Landing/CLI/Service spec），**真机未验证**。
-3. Telegram：manager 引导 → t.me/newbot 深链扫码创建 → child identity 校验 → token/账号落地 → 收发全链。
+- **已真机验收通过（Maintainer 确认）**：① 微信 iLink 扫码绑定与文本收发往返；② QQ 扫码绑定与文本收发往返；③ Telegram 手工 `bot_token` 路径绑定与文本收发往返。
+- **冻结未并入（满足三条件，不作为 v0.8.0 阻断）——Telegram Managed Bots 扫码创建**：manager 引导 → `t.me/newbot` 深链扫码创建子 Bot → child identity 校验 → 收发全链未做真机验收。Maintainer 裁决本期跳过、留待后续排期。三条件落实：① 此处单列未并入项，影响面为「Telegram 仅手工 `bot_token` 路径可用，Managed 扫码创建未验证」；② `README.md` 与 release notes 显式标注 Managed 扫码未并入、不呈现为已达成目标（Telegram 用 `bot_token` 手工配置）；③ 同步记入 `15-risks.md` §15.1 第 24 条②。
 
 **No-Go 红线复核**：上述自动化证据未见「秘密进日志/回执/配置」（verify 凭据正则三处文案整改后 0）、
 「无 Binding 消息进 front desk」（owner-only 闸 spec）、「多账号串号」（双账号回归）、「未知态盲重发」
@@ -208,11 +210,11 @@ Implementer 侧证据齐备：七包全部合并（前六包）+ 本包故障矩
 | # | 条目 | 状态 | 证据 |
 |---|---|---|---|
 | 1 | dingtalk 配置可加载，缺凭据、重复 client_id 有 spec | 已验证 | Loader validate_dingtalk_account（#887 diff）+ 同 client_id 唯一校验 |
-| 2 | 真实扫码绑定（WAITING/SUCCESS/FAIL/EXPIRED 全状态） | **未验证（真机）**；iLink Provider 四状态映射 spec（#1072）已验证 |
+| 2 | 真实扫码绑定 | **冻结未并入（Maintainer 真机未通过、裁决跳过）**；四状态映射 spec 已验证 |
 | 3 | QQ 手工路径不宣称扫码新建 | N/A（QQ 非本子期） |
-| 4 | token 主机、Stream 建连、C2C/群聊 msgId 有真机或协议 fixture | **未验证（真机）**；协议 fixture 已验证（dingtalk_stream_spec 7 例：open 握手/ping/disconnect/去重/退避/非法主机/token 字段解析） |
+| 4 | token 主机、Stream 建连、msgId 协议 | 协议 fixture 已验证（dingtalk_stream_spec 7 例）；**真机冻结未并入** |
 | 5 | Telegram 三形态 + manager 全链 | N/A（Telegram 非 M10.3 子期；M10.2-WP6/7 已覆盖） |
-| 6 | 真实文本往返 + 多账号不串号 | **未验证（真机）**；多账号不串号已验证（WP2 #977 双账号回归） |
+| 6 | 真实文本往返 + 多账号不串号 | 多账号不串号已验证（WP2 #977）；**真实往返冻结未并入** |
 | 7 | 三类落库窗口故障注入 | 已验证 | dingtalk_stream_spec 三窗口顺序断言（inbox 落库→ACK→发布→确认）+ 重放去重 |
 | 8 | 热更新启停与健康 | 已验证 | WP2 #977 reapply 管道 + gateway_messengers dingtalk 分支（#1076） |
 | 9 | ReloadFailed + 无 Binding fail-closed | 已验证 | WP2 #977 |
@@ -221,9 +223,15 @@ Implementer 侧证据齐备：七包全部合并（前六包）+ 本包故障矩
 | 12 | 未验证条目明确标注 | 已验证 | 即本表（2/4/6 真机项） |
 | 13 | SBOM 无 UNLICENSED connector；MIT 声明完整 | 已验证 | research 文档记录钉钉官方 SDK 未引入（Crystal 独立实现）；shard.lock 无 dingtalk connector 包 |
 
-## 未验证清单（真机走查入口，Maintainer/Verifier 执行）
+## 冻结未并入清单（2026-12-23 Maintainer 裁决，替代原真机发版阻断）
 
-1. 钉钉：一次真实扫码创建（source=sebas）→ 配对码绑定 → 单聊与群聊 @ 文本往返 → Markdown 回复 → 主动发送能力实测。
+Maintainer 用 #1129（source 改 `openClaw`）后代码做真机扫码**未通过**，明确指示「钉钉扫码没通过，先跳过」。经裁决按**冻结态交付自动化部分**处理，三条件落实：
+1. 本节单列未并入项并写明影响面：**钉钉（dingtalk）渠道在本版不具备已验证的可用性，不得用于生产或对外宣称可用**；影响仅限钉钉渠道，不影响 M10 其他子期。
+2. 产品面（`README.md` 与 release notes）显式标注钉钉本版冻结未并入、不可用，不呈现为已达成目标。
+3. 同步记入 `15-risks.md` §15.1 第 24 条①；`gates.md` M10.3 与 §14 M10 行原「真机未过不得打 tag / 另须真机」硬闸同步修订为冻结例外。
+
+后续若要启用钉钉，仍须补做以下原真机验收项（本期均**未验证**）：
+1. 真实扫码创建（另须先裁决 `source` 品牌口径：`source=sebas` 未登记，`openClaw` 页面显示他方品牌）→ 配对码绑定 → 单聊与群聊 @ 往返 → Markdown → 主动发送实测。
 2. disconnect 重连真机验证（服务端 10 秒断开语义）。
 3. TokenProvider 临期刷新真机验证（7200 秒到期窗口）。
 
@@ -232,6 +240,10 @@ Implementer 侧证据齐备：七包全部合并（前六包）+ 本包故障矩
 上述自动化证据未见「秘密落盘」（sessionWebhook 经 vault 加密、配对码哈希不进日志）、
 「未配对放行」（pairing 分支 fail-closed spec）、「多账号串号」（双账号回归）、「重启后重复处理」
 （msgId UNIQUE 去重 + dispatched 闸）四类——真机走查按同一红线复核。
+
+# M10.4 workflow 写命令闭环验收段（WP6 #909 自动化证据汇编，2026-12-22）
+
+> 补齐一级段标题（原稿漏写 H1 挂在 M10.3 段下）。
 
 ## M10.4 包一览（六包）
 
@@ -277,6 +289,10 @@ main 代码 WP1–WP5 合并后产物，`curl` 逐条复跑 HTTP + python NDJSON
 未发现秘密落盘（vault 口径不变）；create 失败仅删除本次写入文件（spec 断言不触碰他文件）。
 真机走查按同一红线复核。
 
+# M10.5 Agent 模板语义验收段（WP5 #920 自动化证据汇编，2026-12-22）
+
+> 补齐一级段标题（原稿漏写 H1 挂在 M10.4 段下）。
+
 ## M10.5 包一览（五包）
 
 | 工作包 | issue | PR | squash |
@@ -287,7 +303,7 @@ main 代码 WP1–WP5 合并后产物，`curl` 逐条复跑 HTTP + python NDJSON
 | WP4 术语统一与示例模板 | #919 | #1100 | 8ab1884 |
 | WP5 独立验收 | #920 | 本 PR | 本 PR squash |
 
-## 契约 §6 验收口径逐项状态（E1–E8）
+## 契约 §6 验收口径逐项状态（E1–E7 本期验收；E8 裁决顺延）
 
 真机验收（2026-12-22）：隔离实例（独立 SEBAS_HOME、HTTP 18794 token 模式、IPC TCP 18795
 discovery token），main WP1–WP4 合并后产物，curl 逐条复跑 HTTP + python NDJSON IPC 同形。
@@ -301,18 +317,18 @@ discovery token），main WP1–WP4 合并后产物，curl 逐条复跑 HTTP + p
 | E5 | 快照语义：模板改写后实例 SOUL 与配置不变 | 已验证（真机+spec） | 改写 card-a SOUL 前后 lib-1/SOUL.md 字节相同；研判实测 2 结论复核成立 |
 | E6 | 重名拒绝：目录或配置任一存在即拒 | 已验证（真机+spec） | 目录态 409 `agent already exists`；配置态 400 `agent_id already exists` |
 | E7 | 覆盖集八项各自生效；api_key 出现回 400 | 已验证（真机+spec） | provider/memory.window/tools.allow/category 真机落盘（config.yaml 嵌套键可见）；api_key 400 `not accepted (credentials belong in providers.<name> + vault)`；spec E7 例 |
-| E8 | deprecated 双态：默认隐藏、--all 可见、克隆回执提示 | **未实现** | templates.list 现回执含 deprecated 字段展示，但「默认隐藏 / --all 可见 / 克隆提示」三态未实现（WP2 范围只做治理字段展示）；不触 No-Go 三红线（列实例/治理字段混入/api_key 进配置均未复现）；建议另开研判卡排期 |
+| E8 | deprecated 双态：默认隐藏、--all 可见、克隆回执提示 | **顺延移出本期（Maintainer 2026-12-23 裁决）** | 三态未实现，现状 `templates.list` 含 deprecated 字段如实展示、不做隐藏过滤；Maintainer 裁决移出 v0.8.0 验收范围，契约 §4.4/§6 与 §14 M10 行已同步修订，后续另行立项排期；不触 No-Go 三红线（列实例/治理字段混入/api_key 进配置均未复现） |
 | 对照组 | IPC templates.clone 与 HTTP 同形；TUI 向导两入口不回归；agents.update 字段面不回归 | 已验证（真机+spec） | IPC discovery token 认证后 agents.create/templates.clone 均 ok:true 且 templates.list 四段同形；TUI 向导 wizard_flow_spec 更新后绿；update 回执 changed:[display_name] |
 | 标准四条 | 全量 spec / format / ameba / docs-check | 已验证 | WP1–WP4 各 PR CI 全绿；WP2/WP3 全量 2809/2811 均 0 failures |
 
 ## 未验证清单（真机走查入口，Maintainer/Verifier 执行）
 
-1. E8 deprecated 双态未实现（默认隐藏 / --all 可见 / 克隆回执提示）——建议另开研判卡排期；
-   现状 deprecated 仅作为治理字段在 entries 中如实展示。
-2. TUI 向导两入口的人工走查（自动化覆盖 wizard_flow_spec：模板库列表 + 创建回执；
-   键盘交互流真机复核归 Maintainer）。
-3. 存量 agents_root 模板目录迁入 `<data_dir>/templates/` 的实际迁移操作（指引随
-   examples/templates/README.md；无自动迁移，人工执行后复核）。
+1. E8 deprecated 双态：已按 Maintainer 2026-12-23 裁决顺延移出本期（契约与 §14 已同步修订），**不作为阻断或未决缺口**。
+2. TUI 向导两入口（模板库列表 + 创建回执）键盘交互人工走查：**未实测**——Maintainer 2026-12-23 确认尚未走查，
+   明确裁决按「未实测」如实入档放行（沿用 M9 先例）。自动化侧 `wizard_flow_spec` 与对照组用例已绿。
+3. 存量 agents_root 模板目录迁入 `<data_dir>/templates/` 的实际迁移操作：**未实测**（同上，Maintainer 确认尚未做，
+   按「未实测」入档放行；无自动迁移，指引见 `examples/templates/README.md`）。
+4. 上述 2/3 两项「未实测」与 M10.2 Telegram Managed 冻结项一样，须如实列入 v0.8.0 release notes 的已知未验项，不得宣称人工走查通过。
 
 ## No-Go 红线复核
 
@@ -350,11 +366,8 @@ discovery token、email:test-acc 白名单），main WP1–WP3 合并后产物�
 
 ## 未验证清单（真机走查入口，Maintainer/Verifier 执行）
 
-1. E6 成员 provider 挂起期间的**真实多渠道并发入站**（email 出站 spawn fiber 到达时序
-   不稳，smtp 断言不可靠；架构上 spawn 异步 + 总线独立消费已锁定，人工并发复核归
-   Maintainer）。
-2. E1 受理回执的**端侧展现**（TUI/email 端实际渲染一行回执的观感走查）。
-3. `/fork` 在**多渠道账号并存**时的白名单逐账号命中走查（spec 以单账号三段规则锁定）。
+- **Maintainer 2026-12-23 确认 `/fork` 已验收通过**（对话层 `/fork` 使用与走查由 Maintainer 真机确认 OK）。原三项人工复核（成员挂起期间并发入站、受理回执端侧展现、白名单命中）由 Maintainer 验收结论收口；No-Go 四红线未复现。
+- 注：`#990`（M10.6-WP4）已关闭；本子期不残留未决人工走查阻断项。
 
 ## No-Go 红线复核
 
