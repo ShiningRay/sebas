@@ -206,6 +206,15 @@ ReAct 每次迭代前重算且中间消息不可删；`llm.request.before` 不�
 任一「插件静默替换 builtin」「双路径覆盖同一 messages」「失败静默跳过」「重放重新执行检索/插件」「插件删宿主不可删段」复现判 No-Go。
 M12.7-WP5 未过，不得打 v0.10.0 tag。
 
+**M12.8 开工闸与 v0.10.0 发版（2026-12-23 追加）**：#1160（WP1）→ #1161（WP2）→ #1162（WP3）。
+跨子期边：#995（M11.7-WP3）→ #1160（同改 `src/sessions/compaction/` 与 `src/platform/cli/`，先 M11.7 后 M12.8）。所有前置均为原生 blocked_by；
+M12.8 的 order 为 `[12, 8, n]`，排在 M12.7 `[12, 7, n]` 之后，不提前开工。期级门禁采用 B.3 五项 + 标准四条 +
+docs-check + verify docs/anchors，证据并入 `m12-gate.md` 的 M12.8 段。
+硬约束：idle / /new / 归档三路径各恰好一条统一成功封口 info（source/event_id 同口径，/new 旧独立行删除）；失败不误报成功日志；
+LLMCompactor 摘要成功 info；IdleSealer 每轮 scan debug；sessions.list 无 sealed 段返回 0/null、有 sealed 段返回计数与 MAX(sealed_at)；日志不含正文/摘要全文/凭据。
+任一「成功封口无日志」「三路径字段不一致」「/new 出现两条成功日志」「无 sealed 段不返回 0/null」「日志含正文/摘要全文/凭据」复现判 No-Go。
+M12.8-WP3 未过，不得打 v0.10.0 tag。
+
 **M12.3 开工闸与 v0.10.0 发版（2026-12-21 追加）**：#1038（WP1）→ #1039（WP2）→ #1040（WP3）→ #1041（WP4）→ #1042（WP5）。
 段内前置均为原生 blocked_by；五包另被 #927（M11-WP1，仍 OPEN）阻塞，须 #927 合入后解除。M12.3 的 order 为 `[12, 3, n]`，
 排在 M12.2 `[12, 2, n]` 之后，不提前开工。期级门禁采用 B.3 五项 + 标准四条 + docs-check + verify docs/anchors，

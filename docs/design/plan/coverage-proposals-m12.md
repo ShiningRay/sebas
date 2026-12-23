@@ -1,4 +1,4 @@
-# development-plan D. 提案 §→WP 映射分册：M10.1 与 M12（D.1.30–D.1.39）
+# development-plan D. 提案 §→WP 映射分册：M10.1 与 M12（D.1.30–D.1.40）
 
 > 导航：[设计总览](../design.md) ｜ [文档索引](../README.md) ｜ [计划总览](../development-plan.md)
 > ｜ 所属：[D 覆盖矩阵](coverage.md) ｜ 前一分册：[D.1.2–D.1.29](coverage-proposals.md) ｜ 下一节：[E](risks.md)
@@ -105,3 +105,13 @@
 | §8 SessionCompactor、审计快照与重放 | M12.7-WP4（#1157） |
 | §9 插件派发、示例策略与文档 / §11 验收口径（E1–E15） | M12.7-WP1–WP4 各自范围；M12.7-WP5（#1158）核验与 m12-gate |
 | §10 契约回写清单 / §12 工作包切片 / §13 风险与未验证 | 期子卡 #1153 与 M12.7-WP1–WP5（#1154–#1158）；WP5 回写实测段 |
+
+### D.1.40 compaction 可观测性提案 §→WP 映射（#1081，2026-12-23 accepted-design）
+
+| [compaction-observability.md](../proposals/compaction-observability.md) 章节 | 实现承载 WP |
+|---|---|
+| §1 背景与事实边界 / §2 目标与非目标 / §3 裁决记录 | M12.8 全包；M12.8-WP3 复核非目标与裁决口径 |
+| §4 统一封口日志 / §5 Compactor 与扫描日志 | M12.8-WP1（#1160） |
+| §6 sessions.list 字段与查询 / §7 索引与性能观察 | M12.8-WP2（#1161）；WP3 记录大库观察 |
+| §8 契约回写与文档 / §9 验收口径（E1–E9） | M12.8-WP1–WP2 各自范围；M12.8-WP3（#1162）核验与 m12-gate |
+| §10 工作包切片 / §11 风险与未验证 | 期子卡 #1159 与 M12.8-WP1–WP3（#1160–#1162）；WP3 回写实测段 |
