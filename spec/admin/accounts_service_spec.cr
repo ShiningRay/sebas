@@ -196,7 +196,7 @@ module Sebas
       detail["bot_username"].as_s.should eq("sebas_tg_bot")
 
       created = env[:service].create(::JSON.parse(
-        %({"channel":"telegram","account_id":"tg-late","bot_username":"late_bot","api_base_url":"https://api.telegram.org"})))
+        %({"channel":"telegram","account_id":"tg-late","bot_username":"late_bot","api_base_url":"https://api.telegram.test"})))
       created.status.should eq(200)
       (created.payload || raise "telegram create has no payload")["health"].as_s.should eq("missing")
       File.read(env[:path]).should contain("allow_missing_credentials")
@@ -242,7 +242,7 @@ module Sebas
     it "telegram 手工创建带 bot_token：明文只进 vault，引用落盘并触发重建" do
       env = accounts_service_env("telegram-token-create", vault: true)
       result = env[:service].create(::JSON.parse(
-        %({"channel":"telegram","account_id":"tg-manual","bot_username":"manual_bot","bot_token":"123456:manual-secret","api_base_url":"https://api.telegram.org"})))
+        %({"channel":"telegram","account_id":"tg-manual","bot_username":"manual_bot","bot_token":"123456:manual-secret","api_base_url":"https://api.telegram.test"})))
       result.status.should eq(200)
       payload = result.payload || raise "telegram token create has no payload"
       payload["health"].as_s.should eq("unbound")
