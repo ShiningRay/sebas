@@ -164,6 +164,9 @@
 - 键位：`src/admin/tui/keys.cr` 增量解码 ANSI 序列（CSI/SS3：方向键、PgUp/PgDn、Home/End、Delete，含 `1;5A` 这类带修饰参数的写法）与控制字节；缓冲超过 32 字节仍无终结符即丢弃，避免杂散字节无限增长。输入框空时 `q` 退出（只读会话同样生效）、`Ctrl-C` 清空当前输入、`Tab` 收起左栏、`Ctrl-E` 切换事件尾栏（尾栏内容显示在提示行）、`Ctrl-A` 折叠/展开归档分区、`Ctrl-U` 从分身退回上一次的非分身上游会话、`Ctrl-P` 折叠/展开左栏进程分区（M8.5-WP5 #591；原 `Ctrl-P` 的分身回上游移至 `Ctrl-U`）。
 - 手动验收：`sebas tui --config <path> [--peer <peer>]` 已是正式入口（M6.5-WP7 #270），
   步骤见 [tui-acceptance.md](../process/tui-acceptance.md)。
+- CLI 全局配置（#1126）：`sebas [--config <path>] <command> ...`（`-c` 为别名）可放在
+  gateway/tui/setup/accounts/mcp/plugin 子命令前；同时给全局与命令内 `--config`/`-c` 时命令内优先，
+  未给时回退全局。缺值或后随 `-` 开头的选项时报 `option --config requires a value` 并退出 1。
 - 分区与只读（M6.7-WP4 #413）：左栏按 Active / Fork (running) / Archived 三段呈现，分区由
   `sessions.list` 的 `status`/`kind` 过滤直接表达，不在客户端猜状态：
   - Active = `status ∈ {active, dormant} AND kind != 'fork_child'`；Fork = `kind='fork_child' AND status='active'`
