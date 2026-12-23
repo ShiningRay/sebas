@@ -97,6 +97,13 @@
     ③ **Windows / Linux release 产物启动与面板渲染**：收尾核验只在 macOS 复现；Windows 与 Ubuntu 的体积、
     启动耗时取 M9.1-WP7 交付记录（PR #790）与 release.yml 的 tag CI，未在收尾时重测。
     管理面匿名读口径的文档偏差（#853 收紧后 spec 与提案仍写匿名读）已随 M9 收尾 PR 回写，不挂账。
+24. **M10 期级冻结未并入与顺延项**（2026-12-23 Maintainer 真机走查后裁决；证据 [m10-gate.md](../review/m10-gate.md)）：
+    ① **钉钉渠道（M10.3）本版冻结未并入**：六包自动化代码与 spec 已合并，但真机扫码未通过
+    （source 经 #1129 改 `openClaw` 后仍未通过），Maintainer 裁决本期跳过——产品面不宣称钉钉可用，
+    后续启用前须重新完成扫码品牌裁决、扫码配对、收发往返、重连与 token 刷新真机验收。
+    ② **Telegram Managed Bots 扫码创建顺延**：Telegram 手工 `bot_token` 路径已真机验收收发正常；
+    manager 引导 → `t.me/newbot` 深链扫码创建子 Bot 全链未做真机验收，本版不作发版阻断，
+    对外不得宣称 Managed 扫码已可用，使用前须自行验证或待后续排期补验。
 
 ### 15.2 架构与性能风险
 

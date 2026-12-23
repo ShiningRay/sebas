@@ -79,6 +79,12 @@ under [`examples/`](examples/):
 | Slack | `slack` | Socket Mode only | `app_token` (xapp-, `connections:write`), `bot_token` (xoxb-) | [`examples/slack-bot.yaml`](examples/slack-bot.yaml) |
 | Telegram | `telegram` | Bot API long polling | `bot_token` | see [`examples/config.example.yaml`](examples/config.example.yaml) |
 
+**Channel verification status (v0.8.0):** Weixin iLink QR binding, QQ QR/manual binding, and Telegram manual
+`bot_token` have passed real-account smoke checks on `main`. **DingTalk** (`dingtalk` Stream onboarding) and
+**Telegram Managed Bots QR creation** are **frozen / not merged as verified features for v0.8.0** after real-device
+review — do not treat them as available/verified in this release. Use Telegram with manual `bot_token`; DingTalk
+remains unverified and unsupported until a later release passes real-device onboarding and round-trip checks.
+
 Long-connection forms need no public IP, domain or tunnel; callback forms require the gateway's
 HTTP listener to be reachable from the vendor platform. Credentials are always read from the
 environment (or `<home>/.env`) and stored in the encrypted vault — never write secrets into
