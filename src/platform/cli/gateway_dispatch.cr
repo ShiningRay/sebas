@@ -298,7 +298,11 @@ module Sebas
             io << registry.describe << "\n\n"
             io << "To call a tool, respond with exactly one fenced JSON block:\n"
             io << "```json\n{\"tool\": \"<name>\", \"args\": {<parameters>}}\n```\n"
-            io << "The tool result will be provided in the next message. Respond without such a block to give your final answer. Note: string values must not contain ``` sequences."
+            io << "The tool result will be provided in the next message. Respond without such a block to give your final answer. Note: string values must not contain ``` sequences.\n\n"
+            io << "Only the tools listed above exist in this session. Do not claim, request, or attempt to call any tool that is not listed " \
+                  "(for example, there is no shell/bash/terminal unless it is listed above). When asked about your capabilities, answer strictly from this list. " \
+                  "Never use native tool/function calling; use only the fenced JSON protocol described here. " \
+                  "If you need a capability that is not listed, say so instead of attempting to call it."
           end
         end
 

@@ -15,8 +15,17 @@ module Sebas
       # 用户可见提示的固定前缀（turn_status / e2e_harness 据此识别 provider 失败轮）。
       USER_PREFIX = "模型不可用："
 
+      # 上游端点把「模型请求了本会话未提供的工具」作为普通文本返回时的前缀。
+      TOOL_UNAVAILABLE_PREFIX = "工具调用不可用："
+
       MAX_SUGGESTIONS       =  5
       MAX_SUGGESTION_LENGTH = 80
+
+      # 模型尝试调用会话外工具时，部分中转/聚合端点（如 free-first 分组）返回的
+      # 普通文本。不是 Sebas 的报错，也不是最终回答；Runtime 在把它交给用户前拦下。
+      TOOL_UNAVAILABLE_PATTERNS = [
+        /\A\s*\(?\s*The model (?:asked for|requested) a tool this session (?:doesn't|does not) have\.?\s*\)?\s*\z/i,
+      ] of Regex
 
       # 仅用于启发式判断的模型不存在表述（4xx 且无结构化 code 时兜底）。
       # 5xx 不参与启发式，避免把服务端故障误报成模型配置错误。
@@ -66,6 +75,32 @@ module Sebas
       # 该文本是否为 model-unavailable 的用户提示（turn_status / e2e 失败轮识别）。
       def self.model_unavailable_reply?(text : String) : Bool
         text.starts_with?(USER_PREFIX)
+      end
+
+      # 上游返回的“模型请求了会话外工具”文本：在 Runtime 里转为失败终答，不再
+      # 当普通回答透传（否则 turn 会被记成 success，用户只看到一句英文）。
+      def self.tool_unavailable_content?(text : String) : Bool
+        TOOL_UNAVAILABLE_PATTERNS.any? { |pattern| text.matches?(pattern) }
+      end
+
+      # 用户可见中文提示（turn_status / e2e_harness 据此识别 provider 失败轮）。
+      def self.tool_unavailable_reply : String
+        [
+          "#{TOOL_UNAVAILABLE_PREFIX}模型尝试调用本会话未提供的工具，本次操作没有执行。",
+          "本会话只能使用系统提示中列出的工具（默认没有 bash/shell；如需执行本地命令，" \
+          "请在配置中启用 command.exec 并加入 tools.allow，调用仍需人工审批）。",
+          "发送 /new 可封存当前话题并开启新话题后重试。",
+        ].join("\n")
+      end
+
+      def self.tool_unavailable_reply?(text : String) : Bool
+        text.starts_with?(TOOL_UNAVAILABLE_PREFIX)
+      end
+
+      # provider 失败终答的统一识别（Runtime#turn_status 与 e2e_harness 共用；
+      # 新的失败形态只改这里，避免两处口径漂移）。
+      def self.provider_failure_reply?(text : String) : Bool
+        text.starts_with?("(provider error") || model_unavailable_reply?(text) || tool_unavailable_reply?(text)
       end
 
       # 解析响应体中的 error.message / code / type；解析失败时把原文仅用于模式

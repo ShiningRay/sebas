@@ -63,5 +63,28 @@ module Sebas
       reply = Providers::ErrorText.user_reply(%(model unavailable: "m" (HTTP 404)), "").to_s
       reply.should contain("该 agent 的 model")
     end
+
+    it "上游“模型请求了会话外工具”文本：转为失败提示，不原样透传" do
+      [
+        "(The model asked for a tool this session doesn't have.)",
+        "The model asked for a tool this session doesn't have.",
+        "(The model asked for a tool this session does not have)",
+        "(The model requested a tool this session doesn't have.)",
+      ].each do |text|
+        Providers::ErrorText.tool_unavailable_content?(text).should be_true
+      end
+      Providers::ErrorText.tool_unavailable_content?("The model asked for a tool this session doesn't have. Extra").should be_false
+      Providers::ErrorText.tool_unavailable_content?("我尝试了 bash，但没有执行。").should be_false
+
+      reply = Providers::ErrorText.tool_unavailable_reply
+      reply.should start_with("工具调用不可用：")
+      reply.should contain("command.exec")
+      reply.should contain("/new")
+      reply.should_not contain("The model asked")
+      Providers::ErrorText.tool_unavailable_reply?(reply).should be_true
+      Providers::ErrorText.provider_failure_reply?(reply).should be_true
+      Providers::ErrorText.provider_failure_reply?("(provider error: x)").should be_true
+      Providers::ErrorText.provider_failure_reply?("普通回答").should be_false
+    end
   end
 end

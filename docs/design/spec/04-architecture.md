@@ -38,6 +38,17 @@
 
 旧配置无需增加字段即获得默认三次短暂错误重试；`fallbacks` 缺省为空，不自动发现或选择备用模型。
 
+**上游内容级错误与工具面边界**：部分聚合端点会把「模型请求了本会话未提供的工具」作为普通
+`content`（HTTP 200）返回，而不是错误状态。Sebas 在 Runtime 出口识别这类受控文案
+（`Providers::ErrorText`），转为中文失败提示并让 `turn_status`/`e2e_harness` 记为 provider
+失败轮，不把上游英文原文当最终回答透传，也不回显响应正文。
+
+主 turn 的工具协议提示（`tool_protocol_prompt`）声明：本会话只存在清单列出的工具、没有
+shell/bash/terminal（除非列出）、能力问题只按清单回答、禁止 native tool/function calling；
+默认工具面不因 `tools.allow: ["*"]` 增加 `command.exec`，需要命令执行时须显式开启
+`command.exec` 并走审批。失败提示口径由 `Providers::ErrorText.provider_failure_reply?` 统一，
+避免 Runtime 与 e2e 漂移。
+
 **传输守卫（CWE-319）**：provider 请求默认只允许 `https://`，以及环回地址（`localhost` / `127.0.0.1` / `::1`）的 `http://`。指向非环回主机的明文 HTTP 会被本地守卫拒绝，错误归为永久错误：不重试、不切备用。
 
 确实无法提供 TLS 的局域网或自建 relay，可在对应 provider 上显式设置 `allow_insecure_http: true` 放行；装配时写一条 WARN 日志提示「api_key 将明文过网」。该开关不改变环回放行规则，也不影响其他 provider。

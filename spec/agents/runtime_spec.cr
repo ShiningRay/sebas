@@ -131,6 +131,26 @@ module Sebas
       store.close
     end
 
+    it "上游把“模型请求了会话外工具”当普通文本返回：转为中文失败终答并记 error 轮" do
+      dir = Path[Dir.tempdir, "sebas-runtime-spec", Random::Secure.hex(4)]
+      FileUtils.mkdir_p(dir)
+      store = ::Sebas::Platform::Store::Store.new(dir / "sebas.db")
+      provider = RuntimeScriptedProvider.new("free-first", [
+        "(The model asked for a tool this session doesn't have.)",
+      ])
+      runtime = ::Sebas::Agents::AgentRuntime.new(store, nil, nil)
+      turn = ::Sebas::Agents::TurnContext.new("agent:main:acc:weixin:rt6@example.com", "turn:e6", 1_i64)
+      channels = ::Sebas::Channels::Registry.new
+      executor = ::Sebas::Tools::Executor.new(::Sebas::Tools.default_registry(channels), channels)
+      reply = runtime.run(turn.session_key, turn, provider, executor,
+        [::Sebas::Providers::Message.new("user", "有bash工具吗？")], nil, "e6")
+      reply.should start_with("工具调用不可用：")
+      reply.should contain("command.exec")
+      reply.should contain("/new")
+      reply.should_not contain("The model asked")
+      store.close
+    end
+
     it "/stop 边界（M6.5-WP3 #266）：已标记停止则不发起 provider 调用；工具启动前复查命中不执行工具" do
       dir = Path[Dir.tempdir, "sebas-runtime-spec", Random::Secure.hex(4)]
       FileUtils.mkdir_p(dir)
