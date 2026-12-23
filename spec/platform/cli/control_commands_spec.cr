@@ -199,10 +199,10 @@ module Sebas
       provider.calls.should eq(1)
     end
 
-    it "/stop：归档会话上拒绝执行并记审计（fail-closed）" do
+    it "/stop：归档会话上拒绝执行、立即回执并记审计（fail-closed）" do
       dir = gateway_tmp_dir("stop-archived")
       provider = ::Sebas::Providers::FakeProvider.new("fake/chat", ["ok"])
-      gateway, _smtp = control_email_gateway(dir, provider)
+      gateway, smtp = control_email_gateway(dir, provider)
       session = "agent:main:test-acc:email:kate@example.com"
       gateway.lifecycle_store.touch(session, "main", "user")
       gateway.lifecycle_store.archive(session).should be_true
@@ -211,9 +211,11 @@ module Sebas
       ))
       gateway.run
       failed = wait_for(10.seconds) { gateway.store.intent_status("evt-stop-archived") == "failed" }
+      receipt = wait_for(10.seconds) { smtp.mails.any?(&.[:payload].includes?("stop rejected: session is archived")) }
       gateway.shutdown
       failed.should be_true
-      # 拒绝路径不回执、不建 turn、不写 transcript
+      receipt.should be_true
+      # 拒绝路径回执、不建 turn、不写 transcript
       gateway.store.transcripts(session).should be_empty
       expect_raises(DB::NoResultsError) { gateway.store.task("turn:evt-stop-archived") }
     end

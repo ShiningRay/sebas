@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- **对话层斜杠命令即时错误回执（2026-12-23）**：单行 `/` 起首文本均按命令尝试判定，非法参数/畸形名字/未注册命令立即经 `message.send` 返回单行错误回执（如 `/stop now` → `error: /stop does not accept arguments（usage: /stop）`、`/Help` → `unknown command: /Help`），不进批次、不送 LLM、不写 transcript；多行正文与 `/etc/hosts` 类路径/URL 仍按聊天处理。归档会话上的写命令（`/stop` `/flush` `/steer` `/new` `/approve` `/deny`）拒绝时补发 `... rejected: session is archived` 回执，不再静默；同时修复 email 引用剥离后命令命中但 handler 按原文二次校验漏执行的问题。(#1172)
+
 ## [0.8.0] - 2026-12-23
 
 > **发布须知（本期冻结、顺延、行为变更与未验证项，如实披露）**
@@ -19,6 +21,12 @@
 
 ### Added
 
+- **web 会话历史段视图提案定稿并排入 M12.10（#1080）**：新增 `docs/design/proposals/session-segment-view.md`（accepted：新增 `sessions.segments` 命令与 `sessions.read` 可选 `segment_seq` 段范围夹取、默认要 token、68 条 manifest 基线、`SessionArchive` v2 信封导出段行且 replay 兼容旧裸数组、sebas-web 跨仓回链；Q1=A/Q2=A/Q3=A/Q4=B/Q5=A/Q6=A）与 `docs/design/plan/wbs/m12-session-segment-view.md`（三包 4–6.5 pd，期子卡 #1167、工作包 #1168–#1170）；M12 扩为 44 包 / 69.5–113.5 pd，全程序总量 556–889 pd / 335 包 (#1146)
+- **Agent 配置自省提案定稿并排入 M12.9（#1131）**：新增 `docs/design/proposals/agent-config-self-view.md`（accepted：脱敏自身生效配置只读视图 `config.view_self`——四分区字段闭集与来源层、复用 ProvidersView/ToolsView 口径、无 `agent_id` 入参、`tools.allow` 与前台只读裁剪、读调用审计；Q1=A 仅自身视图、Q2=A 本期只读/写入另案、Q4=A 默认开启+记审计、Q6=A 旁路另案）与 `docs/design/plan/wbs/m12-agent-config-self-view.md`（三包 2.5–4 pd，期子卡 #1163、工作包 #1164–#1166）；M12 扩为 41 包 / 65.5–107 pd，全程序总量 552–882.5 pd / 332 包 (#1146)
+- **compaction 可观测性提案定稿并排入 M12.8（#1081）**：新增 `docs/design/proposals/compaction-observability.md`（accepted：Store#seal_topic_segment 成功分支统一 info 带 source/event_id 且 /new 合并为单条、LLMCompactor 摘要成功 info、IdleSealer 每轮 scan debug、sessions.list 增加 `sealed_segment_count` 与 `last_sealed_at`；Q1–Q3 全 A）与 `docs/design/plan/wbs/m12-compaction-observability.md`（三包 1.5–3 pd，期子卡 #1159、工作包 #1160–#1162）；M12 扩为 38 包 / 63–103 pd，全程序总量 549.5–878.5 pd / 329 包 (#1146)
+- **上下文管理可插拔提案定稿并排入 M12.7（#159）**：新增 `docs/design/proposals/pluggable-context-management.md`（accepted：ContextBuilder 同步纯函数+有界 capability 检索且每轮重算、SessionCompactor 可替换压缩器、context 配置与 manifest provides 互斥、宿主统一保守 token 估算、默认 fail-closed 可显式 builtin 回退且可见、规范化上下文审计快照与重放复用；Q1–Q4 全 A）与 `docs/design/plan/wbs/m12-pluggable-context-management.md`（五包 11–19 pd，期子卡 #1153、工作包 #1154–#1158）；M12 扩为 35 包 / 61.5–100 pd，全程序总量 548–875.5 pd / 326 包 (#1146)
+- **Agent 身份与运行环境注入提案定稿并排入 M11.8（#1134）**：新增 `docs/design/proposals/agent-identity-prompt.md`（accepted：IdentityFacts 单一投影、turn system prompt 前置结构化身份块与身份问答规则、`identity.inject` 独立开关、fork 快照共用；Q1–Q9 按提案 / 研判建议口径）与 `docs/design/plan/wbs/m11-agent-identity-prompt.md`（三包 2–3.5 pd，期子卡 #1147、工作包 #1148–#1150）；M11 扩为 44 包 / 56–92.5 pd，全程序总量 537–856.5 pd / 321 包；#957 契约 §4.2 注入顺序回写为身份块在 SOUL 前 (#1146)
+- **主程序自动更新提案定稿并排入 M13（#1112）**：新增 `docs/design/proposals/self-update.md`（accepted：受管安装与更新状态机、签名更新清单与内嵌公钥、退出码 75 监督器与排空、ready 提交与有界回滚、`sebas update` 命令与自动策略；Q1=A/Q2=A/Q3=A/Q4=A/Q5=A/Q6=B）与 `docs/design/plan/wbs/m13-self-update.md`（五包 16–27 pd，期子卡 #1140、工作包 #1141–#1145）；新建 M13 · v0.11.0，全程序总量 535–853 pd / 318 包 (#1146)
 - **QQ 扫码绑定已有机器人（#1124，2026-12-23）**：`sebas setup` 向导、`sebas accounts create --qr qqbot/<id>` 与 Web/HTTP/IPC `onboarding.begin/poll/cancel` 支持手机 QQ 扫码绑定已有机器人（`q.qq.com/lite/*` Crystal 独立实现 + AES-256-GCM 解密回传 AppSecret，零 npm 依赖，不引入 `UNLICENSED` 的 `qqbot-connector` 包）。AppSecret 解密后只写 vault，配置落顶层 `app_id` 与 `credential_refs` 并自动生成 `c2c:<user_openid>` 单聊绑定（owner-only 不变）；跨账号同 `app_id` 查重拒绝。零构建管理台新增用后端 `qr_matrix` 本地渲染 SVG 二维码（此前只显示纯文本链接）；`examples/qqbot-bot.yaml` 补齐顶层 `app_id` 与正确的 `mcp token set` 命令。扫码页 `source` 默认空值显示「第三方机器人」；真机扫码与往返未验证前不宣称可用。
 
 - **`LOG_LEVEL=debug` 输出关键链路调试日志**：新增渠道入站消息（channel/account/peer/event/message_id + 正文单行预览，超长截断到 800 字符）、路由决策、agent turn 起止（status/耗时）、LLM 请求/响应/错误（provider/model/round/耗时/文本预览；请求另附最近 12 条消息的 role + 正文预览，每条截断到 200 字符）、工具结果（ok/耗时/output 预览）以及微信 `getupdates` 原始消息数、游标字节数与原始消息的 from/文本预览（不含 context_token）；默认 info 级别输出不变。注意 debug 日志会包含消息正文，排障后请调回 `info` (#1116)。

@@ -164,6 +164,15 @@ M11.6-WP5 未过，不得打 v0.9.0 tag；证据并入 `m11-gate.md`。
 任一「对话会话被封口」「封口失败改变 run 终态、账本或回执」「无写入的 run 留下空段」「关闭开关后仍登记或封口」「workflow.agent 非 main 的 hook 会话压缩配置与 provider 指向不同 agent」复现判 No-Go。
 M11.7-WP5 未过，不得打 v0.9.0 tag；证据并入 `m11-gate.md`。
 
+**M11.8 开工闸与 v0.9.0 发版（2026-12-23 追加）**：#1148（WP1）→ #1149（WP2）→ #1150（WP3）。
+跨子期边：#957（M11.3-WP2）→ #1149（同一 `turn_system_prompt` 注入点，先 #957 后 M11.8）。所有前置均为原生 blocked_by；
+M11.8 的 order 为 `[11, 8, n]`，排在 M11.7 `[11, 7, n]` 之后，不提前开工。期级门禁采用 B.3 五项 + 标准四条 +
+docs-check + verify docs/anchors，证据并入 `m11-gate.md` 的 M11.8 段。
+硬约束：身份块字段闭集与空值显式 unknown；不含 API key/base_url/配置路径/cwd/peer id/其他 agent 信息；开关关闭 system 消息逐字节一致；
+顺序为身份块 → SOUL/MEMORY/USER → 技能 → 工具协议 → 前台转介；fork 共用同一 build；自动化只断言注入内容，模型行为用探针矩阵人工记录。
+任一「身份块含秘密/路径/其他 agent 信息」「关闭开关仍有变化」「以自动化断言冒充模型行为验证」复现判 No-Go。
+M11.8-WP3 未过，不得打 v0.9.0 tag。
+
 **M12 开工闸与 v0.10.0 发版（2026-12-21 追加）**：#1016（WP1）→ #1017（WP2）→ #1018（WP3）。
 两条前置均为原生 blocked_by；M12 的 order 为 `[12, 0, n]`，排在 M11 之后，不提前开工。
 期级门禁采用 B.3 五项 + 标准四条 + docs-check + verify docs/anchors，证据归 `m12-gate.md`。
@@ -179,6 +188,49 @@ hmac 必须带 Idempotency-Key（缺 400）；rotate 后旧 secret 立即失效�
 任一「hmac 不带 Bearer 仍被 401」「验签失败进入 admission」「缺 Idempotency-Key 仍受理」「rotate 后旧 secret 仍可验签」
 「per-hook 限流串扰」「无 security 的 hook 行为变化」复现判 No-Go。
 M12.2-WP5 未过，不得打 v0.10.0 tag；证据并入 `m12-gate.md` 的 M12.2 段。
+
+**M13 开工闸与 v0.11.0 发版（2026-12-23 追加）**：#1141（WP1）→ #1142（WP2）→ #1143（WP3）→ #1144（WP4）→ #1145（WP5）。
+四条前置均为原生 blocked_by；M13 的 order 为 `[13, 0, n]`，排在 M12 之后，不提前开工。
+期级门禁采用 B.3 五项 + 标准四条 + docs-check + verify docs/anchors，证据归 `docs/design/review/m13-gate.md`。
+硬约束：仅显式登记的用户级受管安装可更新；清单验签先于解析与下载；仅受监督 gateway 因排空请求退出 75，普通终止仍 0；
+ready 前不接收入站；仅清单 `db.rollback_ok_to` 含旧版本才自动回退，不兼容或未知时停下告警；更新不注册为 Agent 工具或斜杠命令。
+任一「schema 不兼容仍自动回退」「验签失败仍落 pending」「ready 前接收入站」「六类崩溃注入任一无限重启」复现判 No-Go。
+M13-WP5 未过，不得打 v0.11.0 tag。
+
+**M12.7 开工闸与 v0.10.0 发版（2026-12-23 追加）**：#1154（WP1）→ #1155（WP2）→ #1156（WP3）→ #1157（WP4）→ #1158（WP5）。
+跨子期边：#1149（M11.8-WP2）→ #1156（同改 turn 上下文组装面，先 M11.8 后 M12.7）。所有前置均为原生 blocked_by；
+M12.7 的 order 为 `[12, 7, n]`，排在 M12.6 `[12, 6, n]` 之后，不提前开工。期级门禁采用 B.3 五项 + 标准四条 +
+docs-check + verify docs/anchors，证据并入 `m12-gate.md` 的 M12.7 段。
+硬约束：配置显式选择 builtin 或 plugin:<id> 且互斥唯一 active，不静默替换；失败默认 fail-closed，显式 builtin 回退在响应与审计可见；
+ReAct 每次迭代前重算且中间消息不可删；`llm.request.before` 不得与 ContextBuilder 双路径覆盖；规范化上下文落审计且重放零重新检索/插件调用。
+任一「插件静默替换 builtin」「双路径覆盖同一 messages」「失败静默跳过」「重放重新执行检索/插件」「插件删宿主不可删段」复现判 No-Go。
+M12.7-WP5 未过，不得打 v0.10.0 tag。
+
+**M12.8 开工闸与 v0.10.0 发版（2026-12-23 追加）**：#1160（WP1）→ #1161（WP2）→ #1162（WP3）。
+跨子期边：#995（M11.7-WP3）→ #1160（同改 `src/sessions/compaction/` 与 `src/platform/cli/`，先 M11.7 后 M12.8）。所有前置均为原生 blocked_by；
+M12.8 的 order 为 `[12, 8, n]`，排在 M12.7 `[12, 7, n]` 之后，不提前开工。期级门禁采用 B.3 五项 + 标准四条 +
+docs-check + verify docs/anchors，证据并入 `m12-gate.md` 的 M12.8 段。
+硬约束：idle / /new / 归档三路径各恰好一条统一成功封口 info（source/event_id 同口径，/new 旧独立行删除）；失败不误报成功日志；
+LLMCompactor 摘要成功 info；IdleSealer 每轮 scan debug；sessions.list 无 sealed 段返回 0/null、有 sealed 段返回计数与 MAX(sealed_at)；日志不含正文/摘要全文/凭据。
+任一「成功封口无日志」「三路径字段不一致」「/new 出现两条成功日志」「无 sealed 段不返回 0/null」「日志含正文/摘要全文/凭据」复现判 No-Go。
+M12.8-WP3 未过，不得打 v0.10.0 tag。
+
+**M12.9 开工闸与 v0.10.0 发版（2026-12-23 追加）**：#1164（WP1）→ #1165（WP2）→ #1166（WP3）。
+两条前置均为原生 blocked_by；M12.9 的 order 为 `[12, 9, n]`，排在 M12.8 `[12, 8, n]` 之后，不提前开工。
+期级门禁采用 B.3 五项 + 标准四条 + docs-check + verify docs/anchors，证据并入 `m12-gate.md` 的 M12.9 段。
+硬约束：只读视图仅自身生效配置、无 agent_id 入参；不返回原始 YAML/整份配置/环境值/API key/token/密码/私钥/vault 明文/base_url 或连接串/其他 agent 或运维字段；密钥只报 configured|missing；
+`config.view_self` 默认随工具面开启并受 tools.allow 与前台只读收窄，读调用记审计且无秘密；本期不含写入工具与旁路收紧（Q2=A、Q6=A 另案）。
+任一「返回原始 YAML/整份配置」「响应含秘密/环境值/连接串」「返回其他 agent 或运维字段」「未开写开关却可写」「绕过 tools.allow/前台只读」复现判 No-Go。
+M12.9-WP3 未过，不得打 v0.10.0 tag。
+
+**M12.10 开工闸与 v0.10.0 发版（2026-12-23 追加）**：#1168（WP1）→ #1169（WP2）→ #1170（WP3）。
+跨子期边：#1161（M12.8-WP2）→ #1168（同改 `src/admin/service/sessions.cr` 与查询行，先 M12.8 后 M12.10）。所有前置均为原生 blocked_by；
+M12.10 的 order 为 `[12, 10, n]`，排在 M12.9 `[12, 9, n]` 之后，不提前开工。期级门禁采用 B.3 五项 + 标准四条 +
+docs-check + verify docs/anchors，证据并入 `m12-gate.md` 的 M12.10 段。
+硬约束：sessions.segments 为第 68 条命令、默认要 token、不加入匿名白名单；segment_seq 夹取且 raw 路径不变；67→68 manifest 基线同步；
+SessionArchive v2 导出段行且 replay 兼容旧数组。
+任一「sessions.segments 匿名可读」「segment_seq 破坏 raw 路径」「v1 旧归档不可回放」「v2 段视图丢段」「manifest 基线未同步」复现判 No-Go。
+M12.10-WP3 未过，不得打 v0.10.0 tag。
 
 **M12.3 开工闸与 v0.10.0 发版（2026-12-21 追加）**：#1038（WP1）→ #1039（WP2）→ #1040（WP3）→ #1041（WP4）→ #1042（WP5）。
 段内前置均为原生 blocked_by；五包另被 #927（M11-WP1，仍 OPEN）阻塞，须 #927 合入后解除。M12.3 的 order 为 `[12, 3, n]`，
