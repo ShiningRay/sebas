@@ -223,6 +223,15 @@ M12.8-WP3 未过，不得打 v0.10.0 tag。
 任一「返回原始 YAML/整份配置」「响应含秘密/环境值/连接串」「返回其他 agent 或运维字段」「未开写开关却可写」「绕过 tools.allow/前台只读」复现判 No-Go。
 M12.9-WP3 未过，不得打 v0.10.0 tag。
 
+**M12.10 开工闸与 v0.10.0 发版（2026-12-23 追加）**：#1168（WP1）→ #1169（WP2）→ #1170（WP3）。
+跨子期边：#1161（M12.8-WP2）→ #1168（同改 `src/admin/service/sessions.cr` 与查询行，先 M12.8 后 M12.10）。所有前置均为原生 blocked_by；
+M12.10 的 order 为 `[12, 10, n]`，排在 M12.9 `[12, 9, n]` 之后，不提前开工。期级门禁采用 B.3 五项 + 标准四条 +
+docs-check + verify docs/anchors，证据并入 `m12-gate.md` 的 M12.10 段。
+硬约束：sessions.segments 为第 68 条命令、默认要 token、不加入匿名白名单；segment_seq 夹取且 raw 路径不变；67→68 manifest 基线同步；
+SessionArchive v2 导出段行且 replay 兼容旧数组。
+任一「sessions.segments 匿名可读」「segment_seq 破坏 raw 路径」「v1 旧归档不可回放」「v2 段视图丢段」「manifest 基线未同步」复现判 No-Go。
+M12.10-WP3 未过，不得打 v0.10.0 tag。
+
 **M12.3 开工闸与 v0.10.0 发版（2026-12-21 追加）**：#1038（WP1）→ #1039（WP2）→ #1040（WP3）→ #1041（WP4）→ #1042（WP5）。
 段内前置均为原生 blocked_by；五包另被 #927（M11-WP1，仍 OPEN）阻塞，须 #927 合入后解除。M12.3 的 order 为 `[12, 3, n]`，
 排在 M12.2 `[12, 2, n]` 之后，不提前开工。期级门禁采用 B.3 五项 + 标准四条 + docs-check + verify docs/anchors，

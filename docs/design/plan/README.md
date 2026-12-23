@@ -43,6 +43,7 @@
 - [wbs/m12-pluggable-context-management.md](wbs/m12-pluggable-context-management.md) · M12.7 上下文管理可插拔：ContextBuilder 与 SessionCompactor 显式扩展点、context 配置与 manifest provides 互斥、内置实现与宿主 token 预算、每轮重算与请求变换边界、规范化上下文审计/重放、插件派发与示例策略（#159，5 包 11–19 pd）
 - [wbs/m12-compaction-observability.md](wbs/m12-compaction-observability.md) · M12.8 compaction 可观测性：Store 成功分支统一封口 info、/new 合并、LLMCompactor 成功日志、IdleSealer scan debug 与 sessions.list 的 sealed_segment_count/last_sealed_at（#1081，3 包 1.5–3 pd）
 - [wbs/m12-agent-config-self-view.md](wbs/m12-agent-config-self-view.md) · M12.9 Agent 配置自省：脱敏自身生效配置只读视图 config.view_self——四分区字段闭集与来源层、复用 ProvidersView/ToolsView 口径、tools.allow 与前台只读裁剪、读调用审计（写入另案）（#1131，3 包 2.5–4 pd）
+- [wbs/m12-session-segment-view.md](wbs/m12-session-segment-view.md) · M12.10 web 会话历史段视图（主仓侧）：sessions.segments 命令与 sessions.read segment_seq 夹取、68 条 manifest 基线、SessionArchive v2 信封与 v1 兼容回放、sebas-web 跨仓回链（#1080，3 包 4–6.5 pd）
 
 ## B 节：排期与门禁
 
@@ -61,7 +62,7 @@
 | 节 | 文件 | 内容 |
 |---|---|---|
 | C | [first-iteration.md](first-iteration.md) | 首迭代执行计划（W1–W2）逐块任务与验证 |
-| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) + [coverage-proposals-m12.md](coverage-proposals-m12.md) + [coverage-proposals-m13.md](coverage-proposals-m13.md) + [coverage-proposals-m11-8.md](coverage-proposals-m11-8.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；提案 §→WP 映射 D.1.2–D.1.29、D.1.30–D.1.36 + D.1.39–D.1.41、D.1.37 与 D.1.38 分四册 |
+| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) + [coverage-proposals-m12.md](coverage-proposals-m12.md) + [coverage-proposals-m13.md](coverage-proposals-m13.md) + [coverage-proposals-m11-8.md](coverage-proposals-m11-8.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；提案 §→WP 映射 D.1.2–D.1.29、D.1.30–D.1.36 + D.1.39–D.1.42、D.1.37 与 D.1.38 分四册 |
 | E | [risks.md](risks.md) | 外部依赖 1–31 与前置冒烟 |
 
 ## 维护约定
