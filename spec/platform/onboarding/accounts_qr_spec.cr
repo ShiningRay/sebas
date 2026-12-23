@@ -2,9 +2,11 @@
 require "spec"
 require "file_utils"
 require "yaml"
+require "../../../src/sebas"
 require "../../../src/platform/keys/win_credential_manager"
 require "../../../src/platform/setup/session"
 require "../../../src/platform/onboarding/accounts_qr"
+require "../../../src/admin/ipc/server"
 
 alias QrNS = Sebas::Platform::Onboarding
 
@@ -121,12 +123,13 @@ private def qr_run(env : QrEnv, args : Array(String), stdout : IO,
                    provider : QrNS::Provider? = nil,
                    prober : QrNS::Prober? = nil,
                    factory : Proc(String, QrNS::Provider?)? = nil,
-                   keyring = nil) : Int32
+                   keyring = nil, stdin : String = "") : Int32
   provider_factory = factory || (provider ? ->(_channel : String) { provider.as(QrNS::Provider) } : nil)
   QrNS::AccountsQr.run(args, env.data_dir, env.config_path, stdout: stdout,
     provider_factory: provider_factory,
     prober: prober, keyring: keyring,
-    clock: -> { 1000_i64 }, sleeper: ->(_span : Time::Span) { nil })
+    clock: -> { 1000_i64 }, sleeper: ->(_span : Time::Span) { nil },
+    stdin: IO::Memory.new(stdin))
 end
 
 describe QrNS::AccountsQr do
@@ -232,6 +235,121 @@ describe QrNS::AccountsQr do
     code3.should eq(1)
     stdout3.to_s.should contain("凭据不同")
     File.read(env.config_path).should eq(before)
+  end
+
+  it "同账号凭据不同：交互提示覆盖，确认后替换 config/vault 且不新增第二个账号" do
+    env = qr_env("overwrite")
+    stdout1 = IO::Memory.new
+    code1 = qr_run(env, ["--qr", "qqbot/test3", "--agent", "main"], stdout1,
+      provider: qr_provider(credentials: {"app_id" => "111", "app_secret" => "sec_old"},
+        creator: "c2c:ou_old"),
+      prober: FakeQrProber.new(QrNS::ProbeResult.ok))
+    code1.should eq(0)
+
+    stdout2 = IO::Memory.new
+    code2 = qr_run(env, ["--qr", "qqbot/test3", "--agent", "main"], stdout2,
+      provider: qr_provider(credentials: {"app_id" => "222", "app_secret" => "sec_new"},
+        creator: "c2c:ou_new"),
+      prober: FakeQrProber.new(QrNS::ProbeResult.ok), stdin: "y\n")
+    code2.should eq(0)
+    text = stdout2.to_s
+    text.should contain("是否覆盖原有配置？[y/N]")
+    text.should contain("已覆盖原有账号 qqbot/test3")
+
+    doc = YAML.parse(File.read(env.config_path))
+    accounts = doc["channels"]["qqbot"]["accounts"].as_a
+    accounts.size.should eq(1)
+    accounts.first["id"].as_s.should eq("test3")
+    accounts.first["app_id"].as_s.should eq("222")
+    vault = ::Sebas::Platform::Keys::EncryptedFileVault.open(env.data_dir / "secrets.vault", nil)
+    vault.reload!
+    vault.get("qqbot", "test3", "app_id").should eq("222")
+    vault.get("qqbot", "test3", "app_secret").should eq("sec_new")
+    text.should_not contain("sec_new")
+  end
+
+  it "覆盖冲突交互答 n：保持原配置；--non-interactive 须 --yes，--yes 可直接覆盖" do
+    env = qr_env("overwrite-guards")
+    qr_run(env, ["--qr", "qqbot/test3"], IO::Memory.new,
+      provider: qr_provider(credentials: {"app_id" => "base", "app_secret" => "base_sec"},
+        creator: "c2c:ou_base"),
+      prober: FakeQrProber.new(QrNS::ProbeResult.ok)).should eq(0)
+    before = File.read(env.config_path)
+
+    declined = IO::Memory.new
+    code_n = qr_run(env, ["--qr", "qqbot/test3"], declined,
+      provider: qr_provider(credentials: {"app_id" => "next", "app_secret" => "next_sec"},
+        creator: "c2c:ou_next"),
+      prober: FakeQrProber.new(QrNS::ProbeResult.ok), stdin: "n\n")
+    code_n.should eq(1)
+    declined.to_s.should contain("已取消覆盖")
+    File.read(env.config_path).should eq(before)
+
+    nonint = IO::Memory.new
+    code_nonint = qr_run(env, ["--qr", "qqbot/test3", "--non-interactive"], nonint,
+      provider: qr_provider(credentials: {"app_id" => "next", "app_secret" => "next_sec"},
+        creator: "c2c:ou_next"),
+      prober: FakeQrProber.new(QrNS::ProbeResult.ok))
+    code_nonint.should eq(1)
+    nonint.to_s.should contain("--yes")
+    File.read(env.config_path).should eq(before)
+
+    forced = IO::Memory.new
+    code_yes = qr_run(env, ["--qr", "qqbot/test3", "--non-interactive", "--yes"], forced,
+      provider: qr_provider(credentials: {"app_id" => "next", "app_secret" => "next_sec"},
+        creator: "c2c:ou_next"),
+      prober: FakeQrProber.new(QrNS::ProbeResult.ok))
+    code_yes.should eq(0)
+    forced.to_s.should_not contain("是否覆盖原有配置")
+    vault = ::Sebas::Platform::Keys::EncryptedFileVault.open(env.data_dir / "secrets.vault", nil)
+    vault.reload!
+    vault.get("qqbot", "test3", "app_secret").should eq("next_sec")
+  end
+
+  it "覆盖成功后同步调用 gateway config.reload；reload 失败明确退出 1" do
+    env = qr_env("overwrite-reload")
+    qr_run(env, ["--qr", "qqbot/test3"], IO::Memory.new,
+      provider: qr_provider(credentials: {"app_id" => "base", "app_secret" => "base_sec"},
+        creator: "c2c:ou_base"),
+      prober: FakeQrProber.new(QrNS::ProbeResult.ok)).should eq(0)
+
+    store = ::Sebas::Platform::Store::Store.new(env.data_dir / "sebas.db")
+    calls = 0
+    accepted = true
+    server = ::Sebas::Admin::IPC::Server.new(store, env.data_dir, port: 0) do
+      calls += 1
+      {
+        "accepted"         => JSON::Any.new(accepted),
+        "errors"           => JSON::Any.new(accepted ? [] of JSON::Any : [JSON::Any.new("adapter rebuild failed")]),
+        "restart_required" => JSON::Any.new([] of JSON::Any),
+        "degraded"         => JSON::Any.new([] of JSON::Any),
+      }
+    end
+    server.listen
+    begin
+      out1 = IO::Memory.new
+      code1 = qr_run(env, ["--qr", "qqbot/test3", "--yes"], out1,
+        provider: qr_provider(credentials: {"app_id" => "next", "app_secret" => "next_sec"},
+          creator: "c2c:ou_next"),
+        prober: FakeQrProber.new(QrNS::ProbeResult.ok))
+      code1.should eq(0)
+      calls.should eq(1)
+      out1.to_s.should contain("gateway 已重载并应用新配置")
+
+      accepted = false
+      out2 = IO::Memory.new
+      code2 = qr_run(env, ["--qr", "qqbot/test3", "--yes"], out2,
+        provider: qr_provider(credentials: {"app_id" => "third", "app_secret" => "third_sec"},
+          creator: "c2c:ou_third"),
+        prober: FakeQrProber.new(QrNS::ProbeResult.ok))
+      code2.should eq(1)
+      calls.should eq(2)
+      out2.to_s.should contain("gateway 重载失败")
+      out2.to_s.should contain("adapter rebuild failed")
+    ensure
+      server.close
+      store.close
+    end
   end
 
   it "配置写失败：Failed 回执并回滚本次凭据，配置与 vault 无半态" do

@@ -131,8 +131,26 @@ module Sebas
             old_account.api_base_url == new_account.api_base_url
         end
 
+        # QQ 适配器持有 access_token 与长连接；扫码覆盖可能只换 vault 里的
+        # app_secret（app_id / credential_refs 不变），YAML 差异发现不了，所以
+        # 重载时对在册 QQ 账号先摘旧再起新（session 由 DB 续传）；停用/删除
+        # 或凭据不齐的账号摘除且不重启。
         private def reapply_qqbot_accounts(new_config : Config::Config) : Nil
-          new_config.channels.qqbot.try(&.accounts.each { |account| register_qqbot_adapter(account) if account.credentials_complete? })
+          old_accounts = @config.channels.qqbot.try(&.accounts) || [] of Config::QqbotAccount
+          new_accounts = new_config.channels.qqbot.try(&.accounts) || [] of Config::QqbotAccount
+          new_ids = new_accounts.map(&.id)
+          old_accounts.each do |old|
+            detach_channel_account("qqbot", old.id) unless new_ids.includes?(old.id)
+          end
+          new_accounts.each do |account|
+            existing = old_accounts.find(&.id.==(account.id))
+            if !account.enabled? || !account.credentials_complete?
+              detach_channel_account("qqbot", account.id) if existing
+              next
+            end
+            detach_channel_account("qqbot", account.id) if existing
+            register_qqbot_adapter(account, start: true)
+          end
         end
 
         # manager listener 热更：manager_bot 增删/owner/token 变更 → 停旧起新

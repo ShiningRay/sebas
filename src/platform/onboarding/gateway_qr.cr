@@ -10,6 +10,7 @@ require "path"
 require "socket"
 require "../../log"
 require "../../admin/tui/client"
+require "../config/reload"
 require "./qr"
 require "./state"
 
@@ -30,7 +31,7 @@ module Sebas
         abstract class Client
           abstract def begin_session(channel : String, account_id : String,
                                      agent_id : String) : Hash(String, ::JSON::Any)
-          abstract def poll(attempt_id : String) : Hash(String, ::JSON::Any)
+          abstract def poll(attempt_id : String, overwrite : Bool = false) : Hash(String, ::JSON::Any)
           abstract def verify(attempt_id : String, code : String) : Hash(String, ::JSON::Any)
           abstract def cancel(attempt_id : String) : Hash(String, ::JSON::Any)
         end
@@ -50,8 +51,10 @@ module Sebas
             })
           end
 
-          def poll(attempt_id : String) : Hash(String, ::JSON::Any)
-            call("onboarding.poll", {"attempt_id" => ::JSON::Any.new(attempt_id)})
+          def poll(attempt_id : String, overwrite : Bool = false) : Hash(String, ::JSON::Any)
+            payload = {"attempt_id" => ::JSON::Any.new(attempt_id)}
+            payload["overwrite"] = ::JSON::Any.new(true) if overwrite
+            call("onboarding.poll", payload)
           end
 
           def verify(attempt_id : String, code : String) : Hash(String, ::JSON::Any)
@@ -87,13 +90,56 @@ module Sebas
           GATEWAY_CHANNELS.includes?(channel)
         end
 
+        # 本地二维码落地（qqbot/lark/wecom/weixin）覆盖已有账号后，主动让正在
+        # 运行的 gateway 同步重载配置并重建 QQ 连接；无 discovery = gateway
+        # 未运行（nil），配置已写盘，下次启动生效。返回 ReloadResult 表示
+        # 已请求 gateway 且得到结果（accepted=false 时调用方须如实报未生效）。
+        def self.reload_gateway(data_dir : Path) : ::Sebas::Platform::Config::ReloadResult?
+          discovery_path = data_dir / "ipc" / "discovery.json"
+          return unless File.exists?(discovery_path)
+          client : ::Sebas::Admin::TUI::Client? = nil
+          begin
+            client = ::Sebas::Admin::TUI::Client.new(discovery_path, READ_TIMEOUT)
+            unless client.handshake
+              return ::Sebas::Platform::Config::ReloadResult.new(false,
+                ["gateway handshake failed"], [] of String, [] of String)
+            end
+            response = client.request("config.reload", {} of String => ::JSON::Any)
+            return ::Sebas::Platform::Config::ReloadResult.new(false,
+              ["gateway reload 无响应"], [] of String, [] of String) unless response
+            unless response["ok"]?.try(&.as_bool?)
+              message = response["error"]?.try(&.as_s?) || "unknown error"
+              return ::Sebas::Platform::Config::ReloadResult.new(false,
+                ["gateway reload 失败：#{message}"], [] of String, [] of String)
+            end
+            payload = response["payload"]?.try(&.as_h?) || {} of String => ::JSON::Any
+            ::Sebas::Platform::Config::ReloadResult.new(
+              payload["accepted"]?.try(&.as_bool?) || false,
+              reload_strings(payload["errors"]?),
+              reload_strings(payload["restart_required"]?),
+              reload_strings(payload["degraded"]?),
+            )
+          rescue ex
+            ::Sebas::Platform::Config::ReloadResult.new(false,
+              ["gateway reload 失败：#{ex.message || ex.class.name}"], [] of String, [] of String)
+          ensure
+            client.try(&.close)
+          end
+        end
+
+        private def self.reload_strings(node : ::JSON::Any?) : Array(String)
+          arr = node.try(&.as_a?) || [] of ::JSON::Any
+          arr.compact_map(&.as_s?)
+        end
+
         # 返回退出码：0 = 回执成功态（accepted/unverified/duplicate 且运行态
         # 生效），1 = 拒绝/失败/过期/连接错误。与 AccountsQr.run 同口径。
         def self.run(channel : String, account_id : String, agent_id : String,
                      non_interactive : Bool, data_dir : Path,
                      stdout : IO = STDOUT, stdin : IO = STDIN,
                      client_factory : Proc(Path, Client)? = nil,
-                     sleeper : Proc(Time::Span, Nil)? = nil) : Int32
+                     sleeper : Proc(Time::Span, Nil)? = nil,
+                     auto_confirm : Bool = false) : Int32
           discovery_path = data_dir / "ipc" / "discovery.json"
           unless File.exists?(discovery_path)
             stdout.puts missing_gateway_message(channel, discovery_path)
@@ -101,13 +147,14 @@ module Sebas
           end
           client = client_factory ? client_factory.call(discovery_path) : IpcClient.new(discovery_path)
           wait = sleeper || ->(span : Time::Span) { sleep span }
-          run_session(client, channel, account_id, agent_id, non_interactive, stdout, stdin, wait)
+          run_session(client, channel, account_id, agent_id, non_interactive, stdout, stdin, wait, auto_confirm)
         end
 
         private def self.run_session(client : Client, channel : String, account_id : String,
                                      agent_id : String, non_interactive : Bool,
                                      stdout : IO, stdin : IO,
-                                     wait : Proc(Time::Span, Nil)) : Int32
+                                     wait : Proc(Time::Span, Nil),
+                                     auto_confirm : Bool) : Int32
           started = begin
             client.begin_session(channel, account_id, agent_id)
           rescue ex
@@ -122,16 +169,17 @@ module Sebas
           end
           interval = interval_seconds(started, DEFAULT_INTERVAL_S)
           present(channel, url, non_interactive, stdout)
-          poll_loop(client, attempt_id, channel, account_id, non_interactive, interval, stdout, stdin, wait)
+          poll_loop(client, attempt_id, channel, account_id, non_interactive, interval, stdout, stdin, wait, auto_confirm)
         end
 
         private def self.poll_loop(client : Client, attempt_id : String, channel : String,
                                    account_id : String, non_interactive : Bool, interval : Int32,
                                    stdout : IO, stdin : IO,
-                                   wait : Proc(Time::Span, Nil)) : Int32
+                                   wait : Proc(Time::Span, Nil),
+                                   auto_confirm : Bool) : Int32
           loop do
             code, next_interval = poll_loop_step(client, attempt_id, channel, account_id,
-              non_interactive, interval, stdout, stdin, wait)
+              non_interactive, interval, stdout, stdin, wait, auto_confirm)
             return code if code
             interval = next_interval
           end
@@ -140,7 +188,8 @@ module Sebas
         private def self.poll_loop_step(client : Client, attempt_id : String, channel : String,
                                         account_id : String, non_interactive : Bool, interval : Int32,
                                         stdout : IO, stdin : IO,
-                                        wait : Proc(Time::Span, Nil)) : {Int32?, Int32}
+                                        wait : Proc(Time::Span, Nil),
+                                        auto_confirm : Bool) : {Int32?, Int32}
           wait.call(interval.seconds) if interval.positive?
           payload = poll_payload(client, attempt_id, stdout)
           return {1, interval} unless payload
@@ -156,11 +205,56 @@ module Sebas
             verify_loop(client, attempt_id, non_interactive, interval, stdout, stdin, wait)
           when "accepted", "unverified", "duplicate"
             {render_receipt(payload, channel, account_id, stdout), interval}
+          when "overwrite_required"
+            handle_overwrite_required(client, attempt_id, channel, account_id, non_interactive,
+              auto_confirm, interval, stdout, stdin)
           when "rejected", "failed"
             {terminal_failure(payload, status, channel, account_id, stdout), interval}
           when "denied", "expired", "cancelled"
             stdout.puts "扫码未完成（#{status}），未写任何配置。"
             {1, interval}
+          else
+            stdout.puts "扫码创建失败：gateway 返回未知状态 #{status.inspect}"
+            {1, interval}
+          end
+        end
+
+        # 同账号异凭据：gateway 保留已授权 attempt 等用户确认；确认后带
+        # overwrite=true 再 poll，由同一个 Landing 覆盖并 reload。
+        private def self.handle_overwrite_required(client : Client, attempt_id : String,
+                                                   channel : String, account_id : String,
+                                                   non_interactive : Bool, auto_confirm : Bool,
+                                                   interval : Int32, stdout : IO,
+                                                   stdin : IO) : {Int32?, Int32}
+          unless auto_confirm
+            if non_interactive
+              stdout.puts "账号 #{channel}/#{account_id} 已存在且凭据不同；当前为 --non-interactive。"
+              stdout.puts "    如需覆盖原有配置请加 --yes；原账号保持不变。"
+              cancel_quietly(client, attempt_id)
+              return {1, interval}
+            end
+            stdout.print "账号 #{channel}/#{account_id} 已存在且凭据不同；是否覆盖原有配置？[y/N] "
+            stdout.flush
+            answer = stdin.gets
+            confirmed = answer.nil? ? false : {"y", "yes", "是", "确认", "覆盖"}.includes?(answer.strip.downcase)
+            unless confirmed
+              stdout.puts "已取消覆盖，原账号保持不变。"
+              cancel_quietly(client, attempt_id)
+              return {1, interval}
+            end
+          end
+          payload = begin
+            client.poll(attempt_id, overwrite: true)
+          rescue ex
+            stdout.puts "扫码创建失败：#{failure_text(ex)}"
+            return {1, interval}
+          end
+          status = payload["status"]?.try(&.as_s?).to_s
+          case status
+          when "accepted", "unverified", "duplicate"
+            {render_receipt(payload, channel, account_id, stdout), interval}
+          when "rejected", "failed"
+            {terminal_failure(payload, status, channel, account_id, stdout), interval}
           else
             stdout.puts "扫码创建失败：gateway 返回未知状态 #{status.inspect}"
             {1, interval}
