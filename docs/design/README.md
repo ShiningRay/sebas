@@ -28,10 +28,11 @@
 - `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
 - 顶层八篇：首迭代、覆盖矩阵、提案映射四分册（2026-12-20 自覆盖矩阵拆出，2026-12-21 续拆 M12，2026-12-23 续拆 M13 与 M11.8）、外部依赖。
 
-## 提案 `proposals/`（58 篇）
+## 提案 `proposals/`（59 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
+| [agent-config-self-view.md](proposals/agent-config-self-view.md) | — | Agent 配置自省：脱敏自身生效配置只读视图 config.view_self（四分区字段闭集与来源层、复用 ProvidersView/ToolsView 口径、tools.allow 与前台只读裁剪、读调用审计；写入另案）（#1131 accepted，M12.9） |
 | [compaction-observability.md](proposals/compaction-observability.md) | — | compaction 可观测性：成功封口逐段 info 日志（Store 成功分支、source/event_id、/new 合并）、LLMCompactor 成功日志、IdleSealer scan debug 与 sessions.list 的 `sealed_segment_count`/`last_sealed_at`（#1081 accepted，M12.8） |
 | [pluggable-context-management.md](proposals/pluggable-context-management.md) | — | 上下文管理可插拔：ContextBuilder 与 SessionCompactor 显式扩展点、context 配置与 manifest provides 互斥、内置实现与宿主 token 预算、每轮重算与请求变换边界、规范化上下文审计/重放、插件派发与示例策略（#159 accepted，M12.7） |
 | [agent-identity-prompt.md](proposals/agent-identity-prompt.md) | — | Agent 身份与运行环境注入：IdentityFacts 单一投影、turn system prompt 前置结构化身份块与身份问答规则、`identity.inject` 独立开关与 fork 快照口径（#1134 accepted，M11.8） |

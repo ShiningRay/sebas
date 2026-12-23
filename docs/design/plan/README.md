@@ -42,6 +42,7 @@
 - [wbs/m11-agent-identity-prompt.md](wbs/m11-agent-identity-prompt.md) · M11.8 Agent 身份与运行环境注入：IdentityFacts 单一投影与 IdentityPrompt 纯函数、identity.inject 独立开关、turn system prompt 前置身份块、fork 快照共用与身份探针验收（#1134，3 包 2–3.5 pd）
 - [wbs/m12-pluggable-context-management.md](wbs/m12-pluggable-context-management.md) · M12.7 上下文管理可插拔：ContextBuilder 与 SessionCompactor 显式扩展点、context 配置与 manifest provides 互斥、内置实现与宿主 token 预算、每轮重算与请求变换边界、规范化上下文审计/重放、插件派发与示例策略（#159，5 包 11–19 pd）
 - [wbs/m12-compaction-observability.md](wbs/m12-compaction-observability.md) · M12.8 compaction 可观测性：Store 成功分支统一封口 info、/new 合并、LLMCompactor 成功日志、IdleSealer scan debug 与 sessions.list 的 sealed_segment_count/last_sealed_at（#1081，3 包 1.5–3 pd）
+- [wbs/m12-agent-config-self-view.md](wbs/m12-agent-config-self-view.md) · M12.9 Agent 配置自省：脱敏自身生效配置只读视图 config.view_self——四分区字段闭集与来源层、复用 ProvidersView/ToolsView 口径、tools.allow 与前台只读裁剪、读调用审计（写入另案）（#1131，3 包 2.5–4 pd）
 
 ## B 节：排期与门禁
 
@@ -60,7 +61,7 @@
 | 节 | 文件 | 内容 |
 |---|---|---|
 | C | [first-iteration.md](first-iteration.md) | 首迭代执行计划（W1–W2）逐块任务与验证 |
-| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) + [coverage-proposals-m12.md](coverage-proposals-m12.md) + [coverage-proposals-m13.md](coverage-proposals-m13.md) + [coverage-proposals-m11-8.md](coverage-proposals-m11-8.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；提案 §→WP 映射 D.1.2–D.1.29、D.1.30–D.1.36 + D.1.39–D.1.40、D.1.37 与 D.1.38 分四册 |
+| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) + [coverage-proposals-m12.md](coverage-proposals-m12.md) + [coverage-proposals-m13.md](coverage-proposals-m13.md) + [coverage-proposals-m11-8.md](coverage-proposals-m11-8.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；提案 §→WP 映射 D.1.2–D.1.29、D.1.30–D.1.36 + D.1.39–D.1.41、D.1.37 与 D.1.38 分四册 |
 | E | [risks.md](risks.md) | 外部依赖 1–31 与前置冒烟 |
 
 ## 维护约定
