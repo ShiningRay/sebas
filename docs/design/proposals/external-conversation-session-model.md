@@ -1,6 +1,6 @@
 # 全渠道外部对话会话模型与 Agent 会话视图：对话目标隔离、来源元数据与前端展示（Proposal）
 
-> 状态：**accepted**（2026-12-19 定稿）；实现进度：WP1–WP5 已合入（#927/#928/#929/#930/#931），WP6 文档回写（#932），WP7 独立验收待做；期子卡 #926。
+> 状态：**accepted**（2026-12-19 定稿）；实现进度以期子卡 #926 为准。
 > Tracking：[Proposal #923](https://github.com/ShiningRay/sebas/issues/923)。
 > 裁决：[accepted-design 评论](https://github.com/ShiningRay/sebas/issues/923#issuecomment-7867959418)｜
 > [研判 1](https://github.com/ShiningRay/sebas/issues/923#issuecomment-7866592000)。
@@ -15,7 +15,7 @@
 > 本文职责：定义「外部对话」的身份模型（对话目标、发送者、线程）、各渠道入站规范化规则、
 > 群聊独占的 Binding 语义、管理面来源投影与面板只读展示。
 > 话题/线程回复语义、跨渠道身份关联、显式会话交接、按可见性作用域的记忆不在本文。
-> 修订记录：2026-12-19 定稿并排入 M11（v0.9.0；Q1–Q5 取研判建议项，§7 落卡号，§8 转裁决记录）。2026-12-24 M11-WP6 #932 实现回写：补 Telegram `channel`→group、Weixin/QQBot/DingTalk 规范化口径；平台名称查询已接入范围（Lark / Slack / Telegram，未真机联调）；面板落地与 sebas-web 待跟进；spec/05 编号避让为 §5.11；§5/§6/§10 补实现状态；不改已裁决行为。
+> 修订记录：2026-12-19 定稿并排入 M11（v0.9.0；Q1–Q5 取研判建议项，§7 落卡号，§8 转裁决记录）。
 
 ## 1. 背景
 
@@ -98,13 +98,10 @@ peer 是**外部对话的稳定投递目标**，不再默认是发送者。会�
 | Lark | p2p：`ou_<open_id>`；group：`oc_<chat_id>`（`message.chat_id`） | `message.chat_type`（`p2p` / `group`） | **群聊键改按 `chat_id`**；私聊键不变 |
 | WeCom AIBot | group：`chatid`；p2p：`userid` | `chatid` 存在即 group | 键不变；`sender_id = from.userid` |
 | WeCom App 回调 | 回调带会话标识则用之；否则 `from` | 有会话标识按形态；否则 `unknown` | 显式标记 `unknown`，不静默按发送者建群会话 |
-| Telegram | `chat.id` | `chat.type`：`private` → p2p；`group` / `supergroup` / `channel` → group；其他 → unknown | 键不变；补 `sender_id`、`thread_id = message_thread_id` |
+| Telegram | `chat.id` | `chat.type`：`private` → p2p；`group` / `supergroup` → group | 键不变；补 `sender_id`、`thread_id = message_thread_id` |
 | Slack | `event.channel` | 频道 ID 前缀：`D` → p2p；`C` / `G` → group | 键不变；补 `sender_id = user`、`thread_id = thread_ts` |
 | Email | `mail.from` | `p2p`（按发件人隔离） | 非 IM，键不变；线程隔离另案 |
 | TUI | 本地 peer | `local` | 不变 |
-| Weixin | `from_user_id` | 固定 `p2p` | 新渠道首版即非 sender-as-peer；键不变 |
-| QQBot | 群聊 `group:<group_openid>`；私聊 `c2c:<user_openid>` | 群事件 → `group`，其余 → `p2p` | 新渠道首版即非 sender-as-peer；前缀避免群/私聊撞车 |
-| DingTalk | 群聊 `group:<conversationId>`（仅 `isInAtList=true`）；单聊 `c2c:<senderStaffId>` | 群聊 → `group`，单聊 → `p2p` | 新渠道首版即规范化；群聊仅收 @ 机器人的消息 |
 
 - 入站解析单点：每个适配器从平台事件同时解析对话信息与发送者，产出 `ConversationTarget`；
   Routing、Session 与出站只消费规范化结果。
@@ -177,7 +174,6 @@ peer 是**外部对话的稳定投递目标**，不再默认是发送者。会�
 - 刷新异步：读到未缓存或过期条目时后台刷新，不阻塞读请求，同键并发合并；查询失败按 10 分钟退避，
   期间直接回退 ID。
 - 显示名只用于管理面展示，不进 LLM 消息（LLM 来源标记仍只用 ID）；凭据不进缓存、回执与日志。
-- **实现回写（M11-WP4 #930）**：已接入 Lark（群信息 / 通讯录用户）、Slack（`conversations.info` / `users.info`）、Telegram（`getChat`）三个渠道的名称查询，按官方接口文档实现、**未真机联调**，所需权限以平台应用配置为准；其余渠道与查询失败回退 ID，不宣称可用。缓存键 `name:v1:<channel>:<account>:<kind>:<id>`（值仅 `{name, fetched_at}`），失败退避标记 `name-fail:v1:...`，均复用 `memos` 表。
 
 ### 4.7 面板展示与只读边界
 
@@ -189,7 +185,6 @@ peer 是**外部对话的稳定投递目标**，不再默认是发送者。会�
 - 只读：非 tui 会话 composer 禁用与对话提交面（M9.1-WP5）不变；Web 不代发任何平台消息。
 - 全局 Sessions 三分区保留为运维、搜索与归档入口。TUI 本期不改。
 - React 面板在 sebas-web 独立仓（#853），不在本期；`source` 契约落地后由该仓跟进。
-- **实现回写（M11-WP5 #931）**：主仓零构建面板已按本节实现分组视图、来源只读提示、群聊发送者前缀与只读边界；`sebas-web` 仓 @ `562a309` 仍按旧字段消费（`source` / `last_message` / `sender` 未声明或读取，增量字段被忽略且兼容），分组视图 / 来源提示 / 发送者前缀待该仓单独跟进；只读核对记录见 [review/m11-wp5-sebas-web-consumption.md](../review/m11-wp5-sebas-web-consumption.md)。
 
 ### 4.8 记忆与隐私边界
 
@@ -208,7 +203,6 @@ peer 是**外部对话的稳定投递目标**，不再默认是发送者。会�
 - WeCom App 回调无会话标识：键维持 `from`，形态 `unknown`。
 - Binding 行为变更：通配不再匹配群会话。存量配置若依赖通配 Binding 服务群聊，升级后群消息按无 Binding
   处理；release notes 明示，迁移指引为每个群补显式 Binding 并指向独立 Agent。
-- **迁移指引（M11-WP6 #932）**：为存量群补显式 `peer` Binding（`peer` = `conversation_id`，如 Lark `oc_<chat_id>`），并指向一个独立 Agent（该 Agent 不得同时有群显式 Binding 与其他任何 Binding）；通配 Binding 不再匹配 `group`。详见 `CHANGELOG.md` `[Unreleased]` 条目。
 - Binding 热换与人工交接（Q5=A）：不自动迁移 Session；新 Agent 以新键形成新 Session
   （现状即如此，补 spec 锁定）。
 - API：`entries[]` 只增字段；旧客户端忽略 `source` / `last_message` 即可。
@@ -225,19 +219,17 @@ peer 是**外部对话的稳定投递目标**，不再默认是发送者。会�
 
 ## 5. 契约变更清单
 
-实现时由 Scribe 回写，同一 PR 或紧随的文档 PR 完成（proposal-lifecycle.md §3.3）；**2026-12-24 M11-WP6 #932 已回写以下各节**：
+实现时由 Scribe 回写，同一 PR 或紧随的文档 PR 完成（proposal-lifecycle.md §3.3）：
 
 | 位置 | 变更 |
 |---|---|
-| `spec/05-multi-account.md` | 新增 §5.11「外部对话目标与接入检查表」：值对象、各渠道规范化表、检查表五项（原计划 §5.10，因 M10.2-WP8 已占用而顺延，内容不变） |
+| `spec/05-multi-account.md` | 新增 §5.10「外部对话目标与接入检查表」：值对象、各渠道规范化表、检查表五项 |
 | `spec/06-session-memory.md` §6.1 | 会话键 peer 语义改述为对话目标；历史会话口径 |
 | `spec/09-admin-protocol.md` §9.2 | `sessions.list` 的 `source` / `last_message` 与 `sessions.read` 的 `sender` |
 | `spec/03-core-concepts.md` §3.2 | 路由规则补对话形态维度与群绑定独占 |
 | `CHANGELOG.md` | `[Unreleased]` 条目，含 Binding 行为变更与迁移指引 |
 
 ## 6. 验收口径
-
-> 实现状态（2026-12-24）：WP1–WP5 已合入（#927/#928/#929/#930/#931）；WP6 为本文档回写（#932）；WP7 独立验收待做。以下 E1–E17 是验收口径，不因文档回写而宣称已由 WP7 通过；未实测项见 §10。
 
 每条可在隔离实例复现（本地 HTTP 桩 / 假平台事件），HTTP 与 IPC 用同一服务层断言：
 
@@ -317,8 +309,8 @@ Q1–Q5 取研判建议项，五项未经 Maintainer 逐项指定，按整体通
 
 - 代码事实核实：2026-12-19，macOS arm64，origin/main `4ae3110`；源码阅读。#924 事实初取自 PR 分支
   `22c2ebe`，合入后按 main `bfb5f8b` 复核一致。
-- 实现进度（2026-12-24）：WP1–WP5 已合入；WP6 文档回写本卡；WP7 独立验收待做。
-- 未实测 / 未完成：平台名称查询仅 Lark / Slack / Telegram 实现且未真机联调，其余渠道回退 ID；Lark 群聊真机往返、WeCom App 回调群消息形态、Telegram 论坛话题事件、Lark 线程（`thread_id` 当前 null）未实测；sebas-web React 面板尚未消费 `source` / `last_message` / `sender` 与分组视图（只读核对见 [review/m11-wp5-sebas-web-consumption.md](../review/m11-wp5-sebas-web-consumption.md)）；WP7 按 §6 复跑 E1–E17。
+- 未实测：各平台名称查询接口与权限、Lark 群聊真机往返、WeCom App 回调群消息形态、
+  Telegram 论坛话题事件；本文为设计定稿而非实现验证，实现后由 M11-WP7 按契约 §6 复跑。
 - 源码依据：`src/platform/bus/bus.cr`、`src/agents/pool.cr`、`src/routing/binding.cr`、
   `src/platform/cli/gateway.cr`、`src/platform/cli/gateway_dispatch.cr`、
   `src/channels/{lark,wecom,telegram,slack,email}/`、`src/admin/service/sessions.cr`、
