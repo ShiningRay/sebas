@@ -110,7 +110,7 @@
   - `last_event_at`：沿用入站事件记录。
 - 查询无副作用：不触发刷新/发送/探测，不写 SQLite，不回显任何凭据值；未绑定运行态 `token` / `rate_limit` 为 null，不伪造空对象；
   gateway 未装配统一 501。`accounts.delete` 注销后清空该账号事件环（限流桶随适配器实例消亡）；CLI 面板 `sebas accounts status <channel>/<account>`。
-- `onboarding.begin / onboarding.poll / onboarding.cancel / onboarding.verify`（Web 扫码接线，#867；M10.2-WP1 #875 加 verify、M10.2-WP8 #882 扩三渠道、M10.3-WP5 #891 加 dingtalk）：lark/wecom/weixin/qqbot/telegram/dingtalk（qqbot 无扫码创建，begin 即报「不支持」；telegram managed 需 gateway 运行且 manager_bot 已配置；dingtalk 走设备授权），AUTH_REQUIRED，
+- `onboarding.begin / onboarding.poll / onboarding.cancel / onboarding.verify`（Web 扫码接线，#867；M10.2-WP1 #875 加 verify、M10.2-WP8 #882 扩三渠道、M10.3-WP5 #891 加 dingtalk）：lark/wecom/weixin/qqbot/telegram/dingtalk（qqbot 支持扫码绑定已有机器人取回 AppID/AppSecret，不支持 verify；telegram managed 需 gateway 运行且 manager_bot 已配置；dingtalk 走设备授权），AUTH_REQUIRED，
   IPC（`sebas accounts create --qr` 的 dingtalk/telegram 分流与管理台）与 HTTP POST `/api/v1/onboarding.*` 同形、共用同一 `Commands` 与 `OnboardingService` 语义。会话与 device_code 全程驻网关内存，web 只拿
   `verification_url`（扫码必需的展示件；企微该 URL 内嵌 `scode`，重放面口径见
   [10-security.md](10-security.md) §10.5）与轮询态；**凭据与设备码不出网关**。`begin {channel, account_id, agent_id?}`

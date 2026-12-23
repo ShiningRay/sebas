@@ -9,6 +9,16 @@ require "../../../src/platform/onboarding/accounts_qr"
 require "../../../src/platform/onboarding/probe"
 require "../../../src/channels/telegram/bot_api"
 
+class EntryPointsQqFakeTransport < Sebas::Platform::Onboarding::Qqbot::Transport
+  getter urls = [] of String
+
+  def post_json(url : String, body : Hash(String, JSON::Any),
+                timeout_s : Int32) : Sebas::Platform::Onboarding::Qqbot::HttpResult
+    @urls << url
+    Sebas::Platform::Onboarding::Qqbot::HttpResult.new(200, %({"retcode":1,"msg":"denied","data":{}}))
+  end
+end
+
 describe Sebas::Platform::Setup do
   describe "TelegramManagerAnswers（manager bot 一次性配置）" do
     it "answers.json 只带 owner_user_id：token 以 Secret 包装且不进序列化" do
@@ -67,16 +77,21 @@ describe Sebas::Platform::Setup do
     end
   end
 
-  describe "accounts create --qr 入口（Q12=A/Q2=A 文案口径）" do
-    it "qqbot 提示手工路径与开放平台，不出现扫码新建表述" do
+  describe "accounts create --qr 入口（Q12=A 与 #1124 QQ 扫码绑定口径）" do
+    it "qqbot 走扫码绑定适配器而非旧手工-only 提示（假 Transport 零网络）" do
       output = IO::Memory.new
       dir = Path[Dir.tempdir, "sebas-entry-qr-#{Random::Secure.hex(4)}"]
       Dir.mkdir_p(dir)
-      code = Sebas::Platform::Onboarding::AccountsQr.run(["qqbot/ops"], dir, config_path: nil, stdout: output)
+      # create_bind_task 回 retcode=1，验证命令确实进入 QQ 扫码 Flow 且失败不落盘
+      fake_transport = EntryPointsQqFakeTransport.new
+      provider = Sebas::Platform::Onboarding::Qqbot::Provider.new(fake_transport)
+      code = Sebas::Platform::Onboarding::AccountsQr.run(["qqbot/ops"], dir, config_path: nil, stdout: output,
+        provider_factory: ->(_c : String) { provider.as(Sebas::Platform::Onboarding::Provider?) })
       text = output.to_s
       code.should eq(1)
-      text.should contain("q.qq.com")
-      text.should_not contain("扫码创建")
+      fake_transport.urls.should eq(["https://q.qq.com/lite/create_bind_task"])
+      text.should contain("扫码")
+      text.should_not contain("网页创建，拿到 AppID/AppSecret 后在这里手工配置")
       text.should_not contain("扫码新建")
       FileUtils.rm_rf(dir)
     end

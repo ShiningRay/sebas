@@ -210,29 +210,29 @@ QQ 扫码把已有机器人绑定到 Agent。Sebas 的 UI 提供「打开 QQ 开
 连接只选择已有机器人并取回 `appId/appSecret`。若产品要求 Sebas 内一键新建，必须先取得 QQ
 官方创建 API 或 source 白名单，否则不做该承诺。
 
-### 6.2 扫码 connector 与许可闸
+### 6.2 扫码绑定协议与许可闸（2026-12-23 修订：#1124）
+> **2026-12-23 修订（Maintainer 指令「网上找一下QQ扫码建智能体的方案并接入」，#1124）**：调整原 Q2=A「未获书面许可前
+> 本期只交付手工凭据」——交付 Crystal 独立实现的 QQ **扫码绑定已有机器人**（平台侧新建仍在网页），setup、
+> `accounts create --qr`、Web `onboarding.*` 三入口统一走 `Landing`。官方 npm 包 `@tencent-connect/qqbot-connector`
+> （latest 1.2.0）仍为 `UNLICENSED`（无 LICENSE），继续遵守**不引入、不复制、不打包、不进发布物**红线；协议与密文格式
+> 依据 MIT 许可实现交叉核对后独立编写（`deepseek-ai/deepseek-harness` MIT Copyright (c) 2026 DeepSeek；
+> `tencent-connect/dsh-qqbot` MIT Copyright (c) 2026 Tencent Connect），许可文本与字段依据见
+> [qq-qr-binding-protocol.md](../research/qq-qr-binding-protocol.md)。官方公开文档 `https://bot.qq.com/wiki/agent-qqbot`
+> 已将「扫码连接」列为公开接入方式。
 
-已核实 connector 1.2.0 的协议骨架：
+平台 HTTP 协议骨架（`status` 为数字枚举，订正早期草稿的 `COMPLETED` 字符串写法）：
 
-1. `POST https://q.qq.com/lite/create_bind_task`，body 为随机 32 字节 base64 `key`，返回 `task_id`。
-2. 二维码 URL 为 `https://q.qq.com/qqbot/openclaw/connect.html?task_id=...&source=...&_wv=2`。
-3. `POST /lite/poll_bind_result` 轮询；`COMPLETED` 返回 `bot_appid`、`bot_encrypt_secret`、
-   `user_openid`；secret 用第一步 `key` 做 AES-256-GCM 解密。
-4. 过期自动刷新，取消只终止本地轮询；当前一次只返回一个机器人。
+1. `POST https://q.qq.com/lite/create_bind_task`，body `{"key": base64(32B随机key)}`；`retcode == 0` 且 `data.task_id` 非空才继续，否则永久失败（报错不带 `key`）。每次 begin 重生成 `key` 并清旧凭据与 creator。
+2. 二维码 URL 为 `https://q.qq.com/qqbot/openclaw/connect.html?task_id=<task_id>&source=<source>&_wv=2`。`source` 缺省空串（扫码页显示「第三方机器人」），可注入但限 `[A-Za-z0-9_-]{0,32}`；自有品牌须 QQ 确认（`qq_bot_api@tencent.com`），不冒用 `openclaw` / `dsh-qqbot` 标识。
+3. `POST https://q.qq.com/lite/poll_bind_result`，body `{"task_id": task_id}`；`retcode == 0` 时读 `data.status`：
+   `1` 等待（`Waiting`）、`3` 过期（`Expired`）、`2` 已绑定——取 `bot_appid`（字符串或数字转字符串）与
+   `bot_encrypt_secret`（base64 的 `12B IV || 密文 || 16B tag`），用本次 `key` 做 AES-256-GCM 解密得 `app_secret`；
+   凭据键集精确为 `app_id / app_secret`；`user_openid` 非空时 `creator = c2c:<user_openid>`（同运行期入站 peer 编码），
+   由 Landing 写单聊 owner-only Binding。
+4. 轮询的传输异常、非 JSON、非零 `retcode` 按瞬时失败回 `Waiting` 同间隔重试（受本地 TTL 收口不无限吞错）；解密截断/认证失败/缺字段/空 secret 为永久失败，不写半套凭据。请求 URL 恒由固定 `BIND_BASE` 常量拼接（不随入参主机漂移），轮询域主机做白名单 fail-closed。
+5. 本地策略（不是平台承诺）：单二维码 TTL 10 分钟（`expires_in=600`）、轮询间隔 2s、本地到期刷新沿用 `Attempt::MAX_REFRESHES`（3 次）；平台提前 `status=3` 则当前 attempt 转 Expired 由用户重开。QQ 不支持验证码（`verify_capable?` 缺省 false）。
 
-connector 不返回 TTL/interval，且 SDK 会无限刷新。Sebas 侧拟设 10 分钟总时限、最多 3 次刷新；
-这是本地策略，不是平台承诺。轮询网络错误按瞬时故障退避，业务永久错误直接失败，不照抄 SDK 的
-无限吞错。
-
-该包为 `UNLICENSED`，不能随 Sebas 分发。三个选项与裁决结果（Q2=A）：
-
-- **A（本期不交付，许可获准后另行排期）**：Tencent/法务确认可独立实现后，用 Crystal 重写协议，
-  不复制 SDK 代码；产物只含 Sebas 自身实现与协议说明。
-- **B（未采纳）**：可选 Node sidecar 调用官方 connector；实现快，但破坏单二进制约束。
-- **C（本期交付其内容）**：QQ 首版只做手工 AppID/AppSecret 与开放平台创建指引；微信扫码照常交付。
-
-A 的许可条件是 Tencent 书面许可，属外部前置（[risks.md](../plan/risks.md) E.1）；未满足前不实现、不分发。
-`source` 先用空值显示「第三方机器人」；品牌展示须 QQ 确认，不擅自冒用平台标识。
+落地与防串号：`Landing#build_account` 的 `qqbot` 分支经 `LandingAccount` 写顶层 `app_id` 字段与双 `credential_refs`（避开 `ChannelAccount::CHANNEL_FIELDS` 闭表，避免 setup 手工向导把 `app_id` 问两遍），同时写 vault；`check_existing` 把 `qqbot` 纳入 `app_id` 跨账号查重（同 AppID 挂别的账号即 `Rejected`）。平台未返回 `user_openid` 时不写 Binding，owner-only 闸继续拒绝外部消息进 front desk。
 
 ### 6.3 WebSocket 运行时
 
@@ -374,7 +374,7 @@ WBS 见 [m10-channel-onboarding.md](../plan/wbs/m10-channel-onboarding.md)，期
 | 编号 | 问题 | 裁决 |
 |---|---|---|
 | Q1 | 是否同时交付两个完整 Channel？ | A：微信先、QQ 随后；不做 onboarding-only |
-| Q2 | QQ 扫码许可与形态？ | A：未获 Tencent 书面许可前只交付手工凭据与创建指引（选项 C 的内容）；获准后 Crystal 独立实现另行排期 |
+| Q2 | QQ 扫码许可与形态？ | A（2026-12-23 经 #1124 Maintainer 指令修订）：交付 Crystal 独立实现的扫码绑定已有机器人；依据 MIT 实现核对协议，UNLICENSED npm connector 仍不引入/不复制/不分发，source 默认空值（详见 §6.2 修订注） |
 | Q3 | 微信验证码入口？ | A：CLI + Web 共用 `onboarding.verify` |
 | Q4 | 默认访问策略？ | A：扫码者单聊 + 群聊默认关闭，延续 #817 |
 | Q5 | 首版消息范围？ | A：只做文本，媒体后续切片 |

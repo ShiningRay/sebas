@@ -314,6 +314,11 @@ module Sebas
                      # client_id 是非秘密身份字段，供 Loader 做同渠道唯一性校验；
                      # client_id/client_secret 仍按凭据键集写入 vault 与引用。
                      {"client_id" => request.credentials["client_id"]? || ""}
+                   elsif request.channel == "qqbot"
+                     # app_id 是 Loader 强制的顶层非秘密身份字段（跨账号唯一）；
+                     # 走 LandingAccount 不经 ChannelAccount::CHANNEL_FIELDS 闭表，
+                     # 避免 setup 手工向导把 app_id 当非秘密字段再问一遍（#1124）。
+                     {"app_id" => request.credentials["app_id"]? || ""}
                    else
                      {"mode" => "aibot-longconn"}
                    end
@@ -322,10 +327,10 @@ module Sebas
           request.account_fields.each do |key, value|
             fields = fields.merge({key => value})
           end
-          if request.channel == "dingtalk"
+          if request.channel == "dingtalk" || request.channel == "qqbot"
             refs = {} of String => String
             request.credentials.each_key do |name|
-              refs[name] = "keyring:dingtalk/#{request.account_id}/#{name}"
+              refs[name] = "keyring:#{request.channel}/#{request.account_id}/#{name}"
             end
             return LandingAccount.new(request.channel, request.account_id, fields, refs)
           end
@@ -402,7 +407,7 @@ module Sebas
               "请先删除旧账号再创建（避免长连接互踢）。")
           end
 
-          identity_names = if request.channel == "lark"
+          identity_names = if request.channel == "lark" || request.channel == "qqbot"
                              ["app_id"]
                            elsif request.channel == "dingtalk"
                              ["client_id"]
@@ -411,7 +416,7 @@ module Sebas
                            end
           # weixin（M10.2-WP3 #877）：ilink 身份在账号字段 bot_id（非秘密），
           # 不在凭据（唯一秘密 bot_token）；同 bot_id 只允许一个账号。
-          identity_value = if request.channel == "lark"
+          identity_value = if request.channel == "lark" || request.channel == "qqbot"
                              request.credentials["app_id"]?
                            elsif request.channel == "weixin"
                              request.account_fields["bot_id"]?

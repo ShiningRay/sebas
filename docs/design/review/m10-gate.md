@@ -143,6 +143,7 @@ Implementer 侧证据齐备：七包全部合并（前六包）+ 本包故障矩
 
 1. 微信：iLink 真机扫码绑定全流程（含验证码、redirect 切换、过期刷新、取消、binded_redirect）与 getupdates 文本往返。
 2. QQ：真实 C2C 与群聊 @ 文本往返（token 主机与 intents 权限核验）。
+   - 增补（#1124，2026-12-23）：QQ 扫码绑定已有机器人全流程真机走查（手机 QQ 扫码确认 → 解密 AppSecret 落 vault、YAML 含顶层 `app_id` 与 `c2c:<user_openid>` Binding → 绑定生效后收发往返；`source` 为空时扫码页展示「第三方机器人」确认）。当前仅自动化证据（假 Transport + AES-256-GCM 实加解密 + Landing/CLI/Service spec），**真机未验证**。
 3. Telegram：manager 引导 → t.me/newbot 深链扫码创建 → child identity 校验 → token/账号落地 → 收发全链。
 
 **No-Go 红线复核**：上述自动化证据未见「秘密进日志/回执/配置」（verify 凭据正则三处文案整改后 0）、

@@ -1,19 +1,28 @@
-# QQ（qqbot）手工凭据示例（M10.2-WP5 #879 / M10.2-WP8 #882）。
+# QQ（qqbot）配置示例（M10.2-WP5 #879 / WP8 #882；#1124 支持扫码绑定与手工两条路）。
 #
-# 创建步骤（Q2=A：只讲网页创建 + 绑定已有 Bot）：
-#   1. 打开 QQ 开放平台 https://q.qq.com，登录后进入「机器人管理」；
-#   2. 网页创建机器人，拿到 AppID 与 AppSecret；
-#   3. 把两个凭据写进 vault（keyring 命名空间 telegram 同理见 setup 引导）：
-#        sebas keys set qqbot <account_id> app_id
-#        sebas keys set qqbot <account_id> app_secret
-#      或在 setup 向导里手工填写（只落 credential_refs，不落明文）。
-#   4. api_base_url 只接受官方 HTTPS 主机（api.bot.qq.com / bots.qq.com），
-#      反代/测试环境才显式改。
+# 方式一（推荐）：扫码绑定已有 QQ 机器人（不用手抄凭据，自动落顶层 app_id 与 bindings）：
+#   sebas accounts create --qr qqbot/main --agent main
+#   或在 sebas setup 向导选「QQ（qqbot）」→「扫码绑定已有机器人」，或在 Web 管理台扫码。
+#
+# 方式二：手工凭据（网页创建机器人后填 AppID/AppSecret）：
+#   1. 打开 QQ 开放平台 https://q.qq.com，登录后进入「机器人管理」，网页创建机器人；
+#   2. 把凭据写进 vault（真实存在的子命令：mcp token set，从标准输入读一行，不进参数/历史）：
+#        printf '%s\n' '<AppID>'     | sebas mcp token set qqbot/main/app_id --config <config.yaml>
+#        printf '%s\n' '<AppSecret>' | sebas mcp token set qqbot/main/app_secret --config <config.yaml>
+#      （gateway 运行中也可用 accounts rotate-credential ... --source stdin）
+#   3. 顶层 app_id 字段必填（Loader 校验非空与跨账号唯一，不能只在 credential_refs 里写）；
+#      下方 app_id 占位串请替换为真实 AppID。api_base_url 只接受 api.bot.qq.com / bots.qq.com。
 channels:
   qqbot:
     accounts:
       - id: main
+        app_id: "1000000000" # 替换为你的真实 AppID（与 vault 中 qqbot/main/app_id 一致）
         api_base_url: https://api.bot.qq.com
         credential_refs:
           app_id: keyring:qqbot/main/app_id
           app_secret: keyring:qqbot/main/app_secret
+
+# owner-only：无匹配 Binding 的 QQ 消息只记审计丢弃，不进 front desk。
+# peer 编码为 c2c:<user_openid>（私聊）或 group:<group_openid>（群聊 @）：
+# bindings:
+#   - { channel: qqbot, account: main, peer: "c2c:<你的user_openid>", agent: main }

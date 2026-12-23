@@ -5,6 +5,7 @@
 }
 /* 窄屏（320/390）不产生页面级横向滚动：容器可收缩，内部块自行滚动。 */
 * { box-sizing: border-box; }
+#onb-qr svg { display: block; width: 240px; max-width: 100%; height: auto; padding: 8px; background: #ffffff; border: 1px solid rgba(128,128,128,0.35); border-radius: 6px; margin: 0.5rem 0; }
 body { margin: 0 auto; max-width: 68rem; padding: 1.5rem; overflow-x: clip; }
 header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; }
 h1 { font-size: 1.1rem; margin: 0 1rem 0 0; }

@@ -7,6 +7,7 @@ require "../../platform/onboarding/dingtalk"
 require "../../platform/onboarding/landing"
 require "../../platform/onboarding/qr"
 require "../../platform/onboarding/probe"
+require "../../platform/onboarding/qqbot"
 require "../../platform/onboarding/wecom"
 require "../../platform/onboarding/weixin"
 require "../../platform/onboarding/telegram_managed"
@@ -463,6 +464,7 @@ module Sebas
           when "lark"   then ::Sebas::Platform::Onboarding::Feishu::Provider.new
           when "wecom"  then ::Sebas::Platform::Onboarding::Wecom::Provider.new
           when "weixin" then ::Sebas::Platform::Onboarding::Weixin::Provider.new
+          when "qqbot"  then ::Sebas::Platform::Onboarding::Qqbot::Provider.new
           when "dingtalk"
             ::Sebas::Platform::Onboarding::Dingtalk::Provider.new(
               @dingtalk_transport || ::Sebas::Platform::Onboarding::Dingtalk::HttpTransport.new)
