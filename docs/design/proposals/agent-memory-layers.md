@@ -81,8 +81,9 @@ Maintainer 在研判评论逐项勾选后指令「通过排M11」。本契约据
 
 ### 4.2 启动注入
 
-- 注入点：`turn_system_prompt` 最前。顺序为 SOUL → MEMORY → USER，其后依次是技能索引、工具协议、
-  前台转介（现状顺序不变）。每层带固定小标题定界；层缺失整层不出现。
+- 注入点：`turn_system_prompt` 最前。顺序为身份块（#1134 / M11.8，`identity.inject.enabled` 独立开关）
+  → SOUL → MEMORY → USER，其后依次是技能索引、工具协议、前台转介（现状顺序不变）。身份块与记忆层解耦：
+  `memory.inject.enabled=false` 时身份块仍按 `identity.inject.enabled` 独立生效。每层带固定小标题定界；层缺失整层不出现。
 - 三层组装是单一纯函数（输入为三层文本与生效预算，输出为注入段）。fork 快照的 `system_prompt` 段
   由 `parent_persona` 改为同一组装函数的输出，冻结于快照；其余自组 system 消息的路径不在本期。
 - 预算（Q2）：各层独立 token 预算，估算口径与 `IdleSealer#estimate_tokens` 相同（CJK 按 1、

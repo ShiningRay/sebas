@@ -9,7 +9,7 @@
 | 文件 | 内容 |
 |---|---|
 | [00-baseline.md](00-baseline.md) | 0. 输入与证据基线：输入文档、事实锚、估算口径、证据标注纪律 |
-| [wbs/README.md](wbs/README.md) | A. WBS 总览：期表（M0–M12）、期与版本对应、拆包依据 |
+| [wbs/README.md](wbs/README.md) | A. WBS 总览：期表（M0–M13）、期与版本对应、拆包依据 |
 
 各期分册（一期一文件，含全部 `M*-WP*` 包）：
 
@@ -38,6 +38,12 @@
 - [wbs/m12-agent-roster-discovery.md](wbs/m12-agent-roster-discovery.md) · M12.4 Agent 同僚发现与目标校验：配置真值目标校验、只读 `agents.list` 名册与 system prompt 紧凑名册（#1034，5 包 5–8 pd）
 - [wbs/m12-sebas-cli.md](wbs/m12-sebas-cli.md) · M12.5 Sebas CLI 双模命令行工具：配置发现、IPC 复用、isatty/JSON/pretty/jq 输出、0–6 退出码、P0 命令树、P1 缺口与 SKILL.md/doctor（#419，6 实现包 10.5–15.5 pd；前置设计卡 #1054 不计）
 - [wbs/m12-agent-broadcast-notices.md](wbs/m12-agent-broadcast-notices.md) · M12.6 Agent 广播与系统状态通知：notice 会话、账号健康事件源、broadcast_id 幂等与逐目标聚合回执（#1035，6 包 10–16 pd）
+- [wbs/m13-self-update.md](wbs/m13-self-update.md) · M13 主程序自动更新与受控重启：受管安装与更新协议模型、签名清单与安全暂存、退出码 75 监督器、ready 提交与有界回滚、update 命令与自动策略、Release 签名清单与验收（#1112，5 包 16–27 pd）
+- [wbs/m11-agent-identity-prompt.md](wbs/m11-agent-identity-prompt.md) · M11.8 Agent 身份与运行环境注入：IdentityFacts 单一投影与 IdentityPrompt 纯函数、identity.inject 独立开关、turn system prompt 前置身份块、fork 快照共用与身份探针验收（#1134，3 包 2–3.5 pd）
+- [wbs/m12-pluggable-context-management.md](wbs/m12-pluggable-context-management.md) · M12.7 上下文管理可插拔：ContextBuilder 与 SessionCompactor 显式扩展点、context 配置与 manifest provides 互斥、内置实现与宿主 token 预算、每轮重算与请求变换边界、规范化上下文审计/重放、插件派发与示例策略（#159，5 包 11–19 pd）
+- [wbs/m12-compaction-observability.md](wbs/m12-compaction-observability.md) · M12.8 compaction 可观测性：Store 成功分支统一封口 info、/new 合并、LLMCompactor 成功日志、IdleSealer scan debug 与 sessions.list 的 sealed_segment_count/last_sealed_at（#1081，3 包 1.5–3 pd）
+- [wbs/m12-agent-config-self-view.md](wbs/m12-agent-config-self-view.md) · M12.9 Agent 配置自省：脱敏自身生效配置只读视图 config.view_self——四分区字段闭集与来源层、复用 ProvidersView/ToolsView 口径、tools.allow 与前台只读裁剪、读调用审计（写入另案）（#1131，3 包 2.5–4 pd）
+- [wbs/m12-session-segment-view.md](wbs/m12-session-segment-view.md) · M12.10 web 会话历史段视图（主仓侧）：sessions.segments 命令与 sessions.read segment_seq 夹取、68 条 manifest 基线、SessionArchive v2 信封与 v1 兼容回放、sebas-web 跨仓回链（#1080，3 包 4–6.5 pd）
 
 ## B 节：排期与门禁
 
@@ -56,8 +62,8 @@
 | 节 | 文件 | 内容 |
 |---|---|---|
 | C | [first-iteration.md](first-iteration.md) | 首迭代执行计划（W1–W2）逐块任务与验证 |
-| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) + [coverage-proposals-m12.md](coverage-proposals-m12.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；提案 §→WP 映射 D.1.2–D.1.29 与 D.1.30–D.1.36 分两册 |
-| E | [risks.md](risks.md) | 外部依赖 1–30 与前置冒烟 |
+| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) + [coverage-proposals-m12.md](coverage-proposals-m12.md) + [coverage-proposals-m13.md](coverage-proposals-m13.md) + [coverage-proposals-m11-8.md](coverage-proposals-m11-8.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；提案 §→WP 映射 D.1.2–D.1.29、D.1.30–D.1.36 + D.1.39–D.1.42、D.1.37 与 D.1.38 分四册 |
+| E | [risks.md](risks.md) | 外部依赖 1–31 与前置冒烟 |
 
 ## 维护约定
 
