@@ -338,11 +338,18 @@ module SebasAgents
         File.join(File.expand_path(ENV["SEBAS_CACHE_ROOT"] || "~/.sebas-cache"), lane)
       end
 
-      def ensure_mapping!(state, stable_path)
-        actual = @platform.mapped_worktree(stable_path)
-        return if actual && @platform.same_path?(actual, state["worktree"])
-
-        raise Error, "lane #{state['lane']} 的稳定路径未指向 #{state['worktree']}（当前 #{actual.inspect}）"
+      def ensure_mapping!(state, stable_path, timeout_s: 2.0, interval_s: 0.05)
+        # subst 等映射在进程退出后存在短暂可见性延迟（Windows CI 实测）：
+        # 有界轮询直到映射可见且指向预期 worktree，超时仍 fail-closed 抛错。
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout_s
+        lane_name = state["lane"]
+        target_path = state["worktree"]
+        loop do
+          actual = @platform.mapped_worktree(stable_path)
+          return if actual && @platform.same_path?(actual, target_path)
+          raise Error, "lane #{lane_name} 的稳定路径未指向 #{target_path}（当前 #{actual.inspect}）" if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+          sleep(interval_s)
+        end
       end
 
       def with_lock(lane)

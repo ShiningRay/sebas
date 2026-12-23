@@ -33,6 +33,34 @@ class SebasWorktreeServiceTest < Minitest::Test
     FileUtils.rm_rf(@dir)
   end
 
+  def test_ensure_mapping_retries_transient_unmapped_window
+    service = SebasAgents::WorktreeCache::Service.new(root: @repo, state_root: @state_root)
+    fake = Object.new
+    fake.define_singleton_method(:mapped_worktree) do |_path|
+      @calls = (@calls || 0) + 1
+      @calls < 3 ? nil : @target
+    end
+    fake.define_singleton_method(:same_path?) { |a, b| a == b }
+    target = File.join(@repo, "mapped-wt")
+    fake.instance_variable_set(:@target, target)
+    service.instance_variable_set(:@platform, fake)
+    state = { "lane" => "e", "worktree" => target }
+    service.send(:ensure_mapping!, state, target, timeout_s: 1.0, interval_s: 0.01)
+    assert_operator fake.instance_variable_get(:@calls), :>=, 3
+  end
+
+  def test_ensure_mapping_still_raises_after_timeout
+    service = SebasAgents::WorktreeCache::Service.new(root: @repo, state_root: @state_root)
+    fake = Object.new
+    fake.define_singleton_method(:mapped_worktree) { |_path| nil }
+    service.instance_variable_set(:@platform, fake)
+    state = { "lane" => "e", "worktree" => "/expected" }
+    error = assert_raises(SebasAgents::WorktreeCache::Error) do
+      service.send(:ensure_mapping!, state, "/expected", timeout_s: 0.05, interval_s: 0.01)
+    end
+    assert_includes error.message, "稳定路径未指向"
+  end
+
   def test_prepare_dry_run_has_no_side_effects
     plan = @service.prepare(branch: "feat/probe", lane: "s", apply: false)
     assert_equal false, plan[:apply]
