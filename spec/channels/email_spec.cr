@@ -167,6 +167,10 @@ module Sebas
         msg.content.should eq("looks good to me")
         msg.event_id.should eq("email:test-mailbox:1:2")
         msg.source.try(&.subject).should eq("PR merged") # 来源上下文：邮件主题
+        msg.source.try(&.conversation_type).should eq("p2p")
+        msg.source.try(&.sender_id).should eq("carol@example.com")
+        msg.conversation_target.conversation_id.should eq("carol@example.com")
+        msg.conversation_target.thread_id.should be_nil
       ensure
         adapter.stop
         bus.close

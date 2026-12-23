@@ -371,18 +371,15 @@ module Sebas
         end
 
         private def publish_normalized(normalized : NormalizedInbound) : Nil
-          inbound = ::Sebas::Platform::Bus::InboundMessage.new(
-            event_id: normalized.event_id,
+          target = ::Sebas::Platform::Bus::ConversationTarget.new(
             channel_type: CHANNEL_TYPE,
             account_id: @account.id,
-            peer: normalized.peer,
-            content: normalized.content,
+            conversation_type: ::Sebas::Platform::Bus::ConversationTarget.normalize_conversation_type(normalized.chat_type),
+            conversation_id: normalized.peer,
+            sender_id: normalized.sender_staff_id,
             message_id: normalized.msg_id,
-            source: ::Sebas::Platform::Bus::SourceContext.new(
-              chat_type: normalized.chat_type,
-              sender: normalized.sender_staff_id,
-            ),
           )
+          inbound = target.to_inbound(event_id: normalized.event_id, content: normalized.content)
           @bus.publish(inbound)
           @dingtalk_store.incoming_mark_dispatched(normalized.event_id)
         end

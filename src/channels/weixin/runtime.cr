@@ -519,14 +519,16 @@ module Sebas
         private def publish_inbound(raw : JSON::Any, event_id : String) : Nil
           content = normalized_content(raw)
           peer = raw["from_user_id"]?.try(&.as_s?).to_s
-          inbound = ::Sebas::Platform::Bus::InboundMessage.new(
-            event_id: event_id,
+          message_id = u64_text(raw["message_id"]?)
+          target = ::Sebas::Platform::Bus::ConversationTarget.new(
             channel_type: "weixin",
             account_id: @account.id,
-            peer: peer,
-            content: content,
-            message_id: u64_text(raw["message_id"]?),
+            conversation_type: "p2p",
+            conversation_id: peer,
+            sender_id: peer,
+            message_id: message_id,
           )
+          inbound = target.to_inbound(event_id: event_id, content: content)
           @bus.publish(inbound)
         end
 

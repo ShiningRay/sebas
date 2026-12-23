@@ -57,7 +57,8 @@ module Sebas
     {Platform::Store::Store.new(File.join(dir, "gateway.db")), dir}
   end
 
-  def self.slack_envelope(event_id : String, channel : String = "C1", text : String = "hi") : String
+  def self.slack_envelope(event_id : String, channel : String = "C1", text : String = "hi",
+                          thread_ts : String? = nil) : String
     JSON.build do |json|
       json.object do
         json.field "type", "events_api"
@@ -73,6 +74,9 @@ module Sebas
                 json.field "ts", "1700000000.000100"
                 json.field "user", "U1"
                 json.field "text", text
+                if thread_ts
+                  json.field "thread_ts", thread_ts
+                end
               end
             end
           end
@@ -90,7 +94,7 @@ module Sebas
         client = Channels::Slack::SocketModeClient.new("acc", "xapp-test", store, bus,
           factory: SlackFakeFactory.new(transport))
         transport.on_message { |raw| client.handle_envelope(transport, raw) }
-        transport.push(slack_envelope("Ev1"))
+        transport.push(slack_envelope("Ev1", thread_ts: "1700000000.000100"))
         # ACK 时行已落库（ACK 严格晚于持久化）
         transport.pending_at_ack.should be >= 1
         transport.acks.should eq(["Env-Ev1"])
@@ -101,8 +105,13 @@ module Sebas
         event.content.should eq("hi")
         event.team_id.should eq("T1")
         # 来源上下文：作者 + 按频道 ID 前缀判的会话形态
-        event.source.try(&.sender).should eq("U1")
-        event.source.try(&.chat_type).should eq("channel")
+        event.source.try(&.sender_id).should eq("U1")
+        event.source.try(&.conversation_type).should eq("group")
+        event.conversation_target.conversation_id.should eq("C1")
+        event.conversation_target.sender_id.should eq("U1")
+        event.conversation_target.thread_id.should eq("1700000000.000100")
+        event.source.try(&.thread_id).should eq("1700000000.000100")
+        event.conversation_target.thread_id.should_not eq(event.peer)
       ensure
         store.db.close
         FileUtils.rm_rf(dir)
@@ -169,7 +178,8 @@ module Sebas
       store, dir = make_slack_store
       begin
         bus = Platform::Bus::Bus.new(16)
-        store.persist_slack_event("Ev3", "acc", "T1", "C2", "1.0", "U2", "pending", "{}")
+        store.persist_slack_event("Ev3", "acc", "T1", "C2", "1.0", "U2", "pending",
+          %({"payload":{"event":{"thread_ts":"1700000000.000200"}}}))
         client = Channels::Slack::SocketModeClient.new("acc", "xapp-test", store, bus,
           factory: SlackFakeFactory.new(SlackFakeTransport.new))
         client.recover_pending
@@ -177,8 +187,9 @@ module Sebas
         event = bus.receive?(1.second).as(Platform::Bus::InboundMessage)
         event.event_id.should eq("Ev3")
         event.content.should eq("pending")
-        event.source.try(&.sender).should eq("U2") # 恢复路径来源上下文同样带出
-        event.source.try(&.chat_type).should eq("channel")
+        event.source.try(&.sender_id).should eq("U2") # 恢复路径来源上下文同样带出
+        event.source.try(&.conversation_type).should eq("group")
+        event.source.try(&.thread_id).should eq("1700000000.000200")
       ensure
         store.db.close
         FileUtils.rm_rf(dir)
@@ -197,9 +208,9 @@ module Sebas
         transport.push(slack_envelope("EvG", "G7"))
         direct = bus.receive?(1.second).as(Platform::Bus::InboundMessage)
         direct.peer.should eq("D9")
-        direct.source.try(&.chat_type).should eq("p2p")
+        direct.source.try(&.conversation_type).should eq("p2p")
         multi = bus.receive?(1.second).as(Platform::Bus::InboundMessage)
-        multi.source.try(&.chat_type).should eq("group")
+        multi.source.try(&.conversation_type).should eq("group")
       ensure
         store.db.close
         FileUtils.rm_rf(dir)

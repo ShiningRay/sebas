@@ -83,8 +83,8 @@ module Sebas
         entry = JSON.parse(read["payload"]["entries"].as_a.first.as_s)
         entry["content"].as_s.should eq("from lark")
         entry["source"]["channel"].as_s.should eq("lark")
-        entry["source"]["chat_type"].as_s.should eq("group")
-        entry["source"]["sender"].as_s.should eq("u9")
+        entry["source"]["conversation_type"].as_s.should eq("group")
+        entry["source"]["sender_id"].as_s.should eq("u9")
         client.close
       ensure
         server.close

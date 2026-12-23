@@ -829,17 +829,24 @@ module Sebas
           event_id = Qqbot.event_id(@account.id, packet_id, event_type, inner, content)
           accepted = @wx_sessions.events_save(@account.id,
             [{event_id, packet_id.to_s, payload.to_json}])
+          author = inner["author"]?
+          sender_id = author.try(&.dig?("user_openid")).try(&.as_s?).presence ||
+                      author.try(&.dig?("member_openid")).try(&.as_s?).presence ||
+                      author.try(&.dig?("id")).try(&.as_s?).presence ||
+                      inner["user_openid"]?.try(&.as_s?).presence
+          message_id = inner["id"]?.try(&.as_s?).presence ||
+                       inner["message_id"]?.try(&.as_s?).presence ||
+                       inner["msg_id"]?.try(&.as_s?).presence
           accepted.each do |accepted_id|
-            inbound = ::Sebas::Platform::Bus::InboundMessage.new(
-              event_id: accepted_id,
+            target = ::Sebas::Platform::Bus::ConversationTarget.new(
               channel_type: "qqbot",
               account_id: @account.id,
-              peer: peer,
-              content: content,
-              message_id: inner["id"]?.try(&.as_s?).presence ||
-                          inner["message_id"]?.try(&.as_s?).presence ||
-                          inner["msg_id"]?.try(&.as_s?).presence,
+              conversation_type: event_type.includes?("GROUP") ? "group" : "p2p",
+              conversation_id: peer,
+              sender_id: sender_id,
+              message_id: message_id,
             )
+            inbound = target.to_inbound(event_id: accepted_id, content: content)
             @bus.publish(inbound)
             @wx_sessions.event_mark_dispatched(accepted_id)
           rescue ex

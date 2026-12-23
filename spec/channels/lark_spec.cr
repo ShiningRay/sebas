@@ -67,14 +67,14 @@ module Sebas
     it "publishes inbound events and dedups event_id (超时重推不二投)" do
       store = lark_tmp_store
       adapter, bus = lark_adapter(store)
-      body = %({"header": {"event_id": "e-1", "event_type": "im.message.receive_v1"}, "event": {"sender": {"sender_id": {"open_id": "ou_1"}}, "message": {"content": "hello lark"}}})
+      body = %({"header": {"event_id": "e-1", "event_type": "im.message.receive_v1"}, "event": {"sender": {"sender_id": {"open_id": "ou_1"}}, "message": {"chat_id": "oc-dm", "chat_type": "p2p", "content": "hello lark"}}})
       result = adapter.handle_callback(lark_post(body, ENCRYPT_KEY))
       result.status.should eq(200)
       event = bus.receive?(2.seconds).should be_a(::Sebas::Platform::Bus::InboundMessage)
       event = event.as(::Sebas::Platform::Bus::InboundMessage)
       event.peer.should eq("ou_1")
       event.content.should eq("hello lark")
-      event.source.should eq(::Sebas::Platform::Bus::SourceContext.new(sender: "ou_1")) # 事件未带 chat_type，作者仍带出
+      event.source.should eq(::Sebas::Platform::Bus::SourceContext.new(conversation_type: "p2p", sender_id: "ou_1"))
 
       # 同 event_id 重推：200 但不二投
       result2 = adapter.handle_callback(lark_post(body, ENCRYPT_KEY))
@@ -84,14 +84,21 @@ module Sebas
       bus.close
     end
 
-    it "publishes inbound events with source context：message.chat_type 原值带出（与 ws 同一字段口径）" do
+    it "publishes inbound events with source context：群聊目的地取 chat_id，私聊键仍用 open_id" do
       store = lark_tmp_store
       adapter, bus = lark_adapter(store)
-      body = %({"header": {"event_id": "e-src", "event_type": "im.message.receive_v1"}, "event": {"sender": {"sender_id": {"open_id": "ou_1"}}, "message": {"content": "hello group", "chat_type": "group"}}})
+      body = %({"header": {"event_id": "e-src", "event_type": "im.message.receive_v1"}, "event": {"sender": {"sender_id": {"open_id": "ou_1"}}, "message": {"chat_id": "oc_1", "content": "hello group", "chat_type": "group"}}})
       adapter.handle_callback(lark_post(body, ENCRYPT_KEY)).status.should eq(200)
       event = bus.receive?(2.seconds).as(::Sebas::Platform::Bus::InboundMessage)
-      event.source.try(&.chat_type).should eq("group")
-      event.source.try(&.sender).should eq("ou_1") # 与 ws 同一字段口径
+      event.peer.should eq("oc_1")
+      event.source.try(&.conversation_type).should eq("group")
+      event.source.try(&.sender_id).should eq("ou_1")
+
+      dm = %({"header": {"event_id": "e-dm", "event_type": "im.message.receive_v1"}, "event": {"sender": {"sender_id": {"open_id": "ou_2"}}, "message": {"chat_id": "oc-dm", "chat_type": "p2p", "content": "dm"}}})
+      adapter.handle_callback(lark_post(dm, ENCRYPT_KEY)).status.should eq(200)
+      direct = bus.receive?(2.seconds).as(::Sebas::Platform::Bus::InboundMessage)
+      direct.peer.should eq("ou_2")
+      direct.source.try(&.conversation_type).should eq("p2p")
       store.close
       bus.close
     end
@@ -129,8 +136,8 @@ module Sebas
       adapter_a = ::Sebas::Channels::Lark::LarkCallbackAdapter.new(account_a, bus, store)
       adapter_b = ::Sebas::Channels::Lark::LarkCallbackAdapter.new(account_b, bus, store)
 
-      body_a = %({"header": {"event_id": "ea-1"}, "event": {"message": {"content": "from feishu"}}})
-      body_b = %({"header": {"event_id": "eb-1"}, "event": {"message": {"content": "from lark"}}})
+      body_a = %({"header": {"event_id": "ea-1"}, "event": {"message": {"chat_id": "oc_a", "content": "from feishu"}}})
+      body_b = %({"header": {"event_id": "eb-1"}, "event": {"message": {"chat_id": "oc_b", "content": "from lark"}}})
       adapter_a.handle_callback(lark_post(body_a, "ek-a")).status.should eq(200)
       adapter_b.handle_callback(lark_post(body_b, "ek-b")).status.should eq(200)
 

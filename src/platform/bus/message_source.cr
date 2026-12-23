@@ -13,18 +13,56 @@ module Sebas
   module Platform
     module Bus
       # 来源上下文：渠道 / 账号 / peer 三元组由 InboundMessage 主字段承载，不在此
-      # 重复；落转录时由 MessageSource.of 合成完整来源。全部可选、尾置默认 nil——
-      # 不填的渠道零改动，旧 payload 反序列化零改动。
+      # 重复；落转录时由 MessageSource.of 合成完整来源。全部可选、尾置默认 nil。
       #
-      # - chat_type：会话形态——p2p（一对一）/ group（多人）/ channel（Slack 频道）
-      #   或渠道原值；未知留 nil
-      # - sender：消息作者标识（群聊 / 频道里 ≠ peer 的那位）；私聊即 peer 时可省
-      # - subject：邮件主题等渠道侧标题
+      # - conversation_type：p2p / group / local / unknown
+      # - sender_id：消息作者标识；thread_id：会话内线程；subject：邮件主题
       record SourceContext,
-        chat_type : String? = nil,
-        sender : String? = nil,
+        conversation_type : String? = nil,
+        sender_id : String? = nil,
+        thread_id : String? = nil,
         subject : String? = nil do
-        include ::JSON::Serializable
+        # 平台原始类型统一为四个闭合值；旧队列的 chat_type 可能仍带 channel/private 等原值。
+        def self.normalize_conversation_type(raw : String?) : String
+          case raw.try(&.strip.downcase)
+          when "p2p", "private", "single"       then "p2p"
+          when "group", "supergroup", "channel" then "group"
+          when "local"                          then "local"
+          else                                       "unknown"
+          end
+        end
+
+        # 旧队列 / 旧转写只写 chat_type / sender；读时兼容，写时只用新键名。
+        def initialize(pull : ::JSON::PullParser)
+          @conversation_type = nil
+          @sender_id = nil
+          @thread_id = nil
+          @subject = nil
+          pull.read_object do |key|
+            case key
+            when "conversation_type", "chat_type"
+              raw_type = pull.read_null_or { pull.read_string }
+              @conversation_type = raw_type.try { |value| SourceContext.normalize_conversation_type(value) }
+            when "sender_id", "sender"
+              @sender_id = pull.read_null_or { pull.read_string }
+            when "thread_id"
+              @thread_id = pull.read_null_or { pull.read_string }
+            when "subject"
+              @subject = pull.read_null_or { pull.read_string }
+            else
+              pull.skip
+            end
+          end
+        end
+
+        def to_json(json : ::JSON::Builder) : Nil
+          json.object do
+            @conversation_type.try { |value| json.field "conversation_type", value }
+            @sender_id.try { |value| json.field "sender_id", value }
+            @thread_id.try { |value| json.field "thread_id", value }
+            @subject.try { |value| json.field "subject", value }
+          end
+        end
       end
 
       # 完整来源（transcripts.source 列的 JSON 形态；LLM 消息来源标记的唯一出处）
@@ -32,8 +70,9 @@ module Sebas
         channel : String,
         account : String,
         peer : String,
-        chat_type : String? = nil,
-        sender : String? = nil,
+        conversation_type : String? = nil,
+        sender_id : String? = nil,
+        thread_id : String? = nil,
         subject : String? = nil do
         include ::JSON::Serializable
 
@@ -53,7 +92,31 @@ module Sebas
         def self.of(event : InboundMessage) : MessageSource
           context = event.source
           new(event.channel_type, event.account_id, event.peer,
-            context.try(&.chat_type), context.try(&.sender), context.try(&.subject))
+            context.try(&.conversation_type), context.try(&.sender_id),
+            context.try(&.thread_id), context.try(&.subject))
+        end
+
+        # #924 已落库的 transcripts.source 用旧键名；读兼容但不回写旧键。
+        def self.from_json(string : String) : MessageSource
+          node = ::JSON.parse(string)
+          raw_conversation_type = node["conversation_type"]?.try(&.as_s?) || node["chat_type"]?.try(&.as_s?)
+          conversation_type = raw_conversation_type.try { |value| SourceContext.normalize_conversation_type(value) }
+          sender_id = node["sender_id"]?.try(&.as_s?) || node["sender"]?.try(&.as_s?)
+          channel = node["channel"]?.try(&.as_s?)
+          account = node["account"]?.try(&.as_s?)
+          peer = node["peer"]?.try(&.as_s?)
+          unless channel && account && peer
+            raise ::JSON::ParseException.new("Invalid transcript source", 0, 0)
+          end
+          new(
+            channel: channel,
+            account: account,
+            peer: peer,
+            conversation_type: conversation_type,
+            sender_id: sender_id,
+            thread_id: node["thread_id"]?.try(&.as_s?),
+            subject: node["subject"]?.try(&.as_s?),
+          )
         end
 
         # 五段会话键 → 来源三元组（迁移 v20 存量回填用）：键即 admission 时的
@@ -84,8 +147,8 @@ module Sebas
             io << " channel=" << unquoted(channel)
             io << " account=" << unquoted(account)
             io << " peer=" << unquoted(peer)
-            field(io, "chat", chat_type)
-            field(io, "sender", sender == peer ? nil : sender)
+            field(io, "chat", conversation_type)
+            field(io, "sender", sender_id == peer ? nil : sender_id)
             subject.try { |text| io << " subject=" << MessageSource.clean(text).inspect }
             field(io, "time", time)
             io << ']'

@@ -100,6 +100,11 @@ module Sebas
       event = event.as(::Sebas::Platform::Bus::InboundMessage)
       event.peer.should eq("userid:zhang")
       event.content.should eq("hi from wecom")
+      # App 回调未给会话标识与形态：不按发送者猜群聊。
+      event.source.should eq(::Sebas::Platform::Bus::SourceContext.new(
+        conversation_type: "unknown", sender_id: "userid:zhang"))
+      event.conversation_target.conversation_id.should eq("userid:zhang")
+      event.conversation_target.thread_id.should be_nil
 
       # 重复投递（企微重试 3 次）：200 但不重复入总线
       result2 = adapter.handle_callback(post_request(body, sig))

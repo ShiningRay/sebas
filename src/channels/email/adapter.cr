@@ -341,14 +341,17 @@ module Sebas
             Log.info { "skip self-sent mail (account=#{@account.id}, user=#{@account.masked_user}, uid=#{mail.uid}, subject=#{mail.subject})" }
             return
           end
-          @bus.publish(Platform::Bus::InboundMessage.new(
-            event_id: event_id_for(mail.uid),
+          target = Platform::Bus::ConversationTarget.new(
             channel_type: "email",
             account_id: @account.id,
-            peer: mail.from,
+            conversation_type: "p2p",
+            conversation_id: mail.from,
+            sender_id: mail.from,
+          )
+          @bus.publish(target.to_inbound(
+            event_id: event_id_for(mail.uid),
             content: mail.body,
-            # 来源上下文：主题——正文列只带 body，模型此前看不到邮件标题
-            source: Platform::Bus::SourceContext.new(subject: mail.subject)
+            subject: mail.subject,
           ))
           @health = "online"
         end

@@ -200,27 +200,44 @@ module Sebas
 
         # msgid 排重（企微重试 3 次口径）：memo 首写为准，重复投递直接 200 不重发
         private def dispatch_inbound(fields : Hash(String, String)) : CallbackResult
-          msg_id = fields["msgid"]? || fields["msgid"]? || ""
-          event_type = fields["event_type"]? || fields["eventtype"]? || ""
+          msg_id = first_field?(fields, "msgid") || ""
+          event_type = first_field?(fields, "event_type", "eventtype") || ""
+          return CallbackResult.json(200, %({"ok": true})) if duplicate_delivery?(msg_id)
+          publish_inbound(fields, msg_id, event_type)
+        end
 
-          unless msg_id.empty?
-            dedup_key = "wecom:msgid:#{@account.id}:#{msg_id}"
-            if @store.memo_get(dedup_key) == "seen"
-              return CallbackResult.json(200, %({"ok": true}))
-            end
-            @store.memo_put(dedup_key, "seen")
+        private def first_field?(fields : Hash(String, String), *keys : String) : String?
+          keys.each do |key|
+            value = fields[key]?
+            return value unless value.nil?
           end
+          nil
+        end
 
-          peer = fields["from"]? || fields["fromusername"]? || ""
-          content = fields["text"]? || fields["content"]? || ""
+        private def duplicate_delivery?(msg_id : String) : Bool
+          return false if msg_id.empty?
+          dedup_key = "wecom:msgid:#{@account.id}:#{msg_id}"
+          return true if @store.memo_get(dedup_key) == "seen"
+          @store.memo_put(dedup_key, "seen")
+          false
+        end
+
+        private def publish_inbound(fields : Hash(String, String), msg_id : String, event_type : String) : CallbackResult
+          sender_id = first_field?(fields, "from", "fromusername") || ""
+          conversation_id = first_field?(fields, "chatid", "chat_id", "conversationid", "conversation_id") || sender_id
+          raw_type = first_field?(fields, "chattype", "chat_type", "conversation_type")
+          conversation_type = ::Sebas::Platform::Bus::ConversationTarget.normalize_conversation_type(raw_type)
+          content = first_field?(fields, "text", "content") || ""
           event_id = "wecom:#{@account.id}:#{msg_id.empty? ? "#{event_type}:#{Time.utc.to_unix_ms}" : msg_id}"
-          @bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
-            event_id: event_id,
+          target = ::Sebas::Platform::Bus::ConversationTarget.new(
             channel_type: "wecom",
             account_id: @account.id,
-            peer: peer,
-            content: content
-          ))
+            conversation_type: conversation_type,
+            conversation_id: conversation_id,
+            sender_id: sender_id,
+            message_id: msg_id.empty? ? nil : msg_id,
+          )
+          @bus.publish(target.to_inbound(event_id: event_id, content: content))
           @health = "online"
           CallbackResult.json(200, %({"ok": true}))
         end

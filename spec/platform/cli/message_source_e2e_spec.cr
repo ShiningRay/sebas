@@ -76,7 +76,7 @@ module Sebas
       store = ::Sebas::Platform::Store::Store.new(dir / "sebas.db")
       payload = ::Sebas::Platform::Bus::InboundMessage.new(
         "evt-source-replay", "email", "test-acc", "dan@example.com", "resume this",
-        source: ::Sebas::Platform::Bus::SourceContext.new(sender: "dan+list@example.com", subject: "Resume")
+        source: ::Sebas::Platform::Bus::SourceContext.new(sender_id: "dan+list@example.com", subject: "Resume")
       ).to_json
       store.record_intent("evt-source-replay", "message", payload)
       store.finish_intent("evt-source-replay", "dispatched")

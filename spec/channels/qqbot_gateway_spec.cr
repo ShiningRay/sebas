@@ -204,6 +204,10 @@ describe Sebas::Channels::Qqbot do
       message.peer.should eq("c2c:ou_x")
       message.message_id.should eq("ROBOT1.0_msg")
       message.event_id.should eq("qqbot:main:evt-7")
+      message.source.try(&.conversation_type).should eq("p2p")
+      message.source.try(&.sender_id).should eq("ou_x")
+      message.conversation_target.conversation_id.should eq("c2c:ou_x")
+      message.conversation_target.thread_id.should be_nil
 
       # 事件入库且已确认（入库→发布→mark dispatched，§7 口径；
       # unpublished 为空 = 全部确认）

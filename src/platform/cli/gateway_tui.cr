@@ -80,7 +80,7 @@ module Sebas
             end
             return tui_submission_payload(submission)
           end
-          @bus.publish(Bus::InboundMessage.new(event_id, TUI_CHANNEL, TUI_ACCOUNT, peer, content, client_submission_id))
+          @bus.publish(tui_target(peer, client_submission_id).to_inbound(event_id: event_id, content: content))
           Log.debug { "tui input accepted (event=#{event_id} session=#{session_key})" }
           tui_submission_payload(submission)
         end
@@ -174,10 +174,8 @@ module Sebas
                 next
               end
               begin
-                @bus.publish(Bus::InboundMessage.new(
-                  submission.event_id, TUI_CHANNEL, TUI_ACCOUNT, submission.peer,
-                  submission.content, submission.client_submission_id
-                ))
+                @bus.publish(tui_target(submission.peer, submission.client_submission_id).to_inbound(
+                  event_id: submission.event_id, content: submission.content))
               rescue ex
                 Log.warn(exception: ex) { "tui replay publish failed (event=#{submission.event_id})" }
                 mark_recovery_required(submission, "replay_publish_failed")
@@ -186,6 +184,16 @@ module Sebas
           end
         rescue ex
           Log.warn(exception: ex) { "tui pending replay skipped" }
+        end
+
+        private def tui_target(peer : String, submission_id : String) : Bus::ConversationTarget
+          Bus::ConversationTarget.new(
+            channel_type: TUI_CHANNEL,
+            account_id: TUI_ACCOUNT,
+            conversation_type: "local",
+            conversation_id: peer,
+            message_id: submission_id,
+          )
         end
 
         # 无法安全重放的记录：原子转 recovery_required，并按契约发 rejected 终态。

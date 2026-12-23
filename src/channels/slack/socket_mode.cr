@@ -159,15 +159,22 @@ module Sebas
           false
         end
 
-        # 来源上下文：作者与单聊 / 频道区分——events_api 消息体不带频道类型，
-        # 按频道 ID 前缀判：D 一对一、C 频道、G 多人（私聊群 / 私有频道）。
-        private def inbound_source(row : ::Sebas::Platform::Store::SlackStoreMethods::SlackEventRow) : ::Sebas::Platform::Bus::SourceContext
-          chat_type = case row.channel[0]?
-                      when 'D' then "p2p"
-                      when 'C' then "channel"
-                      when 'G' then "group"
-                      end
-          ::Sebas::Platform::Bus::SourceContext.new(chat_type: chat_type, sender: row.user)
+        # 会话目标：频道 ID 是目的地，user 是作者，thread_ts 是线程；三者不混。
+        private def inbound_target(row : ::Sebas::Platform::Store::SlackStoreMethods::SlackEventRow) : ::Sebas::Platform::Bus::ConversationTarget
+          thread_id = begin
+            ::JSON.parse(row.raw_payload).dig?("payload", "event", "thread_ts").try(&.as_s?)
+          rescue ::JSON::ParseException
+            nil
+          end
+          ::Sebas::Platform::Bus::ConversationTarget.new(
+            channel_type: "slack",
+            account_id: @account_id,
+            conversation_type: ::Sebas::Platform::Bus::ConversationTarget.classify("slack", row.channel),
+            conversation_id: row.channel,
+            thread_id: thread_id,
+            sender_id: row.user,
+            message_id: row.ts,
+          )
         end
 
         # Step 3：入总线并置 dispatched（幂等：已投递则跳过）。
@@ -175,10 +182,8 @@ module Sebas
           return if @store.slack_event_dispatched?(event_id)
           row = @store.pending_slack_events(account_id: @account_id, limit: 1000).find { |candidate| candidate.event_id == event_id }
           return unless row
-          @bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
-            event_id: row.event_id, channel_type: "slack", account_id: @account_id,
-            peer: row.channel, content: row.text,
-            message_id: row.ts, team_id: row.team_id, ts: row.ts, source: inbound_source(row)))
+          @bus.publish(inbound_target(row).to_inbound(
+            row.event_id, row.text, team_id: row.team_id, ts: row.ts))
           @store.mark_slack_event_dispatched(event_id)
         end
 
@@ -189,10 +194,8 @@ module Sebas
             break if rows.empty?
             rows.each do |row|
               next if @store.slack_event_dispatched?(row.event_id)
-              @bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
-                event_id: row.event_id, channel_type: "slack", account_id: @account_id,
-                peer: row.channel, content: row.text,
-                message_id: row.ts, team_id: row.team_id, ts: row.ts, source: inbound_source(row)))
+              @bus.publish(inbound_target(row).to_inbound(
+                row.event_id, row.text, team_id: row.team_id, ts: row.ts))
               @store.mark_slack_event_dispatched(row.event_id)
             end
             break if rows.size < 100

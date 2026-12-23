@@ -280,18 +280,22 @@ module Sebas
             return if @store.memo_get(key) == "seen"
             @store.memo_put(key, "seen")
           end
-          peer = frame.chatid || frame.userid || ""
-          return if peer.empty?
+          chat_id = frame.chatid.presence
+          user_id = frame.userid.presence
+          peer = chat_id || user_id
+          return unless peer
           remember_reply_req(peer, frame.req_id)
-          @bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
-            event_id: "wecom:#{@account.id}:#{msg_id}",
+          target = ::Sebas::Platform::Bus::ConversationTarget.new(
             channel_type: "wecom",
             account_id: @account.id,
-            peer: peer,
+            conversation_type: chat_id ? "group" : "p2p",
+            conversation_id: peer,
+            sender_id: user_id,
+            message_id: msg_id.empty? ? nil : msg_id,
+          )
+          @bus.publish(target.to_inbound(
+            event_id: "wecom:#{@account.id}:#{msg_id}",
             content: frame.content,
-            # 来源上下文：chatid 在 = 群聊（作者 userid ≠ peer）；否则单聊
-            source: ::Sebas::Platform::Bus::SourceContext.new(
-              chat_type: frame.chatid ? "group" : "p2p", sender: frame.userid)
           ))
           @health = "online"
         end
