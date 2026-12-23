@@ -582,3 +582,75 @@ describe OSV do
     payload["account_id"].as_s.should eq("personal")
   end
 end
+
+# 钉钉账本只存在于 gateway 进程（M10.3-WP5 #891）：默认 provider 解析必须
+# 真的构造 Dingtalk::Provider（而非“当前平台不支持”），并用假 transport 覆盖
+# begin→poll→Landing 全链；不联网。
+class SvcDingtalkTransport < ONB::Dingtalk::Transport
+  getter calls = [] of String
+
+  def post_json(url : String, body : Hash(String, JSON::Any),
+                timeout_s : Int32) : ONB::Dingtalk::HttpResult
+    @calls << url
+    payload = if url.ends_with?("/app/registration/init")
+                %({"errcode":0,"nonce":"nonce-dt-1"})
+              elsif url.ends_with?("/app/registration/begin")
+                %({"errcode":0,"device_code":"dt-device-1","verification_uri_complete":"https://example.test/dingtalk-qr","expires_in":300,"interval":5})
+              elsif url.ends_with?("/app/registration/poll")
+                %({"errcode":0,"status":"SUCCESS","client_id":"dt-client-1","client_secret":"dt-secret-1"})
+              else
+                %({"errcode":0})
+              end
+    ONB::Dingtalk::HttpResult.new(200, payload)
+  end
+end
+
+describe OSV do
+  it "dingtalk 走默认 provider（不再报不支持）：begin/poll 全链 → Landing 写盘与 reload" do
+    env = os_env("dingtalk-service")
+    reload = ReloadRecorder.new
+    transport = SvcDingtalkTransport.new
+    vault = OPK::EncryptedFileVault.open(env.data_dir / "secrets.vault", nil)
+    service = OSV.new(env.config_path, env.data_dir, vault,
+      ->(text : String) { reload.call(text) },
+      FakeOnboardProber.new(ONB::ProbeResult.ok),
+      nil,
+      nil,
+      -> { "attempt-dt" },
+      transport)
+
+    begun = service.begin_session(os_params({"channel" => "dingtalk", "account_id" => "bot1"}))
+    begun.ok?.should be_true
+    begin_payload = os_payload(begun)
+    begin_payload["attempt_id"].as_s.should eq("attempt-dt")
+    begin_payload["verification_url"].as_s.should eq("https://example.test/dingtalk-qr")
+    begin_payload["platform"].as_s.should eq("dingtalk")
+
+    polled = service.poll(os_params({"attempt_id" => "attempt-dt"}))
+    polled.ok?.should be_true
+    payload = os_payload(polled)
+    payload["status"].as_s.should eq("accepted")
+    payload["channel"].as_s.should eq("dingtalk")
+    payload["account_id"].as_s.should eq("bot1")
+    payload["ok"].as_bool.should be_true
+    payload["message"].as_s.should contain("accepted")
+    transport.calls.size.should eq(3) # init + begin + poll
+
+    text = File.read(env.config_path)
+    text.should contain("keyring:dingtalk/bot1/client_id")
+    text.should contain("keyring:dingtalk/bot1/client_secret")
+    doc = YAML.parse(text)
+    accounts = doc["channels"]["dingtalk"]["accounts"].as_a
+    account = accounts.find! { |a| a["id"].as_s == "bot1" }
+    account["client_id"].as_s.should eq("dt-client-1")
+    reload.calls.size.should eq(1)
+
+    vault.reload!
+    vault.get("dingtalk", "bot1", "client_id").should eq("dt-client-1")
+    vault.get("dingtalk", "bot1", "client_secret").should eq("dt-secret-1")
+
+    # 会话已收：同 attempt 再 poll 不再落盘。
+    again = service.poll(os_params({"attempt_id" => "attempt-dt"}))
+    again.ok?.should be_false
+  end
+end

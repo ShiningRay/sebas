@@ -372,21 +372,24 @@ wecom / lark 账号即使通过 `Loader` 校验也不会进 `ChannelRegistry`，
 见 §15）；`Supervisor#remove_account` 按 `account_id` 删除不分渠道，多渠道同名账号会互相干扰，
 是既有缺陷，仍未修。
 
-### 5.10 新渠道入口与运维排障（M10.2-WP8 #882）
+### 5.10 新渠道入口与运维排障（M10.2-WP8 #882；M10.3-WP5 #891 补 dingtalk 扫码入口）
 
 **入口总表**（三平台，统一走 #823 Landing——不存在第二条写配置/写 vault 的路径）：
 
 | 渠道 | setup 向导 | `accounts create --qr` | 面板 | 手工配置 |
 |---|---|---|---|---|
-| weixin | 渠道表可选，扫码走 iLink Provider | 支持（iLink 扫码） | begin/poll/verify 可用 | `credential_refs.bot_token`（Loader 强制） |
+| weixin | 渠道表可选，扫码走 iLink Provider | 支持（iLink 扫码，本地 Flow） | begin/poll/verify 可用 | `credential_refs.bot_token`（Loader 强制） |
 | qqbot | 渠道表可选，前置 QQ 开放平台分步说明 | 提示无扫码创建（q.qq.com 网页创建 + 绑定已有 Bot） | begin/poll/cancel 可用（无扫码创建） | `credential_refs.app_id/app_secret` |
-| telegram | 渠道表可选 + manager bot 一次性配置引导 | 提示 managed 扫码需 gateway 运行（Q12=A），保留手工 bot_token 路径 | 同左 | `credential_refs.bot_token`（三形态） |
+| telegram | 渠道表可选 + manager bot 一次性配置引导 | 经 gateway onboarding IPC 扫码（需 gateway 运行与 manager_bot，Q12=A），保留手工 bot_token 路径 | 同左 | `credential_refs.bot_token`（三形态） |
+| dingtalk | 渠道表可选（手工凭据 + Stream 接入手册） | 经 gateway onboarding IPC 设备授权扫码（需 gateway 运行） | begin/poll/verify 可用 | `credential_refs.client_id/client_secret` |
+
+dingtalk/telegram 的扫码会话驻 gateway 进程，CLI 的 `accounts create --qr` 经 onboarding IPC 委托（`GatewayQr`），gateway 未运行时明确提示启动 gateway 或改用手工凭据；不会退回本地 Flow 伪造扫码。
 
 **运维排障**（按症状）：
 
 - **微信 ret=-14 / 冷却**：会话转 degraded 并停止自愈，结束时间在回执里提示；冷却结束后重扫即可（§5.4 口径不变）。
 - **qqbot 连接验证失败**：探测两步——`getAppAccessToken`（AppID/AppSecret 换 token）与 `GET /gateway`（token 换官方 WSS URL）；任一步失败落地回执即「已保存、连接未验证」。AppID 跨账号重复会被 Loader 拒绝（避免多连接互踢）。
-- **telegram manager 未配置**：`channels.telegram.manager_bot`（token_ref + owner_user_id）缺任一项时，`onboarding.begin` 报「需要 manager_bot 配置」，提示走手工 bot_token 路径；gateway 未运行时 CLI 侧同样提示（listener 在 gateway 进程）。
+- **telegram manager 未配置**：`channels.telegram.manager_bot`（token_ref + owner_user_id）缺任一项时，`onboarding.begin` 报「需要 manager_bot 配置」，提示走手工 bot_token 路径；gateway 未运行时 CLI 侧提示启动 gateway 或手工凭据（listener 在 gateway 进程）。
 - **许可闸**：QQ 的 Connector 许可审查结论见提案 §13；未批准前不复制代码、不打包 npm 产物。
 - **未验证项回执**：所有渠道的「已保存、连接未验证」回执都来自探测失败（probe 只读、不发消息）；真实往返验收在 M10.2-WP9。
   **M10.3-WP3 #889 钉钉出站**：会话内回复经 sessionWebhook POST（文本/Markdown，errcode 非 0 显式报错）；

@@ -562,5 +562,43 @@ module Sebas
         store.close
       end
     end
+
+    it "onboarding.* 经 IPC 分发到 Commands（不再 unknown command；未装配回 501）" do
+      store = ipc_store
+      data_dir = Path[Dir.tempdir, "sebas-ipc-spec", Random::Secure.hex(4)]
+      server = Admin::IPC::Server.new(store, data_dir, port: 0) { {} of String => JSON::Any }
+      server.listen
+      begin
+        client = Admin::TUI::Client.new(server.discovery_path)
+        client.handshake.should_not be_nil
+        response = client.request("onboarding.begin", {
+          "channel"    => JSON::Any.new("dingtalk"),
+          "account_id" => JSON::Any.new("bot1"),
+        }).should_not be_nil
+        # 传输层不再落 else；未注入 OnboardingService 时由 Commands 统一回 501 语义。
+        response["ok"].as_bool.should be_false
+        response["error"].as_s.should contain("onboarding commands not wired")
+        response["error"].as_s.should_not contain("unknown command")
+
+        # 未认证连接仍被认证闸拒绝（onboarding.* 属写命令）：hello 不带 token。
+        raw = TCPSocket.new("127.0.0.1", server.port)
+        raw.sync = true
+        raw.read_timeout = 3.seconds
+        raw.puts({type: "hello", protocol: "sebas.ipc", version: 1, caps: [] of String}.to_json)
+        raw.flush
+        ack = JSON.parse(raw.gets || raise "missing hello_ack frame")
+        ack["type"].as_s.should eq("hello_ack")
+        raw.puts(%({"type":"onboarding.begin","id":"unauth-1","channel":"dingtalk","account_id":"bot1"}))
+        raw.flush
+        frame = JSON.parse(raw.gets || raise "missing onboarding error frame")
+        frame["ok"].as_bool.should be_false
+        frame["error"].as_s.should contain("requires an authenticated hello handshake")
+        raw.close
+        client.close
+      ensure
+        server.close
+        store.close
+      end
+    end
   end
 end

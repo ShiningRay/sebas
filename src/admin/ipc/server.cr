@@ -331,6 +331,10 @@ module Sebas
           when "accounts.create", "accounts.update", "accounts.delete",
                "accounts.disable", "accounts.enable", "accounts.rotate-credential"
             io.puts(authenticated_response(io, frame) { service_response(frame) })
+          when "onboarding.begin", "onboarding.poll", "onboarding.verify", "onboarding.cancel"
+            # 扫码会话在 gateway 进程（M10.2-WP7/WP8、M10.3-WP5）：CLI 经
+            # IPC 委托；写命令认证同 accounts.* 口径。
+            io.puts(authenticated_response(io, frame) { service_response(frame) })
           else
             io.puts(error_response(frame.id, "unknown command: #{frame.type}"))
           end
