@@ -7,7 +7,7 @@
 > 契约：[external-conversation-session-model.md](../../proposals/external-conversation-session-model.md)；
 > Proposal [#923](https://github.com/ShiningRay/sebas/issues/923) 已 accepted-design 并排入 M11。
 > 期子卡 [#926](https://github.com/ShiningRay/sebas/issues/926)。
-> 实现进度（2026-12-24）：WP1–WP5 已合入（#927/#928/#929/#930/#931）；WP6 规格文档回写（#932；提案由 Maintainer/Scribe 跟进）；WP7 独立验收待做。
+> 实现进度（2026-12-24）：WP1–WP5 已合入（#927/#928/#929/#930/#931）；WP6 规格文档回写（#932；提案由 Maintainer/Scribe 跟进）；WP7 自动化验收证据汇编（#933，见 [m11-gate.md](../../review/m11-gate.md)），独立 Verifier 终验 / Maintainer 裁决待做。
 > 本文件只覆盖 #923 七包；M11 另含子期 M11.2（#161）六包 9.5–16 pd、M11.3（#949）七包 11–18 pd 与 M11.4（#948）五包 4–6 pd、M11.5（#950）六包 9.5–15 pd、M11.6（#951）五包 7–11.5 pd、M11.7（#985）五包 3.5–6.5 pd，
 > M11 合计 41 包 / 54–89 pd。
 
