@@ -379,7 +379,7 @@ wecom / lark 账号即使通过 `Loader` 校验也不会进 `ChannelRegistry`，
 | 渠道 | setup 向导 | `accounts create --qr` | 面板 | 手工配置 |
 |---|---|---|---|---|
 | weixin | 渠道表可选，扫码走 iLink Provider | 支持（iLink 扫码，本地 Flow） | begin/poll/verify 可用 | `credential_refs.bot_token`（Loader 强制） |
-| qqbot | 渠道表可选，前置 QQ 开放平台分步说明 | 提示无扫码创建（q.qq.com 网页创建 + 绑定已有 Bot） | begin/poll/cancel 可用（无扫码创建） | `credential_refs.app_id/app_secret` |
+| qqbot | 渠道表可选 + 接入手册，支持「手工填写凭据 / 扫码绑定已有机器人」（#1124） | 支持（扫码绑定已有机器人，本地 Flow + Landing） | begin/poll/cancel 可用（扫码绑定；面板用 qr_matrix 渲染 SVG 二维码） | `credential_refs.app_id/app_secret` 且顶层 `app_id` 必填 |
 | telegram | 渠道表可选 + manager bot 一次性配置引导 | 经 gateway onboarding IPC 扫码（需 gateway 运行与 manager_bot，Q12=A），保留手工 bot_token 路径 | 同左 | `credential_refs.bot_token`（三形态） |
 | dingtalk | 渠道表可选（手工凭据 + Stream 接入手册） | 经 gateway onboarding IPC 设备授权扫码（需 gateway 运行） | begin/poll/verify 可用 | `credential_refs.client_id/client_secret` |
 
@@ -388,7 +388,7 @@ wecom / lark 账号即使通过 `Loader` 校验也不会进 `ChannelRegistry`，
 - **微信 ret=-14 / 冷却**：会话转 degraded 并停止自愈，结束时间在回执里提示；冷却结束后重扫即可（§5.4 口径不变）。
 - **qqbot 连接验证失败**：探测两步——`getAppAccessToken`（AppID/AppSecret 换 token）与 `GET /gateway`（token 换官方 WSS URL）；任一步失败落地回执即「已保存、连接未验证」。AppID 跨账号重复会被 Loader 拒绝（避免多连接互踢）。
 - **telegram manager 未配置**：`channels.telegram.manager_bot`（token_ref + owner_user_id）缺任一项时，`onboarding.begin` 报「需要 manager_bot 配置」，提示走手工 bot_token 路径；gateway 未运行时 CLI 侧提示启动 gateway 或手工凭据（listener 在 gateway 进程）。
-- **许可闸**：QQ 的 Connector 许可审查结论见提案 §13；未批准前不复制代码、不打包 npm 产物。
+- **QQ 扫码与许可闸（#1124 修订）**：QQ 支持扫码绑定已有机器人（`q.qq.com/lite/*` + AES-GCM 解密，依据见提案 §6.2 修订注）；`Landing` 落顶层 `app_id` 与双 `credential_refs`、同 `app_id` 跨账号拒绝、写 `c2c:` 绑定；`UNLICENSED` npm connector 仍不引入/不分发，`source` 默认空值。
 - **未验证项回执**：所有渠道的「已保存、连接未验证」回执都来自探测失败（probe 只读、不发消息）；真实往返验收在 M10.2-WP9。
   **M10.3-WP3 #889 钉钉出站**：会话内回复经 sessionWebhook POST（文本/Markdown，errcode 非 0 显式报错）；
   主动发送降级（首版创建物未预置主动发送权限，显式 invalid 不报成功）；send_with_context 上下文闸

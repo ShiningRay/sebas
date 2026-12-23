@@ -22,6 +22,7 @@ require "./feishu"
 require "./flow"
 require "./gateway_qr"
 require "./landing"
+require "./qqbot"
 require "./wecom"
 require "./weixin"
 
@@ -158,9 +159,9 @@ module Sebas
           when "wecom"  then Wecom::Provider.new
           when "weixin" then Weixin::Provider.new
           when "qqbot"
-            # M10.2-WP8 #882（Q2=A）：QQ 无扫码创建——网页创建 + 绑定已有 Bot。
-            stdout.puts "QQ 渠道机器人请在 QQ 开放平台（https://q.qq.com）网页创建，拿到 AppID/AppSecret 后在这里手工配置（credential_refs.app_id/app_secret）。"
-            nil
+            # #1124（2026-12-23 Maintainer 指令）：QQ 扫码绑定已有机器人，本地
+            # Flow 驱动，与 setup / Web 共用同一 Provider 与 Landing 写路径。
+            Qqbot::Provider.new
           else
             # dingtalk / telegram 在 run 开头已分流到 GatewayQr；其余渠道无扫码。
             stdout.puts "当前平台不支持扫码创建，请改用手工配置。"

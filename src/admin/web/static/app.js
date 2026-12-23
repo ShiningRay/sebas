@@ -1134,8 +1134,36 @@ if (typeof document !== "undefined") {
   const verifyForm = document.getElementById("onboarding-verify-form");
   const actionsBox = document.getElementById("onb-actions");
   const output = document.getElementById("onb-output");
+  const qrBox = document.getElementById("onb-qr");
   let attemptId = null;
   let pollTimer = null;
+
+  function clearQr() {
+    if (qrBox) qrBox.innerHTML = "";
+  }
+
+  // 用 begin 返回的 01 矩阵本地画 SVG 二维码（4 模块静区 + 白底）；坐标全为数值，不拼外部字符串。
+  function renderQrSvg(matrix) {
+    if (!qrBox) return;
+    if (!Array.isArray(matrix) || matrix.length === 0 || !Array.isArray(matrix[0])) {
+      clearQr();
+      return;
+    }
+    const n = matrix.length;
+    const pad = 4;
+    const parts = [];
+    for (let y = 0; y < n; y += 1) {
+      const row = matrix[y];
+      if (!Array.isArray(row) || row.length !== n) { clearQr(); return; }
+      for (let x = 0; x < n; x += 1) {
+        if (Number(row[x]) === 1) parts.push("M" + (x + pad) + " " + (y + pad) + "h1v1h-1z");
+      }
+    }
+    const size = n + pad * 2;
+    qrBox.innerHTML = parts.length
+      ? '<svg viewBox="0 0 ' + size + ' ' + size + '" role="img" aria-label="扫码二维码" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#ffffff"/><path d="' + parts.join("") + '" fill="#000000"/></svg>'
+      : "";
+  }
 
   function render(lines) {
     output.textContent = lines.join("\n");
@@ -1157,6 +1185,7 @@ if (typeof document !== "undefined") {
       return;
     }
     if (!result.ok) {
+      clearQr();
       render([`轮询失败（${result.status}）：${result.error && result.error.message ? result.error.message : "unknown"}`]);
       stopPolling();
       return;
@@ -1176,6 +1205,7 @@ if (typeof document !== "undefined") {
       return;
     }
     if (status === "authorized" || status === "accepted" || status === "unverified" || status === "duplicate") {
+      clearQr();
       verifyForm.hidden = true;
       actionsBox.hidden = false;
       const lines = [`落地状态：${status}`, `渠道/账号：${body.channel || "-"}/${body.account_id || "-"}`, `ok：${body.ok}`, `message：${body.message || "-"}`];
@@ -1191,6 +1221,7 @@ if (typeof document !== "undefined") {
       return;
     }
     // denied / expired / cancelled / failed 终态
+    clearQr();
     verifyForm.hidden = true;
     actionsBox.hidden = false;
     render([`状态：${status}${body.message ? `（${body.message}）` : ""}`, "未写凭据或账号；可重新 begin。"]);
@@ -1199,6 +1230,7 @@ if (typeof document !== "undefined") {
   onbForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     stopPolling();
+    clearQr();
     verifyForm.hidden = true;
     actionsBox.hidden = true;
     render(["begin 中…"]);
@@ -1226,10 +1258,14 @@ if (typeof document !== "undefined") {
     }
     const body = result.data || {};
     attemptId = body.attempt_id;
+    renderQrSvg(body.qr_matrix);
+    const qrHint = channel === "qqbot"
+      ? "请用手机 QQ 扫描上方二维码并在手机上确认（绑定已有 QQ 机器人，AppID/AppSecret 自动落 vault，不上传第三方服务）。"
+      : "请用手机扫描上方二维码确认，或复制下方链接到浏览器打开；轮询自动推进（URL 不写日志）。";
     const lines = [
       `attempt_id：${attemptId}`,
+      qrHint,
       `verification_url：${body.verification_url || "-"}`,
-      "在平台完成扫码/确认后轮询自动推进（轮询在本页进行，URL 不写日志）。qqbot 无扫码创建——走手工 AppID/AppSecret 配置。",
     ];
     render(lines);
     pollOnce(attemptId, (body.interval || 3) * 1000);
@@ -1259,6 +1295,7 @@ if (typeof document !== "undefined") {
       return;
     }
     if (status === "failed") {
+      clearQr();
       verifyForm.hidden = true;
       render([`验证码连续错误达上限，会话已收口：${(result.data || {}).message || ""}`]);
       return;
@@ -1269,6 +1306,7 @@ if (typeof document !== "undefined") {
 
   document.getElementById("onb-cancel").addEventListener("click", async () => {
     stopPolling();
+    clearQr();
     verifyForm.hidden = true;
     if (!attemptId) return;
     try {

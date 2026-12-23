@@ -4,6 +4,7 @@ require "../keys/vault"
 require "../../routing/binding"
 require "../onboarding/flow"
 require "../onboarding/landing"
+require "../onboarding/qqbot"
 require "../onboarding/feishu"
 require "../onboarding/wecom"
 require "../onboarding/weixin"
@@ -41,7 +42,7 @@ class Sebas::Platform::Setup::Wizard
   # 扫码创建且已授权的账号：配置提交成功后由 CLI 逐条落地（#823）。
   getter qr_landings : Array(::Sebas::Platform::Onboarding::LandingRequest)
 
-  QR_CHANNELS = {"wecom", "lark"}
+  QR_CHANNELS = {"wecom", "lark", "qqbot"}
 
   @provider_id = "deepseek"
   @protocol = "openai-compatible"
@@ -312,12 +313,11 @@ class Sebas::Platform::Setup::Wizard
       @ui.puts "      落地后经 onboarding 命令生成配对码绑定单聊 allowlist 本人。"
     end
     if channel == "qqbot"
-      # M10.2-WP8 #882（契约 §6.1/Q2=A）：QQ 只讲网页创建 + 绑定已有 Bot，
-      # 不出现「扫码新建 QQ 机器人」表述。
+      # #1124：QQ 扫码是绑定已有机器人（回传 AppID/AppSecret），不是在平台侧新建。
       @ui.puts "  QQ 渠道接入手册："
-      @ui.puts "    1. 打开 QQ 开放平台（https://q.qq.com）用 QQ 登录并进入「机器人管理」；"
-      @ui.puts "    2. 在网页上完成机器人创建（名称/头像/简介），拿到 AppID 与 AppSecret；"
-      @ui.puts "    3. 回到这里选「QQ（qqbot）」渠道，手工填写 AppID/AppSecret 完成绑定。"
+      @ui.puts "    1. 扫码绑定：下方选「扫码绑定已有机器人」，用手机 QQ 扫码确认即可取回 AppID/AppSecret；"
+      @ui.puts "    2. 手工路径：先在 QQ 开放平台（https://q.qq.com）网页创建机器人拿到 AppID 与 AppSecret；"
+      @ui.puts "       再回来选「手工填写凭据」（手工 YAML 需同时在账号顶层写 app_id 字段）。"
     end
     if channel == "telegram"
       # M10.2-WP8 #882（Q12=A）：Managed Bots 扫码要求 gateway 运行（listener
@@ -333,8 +333,9 @@ class Sebas::Platform::Setup::Wizard
       return configure_telegram_manager if method == 1
     end
     if QR_CHANNELS.includes?(channel)
+      qr_label = channel == "qqbot" ? "扫码绑定已有机器人（推荐）" : "扫码创建（推荐）"
       method = ask_index("创建 #{CHANNEL_LABELS[channel]} 账号的方式",
-        ["手工填写凭据", "扫码创建（推荐）"], 0)
+        ["手工填写凭据", qr_label], 0)
       return method if method.is_a?(Symbol)
       return register_qr_account(channel) if method == 1
     end
@@ -472,6 +473,7 @@ class Sebas::Platform::Setup::Wizard
     when "lark"   then ::Sebas::Platform::Onboarding::Feishu::Provider.new
     when "wecom"  then ::Sebas::Platform::Onboarding::Wecom::Provider.new
     when "weixin" then ::Sebas::Platform::Onboarding::Weixin::Provider.new
+    when "qqbot"  then ::Sebas::Platform::Onboarding::Qqbot::Provider.new
     end
   end
 

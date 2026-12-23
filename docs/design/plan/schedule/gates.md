@@ -66,7 +66,7 @@ M10.1-WP5 未过，不得打 v0.8.0 tag；证据并入 `m10-gate.md`。
 硬约束：验证码、设备码、token、secret 与 context token 不得进入日志、回执、配置明文或浏览器持久存储；
 平台端点、redirect 与 WSS 主机一律白名单，未知主机 fail-closed；仅写盘成功不得宣称账号已上线（回执 `ReloadFailed`）；
 无 Binding 的微信/QQ 消息不得进入 front desk；多账号回复必须回到来源 account_id；未知态不得盲重发；
-QQ 只做「网页创建 + 绑定已有 Bot」，`UNLICENSED` connector 不复制、不分发，发布物 SBOM 不得含它。
+QQ 支持手工凭据与扫码绑定已有 Bot 并存（#1124，2026-12-23 修订 Q2），`UNLICENSED` npm connector 不引入、不复制、不分发，发布物 SBOM 不得含它，扫码 `source` 默认空值不冒用他方标识。
 真机未跑通的平台不得宣称可用。M10.2-WP9 未过，不得打 v0.8.0 tag；证据并入 `m10-gate.md`。
 
 **M10.3 开工闸与发版前置（2026-12-19 追加）**：#875（M10.2-WP1）→ #887（WP1）；{#887, #876（M10.2-WP2）} → #888（WP2）；
