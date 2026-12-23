@@ -180,6 +180,14 @@ hmac 必须带 Idempotency-Key（缺 400）；rotate 后旧 secret 立即失效�
 「per-hook 限流串扰」「无 security 的 hook 行为变化」复现判 No-Go。
 M12.2-WP5 未过，不得打 v0.10.0 tag；证据并入 `m12-gate.md` 的 M12.2 段。
 
+**M13 开工闸与 v0.11.0 发版（2026-12-23 追加）**：#1141（WP1）→ #1142（WP2）→ #1143（WP3）→ #1144（WP4）→ #1145（WP5）。
+四条前置均为原生 blocked_by；M13 的 order 为 `[13, 0, n]`，排在 M12 之后，不提前开工。
+期级门禁采用 B.3 五项 + 标准四条 + docs-check + verify docs/anchors，证据归 `docs/design/review/m13-gate.md`。
+硬约束：仅显式登记的用户级受管安装可更新；清单验签先于解析与下载；仅受监督 gateway 因排空请求退出 75，普通终止仍 0；
+ready 前不接收入站；仅清单 `db.rollback_ok_to` 含旧版本才自动回退，不兼容或未知时停下告警；更新不注册为 Agent 工具或斜杠命令。
+任一「schema 不兼容仍自动回退」「验签失败仍落 pending」「ready 前接收入站」「六类崩溃注入任一无限重启」复现判 No-Go。
+M13-WP5 未过，不得打 v0.11.0 tag。
+
 **M12.3 开工闸与 v0.10.0 发版（2026-12-21 追加）**：#1038（WP1）→ #1039（WP2）→ #1040（WP3）→ #1041（WP4）→ #1042（WP5）。
 段内前置均为原生 blocked_by；五包另被 #927（M11-WP1，仍 OPEN）阻塞，须 #927 合入后解除。M12.3 的 order 为 `[12, 3, n]`，
 排在 M12.2 `[12, 2, n]` 之后，不提前开工。期级门禁采用 B.3 五项 + 标准四条 + docs-check + verify docs/anchors，

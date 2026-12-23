@@ -9,7 +9,7 @@
 | 文件 | 内容 |
 |---|---|
 | [00-baseline.md](00-baseline.md) | 0. 输入与证据基线：输入文档、事实锚、估算口径、证据标注纪律 |
-| [wbs/README.md](wbs/README.md) | A. WBS 总览：期表（M0–M12）、期与版本对应、拆包依据 |
+| [wbs/README.md](wbs/README.md) | A. WBS 总览：期表（M0–M13）、期与版本对应、拆包依据 |
 
 各期分册（一期一文件，含全部 `M*-WP*` 包）：
 
@@ -38,6 +38,7 @@
 - [wbs/m12-agent-roster-discovery.md](wbs/m12-agent-roster-discovery.md) · M12.4 Agent 同僚发现与目标校验：配置真值目标校验、只读 `agents.list` 名册与 system prompt 紧凑名册（#1034，5 包 5–8 pd）
 - [wbs/m12-sebas-cli.md](wbs/m12-sebas-cli.md) · M12.5 Sebas CLI 双模命令行工具：配置发现、IPC 复用、isatty/JSON/pretty/jq 输出、0–6 退出码、P0 命令树、P1 缺口与 SKILL.md/doctor（#419，6 实现包 10.5–15.5 pd；前置设计卡 #1054 不计）
 - [wbs/m12-agent-broadcast-notices.md](wbs/m12-agent-broadcast-notices.md) · M12.6 Agent 广播与系统状态通知：notice 会话、账号健康事件源、broadcast_id 幂等与逐目标聚合回执（#1035，6 包 10–16 pd）
+- [wbs/m13-self-update.md](wbs/m13-self-update.md) · M13 主程序自动更新与受控重启：受管安装与更新协议模型、签名清单与安全暂存、退出码 75 监督器、ready 提交与有界回滚、update 命令与自动策略、Release 签名清单与验收（#1112，5 包 16–27 pd）
 
 ## B 节：排期与门禁
 
@@ -56,8 +57,8 @@
 | 节 | 文件 | 内容 |
 |---|---|---|
 | C | [first-iteration.md](first-iteration.md) | 首迭代执行计划（W1–W2）逐块任务与验证 |
-| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) + [coverage-proposals-m12.md](coverage-proposals-m12.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；提案 §→WP 映射 D.1.2–D.1.29 与 D.1.30–D.1.36 分两册 |
-| E | [risks.md](risks.md) | 外部依赖 1–30 与前置冒烟 |
+| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) + [coverage-proposals-m12.md](coverage-proposals-m12.md) + [coverage-proposals-m13.md](coverage-proposals-m13.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；提案 §→WP 映射 D.1.2–D.1.29、D.1.30–D.1.36 与 D.1.37 分三册 |
+| E | [risks.md](risks.md) | 外部依赖 1–31 与前置冒烟 |
 
 ## 维护约定
 

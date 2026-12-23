@@ -24,14 +24,15 @@
 [plan/README.md](plan/README.md) 是总入口，四组：
 
 - `plan/00-baseline.md`：输入与证据基线。
-- `plan/wbs/`：M0–M12 工作包分解，一期一文件；M6.6 运行基线与 M6.7 分身归档各单列扩展分册。
+- `plan/wbs/`：M0–M13 工作包分解，一期一文件；M6.6 运行基线与 M6.7 分身归档各单列扩展分册。
 - `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
-- 顶层六篇：首迭代、覆盖矩阵、提案映射两分册（2026-12-20 自覆盖矩阵拆出，2026-12-21 续拆 M12）、外部依赖。
+- 顶层七篇：首迭代、覆盖矩阵、提案映射三分册（2026-12-20 自覆盖矩阵拆出，2026-12-21 续拆 M12，2026-12-23 续拆 M13）、外部依赖。
 
-## 提案 `proposals/`（54 篇）
+## 提案 `proposals/`（55 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
+| [self-update.md](proposals/self-update.md) | — | 主程序自动更新：版本化受管安装、签名清单与安全暂存、退出码 75 监督器与 ready 提交、有界回滚与 schema 兼容边界、update 命令与自动策略（#1112 accepted，M13） |
 | [agent-broadcast-notices.md](proposals/agent-broadcast-notices.md) | — | Agent 广播与系统状态通知：notice 会话、账号健康事件源、broadcast_id 幂等与逐目标聚合回执（#1035 accepted，M12.6） |
 | [agent-roster-discovery.md](proposals/agent-roster-discovery.md) | — | Agent 同僚发现与目标校验：配置真值目标校验、只读 `agents.list` 名册与 system prompt 紧凑名册（#1034 accepted，M12.4） |
 | [email-inbound-normalization.md](proposals/email-inbound-normalization.md) | — | email 入站正文规范化：MIME 解码、text/plain 优先与 HTML 提取文本、附件清单、原件 opt-in 留存、`message.raw` 当前会话只读取用（#1011 accepted，M12.3） |
