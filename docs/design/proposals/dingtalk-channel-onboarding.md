@@ -100,8 +100,10 @@ Stream 长连接适配器。只加扫码 Provider 会重演「凭据已保存、
 - `credentials` 为 `{client_id, client_secret}`；`creator` 为 nil。
 - 端点白名单写死 `oapi.dingtalk.com`，非白名单主机 fail-closed，不复用用户可配的 base URL。
 - 二维码编码 `verification_uri_complete`，与 #817 的 QR 渲染共用。
-- `source` 固定取 `sebas`（裁决 Q1=A）；扫码页能否走通及其品牌显示在 M10.3-WP6 真机确认，
-  走不通或显示他方品牌时转向钉钉来源登记，手工凭据路径始终可用。
+- `source` 原裁决 Q1=A 取 `sebas`；2026-12-23 官方文档公开后确认定制 source 需联系钉钉小二登记，
+  未登记的 `sebas` 实测 URI 不带 source、回落默认 `openClaw` 页，故先临时取官方已支持值
+  `openClaw`（回显规范化为 `OPEN_CLAW`）。扫码页能否走通与组织权限仍在 M10.3-WP6 真机确认，
+  走不通或需自有品牌时转向钉钉来源登记，手工凭据路径始终可用。
 
 ## 5. 配置与账号模型
 
