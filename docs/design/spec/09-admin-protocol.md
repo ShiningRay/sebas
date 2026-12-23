@@ -55,7 +55,7 @@
   其余 kind 与「只有转录的隐式补入行」显式 `null`。该字段只做关联展示（运行记录 / 分叉视图对齐 fork 谱系），
   不改变过滤语义。
 - `sessions.read` 走 SQLite 时返回 transcript id 游标（entries 每项带 `cursor`）并支持 `after_cursor` 对账：只返回 `id > after_cursor` 的行、保持 id 升序；追平后返回空数组而不是报错，非法游标（负数/非整数）`error_response`。游标能力由 M6.5-WP2（#265）落地。
-- `sessions.read` 条目在行带来源时（外部渠道入站的 user 行）另带 `source` 对象：`channel` / `account` / `peer` 必有，`chat_type` / `sender` / `subject` 可选；无来源的行不带该键。归档回放对带 `source` 的条目原样透传（口径见 [§6.1](06-session-memory.md)）。
+- `sessions.read` 条目在行带来源时（外部渠道入站的 user 行）另带 `source` 对象：`channel` / `account` / `peer` 必有，`conversation_type` / `sender_id` / `thread_id` / `subject` 可选；旧转录的 `chat_type` / `sender` 读兼容并归一后以新键输出，无来源的行不带该键。归档回放对带 `source` 的条目原样透传（历史归档可能仍带旧键名；口径见 [§6.1](06-session-memory.md)）。
 - **已 GC 的归档会话从 `archived_path` 按数组原序全量回放、不带 cursor**，此时传 `after_cursor` 一律 `error_response`。
 
 **进程域（M8.5，#511）**：
