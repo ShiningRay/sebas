@@ -278,6 +278,9 @@ module Sebas
         paths = server.requests_snapshot.last(2).map { |entry| entry[2] }
         paths[0].should contain("receive_id_type=open_id")
         paths[1].should contain("receive_id_type=chat_id")
+        bodies = server.requests_snapshot.last(2).map { |entry| JSON.parse(entry[1]) }
+        bodies[0]["receive_id"].should eq("ou_scan")
+        bodies[1]["receive_id"].should eq("oc_room")
       ensure
         server.close
       end

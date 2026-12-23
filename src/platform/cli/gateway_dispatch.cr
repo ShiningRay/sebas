@@ -120,25 +120,26 @@ module Sebas
             schedule_tui_input(event)
             return
           end
-          agent_name = Routing::Table.resolve(@rules, event.channel_type, event.account_id, event.peer)
-          Log.debug { "route (event=#{event.event_id} channel=#{event.channel_type} account=#{event.account_id} peer=#{event.peer}): agent=#{agent_name || "none"}" }
+          conversation_type = Bus::ConversationTarget.from_message(event).conversation_type
+          agent_name = Routing::Table.resolve(@rules, event.channel_type, event.account_id, event.peer, conversation_type)
+          Log.debug { "route (event=#{event.event_id} channel=#{event.channel_type} account=#{event.account_id} peer=#{event.peer} conversation_type=#{conversation_type}): agent=#{agent_name || "none"}" }
           unless agent_name
             # owner-only 渠道闸（M10.2-WP2 #876，契约 §5.4/§6.4）：无 Binding
             # 的 weixin / qqbot 外部消息只能审计丢弃——不进前台接待 fallback，
             # 不借匿名会话绕过 owner-only（扫码 allowlist 未配好时前台放水）。
             if ::Sebas::Agents::Reception.no_fallback_channel?(event.channel_type)
-              Log.warn { "audit: owner-only channel inbound dropped without binding (channel=#{event.channel_type} account=#{event.account_id} peer=#{event.peer} event=#{event.event_id})" }
+              Log.warn { "audit: owner-only channel inbound dropped without binding (channel=#{event.channel_type} account=#{event.account_id} peer=#{event.peer} conversation_type=#{conversation_type} event=#{event.event_id})" }
               return
             end
             # 前台接待（M4.3-WP3 §1.1）：配置了前台 agent 时，无 binding 消息
             # 改投前台（匿名/临时会话包装，Session 藏而不删）；原 fail-closed
             # 审计保留——无前台配置时行为与 M0 一致（丢弃 + 审计）。
             if @config.agents[::Sebas::Agents::Reception::FRONT_DESK_AGENT]?
-              Log.info { "reception: inbound without binding routed to front desk (channel=#{event.channel_type} peer=#{event.peer} event=#{event.event_id})" }
+              Log.info { "reception: inbound without binding routed to front desk (channel=#{event.channel_type} peer=#{event.peer} conversation_type=#{conversation_type} event=#{event.event_id})" }
               admit_to_front_desk(event)
               return
             end
-            Log.warn { "audit: inbound dropped without matching binding (channel=#{event.channel_type} account=#{event.account_id} peer=#{event.peer} event=#{event.event_id})" }
+            Log.warn { "audit: inbound dropped without matching binding (channel=#{event.channel_type} account=#{event.account_id} peer=#{event.peer} conversation_type=#{conversation_type} event=#{event.event_id})" }
             return
           end
           # admission 决策取 @config（apply_config 热换的权威快照）：agent 与

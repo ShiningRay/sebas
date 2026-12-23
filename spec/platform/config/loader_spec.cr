@@ -912,3 +912,66 @@ describe "agent category/tags trailing newline (M4x-WP1 review)" do
     errors.join("\n").should contain("agents.main.category must be lowercase")
   end
 end
+
+GROUP_BINDING_BASE_YAML = <<-YAML
+  channels:
+    lark:
+      accounts:
+        - id: lark-a
+          allow_missing_credentials: true
+          platform: feishu.cn
+          receive: ws-longconn
+          credentials: { app_id: a1 }
+  agents:
+    main: { model: fake/chat }
+    group: { model: fake/chat }
+    other: { model: fake/chat }
+  bindings:
+  BINDINGS
+  gateway:
+    http: { bind: 127.0.0.1, port: 0 }
+  YAML
+
+describe "group explicit binding exclusivity (#928)" do
+  it "allows a dedicated group agent alongside wildcard and explicit p2p bindings for another agent" do
+    bindings = [
+      %(- { channel: lark, account: lark-a, peer: "oc_team", agent: group }),
+      %(- { channel: lark, account: "*", peer: "*", agent: main }),
+      %(- { channel: lark, account: lark-a, peer: "ou_alice", agent: main }),
+    ].join("\n")
+    config = Sebas::Platform::Config::Loader.from_content(
+      GROUP_BINDING_BASE_YAML.sub("BINDINGS", bindings))
+    config.bindings.size.should eq(3)
+  end
+
+  it "rejects a group binding and a wildcard binding for the same agent" do
+    bindings = [
+      %(- { channel: lark, account: lark-a, peer: "oc_team", agent: main }),
+      %(- { channel: lark, account: "*", peer: "*", agent: main }),
+    ].join("\n")
+    errors = validation_errors(GROUP_BINDING_BASE_YAML.sub("BINDINGS", bindings))
+    joined = errors.join("\n")
+    joined.should contain("bindings[0] (lark/oc_team -> main) conflicts with bindings[1] (lark/* -> main)")
+    joined.should contain("a group explicit binding must be the agent's only binding")
+  end
+
+  it "rejects a group binding and an explicit p2p binding for the same agent" do
+    bindings = [
+      %(- { channel: lark, account: lark-a, peer: "oc_team", agent: main }),
+      %(- { channel: lark, account: lark-a, peer: "ou_alice", agent: main }),
+    ].join("\n")
+    joined = validation_errors(GROUP_BINDING_BASE_YAML.sub("BINDINGS", bindings)).join("\n")
+    joined.should contain("bindings[0] (lark/oc_team -> main) conflicts with bindings[1] (lark/ou_alice -> main)")
+    joined.should contain("a group explicit binding must be the agent's only binding")
+  end
+
+  it "rejects two group explicit bindings for the same agent and reports the pair once" do
+    bindings = [
+      %(- { channel: lark, account: lark-a, peer: "oc_one", agent: main }),
+      %(- { channel: lark, account: lark-a, peer: "oc_two", agent: main }),
+    ].join("\n")
+    errors = validation_errors(GROUP_BINDING_BASE_YAML.sub("BINDINGS", bindings))
+    errors.size.should eq(1)
+    errors.first.should contain("bindings[0] (lark/oc_one -> main) conflicts with bindings[1] (lark/oc_two -> main)")
+  end
+end

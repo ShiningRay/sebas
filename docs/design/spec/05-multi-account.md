@@ -325,7 +325,7 @@ YAML 必须自己过 `Loader.load`。
   - 飞书群聊按 `oc_<chat_id>` 建会话、私聊 `ou_<open_id>` 不变；Slack 带 `user` 与
     `thread_ts`，Telegram 带 `chat.type` / `from.id` / `message_thread_id`，企业微信
     AIBot 带 `from.userid`；无会话标识的 App 回调标 `unknown`。各渠道统一经
-    `ConversationTarget#to_inbound` 输出。
+    `ConversationTarget#to_inbound` 输出。群聊显式绑定的独占校验与路由约束已由 #928 落地，细则见提案 §4.4。
 - **命名凭据集**：`SlackAccount < AccountBase` 只提供 `credentials` 与 `credential_refs`
   两个字典，键为 `app_token` / `bot_token`；**不提供单 token 字段**（单 token 假设会
   顶破双 token 形态）。keyring 按 `(channel_type, account_id, name)` 三参存取，装配前

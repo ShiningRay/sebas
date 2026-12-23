@@ -63,6 +63,29 @@ module Sebas
       Routing::Table.resolve([] of Routing::BindingRule, "email", "acc", "peer").should be_nil
     end
 
+    it "groups only match explicit peer bindings; wildcard peer stays for p2p/local/unknown" do
+      bindings = [
+        rule("lark", "*", "*", "fallback"),
+        rule("lark", "lark-a", "oc_team", "team-agent"),
+        rule("tui", "*", "*", "local-agent"),
+      ]
+      Routing::Table.resolve(bindings, "lark", "lark-a", "oc_team", "group").should eq("team-agent")
+      Routing::Table.resolve(bindings, "lark", "lark-a", "oc_other", "group").should be_nil
+      Routing::Table.resolve(bindings, "lark", "lark-a", "ou_alice", "p2p").should eq("fallback")
+      Routing::Table.resolve(bindings, "tui", "local", "operator", "local").should eq("local-agent")
+      Routing::Table.resolve(bindings, "lark", "lark-a", "opaque", "unknown").should eq("fallback")
+    end
+
+    it "keeps most-specific explicit group binding over account or channel fallback" do
+      bindings = [
+        rule("lark", "*", "*", "fallback"),
+        rule("lark", "lark-a", "*", "account-wide"),
+        rule("lark", "lark-a", "oc_team", "team-agent"),
+      ]
+      Routing::Table.resolve(bindings, "lark", "lark-a", "oc_team", "group").should eq("team-agent")
+      Routing::Table.resolve(bindings, "lark", "lark-a", "ou_alice", "p2p").should eq("account-wide")
+    end
+
     it "converts config bindings into rules honoring account existence" do
       config = ::Sebas::Platform::Config::Loader.from_content(<<-YAML
         channels:
