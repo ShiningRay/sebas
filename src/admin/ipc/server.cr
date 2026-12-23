@@ -247,23 +247,61 @@ module Sebas
           hello
         end
 
-        # 命令服务的 IPC 适配（M9.1-WP1 #677）：只做 Result → 帧的编解码。
-        # 语义、校验、错误文案都在 Service::Commands，本方法不得再长出分支判断。
+        # 命令服务的 IPC 适配：只做 Result → 帧的编解码，语义与 `Commands#call` 同源。
+        # 错误帧保留既有 ok/error 键以向后兼容，并补 `status`（与 HTTP 状态码一致）
+        # 及 handler 结构化 payload（如契约错误 code）。（#1136）
         private def service_response(frame : Frame) : String
           command = frame.type.to_s
           result = @commands.call(command, frame.data)
           return error_response(frame.id, "unknown command: #{frame.type}") unless result
           return ok_response(frame.id, result.payload || {} of String => JSON::Any) if result.ok?
-          error_response(frame.id, result.error.to_s)
+
+          JSON.build do |json|
+            json.object do
+              json.field "type", "response"
+              json.field "id", frame.id
+              json.field "ok", false
+              json.field "status", result.status
+              json.field "error", result.error.to_s
+              if payload = result.payload
+                payload.each do |key, value|
+                  next if key == "ok" || key == "status" || key == "error"
+                  json.field(key) { value.to_json(json) }
+                end
+              end
+            end
+          end
         end
 
-        # ameba:disable Metrics/CyclomaticComplexity — 命令表分发，分支即命令本身
+        # REGISTRY 命令的统一 IPC 分发（M10.1 / #1136）：known?、auth_required?、call
+        # 全部读 `Service::Commands` 同一 registry，不再维护第二份 IPC 白名单。
+        # 认证由 `auth_required?`（仅 anonymous? handler 为 false）决定：需认证时
+        # 复用 `authenticated_response` 的 hello token 检查；匿名项直达 service_response。
+        private def registry_response(io : TCPSocket, frame : Frame) : String
+          command = frame.type.to_s
+          if ::Sebas::Admin::Service::Commands.auth_required?(command)
+            authenticated_response(io, frame) { service_response(frame) }
+          else
+            service_response(frame)
+          end
+        end
+
+        # IPC 分派：REGISTRY 命令在入口统一走 `registry_response`（与 HTTP 同源）；
+        # 本 case 只保留不在 REGISTRY 内的 IPC 专有帧（templates/lifecycle/scheduling/
+        # commitments/runs 视图等），严禁再往 case 里加 REGISTRY 命令名。（#1136）
         private def dispatch(io : TCPSocket, frame : Frame) : Nil
+          command_type = frame.type
+          if command_type && ::Sebas::Admin::Service::Commands.known?(command_type)
+            io.puts(registry_response(io, frame))
+            return
+          end
+          legacy_dispatch(io, frame)
+        end
+
+        # 非 REGISTRY 的 IPC 专有帧表分发（不含任何 REGISTRY 命令名）。
+        # ameba:disable Metrics/CyclomaticComplexity — 命令表分发，分支即命令本身
+        private def legacy_dispatch(io : TCPSocket, frame : Frame) : Nil
           case frame.type
-          when "fork", "join"
-            io.puts(authenticated_response(io, frame) { service_response(frame) })
-          when "approvals.approve", "approvals.deny", "approvals.pending"
-            io.puts(frame.type == "approvals.pending" ? service_response(frame) : authenticated_response(io, frame) { service_response(frame) })
           when "sessions.dormant", "sessions.archive", "sessions.gc", "sessions.lifecycle",
                "sessions.steer", "templates.clone", "templates.list"
             io.puts(admin_dispatch(io, frame))
@@ -292,23 +330,9 @@ module Sebas
           when "system.health"
             io.puts(ok_response(frame.id, {"status"   => JSON::Any.new("ok"),
                                            "sessions" => JSON::Any.new(@store.session_keys.size.to_i64)}))
-          when "sessions.list"
-            io.puts(service_response(frame))
           when "commands.list"
+            # IPC 专有斜杠命令元数据（Platform::CLI::CommandRegistry），不属于 67 条 Service registry
             io.puts(commands_list_response(frame))
-          when "tui.input", "sessions.ensure"
-            io.puts(authenticated_response(io, frame) { service_response(frame) })
-          when "tui.submissions.get"
-            io.puts(service_response(frame))
-          when "agents.list", "workflows.list"
-            io.puts(service_response(frame))
-          when "agents.create", "agents.update"
-            # 写命令（#429）：token 认证与 agents.* 其它写命令同口径
-            io.puts(authenticated_response(io, frame) { service_response(frame) })
-          when "sessions.read"
-            io.puts(service_response(frame))
-          when "llm.metrics.snapshot"
-            io.puts(service_response(frame))
           when "events.subscribe"
             io.puts(ok_response(frame.id, {"subscribed" => JSON::Any.new(true)}))
           when "config.status"
@@ -320,21 +344,6 @@ module Sebas
             io.puts(runs_response(frame))
           when "recoveries.list", "recoveries.get"
             io.puts(recoveries_response(frame))
-          when "runs.replay"
-            io.puts(authenticated_response(io, frame) { service_response(frame) })
-          when "recoveries.resume", "recoveries.retry", "recoveries.skip", "recoveries.cancel"
-            # 恢复写命令（M10-WP4 #832）：认证强制（CWE-306 同口径），语义在
-            # Service::Commands → RecoveryWriteService（同一恢复服务口径）
-            io.puts(authenticated_response(io, frame) { service_response(frame) })
-          when "accounts.list", "accounts.get", "channels.probe", "accounts.status"
-            io.puts(service_response(frame)) # 读命令：只含渠道/账号/状态，不含秘密
-          when "accounts.create", "accounts.update", "accounts.delete",
-               "accounts.disable", "accounts.enable", "accounts.rotate-credential"
-            io.puts(authenticated_response(io, frame) { service_response(frame) })
-          when "onboarding.begin", "onboarding.poll", "onboarding.verify", "onboarding.cancel"
-            # 扫码会话在 gateway 进程（M10.2-WP7/WP8、M10.3-WP5）：CLI 经
-            # IPC 委托；写命令认证同 accounts.* 口径。
-            io.puts(authenticated_response(io, frame) { service_response(frame) })
           else
             io.puts(error_response(frame.id, "unknown command: #{frame.type}"))
           end

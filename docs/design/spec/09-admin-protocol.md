@@ -200,12 +200,18 @@
 本版把六域（agents / sessions / approvals / tui / fork-join / llm.metrics）的校验、缺省值、
 错误文案与载荷形状收敛到 `src/admin/service/`（`Result` + `Sessions` + `Commands`），两个传输只做编解码：
 
-- IPC：`src/admin/ipc/server.cr` 的 `service_response` 把帧送进 `Commands#call`，按 `Result` 回帧；
-  认证闸仍在传输层（IPC 侧写命令要求 hello token，读命令匿名，沿用 socket 边界），顺序与 M8 一致。
+- IPC：`src/admin/ipc/server.cr` 的 `dispatch` 入口先按 `Commands.known?` 分流到 `registry_response`：
+  所有 `REGISTRY` 命令经 `service_response` 调 `Commands#call`，认证由 `Commands.auth_required?` 单源决定
+  （仅 `anonymous?` 的 `sessions.list` 匿名，其余须 `hello` token）。未认证回 `ok:false` 与认证提示；
+  业务非 2xx 错误帧在保留 `ok/error` 的同时附 `status` 字段与 handler 结构化 payload。
+  范围外的 IPC 专有帧（`templates.*`、生命周期、调度/承诺/视图、`commands.list` 斜杠表、
+  `events.subscribe` 等）仍走各自专用分支与既有认证规则。
+  （#1136：修复前 IPC 遗留 `case` 曾漏接 33 条 registry 命令且读分支绕过认证闸，现已单源化并补
+  真实 socket 回归测试；新 handler 编译进二进制后生效，非运行时热加载。）
 - HTTP：`Admin::HTTP::Server` 持有**同一个** `Commands` 实例（gateway 装配时注入），
-  匿名白名单（`Commands::ANONYMOUS_READ`，仅 `sessions.list`）在 token 闸之前分流，其余读写命令一律在闸后；
+  匿名判定（registry 各 handler 的 `anonymous?`，仅 `sessions.list`）在 token 闸之前分流，其余读写命令一律在闸后；
   `Commands.auth_required?` 是唯一认证口径（2026-12-16 收紧裁决，随 #853 落地）。
-- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 注册表 2026-12-20 口径共 63 条）：`agents.list/create/update`、
+- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 由 registry 派生，67 条表征基线）：`agents.list/create/update`、
   `sessions.list/read`、`approvals.pending/approve/deny`、`tui.input`、`tui.submissions.get`、
   `sessions.ensure`、`fork`、`join`、`llm.metrics.snapshot`、`workflows.list`、
   `workflows.get`、`workflows.create/update/delete/enable`、`workflows.run`、`runs.cancel`、`runs.replay`、`tools.list`、
@@ -307,10 +313,12 @@
   通知；同一目标同一原因去重（账本 `recovery.notify` 尾条 reason 比对），状态变化才更新；投递走来源
   会话出站三元组（engine/orchestration 内部会话无外部收件人则仅账本留痕），Delivery 失败只影响通知
   本身，不改变恢复记录与 Run 状态。
-- 认证口径（2026-12-16 Maintainer 收紧裁决，随 #853 落地）：匿名白名单 `Commands::ANONYMOUS_READ` 仅 `sessions.list`
-  （供控制台连接探针），其余读写命令（含 `agents.list`、`workflows.list`、`workflows.get`、`tools.list`、`skills.list`、`plugins.list`、
-  `providers.list`、`commands.list` 等数据面读命令）无 token 一律 401；新增命令默认要 token，显式进白名单才匿名
-  （fail-closed）。IPC 侧沿用 socket 边界：写命令要求 hello token，读命令匿名。
+- 认证口径（2026-12-16 Maintainer 收紧裁决，随 #853 落地；#1136 统一 IPC socket 认证）：匿名集合由 registry
+  handler 的 `anonymous?` 决定，恰为 `sessions.list` 一条（供控制台连接探针）。其余 REGISTRY 读写命令（含
+  `agents.list`、`workflows.list`、`workflows.get`、`tools.list`、`skills.list`、`plugins.list`、`providers.list` 等数据面读命令）
+  无 token 一律 fail-closed——HTTP 回 401，IPC socket 在 hello 无 token 时回 `ok:false` 认证错误；新增 handler 默认要 token，
+  显式声明 `anonymous?` 才匿名。范围外的 IPC 专有非 REGISTRY 帧（如 `commands.list` 斜杠表、`templates.list` 等）
+  按各自分支既有认证口径，不在本条的 67 条 REGISTRY 闭集内。
 - 形状约束：同一命令在两种传输上返回同一份 JSON（`{"sessions":[...],"entries":[...]}`、
   `{"agents":[...]}`、`{"pending":[...]}`、`{"entries":[...]}`、`{"result":...}`），
   由 `spec/admin/service_spec.cr` 在同一用例里同时起 IPC 与 HTTP 断言相等；
