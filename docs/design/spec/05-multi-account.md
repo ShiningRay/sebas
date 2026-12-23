@@ -374,7 +374,7 @@ wecom / lark 账号即使通过 `Loader` 校验也不会进 `ChannelRegistry`，
 
 ### 5.10 新渠道入口与运维排障（M10.2-WP8 #882；M10.3-WP5 #891 补 dingtalk 扫码入口）
 
-**入口总表**（三平台，统一走 #823 Landing——不存在第二条写配置/写 vault 的路径）：
+**入口总表**（三平台，统一走 #823 Landing——不存在第二条写配置/写 vault 的路径；dingtalk/telegram 的扫码会话驻 gateway 进程，CLI 的 `accounts create --qr` 经 onboarding IPC 委托 `GatewayQr`，gateway 未运行时明确提示启动 gateway 或改用手工凭据，不会退回本地 Flow 伪造扫码）：
 
 | 渠道 | setup 向导 | `accounts create --qr` | 面板 | 手工配置 |
 |---|---|---|---|---|
@@ -382,8 +382,6 @@ wecom / lark 账号即使通过 `Loader` 校验也不会进 `ChannelRegistry`，
 | qqbot | 渠道表可选，前置 QQ 开放平台分步说明 | 提示无扫码创建（q.qq.com 网页创建 + 绑定已有 Bot） | begin/poll/cancel 可用（无扫码创建） | `credential_refs.app_id/app_secret` |
 | telegram | 渠道表可选 + manager bot 一次性配置引导 | 经 gateway onboarding IPC 扫码（需 gateway 运行与 manager_bot，Q12=A），保留手工 bot_token 路径 | 同左 | `credential_refs.bot_token`（三形态） |
 | dingtalk | 渠道表可选（手工凭据 + Stream 接入手册） | 经 gateway onboarding IPC 设备授权扫码（需 gateway 运行） | begin/poll/verify 可用 | `credential_refs.client_id/client_secret` |
-
-dingtalk/telegram 的扫码会话驻 gateway 进程，CLI 的 `accounts create --qr` 经 onboarding IPC 委托（`GatewayQr`），gateway 未运行时明确提示启动 gateway 或改用手工凭据；不会退回本地 Flow 伪造扫码。
 
 **运维排障**（按症状）：
 
