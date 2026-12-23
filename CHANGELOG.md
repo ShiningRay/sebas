@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- **群聊绑定独占与显式路由（#928）**：`ConversationTarget` 判为 `group` 的会话只允许命中显式 peer Binding，通配 peer 不再截获群消息；同一 Agent 不能同时拥有群显式 Binding 与其他任何 Binding，也不能拥有两个群显式 Binding，配置装载、热更新与管理面写绑定同一校验 fail-loud。路由无命中时保留前台接待/丢弃审计路径；`bindings.*` 写命令补齐 `weixin` / `qqbot` / `dingtalk` 账号索引。
+
 - **对话层斜杠命令即时错误回执（2026-12-23）**：单行 `/` 起首文本均按命令尝试判定，非法参数/畸形名字/未注册命令立即经 `message.send` 返回单行错误回执（如 `/stop now` → `error: /stop does not accept arguments（usage: /stop）`、`/Help` → `unknown command: /Help`），不进批次、不送 LLM、不写 transcript；多行正文与 `/etc/hosts` 类路径/URL 仍按聊天处理。归档会话上的写命令（`/stop` `/flush` `/steer` `/new` `/approve` `/deny`）拒绝时补发 `... rejected: session is archived` 回执，不再静默；同时修复 email 引用剥离后命令命中但 handler 按原文二次校验漏执行的问题。(#1172)
 
 ## [0.8.0] - 2026-12-23

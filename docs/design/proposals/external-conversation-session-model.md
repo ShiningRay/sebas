@@ -124,6 +124,11 @@ peer 是**外部对话的稳定投递目标**，不再默认是发送者。会�
 - 群绑定独占：同一 Agent 不能同时是「群会话显式 Binding」与「其他任一 Binding
   （任意渠道、任意账号、通配或私聊 peer）」的目标。校验落 `Config::Loader` 单一判据，
   装载、热更新与 `accounts` / `bindings` 写命令同路径；违反即配置装载失败（fail-loud），不静默降级。
+- 落地口径（#928）：群形态以 `ConversationTarget.classify(channel, peer)` 的 `group` 为准；
+  `p2p` / `local` / `unknown` 不触发独占。Loader 对同一 Agent 的显式群绑定与其他任何 Binding
+  报出含双方下标与目标的冲突错误；显式群绑定之间也互斥。路由解析对 `group` 跳过通配 peer，
+  仅命中显式 peer，未命中时不走通配，仍沿用无 Binding 路径。管理面写绑定补齐
+  `weixin` / `qqbot` / `dingtalk` 账号索引，写命令与热更新同样经过上述 Loader 校验。
 - 群会话无显式 Binding：沿用届时无 Binding 路径（前台接待或丢弃 + 审计），不新增路径。
 - 需要同一人格兼服私聊与群聊：以模板实例化独立 Agent（M10.5）；本期不提供混用开关。
 
