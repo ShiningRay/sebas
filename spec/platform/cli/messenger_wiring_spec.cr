@@ -91,6 +91,47 @@ def weixin_account(id : String = "wx-main", bot_id : String = "wxbot@im.bot",
     YAML
 end
 
+def qqbot_account(id : String = "bot-1", app_id : String = "app-one") : String
+  <<-YAML
+          - id: #{id}
+            app_id: "#{app_id}"
+            api_base_url: https://api.bot.qq.com
+            credential_refs:
+              app_id: "keyring:qqbot/#{id}/app_id"
+              app_secret: "keyring:qqbot/#{id}/app_secret"
+    YAML
+end
+
+def qqbot_messenger_yaml(app_id : String = "app-one", id : String = "bot-1") : String
+  yaml = gw_random_port_yaml + "\n"
+  yaml += "channels:\n  qqbot:\n    accounts:\n#{qqbot_account(id, app_id)}\n"
+  yaml += <<-YAML
+    agents:
+      main: { model: fake/chat }
+    YAML
+  yaml
+end
+
+def qqbot_messenger_config(app_id : String = "app-one", id : String = "bot-1") : ::Sebas::Platform::Config::Config
+  ::Sebas::Platform::Config::Loader.from_content(qqbot_messenger_yaml(app_id, id))
+end
+
+# 热重载 spy：不真起 QQ 网络适配器，只验证 reload 是否摘旧建新。
+class QqbotReloadSpyGateway < ::Sebas::Platform::CLI::Gateway
+  getter qqbot_register_calls = [] of {String, Bool}
+  getter qqbot_detach_calls = [] of String
+
+  private def register_qqbot_adapter(account : ::Sebas::Platform::Config::QqbotAccount,
+                                     start : Bool = false) : Nil
+    @qqbot_register_calls << {account.app_id, start}
+  end
+
+  private def detach_channel_account(channel_type : String, account_id : String) : Nil
+    @qqbot_detach_calls << "#{channel_type}/#{account_id}" if channel_type == "qqbot"
+    super
+  end
+end
+
 def messenger_slack_config(account : String) : ::Sebas::Platform::Config::Config
   yaml = gw_random_port_yaml + "\n"
   yaml += "channels:\n  slack:\n    accounts:\n#{account}\n"
@@ -243,6 +284,22 @@ module Sebas
       gateway.trigger_reload
       gateway.channels.find("lark", "feishu-main").should be_nil
       gateway.channels.find("wecom", "corp-aaa").should_not be_nil
+      gateway.shutdown
+    end
+
+    it "热更新覆盖 QQ 账号：先摘旧再注册新 app_id，并应用重载" do
+      dir = gateway_tmp_dir("messenger-hot-qqbot")
+      config_path = dir / "config.yaml"
+      File.write(config_path, qqbot_messenger_yaml("app-one"))
+      gateway = QqbotReloadSpyGateway.new(qqbot_messenger_config("app-one"), dir, config_path.to_s) do |_agent, _key|
+        Providers::FakeProvider.new("fake", ["ok"])
+      end
+      gateway.qqbot_register_calls.should eq([{"app-one", false}])
+
+      File.write(config_path, qqbot_messenger_yaml("app-two"))
+      gateway.trigger_reload
+      gateway.qqbot_detach_calls.should eq(["qqbot/bot-1"])
+      gateway.qqbot_register_calls.should eq([{"app-one", false}, {"app-two", true}])
       gateway.shutdown
     end
 

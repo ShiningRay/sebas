@@ -176,29 +176,16 @@ module Sebas
           session = poll_session(attempt_id)
           return session if session.is_a?(Result)
 
+          # 扫码已授权但账号已存在且凭据不同：授权结果留在 provider，等用户
+          # 确认后带 overwrite=true 再 poll；不能重复向平台 poll 丢授权。
+          if session.phase == "overwrite_required"
+            return poll_overwrite(session, attempt_id, params)
+          end
+
           begin
             outcome = session.provider.poll(
               ::Sebas::Platform::Onboarding::PollState.new(session.domain, session.provider.device_code))
-            status = outcome.status
-            if status.waiting?
-              set_phase(attempt_id, "polling")
-              return poll_ok(session, "waiting")
-            end
-            if status.verification_required?
-              return poll_verification_required(session, attempt_id)
-            end
-            if status.slow_down?
-              return apply_slow_down(session, attempt_id, outcome)
-            end
-            if status.domain_switch?
-              return apply_domain_switch(session, attempt_id, outcome)
-            end
-            if status.denied? || status.expired?
-              drop(attempt_id)
-              return terminal(session, status.denied? ? "denied" : "expired")
-            end
-            # authorized：同步落地并收会话
-            poll_authorized(session, attempt_id)
+            poll_outcome(session, attempt_id, outcome)
           rescue ex
             drop(attempt_id)
             Result.ok({
@@ -207,6 +194,30 @@ module Sebas
               "message"    => jstr(ex.message || ex.class.name),
             })
           end
+        end
+
+        private def poll_outcome(session : Session, attempt_id : String,
+                                 outcome : ::Sebas::Platform::Onboarding::PollOutcome) : Result
+          status = outcome.status
+          if status.waiting?
+            set_phase(attempt_id, "polling")
+            return poll_ok(session, "waiting")
+          end
+          if status.verification_required?
+            return poll_verification_required(session, attempt_id)
+          end
+          if status.slow_down?
+            return apply_slow_down(session, attempt_id, outcome)
+          end
+          if status.domain_switch?
+            return apply_domain_switch(session, attempt_id, outcome)
+          end
+          if status.denied? || status.expired?
+            drop(attempt_id)
+            return terminal(session, status.denied? ? "denied" : "expired")
+          end
+          # authorized：同步落地并收会话
+          poll_authorized(session, attempt_id)
         end
 
         # 会话直读与过期判定（poll/verify 共用入口形状）：not_found 404 与
@@ -236,10 +247,36 @@ module Sebas
         end
 
         # authorized：同步落地并收会话（retryable 环境失败保留会话可重试）。
-        private def poll_authorized(session : Session, attempt_id : String) : Result
-          landed = land(session)
+        private def poll_authorized(session : Session, attempt_id : String,
+                                    overwrite : Bool = false) : Result
+          landed = land(session, overwrite)
+          if landed.receipt.overwrite_conflict?
+            set_phase(attempt_id, "overwrite_required")
+            return overwrite_required_result(session)
+          end
           drop(attempt_id) unless landed.retryable
           land_result(session, landed)
+        end
+
+        private def poll_overwrite(session : Session, attempt_id : String,
+                                   params : JSON::Any) : Result
+          unless params["overwrite"]?.try(&.as_bool?)
+            return overwrite_required_result(session)
+          end
+          poll_authorized(session, attempt_id, overwrite: true)
+        end
+
+        private def overwrite_required_result(session : Session) : Result
+          Result.ok({
+            "status"             => jstr("overwrite_required"),
+            "attempt_id"         => jstr(session.id),
+            "channel"            => jstr(session.channel),
+            "account_id"         => jstr(session.account_id),
+            "ok"                 => jbool(false),
+            "overwrite_required" => jbool(true),
+            "message"            => jstr(
+              "账号 #{session.channel}/#{session.account_id} 已存在且凭据不同；是否覆盖原有配置？"),
+          })
         end
 
         private def apply_slow_down(session : Session, attempt_id : String,
@@ -366,7 +403,7 @@ module Sebas
 
         # ---- 落地（唯一扫码写路径：#823 Landing）----
 
-        private def land(session : Session) : LandOutcome
+        private def land(session : Session, overwrite : Bool = false) : LandOutcome
           vault = @vault
           unless vault
             raise ::Sebas::Platform::Onboarding::Error.new("onboarding service 未装配 vault")
@@ -390,7 +427,7 @@ module Sebas
               account_fields: session.provider.platform_metadata)
             landing = ::Sebas::Platform::Onboarding::Landing.new(@config_path, vault,
               prober: @prober || ::Sebas::Platform::Onboarding::NetworkProber.new)
-            receipt = landing.land(request)
+            receipt = landing.land(request, overwrite)
             reloaded = reload_after_landing(receipt)
             LandOutcome.new(receipt,
               reloaded ? reloaded.restart_required : [] of String,

@@ -170,6 +170,30 @@ describe LandNS::Landing do
     prober.calls.should eq(1)
   end
 
+  it "同账号异凭据可显式 overwrite 覆盖；同一应用仍不得占另一个账号" do
+    env = landing_env("overwrite")
+    prober = FakeLandingProber.new(LandNS::ProbeResult.ok)
+    landing = LandNS::Landing.new(env.config_path, env.vault, prober)
+    landing.land(landing_request).status.should eq(LandNS::ReceiptStatus::Accepted)
+
+    changed = landing_request(credentials: {"app_id" => "cli_a1", "app_secret" => "sec_new"})
+    conflict = landing.land(changed)
+    conflict.status.should eq(LandNS::ReceiptStatus::Rejected)
+    conflict.overwrite_conflict?.should be_true
+
+    overwritten = landing.land(changed, overwrite: true)
+    overwritten.status.should eq(LandNS::ReceiptStatus::Accepted)
+    overwritten.notes.any?(&.includes?("已覆盖原有账号 lark/team")).should be_true
+    landing_accounts(env, "lark").size.should eq(1)
+    env.vault.reload!
+    env.vault.get("lark", "team", "app_secret").should eq("sec_new")
+
+    other = landing_request(account: "other", creator: "ou_other")
+    blocked = landing.land(other, overwrite: true)
+    blocked.status.should eq(LandNS::ReceiptStatus::Rejected)
+    blocked.message.should contain("同一应用")
+  end
+
   it "同 app_id 已绑定其他账号时拒绝" do
     env = landing_env("app-dup")
     prober = FakeLandingProber.new(LandNS::ProbeResult.ok)

@@ -52,7 +52,8 @@ module Sebas
         account_id : String,
         message : String,
         notes : Array(String) = [] of String,
-        probe : ProbeResult? = nil do
+        probe : ProbeResult? = nil,
+        conflict : Symbol = :none do
         # Duplicate 也视为成功（已存在即幂等目标态），其余成功态只有 Accepted/Unverified。
         def ok? : Bool
           {ReceiptStatus::Accepted, ReceiptStatus::Unverified, ReceiptStatus::Duplicate}.includes?(@status)
@@ -60,6 +61,11 @@ module Sebas
 
         def summary_line : String
           "扫码落地 #{@channel}/#{@account_id}：#{@message}"
+        end
+
+        # 同账号 id 但凭据不同：入口可询问用户后以 overwrite=true 重新落地。
+        def overwrite_conflict? : Bool
+          @conflict == :same_account_credentials
         end
       end
 
@@ -117,7 +123,7 @@ module Sebas
         end
 
         # 落地一条扫码请求，绝不抛异常：所有失败转成 Rejected / Failed 回执。
-        def land(request : LandingRequest) : Receipt
+        def land(request : LandingRequest, overwrite : Bool = false) : Receipt
           if problem = validate_request(request)
             return rejected(request, problem)
           end
@@ -134,7 +140,7 @@ module Sebas
 
           original = read_config
           existing = existing_accounts(original, request.channel)
-          if conflict = check_existing(request, existing)
+          if conflict = check_existing(request, existing, overwrite)
             return conflict
           end
 
@@ -144,6 +150,9 @@ module Sebas
           @hooks.fire("after_validate")
 
           notes = merge.notes.dup
+          if overwrite && existing.any? { |entry| entry.id == request.account_id }
+            notes << "已覆盖原有账号 #{request.channel}/#{request.account_id} 的配置与凭据"
+          end
           if request.creator.nil?
             if request.channel == "dingtalk"
               notes << "平台未返回创建者标识：未自动生成访问绑定，账号尚未配对；" \
@@ -393,20 +402,35 @@ module Sebas
           nil
         end
 
-        # 同账号 id 且凭据一致 → Duplicate；同 id 不同凭据或同应用挂在别的账号 →
-        # Rejected（提案 §5：避免长连接互踢）。
+        # 同账号 id 且凭据一致 → Duplicate；同 id 不同凭据默认 Rejected 并标
+        # overwrite_conflict?（入口可询问后带 overwrite=true 重试）；仍被同
+        # 应用挂在别的账号 → Rejected（提案 §5：避免长连接互踢）。
         private def check_existing(request : LandingRequest,
-                                   existing : Array(ExistingAccount)) : Receipt?
+                                   existing : Array(ExistingAccount),
+                                   overwrite : Bool = false) : Receipt?
           if same = existing.find { |account| account.id == request.account_id }
-            if request.credentials.all? { |name, value| same.value(name) == value }
-              return Receipt.new(ReceiptStatus::Duplicate, request.channel, request.account_id,
-                "已存在：账号 #{request.channel}/#{request.account_id} 及凭据一致，未重复写入。")
+            if receipt = same_account_receipt(request, same, overwrite)
+              return receipt
             end
-            return Receipt.new(ReceiptStatus::Rejected, request.channel, request.account_id,
-              "账号 #{request.channel}/#{request.account_id} 已存在且凭据不同；" \
-              "请先删除旧账号再创建（避免长连接互踢）。")
           end
+          identity_conflict(request, existing, overwrite)
+        end
 
+        private def same_account_receipt(request : LandingRequest, same : ExistingAccount,
+                                         overwrite : Bool) : Receipt?
+          if request.credentials.all? { |name, value| same.value(name) == value }
+            return Receipt.new(ReceiptStatus::Duplicate, request.channel, request.account_id,
+              "已存在：账号 #{request.channel}/#{request.account_id} 及凭据一致，未重复写入。")
+          end
+          return if overwrite
+          Receipt.new(ReceiptStatus::Rejected, request.channel, request.account_id,
+            "账号 #{request.channel}/#{request.account_id} 已存在且凭据不同；" \
+            "请先删除旧账号再创建（避免长连接互踢）。",
+            conflict: :same_account_credentials)
+        end
+
+        private def identity_conflict(request : LandingRequest, existing : Array(ExistingAccount),
+                                      overwrite : Bool) : Receipt?
           identity_names = if request.channel == "lark" || request.channel == "qqbot"
                              ["app_id"]
                            elsif request.channel == "dingtalk"
@@ -427,11 +451,13 @@ module Sebas
                            end
           return unless identity_value
 
-          existing.each do |account|
-            next unless identity_names.any? { |name| account.value(name) == identity_value }
+          existing.each do |candidate|
+            next if overwrite && candidate.id == request.account_id
+            next unless identity_names.any? { |name| candidate.value(name) == identity_value }
             return Receipt.new(ReceiptStatus::Rejected, request.channel, request.account_id,
-              "同一应用（#{identity_names.first}）已绑定在账号 #{request.channel}/#{account.id}；" \
-              "请先删除旧账号再创建（避免长连接互踢）。")
+              "同一应用（#{identity_names.first}）已绑定在账号 #{request.channel}/#{candidate.id}；" \
+              "请先删除旧账号再创建（避免长连接互踢）。",
+              conflict: :identity_bound_elsewhere)
           end
           nil
         end

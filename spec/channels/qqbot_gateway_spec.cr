@@ -3,6 +3,7 @@
 require "spec"
 require "json"
 require "file_utils"
+require "http/server"
 require "../../src/channels/qqbot/gateway"
 require "../../src/platform/store/qqbot_store"
 require "../../src/platform/bus/bus"
@@ -13,14 +14,24 @@ alias QNS = Sebas::Channels::Qqbot
 
 # API 替身：回放预置 HTTP 响应，记录请求（零网络）。
 class FakeQqApiTransport < QNS::Transport::ApiTransport
-  getter calls = [] of {String, String}
+  getter calls = [] of {String, String, String?}
 
   def initialize(@responses : Array({String, QNS::Transport::HttpResult}))
   end
 
   def post_json(url : String, body : Hash(String, JSON::Any),
                 token : String?, timeout_s : Int32) : QNS::Transport::HttpResult
-    @calls << {url, body.to_json}
+    @calls << {"POST", url, token}
+    respond(url)
+  end
+
+  def get_json(url : String, token : String?,
+               timeout_s : Int32) : QNS::Transport::HttpResult
+    @calls << {"GET", url, token}
+    respond(url)
+  end
+
+  private def respond(url : String) : QNS::Transport::HttpResult
     @responses.each do |entry|
       next unless url.includes?(entry[0])
       return entry[1]
@@ -32,12 +43,15 @@ end
 # WS 替身：Identify 回 session/seq，next_dispatch 回放帧队列（零网络）。
 class FakeQqWsTransport < QNS::Transport::WsTransport
   getter frames = [] of {JSON::Any, Int64}
+  getter seen_session_ids = [] of String?
 
   def initialize(@session_id : String, @frames : Array({JSON::Any, Int64}))
   end
 
   def connect_and_identify(wss_url : String, token : String,
-                           intents : Int64, last_seq : Int64) : {String, Int64, Int32}
+                           intents : Int64, session_id : String?,
+                           last_seq : Int64) : {String, Int64, Int32}
+    @seen_session_ids << session_id
     {@session_id, last_seq.to_i64, 30}
   end
 
@@ -64,9 +78,30 @@ private def qq_account : ::Sebas::Platform::Config::QqbotAccount
 end
 
 describe Sebas::Channels::Qqbot do
+  describe "HttpApiTransport 鉴权头" do
+    it "GET /gateway 用 QQBot 方案（非 Bearer）" do
+      seen = Channel(String).new(1)
+      server = HTTP::Server.new do |context|
+        seen.send("#{context.request.method} #{context.request.headers["Authorization"]?}")
+        context.response.content_type = "application/json"
+        context.response.print %({"url":"wss://api.sgroup.qq.com/websocket"})
+      end
+      address = server.bind_tcp("127.0.0.1", 0)
+      spawn { server.listen }
+      begin
+        result = QNS::Transport::HttpApiTransport.new.get_json(
+          "http://127.0.0.1:#{address.port}/gateway", "tok_1", 10)
+        result.status.should eq(200)
+        seen.receive.should eq("GET QQBot tok_1")
+      ensure
+        server.close
+      end
+    end
+  end
+
   describe "peer 编码（§6.3）" do
-    it "C2C → c2c:<openid>；群聊 @ → group:<group_openid>" do
-      c2c_payload = JSON.parse(%({"openid":"ou_c2c"}))
+    it "官方 C2C 的 author.user_openid 与群聊 group_openid → peer" do
+      c2c_payload = JSON.parse(%({"id":"m1","author":{"user_openid":"ou_c2c"},"content":"hi"}))
       grp_payload = JSON.parse(%({"group_openid":"og_grp"}))
       QNS.peer_for("C2C_MESSAGE_CREATE", c2c_payload).should eq("c2c:ou_c2c")
       QNS.peer_for("GROUP_AT_MESSAGE_CREATE", grp_payload).should eq("group:og_grp")
@@ -74,7 +109,7 @@ describe Sebas::Channels::Qqbot do
     end
 
     it "同值 ID 在 c2c: 与 group: 下不串聊（peer 前缀隔离）" do
-      QNS.peer_for("C2C_MESSAGE_CREATE", JSON.parse(%({"openid":"same"}))).should_not eq(
+      QNS.peer_for("C2C_MESSAGE_CREATE", JSON.parse(%({"author":{"user_openid":"same"}}))).should_not eq(
         QNS.peer_for("GROUP_AT_MESSAGE_CREATE", JSON.parse(%({"group_openid":"same"}))))
     end
   end
@@ -94,9 +129,11 @@ describe Sebas::Channels::Qqbot do
   end
 
   describe "close code 分流（§6.3）" do
-    it "4004/4010/4013/4014/4914/4915 fatal；4008/4009 retryable" do
+    it "协议错误码分流：不可重连 fatal、4008/4009 retryable、4006/4007/49xx 要 Identify" do
       QNS.close_code_fatal?(4004).should be_true
       QNS.close_code_fatal?(4010).should be_true
+      QNS.close_code_fatal?(4001).should be_true
+      QNS.close_code_fatal?(4002).should be_true
       QNS.close_code_fatal?(4013).should be_true
       QNS.close_code_fatal?(4014).should be_true
       QNS.close_code_fatal?(4914).should be_true
@@ -105,6 +142,11 @@ describe Sebas::Channels::Qqbot do
       QNS.close_code_retryable?(4009).should be_true
       QNS.close_code_fatal?(4008).should be_false
       QNS.close_code_fatal?(4009).should be_false
+      QNS.close_code_requires_identify?(4006).should be_true
+      QNS.close_code_requires_identify?(4007).should be_true
+      QNS.close_code_requires_identify?(4900).should be_true
+      QNS.close_code_requires_identify?(4913).should be_true
+      QNS.close_code_requires_identify?(4009).should be_false
     end
   end
 
@@ -141,7 +183,7 @@ describe Sebas::Channels::Qqbot do
         {"gateway", QNS::Transport::HttpResult.new(200, %({"url":"wss://api.sgroup.qq.com/ws"}))},
         {"getAppAccessToken", QNS::Transport::HttpResult.new(200, %({"access_token":"tok_1","expires_in":"7200"}))},
       ])
-      dispatch_frame = {JSON.parse(%({"op":0,"s":7,"t":"C2C_MESSAGE_CREATE","d":{"openid":"ou_x","content":"hello","message_id":"18446744073709551615"}})), 7_i64}
+      dispatch_frame = {JSON.parse(%({"op":0,"s":7,"id":"evt-7","t":"C2C_MESSAGE_CREATE","d":{"id":"ROBOT1.0_msg","author":{"user_openid":"ou_x"},"content":"hello","timestamp":"2026-12-23T10:00:00+08:00"}})), 7_i64}
       ws = FakeQqWsTransport.new("sess-1", [dispatch_frame])
       account = qq_account
 
@@ -156,6 +198,13 @@ describe Sebas::Channels::Qqbot do
       end
       adapter.stop
 
+      inbound = bus.receive?(3.seconds)
+      inbound.should_not be_nil
+      message = inbound.as(Sebas::Platform::Bus::InboundMessage)
+      message.peer.should eq("c2c:ou_x")
+      message.message_id.should eq("ROBOT1.0_msg")
+      message.event_id.should eq("qqbot:main:evt-7")
+
       # 事件入库且已确认（入库→发布→mark dispatched，§7 口径；
       # unpublished 为空 = 全部确认）
       total = store.db.query_one("SELECT COUNT(*) FROM qqbot_events", as: Int64)
@@ -167,6 +216,9 @@ describe Sebas::Channels::Qqbot do
       # Identify 成功后会话持久化：FakeQqWs 回 sess-1/seq 7
       sessions.session_find("main").try(&.session_id).should eq("sess-1")
       sessions.session_find("main").try(&.last_seq).should eq(7)
+      ws.seen_session_ids.first?.should be_nil
+      api.calls.should contain({"GET", "https://api.bot.qq.com/gateway", "tok_1"})
+      api.calls.should_not contain({"POST", "https://api.bot.qq.com/gateway", "tok_1"})
     end
   end
 end
