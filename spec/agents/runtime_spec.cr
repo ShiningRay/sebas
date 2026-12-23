@@ -131,12 +131,13 @@ module Sebas
       store.close
     end
 
-    it "上游把“模型请求了会话外工具”当普通文本返回：转为中文失败终答并记 error 轮" do
+    it "上游把“模型请求了会话外工具”当普通文本返回：回注给模型后继续一轮" do
       dir = Path[Dir.tempdir, "sebas-runtime-spec", Random::Secure.hex(4)]
       FileUtils.mkdir_p(dir)
       store = ::Sebas::Platform::Store::Store.new(dir / "sebas.db")
       provider = RuntimeScriptedProvider.new("free-first", [
         "(The model asked for a tool this session doesn't have.)",
+        "我不知道你的身份。",
       ])
       runtime = ::Sebas::Agents::AgentRuntime.new(store, nil, nil)
       turn = ::Sebas::Agents::TurnContext.new("agent:main:acc:weixin:rt6@example.com", "turn:e6", 1_i64)
@@ -144,10 +145,35 @@ module Sebas
       executor = ::Sebas::Tools::Executor.new(::Sebas::Tools.default_registry(channels), channels)
       reply = runtime.run(turn.session_key, turn, provider, executor,
         [::Sebas::Providers::Message.new("user", "有bash工具吗？")], nil, "e6")
+      reply.should eq("我不知道你的身份。")
+      provider.seen_messages.size.should eq(2)
+      second = provider.seen_messages[1].map(&.content)
+      second[-2].should eq("(The model asked for a tool this session doesn't have.)")
+      second.last.should eq(::Sebas::Providers::ErrorText.tool_unavailable_feedback)
+      second.last.should contain("not available in this session")
+      store.transcripts(turn.session_key).map(&.content).should contain(
+        "unavailable tool: model attempted a tool not offered in this session; not executed")
+      store.close
+    end
+
+    it "工具不可用回注后仍复现：轮数用尽才返回中文失败终答" do
+      dir = Path[Dir.tempdir, "sebas-runtime-spec", Random::Secure.hex(4)]
+      FileUtils.mkdir_p(dir)
+      store = ::Sebas::Platform::Store::Store.new(dir / "sebas.db")
+      provider = RuntimeScriptedProvider.new("free-first",
+        Array.new(9) { "(The model asked for a tool this session doesn't have.)" })
+      runtime = ::Sebas::Agents::AgentRuntime.new(store, nil, nil)
+      turn = ::Sebas::Agents::TurnContext.new("agent:main:acc:weixin:rt7@example.com", "turn:e7", 1_i64)
+      channels = ::Sebas::Channels::Registry.new
+      executor = ::Sebas::Tools::Executor.new(::Sebas::Tools.default_registry(channels), channels)
+      reply = runtime.run(turn.session_key, turn, provider, executor,
+        [::Sebas::Providers::Message.new("user", "有bash工具吗？")], nil, "e7")
       reply.should start_with("工具调用不可用：")
       reply.should contain("command.exec")
       reply.should contain("/new")
       reply.should_not contain("The model asked")
+      provider.seen_messages.size.should eq(9)
+      provider.seen_messages.last.map(&.content).last.should start_with("tool round limit")
       store.close
     end
 

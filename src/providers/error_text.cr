@@ -93,6 +93,15 @@ module Sebas
         ].join("\n")
       end
 
+      # 工具调用失败时回注给模型的纠正提示。上游已把原生 tool call 丢弃，
+      # 只留下 tool_unavailable_content? 的文本；Runtime 把它作为 assistant
+      # 消息保留，再追加这条 user 消息，让模型用受支持的协议或直接回答。
+      def self.tool_unavailable_feedback : String
+        "Tool call not executed: the tool you tried is not available in this session. " \
+        "Use only the tools listed in the system prompt with the fenced JSON protocol, " \
+        "or answer without a tool call."
+      end
+
       def self.tool_unavailable_reply?(text : String) : Bool
         text.starts_with?(TOOL_UNAVAILABLE_PREFIX)
       end

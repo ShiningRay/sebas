@@ -261,14 +261,14 @@
 
 - **`accounts create --qr dingtalk/<id>` / `telegram/<id>` 接通 gateway onboarding IPC**：此前 CLI 对这两个渠道直接静态拒绝，`OnboardingService#resolve_provider` 也缺 dingtalk，即使经 IPC 也报“当前平台不支持”。现 `GatewayQr` 经 IPC 走 `onboarding.begin/poll/verify/cancel`：展示 URL/二维码、按状态机轮询、需要时从 stdin 读 4–8 位验证码、落地回执与 notes，并透出 reload failed 错误；gateway 未运行/无 discovery 时给启动指引与手工凭据路径；`OnboardingService` 补 dingtalk provider 默认解析；本地 Flow 也把 stdin 接到 `verify_reader`（weixin 经 CLI 扫码可输入验证码）；修正 setup 向导里不存在的 `sebas onboarding begin/poll` 指引。(#1123)
 
-- **模型尝试调用会话外工具不再原样透传上游英文提示**：上游聚合端点（如 `free-first`）
+- **模型尝试调用会话外工具不再原样透传上游英文提示，而是先回注 LLM 再给一次纠正机会**：上游聚合端点（如 `free-first`）
   在模型请求本会话未提供的工具（例如 bash）时会返回普通文本
-  `(The model asked for a tool this session doesn't have.)`；此前它被当作正常终答，
-  turn 记为 `success` 并原样发给用户。现 `Providers::ErrorText` 识别该受控文案并转为
-  中文失败提示（说明操作未执行、默认无 bash/shell、启用 `command.exec` 需配置与审批、
-  可用 `/new` 开新话题），`turn_status` 与 `e2e_harness` 将其计为 provider 失败轮；
-  `tool_protocol_prompt` 同时明确“只存在列出的工具、没有 shell/bash/terminal（除非列出）、
-  能力问题只按清单回答、禁止 native tool calling”。同时 `ErrorText.provider_failure_reply?`
+  `(The model asked for a tool this session doesn't have.)`。`Providers::ErrorText` 识别受控
+  文案后，Runtime 把该文本作为 assistant 消息保留并追加固定 user 回注（调用未执行、只可用
+  系统提示列出的工具），继续下一轮模型调用；回注占用一次工具轮，轮数耗尽仍复现才返回中文
+  失败提示（原失败提示保留为兜底），`turn_status` 与 `e2e_harness` 按最终文本记 provider
+  失败轮。`tool_protocol_prompt` 同时明确“只存在列出的工具、没有 shell/bash/terminal
+  （除非列出）、能力问题只按清单回答、禁止 native tool calling”。`ErrorText.provider_failure_reply?`
   统一 runtime 与 e2e 的失败轮识别，避免口径漂移 (#1119)。
 
 - **微信 iLink 收发链路接通**：`gateway start` 此前从未装配
