@@ -132,6 +132,10 @@ module Sebas
       content.should contain("skills.view")
       # 工具协议仍在同一段（技能注入不是替换）
       content.should contain("You can call tools")
+      # 工具面边界（防模型幻觉出会话外工具）：只存在列出的工具、禁止 native tool calling
+      content.should contain("Only the tools listed above exist in this session")
+      content.should contain("there is no shell/bash/terminal unless it is listed above")
+      content.should contain("Never use native tool/function calling")
       FileUtils.rm_rf(home)
       SkillsRecordingProvider.reset
     end

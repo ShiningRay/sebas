@@ -7,6 +7,8 @@
 
 ### Added
 
+- **`LOG_LEVEL=debug` 输出关键链路调试日志**：新增渠道入站消息（channel/account/peer/event/message_id + 正文单行预览，超长截断到 800 字符）、路由决策、agent turn 起止（status/耗时）、LLM 请求/响应/错误（provider/model/round/耗时/文本预览；请求另附最近 12 条消息的 role + 正文预览，每条截断到 200 字符）、工具结果（ok/耗时/output 预览）以及微信 `getupdates` 原始消息数、游标字节数与原始消息的 from/文本预览（不含 context_token）；默认 info 级别输出不变。注意 debug 日志会包含消息正文，排障后请调回 `info` (#1116)。
+
 - **控制台 /fork 斜杠命令（M10.6，#946/#986）** (#1102/#1103)：会话直发 `/fork <task> [--count N] [--mode all|any|allSettled] [--deadline 秒] [--role R]` 发起 fork 编排，join 结论回写当前会话。判定顺序固定（归档 → 授权 → 参数 → 会话态 → 受理）；**直发不经 L3 审批，准入只靠 `gateway.commands.elevated_allow_from` 白名单（空 = 全拒）**；fork_child/在途 turn/归档三态拒绝不排队；受理回执后 spawn 异步派发（`parent_task_id=slash-fork`）不阻塞总线，派发异常补发 `fork failed` 回执。注意：/fork 为对话层命令，不在 IPC/HTTP 管理命令面。
 
 - **workflow 写命令闭环（M10.4，#899/#903）** (#1089/#1090/#1091/#1094)：装载分类与写前校验共用
@@ -247,6 +249,40 @@
   process/设计索引、`AGENTS.md` 与 `CONTRIBUTING.md` 入口 (#914)
 
 ### Fixed
+
+- **模型尝试调用会话外工具不再原样透传上游英文提示**：上游聚合端点（如 `free-first`）
+  在模型请求本会话未提供的工具（例如 bash）时会返回普通文本
+  `(The model asked for a tool this session doesn't have.)`；此前它被当作正常终答，
+  turn 记为 `success` 并原样发给用户。现 `Providers::ErrorText` 识别该受控文案并转为
+  中文失败提示（说明操作未执行、默认无 bash/shell、启用 `command.exec` 需配置与审批、
+  可用 `/new` 开新话题），`turn_status` 与 `e2e_harness` 将其计为 provider 失败轮；
+  `tool_protocol_prompt` 同时明确“只存在列出的工具、没有 shell/bash/terminal（除非列出）、
+  能力问题只按清单回答、禁止 native tool calling”。同时 `ErrorText.provider_failure_reply?`
+  统一 runtime 与 e2e 的失败轮识别，避免口径漂移 (#1119)。
+
+- **微信 iLink 收发链路接通**：`gateway start` 此前从未装配
+  `Channels::Weixin::RuntimeAdapter`，`message.send` 对 weixin/dingtalk 也仍走 `send` 直发
+  （恒返回 `context_missing`）；同时 iLink 入站字段（`msgs`/`text_item.text`）、公共头与
+  `base_info`、`notifystart` 路径和出站 `{msg, base_info}` 形状未对齐官方 2.4.10 插件，
+  造成“消息进了 sebas 但 agent 不回复”。现由 `gateway_messengers` 装配微信运行时并纳入
+  热重载；`ChannelAdapter#reply_context_required?` 驱动 `message.send` 改走
+  `send_with_context`；运行时字段/头/端点/出站形状对齐官方协议，`sendmessage` 非零 `ret`
+  落 failed 并返回可读错误。已在本地真机完成一次入站→agent 回复→outbox sent 往返 (#1116)。
+
+- **微信同文案重复消息不再被静默丢弃**：iLink `getupdates` 下发 `message_id` 为 JSON 整数，
+  `u64_text` 只认字符串，事件 ID 退化为文本内容的派生哈希；同一发送者再次发相同文案（如两次
+  「你好」）会算出相同 `event_id`，被 `weixin_inbox` 的 UNIQUE 去重吞掉，agent 收不到。现对
+  Int64 范围内可精确解析的 JSON 整数同样保留原值作为事件身份，仅浮点/超大数字回落派生哈希；
+  `getupdates` 调试预览附带 `message_id`，并补同文案不同 ID 不碰撞的回归 spec (#1116)。
+
+- **模型不存在时给出可操作的中文提示**：provider 404 等模型缺失错误此前只回
+  `(provider error: provider HTTP 404)`；新增 `Providers::ErrorText` 解析受控摘要
+  （不记录/回显响应正文），识别 OpenAI `model_not_found`、Anthropic `not_found_error`
+  与服务端 `knows no model` / `did you mean ...` 候选模型。`AgentRuntime` 改为回复
+  `模型不可用：当前模型 "..." 在服务端不存在或不可用（HTTP 404）`，提示修改
+  `agents.<id>.model` 并列出服务端候选模型（无候选时提示查 `/v1/models`）；其它
+  provider 错误仍保持 `(provider error: ...)` 形态，`turn_status` 与 `e2e_harness`
+  继续把这类回复计为 provider 失败轮。流式失败事件同样携带受控摘要 (#1116)。
 
 - **weixin 扫码创建打通 iLink 协议与落地元数据**：`accounts create --qr weixin/...` 此前因
   `get_bot_qrcode` 未带 `bot_type=3` 拿不到二维码、状态轮询/验证码仍走 POST 老端点而报

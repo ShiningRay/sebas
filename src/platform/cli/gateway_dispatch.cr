@@ -121,6 +121,7 @@ module Sebas
             return
           end
           agent_name = Routing::Table.resolve(@rules, event.channel_type, event.account_id, event.peer)
+          Log.debug { "route (event=#{event.event_id} channel=#{event.channel_type} account=#{event.account_id} peer=#{event.peer}): agent=#{agent_name || "none"}" }
           unless agent_name
             # owner-only 渠道闸（M10.2-WP2 #876，契约 §5.4/§6.4）：无 Binding
             # 的 weixin / qqbot 外部消息只能审计丢弃——不进前台接待 fallback，
@@ -183,6 +184,8 @@ module Sebas
               break if event.nil?
               case event
               when Bus::InboundMessage
+                # debug 级才求值正文预览；默认 info 不读取/不落消息内容。
+                Log.debug { "inbound (channel=#{event.channel_type} account=#{event.account_id} peer=#{event.peer} event=#{event.event_id} message_id=#{event.message_id || "-"}): #{::Sebas.debug_text(event.content)}" }
                 record_channel_event(event.channel_type, event.account_id) # #143 健康「最近 event」
                 begin
                   schedule_input(event)
@@ -295,7 +298,11 @@ module Sebas
             io << registry.describe << "\n\n"
             io << "To call a tool, respond with exactly one fenced JSON block:\n"
             io << "```json\n{\"tool\": \"<name>\", \"args\": {<parameters>}}\n```\n"
-            io << "The tool result will be provided in the next message. Respond without such a block to give your final answer. Note: string values must not contain ``` sequences."
+            io << "The tool result will be provided in the next message. Respond without such a block to give your final answer. Note: string values must not contain ``` sequences.\n\n"
+            io << "Only the tools listed above exist in this session. Do not claim, request, or attempt to call any tool that is not listed " \
+                  "(for example, there is no shell/bash/terminal unless it is listed above). When asked about your capabilities, answer strictly from this list. " \
+                  "Never use native tool/function calling; use only the fenced JSON protocol described here. " \
+                  "If you need a capability that is not listed, say so instead of attempting to call it."
           end
         end
 

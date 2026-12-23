@@ -32,6 +32,10 @@ ruby tools/sebas-worktree cleanup --worktree '<prepare 输出的 worktree>' --la
   `~/.sebas-lanes/`；测试或隔离环境可用 `SEBAS_LANE_ROOT`、`SEBAS_CACHE_ROOT` 覆盖。
 - helper 会比较 `shard.yml`/`shard.lock`、拒绝 path 依赖、拒绝覆盖真实目录、只清理自己创建的
   映射与依赖链接；dirty worktree 必须显式 `--force` 才能移除。
+- **残留清理（M10.6 实测）**：worktree 目录被手工删除（或目录先于 cleanup 消失）后，
+  `git worktree list` 仍含 prunable 条目，cleanup 不再因此早退——该场景跳过 dirty 检查与
+  remove，只释放稳定路径映射（subst 盘符 / 符号链接）、prune、注销 lane（plan 标 `rescued: true`）；
+  否则盘符悬空、lane 注册残留，后续同名 lane 的 prepare 一律「已映射，拒绝切换」。
 - 共享 `lib` 时禁止通过 helper 执行 `shards install`，避免跨 lane 污染；需要改依赖时使用独立
   lane。缓存默认保留，不随 worktree 删除。
 - 下列手动章节保留为平台原理与故障排查参考；日常操作优先使用 helper。

@@ -57,6 +57,7 @@ module Sebas
         record_side_effect(tool, args, ctx, result, approval_reason)
         result = hook_result(tool, ctx, result)
         hook_after(tool, ctx, result, tool_duration_ms)
+        Log.debug { "tool #{name} result (ok=#{result.ok?} duration_ms=#{tool_duration_ms}): #{::Sebas.debug_text(result.output)}" }
         result
       rescue ex : ::Exception
         # typed rescue 转值：工具错误不炸进程（autobot registry.cr 先例）
@@ -267,7 +268,16 @@ module Sebas
           return ToolResult.interrupted("message hook denied: #{verdict.code}: #{verdict.reason}")
         end
         replaced = verdict.payload.try(&.as_h?).try(&.[]?("content")).try(&.as_s?)
-        result = adapter.send(peer, replaced || content, idempotency_key: memo_key)
+        outbound = replaced || content
+        # 回复上下文必需渠道（weixin/dingtalk）：send 恒不可用，出站必须携带
+        # 入站事件上下文（event_id + 来源账号），改走 send_with_context；其余
+        # 渠道保持 send 直发。hook 改写后的正文同样生效。
+        result = if adapter.reply_context_required?
+                   adapter.send_with_context(ctx.event_id, peer, adapter.account_id, outbound,
+                     idempotency_key: memo_key)
+                 else
+                   adapter.send(peer, outbound, idempotency_key: memo_key)
+                 end
         if result.ok?
           ctx.store.memo_replace(memo_key, "done:#{result.message_id || "sent"}")
         else

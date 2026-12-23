@@ -85,6 +85,33 @@ class SebasWorktreeServiceTest < Minitest::Test
     assert File.file?(File.join(@repo, "lib", "foo", "src", "foo.cr"))
   end
 
+  # 残留清理（M10.6 实测：目录先删/手工 remove 后，cleanup 不再被
+  # ensure_worktree! 早退——释放稳定路径映射并注销 lane，盘符不再悬空）
+  def test_cleanup_rescues_deleted_worktree_registration
+    state = @service.prepare(branch: "feat/probe", lane: "r", apply: true)
+    worktree = state.fetch("worktree")
+    FileUtils.rm_rf(worktree)
+
+    dry = @service.cleanup(worktree: worktree, lane: "r", apply: false)
+    assert_equal true, dry[:rescued]
+
+    plan = @service.cleanup(worktree: worktree, lane: "r", apply: true)
+    assert_equal true, plan[:rescued]
+    refute File.exist?(worktree)
+    assert_empty @service.status(lane: "r")
+    refute_includes git("worktree", "list", "--porcelain"), worktree
+  end
+
+  def test_cleanup_rescued_dry_run_does_not_unregister
+    state = @service.prepare(branch: "feat/probe", lane: "u", apply: true)
+    worktree = state.fetch("worktree")
+    FileUtils.rm_rf(worktree)
+    dry = @service.cleanup(worktree: worktree, lane: "u", apply: false)
+    assert_equal true, dry[:rescued]
+    # dry-run 不注销：lane 状态仍在
+    refute_empty @service.status(lane: "u")
+  end
+
   def test_path_dependency_prevents_lib_sharing
     File.write(File.join(@repo, "shard.yml"), "name: probe\nversion: 0.1.0\ndependencies:\n  foo:\n    path: lib/foo\n")
     git("add", "shard.yml")

@@ -1,3 +1,4 @@
+# spec-external-ok: api_base_url 只是 weixin 账号配置的字符串样本，装配测试用内存桩、不发起任何网络请求
 require "spec"
 require "file_utils"
 require "../../../src/platform/cli/gateway"
@@ -8,10 +9,11 @@ require "../../support/gateway_spec_helper"
 # runtime 不支持的形态显式拒绝（不静默跳过），热更新增删改按口径生效。
 WECOM_AES_KEY = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopq"
 
-def messenger_yaml(wecom : String?, lark : String?) : String
+def messenger_yaml(wecom : String?, lark : String?, weixin : String? = nil) : String
   sections = [] of String
   sections << "  wecom:\n    accounts:\n#{wecom}" if wecom
   sections << "  lark:\n    accounts:\n#{lark}" if lark
+  sections << "  weixin:\n    accounts:\n#{weixin}" if weixin
   yaml = gw_random_port_yaml + "\n"
   yaml += "channels:\n#{sections.join("\n")}\n" unless sections.empty?
   yaml + <<-YAML
@@ -20,8 +22,8 @@ def messenger_yaml(wecom : String?, lark : String?) : String
     YAML
 end
 
-def messenger_config(wecom : String?, lark : String?) : ::Sebas::Platform::Config::Config
-  ::Sebas::Platform::Config::Loader.from_content(messenger_yaml(wecom, lark))
+def messenger_config(wecom : String?, lark : String?, weixin : String? = nil) : ::Sebas::Platform::Config::Config
+  ::Sebas::Platform::Config::Loader.from_content(messenger_yaml(wecom, lark, weixin))
 end
 
 def wecom_callback_account(id : String = "corp-aaa", token : String = "tok") : String
@@ -73,6 +75,19 @@ def slack_account(id : String = "team-a") : String
   <<-YAML
           - id: #{id}
             credentials: { app_token: xapp-1, bot_token: xoxb-1 }
+    YAML
+end
+
+def weixin_account(id : String = "wx-main", bot_id : String = "wxbot@im.bot",
+                   enabled : Bool = true) : String
+  <<-YAML
+          - id: #{id}
+            bot_type: 3
+            bot_id: #{bot_id}
+            api_base_url: https://ilinkai.weixin.qq.com
+            enabled: #{enabled}
+            credential_refs:
+              bot_token: "keyring:weixin/#{id}/bot_token"
     YAML
 end
 
@@ -134,6 +149,35 @@ module Sebas
         Providers::FakeProvider.new("fake", ["ok"])
       end
       gateway.channels.find("slack", "team-a").should be_a(Channels::Slack::SlackChannelAdapter)
+      gateway.unsupported_channel_forms.should be_empty
+      gateway.shutdown
+    end
+
+    it "把微信 iLink 账号绑进渠道注册表（M10.2-WP4 #878）" do
+      dir = gateway_tmp_dir("messenger-weixin")
+      gateway = Platform::CLI::Gateway.new(messenger_config(nil, nil, weixin_account), dir) do |_agent, _key|
+        Providers::FakeProvider.new("fake", ["ok"])
+      end
+      gateway.channels.find("weixin", "wx-main").should be_a(Channels::Weixin::RuntimeAdapter)
+      gateway.unsupported_channel_forms.should be_empty
+      gateway.shutdown
+    end
+
+    it "热更新删除或停用微信账号后适配器摘除（不启动轮询）" do
+      two = weixin_account("wx-remove", "wx-remove@im.bot") + "\n" + weixin_account("wx-disable", "wx-disable@im.bot")
+      dir = gateway_tmp_dir("messenger-hot-weixin")
+      config_path = dir / "config.yaml"
+      File.write(config_path, messenger_yaml(nil, nil, two))
+      gateway = Platform::CLI::Gateway.new(messenger_config(nil, nil, two), dir, config_path.to_s) do |_agent, _key|
+        Providers::FakeProvider.new("fake", ["ok"])
+      end
+      gateway.channels.find("weixin", "wx-remove").should be_a(Channels::Weixin::RuntimeAdapter)
+      gateway.channels.find("weixin", "wx-disable").should be_a(Channels::Weixin::RuntimeAdapter)
+
+      File.write(config_path, messenger_yaml(nil, nil, weixin_account("wx-disable", "wx-disable@im.bot", enabled: false)))
+      gateway.trigger_reload
+      gateway.channels.find("weixin", "wx-remove").should be_nil
+      gateway.channels.find("weixin", "wx-disable").should be_nil
       gateway.unsupported_channel_forms.should be_empty
       gateway.shutdown
     end

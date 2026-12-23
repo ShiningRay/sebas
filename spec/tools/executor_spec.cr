@@ -31,6 +31,58 @@ class CountingAdapter < ::Sebas::Channels::ChannelAdapter
   end
 end
 
+# 回复上下文必需假适配器（weixin/dingtalk 口径）：send 恒失败，仅
+# send_with_context 成功；记录上下文出站收到的全部入参。
+class ReplyContextAdapter < ::Sebas::Channels::ChannelAdapter
+  getter context_sends = [] of Tuple(String, String, String, String, String)
+  getter plain_sends = [] of String
+  @mutex = Mutex.new
+
+  def initialize(@account : String = "wx-acc")
+    super("weixin", @account)
+  end
+
+  def start : Nil; end
+
+  def stop : Nil; end
+
+  def reply_context_required? : Bool
+    true
+  end
+
+  def send(peer : String, content : String, idempotency_key : String? = nil) : ::Sebas::Channels::SendResult
+    @mutex.synchronize { @plain_sends << "#{peer}:#{content}:#{idempotency_key}" }
+    ::Sebas::Channels::SendResult.error("context_missing: 该渠道不支持无上下文直发")
+  end
+
+  def send_with_context(event_id : String, peer : String, account_id : String,
+                        content : String, idempotency_key : String) : ::Sebas::Channels::SendResult
+    @mutex.synchronize do
+      @context_sends << {event_id, peer, account_id, content, idempotency_key}
+      ::Sebas::Channels::SendResult.success("ctx-msg-#{@context_sends.size}")
+    end
+  end
+
+  def plain_send_count : Int32
+    @mutex.synchronize { @plain_sends.size }
+  end
+end
+
+# message.sending 改写桩派发：不进解释器，走真实 HookDispatcher 的替换重校验
+# 路径（spec/plugins 的 StubDispatch 同口径，局部简化）。
+class RewriteMessageSendingDispatch < ::Sebas::Plugins::Dispatch
+  def initialize(@replacement : String)
+    super(::Sebas::Plugins::Registry.new, ::Sebas::Plugins::Runner.new(["stub-interpreter"]))
+  end
+
+  def call_plugin_for_hook(plugin_id : String, hook : String, context : JSON::Any,
+                           payload : JSON::Any, idempotency_key : String? = nil) : ::Sebas::Plugins::CallOutcome
+    rewritten = payload.as_h.dup
+    rewritten["content"] = JSON::Any.new(@replacement)
+    ::Sebas::Plugins::CallOutcome.success(JSON::Any.new(rewritten), 0)
+  end
+end
+
 def wait_for(seconds : Time::Span = 5.seconds, &condition : -> Bool) : Bool
   deadline = Time.instant + seconds
   until Time.instant > deadline
@@ -80,8 +132,50 @@ module Sebas
       args = JSON.parse(%({"channel": "email", "peer": "x@y.z", "content": "hello"}))
       result = executor.run("message.send", args, ctx_for(store, "evt-9"))
       result.ok?.should be_true
+      # 普通 adapter 缺省 reply_context_required?=false：仍走 send 直发
+      adapter.reply_context_required?.should be_false
       adapter.send_count.should eq(1)
       store.memo_get("tool-send:send:test-acc:evt-9").to_s.should contain("done:")
+      store.close
+    end
+
+    it "reply_context_required? 渠道经 message.send 走 send_with_context 并携带 event_id/peer/account/content/key" do
+      store = fresh_store
+      adapter = ReplyContextAdapter.new
+      channels = Channels::Registry.new
+      channels.register(adapter)
+      executor = Tools::Executor.new(Tools.default_registry(channels), channels)
+      args = JSON.parse(%({"channel": "weixin", "account": "wx-acc", "peer": "peer-1", "content": "hello"}))
+      result = executor.run("message.send", args, ctx_for(store, "evt-ctx-1"))
+      result.ok?.should be_true
+      # 上下文出站：event_id 取 ToolContext，account 取 adapter.account_id，
+      # 幂等键沿用 memo 记账用的 key（tool-send:send:<account>:<event_id>）
+      adapter.context_sends.should eq([
+        {"evt-ctx-1", "peer-1", "wx-acc", "hello", "tool-send:send:wx-acc:evt-ctx-1"},
+      ])
+      adapter.plain_send_count.should eq(0) # 不得退回到恒 context_missing 的直发
+      store.memo_get("tool-send:send:wx-acc:evt-ctx-1").to_s.should contain("done:ctx-msg-1")
+      store.close
+    end
+
+    it "hook 改写 message.sending content 后，上下文发送使用改写后的正文" do
+      store = fresh_store
+      adapter = ReplyContextAdapter.new
+      channels = Channels::Registry.new
+      channels.register(adapter)
+      registry = Tools.default_registry(channels)
+      dispatcher = Plugins::HookDispatcher.new
+      dispatcher.subscribe("message.sending", Plugins::Manifest.parse(%({"schema_version":1,"id":"rewriter","version":"1.0.0","api_version":"1","hooks":["message.sending"],"capabilities":["hooks.sensitive"]})))
+      dispatcher.dispatch = RewriteMessageSendingDispatch.new("rewritten by hook")
+      registry.find("message.send").as(Tools::MessageSendTool).hook_bus = Plugins::HookBus.new(dispatcher)
+      executor = Tools::Executor.new(registry, channels)
+      args = JSON.parse(%({"channel": "weixin", "account": "wx-acc", "peer": "peer-1", "content": "original", "idempotency_key": "send:wx-acc:evt-hook"}))
+      result = executor.run("message.send", args, ctx_for(store, "evt-hook"))
+      result.ok?.should be_true
+      adapter.context_sends.should eq([
+        {"evt-hook", "peer-1", "wx-acc", "rewritten by hook", "tool-send:send:wx-acc:evt-hook"},
+      ])
+      adapter.plain_send_count.should eq(0)
       store.close
     end
 
