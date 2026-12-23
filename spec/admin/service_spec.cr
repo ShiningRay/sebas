@@ -35,6 +35,47 @@ def ipc_socket_request(port : Int32, token : String?, type : String,
   end
 end
 
+describe "sessions source / sender 双传输同形（M11-WP3 #929）" do
+  it "E11/E12 IPC 与 HTTP 的 sessions.list / sessions.read 载荷一致" do
+    with_dual_transports do |ipc, http, store, _dir|
+      key = "agent:main:work:lark:oc_group"
+      lifecycle = ::Sebas::Sessions::Lifecycle::Store.new(store)
+      lifecycle.touch(key, "main", "user", nil, "group")
+      store.append_transcript(key, "user", "文件已上传",
+        ::Sebas::Platform::Bus::MessageSource.new("lark", "work", "oc_group", "group", "ou_9", "th-1"))
+      store.append_transcript(key, "agent", "收到")
+      internal = "agent:main:internal:fork:fork:abc:1"
+      lifecycle.touch(internal, "main", "fork_child", "fork:abc")
+
+      client = ::Sebas::Admin::TUI::Client.new(ipc.discovery_path)
+      client.handshake.should_not be_nil
+      ipc_list = client.request("sessions.list") || raise "no sessions.list reply"
+      http_list = http_json(http, "GET", "/api/v1/sessions.list")
+      http_list.status_code.should eq(200)
+      JSON.parse(http_list.body).should eq(ipc_list["payload"])
+
+      entries = ipc_list["payload"]["entries"].as_a
+      entry = entries.find { |item| item["session_key"].as_s == key } || raise "missing external entry"
+      entry["source"]["channel_type"].as_s.should eq("lark")
+      entry["source"]["conversation_type"].as_s.should eq("group")
+      entry["last_message"]["preview"].as_s.should eq("收到")
+      internal_entry = entries.find { |item| item["session_key"].as_s == internal } || raise "missing internal entry"
+      internal_entry["source"].raw.should be_nil
+
+      ipc_read = client.request("sessions.read", {"session_key" => JSON::Any.new(key)}) ||
+                 raise "no sessions.read reply"
+      http_read = http_json(http, "GET", "/api/v1/sessions.read?session_key=#{key}", token: "tok-svc")
+      http_read.status_code.should eq(200)
+      JSON.parse(http_read.body).should eq(ipc_read["payload"])
+      first = JSON.parse(ipc_read["payload"]["entries"].as_a.first.as_s)
+      first["sender"]["id"].as_s.should eq("ou_9")
+      first["sender"]["display_name"].raw.should be_nil
+
+      client.close
+    end
+  end
+end
+
 def with_dual_transports(&block : ::Sebas::Admin::IPC::Server, ::Sebas::Admin::HTTP::Server, ::Sebas::Platform::Store::Store, Path -> Nil) : Nil
   dir = Path[Dir.tempdir, "sebas-service-spec", Random::Secure.hex(4)]
   Dir.mkdir_p(dir)

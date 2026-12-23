@@ -2,6 +2,8 @@
 
 require "json"
 require "../../plugins/hook_bus"
+require "../../platform/bus/bus"
+require "../../platform/store/session_query_store"
 require "../compaction/compactor"
 require "file_utils"
 
@@ -67,17 +69,26 @@ module Sebas
         property on_archive : Proc(String, Hash(String, JSON::Any), Nil)? = nil
 
         def touch(session_key : String, agent_id : String, kind : String = "user",
-                  fork_id : String? = nil) : Nil
+                  fork_id : String? = nil, conversation_type : String? = nil) : Nil
           # 纳秒精度：默认 to_rfc3339 无小数秒，同秒相等会使 < 阈值判定失效
           now = ::Time.utc.to_rfc3339(fraction_digits: 9)
+          # 会话级对话形态（M11-WP3 #929）：只在首次 touch（INSERT）落值；更新
+          # 路径不改写它——升级前已有的会话保持 unknown，不推断、不回填。
+          stored_type = conversation_type.try do |value|
+            ::Sebas::Platform::Bus::ConversationTarget.normalize_conversation_type(value)
+          end
+          # 调用方未显式给形态时（gateway 各入站路径统一走这里）：外部会话取最近
+          # 一次 admission 的入站 ConversationTarget；无输入（sessions.ensure 预登记）
+          # 回退 peer 形态分类器。内部账号/渠道键不落形态（source 为 null）。
+          stored_type = infer_conversation_type(session_key) if stored_type.nil? && kind == "user"
           # 两段式 upsert（M3-WP5 review）：先 DO NOTHING 原子插入，以影响
           # 行数判定真实插入——并发首次 touch 只有其一发送 session.start，
           # 不再依赖写前读取快照（get-exec 间协程切换会双发）
           inserted = @store.db.exec(
-            "INSERT INTO sessions (session_key, agent_id, kind, fork_id, status, last_active_at, created_at) " \
-            "VALUES (?, ?, ?, ?, 'active', ?, ?) " \
+            "INSERT INTO sessions (session_key, agent_id, kind, fork_id, conversation_type, status, last_active_at, created_at) " \
+            "VALUES (?, ?, ?, ?, ?, 'active', ?, ?) " \
             "ON CONFLICT(session_key) DO NOTHING",
-            session_key, agent_id, kind, fork_id, now, now
+            session_key, agent_id, kind, fork_id, stored_type, now, now
           ).rows_affected > 0
           unless inserted
             @store.db.exec(
@@ -107,6 +118,25 @@ module Sebas
           @store.ensure_open_topic_segment(session_key)
         rescue ex : ::Exception
           Log.warn(exception: ex) { "topic segment wake skipped (session=#{session_key})" }
+        end
+
+        # 首次 touch 的会话形态（M11-WP3 #929）：外部会话取最近一次 admission
+        # 的入站事件 → ConversationTarget；没有入站事件时按五段键的渠道 / peer
+        # 形态分类器回退；非外部会话返回 nil（source 投影为 null）。
+        private def infer_conversation_type(session_key : String) : String?
+          parts = ::Sebas::Platform::Store::SessionKey.source_parts(session_key)
+          return unless parts
+          if payload = @store.latest_session_input_payload(session_key)
+            begin
+              event = ::Sebas::Platform::Bus::InboundMessage.from_json(payload)
+              return ::Sebas::Platform::Bus::ConversationTarget.from_message(event).conversation_type
+            rescue ex
+              Log.warn(exception: ex) do
+                "conversation_type inference skipped: unparsable session input payload (session=#{session_key})"
+              end
+            end
+          end
+          ::Sebas::Platform::Bus::ConversationTarget.classify(parts[:channel_type], parts[:conversation_id])
         end
 
         def get(session_key : String) : SessionRow?
