@@ -26,6 +26,10 @@ exact peer > parent peer > peer wildcard > guild+roles > guild > team > account 
 - `account: "*"` 匹配任意账号；省略 account 仅匹配该渠道默认账号（OpenClaw §3 语义细节：defaultAccount 显式配置 > 名为 default 的账号 > 排序第一个）。
 - **fail-closed**：无匹配 binding 的入站事件**丢弃**并记审计日志（Hermes：路由到未服务 profile 即丢弃）。
 - 出站：动作显式指定 `(channel, account, peer)`；未指定账号时走该渠道默认账号（OpenClaw 出站默认账号规则）。
+- **对话形态维度（M11，#923/#928）**：路由入参增加 `conversation_type`（`p2p` / `group` / `local` / `unknown`）；`peer: "*"` 通配只匹配 `p2p` / `local` / `unknown`，`group` 会话必须命中显式 `peer` Binding（`peer` = `conversation_id`），通配不截获群消息；`group` 无显式 Binding 时沿用无 Binding 路径（前台接待或丢弃 + 审计），不新增路径。
+- **群绑定独占**：同一 Agent 不能同时是「群会话显式 Binding」与「其他任一 Binding（任意渠道、账号、通配或私聊 peer）」的目标，也不能拥有两个群显式 Binding；`Config::Loader` 单一判据在装载、热更新与 `accounts` / `bindings` 写命令同路径校验，违反即 fail-loud（错误含双方下标与目标）。
+- 群形态以 `ConversationTarget.classify(channel, peer)` 的 `group` 为准；`p2p` / `local` / `unknown` 不触发独占。需要同一人格兼服私聊与群聊时，用模板实例化独立 Agent。
+- 群聊规范化与接入检查表见 [§5.11](05-multi-account.md)；实现验收口径见 [external-conversation-session-model.md](../proposals/external-conversation-session-model.md) §6。
 
 ### 3.3 会话键（含账号维度）
 
@@ -34,6 +38,8 @@ session_key = "agent:<agent_id>:<account_id>:<channel_type>:<peer>"
 ```
 
 修复 autobot 的 `#{channel}:#{chat_id}` 无账号维度跨账号撞车问题（autobot B4：`bus/events.cr:29-31` 两个同渠道账号的同一 chat_id 会撞进同一会话文件）；`agent:` 前缀与 OpenClaw 单 agent 默认 `agent:main:main` 同构。
+
+尾段 `peer` 是外部对话的稳定投递目标（`ConversationTarget.conversation_id`），不是发送者；群聊取平台群 / 频道 ID，私聊通常等于发送者 ID，TUI 为本地 peer；`thread_id` 只随来源元数据携带，不进会话键。详见 [§5.11](05-multi-account.md)。
 
 ### 3.4 配置树示例（YAML）
 

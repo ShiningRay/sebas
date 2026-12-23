@@ -6,8 +6,9 @@
 
 ### 6.1 会话管理
 
-- **会话键含账号维度**（§3.3）：`agent:<agent_id>:<account_id>:<channel_type>:<peer>`。
-- **路由粒度按对话形态**（OpenClaw §4.1 借鉴）：DM 默认 per-account-peer 隔离（多账号下必须，OpenClaw 教训 5：DM 默认共享是单用户假设，多人/多账号串台后补课）；group/room 按群隔离；cron/workflow 每次运行独立会话；webhook 按 hook 隔离。
+- **会话键含账号维度**（§3.3）：`agent:<agent_id>:<account_id>:<channel_type>:<conversation_id>`；尾段 `peer` 是外部对话的稳定投递目标（`ConversationTarget.conversation_id`），不是发送者；群聊取平台群 / 频道 ID，私聊通常等于发送者 ID，TUI 为本地 peer；`thread_id` 只随来源元数据携带，不进键（[§5.11](05-multi-account.md)）。
+- **路由粒度按对话形态**（OpenClaw §4.1 借鉴，M11 #923/#928）：DM 默认 per-account-peer 隔离（多账号下必须，OpenClaw 教训 5：DM 默认共享是单用户假设，多人/多账号串台后补课）；group/room 按群隔离且必须命中显式 peer Binding，通配 Binding 不匹配群会话（[§3.2](03-core-concepts.md)）；cron/workflow 每次运行独立会话；webhook 按 hook 隔离。
+- **历史会话口径（Q2=A）**：升级前按发送者键落库的 Lark 群消息留在原会话，不合并、不迁移、不提供自动修复，来源投影 `conversation_type: unknown`；升级后同一群以 `oc_<chat_id>` 开新会话。WeCom App 回调无会话标识时键仍为 `from`、形态 `unknown`（[§5.11](05-multi-account.md)）。
 - **SQLite 主存储 + JSONL 转录双写**：SQLite（WAL）存平台权威状态（会话消息、任务、事件账本、审批）；JSONL 按会话键分文件作**人可读转录归档**（保留 autobot A4 的运维友好性：文件即会话、0o600 权限、可 grep）。
 - **消息来源元数据**（渠道 / 账号 / 会话形态 / 作者 / 标题）：Agent 此前只看到裸正文，无从得知消息经哪个渠道、哪个账号、谁发来。
   - **两层来源**：`Bus::InboundMessage.source` 是适配器经 `ConversationTarget` 选填的补充事实 `SourceContext`（会话形态 `conversation_type`、作者 `sender_id`、线程 `thread_id`、标题 `subject`，尾置默认 nil）；完整来源 `MessageSource` = channel / account / peer 三元组 + 补充事实，落 `transcripts.source` 列（迁移 v20，JSON 文本）。写路径只用新键；读路径兼容 #924 的旧 `chat_type` / `sender`，会话形态归一到 `p2p` / `group` / `local` / `unknown`。
@@ -15,7 +16,7 @@
   - **存量回填可重入**：外部渠道会话的 user 行按五段键回填三元组，内部渠道（协作 / 分身 / 子任务 / hook）会话不回填；完成标记与回填同事务落 memo——版本已记而回填未完成时每次启动重试，失败只告警不阻断启动。
   - **正文不改写**：构造 provider 消息时由 `Agents::TranscriptMessages` 渲染首行来源标记 `[source channel=… account=… peer=… chat=… sender=… subject=… time=…]`——单行、空值不出现、私聊作者与 peer 相同不重复；值做定界符百分号编码，外部字段伪造不出标记边界。结构字段改名后标记键仍用 `chat=` / `sender=`，保持 #924 的模型语义。
   - **同一映射**：主 turn 历史与 fork 快照共用 `Agents::TranscriptMessages`（快照的 tool 行同样转 user，此前各写一份且口径不一）；`session.read` / `session.topic_read` 行首附同一标记。
-  - **读出口**：`sessions.read` 条目、`transcript.appended` 事件与归档文件带出 `source`（新键 `conversation_type` / `sender_id` / `thread_id` / `subject`；[§9](09-admin-protocol.md)）。
+  - **读出口**：`sessions.read` 条目、`transcript.appended` 事件与归档文件带出 `source`（新键 `conversation_type` / `sender_id` / `thread_id` / `subject`）；`sessions.list.entries[].source` 带 `channel_type` / `account_id` / `account_name` / `conversation_type` / `conversation_id` / `thread_id` / `title` 与 `last_message`，`sessions.read` 带来源的行另投影 `sender: {id, display_name}`（[§9.2](09-admin-protocol.md)；M11-WP3/WP4）。
 - **working-set 内存模型**（Pi §2/§6）：只驻留活跃会话（活跃 transcript + live task + inbox），其余落盘；会话内存上界锚定「模型上下文窗口 + 固定余量」而非消息条数——支撑「数年消息史」。
 - **compaction**：接近上下文上限时压缩，summary 落在下一 turn 边界；老消息永远留在存储不删，配 FTS5 事后检索（Pi §3 机制）。
 

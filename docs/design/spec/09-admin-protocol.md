@@ -57,7 +57,8 @@
 - `sessions.read` 走 SQLite 时返回 transcript id 游标（entries 每项带 `cursor`）并支持 `after_cursor` 对账：只返回 `id > after_cursor` 的行、保持 id 升序；追平后返回空数组而不是报错，非法游标（负数/非整数）`error_response`。游标能力由 M6.5-WP2（#265）落地。
 - `sessions.read` 条目在行带来源时（外部渠道入站的 user 行）另带 `source` 对象：`channel` / `account` / `peer` 必有，`conversation_type` / `sender_id` / `thread_id` / `subject` 可选；旧转录的 `chat_type` / `sender` 读兼容并归一后以新键输出，无来源的行不带该键。归档回放对带 `source` 的条目原样透传（历史归档可能仍带旧键名；口径见 [§6.1](06-session-memory.md)）。
 - `sessions.list` 的 `entries` 增量带 `source` 与 `last_message`（M11-WP3，#929）：`source` 仅外部 user 会话非空，字段 `channel_type` / `account_id` / `account_name` / `conversation_type` / `conversation_id` / `thread_id` / `title`，非外部会话（internal / hooks / subagent / fork / collaboration）为 `null`；`conversation_type` 取会话行持久化值（首次 `Lifecycle#touch` 取入站 `ConversationTarget`）→ peer 形态分类器 → `unknown`，升级前无事实的存量行投影 `unknown`、不推断不回填。`last_message` 取最近一条转录行的 ≤120 字符预览 / `sender_id` / `at`，无转录为 `null`。`title` 与 `sender.display_name` 读平台名称缓存（M11-WP4，#930：memo 键含渠道 / 账号 / 对话或用户 ID，TTL 24 小时；未命中或过期先回退 `null` 并后台刷新，同键合并，查询失败 10 分钟退避，期间回退 ID）；`account_name` 取账号配置 `display_name`，未配置回退 `account_id`。
-- `sessions.read` 的条目在行带 `source` 时另投影 `sender: {id, display_name}`（`display_name` 待 WP4 缓存，未落地前 `null`）；无来源的条目保持旧形状。归档回放同口径。
+- `sessions.read` 的条目在行带 `source` 时另投影 `sender: {id, display_name}`（M11-WP4：`display_name` 读名称缓存，未命中 / 过期 / 失败退避时回退 `null`，调用方展示回退 `sender_id`）；无来源的条目保持旧形状。归档回放同口径。
+- **零构建 Web 面板（M11-WP5，#931）**：Sessions 面在既有三分区之外提供 Agent → 账号 → 渠道 → 私聊 / 群聊 分组视图，消费上述 `source` / `last_message` / `sender`；标题缺失回退 `conversation_id`，群聊转录前缀发送者显示名（回退 `sender_id`），外部会话只读提示且 composer 禁用，`source: null` 不进入分组视图。React 面板在 sebas-web 仓单独跟进（只读核对结论见 [review/m11-wp5-sebas-web-consumption.md](../review/m11-wp5-sebas-web-consumption.md)）。
 - **已 GC 的归档会话从 `archived_path` 按数组原序全量回放、不带 cursor**，此时传 `after_cursor` 一律 `error_response`。
 
 **进程域（M8.5，#511）**：

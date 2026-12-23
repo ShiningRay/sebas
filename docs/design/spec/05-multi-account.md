@@ -46,16 +46,7 @@
 - **微信配置模型与 iLink 扫码适配器**（M10.2-WP3 #877，同提案 §3/§5.1/§5.3）：`weixin` 进 `CHANNEL_TYPES`（装载期校验 bot_type=3、bot_id 同渠道唯一、api_base_url 白名单 HTTPS、bot_token 走 credential_refs）；iLink Provider 状态映射——scaned 未确认不写凭据、scaned_but_redirect 白名单外 fail-closed 且只切本次轮询主机、binded_redirect 报错提示选择已有账号、confirmed 三字段齐全才进 Landing；二维码只编码 qrcode_img_content URL、local_token_list ≤10 不进日志；本地策略 8 分钟/1 秒/35 秒/3 次刷新；探测用 getconfig 只读握手（失败回执「已保存、连接未验证」）；真机扫码绑定留 WP9。
 - **钉钉配置模型、设备授权 Provider 与连接探测**（M10.3-WP1 #887，[dingtalk-channel-onboarding.md](../proposals/dingtalk-channel-onboarding.md) §3–§5/§9）：`dingtalk` 进 `CHANNEL_TYPES`，`DingtalkAccount` 仅 Stream（无 mode/receive）；`client_id` 是非秘密身份字段且同渠道唯一，Loader 拒绝重复账号，`client_id`/`client_secret` 均经 `credential_refs` 指向 vault；`Dingtalk::Provider` 串联 `init(source=openClaw)` → `begin(nonce)` → `poll`（2026-12-23 起 `source` 临时取官方文档已支持的 `openClaw`，回显规范化为 `OPEN_CLAW`；未登记的 `sebas` 实测 URI 不带 source、回落默认页，定制 source 需联系钉钉小二登记），WAITING/SUCCESS/FAIL/EXPIRED 映射现有 PollStatus，SUCCESS 缺任一凭据拒绝写半套，FAIL 的 `fail_reason` 脱敏后进回执 detail，creator 恒 nil，注册端点仅 `oapi.dingtalk.com` HTTPS；Landing 登记 dingtalk、creator=nil 不生成绑定并提示尚待配对；`NetworkProber` 的 dingtalk 分支走 accessToken → users/me → 一次 connections/open 握手（不建长期连接），失败回执「已保存、连接未验证」；入口接线、Stream 运行时与真机验证分别留 M10.3-WP5、WP2、WP6。
 - **钉钉 Stream 长连接运行时**（M10.3-WP2 #888，同提案 §6/§8）：`Dingtalk::StreamAdapter` 每账号一条受监督 fiber，每次 start 独立 generation（旧 fiber 的 stop/会话/健康更新不影响新实例）；每次建连 `POST https://api.dingtalk.com/v1.0/gateway/connections/open` 取新 endpoint/ticket，只接受官方 WSS 主机；`SYSTEM` ping 回 `opaque`，`disconnect` 后退避重连并重取 ticket；`CALLBACK` 先落 `dingtalk_inbox`（`event_id` UNIQUE，`msgId` 去重跨重启有效；`sessionWebhook` 只进加密 vault，raw 递归脱敏且非法输入 fail-closed，`dispatched=0`）→ 提交后按帧 `headers.messageId` ACK → 发布 Bus → 置 `dispatched=1`；启动/重连分页补投全部未投递行（同一 `event_id`），并启动/周期清理过期 webhook 与 7 天原始行（清理失败保留标记重试）。入站归一：`conversationType` 1/2 映射 `c2c:`/`group:` peer，群聊仅 `isInAtList=true`；新增 `Common::DingtalkTokenProvider`（accessToken 缓存/提前刷新/失效重取，适配器透传 token 快照）。网关装配、消费者确认钩子与真实往返留后续卡。
-- **共享 onboarding 二次验证码与账号字段**（M10.2-WP1 #875，同提案 §4）：`Provider` 新增可选
-  `verify_capable?` / `verify(code, state)`（缺省不支持——lark/wecom poll 永不回新状态），状态机新增
-  `PollStatus::VerificationRequired` 与 `Phase::VerificationRequired`：poll 回该状态暂停自动轮询，
-  管理面 `onboarding.verify(attempt_id, code)`（4–8 位数字；复用 attempt 单活与鉴权；相位闸+互斥
-  预留保证并发提交单次生效）受理后回 polling 续跑，平台判错误码停留复位并计数（attempt 内连错
-  3 次转 `failed` 且不写凭据，5s 提交限速窗口拒收不计数）；CLI setup 同路径从 stdin 读码。验证码
-  只在进程内存校验路径流转，不进日志/回执/配置。`LandingRequest.account_fields`：平台返回的非
-  秘密元数据按渠道白名单（`ACCOUNT_FIELD_KEYS`，lark/wecom 现版空集行为不变）登记后并入账号
-  结构字段，未知键/空值整单拒绝；`Landing.binded_redirect` 提供「本地 token 恰对应一个账号」的
-  幂等判定入口（零/多候选 ambiguous 不猜测身份）。
+- **共享 onboarding 二次验证码与账号字段**（M10.2-WP1 #875，同提案 §4）：`Provider` 新增可选`verify_capable?` / `verify(code, state)`（缺省不支持——lark/wecom poll 永不回新状态），状态机新增`PollStatus::VerificationRequired` 与 `Phase::VerificationRequired`：poll 回该状态暂停自动轮询，管理面 `onboarding.verify(attempt_id, code)`（4–8 位数字；复用 attempt 单活与鉴权；相位闸+互斥预留保证并发提交单次生效）受理后回 polling 续跑，平台判错误码停留复位并计数（attempt 内连错3 次转 `failed` 且不写凭据，5s 提交限速窗口拒收不计数）；CLI setup 同路径从 stdin 读码。验证码只在进程内存校验路径流转，不进日志/回执/配置。`LandingRequest.account_fields`：平台返回的非秘密元数据按渠道白名单（`ACCOUNT_FIELD_KEYS`，lark/wecom 现版空集行为不变）登记后并入账号结构字段，未知键/空值整单拒绝；`Landing.binded_redirect` 提供「本地 token 恰对应一个账号」的幂等判定入口（零/多候选 ambiguous 不猜测身份）。
 - **结果对账与幂等写恢复**（M10-WP5 #833，[unattended-recovery.md](../proposals/unattended-recovery.md) §11）：工具可选覆写 `reconcile` 返回 `applied / not_applied / unknown` 三值与脱敏证据——`applied` 记证据并派发新 Attempt 继续（外部按稳定键去重，不双发）；`not_applied` 仅在原重试条件满足（transient 可恢复）时派发重试该动作，不跳过后续；`unknown`/无能力按 Q6 进入 `waiting_user` 不自动重放。`RecoveryDecision` 扩「明确声明幂等（effectful + 稳定键）+ 可恢复错误」开放自动重试（无键 effectful 仍 fail-closed）。对账引用执行时同源展开的幂等键，Attempt 间逐字稳定。
 
 **管理面账号写命令与账号级开关**（M8.8，#846–#849；M8.8-WP5 #850 核验后回写）：账号生命周期增加两个配置级字段与一条管理面写路径——
@@ -126,19 +117,11 @@ Gmail API 作为**存档备选**保留，切换条件见本节末。
 
 **接收**（长连接型，见 §5.2）：
 
-- **IMAP IDLE 常驻**（RFC 2177）：一次 IDLE 只监听一个文件夹（默认 INBOX）；**「发出 IDLE → DONE 收尾完成」
-  全程 ≤29 分钟**，即提前 `29 分钟 − 收尾期限` 主动 `DONE`，收尾时间算在窗口内（RFC 2177 建议；
-  RFC 3501 §5.4 要求服务器 autologout ≥30 分钟）；NAT/中间设备可能掐断空闲 TCP，需应用层心跳与重连；
-  重连后重新 SELECT，UIDVALIDITY 变化须作废旧游标并重建基线。
-- **兜底轮询**（与 IDLE 并存）：独立 watchdog 每 **5 分钟**用**短连接**执行 `SELECT` + `UIDNEXT` 比对
-  （必要时 `SEARCH UID <last+1>:*`），有新增即触发一次补收。短连接不复用 IDLE 连接，单账号占用 2 条
-  （IDLE 1 + 轮询 1），在 15 连接上限内；IDLE 正常时轮询只是两条极小命令。
-- **假活判定**：一个 IDLE 窗口内（≤29 分钟）未收到任何服务器响应（含 `OK` 收尾）即判连接假活，
-  主动断开重连，不等 TCP 超时。
-- **重连退避**：指数退避 **5s → 10s → 20s → 40s → 60s 封顶**，成功 SELECT 后重置；带 ±20% 抖动，
-  避免多账号同拍重连。
-- **游标**：首连以 `UIDNEXT - 1` 为基线（历史视为已读）；同 UIDVALIDITY 重连续用游标补收断线窗口；
-  UIDVALIDITY 变化作废旧游标。
+- **IMAP IDLE 常驻**（RFC 2177）：一次 IDLE 只监听一个文件夹（默认 INBOX）；**「发出 IDLE → DONE 收尾完成」全程 ≤29 分钟**，即提前 `29 分钟 − 收尾期限` 主动 `DONE`，收尾时间算在窗口内（RFC 2177 建议；RFC 3501 §5.4 要求服务器 autologout ≥30 分钟）；NAT/中间设备可能掐断空闲 TCP，需应用层心跳与重连；重连后重新 SELECT，UIDVALIDITY 变化须作废旧游标并重建基线。
+- **兜底轮询**（与 IDLE 并存）：独立 watchdog 每 **5 分钟**用**短连接**执行 `SELECT` + `UIDNEXT` 比对（必要时 `SEARCH UID <last+1>:*`），有新增即触发一次补收。短连接不复用 IDLE 连接，单账号占用 2 条（IDLE 1 + 轮询 1），在 15 连接上限内；IDLE 正常时轮询只是两条极小命令。
+- **假活判定**：一个 IDLE 窗口内（≤29 分钟）未收到任何服务器响应（含 `OK` 收尾）即判连接假活，主动断开重连，不等 TCP 超时。
+- **重连退避**：指数退避 **5s → 10s → 20s → 40s → 60s 封顶**，成功 SELECT 后重置；带 ±20% 抖动，避免多账号同拍重连。
+- **游标**：首连以 `UIDNEXT - 1` 为基线（历史视为已读）；同 UIDVALIDITY 重连续用游标补收断线窗口；UIDVALIDITY 变化作废旧游标。
 
 **认证**：basic auth 已死——Gmail 2025-03-14 起、Exchange Online 2022-10-01 起、
 Outlook.com 2024-09-16 起 IMAP/POP/SMTP 密码登录停用（渠道笔记 c2/c3/c4）。
@@ -167,18 +150,13 @@ Outlook.com 2024-09-16 起 IMAP/POP/SMTP 密码登录停用（渠道笔记 c2/c3
 
 **已知边界**（如实列）：
 
-- Gmail IMAP IDLE 推送不可靠为社区长期报告，本项目**未实测**（渠道笔记 c1、§15.1.2）；
-  兜底轮询与假活判定即为此设——**两项已于 2026-12-10 补齐（#239）**，指数退避已补齐（2026-12-06）。
-- 轮询间隔 5 分钟只在**轮询成功**时成立：IDLE 静默失效且轮询本身失败（网络、认证、服务端异常）期间没有任何到达保证，
-  恢复后按退避重试；5 分钟不是无条件延迟上界。
-- 进程重启后游标不持久：首连以 `UIDNEXT - 1` 重建基线，**停机窗口内到达的邮件不补投**
-  （持久化游标与停机补收未实现）。
+- Gmail IMAP IDLE 推送不可靠为社区长期报告，本项目**未实测**（渠道笔记 c1、§15.1.2）；兜底轮询与假活判定即为此设——**两项已于 2026-12-10 补齐（#239）**，指数退避已补齐（2026-12-06）。
+- 轮询间隔 5 分钟只在**轮询成功**时成立：IDLE 静默失效且轮询本身失败（网络、认证、服务端异常）期间没有任何到达保证，恢复后按退避重试；5 分钟不是无条件延迟上界。
+- 进程重启后游标不持久：首连以 `UIDNEXT - 1` 重建基线，**停机窗口内到达的邮件不补投**（持久化游标与停机补收未实现）。
 - 只监听 INBOX；其他文件夹/标签需多连接或轮换。
 - 应用专用密码依赖两步验证，Google 账户安全策略可致其失效（#20 实测遇到过一次）。
-- 发送限额：500 封/日（超限封 1–24 小时）；第三方 IMAP 客户端另有约 100 封/24h 的更低口径
-  （未逐字核对，渠道笔记 c2）。
-- 配置项 `receive` 的 `gmail-api` 值**尚无实现**，loader 已改为 **fail-closed 拒载**（2026-12-10，M8.1-WP7 #240）：
-  报错提示改用 `imap-idle`，不再静默降级；实现 Gmail API 路线时须同时放开该校验。
+- 发送限额：500 封/日（超限封 1–24 小时）；第三方 IMAP 客户端另有约 100 封/24h 的更低口径（未逐字核对，渠道笔记 c2）。
+- 配置项 `receive` 的 `gmail-api` 值**尚无实现**，loader 已改为 **fail-closed 拒载**（2026-12-10，M8.1-WP7 #240）：报错提示改用 `imap-idle`，不再静默降级；实现 Gmail API 路线时须同时放开该校验。
 
 **设计口径与当前实现的差距**（截至 2026-12-06）：
 
@@ -293,11 +271,8 @@ YAML 必须自己过 `Loader.load`。
 长连接型（Socket Mode WSS，出站连接，免公网，与 §5.2 长连接优先一致）；完整设计与恢复语义契约见
 [proposals/m8-channel-expansion-slack-telegram.md](../proposals/m8-channel-expansion-slack-telegram.md) §4.1/§4.2。
 
-- **接收**：`apps.connections.open` 换取 WSS endpoint，每账号一条连接；服务端 ping 心跳，断线指数退避 5s→60s。
-  ACK 顺序固定为「先落库 → 再 ACK → 再入总线」，防 ACK 后崩溃丢消息。
-- **排重与恢复**：`slack_events(event_id, account_id, envelope_id, raw_payload, dispatched, created_at)`，
-  `event_id` 排重、`envelope_id` 对应 ACK；落库 `dispatched=false`，消费者 `record_intent` 成功后置位。
-  启动扫未确认行按 `created_at` 升序重投，运行期每 60s 扫描重投（与 §5.8 Telegram 同构，不绕过 admission 串行约束）。
+- **接收**：`apps.connections.open` 换取 WSS endpoint，每账号一条连接；服务端 ping 心跳，断线指数退避 5s→60s。ACK 顺序固定为「先落库 → 再 ACK → 再入总线」，防 ACK 后崩溃丢消息。
+- **排重与恢复**：`slack_events(event_id, account_id, envelope_id, raw_payload, dispatched, created_at)`，`event_id` 排重、`envelope_id` 对应 ACK；落库 `dispatched=false`，消费者 `record_intent` 成功后置位。启动扫未确认行按 `created_at` 升序重投，运行期每 60s 扫描重投（与 §5.8 Telegram 同构，不绕过 admission 串行约束）。
 - **凭据**：双 token——`app_token`（Socket Mode）与 `bot_token`（Web API），长期凭据无 refresh，
   失效由人工在 api.slack.com 重置；keyring 按 `(channel_type, account_id)` 命名空间存，
   `channels.slack.accounts[]` 校验缺 `bot_token` 即拒绝。
@@ -398,3 +373,28 @@ wecom / lark 账号即使通过 `Loader` 校验也不会进 `ChannelRegistry`，
   bcrypt 码哈希、错码限次与超时失效）+ PairingManager（generate_code 8 字符短码
   + 30 分钟过期 + bind_callback 注入 allowlist 写入——不经 admin service 直接
   依赖避免循环 require）；群聊不参与配对且保持默认关闭；未配对账号 fail-closed。
+
+### 5.11 外部对话目标与接入检查表（M11-WP6 #932；契约 [external-conversation-session-model.md](../proposals/external-conversation-session-model.md) §4.1/§4.2/§4.10）
+
+> 编号说明：提案与 WBS 原按 §5.10 规划；M10.2-WP8 已占用 §5.10，本节内容不变，顺延落在 §5.11。
+
+**值对象 `ConversationTarget`**（运行时值对象，不建表、不落配置）：`channel_type` / `account_id` / `conversation_type`（`p2p` / `group` / `local` / `unknown`，缺失或无法判定一律 `unknown`，不伪装成私聊）/ `conversation_id`（外部对话的稳定投递目标；入站 `peer` 即此值，会话键尾段使用它）/ `thread_id?`（首版只随元数据携带，不进会话键与回复目标）/ `sender_id?`（私聊通常等于 `conversation_id`）/ `message_id?`（渠道侧消息定位 ID）。`InboundMessage.peer` = `conversation_id`；`SourceContext` 写新键 `conversation_type` / `sender_id` / `thread_id` / `subject`（读兼容 #924 旧键 `chat_type` / `sender` 并归一）；来源投影见 [§9.2](09-admin-protocol.md)。判定来源：`p2p` / `group` 取平台事件显式字段；`local` 仅 TUI；`unknown` 为平台未给或无法判定。平台不支持线程时 `thread_id` 为 `null`；任何渠道不得用发送者替代对话目标。
+
+**各渠道规范化与检查表逐项对照**（按 2026-12-24 main `dc8b363` 代码核对；1 对话目标 / 2 发送者 / 3 线程 / 4 出站目标 / 5 标题元数据）：
+
+| 渠道 | `conversation_id` | `conversation_type` 判定 | `sender_id` | `thread_id` | 逐项结论（1–5） |
+|---|---|---|---|---|---|
+| Lark | p2p `ou_<open_id>`；group `oc_<chat_id>` | `message.chat_type`（p2p / group） | open_id | `null`（线程另案） | 1✓ 2✓ 3 null 4✓（receive_id_type 前缀推导） 5 已接入查询（未真机联调） |
+| WeCom AIBot | `chatid` 或 `userid` | `chatid` 存在 → group，否则 p2p | `userid` | `null` | 1✓ 2✓ 3 null 4✓ 5 回退 ID |
+| WeCom App | `chatid`/`chat_id`/`conversationid`/`conversation_id`，缺则 `from` | 上述形态归一；缺失 → unknown | `from`/`fromusername` | `null` | 1✓ 2✓ 3 null 4✓ 5 回退 ID；群消息形态未实测 |
+| Telegram | `chat.id` | `private`→p2p；`group`/`supergroup`/`channel`→group；其他→unknown | user id | `message_thread_id` | 1✓ 2✓ 3✓ 4✓ 5 已接入查询（未真机联调） |
+| Slack | `event.channel` | 前缀 `D`→p2p；`C`/`G`→group | `user` | `thread_ts` | 1✓ 2✓ 3✓ 4✓ 5 已接入查询（未真机联调） |
+| Email | `mail.from` | 固定 p2p | `mail.from` | `null`（另案） | 1✓ 2✓ 3 null 4✓（回信原发件人） 5 回退 ID（subject 另作来源字段） |
+| TUI | 本地 peer | 固定 local | 无 | `null` | 1✓ 2 无 3 null 4✓ 5 不适用 |
+| Weixin | `from_user_id` | 固定 p2p | 同对话目标 | `null` | 1✓ 2✓ 3 null 4✓ 5 回退 ID |
+| QQBot | 群聊 `group:<group_openid>`；私聊 `c2c:<user_openid>` | 群事件→group，其余→p2p | author openid/member_openid/id | `null` | 1✓ 2✓ 3 null 4✓ 5 回退 ID |
+| DingTalk | 群聊 `group:<conversationId>`（仅 `isInAtList=true`）；单聊 `c2c:<senderStaffId>` | 群聊→group，单聊→p2p | `senderStaffId` | `null` | 1✓ 2✓ 3 null 4✓（sessionWebhook 回复） 5 回退 ID |
+
+**新 Channel 接入检查表（§4.10 五项）**：1) **对话目标**：`conversation_id` 取平台对话标识（群 ID / 频道 ID / chat id），不得取发送者；`conversation_type` 判定来源写明（显式字段优先，分类器兜底只作辅助）。2) **发送者**：`sender_id` 独立携带；私聊可与 `conversation_id` 相同，群聊不得用发送者当对话目标。3) **线程**：`thread_id` 有则带、无则 `null`，不猜测；首版不进会话键与出站（Q4）。4) **出站目标**：回复回到来源对话，出站 `peer` 取会话键尾段 `conversation_id`；投递字段选择规则写明（Lark 按 `oc_`→`chat_id`、`ou_`→`open_id` 选 `receive_id_type`，未识别回退 `chat_id`；Telegram / Slack / WeCom 沿用既有字段；DingTalk 经入站会话的 `sessionWebhook` 回复，不重选目标）。5) **标题元数据**：账号别名取配置 `display_name`；群名 / 用户显示名按渠道查询（M11-WP4 已接入 Lark / Slack / Telegram，未真机联调；其余渠道与查询失败回退 ID），查询失败不阻塞读请求，凭据不进缓存与回执。
+
+**E16 配置树对照**：本节不新增 `SubChannel` 配置项、不新增适配器注册维度。配置树仍是 `channels.<channel_type>.accounts[]` 与 `bindings[]`（`src/platform/config/schema.cr` 无 SubChannel 字段；`CHANNELS` / 适配器注册表未增加对话形态维度）；`conversation_type` / `conversation_id` / `thread_id` / `sender_id` 全部是运行时 `ConversationTarget` 与来源元数据，不写进配置。
