@@ -10,7 +10,7 @@
 > [06-session-memory.md](../spec/06-session-memory.md) §6.3.2。
 > 本文职责：定义对话层 `/` 命令的注册表、解析入口、权限与回执口径；不重复定义
 > interrupt/redirect 语义（归 busy-interrupt-redirect）。
-> 修订记录：2026-12-08 初稿；同日补 A6 别名口径（首版不启用 + 归一化规则）与开放问题 3、7；；2026-12-22 M10.6-WP1 #1102：`/fork` 注册进 SPECS（elevated、SingleLine、全渠道），参数闭集解析单点 `GatewayFork::ForkSlash`（usage/未知 flag/非法值回执口径与本提案 A1–A6 文法一致）
+> 修订记录：2026-12-08 初稿；同日补 A6 别名口径（首版不启用 + 归一化规则）与开放问题 3、7；；2026-12-22 M10.6-WP1 #1102：`/fork` 注册进 SPECS（elevated、SingleLine、全渠道），参数闭集解析单点 `GatewayFork::ForkSlash`（usage/未知 flag/非法值回执口径与本提案 A1–A6 文法一致）；2026-12-23 即时错误回执：无参命令带参数改为用法错误、单行畸形/未知 `/` 命令一律显式回执，归档写命令拒绝也立即回执（不再静默）
 > 2026-12-10 Maintainer 裁决 accepted-design 并排期 M8.6，§9 七项裁决结论回写、§11 补工作包；
 > 2026-12-20 修订：`/fork` 由 [console-fork-command.md](console-fork-command.md)（#946，M10.6）承载为注册命令——
 > 直发豁免审批、父会话固定、异步执行；下文非目标与「明确不做」两处同步，`/join` 仍不做（裁决 Q3=C、Q6=A）。
@@ -86,13 +86,16 @@ TUI 端零解析（实现见 `src/platform/cli/gateway_control.cr`、`gateway_st
 ### A2 命令消息判定（防误触发）
 
 - 无参命令（`/stop`、`/flush`、`/new`、`/status`、`/help`、`/queue`）：整条正文 `strip`
-  后精确等于命令名，允许前后空白；多行正文一律不视为命令。
+  后精确等于命令名，允许前后空白；多行正文一律不视为命令。带参数的已知无参命令是
+  用法错误：立即回 `error: /<name> does not accept arguments（usage: ...）`，不送 LLM。
 - 带参命令（`/steer <text>`、`/approve <id>`、`/deny <id>`、`/btw <text>`）：单条消息、
   首行即命令、参数与命令同行；多行正文不视为命令（首版保守，避免引用邮件被当成 steer 注入）。
 - email 先做**引用与签名剥离**：丢弃 `>` 开头的引用行、`On ... wrote:` 之后的引用块、
   `-- ` 签名分隔之后的内容；剥离后再按上两条判定。剥离只影响命令判定，普通消息的
   正文仍原样进会话。
-- 其余以 `/` 开头但不符合命令文法的文本（路径、URL、`/etc/hosts`）照常作为聊天内容。
+- 其余以 `/` 开头但不符合命令文法的文本（名字段内含 `/` 的路径、URL，如 `/etc/hosts`）
+  照常作为聊天内容；其余单行 `/` 起首文本均为命令尝试，非法名字回 `unknown command`，
+  缺失命令名回 `error: missing command name`，均立即回执且不送 LLM。
 
 ### A3 未知命令显式回执，不送 LLM
 

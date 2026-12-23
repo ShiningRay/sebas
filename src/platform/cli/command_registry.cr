@@ -10,8 +10,9 @@
 #   避免邮件引用/粘贴多行被当成命令）。
 # - 名字文法 `^/([a-z][a-z0-9-]*)(?:[ \t]+(.*))?$`；`/etc/hosts` 这类路径因
 #   名字后紧跟 `/` 不匹配，照常作为聊天文本。
-# - 无参命令必须整条精确匹配（`/stop now` 不是命令）；带参命令参数同首行。
-# - 未注册但符合文法的名字 = 未知命令（A3 回执），不进批次、不送 LLM。
+# - 无参命令必须整条精确匹配（`/stop now` 是参数错误）；带参命令参数同首行。
+# - 未注册的名字 = 未知命令（A3 回执）；已注册但参数非法 = Invalid（显式错误），
+#   两者都不进批次、不送 LLM。
 require "../../log"
 require "../../routing/binding"
 
@@ -33,6 +34,7 @@ module Sebas
           NotACommand
           Matched
           Unknown
+          Invalid
         end
 
         # 一条命令的元数据（A6：注册表即文档，/help 与 commands.list 同源）。
@@ -75,9 +77,10 @@ module Sebas
           getter spec : Spec?
           getter args : String
           getter name : String
+          getter error : String?
 
           def initialize(@kind : Kind, @spec : Spec? = nil, @args : String = "",
-                         @name : String = "")
+                         @name : String = "", @error : String? = nil)
           end
         end
 
@@ -136,7 +139,9 @@ module Sebas
           kept.join('\n').strip
         end
 
-        # A2 判定：返回 NotACommand / Matched(spec, args) / Unknown(name)。
+        # A2 判定：返回 NotACommand / Matched(spec, args) / Unknown(name) /
+        # Invalid(error)。路径、URL 与多行正文保持普通文本；其余以 `/` 起首的
+        # 单行消息都是命令尝试，出错时立即回执，不落入 LLM。
         def self.parse(content : String) : Lookup
           text = content.strip
           return Lookup.new(Kind::NotACommand) if text.empty? || !text.starts_with?('/')
@@ -144,17 +149,32 @@ module Sebas
           return Lookup.new(Kind::NotACommand) if text.includes?('\n')
 
           match = text.match(NAME_PATTERN)
-          # `/etc/hosts`、相对路径、URL 路径等名字后跟 `/` 的文本不匹配文法。
-          return Lookup.new(Kind::NotACommand) unless match
+          # `/etc/hosts`、相对路径、URL 路径等名字后跟 `/` 的文本不匹配文法，
+          # 走单独的路径判定；其余是畸形或未知命令尝试。
+          return malformed_lookup(text) unless match
 
           name = match[1]
           args = match[2]?.to_s.strip
           spec = find(name)
           return Lookup.new(Kind::Unknown, name: name) unless spec
-          # 无参命令必须整条精确匹配：`/stop now` 是聊天文本，不是命令。
-          return Lookup.new(Kind::NotACommand) if spec.arity.none? && !args.empty?
+          # 无参命令带参数是用法错误：立即回执 usage，不当作聊天送 LLM。
+          if spec.arity.none? && !args.empty?
+            return Lookup.new(Kind::Invalid, name: name,
+              error: "error: /#{name} does not accept arguments（usage: #{spec.usage}）")
+          end
 
           Lookup.new(Kind::Matched, spec: spec, args: args)
+        end
+
+        # 不匹配名字文法的单行 `/` 文本：名字段内含 `/`（`/etc/hosts`、`//host`）
+        # 仍按路径/URL 聊天；其余视为畸形或未知命令，返回显式错误。
+        private def self.malformed_lookup(text : String) : Lookup
+          token = text.split(/[ \t]/, 2).first
+          return Lookup.new(Kind::Invalid, error: "error: missing command name（可用 /help 查看）") if token == "/"
+          # 首段内再出现 `/` 的是路径/URL（不是命令），保持聊天行为。
+          return Lookup.new(Kind::NotACommand) if token[1..].includes?('/')
+
+          Lookup.new(Kind::Unknown, name: token[1..])
         end
 
         # A6 canonical 归一化位：首版无别名，返回原名；后续加别名时在此归一化，

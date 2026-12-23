@@ -188,6 +188,71 @@ module Sebas
       gateway.store.transcripts("agent:main:test-acc:email:kate@example.com").map(&.content).should contain("/etc/hosts")
     end
 
+    it "email 剥离引用与签名后命中的命令立即执行，不再按原文漏回 LLM" do
+      dir = gateway_tmp_dir("cmd-email-signature")
+      smtp = FakeSmtpServer.new
+      smtp.serve
+      provider = ::Sebas::Providers::FakeProvider.new("fake/chat", ["never"])
+      gateway = ::Sebas::Platform::CLI::Gateway.new(cmd_dispatch_email_config, dir) { |_agent, _key| provider }
+      gateway.channels.register(::Sebas::Channels::Email::EmailChannelAdapter.new(
+        gw_smtp_account, gateway.bus, smtp_host: "127.0.0.1", smtp_port: smtp.port, smtp_tls: "none"))
+      gateway.run
+      session = "agent:main:test-acc:email:zoe@example.com"
+      body = ["/stop", "", "-- ", "Zoe"].join('\n')
+
+      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
+        "cmd-email-signature", "email", "test-acc", "zoe@example.com", body))
+      sent = wait_for(10.seconds) { smtp.mails.any?(&.[:payload].includes?("no active turn")) }
+      done = wait_for(10.seconds) { gateway.store.intent_status("cmd-email-signature") == "done" }
+      gateway.shutdown
+      smtp.close
+
+      sent.should be_true
+      done.should be_true
+      provider.calls.should eq(0)
+      gateway.store.transcripts(session).map(&.content).should contain(body)
+      expect_raises(DB::NoResultsError) { gateway.store.task("turn:cmd-email-signature") }
+    end
+
+    it "非法命令立即回错误回执，不写 transcript、不进批次、不送 LLM" do
+      dir = gateway_tmp_dir("cmd-invalid-immediate")
+      smtp = FakeSmtpServer.new
+      smtp.serve
+      provider = ::Sebas::Providers::FakeProvider.new("fake/chat", ["never"])
+      gateway = ::Sebas::Platform::CLI::Gateway.new(cmd_dispatch_email_config, dir) { |_agent, _key| provider }
+      gateway.channels.register(::Sebas::Channels::Email::EmailChannelAdapter.new(
+        gw_smtp_account, gateway.bus, smtp_host: "127.0.0.1", smtp_port: smtp.port, smtp_tls: "none"))
+      gateway.run
+      session = "agent:main:test-acc:email:zoe@example.com"
+
+      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
+        "cmd-bad-arity", "email", "test-acc", "zoe@example.com", "/stop now"))
+      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
+        "cmd-bad-name", "email", "test-acc", "zoe@example.com", "/Help"))
+      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
+        "cmd-empty-name", "email", "test-acc", "zoe@example.com", "/ stop"))
+
+      arity_sent = wait_for(10.seconds) { smtp.mails.any?(&.[:payload].includes?("error: /stop does not accept arguments（usage: /stop）")) }
+      name_sent = wait_for(10.seconds) { smtp.mails.any?(&.[:payload].includes?("unknown command: /Help（可用 /help 查看）")) }
+      empty_sent = wait_for(10.seconds) { smtp.mails.any?(&.[:payload].includes?("error: missing command name（可用 /help 查看）")) }
+      done = wait_for(10.seconds) do
+        %w[cmd-bad-arity cmd-bad-name cmd-empty-name].all? { |id| gateway.store.intent_status(id) == "done" }
+      end
+      gateway.shutdown
+      smtp.close
+
+      arity_sent.should be_true
+      name_sent.should be_true
+      empty_sent.should be_true
+      done.should be_true
+      provider.calls.should eq(0)
+      gateway.store.transcripts(session).should be_empty
+      %w[cmd-bad-arity cmd-bad-name cmd-empty-name].each do |id|
+        gateway.store.session_input?(id).should be_false
+        expect_raises(DB::NoResultsError) { gateway.store.task("turn:#{id}") }
+      end
+    end
+
     it "commands.list 匿名返回与 /help 同源的元数据" do
       dir = gateway_tmp_dir("cmd-list")
       provider = ::Sebas::Providers::FakeProvider.new("fake/chat", ["never"])

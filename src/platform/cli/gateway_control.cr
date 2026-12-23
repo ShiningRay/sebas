@@ -42,9 +42,12 @@ module Sebas
         # provider 调用前或工具启动边界生效，不取消运行中的工具、不篡改参数
         # （与 busy-interrupt-redirect 的「最小实现」偏差口径一致）。
         # 返回 true = 已按控制命令处理（调用方直接返回）。
+        # matched=true 表示注册表已判定命中（email 引用剥离后正文可能不等于原文）；
+        # 直接调用兼容路径时仍按原文整词校验。
         private def handle_stop_command(message : Bus::InboundMessage, session_key : String,
-                                        record_intent : Bool = false) : Bool
-          return false unless message.content.strip == STOP_COMMAND
+                                        record_intent : Bool = false,
+                                        matched : Bool = false) : Bool
+          return false unless matched || message.content.strip == STOP_COMMAND
           return true unless begin_control_intent(message, record_intent)
           return true if reject_control_on_archived(message, session_key, "stop")
 
@@ -62,8 +65,9 @@ module Sebas
         # collecting 桶——不提供 flush_all 的用户入口（一个发送者不该 seal
         # 他人还在聚合中的批次）。
         private def handle_flush_command(message : Bus::InboundMessage, session_key : String,
-                                         record_intent : Bool = false) : Bool
-          return false unless message.content.strip == FLUSH_COMMAND
+                                         record_intent : Bool = false,
+                                         matched : Bool = false) : Bool
+          return false unless matched || message.content.strip == FLUSH_COMMAND
           return true unless begin_control_intent(message, record_intent)
           return true if reject_control_on_archived(message, session_key, "flush")
 
@@ -89,6 +93,8 @@ module Sebas
                                                session_key : String, command : String) : Bool
           return false unless @lifecycle_store.archived?(session_key)
           Log.warn { "audit: #{command} rejected for archived session #{session_key} (event=#{message.event_id})" }
+          # 归档会话拒绝时立即回执明确原因（不写 transcript，归档不可变）。
+          reply_control_receipt(message, session_key, "#{command} rejected: session is archived")
           @store.finish_intent(message.event_id, "failed")
           true
         end

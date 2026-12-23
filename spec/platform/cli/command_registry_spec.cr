@@ -15,9 +15,11 @@ module Sebas
         end
       end
 
-      it "无参命令带参数不视为命令（/stop now 走聊天）" do
+      it "无参命令带参数是用法错误（/stop now 立即回 usage，不送聊天）" do
         lookup = ::Sebas::Platform::CLI::CommandRegistry.parse("/stop now")
-        lookup.kind.not_a_command?.should be_true
+        lookup.kind.invalid?.should be_true
+        lookup.name.should eq("stop")
+        lookup.error.to_s.should contain("usage: /stop")
       end
 
       it "多行正文一律不视为命令（带参与无参同口径）" do
@@ -55,9 +57,16 @@ module Sebas
         lookup.name.should eq("bogus")
       end
 
-      it "大写与空名不进入命令文法" do
-        ["/Help", "/ stop", "/", "/-x"].each do |text|
-          ::Sebas::Platform::CLI::CommandRegistry.parse(text).kind.not_a_command?.should be_true
+      it "大写、非法名字与空名都是显式错误，不送聊天" do
+        ["/Help", "/-x", "/stop!"].each do |text|
+          lookup = ::Sebas::Platform::CLI::CommandRegistry.parse(text)
+          lookup.kind.unknown?.should be_true
+          lookup.name.should eq(text[1..])
+        end
+        ["/ stop", "/"].each do |text|
+          lookup = ::Sebas::Platform::CLI::CommandRegistry.parse(text)
+          lookup.kind.invalid?.should be_true
+          lookup.error.to_s.should contain("missing command name")
         end
       end
 

@@ -101,9 +101,12 @@
 - **统一入口与会话命令（M8.6-WP1，#653 已实施）**：命令识别收敛到
   `src/platform/cli/command_registry.cr`，在 `schedule_input` 的 TUI 分支**之前**判定
   （TUI 用提交记录冻结的 `session_key`）；命中命令的 TUI 提交直接落 `handled`，不进批次。
-  无参命令整条 `strip` 精确匹配，带参命令只支持单行；含换行或不符 `^/([a-z][a-z0-9-]*)`
-  文法的文本按聊天处理（`/etc/hosts` 不触发）。未注册命令回
-  `unknown command: /xxx（可用 /help 查看）`，不进批次、不送 LLM、不写 transcript。
+  无参命令整条 `strip` 精确匹配，带参命令只支持单行。多行正文与名字段内含 `/` 的
+  路径/URL 文本（`/etc/hosts`、`//host/x`）照常按聊天处理；其余单行 `/` 起首文本
+  都是命令尝试，**一出错就立即回执，不进批次、不送 LLM、不写 transcript**：
+  未注册名字回 `unknown command: /xxx（可用 /help 查看）`；无参命令带参数回
+  `error: /stop does not accept arguments（usage: /stop）` 等用法错误；缺失命令名回
+  `error: missing command name（可用 /help 查看）`；handler 异常或漏接回 `error: /xxx failed...`。
   `/help` 与 IPC 读命令 `commands.list` 由同一注册表渲染（首版无别名）；
   `/steer` 回 `steer accepted` / `steer queued` / `steer rejected: <reason>`，空参回
   `usage: /steer <text>`。handler 落点 `src/platform/cli/gateway_commands.cr`。
@@ -125,7 +128,8 @@
   TUI 活跃 turn 中间的 `/stop`（轮边界生效、turn 落 `stopped`）、email 真实引用块中的
   `/stop` 不触发、未授权 `/approve` 拒绝与白名单命中后生效的对照、未知命令回执
   （不写 transcript / 不进批次 / 不送 LLM）与 TUI 提交记录缺失或损坏时的 fail-closed。
-- 归档会话上写类命令（`/stop` `/flush` `/steer`）一律拒绝（fail-closed + 审计）；
+- 归档会话上写类命令（`/stop` `/flush` `/steer` `/new` `/approve` `/deny`）一律拒绝
+  （fail-closed + 审计），并立即回 `<command> rejected: session is archived`（不写 transcript）；
   只读命令（`/help` `/status`）放行且不写 transcript，与
   [proposals/fork-join-lifecycle.md](../proposals/fork-join-lifecycle.md) §9 的
   「归档可查不可写」一致。
