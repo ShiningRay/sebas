@@ -11,6 +11,30 @@ require "../../src/sebas"
 # 本文件刻意在**一个用例里同时起 IPC 与 HTTP**：验收要求「同一份 spec 断言两种
 # 传输」，若分文件写，形状漂移只会在生产上暴露。两侧共用一个
 # `Service::Commands` 实例（gateway 装配同款），比较的是同一语义的两种编码。
+# 真实 IPC TCP socket 请求辅助：hello（可选 token）后发送一条平铺参数业务帧并读响应（#1136）。
+def ipc_socket_request(port : Int32, token : String?, type : String,
+                       params : Hash(String, JSON::Any) = {} of String => JSON::Any) : JSON::Any
+  socket = TCPSocket.new("127.0.0.1", port)
+  socket.sync = true
+  socket.read_timeout = 5.seconds
+  begin
+    hello = {"type" => JSON::Any.new("hello"), "protocol" => JSON::Any.new(::Sebas::Admin::IPC::PROTOCOL),
+             "version" => JSON::Any.new(::Sebas::Admin::IPC::VERSION.to_i64),
+             "caps" => JSON::Any.new([] of JSON::Any)}
+    hello["token"] = JSON::Any.new(token) if token
+    socket.puts(JSON::Any.new(hello).to_json)
+    socket.gets || raise "no handshake ack"
+    frame = params.dup
+    frame["type"] = JSON::Any.new(type)
+    frame["id"] = JSON::Any.new("req-#{type}")
+    socket.puts(JSON::Any.new(frame).to_json)
+    line = socket.gets || raise "no response line for #{type}"
+    JSON.parse(line)
+  ensure
+    socket.close
+  end
+end
+
 def with_dual_transports(&block : ::Sebas::Admin::IPC::Server, ::Sebas::Admin::HTTP::Server, ::Sebas::Platform::Store::Store, Path -> Nil) : Nil
   dir = Path[Dir.tempdir, "sebas-service-spec", Random::Secure.hex(4)]
   Dir.mkdir_p(dir)
@@ -147,21 +171,28 @@ module Sebas
         anon_http.status_code.should eq(401)
         ::Sebas::Admin::Service::Commands.auth_required?("accounts.list").should be_true
 
-        # 带 token：未装配实现时两侧都回 501（不是空态）；IPC 走 socket 边界
-        # 不查 ANONYMOUS_READ（与本仓 IPC 既有口径一致）
+        # 无 token 的 IPC socket：认证闸在 socket 层拒绝（#1136 起读命令不再绕过 socket 认证）
+        anon_ipc = ipc_socket_request(ipc.port, nil, "accounts.list")
+        anon_ipc["ok"].as_bool.should be_false
+        anon_ipc["error"].as_s.should contain("requires an authenticated hello handshake")
+
+        # 带 token 的 IPC socket：未装配实现时两侧都回 501 且文案一致（走真实 socket，
+        # 不直调 ipc.commands.call——#1136 前直调绕过 socket 分发导致 IPC 缺口漏检）
         auth_http = http_json(http, "GET", "/api/v1/accounts.list", nil, "tok-svc")
         auth_http.status_code.should eq(501)
-        ipc_result = ipc.commands.call("accounts.list", {} of String => JSON::Any)
-        raise "nil ipc result" if ipc_result.nil?
-        ipc_result.status.should eq(501)
-        ipc_result.error.should eq(JSON.parse(auth_http.body)["error"].as_s)
+        ipc_reply = ipc_socket_request(ipc.port, "tok-svc", "accounts.list")
+        ipc_reply["ok"].as_bool.should be_false
+        ipc_reply["status"].as_i.should eq(501)
+        ipc_reply["error"].as_s.should eq(JSON.parse(auth_http.body)["error"].as_s)
 
         # status 已注册但未装配（M8.8-WP2 #847），同样 501 且双传输同文案
         status_http = http_json(http, "GET", "/api/v1/accounts.status", %({"channel":"email","account_id":"a"}), "tok-svc")
         status_http.status_code.should eq(501)
-        ipc_status = ipc.commands.call("accounts.status", ::JSON.parse(%({"channel":"email","account_id":"a"})).as_h)
-        raise "nil ipc status result" if ipc_status.nil?
-        ipc_status.error.should eq(JSON.parse(status_http.body)["error"].as_s)
+        ipc_status = ipc_socket_request(ipc.port, "tok-svc", "accounts.status",
+          ::JSON.parse(%({"channel":"email","account_id":"a"})).as_h)
+        ipc_status["ok"].as_bool.should be_false
+        ipc_status["status"].as_i.should eq(501)
+        ipc_status["error"].as_s.should eq(JSON.parse(status_http.body)["error"].as_s)
 
         # 写命令无 token：HTTP 401（CWE-306 闸）；认证口径单源在 AUTH_REQUIRED
         unauth = http_json(http, "POST", "/api/v1/accounts.create", %({"channel":"email","account_id":"x"}))

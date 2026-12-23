@@ -200,12 +200,18 @@
 本版把六域（agents / sessions / approvals / tui / fork-join / llm.metrics）的校验、缺省值、
 错误文案与载荷形状收敛到 `src/admin/service/`（`Result` + `Sessions` + `Commands`），两个传输只做编解码：
 
-- IPC：`src/admin/ipc/server.cr` 的 `service_response` 把帧送进 `Commands#call`，按 `Result` 回帧；
-  认证闸仍在传输层（IPC 侧写命令要求 hello token，读命令匿名，沿用 socket 边界），顺序与 M8 一致。
+- IPC：`src/admin/ipc/server.cr` 的 `dispatch` 入口先按 `Commands.known?` 分流到 `registry_response`：
+  所有 `REGISTRY` 命令经 `service_response` 调 `Commands#call`，认证由 `Commands.auth_required?` 单源决定
+  （仅 `anonymous?` 的 `sessions.list` 匿名，其余须 `hello` token）。未认证回 `ok:false` 与认证提示；
+  业务非 2xx 错误帧在保留 `ok/error` 的同时附 `status` 字段与 handler 结构化 payload。
+  范围外的 IPC 专有帧（`templates.*`、生命周期、调度/承诺/视图、`commands.list` 斜杠表、
+  `events.subscribe` 等）仍走各自专用分支与既有认证规则。
+  （#1136：修复前 IPC 遗留 `case` 曾漏接 33 条 registry 命令且读分支绕过认证闸，现已单源化并补
+  真实 socket 回归测试；新 handler 编译进二进制后生效，非运行时热加载。）
 - HTTP：`Admin::HTTP::Server` 持有**同一个** `Commands` 实例（gateway 装配时注入），
-  匿名白名单（`Commands::ANONYMOUS_READ`，仅 `sessions.list`）在 token 闸之前分流，其余读写命令一律在闸后；
+  匿名判定（registry 各 handler 的 `anonymous?`，仅 `sessions.list`）在 token 闸之前分流，其余读写命令一律在闸后；
   `Commands.auth_required?` 是唯一认证口径（2026-12-16 收紧裁决，随 #853 落地）。
-- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 注册表 2026-12-20 口径共 63 条）：`agents.list/create/update`、
+- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 由 registry 派生，67 条表征基线）：`agents.list/create/update`、
   `sessions.list/read`、`approvals.pending/approve/deny`、`tui.input`、`tui.submissions.get`、
   `sessions.ensure`、`fork`、`join`、`llm.metrics.snapshot`、`workflows.list`、
   `workflows.get`、`workflows.create/update/delete/enable`、`workflows.run`、`runs.cancel`、`runs.replay`、`tools.list`、

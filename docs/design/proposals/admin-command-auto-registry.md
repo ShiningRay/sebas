@@ -8,6 +8,10 @@
 > 本文职责：定义 Admin 内置服务命令的编译期发现、类型化 handler、域 adapter、统一执行与 HTTP 路由。
 > 对话层斜杠命令、特殊 HTTP / IPC 路由和运行时第三方插件注册不在本文。
 > 修订记录：2026-12-21 按 Maintainer「只新增文件自动加载 route」要求定稿并排入 M10.1。
+> 修订记录（2026-12-23，#1136）：M10 期级独立 Verifier 复核实测发现 WP2–WP5 当时只把门面与 HTTP 接到 registry，
+> `src/admin/ipc/server.cr` 的 socket `dispatch` 仍是旧手工白名单（漏接 33 条 REGISTRY 命令、新 handler 文件在 IPC
+> 不可达，且读分支绕过 `auth_required?`）。本修复按本契约补齐 IPC socket 入口 registry 单源分派与 `auth_required?`
+> 认证闸、补真实 socket 帧回归并修正直调假覆盖测试，使 AC 第 2/3/4/11 条在 IPC 链路上实证成立。
 
 ## Problem and current behavior
 
