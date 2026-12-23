@@ -1,6 +1,7 @@
 require "json"
 require "./result"
 require "../../platform/store/store"
+require "../../platform/bus/conversation_target"
 require "../ipc/session_query"
 
 # 会话域命令服务（M9.1-WP1 #677，契约 web-agent-console.md §3.1/§4.2）。
@@ -47,9 +48,10 @@ module Sebas
             agent_ids: agent_filter.try(&.includes),
             excluded_agent_ids: agent_filter.try(&.excludes),
           )
+          latest = store.latest_transcripts
           Result.ok({
             "sessions" => JSON::Any.new(rows.map { |row| JSON::Any.new(row.session_key) }),
-            "entries"  => JSON::Any.new(rows.map { |row| JSON::Any.new(entry_json(row)) }),
+            "entries"  => JSON::Any.new(rows.map { |row| JSON::Any.new(entry_json(row, latest[row.session_key]?)) }),
           })
         end
 
@@ -84,7 +86,9 @@ module Sebas
           visible = limit > 0 ? rows.first(limit) : rows
           entries = visible.map do |entry|
             row = {cursor: entry.id, created_at: entry.created_at, role: entry.role, content: entry.content}
-            row = row.merge({source: JSON.parse(entry.source.to_json)}) if entry.source
+            if source = entry.source
+              row = row.merge({source: JSON.parse(source.to_json), sender: sender_json(source)})
+            end
             JSON::Any.new(row.to_json)
           end
           payload = {"entries" => JSON::Any.new(entries), "has_more" => JSON::Any.new(has_more)}
@@ -123,7 +127,8 @@ module Sebas
           parsed ? parsed.to_i : 0
         end
 
-        private def self.entry_json(row : ::Sebas::Platform::Store::SessionQueryRow) : Hash(String, JSON::Any)
+        private def self.entry_json(row : ::Sebas::Platform::Store::SessionQueryRow,
+                                    latest : ::Sebas::Platform::Store::TranscriptRow?) : Hash(String, JSON::Any)
           archived = row.archived_path
           fork_id = row.fork_id
           {
@@ -135,7 +140,58 @@ module Sebas
             "archived_path"  => archived ? JSON::Any.new(archived) : JSON::Any.new(nil),
             # fork_child 会话带 fork_id；其余 kind 与「只有转录的隐式行」显式 null
             # （契约 §4.3：区分「没有」与「未暴露」）。
-            "fork_id" => fork_id ? JSON::Any.new(fork_id) : JSON::Any.new(nil),
+            "fork_id"      => fork_id ? JSON::Any.new(fork_id) : JSON::Any.new(nil),
+            "source"       => source_json(row, latest),
+            "last_message" => last_message_json(latest),
+          }
+        end
+
+        # sessions.list 的 source 投影（M11-WP3 #929，契约 external-conversation-session-model.md
+        # §4.5）：非外部会话为 null；外部会话从五段键取三元组，conversation_type
+        # 顺序为「会话行持久化值 → peer 形态分类器 → unknown」；title 待 WP4 名称
+        # 缓存，account_name 暂无账号 display_name 配置时回退 account_id。
+        private def self.source_json(row : ::Sebas::Platform::Store::SessionQueryRow,
+                                     latest : ::Sebas::Platform::Store::TranscriptRow?) : JSON::Any
+          parts = ::Sebas::Platform::Store::SessionKey.source_parts(row.session_key)
+          return JSON::Any.new(nil) unless parts && row.kind == "user"
+          conversation_type = row.conversation_type
+          conversation_type = if conversation_type.nil? || conversation_type.empty?
+                                ::Sebas::Platform::Bus::ConversationTarget.classify(
+                                  parts[:channel_type], parts[:conversation_id])
+                              else
+                                ::Sebas::Platform::Bus::ConversationTarget.normalize_conversation_type(
+                                  conversation_type)
+                              end
+          thread_id = latest.try(&.source).try(&.thread_id)
+          JSON::Any.new({
+            "channel_type"      => JSON::Any.new(parts[:channel_type]),
+            "account_id"        => JSON::Any.new(parts[:account_id]),
+            "account_name"      => JSON::Any.new(parts[:account_id]),
+            "conversation_type" => JSON::Any.new(conversation_type),
+            "conversation_id"   => JSON::Any.new(parts[:conversation_id]),
+            "thread_id"         => thread_id ? JSON::Any.new(thread_id) : JSON::Any.new(nil),
+            "title"             => JSON::Any.new(nil),
+          })
+        end
+
+        # last_message 投影：最近一条转录行的截断预览（≤120 字符）、发送者与时刻；
+        # 无转录行为 null。
+        private def self.last_message_json(latest : ::Sebas::Platform::Store::TranscriptRow?) : JSON::Any
+          return JSON::Any.new(nil) unless latest
+          preview = latest.content.size > 120 ? latest.content[0, 120] : latest.content
+          sender_id = latest.source.try(&.sender_id)
+          JSON::Any.new({
+            "preview"   => JSON::Any.new(preview),
+            "sender_id" => sender_id ? JSON::Any.new(sender_id) : JSON::Any.new(nil),
+            "at"        => JSON::Any.new(latest.created_at),
+          })
+        end
+
+        # sessions.read 行带来源时的 sender 投影；display_name 待 WP4 名称缓存，当前 null。
+        private def self.sender_json(source : ::Sebas::Platform::Bus::MessageSource) : Hash(String, JSON::Any)
+          {
+            "id"           => JSON::Any.new(source.sender_id),
+            "display_name" => JSON::Any.new(nil),
           }
         end
 

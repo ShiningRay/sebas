@@ -19,7 +19,7 @@ module Sebas
       # 由 sessions.list 的 entries 暴露，供运行/分叉视图对齐 fork 谱系。
       record SessionQueryRow, session_key : String, agent_id : String, kind : String,
         status : String, last_active_at : String, archived_path : String?,
-        fork_id : String? = nil
+        fork_id : String? = nil, conversation_type : String? = nil
 
       # 回填结果（#429 sessions.list 迁移）：插入行数与无法解析会话键的条数。
       record SessionBackfill, inserted : Int64, unparsable : Int64
@@ -30,6 +30,9 @@ module Sebas
       module SessionKey
         # 无法解析出 agent_id 的历史键统一占位（#429 契约：宁留占位不丢键）
         UNKNOWN_AGENT_ID = "unknown"
+        # 非外部会话的账号段 / 渠道段（M11-WP3 #929）：管理面 source 投影为 null。
+        INTERNAL_ACCOUNTS = {"internal", "hooks"}
+        INTERNAL_CHANNELS = {"subagent", "fork", "collaboration"}
 
         def self.agent_id(key : String) : String?
           parts = split(key)
@@ -51,6 +54,18 @@ module Sebas
           end
         end
 
+        # 来源三元组（外部会话才返回）：channel_type / account_id / conversation_id。
+        # 与 MessageSource.from_session_key 同口径：非五段键、内部账号（internal /
+        # hooks）、内部渠道（subagent / fork / collaboration）或空段返回 nil。
+        # 管理面 sessions.list 的 source 投影与它共用这一处解析。
+        def self.source_parts(key : String) : NamedTuple(channel_type: String, account_id: String, conversation_id: String)?
+          parts = split(key)
+          return unless parts
+          return if INTERNAL_ACCOUNTS.includes?(parts[2]) || INTERNAL_CHANNELS.includes?(parts[3])
+          return if parts[2].empty? || parts[3].empty? || parts[4].empty?
+          {channel_type: parts[3], account_id: parts[2], conversation_id: parts[4]}
+        end
+
         # 严格五段：多一段或少一段都算不可解析（peer 可能含 `/`，但不允许 `:`）
         private def self.split(key : String) : Array(String)?
           parts = key.split(":", 5)
@@ -62,7 +77,7 @@ module Sebas
 
       # Store include 本 module 获得会话列表查询（include 行在 store.cr class Store 内）。
       module SessionQueryStoreMethods
-        SESSION_QUERY_COLUMNS = "session_key, agent_id, kind, status, last_active_at, archived_path, fork_id"
+        SESSION_QUERY_COLUMNS = "session_key, agent_id, kind, status, last_active_at, archived_path, fork_id, conversation_type"
 
         # statuses / kinds / agent_ids 为 nil 表示不限；excluded_* 为排除集（`!value` 语义）。
         # 返回按 last_active_at 倒序的合并结果（sessions 表行优先于隐式补入行）。
@@ -169,7 +184,10 @@ module Sebas
               kind = SessionKey.kind_for(key)
               next unless implicit_included?(kinds, excluded_kinds, kind)
               next unless implicit_included?(agent_ids, excluded_agent_ids, agent_id)
-              rows << SessionQueryRow.new(key, agent_id, kind, "active", last_active_at, nil)
+              # 只有转录、没有 sessions 行的历史会话：无对话目标事实，投影 unknown
+              # （Q2=A：不推断、不回填）。
+              rows << SessionQueryRow.new(key, agent_id, kind, "active", last_active_at, nil,
+                nil, "unknown")
             end
           end
           rows
@@ -203,8 +221,26 @@ module Sebas
           SessionQueryRow.new(
             result_set.read(String), result_set.read(String), result_set.read(String),
             result_set.read(String), result_set.read(String), result_set.read(String?),
-            result_set.read(String?)
+            result_set.read(String?), result_set.read(String?)
           )
+        end
+
+        # 每个会话最近一条转录行（sessions.list 的 last_message 投影用；一次查询
+        # 取回全部会话，避免逐行 N+1）。无转录的会话不在结果中。
+        def latest_transcripts : Hash(String, TranscriptRow)
+          rows = {} of String => TranscriptRow
+          @db.query(
+            "SELECT t.id, t.session_key, t.role, t.content, t.created_at, t.source " \
+            "FROM transcripts t JOIN (" \
+            "  SELECT session_key, MAX(id) AS id FROM transcripts GROUP BY session_key" \
+            ") latest ON t.id = latest.id"
+          ) do |result_set|
+            result_set.each do
+              transcript = read_transcript(result_set)
+              rows[transcript.session_key] = transcript
+            end
+          end
+          rows
         end
       end
     end

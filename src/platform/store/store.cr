@@ -726,6 +726,14 @@ module Sebas
         "CREATE INDEX IF NOT EXISTS idx_weixin_outbox_pending ON weixin_outbox(status, created_at)",
       ]
 
+      # v22（M11-WP3 #929）：sessions 追加会话级对话形态 conversation_type。
+      # 存量行默认 'unknown'——升级前没有对话目标事实，不推断（Q2=A）；新行的
+      # touch 显式写入入站 ConversationTarget 的值（显式 NULL 留给投影按 peer
+      # 形态分类器回退）。列上的 DEFAULT 只服务存量行与未显式列值的旧 INSERT。
+      SESSIONS_CONVERSATION_TYPE_SCHEMA_V22 = [
+        "ALTER TABLE sessions ADD COLUMN conversation_type TEXT DEFAULT 'unknown'",
+      ]
+
       MIGRATIONS = [
         Migration.new(1, SCHEMA + [
           "ALTER TABLE expectations ADD COLUMN members_final INTEGER NOT NULL DEFAULT 0",
@@ -885,6 +893,7 @@ module Sebas
         # 标记，失败留待下次启动重试）与读写在 transcript_source_store.cr。
         Migration.new(20, TRANSCRIPT_SOURCE_SCHEMA_V20),
         Migration.new(21, WEIXIN_RUNTIME_SCHEMA_V21),
+        Migration.new(22, SESSIONS_CONVERSATION_TYPE_SCHEMA_V22),
       ]
 
       class Store

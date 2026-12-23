@@ -102,7 +102,10 @@ module Sebas
           )
           receipt = scheduling.admit(envelope)
           begin
-            @lifecycle_store.touch(session_key, agent_name, "user") if receipt.status == "accepted"
+            if receipt.status == "accepted"
+              conversation_type = Bus::ConversationTarget.from_message(event).conversation_type
+              @lifecycle_store.touch(session_key, agent_name, "user", nil, conversation_type)
+            end
           rescue ex
             # touch 失败不改 admission 结果（事件已受理可派发；仅元数据缺失）
             Log.warn(exception: ex) { "reception lifecycle touch failed (event=#{event.event_id})" }
@@ -163,7 +166,7 @@ module Sebas
           )
           receipt = scheduling.admit(env)
           begin
-            @lifecycle_store.touch(session_key, agent_name, "user") if receipt.status == "accepted"
+            @lifecycle_store.touch(session_key, agent_name, "user", nil, conversation_type) if receipt.status == "accepted"
           rescue ex
             # touch 失败不改 admission 结果（同上）
             Log.warn(exception: ex) { "lifecycle touch failed (event=#{event.event_id})" }

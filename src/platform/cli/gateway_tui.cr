@@ -106,7 +106,7 @@ module Sebas
             raise ::Sebas::Platform::Store::StoreError.new("sessions.ensure requires a tui session")
           end
           raise ::Sebas::Platform::Store::StoreError.new("session is archived") if @lifecycle_store.archived?(session_key)
-          @lifecycle_store.touch(session_key, agent, "user")
+          @lifecycle_store.touch(session_key, agent, "user", nil, "local")
           ::JSON::Any.new({
             "session_key" => ::JSON::Any.new(session_key),
             "status"      => ::JSON::Any.new("active"),
@@ -154,7 +154,7 @@ module Sebas
           transition_and_publish(submission, status, status == "admitted" ? nil : receipt.status)
           return unless status == "admitted"
           begin
-            @lifecycle_store.touch(session_key, agent_name, "user")
+            @lifecycle_store.touch(session_key, agent_name, "user", nil, "local")
           rescue ex
             Log.warn(exception: ex) { "lifecycle touch failed (event=#{event.event_id})" }
           end

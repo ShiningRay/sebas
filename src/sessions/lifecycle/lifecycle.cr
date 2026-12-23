@@ -2,6 +2,7 @@
 
 require "json"
 require "../../plugins/hook_bus"
+require "../../platform/bus/conversation_target"
 require "../compaction/compactor"
 require "file_utils"
 
@@ -67,17 +68,22 @@ module Sebas
         property on_archive : Proc(String, Hash(String, JSON::Any), Nil)? = nil
 
         def touch(session_key : String, agent_id : String, kind : String = "user",
-                  fork_id : String? = nil) : Nil
+                  fork_id : String? = nil, conversation_type : String? = nil) : Nil
           # 纳秒精度：默认 to_rfc3339 无小数秒，同秒相等会使 < 阈值判定失效
           now = ::Time.utc.to_rfc3339(fraction_digits: 9)
+          # 会话级对话形态（M11-WP3 #929）：只在首次 touch（INSERT）落值；更新
+          # 路径不改写它——升级前已有的会话保持 unknown，不推断、不回填。
+          stored_type = conversation_type.try do |value|
+            ::Sebas::Platform::Bus::ConversationTarget.normalize_conversation_type(value)
+          end
           # 两段式 upsert（M3-WP5 review）：先 DO NOTHING 原子插入，以影响
           # 行数判定真实插入——并发首次 touch 只有其一发送 session.start，
           # 不再依赖写前读取快照（get-exec 间协程切换会双发）
           inserted = @store.db.exec(
-            "INSERT INTO sessions (session_key, agent_id, kind, fork_id, status, last_active_at, created_at) " \
-            "VALUES (?, ?, ?, ?, 'active', ?, ?) " \
+            "INSERT INTO sessions (session_key, agent_id, kind, fork_id, conversation_type, status, last_active_at, created_at) " \
+            "VALUES (?, ?, ?, ?, ?, 'active', ?, ?) " \
             "ON CONFLICT(session_key) DO NOTHING",
-            session_key, agent_id, kind, fork_id, now, now
+            session_key, agent_id, kind, fork_id, stored_type, now, now
           ).rows_affected > 0
           unless inserted
             @store.db.exec(

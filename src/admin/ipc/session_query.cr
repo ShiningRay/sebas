@@ -120,9 +120,11 @@ module Sebas
                 raise ArchiveUnavailable.new(missing_message(archived_path))
               end
               # 与 SQLite 路径同 schema：三项固定字段的 JSON 文本；来源（迁移 v20
-              # 后归档的会话才有）原样透传
+              # 后归档的会话才有）原样透传，并在带来源时投影 sender（M11-WP3 #929）。
               entry = {created_at: created_at, role: role, content: body}
-              entry = entry.merge({source: object["source"]}) if object["source"]?
+              if source = object["source"]?
+                entry = entry.merge({source: source, sender: sender_projection(source)})
+              end
               entries << ::JSON::Any.new(entry.to_json)
             end
           rescue ex : ArchiveUnavailable
@@ -136,6 +138,16 @@ module Sebas
 
         def self.missing_message(archived_path : String) : String
           "archive file missing or corrupted: #{archived_path}"
+        end
+
+        # 归档条目的 sender 投影：兼容 #924 旧键名 sender；display_name 待 WP4
+        # 名称缓存，当前 null。无 sender 事实时 id 显式 null。
+        private def self.sender_projection(source : ::JSON::Any) : ::JSON::Any
+          sender_id = source["sender_id"]?.try(&.as_s?) || source["sender"]?.try(&.as_s?)
+          ::JSON::Any.new({
+            "id"           => ::JSON::Any.new(sender_id),
+            "display_name" => ::JSON::Any.new(nil),
+          })
         end
 
         # 两层校验（与 resolve_archive_dir 同口径）：词法 expand 拦 `..`/绝对
