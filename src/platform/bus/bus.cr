@@ -2,6 +2,7 @@
 # 无全局单 Loop；autobot B4 教训——事件从 day one 带账号维度）
 require "json"
 require "./message_source"
+require "./conversation_target"
 
 module Sebas
   module Platform
@@ -26,6 +27,14 @@ module Sebas
         ts : String? = nil,
         source : SourceContext? = nil do
         include ::JSON::Serializable
+
+        def conversation_target : ConversationTarget
+          ConversationTarget.from_message(self)
+        end
+
+        def target : ConversationTarget
+          conversation_target
+        end
       end
 
       # 账号生命周期事件（连接断开/恢复、token 失效等，§7.1 触发源之一；M1 起填充）

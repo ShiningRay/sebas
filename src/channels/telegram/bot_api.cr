@@ -1,7 +1,7 @@
 require "http"
 require "json"
 require "digest/sha256"
-require "../../platform/bus/message_source"
+require "../../platform/bus/conversation_target"
 
 # Telegram Bot API HTTP 客户端（M3-WP8）：getUpdates long-poll + sendMessage。
 # api_base_url 账号级可配（自建反代；缺省官方 api.telegram.org，m8 提案 §4.1）。
@@ -25,7 +25,8 @@ module Sebas
         message_id : String?,
         text : String?,
         sender : String? = nil,
-        chat_type : String? = nil do
+        chat_type : String? = nil,
+        thread_id : String? = nil do
         # 入站 event_id 确定性派生（m8 提案 §4.2，唯一形式）：
         # `tg:<account_id>:<sha256(update_id || ":" || content_fingerprint)>`——
         # update_id 与内容指纹同时纳入：空闲重置后 Telegram 可能复用相同
@@ -37,14 +38,26 @@ module Sebas
         end
 
         # 来源上下文（来源元数据）：作者与聊天类型。Telegram 的 private /
-        # supergroup 归到 p2p / group，与其余渠道同一套取值；channel 取原值。
+        # supergroup 归到 p2p / group；channel 等未映射的原始值归 unknown。
         def source_context : ::Sebas::Platform::Bus::SourceContext
-          chat_type = case self.chat_type
-                      when "private"    then "p2p"
-                      when "supergroup" then "group"
-                      else                   self.chat_type
-                      end
-          ::Sebas::Platform::Bus::SourceContext.new(chat_type: chat_type, sender: sender)
+          ::Sebas::Platform::Bus::SourceContext.new(
+            conversation_type: normalized_chat_type, sender_id: sender, thread_id: thread_id)
+        end
+
+        def normalized_chat_type : String
+          ::Sebas::Platform::Bus::ConversationTarget.normalize_conversation_type(chat_type)
+        end
+
+        def target(account_id : String) : ::Sebas::Platform::Bus::ConversationTarget
+          ::Sebas::Platform::Bus::ConversationTarget.new(
+            channel_type: "telegram",
+            account_id: account_id,
+            conversation_type: normalized_chat_type,
+            conversation_id: chat_id || "",
+            thread_id: thread_id,
+            sender_id: sender,
+            message_id: message_id,
+          )
         end
       end
 
@@ -178,8 +191,9 @@ module Sebas
           text = message.try { |node| node["text"]?.try(&.as_s?) || node["caption"]?.try(&.as_s?) }
           sender = message.try { |node| node.dig?("from", "id").try(&.to_s) }
           chat_type = message.try { |node| node.dig?("chat", "type").try(&.as_s?) }
+          thread_id = message.try { |node| node["message_thread_id"]?.try(&.to_s) }
           fingerprint = Digest::SHA256.hexdigest(message ? message.to_json : raw)
-          Update.new(update_id, raw, fingerprint, chat_id, message_id, text, sender, chat_type)
+          Update.new(update_id, raw, fingerprint, chat_id, message_id, text, sender, chat_type, thread_id)
         end
       end
     end

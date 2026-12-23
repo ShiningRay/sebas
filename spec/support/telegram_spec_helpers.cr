@@ -26,10 +26,11 @@ end
 # chat_type / from 给出时写进 message（来源上下文用例）；不给 = update 未带该字段。
 def make_update(update_id : Int64, chat_id : String, text : String,
                 message_id : Int32 = 1, chat_type : String? = nil,
-                from : String? = nil) : ::JSON::Any
+                from : String? = nil, thread_id : Int64? = nil) : ::JSON::Any
   chat = chat_type ? {id: chat_id.to_i64, type: chat_type} : {id: chat_id.to_i64}
   message = {message_id: message_id, chat: chat, date: 1700000000, text: text}
   message = message.merge({from: {id: from.to_i64, is_bot: false}}) if from
+  message = message.merge({message_thread_id: thread_id}) if thread_id
   ::JSON.parse({update_id: update_id, message: message}.to_json)
 end
 

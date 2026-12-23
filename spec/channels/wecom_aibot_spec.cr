@@ -153,15 +153,20 @@ module Sebas
         message.peer.should eq("chat-1")
         message.content.should eq("hello")
         # 来源上下文：chatid 在 = 群聊，作者 userid 带出
-        message.source.try(&.chat_type).should eq("group")
-        message.source.try(&.sender).should eq("u-1")
+        message.source.try(&.conversation_type).should eq("group")
+        message.source.try(&.sender_id).should eq("u-1")
+        message.conversation_target.conversation_id.should eq("chat-1")
+        message.conversation_target.sender_id.should eq("u-1")
+        message.conversation_target.thread_id.should be_nil
 
         # 单聊（无 chatid，peer 即作者）：会话形态 p2p
         server.push(%({"cmd":"aibot_msg_callback","headers":{"req_id":"cb-2"},"body":{"msgid":"m-2","from":{"userid":"u-2"},"msgtype":"text","text":{"content":"dm hello"}}}))
         direct = bus.receive?(5.seconds).as(Platform::Bus::InboundMessage)
         direct.peer.should eq("u-2")
-        direct.source.try(&.chat_type).should eq("p2p")
-        direct.source.try(&.sender).should eq("u-2")
+        direct.source.try(&.conversation_type).should eq("p2p")
+        direct.source.try(&.sender_id).should eq("u-2")
+        direct.conversation_target.conversation_id.should eq("u-2")
+        direct.conversation_target.thread_id.should be_nil
 
         # 同一 msgid 重投（重连后的服务端重放）：不再入总线。
         server.push_callback(msgid: "m-1", chatid: "chat-1", content: "hello")

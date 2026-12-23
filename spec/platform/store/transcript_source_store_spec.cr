@@ -42,7 +42,7 @@ module Sebas
       describe "transcripts.source（来源元数据）" do
         it "append 带来源落 source 列并原样读回；不带来源为 nil" do
           store = transcript_source_store("roundtrip")
-          source = Bus::MessageSource.new("lark", "work", "ou_1", "group", "ou_9", nil)
+          source = Bus::MessageSource.new("lark", "work", "ou_1", "group", "ou_9", "thread-1")
           written = store.append_transcript("agent:main:work:lark:ou_1", "user", "hello", source: source)
           written.source.should eq(source)
           store.append_transcript("agent:main:work:lark:ou_1", "agent", "hi")
@@ -112,7 +112,7 @@ module Sebas
           rows = store.transcripts("agent:main:work:lark:ou_1")
           rows[0].source.should eq(Bus::MessageSource.new("lark", "work", "ou_1")) # 回填只有三元组
           rows[1].source.should be_nil                                             # agent 行不回填
-          rows[2].source.try(&.chat_type).should eq("group")                       # 已有来源不被覆盖
+          rows[2].source.try(&.conversation_type).should eq("group")               # 已有来源不被覆盖
           store.transcripts("agent:main:local:tui:web")[0].source.should eq(
             Bus::MessageSource.new("tui", "local", "web"))
           store.transcripts("agent:b:internal:collaboration:main")[0].source.should be_nil

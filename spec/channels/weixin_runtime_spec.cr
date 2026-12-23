@@ -172,6 +172,10 @@ describe Sebas::Channels::Weixin::RuntimeAdapter do
       event.event_id.should eq("weixin:personal:9")
       event.content.should eq("你好")
       event.peer.should eq("ou_peer")
+      event.source.try(&.conversation_type).should eq("p2p")
+      event.source.try(&.sender_id).should eq("ou_peer")
+      event.conversation_target.conversation_id.should eq("ou_peer")
+      event.conversation_target.thread_id.should be_nil
     end
 
     poll_call = transport.calls.find { |call| call[0].ends_with?(Sebas::Channels::Weixin::GETUPDATES_PATH) }

@@ -70,8 +70,8 @@ describe DtCh::StreamAdapter do
       inbound.content.should eq("hello")
       inbound.message_id.should eq("msg-1")
       source = inbound.source || fail("expected source context")
-      source.chat_type.should eq("p2p")
-      source.sender.should eq("staff-1")
+      source.conversation_type.should eq("p2p")
+      source.sender_id.should eq("staff-1")
       bus_json = inbound.to_json
       ["sessionWebhook", "clientSecret", "hook-secret", "sec-ding-secret", "tok-secret"].each do |needle|
         bus_json.should_not contain(needle)
@@ -155,7 +155,7 @@ describe DtCh::StreamAdapter do
       inbound.peer.should eq("group:group-1")
       inbound.content.should eq("at me")
       source = inbound.source || fail("expected group source")
-      source.chat_type.should eq("group")
+      source.conversation_type.should eq("group")
       JSON.parse(session.sent[0])["headers"]["messageId"].as_s.should eq("cb-g1")
       bus.receive?(200.milliseconds).should be_nil
       dt_store.incoming_exists?("dingtalk:main:g0").should be_false

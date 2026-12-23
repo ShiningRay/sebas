@@ -395,19 +395,32 @@ module Sebas
             return if @store.memo_get(dedup_key) == "seen"
             @store.memo_put(dedup_key, "seen")
           end
-          peer = payload.dig?("event", "sender", "sender_id", "open_id").try(&.as_s?) || ""
+          sender_id = payload.dig?("event", "sender", "sender_id", "open_id").try(&.as_s?) || ""
           content = payload.dig?("event", "message", "content").try(&.as_s?) || ""
           event_type = payload.dig?("header", "event_type").try(&.as_s?) || ""
-          @bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
-            event_id: "lark:#{@account.id}:#{event_id.empty? ? "#{event_type}:#{::Time.utc.to_unix_ms}" : event_id}",
+          raw_chat_type = payload.dig?("event", "message", "chat_type").try(&.as_s?)
+          conversation_type = ::Sebas::Platform::Bus::ConversationTarget.normalize_conversation_type(raw_chat_type)
+          chat_id = payload.dig?("event", "message", "chat_id").try(&.as_s?) || ""
+          # 私聊沿用 ou_<open_id> 键；群聊目的地必须是平台给出的 chat_id，
+          # 缺失时不能拿发送者冒充群目标。
+          conversation_id = case conversation_type
+                            when "p2p"   then sender_id
+                            when "group" then chat_id
+                            else              chat_id
+                            end
+          return if conversation_id.empty?
+          message_id = payload.dig?("event", "message", "message_id").try(&.as_s?)
+          target = ::Sebas::Platform::Bus::ConversationTarget.new(
             channel_type: "lark",
             account_id: @account.id,
-            peer: peer,
+            conversation_type: conversation_type,
+            conversation_id: conversation_id,
+            sender_id: sender_id,
+            message_id: message_id,
+          )
+          @bus.publish(target.to_inbound(
+            event_id: "lark:#{@account.id}:#{event_id.empty? ? "#{event_type}:#{::Time.utc.to_unix_ms}" : event_id}",
             content: content,
-            # 来源上下文：单聊 / 群聊；作者显式带出——会话键当前取 sender open_id
-            # （作者即 peer，标记里不重复出现），会话键改按 chat_id 后无需再动这里
-            source: ::Sebas::Platform::Bus::SourceContext.new(
-              chat_type: payload.dig?("event", "message", "chat_type").try(&.as_s?), sender: peer)
           ))
         end
 

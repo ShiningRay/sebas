@@ -139,7 +139,7 @@ module Sebas
       File.write(archive, <<-JSON)
         [
           {"created_at": "2026-12-19T00:00:00Z", "role": "user", "content": "from lark",
-           "source": {"channel": "lark", "account": "work", "peer": "ou_1", "chat_type": "group"}},
+           "source": {"channel": "lark", "account": "work", "peer": "ou_1", "conversation_type": "group", "sender_id": "ou_9"}},
           {"created_at": "2026-12-19T00:00:01Z", "role": "assistant", "content": "reply"}
         ]
         JSON
@@ -147,7 +147,8 @@ module Sebas
       entries = Archive.replay(archive.to_s, dir)
       first = JSON.parse(entries[0].as_s)
       first["source"]["channel"].as_s.should eq("lark")
-      first["source"]["chat_type"].as_s.should eq("group")
+      first["source"]["conversation_type"].as_s.should eq("group")
+      first["source"]["sender_id"].as_s.should eq("ou_9")
       JSON.parse(entries[1].as_s).as_h.keys.sort!.should eq(["content", "created_at", "role"])
     ensure
       FileUtils.rm_rf(dir) if dir

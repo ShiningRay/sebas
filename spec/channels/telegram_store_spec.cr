@@ -73,26 +73,34 @@ module Sebas
         clock = FakeClock.new(::Time.utc(2026, 11, 27, 12, 0, 0))
         tg, bus = build_tg_poll(store, server, "acct", clock)
         server.queue_updates([
-          make_update(60, "-100", "group hello", chat_type: "supergroup", from: "42"),
+          make_update(60, "-100", "group hello", chat_type: "supergroup", from: "42", thread_id: 7_i64),
           make_update(61, "777", "dm hello", chat_type: "private", from: "777"),
         ])
         tg.poll_once
         grouped = bus.receive?(1.second).as(::Sebas::Platform::Bus::InboundMessage)
         grouped.content.should eq("group hello")
-        grouped.source.try(&.chat_type).should eq("group")
-        grouped.source.try(&.sender).should eq("42")
+        grouped.source.try(&.conversation_type).should eq("group")
+        grouped.source.try(&.sender_id).should eq("42")
+        grouped.source.try(&.thread_id).should eq("7")
+        grouped.peer.should eq("-100")
+        grouped.conversation_target.thread_id.should eq("7")
         direct = bus.receive?(1.second).as(::Sebas::Platform::Bus::InboundMessage)
-        direct.source.try(&.chat_type).should eq("p2p")
-        direct.source.try(&.sender).should eq("777")
+        direct.source.try(&.conversation_type).should eq("p2p")
+        direct.source.try(&.sender_id).should eq("777")
+        direct.source.try(&.thread_id).should be_nil
+        direct.conversation_target.thread_id.should be_nil
 
         # 恢复扫描：两条都未被消费者确认（dispatched=false），按 raw_payload 重建
         tg2, bus2 = build_tg_poll(store, server, "acct", clock)
         tg2.recover_pending.should eq(2)
         replayed = bus2.receive?(1.second).as(::Sebas::Platform::Bus::InboundMessage)
         replayed.content.should eq("group hello")
-        replayed.source.try(&.chat_type).should eq("group")
-        replayed.source.try(&.sender).should eq("42")
-        bus2.receive?(1.second).as(::Sebas::Platform::Bus::InboundMessage).source.try(&.sender).should eq("777")
+        replayed.source.try(&.conversation_type).should eq("group")
+        replayed.source.try(&.sender_id).should eq("42")
+        replayed.source.try(&.thread_id).should eq("7")
+        direct_replayed = bus2.receive?(1.second).as(::Sebas::Platform::Bus::InboundMessage)
+        direct_replayed.source.try(&.sender_id).should eq("777")
+        direct_replayed.source.try(&.thread_id).should be_nil
       ensure
         server.close
         store.close

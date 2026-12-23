@@ -111,9 +111,11 @@ module Sebas
   end
 
   # chat_type 给出时写进 message（来源上下文用例）；nil = 事件未带该字段。
-  def self.lark_event(event_id : String, content : String, chat_type : String? = nil) : Bytes
+  def self.lark_event(event_id : String, content : String, chat_type : String? = nil, omit_chat_id : Bool = false) : Bytes
     chat = chat_type ? %("chat_type":"#{chat_type}",) : ""
-    payload = %({"schema":"2.0","header":{"event_id":"#{event_id}","event_type":"im.message.receive_v1"},"event":{"sender":{"sender_id":{"open_id":"ou-1"}},"message":{#{chat}"content":"#{content}","message_id":"om-#{event_id}"}}})
+    chat_id = chat_type == "p2p" ? "oc-dm" : "oc-1"
+    id_field = omit_chat_id ? "" : %("chat_id":"#{chat_id}",)
+    payload = %({"schema":"2.0","header":{"event_id":"#{event_id}","event_type":"im.message.receive_v1"},"event":{"sender":{"sender_id":{"open_id":"ou-1"}},"message":{#{chat}#{id_field}"content":"#{content}","message_id":"om-#{event_id}"}}})
     frame = Channels::Lark::Pbbp2::Frame.new
     frame.seq_id = 1_u64
     frame.service = 0
@@ -159,7 +161,7 @@ module Sebas
       pong.header("type").should eq("pong")
       pong.seq_id.should eq(7_u64)
 
-      event = Channels::Lark::Pbbp2.decode(lark_event("ev-1", "hello"))
+      event = Channels::Lark::Pbbp2.decode(lark_event("ev-1", "hello", chat_type: "p2p"))
       reply = adapter.handle_frame(event).as(Channels::Lark::Pbbp2::Frame)
       reply.header("biz_rt").should_not be_nil
       String.new(reply.payload).should eq(%({"code":200}))
@@ -170,11 +172,11 @@ module Sebas
       message.content.should eq("hello")
 
       # 同一 event_id 重投：不再入总线。
-      adapter.handle_frame(Channels::Lark::Pbbp2.decode(lark_event("ev-1", "hello")))
+      adapter.handle_frame(Channels::Lark::Pbbp2.decode(lark_event("ev-1", "hello", chat_type: "p2p")))
       bus.receive?(500.milliseconds).should be_nil
     end
 
-    it "入站事件带来源上下文：message.chat_type 原值带出（群聊 / 单聊），作者显式带出" do
+    it "入站事件区分群聊目的地与作者，单聊沿用 open_id，缺类型留 unknown" do
       dir = File.join(Dir.tempdir, "lark-ws-source-") + Random::Secure.hex(4)
       store = Platform::Store::Store.new(File.join(dir, "sebas.db"))
       bus = Platform::Bus::Bus.new
@@ -182,17 +184,27 @@ module Sebas
 
       adapter.handle_frame(Channels::Lark::Pbbp2.decode(lark_event("ev-g", "hello group", chat_type: "group")))
       grouped = bus.receive?(2.seconds).as(Platform::Bus::InboundMessage)
-      grouped.source.try(&.chat_type).should eq("group")
-      grouped.source.try(&.sender).should eq("ou-1") # 会话键当前取 sender open_id：作者即 peer
+      grouped.peer.should eq("oc-1")
+      grouped.source.try(&.conversation_type).should eq("group")
+      grouped.source.try(&.sender_id).should eq("ou-1")
+      grouped.conversation_target.conversation_id.should eq("oc-1")
+      grouped.conversation_target.sender_id.should eq("ou-1")
       grouped.source.try(&.subject).should be_nil
 
       adapter.handle_frame(Channels::Lark::Pbbp2.decode(lark_event("ev-p", "hello dm", chat_type: "p2p")))
-      bus.receive?(2.seconds).as(Platform::Bus::InboundMessage).source.try(&.chat_type).should eq("p2p")
+      direct = bus.receive?(2.seconds).as(Platform::Bus::InboundMessage)
+      direct.peer.should eq("ou-1")
+      direct.source.try(&.conversation_type).should eq("p2p")
 
-      # 事件未带 chat_type：上下文在，字段留空（不猜）
+      # 事件未带 chat_type：chat_id 仍是目的地，类型不猜，留 unknown
       adapter.handle_frame(Channels::Lark::Pbbp2.decode(lark_event("ev-n", "hello")))
       plain = bus.receive?(2.seconds).as(Platform::Bus::InboundMessage)
-      plain.source.should eq(Platform::Bus::SourceContext.new(sender: "ou-1"))
+      plain.peer.should eq("oc-1")
+      plain.source.should eq(Platform::Bus::SourceContext.new(conversation_type: "unknown", sender_id: "ou-1"))
+
+      # 群聊事件缺 chat_id：没有可靠目的地，不拿作者 open_id 冒充群会话。
+      adapter.handle_frame(Channels::Lark::Pbbp2.decode(lark_event("ev-missing", "no target", chat_type: "group", omit_chat_id: true)))
+      bus.receive?(300.milliseconds).should be_nil
       store.close
     end
 
