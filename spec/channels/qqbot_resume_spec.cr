@@ -29,15 +29,38 @@ end
 
 class ResumeRecordingWs < Sebas::Channels::Qqbot::Transport::WsTransport
   getter seen_last_seq = [] of Int64
+  getter seen_session_ids = [] of String?
 
   def connect_and_identify(wss_url : String, token : String,
-                           intents : Int64, last_seq : Int64) : {String, Int64, Int32}
+                           intents : Int64, session_id : String?,
+                           last_seq : Int64) : {String, Int64, Int32}
     @seen_last_seq << last_seq
+    @seen_session_ids << session_id
     {"sess-#{seen_last_seq.size}", last_seq, 30}
   end
 
   def next_dispatch : {JSON::Any, Int64}?
     nil # 无帧 → listener 断线重连（run_loop 的退避路径）
+  end
+end
+
+# 模拟服务端对 Resume 回 op9 Invalid Session：带 session 的连接抛错，无 session
+# 的 Identify 成功；用于断言适配器清掉持久化 session 后改走 Identify。
+class ResumeRejectingWs < Sebas::Channels::Qqbot::Transport::WsTransport
+  getter seen_session_ids = [] of String?
+
+  def connect_and_identify(wss_url : String, token : String,
+                           intents : Int64, session_id : String?,
+                           last_seq : Int64) : {String, Int64, Int32}
+    @seen_session_ids << session_id
+    if session_id
+      raise Sebas::Channels::Qqbot::Transport::WsSessionInvalidError.new("invalid session")
+    end
+    {"sess-new", last_seq, 30}
+  end
+
+  def next_dispatch : {JSON::Any, Int64}?
+    nil
   end
 end
 
@@ -73,6 +96,7 @@ describe "QQ WSS 断线与 Resume（M10.2-WP9 #883 故障注入）" do
     adapter.stop
     # 重连握手必须带持久化的续传点（§6.3 Resume 口径）
     ws.seen_last_seq.should contain(7_i64)
+    ws.seen_session_ids.should contain("sess-1")
     (sessions.session_find("main").try(&.session_id) || "").should start_with("sess-")
   end
 
@@ -89,5 +113,24 @@ describe "QQ WSS 断线与 Resume（M10.2-WP9 #883 故障注入）" do
     end
     adapter.stop
     ws.seen_last_seq.first?.should eq(0_i64)
+    ws.seen_session_ids.first?.should be_nil
+  end
+
+  it "Resume 被 op9 拒绝后清持久化 session，下一次连接改走 Identify" do
+    store, vault, account = resume_env("rejected")
+    sessions = ::Sebas::Platform::Store::QqbotStore.new(store.db)
+    sessions.session_save("main", "sess-old", 4_i64)
+    ws = ResumeRejectingWs.new
+    adapter = Sebas::Channels::Qqbot::GatewayAdapter.new(account, Sebas::Platform::Bus::Bus.new, store, vault,
+      api_transport: ResumeRecordingApi.new, ws_transport: ws,
+      clock: -> { 1_000_000_i64 }, sleeper: ->(_s : Int32) { sleep 1.millisecond })
+    adapter.start
+    deadline = Time.instant + 3.seconds
+    while Time.instant < deadline && !ws.seen_session_ids.includes?(nil)
+      sleep 1.millisecond
+    end
+    adapter.stop
+    ws.seen_session_ids.first?.should eq("sess-old")
+    ws.seen_session_ids.should contain(nil)
   end
 end
