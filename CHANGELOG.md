@@ -19,6 +19,7 @@
 
 ### Added
 
+- **主程序自动更新提案定稿并排入 M13（#1112）**：新增 `docs/design/proposals/self-update.md`（accepted：受管安装与更新状态机、签名更新清单与内嵌公钥、退出码 75 监督器与排空、ready 提交与有界回滚、`sebas update` 命令与自动策略；Q1=A/Q2=A/Q3=A/Q4=A/Q5=A/Q6=B）与 `docs/design/plan/wbs/m13-self-update.md`（五包 16–27 pd，期子卡 #1140、工作包 #1141–#1145）；新建 M13 · v0.11.0，全程序总量 535–853 pd / 318 包 (#1146)
 - **QQ 扫码绑定已有机器人（#1124，2026-12-23）**：`sebas setup` 向导、`sebas accounts create --qr qqbot/<id>` 与 Web/HTTP/IPC `onboarding.begin/poll/cancel` 支持手机 QQ 扫码绑定已有机器人（`q.qq.com/lite/*` Crystal 独立实现 + AES-256-GCM 解密回传 AppSecret，零 npm 依赖，不引入 `UNLICENSED` 的 `qqbot-connector` 包）。AppSecret 解密后只写 vault，配置落顶层 `app_id` 与 `credential_refs` 并自动生成 `c2c:<user_openid>` 单聊绑定（owner-only 不变）；跨账号同 `app_id` 查重拒绝。零构建管理台新增用后端 `qr_matrix` 本地渲染 SVG 二维码（此前只显示纯文本链接）；`examples/qqbot-bot.yaml` 补齐顶层 `app_id` 与正确的 `mcp token set` 命令。扫码页 `source` 默认空值显示「第三方机器人」；真机扫码与往返未验证前不宣称可用。
 
 - **`LOG_LEVEL=debug` 输出关键链路调试日志**：新增渠道入站消息（channel/account/peer/event/message_id + 正文单行预览，超长截断到 800 字符）、路由决策、agent turn 起止（status/耗时）、LLM 请求/响应/错误（provider/model/round/耗时/文本预览；请求另附最近 12 条消息的 role + 正文预览，每条截断到 200 字符）、工具结果（ok/耗时/output 预览）以及微信 `getupdates` 原始消息数、游标字节数与原始消息的 from/文本预览（不含 context_token）；默认 info 级别输出不变。注意 debug 日志会包含消息正文，排障后请调回 `info` (#1116)。
