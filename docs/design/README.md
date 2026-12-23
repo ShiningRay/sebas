@@ -106,7 +106,7 @@
 | [pi-durable.md](research/pi-durable.md) | 145 | Pi 持久化/恢复旁证 |
 | [prior-art-notes.md](research/prior-art-notes.md) | 108 | 旁证汇总 |
 
-## 核验与记录 `review/`（16 篇）
+## 核验与记录 `review/`（15 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
@@ -115,7 +115,6 @@
 | [m8-gate-m87.md](review/m8-gate-m87.md) | 91 | M8.7 扫码 onboarding 验收（#820–#825） |
 | [m8-gate-m88.md](review/m8-gate-m88.md) | 83 | M8.8 账号写命令族验收（#845–#850） |
 | [m9-gate.md](review/m9-gate.md) | 188 | M9 门禁证据（M9.1–M9.7，随 v0.6.0 交付；F1–F8 已知缺口） |
-| [m11-gate.md](review/m11-gate.md) | — | M11 主线七包门禁证据汇编（WP7 #933）：E1–E17、No-Go 红线、对照组、未验证清单与发版检查清单；独立终验待做 |
 | [m11-wp5-sebas-web-consumption.md](review/m11-wp5-sebas-web-consumption.md) | — | M11-WP5 sebas-web 消费只读核对：SessionEntry / TranscriptEntry 尚未消费 source / last_message / sender，增量字段兼容，分组视图待该仓跟进（#931） |
 | [plugin-evolution.md](review/plugin-evolution.md) | 193 | 插件层演进评估 |
 | [development-plan-verification.md](review/development-plan-verification.md) | 140 | 开发计划核验 |
