@@ -31,10 +31,6 @@ module Sebas
         def conversation_target : ConversationTarget
           ConversationTarget.from_message(self)
         end
-
-        def target : ConversationTarget
-          conversation_target
-        end
       end
 
       # 账号生命周期事件（连接断开/恢复、token 失效等，§7.1 触发源之一；M1 起填充）

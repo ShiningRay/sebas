@@ -22,6 +22,16 @@ module Sebas
         sender_id : String? = nil,
         thread_id : String? = nil,
         subject : String? = nil do
+        # 平台原始类型统一为四个闭合值；旧队列的 chat_type 可能仍带 channel/private 等原值。
+        def self.normalize_conversation_type(raw : String?) : String
+          case raw.try(&.strip.downcase)
+          when "p2p", "private", "single"       then "p2p"
+          when "group", "supergroup", "channel" then "group"
+          when "local"                          then "local"
+          else                                       "unknown"
+          end
+        end
+
         # 旧队列 / 旧转写只写 chat_type / sender；读时兼容，写时只用新键名。
         def initialize(pull : ::JSON::PullParser)
           @conversation_type = nil
@@ -31,7 +41,8 @@ module Sebas
           pull.read_object do |key|
             case key
             when "conversation_type", "chat_type"
-              @conversation_type = pull.read_null_or { pull.read_string }
+              raw_type = pull.read_null_or { pull.read_string }
+              @conversation_type = raw_type.try { |value| SourceContext.normalize_conversation_type(value) }
             when "sender_id", "sender"
               @sender_id = pull.read_null_or { pull.read_string }
             when "thread_id"
@@ -88,7 +99,8 @@ module Sebas
         # #924 已落库的 transcripts.source 用旧键名；读兼容但不回写旧键。
         def self.from_json(string : String) : MessageSource
           node = ::JSON.parse(string)
-          conversation_type = node["conversation_type"]?.try(&.as_s?) || node["chat_type"]?.try(&.as_s?)
+          raw_conversation_type = node["conversation_type"]?.try(&.as_s?) || node["chat_type"]?.try(&.as_s?)
+          conversation_type = raw_conversation_type.try { |value| SourceContext.normalize_conversation_type(value) }
           sender_id = node["sender_id"]?.try(&.as_s?) || node["sender"]?.try(&.as_s?)
           channel = node["channel"]?.try(&.as_s?)
           account = node["account"]?.try(&.as_s?)

@@ -62,12 +62,7 @@ module Sebas
 
         # 平台原始类型统一为四个值；无法确定一律 unknown。
         def self.normalize_conversation_type(raw : String?) : String
-          case raw.try(&.strip.downcase)
-          when "p2p", "private", "single"       then "p2p"
-          when "group", "supergroup", "channel" then "group"
-          when "local"                          then "local"
-          else                                       "unknown"
-          end
+          SourceContext.normalize_conversation_type(raw)
         end
 
         def self.from_message(event : InboundMessage) : ConversationTarget

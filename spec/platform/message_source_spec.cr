@@ -43,6 +43,20 @@ module Sebas
           rewritten.should_not contain(%("sender":))
         end
 
+        it "旧 source 的平台原值归到闭合值，新键名也保持同一域" do
+          legacy_source = InboundMessage.from_json(
+            %({"event_id":"e","channel_type":"slack","account_id":"a","peer":"C1","content":"c",) +
+            %("source":{"chat_type":"channel","sender":"U1"}})
+          ).source
+          legacy_source.should eq(SourceContext.new(conversation_type: "group", sender_id: "U1"))
+
+          private_source = InboundMessage.from_json(
+            %({"event_id":"e","channel_type":"telegram","account_id":"a","peer":"1","content":"c",) +
+            %("source":{"conversation_type":"private"}})
+          ).source
+          private_source.should eq(SourceContext.new(conversation_type: "p2p"))
+        end
+
         it "旧 payload（无 source 键）照常反序列化，source 为 nil" do
           message = InboundMessage.from_json(
             %({"event_id":"e","channel_type":"lark","account_id":"a","peer":"p","content":"c","message_id":null})
@@ -167,6 +181,23 @@ module Sebas
           rewritten.should contain(%("sender_id":"ou_9"))
           rewritten.should_not contain(%("chat_type"))
           rewritten.should_not contain(%("sender":))
+        end
+
+        it "from_json：旧 chat_type 的平台原值归一，不把 channel/private 漏进读路径" do
+          channel = MessageSource.from_json(
+            %({"channel":"slack","account":"work","peer":"C1","chat_type":"channel"})
+          )
+          channel.conversation_type.should eq("group")
+
+          private_source = MessageSource.from_json(
+            %({"channel":"telegram","account":"work","peer":"777","chat_type":"private"})
+          )
+          private_source.conversation_type.should eq("p2p")
+
+          unknown = MessageSource.from_json(
+            %({"channel":"wecom","account":"work","peer":"p","chat_type":"custom"})
+          )
+          unknown.conversation_type.should eq("unknown")
         end
       end
     end
