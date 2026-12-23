@@ -40,6 +40,7 @@
 - [wbs/m12-agent-broadcast-notices.md](wbs/m12-agent-broadcast-notices.md) · M12.6 Agent 广播与系统状态通知：notice 会话、账号健康事件源、broadcast_id 幂等与逐目标聚合回执（#1035，6 包 10–16 pd）
 - [wbs/m13-self-update.md](wbs/m13-self-update.md) · M13 主程序自动更新与受控重启：受管安装与更新协议模型、签名清单与安全暂存、退出码 75 监督器、ready 提交与有界回滚、update 命令与自动策略、Release 签名清单与验收（#1112，5 包 16–27 pd）
 - [wbs/m11-agent-identity-prompt.md](wbs/m11-agent-identity-prompt.md) · M11.8 Agent 身份与运行环境注入：IdentityFacts 单一投影与 IdentityPrompt 纯函数、identity.inject 独立开关、turn system prompt 前置身份块、fork 快照共用与身份探针验收（#1134，3 包 2–3.5 pd）
+- [wbs/m12-pluggable-context-management.md](wbs/m12-pluggable-context-management.md) · M12.7 上下文管理可插拔：ContextBuilder 与 SessionCompactor 显式扩展点、context 配置与 manifest provides 互斥、内置实现与宿主 token 预算、每轮重算与请求变换边界、规范化上下文审计/重放、插件派发与示例策略（#159，5 包 11–19 pd）
 
 ## B 节：排期与门禁
 
@@ -58,7 +59,7 @@
 | 节 | 文件 | 内容 |
 |---|---|---|
 | C | [first-iteration.md](first-iteration.md) | 首迭代执行计划（W1–W2）逐块任务与验证 |
-| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) + [coverage-proposals-m12.md](coverage-proposals-m12.md) + [coverage-proposals-m13.md](coverage-proposals-m13.md) + [coverage-proposals-m11-8.md](coverage-proposals-m11-8.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；提案 §→WP 映射 D.1.2–D.1.29、D.1.30–D.1.36、D.1.37 与 D.1.38 分四册 |
+| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) + [coverage-proposals-m12.md](coverage-proposals-m12.md) + [coverage-proposals-m13.md](coverage-proposals-m13.md) + [coverage-proposals-m11-8.md](coverage-proposals-m11-8.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；提案 §→WP 映射 D.1.2–D.1.29、D.1.30–D.1.36 + D.1.39、D.1.37 与 D.1.38 分四册 |
 | E | [risks.md](risks.md) | 外部依赖 1–31 与前置冒烟 |
 
 ## 维护约定

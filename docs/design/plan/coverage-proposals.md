@@ -7,6 +7,7 @@
 > 2026-12-21 同日入排的 D.1.30–D.1.36 续接在 [coverage-proposals-m12.md](coverage-proposals-m12.md)。
 > 2026-12-23 M13 入排的 D.1.37 续接在 [coverage-proposals-m13.md](coverage-proposals-m13.md)。
 > 2026-12-23 M11.8 入排的 D.1.38 续接在 [coverage-proposals-m11-8.md](coverage-proposals-m11-8.md)。
+> 2026-12-23 M12.7 入排的 D.1.39 续接在 [coverage-proposals-m12.md](coverage-proposals-m12.md)。
 
 ### D.1.2 应用根目录提案 §→WP 映射（#274，2026-11-27 accepted-design）
 
