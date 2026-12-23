@@ -5,6 +5,7 @@ require "./schema"
 require "../keys/credential_ref"
 require "./duration"
 require "../../sessions/scheduling/policy"
+require "../bus/conversation_target"
 
 # 配置加载链（M0-WP2）：读盘 → expand_env → YAML → validate! 失败即拒启
 # （复用 autobot loader.cr:152-166 现链思想，design.md §11.2②；校验器为独立纯函数便于 M1-WP8 热更新先验后换复用）
@@ -692,6 +693,22 @@ module Sebas
             next if account.nil? || account == "*"
             unless config.channels.account_ids(binding.channel).includes?(account)
               errors << "#{tag}.account '#{account}' does not exist in channel '#{binding.channel}'"
+            end
+          end
+          validate_group_binding_exclusivity(config.bindings, errors)
+        end
+
+        # 群聊显式 Binding 独占 Agent：同一 Agent 不能再被任何其他 Binding 指向，
+        # 包括第二个群绑定、通配绑定或私聊 peer。只有群聊显式绑定受此约束，
+        # 私聊 / 本地显式 peer 仍可共用 Agent。
+        private def validate_group_binding_exclusivity(bindings : Array(BindingConfig), errors : Array(String)) : Nil
+          bindings.each_with_index do |binding, i|
+            peer = binding.peer || "*"
+            next unless ::Sebas::Platform::Bus::ConversationTarget.classify(binding.channel, peer) == "group"
+            bindings.each_with_index do |other, j|
+              next if i == j || other.agent != binding.agent
+              next if j < i && ::Sebas::Platform::Bus::ConversationTarget.classify(other.channel, other.peer || "*") == "group"
+              errors << "bindings[#{i}] (#{binding.channel}/#{peer} -> #{binding.agent}) conflicts with bindings[#{j}] (#{other.channel}/#{other.peer || "*"} -> #{other.agent}): a group explicit binding must be the agent's only binding"
             end
           end
         end

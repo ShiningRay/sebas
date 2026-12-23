@@ -168,6 +168,9 @@ module Sebas
             "slack"    => channels.slack,
             "telegram" => channels.telegram,
             "tui"      => channels.tui,
+            "weixin"   => channels.weixin,
+            "qqbot"    => channels.qqbot,
+            "dingtalk" => channels.dingtalk,
           }
           container = containers[channel]?
           container.nil? ? nil : container.accounts.map(&.as(::Sebas::Platform::Config::AccountBase))

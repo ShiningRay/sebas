@@ -46,6 +46,13 @@ def bw_env(name : String, yaml : String = bw_base_yaml)
   {dir: dir, path: path, writer: writer}
 end
 
+def bw_group_yaml : String
+  lark = "  lark:\n    accounts:\n      - id: lark-a\n        allow_missing_credentials: true\n        platform: feishu.cn\n        receive: ws-longconn\n        credentials: { app_id: a1 }\n"
+  bw_base_yaml
+    .sub("agents:\n", lark + "agents:\n")
+    .sub("  main: { model: fake/chat }", "  main: { model: fake/chat }\n  team: { model: fake/chat }")
+end
+
 module Sebas
   describe "bindings 写命令 (M9.5 扩展)" do
     it "list 读 CURRENT bindings 段" do
@@ -99,6 +106,28 @@ module Sebas
       result = writer.remove(JSON.parse(%({"channel": "email", "account": "acc-a", "agent": "main"})))
       result.status.should eq(200)
       ::Sebas::Platform::Config::CURRENT.get.bindings.should be_empty
+      FileUtils.rm_rf(env[:dir])
+    end
+
+    it "create 拒绝群显式绑定独占冲突且不落盘，合法群绑定创建后也不能再加同 Agent 的绑定" do
+      env = bw_env("group-exclusive", bw_group_yaml)
+      writer = env[:writer]
+      before = File.read(env[:path])
+
+      conflict = writer.create(JSON.parse(%({"channel": "lark", "account": "lark-a", "peer": "oc_team", "agent": "main"})))
+      conflict.status.should eq(400)
+      File.read(env[:path]).should eq(before)
+      ::Sebas::Platform::Config::CURRENT.get.bindings.size.should eq(1)
+
+      created = writer.create(JSON.parse(%({"channel": "lark", "account": "lark-a", "peer": "oc_team", "agent": "team"})))
+      created.error.should be_nil
+      created.status.should eq(200)
+      ::Sebas::Platform::Config::CURRENT.get.bindings.size.should eq(2)
+      ::Sebas::Platform::Config::CURRENT.get.bindings.last.peer.should eq("oc_team")
+
+      second = writer.create(JSON.parse(%({"channel": "tui", "account": "local", "agent": "team"})))
+      second.status.should eq(400)
+      ::Sebas::Platform::Config::CURRENT.get.bindings.size.should eq(2)
       FileUtils.rm_rf(env[:dir])
     end
   end

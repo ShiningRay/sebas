@@ -50,7 +50,7 @@ module Sebas
             ::Sebas::Routing::BindingRule.new(binding.channel, binding.account || "*",
               binding.peer || "*", binding.agent)
           end
-          ::Sebas::Routing::Table.resolve(rules, CHANNEL, ACCOUNT, peer)
+          ::Sebas::Routing::Table.resolve(rules, CHANNEL, ACCOUNT, peer, "local")
         end
 
         # 缺省 agent：显式 binding > main > 唯一 agent；否则 ResolveError。

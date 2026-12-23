@@ -8,13 +8,16 @@ module Sebas
     module Table
       extend self
 
-      # 解析入站事件 → agent_id；无匹配 binding 返回 nil（fail-closed，§3.2）
+      # 解析入站事件 → agent_id；无匹配 binding 返回 nil（fail-closed，§3.2）。
+      # 群聊只能由显式 peer binding 命中；通配 peer 只覆盖私聊 / 本地 / 未知形态。
       def resolve(bindings : Array(BindingRule), channel_type : String,
-                  account_id : String, peer : String) : String?
+                  account_id : String, peer : String,
+                  conversation_type : String = "unknown") : String?
         best : BindingRule? = nil
         best_rank = -1
         bindings.each do |binding|
           next unless binding.channel == channel_type || binding.channel == "*"
+          next if conversation_type == "group" && binding.peer == "*"
           rank = specificity(binding, account_id, peer)
           next if rank < 0
           # 同级先声明者优先（rank 相同不替换）

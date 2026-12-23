@@ -494,7 +494,7 @@ class Sebas::Platform::Setup::Wizard
     @peer = peer.empty? ? "*" : peer
 
     rule = ::Sebas::Routing::BindingRule.new("tui", "local", @peer, @agent_id)
-    resolved = ::Sebas::Routing::Table.resolve([rule], "tui", "local", "operator")
+    resolved = ::Sebas::Routing::Table.resolve([rule], "tui", "local", "operator", "local")
     if resolved
       @ui.puts "  预览：tui/local/operator -> #{resolved}"
     else

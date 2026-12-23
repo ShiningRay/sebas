@@ -273,7 +273,6 @@ module Sebas
           # 完成后、路由前 observe（M3-WP5 review：持久去重拒绝的重复投递不再
           # 进 hook 派发路径；只读，失败不阻断接收——HookBus 异步隔离）
           observe_message_received(message) # message.received hook（M3-WP5 #17）
-
           if admitted_session
             # 调度派发路径：agent_id 取自五段键 agent 段（Agents.session_key 格式），
             # 会话与序列化归属即 admission 时的路由结果
@@ -281,9 +280,10 @@ module Sebas
             session_key = admitted_session
           else
             # Binding 路由（M1-WP1）：most-specific 解析；无匹配 fail-closed 丢弃+审计
-            resolved = Routing::Table.resolve(@rules, message.channel_type, message.account_id, message.peer)
+            conversation_type = Bus::ConversationTarget.from_message(message).conversation_type
+            resolved = Routing::Table.resolve(@rules, message.channel_type, message.account_id, message.peer, conversation_type)
             unless resolved
-              Log.warn { "audit: inbound dropped without matching binding (channel=#{message.channel_type} account=#{message.account_id} peer=#{message.peer} event=#{message.event_id})" }
+              Log.warn { "audit: inbound dropped without matching binding (channel=#{message.channel_type} account=#{message.account_id} peer=#{message.peer} conversation_type=#{conversation_type} event=#{message.event_id})" }
               @store.finish_intent(message.event_id, "failed")
               return
             end

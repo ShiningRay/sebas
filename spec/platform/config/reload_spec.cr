@@ -100,6 +100,27 @@ module Sebas
       FileUtils.rm_rf(dir)
     end
 
+    it "rejects a group binding that shares its agent and keeps the previous routing" do
+      dir = reload_tmp_dir("group-exclusive")
+      path = dir / "config.yaml"
+      File.write(path, BASE_YAML)
+      manager = ::Sebas::Platform::Config::ReloadManager.new(path.to_s) { |_| ::Sebas::Platform::Config::ApplyOutcome.new([] of String, [] of String) }
+      manager.reload_from_file.accepted.should be_true
+
+      lark = "  lark:\n    accounts:\n      - id: lark-a\n        allow_missing_credentials: true\n        platform: feishu.cn\n        receive: ws-longconn\n        credentials: { app_id: a1 }\n"
+      candidate = BASE_YAML
+        .sub("agents:\n", lark + "agents:\n")
+        .sub("agent: main }\n", "agent: main }\n  - { channel: lark, account: lark-a, peer: \"oc_team\", agent: main }\n")
+      result = manager.reload_from_content(candidate)
+      result.accepted.should be_false
+      result.errors.join("\n").should contain("a group explicit binding must be the agent's only binding")
+      current = ::Sebas::Platform::Config::CURRENT.get
+      current.bindings.size.should eq(1)
+      current.bindings.first.channel.should eq("email")
+      current.bindings.first.agent.should eq("main")
+      FileUtils.rm_rf(dir)
+    end
+
     it "auto-reloads on watched-file changes with debounce (触发主路)" do
       dir = reload_tmp_dir("watch")
       path = dir / "config.yaml"
