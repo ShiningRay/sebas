@@ -3,6 +3,7 @@
 require "spec"
 require "json"
 require "file_utils"
+require "http/server"
 require "../../src/channels/qqbot/gateway"
 require "../../src/platform/store/qqbot_store"
 require "../../src/platform/bus/bus"
@@ -13,14 +14,24 @@ alias QNS = Sebas::Channels::Qqbot
 
 # API 替身：回放预置 HTTP 响应，记录请求（零网络）。
 class FakeQqApiTransport < QNS::Transport::ApiTransport
-  getter calls = [] of {String, String}
+  getter calls = [] of {String, String, String?}
 
   def initialize(@responses : Array({String, QNS::Transport::HttpResult}))
   end
 
   def post_json(url : String, body : Hash(String, JSON::Any),
                 token : String?, timeout_s : Int32) : QNS::Transport::HttpResult
-    @calls << {url, body.to_json}
+    @calls << {"POST", url, token}
+    respond(url)
+  end
+
+  def get_json(url : String, token : String?,
+               timeout_s : Int32) : QNS::Transport::HttpResult
+    @calls << {"GET", url, token}
+    respond(url)
+  end
+
+  private def respond(url : String) : QNS::Transport::HttpResult
     @responses.each do |entry|
       next unless url.includes?(entry[0])
       return entry[1]
@@ -64,6 +75,27 @@ private def qq_account : ::Sebas::Platform::Config::QqbotAccount
 end
 
 describe Sebas::Channels::Qqbot do
+  describe "HttpApiTransport 鉴权头" do
+    it "GET /gateway 用 QQBot 方案（非 Bearer）" do
+      seen = Channel(String).new(1)
+      server = HTTP::Server.new do |context|
+        seen.send("#{context.request.method} #{context.request.headers["Authorization"]?}")
+        context.response.content_type = "application/json"
+        context.response.print %({"url":"wss://api.sgroup.qq.com/websocket"})
+      end
+      address = server.bind_tcp("127.0.0.1", 0)
+      spawn { server.listen }
+      begin
+        result = QNS::Transport::HttpApiTransport.new.get_json(
+          "http://127.0.0.1:#{address.port}/gateway", "tok_1", 10)
+        result.status.should eq(200)
+        seen.receive.should eq("GET QQBot tok_1")
+      ensure
+        server.close
+      end
+    end
+  end
+
   describe "peer 编码（§6.3）" do
     it "C2C → c2c:<openid>；群聊 @ → group:<group_openid>" do
       c2c_payload = JSON.parse(%({"openid":"ou_c2c"}))
@@ -167,6 +199,8 @@ describe Sebas::Channels::Qqbot do
       # Identify 成功后会话持久化：FakeQqWs 回 sess-1/seq 7
       sessions.session_find("main").try(&.session_id).should eq("sess-1")
       sessions.session_find("main").try(&.last_seq).should eq(7)
+      api.calls.should contain({"GET", "https://api.bot.qq.com/gateway", "tok_1"})
+      api.calls.should_not contain({"POST", "https://api.bot.qq.com/gateway", "tok_1"})
     end
   end
 end

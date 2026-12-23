@@ -17,10 +17,13 @@ class ResumeRecordingApi < Sebas::Channels::Qqbot::Transport::ApiTransport
   def post_json(url : String, body : Hash(String, JSON::Any),
                 token : String?, timeout_s : Int32) : Sebas::Channels::Qqbot::Transport::HttpResult
     @calls << url
-    if url.includes?("gateway")
-      return Sebas::Channels::Qqbot::Transport::HttpResult.new(200, %({"url":"wss://api.sgroup.qq.com/ws"}))
-    end
     Sebas::Channels::Qqbot::Transport::HttpResult.new(200, %({"access_token":"tok","expires_in":"7200"}))
+  end
+
+  def get_json(url : String, token : String?,
+               timeout_s : Int32) : Sebas::Channels::Qqbot::Transport::HttpResult
+    @calls << url
+    Sebas::Channels::Qqbot::Transport::HttpResult.new(200, %({"url":"wss://api.sgroup.qq.com/ws"}))
   end
 end
 

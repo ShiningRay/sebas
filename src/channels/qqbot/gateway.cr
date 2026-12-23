@@ -66,17 +66,41 @@ module Sebas
         abstract class ApiTransport
           abstract def post_json(url : String, body : Hash(String, JSON::Any),
                                  token : String?, timeout_s : Int32) : HttpResult
+
+          # GET /gateway 等只读端点（POST /gateway 官方返回 405）。
+          abstract def get_json(url : String, token : String?,
+                                timeout_s : Int32) : HttpResult
         end
 
         class HttpApiTransport < ApiTransport
           def post_json(url : String, body : Hash(String, JSON::Any),
                         token : String?, timeout_s : Int32) : HttpResult
+            request("POST", url, body, token, timeout_s)
+          end
+
+          def get_json(url : String, token : String?,
+                       timeout_s : Int32) : HttpResult
+            request("GET", url, nil, token, timeout_s)
+          end
+
+          private def request(method : String, url : String,
+                              body : Hash(String, JSON::Any)?,
+                              token : String?, timeout_s : Int32) : HttpResult
             headers = HTTP::Headers{"Content-Type" => "application/json"}
-            headers["Authorization"] = "Bearer #{token}" if token
+            # QQ 开放平台鉴权方案是 `QQBot <access_token>`，Bearer 恒 401。
+            headers["Authorization"] = "QQBot #{token}" if token
             client = HTTP::Client.new(URI.parse(url))
             client.read_timeout = timeout_s.seconds
-            resp = client.post(url, headers: headers, body: body.to_json)
-            HttpResult.new(resp.status_code, resp.body)
+            begin
+              resp = if method == "GET"
+                       client.get(url, headers: headers)
+                     else
+                       client.post(url, headers: headers, body: body.to_json)
+                     end
+              HttpResult.new(resp.status_code, resp.body)
+            ensure
+              client.close
+            end
           end
         end
 
@@ -309,14 +333,17 @@ module Sebas
         private def fetch_gateway_url(token : String) : String?
           host = URI.parse(base_url).host || ""
           return unless ALLOWED_API_HOSTS.includes?(host)
-          result = @api_transport.post_json(base_url + "/gateway", {} of String => JSON::Any,
-            token, 10)
+          result = @api_transport.get_json(base_url + "/gateway", token, 10)
+          return unless result.status >= 200 && result.status < 300
           parsed = safe_json(result.body)
           return unless parsed
           url = parsed["url"]?.try(&.as_s?).presence
           return unless url
-          wss_host = URI.parse(url).host || ""
-          ALLOWED_WSS_HOSTS.includes?(wss_host) ? url : nil
+          uri = URI.parse(url)
+          return unless uri.scheme == "wss" && ALLOWED_WSS_HOSTS.includes?(uri.host || "")
+          url
+        rescue URI::Error
+          nil
         end
 
         private def base_url : String

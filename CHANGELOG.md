@@ -253,6 +253,7 @@
 
 ### Fixed
 
+- **QQ 探测与运行时取 gateway 地址改回官方 `GET /gateway` + `QQBot` 鉴权**：`accounts create --qr qqbot/<id>` 落地探测此前用 `POST /gateway` 恒收 HTTP 405，导致账号已保存但回执「连接未验证」；`GatewayAdapter#fetch_gateway_url` 同样错用 `POST`。`ApiTransport` 新增 `get_json`，探测与运行时统一 `GET /gateway`，`HttpApiTransport` 带 token 时改用官方 `Authorization: QQBot <access_token>`（原 `Bearer` 恒 401）；探测再校验响应 `url` 必须为白名单内 `wss://api.sgroup.qq.com/...` 才通过。真机已用扫码保存的 `qqbot/test3` 凭据走通真实探测，`NetworkProber#probe_qqbot` 回 `verified=true`。
 - **CLI 支持全局 `--config` / `-c` 放在子命令之前**：`sebas --config <path> <command> ...` 现统一生效于 gateway/tui/setup/accounts/mcp/plugin（此前只有各命令自己的参数位置可识别，`accounts create --qr ...` 等命令经全局选项会报 `unknown command: --config`）；命令内 `--config` / `-c` 优先于全局配置。accounts/mcp/plugin 先摘除配置选项再原样分发子命令参数，缺值或后随选项仍明确报错并退出 1，不回退默认配置；帮助新增全局用法行。
 - **钉钉扫码创建 `source` 改为官方已支持值 `openClaw`**：2026-12-23 官方《一键创建钉钉应用扫码接入流程》公开，`source` 定制需联系钉钉小二申请登记；未登记的 `sebas` 虽被 `init`/`begin` 接受，但 `verification_uri_complete` 不带 source、回落默认 OpenClaw 页，并可能因扫码组织无开发者权限被拒。`Dingtalk::Provider::SOURCE` 临时改为 `openClaw`（回显规范化为 `OPEN_CLAW`），扫码页带 `source=OPEN_CLAW`；同步更新 spec、设计文档与 WBS 口径，待自有 source 登记后再切回。
 
