@@ -66,7 +66,7 @@ describe Sebas::Platform::Onboarding::Dingtalk do
   end
 
   describe "begin" do
-    it "init 携带 source=sebas，再把内存 nonce 传给 begin；二维码用 verification_uri_complete" do
+    it "init 携带官方已支持的 source=openClaw，再把内存 nonce 传给 begin；二维码用 verification_uri_complete" do
       provider, transport = dt_provider(dt_ok(dt_init_body), dt_ok(dt_begin_body))
       began = provider.begin_authorization(1000_i64)
       began.verification_url.should eq("https://open.dingtalk.com/qr/abc")
@@ -81,7 +81,7 @@ describe Sebas::Platform::Onboarding::Dingtalk do
 
       transport.calls.size.should eq(2)
       transport.calls[0][0].should eq("https://oapi.dingtalk.com/app/registration/init")
-      transport.calls[0][1].should eq(%({"source":"sebas"}))
+      transport.calls[0][1].should eq(%({"source":"openClaw"}))
       transport.calls[1][0].should eq("https://oapi.dingtalk.com/app/registration/begin")
       transport.calls[1][1].should eq(%({"nonce":"s3cr3t-nonce"}))
     end
