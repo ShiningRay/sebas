@@ -296,11 +296,11 @@ module Sebas
             @store.finish_intent(message.event_id, "failed")
             return
           end
+          # 对话命令先于归档写闸：命令自身的拒绝路径会回显式错误（如归档拒绝），
+          # 不能让 reject_archived_write 静默吞掉；只读 /help、/status 照常放行。
+          return if handle_command_message(message, session_key)
           # 归档会话写拒绝（M4.4-WP3：归档可查不可写）；A4 只读命令放行
           return if reject_archived_write(message, session_key)
-          # 控制命令（M6.5-WP3 #266）：/stop 标记当前 turn、/flush 封存当前桶——
-          # 与 /steer 同族，命令本身不进批次、不写 user transcript
-          return if handle_command_message(message, session_key)
           @store.append_transcript(session_key, "user", message.content, source: Bus::MessageSource.of(message))
 
           task = turn_task(message, replay) # 重放复用 turn 行（见 gateway_dispatch）

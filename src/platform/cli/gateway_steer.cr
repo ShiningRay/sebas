@@ -38,6 +38,7 @@ module Sebas
           end
           if @lifecycle_store.archived?(session_key)
             Log.warn { "audit: steer rejected for archived session #{session_key} (event=#{message.event_id})" }
+            reply_control_receipt(message, session_key, "steer rejected: session is archived")
             @store.finish_intent(message.event_id, "failed")
             return true
           end

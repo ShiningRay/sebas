@@ -36,10 +36,30 @@ module Sebas
             # A3：符合文法但未注册——显式回执，不进批次、不送 LLM、不写 transcript。
             reply_unknown_command(message, session_key, lookup.name, record_intent)
             true
+          when CommandRegistry::Kind::Invalid
+            # 已注册命令的参数/形式非法：立即回错误回执，不进批次、不送 LLM、不写 transcript。
+            reply_command_error(message, session_key,
+              lookup.error || "error: invalid command（可用 /help 查看）", record_intent)
+            true
           else
             spec = lookup.spec
             return false unless spec
-            run_command_handler(message, session_key, spec, lookup.args, record_intent)
+            handled = begin
+              run_command_handler(message, session_key, spec, lookup.args, record_intent)
+            rescue ex
+              Log.error(exception: ex) { "command /#{spec.name} failed (event=#{message.event_id} session=#{session_key})" }
+              reply_command_error(message, session_key,
+                "error: /#{spec.name} failed: #{ex.message}", record_intent, status: "failed")
+              true
+            end
+            # 注册表命中后绝不能静默落回聊天/LLM：handler 漏接时回显式错误。
+            unless handled
+              reply_command_error(message, session_key,
+                "error: /#{spec.name} could not be executed（可用 /help 查看）", record_intent,
+                status: "failed")
+              return true
+            end
+            true
           end
         end
 
@@ -51,8 +71,8 @@ module Sebas
           when "help"    then handle_help_command(message, session_key, record_intent)
           when "status"  then handle_status_command(message, session_key, record_intent)
           when "new"     then handle_new_command(message, session_key, record_intent)
-          when "stop"    then handle_stop_command(message, session_key, record_intent)
-          when "flush"   then handle_flush_command(message, session_key, record_intent)
+          when "stop"    then handle_stop_command(message, session_key, record_intent, matched: true)
+          when "flush"   then handle_flush_command(message, session_key, record_intent, matched: true)
           when "steer"   then handle_steer_command(message, session_key, record_intent, args)
           when "approve" then handle_approval_command(message, session_key, "approve", args, record_intent)
           when "deny"    then handle_approval_command(message, session_key, "deny", args, record_intent)
@@ -211,6 +231,17 @@ module Sebas
           send_receipt(message, session_key, receipt)
           @store.finish_intent(message.event_id, "done") if record_intent
           Log.info { "audit: unknown command /#{name} (event=#{message.event_id} session=#{session_key})" }
+        end
+
+        # 非法命令/执行失败回执：单行纯文本，立即经 message.send 返回；不写
+        # transcript（错误控制行不进入后续 turn 上下文）。intent 幂等收口。
+        private def reply_command_error(message : Bus::InboundMessage, session_key : String,
+                                        receipt : String, record_intent : Bool,
+                                        status : String = "done") : Nil
+          return unless begin_control_intent(message, record_intent)
+          send_receipt(message, session_key, receipt)
+          @store.finish_intent(message.event_id, status) if record_intent
+          Log.info { "audit: command error receipt (event=#{message.event_id} session=#{session_key} receipt=#{receipt})" }
         end
 
         # /approve、/deny（M8.6-WP3 #655，A4/A5）：提升命令，先过白名单
