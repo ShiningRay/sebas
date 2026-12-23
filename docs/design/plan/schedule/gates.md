@@ -164,6 +164,15 @@ M11.6-WP5 未过，不得打 v0.9.0 tag；证据并入 `m11-gate.md`。
 任一「对话会话被封口」「封口失败改变 run 终态、账本或回执」「无写入的 run 留下空段」「关闭开关后仍登记或封口」「workflow.agent 非 main 的 hook 会话压缩配置与 provider 指向不同 agent」复现判 No-Go。
 M11.7-WP5 未过，不得打 v0.9.0 tag；证据并入 `m11-gate.md`。
 
+**M11.8 开工闸与 v0.9.0 发版（2026-12-23 追加）**：#1148（WP1）→ #1149（WP2）→ #1150（WP3）。
+跨子期边：#957（M11.3-WP2）→ #1149（同一 `turn_system_prompt` 注入点，先 #957 后 M11.8）。所有前置均为原生 blocked_by；
+M11.8 的 order 为 `[11, 8, n]`，排在 M11.7 `[11, 7, n]` 之后，不提前开工。期级门禁采用 B.3 五项 + 标准四条 +
+docs-check + verify docs/anchors，证据并入 `m11-gate.md` 的 M11.8 段。
+硬约束：身份块字段闭集与空值显式 unknown；不含 API key/base_url/配置路径/cwd/peer id/其他 agent 信息；开关关闭 system 消息逐字节一致；
+顺序为身份块 → SOUL/MEMORY/USER → 技能 → 工具协议 → 前台转介；fork 共用同一 build；自动化只断言注入内容，模型行为用探针矩阵人工记录。
+任一「身份块含秘密/路径/其他 agent 信息」「关闭开关仍有变化」「以自动化断言冒充模型行为验证」复现判 No-Go。
+M11.8-WP3 未过，不得打 v0.9.0 tag。
+
 **M12 开工闸与 v0.10.0 发版（2026-12-21 追加）**：#1016（WP1）→ #1017（WP2）→ #1018（WP3）。
 两条前置均为原生 blocked_by；M12 的 order 为 `[12, 0, n]`，排在 M11 之后，不提前开工。
 期级门禁采用 B.3 五项 + 标准四条 + docs-check + verify docs/anchors，证据归 `m12-gate.md`。

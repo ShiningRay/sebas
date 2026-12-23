@@ -39,6 +39,7 @@
 - [wbs/m12-sebas-cli.md](wbs/m12-sebas-cli.md) · M12.5 Sebas CLI 双模命令行工具：配置发现、IPC 复用、isatty/JSON/pretty/jq 输出、0–6 退出码、P0 命令树、P1 缺口与 SKILL.md/doctor（#419，6 实现包 10.5–15.5 pd；前置设计卡 #1054 不计）
 - [wbs/m12-agent-broadcast-notices.md](wbs/m12-agent-broadcast-notices.md) · M12.6 Agent 广播与系统状态通知：notice 会话、账号健康事件源、broadcast_id 幂等与逐目标聚合回执（#1035，6 包 10–16 pd）
 - [wbs/m13-self-update.md](wbs/m13-self-update.md) · M13 主程序自动更新与受控重启：受管安装与更新协议模型、签名清单与安全暂存、退出码 75 监督器、ready 提交与有界回滚、update 命令与自动策略、Release 签名清单与验收（#1112，5 包 16–27 pd）
+- [wbs/m11-agent-identity-prompt.md](wbs/m11-agent-identity-prompt.md) · M11.8 Agent 身份与运行环境注入：IdentityFacts 单一投影与 IdentityPrompt 纯函数、identity.inject 独立开关、turn system prompt 前置身份块、fork 快照共用与身份探针验收（#1134，3 包 2–3.5 pd）
 
 ## B 节：排期与门禁
 
@@ -57,7 +58,7 @@
 | 节 | 文件 | 内容 |
 |---|---|---|
 | C | [first-iteration.md](first-iteration.md) | 首迭代执行计划（W1–W2）逐块任务与验证 |
-| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) + [coverage-proposals-m12.md](coverage-proposals-m12.md) + [coverage-proposals-m13.md](coverage-proposals-m13.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；提案 §→WP 映射 D.1.2–D.1.29、D.1.30–D.1.36 与 D.1.37 分三册 |
+| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) + [coverage-proposals-m12.md](coverage-proposals-m12.md) + [coverage-proposals-m13.md](coverage-proposals-m13.md) + [coverage-proposals-m11-8.md](coverage-proposals-m11-8.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；提案 §→WP 映射 D.1.2–D.1.29、D.1.30–D.1.36、D.1.37 与 D.1.38 分四册 |
 | E | [risks.md](risks.md) | 外部依赖 1–31 与前置冒烟 |
 
 ## 维护约定
