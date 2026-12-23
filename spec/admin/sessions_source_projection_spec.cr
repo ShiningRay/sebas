@@ -133,6 +133,31 @@ module Sebas
         store.close
       end
     end
+
+    it "首次 touch 未显式传形态时取最近一次入站 ConversationTarget，无入站事件回退分类器" do
+      store, lifecycle, _dir = sessions_source_env
+      begin
+        # WeCom AIBot 群聊：peer 无固定前缀，分类器无法判定，必须取入站事件里的
+        # ConversationTarget（source.conversation_type=group）。
+        key = "agent:main:acct:wecom:chatid-1"
+        event = ::Sebas::Platform::Bus::InboundMessage.new(
+          "evt-1", "wecom", "acct", "chatid-1", "hi",
+          source: ::Sebas::Platform::Bus::SourceContext.new(conversation_type: "group", sender_id: "u1"))
+        store.db.exec(
+          "INSERT INTO session_inputs (event_id, session_key, source, sender, received_seq, received_at, payload, policy_snapshot, status) " \
+          "VALUES ('evt-1', ?, 'wecom', 'chatid-1', 1, '2026-12-19T00:00:00Z', ?, '{}', 'batched')",
+          key, event.to_json)
+        lifecycle.touch(key, "main", "user")
+        store.session_query_row(key).try(&.conversation_type).should eq("group")
+
+        # 无入站事件（sessions.ensure 预登记 / 测试直调）回退 peer 形态分类器。
+        lark = "agent:main:work:lark:oc_classified"
+        lifecycle.touch(lark, "main", "user")
+        store.session_query_row(lark).try(&.conversation_type).should eq("group")
+      ensure
+        store.close
+      end
+    end
   end
 
   describe "sessions.read sender 投影（M11-WP3 #929）" do

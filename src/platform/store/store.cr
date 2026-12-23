@@ -1450,6 +1450,17 @@ module Sebas
           )
         end
 
+        # 最近一次 admission 的原始事件载荷（M11-WP3 #929）：Lifecycle#touch 在
+        # 首次登记会话时据此取入站 ConversationTarget 的会话形态，避免各渠道
+        # 调用方各传一份。无输入（如 sessions.ensure 预登记）返回 nil。
+        def latest_session_input_payload(session_key : String) : String?
+          @db.query_one?(
+            "SELECT payload FROM session_inputs WHERE session_key = ? " \
+            "ORDER BY received_seq DESC, received_at DESC LIMIT 1",
+            session_key, as: String
+          )
+        end
+
         def session_input?(event_id : String) : Bool
           count = @db.query_one("SELECT COUNT(*) FROM session_inputs WHERE event_id = ?", event_id, as: Int64)
           count.positive?
