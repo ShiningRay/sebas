@@ -385,3 +385,43 @@ describe "workflow 删除前置与 file_for 定位（M10.4-WP3 #906）" do
     File.exists?(env[:workflows] / "zz-run.yaml").should be_true
   end
 end
+
+# M11.7-WP1 #993：compaction 块经 workflows.create / workflows.update 与热更新
+# 同口径生效（契约 compaction-run-terminal-seal.md §4.6）。
+describe "workflow.compaction 写命令同口径（M11.7-WP1 #993）" do
+  it "create 拒绝未知 compaction 键且不落盘" do
+    env = wf_write_env
+    bad = wf_yaml("cmp-bad") + "\ncompaction:\n  seal_on_run_end: true\n  unknown_key: 1\n"
+    result = env[:writer].create(bad)
+    result.status.should eq(400)
+    result.error.to_s.should contain("workflow.cmp-bad.compaction.unknown_key")
+    File.exists?(env[:workflows] / "cmp-bad.yaml").should be_false
+  end
+
+  it "update 拒绝非法 compaction 类型并保留原文件" do
+    env = wf_write_env
+    env[:writer].create(wf_yaml("cmp-upd")).status.should eq(201)
+    before = wf_revision(env[:dir], "cmp-upd")
+    bad = wf_yaml("cmp-upd") + "\ncompaction:\n  seal_on_run_end: nope\n"
+    result = env[:writer].update("cmp-upd", bad, before)
+    result.status.should eq(400)
+    result.error.to_s.should contain("workflow.cmp-upd.compaction.seal_on_run_end")
+    wf_revision(env[:dir], "cmp-upd").should eq(before)
+  end
+
+  it "create/update 接受合法 compaction 块；enabled:false 不校验 compaction 键闭集" do
+    env = wf_write_env
+    ok = wf_yaml("cmp-ok") + "\ncompaction:\n  seal_on_run_end: false\n"
+    env[:writer].create(ok).status.should eq(201)
+    env[:engine].workflows["cmp-ok"].compaction.try(&.seal_on_run_end).should be_false
+    before = wf_revision(env[:dir], "cmp-ok")
+    updated = wf_yaml("cmp-ok").sub("description: spec", "description: cmp-v2") +
+              "\ncompaction:\n  seal_on_run_end: true\n"
+    env[:writer].update("cmp-ok", updated, before).status.should eq(200)
+    env[:engine].workflows["cmp-ok"].compaction.try(&.seal_on_run_end).should be_true
+
+    disabled = wf_yaml("cmp-dis", enabled: false) + "\ncompaction:\n  unknown_key: 1\n"
+    env[:writer].create(disabled).status.should eq(201)
+    env[:reloader].registered?("cmp-dis").should be_false
+  end
+end

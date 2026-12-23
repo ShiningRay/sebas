@@ -70,6 +70,7 @@ TriggerEvent ──→ [条件求值] ──→ [动作序列执行（持久 Tas
 | `batch` | 否 | 会话批处理策略（§5.5 会话输入调度） |
 | `agent` | 否 | 执行身份，缺省 `main`；见下方派生规则 |
 | `recovery` | 否 | 安全动作自动恢复（M10，[unattended-recovery.md](../proposals/unattended-recovery.md) §7）：`enabled`（缺省 `true`，`false` 显式禁用）/ `max_attempts`（缺省 3，含原 Run 的总 Attempt 预算）/ `deadline_seconds`（可选，跨层共享最终 deadline 秒数）。缺省口径 Q7=C——只有 `replay: safe` 动作的结构化 transient 错误自动恢复；未标注动作、未分类错误与未启用配置行为不变 |
+| `compaction` | 否 | 无人值守 run 终态封口开关（M11.7，[compaction-run-terminal-seal.md](../proposals/compaction-run-terminal-seal.md) §4.6）：键闭集 `{seal_on_run_end}`，布尔，缺省 `true`；`false` 时 run 起始不登记归属会话、终态不封口 |
 
 **恢复预算 `recovery`（M10 契约，实现 #831）**：workflow 可选声明恢复预算与禁用开关。动作失败时
 Engine 在失败审计（memo / fail / ledger / task.end）落定后按 §8 顺序建恢复记录，到期扫描经原子
