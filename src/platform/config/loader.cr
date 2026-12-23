@@ -446,6 +446,10 @@ module Sebas
               tag = "channels.{{ ct.id }}.accounts[#{i}]"
               errors << "#{tag}.id must not be empty" if account.id.strip.empty?
               errors << "#{tag}.id '#{account.id}' duplicates an earlier account id" unless seen.add?(account.id)
+              if name = account.display_name
+                errors << "#{tag}.display_name must not be empty when set" if name.strip.empty?
+                errors << "#{tag}.display_name must be at most 80 characters" if name.size > 80
+              end
               validate_credential_refs("{{ ct.id }}", account.id, account.credential_refs, tag, errors)
               validate_{{ ct.id }}_account(account, tag, errors)
             end

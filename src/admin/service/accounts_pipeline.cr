@@ -142,6 +142,10 @@ module Sebas
           channel_fields(channel).each do |name|
             value = params.as_h[name]?
             next if value.nil?
+            # create 传空串 / null 的 display_name 视同未配置（与 update 清除同口径）。
+            if name == "display_name" && (value.raw.nil? || value.as_s?.try(&.strip.empty?))
+              next
+            end
             node[YAML::Any.new(name)] = json_to_yaml(value)
           end
           YAML.parse(node.to_yaml)
@@ -151,6 +155,11 @@ module Sebas
           channel_fields(channel).each do |name|
             value = params.as_h[name]?
             next if value.nil?
+            # display_name 是可选纯展示字段：update 传空串 / null 表示清除（落盘删键）。
+            if name == "display_name" && (value.raw.nil? || value.as_s?.try(&.strip.empty?))
+              mapping.delete(YAML::Any.new("display_name"))
+              next
+            end
             mapping[YAML::Any.new(name)] = json_to_yaml(value)
           end
         end
@@ -214,16 +223,18 @@ module Sebas
 
         # 各渠道可写的非标识字段（凭据与启停开关不在内，见 FORBIDDEN_UPDATE_KEYS）。
         private def channel_fields(channel : String) : Array(String)
-          case channel
-          when "email" then ["platform", "receive", "smtp"]
-          when "wecom" then ["mode", "callback_path", "api_base_url"]
-          when "lark"  then ["platform", "receive"]
-          when "slack" then ["api_base_url"]
-            # Telegram（M10.2-WP6 #880 凭据三形态）：非秘密身份字段可写；
-            # 凭据仍只走 rotate-credential（source-only）。
-          when "telegram" then ["bot_username", "api_base_url"]
-          else                 [] of String
-          end
+          fields = case channel
+                   when "email" then ["platform", "receive", "smtp"]
+                   when "wecom" then ["mode", "callback_path", "api_base_url"]
+                   when "lark"  then ["platform", "receive"]
+                   when "slack" then ["api_base_url"]
+                     # Telegram（M10.2-WP6 #880 凭据三形态）：非秘密身份字段可写；
+                     # 凭据仍只走 rotate-credential（source-only）。
+                   when "telegram" then ["bot_username", "api_base_url"]
+                   else                 [] of String
+                   end
+          # 账号展示别名（M11-WP4 #930）：所有渠道通用的可选纯展示字段。
+          fields + ["display_name"]
         end
 
         private def receipt(channel : String, account_id : String, reloaded : Reload,

@@ -918,6 +918,8 @@ module Sebas
         getter sessions_dir : Path
 
         @db : ::DB::Database
+        @closed = false
+        getter? closed : Bool
 
         def initialize(db_path : String | Path, sessions_dir : String | Path? = nil)
           @path = Path[db_path].expand
@@ -961,6 +963,7 @@ module Sebas
         end
 
         def close : Nil
+          @closed = true
           @db.close
         end
 
@@ -1276,6 +1279,11 @@ module Sebas
           sql = "INSERT INTO memos (key, value, created_at) VALUES (?, ?, ?) " \
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
           @db.exec(sql, key, value, now)
+        end
+
+        # 删除 memo 条目（M11-WP4 #930 名称缓存刷新成功后清失败退避标记）。
+        def memo_delete(key : String) : Nil
+          @db.exec("DELETE FROM memos WHERE key = ?", key)
         end
 
         # 会话转录：SQLite 权威 + JSONL 人可读归档双写（§6.1，A4 升级）。

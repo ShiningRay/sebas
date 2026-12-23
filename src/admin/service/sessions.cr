@@ -3,6 +3,7 @@ require "./result"
 require "../../platform/store/store"
 require "../../platform/bus/conversation_target"
 require "../ipc/session_query"
+require "../../channels/name_lookup"
 
 # 会话域命令服务（M9.1-WP1 #677，契约 web-agent-console.md §3.1/§4.2）。
 #
@@ -51,7 +52,7 @@ module Sebas
           latest = store.latest_transcripts
           Result.ok({
             "sessions" => JSON::Any.new(rows.map { |row| JSON::Any.new(row.session_key) }),
-            "entries"  => JSON::Any.new(rows.map { |row| JSON::Any.new(entry_json(row, latest[row.session_key]?)) }),
+            "entries"  => JSON::Any.new(rows.map { |row| JSON::Any.new(entry_json(store, row, latest[row.session_key]?)) }),
           })
         end
 
@@ -62,7 +63,7 @@ module Sebas
           key = params["session_key"]?.try(&.as_s?) || ""
           row = store.session_query_row(key)
           if archived_path = row.try(&.archived_path)
-            return read_archive(archived_path, data_dir, params, key)
+            return read_archive(store, archived_path, data_dir, params, key)
           end
           # SQLite 路径：entries 带持久 cursor（transcripts.id），after_cursor
           # 只取更新行（M6.5-WP2 #265，契约 09 §会话查询）。
@@ -87,7 +88,7 @@ module Sebas
           entries = visible.map do |entry|
             row = {cursor: entry.id, created_at: entry.created_at, role: entry.role, content: entry.content}
             if source = entry.source
-              row = row.merge({source: JSON.parse(source.to_json), sender: sender_json(source)})
+              row = row.merge({source: JSON.parse(source.to_json), sender: sender_json(store, source)})
             end
             JSON::Any.new(row.to_json)
           end
@@ -99,7 +100,7 @@ module Sebas
         end
 
         # 归档回放：整份返回，不接受 after_cursor、不受 limit 影响。
-        private def self.read_archive(archived_path : String, data_dir : Path,
+        private def self.read_archive(store : ::Sebas::Platform::Store::Store, archived_path : String, data_dir : Path,
                                       params : Hash(String, JSON::Any), key : String) : Result
           if params["after_cursor"]?
             return Result.invalid("after_cursor is not accepted for archived session #{key} (archive replay is full-only)")
@@ -109,7 +110,32 @@ module Sebas
           rescue ex : ::Sebas::Admin::IPC::ArchiveUnavailable
             return Result.invalid(ex.message.to_s)
           end
-          Result.ok({"entries" => JSON::Any.new(entries), "has_more" => JSON::Any.new(false)})
+          Result.ok({"entries" => JSON::Any.new(archive_entries_with_names(store, entries)), "has_more" => JSON::Any.new(false)})
+        end
+
+        # 归档回放的 sender.display_name 同样取名称缓存（未命中先回退 null，后台刷新）。
+        private def self.archive_entries_with_names(store : ::Sebas::Platform::Store::Store,
+                                                    entries : Array(JSON::Any)) : Array(JSON::Any)
+          entries.map { |raw| archive_entry_with_name(store, raw) }
+        end
+
+        private def self.archive_entry_with_name(store : ::Sebas::Platform::Store::Store,
+                                                 raw : JSON::Any) : JSON::Any
+          obj = JSON.parse(raw.as_s)
+          hash = obj.as_h
+          return raw unless (source = hash["source"]?) && (sender = hash["sender"]?)
+          channel = source["channel"]?.try(&.as_s?)
+          account = source["account"]?.try(&.as_s?)
+          sender_id = source["sender_id"]?.try(&.as_s?) || source["sender"]?.try(&.as_s?)
+          return raw unless channel && account && (sender_hash = sender.as_h?)
+          name = ::Sebas::Channels::NameLookup.name_for(store, channel, account,
+            ::Sebas::Channels::NameLookup::USER, sender_id)
+          sender_hash["display_name"] = JSON::Any.new(name)
+          hash["sender"] = JSON::Any.new(sender_hash)
+          # 条目保持 JSON 字符串形状（与 SQLite 路径一致；IPC 载荷是字符串数组）。
+          JSON::Any.new(hash.to_json)
+        rescue
+          raw
         end
 
         # `limit` 校验与取值分离，避免 `read` 圈复杂度继续膨胀（ameba 上限 12）。
@@ -127,7 +153,7 @@ module Sebas
           parsed ? parsed.to_i : 0
         end
 
-        private def self.entry_json(row : ::Sebas::Platform::Store::SessionQueryRow,
+        private def self.entry_json(store : ::Sebas::Platform::Store::Store, row : ::Sebas::Platform::Store::SessionQueryRow,
                                     latest : ::Sebas::Platform::Store::TranscriptRow?) : Hash(String, JSON::Any)
           archived = row.archived_path
           fork_id = row.fork_id
@@ -141,16 +167,17 @@ module Sebas
             # fork_child 会话带 fork_id；其余 kind 与「只有转录的隐式行」显式 null
             # （契约 §4.3：区分「没有」与「未暴露」）。
             "fork_id"      => fork_id ? JSON::Any.new(fork_id) : JSON::Any.new(nil),
-            "source"       => source_json(row, latest),
+            "source"       => source_json(store, row, latest),
             "last_message" => last_message_json(latest),
           }
         end
 
-        # sessions.list 的 source 投影（M11-WP3 #929，契约 external-conversation-session-model.md
-        # §4.5）：非外部会话为 null；外部会话从五段键取三元组，conversation_type
-        # 顺序为「会话行持久化值 → peer 形态分类器 → unknown」；title 待 WP4 名称
-        # 缓存，account_name 暂无账号 display_name 配置时回退 account_id。
-        private def self.source_json(row : ::Sebas::Platform::Store::SessionQueryRow,
+        # sessions.list 的 source 投影（M11-WP3 #929 / M11-WP4 #930，契约
+        # external-conversation-session-model.md §4.5/§4.6）：非外部会话为 null；
+        # 外部会话从五段键取三元组，conversation_type 顺序为「会话行持久化值 →
+        # peer 形态分类器 → unknown」；title 读平台名称缓存（未命中/过期回退 null
+        # 并后台刷新），account_name 取账号 display_name，未配置回退 account_id。
+        private def self.source_json(store : ::Sebas::Platform::Store::Store, row : ::Sebas::Platform::Store::SessionQueryRow,
                                      latest : ::Sebas::Platform::Store::TranscriptRow?) : JSON::Any
           parts = ::Sebas::Platform::Store::SessionKey.source_parts(row.session_key)
           return JSON::Any.new(nil) unless parts && row.kind == "user"
@@ -163,14 +190,17 @@ module Sebas
                                   conversation_type)
                               end
           thread_id = latest.try(&.source).try(&.thread_id)
+          title = ::Sebas::Channels::NameLookup.name_for(store, parts[:channel_type],
+            parts[:account_id], ::Sebas::Channels::NameLookup::CONVERSATION, parts[:conversation_id])
+          account_name = ::Sebas::Channels::NameLookup.account_name(parts[:channel_type], parts[:account_id])
           JSON::Any.new({
             "channel_type"      => JSON::Any.new(parts[:channel_type]),
             "account_id"        => JSON::Any.new(parts[:account_id]),
-            "account_name"      => JSON::Any.new(parts[:account_id]),
+            "account_name"      => JSON::Any.new(account_name),
             "conversation_type" => JSON::Any.new(conversation_type),
             "conversation_id"   => JSON::Any.new(parts[:conversation_id]),
             "thread_id"         => thread_id ? JSON::Any.new(thread_id) : JSON::Any.new(nil),
-            "title"             => JSON::Any.new(nil),
+            "title"             => JSON::Any.new(title),
           })
         end
 
@@ -187,11 +217,14 @@ module Sebas
           })
         end
 
-        # sessions.read 行带来源时的 sender 投影；display_name 待 WP4 名称缓存，当前 null。
-        private def self.sender_json(source : ::Sebas::Platform::Bus::MessageSource) : Hash(String, JSON::Any)
+        # sessions.read 行带来源时的 sender 投影（M11-WP4 #930）：display_name 读
+        # 名称缓存，未命中 / 过期 / 失败退避时回退 null（调用方展示回退 sender_id）。
+        private def self.sender_json(store : ::Sebas::Platform::Store::Store, source : ::Sebas::Platform::Bus::MessageSource) : Hash(String, JSON::Any)
+          name = ::Sebas::Channels::NameLookup.name_for(store, source.channel, source.account,
+            ::Sebas::Channels::NameLookup::USER, source.sender_id)
           {
             "id"           => JSON::Any.new(source.sender_id),
-            "display_name" => JSON::Any.new(nil),
+            "display_name" => JSON::Any.new(name),
           }
         end
 

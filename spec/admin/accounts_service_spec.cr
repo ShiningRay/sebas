@@ -39,6 +39,72 @@ class ServiceFakeChannelAdapter < Sebas::Channels::ChannelAdapter
   end
 end
 
+describe "账号 display_name（M11-WP4 #930）" do
+  it "accounts.list 回执返回 display_name；缺省为 null" do
+    env = accounts_service_env("display-name-list")
+    rows = service_rows(env[:service])
+    lark = rows.find { |row| row["channel"].as_s == "lark" && row["account_id"].as_s == "feishu-main" } ||
+           raise "missing lark account row"
+    lark.as_h.has_key?("display_name").should be_true
+    lark["display_name"].raw.should be_nil
+  end
+
+  it "accounts.update 可改 display_name 且热更新生效；空串清除" do
+    env = accounts_service_env("display-name-update")
+    result = env[:service].update(JSON.parse(
+      %({"channel":"lark","account_id":"feishu-main","display_name":"工作飞书"})))
+    result.status.should eq(200)
+    lark = ::Sebas::Platform::Config::CURRENT.get.channels.lark.try(&.accounts.find { |a| a.id == "feishu-main" })
+    lark.try(&.display_name).should eq("工作飞书")
+    row = service_rows(env[:service]).find do |item|
+      item["channel"].as_s == "lark" && item["account_id"].as_s == "feishu-main"
+    end || raise "missing lark account row"
+    row["display_name"].as_s.should eq("工作飞书")
+    File.read(env[:path]).should contain("display_name: 工作飞书")
+
+    cleared = env[:service].update(JSON.parse(
+      %({"channel":"lark","account_id":"feishu-main","display_name":""})))
+    cleared.status.should eq(200)
+    lark_after = ::Sebas::Platform::Config::CURRENT.get.channels.lark.try(&.accounts.find { |a| a.id == "feishu-main" })
+    lark_after.try(&.display_name).should be_nil
+    File.read(env[:path]).should_not contain("display_name")
+  end
+
+  it "Loader 拒绝空白 display_name 与超过 80 字符的 display_name" do
+    blank = <<-YAML
+      agents:
+        main: { model: fake/chat }
+      channels:
+        lark:
+          accounts:
+            - id: lark-a
+              platform: feishu.cn
+              receive: ws-longconn
+              display_name: "   "
+              credentials: { app_id: a, app_secret: b }
+      YAML
+    expect_raises(::Sebas::Platform::Config::ValidationError, /display_name/) do
+      ::Sebas::Platform::Config::Loader.from_content(blank)
+    end
+
+    long = <<-YAML
+      agents:
+        main: { model: fake/chat }
+      channels:
+        lark:
+          accounts:
+            - id: lark-a
+              platform: feishu.cn
+              receive: ws-longconn
+              display_name: #{("x" * 81).to_json}
+              credentials: { app_id: a, app_secret: b }
+      YAML
+    expect_raises(::Sebas::Platform::Config::ValidationError, /display_name/) do
+      ::Sebas::Platform::Config::Loader.from_content(long)
+    end
+  end
+end
+
 class ServiceFakeVault < Sebas::Platform::Keys::Vault
   getter store = Hash(String, String).new
 
