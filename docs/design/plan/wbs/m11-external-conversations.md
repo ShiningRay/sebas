@@ -7,6 +7,7 @@
 > 契约：[external-conversation-session-model.md](../../proposals/external-conversation-session-model.md)；
 > Proposal [#923](https://github.com/ShiningRay/sebas/issues/923) 已 accepted-design 并排入 M11。
 > 期子卡 [#926](https://github.com/ShiningRay/sebas/issues/926)。
+> 实现进度（2026-12-24）：WP1–WP5 已合入（#927/#928/#929/#930/#931）；WP6 文档回写（#932）；WP7 独立验收待做。
 > 本文件只覆盖 #923 七包；M11 另含子期 M11.2（#161）六包 9.5–16 pd、M11.3（#949）七包 11–18 pd 与 M11.4（#948）五包 4–6 pd、M11.5（#950）六包 9.5–15 pd、M11.6（#951）五包 7–11.5 pd、M11.7（#985）五包 3.5–6.5 pd，
 > M11 合计 41 包 / 54–89 pd。
 
@@ -104,7 +105,7 @@ Agent → 账号 → 渠道 → 私聊 / 群聊只读展示。Maintainer 2026-12
 ### M11-WP6 契约与文档回写：spec 03/05/06/09 与接入检查表（1–1.5 pd，#932）
 
 - 目标：契约条款落进 spec 与 CHANGELOG；新 Channel 接入有检查表；Binding 行为变更有迁移指引。
-- 范围：`spec/05` 新增 §5.10「外部对话目标与接入检查表」并对全部渠道逐项对照；`spec/06` §6.1 peer 语义；
+- 范围：`spec/05` 新增 §5.11「外部对话目标与接入检查表」（原计划 §5.10，因 M10.2-WP8 已占用而顺延）并对全部渠道逐项对照；`spec/06` §6.1 peer 语义；
   `spec/09` §9.2 来源投影字段；`spec/03` §3.2 路由形态维度与群绑定独占；契约实现偏差回写；CHANGELOG 条目
   含行为变更与迁移指引。
 - 交付物：四份 spec 回写、检查表、迁移指引、CHANGELOG。
