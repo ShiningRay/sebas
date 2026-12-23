@@ -314,6 +314,10 @@
   无 providers 时用 legacy `deepseek/deepseek-chat`；显式声明任一 agent 则原样不补。
   生成不写回 YAML；`Providers::Spec` 登记各厂商的默认模型建议。 (#1109)
 
+- **`sebas setup` 读取 `.env`**：与 gateway 同口径在加载现有配置前并入 `<home>/.env`
+  （`SEBAS_ENV_FILE` / `--env-file PATH` 覆盖，`--no-env-file` 关闭），配置里的
+  `${LLM_API_KEY}` 等占位符不再被 setup 入口误判为 unresolved；坏 `.env` 明确拒启。 (#1114)
+
 ### Documentation
 
 - **M9 期级门禁记录与收尾回写**：新增 `docs/design/review/m9-gate.md`——在 `2db3570` 上实跑调度四条与文档三查

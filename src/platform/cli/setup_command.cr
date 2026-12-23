@@ -26,12 +26,13 @@ module Sebas
 
         Log = ::Sebas::Log.for("cli.setup")
 
-        USAGE = "usage: sebas setup [--config config.yaml] [--data-dir DIR] " \
-                "[--non-interactive --input answers.json] [--yes]"
+        USAGE = "usage: sebas setup [--config config.yaml] [--env-file PATH | --no-env-file] " \
+                "[--data-dir DIR] [--non-interactive --input answers.json] [--yes]"
 
         record Existing, config : ::Sebas::Platform::Config::Config?, error : String?
 
-        record Options, config : String?, data_dir : String?, non_interactive : Bool, input : String?
+        record Options, config : String?, data_dir : String?, non_interactive : Bool, input : String?,
+          env_file : String?, no_env_file : Bool
 
         def run_setup(args : Array(String), stdin : IO = STDIN, stdout : IO = STDOUT,
                       keyring : ::Sebas::Platform::Keys::WinCredentialStore? = ::Sebas::Platform::Keys.platform_keyring,
@@ -39,10 +40,24 @@ module Sebas
           options = parse_options(args, stdout)
           return 1 if options.nil?
 
-          context = ::Sebas::Platform::Config::PathContext.resolve(options.config, Path[Dir.current])
+          context = ::Sebas::Platform::Config::PathContext.resolve(options.config, Path[Dir.current],
+            env_file: options.env_file)
           config_path = context.config_path
           data_dir = ::Sebas::Platform::Config::PathContext.resolve_data_dir(
             options.data_dir, context.home, context.config_dir)
+
+          # 与 gateway / tui 同口径加载 `.env`（#223）：setup 加载现有配置前先注入
+          # 进程 ENV，否则 `${LLM_API_KEY}` 会在入口被误判为 unresolved 而无法进入向导。
+          unless options.no_env_file
+            begin
+              env_warnings = ::Sebas::Platform::Config::Env.load_path(context.env_file)[1]
+              env_warnings.each { |warning| Log.warn { warning } }
+            rescue ex : ::Sebas::Platform::Config::ConfigError
+              Log.error { ex.message.to_s }
+              return 1
+            end
+          end
+
           existing = load_existing(config_path)
 
           if options.non_interactive
@@ -204,11 +219,14 @@ module Sebas
         end
 
         # 每项都要求显式取值：`--config --non-interactive` 这类误写不能悄悄吃掉下一个 flag。
+        # ameba:disable Metrics/CyclomaticComplexity — CLI 选项闭集，每个 flag 一个分支
         private def parse_options(args : Array(String), stdout : IO) : Options?
           config : String? = nil
           data_dir : String? = nil
           non_interactive = false
           input : String? = nil
+          env_file : String? = nil
+          no_env_file = false
 
           index = 0
           while index < args.size
@@ -220,6 +238,11 @@ module Sebas
             when "--data-dir"
               index += 1
               data_dir = args[index]? || return reject(stdout, "--data-dir 需要一个路径")
+            when "--env-file"
+              index += 1
+              env_file = args[index]? || return reject(stdout, "--env-file 需要一个路径")
+            when "--no-env-file"
+              no_env_file = true
             when "--non-interactive"
               non_interactive = true
             when "--input"
@@ -235,7 +258,11 @@ module Sebas
             end
             index += 1
           end
-          Options.new(config, data_dir, non_interactive, input)
+          if no_env_file && env_file
+            reject(stdout, "--env-file and --no-env-file are mutually exclusive")
+            return
+          end
+          Options.new(config, data_dir, non_interactive, input, env_file, no_env_file)
         end
 
         private def reject(stdout : IO, message : String?) : Nil

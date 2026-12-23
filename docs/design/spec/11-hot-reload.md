@@ -59,6 +59,8 @@ end
   首版不支持 `.env` 内 `${VAR}` 嵌套展开与多行值。
   未显式指定且 `<home>/.env` 不存在时，回退到配置文件同目录的 `.env`
   （legacy 项目目录场景，与配置文件回退同口径）。
+- `sebas setup` 在加载现有配置前按同一路径规则读取一次 `.env`（`--env-file` /
+  `--no-env-file` / `SEBAS_ENV_FILE` 同义）；它不进入热更新管线，只影响该次 setup 进程。
 - **dotenv 热更新**：`ReloadManager` 的 watch 目标从单文件扩为 `{config.yaml, .env}`。重载顺序：解析候选 `.env` → 用候选层校验 config（不提前写进程 ENV）→ 全过才换 overlay 与 `CURRENT`。
   - overlay 只撤销自己注入的键（上一轮注入、本轮消失且 shell 原本没有）；shell export 的同名变量永不覆盖、永不删除。
   - 任一失败整体保旧；直读 ENV 的启动期入口（`SEBAS_HTTP_TOKEN`、`LOG_LEVEL`）只在下次进程启动时重读。
