@@ -240,7 +240,8 @@ module Sebas
         unless File.exists?(ctx.config_path)
           # 首次启动不拿「没配置」当拒启：进入同一套 setup 向导；成功提交后继续
           # 这次的 gateway 启动（用户本来要的就是启动）。非 TTY 由 setup 自己拒。
-          status = FirstRunSetup.enter(ctx, stdin, stdout, gateway_continues: true)
+          status = FirstRunSetup.enter(ctx, stdin, stdout, gateway_continues: true,
+            env_file: first_run_env_file(ctx, no_env_file), no_env_file: no_env_file)
           return 1 unless status == 0
           stdout.puts "配置已就绪，继续启动 gateway。"
         end
@@ -274,6 +275,12 @@ module Sebas
       rescue ex : Config::ConfigError
         Log.error { "config rejected: #{ex.message}" } # 失败即拒启（M0-WP2 验收）
         1
+      end
+
+      # gateway 的 --env-file / --no-env-file 原样传给自动转入的 setup，避免首启
+      # 路径丢掉调用方显式选择的 .env 口径。
+      private def first_run_env_file(ctx : Config::PathContext, no_env_file : Bool) : String?
+        no_env_file ? nil : ctx.env_file.try(&.to_s)
       end
 
       # 强杀演练写入器（M0-WP8）：写 intent+task+checkpoint 后挂起，等待被 taskkill /F

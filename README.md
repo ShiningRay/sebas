@@ -165,7 +165,8 @@ export LLM_API_KEY=...
 ```
 
 Process environment wins over `<home>/.env`; `--env-file PATH` overrides the location and
-`--no-env-file` disables it. Unresolved references refuse startup.
+`--no-env-file` disables it. `sebas setup` uses the same `.env` lookup before validating an
+existing config and accepts the same two flags. Unresolved references refuse startup.
 
 The gateway:
 
