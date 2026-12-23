@@ -175,16 +175,15 @@ Implementer 侧证据齐备：七包全部合并（前六包）+ 本包故障矩
 |---|---|---|---|
 | 1 | 两个断链修复有修复前失败、修复后通过证据 | 已验证 | WP1 diff（COMMANDS 缺 bindings 三条 + dispatch 缺 verify 行）；manifest spec known/call 一致性断言 |
 | 2 | 67 条 method+path、认证、未装配行为可复跑基线 | 已验证 | commands_manifest_spec 5 例（REGISTRY route_table 双向完备 + 门面 501） |
-| 3 | 新增 handler 文件即被发现并路由（compile fixture） | 已验证 | WP2 宏枚举 all_subclasses 构造（12 域文件 67 handler）；Registry.new(handlers) 构造即 fixture 入口 |
-| 4 | 未知认证 fail-closed、仅 sessions.list 匿名、未装配 501 | 已验证 | manifest spec「known? 全集为真」+ SessionsListHandler#anonymous?（WP5 从 ANONYMOUS_READ 迁移） |
-| 5 | 全仓无第二份命令/认证/HTTP 权威 | 已验证 | WP5：ANONYMOUS_READ 删除、COMMAND_ROUTES 删除（WP2）、COMMANDS=REGISTRY.names 派生；commands.cr 收口 164 行纯组合根 |
+| 3 | 新增 handler 文件即被发现并路由（compile fixture） | **已验证（#1137 后双端实测）** | 首轮独立 fixture 发现仅 HTTP 生效、IPC unknown command（B1）；PR #1137 补齐后阶段二独立终验仅新增 `fixture_echo.cr` 一个文件即同时被真实 IPC（带 token ok:true）与 HTTP（200）自动路由 |
+| 4 | 未知认证 fail-closed、仅 sessions.list 匿名、未装配 501 | **已验证（#1137 后 socket 实测）** | 阶段二独立终验：无 token 真实 socket 调全量 67 条仅 `sessions.list` 放行、66 条全被拒；未装配错误帧带 `status:501` 与 HTTP 文案一致 |
+| 5 | 全仓无第二份命令/认证/HTTP 权威 | **已验证（#1137 单源化后）** | WP5 删除 `ANONYMOUS_READ`/`COMMAND_ROUTES`；#1137 进一步将 IPC socket 的旧手工白名单（曾漏 33 条）改为入口 `Commands.known?` → `registry_response`（`Commands.auth_required?`），静态测试断言 `legacy_dispatch` 的 case 零 REGISTRY 命令重叠 |
 | 6 | 破坏性 fallback 不复现 | 已验证 | WP4：plugins_write/recoveries_write else 默认卸载/取消改显式分支 + invalid，spy writer 故障样例四例零误触 |
 
 ## 未验证清单
 
-- 独立 verifier 复跑 compile fixture 与双传输对照（本段为 Implementer 自验汇编，
-  终验按「执行与验收分离」由独立 Verifier 进程复核）。
-- 真机/人工走查项无（Admin 域全自动化覆盖）。
+- **独立 Verifier 两阶段复核已完成闭环**：首轮复跑（`991a344c`）发现 IPC 手工白名单 B1 与读认证 M2 打回 → 建卡 #1136 → PR #1137 修复 → 阶段二独立进程终验 `通过`（PR #1137 已合并为 `199df1d2`）。
+- 真机/人工走查项无（Admin 域以真实 socket/HTTP 自动化复核覆盖；IPC 专有非 REGISTRY 帧边界已在 §9.3 注明）。
 
 ---
 
@@ -243,8 +242,6 @@ Maintainer 用 #1129（source 改 `openClaw`）后代码做真机扫码**未通�
 
 # M10.4 workflow 写命令闭环验收段（WP6 #909 自动化证据汇编，2026-12-22）
 
-> 补齐一级段标题（原稿漏写 H1 挂在 M10.3 段下）。
-
 ## M10.4 包一览（六包）
 
 | 工作包 | issue | PR | squash |
@@ -280,7 +277,7 @@ main 代码 WP1–WP5 合并后产物，`curl` 逐条复跑 HTTP + python NDJSON
 ## 未验证清单（真机走查入口，Maintainer/Verifier 执行）
 
 1. 竞态两路径（对账落 DuplicateId / 其余）真机复现：写盘与重载窗口需注入点，spec 已全覆盖；真机不可稳定构造，标注「未实测（真机）」。
-2. IPC 传输 `workflows.create` 写命令直调回 `unknown command`（同命令 HTTP 正常）——疑似 IPC 帧路由对写命令域的装配缺口，**建议另开研判卡**核实（不阻断本子期：F1–F8 口径的 IPC 同形以 list 形状断言为准，且 service_spec 双传输同形已覆盖写命令）。
+2. ~~IPC `workflows.create` 回 `unknown command`~~ **已确证根因并修复关闭（#1136 / PR #1137，merge `199df1d2`）**：独立 Verifier 证实系 IPC 旧手工白名单漏接 33 条 REGISTRY 命令（非组帧问题），PR #1137 将 socket 分发接入 `Commands` registry 后，阶段二独立终验实测 `workflows.create` 经 IPC 回 `ok:true` 落盘并与 HTTP 201 同形，`update/delete/enable` 与 `runs.cancel` 亦可用。
 3. `hook 名 202` 的 webhook 投递实际执行（本轮验证注册保留语义；投递链路属 M9.2 既有面）。
 
 ## No-Go 红线复核
@@ -290,8 +287,6 @@ main 代码 WP1–WP5 合并后产物，`curl` 逐条复跑 HTTP + python NDJSON
 真机走查按同一红线复核。
 
 # M10.5 Agent 模板语义验收段（WP5 #920 自动化证据汇编，2026-12-22）
-
-> 补齐一级段标题（原稿漏写 H1 挂在 M10.4 段下）。
 
 ## M10.5 包一览（五包）
 
@@ -374,3 +369,28 @@ discovery token、email:test-acc 白名单），main WP1–WP3 合并后产物�
 「白名单外身份派发」「/fork 产生 pending 审批」「受理同步等待 fork 终态」「join.report
 落到当前会话以外」四项均未复现（E2 fail-closed、E3 豁免锁定、E6 spawn 异步、join 回写
 经既有 JoinWriter 落父会话）；真机走查按同一红线复核。
+
+---
+
+---
+
+# M10 期级 M-gate 总结与判定（2026-12-23，Maintainer 裁决）
+
+- 核验对象：全部 42 个工作包与追加修复合入后的 main；IPC 阻断修复 PR #1137 squash merge 为 `199df1d2`（关闭 #1136）。
+- 首轮独立 Verifier（`991a344c` 干净沙箱、独立进程）基线全绿：全量 `crystal spec` **2930/0 failures/0 errors/10 pending**（exit 0）、`format --check` 过、`ameba` **822/0**、release build 成功、`check_docs` FAIL 0/WARN 62、分批 `verify docs` 与 `verify anchors` 0 blocker/0 must_fix；远端 main CI run `51333508477` 各 job 真 success。
+- 首轮独立核验发现 M10.1 IPC 未接 registry（B1：33/67 `unknown command`）与读认证缺口（M2）判打回 → Maintainer 裁决 `fix_first` → PR #1137 修复（head `171e506` 两平台 CI 全绿、`verify merge --pre` `ok:true`）。
+- **阶段二独立 Verifier 终验（不同进程）结论：`通过`**：33 条缺失命令真实 socket 33/33 有响应且无路由兜底 `unknown command`；`workflows.create` 经 IPC 回 `ok:true` 真落盘并与 HTTP 201 同形，`update/delete/enable` 与 `runs.cancel` 生效；无 token socket 全量 67 条仅 `sessions.list` 放行；错误帧 `status` 与 HTTP 一致；compile fixture 仅加 1 个 handler 文件即在 IPC/HTTP 双端自动路由且需 token。终验参考远端 `4802976` 全量 Linux spec CI 2937 例 0 失败（job `158633811022`）。
+
+| 子期 | 结论 | 依据与限制 |
+|---|---|---|
+| M10 主线（恢复 7 包） | 自动化通过 | 九项主线与必注入故障覆盖；外部 reconcile 与 LLM 建议质量未实测 |
+| M10.1 Admin 命令注册 | 修复后终验通过 | #1019 五包合并 + PR #1137 IPC 单源化修复 + 两阶段独立核验闭环 |
+| M10.2 微信/QQ/TG | 已验通过；Managed 顺延 | 微信扫码与往返、QQ 扫码与收发、TG 手工 `bot_token` 均 Maintainer 真机已验；TG Managed 扫码顺延（三条件齐） |
+| M10.3 钉钉 | 冻结未并入 | Maintainer 真机未通过裁决跳过（三条件齐，README/15-risks 标不可用），不作本期阻断 |
+| M10.4 写命令闭环 | 通过 | F1–F8 已验；IPC 缺口由 #1137 修复验证；竞态窗口真机未构造（spec 全覆盖） |
+| M10.5 模板同层 | E1–E7 通过；E8 顺延 | E8 裁决顺延移出本期（契约/§14 已修）；TUI 键盘与模板迁移两项按「未实测」放行（M9 先例） |
+| M10.6 `/fork` | 已验收 | 自动化证据 + Maintainer 真机确认验收，No-Go 未复现 |
+
+- **三级分级**：阻断 0、应修 0 未决阻断项。未实测/可留项（全部如实写入 release notes 发布须知）：钉钉冻结不可用、TG Managed 扫码未并入、E8 三态未实现（顺延）、M10.5 两项人工走查未实测、外部 reconcile 与 LLM 建议质量未评估、M10.4 竞态窗口真机未构造、本期仅 Linux/Windows 两平台资产（macOS #1095 暂停）。
+- 关卡口径：7 张 proposal 沿 M8/M9 先例打 `proposal:done` 后关闭（与 `proposal-lifecycle.md` §4 文本冲突沿用 M9 裁决，不改规则正文）；期子卡勾清单留证据评论关闭；milestone #9 在 post-build 验收后关闭。
+- **期级结论：Go**（附上述披露口径）。按 Maintainer 书面授权 `full_release` 执行：显式 bump `0.6.0` → `0.8.0` 发版 PR（不走 Auto Release minor）→ 合并后打附注 tag `v0.8.0` → `release.yml` → sha256 与裸 `ubuntu:24.04` 验收通过后关闭 milestone #9。
