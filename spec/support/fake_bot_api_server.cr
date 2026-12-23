@@ -14,6 +14,7 @@ class FakeBotApiServer
   @errors_queue : Deque(NamedTuple(code: Int32, description: String))
   @mutex = Mutex.new
   @server : ::HTTP::Server
+  @get_updates_delay : ::Time::Span = ::Time::Span.zero
 
   def initialize(@token : String = "123:testtoken")
     listener = TCPServer.new("127.0.0.1", 0)
@@ -36,6 +37,11 @@ class FakeBotApiServer
   # 预置下一轮 getUpdates 返回错误（ok=false）
   def queue_error(code : Int32, description : String) : Nil
     @mutex.synchronize { @errors_queue << {code: code, description: description} }
+  end
+
+  # 让 getUpdates 延迟响应（用于测试 stop 发生在途请求期间）。
+  def delay_get_updates(delay : ::Time::Span) : Nil
+    @mutex.synchronize { @get_updates_delay = delay }
   end
 
   def serve : Nil
@@ -80,6 +86,8 @@ class FakeBotApiServer
     when "getUpdates"
       offset = context.request.query.try { |query| ::URI::Params.parse(query)["offset"]? }
       @mutex.synchronize { @get_offsets << offset }
+      delay = @mutex.synchronize { @get_updates_delay }
+      sleep delay if delay > ::Time::Span.zero
       if error = pop_error
         context.response.content_type = "application/json"
         context.response.print({ok: false, error_code: error[:code], description: error[:description]}.to_json)
