@@ -1,4 +1,5 @@
 require "spec"
+require "file_utils"
 require "../../../src/sebas"
 
 module Sebas
@@ -87,6 +88,60 @@ module Sebas
         else
           ENV.delete("SEBAS_HOME")
         end
+      end
+    end
+
+    it "全局 --config / -c 位于子命令前时对所有子命令生效" do
+      dir = Path[Dir.tempdir, "sebas-cli-global-config-#{Random::Secure.hex(4)}"]
+      home = dir / "home"
+      Dir.mkdir_p(home)
+      config_path = dir / "config.yaml"
+      File.write(config_path, <<-YAML)
+        gateway:
+          data_dir: #{dir / "data"}
+        channels:
+          slack:
+            accounts:
+              - id: team-a
+                credentials: { app_token: xapp-1, bot_token: xoxb-1 }
+        providers:
+          fake:
+            protocol: openai-compatible
+            base_url: http://127.0.0.1:1/v1
+            api_key: test
+        agents:
+          main: { model: chat, provider: fake }
+        YAML
+      original = ENV["SEBAS_HOME"]?
+      ENV["SEBAS_HOME"] = home.to_s
+      begin
+        # accounts：若全局配置未生效会去查空的 SEBAS_HOME/config.yaml 并退出 1。
+        {"--config", "-c"}.each do |flag|
+          Platform::CLI.run([flag, config_path.to_s, "accounts", "list"],
+            stdin: IO::Memory.new(""), stdout: IO::Memory.new).should eq(0)
+        end
+
+        # tui：全局配置被使用时会走到 discovery 检查，而不是报 config not found。
+        log = Sebas.capture_cli_log do
+          Platform::CLI.run(["--config", config_path.to_s, "tui"],
+            stdin: IO::Memory.new(""), stdout: IO::Memory.new).should eq(1)
+        end
+        log.should contain("gateway discovery not found")
+        log.should_not contain("config not found")
+      ensure
+        if original
+          ENV["SEBAS_HOME"] = original
+        else
+          ENV.delete("SEBAS_HOME")
+        end
+        FileUtils.rm_rf(dir)
+      end
+    end
+
+    it "全局 --config / -c 缺值时报错，不回退默认配置" do
+      {"--config", "-c"}.each do |flag|
+        log = Sebas.capture_cli_log { Platform::CLI.run([flag]).should eq(1) }
+        log.should contain("option #{flag} requires a value")
       end
     end
   end

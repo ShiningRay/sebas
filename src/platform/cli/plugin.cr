@@ -45,18 +45,27 @@ module Sebas
         pack/validate/dev/bench 纯离线，不需要配置。
         TEXT
 
-      def run_plugin(args : Array(String)) : Int32
-        sub = args.first?
+      def run_plugin(args : Array(String), global_config : String? = nil) : Int32
+        local_config, cleaned_args =
+          begin
+            strip_config_args(args)
+          rescue ex : ArgumentError
+            STDERR.puts "FAIL: #{ex.message}"
+            return 1
+          end
+        explicit_config = local_config || global_config
+
+        sub = cleaned_args.first?
         case sub
         when nil, "help", "--help", "-h"
           puts PLUGIN_HELP
           0
-        when "validate" then plugin_validate(args[1..])
-        when "pack"     then plugin_pack(args[1..])
-        when "dev"      then plugin_dev(args[1..])
-        when "bench"    then plugin_bench(args[1..])
-        when "list"     then plugin_list(args[1..])
-        else                 plugin_lifecycle(args)
+        when "validate" then plugin_validate(cleaned_args[1..])
+        when "pack"     then plugin_pack(cleaned_args[1..])
+        when "dev"      then plugin_dev(cleaned_args[1..])
+        when "bench"    then plugin_bench(cleaned_args[1..])
+        when "list"     then plugin_list(cleaned_args[1..], explicit_config)
+        else                 plugin_lifecycle(cleaned_args, explicit_config)
         end
       end
 
@@ -210,8 +219,8 @@ module Sebas
         end
       end
 
-      private def plugin_list(args : Array(String)) : Int32
-        with_service(args) do |service|
+      private def plugin_list(args : Array(String), explicit_config : String? = nil) : Int32
+        with_service(args, explicit_config) do |service|
           rows = service.list
           if rows.empty?
             puts "(no plugins installed)"
@@ -229,7 +238,7 @@ module Sebas
       # rollback/uninstall/get）：都需要数据目录。install 的幂等/拒绝语义与
       # 验收行一致；uninstall 的 purge 必须显式 --yes（非交互确认参数）。
       # ameba:disable Metrics/CyclomaticComplexity — 子命令闭集分派，分支即命令面
-      private def plugin_lifecycle(args : Array(String)) : Int32
+      private def plugin_lifecycle(args : Array(String), explicit_config : String? = nil) : Int32
         sub = args.first?
         unless sub
           puts PLUGIN_HELP
@@ -250,7 +259,7 @@ module Sebas
           option_parser.on("--data-dir DIR", "override data dir") { |v| set_plugin_data_dir(Path[v]) }
         end
         positional = strip_flags(rest)
-        with_service(rest) do |service|
+        with_service(rest, explicit_config) do |service|
           case sub
           when "install"
             require_positional!(positional, 1)
@@ -344,12 +353,13 @@ module Sebas
       # 数据目录解析与生产服务装配：显式 --data-dir 优先，否则与 gateway 同源；
       # 装配真实 LifecycleExecutor（解释器来自 config.plugins / SEBAS_PLUGIN_INTERPRETER /
       # 默认 mruby；config_provider 经 PluginConfigLoader 读取 plugin-config/）。
-      private def with_service(args : Array(String), & : Plugins::PluginService -> Int32) : Int32
+      private def with_service(args : Array(String), explicit_config : String? = nil,
+                               & : Plugins::PluginService -> Int32) : Int32
         config : Config::Config? = nil
         data_dir = @@plugin_data_dir
         unless data_dir
           explicit = arg_value(args, "--data-dir")
-          ctx = Config::PathContext.resolve(nil, cwd: Path[Dir.current])
+          ctx = Config::PathContext.resolve(explicit_config, cwd: Path[Dir.current])
           # #223：与 gateway 同源加载 `.env`，否则含 `${VAR}` 的配置在 plugin
           # 子命令里会被未展开占位符守卫拒载。
           return 1 unless load_env_file(ctx.env_file)

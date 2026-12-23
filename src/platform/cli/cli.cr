@@ -27,7 +27,15 @@ module Sebas
       def run(args = ARGV, stdin : IO = STDIN, stdout : IO = STDOUT) : Int32
         setup_logging
 
-        case args.first?
+        global_config, rest =
+          begin
+            extract_global_config(args)
+          rescue ex : ArgumentError
+            Log.error { ex.message.to_s }
+            return 1
+          end
+
+        case rest.first?
         when nil, "help", "--help", "-h"
           print_help
           0
@@ -35,21 +43,21 @@ module Sebas
           puts "sebas #{::Sebas.version_string}"
           0
         when "gateway"
-          run_gateway(args[1..], stdin, stdout)
+          run_gateway(with_global_config(rest[1..], global_config), stdin, stdout)
         when "tui"
-          run_tui(args[1..], stdin, stdout)
+          run_tui(with_global_config(rest[1..], global_config), stdin, stdout)
         when "setup"
-          SetupCommand.run_setup(args[1..], stdin, stdout)
+          SetupCommand.run_setup(with_global_config(rest[1..], global_config), stdin, stdout)
         when "plugin"
-          run_plugin(args[1..])
+          run_plugin(rest[1..], global_config)
         when "crashwrite"
-          run_crashwrite(args[1..])
+          run_crashwrite(rest[1..])
         when "mcp"
-          run_mcp(args[1..])
+          run_mcp(rest[1..], global_config)
         when "accounts"
-          run_accounts(args[1..])
+          run_accounts(rest[1..], global_config)
         else
-          Log.error { "unknown command: #{args.first}" }
+          Log.error { "unknown command: #{rest.first}" }
           print_help
           1
         end
@@ -314,37 +322,83 @@ module Sebas
         selected
       end
 
-      private def run_accounts(args : Array(String)) : Int32
-        explicit_config =
+      # `sebas --config <path> <command>` 的全局配置选项（`-c` 为别名）。只消费
+      # 命令名之前的选项并返回 {显式配置, 其余参数}；缺值与后随选项（以 '-' 开头）
+      # 报错，与子命令 arg_value 同口径。子命令内继续支持原有 `--config` 写法。
+      private def extract_global_config(args : Array(String)) : {String?, Array(String)}
+        global_config : String? = nil
+        index = 0
+        while index < args.size
+          arg = args[index]
+          break unless arg == "--config" || arg == "-c"
+          value = args[index + 1]?
+          raise ArgumentError.new("option #{arg} requires a value") if value.nil? || value.starts_with?("-")
+          global_config ||= value
+          index += 2
+        end
+        remaining = index >= args.size ? [] of String : args[index..]
+        {global_config, remaining}
+      end
+
+      # gateway/tui/setup 已有命令内 `--config` 解析：全局选项归一化成同一形态前置。
+      private def with_global_config(args : Array(String), global_config : String?) : Array(String)
+        global_config ? ["--config", global_config] + args : args
+      end
+
+      # 从子命令参数中摘出 `--config` / `-c` 并保留其余位置参数，供 accounts /
+      # mcp / plugin 这类把子命令及位置参数原样转交的命令使用；任一出现缺值即报错。
+      private def strip_config_args(args : Array(String)) : {String?, Array(String)}
+        selected : String? = nil
+        remaining = [] of String
+        index = 0
+        while index < args.size
+          arg = args[index]
+          if arg == "--config" || arg == "-c"
+            value = args[index + 1]?
+            raise ArgumentError.new("option #{arg} requires a value") if value.nil? || value.starts_with?("-")
+            selected ||= value
+            index += 2
+          else
+            remaining << arg
+            index += 1
+          end
+        end
+        {selected, remaining}
+      end
+
+      private def run_accounts(args : Array(String), global_config : String? = nil) : Int32
+        local_config, cleaned_args =
           begin
-            arg_value(args, "--config", "-c")
+            strip_config_args(args)
           rescue ex : ArgumentError
             Log.error { ex.message.to_s }
             return 1
           end
+        explicit_config = local_config || global_config
 
         resolved = resolve_tui_context(explicit_config)
         return 1 unless resolved
         ctx, config, _ = resolved
         data_dir = ctx.with_data_dir(config.gateway.data_dir).data_dir
-        AccountsCommand.run(args, data_dir, ctx.config_path, ctx.config_dir)
+        AccountsCommand.run(cleaned_args, data_dir, ctx.config_path, ctx.config_dir)
       end
 
-      private def run_mcp(args : Array(String)) : Int32
-        explicit_config =
+      private def run_mcp(args : Array(String), global_config : String? = nil) : Int32
+        local_config, cleaned_args =
           begin
-            arg_value(args, "--config", "-c")
+            strip_config_args(args)
           rescue ex : ArgumentError
             Log.error { ex.message.to_s }
             return 1
           end
+        explicit_config = local_config || global_config
 
         # token 子命令只写 vault，不依赖完整配置：未显式给配置且默认配置不存在时
         # 直接取 <home>/data，免得为了 seed 一个 token 还得先搭一份能跑起来的 config。
         home = Config::HomeResolver.resolve_home(ENV["SEBAS_HOME"]?, nil, Path[Dir.current])
         default_config = home / "config.yaml"
         data_dir =
-          if args.first? == "token" && explicit_config.nil? && !File.exists?(default_config)
+          if cleaned_args.first? == "token" && explicit_config.nil? && !File.exists?(default_config)
             home / "data"
           else
             resolved = resolve_tui_context(explicit_config)
@@ -352,13 +406,14 @@ module Sebas
             ctx, config, _ = resolved
             ctx.with_data_dir(config.gateway.data_dir).data_dir
           end
-        McpCommand.run(args, data_dir)
+        McpCommand.run(cleaned_args, data_dir)
       end
 
       private def print_help : Nil
         puts "sebas #{::Sebas.version_string} - Crystal multi-account orchestratable personal agent platform"
         puts
         puts "Usage:"
+        puts "  sebas [--config config.yaml] <command> ...  Global config path (-c is an alias)"
         puts "  sebas help                          Show this help"
         puts "  sebas version                       Show version"
         puts "  sebas gateway [--config config.yaml] [--env-file PATH | --no-env-file]"
