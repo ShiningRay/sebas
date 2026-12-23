@@ -26,12 +26,17 @@ module Sebas
       # （含原 Run）——Q7=C 缺省口径，未标注动作行为不变。
       record RecoveryPolicy, enabled : Bool = true, max_attempts : Int32 = 3,
         deadline_seconds : Int32? = nil
+      # workflow 级压缩开关（M11.7-WP1 #993，compaction-run-terminal-seal.md
+      # §4.6）：seal_on_run_end 缺省 true；unknown_keys 只承载解析期看到的
+      # 未知键，供 Validator 做键闭集校验（disabled 的 workflow 不校验）。
+      record CompactionPolicy, seal_on_run_end : Bool = true,
+        unknown_keys : Array(String) = [] of String
       # agent：可省（M9.6-WP1 #736，契约 workflow-exec-agent.md §3）；非空时必须是
       # 已配置 agent，装载期只校验存在性，disabled/装配状态留运行期监督体。
       record Workflow, id : String, description : String, enabled : Bool,
         trigger : Trigger, actions : Array(Action),
         batch : ::Sebas::Sessions::Scheduling::SessionPolicyConfig?, agent : String? = nil,
-        recovery : RecoveryPolicy? = nil
+        recovery : RecoveryPolicy? = nil, compaction : CompactionPolicy? = nil
 
       module Parser
         extend self
@@ -56,8 +61,34 @@ module Sebas
           Workflow.new(
             id, doc["description"]?.try(&.as_s?) || "",
             doc["enabled"]?.try(&.as_bool?) != false,
-            trigger, actions, parse_batch(doc, id), parse_agent(doc), parse_recovery(doc, id)
+            trigger, actions, parse_batch(doc, id), parse_agent(doc), parse_recovery(doc, id),
+            parse_compaction(doc, id)
           )
+        end
+
+        # 顶层 compaction 块（M11.7-WP1 #993，契约 §4.6）：键闭集
+        # {seal_on_run_end}，布尔，缺省 true。类型错误同 parse_recovery 在解析期
+        # 抛 DSLError；未知键留给 Validator（disabled 的 workflow 不校验）。
+        private def parse_compaction(doc : YAML::Any, wf_id : String) : CompactionPolicy?
+          node = doc["compaction"]?
+          return unless node
+          unless node.raw.is_a?(Hash)
+            raise DSLError.new("workflow.#{wf_id}.compaction must be a mapping")
+          end
+          seal_on_run_end = true
+          if raw_seal = node["seal_on_run_end"]?
+            bool = raw_seal.as_bool?
+            if bool.nil?
+              raise DSLError.new("workflow.#{wf_id}.compaction.seal_on_run_end must be a boolean")
+            end
+            seal_on_run_end = bool
+          end
+          unknown_keys = [] of String
+          node.as_h.each_key do |key|
+            name = key.as_s? || key.to_s
+            unknown_keys << name unless name == "seal_on_run_end"
+          end
+          CompactionPolicy.new(seal_on_run_end, unknown_keys)
         end
 
         # 顶层 recovery 键（M10-WP3 #831）：enabled（缺省 true）+ max_attempts
@@ -184,7 +215,20 @@ module Sebas
           validate_actions(workflow, agents, errors)
           validate_batch(workflow, errors)
           validate_agent(workflow, agents, errors)
+          validate_compaction(workflow, errors)
           errors
+        end
+
+        # workflow.compaction 键闭集校验（M11.7-WP1 #993，契约 §4.6）：
+        # 未知键在装载期拒绝；enabled: false 的 workflow 不校验 compaction
+        # （沿用 disabled 先于校验的既有顺序）。
+        private def validate_compaction(workflow : Workflow, errors : Array(String)) : Nil
+          return unless workflow.enabled
+          policy = workflow.compaction
+          return unless policy
+          policy.unknown_keys.each do |key|
+            errors << "workflow.#{workflow.id}.compaction.#{key}: unknown key"
+          end
         end
 
         # workflow.batch 覆盖校验（session-input-scheduling.md §3.1：workflow 作用域
