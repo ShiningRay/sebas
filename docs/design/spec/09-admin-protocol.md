@@ -68,6 +68,11 @@
 
 **账号域（M8.8，#846/#847/#848，契约 [accounts-admin-write.md](../proposals/accounts-admin-write.md) §4/§5）**：
 
+- 管理渠道为 `email / wecom / lark / slack / telegram`（2026-12-23 纳入 Telegram；`tui` 不在管理面）。Telegram 的
+  `accounts.get` 另回 `bot_username` / `api_base_url`（未配置为 `null`），`accounts.list` 的 `address` 取 `bot_username`；
+  `accounts.update` 仅写 `bot_username` / `api_base_url`；Telegram `accounts.create` 额外接受一次性 `bot_token`（认证 HTTP
+  请求体，先写 vault 再落 `credential_refs.bot_token`，失败回滚 vault 快照，回执/日志/配置不回显或落明文），成功触发热更新/重建；
+  凭据轮换仍只走 source-only `rotate-credential`（旧直写 `bot_token` 首次 rotate 迁入 `credential_refs` 并从配置移除）。
 - 身份定位一律 `(channel, account_id)` 双键；身份字段不可改，凭据只走 `rotate-credential`（source-only，M8.8-WP3），
   enable/disable 写配置开关经热更新管线生效；写命令要求 token，读命令匿名口径随 2026-12-16 收紧裁决（§9.1 表外不再假设匿名读）。
 - **帧信封键不属于业务参数（#896）**：TUI/CLI 的 `client.request` 把载荷平铺进 `{type, id, ...}` 帧顶层，

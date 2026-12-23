@@ -88,6 +88,11 @@ AS_BASE_YAML = <<-YAML
       accounts:
         - id: slack-main
           credentials: { app_token: xapp-1, bot_token: xoxb-1 }
+    telegram:
+      accounts:
+        - id: tg-main
+          bot_username: sebas_tg_bot
+          bot_token: "123:legacy"
   agents:
     main: { model: fake/chat }
   bindings:
@@ -139,13 +144,15 @@ end
 
 module Sebas
   describe "账号命令服务 (M8.8-WP1 #846 / WP3 #848)" do
-    it "list 覆盖四渠道且未绑定账号可见；Q4 缺凭据账号报 missing" do
+    it "list 覆盖五渠道且未绑定账号可见；Q4 缺凭据账号报 missing" do
       env = accounts_service_env("list")
       env[:service].create(::JSON.parse(%({"channel":"email","account_id":"mail-late","platform":"imap"})))
       rows = service_rows(env[:service])
-      rows.map(&.["channel"].as_s).uniq!.sort!.should eq(%w[email lark slack wecom])
+      rows.map(&.["channel"].as_s).uniq!.sort!.should eq(%w[email lark slack telegram wecom])
       rows.find { |row| row["account_id"].as_s == "mail-late" }.try(&.["health"].as_s).should eq("missing")
       rows.find { |row| row["account_id"].as_s == "mail-main" }.try(&.["health"].as_s).should eq("unbound")
+      telegram = rows.find { |row| row["channel"].as_s == "telegram" && row["account_id"].as_s == "tg-main" }
+      telegram.try(&.["address"].as_s).should eq("sebas_tg_bot")
     end
 
     it "create 拒绝 credentials/credential_refs、未知字段、坏 id、未知渠道与重复" do
@@ -153,7 +160,7 @@ module Sebas
       env[:service].create(::JSON.parse(%({"channel":"email","account_id":"m2","platform":"imap","credentials":{}}))).status.should eq(400)
       env[:service].create(::JSON.parse(%({"channel":"email","account_id":"m2","platform":"imap","bogus":1}))).status.should eq(400)
       env[:service].create(::JSON.parse(%({"channel":"email","account_id":"Bad_ID","platform":"imap"}))).status.should eq(400)
-      env[:service].create(::JSON.parse(%({"channel":"telegram","account_id":"t1"}))).status.should eq(400)
+      env[:service].create(::JSON.parse(%({"channel":"matrix","account_id":"t1"}))).status.should eq(400)
       env[:service].create(::JSON.parse(%({"channel":"email","account_id":"mail-main","platform":"imap"}))).status.should eq(409)
     end
 
@@ -179,6 +186,116 @@ module Sebas
       File.read(env[:path]).should eq(before)
       rotated_vault = env[:vault] || raise "vault not wired in spec env"
       rotated_vault.store.should be_empty
+    end
+
+    it "telegram 管理面：get 暴露非秘密身份、create/update/rotate/enable 走同一管线" do
+      env = accounts_service_env("telegram-admin", vault: true)
+      get = env[:service].get(::JSON.parse(%({"channel":"telegram","account_id":"tg-main"})))
+      get.status.should eq(200)
+      detail = get.payload || raise "telegram get has no payload"
+      detail["bot_username"].as_s.should eq("sebas_tg_bot")
+
+      created = env[:service].create(::JSON.parse(
+        %({"channel":"telegram","account_id":"tg-late","bot_username":"late_bot","api_base_url":"https://api.telegram.org"})))
+      created.status.should eq(200)
+      (created.payload || raise "telegram create has no payload")["health"].as_s.should eq("missing")
+      File.read(env[:path]).should contain("allow_missing_credentials")
+      service_list_health(env[:service], "telegram", "tg-late").should eq("missing")
+
+      rotated = env[:service].rotate(::JSON.parse(
+        %({"channel":"telegram","account_id":"tg-late","name":"bot_token","source":{"kind":"stdin"},"stdin_value":"456:new"})))
+      rotated.status.should eq(200)
+      (rotated.payload || raise "telegram rotate has no payload")["migrated"].raw.should be_false
+      File.read(env[:path]).should contain("keyring:telegram/tg-late/bot_token")
+      File.read(env[:path]).should_not contain("456:new")
+      service_list_health(env[:service], "telegram", "tg-late").should eq("unbound")
+
+      # 凭据字段仍不可经 update 写；非秘密身份字段可改。
+      env[:service].update(::JSON.parse(%({"channel":"telegram","account_id":"tg-late","credentials":{}}))).status.should eq(400)
+      updated = env[:service].update(::JSON.parse(%({"channel":"telegram","account_id":"tg-late","bot_username":"late_bot_2"})))
+      updated.status.should eq(200)
+      File.read(env[:path]).should contain("late_bot_2")
+
+      env[:rebuilds].clear
+      enabled = env[:service].enable(::JSON.parse(%({"channel":"telegram","account_id":"tg-late"})))
+      enabled.status.should eq(200)
+      env[:rebuilds].should contain("telegram/tg-late")
+    end
+
+    it "telegram 旧直写 bot_token 首次 rotate 迁入 vault 并从 YAML 移除" do
+      env = accounts_service_env("telegram-legacy", vault: true)
+      before = File.read(env[:path])
+      before.should contain("123:legacy")
+      result = env[:service].rotate(::JSON.parse(
+        %({"channel":"telegram","account_id":"tg-main","name":"bot_token","source":{"kind":"stdin"},"stdin_value":"789:rotated"})))
+      result.status.should eq(200)
+      (result.payload || raise "telegram legacy rotate has no payload")["migrated"].raw.should be_true
+      text = File.read(env[:path])
+      text.should_not contain("123:legacy")
+      text.should_not contain("789:rotated")
+      text.should contain("credential_refs")
+      text.should contain("keyring:telegram/tg-main/bot_token")
+      rotated_vault = env[:vault] || raise "vault not wired in spec env"
+      rotated_vault.store["telegram/tg-main/bot_token"].should eq("789:rotated")
+    end
+
+    it "telegram 手工创建带 bot_token：明文只进 vault，引用落盘并触发重建" do
+      env = accounts_service_env("telegram-token-create", vault: true)
+      result = env[:service].create(::JSON.parse(
+        %({"channel":"telegram","account_id":"tg-manual","bot_username":"manual_bot","bot_token":"123456:manual-secret","api_base_url":"https://api.telegram.org"})))
+      result.status.should eq(200)
+      payload = result.payload || raise "telegram token create has no payload"
+      payload["health"].as_s.should eq("unbound")
+      payload.to_json.should_not contain("123456:manual-secret")
+      text = File.read(env[:path])
+      text.should contain("credential_refs")
+      text.should contain("keyring:telegram/tg-manual/bot_token")
+      text.should_not contain("123456:manual-secret")
+      text.should_not contain("allow_missing_credentials")
+      vault = env[:vault] || raise "vault not wired in spec env"
+      vault.store["telegram/tg-manual/bot_token"].should eq("123456:manual-secret")
+      env[:rebuilds].should contain("telegram/tg-manual")
+      service_list_health(env[:service], "telegram", "tg-manual").should eq("unbound")
+      get = env[:service].get(::JSON.parse(%({"channel":"telegram","account_id":"tg-manual"})))
+      (get.payload || raise "telegram token get has no payload")["credential_refs"].as_a.map(&.as_s).should eq(["bot_token"])
+    end
+
+    it "telegram 手工创建校验：空 token 400、无 vault 500，均不改配置" do
+      env = accounts_service_env("telegram-token-invalid", vault: true)
+      before = File.read(env[:path])
+      empty = env[:service].create(::JSON.parse(
+        %({"channel":"telegram","account_id":"tg-empty","bot_token":"   "})))
+      empty.status.should eq(400)
+      File.read(env[:path]).should eq(before)
+      vault = env[:vault] || raise "vault not wired in spec env"
+      vault.store.should be_empty
+
+      no_vault = accounts_service_env("telegram-token-novault")
+      no_vault_before = File.read(no_vault[:path])
+      missing = no_vault[:service].create(::JSON.parse(
+        %({"channel":"telegram","account_id":"tg-novault","bot_token":"123456:manual-secret"})))
+      missing.status.should eq(500)
+      File.read(no_vault[:path]).should eq(no_vault_before)
+    end
+
+    it "telegram 手工创建候选被 Loader 拒绝时回滚已写 vault" do
+      env = accounts_service_env("telegram-token-reject", vault: true)
+      vault = env[:vault] || raise "vault not wired in spec env"
+      before = File.read(env[:path])
+      rejecting = ::Sebas::Admin::Service::AccountsService.new(
+        env[:path],
+        ->(_text : String) { ::Sebas::Platform::Config::ReloadResult.new(false, ["boom"], [] of String, [] of String) },
+        -> { ::Sebas::Platform::Config::CURRENT.get.channels },
+        -> { ::Sebas::Platform::Config::CURRENT.get.bindings },
+        env[:registry], env[:supervisor], vault,
+        ->(_channel : String, _account_id : String) { nil.as(String?) },
+        ->(channel : String, account_id : String) { env[:rebuilds] << "#{channel}/#{account_id}"; nil })
+      result = rejecting.create(::JSON.parse(
+        %({"channel":"telegram","account_id":"tg-reject","bot_token":"123456:rejected-secret"})))
+      result.status.should eq(400)
+      result.error.to_s.should contain("boom")
+      File.read(env[:path]).should eq(before)
+      vault.store.should be_empty
     end
 
     it "rotate name 严格校验：只收该渠道/形态必需凭据名" do

@@ -73,6 +73,13 @@ module Sebas
             account = config.channels.slack.try(&.accounts.find(&.id.==(account_id)))
             raise ::Exception.new("account not found: slack/#{account_id}") unless account
             register_slack_adapter(account)
+          when "telegram"
+            account = config.channels.telegram.try(&.accounts.find(&.id.==(account_id)))
+            raise ::Exception.new("account not found: telegram/#{account_id}") unless account
+            # 先摘旧 generation 再注册新实例（账号可能已在 Registry；remove 幂等）。
+            @channels.remove("telegram", account_id)
+            @supervisor.remove_account("telegram", account_id)
+            register_telegram_adapter(account, start: true)
           else
             raise ::Exception.new("unknown channel: #{channel}")
           end

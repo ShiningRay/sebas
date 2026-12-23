@@ -13,8 +13,9 @@ module Sebas
   module Admin
     module Service
       module ConfigWritePipeline
-        # 四渠道账号面（契约 §4）；pipeline 的 unknown_channel 与服务类共用。
-        CHANNELS = %w[email wecom lark slack]
+        # 账号面五渠道（M8.8 契约 §4 + Telegram 管理面并入，2026-12-23）；
+        # pipeline 的 unknown_channel 与服务类共用。tui 是本地渠道不在此列。
+        CHANNELS = %w[email wecom lark slack telegram]
 
         alias Reload = ::Sebas::Platform::Config::ReloadResult
 
@@ -218,7 +219,10 @@ module Sebas
           when "wecom" then ["mode", "callback_path", "api_base_url"]
           when "lark"  then ["platform", "receive"]
           when "slack" then ["api_base_url"]
-          else              [] of String
+            # Telegram（M10.2-WP6 #880 凭据三形态）：非秘密身份字段可写；
+            # 凭据仍只走 rotate-credential（source-only）。
+          when "telegram" then ["bot_username", "api_base_url"]
+          else                 [] of String
           end
         end
 

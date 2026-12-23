@@ -9,7 +9,8 @@
 > 扫码契约见 [channel-qr-onboarding.md](channel-qr-onboarding.md)。
 > 本文职责：定义 accounts 域七条新增或修订命令的契约、配置写管线、凭据落点与运行期状态口径；
 > 不修改 #817 的 onboarding 内核。
-> 修订记录：2026-12-16 初稿（PR #843）；同日按 Maintainer 裁决定稿（Q1–Q6=A，O2–O5 按初稿 §10 建议收敛，排入 M8.8）。
+> 修订记录：2026-12-16 初稿（PR #843）；同日按 Maintainer 裁决定稿（Q1–Q6=A，O2–O5 按初稿 §10 建议收敛，排入 M8.8）；
+> 2026-12-23 管理面纳入 `telegram`（非秘密字段 `bot_username` / `api_base_url`；`accounts.create` 可带一次性 `bot_token` 写 vault，其余凭据写入仍 source-only；原「不管理 telegram」非目标撤销）。
 
 ## 1. 事实基线（2026-12-16）
 
@@ -51,17 +52,22 @@
 
 目标：
 
-- 四渠道（`email / wecom / lark / slack`）账号在管理面支持
+- 五渠道（`email / wecom / lark / slack / telegram`）账号在管理面支持
   `status / create / update / delete / enable / disable / rotate-credential`；
   `accounts.list` 与 `channels.probe` 保持既有入口和形状。
+  Telegram（2026-12-23 并入）：`get` 暴露 `bot_username` / `api_base_url` 非秘密字段，
+  旧直写 `bot_token` 首次 rotate 与 `credentials` 明文同口径迁入 `credential_refs` 并从 YAML 移除；
+  update 可写字段限 `bot_username` / `api_base_url`；`create` 除这些字段外还接受一次性 `bot_token`
+  （与 `providers.create.api_key` 同口径：仅经认证 HTTP 请求体，先写 vault 再落 `credential_refs.bot_token`，
+  Loader 拒绝或写盘失败恢复 vault 快照；成功后触发热更新/重建，回执与日志不回显）；凭据轮换仍只走 source-only rotate-credential。
 - 所有写命令改配置并走既有热更新管线；失败有 typed 回执，不出现配置改了但运行态没换的半态。
-- 凭据真值只落 vault；写命令永不回显、不落日志、不带明文。
+- 凭据真值只落 vault；除 Telegram `accounts.create` 的一次性 `bot_token` 初始写入外，写命令不接受明文凭据；任何回执、日志与配置文件都不落明文。
 - 七个命令与现有账号命令统一由 `src/admin/service/` 承载；IPC/HTTP 共用校验、认证与结果形状。
 - 同名跨渠道账号不再互相误删、误停、覆盖 health。
 
 非目标：
 
-- 不管理 `telegram` 与本地 `tui` 渠道；不做 Web 前端、不实现扫码内核（归 #817）。
+- 不管理本地 `tui` 渠道；不做 Web 前端、不实现扫码内核（归 #817 与 M10.2 onboarding）。
 - 不把 status 落 SQLite；不改路由 `/cb/<channel>/<account>/<path>`、重复凭据 park 与配置为账号唯一事实源的口径。
 - 不新增 `accounts.get`，也不把 `enabled` 表达成运行时临时状态。
 - 不在本期把限流参数作为配置项；status 只读现有 limiter 的实际水位（当前参数来自代码常量）。
@@ -75,7 +81,7 @@
   的匿名口径不变。
 - 入参为 JSON 对象，未知字段拒绝；成功 `ok_response`，失败 `error_response`，错误码限定
   `invalid_argument / not_found / conflict / precondition_failed / internal`，未装配 `501`。
-- 所有写命令的接收者不包含凭据真值；`credential_refs` 由服务内部生成，不接受客户端提交裸 secret 或任意 vault 路径。
+- 除 Telegram `accounts.create` 的 `bot_token` 外，写命令的接收者不包含凭据真值；`credential_refs` 由服务内部生成，不接受客户端提交裸 secret 或任意 vault 路径。
 - `status` 返回运行期真值；凭据值、token 值、原始异常体永不出现。
 
 ### 4.1 `accounts.status`
@@ -111,7 +117,7 @@
 
 | 命令 | 载荷 | 回执要点 |
 |---|---|---|
-| `accounts.create` | `{channel, account_id, ...该渠道初始配置}`；**不接凭据** | 账号已写配置并可见；`health: "missing"`（凭据待 rotate）；不接受 `credentials` / `credential_refs` |
+| `accounts.create` | `{channel, account_id, ...该渠道初始配置}`；默认**不接凭据**，Telegram 可选带一次性 `bot_token` | 默认账号已写配置并可见，`health: "missing"`（凭据待 rotate）；Telegram 带 `bot_token` 时先写 vault、配置只写 `credential_refs.bot_token` 并启动适配器；不接受 `credentials` / `credential_refs` |
 | `accounts.update` | `{channel, account_id, ...变更字段}` | `channel`/`account_id` 不可改，改即 `invalid_argument`；`credentials` 类字段不可写，走 rotate；仅允许该渠道既有的非标识字段 |
 | `accounts.delete` | `{channel, account_id}` | 先确认无显式绑定引用（`bindings[].channel` + `account` 指向它），有则 `conflict` 并列出引用；随后停适配器、删配置 |
 | `accounts.enable` | `{channel, account_id}` | 将配置账号开关置为启用并重建适配器；若曾 park，同时解 park（Q5） |

@@ -47,11 +47,13 @@ module Sebas
         # 本轮感知退出）。任何单轮异常（BotApi 网络错误 / 存储层瞬时故障）只退避
         # 重试，不逃出循环——异常逃出即账号停收且无人重启（supervisor 只观察
         # health 不重启 fiber）。
-        def run(stop : Atomic(Bool), scan_interval : ::Time::Span = 60.seconds,
+        # stop 是运行标志读取器（proc），不能按值传 Atomic(Bool)：Atomic 是 struct，
+        # 值拷贝后 adapter.stop 写不回这里的副本，禁用后轮询会永不退出。
+        def run(stop : -> Bool, scan_interval : ::Time::Span = 60.seconds,
                 backoff : ::Time::Span = 5.seconds, max_backoff : ::Time::Span = 60.seconds) : Nil
           current_backoff = backoff
           last_scan = ::Time.instant - scan_interval # 首轮即执行启动恢复扫描
-          while stop.get
+          while stop.call
             # 恢复扫描独立于轮询成败：getUpdates 持续失败（网络中断等）时本地
             # 未投递行仍按周期重投，不等远端恢复（recover 自身故障同受退避保护）
             if ::Time.instant - last_scan >= scan_interval
@@ -66,12 +68,16 @@ module Sebas
               poll_once
               current_backoff = backoff
             rescue ex : BotApiError
+              # stop 之后仍在途的 getUpdates 失败不再写日志/退避：禁用账号后
+              # 不应再出现该账号的轮询日志，也不该白等一轮 backoff 才退出。
+              break unless stop.call
               Log.warn { "getUpdates failed (account=#{@account_id}): #{ex.message}; backoff #{current_backoff}" }
               sleep current_backoff
               current_backoff = Math.min(current_backoff * 2, max_backoff)
             rescue ex : ::Exception
               # 存储层瞬时故障（SQLite busy 等）：退避后重试；连续异常由退避
               # 上限节流，不形成错误日志风暴
+              break unless stop.call
               Log.error(exception: ex) { "telegram poll iteration failed (account=#{@account_id}); backoff #{current_backoff}" }
               sleep current_backoff
               current_backoff = Math.min(current_backoff * 2, max_backoff)

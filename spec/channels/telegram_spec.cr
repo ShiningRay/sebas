@@ -1,4 +1,5 @@
 require "spec"
+require "log/spec"
 require "http"
 require "json"
 require "../../src/channels/telegram/adapter"
@@ -355,6 +356,40 @@ module Sebas
         end
         adapter.stop
         adapter.health.should eq("online")
+        sleep 50.milliseconds
+        settled = server.recorded_offsets.size
+        sleep 150.milliseconds
+        server.recorded_offsets.size.should eq(settled)
+      ensure
+        server.close
+        store.close
+      end
+    end
+
+    it "stop 后在途 getUpdates 失败不再打 backoff 日志也不等待退避" do
+      store = build_store("stoploop-log")
+      server = FakeBotApiServer.new
+      server.serve
+      begin
+        server.delay_get_updates(150.milliseconds)
+        server.queue_error(400, "stub transport error")
+        account = ::Sebas::Platform::Config::TelegramAccount.from_yaml(
+          "id: acct\nbot_token: \"#{server.token}\"\napi_base_url: http://127.0.0.1:#{server.port}\n"
+        )
+        bus = ::Sebas::Platform::Bus::Bus.new(8)
+        adapter = ::Sebas::Channels::Telegram::TelegramChannelAdapter.new(account, bus, store,
+          scan_interval: 1.hour, backoff: 5.seconds)
+        ::Log.capture("sebas.channels.telegram.longpoll", :warn) do |logs|
+          adapter.start
+          deadline = Time.instant + 5.seconds
+          until server.recorded_offsets.size >= 1
+            raise "getUpdates request not started" if Time.instant > deadline
+            sleep 5.milliseconds
+          end
+          adapter.stop
+          sleep 300.milliseconds
+          logs.empty
+        end
       ensure
         server.close
         store.close

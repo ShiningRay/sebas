@@ -132,15 +132,17 @@ module Sebas
         private def channel_accounts(channel : String) : Array(::Sebas::Platform::Config::AccountBase)
           channels = @channels.call
           case channel
-          when "email" then channels.email.try(&.accounts.map(&.as(::Sebas::Platform::Config::AccountBase))) || [] of ::Sebas::Platform::Config::AccountBase
-          when "wecom" then channels.wecom.try(&.accounts.map(&.as(::Sebas::Platform::Config::AccountBase))) || [] of ::Sebas::Platform::Config::AccountBase
-          when "lark"  then channels.lark.try(&.accounts.map(&.as(::Sebas::Platform::Config::AccountBase))) || [] of ::Sebas::Platform::Config::AccountBase
-          when "slack" then channels.slack.try(&.accounts.map(&.as(::Sebas::Platform::Config::AccountBase))) || [] of ::Sebas::Platform::Config::AccountBase
-          else              [] of ::Sebas::Platform::Config::AccountBase
+          when "email"    then channels.email.try(&.accounts.map(&.as(::Sebas::Platform::Config::AccountBase))) || [] of ::Sebas::Platform::Config::AccountBase
+          when "wecom"    then channels.wecom.try(&.accounts.map(&.as(::Sebas::Platform::Config::AccountBase))) || [] of ::Sebas::Platform::Config::AccountBase
+          when "lark"     then channels.lark.try(&.accounts.map(&.as(::Sebas::Platform::Config::AccountBase))) || [] of ::Sebas::Platform::Config::AccountBase
+          when "slack"    then channels.slack.try(&.accounts.map(&.as(::Sebas::Platform::Config::AccountBase))) || [] of ::Sebas::Platform::Config::AccountBase
+          when "telegram" then channels.telegram.try(&.accounts.map(&.as(::Sebas::Platform::Config::AccountBase))) || [] of ::Sebas::Platform::Config::AccountBase
+          else                 [] of ::Sebas::Platform::Config::AccountBase
           end
         end
 
-        # ---- accounts.create（Q4）：落配置不接凭据，不启动适配器 ----
+        # ---- accounts.create（Q4）：默认落配置不接凭据；Telegram 可带 bot_token
+        # 一步创建（写入 vault + credential_refs，不把明文放进 YAML）----
 
         def create(params : JSON::Any) : Result
           channel, account_id = target(params)
@@ -152,23 +154,97 @@ module Sebas
           %w[credentials credential_refs].each do |key|
             return Result.invalid("#{key} is not accepted by accounts.create (use accounts.rotate-credential)") if param_present?(params, key)
           end
-          unknown = unknown_fields(params, IDENTITY_KEYS + channel_fields(channel))
+          allowed = IDENTITY_KEYS + channel_fields(channel)
+          allowed += ["bot_token"] if channel == "telegram"
+          unknown = unknown_fields(params, allowed)
           return Result.invalid("unknown fields: #{unknown.join(", ")}") unless unknown.empty?
 
           return conflict_account(channel, account_id) if find_account(channel, account_id)
 
-          raw = read_config
-          doc = parse_document(raw)
-          accounts_node = ensure_accounts_list(doc, channel)
-          accounts_node << account_node(channel, account_id, params)
-          reloaded = commit(raw, doc.to_yaml)
-          receipt(channel, account_id, reloaded, "missing")
+          token = telegram_create_token(channel, params)
+          token ? create_with_initial_token(channel, account_id, params, token) : create_missing_credential_account(channel, account_id, params)
         rescue ex : ArgumentError
           Result.invalid(ex.message.to_s)
         rescue ex : Rejected
           Result.invalid(ex.errors.join("; "))
         rescue ex : WriteFailure
           Result.failure("internal: #{ex.message}")
+        end
+
+        # Telegram 手工创建（BotFather bot_token）：与 providers.create 的
+        # api_key 同口径，token 只在认证 HTTP 请求体里流转一次。取空串仍 invalid。
+        private def telegram_create_token(channel : String, params : JSON::Any) : String?
+          return unless channel == "telegram" && param_present?(params, "bot_token")
+          token = string_param(params, "bot_token")
+          raise ArgumentError.new("bot_token must not be empty") if token.nil? || token.empty?
+          token
+        end
+
+        private def create_missing_credential_account(channel : String, account_id : String, params : JSON::Any) : Result
+          raw = read_config
+          doc = parse_document(raw)
+          accounts_node = ensure_accounts_list(doc, channel)
+          accounts_node << account_node(channel, account_id, params)
+          reloaded = commit(raw, doc.to_yaml)
+          receipt(channel, account_id, reloaded, "missing")
+        end
+
+        # 先写 vault 再提交配置：vault 写入失败配置不动；Loader 拒绝或写盘失败
+        # 恢复 vault 快照（先于配置），成功则确保适配器重建/启动并如实回报 health。
+        private def create_with_initial_token(channel : String, account_id : String,
+                                              params : JSON::Any, token : String) : Result
+          stored = store_initial_token(channel, account_id, token)
+          return stored if stored.is_a?(Result)
+          vault, previous = stored
+
+          raw = read_config
+          doc = parse_document(raw)
+          accounts_node = ensure_accounts_list(doc, channel)
+          accounts_node << initial_token_account_node(channel, account_id, params)
+          begin
+            reloaded = commit(raw, doc.to_yaml)
+          rescue ex : Rejected
+            restore_vault_entry(vault, channel, account_id, "bot_token", previous)
+            return Result.invalid(ex.errors.join("; "))
+          rescue ex : WriteFailure
+            restore_vault_entry(vault, channel, account_id, "bot_token", previous)
+            return Result.failure("internal: #{ex.message}")
+          end
+          finish_initial_token_create(channel, account_id, reloaded)
+        end
+
+        private def store_initial_token(channel : String, account_id : String,
+                                        token : String) : {::Sebas::Platform::Keys::Vault, String?} | Result
+          vault = @vault
+          return Result.failure("key store unavailable for account '#{channel}/#{account_id}'", 500) if vault.nil?
+          previous = vault.get(channel, account_id, "bot_token")
+          vault.set(channel, account_id, "bot_token", token)
+          {vault, previous}
+        rescue ex : ::Sebas::Platform::Keys::VaultError
+          Log.debug { "create '#{channel}/#{account_id}/bot_token': vault access failed (#{ex.class.name})" }
+          Result.failure("key store unavailable for account '#{channel}/#{account_id}'", 500)
+        end
+
+        private def initial_token_account_node(channel : String, account_id : String, params : JSON::Any) : YAML::Any
+          mapping = account_node(channel, account_id, params).as_h
+          mapping.delete(YAML::Any.new("allow_missing_credentials"))
+          refs = {} of YAML::Any => YAML::Any
+          refs[YAML::Any.new("bot_token")] = YAML::Any.new(
+            ::Sebas::Platform::Keys::CredentialRef.new(channel, account_id, "bot_token").to_s)
+          mapping[YAML::Any.new("credential_refs")] = YAML::Any.new(refs)
+          YAML::Any.new(mapping)
+        end
+
+        private def finish_initial_token_create(channel : String, account_id : String, reloaded : Reload) : Result
+          if @registry.find(channel, account_id).nil?
+            begin
+              @rebuild.call(channel, account_id)
+            rescue ex
+              return Result.failure("account created but adapter rebuild failed (#{ex.class.name})", 409)
+            end
+          end
+          bound = @registry.find(channel, account_id)
+          receipt(channel, account_id, reloaded, bound ? bound.health : "unbound")
         end
 
         # ---- accounts.update：身份与凭据字段拒绝，仅白名单字段可变 ----
@@ -325,6 +401,8 @@ module Sebas
             "smtp_host"       => JSON::Any.new(nil),
             "smtp_port"       => JSON::Any.new(nil),
             "smtp_tls"        => JSON::Any.new(nil),
+            "bot_username"    => JSON::Any.new(nil),
+            "api_base_url"    => JSON::Any.new(nil),
             "credential_refs" => JSON::Any.new([] of JSON::Any),
           } of String => JSON::Any
           if email = account.as?(::Sebas::Platform::Config::EmailAccount)
@@ -336,15 +414,27 @@ module Sebas
             payload["smtp_tls"] = JSON::Any.new(smtp.try(&.tls)) if smtp.try(&.tls)
             payload["credential_refs"] = JSON::Any.new(email.credential_refs.keys.sort!.map { |name| JSON::Any.new(name) })
           end
+          if telegram = account.as?(::Sebas::Platform::Config::TelegramAccount)
+            username = telegram.bot_username.strip
+            payload["bot_username"] = JSON::Any.new(username) unless username.empty?
+            payload["api_base_url"] = JSON::Any.new(telegram.api_base_url) if telegram.api_base_url
+            payload["credential_refs"] = JSON::Any.new(telegram.credential_refs.keys.sort!.map { |name| JSON::Any.new(name) })
+          end
           Result.ok(payload)
         end
 
         # 展示用身份地址（非秘密）：email 渠道取收发地址 credentials["user"]；
-        # 其他渠道无统一地址形态，保持 nil（诚实缺省，不造示意值）。
+        # telegram 取 bot_username；其他渠道无统一地址形态，保持 nil
+        # （诚实缺省，不造示意值）。
         private def address_of(channel : String, account : ::Sebas::Platform::Config::AccountBase) : String?
-          return unless channel == "email"
-          addr = account.as?(::Sebas::Platform::Config::EmailAccount).try(&.credentials["user"]?)
-          addr.nil? || addr.empty? ? nil : addr
+          case channel
+          when "email"
+            addr = account.as?(::Sebas::Platform::Config::EmailAccount).try(&.credentials["user"]?)
+            addr.nil? || addr.empty? ? nil : addr
+          when "telegram"
+            username = account.as?(::Sebas::Platform::Config::TelegramAccount).try(&.bot_username)
+            username.nil? || username.strip.empty? ? nil : username.strip
+          end
         end
 
         # 日志里账号标识旁附掩码邮箱（email 渠道，非秘密）；非邮箱渠道返回空串。
@@ -405,7 +495,7 @@ module Sebas
           doc = parse_document(raw)
           mapping = find_account_node(doc, channel, account_id)
           raise WriteFailure.new("channels.#{channel}.accounts entry '#{account_id}' is not a YAML mapping") unless mapping
-          plaintext = yaml_node_plaintext(mapping)
+          plaintext = yaml_node_plaintext(channel, mapping)
           refs = mapping[YAML::Any.new("credential_refs")]?.try(&.as_h?)
 
           if plaintext.empty? && !refs.nil? && !refs.empty?
@@ -529,6 +619,8 @@ module Sebas
 
           # 候选配置：整组明文换成 keyring 引用（Q4 只加轮换名）；其余键不动。
           mapping.delete(YAML::Any.new("credentials")) unless plaintext.empty?
+          # Telegram 旧直写 bot_token 字段（M3 形态）也是明文，迁移时一并删掉。
+          mapping.delete(YAML::Any.new("bot_token")) if plaintext.has_key?("bot_token")
           refs = mapping[YAML::Any.new("credential_refs")]?.try(&.as_h?) || {} of YAML::Any => YAML::Any
           (plaintext.keys + [name]).uniq.each do |entry|
             refs[YAML::Any.new(entry)] = YAML::Any.new(::Sebas::Platform::Keys::CredentialRef.new(channel, account_id, entry).to_s)
@@ -570,7 +662,7 @@ module Sebas
                                         account_id : String, entry : String, old : String?) : Nil
           old.nil? ? vault.delete(channel, account_id, entry) : vault.set(channel, account_id, entry, old)
         rescue ex : ::Sebas::Platform::Keys::VaultError
-          Log.error { "rotate vault restore failed for '#{channel}/#{account_id}/#{entry}' (#{ex.class.name})" }
+          Log.error { "vault restore failed for '#{channel}/#{account_id}/#{entry}' (#{ex.class.name})" }
         end
 
         private def rotate_receipt(channel : String, account_id : String, name : String,
@@ -588,28 +680,40 @@ module Sebas
         # 账号 YAML 节点里的明文凭据（迁移判据与整组迁出的数据源）：节点为准，
         # 不看运行时合并后的 credentials 字典。非字符串标量按 loader 口径转字符串，
         # null 跳过（无值条目不迁空值进 vault）。
-        private def yaml_node_plaintext(mapping : Hash(YAML::Any, YAML::Any)) : Hash(String, String)
+        private def yaml_node_plaintext(channel : String, mapping : Hash(YAML::Any, YAML::Any)) : Hash(String, String)
           raw = mapping[YAML::Any.new("credentials")]?.try(&.as_h?)
-          return {} of String => String unless raw
           result = {} of String => String
-          raw.each do |key, value|
-            name = key.as_s?
-            next if name.nil?
-            text = value.as_s?
-            if text.nil? && !value.raw.nil?
-              text = value.to_s
+          if raw
+            raw.each do |key, value|
+              name = key.as_s?
+              next if name.nil?
+              text = value.as_s?
+              if text.nil? && !value.raw.nil?
+                text = value.to_s
+              end
+              result[name] = text if text
             end
-            result[name] = text if text
+          end
+          # Telegram 旧直写 bot_token（M10.2-WP6 前的合法形态）同样是明文，
+          # 首次 rotate 必须随 credentials 一组迁入 vault，不能留在 YAML。
+          if channel == "telegram"
+            legacy = mapping[YAML::Any.new("bot_token")]?
+            if legacy
+              text = legacy.as_s?
+              text = legacy.to_s if text.nil? && !legacy.raw.nil?
+              result["bot_token"] = text if text && !text.strip.empty?
+            end
           end
           result
         end
 
         private def credentials_of(account : ::Sebas::Platform::Config::AccountBase) : Hash(String, String)?
           case account
-          when ::Sebas::Platform::Config::EmailAccount then account.credentials
-          when ::Sebas::Platform::Config::WecomAccount then account.credentials
-          when ::Sebas::Platform::Config::LarkAccount  then account.credentials
-          when ::Sebas::Platform::Config::SlackAccount then account.credentials
+          when ::Sebas::Platform::Config::EmailAccount    then account.credentials
+          when ::Sebas::Platform::Config::WecomAccount    then account.credentials
+          when ::Sebas::Platform::Config::LarkAccount     then account.credentials
+          when ::Sebas::Platform::Config::SlackAccount    then account.credentials
+          when ::Sebas::Platform::Config::TelegramAccount then account.credentials
           end
         end
 

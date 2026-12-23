@@ -50,8 +50,9 @@ module Sebas
         # 各自独立轮询互不串扰，状态按 account_id 隔离于 telegram_accounts 表）
         def start : Nil
           return if @running.swap(true)
+          stop = -> { @running.get }
           spawn(name: "sebas-account:telegram:#{@account.id}") do
-            @poll.run(@running, scan_interval: @scan_interval, backoff: @backoff)
+            @poll.run(stop, scan_interval: @scan_interval, backoff: @backoff)
           rescue ex : ::Exception
             @health = "degraded"
             Log.error(exception: ex) { "telegram poll loop crashed (account=#{@account.id})" }
