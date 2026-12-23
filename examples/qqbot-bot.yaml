@@ -6,9 +6,9 @@
 #
 # 方式二：手工凭据（网页创建机器人后填 AppID/AppSecret）：
 #   1. 打开 QQ 开放平台 https://q.qq.com，登录后进入「机器人管理」，网页创建机器人；
-#   2. 把凭据写进 vault（真实存在的子命令：mcp token set，从标准输入读一行，不进参数/历史）：
-#        printf '%s\n' '<AppID>'     | sebas mcp token set qqbot/main/app_id --config <config.yaml>
-#        printf '%s\n' '<AppSecret>' | sebas mcp token set qqbot/main/app_secret --config <config.yaml>
+#   2. 把凭据写进 vault（真实子命令 mcp token set 从标准输入读一行；按提示粘贴后回车，管道喂入不回显）：
+#        read -r V1 && echo "$V1" | sebas mcp token set qqbot/main/app_id --config <config.yaml>
+#        read -r V2 && echo "$V2" | sebas mcp token set qqbot/main/app_secret --config <config.yaml>
 #      （gateway 运行中也可用 accounts rotate-credential ... --source stdin）
 #   3. 顶层 app_id 字段必填（Loader 校验非空与跨账号唯一，不能只在 credential_refs 里写）；
 #      下方 app_id 占位串请替换为真实 AppID。api_base_url 只接受 api.bot.qq.com / bots.qq.com。
