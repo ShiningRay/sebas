@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- **对话层斜杠命令即时错误回执（2026-12-23）**：单行 `/` 起首文本均按命令尝试判定，非法参数/畸形名字/未注册命令立即经 `message.send` 返回单行错误回执（如 `/stop now` → `error: /stop does not accept arguments（usage: /stop）`、`/Help` → `unknown command: /Help`），不进批次、不送 LLM、不写 transcript；多行正文与 `/etc/hosts` 类路径/URL 仍按聊天处理。归档会话上的写命令（`/stop` `/flush` `/steer` `/new` `/approve` `/deny`）拒绝时补发 `... rejected: session is archived` 回执，不再静默；同时修复 email 引用剥离后命令命中但 handler 按原文二次校验漏执行的问题。(#1172)
+
 ## [0.8.0] - 2026-12-23
 
 > **发布须知（本期冻结、顺延、行为变更与未验证项，如实披露）**
