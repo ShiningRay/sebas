@@ -4,6 +4,7 @@ require "../platform/store/store"
 require "../tools/executor"
 require "./ledger"
 require "./dsl/dsl"
+require "./run_session"
 require "./run_recovery"
 require "./run_cancellations"
 require "../log"
@@ -61,15 +62,14 @@ module Sebas
 
       # run 归属会话的缺省值（M9.6-WP2 #737，契约 §6）：未配置 agent 的
       # workflow 继续落主账号会话。
-      DEFAULT_CTX_SESSION = "agent:main:engine:orchestration"
+      DEFAULT_CTX_SESSION = RunSession::DEFAULT
 
       # run 的归属会话唯一派生点（M9.6-WP2 #737，契约 §6）：配置了 agent
       # 的 workflow 落 `<agent>:engine:orchestration`，否则走主账号；显式
       # 传参（恢复/重放/批量）优先于配置——再看 start/run_sync 的参数处理。
+      # M11.7-WP1 #993：派生抽到 RunSession，供封口适用判定共用。
       def ctx_session_for(workflow : DSL::Workflow) : String
-        agent = workflow.agent
-        return DEFAULT_CTX_SESSION if agent.nil? || agent.empty?
-        "agent:#{agent}:engine:orchestration"
+        RunSession.for(workflow)
       end
 
       # 启动一次 workflow run：意图先落库（效应三明治第①步）→ 逐动作执行（第②步）→ 结果落库（第③步）
