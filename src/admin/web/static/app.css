@@ -101,3 +101,18 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .today-item .actions { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
 .today-item .actions input[type="text"] { flex: 1 1 8rem; min-width: 6rem; }
 .today-item .actions input[type="datetime-local"] { flex: 1 1 9rem; }
+
+/* 外部会话分组（M11-WP5 #931）：Agent → 账号 → 渠道 → 私聊 / 群聊；Web 只读。 */
+#session-groups .session-group-agent { border: 0; padding: 0; min-height: 0; }
+#session-groups .session-group-account { margin-left: 0.6rem; }
+#session-groups .session-group-channel { margin-left: 0.6rem; }
+#session-groups .session-group-conversation { margin-left: 0.6rem; }
+#session-groups h4, #session-groups h5, #session-groups h6 { font-size: 0.8rem; margin: 0.35rem 0 0.2rem; opacity: 0.8; }
+#session-groups li.external-session { padding: 0.35rem 0.4rem; border-radius: 0.25rem; cursor: pointer; display: grid; gap: 0.15rem; }
+#session-groups li.external-session[aria-selected="true"] { background: color-mix(in srgb, currentColor 12%, transparent); }
+#session-groups .external-session .title { font-weight: 600; }
+#session-groups .external-session .last-message { font-size: 0.8rem; opacity: 0.85; }
+#session-groups .external-session .source-notice { font-size: 0.78rem; opacity: 0.75; }
+#session-groups .external-session .meta { margin: 0; }
+#session-groups details.session-detail summary { font-size: 0.75rem; opacity: 0.65; cursor: pointer; }
+#session-groups details.session-detail code { font-size: 0.75rem; overflow-wrap: anywhere; }

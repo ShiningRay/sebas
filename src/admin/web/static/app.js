@@ -51,6 +51,132 @@ export function partitionSessions(entries) {
   return partitions;
 }
 
+// 外部会话分组（M11-WP5 #931，契约 external-conversation-session-model.md §4.7）：
+// Agent → 账号 → 渠道 → 私聊 / 群聊。只收 source 非 null 的条目；source: null
+// （internal / hooks / fork 等）留在既有三分区，不进分组视图。
+export const CHANNEL_LABELS = {
+  lark: "飞书",
+  slack: "Slack",
+  telegram: "Telegram",
+  wecom: "企业微信",
+  weixin: "微信",
+  qqbot: "QQ",
+  dingtalk: "钉钉",
+  email: "邮箱",
+  tui: "TUI",
+};
+
+export const CONVERSATION_LABELS = { p2p: "私聊", group: "群聊" };
+
+export function conversationLabel(type) {
+  return CONVERSATION_LABELS[String(type ?? "")] ?? "未知形态";
+}
+
+// 标题优先平台名称；未取到（null/空白）回退 conversation_id，不把空标题留给界面。
+export function sourceDisplayTitle(source) {
+  const title = typeof source?.title === "string" ? source.title.trim() : "";
+  if (title !== "") return title;
+  const id = String(source?.conversation_id ?? "").trim();
+  return id !== "" ? id : "未知会话";
+}
+
+// 外部会话来源提示：如「来自 飞书·工作，Web 只读，请前往原渠道回复」。
+export function sourceNotice(source) {
+  const channel = String(source?.channel_type ?? "");
+  const channelLabel = CHANNEL_LABELS[channel] ?? (channel || "未知渠道");
+  const account = String(source?.account_name ?? "").trim() || String(source?.account_id ?? "").trim() || "未知账号";
+  return `来自 ${channelLabel}·${account}，Web 只读，请前往原渠道回复`;
+}
+
+export function externalSessionView(entry) {
+  const source = entry?.source ?? null;
+  const last = entry?.last_message ?? null;
+  return {
+    key: String(entry?.session_key ?? ""),
+    title: sourceDisplayTitle(source),
+    conversationId: String(source?.conversation_id ?? ""),
+    preview: typeof last?.preview === "string" ? last.preview : "",
+    lastActiveAt: String(entry?.last_active_at ?? last?.at ?? ""),
+    status: String(entry?.status ?? ""),
+    notice: sourceNotice(source),
+  };
+}
+
+// 层级分组纯函数：输入 sessions.list.entries，输出稳定的
+// [{agent_id, accounts:[{account_id, account_name, channels:[{channel_type,
+// channel_label, conversations:[{conversation_type, label, sessions}]}]}]}]。
+// 私聊在前、群聊其次、未知形态最后（不把 unknown 伪装成私聊）。
+export function groupExternalSessions(entries) {
+  const agents = new Map();
+  for (const entry of entries ?? []) {
+    const source = entry?.source;
+    if (!source || typeof source !== "object") continue;
+    const agentId = String(entry?.agent_id ?? "unknown");
+    const accountId = String(source.account_id ?? "unknown");
+    const accountName = String(source.account_name ?? "").trim() || accountId;
+    const channel = String(source.channel_type ?? "unknown");
+    const type = String(source.conversation_type ?? "unknown");
+    if (!agents.has(agentId)) agents.set(agentId, { agent_id: agentId, accounts: new Map() });
+    const agent = agents.get(agentId);
+    const accountKey = `${accountId}\u0000${accountName}`;
+    if (!agent.accounts.has(accountKey)) {
+      agent.accounts.set(accountKey, { account_id: accountId, account_name: accountName, channels: new Map() });
+    }
+    const account = agent.accounts.get(accountKey);
+    if (!account.channels.has(channel)) {
+      account.channels.set(channel, { channel_type: channel, conversations: new Map() });
+    }
+    const channelGroup = account.channels.get(channel);
+    if (!channelGroup.conversations.has(type)) {
+      channelGroup.conversations.set(type, {
+        conversation_type: type,
+        label: conversationLabel(type),
+        sessions: [],
+      });
+    }
+    channelGroup.conversations.get(type).sessions.push(entry);
+  }
+  const typeOrder = (type) => (type === "p2p" ? 0 : type === "group" ? 1 : 2);
+  return [...agents.values()]
+    .sort((a, b) => a.agent_id.localeCompare(b.agent_id))
+    .map((agent) => ({
+      agent_id: agent.agent_id,
+      accounts: [...agent.accounts.values()]
+        .sort((a, b) => a.account_name.localeCompare(b.account_name) || a.account_id.localeCompare(b.account_id))
+        .map((account) => ({
+          account_id: account.account_id,
+          account_name: account.account_name,
+          channels: [...account.channels.values()]
+            .sort((a, b) => a.channel_type.localeCompare(b.channel_type))
+            .map((channel) => ({
+              channel_type: channel.channel_type,
+              channel_label: CHANNEL_LABELS[channel.channel_type] ?? channel.channel_type,
+              conversations: [...channel.conversations.values()]
+                .sort((a, b) => typeOrder(a.conversation_type) - typeOrder(b.conversation_type) ||
+                  a.conversation_type.localeCompare(b.conversation_type)),
+            })),
+        })),
+    }));
+}
+
+// 转录行：群聊用户消息前缀发送者显示名（display_name → sender_id → 未知发送者）；
+// Agent 消息保留 Agent 身份（`Agent:` 前缀），非群聊/无来源条目保持原文。
+export function transcriptLine(entry) {
+  const value = typeof entry === "string" ? { content: entry } : (entry ?? {});
+  const content = String(value.content ?? value.text ?? JSON.stringify(value));
+  const source = value.source && typeof value.source === "object" ? value.source : null;
+  if (!source || String(source.conversation_type ?? "") !== "group") return content;
+  const role = String(value.role ?? "");
+  if (role === "assistant" || role === "agent") return `Agent: ${content}`;
+  if (role !== "" && role !== "user") return content;
+  const sender = value.sender && typeof value.sender === "object" ? value.sender : {};
+  const name = String(sender.display_name ?? "").trim() ||
+    String(sender.id ?? "").trim() ||
+    String(source.sender_id ?? "").trim() ||
+    "未知发送者";
+  return `${name}: ${content}`;
+}
+
 // 分类是前端派生视图（提案 §7：不引入父子分类字段）：category 缺省归「未分类」
 // 并排最后，其余按字典序。返回 [{category, agents}]。
 export const UNCATEGORIZED = "未分类";
@@ -364,6 +490,7 @@ function createPanel(root = globalThis.document) {
   const tokenForm = byId("token-form");
   const statusEl = byId("status");
   const sessionsEl = byId("sessions");
+  const sessionGroupsEl = byId("session-groups");
   const transcriptEl = byId("transcript");
   const eventsEl = byId("events");
   const agentsEl = byId("agents");
@@ -390,6 +517,8 @@ function createPanel(root = globalThis.document) {
 
   let token = ""; // 只存内存
   let selected = null;
+  let selectedEntry = null;
+  let sessionEntries = [];
   let cursor = null;
   let stopped = false;
   const entries = []; // 当前会话已加载的转录条目（windowed 渲染）
@@ -660,25 +789,91 @@ function createPanel(root = globalThis.document) {
     }
   }
 
+  // 外部会话分组视图（M11-WP5 #931）：Agent → 账号 → 渠道 → 私聊 / 群聊。
+  // 只呈现 source 非 null 的条目；三分区仍保留全部会话作为运维/搜索/归档入口。
+  function renderSessionGroups(list) {
+    if (!sessionGroupsEl) return;
+    sessionGroupsEl.replaceChildren();
+    const groups = groupExternalSessions(list);
+    if (groups.length === 0) {
+      sessionGroupsEl.append(el("p", "empty", "暂无外部渠道会话"));
+      return;
+    }
+    for (const agent of groups) {
+      const agentBlock = el("section", "session-group-agent");
+      agentBlock.dataset.agentId = agent.agent_id;
+      agentBlock.append(el("h3", null, `Agent · ${agent.agent_id}`));
+      for (const account of agent.accounts) {
+        const accountBlock = el("div", "session-group-account");
+        accountBlock.dataset.accountId = account.account_id;
+        accountBlock.append(el("h4", null, `${account.account_name}（${account.account_id}）`));
+        for (const channel of account.channels) {
+          const channelBlock = el("div", "session-group-channel");
+          channelBlock.dataset.channel = channel.channel_type;
+          channelBlock.append(el("h5", null, channel.channel_label));
+          for (const conversation of channel.conversations) {
+            const conversationBlock = el("div", "session-group-conversation");
+            conversationBlock.dataset.conversationType = conversation.conversation_type;
+            conversationBlock.append(el("h6", null, `${conversation.label}（${conversation.sessions.length}）`));
+            const rows = el("ul", "external-session-rows");
+            for (const entry of conversation.sessions) {
+              const view = externalSessionView(entry);
+              const li = el("li", "external-session");
+              li.dataset.key = view.key;
+              li.dataset.status = view.status;
+              li.dataset.conversationType = conversation.conversation_type;
+              li.setAttribute("aria-selected", String(view.key === selected));
+              li.append(
+                el("span", "title", view.title),
+                el("span", "meta", [view.status, view.lastActiveAt].filter(Boolean).join(" · ")),
+                el("span", "last-message", view.preview || "无消息"),
+                el("span", "source-notice", view.notice),
+              );
+              const details = el("details", "session-detail");
+              details.append(el("summary", null, "详情"), el("code", null, view.key));
+              li.append(details);
+              li.addEventListener("click", () => selectSession(li.dataset.key, li.dataset.status));
+              rows.append(li);
+            }
+            conversationBlock.append(rows);
+            channelBlock.append(conversationBlock);
+          }
+          accountBlock.append(channelBlock);
+        }
+        agentBlock.append(accountBlock);
+      }
+      sessionGroupsEl.append(agentBlock);
+    }
+  }
+
   async function loadSessions() {
     const { status, payload } = await api("/api/v1/sessions.list", { params: { status: "active,dormant,archived" } });
     if (status === 401) { setStatus("需要 token", "error"); return; }
     if (status !== 200) { setStatus(`sessions.list ${status}`, "error"); return; }
     setStatus("已连接", "ok");
     const list = payload.entries ?? [];
+    sessionEntries = list;
+    selectedEntry = list.find((entry) => entry.session_key === selected) ?? null;
     renderSessions(list);
+    renderSessionGroups(list);
     renderForks(list);
     if (selected === null && list.length > 0) {
       await selectSession(list[0].session_key, list[0].status);
+    } else {
+      updateComposerState();
     }
   }
 
   async function selectSession(key, sessionStatus) {
     selected = key;
+    selectedEntry = sessionEntries.find((entry) => entry.session_key === key) ?? null;
     cursor = null;
     entries.length = 0;
     transcriptEl.replaceChildren();
     for (const li of sessionsEl.querySelectorAll("li[data-key]")) {
+      li.setAttribute("aria-selected", String(li.dataset.key === key));
+    }
+    for (const li of sessionGroupsEl?.querySelectorAll("li[data-key]") ?? []) {
       li.setAttribute("aria-selected", String(li.dataset.key === key));
     }
     updateComposerState();
@@ -733,7 +928,7 @@ function createPanel(root = globalThis.document) {
     const { visible, dropped } = windowed(entries);
     transcriptEl.replaceChildren();
     for (const entry of visible) {
-      const line = typeof entry === "string" ? entry : (entry.content ?? entry.text ?? JSON.stringify(entry));
+      const line = transcriptLine(entry);
       transcriptEl.append(document.createTextNode(`${line}\n`));
     }
     transcriptMeta.textContent = [
@@ -756,9 +951,13 @@ function createPanel(root = globalThis.document) {
     if (composerInput) composerInput.disabled = !tui || stopped;
     if (sendButton) sendButton.disabled = !tui || stopped;
     if (submitHint) {
-      submitHint.textContent = tui
-        ? "Enter 发送；打开状态只代表「已入 bus」，终态看准入状态"
-        : "该会话不是 tui 本地会话（agent:<id>:local:tui:<peer>），不能提交";
+      if (tui) {
+        submitHint.textContent = "Enter 发送；打开状态只代表「已入 bus」，终态看准入状态";
+      } else if (selectedEntry?.source) {
+        submitHint.textContent = `${sourceNotice(selectedEntry.source)}（composer 已禁用）`;
+      } else {
+        submitHint.textContent = "该会话不是 tui 本地会话（agent:<id>:local:tui:<peer>），不能提交";
+      }
     }
   }
 
@@ -1128,6 +1327,7 @@ if (typeof document !== "undefined") {
 // ---- 渠道扫码 onboarding（M10.2-WP8 #882，契约 §4/§6.1）----
 // attempt_id 只存本页内存；验证码在单次请求体里流转，本页不显示、不保存；
 // 回执不回显 token/secret（服务端也不回传）。
+if (typeof document !== "undefined") {
 (function () {
   const onbForm = document.getElementById("onboarding-form");
   if (!onbForm) return;
@@ -1345,3 +1545,4 @@ if (typeof document !== "undefined") {
     attemptId = null;
   });
 })();
+}

@@ -135,6 +135,22 @@ module Sebas
     end
 
     describe "资产不变量" do
+      it "外部会话分组视图挂载点与纯函数导出（M11-WP5 #931）" do
+        html = ::Sebas::Admin::Web::Assets::FILES["/"].body
+        html.should contain(%(id="session-groups"))
+        js = ::Sebas::Admin::Web::Assets::FILES["/assets/app.js"].body
+        %w[groupExternalSessions sourceNotice sourceDisplayTitle externalSessionView transcriptLine
+          CHANNEL_LABELS CONVERSATION_LABELS conversationLabel].each do |name|
+          js.should contain(name)
+        end
+        js.should contain("Web 只读，请前往原渠道回复")
+        js.should contain("Agent: ")
+        js.should contain("未知发送者")
+        js.should contain("未知形态")
+        css = ::Sebas::Admin::Web::Assets::FILES["/assets/app.css"].body
+        css.should contain("#session-groups")
+      end
+
       it "四组只读视图挂载点齐全，index 无内联事件处理器" do
         html = ::Sebas::Admin::Web::Assets::FILES["/"].body
         %w[agents sessions forks approvals transcript load-more transcript-meta composer send submit-status submit-hint].each do |id|
