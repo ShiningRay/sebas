@@ -67,6 +67,14 @@ module Sebas
         getter calendar : CalendarConfig = CalendarConfig.new
         # MCP 服务端挂载（M8.3-WP5）：缺省关闭，不改变现有装配。
         getter mcp : McpConfig = McpConfig.new
+        # agents.d 运行时来源（M11.2-WP2 #937）：agent id → "config" / "agents.d"，
+        # 供 agents.list.origin 展示；不写进 YAML。
+        @[YAML::Field(ignore: true)]
+        getter agent_origins : Hash(String, String) = {} of String => String
+        # agents.d 条目的来源文件（"agents.d/<file>"），只用于装载校验错误定位
+        # agents.d/<file>#<id>.<field>；主配置条目不登记。
+        @[YAML::Field(ignore: true)]
+        getter agent_sources : Hash(String, String) = {} of String => String
 
         # 热更新整根替换需要可空构造（CURRENT 初始占位）
         def initialize
