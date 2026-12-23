@@ -297,6 +297,9 @@ module Sebas
       abstract class AccountBase
         include YAML::Serializable
         getter id : String
+        # 账号展示别名（M11-WP4 #930，契约 §4.6）：可选、纯展示元数据，
+        # 不参与路由与会话键；accounts.list 回执返回、accounts.update 可改。
+        getter display_name : String?
 
         # 渠道凭据引用（M4x-Setup-WP4 #560）：`<name> => keyring:<channel>/<account>/<name>`。
         # 与 `credentials` 同名键冲突时引用优先（引用是显式指针，明文是兼容路径）；

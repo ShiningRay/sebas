@@ -46,7 +46,8 @@ module Sebas
         alias Reload = ::Sebas::Platform::Config::ReloadResult
 
         record Entry, channel : String, account_id : String, bound : Bool, health : String,
-          last_event_at : String?, error : String?, address : String? = nil
+          last_event_at : String?, error : String?, address : String? = nil,
+          display_name : String? = nil
 
         # channels/bindings 走取值 proc（热更新整根替换后恒为新快照，不用启动期
         # 的旧对象）；rebuild 由 gateway 注入（按渠道重建适配器）。
@@ -93,6 +94,7 @@ module Sebas
             "last_event_at" => JSON::Any.new(entry.last_event_at),
             "error"         => JSON::Any.new(error),
             "address"       => JSON::Any.new(entry.address),
+            "display_name"  => JSON::Any.new(entry.display_name),
           } of String => JSON::Any)
         end
 
@@ -124,7 +126,7 @@ module Sebas
                      end
             Entry.new(channel, account.id, !bound.nil?, health,
               @last_event_at.call(channel, account.id), account.enabled? ? nil : "disabled",
-              address_of(channel, account))
+              address_of(channel, account), account.display_name)
           end
         end
 
@@ -392,6 +394,7 @@ module Sebas
           payload = {
             "channel"         => JSON::Any.new(channel),
             "account_id"      => JSON::Any.new(account.id),
+            "display_name"    => JSON::Any.new(account.display_name),
             "address"         => JSON::Any.new(address),
             "bound"           => JSON::Any.new(!bound_adapter.nil?),
             "health"          => JSON::Any.new(health),
