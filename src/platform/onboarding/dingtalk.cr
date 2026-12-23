@@ -2,7 +2,7 @@
 # §3.1、§4、§10）。
 #
 # 协议面（真机扫码留 M10.3-WP6）：
-#   init（source=sebas）→ begin（nonce）→ poll（device_code）
+#   init（source=openClaw）→ begin（nonce）→ poll（device_code）
 #   WAITING/SUCCESS/FAIL/EXPIRED → 既有 PollStatus
 # SUCCESS 必须同时返回 client_id 与 client_secret，缺任一按失败处理，不写半套凭据。
 #
@@ -20,12 +20,15 @@ module Sebas
       module Dingtalk
         DEFAULT_BASE  = "https://oapi.dingtalk.com"
         ALLOWED_HOSTS = {"oapi.dingtalk.com"}
-        SOURCE        = "sebas"
-        INIT_PATH     = "/app/registration/init"
-        BEGIN_PATH    = "/app/registration/begin"
-        POLL_PATH     = "/app/registration/poll"
-        TIMEOUT_S     =  10
-        DETAIL_LIMIT  = 240
+        # 官方文档（creat-dingtalk-application-scan-process）：当前已支持的 source 含
+        # openClaw（回显规范化为 OPEN_CLAW）；定制 source 需联系钉钉小二申请。
+        # 未登记的 sebas 会被接受但 URI 不带 source、回落默认 openClaw 页。
+        SOURCE       = "openClaw"
+        INIT_PATH    = "/app/registration/init"
+        BEGIN_PATH   = "/app/registration/begin"
+        POLL_PATH    = "/app/registration/poll"
+        TIMEOUT_S    =  10
+        DETAIL_LIMIT = 240
 
         # 单次 HTTP 往返结果（weixin/feishu 同款录制口）。
         record HttpResult, status : Int32, body : String

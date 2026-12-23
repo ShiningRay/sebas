@@ -253,7 +253,8 @@
 
 ### Fixed
 
-- **CLI 支持全局 `--config` / `-c` 放在子命令之前**：`sebas --config <path> <command> ...` 现统一生效于 gateway/tui/setup/accounts/mcp/plugin（此前只有各命令自己的参数位置可识别，`accounts create --qr ...` 等命令经全局选项会报 `unknown command: --config`）；accounts/mcp/plugin 先摘除配置选项再原样分发子命令参数，缺值或后随选项仍明确报错并退出 1，不回退默认配置；帮助新增全局用法行。
+- **CLI 支持全局 `--config` / `-c` 放在子命令之前**：`sebas --config <path> <command> ...` 现统一生效于 gateway/tui/setup/accounts/mcp/plugin（此前只有各命令自己的参数位置可识别，`accounts create --qr ...` 等命令经全局选项会报 `unknown command: --config`）；命令内 `--config` / `-c` 优先于全局配置。accounts/mcp/plugin 先摘除配置选项再原样分发子命令参数，缺值或后随选项仍明确报错并退出 1，不回退默认配置；帮助新增全局用法行。
+- **钉钉扫码创建 `source` 改为官方已支持值 `openClaw`**：2026-12-23 官方《一键创建钉钉应用扫码接入流程》公开，`source` 定制需联系钉钉小二申请登记；未登记的 `sebas` 虽被 `init`/`begin` 接受，但 `verification_uri_complete` 不带 source、回落默认 OpenClaw 页，并可能因扫码组织无开发者权限被拒。`Dingtalk::Provider::SOURCE` 临时改为 `openClaw`（回显规范化为 `OPEN_CLAW`），扫码页带 `source=OPEN_CLAW`；同步更新 spec、设计文档与 WBS 口径，待自有 source 登记后再切回。
 
 - **`accounts create --qr dingtalk/<id>` / `telegram/<id>` 接通 gateway onboarding IPC**：此前 CLI 对这两个渠道直接静态拒绝，`OnboardingService#resolve_provider` 也缺 dingtalk，即使经 IPC 也报“当前平台不支持”。现 `GatewayQr` 经 IPC 走 `onboarding.begin/poll/verify/cancel`：展示 URL/二维码、按状态机轮询、需要时从 stdin 读 4–8 位验证码、落地回执与 notes，并透出 reload failed 错误；gateway 未运行/无 discovery 时给启动指引与手工凭据路径；`OnboardingService` 补 dingtalk provider 默认解析；本地 Flow 也把 stdin 接到 `verify_reader`（weixin 经 CLI 扫码可输入验证码）；修正 setup 向导里不存在的 `sebas onboarding begin/poll` 指引。(#1123)
 
