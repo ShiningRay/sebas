@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-23
+
+> **发布须知（本期冻结、顺延、行为变更与未验证项，如实披露）**
+>
+> 1. **钉钉渠道（M10.3）本期冻结未并入**：代码与自动化已合入，但 Maintainer 真机扫码未通过，本版**不可用、不得用于生产**；文档与门禁已按冻结三条件标注限制，后续启用须重新完成真机验收。
+> 2. **Telegram 仅手工 `bot_token` 路径已验证**：手工 `bot_token` 配置与收发已由 Maintainer 真机验收通过；Managed Bots 扫码创建（manager 引导深链）未做真机验收、顺延后续版本，本版不宣称 Managed 扫码可用（如需使用请走手工 `bot_token`）。
+> 3. **模板 `deprecated` 过滤三态（原 M10.5 E8）顺延未实现**：`templates.list` 本期如实返回 `deprecated` 字段但不做默认隐藏、不提供 `--all` 切换、克隆回执不带废弃提示；该三态已由 Maintainer 裁决移出本期范围，后续另行排期。
+> 4. **两项人工走查未实测**：模板 TUI 向导两入口键盘交互、存量模板目录迁入 `<data_dir>/templates/` 的实际迁移操作尚未人工走查（自动化 spec 已通过），按「未实测」如实记录。
+> 5. **本期 release 资产仅两平台**：仅提供 **Linux x86_64** 与 **Windows x86_64** 资产，无 macOS 安装包（自托管 macOS CI 腿自 #1095 起暂停）。
+> 6. **无人值守恢复边界与未实测**：外部真实服务的 `reconcile` 未做真机验证（接入真实外部服务前须逐个验证后再声明自动恢复安全）；真实 LLM provider 的重计划建议质量未评估（确定性三值闸与预算安全有测试保障）；M10.4 写后对账竞态两路径以 spec 覆盖（真机窗口未稳定构造）。
+> 7. **管理面 IPC 行为变更（重要）**：#1137 将 IPC socket 分发与认证统一接入命令 registry（#1136）。此前 33 条 IPC 不可用的命令（`workflows.create/update/delete/enable` 等）现已可用；同时**除 `sessions.list` 外所有 REGISTRY 命令经 IPC 调用也必须在 `hello` 携带有效 token**（此前无 token 也能读 `accounts.list`/`workflows.list`，现一律拒绝，与 HTTP 401 对齐）。直连裸 TCP 脚本请读取 `<data_dir>/ipc/discovery.json` 的 token；业务非 2xx 错误帧新增 `status` 字段（保留 `ok`/`error`）。
+
 ### Added
 
 - **QQ 扫码绑定已有机器人（#1124，2026-12-23）**：`sebas setup` 向导、`sebas accounts create --qr qqbot/<id>` 与 Web/HTTP/IPC `onboarding.begin/poll/cancel` 支持手机 QQ 扫码绑定已有机器人（`q.qq.com/lite/*` Crystal 独立实现 + AES-256-GCM 解密回传 AppSecret，零 npm 依赖，不引入 `UNLICENSED` 的 `qqbot-connector` 包）。AppSecret 解密后只写 vault，配置落顶层 `app_id` 与 `credential_refs` 并自动生成 `c2c:<user_openid>` 单聊绑定（owner-only 不变）；跨账号同 `app_id` 查重拒绝。零构建管理台新增用后端 `qr_matrix` 本地渲染 SVG 二维码（此前只显示纯文本链接）；`examples/qqbot-bot.yaml` 补齐顶层 `app_id` 与正确的 `mcp token set` 命令。扫码页 `source` 默认空值显示「第三方机器人」；真机扫码与往返未验证前不宣称可用。
@@ -1092,3 +1104,4 @@ attempt 递增生成 `run:<workflow>:<event>:replay:<n>`，幂等键作用域取
 [0.4.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.4.0
 [0.5.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.5.0
 [0.6.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.6.0
+[0.8.0]: https://github.com/ShiningRay/sebas/releases/tag/v0.8.0
