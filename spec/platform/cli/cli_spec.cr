@@ -144,5 +144,69 @@ module Sebas
         log.should contain("option #{flag} requires a value")
       end
     end
+
+    it "命令内 --config / -c 优先于全局 --config" do
+      dir = Path[Dir.tempdir, "sebas-cli-config-precedence-#{Random::Secure.hex(4)}"]
+      home = dir / "home"
+      Dir.mkdir_p(home)
+      global_data = dir / "global-data"
+      local_data = dir / "local-data"
+      {global_data, local_data}.each do |data_dir|
+        File.write(dir / "#{data_dir.basename}.yaml", <<-YAML)
+          gateway:
+            data_dir: #{data_dir}
+          agents:
+            main: { model: chat, provider: fake }
+          providers:
+            fake:
+              protocol: openai-compatible
+              base_url: http://127.0.0.1:1/v1
+              api_key: test
+          YAML
+      end
+      global_config = dir / "global-data.yaml"
+      local_config = dir / "local-data.yaml"
+      original = ENV["SEBAS_HOME"]?
+      ENV["SEBAS_HOME"] = home.to_s
+      begin
+        {"--config", "-c"}.each do |local_flag|
+          log = Sebas.capture_cli_log do
+            Platform::CLI.run(["--config", global_config.to_s, "tui", local_flag, local_config.to_s],
+              stdin: IO::Memory.new(""), stdout: IO::Memory.new).should eq(1)
+          end
+          log.should contain("gateway discovery not found: #{local_data / "ipc" / "discovery.json"}")
+          log.should_not contain(global_data.to_s)
+        end
+      ensure
+        if original
+          ENV["SEBAS_HOME"] = original
+        else
+          ENV.delete("SEBAS_HOME")
+        end
+        FileUtils.rm_rf(dir)
+      end
+    end
+
+    it "gateway 命令内 --config / -c 优先于全局 --config" do
+      dir = Path[Dir.tempdir, "sebas-cli-gateway-precedence-#{Random::Secure.hex(4)}"]
+      missing_global = dir / "missing-global.yaml"
+      missing_local = dir / "missing-local.yaml"
+      original_runner = Platform::CLI::FirstRunSetup.runner
+      begin
+        {"--config", "-c"}.each do |local_flag|
+          selected = ""
+          Platform::CLI::FirstRunSetup.runner =
+            ->(ctx : Platform::Config::PathContext, _stdin : IO, _stdout : IO, _continues : Bool, _env_file : String?, _no_env_file : Bool) : Int32 do
+              selected = ctx.config_path.to_s
+              1
+            end
+          Platform::CLI.run(["--config", missing_global.to_s, "gateway", local_flag, missing_local.to_s],
+            stdin: IO::Memory.new(""), stdout: IO::Memory.new).should eq(1)
+          selected.should eq(missing_local.to_s)
+        end
+      ensure
+        Platform::CLI::FirstRunSetup.runner = original_runner
+      end
+    end
   end
 end

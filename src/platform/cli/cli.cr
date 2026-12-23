@@ -43,9 +43,9 @@ module Sebas
           puts "sebas #{::Sebas.version_string}"
           0
         when "gateway"
-          run_gateway(with_global_config(rest[1..], global_config), stdin, stdout)
+          run_gateway(rest[1..], stdin, stdout, global_config)
         when "tui"
-          run_tui(with_global_config(rest[1..], global_config), stdin, stdout)
+          run_tui(rest[1..], stdin, stdout, global_config)
         when "setup"
           SetupCommand.run_setup(with_global_config(rest[1..], global_config), stdin, stdout)
         when "plugin"
@@ -134,10 +134,11 @@ module Sebas
       # discovery，保证 `sebas tui` 连的就是本机正在跑的那个 gateway。
       # 未启动 gateway 时明确报错而不是静默等一个不存在的 socket。
       # stdin/stdout 可注入，供 spec 用管道模拟终端；生产走 STDIN/STDOUT。
-      def run_tui(args : Array(String), stdin : IO = STDIN, stdout : IO = STDOUT) : Int32
+      def run_tui(args : Array(String), stdin : IO = STDIN, stdout : IO = STDOUT,
+                  global_config : String? = nil) : Int32
         explicit_config =
           begin
-            arg_value(args, "--config", "-c")
+            command_config(args, global_config)
           rescue ex : ArgumentError
             Log.error { ex.message.to_s }
             return 1
@@ -215,10 +216,12 @@ module Sebas
       # 目录作相对资源校验基准）→ 数据目录补全与告警 → Gateway 装配。
       # #223：`.env` 在配置加载前注入（默认 `<home>/.env`；`--env-file` 覆盖，
       # `--no-env-file` 关闭），热更新时与 config.yaml 同管线。
-      private def run_gateway(args : Array(String), stdin : IO = STDIN, stdout : IO = STDOUT) : Int32
+      private def run_gateway(args : Array(String), stdin : IO = STDIN, stdout : IO = STDOUT,
+                              global_config : String? = nil) : Int32
         explicit_config, explicit_env_file, no_env_file =
           begin
-            {arg_value(args, "--config", "-c"), arg_value(args, "--env-file"), args.includes?("--no-env-file")}
+            {command_config(args, global_config),
+             arg_value(args, "--env-file"), args.includes?("--no-env-file")}
           rescue ex : ArgumentError
             Log.error { ex.message.to_s }
             return 1
@@ -340,9 +343,16 @@ module Sebas
         {global_config, remaining}
       end
 
-      # gateway/tui/setup 已有命令内 `--config` 解析：全局选项归一化成同一形态前置。
+      # setup 从左到右解析选项、后者覆盖前者：全局配置放最前，子命令内的
+      # `--config` / `-c` 仍可覆盖全局值。gateway/tui/accounts/mcp/plugin 显式接收
+      # global_config，并统一采用「命令内优先，未给时回退全局」的口径。
       private def with_global_config(args : Array(String), global_config : String?) : Array(String)
         global_config ? ["--config", global_config] + args : args
+      end
+
+      # 命令内 `--config` / `-c` 优先；未给时回退全局配置。
+      private def command_config(args : Array(String), global_config : String?) : String?
+        arg_value(args, "--config", "-c") || global_config
       end
 
       # 从子命令参数中摘出 `--config` / `-c` 并保留其余位置参数，供 accounts /
