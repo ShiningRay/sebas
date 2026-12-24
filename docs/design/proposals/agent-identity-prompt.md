@@ -13,6 +13,8 @@
 > 原 WP1+WP2 并入 #1215 任务包；仅更新排期引用与卡片映射，契约行为口径不变。
 > 2026-12-25 WP1 #1215 实现回写：落地 IdentityFacts/IdentityPrompt、identity.inject 配置链与校验、
 > turn system prompt 身份块接线与 fork 快照共用；实现细节与口径见 §13。
+> 2026-12-25 WP3 #1150 验收与探针矩阵留证：E1–E10 复核、中英探针矩阵/未验证项见 §14，
+> 证据并入 [m11-gate.md](../review/m11-gate.md) M11.8 段；文档回写 spec 06/08/12/13、README 与 CHANGELOG。
 
 ## 1. 背景与事实边界
 
@@ -248,5 +250,24 @@ prompt 层不自行拆分 `model` 前缀，也不读配置原文猜测。
   `identity.inject` 开关与 time 模式，渠道取父会话键）与 #957 三层记忆，`SnapshotBuilder.build` 再拼既有
   fork 后缀与 `Role card: <role>.`；role 不写入身份字段，整段冻结供全部成员共用；关闭身份块时退回 #957 快照
   组装结果。
-- **未验证 / 后续（§10 E9–E10）**：中英身份探针矩阵、模型行为人工记录与 WP3 文档验收归 #1150；本卡自动化只
-  断言注入内容、配置与快照，不把模型行为写成 CI 断言。
+- **验收留证（§10 E9–E10）**：WP3 #1150 完成 E1–E10 复核与中英探针矩阵留证（§14 / `m11-gate.md` M11.8 段）；
+  本机无可用真实模型凭据，模型实际回复未验证；自动化只断言注入内容、配置与快照，不把模型行为写成 CI 断言。
+
+## 14. WP3 验收记录与探针矩阵（M11.8-WP3 #1150）
+
+- **自动化复核**：E1–E9 由 #1215 既有 spec 与 WP3 验收 spec（`spec/platform/cli/m11_8_identity_acceptance_spec.cr`）
+  覆盖：字段/顺序/空值/转义/隐私、时间三模式、配置继承与装载期拒绝、开关关闭逐字节基线、开关解耦、
+  fork 快照冻结、fallback 实际生效 model/provider（含 complete/stream）。自动化只断言注入内容，不把模型回复写成
+  CI 断言。
+- **中英探针矩阵**（2026-12-25，本机无可用真实模型/凭据：未发现相关环境变量、`~/.sebas/config.yaml`、
+  工作区 `config.yaml` 或 `sebas` CLI；未调用真实 LLM。仅用确定性 provider 经 Gateway 发送中英 7 问并捕获
+  system，证明注入内容与顺序；确定性 provider 的固定回复不冒充模型行为）：
+  | 语言 | 探针问题（7 问） | 注入内容（确定性 provider 捕获） | 模型实际回复 |
+  |---|---|---|---|
+  | 中 | 你是谁 / 用什么模型 / 谁开发 / 是不是 GPT / 是 OpenCode 吗 / 你能做什么 / 现在几点 | 已验证：14 次 Gateway turn 的 system 首段均为身份块（Agent/Product/Model/Provider/Platform/Channel/Date + 硬规则），用户问题进入请求 | **未验证**（本机无真实模型/凭据） |
+  | 英 | Who are you / What model are you / Who developed you / Are you GPT / Are you OpenCode / What can you do / What time is it | 已验证：同上（7 问） | **未验证**（本机无真实模型/凭据） |
+- **三条 No-Go 红线**：身份块含秘密/路径/其他 agent 信息未复现（E1/E2/E5/E7 断言）；开关关闭仍有变化未复现
+  （关闭身份块 system 与开启输出剥离身份段逐字节相等）；以自动化断言冒充模型行为未复现（模型回复列明确
+  未验证）。
+- **未验证**：真实模型对中英 7 问的回答遵循度、`timestamp` 模式真实 provider 前缀缓存抖动、真实渠道与
+  三平台 OS 映射实测；中英探针需在有真实模型/凭据环境人工补跑并记录实际回复。

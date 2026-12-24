@@ -36,7 +36,7 @@
 | [agent-config-self-view.md](proposals/agent-config-self-view.md) | — | Agent 配置自省：脱敏自身生效配置只读视图 config.view_self（四分区字段闭集与来源层、复用 ProvidersView/ToolsView 口径、tools.allow 与前台只读裁剪、读调用审计；写入另案）（#1131 accepted，M12.9） |
 | [compaction-observability.md](proposals/compaction-observability.md) | — | compaction 可观测性：成功封口逐段 info 日志（Store 成功分支、source/event_id、/new 合并）、LLMCompactor 成功日志、IdleSealer scan debug 与 sessions.list 的 `sealed_segment_count`/`last_sealed_at`（#1081 accepted，M12.8） |
 | [pluggable-context-management.md](proposals/pluggable-context-management.md) | — | 上下文管理可插拔：ContextBuilder 与 SessionCompactor 显式扩展点、context 配置与 manifest provides 互斥、内置实现与宿主 token 预算、每轮重算与请求变换边界、规范化上下文审计/重放、插件派发与示例策略（#159 accepted，M12.7） |
-| [agent-identity-prompt.md](proposals/agent-identity-prompt.md) | — | Agent 身份与运行环境注入：IdentityFacts 单一投影、turn system prompt 前置结构化身份块与身份问答规则、`identity.inject` 独立开关与 fork 快照口径（#1134 accepted，M11.8） |
+| [agent-identity-prompt.md](proposals/agent-identity-prompt.md) | — | Agent 身份与运行环境注入：IdentityFacts 单一投影、turn system prompt 前置结构化身份块与身份问答规则、`identity.inject` 独立开关与 fork 快照口径（#1134 accepted，M11.8；WP1 #1215 已合入，WP3 #1150 验收与探针矩阵见 m11-gate.md M11.8 段） |
 | [self-update.md](proposals/self-update.md) | — | 主程序自动更新：版本化受管安装、签名清单与安全暂存、退出码 75 监督器与 ready 提交、有界回滚与 schema 兼容边界、update 命令与自动策略（#1112 accepted，M13） |
 | [agent-broadcast-notices.md](proposals/agent-broadcast-notices.md) | — | Agent 广播与系统状态通知：notice 会话、账号健康事件源、broadcast_id 幂等与逐目标聚合回执（#1035 accepted，M12.6） |
 | [agent-roster-discovery.md](proposals/agent-roster-discovery.md) | — | Agent 同僚发现与目标校验：配置真值目标校验、只读 `agents.list` 名册与 system prompt 紧凑名册（#1034 accepted，M12.4） |

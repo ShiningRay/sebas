@@ -7,6 +7,9 @@
 > 期子卡：[#1147](https://github.com/ShiningRay/sebas/issues/1147)；工作包 #1215（WP1 任务包）、#1150（WP3）。
 > 2026-12-24 按 [work-package-bundling.md](../../process/work-package-bundling.md) §7 收拢未开工小卡：
 > 原 WP1（#1148）+ WP2（#1149）并入 #1215 任务包，旧卡 not planned 关闭。
+> 实现进度（2026-12-25）：WP1 任务包 #1215（PR #1225）已合入；WP3 #1150（PR #1226）完成 E1–E10 复核、
+> 捕获型 Provider 验收与中英身份探针矩阵/未验证清单（证据见 [m11-gate.md](../../review/m11-gate.md) M11.8 段）；
+> 两卡合计 2–3.5 pd 不变。
 
 ## 1. 范围与裁决
 
