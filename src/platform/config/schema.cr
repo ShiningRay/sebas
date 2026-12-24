@@ -641,8 +641,38 @@ module Sebas
         include YAML::Serializable
         getter idle : CompactionIdleConfig?
         getter prefix_segments : Int32?
+        # 动态封口阈值（M11.6-WP1 #980，契约 compaction-token-trigger.md §4.6）。
+        # 字段可空，逐字段继承由 Compaction::Settings.resolve 处理。
+        getter token : CompactionTokenConfig?
 
-        def initialize(@idle = nil, @prefix_segments = nil)
+        def initialize(@idle = nil, @prefix_segments = nil, @token = nil)
+        end
+      end
+
+      # 动态封口 token 配置（M11.6-WP1 #980）：
+      # gateway.compaction.token 与 agents.<id>.compaction.token 共用；
+      # 内置默认 → gateway → models.<agent.model> → agent 逐字段解析。
+      class CompactionTokenConfig
+        include YAML::Serializable
+        getter enabled : Bool?
+        # 允许 YAML 整数写法（如 ratio: 1 / ratio: 0），由 loader 校验拒绝；
+        # 若只声明 Float64，YAML 反序列化会先报 ConfigError 而非 ValidationError。
+        getter ratio : (Float64 | Int64)?
+        getter context_window : Int32?
+        getter threshold_tokens : Int32?
+        getter models : Hash(String, CompactionTokenModelConfig)?
+
+        def initialize(@enabled = nil, @ratio : (Float64 | Int64)? = nil, @context_window = nil,
+                       @threshold_tokens = nil, @models = nil)
+        end
+      end
+
+      class CompactionTokenModelConfig
+        include YAML::Serializable
+        getter context_window : Int32?
+        getter threshold_tokens : Int32?
+
+        def initialize(@context_window = nil, @threshold_tokens = nil)
         end
       end
 

@@ -1,6 +1,7 @@
 require "json"
 require "../log"
 require "../providers/providers"
+require "../sessions/compaction/token_estimate"
 
 # LLM 请求指标（M7.5-WP2 #452，契约 docs/design/proposals/tui-runtime-metrics.md §7）。
 #
@@ -13,21 +14,10 @@ module Sebas
       # §7.2：进度建议 200–250ms 节流；首个非空文本立即发一次。
       PROGRESS_INTERVAL = 200.milliseconds
 
-      # 估算口径与 IdleSealer/LLMCompactor 同源：CJK 每字 1 token，其余 4 字符 1 token。
+      # 估算口径统一委托 TokenEstimate（M11.6-WP1 #980）：CJK 每字 1 token，其余 4 字符 1 token。
       # 仅用于「流式中的粗估」，绝不用它冒充 provider 的权威 usage。
-      CJK_START = 0x2E80
-
       def self.estimate_tokens(text : String) : Int64
-        cjk = 0
-        other = 0
-        text.each_char do |char|
-          if char.ord >= CJK_START
-            cjk += 1
-          else
-            other += 1
-          end
-        end
-        (cjk + (other + 3) // 4).to_i64
+        ::Sebas::Sessions::Compaction::TokenEstimate.estimate(text)
       end
 
       # 事件发射器：(事件名, 载荷)。nil 表示未装配，调用方退回非流式 `complete`。
