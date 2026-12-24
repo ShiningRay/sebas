@@ -1,4 +1,4 @@
-require "./report_delivery_spec_helper"
+require "./spec_helper"
 
 module Sebas
   describe "workflow report engine terminal integration (M11.4-WP2)" do
