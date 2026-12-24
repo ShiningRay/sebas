@@ -1,5 +1,6 @@
 require "spec"
 require "file_utils"
+require "log/spec"
 require "../../src/agents/agents"
 require "../../src/agents/template_library"
 require "../../src/platform/config/schema"
@@ -187,5 +188,70 @@ describe "模板库根与治理字段（M10.5-WP2 #917，契约 §4.2）" do
     File.exists?(root / "agents" / "inst-a" / "template.yml").should be_false      # 产物剥离
     library.ids.should eq(["meta-card"])                                           # 实例不进清单
     FileUtils.rm_rf(root)
+  end
+
+  it "E14：template.yml 按 AMF 模板容错档解析，接受治理字段与可选实例化缺省" do
+    root = Path[Dir.tempdir, "sebas-tlib-amf-spec", Random::Secure.hex(4)]
+    FileUtils.mkdir_p(root / "agents")
+    library = ::Sebas::Agents::TemplateLibrary.new(root / "templates", root / "agents")
+    FileUtils.mkdir_p(root / "templates")
+    make_template(root / "templates", "amf-writer", <<-YAML)
+      amf: v1
+      id: amf-writer
+      template_version: v3
+      description: AMF writing card
+      deprecated: true
+      model: gpt-test
+      provider: relay
+      display_name: AMF Writer
+      tags: [writing, review]
+      category: writing
+      YAML
+    # 缺 amf 键保持 M10.5 容错：按 v1 解析，治理字段仍走缺省。
+    make_template(root / "templates", "legacy-card", "id: legacy-card\n")
+
+    library.ids.should eq(["amf-writer", "legacy-card"])
+    entries = library.entries
+    writer = entries.find { |e| e.id == "amf-writer" }.should_not be_nil
+    writer.template_version.should eq("v3")
+    writer.description.should eq("AMF writing card")
+    writer.deprecated.should be_true
+    legacy = entries.find { |e| e.id == "legacy-card" }.should_not be_nil
+    legacy.template_version.should eq("v0")
+    legacy.description.should be_empty
+    legacy.deprecated.should be_false
+    FileUtils.rm_rf(root)
+  end
+
+  it "E14：非法 AMF 与内联人格条目被 templates.list 剔除并各记一条 warn" do
+    root = Path[Dir.tempdir, "sebas-tlib-amf-invalid-spec", Random::Secure.hex(4)]
+    FileUtils.mkdir_p(root / "agents")
+    library = ::Sebas::Agents::TemplateLibrary.new(root / "templates", root / "agents")
+    FileUtils.mkdir_p(root / "templates")
+    make_template(root / "templates", "good-card", "amf: v1\nid: good-card\n")
+    make_template(root / "templates", "bad-version", "amf: v2\nid: bad-version\n")
+    make_template(root / "templates", "inline-persona", "amf: v1\nid: inline-persona\npersona: hello\n")
+    make_template(root / "templates", "unknown-key", "amf: v1\nid: unknown-key\nsurprise: true\n")
+    make_template(root / "templates", "wrong-id", "amf: v1\nid: another-id\n")
+
+    ::Log.capture("sebas", :warn) do |logs|
+      library.ids.should eq(["good-card"])
+      library.entries.map(&.id).should eq(["good-card"])
+      logs.check(:warn, /template\.yml invalid:.*bad-version.*entry skipped/)
+      logs.check(:warn, /template\.yml invalid:.*inline-persona.*SOUL\.md.*entry skipped/)
+      logs.check(:warn, /template\.yml invalid:.*unknown-key.*entry skipped/)
+      logs.check(:warn, /template\.yml invalid:.*wrong-id.*entry skipped/)
+      logs.empty
+    end
+    FileUtils.rm_rf(root)
+  end
+
+  it "E14：仓库示例模板以 AMF 语法解析" do
+    root = Path[__DIR__, "..", "..", "examples", "templates"].expand
+    library = ::Sebas::Agents::TemplateLibrary.new(root, root)
+    entries = library.entries
+    entries.map(&.id).should eq(["code-reviewer", "release-engineer"])
+    entries.map(&.template_version).should eq(["v1", "v1"])
+    entries.map(&.deprecated).should eq([false, false])
   end
 end
