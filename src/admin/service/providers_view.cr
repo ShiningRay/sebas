@@ -2,6 +2,7 @@ require "json"
 require "../../platform/config/schema"
 require "../../platform/keys/vault"
 require "../../providers/providers"
+require "../../agents/provider_secret_status"
 require "./result"
 
 # providers 域只读视图（M9.4-WP1 #720，契约 provider-admin.md §3）。
@@ -69,16 +70,9 @@ module Sebas
           spec ? "spec_table" : "config"
         end
 
-        # 只回答有无。vault 未装配按 missing（fail-closed，不猜「应该有」）；
-        # 读取异常同样归 missing，错误细节不外泄（可能含密钥上下文）。
+        # 只回答有无；判定原语与 Agent 侧 SelfConfigView 共用 ProviderSecretStatus。
         private def api_key_status(name : String) : String
-          vault = @vault
-          return "missing" if vault.nil?
-
-          secret = vault.get("provider", name, "api_key")
-          secret && !secret.empty? ? "configured" : "missing"
-        rescue ::Sebas::Platform::Keys::VaultError
-          "missing"
+          ::Sebas::Agents::ProviderSecretStatus.status(@vault, name)
         end
       end
     end

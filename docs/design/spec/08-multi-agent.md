@@ -82,3 +82,62 @@
 - 实例化统一入口 `agents.create`：覆盖集首版八项（model / provider / display_name / tags / category / persona_patch / memory.window / tools.allow），`api_key` 拒收（凭据走 providers + vault）；同名（目录或配置任一存在）默认拒绝；克隆产物剥离 `template.yml`。
 - 审计：`agent.created` 载荷带 `source` 与 `template_version` / `template_sha256`（library 基底）或 `directory` + 目录 sha256（agents_root 回退基底）。
 - 契约与治理细节见 [agent-template-semantics.md](../proposals/agent-template-semantics.md) §4/§5。
+
+### 8.6 Agent 自身生效配置视图投影器（M12.9-WP1 #1164）
+
+契约 [agent-config-self-view.md](../proposals/agent-config-self-view.md) §4。WP1 交付纯投影器
+`Agents::SelfConfigView`（`src/agents/self_config_view.cr`）：输入 turn 开始时的配置快照、已解析
+provider/model `Resolution`、生效 `Tools::Face` 与当前可见技能列表；不读文件、不读 ENV、不返回 raw 文档，
+同输入同输出。输出 JSON 友好、稳定排序，顶层带 `schema_version`（当前 1）与自身 `agent_id`；四分区闭集
+`model` / `limits` / `tools` / `skills`，各分区带 `source`（`default` / `global` / `agent` / `unavailable`）
+与逐字段 `sources`；未知或未装配字段显式 `null` 且 `sources=unavailable`，不静默省略。
+
+- `model`：生效 `model`、`provider`、有序 `fallbacks`（`{provider, model}`）、`api_key.status` 只报
+  `configured|missing`（与 `ProvidersView` 共用 `Agents::ProviderSecretStatus`，不读回明文、不返回连接串）。
+- `limits`：`memory`（`window` / `inject` / `consolidate` / `history`）、`compaction`（`enabled` /
+  `idle_after_seconds` / `min_tokens` / `prefix_segments` / `token`）与 `retry` 的生效值；继承链复用既有
+  `Agents::Memory::Settings` / `Sessions::Compaction::Settings`（内置默认 → 全局 → agent 覆盖）；非可空默认值
+  字段（如 `memory.window` / `retry.*`）按生效值是否偏离内置默认归层，等值记 `default`。
+- `tools`：`allow.raw` / `allow.normalized`、生效工具名 `effective` 与排除原因 `excluded`
+  （`{name, source, reason}`）；与 `ToolsView` / `Face` 共用 `Tools::ViewProjection` 差集口径。
+- `skills`：`allowlist`（`null` = 不限定，`[]` = 显式关闭）与生效可见技能名 `visible`（按名排序）。
+- 脱敏：不返回原始 YAML/整份配置、`${VAR}` 环境值、API key/token/密码/私钥/vault 明文、provider
+  `base_url`/连接串、其他 agent 或运维面字段。WP1 只交付投影器与字段面，不注册工具、不接 turn 身份/审计/写入
+  （WP2/WP3）。
+
+版本化结构样例（`schema_version: 1`；数组与 `limits.sources` 为节选示意，完整键闭集以投影器输出为准）：
+
+```json
+{
+  "schema_version": 1,
+  "agent_id": "main",
+  "model": {
+    "source": "agent",
+    "sources": {"model": "agent", "provider": "agent", "fallbacks": "default", "api_key": "global"},
+    "model": "deepseek-chat",
+    "provider": "deepseek",
+    "fallbacks": [],
+    "api_key": {"status": "configured"}
+  },
+  "limits": {
+    "source": "default",
+    "sources": {"memory.window": "default", "compaction.enabled": "default", "retry.max_attempts": "default"},
+    "memory": {"window": 50, "inject": {"enabled": true, "soul": 4000, "memory": 2000, "user": 1000}},
+    "compaction": {"enabled": true, "idle_after_seconds": 1800, "min_tokens": 2000, "prefix_segments": 3},
+    "retry": {"max_attempts": 3, "initial_delay_ms": 1000, "max_delay_ms": 8000}
+  },
+  "tools": {
+    "source": "default",
+    "sources": {"allow": "default", "effective": "default", "excluded": "default"},
+    "allow": {"raw": ["*"], "normalized": "*"},
+    "effective": ["session.read"],
+    "excluded": [{"name": "web.fetch", "source": "web", "reason": "not_assembled"}]
+  },
+  "skills": {
+    "source": "default",
+    "sources": {"allowlist": "default", "visible": "default"},
+    "allowlist": null,
+    "visible": ["deploy"]
+  }
+}
+```
