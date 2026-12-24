@@ -212,6 +212,75 @@ module Sebas
           end
         end
 
+        # 记忆配置校验（M11.3-WP1 #956，契约 §4.7）：gateway.memory 与
+        # agents.<id>.memory 同构校验；字段可空（逐字段继承），只在显式给值时
+        # 校验——inject 预算 >= 0（0 = 不设限），consolidate.window /
+        # history.max_lines / entry_chars 为正整数，idle_after 为正时长串。
+        # 既有 memory.window（turn 历史尾部条数）不在此增补校验范围内，语义不变。
+        private def validate_memory(config : Config, errors : Array(String)) : Nil
+          if gateway_memory = config.gateway.memory
+            validate_memory_entry("gateway", gateway_memory, errors)
+          end
+          config.agents.each do |name, agent|
+            if memory = agent.memory
+              validate_memory_entry("agents.#{name}", memory, errors)
+            end
+          end
+        end
+
+        private def validate_memory_entry(tag : String, memory : MemoryConfig,
+                                          errors : Array(String)) : Nil
+          if inject = memory.inject
+            validate_memory_inject(tag, inject, errors)
+          end
+          if consolidate = memory.consolidate
+            validate_memory_consolidate(tag, consolidate, errors)
+          end
+          if history = memory.history
+            validate_memory_history(tag, history, errors)
+          end
+        end
+
+        private def validate_memory_inject(tag : String, inject : MemoryInjectConfig,
+                                           errors : Array(String)) : Nil
+          validate_memory_budget("#{tag}.memory.inject.soul", inject.soul, errors)
+          validate_memory_budget("#{tag}.memory.inject.memory", inject.memory, errors)
+          validate_memory_budget("#{tag}.memory.inject.user", inject.user, errors)
+        end
+
+        private def validate_memory_budget(path : String, value : Int32?,
+                                           errors : Array(String)) : Nil
+          return if value.nil?
+          if value < 0
+            errors << "#{path} 必须是 >= 0 的整数（0 = 不设限）：#{value}"
+          end
+        end
+
+        private def validate_memory_consolidate(tag : String, consolidate : MemoryConsolidateConfig,
+                                                errors : Array(String)) : Nil
+          if window = consolidate.window
+            unless window.positive?
+              errors << "#{tag}.memory.consolidate.window 必须是正整数：#{window}"
+            end
+          end
+          if raw = consolidate.idle_after
+            span = Duration.parse(raw)
+            unless span && span > ::Time::Span.zero
+              errors << "#{tag}.memory.consolidate.idle_after 必须是正时长串（如 30m/2h/90s）：#{raw.inspect}"
+            end
+          end
+        end
+
+        private def validate_memory_history(tag : String, history : MemoryHistoryConfig,
+                                            errors : Array(String)) : Nil
+          if max_lines = history.max_lines
+            errors << "#{tag}.memory.history.max_lines 必须是正整数：#{max_lines}" unless max_lines.positive?
+          end
+          if entry_chars = history.entry_chars
+            errors << "#{tag}.memory.history.entry_chars 必须是正整数：#{entry_chars}" unless entry_chars.positive?
+          end
+        end
+
         def validate(config : Config, config_dir : Path? = nil) : Array(String)
           errors = [] of String
           validate_providers(config, errors)
@@ -226,6 +295,7 @@ module Sebas
           errors.concat(config.web.validate) # M7.6-WP1 #481：值对象自带校验，默认关闭不豁免
           validate_session_policies(config, errors)
           validate_compaction(config, errors)
+          validate_memory(config, errors)
           validate_command(config, errors)
           validate_approval(config, errors)
           validate_mcp(config, errors)

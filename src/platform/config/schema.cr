@@ -615,9 +615,49 @@ module Sebas
         end
       end
 
+      # 记忆相关配置（M11.3-WP1 #956，契约 agent-memory-layers.md §4.7）：
+      # agents.<id>.memory 与 gateway.memory 同构；字段可空，逐字段继承由
+      # Agents::Memory::Settings.resolve 单点解析。window 为既有字段
+      # （turn 历史尾部条数，默认 50），语义不变。
       class MemoryConfig
         include YAML::Serializable
         getter window : Int32 = 50
+        getter inject : MemoryInjectConfig?
+        getter consolidate : MemoryConsolidateConfig?
+        getter history : MemoryHistoryConfig?
+
+        def initialize(@window = 50, @inject = nil, @consolidate = nil, @history = nil)
+        end
+      end
+
+      class MemoryInjectConfig
+        include YAML::Serializable
+        getter enabled : Bool?
+        getter soul : Int32?
+        getter memory : Int32?
+        getter user : Int32?
+
+        def initialize(@enabled = nil, @soul = nil, @memory = nil, @user = nil)
+        end
+      end
+
+      class MemoryConsolidateConfig
+        include YAML::Serializable
+        getter enabled : Bool?
+        getter window : Int32?
+        getter idle_after : String?
+
+        def initialize(@enabled = nil, @window = nil, @idle_after = nil)
+        end
+      end
+
+      class MemoryHistoryConfig
+        include YAML::Serializable
+        getter max_lines : Int32?
+        getter entry_chars : Int32?
+
+        def initialize(@max_lines = nil, @entry_chars = nil)
+        end
       end
 
       # 闲置封口与话题段配置（M4x-TopicSeg-WP2 #540，契约 §7.1/§7.2）：
@@ -762,12 +802,14 @@ module Sebas
         getter session : SessionPolicyConfig?
         # 话题段压缩系统级默认（M4x-TopicSeg-WP2 #540，契约 §7.1）：nil = 仅内置默认
         getter compaction : CompactionConfig?
+        # 记忆配置系统级默认（M11.3-WP1 #956，契约 §4.7）：nil = 仅内置默认
+        getter memory : MemoryConfig?
         # agent 间协作（design.md §8.1）：max_hops = 一轮交换内 agent-to-agent 传递上限
         getter collaboration : CollaborationConfig = CollaborationConfig.new
 
         def initialize(@http = nil, @ipc = IpcConfig.new, @data_dir = nil, @session = nil,
                        @collaboration = CollaborationConfig.new, @compaction = nil,
-                       @commands = CommandsConfig.new)
+                       @commands = CommandsConfig.new, @memory = nil)
         end
       end
 
