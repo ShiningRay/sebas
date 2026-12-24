@@ -48,6 +48,10 @@ module Sebas
           Sessions.read(@store, @data_dir, params)
         end
 
+        def sessions_search(params : Hash(String, JSON::Any)) : Result
+          ::Sebas::Admin::Service::TranscriptSearchService.new(@store).search(params)
+        end
+
         def accounts_list(params : Hash(String, JSON::Any)) : Result
           service = @accounts_service
           return Result.unavailable("accounts commands not wired") if service.nil?
