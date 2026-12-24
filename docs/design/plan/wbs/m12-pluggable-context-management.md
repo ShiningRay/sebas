@@ -30,7 +30,7 @@ M12 子期 M12.7，Automation order `[12, 7, n]`，排在 M12.6 之后；五个�
 |---|---|---|
 | §12 插件运行时（manifest provides/capability/runner/watchdog） | 已交付 | 扩展点声明与派发复用基座；不建边 |
 | `Providers.resolve` 与现有启发式 token 估算 | 已交付 | 宿主统一估算的复用口径；不建边 |
-| #1149（M11.8-WP2 turn 接线与 fork 快照） | WP3 开工前 | 同改 turn 上下文组装面，先 M11.8 后 M12.7；原生 blocked_by |
+| #1215（M11.8-WP1 任务包：身份事实与注入接线） | WP3 开工前 | 同改 turn 上下文组装面，先 M11.8 后 M12.7；原生 blocked_by |
 | 示例策略验证语料 | WP5 验收前 | 「摘要+最近消息+FTS5 检索」效果人工记录，不要求公网服务 |
 
 ## 3. 工作包
@@ -66,7 +66,7 @@ M12 子期 M12.7，Automation order `[12, 7, n]`，排在 M12.6 之后；五个�
 - 范围：gateway / `AgentRuntime.run_rounds` 每轮接线、不可删段注入、失败与回退可见性、双路径冲突
   校验、同一轮版本快照与热更新边界。
 - 交付物：每轮重算接线、失败/回退语义、请求变换边界校验、捕获型 Provider spec 与文档回写。
-- 依赖：M12.7-WP2（#1155）与 #1149（M11.8-WP2 turn 接线与 fork 快照）。
+- 依赖：M12.7-WP2（#1155）与 #1215（M11.8-WP1 任务包：身份事实与注入接线）。
 - 验收：契约 §11 的 E7–E9；捕获型 Provider 断言首轮与 ReAct 每轮均经 ContextBuilder。
 - Automation scope：`src/platform/cli/`、`src/agents/`、`spec/platform/`、`spec/agents/`、`docs/`。
 
@@ -98,7 +98,7 @@ M12 子期 M12.7，Automation order `[12, 7, n]`，排在 M12.6 之后；五个�
 
 ```text
 #1154（WP1）→ #1155（WP2）→ #1156（WP3）→ #1157（WP4）→ #1158（WP5，M12.7 收口）
-#1149（M11.8-WP2）→ #1156（同改 turn 上下文组装面，先 M11.8 后 M12.7）
+#1215（M11.8-WP1 任务包）→ #1156（同改 turn 上下文组装面，先 M11.8 后 M12.7）
 ```
 
 - 五条边均使用 GitHub 原生 `blocked_by`；正文「依赖」只供人读核对，Automation 不写 depends_on/kind。
@@ -121,4 +121,4 @@ M12 子期 M12.7，Automation order `[12, 7, n]`，排在 M12.6 之后；五个�
 - **摘要漂移**：来源标识与摘要版本链约束，长会话效果未实测。
 - **重放跨版本**：插件版本升级后重放旧快照兼容边界未实测；hash 不一致 fail-closed。
 - **示例策略效果**：摘要+最近消息+FTS5 检索在真实语料上的召回与成本未实测。
-- **#1149 协同**：M11.8 turn 接线未落地时 WP3 不得开工。
+- **#1215 协同**：M11.8 身份事实与 turn 接线未落地时 WP3 不得开工。

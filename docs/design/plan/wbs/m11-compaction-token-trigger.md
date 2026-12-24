@@ -126,7 +126,7 @@ hook payload 扩展；管理面新命令。
 - WP1 与 WP2 同改 `src/sessions/compaction/`，WP2 与 WP3 同改 `src/platform/cli/`，WP1 与 WP3 同改 `src/agents/`，
   按依赖串行认领。M11.5-WP2（#972）与本子期 WP2 同改 `gateway_plugins.cr` 所在目录，按 order 串行。
 - M11 排在 M10 后；只有 active milestone、前置完成证据和外部依赖三项均满足时才可认领。
-- #985 已于同日排入 M11.7，其 WP3（#995）以本子期 #981 为前置：共用封口过程的第四个调用方（run 终态封口，
+- #985 已于同日排入 M11.7，其 WP2 任务包子项 B（#1213）以本子期 #981 为前置：共用封口过程的第四个调用方（run 终态封口，
   增「小段阈值」入参），方向后指向前，不构成回依赖（[m11-compaction-run-terminal-seal.md](m11-compaction-run-terminal-seal.md)）。
 
 ## 5. 期级门禁与发版

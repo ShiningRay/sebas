@@ -22,10 +22,10 @@
 | M8 渠道补齐、MCP、命令执行、进程视图、扫码建 Bot 与账号写命令族 | v0.6.0 | 82–134 pd | 44 | [plan/wbs/m8-channels.md](plan/wbs/m8-channels.md) + [M8.3](plan/wbs/m8-mcp.md) + [M8.4](plan/wbs/m8-command.md) + [M8.5](plan/wbs/m8-processes.md) + [M8.6](plan/wbs/m8-commandset.md) + [M8.7](plan/wbs/m8-onboarding.md) + [M8.8](plan/wbs/m8-accounts-admin.md) |
 | M9 本机 Web Agent 管理台、展示元数据、编排写命令、能力面、Provider、Models、工作流执行 Agent 与插件管理面 | v0.6.0（随发，不另发 v0.7.0） | 68.5–101 pd | 34 | [plan/wbs/m9-web-console.md](plan/wbs/m9-web-console.md) + [M9.2](plan/wbs/m9-orchestration-write.md) + [M9.3](plan/wbs/m9-capability-view.md) + [M9.4](plan/wbs/m9-provider-admin.md) + [M9.5](plan/wbs/m9-models.md) + [M9.6](plan/wbs/m9-workflow-agent.md) + [M9.7](plan/wbs/m9-plugins.md)（M9.0 设计卡不计入 pd） |
 | M10 无人值守任务自动恢复、Admin 命令自动注册、渠道接入、写命令闭环、Agent 模板语义与 /fork 斜杠指令 | v0.8.0 | 74.5–115 pd | 42 | [plan/wbs/m10-unattended-recovery.md](plan/wbs/m10-unattended-recovery.md) + [M10.1](plan/wbs/m10-admin-command-registry.md) + [M10.2](plan/wbs/m10-channel-onboarding.md) + [M10.3](plan/wbs/m10-dingtalk.md) + [M10.4](plan/wbs/m10-workflow-write-consistency.md) + [M10.5](plan/wbs/m10-agent-template-semantics.md) + [M10.6](plan/wbs/m10-console-fork-command.md) |
-| M11 全渠道外部对话会话模型与 Agent 会话视图、AMF 与批量导入、Agent 记忆分层（M11.3）、workflow 运行回执通道、transcript 全文检索、接近上下文上限的动态压缩与无人值守 run 终态封口、Agent 身份与运行环境注入（M11.8） | v0.9.0 | 56–92.5 pd | 44 | [plan/wbs/m11-external-conversations.md](plan/wbs/m11-external-conversations.md) + [M11.2](plan/wbs/m11-agent-manifest-import.md) + [M11.3](plan/wbs/m11-agent-memory-layers.md) + [M11.4](plan/wbs/m11-workflow-report-channel.md) + [M11.5](plan/wbs/m11-transcript-full-text-search.md) + [M11.6](plan/wbs/m11-compaction-token-trigger.md) + [M11.7](plan/wbs/m11-compaction-run-terminal-seal.md) + [M11.8](plan/wbs/m11-agent-identity-prompt.md) |
+| M11 全渠道外部对话会话模型与 Agent 会话视图、AMF 与批量导入、Agent 记忆分层（M11.3）、workflow 运行回执通道、transcript 全文检索、接近上下文上限的动态压缩与无人值守 run 终态封口、Agent 身份与运行环境注入（M11.8） | v0.9.0 | 56–92.5 pd | 41 | [plan/wbs/m11-external-conversations.md](plan/wbs/m11-external-conversations.md) + [M11.2](plan/wbs/m11-agent-manifest-import.md) + [M11.3](plan/wbs/m11-agent-memory-layers.md) + [M11.4](plan/wbs/m11-workflow-report-channel.md) + [M11.5](plan/wbs/m11-transcript-full-text-search.md) + [M11.6](plan/wbs/m11-compaction-token-trigger.md) + [M11.7](plan/wbs/m11-compaction-run-terminal-seal.md) + [M11.8](plan/wbs/m11-agent-identity-prompt.md) |
 | M12 MCP 能力面接入收尾、webhook 公网暴露安全加固、email 入站正文规范化、Agent 同僚发现与目标校验、Sebas CLI 双模命令行工具、Agent 广播与系统状态通知、上下文管理可插拔（M12.7）、compaction 可观测性（M12.8）、Agent 配置自省（M12.9）、web 会话历史段视图（M12.10） | v0.10.0 | 69.5–113.5 pd | 44 | [plan/wbs/m12-mcp-client-wiring.md](plan/wbs/m12-mcp-client-wiring.md) + [M12.2 webhook 安全](plan/wbs/m12-webhook-ingress-security.md) + [M12.3 email 入站规范化](plan/wbs/m12-email-inbound-normalization.md) + [M12.4 Agent 同僚发现与目标校验](plan/wbs/m12-agent-roster-discovery.md) + [M12.5 Sebas CLI](plan/wbs/m12-sebas-cli.md) + [M12.6 Agent 广播与系统状态通知](plan/wbs/m12-agent-broadcast-notices.md) + [M12.7](plan/wbs/m12-pluggable-context-management.md) + [M12.8](plan/wbs/m12-compaction-observability.md) + [M12.9](plan/wbs/m12-agent-config-self-view.md) + [M12.10](plan/wbs/m12-session-segment-view.md) |
 | M13 主程序自动更新与受控重启（版本化受管安装、签名清单、退出码 75 监督器、ready 提交与有界回滚） | v0.11.0 | 16–27 pd | 5 | [plan/wbs/m13-self-update.md](plan/wbs/m13-self-update.md) |
-| **合计 M0–M13** | — | **556–889 pd** | **335** | 111.2–177.8 周（556/5=111.2、889/5=177.8），M5.5/M6.5/M6.6/M6.7/M7.3–M7.6/M8.3–M8.8、M9、M10（含 M10.1–M10.6）、M11（含 M11.8）、M12（含 M12.2、M12.3、M12.4、M12.5、M12.6、M12.7、M12.8、M12.9、M12.10）与 M13 已纳入单人串行口径，见 B.2 |
+| **合计 M0–M13** | — | **556–889 pd** | **332** | 111.2–177.8 周（556/5=111.2、889/5=177.8），M5.5/M6.5/M6.6/M6.7/M7.3–M7.6/M8.3–M8.8、M9、M10（含 M10.1–M10.6）、M11（含 M11.8）、M12（含 M12.2、M12.3、M12.4、M12.5、M12.6、M12.7、M12.8、M12.9、M12.10）与 M13 已纳入单人串行口径，见 B.2 |
 
 > **2026-11-26 范围调整**（Maintainer 裁决）：Telegram 相关任务由 M8 迁入 M3（M3-WP7/WP8 追加包 **3.5–5 pd**，未开工；提案 §4.2 的「调度器 failed 批次重试扩展」无估时无 issue，不计入）；企业微信、飞书相关功能与任务由 M1 欠账迁入 M8（M8.1-WP2–WP4，10–16 pd），M8 另含 WP1 扩展点定稿与 Slack WP5。
 >
@@ -137,7 +137,7 @@
 > **2026-12-20 M11.7 入排**（Maintainer 指令「通过 #985 排 M11」）：
 > compaction 触发补全 Proposal [#985](https://github.com/ShiningRay/sebas/issues/985) accepted-design
 > （研判 Q1–Q4 取勾选项，勾选不是研判首发态），M11 追加子期 M11.7
-> 五包 **3.5–6.5 pd**（期子卡 #992，工作包 #993–#997；关闭开关与适用判定、run 起始登记与 agent 口径、run 终态封口、文档回写、独立验收）；
+> 五包 **3.5–6.5 pd**（期子卡 #992，工作包 #993、#1213 任务包、#1214 任务包；2026-12-24 收拢，原 #994–#997 并入关闭）；
 > M11 扩为 41 包 / 54–89 pd，现有卡与 M11 标题不动，v0.9.0 发版仍须等 M11 清零。
 > 契约 [compaction-run-terminal-seal.md](proposals/compaction-run-terminal-seal.md)。
 >
@@ -188,7 +188,7 @@
 >
 > **2026-12-23 M11.8 入排**（「通过 #1134，排 M11」；Q1–Q9 按提案/研判建议口径）：Agent 身份与运行环境注入
 > Proposal [#1134](https://github.com/ShiningRay/sebas/issues/1134) accepted-design，M11 追加子期 M11.8 三包
-> **2–3.5 pd**（期子卡 #1147，工作包 #1148–#1150）；M11 扩为 44 包 / 56–92.5 pd。契约 [agent-identity-prompt.md](proposals/agent-identity-prompt.md)。
+> **2–3.5 pd**（期子卡 #1147；现行为 #1215 任务包与 #1150 两卡，原 #1148/#1149 收拢关闭）；M11 扩为 44 包 / 56–92.5 pd。契约 [agent-identity-prompt.md](proposals/agent-identity-prompt.md)。
 >
 > **2026-12-23 M12.7 入排**（「通过 #159，排 M12」；Q1–Q4 逐项确认全 A）：上下文管理可插拔
 > Proposal [#159](https://github.com/ShiningRay/sebas/issues/159) accepted-design，M12 追加子期 M12.7 五包
@@ -206,7 +206,7 @@
 > Proposal [#1080](https://github.com/ShiningRay/sebas/issues/1080) accepted-design，M12 追加子期 M12.10 三包
 > **4–6.5 pd**（期子卡 #1167，工作包 #1168–#1170）；前端在 sebas-web 独立仓；M12 扩为 44 包 / 69.5–113.5 pd。契约 [session-segment-view.md](proposals/session-segment-view.md)。
 >
-> 合计按规模表逐行重算：M0 17–25 + M1 19.5–30 + M2 12.5–19 + M3 含追加 18.5–29 + M4 27.5–44.5 + M5 27–44 + M6 36.5–64 + M7 31–50.5 + M8 82–134 + M9 68.5–101 + M10 74.5–115 + M11 56–92.5 + M12 69.5–113.5 + M13 16–27 = **556–889 pd**；包数 9 + 9 + 6 + 8 + 18 + 20 + 27 + 25 + 44 + 34 + 42 + 44 + 44 + 5 = **335**（M6 的 27、M7 的 25 与 M8 的 44 是工作包数，不含 #263 / #409 / #428 / #442 / #450 / #479 / #527 / #532 / #586 / #651 / #819 / #828 / #845 / #874 / #886 / #903 / #915 / #926 / #935 / #955 / #963 / #970 / #979 / #986 / #992 / #1015 / #1019 / #1025 / #1037 / #1047 / #1053 / #1064 / #1140 / #1147 / #1153 / #1159 / #1163 / #1167 等各期子卡及不计 pd 的设计卡）。
+> 合计按规模表逐行重算：M0 17–25 + M1 19.5–30 + M2 12.5–19 + M3 含追加 18.5–29 + M4 27.5–44.5 + M5 27–44 + M6 36.5–64 + M7 31–50.5 + M8 82–134 + M9 68.5–101 + M10 74.5–115 + M11 56–92.5 + M12 69.5–113.5 + M13 16–27 = **556–889 pd**；包数 9 + 9 + 6 + 8 + 18 + 20 + 27 + 25 + 44 + 34 + 42 + 41 + 44 + 5 = **332**（M6 的 27、M7 的 25 与 M8 的 44 是工作包数，不含 #263 / #409 / #428 / #442 / #450 / #479 / #527 / #532 / #586 / #651 / #819 / #828 / #845 / #874 / #886 / #903 / #915 / #926 / #935 / #955 / #963 / #970 / #979 / #986 / #992 / #1015 / #1019 / #1025 / #1037 / #1047 / #1053 / #1064 / #1140 / #1147 / #1153 / #1159 / #1163 / #1167 等各期子卡及不计 pd 的设计卡）。
 
 ## 章节索引
 
@@ -286,7 +286,7 @@
   M11 扩为 36 包 / 50.5–82.5 pd，未开工，v0.9.0 发版待 M11 清零。
   契约 [compaction-token-trigger.md](proposals/compaction-token-trigger.md)。
 - **M11.7 于 2026-12-20 定稿入排**：#985 accepted-design（Q1–Q4 取研判评论勾选项，勾选不是研判首发态），作为 M11 子期追加五包
-  #993–#997 / 3.5–6.5 pd（期子卡 #992），落关闭开关与适用判定、run 起始登记与 agent 口径、run 终态封口、文档回写与独立验收；
+  #993、#1213 任务包、#1214 任务包 / 3.5–6.5 pd（期子卡 #992；原 #994–#997 收拢关闭），落 M11.7 全范围与独立验收；
   M11 扩为 41 包 / 54–89 pd，未开工，v0.9.0 发版待 M11 清零。
   契约 [compaction-run-terminal-seal.md](proposals/compaction-run-terminal-seal.md)。
 - **M10.6 于 2026-12-20 定稿入排**：#946 accepted-design（Q1–Q6 取研判评论勾选项，Q2 与 Q3 未取研判推荐项），作为 M10 子期追加四包
@@ -322,8 +322,8 @@
   监督器与退出码 75 受控重启、update 命令与自动策略、Release 签名清单与验收；未开工，v0.11.0 发版待 M13 清零。
   契约 [self-update.md](proposals/self-update.md)，WBS [m13-self-update.md](plan/wbs/m13-self-update.md)。
 - **M11.8 于 2026-12-23 定稿入排**：#1134 accepted-design（Q1–Q9 按提案 / 研判建议口径），作为 M11 子期追加三包
-  #1148–#1150 / 2–3.5 pd（期子卡 #1147），落身份事实与注入纯函数、配置链、turn 接线与 fork 快照、
-  身份探针验收与文档回写；M11 扩为 44 包 / 56–92.5 pd，未开工，v0.9.0 发版待 M11 清零。
+  （期子卡 #1147；现行为 #1215 任务包 + #1150 / 2–3.5 pd，原 #1148/#1149 收拢关闭），落身份事实与注入接线、探针验收与文档回写；
+  M11 扩为 44 包 / 56–92.5 pd，未开工，v0.9.0 发版待 M11 清零。
   契约 [agent-identity-prompt.md](proposals/agent-identity-prompt.md)，WBS [m11-agent-identity-prompt.md](plan/wbs/m11-agent-identity-prompt.md)。
 - **M12.7 于 2026-12-23 定稿入排**：#159 accepted-design（Q1–Q4 经 Maintainer 逐项确认全 A），作为 M12 子期追加五包
   #1154–#1158 / 11–19 pd（期子卡 #1153），落契约与配置选择、内置 ContextBuilder 与宿主 token 预算、

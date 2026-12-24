@@ -2,13 +2,15 @@
 
 > 状态：**accepted**（2026-12-23 定稿）；实现进度以 M11.8 期子卡为准。
 > Tracking：[Proposal #1134](https://github.com/ShiningRay/sebas/issues/1134)。
-> 期子卡：[#1147](https://github.com/ShiningRay/sebas/issues/1147)；工作包 #1148–#1150。
+> 期子卡：[#1147](https://github.com/ShiningRay/sebas/issues/1147)；工作包 #1215（WP1 任务包）、#1150（WP3）。
 > 裁决：[accepted-design 评论](https://github.com/ShiningRay/sebas/issues/1134#issuecomment-7997062133)｜
 > [研判](https://github.com/ShiningRay/sebas/issues/1134#issuecomment-7994074162)。
 > 关联契约：[agent-memory-layers.md](agent-memory-layers.md) §4.2（#957，注入顺序随本文回写）；
 > [agent-roster-discovery.md](agent-roster-discovery.md)（#1034，名册字段边界）。
 > WBS：[m11-agent-identity-prompt.md](../plan/wbs/m11-agent-identity-prompt.md)。
 > 修订记录：2026-12-23 初稿，按提案 / 研判建议口径定稿并排入 M11.8。
+> 2026-12-24 按 [work-package-bundling.md](../process/work-package-bundling.md) §7 收拢未开工小卡：
+> 原 WP1+WP2 并入 #1215 任务包；仅更新排期引用与卡片映射，契约行为口径不变。
 
 ## 1. 背景与事实边界
 
@@ -196,12 +198,11 @@ prompt 层不自行拆分 `model` 前缀，也不读配置原文猜测。
 
 | WP | 工作包 issue | 估时 | 契约 | 主要验收 |
 |---|---|---|---|---|
-| WP1 | #1148 身份事实与注入纯函数 | 0.5–1 pd | §4–§5 | E1–E4 |
-| WP2 | #1149 turn 接线与 fork 快照 | 1–1.5 pd | §6–§7 | E5–E8 |
+| WP1 | #1215 任务包：身份事实与注入接线（子项 A 原 #1148 身份事实与注入纯函数；子项 B 原 #1149 turn 接线与 fork 快照） | 1.5–2.5 pd | §4–§8 | E1–E8 |
 | WP3 | #1150 身份探针验收与文档回写 | 0.5–1 pd | §9–§10 | E10，复核 E1–E9 |
 
-三包串行（WP1 → WP2 → WP3），合计 2–3.5 pd；WP2 另被 #957 原生阻塞（同一注入点先 #957 后本子期）。
-期子卡 #1147 只聚合不代替依赖边。
+两卡串行（WP1 任务包 → WP3），合计 2–3.5 pd；WP1 另被 #957 原生阻塞（同一注入点先 #957 后本子期）。
+旧卡 #1148/#1149 not planned 关闭，估时合计与验收口径不变。期子卡 #1147 只聚合不代替依赖边。
 
 ## 12. 风险与未验证
 
@@ -209,7 +210,7 @@ prompt 层不自行拆分 `model` 前缀，也不读配置原文猜测。
   记录并单列未验证项；自动化只锁注入内容。
 - **前缀缓存抖动**：`timestamp` 模式每 turn 变化可能打掉前缀缓存；默认 `date` 并把时间放块尾，真实
   provider 的缓存命中变化需实测记录。
-- **#957 顺序协同**：#957 尚未实现，本子期 WP2 以 #957 完成为前置并回写其契约；若 #957 的注入形状变化，
+- **#957 顺序协同**：#957 尚未实现，本子期 WP1 任务包子项 B 以 #957 完成为前置并回写其契约；若 #957 的注入形状变化，
   顺序以回写后的 `agent-memory-layers.md` §4.2 为准。
 - **#1131 字段口径**：配置自省工具后续复用 `IdentityFacts.from_config`；若 #1131 新增字段需求须回到本文
   修订字段闭集，不得在工具侧另起真相。

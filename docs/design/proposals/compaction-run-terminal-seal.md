@@ -16,6 +16,8 @@
 > 并发与晚到回写、workflow 级关闭开关及验收口径。
 > 修订记录：2026-12-20 初稿，按研判勾选项定稿并排入 M11 子期 M11.7
 > （研判 Q1–Q4 取勾选项；§7 落卡号，§8 转裁决记录）。
+> 2026-12-24 按 [work-package-bundling.md](../process/work-package-bundling.md) §7 收拢未开工小卡：
+> 原 WP2+WP3 并入 #1213 任务包，原 WP4+WP5 并入 #1214 任务包；仅更新排期引用与卡片映射，契约行为口径不变。
 
 ## 1. 背景
 
@@ -265,13 +267,12 @@ WBS 见 [m11-compaction-run-terminal-seal.md](../plan/wbs/m11-compaction-run-ter
 | 包 | 内容 | 估时 | 卡 |
 |---|---|---|---|
 | WP1 | 关闭开关与适用判定：`compaction.seal_on_run_end` 解析与校验、内部会话判定与纯函数 | 0.5–1 pd | #993 |
-| WP2 | run 起始登记与 agent 口径：归属会话登记（start / replay / 续跑段）与 hook 准入 agent 修正 | 0.5–1 pd | #994 |
-| WP3 | run 终态封口：终态出口挂接、小段无摘要封口、空段跳过、失败隔离与 gateway 装配 | 1–2 pd | #995 |
-| WP4 | 契约与文档回写：spec 06 / 07 / 13、既有契约衔接、CHANGELOG | 0.5–1 pd | #996 |
-| WP5 | 独立验收：E1–E18、故障注入、对照组与 v0.9.0 门禁增补 | 1–1.5 pd | #997 |
+| WP2 任务包 | 子项 A（原 #994）：归属会话登记（start / replay / 续跑段）与 hook 准入 agent 修正；子项 B（原 #995）：run 终态封口——终态出口挂接、小段无摘要封口、空段跳过、失败隔离与 gateway 装配 | 1.5–3 pd | #1213 |
+| WP4 任务包 | 子项 A（原 #996）：契约与文档回写——spec 06 / 07 / 13、既有契约衔接、CHANGELOG；子项 B（原 #997）：独立验收——E1–E18、故障注入、对照组与 v0.9.0 门禁增补 | 1.5–2.5 pd | #1214 |
 
-合计 3.5–6.5 pd。WP1 → WP2 → WP3 → WP4 → WP5，GitHub 原生 `blocked_by`；跨子期边 #965（M11.4-WP2）
-与 #981（M11.6-WP2）→ WP3。挂 milestone 不代表可提前开工，仍由 active milestone 与开工三闸决定。
+合计 3.5–6.5 pd。WP1 → WP2 任务包 → WP4 任务包，GitHub 原生 `blocked_by`；跨子期边 #965（M11.4-WP2）
+与 #981（M11.6-WP2）→ WP2 任务包。旧卡 #994–#997 not planned 关闭，估时合计与验收口径不变。
+挂 milestone 不代表可提前开工，仍由 active milestone 与开工三闸决定。
 
 ## 8. 裁决记录
 
@@ -316,7 +317,7 @@ WBS 见 [m11-compaction-run-terminal-seal.md](../plan/wbs/m11-compaction-run-ter
   `session.topic_read` 才能取回细节。
 - **晚到回写**：没有后续 run 时留在 open 段，不进任何摘要。
 - **与 M11.4 / M11.6 同改 Engine 终态出口与封口路径**：以 #965、#981 跨子期边串行；两包若调整
-  出口或入口形状，WP3 的接入点随之更新。
+  出口或入口形状，WP2 子项 B 的接入点随之更新。
 - **cron 链路**：运行中的 gateway 的 cron 触发器不 fire（#952，M10 内修复）；在此之前端到端验收
   用直接调 `Engine#start` 的隔离实例替代。
 - 收尾包同改 `docs/design/spec/`、`docs/design/plan/` 与 CHANGELOG，按 order 串行；在途卡占用这些
@@ -328,7 +329,7 @@ WBS 见 [m11-compaction-run-terminal-seal.md](../plan/wbs/m11-compaction-run-ter
   spec（5 例）与实测（闲置配置最紧时封口 0 次、闲置 40 分钟不封、阈值调到最低下一轮即封）未在本机
   复跑。
 - 未实测：真实 provider 下终态摘要的耗时分布；高并发 cron 的段碎片化程度；TUI / Web 会话列表对
-  新增行的展示效果——实现后由 M11.7-WP5 记录。
+  新增行的展示效果——实现后由 M11.7-WP4 任务包子项 B 记录。
 - 源码依据：`src/orchestration/{engine,dsl/dsl,triggers/triggers,fork/join_writer}.cr`、
   `src/platform/cli/{gateway_commands,gateway_hooks,gateway_plugins,topic_prefix}.cr`、
   `src/sessions/compaction/{idle_sealer,llm_compactor,settings}.cr`、`src/sessions/lifecycle/lifecycle.cr`、
