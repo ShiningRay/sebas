@@ -68,4 +68,14 @@ class OnelineSheetTest < Minitest::Test
     assert_includes line, "ruby tools/sebas-process plan"
     assert_includes line, "不亲自完成整张卡"
   end
+
+  def test_worker_and_coordinator_lines_describe_persistent_dispatch
+    worker = SebasAgents::RolePrompts.oneline("implementer")
+    assert_includes worker, "等待 coordinator 的下一 assignment"
+    assert_includes worker, "仍一卡一 PR"
+    coordinator = SebasAgents::RolePrompts.oneline("coordinator")
+    assert_includes coordinator, "持久 Worker 连续派卡"
+    assert_includes coordinator, "orchestration send --to dispatch:<id>"
+    assert_includes coordinator, "不重复 worker-start"
+  end
 end

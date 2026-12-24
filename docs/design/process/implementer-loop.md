@@ -250,7 +250,14 @@ issue status 表示进度（Todo / In progress / In review / Done）。
 在途动作（`resume_issue` / `resume_pr` / `merge_ready` / `release_ready` / `needs_human`）
 仍作为 `next_action` 返回并保留在 `leases`，剩余容量内可认领的新卡继续列在 `candidates`
 （容量已满的 `wait` 无剩余槽位，候选为空）。Implementer worker 不再跑 `next` 自行选卡，
-只接受 coordinator 明确分配的一张卡（issue + lease_id + branch + worktree + scope）。
+每次只接受 coordinator 明确分配的一张卡（issue + lease_id + branch + worktree + scope）。
+
+Coordinator 可复用同一 Implementer worker 会话连续派卡（一卡一 PR 不变）：worker 完成当前卡
+并报告 PR 后等待下一 assignment，Coordinator 在剩余容量内 claim 下一张 scope 不重叠的新卡，
+准备独立 worktree/branch 后通过同一 worker 会话发送下一 assignment（如 Orca
+`orchestration send --to dispatch:<id>`，不重复 `worker-start`）；只有无可用 worker 或原
+worker 失败/退出时才新建。`capacity` 约束在途租约，`worker_capacity` 约束活跃 worker
+会话（Coordinator 运行侧，建议先设 2）。
 
 示例：
 
