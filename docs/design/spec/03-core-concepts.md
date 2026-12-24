@@ -109,7 +109,12 @@ agents:                              # Agent：大脑，可多实例
     category: general                # 管理面分类（可省；[a-z0-9][a-z0-9-]* 1..64）
     tags: [assistant, triage]        # 管理面标签（多值可省；同词法，重复报错不去重）
     persona_file: agents/main/SOUL.md
-    memory: { window: 50 }
+    memory:
+      window: 50                     # 既有字段：turn 历史尾部条数（默认 50），非巩固阈值
+      # 可按 agent 覆盖全局 memory.*（字段可空，逐字段回退）：
+      # inject: { enabled: true, soul: 4000, memory: 2000, user: 1000 }
+      # consolidate: { enabled: true, window: 50, idle_after: 30m }
+      # history: { max_lines: 2000, entry_chars: 200 }
     tools: { allow: ["*"] }
   work:
     provider: anthropic
@@ -136,7 +141,21 @@ gateway:
   http: { bind: 127.0.0.1, port: 18790, auth: token }
   ipc: auto                          # NDJSON/IPC，见 §9
   collaboration: { max_hops: 4 }     # agent 间传递上限（防环），见 §8.1
+  memory:                            # 记忆分层全局默认（M11.3-WP1 #956；可按 agent 覆盖）
+    inject: { soul: 4000, memory: 2000, user: 1000 }  # 各层 token 预算；0 = 不设限；enabled 默认 true
+    consolidate: { enabled: true, window: 50, idle_after: 30m }  # 巩固阈值与闲置触发
+    history: { max_lines: 2000, entry_chars: 200 }     # HISTORY 轮转与单条截断
 ```
+
+**记忆分层配置 `memory.*`（M11.3-WP1 #956）**：继承链为 内置默认 → `gateway.memory.*` →
+`agents.<id>.memory.*`，字段可空逐字段回退，解析单点在 `Agents::Memory::Settings.resolve`
+（契约 [agent-memory-layers.md](../proposals/agent-memory-layers.md) §4.7）。字段闭集：
+`inject.{enabled,soul,memory,user}`（默认开启；预算默认 4000/2000/1000，`0` 不设限）、
+`consolidate.{enabled,window,idle_after}`（默认开启；window 默认 50 条未巩固消息、idle_after 默认 30m）、
+`history.{max_lines,entry_chars}`（默认 2000/200）。既有 `agents.<id>.memory.window`（默认 50，`agents.create`
+的 `memory_window` 参数写入同一字段）是 turn 历史尾部条数，语义不变且不在 `memory.*` 继承链内；巩固阈值是
+`memory.consolidate.window`。非法值（负预算、非正 window / max_lines / entry_chars、非法时长串）装载期拒绝；
+热更新见 [§11.3](11-hot-reload.md)。
 
 **`agents.d/`（M11.2-WP2 #937）**：与 `config.yaml` 同目录的 `agents.d/` 是 Agent 配置的第二个落点
 （契约 [agent-manifest-format.md](../proposals/agent-manifest-format.md) §4.3）：
