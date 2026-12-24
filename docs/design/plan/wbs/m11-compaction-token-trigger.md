@@ -7,7 +7,7 @@
 > Proposal [#951](https://github.com/ShiningRay/sebas/issues/951) 已 accepted-design 并排入 M11。
 > 期子卡 979。
 > 实现进度（2026-12-24）：WP1 #980（PR #1185）、WP2 #981（PR #1195）、WP3 #982（PR #1210）、
-> WP4 #983（PR #1217）已合入；WP5 #984（本 PR）完成隔离实例 E1–E15、故障注入、延迟/频率观测与
+> WP4 #983（PR #1217）已合入；WP5 #984（PR #1224）完成隔离实例 E1–E15、故障注入、延迟/频率观测与
 > 对照组验收（证据见 [m11-gate.md](../../review/m11-gate.md) M11.6 段）；五包合计 7–11.5 pd 不变。
 
 ## 1. 范围与裁决
@@ -115,7 +115,7 @@ hook payload 扩展；管理面新命令。
 - 依赖：M11.6-WP4。
 - 验收：契约 §6 每条有证据或明确标注「未验证」；任一「触发消息被封进摘要」「失败阻塞 turn」「竞态下落两条
   摘要或段出现空洞」「未装配 usage 出口时请求路径改变」复现判 No-Go。
-- 实现记录（2026-12-24，#984）：新增 `spec/support/m11_6_acceptance_support.cr`、
+- 实现记录（2026-12-24，#984 / PR #1224）：新增 `spec/support/m11_6_acceptance_support.cr`、
   `spec/acceptance/m11_6_compaction_token_e2e_acceptance_spec.cr`（12 例）、
   `spec/acceptance/m11_6_compaction_token_fault_acceptance_spec.cr`（4 例）与
   `spec/acceptance/m11_6_compaction_token_measure_acceptance_spec.cr`（1 例延迟/频率观测）；

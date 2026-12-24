@@ -299,7 +299,7 @@ Implementer 侧自动化证据齐备：M11.5 WP1–WP5 已合入，WP6 隔离实
 ---
 # M11.6 compaction token 触发验收段（WP5 #984 自动化证据汇编，2026-12-24）
 > 期：M11 · v0.9.0；子期：M11.6；契约：[compaction-token-trigger.md](../proposals/compaction-token-trigger.md) §4–§6、§9。**执行与验收分离**：本段是 Implementer 侧隔离实例验收证据汇编（新增验收 spec + 既有 spec + CI），不是独立 Verifier 终验结论；终验由独立 Verifier 进程复核，v0.9.0 发版裁决归 Maintainer。行版口径：2026-12-24，`feat/984` 分支（base `65e3fb46`，已含 #976）；范围 M11.6 五包（#980–#984）、E1–E15、故障注入、延迟/频率观测、对照组与四条 No-Go 红线。
-- 包：WP1 #980 PR #1185 squash `f374e82`；WP2 #981 PR #1195 squash `1fc4e04`；WP3 #982 PR #1210 squash `865454d`；WP4 #983 PR #1217 squash `5fd86f5`；WP5 #984 本 PR。
+- 包：WP1 #980 PR #1185 squash `f374e82`；WP2 #981 PR #1195 squash `1fc4e04`；WP3 #982 PR #1210 squash `865454d`；WP4 #983 PR #1217 squash `5fd86f5`；WP5 #984 本 PR（#1224）。
 
 ## 环境与结果（2026-12-24，本机 Windows lane）
 - 夹具：`spec/support/m11_6_acceptance_support.cr`（隔离临时目录/SQLite、确定性 `M116Provider`、固定/阻塞/失败压缩器桩、Gateway 实例、本地回环假 SMTP 与 IPC；沿用 `-Wl,--no-export-dynamic` Linux 链接注解）；验收 spec：`m11_6_compaction_token_e2e_acceptance_spec.cr`（12 例）、`..._fault_acceptance_spec.cr`（4 例）、`..._measure_acceptance_spec.cr`（1 例）。；验收命令（3 文件）→ **17 examples, 0 failures, 0 errors, 0 pending**（2.15s）；定向 M11.6 既有 + 验收 + 对照组（24 文件）→ **156 examples, 0 failures, 0 errors, 1 pending**（pending 为既有 Windows symlink 权限用例）。
@@ -339,7 +339,7 @@ Implementer 侧自动化证据齐备：M11.5 WP1–WP5 已合入，WP6 隔离实
 - 真实 provider tokenizer 与启发式比值分布、真实网络首响延迟与压缩耗时、默认阈值 25600 下真实长对话封口频率、大窗口模型默认窗口行为、并发 turn 与压缩竞争分布均未实测；E15 延迟/频率仅确定性桩本机样本（非真实网络/真实模型）。；真实 OS 级并发/多进程压测、macOS 自托管腿暂停（CI 矩阵 ubuntu/windows）、sebas-web 界面未验证；`memory.window` 计数截尾先于 token 判定为既有行为，未改。
 - E15 文档同步以断言 + `check_docs`/`verify docs`/anchors 为证据，未人读逐句；`docs/design/proposals/` 未改（非目标）。
 ## 发版口径与检查清单（M11.6）
-- [x] M11.6 WP1–WP4 #980–#983 已合入（PR #1185/#1195/#1210/#1217）；WP5 #984 本 PR 提交验收证据；契约 §6 E1–E15 逐项有证据或标注未验证；四条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0；改动文档 `verify docs` 与 anchors 通过。；[ ] PR CI 必检全绿（待 GitHub checks 最终核验）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露；[ ] v0.9.0 发版产物校验随 release 流程执行。
+- [x] M11.6 WP1–WP4 #980–#983 已合入（PR #1185/#1195/#1210/#1217）；WP5 #984 本 PR（#1224）提交验收证据；契约 §6 E1–E15 逐项有证据或标注未验证；四条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0；改动文档 `verify docs` 与 anchors 通过。；[ ] PR CI 必检全绿（待 GitHub checks 最终核验）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露；[ ] v0.9.0 发版产物校验随 release 流程执行。
 ## 判定
 Implementer 侧自动化证据齐备：M11.6 WP1–WP4 已合入，WP5 隔离实例验收 17 例、定向 156 例全过，E1–E15 逐项映射，四条 No-Go 红线未复现，标准四条本机等价通过，未验证项如实列出；**本记录不替代独立 Verifier 终验，也不构成 Maintainer Go 裁决**；PR CI 与 M11 其余子期清零待收口。
 ---
