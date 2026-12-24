@@ -1,3 +1,5 @@
+amf: v1
+id: code-reviewer
 template_version: v1
 description: 代码审查员模板：以评审视角审读变更并输出结构化意见。
 deprecated: false

@@ -5,6 +5,7 @@
 
 ## [Unreleased]
 
+- **模板格式折回 AMF（M11.2-WP4 #939）**：`templates/<id>/template.yml` 改由与导入共用的 `AgentManifestParser` 模板容错档解析，支持 `amf: v1`、`id`、治理字段（`template_version` / `description` / `deprecated`）及可选实例化缺省；缺 `amf` 键仍按 v1 兼容，缺省治理字段仍为 `v0` / 空串 / `false`。模板条目不得内联人格（人格只来自同目录 `SOUL.md`）；解析失败或含人格字段的条目从 `templates.list` 的 `templates` / `entries` 中剔除并记一条 warn，不阻塞启动。示例模板改用 AMF 语法；`templates.list` 回执形状与实例化语义不变。(#1183)
 - **agents.d 装载、主配置覆盖与目录热更新（M11.2-WP2 #937）** (#1182)：`Config::Loader` 读取主配置同目录 `agents.d/`（`*.yml`/`*.yaml` 按文件名排序、文件名即 id、忽略非 YAML 与子目录、重复 id 报错），严格 AMF 解析；主配置 `agents.<id>` 节点级覆盖同名文件并记 info 日志；合并后走既有 `validate`，`agents.d` 校验错误路径带 `agents.d/<file>#<id>.<field>`；`ReloadManager` watch `agents.d/`（非递归）并加目录指纹轮询兜底，增改删先验后换、非法内容保旧；`agents.list` 新增 `origin`（`config` / `agents.d`）。
 - **Agent Manifest Format v1 解析与映射（M11.2-WP1 #936）**：新增 `AgentManifestParser` 与 `AgentManifestMapper`，支持严格导入的 `amf: v1`、模板模式、批量 `agents[]`、四种人格来源及 `filename_id` 一致性校验；仅接收 `AgentConfig` 的闭合字段集，拒绝凭据字段与未知键，并按 `来源#id.字段` 汇总错误。导入时可省略 `model` 并以模板或 `main` 默认模型补齐；`to_agent_config` 产出现有 `AgentConfig`，`to_normalized_yaml` 保留配置与模板治理字段但不回写创建时人格输入。
 - **M11 主线七包期级门禁自动化证据汇编（M11-WP7 #933）** (#1180)：新增 `m11-gate.md`，逐项汇总 E1–E17 证据/未验证标注、No-Go 红线复核、对照组、标准四条与 CI、未验证清单与发版检查清单；回写 `spec/14-roadmap.md`、`plan/schedule/gates.md` 与 WBS。本记录为 Implementer 侧自动化证据草稿，独立 Verifier 终验与 Maintainer Go/No-Go 待做；M11.2–M11.8 仍在进行，v0.9.0 仍以 M11 清零为准；真机未跑通不得宣称 Lark 群聊可用或平台名称可取。
