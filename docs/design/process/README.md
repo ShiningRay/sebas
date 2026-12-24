@@ -13,6 +13,7 @@
 | [proposal-lifecycle.md](proposal-lifecycle.md) | Proposal 的权威归属、文档状态行、小改/大改/取代规则、拆卡后的存续 |
 | [oneline.md](oneline.md) | 一句话开工速查表：每个角色与 Coordinator 执行模式各一行，直接粘进 Harness |
 | [quickstart.md](quickstart.md) | 克隆仓库后如何用 `tools/sebas-process` 在 5 分钟内启动各角色 Agent |
+| [coordinator-dispatch.md](coordinator-dispatch.md) | Coordinator 派发模式：持久 Worker 连续派卡、容量与失败回收（一卡一 PR 不变） |
 | [worktree-build-cache.md](worktree-build-cache.md) | 多 worktree 复用 Shards 依赖与 Crystal 编译缓存的操作步骤、并发与清理规范 |
 | [implementer-loop.md](implementer-loop.md) | Coordinator 派发模式与单卡选卡、续跑与收口契约（可执行实现见 `tools/sebas-process`） |
 | [merge-queue.md](merge-queue.md) | 逐租约动作、scope 冲突预算、合并队列与 CHANGELOG 队列追加（#221） |

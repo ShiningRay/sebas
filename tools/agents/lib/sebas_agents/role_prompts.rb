@@ -23,7 +23,7 @@ module SebasAgents
 
     # 权限性质：决定 Harness 该给哪些工具。
     ACCESS = {
-      "implementer" => "读写：只处理 coordinator 明确分配的卡（issue + lease_id + branch + worktree + scope）；可在独立 worktree 写代码、提 PR；不得 force-push 或直接写 main",
+      "implementer" => "读写：只处理 coordinator 明确分配的卡（issue + lease_id + branch + worktree + scope），可连续接收多张卡的 assignment（一卡一 PR、一卡一 worktree）；可在独立 worktree 写代码、提 PR；不得 force-push 或直接写 main",
       "verifier" => "只读：禁改代码、文档、issue、milestone；唯一输出是核验报告与终验结论",
       "triager" => "只写 issue 元数据：标签、类型、指派、评论；禁改仓库源码、禁 commit/push",
       "scribe" => "写文档、记忆库与获授权的计划元数据：定稿候选、docs/、CHANGELOG、rsrs；仅按 Maintainer 明确排期指令写 milestone / 工作包 issue；不改产品源码逻辑",
@@ -33,7 +33,7 @@ module SebasAgents
 
     # 接手后的第一步：必须是只读或 dry-run，先看清事实再动手。
     FIRST_STEP = {
-      "implementer" => "只接受 coordinator 明确分配的卡（issue + lease_id + branch + worktree + scope）：先核对 worktree/分支与 lease，读 issue 的目标、契约与验收，再实现与测试。禁止运行 `next` / `claim` / `unclaim` / `queue` / `merge`，禁止自行选新卡。",
+      "implementer" => "只接受 coordinator 明确分配的卡（issue + lease_id + branch + worktree + scope）：先核对 worktree/分支与 lease，读 issue 的目标、契约与验收，再实现与测试。禁止运行 `next` / `claim` / `unclaim` / `queue` / `merge`，禁止自行选新卡；完成并报告 PR 后等待 coordinator 的下一 assignment。",
       "verifier" => "先跑 `ruby tools/sebas-process verify docs <本次范围路径>`，再按需补 anchors / merge 核验与 --final 终验。",
       "triager" => "先跑 `ruby tools/sebas-process triage <issue> --dry-run`，按 needs_model 逐项研判。",
       "scribe" => "先跑 `ruby tools/sebas-process docs-check`，确认文档现状后再改。",
@@ -91,7 +91,8 @@ module SebasAgents
         "先核对 worktree 与分支，读取 issue 的目标、契约与验收，完成实现与相关测试并运行本地门禁（crystal spec / crystal tool format --check / ameba / ruby tools/check_docs.rb）；" \
         "长任务期间用 `ruby tools/sebas-process heartbeat <issue> --apply --pid <worker pid>` 续心跳（F5 判失联靠它；别用 shell 的 $$）；" \
         "完成后推送自己的分支并创建 PR（正文写 Fixes #<N>，工作包 PR 自带 CHANGELOG.md 条目并与正文 sebas-changelog marker 块同文），再用 `ruby tools/sebas-process mark-review <issue> --apply` 推进状态；" \
-        "最后只报告：PR 编号、head SHA、已运行测试、未测试项、scope 是否越界；遇阻立即停止并报告，不自行改变排期或验收条件；" \
+        "最后只报告：PR 编号、head SHA、已运行测试、未测试项、scope 是否越界；报告后保持会话等待 coordinator 的下一 assignment（不自行退出或选卡），收到新卡时使用新的 worktree/branch/scope 且仍一卡一 PR；" \
+        "遇阻立即停止并报告，不自行改变排期或验收条件；" \
         "禁 force-push、禁直接写 main、禁自验自合。",
       "verifier" =>
         "你是 sebas 仓库的 Verifier（只读，禁改任何文件 / issue / milestone）。" \
@@ -124,7 +125,7 @@ module SebasAgents
     }.freeze
 
     COORDINATOR = {
-      "spec" => "docs/design/process/implementer-loop.md",
+      "spec" => "docs/design/process/coordinator-dispatch.md",
       "access" => "调度与写状态：跑 plan；执行 claim / resume / queue / unclaim；创建、分配、回收 worker；发起独立 Verifier；处理失败与恢复；不亲自完成整张卡",
       "forbidden" => ["亲自完成整张卡", "伪造心跳pid", "重复派工", "绕过认领与合并队列", "自验自合",
                       "直接写main", "force-push"],
@@ -143,7 +144,8 @@ module SebasAgents
         "你是 sebas 仓库的 Coordinator（调度与收口执行模式，不是新增的第七个业务角色）。" \
         "从 `ruby tools/sebas-process plan` 开始：返回 invalid_plan 立即停止并报告 Maintainer；" \
         "逐租约处理 leases——release_ready 在 main 必需检查确认后 `unclaim <issue> --apply`，resume_issue / resume_pr 派发给 worker，merge_ready 走合并队列，wait 等待，needs_human 交 Maintainer；" \
-        "剩余容量内从 candidates 选无 scope 冲突的新卡，`claim <issue> --dry-run` → `claim <issue> --apply`，把固定 assignment（issue + lease_id + branch + worktree + scope）交给独立 worker；" \
+        "剩余容量内从 candidates 选无 scope 冲突的新卡，`claim <issue> --dry-run` → `claim <issue> --apply`，把固定 assignment（issue + lease_id + branch + worktree + scope）交给 worker；" \
+        "持久 Worker 连续派卡：worker 保持会话（Orca `--keep-open`），完成一张卡报告 PR 后等待下一 assignment；处理完当前 PR 的核验/队列后，在剩余容量内 claim 下一张无 scope 冲突的新卡并准备独立 worktree/branch，用 `orchestration send --to dispatch:<id>` 发给同一 worker，不重复 worker-start；只有无可用 worker 或原 worker 失败/退出时才新建，状态不明 fail-closed、不重复派工；" \
         "worker 只做分配的一张卡（禁 next / claim / unclaim / queue / merge），完成后发起独立 Verifier（只读、两阶段分离进程），合并只走单一 `queue --apply` 队列；" \
         "失败与恢复保持 fail-closed：worker 状态不明就停，不伪造 heartbeat pid、不重复派工；" \
         "写操作前显式配置 `SEBAS_COORDINATOR_ID`；Coordinator 不亲自完成整张卡；禁 force-push、禁直接写 main、禁自验自合。"
@@ -218,6 +220,7 @@ module SebasAgents
         "## 第一步",
         FIRST_STEP.fetch(role),
         "",
+        *worker_continuation_section(role),
         *action_enum_section(role),
         "## 可执行入口",
         "Ruby >= 3.4（仓库根 `.ruby-version` 固定 3.4.13；macOS 自带 3.0 不满足，入口会 fail-fast），只用标准库 + `gh` / `git` CLI，无需 `bundle install`。",
@@ -254,7 +257,8 @@ module SebasAgents
         return [
           "- 分配缺失、lease_id 不匹配、worktree/branch 与分配不符或 scope 冲突时立即停止并报告 Coordinator。",
           "- 需要扩大 scope、改变验收条件或需要 Maintainer 裁决时停止并报告，不自行决定。",
-          "- 完成后只报告 PR 编号、head SHA、已运行测试、未测试项、scope 是否越界；不自行合并。"
+          "- 完成后只报告 PR 编号、head SHA、已运行测试、未测试项、scope 是否越界；不自行合并。",
+          "- 报告 PR 后等待 Coordinator 的下一 assignment；不自行退出、选卡或 claim。"
         ]
       end
 
@@ -265,6 +269,19 @@ module SebasAgents
       ]
     end
 
+    # Implementer worker 可连续接收多张卡的 assignment，但每次只做一张、一卡一 PR。
+    def worker_continuation_section(role)
+      return [] unless role == "implementer"
+
+      [
+        "## 连续派卡",
+        "- 完成当前卡并报告 PR 后，保持会话等待 Coordinator 的下一 assignment；不自行退出、不自行选卡、不运行 `next` / `claim`。",
+        "- 收到下一 assignment 时重新核对 issue + lease_id + branch + worktree + scope；使用新的 worktree/branch，不改动上一张卡的 worktree；仍是一卡一 PR。",
+        "- 等待期间若收到 Coordinator 的停止/回收指令，按指令结束；不自行 `unclaim` / `queue` / `merge`。",
+        ""
+      ]
+    end
+
     # Coordinator 模式启动提示词：调度与收口，不亲自完成整张卡。
     def coordinator_prompt
       [
@@ -272,7 +289,7 @@ module SebasAgents
         "",
         "## 仓库",
         "当前目录应是 sebas 仓库根（含 `shard.yml` 与 `tools/sebas-process`）。",
-        "执行顺序：先读 `AGENTS.md`（唯一权威入口）与 `docs/design/process/implementer-loop.md`、`merge-queue.md`、`quickstart.md`，再跑「第一步」里的命令。",
+        "执行顺序：先读 `AGENTS.md`（唯一权威入口）与 `docs/design/process/coordinator-dispatch.md`、`implementer-loop.md`、`merge-queue.md`、`quickstart.md`，再跑「第一步」里的命令。",
         "Coordinator 是执行模式，不是新增的第七个业务角色；业务角色清单保持 6 个。",
         "",
         "## 权限边界",
@@ -286,13 +303,22 @@ module SebasAgents
         "## 控制循环",
         "1. `invalid_plan` → 全局停止，不改数据。",
         "2. `release_ready` → main 必需检查确认后 `unclaim <issue> --apply` 释放租约。",
-        "3. 已有租约：`resume_issue` / `resume_pr` 分配 worker；`merge_ready` 进合并队列；`wait` 保留租约等事件；`needs_human` 只停本卡并报告。",
-        "4. 剩余容量内从 `candidates` 选无 scope 冲突的新卡：`claim <issue> --dry-run` → `claim <issue> --apply`，再派发 worker。",
-        "5. worker 完成后发起独立 Verifier（只读、两阶段分离进程）；合并只走单一 `queue --apply` 队列。",
-        "6. 失败与恢复：worker 状态不明就停（fail-closed），不伪造 heartbeat pid、不重复派工；需恢复时 `resume <issue> --apply` 显式续跑。",
+        "3. 已有租约：`resume_issue` / `resume_pr` 分配给可复用 worker；`merge_ready` 进合并队列；`wait` 保留租约等事件；`needs_human` 只停本卡并报告。",
+        "4. 计算剩余租约容量（以 `plan` / `claim --dry-run` 为准）与活跃 worker 槽位（`worker_capacity`，建议先设 2）；从 `candidates` 选无 scope 冲突的新卡：`claim <issue> --dry-run` → `claim <issue> --apply`，准备独立 worktree/branch 后派发。",
+        "5. 优先复用已有 worker：worker 报告 PR 后保持会话等待下一 assignment；处理完该 PR 的 Verifier/合并队列后，把下一张已 claim 的卡通过同一 worker 会话发送（如 Orca `orchestration send --to dispatch:<id>`），不要重复 `worker-start`。",
+        "6. 只有无可用 worker（未启动、已退出/失败/停止）时才新建 worker；状态不明 fail-closed，不重复派工；worker A 失败不影响 B。",
+        "7. worker 完成后发起独立 Verifier（只读、两阶段分离进程）；合并只走单一 `queue --apply` 队列。",
+        "8. 失败与恢复：worker 状态不明就停（fail-closed），不伪造 heartbeat pid、不重复派工；需恢复时 `resume <issue> --apply` 显式续跑。",
+        "",
+        "## 持久 Worker 连续派卡（一卡一 PR 不变）",
+        "- `capacity`：在途租约数（含等 CI/合并的卡）；`worker_capacity`：活跃 worker 会话数（Coordinator 运行侧约束，建议先设 2）。实际能否认领仍以 `plan` / `claim --dry-run` 为准。",
+        "- 每个 assignment 只含一张卡：issue、lease_id、branch、worktree、scope、验收要求；每张卡独立 lease / branch / worktree / PR / scope，禁止一个 PR 关联多张卡。",
+        "- Worker 完成当前卡并报告 PR 后等待下一 assignment，不自行退出、不自行选卡或 claim；Coordinator 保持 worker 会话（Orca `--keep-open`）并用同一会话发送下一 assignment。",
+        "- 下一张卡使用新 worktree/branch；前一张 PR 等 CI/合并期间，同一 Worker 可继续做下一张（仍受 `capacity` 与 `worker_capacity` 约束）。",
+        "- Worker 仍禁止 `next` / `claim` / `unclaim` / `queue` / `merge`；Coordinator 独占 claim / unclaim / queue 与收口。",
         "",
         "## Worker 分配契约",
-        "每张卡固定输入：issue、lease_id、branch、worktree、scope、验收要求。",
+        "每张卡固定输入：issue、lease_id、branch、worktree、scope、验收要求；连续派卡时每次重新发送完整 assignment，不复用旧 lease / 旧 worktree。",
         "Worker 只做分配的这一张卡：禁止 `next` / `claim` / `unclaim` / `queue` / `merge`，禁止自行选新卡或扩大 scope。",
         "",
         "## 可执行入口",

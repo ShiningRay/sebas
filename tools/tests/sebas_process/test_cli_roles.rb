@@ -79,6 +79,34 @@ class CliRolesTest < Minitest::Test
     assert_equal true, JSON.parse(out)["mode"]
   end
 
+  def test_coordinator_prompt_reuses_persistent_worker
+    status, out, = run_cli(%w[roles coordinator --prompt-only])
+    assert_equal 0, status
+    assert_includes out, "## 持久 Worker 连续派卡（一卡一 PR 不变）"
+    assert_includes out, "worker_capacity"
+    assert_includes out, "orchestration send --to dispatch:<id>"
+    assert_includes out, "不要重复 `worker-start`"
+    assert_includes out, "worker A 失败不影响 B"
+    assert_includes out, "禁止一个 PR 关联多张卡"
+    status, out, = run_cli(%w[roles coordinator --one-line])
+    assert_equal 0, status
+    assert_includes out, "持久 Worker 连续派卡"
+    assert_includes out, "不重复 worker-start"
+  end
+
+  def test_implementer_worker_prompt_waits_for_next_assignment
+    status, out, = run_cli(%w[roles implementer --prompt-only])
+    assert_equal 0, status
+    assert_includes out, "## 连续派卡"
+    assert_includes out, "等待 Coordinator 的下一 assignment"
+    assert_includes out, "新的 worktree/branch"
+    assert_includes out, "仍是一卡一 PR"
+    status, out, = run_cli(%w[roles implementer --one-line])
+    assert_equal 0, status
+    assert_includes out, "等待 coordinator 的下一 assignment"
+    assert_includes out, "仍一卡一 PR"
+  end
+
   def test_role_prompt_is_plain_text_ready_to_paste
     %w[implementer verifier triager scribe release-manager maintainer].each do |role|
       status, out, = run_cli(["roles", role, "--prompt-only"])

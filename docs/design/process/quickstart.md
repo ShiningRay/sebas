@@ -147,8 +147,8 @@ ruby tools/sebas-process roles verifier --prompt-only > /tmp/verifier.md
 ### C. 子 Agent / 多角色并行
 
 每个角色单独起进程，各拿一份提示词，各用独立 worktree。
-Coordinator 按容量与 scope 预算派发多个 Implementer worker，每个 worker 只处理分配的一张卡
-（见 [implementer-loop.md](implementer-loop.md) §1）。
+Coordinator 按容量与 scope 预算派发多个 Implementer worker（同一 Worker 会话可连续派卡，
+一卡一 PR，见 [coordinator-dispatch.md](coordinator-dispatch.md)）。
 
 ## 4. 约定
 
@@ -205,6 +205,10 @@ Worker 只处理分配的一张卡（issue + lease_id + branch + worktree + scop
 禁止运行 `next` / `claim` / `unclaim` / `queue` / `merge`，也不自行选新卡。
 完整提示词用 `ruby tools/sebas-process roles coordinator --prompt-only` 或
 `roles implementer --prompt-only`。
+
+#### 持久 Worker 连续派卡（一卡一 PR 不变）
+
+见 [coordinator-dispatch.md](coordinator-dispatch.md)：复用同一 Worker 会话连续派卡；每卡独立 lease / branch / worktree / PR / scope，报告 PR 后等待下一 assignment，不重复 `worker-start`。
 
 合并前置不止 GitHub 原生事实这一层。`verify merge --pre` 机器校验的只有
 CI 必检全绿、关联 issue 正确、review thread 清零（Evidence 已退出阻塞链，见

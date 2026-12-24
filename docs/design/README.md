@@ -136,6 +136,7 @@
 | [process/README.md](process/README.md) | 流程索引与核心原则 |
 | [process/oneline.md](process/oneline.md) | 一句话开工速查表：每个角色与 Coordinator 执行模式各一行，直接粘进 Harness |
 | [process/quickstart.md](process/quickstart.md) | 克隆后用 `tools/sebas-process` 起各角色 Agent |
+| [process/coordinator-dispatch.md](process/coordinator-dispatch.md) | Coordinator 派发模式：持久 Worker 连续派卡与容量（一卡一 PR） |
 | [process/worktree-build-cache.md](process/worktree-build-cache.md) | 多 worktree 共用依赖与 Crystal 编译缓存的用法与规范 |
 | [process/implementer-loop.md](process/implementer-loop.md) | Coordinator 派发模式与单卡选卡、续跑与收口契约 |
 | [process/development-workflow.md](process/development-workflow.md) | 开发工作流总纲：分支模型、里程碑、issue、验收、发版 |

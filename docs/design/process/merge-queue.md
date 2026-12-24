@@ -33,6 +33,10 @@
 `wait` 没有剩余槽位，`candidates` 为空；若里程碑/并行轨评估出 `invalid_plan`，则
 `next_action` 覆盖为 `invalid_plan` 并全局停止。`next` 保持单动作兼容语义不变。
 
+Coordinator 可复用同一 worker 会话连续派卡：worker 完成一张卡并报告 PR 后，只要剩余容量与
+scope 允许，Coordinator 即 claim 下一张卡并通过同一会话发送新 assignment；每张卡仍是独立
+lease / branch / worktree / PR，前一张 PR 等待 CI/合并不阻止下一张开工。
+
 ## 2. scope 冲突预算
 
 `Automation.scope` 是路径前缀数组，判定从保守：任一路径前缀互相包含即冲突

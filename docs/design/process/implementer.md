@@ -1,7 +1,8 @@
 # Implementer：实现与交付
 
 > 角色性质：**AI**（ZCode agent / DimAgent / Orca worker 等），有代码写权限。
-> Implementer 是所有工作包的实际执行者，只接受 Coordinator 明确分配的一张卡，负责实现、测试与提 PR；
+> Implementer 是所有工作包的实际执行者，每次只接受 Coordinator 明确分配的一张卡，负责实现、测试与提 PR；
+> 可连续接收多张卡的 assignment，但每张卡仍是独立 lease / branch / worktree / PR / scope；
 > 不自行选卡，不执行 `claim` / `unclaim` / `queue` / `merge`（这些由 Coordinator 独占）。
 
 ## 开工前必读
@@ -11,6 +12,7 @@
 | 你要知道的事 | 唯一权威 | 入口命令 |
 |---|---|---|
 | 分配给我的卡、lease_id、branch、worktree、scope 与验收 | Coordinator assignment 与 issue 正文 | 不跑 `next`，不自行选卡 |
+| 下一张卡（连续派卡） | Coordinator 通过同一 worker 会话发送的新 assignment | 报告 PR 后等待，不自行退出 |
 | 命令参数、退出码、各角色最小命令 | [quickstart.md](quickstart.md) | — |
 | 仓库级红线与质量门禁 | [AGENTS.md](../../../AGENTS.md) | — |
 
@@ -30,6 +32,10 @@ scope: [<允许改动的路径条目>]
 lease_id 不匹配或 scope 冲突时立即停止并报告，不自行改变排期或验收条件。
 **不要用 issue 编号、标题或 DAG 图自行推断顺序。**
 
+完成当前卡并报告 PR 后，保持会话等待 Coordinator 的下一 assignment；不要自行退出、自行选卡
+或运行 `next` / `claim`。收到新 assignment 时重新核对新的 issue + lease_id + branch +
+worktree + scope，使用新的 worktree/branch，不改动上一张卡的 worktree；仍是一卡一 PR。
+
 ## 职责范围
 
 ### 1. 工作包实现
@@ -46,6 +52,7 @@ lease_id 不匹配或 scope 冲突时立即停止并报告，不自行改变排�
   → CI 与 review 并行；逐项核对必检实际成功，不等 bot 出结论
   → `mark-review <issue> --apply` 推进 status → In review
   → 向 Coordinator 报告：PR 编号、head SHA、已运行测试、未测试项、scope 是否越界
+  → 保持会话等待 Coordinator 的下一 assignment（不自行退出/选卡）
 ```
 
 合并由 Coordinator 按单一合并队列（`queue --apply`）串行推进，并另行发起独立 Verifier；
@@ -109,6 +116,8 @@ gh pr update-branch  # 或 gh api 调 update-branch
 ### 串行原则
 
 每个 Implementer worker 同时只处理分配的一张卡、一个 PR、一个活动写入 worktree；
+完成一张后可由 Coordinator 通过同一 worker 会话连续派发下一张卡（一卡一 lease / branch /
+worktree / PR / scope，前一张 PR 等 CI/合并期间同一 worker 可继续做下一张）。
 合并由 Coordinator 按单一队列串行推进，避免交叉污染。
 人工暂停可保留非活动 worktree；用户在同一目录并行开发时，Implementer 必须用独立 worktree。
 
@@ -136,6 +145,7 @@ git log --oneline HEAD..origin/<branch>  # 远端是否有别人的新提交
 | 在 feat/fix/docs 分支上写代码 | force-push 到任何分支 |
 | 提 PR、回复 review、resolve thread | 直接 push 到 main |
 | 向 Coordinator 报告 PR、head、测试结果与未测项 | 执行 `next` / `claim` / `unclaim` / `queue` / `merge`（Coordinator 独占） |
+| 接收 Coordinator 连续 assignment（每次一卡一 PR） | 自行退出、选卡或复用上一张卡的 worktree/lease |
 | 在独立 worktree 里工作 | 在用户工作目录里直接改文件 |
 | 按分配 scope 修改并自查越界 | 修改分支保护规则 |
 | dependabot 分支评论 @dependabot rebase | push 到 fork PR 的分支 |
