@@ -377,7 +377,7 @@ Implementer 侧自动化证据齐备：M11.3 七包实现与文档已合入，WP
 - `crystal spec`：验收 23 例、定向 120 例全过；全量 **3268 examples, 0 failures, 0 errors, 10 pending**（3:57 minutes）。
 - release `crystal build --release -o bin/sebas.exe src/main.cr` exit 0，产物 24,780,919 字节，`bin/sebas.exe version` → `sebas 0.8.0 (3a41ccedd92a)`；3 条既有告警（`process_tree_ffi_windows` 与 `Time.monotonic` 弃用）。
 - 文档：`ruby tools/check_docs.rb` **FAIL 0，WARN 64**（无新增告警；m11-gate 压缩至 ≤400 行；spec/06 物理 308/屏幕 396，spec/07/13、三契约、README、roadmap 均限额内）；改动文档 `verify docs` 通过（CHANGELOG 为基线已知 >400，由 PR changelog marker/verify merge 覆盖）；`anchors_extract` + `verify anchors` 通过；`check_proposal_paths` ShiningRay 通过。
-- CI：**CI_PLACEHOLDER**。
+- CI：run `51622004704` 全绿（changes/docs/verify/e2e static/ameba、`spec / ubuntu-latest` 3273 examples 0 failures 0 errors 10 pending、`spec / windows-latest` 3268 examples 0 failures 0 errors 11 pending；`release build` PR CI skipped 属既有口径、本机 release 已实测）；Verify PR run `51622004676` verifier/final-verdict success；被验 head `a6edc9b9`，mergeStateStatus=CLEAN。
 
 ## No-Go 红线复核（五条）
 | # | 红线 | 结论 | 证据 |
@@ -394,7 +394,7 @@ Implementer 侧自动化证据齐备：M11.3 七包实现与文档已合入，WP
 
 ## 发版口径与检查清单（M11.7）
 - [x] M11.7 WP1 #993（PR #1175）、WP2 任务包 #1213（PR #1218）已合入；WP4 #1214 本 PR（#1221）提交契约回写与验收证据；契约 §6 E1–E18 逐项有证据或标注未验证；五条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0 WARN 64（无新增）；改动文档 `verify docs` 与 anchors 通过。
-- [ ] PR #1221 CI 必检全绿（CI_PLACEHOLDER）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.4–M11.6、M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露（不得宣称未实测项已验）；[ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
+- [x] PR #1221 CI 必检全绿（run `51622004704`，被验 head `a6edc9b9`）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.4–M11.6、M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露（不得宣称未实测项已验）；[ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
 
 ## 判定
 Implementer 侧自动化证据齐备：M11.7 WP1/WP2 已合入，WP4 验收 23 例、定向 120 例、全量 3268 例通过，E1–E18 逐项映射，五条 No-Go 红线未复现，标准四条本机等价通过，未验证项如实列出；**本记录不替代独立 Verifier 终验，也不构成 Maintainer Go 裁决**；PR #1221 CI 与 M11 其余子期清零待收口。
