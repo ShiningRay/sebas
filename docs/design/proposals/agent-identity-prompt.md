@@ -11,6 +11,8 @@
 > 修订记录：2026-12-23 初稿，按提案 / 研判建议口径定稿并排入 M11.8。
 > 2026-12-24 按 [work-package-bundling.md](../process/work-package-bundling.md) §7 收拢未开工小卡：
 > 原 WP1+WP2 并入 #1215 任务包；仅更新排期引用与卡片映射，契约行为口径不变。
+> 2026-12-25 WP1 #1215 实现回写：落地 IdentityFacts/IdentityPrompt、identity.inject 配置链与校验、
+> turn system prompt 身份块接线与 fork 快照共用；实现细节与口径见 §13。
 
 ## 1. 背景与事实边界
 
@@ -215,3 +217,36 @@ prompt 层不自行拆分 `model` 前缀，也不读配置原文猜测。
 - **#1131 字段口径**：配置自省工具后续复用 `IdentityFacts.from_config`；若 #1131 新增字段需求须回到本文
   修订字段闭集，不得在工具侧另起真相。
 - **渠道/平台取值**：真实渠道类型与 OS 映射需在三平台 spec 与探针记录中留证；无法取得时显式 `unknown`。
+
+## 13. 实现偏差与口径回写（M11.8-WP1 #1215）
+
+按 [proposal-lifecycle.md](../process/proposal-lifecycle.md) §3.3 记录 WP1 任务包相对契约的实现细节；
+只记已实现事实，不新增契约未裁决行为：
+
+- **纯函数与配置投影（§4–§5）**：`src/agents/identity_prompt.cr` 提供 `IdentityFacts`、`IdentityPrompt.build`、
+  `IdentityPrompt.platform_name` / `channel_from_session_key` / `resolution_for` 与 `Identity::Settings.resolve`；
+  `from_config(agent, resolved, ...)` 支持可注入 `clock` / `time_zone` / `platform` / `channel` 与 `time` / `time_mode`，
+  生效时间模式保存在 facts 的 `time_mode` 渲染选项（不进入输出字段闭集）；`now` 类型为 `Time?`，`build`
+  不读当前时间。单行清理把换行/制表转字面量并转义行首列表/标题标记；`Channel` 只取渠道类型并截断
+  `channel:account:peer` 形态。`identity.inject.time: off` 未加引号时 YAML 1.1 解析为 `Bool false`，配置层
+  归一为 `"off"`，`true` 在装载期拒绝。
+- **配置校验与原子性（§5.2）**：`Config` / `AgentConfig` 增 `identity` 节点（`IdentityConfig` /
+  `IdentityInjectConfig`），`Agents::Identity::Settings.resolve` 逐字段继承；因 `YAML::Serializable` 默认忽略
+  未知键，`Loader.from_content` 先对原始 YAML 的 `identity` 与 `agents.<id>.identity` 做未知键 / 映射 / 布尔 /
+  `time` 枚举校验，再解析 typed Config；`validate` 复校 typed `time` 枚举，失败抛 `ValidationError`，
+  `ReloadManager` 先验后换保持旧配置。AMF mapper 同步 `identity` 字段闭集与嵌套校验。
+- **turn 接线（§6）**：`gateway_skills.cr#turn_system_prompt` 在身份开关开启时把 `IdentityPrompt.build` 输出
+  置于首段，其后顺序保持 #957 记忆 → 技能索引 → 工具协议 → 前台转介；开关关闭时不解析 Resolution、不读时钟、
+  不追加段，输出与 #957 组装逐字节一致。渠道取五段会话键第三段且仅认 `CHANNEL_TYPES`（collaboration /
+  fork / subagent / hooks 等内部会话不出现 `Channel` 行）。
+- **fallback 生效 model/provider（§6.2）**：`IdentityPrompt.resolution_for` 走 `Providers.resolve`（含 provider
+  配置与规格表），不手拆前缀；生产 `GatewaySecrets.default_provider` 为每个候选包一层
+  `IdentityCandidateProvider`，fallback 候选命中时按该候选 `Resolution` 改写 system 首段身份块的 Model /
+  Provider 行。测试/自定义 provider 的伪模型在 `Providers.resolve` 无法解析时回退到同规则 provider/model 归一；
+  直接注入自定义 `ResilientProvider` 且候选列表不可见的调用方需以实际候选 `Resolution` 调 `from_config`。
+- **fork 快照（§7）**：`Executor#snapshot_system_prompt` 在首成员执行前组装父身份块（按父 agent 的
+  `identity.inject` 开关与 time 模式，渠道取父会话键）与 #957 三层记忆，`SnapshotBuilder.build` 再拼既有
+  fork 后缀与 `Role card: <role>.`；role 不写入身份字段，整段冻结供全部成员共用；关闭身份块时退回 #957 快照
+  组装结果。
+- **未验证 / 后续（§10 E9–E10）**：中英身份探针矩阵、模型行为人工记录与 WP3 文档验收归 #1150；本卡自动化只
+  断言注入内容、配置与快照，不把模型行为写成 CI 断言。

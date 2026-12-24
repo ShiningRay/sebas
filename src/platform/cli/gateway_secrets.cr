@@ -8,6 +8,7 @@
 # 同一 provider 的全部引用 agent 共享一份密钥，热更新轮换下个 turn 生效。
 require "../config/reload" # default_provider 读 Config::CURRENT（显式声明依赖）
 require "../../providers/resilience"
+require "./identity_candidate_provider"
 
 module Sebas
   module Platform
@@ -21,13 +22,17 @@ module Sebas
         def self.default_provider(agent : Config::AgentConfig, api_key : String?,
                                   fallback_keys : Hash(String, String?) = {} of String => String?) : Providers::Provider
           primary_name = agent.provider || agent.provider_ref || agent.model.split("/").first?
-          candidates = [http_provider(agent.provider, agent.provider_ref, agent.model, api_key)] of Providers::Provider
+          primary_resolution, primary_provider = http_provider_with_resolution(
+            agent.provider, agent.provider_ref, agent.model, api_key)
+          candidates = [IdentityCandidateProvider.new(primary_provider, primary_resolution).as(Providers::Provider)]
           agent.fallbacks.each do |fallback|
             provider_name = fallback.provider || primary_name
             # 显式跨 provider 使用自己的 vault key；省略 provider 的条目继承主 key，
             # 包括旧式 `<provider>/<model>` 主模型写法。
             fallback_key = fallback.provider ? fallback_keys[fallback.provider]? : api_key
-            candidates << http_provider(provider_name, nil, fallback.model, fallback_key)
+            fallback_resolution, fallback_provider = http_provider_with_resolution(
+              provider_name, nil, fallback.model, fallback_key)
+            candidates << IdentityCandidateProvider.new(fallback_provider, fallback_resolution).as(Providers::Provider)
           end
           retry_cfg = agent.retry
           policy = Providers::RetryPolicy.new(retry_cfg.max_attempts,
@@ -37,6 +42,11 @@ module Sebas
 
         private def self.http_provider(provider : String?, provider_ref : String?, model : String,
                                        api_key : String?) : Providers::HttpProvider
+          http_provider_with_resolution(provider, provider_ref, model, api_key)[1]
+        end
+
+        private def self.http_provider_with_resolution(provider : String?, provider_ref : String?,
+                                                       model : String, api_key : String?) : {Providers::Resolution, Providers::HttpProvider}
           name = provider || provider_ref || model.split("/").first?
           name = name.try { |candidate| candidate.strip.empty? ? nil : candidate.strip }
           pcfg = name.try { |provider_name| Config::CURRENT.get.providers[provider_name]? }
@@ -51,10 +61,11 @@ module Sebas
           if resolution.allow_insecure_http && !resolution.base_url.downcase.starts_with?("https://")
             Log.warn { "provider '#{resolution.name}' allows plain HTTP (allow_insecure_http=true): credentials will traverse the network unencrypted (endpoint=#{resolution.base_url})" }
           end
-          Providers::HttpProvider.new(
+          http = Providers::HttpProvider.new(
             Providers::Spec.new(resolution.name, resolution.base_url, resolution.format,
               resolution.allow_insecure_http),
             resolution.model, key)
+          {resolution, http}
         end
 
         # 构建生产工厂时一次性读取各备用 provider 的 vault 密钥；捕获表只含

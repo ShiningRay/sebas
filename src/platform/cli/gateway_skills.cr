@@ -1,5 +1,6 @@
 require "../../agents/skills/library"
 require "../../agents/memory/injection"
+require "../../agents/identity_prompt"
 require "../config/paths"        # HomeResolver：技能库根与应用根同源解析（契约 §4.1）
 require "../config/reload"       # Config::CURRENT：每 turn 配置快照（§11.2④）
 require "./gateway_skill_review" # 后台沉淀 review（M7.4-WP3 #446）
@@ -79,15 +80,18 @@ module Sebas
           notice.empty? ? index : notice + "\n\n" + index
         end
 
-        # turn 的 system prompt 组装（M11.3-WP2 #957 记忆注入 + M4.3-WP1 工具协议 +
-        # M7.4-WP1 技能面）：三层记忆（SOUL → MEMORY → USER）在最前，其后是技能
-        # 正文/索引、工具协议——技能是知识面、工具是能力面，模型先读「怎么做」再读
-        # 「能用什么」。前台会话最后追加转介建议（M4.3-WP3）。
-        # 注入关闭或三层皆空时与本期之前逐字节一致（E5）。
+        # turn 的 system prompt 组装（M11.8-WP1 #1215 身份块 + M11.3-WP2 #957 记忆注入 +
+        # M4.3-WP1 工具协议 + M7.4-WP1 技能面）：身份块在最前，其后三层记忆
+        # （SOUL → MEMORY → USER）、技能正文/索引、工具协议——技能是知识面、工具是
+        # 能力面，模型先读「怎么做」再读「能用什么」。前台会话最后追加转介建议
+        # （M4.3-WP3）。身份块与记忆注入开关完全解耦；两者都关闭或对应段皆空时
+        # 与本期之前逐字节一致（E7）。
         private def turn_system_prompt(registry : Tools::Registry, agent_name : String,
                                        agent : Config::AgentConfig, front_desk : Bool,
                                        session_key : String) : String
           parts = [] of String
+          identity_text = identity_injection_text(agent_name, agent, session_key)
+          parts << identity_text unless identity_text.empty?
           memory_text = memory_injection_text(agent_name)
           parts << memory_text unless memory_text.empty?
           skills_text = agent_skills_text(agent_name, agent, session_key)
@@ -95,6 +99,27 @@ module Sebas
           parts << tool_protocol_prompt(registry)
           parts << ::Sebas::Agents::Reception.referral_prompt if front_desk
           parts.join("\n\n")
+        end
+
+        # 身份块注入（M11.8-WP1 #1215，契约 agent-identity-prompt.md §6）：
+        # 开关关闭直接返回空串（不解析 provider、不读时钟）；开启时按本次配置
+        # 快照与生效 Resolution 组装，渠道取会话键来源渠道类型（有值才出现）。
+        private def identity_injection_text(agent_name : String, agent : Config::AgentConfig,
+                                            session_key : String) : String
+          config = Config::CURRENT.get
+          settings = ::Sebas::Agents::Identity::Settings.resolve(config, agent_name)
+          return "" unless settings.inject.enabled
+          resolution = ::Sebas::Agents::IdentityPrompt.resolution_for(config, agent)
+          facts = ::Sebas::Agents::IdentityFacts.from_config(
+            agent, resolution,
+            agent_id: agent_name,
+            channel: ::Sebas::Agents::IdentityPrompt.channel_from_session_key(session_key),
+            time: settings.inject.time,
+          )
+          ::Sebas::Agents::IdentityPrompt.build(facts)
+        rescue ex : ::Exception
+          Log.warn { "identity injection skipped for agent #{agent_name}: #{ex.class.name}" }
+          ""
         end
 
         # 三层记忆启动注入（M11.3-WP2 #957，契约 agent-memory-layers.md §4.2）：
