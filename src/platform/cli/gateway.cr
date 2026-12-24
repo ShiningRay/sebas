@@ -35,6 +35,7 @@ require "../../sessions/scheduling/recovery"
 require "../../sessions/scheduling/steer"
 require "../../agents/runtime"
 require "./gateway_dispatch"
+require "./gateway_memory"
 require "./gateway_steer"
 require "./gateway_control"
 require "./gateway_commands"
@@ -74,6 +75,7 @@ module Sebas
         include GatewayWebFace
         include GatewaySkills      # 技能库装配（M7.4-WP1 #447）
         include GatewaySkillReview # 后台技能沉淀 review（#446）
+        include GatewayMemory      # HISTORY 追加与每日笔记索引（#958）
         include GatewayTelegram
         include GatewayMessengers # 企微/飞书装配（M4x-Setup-前置B #561）
         include GatewaySteer
@@ -89,9 +91,7 @@ module Sebas
         include GatewayPlugins
         include GatewayTopic
         include GatewayAccountsAdmin # 账号管理面（M8.2-WP1 #143）
-
         Log = Sebas::Log.for("gateway")
-
         getter config : Config::Config
         getter store : Store::Store
         getter bus : Bus::Bus
@@ -116,7 +116,6 @@ module Sebas
         getter steer_center : Sessions::Scheduling::SteerCenter
         # 协作 messenger（#185 WP1）：装配失败保持 nil——message_agent 不入工具面
         @collaboration_messenger : ::Sebas::Orchestration::Collaboration::Messenger? = nil
-
         # 池内批次执行体（run_batch_job）：装配完成后回填——断开 initialize 静态图里
         # pool handler ↔ scheduling registry 的循环引用
         @batch_job_handler : Proc(Agents::Job, Nil)? = nil
@@ -194,7 +193,7 @@ module Sebas
           @store.recover!
           Sessions::Scheduling::Recovery.recover_stale(@store)
           @steer_center.recover_unconfirmed
-          @agent_registry = Agents::AgentRegistry.new(@data_dir / "agents"); @template_library = Agents::TemplateLibrary.new(@data_dir / "templates", @data_dir / "agents") # M10.5-WP2 #917
+          @agent_registry = Agents::AgentRegistry.new(@data_dir / "agents"); @template_library = Agents::TemplateLibrary.new(@data_dir / "templates", @data_dir / "agents"); start_memory_notes # M10.5-WP2 #917；#958 启动回填 + 每日笔记 watch
           # agent 间消息装配（#185 WP1）：registry/store 就绪后接线，工具面由
           # `Tools::Face#build` 按 agent.tools.allow 统一裁剪（#714）
           @collaboration_messenger = build_collaboration_messenger
@@ -254,7 +253,7 @@ module Sebas
           scheduling.shutdown                          # 停止派发；collecting 批保守封存（§5.2 shutdown 口径）
           @triggers.stop                               # cron 扫描循环先停（#952）：≤1s 后退出，不与下方 store.close 竞争
           @idle_sealer.try(&.stop); stop_calendar_sync # M4x-TopicSeg-WP2 #540 退出前停扫；镜像同步在途轮跑完即退
-          @pool.shutdown
+          @pool.shutdown; stop_memory_notes
           @bus.close
           @ipc.close
           @store.close
@@ -384,7 +383,7 @@ module Sebas
               Log.error(exception: ex) { "steer flush failed (turn=#{turn_id})" }
             end
           end
-          after_turn_skill_review(session_key, agent_name, agent) # #446：异步、失败不改变本轮
+          after_turn_skill_review(session_key, agent_name, agent); after_turn_history(session_key, agent_name, reply) # #446 / #958：异步、失败不改变本轮
           reply
         end
 
