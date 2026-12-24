@@ -5,6 +5,8 @@
 > 契约：[email-inbound-normalization.md](../../proposals/email-inbound-normalization.md)；
 > Proposal [#1011](https://github.com/ShiningRay/sebas/issues/1011) 于 2026-12-21 accepted-design 并排入 M12.3。
 > 期子卡 #1037。
+> 实现进度（2026-12-25）：WP1 #1038（PR #1229）完成纯 Crystal MIME 解析/正文渲染、charset 转码探针与来源
+> sender_name；WP2–WP5 待开工。
 
 ## 1. 范围与裁决
 

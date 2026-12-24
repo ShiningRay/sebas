@@ -17,11 +17,13 @@ module Sebas
       #
       # - conversation_type：p2p / group / local / unknown
       # - sender_id：消息作者标识；thread_id：会话内线程；subject：邮件主题
+      # - sender_name：发件人显示名（仅 email 解码后提供；其它渠道缺省 nil）
       record SourceContext,
         conversation_type : String? = nil,
         sender_id : String? = nil,
         thread_id : String? = nil,
-        subject : String? = nil do
+        subject : String? = nil,
+        sender_name : String? = nil do
         # 平台原始类型统一为四个闭合值；旧队列的 chat_type 可能仍带 channel/private 等原值。
         def self.normalize_conversation_type(raw : String?) : String
           case raw.try(&.strip.downcase)
@@ -38,6 +40,7 @@ module Sebas
           @sender_id = nil
           @thread_id = nil
           @subject = nil
+          @sender_name = nil
           pull.read_object do |key|
             case key
             when "conversation_type", "chat_type"
@@ -49,6 +52,8 @@ module Sebas
               @thread_id = pull.read_null_or { pull.read_string }
             when "subject"
               @subject = pull.read_null_or { pull.read_string }
+            when "sender_name"
+              @sender_name = pull.read_null_or { pull.read_string }
             else
               pull.skip
             end
@@ -61,6 +66,7 @@ module Sebas
             @sender_id.try { |value| json.field "sender_id", value }
             @thread_id.try { |value| json.field "thread_id", value }
             @subject.try { |value| json.field "subject", value }
+            @sender_name.try { |value| json.field "sender_name", value }
           end
         end
       end
@@ -73,7 +79,8 @@ module Sebas
         conversation_type : String? = nil,
         sender_id : String? = nil,
         thread_id : String? = nil,
-        subject : String? = nil do
+        subject : String? = nil,
+        sender_name : String? = nil do
         include ::JSON::Serializable
 
         # 来源标记里单个值的字符上限（编码前计）：主题 / 标识异常长时截断，标记
@@ -93,7 +100,8 @@ module Sebas
           context = event.source
           new(event.channel_type, event.account_id, event.peer,
             context.try(&.conversation_type), context.try(&.sender_id),
-            context.try(&.thread_id), context.try(&.subject))
+            context.try(&.thread_id), context.try(&.subject),
+            context.try(&.sender_name))
         end
 
         # #924 已落库的 transcripts.source 用旧键名；读兼容但不回写旧键。
@@ -116,7 +124,25 @@ module Sebas
             sender_id: sender_id,
             thread_id: node["thread_id"]?.try(&.as_s?),
             subject: node["subject"]?.try(&.as_s?),
+            sender_name: node["sender_name"]?.try(&.as_s?),
           )
+        end
+
+        # 其它渠道（sender_name 为 nil）不写出该键，保持既有 transcripts.source
+        # JSON 形状零变化；其余可选字段仍沿用原 JSON::Serializable 的 null 输出。
+        def to_json(json : ::JSON::Builder) : Nil
+          json.object do
+            json.field "channel", channel
+            json.field "account", account
+            json.field "peer", peer
+            json.field "conversation_type", conversation_type
+            json.field "sender_id", sender_id
+            json.field "thread_id", thread_id
+            json.field "subject", subject
+            if name = sender_name
+              json.field "sender_name", name
+            end
+          end
         end
 
         # 五段会话键 → 来源三元组（迁移 v20 存量回填用）：键即 admission 时的
@@ -150,6 +176,10 @@ module Sebas
             field(io, "chat", conversation_type)
             field(io, "sender", sender_id == peer ? nil : sender_id)
             subject.try { |text| io << " subject=" << MessageSource.clean(text).inspect }
+            if name = sender_name
+              cleaned = MessageSource.clean(name)
+              io << " sender_name=" << cleaned.inspect unless cleaned.empty?
+            end
             field(io, "time", time)
             io << ']'
           end

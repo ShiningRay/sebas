@@ -1,6 +1,7 @@
 require "socket"
 require "openssl"
 require "../../log"
+require "./mime"
 
 # email 渠道（M0-WP4）：最小 IMAP4rev1 客户端 + IDLE（RFC 2177）。
 # 范围：LOGIN/SELECT/IDLE/DONE/NOOP/UID SEARCH/FETCH(整封 PEEK)/LOGOUT。
@@ -14,7 +15,10 @@ module Sebas
       # 读超时（IDLE 等待窗口耗尽）——不破坏连接，可继续发命令
       class ImapTimeout < ::Exception; end
 
-      record MailSummary, uid : String, from : String, subject : String, body : String
+      # 兼容包装：uid 是 IMAP 定位符，其余字段由 Mime::ParsedMail 投影；adapter
+      # 只消费 parsed（新解析器），旧调用方可继续读 from/subject/body。
+      record MailSummary, uid : String, from : String, subject : String, body : String,
+        parsed : Mime::ParsedMail? = nil
 
       class ImapClient
         Log = Sebas::Log.for("channels.email.imap")
@@ -180,7 +184,8 @@ module Sebas
           resp = run("UID FETCH #{uid} (BODY.PEEK[] UID)")
           raw = resp["body"].to_s
           return if raw.empty?
-          parse_message(raw, uid)
+          parsed = parse_message(raw, uid)
+          MailSummary.new(uid, parsed.from, parsed.subject, Mime.render_body(parsed), parsed)
         end
 
         def noop : Nil
@@ -281,62 +286,11 @@ module Sebas
           @next_tag
         end
 
-        # ---- 极简 MIME：拆头部/正文，text/plain 直用，multipart 取首个 text/plain ----
-        private def parse_message(raw : String, uid : String) : MailSummary
-          header_end = raw.index("\r\n\r\n") || raw.index("\n\n") || 0
-          header_part = raw[0...header_end]
-          body_part = raw[header_end..].lstrip("\r\n")
-          headers = Hash(String, String).new
-          last_key = ""
-          header_part.each_line do |line|
-            if m = line.match(/^([A-Za-z0-9-]+):\s*(.*)$/)
-              headers[m[1].downcase] = m[2]
-              last_key = m[1].downcase
-            elsif !last_key.empty? && line.starts_with?(" ")
-              headers[last_key] += " #{line.strip}" # 折叠续行
-            end
-          end
-          from = extract_address(headers["from"]? || "")
-          subject = headers["subject"]? || ""
-          body = extract_body(headers, body_part).rstrip("\r\n")
-          MailSummary.new(uid, from, subject, body)
-        end
-
-        private def extract_address(header : String) : String
-          if m = header.match(/<([^>]+)>/)
-            m[1]
-          else
-            header.strip
-          end
-        end
-
-        private def extract_body(headers : Hash(String, String), body : String) : String
-          content_type = headers["content-type"]? || ""
-          encoding = (headers["content-transfer-encoding"]? || "").downcase
-          if content_type.includes?("boundary=")
-            boundary = content_type[/boundary="?([^";]+)"?/, 1]
-            part = first_text_part(body, boundary)
-            return decode_body(part, encoding) if part
-            return body
-          end
-          decode_body(body, encoding)
-        end
-
-        private def first_text_part(body : String, boundary : String) : String?
-          body.split("--#{boundary}").find(&.includes?("text/plain")).try do |part|
-            content = part.split("\r\n\r\n", 2)
-            content[1]? || content[0]?
-          end
-        end
-
-        private def decode_body(body : String, encoding : String) : String
-          case encoding
-          when "base64" then Base64.decode_string(body.gsub(/\s+/m, ""))
-          when "quoted-printable"
-            body.gsub(/=\r?\n/, "").gsub(/=([0-9A-Fa-f]{2})/) { |_, match| match[1].to_i(16).chr.to_s }
-          else
-            body
-          end
+        # M12.3-WP1 #1038：`ImapClient#parse_message` 改用纯 Mime 解析器并返回
+        # ParsedMail（不再读顶层 CTE、不再按 boundary 字符串切段、不再 chr 解码）。
+        # uid 参数仅为兼容旧内部调用保留，不进入 ParsedMail。
+        def parse_message(raw : String, _uid : String = "") : Mime::ParsedMail
+          Mime.parse(raw)
         end
       end
     end

@@ -92,8 +92,9 @@ src/platform/
 src/channels/
   base.cr                  # abstract ChannelAdapter（start/stop/send + account 维度）
   common/                  # markdown 转换器【A8】、token_provider【§5.3】、限流桶
-  email/                   # adapter.cr / imap_client.cr / smtp_client.cr / reconnect_backoff.cr
-                           # （退避 §5.4；gmail_api.cr 为备选，未实现）
+  email/                   # adapter.cr / imap_client.cr / smtp_client.cr / reconnect_backoff.cr / mime.cr
+                           # （mime.cr：M12.3-WP1 #1038 纯 Crystal MIME 解析与正文渲染，契约 §5.2；
+                           # 退避 §5.4；gmail_api.cr 为备选，未实现）
   wecom/                   # aibot_longconn.cr / app_callback.cr / crypto.cr（自实现 AES-CBC）
   lark/                    # ws_longconn.cr / webhook.cr
 src/routing/
