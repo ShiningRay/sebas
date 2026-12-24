@@ -18,6 +18,8 @@ require "./tui_submission_store"
 require "./topic_segment_store"
 require "./projection_store"
 require "./transcript_source_store"
+require "./search_text"
+require "./transcript_search_store"
 require "../bus/message_source"
 require "digest/sha256"
 require "../../log"
@@ -912,6 +914,7 @@ module Sebas
         include ::Sebas::Platform::Store::ProjectionStoreMethods
         include ::Sebas::Platform::Store::TopicSegmentStoreMethods
         include ::Sebas::Platform::Store::TranscriptSourceStoreMethods
+        include ::Sebas::Platform::Store::TranscriptSearchStoreMethods
 
         getter db : ::DB::Database
         getter path : Path
@@ -1395,7 +1398,9 @@ module Sebas
         # ---- FTS5 检索（§6.2）：记忆与会话全文索引 ----
 
         def index_memory(kind : String, key : String, body : String) : Nil
-          @db.exec("DELETE FROM search WHERE key = ?", key)
+          # M11.5-WP1 #971：按 key 删除加 kind 限定，删除不再波及同键的他类行
+          # （例如会话索引行与 memory 行同键时，memory.save 不得清掉会话行）。
+          @db.exec("DELETE FROM search WHERE key = ? AND kind = ?", key, kind)
           @db.exec("INSERT INTO search (kind, key, body) VALUES (?, ?, ?)", kind, key, body)
         end
 
@@ -1422,10 +1427,13 @@ module Sebas
 
         # 全文检索；可选 kind 过滤（M11.3-WP3 #958）。owner_agent 非空时，
         # kind=note 的行只返回 key 以 "<owner_agent>:" 开头的条目（模型侧归属过滤）。
+        # M11.5-WP1 #971：缺省排除 kind='session'（会话行只经 search_transcripts 按
+        # 范围读取）；显式 kind='session' 同样收敛为空，与 memory.search 工具侧口径一致。
         def search_memory(query : String, limit : Int32 = 20, kind : String? = nil,
                           owner_agent : String? = nil) : Array(SearchRow)
           return [] of SearchRow if query.strip.empty?
-          sql = "SELECT kind, key, body FROM search WHERE search MATCH ?"
+          return [] of SearchRow if kind == "session"
+          sql = "SELECT kind, key, body FROM search WHERE search MATCH ? AND kind != 'session'"
           args = [] of ::DB::Any
           args << query
           if kind
