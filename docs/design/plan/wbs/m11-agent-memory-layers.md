@@ -6,6 +6,9 @@
 > 契约：[agent-memory-layers.md](../../proposals/agent-memory-layers.md)；
 > Proposal [#949](https://github.com/ShiningRay/sebas/issues/949) 已 accepted-design 并排入 M11。
 > 期子卡 [#955](https://github.com/ShiningRay/sebas/issues/955)。
+> 实现进度（2026-12-24）：WP1–WP6 已合入（#956–#961 / PR #1191 / #1193 / #1197 / #1199 / #1203 / #1206）；
+> WP7 自动化验收证据汇编（#962，PR #1212，见 [m11-gate.md](../../review/m11-gate.md) M11.3 段）；未验证项
+> （真实模型巩固质量、多会话巩固输入规模、macOS/三平台 watch 粒度等）见该段；七包合计 11–18 pd 不变。
 
 ## 1. 范围与裁决
 

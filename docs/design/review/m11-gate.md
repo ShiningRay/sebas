@@ -4,7 +4,7 @@
 > 承载 M11 主线七包（#927–#933）证据勾稽与 §6 E1–E17 对照。**执行与验收分离**：本记录是自动化
 > 证据汇编草稿，不是独立验收结论；终验由独立 Verifier 进程复核，v0.9.0 发版裁决归 Maintainer。
 > 行版口径：写于 2026-12-24，`feat/933` 分支（base 7b165af）。
-> 范围：M11 主线七包段（#927–#933）与 M11.2 段（#936–#941）；M11.3–M11.8 仍在进行，其验收段完成后并入
+> 范围：M11 主线七包段（#927–#933）、M11.2 段（#936–#941）与 M11.3 段（#956–#962）；M11.4–M11.8 仍在进行，其验收段完成后并入
 > 本文件，本文件不宣称这些未并入子期或 v0.9.0 已通过。
 
 ## 门禁执行记录（2026-12-24，本机 Windows lane）
@@ -243,3 +243,145 @@ Implementer 侧自动化证据齐备：WP1–WP6 已合入，WP7 本 PR 汇总 E
 Implementer 侧自动化证据齐备：M11.2 六包实现与文档已合入，WP6 隔离实例 106 项检查全过（E1–E15 +
 对照组），四条 No-Go 红线未复现，标准四条与 main CI 绿。未验证项已如实列出；**本记录不替代独立
 Verifier 终验，也不构成 Maintainer 的 Go 裁决**；M11.3–M11.8 与 v0.9.0 发版仍待其清零。
+
+---
+
+# M11.3 Agent 记忆分层验收段（WP7 #962 自动化证据汇编，2026-12-24）
+
+> 期：M11 · v0.9.0；子期：M11.3；契约：[agent-memory-layers.md](../proposals/agent-memory-layers.md) §6、§7、§10、§11。
+> **执行与验收分离**：本段是 Implementer 侧独立验收证据汇编（隔离实例 + 新增验收 spec + 既有 spec + CI），
+> 不是独立 Verifier 终验结论；终验由独立 Verifier 进程复核，v0.9.0 发版裁决归 Maintainer。
+> 行版口径：写于 2026-12-24，`feat/962` 分支（base `865454d2`，已含 #982）。
+> 范围：本段覆盖 M11.3 七包（#956–#962）、契约 §6 E1–E18、对照组与四条 No-Go 红线；M11.4–M11.8 仍未并入。
+
+## M11.3 包一览（七包）
+
+| 工作包 | issue | PR | squash |
+|---|---|---|---|
+| WP1 五层记忆文件原语与配置 | #956 | #1191 | f89b394 |
+| WP2 启动注入与 fork 快照共用 | #957 | #1193 | ac25c32 |
+| WP3 HISTORY 追加与每日笔记 FTS5 | #958 | #1197 | 33b1127 |
+| WP4 巩固 fiber 与失败语义 | #959 | #1199 | 4e84f47 |
+| WP5 管理面 `memory.*` 四命令 | #960 | #1203 | 29cd7f5 |
+| WP6 契约与文档回写 | #961 | #1206 | 24998dd |
+| WP7 独立验收与门禁增补 | #962 | 本 PR（#1212） | 本 PR squash |
+
+## 隔离实例验收环境与结果（2026-12-24，本机 Windows lane）
+
+- 验收夹具：新增 `spec/acceptance/m11_3_memory_e2e_acceptance_spec.cr`（8 例：E1/E2–E7/E8/E9–E10/E18）、
+  `spec/acceptance/m11_3_consolidation_admin_acceptance_spec.cr`（8 例：E11–E17，含 `write_failed`）、
+  公共夹具 `spec/support/m11_3_acceptance_support.cr`。每个用例使用独立 `Dir.tempdir` 子目录、临时 SQLite、
+  `FakeSmtpServer` 与本地回环 IPC/HTTP（端口 0）及脚本化 provider，不访问外部服务或真实 LLM。
+- 验收 spec 命令：`crystal spec spec/acceptance/m11_3_memory_e2e_acceptance_spec.cr spec/acceptance/m11_3_consolidation_admin_acceptance_spec.cr`
+  → **16 examples, 0 failures, 0 errors, 0 pending**（1.08s）。
+- 定向「M11.3 既有 + 验收」命令（`spec/agents/memory_{spec,injection,sensitive,history_notes,consolidator}_spec.cr`、
+  `spec/admin/memory_admin_spec.cr`、`spec/platform/config/memory_config_spec.cr`、
+  `spec/platform/cli/memory_injection_e2e_spec.cr`、`spec/orchestration/fork/memory_snapshot_spec.cr` 与两个验收 spec）
+  → **70 examples, 0 failures, 0 errors, 0 pending**（4.26s）。
+- 邻接回归命令（`spec/sessions/compaction/segment_sealer_spec.cr`（含锚点竞态 E6/SealConflict）、
+  `spec/platform/config/loader_spec.cr`、`spec/agents/agent_admin_spec.cr`、`spec/admin/commands_manifest_spec.cr`）
+  → **95 examples, 0 failures, 0 errors, 0 pending**（1.82s）。
+- 全量 `crystal spec` → **3217 examples, 2 failures, 2 errors, 10 pending**（4:04）；4 项均为本机 Windows 既有基线：
+  `spec/platform/cli/tui_cli_spec.cr`（残留 discovery 指向已停端口）、`spec/plugins/runner_wp5_spec.cr`（watchdog 进程树基线）、
+  `spec/plugins/plugin_lifecycle_spec.cr` 两例（Windows 无 symlink 创建特权）；与 base `865454d2` 基线一致，非本卡引入。
+
+## 契约 §6 E1–E18 验收口径对照
+
+| # | 条目 | 状态 | 证据（隔离实例 / spec / 命令输出摘要） |
+|---|---|---|---|
+| E1 | 层闭集与路径单点；缺失层读取空且不建文件 | 实测通过 | 验收 spec E1：`LAYERS == [soul memory user history note]`、未知/大小写层被拒、五层路径与日期校验（拒绝 `2026-02-29`/`2026-1-1`/`../SOUL.md`）、缺失目录读取五层均为空且目录未创建、整写覆盖无残留临时文件；`spec/agents/memory_spec.cr` |
+| E2 | 注入三层顺序 SOUL → MEMORY → USER，其后技能索引与工具协议 | 实测通过 | 验收 spec E2/E3/E6：双 Agent（main/writer）实跑 gateway，main system 索引顺序为 SOUL < MEMORY < USER < Skills index < 工具协议，含三层正文与 `- triage: 邮件分诊`、不含技能正文；注入文本不落 transcript；`spec/agents/memory_injection_spec.cr`、`spec/platform/cli/memory_injection_e2e_spec.cr` |
+| E3 | 缺失层不出现且不报错 | 实测通过 | 验收 spec E2/E3/E6：writer 仅有 `SOUL.md`，system 含 SOUL、不含 `## MEMORY`/`## USER`，turn 正常完成；`memory_injection_e2e_spec.cr` E3 |
+| E4 | 超预算保头部并标注截断；预算 0 不截断 | 实测通过 | 验收 spec E4：`inject: { soul: 3, memory: 0, user: 0 }`，`一二三四五六` → `一二三` + `[truncated: 3 estimated tokens omitted]`，memory/user 全文保留且全文仅 1 处截断标记；`memory_injection_e2e_spec.cr` E4 |
+| E5 | `inject.enabled: false` 与本期前 system 逐字节一致 | 实测通过（No-Go 红线） | 验收 spec E5：关闭注入（含 SOUL/MEMORY/USER 文件）与无记忆文件基线分别实跑双 gateway，provider 收到的 system 字符串 `==` 逐字节一致，均无记忆段且保留技能/工具协议；`memory_injection_e2e_spec.cr` E5 |
+| E6 | 手改 MEMORY.md 下一 turn 生效、无需重启 | 实测通过 | 验收 spec E2/E3/E6：同一运行中 gateway 两轮 main turn 之间改写 `MEMORY.md`，第二轮 provider system 含新内容、不含旧内容；`memory_injection_e2e_spec.cr` E6 |
+| E7 | fork 快照含三层注入（冻结） | 实测通过（快照冻结既有 spec） | 验收 spec E7：`handle_fork_command` 成员请求 system 依次含 SOUL/MEMORY/USER 注入段；`memory_snapshot_spec.cr` 验证 include `system_prompt` 的冻结快照与关闭注入对照；`memory_injection_e2e_spec.cr` E7 |
+| E8 | 每 turn 追加 HISTORY 一行；超上限丢最旧；追加失败不影响回复 | 实测通过 | 验收 spec E8：直接追加 4 行（上限 2、entry_chars 6）仅留最新两行且字段为 RFC3339/`channel=email`/`peer`/截断 user/agent；gateway turn 后 `HISTORY.md` 单行含 user/agent 且无 tool 行；把 `HISTORY.md` 预置为目录使异步追加失败，turn 仍 `done` 且终答落 transcript；`spec/agents/memory_history_notes_spec.cr` |
+| E9 | 笔记落盘即入 FTS5、删除即移除、启动回填可重入 | 实测通过 | 验收 spec E9/E10：初始两篇笔记 `Notes.backfill` 返回 2、memo 写入、再次 backfill 返回 0，非法文件名与子目录忽略；watcher `poll_once` 更新/删除同步 FTS；gateway 实跑启动回填与 watch 见 `memory_injection_e2e_spec.cr` E9、`memory_history_notes_spec.cr` |
+| E10 | 模型侧 `memory.search` 不命中其他 Agent 笔记；reception 无该工具 | 实测通过（No-Go 红线） | 验收 spec E9/E10：main/writer 各自 `ToolContext` 检索 `secret` 只命中本 Agent 笔记；`main_agent` 与 `mainXagent` 下划线边界不越权；`kind=session` 返回 `invalid_args`；reception `READ_ONLY_TOOLS` 不含 `memory.search`；`memory_history_notes_spec.cr` E10 |
+| E11 | 未巩固消息达 `window` 后一轮扫描触发巩固、整写并推进游标；首次不回填 | 实测通过 | 验收 spec E11：window=2 首次 `scan_once` 仅初始化游标 0、零 provider 调用；追加 user+agent 两行后 scan 1 次成功，prompt 含 u1/a1/旧文件，MEMORY/USER 整写，游标推进到最大 id，账本 `memory.consolidated` 载荷无正文；`spec/agents/memory_consolidator_spec.cr` E11 |
+| E12 | 未达 `window` 但闲置达 `idle_after` 时触发 | 实测通过 | 验收 spec E12：window=50、idle_after=30m，单条未巩固消息不触发；可拨时钟 +31m 后 `scan_once` 触发写回并推进游标；`memory_consolidator_spec.cr` E12 |
+| E13 | 巩固调用该 Agent 绑定 provider | 实测通过 | 验收 spec E13：双 Agent（main/writer）各自 provider 各收到 1 次调用，main prompt 含 `main-only transcript` 不含 writer 消息，writer 反之；文件分别落各自目录；`memory_consolidator_spec.cr` E13 |
+| E14 | 模型失败/空输出/超限/非法输出/写回失败保留旧文件与游标、记失败账本且不含正文、不自动重试 | 实测通过（No-Go 红线） | 验收 spec E14：四种 provider 输出异常均旧 MEMORY/USER 字节不变、游标 0、账本 `memory.consolidation_failed` 原因匹配且不含正文/错误；同批再次 scan 不重复调用 provider；新消息到达后成功可达；写回失败用例在 provider 返回前令 USER.md 只读（Windows）/agent 目录只读（Unix）→ `write_failed`、旧文件原样、游标 0；`memory_consolidator_spec.cr` E14 |
+| E15 | 巩固期间文件被改则放弃写回并记账本 | 实测通过（No-Go 红线） | 验收 spec E15：provider 回调手改 `MEMORY.md` 后返回输出，scan 返回 0；人手改内容保留、USER 保持旧值、账本 `fingerprint_changed`、游标不推进；验收 spec E17 的 `expected_sha256` 409 同样保护管理面手改；`memory_consolidator_spec.cr` E15 |
+| E16 | USER 过滤凭证/联系方式，回执只报类别条数不回显 | 实测通过 | 验收 spec E16：模型输出含 `api_key=secret-value` 与手机号 → `USER.md` 保留 safe 行、不含敏感内容；账本 `user_filtered=2`、类别含 credential/contact，载荷不含 secret/号码；`memory_consolidator_spec.cr` E16、`spec/agents/memory_sensitive_spec.cr` |
+| E17 | 管理面四命令 IPC 与 HTTP 同形；SOUL/HISTORY 拒写；USER 过滤；账本不含正文 | 实测通过 | 验收 spec E17：本地回环起真实 IPC(`port 0, tok-m113`) 与 HTTP(`/api/v1/memory.*`) 同进程共用服务，`list/read/write/status` 载荷逐字段相等（notes 日期倒序、缺失层 exists=false/mtime=null、sha256 正确）；写 soul/history 双端 403 且文件不变；写 user 过滤 2 条且回执/文件/账本无敏感值；写 note `indexed=true` 且 FTS key=`main:2026-12-24`；`expected_sha256` 冲突双端 409 且手改保留；`memory.written` 4 条均不含正文；无 token 四命令 HTTP 401；`spec/admin/memory_admin_spec.cr` |
+| E18 | 未配置 `memory.*` 存量装载/热更新与 `memory.window` 截尾不变 | 实测通过 | 验收 spec E18：无 `memory.*` 配置 `gateway.memory=nil`/`agent.memory=nil`，默认解析注入预算 4000/2000/1000、consolidate 50/30m、history 2000；仅 `memory.window: 2` 配置装载且 inject/consolidate 为 nil；gateway 3 轮 provider 消息数为 `[2,3,3]`，第三轮仅含最近尾部 `r2` 与当前输入、不含首轮/次轮及 `r1`；`spec/platform/config/memory_config_spec.cr` 覆盖继承/非法值拒载/热更新/AMF 映射；`spec/platform/config/loader_spec.cr`、`spec/agents/agent_admin_spec.cr` |
+
+## No-Go 红线复核
+
+| 红线 | 证据 | 结论 |
+|---|---|---|
+| 巩固覆盖人手改 | 验收 spec E15（模型中改 MEMORY → `fingerprint_changed`、游标 0、手改保留）与 E17（管理面 `expected_sha256` 409）；现有 `memory_consolidator_spec.cr` E15、`memory_admin_spec.cr` 409 用例；定向 70 例全过 | 未复现 |
+| 模型侧命中其他 Agent 的笔记 | 验收 spec E9/E10（main/writer 双向隔离、下划线 key 不越权、reception 无工具、kind=session 拒收）；`memory_history_notes_spec.cr` E10 | 未复现 |
+| 关闭注入后 system 消息仍有变化 | 验收 spec E5（关闭注入与无记忆基线 system 字符串逐字节 `==`）；`memory_injection_e2e_spec.cr` E5；定向 70 例全过 | 未复现 |
+| 巩固失败后旧 MEMORY.md 被改写 | 验收 spec E14（provider_failed/empty_output/output_too_large/invalid_output/write_failed 五路均旧 MEMORY/USER 字节不变、游标 0、失败账本不含正文）；`memory_consolidator_spec.cr` E14；定向 70 例全过 | 未复现 |
+
+## 对照组回归
+
+- 关闭注入：验收 spec E5 system 逐字节一致；E18 存量配置装载默认值与 `memory.window` 截尾行为不变。
+- 未配置 `memory.*` 存量配置与热更新：`spec/platform/config/memory_config_spec.cr`（继承链、非法值拒绝保旧、reload 生效、
+  AMF memory 映射）与 `spec/platform/config/loader_spec.cr`、`spec/agents/agent_admin_spec.cr` 通过（定向 70 + 邻接 95）。
+- 邻接路径：`spec/sessions/compaction/segment_sealer_spec.cr` 锚点竞态 E6（压缩在途另一路先封口 →
+  `SealConflict`，不落第二条摘要、无 `compact.after`）通过；`spec/admin/commands_manifest_spec.cr` 命令表（含
+  memory.* 与 sessions.search 并入后的 73 条口径）通过。
+- 验收新增夹具 `spec/acceptance/` 与 `spec/support/m11_3_acceptance_support.cr` 不改产品源码，三份文件共 1130 行。
+
+## 标准四条与 CI
+
+- `crystal tool format --check`：exit 0。
+- `crystal spec`（本机 Windows lane）：**3217 examples, 2 failures, 2 errors, 10 pending**（4:04）；4 项均为
+  `spec/platform/cli/tui_cli_spec.cr`（残留 discovery 端口 65534）、`spec/plugins/runner_wp5_spec.cr`（watchdog 基线）、
+  `spec/plugins/plugin_lifecycle_spec.cr` 两例（symlink 权限）本机既有失败，与 base `865454d2` 一致。
+- ameba（`./bin/ameba.exe`）：**902 inspected, 0 failures**（3.21s）。
+- release build（`crystal build --release -o bin/sebas.exe src/main.cr`）：exit 0，158.6s，产物 11,010,560 字节；
+  `bin/sebas.exe version` → `sebas 0.8.0 (865454d2db4a)`；编译告警 3 条（既有 `process_tree_ffi_windows`
+  宏展开与 `Time.monotonic` 弃用告警，非本卡引入）。
+- 标准四条在本机以等价直接命令执行（Windows lane 无 GNU make 依赖）：format-check / spec / ameba / release 如上。
+- `ruby tools/check_docs.rb`：`检查 218 个 Markdown 文件：FAIL 0，WARN 64`（WARN 均为既有存档行号锚/体量/长行告警）。
+- `ruby tools/sebas-process verify docs`（本卡改动四份文档 `m11-gate.md`、`gates.md`、`m11-agent-memory-layers.md`、
+  `14-roadmap.md`）：`conclusion=通过`、0 blocker / 0 must_fix；`CHANGELOG.md` 为流程固定件不纳入 400 行文档上限检查。
+- `ruby tools/anchors_extract.rb` + `ruby tools/sebas-process verify anchors`（全部 docs）：159 条锚点，跳过 67 条外部引用，
+  `conclusion=通过`、0 blocker / 0 must_fix。
+- 三平台 CI 口径：macOS 自托管腿自 2026-12-22 起暂停，`ci.yml` 矩阵仅 ubuntu/windows；PR #1212 必检为
+  `spec / ubuntu-latest`、`spec / windows-latest`、`ameba`、`verify`（含 docs/anchors、e2e static、verifier/final-verdict）；
+  `release build` 在 PR CI skipped 属既有口径，本地 release 另行实测；macOS 未实测在下方披露。
+
+## 未验证（诚实记录）
+
+1. **真实模型巩固质量与敏感过滤命中率**：验收与既有 spec 全部使用脚本化 provider/确定性输出，未调用真实 LLM；
+   真实模型对中文/英文提示词的摘要质量、JSON/分节解析成功率与 USER 过滤命中率未实测。
+2. **多会话 Agent 的巩固输入规模**：验收覆盖 1–2 个会话、小批量消息与 `input_char_limit` 小阈值截尾；未做
+   48k 字符上限、数百会话/长转录压测与耗时/内存测量。
+3. **macOS 与 Linux 本机运行时 watch 粒度**：Windows 本机实测固定路径 gateway 的 note watch（既有
+   `memory_injection_e2e_spec.cr` 通过）+ 验收 spec 的确定性 `poll_once`；Linux 由 ubuntu CI 运行 spec 覆盖，
+   但本机未直接跑 Linux/macOS；macOS 腿暂停，三平台事件粒度（Created/Modified/Renamed/Deleted）未单独实测。
+4. **并发与强杀/掉电窗口**：未做并发手改与巩固写回的 OS 级竞争、进程强杀/断电下临时文件+rename 原子性实测；
+   进程内单线程 fiber 的事件循环与文件指纹保护已验。
+5. **Unix 写回失败分支**：验收 E14 `write_failed` 的 Windows read-only USER.md 分支本机实测通过；Unix
+   目录只读分支本机未跑，由 ubuntu CI 执行（若 CI 失败将视为阻断修复）。
+6. **真实磁盘满/IO 错误与 `HISTORY.md` 写失败后的轮转恢复**：验收仅用目录占位注入追加失败；未模拟磁盘满/权限
+   恢复后的 HISTORY 继续追加行为。
+7. **锚点竞态**：作为邻接回归执行 `segment_sealer_spec.cr` E6 通过（M11.6 共用封口过程），M11.3 本身不新增
+   段封口逻辑；未将其宣称为 M11.3 新实现。
+8. **Web/TUI 与插件扩展面**：`memory.backend`/ContextBuilder/向量库、Web 面板与 TUI 记忆视图不在本期范围，未验。
+
+## 发版口径与检查清单（M11.3）
+
+- [x] M11.3 实现与文档 WP1–WP6（#956–#961）已合入（PR #1191 / #1193 / #1197 / #1199 / #1203 / #1206）；
+  WP7 #962 本 PR #1212 提交验收证据。
+- [x] 契约 §6 E1–E18 逐项有证据或明确标注未验证；四条 No-Go 红线未复现。
+- [x] 标准四条本机等价命令通过；`ruby tools/check_docs.rb` FAIL=0；改动文档 `verify docs` 与 anchors 通过。
+- [ ] PR #1212 CI 必检（ubuntu/windows spec、ameba、verify、docs、e2e static）全绿（按 GitHub checks 最终核验）。
+- [ ] 独立 Verifier 终验 / Maintainer Go-No-Go。
+- [ ] M11.3–M11.8 各自验收段全部并入 `m11-gate.md`；v0.9.0 仍以 M11 清零为准。
+- [ ] 未验证项在 release notes 披露（真实模型巩固质量、大数据量巩固、macOS/三平台 watch 粒度、并发强杀窗口等）；
+  不得宣称未实测项已验。
+- [ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
+
+## 判定
+
+Implementer 侧自动化证据齐备：M11.3 七包实现与文档已合入，WP7 隔离实例验收 16 例全过（E1–E18 逐项映射 +
+对照组 + 四条 No-Go 红线未复现），定向 70 例与邻接 95 例全过，标准四条（format/spec/ameba/release 本机等价）
+通过；全量 spec 仅 4 项既有 Windows 基线失败/错误。未验证项已如实列出；**本记录不替代独立 Verifier 终验，
+也不构成 Maintainer 的 Go 裁决**；PR CI 与 M11 其余子期清零仍待收口。
