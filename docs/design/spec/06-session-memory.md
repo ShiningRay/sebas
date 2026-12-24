@@ -94,7 +94,9 @@
   `kind=session`（显式传 `session` 亦为空，见下方检索原语），模型侧
   `kind=note` 条目按调用方 `agent_id`（`session_key` 第二段）的 key 前缀 `<agent_id>:` 归属过滤，缺失
   `agent_id` 时 note 行全部不命中（fail-closed），非 note 行不受影响；FTS5 语法错误按空结果返回并记 warn。
-  `memory.save` 的全局条目不在本期归属收口范围；reception 默认档仍不含 `memory.search`。
+  `memory.search` 传 `kind=session` 与 `memory.save` 传保留 `kind=session` 均回 `invalid_args`（前者不查库、
+  后者不写 memo/index，见下条）；`memory.save` 的全局条目不在本期归属收口范围；reception 默认档仍不含
+  `memory.search`。
 - **巩固 fiber**（M11.3-WP4 #959，契约 §4.5/§4.6）：`MemoryConsolidator` 独立 supervisor 子树（gateway
   run 启动、shutdown 停止、reload 复用实例，默认 30s 扫描），按 Agent 用其绑定的 Provider 实例
   （`Pool#for_agent`）把新增 user / agent 转写消化进 `MEMORY.md` 与 `USER.md`。每 Agent 的 memo 记游标与
@@ -136,7 +138,19 @@
     回滚、游标不动、只 WARN，同一游标连续失败 3 次后退避指数增长至 60 s、成功后恢复；格式版本不等时清空
     `kind='session'` 行、游标归零后从 0 重建；`drain` 提供同步追平。`Lifecycle::Store#gc_archived` 在删除该会话
     `transcripts` 的同一事务内删除其 `kind='session'` 索引行（`substr` 前缀，事务回滚时索引行保留）。
-    `append_transcript` / `write_join_report` 不改；模型侧 `session.search` 与管理面 `sessions.search` 见 WP3 / WP4。
+    `append_transcript` / `write_join_report` 不改；模型侧 `session.search` 见下条；管理面 `sessions.search` 见 WP4。
+  - **模型侧 `session.search`（M11.5-WP3 #973，契约 §4.4）**：只读工具（`SideEffect::ReadOnly` /
+    `ReplaySemantics::Safe` / `Risk::Low`），经 `default_registry` 进入默认工具面（受 `tools.allow` 裁剪）；
+    范围固定为 `ToolContext#session_key`，模型传 `session_key` 且与上下文不符回 `scope_denied`（与
+    `session.read` 同口径）。入参 `query` 必填且不超过 200 字符，`limit` 可选（默认 10、1..20；缺参/非字符串/
+    超长/越界均 `invalid_args`）；空串或纯标点规范化后直接回 `(no results)`、不查库。输出每行
+    `#<cursor> <created_at> [role] <来源标记>: <摘录>`：`cursor` 即 `transcripts.id`，来源标记与
+    `session.read` 同源（`MessageSource#tag`），摘录以首个命中短语在原文中的首次出现位置为中心取 ≤300
+    字符窗口、截断处标 `…`、定位不到取正文头部；按 rank 升序、同分 id 倒序；无命中回 `(no results)`。
+    保留 kind `session` 收敛：`memory.search` 传 `kind=session` 回 `invalid_args`（不查库），`memory.save`
+    传 `kind=session` 回 `invalid_args`（不写 memo/index）；`memory.search` 对 `kind=memory` 的行为不变。
+    不变项：reception `READ_ONLY_TOOLS` 仍只有 `session.read`，fork `DEFAULT_READ_ONLY` 不变，workflow
+    `KNOWN_TOOLS` 不含 `session.search`。
 
 ### 6.3 会话输入调度（Proposal，待实施）
 
