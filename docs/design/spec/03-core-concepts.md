@@ -138,6 +138,10 @@ gateway:
   collaboration: { max_hops: 4 }     # agent 间传递上限（防环），见 §8.1
 ```
 
+**`agents.d/`（M11.2-WP2 #937）**：与 `config.yaml` 同目录的 `agents.d/` 可放 `*.yml` / `*.yaml` AMF v1（一文件一 Agent，文件名即 id，`id` 出现须等于文件名）；按文件名排序合并，子目录与非 YAML 忽略。目录不存在视为空。
+
+主配置 `agents.<id>` **整节点覆盖**同名条目（不做字段合并）并记 info 日志；同 id 重复或内容非法在装载期拒绝。契约见 [agent-manifest-format.md](../proposals/agent-manifest-format.md) §4.3。
+
 要点：
 
 - **应用根目录（#274，M5.0-WP3 已实现）**：完整契约见 [proposals/sebas-home.md](../proposals/sebas-home.md)。
