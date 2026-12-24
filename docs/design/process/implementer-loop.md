@@ -246,6 +246,12 @@ issue status 表示进度（Todo / In progress / In review / Done）。
 | `handoff_release` | 工作包已清，进入门禁/发版收口 | 否 |
 | `idle` | 所有主线 milestone 均已收口 | 否 |
 
+`next` 只返回单一动作；Coordinator 派发模式使用 `plan`：除 `invalid_plan` 全局停止外，
+在途动作（`resume_issue` / `resume_pr` / `merge_ready` / `release_ready` / `needs_human`）
+仍作为 `next_action` 返回并保留在 `leases`，剩余容量内可认领的新卡继续列在 `candidates`
+（容量已满的 `wait` 无剩余槽位，候选为空）。Implementer worker 不再跑 `next` 自行选卡，
+只接受 coordinator 明确分配的一张卡（issue + lease_id + branch + worktree + scope）。
+
 示例：
 
 ```json

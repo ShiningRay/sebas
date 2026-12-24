@@ -52,9 +52,31 @@ class CliRolesTest < Minitest::Test
   def test_oneline_names_the_first_command
     status, out, = run_cli(%w[roles implementer --one-line])
     assert_equal 0, status
-    assert_includes out, "ruby tools/sebas-process next"
-    assert_includes out, "verify merge"
+    assert_includes out, "Implementer worker"
+    assert_includes out, "禁止运行 `next` / `claim` / `unclaim` / `queue` / `merge`"
+    assert_includes out, "Fixes #<N>"
     assert_includes out, "禁 force-push"
+    refute_includes out, "ruby tools/sebas-process next"
+  end
+
+  def test_coordinator_mode_is_available_without_becoming_a_seventh_role
+    refute_includes SebasAgents::RolePrompts::ROLES, "coordinator"
+    assert_includes SebasAgents::RolePrompts::MODES, "coordinator"
+    status, out, = run_cli(%w[roles coordinator --one-line])
+    assert_equal 0, status
+    assert_equal 1, out.lines.length
+    assert_includes out, "ruby tools/sebas-process plan"
+    assert_includes out, "Coordinator"
+    status, out, = run_cli(%w[roles coordinator --prompt-only])
+    assert_equal 0, status
+    assert_includes out, "角色：sebas coordinator"
+    assert_includes out, "权限边界"
+    assert_includes out, "第一步"
+    assert_includes out, "停止条件"
+    assert_includes out, "退出码"
+    status, out, = run_cli(%w[roles coordinator --json])
+    assert_equal 0, status
+    assert_equal true, JSON.parse(out)["mode"]
   end
 
   def test_role_prompt_is_plain_text_ready_to_paste

@@ -189,6 +189,19 @@ module SebasAgents
           .uniq { |data| data["issue"].to_i }
       end
 
+      # 本 coordinator 是否还有空余容量可认领新卡。口径与 routing 的容量判定
+      # 同源：只数本地持有的活动在途记录；已合并待释放（settled）的记录不占
+      # 配额（#344）。plan 在已有在途动作时据此决定是否继续给出新卡候选。
+      def capacity_available?(snapshot, record, records)
+        owned = normalize_records(record, records)
+        owned -= owned.select { |data| settled_record?(data, snapshot) }
+        in_progress = snapshot.in_progress_issues
+        used = in_progress.count do |issue|
+          owned.any? { |data| data["issue"].to_i == issue.number }
+        end
+        used < snapshot.capacity
+      end
+
       # 单张在途租约的动作（§4.1）。归属校验排在一切动作之前：PR 不是本租约的
       # PR、目标分支不是 main、一个 PR 关联多卡，一律 invalid_plan，不看检查是否全绿。
       def lease_action(issue, snapshot, observed, owned:, record: nil, now: Time.now.utc)

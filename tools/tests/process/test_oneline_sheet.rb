@@ -17,16 +17,19 @@ class OnelineSheetTest < Minitest::Test
   end
 
   def test_every_role_has_exactly_one_line
-    assert_equal SebasAgents::RolePrompts::ROLES.length, fenced_lines.length
+    assert_equal SebasAgents::RolePrompts::ROLES.length + SebasAgents::RolePrompts::MODES.length,
+      fenced_lines.length
   end
 
   def test_sheet_matches_tool_output
-    expected = SebasAgents::RolePrompts::ROLES.map { |role| SebasAgents::RolePrompts.oneline(role) }
+    entries = SebasAgents::RolePrompts::MODES + SebasAgents::RolePrompts::ROLES
+    expected = entries.map { |role| SebasAgents::RolePrompts.oneline(role) }
     assert_equal expected, fenced_lines
   end
 
   def test_each_line_names_its_role
-    SebasAgents::RolePrompts::ROLES.each_with_index do |role, index|
+    entries = SebasAgents::RolePrompts::MODES + SebasAgents::RolePrompts::ROLES
+    entries.each_with_index do |role, index|
       label = role.split("-").map(&:capitalize).join(" ")
       assert_includes fenced_lines[index], label, "第 #{index + 1} 行应属于 #{label}"
     end
@@ -50,5 +53,19 @@ class OnelineSheetTest < Minitest::Test
 
   def test_sheet_documents_the_generator
     assert_includes sheet, "roles --one-line"
+  end
+
+  def test_implementer_worker_line_forbids_selection_commands
+    line = SebasAgents::RolePrompts.oneline("implementer")
+    assert_includes line, "Implementer worker"
+    assert_includes line, "禁止运行 `next` / `claim` / `unclaim` / `queue` / `merge`"
+    refute_includes line, "ruby tools/sebas-process next"
+  end
+
+  def test_coordinator_mode_line_starts_from_plan
+    line = SebasAgents::RolePrompts.oneline("coordinator")
+    assert_includes line, "Coordinator"
+    assert_includes line, "ruby tools/sebas-process plan"
+    assert_includes line, "不亲自完成整张卡"
   end
 end
