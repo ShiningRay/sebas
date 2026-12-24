@@ -218,6 +218,7 @@ module Sebas
             @idle_sealer = ::Sebas::Sessions::Compaction::IdleSealer.new(
               @store, @lifecycle_store, runner, compactor)
           end
+          wire_memory_consolidator
         end
 
         # 生产压缩器：provider_for 按 agent 取 Gateway 池中实例（与用户 turn

@@ -1370,6 +1370,11 @@ module Sebas
           rows
         end
 
+        # 当前最大转写 id（M11.3-WP4 #959：巩固游标首次启用取此值，不回填历史）。
+        def max_transcript_id : Int64?
+          @db.query_one?("SELECT MAX(id) FROM transcripts", as: Int64?)
+        end
+
         # 位置式读取转写行（crystal-db 不支持任意 record 的 as: 映射）
         private def read_transcript(result_set : ::DB::ResultSet) : TranscriptRow
           id = result_set.read(Int64)

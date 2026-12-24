@@ -12,3 +12,10 @@ require "./injection"
 require "./history"
 require "./notes"
 require "./notes_watcher"
+require "./consolidator"
+
+module Sebas
+  module Agents
+    alias MemoryConsolidator = Memory::MemoryConsolidator
+  end
+end

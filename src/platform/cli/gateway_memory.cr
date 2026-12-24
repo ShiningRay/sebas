@@ -3,6 +3,7 @@
 require "../../agents/memory/history"
 require "../../agents/memory/notes"
 require "../../agents/memory/notes_watcher"
+require "../../agents/memory/consolidator"
 
 module Sebas
   module Platform
@@ -14,6 +15,23 @@ module Sebas
         Log = Sebas::Log.for("gateway.memory")
 
         @memory_notes_watcher : ::Sebas::Agents::Memory::NotesWatcher? = nil
+        @memory_consolidator : ::Sebas::Agents::Memory::MemoryConsolidator? = nil
+        getter memory_consolidator : ::Sebas::Agents::Memory::MemoryConsolidator?
+
+        # reload 再装配复用同一实例（同 IdleSealer）；只更新 provider 解析闭包。
+        def wire_memory_consolidator : Nil
+          provider_for = ->(agent_id : String) {
+            agent = @config.agents[agent_id]?
+            raise "memory consolidation: unknown agent '#{agent_id}'" if agent.nil?
+            @providers.for_agent(agent_id) { @provider_factory.call(agent, nil) }
+          }
+          if consolidator = @memory_consolidator
+            consolidator.provider_for = provider_for
+          else
+            @memory_consolidator = ::Sebas::Agents::Memory::MemoryConsolidator.new(
+              @store, @lifecycle_store, @data_dir / "agents", provider_for)
+          end
+        end
 
         def start_memory_notes : Nil
           begin
