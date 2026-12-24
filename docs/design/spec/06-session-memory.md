@@ -35,6 +35,7 @@
 - **分身跳过**（§4.3）：`kind='fork_child'` 不建段、不参与 dormant ⇄ active 的话题段迁移。
 - **turn 前缀组装**（WP3 #541，契约 §5）：`Gateway#agent_turn` 的 history 由「尾部 N 条原文」改为 `TopicPrefix.build` 组装——有 sealed 段时 = 最近 N 段摘要列表（一条 system 消息，段标识 + 主题 + 摘要 + 未决项标注）+ 当前 open 段原文（截尾 `memory.window`）；无 sealed 段或分身会话退回现状（全部原文截尾），行为不变。N 取 `prefix_segments`（§7.2，逐字段继承 gateway → agents，默认 3；WP2 #540 已接线）；摘要拼接由宿主完成不经插件；§5.1 示例中的 `session.topic_read` 提示句待 WP4 #542 工具落地后再注入，此前不给模型宣传不存在的工具。摘要文本来自段行（WP1 已写入），本包只读取与组装、不生成摘要。
 - **取回工具**（WP4 #542，契约 §6）：`session.topics` 列出本会话 sealed 段（seq / 标题 / 时间范围 / 摘要 / 未决标注，seq 倒序，limit 默认 20）——含超出前缀 N 的更老段；`session.topic_read` 按 seq 取段原文（sealed 段取 `[first, last]` 范围、open 段取段首之后全部，id 升序；`max_entries` 截断分页 + `after_id` 游标）。两者只读、越权口径同 `session.read`（session_key 与上下文不符即拒绝），无段会话返回空而非报错。工具经 `Registry#describe` 进入 system 前缀的工具清单，WP3 未预注入的 §5.1 `topic_read` 提示由工具清单承担。
+- **会话检索工具**（M11.5-WP3 #973，契约 [transcript-full-text-search.md](../proposals/transcript-full-text-search.md) §4.4）：只读工具 `session.search` 范围固定为当前会话（模型传 `session_key` 与上下文不符即 `scope_denied`，与 `session.read` 同口径），按 `rank` 升序、同分 id 倒序返回每行 `#<cursor> <created_at> [role] <来源标记>: <摘录>`；查询规范化与 `transcripts` 真值校验复用 `SearchText` / `Store#search_transcripts`，reception 默认档与 fork 只读档不含该工具。
 - **闲置封口作业**（WP2 #540，契约 §2.2/§7.1）：配置链 `gateway.compaction.idle` → `agents.<id>.compaction.idle`（内置默认 `enabled=true` / `idle_after=30m` / `min_tokens=2000`；`idle_after` 支持 30m/2h/90s，loader 校验非法值）。`src/sessions/compaction/idle_sealer.cr` 是独立 supervisor 子树（30s 周期、不挂 scheduler）：open 段闲置 ≥ `idle_after` 且段内原文 token 估计（CJK 按 1、其余 4 字符≈1，首版启发式）≥ `min_tokens` 时，调压缩器生成摘要并按 `last_transcript_id` 锚点原子封口；`fork_child` / archived 不扫描，失败段保持 open 不阻塞 turn（§10）。**压缩器为 `LLMCompactor`**（M7.9-WP1 #424）：装配侧按 agent 取该 agent 绑定 Provider 生成结构化摘要（关键事实/决策/待办/未决问题），转写超 48000 字符时保尾部、失败上抛由 runner 跳过 `compact.after` 且段保持 open；`CompactionTailCompactor` 退为离线/确定性桩，不再是生产路径。
 - **动态封口 token 配置**（M11.6-WP1 #980，契约 [compaction-token-trigger.md](../proposals/compaction-token-trigger.md) §4.6）：`gateway.compaction.token` 与 `agents.<id>.compaction.token` 增 `enabled` / `ratio` / `context_window` / `threshold_tokens` / `models`（字段可空）；`Settings.resolve` 逐字段继承（默认 `enabled=true`、`ratio=0.8`、`context_window=32000`，gateway → `models.<agent.model>` → agent），显式 `threshold_tokens` 优先，否则 `floor(context_window × ratio)`（默认阈值 25600）。loader 校验 `ratio` ∈ (0,1)、窗口/阈值为正整数、`models` 键非空。
 - **token 估算唯一入口**（M11.6-WP1 #980）：`Sessions::Compaction::TokenEstimate`（`src/sessions/compaction/token_estimate.cr`）提供文本、文本列表与消息列表估算（CJK 每字 1，其余每 4 字符 1）；`IdleSealer.estimate_tokens`、`LLMCompactor.estimate_tokens`、`RequestMetrics.estimate_tokens` 保留签名与返回值，改为委托。触发与封口（WP2）另案。
@@ -122,7 +123,7 @@
   的 `memory_window` 参数写入同一字段）是 turn 历史尾部条数（`Gateway#agent_turn` 截尾与 `TopicPrefix`
   使用），语义不变、不在 `memory.*` 继承链内；旧文档把巩固阈值写作 `memory_window` 的用法不再使用，
   勿与 `memory.window` 混用。
-- **FTS5 检索**：会话与记忆全文索引建在主 SQLite（Hermes FTS5 session search 同路线；旁证建议 4：多账号会话量下 grep 两层不可持续，直接上 FTS5）。
+- **FTS5 检索**（契约 [transcript-full-text-search.md](../proposals/transcript-full-text-search.md) §4.1–§4.5）：会话与记忆全文索引建在主 SQLite（Hermes FTS5 session search 同路线；旁证建议 4：多账号会话量下 grep 两层不可持续，直接上 FTS5）。
   - **检索原语（M11.5-WP1 #971）**：`search` 虚表保持 `unicode61` 不改 tokenizer；CJK 文本由
     `SearchText.normalize_body`（Han / 假名 / 谚文音节字符与相邻字符间插空格）入库、`SearchText.to_match`
     （相邻 CJK 单字与其余字母数字串各自成带引号短语、短语间 AND，不透传 FTS5 语法）查询；规范化后无短语直接
@@ -131,14 +132,18 @@
     校验（行缺失 / 会话不符 / 越范围丢弃并 WARN）。`Store#search_memory` 缺省排除 `kind=session`（显式传
     `session` 同样为空），`index_memory` 按 key 删除限定同 `kind`。`index_transcripts` 批量写与 memo
     `transcript_search_cursor` 游标（格式版本 `TRANSCRIPT_SEARCH_FORMAT_VERSION`）同事务提交，只 INSERT
-    不逐行 DELETE。
+    不逐行 DELETE。会话索引行的 `body` 是规范化后的正文而非原文，结果一律按 `transcript_id` 回 `transcripts`
+    表取原文 / 角色 / 时间 / 来源。
   - **后台索引器（M11.5-WP2 #972）**：`Sessions::Search::TranscriptIndexer` 独立 supervisor 子树（run 启动、
     shutdown 停止、reload 复用运行中实例），每 1 s 比较 `MAX(transcripts.id)` 与游标，大于即分批追平：单批至多
     500 行、事务预算 50 ms（超时在当前行截断本批），批间 `Fiber.yield` 并让出至少 20 ms、不持连接；单批失败整批
     回滚、游标不动、只 WARN，同一游标连续失败 3 次后退避指数增长至 60 s、成功后恢复；格式版本不等时清空
     `kind='session'` 行、游标归零后从 0 重建；`drain` 提供同步追平。`Lifecycle::Store#gc_archived` 在删除该会话
     `transcripts` 的同一事务内删除其 `kind='session'` 索引行（`substr` 前缀，事务回滚时索引行保留）。
-    `append_transcript` / `write_join_report` 不改；模型侧 `session.search` 见下条；管理面 `sessions.search` 见 WP4。
+    `append_transcript` / `write_join_report` 不改。**可见性延迟**：行落库到可检索的延迟为一个索引周期（1 s）加
+    排队批次；迁移 / 重建期间可能更久。管理面 `sessions.search` 回 `indexed_through`（memo 游标 id），
+    `id ≤ indexed_through` 的行保证已处理，更晚的行可能尚未入索引；`TranscriptIndexer#drain` 提供同步追平入口。
+    模型侧 `session.search` 见下条；管理面 `sessions.search` 见 WP4。
   - **模型侧 `session.search`（M11.5-WP3 #973，契约 §4.4）**：只读工具（`SideEffect::ReadOnly` /
     `ReplaySemantics::Safe` / `Risk::Low`），经 `default_registry` 进入默认工具面（受 `tools.allow` 裁剪）；
     范围固定为 `ToolContext#session_key`，模型传 `session_key` 且与上下文不符回 `scope_denied`（与

@@ -111,9 +111,11 @@ Maintainer 在研判评论逐项勾选后指令「通过排M11」。本契约据
   agent_id），模型侧不得命中其他 Agent 的笔记。reception 默认档继续不含 `memory.search`。
   既有的全局 `memory.save` 条目归属不在本期；#950 的检索权限模型只裁决 transcript 检索并把该项列为非目标
   （[transcript-full-text-search.md](transcript-full-text-search.md) §3），如需收口另案提案。
-- 与 M11.5 的衔接（#950，2026-12-20 排入）：会话行 `kind=session` 的键以 `agent:` 开头、以 `:<整数>` 结尾，与 note 键空间
-  不相交；`Store#index_memory` 的按 key 删除加 `kind` 限定、签名不变；M11.5-WP1 以本子期 #958 为前置，在其 kind 过滤与
-  笔记归属过滤之上加会话行排除。
+- 与 M11.5 的衔接（#950 / M11.5-WP1 #971 已落地）：会话行 `kind='session'`、键 `<session_key>:<transcript_id>`（以
+  `agent:` 开头、以 `:<整数>` 结尾），与 note 行键 `<agent_id>:<date>` 键空间不相交；`Store#index_memory` 的按 key
+  删除加 `kind` 限定且签名不变（`DELETE FROM search WHERE key = ? AND kind = ?`），不再波及同键他类行；
+  `Store#search_memory` 缺省排除 `kind='session'`（显式 `kind=session` 亦为空），模型侧 `memory.search` 拒收保留
+  `kind=session`，会话原文只经 `session.search` / `sessions.search` 按范围检索。
 
 ### 4.5 巩固 fiber
 
@@ -309,3 +311,39 @@ turn 收尾挂点均已交付，作复用基座；#159 未排期，不建边；#
   `src/orchestration/fork/snapshot_builder.cr`、`src/tools/executor.cr`、`src/tools/registry.cr`、
   `src/plugins/capabilities.cr`、`src/agents/agent_admin.cr`、`src/admin/service/commands.cr`、
   `src/admin/http/server.cr`。
+
+## 11. 实现偏差与口径回写（M11.3-WP6 #961）
+
+按 [proposal-lifecycle.md](../process/proposal-lifecycle.md) §3.3 记录 M11.3-WP1–WP5 实现相对契约的偏差与口径回写
+（PR #1206 清单，本卡 #975 落笔）；只记已裁决 / 已实现事实，不新增契约未裁决行为：
+
+- **身份块未落地（§4.2）**：M11.8 / #1134 身份块尚未实现，`turn_system_prompt` 最前当前直接是 SOUL → MEMORY → USER；
+  身份块落地后按契约置于 SOUL 之前，注入组装函数本身不依赖身份块。
+- **笔记运行期同步（§4.4）**：非递归目录 watch 以轮询比对 sha256 实现（`NotesWatcher`，gateway 默认 500ms 一轮），
+  不依赖 `file_watcher` 事件粒度、三平台一致，只读文件不改磁盘；存量回填 memo 键 `memory:notes:backfill:v1`，
+  任一 agent 失败则不落完成标记、下次启动重试，只扫描当前配置已注册 agent。
+- **`memory.search` 归属过滤范围（§4.4）**：`owner_agent` 过滤只作用于 `kind=note`（key 前缀 `<agent_id>:`），非 note
+  行不受影响；调用方 `agent_id` 取 `session_key` 第二段，缺失时 note 行全部不命中（fail-closed）；
+  `Store#search_memory` 捕获 FTS5 语法错误返回空数组并记 warn；M11.5-WP1 #971 后缺省排除 `kind='session'`（显式传
+  `session` 亦为空）；`memory.save` 全局条目不在本期归属收口范围。
+- **巩固实现细节（§4.5）**：扫描周期 30s；输入字符上限 48000（超限截尾保最近）；输出上限 MEMORY 32000 / USER 16000
+  字符；输出解析兼容 JSON（含围栏）与 `MEMORY.md` / `USER.md` 分节回退；失败原因闭集
+  `provider_failed / empty_output / invalid_output / output_too_large / fingerprint_changed / write_failed`；
+  `blocked_after` memo 抑制同一批消息直到出现更大 id 的新消息，成功后清除；写回先 MEMORY 后 USER，任一步抛错恢复
+  两份旧文件；账本 `memory.consolidated` 另带 `messages_included`、`memory_bytes`、`user_bytes`、`user_filtered`、
+  `user_filtered_categories`（均不含正文）；gateway 在 `wire_compaction` 装配并复用 consolidator 实例，reload 只更新
+  provider 解析闭包。
+- **配置链范围（§4.7）**：`Settings.resolve` 只解析 `inject` / `consolidate` / `history` 三组字段（内置默认 →
+  `gateway.memory` → `agents.<id>.memory`）；既有 `memory.window` 不在该链内，仍由 `Gateway#agent_turn` 以
+  `agents.<id>.memory.window`（默认 50）读取，`gateway.memory.window` 不被消费（schema 共用 `MemoryConfig`）；
+  Loader `validate_memory` 校验负预算、非正 `window` / `max_lines` / `entry_chars` 与非法 `idle_after`，重载失败保留旧配置。
+- **管理面鉴权与回执（§4.8）**：按 2026-12-16 收紧裁决，`memory.list / read / status` 与 `memory.write` 一样要求
+  token（唯一匿名命令仍为 `sessions.list`），与 §4.8「读命令沿用只读口径」旧表述不同，实现以 spec 09 §9.2 与
+  `CommandRegistry` 为准；`memory.read` 额外回 `exists` / `bytes` / `sha256`（缺失层 `sha256` 为空串摘要），
+  `memory.list` 的 `note` 层给汇总与 `count`，`memory.write` 回执另带 `filtered` / `filtered_categories` / `indexed`；
+  `memory.status` 的 `consolidation` 读 memo 键与账本最近结果，`inflight` 读进程内 consolidator 实例
+  （`MemoryConsolidator.current` 类入口，gateway 每进程单实例）；`memory.written` 账本 note 另带 `date`，审计失败只告警
+  不回滚。四命令并入后基线 72 条，M11.5-WP4 #974 并入 `sessions.search` 后现为 73 条（spec 09 §9.3）。
+- **文件原语（§4.1）**：`AgentInstance#memory_write` 委托 `Store#write_file`，改为临时文件 + rename 原子写（`0o600`），
+  `memory_read` 仍缺失返回 nil；`Store#write(Layer::User, ...)` 与 `write_user` 统一过 `Sensitive` 过滤；HISTORY
+  追加全局互斥并单行归一化。

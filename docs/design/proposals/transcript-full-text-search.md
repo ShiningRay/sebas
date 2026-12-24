@@ -13,7 +13,7 @@
 > 本文职责：定义会话消息进 `search` 虚表的范围与键、中文可检索的文本规范化、增量索引与存量回填、
 > 检索权限模型（模型侧限本会话、管理面全局）、删除同步与验收口径。
 > 修订记录：2026-12-20 初稿，按研判勾选项定稿并排入 M11 子期 M11.5
-> （研判 Q1–Q4 取勾选项；§7 落卡号，§8 转裁决记录）。
+> （研判 Q1–Q4 取勾选项；§7 落卡号，§8 转裁决记录）；2026-12-24 按 #971–#974 已合入实现回写 §11（M11.5-WP5 #975）。
 
 ## 1. 背景
 
@@ -316,3 +316,57 @@ WBS 见 [m11-transcript-full-text-search.md](../plan/wbs/m11-transcript-full-tex
   `src/orchestration/fork/capability.cr`、`src/orchestration/dsl/dsl.cr`、`src/orchestration/fork/executor.cr`、
   `src/platform/config/schema.cr`、`src/platform/cli/gateway.cr`、`src/platform/cli/gateway_plugins.cr`、
   `src/admin/service/commands.cr`、`src/admin/http/server.cr`、`src/admin/ipc/session_query.cr`。
+
+## 11. 实现偏差与口径回写（M11.5-WP5 #975）
+
+按 [proposal-lifecycle.md](../process/proposal-lifecycle.md) §3.3 记录 #971–#974 已合入实现相对契约的偏差与落地细化，
+以已合入代码与 PR #1202 / #1207 / #1208 / #1209 正文为准；未新增契约未裁决行为：
+
+- **格式版本与键 / 角色（§4.1/§4.3）**：`TRANSCRIPT_SEARCH_FORMAT_VERSION = 1`，memo 键
+  `transcript_search_cursor` 存 `{v, id}`（缺失 / 损坏按 v0/id0 处理并走重置重建）；索引只收
+  `TRANSCRIPT_SEARCH_ROLES = {"user", "agent"}`、`kind='session'`、`key=<session_key>:<transcript_id>`
+  （按最右冒号解析），`body` 为 `SearchText.normalize_body` 规范化正文而非原文；`search_memory` 缺省排除
+  `kind='session'`（显式 `session` 亦为空），`index_memory` 按 key 删除限定 `kind`；`Store#delete_memory(key, kind = nil)`
+  可带 kind 删除。
+- **索引器常量与运行口径（§4.3/§4.6）**：`TranscriptIndexer`（`src/sessions/search/transcript_indexer.cr`）默认
+  `SCAN_INTERVAL=1s`、`BATCH_SIZE=500`、`TRANSACTION_BUDGET=50ms`、`INTER_BATCH_DELAY=20ms`、
+  `FAILURE_BACKOFF_THRESHOLD=3`、`INITIAL_BACKOFF=2s`、`MAX_BACKOFF=60s`（构造可注入，便于测试与 WP6）；
+  单批预算从读行前计时、至少处理首行、超时在下一行前截断；批间 `Fiber.yield` 后至少让出 20ms 且不持连接；同一游标
+  连续失败从第 3 次起按 2s 指数增长退避封顶 60s（批次成功或游标变化清零）；`drain` 忽略退避立即追平；`start/stop`
+  以 generation 守卫单 fiber，日志源 `sebas.sessions.search.transcript_indexer`。格式版本不等时同一事务清空
+  `kind='session'` 行并写当前版本 / id0 后重建（新库缺 memo 首周期同样走该路径，功能等价）。gateway 在
+  `wire_compaction` 调 `wire_transcript_indexer` 装配，`run` 启动、`shutdown` 与 `IdleSealer` 同停、reload 复用运行中
+  实例；`Lifecycle::Store#gc_archived` 在同一事务用 `delete_transcript_search_for_session`（`substr` 前缀
+  `<session_key>:`）清该会话索引行，回滚保留；`append_transcript` / `write_join_report` 未改。
+- **存储检索原语（§4.4）**：`search_transcripts(match, session_key = nil, agent_id = nil, limit = 20, offset = 0)`
+  固定 `search MATCH ? AND kind = 'session'` 加 `substr(key, 1, ?) = ?` 前缀（会话范围 `<session_key>:`；agent 范围
+  `agent:<agent_id>:`；全局无前缀）；同时给出 `session_key` 与 `agent_id` 时先校验第二段一致否则返回空；
+  `match.strip.empty?` / `limit <= 0` / `offset < 0` 直接空结果。SQL 取 `ORDER BY rank, rowid DESC LIMIT ? OFFSET ?`，
+  取回后按 `transcripts` 真值校验（键最右冒号解析、行存在、键声明会话与行一致、落在请求范围），不符丢弃并 WARN；
+  命中按 rank 升序、同分 transcript id 倒序（SQL rowid 仅用于校验前的候选排序）；FTS 查询异常捕获后 WARN 回空；
+  真值校验不重查 role（role 闭集由写入路径保证）。
+- **模型侧 `session.search`（§4.4）**：`SessionSearchTool`（`src/tools/session_search_tool.cr`）经
+  `Tools.default_registry` 进入默认工具面（受 `tools.allow` 裁剪），`ReplaySemantics::Safe` / `Risk::Low` /
+  `SideEffect::ReadOnly`；`query` 必填且 >200 字符回 `invalid_args`（空串 / 纯标点规范化后回 `(no results)`，不查库），
+  `limit` 默认 10、范围 1..20 且必须为整数；范围固定 `ToolContext#session_key`，模型传 `session_key` 与上下文不符回
+  `scope_denied`（非字符串 `session_key` 按未传回退上下文，与 `session.read` 同口径）。输出每行
+  `#<cursor> <created_at> [role] <来源标记>: <摘录>`，来源标记用 `MessageSource#tag`（无来源不附标记）；摘录正文 ≤300
+  字符时原样（换行折成空格），超长时按查询短语顺序去掉 CJK 预切分空格后在原文定位（先精确后大小写不敏感），以首命中
+  位置为中心取 298 字符窗口并按需加 `…` 前缀 / 后缀，定位不到取头部 299 字符 + `…`（总长 ≤300）。`memory.search`
+  显式 `kind=session` 回 `invalid_args`（不查库），`memory.save` 保留 `kind=session` 回 `invalid_args`（不写
+  memo / index）；reception `READ_ONLY_TOOLS`、fork `DEFAULT_READ_ONLY`、workflow `KNOWN_TOOLS` 不含 `session.search`
+  的不变项由 spec 锁定。
+- **管理面 `sessions.search`（§4.4）**：`GET /api/v1/sessions.search`（IPC 与 HTTP 同形），`SessionsSearchHandler`
+  默认需 token（匿名集合仍仅 `sessions.list`），命令表 73 条；`TranscriptSearchService` 校验 `query` 必填 / 非空白 /
+  ≤200 字符，`session_key` / `agent_id` 可选字符串（显式 null 视作未传，空白 / 类型错 400），`limit` 1..100 默认 20，
+  `offset` 0..`Int32::MAX` 默认 0，非法参数 400 `error_response` 不静默回退；HTTP 查询串只把可解析的 `after_cursor` /
+  `limit` / `offset` 转整数，其余保持字符串交服务层统一报错。出参 `query` / `scope`（`{session_key, agent_id}`，未限定
+  为 `null`）/ `indexed_through`（游标 id）/ `truncated`（以 `limit + 1` 探测当前页之后仍有命中；不表示真值校验丢弃的
+  伪造行数）/ `matches[]`：每项 `cursor` / `session_key` / `agent_id` / `session_kind` / `session_status`（取
+  `sessions` 表，无行 null）/ `role` / `created_at` / `source`（有来源时带 `MessageSource` JSON，与 `sessions.read` 的
+  `source` 同形，不另投影 `sender`）/ `excerpt`（首命中短语在原文首次出现位置为中心，token 正则允许标点间隔，总长含
+  `…` ≤300，定位不到取头部）；纯标点查询回 200 空 `matches` 且不执行 FTS（仍读游标）。只读：不落账本、不触发 hook、
+  不写 transcript。
+- **行为变更、验收与未验证项**：默认工具面新增只读工具 `session.search` 属既定行为变更（§4.7）；`sessions.search`
+  只读范围含 `session_key` / `agent_id` 交集与无 `sessions` 行状态 `null`（PR #1209）。独立验收 E1–E16、故障注入与
+  十万行性能基线归 M11.5-WP6 #976（尚未执行，§6 的 E15 未实测）；本回写只覆盖 #971–#974 已合入实现。
