@@ -2,6 +2,7 @@ require "json"
 require "./registry"
 require "./file_write"
 require "./topic_tools"
+require "./session_search_tool"
 require "./skills_tools"
 require "../channels/registry"
 require "../platform/store/store"
@@ -317,6 +318,12 @@ module Sebas
         return ToolResult.fail("query is required", "invalid_args", ErrorCategory::Permanent) unless query
         kind = args["kind"]?.try(&.as_s?)
         kind = nil if kind && kind.strip.empty?
+        # M11.5-WP3 #973：kind=session 是会话索引保留空间，memory.search 显式拒收
+        # （invalid_args，不查库）；memory.search 不暴露会话原文。
+        if kind && kind.strip == "session"
+          return ToolResult.fail("memory.search 不支持保留 kind=session（会话检索请用 session.search）",
+            "invalid_args", ErrorCategory::Permanent)
+        end
         # 模型侧归属过滤（M11.3-WP3 #958，E10）：note 行只能命中调用方 Agent；
         # 非 note 行不受影响。session_key 第二段即 agent_id；缺失时 fail-closed。
         agent_id = ctx.session_key.split(':')[1]? || ""
@@ -338,6 +345,10 @@ module Sebas
         key = args["key"]?.try(&.as_s?)
         body = args["body"]?.try(&.as_s?)
         kind = args["kind"]?.try(&.as_s?) || "memory"
+        # M11.5-WP3 #973：kind=session 为保留空间，写入会覆盖/污染会话索引行。
+        if kind.strip == "session"
+          return ToolResult.fail("memory.save 不支持保留 kind=session", "invalid_args", ErrorCategory::Permanent)
+        end
         return ToolResult.fail("key and body are required", "invalid_args", ErrorCategory::Permanent) unless key && body
         ctx.store.memo_put("memory:#{kind}:#{key}", body) # 决策级幂等：首写为准
         ctx.store.index_memory(kind, key, body)
@@ -374,6 +385,7 @@ module Sebas
       registry.register(MemorySearchTool.new)
       registry.register(MemorySaveTool.new)
       registry.register(SessionReadTool.new)
+      registry.register(SessionSearchTool.new)
       registry.register(SessionTopicsTool.new)
       registry.register(SessionTopicReadTool.new)
       registry.register(FileWriteTool.new)
