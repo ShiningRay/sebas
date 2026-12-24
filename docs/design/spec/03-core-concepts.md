@@ -157,6 +157,64 @@ gateway:
 `memory.consolidate.window`。非法值（负预算、非正 window / max_lines / entry_chars、非法时长串）装载期拒绝；
 热更新见 [§11.3](11-hot-reload.md)。
 
+**MCP Client 配置 `mcp.servers`（M12-WP1 #1016）**：在既有 `mcp.server`（Server Facade，形状不变）旁新增
+`mcp.servers` mapping，缺省 `{}` 表示没有 Client 接入；配置在 `Loader` 中一次静态校验后进入不可变快照，
+`Manager` 不回读 YAML。每个 key 是稳定 `server_id`，与远端工具名复用 `Bridge::Naming`：ASCII 字母或数字开头，
+后续仅 ASCII 字母、数字、`_`、`-`，最长 128 字节。合法双 transport 样例：
+
+```yaml
+mcp:
+  servers:
+    local_fs:
+      enabled: true
+      transport: stdio
+      command: mcp-server-filesystem
+      args: ["/work"]
+      cwd: /work
+      env: { LANG: C.UTF-8 }
+      timeout_ms: 30000
+      idle_timeout_ms: 300000
+      max_concurrent_calls: 4
+      max_response_bytes: 1048576
+      tool_policy: default-deny
+    remote:
+      enabled: true
+      transport: streamable-http
+      url: https://mcp.example.com/mcp
+      auth:
+        mode: oauth
+        client_id: sebas
+        scopes: [tools:read, tools:call]
+        token_ref: mcp/remote/token
+      timeout_ms: 30000
+      max_concurrent_calls: 4
+      max_response_bytes: 1048576
+      tool_policy: default-deny
+  server:
+    enabled: false
+```
+
+- **共同约束**：缺省 `enabled=true`、`timeout_ms=30000`、`max_concurrent_calls=4`、
+  `max_response_bytes=262144`、`tool_policy=default-deny`（首版闭集仅此值）；stdio 另有
+  `idle_timeout_ms=300000`，HTTP 不收 `idle_timeout_ms`。预算必须为正整数，零、负数、浮点/无限值拒绝；
+  未知字段、跨 transport 字段、未知 transport 与非法标识在装载期拒绝。
+- **stdio**：`command` 必填、`args` 为字符串数组，argv 不经 shell；`cwd` 若给出必须是存在的目录，相对路径以
+  配置文件所在目录解析并固定为快照中的绝对路径。`env` 只允许覆盖既有 `StdioTransport::ENV_WHITELIST`
+  白名单内的非秘密平台变量（`PATH`/`HOME`/`LANG`/`LC_*` 等），不在白名单的键（如 `OPENAI_API_KEY`）拒绝，
+  不继承整个宿主 ENV；stdio 不接受 `url`/`auth`，也不新增明文 token 或 token_ref→env 注入字段。
+- **Streamable HTTP**：`url` 必填，静态校验只接受 HTTPS，禁止 userinfo、fragment、非法端口、`localhost`、
+  回环/私网/链路本地/保留地址字面量（含完整 IPv6 范围与 IPv4-mapped/NAT64 内嵌地址）；域名不解析 DNS，
+  连接时由 transport 对每次实际 dial 地址逐 IP 检查。生产配置没有 `allow_private` 等 YAML 旁路；
+  环回/私网测试例外只由 spec 的 Manager/transport factory 注入，配置加载本身不访问网络。
+- **auth/token_ref**：`auth` 可选；若声明则 `client_id` 与 `token_ref` 必填，`mode` 缺省且仅允许 `oauth`，
+  `scopes` 为字符串数组（元素非空）。`token_ref` 是 #456 §6 的 `mcp/<server_id>/<alias>` 稳定 vault 别名：
+  server 段必须等于配置 key，alias 只要求 `Bridge::Naming` 标识符（不要求等于 16 位 digest，如 `token`
+  合法）；WP1 只做静态形状校验，不调用会丢失 issuer/resource 的 `TokenRef.parse`、不读 vault、不发起连接。
+  不新增明文凭据字段，未知/明文 token 字段按未知键拒绝。
+- **失败原子性**：任一 server 配置非法使整个候选配置装载失败，`ReloadManager` 保留旧配置与旧 generation
+  快照（旧对象与旧 servers mapping 不变）；配置合法但连接失败属 WP2 的运行态 `degraded`，不是装载错误。
+  热更新仍走先验后换，下一 turn/下一次 generation 切换生效，见 [§11.3](11-hot-reload.md)。
+
 **`agents.d/`（M11.2-WP2 #937）**：与 `config.yaml` 同目录的 `agents.d/` 是 Agent 配置的第二个落点
 （契约 [agent-manifest-format.md](../proposals/agent-manifest-format.md) §4.3）：
 

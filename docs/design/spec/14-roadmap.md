@@ -147,6 +147,13 @@
 > 双 transport 生产装配、Agent/workflow default-deny、generation 与 IPC/CLI/sebas-web 只读管理面；
 > 不改变 active 主线，v0.10.0 以 M12 清零为准发版。契约 [mcp-client-wiring.md](../proposals/mcp-client-wiring.md)。
 
+> **2026-12-24 M12-WP1 Client 配置模型（#1016）**：`mcp.servers` 新增 `McpConfig#servers` 与
+> `McpClientServerConfig` / `McpClientAuthConfig`；Loader 原始 YAML + typed 双层静态校验覆盖未知键、
+> 非法 server_id、非正预算、`tool_policy=default-deny`、stdio argv/cwd/env 白名单、Streamable HTTP
+> HTTPS/userinfo/fragment/回环私网链路本地与保留地址负例、`mcp/<server>/<alias>` 稳定 token_ref
+> （不调用 `TokenRef.parse`）；失败原子性保留旧配置与旧快照；配置文档见 spec 03/13。
+> 验收 E1/E2/E10 静态负例与旧 `mcp.server` 对照组通过；真实连接/Manager/管理面归 WP2/WP3。
+
 > **2026-12-21 M12.2 入排**：#1003 accepted-design（研判 Q1–Q7 取 Maintainer 勾选项），
 > M12 追加子期 M12.2 五包 #1026–#1030 / 8–12.5 pd（期子卡 #1025），落 per-hook 凭据与 `trigger.security`、
 > HMAC 验签与防重放、per-hook 限流、暴露告警与 `metrics.hooks`；

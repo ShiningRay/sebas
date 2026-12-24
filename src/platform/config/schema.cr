@@ -773,6 +773,46 @@ module Sebas
       class McpConfig
         include YAML::Serializable
         getter server : McpServerConfig = McpServerConfig.new
+        # M12-WP1 #1016：Client 侧多 server 配置；缺省 {} = 没有 Client 接入。
+        getter servers : Hash(String, McpClientServerConfig) = {} of String => McpClientServerConfig
+
+        def initialize
+        end
+      end
+
+      # M12-WP1 #1016（契约 mcp-client-wiring.md §4）：mcp.servers.<server_id>。
+      # 共同字段 + stdio / streamable-http 专属字段；字段闭集、类型与语义由
+      # Loader.validate_mcp_client_raw / validate_mcp_client 校验（静态检查，
+      # 不访问网络）。配置快照不可变，Manager 不回读 YAML。
+      class McpClientServerConfig
+        include YAML::Serializable
+        getter? enabled : Bool = true
+        getter transport : String = ""
+        # stdio（argv 不经 shell）
+        getter command : String?
+        getter args : Array(String) = [] of String
+        property cwd : String?
+        getter env : Hash(String, String) = {} of String => String
+        # streamable-http
+        getter url : String?
+        getter auth : McpClientAuthConfig?
+        # 共同预算与策略
+        getter timeout_ms : Int64 = 30_000_i64
+        getter idle_timeout_ms : Int64 = 300_000_i64
+        getter max_concurrent_calls : Int64 = 4_i64
+        getter max_response_bytes : Int64 = 262_144_i64
+        getter tool_policy : String = "default-deny"
+
+        def initialize
+        end
+      end
+
+      class McpClientAuthConfig
+        include YAML::Serializable
+        getter mode : String = "oauth"
+        getter client_id : String?
+        getter scopes : Array(String) = [] of String
+        getter token_ref : String?
 
         def initialize
         end

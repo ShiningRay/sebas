@@ -34,6 +34,10 @@ src/platform/
                            # identity 块（M11.8-WP1 #1215）：schema.cr IdentityConfig / IdentityInjectConfig；
                            # loader.cr 原始 YAML 校验 identity / agents.<id>.identity 的未知键、类型与 time 枚举；
                            # agent_manifest_mapper.cr 同步闭集映射 AMF identity.inject（enabled / time）
+                           # MCP Client 配置（M12-WP1 #1016）：schema.cr McpConfig#servers /
+                           # McpClientServerConfig / McpClientAuthConfig；loader.cr validate_mcp_client_raw
+                           # （未知键/类型/必填/静态 URL/token_ref）与 validate_mcp_client（预算/stdio/HTTP/auth），
+                           # cwd 相对配置目录解析并固定；mcp_client_validation.cr 静态 URL/IP 范围与 env 白名单常量
                            # paths.cr：~/.sebas / SEBAS_HOME 与配置内相对路径解析（#274，M5.0-WP3）
                            # duration.cr：配置时长串解析（30m/2h/90s；M4x-TopicSeg-WP2 #540）
   bus/                     # 事件总线：有界 Channel + 账号上下文路由
@@ -238,7 +242,9 @@ src/admin/
   tui/                     # TUI：终端底座 termisu（MIT 零传递依赖，避开 AGPL 的 crysterm）+ 自写
                            # backdrop 适配层与 widget 层（M7.8 #579–#584）
 src/mcp/                   # MCP 协议支持（M8.3）：protocol/transport/client/server/bridge；
-                            # stdio + Streamable HTTP、OAuth 2.1、工具/资源/提示词桥接
+                           # stdio + Streamable HTTP、OAuth 2.1、工具/资源/提示词桥接
+                           # auth/client_token_ref.cr：Client token_ref `mcp/<server>/<alias>` 稳定别名
+                           # 静态校验（不调用 TokenRef.parse，不丢 issuer/resource；M12-WP1 #1016）
 src/plugins/               # 可选脚本层（§12）：manifest/包校验/registry、进程 runner、JSON-like 协议、
                            # 白名单 capability、精确 hook 索引、watchdog、版本生命周期 service
                            # M3-WP6（#18）：zip（流式限额读写）、package（白名单/穿越拒绝）、

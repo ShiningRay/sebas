@@ -7,6 +7,8 @@ require "./duration"
 require "../../sessions/scheduling/policy"
 require "../bus/conversation_target"
 require "./agent_manifest_parser"
+require "./mcp_client_validation"
+require "../../mcp/auth/client_token_ref"
 
 # 配置加载链（M0-WP2）：读盘 → expand_env → YAML → validate! 失败即拒启
 # （复用 autobot loader.cr:152-166 现链思想，design.md §11.2②；校验器为独立纯函数便于 M1-WP8 热更新先验后换复用）
@@ -55,12 +57,14 @@ module Sebas
         def from_content(raw : String, config_dir : Path? = nil,
                          env_lookup : Proc(String, String?)? = nil) : Config
           expanded, missing = expand_env_vars_with_missing(raw, env_lookup)
-          # identity 块未知键/类型/枚举在原始 YAML 阶段校验（YAML::Serializable
-          # 默认忽略未知键，且类型错误会丢路径）；校验失败在解析 typed Config 前
-          # 拒绝，热更新保持旧配置。
-          identity_errors = [] of String
-          validate_identity_raw(YAML.parse(expanded), identity_errors)
-          raise ValidationError.new(identity_errors) unless identity_errors.empty?
+          # identity 与 mcp.servers 的未知键/类型/枚举在原始 YAML 阶段校验
+          # （YAML::Serializable 默认忽略未知键，且类型错误会丢路径）；校验失败
+          # 在解析 typed Config 前拒绝，热更新保持旧配置。
+          raw_errors = [] of String
+          root = YAML.parse(expanded)
+          validate_identity_raw(root, raw_errors)
+          validate_mcp_client_raw(root, raw_errors)
+          raise ValidationError.new(raw_errors) unless raw_errors.empty?
           config = Config.from_yaml(expanded)
           errors = [] of String
           # agents.d 装载（M11.2-WP2 #937）：与主配置同目录，目录不存在视为空。
@@ -69,6 +73,7 @@ module Sebas
           config.agents.each_key do |id|
             config.agent_origins[id] = "config" unless config.agent_origins.has_key?(id)
           end
+          prepare_mcp_client_cwds(config, config_dir)
           errors.concat(validate(config, config_dir))
           # 日历写目标与只读连接器（M7 #645 / §9.13）：声明即要求完整；整段留空也必须无害
           begin
@@ -403,6 +408,7 @@ module Sebas
           validate_command(config, errors)
           validate_approval(config, errors)
           validate_mcp(config, errors)
+          validate_mcp_client(config, config_dir, errors)
           # agents.d 条目的校验错误统一带来源 agents.d/<file>#<id>.<field>
           # （M11.2-WP2 #937）：解析器错误已带来源，这里改写下层校验器按
           # agents.<id> 生成的路径；主配置条目保持原路径不变。
@@ -526,6 +532,458 @@ module Sebas
           errors << "mcp.server.auth.mode 仅支持 token（got #{server.auth.mode}）" unless server.auth.mode == "token"
           ref = server.auth.token_ref
           errors << "mcp.server.auth.token_ref 必须声明 vault 引用" if ref.nil? || ref.strip.empty?
+        end
+
+        # M12-WP1 #1016：Client 侧 mcp.servers 原始 YAML 校验（未知键/类型/必填/
+        # 静态 URL 与 token_ref 形状）；不访问网络，失败在 typed Config 解析前拒绝。
+        private def validate_mcp_client_raw(root : YAML::Any, errors : Array(String)) : Nil
+          root_hash = root.as_h?
+          return unless root_hash
+          mcp_node = root_hash["mcp"]?
+          return unless mcp_node
+          mcp_hash = mcp_node.as_h?
+          return unless mcp_hash
+          mcp_hash.each_key do |key_node|
+            name = key_node.as_s?
+            unless name && %w[server servers].includes?(name)
+              errors << "mcp.#{name || key_node.to_s} unknown key"
+            end
+          end
+          servers_node = mcp_hash["servers"]?
+          return unless servers_node
+          servers_hash = servers_node.as_h?
+          unless servers_hash
+            errors << "mcp.servers must be a mapping"
+            return
+          end
+          servers_hash.each do |key_node, value_node|
+            id = key_node.as_s?
+            unless id
+              errors << "mcp.servers 的 server_id 必须是字符串"
+              next
+            end
+            path = "mcp.servers.#{id}"
+            unless ::Sebas::Mcp::Bridge::Naming.valid?(id)
+              errors << "#{path}.id 非法：server_id 需为 ASCII 字母/数字开头，后续仅字母/数字/_/-，最长 128 字节"
+            end
+            hash = value_node.as_h?
+            unless hash
+              errors << "#{path} must be a mapping"
+              next
+            end
+            validate_mcp_client_server_raw(id, path, hash, errors)
+          end
+        end
+
+        private def validate_mcp_client_server_raw(id : String, path : String,
+                                                   hash : Hash(YAML::Any, YAML::Any),
+                                                   errors : Array(String)) : Nil
+          known_transport = validate_mcp_client_transport_raw(path, hash, errors)
+          allowed = mcp_client_allowed_fields(known_transport)
+          hash.each do |k_node, v_node|
+            validate_mcp_client_entry_key_raw(id, path, known_transport, allowed, k_node, v_node, errors)
+          end
+          validate_mcp_client_required_raw(path, known_transport, hash, errors)
+        end
+
+        private def validate_mcp_client_transport_raw(path : String, hash : Hash(YAML::Any, YAML::Any),
+                                                      errors : Array(String)) : String?
+          t_node = hash["transport"]?
+          unless t_node
+            errors << "#{path}.transport is required"
+            return
+          end
+          t = t_node.as_s?
+          unless t
+            errors << "#{path}.transport must be a string"
+            return
+          end
+          unless McpClientValidation::TRANSPORTS.includes?(t)
+            errors << "#{path}.transport 仅支持 stdio 或 streamable-http（got #{t.inspect}）"
+            return
+          end
+          t
+        end
+
+        private def mcp_client_allowed_fields(known_transport : String?) : Array(String)
+          case known_transport
+          when "stdio"           then McpClientValidation::STDIO_FIELDS
+          when "streamable-http" then McpClientValidation::HTTP_FIELDS
+          else                        McpClientValidation::ALL_FIELDS
+          end
+        end
+
+        private def validate_mcp_client_entry_key_raw(id : String, path : String,
+                                                      known_transport : String?, allowed : Array(String),
+                                                      k_node : YAML::Any, v_node : YAML::Any,
+                                                      errors : Array(String)) : Nil
+          name = k_node.as_s?
+          unless name
+            errors << "#{path} 字段名必须是字符串"
+            return
+          end
+          if !McpClientValidation::ALL_FIELDS.includes?(name)
+            errors << "#{path}.#{name} unknown key"
+          elsif !allowed.includes?(name)
+            errors << "#{path}.#{name} unknown key for transport #{known_transport.inspect}"
+          else
+            validate_mcp_client_field_raw(id, path, name, v_node, errors)
+          end
+        end
+
+        private def validate_mcp_client_required_raw(path : String, known_transport : String?,
+                                                     hash : Hash(YAML::Any, YAML::Any),
+                                                     errors : Array(String)) : Nil
+          if known_transport == "stdio" && !hash.has_key?("command")
+            errors << "#{path}.command is required"
+          elsif known_transport == "streamable-http" && !hash.has_key?("url")
+            errors << "#{path}.url is required"
+          end
+        end
+
+        private def validate_mcp_client_field_raw(id : String, path : String, name : String,
+                                                  node : YAML::Any, errors : Array(String)) : Nil
+          case name
+          when "transport"
+            # 已在 server 层校验
+          when "enabled"
+            validate_mcp_client_bool_raw(path, node, errors)
+          when "timeout_ms", "idle_timeout_ms", "max_concurrent_calls", "max_response_bytes"
+            validate_mcp_client_budget_raw(path, name, node, errors)
+          when "tool_policy"
+            validate_mcp_client_tool_policy_raw(path, node, errors)
+          when "command"
+            validate_mcp_client_command_raw(path, node, errors)
+          when "args"
+            validate_mcp_client_args_raw(path, node, errors)
+          when "cwd"
+            validate_mcp_client_cwd_raw(path, node, errors)
+          when "env"
+            validate_mcp_client_env_raw(path, node, errors)
+          when "url"
+            validate_mcp_client_url_raw(path, node, errors)
+          when "auth"
+            validate_mcp_client_auth_raw(id, path, node, errors)
+          end
+        end
+
+        private def validate_mcp_client_bool_raw(path : String, node : YAML::Any,
+                                                 errors : Array(String)) : Nil
+          errors << "#{path}.enabled must be a boolean" unless node.raw.is_a?(Bool)
+        end
+
+        private def validate_mcp_client_budget_raw(path : String, name : String,
+                                                   node : YAML::Any, errors : Array(String)) : Nil
+          value = node.raw
+          unless value.is_a?(Int64)
+            errors << "#{path}.#{name} must be a positive integer"
+            return
+          end
+          errors << "#{path}.#{name} 必须为正整数（got #{value}）" unless value > 0
+        end
+
+        private def validate_mcp_client_tool_policy_raw(path : String, node : YAML::Any,
+                                                        errors : Array(String)) : Nil
+          value = node.as_s?
+          unless value
+            errors << "#{path}.tool_policy must be a string"
+            return
+          end
+          unless McpClientValidation::TOOL_POLICIES.includes?(value)
+            errors << "#{path}.tool_policy 仅支持 default-deny（got #{value.inspect}）"
+          end
+        end
+
+        private def validate_mcp_client_command_raw(path : String, node : YAML::Any,
+                                                    errors : Array(String)) : Nil
+          value = node.as_s?
+          unless value
+            errors << "#{path}.command must be a string"
+            return
+          end
+          if value.strip.empty?
+            errors << "#{path}.command 不能为空"
+          elsif value.includes?('\0')
+            errors << "#{path}.command 不能包含 NUL"
+          end
+        end
+
+        private def validate_mcp_client_args_raw(path : String, node : YAML::Any,
+                                                 errors : Array(String)) : Nil
+          array = node.as_a?
+          unless array
+            errors << "#{path}.args must be an array of strings"
+            return
+          end
+          array.each_with_index do |item, index|
+            value = item.as_s?
+            if value
+              errors << "#{path}.args[#{index}] 不能包含 NUL" if value.includes?('\0')
+            else
+              errors << "#{path}.args[#{index}] must be a string"
+            end
+          end
+        end
+
+        private def validate_mcp_client_cwd_raw(path : String, node : YAML::Any,
+                                                errors : Array(String)) : Nil
+          value = node.as_s?
+          unless value
+            errors << "#{path}.cwd must be a string"
+            return
+          end
+          if value.strip.empty?
+            errors << "#{path}.cwd 不能为空"
+          elsif value.includes?('\0')
+            errors << "#{path}.cwd 不能包含 NUL"
+          end
+        end
+
+        private def validate_mcp_client_url_raw(path : String, node : YAML::Any,
+                                                errors : Array(String)) : Nil
+          value = node.as_s?
+          unless value
+            errors << "#{path}.url must be a string"
+            return
+          end
+          if msg = McpClientValidation.url_error(value)
+            errors << "#{path}.url #{msg}"
+          end
+        end
+
+        private def validate_mcp_client_env_raw(path : String, node : YAML::Any,
+                                                errors : Array(String)) : Nil
+          hash = node.as_h?
+          unless hash
+            errors << "#{path}.env must be a mapping of strings"
+            return
+          end
+          hash.each do |k_node, v_node|
+            key = k_node.as_s?
+            unless key
+              errors << "#{path}.env 的键必须是字符串"
+              next
+            end
+            unless McpClientValidation::STDIO_ENV_WHITELIST.includes?(key)
+              errors << "#{path}.env.#{key} 不在 stdio 环境白名单内（不允许继承或注入秘密环境变量）"
+              next
+            end
+            value = v_node.as_s?
+            unless value
+              errors << "#{path}.env.#{key} must be a string"
+              next
+            end
+            errors << "#{path}.env.#{key} 不能包含 NUL" if value.includes?('\0')
+          end
+        end
+
+        private def validate_mcp_client_auth_raw(id : String, path : String,
+                                                 node : YAML::Any, errors : Array(String)) : Nil
+          hash = node.as_h?
+          unless hash
+            errors << "#{path}.auth must be a mapping"
+            return
+          end
+          auth_path = "#{path}.auth"
+          hash.each do |k_node, v_node|
+            validate_mcp_client_auth_field_raw(id, auth_path, k_node, v_node, errors)
+          end
+          errors << "#{auth_path}.client_id is required" unless hash.has_key?("client_id")
+          errors << "#{auth_path}.token_ref is required" unless hash.has_key?("token_ref")
+        end
+
+        private def validate_mcp_client_auth_field_raw(id : String, auth_path : String,
+                                                       k_node : YAML::Any, v_node : YAML::Any,
+                                                       errors : Array(String)) : Nil
+          name = k_node.as_s?
+          unless name
+            errors << "#{auth_path} 字段名必须是字符串"
+            return
+          end
+          unless McpClientValidation::AUTH_FIELDS.includes?(name)
+            errors << "#{auth_path}.#{name} unknown key"
+            return
+          end
+          case name
+          when "mode"
+            validate_mcp_client_auth_mode_raw(auth_path, v_node, errors)
+          when "client_id"
+            validate_mcp_client_auth_client_id_raw(auth_path, v_node, errors)
+          when "scopes"
+            validate_mcp_client_scopes_raw(auth_path, v_node, errors)
+          when "token_ref"
+            validate_mcp_client_auth_token_ref_raw(id, auth_path, v_node, errors)
+          end
+        end
+
+        private def validate_mcp_client_auth_mode_raw(auth_path : String, node : YAML::Any,
+                                                      errors : Array(String)) : Nil
+          value = node.as_s?
+          unless value
+            errors << "#{auth_path}.mode must be a string"
+            return
+          end
+          errors << "#{auth_path}.mode 仅支持 oauth（got #{value.inspect}）" unless value == "oauth"
+        end
+
+        private def validate_mcp_client_auth_client_id_raw(auth_path : String, node : YAML::Any,
+                                                           errors : Array(String)) : Nil
+          value = node.as_s?
+          unless value
+            errors << "#{auth_path}.client_id must be a string"
+            return
+          end
+          errors << "#{auth_path}.client_id 不能为空" if value.strip.empty?
+        end
+
+        private def validate_mcp_client_auth_token_ref_raw(id : String, auth_path : String,
+                                                           node : YAML::Any,
+                                                           errors : Array(String)) : Nil
+          value = node.as_s?
+          unless value
+            errors << "#{auth_path}.token_ref must be a string"
+            return
+          end
+          if value.strip.empty?
+            errors << "#{auth_path}.token_ref 不能为空"
+          elsif msg = ::Sebas::Mcp::Auth::ClientTokenRef.validate(value, id)
+            errors << "#{auth_path}.token_ref #{msg}"
+          end
+        end
+
+        private def validate_mcp_client_scopes_raw(auth_path : String, node : YAML::Any,
+                                                   errors : Array(String)) : Nil
+          array = node.as_a?
+          unless array
+            errors << "#{auth_path}.scopes must be an array of strings"
+            return
+          end
+          array.each_with_index do |item, index|
+            if value = item.as_s?
+              errors << "#{auth_path}.scopes[#{index}] 不能为空" if value.strip.empty?
+            else
+              errors << "#{auth_path}.scopes[#{index}] must be a string"
+            end
+          end
+        end
+
+        private def prepare_mcp_client_cwds(config : Config, config_dir : Path?) : Nil
+          base = config_dir || Path[Dir.current]
+          config.mcp.servers.each_value do |server|
+            next unless server.transport == "stdio"
+            raw = server.cwd
+            next if raw.nil? || raw.strip.empty? || raw.includes?('\0')
+            resolved = Path[raw].expand(base)
+            server.cwd = resolved.to_s if Dir.exists?(resolved)
+          end
+        end
+
+        private def validate_mcp_client(config : Config, config_dir : Path?,
+                                        errors : Array(String)) : Nil
+          config.mcp.servers.each do |id, server|
+            path = "mcp.servers.#{id}"
+            unless ::Sebas::Mcp::Bridge::Naming.valid?(id)
+              errors << "#{path}.id 非法：server_id 需为 ASCII 字母/数字开头，后续仅字母/数字/_/-，最长 128 字节"
+            end
+            transport = server.transport
+            known = McpClientValidation::TRANSPORTS.includes?(transport)
+            unless known
+              errors << "#{path}.transport 仅支持 stdio 或 streamable-http（got #{transport.inspect}）"
+            end
+            validate_mcp_client_budgets(path, server, errors)
+            next unless known
+            if transport == "stdio"
+              errors << "#{path}.url unknown key for transport \"stdio\"" unless server.url.nil?
+              errors << "#{path}.auth unknown key for transport \"stdio\"" unless server.auth.nil?
+              validate_mcp_client_stdio(path, server, config_dir, errors)
+            else
+              errors << "#{path}.command unknown key for transport \"streamable-http\"" unless server.command.nil?
+              errors << "#{path}.args unknown key for transport \"streamable-http\"" unless server.args.empty?
+              errors << "#{path}.cwd unknown key for transport \"streamable-http\"" unless server.cwd.nil?
+              errors << "#{path}.env unknown key for transport \"streamable-http\"" unless server.env.empty?
+              if server.idle_timeout_ms != 300_000_i64
+                errors << "#{path}.idle_timeout_ms unknown key for transport \"streamable-http\""
+              end
+              validate_mcp_client_http(path, server, id, errors)
+            end
+          end
+        end
+
+        private def validate_mcp_client_budgets(path : String, server : McpClientServerConfig,
+                                                errors : Array(String)) : Nil
+          unless server.tool_policy == "default-deny"
+            errors << "#{path}.tool_policy 仅支持 default-deny（got #{server.tool_policy.inspect}）"
+          end
+          [{"timeout_ms", server.timeout_ms},
+           {"idle_timeout_ms", server.idle_timeout_ms},
+           {"max_concurrent_calls", server.max_concurrent_calls},
+           {"max_response_bytes", server.max_response_bytes}].each do |name, value|
+            errors << "#{path}.#{name} 必须为正整数（got #{value}）" unless value > 0
+          end
+        end
+
+        private def validate_mcp_client_stdio(path : String, server : McpClientServerConfig,
+                                              config_dir : Path?, errors : Array(String)) : Nil
+          command = server.command
+          if command.nil?
+            errors << "#{path}.command is required"
+          elsif command.strip.empty?
+            errors << "#{path}.command 不能为空"
+          elsif command.includes?('\0')
+            errors << "#{path}.command 不能包含 NUL"
+          end
+          server.args.each_with_index do |arg, index|
+            errors << "#{path}.args[#{index}] 不能包含 NUL" if arg.includes?('\0')
+          end
+          if raw_cwd = server.cwd
+            if raw_cwd.strip.empty?
+              errors << "#{path}.cwd 不能为空"
+            elsif raw_cwd.includes?('\0')
+              errors << "#{path}.cwd 不能包含 NUL"
+            else
+              resolved = Path[raw_cwd].expand(config_dir || Path[Dir.current])
+              unless Dir.exists?(resolved)
+                errors << "#{path}.cwd 不存在或不是目录：#{raw_cwd}"
+              end
+            end
+          end
+          server.env.each do |key, value|
+            unless McpClientValidation::STDIO_ENV_WHITELIST.includes?(key)
+              errors << "#{path}.env.#{key} 不在 stdio 环境白名单内（不允许继承或注入秘密环境变量）"
+            end
+            errors << "#{path}.env.#{key} 不能包含 NUL" if value.includes?('\0')
+          end
+        end
+
+        private def validate_mcp_client_http(path : String, server : McpClientServerConfig,
+                                             id : String, errors : Array(String)) : Nil
+          url = server.url
+          if url.nil?
+            errors << "#{path}.url is required"
+          elsif msg = McpClientValidation.url_error(url)
+            errors << "#{path}.url #{msg}"
+          end
+          auth = server.auth
+          return unless auth
+          auth_path = "#{path}.auth"
+          errors << "#{auth_path}.mode 仅支持 oauth（got #{auth.mode.inspect}）" unless auth.mode == "oauth"
+          client_id = auth.client_id
+          if client_id.nil?
+            errors << "#{auth_path}.client_id is required"
+          elsif client_id.strip.empty?
+            errors << "#{auth_path}.client_id 不能为空"
+          end
+          auth.scopes.each_with_index do |scope, index|
+            errors << "#{auth_path}.scopes[#{index}] 不能为空" if scope.strip.empty?
+          end
+          ref = auth.token_ref
+          if ref.nil?
+            errors << "#{auth_path}.token_ref is required"
+          elsif ref.strip.empty?
+            errors << "#{auth_path}.token_ref 不能为空"
+          elsif msg = ::Sebas::Mcp::Auth::ClientTokenRef.validate(ref, id)
+            errors << "#{auth_path}.token_ref #{msg}"
+          end
         end
 
         # 审批配置（M8.4-WP1 #496）：manual | smart | off；"deny" 不再是合法值。
