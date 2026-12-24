@@ -2,6 +2,7 @@
 
 require "atomic"
 require "./compactor"
+require "./segment_sealer"
 require "./settings"
 require "./token_estimate"
 require "../lifecycle/lifecycle"
@@ -113,14 +114,11 @@ module Sebas
           # 封口前到达的新消息 id > 锚点，由 store 紧接开下一段承接——
           # 不得用当前转写尾作锚点（否则未进摘要的消息会被封进已封段，#554 核验 m1）
           anchor = transcript.last?.try(&.id) || (open.first_transcript_id - 1)
-          committed = false
-          @runner.run(@compactor, session_key, transcript.map(&.content)) do |result|
-            # 提交方=调用方（CompactionRunner 契约）：摘要只落段行；按锚点原子封口。
-            outcome = @lifecycle.seal_segment(session_key, anchor,
-              ::Sebas::Platform::Store::TopicSegmentSummary.new(result.summary, result.summary_tokens))
-            committed = !outcome.nil?
-          end
-          committed
+          # 共用封口过程（M11.6-WP2 #981）：runner → compactor → commit 回调
+          # seal_segment；提交前复核 open 段仍是快照同一段（竞态兜底）。
+          outcome = SegmentSealer.seal(@store, @lifecycle, @runner, @compactor,
+            session_key, open, anchor, transcript.map(&.content))
+          !outcome.nil?
         end
 
         private def parse_time(raw : String) : ::Time?

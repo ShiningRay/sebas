@@ -6,6 +6,7 @@
 require "./command_registry"
 require "./gateway_control"
 require "./gateway_steer"
+require "../../sessions/compaction/segment_sealer"
 
 module Sebas
   module Platform
@@ -192,7 +193,7 @@ module Sebas
                                          record_intent : Bool) : Nil
           anchor = @store.last_transcript_id(session_key) || (open.first_transcript_id - 1)
           transcript = @store.transcripts(session_key, open.first_transcript_id - 1).map(&.content)
-          result = seal_new_segment(session_key, anchor, transcript)
+          result = seal_new_segment(session_key, open, anchor, transcript)
           if result
             reply_control_receipt(message, session_key, "sealed segment #{result.sealed.segment_id}")
             Log.info { "new command sealed segment #{result.sealed.segment_id} (event=#{message.event_id} session=#{session_key})" }
@@ -208,18 +209,15 @@ module Sebas
         end
 
         # 摘要压缩仅对非空段生效；压缩器未装配（测试/降级）按 §12.11 只封段。
-        private def seal_new_segment(session_key : String, anchor : Int64,
+        # 共用封口过程（M11.6-WP2 #981）：闲置、token、`/new` 三路同一段代码；
+        # open 快照用于提交前复核，竞态时抛 SealConflict 由本路径显式失败。
+        private def seal_new_segment(session_key : String,
+                                     open : ::Sebas::Platform::Store::TopicSegment,
+                                     anchor : Int64,
                                      transcript : Array(String)) : ::Sebas::Platform::Store::TopicSegmentSeal?
-          return @lifecycle_store.seal_segment(session_key, anchor) if transcript.empty?
           sealer = @idle_sealer
-          return @lifecycle_store.seal_segment(session_key, anchor) unless sealer
-
-          sealed = nil.as(::Sebas::Platform::Store::TopicSegmentSeal?)
-          sealer.runner.run(sealer.compactor, session_key, transcript) do |result|
-            sealed = @lifecycle_store.seal_segment(session_key, anchor,
-              ::Sebas::Platform::Store::TopicSegmentSummary.new(result.summary, result.summary_tokens))
-          end
-          sealed
+          Sessions::Compaction::SegmentSealer.seal(@store, @lifecycle_store,
+            sealer.try(&.runner), sealer.try(&.compactor), session_key, open, anchor, transcript)
         end
 
         # A3 未知命令回执：单行、纯文本；不写 transcript。记录 intent 仅为

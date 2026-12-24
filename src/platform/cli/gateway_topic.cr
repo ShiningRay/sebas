@@ -1,10 +1,17 @@
 # turn 前缀组装（M4x-TopicSeg-WP3 #541，契约 §5；#163 的 400 行拆分同模式）：
 # history = 最近 N 段摘要列表 + open 段原文（无 sealed / 分身退回现状）。
+# turn 边界 token 触发（M11.6-WP2 #981，契约 compaction-token-trigger.md
+# §4.2/§4.3/§4.5）的 gateway 薄封装也落在这里：messages 组装后、runtime.run 前。
 # 本 module 由 Gateway include，方法直接访问宿主的 @store / @lifecycle_store。
+require "../../sessions/compaction/segment_sealer"
+require "../../sessions/compaction/token_trigger"
+
 module Sebas
   module Platform
     module CLI
       module GatewayTopic
+        Log = Sebas::Log.for("gateway")
+
         # N（prefix_segments，契约 §7.2）随 WP2 #540 接线：继承链 gateway.compaction →
         # agents.<id>.compaction，默认 3。每 turn 取 CURRENT 快照（§11.2④）。
         private def turn_history(session_key : String, window : Int32, agent_name : String) : Array(Providers::Message)
@@ -14,6 +21,69 @@ module Sebas
           open = @store.open_topic_segment(session_key)
           TopicPrefix.build(kind, sealed, @store.transcripts(session_key),
             open.try(&.first_transcript_id), window)
+        end
+
+        # turn 边界 token 触发（M11.6-WP2 #981，契约 §4.2/§4.3/§4.5）：
+        # system 消息 + history 组装完成后、AgentRuntime#run 前同步判定；命中则用
+        # 共用封口过程按 open 段倒数第二条锚点封口（末条触发消息进新段），成功后按
+        # 新状态重取 history。每个 turn 边界至多触发一次；封口后仍超阈值只记 warn。
+        # 失败（压缩器抛错、封口 StoreError/SealConflict）warn：段未变按未封口前缀
+        # 继续；竞态中另一路已封口则按新状态取 history（不重复摘要）。
+        private def token_trigger_messages(agent_name : String, agent : Config::AgentConfig,
+                                           session_key : String, registry : Tools::Registry,
+                                           front_desk : Bool, history : Array(Providers::Message),
+                                           window : Int32) : Array(Providers::Message)
+          system_prompt = turn_system_prompt(registry, agent_name, agent, front_desk, session_key)
+          messages = [Providers::Message.new("system", system_prompt)] + history
+          config = Config::CURRENT.get
+          settings = Sessions::Compaction::Settings.resolve(config, agent_name)
+          kind = @lifecycle_store.get(session_key).try(&.kind) || "user"
+          open = @store.open_topic_segment(session_key)
+          return messages unless open
+          rows = @store.transcripts(session_key, open.first_transcript_id - 1)
+          decision = Sessions::Compaction::TokenTrigger.evaluate(
+            kind, messages, open, rows, settings, nil, agent.model)
+          return messages unless decision
+
+          Log.info do
+            "token trigger: seal at turn boundary (session=#{session_key} reason=token_threshold " \
+            "anchor=#{decision.anchor} estimate=#{decision.estimate} calibrated=#{decision.calibrated.round(1)} " \
+            "threshold=#{decision.threshold} min_tokens=#{decision.min_tokens} rows=#{rows.size})"
+          end
+          sealed_ok = false
+          sealer = @idle_sealer
+          begin
+            outcome = Sessions::Compaction::SegmentSealer.seal(@store, @lifecycle_store,
+              sealer.try(&.runner), sealer.try(&.compactor), session_key, open,
+              decision.anchor, decision.transcript)
+            sealed_ok = !outcome.nil?
+            if outcome
+              Log.info do
+                "turn-boundary seal committed segment #{outcome.sealed.segment_id} (session=#{session_key} anchor=#{decision.anchor})"
+              end
+            end
+          rescue ex : ::Exception
+            Log.warn(exception: ex) do
+              "turn-boundary token trigger seal failed (session=#{session_key}); segment kept open"
+            end
+          end
+
+          current_open = @store.open_topic_segment(session_key)
+          return messages if !sealed_ok && current_open.try(&.segment_id) == open.segment_id
+
+          # 封口成功，或竞态中另一路已封口：按新状态重取 history
+          # （摘要列表含新封段，open 段只剩触发消息）。
+          new_messages = [Providers::Message.new("system", system_prompt)] +
+                         turn_history(session_key, window, agent_name)
+          if sealed_ok && Sessions::Compaction::TokenTrigger.over_threshold?(
+               new_messages, settings, nil, agent.model)
+            estimate = Sessions::Compaction::TokenEstimate.estimate_messages(new_messages)
+            Log.warn do
+              "token trigger: prefix still over threshold after seal (session=#{session_key} " \
+              "estimate=#{estimate} threshold=#{settings.token_threshold_tokens})"
+            end
+          end
+          new_messages
         end
       end
     end
