@@ -90,6 +90,7 @@ module Sebas
           team_id : String? = nil,
           ts : String? = nil,
           subject : String? = nil,
+          sender_name : String? = nil,
         ) : InboundMessage
           InboundMessage.new(
             event_id: event_id,
@@ -105,6 +106,7 @@ module Sebas
               sender_id: sender_id,
               thread_id: thread_id,
               subject: subject,
+              sender_name: sender_name,
             ),
           )
         end

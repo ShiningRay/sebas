@@ -1,6 +1,7 @@
 require "../../platform/bus/bus"
 require "../base"
 require "./imap_client"
+require "./mime"
 require "./smtp_client"
 require "./reconnect_backoff"
 require "../common/token_provider"
@@ -323,7 +324,9 @@ module Sebas
             break if mails.empty?
             mails.each do |mail|
               advance_cursor(mail.uid.to_i64)
-              publish_inbound(mail)
+              parsed = mail.parsed || Mime::ParsedMail.new(
+                from: mail.from, subject: mail.subject, text: mail.body)
+              publish_inbound(mail.uid, parsed)
             end
           end
         end
@@ -334,24 +337,31 @@ module Sebas
           @last_uid = uid if current.nil? || uid > current
         end
 
-        private def publish_inbound(mail : MailSummary) : Nil
-          if self_sent?(mail.from)
+        # M12.3-WP1 #1038：adapter 只消费 ParsedMail（MailSummary 仅是兼容包装，
+        # 旧构造方的字段在 drain 边界投影为最小 ParsedMail）。
+        private def publish_inbound(uid : String, parsed : Mime::ParsedMail) : Nil
+          from = parsed.from
+          subject = parsed.subject
+          body = Mime.render_body(parsed)
+          from_display = parsed.from_display
+          if self_sent?(from)
             # 自己发出的信被 IMAP 收回（含副本同步、自投递测试）：并入站会与自身
             # 无限对聊。游标照常推进，只是不投总线。
-            Log.info { "skip self-sent mail (account=#{@account.id}, user=#{@account.masked_user}, uid=#{mail.uid}, subject=#{mail.subject})" }
+            Log.info { "skip self-sent mail (account=#{@account.id}, user=#{@account.masked_user}, uid=#{uid}, subject=#{subject})" }
             return
           end
           target = Platform::Bus::ConversationTarget.new(
             channel_type: "email",
             account_id: @account.id,
             conversation_type: "p2p",
-            conversation_id: mail.from,
-            sender_id: mail.from,
+            conversation_id: from,
+            sender_id: from,
           )
           @bus.publish(target.to_inbound(
-            event_id: event_id_for(mail.uid),
-            content: mail.body,
-            subject: mail.subject,
+            event_id: event_id_for(uid),
+            content: body,
+            subject: subject,
+            sender_name: from_display,
           ))
           @health = "online"
         end
