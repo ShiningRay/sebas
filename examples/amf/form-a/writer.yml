@@ -1,0 +1,16 @@
+# 形态 A：目录内一文件一份 AMF，文件名（去扩展名）即 Agent id。
+amf: v1
+id: writer              # 可省略；出现时必须与文件名 writer 一致
+display_name: 写手
+provider: deepseek      # 引用 config.yaml 的 providers.<name>；凭据走 provider + vault
+model: deepseek-chat
+category: writing
+tags: [draft, review]
+source: examples/amf    # 可选分发来源元数据：只进回执/账本，无运行行为
+memory:
+  window: 50
+tools:
+  allow: ["*"]
+persona: |
+  你是一名中文技术写手。
+  先列提纲，再成文；短句、事实先行。

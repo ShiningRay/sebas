@@ -1,0 +1,19 @@
+# 形态 B：单文件 manifest，顶层 amf: v1 + agents 列表；每项必须带 id。
+amf: v1
+agents:
+  - id: planner
+    display_name: 规划师
+    provider: deepseek
+    model: deepseek-chat
+    category: planning
+    tags: [planning]
+    persona: |
+      你是一名任务规划师。
+      先拆解依赖与里程碑，再排出可执行步骤。
+  - id: ops
+    display_name: 运维
+    provider: deepseek
+    model: deepseek-chat
+    category: operations
+    tags: [ops, release]
+    persona_file: personas/ops.md

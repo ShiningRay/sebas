@@ -46,7 +46,38 @@
 | 配置 | `config.reload`（触发 §11.2 先验后换管线，返回接受/拒绝与原因）；`config.status`（当前配置摘要哈希、最近 reload 结果、restart 类待生效项） |
 | TUI 对话（M6.5，[tui-conversational-console.md](../proposals/tui-conversational-console.md)） | `tui.input {client_submission_id, session_key, peer, content}`（认证写命令；固定会话并持久去重）；`tui.submissions.get {peer, client_submission_id}`（找回提交状态）；`tui.admission {event_id, client_submission_id, session_key, status, reason}`（最终接受/拒绝）；`tui.output`、`transcript.appended`（持久 cursor 对账）；`approval.requested/decided`（提示，权威状态走 `approvals.pending`） |
 
-**Agent 导入（M11.2-WP3 #938）**：`agents.import` 的 IPC/CLI 形态接受 `path`（形态 A 目录或形态 B 单 manifest 文件，由 gateway 本机读取）或内联 `manifest`；HTTP 只接受内联 `manifest`，传 `path` 一律 400。批次原子：解析全部 → 校验全部 → 全部通过才写 `agents.d/<id>.yml` 与 `agents_root/<id>/` → 一次 reload；任一失败零文件落盘，回执列出全部错误（来源文件 + Agent id + 字段）。校验含字段闭集/版本键/人格四选一、批内重复 id、与主配置/agents.d/agents_root/模板库撞名、model 继承链可解析。每个导入 Agent 记一条 `agent.imported` 账本（来源、批次 id、amf 版本、sha256）；回执提示尚未绑定渠道。`agents.list` 条目增 `origin`（`config` / `agents.d`）；`agents.update` 对 `agents.d` 条目写回其真相文件，不改主配置；`agents.create` 与导入共用撞名检查，不得同名并存静默覆盖。
+**Agent 导入（M11.2-WP3 #938，契约 [agent-manifest-format.md](../proposals/agent-manifest-format.md) §4.4）**：
+
+- **命令与参数**：`agents.import`（HTTP `POST /api/v1/agents.import`，认证口径同其余写命令；
+  IPC 与 HTTP 同形）。参数闭集 `manifest` / `path` / `dry_run`（IPC 帧信封键 `type`、`id` 按账号域
+  同款豁免）：`manifest` 与 `path` 恰给其一，缺/同给/空值一律 400。`path` 由 gateway 本机读取，
+  可为形态 A 目录或形态 B 单 manifest 文件；HTTP 只接受内联 `manifest`，传 `path` 在传输层回 400
+  （`invalid_argument: agents.import over HTTP only accepts inline manifest`）。CLI 为
+  `sebas agents import <path> [--dry-run]`，需 gateway 运行（经 IPC discovery）；成功向 stdout 打印
+  回执 JSON，失败向 stderr 打印 `error: ...` 并退出 1。
+- **形态 A / B**：形态 A 取目录直接子文件 `*.yml` / `*.yaml`（按文件名排序，子目录与非 YAML 忽略），
+  一文件一份 AMF，文件名（去扩展名）即 id（`id` 可省，出现须等于文件名），目录内无 AMF 文件报错。
+  形态 B 为单文件顶层 `amf: v1` + `agents:` 列表，条目继承顶层版本（也可各自显式写 `amf: v1`）
+  且每项必须带 `id`；顶层未知键/凭据字段拒整批。
+- **批次原子**：解析全部 → 校验全部 → 全部通过才写 `agents.d/<id>.yml` 与 `agents_root/<id>/` →
+  一次 reload；任一失败零文件、零目录、零账本落盘，错误逐条汇总（来源 + id + 字段）。
+  `dry_run: true` 走完解析与校验并返回回执，不落盘、不写账本、不发事件。校验含字段闭集/版本键/
+  人格四选一（`persona_patch` 须配 `template`）、id 词法、批内重复 id、与主配置/`agents.d`/
+  `agents_root`/模板库撞名、`template` 解析与 model 继承链（`template` → `main`）、`persona_file` 可读。
+  实现口径：`dry_run` 不执行 reload，`provider` 引用存在性等装载级校验在真实导入的 reload 阶段执行，
+  失败触发整批回滚（见契约 §4.4 实现偏差记录）。
+- **落盘与写回**：写规范化 AMF 到 `agents.d/<id>.yml`（保留 `amf` / `id` / `source` 与配置字段，
+  省略 `model` 时补解析值，剥离 `persona` / `persona_file` / `template` / `persona_patch` 创建输入），
+  人格发布到 `agents_root/<id>/SOUL.md`；reload 被拒或中途失败回滚本批已写文件与目录。
+  `agents.update` 修改 `agents.d` 条目时写回其真相文件（`.yml` 或 `.yaml`），不在主配置新增节点；
+  `agents.create` 与导入共用撞名检查，不得同名并存静默覆盖。
+- **回执与账本**：回执 `{batch_id, dry_run, imported: [...], agents: [...], count, notice}`
+  （`imported` 与 `agents` 同内容）；每项 `{agent_id, id, origin: "agents.d", config_path:
+  "agents.d/<id>.yml", source, amf, sha256, model}`；`notice` 提示导入的 Agent 尚未绑定渠道。
+  每个导入 Agent 记一条 `agent.imported` 账本，载荷含 `agent_id` / `source` / `origin` / `batch_id` /
+  `amf` / `sha256`；账本与回执不含凭据。
+- **`agents.list.origin`**：`agents.list` 条目按 id 字典序，每项增 `origin`：`config` 或 `agents.d`
+  （主配置整节点覆盖的 `agents.d` 条目与合成默认 `main` 均为 `config`）；其余字段与口径不变。
 
 **会话查询（M6.7，[fork-join-lifecycle.md](../proposals/fork-join-lifecycle.md) §4）**：
 
