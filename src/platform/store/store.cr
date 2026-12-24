@@ -1001,6 +1001,15 @@ module Sebas
             now, run_id, kind, payload)
         end
 
+        # 同一 run 下一次性事件原子写入：并发恢复 worker 只有一个能插入成功。
+        def ledger_append_once(run_id : String, kind : String, payload : String = "") : Bool
+          @db.exec(
+            "INSERT INTO ledger (ts, run_id, kind, payload) SELECT ?, ?, ?, ? " \
+            "WHERE NOT EXISTS (SELECT 1 FROM ledger WHERE run_id = ? AND kind = ?)",
+            now, run_id, kind, payload, run_id, kind
+          ).rows_affected > 0
+        end
+
         def ledger_replay(run_id : String) : Array(LedgerRow)
           rows = [] of LedgerRow
           @db.query("SELECT id, ts, run_id, kind, payload FROM ledger WHERE run_id = ? ORDER BY id", run_id) do |result_set|

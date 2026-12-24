@@ -204,13 +204,7 @@ module Sebas
           begin
             @store.resume_task(task.id)
             @store.checkpoint(task.id, task.phase) # 保持 checkpoint（续跑起点）
-            resume_session = begin
-              raw = @store.db.query_one?("SELECT payload FROM tasks WHERE id = ?", task.id, as: String)
-              parsed = JSON.parse(raw.to_s)
-              parsed["session"]?.try(&.as_s?) || "agent:main:engine:orchestration"
-            rescue
-              "agent:main:engine:orchestration"
-            end
+            resume_session = stored_run_session(task.id)
             execute_phases(task.id, workflow, resume_session, from_phase: task.phase, lease_owner: owner,
               idempotency_scope: self.class.trigger_scope_for(task.id))
             resumed += 1
@@ -233,12 +227,13 @@ module Sebas
           result_set.each { candidates << {result_set.read(String), result_set.read(Int64).to_i32} }
         end
         candidates.each do |run_id, restart_count|
-          next if @store.ledger_replay(run_id).any? { |row| row.kind == "run.restart_limit_exhausted" }
           workflow_id = run_id.split(":")[1]? || ""
           next if workflow_id.empty?
           workflow = workflows[workflow_id]?
           next unless workflow
-          @store.ledger_append(run_id, "run.restart_limit_exhausted", %({"restart_count": #{restart_count}}))
+          marker = @store.ledger_append_once(
+            run_id, "run.restart_limit_exhausted", %({"restart_count": #{restart_count}}))
+          next unless marker
           emit_run_terminal(workflow, run_id, stored_run_session(run_id), "failed", nil, "restart limit exceeded")
         end
       end
