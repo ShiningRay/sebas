@@ -14,6 +14,7 @@
 | [oneline.md](oneline.md) | 一句话开工速查表：每个角色与 Coordinator 执行模式各一行，直接粘进 Harness |
 | [quickstart.md](quickstart.md) | 克隆仓库后如何用 `tools/sebas-process` 在 5 分钟内启动各角色 Agent |
 | [coordinator-dispatch.md](coordinator-dispatch.md) | Coordinator 派发模式：持久 Worker 连续派卡、容量与失败回收（一卡一 PR 不变） |
+| [work-package-bundling.md](work-package-bundling.md) | 工作包打包（B 模式）：强耦合小卡合成一张任务包卡（子项清单、单 PR、整卡核验） |
 | [worktree-build-cache.md](worktree-build-cache.md) | 多 worktree 复用 Shards 依赖与 Crystal 编译缓存的操作步骤、并发与清理规范 |
 | [implementer-loop.md](implementer-loop.md) | 单卡选卡、续跑与收口契约（可执行实现见 `tools/sebas-process`） |
 | [merge-queue.md](merge-queue.md) | 逐租约动作、scope 冲突预算、合并队列与 CHANGELOG 队列追加（#221） |

@@ -107,6 +107,39 @@ class CliRolesTest < Minitest::Test
     assert_includes out, "仍一卡一 PR"
   end
 
+  def test_scribe_prompt_describes_work_package_bundling
+    status, out, = run_cli(%w[roles scribe --prompt-only])
+    assert_equal 0, status
+    assert_includes out, "## 工作包打包（B 模式）"
+    assert_includes out, "work-package-bundling.md"
+    assert_includes out, "子项不单独建 work_package 卡"
+    assert_includes out, "1–3 pd"
+    assert_includes out, "存量已拆卡不自动合并"
+    status, out, = run_cli(%w[roles scribe --one-line])
+    assert_equal 0, status
+    assert_includes out, "work-package-bundling"
+    assert_includes out, "总估时 1–3 pd"
+  end
+
+  def test_worker_and_verifier_prompts_cover_bundled_cards
+    status, out, = run_cli(%w[roles implementer --prompt-only])
+    assert_equal 0, status
+    assert_includes out, "## 任务包卡（子项清单）"
+    assert_includes out, "只开一个 PR"
+    assert_includes out, "不自行创建子卡"
+    status, out, = run_cli(%w[roles implementer --one-line])
+    assert_equal 0, status
+    assert_includes out, "若卡正文含子项清单（任务包卡）"
+    status, out, = run_cli(%w[roles verifier --prompt-only])
+    assert_equal 0, status
+    assert_includes out, "## 任务包卡核验"
+    assert_includes out, "整卡给一份结论"
+    assert_includes out, "不因一卡多子项要求拆成多个 PR"
+    status, out, = run_cli(%w[roles verifier --one-line])
+    assert_equal 0, status
+    assert_includes out, "任务包卡（正文含子项清单）按清单逐项核对"
+  end
+
   def test_role_prompt_is_plain_text_ready_to_paste
     %w[implementer verifier triager scribe release-manager maintainer].each do |role|
       status, out, = run_cli(["roles", role, "--prompt-only"])

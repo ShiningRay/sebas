@@ -35,6 +35,8 @@
 - 合并 commit 是当前 main 顶端的祖先（`git merge-base --is-ancestor <merge_commit> origin/main`），而非必须等于顶端——后续 PR 合并后顶端会前进
 - PR 声称的改动与实际 diff 一致
 - 关联 issue 的关闭状态正确
+- 任务包卡（正文含「子项清单」）按清单逐项核对交付与验收证据，整卡给一份结论；
+  缺项按阻断/应修分级，不因一卡多子项要求拆成多个 PR（规则见 [work-package-bundling.md](work-package-bundling.md)）
 
 ### 4. M-gate 验收
 

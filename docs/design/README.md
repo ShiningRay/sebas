@@ -129,7 +129,7 @@
 
 `review/` 下的报告是**存档证据**，其中出现的行号是当时那一版文件的行号，检索时按「行版」口径读，不再回改。
 
-## 开发流程 `process/`（14 篇）
+## 开发流程 `process/`（15 篇）
 
 | 文件 | 主题 |
 |---|---|
@@ -137,6 +137,7 @@
 | [process/oneline.md](process/oneline.md) | 一句话开工速查表：每个角色与 Coordinator 执行模式各一行，直接粘进 Harness |
 | [process/quickstart.md](process/quickstart.md) | 克隆后用 `tools/sebas-process` 起各角色 Agent |
 | [process/coordinator-dispatch.md](process/coordinator-dispatch.md) | Coordinator 派发模式：持久 Worker 连续派卡与容量（一卡一 PR） |
+| [process/work-package-bundling.md](process/work-package-bundling.md) | 工作包打包（B 模式）：强耦合小卡合成一张任务包卡（子项清单、单 PR） |
 | [process/worktree-build-cache.md](process/worktree-build-cache.md) | 多 worktree 共用依赖与 Crystal 编译缓存的用法与规范 |
 | [process/implementer-loop.md](process/implementer-loop.md) | 单卡选卡、续跑与收口契约 |
 | [process/development-workflow.md](process/development-workflow.md) | 开发工作流总纲：分支模型、里程碑、issue、验收、发版 |
