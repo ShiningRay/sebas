@@ -356,8 +356,8 @@ module Sebas
           provider = @providers.for_agent(agent_name) { @provider_factory.call(agent, nil) }
 
           # 工具协议 + 技能索引（M4.3-WP1 / M7.4-WP3 #446）：组装见 turn_system_prompt。
-          messages = [Providers::Message.new("system",
-            turn_system_prompt(registry, agent_name, agent, face.front_desk?, session_key))] + history
+          messages = token_trigger_messages(agent_name, agent, session_key, registry, face.front_desk?,
+            history, agent.memory.try(&.window) || 50)
 
           # steer drain 回调（M4.5-WP4）：固定顺序「工具结果落库 → drain →
           # 下一次模型调用」的轮边界唯一注入点

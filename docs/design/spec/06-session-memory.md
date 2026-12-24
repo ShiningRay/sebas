@@ -18,7 +18,7 @@
   - **同一映射**：主 turn 历史与 fork 快照共用 `Agents::TranscriptMessages`（快照的 tool 行同样转 user，此前各写一份且口径不一）；`session.read` / `session.topic_read` 行首附同一标记。
   - **读出口**：`sessions.read` 条目、`transcript.appended` 事件与归档文件带出 `source`（新键 `conversation_type` / `sender_id` / `thread_id` / `subject`）；`sessions.list.entries[].source` 带 `channel_type` / `account_id` / `account_name` / `conversation_type` / `conversation_id` / `thread_id` / `title` 与 `last_message`，`sessions.read` 带来源的行另投影 `sender: {id, display_name}`（[§9.2](09-admin-protocol.md)；M11-WP3/WP4）。
 - **working-set 内存模型**（Pi §2/§6）：只驻留活跃会话（活跃 transcript + live task + inbox），其余落盘；会话内存上界锚定「模型上下文窗口 + 固定余量」而非消息条数——支撑「数年消息史」。
-- **compaction**：接近上下文上限时压缩，summary 落在下一 turn 边界；老消息永远留在存储不删，配 FTS5 事后检索（Pi §3 机制）。
+- **compaction**：接近上下文上限时压缩，summary 落在下一 turn 边界；老消息永远留在存储不删，配 FTS5 事后检索（Pi §3 机制）。活跃会话在 turn 边界按 token 阈值自动封口（M11.6-WP2 #981，§6.1.1）。
 
 ### 6.1.1 话题段与 dormant 语义（M4x-TopicSeg-WP1，#539 已实施）
 
@@ -38,9 +38,19 @@
 - **闲置封口作业**（WP2 #540，契约 §2.2/§7.1）：配置链 `gateway.compaction.idle` → `agents.<id>.compaction.idle`（内置默认 `enabled=true` / `idle_after=30m` / `min_tokens=2000`；`idle_after` 支持 30m/2h/90s，loader 校验非法值）。`src/sessions/compaction/idle_sealer.cr` 是独立 supervisor 子树（30s 周期、不挂 scheduler）：open 段闲置 ≥ `idle_after` 且段内原文 token 估计（CJK 按 1、其余 4 字符≈1，首版启发式）≥ `min_tokens` 时，调压缩器生成摘要并按 `last_transcript_id` 锚点原子封口；`fork_child` / archived 不扫描，失败段保持 open 不阻塞 turn（§10）。**压缩器为 `LLMCompactor`**（M7.9-WP1 #424）：装配侧按 agent 取该 agent 绑定 Provider 生成结构化摘要（关键事实/决策/待办/未决问题），转写超 48000 字符时保尾部、失败上抛由 runner 跳过 `compact.after` 且段保持 open；`CompactionTailCompactor` 退为离线/确定性桩，不再是生产路径。
 - **动态封口 token 配置**（M11.6-WP1 #980，契约 [compaction-token-trigger.md](../proposals/compaction-token-trigger.md) §4.6）：`gateway.compaction.token` 与 `agents.<id>.compaction.token` 增 `enabled` / `ratio` / `context_window` / `threshold_tokens` / `models`（字段可空）；`Settings.resolve` 逐字段继承（默认 `enabled=true`、`ratio=0.8`、`context_window=32000`，gateway → `models.<agent.model>` → agent），显式 `threshold_tokens` 优先，否则 `floor(context_window × ratio)`（默认阈值 25600）。loader 校验 `ratio` ∈ (0,1)、窗口/阈值为正整数、`models` 键非空。
 - **token 估算唯一入口**（M11.6-WP1 #980）：`Sessions::Compaction::TokenEstimate`（`src/sessions/compaction/token_estimate.cr`）提供文本、文本列表与消息列表估算（CJK 每字 1，其余每 4 字符 1）；`IdleSealer.estimate_tokens`、`LLMCompactor.estimate_tokens`、`RequestMetrics.estimate_tokens` 保留签名与返回值，改为委托。触发与封口（WP2）另案。
+- **turn 边界 token 触发封口**（M11.6-WP2 #981，契约 [compaction-token-trigger.md](../proposals/compaction-token-trigger.md) §4.2/§4.3/§4.5）：
+  - 落点：`Gateway#agent_turn` 在 system 消息 + history 组装后、`AgentRuntime#run` 前同步判定；判定本体是 `Sessions::Compaction::TokenTrigger.evaluate` 纯函数（输入会话 kind、首轮 `messages`、open 段与原文行、`Settings.resolve` 的 token 配置、校准样本；本包按无样本 ratio=1）。
+  - 四条件：非 `fork_child` 且有 open 段、`token.enabled`、校准后估算（`messages` 逐条 content 之和 × ratio）≥ 阈值、open 段至少两条且可封部分（末条之前全部 open 段原文）≥ `min_tokens`。
+  - 锚点与结果：锚点取 open 段倒数第二条原文 id，末条触发消息进新段、会话保持 active；摘要输入为 `[open.first_transcript_id, 锚点]` 原文 content；成功后同 turn 按新状态重取 history。
+  - 每 turn 至多一次：封口后不重判，前缀仍超阈值只记 warn；触发原因写 info 日志；配置每 turn 取 `Config::CURRENT` 快照（热更新下一个 turn 生效）。
+- **共用封口过程**（M11.6-WP2 #981）：
+  - `Sessions::Compaction::SegmentSealer.seal` 收敛闲置封口、turn 边界 token 触发与 `/new` 三路——`CompactionRunner#run` → compactor → commit 回调 `Lifecycle::Store#seal_segment`；runner/compactor 仍由 `wire_compaction` 装配并随热更新复用。
+  - 失败：压缩器失败（`CompactionError`）或封口抛 `StoreError` 时 warn、段保持 open、本 turn 按未封口前缀继续。
+  - 竞态兜底（契约 §4.5，不加封口在途互斥）：提交前复核当前 open 段仍是快照同一段（段 id 一致），否则抛 `SealConflict` 让 runner 跳过 `compact.after`、由调用方 warn；既有锚点校验仍是第二道兜底（单条新消息下两路锚点可能相等，仅靠 `first - 1` 下界校验拦不住空段）。
 - **边界与未决**：
   - 摘要内容生成已落地（`LLMCompactor`，M7.9-WP1 #424）：turn 前缀（WP3 #541）、闲置封口作业（WP2 #540）、取回工具（WP4 #542）与归档触发点共用同一压缩器；分段压缩（超单模型窗口先切片再层级合并）与摘要版本化仍属后续包。
   - `sessions.dormant`（`mark_dormant`，时间阈值）仍只翻 status、不封口，它与「dormant = 无 open 段」的关系待裁决（[#160](https://github.com/ShiningRay/sebas/issues/160) 勘误 4）。
+  - turn 边界 token 触发的 usage 校准归 WP3 #982（本包按无样本判定）；`memory.window` 计数截尾与 `session.compact.*` payload 未动。
 
 ### 6.2 记忆分层
 
