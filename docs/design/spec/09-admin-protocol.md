@@ -34,6 +34,7 @@
 | 对话层命令（M10.6 #946） | `/fork <task> [--count N] [--mode all|any|allSettled] [--deadline 秒] [--role R]`（**斜杠对话命令，非管理命令**——不经 IPC/HTTP 命令面）：elevated 白名单闸、fork_child/在途 turn/归档三态拒绝、直发豁免 L3 审批、异步派发 join 结论回写本会话；判定细则见 [console-fork-command.md](../proposals/console-fork-command.md) §2 |
 | 命令面（M8.6，#653） | `commands.list`（HTTP 要求 token——2026-12-16 收紧裁决后不在匿名白名单，IPC 沿用既有读命令口径）：返回注册表 `name/usage/summary/elevated/read_only/channels`，与聊天内 `/help` 同源，供 TUI 补全与渠道注册消费；只读元数据，不含会话内容 |
 | 能力面（M9.3，#697） | `tools.list {agent?}`、`skills.list`、`skills.view {name}`（三条 HTTP 均要求 token——2026-12-16 收紧后仅 `sessions.list` 匿名；形状见 [capability-admin-view.md](../proposals/capability-admin-view.md) §3.2–§3.4）：`tools.list` 报 turn 期真值生效面与 allow 归一化、每工具 `source/side_effect/risk/included/excluded_by?`；`skills.list` 只读技能库（`usage{count,last_activity}`、`stale`、`usage_available`），`skills.view` 直读正文——两者都不写 usage、不过审批门、不受 `tools.allow` 裁剪 |
+| 记忆（M11.3-WP5，#960） | `memory.list / read / write / status`（HTTP `/api/v1/memory.*`，IPC 与 HTTP 同形；读 `GET`、写 `POST`，四条均要求 token）：五层记忆文件管理面，形状与语义见下方「记忆管理面」 |
 | 事件流 | `events.subscribe`（SSE / NDJSON 推送，按域过滤） |
 | LLM 指标（M7.5 §8） | `llm.metrics.snapshot {session_key}` 只读快照；`event.llm.request.*` 四类事件按 `llm.metrics` capability 过滤后推送 |
 | 会话 | `sessions.list / read`（只读查看，转录归档；过滤与回放契约见下方「会话查询」）；`sessions.ensure {session_key, peer}`（TUI 写命令，预登记空历史会话，见 TUI 提案 §2） |
@@ -45,6 +46,27 @@
 | 模型（M9.5，[models-admin.md](../proposals/models-admin.md)） | `models.list {provider}` / `models.refresh {provider}`（两条均 token 认证，IPC/HTTP 同形）：进程内缓存 600s、键含 `provider` + `base_url`；载荷 `{provider, base_url, fetched_at, cached, models:[{id, owned_by?}]}`；`refresh` 恒拉取、成功才覆盖；失败显式 `not_found` / `unauthorized` / `unsupported` / `unreachable`，不以空清单冒充；`agents.create` / `agents.update` 写成功后按缓存做软校验，缺失模型回 `warnings` 不阻断（同提案 §6） |
 | 配置 | `config.reload`（触发 §11.2 先验后换管线，返回接受/拒绝与原因）；`config.status`（当前配置摘要哈希、最近 reload 结果、restart 类待生效项） |
 | TUI 对话（M6.5，[tui-conversational-console.md](../proposals/tui-conversational-console.md)） | `tui.input {client_submission_id, session_key, peer, content}`（认证写命令；固定会话并持久去重）；`tui.submissions.get {peer, client_submission_id}`（找回提交状态）；`tui.admission {event_id, client_submission_id, session_key, status, reason}`（最终接受/拒绝）；`tui.output`、`transcript.appended`（持久 cursor 对账）；`approval.requested/decided`（提示，权威状态走 `approvals.pending`） |
+
+**记忆管理面（M11.3-WP5 #960，契约 [agent-memory-layers.md](../proposals/agent-memory-layers.md) §4.8 / E17）**：
+
+- 服务层单点 `Admin::Service::MemoryService`，IPC 与 HTTP 复用同一 `Commands` 执行体；
+  `memory.list` / `memory.read` / `memory.status` 为 `GET`，`memory.write` 为 `POST`，四条均要求 token。
+- `memory.list {agent_id}` 回 `{agent_id, layers:{soul,memory,user,history,note}, notes:[...]}`：
+  每层 `{exists, bytes, lines, mtime}`（缺失层 `exists=false`、`bytes/lines=0`、`mtime=null`），
+  `note` 层另带 `count` 与汇总，`notes` 按日期倒序（每项 `{date, exists, bytes, lines, mtime}`）。
+- `memory.read {agent_id, layer, date?}` 回 `{agent_id, layer, date, exists, bytes, sha256, content}`：
+  缺失层 `content=""`、`sha256` 为空串摘要、不建文件；`note` 必填合法 `date`，非 note 层带 `date` 回 400。
+- `memory.write {agent_id, layer, content, date?, expected_sha256?}` 只接受 `memory / user / note`；
+  `soul`（归 `agents.*` 发布原语）与 `history`（只由宿主追加）回 403 且不触碰文件。回执
+  `{agent_id, layer, date, bytes, sha256, filtered, filtered_categories, indexed}`：写 `user` 过敏感过滤
+  只报条数与类别、不回显内容；写 `note` 落盘即索引（`kind=note`、`key=<agent_id>:<date>`，`indexed=true`）；
+  `expected_sha256` 与磁盘当前内容不符回 409；每次成功写记账本 `memory.written`
+  （`run_id=memory:<agent_id>`，载荷 `agent_id / layer / bytes`，note 另带 `date`，不含正文）。
+- `memory.status {agent_id}` 回注入生效预算与开关（`Settings.resolve`）、巩固与 HISTORY 设置、
+  `consolidation{cursor, last_at, blocked_after, inflight, last_result}`（consolidator memo 键与账本最近
+  一次巩固结果）及 `indexed_notes`（`Store#memory_keys("note", "<agent_id>:")` 口径）。
+- 参数错误 400、未知 agent 404；非法 `agent_id`（`[a-z0-9][a-z0-9_-]*`，≤64 字符）、未知层名与
+  非法 `date` 均拒绝且不写文件。
 
 **Agent 导入（M11.2-WP3 #938，契约 [agent-manifest-format.md](../proposals/agent-manifest-format.md) §4.4）**：
 
@@ -248,13 +270,14 @@
 - HTTP：`Admin::HTTP::Server` 持有**同一个** `Commands` 实例（gateway 装配时注入），
   匿名判定（registry 各 handler 的 `anonymous?`，仅 `sessions.list`）在 token 闸之前分流，其余读写命令一律在闸后；
   `Commands.auth_required?` 是唯一认证口径（2026-12-16 收紧裁决，随 #853 落地）。
-- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 由 registry 派生，68 条表征基线）：`agents.list/create/update/import`、
+- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 由 registry 派生，72 条表征基线）：`agents.list/create/update/import`、
   `sessions.list/read`、`approvals.pending/approve/deny`、`tui.input`、`tui.submissions.get`、
   `sessions.ensure`、`fork`、`join`、`llm.metrics.snapshot`、`workflows.list`、
   `workflows.get`、`workflows.create/update/delete/enable`、`workflows.run`、`runs.cancel`、`runs.replay`、`tools.list`、
   `skills.list`、`skills.view`（以上 24 条为首批；`workflows.run` 为 2026-12-20
   手动立即运行补入），其后并入 `providers.list/get/create/update/delete/rotate-key`、
   `models.list/refresh/add/remove/enable`、`plugins.list/get/validate/install/enable/disable/activate/rollback/uninstall`、
+  `memory.list/read/write/status`（M11.3-WP5 #960 并入四条，基线 72 条）、
   `accounts.list/status/get/create/update/delete/enable/disable/rotate-credential`、`channels.probe`、
   `onboarding.begin/poll/cancel`（34 条；另有 `recoveries.resume/retry/skip/cancel`
   四条见下节）。**M10.1-WP1 #1020 补齐 `bindings.list/create/remove` 并锁定 67 条
@@ -355,7 +378,7 @@
   `agents.list`、`workflows.list`、`workflows.get`、`tools.list`、`skills.list`、`plugins.list`、`providers.list` 等数据面读命令）
   无 token 一律 fail-closed——HTTP 回 401，IPC socket 在 hello 无 token 时回 `ok:false` 认证错误；新增 handler 默认要 token，
   显式声明 `anonymous?` 才匿名。范围外的 IPC 专有非 REGISTRY 帧（如 `commands.list` 斜杠表、`templates.list` 等）
-  按各自分支既有认证口径，不在本条的 68 条 REGISTRY 闭集内。
+  按各自分支既有认证口径，不在本条的 72 条 REGISTRY 闭集内。
 - 形状约束：同一命令在两种传输上返回同一份 JSON（`{"sessions":[...],"entries":[...]}`、
   `{"agents":[...]}`、`{"pending":[...]}`、`{"entries":[...]}`、`{"result":...}`），
   由 `spec/admin/service_spec.cr` 在同一用例里同时起 IPC 与 HTTP 断言相等；

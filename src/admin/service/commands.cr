@@ -8,6 +8,8 @@ require "./command_handlers/**"
 require "./command_executors"
 require "./command_executors_writes"
 require "./command_executors_flows"
+require "./command_executors_memory"
+require "./memory"
 require "./sessions"
 require "./workflows"
 require "./workflow_writer"
@@ -117,6 +119,10 @@ module Sebas
         # （config 路径 + data_dir setup 锁 + vault + 热重载；会话簿记在服务
         # 内部）。未注入实现前命令存在但回 501。
         setter onboarding_service : ::Sebas::Admin::Service::OnboardingService?
+        # memory.list / read / write / status（M11.3-WP5 #960）：网关注入带
+        # live consolidator 的实例（在途状态可见）；未注入时执行体按 store +
+        # data_dir/agents 惰性构造，单命令可用。
+        setter memory_service : ::Sebas::Admin::Service::MemoryService?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
                        @metrics : ::Sebas::Admin::IPC::MetricsRegistry = ::Sebas::Admin::IPC::MetricsRegistry.new)
@@ -147,6 +153,7 @@ module Sebas
         include CommandExecutors
         include CommandExecutorWrites
         include CommandExecutorFlows
+        include CommandExecutorMemory
 
         private def self.build_registry : CommandRegistry
           {% begin %}

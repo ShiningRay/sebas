@@ -37,6 +37,19 @@ module Sebas
         private record ParsedOutput, memory : String, user : String
         private record PreparedInput, text : String, included : Int32, truncated : Bool
 
+        # 进程内最近创建的实例（M11.3-WP5 #960）：管理面 memory.status 未显式
+        # 注入实例时经类入口读取在途状态（gateway 每进程单实例，reload 复用）。
+        @@current : MemoryConsolidator? = nil
+
+        def self.current : MemoryConsolidator?
+          @@current
+        end
+
+        def self.inflight?(agent_id : String) : Bool
+          instance = @@current
+          instance ? instance.inflight?(agent_id) : false
+        end
+
         getter agents_root : Path
         property provider_for : String -> ::Sebas::Providers::Provider
 
@@ -55,6 +68,7 @@ module Sebas
           @generation = Atomic(Int32).new(0)
           @inflight = Set(String).new
           @inflight_mutex = Mutex.new
+          @@current = self
         end
 
         # 参数顺序容错：provider_for 在前、agents_root 在后。
@@ -73,6 +87,7 @@ module Sebas
           @generation = Atomic(Int32).new(0)
           @inflight = Set(String).new
           @inflight_mutex = Mutex.new
+          @@current = self
         end
 
         def running? : Bool
@@ -97,6 +112,12 @@ module Sebas
 
         def stop : Nil
           @running.set(false)
+        end
+
+        # 管理面 memory.status 查询在途状态（M11.3-WP5 #960）：内存态不落库，
+        # 仅在 consolidator 实例存在时可观察。
+        def inflight?(agent_id : String) : Bool
+          @inflight_mutex.synchronize { @inflight.includes?(agent_id) }
         end
 
         # 单轮扫描（可测试）：返回本轮成功巩固的 Agent 数。
@@ -143,16 +164,29 @@ module Sebas
           consolidate_agent(agent_id, settings, now)
         end
 
-        def cursor_key(agent_id : String) : String
+        # memo 键单点（M11.3-WP5 #960）：consolidator 与 memory.status 共用。
+        def self.cursor_key(agent_id : String) : String
           "#{CURSOR_PREFIX}:#{agent_id}:cursor"
         end
 
-        def last_at_key(agent_id : String) : String
+        def self.last_at_key(agent_id : String) : String
           "#{CURSOR_PREFIX}:#{agent_id}:at"
         end
 
-        def blocked_key(agent_id : String) : String
+        def self.blocked_key(agent_id : String) : String
           "#{CURSOR_PREFIX}:#{agent_id}:blocked_after"
+        end
+
+        def cursor_key(agent_id : String) : String
+          self.class.cursor_key(agent_id)
+        end
+
+        def last_at_key(agent_id : String) : String
+          self.class.last_at_key(agent_id)
+        end
+
+        def blocked_key(agent_id : String) : String
+          self.class.blocked_key(agent_id)
         end
 
         private def claim_inflight(agent_id : String) : Bool
