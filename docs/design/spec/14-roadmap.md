@@ -224,6 +224,9 @@
 >
 > **2026-12-24 M11.7 自动化验收（#1214）**：M11.7-WP1 #993（PR #1175）与 WP2 任务包 #1213（PR #1218）已合入；WP4 任务包 #1214（PR #1221）完成契约与文档回写、隔离实例复跑 E1–E18、故障注入与对照组，新增验收 23 例全过、定向 120 例全过、五条 No-Go 红线未复现，证据并入 [m11-gate.md](../review/m11-gate.md) M11.7 段。
 > 未验证项（真实 provider 终态摘要耗时分布、高并发 cron 段碎片化、TUI/Web 归属会话展示、运行中 gateway cron 真机链路等）见 gate；独立 Verifier 终验与 Maintainer Go/No-Go 待做，v0.9.0 仍以 M11 清零为准。
+>
+> **2026-12-25 M11.8 自动化验收（#1150）**：M11.8-WP1 任务包 #1215（PR #1225）已合入；WP3 #1150（PR #PENDING）完成 E1–E10 复核、捕获型 Provider 验收与中英身份探针矩阵/未验证清单，新增验收 4 例全过、定向与全量 spec 结果见 gate，三条 No-Go 红线未复现，证据并入 [m11-gate.md](../review/m11-gate.md) M11.8 段。
+> 未验证项（真实模型身份问答遵循度、真实 provider 前缀缓存抖动、真实渠道与三平台 OS 映射实测等）见 gate；独立 Verifier 终验与 Maintainer Go/No-Go 待做，v0.9.0 仍以 M11 清零为准。
 
 排期依据：热更新排 **M1**——「加账号」本身就是热更新组件矩阵的一行（账号增删=监督体 fiber 启停，§11.3），M1 核心验收要求账号数组「加了就生效」，四正交件必须同期落地（Hermes 无热重载的教训是「账号体系与重载割裂则用户必烦」）。插件层排 **M3**——可选模块后置：M0-M2 的扩展需求由 SKILL.md（A7）承接（§12.1 分工），主链路先稳。fork/join 排 **M4**——依赖 §8 协作层既有件（subagent 键先例、信号量、busy-interrupt 取消通道）与调度输入接口冻结（M4.1 开工条件 = 调度 WP1/WP2 已合或 admission/envelope 接口冻结，Q5 裁断）；语义定稿已随 M4.0 完成（[fork-join-semantics.md](../proposals/fork-join-semantics.md) 九问裁断 Q1–Q9）。
 
