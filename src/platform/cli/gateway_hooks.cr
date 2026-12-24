@@ -3,6 +3,7 @@ require "./gateway_dispatch"
 require "../../orchestration/workflow_directory"
 require "../../orchestration/reload/workflow_reloader"
 require "../../orchestration/recovery_dispatcher"
+require "../../orchestration/report_delivery"
 require "../../admin/service/workflow_writer"
 require "../../admin/service/workflow_run_writer"
 require "../../admin/service/run_replay_writer"
@@ -216,6 +217,10 @@ module Sebas
           @recovery_dispatcher = dispatcher
           engine.on_action_failed = ->(wf : ::Sebas::Orchestration::DSL::Workflow, run_id : String, action : ::Sebas::Orchestration::DSL::Action, result : ::Sebas::Tools::ToolResult) do
             dispatcher.on_action_failed(wf, run_id, action, result)
+          end
+          report_delivery = ::Sebas::Orchestration::ReportDelivery.new(@store, @executor, ledger)
+          engine.on_run_terminal = ->(wf : ::Sebas::Orchestration::DSL::Workflow, run_id : String, ctx_session : String, status : String, failed_action : String?, error : String?) do
+            report_delivery.on_run_terminal(wf, run_id, ctx_session, status, failed_action, error)
           end
           writer = ::Sebas::Admin::Service::RecoveryWriteService.new(@store, engine, dispatcher, ledger)
           @recovery_writer = writer
