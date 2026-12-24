@@ -5,6 +5,7 @@
 # 本 module 由 Gateway include，方法直接访问宿主的 @store / @lifecycle_store。
 require "../../sessions/compaction/segment_sealer"
 require "../../sessions/compaction/token_trigger"
+require "./usage_calibration"
 
 module Sebas
   module Platform
@@ -41,8 +42,10 @@ module Sebas
           open = @store.open_topic_segment(session_key)
           return messages unless open
           rows = @store.transcripts(session_key, open.first_transcript_id - 1)
+          # 校准样本（M11.6-WP3 #982）：本会话最近一次有效样本；模型不一致或无样本按 1。
+          calibration = usage_samples.get(session_key, agent.model)
           decision = Sessions::Compaction::TokenTrigger.evaluate(
-            kind, messages, open, rows, settings, nil, agent.model)
+            kind, messages, open, rows, settings, calibration, agent.model)
           return messages unless decision
 
           Log.info do
@@ -76,7 +79,7 @@ module Sebas
           new_messages = [Providers::Message.new("system", system_prompt)] +
                          turn_history(session_key, window, agent_name)
           if sealed_ok && Sessions::Compaction::TokenTrigger.over_threshold?(
-               new_messages, settings, nil, agent.model)
+               new_messages, settings, calibration, agent.model)
             estimate = Sessions::Compaction::TokenEstimate.estimate_messages(new_messages)
             Log.warn do
               "token trigger: prefix still over threshold after seal (session=#{session_key} " \
@@ -84,6 +87,26 @@ module Sebas
             end
           end
           new_messages
+        end
+
+        # usage 校准样本表（M11.6-WP3 #982，不持久化；供观测/测试）。
+        def usage_samples : UsageCalibration::Samples
+          @usage_samples ||= UsageCalibration::Samples.new
+        end
+
+        # 装配 turn 级 usage 配对（#982，契约 §4.4）：turn 边界估算只捕获一次；
+        # 备用模型接棒（fallback_count > 0）或模型不一致不更新样本。
+        private def attach_usage_calibration(runtime : ::Sebas::Agents::AgentRuntime,
+                                             messages : Array(::Sebas::Providers::Message),
+                                             agent_model : String) : Nil
+          estimate = ::Sebas::Sessions::Compaction::TokenEstimate.estimate_messages(messages)
+          runtime.on_usage = ->(session : String, round : Int32, model : String, usage : ::Sebas::Providers::Usage) do
+            if runtime.last_usage_fallback_count == 0
+              usage_samples.record(session, round, model, usage, estimate, agent_model)
+            end
+            nil
+          end
+          nil
         end
       end
     end
