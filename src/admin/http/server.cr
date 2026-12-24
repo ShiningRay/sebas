@@ -228,6 +228,13 @@ module Sebas
             ctx.response.print(%({"error": "invalid_argument: stdin source is local-CLI only; use file or env over HTTP"}))
             return
           end
+          # agents.import（M11.2-WP3 #938）：HTTP 只接受内联 manifest，
+          # 不允许读服务器路径；本地路径仅走 CLI/IPC。
+          if command == "agents.import" && params.has_key?("path")
+            ctx.response.status_code = 400
+            ctx.response.print(%({"error": "invalid_argument: agents.import over HTTP only accepts inline manifest"}))
+            return
+          end
           result = commands.call(command, params)
           if result.nil?
             ctx.response.status_code = 404

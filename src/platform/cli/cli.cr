@@ -10,6 +10,7 @@ require "./tui_bindings"
 require "./setup_command"
 require "./first_run_setup"
 require "./accounts_command"
+require "./agents_command"
 require "./mcp"
 
 module Sebas
@@ -56,6 +57,8 @@ module Sebas
           run_mcp(rest[1..], global_config)
         when "accounts"
           run_accounts(rest[1..], global_config)
+        when "agents"
+          run_agents(rest[1..], global_config)
         else
           Log.error { "unknown command: #{rest.first}" }
           print_help
@@ -393,6 +396,22 @@ module Sebas
         AccountsCommand.run(cleaned_args, data_dir, ctx.config_path, ctx.config_dir)
       end
 
+      private def run_agents(args : Array(String), global_config : String? = nil) : Int32
+        local_config, cleaned_args =
+          begin
+            strip_config_args(args)
+          rescue ex : ArgumentError
+            Log.error { ex.message.to_s }
+            return 1
+          end
+        explicit_config = local_config || global_config
+        resolved = resolve_tui_context(explicit_config)
+        return 1 unless resolved
+        ctx, config, _ = resolved
+        data_dir = ctx.with_data_dir(config.gateway.data_dir).data_dir
+        AgentsCommand.run(cleaned_args, data_dir)
+      end
+
       private def run_mcp(args : Array(String), global_config : String? = nil) : Int32
         local_config, cleaned_args =
           begin
@@ -431,6 +450,7 @@ module Sebas
         puts "  sebas tui [--config config.yaml] [--peer <peer>] [--agent <id>]  Open the conversational TUI"
         puts "  sebas setup [--config config.yaml]  Interactive first-run wizard (needs a TTY)"
         puts "  sebas accounts <list|probe|disable|enable|rotate-credential>  Channel accounts via the running gateway"
+        puts "  sebas agents import <path> [--dry-run]  Import AMF batch via the running gateway"
         puts "  sebas mcp <serve|token>             MCP server (help: sebas mcp)"
         puts "  sebas plugin <subcommand>           Plugin lifecycle (help: sebas plugin)"
         puts "  sebas crashwrite <store-path>       Crash-drill writer (test aid)"

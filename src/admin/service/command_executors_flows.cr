@@ -198,6 +198,60 @@ module Sebas
           end
         end
 
+        # agents.import（M11.2-WP3 #938）：IPC 可传 path（gateway 本机读取目录/
+        # 文件）或内联 manifest；HTTP 传输层在进入本方法前拒绝 path，只接受内联
+        # manifest。原子批次与撞名校验在 AgentAdmin#import_* 单点。
+        def agents_import(params : Hash(String, JSON::Any)) : Result
+          admin = @agent_admin
+          return Result.unavailable("agents.import not available: agent admin 未装配") unless admin
+          begin
+            manifest, path, dry_run = agents_import_args(params)
+            receipt =
+              if inline = manifest
+                admin.import_manifest(inline, dry_run)
+              else
+                admin.import_path(path || "", dry_run)
+              end
+            emit_import_events(receipt) unless dry_run
+            Result.ok(receipt)
+          rescue ex : ::Sebas::Agents::AgentAdminError
+            Result.invalid(ex.message.to_s)
+          rescue ex : ArgumentError
+            Result.invalid(ex.message.to_s)
+          end
+        end
+
+        private def agents_import_args(params : Hash(String, JSON::Any)) : {String?, String?, Bool}
+          allowed = ["manifest", "path", "dry_run", "type", "id"]
+          unknown = params.keys.reject { |key| allowed.includes?(key) }
+          raise ArgumentError.new("unknown field(s): #{unknown.join(", ")}") unless unknown.empty?
+          manifest = params["manifest"]?.try(&.as_s?)
+          path = params["path"]?.try(&.as_s?)
+          if manifest && path
+            raise ArgumentError.new("agents.import accepts exactly one of manifest or path")
+          end
+          if manifest.nil? && path.nil?
+            raise ArgumentError.new("agents.import requires manifest (inline) or path")
+          end
+          raise ArgumentError.new("manifest must not be empty") if manifest && manifest.strip.empty?
+          raise ArgumentError.new("path must not be empty") if path && path.strip.empty?
+          dry_run = params["dry_run"]?.try(&.as_bool?) || false
+          {manifest, path, dry_run}
+        end
+
+        private def emit_import_events(receipt : Hash(String, JSON::Any)) : Nil
+          imported = receipt["imported"]?.try(&.as_a?)
+          return unless imported
+          imported.each do |entry|
+            id = entry["agent_id"]?.try(&.as_s?)
+            next unless id
+            @event_sink.try(&.call("agent.created", {
+              "agent_id" => JSON::Any.new(id),
+              "template" => JSON::Any.new(""),
+            }))
+          end
+        end
+
         def agents_update(params : Hash(String, JSON::Any)) : Result
           admin = @agent_admin
           return Result.unavailable("agents.update not available: agent admin 未装配") unless admin
