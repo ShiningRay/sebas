@@ -1,11 +1,13 @@
 # frozen_string_literal: true
 
 require "./compactor"
+require "./token_estimate"
 require "../lifecycle/lifecycle"
 require "../../platform/store/topic_segment_store"
 
-# 共用封口过程（M11.6-WP2 #981，契约 compaction-token-trigger.md §4.3/§4.5）：
-# 闲置封口、turn 边界 token 触发与 `/new` 三路收敛到同一段代码——
+# 共用封口过程（M11.6-WP2 #981，契约 compaction-token-trigger.md §4.3/§4.5；
+# M11.7-WP2 #1213 增小段阈值入参，run 终态成为第四路调用方）：
+# 闲置封口、turn 边界 token 触发、`/new` 与 run 终态收敛到同一段代码——
 # `CompactionRunner#run(compactor, session_key, transcript)` → commit 回调
 # `Lifecycle::Store#seal_segment(session_key, anchor, TopicSegmentSummary)`。
 # runner / compactor 仍由 gateway 的 `wire_compaction` 装配、热更新复用。
@@ -22,8 +24,10 @@ module Sebas
         end
 
         # 压缩并封口。transcript 为空或无 runner/compactor 时按既有 `/new` 口径
-        # 只封段、不调 LLM。返回封口结果（无 open 段返回 nil）；失败抛异常，
-        # 异常向上传给调用方（runner 保证不写 `session.compact.after`）。
+        # 只封段、不调 LLM；min_tokens 非空且原文估算低于阈值时同样直接封段、
+        # 不调压缩器（M11.7 run 终态小段口径；既有三路传 nil 语义不变）。
+        # 返回封口结果（无 open 段返回 nil）；失败抛异常，异常向上传给调用方
+        # （runner 保证不写 `session.compact.after`）。
         def self.seal(store : ::Sebas::Platform::Store::Store,
                       lifecycle : Lifecycle::Store,
                       runner : CompactionRunner?,
@@ -31,9 +35,10 @@ module Sebas
                       session_key : String,
                       open : ::Sebas::Platform::Store::TopicSegment,
                       anchor : Int64,
-                      transcript : Array(String)) : ::Sebas::Platform::Store::TopicSegmentSeal?
+                      transcript : Array(String),
+                      min_tokens : Int32? = nil) : ::Sebas::Platform::Store::TopicSegmentSeal?
           ensure_open_unchanged!(store, session_key, open)
-          if transcript.empty? || runner.nil? || compactor.nil?
+          if transcript.empty? || small_segment?(transcript, min_tokens) || runner.nil? || compactor.nil?
             return lifecycle.seal_segment(session_key, anchor)
           end
 
@@ -44,6 +49,11 @@ module Sebas
               ::Sebas::Platform::Store::TopicSegmentSummary.new(result.summary, result.summary_tokens))
           end
           sealed
+        end
+
+        private def self.small_segment?(transcript : Array(String), min_tokens : Int32?) : Bool
+          return false unless threshold = min_tokens
+          TokenEstimate.estimate(transcript) < threshold.to_i64
         end
 
         private def self.ensure_open_unchanged!(store : ::Sebas::Platform::Store::Store,

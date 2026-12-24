@@ -217,7 +217,7 @@ module Sebas
                                      transcript : Array(String)) : ::Sebas::Platform::Store::TopicSegmentSeal?
           sealer = @idle_sealer
           Sessions::Compaction::SegmentSealer.seal(@store, @lifecycle_store,
-            sealer.try(&.runner), sealer.try(&.compactor), session_key, open, anchor, transcript)
+            sealer.try(&.runner), sealer.try(&.compactor), session_key, open, anchor, transcript, nil)
         end
 
         # A3 未知命令回执：单行、纯文本；不写 transcript。记录 intent 仅为

@@ -117,7 +117,7 @@ module Sebas
           # 共用封口过程（M11.6-WP2 #981）：runner → compactor → commit 回调
           # seal_segment；提交前复核 open 段仍是快照同一段（竞态兜底）。
           outcome = SegmentSealer.seal(@store, @lifecycle, @runner, @compactor,
-            session_key, open, anchor, transcript.map(&.content))
+            session_key, open, anchor, transcript.map(&.content), nil)
           !outcome.nil?
         end
 

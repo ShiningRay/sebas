@@ -4,12 +4,14 @@ require "../../orchestration/workflow_directory"
 require "../../orchestration/reload/workflow_reloader"
 require "../../orchestration/recovery_dispatcher"
 require "../../orchestration/report_delivery"
+require "../../orchestration/run_end_compaction"
 require "../../admin/service/workflow_writer"
 require "../../admin/service/workflow_run_writer"
 require "../../admin/service/run_replay_writer"
 require "../../admin/service/recovery_writer"
 require "../../sessions/scheduling/steer"
 require "../../sessions/scheduling/policy"
+require "../../sessions/compaction/run_terminal_sealer"
 require "../../log"
 
 module Sebas
@@ -222,10 +224,54 @@ module Sebas
           engine.on_run_terminal = ->(wf : ::Sebas::Orchestration::DSL::Workflow, run_id : String, ctx_session : String, status : String, failed_action : String?, error : String?) do
             report_delivery.on_run_terminal(wf, run_id, ctx_session, status, failed_action, error)
           end
+          wire_run_end_compaction(engine)
           writer = ::Sebas::Admin::Service::RecoveryWriteService.new(@store, engine, dispatcher, ledger)
           @recovery_writer = writer
           @ipc.commands.recovery_writer = writer
           dispatcher
+        end
+
+        # run 终态封口装配（M11.7-WP2 #1213）：挂 Engine 终态单一出口的
+        # 第二个回调，排在回执挂钩之后；nil 语义由 Engine 保持（不接 = 现状）。
+        # 回调内取 Config::CURRENT 快照做适用判定，runner/compactor 经
+        # @idle_sealer 取当前装配（wire_compaction 热更新复用同一实例）。
+        private def wire_run_end_compaction(engine : ::Sebas::Orchestration::Engine) : Nil
+          engine.on_run_terminal_seal = ->(wf : ::Sebas::Orchestration::DSL::Workflow, run_id : String, ctx_session : String, status : String, _failed_action : String?, _error : String?) do
+            evaluate_run_end_compaction(wf, run_id, ctx_session, status)
+            nil
+          end
+        end
+
+        # 每次评估记一条日志（run id、会话键、结果、段 id），不落正文；
+        # 适用判定、压缩器、存储层任一步抛错只记 warn，段保持 open、不重试。
+        private def evaluate_run_end_compaction(workflow : ::Sebas::Orchestration::DSL::Workflow,
+                                                run_id : String, ctx_session : String, status : String) : Nil
+          result = "failed"
+          segment_id : String? = nil
+          begin
+            config = ::Sebas::Platform::Config::CURRENT.get
+            if ::Sebas::Orchestration::RunEndCompaction.applicable?(workflow, ctx_session, config)
+              settings = ::Sebas::Sessions::Compaction::Settings.resolve(
+                config, ::Sebas::Orchestration::RunEndCompaction.agent_id(workflow))
+              sealer = ::Sebas::Sessions::Compaction::RunTerminalSealer.new(@store, @lifecycle_store)
+              outcome = sealer.seal(ctx_session, settings.min_tokens,
+                @idle_sealer.try(&.runner), @idle_sealer.try(&.compactor))
+              result = outcome.outcome
+              segment_id = outcome.segment_id
+            else
+              result = "not_applicable"
+            end
+          rescue ex : ::Exception
+            Log.warn(exception: ex) do
+              "run-end compaction evaluated run=#{run_id} session=#{ctx_session} status=#{status} " \
+              "result=failed segment=#{segment_id || "none"}"
+            end
+            return
+          end
+          Log.info do
+            "run-end compaction evaluated run=#{run_id} session=#{ctx_session} status=#{status} " \
+            "result=#{result} segment=#{segment_id || "none"}"
+          end
         end
 
         # runs.replay 装配（M9.2-WP4 #711）：语义在 RunReplayWriter（前置校验 +
@@ -330,7 +376,8 @@ module Sebas
           # touch 失败不改 admission 结果（事件已受理；仅元数据缺失）
           if receipt.status == "accepted"
             begin
-              @lifecycle_store.touch(session_key, "main", "user")
+              agent = workflow ? ::Sebas::Orchestration::RunEndCompaction.agent_id(workflow) : "main"
+              @lifecycle_store.touch(session_key, agent, "user")
             rescue ex
               Log.warn(exception: ex) { "hooks lifecycle touch failed (event=#{event_id})" }
             end
