@@ -319,7 +319,7 @@ Implementer 侧自动化证据齐备：M11.4 WP1–WP4 已合入，WP5 隔离实
 - 对照组：`session.read` / `session.topics` / `session.topic_read`（含 sealed 段真实路径）、`memory.search`（kind=memory）、`sessions.list` / `sessions.read` IPC、归档与 GC（E12）均不回归；`session.search` 自身与既有工具面并存。
 ## 标准四条与 CI
 - `crystal tool format --check` exit 0；ameba `bin/ameba.exe` **917 inspected, 0 failures**；release build exit 0（157.7s，产物 11,025,920 字节，`sebas 0.8.0 (dfad1b3ebafb)`，3 条既有告警）；全量 spec 见上。
-- 文档：`ruby tools/check_docs.rb` **FAIL 0，WARN 64**（无新增；m11-gate 压缩至 399 行）；`verify docs` 通过（0 blocker / 0 must_fix）；anchors 通过；CI 待 PR 创建后填写。
+- 文档：`ruby tools/check_docs.rb` **FAIL 0，WARN 64**（无新增；m11-gate 400 行）；`verify docs` 通过（0 blocker / 0 must_fix）；anchors 157 条、跳过 70 外部引用通过；CI：run `51640761095`（head `12dda78`）全绿——changes / docs / verify / e2e static / ameba、`spec / ubuntu-latest` 3314 examples 0 failures 0 errors 10 pending、`spec / windows-latest` 3309 examples 0 failures 0 errors 11 pending；Verify PR run `51640754983` verifier / final-verdict pass；release build 在 PR CI skipped 属既有口径（本机已实测）；mergeStateStatus=CLEAN。
 ## No-Go 红线复核（五条）
 | # | 红线 | 结论 | 证据 |
 |---|---|---|---|
@@ -334,7 +334,7 @@ Implementer 侧自动化证据齐备：M11.4 WP1–WP4 已合入，WP5 隔离实
 - E16 以文档断言 + `check_docs`/`verify docs`/anchors 为证据，未人读逐句；`docs/design/proposals/` 未改（非目标）。
 ## 发版口径与检查清单（M11.5）
 - [x] M11.5 WP1–WP5 #971–#975 已合入（PR #1202/#1207/#1208/#1209/#1211）；WP6 #976 本 PR（#1223）提交验收证据；契约 §6 E1–E16 逐项有证据或标注未验证；五条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0；改动文档 `verify docs` 与 anchors 通过。
-- [ ] PR CI 必检全绿（待 GitHub checks 最终核验）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.6/M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露；[ ] v0.9.0 发版产物校验随 release 流程执行。
+- [x] PR #1223 CI 必检全绿（run `51640761095`，被验 head `12dda78`）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.6/M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露；[ ] v0.9.0 发版产物校验随 release 流程执行。
 ## 判定
 Implementer 侧自动化证据齐备：M11.5 WP1–WP5 已合入，WP6 隔离实例验收 18 例、定向 142 例全过，E1–E16 逐项映射，五条 No-Go 红线未复现，标准四条本机等价通过，未验证项如实列出；**本记录不替代独立 Verifier 终验，也不构成 Maintainer Go 裁决**；PR CI 与 M11 其余子期清零待收口。
 ---
