@@ -325,7 +325,16 @@ Verifier 终验，也不构成 Maintainer 的 Go 裁决**；M11.3–M11.8 与 v0
 - 邻接路径：`spec/sessions/compaction/segment_sealer_spec.cr` 锚点竞态 E6（压缩在途另一路先封口 →
   `SealConflict`，不落第二条摘要、无 `compact.after`）通过；`spec/admin/commands_manifest_spec.cr` 命令表（含
   memory.* 与 sessions.search 并入后的 73 条口径）通过。
-- 验收新增夹具 `spec/acceptance/` 与 `spec/support/m11_3_acceptance_support.cr` 不改产品源码，三份文件共 1130 行。
+- 验收新增夹具 `spec/acceptance/` 与 `spec/support/m11_3_acceptance_support.cr` 不改产品源码（三份验收夹具文件）。
+
+## 可留观察（不阻断，非 M11.3 引入）
+
+- Crystal 1.22.3 的 Linux spec 二进制默认带 `-rdynamic`，把全部 Crystal 符号导出到 `.dynsym`/`.gnu.version`；
+  本卡新增验收 spec 后符号表规模越过 ld.so 可读范围，CI 两次出现加载期
+  `undefined symbol: xmlFree, version GLIBC_2.34`（实为版本索引越界读到 `.dynstr` 的乱码版本；上游同款问题
+  见 owasp-noir/noir PR #2710 的说明）。验收夹具在 `spec/support/m11_3_acceptance_support.cr` 附
+  `@[Link(ldflags: "-Wl,--no-export-dynamic")]` 取消导出（仅作用于 spec 二进制，不改产品源码与 CI 配置）；
+  后续 spec 继续增长时建议 CI 侧统一加 `--link-flags="-Wl,--no-export-dynamic"` 并监控 `.dynsym` 数量。
 
 ## 标准四条与 CI
 

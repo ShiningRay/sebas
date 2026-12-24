@@ -14,6 +14,14 @@ require "../../src/channels/email/adapter"
 require "./gateway_spec_helper"
 require "./fake_smtp_server"
 
+# Linux spec 二进制链接属性：Crystal 默认传 `-rdynamic` 导出全部符号；新增验收
+# 用例后 `.dynsym`/`.gnu.version` 规模越界，ld.so 会以乱序版本号报
+# `undefined symbol: xmlFree, version GLIBC_2.34`（Crystal 1.22.3 已知限制）。
+# 该注解只作用于包含本夹具的 spec 二进制，不影响产品构建与运行。
+@[Link(ldflags: "-Wl,--no-export-dynamic")]
+lib M113NoExportDynamic
+end
+
 # 记录每次 provider 请求并按脚本返回（未写脚本时回 "ok"）。
 class M113Provider < ::Sebas::Providers::Provider
   getter calls : Array(Array(::Sebas::Providers::Message))
