@@ -273,7 +273,7 @@ Implementer 侧自动化证据齐备：M11.3 七包实现与文档已合入，WP
 ---
 # M11.4 workflow 运行回执通道验收段（WP5 #968 自动化证据汇编，2026-12-24）
 > 期：M11 · v0.9.0；子期：M11.4；契约：[workflow-report-channel.md](../proposals/workflow-report-channel.md) §4–§6、§9。**执行与验收分离**：本段是 Implementer 侧隔离实例验收证据汇编（新增验收 spec + 既有 spec + CI），不是独立 Verifier 终验结论；终验由独立 Verifier 进程复核，v0.9.0 发版裁决归 Maintainer。行版口径：2026-12-24，`feat/968` 分支（base `ae452747`，已含 #1214）；范围 M11.4 五包（#964–#968）、E1–E13、故障注入、对照组与四条 No-Go 红线。
-- 包：WP1 #964 PR #1184 squash `c4590b1`；WP2 #965 PR #1188 squash `1fa43a7`；WP3 #966 PR #1194 squash `30695c8`；WP4 #967 PR #1196 squash `e7bf230`；WP5 #968 本 PR。
+- 包：WP1 #964 PR #1184 squash `c4590b1`；WP2 #965 PR #1188 squash `1fa43a7`；WP3 #966 PR #1194 squash `30695c8`；WP4 #967 PR #1196 squash `e7bf230`；WP5 #968 本 PR（#1222）。
 
 ## 环境与结果（2026-12-24，本机 Windows lane）
 - 夹具：`spec/support/m11_4_acceptance_support.cr`（隔离临时目录、临时 SQLite、假渠道适配器、脚本化工具、恢复派发器时钟盒与 Gateway 装载实例；沿用 #962/#1214 `-Wl,--no-export-dynamic` Linux 链接注解）；验收 spec：`spec/acceptance/m11_4_report_e2e_acceptance_spec.cr`（18 例）与 `spec/acceptance/m11_4_report_fault_acceptance_spec.cr`（5 例）。
@@ -302,7 +302,7 @@ Implementer 侧自动化证据齐备：M11.3 七包实现与文档已合入，WP
 - 对照组：无 report 存量 workflow（E1）；手写 `message.send` + `task.end` hook（adapter 1 封手写消息、`task.end` 观察到、账本无 report.*）；手工 `runs.replay` + 恢复收口（Attempt done 暂缓、收口后恰 1 封 done）；恢复派发 E4/E5；`NotificationDelivery` 由 `spec/orchestration/delivery_spec.cr` 定向全过。
 ## 标准四条与 CI
 - `crystal tool format --check` exit 0；ameba `bin/ameba.exe` **913 inspected, 0 failures**；release build exit 0（155.3s，产物 11,025,920 字节，`sebas 0.8.0 (ae4527474a45)`，3 条既有告警）。
-- 文档：`ruby tools/check_docs.rb` **FAIL 0，WARN 64**（无新增）；`verify docs` 通过；anchors 通过；CI 状态见 PR（待补）。
+- 文档：`ruby tools/check_docs.rb` **FAIL 0，WARN 64**（无新增）；`verify docs` 通过（0 blocker / 0 must_fix）；anchors 157 条、跳过 70 外部引用通过；CI：run `51630748262`（head `bcacc0a`）全绿——changes / docs / verify / e2e static / ameba、`spec / ubuntu-latest` 3296 examples 0 failures 0 errors 10 pending、`spec / windows-latest` 3291 examples 0 failures 0 errors 11 pending；Verify PR run `51630742501` verifier / final-verdict pass；release build 在 PR CI skipped 属既有口径，本机 release 已实测；mergeStateStatus=CLEAN。
 ## No-Go 红线复核（四条）
 | # | 红线 | 结论 | 证据 |
 |---|---|---|---|
@@ -317,8 +317,8 @@ Implementer 侧自动化证据齐备：M11.3 七包实现与文档已合入，WP
 - 真实高并发、多进程强杀窗口与网络超时未压测；故障注入用 SQLite trigger/关闭重开 store 模拟确定性崩溃窗口，未做 OS 级 kill -9 压测。
 - E13 以文档断言 + `check_docs`/`verify docs`/anchors 为证据，未人读逐句；`docs/design/proposals/` 未改（非目标）。
 ## 发版口径与检查清单（M11.4）
-- [x] M11.4 WP1–WP4 #964–#967 已合入（PR #1184/#1188/#1194/#1196）；WP5 #968 本 PR 提交验收证据；契约 §6 E1–E13 逐项有证据或标注未验证；四条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0；改动文档 `verify docs` 与 anchors 通过。
-- [ ] PR CI 必检全绿（待 GitHub checks 最终核验）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.5/M11.6/M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露；[ ] v0.9.0 发版产物校验随 release 流程执行。
+- [x] M11.4 WP1–WP4 #964–#967 已合入（PR #1184/#1188/#1194/#1196）；WP5 #968 本 PR（#1222）提交验收证据；契约 §6 E1–E13 逐项有证据或标注未验证；四条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0；改动文档 `verify docs` 与 anchors 通过。
+- [x] PR #1222 CI 必检全绿（run `51630748262`，被验 head `bcacc0a`）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.5/M11.6/M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露；[ ] v0.9.0 发版产物校验随 release 流程执行。
 ## 判定
 Implementer 侧自动化证据齐备：M11.4 WP1–WP4 已合入，WP5 隔离实例验收 23 例、定向 111 例全过，E1–E13 逐项映射，四条 No-Go 红线未复现，标准四条本机等价通过，未验证项如实列出；**本记录不替代独立 Verifier 终验，也不构成 Maintainer Go 裁决**；PR CI 与 M11 其余子期清零待收口。
 ---
