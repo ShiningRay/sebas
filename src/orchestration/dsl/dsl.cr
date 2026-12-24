@@ -31,15 +31,29 @@ module Sebas
       # 未知键，供 Validator 做键闭集校验（disabled 的 workflow 不校验）。
       record CompactionPolicy, seal_on_run_end : Bool = true,
         unknown_keys : Array(String) = [] of String
+      # workflow 级运行回执配置（M11.4-WP1 #964，workflow-report-channel.md
+      # §4.1）：on 闭集 done/failed/stopped，缺省 [failed, stopped]；
+      # channel/account/peer/template 必填，装载期由 Validator 校验账号命中、
+      # 非空与模板长度。缺段 = 无 report，行为与未配置完全一致。
+      record ReportPolicy,
+        on : Array(String) = ["failed", "stopped"],
+        channel : String = "",
+        account : String = "",
+        peer : String = "",
+        template : String = ""
       # agent：可省（M9.6-WP1 #736，契约 workflow-exec-agent.md §3）；非空时必须是
       # 已配置 agent，装载期只校验存在性，disabled/装配状态留运行期监督体。
       record Workflow, id : String, description : String, enabled : Bool,
         trigger : Trigger, actions : Array(Action),
         batch : ::Sebas::Sessions::Scheduling::SessionPolicyConfig?, agent : String? = nil,
-        recovery : RecoveryPolicy? = nil, compaction : CompactionPolicy? = nil
+        recovery : RecoveryPolicy? = nil, compaction : CompactionPolicy? = nil,
+        report : ReportPolicy? = nil
 
       module Parser
         extend self
+
+        REPORT_STATUSES = %w[done failed stopped]
+        REPORT_KEYS     = %w[on channel account peer template]
 
         def parse_workflow(raw : String) : Workflow
           doc = YAML.parse(raw)
@@ -62,8 +76,93 @@ module Sebas
             id, doc["description"]?.try(&.as_s?) || "",
             doc["enabled"]?.try(&.as_bool?) != false,
             trigger, actions, parse_batch(doc, id), parse_agent(doc), parse_recovery(doc, id),
-            parse_compaction(doc, id)
+            parse_compaction(doc, id), parse_report(doc, id)
           )
+        end
+
+        # 顶层 report 块（M11.4-WP1 #964，契约 §4.1/§4.5）：块须为 mapping，键闭集
+        # {on, channel, account, peer, template}，未知键与类型错误在解析期拒绝并
+        # 定位到 workflow.<id>.report.<field>；on 闭集 done/failed/stopped、非空、
+        # 无重复，缺省 [failed, stopped]。账号命中与 peer/template 非空、模板长度
+        # 留给 Validator（disabled 的 workflow 不校验 report）。
+        private def parse_report(doc : YAML::Any, wf_id : String) : ReportPolicy?
+          tag = "workflow.#{wf_id}.report"
+          # YAML::Any#[]? 对「缺键」与「键值为 null」同形，这里按原始 mapping 的
+          # 键存在性区分：显式写 report: null 仍按非 mapping 拒绝。
+          present = doc.raw.is_a?(Hash) && doc.as_h.has_key?(YAML::Any.new("report"))
+          return unless present
+          node = doc["report"]?
+          raise DSLError.new("#{tag} must be a mapping") if node.nil?
+          unless node.raw.is_a?(Hash)
+            raise DSLError.new("#{tag} must be a mapping")
+          end
+          node.as_h.each_key do |key|
+            name = report_key_name(key)
+            unless REPORT_KEYS.includes?(name)
+              raise DSLError.new("#{tag}.#{name}: unknown key")
+            end
+          end
+          on = ["failed", "stopped"]
+          present_on, raw_on = report_field(node, "on")
+          if present_on
+            list = raw_on.try(&.as_a?)
+            raise DSLError.new("#{tag}.on must be a list of strings") unless list
+            values = list.map do |item|
+              value = item.as_s?
+              raise DSLError.new("#{tag}.on must be a list of strings") unless value
+              value
+            end
+            raise DSLError.new("#{tag}.on must not be empty") if values.empty?
+            seen = Set(String).new
+            values.each do |value|
+              unless REPORT_STATUSES.includes?(value)
+                raise DSLError.new("#{tag}.on: unsupported status '#{value}' (allowed: done, failed, stopped)")
+              end
+              unless seen.add?(value)
+                raise DSLError.new("#{tag}.on: duplicate status '#{value}'")
+              end
+            end
+            on = values
+          end
+          ReportPolicy.new(
+            on,
+            parse_report_string(node, "channel", tag),
+            parse_report_string(node, "account", tag),
+            parse_report_string(node, "peer", tag),
+            parse_report_string(node, "template", tag)
+          )
+        end
+
+        # YAML 1.1 把未加引号的 on 解析为布尔键 true（与 F7 的值侧同类）：
+        # 归一为 "on"，避免设计示例中的 `on: [failed]` 被误判为未知键。
+        private def report_key_name(key : YAML::Any) : String
+          if name = key.as_s?
+            name
+          elsif key.raw == true
+            "on"
+          else
+            key.to_s
+          end
+        end
+
+        # 取 report 字段并保留「键存在但值为 null」与「缺键」的区分。
+        private def report_field(node : YAML::Any, name : String) : {Bool, YAML::Any?}
+          hash = node.as_h
+          key = YAML::Any.new(name)
+          return {true, hash[key]?} if hash.has_key?(key)
+          if name == "on"
+            bool_key = YAML::Any.new(true)
+            return {true, hash[bool_key]?} if hash.has_key?(bool_key)
+          end
+          {false, nil}
+        end
+
+        private def parse_report_string(node : YAML::Any, key : String, tag : String) : String
+          present, field = report_field(node, key)
+          return "" unless present
+          value = field.try(&.as_s?)
+          raise DSLError.new("#{tag}.#{key} must be a string") if value.nil?
+          value
         end
 
         # 顶层 compaction 块（M11.7-WP1 #993，契约 §4.6）：键闭集
@@ -207,8 +306,12 @@ module Sebas
         # 才失败，前序动作副作用已发生。求助并取结果类编排原语待后续 WP 设计。
         KNOWN_TOOLS = %w[message.send memory.search memory.save session.read fork join]
 
-        # 纯函数校验（热更新复用口径）：返回错误列表，空=合法
-        def validate(workflow : Workflow, agent_names : Enumerable(String)) : Array(String)
+        # 纯函数校验（热更新复用口径）：返回错误列表，空=合法。
+        # account_ids 为账号解析器（渠道类型 → 已配置账号 id），必传且无「放行」
+        # 缺省：调用点遗漏表现为编译错误，不允许静默跳过 report 账号校验
+        # （M11.4-WP1 #964，契约 §4.5）。
+        def validate(workflow : Workflow, agent_names : Enumerable(String),
+                     account_ids : String -> Enumerable(String)) : Array(String)
           errors = [] of String
           agents = agent_names.to_a
           validate_trigger(workflow, errors)
@@ -216,7 +319,39 @@ module Sebas
           validate_batch(workflow, errors)
           validate_agent(workflow, agents, errors)
           validate_compaction(workflow, errors)
+          validate_report(workflow, account_ids, errors)
           errors
+        end
+
+        # workflow.report 装载期校验（M11.4-WP1 #964，契约 §4.5）：
+        # channel/account 须命中 account_ids(channel)；peer/template 非空，
+        # template 不超过 4000 字符；enabled: false 的 workflow 不校验 report
+        # （沿用 disabled 先于校验的既有顺序）。
+        private def validate_report(workflow : Workflow,
+                                    account_ids : String -> Enumerable(String),
+                                    errors : Array(String)) : Nil
+          return unless workflow.enabled
+          report = workflow.report
+          return unless report
+          tag = "workflow.#{workflow.id}.report"
+          if report.channel.strip.empty?
+            errors << "#{tag}.channel: must not be empty"
+          else
+            ids = account_ids.call(report.channel).to_a
+            if ids.empty?
+              errors << "#{tag}.channel: channel '#{report.channel}' is not configured"
+            elsif report.account.strip.empty?
+              errors << "#{tag}.account: must not be empty"
+            elsif !ids.includes?(report.account)
+              errors << "#{tag}.account: account '#{report.account}' is not configured for channel '#{report.channel}'"
+            end
+          end
+          errors << "#{tag}.peer: must not be empty" if report.peer.strip.empty?
+          if report.template.strip.empty?
+            errors << "#{tag}.template: must not be empty"
+          elsif report.template.size > 4000
+            errors << "#{tag}.template: must be at most 4000 characters (got #{report.template.size})"
+          end
         end
 
         # workflow.compaction 键闭集校验（M11.7-WP1 #993，契约 §4.6）：

@@ -155,19 +155,20 @@ module Sebas
     it "E11 未知键由 Validator 拒绝；enabled:false 的 workflow 不校验 compaction" do
       enabled_wf = ::Sebas::Orchestration::DSL::Parser.parse_workflow(
         compaction_yaml("compaction:\n  seal_on_run_end: true\n  extra: 1"))
-      errors = ::Sebas::Orchestration::DSL::Validator.validate(enabled_wf, ["main"])
+      errors = ::Sebas::Orchestration::DSL::Validator.validate(enabled_wf, ["main"], ->(_c : String) { [] of String })
       errors.should eq(["workflow.cmp-wf.compaction.extra: unknown key"])
 
       disabled_wf = ::Sebas::Orchestration::DSL::Parser.parse_workflow(
         compaction_yaml("compaction:\n  seal_on_run_end: true\n  extra: 1", enabled: false))
-      ::Sebas::Orchestration::DSL::Validator.validate(disabled_wf, ["main"]).should be_empty
+      ::Sebas::Orchestration::DSL::Validator.validate(disabled_wf, ["main"], ->(_c : String) { [] of String }).should be_empty
       entry = ::Sebas::Orchestration::WorkflowDirectory.classify(
-        compaction_yaml("compaction:\n  extra: 1"), "cmp-wf.yaml", ["main"])
+        compaction_yaml("compaction:\n  extra: 1"), "cmp-wf.yaml", ["main"], ->(_c : String) { [] of String })
       entry.status.should eq(::Sebas::Orchestration::WorkflowDirectory::Status::Invalid)
       entry.errors.should contain("workflow.cmp-wf.compaction.extra: unknown key")
 
       disabled_entry = ::Sebas::Orchestration::WorkflowDirectory.classify(
-        compaction_yaml("compaction:\n  extra: 1", enabled: false), "cmp-wf.yaml", ["main"])
+        compaction_yaml("compaction:\n  extra: 1", enabled: false), "cmp-wf.yaml", ["main"],
+        ->(_c : String) { [] of String })
       disabled_entry.status.should eq(::Sebas::Orchestration::WorkflowDirectory::Status::Disabled)
     end
   end

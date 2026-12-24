@@ -25,6 +25,7 @@ module Sebas
                        @reload : -> ::Sebas::Orchestration::WorkflowReloader::Report,
                        @registered : String -> Bool,
                        @agent_ids : -> Array(String),
+                       @account_ids : String -> Array(String),
                        @ledger : (String, String, String -> Nil)? = nil)
         end
 
@@ -35,14 +36,15 @@ module Sebas
         private def parse_source(source : String) : {::Sebas::Orchestration::DSL::Workflow?, Array(String)}
           return {nil, ["source is required"]} if source.strip.empty?
           entry = ::Sebas::Orchestration::WorkflowDirectory.classify(
-            source, "inline", @agent_ids.call)
+            source, "inline", @agent_ids.call, @account_ids)
           case entry.status
           when .loaded?
             {entry.workflow, [] of String}
           when .disabled?
             workflow = entry.workflow
             if workflow
-              errors = ::Sebas::Orchestration::DSL::Validator.validate(workflow, @agent_ids.call)
+              errors = ::Sebas::Orchestration::DSL::Validator.validate(
+                workflow, @agent_ids.call, @account_ids)
               errors.empty? ? {workflow, [] of String} : {nil, errors}
             else
               {nil, ["disabled workflow has no parsed body"]}
@@ -60,7 +62,8 @@ module Sebas
         # workflow.id == id 的首个条目的 file，优先 Loaded / Disabled；无命中回退
         # <id>.yaml。只在 data_dir/workflows/ 内解析，不接受调用方传入路径。
         private def file_for(id : String) : Path
-          entries = ::Sebas::Orchestration::WorkflowDirectory.scan(@dir, @agent_ids.call)
+          entries = ::Sebas::Orchestration::WorkflowDirectory.scan(
+            @dir, @agent_ids.call, @account_ids)
             .select { |entry| entry.workflow.try(&.id) == id }
           entry = entries.find { |e| e.status.loaded? || e.status.disabled? } || entries.first?
           @dir / (entry.try(&.file) || "#{id}.yaml")
@@ -96,7 +99,8 @@ module Sebas
         # 的条目即冲突（不论状态、不论文件名），载荷带 file。取代「<id>.yaml 存在」
         # 与「已注册」两条判断——它们漏掉异名文件与未对账文件（F5）。
         private def find_existing(id : String) : ::Sebas::Orchestration::WorkflowDirectory::Entry?
-          ::Sebas::Orchestration::WorkflowDirectory.scan(@dir, @agent_ids.call).find do |entry|
+          ::Sebas::Orchestration::WorkflowDirectory.scan(
+            @dir, @agent_ids.call, @account_ids).find do |entry|
             entry.workflow.try(&.id) == id
           end
         end

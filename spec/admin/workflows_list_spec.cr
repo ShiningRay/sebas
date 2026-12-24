@@ -114,9 +114,10 @@ module Sebas
       fixture.close
     end
     agent_ids = ["main"]
+    account_ids = ->(_channel : String) { [] of String }
 
     it "目录扫描把六种判定与文件一一对应，revision 是内容 sha256" do
-      entries = ::Sebas::Orchestration::WorkflowDirectory.scan(fixture.dir, agent_ids)
+      entries = ::Sebas::Orchestration::WorkflowDirectory.scan(fixture.dir, agent_ids, account_ids)
       by_file = entries.to_h { |entry| {entry.file, entry} }
       by_file["ok.yaml"].status.should eq(::Sebas::Orchestration::WorkflowDirectory::Status::Loaded)
       by_file["disabled.yaml"].status.reason.should eq("disabled")
@@ -133,7 +134,7 @@ module Sebas
     end
 
     it "workflows.list 返回 workflows 与 directory 两段，skipped 带 reason 词表" do
-      result = ::Sebas::Admin::Service::Workflows.list(fixture.root, agent_ids)
+      result = ::Sebas::Admin::Service::Workflows.list(fixture.root, agent_ids, account_ids)
       result.ok?.should be_true
       payload = result.payload.as(Hash(String, JSON::Any))
       workflows = payload["workflows"].as_a
@@ -148,7 +149,7 @@ module Sebas
     end
 
     it "registered_ids 收敛 directory.loaded（M10.4-WP4 #907 §4.5）：空注册 → loaded 空、pending 全量" do
-      result = ::Sebas::Admin::Service::Workflows.list(fixture.root, agent_ids, [] of String)
+      result = ::Sebas::Admin::Service::Workflows.list(fixture.root, agent_ids, account_ids, [] of String)
       payload = result.payload.as(Hash(String, JSON::Any))
       payload["workflows"].as_a.should be_empty
       directory = payload["directory"]
@@ -217,7 +218,7 @@ module Sebas
     it "目录不存在时给空态（不报错、不 501）" do
       empty_root = Path[Dir.tempdir, "sebas-workflows-empty", Random::Secure.hex(6)]
       FileUtils.mkdir_p(empty_root)
-      result = ::Sebas::Admin::Service::Workflows.list(empty_root, agent_ids)
+      result = ::Sebas::Admin::Service::Workflows.list(empty_root, agent_ids, account_ids)
       result.ok?.should be_true
       empty_payload = result.payload.as(Hash(String, JSON::Any))
       empty_payload["workflows"].as_a.should be_empty
@@ -242,7 +243,7 @@ describe "workflows.list 四段语义（M10.4-WP4 #907）" do
           tool: memory.save
       ENGINE
     )
-    before = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ["engine-flow"])
+    before = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ->(_c : String) { [] of String }, ["engine-flow"])
     before_payload = before.payload.as(Hash(String, JSON::Any))
     before_payload["directory"]["loaded"].as_a.map(&.as_s).should eq(["engine-flow"])
     before_payload["directory"]["pending"].as_a.should be_empty
@@ -256,14 +257,14 @@ describe "workflows.list 四段语义（M10.4-WP4 #907）" do
           tool: memory.save
       HAND
     File.write(dir / "zz-hand.yaml", hand_raw)
-    after = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ["engine-flow"])
+    after = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ->(_c : String) { [] of String }, ["engine-flow"])
     after_payload = after.payload.as(Hash(String, JSON::Any))
     after_payload["directory"]["loaded"].as_a.map(&.as_s).should eq(["engine-flow"])
     pending = after_payload["directory"]["pending"].as_a
     pending.map(&.["id"].as_s).should eq(["hand-flow"])
     pending.first["file"].as_s.should eq("zz-hand.yaml")
     pending.first["revision"].as_s.should eq(Digest::SHA256.hexdigest(hand_raw))
-    settled = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ["engine-flow", "hand-flow"])
+    settled = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ->(_c : String) { [] of String }, ["engine-flow", "hand-flow"])
     settled_payload = settled.payload.as(Hash(String, JSON::Any))
     settled_payload["directory"]["loaded"].as_a.map(&.as_s).sort!.should eq(["engine-flow", "hand-flow"])
     settled_payload["directory"]["pending"].as_a.should be_empty
@@ -284,19 +285,19 @@ describe "workflows.list 四段语义（M10.4-WP4 #907）" do
           tool: memory.save
       GOOD
     File.write(dir / "broken.yaml", good)
-    intact = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ["broke-flow"])
+    intact = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ->(_c : String) { [] of String }, ["broke-flow"])
     intact.payload.as(Hash(String, JSON::Any))["directory"]["retained"].as_a.should be_empty
     # 手写改坏（enabled: false，id 可识别）：引擎仍注册，条目 Disabled 不再 Loaded
     # → retained。解析坏到 id 丢失的文件只能进 skipped（无 id 可关联）。
     File.write(dir / "broken.yaml", good.sub("trigger:", "enabled: false\ntrigger:"))
-    damaged = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ["broke-flow"])
+    damaged = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ->(_c : String) { [] of String }, ["broke-flow"])
     retained = damaged.payload.as(Hash(String, JSON::Any))["directory"]["retained"].as_a
     retained.map(&.["id"].as_s).should eq(["broke-flow"])
     retained.first["file"].as_s.should eq("broken.yaml")
     retained.first["reason"].as_s.should eq("disabled")
     # 文件被删（注册残留）也进 retained，reason 照实
     File.delete(dir / "broken.yaml")
-    gone = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ["broke-flow"])
+    gone = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ->(_c : String) { [] of String }, ["broke-flow"])
     gone_retained = gone.payload.as(Hash(String, JSON::Any))["directory"]["retained"].as_a
     gone_retained.map(&.["id"].as_s).should eq(["broke-flow"])
     gone_retained.first["file"].as_s.should be_empty
@@ -330,7 +331,7 @@ describe "workflows.list 四段语义（M10.4-WP4 #907）" do
           tool: memory.save
       DISF
     )
-    result = ::Sebas::Admin::Service::Workflows.list(root, ["main"])
+    result = ::Sebas::Admin::Service::Workflows.list(root, ["main"], ->(_c : String) { [] of String })
     payload = result.payload.as(Hash(String, JSON::Any))
     payload["directory"]["loaded"].as_a.map(&.as_s).should eq(["self-flow"])
     payload["directory"]["pending"].as_a.should be_empty

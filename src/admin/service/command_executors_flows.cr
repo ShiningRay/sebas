@@ -114,8 +114,10 @@ module Sebas
         end
 
         def workflows_list : Result
-          agent_ids = ::Sebas::Platform::Config::CURRENT.get.agents.keys
-          Workflows.list(@data_dir, agent_ids, @workflow_ids_getter.try(&.call))
+          config = ::Sebas::Platform::Config::CURRENT.get
+          agent_ids = config.agents.keys
+          account_ids = ->(channel : String) { config.channels.account_ids(channel) }
+          Workflows.list(@data_dir, agent_ids, account_ids, @workflow_ids_getter.try(&.call))
         end
 
         # ---- agents ----

@@ -86,7 +86,8 @@ module Sebas
         ledger: ::Sebas::Orchestration::Ledger.new(@store))
       @ledger_events = [] of Tuple(String, String)
       # 只注册已装载的 run-me；disabled-flow 不注册（与网关装载语义一致）
-      entries = ::Sebas::Orchestration::WorkflowDirectory.scan(dir, ["main"])
+      entries = ::Sebas::Orchestration::WorkflowDirectory.scan(
+        dir, ["main"], ->(_c : String) { [] of String })
       entries.each do |entry|
         workflow = entry.workflow
         @engine.register(workflow) if entry.status.loaded? && workflow
