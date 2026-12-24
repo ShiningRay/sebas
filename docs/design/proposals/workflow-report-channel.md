@@ -1,6 +1,6 @@
 # workflow 运行回执通道：cron/webhook run 终态的可配置回报出口（Proposal）
 
-> 状态：**accepted**（2026-12-20 定稿）；实现进度以期子卡 #963 为准。
+> 状态：**accepted**（2026-12-20 定稿）；实现进度以期子卡 #963 为准（WP1–WP4 已合入，WP5 独立验收待做）。
 > Tracking：[Proposal #948](https://github.com/ShiningRay/sebas/issues/948)。
 > 裁决：[accepted-design 评论](https://github.com/ShiningRay/sebas/issues/948#issuecomment-7880627787)｜
 > [研判 1](https://github.com/ShiningRay/sebas/issues/948#issuecomment-7879330728)。
@@ -16,7 +16,8 @@
 > 投递 / 幂等 / 账本语义与装载期校验。
 > 动作间数据流（`${<action>.result}`）与 webhook payload 注入只划边界不在本文（§3）。
 > 修订记录：2026-12-20 初稿（PR #947）；2026-12-20 按研判建议项定稿并排入 M11 子期 M11.4
-> （研判 Q1–Q5 取建议项，§7 落卡号，§8 转裁决记录）。
+> （研判 Q1–Q5 取建议项，§7 落卡号，§8 转裁决记录）；2026-12-24 按 #967 增 §11 实现偏差与口径回写，
+> 并对齐 §4.3 用户处置收口回执时序。
 
 ## 1. 背景
 
@@ -125,9 +126,11 @@ report:
 6. `needs_attention` / `waiting_user` 期间不出回执：这两个态的通知归 unattended-recovery，本契约不重复出站。
 
 - 整条谱系（原 Run + 全部 Attempt）每个状态至多一封；手工 `runs.replay` 与自动恢复同谱系、同判定。
-- 收口回执先于记录收口落库发送：回执幂等由键保证（§4.4），崩溃后重扫不会双发；投递失败不阻塞收口。
-- 用户处置终态（`skipped` / `superseded`）的写入口在 #832（M10-WP4）。该入口落地前这两个态没有调用点，
-  M11.4-WP3 以跨期 `blocked_by` 表达这一前置。
+- Attempt `done` 收口回执先于记录收口落库发送（`complete_run_recovery` 之前）：回执幂等由键保证（§4.4），
+  崩溃后重扫不会双发；投递失败不阻塞收口。用户处置终态（`skipped` / `superseded`）的回执经存储层落库后的
+  终止回调发出（先落库后回执，见 §11），投递失败不阻塞收口。
+- 用户处置终态（`skipped` / `superseded`）的写入口由 #832（M10-WP4）提供；#966 已接入该入口的落库后回调
+  （§11）。
 
 ### 4.4 投递、幂等与账本
 
@@ -136,6 +139,8 @@ report:
   幂等 memo、hook 门面与副作用记账；不新增通道抽象，不改 `message.send` 的接口。
 - **幂等键 `report:${trigger.event_id}:${status}`**：同一事件同一状态至多发出一次。重放、恢复重跑、收口重扫
   命同键时由 `message.send` 的 memo 短路（`done:` 不重发；`intent` 态按既有 fail-closed 口径记失败、不重发）。
+  实现另在发送前检查判定 Run 的账本是否已有 `report.*` 事件（含仅 `report.requested` 的丢失窗口），已评估即
+  不再发送（§11）。
 - **投递失败不重试**（Q4=A）：`no_adapter`、发送错误、hook deny、preflight 拒绝、`intent` 未知态均落账本
   `report.failed`，不改 run 终态与恢复记录状态。不复用 `Orchestration::Delivery`——该面绑定 commitments 的
   `reminders` 与升级预算，回执没有提醒升级语义。
@@ -285,3 +290,32 @@ WBS 见 [m11-workflow-report-channel.md](../plan/wbs/m11-workflow-report-channel
   `src/platform/store/store.cr`、`src/platform/store/run_recovery_store.cr`、`src/platform/config/schema.cr`、
   `src/platform/cli/gateway_hooks.cr`、`src/admin/service/workflow_writer.cr`、`src/tools/executor.cr`、
   `src/tools/registry.cr`、`src/channels/registry.cr`、`src/channels/tui/bridge.cr`。
+
+## 11. 实现偏差与口径回写（M11.4-WP4 #967）
+
+按 [proposal-lifecycle.md](../process/proposal-lifecycle.md) §3.3 记录 WP1–WP3 实现相对契约的偏差与运行口径，
+供 M11.4-WP5 验收对账：
+
+- **评估屏障与账本锚定**（#965/#966）：`ReportDelivery` 发送前先查判定回执的那次 Run 的账本——已有任意
+  `report.*` 事件（含仅 `report.requested` 的丢失窗口）即视为已评估、不再发送也不重试；跨 Run / 重放去重仍由
+  `message.send` memo 键 `report:${trigger.event_id}:${status}` 承担。`report.requested` 写失败则不发送；
+  `report.sent` / `report.failed` 写失败只保留 `report.requested`。账本载荷 `report.requested` / `report.sent`
+  为 `status` / `idempotency_key` / `channel` / `account` 四键，`report.failed` 另加 `error_code`
+  （工具失败取稳定错误码，异常取 `send_failed`）；不落正文、目标地址与凭据。
+- **崩溃循环重启上限的账本占位**（#965）：存储层 `recover!` 置 `failed` 的 `restart limit exceeded` 在
+  `resume_interrupted` 末尾评估，先以单条 `ledger_append_once` 写 `run.restart_limit_exhausted` 占位
+  （`restart_count`），再按同一规则发 `failed` 回执；仅对本次 Engine 已注册 workflow 生效，异常为
+  `restart limit exceeded`、无 `failed_action`。该 `run.*` 事件不属于三事件 `report.*`。
+- **用户处置收口回执时序**（#966）：Attempt `done` 收口先回执后 `complete_run_recovery`；用户 `skip` / `cancel`
+  的 `skipped` / `superseded` 经 `RunRecoveryStoreMethods#transition_run_recovery` 落库后的
+  `Store#on_run_recovery_terminated` 回调发回执（先落库后回执）。因此该路径若在落库后、回执前崩溃，回执不再
+  补发（与即时回执丢失窗口同口径）；投递失败只落 `report.failed`、不改终态。回调由 `RecoveryDispatcher`
+  初始化时安装到 Store 单一回调位。
+- **活动恢复记录与坏 payload 判定**（#966）：`active_run_recovery_for?` 按原 Run 匹配四持久态 + `claimed`
+  的恢复记录（跨 action）；任一活动记录 payload 解析失败即 fail-closed 视作存在，暂缓该 Run 回执；账本读取或
+  活动记录查询异常同样 fail-closed（暂缓 / 不发送）。
+- **恢复收口失败事实**（#966）：`run.failed_action` 取恢复记录 payload 的 `action_id`；`run.error` 取谱系内最近
+  一次 `failed` Run 的 `tasks.result` 原文（`stopped` 收口时取最近 failed Run），渲染时截断 500 字符；`run.id`
+  为收口所依据的 Run（`done` 为成功 Attempt；用户处置为谱系最近 Run），账本三事件挂在该 Run id 下。
+- **`report.on` 的 YAML 1.1 键归一**（#964）：未加引号的 `on:` 会被 YAML 1.1 解析为布尔键 `true`，解析器将其
+  归一为 `on`（与引号写法等价），故契约示例中的 `on: [failed, stopped]` 可直接装载。

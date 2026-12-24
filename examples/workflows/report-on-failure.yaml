@@ -1,0 +1,22 @@
+# workflow 运行终态回执示例（M11.4-WP4 #967）。
+# 契约：docs/design/proposals/workflow-report-channel.md §4；spec：docs/design/spec/07-orchestration.md §7.6。
+# 用法：复制到 <data_dir>/workflows/<id>.yaml 即随 gateway 装载；channel/account 须命中
+# 配置文件已声明的出站账号（本例对应 examples/config.example.yaml 的 email/personal-mailbox）。
+id: nightly-report
+description: "夜间摘要任务：失败或停止时回报终态与失败动作"
+trigger:
+  type: cron
+  schedule: "0 2 * * *"                  # 每日 2 点（cron 表达式按 UTC 语义换算）
+actions:
+  - id: gather
+    tool: memory.search
+    args: { query: "昨日要点", budget_tokens: 8000 }
+    replay: safe                         # 幂等，可安全重跑
+report:
+  on: [failed, stopped]                  # 终态闭集 done / failed / stopped 的子集；缺省 [failed, stopped]
+  channel: email                         # 复用 message.send 通道闭集
+  account: personal-mailbox              # 须命中已配置出站账号
+  peer: "ops@example.com"
+  template: |
+    workflow ${workflow.id} ${run.status}（run ${run.id}）
+    失败动作：${run.failed_action}：${run.error}
