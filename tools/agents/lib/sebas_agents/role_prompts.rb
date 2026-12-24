@@ -294,8 +294,9 @@ module SebasAgents
           "## 工作包打包（B 模式）",
           "- 拆卡前按 `docs/design/process/work-package-bundling.md` 判断：强耦合、同 scope、同验收面、总估时 1–3 pd 的小卡合成一张任务包卡（正文「子项清单」），子项不单独建 work_package 卡。",
           "- 跨目录/跨模块且 scope 并集挡住并行、验收互相独立、外部依赖未就绪或预计过大时不硬合；不同 milestone/Proposal 不合并。",
-          "- `Automation.scope` 取子项并集并过覆盖性校验；一个 `order`；WBS 只保留包卡，回链 Proposal / 设计文档 / 期父卡；建卡后跑 `check_card_metadata.rb` 与 `claim <N>` 自检。",
-          "- 存量已拆卡不自动合并；Maintainer 明确指令后由 Scribe 收拢并更新 WBS / 依赖 / Proposal 回链。",
+          "- 依赖取子项外部前置去重并集，写原生 `blocked_by` 并回读，正文依赖节保持镜像一致；非 issue 外部条件留 `plan/risks.md` E.1，不写 `Automation.external`。",
+          "- `Automation.scope` 取子项并集并过覆盖性校验；`Automation.order` 取一个组内唯一数组（非负整数三元组）；WBS 只保留包卡，回链 Proposal / 设计文档 / 期父卡；建卡后跑 `ruby tools/check_card_metadata.rb` 与 `ruby tools/sebas-process claim <N>` 自检。",
+          "- 存量已拆卡不自动合并；仅未开工卡（Todo、无活动 lease、无 open PR）按 Maintainer 明确指令收拢，迁移下游 `blocked_by` 到新包卡并更新 WBS / 依赖 / Proposal 回链。",
           ""
         ]
       when "implementer"

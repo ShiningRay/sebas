@@ -42,14 +42,16 @@ Scribe 仅在收到 Maintainer 明确排期指令后执行机械落地。实现�
 1. 起草或修订 `docs/design/plan/` 的 WBS、依赖、估时和验收条件，按文档门禁提交 PR。
 2. 创建或更新已批准的 milestone；不得擅自改变 active 主线或并行轨。
 3. 创建父子工作包 issue（挂 milestone、status=Todo、带 Automation 块），写目标、契约来源、范围、交付物、依赖、验收、证据和 Automation；强耦合、同 scope、同验收面的小卡按 [work-package-bundling.md](work-package-bundling.md) 合成一张任务包卡（正文子项清单），子项不单独建 work_package 卡。
-4. 设置 milestone、sub-issue、`blocked_by`，核对文档依赖与 Automation 一致。
+4. 设置 milestone、sub-issue、`blocked_by`，核对文档依赖与原生 `blocked_by` 一致。
 5. 建立 Proposal ↔ 设计文档 ↔ 工作包回链；父卡只做分组，不能代替依赖声明。
 6. 回报任务卡链接、未决外部依赖和开工三闸；**不直接指令 Implementer 开工**。
 
 **工作包粒度（B 模式）**：拆卡前先按 [work-package-bundling.md](work-package-bundling.md)
 判断能否打包——强耦合、同 scope、同验收面、总估时 1–3 pd 的小卡合成一张大工作包卡，
 Worker 整卡连续实现并只提一个 PR；跨目录、独立验收、外部依赖未就绪或预计过大时不硬合。
-存量已拆卡不自动合并，需 Maintainer 明确指令后由 Scribe 收拢并更新 WBS / 依赖 / Proposal 回链。
+存量已拆卡不自动合并，仅**未开工**卡（Todo、无活动 lease、无 open PR）在 Maintainer 明确
+指令后由 Scribe 收拢：迁移下游 `blocked_by` 到新包卡，旧卡 not planned / tracking 不得留悬空
+依赖，并更新 WBS / 依赖 / Proposal 回链。
 
 只允许无 kind label（即 work_package）的卡在条件齐备后由 Coordinator 经既有选卡流程认领并分配 worker；
 `kind:tracking` 父卡与 `kind:design` 设计卡（label 表达，#331）都不进入实现选卡。挂了 milestone 也不代表可执行，
@@ -59,8 +61,9 @@ Worker 整卡连续实现并只提一个 PR；跨目录、独立验收、外部�
 
 #### 依赖写边约定（#331 单源化）
 
-依赖唯一事实源是 GitHub 原生 `blocked_by`；正文「依赖」节与 `Automation.depends_on`
-已废除（写了也不读，残留 `depends_on`/`kind` 字段的 Automation 块判结构非法）。
+依赖唯一事实源是 GitHub 原生 `blocked_by`（专用端点写入并回读）；正文「依赖」节是建卡
+自检对账的人读镜像，须与原生边一致（调度不读它）；`Automation.depends_on` 已废除
+（残留 `depends_on`/`kind` 字段的 Automation 块判结构非法）。
 kind 由互斥 label 表达：`kind:design` / `kind:manual` / `kind:tracking`，
 无 label 即 `work_package`。
 
