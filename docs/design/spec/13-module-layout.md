@@ -35,6 +35,13 @@ src/platform/
                            # topic_segment_store.cr：话题段仓储——session_topic_segments 表（TOPIC_SEGMENT_SCHEMA_V12）
                            # 与开段/锚点封口/取段；开段与封口各自同事务维护 sessions.status 的 dormant⇄active
                            # （M4x-TopicSeg-WP1 #539；契约 topic-segment-compaction.md §3/§4/§10）
+                           # search_text.cr：会话检索文本规范化纯函数（CJK 单字预切分入库、查询转带引号短语 AND、
+                           # 不透传 FTS5 语法；M11.5-WP1 #971，契约 transcript-full-text-search.md §4.2）
+                           # transcript_search_store.cr：会话全文索引原语（TranscriptSearchStoreMethods：
+                           # index_transcripts / index_transcripts_batch 事务批量写、search_transcripts 范围过滤
+                           # 与 transcripts 真值校验、transcript_search_cursor 游标与格式版本、reset 重建、GC 前缀删；
+                           # M11.5-WP1 #971 / WP2 #972，契约 §4.1/§4.3–§4.5）；store.cr 的 search_memory 缺省排除
+                           # kind='session'、index_memory 按 key 删除限定 kind（#971）
   keys/                    # 凭据 keyring / 静态加密（§10.2）；vault 落盘为同目录
                            # temp + fsync + rename（0600，M4x-Setup-WP1 #557 收口原子性）
   setup/                   # 初始化事务核心（M4x-Setup-WP1 #557；契约
@@ -63,6 +70,11 @@ src/channels/
   lark/                    # ws_longconn.cr / webhook.cr
 src/routing/
   binding.cr               # 路由表（most-specific，纯函数 + 快照原子替换）
+src/sessions/
+  search/transcript_indexer.cr  # 会话全文检索后台索引器（M11.5-WP2 #972，契约 transcript-full-text-search.md
+                                # §4.3/§4.6）：独立 supervisor 子树（start/stop；周期 1s、单批 500 行/50ms 预算、
+                                # 批间 20ms 让出、失败退避封顶 60s、格式版本不等重建、drain 同步追平）；gateway 在
+                                # wire_compaction 装配，run 启动 / shutdown 与 IdleSealer 同停 / reload 复用实例
 src/agents/
   agent.cr                 # Agent 实例（大脑：人格+记忆+会话库+工具集+模型）
   pool.cr                  # per-session worker 池（并发上限、会话分片队列）
@@ -132,6 +144,10 @@ src/tools/
   executor.cr              # ReAct ToolExecutor + Observer【A6】
                            # topic_tools.cr：话题段取回只读工具 session.topics / session.topic_read
                            # （越权口径同 session.read；M4x-TopicSeg-WP4 #542，契约 §6）
+                           # session_search_tool.cr：当前会话只读全文检索工具 session.search（M11.5-WP3 #973，
+                           # 契约 transcript-full-text-search.md §4.4）：query ≤200 字符、limit 默认 10 上限 20、
+                           # 范围固定 ToolContext#session_key（不符回 scope_denied）；executor.cr 的
+                           # memory.search / memory.save 拒收保留 kind=session
   web/                     # 网页搜索与抓取工具面（M7.6，契约 web-search-fetch.md；
                            # 契约定案见 §4.2.2）：
                            # config.cr 值对象与纯函数校验（两个能力独立启用、默认关闭）、
@@ -149,6 +165,8 @@ bench/                     # 运行基准 harness 与场景（M6.6，新增目�
   results/                 # 经验收的摘要 JSON；逐事件样本只在固定基准机产物目录，不进 Git
   schema/                  # 版本化结果 schema 与验证入口（具体形状由 WP1 交付）
 src/admin/
+  service/transcript_search.cr  # 管理面 sessions.search 服务层单点（M11.5-WP4 #974，契约 §4.4）：全局 /
+                                # session_key / agent_id / 交集检索、参数校验、会话状态与摘录；IPC 与 HTTP 共用
   commitment_admin.cr      # 承诺与提醒管理面（M5.3-WP2 / M6.3-WP2）：命令闭集
                            # commitments.list/get/create/update/pause/snooze/
                            # complete/cancel、checkpoints/deliveries/reminders.list、
