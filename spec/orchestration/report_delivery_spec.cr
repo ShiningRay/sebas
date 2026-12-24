@@ -346,6 +346,44 @@ module Sebas
       store.close
     end
 
+    it "engine refused-retry and lost-claim paths emit failed receipts" do
+      store = report_spec_store
+      adapter = ReportSpecAdapter.new
+      channels = Channels::Registry.new
+      channels.register(adapter)
+      executor = Tools::Executor.new(Tools.default_registry(channels), channels)
+      ledger = Orchestration::Ledger.new(store)
+      engine = Orchestration::Engine.new(store, executor, ledger: ledger)
+      delivery = Orchestration::ReportDelivery.new(store, executor, ledger)
+      report_spec_wire(engine, delivery)
+
+      refused_wf = report_spec_workflow(
+        "wf-refused", ["failed"], "status=${run.status} action=${run.failed_action} error=${run.error}",
+        [report_spec_action])
+      refused_id = "run:wf-refused:evt-refused"
+      store.memo_insert?("action:#{refused_id}:send-step", "failed:previous").should be_true
+      engine.run_sync(refused_wf, "evt-refused").ok?.should be_false
+      store.task_status?(refused_id).should eq("failed")
+      adapter.sends.last[1].should eq(
+        "status=failed action=send-step error=action send-step previously failed (memo kept); recovery refuses retry")
+      report_spec_kinds(store, refused_id).should contain("action.retry_refused")
+      report_spec_kinds(store, refused_id).should contain("report.sent")
+
+      claim_wf = report_spec_workflow(
+        "wf-claim", ["failed"], "status=${run.status} action=${run.failed_action} error=${run.error}",
+        [report_spec_action])
+      claim_id = "run:wf-claim:evt-claim"
+      store.memo_insert?("action:#{claim_id}:send-step", "running").should be_true
+      engine.run_sync(claim_wf, "evt-claim").ok?.should be_false
+      store.task_status?(claim_id).should eq("failed")
+      adapter.sends.last[1].should eq(
+        "status=failed action=send-step error=action send-step execution claim not acquired (interrupted residue or concurrent owner); outcome_unknown")
+      report_spec_kinds(store, claim_id).should contain("action.outcome_unknown")
+      report_spec_kinds(store, claim_id).should contain("report.sent")
+      adapter.sends.size.should eq(2)
+      store.close
+    end
+
     it "emits one failed receipt when recover! hits restart limit" do
       store = report_spec_store
       adapter = ReportSpecAdapter.new
