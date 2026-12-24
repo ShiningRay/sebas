@@ -45,6 +45,8 @@ worktree + scope，使用新的 worktree/branch，不改动上一张卡的 workt
 ```
 核对分配（issue / lease_id / branch / worktree / scope）
   → 读 issue 的「目标 / 契约来源 / 验收」三节
+  → 若正文含「子项清单」（任务包卡），按清单在同一 worktree/branch 连续完成全部子项
+    （不拆多个 PR，不自行创建子卡；PR 正文逐项报告测试/证据与未测项）
   → 在分配 worktree 的 branch 上实现，跑本地三门禁（crystal spec / format --check / ameba）
   → 提 PR，body 写 "Fixes #<issue号>"，并自带 CHANGELOG.md 条目
     （[Unreleased] 段内，与正文 sebas-changelog marker 块同文；#309）
@@ -58,6 +60,10 @@ worktree + scope，使用新的 worktree/branch，不改动上一张卡的 workt
 合并由 Coordinator 按单一合并队列（`queue --apply`）串行推进，并另行发起独立 Verifier；
 worker 不执行 `queue` / `merge` / `unclaim`，也不自验自合。合并前置与验收证据仍按本文
 「合并前置」与「验收标准自查」准备，供 Coordinator / Verifier 核对。
+
+任务包卡（正文含子项清单）的粒度与打包规则见
+[work-package-bundling.md](work-package-bundling.md)：worker 整卡连续实现并只提一个 PR，
+不把子项拆成多张卡/多个 PR；PR 正文逐项对应清单给出证据，供 Verifier 逐项核验。
 
 收口前的 Lesson 检查只问一句：**本轮是否有可复用教训？** 有则新建 Lesson，或把新案例、
 适用范围或反例追加到同题 Lesson；无则跳过，不要求填「无」，也不为凑数造 Lesson。
@@ -159,6 +165,7 @@ git log --oneline HEAD..origin/<branch>  # 远端是否有别人的新提交
 - format 绿（CI run 链接）*
 - 文档更新（diff 链接）
 - 平台相关代码有 CI 覆盖平台的编译证据（macOS 腿暂停期间为 ubuntu/windows 两平台）
+- 任务包卡：正文「子项清单」每一项都有对应交付与测试/验收证据
 
 \* 纯文档 PR（仅改 docs/、*.md、LICENSE 等）豁免 spec/ameba/format 三项——
 CI 的 changes job 会跳过这些步骤，以 docs-check 和 review 意见按证据处置作为验收依据。

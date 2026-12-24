@@ -78,4 +78,15 @@ class OnelineSheetTest < Minitest::Test
     assert_includes coordinator, "orchestration send --to dispatch:<id>"
     assert_includes coordinator, "不重复 worker-start"
   end
+
+  def test_lines_describe_work_package_bundling
+    scribe = SebasAgents::RolePrompts.oneline("scribe")
+    assert_includes scribe, "work-package-bundling"
+    assert_includes scribe, "子项不单独建 work_package 卡"
+    worker = SebasAgents::RolePrompts.oneline("implementer")
+    assert_includes worker, "若卡正文含子项清单（任务包卡）"
+    assert_includes worker, "只开一个 PR"
+    verifier = SebasAgents::RolePrompts.oneline("verifier")
+    assert_includes verifier, "任务包卡（正文含子项清单）按清单逐项核对"
+  end
 end

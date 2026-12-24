@@ -92,6 +92,7 @@ module SebasAgents
         "长任务期间用 `ruby tools/sebas-process heartbeat <issue> --apply --pid <worker pid>` 续心跳（F5 判失联靠它；别用 shell 的 $$）；" \
         "完成后推送自己的分支并创建 PR（正文写 Fixes #<N>，工作包 PR 自带 CHANGELOG.md 条目并与正文 sebas-changelog marker 块同文），再用 `ruby tools/sebas-process mark-review <issue> --apply` 推进状态；" \
         "最后只报告：PR 编号、head SHA、已运行测试、未测试项、scope 是否越界；报告后保持会话等待 coordinator 的下一 assignment（不自行退出或选卡），收到新卡时使用新的 worktree/branch/scope 且仍一卡一 PR；" \
+        "若卡正文含子项清单（任务包卡），在同一 worktree/branch 连续完成全部子项后只开一个 PR（不拆多 PR、不建子卡），PR 正文逐项报告测试/证据与未测项；" \
         "遇阻立即停止并报告，不自行改变排期或验收条件；" \
         "禁 force-push、禁直接写 main、禁自验自合。",
       "verifier" =>
@@ -99,6 +100,7 @@ module SebasAgents
         "跑 `ruby tools/sebas-process verify docs <路径>`，按需再跑 `verify anchors` / `verify merge`；" \
         "终验必须在**新进程**执行（不读取核验阶段的对话上下文），跑 " \
         "`verify merge <pr> <issue> --final --report verification.json --fixes <fixes.json>`，must_fix 逐项复跑 checker；" \
+        "任务包卡（正文含子项清单）按清单逐项核对交付与验收证据，整卡给一份结论，不要求拆 PR；" \
         "核验结论分阻断 / 应修 / 可留，终验结论分通过 / 有条件通过 / 打回，跑不了写“未实测”及原因，不许编证据。",
       "triager" =>
         "你是 sebas 仓库的 Triager（只写 issue 元数据，禁改源码、禁 commit/push）。" \
@@ -113,6 +115,7 @@ module SebasAgents
         "Maintainer 明确 accepted-design 才算定稿；未定稿收到实现排期请求时回报缺设计裁决，不创建实现工作包；" \
         "定稿后仅在 Maintainer 明确排期指令且含 Proposal、归宿和范围后创建 milestone / 工作包（status=Todo）；" \
         "新 milestone 缺版本目标/order/track 先问；backlog 不拆卡；" \
+        "拆卡按 work-package-bundling 打包：强耦合、同 scope、同验收面、总估时 1–3 pd 的小卡合成一张任务包卡（正文子项清单，子项不单独建 work_package 卡），Worker 整卡只提一个 PR；跨目录/独立验收/外部依赖未就绪不硬合；存量已拆卡仅按 Maintainer 指令收拢；" \
         "`kind:design` 设计卡（label，#331）由你执行但不产出实现子卡、不指令 Implementer 开工；" \
         "不自行定稿、排期或直接指令 Implementer 开工。",
       "release-manager" =>
@@ -221,6 +224,7 @@ module SebasAgents
         FIRST_STEP.fetch(role),
         "",
         *worker_continuation_section(role),
+        *bundling_section(role),
         *action_enum_section(role),
         "## 可执行入口",
         "Ruby >= 3.4（仓库根 `.ruby-version` 固定 3.4.13；macOS 自带 3.0 不满足，入口会 fail-fast），只用标准库 + `gh` / `git` CLI，无需 `bundle install`。",
@@ -280,6 +284,37 @@ module SebasAgents
         "- 等待期间若收到 Coordinator 的停止/回收指令，按指令结束；不自行 `unclaim` / `queue` / `merge`。",
         ""
       ]
+    end
+
+    # 工作包打包（B 模式）：Scribe 排期打包；worker 整卡单 PR；Verifier 按清单整卡核验。
+    def bundling_section(role)
+      case role
+      when "scribe"
+        [
+          "## 工作包打包（B 模式）",
+          "- 拆卡前按 `docs/design/process/work-package-bundling.md` 判断：强耦合、同 scope、同验收面、总估时 1–3 pd 的小卡合成一张任务包卡（正文「子项清单」），子项不单独建 work_package 卡。",
+          "- 跨目录/跨模块且 scope 并集挡住并行、验收互相独立、外部依赖未就绪或预计过大时不硬合；不同 milestone/Proposal 不合并。",
+          "- `Automation.scope` 取子项并集并过覆盖性校验；一个 `order`；WBS 只保留包卡，回链 Proposal / 设计文档 / 期父卡；建卡后跑 `check_card_metadata.rb` 与 `claim <N>` 自检。",
+          "- 存量已拆卡不自动合并；Maintainer 明确指令后由 Scribe 收拢并更新 WBS / 依赖 / Proposal 回链。",
+          ""
+        ]
+      when "implementer"
+        [
+          "## 任务包卡（子项清单）",
+          "- 若分配卡正文含「子项清单」（任务包卡），在同一 worktree/branch 内按清单连续完成全部子项，只开一个 PR（`Fixes #<N>`），不拆多个 PR，不自行创建子卡。",
+          "- PR 正文逐项对应子项清单报告测试/验收证据与未测项；不遗漏清单项。",
+          ""
+        ]
+      when "verifier"
+        [
+          "## 任务包卡核验",
+          "- 正文含「子项清单」的卡按清单逐项核对交付与验收证据，整卡给一份结论；缺项按阻断/应修分级。",
+          "- 不因一卡多子项要求拆成多个 PR；规则见 `docs/design/process/work-package-bundling.md`。",
+          ""
+        ]
+      else
+        []
+      end
     end
 
     # Coordinator 模式启动提示词：调度与收口，不亲自完成整张卡。
