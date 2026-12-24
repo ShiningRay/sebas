@@ -86,8 +86,9 @@ Maintainer 在研判评论逐项勾选后指令「通过排M11」。本契约据
   `memory.inject.enabled=false` 时身份块仍按 `identity.inject.enabled` 独立生效。每层带固定小标题定界；层缺失整层不出现。
 - 三层组装是单一纯函数（输入为三层文本与生效预算，输出为注入段）。fork 快照的 `system_prompt` 段
   由 `parent_persona` 改为同一组装函数的输出，冻结于快照；其余自组 system 消息的路径不在本期。
-- 预算（Q2）：各层独立 token 预算，估算口径与 `IdleSealer#estimate_tokens` 相同（CJK 按 1、
-  其余 4 字符约 1 token）；超限保留头部，尾部追加一行截断标注（注明省略的估算 token 数）；预算 0 不设限。
+- 预算（Q2）：各层独立 token 预算，估算口径统一委托 `Sessions::Compaction::TokenEstimate`（CJK 按 1、
+  其余 4 字符约 1 token；`IdleSealer#estimate_tokens` 保留为委托入口、签名与口径不变）；超限保留头部，
+  尾部追加一行截断标注（注明省略的估算 token 数）；预算 0 不设限。
 - 快照纪律：每 turn 读一次文件，手改后下一 turn 生效；注入文本不写 transcript、不进日志。
 - 行为变更：存量 agent 的默认 SOUL 文案自此进入 prompt。`memory.inject.enabled` 可按全局或
   按 agent 关闭；关闭时 system 消息与本期之前逐字节一致。
@@ -291,7 +292,7 @@ turn 收尾挂点均已交付，作复用基座；#159 未排期，不建边；#
 - **笔记越权**：每日笔记入全局 `search` 虚表后，靠 key 前缀的归属过滤守住（E10）；既有的
   `memory.save` 全局条目不在本期收口；#950 的检索权限模型把该项列为非目标，收口须另案提案。
 - **与 #950 / #951 的衔接**：三者都动检索层或 token 估算。本期复用 `Store#index_memory` 与
-  `IdleSealer` 的估算口径，不新增第二套；#951 排期后若改这些接口，须同步本契约 §4.4；#950（M11.5）只给 `index_memory`
+  `IdleSealer#estimate_tokens`（现委托 `TokenEstimate`）的估算口径，不新增第二套；#951 排期后若改这些接口，须同步本契约 §4.4；#950（M11.5）只给 `index_memory`
   的删除加 `kind` 限定、不改签名；#951（M11.6）把估算抽成 `TokenEstimate`，`IdleSealer#estimate_tokens` 保留为委托入口、
   签名不变。两者已在 §4.4 同步。
 - 存量用户不受影响：未配置 `memory.*` 时，除注入外装载、热更新与 turn 历史截尾行为不变（对照组）。

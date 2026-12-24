@@ -52,6 +52,8 @@ cache 预热降级为附带收益，不再是设计目标。
    ▼
 闲置超过 idle_after（per-agent 可配）
    │  后台扫描发现：open 段闲置超时 且 距上次封口有新消息
+   │  或活跃 turn 边界：校准后前缀估算 ≥ token 阈值（compaction-token-trigger.md；M11.6 #951）
+   │  锚点取 open 段倒数第二条，触发消息进新段（下一段 first = 锚点 + 1）
    ▼
 封口（seal）：LLM 压缩该段原文 → 摘要 + 元数据，段状态置 sealed
    │
