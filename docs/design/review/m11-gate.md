@@ -327,7 +327,7 @@ Implementer 侧自动化证据齐备：M11.5 WP1–WP5 已合入，WP6 隔离实
 ## 故障注入与对照组
 - 故障注入：压缩器失败/空摘要（E5，provider 报错 + 空摘要 + 直接 SegmentSealer hook 捕获）；锚点竞态（E6，闲置阻塞压缩器在途 + 新消息命中 token）；封口后仍超阈值（E7，大 system 前缀 + warn 捕获）；热更新中途变更阈值（当前 turn 用判定快照完成，下一 turn 用新阈值；非法热更新被拒且旧配置保留）。；对照组：闲置封口、`/new`、归档封口、`session.read` / `session.topics` / `session.topic_read`、`sessions.list` / `sessions.read`、`memory.search` 均不回归；M11.7 run 终态封口既有 spec 纳入定向集合交叉核对。
 ## 标准四条与 CI
-- `crystal tool format --check` exit 0；ameba `bin/ameba.exe` **921 inspected, 0 failures**；release build exit 0（154.3s，产物 11,025,920 字节，`sebas 0.8.0 (65e3fb46c592)`，3 条既有告警）；全量 spec 见上。；文档：`ruby tools/check_docs.rb` **FAIL 0，WARN 64**（无新增；m11-gate 400 行）；`verify docs` 通过（0 blocker / 0 must_fix）；anchors 157 条、跳过 70 外部引用通过；CI 待 PR 创建后填写。
+- `crystal tool format --check` exit 0；ameba `bin/ameba.exe` **921 inspected, 0 failures**；release build exit 0（154.3s，产物 11,025,920 字节，`sebas 0.8.0 (65e3fb46c592)`，3 条既有告警）；全量 spec 见上。；文档：`ruby tools/check_docs.rb` **FAIL 0，WARN 64**（无新增；m11-gate 400 行）；`verify docs` 通过（0 blocker / 0 must_fix）；anchors 157 条、跳过 70 外部引用通过；CI：run `51646646533`（head `de32ea1`）全绿——changes / docs / verify / e2e static / ameba、`spec / ubuntu-latest` 3331 examples 0 failures 0 errors 10 pending、`spec / windows-latest` 3326 examples 0 failures 0 errors 11 pending；Verify PR run `51646642251` verifier / final-verdict pass；release build 在 PR CI skipped 属既有口径（本机已实测）；mergeStateStatus=CLEAN。
 ## No-Go 红线复核（四条）
 | # | 红线 | 结论 | 证据 |
 |---|---|---|---|
@@ -339,7 +339,7 @@ Implementer 侧自动化证据齐备：M11.5 WP1–WP5 已合入，WP6 隔离实
 - 真实 provider tokenizer 与启发式比值分布、真实网络首响延迟与压缩耗时、默认阈值 25600 下真实长对话封口频率、大窗口模型默认窗口行为、并发 turn 与压缩竞争分布均未实测；E15 延迟/频率仅确定性桩本机样本（非真实网络/真实模型）。；真实 OS 级并发/多进程压测、macOS 自托管腿暂停（CI 矩阵 ubuntu/windows）、sebas-web 界面未验证；`memory.window` 计数截尾先于 token 判定为既有行为，未改。
 - E15 文档同步以断言 + `check_docs`/`verify docs`/anchors 为证据，未人读逐句；`docs/design/proposals/` 未改（非目标）。
 ## 发版口径与检查清单（M11.6）
-- [x] M11.6 WP1–WP4 #980–#983 已合入（PR #1185/#1195/#1210/#1217）；WP5 #984 本 PR（#1224）提交验收证据；契约 §6 E1–E15 逐项有证据或标注未验证；四条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0；改动文档 `verify docs` 与 anchors 通过。；[ ] PR CI 必检全绿（待 GitHub checks 最终核验）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露；[ ] v0.9.0 发版产物校验随 release 流程执行。
+- [x] M11.6 WP1–WP4 #980–#983 已合入（PR #1185/#1195/#1210/#1217）；WP5 #984 本 PR（#1224）提交验收证据；契约 §6 E1–E15 逐项有证据或标注未验证；四条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0；改动文档 `verify docs` 与 anchors 通过。；[x] PR #1224 CI 必检全绿（run `51646646533`，被验 head `de32ea1`）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露；[ ] v0.9.0 发版产物校验随 release 流程执行。
 ## 判定
 Implementer 侧自动化证据齐备：M11.6 WP1–WP4 已合入，WP5 隔离实例验收 17 例、定向 156 例全过，E1–E15 逐项映射，四条 No-Go 红线未复现，标准四条本机等价通过，未验证项如实列出；**本记录不替代独立 Verifier 终验，也不构成 Maintainer Go 裁决**；PR CI 与 M11 其余子期清零待收口。
 ---
