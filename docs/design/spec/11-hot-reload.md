@@ -30,11 +30,23 @@
 | provider key / LLM 凭据 | ✅ | 新 key 下次请求即用（Hermes `_CACHE_BUSTING_CONFIG_KEYS` 先例：key 级缓存失效已有先例） |
 | 渠道凭据（app_id+secret） | ⚠️ | token 本就是 ~2h TTL 生命周期对象；换 secret 后保守做法=等 TTL 自然过期（≤2h）或维护失效标记——「主动作废旧 token」的 API 行为未验证（§15.1） |
 | **账号增删** | ⚠️ | = **账号监督体（§5.1 账号生命周期）下的 fiber 创建/优雅停止**：加账号=spawn 新长连接 fiber；删账号=drain 在途消息后 close。与多账号设计合流，无需重启进程 |
-| **`agents.d/` 目录** | ✅ | 与主配置同目录、非递归 watch（目录指纹轮询兜底）；增/改/删文件走先验后换，非法内容保旧（M11.2-WP2 #937） |
+| **`agents.d/` 目录** | ✅ | 与主配置同目录、非递归 watch（目录指纹轮询兜底）；增/改/删文件走先验后换，非法内容保旧；删除条目与主配置删除同语义（M11.2-WP2 #937，见下） |
 | 监听端口/协议栈 | ❌ restart | 套接字绑定属进程资源，单进程内换端口会丢包；校验阶段对这类配置给出明确「此项需重启」提示（OpenClaw hybrid 的 restart 子集语义） |
 | 数据根（`SEBAS_HOME` / `gateway.data_dir`） | ❌ restart | 数据库/vault/会话/工作流/IPC discovery 以解析后的数据路径为根，属启动资源（#274 sebas-home.md §3）：热更新不重读 `SEBAS_HOME`、不改换数据路径，`data_dir` 配置变更一律标记 restart-required，不允许半途换根；配置内相对资源路径（persona_file、plugins.dir）仍按同一配置文件目录重新解析（数据类热换） |
 
 （依据热更新笔记 §6 组件矩阵；账号增删行与渠道笔记「每账号长连接配监督体」建议合流。）
+
+- **`agents.d/` 监听与删除语义（M11.2-WP2 #937）**：
+  - 触发：`ReloadManager` 在主配置同目录 watch `agents.d/`（非递归；启动时目录存在则加入 watch 目标，
+    目录创建/删除与文件 size+mtime 变化另由目录指纹轮询兜底）。只关注直接子文件 `.yml` / `.yaml`
+    与目录自身事件；编辑器半写瞬态由既有去抖合并吸收。
+  - 增改：任一变化先验后换重读主配置并重合并 `agents.d/`；解析或 `Loader.validate` 失败则拒本次
+    重载、保留旧配置并记 warn。
+  - 删除：删除 `agents.d/<id>.yml`（或 `.yaml`）与从主配置删除 `agents.<id>` 同语义。重载成功后该 id
+    从 `Config.agents` 与 `agents.list` 消失（主配置仍有同名节点则仍以主配置为准）；仍有 Binding 指向
+    该 id 时 `Loader.validate` 拒绝本次重载（旧配置继续生效），须先删除或改绑 Binding。删除不提供
+    `agents.delete` 命令，也不强制卸载内存中已有 Agent 实例或归档会话；在途 turn 继续使用旧配置快照，
+    后续路由与新一轮按新配置。
 
 ### 11.4 Crystal 实现要点
 
