@@ -163,6 +163,9 @@ module Sebas
             if segments = compaction.prefix_segments
               errors << "#{tag}.compaction.prefix_segments 必须是正整数：#{segments}" unless segments.positive?
             end
+            if token = compaction.token
+              validate_compaction_token(tag, token, errors)
+            end
           end
           if gateway = config.gateway.compaction
             check.call("gateway", gateway)
@@ -170,6 +173,41 @@ module Sebas
           config.agents.each do |name, agent|
             if compaction = agent.compaction
               check.call("agents.#{name}", compaction)
+            end
+          end
+        end
+
+        # 动态封口 token 配置（M11.6-WP1 #980，契约 §4.6）：
+        # ratio ∈ (0,1)；窗口/阈值为正整数；models 键非空。
+        private def validate_compaction_token(tag : String, token : CompactionTokenConfig,
+                                              errors : Array(String)) : Nil
+          if ratio = token.ratio
+            numeric = ratio.is_a?(Int64) ? ratio.to_f64 : ratio
+            unless numeric > 0.0 && numeric < 1.0
+              errors << "#{tag}.compaction.token.ratio 必须是 (0, 1) 内的数：#{ratio}"
+            end
+          end
+          if window = token.context_window
+            errors << "#{tag}.compaction.token.context_window 必须是正整数：#{window}" unless window.positive?
+          end
+          if threshold = token.threshold_tokens
+            errors << "#{tag}.compaction.token.threshold_tokens 必须是正整数：#{threshold}" unless threshold.positive?
+          end
+          if models = token.models
+            validate_compaction_token_models(tag, models, errors)
+          end
+        end
+
+        private def validate_compaction_token_models(tag : String,
+                                                     models : Hash(String, CompactionTokenModelConfig),
+                                                     errors : Array(String)) : Nil
+          models.each do |model, model_config|
+            errors << "#{tag}.compaction.token.models 键不能为空" if model.strip.empty?
+            if window = model_config.context_window
+              errors << "#{tag}.compaction.token.models.#{model}.context_window 必须是正整数：#{window}" unless window.positive?
+            end
+            if threshold = model_config.threshold_tokens
+              errors << "#{tag}.compaction.token.models.#{model}.threshold_tokens 必须是正整数：#{threshold}" unless threshold.positive?
             end
           end
         end

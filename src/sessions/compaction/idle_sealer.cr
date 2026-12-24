@@ -3,6 +3,7 @@
 require "atomic"
 require "./compactor"
 require "./settings"
+require "./token_estimate"
 require "../lifecycle/lifecycle"
 require "../../platform/config/reload"
 require "../../platform/store/store"
@@ -102,18 +103,7 @@ module Sebas
         # token 启发式（契约 §7.1：首版启发式起点，实测后校准）：
         # CJK 字符按 1 token，其余字符按 4 字符 ≈ 1 token 估算。
         def self.estimate_tokens(texts : Array(String)) : Int32
-          texts.sum do |text|
-            cjk = 0
-            other = 0
-            text.each_char do |char|
-              if char.ord >= 0x2E80
-                cjk += 1
-              else
-                other += 1
-              end
-            end
-            cjk + (other + 3) // 4
-          end
+          TokenEstimate.estimate(texts).to_i32
         end
 
         private def seal(session_key : String,

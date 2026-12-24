@@ -312,9 +312,63 @@ module Sebas
               check_compaction_idle(value, errors)
             when "prefix_segments"
               check_int32_value(value, "compaction.prefix_segments", errors, allow_nil: true)
+            when "token"
+              check_compaction_token(value, errors)
             else
               errors << "compaction.#{key}: unknown field"
             end
+          end
+        end
+
+        private def check_compaction_token(node : YAML::Any, errors : Array(String)) : Nil
+          return if node.raw.nil?
+          hash = mapping(node, "compaction.token", errors)
+          return unless hash
+          hash.each do |key, value|
+            case key
+            when "enabled"
+              check_bool_value(value, "compaction.token.enabled", errors)
+            when "ratio"
+              check_number_value(value, "compaction.token.ratio", errors)
+            when "context_window"
+              check_int32_value(value, "compaction.token.context_window", errors, allow_nil: true)
+            when "threshold_tokens"
+              check_int32_value(value, "compaction.token.threshold_tokens", errors, allow_nil: true)
+            when "models"
+              check_compaction_token_models(value, errors)
+            else
+              errors << "compaction.token.#{key}: unknown field"
+            end
+          end
+        end
+
+        private def check_compaction_token_models(node : YAML::Any, errors : Array(String)) : Nil
+          return if node.raw.nil?
+          hash = mapping(node, "compaction.token.models", errors)
+          return unless hash
+          hash.each do |model, value|
+            path = "compaction.token.models.#{model}"
+            model_hash = mapping(value, path, errors)
+            next unless model_hash
+            model_hash.each do |key, item|
+              case key
+              when "context_window"
+                check_int32_value(item, "#{path}.context_window", errors, allow_nil: true)
+              when "threshold_tokens"
+                check_int32_value(item, "#{path}.threshold_tokens", errors, allow_nil: true)
+              else
+                errors << "#{path}.#{key}: unknown field"
+              end
+            end
+          end
+        end
+
+        private def check_number_value(node : YAML::Any, path : String,
+                                       errors : Array(String), allow_nil : Bool = false) : Nil
+          if node.raw.nil?
+            errors << "#{path}: must be a number" unless allow_nil
+          elsif !(node.raw.is_a?(Int64) || node.raw.is_a?(Float64))
+            errors << "#{path}: must be a number"
           end
         end
 

@@ -2,6 +2,7 @@ require "json"
 require "../../log"
 require "../../providers/providers"
 require "./compactor"
+require "./token_estimate"
 
 # LLM 摘要压缩器（M7 生产压缩器，M7.9-WP1 #424）：
 # `SessionCompactor` 首个生产实现——把会话转写交给绑定 agent 的 Provider
@@ -82,20 +83,11 @@ module Sebas
         # token 启发式（与 IdleSealer 同口径，便于口径对齐与 spec 复用）：
         # CJK（ord ≥ 0x2E80）按 1 token，其余按 4 字符 ≈ 1 token。
         def self.estimate_tokens(text : String) : Int32
-          cjk = 0
-          other = 0
-          text.each_char do |char|
-            if char.ord >= 0x2E80
-              cjk += 1
-            else
-              other += 1
-            end
-          end
-          cjk + (other + 3) // 4
+          TokenEstimate.estimate(text).to_i32
         end
 
         def self.estimate_tokens(texts : Array(String)) : Int32
-          texts.sum { |text| estimate_tokens(text) }
+          TokenEstimate.estimate(texts).to_i32
         end
 
         # 会话键第二段即 agent；不合法键退回 "main"（与 Gateway 各处口径一致）。
