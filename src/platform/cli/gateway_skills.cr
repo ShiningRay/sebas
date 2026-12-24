@@ -1,5 +1,7 @@
 require "../../agents/skills/library"
+require "../../agents/memory/injection"
 require "../config/paths"        # HomeResolver：技能库根与应用根同源解析（契约 §4.1）
+require "../config/reload"       # Config::CURRENT：每 turn 配置快照（§11.2④）
 require "./gateway_skill_review" # 后台沉淀 review（M7.4-WP3 #446）
 
 # Gateway 技能库装配（M7.4-WP1，#447；契约 skill-sedimentation.md §4）。
@@ -77,17 +79,33 @@ module Sebas
           notice.empty? ? index : notice + "\n\n" + index
         end
 
-        # turn 的 system prompt 组装（M4.3-WP1 工具协议 + M7.4-WP1 技能面）：
-        # 技能正文在前、工具协议在后——技能是知识面、工具是能力面，模型先读
-        # 「怎么做」再读「能用什么」。前台会话最后追加转介建议（M4.3-WP3）。
+        # turn 的 system prompt 组装（M11.3-WP2 #957 记忆注入 + M4.3-WP1 工具协议 +
+        # M7.4-WP1 技能面）：三层记忆（SOUL → MEMORY → USER）在最前，其后是技能
+        # 正文/索引、工具协议——技能是知识面、工具是能力面，模型先读「怎么做」再读
+        # 「能用什么」。前台会话最后追加转介建议（M4.3-WP3）。
+        # 注入关闭或三层皆空时与本期之前逐字节一致（E5）。
         private def turn_system_prompt(registry : Tools::Registry, agent_name : String,
                                        agent : Config::AgentConfig, front_desk : Bool,
                                        session_key : String) : String
+          parts = [] of String
+          memory_text = memory_injection_text(agent_name)
+          parts << memory_text unless memory_text.empty?
           skills_text = agent_skills_text(agent_name, agent, session_key)
-          system_text = tool_protocol_prompt(registry)
-          system_text = skills_text + "\n\n" + system_text unless skills_text.empty?
-          system_text += "\n\n" + ::Sebas::Agents::Reception.referral_prompt if front_desk
-          system_text
+          parts << skills_text unless skills_text.empty?
+          parts << tool_protocol_prompt(registry)
+          parts << ::Sebas::Agents::Reception.referral_prompt if front_desk
+          parts.join("\n\n")
+        end
+
+        # 三层记忆启动注入（M11.3-WP2 #957，契约 agent-memory-layers.md §4.2）：
+        # 每 turn 读一次父 agent 的 SOUL / MEMORY / USER 并组装；注入文本不写
+        # transcript、不进日志。配置与文件均按当前 turn 重新读取（手改下一 turn 生效）。
+        private def memory_injection_text(agent_name : String) : String
+          inject = ::Sebas::Agents::Memory::Settings.resolve(
+            Config::CURRENT.get, agent_name).inject
+          return "" unless inject.enabled
+          agent_dir = @agent_registry.root / agent_name
+          ::Sebas::Agents::Memory::Injection.for_agent(agent_dir, inject)
         end
 
         # fork 分身的技能注入文本：Agent allowlist + role 过滤（契约 §4.3：
