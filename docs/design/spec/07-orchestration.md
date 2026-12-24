@@ -38,6 +38,10 @@ TriggerEvent ──→ [条件求值] ──→ [动作序列执行（持久 Tas
 
 **发消息类工具必须带幂等键**（Pi 笔记推论 §7.5 关键风险点）：`send:${account_id}:${msg_uuid}`——否则崩溃恢复会**重复发信**。类比 Pi 官方支付示例 `payment-${task.id}`。
 
+**运行回执幂等键**（M11.4）：`report:${trigger.event_id}:${status}`——同一事件同一终态至多发出一封回执；
+重放、恢复重跑或收口重扫命中同键（或判定 Run 的账本已有 `report.*` 事件）即不再发送；恢复谱系按原事件
+共用作用域，详见 §7.6 与 [workflow-report-channel.md](../proposals/workflow-report-channel.md) §11。
+
 **崩溃循环防护**：`restartLimit`（默认 5）——确定性崩溃（如内存耗尽）导致 resume-再崩循环时，连续被打断 5 次的任务**终止而非再跑**，错误上报（Pi §4）。
 
 ### 7.4 任务 lease、回收与预算（旁证 §一.1 六坑迁移）
@@ -104,17 +108,22 @@ message，message=原因词本身）；手工派发 `recovery.user_dispatch`。�
 `run_recovery` 不可见，终局以 `recovery.resolved` 账本锚定。日志与通知均不记录 secret 或完整敏感响应：
 通知只携带闭集原因词、投影走脱敏白名单（§9.2）、LLM 输入只含错误码与工具元数据（§12）。
 
-**运行回执 `report` 与恢复时序（M11.4，实现 #964–#966）**：workflow 可选声明 `report` 块
+**运行回执 `report` 与恢复时序（M11.4，实现 #964–#966，文档回写 #967）**：workflow 可选声明 `report` 块
 （`on` 闭集 `done / failed / stopped`，缺省 `[failed, stopped]`；`channel` / `account` / `peer` /
 `template` 装载期 fail-closed 校验），run 终态落定后按 `${...}` 七变量模板渲染并经内部
 `message.send` 投递一封回执，幂等键 `report:${trigger.event_id}:${status}`，账本记
 `report.requested` / `report.sent` / `report.failed`；投递失败不重试、不改 run 终态。
+模板只替换七个变量 `${workflow.id}` / `${run.id}` / `${run.status}` / `${run.failed_action}` /
+`${run.error}` / `${trigger.event_id}` / `${trigger.source}`，未命中的 `${...}` 原样保留；
+`run.failed_action` / `run.error` 只在 `failed` 时有值，`run.error` 与失败审计同源并截断至 500 字符——
+其内容来自工具错误串（插件工具错误串不受控），模板作者自行决定是否输出。
 恢复谱系（按原 Run 判定）存在活动恢复记录（`retry_wait` / `waiting_user` / `reconciling` /
 `needs_attention` 或租约态 `claimed`）时终态一律暂缓回执：Attempt `done` 收口时先以 `done`
 回执再 `complete_run_recovery`（投递失败不阻塞收口）；用户 `skip` / `cancel` 收口按谱系最近 Run
 终态回执（`stopped` → `stopped`，其余 → `failed`，失败事实取恢复记录 payload 的 `action_id`
 与该失败 Run 的 `tasks.result`）；`needs_attention` / `waiting_user` 期间不出回执（通知归
 unattended-recovery）；手工 `runs.replay` 与自动恢复同谱系、同判定。
+可装载示例见 [examples/workflows/report-on-failure.yaml](../../../examples/workflows/report-on-failure.yaml)。
 
 **执行身份 `agent`（M9.6 契约，实现 #737–#740）**：workflow 可选声明 `agent`，run 的 `ctx_session`
 由 `Engine#ctx_session_for` 单点派生——`agent:<owner>:engine:orchestration`，未声明落
@@ -174,6 +183,25 @@ workflows:
         approval:                          # 人工审批节点
           mode: manual
           timeout_seconds: 3600            # 超时即拒（fail-closed）
+
+  - id: nightly-sync
+    description: "夜间同步失败回报"
+    trigger:
+      type: cron
+      schedule: "0 2 * * *"              # 每日 2 点
+    actions:
+      - id: sync
+        tool: memory.save
+        args: { content: "nightly sync" }
+        replay: safe
+    report:                              # 运行终态回执（§7.6 说明段）
+      on: [failed, stopped]              # 闭集 done / failed / stopped；缺省 [failed, stopped]
+      channel: email
+      account: personal-mailbox
+      peer: "ops@example.com"
+      template: |
+        workflow ${workflow.id} ${run.status}（run ${run.id}）
+        失败动作：${run.failed_action}：${run.error}
 ```
 
 > 注（M4x-Comm-WP3 #187）：`subagent.ask`（跨 agent 求助并取结果）已自 `KNOWN_TOOLS`
