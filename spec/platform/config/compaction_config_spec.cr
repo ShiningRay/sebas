@@ -92,5 +92,166 @@ module Sebas
       config = Platform::Config::Loader.from_content(ok)
       Sessions::Compaction::Settings.resolve(config, "main").idle_after.should eq(90.seconds)
     end
+
+    it "token 默认值：enabled=true / ratio=0.8 / context_window=32000 / threshold=25600" do
+      config = Platform::Config::Loader.from_content(<<-YAML)
+        agents:
+          main:
+            model: fake/chat
+        YAML
+      resolved = Sessions::Compaction::Settings.resolve(config, "main")
+      resolved.token_enabled.should be_true
+      resolved.token_ratio.should eq(0.8)
+      resolved.token_context_window.should eq(32000)
+      resolved.token_threshold_tokens.should eq(25600)
+      resolved.token_threshold.should eq(25600)
+    end
+
+    it "token 逐字段继承 gateway → models → agent，阈值按窗口×比例解析" do
+      config = Platform::Config::Loader.from_content(<<-YAML)
+        gateway:
+          compaction:
+            token:
+              enabled: false
+              ratio: 0.5
+              context_window: 10000
+              models:
+                "fake/chat":
+                  context_window: 200000
+                "fake/other":
+                  context_window: 50000
+        agents:
+          main: { model: fake/chat }
+          other: { model: fake/other }
+          tuned:
+            model: fake/chat
+            compaction:
+              token:
+                enabled: true
+                ratio: 0.25
+        YAML
+      main = Sessions::Compaction::Settings.resolve(config, "main")
+      main.token_enabled.should be_false
+      main.token_ratio.should eq(0.5)
+      main.token_context_window.should eq(200000)
+      main.token_threshold_tokens.should eq(100000)
+
+      other = Sessions::Compaction::Settings.resolve(config, "other")
+      other.token_enabled.should be_false
+      other.token_ratio.should eq(0.5)
+      other.token_context_window.should eq(50000)
+      other.token_threshold_tokens.should eq(25000)
+
+      tuned = Sessions::Compaction::Settings.resolve(config, "tuned")
+      tuned.token_enabled.should be_true
+      tuned.token_ratio.should eq(0.25)
+      tuned.token_context_window.should eq(200000)
+      tuned.token_threshold_tokens.should eq(50000)
+    end
+
+    it "token 显式 threshold_tokens 按 gateway → models → agent 覆盖，优先于窗口×比例" do
+      config = Platform::Config::Loader.from_content(<<-YAML)
+        gateway:
+          compaction:
+            token:
+              ratio: 0.8
+              context_window: 1000
+              threshold_tokens: 900
+              models:
+                "fake/chat":
+                  threshold_tokens: 700
+        agents:
+          main: { model: fake/chat }
+          tuned:
+            model: fake/chat
+            compaction:
+              token:
+                threshold_tokens: 500
+        YAML
+      main = Sessions::Compaction::Settings.resolve(config, "main")
+      main.token_context_window.should eq(1000)
+      main.token_threshold_tokens.should eq(700)
+
+      tuned = Sessions::Compaction::Settings.resolve(config, "tuned")
+      tuned.token_threshold_tokens.should eq(500)
+    end
+
+    it "token 校验：非法 ratio / context_window / threshold_tokens / models 被拒" do
+      err = expect_raises(Platform::Config::ValidationError) do
+        Platform::Config::Loader.from_content(<<-YAML)
+          gateway:
+            compaction:
+              token:
+                ratio: 0
+          agents:
+            main: { model: fake/chat }
+          YAML
+      end
+      err.errors.join("; ").should contain("compaction.token.ratio")
+
+      err2 = expect_raises(Platform::Config::ValidationError) do
+        Platform::Config::Loader.from_content(<<-YAML)
+          gateway:
+            compaction:
+              token:
+                context_window: 0
+          agents:
+            main: { model: fake/chat }
+          YAML
+      end
+      err2.errors.join("; ").should contain("compaction.token.context_window")
+
+      err3 = expect_raises(Platform::Config::ValidationError) do
+        Platform::Config::Loader.from_content(<<-YAML)
+          gateway:
+            compaction:
+              token:
+                threshold_tokens: 0
+          agents:
+            main: { model: fake/chat }
+          YAML
+      end
+      err3.errors.join("; ").should contain("compaction.token.threshold_tokens")
+
+      err4 = expect_raises(Platform::Config::ValidationError) do
+        Platform::Config::Loader.from_content(<<-YAML)
+          gateway:
+            compaction:
+              token:
+                models:
+                  "fake/chat": { context_window: 0 }
+          agents:
+            main: { model: fake/chat }
+          YAML
+      end
+      err4.errors.join("; ").should contain("compaction.token.models.fake/chat.context_window")
+
+      err5 = expect_raises(Platform::Config::ValidationError) do
+        Platform::Config::Loader.from_content(<<-YAML)
+          gateway:
+            compaction:
+              token:
+                models:
+                  "": { context_window: 1 }
+          agents:
+            main: { model: fake/chat }
+          YAML
+      end
+      err5.errors.join("; ").should contain("compaction.token.models 键不能为空")
+
+      ok = Platform::Config::Loader.from_content(<<-YAML)
+        gateway:
+          compaction:
+            token:
+              ratio: 0.5
+              context_window: 1000
+              models:
+                "fake/chat":
+                  threshold_tokens: 10
+        agents:
+          main: { model: fake/chat }
+        YAML
+      Sessions::Compaction::Settings.resolve(ok, "main").token_threshold_tokens.should eq(10)
+    end
   end
 end
