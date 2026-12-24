@@ -14,7 +14,17 @@ src/platform/
                            （归档→授权→参数→会话态→受理）与 spawn 异步派发；fork_id 取号函数单点——Orchestration::Fork::Executor.fork_id_generate（受理回执与执行器同形状，run 可选注入）
                            # topic_prefix.cr：turn 前缀组装——最近 N 段摘要列表 + open 段原文，
                            # 无 sealed 段 / 分身退回现状（M4x-TopicSeg-WP3 #541；契约 §5/§7.2）
+                           # gateway_topic.cr：turn 边界 token 触发薄封装 token_trigger_messages（M11.6-WP2 #981：
+                           # 每 turn 取 Config::CURRENT 快照、调 TokenTrigger.evaluate、经 SegmentSealer 封口、失败
+                           # warn 或竞态后按新状态重取 history）与 attach_usage_calibration / usage_samples 接线（#982）；
+                           # usage_calibration.cr：UsageCalibration::Samples 进程内按会话键样本表
+                           # （TokenTrigger::Calibration{model, ratio}、ratio 夹取 [0.5, 4.0]；M11.6-WP3 #982）；
+                           # gateway_commands.cr：/new 的 seal_new_segment 经共用 SegmentSealer 封口（#981）
   config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）
+                           # schema.cr：CompactionConfig#token（CompactionTokenConfig：enabled / ratio / context_window /
+                           # threshold_tokens / models；模型块仅 context_window / threshold_tokens；M11.6-WP1 #980）；
+                           # loader.cr validate_compaction 校验 ratio∈(0,1)、窗口/阈值正整数、models 键非空；
+                           # agent_manifest_mapper.cr 同步闭集校验 AMF compaction.token（#980）
                            # paths.cr：~/.sebas / SEBAS_HOME 与配置内相对路径解析（#274，M5.0-WP3）
                            # duration.cr：配置时长串解析（30m/2h/90s；M4x-TopicSeg-WP2 #540）
   bus/                     # 事件总线：有界 Channel + 账号上下文路由
@@ -75,8 +85,25 @@ src/sessions/
                                 # §4.3/§4.6）：独立 supervisor 子树（start/stop；周期 1s、单批 500 行/50ms 预算、
                                 # 批间 20ms 让出、失败退避封顶 60s、格式版本不等重建、drain 同步追平）；gateway 在
                                 # wire_compaction 装配，run 启动 / shutdown 与 IdleSealer 同停 / reload 复用实例
+  compaction/               # 话题段压缩（M4x-TopicSeg-WP1/WP2 起；M11.6 #980–#982 配置与触发）：
+                            # settings.cr：Settings.resolve（配置链与 token 阈值解析，默认 enabled=true / ratio=0.8 /
+                            # context_window=32000 / 阈值 25600；M11.6-WP1 #980，契约 compaction-token-trigger.md §4.6）；
+                            # token_estimate.cr：TokenEstimate 唯一估算实现（文本/文本列表/消息列表；旧的
+                            # IdleSealer / LLMCompactor / RequestMetrics estimate_tokens 保留签名并委托，#980）；
+                            # token_trigger.cr：TokenTrigger 纯函数判定（Calibration / Decision、evaluate、over_threshold?；
+                            # 四条件与锚点取 open 段倒数第二条；M11.6-WP2 #981，契约 §4.2）；
+                            # segment_sealer.cr：SegmentSealer 共用封口过程（闲置/token//new 三路，CompactionRunner
+                            # → compactor → commit seal_segment；封口前与提交前复核 open 段 id，冲突抛 SealConflict；#981）；
+                            # idle_sealer.cr / llm_compactor.cr / compactor.cr：闲置扫描 supervisor（30s）、LLM 摘要器
+                            # 与 SessionCompactor / CompactionRunner 协议（估算委托 TokenEstimate）
 src/agents/
   agent.cr                 # Agent 实例（大脑：人格+记忆+会话库+工具集+模型）
+  runtime.cr               # AgentRuntime：turn 轮次循环、provider 调用分流与 usage 校准出口（M11.6-WP3 #982）——
+                           # on_usage(session_key, round, model, usage) 仅成功且 usage 到达时回调、异常只 warn；
+                           # 装配 on_usage 或 metrics_sink 任一时走流式 consume_stream（仅 on_usage 用空 sink tracker，
+                           # 不产生 TUI 指标事件），两者都未装配保持非流式 complete；last_usage_fallback_count 透出
+  request_metrics.cr       # RequestMetrics：流式请求 tracker（usage / 成功 attempt model / fallback_count 归属回填，
+                           # estimate_tokens 委托 TokenEstimate；M7.5-WP2 #452 + #980/#982）
   pool.cr                  # per-session worker 池（并发上限、会话分片队列）
   session/                 # 会话管理（键含账号维度；SQLite+JSONL 双写）【A4 升级】
   memory/                  # 五层记忆文件原语与配置（layer/store/sensitive/settings/injection/
