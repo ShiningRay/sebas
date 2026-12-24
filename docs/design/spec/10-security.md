@@ -17,6 +17,10 @@
 | 配置未加载时的 admin 列表 | 空列表=无管理员=拒绝（Hermes） |
 | 重复凭据注册 | park 拒绝启动，不崩溃（Hermes） |
 | 云端 SDK ambient 凭据链 | 不使用；账号无完整凭据则该 provider 拒绝（Hermes §2） |
+| MCP 工具默认可见性 | **default-deny**：目标 Agent `tools.allow` 必须精确列出 `mcp.<server>.<tool>`；`allow=["*"]` 不隐式放行 MCP，workflow 按 `workflow.agent` 重查 |
+| MCP 发现非法/重复/撞名条目 | 逐条隐藏并记有界脱敏发现错误，不覆盖既有工具、不中断后续合法条目 |
+| MCP HTTP 目标/重定向/DNS 变化 | 静态 HTTPS + 连接时对全部解析地址重校验，实际 dial 用通过校验的数值 IP；禁 userinfo/fragment/重定向/私网回环链路本地与保留范围 |
+| MCP 401/鉴权失败 | 刷新令牌一次（有界）再试；失败进入 degraded，不无鉴权重试，token/响应正文不进错误、日志、快照或调用记录 |
 
 ### 10.2 凭据保护
 
@@ -36,7 +40,9 @@
 1. **用户鉴权**（谁可对话）：渠道级 allowlist（autobot `allowed?` 的 `"*"`/ID 管道匹配机制保留，A 级件）→ 全局 allowlist → **默认 deny**。
 2. **危险命令审批**：`approval.mode: smart|manual|off` + `timeout deny` + `deny`（用户 fnmatch 黑名单）+ `command_allowlist` + **hardline blocklist 不可 override**（§7.5）。
 3. **文件写安全**：protected paths 硬拒（`~/.ssh/`、`~/.aws/`、`.env`、token 缓存等；Hermes 层 3）。
-4. **MCP/外部工具**：精确控制加载哪些工具；工具花费上限是预算不是提示。
+4. **MCP/外部工具**：精确控制加载哪些工具（`tools.allow` 精确全名，`*` 不隐含放行 MCP）；远程 annotations
+   不降低默认 Effectful/High/NetWrite；调用统一经既有 Executor 的审批/hook/台账/预算，L3 未批拒绝，未知
+   副作用不自动重放；工具花费上限是预算不是提示。
 
 ### 10.4 Sandbox 策略（Windows 个人部署）
 

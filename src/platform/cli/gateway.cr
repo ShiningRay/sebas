@@ -46,6 +46,7 @@ require "./gateway_plugins"
 require "./gateway_scheduling_admin"
 require "./gateway_admin_faces"
 require "./gateway_collaboration"
+require "./gateway_mcp_client"
 require "../../tools/executor"
 require "../../tools/face"
 require "../../orchestration/approvals/approvals"
@@ -87,6 +88,7 @@ module Sebas
         include GatewaySecrets
         include GatewayChannelCredentials # 渠道凭据引用解析（M4x-Setup-WP4 #560）
         include GatewayCollaboration
+        include GatewayMcpClient
         include GatewayReload
         include GatewayPlugins
         include GatewayTopic
@@ -120,11 +122,17 @@ module Sebas
         # pool handler ↔ scheduling registry 的循环引用
         @batch_job_handler : Proc(Agents::Job, Nil)? = nil
         @stopping_scan = Atomic(Bool).new(false)
+        @mcp_runtime : ::Sebas::Mcp::Client::RuntimeSnapshot? = nil
+        @mcp_generation : Int64 = 0_i64
+        @mcp_drain_timeout : Time::Span = 5.seconds
+        @mcp_manager_options : ::Sebas::Mcp::Client::Manager::Options? = nil
 
         def initialize(@config : Config::Config, data_dir : String | Path, config_path : String = "",
                        resilient_providers : Bool = false, env_file : String? = nil,
                        env_overlay : Config::Env::Overlay? = nil,
+                       mcp_manager_options : ::Sebas::Mcp::Client::Manager::Options? = nil,
                        &original_factory : Config::AgentConfig, String? -> Providers::Provider)
+          @mcp_manager_options = mcp_manager_options
           @config_path = config_path
           @data_dir = Path[data_dir]
           @skills_root = resolve_skills_root # 技能库根（M7.4-WP1 #447）：见 GatewayDispatch#resolve_skills_root
@@ -173,6 +181,7 @@ module Sebas
           # approvals.approve/deny/pending 命令直接引用；规则链（hardline >
           # off > 无人值守 deny > memo > 超时 deny > 等待人工）现成。
           @approvals = Orchestration::Approvals::Center.new(@store)
+          init_mcp_runtime
           # IPC host 固定回环（#153 复审）：不继承 http.bind——bind: 0.0.0.0
           # 会撞 IPC 回环白名单令 gateway 启动失败；IPC 明文 TCP 只应本机可达。
           @ipc = Admin::IPC::Server.new(@store, @data_dir,
@@ -203,8 +212,11 @@ module Sebas
           @provider_factory.call(cfg, nil)           end
           # ledger 装配（M5.1-WP4：每次评估与动作同账本，§7.4 全记入口径）
           @engine = Orchestration::Engine.new(@store, @executor, "engine", Orchestration::Ledger.new(@store), fork_factory,
-            lifecycle: @lifecycle_store)                 # M6.7-WP1b #505：DSL fork 也写 fork_child 会话行
-          @engine.hook_bus = @hook_bus                   # task 域 hook 注入（M3-WP5，#17）
+            lifecycle: @lifecycle_store) # M6.7-WP1b #505：DSL fork 也写 fork_child 会话行
+          @engine.hook_bus = @hook_bus   # task 域 hook 注入（M3-WP5，#17）
+          @engine.approvals = @approvals
+          @engine.config_provider = -> { @config }
+          @engine.mcp_executor_provider = ->(agent_id : String) { build_workflow_mcp_executor(agent_id) }
           dispatcher = wire_recovery_dispatcher(@engine) # 恢复派发器（M10-WP3 #831，gateway_hooks.cr）
           @triggers = Orchestration::TriggerManager.new(@engine, @bus, recovery: dispatcher)
           load_workflows(@engine)
@@ -247,6 +259,7 @@ module Sebas
 
         def shutdown : Nil
           fire_gateway_stop; @stopping_scan.set(true) # gateway.stop hook（M3-WP5 #17）+ 扫描协程先退（CodeRabbit）
+          @mcp_runtime.try(&.seal!)
           @reload_manager.try(&.stop_watching)
           @http.close
           @supervisor.stop_all
@@ -256,6 +269,10 @@ module Sebas
           @pool.shutdown; stop_memory_notes
           @bus.close
           @ipc.close
+          @mcp_runtime.try do |runtime|
+            runtime.drain!(@mcp_drain_timeout)
+            runtime.stop!
+          end
           @store.close
         end
 
@@ -325,67 +342,6 @@ module Sebas
           end
         rescue ex : ::Exception
           Log.error(exception: ex) { "message processing failed (event=#{message.event_id})" }
-        end
-
-        MAX_TOOL_ROUNDS = 8
-
-        # 闲置封口后台作业（M4x-TopicSeg-WP2 #540）：run 启动 / shutdown 停止
-        @idle_sealer : Sessions::Compaction::IdleSealer?
-
-        # ReAct 工具循环 + busy steer：循环本体在 AgentRuntime；本方法负责依赖
-        # 组装与 turn 生命周期（lease 注册 → runtime.run → 注销并转 queued 尾批）。
-        private def agent_turn(agent_name : String, agent : Config::AgentConfig,
-                               session_key : String, task_id : String? = nil,
-                               event_id : String = "", collab_hops : Int64? = nil) : String
-          # 每 turn 取配置快照纪律（§11.2④）：M0 单配置整根即快照；M1 起 Atomic(Config).get
-          history = turn_history(session_key, agent.memory.try(&.window) || 50, agent_name)
-          # 工具面单点装配（M9.3-WP1 #714）：依赖注入在 GatewayDispatch#build_tool_face。
-          face = build_tool_face(agent_name, agent)
-          registry = face.effective
-          # 每 turn 共享 Budget（M3-WP5 review，§12.11 预算按 turn 划界）：
-          # agent/llm、tool、message 三域 hook 派发绑定同一预算实例，turn 级
-          # 累计上限生效；turn 结束随局部变量丢弃
-          turn_budget = ::Sebas::Plugins::HookDispatcher::Budget.new
-          hook_bus = ::Sebas::Plugins::HookBus.new(@hook_bus.dispatcher,
-            budget_factory: -> { turn_budget })
-          if send_tool = registry.find("message.send").as?(Tools::MessageSendTool)
-            send_tool.hook_bus = hook_bus # 消息域注入（per-turn 实例，M3-WP5 #17）
-          end
-          executor = Tools::Executor.new(registry, @channels, hook_bus) # 工具域注入（M3-WP5 #17）
-          provider = @providers.for_agent(agent_name) { @provider_factory.call(agent, nil) }
-
-          # 工具协议 + 技能索引（M4.3-WP1 / M7.4-WP3 #446）：组装见 turn_system_prompt。
-          messages = token_trigger_messages(agent_name, agent, session_key, registry, face.front_desk?,
-            history, agent.memory.try(&.window) || 50)
-
-          # steer drain 回调（M4.5-WP4）：固定顺序「工具结果落库 → drain →
-          # 下一次模型调用」的轮边界唯一注入点
-          drain = ->(session : String, turn_id : String, generation : Int64) do
-            @steer_center.drain(session, turn_id, generation)
-          end
-          # /stop 标记查询（M6.5-WP3 #266）：轮边界读取，标记由 handle_stop_command
-          # 经 TurnRegistry.request_stop 写入（协作式中断，不取消在途工具）
-          stop_check = ->(session : String, turn_id : String) do
-            @steer_registry.stop_requested?(session, turn_id)
-          end
-          runtime = Agents::AgentRuntime.new(@store, @approvals, drain, stop_check)
-          attach_usage_calibration(runtime, messages, agent.model)
-          inject_runtime_hooks(runtime, hook_bus) # agent/llm 域 hook（M3-WP5 #17，turn 级 Budget）
-          turn_id = "turn:#{event_id}"
-          lease = @steer_registry.register(session_key, turn_id)
-          turn_ctx = Agents::TurnContext.new(session_key, lease.turn_id, lease.generation)
-          reply = begin
-            runtime.run(session_key, turn_ctx, provider, executor, messages, task_id, event_id, collab_hops)
-          ensure
-            @steer_registry.unregister(session_key, turn_id)
-            begin
-              @steer_center.flush_to_queue(session_key, turn_id) # queued outbox，扫描器接管派发
-            rescue ex
-              Log.error(exception: ex) { "steer flush failed (turn=#{turn_id})" }
-            end
-          end
-          after_turn_skill_review(session_key, agent_name, agent); after_turn_history(session_key, agent_name, reply) # #446 / #958：异步、失败不改变本轮
-          reply
         end
 
         private def build_pool : Agents::Pool

@@ -33,6 +33,7 @@
 | **`agents.d/` 目录** | ✅ | 与主配置同目录、非递归 watch（目录指纹轮询兜底）；增/改/删文件走先验后换，非法内容保旧；删除条目与主配置删除同语义（M11.2-WP2 #937，见下） |
 | **`memory.*` 配置链** | ✅ | `gateway.memory` / `agents.<id>.memory` 的 `inject` / `consolidate` / `history` 与既有 `memory.window`；`Agents::Memory::Settings.resolve` 从 `Config::CURRENT` 逐字段解析，下一 turn 用新预算/开关与 HISTORY 截断，下一轮巩固扫描用新 `window` / `idle_after` / `enabled`，`memory.status` 立即可见；非法值由 Loader `validate_memory` 在装载/重载期拒绝并保留旧配置；无需重启（M11.3-WP1 #956–#960） |
 | **`TranscriptIndexer` 会话全文检索索引器** | ✅ | 独立 supervisor 子树，run 启动、shutdown 与 `IdleSealer` 一同停止；配置热更新复用运行中实例（不重建、不重复 start；M11.5-WP2 #972） |
+| **`mcp.servers`（MCP Client generation）** | ✅ | Gateway 先 prepare 候选 `RuntimeSnapshot`/Manager（合法配置连接失败只 degraded，不阻塞 apply），提交时原子替换当前 generation 快照，再 seal 旧代、有界 drain、回收旧 transport/进程；删除 server 立即从新投影消失，新调用用新 Manager，旧在途调用保留旧 generation/身份至 drain；prepare/apply 失败 ensure 回收候选并回滚 CURRENT，旧快照继续；凭据轮换只影响新调用（M12-WP2 #1017） |
 | 监听端口/协议栈 | ❌ restart | 套接字绑定属进程资源，单进程内换端口会丢包；校验阶段对这类配置给出明确「此项需重启」提示（OpenClaw hybrid 的 restart 子集语义） |
 | 数据根（`SEBAS_HOME` / `gateway.data_dir`） | ❌ restart | 数据库/vault/会话/工作流/IPC discovery 以解析后的数据路径为根，属启动资源（#274 sebas-home.md §3）：热更新不重读 `SEBAS_HOME`、不改换数据路径，`data_dir` 配置变更一律标记 restart-required，不允许半途换根；配置内相对资源路径（persona_file、plugins.dir）仍按同一配置文件目录重新解析（数据类热换） |
 
@@ -60,6 +61,18 @@
     `gateway.memory.window` 不被消费（schema 与 agent 级共用 `MemoryConfig` 类，解析单点忽略）。
   - 校验：Loader `validate_memory` 在装载/重载期拒绝负预算、非正 `window` / `max_lines` / `entry_chars`
     与非法 `idle_after`，先验后换失败保留旧配置。
+
+- **MCP Client generation 热更新（M12-WP2 #1017）**：
+  - `Gateway#apply_config` 用新配置的 `mcp.servers` prepare 候选 Manager/RuntimeSnapshot（generation+1），
+    合法配置下连接失败只是候选各 server degraded，不阻断配置提交；候选准备好后以单个 RuntimeSnapshot
+    提交 config/目录/授权/Manager，随后 seal 旧代并等待在途调用在有界 deadline 内 drain，再停止旧 transport/
+    进程；旧代调用记录保留原 generation 身份。
+  - `RuntimeSnapshot` 的准入登记与 `seal!` 共用同步边界：seal 后新调用不得再登记旧代；Manager resolve/
+    catalog/Status/call record 只读当前快照，不混用 `Config::CURRENT` 与旧 Manager。删除的 server 在下一
+    generation 立即从投影消失；凭据轮换在新 generation/Manager 的新调用生效。
+  - 候选 prepare 或 apply 抛错时 ensure 停止候选并回收其 transport/进程，`ReloadManager` 将 CURRENT 回滚
+    到旧配置，旧 RuntimeSnapshot/Manager 继续服务；gateway shutdown 顺序为停止接收新调用 → drain 在途 →
+    关闭 transport/进程 → 停止 Manager（见 [§10.1](10-security.md) 与契约 §5.3/§7）。
 
 ### 11.4 Crystal 实现要点
 

@@ -149,7 +149,17 @@ module Sebas
           wire_hook_faces; wire_compaction; @engine.hook_bus = @hook_bus
           @rules = rebuilt_rules
           rebuilt_providers.each { |name, provider| @providers.replace(name, provider) }
-          @config = new_config
+          # M12-WP2 #1017：先 prepare 候选 MCP generation（合法配置连接失败只
+          # degraded，不阻断 apply）；再以单个 RuntimeSnapshot 原子提交
+          # config/目录/授权/Manager，随后 seal/drain/stop 旧代。prepare 或
+          # 提交失败时 ensure 回收候选，ReloadManager 回滚 CURRENT，旧快照继续。
+          candidate = prepare_mcp_candidate(new_config)
+          begin
+            commit_mcp_candidate(candidate, new_config)
+          rescue ex
+            candidate.rollback!
+            raise ex
+          end
           reapply_calendar_sync(new_config) # 只读镜像驱动：连接器签名变了才停旧起新；放末尾，失败路径不经过
           Config::ApplyOutcome.new(restart_required, degraded)
         end

@@ -34,13 +34,16 @@ module Sebas
       expect_raises(Mcp::Bridge::NamingError) { Mcp::Bridge::Naming.qualified("srv", "bad`tool") }
     end
 
-    it "重名注册直接拒绝，不覆盖、不加后缀" do
+    it "重名注册逐条隔离：隐藏冲突条目不覆盖、不加后缀，不抛错中断" do
       registry = Tools::Registry.new
       remotes = [Mcp::Bridge::RemoteTool.new(bridge_tool("search"))]
       Mcp::Bridge.register(registry, caller, "github", remotes).should eq(["mcp.github.search"])
-      expect_raises(Tools::ConflictError) do
-        Mcp::Bridge.register(registry, caller, "github", remotes)
-      end
+      outcomes = [] of Mcp::Bridge::RegistrationOutcome
+      Mcp::Bridge.register(registry, caller, "github", remotes, outcomes: outcomes).should eq([] of String)
+      outcomes.size.should eq(1)
+      outcomes.first.status.should eq("hidden")
+      outcomes.first.error_code.should eq("conflict")
+      registry.names.should eq(["mcp.github.search"])
     end
 
     it "默认元数据 Effectful/High/NetWrite，描述标记不可信" do
@@ -125,6 +128,69 @@ module Sebas
         [Mcp::Bridge::RemoteTool.new(bridge_tool("a")), Mcp::Bridge::RemoteTool.new(bridge_tool("b"))])
       registry.restrict_to(["mcp.srv.a"])
       registry.names.should eq(["mcp.srv.a"])
+    end
+
+    it "E6 批量注册逐条隔离 NamingError/ConflictError，后续合法工具继续，不覆盖既有" do
+      registry = Tools::Registry.new
+      existing = Mcp::Bridge::McpTool.new(caller, "srv", bridge_tool("taken"),
+        Mcp::Bridge::ToolPolicy.defaults)
+      registry.register!(existing)
+      bad = Mcp::Protocol::Types::Tool.new("bad`tool", JSON.parse(%({"type":"object"})))
+      remotes = [
+        Mcp::Bridge::RemoteTool.new(bad),
+        Mcp::Bridge::RemoteTool.new(bridge_tool("taken")),
+        Mcp::Bridge::RemoteTool.new(bridge_tool("good")),
+        Mcp::Bridge::RemoteTool.new(bridge_tool("good")),
+      ]
+      outcomes = [] of Mcp::Bridge::RegistrationOutcome
+      registered = Mcp::Bridge.register(registry, caller, "srv", remotes, outcomes: outcomes)
+      registered.should eq(["mcp.srv.good"])
+      outcomes.map(&.status).should eq(["hidden", "hidden", "registered", "hidden"])
+      expected_codes = ["naming", "conflict", nil, "conflict"] of String?
+      outcomes.map(&.error_code).should eq(expected_codes)
+      registry.find("mcp.srv.taken").should eq(existing)
+      registry.names.sort.should eq(["mcp.srv.good", "mcp.srv.taken"])
+    end
+
+    it "contextual Caller 接收 ToolContext 与独立 request_id；稳定映射 timeout/cancelled/outcome_unknown/auth" do
+      seen_requests = [] of String
+      seen_ctx = [] of Tools::ToolContext
+      tool = Mcp::Bridge::McpTool.new(caller, "srv", bridge_tool("ctx"),
+        Mcp::Bridge::ToolPolicy.defaults)
+      tool.contextual_caller = ->(remote_name : String, args : JSON::Any?, ctx : Tools::ToolContext, request_id : String) do
+        seen_requests << request_id
+        seen_ctx << ctx
+        bridge_ok("ctx:#{remote_name}:#{args.try(&.to_json)}")
+      end
+      ctx, store = bridge_ctx(Path[Dir.tempdir, "sebas-wp2-contextual", Random::Secure.hex(4)])
+      result1 = tool.run(JSON.parse(%({"q":"one"})), ctx)
+      result2 = tool.run(JSON.parse(%({"q":"two"})), ctx)
+      result1.ok?.should be_true
+      result2.ok?.should be_true
+      seen_requests.size.should eq(2)
+      seen_requests[0].should_not eq(seen_requests[1])
+      seen_requests.all? { |rid| !rid.empty? }.should be_true
+      seen_ctx.first.session_key.should eq(ctx.session_key)
+
+      tool.contextual_caller = ->(_n : String, _a : JSON::Any?, _c : Tools::ToolContext, _r : String) do
+        raise Mcp::Client::CallTimeoutError.new("timed out")
+      end
+      timed = tool.run(JSON.parse(%({"q":"x"})), ctx)
+      timed.ok?.should be_false
+      timed.code.should eq("mcp_timeout")
+      timed.category.should eq(Tools::ErrorCategory::Transient)
+
+      {
+        Mcp::Client::CallCancelledError.new("c")      => {"mcp_cancelled", Tools::ErrorCategory::Permanent},
+        Mcp::Client::CallOutcomeUnknownError.new("u") => {"mcp_outcome_unknown", Tools::ErrorCategory::OutcomeUnknown},
+        Mcp::Client::CallAuthError.new("a")           => {"mcp_auth_failed", Tools::ErrorCategory::Permanent},
+        Mcp::Client::CallBusyError.new("b")           => {"mcp_busy", Tools::ErrorCategory::Transient},
+        Mcp::Client::CallUnavailableError.new("v")    => {"mcp_unavailable", Tools::ErrorCategory::Transient},
+      }.each do |error, expected|
+        mapped = Mcp::Bridge::ResultMapper.failure(Mcp::Bridge::ResultMapper.kind_for(error), error.message.to_s)
+        {mapped.code, mapped.category}.should eq(expected)
+      end
+      store.close
     end
   end
 end

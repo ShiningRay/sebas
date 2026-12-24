@@ -30,7 +30,8 @@ module Sebas
     it "具体 URI 与模板展开 URI 都可解析" do
       catalog = Mcp::Client::Catalog.new("docs",
         resources: [catalog_resource("file:///readme.md")],
-        templates: [catalog_template("file:///logs/{name}.txt")])
+        templates: [catalog_template("file:///logs/{name}.txt")],
+        scope: ->(_uri : String) { true })
       catalog.resolve("file:///readme.md").should eq("file:///readme.md")
       catalog.resolve("file:///logs/2026-12-11.txt").should eq("file:///logs/2026-12-11.txt")
       Mcp::Client::Template.expand("file:///logs/{name}.txt", {"name" => "a"}).should eq("file:///logs/a.txt")
@@ -51,7 +52,8 @@ module Sebas
     end
 
     it "读取受字节上限约束：超限拒绝、未超限放行" do
-      catalog = Mcp::Client::Catalog.new("docs", resources: [catalog_resource("file:///big.txt")], max_bytes: 8)
+      catalog = Mcp::Client::Catalog.new("docs", resources: [catalog_resource("file:///big.txt")],
+        scope: ->(_uri : String) { true }, max_bytes: 8)
       expect_raises(Mcp::Client::Catalog::ByteLimitExceeded) do
         catalog.read("file:///big.txt") { "0123456789" }
       end
@@ -72,7 +74,8 @@ module Sebas
     end
 
     it "resource.read 成功带不可信标记，未知 URI 报错" do
-      catalog = Mcp::Client::Catalog.new("docs", resources: [catalog_resource("file:///readme.md")])
+      catalog = Mcp::Client::Catalog.new("docs", resources: [catalog_resource("file:///readme.md")],
+        scope: ->(_uri : String) { true })
       ctx, store = catalog_ctx(Path.new(Dir.tempdir) / "mcp-catalog-read")
       tool = Mcp::Bridge::ResourceReadTool.new(catalog, ->(_uri : String) { "# 标题" })
       ok = tool.run(JSON.parse(%({"uri":"file:///readme.md"})), ctx)
@@ -118,6 +121,68 @@ module Sebas
       bad = tool.run(JSON.parse(%({"name":"missing"})), ctx)
       bad.ok?.should be_false
       (bad.error || "").should contain("未知 prompt")
+      store.close
+    end
+
+    it "Catalog 缺 scope fail-closed；context_scope 消费 ToolContext；ResourceReadTool 不得忽略 ctx" do
+      no_scope = Mcp::Client::Catalog.new("docs",
+        resources: [catalog_resource("file:///readme.md")])
+      expect_raises(Mcp::Client::Catalog::ScopeDenied) { no_scope.resolve("file:///readme.md") }
+      expect_raises(Mcp::Client::Catalog::ScopeDenied) do
+        no_scope.read("file:///readme.md") { "body" }
+      end
+
+      ctx_catalog = Mcp::Client::Catalog.new("docs",
+        resources: [catalog_resource("file:///public.md"), catalog_resource("file:///secret.md")],
+        context_scope: ->(uri : String, ctx : Tools::ToolContext) do
+          !ctx.session_key.empty? && !uri.includes?("secret")
+        end)
+      expect_raises(Mcp::Client::Catalog::ScopeDenied) do
+        ctx_catalog.resolve("file:///public.md")
+      end
+      ctx, store = catalog_ctx(Path[Dir.tempdir, "sebas-wp2-catalog-ctx", Random::Secure.hex(4)])
+      ctx_catalog.resolve("file:///public.md", ctx).should eq("file:///public.md")
+      expect_raises(Mcp::Client::Catalog::ScopeDenied) do
+        ctx_catalog.resolve("file:///secret.md", ctx)
+      end
+      tool = Mcp::Bridge::ResourceReadTool.new(ctx_catalog, ->(_uri : String) { "body" })
+      ok = tool.run(JSON.parse(%({"uri":"file:///public.md"})), ctx)
+      ok.ok?.should be_true
+      ok.output.should contain("body")
+      denied = tool.run(JSON.parse(%({"uri":"file:///secret.md"})), ctx)
+      denied.ok?.should be_false
+      (denied.error || "").should contain("scope")
+      store.close
+    end
+
+    it "四个通用 resource/prompt 工具经 catalog_provider 读取最新 Catalog" do
+      old = Mcp::Client::Catalog.new("docs",
+        resources: [catalog_resource("file:///old.md")],
+        prompts: [catalog_prompt("old_prompt")],
+        scope: ->(_uri : String) { true })
+      fresh = Mcp::Client::Catalog.new("docs",
+        resources: [catalog_resource("file:///new.md")],
+        prompts: [catalog_prompt("new_prompt")],
+        scope: ->(_uri : String) { true })
+      current = old
+      provider = -> { current }
+      ctx, store = catalog_ctx(Path[Dir.tempdir, "sebas-wp2-catalog-provider", Random::Secure.hex(4)])
+      list_tool = Mcp::Bridge::ResourceListTool.new(old, catalog_provider: provider)
+      read_tool = Mcp::Bridge::ResourceReadTool.new(old, ->(uri : String) { "body:#{uri}" },
+        catalog_provider: provider)
+      prompt_list = Mcp::Bridge::PromptListTool.new(old, catalog_provider: provider)
+      prompt_get = Mcp::Bridge::PromptGetTool.new(old, ->(name : String) { "prompt:#{name}" },
+        catalog_provider: provider)
+      list_tool.run(JSON.parse("{}"), ctx).output.should contain("file:///old.md")
+      current = fresh
+      list_tool.run(JSON.parse("{}"), ctx).output.should contain("file:///new.md")
+      list_tool.run(JSON.parse("{}"), ctx).output.should_not contain("file:///old.md")
+      read_tool.run(JSON.parse(%({"uri":"file:///new.md"})), ctx).ok?.should be_true
+      read_tool.run(JSON.parse(%({"uri":"file:///old.md"})), ctx).ok?.should be_false
+      prompt_list.run(JSON.parse("{}"), ctx).output.should contain("new_prompt")
+      prompt_list.run(JSON.parse("{}"), ctx).output.should_not contain("old_prompt")
+      prompt_get.run(JSON.parse(%({"name":"new_prompt"})), ctx).ok?.should be_true
+      prompt_get.run(JSON.parse(%({"name":"old_prompt"})), ctx).ok?.should be_false
       store.close
     end
   end

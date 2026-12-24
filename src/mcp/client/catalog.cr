@@ -1,5 +1,6 @@
 require "json"
 require "../protocol/types"
+require "../../tools/registry"
 
 module Sebas
   module Mcp
@@ -29,26 +30,36 @@ module Sebas
                        @templates : Array(Protocol::Types::ResourceTemplate) = [] of Protocol::Types::ResourceTemplate,
                        @prompts : Array(Protocol::Types::Prompt) = [] of Protocol::Types::Prompt,
                        @scope : Proc(String, Bool)? = nil,
+                       @context_scope : Proc(String, Tools::ToolContext, Bool)? = nil,
                        @max_bytes : Int32 = MAX_BYTES)
         end
 
         # 具体 URI 或模板展开后的 URI 都可读；未知 URI 直接拒绝。
-        def resolve(uri : String) : String
+        def resolve(uri : String, ctx : Tools::ToolContext? = nil) : String
           known = @resources.any? { |resource| resource.uri == uri } ||
                   @templates.any? { |template| Template.matches?(template.uri_template, uri) }
           raise UnknownUri.new("未知资源 URI：#{uri}") unless known
-          raise ScopeDenied.new("资源 URI 超出 session/account scope：#{uri}") unless permitted?(uri)
+          raise ScopeDenied.new("资源 URI 超出 session/account scope：#{uri}") unless permitted?(uri, ctx)
           uri
         end
 
-        def permitted?(uri : String) : Bool
-          @scope.try(&.call(uri)) != false
+        # M12-WP2 #1017：scope 缺失 fail-closed；context_scope 存在时必须结合
+        # ToolContext 判定（ResourceReadTool 不得忽略 ctx 放行）。
+        def permitted?(uri : String, ctx : Tools::ToolContext? = nil) : Bool
+          scope = @scope
+          context_scope = @context_scope
+          return false if scope.nil? && context_scope.nil?
+          if context_scope
+            return false if ctx.nil? || !context_scope.call(uri, ctx)
+          end
+          return false if scope && !scope.call(uri)
+          true
         end
 
         # 读取正文：先解析（含 scope），再经 reader 取内容并施加字节上限；
         # 超限拒绝而不是静默截断——资源语义要求调用方知道拿到的是完整正文。
-        def read(uri : String, &reader : String -> String) : String
-          resolve(uri)
+        def read(uri : String, ctx : Tools::ToolContext? = nil, &reader : String -> String) : String
+          resolve(uri, ctx)
           body = reader.call(uri)
           if body.bytesize > @max_bytes
             raise ByteLimitExceeded.new("资源正文超过上限 #{@max_bytes} 字节：#{uri}")

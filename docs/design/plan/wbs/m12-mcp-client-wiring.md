@@ -6,7 +6,8 @@
 > Proposal [#1000](https://github.com/ShiningRay/sebas/issues/1000) 已 accepted-design 并排入 M12。
 > 期子卡：[#1015](https://github.com/ShiningRay/sebas/issues/1015)；工作包 #1016–#1018。
 > 实现进度（2026-12-24）：WP1 #1016（PR #1227）完成 `mcp.servers` 配置模型、双 transport 静态校验、
-> token_ref 稳定别名与失败原子性；WP2 #1017、WP3 #1018 待开工。
+> token_ref 稳定别名与失败原子性；WP2 #1017 完成 Manager/双 transport/目录桥接/default-deny/generation
+> 生产装配（待独立验收）；WP3 #1018 待开工。
 
 ## 1. 范围与裁决
 
@@ -81,6 +82,21 @@ M12 成为 active 主线的前置是 M11 清零；这只是排期顺序，不为
   list_changed 无旧 Catalog、调用记录有界且无正文/秘密；非 MCP 工具与 Server Facade 对照组不回归。
 - Automation scope：`src/mcp/`、`src/platform/cli/`、`src/tools/`、`src/orchestration/`、`spec/mcp/`、
   `spec/platform/cli/`、`spec/tools/`、`spec/orchestration/`、`docs/`。
+- 实现记录（2026-12-24，#1017）：新增 `Mcp::Client::Manager`/`ServerRuntime`/`RuntimeSnapshot`/
+  `CallRecord`（每 server 监督、目录/ttl/cacheScope/list_changed、并发预算、1000 条有界记录与安全摘要、
+  prepare/commit/rollback/seal/drain）；`StdioClient` 补分页/发现容错/空闲降级重连/失败候选回收；
+  `HttpClient` 补握手回退/目录/停止并跟踪请求 transport；`DestinationGuard` 连接时 DNS/全 IP/重定向护栏，
+  匿名/环回测试例外仅由 Manager/factory 注入；`Auth::ClientAuth` bound ref（alias slash vault）、
+  metadata/token HTTP、401 强制刷新一次且失败 degraded；`Bridge` 批量逐条隔离与 annotations/稳定
+  ResultMapper code/category；`Catalog` scope fail-closed/context_scope 与四个通用工具 provider；
+  `Tools::Face` MCP 来源、default-deny 精确 allow、插件/内置保留名冲突过滤与 ViewProjection 映射；
+  `DSL::Validator` 语法放行合法 `mcp.*`，`Engine` 按 `workflow.agent` 重查 allow 并注入有效
+  ledger/approvals/独立 request_id；Gateway `gateway_mcp_client.cr` 装配 RuntimeSnapshot、在
+  `apply_config` 原子切换 generation 并 drain/stop 旧代、shutdown 先 seal 再 drain；`gateway_turn.cr`
+  承接 agent_turn 循环装配以保持 gateway.cr ≤400 行。新增
+  `spec/mcp/{manager,client_auth_http,destination_guard,runtime_snapshot}_spec.cr`、
+  `spec/tools/face_mcp_spec.cr`、`spec/orchestration/mcp_workflow_spec.cr`、
+  `spec/platform/cli/gateway_mcp_client_spec.cr` 与假 server fixtures；文档同步 spec 03/10/11/13/14。
 
 ### M12-WP3 只读管理面与期级验收：IPC/CLI/sebas-web、文档与 m12-gate（2–4 pd，#1018）
 
