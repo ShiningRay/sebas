@@ -54,23 +54,29 @@
 
 ### 6.2 记忆分层
 
-| 层 | 内容 | 存储 |
-|---|---|---|
-| SOUL.md | agent 人格（system prompt 的一部分） | 每 agent 目录，人可读 Markdown |
-| MEMORY.md | 长期精选事实，会话启动注入 | 每 agent，人可读 Markdown（整写替换） |
-| USER.md | 关于用户（owner）的稳定偏好 | 每 agent，人可读 Markdown |
-| HISTORY.md | 追加式过程日志，grep 可查 | 每 agent（autobot A5 双文件机制保留） |
-| 每日笔记 | memory/YYYY-MM-DD.md，被索引不自动注入 | 每 agent（OpenClaw §4.2 形态） |
+| 层 | 内容 | 存储 | 写者 / 写口径 |
+|---|---|---|---|
+| SOUL.md | agent 人格（system prompt 的一部分） | 每 agent 目录，人可读 Markdown | 人、`agents.*` 发布原语；整写替换（`memory.write` 拒写） |
+| MEMORY.md | 长期精选事实，会话启动注入 | 每 agent，人可读 Markdown | 巩固 fiber、人、`memory.write`；整写替换 |
+| USER.md | 关于用户（owner）的稳定偏好 | 每 agent，人可读 Markdown | 巩固 fiber、人、`memory.write`；整写替换，写入口过敏感过滤 |
+| HISTORY.md | 追加式过程日志，grep 可查 | 每 agent（autobot A5 双文件机制保留） | 宿主 turn 收尾追加、人；超行数上限丢最旧 |
+| 每日笔记 | memory/YYYY-MM-DD.md，被索引不自动注入 | 每 agent（OpenClaw §4.2 形态） | 人、`memory.write`；整写替换，落盘即入 FTS5 |
 
 - 原则：**记忆主体是纯人可读 Markdown，SQLite 只做检索层**（OpenClaw 借鉴 5：可解释、可手改、可 git 管理）。
-- **启动注入**（M11.3-WP2 #957，契约 [agent-memory-layers.md](../proposals/agent-memory-layers.md) §4.2）：主 turn 的
-  `turn_system_prompt` 最前依次注入 SOUL → MEMORY → USER，各层带固定小标题 `## SOUL` / `## MEMORY` / `## USER`；
-  层缺失或空白时整层不出现（只有 SOUL.md 的存量 agent 不出现 MEMORY / USER 段、不报错）。记忆层之后依次是
-  技能索引、工具协议与前台转介（既有顺序不变）。身份块（M11.8 / #1134）尚未实现；落地后身份块在 SOUL 之前。
-- **预算与截断**（Q2）：各层独立 token 预算，解析单点 `Agents::Memory::Settings`（内置默认 soul 4000 /
-  memory 2000 / user 1000，`gateway.memory.inject` → `agents.<id>.memory.inject` 逐字段继承；`0` 不设限）。
-  估算口径与 `IdleSealer#estimate_tokens` 相同（委托 `Sessions::Compaction::TokenEstimate`：CJK 每字 1、
-  其余每 4 字符向上取整 1）；超限保留头部，尾部追加一行截断标注
+- **五层文件与读写原语**（M11.3-WP1 #956，契约 [agent-memory-layers.md](../proposals/agent-memory-layers.md) §4.1）：
+  目录沿用 `agents_root/<id>/`；层名闭集 `soul / memory / user / history / note` 与路径解析单点
+  `Agents::Memory`（`layer.cr`），每日笔记为 `memory/YYYY-MM-DD.md` 并严格校验真实日期、拒绝路径穿越；
+  读取缺失层返回空串、不报错、不建文件；整写一律原子落盘（临时文件 + rename，`0o600`）；HISTORY 单行
+  归一化后追加并按 `max_lines` 丢弃最旧；`AgentInstance#memory_read` / `memory_write` 委托同一 `Store`
+  且行为不变。
+- **启动注入**（M11.3-WP2 #957，契约 §4.2）：主 turn 的 `turn_system_prompt` 最前依次注入 SOUL → MEMORY →
+  USER，各层带固定小标题 `## SOUL` / `## MEMORY` / `## USER`；层缺失或空白时整层不出现（只有 SOUL.md 的
+  存量 agent 不出现 MEMORY / USER 段、不报错）。记忆层之后依次是技能索引、工具协议与前台转介（既有顺序
+  不变）。身份块（M11.8 / #1134）尚未实现；落地后身份块在 SOUL 之前。
+- **预算与截断**（Q2）：各层独立 token 预算，解析单点 `Agents::Memory::Settings.resolve`（内置默认
+  soul 4000 / memory 2000 / user 1000，`gateway.memory.inject` → `agents.<id>.memory.inject` 逐字段继承；
+  `0` 不设限）。估算口径与 `IdleSealer#estimate_tokens` 相同（委托 `Sessions::Compaction::TokenEstimate`：
+  CJK 每字 1、其余每 4 字符向上取整 1）；超限保留头部，尾部追加一行截断标注
   `[truncated: N estimated tokens omitted]`（N 为省略的估算 token 数；标注不计入该层预算）。
 - **开关与快照纪律**：`memory.inject.enabled` 默认 `true`（全局或按 agent 关闭）；关闭时 `turn_system_prompt`
   与本期之前逐字节一致。注入是行为变更——存量 agent 的 SOUL.md 文案自此进入 prompt。每 turn 读一次文件
@@ -78,24 +84,41 @@
 - **fork 快照**（E7）：`SnapshotBuilder.build` 的 `system_prompt` 段改用同一组装函数的输出；父 agent 三层在
   首成员执行前读一次并冻结于快照，全部成员共用同一文本；`include` 不含 `system_prompt` 或注入关闭时该段为空。
   其余自组 system 消息的路径（如技能沉淀审查、压缩摘要）不在本期。
-- **HISTORY 追加与每日笔记索引**（M11.3-WP3 #958，契约 [agent-memory-layers.md](../proposals/agent-memory-layers.md)
-  §4.3/§4.4）：turn 收尾与技能沉淀同一收尾点异步追加 `HISTORY.md` 一行（RFC3339 时间、会话渠道与对话目标、
-  user / agent 文本各截前 `memory.history.entry_chars` 字符；tool / system 行不记，`fork_child` 跳过；
-  超过 `memory.history.max_lines` 丢最旧；失败只记日志、不改变本轮回复）。每日笔记
-  `memory/YYYY-MM-DD.md` 以 `kind=note`、`key=<agent_id>:<date>` 入 FTS5（正文为文件全文）；启动时对已注册
-  agent 做存量回填（memo 标记可重入，失败只告警不阻断），运行期非递归目录 watch 同步增、改、删。
-  `memory.search` 增可选 `kind` 过滤；模型侧 `kind=note` 条目按调用方 agent 归属过滤（key 前缀即 agent_id），
-  reception 默认档仍不含 `memory.search`。
-- **巩固 fiber**（M11.3-WP4 #959，契约 [agent-memory-layers.md](../proposals/agent-memory-layers.md) §4.5/§4.6）：
-  `MemoryConsolidator` 独立 supervisor 子树（gateway run 启动、shutdown 停止、reload 复用实例），按 Agent 用其
-  绑定的 Provider 实例（`Pool#for_agent`）把新增 user / agent 转写消化进 `MEMORY.md` 与 `USER.md`。每 Agent 的
-  memo 记游标与时间：首次启用取当前最大 transcript id、不回填历史；输入只取非 archived、非 `fork_child` 会话中
-  id 大于游标的 user / agent 行（按 id 升序，超字符上限截尾保最近并记日志）；未巩固消息数达 `memory.consolidate.window`
-  或全部会话闲置达 `idle_after` 且存在未巩固消息时触发（先到者；同 Agent 同时至多一个在途）。写回前比对文件
-  指纹，输出为空/超限/模型失败/写回失败/手改均保留旧文件与游标、账本记 `memory.consolidation_failed`（只含原因
-  类别）；同一批消息不自动重试，新消息到达后可再触发；成功后原子整写两份文件、USER 过敏感过滤（日志只报条数与
-  类别），推进游标并记 `memory.consolidated`（游标区间、消息数、是否截断、耗时、输出字节数；不含正文）。
-- **巩固流程**：会话消息数超 `memory_window` 时后台 fiber 用 LLM 产出更新（autobot A5：`memory_manager.cr` 机制；注意其教训——巩固不得与用户 turn 共用全局单 provider，须用该 agent 绑定的 provider 实例）。
+- **HISTORY 追加与每日笔记索引**（M11.3-WP3 #958，契约 §4.3/§4.4）：turn 收尾与技能沉淀同一收尾点异步追加
+  `HISTORY.md` 一行（RFC3339 时间、会话渠道与对话目标、user / agent 文本各截前 `memory.history.entry_chars`
+  字符；tool / system 行不记，`fork_child` 跳过；超过 `memory.history.max_lines` 丢最旧；失败只记日志、
+  不改变本轮回复）。每日笔记 `memory/YYYY-MM-DD.md` 以 `kind=note`、`key=<agent_id>:<date>`、正文为文件全文
+  入 FTS5；启动时对已注册 agent 做存量回填（memo 标记可重入，失败只告警不阻断），运行期对 `memory/`
+  目录做非递归 watch 同步增、改、删（实现为轮询比对 sha256，见契约 §11 实现偏差）。`memory.search` 工具
+  入参 `query`（必填）与可选 `kind`（空白视为未传）；`Store#search_memory` 按 `kind` 精确过滤，模型侧
+  `kind=note` 条目按调用方 `agent_id`（`session_key` 第二段）的 key 前缀 `<agent_id>:` 归属过滤，缺失
+  `agent_id` 时 note 行全部不命中（fail-closed），非 note 行不受影响；FTS5 语法错误按空结果返回并记 warn。
+  `memory.save` 的全局条目不在本期归属收口范围；reception 默认档仍不含 `memory.search`。
+- **巩固 fiber**（M11.3-WP4 #959，契约 §4.5/§4.6）：`MemoryConsolidator` 独立 supervisor 子树（gateway
+  run 启动、shutdown 停止、reload 复用实例，默认 30s 扫描），按 Agent 用其绑定的 Provider 实例
+  （`Pool#for_agent`）把新增 user / agent 转写消化进 `MEMORY.md` 与 `USER.md`。每 Agent 的 memo 记游标与
+  时间：首次启用取当前最大 transcript id、不回填历史；输入只取非 archived、非 `fork_child` 会话中 id 大于
+  游标的 user / agent 行（按 id 升序，超 48000 字符上限截尾保最近并记日志）；未巩固消息数达
+  `memory.consolidate.window` 或全部会话闲置达 `memory.consolidate.idle_after` 且存在未巩固消息时触发
+  （先到者；同 Agent 同时至多一个在途）。模型输出非空且不超上限（MEMORY 32000 / USER 16000 字符）才写回；
+  写回前比对读入时的文件指纹，文件在巩固期间被改（人手改）则放弃本次写回并记账本；USER 产出先过敏感过滤
+  （只报条数与类别，不回显内容）。模型失败、空输出、无效输出、超限、指纹变化或写回失败均保留旧文件与游标，
+  账本记 `memory.consolidation_failed`（只含原因类别，不含正文），同一批消息不自动重试（`blocked_after` memo
+  抑制至有新消息到达）；成功后原子整写两份文件、推进游标并记 `memory.consolidated`（游标区间、消息数、
+  是否截断、耗时、输出字节数；不含正文）。
+- **管理面 `memory.*`**（M11.3-WP5 #960，契约 §4.8）：`memory.list / read / write / status` 四命令，IPC 与
+  HTTP `/api/v1/memory.*` 同形；`memory.write` 只接受 memory / user / note（SOUL / HISTORY 拒写 403），写
+  USER 过敏感过滤、写 note 落盘即索引、`expected_sha256` 冲突回 409，账本 `memory.written` 不含正文。
+  形状、鉴权与错误码见 [spec 09 §9.2](09-admin-protocol.md)。
+- **配置链与阈值口径**（M11.3-WP1 #956，契约 §4.7）：`gateway.memory` 与 `agents.<id>.memory` 同构，字段可空、
+  由 `Agents::Memory::Settings.resolve` 逐字段继承（内置默认 → `gateway.memory` → `agents.<id>.memory`）：
+  `inject.{enabled,soul,memory,user}`（默认开启；预算 0 不设限）、`consolidate.{enabled,window,idle_after}`
+  （默认开启；window 默认 50 条，idle_after 默认 30m）、`history.{max_lines,entry_chars}`（默认 2000 / 200）；
+  非法值（负预算、非正 window / max_lines / entry_chars、非法时长串）在装载期拒绝。**阈值澄清**：巩固阈值是
+  `memory.consolidate.window`；既有的 `memory.window`（`agents.<id>.memory.window`，默认 50，`agents.create`
+  的 `memory_window` 参数写入同一字段）是 turn 历史尾部条数（`Gateway#agent_turn` 截尾与 `TopicPrefix`
+  使用），语义不变、不在 `memory.*` 继承链内；旧文档把巩固阈值写作 `memory_window` 的用法不再使用，
+  勿与 `memory.window` 混用。
 - **FTS5 检索**：会话与记忆全文索引建在主 SQLite（Hermes FTS5 session search 同路线；旁证建议 4：多账号会话量下 grep 两层不可持续，直接上 FTS5）。
 
 ### 6.3 会话输入调度（Proposal，待实施）

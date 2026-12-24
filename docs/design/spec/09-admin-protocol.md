@@ -49,24 +49,37 @@
 
 **记忆管理面（M11.3-WP5 #960，契约 [agent-memory-layers.md](../proposals/agent-memory-layers.md) §4.8 / E17）**：
 
-- 服务层单点 `Admin::Service::MemoryService`，IPC 与 HTTP 复用同一 `Commands` 执行体；
-  `memory.list` / `memory.read` / `memory.status` 为 `GET`，`memory.write` 为 `POST`，四条均要求 token。
+- 服务层单点 `Admin::Service::MemoryService`（`src/admin/service/memory.cr` + `memory_support.cr`），IPC 与 HTTP
+  复用同一 `Commands` 执行体；`memory.list` / `memory.read` / `memory.status` 为 `GET`，`memory.write` 为
+  `POST`，四条均要求 token（2026-12-16 收紧后仅 `sessions.list` 匿名）。
 - `memory.list {agent_id}` 回 `{agent_id, layers:{soul,memory,user,history,note}, notes:[...]}`：
-  每层 `{exists, bytes, lines, mtime}`（缺失层 `exists=false`、`bytes/lines=0`、`mtime=null`），
+  每层 `{exists, bytes, lines, mtime}`（缺失层 `exists=false`、`bytes/lines=0`、`mtime=null`，mtime 为 UTC RFC3339），
   `note` 层另带 `count` 与汇总，`notes` 按日期倒序（每项 `{date, exists, bytes, lines, mtime}`）。
 - `memory.read {agent_id, layer, date?}` 回 `{agent_id, layer, date, exists, bytes, sha256, content}`：
-  缺失层 `content=""`、`sha256` 为空串摘要、不建文件；`note` 必填合法 `date`，非 note 层带 `date` 回 400。
+  缺失层 `content=""`、`sha256` 为空串摘要、不建文件；`note` 必填合法 `date`（`YYYY-MM-DD` 真实日期），
+  非 note 层带 `date` 回 400。
 - `memory.write {agent_id, layer, content, date?, expected_sha256?}` 只接受 `memory / user / note`；
   `soul`（归 `agents.*` 发布原语）与 `history`（只由宿主追加）回 403 且不触碰文件。回执
-  `{agent_id, layer, date, bytes, sha256, filtered, filtered_categories, indexed}`：写 `user` 过敏感过滤
-  只报条数与类别、不回显内容；写 `note` 落盘即索引（`kind=note`、`key=<agent_id>:<date>`，`indexed=true`）；
-  `expected_sha256` 与磁盘当前内容不符回 409；每次成功写记账本 `memory.written`
-  （`run_id=memory:<agent_id>`，载荷 `agent_id / layer / bytes`，note 另带 `date`，不含正文）。
-- `memory.status {agent_id}` 回注入生效预算与开关（`Settings.resolve`）、巩固与 HISTORY 设置、
-  `consolidation{cursor, last_at, blocked_after, inflight, last_result}`（consolidator memo 键与账本最近
-  一次巩固结果）及 `indexed_notes`（`Store#memory_keys("note", "<agent_id>:")` 口径）。
+  `{agent_id, layer, date, bytes, sha256, filtered, filtered_categories, indexed}`：写 `user` 过
+  `Agents::Memory::Sensitive` 过滤（credential / identity / contact 三类）只报条数与类别、不回显内容；
+  写 `note` 落盘即索引（`kind=note`、`key=<agent_id>:<date>`，`indexed=true`）；`expected_sha256` 与磁盘当前
+  内容不符回 409（匹配才写）；每次成功写记账本 `memory.written`（`run_id=memory:<agent_id>`，载荷
+  `agent_id / layer / bytes`，note 另带 `date`，不含正文；审计失败只告警不回滚）。
+- `memory.status {agent_id}` 回 `inject{enabled,soul,memory,user}`（`Settings.resolve` 生效值）、
+  `consolidate{enabled,window,idle_after_seconds}`、`history{max_lines,entry_chars}`、
+  `consolidation{cursor,last_at,blocked_after,inflight,last_result}` 与 `indexed_notes`
+  （`Store#memory_keys("note", "<agent_id>:")` 口径）；`cursor` / `last_at` / `blocked_after` 读 consolidator
+  memo 键，`last_result` 取账本最近一条 `memory.consolidated` / `memory.consolidation_failed`
+  （`{kind, outcome, at, reason, from_id, to_id, messages, duration_ms}`，无则 null），`inflight` 读 consolidator
+  进程内在途状态。
 - 参数错误 400、未知 agent 404；非法 `agent_id`（`[a-z0-9][a-z0-9_-]*`，≤64 字符）、未知层名与
   非法 `date` 均拒绝且不写文件。
+- **`memory.search`（内置只读工具，非 IPC/HTTP 管理命令，不计入 §9.3 的 72 条命令表）**：入参 `query`
+  （必填）与可选 `kind`（空白视为未传）；返回 `[kind] key: body 前 120 字符` 行，无结果回 `(no results)`。
+  `Store#search_memory` 按 `kind` 精确过滤；模型侧 `kind=note` 条目按调用方 `agent_id`（`session_key` 第二段）
+  的 key 前缀 `<agent_id>:` 归属过滤，缺失 `agent_id` 时 note 行全部不命中（fail-closed），非 note 行不受
+  归属过滤；FTS5 语法错误按空结果返回并记 warn。`memory.save` 的全局条目不在本期归属收口范围；reception
+  默认档仍不含 `memory.search`。
 
 **Agent 导入（M11.2-WP3 #938，契约 [agent-manifest-format.md](../proposals/agent-manifest-format.md) §4.4）**：
 

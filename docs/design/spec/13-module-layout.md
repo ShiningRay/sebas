@@ -67,7 +67,10 @@ src/agents/
   agent.cr                 # Agent 实例（大脑：人格+记忆+会话库+工具集+模型）
   pool.cr                  # per-session worker 池（并发上限、会话分片队列）
   session/                 # 会话管理（键含账号维度；SQLite+JSONL 双写）【A4 升级】
-  memory/                  # MEMORY/HISTORY/USER/SOUL + LLM 巩固【A5】+ FTS5 检索
+  memory/                  # 五层记忆文件原语与配置（layer/store/sensitive/settings/injection/
+                           # history/notes/notes_watcher/consolidator）：SOUL/MEMORY/USER/HISTORY
+                           # 读写、启动注入、每日笔记 FTS5 索引与 LLM 巩固【A5】；管理面
+                           # memory.* 服务在 src/admin/service/memory.cr
   skills/                  # SKILL.md 机制【A7，升格为主要扩展通道】
   subagent.cr              # SubagentManager：ownership 找回 + 命名信号量（M3-WP3；
                            # DSL 面已移除【§8.2 #187】，内部构件待求助原语设计复用）
@@ -178,7 +181,7 @@ src/plugins/               # 可选脚本层（§12）：manifest/包校验/regi
 | A2 HttpProvider 双格式适配 | `src/providers/` | 直接搬（超时/重试/429/错误兜底齐备） |
 | A3 有界 Channel 总线模式 | `src/platform/bus/` | 加账号维度路由（B3 架构改造） |
 | A4 Session JSONL | `src/agents/session/` | key 加账号维度（B4）；升级为 SQLite+JSONL 双写 |
-| A5 Memory 双文件+巩固 | `src/agents/memory/` | 巩固改用 agent 绑定的 provider 实例 |
+| A5 Memory 双文件+巩固 | `src/agents/memory/` | 五层 Markdown（SOUL/MEMORY/USER/HISTORY/每日笔记）+ 启动注入/笔记索引/巩固；巩固改用 agent 绑定的 provider 实例 |
 | A6 ReAct ToolExecutor+Observer | `src/tools/executor.cr` | 直接搬 |
 | A7 SKILL.md 机制 | `src/agents/skills/` | 升格为主扩展通道（B6 缓解） |
 | A8 渠道 Markdown 转换器 | `src/channels/common/` | 直接搬（纯函数、与账号无关） |
