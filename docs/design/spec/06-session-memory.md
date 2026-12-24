@@ -53,6 +53,21 @@
 | 每日笔记 | memory/YYYY-MM-DD.md，被索引不自动注入 | 每 agent（OpenClaw §4.2 形态） |
 
 - 原则：**记忆主体是纯人可读 Markdown，SQLite 只做检索层**（OpenClaw 借鉴 5：可解释、可手改、可 git 管理）。
+- **启动注入**（M11.3-WP2 #957，契约 [agent-memory-layers.md](../proposals/agent-memory-layers.md) §4.2）：主 turn 的
+  `turn_system_prompt` 最前依次注入 SOUL → MEMORY → USER，各层带固定小标题 `## SOUL` / `## MEMORY` / `## USER`；
+  层缺失或空白时整层不出现（只有 SOUL.md 的存量 agent 不出现 MEMORY / USER 段、不报错）。记忆层之后依次是
+  技能索引、工具协议与前台转介（既有顺序不变）。身份块（M11.8 / #1134）尚未实现；落地后身份块在 SOUL 之前。
+- **预算与截断**（Q2）：各层独立 token 预算，解析单点 `Agents::Memory::Settings`（内置默认 soul 4000 /
+  memory 2000 / user 1000，`gateway.memory.inject` → `agents.<id>.memory.inject` 逐字段继承；`0` 不设限）。
+  估算口径与 `IdleSealer#estimate_tokens` 相同（委托 `Sessions::Compaction::TokenEstimate`：CJK 每字 1、
+  其余每 4 字符向上取整 1）；超限保留头部，尾部追加一行截断标注
+  `[truncated: N estimated tokens omitted]`（N 为省略的估算 token 数；标注不计入该层预算）。
+- **开关与快照纪律**：`memory.inject.enabled` 默认 `true`（全局或按 agent 关闭）；关闭时 `turn_system_prompt`
+  与本期之前逐字节一致。注入是行为变更——存量 agent 的 SOUL.md 文案自此进入 prompt。每 turn 读一次文件
+  （手改后下一 turn 生效，无需重启），注入文本不写 transcript、不进日志。
+- **fork 快照**（E7）：`SnapshotBuilder.build` 的 `system_prompt` 段改用同一组装函数的输出；父 agent 三层在
+  首成员执行前读一次并冻结于快照，全部成员共用同一文本；`include` 不含 `system_prompt` 或注入关闭时该段为空。
+  其余自组 system 消息的路径（如技能沉淀审查、压缩摘要）不在本期。
 - **巩固流程**：会话消息数超 `memory_window` 时后台 fiber 用 LLM 产出更新（autobot A5：`memory_manager.cr` 机制；注意其教训——巩固不得与用户 turn 共用全局单 provider，须用该 agent 绑定的 provider 实例）。
 - **FTS5 检索**：会话与记忆全文索引建在主 SQLite（Hermes FTS5 session search 同路线；旁证建议 4：多账号会话量下 grep 两层不可持续，直接上 FTS5）。
 

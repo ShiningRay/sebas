@@ -3,6 +3,10 @@
 require "json"
 require "digest"
 require "../../sessions/lifecycle/lifecycle"
+require "../../agents/memory/injection"
+require "../../agents/memory/settings"
+require "../../platform/config/reload"
+require "./snapshot_builder"
 
 module Sebas
   module Orchestration
@@ -77,11 +81,14 @@ module Sebas
         # 不覆盖 expired）。返回已派发成员的结果数组（§1.4 回执素材）。
         # 返回 {fork_id, members}：fork_id 独立于成员结果（空结果数组 ≠ 无
         # expectation——deadline 在快照期耗尽时成员全取消，报告仍需回写）。
+        # _parent_persona 仅保留位置兼容既有调用方（ForkTool 等传空串）；M11.3-WP2
+        # #957 起快照 system 段由父 agent 三层记忆组装，不再使用传入 persona。
         def run_with_fork_id(parent_task_id : String, parent_session_key : String,
-                             parent_agent_id : String, parent_persona : String, skills_text : String,
+                             parent_agent_id : String, _parent_persona : String,
+                             skills_text : String,
                              input : SnapshotBuilder::Input) : Tuple(String, Array(MemberResult))
           members = run(parent_task_id, parent_session_key, parent_agent_id,
-            parent_persona, skills_text, input)
+            _parent_persona, skills_text, input)
           {last_fork_id || "", members}
         end
 
@@ -92,7 +99,7 @@ module Sebas
         end
 
         def run(parent_task_id : String, parent_session_key : String,
-                parent_agent_id : String, parent_persona : String, skills_text : String,
+                parent_agent_id : String, _parent_persona : String, skills_text : String,
                 input : SnapshotBuilder::Input, parent_tools_allow : Array(String) = ["*"],
                 fork_id_injected : String? = nil) : Array(MemberResult)
           fork_id = fork_id_injected || self.class.fork_id_generate
@@ -128,6 +135,10 @@ module Sebas
           frozen_transcripts = observe_stage("snapshot") do
             @store.transcripts(parent_session_key).last(window)
           end
+          # 固定快照（M11.3-WP2 #957，契约 agent-memory-layers.md §4.2）：父 agent
+          # 三层记忆同样在首成员执行前读一次、经同一组装函数生成 system prompt，
+          # 全部成员共用同一文本（冻结于快照，成员执行期间手改文件不影响本轮）。
+          frozen_system_prompt = snapshot_system_prompt(parent_agent_id, input)
 
           results = [] of MemberResult
 
@@ -164,7 +175,7 @@ module Sebas
             end
 
             messages = observe_stage("snapshot") do
-              SnapshotBuilder.build(frozen_transcripts, parent_persona,
+              SnapshotBuilder.build(frozen_transcripts, frozen_system_prompt,
                 skills_text, input, member_index, grant)
             end
 
@@ -249,6 +260,20 @@ module Sebas
           elapsed_ms = (::Time.instant - started).total_milliseconds
           observer.call(name, elapsed_ms >= 0.0 ? elapsed_ms : 0.0)
           result
+        end
+
+        # fork 快照的 system prompt：按父 agent 三层记忆现组装（开关关闭 /
+        # include 不含 system_prompt / 三层皆空时返回空串）。agents 根与 Gateway
+        # 同一数据目录约定：`<data_dir>/agents/<id>`，data_dir 取 store 路径的父目录。
+        private def snapshot_system_prompt(parent_agent_id : String,
+                                           input : SnapshotBuilder::Input) : String
+          includes = input.include || SnapshotBuilder::DEFAULT_INCLUDE
+          return "" unless includes.includes?("system_prompt")
+          config = ::Sebas::Platform::Config::CURRENT.get
+          inject = ::Sebas::Agents::Memory::Settings.resolve(config, parent_agent_id).inject
+          return "" unless inject.enabled
+          agent_dir = @store.path.parent / "agents" / parent_agent_id
+          ::Sebas::Agents::Memory::Injection.for_agent(agent_dir, inject)
         end
       end
     end
