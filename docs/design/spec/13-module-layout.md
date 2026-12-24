@@ -20,6 +20,10 @@ src/platform/
                            # usage_calibration.cr：UsageCalibration::Samples 进程内按会话键样本表
                            # （TokenTrigger::Calibration{model, ratio}、ratio 夹取 [0.5, 4.0]；M11.6-WP3 #982）；
                            # gateway_commands.cr：/new 的 seal_new_segment 经共用 SegmentSealer 封口（#981）
+                           # gateway_hooks.cr：wire_run_end_compaction 把 run 终态封口挂到 Engine 第二回调，
+                           # evaluate_run_end_compaction 取 Config::CURRENT 快照做适用判定并调 RunTerminalSealer
+                           # （每次评估记一条日志、异常只 warn；M11.7-WP2 #1213）；handle_hook_submission 登记按
+                           # workflow.agent 取 agent（不再写死 main，#1213）
   config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）
                            # schema.cr：CompactionConfig#token（CompactionTokenConfig：enabled / ratio / context_window /
                            # threshold_tokens / models；模型块仅 context_window / threshold_tokens；M11.6-WP1 #980）；
@@ -85,15 +89,19 @@ src/sessions/
                                 # §4.3/§4.6）：独立 supervisor 子树（start/stop；周期 1s、单批 500 行/50ms 预算、
                                 # 批间 20ms 让出、失败退避封顶 60s、格式版本不等重建、drain 同步追平）；gateway 在
                                 # wire_compaction 装配，run 启动 / shutdown 与 IdleSealer 同停 / reload 复用实例
-  compaction/               # 话题段压缩（M4x-TopicSeg-WP1/WP2 起；M11.6 #980–#982 配置与触发）：
+  compaction/               # 话题段压缩（M4x-TopicSeg-WP1/WP2 起；M11.6 #980–#982 配置与触发；M11.7 #1213 终态封口）：
                             # settings.cr：Settings.resolve（配置链与 token 阈值解析，默认 enabled=true / ratio=0.8 /
                             # context_window=32000 / 阈值 25600；M11.6-WP1 #980，契约 compaction-token-trigger.md §4.6）；
                             # token_estimate.cr：TokenEstimate 唯一估算实现（文本/文本列表/消息列表；旧的
                             # IdleSealer / LLMCompactor / RequestMetrics estimate_tokens 保留签名并委托，#980）；
                             # token_trigger.cr：TokenTrigger 纯函数判定（Calibration / Decision、evaluate、over_threshold?；
                             # 四条件与锚点取 open 段倒数第二条；M11.6-WP2 #981，契约 §4.2）；
-                            # segment_sealer.cr：SegmentSealer 共用封口过程（闲置/token//new 三路，CompactionRunner
-                            # → compactor → commit seal_segment；封口前与提交前复核 open 段 id，冲突抛 SealConflict；#981）；
+                            # segment_sealer.cr：SegmentSealer 共用封口过程（闲置/token//new/run 终态四路，CompactionRunner
+                            # → compactor → commit seal_segment；封口前与提交前复核 open 段 id，冲突抛 SealConflict；
+                            # M11.7-WP2 #1213 增可选 min_tokens 入参，低于阈值无摘要直封；#981）；
+                            # run_terminal_sealer.cr：RunTerminalSealer 五步（无 open 段返回 / 空段跳过 / 小段无摘要直封 /
+                            # 共用封口出摘要 / 锚点取快照最后一条原文 id；M11.7-WP2 #1213，契约
+                            # compaction-run-terminal-seal.md §4.4）；Result{outcome, segment_id}；
                             # idle_sealer.cr / llm_compactor.cr / compactor.cr：闲置扫描 supervisor（30s）、LLM 摘要器
                             # 与 SessionCompactor / CompactionRunner 协议（估算委托 TokenEstimate）
 src/agents/
@@ -114,8 +122,16 @@ src/agents/
   subagent.cr              # SubagentManager：ownership 找回 + 命名信号量（M3-WP3；
                            # DSL 面已移除【§8.2 #187】，内部构件待求助原语设计复用）
 src/orchestration/
-  dsl/                     # 触发→条件→动作 YAML 解析与校验
-  engine.cr                # 持久 Task 状态机（效应三明治、phase checkpoint）
+  dsl/                     # 触发→条件→动作 YAML 解析与校验；dsl.cr 的 CompactionPolicy / parse_compaction /
+                           # Validator.validate_compaction 处理顶层 compaction.seal_on_run_end（缺省 true、
+                           # 键闭集与布尔校验，disabled workflow 不校验；M11.7-WP1 #993，契约 §4.6）
+  engine.cr                # 持久 Task 状态机（效应三明治、phase checkpoint）；M11.7-WP2 #1213：run 起始登记
+                           # register_run_session（Engine#start/#replay 在 run 行落库后、#resume_interrupted 续跑
+                           # 段开头按适用判定 touch，失败只 warn）与终态单一出口 emit_run_terminal 的第二挂接
+                           # on_run_terminal_seal（回执评估之后、异常隔离只 warn，不改变 run 终态/账本/回执）
+  run_end_compaction.cr    # RunEndCompaction 纯函数适用判定（M11.7-WP1 #993，契约 §4.1/§4.2/§4.6）：
+                           # UNATTENDED_TRIGGERS（cron/event/webhook/account）、HOOK_SESSION_KEY 形状、
+                           # applicable? 四条件、seal_enabled?、agent_id（空回落 main）、internal_session?
   run_recovery.cr          # Run 恢复层（M5.1-WP4）：恢复裁决纯函数 + Run 结果三态
                            # （成功/失败/outcome_unknown）——effectful 中断（memo running）
                            # 不自动重放，走人工/下一检查点复核；复用 intent/checkpoint/

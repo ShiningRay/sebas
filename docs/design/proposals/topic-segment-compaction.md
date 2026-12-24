@@ -54,6 +54,8 @@ cache 预热降级为附带收益，不再是设计目标。
    │  后台扫描发现：open 段闲置超时 且 距上次封口有新消息
    │  或活跃 turn 边界：校准后前缀估算 ≥ token 阈值（compaction-token-trigger.md；M11.6 #951）
    │  锚点取 open 段倒数第二条，触发消息进新段（下一段 first = 锚点 + 1）
+   │  或无人值守 run 终态：done / failed / stopped（compaction-run-terminal-seal.md；M11.7 #985）
+   │  空段不封；低于 min_tokens 无摘要直封，否则摘要；锚点取快照最后一条原文 id
    ▼
 封口（seal）：LLM 压缩该段原文 → 摘要 + 元数据，段状态置 sealed
    │

@@ -131,6 +131,9 @@ report:
   终止回调发出（先落库后回执，见 §11），投递失败不阻塞收口。
 - 用户处置终态（`skipped` / `superseded`）的写入口由 #832（M10-WP4）提供；#966 已接入该入口的落库后回调
   （§11）。
+- **与 run 终态封口的衔接（M11.7）**：`Engine#emit_run_terminal` 在同一终态单一出口内先执行回执评估
+  （`on_run_terminal`），再执行 run 终态封口（`on_run_terminal_seal`，`compaction-run-terminal-seal.md` §4.5）；
+  封口失败只 warn、段保持 open，不改变 run 终态、账本或本契约的回执。
 
 ### 4.4 投递、幂等与账本
 

@@ -74,7 +74,7 @@ TriggerEvent ──→ [条件求值] ──→ [动作序列执行（持久 Tas
 | `batch` | 否 | 会话批处理策略（§5.5 会话输入调度） |
 | `agent` | 否 | 执行身份，缺省 `main`；见下方派生规则 |
 | `recovery` | 否 | 安全动作自动恢复（M10，[unattended-recovery.md](../proposals/unattended-recovery.md) §7）：`enabled`（缺省 `true`，`false` 显式禁用）/ `max_attempts`（缺省 3，含原 Run 的总 Attempt 预算）/ `deadline_seconds`（可选，跨层共享最终 deadline 秒数）。缺省口径 Q7=C——只有 `replay: safe` 动作的结构化 transient 错误自动恢复；未标注动作、未分类错误与未启用配置行为不变 |
-| `compaction` | 否 | 无人值守 run 终态封口开关（M11.7，[compaction-run-terminal-seal.md](../proposals/compaction-run-terminal-seal.md) §4.6）：键闭集 `{seal_on_run_end}`，布尔，缺省 `true`；`false` 时 run 起始不登记归属会话、终态不封口 |
+| `compaction` | 否 | 顶层 `compaction.seal_on_run_end`（M11.7，[compaction-run-terminal-seal.md](../proposals/compaction-run-terminal-seal.md) §4.6）：布尔，缺省 `true`；键闭集 `{seal_on_run_end}`，非 mapping / 非布尔 / 未知键装载期拒绝（disabled workflow 不校验）；`false` 时 run 起始不登记、终态不封口 |
 | `report` | 否 | 运行终态回执（M11.4，[workflow-report-channel.md](../proposals/workflow-report-channel.md) §4.1/§4.3）：`on` / `channel` / `account` / `peer` / `template`；缺省无 `report` 块行为不变 |
 
 **恢复预算 `recovery`（M10 契约，实现 #831）**：workflow 可选声明恢复预算与禁用开关。动作失败时
@@ -135,10 +135,15 @@ webhook 的 hook 会话键为 `agent:<owner>:hooks:webhook:<name>`（五段形�
 
 **run 会话登记与终态封口（M11.7，实现 #1213）**：无人值守 run 在起始（`Engine#start` /
 `#replay` 的 run 行落库后、`#resume_interrupted` 续跑段开头）按适用判定对本次 `ctx_session`
-登记归属会话并开段；`Engine#emit_run_terminal` 在回执评估之后调用第二个封口挂接方，经
-`Sessions::Compaction::RunTerminalSealer` 按快照锚点封口（空段跳过；低于该 agent 的
-`min_tokens` 无摘要直封，否则出摘要）。规则与失败语义见 [spec/06](06-session-memory.md) §6.1.1
-及契约 [compaction-run-terminal-seal.md](../proposals/compaction-run-terminal-seal.md)。
+登记归属会话并开段（适用判定四条件：workflow 未关闭、该 workflow agent 的 compaction `enabled`、
+触发类型属 `cron/event/webhook/account`、`ctx_session` 为内部归属会话或 hook 会话键；显式对话会话键不登记）；
+`Engine#emit_run_terminal` 在回执评估之后调用第二个封口挂接方 `on_run_terminal_seal`（异常隔离只 warn，不改
+run 终态/账本/回执），经 `Sessions::Compaction::RunTerminalSealer` 按快照锚点封口（无 open 段返回、空段跳过、
+低于该 agent 的 `min_tokens` 无摘要直封、否则经共用封口出摘要；锚点取快照最后一条原文 id；同步执行、不重试）。
+登记副作用是归属会话稳定出现在 `sessions.list`（`agent_id` = workflow agent、`kind=user`）；hook 准入
+`handle_hook_submission` 按 `workflow.agent` 取 agent，压缩配置与 provider 指向同一 agent。默认开启属行为变更：
+关闭用 workflow 的 `compaction.seal_on_run_end: false` 或该 agent compaction `enabled: false`。规则与失败语义见
+[spec/06](06-session-memory.md) §6.1.1 及契约 [compaction-run-terminal-seal.md](../proposals/compaction-run-terminal-seal.md)。
 
 ```yaml
 workflows:

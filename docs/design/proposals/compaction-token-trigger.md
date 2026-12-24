@@ -108,6 +108,10 @@
 - 失败（压缩器抛 `CompactionError`、封口抛 `StoreError` 或其他异常）：warn 日志，段保持 open，本 turn 按
   未封口的前缀继续，即现状行为（[topic-segment-compaction.md](topic-segment-compaction.md) §10「失败不阻塞 turn」）。
 - 压缩调用同步占用户等待时间，只在触发时发生，耗时上限由 provider 既有超时决定，不设独立的封口超时。
+- 与 run 终态封口的衔接（M11.7）：无人值守 run 的终态封口由 `Engine#emit_run_terminal` 第二挂接方触发
+  （`compaction-run-terminal-seal.md` §4.4），作为共用封口过程第四个调用方传小段阈值（`min_tokens`）并在低于
+  阈值时无摘要直封；token 触发仍只管活跃 turn 边界，两条路径不互斥，靠共用封口过程的段 id 复核（`SealConflict`）
+  与锚点校验兜底。
 
 ### 4.4 usage 校准（Q1=C）
 

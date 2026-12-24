@@ -18,6 +18,8 @@
 > （研判 Q1–Q4 取勾选项；§7 落卡号，§8 转裁决记录）。
 > 2026-12-24 按 [work-package-bundling.md](../process/work-package-bundling.md) §7 收拢未开工小卡：
 > 原 WP2+WP3 并入 #1213 任务包，原 WP4+WP5 并入 #1214 任务包；仅更新排期引用与卡片映射，契约行为口径不变。
+> 2026-12-24 按 #993 / #1213 已合入实现回写 §11（M11.7-WP4 #1214）；独立验收证据见
+> [m11-gate.md](../review/m11-gate.md) M11.7 段。
 
 ## 1. 背景
 
@@ -335,3 +337,64 @@ WBS 见 [m11-compaction-run-terminal-seal.md](../plan/wbs/m11-compaction-run-ter
   `src/sessions/compaction/{idle_sealer,llm_compactor,settings}.cr`、`src/sessions/lifecycle/lifecycle.cr`、
   `src/platform/store/{store,topic_segment_store,session_query_store}.cr`、`src/platform/config/{schema,loader}.cr`、
   `src/tools/topic_tools.cr`。
+
+## 11. 实现偏差与口径回写（M11.7-WP4 #1214）
+
+按 [proposal-lifecycle.md](../process/proposal-lifecycle.md) §3.3/§7，对照已合入 #993（WP1）与 #1213（WP2 任务包，
+PR #1218）的实际实现记录偏差与落地细化；只记已实现事实与已裁决口径，不新增契约未裁决行为。独立验收 E1–E18
+的隔离实例证据、故障注入、对照组与未验证项见 [m11-gate.md](../review/m11-gate.md) M11.7 段。
+
+- **DSL 与适用判定（§4.1/§4.6）**：`DSL::CompactionPolicy` 记录为
+  `{seal_on_run_end : Bool = true, unknown_keys : Array(String)}`；`Parser#parse_compaction` 在解析期检查
+  `compaction` 须为 mapping、`seal_on_run_end` 须为布尔，否则 `DSLError`（定位 `workflow.<id>.compaction...`），
+  未知键收集到 `unknown_keys` 由 `Validator.validate_compaction` 仅在 `workflow.enabled` 时拒绝（disabled 仍做
+  mapping/布尔类型解析，只跳过未知键校验）。`Orchestration::RunEndCompaction` 纯函数不读 `Config::CURRENT`、
+  不做 IO：`seal_enabled?`（无 compaction 块或 true 为真）、`agent_id`（workflow.agent 去空白，空回落 `main`）、
+  `internal_session?`（等于 `RunSession.for(workflow)` 或匹配 `HOOK_SESSION_KEY` 正则
+  `agent:<owner>:hooks:webhook:<name>`）、`applicable?` 按「workflow 开关 → 触发类型闭集 → 该 agent
+  `Settings.resolve(config, agent_id).enabled` → 内部会话」四条件全部满足；触发类型常量
+  `UNATTENDED_TRIGGERS = %w[cron event webhook account]`。配置快照由调用方传入（起始登记与终态回调各自取
+  `Config::CURRENT`）。
+- **run 起始登记与 hook 准入（§4.2）**：`Engine#start` / `#replay` 在 `record_intent` + `finish_intent` +
+  `create_task` 之后、`task.start` hook 与 `spawn_run` 之前调 `register_run_session(workflow, session)`；
+  `resume_interrupted` 在 `lease_acquire` / `resume_task` / 维持 checkpoint 之后、`execute_phases` 之前对
+  `stored_run_session(task.id)` 登记；`run_sync` 不登记；重复投递在 `record_intent` 返回假时已提前返回，不刷新
+  `last_active_at`；`lifecycle` 未装配直接跳过；登记按 `RunEndCompaction.applicable?` 判定，失败捕获所有异常
+  只 warn（日志 `run start session touch skipped`），不改变 run 启动。`handle_hook_submission` 在 admission
+  `accepted` 后按 `RunEndCompaction.agent_id(workflow)`（workflow 缺失回落 main）调 `touch`，**不受 workflow
+  开关与适用判定管**；重复/容量满 admission 不 touch；失败只 warn。首次 touch 按既有语义发 `session.start`
+  hook，归属会话行与 open 段由此产生并稳定出现在 `sessions.list`。
+- **终态单一出口与 gateway 装配（§4.3/§4.7）**：`Engine#emit_run_terminal` 先调 `on_run_terminal`（异常记
+  error），再调第二挂接方 `on_run_terminal_seal`（异常记 warn，均不改变 run 返回值/终态/账本/回执）；
+  `done`、`failed`（含 `execute_phases` 内三处 `fail_task` 与 `action_failed`）与 `stopped` 都经该出口；
+  `notify_restart_limit_exhausted` 对存储层 `recover!` 置 failed 的崩溃循环 run 也经该出口，其 `ctx_session`
+  由 `stored_run_session` 从 run payload 的 `session` 回读（缺失回落 `agent:main:engine:orchestration`），其余
+  路径传内存 `ctx_session`。gateway 经 `gateway_hooks#wire_run_end_compaction` 注入回调（nil = 不接）；
+  `evaluate_run_end_compaction` 在**终态时**取 `Config::CURRENT` 快照重新做适用判定（与起始登记快照可不同：
+  起始后关闭则终态不封；起始后开启但无 open 段则返回 `no_open_segment`），再 `Settings.resolve` 取该 agent
+  的 `min_tokens`，以 `@idle_sealer` 当前装配的 runner/compactor（可 nil）调 `RunTerminalSealer`。每次评估记一条
+  info 日志（`run-end compaction evaluated run=... session=... status=... result=... segment=...`，失败走 warn
+  同形日志），不落正文，不新增账本事件、hook 事件与管理面命令；在终态出口内同步执行，故 `spawn_run` 的
+  `finish_intent` 晚于封口，但封口异常已被兜住，不影响 intent 收口。
+- **封口入口与小段（§4.4）**：`RunTerminalSealer#seal(session_key, min_tokens, runner, compactor)` 返回
+  `Result{outcome, segment_id}`：无 open 段 → `no_open_segment`；空段 → `empty_segment` 且不封保持 open；
+  取快照 `transcripts(session_key, open.first_transcript_id - 1)`，锚点 `rows.last.id`，原文估算
+  `TokenEstimate.estimate(rows.map(&.content)) < min_tokens` 时 `small=true` 仍交 `SegmentSealer.seal`，后者在
+  `transcript.empty? || small_segment? || runner.nil? || compactor.nil?` 时直接 `lifecycle.seal_segment`
+  （无摘要），否则经 `CompactionRunner#run` 出摘要后提交 `TopicSegmentSummary(summary, summary_tokens)`；
+  `RunTerminalSealer` 按 `small` 回 `sealed_small` / `sealed`，`SegmentSealer` 返回 nil 时回 `no_open_segment`。
+  注意 runner/compactor 未装配（如测试/降级）且 `small=false` 时仍走 `SegmentSealer` 无摘要直封，但
+  `RunTerminalSealer` 的 outcome 记 `sealed`（实际无摘要）；生产 gateway 已由 `wire_compaction` 装配两者。
+  `SegmentSealer.seal` 增可选 `min_tokens : Int32? = nil`：闲置、token、`/new` 三路传 nil，语义与 M11.6 一致；
+  run 终态传该 agent `min_tokens`。小段/空段口径与 `session.compact.before/after`（仅出摘要时触发）保持 §4.4。
+- **并发、失败与晚到回写（§4.5/§4.7）**：封口前与 commit 回调内各做一次 open 段 `segment_id` 复核，任一不一致
+  抛 `SealConflict`（runner 跳过 `compact.after`），既有锚点校验 `StoreError` 仍兜底；gateway 捕获后记 warn、
+  `result=failed`、`segment=none`，段保持 open、不重试，run 终态/账本/回执不变。空段保持 open，由下一次有写入的
+  run 写进同一段；提交时快照后有新原文由 `seal_topic_segment` 紧接开下一段（first = 锚点 + 1）；终态后（当时
+  无 open 段）的晚到回写留在段外，由下一次 run 起始登记开的段按 id 区间覆盖（first = 上段尾 + 1）。归属会话登记
+  后进入闲置扫描；闲置与 run 终态并发仍不加封口在途互斥，靠 `SealConflict`/锚点校验兜底。
+- **验收与未验证（§6/§10）**：E1–E18 与对照组、故障注入（压缩器失败、锚点竞态、登记失败）在隔离实例实测
+  通过，五条 No-Go 红线未复现；终态摘要耗时与并发段碎片化为确定性桩实测（非真实 LLM）：连续 3 次 run
+  每段 1 行、共 3 段；并发 2 run 先终态封 1 段含 2 行、后终态 `no_open_segment`，晚到回写由下一次登记段覆盖；
+  具体数值见 m11-gate.md M11.7 段。未验证：真实 provider 下终态摘要耗时分布、高并发 cron 的段碎片化程度、
+  TUI / Web 会话列表对新增归属会话行的展示效果（与 §10 一致）。
