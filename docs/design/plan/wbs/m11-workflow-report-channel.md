@@ -120,6 +120,11 @@ run 中间态推送与前端横幅、恢复 `waiting_user` / `needs_attention` �
 - 交付物：spec 回写、示例、边界说明、CHANGELOG。
 - 依赖：M11.4-WP3。
 - 验收：契约 §6 的 E13；`check_docs` FAIL=0；verify docs 与 anchors 通过；示例可被装载校验通过。
+- 实现记录（2026-12-24，#967）：spec 07 §7.3 补回执幂等键、§7.6 补 `report` 说明段（七变量、错误串提示）与带
+  `report` 块的 workflow 示例，新增 `examples/workflows/report-on-failure.yaml`；`unattended-recovery.md` §10 补
+  恢复收口终态回执边界；`workflow-report-channel.md` 按 proposal-lifecycle §3.3 增 §11 实现偏差记录并同步
+  §4.3 用户处置收口时序；`docs/design/README.md` 登记契约状态；CHANGELOG `[Unreleased]` 条目（含回执正文可能
+  带工具错误串提示）。本地验证结果见 PR 正文。
 
 ### M11.4-WP5 独立验收：E1–E13 验收口径、故障注入与 v0.9.0 门禁增补（1–1.5 pd，#968）
 

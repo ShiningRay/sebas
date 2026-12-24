@@ -10,7 +10,8 @@
 > [commitments-calendar-integration.md](commitments-calendar-integration.md)、
 > #68（已合入的 Run 恢复基座）、#252（独立的 SessionScheduler 重试）、
 > #824（独立的 Provider 默认重试配置）。
-> 修订记录：2026-12-15 初稿并按 Maintainer 裁决定稿，排入 M10 · v0.8.0。
+> 修订记录：2026-12-15 初稿并按 Maintainer 裁决定稿，排入 M10 · v0.8.0；
+> 2026-12-24 §10 补恢复收口终态回执的边界指引（#967）。
 
 ## 1. 背景与问题
 
@@ -160,6 +161,8 @@ deny-only 均保持不变。需要审批的动作不能借恢复、重计划或�
 只在以下迁移通知：进入 `waiting_user`、无法自动对账、预算耗尽、deadline 风险。
 同一目标与原因去重或合并；状态不变时不重复提醒。通知包含进度、原因、已采取动作、
 下次时间与适用操作。NotificationDelivery 的结果不反推目标完成。
+恢复收口（Attempt `done` 或用户 `skip` / `cancel`）之后的 workflow 终态回执（`report` 块）不归本节：
+其与恢复的时序、闭集与幂等键归 [workflow-report-channel.md](workflow-report-channel.md) §4.3。
 
 ## 11. 结果对账与幂等写
 
