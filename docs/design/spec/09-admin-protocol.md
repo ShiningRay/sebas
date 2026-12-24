@@ -76,7 +76,8 @@
   非法 `date` 均拒绝且不写文件。
 - **`memory.search`（内置只读工具，非 IPC/HTTP 管理命令，不计入 §9.3 的 72 条命令表）**：入参 `query`
   （必填）与可选 `kind`（空白视为未传）；返回 `[kind] key: body 前 120 字符` 行，无结果回 `(no results)`。
-  `Store#search_memory` 按 `kind` 精确过滤；模型侧 `kind=note` 条目按调用方 `agent_id`（`session_key` 第二段）
+  `Store#search_memory` 按 `kind` 精确过滤并缺省排除 `kind=session`（显式传 `session` 亦为空）；模型侧
+  `kind=note` 条目按调用方 `agent_id`（`session_key` 第二段）
   的 key 前缀 `<agent_id>:` 归属过滤，缺失 `agent_id` 时 note 行全部不命中（fail-closed），非 note 行不受
   归属过滤；FTS5 语法错误按空结果返回并记 warn。`memory.save` 的全局条目不在本期归属收口范围；reception
   默认档仍不含 `memory.search`。

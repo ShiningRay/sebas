@@ -90,7 +90,8 @@
   不改变本轮回复）。每日笔记 `memory/YYYY-MM-DD.md` 以 `kind=note`、`key=<agent_id>:<date>`、正文为文件全文
   入 FTS5；启动时对已注册 agent 做存量回填（memo 标记可重入，失败只告警不阻断），运行期对 `memory/`
   目录做非递归 watch 同步增、改、删（实现为轮询比对 sha256，见契约 §11 实现偏差）。`memory.search` 工具
-  入参 `query`（必填）与可选 `kind`（空白视为未传）；`Store#search_memory` 按 `kind` 精确过滤，模型侧
+  入参 `query`（必填）与可选 `kind`（空白视为未传）；`Store#search_memory` 按 `kind` 精确过滤并缺省排除
+  `kind=session`（显式传 `session` 亦为空，见下方检索原语），模型侧
   `kind=note` 条目按调用方 `agent_id`（`session_key` 第二段）的 key 前缀 `<agent_id>:` 归属过滤，缺失
   `agent_id` 时 note 行全部不命中（fail-closed），非 note 行不受影响；FTS5 语法错误按空结果返回并记 warn。
   `memory.save` 的全局条目不在本期归属收口范围；reception 默认档仍不含 `memory.search`。
