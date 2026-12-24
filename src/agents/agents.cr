@@ -1,6 +1,7 @@
 require "file_utils"
 require "../log"
 require "../platform/config/schema" # config_agents 双视图引用 AgentConfig（显式声明依赖）
+require "./memory/memory"
 
 # Agent 实例（M3-WP1，design.md §3.1）：人格（SOUL）+记忆目录+工具面独立；
 # 无渠道凭据（凭据归 Account，两轴正交）。
@@ -13,6 +14,8 @@ module Sebas
       getter id : String
       getter persona : String
       getter memory_dir : Path
+      # 五层记忆文件读写单点（M11.3-WP1 #956）：目录沿用 agents_root/<id>/
+      getter memory_store : Memory::Store
       # 管理面元数据（M4x-WP2，#148）：registry 首建时固化，热更新后已存在实例
       # 不自动刷新（避免运行中会话人格/标签漂移）；管理面查询以配置为真相源
       getter category : String?
@@ -26,7 +29,7 @@ module Sebas
 
       # clone_from_template patch 后重读 SOUL.md（patch 落盘→内存一致）
       def reload_persona : Nil
-        @persona = File.read(@memory_dir / "SOUL.md")
+        @persona = File.read(Memory.path(@memory_dir, Memory::Layer::Soul))
       end
 
       def initialize(@id : String, agents_root : String | Path, persona : String? = nil,
@@ -34,22 +37,22 @@ module Sebas
         @tags = tags.dup # 防御性拷贝：外部后续改动不渗入实例
         @memory_dir = Path[agents_root, @id]
         FileUtils.mkdir_p(@memory_dir) unless Dir.exists?(@memory_dir)
-        soul = @memory_dir / "SOUL.md"
+        @memory_store = Memory::Store.new(@memory_dir)
+        soul = Memory.path(@memory_dir, Memory::Layer::Soul)
         if persona
-          File.write(soul, persona) # 显式人格（测试注入）
+          @memory_store.write_soul(persona) # 显式人格（测试注入）
         elsif !File.exists?(soul)
-          File.write(soul, AgentInstance.default_soul(@id))
+          @memory_store.write_soul(AgentInstance.default_soul(@id))
         end
         @persona = File.read(soul)
       end
 
       def memory_read(name : String) : String?
-        path = @memory_dir / name
-        File.exists?(path) ? File.read(path) : nil
+        @memory_store.read_file(name)
       end
 
       def memory_write(name : String, content : String) : Nil
-        File.write(@memory_dir / name, content)
+        @memory_store.write_file(name, content)
       end
     end
 

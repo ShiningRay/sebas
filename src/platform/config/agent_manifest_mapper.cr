@@ -211,10 +211,65 @@ module Sebas
           hash = mapping(node, "memory", errors)
           return unless hash
           hash.each do |key, value|
-            if key == "window"
+            case key
+            when "window"
               check_int32_value(value, "memory.window", errors)
+            when "inject"
+              check_memory_inject(value, errors)
+            when "consolidate"
+              check_memory_consolidate(value, errors)
+            when "history"
+              check_memory_history(value, errors)
             else
               errors << "memory.#{key}: unknown field"
+            end
+          end
+        end
+
+        private def check_memory_inject(node : YAML::Any, errors : Array(String)) : Nil
+          return if node.raw.nil?
+          hash = mapping(node, "memory.inject", errors)
+          return unless hash
+          hash.each do |key, value|
+            case key
+            when "enabled"
+              check_bool_value(value, "memory.inject.enabled", errors)
+            when "soul", "memory", "user"
+              check_int32_value(value, "memory.inject.#{key}", errors, allow_nil: true)
+            else
+              errors << "memory.inject.#{key}: unknown field"
+            end
+          end
+        end
+
+        private def check_memory_consolidate(node : YAML::Any, errors : Array(String)) : Nil
+          return if node.raw.nil?
+          hash = mapping(node, "memory.consolidate", errors)
+          return unless hash
+          hash.each do |key, value|
+            case key
+            when "enabled"
+              check_bool_value(value, "memory.consolidate.enabled", errors)
+            when "window"
+              check_int32_value(value, "memory.consolidate.window", errors, allow_nil: true)
+            when "idle_after"
+              check_string_value(value, "memory.consolidate.idle_after", errors)
+            else
+              errors << "memory.consolidate.#{key}: unknown field"
+            end
+          end
+        end
+
+        private def check_memory_history(node : YAML::Any, errors : Array(String)) : Nil
+          return if node.raw.nil?
+          hash = mapping(node, "memory.history", errors)
+          return unless hash
+          hash.each do |key, value|
+            case key
+            when "max_lines", "entry_chars"
+              check_int32_value(value, "memory.history.#{key}", errors, allow_nil: true)
+            else
+              errors << "memory.history.#{key}: unknown field"
             end
           end
         end
