@@ -113,6 +113,9 @@ src/agents/
   agent.cr                 # Agent 实例（大脑：人格+记忆+会话库+工具集+模型）
   identity_prompt.cr       # M11.8-WP1 #1215：IdentityFacts 单一投影、IdentityPrompt.build 身份块纯函数、
                            # Identity::Settings 配置继承与 fallback 候选身份改写（契约 agent-identity-prompt.md §4–§6）
+  self_config_view.cr      # M12.9-WP1 #1164：SelfConfigView 自身生效配置纯投影器（schema_version/agent_id、
+                           # model/limits/tools/skills 四分区闭集与来源层；不读文件/ENV；契约 agent-config-self-view.md §4）
+  provider_secret_status.cr # M12.9-WP1 #1164：provider 密钥 configured|missing 共享判定（ProvidersView/SelfConfigView 共用）
   runtime.cr               # AgentRuntime：turn 轮次循环、provider 调用分流与 usage 校准出口（M11.6-WP3 #982）——
                            # on_usage(session_key, round, model, usage) 仅成功且 usage 到达时回调、异常只 warn；
                            # 装配 on_usage 或 metrics_sink 任一时走流式 consume_stream（仅 on_usage 用空 sink tracker，
@@ -192,6 +195,8 @@ src/orchestration/
 src/tools/
   registry.cr              # 注册表【A9 升级：replay/risk 类型级字段、allowlist、脱敏】
   executor.cr              # ReAct ToolExecutor + Observer【A6】
+  view_projection.cr       # M12.9-WP1 #1164：工具面只读投影共享原语（allow 归一化/来源与副作用词/Face 差集序列化；
+                           # ToolsView 与 SelfConfigView 共用，契约 agent-config-self-view.md §4.4）
                            # topic_tools.cr：话题段取回只读工具 session.topics / session.topic_read
                            # （越权口径同 session.read；M4x-TopicSeg-WP4 #542，契约 §6）
                            # session_search_tool.cr：当前会话只读全文检索工具 session.search（M11.5-WP3 #973，
