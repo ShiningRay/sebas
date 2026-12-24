@@ -23,7 +23,7 @@ module SebasAgents
 
     # 权限性质：决定 Harness 该给哪些工具。
     ACCESS = {
-      "implementer" => "读写：只处理 coordinator 明确分配的卡（issue + lease_id + branch + worktree + scope），可连续接收多张卡的 assignment（一卡一 PR、一卡一 worktree）；可在独立 worktree 写代码、提 PR；不得 force-push 或直接写 main",
+      "implementer" => "读写：每次只处理 coordinator 明确分配的卡（issue + lease_id + branch + worktree + scope），可连续接收多张卡的 assignment（一卡一 PR、一卡一 worktree）；可在独立 worktree 写代码、提 PR；不得 force-push 或直接写 main",
       "verifier" => "只读：禁改代码、文档、issue、milestone；唯一输出是核验报告与终验结论",
       "triager" => "只写 issue 元数据：标签、类型、指派、评论；禁改仓库源码、禁 commit/push",
       "scribe" => "写文档、记忆库与获授权的计划元数据：定稿候选、docs/、CHANGELOG、rsrs；仅按 Maintainer 明确排期指令写 milestone / 工作包 issue；不改产品源码逻辑",
@@ -86,7 +86,7 @@ module SebasAgents
     # 一句话开工：把角色、入口命令、停止条件、硬边界压成单行，可直接粘贴进 Harness。
     ONELINE = {
       "implementer" =>
-        "你是 sebas 仓库的 Implementer worker，只处理 coordinator 明确分配的一张卡（issue + lease_id + branch + worktree + scope）。" \
+        "你是 sebas 仓库的 Implementer worker，每次只处理 coordinator 明确分配的一张卡（issue + lease_id + branch + worktree + scope）。" \
         "禁止运行 `next` / `claim` / `unclaim` / `queue` / `merge`，禁止自行选卡、修改其他 worktree 或扩大 scope；" \
         "先核对 worktree 与分支，读取 issue 的目标、契约与验收，完成实现与相关测试并运行本地门禁（crystal spec / crystal tool format --check / ameba / ruby tools/check_docs.rb）；" \
         "长任务期间用 `ruby tools/sebas-process heartbeat <issue> --apply --pid <worker pid>` 续心跳（F5 判失联靠它；别用 shell 的 $$）；" \
@@ -145,7 +145,7 @@ module SebasAgents
         "从 `ruby tools/sebas-process plan` 开始：返回 invalid_plan 立即停止并报告 Maintainer；" \
         "逐租约处理 leases——release_ready 在 main 必需检查确认后 `unclaim <issue> --apply`，resume_issue / resume_pr 派发给 worker，merge_ready 走合并队列，wait 等待，needs_human 交 Maintainer；" \
         "剩余容量内从 candidates 选无 scope 冲突的新卡，`claim <issue> --dry-run` → `claim <issue> --apply`，把固定 assignment（issue + lease_id + branch + worktree + scope）交给 worker；" \
-        "持久 Worker 连续派卡：worker 保持会话（Orca `--keep-open`），完成一张卡报告 PR 后等待下一 assignment；处理完当前 PR 的核验/队列后，在剩余容量内 claim 下一张无 scope 冲突的新卡并准备独立 worktree/branch，用 `orchestration send --to dispatch:<id>` 发给同一 worker，不重复 worker-start；只有无可用 worker 或原 worker 失败/退出时才新建，状态不明 fail-closed、不重复派工；" \
+        "持久 Worker 连续派卡：worker 保持会话（Orca `--keep-open`），完成一张卡报告 PR 后等待下一 assignment；Coordinator 立即发起独立 Verifier / 把 PR 交给合并队列（不等待合并完成），只要剩余容量与 scope 允许即 claim 下一张无 scope 冲突的新卡并准备独立 worktree/branch，如 Orca 用 `orchestration send --to dispatch:<id>` 发给同一 worker，不重复 worker-start；只有无可用 worker 或原 worker 失败/停止且无法恢复时才新建，状态不明 fail-closed、不重复派工；" \
         "worker 只做分配的一张卡（禁 next / claim / unclaim / queue / merge），完成后发起独立 Verifier（只读、两阶段分离进程），合并只走单一 `queue --apply` 队列；" \
         "失败与恢复保持 fail-closed：worker 状态不明就停，不伪造 heartbeat pid、不重复派工；" \
         "写操作前显式配置 `SEBAS_COORDINATOR_ID`；Coordinator 不亲自完成整张卡；禁 force-push、禁直接写 main、禁自验自合。"
@@ -304,9 +304,9 @@ module SebasAgents
         "1. `invalid_plan` → 全局停止，不改数据。",
         "2. `release_ready` → main 必需检查确认后 `unclaim <issue> --apply` 释放租约。",
         "3. 已有租约：`resume_issue` / `resume_pr` 分配给可复用 worker；`merge_ready` 进合并队列；`wait` 保留租约等事件；`needs_human` 只停本卡并报告。",
-        "4. 计算剩余租约容量（以 `plan` / `claim --dry-run` 为准）与活跃 worker 槽位（`worker_capacity`，建议先设 2）；从 `candidates` 选无 scope 冲突的新卡：`claim <issue> --dry-run` → `claim <issue> --apply`，准备独立 worktree/branch 后派发。",
-        "5. 优先复用已有 worker：worker 报告 PR 后保持会话等待下一 assignment；处理完该 PR 的 Verifier/合并队列后，把下一张已 claim 的卡通过同一 worker 会话发送（如 Orca `orchestration send --to dispatch:<id>`），不要重复 `worker-start`。",
-        "6. 只有无可用 worker（未启动、已退出/失败/停止）时才新建 worker；状态不明 fail-closed，不重复派工；worker A 失败不影响 B。",
+        "4. 计算剩余租约容量（以 `plan` / `claim --dry-run` 为准）与活跃 worker 槽位（`worker_capacity`，Coordinator 运行侧维护 dispatch id ↔ 当前 issue 映射，建议先设 2）；从 `candidates` 选无 scope 冲突的新卡：`claim <issue> --dry-run` → `claim <issue> --apply`，准备独立 worktree/branch 后派发。",
+        "5. 优先复用已有 worker：worker 报告 PR 后保持会话等待下一 assignment；Coordinator 立即发起独立 Verifier / 把 PR 交给合并队列（不等待合并完成），只要剩余容量与 scope 允许就把下一张已 claim 的卡通过同一 worker 会话发送（如 Orca `orchestration send --to dispatch:<id>`），不要重复 `worker-start`。",
+        "6. 只有无可用 worker（未启动，或原 worker 失败/停止且无法恢复）时才新建 worker；Orca 已结束/已关闭的 worker 可用 `send` 重开继续；状态不明 fail-closed，不重复派工；worker A 失败不影响 B。",
         "7. worker 完成后发起独立 Verifier（只读、两阶段分离进程）；合并只走单一 `queue --apply` 队列。",
         "8. 失败与恢复：worker 状态不明就停（fail-closed），不伪造 heartbeat pid、不重复派工；需恢复时 `resume <issue> --apply` 显式续跑。",
         "",

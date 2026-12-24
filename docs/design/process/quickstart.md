@@ -201,7 +201,7 @@ ruby tools/sebas-process verify docs <path...>                    # 本地文档
 ruby tools/sebas-process verify anchors <anchors.json>            # 本地锚点门禁
 ```
 
-Worker 只处理分配的一张卡（issue + lease_id + branch + worktree + scope），
+Worker 每次只处理分配的一张卡（issue + lease_id + branch + worktree + scope），
 禁止运行 `next` / `claim` / `unclaim` / `queue` / `merge`，也不自行选新卡。
 完整提示词用 `ruby tools/sebas-process roles coordinator --prompt-only` 或
 `roles implementer --prompt-only`。

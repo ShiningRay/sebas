@@ -115,7 +115,8 @@ gh pr update-branch  # 或 gh api 调 update-branch
 
 ### 串行原则
 
-每个 Implementer worker 同时只处理分配的一张卡、一个 PR、一个活动写入 worktree；
+每个 Implementer worker 同时只主动处理分配的一张卡、一个 PR、一个活动写入 worktree；
+已报告等待 CI/合并的 PR 不占活动槽位。
 完成一张后可由 Coordinator 通过同一 worker 会话连续派发下一张卡（一卡一 lease / branch /
 worktree / PR / scope，前一张 PR 等 CI/合并期间同一 worker 可继续做下一张）。
 合并由 Coordinator 按单一队列串行推进，避免交叉污染。
