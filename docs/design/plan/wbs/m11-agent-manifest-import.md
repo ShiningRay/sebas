@@ -7,6 +7,8 @@
 > 契约：[agent-manifest-format.md](../../proposals/agent-manifest-format.md)；
 > Proposal [#161](https://github.com/ShiningRay/sebas/issues/161) 已 accepted-design 并排入 M11。
 > 期子卡 [#935](https://github.com/ShiningRay/sebas/issues/935)。
+> 实现进度（2026-12-24）：WP1–WP5 已合入（#936/#937/#938/#939/#940）；WP6 自动化验收证据汇编（#941，见
+> [m11-gate.md](../../review/m11-gate.md) M11.2 段）；未验证项（三平台 watch 粒度、百级导入耗时等）见该段。
 
 ## 1. 范围与裁决
 
