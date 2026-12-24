@@ -112,8 +112,9 @@ ruby tools/setup_process_labels.rb --apply   # 实际创建
 想直接生成：
 
 ```sh
-ruby tools/sebas-process roles --one-line               # 全部 7 行
+ruby tools/sebas-process roles --one-line               # 全部 6 个业务角色
 ruby tools/sebas-process roles implementer --one-line   # 单角色一行
+ruby tools/sebas-process roles coordinator --one-line   # Coordinator 执行模式（不计入 6 个业务角色）
 ruby tools/sebas-process roles implementer              # 人读：规格 + 命令 + 提示词
 ruby tools/sebas-process roles implementer --prompt-only # 完整纯文本提示词
 ruby tools/sebas-process roles implementer --json        # 机器读：结构化字段
@@ -126,7 +127,8 @@ ruby tools/sebas-process roles implementer --json        # 机器读：结构化
 1. 在仓库根目录打开 Harness。
 2. 把 `ruby tools/sebas-process roles <role> --prompt-only` 的输出贴为系统提示。
 3. 首条用户消息写具体任务，例如：
-   `按提示词工作：对 M4 期工作包做选卡并执行第一张；遇到 invalid_plan 停下报告。`
+   - Coordinator 模式：`按提示词工作：跑 plan，按 leases 与剩余容量 candidates 派发 worker 并收口；遇到 invalid_plan 停下报告。`
+   - Implementer worker：`按提示词工作：只处理 coordinator 分配的 issue #<N>（附 lease_id / branch / worktree / scope），完成后报告 PR 与测试结果。`
 
 ### B. 无人值守 / headless
 
@@ -145,7 +147,8 @@ ruby tools/sebas-process roles verifier --prompt-only > /tmp/verifier.md
 ### C. 子 Agent / 多角色并行
 
 每个角色单独起进程，各拿一份提示词，各用独立 worktree。
-同一时刻仍只允许一个 Implementer 写代码（见 [implementer-loop.md](implementer-loop.md) §1）。
+Coordinator 按容量与 scope 预算派发多个 Implementer worker，每个 worker 只处理分配的一张卡
+（见 [implementer-loop.md](implementer-loop.md) §1）。
 
 ## 4. 约定
 
@@ -171,29 +174,43 @@ ruby tools/accept-proposal 159 --reason "排期进 v0.2.0" --milestone v0.2.0 --
 marker → 复用 `Triager.plan` 校验裁决作者、正文与评论父对象 → 清理旧状态标签并加
 `proposal:accepted-design` → 发 status 评论。默认 dry-run，`--apply` 才写。
 `--milestone` 接受数字或标题，须对应已开放的 milestone；指定后在裁决评论留公开排期理由，
-并把 issue 挂到该 milestone。这里挂的是排期意图记录，不是实现排期本身——Implementer 只按
+并把 issue 挂到该 milestone。这里挂的是排期意图记录，不是实现排期本身——Coordinator 只按
 Scribe 拆出的工作包卡选卡，Proposal 本身不进实现选卡。
 接受设计不等于自动拆卡——实现工作包仍由 Scribe 按指令拆解。
 不指定 milestone 时排期仍需另行裁决。测试见 `tools/tests/process/test_accept_proposal.rb`。
 
-### Implementer
+### Coordinator（调度与收口执行模式，不计入 6 个业务角色）
 
 ```sh
 ruby tools/sebas-process next                 # 输出单一动作
 ruby tools/sebas-process plan                 # 只读多候选视图（#218）：全部就绪候选 + 枚举排除集
 ruby tools/sebas-process claim 39 --dry-run   # 校验是否可认领
 ruby tools/sebas-process claim 39 --apply     # 认领：写本地记录 + status=In progress 并回读
-ruby tools/sebas-process resume 39            # 续跑本机已认领卡
-ruby tools/sebas-process verify merge 95 39 --pre  # 合并前自检（CI + 关联 issue + review thread）
-ruby tools/sebas-process mark-review 39 --apply  # 提 PR 后：status → In review
+ruby tools/sebas-process resume 39 --apply    # 续跑本机已认领卡
+ruby tools/sebas-process queue                # 只读合并队列
+ruby tools/sebas-process queue --apply        # 推进队首一步
 ruby tools/sebas-process unclaim 39 --apply   # 收口后释放认领（要求已合并 + completed；已完成卡保持 Done）
 ```
+
+### Implementer worker（只接受 Coordinator 明确分配）
+
+```sh
+ruby tools/sebas-process heartbeat 39 --apply --pid <worker pid>  # 长任务续心跳
+ruby tools/sebas-process mark-review 39 --apply                   # 提 PR 后：status → In review
+ruby tools/sebas-process verify docs <path...>                    # 本地文档门禁
+ruby tools/sebas-process verify anchors <anchors.json>            # 本地锚点门禁
+```
+
+Worker 只处理分配的一张卡（issue + lease_id + branch + worktree + scope），
+禁止运行 `next` / `claim` / `unclaim` / `queue` / `merge`，也不自行选新卡。
+完整提示词用 `ruby tools/sebas-process roles coordinator --prompt-only` 或
+`roles implementer --prompt-only`。
 
 合并前置不止 GitHub 原生事实这一层。`verify merge --pre` 机器校验的只有
 CI 必检全绿、关联 issue 正确、review thread 清零（Evidence 已退出阻塞链，见
 [remove-evidence-state-machine.md](../proposals/remove-evidence-state-machine.md)）。
 独立 Verifier 核验与终验也是完整合并前置（结论无 blocker/must_fix、终验「通过」），
-但它由流程角色承担——队列代码不读核验结论，人工路径靠 Implementer/Verifier 循环
+但它由流程角色承担——队列代码不读核验结论，人工路径靠 Coordinator/Verifier 循环
 保证先核验后合并；`queue --auto` 才额外要求 verifier 摘要结论为「通过」。
 完整清单见 [implementer.md](implementer.md) §「Review 意见修复」的合并前置清单。
 「跑了什么」写在 PR 描述里作为软证据，不设格式、不阻塞合并。
@@ -258,9 +275,17 @@ CI 必检全绿、关联 issue 正确、review thread 清零（Evidence 已退�
 `verifier_queue_depth`（`merge_ready` 的 PR 数——已进入合并队列、接下来要做
 核验 / update-branch / 合并的；**含 BEHIND**，因为它要先 update 再重核验，确实
 占验收通道。`wait`/`needs_human` 不计入）、`next_action`/`next_issue`
-（与 `next` 恒等的首选）。退出码 0 正常、1 `invalid_plan`、2 参数错误。
+（无在途动作时与 `next` 恒等；有在途动作时为该动作；里程碑/并行轨评估出 `invalid_plan` 时
+覆盖为 `invalid_plan`）。退出码 0 正常、1 `invalid_plan`、2 参数错误。
 不改任何写行为；本 coordinator 持有的在途卡走续做路由，异机在途卡在
 容量未满时不阻塞新候选。
+
+**派发模式（Coordinator）**：除 `invalid_plan` 外，在途动作不再清空候选——
+`resume_issue` / `resume_pr` / `merge_ready` / `release_ready` / `needs_human`
+仍作为 `next_action` 返回（`leases` 保留逐租约动作），只要还有剩余容量，
+可认领的新卡继续出现在 `candidates`；`release_ready` 同轮即可看到下一批工作。
+容量已满的 `wait` 没有剩余槽位，`candidates` 为空；`invalid_plan` 仍是全局停止
+（退出码 1、`candidates` 为空）。
 
 #### 合并队列（M4x-Parallel-WP3，#221）
 

@@ -51,7 +51,7 @@ ruby tools/accept-proposal 159 --reason "排期进 v0.2.0" --milestone v0.2.0 --
 脚本发带 `<!-- proposal-verdict: accepted-design -->` 的公开评论、登记裁决证据 marker，
 复用 `Triager.plan` 完成校验与状态标签落地；指定 milestone 时在评论留公开排期理由并挂载。
 它只做设计定稿与排期登记，**不拆 plan 工作包**——拆卡仍由 Maintainer 另发指令、Scribe 执行。
-Proposal 上的 milestone 只是排期意图记录，Implementer 只按 Scribe 拆出的工作包卡（有 Automation 块）选卡；
+Proposal 上的 milestone 只是排期意图记录，Coordinator 只按 Scribe 拆出的工作包卡（有 Automation 块）选卡并派发 worker；
 Proposal 本身不进实现选卡。
 使用前提与完整参数见 [quickstart.md](quickstart.md) 的 Maintainer 段；测试见
 `tools/tests/process/test_accept_proposal.rb`。
