@@ -25,7 +25,7 @@
 
 | 域 | 操作 |
 |---|---|
-| Agent 管理（M7.3-WP1 #429；语义见 [tui-agent-view.md](../proposals/tui-agent-view.md) §4.3） | `agents.list / create / update`。`create` 的 `template` **可空**（2026-12-19 Maintainer 裁决，改写 #162 模板语义）：空 = 从零建档（默认 SOUL.md，起步文案与 registry 首建同源），非空 = 克隆该 agent 目录（须含 SOUL.md）；`model` 缺省按「模板 → main」继承，均缺则 400；免模板回执与 `agent.created` 事件的 `template` 字段为空串。`avatar` 写入开放（2026-12-19 Q9 放开，裁决见 [web-agent-console.md](../proposals/web-agent-console.md) §9）：`create` 可选参数、`update` 补丁字段，emoji 单字素簇或绝对 http(s) URL（校验与 `agents.list` 的 `avatar_kind` 同走 `Config::Avatar` 单点）；update 空串/null = 清除（落 YAML null） |
+| Agent 管理（M7.3-WP1 #429；语义见 [tui-agent-view.md](../proposals/tui-agent-view.md) §4.3） | `agents.list / create / update / import`。`create` 的 `template` **可空**（2026-12-19 Maintainer 裁决，改写 #162 模板语义）：空 = 从零建档（默认 SOUL.md，起步文案与 registry 首建同源），非空 = 克隆该 agent 目录（须含 SOUL.md）；`model` 缺省按「模板 → main」继承，均缺则 400；免模板回执与 `agent.created` 事件的 `template` 字段为空串。`avatar` 写入开放（2026-12-19 Q9 放开，裁决见 [web-agent-console.md](../proposals/web-agent-console.md) §9）：`create` 可选参数、`update` 补丁字段，emoji 单字素簇或绝对 http(s) URL（校验与 `agents.list` 的 `avatar_kind` 同走 `Config::Avatar` 单点）；update 空串/null = 清除（落 YAML null） |
 | 账号（M8.8，#846/#847，形状见下方「账号域」） | `accounts.list / get / status / create / update / delete / enable / disable / rotate-credential` |
 | 渠道回调 | `POST /cb/<channel>/<account_id>/<path>`（验签→落库→入总线，§5.2） |
 | Webhook | `POST /hooks/wake`、`POST /hooks/<name>`（带鉴权，触发 workflow） |
@@ -45,6 +45,8 @@
 | 模型（M9.5，[models-admin.md](../proposals/models-admin.md)） | `models.list {provider}` / `models.refresh {provider}`（两条均 token 认证，IPC/HTTP 同形）：进程内缓存 600s、键含 `provider` + `base_url`；载荷 `{provider, base_url, fetched_at, cached, models:[{id, owned_by?}]}`；`refresh` 恒拉取、成功才覆盖；失败显式 `not_found` / `unauthorized` / `unsupported` / `unreachable`，不以空清单冒充；`agents.create` / `agents.update` 写成功后按缓存做软校验，缺失模型回 `warnings` 不阻断（同提案 §6） |
 | 配置 | `config.reload`（触发 §11.2 先验后换管线，返回接受/拒绝与原因）；`config.status`（当前配置摘要哈希、最近 reload 结果、restart 类待生效项） |
 | TUI 对话（M6.5，[tui-conversational-console.md](../proposals/tui-conversational-console.md)） | `tui.input {client_submission_id, session_key, peer, content}`（认证写命令；固定会话并持久去重）；`tui.submissions.get {peer, client_submission_id}`（找回提交状态）；`tui.admission {event_id, client_submission_id, session_key, status, reason}`（最终接受/拒绝）；`tui.output`、`transcript.appended`（持久 cursor 对账）；`approval.requested/decided`（提示，权威状态走 `approvals.pending`） |
+
+**Agent 导入（M11.2-WP3 #938）**：`agents.import` 的 IPC/CLI 形态接受 `path`（形态 A 目录或形态 B 单 manifest 文件，由 gateway 本机读取）或内联 `manifest`；HTTP 只接受内联 `manifest`，传 `path` 一律 400。批次原子：解析全部 → 校验全部 → 全部通过才写 `agents.d/<id>.yml` 与 `agents_root/<id>/` → 一次 reload；任一失败零文件落盘，回执列出全部错误（来源文件 + Agent id + 字段）。校验含字段闭集/版本键/人格四选一、批内重复 id、与主配置/agents.d/agents_root/模板库撞名、model 继承链可解析。每个导入 Agent 记一条 `agent.imported` 账本（来源、批次 id、amf 版本、sha256）；回执提示尚未绑定渠道。`agents.list` 条目增 `origin`（`config` / `agents.d`）；`agents.update` 对 `agents.d` 条目写回其真相文件，不改主配置；`agents.create` 与导入共用撞名检查，不得同名并存静默覆盖。
 
 **会话查询（M6.7，[fork-join-lifecycle.md](../proposals/fork-join-lifecycle.md) §4）**：
 
@@ -215,7 +217,7 @@
 - HTTP：`Admin::HTTP::Server` 持有**同一个** `Commands` 实例（gateway 装配时注入），
   匿名判定（registry 各 handler 的 `anonymous?`，仅 `sessions.list`）在 token 闸之前分流，其余读写命令一律在闸后；
   `Commands.auth_required?` 是唯一认证口径（2026-12-16 收紧裁决，随 #853 落地）。
-- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 由 registry 派生，67 条表征基线）：`agents.list/create/update`、
+- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 由 registry 派生，68 条表征基线）：`agents.list/create/update/import`、
   `sessions.list/read`、`approvals.pending/approve/deny`、`tui.input`、`tui.submissions.get`、
   `sessions.ensure`、`fork`、`join`、`llm.metrics.snapshot`、`workflows.list`、
   `workflows.get`、`workflows.create/update/delete/enable`、`workflows.run`、`runs.cancel`、`runs.replay`、`tools.list`、
@@ -322,7 +324,7 @@
   `agents.list`、`workflows.list`、`workflows.get`、`tools.list`、`skills.list`、`plugins.list`、`providers.list` 等数据面读命令）
   无 token 一律 fail-closed——HTTP 回 401，IPC socket 在 hello 无 token 时回 `ok:false` 认证错误；新增 handler 默认要 token，
   显式声明 `anonymous?` 才匿名。范围外的 IPC 专有非 REGISTRY 帧（如 `commands.list` 斜杠表、`templates.list` 等）
-  按各自分支既有认证口径，不在本条的 67 条 REGISTRY 闭集内。
+  按各自分支既有认证口径，不在本条的 68 条 REGISTRY 闭集内。
 - 形状约束：同一命令在两种传输上返回同一份 JSON（`{"sessions":[...],"entries":[...]}`、
   `{"agents":[...]}`、`{"pending":[...]}`、`{"entries":[...]}`、`{"result":...}`），
   由 `spec/admin/service_spec.cr` 在同一用例里同时起 IPC 与 HTTP 断言相等；

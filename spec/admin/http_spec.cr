@@ -149,6 +149,26 @@ module Sebas
       end
     end
 
+    it "agents.import 经 HTTP 只接受内联 manifest，拒绝服务器路径（M11.2-WP3 #938）" do
+      server, _channels, bus = started_server("tok-1")
+      begin
+        dir = Path[Dir.tempdir, "sebas-http-import-spec", Random::Secure.hex(4)]
+        FileUtils.mkdir_p(dir)
+        store = ::Sebas::Platform::Store::Store.new(dir / "sebas.db")
+        server.commands = ::Sebas::Admin::Service::Commands.new(store, dir)
+        headers = HTTP::Headers{"Authorization" => "Bearer tok-1"}
+        response = HTTP::Client.post("http://127.0.0.1:#{server.port}/api/v1/agents.import",
+          headers: headers, body: %({"path":"/tmp/incoming"}))
+        response.status_code.should eq(400)
+        JSON.parse(response.body)["error"].as_s.should contain("only accepts inline manifest")
+      ensure
+        server.close
+        bus.close
+        store.try(&.close)
+        FileUtils.rm_rf(dir) unless dir.nil?
+      end
+    end
+
     it "serves callbacks and API on the same port; 404 without adapter (同端口共存)" do
       server, channels, bus = started_server(nil) # 回调面在 token 模式下仍必须可用
       adapter = CallbackAdapter.new("acc-1")

@@ -94,14 +94,14 @@ module Sebas
 
         # 规范化发布形态：保留 AMF 元数据、非人格配置与模板治理字段，
         # 不包含 template/persona/persona_file/persona_patch 创建输入。
-        def to_normalized_yaml : String
+        def to_normalized_yaml(fallback_model : String? = nil) : String
           fields = {} of String => YAML::Any
           fields["amf"] = YAML::Any.new(@amf)
           fields["id"] = YAML::Any.new(@id)
           if metadata_source = @source
             fields["source"] = YAML::Any.new(metadata_source)
           end
-          if resolved_model = @model
+          if resolved_model = @model || fallback_model
             fields["model"] = YAML::Any.new(resolved_model) unless @config_fields.has_key?("model")
           end
           @config_fields.each do |key, value|
