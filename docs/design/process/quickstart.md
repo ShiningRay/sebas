@@ -112,8 +112,9 @@ ruby tools/setup_process_labels.rb --apply   # 实际创建
 想直接生成：
 
 ```sh
-ruby tools/sebas-process roles --one-line               # 全部 7 行
+ruby tools/sebas-process roles --one-line               # 全部 6 个业务角色
 ruby tools/sebas-process roles implementer --one-line   # 单角色一行
+ruby tools/sebas-process roles coordinator --one-line   # Coordinator 执行模式（不计入 6 个业务角色）
 ruby tools/sebas-process roles implementer              # 人读：规格 + 命令 + 提示词
 ruby tools/sebas-process roles implementer --prompt-only # 完整纯文本提示词
 ruby tools/sebas-process roles implementer --json        # 机器读：结构化字段
@@ -126,7 +127,8 @@ ruby tools/sebas-process roles implementer --json        # 机器读：结构化
 1. 在仓库根目录打开 Harness。
 2. 把 `ruby tools/sebas-process roles <role> --prompt-only` 的输出贴为系统提示。
 3. 首条用户消息写具体任务，例如：
-   `按提示词工作：对 M4 期工作包做选卡并执行第一张；遇到 invalid_plan 停下报告。`
+   - Coordinator 模式：`按提示词工作：跑 plan，按 leases 与剩余容量 candidates 派发 worker 并收口；遇到 invalid_plan 停下报告。`
+   - Implementer worker：`按提示词工作：只处理 coordinator 分配的 issue #<N>（附 lease_id / branch / worktree / scope），完成后报告 PR 与测试结果。`
 
 ### B. 无人值守 / headless
 
@@ -258,9 +260,16 @@ CI 必检全绿、关联 issue 正确、review thread 清零（Evidence 已退�
 `verifier_queue_depth`（`merge_ready` 的 PR 数——已进入合并队列、接下来要做
 核验 / update-branch / 合并的；**含 BEHIND**，因为它要先 update 再重核验，确实
 占验收通道。`wait`/`needs_human` 不计入）、`next_action`/`next_issue`
-（与 `next` 恒等的首选）。退出码 0 正常、1 `invalid_plan`、2 参数错误。
+（无在途动作时与 `next` 恒等；有在途动作时为该动作）。退出码 0 正常、1 `invalid_plan`、2 参数错误。
 不改任何写行为；本 coordinator 持有的在途卡走续做路由，异机在途卡在
 容量未满时不阻塞新候选。
+
+**派发模式（Coordinator）**：除 `invalid_plan` 外，在途动作不再清空候选——
+`resume_issue` / `resume_pr` / `merge_ready` / `release_ready` / `needs_human`
+仍作为 `next_action` 返回（`leases` 保留逐租约动作），只要还有剩余容量，
+可认领的新卡继续出现在 `candidates`；`release_ready` 同轮即可看到下一批工作。
+容量已满的 `wait` 没有剩余槽位，`candidates` 为空；`invalid_plan` 仍是全局停止
+（退出码 1、`candidates` 为空）。
 
 #### 合并队列（M4x-Parallel-WP3，#221）
 

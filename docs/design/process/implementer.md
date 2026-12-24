@@ -1,7 +1,8 @@
 # Implementer：实现与交付
 
-> 角色性质：**AI**（ZCode agent / DimAgent），有代码写权限。
-> Implementer 是所有工作包的实际执行者，负责从分支创建到 PR 合并的全流程。
+> 角色性质：**AI**（ZCode agent / DimAgent / Orca worker 等），有代码写权限。
+> Implementer 是所有工作包的实际执行者，只接受 Coordinator 明确分配的一张卡，负责实现、测试与提 PR；
+> 不自行选卡，不执行 `claim` / `unclaim` / `queue` / `merge`（这些由 Coordinator 独占）。
 
 ## 开工前必读
 
@@ -9,59 +10,47 @@
 
 | 你要知道的事 | 唯一权威 | 入口命令 |
 |---|---|---|
-| 现在该做哪张卡、依赖是否满足、证据是否有效 | [implementer-loop.md](implementer-loop.md) | `ruby tools/sebas-process next` |
+| 分配给我的卡、lease_id、branch、worktree、scope 与验收 | Coordinator assignment 与 issue 正文 | 不跑 `next`，不自行选卡 |
 | 命令参数、退出码、各角色最小命令 | [quickstart.md](quickstart.md) | — |
 | 仓库级红线与质量门禁 | [AGENTS.md](../../../AGENTS.md) | — |
 
-因此开工会话的第一步固定是：
+开工会话的第一步固定是核对 Coordinator 的分配：
 
-```sh
-ruby tools/sebas-process next
+```text
+issue: #<N>
+lease_id: <lease 评论 id>
+branch: feat/<N>
+worktree: <独立 worktree 路径>
+scope: [<允许改动的路径条目>]
 ```
 
-它返回 `ok` 与一个 `action`，只按该 action 行事。完整枚举：
-
-| action | 含义 | 你要做的 |
-|---|---|---|
-| `claim_issue` | 认领新卡 | `claim <issue> --dry-run` → `--apply`，再启动 Harness |
-| `resume_issue` | 续做已认领、尚无 PR 的卡 | 沿用本地记录里的 worktree |
-| `resume_pr` | 自己的在途 PR 需要推进 | 修 review / CI / BEHIND |
-| `merge_ready` | 必检实际成功且 thread 清零，进合并队列 | `queue --apply`（先 `--pre`） |
-| `release_ready` | PR 已合并，等 main 必需检查确认（#326） | 确认后 `unclaim <issue> --apply` |
-| `wait` | 等确定性 CI 或其他真实前置 | 不做新卡，等下次运行 |
-| `blocked` | 无就绪卡 | 停，把 `excluded` 原因报告 Maintainer |
-| `needs_human` | 需要人决策 | 停，报告 Maintainer |
-| `invalid_plan` | 元数据/依赖冲突 | 停，报告 Maintainer，不改数据 |
-| `handoff_release` | 工作卡已清 | 停，交发版流程 |
-| `idle` | 全部收口 | 停 |
-
-`invalid_plan` / `needs_human` / `blocked` 三种必须立即停并回报，不要自己改选。
-JSON 字段与判定算法见 [implementer-loop.md](implementer-loop.md) §2–§4。
-
-`next` 返回 `claim_issue` 时再走 `claim <issue> --dry-run` → `--apply`，
-然后按下文流程实现。**不要用 issue 编号、标题或 DAG 图自行推断顺序。**
+只处理这一张卡：禁止运行 `next` / `claim` / `unclaim` / `queue` / `merge`，
+禁止自行选新卡、修改其他 worktree 或扩大 scope。`next` / `plan` 的动作枚举与选卡算法见
+[implementer-loop.md](implementer-loop.md) §4，由 Coordinator 执行；worker 遇到分配缺失、
+lease_id 不匹配或 scope 冲突时立即停止并报告，不自行改变排期或验收条件。
+**不要用 issue 编号、标题或 DAG 图自行推断顺序。**
 
 ## 职责范围
 
 ### 1. 工作包实现
 
-接收 Maintainer 下达的工作包（issue），完成从分支创建到 PR 合并的全流程：
+接收 Coordinator 分配的固定工作包（issue + lease_id + branch + worktree + scope），完成从实现到提 PR：
 
 ```
-ruby tools/sebas-process next              # 确定唯一动作，别自己挑
-  → claim <issue> --dry-run → --apply     # 原子认领，写本地运行记录
+核对分配（issue / lease_id / branch / worktree / scope）
   → 读 issue 的「目标 / 契约来源 / 验收」三节
-  → 从 main 拉分支 feat/… 或 fix/… 或 docs/…
-  → 实现，跑本地三门禁（crystal spec / format --check / ameba）
+  → 在分配 worktree 的 branch 上实现，跑本地三门禁（crystal spec / format --check / ameba）
   → 提 PR，body 写 "Fixes #<issue号>"，并自带 CHANGELOG.md 条目
     （[Unreleased] 段内，与正文 sebas-changelog marker 块同文；#309）
   → 按证据处理 CodeRabbit 建议（修复 / 驳回 / 转后续）→ reply → resolve
   → CI 与 review 并行；逐项核对必检实际成功，不等 bot 出结论
-  → Verifier 核验 + Verifier 终验（独立进程阶段，缺一不合并）
-  → 收口前自问：本轮有可复用教训？有则建/追加 Lesson，无则跳过（非门禁）
-  → squash 合并
-  → PR 描述保留「跑了什么」软证据（验证命令、结果、未实测项），不做其他回填
+  → `mark-review <issue> --apply` 推进 status → In review
+  → 向 Coordinator 报告：PR 编号、head SHA、已运行测试、未测试项、scope 是否越界
 ```
+
+合并由 Coordinator 按单一合并队列（`queue --apply`）串行推进，并另行发起独立 Verifier；
+worker 不执行 `queue` / `merge` / `unclaim`，也不自验自合。合并前置与验收证据仍按本文
+「合并前置」与「验收标准自查」准备，供 Coordinator / Verifier 核对。
 
 收口前的 Lesson 检查只问一句：**本轮是否有可复用教训？** 有则新建 Lesson，或把新案例、
 适用范围或反例追加到同题 Lesson；无则跳过，不要求填「无」，也不为凑数造 Lesson。
@@ -119,7 +108,8 @@ gh pr update-branch  # 或 gh api 调 update-branch
 
 ### 串行原则
 
-Implementer 同时只处理一个 PR、一个活动写入 worktree，合并互斥以避免交叉污染。
+每个 Implementer worker 同时只处理分配的一张卡、一个 PR、一个活动写入 worktree；
+合并由 Coordinator 按单一队列串行推进，避免交叉污染。
 人工暂停可保留非活动 worktree；用户在同一目录并行开发时，Implementer 必须用独立 worktree。
 
 ### 推送前必查
@@ -165,6 +155,8 @@ CI 的 changes job 会跳过这些步骤，以 docs-check 和 review 意见按�
 
 ## 合并前置（缺一不可）
 
+Implementer worker 不执行合并；本节是 Coordinator 推进 `queue --apply` 前与独立 Verifier 核验的合并前置。
+
 合并前的自检命令是 **`--pre` 模式**（合并后核验见下一节）：
 
 ```sh
@@ -199,7 +191,7 @@ workflow 在 `gh pr merge` 之前必须调用 `verify merge --pre` 并检查退�
 
 ## 合并后核验
 
-合并完成后跑一次不带 `--pre` 的核验，确认 PR 已合并、issue 已 `completed`、
+合并完成后由 Coordinator / Verifier 跑一次不带 `--pre` 的核验，确认 PR 已合并、issue 已 `completed`、
 CI 五绿：
 
 ```sh

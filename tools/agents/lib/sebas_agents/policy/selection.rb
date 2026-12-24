@@ -8,8 +8,9 @@ module SebasAgents
     # - `select_action`：单一动作（§4 输出契约），excluded 只含 issue/reason；
     # - `plan`（M4x-Parallel-WP1，#218）：只读多候选视图，返回全部就绪候选
     #   与带枚举码的排除集（reason=枚举码，detail=与 next 一致的人类可读
-    #   原因），容量取快照的 capacity（缺省 1）。首选恒等由「共用同一评估
-    #   结果」构造保证。
+    #   原因），容量取快照的 capacity（缺省 1）。无在途动作时首选与 next
+    #   恒等；有在途动作时 next_action 仍为该动作，剩余容量内的新卡候选继续
+    #   返回（派发模式），invalid_plan 仍全局停止。
     module Selection
       require "set"
 
@@ -67,68 +68,119 @@ module SebasAgents
       # 返回 Data(next_action:, next_issue:, ready:, excluded:, invalid_reason:, milestone:)。
       # ready 为全部就绪候选（含注入的 automation），按计划顺序升序；
       # excluded 条目 {issue:, reason: 枚举码, detail: 与 next 一致的原因文本}。
-      # 路由与 milestone 解析和 select_action 逐分支一致：首选恒等由共用
-      # evaluate_milestone 结果构造保证。
+      # 路由与 milestone 解析和 select_action 逐分支一致：无在途动作时首选
+      # 恒等由共用 evaluate_milestone 结果构造保证。
+      #
+      # 派发模式（coordinator）：除 invalid_plan 外，在途动作不再提前清空候选。
+      # next_action 仍是在途动作（与 next 恒等），但剩余容量还能认领的新卡继续
+      # 出现在 ready 里；release_ready 清理已合并租约时同轮即可看到下一批工作。
+      # 容量已满（wait）没有剩余槽位，保持空候选。
       def plan(snapshot, record: nil, records: [], coordinator_id: nil)
         routing = Routing.routing(snapshot, record, records: records)
-        if routing.action
-          return PlanView.new(next_action: routing.action.action,
-            next_issue: routing.action.issue,
-            ready: [], excluded: in_flight_excluded(routing.action) + lease_excluded(routing.leases),
-            leases: routing.leases,
-            invalid_reason: routing.action.action == "invalid_plan" ? routing.action.reason : nil,
-            milestone: routing.action.milestone)
+        pending = routing.action
+
+        if pending && pending.action == "invalid_plan"
+          return PlanView.new(next_action: pending.action, next_issue: pending.issue,
+            ready: [], excluded: in_flight_excluded(pending) + lease_excluded(routing.leases),
+            leases: routing.leases, invalid_reason: pending.reason, milestone: pending.milestone)
         end
 
-        observed = routing.observed
         milestones = routing.milestones
-
         state, milestone = Milestones.active(milestones, open_issue_counts: open_counts(snapshot, milestones),
           work_issue_counts: work_counts(snapshot, milestones))
         case state
         when :idle
-          return PlanView.new(next_action: "idle", next_issue: nil, ready: [], excluded: [],
+          return PlanView.new(next_action: pending&.action || "idle", next_issue: pending&.issue,
+            ready: [], excluded: pending ? combined_excluded(pending, routing.leases, []) : [],
             invalid_reason: nil, milestone: nil, leases: routing.leases)
         when :handoff_release
-          return PlanView.new(next_action: "handoff_release", next_issue: nil, ready: [], excluded: [],
+          return PlanView.new(next_action: pending&.action || "handoff_release", next_issue: pending&.issue,
+            ready: [], excluded: pending ? combined_excluded(pending, routing.leases, []) : [],
             invalid_reason: nil, milestone: milestone&.number, leases: routing.leases)
+        end
+
+        if pending && !Routing.capacity_available?(snapshot, record, records)
+          return PlanView.new(next_action: pending.action, next_issue: pending.issue, ready: [],
+            excluded: combined_excluded(pending, routing.leases, []),
+            invalid_reason: nil, milestone: pending.milestone, leases: routing.leases)
         end
 
         active_leases = Scope.leases_of(snapshot.in_progress_issues)
         main = evaluate_milestone(milestone, snapshot, "active 主线", active_leases: active_leases,
           coordinator_login: login_for(snapshot, coordinator_id))
         if main.invalid_reason
-          return PlanView.new(next_action: "invalid_plan", next_issue: nil, ready: [], excluded: [],
+          return PlanView.new(next_action: "invalid_plan", next_issue: nil, ready: [],
+            excluded: pending ? combined_excluded(pending, routing.leases, []) : [],
             invalid_reason: main.invalid_reason, milestone: milestone&.number, leases: routing.leases)
         end
 
         unless main.ready.empty?
           return PlanView.new(next_action: "claim_issue", next_issue: main.ready.first.number,
             ready: main.ready, excluded: main.excluded, invalid_reason: nil,
-            milestone: milestone&.number, leases: routing.leases)
+            milestone: milestone&.number, leases: routing.leases) if pending.nil?
+
+          return PlanView.new(next_action: pending.action, next_issue: pending.issue,
+            ready: main.ready, excluded: combined_excluded(pending, routing.leases, main.excluded),
+            invalid_reason: nil, milestone: pending.milestone || milestone&.number,
+            leases: routing.leases)
         end
 
-        # 主线 blocked：并行轨按序补位（与 select_parallel 逐分支一致；
-        # invalid_plan 不换轨掩盖，全部 blocked 时维持 main 的 excluded）。
+        # 主线 blocked（或已有在途动作抢占 next_action）时，并行轨按序补位
+        # （与 select_parallel 逐分支一致；invalid_plan 不换轨掩盖，全部 blocked
+        # 时维持 main 的 excluded）。
         excluded = main.excluded
-        Milestones.parallel_tracks(milestones, open_issue_counts: open_counts(snapshot, milestones),
-            work_issue_counts: work_counts(snapshot, milestones)).each do |track|
-          outcome = evaluate_milestone(track, snapshot, "并行轨", active_leases: active_leases,
-            coordinator_login: login_for(snapshot, coordinator_id))
-          if outcome.invalid_reason
-            return PlanView.new(next_action: "invalid_plan", next_issue: nil, ready: [],
-              excluded: excluded, invalid_reason: outcome.invalid_reason,
-              milestone: track.number, leases: routing.leases)
+        parallel = parallel_outcome(milestones, snapshot, active_leases, coordinator_id)
+        if parallel&.invalid_reason
+          return PlanView.new(next_action: "invalid_plan", next_issue: nil, ready: [],
+            excluded: pending ? combined_excluded(pending, routing.leases, excluded) : excluded,
+            invalid_reason: parallel.invalid_reason, milestone: parallel.milestone,
+            leases: routing.leases)
+        end
+
+        if pending
+          ready = []
+          candidate_milestone = pending.milestone || milestone&.number
+          if parallel && !parallel.ready.empty?
+            ready = parallel.ready
+            excluded = parallel.excluded
+            candidate_milestone = pending.milestone || parallel.milestone
           end
-          unless outcome.ready.empty?
-            return PlanView.new(next_action: "claim_issue", next_issue: outcome.ready.first.number,
-              ready: outcome.ready, excluded: outcome.excluded, invalid_reason: nil,
-              milestone: track.number, leases: routing.leases)
-          end
+          return PlanView.new(next_action: pending.action, next_issue: pending.issue,
+            ready: ready, excluded: combined_excluded(pending, routing.leases, excluded),
+            invalid_reason: nil, milestone: candidate_milestone, leases: routing.leases)
+        end
+
+        unless parallel.nil? || parallel.ready.empty?
+          return PlanView.new(next_action: "claim_issue", next_issue: parallel.ready.first.number,
+            ready: parallel.ready, excluded: parallel.excluded, invalid_reason: nil,
+            milestone: parallel.milestone, leases: routing.leases)
         end
 
         PlanView.new(next_action: "blocked", next_issue: nil, ready: [], excluded: excluded,
           invalid_reason: nil, milestone: milestone&.number, leases: routing.leases)
+      end
+
+      # 并行轨按序找第一条可执行的轨；invalid_plan 立即返回（不换轨掩盖），
+      # 全部 blocked 返回 nil 由调用方维持 main 的结论。
+      def parallel_outcome(milestones, snapshot, active_leases, coordinator_id)
+        Milestones.parallel_tracks(milestones, open_issue_counts: open_counts(snapshot, milestones),
+            work_issue_counts: work_counts(snapshot, milestones)).each do |track|
+          outcome = evaluate_milestone(track, snapshot, "并行轨", active_leases: active_leases,
+            coordinator_login: login_for(snapshot, coordinator_id))
+          return outcome if outcome.invalid_reason || !outcome.ready.empty?
+        end
+        nil
+      end
+
+      # 在途动作行 + 租约表 + milestone 排除集合并成 plan 的 excluded 行。
+      # 在途卡以动作/租约表为准（同一 issue 的 milestone 排除行不重复列出），
+      # 同一 issue+code 只保留一行。
+      def combined_excluded(action, leases, milestone_rows)
+        rows = (in_flight_excluded(action) + lease_excluded(leases)).uniq do |row|
+          [row["issue"], row["code"]]
+        end
+        seen = rows.map { |row| row["issue"] }.compact.to_set
+        rows + milestone_rows.reject { |row| seen.include?(row["issue"]) }
       end
 
       # leases：逐租约动作表（§4.1），plan 输出据此展示每张在途卡的下一步。

@@ -26,6 +26,11 @@
 越晚合并越贵。
 
 `plan` 输出 `leases` 数组暴露每张卡的 `issue/action/owned/pr/reason`，便于观察与审计。
+派发模式下（Coordinator 用 `plan` 而不是 `next` 选活）：除 `invalid_plan` 全局停止外，
+已有在途动作（`resume_issue` / `resume_pr` / `merge_ready` / `release_ready` /
+`needs_human`）仍作为 `next_action` 返回，只要还有剩余容量，可认领的新卡继续出现在
+`candidates`；`release_ready` 清理已合并租约的同轮即可看到下一批工作。容量已满的
+`wait` 没有剩余槽位，`candidates` 为空。`next` 保持单动作兼容语义不变。
 
 ## 2. scope 冲突预算
 

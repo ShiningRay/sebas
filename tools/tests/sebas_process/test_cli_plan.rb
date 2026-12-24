@@ -254,4 +254,188 @@ class PlanCommandTest < Minitest::Test
     end
   end
 
+  # ---- 派发模式：在途动作不清空剩余容量的新卡候选 ----
+
+  def pr_fixture(number, issue:, state: "OPEN", merge_state_status: "BLOCKED", checks: [], files: nil)
+    {
+      "number" => number, "head_ref_name" => "feat/#{issue}", "base_ref_name" => "main",
+      "state" => state, "merge_state_status" => merge_state_status, "checks" => checks,
+      "closing_issues" => [issue], "review_threads" => [],
+      "files" => files || [{"filename" => "src/a/x.cr"}]
+    }
+  end
+
+  def pending_check
+    [{"name" => "spec / ubuntu-latest", "status" => "IN_PROGRESS", "conclusion" => nil}]
+  end
+
+  # 验收 2：release_ready 清理已合并租约时，同轮仍给出下一批可认领候选；
+  # 另一张等 CI 的租约继续保留在 leases 里。
+  def test_release_ready_keeps_candidates_and_other_leases
+    data = snapshot(
+      issues: [
+        issue(1, body: automation(order: [4, 1], scope: ["src/a/"]), state: "CLOSED", state_reason: "COMPLETED"),
+        issue(2, body: automation(order: [4, 2], scope: ["src/b/"])),
+        issue(3, body: automation(order: [4, 3], scope: ["src/c/"]), status: "In progress")
+      ],
+      pull_requests: [
+        pr_fixture(50, issue: 1, state: "MERGED", files: [{"filename" => "src/a/x.cr"}]),
+        pr_fixture(51, issue: 3, checks: pending_check, files: [{"filename" => "src/c/x.cr"}])
+      ],
+      capacity: 2
+    )
+    view = plan(data, records: [
+      {"issue" => 1, "pr" => 50, "phase" => "claimed"},
+      {"issue" => 3, "pr" => 51, "phase" => "claimed"}
+    ])
+    assert_equal "release_ready", view.next_action
+    assert_equal 1, view.next_issue
+    assert_equal [2], view.ready.map(&:number)
+    lease = view.leases.find { |item| item.issue == 3 }
+    refute_nil lease
+    assert_equal "wait", lease.action
+  end
+
+  # 验收 1：一张卡等 CI（租约保留），另一张新卡在剩余容量内可派发。
+  def test_waiting_lease_does_not_block_new_candidate
+    data = snapshot(
+      issues: [
+        issue(1, body: automation(order: [4, 1], scope: ["src/a/"]), status: "In progress"),
+        issue(2, body: automation(order: [4, 2], scope: ["src/b/"]))
+      ],
+      pull_requests: [pr_fixture(50, issue: 1, checks: pending_check)],
+      capacity: 2
+    )
+    view = plan(data, record: {"issue" => 1, "pr" => 50, "phase" => "claimed"})
+    assert_equal "claim_issue", view.next_action
+    assert_equal 2, view.next_issue
+    assert_equal [2], view.ready.map(&:number)
+    assert_equal "wait", view.leases.find { |item| item.issue == 1 }.action
+  end
+
+  def test_resume_issue_with_remaining_capacity_exposes_new_candidate
+    data = snapshot(
+      issues: [
+        issue(1, body: automation(order: [4, 1], scope: ["src/a/"]), status: "In progress"),
+        issue(2, body: automation(order: [4, 2], scope: ["src/b/"]))
+      ],
+      capacity: 2
+    )
+    view = plan(data, record: {"issue" => 1, "phase" => "claimed"})
+    assert_equal "resume_issue", view.next_action
+    assert_equal 1, view.next_issue
+    assert_equal [2], view.ready.map(&:number)
+  end
+
+  def test_resume_pr_with_remaining_capacity_exposes_new_candidate
+    failing = [{"name" => "spec / ubuntu-latest", "status" => "COMPLETED", "conclusion" => "FAILURE"}]
+    data = snapshot(
+      issues: [
+        issue(1, body: automation(order: [4, 1], scope: ["src/a/"]), status: "In progress"),
+        issue(2, body: automation(order: [4, 2], scope: ["src/b/"]))
+      ],
+      pull_requests: [pr_fixture(50, issue: 1, checks: failing)],
+      capacity: 2
+    )
+    view = plan(data, record: {"issue" => 1, "pr" => 50, "phase" => "claimed"})
+    assert_equal "resume_pr", view.next_action
+    assert_equal [2], view.ready.map(&:number)
+  end
+
+  def test_merge_ready_with_remaining_capacity_exposes_new_candidate
+    data = snapshot(
+      issues: [
+        issue(1, body: automation(order: [4, 1], scope: ["src/a/"]), status: "In progress"),
+        issue(2, body: automation(order: [4, 2], scope: ["src/b/"]))
+      ],
+      pull_requests: [pr_fixture(50, issue: 1, merge_state_status: "CLEAN")],
+      capacity: 2
+    )
+    view = plan(data, record: {"issue" => 1, "pr" => 50, "phase" => "claimed"})
+    assert_equal "merge_ready", view.next_action
+    assert_equal [2], view.ready.map(&:number)
+    assert_equal 1, view.leases.count { |item| item.action == "merge_ready" }
+  end
+
+  # 验收 3：在途动作存在时，scope 重叠的候选仍被排除（只能单开）。
+  def test_lease_action_still_filters_overlapping_scope_candidate
+    data = snapshot(
+      issues: [
+        issue(1, body: automation(order: [4, 1], scope: ["src/a/"]), status: "In progress"),
+        issue(2, body: automation(order: [4, 2], scope: ["src/a/store/"]))
+      ],
+      capacity: 2
+    )
+    view = plan(data, record: {"issue" => 1, "phase" => "claimed"})
+    assert_equal "resume_issue", view.next_action
+    assert_equal [], view.ready
+    row = view.excluded.find { |entry| entry["issue"] == 2 }
+    refute_nil row
+    assert_equal "scope_conflict", row["code"]
+  end
+
+  # 容量已满（wait）没有剩余槽位：不给出无法 claim 的候选。
+  def test_capacity_full_wait_exposes_no_candidates
+    data = snapshot(
+      issues: [
+        issue(1, body: automation(order: [4, 1], scope: ["src/a/"]), status: "In progress"),
+        issue(2, body: automation(order: [4, 2], scope: ["src/b/"]))
+      ],
+      pull_requests: [pr_fixture(50, issue: 1, checks: pending_check)],
+      capacity: 1
+    )
+    view = plan(data, record: {"issue" => 1, "pr" => 50, "phase" => "claimed"})
+    assert_equal "wait", view.next_action
+    assert_equal [], view.ready
+  end
+
+  # invalid_plan 仍是全局停止：在途租约非法时，即使有就绪新卡也不返回候选。
+  def test_invalid_lease_action_stops_candidates_globally
+    bad_pr = pr_fixture(50, issue: 1).merge("base_ref_name" => "develop")
+    data = snapshot(
+      issues: [
+        issue(1, body: automation(order: [4, 1], scope: ["src/a/"]), status: "In progress"),
+        issue(2, body: automation(order: [4, 2], scope: ["src/b/"]))
+      ],
+      pull_requests: [bad_pr],
+      capacity: 2
+    )
+    view = plan(data, record: {"issue" => 1, "pr" => 50, "phase" => "claimed"})
+    assert_equal "invalid_plan", view.next_action
+    assert_equal [], view.ready
+    assert_includes view.invalid_reason, "目标分支"
+  end
+
+  # CLI 级：--record / runs 记录走同一派发逻辑，release_ready 的 payload 带 candidates。
+  def test_cli_plan_release_ready_payload_includes_candidates
+    data = snapshot(
+      issues: [
+        issue(1, body: automation(order: [4, 1], scope: ["src/a/"]), state: "CLOSED", state_reason: "COMPLETED"),
+        issue(2, body: automation(order: [4, 2], scope: ["src/b/"]))
+      ],
+      pull_requests: [pr_fixture(50, issue: 1, state: "MERGED")],
+      capacity: 2
+    )
+    Dir.mktmpdir do |dir|
+      snap = File.join(dir, "s.json")
+      File.write(snap, JSON.generate(data), encoding: "UTF-8")
+      runs = File.join(dir, ".sebas-agent", "runs")
+      FileUtils.mkdir_p(runs)
+      record = {
+        "issue" => 1, "branch" => "feat/1", "phase" => "claimed", "pr" => 50,
+        "coordinator_id" => "ShiningRay", "host" => Socket.gethostname,
+        "pid" => 999_999, "last_heartbeat_at" => "2020-01-01T00:00:00Z", "schema" => 2
+      }
+      File.write(File.join(runs, "1.json"), JSON.generate(record), encoding: "UTF-8")
+      Dir.chdir(dir) do
+        status, out, = run_cli(["plan", "--snapshot", snap])
+        assert_equal 0, status
+        payload = JSON.parse(out)
+        assert_equal "release_ready", payload["next_action"]
+        assert_equal [2], payload["candidates"].map { |item| item["issue"] }
+        assert_equal true, payload["candidates"].first["selected"]
+      end
+    end
+  end
+
 end
