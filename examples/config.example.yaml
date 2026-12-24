@@ -45,7 +45,11 @@ agents:
     #   - { provider: anthropic, model: claude-sonnet-4 }
     persona_file: agents/main/SOUL.md
     memory:
-      window: 50
+      window: 50                      # 既有字段：turn 历史尾部条数（默认 50），不是巩固阈值
+      # 可按 agent 覆盖全局 memory.*（字段可空，逐字段回退；示例默认注释掉）：
+      # inject: { enabled: true, soul: 4000, memory: 2000, user: 1000 }
+      # consolidate: { enabled: true, window: 50, idle_after: 30m }
+      # history: { max_lines: 2000, entry_chars: 200 }
     tools:
       allow: ["*"]
   # 旧写法仍可加载（启动时输出迁移指引，不静默失败）：
@@ -69,6 +73,10 @@ gateway:
     port: 18791
   data_dir: data                     # 相对值以本配置文件所在目录为基准；省略时默认 <home>/data
                                      # home 根：默认 ~/.sebas，可用 SEBAS_HOME 覆盖（空白值拒启）
+  memory:                            # 记忆分层全局默认（M11.3-WP1 #956，契约 agent-memory-layers.md §4.7）
+    inject: { soul: 4000, memory: 2000, user: 1000 }  # 各层 token 预算；0 = 不设限；enabled 默认 true
+    consolidate: { enabled: true, window: 50, idle_after: 30m }  # 巩固阈值（未巩固消息数）与闲置触发
+    history: { max_lines: 2000, entry_chars: 200 }     # HISTORY 行数上限与单条 user/agent 截断字符数
 
 # web 面（M7.6-WP1 #481，契约 web-search-fetch.md §7）：search 与 fetch 独立启用，默认全关。
 # 关闭时不注册任何工具、不发起任何请求；启用后 web.fetch 的 URL 按不可信输入处理，

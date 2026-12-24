@@ -31,6 +31,7 @@
 | 渠道凭据（app_id+secret） | ⚠️ | token 本就是 ~2h TTL 生命周期对象；换 secret 后保守做法=等 TTL 自然过期（≤2h）或维护失效标记——「主动作废旧 token」的 API 行为未验证（§15.1） |
 | **账号增删** | ⚠️ | = **账号监督体（§5.1 账号生命周期）下的 fiber 创建/优雅停止**：加账号=spawn 新长连接 fiber；删账号=drain 在途消息后 close。与多账号设计合流，无需重启进程 |
 | **`agents.d/` 目录** | ✅ | 与主配置同目录、非递归 watch（目录指纹轮询兜底）；增/改/删文件走先验后换，非法内容保旧；删除条目与主配置删除同语义（M11.2-WP2 #937，见下） |
+| **`memory.*` 配置链** | ✅ | `gateway.memory` / `agents.<id>.memory` 的 `inject` / `consolidate` / `history` 与既有 `memory.window`；`Agents::Memory::Settings.resolve` 从 `Config::CURRENT` 逐字段解析，下一 turn 用新预算/开关与 HISTORY 截断，下一轮巩固扫描用新 `window` / `idle_after` / `enabled`，`memory.status` 立即可见；非法值由 Loader `validate_memory` 在装载/重载期拒绝并保留旧配置；无需重启（M11.3-WP1 #956–#960） |
 | 监听端口/协议栈 | ❌ restart | 套接字绑定属进程资源，单进程内换端口会丢包；校验阶段对这类配置给出明确「此项需重启」提示（OpenClaw hybrid 的 restart 子集语义） |
 | 数据根（`SEBAS_HOME` / `gateway.data_dir`） | ❌ restart | 数据库/vault/会话/工作流/IPC discovery 以解析后的数据路径为根，属启动资源（#274 sebas-home.md §3）：热更新不重读 `SEBAS_HOME`、不改换数据路径，`data_dir` 配置变更一律标记 restart-required，不允许半途换根；配置内相对资源路径（persona_file、plugins.dir）仍按同一配置文件目录重新解析（数据类热换） |
 
@@ -47,6 +48,17 @@
     该 id 时 `Loader.validate` 拒绝本次重载（旧配置继续生效），须先删除或改绑 Binding。删除不提供
     `agents.delete` 命令，也不强制卸载内存中已有 Agent 实例或归档会话；在途 turn 继续使用旧配置快照，
     后续路由与新一轮按新配置。
+
+- **`memory.*` 热更新（M11.3-WP1 #956–#960）**：`ReloadManager` 换 `Config::CURRENT` 后无需重启。
+  - 注入：`GatewaySkills#memory_injection_text` 每 turn 调 `Settings.resolve`，新预算、开关与
+    `inject.enabled` 下一 turn 生效；手改记忆文件同样下一 turn 生效（每 turn 读盘一次）。
+  - HISTORY：turn 收尾按当前配置的 `entry_chars` / `max_lines` 写入与轮转。
+  - 巩固：`MemoryConsolidator#scan_once` 每轮读当前配置；reload 复用同一实例，仅更新 provider 解析闭包；
+    新 `consolidate.enabled` / `window` / `idle_after` 下一轮扫描生效。
+  - 既有 `memory.window`（agent 级 turn 历史尾部条数）不入 `memory.*` 继承链，下一 turn 按新值截尾；
+    `gateway.memory.window` 不被消费（schema 与 agent 级共用 `MemoryConfig` 类，解析单点忽略）。
+  - 校验：Loader `validate_memory` 在装载/重载期拒绝负预算、非正 `window` / `max_lines` / `entry_chars`
+    与非法 `idle_after`，先验后换失败保留旧配置。
 
 ### 11.4 Crystal 实现要点
 
