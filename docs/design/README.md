@@ -46,7 +46,7 @@
 | [admin-command-auto-registry.md](proposals/admin-command-auto-registry.md) | — | Admin 命令自动注册：编译期文件发现、类型化 handler 与域 adapter、命令/认证/IPC/HTTP 单源、67 条表征与漂移回归（#1010 accepted，M10.1 高优先级） |
 | [compaction-run-terminal-seal.md](proposals/compaction-run-terminal-seal.md) | — | compaction 触发补全：无人值守 run 终态即封口——cron / webhook / event / account 的归属会话在 run 终态立即封口、run 起始登记与 hook 准入 agent 口径统一、低于 `min_tokens` 的段无摘要直接封口、workflow 级 `compaction.seal_on_run_end` 关闭开关（#985 accepted，M11.7） |
 | [compaction-token-trigger.md](proposals/compaction-token-trigger.md) | — | compaction 触发补全：接近上下文上限的动态压缩——活跃会话在 turn 边界按 token 阈值封口、触发消息进新段、启发式兜底并以首轮 usage 校准、`compaction.token` 配置链（#951 accepted，M11.6） |
-| [transcript-full-text-search.md](proposals/transcript-full-text-search.md) | — | transcript 全文检索：会话消息自动入 FTS5 与存量回填——CJK 单字预切分、游标驱动索引器、模型侧 `session.search` 限本会话、管理面 `sessions.search` 与 `memory.search` 收敛（#950 accepted，M11.5） |
+| [transcript-full-text-search.md](proposals/transcript-full-text-search.md) | — | transcript 全文检索：会话消息自动入 FTS5 与存量回填——CJK 单字预切分、游标驱动索引器、模型侧 `session.search` 限本会话、管理面 `sessions.search` 与 `memory.search` 收敛（#950 accepted，M11.5；WP1–WP4 已合入，契约回写、spec 06/09/13 与提案 §11 见 #975，WP6 验收待做） |
 | [workflow-report-channel.md](proposals/workflow-report-channel.md) | — | workflow 运行回执通道：cron/webhook run 终态可配置回报——workflow 级 `report` 块（`on` 闭集 done / failed / stopped）、`${...}` 模板最小集、有活动恢复记录时暂缓而恢复收口后按原 Run 粒度单报、复用 message.send 通道与幂等键（#948 accepted，M11.4；WP1–WP4 已合入，契约回写、spec 与示例见 #967） |
 | [console-fork-command.md（M10.6 实现中→已落地，见条目状态）](proposals/console-fork-command.md) | — | 控制台 `/fork` 斜杠指令：注册对话层命令直发 fork——全渠道加 elevated 白名单准入、父会话固定当前会话、直发豁免审批、spawn 异步执行与 fork_id 前移（#946 accepted，M10.6） |
 | [env-file-loading.md](proposals/env-file-loading.md) | 128 | `.env` 环境变量来源：`<home>/.env` 定位、真实 ENV 优先、overlay 回滚、与 `config.yaml` 同管线热更新与未展开占位符 fail-closed（#223 accepted，M7） |
@@ -61,7 +61,7 @@
 | [agent-template-semantics.md](proposals/agent-template-semantics.md) | — | Agent 模板与角色卡同层语义：模板 = 角色卡（模型 B）、模板库独立根与治理字段、实例化统一 `agents.create`、快照与同名拒绝、账本审计（#162 accepted，M10.5） |
 | [external-conversation-session-model.md](proposals/external-conversation-session-model.md) | — | 全渠道外部对话会话模型与 Agent 会话视图：统一 ConversationTarget、Lark 群聊按 `chat_id` 隔离、群绑定独占、`sessions.list` 结构化来源、面板分组只读视图（#923 accepted，M11；WP1–WP5 已合入，WP6 规格文档回写、提案由 Maintainer/Scribe 跟进，WP7 待验收） |
 | [agent-manifest-format.md](proposals/agent-manifest-format.md) | — | AMF 与批量导入通路：AMF v1 字段闭集与人格来源四选一、`agents.d/<id>.yml` 装载与主配置节点级覆盖、原子导入与 `agents.create` 共用发布原语、模板格式折回 AMF（#161 accepted，M11.2；WP1–WP4 已合入，契约回写与 `examples/amf/` 示例/迁移指引见 #940） |
-| [agent-memory-layers.md](proposals/agent-memory-layers.md) | — | Agent 记忆分层落地：五层 Markdown 读写单点、turn 启动注入与独立预算、HISTORY 追加与每日笔记索引、巩固 fiber 的双触发与失败语义、管理面 `memory.*` 命令闭集（#949 accepted，M11.3；WP1–WP5 已合入，契约回写与示例见 #961，实现偏差待 Scribe 回写提案 §11） |
+| [agent-memory-layers.md](proposals/agent-memory-layers.md) | — | Agent 记忆分层落地：五层 Markdown 读写单点、turn 启动注入与独立预算、HISTORY 追加与每日笔记索引、巩固 fiber 的双触发与失败语义、管理面 `memory.*` 命令闭集（#949 accepted，M11.3；WP1–WP5 已合入，契约回写与示例见 #961，实现偏差已回写提案 §11（#961 清单随 #975 落笔）） |
 | [accounts-admin-write.md](proposals/accounts-admin-write.md) | — | 账号写命令族：accounts.* 七命令、服务层共享、enabled/待补凭据状态、`credential_refs` vault 与 source-only 轮换（#692 accepted，M8.8） |
 | [unattended-recovery.md](proposals/unattended-recovery.md) | — | 无人值守任务自动恢复：结构化错误、持久恢复、Attempt 谱系、结果对账与受控重计划（#827 accepted，M10） |
 | [mcp-protocol-support.md](proposals/mcp-protocol-support.md) | 377 | MCP 双向接入：Client/Server、stdio/Streamable HTTP、工具桥接与 OAuth 2.1 治理（#456 accepted，M8.3） |
