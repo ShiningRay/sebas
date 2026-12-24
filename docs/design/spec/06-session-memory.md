@@ -155,6 +155,18 @@
     传 `kind=session` 回 `invalid_args`（不写 memo/index）；`memory.search` 对 `kind=memory` 的行为不变。
     不变项：reception `READ_ONLY_TOOLS` 仍只有 `session.read`，fork `DEFAULT_READ_ONLY` 不变，workflow
     `KNOWN_TOOLS` 不含 `session.search`。
+  - **管理面 `sessions.search`（M11.5-WP4 #974）**：`GET /api/v1/sessions.search`（须 token，不进匿名白名单；IPC 与
+    HTTP 同形）。入参 `query`（必填、非空白、≤200 字符）、`session_key`（可选，精确）、`agent_id`（可选，会话键
+    第二段）、`limit`（1–100，默认 20）、`offset`（≥0，默认 0）；`session_key` 与 `agent_id` 同时给出时取交集。
+    非法参数（缺失、空白、超长、类型错、`limit` / `offset` 越界）返回 400 `error_response`，不静默回退默认。
+    出参 `query`、`scope`（`{session_key, agent_id}`，未限定的字段为 `null`）、`indexed_through`（memo
+    `transcript_search_cursor.id`）、`truncated`（以 `limit+1` 探测当前页之后仍有命中）、`matches[]`；每项含
+    `cursor`（`transcripts.id`）、`session_key`、`agent_id`、`session_kind` / `session_status`（取 `sessions` 表，
+    无 `sessions` 行时为 `null`）、`role`、`created_at`、`source`（有来源时与 `sessions.read` 的 `source` 同形，
+    无则省略该键）、`excerpt`。摘录以首个命中短语在原文中的首次出现位置为中心取 ≤300 字符窗口（含省略号时
+    总长不超过 300），截断侧标 `…`，定位不到取正文头部；查询经 `SearchText.to_match` 规范化并交
+    `Store#search_transcripts` 做范围与真值校验（不符行丢弃并 WARN）。只读：不落账本、不触发 hook、不写
+    transcript / `transcript.appended`。完整契约见 [transcript-full-text-search.md](../proposals/transcript-full-text-search.md) §4.4。
 
 ### 6.3 会话输入调度（Proposal，待实施）
 
