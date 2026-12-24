@@ -355,6 +355,9 @@ Verifier 终验，也不构成 Maintainer 的 Go 裁决**；M11.3–M11.8 与 v0
 - 三平台 CI 口径：macOS 自托管腿自 2026-12-22 起暂停，`ci.yml` 矩阵仅 ubuntu/windows；PR #1212 必检为
   `spec / ubuntu-latest`、`spec / windows-latest`、`ameba`、`verify`（含 docs/anchors、e2e static、verifier/final-verdict）；
   `release build` 在 PR CI skipped 属既有口径，本地 release 另行实测；macOS 未实测在下方披露。
+- PR #1212 CI（head `3bd3c88` / 本轮 CI run `51596793885`；Verify PR run `51596790940`）：changes、docs、verify、e2e static、
+  ameba、`spec / ubuntu-latest`（**3222 examples, 0 failures, 0 errors, 10 pending**，5:47）、`spec / windows-latest` 全部
+  success，verifier / final-verdict success；release build 在 PR CI skipped 属既有口径，本机 release 已实测。
 
 ## 未验证（诚实记录）
 
@@ -363,12 +366,12 @@ Verifier 终验，也不构成 Maintainer 的 Go 裁决**；M11.3–M11.8 与 v0
 2. **多会话 Agent 的巩固输入规模**：验收覆盖 1–2 个会话、小批量消息与 `input_char_limit` 小阈值截尾；未做
    48k 字符上限、数百会话/长转录压测与耗时/内存测量。
 3. **macOS 与 Linux 本机运行时 watch 粒度**：Windows 本机实测固定路径 gateway 的 note watch（既有
-   `memory_injection_e2e_spec.cr` 通过）+ 验收 spec 的确定性 `poll_once`；Linux 由 ubuntu CI 运行 spec 覆盖，
-   但本机未直接跑 Linux/macOS；macOS 腿暂停，三平台事件粒度（Created/Modified/Renamed/Deleted）未单独实测。
+   `memory_injection_e2e_spec.cr` 通过）+ 验收 spec 的确定性 `poll_once`；Linux 由 ubuntu CI 运行全部 spec 覆盖
+   （含验收 16 例，3222 examples 0 failures），但本机未直接跑 Linux/macOS；macOS 腿暂停，三平台事件粒度未单独实测。
 4. **并发与强杀/掉电窗口**：未做并发手改与巩固写回的 OS 级竞争、进程强杀/断电下临时文件+rename 原子性实测；
    进程内单线程 fiber 的事件循环与文件指纹保护已验。
 5. **Unix 写回失败分支**：验收 E14 `write_failed` 的 Windows read-only USER.md 分支本机实测通过；Unix
-   目录只读分支本机未跑，由 ubuntu CI 执行（若 CI 失败将视为阻断修复）。
+   目录只读分支本机未跑，由 ubuntu CI 全量 spec（3222 examples 0 failures，含验收 E14）执行通过。
 6. **真实磁盘满/IO 错误与 `HISTORY.md` 写失败后的轮转恢复**：验收仅用目录占位注入追加失败；未模拟磁盘满/权限
    恢复后的 HISTORY 继续追加行为。
 7. **锚点竞态**：作为邻接回归执行 `segment_sealer_spec.cr` E6 通过（M11.6 共用封口过程），M11.3 本身不新增
@@ -381,7 +384,8 @@ Verifier 终验，也不构成 Maintainer 的 Go 裁决**；M11.3–M11.8 与 v0
   WP7 #962 本 PR #1212 提交验收证据。
 - [x] 契约 §6 E1–E18 逐项有证据或明确标注未验证；四条 No-Go 红线未复现。
 - [x] 标准四条本机等价命令通过；`ruby tools/check_docs.rb` FAIL=0；改动文档 `verify docs` 与 anchors 通过。
-- [ ] PR #1212 CI 必检（ubuntu/windows spec、ameba、verify、docs、e2e static）全绿（按 GitHub checks 最终核验）。
+- [x] PR #1212 CI 必检（ubuntu/windows spec、ameba、verify、docs、e2e static）全绿（run `51596793885`；
+  Verify PR run `51596790940`）。
 - [ ] 独立 Verifier 终验 / Maintainer Go-No-Go。
 - [ ] M11.3–M11.8 各自验收段全部并入 `m11-gate.md`；v0.9.0 仍以 M11 清零为准。
 - [ ] 未验证项在 release notes 披露（真实模型巩固质量、大数据量巩固、macOS/三平台 watch 粒度、并发强杀窗口等）；
@@ -393,4 +397,4 @@ Verifier 终验，也不构成 Maintainer 的 Go 裁决**；M11.3–M11.8 与 v0
 Implementer 侧自动化证据齐备：M11.3 七包实现与文档已合入，WP7 隔离实例验收 16 例全过（E1–E18 逐项映射 +
 对照组 + 四条 No-Go 红线未复现），定向 70 例与邻接 95 例全过，标准四条（format/spec/ameba/release 本机等价）
 通过；全量 spec 仅 4 项既有 Windows 基线失败/错误。未验证项已如实列出；**本记录不替代独立 Verifier 终验，
-也不构成 Maintainer 的 Go 裁决**；PR CI 与 M11 其余子期清零仍待收口。
+也不构成 Maintainer 的 Go 裁决**；PR #1212 CI 全绿，M11 其余子期清零与 v0.9.0 发版仍待收口。
