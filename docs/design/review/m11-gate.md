@@ -340,7 +340,7 @@ Implementer 侧自动化证据齐备：M11.3 七包实现与文档已合入，WP
 ---
 # M11.7 无人值守 run 终态封口验收段（WP4 任务包 #1214 子项 B 自动化证据汇编，2026-12-24）
 > 期：M11 · v0.9.0；子期：M11.7；契约：[compaction-run-terminal-seal.md](../proposals/compaction-run-terminal-seal.md) §6、§7、§9、§11。**执行与验收分离**：本段是 Implementer 侧隔离实例验收证据汇编（新增验收 spec + 既有 spec + CI），不是独立 Verifier 终验结论；终验由独立 Verifier 进程复核，v0.9.0 发版裁决归 Maintainer。行版口径：2026-12-24，`feat/1214` 分支（base `3a41cced`，已含 #1213）；范围 M11.7 三卡（#993/#1213/#1214）、E1–E18、故障注入、对照组与五条 No-Go 红线。
-- 包：WP1 #993 PR #1175 squash `c9d81fbf`；WP2 任务包 #1213 PR #1218 squash `3a41cced`；WP4 任务包 #1214 本 PR（#TBD，squash 本 PR）。
+- 包：WP1 #993 PR #1175 squash `c9d81fbf`；WP2 任务包 #1213 PR #1218 squash `3a41cced`；WP4 任务包 #1214 本 PR（#1221，squash 本 PR）。
 
 ## 环境与结果（2026-12-24，本机 Windows lane）
 - 夹具：`spec/support/m11_7_acceptance_support.cr`（隔离临时目录、临时 SQLite、本地回环 HTTP 端口 0、脚本化 provider/确定性压缩器桩、直接 Engine harness、观察型 hook dispatch；沿用 #962 `-Wl,--no-export-dynamic` Linux 链接注解）；验收 spec `spec/acceptance/m11_7_terminal_seal_e2e_acceptance_spec.cr`（15 例）与 `spec/acceptance/m11_7_terminal_seal_fault_acceptance_spec.cr`（8 例）。
@@ -393,8 +393,8 @@ Implementer 侧自动化证据齐备：M11.3 七包实现与文档已合入，WP
 - 回执一致性以未注册 email 适配器 `report.failed` 对照；真实渠道 `report.sent` 由 M11.4 既有 spec 覆盖；E18 以断言 + `check_docs`/`verify docs`/anchors 为证据，未人读逐句；macOS 自托管腿暂停、Linux 由 CI spec 覆盖（见 CI）；空/小段并发未做 OS 级竞态注入。
 
 ## 发版口径与检查清单（M11.7）
-- [x] M11.7 WP1 #993（PR #1175）、WP2 任务包 #1213（PR #1218）已合入；WP4 #1214 本 PR（#TBD）提交契约回写与验收证据；契约 §6 E1–E18 逐项有证据或标注未验证；五条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0 WARN 64（无新增）；改动文档 `verify docs` 与 anchors 通过。
-- [ ] PR #TBD CI 必检全绿（CI_PLACEHOLDER）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.4–M11.6、M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露（不得宣称未实测项已验）；[ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
+- [x] M11.7 WP1 #993（PR #1175）、WP2 任务包 #1213（PR #1218）已合入；WP4 #1214 本 PR（#1221）提交契约回写与验收证据；契约 §6 E1–E18 逐项有证据或标注未验证；五条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0 WARN 64（无新增）；改动文档 `verify docs` 与 anchors 通过。
+- [ ] PR #1221 CI 必检全绿（CI_PLACEHOLDER）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.4–M11.6、M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露（不得宣称未实测项已验）；[ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
 
 ## 判定
-Implementer 侧自动化证据齐备：M11.7 WP1/WP2 已合入，WP4 验收 23 例、定向 120 例、全量 3268 例通过，E1–E18 逐项映射，五条 No-Go 红线未复现，标准四条本机等价通过，未验证项如实列出；**本记录不替代独立 Verifier 终验，也不构成 Maintainer Go 裁决**；PR #TBD CI 与 M11 其余子期清零待收口。
+Implementer 侧自动化证据齐备：M11.7 WP1/WP2 已合入，WP4 验收 23 例、定向 120 例、全量 3268 例通过，E1–E18 逐项映射，五条 No-Go 红线未复现，标准四条本机等价通过，未验证项如实列出；**本记录不替代独立 Verifier 终验，也不构成 Maintainer Go 裁决**；PR #1221 CI 与 M11 其余子期清零待收口。

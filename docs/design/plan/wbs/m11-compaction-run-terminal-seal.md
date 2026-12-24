@@ -9,7 +9,7 @@
 > 2026-12-24 按 [work-package-bundling.md](../../process/work-package-bundling.md) §7 收拢未开工小卡：
 > 原 WP2+WP3 并入 #1213 任务包，原 WP4+WP5 并入 #1214 任务包；旧卡 #994–#997 not planned 关闭。
 > 实现进度（2026-12-24）：WP1 #993（PR #1175）与 WP2 任务包 #1213（PR #1218）已合入；WP4 任务包 #1214
-> （PR #TBD）完成契约与文档回写、隔离实例 E1–E18 验收（证据见 [m11-gate.md](../../review/m11-gate.md) M11.7 段）；
+> （PR #1221）完成契约与文档回写、隔离实例 E1–E18 验收（证据见 [m11-gate.md](../../review/m11-gate.md) M11.7 段）；
 > 三卡合计 3.5–6.5 pd 不变。
 
 ## 1. 范围与裁决
