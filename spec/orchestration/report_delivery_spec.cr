@@ -1,4 +1,4 @@
-require "../support/report_delivery_spec_helper"
+require "./report_delivery_spec_helper"
 
 module Sebas
   describe "workflow report renderer and delivery (M11.4-WP2)" do
