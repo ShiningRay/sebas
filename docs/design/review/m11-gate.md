@@ -54,36 +54,21 @@
 | 同一 Agent 同时服务群与私聊 | `loader_spec.cr:935-968`；`reload_spec.cr:103`；`bindings_writer_spec.cr:112`；`binding_spec.cr:66` | 自动化未复现（装载/热更新/写命令均 fail-loud） |
 | Web 代发外部渠道消息 | `web_console_group_dom_probe.mjs` 7/7（外部会话点击期间 `state.writes.length === 0`、composer disabled）；`acceptance_probe.mjs` 4/4 | 自动化未复现 |
 ## 对照组回归
-- 私聊路由与会话键：`conversation_session_e2e_spec.cr:93`（E7/E9）；`binding_spec.cr`；全量 spec。
-- email / TUI：`spec/channels/email_spec.cr`、`spec/platform/cli/tui_channel_spec.cr` 等全量 spec；`layout_probe` 的 tui 提交面、`acceptance_probe` 4/4。
-- `sessions.lifecycle` 形状：`spec/admin/http_spec.cr:216` 及全量 spec；本卡不改产品源码。
+- 私聊路由与会话键：`conversation_session_e2e_spec.cr:93`（E7/E9）；`binding_spec.cr`；全量 spec。；email / TUI：`spec/channels/email_spec.cr`、`spec/platform/cli/tui_channel_spec.cr` 等全量 spec；`layout_probe` 的 tui 提交面、`acceptance_probe` 4/4。；`sessions.lifecycle` 形状：`spec/admin/http_spec.cr:216` 及全量 spec；本卡不改产品源码。
 - 旧客户端读 `entries[]`：`spec/admin/ipc_spec.cr` 的 sessions.list/read 过滤矩阵；`service_spec.cr:39`（E11/E12）；`web_console_views_spec.cr`；全量 spec。
 ## 标准四条与 CI
 - `make` 等价命令（本机无 make，逐条实跑）：`crystal tool format --check` exit 0；`crystal spec` 见上；`./bin/ameba.exe` 0 issues；`crystal build --release -o bin/sebas.exe src/main.cr` 见上。
-- main `7b165af` 的 CI run `51449288578` 全绿（spec ubuntu/windows、ameba、verify、docs、e2e static、changes）；Verify PR 的 verifier/final-verdict 绿；release build 在 PR/main CI skipped 属既有口径。
-- `check_docs`：FAIL 0（WARN 63，既有存档/体量告警）；本卡新增/改动文档另行 `verify docs` 与 anchors 核验。
+- main `7b165af` 的 CI run `51449288578` 全绿（spec ubuntu/windows、ameba、verify、docs、e2e static、changes）；Verify PR 的 verifier/final-verdict 绿；release build 在 PR/main CI skipped 属既有口径。；`check_docs`：FAIL 0（WARN 63，既有存档/体量告警）；本卡新增/改动文档另行 `verify docs` 与 anchors 核验。
 ## 未验证（诚实记录）
-- **平台名称查询**：仅 Lark（群信息 / 通讯录用户）、Slack（conversations.info / users.info）、Telegram（getChat）实现，未真机联调；其余渠道与查询失败回退 ID。不得在 release notes 中宣称平台名称可取。
-- **Lark 群聊真机往返**：E8 仅以假平台事件与 `receive_id_type` 前缀断言证明；真机未验，未跑通前不得宣称 Lark 群聊可用。
-- **WeCom App 回调群消息形态**：仅覆盖无会话标识时 `unknown` 与字段归一；真实群消息形态未实测。
-- **Telegram 论坛话题事件**：`thread_id` 来源字段有自动化测试；真实话题事件未实测。
-- **Lark 线程**：`thread_id` 当前 `null`（未携带；线程另案），不宣称线程回复可用。
-- **sebas-web**：React 面板未消费 `source` / `last_message` / `sender` 与分组视图；只读核对见 [m11-wp5-sebas-web-consumption.md](m11-wp5-sebas-web-consumption.md)，待该仓跟进；主仓零构建面板已验。
-- **独立验收与子期**：本记录为 WP7 自动化证据汇编草稿，独立 Verifier 终验与 Maintainer Go/No-Go 未做；M11.2–M11.8 仍在进行，未并入本段。
-- **发布产物**：v0.9.0 tag、sha256、裸容器 `sebas version` 等随发版流程执行，本 gate 不预支。
-- 本机 Windows 3 项 `spec/plugins/` 失败为既有环境限制（进程树清理 / symlink 权限）；CI ubuntu/windows 全绿，不计入本卡回归。
+- **平台名称查询**：仅 Lark（群信息 / 通讯录用户）、Slack（conversations.info / users.info）、Telegram（getChat）实现，未真机联调；其余渠道与查询失败回退 ID。不得在 release notes 中宣称平台名称可取。；**Lark 群聊真机往返**：E8 仅以假平台事件与 `receive_id_type` 前缀断言证明；真机未验，未跑通前不得宣称 Lark 群聊可用。
+- **WeCom App 回调群消息形态**：仅覆盖无会话标识时 `unknown` 与字段归一；真实群消息形态未实测。；**Telegram 论坛话题事件**：`thread_id` 来源字段有自动化测试；真实话题事件未实测。；**Lark 线程**：`thread_id` 当前 `null`（未携带；线程另案），不宣称线程回复可用。
+- **sebas-web**：React 面板未消费 `source` / `last_message` / `sender` 与分组视图；只读核对见 [m11-wp5-sebas-web-consumption.md](m11-wp5-sebas-web-consumption.md)，待该仓跟进；主仓零构建面板已验。；**独立验收与子期**：本记录为 WP7 自动化证据汇编草稿，独立 Verifier 终验与 Maintainer Go/No-Go 未做；M11.2–M11.8 仍在进行，未并入本段。
+- **发布产物**：v0.9.0 tag、sha256、裸容器 `sebas version` 等随发版流程执行，本 gate 不预支。；本机 Windows 3 项 `spec/plugins/` 失败为既有环境限制（进程树清理 / symlink 权限）；CI ubuntu/windows 全绿，不计入本卡回归。
 ## 发版口径与检查清单
-- [x] M11 主线七包 #927–#932 全部 `CLOSED + COMPLETED`；#933 本 PR 提交验收证据。
-- [x] 标准四条（本机等价命令）+ main CI 绿；`check_docs` FAIL 0；本卡文档 `verify docs`/anchors 通过。
-- [x] 4 条 No-Go 红线自动化未复现；E1–E17 逐项有证据或未验证标注。
-- [ ] 独立 Verifier 终验 / Maintainer Go-No-Go。
-- [ ] M11.2–M11.8 各自验收段并入 `m11-gate.md` 且完成；v0.9.0 仍以 M11 清零为准。
-- [ ] 未验证项在 release notes 披露；真机未跑通不得宣称 Lark 群聊可用或平台名称可取。
-- [ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
+- [x] M11 主线七包 #927–#932 全部 `CLOSED + COMPLETED`；#933 本 PR 提交验收证据。；[x] 标准四条（本机等价命令）+ main CI 绿；`check_docs` FAIL 0；本卡文档 `verify docs`/anchors 通过。；[x] 4 条 No-Go 红线自动化未复现；E1–E17 逐项有证据或未验证标注。；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go。
+- [ ] M11.2–M11.8 各自验收段并入 `m11-gate.md` 且完成；v0.9.0 仍以 M11 清零为准。；[ ] 未验证项在 release notes 披露；真机未跑通不得宣称 Lark 群聊可用或平台名称可取。；[ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
 ## 判定
-Implementer 侧自动化证据齐备：WP1–WP6 已合入，WP7 本 PR 汇总 E1–E17、对照组、No-Go 红线与未验证清单；
-四条 No-Go 红线自动化未复现，E1–E17 逐项有证据或明确标注未验证。**本记录不替代独立 Verifier 终验，
-也不构成 Maintainer 的 Go 裁决**；建议进入独立 Verifier 核验，M11.2–M11.8 与 v0.9.0 发版仍待其清零。
+Implementer 侧自动化证据齐备：WP1–WP6 已合入，WP7 本 PR 汇总 E1–E17、对照组、No-Go 红线与未验证清单； 四条 No-Go 红线自动化未复现，E1–E17 逐项有证据或明确标注未验证。**本记录不替代独立 Verifier 终验， 也不构成 Maintainer 的 Go 裁决**；建议进入独立 Verifier 核验，M11.2–M11.8 与 v0.9.0 发版仍待其清零。
 
 ---
 
@@ -126,10 +111,8 @@ Implementer 侧自动化证据齐备：WP1–WP6 已合入，WP7 本 PR 汇总 E
 | E14 | 模板折回：`template.yml` 以 AMF 语法解析并与导入共用解析器；`templates.list` 回执形状不变 | 实测通过 | `templates.list` 回执 `{templates, entries}` 形状不变，合法 `base` 带三治理字段（`v1` / `base template` / `false`）；含内联 `persona` 的非法条目被剔除并记 warn `template.yml invalid: ... entry skipped`；`examples/amf/` 形态 A/B 经 `agents import --dry-run` 各 exit 0、`count=2`（`reviewer/writer`、`ops/planner`）；`spec/agents/template_spec.cr` E14 |
 | E15 | 账本：每个导入 Agent 一条 `agent.imported`，载荷含来源、批次 id、amf 版本与 sha256 | 实测通过 | `ledger` 表 writer 恰一条 `agent.imported`，payload 含 `agent_id/source/origin/batch_id/amf=v1/sha256`（sha256 与输入文件字节一致）；8 个成功导入 Agent 各一条；失败/回滚批次无 `agent.imported`；`spec/agents/agent_import_spec.cr` |
 ## 对照组回归
-- 无 `agents.d/` 存量配置：`spec/platform/config/agents_d_spec.cr` 首例断言目录不存在时 `agents.keys == ["main"]`； 全量 spec 与隔离实例均未出现装载行为变化。
-- `agents.create` 主配置路径：隔离实例 `agents.create` 成功写 `config.yaml`、`agents.list` `origin: "config"`； `spec/agents/agent_admin_spec.cr` 覆盖 create/update 与回滚。
-- M10.5 模板实例化：隔离实例 `agents.create(template: base, provider: testprov)` 成功（`source: library`、 `template_version: v1`、剥离 `template.yml`、SOUL 克隆、写主配置 `origin: config`）；`spec/agents/template_spec.cr` 与 `spec/agents/agent_admin_spec.cr` 不回归。
-- 相关 spec 集合（13 个文件）：`163 examples, 0 failures, 0 errors, 0 pending`。
+- 无 `agents.d/` 存量配置：`spec/platform/config/agents_d_spec.cr` 首例断言目录不存在时 `agents.keys == ["main"]`； 全量 spec 与隔离实例均未出现装载行为变化。；`agents.create` 主配置路径：隔离实例 `agents.create` 成功写 `config.yaml`、`agents.list` `origin: "config"`； `spec/agents/agent_admin_spec.cr` 覆盖 create/update 与回滚。
+- M10.5 模板实例化：隔离实例 `agents.create(template: base, provider: testprov)` 成功（`source: library`、 `template_version: v1`、剥离 `template.yml`、SOUL 克隆、写主配置 `origin: config`）；`spec/agents/template_spec.cr` 与 `spec/agents/agent_admin_spec.cr` 不回归。；相关 spec 集合（13 个文件）：`163 examples, 0 failures, 0 errors, 0 pending`。
 ## No-Go 红线复核
 | 红线 | 证据 | 结论 |
 |---|---|---|
@@ -138,40 +121,27 @@ Implementer 侧自动化证据齐备：WP1–WP6 已合入，WP7 本 PR 汇总 E
 | 同名并存静默覆盖 | E8 主配置整节点覆盖 + info 日志 + `origin: config`；E13 导入与 `agents.create` 双向四类撞名拒绝；`spec/platform/config/agents_d_spec.cr`、`spec/agents/agent_import_spec.cr` | 未复现 |
 | `agents.update` 后 `agents.d` 条目失效 | E12：写回 `agents.d/writer.yml`、主配置字节不变、`agents.list` 仍 `origin: agents.d` 且更新可见；`spec/agents/agent_import_spec.cr` | 未复现 |
 ## 标准四条与 CI
-- `crystal tool format --check`：exit 0。
-- 相关 spec 集合（13 个文件）：`163 examples, 0 failures, 0 errors, 0 pending`（4.7s）。
-- 全量 `crystal spec`（本机 Windows lane）：`3074 examples, 1 failures, 2 errors, 10 pending`；3 项均为 `spec/plugins/` 既有本机 Windows 环境失败（`runner_wp5_spec.cr:37`、`plugin_lifecycle_spec.cr:216/360`， 进程树清理 / symlink 权限），与 main 段记录一致；CI ubuntu/windows 全绿。
-- ameba（`./bin/ameba.exe`）：`861 inspected, 0 failures`，exit 0。
-- release build：`crystal build --release -o bin/sebas.exe src/main.cr` exit 0，10,797,568 字节。
-- `ruby tools/check_docs.rb`：`检查 216 个 Markdown 文件：FAIL 0，WARN 64`（WARN 均为存量存档行号锚与长行/体量告警）。
+- `crystal tool format --check`：exit 0。；相关 spec 集合（13 个文件）：`163 examples, 0 failures, 0 errors, 0 pending`（4.7s）。
+- 全量 `crystal spec`（本机 Windows lane）：`3074 examples, 1 failures, 2 errors, 10 pending`；3 项均为 `spec/plugins/` 既有本机 Windows 环境失败（`runner_wp5_spec.cr:37`、`plugin_lifecycle_spec.cr:216/360`， 进程树清理 / symlink 权限），与 main 段记录一致；CI ubuntu/windows 全绿。；ameba（`./bin/ameba.exe`）：`861 inspected, 0 failures`，exit 0。
+- release build：`crystal build --release -o bin/sebas.exe src/main.cr` exit 0，10,797,568 字节。；`ruby tools/check_docs.rb`：`检查 216 个 Markdown 文件：FAIL 0，WARN 64`（WARN 均为存量存档行号锚与长行/体量告警）。
 - `verify docs`（本卡改动四份文档）：`conclusion=通过`、`ok=true`（0 blocker / 0 must_fix）； `anchors_extract` + `verify anchors`（全部 216 份 docs）：157 条锚点、跳过 72 条外部引用，`conclusion=通过`、`ok=true`。
 - main CI（base `f89b394`）：CI run `51509654188` 全绿（changes / docs / verify / e2e static / spec ubuntu / spec windows / ameba / release build ubuntu / release build windows 全部 success）。
-- M11.2 实现 PR #1181 / #1182 / #1183 / #1189 / #1190 的 CI 均全绿（spec ubuntu+windows、ameba、verify、 docs、final-verdict success；release build 在 PR CI skipped 属既有口径，本地 release 另行验证）。
-- macOS 自托管腿自 2026-12-22 起暂停（`ci.yml` 矩阵仅保留 ubuntu/windows），三平台口径按两平台执行并披露。
+- M11.2 实现 PR #1181 / #1182 / #1183 / #1189 / #1190 的 CI 均全绿（spec ubuntu+windows、ameba、verify、 docs、final-verdict success；release build 在 PR CI skipped 属既有口径，本地 release 另行验证）。；macOS 自托管腿自 2026-12-22 起暂停（`ci.yml` 矩阵仅保留 ubuntu/windows），三平台口径按两平台执行并披露。
 ## 未验证（诚实记录）
 1. **macOS `agents.d/` 目录 watch 与 Linux 本机运行时 watch**：本机 Windows 实测通过（增改删 + 非法保旧 + 启动时目录不存在场景）；Linux 由 CI `spec/platform/config/agents_d_spec.cr`（ubuntu-latest）覆盖； macOS 自托管腿暂停、未实测，恢复三平台口径后须补跑。
-2. **三平台 file_watcher 事件粒度**：本机仅验证 Windows 下 `agents.d/` 增改删与目录指纹轮询兜底； Linux/macOS 的 Created/Modified/Renamed/Deleted 合并与目录新建后内部事件粒度未单独实测。
-3. **百级 Agent 导入的 reload 耗时**：未实测（本次验收为 1–2 个 Agent 的小批次；契约 §10 已登记）。 建议后续用 100+ AMF 合成目录压测并记录 reload 耗时、内存与 watch 抖动。
+2. **三平台 file_watcher 事件粒度**：本机仅验证 Windows 下 `agents.d/` 增改删与目录指纹轮询兜底； Linux/macOS 的 Created/Modified/Renamed/Deleted 合并与目录新建后内部事件粒度未单独实测。 3. **百级 Agent 导入的 reload 耗时**：未实测（本次验收为 1–2 个 Agent 的小批次；契约 §10 已登记）。 建议后续用 100+ AMF 合成目录压测并记录 reload 耗时、内存与 watch 抖动。
 4. **并发与强杀窗口**：导入/更新/热更新并发竞态、publish 中途进程被杀留下的半写文件/目录未实测； 本次覆盖串行路径与 reload 拒绝回滚，`AgentAdmin` 锁为进程内 mutex。
 5. **fork / subagent 以导入 Agent 为目标的独立 e2e**：未在隔离实例单独调用；现有证据为导入后 `Config.agents` 与 `data/agents/<id>/SOUL.md` 就位、`tui.input` 路由到导入 Agent 会话、 `SubagentManager#spawn_subtask` 按 `agent_id` 调 `registry.get_or_create` 的代码路径与 `spec/agents/collaboration_spec.cr` 覆盖（fork 执行器同样按 `agent_id` 派生成员会话键）。
-6. **`dry_run` 校验边界**：契约 §11 已记录 dry-run 不执行 reload，provider 存在性等装载级校验只在真实导入 的 reload 阶段触发并整批回滚；本次 E4 验证了 reload 拒绝回滚，不视为缺陷。
-7. **真实 LLM provider 调用**：未发起（占位 provider 指向本地不可达端口，不编造模型调用结果）；M11.2 验收不依赖真实 provider。
+6. **`dry_run` 校验边界**：契约 §11 已记录 dry-run 不执行 reload，provider 存在性等装载级校验只在真实导入 的 reload 阶段触发并整批回滚；本次 E4 验证了 reload 拒绝回滚，不视为缺陷。 7. **真实 LLM provider 调用**：未发起（占位 provider 指向本地不可达端口，不编造模型调用结果）；M11.2 验收不依赖真实 provider。
 8. **`sebas-web` / TUI 面板对 `agents.list.origin` 的消费**：不在本卡范围，未实测（管理面 JSON 已核）。
 ## 可留观察（不阻断，非 M11.2 引入）
 - `agents.create` 省略 `provider` 且模型为裸名时，reload apply 报 `unknown provider '<model>' for model '<model>'`（provider 解析回退 legacy `<provider>/<model>` 推断）； 对照组已显式传 `provider` 验证通过。这是既有 M10.5/M7.3 配置/模板继承口径，非 M11.2 回归； 后续统一模板/主配置继承链时再评估。
 - TUI 显式 Binding 的 `account: local` 须在 `channels.tui.accounts` 声明（`TuiBindings` 的报错示例未提该 声明）；既有 M6.5/M7.3 口径，非 M11.2 范围。
 ## 发版口径与检查清单（M11.2）
-- [x] M11.2 实现与文档 #936–#940 全部 `CLOSED + COMPLETED`；#941 本 PR 提交验收证据。
-- [x] 契约 §6 E1–E15 逐项有证据或明确标注未验证；四条 No-Go 红线未复现。
-- [x] 标准四条（本机等价命令）+ main CI（run `51509654188`，ubuntu/windows）绿；`check_docs` FAIL=0； 本卡文档 `verify docs` / `anchors` 通过。
-- [ ] 独立 Verifier 终验 / Maintainer Go-No-Go。
-- [ ] M11.2–M11.8 各自验收段全部并入 `m11-gate.md`；v0.9.0 仍以 M11 清零为准。
-- [ ] 未验证项在 release notes 披露（三平台 watch 粒度、百级导入耗时、并发/强杀窗口、fork/subagent 独立 e2e 等）；不得宣称未实测项已验。
-- [ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
+- [x] M11.2 实现与文档 #936–#940 全部 `CLOSED + COMPLETED`；#941 本 PR 提交验收证据。；[x] 契约 §6 E1–E15 逐项有证据或明确标注未验证；四条 No-Go 红线未复现。；[x] 标准四条（本机等价命令）+ main CI（run `51509654188`，ubuntu/windows）绿；`check_docs` FAIL=0； 本卡文档 `verify docs` / `anchors` 通过。；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go。
+- [ ] M11.2–M11.8 各自验收段全部并入 `m11-gate.md`；v0.9.0 仍以 M11 清零为准。；[ ] 未验证项在 release notes 披露（三平台 watch 粒度、百级导入耗时、并发/强杀窗口、fork/subagent 独立 e2e 等）；不得宣称未实测项已验。；[ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
 ## 判定
-Implementer 侧自动化证据齐备：M11.2 六包实现与文档已合入，WP6 隔离实例 106 项检查全过（E1–E15 +
-对照组），四条 No-Go 红线未复现，标准四条与 main CI 绿。未验证项已如实列出；**本记录不替代独立
-Verifier 终验，也不构成 Maintainer 的 Go 裁决**；M11.3–M11.8 与 v0.9.0 发版仍待其清零。
+Implementer 侧自动化证据齐备：M11.2 六包实现与文档已合入，WP6 隔离实例 106 项检查全过（E1–E15 + 对照组），四条 No-Go 红线未复现，标准四条与 main CI 绿。未验证项已如实列出；**本记录不替代独立 Verifier 终验，也不构成 Maintainer 的 Go 裁决**；M11.3–M11.8 与 v0.9.0 发版仍待其清零。
 
 ---
 
@@ -229,8 +199,7 @@ Verifier 终验，也不构成 Maintainer 的 Go 裁决**；M11.3–M11.8 与 v0
 | 关闭注入后 system 消息仍有变化 | 验收 spec E5（关闭注入与无记忆基线 system 字符串逐字节 `==`）；`memory_injection_e2e_spec.cr` E5；定向 70 例全过 | 未复现 |
 | 巩固失败后旧 MEMORY.md 被改写 | 验收 spec E14（provider_failed/empty_output/output_too_large/invalid_output/write_failed 五路均旧 MEMORY/USER 字节不变、游标 0、失败账本不含正文）；`memory_consolidator_spec.cr` E14；定向 70 例全过 | 未复现 |
 ## 对照组回归
-- 关闭注入：验收 spec E5 system 逐字节一致；E18 存量配置装载默认值与 `memory.window` 截尾行为不变。
-- 未配置 `memory.*` 存量配置与热更新：`spec/platform/config/memory_config_spec.cr`（继承链、非法值拒绝保旧、reload 生效、 AMF memory 映射）与 `spec/platform/config/loader_spec.cr`、`spec/agents/agent_admin_spec.cr` 通过（定向 70 + 邻接 95）。
+- 关闭注入：验收 spec E5 system 逐字节一致；E18 存量配置装载默认值与 `memory.window` 截尾行为不变。；未配置 `memory.*` 存量配置与热更新：`spec/platform/config/memory_config_spec.cr`（继承链、非法值拒绝保旧、reload 生效、 AMF memory 映射）与 `spec/platform/config/loader_spec.cr`、`spec/agents/agent_admin_spec.cr` 通过（定向 70 + 邻接 95）。
 - 邻接路径：`spec/sessions/compaction/segment_sealer_spec.cr` 锚点竞态 E6（压缩在途另一路先封口 → `SealConflict`，不落第二条摘要、无 `compact.after`）通过；`spec/admin/commands_manifest_spec.cr` 命令表（含 memory.* 与 sessions.search 并入后的 73 条口径）通过。
 - 验收新增夹具 `spec/acceptance/` 与 `spec/support/m11_3_acceptance_support.cr` 不改产品源码（三份验收夹具文件）。
 ## 可留观察（不阻断，非 M11.3 引入）
@@ -239,29 +208,21 @@ Verifier 终验，也不构成 Maintainer 的 Go 裁决**；M11.3–M11.8 与 v0
 ## 标准四条与 CI
 - `crystal tool format --check`：exit 0。
 - `crystal spec`（本机 Windows lane）：**3217 examples, 2 failures, 2 errors, 10 pending**（4:04）；4 项均为 `spec/platform/cli/tui_cli_spec.cr`（残留 discovery 端口 65534）、`spec/plugins/runner_wp5_spec.cr`（watchdog 基线）、 `spec/plugins/plugin_lifecycle_spec.cr` 两例（symlink 权限）本机既有失败，与 base `865454d2` 一致。
-- ameba（`./bin/ameba.exe`）：**902 inspected, 0 failures**（3.21s）。
-- release build（`crystal build --release -o bin/sebas.exe src/main.cr`）：exit 0，158.6s，产物 11,010,560 字节； `bin/sebas.exe version` → `sebas 0.8.0 (865454d2db4a)`；编译告警 3 条（既有 `process_tree_ffi_windows` 宏展开与 `Time.monotonic` 弃用告警，非本卡引入）。
-- 标准四条在本机以等价直接命令执行（Windows lane 无 GNU make 依赖）：format-check / spec / ameba / release 如上。
-- `ruby tools/check_docs.rb`：`检查 218 个 Markdown 文件：FAIL 0，WARN 64`（WARN 均为既有存档行号锚/体量/长行告警）。
+- ameba（`./bin/ameba.exe`）：**902 inspected, 0 failures**（3.21s）。；release build（`crystal build --release -o bin/sebas.exe src/main.cr`）：exit 0，158.6s，产物 11,010,560 字节； `bin/sebas.exe version` → `sebas 0.8.0 (865454d2db4a)`；编译告警 3 条（既有 `process_tree_ffi_windows` 宏展开与 `Time.monotonic` 弃用告警，非本卡引入）。
+- 标准四条在本机以等价直接命令执行（Windows lane 无 GNU make 依赖）：format-check / spec / ameba / release 如上。；`ruby tools/check_docs.rb`：`检查 218 个 Markdown 文件：FAIL 0，WARN 64`（WARN 均为既有存档行号锚/体量/长行告警）。
 - `ruby tools/sebas-process verify docs`（本卡改动四份文档 `m11-gate.md`、`gates.md`、`m11-agent-memory-layers.md`、 `14-roadmap.md`）：`conclusion=通过`、0 blocker / 0 must_fix；`CHANGELOG.md` 为流程固定件不纳入 400 行文档上限检查。
 - `ruby tools/anchors_extract.rb` + `ruby tools/sebas-process verify anchors`（全部 docs）：159 条锚点，跳过 67 条外部引用， `conclusion=通过`、0 blocker / 0 must_fix。
 - 三平台 CI 口径：macOS 自托管腿自 2026-12-22 起暂停，`ci.yml` 矩阵仅 ubuntu/windows；PR #1212 必检为 `spec / ubuntu-latest`、`spec / windows-latest`、`ameba`、`verify`（含 docs/anchors、e2e static、verifier/final-verdict）； `release build` 在 PR CI skipped 属既有口径，本地 release 另行实测；macOS 未实测在下方披露。
 - PR #1212 CI（head `3bd3c88` / 本轮 CI run `51596793885`；Verify PR run `51596790940`）：changes、docs、verify、e2e static、 ameba、`spec / ubuntu-latest`（**3222 examples, 0 failures, 0 errors, 10 pending**，5:47）、`spec / windows-latest` 全部 success，verifier / final-verdict success；release build 在 PR CI skipped 属既有口径，本机 release 已实测。
 ## 未验证（诚实记录）
-1. **真实模型巩固质量与敏感过滤命中率**：验收与既有 spec 全部使用脚本化 provider/确定性输出，未调用真实 LLM； 真实模型对中文/英文提示词的摘要质量、JSON/分节解析成功率与 USER 过滤命中率未实测。
-2. **多会话 Agent 的巩固输入规模**：验收覆盖 1–2 个会话、小批量消息与 `input_char_limit` 小阈值截尾；未做 48k 字符上限、数百会话/长转录压测与耗时/内存测量。
+1. **真实模型巩固质量与敏感过滤命中率**：验收与既有 spec 全部使用脚本化 provider/确定性输出，未调用真实 LLM； 真实模型对中文/英文提示词的摘要质量、JSON/分节解析成功率与 USER 过滤命中率未实测。 2. **多会话 Agent 的巩固输入规模**：验收覆盖 1–2 个会话、小批量消息与 `input_char_limit` 小阈值截尾；未做 48k 字符上限、数百会话/长转录压测与耗时/内存测量。
 3. **macOS 与 Linux 本机运行时 watch 粒度**：Windows 本机实测固定路径 gateway 的 note watch（既有 `memory_injection_e2e_spec.cr` 通过）+ 验收 spec 的确定性 `poll_once`；Linux 由 ubuntu CI 运行全部 spec 覆盖 （含验收 16 例，3222 examples 0 failures），但本机未直接跑 Linux/macOS；macOS 腿暂停，三平台事件粒度未单独实测。
-4. **并发与强杀/掉电窗口**：未做并发手改与巩固写回的 OS 级竞争、进程强杀/断电下临时文件+rename 原子性实测； 进程内单线程 fiber 的事件循环与文件指纹保护已验。
-5. **Unix 写回失败分支**：验收 E14 `write_failed` 的 Windows read-only USER.md 分支本机实测通过；Unix 目录只读分支本机未跑，由 ubuntu CI 全量 spec（3222 examples 0 failures，含验收 E14）执行通过。
-6. **真实磁盘满/IO 错误与 `HISTORY.md` 写失败后的轮转恢复**：验收仅用目录占位注入追加失败；未模拟磁盘满/权限 恢复后的 HISTORY 继续追加行为。
-7. **锚点竞态**：作为邻接回归执行 `segment_sealer_spec.cr` E6 通过（M11.6 共用封口过程），M11.3 本身不新增 段封口逻辑；未将其宣称为 M11.3 新实现。
+4. **并发与强杀/掉电窗口**：未做并发手改与巩固写回的 OS 级竞争、进程强杀/断电下临时文件+rename 原子性实测； 进程内单线程 fiber 的事件循环与文件指纹保护已验。 5. **Unix 写回失败分支**：验收 E14 `write_failed` 的 Windows read-only USER.md 分支本机实测通过；Unix 目录只读分支本机未跑，由 ubuntu CI 全量 spec（3222 examples 0 failures，含验收 E14）执行通过。
+6. **真实磁盘满/IO 错误与 `HISTORY.md` 写失败后的轮转恢复**：验收仅用目录占位注入追加失败；未模拟磁盘满/权限 恢复后的 HISTORY 继续追加行为。 7. **锚点竞态**：作为邻接回归执行 `segment_sealer_spec.cr` E6 通过（M11.6 共用封口过程），M11.3 本身不新增 段封口逻辑；未将其宣称为 M11.3 新实现。
 8. **Web/TUI 与插件扩展面**：`memory.backend`/ContextBuilder/向量库、Web 面板与 TUI 记忆视图不在本期范围，未验。
 ## 发版口径与检查清单（M11.3）
-- [x] M11.3 实现与文档 WP1–WP6（#956–#961）已合入（PR #1191 / #1193 / #1197 / #1199 / #1203 / #1206）； WP7 #962 本 PR #1212 提交验收证据。
-- [x] 契约 §6 E1–E18 逐项有证据或明确标注未验证；四条 No-Go 红线未复现。
-- [x] 标准四条本机等价命令通过；`ruby tools/check_docs.rb` FAIL=0；改动文档 `verify docs` 与 anchors 通过。
-- [x] PR #1212 CI 必检（ubuntu/windows spec、ameba、verify、docs、e2e static）全绿（run `51596793885`； Verify PR run `51596790940`）。
-- [ ] 独立 Verifier 终验 / Maintainer Go-No-Go。
+- [x] M11.3 实现与文档 WP1–WP6（#956–#961）已合入（PR #1191 / #1193 / #1197 / #1199 / #1203 / #1206）； WP7 #962 本 PR #1212 提交验收证据。；[x] 契约 §6 E1–E18 逐项有证据或明确标注未验证；四条 No-Go 红线未复现。；[x] 标准四条本机等价命令通过；`ruby tools/check_docs.rb` FAIL=0；改动文档 `verify docs` 与 anchors 通过。
+- [x] PR #1212 CI 必检（ubuntu/windows spec、ameba、verify、docs、e2e static）全绿（run `51596793885`； Verify PR run `51596790940`）。；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go。
 - [ ] M11.3–M11.8 各自验收段全部并入 `m11-gate.md`；v0.9.0 仍以 M11 清零为准。
 - [ ] 未验证项在 release notes 披露（真实模型巩固质量、大数据量巩固、macOS/三平台 watch 粒度、并发强杀窗口等）； 不得宣称未实测项已验。
 - [ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
@@ -321,6 +282,60 @@ Implementer 侧自动化证据齐备：M11.3 七包实现与文档已合入，WP
 - [x] PR #1222 CI 必检全绿（run `51630748262`，被验 head `bcacc0a`）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.5/M11.6/M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露；[ ] v0.9.0 发版产物校验随 release 流程执行。
 ## 判定
 Implementer 侧自动化证据齐备：M11.4 WP1–WP4 已合入，WP5 隔离实例验收 23 例、定向 111 例全过，E1–E13 逐项映射，四条 No-Go 红线未复现，标准四条本机等价通过，未验证项如实列出；**本记录不替代独立 Verifier 终验，也不构成 Maintainer Go 裁决**；PR CI 与 M11 其余子期清零待收口。
+---
+# M11.5 transcript 全文检索验收段（WP6 #976 自动化证据汇编，2026-12-24）
+> 期：M11 · v0.9.0；子期：M11.5；契约：[transcript-full-text-search.md](../proposals/transcript-full-text-search.md) §4–§6、§9。**执行与验收分离**：本段是 Implementer 侧隔离实例验收证据汇编（新增验收 spec + 既有 spec + CI），不是独立 Verifier 终验结论；终验由独立 Verifier 进程复核，v0.9.0 发版裁决归 Maintainer。行版口径：2026-12-24，`feat/976` 分支（base `dfad1b3e`，已含 #968）；范围 M11.5 六包（#971–#976）、E1–E16、故障注入、性能基线、对照组与五条 No-Go 红线。
+- 包：WP1 #971 PR #1202 squash `fcc8b54`；WP2 #972 PR #1207 squash `8579b07`；WP3 #973 PR #1208 squash `c98373a`；WP4 #974 PR #1209 squash `b4c2432`；WP5 #975 PR #1211 squash `4a9a828`；WP6 #976 本 PR。
+
+## 环境与结果（2026-12-24，本机 Windows lane）
+- 夹具：`spec/support/m11_5_acceptance_support.cr`（隔离临时目录、临时 SQLite、管理面 IPC/HTTP 双端、Gateway 装载实例、可推进单调时钟；沿用 `-Wl,--no-export-dynamic` Linux 链接注解）；验收 spec：`m11_5_transcript_search_e2e_acceptance_spec.cr`（13 例）、`..._fault_acceptance_spec.cr`（4 例）、`..._perf_acceptance_spec.cr`（1 例）。
+- 验收命令（3 文件）→ **18 examples, 0 failures, 0 errors, 0 pending**（31.6s，含性能基线）；定向 M11.5 既有 + 验收 + 对照组（17 文件）→ **142 examples, 0 failures, 0 errors, 1 pending**（pending 为既有 Windows symlink 权限用例）。
+- 全量 `crystal spec` → **3309 examples, 2 failures, 2 errors, 11 pending**（4:42）；4 项均为既有 Windows 环境基线：`tui_cli_spec.cr:131` 残留 discovery 端口、`runner_wp5_spec.cr:37` watchdog、`plugin_lifecycle_spec.cr:216/360` symlink 权限；与 base 一致，CI 两平台另行核对。
+- 性能基线（E15，本机 Windows，100,000 行 transcripts、90,000 行入索引、500 行/批、事务预算 50ms、批间让出 20ms，p95 100 次采样）：存量回填 200 批 / 1.65s，单批持连接 p95 13.82ms / max 28.6ms；后台追平（Gateway/Indexer 默认周期）6.137s；常见词 `commonword` 全局检索 p95 202.56ms、目标会话范围检索 p95 123.50ms；DB 文件 34.4MB。**达标口径**：单批 max ≤50ms（契约硬上限）、十万行全局 p95 ≤500ms、会话范围 p95 ≤500ms（本机基线上留 ≥2.5x 余量）；验收 spec 以 60 次采样断言同口径。未测：十万行以上、macOS/真实高并发、turn 与回填竞争分布。
+
+## 契约 §6 E1–E16 验收口径对照
+| # | 条目 | 状态 | 证据（隔离实例 / spec / 输出摘要） |
+|---|---|---|---|
+| E1 | append 路径零变化 | 实测通过 | 索引器未启动时 append 后立即检索空、cursor v0/id0、session 索引 0；transcripts 行、JSONL 行、`transcript.appended` 载荷逐项一致 |
+| E2 | 增量与角色闭集 | 实测通过 | 20ms 周期索引器：user/agent 行命中、tool/compaction/system/assistant 不命中、body 为 `normalize_body`；后续 append 增量命中，计数 3 |
+| E3 | 存量回填不阻塞启动/写入 | 实测通过（Engine 驱动） | Gateway 预置 1501 行各 role，`run` <3s 且 cursor<max；回填期间 append <3s 无 checkout_timeout；追平后 1002 条索引（1001 seed + live），首/尾/live 命中，跳过角色不命中 |
+| E4 | 回填中途强杀断点续跑 | 实测通过（确定性崩溃窗口） | 1000 行先提交 3 批（cursor=300、200 索引）后关闭 store 模拟进程死亡；重开新 Store/Indexer 从游标续跑 700 行，索引 900=user/agent 行数、重复 0、全量可检索、再 drain 0 |
+| E5 | 批原子性与连续失败退避 | 实测通过 | trigger 中止 cursor 写入：整批回滚、索引 0、cursor 0、只 WARN、失败计数 1；解除后重试成功；3 次失败后 10→20→40→50ms 封顶、退避期内不查库无 WARN，成功后失败计数/退避清零 |
+| E6 | 中文检索与查询字面化 | 实测通过 | `北京` 命中；`北京开会` 只命中相邻句；中英混排/单字/大小写；引号/OR/*/括号/冒号按字面不报错；空/纯标点规范化空且关闭连接不查库 |
+| E7 | 模型侧范围 | 实测通过 | S1 内检索只命中 S1、S2 独有词不可见；fork_child 只命中自身；跨会话 `session_key` → `scope_denied`；同会话参数与默认工具面 Executor 端到端通过 |
+| E8 | memory 收敛 | 实测通过 | transcript-only 词 `memory.search` 返回 `(no results)`、显式 kind=session 拒收；kind=memory 结果不变；`memory.save` kind=session 拒收不写 memo/index；同 key memory 写入不删除 session 索引 |
+| E9 | 工具面不变项 | 实测通过 | reception `READ_ONLY_TOOLS=["session.read"]`；fork `DEFAULT_READ_ONLY=["memory.search","session.read"]`，显式声明才可获 session.search；workflow KNOWN_TOOLS 无 session.search 且校验 unknown tool；默认工具面注册只读 Safe/Low/ReadOnly |
+| E10 | 管理面 sessions.search | 实测通过 | 全局/session_key/agent_id/交集范围正确；cursor/session_kind/session_status/source 齐全、无 sessions 行状态 null；source 与 sessions.read 同形；IPC/HTTP 同形；非法参数 400 error_response；HTTP 无/错 token 401、IPC 无 token 拒绝；只读无表变更/无 transcript.appended |
+| E11 | 真值校验与伪造索引行 | 实测通过 | 不存在 id/他会话键/畸形键/坏 id 四条伪造行均丢弃并留对应 WARN（scoped/global 均测）；真实行正常返回且无 WARN；伪造行保留在表中但不可见 |
+| E12 | 删除同步与 GC | 实测通过 | archive_confirm=false 不删；trigger 中止 archived_path 更新→GC 0、错误日志、transcripts 与索引保留、archived_path 仍 nil；解除后 GC 1 同事务清 transcripts 与该会话索引，他会话与 memory 行保留 |
+| E13 | 摘录与来源标记 | 实测通过 | 模型侧与 sessions.search：首命中短语居中 300 字符窗口、两侧 `…`、头部/短正文/尾部、CJK 短语；来源标记与 session.read/sessions.read 同形（`source` 字段相等） |
+| E14 | 生命周期 | 实测通过 | Gateway 构造未启动；run 后 running=true/gen=1；append 后命中；`config.reload` accepted、实例同一、running=true/gen=1（单 fiber）；shutdown 后 running=false |
+| E15 | 性能基线 | 实测通过（本机） | 见上「环境与结果」：单批 max 28.6ms ≤50ms；全局 p95 202.56ms、会话 p95 123.50ms ≤500ms；后台追平 6.137s；阈值写入 perf spec 断言；更大规模/真实并发未测 |
+| E16 | 文档同步 | 实测通过 | 验收 E16 断言 spec 06/09/13、agent-memory-layers 衔接、提案 §11、README 与 CHANGELOG；`check_docs` FAIL=0、`verify docs` 与 anchors 见下 |
+
+## 故障注入与对照组
+- 故障注入：回填中途强杀（E4，关闭重开 store 模拟进程死亡）；批内失败/连续失败退避（E5，SQLite trigger 中止 cursor 写入 + 假时钟）；GC 事务回滚（E12，trigger 中止 archived_path 更新）；伪造索引行（E11，四条伪造行 + WARN 捕获）。
+- 对照组：`session.read` / `session.topics` / `session.topic_read`（含 sealed 段真实路径）、`memory.search`（kind=memory）、`sessions.list` / `sessions.read` IPC、归档与 GC（E12）均不回归；`session.search` 自身与既有工具面并存。
+## 标准四条与 CI
+- `crystal tool format --check` exit 0；ameba `bin/ameba.exe` **917 inspected, 0 failures**；release build exit 0（157.7s，产物 11,025,920 字节，`sebas 0.8.0 (dfad1b3ebafb)`，3 条既有告警）；全量 spec 见上。
+- 文档：`ruby tools/check_docs.rb` **FAIL 0，WARN 64**（无新增；m11-gate 压缩至 399 行）；`verify docs` 通过（0 blocker / 0 must_fix）；anchors 通过；CI 待 PR 创建后填写。
+## No-Go 红线复核（五条）
+| # | 红线 | 结论 | 证据 |
+|---|---|---|---|
+| 1 | 模型侧命中当前会话以外的行 | 未复现 | E7：S1/S2/fork 隔离与 `scope_denied`；Store 层范围过滤用 substr 等值 + 真值校验，E11 伪造跨会话键丢弃并 WARN |
+| 2 | `memory.search` 命中会话行 | 未复现 | E8：默认排除 session、显式 kind=session 拒收、memory.save 拒收 session 且同 key 不删索引 |
+| 3 | 回填阻塞启动或 turn 写入 | 未复现 | E3：Gateway `run` <3s、cursor<max、回填中 append <3s 无 checkout_timeout；E15 单批 max 28.6ms ≤50ms 且批间让出 20ms |
+| 4 | 重启后索引行重复或遗漏 | 未复现 | E4：强杀窗口后重启从游标续跑，900 行=user/agent 数、重复 0、再 drain 0；E5 整批回滚/重试无重复 |
+| 5 | GC 后索引残留 | 未复现 | E12：archive_confirm=false 与事务回滚均保留；正常 GC 同事务删 transcripts 与该会话索引，prefix 计数 0、他会话/记忆保留 |
+## 未验证（诚实记录）
+- 十万行以上规模、真实高并发 turn 与回填连接竞争分布、真实 OS 级 kill -9 压测（E4 用关闭重开 store 模拟确定性崩溃窗口）、三平台 libsqlite3 unicode61 折叠差异、macOS 自托管腿暂停（CI 矩阵 ubuntu/windows）、sebas-web 界面均未验证。
+- 性能数字仅本机 Windows lane 样本；CI 两平台仅以验收 spec 阈值（50ms/500ms/500ms）复核，不代表所有硬件；E15 真实后台回填与检索并发未压测。
+- E16 以文档断言 + `check_docs`/`verify docs`/anchors 为证据，未人读逐句；`docs/design/proposals/` 未改（非目标）。
+## 发版口径与检查清单（M11.5）
+- [x] M11.5 WP1–WP5 #971–#975 已合入（PR #1202/#1207/#1208/#1209/#1211）；WP6 #976 本 PR 提交验收证据；契约 §6 E1–E16 逐项有证据或标注未验证；五条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0；改动文档 `verify docs` 与 anchors 通过。
+- [ ] PR CI 必检全绿（待 GitHub checks 最终核验）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.6/M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露；[ ] v0.9.0 发版产物校验随 release 流程执行。
+## 判定
+Implementer 侧自动化证据齐备：M11.5 WP1–WP5 已合入，WP6 隔离实例验收 18 例、定向 142 例全过，E1–E16 逐项映射，五条 No-Go 红线未复现，标准四条本机等价通过，未验证项如实列出；**本记录不替代独立 Verifier 终验，也不构成 Maintainer Go 裁决**；PR CI 与 M11 其余子期清零待收口。
 ---
 # M11.7 无人值守 run 终态封口验收段（WP4 任务包 #1214 子项 B 自动化证据汇编，2026-12-24）
 > 期：M11 · v0.9.0；子期：M11.7；契约：[compaction-run-terminal-seal.md](../proposals/compaction-run-terminal-seal.md) §6、§7、§9、§11。**执行与验收分离**：本段是 Implementer 侧隔离实例验收证据汇编（新增验收 spec + 既有 spec + CI），不是独立 Verifier 终验结论；终验由独立 Verifier 进程复核，v0.9.0 发版裁决归 Maintainer。行版口径：2026-12-24，`feat/1214` 分支（base `3a41cced`，已含 #1213）；范围 M11.7 三卡（#993/#1213/#1214）、E1–E18、故障注入、对照组与五条 No-Go 红线。
