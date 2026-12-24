@@ -97,6 +97,15 @@
   类别），推进游标并记 `memory.consolidated`（游标区间、消息数、是否截断、耗时、输出字节数；不含正文）。
 - **巩固流程**：会话消息数超 `memory_window` 时后台 fiber 用 LLM 产出更新（autobot A5：`memory_manager.cr` 机制；注意其教训——巩固不得与用户 turn 共用全局单 provider，须用该 agent 绑定的 provider 实例）。
 - **FTS5 检索**：会话与记忆全文索引建在主 SQLite（Hermes FTS5 session search 同路线；旁证建议 4：多账号会话量下 grep 两层不可持续，直接上 FTS5）。
+  - **检索原语（M11.5-WP1 #971）**：`search` 虚表保持 `unicode61` 不改 tokenizer；CJK 文本由
+    `SearchText.normalize_body`（Han / 假名 / 谚文音节字符与相邻字符间插空格）入库、`SearchText.to_match`
+    （相邻 CJK 单字与其余字母数字串各自成带引号短语、短语间 AND，不透传 FTS5 语法）查询；规范化后无短语直接
+    返回空结果、不查库。会话索引行 `kind=session`、`key=<session_key>:<transcript_id>`（按最右冒号解析），
+    只收 role ∈ {user, agent}；`Store#search_transcripts` 用 `substr` 前缀范围过滤并回 `transcripts` 表做真值
+    校验（行缺失 / 会话不符 / 越范围丢弃并 WARN）。`Store#search_memory` 缺省排除 `kind=session`（显式传
+    `session` 同样为空），`index_memory` 按 key 删除限定同 `kind`。`index_transcripts` 批量写与 memo
+    `transcript_search_cursor` 游标（格式版本 `TRANSCRIPT_SEARCH_FORMAT_VERSION`）同事务提交，只 INSERT
+    不逐行 DELETE。索引器、模型侧 `session.search` 与管理面 `sessions.search` 见 WP2–WP4。
 
 ### 6.3 会话输入调度（Proposal，待实施）
 
