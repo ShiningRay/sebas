@@ -6,6 +6,10 @@
 > 契约：[transcript-full-text-search.md](../../proposals/transcript-full-text-search.md)；
 > Proposal [#950](https://github.com/ShiningRay/sebas/issues/950) 已 accepted-design 并排入 M11。
 > 期子卡 #970。
+> 实现进度（2026-12-24）：WP1 #971（PR #1202）、WP2 #972（PR #1207）、WP3 #973（PR #1208）、
+> WP4 #974（PR #1209）、WP5 #975（PR #1211）已合入；WP6 #976（PR #1223）完成隔离实例 E1–E16、
+> 故障注入、性能基线与对照组验收（证据见 [m11-gate.md](../../review/m11-gate.md) M11.5 段）；
+> 六包合计 9.5–15 pd 不变。
 
 ## 1. 范围与裁决
 
@@ -130,6 +134,11 @@ Maintainer 2026-12-20 在研判评论勾选 Q1–Q4 并指令「通过 #950 并�
 - 依赖：M11.5-WP5。
 - 验收：契约 §6 每条有证据或明确标注「未验证」；任一「模型侧命中当前会话以外的行」「`memory.search`
   命中会话行」「回填阻塞启动或 turn 写入」「重启后索引行重复或遗漏」「GC 后索引残留」复现判 No-Go。
+- 实现记录（2026-12-24，#976 / PR #1223）：新增 `spec/support/m11_5_acceptance_support.cr`、
+  `spec/acceptance/m11_5_transcript_search_e2e_acceptance_spec.cr`（13 例）、
+  `spec/acceptance/m11_5_transcript_search_fault_acceptance_spec.cr`（4 例）与
+  `spec/acceptance/m11_5_transcript_search_perf_acceptance_spec.cr`（1 例性能基线）；
+  E1–E16、故障注入、对照组、五条 No-Go 红线与性能实测见 `m11-gate.md` M11.5 段。
 
 ## 4. DAG 与开工三闸
 
