@@ -25,7 +25,7 @@ M12 子期 M12.8，Automation order `[12, 8, n]`，排在 M12.7 之后；三个�
 | 前置 | 就绪时点 | 说明 |
 |---|---|---|
 | `session_topic_segments` 的 `status`/`sealed_at` 与索引 | 已交付 | 聚合数据面就绪；不建边 |
-| #995（M11.7-WP3 run 终态封口） | WP1 开工前 | 同改 `src/sessions/compaction/` 与 `src/platform/cli/`，先 M11.7 后 M12.8；原生 blocked_by |
+| #1213（M11.7-WP2 任务包：run 起始登记与终态封口） | WP1 开工前 | 同改 `src/sessions/compaction/` 与 `src/platform/cli/`，先 M11.7 后 M12.8；原生 blocked_by |
 | #1080 web 会话历史段视图 | 后续提案 | 只作消费面协调，不建边 |
 | 真实 gateway 日志与 `sessions.list` 输出 | WP3 验收前 | 起 gateway/捕获日志验证，未实测项单列 |
 
@@ -39,7 +39,7 @@ M12 子期 M12.8，Automation order `[12, 8, n]`，排在 M12.7 之后；三个�
   event_id）；`seal_topic_segment` 可选上下文参数；三调用方传 source/event_id；删除 `/new` 旧独立 info 行；
   LLMCompactor 成功日志；IdleSealer scan debug 与 scanned 计数。
 - 交付物：Store 成功日志与上下文参数、调用方接线与 /new 去重、compactor 日志、scan debug、日志 spec 与文档回写。
-- 依赖：无本期前置；跨子期前置 #995（M11.7-WP3）。
+- 依赖：无本期前置；跨子期前置 #1213（M11.7-WP2 任务包）。
 - 验收：契约 §9 的 E1–E4；三路径各一条成功日志且失败不误报；既有日志不回归。
 - Automation scope：`src/platform/store/`、`src/sessions/`、`src/platform/cli/`、`spec/platform/`、
   `spec/sessions/`、`docs/`。
@@ -69,7 +69,7 @@ M12 子期 M12.8，Automation order `[12, 8, n]`，排在 M12.7 之后；三个�
 
 ```text
 #1160（WP1）→ #1161（WP2）→ #1162（WP3，M12.8 收口）
-#995（M11.7-WP3）→ #1160（同改 src/sessions/compaction/ 与 src/platform/cli/，先 M11.7 后 M12.8）
+#1213（M11.7-WP2 任务包）→ #1160（同改 src/sessions/compaction/ 与 src/platform/cli/，先 M11.7 后 M12.8）
 ```
 
 - 三条边均使用 GitHub 原生 `blocked_by`；正文「依赖」只供人读核对，Automation 不写 depends_on/kind。
@@ -90,4 +90,4 @@ M12 子期 M12.8，Automation order `[12, 8, n]`，排在 M12.7 之后；三个�
 - **未起 gateway 实测**：只读源码结论需 WP3 实测日志输出与字段，未实测项单列。
 - **大库聚合代价**：`MAX(sealed_at)` 无覆盖索引，先观察后评估。
 - **/new 合并回归**：删除旧独立行后审计上下文需在统一日志可追溯且不双打。
-- **#995 协同**：M11.7-WP3 未落地时 WP1 不得开工。
+- **#1213 协同**：M11.7-WP2 任务包未落地时 WP1 不得开工。
