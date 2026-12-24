@@ -30,7 +30,7 @@ module Sebas
       wf.actions.size.should eq(1)
       wf.actions.first.tool.should eq("message.send")
       wf.actions.first.idempotency_key.should contain("event_id")
-      ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main"]).should be_empty
+      ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main"], ->(_c : String) { [] of String }).should be_empty
     end
 
     it "parses the weekly-report cron + approval example" do
@@ -50,7 +50,7 @@ module Sebas
       wf.trigger.schedule.should eq("0 9 * * 1-5")
       wf.actions.first.approval_mode.should eq("manual")
       wf.actions.first.approval_timeout.should eq(3600)
-      ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main"]).should be_empty
+      ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main"], ->(_c : String) { [] of String }).should be_empty
     end
 
     it "reports readable errors with line numbers for broken YAML" do
@@ -83,7 +83,7 @@ module Sebas
             approval: { mode: auto }
         YAML
       )
-      errors = ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main"])
+      errors = ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main"], ->(_c : String) { [] of String })
       joined = errors.join("\n")
       joined.should contain("cron schedule must have 5 or 6 fields")
       joined.should contain("message.send requires idempotency_key")
@@ -103,7 +103,7 @@ module Sebas
         "description: 工作邮箱收件分流摘要",
         "description: 工作邮箱收件分流摘要\nagent: ops"))
       wf.agent.should eq("ops")
-      ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main", "ops"]).should be_empty
+      ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main", "ops"], ->(_c : String) { [] of String }).should be_empty
     end
 
     it "defaults agent to nil when absent or blank" do
@@ -119,7 +119,7 @@ module Sebas
       wf = ::Sebas::Orchestration::DSL::Parser.parse_workflow(valid_workflow_yaml.sub(
         "description: 工作邮箱收件分流摘要",
         "description: 工作邮箱收件分流摘要\nagent: ghost"))
-      errors = ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main"])
+      errors = ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main"], ->(_c : String) { [] of String })
       errors.should eq(["workflow.inbox-triage.agent: unknown agent 'ghost'"])
     end
 
@@ -144,7 +144,7 @@ module Sebas
             args: { agent: main, prompt: "hi" }
         YAML
       )
-      errors = ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main"])
+      errors = ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main"], ->(_c : String) { [] of String })
       errors.should contain("workflow.ask-wf.actions[ask]: unknown tool 'subagent.ask'")
     end
 

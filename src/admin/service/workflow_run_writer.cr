@@ -43,13 +43,15 @@ module Sebas
 
         # 引擎未注册的两态分流（disabled/invalid 等原因词表与 list 的 skipped
         # 同源，均出自 WorkflowDirectory.scan）：文件不存在 404，存在未装载 409。
-        # agent_ids 取 Config::CURRENT（与 commands.workflows_list 同口径），
+        # agent_ids / account_ids 取 Config::CURRENT（与 commands.workflows_list 同口径），
         # event 型 source 校验不误报——disabled 判定在 parse 之后、校验之前。
         private def not_loaded(id : String) : Result
           path = @data_dir / "workflows" / "#{id}.yaml"
           return Result.failure("workflow not found: #{id}", 404) unless File.exists?(path)
+          config = ::Sebas::Platform::Config::CURRENT.get
           entry = ::Sebas::Orchestration::WorkflowDirectory.scan(
-            @data_dir / "workflows", ::Sebas::Platform::Config::CURRENT.get.agents.keys
+            @data_dir / "workflows", config.agents.keys,
+            ->(channel : String) { config.channels.account_ids(channel) }
           ).find { |item| item.file == "#{id}.yaml" }
           reason = entry.try(&.status.reason) || "unknown"
           Result.new(409, nil, "workflow #{id} not loaded (#{reason}): 先启用或修复装载后再手动运行")

@@ -108,7 +108,7 @@ module Sebas
 
     it "rejects an unknown agent at load time and produces no run" do
       wf = triggers_workflow("wf-unknown", ::Sebas::Orchestration::DSL::Trigger.new("webhook", "", "hooks/unknown"), "ghost")
-      errors = ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main"])
+      errors = ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main"], ->(_c : String) { [] of String })
       errors.should contain("workflow.wf-unknown.agent: unknown agent 'ghost'")
     end
   end

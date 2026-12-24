@@ -45,8 +45,13 @@ module Sebas
         # 集合自洽：loaded=全部 Loaded、pending/retained 空。计算只用 registered_ids
         # 与一次现扫，不新增 getter。sebas-web 消费核对（2026-12-22）：仅读
         # directory.skipped，新段不构成破坏。
-        def list(data_dir : Path, agent_ids : Enumerable(String), registered_ids : Array(String)? = nil) : Result
-          entries = ::Sebas::Orchestration::WorkflowDirectory.scan(data_dir / "workflows", agent_ids)
+        # M11.4-WP1 #964：account_ids 账号解析器（渠道类型 → 已配置账号 id）
+        # 必传，与装载/写命令同一份 report 校验口径。
+        def list(data_dir : Path, agent_ids : Enumerable(String),
+                 account_ids : String -> Enumerable(String),
+                 registered_ids : Array(String)? = nil) : Result
+          entries = ::Sebas::Orchestration::WorkflowDirectory.scan(
+            data_dir / "workflows", agent_ids, account_ids)
           loaded = entries.select(&.status.loaded?)
           loaded_ids = loaded.compact_map { |entry| entry.workflow.try(&.id) }
           visible_ids = registered_ids || loaded_ids
