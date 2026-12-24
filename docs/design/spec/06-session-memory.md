@@ -131,7 +131,14 @@
     校验（行缺失 / 会话不符 / 越范围丢弃并 WARN）。`Store#search_memory` 缺省排除 `kind=session`（显式传
     `session` 同样为空），`index_memory` 按 key 删除限定同 `kind`。`index_transcripts` 批量写与 memo
     `transcript_search_cursor` 游标（格式版本 `TRANSCRIPT_SEARCH_FORMAT_VERSION`）同事务提交，只 INSERT
-    不逐行 DELETE。索引器见 M11.5-WP2 #972；模型侧 `session.search` 见下条；管理面 `sessions.search` 见 WP4。
+    不逐行 DELETE。
+  - **后台索引器（M11.5-WP2 #972）**：`Sessions::Search::TranscriptIndexer` 独立 supervisor 子树（run 启动、
+    shutdown 停止、reload 复用运行中实例），每 1 s 比较 `MAX(transcripts.id)` 与游标，大于即分批追平：单批至多
+    500 行、事务预算 50 ms（超时在当前行截断本批），批间 `Fiber.yield` 并让出至少 20 ms、不持连接；单批失败整批
+    回滚、游标不动、只 WARN，同一游标连续失败 3 次后退避指数增长至 60 s、成功后恢复；格式版本不等时清空
+    `kind='session'` 行、游标归零后从 0 重建；`drain` 提供同步追平。`Lifecycle::Store#gc_archived` 在删除该会话
+    `transcripts` 的同一事务内删除其 `kind='session'` 索引行（`substr` 前缀，事务回滚时索引行保留）。
+    `append_transcript` / `write_join_report` 不改；模型侧 `session.search` 见下条；管理面 `sessions.search` 见 WP4。
   - **模型侧 `session.search`（M11.5-WP3 #973，契约 §4.4）**：只读工具（`SideEffect::ReadOnly` /
     `ReplaySemantics::Safe` / `Risk::Low`），经 `default_registry` 进入默认工具面（受 `tools.allow` 裁剪）；
     范围固定为 `ToolContext#session_key`，模型传 `session_key` 且与上下文不符回 `scope_denied`（与

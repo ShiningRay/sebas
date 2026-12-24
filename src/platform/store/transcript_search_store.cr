@@ -34,6 +34,11 @@ module Sebas
       # 游标 memo 的解析结果。version=0 表示 memo 缺失/损坏（WP2 据此走重建路径）。
       record TranscriptSearchCursor, version : Int32, id : Int64
 
+      # 单批索引结果（M11.5-WP2 #972）：indexed 为写入的索引行数，rows 为本批读到的
+      # 转写行数（含被角色过滤跳过的行），cursor 为本批提交后的游标，truncated 表示
+      # 因事务预算超时在当前行截断本批。
+      record TranscriptIndexBatch, indexed : Int32, rows : Int32, cursor : Int64, truncated : Bool
+
       module TranscriptSearchStoreMethods
         # 事务化批量写：rows 为按 id 升序读取的一批 transcripts 行，cursor_id 为本批
         # 处理到的最大 transcripts.id（可含被角色过滤跳过的行）。同一事务内写索引行
@@ -56,6 +61,50 @@ module Sebas
             write_transcript_search_cursor(conn, version, final_cursor)
           end
           final_cursor
+        end
+
+        # 单批索引（M11.5-WP2 #972，契约 §4.3）：同一事务内读 `id > after_id` 的至多
+        # limit 行（ORDER BY id）→ 按角色闭集过滤 → 规范化 → 写索引行 → 写游标。
+        # 事务预算超时在当前行截断本批（至少处理一行保证游标前进）；任一步失败整批
+        # 回滚、游标不动。
+        def index_transcripts_batch(after_id : Int64, limit : Int32 = 500,
+                                    budget : ::Time::Span = 50.milliseconds,
+                                    version : Int32 = TRANSCRIPT_SEARCH_FORMAT_VERSION) : TranscriptIndexBatch
+          return TranscriptIndexBatch.new(0, 0, after_id, false) if limit <= 0
+          indexed = 0
+          consumed = 0
+          final_cursor = after_id
+          truncated = false
+          @db.transaction do |tx|
+            conn = tx.connection
+            started = ::Time.instant
+            rows = [] of TranscriptRow
+            conn.query(
+              "SELECT id, session_key, role, content, created_at, source FROM transcripts " \
+              "WHERE id > ? ORDER BY id LIMIT ?",
+              after_id, limit
+            ) do |result_set|
+              result_set.each { rows << read_transcript(result_set) }
+            end
+            rows.each_with_index do |row, index|
+              if index > 0 && (::Time.instant - started) >= budget
+                truncated = true
+                break
+              end
+              if TRANSCRIPT_SEARCH_ROLES.includes?(row.role)
+                conn.exec(
+                  "INSERT INTO search (kind, key, body) VALUES ('session', ?, ?)",
+                  transcript_search_key(row.session_key, row.id),
+                  SearchText.normalize_body(row.content)
+                )
+                indexed += 1
+              end
+              final_cursor = row.id
+              consumed += 1
+            end
+            write_transcript_search_cursor(conn, version, final_cursor)
+          end
+          TranscriptIndexBatch.new(indexed, consumed, final_cursor, truncated)
         end
 
         # 会话检索（契约 §4.4）：match 是 SearchText.to_match 规范化后的 MATCH 串；
@@ -136,6 +185,27 @@ module Sebas
         # 清空会话索引行（格式版本切换重建用；memory / note 行不动）。
         def clear_transcript_search_index : Nil
           @db.exec("DELETE FROM search WHERE kind = 'session'")
+        end
+
+        # 格式版本切换重建：清空会话索引行并把游标归零到当前版本（同一事务，
+        # M11.5-WP2 #972 契约 §4.3）。
+        def reset_transcript_search_index(version : Int32 = TRANSCRIPT_SEARCH_FORMAT_VERSION) : Nil
+          @db.transaction do |tx|
+            conn = tx.connection
+            conn.exec("DELETE FROM search WHERE kind = 'session'")
+            write_transcript_search_cursor(conn, version, 0_i64)
+          end
+        end
+
+        # 会话 GC 同事务清索引（M11.5-WP2 #972 契约 §4.5）：只删该会话的
+        # kind='session' 行，用 substr 等值前缀（会话键含 `_` / `%`，不用 LIKE）。
+        # 由 Lifecycle::Store#gc_archived 在删除 transcripts 的同一事务连接上调用。
+        def delete_transcript_search_for_session(conn : ::DB::Connection, session_key : String) : Nil
+          prefix = "#{session_key}:"
+          conn.exec(
+            "DELETE FROM search WHERE kind = 'session' AND substr(key, 1, ?) = ?",
+            prefix.size, prefix
+          )
         end
 
         # 会话索引键（契约 §4.1）：`<session_key>:<transcript_id>`，解析按最右一个冒号。

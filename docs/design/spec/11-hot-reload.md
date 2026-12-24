@@ -32,6 +32,7 @@
 | **账号增删** | ⚠️ | = **账号监督体（§5.1 账号生命周期）下的 fiber 创建/优雅停止**：加账号=spawn 新长连接 fiber；删账号=drain 在途消息后 close。与多账号设计合流，无需重启进程 |
 | **`agents.d/` 目录** | ✅ | 与主配置同目录、非递归 watch（目录指纹轮询兜底）；增/改/删文件走先验后换，非法内容保旧；删除条目与主配置删除同语义（M11.2-WP2 #937，见下） |
 | **`memory.*` 配置链** | ✅ | `gateway.memory` / `agents.<id>.memory` 的 `inject` / `consolidate` / `history` 与既有 `memory.window`；`Agents::Memory::Settings.resolve` 从 `Config::CURRENT` 逐字段解析，下一 turn 用新预算/开关与 HISTORY 截断，下一轮巩固扫描用新 `window` / `idle_after` / `enabled`，`memory.status` 立即可见；非法值由 Loader `validate_memory` 在装载/重载期拒绝并保留旧配置；无需重启（M11.3-WP1 #956–#960） |
+| **`TranscriptIndexer` 会话全文检索索引器** | ✅ | 独立 supervisor 子树，run 启动、shutdown 与 `IdleSealer` 一同停止；配置热更新复用运行中实例（不重建、不重复 start；M11.5-WP2 #972） |
 | 监听端口/协议栈 | ❌ restart | 套接字绑定属进程资源，单进程内换端口会丢包；校验阶段对这类配置给出明确「此项需重启」提示（OpenClaw hybrid 的 restart 子集语义） |
 | 数据根（`SEBAS_HOME` / `gateway.data_dir`） | ❌ restart | 数据库/vault/会话/工作流/IPC discovery 以解析后的数据路径为根，属启动资源（#274 sebas-home.md §3）：热更新不重读 `SEBAS_HOME`、不改换数据路径，`data_dir` 配置变更一律标记 restart-required，不允许半途换根；配置内相对资源路径（persona_file、plugins.dir）仍按同一配置文件目录重新解析（数据类热换） |
 
