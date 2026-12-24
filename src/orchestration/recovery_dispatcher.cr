@@ -2,9 +2,11 @@ require "json"
 require "./engine"
 require "./recovery_decision"
 require "./recovery_notifier"
+require "./report_delivery"
 require "./replan"
 require "../providers/providers"
 require "./run_recovery"
+require "./run_id"
 require "../platform/store/store"
 require "../log"
 
@@ -58,7 +60,14 @@ class Sebas::Orchestration::RecoveryDispatcher
                  @jitter : -> Float64 = -> { Random.rand },
                  @notifier : RecoveryNotifier? = nil,
                  @registry : ::Sebas::Tools::Registry? = nil,
-                 @replan_provider : ::Sebas::Providers::Provider? = nil)
+                 @replan_provider : ::Sebas::Providers::Provider? = nil,
+                 @reports : ReportDelivery? = nil)
+    # 用户处置终态（skip / cancel）收口回执挂恢复写服务落库点（M11.4-WP3
+    # #966）：store 回调不依赖 admin 写服务签名。回调异常不影响迁移结果。
+    @store.on_run_recovery_terminated = ->(recovery_id : String, to_state : String) do
+      on_user_terminated(recovery_id, to_state)
+      nil
+    end
   end
 
   # 当前时钟（WP4 写服务与派发器共用时间基，避免 watch due 与扫描
@@ -191,7 +200,9 @@ class Sebas::Orchestration::RecoveryDispatcher
 
     case latest.status
     when "done"
-      # 恢复目标达成：记录终局（claimed→done 清 payload；审计留 ledger）。
+      # 恢复目标达成：先发收口回执（M11.4-WP3 #966，按原 Run 谱系单报 done），
+      # 再 complete_run_recovery；回执幂等由键与账本保证，投递失败不阻塞收口。
+      emit_closure_report(workflow, latest.id, orig, "done")
       @ledger.try(&.append(orig, "recovery.resolved",
         %({"attempt_run_id": #{latest.id.to_json}, "attempts": #{lineage.size}})))
       Log.info { "recovery resolved: #{orig} via #{latest.id}" }
@@ -403,6 +414,60 @@ class Sebas::Orchestration::RecoveryDispatcher
 
   # ---- 收口（guarded settle；TRANSITIONS claimed→目标态均合法）----
 
+  # 用户处置终态（#832 skip / cancel → skipped / superseded）的收口回执
+  # （M11.4-WP3 #966）：按谱系最近 Run 终态映射——stopped → stopped，其余 →
+  # failed；失败事实取恢复记录 payload 的 action_id 与该失败 Run 的
+  # tasks.result，不重新执行或推断。仍受 workflow.report.on 过滤。
+  def on_user_terminated(recovery_id : String, to_state : String) : Nil
+    unless ::Sebas::Platform::Store::RunRecoveryStoreMethods::RECOVERY_TERMINAL_STATES.includes?(to_state)
+      return
+    end
+    row = @store.run_recovery(recovery_id)
+    return unless row
+    orig = row.payload.original_run_id
+    workflow = workflow_for(orig)
+    return unless workflow && workflow.report
+    lineage = @store.attempt_runs(orig)
+    latest = lineage.last?
+    return unless latest
+
+    status = latest.status == "stopped" ? "stopped" : "failed"
+    failed_action = nil
+    error = nil
+    if status == "failed"
+      failed_action = row.payload.action_id
+      failed_run = if latest.status == "failed"
+                     latest
+                   else
+                     lineage.reverse.find { |item| item.status == "failed" }
+                   end
+      error = failed_run.try { |item| @store.task_result(item.id) }
+    end
+    emit_closure_report(workflow, latest.id, orig, status, failed_action, error)
+  rescue ex
+    Log.error(exception: ex) { "user recovery closure report failed: #{recovery_id} (#{to_state})" }
+  end
+
+  # 收口回执投递：报告装配复用 Engine 的同一 executor / ledger（与引擎终态
+  # 挂钩同通道解析、memo 与 hook 门面）；任何异常只记日志，不阻塞收口。
+  private def emit_closure_report(workflow : DSL::Workflow, basis_run_id : String,
+                                  orig : String, status : String,
+                                  failed_action : String? = nil,
+                                  error : String? = nil) : Nil
+    return unless workflow.report
+    reports = @reports
+    if reports.nil?
+      ledger = @ledger
+      return unless ledger
+      reports = ReportDelivery.new(@store, @engine.executor, ledger)
+      @reports = reports
+    end
+    reports.on_recovery_closed(
+      workflow, basis_run_id, original_session(basis_run_id), status, failed_action, error)
+  rescue ex
+    Log.error(exception: ex) { "recovery closure report failed: #{orig} (#{status})" }
+  end
+
   private def settle_watch(id : String, worker : String, now : ::Time,
                            orig : String, reason : String) : Bool
     ledger(orig, "recovery.watch", %({"reason": #{reason.to_json}}))
@@ -598,6 +663,6 @@ class Sebas::Orchestration::RecoveryDispatcher
   # （§5「恢复身份按原 Run 与失败 action 确定性派生」；trigger_scope_for 同款
   # 后缀剥离，保留 workflow 前缀）。
   def self.original_run_id(run_id : String) : String
-    run_id.sub(/:replay:\d+\z/, "")
+    RunId.original_for(run_id)
   end
 end

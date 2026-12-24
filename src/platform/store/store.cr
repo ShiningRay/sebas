@@ -920,6 +920,9 @@ module Sebas
         @db : ::DB::Database
         @closed = false
         getter? closed : Bool
+        # 用户处置收口回调（M11.4-WP3 #966）：skip / cancel 终态落库后由
+        # RecoveryDispatcher 接收并评估收口回执；nil = 未装配（既有行为不变）。
+        property on_run_recovery_terminated : Proc(String, String, Nil)? = nil
 
         def initialize(db_path : String | Path, sessions_dir : String | Path? = nil)
           @path = Path[db_path].expand

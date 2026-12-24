@@ -8,7 +8,8 @@ require "./run_id"
 
 # workflow 运行回执（M11.4-WP2 #965，workflow-report-channel.md §4.2/§4.4）。
 # 终态事实落定后，以合成 message.send 发出声明式回执；不回写 run 状态，
-# 投递失败只留账本，不重试。活动恢复记录的暂缓与收口由 M11.4-WP3 负责。
+# 投递失败只留账本，不重试。活动恢复记录存在时暂缓（M11.4-WP3 #966），
+# 恢复收口后经 `on_recovery_closed` 按原 Run 谱系补发一次。
 module Sebas
   module Orchestration
     module ReportRenderer
@@ -50,6 +51,26 @@ module Sebas
         policy = workflow.report
         return unless policy
         return unless policy.on.includes?(status)
+        # 有活动恢复记录（四持久态或 claimed）的谱系暂缓：终态暂不回执，
+        # 留待恢复收口（§4.3）。
+        return if recovery_deferred?(run_id)
+        deliver(workflow, policy, run_id, ctx_session, status, failed_action, error)
+      end
+
+      # 恢复收口回执入口（M11.4-WP3 #966）：收口时记录仍处于活动/claimed
+      # 状态，故绕过活动记录暂缓；仍受 `on` 过滤与幂等屏障约束。
+      def on_recovery_closed(workflow : DSL::Workflow, run_id : String, ctx_session : String,
+                             status : String, failed_action : String? = nil,
+                             error : String? = nil) : Nil
+        policy = workflow.report
+        return unless policy
+        return unless policy.on.includes?(status)
+        deliver(workflow, policy, run_id, ctx_session, status, failed_action, error)
+      end
+
+      private def deliver(workflow : DSL::Workflow, policy : DSL::ReportPolicy,
+                          run_id : String, ctx_session : String, status : String,
+                          failed_action : String?, error : String?) : Nil
         # 收口重扫/崩溃循环重扫的幂等屏障：已有任何 report.* 事件即已评估，
         # 包括只有 report.requested 的丢失窗口——不补发、不重试。
         return if report_evaluated?(run_id)
@@ -94,6 +115,15 @@ module Sebas
         else
           append_outcome(run_id, "report.failed", payload.merge({"error_code" => result.code || "send_failed"}))
         end
+      end
+
+      # 按原 Run 判定活动恢复记录（Attempt 的终态同样回挂原 Run 身份）。
+      # 查询失败 fail-closed 暂缓：宁可留给收口，不冒险双报。
+      private def recovery_deferred?(run_id : String) : Bool
+        @store.active_run_recovery_for?(RunId.original_for(run_id))
+      rescue ex
+        Log.warn(exception: ex) { "could not inspect active recovery for run #{run_id}; deferring report" }
+        true
       end
 
       # 投递结果已确定后的账本写入。写失败只能留 requested 证据，不能

@@ -244,4 +244,50 @@ describe "恢复记录仓储（M10-WP2）" do
       store.close
     end
   end
+
+  describe "active_run_recovery_for?（M11.4-WP3 #966 回执暂缓判定）" do
+    it "四个持久恢复态与 claimed 租约态均视为活动；按原 Run 跨 action 匹配" do
+      store = rec_store("active-deferral")
+      now = ::Time.utc(2026, 12, 24, 6, 0, 0)
+      wall = "2026-12-24T05:00:00Z"
+      due = (now + ::Time::Span.new(seconds: 30)).to_rfc3339
+
+      store.create_run_recovery(rec_payload("run:wf1:evt-rw", "a1"), due).should eq(:created)
+      store.active_run_recovery_for?("run:wf1:evt-rw").should be_true
+
+      store.create_run_recovery_stateful(rec_payload("run:wf1:evt-wu", "a1"), "waiting_user", nil, wall)
+        .should eq(:created)
+      store.active_run_recovery_for?("run:wf1:evt-wu").should be_true
+
+      store.create_run_recovery_stateful(rec_payload("run:wf1:evt-rc", "a1"), "reconciling", due, wall)
+        .should eq(:created)
+      store.active_run_recovery_for?("run:wf1:evt-rc").should be_true
+
+      store.create_run_recovery_stateful(rec_payload("run:wf1:evt-na", "a1"), "needs_attention", nil, wall)
+        .should eq(:created)
+      store.active_run_recovery_for?("run:wf1:evt-na").should be_true
+
+      store.create_run_recovery(rec_payload("run:wf1:evt-cl", "a1"), now.to_rfc3339).should eq(:created)
+      claimed_id, _ = store.run_recovery_identity("run:wf1:evt-cl", "a1")
+      store.claim_run_recovery(claimed_id, "w1", ::Time::Span.new(seconds: 60), now).should be_true
+      store.active_run_recovery_for?("run:wf1:evt-cl").should be_true
+
+      # 其他原 Run 不受影响；终态（skipped）不再暂缓
+      store.active_run_recovery_for?("run:wf1:evt-other").should be_false
+      id, _ = store.run_recovery_identity("run:wf1:evt-rw", "a1")
+      store.transition_run_recovery(id, "retry_wait", "skipped").should be_true
+      store.active_run_recovery_for?("run:wf1:evt-rw").should be_false
+      store.close
+    end
+
+    it "payload 损坏时 fail-closed 视作存在" do
+      store = rec_store("active-corrupt")
+      store.db.exec(
+        "INSERT INTO occurrences (id, schedule_id, slot, due_at, state, recovery_payload, created_at) " \
+        "VALUES ('rec-bad', 'run-recovery', 'slot-bad', '2026-12-24T06:00:00Z', 'retry_wait', '{not-json', '2026-12-24T05:00:00Z')"
+      )
+      store.active_run_recovery_for?("run:wf1:evt-any").should be_true
+      store.close
+    end
+  end
 end
