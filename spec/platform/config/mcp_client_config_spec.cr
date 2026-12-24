@@ -1,3 +1,4 @@
+# spec-external-ok: URL 主机为静态校验负例与不可解析域名样本，不建立任何网络连接
 require "spec"
 require "file_utils"
 require "../../../src/sebas"
