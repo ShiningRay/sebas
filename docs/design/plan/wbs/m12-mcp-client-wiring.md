@@ -5,7 +5,7 @@
 > 契约：[mcp-client-wiring.md](../../proposals/mcp-client-wiring.md)；
 > Proposal [#1000](https://github.com/ShiningRay/sebas/issues/1000) 已 accepted-design 并排入 M12。
 > 期子卡：[#1015](https://github.com/ShiningRay/sebas/issues/1015)；工作包 #1016–#1018。
-> 实现进度（2026-12-24）：WP1 #1016（本 PR）完成 `mcp.servers` 配置模型、双 transport 静态校验、
+> 实现进度（2026-12-24）：WP1 #1016（PR #1227）完成 `mcp.servers` 配置模型、双 transport 静态校验、
 > token_ref 稳定别名与失败原子性；WP2 #1017、WP3 #1018 待开工。
 
 ## 1. 范围与裁决
@@ -52,7 +52,7 @@ M12 成为 active 主线的前置是 M11 清零；这只是排期顺序，不为
 - 依赖：无本期前置。
 - 验收：契约 §11 的 E1、E2；E10 的静态 URL 负例；旧 `mcp.server` 与既有配置对照组不回归。
 - Automation scope：`src/platform/config/`、`src/mcp/auth/`、`spec/platform/`、`spec/mcp/`、`docs/`。
-- 实现记录（2026-12-24，#1016 / 本 PR）：`McpConfig#servers` 与 `McpClientServerConfig` /
+- 实现记录（2026-12-24，#1016 / PR #1227）：`McpConfig#servers` 与 `McpClientServerConfig` /
   `McpClientAuthConfig`；`Loader` 原始 YAML + typed 两层校验（未知键/类型/必填/预算正数/
   `tool_policy=default-deny`/stdio argv/cwd/env 白名单/HTTP 静态 URL 与 IP 保留范围/auth/token_ref）；
   `src/mcp/auth/client_token_ref.cr` 校验 `mcp/<server>/<alias>` 稳定别名（不调用 `TokenRef.parse`）；
