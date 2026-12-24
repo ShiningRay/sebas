@@ -101,6 +101,14 @@ run 中间态推送与前端横幅、恢复 `waiting_user` / `needs_attention` �
 - 交付物：暂缓判定、收口回执、与 #832 用户处置终态的接线、spec。
 - 依赖：M11.4-WP2；#832（M10-WP4）。
 - 验收：契约 §6 的 E3（有活动恢复记录）、E4、E5、E7；收口前后强杀的故障注入不双发、不阻塞收口。
+- 实现记录（2026-12-24，#966）：已落地 `Store#active_run_recovery_for?` 原 Run 活动记录判定
+  （四持久态 + `claimed`，坏 payload fail-closed）、`ReportDelivery#on_run_terminal` 暂缓与
+  `on_recovery_closed` 收口入口；`RecoveryDispatcher` 在谱系 `done` 收口时先回执后
+  `complete_run_recovery`，并经 Store 用户处置终态回调接入 #832 的 `skip` / `cancel`（按谱系
+  最近 Run 映射 `stopped` / `failed`，失败事实取 payload `action_id` 与失败 Run 的
+  `tasks.result`）；手工 `runs.replay` 沿同一恢复记录与 trigger 幂等键收口。spec 覆盖
+  E3（活动恢复记录）、E4、E5、E7 与收口强杀 / 投递失败 / requested-only 故障注入；
+  `needs_attention` / `waiting_user` 期间不出回执。
 
 ### M11.4-WP4 契约与文档回写：spec 07 字段表、示例与 CHANGELOG（0.5–1 pd，#967）
 

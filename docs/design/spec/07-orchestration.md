@@ -71,6 +71,7 @@ TriggerEvent ──→ [条件求值] ──→ [动作序列执行（持久 Tas
 | `agent` | 否 | 执行身份，缺省 `main`；见下方派生规则 |
 | `recovery` | 否 | 安全动作自动恢复（M10，[unattended-recovery.md](../proposals/unattended-recovery.md) §7）：`enabled`（缺省 `true`，`false` 显式禁用）/ `max_attempts`（缺省 3，含原 Run 的总 Attempt 预算）/ `deadline_seconds`（可选，跨层共享最终 deadline 秒数）。缺省口径 Q7=C——只有 `replay: safe` 动作的结构化 transient 错误自动恢复；未标注动作、未分类错误与未启用配置行为不变 |
 | `compaction` | 否 | 无人值守 run 终态封口开关（M11.7，[compaction-run-terminal-seal.md](../proposals/compaction-run-terminal-seal.md) §4.6）：键闭集 `{seal_on_run_end}`，布尔，缺省 `true`；`false` 时 run 起始不登记归属会话、终态不封口 |
+| `report` | 否 | 运行终态回执（M11.4，[workflow-report-channel.md](../proposals/workflow-report-channel.md) §4.1/§4.3）：`on` / `channel` / `account` / `peer` / `template`；缺省无 `report` 块行为不变 |
 
 **恢复预算 `recovery`（M10 契约，实现 #831）**：workflow 可选声明恢复预算与禁用开关。动作失败时
 Engine 在失败审计（memo / fail / ledger / task.end）落定后按 §8 顺序建恢复记录，到期扫描经原子
@@ -102,6 +103,18 @@ budget_exhausted / deadline_risk / verdict_fail / unreconciled_failure 等）、
 message，message=原因词本身）；手工派发 `recovery.user_dispatch`。记录完成后 payload 清空，单读
 `run_recovery` 不可见，终局以 `recovery.resolved` 账本锚定。日志与通知均不记录 secret 或完整敏感响应：
 通知只携带闭集原因词、投影走脱敏白名单（§9.2）、LLM 输入只含错误码与工具元数据（§12）。
+
+**运行回执 `report` 与恢复时序（M11.4，实现 #964–#966）**：workflow 可选声明 `report` 块
+（`on` 闭集 `done / failed / stopped`，缺省 `[failed, stopped]`；`channel` / `account` / `peer` /
+`template` 装载期 fail-closed 校验），run 终态落定后按 `${...}` 七变量模板渲染并经内部
+`message.send` 投递一封回执，幂等键 `report:${trigger.event_id}:${status}`，账本记
+`report.requested` / `report.sent` / `report.failed`；投递失败不重试、不改 run 终态。
+恢复谱系（按原 Run 判定）存在活动恢复记录（`retry_wait` / `waiting_user` / `reconciling` /
+`needs_attention` 或租约态 `claimed`）时终态一律暂缓回执：Attempt `done` 收口时先以 `done`
+回执再 `complete_run_recovery`（投递失败不阻塞收口）；用户 `skip` / `cancel` 收口按谱系最近 Run
+终态回执（`stopped` → `stopped`，其余 → `failed`，失败事实取恢复记录 payload 的 `action_id`
+与该失败 Run 的 `tasks.result`）；`needs_attention` / `waiting_user` 期间不出回执（通知归
+unattended-recovery）；手工 `runs.replay` 与自动恢复同谱系、同判定。
 
 **执行身份 `agent`（M9.6 契约，实现 #737–#740）**：workflow 可选声明 `agent`，run 的 `ctx_session`
 由 `Engine#ctx_session_for` 单点派生——`agent:<owner>:engine:orchestration`，未声明落

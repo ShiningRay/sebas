@@ -35,6 +35,9 @@ module Sebas
       property on_run_terminal : Proc(DSL::Workflow, String, String, String, String?, String?, Nil)? = nil
 
       getter store : ::Sebas::Platform::Store::Store
+      # 工具执行器暴露（M11.4-WP3 #966）：恢复派发器收口回执复用同一实例
+      # （与 Engine 终态挂钩同一通道解析 / memo / hook 门面）。
+      getter executor : Tools::Executor
 
       # 账本只读暴露（M10-WP3 #831）：恢复派发器与 Engine 共用同一实例（§13
       # 恢复审计与 run.start/action.* 同账本）；nil = 未装配账本的测试构造。

@@ -276,6 +276,24 @@ module Sebas
           rows
         end
 
+        # 原 Run 是否存在活动恢复记录（M11.4-WP3 #966 回执暂缓判定）：四个持久
+        # 恢复态或租约态 claimed 任一即存在；按 payload.original_run_id 跨 action
+        # 匹配。坏 payload fail-closed 视作存在（保守暂缓，不冒险双报）。
+        def active_run_recovery_for?(original_run_id : String) : Bool
+          active = [] of String
+          @db.query(
+            "SELECT recovery_payload FROM occurrences WHERE recovery_payload IS NOT NULL AND " \
+            "state IN ('#{ACTIVE_RECOVERY_STATES.join("','")}','claimed')"
+          ) do |result_set|
+            result_set.each { active << result_set.read(String) }
+          end
+          active.any? do |raw|
+            RunRecoveryPayload.from_json(raw).original_run_id == original_run_id
+          rescue
+            true
+          end
+        end
+
         # 到期可派发行（WP3 扫描入口；WP5 #833 扩 reconciling）：retry_wait 到
         # 期、reconciling 到期（对账流认领）或 claimed 租约过期（认领后崩溃即
         # 丢派发的恢复口径，与 claim_occurrence 同型）。
@@ -350,10 +368,20 @@ module Sebas
             raise ::Sebas::Platform::Store::StoreError.new(
               "恢复迁移目标态非法：#{to}")
           end
-          @db.exec(
+          changed = @db.exec(
             "UPDATE occurrences SET state = ? WHERE id = ? AND state = ? AND recovery_payload IS NOT NULL",
             to, id, from
           ).rows_affected > 0
+          # 用户处置终态（skipped / superseded）落库后通知回执收口（#966）。
+          # 回调异常只记日志，不改变迁移结果。
+          if changed && RECOVERY_TERMINAL_STATES.includes?(to)
+            begin
+              @on_run_recovery_terminated.try(&.call(id, to))
+            rescue ex
+              ::Sebas::Log.warn(exception: ex) { "run recovery terminated callback failed: #{id} (#{to})" }
+            end
+          end
+          changed
         end
 
         # 用户侧 resume（M10-WP4 #832，§9「凭据更新或信息补齐后……显式 resume」）：
