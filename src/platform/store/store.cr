@@ -1394,11 +1394,49 @@ module Sebas
           @db.exec("INSERT INTO search (kind, key, body) VALUES (?, ?, ?)", kind, key, body)
         end
 
-        def search_memory(query : String, limit : Int32 = 20) : Array(SearchRow)
+        # 按 key 删除索引（M11.3-WP3 #958）：kind 可选限定，供笔记删除/改名同步。
+        def delete_memory(key : String, kind : String? = nil) : Nil
+          if kind
+            @db.exec("DELETE FROM search WHERE key = ? AND kind = ?", key, kind)
+          else
+            @db.exec("DELETE FROM search WHERE key = ?", key)
+          end
+        end
+
+        # 某类记忆的现有 key（回填/目录 watch 清理陈旧笔记索引用；prefix 为内存过滤）。
+        def memory_keys(kind : String, prefix : String = "") : Array(String)
+          keys = [] of String
+          @db.query("SELECT key FROM search WHERE kind = ? ORDER BY key", kind) do |result_set|
+            result_set.each do
+              key = result_set.read(String)
+              keys << key if prefix.empty? || key.starts_with?(prefix)
+            end
+          end
+          keys
+        end
+
+        # 全文检索；可选 kind 过滤（M11.3-WP3 #958）。owner_agent 非空时，
+        # kind=note 的行只返回 key 以 "<owner_agent>:" 开头的条目（模型侧归属过滤）。
+        def search_memory(query : String, limit : Int32 = 20, kind : String? = nil,
+                          owner_agent : String? = nil) : Array(SearchRow)
           return [] of SearchRow if query.strip.empty?
+          sql = "SELECT kind, key, body FROM search WHERE search MATCH ?"
+          args = [] of ::DB::Any
+          args << query
+          if kind
+            sql += " AND kind = ?"
+            args << kind
+          end
+          if owner = owner_agent
+            prefix = "#{owner}:"
+            sql += " AND (kind != 'note' OR substr(key, 1, ?) = ?)"
+            args << prefix.size
+            args << prefix
+          end
+          sql += " ORDER BY rank LIMIT ?"
+          args << limit
           rows = [] of SearchRow
-          @db.query("SELECT kind, key, body FROM search WHERE search MATCH ? ORDER BY rank LIMIT ?",
-            query, limit) do |result_set|
+          @db.query(sql, args: args) do |result_set|
             result_set.each { rows << SearchRow.new(result_set.read(String), result_set.read(String), result_set.read(String)) }
           end
           rows

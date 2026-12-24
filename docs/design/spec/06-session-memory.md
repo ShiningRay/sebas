@@ -78,6 +78,14 @@
 - **fork 快照**（E7）：`SnapshotBuilder.build` 的 `system_prompt` 段改用同一组装函数的输出；父 agent 三层在
   首成员执行前读一次并冻结于快照，全部成员共用同一文本；`include` 不含 `system_prompt` 或注入关闭时该段为空。
   其余自组 system 消息的路径（如技能沉淀审查、压缩摘要）不在本期。
+- **HISTORY 追加与每日笔记索引**（M11.3-WP3 #958，契约 [agent-memory-layers.md](../proposals/agent-memory-layers.md)
+  §4.3/§4.4）：turn 收尾与技能沉淀同一收尾点异步追加 `HISTORY.md` 一行（RFC3339 时间、会话渠道与对话目标、
+  user / agent 文本各截前 `memory.history.entry_chars` 字符；tool / system 行不记，`fork_child` 跳过；
+  超过 `memory.history.max_lines` 丢最旧；失败只记日志、不改变本轮回复）。每日笔记
+  `memory/YYYY-MM-DD.md` 以 `kind=note`、`key=<agent_id>:<date>` 入 FTS5（正文为文件全文）；启动时对已注册
+  agent 做存量回填（memo 标记可重入，失败只告警不阻断），运行期非递归目录 watch 同步增、改、删。
+  `memory.search` 增可选 `kind` 过滤；模型侧 `kind=note` 条目按调用方 agent 归属过滤（key 前缀即 agent_id），
+  reception 默认档仍不含 `memory.search`。
 - **巩固流程**：会话消息数超 `memory_window` 时后台 fiber 用 LLM 产出更新（autobot A5：`memory_manager.cr` 机制；注意其教训——巩固不得与用户 turn 共用全局单 provider，须用该 agent 绑定的 provider 实例）。
 - **FTS5 检索**：会话与记忆全文索引建在主 SQLite（Hermes FTS5 session search 同路线；旁证建议 4：多账号会话量下 grep 两层不可持续，直接上 FTS5）。
 

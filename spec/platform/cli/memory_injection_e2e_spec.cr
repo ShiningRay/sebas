@@ -290,5 +290,55 @@ module Sebas
       FileUtils.rm_rf(home)
       FileUtils.rm_rf(dir)
     end
+
+    it "E8 gateway turn 收尾追加 HISTORY：渠道/目标/user/agent，工具行不记" do
+      home = mi_home("e8")
+      dir = gateway_tmp_dir("memory-history-e8")
+      provider = MemoryInjectionProvider.new(["agent history reply"])
+      gateway, smtp = mi_gateway(mi_config, dir, provider, home)
+      begin
+        mi_turn(gateway, "evt-mi-e8", "user history input")
+        history = dir / "agents" / "main" / "HISTORY.md"
+        wait_for(5.seconds) { File.exists?(history) && File.read(history).includes?("user history input") }.should be_true
+        lines = File.read(history).lines
+        lines.size.should eq(1)
+        lines[0].should contain("channel=email")
+        lines[0].should contain("peer=alice@example.com")
+        lines[0].should contain("user history input")
+        lines[0].should contain("agent history reply")
+        lines[0].should_not contain("tool")
+      ensure
+        gateway.shutdown
+        smtp.close
+        FileUtils.rm_rf(home)
+        FileUtils.rm_rf(dir)
+      end
+    end
+
+    it "E9 gateway 启动回填与运行期笔记目录 watch 增改删同步索引" do
+      home = mi_home("e9")
+      dir = gateway_tmp_dir("memory-notes-e9")
+      memory_dir = dir / "agents" / "main" / "memory"
+      Dir.mkdir_p(memory_dir)
+      File.write(memory_dir / "2026-12-24.md", "startup alpha note")
+      provider = MemoryInjectionProvider.new(["ok"])
+      gateway, smtp = mi_gateway(mi_config, dir, provider, home)
+      begin
+        gateway.store.search_memory("startup", kind: "note").size.should eq(1)
+        File.write(memory_dir / "2026-12-23.md", "runtime beta note")
+        wait_for(8.seconds) { gateway.store.search_memory("runtime", kind: "note").size == 1 }.should be_true
+        File.write(memory_dir / "2026-12-23.md", "runtime gamma note")
+        wait_for(8.seconds) { gateway.store.search_memory("gamma", kind: "note").size == 1 }.should be_true
+        gateway.store.search_memory("beta", kind: "note").should be_empty
+        File.delete(memory_dir / "2026-12-23.md")
+        wait_for(8.seconds) { gateway.store.search_memory("gamma", kind: "note").empty? }.should be_true
+        gateway.store.search_memory("startup", kind: "note").size.should eq(1)
+      ensure
+        gateway.shutdown
+        smtp.close
+        FileUtils.rm_rf(home)
+        FileUtils.rm_rf(dir)
+      end
+    end
   end
 end

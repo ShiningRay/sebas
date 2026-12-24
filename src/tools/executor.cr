@@ -315,7 +315,13 @@ module Sebas
       def run(args : JSON::Any, ctx : ToolContext) : ToolResult
         query = args["query"]?.try(&.as_s?)
         return ToolResult.fail("query is required", "invalid_args", ErrorCategory::Permanent) unless query
-        rows = ctx.store.search_memory(query)
+        kind = args["kind"]?.try(&.as_s?)
+        kind = nil if kind && kind.strip.empty?
+        # 模型侧归属过滤（M11.3-WP3 #958，E10）：note 行只能命中调用方 Agent；
+        # 非 note 行不受影响。session_key 第二段即 agent_id；缺失时 fail-closed。
+        agent_id = ctx.session_key.split(':')[1]? || ""
+        owner = agent_id.empty? ? "__invalid_agent__" : agent_id
+        rows = ctx.store.search_memory(query, kind: kind, owner_agent: owner)
         output = rows.map { |row| "[#{row.kind}] #{row.key}: #{row.body[0, 120]}" }.join("\n")
         ToolResult.success(output.empty? ? "(no results)" : output)
       end
