@@ -4,6 +4,7 @@ require "../../agents/memory/history"
 require "../../agents/memory/notes"
 require "../../agents/memory/notes_watcher"
 require "../../agents/memory/consolidator"
+require "../../sessions/search/transcript_indexer"
 
 module Sebas
   module Platform
@@ -16,7 +17,9 @@ module Sebas
 
         @memory_notes_watcher : ::Sebas::Agents::Memory::NotesWatcher? = nil
         @memory_consolidator : ::Sebas::Agents::Memory::MemoryConsolidator? = nil
+        @transcript_indexer : ::Sebas::Sessions::Search::TranscriptIndexer? = nil
         getter memory_consolidator : ::Sebas::Agents::Memory::MemoryConsolidator?
+        getter transcript_indexer : ::Sebas::Sessions::Search::TranscriptIndexer?
 
         # reload 再装配复用同一实例（同 IdleSealer）；只更新 provider 解析闭包。
         def wire_memory_consolidator : Nil
@@ -48,6 +51,21 @@ module Sebas
             Log.warn(exception: ex) { "memory notes watcher failed to start" }
           end
           @memory_notes_watcher = watcher
+        end
+
+        # 会话全文检索后台索引器（M11.5-WP2 #972）：run 启动、shutdown 与
+        # IdleSealer 一同停止；reload 再装配复用运行中的实例（不重建、不漏 stop）。
+        # 索引器只依赖固定 @store，没有随配置热换的构造参数。
+        def wire_transcript_indexer : Nil
+          @transcript_indexer ||= ::Sebas::Sessions::Search::TranscriptIndexer.new(@store)
+        end
+
+        def start_transcript_indexer : Nil
+          @transcript_indexer.try(&.start)
+        end
+
+        def stop_transcript_indexer : Nil
+          @transcript_indexer.try(&.stop)
         end
 
         def stop_memory_notes : Nil

@@ -418,6 +418,9 @@ module Sebas
                 next if status != "archived"
                 File.rename(tmp_path, export_path) # 发布（同目录 rename 原子）
                 tx.connection.exec("DELETE FROM transcripts WHERE session_key = ?", row.session_key)
+                # M11.5-WP2 #972（契约 §4.5）：同一事务内清该会话的会话检索索引行；
+                # 事务回滚时索引行随 transcripts 一并保留。
+                @store.delete_transcript_search_for_session(tx.connection, row.session_key)
                 tx.connection.exec(
                   "UPDATE sessions SET archived_path = ? WHERE session_key = ?",
                   export_path.to_s, row.session_key
