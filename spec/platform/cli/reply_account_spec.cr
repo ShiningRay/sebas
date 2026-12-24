@@ -73,7 +73,9 @@ module Sebas
         YAML
       )
       gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) do |agent, _key|
-        ::Sebas::Providers::FakeProvider.new(agent.model, ["ok"])
+        provider = ::Sebas::Providers::FakeProvider.new(agent.model, ["ok"])
+        provider.stream_script = [["ok"], ["hi b"]]
+        provider
       end
       adapter_a = RecordingReplyAdapter.new("acc-a")
       adapter_b = RecordingReplyAdapter.new("acc-b")

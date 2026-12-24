@@ -369,6 +369,7 @@ module Sebas
             @steer_registry.stop_requested?(session, turn_id)
           end
           runtime = Agents::AgentRuntime.new(@store, @approvals, drain, stop_check)
+          attach_usage_calibration(runtime, messages, agent.model)
           inject_runtime_hooks(runtime, hook_bus) # agent/llm 域 hook（M3-WP5 #17，turn 级 Budget）
           turn_id = "turn:#{event_id}"
           lease = @steer_registry.register(session_key, turn_id)

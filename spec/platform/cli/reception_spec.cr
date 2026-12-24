@@ -30,8 +30,10 @@ module Sebas
         YAML
       )
       gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) do |agent, _key|
-        ::Sebas::Providers::FakeProvider.new(agent.model,
-          agent.model == "fake/reception" ? ["front desk: I can only look things up; ask the operator to route you"] : ["main answer"])
+        text = agent.model == "fake/reception" ? "front desk: I can only look things up; ask the operator to route you" : "main answer"
+        provider = ::Sebas::Providers::FakeProvider.new(agent.model, [text])
+        provider.stream_script = [[text]]
+        provider
       end
       smtp = FakeSmtpServer.new
       smtp.serve
@@ -77,7 +79,9 @@ module Sebas
         YAML
       )
       gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) do |agent, _key|
-        ::Sebas::Providers::FakeProvider.new(agent.model, ["main answer"])
+        provider = ::Sebas::Providers::FakeProvider.new(agent.model, ["main answer"])
+        provider.stream_script = [["main answer"]]
+        provider
       end
       smtp = FakeSmtpServer.new
       smtp.serve

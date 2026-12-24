@@ -28,6 +28,8 @@ module Sebas
         getter request_id : String
         getter text : String = ""
         getter usage : ::Sebas::Providers::Usage?
+        # 成功 attempt 的模型名（#982 usage 校准出口用；attach_report 后归成功候选）。
+        getter model : String
         getter error_code : String?
         getter error_message : String?
         getter finished_at : Time::Instant?

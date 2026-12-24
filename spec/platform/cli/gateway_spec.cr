@@ -24,6 +24,12 @@ require "../../support/fake_smtp_server"
   {% raise "gateway drill compile unit is missing plugins/hook_bus (#308)" %}
 {% end %}
 
+private def gw_cli_fake_provider(model : String, scripts : Array(String)) : ::Sebas::Providers::FakeProvider
+  provider = ::Sebas::Providers::FakeProvider.new(model, scripts)
+  provider.stream_script = scripts.map { |text| [text] }
+  provider
+end
+
 module Sebas
   describe "gateway M0 gate drill (M0-WP8)" do
     it "runs the full loop: mail in → agent turn → reply out (§14 M0 收发全链路)" do
@@ -36,7 +42,7 @@ module Sebas
       dir = gateway_tmp_dir("e2e")
       config = gw_test_config
       gateway = Platform::CLI::Gateway.new(config, dir) do |agent, _key|
-        Providers::FakeProvider.new(agent.model, ["status: all green"])
+        gw_cli_fake_provider(agent.model, ["status: all green"])
       end
       # 测试注入：出站适配器指向假 SMTP 端口
       gateway.channels.register(Channels::Email::EmailChannelAdapter.new(
@@ -71,7 +77,7 @@ module Sebas
       dir = gateway_tmp_dir("idem")
       config = gw_test_config
       gateway = Platform::CLI::Gateway.new(config, dir) do |agent, _key|
-        Providers::FakeProvider.new(agent.model, ["reply A", "reply B"])
+        gw_cli_fake_provider(agent.model, ["reply A", "reply B"])
       end
       gateway.channels.register(Channels::Email::EmailChannelAdapter.new(
         gw_smtp_account, gateway.bus, smtp_host: "127.0.0.1", smtp_port: smtp.port, smtp_tls: "none"
@@ -106,7 +112,7 @@ module Sebas
       # 第二进程：重启恢复 → 重放 → 发信
       config = gw_test_config
       gateway = Platform::CLI::Gateway.new(config, dir) do |agent, _key|
-        Providers::FakeProvider.new(agent.model, ["recovered reply"])
+        gw_cli_fake_provider(agent.model, ["recovered reply"])
       end
       gateway.channels.register(Channels::Email::EmailChannelAdapter.new(
         gw_smtp_account, gateway.bus, smtp_host: "127.0.0.1", smtp_port: smtp.port, smtp_tls: "none"
@@ -127,7 +133,7 @@ module Sebas
       dir = gateway_tmp_dir("failclosed")
       config = gw_test_config
       gateway = Platform::CLI::Gateway.new(config, dir) do |agent, _key|
-        Providers::FakeProvider.new(agent.model, ["never"])
+        gw_cli_fake_provider(agent.model, ["never"])
       end
       gateway.process_message(Platform::Bus::InboundMessage.new(
         "evt-nobind-1", "email", "unknown-acc", "x@y.z", "hi"
@@ -148,7 +154,7 @@ module Sebas
       # 第一进程：SMTP 端口不通 → send 失败 → task failed＋intent 保持 dispatched
       # （重试设计：重启重放时 send 幂等键防重复投递）
       gateway = Platform::CLI::Gateway.new(config, dir) do |agent, _key|
-        Providers::FakeProvider.new(agent.model, ["reply once"])
+        gw_cli_fake_provider(agent.model, ["reply once"])
       end
       gateway.channels.register(Channels::Email::EmailChannelAdapter.new(
         gw_smtp_account, gateway.bus, smtp_host: "127.0.0.1", smtp_port: 1, smtp_tls: "none"
@@ -165,7 +171,7 @@ module Sebas
 
       # 第二进程：可用 SMTP → 重放必须复用 turn 行（再 INSERT 撞 UNIQUE 崩重放）
       gateway2 = Platform::CLI::Gateway.new(config, dir) do |agent, _key|
-        Providers::FakeProvider.new(agent.model, ["recovered reply"])
+        gw_cli_fake_provider(agent.model, ["recovered reply"])
       end
       gateway2.channels.register(Channels::Email::EmailChannelAdapter.new(
         gw_smtp_account, gateway2.bus, smtp_host: "127.0.0.1", smtp_port: smtp.port, smtp_tls: "none"
@@ -187,7 +193,7 @@ module Sebas
       dir = gateway_tmp_dir("scheduling")
       config = gw_test_config
       gateway = Platform::CLI::Gateway.new(config, dir) do |agent, _key|
-        Providers::FakeProvider.new(agent.model, ["reply A", "reply B"])
+        gw_cli_fake_provider(agent.model, ["reply A", "reply B"])
       end
       gateway.channels.register(Channels::Email::EmailChannelAdapter.new(
         gw_smtp_account, gateway.bus, smtp_host: "127.0.0.1", smtp_port: smtp.port, smtp_tls: "none"
@@ -227,7 +233,7 @@ module Sebas
       dir = gateway_tmp_dir("noadmit")
       config = gw_test_config
       gateway = Platform::CLI::Gateway.new(config, dir) do |agent, _key|
-        Providers::FakeProvider.new(agent.model, ["routed reply"])
+        gw_cli_fake_provider(agent.model, ["routed reply"])
       end
       gateway.channels.register(Channels::Email::EmailChannelAdapter.new(
         gw_smtp_account, gateway.bus, smtp_host: "127.0.0.1", smtp_port: smtp.port, smtp_tls: "none"

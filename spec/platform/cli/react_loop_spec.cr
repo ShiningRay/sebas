@@ -88,7 +88,9 @@ module Sebas
       smtp = FakeSmtpServer.new
       smtp.serve
       gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) do |agent, _|
-        ::Sebas::Providers::FakeProvider.new(agent.model, ["plain final answer"])
+        provider = ::Sebas::Providers::FakeProvider.new(agent.model, ["plain final answer"])
+        provider.stream_script = [["plain final answer"]]
+        provider
       end
       gateway.channels.register(::Sebas::Channels::Email::EmailChannelAdapter.new(
         gw_smtp_account, gateway.bus, smtp_host: "127.0.0.1", smtp_port: smtp.port, smtp_tls: "none"

@@ -57,7 +57,9 @@ module Sebas
       dir = gateway_tmp_dir("new-seal")
       smtp = FakeSmtpServer.new
       smtp.serve
-      provider = ::Sebas::Providers::FakeProvider.new("fake/chat", ["hello reply", "topic summary", "next reply"])
+      # turn 请求走流式（usage 校准出口装配）；压缩请求仍走 complete
+      provider = ::Sebas::Providers::FakeProvider.new("fake/chat", ["topic summary"])
+      provider.stream_script = [["hello reply"], ["next reply"]]
       gateway = ::Sebas::Platform::CLI::Gateway.new(new_cmd_email_config("queue"), dir) { |_agent, _key| provider }
       gateway.channels.register(::Sebas::Channels::Email::EmailChannelAdapter.new(
         gw_smtp_account, gateway.bus, smtp_host: "127.0.0.1", smtp_port: smtp.port, smtp_tls: "none"))

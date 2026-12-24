@@ -34,16 +34,27 @@ module Sebas
       # nil = 未装配（不检查，行为与 WP3 之前一致）。
       alias StopCheck = Proc(String, String, Bool)
 
+      # usage 校准出口（M11.6-WP3 #982，契约 compaction-token-trigger.md §4.4）：
+      # (session_key, round, model, usage)。只读指标；回调异常只 warn，不影响 turn。
+      alias UsageCallback = Proc(String, Int32, String, ::Sebas::Providers::Usage, Nil)
+
       # hook 门面（M3-WP5，#17）：agent×2 + llm×4 注入；缺省 disabled 零开销
       property hook_bus : ::Sebas::Plugins::HookBus = ::Sebas::Plugins::HookBus.disabled
 
       # LLM 请求指标发射器（M7.5-WP2 #452，契约 §7）：nil = 未装配。
-      # 装配后每次 provider 调用走流式事件（拿得到 TTFT 与 usage），未装配时
-      # 退回原来的非流式 complete——行为与 #452 之前完全一致。
+      # 装配后每次 provider 调用走流式事件（拿得到 TTFT 与 usage）。
       property metrics_sink : RequestMetrics::Sink? = nil
+
+      # usage 校准出口（#982）：装配 on_usage 或 metrics_sink 任一时请求走流式路径
+      # （拿得到 usage）；两者都未装配时保持非流式 complete（行为与 #452 之前一致）。
+      property on_usage : UsageCallback? = nil
 
       # request_id 的序号：同一 turn 内多次调用（含工具轮与上限轮）必须互不相同。
       @request_seq : Int64 = 0_i64
+
+      # 最近一次 on_usage 回调对应的请求是否经备用模型接棒（0 = 主模型/未切换）。
+      # 网关据此与成功模型名一并过滤校准样本（M11.6-WP3 #982，契约 §4.4）。
+      getter last_usage_fallback_count : Int32 = 0
 
       # /stop 标记读取（M6.5-WP3 #266）：协作式中断——只在轮边界生效，
       # 不取消运行中的工具、不篡改参数（与 steer 同一边界纪律）
@@ -166,10 +177,8 @@ module Sebas
         end
         Log.debug { "llm request (session=#{session_key} round=#{attempt} provider=#{provider.class.name.split("::").last} model=#{provider.model} messages=#{effective.size})" }
         Log.debug { "llm messages (session=#{session_key} round=#{attempt}): #{::Sebas.debug_messages(effective.map { |message| {message.role, message.content} })}" }
-        started = Time.instant
-        metrics = build_metrics_tracker(session_key, turn, provider, effective, attempt)
-        completion = metrics ? consume_stream(provider, effective, metrics) : provider.complete(effective)
-        elapsed_ms = (Time.instant - started).total_milliseconds.to_i64
+        completion, elapsed_ms, metrics = complete_provider(
+          session_key, turn, provider, effective, attempt)
         if completion.ok?
           Log.debug { "llm response (session=#{session_key} round=#{attempt} provider=#{provider.class.name.split("::").last} model=#{provider.model} duration_ms=#{elapsed_ms}): #{::Sebas.debug_text(completion.text)}" }
         else
@@ -209,8 +218,8 @@ module Sebas
       private def build_metrics_tracker(session_key : String, turn : TurnContext,
                                         provider : Providers::Provider,
                                         messages : Array(Providers::Message),
-                                        round : Int32) : RequestMetrics::Tracker?
-        sink = @metrics_sink || return
+                                        round : Int32, sink : RequestMetrics::Sink?) : RequestMetrics::Tracker?
+        return unless sink
         @request_seq += 1
         RequestMetrics::Tracker.new(
           request_id: "#{turn.turn_id}:r#{round}:#{@request_seq}",
@@ -221,6 +230,35 @@ module Sebas
           model: provider.model,
           sink: sink,
         ).tap(&.start(messages.size))
+      end
+
+      # provider 调用分流（#982）：装配 on_usage 或 metrics_sink 任一时走流式 consume_stream，
+      # 两者都未装配时保持非流式 complete；成功且 usage 到达时通知 on_usage。
+      private def complete_provider(session_key : String, turn : TurnContext,
+                                    provider : Providers::Provider,
+                                    effective : Array(Providers::Message),
+                                    attempt : Int32) : Tuple(Providers::Completion, Int64, RequestMetrics::Tracker?)
+        started = Time.instant
+        metrics = build_metrics_tracker(session_key, turn, provider, effective, attempt, @metrics_sink)
+        # 仅装配 on_usage 时 tracker 用空 sink：只为拿 usage，不产生 TUI 指标事件。
+        usage_sink = @on_usage ? ->(_name : String, _payload : ::JSON::Any) { nil } : nil
+        tracker = metrics || build_metrics_tracker(session_key, turn, provider, effective, attempt, usage_sink)
+        completion = tracker ? consume_stream(provider, effective, tracker) : provider.complete(effective)
+        notify_usage(session_key, attempt, tracker) if completion.ok?
+        elapsed_ms = (Time.instant - started).total_milliseconds.to_i64
+        {completion, elapsed_ms, metrics}
+      end
+
+      # usage 出口（#982）：只读、异常只 warn 不影响 turn；usage 缺失/请求失败不回调。
+      private def notify_usage(session_key : String, round : Int32,
+                               tracker : RequestMetrics::Tracker?) : Nil
+        active = tracker || return
+        callback = @on_usage || return
+        usage = active.usage || return
+        @last_usage_fallback_count = active.fallback_count
+        callback.call(session_key, round, active.model, usage)
+      rescue ex : ::Exception
+        Log.warn(exception: ex) { "usage callback failed (session=#{session_key} round=#{round})" }
       end
 
       # 流式消费：事件只喂给跟踪器（进度节流与 TTFT 都在那里），文本仍由跟踪器
