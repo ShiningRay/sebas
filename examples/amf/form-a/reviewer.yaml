@@ -1,0 +1,8 @@
+# 形态 A：id 省略时取文件名 reviewer；persona_file 相对输入目录（本例为 examples/amf/form-a）。
+amf: v1
+display_name: 审查员
+provider: deepseek
+model: deepseek-chat
+category: review
+tags: [review]
+persona_file: reviewer.md

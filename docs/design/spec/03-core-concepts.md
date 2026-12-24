@@ -138,9 +138,28 @@ gateway:
   collaboration: { max_hops: 4 }     # agent 间传递上限（防环），见 §8.1
 ```
 
-**`agents.d/`（M11.2-WP2 #937）**：与 `config.yaml` 同目录的 `agents.d/` 可放 `*.yml` / `*.yaml` AMF v1（一文件一 Agent，文件名即 id，`id` 出现须等于文件名）；按文件名排序合并，子目录与非 YAML 忽略。目录不存在视为空。
+**`agents.d/`（M11.2-WP2 #937）**：与 `config.yaml` 同目录的 `agents.d/` 是 Agent 配置的第二个落点
+（契约 [agent-manifest-format.md](../proposals/agent-manifest-format.md) §4.3）：
 
-主配置 `agents.<id>` **整节点覆盖**同名条目（不做字段合并）并记 info 日志；同 id 重复或内容非法在装载期拒绝。契约见 [agent-manifest-format.md](../proposals/agent-manifest-format.md) §4.3。
+```text
+<config_dir>/
+  config.yaml            # agents.<id> 可整节点覆盖 agents.d 同名条目
+  agents.d/
+    writer.yml           # AMF v1；文件名（去扩展名）即 id
+    reviewer.yaml
+```
+
+- **文件与合并**：直接子文件 `*.yml` / `*.yaml` 各放一份 AMF v1（一文件一 Agent，文件名即 id；
+  `id` 可省，出现须等于文件名）；按文件名排序并入 `agents`。子目录与非 YAML 文件忽略；目录不存在
+  视为空；同 id 重复或内容非法在装载期拒绝。
+- **覆盖优先级（ii）**：主配置 `agents.<id>` **整节点覆盖**同名 `agents.d` 条目——整个节点以主配置
+  为准，不做字段合并——并记 info 日志；被覆盖条目的 `origin` 为 `config`。
+- **校验**：合并后的 `agents` 走既有 `Loader.validate` 同一判据；来自 `agents.d` 的错误路径带来源
+  `agents.d/<file>#<id>.<field>`。
+- **真相分工**：`agents.d/<id>.yml` 是配置字段的真相；`agents_root/<id>/SOUL.md` 是人格的真相。
+  `agents.list` 以 `origin`（`config` / `agents.d`）标出条目来源，见 [§9.2](09-admin-protocol.md)。
+- **热更新**：目录增/改/删文件走先验后换，删除条目与主配置删除同语义，详见
+  [§11.3](11-hot-reload.md)。
 
 要点：
 

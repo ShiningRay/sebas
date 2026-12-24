@@ -118,9 +118,9 @@ module Sebas
         store.read(::Sebas::Agents::Memory::Layer::Note, "2026-12-24").should eq("note body")
         File.read(dir / "memory" / "2026-12-24.md").should eq("note body")
         {% unless flag?(:windows) %}
-          File.info(dir / "MEMORY.md").permissions.should eq(0o600)
-          File.info(dir / "SOUL.md").permissions.should eq(0o600)
-          File.info(dir / "memory" / "2026-12-24.md").permissions.should eq(0o600)
+          File.info(dir / "MEMORY.md").permissions.value.should eq(0o600)
+          File.info(dir / "SOUL.md").permissions.value.should eq(0o600)
+          File.info(dir / "memory" / "2026-12-24.md").permissions.value.should eq(0o600)
         {% end %}
 
         store.write(::Sebas::Agents::Memory::Layer::History, "history line")
@@ -158,7 +158,7 @@ module Sebas
         store.read(::Sebas::Agents::Memory::Layer::History).should eq("b continued\nc\nd\n")
         File.read(dir / "HISTORY.md").lines.should eq(["b continued", "c", "d"])
         {% unless flag?(:windows) %}
-          File.info(dir / "HISTORY.md").permissions.should eq(0o600)
+          File.info(dir / "HISTORY.md").permissions.value.should eq(0o600)
         {% end %}
         expect_raises(::Sebas::Agents::Memory::MemoryError) { store.append_history("x", max_lines: 0) }
         expect_raises(::Sebas::Agents::Memory::MemoryError) { store.append_history("x", max_lines: -1) }

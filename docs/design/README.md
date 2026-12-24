@@ -60,7 +60,7 @@
 | [workflow-write-consistency.md](proposals/workflow-write-consistency.md) | — | workflow 写命令闭环：单文件判定单一真源、写前查重与写后对账、禁用态与异名手写文件可管理、`workflows.list` 四段语义（#899 accepted，M10.4） |
 | [agent-template-semantics.md](proposals/agent-template-semantics.md) | — | Agent 模板与角色卡同层语义：模板 = 角色卡（模型 B）、模板库独立根与治理字段、实例化统一 `agents.create`、快照与同名拒绝、账本审计（#162 accepted，M10.5） |
 | [external-conversation-session-model.md](proposals/external-conversation-session-model.md) | — | 全渠道外部对话会话模型与 Agent 会话视图：统一 ConversationTarget、Lark 群聊按 `chat_id` 隔离、群绑定独占、`sessions.list` 结构化来源、面板分组只读视图（#923 accepted，M11；WP1–WP5 已合入，WP6 规格文档回写、提案由 Maintainer/Scribe 跟进，WP7 待验收） |
-| [agent-manifest-format.md](proposals/agent-manifest-format.md) | — | AMF 与批量导入通路：AMF v1 字段闭集与人格来源四选一、`agents.d/<id>.yml` 装载与主配置节点级覆盖、原子导入与 `agents.create` 共用发布原语、模板格式折回 AMF（#161 accepted，M11.2） |
+| [agent-manifest-format.md](proposals/agent-manifest-format.md) | — | AMF 与批量导入通路：AMF v1 字段闭集与人格来源四选一、`agents.d/<id>.yml` 装载与主配置节点级覆盖、原子导入与 `agents.create` 共用发布原语、模板格式折回 AMF（#161 accepted，M11.2；WP1–WP4 已合入，契约回写与 `examples/amf/` 示例/迁移指引见 #940） |
 | [agent-memory-layers.md](proposals/agent-memory-layers.md) | — | Agent 记忆分层落地：五层 Markdown 读写单点、turn 启动注入与独立预算、HISTORY 追加与每日笔记索引、巩固 fiber 的双触发与失败语义、管理面 `memory.*` 命令闭集（#949 accepted，M11.3） |
 | [accounts-admin-write.md](proposals/accounts-admin-write.md) | — | 账号写命令族：accounts.* 七命令、服务层共享、enabled/待补凭据状态、`credential_refs` vault 与 source-only 轮换（#692 accepted，M8.8） |
 | [unattended-recovery.md](proposals/unattended-recovery.md) | — | 无人值守任务自动恢复：结构化错误、持久恢复、Attempt 谱系、结果对账与受控重计划（#827 accepted，M10） |

@@ -14,7 +14,8 @@
 > 本文职责：定义 AMF 的字段闭集与版本键、`agents.d/` 的装载与覆盖优先级、批量导入的原子批次语义，
 > 以及模板格式折回 AMF 的口径。实例化语义（快照、同名拒绝、账本）归 agent-template-semantics.md。
 > 目录包 / front-matter 形态、自动导入（丢文件即建档）、AMF 继承、插件自定义解析器、远程模板库不在本文。
-> 修订记录：2026-12-19 定稿并排入 M11 子期 M11.2（第 2 项为 Maintainer 指定裁决；§7 落卡号，§8 转裁决记录）。
+> 修订记录：2026-12-19 定稿并排入 M11 子期 M11.2（第 2 项为 Maintainer 指定裁决；§7 落卡号，§8 转裁决记录）；
+> 2026-12-24 实现偏差与示例回写（M11.2-WP5 #940，见 §11）。
 
 ## 1. 背景
 
@@ -247,3 +248,32 @@ WP3 另以 M10.5 的 #916、#918 为前置，WP4 以 #917、#919 为前置（跨
   `src/agents/agents.cr`、`src/agents/agent_admin.cr`、`src/agents/agent_config_document.cr`、
   `src/agents/subagent.cr`、`src/admin/service/commands.cr`、`src/platform/cli/cli.cr`、
   `src/platform/cli/gateway_secrets.cr`、`src/platform/cli/gateway.cr`。
+
+## 11. 实现偏差与口径回写（M11.2-WP5 #940）
+
+按 [proposal-lifecycle.md](../process/proposal-lifecycle.md) §3.3 记录实现相对契约的偏差与细化，
+供后续实现与 M11.2-WP6 验收对账：
+
+- **`agents.d/` 监听细节**：`ReloadManager#start_watching` 仅在启动时目录已存在才把 `agents.d/`
+  加入 watch 目标；目录创建/删除以及文件增删改由目录指纹（文件名 + size + mtime）轮询兜底覆盖。
+  watch 事件只匹配直接子文件 `.yml` / `.yaml` 与目录自身，扩展名大小写不敏感；目录不存在视为空。
+- **`agents.d/` 严格解析与 `model` 回退**：装载层用 AMF 导入严格档解析每个文件，因此 `amf: v1` 必填、
+  治理字段视为未知键；AMF 省略 `model` 时按 `main` 的模型（无 `main` 时取默认 `main` 目标）补全，
+  不解析 `template` 的模型（手工迁移建议显式写 `model`；导入路径会按 `template` → `main` 解析并写回）。
+  主配置覆盖 `agents.d` 条目时记 info 日志且 `agents.list.origin` 报 `config`。
+- **`agents.import` 参数与回执**：服务层参数闭集为 `manifest` / `path` / `dry_run`，`manifest` 与 `path`
+  恰给其一（HTTP 传 `path` 在传输层 400）。回执为 `{batch_id, dry_run, imported, agents, count, notice}`，
+  `imported` 与 `agents` 同内容；每项 `{agent_id, id, origin: "agents.d", config_path, source, amf,
+  sha256, model}`。非 dry-run 除 `agent.imported` 账本（`agent_id` / `source` / `origin` / `batch_id` /
+  `amf` / `sha256`）外，还按每个导入 Agent 发 `agent.created` 事件（`template` 空串）。
+- **`dry_run` 校验边界**：dry-run 只做解析/映射/撞名/template 与 model 继承/`persona_file` 可读性校验，
+  不执行 reload；`provider` 引用存在性等装载级校验只在真实导入的 reload 阶段触发并整批回滚。
+  这是验收口径需显式核对的边界（契约 §4.4 原列校验项均在 dry-run 覆盖范围内）。
+- **`persona_file` 相对路径基准**：形态 A 为输入目录，形态 B 为 manifest 所在目录，HTTP/内联
+  `manifest` 为 `config.yaml` 所在目录；`persona_patch` 单独出现（无 `template`）按冲突拒绝。
+- **`agents.update` 写回真相文件**：写回实际装载的 `agents.d/<id>.yml` 或 `.yaml`（不强制改成 `.yml`），
+  只改根映射字段、不重写为规范化 AMF，主配置不新增节点；`agents.list.origin` 对合成默认 `main`
+  与主配置覆盖条目均报 `config`。
+- **模板容错档（§4.5）**：`template.yml` 缺 `amf` 按 v1、缺治理字段按 `v0` / 空串 / `false`；
+  条目内联人格（`persona` / `persona_file` / `template` / `persona_patch`）不合法，解析失败或含人格字段的
+  条目从 `templates.list` 剔除并记 warn，不阻塞启动。示例与迁移指引落在 `examples/amf/`。
