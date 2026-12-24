@@ -34,7 +34,9 @@ module Sebas
         # 测试里跑，生产装载从不校验——非法工作流会注册成功、run 中途才失败
         # （前序动作副作用已发生）。校验不过按装载失败同口径 fail-logged 跳过。
         private def load_workflows(engine : Orchestration::Engine) : Nil
-          entries = Orchestration::WorkflowDirectory.scan(@data_dir / "workflows", @config.agents.keys)
+          account_ids = ->(channel : String) { @config.channels.account_ids(channel) }
+          entries = Orchestration::WorkflowDirectory.scan(
+            @data_dir / "workflows", @config.agents.keys, account_ids)
           entries.each do |entry|
             workflow = entry.workflow
             label = workflow.try(&.id) || entry.file
@@ -236,13 +238,16 @@ module Sebas
         # Config::CURRENT（热更新后立即可见），不冻结构造期快照。
         private def wire_workflow_writer : Nil
           workflows_dir = @data_dir / "workflows"
-          agent_ids = -> { ::Sebas::Platform::Config::CURRENT.get.agents.keys }
-          reloader = Orchestration::WorkflowReloader.new(@engine, @triggers, workflows_dir, agent_ids)
+          config_getter = -> { ::Sebas::Platform::Config::CURRENT.get }
+          agent_ids = -> { config_getter.call.agents.keys }
+          account_ids = ->(channel : String) { config_getter.call.channels.account_ids(channel) }
+          reloader = Orchestration::WorkflowReloader.new(
+            @engine, @triggers, workflows_dir, agent_ids, account_ids)
           reloader.prime_revisions
           ledger = Orchestration::Ledger.new(@store)
           writer = ::Sebas::Admin::Service::WorkflowWriter.new(
             @store, workflows_dir, -> { reloader.reload },
-            ->(id : String) { reloader.registered?(id) }, agent_ids,
+            ->(id : String) { reloader.registered?(id) }, agent_ids, account_ids,
             ->(task_id : String, event : String, payload : String) { ledger.append(task_id, event, payload) }
           )
           @ipc.commands.workflow_writer = writer

@@ -3,7 +3,7 @@ require "./dsl/dsl"
 
 # workflow 目录对账（M9.2-WP1 #708，契约 orchestration-write-commands.md §3.2）。
 #
-# M10.4-WP1 #904：从 scan 抽出 `classify(raw, file, agent_ids)` 纯函数作为
+# M10.4-WP1 #904：从 scan 抽出 `classify(raw, file, agent_ids, account_ids)` 纯函数作为
 # 单文件判定的单一真源——装载（scan）与写前校验（WorkflowWriter#parse_source）
 # 共用同一份判定顺序：parse → Disabled（enabled:false 短路）→ 冒号 →
 # Validator → Loaded。`Unreadable` 仍由 scan 在读盘失败时给出。
@@ -45,8 +45,11 @@ module Sebas
       # 单文件判定纯函数（M10.4-WP1 #904 抽取）：不读盘、不查跨文件重复——
       # 仅根据 raw 文本判定 parse → enabled → 冒号 → validator 结果。
       # 装载（scan）与写前校验（WorkflowWriter#parse_source）共用此方法。
+      # M11.4-WP1 #964：account_ids 为账号解析器（渠道类型 → 已配置账号 id），
+      # 必传、无放行缺省，交给 Validator 校验 report.channel/account。
       def self.classify(raw : String, file : String,
-                        agent_ids : Enumerable(String)) : Entry
+                        agent_ids : Enumerable(String),
+                        account_ids : String -> Enumerable(String)) : Entry
         revision = Digest::SHA256.hexdigest(raw)
         workflow =
           begin
@@ -60,7 +63,7 @@ module Sebas
           return Entry.new(file, Status::Invalid, workflow, revision,
             ["workflow.trigger.source must not contain ':'"])
         end
-        errors = DSL::Validator.validate(workflow, agent_ids)
+        errors = DSL::Validator.validate(workflow, agent_ids, account_ids)
         return Entry.new(file, Status::Invalid, workflow, revision, errors) unless errors.empty?
         Entry.new(file, Status::Loaded, workflow, revision, [] of String)
       end
@@ -70,7 +73,8 @@ module Sebas
       # duplicate_id 记录，不覆盖先装载者）。
       # M10.4-WP1 #904：改为读盘 → classify → 跨文件 seen 判 DuplicateId，
       # 输出与重构前逐条相同。
-      def self.scan(dir : Path, agent_ids : Enumerable(String)) : Array(Entry)
+      def self.scan(dir : Path, agent_ids : Enumerable(String),
+                    account_ids : String -> Enumerable(String)) : Array(Entry)
         return [] of Entry unless Dir.exists?(dir)
         files = Dir.children(dir).select(&.ends_with?(".yaml")).sort!
         seen = Set(String).new
@@ -82,7 +86,7 @@ module Sebas
             rescue
               next Entry.new(file, Status::Unreadable, nil, nil, [] of String)
             end
-          entry = classify(raw, file, agent_ids)
+          entry = classify(raw, file, agent_ids, account_ids)
           next entry unless entry.status.loaded?
           workflow = entry.workflow
           next entry if workflow.nil?

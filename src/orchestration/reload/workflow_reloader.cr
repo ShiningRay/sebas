@@ -33,7 +33,8 @@ module Sebas
         retained : Set(String)
 
       def initialize(@engine : Engine, @triggers : TriggerManager, @dir : Path,
-                     @agent_ids : -> Array(String))
+                     @agent_ids : -> Array(String),
+                     @account_ids : String -> Array(String))
         # 基线 revision 与 id→文件名映射：构造时的目录内容。装载注册发生在构造
         # 前后都一致——同一份 scan 结果既登记注册表又登记基线。
         @revisions = {} of String => String
@@ -43,7 +44,7 @@ module Sebas
 
       # 全量对账。目录不存在视为空（与 WorkflowDirectory.scan 同口径）。
       def reload : Report
-        entries = WorkflowDirectory.scan(@dir, @agent_ids.call)
+        entries = WorkflowDirectory.scan(@dir, @agent_ids.call, @account_ids)
         state = classify(entries)
         before = @engine.workflows.keys
         added = [] of String
@@ -86,7 +87,7 @@ module Sebas
 
       # 基线登记（网关启动装载后调用；幂等）。
       def prime_revisions : Nil
-        WorkflowDirectory.scan(@dir, @agent_ids.call).each do |entry|
+        WorkflowDirectory.scan(@dir, @agent_ids.call, @account_ids).each do |entry|
           next unless entry.status.loaded?
           id = entry.workflow.try(&.id)
           next if id.nil?

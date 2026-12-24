@@ -13,12 +13,14 @@ def wf_write_env
   engine = ::Sebas::Orchestration::Engine.new(store, executor)
   triggers = ::Sebas::Orchestration::TriggerManager.new(engine, ::Sebas::Platform::Bus::Bus.new(16))
   agent_ids = -> { ["main"] }
-  reloader = ::Sebas::Orchestration::WorkflowReloader.new(engine, triggers, workflows, agent_ids)
+  account_ids = ->(channel : String) { channel == "email" ? ["test-acc"] : [] of String }
+  reloader = ::Sebas::Orchestration::WorkflowReloader.new(engine, triggers, workflows, agent_ids, account_ids)
   writer = ::Sebas::Admin::Service::WorkflowWriter.new(
-    store, workflows, -> { reloader.reload }, ->(id : String) { reloader.registered?(id) }, agent_ids
+    store, workflows, -> { reloader.reload }, ->(id : String) { reloader.registered?(id) }, agent_ids,
+    account_ids
   )
   {dir: dir, workflows: workflows, store: store, engine: engine, triggers: triggers,
-   reloader: reloader, writer: writer}
+   reloader: reloader, writer: writer, account_ids: account_ids}
 end
 
 def wf_yaml(id : String, trigger_type : String = "cron", source : String = "*/5 * * * *",
@@ -140,6 +142,7 @@ module Sebas
         -> { ::Sebas::Orchestration::WorkflowReloader::Report.new([] of String, [] of String, [] of String, [] of String, ["boom"]) },
         ->(_id : String) { false },
         -> { ["main"] },
+        ->(_channel : String) { [] of String },
         ->(task_id : String, event : String, payload : String) { env[:store].ledger_append(task_id, event, payload) }
       )
       result = failing.create(wf_yaml("wf-fail"))
@@ -157,15 +160,17 @@ end
 describe "workflow classify 单一真源（M10.4-WP1 #904）" do
   it "classify 对 webhook source 含冒号判 Invalid（F1：写盘前拦截）" do
     source = wf_yaml("colon-wf", trigger_type: "webhook", source: "has:colon")
-    entry = ::Sebas::Orchestration::WorkflowDirectory.classify(source, "colon-wf.yaml", ["main"])
+    entry = ::Sebas::Orchestration::WorkflowDirectory.classify(
+      source, "colon-wf.yaml", ["main"], ->(_c : String) { [] of String })
     entry.status.should eq(::Sebas::Orchestration::WorkflowDirectory::Status::Invalid)
   end
 
   it "classify 判定序：Loaded/Disabled/Invalid 各归其位" do
-    ok = ::Sebas::Orchestration::WorkflowDirectory.classify(wf_yaml("a-ok"), "a-ok.yaml", ["main"])
+    ok = ::Sebas::Orchestration::WorkflowDirectory.classify(
+      wf_yaml("a-ok"), "a-ok.yaml", ["main"], ->(_c : String) { [] of String })
     ok.status.should eq(::Sebas::Orchestration::WorkflowDirectory::Status::Loaded)
     dis = ::Sebas::Orchestration::WorkflowDirectory.classify(
-      wf_yaml("b-dis", enabled: false), "b-dis.yaml", ["main"]
+      wf_yaml("b-dis", enabled: false), "b-dis.yaml", ["main"], ->(_c : String) { [] of String }
     )
     dis.status.should eq(::Sebas::Orchestration::WorkflowDirectory::Status::Disabled)
   end
@@ -175,7 +180,8 @@ describe "workflow classify 单一真源（M10.4-WP1 #904）" do
     dir = env[:workflows]
     File.write(dir / "a-ok.yaml", wf_yaml("scan-ok"))
     File.write(dir / "b-dup.yaml", wf_yaml("scan-ok"))
-    entries = ::Sebas::Orchestration::WorkflowDirectory.scan(dir, ["main"])
+    entries = ::Sebas::Orchestration::WorkflowDirectory.scan(
+      dir, ["main"], ->(_c : String) { [] of String })
     entries.size.should eq(2)
     entries.first.status.should eq(::Sebas::Orchestration::WorkflowDirectory::Status::Loaded)
     entries.last.status.should eq(::Sebas::Orchestration::WorkflowDirectory::Status::DuplicateId)
@@ -227,6 +233,7 @@ def env_with_reload_ledger(env, &reload_hook)
     -> { reload_hook.call; env[:reloader].reload },
     ->(id : String) { env[:reloader].registered?(id) },
     -> { ["main"] },
+    ->(_channel : String) { [] of String },
     ->(key : String, event : String, payload : String) { events << {key, event, payload}; nil },
   )
   {writer: writer, events: events}
@@ -240,7 +247,8 @@ describe "workflow 写前查重与写后对账（M10.4-WP2 #905）" do
     File.write(env[:workflows] / "aa-hand.yaml", wf_yaml("f5-wf"))
     writer = ::Sebas::Admin::Service::WorkflowWriter.new(
       env[:store], env[:workflows], -> { env[:reloader].reload },
-      ->(id : String) { env[:reloader].registered?(id) }, -> { ["main"] })
+      ->(id : String) { env[:reloader].registered?(id) }, -> { ["main"] },
+      ->(_channel : String) { [] of String })
     result = writer.create(wf_yaml("f5-wf"))
     result.status.should eq(409)
     (result.payload || raise "no payload")["file"].as_s.should eq("aa-hand.yaml")
@@ -254,7 +262,8 @@ describe "workflow 写前查重与写后对账（M10.4-WP2 #905）" do
     File.write(env[:workflows] / "zz-hand.yaml", wf_yaml("f5-wf"))
     writer = ::Sebas::Admin::Service::WorkflowWriter.new(
       env[:store], env[:workflows], -> { env[:reloader].reload },
-      ->(id : String) { env[:reloader].registered?(id) }, -> { ["main"] })
+      ->(id : String) { env[:reloader].registered?(id) }, -> { ["main"] },
+      ->(_channel : String) { [] of String })
     result = writer.create(wf_yaml("f5-wf"))
     result.status.should eq(409)
     (result.payload || raise "no payload")["file"].as_s.should eq("zz-hand.yaml")
@@ -333,6 +342,7 @@ describe "workflow 删除前置与 file_for 定位（M10.4-WP3 #906）" do
     writer = ::Sebas::Admin::Service::WorkflowWriter.new(
       env[:store], env[:workflows], -> { env[:reloader].reload },
       ->(id : String) { env[:reloader].registered?(id) }, -> { ["main"] },
+      ->(_channel : String) { [] of String },
       ->(key : String, event : String, payload : String) { env[:store].ledger_append(key, event, payload); nil })
     writer.create(wf_yaml("wl-wf")).status.should eq(201)
     writer.delete("wl-wf").status.should eq(200)
@@ -423,5 +433,92 @@ describe "workflow.compaction 写命令同口径（M11.7-WP1 #993）" do
     disabled = wf_yaml("cmp-dis", enabled: false) + "\ncompaction:\n  unknown_key: 1\n"
     env[:writer].create(disabled).status.should eq(201)
     env[:reloader].registered?("cmp-dis").should be_false
+  end
+end
+
+# M11.4-WP1 #964：report 块经 workflows.create / workflows.update 与热更新同口径
+# 被拒（契约 workflow-report-channel.md §4.5、§6 E10）。
+describe "workflow.report 写命令与热更新同口径（M11.4-WP1 #964）" do
+  it "create 拒绝非法 report（未知账号）且不落盘，错误定位到字段" do
+    env = wf_write_env
+    bad = wf_yaml("rep-bad") + "\nreport:\n  channel: email\n  account: ghost\n  peer: p\n  template: t\n"
+    result = env[:writer].create(bad)
+    result.status.should eq(400)
+    result.error.to_s.should contain("workflow.rep-bad.report.account")
+    File.exists?(env[:workflows] / "rep-bad.yaml").should be_false
+    env[:engine].workflows.has_key?("rep-bad").should be_false
+  end
+
+  it "create 拒绝解析期非法 report（未知键 / 非闭集 on）并定位到字段" do
+    env = wf_write_env
+    unknown_key = wf_yaml("rep-unknown") + "\nreport:\n  channel: email\n  extra: 1\n"
+    result = env[:writer].create(unknown_key)
+    result.status.should eq(400)
+    result.error.to_s.should contain("workflow.rep-unknown.report.extra: unknown key")
+    File.exists?(env[:workflows] / "rep-unknown.yaml").should be_false
+
+    bad_on = wf_yaml("rep-on") + "\nreport:\n  on: [cancelled]\n  channel: email\n  account: test-acc\n  peer: p\n  template: t\n"
+    result = env[:writer].create(bad_on)
+    result.status.should eq(400)
+    result.error.to_s.should contain("workflow.rep-on.report.on")
+    File.exists?(env[:workflows] / "rep-on.yaml").should be_false
+  end
+
+  it "update 拒绝非法 report 并保留原文件" do
+    env = wf_write_env
+    env[:writer].create(wf_yaml("rep-upd")).status.should eq(201)
+    before = wf_revision(env[:dir], "rep-upd")
+    bad = wf_yaml("rep-upd") + "\nreport:\n  channel: email\n  account: ghost\n  peer: p\n  template: t\n"
+    result = env[:writer].update("rep-upd", bad, before)
+    result.status.should eq(400)
+    result.error.to_s.should contain("workflow.rep-upd.report.account")
+    wf_revision(env[:dir], "rep-upd").should eq(before)
+  end
+
+  it "create/update 接受合法 report 块并写入 Workflow#report" do
+    env = wf_write_env
+    good = wf_yaml("rep-ok") + "\nreport:\n  on: [done, failed]\n  channel: email\n  account: test-acc\n  peer: \"you@example.com\"\n  template: \"hi\"\n"
+    env[:writer].create(good).status.should eq(201)
+    report = env[:engine].workflows["rep-ok"].report.should_not be_nil
+    report.on.should eq(["done", "failed"])
+    report.channel.should eq("email")
+    report.account.should eq("test-acc")
+    before = wf_revision(env[:dir], "rep-ok")
+    updated = wf_yaml("rep-ok").sub("description: spec", "description: spec-v2") +
+              "\nreport:\n  channel: email\n  account: test-acc\n  peer: \"you@example.com\"\n  template: \"v2\"\n"
+    env[:writer].update("rep-ok", updated, before).status.should eq(200)
+    updated_report = env[:engine].workflows["rep-ok"].report.should_not be_nil
+    updated_report.template.should eq("v2")
+  end
+
+  it "enabled: false 的 workflow 不校验 report：create 201 且不注册" do
+    env = wf_write_env
+    disabled = wf_yaml("rep-dis", enabled: false) +
+               "\nreport:\n  channel: email\n  account: ghost\n  peer: \"\"\n  template: \"\"\n"
+    env[:writer].create(disabled).status.should eq(201)
+    env[:reloader].registered?("rep-dis").should be_false
+  end
+
+  it "热更新同路径拒绝：非法 report 不注册新 workflow，已注册者保留旧注册" do
+    env = wf_write_env
+    good = wf_yaml("rep-reload") + "\nreport:\n  channel: email\n  account: test-acc\n  peer: p\n  template: t\n"
+    File.write(env[:workflows] / "rep-reload.yaml", good)
+    first = env[:reloader].reload
+    first.failed.should be_empty
+    env[:engine].workflows.has_key?("rep-reload").should be_true
+
+    bad = wf_yaml("rep-reload") + "\nreport:\n  channel: email\n  account: ghost\n  peer: p\n  template: t\n"
+    File.write(env[:workflows] / "rep-reload.yaml", bad)
+    second = env[:reloader].reload
+    second.skipped.should contain("rep-reload")
+    env[:engine].workflows.has_key?("rep-reload").should be_true
+    retained_report = env[:engine].workflows["rep-reload"].report.should_not be_nil
+    retained_report.account.should eq("test-acc")
+
+    File.write(env[:workflows] / "rep-new-bad.yaml",
+      wf_yaml("rep-new-bad") + "\nreport:\n  channel: email\n  account: ghost\n  peer: p\n  template: t\n")
+    third = env[:reloader].reload
+    third.skipped.should contain("rep-new-bad")
+    env[:engine].workflows.has_key?("rep-new-bad").should be_false
   end
 end
