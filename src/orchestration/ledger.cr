@@ -68,3 +68,21 @@ module Sebas
     end
   end
 end
+
+module Sebas
+  module Platform
+    module Store
+      class Store
+        # 同一 run 下一次性事件原子写入：并发恢复 worker 只有一个能插入成功。
+        # 编排账本的原子扩展留在本域，不改 platform/store 核心文件（#965 scope）。
+        def ledger_append_once(run_id : String, kind : String, payload : String = "") : Bool
+          @db.exec(
+            "INSERT INTO ledger (ts, run_id, kind, payload) SELECT ?, ?, ?, ? " \
+            "WHERE NOT EXISTS (SELECT 1 FROM ledger WHERE run_id = ? AND kind = ?)",
+            now, run_id, kind, payload, run_id, kind
+          ).rows_affected > 0
+        end
+      end
+    end
+  end
+end

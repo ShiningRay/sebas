@@ -83,6 +83,12 @@ run 中间态推送与前端横幅、恢复 `waiting_user` / `needs_attention` �
 - 交付物：终态挂钩、渲染器、回执投递、账本事件、装配、spec。
 - 依赖：M11.4-WP1。
 - 验收：契约 §6 的 E2、E3（无活动恢复记录）、E6–E9、E11、E12。
+- 实现记录（2026-12-24，#965）：已落地 `ReportDelivery`、稳定 `run_id` 与 Engine 终态挂钩，覆盖
+  `done`、`stopped`、无活动恢复记录的失败、动作失败恢复后拒绝重试 / 丢失领取以及崩溃循环重启上限；
+  投递经 `Tools::Executor` 复用通道解析、memo 与 hook 门面，账本记录
+  `report.requested` / `report.sent` / `report.failed`。重启上限用单条
+  `Store#ledger_append_once` 原子占位，避免多恢复 worker 重复发报。
+  活动恢复记录的暂缓与收口回执仍归 WP3（#966）。
 
 ### M11.4-WP3 恢复收口回执：活动恢复记录暂缓与收口后按原 Run 粒度单报（1–1.5 pd，#966）
 

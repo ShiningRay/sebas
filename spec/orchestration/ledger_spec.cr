@@ -29,6 +29,16 @@ module Sebas
       store.close
     end
 
+    it "appends a one-shot event only once per run and kind" do
+      store = ledger_tmp_store
+      store.ledger_append_once("run:once", "run.restart_limit_exhausted", %({"restart_count": 3})).should be_true
+      store.ledger_append_once("run:once", "run.restart_limit_exhausted", %({"restart_count": 3})).should be_false
+      store.ledger_append_once("run:once", "run.other_once", "{}").should be_true
+      store.ledger_append_once("run:other", "run.restart_limit_exhausted", "{}").should be_true
+      store.ledger_replay("run:once").map(&.kind).should eq(["run.restart_limit_exhausted", "run.other_once"])
+      store.close
+    end
+
     it "tripps the budget and records the trip in the ledger (§14 M2 验收第 3 条 预算熔断)" do
       store = ledger_tmp_store
       ledger = ::Sebas::Orchestration::Ledger.new(store)

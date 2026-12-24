@@ -7,6 +7,7 @@ require "./dsl/dsl"
 require "./run_session"
 require "./run_recovery"
 require "./run_cancellations"
+require "./run_id"
 require "../log"
 require "../sessions/lifecycle/lifecycle"
 
@@ -27,6 +28,11 @@ module Sebas
       # 既有完全一致（「显式禁用/未标注动作不变」兼容面）。Proc 类型避免 Engine
       # ↔ Dispatcher 循环依赖，gateway 装配时闭包桥接。
       property on_action_failed : Proc(DSL::Workflow, String, DSL::Action, Tools::ToolResult, Nil)? = nil
+
+      # run 终态挂钩（M11.4-WP2 #965）：tasks.status 已落定后调用，参数 =
+      # (workflow, run_id, ctx_session, status, failed_action, error)。
+      # nil = 不接，既有行为不变；回调异常隔离，不改变 run 返回值。
+      property on_run_terminal : Proc(DSL::Workflow, String, String, String, String?, String?, Nil)? = nil
 
       getter store : ::Sebas::Platform::Store::Store
 
@@ -117,8 +123,7 @@ module Sebas
       # 展开源。去 `run:<workflow>:` 前缀与 `:replay:<n>` 后缀——重放 run 的
       # 副作用去重必须与原始 run 同一组键。
       def self.trigger_scope_for(run_id : String) : String
-        rest = run_id.sub(/^run:[^:]+:/, "")
-        rest.sub(/:replay:\d+\z/, "")
+        RunId.trigger_scope_for(run_id)
       end
 
       # 重放（M9.2-WP4 #711，契约 §3.10）：新 run id 形状 `<orig>:replay:<n>`，
@@ -199,13 +204,7 @@ module Sebas
           begin
             @store.resume_task(task.id)
             @store.checkpoint(task.id, task.phase) # 保持 checkpoint（续跑起点）
-            resume_session = begin
-              raw = @store.db.query_one?("SELECT payload FROM tasks WHERE id = ?", task.id, as: String)
-              parsed = JSON.parse(raw.to_s)
-              parsed["session"]?.try(&.as_s?) || "agent:main:engine:orchestration"
-            rescue
-              "agent:main:engine:orchestration"
-            end
+            resume_session = stored_run_session(task.id)
             execute_phases(task.id, workflow, resume_session, from_phase: task.phase, lease_owner: owner,
               idempotency_scope: self.class.trigger_scope_for(task.id))
             resumed += 1
@@ -213,7 +212,51 @@ module Sebas
             @store.lease_release(task.id, owner)
           end
         end
+        notify_restart_limit_exhausted
         resumed
+      end
+
+      # 启动恢复中由存储层直接置 failed 的崩溃循环终止（recover! 的
+      # "restart limit exceeded"）也必须进入统一终态出口。gateway 在构造
+      # Engine 前已经调用过一次 store.recover!，因此不能只看本次 recover!
+      # 的返回；按账本标记去重，保证每个 run 只评估一次。
+      private def notify_restart_limit_exhausted : Nil
+        return unless @on_run_terminal
+        candidates = [] of {String, Int32}
+        @store.db.query("SELECT id, restart_count FROM tasks WHERE kind = 'run' AND status = 'failed' AND result = 'restart limit exceeded'") do |result_set|
+          result_set.each { candidates << {result_set.read(String), result_set.read(Int64).to_i32} }
+        end
+        candidates.each do |run_id, restart_count|
+          workflow_id = run_id.split(":")[1]? || ""
+          next if workflow_id.empty?
+          workflow = workflows[workflow_id]?
+          next unless workflow
+          marker = @store.ledger_append_once(
+            run_id, "run.restart_limit_exhausted", %({"restart_count": #{restart_count}}))
+          next unless marker
+          emit_run_terminal(workflow, run_id, stored_run_session(run_id), "failed", nil, "restart limit exceeded")
+        end
+      end
+
+      private def stored_run_session(run_id : String) : String
+        raw = @store.db.query_one?("SELECT payload FROM tasks WHERE id = ?", run_id, as: String)
+        parsed = JSON.parse(raw.to_s)
+        parsed["session"]?.try(&.as_s?) || DEFAULT_CTX_SESSION
+      rescue
+        DEFAULT_CTX_SESSION
+      end
+
+      # 统一终态出口：所有路径在 tasks.status 已写后调用；异常只记日志。
+      private def emit_run_terminal(workflow : DSL::Workflow, run_id : String, ctx_session : String,
+                                    status : String, failed_action : String? = nil,
+                                    error : String? = nil) : Nil
+        handler = @on_run_terminal
+        return unless handler
+        begin
+          handler.call(workflow, run_id, ctx_session, status, failed_action, error)
+        rescue ex
+          Log.error(exception: ex) { "run terminal hook failed for run #{run_id} (#{status})" }
+        end
       end
 
       # run.recover 账本载荷（评估留痕：恢复裁决的可审计快照）
@@ -346,10 +389,12 @@ module Sebas
       # 协作式取消收口（M9.2-WP3 #710，proposal §3.9）：清标记 → 终态落
       # `stopped`（区别于 failed/done，审计可区分人工中止）→ ledger
       # `run.cancelled`；intent 保持 dispatched，由 run 终态单独表达中止。
-      private def stop_cancelled_run(run_id : String, phase : Int32) : Tools::ToolResult
+      private def stop_cancelled_run(workflow : DSL::Workflow, run_id : String, ctx_session : String,
+                                     phase : Int32) : Tools::ToolResult
         @cancellations.clear(run_id)
         @store.stop_task(run_id, %({"cancelled": true, "phase": #{phase}}))
         @ledger.try(&.append(run_id, "run.cancelled", %({"phase": #{phase}, "mode": "cooperative"})))
+        emit_run_terminal(workflow, run_id, ctx_session, "stopped")
         Log.info { "run #{run_id} cancelled at phase #{phase} (cooperative)" }
         Tools::ToolResult.fail("run #{run_id}: cancelled at phase #{phase}", "run_cancelled", Tools::ErrorCategory::Permanent)
       end
@@ -383,7 +428,7 @@ module Sebas
           # 协作式取消（M9.2-WP3 #710）：每个动作开始前查标记，命中即不再
           # 开始后续动作；上一步动作已跑完才走到这里，不存在半途打断。
           if @cancellations.cancelled?(run_id)
-            return stop_cancelled_run(run_id, index)
+            return stop_cancelled_run(workflow, run_id, ctx_session, index)
           end
 
           # 续跑租约保活（#350 review 意见①）：租约失守（过期被他者接管）即停，
@@ -393,6 +438,7 @@ module Sebas
               detail = "recovery lease lost (taken over by another owner); stopping"
               @store.fail_task(run_id, detail)
               @ledger.try(&.append(run_id, "run.lease_lost", %({})))
+              emit_run_terminal(workflow, run_id, ctx_session, "failed", action.id, detail)
               return Tools::ToolResult.fail("run #{run_id}: #{detail}", "run_lease_lost", Tools::ErrorCategory::OutcomeUnknown)
             end
           end
@@ -415,6 +461,7 @@ module Sebas
             detail = "action #{action.id} previously failed (memo kept); recovery refuses retry"
             @store.fail_task(run_id, detail)
             @ledger.try(&.append(run_id, "action.retry_refused", %({"id": "#{action.id}"})))
+            emit_run_terminal(workflow, run_id, ctx_session, "failed", action.id, detail)
             return Tools::ToolResult.fail("run #{run_id} failed at #{action.id}: previously failed", "action_previously_failed", Tools::ErrorCategory::Permanent)
           end
           claimed = @store.memo_insert?(memo_key, "running")
@@ -422,6 +469,7 @@ module Sebas
             detail = "action #{action.id} execution claim not acquired (interrupted residue or concurrent owner); outcome_unknown"
             @store.fail_task(run_id, detail)
             @ledger.try(&.append(run_id, "action.outcome_unknown", %({"id": "#{action.id}", "reason": "claim_lost"})))
+            emit_run_terminal(workflow, run_id, ctx_session, "failed", action.id, detail)
             return Tools::ToolResult.fail("run #{run_id} outcome_unknown at #{action.id}", "action_claim_lost", Tools::ErrorCategory::OutcomeUnknown)
           end
 
@@ -442,7 +490,7 @@ module Sebas
             @store.checkpoint(run_id, index + 1)
             @ledger.try(&.append(run_id, "action.done", %({"id": "#{action.id}"})))
           else
-            return action_failed(workflow, run_id, action, memo_key, result)
+            return action_failed(workflow, run_id, ctx_session, action, memo_key, result)
           end
         end
         @store.complete_task(run_id, %({"workflow": "#{workflow.id}", "actions": #{workflow.actions.size}}))
@@ -450,14 +498,16 @@ module Sebas
         @ledger.try(&.append(run_id, "run.done", %({"workflow": "#{workflow.id}"})))
         hook_bus.observe("task.end", JSON.parse("{}"),
           JSON.parse(%({"task_id": #{run_id.to_json}, "status": "done"})))
+        emit_run_terminal(workflow, run_id, ctx_session, "done")
         Tools::ToolResult.success("run #{run_id} completed")
       end
 
       # 动作失败收口（M10-WP3 #831 从 execute_phases 拆出守圈复杂度）：顺序即
       # §8 契约——先失败审计（memo/fail_task/ledger/task.end），后恢复服务挂钩，
       # run 级返回值原样透传结构化错误面。
-      private def action_failed(workflow : DSL::Workflow, run_id : String, action : DSL::Action,
-                                memo_key : String, result : Tools::ToolResult) : Tools::ToolResult
+      private def action_failed(workflow : DSL::Workflow, run_id : String, ctx_session : String,
+                                action : DSL::Action, memo_key : String,
+                                result : Tools::ToolResult) : Tools::ToolResult
         # 动作失败：意图 memo 标 failed 允许重试；run 标 failed；intent 保持 dispatched
         @store.memo_replace(memo_key, "failed:#{result.error}")
         @store.fail_task(run_id, "action #{action.id} failed: #{result.error}")
@@ -481,6 +531,7 @@ module Sebas
             Log.error(exception: ex) { "recovery hook failed for run #{run_id} action #{action.id}" }
           end
         end
+        emit_run_terminal(workflow, run_id, ctx_session, "failed", action.id, result.error)
         # run 级返回值传播结构化错误面（code/category/retry_after 原样透传，
         # 未分类保持 nil——不猜分类）；code 缺失时补 action_failed 兼容映射
         Tools::ToolResult.fail("run #{run_id} failed at #{action.id}: #{result.error}",
