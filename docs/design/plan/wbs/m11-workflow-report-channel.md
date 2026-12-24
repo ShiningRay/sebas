@@ -7,6 +7,9 @@
 > 契约：[workflow-report-channel.md](../../proposals/workflow-report-channel.md)；
 > Proposal [#948](https://github.com/ShiningRay/sebas/issues/948) 已 accepted-design 并排入 M11。
 > 期子卡 #963。
+> 实现进度（2026-12-24）：WP1 #964（PR #1184）、WP2 #965（PR #1188）、WP3 #966（PR #1194）、
+> WP4 #967（PR #1196）已合入；WP5 #968（PR #1222）完成隔离实例 E1–E13、故障注入与对照组验收
+> （证据见 [m11-gate.md](../../review/m11-gate.md) M11.4 段）；五包合计 4–6 pd 不变。
 
 ## 1. 范围与裁决
 
@@ -137,6 +140,10 @@ run 中间态推送与前端横幅、恢复 `waiting_user` / `needs_attention` �
 - 依赖：M11.4-WP4。
 - 验收：契约 §6 每条有证据或明确标注「未验证」；任一「有活动恢复记录时发出回执」「同一事件同一状态双发」
   「无 `report` 块的 workflow 行为变化」「回执改变 run 终态或恢复记录状态」复现判 No-Go。
+- 实现记录（2026-12-24，#968 / PR #1222）：新增 `spec/support/m11_4_acceptance_support.cr`、
+  `spec/acceptance/m11_4_report_e2e_acceptance_spec.cr`（18 例）与
+  `spec/acceptance/m11_4_report_fault_acceptance_spec.cr`（5 例）；E1–E13、故障注入、对照组与四条
+  No-Go 红线证据见 `m11-gate.md` M11.4 段。
 
 ## 4. DAG 与开工三闸
 
