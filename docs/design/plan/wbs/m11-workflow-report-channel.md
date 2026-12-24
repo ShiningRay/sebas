@@ -153,7 +153,7 @@ run 中间态推送与前端横幅、恢复 `waiting_user` / `needs_attention` �
 - WP1–WP3 同改 `src/orchestration/`，WP1 与 M10.4 同改 `WorkflowDirectory` / `WorkflowWriter`，
   scope 重叠，按依赖串行认领。
 - M11 排在 M10 后；只有 active milestone、前置完成证据和外部依赖三项均满足时才可认领。
-- #985 已于同日排入 M11.7，其 WP3（#995）以本子期 #965 为前置：终态单一出口的第二个挂接方（run 终态封口），
+- #985 已于同日排入 M11.7，其 WP2 任务包子项 B（#1213）以本子期 #965 为前置：终态单一出口的第二个挂接方（run 终态封口），
   方向后指向前，不构成回依赖（[m11-compaction-run-terminal-seal.md](m11-compaction-run-terminal-seal.md)）。
 
 ## 5. 期级门禁与发版
