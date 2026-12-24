@@ -37,7 +37,7 @@
 | 记忆（M11.3-WP5，#960） | `memory.list / read / write / status`（HTTP `/api/v1/memory.*`，IPC 与 HTTP 同形；读 `GET`、写 `POST`，四条均要求 token）：五层记忆文件管理面，形状与语义见下方「记忆管理面」 |
 | 事件流 | `events.subscribe`（SSE / NDJSON 推送，按域过滤） |
 | LLM 指标（M7.5 §8） | `llm.metrics.snapshot {session_key}` 只读快照；`event.llm.request.*` 四类事件按 `llm.metrics` capability 过滤后推送 |
-| 会话 | `sessions.list / read`（只读查看，转录归档；过滤与回放契约见下方「会话查询」）；`sessions.ensure {session_key, peer}`（TUI 写命令，预登记空历史会话，见 TUI 提案 §2） |
+| 会话 | `sessions.list / read`（只读查看，转录归档；过滤与回放契约见下方「会话查询」）；`sessions.search {query, session_key?, agent_id?, limit?, offset?}`（GET `/api/v1/sessions.search`，须 token；形状与摘录口径见 [§6.2](06-session-memory.md)）；`sessions.ensure {session_key, peer}`（TUI 写命令，预登记空历史会话，见 TUI 提案 §2） |
 | 插件 | `plugins.list / get / validate / install / enable / disable / activate / rollback / uninstall`；写命令 token 认证（鉴权口径随 §9.1 与 #675）；install/validate 只接受服务器本地路径；新增 capability 由服务端差集比对确认（`capability_confirmation_mismatch`）；卸载前引用检查 fail-closed（§12.7~§12.10） |
 | 系统 | `system.health`（进程、SQLite、fiber 概况） |
 | 进程（M8.5，#511） | `processes.list {state?, limit?}`（运行中登记 + 最近 50 条已结束）；`processes.terminate {process_id, unattended?}`（受控终止，L3 审批）。两条都**必须带 token**——本域是写/代理域的首个读也认证例外，理由见下方「进程域」 |
@@ -74,7 +74,7 @@
   进程内在途状态。
 - 参数错误 400、未知 agent 404；非法 `agent_id`（`[a-z0-9][a-z0-9_-]*`，≤64 字符）、未知层名与
   非法 `date` 均拒绝且不写文件。
-- **`memory.search`（内置只读工具，非 IPC/HTTP 管理命令，不计入 §9.3 的 72 条命令表）**：入参 `query`
+- **`memory.search`（内置只读工具，非 IPC/HTTP 管理命令，不计入 §9.3 的 73 条命令表）**：入参 `query`
   （必填）与可选 `kind`（空白视为未传）；返回 `[kind] key: body 前 120 字符` 行，无结果回 `(no results)`。
   `Store#search_memory` 按 `kind` 精确过滤并缺省排除 `kind=session`（显式传 `session` 亦为空）；模型侧
   `kind=note` 条目按调用方 `agent_id`（`session_key` 第二段）
@@ -284,14 +284,14 @@
 - HTTP：`Admin::HTTP::Server` 持有**同一个** `Commands` 实例（gateway 装配时注入），
   匿名判定（registry 各 handler 的 `anonymous?`，仅 `sessions.list`）在 token 闸之前分流，其余读写命令一律在闸后；
   `Commands.auth_required?` 是唯一认证口径（2026-12-16 收紧裁决，随 #853 落地）。
-- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 由 registry 派生，72 条表征基线）：`agents.list/create/update/import`、
-  `sessions.list/read`、`approvals.pending/approve/deny`、`tui.input`、`tui.submissions.get`、
+- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 由 registry 派生，73 条表征基线）：`agents.list/create/update/import`、
+  `sessions.list/read/search`、`approvals.pending/approve/deny`、`tui.input`、`tui.submissions.get`、
   `sessions.ensure`、`fork`、`join`、`llm.metrics.snapshot`、`workflows.list`、
   `workflows.get`、`workflows.create/update/delete/enable`、`workflows.run`、`runs.cancel`、`runs.replay`、`tools.list`、
   `skills.list`、`skills.view`（以上 24 条为首批；`workflows.run` 为 2026-12-20
   手动立即运行补入），其后并入 `providers.list/get/create/update/delete/rotate-key`、
   `models.list/refresh/add/remove/enable`、`plugins.list/get/validate/install/enable/disable/activate/rollback/uninstall`、
-  `memory.list/read/write/status`（M11.3-WP5 #960 并入四条，基线 72 条）、
+  `memory.list/read/write/status`（M11.3-WP5 #960 并入四条）、`sessions.search`（M11.5-WP4 #974 并入一条，基线 73 条）、
   `accounts.list/status/get/create/update/delete/enable/disable/rotate-credential`、`channels.probe`、
   `onboarding.begin/poll/cancel`（34 条；另有 `recoveries.resume/retry/skip/cancel`
   四条见下节）。**M10.1-WP1 #1020 补齐 `bindings.list/create/remove` 并锁定 67 条
@@ -392,7 +392,7 @@
   `agents.list`、`workflows.list`、`workflows.get`、`tools.list`、`skills.list`、`plugins.list`、`providers.list` 等数据面读命令）
   无 token 一律 fail-closed——HTTP 回 401，IPC socket 在 hello 无 token 时回 `ok:false` 认证错误；新增 handler 默认要 token，
   显式声明 `anonymous?` 才匿名。范围外的 IPC 专有非 REGISTRY 帧（如 `commands.list` 斜杠表、`templates.list` 等）
-  按各自分支既有认证口径，不在本条的 72 条 REGISTRY 闭集内。
+  按各自分支既有认证口径，不在本条的 73 条 REGISTRY 闭集内。
 - 形状约束：同一命令在两种传输上返回同一份 JSON（`{"sessions":[...],"entries":[...]}`、
   `{"agents":[...]}`、`{"pending":[...]}`、`{"entries":[...]}`、`{"result":...}`），
   由 `spec/admin/service_spec.cr` 在同一用例里同时起 IPC 与 HTTP 断言相等；

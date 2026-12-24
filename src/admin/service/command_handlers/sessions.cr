@@ -54,6 +54,21 @@ module Sebas
           end
         end
 
+        class SessionsSearchHandler < CommandHandler
+          # 会话原文检索：结果与 sessions.read 同级，须 token（不进匿名白名单）。
+          def name : String
+            "sessions.search"
+          end
+
+          def http_method : String
+            "GET"
+          end
+
+          def call(commands : Commands, params : Params) : Result?
+            commands.sessions_search(params)
+          end
+        end
+
         class TuiInputHandler < CommandHandler
           def name : String
             "tui.input"

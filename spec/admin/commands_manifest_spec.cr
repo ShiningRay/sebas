@@ -1,4 +1,4 @@
-# spec-external-ok: Admin 命令 72 条表征基线，全部零网络（M10.1-WP1 #1020；
+# spec-external-ok: Admin 命令 73 条表征基线，全部零网络（M10.1-WP1 #1020；
 # admin-command-auto-registry.md §Acceptance）。
 #
 # 门面口径：一律经 Commands#call / known? / auth_required? 断言，不直调
@@ -78,6 +78,7 @@ MANIFEST = [
   {"sessions.ensure", "POST", "sessions.ensure"},
   {"sessions.list", "GET", "sessions.list"},
   {"sessions.read", "GET", "sessions.read"},
+  {"sessions.search", "GET", "sessions.search"},
   {"skills.list", "GET", "skills.list"},
   {"skills.view", "GET", "skills.view"},
   {"tools.list", "GET", "tools.list"},
@@ -93,13 +94,13 @@ MANIFEST = [
 ]
 
 describe Sebas::Admin::Service::Commands do
-  it "REGISTRY 恰 72 条且与 name/{method,path} 双索引双向完备（M10.1-WP2 #1021）" do
+  it "REGISTRY 恰 73 条且与 name/{method,path} 双索引双向完备（M10.1-WP2 #1021）" do
     registry = Sebas::Admin::Service::Commands::REGISTRY
-    registry.size.should eq(72)
-    registry.names.uniq.size.should eq(72)
+    registry.size.should eq(73)
+    registry.names.uniq.size.should eq(73)
     # 双向完备：name 索引与 {method, path} 路由索引一一对应（HTTP 单源）。
     route_table = registry.route_table
-    route_table.size.should eq(72)
+    route_table.size.should eq(73)
     registry.names.each { |cmd| route_table.keys.should contain(cmd) }
     route_table.each_key { |cmd| registry.names.should contain(cmd) }
   end
@@ -114,7 +115,7 @@ describe Sebas::Admin::Service::Commands do
     Sebas::Admin::Service::Commands.auth_required?("nonexistent.command").should be_true
   end
 
-  it "method+path 基线：72 条逐一与快照一致（POST 例外三条在列）" do
+  it "method+path 基线：73 条逐一与快照一致（POST 例外三条在列）" do
     table = Sebas::Admin::Service::Commands::REGISTRY.route_table
     MANIFEST.each do |cmd, method, _command|
       entry = table[cmd]?
