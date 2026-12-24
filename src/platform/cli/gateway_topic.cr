@@ -58,7 +58,7 @@ module Sebas
           begin
             outcome = Sessions::Compaction::SegmentSealer.seal(@store, @lifecycle_store,
               sealer.try(&.runner), sealer.try(&.compactor), session_key, open,
-              decision.anchor, decision.transcript)
+              decision.anchor, decision.transcript, nil)
             sealed_ok = !outcome.nil?
             if outcome
               Log.info do

@@ -133,6 +133,13 @@ webhook 的 hook 会话键为 `agent:<owner>:hooks:webhook:<name>`（五段形�
 `agents.<id>.tools.allow` 裁剪，workflow 声明不扩权。契约见
 [workflow-exec-agent.md](../proposals/workflow-exec-agent.md)。
 
+**run 会话登记与终态封口（M11.7，实现 #1213）**：无人值守 run 在起始（`Engine#start` /
+`#replay` 的 run 行落库后、`#resume_interrupted` 续跑段开头）按适用判定对本次 `ctx_session`
+登记归属会话并开段；`Engine#emit_run_terminal` 在回执评估之后调用第二个封口挂接方，经
+`Sessions::Compaction::RunTerminalSealer` 按快照锚点封口（空段跳过；低于该 agent 的
+`min_tokens` 无摘要直封，否则出摘要）。规则与失败语义见 [spec/06](06-session-memory.md) §6.1.1
+及契约 [compaction-run-terminal-seal.md](../proposals/compaction-run-terminal-seal.md)。
+
 ```yaml
 workflows:
   - id: inbox-triage

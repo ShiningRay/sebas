@@ -2,12 +2,14 @@ require "json"
 require "../plugins/hook_bus"
 require "../platform/store/store"
 require "../tools/executor"
+require "../platform/config/reload"
 require "./ledger"
 require "./dsl/dsl"
 require "./run_session"
 require "./run_recovery"
 require "./run_cancellations"
 require "./run_id"
+require "./run_end_compaction"
 require "../log"
 require "../sessions/lifecycle/lifecycle"
 
@@ -33,6 +35,11 @@ module Sebas
       # (workflow, run_id, ctx_session, status, failed_action, error)。
       # nil = 不接，既有行为不变；回调异常隔离，不改变 run 返回值。
       property on_run_terminal : Proc(DSL::Workflow, String, String, String, String?, String?, Nil)? = nil
+
+      # run 终态封口挂钩（M11.7-WP2 #1213）：同属终态单一出口，排在回执
+      # 挂钩之后；参数与 on_run_terminal 一致。nil = 不接，行为与现状一致；
+      # 回调异常只记 warn，不改变 run 终态、账本与回执。
+      property on_run_terminal_seal : Proc(DSL::Workflow, String, String, String, String?, String?, Nil)? = nil
 
       getter store : ::Sebas::Platform::Store::Store
       # 工具执行器暴露（M11.4-WP3 #966）：恢复派发器收口回执复用同一实例
@@ -99,6 +106,7 @@ module Sebas
                     {workflow: workflow.id, session: session}.to_json
                   end
         task = @store.create_task(run_id, "run", payload: payload)
+        register_run_session(workflow, session)
         # task.start（M3-WP5，#17 §12.11）：持久 workflow 创建并落库后；
         # 重放语义：phase 重放经 memo 幂等跳过，不重复创建任务
         hook_bus.observe("task.start", JSON.parse("{}"),
@@ -143,6 +151,7 @@ module Sebas
         @store.finish_intent(run_id, "dispatched")
         payload = {workflow: workflow.id, session: ctx_session, replay_of: replay_of, attempt: attempt}.to_json
         @store.create_task(run_id, "run", parent_id: replay_of, payload: payload)
+        register_run_session(workflow, ctx_session)
         hook_bus.observe("task.start", JSON.parse("{}"),
           JSON.parse(%({"run_id": #{run_id.to_json}, "workflow_id": #{workflow.id.to_json}})),
           idempotency_key: "task.start:#{run_id}")
@@ -208,6 +217,7 @@ module Sebas
             @store.resume_task(task.id)
             @store.checkpoint(task.id, task.phase) # 保持 checkpoint（续跑起点）
             resume_session = stored_run_session(task.id)
+            register_run_session(workflow, resume_session)
             execute_phases(task.id, workflow, resume_session, from_phase: task.phase, lease_owner: owner,
               idempotency_scope: self.class.trigger_scope_for(task.id))
             resumed += 1
@@ -224,7 +234,7 @@ module Sebas
       # Engine 前已经调用过一次 store.recover!，因此不能只看本次 recover!
       # 的返回；按账本标记去重，保证每个 run 只评估一次。
       private def notify_restart_limit_exhausted : Nil
-        return unless @on_run_terminal
+        return unless @on_run_terminal || @on_run_terminal_seal
         candidates = [] of {String, Int32}
         @store.db.query("SELECT id, restart_count FROM tasks WHERE kind = 'run' AND status = 'failed' AND result = 'restart limit exceeded'") do |result_set|
           result_set.each { candidates << {result_set.read(String), result_set.read(Int64).to_i32} }
@@ -253,12 +263,32 @@ module Sebas
       private def emit_run_terminal(workflow : DSL::Workflow, run_id : String, ctx_session : String,
                                     status : String, failed_action : String? = nil,
                                     error : String? = nil) : Nil
-        handler = @on_run_terminal
-        return unless handler
+        if handler = @on_run_terminal
+          begin
+            handler.call(workflow, run_id, ctx_session, status, failed_action, error)
+          rescue ex
+            Log.error(exception: ex) { "run terminal hook failed for run #{run_id} (#{status})" }
+          end
+        end
+        if seal_handler = @on_run_terminal_seal
+          begin
+            seal_handler.call(workflow, run_id, ctx_session, status, failed_action, error)
+          rescue ex
+            Log.warn(exception: ex) { "run terminal seal hook failed for run #{run_id} (#{status})" }
+          end
+        end
+      end
+
+      # run 起始登记（M11.7-WP2 #1213，契约 §4.2）：受 WP1 适用判定管；
+      # 不适用 / lifecycle 未装配不登记；登记失败只记 warn，不改变 run 启动。
+      private def register_run_session(workflow : DSL::Workflow, ctx_session : String) : Nil
+        lifecycle = @lifecycle
+        return unless lifecycle
         begin
-          handler.call(workflow, run_id, ctx_session, status, failed_action, error)
+          return unless RunEndCompaction.applicable?(workflow, ctx_session, ::Sebas::Platform::Config::CURRENT.get)
+          lifecycle.touch(ctx_session, RunEndCompaction.agent_id(workflow), "user")
         rescue ex
-          Log.error(exception: ex) { "run terminal hook failed for run #{run_id} (#{status})" }
+          Log.warn(exception: ex) { "run start session touch skipped (session=#{ctx_session})" }
         end
       end
 

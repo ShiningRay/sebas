@@ -62,12 +62,17 @@
   - 锚点与结果：锚点取 open 段倒数第二条原文 id，末条触发消息进新段、会话保持 active；摘要输入为 `[open.first_transcript_id, 锚点]` 原文 content（id 升序）；成功后同 turn 按新状态重取 history，触发封口后的 messages 同时作为 usage 校准的估算基数。
   - 每 turn 至多一次：不重判；触发原因写 info 日志（`reason=token_threshold`，带 anchor/estimate/calibrated/threshold/min_tokens/rows），成功提交记 info；封口后新前缀仍超阈值只记 warn（不重判）；配置每 turn 取 `Config::CURRENT` 快照（热更新下一个 turn 生效）。
 - **共用封口过程**（M11.6-WP2 #981）：
-  - `Sessions::Compaction::SegmentSealer.seal` 收敛闲置封口、token 触发与 `/new` 三路——`CompactionRunner#run` → compactor → commit 回调 `Lifecycle::Store#seal_segment`；runner/compactor 仍由 `wire_compaction` 装配并随热更新复用。`transcript` 为空或无 runner/compactor 时不调压缩器、直接封段无摘要（保留 `/new` 退化口径）。
+  - `Sessions::Compaction::SegmentSealer.seal` 收敛闲置封口、turn 边界 token 触发、`/new` 与 run 终态四路——`CompactionRunner#run` → compactor → commit 回调 `Lifecycle::Store#seal_segment`；runner/compactor 仍由 `wire_compaction` 装配并随热更新复用；M11.7-WP2 #1213 增可选 `min_tokens` 入参（既有三路传 nil，语义不变）。
   - 竞态兜底（契约 §4.5，首版不加封口在途互斥）：封口前与 commit 回调内置 `seal_segment` 前各复核当前 open 段
     仍是快照同一段（`segment_id` 一致），否则抛 `SealConflict` 让 runner 跳过 `compact.after`；既有锚点校验
     `StoreError` 仍是第二道兜底（单条新消息时两路锚点可能相等，仅靠 `first - 1` 下界拦不住空段）。token 路径失败后
     复核当前 open 段：仍是原段则 warn 并按未封口前缀继续，已非原段（另一路已封口）则按新状态重取 history 继续，
     不重复摘要；闲置路径捕获后 warn、段保持 open；`/new` 显式回 `new failed: seal error (...)` 并置 intent failed。
+- **无人值守 run 登记与终态封口**（M11.7-WP2 #1213，契约 [compaction-run-terminal-seal.md](../proposals/compaction-run-terminal-seal.md)）：
+  - 起始登记：`Engine#start` / `#replay` 在意图与 run 行落库后、`#resume_interrupted` 续跑段开头，按 WP1 适用判定对本次 `ctx_session` 调 `Lifecycle::Store#touch(session, agent_id, "user")`；`agent_id` 取 workflow 的 agent（空回落 `main`）。
+  - 登记闸与失败语义：不适用 / 重复投递 / `lifecycle` 未装配不登记且不刷新 `last_active_at`；`run_sync` 不登记；登记失败只记 warn，不改变 run 启动。hook 准入 `handle_hook_submission` 的登记改按 `workflow.agent` 取 agent（不受开关管）。
+  - 终态封口：`Engine#emit_run_terminal` 在回执评估之后调第二挂接方 `on_run_terminal_seal`（gateway 经 `gateway_hooks` 装配，nil = 不接）；`Sessions::Compaction::RunTerminalSealer` 按快照执行五步——无 open 段返回、空段跳过、估算 < agent `min_tokens` 无摘要直封、否则走共用封口出摘要、锚点取快照最后一条原文 id；同步调用，任一步抛错只 warn、段保持 open、不重试；每次评估记一条含 run id / 会话键 / 结果 / 段 id 的日志，不落正文，不新增账本与 hook 事件。
+  - 边界：只封内部归属会话与 hook 会话键；显式传入的对话会话键不登记、不封口；run 终态粒度为单个 run（重放 run 各自封口）；完整契约回写归 M11.7-WP4 #1214。
 - **usage 校准样本**（M11.6-WP3 #982，契约 §4.4）：
   - 出口：`AgentRuntime` 增 `on_usage` 回调（session_key / round / model / usage，`round` 即请求轮次，工具轮与
     上限轮也回调并携带 round）；装配 `on_usage` 或 `metrics_sink` 任一时请求走流式路径（仅 `on_usage` 时 tracker
