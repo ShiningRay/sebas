@@ -32,6 +32,9 @@ module Sebas
       # M10.2-WP6+（接入前 Registry 查无适配器 fail-loud）。真实 C2C 与群聊 @
       # 往返留 M10.2-WP9。
       CHANNEL_TYPES = %w[email wecom lark telegram slack tui weixin qqbot dingtalk]
+      # 身份块时间粒度闭集（M11.8-WP1 #1215，契约 agent-identity-prompt.md §5.1/§5.2）：
+      # date（默认，保前缀缓存稳定）| timestamp（分钟粒度带偏移）| off（不输出时间行）。
+      IDENTITY_TIME_MODES = %w[date timestamp off]
 
       # 微信 iLink API 白名单（M10.2-WP3 #877，契约 §3「只接受固定 HTTPS 主机」）：
       # api_base_url 显式配置时主机必须在内；缺省官方主机。
@@ -53,6 +56,9 @@ module Sebas
         # 多 agent 共享一份密钥；热更新整根替换，密钥轮换下个 turn 生效
         getter providers : Hash(String, ProviderConfig) = {} of String => ProviderConfig
         getter agents : Hash(String, AgentConfig) = {} of String => AgentConfig
+        # 身份块配置（M11.8-WP1 #1215，契约 agent-identity-prompt.md §5.1）：
+        # 顶层 identity.inject 为全局默认，agents.<id>.identity.inject 定向覆盖。
+        getter identity : IdentityConfig?
         getter bindings : Array(BindingConfig) = [] of BindingConfig
         getter gateway : GatewayConfig = GatewayConfig.new
         getter plugins : PluginsConfig = PluginsConfig.new
@@ -584,6 +590,8 @@ module Sebas
         # 后经此置 nil——配置树不留明文凭据（Q6 裁断：不留 M4.4）。
         setter api_key : String?
         getter memory : MemoryConfig?
+        # 身份块定向覆盖（M11.8-WP1 #1215）：nil = 全继承顶层 identity.inject。
+        getter identity : IdentityConfig?
         getter tools : ToolsConfig?
         # skills 引用（M4.4-WP1 双轨统一前置）：SKILL.md 名称列表（skills/
         # 目录发现机制消费；nil = 不限定，继承全局 skills 目录全量注入）
@@ -657,6 +665,36 @@ module Sebas
         getter entry_chars : Int32?
 
         def initialize(@max_lines = nil, @entry_chars = nil)
+        end
+      end
+
+      # 身份块配置（M11.8-WP1 #1215，契约 agent-identity-prompt.md §5.1）：
+      # 顶层 identity 与 agents.<id>.identity 同构；字段可空，逐字段继承由
+      # Agents::Identity::Settings.resolve 单点解析。未知键与非法类型由
+      # Loader 原始 YAML 校验 / AMF mapper 在装载期拒绝。
+      class IdentityConfig
+        include YAML::Serializable
+        getter inject : IdentityInjectConfig?
+
+        def initialize(@inject = nil)
+        end
+      end
+
+      class IdentityInjectConfig
+        include YAML::Serializable
+        getter enabled : Bool?
+        # YAML 1.1 把未加引号的 off 解析为 Bool false；原始值保留，由 time
+        # 统一归一成闭集字符串（false → "off"，true 在 Loader/AMF 拒绝）。
+        @[YAML::Field(key: "time")]
+        getter raw_time : (String | Bool)?
+
+        def initialize(@enabled = nil, @raw_time = nil)
+        end
+
+        def time : String?
+          raw = @raw_time
+          return "off" if raw == false
+          raw if raw.is_a?(String)
         end
       end
 

@@ -123,10 +123,14 @@
   读取缺失层返回空串、不报错、不建文件；整写一律原子落盘（临时文件 + rename，`0o600`）；HISTORY 单行
   归一化后追加并按 `max_lines` 丢弃最旧；`AgentInstance#memory_read` / `memory_write` 委托同一 `Store`
   且行为不变。
-- **启动注入**（M11.3-WP2 #957，契约 §4.2）：主 turn 的 `turn_system_prompt` 最前依次注入 SOUL → MEMORY →
-  USER，各层带固定小标题 `## SOUL` / `## MEMORY` / `## USER`；层缺失或空白时整层不出现（只有 SOUL.md 的
-  存量 agent 不出现 MEMORY / USER 段、不报错）。记忆层之后依次是技能索引、工具协议与前台转介（既有顺序
-  不变）。身份块（M11.8 / #1134）尚未实现；落地后身份块在 SOUL 之前。
+- **启动注入**（M11.3-WP2 #957 + M11.8-WP1 #1215，契约 §4.2）：主 turn 的 `turn_system_prompt` 固定顺序为
+  身份块（`identity.inject.enabled` 独立开关，默认开；关闭时整段不出现）→ SOUL → MEMORY → USER →
+  技能索引 → 工具协议 → 前台转介；身份块是 system 消息首段。三层记忆各带固定小标题 `## SOUL` /
+  `## MEMORY` / `## USER`；层缺失或空白时整层不出现（只有 SOUL.md 的存量 agent 不出现 MEMORY / USER 段、
+  不报错）。身份块由 `Agents::IdentityPrompt.build` 纯函数组装（`IdentityFacts.from_config` 单一投影；
+  `identity.inject.enabled` 与 `identity.inject.time` 按「内置默认 → 顶层 identity → agents.<id>.identity」
+  逐字段继承，装载期拒绝未知键 / 非布尔 / 非法 time 并保留旧配置），与 `memory.inject.enabled` 完全解耦；
+  关闭身份块时 system 消息与 #957 组装结果逐字节一致。
 - **预算与截断**（Q2）：各层独立 token 预算，解析单点 `Agents::Memory::Settings.resolve`（内置默认
   soul 4000 / memory 2000 / user 1000，`gateway.memory.inject` → `agents.<id>.memory.inject` 逐字段继承；
   `0` 不设限）。估算口径与 `IdleSealer#estimate_tokens` 相同（委托 `Sessions::Compaction::TokenEstimate`：

@@ -81,9 +81,10 @@ Maintainer 在研判评论逐项勾选后指令「通过排M11」。本契约据
 
 ### 4.2 启动注入
 
-- 注入点：`turn_system_prompt` 最前。顺序为身份块（#1134 / M11.8，`identity.inject.enabled` 独立开关）
-  → SOUL → MEMORY → USER，其后依次是技能索引、工具协议、前台转介（现状顺序不变）。身份块与记忆层解耦：
-  `memory.inject.enabled=false` 时身份块仍按 `identity.inject.enabled` 独立生效。每层带固定小标题定界；层缺失整层不出现。
+- 注入点：`turn_system_prompt`。固定顺序为：身份块（#1134 / M11.8，`identity.inject.enabled` 独立开关）
+  → SOUL → MEMORY → USER → 技能索引 → 工具协议 → 前台转介。身份块是 system 消息首段，身份块与记忆层解耦：
+  `memory.inject.enabled=false` 时身份块仍按 `identity.inject.enabled` 独立生效；`identity.inject.enabled=false`
+  时记忆层仍按 `memory.inject.enabled` 独立生效。每层带固定小标题定界；层缺失整层不出现。
 - 三层组装是单一纯函数（输入为三层文本与生效预算，输出为注入段）。fork 快照的 `system_prompt` 段
   由 `parent_persona` 改为同一组装函数的输出，冻结于快照；其余自组 system 消息的路径不在本期。
 - 预算（Q2）：各层独立 token 预算，估算口径统一委托 `Sessions::Compaction::TokenEstimate`（CJK 按 1、
@@ -318,8 +319,9 @@ turn 收尾挂点均已交付，作复用基座；#159 未排期，不建边；#
 按 [proposal-lifecycle.md](../process/proposal-lifecycle.md) §3.3 记录 M11.3-WP1–WP5 实现相对契约的偏差与口径回写
 （PR #1206 清单，本卡 #975 落笔）；只记已裁决 / 已实现事实，不新增契约未裁决行为：
 
-- **身份块未落地（§4.2）**：M11.8 / #1134 身份块尚未实现，`turn_system_prompt` 最前当前直接是 SOUL → MEMORY → USER；
-  身份块落地后按契约置于 SOUL 之前，注入组装函数本身不依赖身份块。
+- **身份块已落地（§4.2）**：M11.8-WP1 #1215 已实现身份块，`turn_system_prompt` 固定为身份块 → SOUL → MEMORY →
+  USER → 技能索引 → 工具协议 → 前台转介；`identity.inject.enabled` 全局 + per-agent 覆盖，关闭时逐字节退回
+  #957 组装结果；fork 快照共用 `IdentityPrompt.build`，role note 语义不变（中英探针与 WP3 文档验收见 #1150）。
 - **笔记运行期同步（§4.4）**：非递归目录 watch 以轮询比对 sha256 实现（`NotesWatcher`，gateway 默认 500ms 一轮），
   不依赖 `file_watcher` 事件粒度、三平台一致，只读文件不改磁盘；存量回填 memo 键 `memory:notes:backfill:v1`，
   任一 agent 失败则不落完成标记、下次启动重试，只扫描当前配置已注册 agent。

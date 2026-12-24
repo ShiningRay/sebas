@@ -15,7 +15,7 @@ module Sebas
 
         FIELDS = %w[
           model provider fallbacks retry display_name avatar memory tools skills
-          session category tags compaction
+          session category tags compaction identity
         ]
 
         SESSION_FIELDS      = %w[batch_mode debounce queue steer]
@@ -53,6 +53,7 @@ module Sebas
           check_string(fields, "category", errors)
           check_string_array(fields, "tags", errors, allow_nil: false)
           check_compaction(fields, errors)
+          check_identity(fields, errors)
 
           model = fields["model"]?.try(&.as_s?)
           errors << "model: must not be empty" if model && model.strip.empty?
@@ -238,6 +239,46 @@ module Sebas
               check_int32_value(value, "memory.inject.#{key}", errors, allow_nil: true)
             else
               errors << "memory.inject.#{key}: unknown field"
+            end
+          end
+        end
+
+        private def check_identity(fields : Hash(String, YAML::Any),
+                                   errors : Array(String)) : Nil
+          node = fields["identity"]?
+          return unless node
+          return if node.raw.nil?
+          hash = mapping(node, "identity", errors)
+          return unless hash
+          hash.each do |key, value|
+            if key == "inject"
+              check_identity_inject(value, errors)
+            else
+              errors << "identity.#{key}: unknown field"
+            end
+          end
+        end
+
+        private def check_identity_inject(node : YAML::Any, errors : Array(String)) : Nil
+          return if node.raw.nil?
+          hash = mapping(node, "identity.inject", errors)
+          return unless hash
+          hash.each do |key, value|
+            case key
+            when "enabled"
+              check_bool_value(value, "identity.inject.enabled", errors)
+            when "time"
+              raw = value.raw
+              valid = case raw
+                      when Bool   then raw == false # YAML 1.1: off → false
+                      when String then IDENTITY_TIME_MODES.includes?(raw)
+                      else             false
+                      end
+              unless valid
+                errors << "identity.inject.time: must be date, timestamp, or off"
+              end
+            else
+              errors << "identity.inject.#{key}: unknown field"
             end
           end
         end

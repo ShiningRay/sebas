@@ -5,6 +5,7 @@ require "digest"
 require "../../sessions/lifecycle/lifecycle"
 require "../../agents/memory/injection"
 require "../../agents/memory/settings"
+require "../../agents/identity_prompt"
 require "../../platform/config/reload"
 require "./snapshot_builder"
 
@@ -135,10 +136,10 @@ module Sebas
           frozen_transcripts = observe_stage("snapshot") do
             @store.transcripts(parent_session_key).last(window)
           end
-          # 固定快照（M11.3-WP2 #957，契约 agent-memory-layers.md §4.2）：父 agent
+          # 固定快照（M11.8-WP1 #1215 + M11.3-WP2 #957，契约 §4.2）：父身份块与
           # 三层记忆同样在首成员执行前读一次、经同一组装函数生成 system prompt，
           # 全部成员共用同一文本（冻结于快照，成员执行期间手改文件不影响本轮）。
-          frozen_system_prompt = snapshot_system_prompt(parent_agent_id, input)
+          frozen_system_prompt = snapshot_system_prompt(parent_agent_id, parent_session_key, input)
 
           results = [] of MemberResult
 
@@ -262,18 +263,37 @@ module Sebas
           result
         end
 
-        # fork 快照的 system prompt：按父 agent 三层记忆现组装（开关关闭 /
-        # include 不含 system_prompt / 三层皆空时返回空串）。agents 根与 Gateway
-        # 同一数据目录约定：`<data_dir>/agents/<id>`，data_dir 取 store 路径的父目录。
-        private def snapshot_system_prompt(parent_agent_id : String,
+        # fork 快照的 system prompt（M11.8-WP1 #1215 / M11.3-WP2 #957）：先按父
+        # agent 身份块（IdentityPrompt.build，与主 turn 共用同一 build），再按三层
+        # 记忆组装；身份块与记忆层各自开关独立，均关闭 / include 不含 system_prompt /
+        # 全空时返回空串。agents 根与 Gateway 同一数据目录约定：
+        # `<data_dir>/agents/<id>`，data_dir 取 store 路径的父目录。
+        private def snapshot_system_prompt(parent_agent_id : String, parent_session_key : String,
                                            input : SnapshotBuilder::Input) : String
           includes = input.include || SnapshotBuilder::DEFAULT_INCLUDE
           return "" unless includes.includes?("system_prompt")
           config = ::Sebas::Platform::Config::CURRENT.get
+          sections = [] of String
+          identity = ::Sebas::Agents::Identity::Settings.resolve(config, parent_agent_id)
+          if identity.inject.enabled
+            if agent = config.agents[parent_agent_id]?
+              resolution = ::Sebas::Agents::IdentityPrompt.resolution_for(config, agent)
+              facts = ::Sebas::Agents::IdentityFacts.from_config(
+                agent, resolution,
+                agent_id: parent_agent_id,
+                channel: ::Sebas::Agents::IdentityPrompt.channel_from_session_key(parent_session_key),
+                time: identity.inject.time,
+              )
+              sections << ::Sebas::Agents::IdentityPrompt.build(facts)
+            end
+          end
           inject = ::Sebas::Agents::Memory::Settings.resolve(config, parent_agent_id).inject
-          return "" unless inject.enabled
-          agent_dir = @store.path.parent / "agents" / parent_agent_id
-          ::Sebas::Agents::Memory::Injection.for_agent(agent_dir, inject)
+          if inject.enabled
+            agent_dir = @store.path.parent / "agents" / parent_agent_id
+            memory_text = ::Sebas::Agents::Memory::Injection.for_agent(agent_dir, inject)
+            sections << memory_text unless memory_text.empty?
+          end
+          sections.join("\n\n")
         end
       end
     end

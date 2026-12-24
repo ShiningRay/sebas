@@ -24,11 +24,16 @@ src/platform/
                            # evaluate_run_end_compaction 取 Config::CURRENT 快照做适用判定并调 RunTerminalSealer
                            # （每次评估记一条日志、异常只 warn；M11.7-WP2 #1213）；handle_hook_submission 登记按
                            # workflow.agent 取 agent（不再写死 main，#1213）
+                           # identity_candidate_provider.cr：GatewaySecrets.default_provider 候选装饰器——
+                           # fallback 命中时按该候选 Resolution 改写 system 首段身份块 Model/Provider（#1215）
   config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）
                            # schema.cr：CompactionConfig#token（CompactionTokenConfig：enabled / ratio / context_window /
                            # threshold_tokens / models；模型块仅 context_window / threshold_tokens；M11.6-WP1 #980）；
                            # loader.cr validate_compaction 校验 ratio∈(0,1)、窗口/阈值正整数、models 键非空；
                            # agent_manifest_mapper.cr 同步闭集校验 AMF compaction.token（#980）
+                           # identity 块（M11.8-WP1 #1215）：schema.cr IdentityConfig / IdentityInjectConfig；
+                           # loader.cr 原始 YAML 校验 identity / agents.<id>.identity 的未知键、类型与 time 枚举；
+                           # agent_manifest_mapper.cr 同步闭集映射 AMF identity.inject（enabled / time）
                            # paths.cr：~/.sebas / SEBAS_HOME 与配置内相对路径解析（#274，M5.0-WP3）
                            # duration.cr：配置时长串解析（30m/2h/90s；M4x-TopicSeg-WP2 #540）
   bus/                     # 事件总线：有界 Channel + 账号上下文路由
@@ -106,6 +111,8 @@ src/sessions/
                             # 与 SessionCompactor / CompactionRunner 协议（估算委托 TokenEstimate）
 src/agents/
   agent.cr                 # Agent 实例（大脑：人格+记忆+会话库+工具集+模型）
+  identity_prompt.cr       # M11.8-WP1 #1215：IdentityFacts 单一投影、IdentityPrompt.build 身份块纯函数、
+                           # Identity::Settings 配置继承与 fallback 候选身份改写（契约 agent-identity-prompt.md §4–§6）
   runtime.cr               # AgentRuntime：turn 轮次循环、provider 调用分流与 usage 校准出口（M11.6-WP3 #982）——
                            # on_usage(session_key, round, model, usage) 仅成功且 usage 到达时回调、异常只 warn；
                            # 装配 on_usage 或 metrics_sink 任一时走流式 consume_stream（仅 on_usage 用空 sink tracker，

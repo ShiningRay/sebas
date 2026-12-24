@@ -40,7 +40,7 @@
 
 > 本节是 fork/join 契约的**设计层摘要**；完整语义（输入字段、Join 矩阵逐格策略、expectations 状态机、失败/部分失败细则）见 [proposals/fork-join-semantics.md](../proposals/fork-join-semantics.md)（M4.0-WP1 定稿，九问裁断 Q1–Q9 全落实），架构落位见 [fork-join-shadow-clone-architecture.md](../proposals/fork-join-shadow-clone-architecture.md)。
 
-**fork 原语**：从父会话快照派生 N 个并行分身（N=1 合法），父 agent 等待汇聚（join）。快照 = 父会话 transcripts 窗口 + system prompt + skills 注入的只读拷贝；**不含 secrets、不含在途消息、不含其他会话内容**。
+**fork 原语**：从父会话快照派生 N 个并行分身（N=1 合法），父 agent 等待汇聚（join）。快照 = 父会话 transcripts 窗口 + system prompt + skills 注入的只读拷贝；**不含 secrets、不含在途消息、不含其他会话内容**。`system_prompt` 首段为父身份块（M11.8-WP1 #1215，与主 turn 共用 `Agents::IdentityPrompt.build`），其后为父 SOUL/MEMORY/USER；role 仍由既有 `Role card: <role>.` 后缀表达，不重复进身份字段，且整段在首成员执行前冻结。
 
 - **发起路径 /fork（M10.6 #946，斜杠直发）**：控制台会话直发 `/fork <task> [--count N] [--mode all|any|allSettled] [--deadline 秒] [--role R]`——判定顺序固定（归档 → 授权 → 参数 → 会话态 → 受理），授权走 `gateway.commands.elevated_allow_from`（空 = 全拒）；fork_child 会话、在途 turn、归档会话三态拒绝不排队；**直发豁免 L3 审批（approvals.request 不调用），准入只靠白名单**；受理回执后 spawn 独立 fiber 派发（`parent_task_id=slash-fork`），不阻塞总线，join 结论经既有 JoinWriter 回写父会话；派发异常补发 `fork failed` 回执。父会话固定为命令所在会话（无 `--parent`）。完整参数闭集与判定细则见 [console-fork-command.md](../proposals/console-fork-command.md) §2。
 
@@ -50,6 +50,7 @@
 - **能力衰减（默认只读）**：未声明 `tools` 的分身运行在默认只读档（无写副作用工具、不携带 secrets、无 fork 工具）；显式声明时生效集 = 声明 ∩ 父 `tools.allow`，越界声明静默剔除并在回执列明。L3 不可逆操作无论声明与否均叠加 Approvals::Center 审批链（声明≠免审批，fail-closed）。
 - **触发权与防递归**：M4.1/M4.2 仅用户显式命令 + DSL 声明，不动生产 `agent_turn`；对话流内自然 fork 属 M4.3（前置 ReAct 工具循环工作包）。**只允许一级 fork**——分身工具面剔除 fork 工具，防递归扇出（collaboration max_hops 防环先例的最强形式）。
 - **成本透明**：fork N 分身 ≈ N 倍上下文费；回执必含分身数与快照行数，`join.report` 落父 transcript 可审计；DSL fork 计入 run 预算熔断。
+- **身份块与快照（M11.8-WP1 #1215）**：`Executor#snapshot_system_prompt` 在首成员前按父 agent 配置组装身份块（`identity.inject.enabled` 全局 + per-agent 覆盖；关闭时无身份段）与三层记忆，`SnapshotBuilder.build` 再拼现有 fork 后缀；身份块 / 记忆段均冻结于快照、全部成员同源，role 不写入身份字段。
 
 与既有件的关系：分身取消复用 busy-interrupt-redirect 协作式取消语义（§8.2 已落地件，协议不变）；fork 入队是调度（§7.2）的**输入类型扩展**（ForkEnvelope 走同一 admission），fork 轨全部在调度轨之后实施、接口迁就调度。
 

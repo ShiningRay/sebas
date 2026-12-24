@@ -55,6 +55,12 @@ module Sebas
         def from_content(raw : String, config_dir : Path? = nil,
                          env_lookup : Proc(String, String?)? = nil) : Config
           expanded, missing = expand_env_vars_with_missing(raw, env_lookup)
+          # identity 块未知键/类型/枚举在原始 YAML 阶段校验（YAML::Serializable
+          # 默认忽略未知键，且类型错误会丢路径）；校验失败在解析 typed Config 前
+          # 拒绝，热更新保持旧配置。
+          identity_errors = [] of String
+          validate_identity_raw(YAML.parse(expanded), identity_errors)
+          raise ValidationError.new(identity_errors) unless identity_errors.empty?
           config = Config.from_yaml(expanded)
           errors = [] of String
           # agents.d 装载（M11.2-WP2 #937）：与主配置同目录，目录不存在视为空。
@@ -281,6 +287,103 @@ module Sebas
           end
         end
 
+        # 身份块配置校验（M11.8-WP1 #1215，契约 agent-identity-prompt.md §5.1/§5.2）：
+        # typed 层校验 time 枚举；未知键/非布尔/非 mapping 在 from_content 的原始
+        # YAML 阶段校验（见 validate_identity_raw），避免 YAML::Serializable 静默忽略。
+        private def validate_identity(config : Config, errors : Array(String)) : Nil
+          validate_identity_entry("identity", config.identity, errors)
+          config.agents.each do |name, agent|
+            validate_identity_entry("agents.#{name}.identity", agent.identity, errors)
+          end
+        end
+
+        private def validate_identity_entry(tag : String, identity : IdentityConfig?,
+                                            errors : Array(String)) : Nil
+          return unless identity
+          inject = identity.inject
+          return unless inject
+          if inject.raw_time == true
+            errors << "#{tag}.inject.time must be date, timestamp, or off"
+          end
+          if time = inject.time
+            unless IDENTITY_TIME_MODES.includes?(time)
+              errors << "#{tag}.inject.time must be date, timestamp, or off"
+            end
+          end
+        end
+
+        private def validate_identity_raw(root : YAML::Any, errors : Array(String)) : Nil
+          hash = root.as_h?
+          return unless hash
+          if node = hash["identity"]?
+            validate_identity_raw_block(node, "identity", errors)
+          end
+          if agents_node = hash["agents"]?
+            if agents = agents_node.as_h?
+              agents.each do |key, value|
+                name = key.as_s? || key.to_s
+                next unless agent_hash = value.as_h?
+                if node = agent_hash["identity"]?
+                  validate_identity_raw_block(node, "agents.#{name}.identity", errors)
+                end
+              end
+            end
+          end
+        end
+
+        private def validate_identity_raw_block(node : YAML::Any, path : String,
+                                                errors : Array(String)) : Nil
+          return if node.raw.nil?
+          hash = node.as_h?
+          unless hash
+            errors << "#{path} must be a mapping"
+            return
+          end
+          hash.each do |key, value|
+            name = key.as_s? || key.to_s
+            if name == "inject"
+              validate_identity_raw_inject(value, "#{path}.inject", errors)
+            else
+              errors << "#{path}.#{name} unknown key"
+            end
+          end
+        end
+
+        private def validate_identity_raw_inject(node : YAML::Any, path : String,
+                                                 errors : Array(String)) : Nil
+          return if node.raw.nil?
+          hash = node.as_h?
+          unless hash
+            errors << "#{path} must be a mapping"
+            return
+          end
+          hash.each do |key, value|
+            name = key.as_s? || key.to_s
+            case name
+            when "enabled"
+              unless value.raw.is_a?(Bool)
+                errors << "#{path}.enabled must be a boolean"
+              end
+            when "time"
+              validate_identity_raw_time(value, "#{path}.time", errors)
+            else
+              errors << "#{path}.#{name} unknown key"
+            end
+          end
+        end
+
+        private def validate_identity_raw_time(value : YAML::Any, path : String,
+                                               errors : Array(String)) : Nil
+          raw = value.raw
+          valid = case raw
+                  when Bool   then raw == false # YAML 1.1: off → false
+                  when String then IDENTITY_TIME_MODES.includes?(raw)
+                  else             false
+                  end
+          return if valid
+          errors << "#{path} must be date, timestamp, or off"
+        end
+
         def validate(config : Config, config_dir : Path? = nil) : Array(String)
           errors = [] of String
           validate_providers(config, errors)
@@ -296,6 +399,7 @@ module Sebas
           validate_session_policies(config, errors)
           validate_compaction(config, errors)
           validate_memory(config, errors)
+          validate_identity(config, errors)
           validate_command(config, errors)
           validate_approval(config, errors)
           validate_mcp(config, errors)
