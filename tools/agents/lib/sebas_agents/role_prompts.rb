@@ -132,9 +132,10 @@ module SebasAgents
         "ruby tools/sebas-process plan",
         "ruby tools/sebas-process claim <issue> --dry-run",
         "ruby tools/sebas-process claim <issue> --apply",
-        "ruby tools/sebas-process resume <issue>",
+        "ruby tools/sebas-process resume <issue> --apply",
         "ruby tools/sebas-process queue",
         "ruby tools/sebas-process queue --apply",
+        "ruby tools/sebas-process unclaim <issue> --dry-run",
         "ruby tools/sebas-process unclaim <issue> --apply",
         "ruby tools/sebas-process verify merge <pr> <issue>"
       ],
@@ -206,7 +207,7 @@ module SebasAgents
         "当前目录应是 sebas 仓库根（含 `shard.yml` 与 `tools/sebas-process`）。",
         "执行顺序：先读 `AGENTS.md`（唯一权威入口）与 `#{ROLE_FILES.fetch(role)}`，再跑「第一步」里的命令。",
         "顺序有冲突时以“先完成后「第一步」命令”为准；文档没写的细节不要猜。",
-        "涉及选卡、依赖、证据时读 `docs/design/process/implementer-loop.md`；",
+        "涉及选卡、依赖、证据时读 `docs/design/process/implementer-loop.md`（选卡由 Coordinator 负责）；",
         "命令与退出码速查读 `docs/design/process/quickstart.md`。",
         "",
         "## 权限边界",
@@ -229,9 +230,7 @@ module SebasAgents
         "- 结论必须锚到实际命令输出；跑不了写“未实测”及原因。",
         "",
         "## 停止条件",
-        "- 返回 `invalid_plan`、`needs_human`、`blocked` 时停止推进，把原因回报给 Maintainer。",
-        "- 元数据缺失或状态冲突时不要猜，不要绕过门禁。",
-        "- 合并前必须过 `verify merge --pre`（退出码 0）且 Verifier 核验（含终验）齐全；Evidence 已退出阻塞链（#326），缺一停。"
+        *stopping_conditions(role)
       ]
       lines.join("\n")
     end
@@ -247,6 +246,22 @@ module SebasAgents
         "`merge_ready` 进合并队列 / `release_ready` 释放租约 / `wait` 等待。",
         "`blocked` / `needs_human` / `invalid_plan` / `handoff_release` / `idle` 一律停止并回报。",
         ""
+      ]
+    end
+
+    def stopping_conditions(role)
+      if role == "implementer"
+        return [
+          "- 分配缺失、lease_id 不匹配、worktree/branch 与分配不符或 scope 冲突时立即停止并报告 Coordinator。",
+          "- 需要扩大 scope、改变验收条件或需要 Maintainer 裁决时停止并报告，不自行决定。",
+          "- 完成后只报告 PR 编号、head SHA、已运行测试、未测试项、scope 是否越界；不自行合并。"
+        ]
+      end
+
+      [
+        "- 返回 `invalid_plan`、`needs_human`、`blocked` 时停止推进，把原因回报给 Maintainer。",
+        "- 元数据缺失或状态冲突时不要猜，不要绕过门禁。",
+        "- 合并前必须过 `verify merge --pre`（退出码 0）且 Verifier 核验（含终验）齐全；Evidence 已退出阻塞链（#326），缺一停。"
       ]
     end
 

@@ -30,7 +30,8 @@
 已有在途动作（`resume_issue` / `resume_pr` / `merge_ready` / `release_ready` /
 `needs_human`）仍作为 `next_action` 返回，只要还有剩余容量，可认领的新卡继续出现在
 `candidates`；`release_ready` 清理已合并租约的同轮即可看到下一批工作。容量已满的
-`wait` 没有剩余槽位，`candidates` 为空。`next` 保持单动作兼容语义不变。
+`wait` 没有剩余槽位，`candidates` 为空；若里程碑/并行轨评估出 `invalid_plan`，则
+`next_action` 覆盖为 `invalid_plan` 并全局停止。`next` 保持单动作兼容语义不变。
 
 ## 2. scope 冲突预算
 

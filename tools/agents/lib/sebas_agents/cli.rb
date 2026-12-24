@@ -2107,7 +2107,7 @@ end
 
         用法：ruby tools/sebas-process <命令> [选项]
 
-        Implementer
+        Coordinator（调度与收口执行模式，不计入 6 个业务角色）
           next            读取 GitHub，输出单一动作（默认只读）
           plan            只读多候选视图：全部就绪候选 + 枚举排除集 + 逐租约动作（#218/#221）
           queue           只读合并队列：队首 PR 与它在合并链上的下一步（#221）
@@ -2116,15 +2116,17 @@ end
                           （不加 --apply 只做 dry-run），verify_pre 通过后同一轮
                           接续；「有条件通过」（可信 verifier 摘要 unverified>0）
                           与连续自动失败达 2 次都停轮交人工
+          claim <issue>   校验并认领一张卡；--apply 才写本地记录
+          resume <issue>  续跑本机已认领卡；--apply 写回 phase
+          unclaim <issue> 收口后释放认领；要求 PR 已合并且 issue completed
+
+        Implementer worker（只接受 Coordinator 明确分配）
           heartbeat <issue> [--pid <worker pid>] [--ttl <秒>] [--apply]
                           写存活心跳（F5）。--apply 才写，且此时 --pid 必填：
                           它必须是 worker 自己的 pid（别用 shell 的 $$）。
                           只读模式不给 --pid 也能用：--ttl <秒> 返回是否已过期；
                           写入结果不附过期判定。--ttl 只作判据提示，不写入记录
                           （阈值属全局策略，按卡配置会变成「谁喊得久谁不死」）。
-          claim <issue>   校验并认领一张卡；--apply 才写本地记录
-          resume <issue>  续跑本机已认领卡；--apply 写回 phase
-          unclaim <issue> 收口后释放认领；要求 PR 已合并且 issue completed
           mark-review <issue>  提 PR 后推进 status 到 In review；--apply 才写远端
 
         Verifier（只读；核验与终验两阶段）
@@ -2147,6 +2149,8 @@ end
           roles <role>           人读：规格 + 权限 + 一句话 + 提示词
           roles --one-line       全部角色的一句话开工文本（直接粘贴）
           roles <role> --one-line      该角色的一句话开工文本
+          roles coordinator --one-line  Coordinator 执行模式的一句话开工文本
+          roles coordinator --prompt-only  Coordinator 执行模式完整提示词
           roles <role> --prompt-only   纯文本完整提示词
           roles <role> --json    机器读：结构化字段
 

@@ -135,13 +135,14 @@ git log --oneline HEAD..origin/<branch>  # 远端是否有别人的新提交
 |---|---|
 | 在 feat/fix/docs 分支上写代码 | force-push 到任何分支 |
 | 提 PR、回复 review、resolve thread | 直接 push 到 main |
-| squash 合并满足 `--pre` 与实际合并条件的 PR | 修改分支保护规则 |
+| 向 Coordinator 报告 PR、head、测试结果与未测项 | 执行 `next` / `claim` / `unclaim` / `queue` / `merge`（Coordinator 独占） |
 | 在独立 worktree 里工作 | 在用户工作目录里直接改文件 |
+| 按分配 scope 修改并自查越界 | 修改分支保护规则 |
 | dependabot 分支评论 @dependabot rebase | push 到 fork PR 的分支 |
 
 ## 验收标准自查
 
-PR 合并前，Implementer 自查 issue 的「验收」节每一条是否都有证据：
+提交 PR 前，Implementer worker 自查 issue 的「验收」节每一条是否都有证据：
 - spec 通过数（CI run 链接）*
 - ameba 0 issues（CI run 链接）*
 - format 绿（CI run 链接）*
@@ -151,7 +152,7 @@ PR 合并前，Implementer 自查 issue 的「验收」节每一条是否都有�
 \* 纯文档 PR（仅改 docs/、*.md、LICENSE 等）豁免 spec/ameba/format 三项——
 CI 的 changes job 会跳过这些步骤，以 docs-check 和 review 意见按证据处置作为验收依据。
 
-缺任一条 → 不合并，先补证据。
+缺任一条 → 先补证据再报告，由 Coordinator 按合并队列收口。
 
 ## 合并前置（缺一不可）
 
@@ -168,7 +169,7 @@ review thread 全部解决（Evidence 已退出合并前置，#326）。必须�
 
 1. `verify merge --pre` 返回 `ok: true` 且退出码 0。
 2. Verifier 核验结论无 `blocker` / `must_fix`。
-3. Verifier 终验阶段结论为 `通过`（`有条件通过` 需 Maintainer 裁决，Implementer 不得自行合并）。
+3. Verifier 终验阶段结论为 `通过`（`有条件通过` 需 Maintainer 裁决，Coordinator 不得自行合并）。
    终验用 `verify merge <pr> <issue> --final --fixes <fixes.json>`，must_fix 由 checker 逐项复跑。
 4. spec×2（macOS 暂停期间）、ameba、verify 均实际 `SUCCESS`，且未解决 review thread 为 0。
    不以 `CLEAN` 或 `UNSTABLE` 统称代替逐项检查；必检 `SKIPPED` 视为未执行，不予放行。
@@ -176,6 +177,7 @@ review thread 全部解决（Evidence 已退出合并前置，#326）。必须�
    bot 缺席、故障、取消或失败不能替代确定性 CI，也不能阻塞它。
 
 Implementer **不能自己验收**：核验与终验两阶段必须在与实现者不同的独立上下文中运行（#124 起 Reviewer 并入 Verifier，两阶段分离进程）。
+合并由 Coordinator 按单一队列执行，worker 不执行 `queue` / `merge`。
 `gh pr merge` 是写操作，没有 dry-run；执行前必须先跑上面的 `--pre`。
 
 **不传 `--pre` 的 `verify merge` 是合并后核验**（要求 PR 已合并、issue 已 completed）。
@@ -206,7 +208,7 @@ ruby tools/sebas-process verify merge <pr> <issue>
 ```ruby
 require_relative "tools/agents/lib/sebas_agents"
 
-# 只读选卡：输出单一动作，不写任何东西。
+# Coordinator 只读选卡：输出单一动作，不写任何东西。
 action = SebasAgents::Policy::Selection.select_action(snapshot, record: run_record)
 # => #<data SebasAgents::Model::Action action="claim_issue", ...>
 
@@ -215,11 +217,21 @@ evaluation = SebasAgents::Policy::Dependencies.evaluate(issue, snapshot)
 evaluation.ready? # => true / false
 ```
 
-执行器入口（写操作集中于此，默认 dry-run）：
+Coordinator 入口（worker 禁止执行）：
 
 ```sh
 ruby tools/sebas-process next
+ruby tools/sebas-process plan
 ruby tools/sebas-process claim <issue> --apply
+ruby tools/sebas-process queue --apply
+```
+
+Implementer worker 入口：
+
+```sh
+ruby tools/sebas-process heartbeat <issue> --apply --pid <worker pid>
+ruby tools/sebas-process mark-review <issue> --apply
+ruby tools/sebas-process verify docs <path...>
 ```
 
 完整要求的命令序列见 [quickstart.md](quickstart.md) 与

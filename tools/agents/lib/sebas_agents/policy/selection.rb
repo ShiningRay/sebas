@@ -10,7 +10,8 @@ module SebasAgents
     #   与带枚举码的排除集（reason=枚举码，detail=与 next 一致的人类可读
     #   原因），容量取快照的 capacity（缺省 1）。无在途动作时首选与 next
     #   恒等；有在途动作时 next_action 仍为该动作，剩余容量内的新卡候选继续
-    #   返回（派发模式），invalid_plan 仍全局停止。
+    #   返回（派发模式）。invalid_plan 仍全局停止：里程碑/并行轨评估出的
+    #   invalid_plan 会覆盖在途动作成为 next_action。
     module Selection
       require "set"
 
@@ -72,9 +73,9 @@ module SebasAgents
       # 恒等由共用 evaluate_milestone 结果构造保证。
       #
       # 派发模式（coordinator）：除 invalid_plan 外，在途动作不再提前清空候选。
-      # next_action 仍是在途动作（与 next 恒等），但剩余容量还能认领的新卡继续
-      # 出现在 ready 里；release_ready 清理已合并租约时同轮即可看到下一批工作。
-      # 容量已满（wait）没有剩余槽位，保持空候选。
+      # next_action 仍是在途动作（无更晚的 invalid_plan 覆盖时与 next 恒等），
+      # 但剩余容量还能认领的新卡继续出现在 ready 里；release_ready 清理已合并
+      # 租约时同轮即可看到下一批工作。容量已满（wait）没有剩余槽位，保持空候选。
       def plan(snapshot, record: nil, records: [], coordinator_id: nil)
         routing = Routing.routing(snapshot, record, records: records)
         pending = routing.action

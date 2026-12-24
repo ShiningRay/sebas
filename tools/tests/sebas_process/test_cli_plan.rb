@@ -406,6 +406,56 @@ class PlanCommandTest < Minitest::Test
     assert_includes view.invalid_reason, "目标分支"
   end
 
+  # 里程碑评估出的 invalid_plan 覆盖在途动作（全局停止，不返回候选）。
+  def test_invalid_milestone_overrides_pending_lease_action
+    data = snapshot(
+      issues: [
+        issue(1, body: automation(order: [4, 1], scope: ["src/a/"]), status: "In progress"),
+        issue(2, body: automation(order: [4, 2], scope: ["src/b/"])),
+        issue(3, body: automation(order: [4, 2], scope: ["src/c/"]))
+      ],
+      capacity: 2
+    )
+    view = plan(data, record: {"issue" => 1, "phase" => "claimed"})
+    assert_equal "invalid_plan", view.next_action
+    assert_equal [], view.ready
+    assert_includes view.invalid_reason, "计划顺序"
+  end
+
+  # 在途动作存在且主线 blocked 时，并行轨候选仍可补位。
+  def test_pending_lease_action_exposes_parallel_track_candidate
+    data = snapshot(
+      issues: [
+        issue(1, body: automation(order: [4, 1], scope: ["src/a/"]), status: "In progress"),
+        issue(2, labels: ["needs:human"], body: automation(order: [4, 2])),
+        issue(9, milestone: 1, body: automation(order: [4, 1], scope: ["src/b/"]))
+      ],
+      milestones: [
+        milestone(number: 2, order: "4", track: "main", open_issues: 2),
+        milestone(number: 1, order: "4x", track: "parallel", open_issues: 1)
+      ],
+      capacity: 2
+    )
+    view = plan(data, record: {"issue" => 1, "phase" => "claimed"})
+    assert_equal "resume_issue", view.next_action
+    assert_equal [9], view.ready.map(&:number)
+  end
+
+  # settled 记录（PR 已合并、issue 仍 open In progress）不占容量：容量 1 仍可给出候选。
+  def test_settled_open_record_does_not_consume_capacity
+    data = snapshot(
+      issues: [
+        issue(1, body: automation(order: [4, 1], scope: ["src/a/"]), status: "In progress"),
+        issue(2, body: automation(order: [4, 2], scope: ["src/b/"]))
+      ],
+      pull_requests: [pr_fixture(50, issue: 1, state: "MERGED")],
+      capacity: 1
+    )
+    view = plan(data, record: {"issue" => 1, "pr" => 50, "phase" => "claimed"})
+    assert_equal "release_ready", view.next_action
+    assert_equal [2], view.ready.map(&:number)
+  end
+
   # CLI 级：--record / runs 记录走同一派发逻辑，release_ready 的 payload 带 candidates。
   def test_cli_plan_release_ready_payload_includes_candidates
     data = snapshot(

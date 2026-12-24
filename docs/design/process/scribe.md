@@ -46,7 +46,7 @@ Scribe 仅在收到 Maintainer 明确排期指令后执行机械落地。实现�
 5. 建立 Proposal ↔ 设计文档 ↔ 工作包回链；父卡只做分组，不能代替依赖声明。
 6. 回报任务卡链接、未决外部依赖和开工三闸；**不直接指令 Implementer 开工**。
 
-只允许无 kind label（即 work_package）的卡在条件齐备后由 Implementer 经既有选卡流程认领；
+只允许无 kind label（即 work_package）的卡在条件齐备后由 Coordinator 经既有选卡流程认领并分配 worker；
 `kind:tracking` 父卡与 `kind:design` 设计卡（label 表达，#331）都不进入实现选卡。挂了 milestone 也不代表可执行，
 也不豁免开工三闸。`kind=design` 的卡由 Scribe 执行，交付物是设计定稿候选，
 不创建实现子卡、不指令 Implementer 开工。
