@@ -285,7 +285,7 @@ Implementer 侧自动化证据齐备：M11.4 WP1–WP4 已合入，WP5 隔离实
 ---
 # M11.5 transcript 全文检索验收段（WP6 #976 自动化证据汇编，2026-12-24）
 > 期：M11 · v0.9.0；子期：M11.5；契约：[transcript-full-text-search.md](../proposals/transcript-full-text-search.md) §4–§6、§9。**执行与验收分离**：本段是 Implementer 侧隔离实例验收证据汇编（新增验收 spec + 既有 spec + CI），不是独立 Verifier 终验结论；终验由独立 Verifier 进程复核，v0.9.0 发版裁决归 Maintainer。行版口径：2026-12-24，`feat/976` 分支（base `dfad1b3e`，已含 #968）；范围 M11.5 六包（#971–#976）、E1–E16、故障注入、性能基线、对照组与五条 No-Go 红线。
-- 包：WP1 #971 PR #1202 squash `fcc8b54`；WP2 #972 PR #1207 squash `8579b07`；WP3 #973 PR #1208 squash `c98373a`；WP4 #974 PR #1209 squash `b4c2432`；WP5 #975 PR #1211 squash `4a9a828`；WP6 #976 本 PR。
+- 包：WP1 #971 PR #1202 squash `fcc8b54`；WP2 #972 PR #1207 squash `8579b07`；WP3 #973 PR #1208 squash `c98373a`；WP4 #974 PR #1209 squash `b4c2432`；WP5 #975 PR #1211 squash `4a9a828`；WP6 #976 本 PR（#1223）。
 
 ## 环境与结果（2026-12-24，本机 Windows lane）
 - 夹具：`spec/support/m11_5_acceptance_support.cr`（隔离临时目录、临时 SQLite、管理面 IPC/HTTP 双端、Gateway 装载实例、可推进单调时钟；沿用 `-Wl,--no-export-dynamic` Linux 链接注解）；验收 spec：`m11_5_transcript_search_e2e_acceptance_spec.cr`（13 例）、`..._fault_acceptance_spec.cr`（4 例）、`..._perf_acceptance_spec.cr`（1 例）。
@@ -332,7 +332,7 @@ Implementer 侧自动化证据齐备：M11.4 WP1–WP4 已合入，WP5 隔离实
 - 性能数字仅本机 Windows lane 样本；CI 两平台仅以验收 spec 阈值（50ms/500ms/500ms）复核，不代表所有硬件；E15 真实后台回填与检索并发未压测。
 - E16 以文档断言 + `check_docs`/`verify docs`/anchors 为证据，未人读逐句；`docs/design/proposals/` 未改（非目标）。
 ## 发版口径与检查清单（M11.5）
-- [x] M11.5 WP1–WP5 #971–#975 已合入（PR #1202/#1207/#1208/#1209/#1211）；WP6 #976 本 PR 提交验收证据；契约 §6 E1–E16 逐项有证据或标注未验证；五条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0；改动文档 `verify docs` 与 anchors 通过。
+- [x] M11.5 WP1–WP5 #971–#975 已合入（PR #1202/#1207/#1208/#1209/#1211）；WP6 #976 本 PR（#1223）提交验收证据；契约 §6 E1–E16 逐项有证据或标注未验证；五条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0；改动文档 `verify docs` 与 anchors 通过。
 - [ ] PR CI 必检全绿（待 GitHub checks 最终核验）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.6/M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露；[ ] v0.9.0 发版产物校验随 release 流程执行。
 ## 判定
 Implementer 侧自动化证据齐备：M11.5 WP1–WP5 已合入，WP6 隔离实例验收 18 例、定向 142 例全过，E1–E16 逐项映射，五条 No-Go 红线未复现，标准四条本机等价通过，未验证项如实列出；**本记录不替代独立 Verifier 终验，也不构成 Maintainer Go 裁决**；PR CI 与 M11 其余子期清零待收口。
