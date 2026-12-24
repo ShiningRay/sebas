@@ -1,7 +1,7 @@
 require "file_utils"
-require "yaml"
 require "digest/sha256"
 require "./agents"
+require "../platform/config/agent_manifest_parser"
 
 # 模板库（M10.5-WP2 #917，契约 agent-template-semantics.md §4.2）：
 # 根 `<data_dir>/templates/`，与 agents/、skills/ 同构；根不存在视为空库不报错。
@@ -23,22 +23,15 @@ module Sebas
         @root = templates_root
       end
 
-      # 模板库 id 清单：子目录含 SOUL.md 即模板条目（与 agents_root 同构）。
+      # 模板库 id 清单：只返回解析通过的模板条目，保持排序。
       def ids : Array(String)
-        return [] of String unless Dir.exists?(@root)
-        ids = Dir.children(@root).select do |entry|
-          dir_path = @root / entry
-          File.directory?(dir_path) && File.exists?(dir_path / "SOUL.md")
-        end
-        ids.sort
+        scan_entries(emit_warnings: false).map(&.id)
       end
 
-      # 治理字段视图（templates.list 回执）：按 id 排序，缺省字段容错。
+      # 治理字段视图（templates.list 回执）：按 id 排序；缺省字段容错，
+      # 非法条目剔除并记 warn（#939，契约 agent-manifest-format.md §4.5）。
       def entries : Array(Entry)
-        ids.map do |id|
-          meta = parse_meta(@root / id)
-          Entry.new(id, meta[:version], meta[:description], meta[:deprecated])
-        end
+        scan_entries(emit_warnings: true)
       end
 
       # 克隆基底双源解析：模板库优先，agents_root 现有目录回退；两处皆无返回 nil。
@@ -74,23 +67,49 @@ module Sebas
         end
       end
 
-      # template.yml 容错解析：缺省 version v0、无描述、非 deprecated。
-      private def parse_meta(dir : Path) : {version: String, description: String, deprecated: Bool}
-        version = "v0"
-        description = ""
-        deprecated = false
-        meta_path = dir / "template.yml"
-        if File.exists?(meta_path)
-          begin
-            doc = YAML.parse(File.read(meta_path))
-            version = doc["template_version"]?.try(&.as_s?) || version
-            description = doc["description"]?.try(&.as_s?) || description
-            deprecated = doc["deprecated"]?.try(&.as_bool?) || deprecated
-          rescue ex : YAML::ParseException
-            Log.warn { "template.yml unparsable: #{meta_path} (#{ex.message}); defaults apply" }
+      private def scan_entries(emit_warnings : Bool) : Array(Entry)
+        return [] of Entry unless Dir.exists?(@root)
+        entries = [] of Entry
+        Dir.children(@root).sort.each do |id|
+          dir = @root / id
+          next unless template_dir?(dir)
+          if entry = parse_entry(dir, id, emit_warnings)
+            entries << entry
           end
         end
-        {version: version, description: description, deprecated: deprecated}
+        entries
+      end
+
+      # template.yml 折回 AMF（模板容错档）：缺省治理字段 v0 / 空串 / false；
+      # 文件缺失整目录按缺省处理，非法条目返回 nil 并由 entries 记一条 warn。
+      private def parse_entry(dir : Path, id : String, emit_warnings : Bool) : Entry?
+        meta_path = dir / "template.yml"
+        return Entry.new(id, "v0", "", false) unless File.exists?(meta_path)
+        manifest = Platform::Config::AgentManifestParser.parse(
+          File.read(meta_path),
+          source: meta_path.to_s,
+          filename_id: id,
+          strictness: Platform::Config::AgentManifest::Strictness::Template,
+        )
+        if manifest.persona.default?
+          Entry.new(
+            id,
+            manifest.template_version || "v0",
+            manifest.description || "",
+            manifest.deprecated || false,
+          )
+        else
+          warn_invalid(meta_path, "persona must be defined in SOUL.md", emit_warnings)
+          nil
+        end
+      rescue ex : Platform::Config::AgentManifestError
+        warn_invalid(dir / "template.yml", ex.errors.join("; "), emit_warnings)
+        nil
+      end
+
+      private def warn_invalid(meta_path : Path, reason : String, emit : Bool) : Nil
+        return unless emit
+        Log.warn { "template.yml invalid: #{meta_path} (#{reason}); entry skipped" }
       end
     end
   end

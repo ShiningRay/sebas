@@ -90,6 +90,11 @@
   不做自动迁移。
 - 发现面取最小组：`templates.list` 按 id 排序即可，不做 category / tags 分组——模板不是
   AgentConfig 节点，#147 的字段不适用于模板层。
+- 2026-12-24 修订（M11.2-WP4 #939）：`template.yml` 折回 AMF v1 语法，经与导入共用的
+  `AgentManifestParser` 模板容错档解析；`amf`/`id` 与治理字段按 AMF 校验，缺 `amf` 键仍按 v1
+  兼容，缺省治理字段仍为 v0 / 空串 / false。模板条目不得内联人格（人格只来自同目录 SOUL.md）；
+  解析失败或含人格字段的条目从 `templates.list` 的 `templates` / `entries` 中剔除并记一条 warn，
+  不阻塞启动；回执形状与治理字段语义不变。可选实例化缺省字段由解析器接受，但不改变本期实例化语义。
 
 ### 4.3 实例化契约
 

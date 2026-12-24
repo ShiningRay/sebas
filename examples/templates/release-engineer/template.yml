@@ -1,3 +1,5 @@
+amf: v1
+id: release-engineer
 template_version: v1
 description: 发布工程师模板：按发版清单执行并留痕。
 deprecated: false
