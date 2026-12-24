@@ -6,6 +6,7 @@ require "../keys/credential_ref"
 require "./duration"
 require "../../sessions/scheduling/policy"
 require "../bus/conversation_target"
+require "./agent_manifest_parser"
 
 # 配置加载链（M0-WP2）：读盘 → expand_env → YAML → validate! 失败即拒启
 # （复用 autobot loader.cr:152-166 现链思想，design.md §11.2②；校验器为独立纯函数便于 M1-WP8 热更新先验后换复用）
@@ -55,8 +56,14 @@ module Sebas
                          env_lookup : Proc(String, String?)? = nil) : Config
           expanded, missing = expand_env_vars_with_missing(raw, env_lookup)
           config = Config.from_yaml(expanded)
+          errors = [] of String
+          # agents.d 装载（M11.2-WP2 #937）：与主配置同目录，目录不存在视为空。
+          merge_agents_d(config, config_dir, errors)
           apply_default_agent(config)
-          errors = validate(config, config_dir)
+          config.agents.each_key do |id|
+            config.agent_origins[id] = "config" unless config.agent_origins.has_key?(id)
+          end
+          errors.concat(validate(config, config_dir))
           # 日历写目标与只读连接器（M7 #645 / §9.13）：声明即要求完整；整段留空也必须无害
           begin
             config.calendar.validate_projection!
@@ -184,7 +191,82 @@ module Sebas
           validate_command(config, errors)
           validate_approval(config, errors)
           validate_mcp(config, errors)
+          # agents.d 条目的校验错误统一带来源 agents.d/<file>#<id>.<field>
+          # （M11.2-WP2 #937）：解析器错误已带来源，这里改写下层校验器按
+          # agents.<id> 生成的路径；主配置条目保持原路径不变。
+          rewrite_agents_d_errors(config, errors)
           errors
+        end
+
+        # agents.d/ 合并（M11.2-WP2 #937，契约 agent-manifest-format.md §4.3）：
+        # 主配置同目录、按文件名排序、一个 YAML 文件一份 AMF、文件名即 id；
+        # 主配置同名节点整节点覆盖（不字段合并）；重复 id 属配置错误。
+        # 目录不存在视为空；子目录与非 YAML 文件忽略。
+        private def merge_agents_d(config : Config, config_dir : Path?, errors : Array(String)) : Nil
+          return unless config_dir
+          dir = config_dir / "agents.d"
+          return unless Dir.exists?(dir)
+          files = Dir.children(dir).select { |name| File.file?(dir / name) && agents_d_file?(name) }.sort!
+          return if files.empty?
+
+          # model 省略时的运行期兜底：main 的 model（若无 main 则取默认 main 的目标）。
+          # 模板继承在导入/模板路径解析，装载层只负责配置真相。
+          fallback_model = config.agents["main"]?.try(&.model) || default_agent_target(config)[1]
+          seen = Set(String).new
+          files.each do |file|
+            source = "agents.d/#{file}"
+            ext = File.extname(file)
+            filename_id = file[0, file.size - ext.size]
+            begin
+              manifest = AgentManifestParser.parse(
+                File.read(dir / file),
+                source: source,
+                filename_id: filename_id,
+                strictness: AgentManifest::Strictness::Import,
+                fallback_model: fallback_model
+              )
+            rescue ex : AgentManifestError
+              errors.concat(ex.errors)
+              next
+            rescue ex : File::Error
+              errors << "#{source}#<unknown>.file: cannot read: #{ex.message}"
+              next
+            end
+
+            id = manifest.id
+            unless seen.add?(id)
+              errors << "#{source}##{id}.id duplicates an earlier agent id in agents.d"
+              next
+            end
+            if config.agents.has_key?(id)
+              Log.info { "agents.d entry '#{source}' overridden by main config agents.#{id}" }
+              config.agent_origins[id] = "config"
+              next
+            end
+            begin
+              config.agents[id] = manifest.to_agent_config(fallback_model)
+            rescue ex : AgentManifestError
+              errors.concat(ex.errors)
+              next
+            end
+            config.agent_origins[id] = "agents.d"
+            config.agent_sources[id] = source
+          end
+        end
+
+        private def agents_d_file?(name : String) : Bool
+          ext = File.extname(name).downcase
+          ext == ".yml" || ext == ".yaml"
+        end
+
+        private def rewrite_agents_d_errors(config : Config, errors : Array(String)) : Nil
+          config.agent_sources.each do |id, source|
+            from = "agents.#{id}"
+            to = "#{source}##{id}"
+            errors.map! do |line|
+              line.gsub("#{from}.", "#{to}.").gsub("#{from}:", "#{to}:")
+            end
+          end
         end
 
         # 命令执行配置（M8.4-WP1 #496）：默认关闭；打开即要求 workspace_root 与合法 shell.kind。

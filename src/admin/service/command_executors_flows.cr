@@ -129,7 +129,9 @@ module Sebas
           entries = ids.map do |id|
             agent = config.agents[id]
             JSON::Any.new({
-              "id"           => JSON::Any.new(id),
+              "id" => JSON::Any.new(id),
+              # agents.d 装载来源（M11.2-WP2 #937）：config / agents.d。
+              "origin"       => JSON::Any.new(config.agent_origins[id]? || "config"),
               "display_name" => JSON::Any.new(agent.display_name),
               "model"        => JSON::Any.new(agent.model),
               "category"     => JSON::Any.new(agent.category),

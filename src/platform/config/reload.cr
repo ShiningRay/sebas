@@ -37,6 +37,9 @@ module Sebas
         @debouncing = Atomic(Bool).new(false)
         @env_path : Path?
         @env_mtime : Time?
+        # agents.d 目录指纹（M11.2-WP2 #937）：目录不存在、文件增删改都能触发
+        # 轮询兜底；文件 watch 是主路，目录新建后的内部事件依赖这里兜底。
+        @agents_d_fingerprint : String
 
         getter config_path : String
 
@@ -51,6 +54,7 @@ module Sebas
           @env_path = @env_file.try { |candidate| Path[candidate].expand }
           @mtime = File.exists?(@path) ? File.info(@path).modification_time : nil
           @env_mtime = env_file_mtime
+          @agents_d_fingerprint = agents_d_fingerprint
         end
 
         # 读盘 → expand_env → YAML → validate → Atomic 换引用 → 组件重应用。
@@ -113,6 +117,7 @@ module Sebas
           end
           @mtime = File.exists?(@path) ? File.info(@path).modification_time : nil
           @env_mtime = env_file_mtime
+          @agents_d_fingerprint = agents_d_fingerprint
           Log.info { "config reloaded (path=#{@path})" }
           ReloadResult.new(true, [] of String, applied.restart_required, applied.degraded)
         rescue ex : ConfigError | ValidationError
@@ -144,13 +149,17 @@ module Sebas
             watched_paths << env_path
           end
           parents = watched_paths.map(&.parent).uniq!
+          agents_d = @path.parent / "agents.d"
           watcher = FileWatcher.watcher
-          parents.each do |parent|
-            watcher.watch([parent.to_s], recursive: false) do |event|
-              next unless watched_paths.any? { |target| Path[event.path].expand.to_s.downcase == target.to_s.downcase }
-              next unless {"Created", "Modified", "Renamed", "Deleted"}.includes?(event.kind.to_s)
-              schedule_debounced_reload
-            end
+          watch_targets = parents.map(&.to_s)
+          watch_targets << agents_d.to_s if Dir.exists?(agents_d)
+          watcher.watch(watch_targets, recursive: false) do |event|
+            path = Path[event.path].expand
+            target_hit = watched_paths.any? { |target| path.to_s.downcase == target.to_s.downcase }
+            agents_d_hit = agents_d_event?(path, agents_d)
+            next unless target_hit || agents_d_hit
+            next unless {"Created", "Modified", "Renamed", "Deleted"}.includes?(event.kind.to_s)
+            schedule_debounced_reload
           end
           @watcher = watcher
           @watching.set(true)
@@ -195,11 +204,37 @@ module Sebas
         private def reload_if_mtime_changed : Nil
           config_changed = File.exists?(@path) && File.info(@path).modification_time != @mtime
           env_changed = env_file_mtime != @env_mtime
-          return unless config_changed || env_changed
+          agents_d_changed = agents_d_fingerprint != @agents_d_fingerprint
+          return unless config_changed || env_changed || agents_d_changed
           reload_from_file
         rescue ex : ::Exception
           # 轮询兜底自身不得死亡（半写瞬态读文件等）；下轮重试
           Log.warn { "config poll error: #{ex.message}" }
+        end
+
+        private def agents_d_event?(path : Path, agents_d : Path) : Bool
+          candidate = path.expand.to_s.downcase
+          dir = agents_d.expand.to_s.downcase
+          return true if candidate == dir
+          ext = File.extname(candidate)
+          return false unless ext == ".yml" || ext == ".yaml"
+          parent = Path[candidate].parent.to_s.downcase
+          parent == dir
+        end
+
+        private def agents_d_fingerprint : String
+          dir = @path.parent / "agents.d"
+          return "absent" unless Dir.exists?(dir)
+          entries = Dir.children(dir).select do |name|
+            ext = File.extname(name).downcase
+            (ext == ".yml" || ext == ".yaml") && File.file?(dir / name)
+          end.sort!
+          entries.map do |name|
+            info = File.info(dir / name)
+            "#{name}:#{info.size}:#{info.modification_time.to_unix_ms}"
+          end.join("|")
+        rescue ex : File::Error
+          "error:#{ex.message}"
         end
       end
     end

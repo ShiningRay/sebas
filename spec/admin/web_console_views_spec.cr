@@ -48,6 +48,29 @@ module Sebas
           ::Sebas::Platform::Config::CURRENT.set(previous)
         end
       end
+
+      it "agents.list 标出 origin：主配置 config、agents.d 条目 agents.d" do
+        dir = Path[Dir.tempdir, "sebas-views-spec", "origin-#{Random::Secure.hex(4)}"]
+        FileUtils.mkdir_p(dir / "agents.d")
+        File.write(dir / "agents.d" / "writer.yml", "amf: v1\nid: writer\nmodel: fake/writer\n")
+        previous = ::Sebas::Platform::Config::CURRENT.get
+        begin
+          ::Sebas::Platform::Config::CURRENT.set(
+            ::Sebas::Platform::Config::Loader.from_content("agents:\n  main: { model: fake/chat }\n", dir))
+          store = views_store
+          commands = Admin::Service::Commands.new(store, Path[Dir.tempdir])
+          result = commands.call("agents.list", {} of String => JSON::Any) || raise "agents.list missing"
+          result.status.should eq 200
+          by_id = payload_of(result)["agents"].as_a.to_h do |agent|
+            {agent["id"].as_s, agent["origin"].as_s}
+          end
+          by_id["main"].should eq("config")
+          by_id["writer"].should eq("agents.d")
+          store.close
+        ensure
+          ::Sebas::Platform::Config::CURRENT.set(previous)
+        end
+      end
     end
 
     describe "sessions.read 分页" do
