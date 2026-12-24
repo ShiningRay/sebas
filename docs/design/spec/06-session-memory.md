@@ -86,6 +86,15 @@
   agent 做存量回填（memo 标记可重入，失败只告警不阻断），运行期非递归目录 watch 同步增、改、删。
   `memory.search` 增可选 `kind` 过滤；模型侧 `kind=note` 条目按调用方 agent 归属过滤（key 前缀即 agent_id），
   reception 默认档仍不含 `memory.search`。
+- **巩固 fiber**（M11.3-WP4 #959，契约 [agent-memory-layers.md](../proposals/agent-memory-layers.md) §4.5/§4.6）：
+  `MemoryConsolidator` 独立 supervisor 子树（gateway run 启动、shutdown 停止、reload 复用实例），按 Agent 用其
+  绑定的 Provider 实例（`Pool#for_agent`）把新增 user / agent 转写消化进 `MEMORY.md` 与 `USER.md`。每 Agent 的
+  memo 记游标与时间：首次启用取当前最大 transcript id、不回填历史；输入只取非 archived、非 `fork_child` 会话中
+  id 大于游标的 user / agent 行（按 id 升序，超字符上限截尾保最近并记日志）；未巩固消息数达 `memory.consolidate.window`
+  或全部会话闲置达 `idle_after` 且存在未巩固消息时触发（先到者；同 Agent 同时至多一个在途）。写回前比对文件
+  指纹，输出为空/超限/模型失败/写回失败/手改均保留旧文件与游标、账本记 `memory.consolidation_failed`（只含原因
+  类别）；同一批消息不自动重试，新消息到达后可再触发；成功后原子整写两份文件、USER 过敏感过滤（日志只报条数与
+  类别），推进游标并记 `memory.consolidated`（游标区间、消息数、是否截断、耗时、输出字节数；不含正文）。
 - **巩固流程**：会话消息数超 `memory_window` 时后台 fiber 用 LLM 产出更新（autobot A5：`memory_manager.cr` 机制；注意其教训——巩固不得与用户 turn 共用全局单 provider，须用该 agent 绑定的 provider 实例）。
 - **FTS5 检索**：会话与记忆全文索引建在主 SQLite（Hermes FTS5 session search 同路线；旁证建议 4：多账号会话量下 grep 两层不可持续，直接上 FTS5）。
 
