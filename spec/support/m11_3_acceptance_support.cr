@@ -20,6 +20,7 @@ require "./fake_smtp_server"
 # 该注解只作用于包含本夹具的 spec 二进制，不影响产品构建与运行。
 @[Link(ldflags: "-Wl,--no-export-dynamic")]
 lib M113NoExportDynamic
+  fun getenv(name : UInt8*) : UInt8*
 end
 
 # 记录每次 provider 请求并按脚本返回（未写脚本时回 "ok"）。
@@ -133,6 +134,8 @@ module M113Acc
   extend self
 
   def tmp_dir(name : String) : Path
+    # 引用该 lib 使 Link 注解进入链接参数（lib 未被引用时 Crystal 不会输出其注解）。
+    raise "PATH unavailable" if M113NoExportDynamic.getenv("PATH".to_unsafe).null?
     dir = Path[Dir.tempdir, "sebas-m113-acceptance", "#{name}-#{Random::Secure.hex(5)}"]
     FileUtils.mkdir_p(dir)
     dir
