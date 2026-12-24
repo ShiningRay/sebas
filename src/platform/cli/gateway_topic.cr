@@ -58,10 +58,14 @@ module Sebas
               decision.anchor, decision.transcript)
             sealed_ok = !outcome.nil?
             if outcome
-              Log.info { "token trigger sealed segment #{outcome.sealed.segment_id} (session=#{session_key} anchor=#{decision.anchor})" }
+              Log.info do
+                "turn-boundary seal committed segment #{outcome.sealed.segment_id} (session=#{session_key} anchor=#{decision.anchor})"
+              end
             end
           rescue ex : ::Exception
-            Log.warn(exception: ex) { "token trigger seal failed (session=#{session_key}); segment kept open" }
+            Log.warn(exception: ex) do
+              "turn-boundary token trigger seal failed (session=#{session_key}); segment kept open"
+            end
           end
 
           current_open = @store.open_topic_segment(session_key)
