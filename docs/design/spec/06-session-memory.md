@@ -107,6 +107,27 @@
   - `sessions.dormant`（`mark_dormant`，时间阈值）仍只翻 status、不封口，它与「dormant = 无 open 段」的关系待裁决（[#160](https://github.com/ShiningRay/sebas/issues/160) 勘误 4）；`session.compact.*` payload 未动。
   - 验收 E1–E15 的隔离实例证据归 M11.6-WP5（#984）；本卡只回写文档，未实测真实 provider usage 分布、压缩延迟与封口频率。
 
+### 6.1.2 email 入站正文、原件与丢弃提示（M12.3-WP1–WP3）
+
+- **转录正文是解码后文本**：email 的 `transcripts.content`、Provider 消息与来源字段只使用渠道边界归一后的合法 UTF-8 文本
+  （`Mime.render_body`：`text/plain` 优先 / HTML 提取 / 附件元数据 / 截断；charset scrub 见 [§5.4.1](05-multi-account.md)），
+  不写原始 MIME、传输编码、HTML 包装或附件二进制。`SourceContext.subject`/`sender_name` 为 RFC 2047 解码后的主题/显示名，
+  `peer` 仍是发件地址；`Message-ID`/`In-Reply-To`/`References` 只在 `ParsedMail` 与 `message.raw` 可见，不参与线程/会话键。
+  来源标记沿用 §6.1 `[source ...]` 首行（`sender_name` 在 `subject` 后，空值省略，值经 `clean`/百分号编码不可伪造边界），
+  `session.read` 等读出口同形。
+- **原件旁路与留存提示**：原始 MIME 默认不落盘；仅 `inbound_raw.enabled=true` 且 adapter 在推进游标前成功原子写出
+  `data_dir/inbound_raw/sha256(event_id).eml` 时，正文末才追加来源生成的 `[mail raw retained: event_id=<id>; use message.raw to read it]`
+  （写盘失败/超限/关闭不附）；原件不自动进 Prompt 或转录。admission accepted（含前台）后才写 `inbound_raw` 索引
+  （duplicate/rejected 不写）；存量转录不回填（Q8）。
+- **按需读取与 scrub**：`message.raw` 只按 `ToolContext.session_key` 读当前会话留存原件（清单/结构/`part` 分页/附件解出），
+  不回退读其它会话或 IMAP；边界、错误码与附件台账见 [§10](10-security.md) §10.9。入站 `content`/`subject`/`sender_name`
+  在总线发布、schedule/前台 admission、process 与 `append_transcript` 前统一 scrub（非法 UTF-8→U+FFFD，合法字节不变）；
+  `strip_email_quote_junk` 对非法输入不再抛异常。
+- **丢弃提示不是转录**：仅 email 的 `no_binding` / `admission_rejected` 写 `inbound_drops` 元数据（无正文）；
+  `GatewaySkills#turn_system_prompt` 在当前会话下一轮系统提示末段附一次 `Inbound messages dropped for this session (shown once; not in transcript):`
+  列表（含 event_id/reason/bytes/peer/created_at），生成后即置 `notified_at`，不再出现、其它会话不可见、不写入 transcript；
+  管理面查询见 [§9](09-admin-protocol.md) §9.2。
+
 ### 6.2 记忆分层
 
 | 层 | 内容 | 存储 | 写者 / 写口径 |

@@ -165,3 +165,35 @@
   仍须 TLS 反代，见契约 §9）；WP4 文档/示例回写已完成（#1029；示例见
   [examples/workflows/webhook-hmac.yaml](../../../examples/workflows/webhook-hmac.yaml)），WP5 独立验收/故障注入
   （#1030）仍待；真实公网/TLS 与外部调用方签名联调、三平台外的真机未实测。
+
+### 10.9 Email 入站原件留存与 message.raw（M12.3-WP1–WP3）
+
+- **默认关闭与配置边界**：`inbound_raw.enabled` 缺省 false；关闭时不创建 `inbound_raw/`、不写原件/索引/提示，
+  但 `max_message_bytes` 仍作为取信预检与解析上限（缺省 26_214_400 字节，实际校验 1..67_108_864；`retain_days`
+  缺省 30，1..365）。未知键/错误类型/越界在装载期拒绝并定位 `inbound_raw.<field>`；热更新失败整体保留旧配置，
+  启用/变更在 reload 成功后下一次入站生效，非法候选不改运行中 adapter。
+- **落盘权限与路径护栏**：仅启用且 ≤`max_message_bytes` 的 email 原件落在 `<data_dir>/inbound_raw/`；
+  目录 0700、文件 0600、同目录临时文件 + fsync + rename 原子写；文件名 `<sha256(event_id)>.eml`（不直接用
+  `event_id` 作路径）；附件解出到 `<hash>/attachments/<序号>-<净化名>`（同 0700/0600；basename、去控制符与
+  Windows 非法字符、折叠 `..`、80 字节截断、缺省 `attachment-<n>.bin`）；所有表内相对路径受 `inbound_raw/`
+  根约束，拒绝绝对路径/盘符/`..`/反斜杠绕过/控制字符，不接受外部路径；SQLite 只存索引元数据，不存 BLOB。
+- **保留期与清理**：到期判定 `received_at + retain_days days <= now`；Gateway 启动同步一轮后按默认 1h
+  （`inbound_raw_sweep_interval` 属性，非 YAML 配置）周期 sweep，shutdown 唤醒停止；删除到期 `.eml`、附件目录与
+  `inbound_raw` 行（文件缺失只 warn 并清行；单文件失败隔离并计数，文件/目录清理失败不先删行）；回收无索引孤儿
+  `.eml`/附件目录（mtime >24h）与残留 `.part`/`.tmp`；清理后写仅含 `event_id`/`swept_at` 的
+  `inbound_raw_tombstones`（v25），使 `message.raw` 对已清理项回 `raw_unavailable`（未知/跨会话仍 `not_found`）。
+  到期但未 sweep 的行由 `message.raw` 自行按 `raw_unavailable` 拒绝，并校验文件 bytes 与 sha256。
+- **不可信原文与读取边界**：`message.raw` 全部成功输出包 `[UNTRUSTED_MAIL_RAW ...]...[/UNTRUSTED_MAIL_RAW]`，
+  头部/正文中的边界前缀改写为 `[UNTRUSTED_MAIL_RAW_LITERAL`；字段去 CR/LF 与 `[]` 并截断 200 字符；原件不可信，
+  不自动进 Prompt/转录，不内联 base64，附件一次只解一个且只返回路径/文件名/MIME/字节数/sha256；仅按
+  `ToolContext.session_key` 读取，跨会话不可读/不可枚举（`not_found`），关闭/到期/清理/缺失/校验失败为
+  `raw_unavailable`，参数传不同 `session_key` 为 `scope_denied`，无 part/附件为 `part_unavailable`，参数非法为
+  `invalid_args`，附件写失败为 `io_error`。前台档与 Fork 只读默认不可见；仅实际附件解出按 `FileWrite` 记一笔台账。
+- **无秘密回显与日志**：留存/清理/`message.raw` 失败日志只含 `event_id`、异常类或计数，不记录正文、附件、凭据或
+  原始 MIME；`inbound_drops` 只存元数据，`inbound.drops.list` 不返回正文/原件/凭据；`message.raw` 不回显
+  base64/附件内容；CLI/管理面既有零秘密回显口径不变。入站 scrub（非法 UTF-8→U+FFFD，合法字节不变）覆盖
+  bus/schedule/前台 admission/process/transcript/命令解析。
+- **可见性与未验证**：工具面可见性口径见 [§9](09-admin-protocol.md) §9.2，入站规范化见 [§5.4.1](05-multi-account.md)，
+  契约见 [email-inbound-normalization.md](../proposals/email-inbound-normalization.md) §5/§5.7。删除只保证索引与
+  文件移除，不承诺介质级擦除；30 天是建议策略而非具体合规承诺。真实 OS 文件权限（Windows/macOS 与 POSIX 差异）、
+  真实 IMAP/真实邮件语料、25 MiB 级性能阻塞、长期 sweep 与平台密钥环故障未实测。

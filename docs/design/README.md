@@ -40,7 +40,7 @@
 | [self-update.md](proposals/self-update.md) | — | 主程序自动更新：版本化受管安装、签名清单与安全暂存、退出码 75 监督器与 ready 提交、有界回滚与 schema 兼容边界、update 命令与自动策略（#1112 accepted，M13） |
 | [agent-broadcast-notices.md](proposals/agent-broadcast-notices.md) | — | Agent 广播与系统状态通知：notice 会话、账号健康事件源、broadcast_id 幂等与逐目标聚合回执（#1035 accepted，M12.6） |
 | [agent-roster-discovery.md](proposals/agent-roster-discovery.md) | — | Agent 同僚发现与目标校验：配置真值目标校验、只读 `agents.list` 名册与 system prompt 紧凑名册（#1034 accepted，M12.4） |
-| [email-inbound-normalization.md](proposals/email-inbound-normalization.md) | — | email 入站正文规范化：MIME 解码、text/plain 优先与 HTML 提取文本、附件清单、原件 opt-in 留存、`message.raw` 当前会话只读取用（#1011 accepted，M12.3） |
+| [email-inbound-normalization.md](proposals/email-inbound-normalization.md) | — | email 入站正文规范化：MIME 解码、text/plain 优先与 HTML 提取文本、附件清单、原件 opt-in 留存、`message.raw` 当前会话只读取用（#1011 accepted，M12.3；WP1–WP3 已合入 #1229/#1242/#1250，WP4 文档回写与实现勘误见 §5.7） |
 | [webhook-ingress-security.md](proposals/webhook-ingress-security.md) | — | webhook 公网暴露安全加固：per-hook 凭据与 vault、`trigger.security`、HMAC 验签与时间戳窗、per-hook 限流、告警与 `metrics.hooks`（#1003 accepted，M12.2；WP1–WP3 已合入 #1236/#1237/#1238，WP4 文档/示例回写见 #1029，WP5 独立验收待做 #1030） |
 | [mcp-client-wiring.md](proposals/mcp-client-wiring.md) | — | MCP 能力面接入收尾：`mcp.servers`、双 transport 生产装配、Agent/workflow default-deny、generation 热更新与 IPC/CLI/sebas-web 只读管理面（#1000 accepted，M12） |
 | [admin-command-auto-registry.md](proposals/admin-command-auto-registry.md) | — | Admin 命令自动注册：编译期文件发现、类型化 handler 与域 adapter、命令/认证/IPC/HTTP 单源、67 条表征与漂移回归（#1010 accepted，M10.1 高优先级） |

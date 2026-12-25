@@ -374,6 +374,14 @@
     可选 `session_key` 字符串过滤（非字符串/空串回 400）。按 `created_at` 倒序返回 `{"drops":[...]}`；
     每项含 `id`/`event_id`/`session_key`/`channel_type`/`account_id`/`peer`/`reason`/`bytes`/
     `created_at`/`notified_at`（未通知为 `null`）；绝不返回正文、原邮件内容或凭据。
+- `message.raw` 工具面可见性（M12.3-WP2 #1039，契约 email-inbound-normalization.md §5.4）：注册于
+  `Tools.default_registry` 基础面，`tools.list` 可见（`side_effect=FileWrite`、`self_records_effects?=true`）；
+  普通 agent 由 `tools.allow` 按名裁剪（`*` 保留非 MCP 工具），默认**不加入**前台档
+  `Reception::READ_ONLY_TOOLS`（仍仅 `session.read`）与 Fork `DEFAULT_READ_ONLY`（`memory.search`/`session.read`），
+  前台档收窄后以 `front_desk_narrowed` 排除。`inbound_raw.enabled=false` 时仍注册但调用回 `raw_unavailable`；
+  查询只按 `ToolContext.session_key`：跨会话/未知 `event_id` 为 `not_found`，模型传不同 `session_key` 为
+  `scope_denied`，过期/清理后/文件缺失/校验不符为 `raw_unavailable`；仅实际附件解出记一笔 `FileWrite`
+  台账（清单/结构/分页读无副作用）。
 - 认证口径（2026-12-16 Maintainer 收紧裁决，随 #853 落地；#1136 统一 IPC socket 认证）：匿名集合由 registry
   handler 的 `anonymous?` 决定，恰为 `sessions.list` 一条（供控制台连接探针）。其余 REGISTRY 读写命令（含
   `agents.list`、`workflows.list`、`workflows.get`、`tools.list`、`skills.list`、`plugins.list`、`providers.list` 等数据面读命令）

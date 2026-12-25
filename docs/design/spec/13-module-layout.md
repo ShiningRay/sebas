@@ -39,6 +39,10 @@ src/platform/
                            # provider 注入共享 Commands#mcp_view（IPC/HTTP 同一实例，无第二份目录）
                            # gateway_turn.cr：agent_turn ReAct 工具循环依赖装配（自 gateway.cr 拆出守住
                            # 400 行约定，经 GatewayDispatch 传递包含）
+                           # gateway_inbound_raw.cr / gateway_inbound_sweep.cr / gateway_inbound_drops.cr：
+                           # M12.3-WP2/WP3 #1039/#1040 —— admission accepted（含前台）且原件存在时写 inbound_raw
+                           # 索引（失败只 warn）；启动同步 + 周期（默认 1h）sweep，shutdown 停止协程；仅 email
+                           # no_binding/admission_rejected 写 inbound_drops 元数据，下一轮系统提示一次性展示
   config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）
                            # schema.cr：CompactionConfig#token（CompactionTokenConfig：enabled / ratio / context_window /
                            # threshold_tokens / models；模型块仅 context_window / threshold_tokens；M11.6-WP1 #980）；
@@ -52,12 +56,15 @@ src/platform/
                            # （未知键/类型/必填/静态 URL/token_ref）与 validate_mcp_client（预算/stdio/HTTP/auth），
                            # cwd 相对配置目录解析并固定；mcp_client_validation.cr 静态 URL/IP 范围与 env 白名单常量
                            # inbound_raw 原件留存（M12.3-WP2 #1039）：inbound_raw_config.cr
-                           # InboundRawConfig（enabled 默认 false / max_message_bytes 25 MiB 1–64 MiB /
+                           # InboundRawConfig（enabled 默认 false / max_message_bytes 默认 26_214_400，校验 1..67_108_864 字节 /
                            # retain_days 30 1–365）与 InboundRawConfigValidation（Strict 原始 YAML+
                            # typed 范围校验）；loader.from_content 校验失败保旧配置
                            # paths.cr：~/.sebas / SEBAS_HOME 与配置内相对路径解析（#274，M5.0-WP3）
                            # duration.cr：配置时长串解析（30m/2h/90s；M4x-TopicSeg-WP2 #540）
   bus/                     # 事件总线：有界 Channel + 账号上下文路由
+                           # inbound_sanitize.cr：M12.3-WP3 #1040 InboundSanitize.text/optional 与
+                           # Bus::InboundSanitize.message（非法 UTF-8→U+FFFD，合法字节逐字节不变；Bus、
+                           # schedule/前台 admission、Gateway#process_message、Transcript 落库与命令解析共用）
   supervisor/              # 账号监督器：fiber-per-account、退避重连、健康上报
   process_registry.cr      # 进程登记表：平台级进程元数据（id/source/state/pid/owner/时间戳），
                            # spawn→running→finished 事件 + 最近 50 条已结束环，不持输出
@@ -67,7 +74,9 @@ src/platform/
                            # INBOUND_RAW_SCHEMA_V24（inbound_raw 表 + (session_key,received_at) 索引）、
                            # InboundRawFiles（<data_dir>/inbound_raw/<sha256(event_id)>.eml 0700/0600 原子写、
                            # 限界路径校验、附件解出）、Store#record_inbound_raw/insert/inbound_raw_for_session；
-                           # inbound_raw_sweep.cr：M12.3-WP3 #1040 保留期/孤儿/临时文件 sweep 与事件墓碑；
+                           # inbound_raw_sweep.cr：M12.3-WP3 #1040 Store#sweep(now, retain_days=30, orphan_age=24h)
+                           # 返回/记录 rows/files/dirs/orphan/temp/missing/failure 计数；v25 inbound_raw_tombstones
+                           # （event_id 主键 + swept_at）墓碑使已清理项 message.raw 回 raw_unavailable；
                            # inbound_drops_store.cr：v25 inbound_drops 表与 (session_key,notified_at) 索引、
                            # 元数据读写/未通知查询/一次性 notified_at 标记（仅 email 丢弃）
                            # store.cr：SCHEMA 幂等建表 DDL + COMMITMENTS_SCHEMA_V2/WAKE_SCHEMA_V3/
