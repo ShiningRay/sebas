@@ -106,11 +106,8 @@ module Sebas
             ::Time.utc.to_rfc3339, nil, event.to_json, snapshot
           )
           receipt = scheduling.admit(envelope)
-          if receipt.status == "accepted"
-            index_inbound_raw(event, session_key)
-          elsif receipt.status == "rejected"
-            record_admission_rejected_drop(event, session_key)
-          end
+          index_inbound_raw(event, session_key) if receipt.status == "accepted"
+          record_admission_rejected_drop(event, session_key) if receipt.status == "rejected"
           begin
             @lifecycle_store.touch(session_key, agent_name, "user") if receipt.status == "accepted"
           rescue ex
