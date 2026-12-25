@@ -269,6 +269,19 @@ degraded 并做有界指数退避+抖动重连，不阻塞其他 server 或 gate
 - **热更新**：目录增/改/删文件走先验后换，删除条目与主配置删除同语义，详见
   [§11.3](11-hot-reload.md)。
 
+**公告广播核心（M12.6-WP1 #1065）**：`Orchestration::Notices` 提供一次广播的持久事实与聚合回执。
+`Broadcast` 保存 `broadcast_id`、`kind`、`severity`（info/warning/critical）、可选 `title`、`body`、
+`source`、`created_at` 与发射时排序去重的 `targets_snapshot`；首次发射原子写一条 `broadcasts` 行与
+每个目标一条 `broadcast_deliveries` 行（`delivery_id=notice:<broadcast_id>:<agent_id>`、会话键
+`agent:<agent>:internal:notice:system`），逐目标 admission 由外部回调注入（核心不依赖 Gateway）。
+同 `broadcast_id` 同内容指纹重发不新建广播、不改目标快照：已 accepted 目标计 `duplicate` 不再入队，
+上次 rejected/skipped 目标重试；同 id 不同内容拒绝为 `broadcast_id_conflict`。部分失败逐目标入账、
+不回滚；回执 `broadcast_id/total/accepted/duplicate/rejected/skipped` 的数组按 agent 排序，原因闭集为
+`admission_rejected`、`unknown_agent`、`session_archived`。持久层迁移 v23 新增 `broadcasts` 与
+`broadcast_deliveries`（`src/platform/store/notice_store.cr`）；`notices.max_targets` /
+`notices.max_body_bytes` 超限在发射入口拒绝且不创建广播行（管理面 400 / 自动源记 WARN）。notice 会话
+投递、管理面命令与配置热更新、账号健康事件源分别由 M12.6-WP2–WP4 接线。
+
 要点：
 
 - **应用根目录（#274，M5.0-WP3 已实现）**：完整契约见 [proposals/sebas-home.md](../proposals/sebas-home.md)。
