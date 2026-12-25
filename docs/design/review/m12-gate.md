@@ -91,10 +91,9 @@
 
 - 夹具：`spec/support/m12_2_acceptance_support.cr`（隔离临时目录、临时 SQLite、回环 HTTP、真实 Gateway/vault/CLI、真实 IPC `Admin::TUI::Client`、`Log` 捕获、schema/ledger 查询；沿用 `-Wl,--no-export-dynamic` Linux 链接注解）；验收 spec：`spec/acceptance/m12_2_webhook_e2e_acceptance_spec.cr`（10 例，E1–E16）与 `spec/acceptance/m12_2_webhook_fault_acceptance_spec.cr`（6 例，故障注入/快照 seam）。
 - 验收命令（本机 Windows lane）：
-  - `crystal spec spec/acceptance/m12_2_webhook_e2e_acceptance_spec.cr` → **10 examples, 0 failures, 0 errors, 0 pending**（1.95s）。
-  - `crystal spec spec/acceptance/m12_2_webhook_fault_acceptance_spec.cr` → **6 examples, 0 failures, 0 errors, 0 pending**（1.21s）。
-  - 定向 12 文件（上述 2 个新验收 + `trigger_security_spec.cr`/`workflow_write_spec.cr`/`hooks_secret_command_spec.cr`/`hook_hmac_spec.cr`/`hook_hmac_http_spec.cr`/`hook_observability_spec.cr`/`hooks_hmac_e2e_spec.cr`/`hooks_e2e_spec.cr`/`commands_manifest_spec.cr`/`scheduling_admin_spec.cr`）→ **110 examples, 0 failures, 0 errors, 0 pending**（9.57s）。
-  - 全量 `crystal spec` → **3525 examples, 0 failures, 0 errors, 11 pending**（5:28 minutes；本机 Windows lane，11 pending 为既有真机/Windows 条件跳过）。
+  - `crystal spec spec/acceptance/m12_2_webhook_e2e_acceptance_spec.cr spec/acceptance/m12_2_webhook_fault_acceptance_spec.cr` → **16 examples, 0 failures, 0 errors, 0 pending**（10.47s；e2e 10 例 + fault 6 例；已含 debounce 批次 drain 与夹具隔离）。
+  - 定向 12 文件（上述 2 个新验收 + `trigger_security_spec.cr`/`workflow_write_spec.cr`/`hooks_secret_command_spec.cr`/`hook_hmac_spec.cr`/`hook_hmac_http_spec.cr`/`hook_observability_spec.cr`/`hooks_hmac_e2e_spec.cr`/`hooks_e2e_spec.cr`/`commands_manifest_spec.cr`/`scheduling_admin_spec.cr`）→ **110 examples, 0 failures, 0 errors, 0 pending**（17.0s）。
+  - 全量 `crystal spec` → **3525 examples, 0 failures, 0 errors, 11 pending**（6:17 minutes；本机 Windows lane 最终 head；11 pending 为既有真机/Windows 条件跳过；两平台 CI 见 §7.3）。
 
 ### 7.2 契约 §6 E1–E16 验收口径对照
 
@@ -108,22 +107,23 @@
 | E6 Idempotency-Key | 验收 E6：hmac 缺/仅空白 key→400 `idempotency key required` 且 intents 为空；带 key→202 accepted；同 key 重放/换 body 重签均 202 duplicate 且同 event_id，仅 1 条 intent | 实测通过 |
 | E7 Q7 | 验收 E4/E7：全局管理 token 未配置、无 Authorization 的 hmac 签名请求→202；mode none/无 security 在 token 未配时无论是否带 Bearer 一律 401；token 配好后 mode none/legacy 正确 Bearer→202 | 实测通过 |
 | E8 secret 缺失/读取失败 | 验收 E6/E8：无 secret hmac→401，审计 `secret_unavailable`，无 admission；CLI set 后无重启下一签名请求→202；故障 E1：vault 内容损坏/文件缺失→401 fail-closed，恢复后无重启→202 | 实测通过（文件损坏/缺失模拟；OS 权限/密钥环故障未验） |
-| E9 rotate | 验收 E9：CLI rotate 后旧 secret 下一请求 401（审计 invalid_signature）、新 secret→202，无重启；6 并发新 secret 全 202；故障 E2：8 并发请求与 old→mid→final 轮换竞态仅出现 202/401、无崩溃/半更新，终态 old/mid 401、final 202 | 实测通过 |
-| E10 限流 | 验收 E10：默认值 metrics 为 5.0/10 且 10 连发均 202；自定义 batch 2 两发后第 3 发 429 精确体；隔离 hook 不受串扰；2 次错签 401 后仍可用满 2 令牌；rps 2/burst 1 回填 700ms 后恢复；重载重建桶；无 security 12 连发全 202；故障 E5 回填/容量对照 | 实测通过 |
+| E9 rotate | 验收 E9：CLI rotate 后旧 secret 下一请求 401（审计 invalid_signature）、新 secret→202，无重启；3 并发新 secret 全 202；故障 E2：4 并发请求与 old→mid→final 轮换竞态仅出现 202/401、无崩溃/半更新，终态 old/mid 401、final 202 | 实测通过 |
+| E10 限流 | 验收 E10：默认值 metrics 为 5.0/10 且 10 连发均 202；自定义 batch 2 两发后第 3 发 429 精确体；隔离 hook 不受串扰；2 次错签 401 后仍可用满 2 令牌；rps 0.5/burst 1 回填 2.1s 后恢复；重载重建桶；无 security 12 连发全 202；故障 E5 回填/容量对照 | 实测通过 |
 | E11 暴露告警 | 验收 E11：bind `0.0.0.0` + mode none/legacy 启动告警 hook_count=2 hooks=legacy,none-sec；mode none→hmac 后重载仍告警 legacy；legacy→hmac 后无告警；none 回退重载告警；回环 127.0.0.1 与全 hmac 非回环均不告警 | 实测通过（本机 0.0.0.0 监听） |
 | E12 metrics.hooks | 验收 E12：HTTP 无/错 token 401、正确 token 200；按 hook 排序返回 mode/rate_limit/八计数且逐项断言（hmac requests9/accepted4/duplicate1/auth1/missing1/rate1/payload1、cap、legacy rate_limit null）；HTTP 重复 GET 同形；IPC `Admin::TUI::Client` 实连返回与 HTTP 完全相等；重复读不改计数/不耗令牌；重启后全部计数清零；`metrics.scheduling` 200 对照 | 实测通过（本机回环 HTTP/IPC） |
 | E13 审计 | 验收 E12/E13：`invalid_signature`/`missing_idempotency_key`/`payload_too_large`/`rate_limited`/`capacity_exceeded`/`secret_unavailable` 各精确一条 `audit:` warn；日志无 body marker/secret/Authorization；legacy 413 无 audit；拒绝路径 `intent_status` nil、schema 表集合与 ledger 行数不变 | 实测通过 |
-| E14 热重载 | 验收 E4/E5 容差 60→120 下一请求生效、非法更新 400 保旧；故障 E4：6×4 并发请求与 4 次 mode/容差/限流更新并发全部 202、更新 200，非法容差更新 400 后旧注册仍可服务；故障 E6 seam 实测每请求 policy resolver 仅调用 1 次且原样传给 verifier | 实测通过（快照以 seam + 并发证据） |
+| E14 热重载 | 验收 E4/E5 容差 60→120 下一请求生效、非法更新 400 保旧；故障 E4：4 并发请求（2 worker×2）与 4 次 mode/容差/限流更新并发全部 202、更新 200，非法容差更新 400 后旧注册仍可服务；故障 E6 seam 实测每请求 policy resolver 仅调用 1 次且原样传给 verifier | 实测通过（快照以 seam + 并发证据） |
 | E15 路由 | 验收 E2 非 webhook 声明 security 拒；E1 未知 hook 无 Bearer 401、有 Bearer 404；E1 legacy/mode none 无 Bearer + >1 MiB 返回 401（先 Bearer 后 413）与带 Bearer >1 MiB 413；E4 hmac 坏头 + >1 MiB 返回 401（先头形态后限读）；mode none 既有 401/413 顺序不变 | 实测通过 |
 | E16 文档 | 验收 E16 断言 spec 07/09/10/11 关键契约句、可装载示例 `webhook-hmac.yaml`（Parser/Validator/classify=Loaded，hmac/300/5.0/10）、`m12-gate.md` 与 CHANGELOG 同步；实际 docs 门禁见 §7.3 | 实测通过；见 §7.3 |
 
 ### 7.3 故障注入、对照组与门禁
 
-- 故障注入（`m12_2_webhook_fault_acceptance_spec.cr` 6 例）：vault 损坏/缺失 fail-closed 401 `secret_unavailable` 且恢复即 202；缺失 secret 与 CLI set 无重启生效（验收 E6/E8）；8 并发请求对 old→mid→final 轮换竞态仅 202/401、无崩溃/半更新；固定时钟 ±tolerance 边界与错误 reason；请求与 mode/容差/限流重载并发全 202、非法重载 400 保留旧注册；桶满/回填/重载重建；>1 MiB 413、容量 batch 429、legacy 无审计；每请求 policy 解析一次 seam。
+- 故障注入（`m12_2_webhook_fault_acceptance_spec.cr` 6 例）：vault 损坏/缺失 fail-closed 401 `secret_unavailable` 且恢复即 202；缺失 secret 与 CLI set 无重启生效（验收 E6/E8）；4 并发请求对 old→mid→final 轮换竞态仅 202/401、无崩溃/半更新；固定时钟 ±tolerance 边界与错误 reason；请求与 mode/容差/限流重载并发全 202、非法重载 400 保留旧注册；桶满/回填/重载重建；>1 MiB 413、容量 batch 429、legacy 无审计；每请求 policy 解析一次 seam。
 - 对照组：无 security legacy 20 连发全 202、随机 event id/capacity/duplicate 保持（验收 E1）；mode none Bearer 与未知 hook 401/404（E1/E7/E15）；`metrics.scheduling` 200 形状不变（E12）；workflow 写命令/DSL 解析（验收 E2 + 定向 `workflow_write_spec`/`trigger_security_spec`）；既有 WP1–WP3 实现 spec 全部纳入定向并通过，未替代实现自测。
+- 验收夹具收尾（Windows CI 稳定性修复）：验收 Gateway 配置去除无关 email 通道，日志捕获收窄到 `sebas.gateway`；cap/legacy-cap 的 debounce 批次改为 1s 短窗并在 `gateway.shutdown` 前等待批处理完成（drain），避免遗留后台 worker/定时器在后续 spec 中触发异常终止；`M122Acc.cleanup` 做临时目录删除 + `Fiber.yield` + `GC.collect`。本机纤维探针确认收尾后无遗留命名 `sebas-*` worker/supervisor fiber，全量 `crystal spec` 最终 3525 examples 0 failures 0 errors。
 - 可留观察（既有行为，不阻断、未改源码）：1 MiB 是 HTTP 限读上限；默认调度 `max_pending_bytes=262144`，因此合法 ≤1 MiB 但 >256 KiB 的 body 在 admission 处回 429 `capacity exceeded` 而非 413/202（>1 MiB 仍 413）；本卡如实记录，未改实现；如产品要求 ≤1 MiB 全受理需另开卡调整 workflow batch/调度策略或澄清契约。
 - 文档与门禁：`ruby tools/check_docs.rb` → **检查 219 个 Markdown 文件：FAIL 0，WARN 64**（与基线一致，无新增；m12-gate/WBS 均在限额内）；改动文档 `verify docs`（`m12-gate.md`、WBS、`gates.md`）→ **ok=true**（0 blocker / 0 must_fix / 0 acceptable / 0 unverified；CHANGELOG 为固定件，按 PR marker/verify merge 口径）；`anchors_extract` + `verify anchors` → **156 条锚点、跳过 71 条外部引用，ok=true**；`crystal tool format --check` → exit 0；ameba → **1006 inspected, 0 failures**；release build `crystal build --release -o bin/sebas_m122.exe src/main.cr` → exit 0（234.3s、26,217,669 bytes、3 条既有弃用告警），`bin/sebas_m122.exe version` → `sebas 0.8.0 (b8551d73e541)`；release 二进制 CLI smoke（独立 `SEBAS_HOME` 临时目录）：`hooks secret set|rotate|delete github` 均 exit 0，stdout 分别为 `ok: hooks secret set/rotate/delete github`、无明文 secret 回显、临时 `data/secrets.vault` 已创建。
-- PR CI：**[PENDING_CI]**（`changes/docs/verify/e2e static/ameba/spec ubuntu/spec windows/verifier/final-verdict`）；
+- PR CI：**全绿**（run `51774626462` / verdict `51774626337`，head `f18f74e2`：`changes/docs/verify/e2e static/ameba/spec ubuntu/spec windows/verifier/final-verdict` 全 pass；Ubuntu spec 8m58s、Windows spec 10m53s；`publish verdict` 与 `release build` 按既有策略 skipping；最终文档头 CI 见 PR checks）；
   按仓库政策 macOS 腿暂停（2026-12-22 起），release build 在 PR CI skipped 由本机实测补证。
 
 ### 7.4 No-Go 红线复核（六条）
@@ -148,8 +148,8 @@
 
 - [x] M12.2 WP1–WP4 已合入（PR #1236/#1237/#1238/#1241）；WP5 #1030 本 PR 提交验收夹具/spec、m12-gate §7、WBS/gates 回写与 CHANGELOG；未改 `src/` 与提案裁决。
 - [x] 契约 §6 E1–E16 逐项有证据或明确标注未验证/限制；六条 No-Go 红线均未复现；故障注入与对照组已跑（§7.2–§7.4）。
-- [x] 本地验收 spec 16 例、定向 110 例通过；全量 spec/format/ameba/release 与 docs 门禁见 §7.1/§7.3。
-- [ ] PR CI 必检全绿（待本 PR CI；结果回填 §7.3）。
+- [x] 本地验收 spec 16 例（10.47s）、定向 110 例（17.0s）通过；全量 spec 3525 examples 0 failures 0 errors 11 pending（6:17）、format/ameba/release 与 docs 门禁见 §7.1/§7.3。
+- [x] PR CI 必检全绿（run `51774626462` / `51774626337`，head `f18f74e2`；见 §7.3 与 PR checks）。
 - [ ] 独立 Verifier 终验与 Maintainer Go/No-Go；M12 其余子期（M12.3–M12.10）清零；v0.10.0 tag 按 release 流程。
 - [ ] 发版说明披露未验证项（真实 TLS/外部调用方/多实例 vault/高流量/时钟漂移/1 MiB 调度边界等）；三平台资产（macOS 暂停期间两平台）、sha256 与裸 ubuntu:24.04 容器冒烟随发版执行。
 
