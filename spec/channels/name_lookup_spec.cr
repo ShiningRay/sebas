@@ -1,5 +1,6 @@
 require "spec"
 require "file_utils"
+require "http/server"
 require "../../src/sebas"
 
 def name_lookup_env
@@ -164,6 +165,127 @@ module Sebas
         failed.to_s.should_not contain("super-secret-token")
       ensure
         ::Sebas::Channels::NameLookup.reset_for_spec
+        store.close
+      end
+    end
+
+    it "queryable?：仅支持且凭据齐备的账号才触发查询；weixin / aibot / 缺凭据为 false" do
+      previous = ::Sebas::Platform::Config::CURRENT.get
+      begin
+        ::Sebas::Platform::Config::CURRENT.set(::Sebas::Platform::Config::Loader.from_content(<<-YAML))
+          agents:
+            main:
+              model: fake/chat
+          channels:
+            lark:
+              accounts:
+                - id: feishu-main
+                  platform: feishu.cn
+                  receive: ws-longconn
+                  credentials: { app_id: cli_spec, app_secret: super-secret-token }
+            wecom:
+              accounts:
+                - id: wecom-aibot
+                  mode: aibot-longconn
+                  allow_missing_credentials: true
+                  credentials: { bot_id: b1, aibot_secret: s1 }
+                - id: wecom-app
+                  mode: app-callback
+                  callback_path: /wecom/callback
+                  credentials: { corpid: c1, agentid: "1000002", token: t1, aes_key: k1, secret: sec1 }
+                - id: wecom-app-nocred
+                  mode: app-callback
+                  callback_path: /wecom/callback2
+                  allow_missing_credentials: true
+                  credentials: { corpid: c2 }
+            weixin:
+              accounts:
+                - id: wx-main
+                  bot_id: wx-bot
+                  credential_refs: { bot_token: "keyring:weixin/wx-main/bot_token" }
+          YAML
+        fetcher = ::Sebas::Channels::PlatformFetcher
+        fetcher.queryable?("lark", "feishu-main").should be_true
+        fetcher.queryable?("lark", "ghost").should be_false
+        fetcher.queryable?("wecom", "wecom-aibot").should be_false
+        fetcher.queryable?("wecom", "wecom-app").should be_true
+        fetcher.queryable?("wecom", "wecom-app-nocred").should be_false
+        fetcher.queryable?("weixin", "wx-main").should be_false
+        fetcher.queryable?("dingtalk", "ghost").should be_false
+        # weixin 未命中不触发后台查询：reset 后无 fetcher 时失败标记也不会被写入
+        store, _dir = name_lookup_env
+        begin
+          ::Sebas::Channels::NameLookup.reset_for_spec
+          ::Sebas::Channels::NameLookup.name_for(store, "weixin", "wx-main", "user", "wxid_1").should be_nil
+          ::Sebas::Channels::NameLookup.wait_idle(2.seconds).should be_true
+          store.memo_get("name-fail:v1:weixin:wx-main:user:wxid_1").should be_nil
+        ensure
+          store.close
+        end
+      ensure
+        ::Sebas::Platform::Config::CURRENT.set(previous)
+        ::Sebas::Channels::NameLookup.reset_for_spec
+      end
+    end
+
+    it "企业微信应用回调：经 gettoken + user/get 查成员名并写入缓存，凭据不落缓存" do
+      paths = [] of String
+      server = HTTP::Server.new do |context|
+        path = context.request.path
+        paths << path
+        context.response.content_type = "application/json"
+        query = context.request.query_params
+        case path
+        when "/cgi-bin/gettoken"
+          if query["corpid"]? == "corp1" && query["corpsecret"]? == "corp-secret"
+            context.response.print(%({"errcode":0,"access_token":"wx-token"}))
+          else
+            context.response.print(%({"errcode":40013,"errmsg":"invalid corpid"}))
+          end
+        when "/cgi-bin/user/get"
+          if query["access_token"]? == "wx-token" && query["userid"]? == "zhangsan"
+            context.response.print(%({"errcode":0,"name":"张三"}))
+          else
+            context.response.print(%({"errcode":40003,"errmsg":"invalid userid"}))
+          end
+        else
+          context.response.status_code = 404
+        end
+      end
+      address = server.bind_tcp("127.0.0.1", 0)
+      spawn { server.listen }
+      while !server.listening?
+        Fiber.yield
+      end
+      store, _dir = name_lookup_env
+      previous = ::Sebas::Platform::Config::CURRENT.get
+      begin
+        ::Sebas::Platform::Config::CURRENT.set(::Sebas::Platform::Config::Loader.from_content(<<-YAML))
+          agents:
+            main:
+              model: fake/chat
+          channels:
+            wecom:
+              accounts:
+                - id: wecom-app
+                  mode: app-callback
+                  callback_path: /wecom/callback
+                  api_base_url: http://127.0.0.1:#{address.port}
+                  credentials: { corpid: corp1, agentid: "1000002", token: t1, aes_key: k1, secret: corp-secret }
+          YAML
+        ::Sebas::Channels::NameLookup.reset_for_spec
+        ::Sebas::Channels::NameLookup.name_for(store, "wecom", "wecom-app", "user", "zhangsan").should be_nil
+        ::Sebas::Channels::NameLookup.wait_idle(3.seconds).should be_true
+        ::Sebas::Channels::NameLookup.name_for(store, "wecom", "wecom-app", "user", "zhangsan").should eq("张三")
+        paths.should eq(["/cgi-bin/gettoken", "/cgi-bin/user/get"])
+        cached = store.memo_get("name:v1:wecom:wecom-app:user:zhangsan") || raise "no cache"
+        cached.should contain("张三")
+        cached.should_not contain("corp-secret")
+        cached.should_not contain("wx-token")
+      ensure
+        ::Sebas::Platform::Config::CURRENT.set(previous)
+        ::Sebas::Channels::NameLookup.reset_for_spec
+        server.close
         store.close
       end
     end

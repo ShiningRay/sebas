@@ -379,7 +379,8 @@ module Sebas
             sender_id: normalized.sender_staff_id,
             message_id: normalized.msg_id,
           )
-          inbound = target.to_inbound(event_id: normalized.event_id, content: normalized.content)
+          inbound = target.to_inbound(event_id: normalized.event_id, content: normalized.content,
+            sender_name: normalized.sender_nick)
           @bus.publish(inbound)
           @dingtalk_store.incoming_mark_dispatched(normalized.event_id)
         end

@@ -97,6 +97,7 @@ module Sebas
         after_id = floor if after_id < floor
         page = segment_rows.select { |row| row.id > after_id }
         page = page.first(max_entries) if max_entries.positive? && page.size > max_entries
+        page = ::Sebas::Agents::TranscriptMessages.enrich(page, store)
         header = header_for(segment, total, page)
         return ToolResult.success("#{header}（空段）") if page.empty? && total.zero?
         return ToolResult.success("#{header}（游标之后无更多原文）") if page.empty?

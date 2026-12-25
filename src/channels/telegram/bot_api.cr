@@ -26,7 +26,8 @@ module Sebas
         text : String?,
         sender : String? = nil,
         chat_type : String? = nil,
-        thread_id : String? = nil do
+        thread_id : String? = nil,
+        sender_name : String? = nil do
         # 入站 event_id 确定性派生（m8 提案 §4.2，唯一形式）：
         # `tg:<account_id>:<sha256(update_id || ":" || content_fingerprint)>`——
         # update_id 与内容指纹同时纳入：空闲重置后 Telegram 可能复用相同
@@ -41,7 +42,8 @@ module Sebas
         # supergroup 归到 p2p / group；channel 等未映射的原始值归 unknown。
         def source_context : ::Sebas::Platform::Bus::SourceContext
           ::Sebas::Platform::Bus::SourceContext.new(
-            conversation_type: normalized_chat_type, sender_id: sender, thread_id: thread_id)
+            conversation_type: normalized_chat_type, sender_id: sender, thread_id: thread_id,
+            sender_name: sender_name)
         end
 
         def normalized_chat_type : String
@@ -190,10 +192,23 @@ module Sebas
           message_id = message.try { |node| node["message_id"]?.try(&.to_s) }
           text = message.try { |node| node["text"]?.try(&.as_s?) || node["caption"]?.try(&.as_s?) }
           sender = message.try { |node| node.dig?("from", "id").try(&.to_s) }
+          sender_name = message.try { |node| sender_display_name(node["from"]?) }
           chat_type = message.try { |node| node.dig?("chat", "type").try(&.as_s?) }
           thread_id = message.try { |node| node["message_thread_id"]?.try(&.to_s) }
           fingerprint = Digest::SHA256.hexdigest(message ? message.to_json : raw)
-          Update.new(update_id, raw, fingerprint, chat_id, message_id, text, sender, chat_type, thread_id)
+          Update.new(update_id, raw, fingerprint, chat_id, message_id, text, sender, chat_type, thread_id, sender_name)
+        end
+
+        # 发送者显示名（来源标记用）：优先 first_name + last_name，其次 username。
+        # 不是身份键，只是入站快照里的展示元数据；缺失时留 nil（渲染回退 ID）。
+        def self.sender_display_name(user : ::JSON::Any?) : String?
+          return unless user
+          first = user["first_name"]?.try(&.as_s?)
+          last = user["last_name"]?.try(&.as_s?)
+          full = [first, last].compact.map(&.strip).reject(&.empty?).join(" ")
+          return full unless full.empty?
+          username = user["username"]?.try(&.as_s?).try(&.strip)
+          username && !username.empty? ? username : nil
         end
       end
     end

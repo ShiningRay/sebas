@@ -396,6 +396,41 @@ module Sebas
       end
     end
 
+    it "入站来源带发送者昵称：from.first_name + last_name，回退 username；经长轮询进入总线" do
+      with_name = ::JSON.parse({update_id: 41, message: {
+        message_id: 1, chat: {id: 555, type: "private"}, date: 1700000000, text: "hi",
+        from: {id: 555, is_bot: false, first_name: "Alice", last_name: "张"},
+      }}.to_json)
+      parsed = ::Sebas::Channels::Telegram::BotApi.parse_update(with_name)
+      parsed.sender_name.should eq("Alice 张")
+      parsed.target("acct").to_inbound("tg:acct:e", "hi", sender_name: parsed.sender_name)
+        .source.try(&.sender_name).should eq("Alice 张")
+
+      only_username = ::JSON.parse({update_id: 42, message: {
+        message_id: 2, chat: {id: 555, type: "private"}, date: 1700000000, text: "hi",
+        from: {id: 555, is_bot: false, username: "alice_tg"},
+      }}.to_json)
+      ::Sebas::Channels::Telegram::BotApi.parse_update(only_username).sender_name.should eq("alice_tg")
+      no_from = ::JSON.parse({update_id: 43, message: {
+        message_id: 3, chat: {id: 555, type: "private"}, date: 1700000000, text: "hi",
+      }}.to_json)
+      ::Sebas::Channels::Telegram::BotApi.parse_update(no_from).sender_name.should be_nil
+
+      store = build_store("sender-name")
+      server = FakeBotApiServer.new
+      server.serve
+      begin
+        server.queue_updates([with_name])
+        tg, bus = build_tg_poll(store, server, "acct", FakeClock.new(::Time.utc(2026, 11, 27, 12, 0, 0)))
+        tg.poll_once.should eq(::Sebas::Channels::Telegram::LongPoll::Outcome::ActiveAdvanced)
+        msg = bus.receive?(1.second).as?(::Sebas::Platform::Bus::InboundMessage) || fail("expected inbound")
+        msg.source.try(&.sender_name).should eq("Alice 张")
+      ensure
+        server.close
+        store.close
+      end
+    end
+
     it "BotApi 非回环 api_base_url 拒绝明文 http（bot_token 防明文传输）" do
       expect_raises(ArgumentError, /https/) do
         ::Sebas::Channels::Telegram::BotApi.new("t", "http://relay.example.com:8080")

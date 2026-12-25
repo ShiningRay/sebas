@@ -193,6 +193,7 @@ end
 def dt_callback_frame(msg_id : String = "msg-1", content : String = "hello",
                       conversation_type : Int32 = 1, conversation_id : String = "conv-1",
                       sender : String = "staff-1", is_in_at : Bool? = nil,
+                      sender_nick : String? = nil,
                       message_id : String = "cb-1",
                       webhook : String? = "https://oapi.dingtalk.com/robot/sendBySession?session=hook-secret",
                       expiry : Int64? = nil) : String
@@ -204,6 +205,7 @@ def dt_callback_frame(msg_id : String = "msg-1", content : String = "hello",
     "senderStaffId"    => JSON::Any.new(sender),
     "text"             => JSON::Any.new({"content" => JSON::Any.new(content)}),
   } of String => JSON::Any
+  data["senderNick"] = JSON::Any.new(sender_nick) if sender_nick
   data["sessionWebhook"] = JSON::Any.new(webhook) if webhook
   data["sessionWebhookExpiredTime"] = JSON::Any.new(expiry) if expiry
   data["isInAtList"] = JSON::Any.new(is_in_at) unless is_in_at.nil?

@@ -69,6 +69,26 @@ module Sebas
       registry.describe.should contain("session.search")
     end
 
+    it "检索结果行首来源标记按名称缓存补 sender_name，库内原行不改写" do
+      store = s973_store
+      begin
+        key = "agent:main:acc1:email:peer"
+        source = ::Sebas::Platform::Bus::MessageSource.new("email", "acc1", "peer",
+          conversation_type: "p2p", sender_id: "alice@example.com")
+        s973_row(store, key, "user", "alpha keyword", source)
+        s973_index(store, key)
+        store.memo_replace("name:v1:email:acc1:user:alice@example.com",
+          {name: "Alice 张", fetched_at: ::Time.utc.to_rfc3339}.to_json)
+        ctx = s973_ctx(store)
+        result = ::Sebas::Tools::SessionSearchTool.new.run(s973_args("alpha"), ctx)
+        result.ok?.should be_true
+        result.output.should contain(%(sender_name="Alice 张"))
+        store.transcripts(key).first.source.try(&.sender_name).should be_nil
+      ensure
+        store.close
+      end
+    end
+
     it "E7 当前会话范围：S1 命中 S1、不命中 S2；fork_child 只命中自身；跨会话参数 scope_denied" do
       store = s973_store
       begin

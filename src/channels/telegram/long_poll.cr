@@ -111,7 +111,8 @@ module Sebas
               @store.mark_telegram_dispatched(row.event_id)
               next
             end
-            @bus.publish(update.target(row.account_id).to_inbound(row.event_id, update.text || ""))
+            @bus.publish(update.target(row.account_id).to_inbound(row.event_id, update.text || "",
+              sender_name: update.sender_name))
             count += 1
           end
           Log.info { "telegram recover scan re-published #{count} pending updates (account=#{@account_id})" } if count.positive?
@@ -194,7 +195,8 @@ module Sebas
           # Bus#publish 成功返回 ≠ 处理完成（消费者 record_intent 才是），dispatched
           # 保持 false 直到消费者侧置位（gateway.process_message / scheduler 补确认）。
           return if !inserted && @store.telegram_dispatched?(event_id)
-          @bus.publish(update.target(@account_id).to_inbound(event_id, update.text || ""))
+          @bus.publish(update.target(@account_id).to_inbound(event_id, update.text || "",
+            sender_name: update.sender_name))
         end
 
         private def advance_offset_or_noop(update : Update, advance_offset : Bool) : Nil
