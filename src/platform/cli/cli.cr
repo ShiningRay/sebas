@@ -451,7 +451,8 @@ module Sebas
         puts "  sebas setup [--config config.yaml]  Interactive first-run wizard (needs a TTY)"
         puts "  sebas accounts <list|probe|disable|enable|rotate-credential>  Channel accounts via the running gateway"
         puts "  sebas agents import <path> [--dry-run]  Import AMF batch via the running gateway"
-        puts "  sebas mcp <serve|token|servers>     MCP server and read-only client admin (help: sebas mcp)"
+        mcp_subcommands = %w[serve token servers].join("|")
+        puts "  sebas mcp <#{mcp_subcommands}>     MCP server and read-only client admin (help: sebas mcp)"
         puts "  sebas plugin <subcommand>           Plugin lifecycle (help: sebas plugin)"
         puts "  sebas crashwrite <store-path>       Crash-drill writer (test aid)"
         puts
