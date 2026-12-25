@@ -1,12 +1,15 @@
 # 事件总线（M0-WP5）：有界 Channel，事件显式携带账号上下文（design.md §4.1，B3 反向断言：
 # 无全局单 Loop；autobot B4 教训——事件从 day one 带账号维度）
 require "json"
+require "../../log"
 require "./message_source"
 require "./conversation_target"
 
 module Sebas
   module Platform
     module Bus
+      Log = Sebas::Log.for("bus")
+
       # 入站消息事件：requestId = 渠道侧事件 ID（幂等三件套提交级，§7.3）
       # message_id（M3-WP7 扩展点定稿，m8 提案 §4.1）：渠道侧消息定位 ID
       # （Telegram 的 message.message_id 等）。尾置默认 nil——旧适配器五参构造零改动。
@@ -58,7 +61,44 @@ module Sebas
 
         # 满时 send 阻塞 = 协作式背压（§4.2：buffered Channel，无需锁）
         def publish(event : Event) : Nil
+          if message = event.as?(InboundMessage)
+            log_inbound_debug(message)
+          end
           @channel.send(event)
+        end
+
+        # 入站消息的 debug 摘要。放在入总线前：早于 Binding / admission 判断，
+        # 没有匹配绑定而被丢弃的消息也能看到。只在 debug 级求值；正文仍走
+        # debug_text 截断并转义成单行。
+        #
+        # peer 是对话目标：Lark 群聊为 oc_<chat_id>、私聊为 ou_<open_id>；
+        # sender_id 是消息作者：Lark 为 ou_<open_id>。两者都是平台原始内部 ID。
+        private def log_inbound_debug(message : InboundMessage) : Nil
+          Log.debug do
+            target = message.conversation_target
+            fields = [
+              "channel=#{message.channel_type}",
+              "account=#{message.account_id}",
+              "peer=#{message.peer}",
+              "conversation_type=#{target.conversation_type}",
+              "sender_id=#{target.sender_id || "-"}",
+              "event_id=#{message.event_id}",
+              "message_id=#{message.message_id || "-"}",
+            ]
+            if thread_id = target.thread_id
+              fields << "thread_id=#{thread_id}"
+            end
+            if team_id = message.team_id
+              fields << "team_id=#{team_id}"
+            end
+            if ts = message.ts
+              fields << "ts=#{ts}"
+            end
+            if subject = message.source.try(&.subject)
+              fields << "subject=#{::Sebas.debug_text(subject, 120)}"
+            end
+            "inbound message (#{fields.join(' ')}): #{::Sebas.debug_text(message.content)}"
+          end
         end
 
         def receive : Event

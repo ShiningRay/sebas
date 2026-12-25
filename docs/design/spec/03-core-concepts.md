@@ -30,6 +30,9 @@ exact peer > parent peer > peer wildcard > guild+roles > guild > team > account 
 - **群绑定独占**：同一 Agent 不能同时是「群会话显式 Binding」与「其他任一 Binding（任意渠道、账号、通配或私聊 peer）」的目标，也不能拥有两个群显式 Binding；`Config::Loader` 单一判据在装载、热更新与 `accounts` / `bindings` 写命令同路径校验，违反即 fail-loud（错误含双方下标与目标）。
 - 群形态以 `ConversationTarget.classify(channel, peer)` 的 `group` 为准；`p2p` / `local` / `unknown` 不触发独占。需要同一人格兼服私聊与群聊时，用模板实例化独立 Agent。
 - 群聊规范化与接入检查表见 [§5.11](05-multi-account.md)；实现验收口径见 [external-conversation-session-model.md](../proposals/external-conversation-session-model.md) §6。
+- **入站消息调试日志**：`Bus#publish` 在入总线前（早于路由与 Binding 判断，无匹配 Binding 的消息也可见）于 debug 级为每条 `InboundMessage` 输出摘要，含 `channel` / `account` / `peer` / `conversation_type` / `sender_id` / `event_id` / `message_id`，存在时追加 `thread_id` / `team_id` / `ts` / `subject`。
+- Lark 的 `peer` 为 `oc_<chat_id>`（群聊）或 `ou_<open_id>`（私聊），`sender_id` 为 `ou_<open_id>`。
+- 调试摘要的正文经 `debug_text` 截断到 800 字符并转义为单行，默认 info 级别不输出；debug 日志会包含正文和平台内部 ID，排障后应切回 info。
 
 ### 3.3 会话键（含账号维度）
 

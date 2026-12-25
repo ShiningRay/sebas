@@ -44,3 +44,70 @@ describe Sebas::Platform::Bus::InboundMessage do
     message.message_id.should eq("m1")
   end
 end
+
+describe Sebas::Platform::Bus::Bus do
+  after_each do
+    ::Log.setup_from_env(default_level: :none)
+  end
+
+  it "logs a Lark inbound message at debug before routing, including its internal IDs" do
+    backend = ::Log::MemoryBackend.new
+    ::Log.setup do |config|
+      config.bind "sebas.bus", :debug, backend
+    end
+    bus = Sebas::Platform::Bus::Bus.new(4)
+    message = Sebas::Platform::Bus::InboundMessage.new(
+      "lark:team:evt-1",
+      "lark",
+      "team",
+      "oc_team_group",
+      "第一行\n第二行",
+      message_id: "om_msg_1",
+      source: Sebas::Platform::Bus::SourceContext.new(
+        conversation_type: "group",
+        sender_id: "ou_alice",
+      ),
+    )
+
+    bus.publish(message)
+
+    backend.entries.size.should eq(1)
+    line = backend.entries.first.message.to_s
+    line.should contain("inbound message (channel=lark account=team peer=oc_team_group")
+    line.should contain("conversation_type=group sender_id=ou_alice event_id=lark:team:evt-1 message_id=om_msg_1")
+    line.should contain("第一行\\n第二行")
+    line.lines.size.should eq(1)
+  end
+
+  it "does not log an inbound message at info level" do
+    backend = ::Log::MemoryBackend.new
+    ::Log.setup do |config|
+      config.bind "sebas.bus", :info, backend
+    end
+    bus = Sebas::Platform::Bus::Bus.new(4)
+    message = Sebas::Platform::Bus::InboundMessage.new(
+      "evt-2", "email", "personal", "from@example.com", "hello",
+    )
+
+    bus.publish(message)
+
+    backend.entries.should be_empty
+  end
+
+  it "logs a channel message without optional source fields" do
+    backend = ::Log::MemoryBackend.new
+    ::Log.setup do |config|
+      config.bind "sebas.bus", :debug, backend
+    end
+    bus = Sebas::Platform::Bus::Bus.new(4)
+    message = Sebas::Platform::Bus::InboundMessage.new(
+      "evt-3", "email", "personal", "from@example.com", "hello",
+    )
+
+    bus.publish(message)
+
+    line = backend.entries.first.message.to_s
+    line.should contain("inbound message (channel=email account=personal peer=from@example.com")
+    line.should contain("conversation_type=p2p sender_id=- event_id=evt-3 message_id=-")
+  end
+end
