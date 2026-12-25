@@ -80,7 +80,8 @@
   - `trigger.security`（`mode` / `timestamp_tolerance_seconds` / `rate_limit`）随 workflow 装载、写命令与
     `WorkflowReloader` 同一路径生效；非法 security 被拒且旧注册保留（沿用既有单文件失败语义）。
   - Gateway 每请求从当前已注册 workflow 取一次策略快照（`mode` / 容差 / 限流参数），请求内不再重读配置；
-    改 `hmac ↔ none` 或容差后下一次请求即生效，无需重启 gateway 或重开 HTTP 监听（bind/port 仍为启动资源）。
+    改 `mode`（hmac ↔ none）、容差或 `rate_limit` 后下一次请求即生效，无需重启 gateway 或重开 HTTP
+    监听（bind/port 仍为启动资源）；非法 `security` 重载被拒并保留旧注册。
   - per-hook secret 不随配置热更新缓存：每次 HMAC 验签经 vault `reload!` + `get`（锁内串行）读取盘上当前值；
     `sebas hooks secret rotate` 成功后旧 secret 下一次请求即 401、新 secret 即生效（无宽限窗）。
 
