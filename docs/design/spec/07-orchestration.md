@@ -72,7 +72,7 @@ TriggerEvent ──→ [条件求值] ──→ [动作序列执行（持久 Tas
 | `condition` | 否 | 声明式谓词（v1 不做图灵完备） |
 | `actions` | 是 | 工具调用序列（含内置工具） |
 | `batch` | 否 | 会话批处理策略（§5.5 会话输入调度） |
-| `agent` | 否 | 执行身份，缺省 `main`；见下方派生规则 |
+| `agent` | 否 | 执行身份；非 solo 缺省 `main`，solo 恒归唯一 agent，见下方派生规则与 [§3.5](03-core-concepts.md) |
 | `recovery` | 否 | 安全动作自动恢复（M10，[unattended-recovery.md](../proposals/unattended-recovery.md) §7）：`enabled`（缺省 `true`，`false` 显式禁用）/ `max_attempts`（缺省 3，含原 Run 的总 Attempt 预算）/ `deadline_seconds`（可选，跨层共享最终 deadline 秒数）。缺省口径 Q7=C——只有 `replay: safe` 动作的结构化 transient 错误自动恢复；未标注动作、未分类错误与未启用配置行为不变 |
 | `compaction` | 否 | 顶层 `compaction.seal_on_run_end`（M11.7，[compaction-run-terminal-seal.md](../proposals/compaction-run-terminal-seal.md) §4.6）：布尔，缺省 `true`；键闭集 `{seal_on_run_end}`，非 mapping / 非布尔 / 未知键装载期拒绝（disabled workflow 不校验）；`false` 时 run 起始不登记、终态不封口 |
 | `report` | 否 | 运行终态回执（M11.4，[workflow-report-channel.md](../proposals/workflow-report-channel.md) §4.1/§4.3）：`on` / `channel` / `account` / `peer` / `template`；缺省无 `report` 块行为不变 |
@@ -125,13 +125,23 @@ message，message=原因词本身）；手工派发 `recovery.user_dispatch`。�
 unattended-recovery）；手工 `runs.replay` 与自动恢复同谱系、同判定。
 可装载示例见 [examples/workflows/report-on-failure.yaml](../../../examples/workflows/report-on-failure.yaml)。
 
-**执行身份 `agent`（M9.6 契约，实现 #737–#740）**：workflow 可选声明 `agent`，run 的 `ctx_session`
-由 `Engine#ctx_session_for` 单点派生——`agent:<owner>:engine:orchestration`，未声明落
-`agent:main:engine:orchestration`；cron / webhook / event / account 四条触发路径同派生，
-webhook 的 hook 会话键为 `agent:<owner>:hooks:webhook:<name>`（五段形状不变）。未知 agent
-在装载期由 `Validator` 整条拒绝（fail-closed），不静默落回 `main`；工具面按该 agent 自己的
-`agents.<id>.tools.allow` 裁剪，workflow 声明不扩权。契约见
+**执行身份 `agent`（M9.6 契约，实现 #737–#740）**：workflow 可选声明 `agent`，非 solo 下 run 的
+`ctx_session` 由 `Engine#ctx_session_for` 单点派生为 `agent:<owner>:engine:orchestration`
+（`workflow.agent` 去空白非空优先，否则 `main`）；cron / webhook / event / account 四条触发路径
+同派生，webhook hook 会话键为 `agent:<owner>:hooks:webhook:<name>`（五段形状不变）。未知 agent
+在装载期由 `Validator` 整条拒绝（fail-closed），不静默改投。契约见
 [workflow-exec-agent.md](../proposals/workflow-exec-agent.md)。
+
+- **solo 归属**：`mode: solo` 下新 run 的 `ctx_session` 恒为 `agent:<solo_agent>:engine:orchestration`
+  （即使热切换前注册的旧 workflow 对象仍带别的 `agent`）；未声明或空白 `workflow.agent` 同派生，
+  `agent` 指向其他 id 的 workflow 文件装载/写校验报错。
+  webhook hook 会话键为 `agent:<solo_agent>:hooks:webhook:<name>`；MCP 分支查 agent、run 起始
+  lifecycle 登记与终态封口的 `RunEndCompaction.agent_id` / 压缩设置解析都取同一唯一 agent，不落字面量 `main`。
+- **显式会话与历史恢复**：非 solo 下显式 `ctx_session`、payload session 与 admission 冻结会话键
+  原样优先；solo 下 workflow 的 `start` / `run_sync` / `replay` / `resume_interrupted` 均经
+  `RunSession.lock_owner` 将 agent 段锁到唯一 agent（保留其余段），已 admission 聊天批次仍按冻结调度键收口。
+- 普通工具动作经 `ToolContext(ctx_session, ...)` 继承该会话；workflow 声明不扩权，MCP 工具仍按该
+  agent 的 `tools.allow` 精确名单校验，其余动作沿用 Executor 的审批、hook、台账与预算边界。
 
 **run 会话登记与终态封口（M11.7，实现 #1213）**：无人值守 run 在起始（`Engine#start` /
 `#replay` 的 run 行落库后、`#resume_interrupted` 续跑段开头）按适用判定对本次 `ctx_session`
@@ -141,7 +151,7 @@ webhook 的 hook 会话键为 `agent:<owner>:hooks:webhook:<name>`（五段形�
 run 终态/账本/回执），经 `Sessions::Compaction::RunTerminalSealer` 按快照锚点封口（无 open 段返回、空段跳过、
 低于该 agent 的 `min_tokens` 无摘要直封、否则经共用封口出摘要；锚点取快照最后一条原文 id；同步执行、不重试）。
 登记副作用是归属会话稳定出现在 `sessions.list`（`agent_id` = workflow agent、`kind=user`）；hook 准入
-`handle_hook_submission` 按 `workflow.agent` 取 agent，压缩配置与 provider 指向同一 agent。默认开启属行为变更：
+`handle_hook_submission` 按非 solo 的 `workflow.agent`（缺省 `main`）或 solo 的唯一 agent 取归属，压缩配置与 provider 指向同一 agent。默认开启属行为变更：
 关闭用 workflow 的 `compaction.seal_on_run_end: false` 或该 agent compaction `enabled: false`。规则与失败语义见
 [spec/06](06-session-memory.md) §6.1.1 及契约 [compaction-run-terminal-seal.md](../proposals/compaction-run-terminal-seal.md)。
 
