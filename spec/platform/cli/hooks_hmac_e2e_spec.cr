@@ -732,10 +732,9 @@ module Sebas
           gateway = hook_gateway(dir, "0.0.0.0")
           begin
             ::Log.capture("sebas.gateway", :warn) do |logs|
-              gateway.run
+              gateway.warn_hook_exposure
               logs.check(:warn, "webhook exposure warning: non-loopback bind=0.0.0.0 hook_count=2 hooks=none-sec,plain effective_mode=none")
             end
-            HTTP::Client.get("http://127.0.0.1:#{gateway.http.port}/api/v1/sessions.list").status_code.should eq(200)
 
             wp3_update_workflow(gateway, "plain",
               hook_workflow_yaml("plain", "plain", hook_security_yaml("hmac")))

@@ -137,7 +137,7 @@ Scribe 按研判落定的落地细化（非新增裁决）：`trigger.security` 
   未装配与 wired），并在 `spec/platform/cli/hooks_hmac_e2e_spec.cr` 增 3 例（E10 默认/自定义/隔离/
   未鉴权与缺 key 不扣令牌/回填/reload 清桶 + E15 metrics.scheduling 对照；E12 HTTP/IPC 同形与
   cap/legacy 计数/查询无副作用/重启清零 + E13 验签/缺 key/超限体/限流/容量满 audit 精确行与
-  无敏感输入；E11 非回环 mode none 启动/重载 warn、全 hmac 不 warn，loopback 矩阵见单测）。
+  无敏感输入；E11 非回环 mode none `warn_hook_exposure` 与重载 warn、全 hmac 不 warn，loopback 矩阵见单测）。
   文档回写 spec 07/09/10/13/14 与本 WBS。未验证：WP4 #1029 文档/示例、WP5 #1030 独立验收/故障注入、
   真实公网 TLS 与外部调用方联调、三平台外真机。
 
