@@ -24,6 +24,15 @@ module Sebas
         usage.thinking_tokens.should be_nil
       end
 
+      it "OpenAI-compatible details 为 null 时 cached/thinking 为 nil 而不是崩溃" do
+        usage = Usage.from_openai(JSON.parse(
+          %({"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":null,"completion_tokens_details":null})))
+        usage.input_tokens.should eq(10)
+        usage.output_tokens.should eq(2)
+        usage.cached_input_tokens.should be_nil
+        usage.thinking_tokens.should be_nil
+      end
+
       it "Anthropic 总输入 = input + cache_read + cache_creation，缓存写入只计分母" do
         usage = Usage.from_anthropic(JSON.parse(
           %({"input_tokens":40,"output_tokens":8,"cache_read_input_tokens":30,"cache_creation_input_tokens":30})))

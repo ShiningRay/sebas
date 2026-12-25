@@ -80,6 +80,55 @@ module Sebas
         end
       end
 
+      it "中间分片 usage:null 不崩溃，最终 usage 与文本正常收尾" do
+        chunks = [
+          "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}],\"usage\":null}\n\n",
+          "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}],\"usage\":null}\n\n",
+          "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":3,\"prompt_tokens_details\":null,\"completion_tokens_details\":null}}\n\n",
+          "data: [DONE]\n\n",
+        ]
+        address, server = start_sse_server({"/openai/chat/completions" => chunks})
+        begin
+          events = collect_stream(sse_provider(address, "openai", "/openai"), messages)
+          events.select(Providers::StreamTextDelta).map(&.text).should eq(["Hi"])
+          completed = events.last.as(Providers::StreamCompleted)
+          usage = completed.usage || raise "missing usage"
+          usage.input_tokens.should eq(12)
+          usage.output_tokens.should eq(3)
+          usage.cached_input_tokens.should be_nil
+          usage.thinking_tokens.should be_nil
+        ensure
+          server.close
+        end
+      end
+
+      it "error:null 与 delta:null 分片按无错误/无文本忽略" do
+        chunks = [
+          "data: {\"error\":null,\"usage\":null,\"choices\":[{\"delta\":null},{\"delta\":{\"content\":\"ok\"}}]}\n\n",
+          "data: [DONE]\n\n",
+        ]
+        address, server = start_sse_server({"/openai/chat/completions" => chunks})
+        begin
+          events = collect_stream(sse_provider(address, "openai", "/openai"), messages)
+          events.select(Providers::StreamTextDelta).map(&.text).should eq(["ok"])
+          events.last.should be_a(Providers::StreamCompleted)
+        ensure
+          server.close
+        end
+      end
+
+      it "字符串 error 帧转为失败事件而不是解析崩溃" do
+        chunks = ["data: {\"error\":\"upstream overloaded\"}\n\n"]
+        address, server = start_sse_server({"/openai/chat/completions" => chunks})
+        begin
+          failed = collect_stream(sse_provider(address, "openai", "/openai"), messages).last.as(Providers::StreamFailed)
+          failed.code.should eq("provider_stream_error")
+          failed.message.should eq("upstream overloaded")
+        ensure
+          server.close
+        end
+      end
+
       it "SSE 错误帧转为失败事件且不携带 usage" do
         chunks = [
           "data: {\"choices\":[{\"delta\":{\"content\":\"par\"}}]}\n\n",
@@ -189,6 +238,39 @@ module Sebas
           usage.total_input_tokens.should eq(100)
           usage.cache_hit_rate.should eq(0.3)
           completed.first_text_at.should_not be_nil
+        ensure
+          server.close
+        end
+      end
+
+      it "null 的 usage/delta 帧不崩溃，error:null 按通用流错误收尾" do
+        chunks = [
+          %(data: {"type":"message_start","message":{"usage":null}}\n\n),
+          %(data: {"type":"content_block_delta","delta":null}\n\n),
+          %(data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}\n\n),
+          %(data: {"type":"message_delta","usage":{"output_tokens":4}}\n\n),
+          %(data: {"type":"message_stop"}\n\n),
+        ]
+        address, server = start_sse_server({"/anthropic/messages" => chunks})
+        begin
+          events = collect_stream(sse_provider(address, "anthropic", "/anthropic"), messages)
+          events.select(Providers::StreamTextDelta).map(&.text).should eq(["Hi"])
+          completed = events.last.as(Providers::StreamCompleted)
+          usage = completed.usage || raise "missing usage"
+          usage.input_tokens.should be_nil
+          usage.output_tokens.should eq(4)
+        ensure
+          server.close
+        end
+
+        chunks = [
+          %(data: {"type":"error","error":null}\n\n),
+        ]
+        address, server = start_sse_server({"/anthropic/messages" => chunks})
+        begin
+          failed = collect_stream(sse_provider(address, "anthropic", "/anthropic"), messages).last.as(Providers::StreamFailed)
+          failed.code.should eq("provider_stream_error")
+          failed.message.should eq("anthropic stream error")
         ensure
           server.close
         end

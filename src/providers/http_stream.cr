@@ -46,19 +46,18 @@ module Sebas
           "Accept"        => "text/event-stream",
         }
         perform_stream(host, uri, path, headers, body, block) do |payload, state|
-          if error_payload = payload["error"]?
-            message = error_payload["message"]?.try(&.as_s?) || error_payload.to_json
-            state.fail!("provider_stream_error", message)
+          if error_payload = JsonField.get(payload, "error")
+            state.fail!("provider_stream_error", stream_error_message(error_payload))
             next
           end
-          if usage_payload = payload["usage"]?
+          if usage_payload = JsonField.get(payload, "usage")
             state.usage = Usage.from_openai(usage_payload)
           end
-          choices = payload["choices"]?.try(&.as_a?) || [] of ::JSON::Any
+          choices = JsonField.get(payload, "choices").try(&.as_a?) || [] of ::JSON::Any
           choices.each do |choice|
-            delta = choice["delta"]?
+            delta = JsonField.get(choice, "delta")
             next unless delta
-            text = delta["content"]?.try(&.as_s?)
+            text = JsonField.get(delta, "content").try(&.as_s?)
             next if text.nil? || text.empty?
             state.text!(text, block)
           end
@@ -93,9 +92,9 @@ module Sebas
       # 单事件分派（复杂度拆解）：各分支只做一件事，语义见 §6.4。
       private def handle_anthropic_event(payload : ::JSON::Any, state : StreamState,
                                          block : StreamEvent -> Nil) : Nil
-        case payload["type"]?.try(&.as_s?)
+        case JsonField.get(payload, "type").try(&.as_s?)
         when "message_start"
-          usage_payload = payload.dig?("message", "usage")
+          usage_payload = JsonField.get(JsonField.get(payload, "message"), "usage")
           state.usage = Usage.from_anthropic(usage_payload) if usage_payload
         when "content_block_delta"
           emit_anthropic_text(payload, state, block)
@@ -112,26 +111,37 @@ module Sebas
 
       private def emit_anthropic_text(payload : ::JSON::Any, state : StreamState,
                                       block : StreamEvent -> Nil) : Nil
-        delta = payload["delta"]?
+        delta = JsonField.get(payload, "delta")
         return unless delta
-        return unless delta["type"]?.try(&.as_s?) == "text_delta"
-        text = delta["text"]?.try(&.as_s?)
+        return unless JsonField.get(delta, "type").try(&.as_s?) == "text_delta"
+        text = JsonField.get(delta, "text").try(&.as_s?)
         return if text.nil? || text.empty?
         state.text!(text, block)
       end
 
       private def apply_anthropic_output_usage(payload : ::JSON::Any, state : StreamState) : Nil
-        usage_payload = payload["usage"]?
+        usage_payload = JsonField.get(payload, "usage")
         return unless usage_payload
         merged = Usage.from_anthropic(usage_payload)
         state.usage = state.usage.try(&.merge(merged)) || merged
       end
 
       private def fail_anthropic_stream(payload : ::JSON::Any, state : StreamState) : Nil
-        error_payload = payload["error"]?
-        message = error_payload.try(&.["message"]?).try(&.as_s?) ||
-                  error_payload.try(&.to_json) || "anthropic stream error"
+        error_payload = JsonField.get(payload, "error")
+        message = error_payload ? stream_error_message(error_payload) : "anthropic stream error"
         state.fail!("provider_stream_error", message)
+      end
+
+      # 错误帧的受控文本：优先 error.message，字符串错误直接使用，其余退回 JSON 原文。
+      private def stream_error_message(error_payload : ::JSON::Any) : String
+        if hash = error_payload.as_h?
+          text = hash["message"]?.try(&.as_s?)
+          return text if text && !text.empty?
+          return error_payload.to_json
+        end
+        text = error_payload.as_s?
+        return text if text && !text.empty?
+        error_payload.to_json
       end
 
       # 共用传输骨架：连一次、按 SSE data 行喂给解析块，收尾统一转完成/失败事件。
