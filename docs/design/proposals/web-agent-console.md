@@ -313,6 +313,12 @@ TUI 不消费该字段，本次不改 `src/admin/tui/` 任何渲染路径；avat
   `.today-error`，不清空输入；成功后才按回执重载并回到该 agent 的编辑态。
 - 审批：`approve` / `deny` 需 token；无待决时服务端 404 `no pending approval <id>`，前端
   如实呈现且不伪造成功；超时口径仍完全由 `Approvals::Center` 决定，Web 不自造。
+- 会话内审批补记（2026-12-25）：工具 L3 审批的 `run_id` 即 `ctx.session_key`
+  （`Executor#irreversible_gate`），故 `SessionsPage` 在转录末尾内联渲染 `run_id` 等于当前会话键的
+  待审批卡片（deadline 倒计时、`deny_only` 只拒绝、approve/deny 决策）；不属于当前会话的待审批
+  （其他会话或 `processes:<id>` 等非会话 `run_id`）在转录上方提示条列出可跳转或进 `/approvals`，
+  会话列表行显示 `⚑ N` 计数，不静默隐藏。复用 `approvals.pending`（共享 `['approvals']` 缓存 +
+  SSE `event.approval.*` 失效 + 3s 轮询兜底），不新增 HTTP 路由或后端载荷字段。
 - 日终：`reschedule` 需 `new_planned_at`、`narrow` 需 `completion_condition`，缺失在前端拦截
   不发请求；非法 op / 未知承诺由服务端 400 / 404 兜底，错误原文回显。
 - avatar 写入仍不开放（Q9 未裁决），§6 的「首版不写 avatar」结论不变。
