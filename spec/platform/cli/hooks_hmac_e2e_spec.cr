@@ -534,6 +534,7 @@ module Sebas
 
   describe "webhook per-hook rate limit, exposure warning and metrics.hooks（M12.2-WP3 #1028）" do
     it "limits per-hook token buckets after auth+idempotency and rebuilds buckets on workflow reload (E10)" do
+      STDERR.puts "[wp3-debug] E10 start"
       dir = gateway_tmp_dir("wp3-rate")
       FileUtils.mkdir_p(dir / "workflows")
       File.write(dir / "workflows" / "hmac.yaml",
@@ -605,6 +606,7 @@ module Sebas
               headers: HTTP::Headers{"Authorization" => "Bearer tok-wp3"})
             scheduling.status_code.should eq(200)
             JSON.parse(scheduling.body)["recovery_batches"].as_i64.should be >= 0_i64
+            STDERR.puts "[wp3-debug] E10 end"
           ensure
             gateway.shutdown
           end
@@ -615,6 +617,7 @@ module Sebas
     end
 
     it "exposes HTTP/IPC metrics.hooks, audits rate/capacity rejections and zeroes counters on restart (E12/E13)" do
+      STDERR.puts "[wp3-debug] E12 start"
       dir = gateway_tmp_dir("wp3-metrics")
       FileUtils.mkdir_p(dir / "workflows")
       batch = "batch:\n  batch_mode: debounce\n  debounce:\n    idle_ms: 5000\n    max_wait_ms: 10000\n  queue:\n    max_pending_batches: 1"
@@ -717,9 +720,11 @@ module Sebas
       ensure
         FileUtils.rm_rf(dir)
       end
+      STDERR.puts "[wp3-debug] E12 end"
     end
 
     it "warns on non-loopback bind only with effective mode:none hooks at startup and after reload (E11)" do
+      STDERR.puts "[wp3-debug] E11 start"
       dir = gateway_tmp_dir("wp3-warn")
       FileUtils.mkdir_p(dir / "workflows")
       File.write(dir / "workflows" / "plain.yaml", hook_workflow_yaml("plain", "plain"))
@@ -755,6 +760,7 @@ module Sebas
       ensure
         FileUtils.rm_rf(dir)
       end
+      STDERR.puts "[wp3-debug] E11 end"
     end
   end
 end
