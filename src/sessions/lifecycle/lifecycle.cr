@@ -244,8 +244,9 @@ module Sebas
         # 下一段已开启、会话保持 active。返回 nil = 当前无 open 段。
         # 封口摘要只落段行，不得再写 role=compaction 转写（#160 勘误 5）。
         def seal_segment(session_key : String, anchor : Int64,
-                         summary : ::Sebas::Platform::Store::TopicSegmentSummary = ::Sebas::Platform::Store::TopicSegmentSummary.none) : ::Sebas::Platform::Store::TopicSegmentSeal?
-          @store.seal_topic_segment(session_key, anchor, summary)
+                         summary : ::Sebas::Platform::Store::TopicSegmentSummary = ::Sebas::Platform::Store::TopicSegmentSummary.none,
+                         source : String = "unknown", event_id : String? = nil) : ::Sebas::Platform::Store::TopicSegmentSeal?
+          @store.seal_topic_segment(session_key, anchor, summary, source, event_id)
         end
 
         # 归档前的话题段处置（契约 §4.2；M4x-TopicSeg-WP1 调整「archive 必跑
@@ -266,7 +267,7 @@ module Sebas
           return false if open.nil?
           begin
             anchor = @store.last_transcript_id(session_key) || (open.first_transcript_id - 1)
-            @store.seal_topic_segment(session_key, anchor)
+            @store.seal_topic_segment(session_key, anchor, source: "archive")
           rescue ex : ::Exception
             Log.warn(exception: ex) { "seal on archive failed (session=#{session_key}); archiving continues" }
           end
