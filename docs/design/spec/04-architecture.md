@@ -49,8 +49,13 @@ assistant 消息保留，追加固定 user 回注（工具调用未执行；只�
 主 turn 的工具协议提示（`tool_protocol_prompt`）声明：本会话只存在清单列出的工具、没有
 shell/bash/terminal（除非列出）、能力问题只按清单回答、禁止 native tool/function calling；
 默认工具面不因 `tools.allow: ["*"]` 增加 `command.exec`，需要命令执行时须显式开启
-`command.exec` 并走审批。失败提示口径由 `Providers::ErrorText.provider_failure_reply?` 统一，
-避免 Runtime 与 e2e 漂移。
+`command.exec` 并走审批。提示同时声明主 turn 的终答由 gateway 自动发回当前会话来源，
+不得调用 `message.send` 回复当前会话（只用于异 peer/账号）；Runtime 为主循环 `ToolContext`
+置 `auto_deliver_final_reply=true`，`message.send` 对解析后 `(channel, account, peer)` 与
+`MessageSource.from_session_key` 来源三元组相同的调用返回永久拒绝 `self_send_blocked`
+（gateway 自动投递时构造的 ctx 保持 false，内部会话键无外部来源不受影响），避免用户同时
+收到工具消息与自动投递终答两条。失败提示口径由 `Providers::ErrorText.provider_failure_reply?`
+统一，避免 Runtime 与 e2e 漂移。
 
 **传输守卫（CWE-319）**：provider 请求默认只允许 `https://`，以及环回地址（`localhost` / `127.0.0.1` / `::1`）的 `http://`。指向非环回主机的明文 HTTP 会被本地守卫拒绝，错误归为永久错误：不重试、不切备用。
 

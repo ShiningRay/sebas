@@ -52,6 +52,7 @@ module Sebas
         return ToolResult.success("(no results)") if match.empty?
         rows = ctx.store.search_transcripts(match, session_key: ctx.session_key, limit: limit, offset: 0)
         return ToolResult.success("(no results)") if rows.empty?
+        rows = ::Sebas::Agents::TranscriptMessages.enrich(rows, ctx.store)
         ToolResult.success(rows.map { |row| format_row(row, match) }.join("\n"))
       end
 

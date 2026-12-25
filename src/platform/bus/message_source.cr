@@ -17,7 +17,7 @@ module Sebas
       #
       # - conversation_type：p2p / group / local / unknown
       # - sender_id：消息作者标识；thread_id：会话内线程；subject：邮件主题
-      # - sender_name：发件人显示名（仅 email 解码后提供；其它渠道缺省 nil）
+      # - sender_name：发送者显示名（入站自带：email / telegram / dingtalk；其它渠道经 NameLookup 缓存补齐，缺省 nil）
       record SourceContext,
         conversation_type : String? = nil,
         sender_id : String? = nil,
@@ -167,7 +167,7 @@ module Sebas
         end
 
         # LLM 消息首行的来源标记：`[source channel=… account=… peer=… …]`。
-        # 空值不出现；sender 与 peer 相同（私聊）时不重复；主题加引号转义。
+        # 空值不出现；sender 与 peer 相同（私聊）时不重复；主题与 sender_name 加引号转义。
         # time 为转写行时刻（调用方传入），工具回读等已自带时间的场景不传。
         def tag(time : String? = nil) : String
           String.build do |io|
