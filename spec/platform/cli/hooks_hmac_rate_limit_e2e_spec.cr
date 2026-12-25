@@ -270,7 +270,7 @@ describe "webhook rate limit / metrics.hooks / exposure warning / audit（M12.2-
   it "exposes metrics.hooks counters via HTTP and IPC with auth, no side effects, and restart zeroing (E12)" do
     dir = gateway_tmp_dir("wp3-metrics")
     FileUtils.mkdir_p(dir / "workflows")
-    wp3_write_workflow(dir, "hmac", "hmac", wp3_security_lines("hmac", rps: 20.0, burst: 3))
+    wp3_write_workflow(dir, "hmac", "hmac", wp3_security_lines("hmac", rps: 0.1, burst: 3))
     wp3_write_workflow(dir, "cap", "cap", wp3_security_lines("hmac", rps: 100.0, burst: 100), wp3_batch_lines)
     wp3_write_workflow(dir, "legacy", "legacy")
     %w[hmac cap].each { |hook| wp3_secret_store(dir).set(hook, "wp3-secret") }
@@ -305,7 +305,7 @@ describe "webhook rate limit / metrics.hooks / exposure warning / audit（M12.2-
 
           hmac_row = wp3_hook_row(snapshot, "hmac")
           hmac_row["mode"].as_s.should eq("hmac")
-          hmac_row["rate_limit"]["rps"].as_f.should eq(20.0)
+          hmac_row["rate_limit"]["rps"].as_f.should eq(0.1)
           hmac_row["rate_limit"]["burst"].as_i64.should eq(3_i64)
           hmac_counters = hmac_row["counters"].as_h
           hmac_counters.keys.sort!.should eq(::Sebas::Admin::HTTP::HookMetrics::COUNTER_KEYS.sort)
