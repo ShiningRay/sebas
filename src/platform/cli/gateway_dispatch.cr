@@ -187,8 +187,6 @@ module Sebas
               break if event.nil?
               case event
               when Bus::InboundMessage
-                # debug 级才求值正文预览；默认 info 不读取/不落消息内容。
-                Log.debug { "inbound (channel=#{event.channel_type} account=#{event.account_id} peer=#{event.peer} event=#{event.event_id} message_id=#{event.message_id || "-"}): #{::Sebas.debug_text(event.content)}" }
                 record_channel_event(event.channel_type, event.account_id) # #143 健康「最近 event」
                 begin
                   schedule_input(event)
