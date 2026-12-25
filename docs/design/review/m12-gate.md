@@ -29,6 +29,7 @@
 | 文档/锚核验 | `verify docs` / `anchors_extract` + `verify anchors` | `verify docs` conclusion=通过（0 blocker / 0 must_fix / 0 unverified）；anchors 157 条锚点、跳过 70 条外部引用，conclusion=通过 |
 | sebas-web | `pnpm install --frozen-lockfile` / `pnpm lint` / `pnpm build` | 全部 exit 0（lint 0 errors，仅仓库既有 warnings）；PR #25 |
 | Web 浏览器 smoke | Headless Edge 159 + CDP 加载生产 dist + mock admin HTTP | 四态 DOM 断言通过；`forms=0`；唯一 button 为语言切换 `EN`；MCP 仅 `GET /api/v1/mcp.servers.list`、`GET /api/v1/mcp.bridge.tools.list`，无 `mcp.tools.*` 或跨域请求 |
+| 主仓 PR CI | run `51698045849`（`changes/docs/verify/ameba/spec/e2e`）与 `51698043139`（verify PR） | 全绿：`changes`、`docs`、`verify`、`ameba`（1m11s）、`e2e static`、`spec / ubuntu-latest`（8m28s）、`spec / windows-latest`（10m50s）均 pass；`verifier`/`final-verdict` pass；`publish verdict`/`release build` 按既有口径 skipped（本机 release 已实测） |
 
 全量 spec 的既有基线结果以本机输出为准；未运行 macOS lane（CI 自 2026-12-22 起暂停 macOS 腿）。
 
@@ -50,7 +51,7 @@
 | E12 IPC/CLI | `spec/admin/mcp_view_spec.cr`（6 例：未装配 501、空配置、安全配置摘要/错误、桥接冲突、calls 摘要、示例装载、dirty）；`spec/admin/mcp_admin_transport_spec.cr`（2 例：IPC/HTTP 四命令同 JSON、401/404/400 一致、`mcp.tools.list` Facade 对照不变、degraded 字段 null）；`spec/platform/cli/mcp_servers_command_spec.cr`（2 例：人读渲染/未知→not_found/未连接→unavailable/缺字段 unknown）；`spec/platform/cli/gateway_mcp_admin_spec.cr`（Gateway 真实注入 + CLI 同源）；既有 `spec/mcp/manager_spec.cr` 调用记录有界/request_id 唯一；CLI 既有 `spec/platform/cli/mcp_token_command_spec.cr` 回归 | 本地通过（定向 64 例 0 失败）；真实外部调用记录未验 |
 | E13 Web | sebas-web PR #25：`/mcp` 由 NotWiredPage 改为 `McpPage` 只读视图；Coverage MCP 行转 `token`（wired）；Headless Edge 四态（normal/degraded/empty/unavailable）DOM 断言通过 + Coverage 行核对（显示只读命令与「只读视图；写侧另案」，无「提案态」），无写表单/启停按钮（唯一 button 为既有语言切换）；浏览器仅同源 GET `/api/v1/*` 管理 HTTP；源码无 IPC/SQLite/外部 MCP server 访问 | 四态本地浏览器（mock admin HTTP）验证通过；真实 gateway 浏览器联调、Firefox/Safari/mobile 与生产嵌入未实测 |
 | E14 安全 | `spec/admin/mcp_view_spec.cr` 断言 `config` 不含 env/命令/URL/token_ref/client_id、错误/大描述有界、calls 摘要不含 `pong:echo`；`spec/admin/mcp_admin_transport_spec.cr` HTTP/CLI 响应不含 token/命令；`spec/platform/cli/gateway_mcp_admin_spec.cr` 响应不含 `SEBAS_HTTP_TOKEN`/fake 命令；既有 WP2 脱敏测试；Web 页面不回显凭据/不展示 config 原文；四命令无 transcript/台账/日志写入 | 本地 fake 数据通过；真实外部敏感响应/真实 OAuth 秘密未实测 |
-| E15 三平台 | 本地 Windows lane：format、全量 spec、ameba、release build（见 §2）；PR CI 期望 ubuntu/windows（macOS 暂停）；Windows Job 由既有 process tree specs + E9 用例覆盖 | Windows 本机通过；ubuntu/macOS 与 POSIX 进程树待 CI/未验 |
+| E15 三平台 | 本地 Windows lane：format、全量 spec、ameba、release build（见 §2）；PR CI：ubuntu-latest 8m28s pass、windows-latest 10m50s pass（macOS 腿暂停）；Windows Job 由既有 process tree specs + E9 用例覆盖 | Windows/Ubuntu CI 通过；macOS 与 POSIX 进程树未验 |
 | E16 文档 | 已同步 `spec/09`（四条 GET/77 基线/边界/错误/CLI/Web）、`spec/10` §10.7（default-deny/SSRF/凭据/进程/只读管理面）、`spec/11`（只读快照随 generation）、`spec/13`（mcp_view/command handler/gateway_mcp_admin）、`spec/14`（WP3 进度与未完成声明）、`examples/mcp/README.md` + `client.example.yaml`、`mcp-protocol-support.md` §12、`mcp-client-wiring.md` §14、WBS/示例 README/CHANGELOG；`check_docs` 与 `verify docs/anchors` 结果见 §2 | 本地通过（见 §2 数字）；真实外部服务未验 |
 
 ## 4. WP3 验收细项（E12–E14 重点）
@@ -68,7 +69,7 @@
 2. 真实 OAuth 2.1 授权码/设备码/PKCE、issuer/resource 校验、真实 token 刷新、401 刷新失败等外部授权链。
 3. 公网部署、真实 DNS/网络 SSRF/重定向/rebinding、编译/生产网络策略（本地只用静态与环回测试）。
 4. sebas-web 与真实运行 gateway 的浏览器联调、生产静态嵌入/同源部署、Firefox/Safari/移动端；当前 E13 只用 mock admin HTTP 驱动生产构建。
-5. macOS 腿（CI 暂停）、Ubuntu CI 本 PR 运行结果（待 push 后 CI）、POSIX 进程组/POSIX 父死联动、真实高并发/资源耗尽。
+5. macOS 腿（CI 暂停）、POSIX 进程组/POSIX 父死联动、真实高并发/资源耗尽。
 6. 真实模型/渠道/外部日历等既有 M12 邻接项不在本卡范围；M12.2-WP5 #1030 与其余 M12.2 包尚未完成。
 
 ## 6. No-Go 红线复核
@@ -87,7 +88,7 @@
 
 - [x] M12 主期 WP1/WP2/WP3 代码与 §10 文档/示例/CHANGELOG 已交付；sebas-web PR #25 已开。
 - [x] 本地 Windows：`format --check`、全量 `crystal spec`、`ameba`、`check_docs`、`verify docs/anchors`、release build 已执行（结果见 §2）。
-- [ ] 主仓 PR CI（ubuntu/windows spec、ameba、verify/docs/anchors、e2e static）全绿；CI 结果待 PR 创建后回填。
+- [x] 主仓 PR CI（ubuntu/windows spec、ameba、verify/docs/anchors、e2e static）全绿（run `51698045849` / `51698043139`；见 §2）。
 - [ ] 独立 Verifier 终验（E1–E16 逐项核验与 WP3 结论）；Maintainer Go/No-Go。
 - [x] 未验证项如实登记（§5），不把 fake/环回/浏览器 mock 当作真实外部服务、公网或真机兼容性证据。
 - [ ] M12.2-WP5 #1030 与其余 M12.2 包清零，`m12-gate.md` 的 M12.2 段补齐并通过独立验收。
