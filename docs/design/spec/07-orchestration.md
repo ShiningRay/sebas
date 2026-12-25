@@ -251,3 +251,26 @@ trigger:
   fail-closed 处理。CLI：`sebas hooks secret set|delete|rotate <name>` 只从 stdin 读一行 secret
   （空/纯空白拒绝），不接受 argv 传 secret、不回显、不依赖 gateway；`set` 新建且已存在失败提示 rotate，
   `delete` 幂等，`rotate` 要求条目存在并即时覆盖（无宽限窗）。
+
+**Webhook HMAC 验签与防重放（M12.2-WP2 #1027，契约 §4.3/§4.4/§4.7）**：
+
+- 鉴权分流：`/hooks/<name>` 每请求从当前已注册 workflow 取一次 policy 快照（不读启动快照）。
+  `mode: hmac` 不查全局 `Authorization`，也不要求 gateway 配置全局管理 token；`mode: none`、
+  无 `security` 与未知 hook 仍走原全局 Bearer 闸。策略随 workflow 装载/写命令/热重载在下一请求生效；
+  非法 `security` 重载被拒且旧注册保留。
+- 签名头：`X-Sebas-Timestamp: <ASCII 十进制 Unix 秒>`（拒绝符号/空白/非数字/越界数字）与
+  `X-Sebas-Signature: sha256=<64 位小写 hex>`；签名串为
+  `<timestamp 原文> + "." + <原始请求体字节>` 的 HMAC-SHA256（不解析/重序列化 JSON）。
+- 顺序与闭集：头缺失/形态非法 → 401；1 MiB 限读超限 → 413；时间窗（过去/未来同窗，边界相等通过，
+  容差取本次 policy 的 `timestamp_tolerance_seconds`，缺省 300、范围 1..3600）或签名不等或 vault
+  secret 不可用 → 401 `{"error":"unauthorized"}`（不区分失败原因、不进入 admission）；验签通过后
+  hmac 缺或空白 `Idempotency-Key` → 400 `{"error":"idempotency key required"}`（不进入 admission）；
+  带 key 的正常/重放请求沿用既有 admission 与 event_id 去重（同 key → 202 duplicate）。
+- 常量时间比较：对期望 `sha256=<hex>` 用 `Crypto::Subtle.constant_time_compare`，签名长度不等也先走
+  同一比较路径再判长度；失败原因仅进审计日志，不进入 401 body。
+- 当前 secret：每次验签经 vault `reload!` + `get`（锁内串行，`Vault#current` / `HookSecretStore#current`）
+  读取盘上当前值，不用启动时内存快照；`rotate` 成功后旧 secret 下一次请求即 401、新 secret 下一次即生效，
+  无需重启 gateway；secret 缺失或读取失败 fail-closed 401，审计 reason 为 `secret_unavailable`。
+- 审计：hmac 拒绝记一条 `sebas.gateway` `Log.warn` 的 `audit: hook ingress rejected hook=<name>
+  reason=<code> status=<401|400|413>`，只含 hook 名、reason 码与状态码，不落请求体、签名、时间戳原值、
+  secret 或 `Authorization`；WP3 在此挂点之上补 counters/限流告警与 `metrics.hooks`。
