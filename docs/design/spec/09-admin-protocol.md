@@ -382,6 +382,10 @@
   查询只按 `ToolContext.session_key`：跨会话/未知 `event_id` 为 `not_found`，模型传不同 `session_key` 为
   `scope_denied`，过期/清理后/文件缺失/校验不符为 `raw_unavailable`；仅实际附件解出记一笔 `FileWrite`
   台账（清单/结构/分页读无副作用）。
+- **模型工具 `agents.list`**（M12.4-WP2 #1049，契约 agent-roster-discovery.md §5.3）：与管理面
+  `agents.list` 同名同义，共享 `Agents::AgentRoster.entries` 四字段投影（`id` / `display_name` /
+  `category` / `tags`，id 升序，`{"agents":[…]}`）；管理面回执字段/顺序/token 鉴权不变；模型工具经
+  `Tools::Face.build` 受 allow 裁剪、前台档不开放（仍仅 `session.read`），无参数，非空/非对象 args 回 `invalid_args` / Permanent。
 - 认证口径（2026-12-16 Maintainer 收紧裁决，随 #853 落地；#1136 统一 IPC socket 认证）：匿名集合由 registry
   handler 的 `anonymous?` 决定，恰为 `sessions.list` 一条（供控制台连接探针）。其余 REGISTRY 读写命令（含
   `agents.list`、`workflows.list`、`workflows.get`、`tools.list`、`skills.list`、`plugins.list`、`providers.list` 等数据面读命令）
