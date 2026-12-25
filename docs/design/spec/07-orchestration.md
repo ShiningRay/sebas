@@ -222,3 +222,32 @@ workflows:
 > 示例已改用既有原语表达；`label.apply` 为预留形态（同不在白名单）。
 
 外部 webhook 触发示例：`POST /hooks/wake`、`POST /hooks/<name>`（带鉴权；OpenClaw §8 inbound webhooks 同构）。
+
+**Webhook `trigger.security` 与 per-hook secret（M12.2-WP1 #1026，契约 §4.1/§4.2）**：
+`security` 是 webhook trigger 的可选子段，与 `type`/`source` 同层；省略时与既有全局 Bearer 行为逐项一致。
+
+```yaml
+trigger:
+  type: webhook
+  source: github
+  security:                      # 全段可省；非 webhook trigger 声明即装载失败
+    mode: hmac                   # none | hmac，缺省 none
+    timestamp_tolerance_seconds: 300  # 仅 hmac 合法，1..3600，缺省 300
+    rate_limit:                  # 可省；声明即启用，缺省 5 rps / 10 burst
+      rps: 5                     # 正有限数（> 0）
+      burst: 10                  # 整数 >= 1
+```
+
+- 闭集与校验：`security` 只允许 `mode` / `timestamp_tolerance_seconds` / `rate_limit`，`rate_limit` 只允许
+  `rps` / `burst`；未知键、错误类型、`timestamp_tolerance_seconds` 非整数/越界、`mode: none` 显式声明
+  容差、非正/非有限 `rps`、非整数/< 1 的 `burst` 均在解析/校验期拒绝，错误定位
+  `workflow.<id>.trigger.security.<field>`；`enabled: false` 的 workflow 不注册触发器且保持既有装载语义。
+- 解析与生效路径：`DSL::Parser.parse_trigger` 解析为 `TriggerSecurity`（`mode` / `timestamp_tolerance_seconds` /
+  `rate_limit`，`Trigger` 第四字段默认 nil 保持旧三参构造兼容）；`Validator.validate` 纯函数校验；
+  装载扫描、workflow 写命令与热重载共用同一路径。`security` 存在时启用 per-hook 限流（默认 5/10），
+  无 `security` 的 hook 不建桶。
+- per-hook secret 只存 vault 命名空间 `hooks/<name>/secret`（`<name>` 为 `trigger.source` 原文，允许 `/`；
+  vault 键为扁平字符串），不进入 workflow 配置、日志或回执；缺失 secret 不阻止装载，WP2 运行期按
+  fail-closed 处理。CLI：`sebas hooks secret set|delete|rotate <name>` 只从 stdin 读一行 secret
+  （空/纯空白拒绝），不接受 argv 传 secret、不回显、不依赖 gateway；`set` 新建且已存在失败提示 rotate，
+  `delete` 幂等，`rotate` 要求条目存在并即时覆盖（无宽限窗）。
