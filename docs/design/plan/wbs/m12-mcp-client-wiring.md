@@ -7,7 +7,7 @@
 > 期子卡：[#1015](https://github.com/ShiningRay/sebas/issues/1015)；工作包 #1016–#1018。
 > 实现进度（2026-12-25）：WP1 #1016（PR #1227）完成 `mcp.servers` 配置模型、双 transport 静态校验、
 > token_ref 稳定别名与失败原子性；WP2 #1017 完成 Manager/双 transport/目录桥接/default-deny/generation
-> 生产装配（待独立验收）；WP3 #1018 完成四只读命令/IPC/HTTP/CLI/sebas-web 只读视图与文档回写
+> 生产装配（待独立验收）；WP3 #1018（PR #1234 + sebas-web PR #25）完成四只读命令/IPC/HTTP/CLI/sebas-web 只读视图与文档回写
 > （待独立 Verifier 验收；不宣称 M12 完成，v0.10.0 还须 M12.2-WP5 #1030 与其余 M12.2 清零）。
 
 ## 1. 范围与裁决

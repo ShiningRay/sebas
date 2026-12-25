@@ -12,7 +12,7 @@
 |---|---|---|---|
 | WP1 Client 配置模型 | #1016 | #1227（前序） | `mcp.servers`、双 transport 静态校验、`mcp/<server>/<alias>` token_ref、失败原子性；前序已合入，本卡回归复核 |
 | WP2 Client 监督与生产装配 | #1017 | #1230（前序） | Manager/RuntimeSnapshot/双 transport/目录桥接/default-deny/generation/有界调用记录；前序交付待独立验收，本卡回归复核 |
-| WP3 只读管理面与验收 | #1018 | 本 PR（主仓） + [sebas-web PR #25](https://github.com/ShiningRay/sebas-web/pull/25) | 四只读命令 IPC/HTTP/CLI、Gateway 注入、sebas-web `/mcp` 只读视图与 Coverage wired、§10 文档/示例/CHANGELOG、E1–E16 本地证据 |
+| WP3 只读管理面与验收 | #1018 | [主仓 PR #1234](https://github.com/ShiningRay/sebas/pull/1234) + [sebas-web PR #25](https://github.com/ShiningRay/sebas-web/pull/25) | 四只读命令 IPC/HTTP/CLI、Gateway 注入、sebas-web `/mcp` 只读视图与 Coverage wired、§10 文档/示例/CHANGELOG、E1–E16 本地证据 |
 
 主仓 WP3 新增/改动摘要：`src/admin/service/mcp_view.cr`（四命令单点实现）、`src/admin/service/command_handlers/mcp_read.cr`（四条 GET，默认 token）、`src/platform/cli/gateway_mcp_admin.cr`（注入当前 `@mcp_runtime`）、`src/platform/cli/mcp_servers_command.cr`（`sebas mcp servers list|get`）、`examples/mcp/client.example.yaml` 与 README、spec 09/10/11/13/14、WBS、两份提案回写与 CHANGELOG。未改 `src/mcp/`、Server Facade、既有关闭写侧或配置字段。
 
