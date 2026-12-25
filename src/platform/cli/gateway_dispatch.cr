@@ -93,6 +93,7 @@ module Sebas
         # 前台 admission（M4.3-WP3）：复用 Scheduler.admit 同一事务路径——
         # 会话键用前台专用前缀（匿名/临时包装），agent 固定前台配置。
         private def admit_to_front_desk(event : Bus::InboundMessage) : Nil
+          event = Bus::InboundSanitize.message(event)
           agent_name = ::Sebas::Agents::Reception::FRONT_DESK_AGENT
           agent = @config.agents[agent_name]?
           return unless agent # 理论不可达（调用方已判）
@@ -105,9 +106,8 @@ module Sebas
             ::Time.utc.to_rfc3339, nil, event.to_json, snapshot
           )
           receipt = scheduling.admit(envelope)
-          if receipt.status == "accepted"
-            index_inbound_raw(event, session_key)
-          end
+          index_inbound_raw(event, session_key) if receipt.status == "accepted"
+          record_admission_rejected_drop(event, session_key) if receipt.status == "rejected"
           begin
             @lifecycle_store.touch(session_key, agent_name, "user") if receipt.status == "accepted"
           rescue ex
@@ -121,6 +121,7 @@ module Sebas
         # 无 binding 仍 fail-closed 丢弃并审计，不能先占队列）→ Scheduler.admit，
         # SQLite 事务成功才接受；重复投递幂等；容量超限拒绝并计数。
         private def schedule_input(event : Bus::InboundMessage) : Nil
+          event = Bus::InboundSanitize.message(event)
           # TUI（M6.5-WP4 #267）：session_key 取提交记录里的冻结值，绝不按热换
           # 后的 binding 重新路由（提案 §3.1）——校验在 tui.input 入 bus 前已完成。
           if event.channel_type == "tui"
@@ -148,6 +149,7 @@ module Sebas
               return
             end
             Log.warn { "audit: inbound dropped without matching binding (channel=#{event.channel_type} account=#{event.account_id} peer=#{event.peer} conversation_type=#{conversation_type} event=#{event.event_id})" }
+            record_no_binding_drop(event)
             return
           end
           # admission 决策取 @config（apply_config 热换的权威快照）：agent 与
@@ -184,6 +186,7 @@ module Sebas
             Log.debug { "duplicate admission (session=#{session_key} event=#{event.event_id})" }
           else
             Log.warn { "admission rejected (session=#{session_key} event=#{event.event_id})" }
+            record_admission_rejected_drop(event, session_key)
           end
         end
 

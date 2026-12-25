@@ -113,7 +113,13 @@ module Sebas
         cfg = current_config
         return fail_code("raw_unavailable", "inbound_raw is disabled") unless cfg.enabled?
         row = ctx.store.inbound_raw?(event_id)
-        if row.nil? || row.session_key != ctx.session_key
+        if row.nil?
+          if ctx.store.inbound_raw_swept?(event_id)
+            return fail_code("raw_unavailable", "retained raw was cleaned up")
+          end
+          return fail_code("not_found", "event not found")
+        end
+        if row.session_key != ctx.session_key
           return fail_code("not_found", "event not found")
         end
         bytes = load_row_bytes(row, cfg, ctx)

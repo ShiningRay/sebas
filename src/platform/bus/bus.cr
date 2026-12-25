@@ -4,6 +4,7 @@ require "json"
 require "../../log"
 require "./message_source"
 require "./conversation_target"
+require "./inbound_sanitize"
 
 module Sebas
   module Platform
@@ -36,6 +37,46 @@ module Sebas
         end
       end
 
+      # 入站统一 sanitize：content、source.subject、source.sender_name 的非法
+      # UTF-8 替换为 U+FFFD；合法内容逐字节不变（返回原对象，避免无谓复制）。
+      module InboundSanitize
+        def self.message(event : InboundMessage) : InboundMessage
+          content = event.content
+          changed = false
+          unless content.valid_encoding?
+            content = text(content)
+            changed = true
+          end
+          source = event.source
+          if ctx = source
+            subject = ctx.subject
+            sender = ctx.sender_name
+            source_changed = false
+            if subject && !subject.valid_encoding?
+              subject = text(subject)
+              source_changed = true
+            end
+            if sender && !sender.valid_encoding?
+              sender = text(sender)
+              source_changed = true
+            end
+            if source_changed
+              source = SourceContext.new(ctx.conversation_type, ctx.sender_id, ctx.thread_id, subject, sender)
+              changed = true
+            end
+          end
+          return event unless changed
+          InboundMessage.new(
+            event.event_id, event.channel_type, event.account_id, event.peer, content,
+            event.message_id, event.team_id, event.ts, source
+          )
+        end
+
+        def self.sanitize(event : InboundMessage) : InboundMessage
+          message(event)
+        end
+      end
+
       # 账号生命周期事件（连接断开/恢复、token 失效等，§7.1 触发源之一；M1 起填充）
       record AccountEvent,
         event_id : String,
@@ -61,10 +102,13 @@ module Sebas
 
         # 满时 send 阻塞 = 协作式背压（§4.2：buffered Channel，无需锁）
         def publish(event : Event) : Nil
+          published = event
           if message = event.as?(InboundMessage)
-            log_inbound_debug(message)
+            clean = InboundSanitize.message(message)
+            published = clean
+            log_inbound_debug(clean)
           end
-          @channel.send(event)
+          @channel.send(published)
         end
 
         # 入站消息的 debug 摘要。放在入总线前：早于 Binding / admission 判断，

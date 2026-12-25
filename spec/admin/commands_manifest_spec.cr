@@ -1,4 +1,4 @@
-# spec-external-ok: Admin 命令 78 条表征基线，全部零网络（M10.1-WP1 #1020；
+# spec-external-ok: Admin 命令 79 条表征基线，全部零网络（M10.1-WP1 #1020；
 # admin-command-auto-registry.md §Acceptance）。
 #
 # 门面口径：一律经 Commands#call / known? / auth_required? 断言，不直调
@@ -39,6 +39,7 @@ MANIFEST = [
   {"bindings.remove", "POST", "bindings.remove"},
   {"channels.probe", "GET", "channels.probe"},
   {"fork", "POST", "fork"},
+  {"inbound.drops.list", "GET", "inbound.drops.list"},
   {"join", "POST", "join"},
   {"llm.metrics.snapshot", "GET", "llm.metrics.snapshot"},
   {"mcp.bridge.tools.list", "GET", "mcp.bridge.tools.list"},
@@ -99,13 +100,13 @@ MANIFEST = [
 ]
 
 describe Sebas::Admin::Service::Commands do
-  it "REGISTRY 恰 78 条且与 name/{method,path} 双索引双向完备（M10.1-WP2 #1021；M12.2-WP3 #1028 并入 metrics.hooks）" do
+  it "REGISTRY 恰 79 条且与 name/{method,path} 双索引双向完备（M10.1-WP2 #1021；M12.2-WP3 #1028 并入 metrics.hooks；M12.3-WP3 #1040 并入 inbound.drops.list）" do
     registry = Sebas::Admin::Service::Commands::REGISTRY
-    registry.size.should eq(78)
-    registry.names.uniq.size.should eq(78)
+    registry.size.should eq(79)
+    registry.names.uniq.size.should eq(79)
     # 双向完备：name 索引与 {method, path} 路由索引一一对应（HTTP 单源）。
     route_table = registry.route_table
-    route_table.size.should eq(78)
+    route_table.size.should eq(79)
     registry.names.each { |cmd| route_table.keys.should contain(cmd) }
     route_table.each_key { |cmd| registry.names.should contain(cmd) }
   end
@@ -120,7 +121,7 @@ describe Sebas::Admin::Service::Commands do
     Sebas::Admin::Service::Commands.auth_required?("nonexistent.command").should be_true
   end
 
-  it "method+path 基线：78 条逐一与快照一致（POST 例外三条在列）" do
+  it "method+path 基线：79 条逐一与快照一致（POST 例外三条在列）" do
     table = Sebas::Admin::Service::Commands::REGISTRY.route_table
     MANIFEST.each do |cmd, method, _command|
       entry = table[cmd]?

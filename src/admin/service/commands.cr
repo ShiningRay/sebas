@@ -12,6 +12,7 @@ require "./command_executors_memory"
 require "./memory"
 require "./sessions"
 require "./transcript_search"
+require "./inbound_drops"
 require "./workflows"
 require "./workflow_writer"
 require "./run_cancel_writer"
@@ -53,12 +54,12 @@ module Sebas
         # 旧清单——sessions.list 匿名由 SessionsListHandler#anonymous? 承载，
         # registry 的 anonymous 字段为唯一认证权威，全仓无第二份清单）。
 
-        # 78 条命令注册表（M10.1-WP2 #1021；M11.5-WP4 #974 补 sessions.search；M12-WP3 #1018 补四条 MCP 只读；M12.2-WP3 #1028 补 metrics.hooks）：known/auth/call/IPC/HTTP 只读
+        # 79 条命令注册表（M10.1-WP2 #1021；M11.5-WP4 #974 补 sessions.search；M12-WP3 #1018 补四条 MCP 只读；M12.2-WP3 #1028 补 metrics.hooks；M12.3-WP3 #1040 补 inbound.drops.list）：known/auth/call/IPC/HTTP 只读
         # 本表——由 command_handlers/** 的全部 CommandHandler 子类构造（宏在
         # 运行时枚举 all_subclasses），name 与 {method, path} 双索引构造期校验。
         REGISTRY = build_registry
 
-        # 78 条命令名（registry 派生；manifest spec 以此为基线快照）。
+        # 79 条命令名（registry 派生；manifest spec 以此为基线快照）。
         COMMANDS = REGISTRY.names
 
         getter store : ::Sebas::Platform::Store::Store

@@ -61,8 +61,8 @@ module Sebas
 
             store = Store.new(path)
             begin
-              MIGRATIONS.last.version.should eq(24)
-              SchemaMigrator.current_version(store.db).should eq(24)
+              MIGRATIONS.last.version.should eq(25)
+              SchemaMigrator.current_version(store.db).should eq(25)
               InboundRawStoreSpecHelper.columns(store, "inbound_raw").should eq([
                 "event_id", "session_key", "channel_type", "account_id", "peer",
                 "bytes", "sha256", "path", "received_at",
@@ -78,7 +78,7 @@ module Sebas
               store.close
               reopened = Store.new(path)
               begin
-                SchemaMigrator.current_version(reopened.db).should eq(24)
+                SchemaMigrator.current_version(reopened.db).should eq(25)
                 row = reopened.inbound_raw("evt-migrate")
                 row.path.should eq(rel)
                 row.bytes.should eq(raw.bytesize)
