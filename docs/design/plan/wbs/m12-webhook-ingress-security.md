@@ -5,6 +5,8 @@
 > 契约：[webhook-ingress-security.md](../../proposals/webhook-ingress-security.md)；
 > Proposal [#1003](https://github.com/ShiningRay/sebas/issues/1003) 已 accepted-design 并排入 M12。
 > 期子卡 #1025。
+> 状态：WP1–WP4 已合入（PR #1236/#1237/#1238/#1241）；WP5 独立验收证据（#1030）已并入
+> [m12-gate.md](../../review/m12-gate.md) §7，独立 Verifier / Maintainer 终验待做。估时合计 8–12.5 pd 不变。
 
 ## 1. 范围与裁决
 
@@ -150,6 +152,12 @@ Scribe 按研判落定的落地细化（非新增裁决）：`trigger.security` 
 - 交付物：spec 回写、示例、CHANGELOG。
 - 依赖：M12.2-WP3。
 - 验收：契约 §6 E16；`check_docs` FAIL=0；verify docs 与 anchors 通过。
+- 实现记录（2026-12-25，#1029）：`spec/07` §7.6 补 `trigger.security` 字段/校验与鉴权响应闭集表及 hmac 示例，
+  `spec/09` §9.2/§9.3 补 `metrics.hooks` 索引与响应形状，`spec/10` §10.8 补审计 reason 闭集/告警文本/兼容边界，
+  `spec/11` §11.3 补 mode/容差/rate_limit 热重载句；新增 `examples/workflows/webhook-hmac.yaml`（占位无 secret）；
+  提案 §5 销账并新增 §5.1 实现偏差记录，README 索引与 CHANGELOG（PR #1241）同步，并清理 #1028 合并遗留的
+  CHANGELOG diff3 标记行。验证：示例 Parser/Validator/classify 得 `errors=[]`/`Loaded`；`check_docs` FAIL 0
+  WARN 64；`verify docs`/anchors 通过；credential 近似扫描 hits=0。未改 `src/` 与契约裁决。
 
 ### M12.2-WP5 独立验收：E1–E16 验收、故障注入与 M12 门禁增补（1.5–2 pd，1030）
 
@@ -163,6 +171,13 @@ Scribe 按研判落定的落地细化（非新增裁决）：`trigger.security` 
 - 验收：契约 §6 每条有证据或标注未验证；任一「hmac 不带 Bearer 仍被 401」「验签失败进入 admission」
   「缺 Idempotency-Key 仍受理」「rotate 后旧 secret 仍可验签」「per-hook 限流串扰」「无 security 的 hook 行为变化」
   复现判 No-Go。
+- 验收记录（2026-12-25，#1030）：新增 `spec/support/m12_2_acceptance_support.cr` 与
+  `spec/acceptance/m12_2_webhook_e2e_acceptance_spec.cr`（10 例）、
+  `spec/acceptance/m12_2_webhook_fault_acceptance_spec.cr`（6 例），以临时目录/SQLite、回环 HTTP、真实 Gateway/
+  vault/CLI/IPC client 独立复跑 E1–E16、故障注入与对照组；六条 No-Go 均未复现。证据并入
+  [m12-gate.md](../../review/m12-gate.md) §7；未验证：真实 TLS 反代/公网暴露、多实例共享 vault、真实高流量分布
+  与时钟漂移、多进程强杀、macOS 腿；默认 scheduling `max_pending_bytes=262144` 使合法 1 MiB 请求在 admission
+  处回 429 capacity_exceeded（>1 MiB 仍 413）的既有边界已如实记录。未修产品源码；独立 Verifier/Maintainer 待做。
 
 ## 4. DAG 与开工三闸
 

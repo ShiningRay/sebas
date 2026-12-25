@@ -1035,11 +1035,14 @@ module Sebas
       entry.status.should eq(Orchestration::WorkflowDirectory::Status::Loaded)
 
       gate = File.read(root / "docs/design/review/m12-gate.md")
-      gate.should contain("M12.2")
+      gate.should contain("M12.2-WP5")
       gate.should contain("E16")
+      gate.should contain("故障注入")
+      gate.should contain("No-Go")
       changelog = File.read(root / "CHANGELOG.md")
-      changelog.should contain("M12.2-WP5")
-      changelog.should contain("m12-gate.md")
+      changelog.lines.any? do |line|
+        line.includes?("M12.2-WP5") && line.includes?("故障注入") && line.includes?("m12-gate.md")
+      end.should be_true
     end
   end
 end
