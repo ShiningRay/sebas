@@ -106,3 +106,17 @@
   重复副作用的裁决权始终归确定性纯函数（§6）。
 - **真机边界（诚实口径）**：本地假服务与脚本化 provider 只证明协议与恢复逻辑，不替代外部
   服务真机声明——未实测的外部 reconcile 路径显式列入 m10-gate 未验证项与 release notes。
+
+### 10.7 MCP Client 凭据、进程与只读管理面（M12，#1016–#1018）
+
+- **凭据边界**：`mcp.servers` 配置不存明文 token；`auth.token_ref` 只接受 `mcp/<server>/<alias>`
+  稳定别名（非 digest），运行时经 vault 解析为带 issuer/resource 的 bound ref；stdio `env`
+  仅接受白名单键、不继承宿主秘密；401 只刷新一次并重试一次，失败进入 `degraded`，不改无鉴权请求。
+- **进程与网络边界**：stdio 子进程复用 `ProcessTree` / `ProcessRegistry`（Windows Job / POSIX 进程组）
+  有界回收，不宣称 stdio 是安全沙箱；HTTP 每次连接由 `DestinationGuard` 校验 userinfo、HTTPS、
+  全量解析 IP 与重定向，实际 dial 使用通过校验的地址。
+- **只读管理面（M12-WP3 #1018）**：IPC/HTTP 四命令 `mcp.servers.list/get`、`mcp.bridge.tools.list`、
+  `mcp.calls.get` 均为 `GET` 且要求 token；只读当前 generation `RuntimeSnapshot`/Manager，不直接打开
+  SQLite、不读取 vault、不为读取主动建立远端连接；`config` 仅返回预算/策略/auth 模式摘要，
+  不返回 env、URL、token_ref、client_id 或命令；发现错误与 schema 摘要均有界脱敏；
+  既有 `mcp.tools.*` Facade 语义与认证路径不变；Web 只经 admin HTTP 读取，无写入口。

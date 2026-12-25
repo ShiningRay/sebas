@@ -104,6 +104,32 @@ module Sebas
           return Result.unavailable("skills.view not wired") if view.nil?
           view.view(params)
         end
+
+        # ---- mcp client 只读管理面（M12-WP3 #1018）----
+
+        def mcp_servers_list(params : Hash(String, JSON::Any)) : Result
+          view = @mcp_view
+          return Result.unavailable("mcp.servers.list not wired") if view.nil?
+          view.servers_list(params)
+        end
+
+        def mcp_servers_get(params : Hash(String, JSON::Any)) : Result
+          view = @mcp_view
+          return Result.unavailable("mcp.servers.get not wired") if view.nil?
+          view.servers_get(params)
+        end
+
+        def mcp_bridge_tools_list(params : Hash(String, JSON::Any)) : Result
+          view = @mcp_view
+          return Result.unavailable("mcp.bridge.tools.list not wired") if view.nil?
+          view.bridge_tools_list(params)
+        end
+
+        def mcp_calls_get(params : Hash(String, JSON::Any)) : Result
+          view = @mcp_view
+          return Result.unavailable("mcp.calls.get not wired") if view.nil?
+          view.calls_get(params)
+        end
       end
     end
   end

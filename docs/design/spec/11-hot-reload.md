@@ -73,6 +73,8 @@
   - 候选 prepare 或 apply 抛错时 ensure 停止候选并回收其 transport/进程，`ReloadManager` 将 CURRENT 回滚
     到旧配置，旧 RuntimeSnapshot/Manager 继续服务；gateway shutdown 顺序为停止接收新调用 → drain 在途 →
     关闭 transport/进程 → 停止 Manager（见 [§10.1](10-security.md) 与契约 §5.3/§7）。
+  - 只读管理面（M12-WP3 #1018）每次查询当前 `RuntimeSnapshot`，不维护第二份永久目录；reload 原子提交后
+    下一次读取即见新 generation，旧代调用记录不混入新 Manager；未装配或快照缺失回 501 `unavailable`。
 
 ### 11.4 Crystal 实现要点
 

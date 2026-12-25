@@ -1,0 +1,50 @@
+# MCP Client 只读示例（M12-WP3 #1018，契约 docs/design/proposals/mcp-client-wiring.md）
+#
+# 安全提示：
+# - 两个 server 默认 enabled: false，避免示例配置直接拉起本机进程或访问示例域名；确认命令/URL 后改为 true。
+# - stdio 示例只声明白名单 env（PATH 等），不写真实 token、用户目录或宿主环境值；argv 不经 shell。
+# - HTTP 示例使用保留示例域名与 mcp/<server>/<alias> 的 vault 别名，不写 URL 凭据、明文 token 或真实 client secret。
+# - MCP 来源 default-deny：Agent 必须在 tools.allow 精确列出 mcp.<server>.<tool> 才能调用，
+#   allow 中的 "*" 不隐含放行 MCP；配置与 CLI/Web 管理面均为只读（写侧另案）。
+gateway:
+  http:
+    bind: 127.0.0.1
+    port: 18790
+    auth: token
+  ipc:
+    port: 18791
+
+agents:
+  main:
+    model: fake/chat
+    tools:
+      allow: ["*", "mcp.local-demo.echo", "mcp.local-demo.resource.list"]
+
+mcp:
+  servers:
+    local-demo:
+      enabled: false
+      transport: stdio
+      command: "/opt/example/bin/your-mcp-server"
+      args: ["--stdio"]
+      cwd: "."
+      env:
+        LANG: "C.UTF-8"
+      timeout_ms: 30000
+      idle_timeout_ms: 300000
+      max_concurrent_calls: 4
+      max_response_bytes: 262144
+      tool_policy: default-deny
+    remote-demo:
+      enabled: false
+      transport: streamable-http
+      url: "https://mcp.example.com/mcp"
+      auth:
+        mode: oauth
+        client_id: "example-public-client-id"
+        scopes: ["mcp:read"]
+        token_ref: mcp/remote-demo/oauth
+      timeout_ms: 30000
+      max_concurrent_calls: 4
+      max_response_bytes: 262144
+      tool_policy: default-deny

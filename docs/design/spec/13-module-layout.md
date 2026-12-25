@@ -29,6 +29,8 @@ src/platform/
                            # gateway_mcp_client.cr：M12-WP2 #1017 MCP generation 装配——init_mcp_runtime、
                            # prepare/commit 候选 RuntimeSnapshot、旧代 seal/drain/stop、workflow agent Executor
                            # 投影；Gateway.shutdown 先 seal 并 drain/stop，不读取 CURRENT 拼装 MCP 工具
+                           # gateway_mcp_admin.cr：M12-WP3 #1018 把当前 @mcp_runtime.getter 与保留工具名
+                           # provider 注入共享 Commands#mcp_view（IPC/HTTP 同一实例，无第二份目录）
                            # gateway_turn.cr：agent_turn ReAct 工具循环依赖装配（自 gateway.cr 拆出守住
                            # 400 行约定，经 GatewayDispatch 传递包含）
   config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）
@@ -235,6 +237,12 @@ bench/                     # 运行基准 harness 与场景（M6.6，新增目�
   results/                 # 经验收的摘要 JSON；逐事件样本只在固定基准机产物目录，不进 Git
   schema/                  # 版本化结果 schema 与验证入口（具体形状由 WP1 交付）
 src/admin/
+  service/mcp_view.cr     # MCP Client 只读管理视图（M12-WP3 #1018）：mcp.servers.list/get、
+                          # mcp.bridge.tools.list、mcp.calls.get 单点实现；读当前 RuntimeSnapshot/
+                          # Manager 状态、桥接投影与有界调用记录，不直读 SQLite/vault、不主动建连；
+                          # 安全配置白名单摘要、有界脱敏 discovery_errors/错误、schema 摘要与可见性
+  service/command_handlers/mcp_read.cr  # 四条 GET 命令 handler（registry 编译期发现，默认 token 认证）；
+                          # 既有 mcp.tools.* Server Facade 帧不在 registry、语义不变
   service/transcript_search.cr  # 管理面 sessions.search 服务层单点（M11.5-WP4 #974，契约 §4.4）：全局 /
                                 # session_key / agent_id / 交集检索、参数校验、会话状态与摘录；IPC 与 HTTP 共用
   commitment_admin.cr      # 承诺与提醒管理面（M5.3-WP2 / M6.3-WP2）：命令闭集

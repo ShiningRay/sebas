@@ -47,6 +47,7 @@ require "./gateway_scheduling_admin"
 require "./gateway_admin_faces"
 require "./gateway_collaboration"
 require "./gateway_mcp_client"
+require "./gateway_mcp_admin"
 require "../../tools/executor"
 require "../../tools/face"
 require "../../orchestration/approvals/approvals"
@@ -89,6 +90,7 @@ module Sebas
         include GatewayChannelCredentials # 渠道凭据引用解析（M4x-Setup-WP4 #560）
         include GatewayCollaboration
         include GatewayMcpClient
+        include GatewayMcpAdmin
         include GatewayReload
         include GatewayPlugins
         include GatewayTopic
@@ -221,6 +223,7 @@ module Sebas
           @triggers = Orchestration::TriggerManager.new(@engine, @bus, recovery: dispatcher)
           load_workflows(@engine)
           wire_workflows_list                                                                                                                          # M9.2-WP3 #710：runs.cancel 命令面在 hooks 内一并装配
+          wire_mcp_admin                                                                                                                               # M12-WP3 #1018：只读 MCP 管理面注入当前 RuntimeSnapshot
           @ipc.lifecycle_store = @lifecycle_store; @ipc.template_registry = @agent_registry                                                            # 管理面注入（M4.4-WP4）
           @ipc.template_library = @template_library; @ipc.tui_handler = ->(type : String, payload : ::JSON::Any) { handle_tui_command(type, payload) } # TUI 本地渠道（M6.5-WP4 #267）
           @http.lifecycle = @lifecycle_store; @http.templates = @agent_registry; @http.steer_center = @steer_center; @http.template_library = @template_library

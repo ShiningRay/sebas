@@ -6,6 +6,7 @@ require "../../mcp/server/facade"
 require "../../mcp/server/http_handler"
 require "../../mcp/server/ipc_executor"
 require "./mcp_token_command"
+require "./mcp_servers_command"
 
 module Sebas
   module Platform
@@ -16,7 +17,11 @@ module Sebas
         Log = ::Sebas::Log.for("cli.mcp")
 
         USAGE = <<-TEXT
-          用法：sebas mcp serve [选项]
+          用法：
+            sebas mcp servers list
+            sebas mcp servers get <server_id>
+            sebas mcp token <set|delete|status> <channel_type>/<account_id>/<name>
+            sebas mcp serve [选项]
 
             --port PORT            监听端口（默认 18792）
             --bind ADDR            监听地址（默认 127.0.0.1）
@@ -47,6 +52,13 @@ module Sebas
         def self.run(args : Array(String), data_dir : Path? = nil) : Int32
           case args.first?
           when "serve" then serve(args[1..])
+          when "servers"
+            dir = data_dir
+            unless dir
+              STDERR.puts "无法确定数据目录（需要 --config 或 SEBAS_HOME）"
+              return 1
+            end
+            McpServersCommand.run(args[1..], dir)
           when "token"
             dir = data_dir
             unless dir
