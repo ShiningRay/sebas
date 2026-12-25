@@ -1,6 +1,7 @@
 require "json"
 require "uri"
 require "./errors"
+require "./callback"
 require "./metadata"
 require "./pkce"
 require "./state_registry"

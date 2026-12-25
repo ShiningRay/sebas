@@ -83,7 +83,14 @@ module Sebas
         # spawn 并启动 stderr 排空 fiber。失败抛 SpawnError，不留下半启动状态。
         def start : Nil
           raise SpawnError.new("transport 已启动") if @process
-          env = @env || minimal_env
+          # 显式 env 只覆盖白名单内平台变量（M12-WP2 #1017，契约 §4.3）：
+          # 不整体替换必要平台变量，也不继承宿主 ENV 的其他键。
+          env = minimal_env
+          if explicit = @env
+            explicit.each do |key, value|
+              env[key] = value if ENV_WHITELIST.includes?(key)
+            end
+          end
           process = Process.new(@command, @args,
             env: env,
             chdir: @chdir,
@@ -167,8 +174,8 @@ module Sebas
           descendants = process.try { |started| Platform::ProcessTree.descendants(@pid || started.pid.to_i32) }
           @stdin.try(&.close) rescue nil
           if process
-            deadline = Time.monotonic + graceful
-            while Time.monotonic < deadline && !process.terminated?
+            deadline = Time.instant + graceful
+            while Time.instant < deadline && !process.terminated?
               sleep 10.milliseconds
             end
             # 无论是否自然退出都回收一次进程树：孤儿后代不会因父进程退出而消失。

@@ -1,4 +1,5 @@
 require "json"
+require "set"
 require "../platform/config/schema"
 require "../platform/config/reload"
 require "../agents/reception/reception"
@@ -58,6 +59,7 @@ module Sebas
       SOURCE_COMMAND       = "command"
       SOURCE_FORK          = "fork"
       SOURCE_PLUGIN        = "plugin"
+      SOURCE_MCP           = "mcp"
 
       # 原因（`reason` 字段取值，词表固定）
       REASON_ALLOW               = "tools.allow"
@@ -100,9 +102,12 @@ module Sebas
                      config : ::Sebas::Platform::Config::Config = ::Sebas::Platform::Config::CURRENT.get,
                      skills_root : String? | Path? = nil,
                      web_face : Web::Face? = nil,
-                     fork_registrar : Proc(Registry, Nil)? = nil) : Face
+                     fork_registrar : Proc(Registry, Nil)? = nil,
+                     mcp_tools_provider : Proc(Set(String), Array(Tool))? = nil,
+                     extra_reserved_names : Array(String) = [] of String) : Face
         build_with_allow(channels, collaboration, agent.tools.try(&.allow) || ["*"], front_desk,
-          config: config, skills_root: skills_root, web_face: web_face, fork_registrar: fork_registrar)
+          config: config, skills_root: skills_root, web_face: web_face, fork_registrar: fork_registrar,
+          mcp_tools_provider: mcp_tools_provider, extra_reserved_names: extra_reserved_names)
       end
 
       # 装配单点的 allow 显式版（M9.3-WP2 #715）：管理面要「全集（allow=["*"]）对
@@ -116,7 +121,9 @@ module Sebas
                                 config : ::Sebas::Platform::Config::Config = ::Sebas::Platform::Config::CURRENT.get,
                                 skills_root : String? | Path? = nil,
                                 web_face : Web::Face? = nil,
-                                fork_registrar : Proc(Registry, Nil)? = nil) : Face
+                                fork_registrar : Proc(Registry, Nil)? = nil,
+                                mcp_tools_provider : Proc(Set(String), Array(Tool))? = nil,
+                                extra_reserved_names : Array(String) = [] of String) : Face
         # 1) 基础面 + 技能面。基础面自带一次 skills 注册（nil 根），这里用真实根
         #    重注册——`register` 覆盖同名，不会出现两套。
         registry = Tools.default_registry(channels)
@@ -136,9 +143,29 @@ module Sebas
         # 5) fork 面：由装配方注入（provider 工厂/审批在网关手里）。
         fork_registrar.try(&.call(registry))
 
+        # 5.5) MCP 面（M12-WP2 #1017）：从当前 generation 目录快照投影；先与
+        # 内置/插件/额外保留名查冲突（provider 负责逐条隐藏并记发现错误），
+        # 再统一走 allow 裁剪。MCP 不进入共享默认 registry，也不因 "*" 默认放行。
+        if provider = mcp_tools_provider
+          reserved = registry.names.to_set
+          extra_reserved_names.each { |name| reserved.add(name) }
+          provider.call(reserved).each do |tool|
+            next if registry.find(tool.name)
+            registry.register(tool)
+          end
+        end
+
         # 6) allow 裁剪：先记全量，裁完再记有效集——差集就是白名单裁掉的。
         before_allow = registry.names
-        registry.restrict_to(allow)
+        if allow.includes?("*")
+          # default-deny：既有 "*" 只维持非 MCP 工具的语义；MCP 工具必须按
+          # 完整名称显式列入 allow 才保留（即使 allow 同时含 "*"）。
+          effective_allow = before_allow.reject(&.starts_with?("mcp.")) +
+                            allow.select(&.starts_with?("mcp."))
+          registry.restrict_to(effective_allow)
+        else
+          registry.restrict_to(allow)
+        end
         after_allow = registry.names
 
         # 7) 前台档只读收窄（最后一道：白名单已裁过的集合再收窄）。
@@ -187,6 +214,7 @@ module Sebas
       def self.source_of(name : String) : String
         case name
         when .starts_with?("plugin.")  then SOURCE_PLUGIN
+        when .starts_with?("mcp.")     then SOURCE_MCP
         when .starts_with?("skills.")  then SOURCE_SKILLS
         when .starts_with?("web.")     then SOURCE_WEB
         when .starts_with?("message.") then SOURCE_BASE

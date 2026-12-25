@@ -8,8 +8,9 @@
 # 技能库装配（M7.4-WP1 #447）在 GatewaySkills（gateway_skills.cr）：本文件只调
 # turn_system_prompt / fork_skills_text，保持 400 行体量纪律。
 require "./gateway_skills"
-require "./gateway_fork"                   # fork 命令面（#632 拆分）
-require "./gateway_workflow_run"           # workflows.run 装配面（体量纪律拆分）
+require "./gateway_fork"         # fork 命令面（#632 拆分）
+require "./gateway_workflow_run" # workflows.run 装配面（体量纪律拆分）
+require "./gateway_turn"
 require "./gateway_web_face"               # web 工具面装配（M7.6-WP4 #484）
 require "../../tools/command/command_tool" # 命令工具面（M8.4-WP3 #498）
 
@@ -21,6 +22,7 @@ module Sebas
         # 因此不必再加一行 include（该文件已顶在 400 行上限）。
         include GatewayFork
         include GatewayWorkflowRun # workflows.run 装配面（转递包含，gateway.cr 已顶在 400 行）
+        include GatewayTurn
 
         # turn 任务获取：重放时上次 send 失败留下的 turn 行已在库（fail_task＋
         # intent 保持 dispatched 的重试设计），复用原行并置回 running；再 INSERT
@@ -281,12 +283,18 @@ module Sebas
         # fork 面的 provider 工厂/审批都在 Gateway 手里；front-desk 收窄在 Face 内最后一道。
         private def build_tool_face(agent_name : String, agent : Config::AgentConfig) : Tools::Face
           front_desk = agent_name == ::Sebas::Agents::Reception::FRONT_DESK_AGENT
+          mcp_provider = ->(reserved : Set(String)) do
+            runtime = @mcp_runtime
+            runtime ? runtime.projected_tools(reserved) : [] of Tools::Tool
+          end
           face = Tools::Face.build(@channels, @collaboration_messenger, agent, front_desk,
             config: @config, skills_root: @skills_root, web_face: @web_face,
             fork_registrar: ->(registry : Tools::Registry) do
               register_dialog_fork_tool(registry, agent_name, agent)
               nil
-            end)
+            end,
+            extra_reserved_names: @plugin_tool_names,
+            mcp_tools_provider: mcp_provider)
           @web_face = face.web_face
           face
         end

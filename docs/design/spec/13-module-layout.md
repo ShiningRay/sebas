@@ -26,6 +26,11 @@ src/platform/
                            # workflow.agent 取 agent（不再写死 main，#1213）
                            # identity_candidate_provider.cr：GatewaySecrets.default_provider 候选装饰器——
                            # fallback 命中时按该候选 Resolution 改写 system 首段身份块 Model/Provider（#1215）
+                           # gateway_mcp_client.cr：M12-WP2 #1017 MCP generation 装配——init_mcp_runtime、
+                           # prepare/commit 候选 RuntimeSnapshot、旧代 seal/drain/stop、workflow agent Executor
+                           # 投影；Gateway.shutdown 先 seal 并 drain/stop，不读取 CURRENT 拼装 MCP 工具
+                           # gateway_turn.cr：agent_turn ReAct 工具循环依赖装配（自 gateway.cr 拆出守住
+                           # 400 行约定，经 GatewayDispatch 传递包含）
   config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）
                            # schema.cr：CompactionConfig#token（CompactionTokenConfig：enabled / ratio / context_window /
                            # threshold_tokens / models；模型块仅 context_window / threshold_tokens；M11.6-WP1 #980）；
@@ -246,6 +251,11 @@ src/mcp/                   # MCP 协议支持（M8.3）：protocol/transport/cli
                            # stdio + Streamable HTTP、OAuth 2.1、工具/资源/提示词桥接
                            # auth/client_token_ref.cr：Client token_ref `mcp/<server>/<alias>` 稳定别名
                            # 静态校验（不调用 TokenRef.parse，不丢 issuer/resource；M12-WP1 #1016）
+                           # M12-WP2 #1017：client/manager.cr 每 server 监督 fiber/状态/目录/并发/调用记录；
+                           # server_runtime.cr、runtime_snapshot.cr（generation prepare/commit/seal/drain）、
+                           # auth/client_auth.cr + guarded_http.cr（bound ref/刷新一次/401 不退化为无鉴权）、
+                           # transport/destination_guard.cr（连接时 DNS/IP/重定向护栏）、bridge 逐条隔离与
+                           # 通用 resource/prompt 工具；tools/face.cr MCP 来源投影与 default-deny 精确 allow
 src/plugins/               # 可选脚本层（§12）：manifest/包校验/registry、进程 runner、JSON-like 协议、
                            # 白名单 capability、精确 hook 索引、watchdog、版本生命周期 service
                            # M3-WP6（#18）：zip（流式限额读写）、package（白名单/穿越拒绝）、

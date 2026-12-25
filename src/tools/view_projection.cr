@@ -64,6 +64,7 @@ module Sebas
         when ::Sebas::Tools::Face::SOURCE_FORK          then "dialog_fork"
         when ::Sebas::Tools::Face::SOURCE_COLLABORATION then "assembly"
         when ::Sebas::Tools::Face::SOURCE_COMMAND       then "assembly"
+        when ::Sebas::Tools::Face::SOURCE_MCP           then "mcp"
         else                                                 "builtin"
         end
       end

@@ -1,4 +1,6 @@
 require "../bridge/naming"
+require "./errors"
+require "./token_ref"
 
 module Sebas
   module Mcp
@@ -44,6 +46,22 @@ module Sebas
           return unless parts.size == 3 && parts[0] == "mcp"
           return unless Bridge::Naming.valid?(parts[1]) && Bridge::Naming.valid?(parts[2])
           parts[2]
+        end
+
+        # M12-WP2 #1017：从 metadata 取得 issuer/resource 后，以同一 server/alias
+        # 显式构造带完整绑定的 ref；alias 写入 TokenRef#digest 字段，使
+        # McpTokenStore 命中同一 `mcp/<server>/<alias>` slash vault 路径。
+        def bound_ref(server_id : String, alias_name : String,
+                      issuer : String, resource : String) : TokenRef
+          unless Bridge::Naming.valid?(server_id)
+            raise TokenRefError.new("server_id 非法")
+          end
+          unless Bridge::Naming.valid?(alias_name)
+            raise TokenRefError.new("alias 非法")
+          end
+          raise TokenRefError.new("issuer 不能为空") if issuer.empty?
+          raise TokenRefError.new("resource 不能为空") if resource.empty?
+          TokenRef.new(server_id, issuer, resource, alias_name)
         end
       end
     end

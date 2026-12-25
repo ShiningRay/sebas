@@ -46,9 +46,13 @@ module Sebas
           getter description : String?
           getter input_schema : JSON::Any
           getter title : String?
+          # 远端 annotations（M12-WP2 #1017）：原样保留供 Bridge 的 HostOverride
+          # 判定；不因当前工具数组重建而丢失。
+          getter annotations : JSON::Any?
 
           def initialize(@name : String, @input_schema : JSON::Any,
-                         @description : String? = nil, @title : String? = nil)
+                         @description : String? = nil, @title : String? = nil,
+                         @annotations : JSON::Any? = nil)
           end
 
           def self.parse(raw : JSON::Any) : Tool
@@ -58,12 +62,16 @@ module Sebas
             Types.validate_identifier(name, "tool.name")
             schema = table["inputSchema"]? ||
                      raise Protocol.invalid_params("tool.inputSchema 缺失")
+            unless schema.as_h?
+              raise Protocol.invalid_params("tool.inputSchema 必须是对象")
+            end
             Schema.check_schema(schema)
             table["outputSchema"]?.try { |value| Schema.check_schema(value) }
 
             new(name: name, input_schema: schema,
               description: Types.bounded(table["description"]?.try(&.as_s?), "tool.description"),
-              title: table["title"]?.try(&.as_s?))
+              title: table["title"]?.try(&.as_s?),
+              annotations: table["annotations"]?)
           end
 
           def prompt_description : String
@@ -78,6 +86,7 @@ module Sebas
             }
             description.try { |value| object["description"] = JSON::Any.new(value) }
             title.try { |value| object["title"] = JSON::Any.new(value) }
+            annotations.try { |value| object["annotations"] = value }
             object
           end
         end

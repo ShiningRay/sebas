@@ -55,6 +55,13 @@ module Sebas
       # 跳过 touch（Join 事务补行兜底），既有直接构造 Engine 的调用方行为不变。
       getter lifecycle : ::Sebas::Sessions::Lifecycle::Store?
 
+      # M12-WP2 #1017：workflow 工具上下文的有效治理装配与 MCP 授权投影。
+      property approvals : ::Sebas::Orchestration::Approvals::Center? = nil
+      property config_provider : Proc(::Sebas::Platform::Config::Config) = -> { ::Sebas::Platform::Config::CURRENT.get }
+      # 按 agent_id 返回含当前 generation MCP 工具投影的 Executor；缺省回落
+      # 全局 @executor（无 MCP 的既有测试/装配行为不变）。
+      property mcp_executor_provider : Proc(String, Tools::Executor)? = nil
+
       # provider_factory：DSL fork 分身 provider 装配入口（M4.1-WP5 复审——
       # gateway 构造 Engine 时注入；缺省抛错 fail-closed，DSL fork 明确报
       # 「工厂未接线」而非静默跳过）。
@@ -455,6 +462,7 @@ module Sebas
                                  lease_owner : String? = nil,
                                  idempotency_scope : String = "") : Tools::ToolResult
         @ledger.try(&.append(run_id, "run.start", %({"workflow": "#{workflow.id}", "actions": #{workflow.actions.size}})))
+        effects_ledger = Tools::EffectsLedger.new
         workflow.actions.each_with_index do |action, index|
           next if index < from_phase # 重放：跳过已 checkpoint 的 phase（不重复执行）
 
@@ -513,9 +521,10 @@ module Sebas
           result = if {"fork", "join"}.includes?(action.tool)
                      fork_join_action(action, run_id, ctx_session)
                    else
-                     @executor.run(action.tool, action_args(action, idempotency_scope),
-                       Tools::ToolContext.new(ctx_session, @account_id, run_id, @store))
+                     execute_workflow_tool(workflow, action, run_id, ctx_session,
+                       idempotency_scope, effects_ledger)
                    end
+          persist_workflow_effects(run_id, effects_ledger)
 
           if result.ok?
             # phase 尾 commit checkpoint + 结果 memo（效应三明治第②③步）
@@ -533,6 +542,48 @@ module Sebas
           JSON.parse(%({"task_id": #{run_id.to_json}, "status": "done"})))
         emit_run_terminal(workflow, run_id, ctx_session, "done")
         Tools::ToolResult.success("run #{run_id} completed")
+      end
+
+      # 统一治理上下文：workflow 动作经既有 Executor（审批/hook/台账/预算），
+      # MCP 动作按 workflow.agent（缺省 main）取有效投影并重查精确 allow；
+      # 未授权时不进入 Executor/远端 Caller（零远端请求）。
+      private def execute_workflow_tool(workflow : DSL::Workflow, action : DSL::Action,
+                                        run_id : String, ctx_session : String,
+                                        idempotency_scope : String,
+                                        effects_ledger : Tools::EffectsLedger) : Tools::ToolResult
+        args = action_args(action, idempotency_scope)
+        mode = action.approval_mode.empty? ? "deny" : action.approval_mode
+        unless action.tool.starts_with?("mcp.")
+          ctx = Tools::ToolContext.new(ctx_session, @account_id, run_id, @store,
+            effects_ledger, @approvals, true, mode)
+          return @executor.run(action.tool, args, ctx)
+        end
+        agent_id = RunEndCompaction.agent_id(workflow)
+        agent = @config_provider.call.agents[agent_id]?
+        unless agent
+          return Tools::ToolResult.fail("MCP tool '#{action.tool}' denied: unknown agent '#{agent_id}'",
+            "permission_denied", Tools::ErrorCategory::Permanent)
+        end
+        allow = agent.tools.try(&.allow) || ["*"]
+        unless allow.includes?(action.tool)
+          return Tools::ToolResult.fail(
+            "MCP tool '#{action.tool}' not allowed for agent '#{agent_id}' (exact allow required)",
+            "permission_denied", Tools::ErrorCategory::Permanent)
+        end
+        executor = @mcp_executor_provider.try(&.call(agent_id)) || @executor
+        request_id = "#{run_id}:#{action.id}"
+        ctx = Tools::ToolContext.new(ctx_session, agent_id, request_id, @store,
+          effects_ledger, @approvals, true, mode)
+        executor.run(action.tool, args, ctx)
+      end
+
+      private def persist_workflow_effects(run_id : String,
+                                           effects_ledger : Tools::EffectsLedger) : Nil
+        return if effects_ledger.entries.empty?
+        payload = effects_ledger.entries.map(&.to_json_object).to_json
+        @store.update_task_effects(run_id, payload)
+      rescue ex
+        Log.warn(exception: ex) { "persist workflow effects failed (run=#{run_id})" }
       end
 
       # 动作失败收口（M10-WP3 #831 从 execute_phases 拆出守圈复杂度）：顺序即

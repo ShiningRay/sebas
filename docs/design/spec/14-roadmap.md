@@ -154,6 +154,15 @@
 > （不调用 `TokenRef.parse`）；失败原子性保留旧配置与旧快照；配置文档见 spec 03/13。
 > 验收 E1/E2/E10 静态负例与旧 `mcp.server` 对照组通过；真实连接/Manager/管理面归 WP2/WP3。
 
+> **2026-12-24 M12-WP2 Client 监督与生产装配（#1017）**：`Mcp::Client::Manager` 每 server 监督 fiber 与
+> 状态/目录快照，stdio 复用 ProcessTree/ProcessRegistry、HTTP 独立请求客户端与连接时 `DestinationGuard`
+> （userinfo/重定向/私网回环链路本地保留范围/DNS rebinding 重检）；目录分页/ttl/cacheScope、
+> `list_changed` 重新发现、Catalog scope fail-closed；`Bridge` 逐条隔离与四个通用 resource/prompt 工具；
+> OAuth bound ref/刷新一次/鉴权失败 degraded；`tools.allow` 精确全名 default-deny 与 `Face` MCP 投影；
+> DSL/Engine 按 `workflow.agent` 重查精确 allow 并传入有效 ledger/approvals/request_id；
+> `RuntimeSnapshot` generation 热更新、旧代 seal/drain、删除/shutdown 回收与有界调用记录。WP3 #1018
+> 只读管理面仍待开工；真实外部 MCP/OAuth、公网与 Web 验收未实测，不在本包宣称。
+
 > **2026-12-21 M12.2 入排**：#1003 accepted-design（研判 Q1–Q7 取 Maintainer 勾选项），
 > M12 追加子期 M12.2 五包 #1026–#1030 / 8–12.5 pd（期子卡 #1025），落 per-hook 凭据与 `trigger.security`、
 > HMAC 验签与防重放、per-hook 限流、暴露告警与 `metrics.hooks`；

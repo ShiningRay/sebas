@@ -215,6 +215,37 @@ mcp:
   快照（旧对象与旧 servers mapping 不变）；配置合法但连接失败属 WP2 的运行态 `degraded`，不是装载错误。
   热更新仍走先验后换，下一 turn/下一次 generation 切换生效，见 [§11.3](11-hot-reload.md)。
 
+**MCP Client 生产装配（M12-WP2 #1017）**：`Mcp::Client::Manager` 位于 gateway 内嵌 fiber，每个 enabled
+server 一个监督 fiber：`Connecting → Ready → Degraded → Stopped`（`Disabled` 不启动），单 server 失败只
+degraded 并做有界指数退避+抖动重连，不阻塞其他 server 或 gateway；重连前清空旧目录并重新 discover。
+状态快照只含 server/transport/状态/协议版本/延迟/脱敏最近错误/目录计数/generation/发现错误，不含 token、
+完整正文或 env 值。
+
+- **stdio / HTTP**：stdio 复用 `Platform::ProcessTree` 与 `ProcessRegistry`（就绪登记，停止/降级/重连前
+  注销）；HTTP 每请求独立客户端，连接时由 `DestinationGuard` 重新解析 DNS 并校验全部 IP，实际 dial 使用
+  通过校验的数值 IP（保留 Host/SNI），拒绝 userinfo/fragment/重定向/私网回环链路本地与保留范围；环回测试
+  例外仅由 spec 的 Manager/factory 注入。调用超时只取消该次请求，不等同进程退出；HTTP 不支持可靠取消的
+  在途请求标 `outcome_unknown`；未知副作用不自动重放。
+- **目录与桥接**：分页 cursor 拉全 tools/resources/templates/prompts 并传播 `ttlMs`/`cacheScope`；
+  `list_changed` 只使目录失效并重新拉取（不信任远端增量、旧 Catalog 不复活）；`Catalog` scope 缺失
+  fail-closed，`ResourceReadTool` 将 `ToolContext` 传入 scope 判定；发现阶段非法/重复条目逐条隐藏并记
+  有界脱敏发现错误，`Bridge.register` 批量入口逐条隔离 `ConflictError`/`NamingError`，不覆盖、不改名、
+  不中断后续合法条目。
+- **default-deny 与授权**：MCP 工具全名 `mcp.<server>.<tool>`，必须被目标 Agent 的 `tools.allow` 精确
+  列出才可见/可调用；既有 `allow=["*"]` 只维持非 MCP 工具语义，不隐式放行 MCP。装配从当前 generation
+  目录快照取不可变目录构造工具面，不先写共享 Registry 让 `*` 放行；DSL 接受合法 `mcp.*` 与四个通用
+  resource/prompt 工具全名，Engine 按 `workflow.agent`（缺省 `main`）重查精确 allow，未授权返回权限错误且
+  不进入远端 Caller；workflow 经既有 Executor 复用审批/hook/台账/预算，并传入有效 ledger/approvals 与
+  独立 request_id。
+- **generation 与调用记录**：Gateway 当前只持一个 `RuntimeSnapshot`（Manager+config+generation）；
+  热更新先 prepare 候选，提交时原子替换快照，再 seal 旧代、有界 drain、回收旧 transport/进程；删除
+  server 立即从新投影消失，旧在途调用保留旧 generation/身份至 drain；prepare/apply 失败回收候选并
+  保留旧快照。Manager 生成当前 retained history 内全局唯一的 opaque `request_id`，默认保留最近 1000 条
+  调用记录（状态/耗时/稳定错误码/安全摘要：结果类别、字节数、digest、truncated，不含正文/token/env/
+  认证头）；提供只读查询端口供 WP3 管理面消费。OAuth `token_ref` 以同 server/alias 与 metadata 的
+  issuer/resource 构造 bound ref，401 强制刷新一次，失败 degraded 且不无鉴权重试，秘密不进错误/日志/
+  快照/记录。
+
 **`agents.d/`（M11.2-WP2 #937）**：与 `config.yaml` 同目录的 `agents.d/` 是 Agent 配置的第二个落点
 （契约 [agent-manifest-format.md](../proposals/agent-manifest-format.md) §4.3）：
 

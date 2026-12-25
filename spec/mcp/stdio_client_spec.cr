@@ -170,7 +170,9 @@ describe Sebas::Mcp::Client::StdioClient do
     client = build_client("ok", idle_timeout: 500.milliseconds)
     client.start
     client.state.should eq(Sebas::Mcp::Client::StdioClient::State::Ready)
-    wait_until(5.seconds) { client.state.stopped? }.should be_true
+    wait_until(5.seconds) { client.state.degraded? }.should be_true
+    client.ensure_ready
+    client.state.should eq(Sebas::Mcp::Client::StdioClient::State::Ready)
   ensure
     client.try(&.stop)
   end

@@ -407,7 +407,8 @@ module Sebas
             unless {"", "manual", "smart", "off"}.includes?(action.approval_mode)
               errors << "#{tag}: approval.mode must be manual/smart/off"
             end
-            if !KNOWN_TOOLS.includes?(action.tool) && !action.tool.starts_with?("plugin.")
+            if !KNOWN_TOOLS.includes?(action.tool) && !action.tool.starts_with?("plugin.") &&
+               !valid_mcp_tool_name?(action.tool)
               errors << "#{tag}: unknown tool '#{action.tool}'"
             end
             # 发消息类动作必须带幂等键或可派生（§7.3：不重发）
@@ -415,6 +416,21 @@ module Sebas
               errors << "#{tag}: message.send requires idempotency_key"
             end
           end
+        end
+
+        # M12-WP2 #1017：DSL 语法层只放行合法 `mcp.<server>.<tool>`（含四个
+        # 通用 resource/prompt 点分工具名）；授权在运行期按 workflow.agent
+        # 的 tools.allow 精确全名重查，语法放行不等于授权。
+        private def valid_mcp_tool_name?(tool : String) : Bool
+          return false unless tool.starts_with?("mcp.")
+          rest = tool.byte_slice(4)
+          dot = rest.index('.')
+          return false unless dot
+          server = rest[0, dot]
+          tool_name = rest[(dot + 1)..]
+          return false unless server.size <= 128 && server.matches?(/\A[A-Za-z0-9][A-Za-z0-9_-]*\z/)
+          return false unless tool_name.size <= 128
+          tool_name.matches?(/\A[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9][A-Za-z0-9_-]*)*\z/)
         end
       end
     end

@@ -6,6 +6,7 @@ require "../protocol/version"
 require "../protocol/negotiation"
 require "../transport/stdio_client"
 require "../../platform/process_registry"
+require "./payload_text"
 
 # 常驻 stdio MCP client（M8.3-WP3 #464；契约 §7.1）。
 #
@@ -87,19 +88,25 @@ module Sebas
         getter prompts : Array(Types::Prompt) = [] of Types::Prompt
         getter last_error : String?
         getter reconnect_attempts : Int32 = 0
+        getter discovery_errors : Array(String) = [] of String
+        getter catalog_ttl_ms : Int64? = nil
+        getter catalog_cache_scope : String? = nil
+        getter catalog_refreshed_at : Time::Instant? = nil
 
         @transport : Transport::StdioTransport?
         @reader : Fiber?
         @pending = {} of String => Channel(Protocol::Message | Exception)
         @pending_mutex = Mutex.new
         @next_id = 0
-        @last_activity = Time.monotonic
+        @last_activity = Time.instant
         @violation : String?
         @idle_fiber : Fiber?
         @catalog_stale = false
         @handle : ::Sebas::Platform::ProcessRegistry::Handle?
         @activity_mutex = Mutex.new
         @busy = 0
+        @idle_watch_started = false
+        @discovering = false
 
         def initialize(@spec : ServerSpec, @call_timeout : Time::Span = DEFAULT_CALL_TIMEOUT,
                        @idle_timeout : Time::Span = DEFAULT_IDLE_TIMEOUT,
@@ -129,10 +136,7 @@ module Sebas
         def ensure_ready : Nil
           case @state
           when State::Ready
-            if @catalog_stale
-              @catalog_stale = false
-              discover_catalogs
-            end
+            refresh_catalog_if_needed
             touch
           when State::Degraded
             reconnect!
@@ -141,6 +145,40 @@ module Sebas
           else
             raise ConnectionError.new("MCP client 正在连接")
           end
+        end
+
+        # M12-WP2 #1017：目录是否已失效（list_changed 或 ttlMs 到期）。
+        def catalog_stale? : Bool
+          return false if @discovering
+          @catalog_stale || catalog_expired?
+        end
+
+        def catalog_expired? : Bool
+          ttl = @catalog_ttl_ms
+          return false if ttl.nil? || ttl <= 0
+          refreshed = @catalog_refreshed_at
+          return true unless refreshed
+          Time.instant - refreshed > ttl.milliseconds
+        end
+
+        # 仅当已连接且目录失效时重新发现；不访问旧数组。
+        def refresh_catalog_if_needed : Nil
+          return unless @state.ready?
+          return if @discovering
+          return unless catalog_stale?
+          discover_catalogs
+        end
+
+        def read_resource(uri : String) : String
+          raw = request("resources/read", JSON.parse({"uri" => uri}.to_json))
+          PayloadText.resource(raw)
+        end
+
+        def get_prompt(name : String, arguments : Hash(String, String)? = nil) : String
+          params = {"name" => name}
+          params["arguments"] = arguments if arguments
+          raw = request("prompts/get", JSON.parse(params.to_json))
+          PayloadText.prompt(raw)
         end
 
         # 发起一次 JSON-RPC 请求并等结果。超时只取消本次调用。
@@ -206,7 +244,7 @@ module Sebas
         end
 
         def touch : Nil
-          @last_activity = Time.monotonic
+          @last_activity = Time.instant
         end
 
         # 断线重连：指数退避 + 抖动，成功后重新握手与发现。
@@ -239,17 +277,35 @@ module Sebas
         private def connect_once : Nil
           @state = State::Connecting
           @violation = nil
+          @tools = [] of Protocol::Types::Tool
+          @resources = [] of Protocol::Types::Resource
+          @templates = [] of Protocol::Types::ResourceTemplate
+          @prompts = [] of Protocol::Types::Prompt
+          @discovery_errors.clear
+          @catalog_ttl_ms = nil
+          @catalog_cache_scope = nil
+          @catalog_refreshed_at = nil
           transport = Transport::StdioTransport.new(@spec.command, @spec.args, @spec.env, @spec.chdir)
-          transport.start
-          @transport = transport
-          start_reader(transport)
-          handshake
-          discover_catalogs
-          register(transport)
-        rescue ex : Transport::StdioError
-          transport.try(&.stop)
-          @transport = nil
-          raise ConnectionError.new(ex.message.to_s)
+          begin
+            transport.start
+            @transport = transport
+            start_reader(transport)
+            handshake
+            discover_catalogs
+            register(transport)
+          rescue ex : ::Exception
+            # 启动/握手/发现任一异常先回收候选 transport/进程，再维持
+            # degraded 交由监督方/ensure_ready 重连（契约 §5.3/§9）。
+            begin
+              transport.stop
+            rescue
+              nil
+            end
+            @transport = nil
+            unregister("terminated")
+            raise ex if ex.is_a?(ConnectionError) || ex.is_a?(Transport::StdioError)
+            raise ConnectionError.new(ex.message.to_s)
+          end
         end
 
         private def handshake : Nil
@@ -296,22 +352,63 @@ module Sebas
         end
 
         private def discover_catalogs : Nil
+          @discovering = true
           version = @protocol_version || Protocol::LATEST
+          @discovery_errors.clear
+          @catalog_ttl_ms = nil
+          @catalog_cache_scope = nil
           @tools = discover_list("tools/list", "tools", version) { |raw| Types::Tool.parse(raw) }
           @resources = discover_list("resources/list", "resources", version) { |raw| Types::Resource.parse(raw) }
           @templates = discover_list("resources/templates/list", "resourceTemplates", version) do |raw|
             Types::ResourceTemplate.parse(raw)
           end
           @prompts = discover_list("prompts/list", "prompts", version) { |raw| Types::Prompt.parse(raw) }
+          @catalog_refreshed_at = Time.instant
+          @catalog_stale = false
           Log.debug { "发现完成: #{@tools.size} tools / #{@resources.size} resources / #{@templates.size} templates / #{@prompts.size} prompts" }
+        ensure
+          @discovering = false
         end
 
         private def discover_list(method : String, items_key : String, version : String,
                                   &block : JSON::Any -> T) : Array(T) forall T
-          raw = request(method, nil, 10.seconds)
-          Types::ListEnvelope.parse(raw, version, method, items_key).items.map { |item| block.call(item) }
-        rescue RpcError
-          [] of T
+          items = [] of T
+          cursor : String? = nil
+          pages = 0
+          loop do
+            pages += 1
+            break if pages > 100
+            params = cursor ? JSON.parse({"cursor" => cursor}.to_json) : nil
+            raw = begin
+              request(method, params, 10.seconds)
+            rescue RpcError
+              break
+            end
+            envelope = begin
+              Types::ListEnvelope.parse(raw, version, method, items_key)
+            rescue ex : ::Exception
+              record_discovery_error("#{method}: #{ex.message}")
+              break
+            end
+            @catalog_ttl_ms = envelope.ttl_ms if envelope.ttl_ms
+            @catalog_cache_scope = envelope.cache_scope if envelope.cache_scope
+            envelope.items.each_with_index do |item, index|
+              items << block.call(item)
+            rescue ex : ::Exception
+              record_discovery_error("#{method}[#{index}]: #{ex.message}")
+            end
+            next_cursor = envelope.next_cursor
+            break if next_cursor.nil? || next_cursor.empty?
+            cursor = next_cursor
+          end
+          items
+        end
+
+        private def record_discovery_error(message : String?) : Nil
+          return if @discovery_errors.size >= 100
+          text = message.to_s.gsub(/[\r\n\t]+/, " ").strip
+          text = text[0, 300] if text.size > 300
+          @discovery_errors << text unless text.empty?
         end
 
         private def start_reader(transport : Transport::StdioTransport) : Nil
@@ -426,17 +523,34 @@ module Sebas
 
         private def start_idle_watch : Nil
           return if @idle_timeout.total_seconds <= 0
+          return if @idle_watch_started
+          @idle_watch_started = true
           @idle_fiber = spawn do
             loop do
               sleep 1.second
               break if @state.stopped? || @state.disabled?
-              if @state.ready? && (Time.monotonic - @last_activity) > @idle_timeout
+              if @state.ready? && idle_for? && @busy.zero?
                 Log.info { "MCP server #{@spec.command} 空闲超时，回收连接" }
-                stop
-                break
+                idle_close
               end
             end
           end
+        end
+
+        private def idle_for? : Bool
+          Time.instant - @last_activity > @idle_timeout
+        end
+
+        # 空闲只关闭当前 transport 并进入 degraded；下次请求可重连，
+        # 不落入永久 stopped（M12-WP2 #1017，契约 §5.3）。
+        private def idle_close : Nil
+          return unless @state.ready?
+          @state = State::Degraded
+          @last_error = "idle timeout"
+          @violation = "idle timeout"
+          unregister("idle")
+          @transport.try(&.stop)
+          @transport = nil
         end
 
         private def backoff(attempt : Int32) : Time::Span
