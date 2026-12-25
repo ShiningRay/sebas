@@ -547,23 +547,29 @@ module Sebas
         hook_workflow_yaml("mode-none", "mode-none", hook_security_yaml("none", rps: 20.0, burst: 2)))
       File.write(dir / "workflows" / "legacy.yaml", hook_workflow_yaml("legacy", "legacy"))
       %w[hmac strict keycheck].each { |hook| hook_secret_store(dir).set(hook, "wp3-secret") }
+      STDERR.puts "[wp3-debug] E10 setup done"
       begin
         with_hook_http_token("tok-wp3") do
           gateway = hook_gateway(dir)
+          STDERR.puts "[wp3-debug] E10 gateway new"
           begin
             gateway.run
+            STDERR.puts "[wp3-debug] E10 gateway run"
             body = %({"wp3": true})
             bad_auth = wp3_post(gateway, "hmac", body,
               hook_signed_headers("wrong-secret", body, key: "bad-auth"))
             bad_auth.status_code.should eq(401)
+            STDERR.puts "[wp3-debug] E10 bad auth done"
             10.times do |i|
               wp3_post(gateway, "hmac", body, hook_signed_headers("wp3-secret", body, key: "h#{i}"))
                 .status_code.should eq(202)
             end
+            STDERR.puts "[wp3-debug] E10 10 accepted done"
             limited = wp3_post(gateway, "hmac", body, hook_signed_headers("wp3-secret", body, key: "h10"))
             limited.status_code.should eq(429)
             limited.body.should eq(%({"error":"rate limited","retryable":true}))
             gateway.store.intent_status("webhook:hmac:h10").should be_nil
+            STDERR.puts "[wp3-debug] E10 first rate limit done"
 
             2.times do |i|
               wp3_post(gateway, "strict", body, hook_signed_headers("wp3-secret", body, key: "s#{i}")).status_code.should eq(202)
@@ -572,6 +578,7 @@ module Sebas
               hook_signed_headers("wp3-secret", body, key: "s2"))
             strict_limited.status_code.should eq(429)
             JSON.parse(strict_limited.body)["error"].as_s.should eq("rate limited")
+            STDERR.puts "[wp3-debug] E10 strict done"
 
             wp3_post(gateway, "keycheck", body, hook_signed_headers("wp3-secret", body, key: nil)).status_code.should eq(400)
             wp3_post(gateway, "keycheck", body, hook_signed_headers("wp3-secret", body, key: "kc-bad",
@@ -582,6 +589,7 @@ module Sebas
             wp3_post(gateway, "keycheck", body, hook_signed_headers("wp3-secret", body, key: "kc2")).status_code.should eq(429)
             sleep 110.milliseconds
             wp3_post(gateway, "strict", body, hook_signed_headers("wp3-secret", body, key: "s3")).status_code.should eq(202)
+            STDERR.puts "[wp3-debug] E10 keycheck done"
 
             wp3_post(gateway, "mode-none", body).status_code.should eq(401)
             2.times do |i|
@@ -590,14 +598,17 @@ module Sebas
             end
             wp3_post(gateway, "mode-none", body,
               HTTP::Headers{"Authorization" => "Bearer tok-wp3", "Idempotency-Key" => "n2"}).status_code.should eq(429)
+            STDERR.puts "[wp3-debug] E10 mode none done"
 
             15.times do |i|
               wp3_post(gateway, "legacy", body,
                 HTTP::Headers{"Authorization" => "Bearer tok-wp3", "Idempotency-Key" => "l#{i}"}).status_code.should eq(202)
             end
+            STDERR.puts "[wp3-debug] E10 legacy done"
 
             wp3_update_workflow(gateway, "strict",
               hook_workflow_yaml("strict", "strict", hook_security_yaml("hmac", rps: 20.0, burst: 2)))
+            STDERR.puts "[wp3-debug] E10 reload done"
             wp3_post(gateway, "strict", body, hook_signed_headers("wp3-secret", body, key: "s4")).status_code.should eq(202)
             wp3_post(gateway, "strict", body, hook_signed_headers("wp3-secret", body, key: "s5")).status_code.should eq(202)
             wp3_post(gateway, "strict", body, hook_signed_headers("wp3-secret", body, key: "s6")).status_code.should eq(429)
@@ -606,6 +617,7 @@ module Sebas
               headers: HTTP::Headers{"Authorization" => "Bearer tok-wp3"})
             scheduling.status_code.should eq(200)
             JSON.parse(scheduling.body)["recovery_batches"].as_i64.should be >= 0_i64
+            STDERR.puts "[wp3-debug] E10 scheduling done"
             STDERR.puts "[wp3-debug] E10 end"
           ensure
             gateway.shutdown
