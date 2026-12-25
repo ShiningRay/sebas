@@ -11,6 +11,10 @@ src/platform/
                            # `sebas hooks secret set|delete|rotate <name>`（M12.2-WP1 #1026）——
                            # stdin 读 secret、不回显、不依赖 gateway；vault 经 HookSecretStore 写
                            # hooks/<name>/secret；CLI 接线按 mcp token 同口径解析 data_dir
+                           # cli_errors/redact/args/context/output/help/ipc/ipc_command.cr：
+                           # M12.5-WP1 #1055 CLI 核心——PathContext/HomeResolver 同源发现、SEBAS_* 环境、
+                           # 双模输出/--jq/--input 冲突、0–6 退出码与 stderr JSON、--verbose 帧脱敏与 `sebas ipc` 逃生门
+                           # admin/tui/client.cr 增 token/discovery_reader/connect_timeout/request_outcome（旧调用兼容）
                            # first_run_setup.cr：gateway / tui 解析出的配置不存在时直接进入
                            # setup 向导（无 TTY 仍拒绝）；gateway 提交成功后继续启动，tui 退出
                            # gateway_fork.cr：/fork 斜杠全链（M10.6-WP1/WP2 #987/#988）——

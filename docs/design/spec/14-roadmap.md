@@ -245,6 +245,12 @@
 > P0 命令树、P1 缺口、SKILL.md/doctor 与独立验收；M12 扩为 24 个实现包 / 40.5–65.0 pd，现有卡与 M12 标题不动，
 > v0.10.0 仍以 M12 清零为准发版。契约 [sebas-cli-agent-facing.md](../proposals/sebas-cli-agent-facing.md)。
 
+> **2026-12-25 M12.5-WP1 实现（#1055）**：CLI 核心骨架落地——`PathContext`/`HomeResolver` 同源路径与
+> `SEBAS_HOME`/`SEBAS_DISCOVERY`/`SEBAS_TOKEN`/`NO_COLOR`、复用 `Admin::TUI::Client` 的 IPC 传输与 0–6 退出码
+> （stderr 单行 JSON、显式 not-found 登记）、双模输出/`--jq`/`--input` 冲突/`--timeout`/`--verbose` 脱敏、
+> 帮助候选与 `sebas ipc` 逃生门；旧入口回归。证据 `spec/platform/cli/cli_core_spec.cr`、
+> `cli_core_e2e_spec.cr`、`spec/admin/tui/client_options_spec.cr`；WP2–WP6 待做。
+
 > **2026-12-21 M12.6 入排**：#1035 accepted-design（Maintainer 指令「通过 #1035，排 M12」，研判 Q1–Q9 取提案 / 研判建议口径），
 > M12 追加子期 M12.6 六包 #1065–#1070 / 10–16 pd（期子卡 #1064），落广播核心与持久化、notice 会话与内部投递、
 > 管理面命令与配置、账号健康事件源与合并限流；M12 扩为 30 包 / 50.5–81 pd，现有卡与 M12 标题不动，

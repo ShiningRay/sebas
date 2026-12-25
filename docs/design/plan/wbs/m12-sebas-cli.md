@@ -65,6 +65,11 @@ recovery/onboarding/bindings/processes/projections/MCP 等管理命令**不默�
 - 依赖：无本期前置。范围：`src/platform/cli/`、`src/admin/tui/client.cr`、`spec/platform/cli/`、`spec/admin/tui/`。
 - 验收：WBS §6 E1–E4、E7–E8；不伪造成功、不泄漏 token/secret、不因缺 TERM/非 TTY 崩、`--input` 冲突显式拒绝。
 
+  - 实现记录（2026-12-25，#1055）：新增 `src/platform/cli/cli_{errors,redactor,context,args,output,help,ipc,ipc_command}.cr`
+    与 `src/admin/tui/client.cr` 可选 token/discovery_reader/connect_timeout/request_outcome；核心单测
+    `spec/platform/cli/cli_core_spec.cr`、真实隔离 gateway + loopback fake IPC e2e `spec/platform/cli/cli_core_e2e_spec.cr`
+    与 TUI Client 兼容 `spec/admin/tui/client_options_spec.cr`；`--jq` 依赖系统 jq（缺失 exit 2 不降级）。
+
 ### M12.5-WP2 P0 命令树：既有命令映射、写命令认证与有界事件订阅（3–4.5 pd，#1056）
 
 - 目标：§4.1 的 `agents`/`templates`/`sessions`/`runs`/`approvals`/`commitments`/`today`/`checkpoints`/
