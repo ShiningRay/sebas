@@ -214,6 +214,15 @@
 > sweep/入站 scrub/inbound_drops）、WP4 #1041 文档全量、WP5 #1042 独立验收仍待开工；未实测真实 IMAP、
 > 真实邮件语料、三平台真实 keyring/文件权限与清理后行为。
 
+> **2026-12-25 M12.3-WP3 实现（#1040）**：`ImapClient` 按 `RFC822.SIZE` 预检（超限/缺失只取头部并生成合法
+> UTF-8 头部占位、绝不发 `BODY.PEEK[]`，adapter 照常推进游标与投递且不落原件/索引）；v25 新增
+> `inbound_drops`（元数据）与清理墓碑，`Store#sweep` 负责到期行/文件/附件、孤儿、`.part` 与失败隔离计数，
+> Gateway 启动同步 + 周期（默认 1h）执行；入站 scrub 覆盖 bus/schedule/前台/process/transcript 与
+> `strip_email_quote_junk`，合法内容逐字节不变；email `no_binding`/`admission_rejected` 落 `inbound_drops`
+> 并在同会话下一轮系统提示展示一次；新增只读 `inbound.drops.list`（`Commands` 79 条基线、IPC
+> `CAPABILITIES`/HTTP 同源、需 token、limit/session_key 过滤、仅元数据）。WP4 #1041 文档全量、
+> WP5 #1042 独立验收仍待开工；真实 IMAP/真实邮件语料与三平台权限/长期 sweep 未实测。
+
 > **2026-12-21 M12.4 入排**：#1034 accepted-design（Maintainer 指令「通过 #1034，排 M12」，研判 Q1–Q4 取 Maintainer 勾选项），
 > M12 追加子期 M12.4 五包 #1048–#1052 / 5–8 pd（期子卡 #1047），落目标校验单源、只读 `agents.list` 名册与
 > system prompt 紧凑名册；M12 扩为 18 包 / 30–49.5 pd，现有卡与 M12 标题不动，v0.10.0 仍以 M12 清零为准发版。

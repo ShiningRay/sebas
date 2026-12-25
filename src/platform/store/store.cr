@@ -22,7 +22,10 @@ require "./search_text"
 require "./transcript_search_store"
 require "./notice_store"
 require "./inbound_raw_store"
+require "./inbound_drops_store"
+require "./inbound_raw_sweep"
 require "../bus/message_source"
+require "../bus/inbound_sanitize"
 require "digest/sha256"
 require "../../log"
 require "../../sessions/scheduling/policy"
@@ -904,6 +907,9 @@ module Sebas
         # v24（M12.3-WP2 #1039）：email 原件留存索引 inbound_raw（元数据 + 相对路径，
         # 文件本体在 data_dir/inbound_raw/ 磁盘，不写 BLOB），见 inbound_raw_store.cr。
         Migration.new(24, INBOUND_RAW_SCHEMA_V24),
+        # v25（M12.3-WP3 #1040）：email 丢弃可观测 inbound_drops（只存元数据，
+        # 不存正文/原件），见 inbound_drops_store.cr。
+        Migration.new(25, INBOUND_DROPS_SCHEMA_V25 + INBOUND_RAW_TOMBSTONE_SCHEMA_V25),
       ]
 
       class Store
@@ -925,6 +931,8 @@ module Sebas
         include ::Sebas::Platform::Store::TranscriptSearchStoreMethods
         include ::Sebas::Platform::Store::NoticeStoreMethods
         include ::Sebas::Platform::Store::InboundRawStoreMethods
+        include ::Sebas::Platform::Store::InboundDropsStoreMethods
+        include ::Sebas::Platform::Store::InboundRawSweepMethods
 
         getter db : ::DB::Database
         getter path : Path
@@ -1314,10 +1322,23 @@ module Sebas
         # 归档与 transcript.appended 事件同步带出。
         def append_transcript(session_key : String, role : String, content : String,
                               source : Bus::MessageSource? = nil) : TranscriptRow
+          content = Bus::InboundSanitize.text(content)
+          source = sanitized_transcript_source(source)
           row = append_transcript_row(session_key, role, content, source)
           append_jsonl(session_key, role, content, row.created_at, source)
           emit_transcript_appended(row)
           row
+        end
+
+        # 入站 scrub 纵深防御（M12.3-WP3 #1040）：来源 subject/sender_name 非法
+        # UTF-8 落库/JSONL 前替换为 U+FFFD；合法内容逐字节不变。
+        private def sanitized_transcript_source(source : Bus::MessageSource?) : Bus::MessageSource?
+          return unless source
+          subject = source.subject.try { |value| Bus::InboundSanitize.text(value) }
+          sender_name = source.sender_name.try { |value| Bus::InboundSanitize.text(value) }
+          return source if subject == source.subject && sender_name == source.sender_name
+          Bus::MessageSource.new(source.channel, source.account, source.peer,
+            source.conversation_type, source.sender_id, source.thread_id, subject, sender_name)
         end
 
         # DB 行写入（返回落库行；JSONL 归档与事件由调用方决定是否同批）

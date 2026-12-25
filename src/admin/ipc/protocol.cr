@@ -11,7 +11,7 @@ module Sebas
       DEFAULT_PORT = 18791
       CAPABILITIES = %w[sessions.read events.subscribe approvals config.status
         sessions.queue sessions.steer.get scheduling.config metrics.scheduling
-        metrics.hooks tui.subscribe
+        metrics.hooks inbound.drops.list tui.subscribe
         llm.metrics]
       # LLM 指标事件/快照的 capability 名（M7.5-WP3 #453）：旧客户端不声明即不收事件。
       LLM_METRICS_CAP = "llm.metrics"

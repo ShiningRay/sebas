@@ -35,6 +35,8 @@ require "../../sessions/scheduling/recovery"
 require "../../sessions/scheduling/steer"
 require "../../agents/runtime"
 require "./gateway_dispatch"
+require "./gateway_inbound_drops"
+require "./gateway_inbound_sweep"
 require "./gateway_memory"
 require "./gateway_steer"
 require "./gateway_control"
@@ -74,6 +76,8 @@ module Sebas
     module CLI
       class Gateway
         include GatewayDispatch
+        include GatewayInboundDrops
+        include GatewayInboundSweep
         include GatewayWebFace
         include GatewaySkills      # 技能库装配（M7.4-WP1 #447）
         include GatewaySkillReview # 后台技能沉淀 review（#446）
@@ -236,6 +240,7 @@ module Sebas
         end
 
         def run : Nil
+          start_inbound_raw_sweep
           @ipc.listen
           @http.listen
           warn_hook_exposure
@@ -263,6 +268,7 @@ module Sebas
 
         def shutdown : Nil
           fire_gateway_stop; @stopping_scan.set(true) # gateway.stop hook（M3-WP5 #17）+ 扫描协程先退（CodeRabbit）
+          stop_inbound_raw_sweep
           @mcp_runtime.try(&.seal!)
           @reload_manager.try(&.stop_watching)
           @http.close
@@ -284,6 +290,7 @@ module Sebas
         # admitted_session：批次派发路径传入 admission 时确定的会话键——路由不再
         # 重解析（binding 热换不改在途批次归属），turn 在被调度的会话下执行。
         def process_message(message : Bus::InboundMessage, replay : Bool = false, admitted_session : String? = nil) : Nil
+          message = Bus::InboundSanitize.message(message)
           # 重放（崩溃恢复）跳过 intent 排重：已存在 intent 继续 dispatch（send 幂等键防重复投递）
           intent_new = replay || @store.record_intent(message.event_id, "message", message.to_json)
           confirm_telegram_consumer(message) # M3-WP8 §4.2：消费者确认（含已有 intent 分支，防永卡 dispatched=false）
@@ -304,6 +311,7 @@ module Sebas
             resolved = Routing::Table.resolve(@rules, message.channel_type, message.account_id, message.peer, conversation_type)
             unless resolved
               Log.warn { "audit: inbound dropped without matching binding (channel=#{message.channel_type} account=#{message.account_id} peer=#{message.peer} conversation_type=#{conversation_type} event=#{message.event_id})" }
+              record_no_binding_drop(message)
               @store.finish_intent(message.event_id, "failed")
               return
             end

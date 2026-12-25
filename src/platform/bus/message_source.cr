@@ -26,7 +26,8 @@ module Sebas
         sender_name : String? = nil do
         # 平台原始类型统一为四个闭合值；旧队列的 chat_type 可能仍带 channel/private 等原值。
         def self.normalize_conversation_type(raw : String?) : String
-          case raw.try(&.strip.downcase)
+          value = raw.try { |text| text.valid_encoding? ? text : text.scrub }
+          case value.try(&.strip.downcase)
           when "p2p", "private", "single"       then "p2p"
           when "group", "supergroup", "channel" then "group"
           when "local"                          then "local"
@@ -159,7 +160,8 @@ module Sebas
         # 无法借多行值伪造标记行；超长截断；最后把 `[` `]` 与裸 `%` 百分号编码——
         # 值里不出现标记边界，外部字段（邮件主题、地址、平台 ID）伪造不出第二个边界。
         def self.clean(value : String) : String
-          text = value.gsub(/[\s\p{Cc}\p{Zl}\p{Zp}\x{202A}-\x{202E}\x{2066}-\x{2069}]+/, " ").strip
+          safe = value.valid_encoding? ? value : value.scrub
+          text = safe.gsub(/[\s\p{Cc}\p{Zl}\p{Zp}\x{202A}-\x{202E}\x{2066}-\x{2069}]+/, " ").strip
           text = text[0, TAG_VALUE_MAX] + "…" if text.size > TAG_VALUE_MAX
           text.gsub('%', "%25").gsub('[', "%5B").gsub(']', "%5D")
         end

@@ -7,7 +7,8 @@
 > 期子卡 #1037。
 > 实现进度（2026-12-25）：WP1 #1038（PR #1229）完成纯 Crystal MIME 解析/正文渲染、charset 转码探针与来源
 > sender_name；WP2 #1039 完成 `inbound_raw` 配置/v24 迁移/文件生命周期/适配器留存/`message.raw` 工具与
-> 台账/隔离（E7–E10）；WP3–WP5 待开工。
+> 台账/隔离（E7–E10）；WP3 #1040 完成 RFC822.SIZE 预检/头部占位、v25 清理 sweep 与墓碑/孤儿回收、
+> 入站 scrub、`inbound_drops` 表/下一轮一次性提示与 `inbound.drops.list` 管理命令（E11–E13）；WP4–WP5 待开工。
 
 ## 1. 范围与裁决
 
@@ -115,6 +116,28 @@ Scribe 落地细化（非新增裁决）：配置段 `inbound_raw`（顶层 `ena
 - 依赖：#1039（WP2）、#927。
 - 验收：契约 §8 E11–E13；上限内/合法输入/已 accepted 与其它渠道行为不变；`message.raw` 对已清理项
   返回 `raw_unavailable`；命令与日志无正文或秘密。
+- 实现记录（2026-12-25，#1040）：`ImapClient` 新增 `max_message_bytes` 与 `RFC822.SIZE` 预检：超限只取
+  `BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID IN-REPLY-TO)]` 复用 WP1 头解码构造合法 UTF-8 头部占位
+  （含原大小/上限/正文与附件未下载说明，raw=nil），缺 `RFC822.SIZE` 保守走头部占位、不发 `BODY.PEEK[]`；
+  adapter 连接/轮询传入当前 `inbound_raw.max_message_bytes` 快照。`src/platform/store/inbound_raw_sweep.cr`
+  新增 `Store#sweep(now, retain_days, orphan_age)`：到期行删 `.eml`/attachments/索引行并写
+  `inbound_raw_tombstones`（`message.raw` 对已清理项返回 `raw_unavailable`；未知/跨会话仍 `not_found`）、
+  缺文件告警并清行、无索引孤儿 `.eml`/附件目录（mtime>24h）与 `.part`/`.tmp` 清理、失败隔离与计数日志；
+  Gateway 在 `run` 启动时同步 sweep、周期默认 1h（`inbound_raw_sweep_interval`）并在 shutdown 停止。
+  `src/platform/bus/inbound_sanitize.cr` + `InboundSanitize.message` 对 content/source.subject/source.sender_name
+  scrub（合法字节不变），Bus#publish、schedule_input、前台 admission、process_message、transcript 写入与
+  `CommandRegistry.strip_email_quote_junk/parse` 全链接入。`src/platform/store/inbound_drops_store.cr` 增 v25
+  `inbound_drops` 表与 `(session_key,notified_at)` 索引、`record/inbound_drops/unnotified/mark_notified`；
+  `gateway_inbound_drops.cr` 仅 email 写 `no_binding`/`admission_rejected`（含前台 rejected），
+  `GatewaySkills#turn_system_prompt` 附当前会话未通知 drops 并置 `notified_at`（一次、其它会话不可见、
+  不进 transcript）。`src/admin/service/inbound_drops.cr` + handler/executor 注册 `inbound.drops.list`
+  （GET、需 token、非匿名、limit 1..200 缺省 50、可选 session_key、只返回元数据；IPC CAPABILITIES 与
+  HTTP 同源，基线 79 条）。spec：`email_precheck_spec.cr`（4 例 超限只头部/上限内与边界/缺 SIZE 保守/
+  adapter 占位与不落盘）、`inbound_raw_sweep_spec.cr`（4 例 到期/孤儿/失败隔离/清理后 raw_unavailable）、
+  `inbound_drops_store_spec.cr`（2 例 v25 迁移/读写通知）、`inbound_sanitize_spec.cr`（3 例 字段/bus/命令
+  scrub 与合法不变）、`gateway_inbound_drops_spec.cr`（4 例 no_binding/accepted/duplicate/其它渠道与
+  rejected/前台/下一轮一次提示/启动周期 sweep）、`inbound_drops_command_spec.cr`（2 例 服务/Filters/IPC+HTTP）。
+  未实测：真实 IMAP 与真实邮件语料、三平台权限/长期 sweep、WP4 全量文档（#1041）与 WP5 独立验收（#1042）。
 
 ### M12.3-WP4 契约与文档回写：spec 05/06/09/10/13、示例与 CHANGELOG（0.5–1 pd，#1041）
 

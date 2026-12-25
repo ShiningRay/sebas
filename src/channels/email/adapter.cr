@@ -171,7 +171,8 @@ module Sebas
           client = ImapClient.new(
             @imap_host, @imap_port,
             account.credentials["user"]? || "", @provider.token.value,
-            tls: @imap_tls, read_timeout: @idle_poll + 1.minutes
+            tls: @imap_tls, read_timeout: @idle_poll + 1.minutes,
+            max_message_bytes: @inbound_raw.max_message_bytes
           )
           begin
             client.login
@@ -274,7 +275,8 @@ module Sebas
             return
           end
           client = ImapClient.new(@imap_host, @imap_port, user, @provider.token.value,
-            tls: @imap_tls, read_timeout: 30.seconds)
+            tls: @imap_tls, read_timeout: 30.seconds,
+            max_message_bytes: @inbound_raw.max_message_bytes)
           begin
             client.login
             client.select

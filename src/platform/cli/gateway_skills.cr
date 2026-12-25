@@ -98,6 +98,8 @@ module Sebas
           parts << skills_text unless skills_text.empty?
           parts << tool_protocol_prompt(registry)
           parts << ::Sebas::Agents::Reception.referral_prompt if front_desk
+          drops_text = inbound_drops_prompt(session_key)
+          parts << drops_text unless drops_text.empty?
           parts.join("\n\n")
         end
 

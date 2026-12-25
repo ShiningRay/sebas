@@ -15,6 +15,7 @@
 #   两者都不进批次、不送 LLM。
 require "../../log"
 require "../../routing/binding"
+require "../bus/inbound_sanitize"
 
 module Sebas
   module Platform
@@ -127,6 +128,7 @@ module Sebas
         # `On ... wrote:` 之后的部分、`-- ` 签名分隔之后的部分。剥离只用于判定，
         # 入会话正文保持原样。
         def self.strip_email_quote_junk(content : String) : String
+          content = ::Sebas::Platform::Bus::InboundSanitize.text(content)
           kept = [] of String
           content.split('\n').each do |raw|
             line = raw.chomp('\r')
@@ -143,7 +145,7 @@ module Sebas
         # Invalid(error)。路径、URL 与多行正文保持普通文本；其余以 `/` 起首的
         # 单行消息都是命令尝试，出错时立即回执，不落入 LLM。
         def self.parse(content : String) : Lookup
-          text = content.strip
+          text = ::Sebas::Platform::Bus::InboundSanitize.text(content).strip
           return Lookup.new(Kind::NotACommand) if text.empty? || !text.starts_with?('/')
           # 多行正文一律不视为命令（带参命令首版只支持单行）。
           return Lookup.new(Kind::NotACommand) if text.includes?('\n')

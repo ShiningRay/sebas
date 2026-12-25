@@ -44,16 +44,25 @@ module Sebas
 
         # 单批拉取上限：超过时调用方须继续取下一批，否则新邮件会被积压挤住。
         FETCH_BATCH = 10
+        # 原件留存体积上限缺省值（与 InboundRawConfig::DEFAULT_MESSAGE_BYTES 同口径）。
+        DEFAULT_MAX_MESSAGE_BYTES = 26_214_400
+        HEADER_FIELDS             = "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID IN-REPLY-TO)]"
+
+        # 取信预检上限（M12.3-WP3 #1040）：每个 UID 先取 RFC822.SIZE，超过上限
+        # 时不发 BODY.PEEK[]（enabled 与否都生效），只取必需头部产头部占位。
+        property max_message_bytes : Int32 = DEFAULT_MAX_MESSAGE_BYTES
 
         def initialize(host : String, port : Int32, user : String, password : String,
                        tls : Bool = true, connect_timeout : Time::Span = 15.seconds,
-                       read_timeout : Time::Span = 30.minutes)
+                       read_timeout : Time::Span = 30.minutes,
+                       max_message_bytes : Int32 = DEFAULT_MAX_MESSAGE_BYTES)
           @user = user
           @password = password
           @tls = tls
           @last_uidvalidity = nil
           @last_uidnext = nil
           @next_tag = 0
+          @max_message_bytes = max_message_bytes
           @socket, @io = ImapClient.dial_pair(host, port, tls, connect_timeout, read_timeout)
         end
 
@@ -181,12 +190,91 @@ module Sebas
           fetched.compact
         end
 
+        # M12.3-WP3 #1040：先读 RFC822.SIZE 再决定是否完整取信。
+        # - 超限（> max_message_bytes）：只取头部字段并产出头部占位 MailSummary
+        #   （raw=nil，adapter 不写原件/不建索引）；不发送 BODY.PEEK[]。
+        # - 上限内：维持原完整 BODY.PEEK[] 路径。
+        # - 缺 RFC822.SIZE：保守不整封读入，改走头部占位路径；若服务端在 SIZE
+        #   查询里异常附带完整字面量（旧 FakeImapServer 口径），直接复用该响应，
+        #   不再发第二次 FETCH。
         def fetch_uid(uid : String) : MailSummary?
+          size_resp = run("UID FETCH #{uid} (RFC822.SIZE UID)")
+          size = parse_fetch_size(size_resp)
+          unexpected_raw = size_resp["body"].to_s
+          if size.nil? && !unexpected_raw.empty?
+            return full_mail(uid, unexpected_raw)
+          end
+          limit = @max_message_bytes
+          if size && size > limit
+            headers = fetch_headers(uid)
+            return placeholder_mail(uid, headers, size, limit)
+          end
+          if size.nil?
+            headers = fetch_headers(uid)
+            return placeholder_mail(uid, headers, nil, limit)
+          end
+          full_raw = fetch_full_body(uid)
+          return if full_raw.empty?
+          full_mail(uid, full_raw)
+        end
+
+        private def fetch_full_body(uid : String) : String
           resp = run("UID FETCH #{uid} (BODY.PEEK[] UID)")
-          raw = resp["body"].to_s
-          return if raw.empty?
+          resp["body"].to_s
+        end
+
+        private def fetch_headers(uid : String) : String
+          resp = run("UID FETCH #{uid} (#{HEADER_FIELDS} UID)")
+          resp["body"].to_s
+        end
+
+        private def full_mail(uid : String, raw : String) : MailSummary
           parsed = parse_message(raw, uid)
           MailSummary.new(uid, parsed.from, parsed.subject, Mime.render_body(parsed), parsed, raw)
+        end
+
+        private def parse_fetch_size(resp : Hash(String, String | Array(String))) : Int64?
+          if value = resp["size"]?.try(&.to_s)
+            parsed = value.to_i64?
+            return parsed if parsed
+          end
+          text = "#{resp["untagged"]?}\n#{resp["status"]?}"
+          if match = text.match(/RFC822\.SIZE\s+(\d+)/i)
+            return match[1].to_i64?
+          end
+          nil
+        end
+
+        # 头部占位：复用 WP1 头解码（RFC 2047/规范化）产出合法 UTF-8 的
+        # ParsedMail；正文说明原大小/上限与未下载原因，raw=nil。
+        private def placeholder_mail(uid : String, headers : String, size : Int64?, limit : Int32) : MailSummary
+          header_raw = headers.empty? ? "" : headers
+          if !header_raw.empty? && !header_raw.includes?("\r\n\r\n") && !header_raw.includes?("\n\n")
+            header_raw += "\r\n\r\n"
+          end
+          decoded = parse_message(header_raw, uid)
+          size_text = size ? "#{size} bytes" : "unknown (RFC822.SIZE missing)"
+          text = String.build do |io|
+            io << "[mail size precheck] original size: #{size_text}; limit: #{limit} bytes; " \
+                  "body and attachments were not downloaded（正文与附件未下载）"
+            io << "\nFrom: #{decoded.from}" unless decoded.from.empty?
+            io << "\nSubject: #{decoded.subject}" unless decoded.subject.empty?
+          end
+          placeholder = Mime::ParsedMail.new(
+            from: decoded.from,
+            from_display: decoded.from_display,
+            subject: decoded.subject,
+            date: decoded.date,
+            message_id: decoded.message_id,
+            in_reply_to: decoded.in_reply_to,
+            references: decoded.references,
+            text: text,
+            html: "",
+            attachments: [] of Mime::Attachment,
+            warnings: decoded.warnings,
+          )
+          MailSummary.new(uid, placeholder.from, placeholder.subject,
+            Mime.render_body(placeholder), placeholder, nil)
         end
 
         def noop : Nil
@@ -252,6 +340,8 @@ module Sebas
               result["uidvalidity"] = uv[1]
             elsif un = line.match(/UIDNEXT (\d+)/)
               result["uidnext"] = un[1]
+            elsif sz = line.match(/RFC822\.SIZE (\d+)/i)
+              result["size"] = sz[1]
             end
           end
         end

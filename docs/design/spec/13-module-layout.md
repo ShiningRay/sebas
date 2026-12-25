@@ -66,7 +66,10 @@ src/platform/
                            # inbound_raw_store.cr：M12.3-WP2 #1039 inbound_raw 索引与文件生命周期——
                            # INBOUND_RAW_SCHEMA_V24（inbound_raw 表 + (session_key,received_at) 索引）、
                            # InboundRawFiles（<data_dir>/inbound_raw/<sha256(event_id)>.eml 0700/0600 原子写、
-                           # 限界路径校验、附件解出）、Store#record_inbound_raw/insert/inbound_raw_for_session
+                           # 限界路径校验、附件解出）、Store#record_inbound_raw/insert/inbound_raw_for_session；
+                           # inbound_raw_sweep.cr：M12.3-WP3 #1040 保留期/孤儿/临时文件 sweep 与事件墓碑；
+                           # inbound_drops_store.cr：v25 inbound_drops 表与 (session_key,notified_at) 索引、
+                           # 元数据读写/未通知查询/一次性 notified_at 标记（仅 email 丢弃）
                            # store.cr：SCHEMA 幂等建表 DDL + COMMITMENTS_SCHEMA_V2/WAKE_SCHEMA_V3/
                            # TODAY_SCHEMA_V5/EXTERNAL_MIRROR_SCHEMA_V6；schema_migrations.cr：
                            # SchemaMigrator schema 版本化迁移（PRAGMA user_version 有序前推，每版本单事务回滚，
@@ -120,6 +123,8 @@ src/channels/
                            # M12.3-WP2 #1039 增 Mime.inspect_document 原件视图（AttachmentData/PartSummary/
                            # RawDocument、html/text 回退）；adapter 持 inbound_raw 快照并在推进游标前写 raw、
                            # 留存成功才附 event_id/message.raw 提示；Gateway 启动/热更新/账号新建与轮换同快照
+                           # M12.3-WP3 #1040：ImapClient RFC822.SIZE 预检（超限/缺失只取头字段生成头部占位、
+                           # 不发 BODY.PEEK[]）；adapter 连接/轮询传入 inbound_raw.max_message_bytes 快照
                            # 退避 §5.4；gmail_api.cr 为备选，未实现）
   wecom/                   # aibot_longconn.cr / app_callback.cr / crypto.cr（自实现 AES-CBC）
   lark/                    # ws_longconn.cr / webhook.cr
@@ -244,6 +249,7 @@ src/tools/
                            # message_raw_tool.cr：当前会话原件只读工具 message.raw（M12.3-WP2 #1039，契约 §5.4）——
                            # 清单/结构/part 分页/单个附件解出，[UNTRUSTED_MAIL_RAW] 边界，当前会话隔离、
                            # FileWrite 自记账仅附件解出；不进 Reception::READ_ONLY_TOOLS，前台档/只读子任务默认排除
+                           # M12.3-WP3 #1040：已清理 event_id 墓碑使 message.raw 返回 raw_unavailable
                            # topic_tools.cr：话题段取回只读工具 session.topics / session.topic_read
                            # （越权口径同 session.read；M4x-TopicSeg-WP4 #542，契约 §6）
                            # session_search_tool.cr：当前会话只读全文检索工具 session.search（M11.5-WP3 #973，
@@ -273,6 +279,9 @@ src/admin/
                           # 安全配置白名单摘要、有界脱敏 discovery_errors/错误、schema 摘要与可见性
   service/command_handlers/mcp_read.cr  # 四条 GET 命令 handler（registry 编译期发现，默认 token 认证）；
                           # 既有 mcp.tools.* Server Facade 帧不在 registry、语义不变
+  service/inbound_drops.cr # M12.3-WP3 #1040：inbound.drops.list 只读服务（limit 1..200/session_key 过滤/
+                          # 元数据字段闭集，无正文）；command_handlers/inbound_drops.cr 默认需 token，
+                          # IPC/HTTP 同源（Commands 79 条基线）
   service/transcript_search.cr  # 管理面 sessions.search 服务层单点（M11.5-WP4 #974，契约 §4.4）：全局 /
                                 # session_key / agent_id / 交集检索、参数校验、会话状态与摘录；IPC 与 HTTP 共用
   commitment_admin.cr      # 承诺与提醒管理面（M5.3-WP2 / M6.3-WP2）：命令闭集

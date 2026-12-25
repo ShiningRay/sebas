@@ -301,6 +301,22 @@ foreign/unknown 同为 `not_found`、`session_key` 越权 `scope_denied`、关�
 `raw_unavailable`；不加入 `Reception::READ_ONLY_TOOLS`，不扩 Fork 默认只读档；声明
 `SideEffect::FileWrite` + 自记账，仅实际附件解出记一笔，只读动作不污染副作用台账。
 
+**email 体积预检、清理、入站 scrub 与丢弃可观测（M12.3-WP3 #1040，契约 §5.5）**：`ImapClient` 对每个 UID
+先取 `RFC822.SIZE`（`enabled` 与否都生效）；超过 `max_message_bytes` 时不发 `BODY.PEEK[]`，只取
+`HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID IN-REPLY-TO)` 并复用 WP1 头解码产出合法 UTF-8 头部占位
+（含原大小/上限、正文与附件未下载说明），照常推进游标与投递且不写原件/索引；缺 `RFC822.SIZE` 走保守
+头部占位路径。Gateway 启动同步且周期（默认 1 小时）执行 `Store#sweep`：删到期 `inbound_raw` 行、
+`.eml` 与 attachments 目录（文件缺失告警并清行），回收 mtime>24h 的无索引孤儿与残留 `.part`/`.tmp`，
+失败隔离并记录计数；被清理的 event_id 墓碑使 `message.raw` 返回 `raw_unavailable`。入站统一 scrub
+（`content`/`source.subject`/`source.sender_name`，非法 UTF-8→U+FFFD，合法字节不变）覆盖 bus/schedule/
+前台 admission/process_message/transcript，`strip_email_quote_junk` 对非法输入不抛。v25 新建
+`inbound_drops` 表（仅元数据，`(session_key, notified_at)` 索引）；仅 email 的 `no_binding` 与
+`admission_rejected`（含前台 rejected）写入，duplicate/accepted 与其它渠道不写。`Gateway#agent_turn`
+把当前会话未通知 drops 附在系统提示末段（event_id/reason/bytes/peer/created_at）并置 `notified_at`，
+每行只提示一次、其它会话不可见、不进 transcript。只读命令 `inbound.drops.list` 注册进 79 条
+`Commands::COMMANDS`、IPC `CAPABILITIES` 与 `GET /api/v1/inbound.drops.list`，需管理 token（非匿名），
+支持 `limit`（1..200，缺省 50）与可选 `session_key`，只返回元数据、不含正文/原件/凭据。
+
 要点：
 
 - **应用根目录（#274，M5.0-WP3 已实现）**：完整契约见 [proposals/sebas-home.md](../proposals/sebas-home.md)。

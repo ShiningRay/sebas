@@ -52,6 +52,10 @@ module Sebas
           ::Sebas::Admin::Service::TranscriptSearchService.new(@store).search(params)
         end
 
+        def inbound_drops_list(params : Hash(String, JSON::Any)) : Result
+          ::Sebas::Admin::Service::InboundDrops.list(@store, params)
+        end
+
         def accounts_list(params : Hash(String, JSON::Any)) : Result
           service = @accounts_service
           return Result.unavailable("accounts commands not wired") if service.nil?
