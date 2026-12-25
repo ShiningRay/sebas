@@ -68,6 +68,8 @@ gateway:
     bind: 127.0.0.1
     port: 18790
     auth: token                       # token | password | tailscale
+    # token: "${SEBAS_HTTP_TOKEN}"     # 可选：也可直接写字面量；省略时取进程 ENV / .env 的 SEBAS_HTTP_TOKEN
+                                      # 优先级：非空 token > 进程 ENV SEBAS_HTTP_TOKEN > .env SEBAS_HTTP_TOKEN
   ipc:
     mode: auto                        # auto | unix | tcp | off
     port: 18791

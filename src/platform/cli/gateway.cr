@@ -196,7 +196,7 @@ module Sebas
           http_cfg = @config.gateway.http
           @http = Admin::HTTP::Server.new(@channels, @ipc.tap,
             http_cfg.try(&.bind) || "127.0.0.1", http_cfg.try(&.port) || 18790,
-            http_cfg.try(&.auth) || "token", ENV["SEBAS_HTTP_TOKEN"]?,
+            http_cfg.try(&.auth) || "token", Gateway.resolve_http_token(http_cfg),
             lifecycle: @lifecycle_store,
             &->trigger_reload)
           wire_admin_faces # 承诺与提醒 / 受控投影管理面（M5.3-WP2 #74、M7.1-WP2 #89）
@@ -237,6 +237,18 @@ module Sebas
           @fork_manager = Orchestration::Fork::ForkManager.new(@store, @agent_registry, @providers, @approvals)
           @join_writer = Orchestration::Fork::JoinWriter.new(@store) # fork/join 装配
           spawn_adapters
+        end
+
+        # HTTP 管理 token 优先级：非空 `gateway.http.token`（字面量或 `${SEBAS_HTTP_TOKEN}`）
+        # > 进程环境变量 `SEBAS_HTTP_TOKEN` > `.env` 的 `SEBAS_HTTP_TOKEN`
+        # （`.env` 由 CLI 在构造 Gateway 前经 `Env.load_path` 注入进程 ENV，真实 ENV 优先）。
+        # 全部缺失/空时返回 nil，由 HTTP server 在 `auth: token` 下 fail-closed。
+        def self.resolve_http_token(http_cfg : Config::HttpConfig?) : String?
+          if http_cfg
+            configured = http_cfg.token
+            return configured if configured && !configured.strip.empty?
+          end
+          ENV["SEBAS_HTTP_TOKEN"]?
         end
 
         def run : Nil

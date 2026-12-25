@@ -141,7 +141,7 @@ plugins:                             # 插件面（M3-WP4，§12；缺省关闭�
   interpreter: mruby                 # 裁剪解释器（mruby-sandbox 构建发布）
 
 gateway:
-  http: { bind: 127.0.0.1, port: 18790, auth: token }
+  http: { bind: 127.0.0.1, port: 18790, auth: token } # 可选 token（§9.1）；省略时读 ENV/.env 的 SEBAS_HTTP_TOKEN
   ipc: auto                          # NDJSON/IPC，见 §9
   collaboration: { max_hops: 4 }     # agent 间传递上限（防环），见 §8.1
   memory:                            # 记忆分层全局默认（M11.3-WP1 #956；可按 agent 覆盖）

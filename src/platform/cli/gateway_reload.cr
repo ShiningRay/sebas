@@ -161,11 +161,12 @@ module Sebas
           end
           update_email_inbound_raw(new_config.inbound_raw)
           reapply_calendar_sync(new_config) # 只读镜像驱动：连接器签名变了才停旧起新；提交前最后一步
-          # 先替换已构建好的 provider（池内纯内存写），再紧邻提交 @config 与 @rules——
-          # 两条引用赋值之间无 IO/让出 fiber；此后没有任何可失败步骤。MCP prepare、
-          # drain/stop、日历重应用或 inbound_raw 更新任一失败时，@config 与 @rules
-          # 都仍是旧快照，ReloadManager 回滚 CURRENT 后不会出现跨源分裂或残留被拒路由。
+          # 先替换已构建好的 provider（池内纯内存写）；管理 token（gateway.http.token 或 .env 的
+          # SEBAS_HTTP_TOKEN）同步在末尾更新。下方 update_token / @config / @rules 紧邻执行，
+          # 之后没有任何可失败步骤——此前 MCP prepare/drain、inbound_raw 或日历重挂任一失败时，
+          # 运行中的 token、@config 与 @rules 均保持旧值（ReloadManager 回滚 CURRENT）。
           rebuilt_providers.each { |name, provider| @providers.replace(name, provider) }
+          @http.update_token(Gateway.resolve_http_token(new_http))
           @config = new_config
           @rules = rebuilt_rules
           Config::ApplyOutcome.new(restart_required, degraded)
