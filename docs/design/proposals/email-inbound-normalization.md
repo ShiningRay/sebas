@@ -240,6 +240,46 @@ inbound_raw:
 - 热更新：`inbound_raw` 配置变更在 reload 成功后下一次入站按新值执行；`enabled` 从 on→off 后不再写新原件，
   已有原件仍可读至保留期；非法配置保留旧快照且不改变运行中 adapter 的行为。
 
+### 5.7 实现回写与落地事实（M12.3-WP4 #1041，2026-12-25）
+
+本节只记录 #1038/#1039/#1040 已合入实现与已裁决口径的落地事实，不改设计裁决；与上文有出入处保留上文，
+差异列明并报 Coordinator/Maintainer。
+
+- **配置范围**：`InboundRawConfig` 实际缺省 `enabled=false`、`max_message_bytes=26_214_400`、
+  `retain_days=30`；装载校验 `max_message_bytes` 为 `1..67_108_864`（1 字节–64 MiB）、`retain_days` 为
+  `1..365`；未知键/非 mapping/类型错/越界由 `InboundRawConfigValidation` 在原始 YAML 阶段拒绝并定位
+  `inbound_raw.<field>`，热更新失败保留旧配置。**偏差**：§5.3 示例注释写 `1048576..67108864`，实现允许
+  1 字节起；本节按实现事实记录，未擅自改裁决，待 Maintainer/Coordinator 确认收窄或修订契约。
+- **迁移与表**：实际 v24 建 `inbound_raw`（字段与 §5.3 一致 + `(session_key, received_at)` 索引）；v25 建
+  `inbound_drops` 与 `inbound_raw_tombstones(event_id PRIMARY KEY, swept_at)`（§5.3 的 v22 是提案基线，
+  实现按合入尾版本顺延）。墓碑只存已清理 `event_id`/时间，不含正文，用于区分「已清理」与未知/跨会话。
+- **清理**：`Store#sweep(now, retain_days=30, orphan_age=24h)` 返回 `InboundRawSweepReport`
+  （rows/files/dirs/orphan_files/orphan_dirs/temp_files/missing_files/failures）；Gateway 启动同步一轮后按
+  `inbound_raw_sweep_interval`（默认 1h；代码属性，非 YAML 配置）周期执行，shutdown 唤醒停止。到期行先删
+  `.eml` 与附件目录，均成功才删索引行并写墓碑（文件缺失记 warn 并按成功清行）；无索引孤儿 `.eml`/附件目录按
+  mtime >24h、残留 `.part`/`.tmp` 同 sweep 回收；单文件失败计数不阻断其它。
+- **取信预检**：`ImapClient#fetch_uid` 先 `UID FETCH (RFC822.SIZE UID)`；超限或缺 `RFC822.SIZE` 时只发
+  `BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID IN-REPLY-TO)]`，复用 WP1 头解码产出头部占位
+  `[mail size precheck] original size: ...; limit: ... bytes; body and attachments were not downloaded（正文与附件未下载）`
+  （`raw=nil`，不落原件/不建索引）；若服务端在 SIZE 响应异常附带完整字面量则复用该响应、不发第二次 FETCH；
+  上限内仍走 `BODY.PEEK[]`。
+- **`message.raw` 实际接口**：清单上限 50；`part` 仅 `raw|html|text`（`offset≥0`、`max_chars` 1..8000
+  默认 4000）；`raw` 为原始 MIME 字节按 UTF-8 解码失败 scrub 后分页，`text`/`html` 取解码部件文本；结构含
+  `from/from_display/subject/date/message_id/in_reply_to/references`、`text_chars/html_chars`、`attachments`/
+  `attachment.N`、`parts`/`part.N`、`warnings`；`attachment` 支持 1 起序号、原始文件名、默认/净化名或数字
+  字符串，输出 `path/filename/mime/bytes/sha256` 并仅此时记 `FileWrite`；错误码
+  `invalid_args`/`scope_denied`/`not_found`/`raw_unavailable`/`part_unavailable`/`io_error`。
+  `enabled=false` 的清单与按 `event_id` 调用均回 `raw_unavailable`（非成功空数据）；字段去 CR/LF 与 `[]`
+  并截断 200 字符，`[UNTRUSTED_MAIL_RAW ...]` 边界及伪造前缀改写见 §10.9。
+- **charset**：原生 UTF-8/ASCII/ISO-8859-1/Windows-1252；旧字符集别名闭集含 GB2312/GBK→GB18030、Big5、
+  Shift_JIS、EUC-JP、EUC-KR、Windows-1251/1250、KOI8-R、ISO-8859-15，经 `String.new(bytes, encoding)`
+  平台转码；不支持/转码失败回退 U+FFFD scrub + §5.2 标记。三平台真实转码链与真实语料仍未实测（§9）。
+- **入站 scrub 与提示**：实际 helper 为 `InboundSanitize.text/optional`（`inbound_sanitize.cr`）与
+  `Bus::InboundSanitize.message`（`bus.cr`），接入 Bus#publish、schedule/前台 admission、
+  `Gateway#process_message`、`Store#append_transcript`、`CommandRegistry.strip_email_quote_junk/parse`；非法
+  UTF-8→U+FFFD，合法字节不变。`inbound_drops` 仅 email 的 `no_binding`/`admission_rejected` 写入；下一轮提示
+  一次最多 100 条未通知记录并即置 `notified_at`，不写 transcript。`inbound.drops.list` 实际形状见 spec 09。
+
 ## 6. 契约变更清单（M12.3-WP4， #1041）
 
 - `docs/design/spec/05-multi-account.md`：渠道入站规范化（email 解码、HTML 文本提取、附件清单、合法 UTF-8）。

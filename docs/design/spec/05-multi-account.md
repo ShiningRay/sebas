@@ -109,11 +109,9 @@ end
 
 ### 5.4 Email 渠道接入方案
 
-**路线裁决（2026-11-26，E.1-4 / #23）**：Gmail 账号**继续走应用专用密码 + IMAP IDLE / SMTP**，不迁 Gmail API。
-依据：单账号个人规模下 IDLE 满足「秒级到分钟级」到达；切 API 要么上 `watch` 推送（需 GCP 项目 +
+**路线裁决（2026-11-26，E.1-4 / #23）**：Gmail 账号**继续走应用专用密码 + IMAP IDLE / SMTP**，不迁 Gmail API。依据：单账号个人规模下 IDLE 满足「秒级到分钟级」到达；切 API 要么上 `watch` 推送（需 GCP 项目 +
 OAuth 同意屏 + Pub/Sub 拓扑），要么改用 `history.list` 轮询（仍需 GCP + OAuth，只是免 Pub/Sub），
-两条都比现在多一层凭据面与运维；M0 已用真实 Gmail 邮箱跑通收发（#20、PR #230）。
-Gmail API 作为**存档备选**保留，切换条件见本节末。
+两条都比现在多一层凭据面与运维；M0 已用真实 Gmail 邮箱跑通收发（#20、PR #230）。Gmail API 作为**存档备选**保留，切换条件见本节末。
 
 **接收**（长连接型，见 §5.2）：
 
@@ -124,15 +122,12 @@ Gmail API 作为**存档备选**保留，切换条件见本节末。
 - **游标**：首连以 `UIDNEXT - 1` 为基线（历史视为已读）；同 UIDVALIDITY 重连续用游标补收断线窗口；UIDVALIDITY 变化作废旧游标。
 
 **认证**：basic auth 已死——Gmail 2025-03-14 起、Exchange Online 2022-10-01 起、
-Outlook.com 2024-09-16 起 IMAP/POP/SMTP 密码登录停用（渠道笔记 c2/c3/c4）。
-本路线用**应用专用密码**（Gmail，需账号开启两步验证）；XOAUTH2
-（`base64("user=<email>\x01auth=Bearer <token>\x01\x01")`）为升级路径，切 Gmail API 时一并启用，
-本轮不作为必需项。
+Outlook.com 2024-09-16 起 IMAP/POP/SMTP 密码登录停用（渠道笔记 c2/c3/c4）。本路线用**应用专用密码**
+（Gmail，需账号开启两步验证）；XOAUTH2（`base64("user=<email>\x01auth=Bearer <token>\x01\x01")`）为升级路径，切 Gmail API 时一并启用，本轮不作为必需项。
 
 **主机与端口约束**（当前实现）：`schema` 的 `smtp` 段只有 `port` / `tls`，**没有 `host` 字段**，
 适配器把 `account.platform` 同时当 IMAP 与 SMTP 主机（[adapter.cr](../../../src/channels/email/adapter.cr) 的
-`@smtp_host = smtp_host || account.platform`）。Gmail 的**规范 SMTP 主机是 `smtp.gmail.com`**，
-故这里只能依赖非规范组合，实测结果如下：
+`@smtp_host = smtp_host || account.platform`）。Gmail 的**规范 SMTP 主机是 `smtp.gmail.com`**，故这里只能依赖非规范组合，实测结果如下：
 
 | 组合 | 结果 |
 |---|---|
@@ -141,12 +136,10 @@ Outlook.com 2024-09-16 起 IMAP/POP/SMTP 密码登录停用（渠道笔记 c2/c3
 | `smtp.gmail.com` 作 platform | 不可用：IMAP 993 连到 `smtp.gmail.com` 失败 |
 
 结论：本轮按「单主机 + 465/implicit」交付，但这是**已知欠账**——正确解是新增 `smtp.host` 字段
-（默认回退到 `platform`），Gmail 配 `imap.gmail.com` + `smtp.host: smtp.gmail.com` + `465/implicit`。
-该改动需同步 `examples/config.example.yaml` 与 loader 校验，列入差距表。
+（默认回退到 `platform`），Gmail 配 `imap.gmail.com` + `smtp.host: smtp.gmail.com` + `465/implicit`。该改动需同步 `examples/config.example.yaml` 与 loader 校验，列入差距表。
 
 **多账号要点**（渠道笔记 c5）：Gmail 每账号同时 **15 个 IMAP 连接**上限（含全部后台连接——
-**来源为第三方引用，渠道笔记标注未验证**）；每账号独立凭据与连接；统一连接池 + 每账号并发上限，
-避免多组件对同一账号各开多连接。
+**来源为第三方引用，渠道笔记标注未验证**）；每账号独立凭据与连接；统一连接池 + 每账号并发上限，避免多组件对同一账号各开多连接。
 
 **已知边界**（如实列）：
 
@@ -187,8 +180,14 @@ SMTP 独立主机配置与 `gmail-api` fail-closed 已随 M8.1-WP7（#240，2026
 
 切换时清单（两条子路线二选一，`watch` 推送优先、`history.list` 轮询作降级）：GCP 项目 + OAuth 客户端；
 受限 scope 最小集（`gmail.readonly` + `gmail.send`，优先于完整邮箱 `https://mail.google.com/`）；
-`watch` 路线另需 Pub/Sub topic + 订阅 + `users.watch` 续期（官方上限 7 天）；refresh token 入 vault；
-`receive: gmail-api` 接线，并同步放开 loader 的 fail-closed 校验（该拒载已由 #240 先行落地）。
+`watch` 路线另需 Pub/Sub topic + 订阅 + `users.watch` 续期（官方上限 7 天）；refresh token 入 vault；`receive: gmail-api` 接线，并同步放开 loader 的 fail-closed 校验（该拒载已由 #240 先行落地）。
+
+#### 5.4.1 入站正文规范化与 `message.raw` 边界（M12.3-WP1–WP3）
+
+- **email 正文边界**：`content`/转录只放渠道边界解码的可读文本：递归 MIME（深度 16/部件 256）、部件级 CTE/charset 与 RFC 2047；`text/plain` 优先，否则 `extract_html` 提取文本（空不回退 HTML）；附件仅元数据、不内联 base64；正文 ≤16 KiB、清单 ≤64 项、总 ≤24 KiB（UTF-8 边界截断带 `[body truncated: ...]`）；未知 charset/非法字节 scrub U+FFFD + 首行 `[mail charset ...]` 标记，不丢信；其它渠道另案。
+- **上限与预检**：`inbound_raw.max_message_bytes` 兼作取信/解析/留存上限；`ImapClient` 先读 `RFC822.SIZE`，超限或缺失绝不发 `BODY.PEEK[]`，只取 FROM/SUBJECT/DATE/MESSAGE-ID/IN-REPLY-TO 生成带 `[mail size precheck]` 的合法 UTF-8 头部占位并照常推进游标/投递（不写原件/索引）。
+- **留存提示**：原件默认不落盘；启用后仅当 adapter 在推进游标前成功写出原件，正文末才追加来源生成的 `[mail raw retained: event_id=<id>; use message.raw to read it]`；关闭/超限/写盘失败不出现提示，原件不自动进 Prompt。
+- **`message.raw` 边界**：`Tools.default_registry` 基础面可见、普通 agent 按 `tools.allow` 裁剪，前台档/Fork 只读默认不可见；只按 `ToolContext.session_key` 读取当前会话留存：未知/跨会话 `event_id` 为 `not_found`（不泄露存在性），传不同 `session_key` 为 `scope_denied`，关闭/到期/清理后/缺失为 `raw_unavailable`；安全细节见 [§10](10-security.md) §10.9。
 
 ### 5.5 企业微信（WeCom）接入方案
 
