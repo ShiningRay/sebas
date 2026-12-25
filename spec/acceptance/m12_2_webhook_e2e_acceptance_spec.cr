@@ -14,7 +14,7 @@ module Sebas
     it "E1/E7/E15 无 security 的 legacy 行为、unknown 路由与 mode:none Bearer 保持" do
       dir = M122Acc.temp_dir("e1-control")
       FileUtils.mkdir_p(dir / "workflows")
-      batch = "batch:\n  batch_mode: debounce\n  debounce:\n    idle_ms: 10000\n    max_wait_ms: 60000\n  queue:\n    max_pending_batches: 1"
+      batch = "batch:\n  batch_mode: debounce\n  debounce:\n    idle_ms: 1000\n    max_wait_ms: 1000\n  queue:\n    max_pending_batches: 1"
       File.write(dir / "workflows" / "legacy.yaml", M122Acc.workflow_yaml("legacy-hook", "legacy"))
       File.write(dir / "workflows" / "none-sec.yaml",
         M122Acc.workflow_yaml("none-sec-hook", "none-sec", M122Acc.security_yaml("none")))
@@ -88,6 +88,7 @@ module Sebas
             cap_json = JSON.parse(cap_two.body)
             cap_json["error"].as_s.should eq("capacity exceeded")
             cap_json["retryable"].as_bool.should be_true
+            sleep 1500.milliseconds
 
             # 无 security 的 hook 无桶：高频请求不新增 429。
             statuses = [] of Int32
@@ -595,7 +596,7 @@ module Sebas
     it "E12/E13 metrics.hooks IPC/HTTP 同形、计数、审计精确行、无副作用/重启清零与 scheduling 对照" do
       dir = M122Acc.temp_dir("e12-metrics")
       FileUtils.mkdir_p(dir / "workflows")
-      batch = "batch:\n  batch_mode: debounce\n  debounce:\n    idle_ms: 10000\n    max_wait_ms: 60000\n  queue:\n    max_pending_batches: 1"
+      batch = "batch:\n  batch_mode: debounce\n  debounce:\n    idle_ms: 1000\n    max_wait_ms: 1000\n  queue:\n    max_pending_batches: 1"
       File.write(dir / "workflows" / "hmac.yaml",
         M122Acc.workflow_yaml("hmac-hook", "hmac",
           M122Acc.security_yaml("hmac", 60, 0.01, 5)))
@@ -631,6 +632,7 @@ module Sebas
             cap_full.should contain(
               "audit: hook ingress rejected hook=cap reason=capacity_exceeded status=429")
             gateway.store.intent_status("webhook:cap:c2").should be_nil
+            sleep 1500.milliseconds
             M122Acc.post(gateway, "legacy", body,
               HTTP::Headers{
                 "Authorization"   => "Bearer tok-metrics",

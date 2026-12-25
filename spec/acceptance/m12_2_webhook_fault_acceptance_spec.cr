@@ -238,7 +238,7 @@ module Sebas
     it "fault 桶满恢复、1 MiB 边界、容量满与 legacy 无审计" do
       dir = M122Acc.temp_dir("fault-limits")
       FileUtils.mkdir_p(dir / "workflows")
-      batch = "batch:\n  batch_mode: debounce\n  debounce:\n    idle_ms: 10000\n    max_wait_ms: 60000\n  queue:\n    max_pending_batches: 1"
+      batch = "batch:\n  batch_mode: debounce\n  debounce:\n    idle_ms: 1000\n    max_wait_ms: 1000\n  queue:\n    max_pending_batches: 1"
       File.write(dir / "workflows" / "refill.yaml",
         M122Acc.workflow_yaml("refill-hook", "refill",
           M122Acc.security_yaml("hmac", 120, 0.5, 1)))
@@ -276,6 +276,7 @@ module Sebas
             cap_logs.should contain(
               "audit: hook ingress rejected hook=cap reason=capacity_exceeded status=429")
             gateway.store.intent_status("webhook:cap:c2").should be_nil
+            sleep 1500.milliseconds
 
             legacy_big = "x" * (M122Acc::LIMIT + 1)
             legacy_logs = M122Acc.capture_messages do
