@@ -224,7 +224,7 @@ trigger:
 | `spec/10-security.md` §10 | 已回写：§10.8 vault 凭据、HMAC/时间窗、per-hook 限流、审计载体与 reason 闭集、none 兼容边界、非回环告警 |
 | `spec/11-hot-reload.md` | 已回写：§11.3 `security`（mode/容差/rate_limit）随 workflow 重载生效与限流桶重建/告警 |
 | `examples/` | 已新增 `examples/workflows/webhook-hmac.yaml`（hmac 示例 workflow，占位、不含 secret） |
-| `CHANGELOG.md` | 已添加 `[Unreleased]` 条目（本 PR） |
+| `CHANGELOG.md` | 已添加 `[Unreleased]` 条目（PR #1241） |
 | `docs/design/README.md` | 已同步提案进度索引（WP1–WP3 已合入、WP4 见 #1029、WP5 待做） |
 
 ### 5.1 实现偏差与落地事实（2026-12-25，#1029 核对）
@@ -244,7 +244,7 @@ trigger:
   `webhook exposure warning: non-loopback bind=<bind> hook_count=<n> hooks=<names> effective_mode=none`
   （启动与每次 workflow 重载，不阻断）。
 - 已回写文档/示例与证据：spec 07/09/10/11、[examples/workflows/webhook-hmac.yaml](../../../examples/workflows/webhook-hmac.yaml)、
-  [docs/design/README.md](../README.md)、CHANGELOG；E1–E16 独立实机复跑与故障注入仍归 WP5（#1030）。
+  [docs/design/README.md](../README.md)、CHANGELOG（PR #1241）；E1–E16 独立实机复跑与故障注入仍归 WP5（#1030）。
 
 ## 6. 验收口径（M12.2）
 
