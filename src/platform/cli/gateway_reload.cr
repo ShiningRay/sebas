@@ -164,6 +164,9 @@ module Sebas
           end
           update_email_inbound_raw(new_config.inbound_raw)
           reapply_calendar_sync(new_config) # 只读镜像驱动：连接器签名变了才停旧起新；放末尾，失败路径不经过
+          # 管理 token 热换（gateway.http.token 或 .env 的 SEBAS_HTTP_TOKEN）：
+          # 放在所有可失败装配步骤之后，apply 失败回滚时运行中 token 保持旧值。
+          @http.update_token(Gateway.resolve_http_token(new_http))
           Config::ApplyOutcome.new(restart_required, degraded)
         end
 

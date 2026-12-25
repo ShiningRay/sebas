@@ -174,6 +174,13 @@ Process environment wins over `<home>/.env`; `--env-file PATH` overrides the loc
 `--no-env-file` disables it. `sebas setup` uses the same `.env` lookup before validating an
 existing config and accepts the same two flags. Unresolved references refuse startup.
 
+The HTTP admin bearer token resolves in this order: non-empty `gateway.http.token` in
+`config.yaml` (literal or `"${SEBAS_HTTP_TOKEN}"`), process environment `SEBAS_HTTP_TOKEN`,
+then `SEBAS_HTTP_TOKEN` in `.env`. Prefer `"${SEBAS_HTTP_TOKEN}"` over a literal so the secret
+stays out of `config.yaml`. A blank, leading/trailing-whitespace or control-char `gateway.http.token` is rejected.
+With `auth: token` and no token from any source, admin API routes stay fail-closed (401).
+Token changes from `config.yaml` or `.env` apply on hot reload; a failed reload keeps the old token.
+
 The gateway:
 
 1. loads and validates the config (an invalid config refuses to start; during reload the old one is kept);
@@ -242,7 +249,11 @@ bindings:
   - { channel: email, account: personal-mailbox, peer: "*", agent: main }
 
 gateway:
-  http: { bind: 127.0.0.1, port: 18790, auth: token }
+  http:
+    bind: 127.0.0.1
+    port: 18790
+    auth: token
+    # token: "${SEBAS_HTTP_TOKEN}"   # optional; or a literal; defaults to env / .env SEBAS_HTTP_TOKEN
   ipc: { mode: auto, port: 18791 }
   data_dir: data
 ```

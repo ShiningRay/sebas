@@ -108,6 +108,15 @@ module Sebas
           @server.try(&.close)
         end
 
+        # 管理 token 热换（gateway.http.token / .env SEBAS_HTTP_TOKEN）：只写不提供 getter，
+        # 避免 token 被内省回显；清空时立即 fail-closed（API 回 401）并告警，不打印 token。
+        def update_token(value : String?) : Nil
+          @token = value
+          if @auth_mode == "token" && (value.nil? || value.empty?)
+            Log.warn { "http auth=token but no token configured; API routes disabled (callbacks still served)" }
+          end
+        end
+
         # 访问日志：方法 + 路径 + 状态码 + 耗时。路径不含 query（回调/查询串可能
         # 带令牌或签名，不进日志）；不记录请求头与响应体（Authorization/凭据不落
         # 日志）。静态面板路径不刷屏。SSE 长连接断开时才记，耗时即存活时长。
