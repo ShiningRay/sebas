@@ -8,7 +8,9 @@
 > 期子卡 #1047。
 > 实现进度（2026-12-25）：WP1 #1048 完成目标校验单源（Messenger target_exists 回调 + Gateway 读取当前
 > `@config` 接线、`MessageAgentTool` 文案指向 `agents.list`、单测/热重载/registry-only 负例与无目录写入证据）；
-> WP2–WP5 待开工。
+> WP2 #1049 完成 `agents.list` 只读名册工具（`AgentRoster` 纯投影、默认基础面注册与 Safe/Low/ReadOnly
+> 元数据、字段闭集/排序/空结果/非法参数/allow 裁剪/前台排除 spec、admin `agents.list` 复用且回执不变）；
+> WP3–WP5 待开工。
 
 ## 1. 范围与裁决
 
@@ -95,6 +97,20 @@ M12 标题与 active 主线不改；不改 `message_agent` 投递 / expect_reply
   非法参数 / allow 裁剪 / 前台排除 spec。
 - 依赖：#1048（WP1）。
 - 验收：契约 §8 E4–E5；字段恰四、无 model / avatar / persona / 凭据 / 会话 / skills。
+- 实现记录（2026-12-25，#1049）：新增 `src/agents/agent_roster.cr`（`AgentRoster::Entry` 四字段与
+  `entries(agents)`，按 id 字典序，tags 防御拷贝，仅读配置哈希、无 IO）与 `src/tools/agents_list_tool.cr`
+  （`agents.list`：`Safe`/`Low`/`ReadOnly`，无参数，任何非空/非对象 args 回 `invalid_args`/Permanent；
+  每次读 `Config::CURRENT.get.agents`；输出固定 `{"agents":[{"id","display_name","category","tags"}]}`，
+  空配置 `{"agents":[]}`）；`executor.cr` 注册进 `Tools.default_registry` 基础面；`face.cr#source_of`
+  显式 `agents.list → base`（沿用既有来源词表，`tools.list` 映射 `builtin` / `read_only` / `low`）；
+  `Reception::READ_ONLY_TOOLS` 与 `Fork::Capability::DEFAULT_READ_ONLY` 未改；`command_executors_flows.cr`
+  `agents_list` 改为消费 `AgentRoster.entries` 生成 id/display_name/category/tags，保留 origin/model/
+  avatar/avatar_kind/persona/skills 字段与顺序、需 token 鉴权不变。spec：`spec/agents/agent_roster_spec.cr`
+  （3 例：排序/缺省/防御拷贝/空配置/无 registry 依赖）、`spec/tools/agents_list_tool_spec.cr`（6 例：字段闭集与
+  无 model/avatar/persona、空配置精确 `{"agents":[]}`、invalid_args/Permanent、元数据与 tools.list 标注、
+  allow/前台/READ_ONLY/DEFAULT_READ_ONLY、无 ledger）、`spec/admin/agents_list_roster_spec.cr`（1 例：admin
+  回执字段/顺序/形状不变且四字段与 AgentRoster 同值）。docs：spec 08 §8.1、spec 09、spec 13、spec 14、
+  本 WBS；未改提案/示例。未验证：真实大规模 agent 配置下的输出规模与调用频率、WP3–WP5 内容。
 
 ### M12.4-WP3 system prompt 紧凑名册：有界、稳定、净化与可见性（1–1.5 pd，#1050）
 

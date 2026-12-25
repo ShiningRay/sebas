@@ -4,6 +4,7 @@ require "./file_write"
 require "./topic_tools"
 require "./session_search_tool"
 require "./message_raw_tool"
+require "./agents_list_tool"
 require "./skills_tools"
 require "../channels/registry"
 require "../agents/transcript_messages"
@@ -421,6 +422,7 @@ module Sebas
       registry.register(MemorySaveTool.new)
       registry.register(SessionReadTool.new)
       registry.register(SessionSearchTool.new)
+      registry.register(AgentsListTool.new)
       registry.register(SessionTopicsTool.new)
       registry.register(SessionTopicReadTool.new)
       registry.register(FileWriteTool.new)

@@ -8,6 +8,16 @@
 
 - 工具 `message_agent(agent_id, content, expect_reply?)`：**fire-and-forget**——发送方收 `ack=queued + delivery_id`，对方完成后按 expect_reply 回复。
 - **工具面**（M4x-Comm-WP1 #185）：`message_agent` 进 `agent_turn` 的衰减工具面，受 `agent.tools.allow` 白名单约束；装配未接线（messenger 缺失）时工具不注册——工具面即生效面，不出现「白名单有、执行无」。
+- **`agents.list` 只读名册工具**（M12.4-WP2 #1049）：注册于 `Tools.default_registry` 基础面
+  （`source=base`，不新增 Face 来源词表），元数据 `ReplaySemantics::Safe` / `Risk::Low` /
+  `SideEffect::ReadOnly`（无副作用、无审批、无 ledger）；每次调用读 `Config::CURRENT.get.agents`
+  （与 admin `agents.list` 同源、不缓存、不读 `AgentRegistry`），经 `Agents::AgentRoster.entries`
+  按 id 字典序投影固定四字段：`id` / `display_name` / `category` / `tags`（缺省 `display_name` /
+  `category` 为 null、`tags` 为 []），结果 JSON 恒为 `{"agents":[…]}`，空配置 `{"agents":[]}`，
+  不含 model / avatar / persona / 凭据 / 会话 / skills。无参数，任何非空或非对象 args 回
+  `invalid_args` / Permanent；普通 agent 由 `Tools::Face.build` 按 `agent.tools.allow` 裁剪
+  （默认 `*` 可见），前台档收窄仍只留 `session.read`（`Reception::READ_ONLY_TOOLS` 与 Fork
+  `DEFAULT_READ_ONLY` 不改），被裁时以 `tools.allow` / `front_desk_narrowed` 进入差集。
 - **目标校验单源**（M12.4-WP1 #1048）：`message_agent` 的目标存在性只认 `Config.agents`——`Messenger`
   注入 `target_exists : Proc(String, Bool)` 回调（Gateway 接线读当前 `@config`，reload 换引用后下一条发送
   生效），不再以内存 `AgentRegistry` 实例判存在；`admit_collaboration` 的 `@config` 校验保持最终权威，
