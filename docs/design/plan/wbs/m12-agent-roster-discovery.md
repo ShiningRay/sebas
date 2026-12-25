@@ -6,6 +6,9 @@
 > 契约：[agent-roster-discovery.md](../../proposals/agent-roster-discovery.md)；
 > Proposal [#1034](https://github.com/ShiningRay/sebas/issues/1034) 于 2026-12-21 accepted-design 并排入 M12.4。
 > 期子卡 #1047。
+> 实现进度（2026-12-25）：WP1 #1048 完成目标校验单源（Messenger target_exists 回调 + Gateway 读取当前
+> `@config` 接线、`MessageAgentTool` 文案指向 `agents.list`、单测/热重载/registry-only 负例与无目录写入证据）；
+> WP2–WP5 待开工。
 
 ## 1. 范围与裁决
 
@@ -59,6 +62,22 @@ M12 标题与 active 主线不改；不改 `message_agent` 投递 / expect_reply
 - 交付物：`Messenger` 回调注入与 Gateway 接线、`MessageAgentTool` 文案、迁移后的单测 / e2e spec。
 - 依赖：无前置。
 - 验收：契约 §8 E1–E3；registry-only 负例、无目录写入与热增删证据。
+- 实现记录（2026-12-25，#1048）：`src/orchestration/collaboration/collaboration.cr` 的 `Messenger` 构造改为
+  必填 `target_exists : Proc(String, Bool)`（移除 `@registry` 与 `agents/agents` 依赖，改引 `agents/pool`
+  取会话键），`send_message` 以 `@target_exists.call(to_agent)` 判存在；`MessageAgentTool` 描述改为提示
+  `agents.list`，`unknown_agent`（Permanent）文案改为 `unknown target agent '<id>'; call agents.list for
+  available ids`（不枚举候选、错误码不变）。`src/platform/cli/gateway_dispatch.cr`
+  `build_collaboration_messenger` 注入 `->(id : String) { @config.agents.has_key?(id) }`（读 Gateway 当前
+  `@config`，reload 换引用后下一条发送生效；不调用 `sync_config_agents`）；deliver 回调抽到
+  `gateway_collaboration.cr#deliver_collaboration`，`admit_collaboration` 的 config 校验保持唯一权威；同步
+  压缩等价屏幕行守住 `gateway_dispatch.cr` ≤400 物理/屏幕行（364/399）。全仓 `Messenger.new` 调用点迁移为
+  回调：`spec/agents/collaboration_spec.cr`（含新增 description/unknown_agent/回调单测）、
+  `spec/platform/cli/collaboration_delivery_spec.cr`（删除 e2e 手工 `get_or_create("main"/"work")` 并断言
+  registry 无实例、无 `SOUL.md`、`queued dm:`）。新增 `spec/platform/cli/collaboration_target_source_spec.cr`
+  （2 例：E1 Gateway.new 直投 queued/admission accepted/intent done/无 SOUL；E2 热删拒投、热增可投、
+  registry-only ghost 与未创建 phantom 均 unknown_agent 且不写 intent、不建 phantom 目录/SOUL、dm intent
+  全 done）。docs：spec 08 §8.1 目标校验单源、spec 13 模块布局、本 WBS 进度/记录；未改提案/示例；
+  WP2–WP5 待后续。未验证：真实多账号长期运行、并发 reload 与发送竞态压力、WP2–WP5 内容。
 
 ### M12.4-WP2 agents.list 只读名册工具：配置投影、工具面与 allow 裁剪（1.5–2.5 pd，#1049）
 

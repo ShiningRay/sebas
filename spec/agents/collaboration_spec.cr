@@ -54,7 +54,7 @@ module Sebas
       registry = ::Sebas::Agents::AgentRegistry.new(m3_agents_dir)
       registry.get_or_create("alice")
       registry.get_or_create("bob")
-      messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(registry, store)
+      messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(->(id : String) { !registry.get(id).nil? }, store)
 
       message = messenger.send_message("alice", "bob", "please summarize")
       message = message.should_not be_nil
@@ -75,7 +75,7 @@ module Sebas
       registry = ::Sebas::Agents::AgentRegistry.new(m3_agents_dir)
       registry.get_or_create("a")
       registry.get_or_create("b")
-      messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(registry, store, max_hops: 4)
+      messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(->(id : String) { !registry.get(id).nil? }, store, max_hops: 4)
 
       # 互回链路：hop 1→4 可发，第 5 跳拒发（LoopGuardExceeded）
       hops_ok = 0
@@ -103,7 +103,7 @@ module Sebas
       registry = ::Sebas::Agents::AgentRegistry.new(m3_agents_dir)
       registry.get_or_create("alice")
       registry.get_or_create("bob")
-      messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(registry, store)
+      messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(->(id : String) { !registry.get(id).nil? }, store)
       executor, tools, _channels = collab_tool_face(messenger, ["message_agent"])
       tools.names.should eq(["message_agent"]) # 白名单只留协作工具
       ctx = ::Sebas::Tools::ToolContext.new("agent:alice:internal:collaboration:carol", "internal", "evt-1", store)
@@ -121,7 +121,7 @@ module Sebas
       registry = ::Sebas::Agents::AgentRegistry.new(m3_agents_dir)
       registry.get_or_create("alice")
       registry.get_or_create("bob")
-      messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(registry, store)
+      messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(->(id : String) { !registry.get(id).nil? }, store)
       executor, tools, _channels = collab_tool_face(messenger, ["memory.search"])
       tools.names.should_not contain("message_agent")
       ctx = ::Sebas::Tools::ToolContext.new("agent:alice:internal:collaboration:carol", "internal", "evt-2", store)
@@ -139,7 +139,7 @@ module Sebas
       store = m3_tmp_store
       registry = ::Sebas::Agents::AgentRegistry.new(m3_agents_dir)
       {"alice", "bob", "carol", "dave"}.each { |id| registry.get_or_create(id) }
-      messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(registry, store, max_hops: 3)
+      messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(->(id : String) { !registry.get(id).nil? }, store, max_hops: 3)
       executor, _tools, _channels = collab_tool_face(messenger, ["message_agent"])
 
       # alice → bob：首跳（无继承）→ hops=1
@@ -169,6 +169,35 @@ module Sebas
       fourth.ok?.should be_false
       fourth.error.to_s.should contain("max_hops=3")
       messenger.receive?("alice", 100.milliseconds).should be_nil # 拒发不投递
+      store.close
+    end
+
+    it "message_agent 目标只认 target_exists 回调；描述与 unknown_agent 文案指向 agents.list" do
+      store = m3_tmp_store
+      messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(
+        ->(id : String) { id == "bob" }, store)
+      executor, tools, _channels = collab_tool_face(messenger, ["message_agent"])
+      tool = tools.find("message_agent").should_not be_nil
+      tool.description.should contain("agents.list")
+      tool.description.should_not contain("bob")
+
+      ctx = ::Sebas::Tools::ToolContext.new(
+        ::Sebas::Agents.session_key("alice", "internal", "collaboration", "peer"),
+        "internal", "evt-desc", store)
+      unknown = executor.run("message_agent",
+        ::JSON.parse(%({"agent": "ghost", "content": "hi"})), ctx)
+      unknown.ok?.should be_false
+      unknown.code.should eq("unknown_agent")
+      unknown.category.should eq(::Sebas::Tools::ErrorCategory::Permanent)
+      unknown.error.to_s.should contain("unknown target agent 'ghost'")
+      unknown.error.to_s.should contain("agents.list")
+      unknown.error.to_s.should_not contain("bob")
+
+      queued = executor.run("message_agent",
+        ::JSON.parse(%({"agent": "bob", "content": "hi"})), ctx)
+      queued.ok?.should be_true
+      queued.output.to_s.should contain("queued dm:")
+      messenger.receive?("bob", 100.milliseconds).should_not be_nil
       store.close
     end
 
