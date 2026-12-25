@@ -12,6 +12,7 @@ require "./first_run_setup"
 require "./accounts_command"
 require "./agents_command"
 require "./mcp"
+require "./hooks_cli_wiring"
 
 module Sebas
   module Platform
@@ -25,7 +26,9 @@ module Sebas
       # 静默丢弃——配置拒启、连接失败、健康变化一律无输出。
       DEFAULT_LOG_SOURCES = "sebas,sebas.*"
 
-      def run(args = ARGV, stdin : IO = STDIN, stdout : IO = STDOUT) : Int32
+      # ameba:disable Metrics/CyclomaticComplexity — 顶层子命令分派，分支即命令本身
+      def run(args = ARGV, stdin : IO = STDIN, stdout : IO = STDOUT,
+              stderr : IO = STDERR) : Int32
         setup_logging
 
         global_config, rest =
@@ -55,6 +58,8 @@ module Sebas
           run_crashwrite(rest[1..])
         when "mcp"
           run_mcp(rest[1..], global_config)
+        when "hooks"
+          run_hooks(rest[1..], global_config, stdin, stdout, stderr)
         when "accounts"
           run_accounts(rest[1..], global_config)
         when "agents"
@@ -453,6 +458,7 @@ module Sebas
         puts "  sebas agents import <path> [--dry-run]  Import AMF batch via the running gateway"
         mcp_subcommands = %w[serve token servers].join("|")
         puts "  sebas mcp <#{mcp_subcommands}>     MCP server and read-only client admin (help: sebas mcp)"
+        puts "  sebas hooks secret <set|delete|rotate> <name>  Manage per-hook webhook secrets in vault"
         puts "  sebas plugin <subcommand>           Plugin lifecycle (help: sebas plugin)"
         puts "  sebas crashwrite <store-path>       Crash-drill writer (test aid)"
         puts

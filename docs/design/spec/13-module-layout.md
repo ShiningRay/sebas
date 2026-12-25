@@ -7,6 +7,10 @@
 ```
 src/platform/
   cli/                     # 命令行入口（setup 初始化 / gateway 起 / 账号管理 / 审批）
+                           # hooks_command.cr / hooks_secret_command.cr / hooks_cli_wiring.cr：
+                           # `sebas hooks secret set|delete|rotate <name>`（M12.2-WP1 #1026）——
+                           # stdin 读 secret、不回显、不依赖 gateway；vault 经 HookSecretStore 写
+                           # hooks/<name>/secret；CLI 接线按 mcp token 同口径解析 data_dir
                            # first_run_setup.cr：gateway / tui 解析出的配置不存在时直接进入
                            # setup 向导（无 TTY 仍拒绝）；gateway 提交成功后继续启动，tui 退出
                            # gateway_fork.cr：/fork 斜杠全链（M10.6-WP1/WP2 #987/#988）——
@@ -75,6 +79,9 @@ src/platform/
                            # kind='session'、index_memory 按 key 删除限定 kind（#971）
   keys/                    # 凭据 keyring / 静态加密（§10.2）；vault 落盘为同目录
                            # temp + fsync + rename（0600，M4x-Setup-WP1 #557 收口原子性）
+                           # hook_secret_store.cr：per-hook webhook secret 存取助手（M12.2-WP1 #1026）——
+                           # 固定命名空间 hooks/<name>/secret，允许 name 含 `/`，get/set/delete/rotate
+                           # 与空值/空名拒绝；rotate 要求条目存在并即时覆盖（无宽限窗）
   setup/                   # 初始化事务核心（M4x-Setup-WP1 #557；契约
                            # proposals/interactive-setup.md §2/§4/§5）：非秘密答案 schema
                            # （answers.cr）、YAML AST 结构化合并且保留无关配置（document.cr）、
@@ -148,6 +155,10 @@ src/orchestration/
   dsl/                     # 触发→条件→动作 YAML 解析与校验；dsl.cr 的 CompactionPolicy / parse_compaction /
                            # Validator.validate_compaction 处理顶层 compaction.seal_on_run_end（缺省 true、
                            # 键闭集与布尔校验，disabled workflow 不校验；M11.7-WP1 #993，契约 §4.6）
+                           # trigger_security.cr：webhook trigger.security 值对象 TriggerSecurity /
+                           # TriggerRateLimit 与解析/纯校验（M12.2-WP1 #1026，契约 §4.1/§4.2）：mode
+                           # none|hmac、容差 300s(1..3600)、rate_limit 默认 5/10，错误定位
+                           # workflow.<id>.trigger.security.<field>
   engine.cr                # 持久 Task 状态机（效应三明治、phase checkpoint）；M11.7-WP2 #1213：run 起始登记
                            # register_run_session（Engine#start/#replay 在 run 行落库后、#resume_interrupted 续跑
                            # 段开头按适用判定 touch，失败只 warn）与终态单一出口 emit_run_terminal 的第二挂接

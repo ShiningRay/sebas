@@ -2,6 +2,7 @@ require "yaml"
 require "json"
 require "../../log"
 require "../../sessions/scheduling/policy"
+require "./trigger_security"
 
 # 编排 DSL（M2-WP1，design.md §7.6）：触发→条件→动作 YAML 解析与校验。
 # v1 条件不做图灵完备（§15.3.21）：仅声明式谓词（元数据匹配 + all/any/not 组合）。
@@ -18,7 +19,8 @@ module Sebas
         end
       end
 
-      record Trigger, type : String, schedule : String, source : String
+      record Trigger, type : String, schedule : String, source : String,
+        security : TriggerSecurity? = nil
       record Action, id : String, tool : String, args : String, replay : String,
         idempotency_key : String, approval_mode : String, approval_timeout : Int32
       # workflow 级恢复配置（M10-WP3 #831，unattended-recovery.md §7「workflow 可
@@ -254,7 +256,8 @@ module Sebas
           if {"event", "webhook", "account"}.includes?(type) && source.empty?
             raise DSLError.new("workflow.#{wf_id}.trigger.source is required for #{type}")
           end
-          Trigger.new(type, schedule, source)
+          security = TriggerSecurityConfig.parse(node, type, wf_id)
+          Trigger.new(type, schedule, source, security)
         end
 
         # F7（M10.4-WP1 #904）：裸 on/off/yes/no 会被 YAML 当布尔，给了值却
@@ -388,6 +391,8 @@ module Sebas
         end
 
         private def validate_trigger(workflow : Workflow, errors : Array(String)) : Nil
+          TriggerSecurityConfig.validate(workflow.id, workflow.trigger.type,
+            workflow.trigger.security, errors)
           return unless workflow.trigger.type == "cron"
           # 最小 cron 合法性：5 或 6 字段
           fields = workflow.trigger.schedule.split(" ", remove_empty: true)

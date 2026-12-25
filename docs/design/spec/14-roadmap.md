@@ -175,6 +175,12 @@
 > M12 扩为 8 包 / 16–26.5 pd，现有卡与 M12 标题不动，v0.10.0 仍以 M12 清零为准发版。
 > 契约 [webhook-ingress-security.md](../proposals/webhook-ingress-security.md)。
 
+> **2026-12-25 M12.2-WP1 实现（#1026）**：`DSL::Trigger` 增可选 `security`（`mode` none/hmac、容差 300s/
+> 1..3600、`rate_limit` 默认 5/10），解析/纯校验与装载/写命令/热重载同路径并定位
+> `workflow.<id>.trigger.security.<field>`；新增 vault 助手 `HookSecretStore`（`hooks/<name>/secret`）与
+> CLI `sebas hooks secret set|delete|rotate <name>`（stdin、不回显、不依赖 gateway）。HMAC 验签/防重放、
+> 限流告警/metrics 与文档验收仍待 WP2–WP5（#1027–#1030）。
+
 > **2026-12-21 M12.3 入排**：#1011 accepted-design（Maintainer 指令「按推荐方案拆卡并排期」，Q1–Q9 取推荐口径），
 > M12 追加子期 M12.3 五包 #1038–#1042 / 9–15 pd（期子卡 #1037），落 email MIME 解码与正文渲染、
 > 原件 opt-in 留存与 `message.raw`、体积预检/清理/丢弃可观测；M12 扩为 13 包 / 25–41.5 pd，
