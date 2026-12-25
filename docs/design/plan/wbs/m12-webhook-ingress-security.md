@@ -117,6 +117,29 @@ Scribe 按研判落定的落地细化（非新增裁决）：`trigger.security` 
 - 交付物：限流器、告警判定、`metrics.hooks` 命令、审计日志、spec。
 - 依赖：M12.2-WP2。
 - 验收：契约 §6 E10–E13；对照组 `metrics.scheduling`、无 security 的 hook 与既有日志路径不变。
+- 实现记录（2026-12-25，#1028）：新增 `src/admin/http/hook_observability.cr`：`HookMetrics` 按 hook
+  维护 mode/rate_limit/计数器，`configure` 在启动与每次 workflow 重载时按当前引擎注册表重建
+  `Channels::Common::RateLimiter` 桶（旧桶清零、保留 retained 计数、移除消失/新 hook 从零）并实现
+  `loopback_bind?`（127.0.0.0/8、::1、localhost 之外视为非回环）；`Allow?` 非阻塞取令牌。
+  `Admin::HTTP::Server` `/hooks/` 路径每请求记录 `requests`；鉴权/幂等/413 后、admission 前限流：
+  security 存在（hmac 或 mode none，`HookPolicy#security_declared`/hmac）才启用，超限 429
+  `{"error":"rate limited","retryable":true}` 不进入 admission；无 security 不建桶。拒绝路径按原因计
+  `auth_rejected`/`missing_idempotency_key`/`rate_limited`/`payload_too_large` 并以 `hook_audit` 写
+  `sebas.gateway` `audit:` warn（只含 hook/reason/status）；`GatewayHooks#handle_hook_submission`
+  计 `accepted`/`duplicate`/`capacity_exceeded` 并为有 security 的容量拒绝写 audit。`wire_hook_handler`
+  装配 `HookMetrics` 到 Server/Commands 并初始 configure；`wire_workflow_writer` 重载后
+  `sync_hook_observability` + `warn_hook_exposure`，`Gateway#run` 启动后调 `warn_hook_exposure`：
+  非回环 bind 且已装载 effective mode=none webhook 时 `Log.warn` 一条含 bind/hook_count/hooks 名单，
+  回环或全 hmac 不告警、不阻断。新增 `src/admin/service/command_handlers/metrics.cr` +
+  `Commands#metrics_hooks` + `Commands::REGISTRY` 78 条基线（IPC `CAPABILITIES` metrics.hooks 与
+  HTTP `/api/v1/metrics.hooks` 同源、token 闸、无入参、未装配 503、仅内存）；新增
+  `spec/admin/hook_observability_spec.cr`（6 例：快照/计数/桶/默认值/reload 重建/loopback/registry
+  未装配与 wired），并在 `spec/platform/cli/hooks_hmac_e2e_spec.cr` 增 3 例（E10 默认/自定义/隔离/
+  未鉴权与缺 key 不扣令牌/回填/reload 清桶 + E15 metrics.scheduling 对照；E12 HTTP/IPC 同形与
+  cap/legacy 计数/查询无副作用/重启清零 + E13 验签/缺 key/超限体/限流/容量满 audit 精确行与
+  无敏感输入；E11 非回环 mode none `warn_hook_exposure` 与重载 warn、全 hmac 不 warn，loopback 矩阵见单测）。
+  文档回写 spec 07/09/10/13/14 与本 WBS。未验证：WP4 #1029 文档/示例、WP5 #1030 独立验收/故障注入、
+  真实公网 TLS 与外部调用方联调、三平台外真机。
 
 ### M12.2-WP4 契约与文档回写：spec 07/09/10、示例与 CHANGELOG（0.5–1 pd，1029）
 

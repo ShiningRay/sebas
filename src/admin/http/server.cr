@@ -4,6 +4,7 @@ require "./commitment_http"
 require "./projection_http"
 require "./static_routes"
 require "./hook_auth"
+require "./hook_observability"
 require "../commitment_admin"
 require "../projection_admin"
 require "../service/commands"
@@ -30,6 +31,7 @@ module Sebas
         Log = Sebas::Log.for("admin.http")
 
         getter port : Int32
+        getter bind : String
         setter lifecycle : ::Sebas::Sessions::Lifecycle::Store?
         # MCP 服务端挂载（M8.3-WP5，契约 §9.1）：独立路由 + 独立鉴权，先于
         # Admin token 闸分发；未装配时该路径按 404 走原逻辑。
@@ -44,6 +46,8 @@ module Sebas
         setter hook_policy_resolver : (String -> HookPolicy?)?
         setter hook_verifier : (String, HookPolicy, String, String, String -> HookAuthOutcome)?
         setter hook_audit : (String, String, Int32 -> Nil)?
+        # M12.2-WP3 #1028：per-hook 限流/计数器（Gateway 注入；nil 保持既有行为）
+        setter hook_metrics : ::Sebas::Admin::HTTP::HookMetrics?
         setter scheduling_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
         # 承诺与提醒管理面（M5.3-WP2 #74）：语义实现注入（IPC 同一份）
         setter commitment_admin : ::Sebas::Admin::CommitmentAdmin?
@@ -135,11 +139,12 @@ module Sebas
         private def handle_hook_route(ctx : ::HTTP::Server::Context, path : String) : Nil
           name = path.lchop("/hooks/").split("/")[0]
           policy = resolve_hook_policy(name)
+          @hook_metrics.try(&.record_request(name)) if policy
           if policy && policy.hmac?
             handle_hmac_hook(ctx, name, policy)
             return
           end
-          handle_legacy_hook(ctx, path)
+          handle_legacy_hook(ctx, path, name, policy)
         end
 
         private def resolve_hook_policy(name : String) : HookPolicy?
@@ -148,12 +153,14 @@ module Sebas
           nil
         end
 
-        # legacy / mode:none：与既有 M4.5-WP5 逐项一致（含 401 → 503 → 413 → 404
-        # / 202 / 429 的顺序；不新增审计或令牌消耗）。
-        private def handle_legacy_hook(ctx : ::HTTP::Server::Context, path : String) : Nil
+        # legacy / mode:none：保留 401 → 503 → 413 → 限流 429（仅 security 存在）
+        # → 404 / 202 / 429 的顺序；无 security 不建桶、不限流。
+        private def handle_legacy_hook(ctx : ::HTTP::Server::Context, path : String,
+                                       name : String, policy : HookPolicy?) : Nil
           provided = ctx.request.headers["Authorization"]?
           expected = @token.try(&.empty?) ? nil : @token
           unless expected && provided == "Bearer #{expected}"
+            increment_hook_counter(name, "invalid_bearer") if policy
             ctx.response.status_code = 401
             ctx.response.headers["WWW-Authenticate"] = "Bearer"
             ctx.response.print(%({"error": "unauthorized"}))
@@ -165,12 +172,20 @@ module Sebas
             ctx.response.print(%({"error": "hooks not wired"}))
             return
           end
-          name = path.lchop("/hooks/").split("/")[0]
           idempotency_key = ctx.request.headers["Idempotency-Key"]?
           body = read_limited_body(ctx)
           unless body
-            ctx.response.status_code = 413
-            ctx.response.print(%({"error": "payload too large"}))
+            if policy
+              reject_hook(ctx, name, "payload_too_large", 413, "payload too large",
+                audit: policy.security_declared)
+            else
+              ctx.response.status_code = 413
+              ctx.response.print(%({"error": "payload too large"}))
+            end
+            return
+          end
+          if policy && !hook_rate_allowed?(name, policy)
+            reject_rate_limited(ctx, name)
             return
           end
           code, hook_body = handler.call(name, body, idempotency_key)
@@ -191,9 +206,7 @@ module Sebas
           end
           body = read_limited_body(ctx)
           unless body
-            audit_hook(name, "payload_too_large", 413)
-            ctx.response.status_code = 413
-            ctx.response.print(%({"error": "payload too large"}))
+            reject_hook(ctx, name, "payload_too_large", 413, "payload too large")
             return
           end
           verifier = @hook_verifier
@@ -223,17 +236,54 @@ module Sebas
             ctx.response.print(%({"error": "hooks not wired"}))
             return
           end
+          unless hook_rate_allowed?(name, policy)
+            reject_rate_limited(ctx, name)
+            return
+          end
           code, hook_body = handler.call(name, body, idempotency_key)
           ctx.response.status_code = code
           ctx.response.content_type = "application/json"
           ctx.response.print(hook_body)
         end
 
+        private def hook_rate_allowed?(name : String, policy : HookPolicy) : Bool
+          return true unless policy.security_declared || policy.hmac?
+          metrics = @hook_metrics
+          return true unless metrics
+          metrics.allow?(name)
+        end
+
+        private def reject_rate_limited(ctx : ::HTTP::Server::Context, name : String) : Nil
+          record_hook_rejection(name, "rate_limited", 429)
+          ctx.response.status_code = 429
+          ctx.response.content_type = "application/json"
+          ctx.response.print(%({"error":"rate limited","retryable":true}))
+        end
+
         private def reject_hook(ctx : ::HTTP::Server::Context, name : String, reason : String,
-                                status : Int32, error : String) : Nil
-          audit_hook(name, reason, status)
+                                status : Int32, error : String, audit : Bool = true) : Nil
+          record_hook_rejection(name, reason, status, audit)
           ctx.response.status_code = status
           ctx.response.print(%({"error": "#{error}"}))
+        end
+
+        private def record_hook_rejection(name : String, reason : String, status : Int32,
+                                          audit : Bool = true) : Nil
+          increment_hook_counter(name, reason)
+          audit_hook(name, reason, status) if audit
+        end
+
+        private def increment_hook_counter(name : String, reason : String) : Nil
+          if metrics = @hook_metrics
+            counter = case reason
+                      when "missing_idempotency_key", "rate_limited",
+                           "payload_too_large", "capacity_exceeded"
+                        reason
+                      else
+                        "auth_rejected"
+                      end
+            metrics.increment(name, counter)
+          end
         end
 
         private def audit_hook(name : String, reason : String, status : Int32) : Nil

@@ -138,8 +138,22 @@
   `sebas hooks secret rotate` 成功后旧 secret 下一次请求即 401、新 secret 即生效，无需重启 gateway；
   缺失/读取失败 fail-closed 401，审计 reason `secret_unavailable`。`trigger.security` 随 workflow
   装载/写命令/热重载生效，每请求只取一次策略快照；非法 security 重载被拒且保留旧注册。
-- **审计载体与兼容边界**：hmac 拒绝各记一条 `audit:` `Log.warn`（只含 hook、reason、status，不含请求体、
-  签名、时间戳原值、secret 或 Authorization）；WP3 继续补限流/暴露告警、八计数器与 `metrics.hooks`。
-  无 `security` 与 `mode: none` 的现有 401/413/404/202/429 顺序、缺省随机 event_id 与容量语义不变；
-  HMAC 不替代公网传输加密（公网暴露仍须 TLS 反代，见契约 §9）；per-hook 限流/告警与
-  `metrics.hooks` 尚待 WP3–WP5（#1028–#1030），真实公网/TLS 与外部调用方签名联调未实测。
+- **per-hook 限流（WP3 #1028，契约 §4.5）**：`security` 段存在（mode none/hmac）即按 hook 建独立
+  token bucket（复用 `Channels::Common::RateLimiter` 口径：容量 `burst`、每秒回填 `rps`，缺省
+  5.0/10，非阻塞判定）；鉴权（hmac 含 Idempotency-Key 检查）通过后、admission 前取令牌，失败请求
+  不消耗令牌；超限回 429 `{"error":"rate limited","retryable":true}` 且不进入 admission；无 `security`
+  的 hook 不建桶、不新增限流；`mode: none` 保留原 401→413 顺序后限流；桶按 hook 隔离、workflow
+  重载重建（旧桶清零，计数器保留）。验签失败/越窗/缺 key/限流/超限体/容量满/secret 缺失等拒绝各记
+  一条 `sebas.gateway` `audit:` `Log.warn`（只含 hook/reason/status，不落请求体、签名、时间戳原值、
+  secret 或 Authorization）；不新增表、不写 run ledger；无 security legacy 拒绝保持无新增审计。
+- **暴露告警与 `metrics.hooks`（WP3 #1028，契约 §4.6）**：HTTP bind 非回环（`127.0.0.0/8`、`::1`、
+  `localhost` 之外）且存在 effective mode=none 的已装载 webhook 时，启动后与每次 workflow 重载后
+  各记一条 `Log.warn`（含 bind、hook 数与名单），不阻断；回环或全 hmac 不告警。新增只读命令
+  `metrics.hooks`（IPC 与 `/api/v1/metrics.hooks` 同形，管理面 token 闸，registry/IPC caps/HTTP 路由
+  同登记），按 hook 返回 mode、rate_limit 与八计数器（requests/accepted/duplicate/auth_rejected/
+  missing_idempotency_key/rate_limited/payload_too_large/capacity_exceeded）；进程内、重启清零、
+  查询无副作用、未知 hook 不建行、未装配 503 不伪报空态。
+- **兼容边界与未验证**：无 `security` 与 `mode: none` 的既有 401/413/404/202/429 顺序、缺省随机
+  event_id 与容量/去重语义不变，`metrics.scheduling` 不变；HMAC/限流不替代公网传输加密（公网暴露
+  仍须 TLS 反代，见契约 §9）；WP4 文档/示例全量回写（#1029）与 WP5 独立验收/故障注入（#1030）
+  仍待；真实公网/TLS 与外部调用方签名联调、三平台外的真机未实测。

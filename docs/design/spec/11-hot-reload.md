@@ -84,6 +84,13 @@
   - per-hook secret 不随配置热更新缓存：每次 HMAC 验签经 vault `reload!` + `get`（锁内串行）读取盘上当前值；
     `sebas hooks secret rotate` 成功后旧 secret 下一次请求即 401、新 secret 即生效（无宽限窗）。
 
+- **Webhook 限流桶重建与暴露告警（M12.2-WP3 #1028）**：
+  - workflow 重载成功后按当前已注册 webhook 重建 per-hook token bucket（旧桶清零、按新
+    `rate_limit`/security 配置），仍存在的 hook 保留内存计数器，消失的 hook 行不再列出（新出现从零计）；
+    查询 `metrics.hooks` 无副作用、不触发 refill。
+  - 非回环 bind 且存在 effective mode=none webhook 时，启动后与每次 workflow 重载后各 `Log.warn`
+    一条（含 bind/hook 数/名单），不阻断；回环或全 hmac 不告警。HTTP bind/port 仍是启动资源。
+
 ### 11.4 Crystal 实现要点
 
 - 模式 A 代码骨架（热更新笔记 §3.3）：
