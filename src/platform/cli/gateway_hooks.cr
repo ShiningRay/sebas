@@ -1,6 +1,7 @@
 require "json"
 require "./gateway_dispatch"
 require "../../admin/http/hook_auth"
+require "../../admin/http/hook_observability"
 require "../keys/hook_hmac"
 require "../keys/hook_secret_store"
 require "../../orchestration/workflow_directory"
@@ -26,6 +27,8 @@ module Sebas
       # （@store/@config/@triggers/@engine/@scheduling/@lifecycle_store）。
       module GatewayHooks
         Log = Sebas::Log.for("gateway")
+        # M12.2-WP3 #1028：per-hook 限流/计数器（wire_hook_handler 装配）
+        getter hook_metrics : ::Sebas::Admin::HTTP::HookMetrics? = nil
 
         # hooks 提交回执（HTTP 层透传 code/body，类型零耦合）
         record HookReceipt, code : Int32, body : String
@@ -300,7 +303,7 @@ module Sebas
           reloader.prime_revisions
           ledger = Orchestration::Ledger.new(@store)
           writer = ::Sebas::Admin::Service::WorkflowWriter.new(
-            @store, workflows_dir, -> { reloader.reload },
+            @store, workflows_dir, -> { report = reloader.reload; after_workflow_reload; report },
             ->(id : String) { reloader.registered?(id) }, agent_ids, account_ids,
             ->(task_id : String, event : String, payload : String) { ledger.append(task_id, event, payload) }
           )
@@ -319,6 +322,11 @@ module Sebas
 
         # HTTP hook_handler 接线（gateway 构造调用）：回执转 (code, body)
         def wire_hook_handler : Nil
+          metrics = ::Sebas::Admin::HTTP::HookMetrics.new
+          @hook_metrics = metrics
+          @ipc.commands.hook_metrics = metrics
+          @http.hook_metrics = metrics
+          sync_hook_observability
           @http.hook_policy_resolver = ->(name : String) { hook_policy_for(name) }
           @http.hook_verifier = ->(name : String, policy : ::Sebas::Admin::HTTP::HookPolicy, timestamp : String, signature : String, body : String) do
             verify_hook_hmac(name, policy, timestamp, signature, body)
@@ -329,6 +337,27 @@ module Sebas
           @http.hook_handler = ->(name : String, payload : String, key : String?) do
             receipt = handle_hook_submission(name, payload, key)
             {receipt.code, receipt.body}
+          end
+        end
+
+        # M12.2-WP3 #1028：工作流装载/重载后按当前引擎注册表重建 per-hook
+        # 限流桶（旧桶清零）并刷新 mode/rate_limit；counters 保留。
+        def sync_hook_observability : Nil
+          metrics = @hook_metrics
+          return unless metrics
+          metrics.configure(hook_descriptors)
+        end
+
+        # 非回环 bind 且存在 effective mode=none 的已装载 webhook 时启动/重载
+        # 各记一条 warn（含 bind、hook 数与名单），不阻断启动/重载。
+        def warn_hook_exposure : Nil
+          bind = @http.bind
+          return if ::Sebas::Admin::HTTP::HookMetrics.loopback_bind?(bind)
+          names = exposed_hook_names
+          return if names.empty?
+          Log.warn do
+            "webhook exposure warning: non-loopback bind=#{bind} hook_count=#{names.size} " \
+            "hooks=#{names.join(",")} effective_mode=none"
           end
         end
 
@@ -368,6 +397,49 @@ module Sebas
         private def audit_hook_rejection(name : String, reason : String, status : Int32) : Nil
           safe_hook = name.gsub(/[\x00-\x1f\x7f]/, "?")
           Log.warn { "audit: hook ingress rejected hook=#{safe_hook} reason=#{reason} status=#{status}" }
+        end
+
+        private def after_workflow_reload : Nil
+          sync_hook_observability
+          warn_hook_exposure
+        end
+
+        private def hook_descriptors : Array(::Sebas::Admin::HTTP::HookDescriptor)
+          seen = Set(String).new
+          descriptors = [] of ::Sebas::Admin::HTTP::HookDescriptor
+          @engine.workflows.values.each do |workflow|
+            trigger = workflow.trigger
+            next unless trigger.type == "webhook"
+            hook = trigger.source
+            next if hook.empty? || seen.includes?(hook)
+            seen << hook
+            security = trigger.security
+            mode = security ? security.mode : "none"
+            rate_limit = if security
+                           ::Sebas::Admin::HTTP::HookRateLimit.new(security.rate_limit.rps, security.rate_limit.burst)
+                         end
+            descriptors << ::Sebas::Admin::HTTP::HookDescriptor.new(hook, mode, rate_limit)
+          end
+          descriptors.sort_by(&.hook)
+        end
+
+        private def exposed_hook_names : Array(String)
+          names = [] of String
+          @engine.workflows.values.each do |workflow|
+            trigger = workflow.trigger
+            next unless trigger.type == "webhook"
+            security = trigger.security
+            next if security && security.mode != "none"
+            hook = trigger.source
+            next if hook.empty?
+            names << hook unless names.includes?(hook)
+          end
+          names.sort
+        end
+
+        private def hook_security_declared?(name : String) : Bool
+          workflow = hook_workflow(name)
+          !workflow.try(&.trigger.security).nil?
         end
 
         # 事件出口接线（M6.5-WP2 #265）：把 store / approvals 的 sink 统一编码成
@@ -423,12 +495,15 @@ module Sebas
           receipt = scheduling.admit(envelope)
           # touch 失败不改 admission 结果（事件已受理；仅元数据缺失）
           if receipt.status == "accepted"
+            @hook_metrics.try(&.increment(name, "accepted"))
             begin
               agent = workflow ? ::Sebas::Orchestration::RunEndCompaction.agent_id(workflow) : "main"
               @lifecycle_store.touch(session_key, agent, "user")
             rescue ex
               Log.warn(exception: ex) { "hooks lifecycle touch failed (event=#{event_id})" }
             end
+          elsif receipt.status == "duplicate"
+            @hook_metrics.try(&.increment(name, "duplicate"))
           end
           Log.info { "hook admitted (hook=#{name} event=#{event_id} status=#{receipt.status} batch=#{receipt.batch_id})" }
           case receipt.status
@@ -437,6 +512,8 @@ module Sebas
                                   status: receipt.status}.to_json)
           else
             # 容量满：可重试明确错误（fail-closed 不排队）
+            @hook_metrics.try(&.increment(name, "capacity_exceeded"))
+            audit_hook_rejection(name, "capacity_exceeded", 429) if hook_security_declared?(name)
             HookReceipt.new(429, {event_id: event_id, error: "capacity exceeded",
                                   retryable: true}.to_json)
           end

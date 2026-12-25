@@ -130,6 +130,14 @@ module Sebas
           return Result.unavailable("mcp.calls.get not wired") if view.nil?
           view.calls_get(params)
         end
+
+        # ---- metrics.hooks（M12.2-WP3 #1028）----
+
+        def metrics_hooks(params : Hash(String, JSON::Any)) : Result
+          metrics = @hook_metrics
+          return Result.failure("metrics.hooks not wired", 503) if metrics.nil?
+          Result.ok(metrics.snapshot)
+        end
       end
     end
   end

@@ -286,7 +286,7 @@
 - HTTP：`Admin::HTTP::Server` 持有**同一个** `Commands` 实例（gateway 装配时注入），
   匿名判定（registry 各 handler 的 `anonymous?`，仅 `sessions.list`）在 token 闸之前分流，其余读写命令一律在闸后；
   `Commands.auth_required?` 是唯一认证口径（2026-12-16 收紧裁决，随 #853 落地）。
-- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 由 registry 派生，77 条表征基线）：`agents.list/create/update/import`、
+- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 由 registry 派生，78 条表征基线）：`agents.list/create/update/import`、
   `sessions.list/read/search`、`approvals.pending/approve/deny`、`tui.input`、`tui.submissions.get`、
   `sessions.ensure`、`fork`、`join`、`llm.metrics.snapshot`、`workflows.list`、
   `workflows.get`、`workflows.create/update/delete/enable`、`workflows.run`、`runs.cancel`、`runs.replay`、`tools.list`、
@@ -295,6 +295,7 @@
   `models.list/refresh/add/remove/enable`、`plugins.list/get/validate/install/enable/disable/activate/rollback/uninstall`、
   `memory.list/read/write/status`（M11.3-WP5 #960 并入四条）、`sessions.search`（M11.5-WP4 #974 并入一条）、
   `mcp.servers.list/get`、`mcp.bridge.tools.list`、`mcp.calls.get`（M12-WP3 #1018 并入四条，基线 77 条）、
+  `metrics.hooks`（M12.2-WP3 #1028 并入一条，基线 78 条）、
   `accounts.list/status/get/create/update/delete/enable/disable/rotate-credential`、`channels.probe`、
   `onboarding.begin/poll/cancel`（34 条；另有 `recoveries.resume/retry/skip/cancel`
   四条见下节）。**M10.1-WP1 #1020 补齐 `bindings.list/create/remove` 并锁定 67 条
@@ -350,12 +351,13 @@
 - 恢复写命令（M10-WP4 #832，unattended-recovery.md §10）：`recoveries.resume / retry / skip / cancel` 四条（写 POST、认证强制）。语义单点在 RecoveryWriteService（与自动派发共用 claim/审计/互斥，展示层不直连 SQLite）：`resume` 仅 `waiting_user`（补凭据/信息后显式继续，派发 Attempt 不再弹回）；`retry` 适用于 `needs_attention/retry_wait/reconciling`；`skip → skipped`、`cancel → superseded`（终态不伪报原 Run 成功，后续不得再自动派发）。Attempt 在途（claimed 被他者持有）一律 409；同一 guarded 状态机闭集（§5 TRANSITIONS）与原 Run 账本审计覆盖全部四命令。
 - 恢复通知（M10-WP4 #832）：仅在进入 `waiting_user`、无法自动对账、预算耗尽、deadline 风险四类迁移通知；同一目标同一原因去重（账本 `recovery.notify` 尾条 reason 比对），状态变化才更新；投递走来源会话出站三元组（engine/orchestration 内部会话无外部收件人则仅账本留痕），Delivery 失败只影响通知本身，不改变恢复记录与 Run 状态。
 - MCP 只读管理面（M12-WP3 #1018）：四命令 `GET`，IPC/HTTP 只做传输适配并返回同一 JSON；未注入 `McpView` 或当前 `RuntimeSnapshot` 不存在回 501 `unavailable`，空配置仍 200 `servers: []` 与 generation；字段缺失显式 `null`，degraded 不伪装 ready/0；CLI `sebas mcp servers list|get <server_id>` 经既有 IPC client 调共享服务并人读渲染，未连 gateway 报 `unavailable`，未知 id 报 `not_found`；`sebas-web` `/mcp` 仅经 admin HTTP 只读展示；既有 `mcp.tools.*` 保留 Facade 专有帧。证据见 `spec/admin/mcp_view_spec.cr`、`spec/admin/mcp_admin_transport_spec.cr`、`spec/platform/cli/mcp_servers_command_spec.cr` 与 [m12-gate.md](../review/m12-gate.md)。
+- `metrics.hooks` 只读命令（M12.2-WP3 #1028，契约 webhook-ingress-security.md §4.6）：`GET /api/v1/metrics.hooks` 与 IPC `metrics.hooks` 同源经 `Commands`（registry/78 条基线、IPC `CAPABILITIES` 与 HTTP 路由表同登记）；无入参，需管理面 token（非匿名，仅 `sessions.list` 匿名）；HTTP 未装配回 503、不返回伪空态（与 `metrics.scheduling` 同口径）。载荷 `{"hooks":[...]}` 按 hook 名排序列出当前已装载 webhook：`mode`（none/hmac）、`rate_limit`（`{rps,burst}`；无 security 为 `null`）与八计数器 `requests`/`accepted`/`duplicate`/`auth_rejected`/`missing_idempotency_key`/`rate_limited`/`payload_too_large`/`capacity_exceeded`；进程内计数值、重启清零、查询无副作用、未知 hook 不建行。证据见 `spec/admin/hook_observability_spec.cr` 与 `spec/platform/cli/hooks_hmac_rate_limit_e2e_spec.cr`。
 - 认证口径（2026-12-16 Maintainer 收紧裁决，随 #853 落地；#1136 统一 IPC socket 认证）：匿名集合由 registry
   handler 的 `anonymous?` 决定，恰为 `sessions.list` 一条（供控制台连接探针）。其余 REGISTRY 读写命令（含
   `agents.list`、`workflows.list`、`workflows.get`、`tools.list`、`skills.list`、`plugins.list`、`providers.list` 等数据面读命令）
   无 token 一律 fail-closed——HTTP 回 401，IPC socket 在 hello 无 token 时回 `ok:false` 认证错误；新增 handler 默认要 token，
   显式声明 `anonymous?` 才匿名。范围外的 IPC 专有非 REGISTRY 帧（如 `commands.list` 斜杠表、`templates.list` 等）
-  按各自分支既有认证口径，不在本条的 77 条 REGISTRY 闭集内。
+  按各自分支既有认证口径，不在本条的 78 条 REGISTRY 闭集内。
 - 形状约束：同一命令在两种传输上返回同一份 JSON（`{"sessions":[...],"entries":[...]}`、
   `{"agents":[...]}`、`{"pending":[...]}`、`{"entries":[...]}`、`{"result":...}`），
   由 `spec/admin/service_spec.cr` 在同一用例里同时起 IPC 与 HTTP 断言相等；

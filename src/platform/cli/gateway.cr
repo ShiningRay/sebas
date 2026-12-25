@@ -238,6 +238,7 @@ module Sebas
         def run : Nil
           @ipc.listen
           @http.listen
+          warn_hook_exposure
           @supervisor.start_all
           replay_unfinished               # 崩溃恢复重放先于调度启动（同会话不出现双 turn）
           @engine.resume_interrupted      # 中断 workflow run 续跑（aD57；需 workflows 注册表已载）

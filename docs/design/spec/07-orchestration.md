@@ -273,4 +273,18 @@ trigger:
   无需重启 gateway；secret 缺失或读取失败 fail-closed 401，审计 reason 为 `secret_unavailable`。
 - 审计：hmac 拒绝记一条 `sebas.gateway` `Log.warn` 的 `audit: hook ingress rejected hook=<name>
   reason=<code> status=<401|400|413>`，只含 hook 名、reason 码与状态码，不落请求体、签名、时间戳原值、
-  secret 或 `Authorization`；WP3 在此挂点之上补 counters/限流告警与 `metrics.hooks`。
+  secret 或 `Authorization`。
+
+**Webhook per-hook 限流、暴露告警与指标（M12.2-WP3 #1028，契约 §4.5–§4.7）**：
+
+- `security` 存在（mode none 或 hmac）即为该 hook 建独立 token bucket（`Channels::Common::RateLimiter`
+  口径：容量 `burst`、每秒回填 `rps`，缺省 5.0/10，非阻塞）；检查点位于鉴权（及 hmac 的
+  Idempotency-Key 检查）通过后、admission 前，未鉴权/缺 key/超限体不消耗令牌；超限回 429
+  `{"error":"rate limited","retryable":true}` 且不进入 admission；`mode: none` 保留 401→413 顺序后
+  限流；无 `security` 的 hook 不建桶、不新增 429；重载按新策略重建桶（旧桶清零）并保留计数器。
+- 非回环 HTTP bind（`127.0.0.0/8`、`::1`、`localhost` 之外）且存在 effective mode=none 的已装载
+  webhook 时，启动后与 workflow 重载后各记一条 `Log.warn`（含 bind、hook 数与名单），不阻断；
+  回环或全 hmac 不告警。拒绝路径可观测为 `sebas.gateway` `audit:` warn（hmac 验签/越窗/缺 key/
+  超限体/限流/容量满/secret 缺失及 mode none 的限流/超限体/容量满；无 security legacy 保持无新增
+  审计），只含 hook/reason/status；另有只读命令 `metrics.hooks`（IPC 与 `/api/v1/metrics.hooks`，
+  按 hook 返回 mode/rate_limit/八计数器；进程内、重启清零、查询无副作用；未装配 503）。

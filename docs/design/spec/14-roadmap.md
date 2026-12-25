@@ -189,6 +189,17 @@
 > 保持原 Bearer/顺序）；Gateway 注入当前注册表策略、验签与 `audit:` 审计回调，rotate 后下一请求即时
 > 生效且无需重启。未验证：限流/暴露告警/`metrics.hooks` 与真实公网 TLS 反代联调（WP3–WP5，#1028–#1030）。
 
+> **2026-12-25 M12.2-WP3 限流、暴露告警与观测实现（#1028）**：新增 `src/admin/http/hook_observability.cr`
+> （`HookMetrics`：per-hook 独立 token bucket 复用 `Channels::Common::RateLimiter` 口径、八计数器、非回环
+> bind 判定、只读 snapshot）；`Admin::HTTP::Server` 在鉴权（hmac 含 Idempotency-Key）通过后、admission 前
+> 限流（429 `{"error":"rate limited","retryable":true}`，未鉴权不扣令牌，无 security 不建桶），hmac 与
+> mode none 限流/超限体/容量满/secret 缺失等拒绝落 `audit:` warn（无请求体/签名/时间戳原值/secret/
+> Authorization）；`GatewayHooks` 在启动/每次 workflow 重载后重建桶并保留计数、非回环 bind 且存在
+> effective mode=none webhook 时记一条含 bind/hook 数的 warn（不阻断）；新增只读命令 `metrics.hooks`
+> （`Commands` 78 条基线、IPC `CAPABILITIES`/HTTP `/api/v1/metrics.hooks` 同源、需 token、无副作用、
+> 重启清零、未装配 503）。未验证：WP4 #1029 文档/示例与 WP5 #1030 独立验收/故障注入、真实公网 TLS 与
+> 外部调用方联调、三平台外真机。
+
 > **2026-12-21 M12.3 入排**：#1011 accepted-design（Maintainer 指令「按推荐方案拆卡并排期」，Q1–Q9 取推荐口径），
 > M12 追加子期 M12.3 五包 #1038–#1042 / 9–15 pd（期子卡 #1037），落 email MIME 解码与正文渲染、
 > 原件 opt-in 留存与 `message.raw`、体积预检/清理/丢弃可观测；M12 扩为 13 包 / 25–41.5 pd，

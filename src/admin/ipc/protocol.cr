@@ -10,7 +10,8 @@ module Sebas
       MAX_FRAME    = 8 * 1024 * 1024 # 8MiB
       DEFAULT_PORT = 18791
       CAPABILITIES = %w[sessions.read events.subscribe approvals config.status
-        sessions.queue sessions.steer.get scheduling.config metrics.scheduling tui.subscribe
+        sessions.queue sessions.steer.get scheduling.config metrics.scheduling
+        metrics.hooks tui.subscribe
         llm.metrics]
       # LLM 指标事件/快照的 capability 名（M7.5-WP3 #453）：旧客户端不声明即不收事件。
       LLM_METRICS_CAP = "llm.metrics"

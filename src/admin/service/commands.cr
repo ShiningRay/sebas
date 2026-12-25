@@ -24,6 +24,7 @@ require "./plugins_writer"
 require "./providers_view"
 require "./providers_writer"
 require "./mcp_view"
+require "../http/hook_observability"
 require "./bindings_writer"
 require "./accounts"
 require "./accounts_pipeline"
@@ -52,12 +53,12 @@ module Sebas
         # 旧清单——sessions.list 匿名由 SessionsListHandler#anonymous? 承载，
         # registry 的 anonymous 字段为唯一认证权威，全仓无第二份清单）。
 
-        # 77 条命令注册表（M10.1-WP2 #1021；M11.5-WP4 #974 补 sessions.search；M12-WP3 #1018 补四条 MCP 只读）：known/auth/call/IPC/HTTP 只读
+        # 78 条命令注册表（M10.1-WP2 #1021；M11.5-WP4 #974 补 sessions.search；M12-WP3 #1018 补四条 MCP 只读；M12.2-WP3 #1028 补 metrics.hooks）：known/auth/call/IPC/HTTP 只读
         # 本表——由 command_handlers/** 的全部 CommandHandler 子类构造（宏在
         # 运行时枚举 all_subclasses），name 与 {method, path} 双索引构造期校验。
         REGISTRY = build_registry
 
-        # 77 条命令名（registry 派生；manifest spec 以此为基线快照）。
+        # 78 条命令名（registry 派生；manifest spec 以此为基线快照）。
         COMMANDS = REGISTRY.names
 
         getter store : ::Sebas::Platform::Store::Store
@@ -128,6 +129,9 @@ module Sebas
         # mcp.servers.* / mcp.bridge.tools.list / mcp.calls.get 只读视图
         # （M12-WP3 #1018）：网关注入当前 RuntimeSnapshot 提供者；未注入时 501。
         setter mcp_view : ::Sebas::Admin::Service::McpView?
+        # metrics.hooks 只读快照（M12.2-WP3 #1028）：Gateway 注入同一
+        # HookMetrics 实例；未注入时回 503（不伪报空 hooks）。
+        setter hook_metrics : ::Sebas::Admin::HTTP::HookMetrics?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
                        @metrics : ::Sebas::Admin::IPC::MetricsRegistry = ::Sebas::Admin::IPC::MetricsRegistry.new)
