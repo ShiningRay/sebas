@@ -39,6 +39,13 @@ module Sebas
           receipt
         end
 
+        # 协作投递接线（M12.4-WP1 #1048）：duplicate 视同受理（同 delivery_id
+        # 只消费一次）；抽到本模块守住 gateway_dispatch.cr ≤400 体量纪律。
+        private def deliver_collaboration(delivery : ::Sebas::Orchestration::Collaboration::Delivery) : Bool
+          receipt = admit_collaboration(delivery)
+          receipt.status == "accepted" || receipt.status == "duplicate"
+        end
+
         # 收方协作会话批次执行（run_batch_job 分流）：逐成员还原 Delivery 并
         # 消费；intent 终态收敛批次（与渠道批次同口径）。
         private def run_collaboration_batch(session_key : String, batch_id : String) : Array(String)

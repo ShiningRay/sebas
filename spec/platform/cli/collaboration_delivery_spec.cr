@@ -108,10 +108,12 @@ module Sebas
       gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) do |agent, _key|
         agent.model == "fake/main" ? main_provider : work_provider
       end
-      # 预置 agent 模板（messenger 投递前按 AgentRegistry 校验收方存在；
-      # get 只查实例内存 hash，须经 gateway 装配的 registry 注册）
-      gateway.agent_registry.get_or_create("main")
-      gateway.agent_registry.get_or_create("work")
+      # 目标存在性只看配置（M12.4-WP1 #1048）：不手工 get_or_create，
+      # 重启后配置内 agent 也能直投；校验路径不创建目录/SOUL。
+      gateway.agent_registry.get("main").should be_nil
+      gateway.agent_registry.get("work").should be_nil
+      File.exists?(dir / "agents" / "main").should be_false
+      File.exists?(dir / "agents" / "work").should be_false
       # 出站适配器指向假 SMTP（主触发 turn 的终答发信走完整效应三明治）
       gateway.channels.register(Channels::Email::EmailChannelAdapter.new(
         gw_smtp_account, gateway.bus, smtp_host: "127.0.0.1", smtp_port: smtp.port, smtp_tls: "none"
@@ -141,6 +143,11 @@ module Sebas
       # 收方 turn prompt 含署名与 delivery 标记（验收直证）
       work_provider.seen_prompt.should contain("Message from 🤖 main")
       work_provider.seen_prompt.should contain("[delivery: dm:")
+      main_provider.seen_prompt.should contain("queued dm:")
+      gateway.agent_registry.get("main").should be_nil
+      gateway.agent_registry.get("work").should be_nil
+      File.exists?(dir / "agents" / "main" / "SOUL.md").should be_false
+      File.exists?(dir / "agents" / "work" / "SOUL.md").should be_false
 
       # 消费恰好一次：协作会话 user 行唯一（同 delivery_id 重投走 duplicate）
       gateway.store.transcripts(work_session).count { |row| row.role == "user" }.should eq(1)
@@ -259,7 +266,7 @@ module Sebas
       registry = ::Sebas::Agents::AgentRegistry.new(collab_agents_dir)
       registry.get_or_create("alice")
       registry.get_or_create("bob")
-      messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(registry, store)
+      messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(->(id : String) { !registry.get(id).nil? }, store)
       ids = [] of String
       messenger.deliver = ->(delivery : ::Sebas::Orchestration::Collaboration::Delivery) {
         ids << delivery.delivery_id
@@ -277,7 +284,7 @@ module Sebas
         Path[Dir.tempdir, "sebas-collab-spec", "hops-#{Random::Secure.hex(4)}"] / "sebas.db")
       registry = ::Sebas::Agents::AgentRegistry.new(collab_agents_dir)
       {"alice", "bob"}.each { |id| registry.get_or_create(id) }
-      messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(registry, store, max_hops: 4)
+      messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(->(id : String) { !registry.get(id).nil? }, store, max_hops: 4)
       messenger.deliver = ->(_delivery : ::Sebas::Orchestration::Collaboration::Delivery) { true }
 
       # 本链路 memo 已被同会话新链路覆盖为 1（CodeRabbit 失败路径：
@@ -301,7 +308,7 @@ module Sebas
         Path[Dir.tempdir, "sebas-collab-spec", "reject-#{Random::Secure.hex(4)}"] / "sebas.db")
       registry = ::Sebas::Agents::AgentRegistry.new(collab_agents_dir)
       registry.get_or_create("alice")
-      messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(registry, store)
+      messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(->(id : String) { !registry.get(id).nil? }, store)
       admitted = 0
       messenger.deliver = ->(_delivery : ::Sebas::Orchestration::Collaboration::Delivery) {
         admitted += 1

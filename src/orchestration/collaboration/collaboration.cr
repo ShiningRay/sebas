@@ -1,6 +1,6 @@
 require "digest/sha1"
 require "json"
-require "../../agents/agents"
+require "../../agents/pool"
 require "../../tools/registry"
 require "../../platform/store/store"
 require "../../log"
@@ -78,7 +78,10 @@ module Sebas
         # 未接线时保留 #185 直投口径（transcript + 内存 inbox，测试/工具单测）。
         @deliver : Proc(Delivery, Bool)? = nil
 
-        def initialize(@registry : Agents::AgentRegistry, @store : ::Sebas::Platform::Store::Store,
+        # 目标存在性单源（M12.4-WP1 #1048）：由调用方注入 `target_exists` 回调
+        # （Gateway 注入读当前 @config 的回调）；不再持有/查询 AgentRegistry。
+        def initialize(@target_exists : Proc(String, Bool),
+                       @store : ::Sebas::Platform::Store::Store,
                        @max_hops : Int64 = DEFAULT_MAX_HOPS, @inbox_capacity : Int32 = 64)
         end
 
@@ -92,7 +95,7 @@ module Sebas
         # 已接线时投递经 admission：拒投 raise DeliveryRejected（发送方无 ack 可重试）。
         def send_message(from_agent : String, to_agent : String, content : String,
                          hops : Int64 = 0, expect_reply : Bool = false) : AgentMessage?
-          unless @registry.get(to_agent)
+          unless @target_exists.call(to_agent)
             Log.warn { "message_agent: unknown target '#{to_agent}' (from=#{from_agent})" }
             return
           end
@@ -171,7 +174,7 @@ module Sebas
         getter messenger : Messenger
 
         def initialize(@messenger : Messenger)
-          super(NAME, "Send a fire-and-forget message to another agent (max_hops guard)",
+          super(NAME, "Send a fire-and-forget message to another agent (max_hops guard); call agents.list to discover agent ids",
             ::Sebas::Tools::ReplaySemantics::Effectful, ::Sebas::Tools::Risk::Medium)
         end
 
@@ -191,7 +194,7 @@ module Sebas
             if message
               ::Sebas::Tools::ToolResult.success("queued #{message.delivery_id} hops=#{message.hops}")
             else
-              ::Sebas::Tools::ToolResult.fail("unknown target agent '#{to}'", "unknown_agent", ::Sebas::Tools::ErrorCategory::Permanent)
+              ::Sebas::Tools::ToolResult.fail("unknown target agent '#{to}'; call agents.list for available ids", "unknown_agent", ::Sebas::Tools::ErrorCategory::Permanent)
             end
           rescue ex : LoopGuardExceeded
             ::Sebas::Tools::ToolResult.fail(ex.message || "loop guard", "loop_guard_exceeded", ::Sebas::Tools::ErrorCategory::Permanent) # 拒发（不投递）

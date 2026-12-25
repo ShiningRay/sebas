@@ -233,10 +233,12 @@ src/orchestration/
   triggers/                # cron【A10】/ event / webhook / 账号生命周期事件
   approvals/               # 审批节点（超时 deny、无人值守 deny、hardline）
   ledger.cr                # append-only 事件账本 + 预算记账
-  collaboration/           # message_agent + loop guard【§8】；生产装配在
-                           # gateway.cr `build_collaboration_messenger`（registry/store
-                           # 就绪后接线），工具面由 GatewayDispatch#attenuated_registry
-                           # 按 agent.tools.allow 裁剪（#185/#186，装配未接线即不可见）
+  collaboration/           # message_agent + loop guard【§8】；目标存在性只认配置真值：
+                           # Gateway `build_collaboration_messenger` 注入 target_exists 回调读当前
+                           # @config（M12.4-WP1 #1048；不再持有 AgentRegistry），deliver 经
+                           # gateway_collaboration.cr 的独立 admission 分支（duplicate 视同受理）；
+                           # 工具面由 GatewayDispatch#attenuated_registry 按 agent.tools.allow 裁剪
+                           # （#185/#186，装配未接线即不可见）
   notices/                 # 公告广播核心（M12.6-WP1 #1065；契约 agent-broadcast-notices.md §5.2）：
                            # notices.cr/types.cr/errors.cr/admission.cr/broadcaster.cr——Broadcast /
                            # BroadcastDelivery / BroadcastReceipt、指纹与幂等/重试/聚合、确定性
