@@ -17,10 +17,10 @@ end
 
 HOOK_AUDIT_UNAVAILABLE = "audit: hook ingress rejected hook=hmac-nosecret reason=secret_unavailable status=401"
 
-private def hook_hmac_config : ::Sebas::Platform::Config::Config
+private def hook_hmac_config(bind : String = "127.0.0.1") : ::Sebas::Platform::Config::Config
   ::Sebas::Platform::Config::Loader.from_content(<<-YAML
     gateway:
-      http: { port: 0, auth: token }
+      http: { port: 0, bind: #{bind.to_json}, auth: token }
       ipc: { port: 0 }
     channels:
       email:
@@ -38,8 +38,8 @@ private def hook_hmac_config : ::Sebas::Platform::Config::Config
   )
 end
 
-private def hook_gateway(dir : Path) : ::Sebas::Platform::CLI::Gateway
-  ::Sebas::Platform::CLI::Gateway.new(hook_hmac_config, dir) do |agent, _key|
+private def hook_gateway(dir : Path, bind : String = "127.0.0.1") : ::Sebas::Platform::CLI::Gateway
+  ::Sebas::Platform::CLI::Gateway.new(hook_hmac_config(bind), dir) do |agent, _key|
     ::Sebas::Providers::FakeProvider.new(agent.model, ["ok"])
   end
 end
@@ -62,15 +62,22 @@ private def with_hook_http_token(token : String?, &)
   end
 end
 
-private def hook_security_yaml(mode : String, tolerance : Int32? = nil) : String
+private def hook_security_yaml(mode : String, tolerance : Int32? = nil,
+                               rps : Float64? = nil, burst : Int32? = nil) : String
   String.build do |io|
     io << "  security:\n"
     io << "    mode: #{mode}\n"
     io << "    timestamp_tolerance_seconds: #{tolerance}\n" if tolerance
+    if rps || burst
+      io << "    rate_limit:\n"
+      io << "      rps: #{rps}\n" if rps
+      io << "      burst: #{burst}\n" if burst
+    end
   end
 end
 
-private def hook_workflow_yaml(id : String, source : String, security : String? = nil) : String
+private def hook_workflow_yaml(id : String, source : String, security : String? = nil,
+                               batch : String? = nil) : String
   <<-YAML
     id: #{id}
     description: hook hmac spec
@@ -79,6 +86,7 @@ private def hook_workflow_yaml(id : String, source : String, security : String? 
       type: webhook
       source: #{source}
     #{security || ""}
+    #{batch || ""}
     actions:
       - id: remember
         tool: memory.save
@@ -105,6 +113,31 @@ private def hook_signed_headers(secret : String, body : String, timestamp : Stri
   headers["Idempotency-Key"] = key if key
   headers["Authorization"] = authorization if authorization
   headers
+end
+
+private def wp3_post(gateway : ::Sebas::Platform::CLI::Gateway, hook : String, body : String,
+                     headers : HTTP::Headers = HTTP::Headers.new) : HTTP::Client::Response
+  HTTP::Client.post("http://127.0.0.1:#{gateway.http.port}/hooks/#{hook}", headers: headers, body: body)
+end
+
+private def wp3_update_workflow(gateway : ::Sebas::Platform::CLI::Gateway, id : String, source : String) : Nil
+  result = gateway.ipc.commands.call("workflows.update", {
+    "id"     => JSON::Any.new(id),
+    "source" => JSON::Any.new(source),
+  })
+  result.should_not be_nil
+  result.as(::Sebas::Admin::Service::Result).status.should eq(200)
+end
+
+private def wp3_http_metrics(gateway : ::Sebas::Platform::CLI::Gateway, token : String?) : HTTP::Client::Response
+  headers = HTTP::Headers{"Accept" => "application/json"}
+  headers["Authorization"] = "Bearer #{token}" if token
+  HTTP::Client.get("http://127.0.0.1:#{gateway.http.port}/api/v1/metrics.hooks", headers: headers)
+end
+
+private def wp3_hook_row(snapshot : JSON::Any, hook : String) : JSON::Any
+  row = snapshot["hooks"].as_a.find { |entry| entry["hook"].as_s == hook }
+  row || raise "missing hook row #{hook}"
 end
 
 module Sebas
@@ -489,6 +522,233 @@ module Sebas
             cap_json = JSON.parse(cap_full.body)
             cap_json["error"].as_s.should eq("capacity exceeded")
             cap_json["retryable"].as_bool.should be_true
+          ensure
+            gateway.shutdown
+          end
+        end
+      ensure
+        FileUtils.rm_rf(dir)
+      end
+    end
+  end
+
+  describe "webhook per-hook rate limit, exposure warning and metrics.hooks（M12.2-WP3 #1028）" do
+    it "limits per-hook token buckets after auth+idempotency and rebuilds buckets on workflow reload (E10)" do
+      dir = gateway_tmp_dir("wp3-rate")
+      FileUtils.mkdir_p(dir / "workflows")
+      File.write(dir / "workflows" / "hmac.yaml",
+        hook_workflow_yaml("hmac", "hmac", hook_security_yaml("hmac")))
+      File.write(dir / "workflows" / "strict.yaml",
+        hook_workflow_yaml("strict", "strict", hook_security_yaml("hmac", rps: 20.0, burst: 2)))
+      File.write(dir / "workflows" / "keycheck.yaml",
+        hook_workflow_yaml("keycheck", "keycheck", hook_security_yaml("hmac", rps: 20.0, burst: 2)))
+      File.write(dir / "workflows" / "mode-none.yaml",
+        hook_workflow_yaml("mode-none", "mode-none", hook_security_yaml("none", rps: 20.0, burst: 2)))
+      File.write(dir / "workflows" / "legacy.yaml", hook_workflow_yaml("legacy", "legacy"))
+      %w[hmac strict keycheck].each { |hook| hook_secret_store(dir).set(hook, "wp3-secret") }
+      begin
+        with_hook_http_token("tok-wp3") do
+          gateway = hook_gateway(dir)
+          begin
+            gateway.run
+            body = %({"wp3": true})
+            bad_auth = wp3_post(gateway, "hmac", body,
+              hook_signed_headers("wrong-secret", body, key: "bad-auth"))
+            bad_auth.status_code.should eq(401)
+            10.times do |i|
+              wp3_post(gateway, "hmac", body, hook_signed_headers("wp3-secret", body, key: "h#{i}"))
+                .status_code.should eq(202)
+            end
+            limited = wp3_post(gateway, "hmac", body, hook_signed_headers("wp3-secret", body, key: "h10"))
+            limited.status_code.should eq(429)
+            limited.body.should eq(%({"error":"rate limited","retryable":true}))
+            gateway.store.intent_status("webhook:hmac:h10").should be_nil
+
+            2.times do |i|
+              wp3_post(gateway, "strict", body, hook_signed_headers("wp3-secret", body, key: "s#{i}")).status_code.should eq(202)
+            end
+            strict_limited = wp3_post(gateway, "strict", body,
+              hook_signed_headers("wp3-secret", body, key: "s2"))
+            strict_limited.status_code.should eq(429)
+            JSON.parse(strict_limited.body)["error"].as_s.should eq("rate limited")
+
+            wp3_post(gateway, "keycheck", body, hook_signed_headers("wp3-secret", body, key: nil)).status_code.should eq(400)
+            wp3_post(gateway, "keycheck", body, hook_signed_headers("wp3-secret", body, key: "kc-bad",
+              signature: "sha256=" + ("0" * 64))).status_code.should eq(401)
+            2.times do |i|
+              wp3_post(gateway, "keycheck", body, hook_signed_headers("wp3-secret", body, key: "kc#{i}")).status_code.should eq(202)
+            end
+            wp3_post(gateway, "keycheck", body, hook_signed_headers("wp3-secret", body, key: "kc2")).status_code.should eq(429)
+            sleep 110.milliseconds
+            wp3_post(gateway, "strict", body, hook_signed_headers("wp3-secret", body, key: "s3")).status_code.should eq(202)
+
+            wp3_post(gateway, "mode-none", body).status_code.should eq(401)
+            2.times do |i|
+              wp3_post(gateway, "mode-none", body,
+                HTTP::Headers{"Authorization" => "Bearer tok-wp3", "Idempotency-Key" => "n#{i}"}).status_code.should eq(202)
+            end
+            wp3_post(gateway, "mode-none", body,
+              HTTP::Headers{"Authorization" => "Bearer tok-wp3", "Idempotency-Key" => "n2"}).status_code.should eq(429)
+
+            15.times do |i|
+              wp3_post(gateway, "legacy", body,
+                HTTP::Headers{"Authorization" => "Bearer tok-wp3", "Idempotency-Key" => "l#{i}"}).status_code.should eq(202)
+            end
+
+            wp3_update_workflow(gateway, "strict",
+              hook_workflow_yaml("strict", "strict", hook_security_yaml("hmac", rps: 20.0, burst: 2)))
+            wp3_post(gateway, "strict", body, hook_signed_headers("wp3-secret", body, key: "s4")).status_code.should eq(202)
+            wp3_post(gateway, "strict", body, hook_signed_headers("wp3-secret", body, key: "s5")).status_code.should eq(202)
+            wp3_post(gateway, "strict", body, hook_signed_headers("wp3-secret", body, key: "s6")).status_code.should eq(429)
+
+            scheduling = HTTP::Client.get("http://127.0.0.1:#{gateway.http.port}/api/v1/metrics.scheduling",
+              headers: HTTP::Headers{"Authorization" => "Bearer tok-wp3"})
+            scheduling.status_code.should eq(200)
+            JSON.parse(scheduling.body)["recovery_batches"].as_i64.should be >= 0_i64
+          ensure
+            gateway.shutdown
+          end
+        end
+      ensure
+        FileUtils.rm_rf(dir)
+      end
+    end
+
+    it "exposes HTTP/IPC metrics.hooks, audits rate/capacity rejections and zeroes counters on restart (E12/E13)" do
+      dir = gateway_tmp_dir("wp3-metrics")
+      FileUtils.mkdir_p(dir / "workflows")
+      batch = "batch:\n  batch_mode: debounce\n  debounce:\n    idle_ms: 5000\n    max_wait_ms: 10000\n  queue:\n    max_pending_batches: 1"
+      File.write(dir / "workflows" / "hmac.yaml",
+        hook_workflow_yaml("hmac", "hmac", hook_security_yaml("hmac", tolerance: 60, rps: 0.1, burst: 3)))
+      File.write(dir / "workflows" / "cap.yaml",
+        hook_workflow_yaml("cap", "cap", hook_security_yaml("hmac", rps: 100.0, burst: 100), batch))
+      File.write(dir / "workflows" / "legacy.yaml", hook_workflow_yaml("legacy", "legacy"))
+      %w[hmac cap].each { |hook| hook_secret_store(dir).set(hook, "wp3-secret") }
+      begin
+        with_hook_http_token("tok-metrics") do
+          gateway = hook_gateway(dir)
+          begin
+            gateway.run
+            body = %({"metrics":true,"marker":"body-only-marker"})
+            wp3_post(gateway, "hmac", body, hook_signed_headers("wp3-secret", body, key: "a1")).status_code.should eq(202)
+            wp3_post(gateway, "hmac", body, hook_signed_headers("wp3-secret", body, key: "a1")).status_code.should eq(202)
+            ::Log.capture("sebas.gateway", :warn) do |logs|
+              wrong = wp3_post(gateway, "hmac", body,
+                hook_signed_headers("wrong", body, key: "bad", authorization: "Bearer auth-only-marker"))
+              wrong.status_code.should eq(401)
+              logs.check(:warn, "audit: hook ingress rejected hook=hmac reason=invalid_signature status=401")
+            end
+            ::Log.capture("sebas.gateway", :warn) do |logs|
+              missing = wp3_post(gateway, "hmac", body, hook_signed_headers("wp3-secret", body, key: nil))
+              missing.status_code.should eq(400)
+              logs.check(:warn, "audit: hook ingress rejected hook=hmac reason=missing_idempotency_key status=400")
+            end
+            big = "x" * 1_048_577
+            ::Log.capture("sebas.gateway", :warn) do |logs|
+              too_big = wp3_post(gateway, "hmac", big, hook_signed_headers("wp3-secret", big, key: "big"))
+              too_big.status_code.should eq(413)
+              logs.check(:warn, "audit: hook ingress rejected hook=hmac reason=payload_too_large status=413")
+            end
+            wp3_post(gateway, "hmac", body, hook_signed_headers("wp3-secret", body, key: "a2")).status_code.should eq(202)
+            ::Log.capture("sebas.gateway", :warn) do |logs|
+              limited = wp3_post(gateway, "hmac", body, hook_signed_headers("wp3-secret", body, key: "a3"))
+              limited.status_code.should eq(429)
+              logs.check(:warn, "audit: hook ingress rejected hook=hmac reason=rate_limited status=429")
+            end
+            wp3_post(gateway, "cap", body, hook_signed_headers("wp3-secret", body, key: "c1")).status_code.should eq(202)
+            ::Log.capture("sebas.gateway", :warn) do |logs|
+              cap_full = wp3_post(gateway, "cap", body, hook_signed_headers("wp3-secret", body, key: "c2"))
+              cap_full.status_code.should eq(429)
+              logs.check(:warn, "audit: hook ingress rejected hook=cap reason=capacity_exceeded status=429")
+            end
+            wp3_post(gateway, "legacy", body,
+              HTTP::Headers{"Authorization" => "Bearer tok-metrics", "Idempotency-Key" => "l1"}).status_code.should eq(202)
+
+            wp3_http_metrics(gateway, nil).status_code.should eq(401)
+            wp3_http_metrics(gateway, "wrong").status_code.should eq(401)
+            response = wp3_http_metrics(gateway, "tok-metrics")
+            response.status_code.should eq(200)
+            snapshot = JSON.parse(response.body)
+            snapshot["hooks"].as_a.map(&.["hook"].as_s).should eq(["cap", "hmac", "legacy"])
+            hmac_row = wp3_hook_row(snapshot, "hmac")
+            hmac_row["mode"].as_s.should eq("hmac")
+            hmac_row["rate_limit"]["rps"].as_f.should eq(0.1)
+            hmac_row["rate_limit"]["burst"].as_i64.should eq(3_i64)
+            counters = hmac_row["counters"].as_h
+            counters.keys.sort!.should eq(::Sebas::Admin::HTTP::HookMetrics::COUNTER_KEYS.sort)
+            {"requests" => 7, "accepted" => 2, "duplicate" => 1, "auth_rejected" => 1,
+             "missing_idempotency_key" => 1, "rate_limited" => 1, "payload_too_large" => 1,
+             "capacity_exceeded" => 0}.each do |name, expected|
+              counters[name].as_i64.should eq(expected.to_i64)
+            end
+            cap_row = wp3_hook_row(snapshot, "cap")
+            cap_row["counters"]["requests"].as_i64.should eq(2_i64)
+            cap_row["counters"]["accepted"].as_i64.should eq(1_i64)
+            cap_row["counters"]["capacity_exceeded"].as_i64.should eq(1_i64)
+            legacy_row = wp3_hook_row(snapshot, "legacy")
+            legacy_row["mode"].as_s.should eq("none")
+            legacy_row["rate_limit"].raw.should be_nil
+            legacy_row["counters"]["requests"].as_i64.should eq(1_i64)
+            legacy_row["counters"]["accepted"].as_i64.should eq(1_i64)
+
+            JSON.parse(wp3_http_metrics(gateway, "tok-metrics").body).should eq(snapshot)
+            wp3_post(gateway, "hmac", body, hook_signed_headers("wp3-secret", body, key: "a4")).status_code.should eq(429)
+            ::Sebas::Admin::Service::Commands.auth_required?("metrics.hooks").should be_true
+            ipc = gateway.ipc.commands.call("metrics.hooks", {} of String => JSON::Any)
+            ipc.should_not be_nil
+            ipc.try(&.status).should eq(200)
+            ipc.try(&.payload).should eq(JSON.parse(wp3_http_metrics(gateway, "tok-metrics").body).as_h)
+          ensure
+            gateway.shutdown
+          end
+
+          restarted = hook_gateway(dir)
+          begin
+            restarted.run
+            zero = JSON.parse(wp3_http_metrics(restarted, "tok-metrics").body)
+            zero["hooks"].as_a.map(&.["hook"].as_s).should eq(["cap", "hmac", "legacy"])
+            zero["hooks"].as_a.each do |row|
+              row["counters"].as_h.values.sum(&.as_i64).should eq(0_i64)
+            end
+          ensure
+            restarted.shutdown
+          end
+        end
+      ensure
+        FileUtils.rm_rf(dir)
+      end
+    end
+
+    it "warns on non-loopback bind only with effective mode:none hooks at startup and after reload (E11)" do
+      dir = gateway_tmp_dir("wp3-warn")
+      FileUtils.mkdir_p(dir / "workflows")
+      File.write(dir / "workflows" / "plain.yaml", hook_workflow_yaml("plain", "plain"))
+      File.write(dir / "workflows" / "none-sec.yaml",
+        hook_workflow_yaml("none-sec", "none-sec", hook_security_yaml("none")))
+      File.write(dir / "workflows" / "hmac.yaml",
+        hook_workflow_yaml("hmac", "hmac", hook_security_yaml("hmac")))
+      begin
+        with_hook_http_token("tok-warn") do
+          gateway = hook_gateway(dir, "0.0.0.0")
+          begin
+            ::Log.capture("sebas.gateway", :warn) do |logs|
+              gateway.run
+              logs.check(:warn, "webhook exposure warning: non-loopback bind=0.0.0.0 hook_count=2 hooks=none-sec,plain effective_mode=none")
+            end
+            HTTP::Client.get("http://127.0.0.1:#{gateway.http.port}/api/v1/sessions.list").status_code.should eq(200)
+
+            wp3_update_workflow(gateway, "plain",
+              hook_workflow_yaml("plain", "plain", hook_security_yaml("hmac")))
+            ::Log.capture("sebas.gateway", :warn) do |logs|
+              wp3_update_workflow(gateway, "none-sec",
+                hook_workflow_yaml("none-sec", "none-sec", hook_security_yaml("hmac")))
+              logs.empty
+            end
+            ::Log.capture("sebas.gateway", :warn) do |logs|
+              wp3_update_workflow(gateway, "none-sec",
+                hook_workflow_yaml("none-sec", "none-sec", hook_security_yaml("none")))
+              logs.check(:warn, /webhook exposure warning: non-loopback bind=0\.0\.0\.0 hook_count=1 hooks=none-sec/)
+            end
           ensure
             gateway.shutdown
           end

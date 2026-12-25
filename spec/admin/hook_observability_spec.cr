@@ -1,7 +1,6 @@
 require "spec"
 require "json"
 require "file_utils"
-require "http/client"
 require "../../src/sebas"
 require "../../src/admin/http/hook_observability"
 require "../../src/platform/store/store"
@@ -138,40 +137,6 @@ describe ::Sebas::Admin::HTTP::HookMetrics do
       wired.try(&.status).should eq(200)
       wired.try(&.payload).try(&.["hooks"].as_a.size).should eq(1)
     ensure
-      store.close
-      FileUtils.rm_rf(dir)
-    end
-  end
-
-  it "HTTP /api/v1/metrics.hooks enforces the token gate and returns 503 when unwired" do
-    dir = Path[Dir.tempdir, "sebas-metrics-http-#{Random::Secure.hex(4)}"]
-    FileUtils.mkdir_p(dir)
-    store = ::Sebas::Platform::Store::Store.new(dir / "store.db")
-    commands = ::Sebas::Admin::Service::Commands.new(store, dir)
-    server = ::Sebas::Admin::HTTP::Server.new(
-      ::Sebas::Channels::Registry.new,
-      ::Sebas::Admin::IPC::EventTap.new,
-      "127.0.0.1", 0, "token", "tok-admin") do
-      {} of String => JSON::Any
-    end
-    server.commands = commands
-    server.listen
-    begin
-      base = "http://127.0.0.1:#{server.port}/api/v1/metrics.hooks"
-      HTTP::Client.get(base).status_code.should eq(401)
-      auth = HTTP::Headers{"Authorization" => "Bearer tok-admin"}
-      unwired = HTTP::Client.get(base, headers: auth)
-      unwired.status_code.should eq(503)
-      JSON.parse(unwired.body)["error"].as_s.should contain("metrics.hooks not wired")
-
-      metrics = ::Sebas::Admin::HTTP::HookMetrics.new
-      metrics.configure([hook_desc("github", "hmac", 5.0, 10)])
-      commands.hook_metrics = metrics
-      ok = HTTP::Client.get(base, headers: auth)
-      ok.status_code.should eq(200)
-      JSON.parse(ok.body)["hooks"].as_a.first["hook"].as_s.should eq("github")
-    ensure
-      server.close
       store.close
       FileUtils.rm_rf(dir)
     end

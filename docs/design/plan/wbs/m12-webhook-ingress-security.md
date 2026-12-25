@@ -134,10 +134,10 @@ Scribe 按研判落定的落地细化（非新增裁决）：`trigger.security` 
   `Commands#metrics_hooks` + `Commands::REGISTRY` 78 条基线（IPC `CAPABILITIES` metrics.hooks 与
   HTTP `/api/v1/metrics.hooks` 同源、token 闸、无入参、未装配 503、仅内存）；新增
   `spec/admin/hook_observability_spec.cr`（6 例：快照/计数/桶/默认值/reload 重建/loopback/registry
-  未装配与 wired）、`spec/platform/cli/hooks_hmac_rate_limit_e2e_spec.cr`（5 例：E10 默认/自定义/
-  隔离/未鉴权与缺 key 不扣令牌/回填/reload 清桶；E12 HTTP+IPC 同形与 cap/legacy 计数/查询无副作用/
-  重启清零；E13 各拒绝 audit 精确行与无敏感输入；E11 非回环 mode none 启动/重载 warn、回环/全 hmac
-  不 warn；E15 legacy/mode none/未知/413/duplicate/容量 429 与 metrics.scheduling 对照组）。
+  未装配与 wired），并在 `spec/platform/cli/hooks_hmac_e2e_spec.cr` 增 3 例（E10 默认/自定义/隔离/
+  未鉴权与缺 key 不扣令牌/回填/reload 清桶 + E15 metrics.scheduling 对照；E12 HTTP/IPC 同形与
+  cap/legacy 计数/查询无副作用/重启清零 + E13 验签/缺 key/超限体/限流/容量满 audit 精确行与
+  无敏感输入；E11 非回环 mode none 启动/重载 warn、全 hmac 不 warn，loopback 矩阵见单测）。
   文档回写 spec 07/09/10/13/14 与本 WBS。未验证：WP4 #1029 文档/示例、WP5 #1030 独立验收/故障注入、
   真实公网 TLS 与外部调用方联调、三平台外真机。
 
