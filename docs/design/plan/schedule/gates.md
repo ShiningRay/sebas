@@ -281,6 +281,9 @@ E1–E16/故障注入/No-Go 七条见 `m12-gate.md` §8 与 `m12.3-acceptance.md
 任一「配置里的 agent 重启后仍 unknown」「已删 agent 仍可投」「名册泄露 persona/凭据/会话」「allow 排除或
 front desk 仍见名册」「system prompt 随 agent 数无界膨胀」「配置外目标被受理」复现判 No-Go。
 M12.4-WP5 未过，不得打 v0.10.0 tag。
+实现状态（2026-12-25）：WP1–WP4 已合入（PR #1258/#1260/#1263/#1264）；WP5 #1052 隔离实例独立验收完成，
+E1–E12/No-Go 见 `m12-gate.md` §9 与 `m12.4-acceptance.md`（Implementer 自动化证据汇编，
+独立 Verifier 终验与 Maintainer Go/No-Go 待做；WP5 未过不得打 tag）。
 
 **M12.5 开工闸与 v0.10.0 发版（2026-12-21 追加）**：#1055（WP1）→ #1056（WP2）→ #1057（WP3）→ #1058（WP4）
 → #1059（WP5）→ #1060（WP6）；WP4 另被 #1054（WP0，kind:design）原生 `blocked_by` 阻塞。

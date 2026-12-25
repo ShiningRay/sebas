@@ -180,6 +180,10 @@ M12 标题与 active 主线不改；不改 `message_agent` 投递 / expect_reply
 - 依赖：#1051（WP4）。
 - 验收：契约 §8 E1–E12 每项有证据或明确「未验证」；任一 No-Go 项复现即阻断并交回实现方；
   WP5 未过不得打 v0.10.0 tag。
+- 实现记录（2026-12-25，#1052）：新增验收夹具 `spec/support/m12_4_acceptance_support.cr` 与验收 spec
+  `spec/acceptance/m12_4_roster_e2e_acceptance_spec.cr`（8 例）、`spec/acceptance/m12_4_roster_fault_acceptance_spec.cr`
+  （2 例）；隔离真实 Gateway + Store/调度 + Fake SMTP + 捕获型 Provider 复跑 E1–E12，详细证据/未验证项见
+  `docs/design/review/m12.4-acceptance.md` 与 `m12-gate.md` §9；未改 `src/`、既有业务 spec、提案或 `examples/`。
 
 ## 4. DAG 与开工三闸
 
