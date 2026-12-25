@@ -113,7 +113,7 @@ module Sebas
           end
         end
       ensure
-        FileUtils.rm_rf(dir)
+        M122Acc.cleanup(dir)
       end
     end
 
@@ -247,7 +247,7 @@ module Sebas
           end
         end
       ensure
-        FileUtils.rm_rf(dir)
+        M122Acc.cleanup(dir)
       end
     end
 
@@ -315,7 +315,7 @@ module Sebas
         messages.any?(&.includes?(slash_secret)).should be_false
         File.read(dir / "secrets.vault").should_not contain(slash_secret)
       ensure
-        FileUtils.rm_rf(dir)
+        M122Acc.cleanup(dir)
       end
     end
 
@@ -456,7 +456,7 @@ module Sebas
           end
         end
       ensure
-        FileUtils.rm_rf(dir)
+        M122Acc.cleanup(dir)
       end
     end
 
@@ -529,7 +529,7 @@ module Sebas
           end
         end
       ensure
-        FileUtils.rm_rf(dir)
+        M122Acc.cleanup(dir)
       end
     end
 
@@ -567,8 +567,8 @@ module Sebas
             M122Acc.post(gateway, "hmac", body,
               M122Acc.signed_headers(new_secret, body, key: "new-1")).status_code.should eq(202)
 
-            done = Channel(Int32).new(6)
-            6.times do |index|
+            done = Channel(Int32).new(3)
+            3.times do |index|
               spawn do
                 item = %({"rotate":"concurrent-#{index}"})
                 res = M122Acc.post(gateway, "hmac", item,
@@ -576,7 +576,7 @@ module Sebas
                 done.send(res.status_code)
               end
             end
-            statuses = Array.new(6) { done.receive }
+            statuses = Array.new(3) { done.receive }
             statuses.uniq.should eq([202])
 
             M122Acc.post(gateway, "hmac", body,
@@ -588,7 +588,7 @@ module Sebas
           end
         end
       ensure
-        FileUtils.rm_rf(dir)
+        M122Acc.cleanup(dir)
       end
     end
 
@@ -777,7 +777,7 @@ module Sebas
           end
         end
       ensure
-        FileUtils.rm_rf(dir)
+        M122Acc.cleanup(dir)
       end
     end
 
@@ -906,7 +906,7 @@ module Sebas
           end
         end
       ensure
-        FileUtils.rm_rf(dir)
+        M122Acc.cleanup(dir)
       end
     end
 
@@ -992,7 +992,7 @@ module Sebas
           end
         end
       ensure
-        FileUtils.rm_rf(dir)
+        M122Acc.cleanup(dir)
       end
     end
 

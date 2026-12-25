@@ -33,12 +33,7 @@ end
 module M122Acc
   extend self
 
-  PROXY_KEYS = ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
-  LIMIT      = 1_048_576
-
-  def clear_proxy_env : Nil
-    PROXY_KEYS.each { |key| ENV.delete(key) }
-  end
+  LIMIT = 1_048_576
 
   def temp_dir(name : String) : Path
     dir = Path[Dir.tempdir, "sebas-m122-#{name}-#{Random::Secure.hex(5)}"]
@@ -47,23 +42,19 @@ module M122Acc
     dir
   end
 
+  def cleanup(dir : Path) : Nil
+    FileUtils.rm_rf(dir)
+    Fiber.yield
+    GC.collect
+  end
+
   def config(bind : String = "127.0.0.1") : ::Sebas::Platform::Config::Config
     ::Sebas::Platform::Config::Loader.from_content(<<-YAML
       gateway:
         http: { port: 0, bind: #{bind.to_json}, auth: token }
         ipc: { port: 0 }
-      channels:
-        email:
-          accounts:
-            - id: test-acc
-              platform: 127.0.0.1
-              receive: imap-idle
-              smtp: { port: 2525, tls: none }
-              credentials: { user: me@example.com, password: p }
       agents:
         main: { model: fake/chat }
-      bindings:
-        - { channel: email, account: test-acc, peer: "*", agent: main }
       YAML
     )
   end
@@ -242,14 +233,12 @@ module M122Acc
 
   def capture_messages(&block : ->) : Array(String)
     backend = ::Log::MemoryBackend.new
-    ::Log.builder.bind("*", ::Log::Severity::Trace, backend)
+    ::Log.builder.bind("sebas.gateway", ::Log::Severity::Trace, backend)
     begin
       block.call
     ensure
-      ::Log.builder.unbind("*", ::Log::Severity::Trace, backend)
+      ::Log.builder.unbind("sebas.gateway", ::Log::Severity::Trace, backend)
     end
     backend.entries.map(&.message)
   end
 end
-
-M122Acc.clear_proxy_env

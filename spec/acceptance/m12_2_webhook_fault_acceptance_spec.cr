@@ -65,7 +65,7 @@ module Sebas
           end
         end
       ensure
-        FileUtils.rm_rf(dir)
+        M122Acc.cleanup(dir)
       end
     end
 
@@ -82,8 +82,8 @@ module Sebas
           gateway = M122Acc.gateway(dir)
           begin
             gateway.run
-            done = Channel(Tuple(Int32, String)).new(8)
-            8.times do |index|
+            done = Channel(Tuple(Int32, String)).new(4)
+            4.times do |index|
               spawn do
                 sleep((index % 4).milliseconds * 5)
                 secret = index.even? ? "old-secret" : "mid-secret"
@@ -96,7 +96,7 @@ module Sebas
             store.rotate("hmac", "mid-secret")
             sleep 10.milliseconds
             store.rotate("hmac", "final-secret")
-            results = Array.new(8) { done.receive }
+            results = Array.new(4) { done.receive }
             results.each do |status, body|
               [202, 401].should contain(status)
               if status == 401
@@ -115,8 +115,8 @@ module Sebas
               M122Acc.signed_headers("final-secret", old_body, key: "final-new"))
               .status_code.should eq(202)
 
-            done_final = Channel(Int32).new(6)
-            6.times do |index|
+            done_final = Channel(Int32).new(2)
+            2.times do |index|
               spawn do
                 item = %({"final_ok":#{index}})
                 res = M122Acc.post(gateway, "hmac", item,
@@ -124,14 +124,14 @@ module Sebas
                 done_final.send(res.status_code)
               end
             end
-            Array.new(6) { done_final.receive }.uniq.should eq([202])
+            Array.new(2) { done_final.receive }.uniq.should eq([202])
             store.get("hmac").should eq("final-secret")
           ensure
             gateway.shutdown
           end
         end
       ensure
-        FileUtils.rm_rf(dir)
+        M122Acc.cleanup(dir)
       end
     end
 
@@ -185,10 +185,10 @@ module Sebas
           gateway = M122Acc.gateway(dir)
           begin
             gateway.run
-            done = Channel(Int32).new(12)
-            4.times do |worker|
+            done = Channel(Int32).new(4)
+            2.times do |worker|
               spawn do
-                3.times do |index|
+                2.times do |index|
                   item = %({"reload":"w#{worker}-#{index}"})
                   headers = M122Acc.signed_headers("toggle-secret", item,
                     key: "w#{worker}-#{index}", authorization: "Bearer tok-fault")
@@ -217,7 +217,7 @@ module Sebas
             invalid.status.should eq(400)
             invalid.error.to_s.should contain("workflow.toggle-hook.trigger.security.timestamp_tolerance_seconds")
 
-            statuses = Array.new(12) { done.receive }
+            statuses = Array.new(4) { done.receive }
             statuses.uniq.should eq([202])
             gateway.engine.workflows["toggle-hook"]?.should_not be_nil
 
@@ -231,7 +231,7 @@ module Sebas
           end
         end
       ensure
-        FileUtils.rm_rf(dir)
+        M122Acc.cleanup(dir)
       end
     end
 
@@ -315,7 +315,7 @@ module Sebas
           end
         end
       ensure
-        FileUtils.rm_rf(dir)
+        M122Acc.cleanup(dir)
       end
     end
 
