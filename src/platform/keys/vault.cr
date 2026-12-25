@@ -16,6 +16,9 @@ module Sebas
       class VaultError < ::Exception; end
 
       abstract class Vault
+        # 并发串行化（M12.2-WP2 #1027）：reload! + get 作为一次原子读用同一把锁。
+        @lock = Mutex.new
+
         # 命名空间化键：channel/account/name → "channel/account/name"
         def namespaced_key(channel_type : String, account_id : String, name : String) : String
           "#{channel_type}/#{account_id}/#{name}"
@@ -24,6 +27,19 @@ module Sebas
         abstract def set(channel_type : String, account_id : String, name : String, secret : String) : Nil
         abstract def get(channel_type : String, account_id : String, name : String) : String?
         abstract def delete(channel_type : String, account_id : String, name : String) : Nil
+
+        # 默认无重载；EncryptedFileVault 覆盖为从磁盘重读。
+        def reload! : Nil
+        end
+
+        # 读取磁盘当前值：先 reload! 再 get，整个序列在锁内串行化，
+        # 避免并发验签互相看到半更新/交错状态。子类可覆盖为更高效的原子读。
+        def current(channel_type : String, account_id : String, name : String) : String?
+          @lock.synchronize do
+            reload!
+            get(channel_type, account_id, name)
+          end
+        end
       end
 
       # AES-256-GCM 静态加密文件库。格式（JSON per vault file）：
@@ -135,20 +151,26 @@ module Sebas
         end
 
         def set(channel_type : String, account_id : String, name : String, secret : String) : Nil
-          key = namespaced_key(channel_type, account_id, name)
-          @entries[key] = encrypt(secret)
-          persist
+          @lock.synchronize do
+            key = namespaced_key(channel_type, account_id, name)
+            @entries[key] = encrypt(secret)
+            persist
+          end
         end
 
         def get(channel_type : String, account_id : String, name : String) : String?
-          key = namespaced_key(channel_type, account_id, name)
-          entry = @entries[key]?
-          decrypt(entry) if entry
+          @lock.synchronize do
+            key = namespaced_key(channel_type, account_id, name)
+            entry = @entries[key]?
+            decrypt(entry) if entry
+          end
         end
 
         def delete(channel_type : String, account_id : String, name : String) : Nil
-          @entries.delete(namespaced_key(channel_type, account_id, name))
-          persist
+          @lock.synchronize do
+            @entries.delete(namespaced_key(channel_type, account_id, name))
+            persist
+          end
         end
 
         # 重新从磁盘读回条目（#557 凭据事务用）。
@@ -161,7 +183,20 @@ module Sebas
         # 只重读条目，不动主密钥（主密钥变更会让旧密文解不开，重读必然 fail-
         # closed 报错，那是期望行为）。
         def reload! : Nil
-          @entries = load_entries
+          @lock.synchronize do
+            @entries = load_entries
+          end
+        end
+
+        # 原子读取磁盘当前值（锁内 reload + get，M12.2-WP2 #1027）：每次
+        # webhook 验签都调用，rotate 后下一请求即见新值，无需重启 gateway。
+        def current(channel_type : String, account_id : String, name : String) : String?
+          @lock.synchronize do
+            @entries = load_entries
+            key = namespaced_key(channel_type, account_id, name)
+            entry = @entries[key]?
+            decrypt(entry) if entry
+          end
         end
 
         private record Entry, ct : String, iv : String, tag : String

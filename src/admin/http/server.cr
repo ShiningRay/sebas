@@ -3,11 +3,13 @@ require "./scheduling_http"
 require "./commitment_http"
 require "./projection_http"
 require "./static_routes"
+require "./hook_auth"
 require "../commitment_admin"
 require "../projection_admin"
 require "../service/commands"
 require "json"
 require "../../log"
+require "../../platform/keys/hook_hmac"
 require "../../platform/bus/bus"
 require "../../channels/registry"
 require "../../agents/template_library"
@@ -37,6 +39,11 @@ module Sebas
         setter template_library : ::Sebas::Agents::TemplateLibrary?
         setter steer_center : ::Sebas::Sessions::Scheduling::SteerCenter?
         setter hook_handler : (String, String, String? -> Tuple(Int32, String))?
+        # M12.2-WP2 #1027：per-hook 鉴权/验签/审计 seam（gateway 注入；nil 保持
+        # 旧全局 Bearer 语义）——策略每请求取当前注册表快照，验签通过后才调 hook_handler。
+        setter hook_policy_resolver : (String -> HookPolicy?)?
+        setter hook_verifier : (String, HookPolicy, String, String, String -> HookAuthOutcome)?
+        setter hook_audit : (String, String, Int32 -> Nil)?
         setter scheduling_admin_handler : (String, ::JSON::Any -> Tuple(Int32, String))?
         # 承诺与提醒管理面（M5.3-WP2 #74）：语义实现注入（IPC 同一份）
         setter commitment_admin : ::Sebas::Admin::CommitmentAdmin?
@@ -123,6 +130,116 @@ module Sebas
           end
         end
 
+        # /hooks/<name> 分流（M12.2-WP2 #1027）：每请求只取一次当前策略快照；
+        # hmac 不查全局 Bearer，none/legacy/未知 hook 保留既有 Bearer 闸与顺序。
+        private def handle_hook_route(ctx : ::HTTP::Server::Context, path : String) : Nil
+          name = path.lchop("/hooks/").split("/")[0]
+          policy = resolve_hook_policy(name)
+          if policy && policy.hmac?
+            handle_hmac_hook(ctx, name, policy)
+            return
+          end
+          handle_legacy_hook(ctx, path)
+        end
+
+        private def resolve_hook_policy(name : String) : HookPolicy?
+          @hook_policy_resolver.try(&.call(name))
+        rescue
+          nil
+        end
+
+        # legacy / mode:none：与既有 M4.5-WP5 逐项一致（含 401 → 503 → 413 → 404
+        # / 202 / 429 的顺序；不新增审计或令牌消耗）。
+        private def handle_legacy_hook(ctx : ::HTTP::Server::Context, path : String) : Nil
+          provided = ctx.request.headers["Authorization"]?
+          expected = @token.try(&.empty?) ? nil : @token
+          unless expected && provided == "Bearer #{expected}"
+            ctx.response.status_code = 401
+            ctx.response.headers["WWW-Authenticate"] = "Bearer"
+            ctx.response.print(%({"error": "unauthorized"}))
+            return
+          end
+          handler = @hook_handler
+          unless handler
+            ctx.response.status_code = 503
+            ctx.response.print(%({"error": "hooks not wired"}))
+            return
+          end
+          name = path.lchop("/hooks/").split("/")[0]
+          idempotency_key = ctx.request.headers["Idempotency-Key"]?
+          body = read_limited_body(ctx)
+          unless body
+            ctx.response.status_code = 413
+            ctx.response.print(%({"error": "payload too large"}))
+            return
+          end
+          code, hook_body = handler.call(name, body, idempotency_key)
+          ctx.response.status_code = code
+          ctx.response.content_type = "application/json"
+          ctx.response.print(hook_body)
+        end
+
+        # hmac：头形态（401）→ 1 MiB 限读（413）→ 验签/时间窗/当前 secret（401）
+        # → Idempotency-Key 非空（400）→ 既有 hook_handler（未知 hook 在此 404）。
+        private def handle_hmac_hook(ctx : ::HTTP::Server::Context, name : String,
+                                     policy : HookPolicy) : Nil
+          timestamp = ctx.request.headers["X-Sebas-Timestamp"]?
+          signature = ctx.request.headers["X-Sebas-Signature"]?
+          if reason = ::Sebas::Platform::Keys::HookHmac.header_error(timestamp, signature)
+            reject_hook(ctx, name, reason, 401, "unauthorized")
+            return
+          end
+          body = read_limited_body(ctx)
+          unless body
+            audit_hook(name, "payload_too_large", 413)
+            ctx.response.status_code = 413
+            ctx.response.print(%({"error": "payload too large"}))
+            return
+          end
+          verifier = @hook_verifier
+          unless verifier
+            ctx.response.status_code = 503
+            ctx.response.print(%({"error": "hooks not wired"}))
+            return
+          end
+          outcome =
+            begin
+              verifier.call(name, policy, timestamp.as(String), signature.as(String), body)
+            rescue
+              HookAuthOutcome.failure("invalid_signature")
+            end
+          unless outcome.ok?
+            reject_hook(ctx, name, outcome.reason || "invalid_signature", 401, "unauthorized")
+            return
+          end
+          idempotency_key = ctx.request.headers["Idempotency-Key"]?
+          if idempotency_key.nil? || idempotency_key.strip.empty?
+            reject_hook(ctx, name, "missing_idempotency_key", 400, "idempotency key required")
+            return
+          end
+          handler = @hook_handler
+          unless handler
+            ctx.response.status_code = 503
+            ctx.response.print(%({"error": "hooks not wired"}))
+            return
+          end
+          code, hook_body = handler.call(name, body, idempotency_key)
+          ctx.response.status_code = code
+          ctx.response.content_type = "application/json"
+          ctx.response.print(hook_body)
+        end
+
+        private def reject_hook(ctx : ::HTTP::Server::Context, name : String, reason : String,
+                                status : Int32, error : String) : Nil
+          audit_hook(name, reason, status)
+          ctx.response.status_code = status
+          ctx.response.print(%({"error": "#{error}"}))
+        end
+
+        private def audit_hook(name : String, reason : String, status : Int32) : Nil
+          @hook_audit.try(&.call(name, reason, status))
+        end
+
         # ameba:disable Metrics/CyclomaticComplexity — 回调/API/管理面路由分流，分支即入口本身
         private def route(ctx : ::HTTP::Server::Context) : Nil
           path = ctx.request.path
@@ -133,35 +250,7 @@ module Sebas
           # 静态面板（M9.1-WP2）：同源、免 token；白名单路径 + 安全头，其余仍走 API 闸。
           return if serve_static(ctx)
           if path.starts_with?("/hooks/") && ctx.request.method == "POST"
-            # webhook 会话接入（M4.5-WP5）：hooks 入口**独立强制**管理 token
-            # （不随 gateway.http.auth 配置放宽——CWE-306 fail-closed）；未知
-            # hook/缺参 fail-closed，持久 admission 成功即 202 ACK
-            provided = ctx.request.headers["Authorization"]?
-            expected = @token.try(&.empty?) ? nil : @token
-            unless expected && provided == "Bearer #{expected}"
-              ctx.response.status_code = 401
-              ctx.response.headers["WWW-Authenticate"] = "Bearer"
-              ctx.response.print(%({"error": "unauthorized"}))
-              return
-            end
-            handler = @hook_handler
-            unless handler
-              ctx.response.status_code = 503
-              ctx.response.print(%({"error": "hooks not wired"}))
-              return
-            end
-            name = path.lchop("/hooks/").split("/")[0]
-            idempotency_key = ctx.request.headers["Idempotency-Key"]?
-            body = read_limited_body(ctx) # 限读 1 MiB（CWE-400：超大分块不进内存）
-            unless body
-              ctx.response.status_code = 413
-              ctx.response.print(%({"error": "payload too large"}))
-              return
-            end
-            code, hook_body = handler.call(name, body, idempotency_key)
-            ctx.response.status_code = code
-            ctx.response.content_type = "application/json"
-            ctx.response.print(hook_body)
+            handle_hook_route(ctx, path)
             return
           end
           if path.starts_with?("/cb/")

@@ -84,6 +84,24 @@ Scribe 按研判落定的落地细化（非新增裁决）：`trigger.security` 
 - 交付物：hook 鉴权策略查询、HMAC 验签与时间窗、Idempotency-Key 强制、vault 当前值读取、spec。
 - 依赖：M12.2-WP1。
 - 验收：契约 §6 E4–E9、E14（模式/轮换热生效段）、E15；对照组 Bearer/未知 hook/413/429/duplicate 不变。
+- 实现记录（2026-12-25，#1027）：新增 `src/platform/keys/hook_hmac.cr`（HMAC-SHA256 `timestamp.raw body`、
+  头形态/时间戳解析、双向时间窗边界、等长补零 `Crypto::Subtle.constant_time_compare`）与
+  `src/admin/http/hook_auth.cr`（`HookPolicy`/`HookAuthOutcome`）；`Vault#current` 与
+  `EncryptedFileVault#current` 以锁内 `reload!`+`get` 原子读取盘上当前值，`HookSecretStore#current`
+  每次验签调用。`Admin::HTTP::Server` 增 `hook_policy_resolver`/`hook_verifier`/`hook_audit` seam：
+  每请求取一次当前策略快照；hmac 路径按「头形态 401 → 1 MiB 413 → 验签/时间窗/secret 401 →
+  Idempotency-Key 400 → 既有 hook_handler」执行且不查全局 Bearer；none/无 security/未知 hook 保留原
+  Bearer 闸与 401/413/404/202/429 顺序。`GatewayHooks#wire_hook_handler` 注入当前注册表策略、当前
+  secret 验签（缺失/读取失败归 `secret_unavailable` 401）与 `sebas.gateway` `audit:` 拒绝行
+  （仅 hook/reason/status，无请求体/签名/时间戳原值/secret/Authorization）。新增
+  `spec/platform/cli/hook_hmac_spec.cr`（6 例：独立 HMAC 向量、验签/时间窗/格式/长度比较、vault 轮换与
+  并发串行、reload+get）、`spec/admin/hook_hmac_http_spec.cr`（3 例：hmac 无 Bearer/失败矩阵统一 401/
+  顺序/幂等/413、legacy/none/unknown 对照、全局 token 缺省）与
+  `spec/platform/cli/hooks_hmac_e2e_spec.cr`（4 例：真实 Gateway 无 token hmac 正向/原始 body/回放/
+  审计/secret_unavailable、rotate 旧 401 新 202 与并发、E14 模式/容差热重载与非法 security 保旧、
+  无 security/mode none/未知/413/duplicate/容量 429 对照组）。文档回写 `spec/07`、`spec/10` §10.8、`spec/11`、
+  `spec/13`、`spec/14` 与本 WBS。未验证：WP3 限流/暴露告警/`metrics.hooks`（#1028）、真实公网 TLS/
+  外部调用方联调、macOS 腿；WP5 独立验收待做。
 
 ### M12.2-WP3 限流、暴露告警与观测：per-hook token bucket、`metrics.hooks` 与审计（1.5–2.5 pd，1028）
 

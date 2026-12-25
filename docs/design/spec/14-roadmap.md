@@ -181,6 +181,14 @@
 > CLI `sebas hooks secret set|delete|rotate <name>`（stdin、不回显、不依赖 gateway）。HMAC 验签/防重放、
 > 限流告警/metrics 与文档验收仍待 WP2–WP5（#1027–#1030）。
 
+> **2026-12-25 M12.2-WP2 HMAC 验签与防重放实现（#1027）**：`src/platform/keys/hook_hmac.cr` 落地
+> HMAC-SHA256（`timestamp.raw body`、时间窗双向边界、`sha256=<64 hex>` 头形态、等长补零常量时间比较）；
+> `HookSecretStore#current`/`Vault#current` 每次验签 `reload!`+`get` 锁内串行读盘上当前 secret；
+> `src/admin/http/server.cr` 按每请求策略快照分流 `/hooks/<name>`（hmac 不查 Bearer、头形态 401 → 1 MiB
+> 413 → 验签/时间窗/当前 secret 401 → Idempotency-Key 400 → 既有 admission/202/429；none/legacy/未知 hook
+> 保持原 Bearer/顺序）；Gateway 注入当前注册表策略、验签与 `audit:` 审计回调，rotate 后下一请求即时
+> 生效且无需重启。未验证：限流/暴露告警/`metrics.hooks` 与真实公网 TLS 反代联调（WP3–WP5，#1028–#1030）。
+
 > **2026-12-21 M12.3 入排**：#1011 accepted-design（Maintainer 指令「按推荐方案拆卡并排期」，Q1–Q9 取推荐口径），
 > M12 追加子期 M12.3 五包 #1038–#1042 / 9–15 pd（期子卡 #1037），落 email MIME 解码与正文渲染、
 > 原件 opt-in 留存与 `message.raw`、体积预检/清理/丢弃可观测；M12 扩为 13 包 / 25–41.5 pd，

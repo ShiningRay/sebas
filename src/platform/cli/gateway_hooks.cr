@@ -1,5 +1,8 @@
 require "json"
 require "./gateway_dispatch"
+require "../../admin/http/hook_auth"
+require "../keys/hook_hmac"
+require "../keys/hook_secret_store"
 require "../../orchestration/workflow_directory"
 require "../../orchestration/reload/workflow_reloader"
 require "../../orchestration/recovery_dispatcher"
@@ -316,10 +319,55 @@ module Sebas
 
         # HTTP hook_handler 接线（gateway 构造调用）：回执转 (code, body)
         def wire_hook_handler : Nil
+          @http.hook_policy_resolver = ->(name : String) { hook_policy_for(name) }
+          @http.hook_verifier = ->(name : String, policy : ::Sebas::Admin::HTTP::HookPolicy, timestamp : String, signature : String, body : String) do
+            verify_hook_hmac(name, policy, timestamp, signature, body)
+          end
+          @http.hook_audit = ->(name : String, reason : String, status : Int32) do
+            audit_hook_rejection(name, reason, status)
+          end
           @http.hook_handler = ->(name : String, payload : String, key : String?) do
             receipt = handle_hook_submission(name, payload, key)
             {receipt.code, receipt.body}
           end
+        end
+
+        # 每请求从当前引擎注册表取一次策略快照（M12.2-WP2 #1027）：workflow
+        # 装载/热重载后下一次请求即生效，不读启动快照。
+        private def hook_policy_for(name : String) : ::Sebas::Admin::HTTP::HookPolicy?
+          workflow = hook_workflow(name)
+          return unless workflow
+          security = workflow.trigger.security
+          if security
+            ::Sebas::Admin::HTTP::HookPolicy.new(
+              security.mode, security.effective_timestamp_tolerance_seconds, true)
+          else
+            ::Sebas::Admin::HTTP::HookPolicy.new(
+              "none", ::Sebas::Orchestration::DSL::DEFAULT_TIMESTAMP_TOLERANCE_SECONDS, false)
+          end
+        end
+
+        # hmac 验签（M12.2-WP2 #1027）：每次读 vault 当前值（HookSecretStore#current
+        # → reload!+get 锁内串行）；读取异常/缺失 fail-closed 归 secret_unavailable；
+        # 时间窗使用本次请求的策略快照容差。
+        private def verify_hook_hmac(name : String, policy : ::Sebas::Admin::HTTP::HookPolicy,
+                                     timestamp : String, signature : String, body : String) : ::Sebas::Admin::HTTP::HookAuthOutcome
+          secret =
+            begin
+              ::Sebas::Platform::Keys::HookSecretStore.new(@vault).current(name)
+            rescue
+              nil
+            end
+          result = ::Sebas::Platform::Keys::HookHmac.verify(
+            secret, timestamp, signature, body, policy.timestamp_tolerance_seconds, ::Time.utc.to_unix)
+          ::Sebas::Admin::HTTP::HookAuthOutcome.new(result.ok?, result.reason)
+        end
+
+        # 审计载体（契约 §4.6）：只含 hook/reason/status，不含请求体/签名/
+        # 时间戳原值/凭据/Authorization；控制字符替换防日志注入。
+        private def audit_hook_rejection(name : String, reason : String, status : Int32) : Nil
+          safe_hook = name.gsub(/[\x00-\x1f\x7f]/, "?")
+          Log.warn { "audit: hook ingress rejected hook=#{safe_hook} reason=#{reason} status=#{status}" }
         end
 
         # 事件出口接线（M6.5-WP2 #265）：把 store / approvals 的 sink 统一编码成

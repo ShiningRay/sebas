@@ -31,6 +31,13 @@ module Sebas
           @vault.get(CHANNEL, hook, FIELD)
         end
 
+        # 每次 HMAC 验签读取 vault 当前 secret（reload! 后 get，锁内串行；
+        # 不使用启动时内存快照）。缺失/读取失败由调用方 fail-closed 为 401。
+        def current(hook : String) : String?
+          validate_name!(hook)
+          @vault.current(CHANNEL, hook, FIELD)
+        end
+
         def exists?(hook : String) : Bool
           !get(hook).nil?
         end

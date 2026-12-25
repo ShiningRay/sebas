@@ -27,7 +27,8 @@ src/platform/
                            # gateway_hooks.cr：wire_run_end_compaction 把 run 终态封口挂到 Engine 第二回调，
                            # evaluate_run_end_compaction 取 Config::CURRENT 快照做适用判定并调 RunTerminalSealer
                            # （每次评估记一条日志、异常只 warn；M11.7-WP2 #1213）；handle_hook_submission 登记按
-                           # workflow.agent 取 agent（不再写死 main，#1213）
+                           # workflow.agent 取 agent（不再写死 main，#1213）；M12.2-WP2 #1027 的
+                           # wire_hook_handler 同时注入 HookPolicy/HookHmac 验签/audit 回调，并按当前注册表取策略
                            # identity_candidate_provider.cr：GatewaySecrets.default_provider 候选装饰器——
                            # fallback 命中时按该候选 Resolution 改写 system 首段身份块 Model/Provider（#1215）
                            # gateway_mcp_client.cr：M12-WP2 #1017 MCP generation 装配——init_mcp_runtime、
@@ -81,7 +82,10 @@ src/platform/
                            # temp + fsync + rename（0600，M4x-Setup-WP1 #557 收口原子性）
                            # hook_secret_store.cr：per-hook webhook secret 存取助手（M12.2-WP1 #1026）——
                            # 固定命名空间 hooks/<name>/secret，允许 name 含 `/`，get/set/delete/rotate
-                           # 与空值/空名拒绝；rotate 要求条目存在并即时覆盖（无宽限窗）
+                           # 与空值/空名拒绝；rotate 要求条目存在并即时覆盖（无宽限窗）；M12.2-WP2 #1027
+                           # 增 current（经 Vault#current reload!+get 锁内串行读盘上当前值）
+                           # hook_hmac.cr：M12.2-WP2 #1027 HMAC-SHA256 签名/时间窗/头形态/等长补零常量时间比较
+                           # 原语；vault.cr 增 Vault#current 与 EncryptedFileVault 锁串行 reload/get 原子读
   setup/                   # 初始化事务核心（M4x-Setup-WP1 #557；契约
                            # proposals/interactive-setup.md §2/§4/§5）：非秘密答案 schema
                            # （answers.cr）、YAML AST 结构化合并且保留无关配置（document.cr）、
@@ -268,7 +272,9 @@ src/admin/
                            # （集合通道 + 驱动状态 + provider 验证标注，游标值与订阅 id 不出管理面）与
                            # external.sync.trigger（异步唤醒，未装配 503 / 未运行 409）；闭包由 gateway 注入
   ipc/                     # NDJSON 协议（hello/caps/8MiB 帧，autobot 713ed632 模式）+ reload 命令【§11】
-  http/                    # HTTP API + 回调面 + SSE；commitment_http.cr 承诺命令路由（token 闸后）
+  http/                    # HTTP API + 回调面 + SSE；commitment_http.cr 承诺命令路由（token 闸后）；
+                           # hook_auth.cr：M12.2-WP2 #1027 HookPolicy/HookAuthOutcome 值对象；server.cr
+                           # 按策略分流 /hooks（hmac 验签/强制 Idempotency-Key/审计回调；none/legacy 保持原闸序）
   tui/                     # TUI：终端底座 termisu（MIT 零传递依赖，避开 AGPL 的 crysterm）+ 自写
                            # backdrop 适配层与 widget 层（M7.8 #579–#584）
 src/mcp/                   # MCP 协议支持（M8.3）：protocol/transport/client/server/bridge；
