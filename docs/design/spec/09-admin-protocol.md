@@ -396,5 +396,4 @@
   `{"agents":[...]}`、`{"pending":[...]}`、`{"entries":[...]}`、`{"result":...}`），
   由 `spec/admin/service_spec.cr` 在同一用例里同时起 IPC 与 HTTP 断言相等；
   归档会话拒绝 `after_cursor`、`client_submission_conflict` 等语义只此一份实现。
-- 组件未装配：`501` + 可读原因（与既有 HTTP 管理面一致），不静默返回空态。
-- CLI 核心契约（M12.5-WP1 #1055，契约 sebas-cli-agent-facing.md §3）：新增 `CLI::Context`（`SEBAS_HOME`/`SEBAS_DISCOVERY`/`SEBAS_TOKEN`/`NO_COLOR`，复用 `PathContext`/`HomeResolver` 同源 config/data_dir/discovery，不读 `SEBAS_CONFIG`/HTTP env）、`ArgParser`/`GlobalOptions`/`Input`（`--input` 优先且同字段冲突退出 2、`--timeout` 默认 30s）、双模 `Output`（TTY 表格/非 TTY JSON/`--json`/`--pretty`/系统 `jq` 缺失退出 2/事件 NDJSON 逐行不合并）、`Transport`（复用 `Admin::TUI::Client`，握手/断连/超时映射 3/6）与 `ExitMapper`（0–6；4 仅精确认证文案或 401/code，5 仅显式 `NotFoundRegistry` 登记，其余 1；stderr 单行 JSON）、`Redactor`（`--verbose` 帧往返打码）及 `sebas ipc` 逃生门；证据 `spec/platform/cli/cli_core_spec.cr`、`cli_core_e2e_spec.cr`、`spec/admin/tui/client_options_spec.cr`。
+- 组件未装配：`501` + 可读原因（与既有 HTTP 管理面一致），不静默返回空态；CLI 核心（M12.5-WP1 #1055，契约 sebas-cli-agent-facing.md §3）：发现同源（SEBAS_HOME/DISCOVERY/TOKEN/NO_COLOR，不读 SEBAS_CONFIG/HTTP env）、双模输出与事件 NDJSON、`--jq` 缺 jq/`--input` 冲突退 2、`--timeout` 30s、复用 TUI::Client 与 0–6 退出码/stderr JSON/显式 not-found/`--verbose` 脱敏/`sebas ipc` 逃生门。
