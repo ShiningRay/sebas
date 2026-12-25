@@ -129,7 +129,7 @@ module Sebas
           # 对话上下文人工在场（unattended=false）：L3 审批走 pending 等人
           # 工，approvals 装配使 fork 的 L3 门可达（M4.2-WP3 fail-closed）。
           round_ctx = Tools::ToolContext.new(session_key, "", "#{event_id}:r#{round}", @store,
-            ledger, @approvals, false, "deny", collab_hops)
+            ledger, @approvals, false, "deny", collab_hops, auto_deliver_final_reply: true)
           # /stop 边界二（M6.5-WP3 #266）：工具启动前——已标记停止则不再启动
           # 尚未执行的工具（在途调用不受影响），落一条 cancelled 结果供审计
           if stop_requested?(session_key, turn)

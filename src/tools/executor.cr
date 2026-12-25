@@ -6,6 +6,8 @@ require "./session_search_tool"
 require "./message_raw_tool"
 require "./skills_tools"
 require "../channels/registry"
+require "../agents/transcript_messages"
+require "../platform/bus/message_source"
 require "../platform/store/store"
 require "../plugins/hook_bus"
 
@@ -196,7 +198,8 @@ module Sebas
       property hook_bus : ::Sebas::Plugins::HookBus = ::Sebas::Plugins::HookBus.disabled
 
       def initialize(@channels : Channels::Registry)
-        super("message.send", "Send a message to a peer via a channel account (requires idempotency_key)",
+        super("message.send",
+          "Send a message to a peer via a channel account (args: channel, peer, content, optional account, idempotency_key). Do not use for the current conversation: your final answer is delivered to it automatically.",
           ReplaySemantics::Effectful, Risk::High, SideEffect::NetWrite)
       end
 
@@ -215,15 +218,45 @@ module Sebas
         ReconcileVerdict.new(:unknown, "channel #{args["channel"]?.try(&.as_s?)} has no receipt query")
       end
 
-      def run(args : JSON::Any, ctx : ToolContext) : ToolResult
+      # 终答自动回投守卫：主 turn 的终答会由 gateway.process_message 自动发回
+      # 会话来源（channel/account/peer）；Agent 再对同一三元组调 message.send
+      # 会让用户收到工具消息 + 终答两条。仅 runtime 主循环的 round_ctx 置
+      # auto_deliver_final_reply=true；gateway 自己的终答投递 ctx 保持 false；
+      # 内部会话键（协作/分叉/工作流）无外部来源三元组，不受守卫影响。
+      # 返回拒绝结果；nil 表示放行。
+      private def self_send_guard(adapter : Channels::ChannelAdapter, peer : String, ctx : ToolContext) : ToolResult?
+        return unless ctx.auto_deliver_final_reply
+        source = Platform::Bus::MessageSource.from_session_key(ctx.session_key)
+        return unless source
+        return unless adapter.channel_type == source.channel && adapter.account_id == source.account && peer == source.peer
+
+        ToolResult.fail(
+          "message.send blocked: your final answer is already delivered automatically to this conversation " \
+          "(#{source.channel}/#{source.account}/#{source.peer}). Reply with your final answer text instead; " \
+          "use message.send only for a different peer or account.",
+          "self_send_blocked", ErrorCategory::Permanent)
+      end
+
+      private def parse_send_args(args : JSON::Any) : {String, String?, String, String}?
         channel = args["channel"]?.try(&.as_s?)
         account = args["account"]?.try(&.as_s?)
         peer = args["peer"]?.try(&.as_s?)
         content = args["content"]?.try(&.as_s?)
-        return ToolResult.fail("channel/account/peer/content are required", "invalid_args", ErrorCategory::Permanent) unless channel && peer && content
+        return unless channel && peer && content
+        {channel, account, peer, content}
+      end
+
+      def run(args : JSON::Any, ctx : ToolContext) : ToolResult
+        parsed = parse_send_args(args)
+        return ToolResult.fail("channel/peer/content are required (account optional)", "invalid_args", ErrorCategory::Permanent) unless parsed
+        channel, account, peer, content = parsed
 
         adapter = @channels.resolve(channel, account)
         return ToolResult.fail("no adapter for #{channel}/#{account || "default"}", "no_adapter", ErrorCategory::Permanent) unless adapter
+
+        if blocked = self_send_guard(adapter, peer, ctx)
+          return blocked
+        end
 
         # 幂等键：显式 key 或从事件上下文派生（send:<account_id>:<event_id>，§7.3）
         key = args["idempotency_key"]?.try(&.as_s?) || "send:#{adapter.account_id}:#{ctx.event_id}"
@@ -371,7 +404,7 @@ module Sebas
           return ToolResult.fail("session.read 仅可读取当前会话", "scope_denied", ErrorCategory::Permanent)
         end
         limit = args["limit"]?.try(&.as_i?) || 20
-        rows = ctx.store.transcripts(key).last(limit)
+        rows = ::Sebas::Agents::TranscriptMessages.enrich(ctx.store.transcripts(key).last(limit), ctx.store)
         # 行首经 TranscriptMessages.label：带来源的行附来源标记（与历史消息同形）
         output = rows.map { |row| "#{::Sebas::Agents::TranscriptMessages.label(row)}: #{row.content[0, 120]}" }.join("\n")
         ToolResult.success(output.empty? ? "(empty session)" : output)

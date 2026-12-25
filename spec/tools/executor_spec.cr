@@ -225,6 +225,77 @@ module Sebas
       store.close
     end
 
+    it "终答自动回投守卫：主 turn 的 message.send 打回当前会话来源被拒、不落 memo、不发送" do
+      store = fresh_store
+      adapter = CountingAdapter.new
+      channels = Channels::Registry.new
+      channels.register(adapter)
+      executor = Tools::Executor.new(Tools.default_registry(channels), channels)
+      # 主 turn：runtime round_ctx 置 auto_deliver_final_reply=true，会话来源 email/test-acc/peer-1
+      ctx = Tools::ToolContext.new("agent:main:test-acc:email:peer-1", "test-acc", "evt-guard",
+        store, auto_deliver_final_reply: true)
+      args = JSON.parse(%({"channel": "email", "account": "test-acc", "peer": "peer-1", "content": "via tool"}))
+      result = executor.run("message.send", args, ctx)
+      result.ok?.should be_false
+      result.code.should eq("self_send_blocked")
+      result.category.should eq(Tools::ErrorCategory::Permanent)
+      result.error.to_s.should contain("final answer is already delivered automatically")
+      result.error.to_s.should contain("email/test-acc/peer-1")
+      adapter.send_count.should eq(0)
+      # 拒绝发生在 memo 之前：同 event_id 不留 intent/done，后续合法发送不被污染
+      store.memo_get("tool-send:send:test-acc:evt-guard").should be_nil
+      store.memo_get("tool-send:done:send:test-acc:evt-guard").should be_nil
+      store.close
+    end
+
+    it "终答自动回投守卫：gateway 自动投递 ctx（flag=false）、异 peer、异账号/渠道、内部会话键均可发" do
+      store = fresh_store
+      email = CountingAdapter.new
+      wx_src = ReplyContextAdapter.new("wx-acc")
+      wx_other = ReplyContextAdapter.new("wx-acc2")
+      channels = Channels::Registry.new
+      channels.register(email)
+      channels.register(wx_src)
+      channels.register(wx_other)
+      executor = Tools::Executor.new(Tools.default_registry(channels), channels)
+
+      # gateway 自动投递终答：flag 默认 false，同一来源三元组合法
+      auto_ctx = Tools::ToolContext.new("agent:main:test-acc:email:peer-1", "test-acc", "evt-auto", store)
+      auto_args = JSON.parse(%({"channel": "email", "account": "test-acc", "peer": "peer-1", "content": "final answer"}))
+      executor.run("message.send", auto_args, auto_ctx).ok?.should be_true
+      email.send_count.should eq(1)
+
+      # 主 turn 发异 peer：合法
+      main_ctx = Tools::ToolContext.new("agent:main:test-acc:email:peer-1", "test-acc", "evt-other-peer",
+        store, auto_deliver_final_reply: true)
+      other_peer_args = JSON.parse(%({"channel": "email", "account": "test-acc", "peer": "peer-2", "content": "to other"}))
+      executor.run("message.send", other_peer_args, main_ctx).ok?.should be_true
+      email.send_count.should eq(2)
+
+      # 主 turn 发同渠道同 peer 的异账号：合法（三元组不完全相同；且走 send_with_context）
+      wx_ctx = Tools::ToolContext.new("agent:main:wx-acc:weixin:u1", "wx-acc", "evt-other-acct",
+        store, auto_deliver_final_reply: true)
+      other_acct_args = JSON.parse(%({"channel": "weixin", "account": "wx-acc2", "peer": "u1", "content": "to other acct"}))
+      executor.run("message.send", other_acct_args, wx_ctx).ok?.should be_true
+      wx_other.context_sends.size.should eq(1)
+      wx_src.context_sends.size.should eq(0)
+
+      # 主 turn 发同渠道同账号同 peer（weixin）：被拒，且不触发 send_with_context
+      self_args = JSON.parse(%({"channel": "weixin", "account": "wx-acc", "peer": "u1", "content": "dup"}))
+      blocked = executor.run("message.send", self_args, wx_ctx)
+      blocked.ok?.should be_false
+      blocked.code.should eq("self_send_blocked")
+      wx_src.context_sends.size.should eq(0)
+
+      # 内部会话键（协作/分叉/工作流）无外部来源三元组：不受守卫影响
+      internal_ctx = Tools::ToolContext.new("agent:main:internal:collaboration:alice", "test-acc", "evt-internal",
+        store, auto_deliver_final_reply: true)
+      internal_args = JSON.parse(%({"channel": "email", "account": "test-acc", "peer": "peer-1", "content": "internal"}))
+      executor.run("message.send", internal_args, internal_ctx).ok?.should be_true
+      email.send_count.should eq(3)
+      store.close
+    end
+
     it "supports memory search/save and session read tools" do
       store = fresh_store
       channels = Channels::Registry.new
@@ -253,6 +324,24 @@ module Sebas
         /\A\[[^\]]+\] user \[source channel=email account=acc1 peer=peer subject="Re: x"\]: hello there\z/
       )
       lines[1].should match(/\A\[[^\]]+\] agent: hi\z/)
+      store.close
+    end
+
+    it "session.read 的来源标记按名称缓存补 sender_name（LLM 来源标记），库内原行不改写" do
+      store = fresh_store
+      key = "agent:main:acc1:email:peer"
+      store.append_transcript(key, "user", "hello there",
+        source: ::Sebas::Platform::Bus::MessageSource.new("email", "acc1", "peer",
+          conversation_type: "p2p", sender_id: "alice@example.com"))
+      store.append_transcript(key, "agent", "hi")
+      store.memo_replace("name:v1:email:acc1:user:alice@example.com",
+        {name: "Alice 张", fetched_at: ::Time.utc.to_rfc3339}.to_json)
+      channels = Channels::Registry.new
+      executor = Tools::Executor.new(Tools.default_registry(channels), channels)
+      result = executor.run("session.read", JSON.parse(%({})), ctx_for(store))
+      result.ok?.should be_true
+      result.output.should contain(%(sender=alice@example.com sender_name="Alice 张"))
+      store.transcripts(key).first.source.try(&.sender_name).should be_nil
       store.close
     end
 

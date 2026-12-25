@@ -28,7 +28,7 @@
 
 **回复来源账号与热新增上线**（M10.2-WP2 #876，[weixin-qqbot-telegram-channel-onboarding.md](../proposals/weixin-qqbot-telegram-channel-onboarding.md) §7）：
 
-- **回复不串号**：Gateway 三条回复发送路径（turn 终答、控制命令回执、未知命令回执）向 `message.send` 显式传来源 `account_id`——缺 `account` 时出站解析会取同渠道首个注册 adapter，同渠道双账号回复必串号；双账号回归钉死「各账号恰一次自己的回复」。
+- **回复不串号**：Gateway 三条回复发送路径（turn 终答、控制命令回执、未知命令回执）向 `message.send` 显式传来源 `account_id`——缺 `account` 时出站解析会取同渠道首个注册 adapter，同渠道双账号回复必串号；双账号回归钉死「各账号恰一次自己的回复」。主 turn 的 `message.send` 在解析账号后若与 `MessageSource.from_session_key` 来源 `(channel, account, peer)` 相同则返回 `self_send_blocked`（Permanent、不落 memo、不发送；Runtime 主循环 `ToolContext#auto_deliver_final_reply=true` 生效，gateway 自动投递 ctx 保持 false，异 peer/账号与内部会话键不受限），避免工具消息 + 自动投递终答双条。
 - **热新增上线**：`Supervisor#register` 不自动 start 的既有口径保持，新增 `start_account`（单账号显式启动，重复 start 由适配器自守卫幂等）——email 热新增、telegram/messenger 热换新增分支在注册后显式启动；boot 路径仍由 `start_all` 统一启动。
 - **世代隔离热换**：凭据轮换走 `replace_account(old, new)`——stop 锚定旧实例对象（迟到的旧代 stop 通知不作用于新实例）→ 摘除按对象身份清账 → 注册新 → 启动新，顺序即契约「停止旧实例 → 注册新实例 → 启动新实例」。
 - **ReloadFailed 回执**：onboarding 落地回执新增 `reload`（`applied` / `failed` / `skipped`）与 `reload_errors`——配置已写盘但热更新未接受或适配器装配失败时错误摘要随回执透出，不被 `Receipt#ok?` 吞掉；`ok` 只代表落地（写盘），不宣称账号已上线。
@@ -384,17 +384,17 @@ wecom / lark 账号即使通过 `Loader` 校验也不会进 `ChannelRegistry`，
 
 | 渠道 | `conversation_id` | `conversation_type` 判定 | `sender_id` | `thread_id` | 逐项结论（1–5） |
 |---|---|---|---|---|---|
-| Lark | p2p `ou_<open_id>`；group `oc_<chat_id>` | `message.chat_type`（p2p / group） | open_id | `null`（线程另案） | 1✓ 2✓ 3 null 4✓（receive_id_type 前缀推导） 5 已接入查询（未真机联调） |
-| WeCom AIBot | `chatid` 或 `userid` | `chatid` 存在 → group，否则 p2p | `userid` | `null` | 1✓ 2✓ 3 null 4✓ 5 回退 ID |
-| WeCom App | `chatid`/`chat_id`/`conversationid`/`conversation_id`，缺则 `from` | 上述形态归一；缺失 → unknown | `from`/`fromusername` | `null` | 1✓ 2✓ 3 null 4✓ 5 回退 ID；群消息形态未实测 |
-| Telegram | `chat.id` | `private`→p2p；`group`/`supergroup`/`channel`→group；其他→unknown | user id | `message_thread_id` | 1✓ 2✓ 3✓ 4✓ 5 已接入查询（未真机联调） |
+| Lark | p2p `ou_<open_id>`；group `oc_<chat_id>` | `message.chat_type`（p2p / group） | open_id | `null`（线程另案） | 1✓ 2✓ 3 null 4✓（receive_id_type 前缀推导） 5 已接入查询（未真机联调）；sender_name 按需补齐 |
+| WeCom AIBot | `chatid` 或 `userid` | `chatid` 存在 → group，否则 p2p | `userid` | `null` | 1✓ 2✓ 3 null 4✓ 5 回退 ID（aibot 帧无昵称、无应用 secret） |
+| WeCom App | `chatid`/`chat_id`/`conversationid`/`conversation_id`，缺则 `from` | 上述形态归一；缺失 → unknown | `from`/`fromusername` | `null` | 1✓ 2✓ 3 null 4✓ 5 已接入查询（仅应用回调模式；未真机联调）；群消息形态未实测 |
+| Telegram | `chat.id` | `private`→p2p；`group`/`supergroup`/`channel`→group；其他→unknown | user id | `message_thread_id` | 1✓ 2✓ 3✓ 4✓ 5 入站自带昵称 + 已接入查询（未真机联调） |
 | Slack | `event.channel` | 前缀 `D`→p2p；`C`/`G`→group | `user` | `thread_ts` | 1✓ 2✓ 3✓ 4✓ 5 已接入查询（未真机联调） |
-| Email | `mail.from` | 固定 p2p | `mail.from` | `null`（另案） | 1✓ 2✓ 3 null 4✓（回信原发件人） 5 回退 ID（subject 另作来源字段） |
+| Email | `mail.from` | 固定 p2p | `mail.from` | `null`（另案） | 1✓ 2✓ 3 null 4✓（回信原发件人） 5 入站自带显示名（subject 另作来源字段） |
 | TUI | 本地 peer | 固定 local | 无 | `null` | 1✓ 2 无 3 null 4✓ 5 不适用 |
-| Weixin | `from_user_id` | 固定 p2p | 同对话目标 | `null` | 1✓ 2✓ 3 null 4✓ 5 回退 ID |
-| QQBot | 群聊 `group:<group_openid>`；私聊 `c2c:<user_openid>` | 群事件→group，其余→p2p | author openid/member_openid/id | `null` | 1✓ 2✓ 3 null 4✓ 5 回退 ID |
-| DingTalk | 群聊 `group:<conversationId>`（仅 `isInAtList=true`）；单聊 `c2c:<senderStaffId>` | 群聊→group，单聊→p2p | `senderStaffId` | `null` | 1✓ 2✓ 3 null 4✓（sessionWebhook 回复） 5 回退 ID |
+| Weixin | `from_user_id` | 固定 p2p | 同对话目标 | `null` | 1✓ 2✓ 3 null 4✓ 5 回退 ID（入站无昵称字段、无查询 API） |
+| QQBot | 群聊 `group:<group_openid>`；私聊 `c2c:<user_openid>` | 群事件→group，其余→p2p | author openid/member_openid/id | `null` | 1✓ 2✓ 3 null 4✓ 5 回退 ID（入站无昵称字段、无查询 API） |
+| DingTalk | 群聊 `group:<conversationId>`（仅 `isInAtList=true`）；单聊 `c2c:<senderStaffId>` | 群聊→group，单聊→p2p | `senderStaffId` | `null` | 1✓ 2✓ 3 null 4✓（sessionWebhook 回复） 5 入站自带 senderNick（未真机联调） |
 
-**新 Channel 接入检查表（§4.10 五项）**：1) **对话目标**：`conversation_id` 取平台对话标识（群 ID / 频道 ID / chat id），不得取发送者；`conversation_type` 判定来源写明（显式字段优先，分类器兜底只作辅助）。2) **发送者**：`sender_id` 独立携带；私聊可与 `conversation_id` 相同，群聊不得用发送者当对话目标。3) **线程**：`thread_id` 有则带、无则 `null`，不猜测；首版不进会话键与出站（Q4）。4) **出站目标**：回复回到来源对话，出站 `peer` 取会话键尾段 `conversation_id`；投递字段选择规则写明（Lark 按 `oc_`→`chat_id`、`ou_`→`open_id` 选 `receive_id_type`，未识别回退 `chat_id`；Telegram / Slack / WeCom 沿用既有字段；DingTalk 经入站会话的 `sessionWebhook` 回复，不重选目标）。5) **标题元数据**：账号别名取配置 `display_name`；群名 / 用户显示名按渠道查询（M11-WP4 已接入 Lark / Slack / Telegram，未真机联调；其余渠道与查询失败回退 ID），查询失败不阻塞读请求，凭据不进缓存与回执。
+**新 Channel 接入检查表（§4.10 五项）**：1) **对话目标**：`conversation_id` 取平台对话标识（群 ID / 频道 ID / chat id），不得取发送者；`conversation_type` 判定来源写明（显式字段优先，分类器兜底只作辅助）。2) **发送者**：`sender_id` 独立携带；私聊可与 `conversation_id` 相同，群聊不得用发送者当对话目标。3) **线程**：`thread_id` 有则带、无则 `null`，不猜测；首版不进会话键与出站（Q4）。4) **出站目标**：回复回到来源对话，出站 `peer` 取会话键尾段 `conversation_id`；投递字段选择规则写明（Lark 按 `oc_`→`chat_id`、`ou_`→`open_id` 选 `receive_id_type`，未识别回退 `chat_id`；Telegram / Slack / WeCom 沿用既有字段；DingTalk 经入站会话的 `sessionWebhook` 回复，不重选目标）。5) **标题元数据**：账号别名取配置 `display_name`；群名 / 用户显示名按渠道查询（Lark / Slack / Telegram / 企业微信应用回调），入站自带显示名的渠道（Email / Telegram / DingTalk）直接写 `source.sender_name`；其余渠道与查询失败回退 ID，查询失败不阻塞读请求，凭据不进缓存与回执；用户显示名在渲染转录时按需补入 LLM 来源标记的 `sender_name`（未命中先回退 ID，见 [spec/06](06-session-memory.md)）。
 
 **E16 配置树对照**：本节不新增 `SubChannel` 配置项、不新增适配器注册维度。配置树仍是 `channels.<channel_type>.accounts[]` 与 `bindings[]`（`src/platform/config/schema.cr` 无 SubChannel 字段；`CHANNELS` / 适配器注册表未增加对话形态维度）；`conversation_type` / `conversation_id` / `thread_id` / `sender_id` 全部是运行时 `ConversationTarget` 与来源元数据，不写进配置。
