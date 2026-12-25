@@ -267,15 +267,12 @@ module Sebas
 
         # 协作 messenger 装配（#185 WP1）：max_hops 取自 gateway.collaboration。
         # 装配异常不阻断启动——message_agent 隐去（宁缺不可见，不留半接线）。
-        # 投递接线（#186 方案 B）：deliver 回调把内部消息送入独立 admission 分支
-        # （admit_collaboration）；duplicate 视同受理（同 delivery_id 只消费一次）。
+        # 投递接线（#186 方案 B）：deliver 回调用独立 admission 分支；目标存在性
+        # 单源读当前 @config（M12.4-WP1 #1048），reload 后下一条发送生效。
         private def build_collaboration_messenger : ::Sebas::Orchestration::Collaboration::Messenger?
-          messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(@agent_registry, @store,
+          messenger = ::Sebas::Orchestration::Collaboration::Messenger.new(->(id : String) { @config.agents.has_key?(id) }, @store,
             max_hops: @config.gateway.collaboration.max_hops)
-          messenger.deliver = ->(delivery : ::Sebas::Orchestration::Collaboration::Delivery) {
-            receipt = admit_collaboration(delivery)
-            receipt.status == "accepted" || receipt.status == "duplicate"
-          }
+          messenger.deliver = ->(delivery : ::Sebas::Orchestration::Collaboration::Delivery) { deliver_collaboration(delivery) }
           messenger
         rescue ex : ::Exception
           Log.warn(exception: ex) { "collaboration messenger assembly failed; message_agent tool hidden" }
