@@ -186,7 +186,7 @@ M12.2 WP1–WP4 已合入，WP5 隔离实例独立验收 16 例、定向 110 例
 | E15–E16 | 通过 | 标准四条/docs/anchors/CI 两平台见 §3；终验/Go-No-Go 待做 |
 
 - 本地：验收+相关定向 63 examples 0 failures；全量 3628 examples 2 failures/2 errors（仅既有 Windows 基线 4 项）。
-- 门禁：format/ameba 1041/check_docs/verify docs/anchors/release 见 acceptance §3；PR CI 待本轮运行回填；
-  独立 Verifier 终验与 v0.10.0 未做（acceptance §6–§8）。
+- 门禁：format/ameba 1041/check_docs/verify docs/anchors/release 见 acceptance §3；PR CI run 51839447594/
+  51839447591 全绿（ubuntu 3633/windows 3628 全过）；独立 Verifier 终验与 v0.10.0 未做（acceptance §6–§8）。
 - No-Go 七条本地均未复现；逐条证据见 m12.3-acceptance §7；未验证：真实 IMAP/真实语料/
   Windows 发行包 charset 链/OS ACL/磁盘满/高并发/macOS 暂停；细节见 acceptance §6。
