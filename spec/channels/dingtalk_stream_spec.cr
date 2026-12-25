@@ -45,7 +45,7 @@ describe DtCh::StreamAdapter do
     event_id = "dingtalk:main:msg-1"
     dt_run(adapter) do
       dt_wait { connector.urls.size == 1 && adapter.health == "online" }.should be_true
-      session.push(dt_callback_frame(msg_id: "msg-1", content: "hello", message_id: "cb-1"))
+      session.push(dt_callback_frame(msg_id: "msg-1", content: "hello", message_id: "cb-1", sender_nick: "张三"))
       dt_wait { at_ack.size == 1 }.should be_true
       frame, found, dispatched, raw = at_ack[0]
       found.should be_true
@@ -72,6 +72,7 @@ describe DtCh::StreamAdapter do
       source = inbound.source || fail("expected source context")
       source.conversation_type.should eq("p2p")
       source.sender_id.should eq("staff-1")
+      source.sender_name.should eq("张三")
       bus_json = inbound.to_json
       ["sessionWebhook", "clientSecret", "hook-secret", "sec-ding-secret", "tok-secret"].each do |needle|
         bus_json.should_not contain(needle)
