@@ -223,6 +223,12 @@
 > `CAPABILITIES`/HTTP 同源、需 token、limit/session_key 过滤、仅元数据）。WP4 #1041 文档全量、
 > WP5 #1042 独立验收仍待开工；真实 IMAP/真实邮件语料与三平台权限/长期 sweep 未实测。
 
+> **2026-12-25 M12.3-WP4 文档回写（#1041）**：MIME/正文渲染与来源标记、`inbound_raw` 配置/v24 索引/文件权限与
+> 原子写、`message.raw` 工具面、`RFC822.SIZE` 预检头部占位、v25 `inbound_raw_tombstones`/`inbound_drops`/
+> sweep/入站 scrub/下一轮提示与只读 `inbound.drops.list` 已回写 spec 05/06/09/10/13、`examples/config.example.yaml`、
+> 提案 §5.7 实现事实勘误与 README；WP5 #1042 独立验收与 m12-gate M12.3 段仍待做（真实 IMAP、真实邮件语料、
+> 三平台真实文件权限与 Windows charset 链未实测）。
+
 > **2026-12-21 M12.4 入排**：#1034 accepted-design（Maintainer 指令「通过 #1034，排 M12」，研判 Q1–Q4 取 Maintainer 勾选项），
 > M12 追加子期 M12.4 五包 #1048–#1052 / 5–8 pd（期子卡 #1047），落目标校验单源、只读 `agents.list` 名册与
 > system prompt 紧凑名册；M12 扩为 18 包 / 30–49.5 pd，现有卡与 M12 标题不动，v0.10.0 仍以 M12 清零为准发版。

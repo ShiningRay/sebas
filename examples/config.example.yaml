@@ -16,6 +16,16 @@ channels:
           user: ${MAIL_USER}
           password: ${MAIL_PASSWORD}
 
+# email 入站正文规范化与原件留存（M12.3-WP1–WP3，契约 email-inbound-normalization.md）：
+# 渠道边界把 MIME 解码/转码为合法 UTF-8 可读文本（text/plain 优先、HTML 提取文本、附件只列元数据）；
+# inbound_raw 默认关闭（opt-in）：启用后按 event_id 留存原始邮件（目录 0700/文件 0600），
+# message.raw 仅在当前会话按需读取（不进前台档/只读子任务默认面），到期/孤儿/临时文件由启动+周期 sweep 清理。
+# max_message_bytes 同时是取信预检/解析与留存上限；超过或缺失 RFC822.SIZE 只生成头部占位、不下载正文。
+inbound_raw:
+  enabled: false                  # 缺省 false；true 才在 <data_dir>/inbound_raw/ 留存原件
+  max_message_bytes: 26214400     # 缺省 25 MiB；合法 1..67108864 字节（1 B–64 MiB）
+  retain_days: 30                 # 缺省 30 天；合法 1..365
+
 # provider 层（#214）：厂商级配置——密钥 / base_url / 协议格式。
 # 多个 agent 引用同一 provider 共享一份密钥，热更新轮换一次全体生效。
 providers:
