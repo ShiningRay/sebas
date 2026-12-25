@@ -534,56 +534,45 @@ module Sebas
 
   describe "webhook per-hook rate limit, exposure warning and metrics.hooks（M12.2-WP3 #1028）" do
     it "limits per-hook token buckets after auth+idempotency and rebuilds buckets on workflow reload (E10)" do
-      STDERR.puts "[wp3-debug] E10 start"
       dir = gateway_tmp_dir("wp3-rate")
       FileUtils.mkdir_p(dir / "workflows")
       File.write(dir / "workflows" / "hmac.yaml",
         hook_workflow_yaml("hmac", "hmac", hook_security_yaml("hmac")))
       File.write(dir / "workflows" / "strict.yaml",
-        hook_workflow_yaml("strict", "strict", hook_security_yaml("hmac", rps: 20.0, burst: 2)))
+        hook_workflow_yaml("strict", "strict", hook_security_yaml("hmac", rps: 0.01, burst: 2)))
       File.write(dir / "workflows" / "keycheck.yaml",
-        hook_workflow_yaml("keycheck", "keycheck", hook_security_yaml("hmac", rps: 20.0, burst: 2)))
+        hook_workflow_yaml("keycheck", "keycheck", hook_security_yaml("hmac", rps: 0.01, burst: 2)))
       File.write(dir / "workflows" / "mode-none.yaml",
-        hook_workflow_yaml("mode-none", "mode-none", hook_security_yaml("none", rps: 20.0, burst: 2)))
+        hook_workflow_yaml("mode-none", "mode-none", hook_security_yaml("none", rps: 0.01, burst: 2)))
+      File.write(dir / "workflows" / "refill.yaml",
+        hook_workflow_yaml("refill", "refill", hook_security_yaml("hmac", rps: 2.0, burst: 1)))
       File.write(dir / "workflows" / "legacy.yaml", hook_workflow_yaml("legacy", "legacy"))
-      %w[hmac strict keycheck].each { |hook| hook_secret_store(dir).set(hook, "wp3-secret") }
-      STDERR.puts "[wp3-debug] E10 setup done"
+      %w[hmac strict keycheck refill].each { |hook| hook_secret_store(dir).set(hook, "wp3-secret") }
       begin
         with_hook_http_token("tok-wp3") do
           gateway = hook_gateway(dir)
-          STDERR.puts "[wp3-debug] E10 gateway new"
           begin
             gateway.run
-            STDERR.puts "[wp3-debug] E10 gateway run"
             body = %({"wp3": true})
             bad_auth = wp3_post(gateway, "hmac", body,
               hook_signed_headers("wrong-secret", body, key: "bad-auth"))
             bad_auth.status_code.should eq(401)
-            STDERR.puts "[wp3-debug] E10 bad auth done"
             10.times do |i|
               wp3_post(gateway, "hmac", body, hook_signed_headers("wp3-secret", body, key: "h#{i}"))
                 .status_code.should eq(202)
             end
-            STDERR.puts "[wp3-debug] E10 10 accepted done"
             limited = wp3_post(gateway, "hmac", body, hook_signed_headers("wp3-secret", body, key: "h10"))
             limited.status_code.should eq(429)
             limited.body.should eq(%({"error":"rate limited","retryable":true}))
             gateway.store.intent_status("webhook:hmac:h10").should be_nil
-            STDERR.puts "[wp3-debug] E10 first rate limit done"
 
             2.times do |i|
               wp3_post(gateway, "strict", body, hook_signed_headers("wp3-secret", body, key: "s#{i}")).status_code.should eq(202)
-              STDERR.puts "[wp3-debug] E10 strict accept #{i} done"
             end
-            STDERR.puts "[wp3-debug] E10 strict before limited"
             strict_limited = wp3_post(gateway, "strict", body,
               hook_signed_headers("wp3-secret", body, key: "s2"))
-            STDERR.puts "[wp3-debug] E10 strict limited response"
             strict_limited.status_code.should eq(429)
-            STDERR.puts "[wp3-debug] E10 strict status checked"
             JSON.parse(strict_limited.body)["error"].as_s.should eq("rate limited")
-            STDERR.puts "[wp3-debug] E10 strict json checked"
-            STDERR.puts "[wp3-debug] E10 strict done"
 
             wp3_post(gateway, "keycheck", body, hook_signed_headers("wp3-secret", body, key: nil)).status_code.should eq(400)
             wp3_post(gateway, "keycheck", body, hook_signed_headers("wp3-secret", body, key: "kc-bad",
@@ -592,9 +581,10 @@ module Sebas
               wp3_post(gateway, "keycheck", body, hook_signed_headers("wp3-secret", body, key: "kc#{i}")).status_code.should eq(202)
             end
             wp3_post(gateway, "keycheck", body, hook_signed_headers("wp3-secret", body, key: "kc2")).status_code.should eq(429)
-            sleep 110.milliseconds
-            wp3_post(gateway, "strict", body, hook_signed_headers("wp3-secret", body, key: "s3")).status_code.should eq(202)
-            STDERR.puts "[wp3-debug] E10 keycheck done"
+            wp3_post(gateway, "refill", body, hook_signed_headers("wp3-secret", body, key: "r0")).status_code.should eq(202)
+            wp3_post(gateway, "refill", body, hook_signed_headers("wp3-secret", body, key: "r1")).status_code.should eq(429)
+            sleep 600.milliseconds
+            wp3_post(gateway, "refill", body, hook_signed_headers("wp3-secret", body, key: "r2")).status_code.should eq(202)
 
             wp3_post(gateway, "mode-none", body).status_code.should eq(401)
             2.times do |i|
@@ -603,17 +593,14 @@ module Sebas
             end
             wp3_post(gateway, "mode-none", body,
               HTTP::Headers{"Authorization" => "Bearer tok-wp3", "Idempotency-Key" => "n2"}).status_code.should eq(429)
-            STDERR.puts "[wp3-debug] E10 mode none done"
 
             15.times do |i|
               wp3_post(gateway, "legacy", body,
                 HTTP::Headers{"Authorization" => "Bearer tok-wp3", "Idempotency-Key" => "l#{i}"}).status_code.should eq(202)
             end
-            STDERR.puts "[wp3-debug] E10 legacy done"
 
             wp3_update_workflow(gateway, "strict",
-              hook_workflow_yaml("strict", "strict", hook_security_yaml("hmac", rps: 20.0, burst: 2)))
-            STDERR.puts "[wp3-debug] E10 reload done"
+              hook_workflow_yaml("strict", "strict", hook_security_yaml("hmac", rps: 0.01, burst: 2)))
             wp3_post(gateway, "strict", body, hook_signed_headers("wp3-secret", body, key: "s4")).status_code.should eq(202)
             wp3_post(gateway, "strict", body, hook_signed_headers("wp3-secret", body, key: "s5")).status_code.should eq(202)
             wp3_post(gateway, "strict", body, hook_signed_headers("wp3-secret", body, key: "s6")).status_code.should eq(429)
@@ -622,8 +609,6 @@ module Sebas
               headers: HTTP::Headers{"Authorization" => "Bearer tok-wp3"})
             scheduling.status_code.should eq(200)
             JSON.parse(scheduling.body)["recovery_batches"].as_i64.should be >= 0_i64
-            STDERR.puts "[wp3-debug] E10 scheduling done"
-            STDERR.puts "[wp3-debug] E10 end"
           ensure
             gateway.shutdown
           end
@@ -634,7 +619,6 @@ module Sebas
     end
 
     it "exposes HTTP/IPC metrics.hooks, audits rate/capacity rejections and zeroes counters on restart (E12/E13)" do
-      STDERR.puts "[wp3-debug] E12 start"
       dir = gateway_tmp_dir("wp3-metrics")
       FileUtils.mkdir_p(dir / "workflows")
       batch = "batch:\n  batch_mode: debounce\n  debounce:\n    idle_ms: 5000\n    max_wait_ms: 10000\n  queue:\n    max_pending_batches: 1"
@@ -737,11 +721,9 @@ module Sebas
       ensure
         FileUtils.rm_rf(dir)
       end
-      STDERR.puts "[wp3-debug] E12 end"
     end
 
     it "warns on non-loopback bind only with effective mode:none hooks at startup and after reload (E11)" do
-      STDERR.puts "[wp3-debug] E11 start"
       dir = gateway_tmp_dir("wp3-warn")
       FileUtils.mkdir_p(dir / "workflows")
       File.write(dir / "workflows" / "plain.yaml", hook_workflow_yaml("plain", "plain"))
@@ -777,7 +759,6 @@ module Sebas
       ensure
         FileUtils.rm_rf(dir)
       end
-      STDERR.puts "[wp3-debug] E11 end"
     end
   end
 end
