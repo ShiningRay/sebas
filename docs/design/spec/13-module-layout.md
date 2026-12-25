@@ -171,9 +171,11 @@ src/agents/
                            # model/limits/tools/skills 四分区闭集与来源层；不读文件/ENV；契约 agent-config-self-view.md §4）
   agent_roster.cr          # M12.4-WP2 #1049：AgentRoster::Entry（id/display_name/category/tags）与
                            # entries(agents) 配置投影纯函数（按 id 字典序、无 registry/磁盘/会话 IO）；
-                           # 模型工具 agents.list 与管理面 agents.list 共用
+                           # 模型工具 agents.list 与管理面 agents.list 共用四字段投影
                            # M12.4-WP3 #1050：prompt/render_prompt 紧凑名册纯渲染（32 条/4 KiB/64 标量截断/
-                           # tags 8/净化/字节稳定，由 turn 配置快照驱动，仅生效面含 agents.list 时注入）
+                           # tags 8/净化/字节稳定；header `## Agent roster`、行
+                           # `- id=… display_name=… [category=…] [tags=…]`；由 turn 配置快照驱动，仅生效面含
+                           # agents.list 时注入；M12.4-WP4 #1051 文档回写）
   provider_secret_status.cr # M12.9-WP1 #1164：provider 密钥 configured|missing 共享判定（ProvidersView/SelfConfigView 共用）
   runtime.cr               # AgentRuntime：turn 轮次循环、provider 调用分流与 usage 校准出口（M11.6-WP3 #982）——
                            # on_usage(session_key, round, model, usage) 仅成功且 usage 到达时回调、异常只 warn；
@@ -266,7 +268,7 @@ src/tools/
   executor.cr              # ReAct ToolExecutor + Observer【A6】
   view_projection.cr       # M12.9-WP1 #1164：工具面只读投影共享原语（allow 归一化/来源与副作用词/Face 差集序列化；
                            # ToolsView 与 SelfConfigView 共用，契约 agent-config-self-view.md §4.4）
-  agents_list_tool.cr      # M12.4-WP2 #1049：agents.list 只读名册工具（Safe/Low/ReadOnly；每次读
+  agents_list_tool.cr      # M12.4-WP2 #1049 / WP4 #1051：agents.list 只读名册工具（Safe/Low/ReadOnly；每次读
                            # Config::CURRENT.get.agents，字段闭集 id/display_name/category/tags，按 id 升序；
                            # 无参数，非空 args invalid_args/Permanent；不进前台/只读子任务默认档）
                            # message_raw_tool.cr：当前会话原件只读工具 message.raw（M12.3-WP2 #1039，契约 §5.4）——

@@ -251,3 +251,47 @@ Config.agents（唯一真相源）
   压测，须在 WP5 验证。
 - **未实测**：大规模 agent 数下的 prompt 开销与可读性、`agents.list` 全量结果对长上下文的
   影响、多语言显示名截断后的可读性均未实测，不得宣称已验证。
+
+## 10. 实现回写与落地事实（M12.4-WP1–WP4，#1051，2026-12-25）
+
+本节只记录 #1048/#1049/#1050 已合入实现与 §5.3–§5.5 的落地细化，不改 §3 裁决；与上文有出入处
+保留上文，差异列明并报 Coordinator/Maintainer。
+
+- **目标校验单源**：`Messenger` 构造必填 `target_exists : Proc(String, Bool)` 并移除 `AgentRegistry`；
+  `send_message` 以回调判存在，Gateway 注入 `->(id : String) { @config.agents.has_key?(id) }`（读当前
+  `@config`，reload 换引用后下一条发送生效）；`admit_collaboration` 仍以 `@config.agents[to]?` 为最终
+  权威。未知/已删目标返回 nil，`MessageAgentTool` 回 `unknown_agent` / Permanent（描述与文案提示
+  `agents.list`，文案为 `unknown target agent '<id>'; call agents.list for available ids`）；校验路径
+  不建目录、不写 `SOUL.md`，不调用 `sync_config_agents`；投递、`expect_reply`、`max_hops`、幂等/恢复不变。
+- **`agents.list` 工具**：`AgentsListTool` 注册于 `Tools.default_registry` 基础面，`ReplaySemantics::Safe` /
+  `Risk::Low` / `SideEffect::ReadOnly`；`face.cr#source_of` 显式映射 `base`，`tools.list` 标注不变；
+  每次调用读 `Config::CURRENT.get.agents`，经 `AgentRoster.entries` 按 id 升序投影，结果恒为
+  `{"agents":[{"id":…,"display_name":…|null,"category":…|null,"tags":[…]}]}`（空配置 `{"agents":[]}`），
+  不含 model/avatar/persona/凭据/会话/skills；参数须为空对象/无参，非对象或非空 args 回
+  `invalid_args` / Permanent；默认 `tools.allow=*` 可见，`agent.tools.allow` 可将其排除；前台
+  `READ_ONLY_TOOLS` 仍只 `session.read`，Fork `DEFAULT_READ_ONLY` 不变；管理面 `agents.list` 仍走需
+  token 管理通道，四字段复用同一 `AgentRoster.entries`，保留原有 `origin`/`model`/`avatar`/
+  `avatar_kind`/`persona`/`skills` 等字段与顺序。
+- **prompt 紧凑名册落地格式**：固定 header `## Agent roster`；每个显示条目独立一行
+  `- id=<id> display_name=<display_name> [category=<category>] [tags=<tag1,tag2,…>]`（仅四字段；
+  `category` 为空省略，`tags` 为空省略，`display_name` 缺省或净化后为空回退 id）。超量或超预算丢尾行并
+  另起末行 `(+N more; call agents.list)`（N 为未显示总数，含超 32 与预算裁掉的条目）；最多 32 条、
+  整段 UTF-8 ≤ 4096 字节；`display_name`/`category`/单 tag 超 64 Unicode 标量时取前 63 + `…`
+  （U+2026），每行最多显示 8 个 tag，超出以 ` (+N)` 结尾；`id` 仅净化不截断。字段先 `scrub` 非法
+  UTF-8→U+FFFD，CR/LF/控制字符/U+2028/U+2029 替换为空格并 trim；字段值只作数据，不能伪造额外名册行
+  或标题。空名册返回空串不注入；同配置快照与同生效面输出字节稳定、无时间/会话/usage。
+- **可见性与热更新落地**：`gateway_turn.cr` 在 `agent_turn` 起始捕获 `config_snapshot = @config`，
+  传 `build_tool_face`（`Face.build(config: config_snapshot)`）与 `turn_system_prompt`；名册段位于
+  技能索引/工具协议之后、前台转介之前，仅当 turn 生效工具面含 `agents.list`
+  （`registry.find("agents.list")`，即 allow 裁剪 + 前台收窄后的 `face.effective`）且名册非空时注入，
+  名册数据取该配置快照、不重读 `Config::CURRENT`；front desk 不注入名册。热更新成功后下一 turn/下一次发送使用新 `@config`，
+  in-flight turn 保持旧快照；reload 失败保留旧快照；不加配置开关/DSL，不改既有技能索引、工具协议、
+  前台转介文案。`gateway_mcp_client.cr#build_workflow_mcp_executor` 同传当前 `@config`。
+- **偏差/边界**：§5.4 未要求截断 `id`，实现按上仅对 `display_name`/`category`/tag 做 64 标量截断；
+  §5.3「非空 args」实现同时拒绝非对象 args；管理面回执保留 model/avatar 等字段是 §5.5 兼容边界，
+  不属于模型名册字段闭集。未验证项：大规模 agent 数（>32 / 大字段）的真实 token 成本与 prompt cache
+  命中、真实 provider 多轮工具行为；WP5 #1052 独立验收待做。
+- **证据**：WP1–WP3 已合入 PR #1258/#1260/#1263（#1048/#1049/#1050）；spec 位于 `spec/agents/`
+  （`agent_roster_spec.cr`、`agent_roster_prompt_spec.cr`）、`spec/tools/agents_list_tool_spec.cr`、
+  `spec/admin/agents_list_roster_spec.cr`、`spec/platform/cli/`（`collaboration_target_source_spec.cr`、
+  `roster_prompt_e2e_spec.cr`）。
