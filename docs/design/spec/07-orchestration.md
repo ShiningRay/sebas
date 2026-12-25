@@ -68,7 +68,7 @@ TriggerEvent ──→ [条件求值] ──→ [动作序列执行（持久 Tas
 | `id` | 是 | 唯一标识；错误定位用 `workflow.<id>` |
 | `description` | 否 | 人类可读说明 |
 | `enabled` | 否 | 缺省 `true`；`false` 时不装载触发器 |
-| `trigger` | 是 | 统一触发模型：`cron` / `webhook` / `event` / `account` |
+| `trigger` | 是 | 统一触发模型：`cron` / `webhook` / `event` / `account`；`webhook` 可选子段 `security`（闭集 `mode: none|hmac` 缺省 `none`、`timestamp_tolerance_seconds` 仅 hmac 1..3600 缺省 300、`rate_limit.rps` 正有限数缺省 5.0 / `burst` 整数 ≥1 缺省 10；未知键、错误类型、越界/非正数、非 webhook 声明与 `mode:none` 显式容差均在装载/写命令/重载同路径拒绝并定位 `workflow.<id>.trigger.security.<field>`） |
 | `condition` | 否 | 声明式谓词（v1 不做图灵完备） |
 | `actions` | 是 | 工具调用序列（含内置工具） |
 | `batch` | 否 | 会话批处理策略（§5.5 会话输入调度） |
@@ -274,6 +274,38 @@ trigger:
 - 审计：hmac 拒绝记一条 `sebas.gateway` `Log.warn` 的 `audit: hook ingress rejected hook=<name>
   reason=<code> status=<401|400|413>`，只含 hook 名、reason 码与状态码，不落请求体、签名、时间戳原值、
   secret 或 `Authorization`。
+
+**Webhook 鉴权顺序与响应闭集（M12.2-WP2/WP3，契约 §4.3/§4.5/§4.6）**：
+
+| 阶段/情形 | `mode: hmac` | `mode: none` / 无 `security`（legacy） | 进入 admission |
+|---|---|---|---|
+| 头形态与凭据 | 忽略 `Authorization`；缺/畸形 `X-Sebas-Timestamp` 或 `X-Sebas-Signature` → 401 | 只认全局 `Authorization: Bearer <token>`；token 未配或不等 → 401；未知 hook 也先过此闸 | 否 |
+| 1 MiB 限读 | 头形态通过后读原始请求体；超限 → 413 `payload too large` | Bearer 通过后读体；超限 → 413 `payload too large` | 否 |
+| 时间窗/签名/secret | 双向容差边界相等通过；越窗、签名不符或 secret 缺失/读取失败 → 401 `unauthorized`（不区分原因） | 不适用 | 否 |
+| Idempotency-Key | 缺或仅空白 → 400 `idempotency key required`；带 key 沿用 `webhook:<name>:<key>` | 缺省随机 event_id，不强制（既有） | 否 |
+| per-hook 限流 | `security` 存在即建桶；无令牌 → 429 `rate limited`（`retryable:true`） | `security: none` 同一桶；无 `security` 不建桶、不新增 429 | 否 |
+| 未知 hook / 容量满 | 未知 hook 走 legacy Bearer，通过后 404 `unknown hook`；容量满 → 429 `capacity exceeded` | 同左（既有） | 否 |
+| 成功 / 同 key 重放 | 202 accepted；同 key → 202 duplicate（既有 event_id/去重） | 同左（既有） | 是 |
+
+HMAC workflow 示例（占位、无 secret；可装载文件见
+[examples/workflows/webhook-hmac.yaml](../../../examples/workflows/webhook-hmac.yaml)）：
+
+```yaml
+id: github-hmac
+trigger:
+  type: webhook
+  source: github
+  security:
+    mode: hmac
+    timestamp_tolerance_seconds: 300
+    rate_limit: { rps: 5.0, burst: 10 }
+actions:
+  - id: record
+    tool: memory.save
+    args: { key: "github:${trigger.event_id}", body: "webhook event" }
+```
+
+secret 只经 `sebas hooks secret set github` 从 stdin 写入 vault `hooks/github/secret`，不写入 workflow 配置或日志。
 
 **Webhook per-hook 限流、暴露告警与指标（M12.2-WP3 #1028，契约 §4.5–§4.7）**：
 
