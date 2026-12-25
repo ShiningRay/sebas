@@ -951,6 +951,12 @@ module Sebas
         getter bind : String = "127.0.0.1"
         getter port : Int32 = 18790
         getter auth : String = "token" # token | password | tailscale（§9.1 子集）
+        # HTTP 管理面 Bearer token：可写字面量或 `${SEBAS_HTTP_TOKEN}`；nil = 回退环境变量
+        getter token : String?
+
+        def initialize(@bind : String = "127.0.0.1", @port : Int32 = 18790,
+                       @auth : String = "token", @token : String? = nil)
+        end
       end
 
       class IpcConfig

@@ -1495,6 +1495,7 @@ module Sebas
             # 0 = 由系统分配空闲端口（测试与并行实例用；listen 后回写实际端口）
             errors << "gateway.http.port must be 0..65535" unless (0..65535).covers?(http.port)
             errors << "gateway.http.auth must be token, password or tailscale (got '#{http.auth}')" unless {"token", "password", "tailscale"}.includes?(http.auth)
+            validate_http_token(http, errors)
           end
           errors << "gateway.ipc.mode must be auto, unix, tcp or off (got '#{config.gateway.ipc.mode}')" unless {"auto", "unix", "tcp", "off"}.includes?(config.gateway.ipc.mode)
           # 0 = 系统分配空闲端口（同 http.port）：spec 并行跑、同机起多个 gateway 时用
@@ -1508,6 +1509,17 @@ module Sebas
             parts = entry.split(':', 3)
             next if parts.size == 3 && parts.all? { |part| !part.empty? }
             errors << "gateway.commands.elevated_allow_from 条目非法：#{entry}（须为 channel:account:peer，各段允许 *）"
+          end
+        end
+
+        # HTTP 管理 token：空白值无意义；首尾空白/控制字符会让 Bearer 头永不匹配或非法，均先验拒启且不回显值
+        private def validate_http_token(http : HttpConfig, errors : Array(String)) : Nil
+          token = http.token
+          return if token.nil?
+          if token.strip.empty?
+            errors << "gateway.http.token must not be empty or whitespace (omit it to use SEBAS_HTTP_TOKEN)"
+          elsif token != token.strip || token.chars.any?(&.control?)
+            errors << "gateway.http.token must not have leading/trailing whitespace or control characters"
           end
         end
       end

@@ -158,6 +158,6 @@ end
   `--no-env-file` / `SEBAS_ENV_FILE` 同义）；它不进入热更新管线，只影响该次 setup 进程。
 - **dotenv 热更新**：`ReloadManager` 的 watch 目标从单文件扩为 `{config.yaml, .env}`。重载顺序：解析候选 `.env` → 用候选层校验 config（不提前写进程 ENV）→ 全过才换 overlay 与 `CURRENT`。
   - overlay 只撤销自己注入的键（上一轮注入、本轮消失且 shell 原本没有）；shell export 的同名变量永不覆盖、永不删除。
-  - 任一失败整体保旧；直读 ENV 的启动期入口（`SEBAS_HTTP_TOKEN`、`LOG_LEVEL`）只在下次进程启动时重读。
+  - 任一失败整体保旧；`LOG_LEVEL` 等直读 ENV 的启动期入口只在下次进程启动时重读。HTTP 管理 token 在热更新装配全部成功后按优先级重算并替换（非空 `gateway.http.token` > `SEBAS_HTTP_TOKEN` 环境层），失败保留旧 token。
 - **未展开占位符 fail-closed**：配置里 `${VAR}` 查不到值时不再静默保留字面量，而是拒启并点名变量（`unresolved environment reference(s): ...`）；装配层另有兜底，绝不把占位符写入 vault，启动时还会清除历史 vault 里的占位符条目。
 - validate! 运行时强化清单：必填 key、**binding 引用的账号必须存在**（防删账号后路由悬空，fail-closed 与 §3.2 一致）、accounts 数组内 id 唯一（防重复凭据注册，§10.1 同款 park 语义）。

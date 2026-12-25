@@ -77,6 +77,25 @@ end
 
 module Sebas
   describe "HTTP admin server (M1-WP9)" do
+    it "updates admin token at runtime and fails closed when cleared" do
+      server, _channels, bus = started_server("tok-old")
+      begin
+        old_headers = HTTP::Headers{"Authorization" => "Bearer tok-old"}
+        new_headers = HTTP::Headers{"Authorization" => "Bearer tok-new"}
+        HTTP::Client.get("http://127.0.0.1:#{server.port}/api/v1/system.health", headers: old_headers).status_code.should eq(200)
+
+        server.update_token("tok-new")
+        HTTP::Client.get("http://127.0.0.1:#{server.port}/api/v1/system.health", headers: old_headers).status_code.should eq(401)
+        HTTP::Client.get("http://127.0.0.1:#{server.port}/api/v1/system.health", headers: new_headers).status_code.should eq(200)
+
+        server.update_token(nil)
+        HTTP::Client.get("http://127.0.0.1:#{server.port}/api/v1/system.health", headers: new_headers).status_code.should eq(401)
+      ensure
+        server.close
+        bus.close
+      end
+    end
+
     it "rejects requests without a bearer token with 401 (未带 token 401)" do
       server, channels, bus = started_server("tok-1")
       channels.register(CallbackAdapter.new("acc-1"))

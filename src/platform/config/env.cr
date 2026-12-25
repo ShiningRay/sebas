@@ -99,8 +99,8 @@ module Sebas
         # - 上一轮注入过、新一轮存在的键：设为本轮值；
         # - 上一轮注入过、新一轮消失且真实 ENV 也没有的键：删除；
         # - 真实 ENV 本来就有的键：永不覆盖、永不删除（shell export 优先）。
-        # 只注入到进程 ENV，让直读 ENV 的既有入口（`SEBAS_HTTP_TOKEN`、`LOG_LEVEL`）
-        # 也能看到 .env 的值；热更新对这两类启动期入口的生效边界见文档。
+        # 只注入到进程 ENV，让直读 ENV 的入口（`SEBAS_HTTP_TOKEN`、`LOG_LEVEL`）
+        # 也能看到 .env 的值；`.env` 热更新后 HTTP token 同步热换，`LOG_LEVEL` 仍下次启动重读。
         class Overlay
           @base_env : Hash(String, String?) = {} of String => String?
           getter injected_keys : Set(String) = Set(String).new

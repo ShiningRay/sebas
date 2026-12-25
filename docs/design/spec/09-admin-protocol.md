@@ -15,6 +15,7 @@
 **入口 B：HTTP API（带鉴权）**——与**渠道回调面共用同一个 HTTP 监听器**：
 - 反正要为回调型账号（企微自建应用/飞书 webhook）开 HTTP 面，管理 API 挂同一端口统一鉴权（旁证 §三.1 建议：管理面与渠道回调可共用一个带鉴权 HTTP 面）。
 - 默认 `bind 127.0.0.1`；远程访问建议 Tailscale/SSH tunnel（OpenClaw 同款推荐）；`auth.mode: token | password | tailscale`（OpenClaw 模式集之子集，剔除 none/trusted-proxy——个人平台无需）。
+- HTTP 管理 token 来源（`auth: token`）：非空 `gateway.http.token`（字面量或 `"${SEBAS_HTTP_TOKEN}"`）> 进程环境变量 `SEBAS_HTTP_TOKEN` > `.env` 的 `SEBAS_HTTP_TOKEN`；空白、首尾带空白或含控制字符的 token 校验拒启，全部来源缺失时 API fail-closed 回 401。`config.yaml` 或 `.env` 引起的 token 变更经热更新原子替换（失败保旧），token 不进日志与响应。
 - SSE 事件流：`events.subscribe` 推送运行事件（编排 run 进度、账号健康、审批请求）。
 
 **理由**：TUI 本地零端口；HTTP 面是回调账号的必需品，管理 API 搭车零额外暴露；未来 Web 编排面板消费同一 API，无需新协议。
