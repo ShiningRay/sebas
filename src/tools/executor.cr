@@ -6,6 +6,7 @@ require "./session_search_tool"
 require "./message_raw_tool"
 require "./skills_tools"
 require "../channels/registry"
+require "../agents/transcript_messages"
 require "../platform/bus/message_source"
 require "../platform/store/store"
 require "../plugins/hook_bus"
@@ -403,7 +404,7 @@ module Sebas
           return ToolResult.fail("session.read 仅可读取当前会话", "scope_denied", ErrorCategory::Permanent)
         end
         limit = args["limit"]?.try(&.as_i?) || 20
-        rows = ctx.store.transcripts(key).last(limit)
+        rows = ::Sebas::Agents::TranscriptMessages.enrich(ctx.store.transcripts(key).last(limit), ctx.store)
         # 行首经 TranscriptMessages.label：带来源的行附来源标记（与历史消息同形）
         output = rows.map { |row| "#{::Sebas::Agents::TranscriptMessages.label(row)}: #{row.content[0, 120]}" }.join("\n")
         ToolResult.success(output.empty? ? "(empty session)" : output)

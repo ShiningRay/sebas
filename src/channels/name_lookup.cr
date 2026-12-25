@@ -5,7 +5,9 @@ require "../platform/config/schema"
 require "../platform/store/store"
 
 # 平台名称查询与缓存（M11-WP4 #930，契约 external-conversation-session-model.md
-# §4.6）：群名 / 用户显示名只用于管理面展示，不进 LLM 消息。
+# §4.6）：群名只用于管理面展示；用户显示名同时供管理面展示与 LLM 来源标记
+# 的 sender_name 字段（后者由 Agents::TranscriptMessages.enrich 按需补齐，
+# 未命中仍是 ID 回退 + 后台刷新，不阻塞读路径）。
 #
 # - 缓存复用 memo 表（不新建表）：键含渠道 / 账号 / 对话或用户 ID，值含名称与
 #   取回时刻；TTL 24 小时。
@@ -58,9 +60,9 @@ module Sebas
             return entry[:name] if fresh?(entry[:fetched_at], now)
           end
         end
-        # 未配置的渠道账号没有可查询的凭据，不必起后台刷新（也避免测试环境
+        # 未配置或没有可用查询凭据的渠道账号不必起后台刷新（也避免测试环境
         # 无账号时产生无意义的后台任务）。注入 fetcher 时不受此限。
-        return if @@fetcher.nil? && PlatformFetcher.account_for(channel, account_id).nil?
+        return if @@fetcher.nil? && !PlatformFetcher.queryable?(channel, account_id)
         unless backoff_active?(store, fail_key(channel, account_id, kind, id), now)
           schedule_refresh(store, channel, account_id, kind, id, key)
         end
@@ -165,8 +167,9 @@ module Sebas
       end
     end
 
-    # 平台查询器：只实现接口明确的渠道（Lark / Slack / Telegram）；其余渠道
-    # 取不到名称时返回 nil，调用方回退 ID（未实测的渠道不宣称可用）。
+    # 平台查询器：只实现接口明确的渠道（Lark / Slack / Telegram / 企业微信应用
+    # 回调）；其余渠道取不到名称时返回 nil，调用方回退 ID（未实测的渠道不宣称
+    # 可用；Telegram / 钉钉入站本身随消息带显示名，不依赖此查询）。
     module PlatformFetcher
       Log = Sebas::Log.for("channels.name_lookup.platform")
       extend self
@@ -188,6 +191,30 @@ module Sebas
         accounts.find { |account| account.id == account_id }.try(&.as(::Sebas::Platform::Config::AccountBase))
       end
 
+      # 该渠道账号是否有可执行的名称查询（缺凭据/未支持渠道返回 false，免得
+      # 每次未命中都起一个注定失败的后台任务并写退避标记）。
+      def queryable?(channel : String, account_id : String) : Bool
+        account = account_for(channel, account_id)
+        return false unless account
+        case channel
+        when "lark"
+          lark_account = account.as?(::Sebas::Platform::Config::LarkAccount)
+          !!(lark_account && lark_account.credentials["app_id"]?.try(&.strip.presence) &&
+            lark_account.credentials["app_secret"]?.try(&.strip.presence))
+        when "slack"
+          slack_account = account.as?(::Sebas::Platform::Config::SlackAccount)
+          !!(slack_account && slack_account.credentials["bot_token"]?.try(&.strip.presence))
+        when "telegram"
+          telegram_account = account.as?(::Sebas::Platform::Config::TelegramAccount)
+          !!(telegram_account && telegram_account.effective_bot_token)
+        when "wecom"
+          wecom_account = account.as?(::Sebas::Platform::Config::WecomAccount)
+          !!(wecom_account && wecom_queryable?(wecom_account))
+        else
+          false
+        end
+      end
+
       def fetch(channel : String, account_id : String, kind : String, id : String) : String?
         account = account_for(channel, account_id)
         return unless account
@@ -195,10 +222,46 @@ module Sebas
         when "lark"     then lark(account, kind, id)
         when "slack"    then slack(account, kind, id)
         when "telegram" then telegram(account, kind, id)
+        when "wecom"    then wecom(account, kind, id)
         end
       rescue ex
         Log.warn { "platform name query failed (#{channel}/#{account_id}, #{ex.class.name})" }
         nil
+      end
+
+      # 企业微信仅应用回调模式有 corpid + secret 可查通讯录成员名；aibot 长连接
+      # 无应用 secret（且入站帧不含昵称），不宣称可查。
+      private def wecom_queryable?(account : ::Sebas::Platform::Config::WecomAccount) : Bool
+        !!(account.mode == "app-callback" &&
+          account.credentials["corpid"]?.try(&.strip.presence) &&
+          account.credentials["secret"]?.try(&.strip.presence))
+      end
+
+      private def wecom(account : ::Sebas::Platform::Config::AccountBase, kind : String, id : String) : String?
+        return unless kind == NameLookup::USER
+        wecom_account = account.as?(::Sebas::Platform::Config::WecomAccount)
+        return unless wecom_account && wecom_queryable?(wecom_account)
+        corpid = wecom_account.credentials["corpid"]?.try(&.strip)
+        secret = wecom_account.credentials["secret"]?.try(&.strip)
+        return if corpid.nil? || secret.nil? || corpid.empty? || secret.empty?
+        base = (wecom_account.api_base_url.try(&.strip.rstrip('/')) || "https://qyapi.weixin.qq.com")
+        token = wecom_token(base, corpid, secret)
+        return unless token
+        wecom_user(base, token, id)
+      end
+
+      private def wecom_token(base : String, corpid : String, secret : String) : String?
+        body = get_json("#{base}/cgi-bin/gettoken?corpid=#{URI.encode_www_form(corpid)}&corpsecret=#{URI.encode_www_form(secret)}")
+        return if body.nil? || body["errcode"]?.try(&.as_i?) != 0
+        token = body["access_token"]?.try(&.as_s?)
+        return if token.nil? || token.empty?
+        token
+      end
+
+      private def wecom_user(base : String, token : String, id : String) : String?
+        body = get_json("#{base}/cgi-bin/user/get?access_token=#{URI.encode_www_form(token)}&userid=#{URI.encode_www_form(id)}")
+        return if body.nil? || body["errcode"]?.try(&.as_i?) != 0
+        body["name"]?.try(&.as_s?)
       end
 
       private def lark(account : ::Sebas::Platform::Config::AccountBase, kind : String, id : String) : String?

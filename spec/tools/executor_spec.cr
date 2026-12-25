@@ -327,6 +327,24 @@ module Sebas
       store.close
     end
 
+    it "session.read 的来源标记按名称缓存补 sender_name（LLM 来源标记），库内原行不改写" do
+      store = fresh_store
+      key = "agent:main:acc1:email:peer"
+      store.append_transcript(key, "user", "hello there",
+        source: ::Sebas::Platform::Bus::MessageSource.new("email", "acc1", "peer",
+          conversation_type: "p2p", sender_id: "alice@example.com"))
+      store.append_transcript(key, "agent", "hi")
+      store.memo_replace("name:v1:email:acc1:user:alice@example.com",
+        {name: "Alice 张", fetched_at: ::Time.utc.to_rfc3339}.to_json)
+      channels = Channels::Registry.new
+      executor = Tools::Executor.new(Tools.default_registry(channels), channels)
+      result = executor.run("session.read", JSON.parse(%({})), ctx_for(store))
+      result.ok?.should be_true
+      result.output.should contain(%(sender=alice@example.com sender_name="Alice 张"))
+      store.transcripts(key).first.source.try(&.sender_name).should be_nil
+      store.close
+    end
+
     it "turns unknown tools and crashes into error values" do
       store = fresh_store
       channels = Channels::Registry.new

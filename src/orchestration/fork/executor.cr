@@ -6,6 +6,7 @@ require "../../sessions/lifecycle/lifecycle"
 require "../../agents/memory/injection"
 require "../../agents/memory/settings"
 require "../../agents/identity_prompt"
+require "../../agents/transcript_messages"
 require "../../platform/config/reload"
 require "./snapshot_builder"
 
@@ -134,7 +135,8 @@ module Sebas
           # 固定快照：首成员执行前读一次父 transcripts（§1.2 fork 那一刻的上下文）
           window = input.window || SnapshotBuilder::DEFAULT_WINDOW
           frozen_transcripts = observe_stage("snapshot") do
-            @store.transcripts(parent_session_key).last(window)
+            rows = @store.transcripts(parent_session_key).last(window)
+            ::Sebas::Agents::TranscriptMessages.enrich(rows, @store)
           end
           # 固定快照（M11.8-WP1 #1215 + M11.3-WP2 #957，契约 §4.2）：父身份块与
           # 三层记忆同样在首成员执行前读一次、经同一组装函数生成 system prompt，

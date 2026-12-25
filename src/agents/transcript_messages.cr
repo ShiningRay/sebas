@@ -8,6 +8,7 @@
 #   跟在后面；无来源的行内容不变。
 require "../platform/store/store"
 require "../providers/providers"
+require "../channels/name_lookup"
 
 module Sebas
   module Agents
@@ -40,6 +41,29 @@ module Sebas
         prefix = "[#{row.created_at}] #{row.role}"
         source = row.source
         source ? "#{prefix} #{source.tag}" : prefix
+      end
+
+      # 给带来源、尚无人名（sender_name）的行补平台昵称（缓存命中才补，未命中
+      # 触发后台刷新并回退 ID）。只改渲染前的内存行，不回写 transcripts；
+      # 供主 turn 历史、工具回读与 fork 快照统一调用。
+      def self.enrich(row : ::Sebas::Platform::Store::TranscriptRow,
+                      store : ::Sebas::Platform::Store::Store) : ::Sebas::Platform::Store::TranscriptRow
+        source = row.source
+        return row unless source
+        return row if (existing = source.sender_name) && !existing.strip.empty?
+        sender_id = source.sender_id
+        return row if sender_id.nil? || sender_id.empty?
+        name = ::Sebas::Channels::NameLookup.name_for(store, source.channel, source.account,
+          ::Sebas::Channels::NameLookup::USER, sender_id)
+        return row unless name
+        name = name.strip
+        return row if name.empty?
+        row.copy_with(source: source.copy_with(sender_name: name))
+      end
+
+      def self.enrich(rows : Array(::Sebas::Platform::Store::TranscriptRow),
+                      store : ::Sebas::Platform::Store::Store) : Array(::Sebas::Platform::Store::TranscriptRow)
+        rows.map { |row| enrich(row, store) }
       end
     end
   end
