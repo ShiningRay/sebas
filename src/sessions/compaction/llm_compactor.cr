@@ -77,7 +77,13 @@ module Sebas
           summary = normalize_summary(completion.text)
           raise CompactionError.new("provider returned empty summary") if summary.empty?
 
-          CompactionResult.new(summary, LLMCompactor.estimate_tokens(summary), transcript.size)
+          result = CompactionResult.new(summary, LLMCompactor.estimate_tokens(summary), transcript.size)
+          input_entries = transcript.size
+          input_chars = transcript.sum(&.size)
+          fields = "model=#{provider.model} input_entries=#{input_entries} " \
+                   "input_chars=#{input_chars} summary_tokens=#{result.summary_tokens}"
+          Log.info { "compaction summary complete: #{fields}" }
+          result
         end
 
         # token 启发式（与 IdleSealer 同口径，便于口径对齐与 spec 复用）：

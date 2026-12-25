@@ -23,7 +23,8 @@ src/platform/
                            # warn 或竞态后按新状态重取 history）与 attach_usage_calibration / usage_samples 接线（#982）；
                            # usage_calibration.cr：UsageCalibration::Samples 进程内按会话键样本表
                            # （TokenTrigger::Calibration{model, ratio}、ratio 夹取 [0.5, 4.0]；M11.6-WP3 #982）；
-                           # gateway_commands.cr：/new 的 seal_new_segment 经共用 SegmentSealer 封口（#981）
+                           # gateway_commands.cr：/new 的 seal_new_segment 经共用 SegmentSealer 封口并传
+                           # source=new/event_id（#981）；M12.8-WP1 #1160 删除旧独立成功行，只留 Store 统一 info
                            # gateway_hooks.cr：wire_run_end_compaction 把 run 终态封口挂到 Engine 第二回调，
                            # evaluate_run_end_compaction 取 Config::CURRENT 快照做适用判定并调 RunTerminalSealer
                            # （每次评估记一条日志、异常只 warn；M11.7-WP2 #1213）；handle_hook_submission 登记按
@@ -89,7 +90,9 @@ src/platform/
                            # external_mirror_store.cr：外部日历/TODO 只读镜像与 ExternalLink 四表仓储
                            # （六类元数据分列存储、五元组复合主键禁 UID 归并、RawSnapshot 原文留存，M6.1-WP1）；
                            # topic_segment_store.cr：话题段仓储——session_topic_segments 表（TOPIC_SEGMENT_SCHEMA_V12）
-                           # 与开段/锚点封口/取段；开段与封口各自同事务维护 sessions.status 的 dormant⇄active
+                           # 与开段/锚点封口/取段；开段与封口各自同事务维护 sessions.status 的 dormant⇄active；
+                           # M12.8-WP1 #1160 seal_topic_segment 增可选 source/event_id，成功提交后统一 info
+                           # （session_key/segment_id/seq/anchor/summary_tokens 可选/sealed_at/source/event_id 可选），失败不记
                            # （M4x-TopicSeg-WP1 #539；契约 topic-segment-compaction.md §3/§4/§10）
                            # search_text.cr：会话检索文本规范化纯函数（CJK 单字预切分入库、查询转带引号短语 AND、
                            # 不透传 FTS5 语法；M11.5-WP1 #971，契约 transcript-full-text-search.md §4.2）
@@ -153,12 +156,13 @@ src/sessions/
                             # 四条件与锚点取 open 段倒数第二条；M11.6-WP2 #981，契约 §4.2）；
                             # segment_sealer.cr：SegmentSealer 共用封口过程（闲置/token//new/run 终态四路，CompactionRunner
                             # → compactor → commit seal_segment；封口前与提交前复核 open 段 id，冲突抛 SealConflict；
-                            # M11.7-WP2 #1213 增可选 min_tokens 入参，低于阈值无摘要直封；#981）；
+                            # M11.7-WP2 #1213 增可选 min_tokens 入参，低于阈值无摘要直封；#981；M12.8-WP1 #1160 透传 source/event_id）；
                             # run_terminal_sealer.cr：RunTerminalSealer 五步（无 open 段返回 / 空段跳过 / 小段无摘要直封 /
                             # 共用封口出摘要 / 锚点取快照最后一条原文 id；M11.7-WP2 #1213，契约
                             # compaction-run-terminal-seal.md §4.4）；Result{outcome, segment_id}；
-                            # idle_sealer.cr / llm_compactor.cr / compactor.cr：闲置扫描 supervisor（30s）、LLM 摘要器
-                            # 与 SessionCompactor / CompactionRunner 协议（估算委托 TokenEstimate）
+                            # idle_sealer.cr / llm_compactor.cr / compactor.cr：闲置扫描 supervisor（30s；M12.8-WP1 #1160
+                            # 每轮 scan debug scanned=N sealed=M，封口 source=idle）、LLM 摘要器（成功 info model/
+                            # input_entries/input_chars/summary_tokens，截断 info 保留）与 SessionCompactor / CompactionRunner 协议
 src/agents/
   agent.cr                 # Agent 实例（大脑：人格+记忆+会话库+工具集+模型）
   identity_prompt.cr       # M11.8-WP1 #1215：IdentityFacts 单一投影、IdentityPrompt.build 身份块纯函数、

@@ -31,13 +31,23 @@
   - 首尾相接：下一段 first = 上段尾 + 1，会话首段 first = 1（存量历史整体落入首段，不留空洞）。
 - **至多一个 open 段**：部分唯一索引（`WHERE status='open'`）在 DB 级强制；开段是一条自足的 `INSERT … SELECT`（守卫与取号都在语句内），与 `sessions.status` 翻转同事务。
 - **dormant ⇄ active 随段迁移**：`Lifecycle#touch` 对非分身会话保证 open 段存在，并把 dormant 翻回 active——**不可逆口径废止**（#525 第 3 项缺口随之解决）；封口后无 open 段即 dormant。
-- **封口按 transcript id 锚点**：`Store#seal_topic_segment(session_key, anchor, summary)` 置 sealed 并写入调用方注入的摘要；锚点须落在段首前一位与转写尾之间（越界抛 `StoreError`，整事务回滚）；提交时锚点后已有新原文（封口期间来了新消息）则紧接开启下一段承接、会话保持 active。摘要**只落段行**，不得再写 `role=compaction` 转写——gateway 的 role 映射只转 agent/tool，其余原样透传给 provider。
+- **封口按 transcript id 锚点**：`Store#seal_topic_segment(session_key, anchor, summary, ...)` 置 sealed 并写入调用方注入的摘要；锚点须落在段首前一位与转写尾之间（越界抛 `StoreError`，整事务回滚）；提交时锚点后已有新原文（封口期间来了新消息）则紧接开启下一段承接、会话保持 active。摘要**只落段行**，不得再写 `role=compaction` 转写——gateway 的 role 映射只转 agent/tool，其余原样透传给 provider。
 - **归档口径**：有 open 段先封口（不带摘要）再走既有归档压缩；段已全部 sealed 则不重复压缩；没有任何段（存量未分段会话 / 分身）维持既有口径。置 archived 与归档压缩期间新开段的封口同事务（`Store#archive_topic_segment`），归档会话不留 open 段；存储层封口失败则拒绝归档（fail-closed），不以裸 UPDATE 放行。
 - **分身跳过**（§4.3）：`kind='fork_child'` 不建段、不参与 dormant ⇄ active 的话题段迁移。
 - **turn 前缀组装**（WP3 #541，契约 §5）：`Gateway#agent_turn` 的 history 由「尾部 N 条原文」改为 `TopicPrefix.build` 组装——有 sealed 段时 = 最近 N 段摘要列表（一条 system 消息，段标识 + 主题 + 摘要 + 未决项标注）+ 当前 open 段原文（截尾 `memory.window`）；无 sealed 段或分身会话退回现状（全部原文截尾），行为不变。N 取 `prefix_segments`（§7.2，逐字段继承 gateway → agents，默认 3；WP2 #540 已接线）；摘要拼接由宿主完成不经插件；§5.1 示例中的 `session.topic_read` 提示句待 WP4 #542 工具落地后再注入，此前不给模型宣传不存在的工具。摘要文本来自段行（WP1 已写入），本包只读取与组装、不生成摘要。
 - **取回工具**（WP4 #542，契约 §6）：`session.topics` 列出本会话 sealed 段（seq / 标题 / 时间范围 / 摘要 / 未决标注，seq 倒序，limit 默认 20）——含超出前缀 N 的更老段；`session.topic_read` 按 seq 取段原文（sealed 段取 `[first, last]` 范围、open 段取段首之后全部，id 升序；`max_entries` 截断分页 + `after_id` 游标）。两者只读、越权口径同 `session.read`（session_key 与上下文不符即拒绝），无段会话返回空而非报错。工具经 `Registry#describe` 进入 system 前缀的工具清单，WP3 未预注入的 §5.1 `topic_read` 提示由工具清单承担。
 - **会话检索工具**（M11.5-WP3 #973，契约 [transcript-full-text-search.md](../proposals/transcript-full-text-search.md) §4.4）：只读工具 `session.search` 范围固定为当前会话（模型传 `session_key` 与上下文不符即 `scope_denied`，与 `session.read` 同口径），按 `rank` 升序、同分 id 倒序返回每行 `#<cursor> <created_at> [role] <来源标记>: <摘录>`；查询规范化与 `transcripts` 真值校验复用 `SearchText` / `Store#search_transcripts`，reception 默认档与 fork 只读档不含该工具。
 - **闲置封口作业**（WP2 #540，契约 §2.2/§7.1）：配置链 `gateway.compaction.idle` → `agents.<id>.compaction.idle`（内置默认 `enabled=true` / `idle_after=30m` / `min_tokens=2000`；`idle_after` 支持 30m/2h/90s，loader 校验非法值）。`src/sessions/compaction/idle_sealer.cr` 是独立 supervisor 子树（30s 周期、不挂 scheduler）：open 段闲置 ≥ `idle_after` 且段内原文 token 估计（CJK 按 1、其余 4 字符≈1，首版启发式）≥ `min_tokens` 时，调压缩器生成摘要并按 `last_transcript_id` 锚点原子封口；`fork_child` / archived 不扫描，失败段保持 open 不阻塞 turn（§10）。**压缩器为 `LLMCompactor`**（M7.9-WP1 #424）：装配侧按 agent 取该 agent 绑定 Provider 生成结构化摘要（关键事实/决策/待办/未决问题），转写超 48000 字符时保尾部、失败上抛由 runner 跳过 `compact.after` 且段保持 open；`CompactionTailCompactor` 退为离线/确定性桩，不再是生产路径。
+- **封口与压缩可观测性**（M12.8-WP1 #1160，契约 [compaction-observability.md](../proposals/compaction-observability.md) §4–§5）：
+  `Store#seal_topic_segment` 成功提交后打一条统一 info——`session_key`、`segment_id`/`seq`、`anchor`（`last_transcript_id`）、
+  `summary_tokens`（有值才带）、`sealed_at`、`source`（`idle`/`new`/`archive`/`unknown`）、`event_id`（有则带；
+  缺省 `source="unknown"`、`event_id=nil`）；失败/回滚或无 open 段不记成功日志，不写摘要正文/凭据。
+  `Lifecycle#seal_segment` 与 `SegmentSealer.seal` 透传可选 `source`/`event_id`：idle 传 `idle`，`/new` 传 `new`+`event_id`
+  （旧 `/new` 独立成功行已删除、回执不变），归档传 `archive`，token 触发/run 终态缺省 `unknown`。
+  `LLMCompactor` 摘要成功 info 含 `model`、`input_entries`、`input_chars`（输入文本总字符数）、`summary_tokens`
+  （截断 info 保留；失败/空摘要/空输入不打成功日志）；`IdleSealer` 每轮扫描结束打 debug `scanned=N sealed=M`
+  （`scanned` 为通过 archived/kind/enabled 过滤后的会话数，`sealed` 为本轮成功封口数），既有启动/崩溃/解析失败/
+  单会话失败日志保留。提案 §4.1 示例写 `[event=<event_id>]`，实现按 issue/accepted-design 的字段名口径使用 `event_id`。
 - **无人值守 run 登记与终态封口**（M11.7-WP2 #1213，契约 [compaction-run-terminal-seal.md](../proposals/compaction-run-terminal-seal.md) §4.1–§4.8）：
   - 适用判定：`Orchestration::RunEndCompaction.applicable?` 纯函数四条件同时满足——workflow 的
     `compaction.seal_on_run_end` 非 false；workflow agent（去空白为空取 `main`）的 `Settings.resolve(...).enabled`

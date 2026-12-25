@@ -76,12 +76,14 @@ module Sebas
         def scan_once : Int32
           config = @config_provider.call
           now = @clock.call
+          scanned = 0
           sealed = 0
           @lifecycle.list.each do |row|
             next if row.status == "archived"
             next if row.kind == ::Sebas::Platform::Store::TOPIC_SEGMENT_SKIP_KIND
             settings = Settings.resolve(config, row.agent_id)
             next unless settings.enabled
+            scanned += 1
             open = @store.open_topic_segment(row.session_key)
             next if open.nil?
             last_active = parse_time(row.last_active_at)
@@ -98,6 +100,7 @@ module Sebas
               Log.warn(exception: ex) { "idle seal skipped (session=#{row.session_key}); segment kept open" }
             end
           end
+          Log.debug { "idle scan complete: scanned=#{scanned} sealed=#{sealed}" }
           sealed
         end
 
@@ -117,7 +120,7 @@ module Sebas
           # 共用封口过程（M11.6-WP2 #981）：runner → compactor → commit 回调
           # seal_segment；提交前复核 open 段仍是快照同一段（竞态兜底）。
           outcome = SegmentSealer.seal(@store, @lifecycle, @runner, @compactor,
-            session_key, open, anchor, transcript.map(&.content), nil)
+            session_key, open, anchor, transcript.map(&.content), nil, source: "idle")
           !outcome.nil?
         end
 
