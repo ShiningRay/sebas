@@ -12,6 +12,8 @@ require "../support/m12_2_acceptance_support"
 module Sebas
   describe "M12.2-WP5 独立验收：webhook 入站安全 E1–E16（隔离实例）" do
     it "E1/E7/E15 无 security 的 legacy 行为、unknown 路由与 mode:none Bearer 保持" do
+      STDOUT.puts "M122TRACE e2e E1"
+      STDOUT.flush
       dir = M122Acc.temp_dir("e1-control")
       FileUtils.mkdir_p(dir / "workflows")
       batch = "batch:\n  batch_mode: debounce\n  debounce:\n    idle_ms: 10000\n    max_wait_ms: 60000\n  queue:\n    max_pending_batches: 1"
@@ -118,6 +120,8 @@ module Sebas
     end
 
     it "E2 security 解析校验、装载/写命令同拒并定位字段" do
+      STDOUT.puts "M122TRACE e2e E2"
+      STDOUT.flush
       valid_default = Orchestration::DSL::Parser.parse_workflow(
         M122Acc.workflow_yaml("v-default", "default-source"))
       valid_default.trigger.security.should be_nil
@@ -252,6 +256,8 @@ module Sebas
     end
 
     it "E3 CLI secret set/delete/rotate、vault 命名空间与不回显" do
+      STDOUT.puts "M122TRACE e2e E3"
+      STDOUT.flush
       dir = M122Acc.temp_dir("e3-cli")
       secret = "m122-cli-secret-#{Random::Secure.hex(6)}"
       rotated = "m122-cli-rotated-#{Random::Secure.hex(6)}"
@@ -320,6 +326,8 @@ module Sebas
     end
 
     it "E4/E5/E7 hmac 无 Bearer 正向、原始 body、头/时间窗拒签与时间容差热更新" do
+      STDOUT.puts "M122TRACE e2e E4E5E7"
+      STDOUT.flush
       dir = M122Acc.temp_dir("e4-hmac")
       FileUtils.mkdir_p(dir / "workflows")
       File.write(dir / "workflows" / "hmac.yaml",
@@ -461,6 +469,8 @@ module Sebas
     end
 
     it "E6/E8 hmac 强制 Idempotency-Key、重放去重与 secret 缺失 fail-closed 后 CLI set 即生效" do
+      STDOUT.puts "M122TRACE e2e E6E8"
+      STDOUT.flush
       dir = M122Acc.temp_dir("e6-idem")
       FileUtils.mkdir_p(dir / "workflows")
       File.write(dir / "workflows" / "idem.yaml",
@@ -534,6 +544,8 @@ module Sebas
     end
 
     it "E9 rotate 后旧 secret 立即 401、新 secret 202，无需重启且并发读 vault 稳定" do
+      STDOUT.puts "M122TRACE e2e E9"
+      STDOUT.flush
       dir = M122Acc.temp_dir("e9-rotate")
       FileUtils.mkdir_p(dir / "workflows")
       File.write(dir / "workflows" / "rotate.yaml",
@@ -593,6 +605,8 @@ module Sebas
     end
 
     it "E12/E13 metrics.hooks IPC/HTTP 同形、计数、审计精确行、无副作用/重启清零与 scheduling 对照" do
+      STDOUT.puts "M122TRACE e2e E12E13"
+      STDOUT.flush
       dir = M122Acc.temp_dir("e12-metrics")
       FileUtils.mkdir_p(dir / "workflows")
       batch = "batch:\n  batch_mode: debounce\n  debounce:\n    idle_ms: 10000\n    max_wait_ms: 60000\n  queue:\n    max_pending_batches: 1"
@@ -622,6 +636,15 @@ module Sebas
             end
             M122Acc.post(gateway, "cap", body,
               M122Acc.signed_headers("metrics-secret", body, key: "c1")).status_code.should eq(202)
+            cap_full = M122Acc.capture_messages do
+              res = M122Acc.post(gateway, "cap", body,
+                M122Acc.signed_headers("metrics-secret", body, key: "c2"))
+              res.status_code.should eq(429)
+              JSON.parse(res.body)["error"].as_s.should eq("capacity exceeded")
+            end
+            cap_full.should contain(
+              "audit: hook ingress rejected hook=cap reason=capacity_exceeded status=429")
+            gateway.store.intent_status("webhook:cap:c2").should be_nil
             M122Acc.post(gateway, "legacy", body,
               HTTP::Headers{
                 "Authorization"   => "Bearer tok-metrics",
@@ -673,16 +696,6 @@ module Sebas
             limited.should contain(
               "audit: hook ingress rejected hook=hmac reason=rate_limited status=429")
             gateway.store.intent_status("webhook:hmac:a5").should be_nil
-
-            cap_full = M122Acc.capture_messages do
-              res = M122Acc.post(gateway, "cap", body,
-                M122Acc.signed_headers("metrics-secret", body, key: "c2"))
-              res.status_code.should eq(429)
-              JSON.parse(res.body)["error"].as_s.should eq("capacity exceeded")
-            end
-            cap_full.should contain(
-              "audit: hook ingress rejected hook=cap reason=capacity_exceeded status=429")
-            gateway.store.intent_status("webhook:cap:c2").should be_nil
 
             legacy_big = M122Acc.capture_messages do
               res = M122Acc.post(gateway, "legacy", big,
@@ -783,6 +796,8 @@ module Sebas
     end
 
     it "E10 per-hook 限流默认/覆盖/隔离/鉴权失败不扣令牌/回填/重载重建与无 security 不建桶" do
+      STDOUT.puts "M122TRACE e2e E10"
+      STDOUT.flush
       dir = M122Acc.temp_dir("e10-limit")
       FileUtils.mkdir_p(dir / "workflows")
       File.write(dir / "workflows" / "default.yaml",
@@ -799,7 +814,7 @@ module Sebas
           M122Acc.security_yaml("hmac", 120, 0.01, 2)))
       File.write(dir / "workflows" / "refill.yaml",
         M122Acc.workflow_yaml("refill-hook", "refill",
-          M122Acc.security_yaml("hmac", 120, 2.0, 1)))
+          M122Acc.security_yaml("hmac", 120, 0.5, 1)))
       File.write(dir / "workflows" / "legacy.yaml", M122Acc.workflow_yaml("legacy-hook", "legacy"))
       %w[default-lim limited isolated auth-no-token refill].each do |hook|
         M122Acc.vault_store(dir).set(hook, "e10-secret")
@@ -867,7 +882,7 @@ module Sebas
             M122Acc.post(gateway, "refill", body,
               M122Acc.signed_headers("e10-secret", body, key: "refill-2"))
               .status_code.should eq(429)
-            sleep 700.milliseconds
+            sleep 2100.milliseconds
             M122Acc.post(gateway, "refill", body,
               M122Acc.signed_headers("e10-secret", body, key: "refill-3"))
               .status_code.should eq(202)
@@ -912,6 +927,8 @@ module Sebas
     end
 
     it "E11 非回环 bind 仅存在 effective mode:none hook 时启动/重载告警，回环与全 hmac 不告警" do
+      STDOUT.puts "M122TRACE e2e E11"
+      STDOUT.flush
       dir = M122Acc.temp_dir("e11-warn")
       FileUtils.mkdir_p(dir / "workflows")
       File.write(dir / "workflows" / "legacy.yaml", M122Acc.workflow_yaml("legacy-hook", "legacy"))
@@ -998,6 +1015,8 @@ module Sebas
     end
 
     it "E16 spec 07/09/10/11、可装载示例、m12-gate 与 CHANGELOG 同步" do
+      STDOUT.puts "M122TRACE e2e E16"
+      STDOUT.flush
       root = Path[File.expand_path("../../", __DIR__)]
       spec07 = File.read(root / "docs/design/spec/07-orchestration.md")
       ["trigger.security", "rate_limit", "timestamp_tolerance_seconds", "401", "400", "413", "429",

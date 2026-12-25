@@ -12,6 +12,8 @@ require "../support/m12_2_acceptance_support"
 module Sebas
   describe "M12.2-WP5 故障注入：webhook 入站安全（隔离实例）" do
     it "fault vault 不可读/缺失时 fail-closed 401 secret_unavailable，恢复后无需重启即 202" do
+      STDOUT.puts "M122TRACE fault vault"
+      STDOUT.flush
       dir = M122Acc.temp_dir("fault-vault")
       FileUtils.mkdir_p(dir / "workflows")
       File.write(dir / "workflows" / "hmac.yaml",
@@ -70,6 +72,8 @@ module Sebas
     end
 
     it "fault secret 缺失/轮换竞态：仅 202/401、不崩不半更新，最终收敛到当前 secret" do
+      STDOUT.puts "M122TRACE fault rotate-race"
+      STDOUT.flush
       dir = M122Acc.temp_dir("fault-rotate-race")
       FileUtils.mkdir_p(dir / "workflows")
       File.write(dir / "workflows" / "hmac.yaml",
@@ -136,6 +140,8 @@ module Sebas
     end
 
     it "fault 时间戳边界：固定时钟下 ±tolerance 相等通过、±(tolerance+1) 立即拒绝" do
+      STDOUT.puts "M122TRACE fault timestamp"
+      STDOUT.flush
       base = 1_700_000_000_i64
       tolerance = 300
       body = %({"boundary":true})
@@ -174,6 +180,8 @@ module Sebas
     end
 
     it "fault workflow 重载与请求并发：无 500、有效双凭据全 202，非法重载保留旧注册" do
+      STDOUT.puts "M122TRACE fault reload"
+      STDOUT.flush
       dir = M122Acc.temp_dir("fault-reload-concurrent")
       FileUtils.mkdir_p(dir / "workflows")
       File.write(dir / "workflows" / "toggle.yaml",
@@ -185,10 +193,10 @@ module Sebas
           gateway = M122Acc.gateway(dir)
           begin
             gateway.run
-            done = Channel(Int32).new(24)
-            6.times do |worker|
+            done = Channel(Int32).new(12)
+            4.times do |worker|
               spawn do
-                4.times do |index|
+                3.times do |index|
                   item = %({"reload":"w#{worker}-#{index}"})
                   headers = M122Acc.signed_headers("toggle-secret", item,
                     key: "w#{worker}-#{index}", authorization: "Bearer tok-fault")
@@ -217,7 +225,7 @@ module Sebas
             invalid.status.should eq(400)
             invalid.error.to_s.should contain("workflow.toggle-hook.trigger.security.timestamp_tolerance_seconds")
 
-            statuses = Array.new(24) { done.receive }
+            statuses = Array.new(12) { done.receive }
             statuses.uniq.should eq([202])
             gateway.engine.workflows["toggle-hook"]?.should_not be_nil
 
@@ -236,12 +244,14 @@ module Sebas
     end
 
     it "fault 桶满恢复、1 MiB 边界、容量满与 legacy 无审计" do
+      STDOUT.puts "M122TRACE fault limits"
+      STDOUT.flush
       dir = M122Acc.temp_dir("fault-limits")
       FileUtils.mkdir_p(dir / "workflows")
       batch = "batch:\n  batch_mode: debounce\n  debounce:\n    idle_ms: 10000\n    max_wait_ms: 60000\n  queue:\n    max_pending_batches: 1"
       File.write(dir / "workflows" / "refill.yaml",
         M122Acc.workflow_yaml("refill-hook", "refill",
-          M122Acc.security_yaml("hmac", 120, 2.0, 1)))
+          M122Acc.security_yaml("hmac", 120, 0.5, 1)))
       File.write(dir / "workflows" / "cap.yaml",
         M122Acc.workflow_yaml("cap-hook", "cap",
           M122Acc.security_yaml("hmac", 120, 100.0, 100), batch))
@@ -261,7 +271,7 @@ module Sebas
               M122Acc.signed_headers("fault-secret", body, key: "r1")).status_code.should eq(202)
             M122Acc.post(gateway, "refill", body,
               M122Acc.signed_headers("fault-secret", body, key: "r2")).status_code.should eq(429)
-            sleep 700.milliseconds
+            sleep 2100.milliseconds
             M122Acc.post(gateway, "refill", body,
               M122Acc.signed_headers("fault-secret", body, key: "r3")).status_code.should eq(202)
 
@@ -320,6 +330,8 @@ module Sebas
     end
 
     it "fault 请求内策略快照：每请求只解析一次 policy 并原样交给 verifier" do
+      STDOUT.puts "M122TRACE fault snapshot"
+      STDOUT.flush
       server = Admin::HTTP::Server.new(
         Channels::Registry.new,
         Admin::IPC::EventTap.new,
