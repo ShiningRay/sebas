@@ -9,6 +9,11 @@
 > sender_name；WP2 #1039 完成 `inbound_raw` 配置/v24 迁移/文件生命周期/适配器留存/`message.raw` 工具与
 > 台账/隔离（E7–E10）；WP3 #1040 完成 RFC822.SIZE 预检/头部占位、v25 清理 sweep 与墓碑/孤儿回收、
 > 入站 scrub、`inbound_drops` 表/下一轮一次性提示与 `inbound.drops.list` 管理命令（E11–E13）；WP4–WP5 待开工。
+> 更新（2026-12-25）：WP4 #1041（PR #1257）文档/示例/CHANGELOG 回写已合入；WP5 #1042 独立验收完成
+> 隔离实例 acceptance spec（`spec/acceptance/m12_3_email_e2e_acceptance_spec.cr` 7 例 +
+> `m12_3_email_fault_acceptance_spec.cr` 3 例）、E1–E16 矩阵、故障注入、No-Go 七条与未验证清单
+> （`m12-gate.md` §8、`m12.3-acceptance.md`）；本地全量 3628 examples 仅既有 Windows 基线 4 项；独立 Verifier 终验与
+> Maintainer Go/No-Go 待做。
 
 ## 1. 范围与裁决
 
@@ -162,6 +167,19 @@ Scribe 落地细化（非新增裁决）：配置段 `inbound_raw`（顶层 `ena
 - 依赖：#1041（WP4）、#927。
 - 验收：契约 §8 E1–E16 每项有证据或明确「未验证」；任一 No-Go 项复现即阻断并交回实现方；WP5 未过，
   不得打 v0.10.0 tag。
+- 实现记录（2026-12-25，#1042）：新增 `spec/support/m12_3_acceptance_support.cr`（隔离临时目录/真实
+  Gateway+store+调度+捕获 Provider/`PrecheckImap` fixture，settle 清理）与
+  `spec/acceptance/m12_3_email_e2e_acceptance_spec.cr`（7 例：E1–E5 十类 #1011 样本+畸形/深度/部件数/
+  未知 charset/非法字节/空正文/空 HTML、E1–E6 Gateway→Provider 十类样本链、E7/E8 配置默认/边界/热更新
+  快照与原件落盘索引、E9/E10/E14 `message.raw` 动作/隔离/护栏/工具面/台账、E12/E13 scrub/drops/提示一次/
+  跨会话、E13 管理面 IPC/HTTP 同源、E11 RFC822.SIZE 预检三路径）、
+  `spec/acceptance/m12_3_email_fault_acceptance_spec.cr`（3 例：E8/E14 raw 写失败/半写/缺失/过期/墓碑/
+  路径穿越/失败隔离/vault 隔离；E13 普通+前台 admission capped；E15 对照组）。未改 `src/`/既有业务
+  spec 逻辑/提案/示例；文档新增 `docs/design/review/m12.3-acceptance.md`、`m12-gate.md` §8、
+  `gates.md` 状态与本 WBS；`CHANGELOG.md` 条目。本地验收+相关定向 63 examples 0 failures；全量
+  `3628 examples, 2 failures, 2 errors, 11 pending`（仅既有 Windows 基线 4 项）；format/ameba 1041/check_docs/verify docs/anchors/release 与 PR CI 结果见
+  `m12.3-acceptance.md` §3。未验证：真实 IMAP/真实邮件语料、Windows 发行包 charset 链长期稳定性、
+  OS ACL/磁盘满、大邮件/高并发性能、macOS（暂停）；独立 Verifier 终验与 v0.10.0 tag 未做。
 
 ## 4. DAG 与开工三闸
 
