@@ -70,7 +70,8 @@ src/platform/
                            # transcript_search_store.cr：会话全文索引原语（TranscriptSearchStoreMethods：
                            # index_transcripts / index_transcripts_batch 事务批量写、search_transcripts 范围过滤
                            # 与 transcripts 真值校验、transcript_search_cursor 游标与格式版本、reset 重建、GC 前缀删；
-                           # M11.5-WP1 #971 / WP2 #972，契约 §4.1/§4.3–§4.5）；store.cr 的 search_memory 缺省排除
+                           # M11.5-WP1 #971 / WP2 #972，契约 §4.1/§4.3–§4.5）；notice_store.cr：广播持久化仓储
+                           # （NOTICE_SCHEMA_V23：broadcasts / broadcast_deliveries，M12.6-WP1 #1065）；store.cr 的 search_memory 缺省排除
                            # kind='session'、index_memory 按 key 删除限定 kind（#971）
   keys/                    # 凭据 keyring / 静态加密（§10.2）；vault 落盘为同目录
                            # temp + fsync + rename（0600，M4x-Setup-WP1 #557 收口原子性）
@@ -204,6 +205,10 @@ src/orchestration/
                            # gateway.cr `build_collaboration_messenger`（registry/store
                            # 就绪后接线），工具面由 GatewayDispatch#attenuated_registry
                            # 按 agent.tools.allow 裁剪（#185/#186，装配未接线即不可见）
+  notices/                 # 公告广播核心（M12.6-WP1 #1065；契约 agent-broadcast-notices.md §5.2）：
+                           # notices.cr/types.cr/errors.cr/admission.cr/broadcaster.cr——Broadcast /
+                           # BroadcastDelivery / BroadcastReceipt、指纹与幂等/重试/聚合、确定性
+                           # delivery_id、Targets 快照与上限校验；落库委托 notice_store.cr
 src/tools/
   registry.cr              # 注册表【A9 升级：replay/risk 类型级字段、allowlist、脱敏】
   executor.cr              # ReAct ToolExecutor + Observer【A6】

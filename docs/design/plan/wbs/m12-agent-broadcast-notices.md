@@ -67,6 +67,16 @@ M12.4 五包（#1048–#1052）与 M12.5 六包（#1055–#1060，WP0 #1054 不�
   幂等 / 部分失败 / 上限 / 重试 / 重开库回读 spec。
 - 依赖：无前置。
 - 验收：契约 §8 E1–E4；回执键与排序稳定；迁移可回放且旧数据不变。
+- 实现记录（2026-12-25，#1065）：新增 `src/orchestration/notices/{notices,types,errors,admission,broadcaster}.cr`
+  ——`Broadcast` / `BroadcastDelivery` / `BroadcastReceipt`、`Limits` 默认 100/4096、词法与 UTF-8/上限校验、
+  内容 SHA-256 指纹、`Broadcaster#emit` 首次原子写广播+逐目标占位 delivery、注入 admission 回调逐目标
+  更新并聚合回执（按 agent 排序）；同 id 同指纹只重试 rejected/skipped、accepted 计 duplicate，不同
+  指纹抛 `BroadcastConflictError`（`code=broadcast_id_conflict`），部分失败不回滚、无自动重试。新增
+  `src/platform/store/notice_store.cr` 与 store `MIGRATIONS` v23（`broadcasts` / `broadcast_deliveries`、
+  主键/UNIQUE/CHECK 与索引；读写、最近列表、按目标更新、计数/别名）；新增
+  `spec/orchestration/notices_spec.cr`（E1–E3 8 例）与 `spec/platform/store/notice_store_spec.cr`
+  （E4 3 例：v22→v23 旧数据不变、重开回读、读写/约束）。文档回写 `spec/03`、`spec/13`、`spec/14` 与
+  本 WBS；未验证：真实 Gateway admission / notice 会话 / 管理命令 / 配置热更新 / 账号健康源（WP2–WP4）。
 
 ### M12.6-WP2 notice 会话与内部投递链路：admission、批次执行与崩溃重放（2.5–4 pd，#1066）
 
