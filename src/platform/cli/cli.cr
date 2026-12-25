@@ -422,12 +422,12 @@ module Sebas
           end
         explicit_config = local_config || global_config
 
-        # token 子命令只写 vault，不依赖完整配置：未显式给配置且默认配置不存在时
-        # 直接取 <home>/data，免得为了 seed 一个 token 还得先搭一份能跑起来的 config。
+        # token 子命令只写 vault、servers 只读 IPC 发现文件，均不依赖完整配置：未显式给配置
+        # 且默认配置不存在时直接取 <home>/data，免得为了 seed token 或查只读状态先搭 config。
         home = Config::HomeResolver.resolve_home(ENV["SEBAS_HOME"]?, nil, Path[Dir.current])
         default_config = home / "config.yaml"
         data_dir =
-          if cleaned_args.first? == "token" && explicit_config.nil? && !File.exists?(default_config)
+          if (cleaned_args.first? == "token" || cleaned_args.first? == "servers") && explicit_config.nil? && !File.exists?(default_config)
             home / "data"
           else
             resolved = resolve_tui_context(explicit_config)
@@ -451,7 +451,7 @@ module Sebas
         puts "  sebas setup [--config config.yaml]  Interactive first-run wizard (needs a TTY)"
         puts "  sebas accounts <list|probe|disable|enable|rotate-credential>  Channel accounts via the running gateway"
         puts "  sebas agents import <path> [--dry-run]  Import AMF batch via the running gateway"
-        puts "  sebas mcp <serve|token>             MCP server (help: sebas mcp)"
+        puts "  sebas mcp <serve|token|servers>     MCP server and read-only client admin (help: sebas mcp)"
         puts "  sebas plugin <subcommand>           Plugin lifecycle (help: sebas plugin)"
         puts "  sebas crashwrite <store-path>       Crash-drill writer (test aid)"
         puts

@@ -163,6 +163,12 @@
 > `RuntimeSnapshot` generation 热更新、旧代 seal/drain、删除/shutdown 回收与有界调用记录。WP3 #1018
 > 只读管理面仍待开工；真实外部 MCP/OAuth、公网与 Web 验收未实测，不在本包宣称。
 
+> **2026-12-25 M12-WP3 只读管理面与文档回写（#1018）**：共享服务新增 `mcp.servers.list/get`、
+> `mcp.bridge.tools.list`、`mcp.calls.get`（GET + token，IPC/HTTP 同形）与 CLI `sebas mcp servers list/get`；
+> gateway 注入当前 `RuntimeSnapshot`，sebas-web 独立 PR 将 `/mcp` 占位改为只读视图并把 Coverage 转为 wired；
+> §10 文档/示例/CHANGELOG 与 `m12-gate.md` 证据已回写。WP3 实现交付待独立 Verifier 终验，不宣称 M12 已完成；
+> v0.10.0 仍须 M12.2-WP5 #1030 与其余 M12.2 清零；真实外部 MCP/OAuth、公网与浏览器真机未实测。
+
 > **2026-12-21 M12.2 入排**：#1003 accepted-design（研判 Q1–Q7 取 Maintainer 勾选项），
 > M12 追加子期 M12.2 五包 #1026–#1030 / 8–12.5 pd（期子卡 #1025），落 per-hook 凭据与 `trigger.security`、
 > HMAC 验签与防重放、per-hook 限流、暴露告警与 `metrics.hooks`；

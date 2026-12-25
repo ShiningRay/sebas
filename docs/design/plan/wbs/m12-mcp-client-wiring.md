@@ -5,9 +5,10 @@
 > 契约：[mcp-client-wiring.md](../../proposals/mcp-client-wiring.md)；
 > Proposal [#1000](https://github.com/ShiningRay/sebas/issues/1000) 已 accepted-design 并排入 M12。
 > 期子卡：[#1015](https://github.com/ShiningRay/sebas/issues/1015)；工作包 #1016–#1018。
-> 实现进度（2026-12-24）：WP1 #1016（PR #1227）完成 `mcp.servers` 配置模型、双 transport 静态校验、
+> 实现进度（2026-12-25）：WP1 #1016（PR #1227）完成 `mcp.servers` 配置模型、双 transport 静态校验、
 > token_ref 稳定别名与失败原子性；WP2 #1017 完成 Manager/双 transport/目录桥接/default-deny/generation
-> 生产装配（待独立验收）；WP3 #1018 待开工。
+> 生产装配（待独立验收）；WP3 #1018 完成四只读命令/IPC/HTTP/CLI/sebas-web 只读视图与文档回写
+> （待独立 Verifier 验收；不宣称 M12 完成，v0.10.0 还须 M12.2-WP5 #1030 与其余 M12.2 清零）。
 
 ## 1. 范围与裁决
 
@@ -111,6 +112,14 @@ M12 成为 active 主线的前置是 M11 清零；这只是排期顺序，不为
 - Automation scope（仅主仓）：`src/admin/`、`src/platform/cli/`、`spec/admin/`、`spec/platform/cli/`、
   `docs/`、`examples/`。
   sebas-web 的改动在该仓独立 PR 留证，不写主仓 scope。
+- 实现记录（2026-12-25，#1018）：新增 `src/admin/service/mcp_view.cr`（`mcp.servers.list/get`、
+  `mcp.bridge.tools.list`、`mcp.calls.get` 单点；安全配置白名单、有界脱敏错误、schema 摘要、可见性/
+  排除原因、受限调用摘要）、`command_handlers/mcp_read.cr`（四条 GET，默认 token）、
+  `gateway_mcp_admin.cr`（注入当前 `RuntimeSnapshot`，IPC/HTTP 同实例）、CLI `sebas mcp servers list/get`
+  （`mcp_servers_command.cr`，经既有 IPC client、人读渲染）；新增 `spec/admin/mcp_view_spec.cr`、
+  `mcp_admin_transport_spec.cr` 与 `spec/platform/cli/mcp_servers_command_spec.cr`；sebas-web 独立 PR
+  `/mcp` 只读视图 + Coverage 转 wired；§10 文档/示例/CHANGELOG 回写，证据并入 `m12-gate.md`。
+  未验证：真实外部 MCP/OAuth、公网部署与浏览器真机展示。
 
 ## 4. DAG 与开工三闸
 

@@ -67,3 +67,34 @@ sebas mcp token delete mcp/server/token            # 幂等
 ```
 
 客户端侧把 `url` 换成 `http://127.0.0.1:<gateway 端口>/mcp` 即可，`Authorization` 用同一个 token。
+
+## MCP Client（`mcp.servers`，M12-WP3 只读管理示例）
+
+完整双 transport 安全样例见 [`client.example.yaml`](client.example.yaml)：`local-demo`（stdio，argv 不经 shell、
+仅白名单 env）与 `remote-demo`（Streamable HTTP，HTTPS + `auth.token_ref: mcp/remote-demo/oauth`）。
+两个 server 默认 `enabled: false`，避免示例配置直接拉起进程或访问示例域名；确认命令/URL 后再改为 `true`。
+样例不含真实 token、URL 凭据或宿主秘密。
+
+- MCP 来源默认 **default-deny**：目标 Agent 的 `tools.allow` 必须精确列出 `mcp.<server_id>.<tool_name>`
+  （`"*"` 不隐含放行 MCP），`local-demo` 示例只列了两个示例名；实际工具名以 `mcp.bridge.tools.list` 为准。
+- 配置是唯一写真相；IPC / admin HTTP / CLI / sebas-web 只读，不提供新增、启停或删除 server 命令。
+- CLI（经本机已运行 gateway 的 IPC discovery，不直读 SQLite）：
+
+```sh
+sebas mcp servers list
+sebas mcp servers get local-demo
+```
+
+- 管理 HTTP（均须 `Authorization: Bearer <SEBAS_HTTP_TOKEN>`；IPC 同一 JSON）：
+
+```sh
+curl -H "Authorization: Bearer $SEBAS_HTTP_TOKEN" http://127.0.0.1:18790/api/v1/mcp.servers.list
+curl -H "Authorization: Bearer $SEBAS_HTTP_TOKEN" http://127.0.0.1:18790/api/v1/mcp.servers.get?server_id=local-demo
+curl -H "Authorization: Bearer $SEBAS_HTTP_TOKEN" http://127.0.0.1:18790/api/v1/mcp.bridge.tools.list
+curl -H "Authorization: Bearer $SEBAS_HTTP_TOKEN" "http://127.0.0.1:18790/api/v1/mcp.calls.get?request_id=<opaque-id>"
+```
+
+- `mcp.servers.get` 的 `config` 只含预算/策略/auth 模式摘要，不含 env、URL、token_ref、client_id 或命令；
+  `discovery_errors` 与 schema 摘要均有界脱敏，`mcp.calls.get` 只返回结果摘要而非完整正文。
+  既有 `mcp.tools.list` / `mcp.tools.call` 仍是 Server Facade 专有 IPC 帧，不混用。
+- 本地 fake server / 环回示例只证明协议与治理链，不代表真实外部 MCP 服务或 OAuth 兼容性；真实服务未实测。
