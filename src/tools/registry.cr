@@ -196,7 +196,12 @@ module Sebas
       approval_mode : String = "deny",
       # 协作 turn 的链路跳数（#186）：绑定启动本 turn 的 delivery——message_agent
       # 缺省 hops 取此值而非会话 memo（同会话多链路并发时 memo 会被新链覆盖）
-      collab_hops : Int64? = nil
+      collab_hops : Int64? = nil,
+      # 终答自动回投（主 turn 守卫）：AgentRuntime 的 round_ctx 置 true——
+      # 本轮终答由 gateway.process_message 自动发回会话来源，message.send
+      # 再发往同一来源三元组会被拒绝（否则用户收到工具消息 + 终答两条）；
+      # gateway 执行该自动投递时构造的 ctx 保持 false（那次投递本身合法）。
+      auto_deliver_final_reply : Bool = false
 
     abstract class Tool
       getter name : String
