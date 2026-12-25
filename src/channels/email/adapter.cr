@@ -7,6 +7,7 @@ require "./reconnect_backoff"
 require "../common/token_provider"
 require "../common/markdown"
 require "../../platform/config/schema"
+require "../../platform/store/store"
 
 # email 渠道适配器（M0-WP4）：IMAP IDLE 收信 → InboundMessage 入总线；SMTP 出站。
 # fiber-per-account（§4.1）；IDLE ≤29min 重发；UIDVALIDITY 变化全量重扫口径留 M1 补。
@@ -32,6 +33,11 @@ module Sebas
         # 认证失败（NO AUTHENTICATIONFAILED 等）也走同一退避——坏凭据下每 5 秒
         # 重试一次既没收益又刷日志；封顶 60s 后仍持续重试，凭据修复后自动恢复。
         @backoff : ReconnectBackoff
+        # 原件留存快照（启动/热更新/账号新建或轮换三路径传入同一 Config 值对象）；
+        # 热更新只替换快照引用，下一次收信生效。
+        property inbound_raw : Platform::Config::InboundRawConfig
+        @store : Platform::Store::Store?
+        @raw_data_dir : Path?
 
         def initialize(account : Platform::Config::EmailAccount, @bus : Platform::Bus::Bus,
                        provider : Common::TokenProvider? = nil, idle_poll : Time::Span = 29.minutes,
@@ -42,7 +48,11 @@ module Sebas
                        sleeper : Proc(Time::Span, Nil)? = nil,
                        idle_finish_timeout : Time::Span = 30.seconds,
                        poll_interval : Time::Span = 5.minutes,
-                       enable_poll : Bool = true)
+                       enable_poll : Bool = true,
+                       inbound_raw : Platform::Config::InboundRawConfig = Platform::Config::InboundRawConfig.new,
+                       data_dir : String | Path? = nil,
+                       store : Platform::Store::Store? = nil,
+                       config : Platform::Config::Config? = nil)
           super("email", account.id)
           @account = account
           @provider = provider || Common::StaticTokenProvider.new(account.credentials["password"]? || "")
@@ -64,6 +74,9 @@ module Sebas
           @smtp_tls = smtp_tls || account.smtp.try(&.tls) || "implicit"
           @running = Atomic(Bool).new(false)
           @health = "offline"
+          @inbound_raw = config ? config.inbound_raw : inbound_raw
+          @store = store
+          @raw_data_dir = data_dir ? Path[data_dir] : store.try(&.path.parent)
           @client_mutex = Mutex.new
           @current_client = nil.as(ImapClient?)
         end
@@ -323,10 +336,20 @@ module Sebas
             mails = client.fetch_since(current.to_s, ImapClient::FETCH_BATCH)
             break if mails.empty?
             mails.each do |mail|
-              advance_cursor(mail.uid.to_i64)
               parsed = mail.parsed || Mime::ParsedMail.new(
                 from: mail.from, subject: mail.subject, text: mail.body)
-              publish_inbound(mail.uid, parsed)
+              if self_sent?(parsed.from)
+                # 自己发出的信被 IMAP 收回：不落原件、不投总线，游标照常推进。
+                Log.info { "skip self-sent mail (account=#{@account.id}, user=#{@account.masked_user}, uid=#{mail.uid}, subject=#{parsed.subject})" }
+                advance_cursor(mail.uid.to_i64)
+                next
+              end
+              # 顺序契约（§5.3）：event_id 派生 → 写原件 → 推进游标 → 发布；
+              # 写原件失败只告警，绝不阻断解码正文投递与游标推进。
+              event_id = event_id_for(mail.uid)
+              retained = retain_raw(event_id, mail.raw)
+              advance_cursor(mail.uid.to_i64)
+              publish_inbound(mail.uid, parsed, event_id, retained)
             end
           end
         end
@@ -339,17 +362,14 @@ module Sebas
 
         # M12.3-WP1 #1038：adapter 只消费 ParsedMail（MailSummary 仅是兼容包装，
         # 旧构造方的字段在 drain 边界投影为最小 ParsedMail）。
-        private def publish_inbound(uid : String, parsed : Mime::ParsedMail) : Nil
+        private def publish_inbound(uid : String, parsed : Mime::ParsedMail,
+                                    event_id : String? = nil, retained : Bool = false) : Nil
           from = parsed.from
           subject = parsed.subject
           body = Mime.render_body(parsed)
           from_display = parsed.from_display
-          if self_sent?(from)
-            # 自己发出的信被 IMAP 收回（含副本同步、自投递测试）：并入站会与自身
-            # 无限对聊。游标照常推进，只是不投总线。
-            Log.info { "skip self-sent mail (account=#{@account.id}, user=#{@account.masked_user}, uid=#{uid}, subject=#{subject})" }
-            return
-          end
+          eid = event_id || event_id_for(uid)
+          body = append_raw_hint(body, eid) if retained
           target = Platform::Bus::ConversationTarget.new(
             channel_type: "email",
             account_id: @account.id,
@@ -358,7 +378,7 @@ module Sebas
             sender_id: from,
           )
           @bus.publish(target.to_inbound(
-            event_id: event_id_for(uid),
+            event_id: eid,
             content: body,
             subject: subject,
             sender_name: from_display,
@@ -374,6 +394,35 @@ module Sebas
             return "email:#{@account.id}:#{namespace}:#{uid}"
           end
           "email:#{@account.id}:#{uid}"
+        end
+
+        # 原件写盘：仅 enabled 且不超过 max_message_bytes 时写；失败只告警（含
+        # event_id，不含正文/秘密）并返回 false，正文与游标不受影响。
+        private def retain_raw(event_id : String, raw : String?) : Bool
+          cfg = @inbound_raw
+          return false unless cfg.enabled?
+          raw_bytes = raw.try(&.to_slice)
+          return false unless raw_bytes
+          if raw_bytes.size > cfg.max_message_bytes
+            Log.warn { "inbound raw skipped: exceeds max_message_bytes (event=#{event_id}, bytes=#{raw_bytes.size}, limit=#{cfg.max_message_bytes})" }
+            return false
+          end
+          if store = @store
+            store.write_inbound_raw_file(event_id, raw_bytes)
+          elsif dir = @raw_data_dir
+            Platform::Store::InboundRawFiles.new(dir).write(event_id, raw_bytes)
+          else
+            Log.warn { "inbound raw skipped: no data_dir/store configured (event=#{event_id})" }
+            return false
+          end
+          true
+        rescue ex : ::Exception
+          Log.warn { "inbound raw write failed (event=#{event_id}): #{ex.class}" }
+          false
+        end
+
+        private def append_raw_hint(body : String, event_id : String) : String
+          "#{body}\n\n[mail raw retained: event_id=#{event_id}; use message.raw to read it]"
         end
 
         # 发件人是否就是本账号（大小写不敏感；角括号与显示名由 from_address 归一）

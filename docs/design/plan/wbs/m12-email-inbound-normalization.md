@@ -6,7 +6,8 @@
 > Proposal [#1011](https://github.com/ShiningRay/sebas/issues/1011) 于 2026-12-21 accepted-design 并排入 M12.3。
 > 期子卡 #1037。
 > 实现进度（2026-12-25）：WP1 #1038（PR #1229）完成纯 Crystal MIME 解析/正文渲染、charset 转码探针与来源
-> sender_name；WP2–WP5 待开工。
+> sender_name；WP2 #1039 完成 `inbound_raw` 配置/v24 迁移/文件生命周期/适配器留存/`message.raw` 工具与
+> 台账/隔离（E7–E10）；WP3–WP5 待开工。
 
 ## 1. 范围与裁决
 
@@ -73,6 +74,31 @@ Scribe 落地细化（非新增裁决）：配置段 `inbound_raw`（顶层 `ena
 - 依赖：#1038（WP1）、#927。
 - 验收：契约 §8 E7–E10；默认关闭零文件零行、权限/哈希/索引回读、跨会话与前台档负例、附件不穿越且不
   回 base64、`session.read` 与既有工具不回归。
+- 实现记录（2026-12-25，#1039）：新增 `src/platform/config/inbound_raw_config.cr`（`InboundRawConfig` /
+  `InboundRawConfigValidation`；`enabled` 默认 false、`max_message_bytes` 26_214_400/1..67108864、
+  `retain_days` 30/1..365；原始 YAML 未知键/类型/范围与 typed 校验；热更新失败保旧）与 `schema.cr` 顶层
+  `inbound_raw` 字段、`loader.cr` 接入。`src/platform/store/inbound_raw_store.cr` 增 v24
+  `INBOUND_RAW_SCHEMA_V24`（`inbound_raw` 表 `(session_key,received_at)` 索引）、`InboundRawFiles`
+  （`<data_dir>/inbound_raw/<sha256(event_id)>.eml` 0700/0600 同目录 temp+fsync+rename、相对路径与附件名
+  净化/attachments 目录限制、附件 0600）与 `Store` 索引/文件入口（`record_inbound_raw` 仅文件存在时
+  `INSERT OR IGNORE` 幂等、`inbound_raw_for_session` 倒序）。`mime.cr` 增 `inspect_document` 原件视图
+  （附件解码字节、部件树摘要、html/text 回退），`imap_client.cr` `MailSummary` 尾置 `raw`；
+  `EmailChannelAdapter` 增 `inbound_raw` 快照（启动/热更新/账号新建与轮换四路径同一对象，Gateway 变更后
+  更新已运行 adapter）、event_id 派生后推进游标前写 raw、写盘失败仅 warn 不阻断正文/游标、仅成功留存
+  在正文末附 `event_id`+`message.raw` 提示；Gateway 普通与前台 admission accepted 后
+  `record_inbound_raw`，duplicate/rejected/无文件不建行。新增 `src/tools/message_raw_tool.cr` 注册进
+  `Tools.default_registry` 基础面（无参清单≤50/结构/part 分页 offset≥0 max_chars 1..8000 默认 4000/
+  附件按序号或文件名解出；恒包 `[UNTRUSTED_MAIL_RAW ...]` 并转义伪造边界；仅 `ctx.session_key` 查询，
+  foreign/unknown 同为 `not_found`、`session_key` 越权 `scope_denied`、关闭/过期/缺失/损坏/越界 path
+  为 `raw_unavailable`、无 part/附件为 `part_unavailable`；`ReplaySemantics::Safe`/`Risk::Low`/
+  `SideEffect::FileWrite`/`self_records_effects?`，仅附件解出记一笔 `FileWrite`；不进
+  `Reception::READ_ONLY_TOOLS` 与 Fork 默认只读档）。spec：`inbound_raw_config_spec.cr`（4 例）、
+  `inbound_raw_store_spec.cr`（5 例 v23→v24/文件权限/路径拒绝/索引幂等/附件）、
+  `email_raw_retention_spec.cr`（4 例 关闭零文件零行/启用提示与哈希回读/写盘失败不阻断/超限与快照热换）、
+  `message_raw_tool_spec.cr`（6 例 结构清单跨会话/分页边界与转义/附件与台账/过期缺失越界/50 上限/E10
+  工具面）、`gateway_inbound_raw_spec.cr`（3 例 启动热更新账号新建轮换快照/普通+前台索引与重复幂等/
+  rejected 不写）。文档回写 `spec/03`、`spec/13`、`spec/14` 与本 WBS；未验证：真实 IMAP/真实语料、
+  三平台文件权限与长期行为、WP3 sweep/预检/scrub/丢弃（#1040）、WP4 文档全量（#1041）与 WP5 独立验收（#1042）。
 
 ### M12.3-WP3 体积预检、清理与丢弃可观测：RFC822.SIZE、保留期 sweep 与 inbound drops（1.5–2.5 pd，#1040）
 

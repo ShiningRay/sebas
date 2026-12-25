@@ -3,6 +3,7 @@ require "./registry"
 require "./file_write"
 require "./topic_tools"
 require "./session_search_tool"
+require "./message_raw_tool"
 require "./skills_tools"
 require "../channels/registry"
 require "../platform/store/store"
@@ -379,7 +380,8 @@ module Sebas
 
     # 默认工具面（M0-WP6 交付：发消息/读邮件替代=记忆+会话；M4.2-WP2 增
     # file.write 最小文件写示例，L1 副作用归属与冲突检测的 e2e 载体）
-    def self.default_registry(channels : Channels::Registry) : Registry
+    def self.default_registry(channels : Channels::Registry,
+                              inbound_raw : ::Sebas::Platform::Config::InboundRawConfig? = nil) : Registry
       registry = Registry.new
       registry.register(MessageSendTool.new(channels))
       registry.register(MemorySearchTool.new)
@@ -389,6 +391,7 @@ module Sebas
       registry.register(SessionTopicsTool.new)
       registry.register(SessionTopicReadTool.new)
       registry.register(FileWriteTool.new)
+      registry.register(MessageRawTool.new(inbound_raw))
       # 技能工具面（M7.4-WP2 #445）：根由装配方注入（Gateway 与注入共用同一根）；
       # default_registry 不传根 = 无技能库，工具仍注册但明确报「未配置」，
       # 免得按工具名裁剪的配置在换装配路径时静默少一个工具。

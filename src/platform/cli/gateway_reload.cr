@@ -39,7 +39,8 @@ module Sebas
             next unless account
             # Q4（M8.8-WP1 #846）：凭据不齐的显式账号不装配
             next unless account.credentials_complete?
-            adapter = Channels::Email::EmailChannelAdapter.new(account, @bus)
+            adapter = Channels::Email::EmailChannelAdapter.new(account, @bus,
+              inbound_raw: new_config.inbound_raw, store: @store, data_dir: @data_dir)
             @channels.register(adapter)
             @supervisor.register(adapter) == :parked || @supervisor.start_account(adapter)
           end
@@ -64,7 +65,8 @@ module Sebas
             # stop 只作用于旧对象（迟到的旧代通知不伤新实例），再「停旧 →
             # 注册新 → 启动新」（replace_account）
             old_adapter = @supervisor.adapter_for("email", account.id)
-            adapter = Channels::Email::EmailChannelAdapter.new(account, @bus)
+            adapter = Channels::Email::EmailChannelAdapter.new(account, @bus,
+              inbound_raw: new_config.inbound_raw, store: @store, data_dir: @data_dir)
             @channels.remove("email", account.id)
             if old_adapter
               @supervisor.replace_account(old_adapter, adapter)
@@ -160,8 +162,19 @@ module Sebas
             candidate.rollback!
             raise ex
           end
+          update_email_inbound_raw(new_config.inbound_raw)
           reapply_calendar_sync(new_config) # 只读镜像驱动：连接器签名变了才停旧起新；放末尾，失败路径不经过
           Config::ApplyOutcome.new(restart_required, degraded)
+        end
+
+        # inbound_raw 快照热换：已运行 email 适配器共用同一配置值对象引用；
+        # 配置重载成功（MCP generation 已提交）后一次性替换，下一次收信生效。
+        private def update_email_inbound_raw(snapshot : Config::InboundRawConfig) : Nil
+          @channels.all.each do |adapter|
+            if email = adapter.as?(Channels::Email::EmailChannelAdapter)
+              email.inbound_raw = snapshot
+            end
+          end
         end
       end
     end

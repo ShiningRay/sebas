@@ -69,6 +69,35 @@ module Sebas
           end
         end
 
+        # 原件取证视图（M12.3-WP2 #1039）：message.raw 结构/分页/附件解出共用。
+        # attachments 携带解码后的原始字节，但不进渲染正文/提示。
+        record AttachmentData,
+          filename : String?,
+          content_type : String,
+          bytes : Bytes,
+          disposition : String = "attachment"
+
+        record PartSummary,
+          depth : Int32,
+          content_type : String,
+          filename : String?,
+          bytes : Int32,
+          disposition : String?,
+          children : Int32
+
+        record RawDocument,
+          parsed : ParsedMail,
+          attachments : Array(AttachmentData),
+          parts : Array(PartSummary),
+          raw_bytes : Bytes,
+          html_content : String = "",
+          text_content : String = "" do
+          def raw_text : String
+            text = String.new(raw_bytes)
+            text.valid_encoding? ? text : text.scrub
+          end
+        end
+
         # 解析入口：永不抛出；内部异常降级为 warnings 与空字段。
         def self.parse(raw : String) : ParsedMail
           warnings = [] of String
@@ -82,6 +111,70 @@ module Sebas
 
         def self.parse_message(raw : String) : ParsedMail
           parse(raw)
+        end
+
+        # message.raw 使用的原件文档视图：解析失败不抛异常，返回空字段+warning。
+        def self.inspect_document(raw : String) : RawDocument
+          warnings = [] of String
+          begin
+            parser = Parser.new(warnings)
+            parsed = parser.parse(raw)
+            attachments = (parser.attachment_candidates || [] of AttachmentCandidate).map do |candidate|
+              entity = candidate.entity
+              AttachmentData.new(entity.filename, entity.content_type, entity.body, candidate.disposition)
+            end
+            parts = [] of PartSummary
+            if root = parser.root_entity
+              collect_part_summaries(root, 0, parts)
+            end
+            html_content = parsed.html
+            if html_content.empty? && (root = parser.root_entity)
+              if entity = find_text_entity(root, "text/html")
+                decoded = Mime.decode_charset(entity.body, entity.charset, warnings)
+                html_content = decoded.text
+              end
+            end
+            text_content = parsed.text
+            if text_content.empty? && (root = parser.root_entity)
+              if entity = find_text_entity(root, "text/plain")
+                decoded = Mime.decode_charset(entity.body, entity.charset, warnings)
+                plain = Mime.normalize_body_text(decoded.text)
+                if marker = decoded.marker
+                  text_content = plain.empty? ? marker : "#{marker}\n#{plain}"
+                else
+                  text_content = plain
+                end
+              end
+            end
+            RawDocument.new(parsed, attachments, parts, raw.to_slice, html_content, text_content)
+          rescue ex : ::Exception
+            warnings << "parse failed: #{ex.class}"
+            RawDocument.new(ParsedMail.new(warnings: warnings), [] of AttachmentData,
+              [] of PartSummary, raw.to_slice)
+          end
+        end
+
+        def self.collect_part_summaries(entity : Entity, depth : Int32,
+                                        list : Array(PartSummary)) : Nil
+          list << PartSummary.new(
+            depth, entity.content_type, entity.filename, entity.body.bytesize,
+            entity.disposition, entity.children.size
+          )
+          entity.children.each do |child|
+            collect_part_summaries(child, depth + 1, list)
+          end
+        end
+
+        def self.find_text_entity(entity : Entity, media_type : String) : Entity?
+          if entity.children.empty? && entity.content_type == media_type
+            return entity
+          end
+          entity.children.each do |child|
+            if found = find_text_entity(child, media_type)
+              return found
+            end
+          end
+          nil
         end
 
         # 正文渲染入口：纯文本 + 末尾附件清单，text ≤16 KiB、清单 ≤64 项、总长 ≤24 KiB。
@@ -242,6 +335,8 @@ module Sebas
         # 内部解析器：所有字节切分在 Bytes 上进行，避免非法 UTF-8 触发正则/字符异常。
         private class Parser
           getter warnings : Array(String)
+          getter root_entity : Entity? = nil
+          getter attachment_candidates : Array(AttachmentCandidate)? = nil
           @part_count = 0
           @part_limit_warned = false
 
@@ -295,7 +390,7 @@ module Sebas
               Attachment.new(entity.filename, entity.content_type, entity.body.bytesize, candidate.disposition)
             end
 
-            ParsedMail.new(
+            parsed = ParsedMail.new(
               from: from,
               from_display: from_display,
               subject: subject,
@@ -308,6 +403,9 @@ module Sebas
               attachments: attachments,
               warnings: @warnings,
             )
+            @root_entity = root
+            @attachment_candidates = selection.attachments
+            parsed
           end
 
           private def optional_header(headers : Hash(String, String), name : String) : String?

@@ -126,7 +126,7 @@ module Sebas
                                 extra_reserved_names : Array(String) = [] of String) : Face
         # 1) 基础面 + 技能面。基础面自带一次 skills 注册（nil 根），这里用真实根
         #    重注册——`register` 覆盖同名，不会出现两套。
-        registry = Tools.default_registry(channels)
+        registry = Tools.default_registry(channels, config.inbound_raw)
         Tools.register_skills_tools(registry, skills_root)
 
         # 2) 协作面：messenger 为 nil 时该方法返回 false（未接线，不注册）。

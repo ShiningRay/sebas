@@ -21,6 +21,7 @@ require "./transcript_source_store"
 require "./search_text"
 require "./transcript_search_store"
 require "./notice_store"
+require "./inbound_raw_store"
 require "../bus/message_source"
 require "digest/sha256"
 require "../../log"
@@ -900,6 +901,9 @@ module Sebas
         # v23（M12.6-WP1 #1065）：Agent 广播持久化——broadcasts（一条广播一行）
         # 与 broadcast_deliveries（每目标一行，确定性 delivery_id），见 notice_store.cr。
         Migration.new(23, NOTICE_SCHEMA_V23),
+        # v24（M12.3-WP2 #1039）：email 原件留存索引 inbound_raw（元数据 + 相对路径，
+        # 文件本体在 data_dir/inbound_raw/ 磁盘，不写 BLOB），见 inbound_raw_store.cr。
+        Migration.new(24, INBOUND_RAW_SCHEMA_V24),
       ]
 
       class Store
@@ -920,6 +924,7 @@ module Sebas
         include ::Sebas::Platform::Store::TranscriptSourceStoreMethods
         include ::Sebas::Platform::Store::TranscriptSearchStoreMethods
         include ::Sebas::Platform::Store::NoticeStoreMethods
+        include ::Sebas::Platform::Store::InboundRawStoreMethods
 
         getter db : ::DB::Database
         getter path : Path
