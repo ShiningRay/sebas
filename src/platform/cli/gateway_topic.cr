@@ -3,6 +3,7 @@
 # turn 边界 token 触发（M11.6-WP2 #981，契约 compaction-token-trigger.md
 # §4.2/§4.3/§4.5）的 gateway 薄封装也落在这里：messages 组装后、runtime.run 前。
 # 本 module 由 Gateway include，方法直接访问宿主的 @store / @lifecycle_store。
+require "../../agents/transcript_messages"
 require "../../sessions/compaction/segment_sealer"
 require "../../sessions/compaction/token_trigger"
 require "./usage_calibration"
@@ -20,7 +21,8 @@ module Sebas
           prefix_segments = Sessions::Compaction::Settings.resolve(Config::CURRENT.get, agent_name).prefix_segments
           sealed = @store.sealed_topic_segments(session_key, prefix_segments)
           open = @store.open_topic_segment(session_key)
-          TopicPrefix.build(kind, sealed, @store.transcripts(session_key),
+          rows = ::Sebas::Agents::TranscriptMessages.enrich(@store.transcripts(session_key), @store)
+          TopicPrefix.build(kind, sealed, rows,
             open.try(&.first_transcript_id), window)
         end
 
