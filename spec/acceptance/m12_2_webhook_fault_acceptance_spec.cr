@@ -12,8 +12,6 @@ require "../support/m12_2_acceptance_support"
 module Sebas
   describe "M12.2-WP5 故障注入：webhook 入站安全（隔离实例）" do
     it "fault vault 不可读/缺失时 fail-closed 401 secret_unavailable，恢复后无需重启即 202" do
-      STDOUT.puts "M122TRACE fault vault"
-      STDOUT.flush
       dir = M122Acc.temp_dir("fault-vault")
       FileUtils.mkdir_p(dir / "workflows")
       File.write(dir / "workflows" / "hmac.yaml",
@@ -72,8 +70,6 @@ module Sebas
     end
 
     it "fault secret 缺失/轮换竞态：仅 202/401、不崩不半更新，最终收敛到当前 secret" do
-      STDOUT.puts "M122TRACE fault rotate-race"
-      STDOUT.flush
       dir = M122Acc.temp_dir("fault-rotate-race")
       FileUtils.mkdir_p(dir / "workflows")
       File.write(dir / "workflows" / "hmac.yaml",
@@ -140,8 +136,6 @@ module Sebas
     end
 
     it "fault 时间戳边界：固定时钟下 ±tolerance 相等通过、±(tolerance+1) 立即拒绝" do
-      STDOUT.puts "M122TRACE fault timestamp"
-      STDOUT.flush
       base = 1_700_000_000_i64
       tolerance = 300
       body = %({"boundary":true})
@@ -180,8 +174,6 @@ module Sebas
     end
 
     it "fault workflow 重载与请求并发：无 500、有效双凭据全 202，非法重载保留旧注册" do
-      STDOUT.puts "M122TRACE fault reload"
-      STDOUT.flush
       dir = M122Acc.temp_dir("fault-reload-concurrent")
       FileUtils.mkdir_p(dir / "workflows")
       File.write(dir / "workflows" / "toggle.yaml",
@@ -244,8 +236,6 @@ module Sebas
     end
 
     it "fault 桶满恢复、1 MiB 边界、容量满与 legacy 无审计" do
-      STDOUT.puts "M122TRACE fault limits"
-      STDOUT.flush
       dir = M122Acc.temp_dir("fault-limits")
       FileUtils.mkdir_p(dir / "workflows")
       batch = "batch:\n  batch_mode: debounce\n  debounce:\n    idle_ms: 10000\n    max_wait_ms: 60000\n  queue:\n    max_pending_batches: 1"
@@ -330,8 +320,6 @@ module Sebas
     end
 
     it "fault 请求内策略快照：每请求只解析一次 policy 并原样交给 verifier" do
-      STDOUT.puts "M122TRACE fault snapshot"
-      STDOUT.flush
       server = Admin::HTTP::Server.new(
         Channels::Registry.new,
         Admin::IPC::EventTap.new,
