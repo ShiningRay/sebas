@@ -8,7 +8,7 @@
 
 | 场景 | 默认行为 |
 |---|---|
-| 路由无匹配 binding | **丢弃** + 审计日志（Hermes） |
+| 路由无匹配 binding | 非 solo（缺省 `multi`）：丢弃 + 审计日志；显式 `solo`：直达唯一 agent（见 §3.5） |
 | 回调无对应 adapter / 验签失败 | 404 / 401-403（Hermes） |
 | 企微回调 receiveid(corpid) 不匹配 | 拒绝（防跨企业混串，渠道笔记 d3） |
 | secret 无 scope（工具试图读不属于当前账号/agent 的凭据） | **raise 拒绝**（Hermes `UnscopedSecretError`；本平台经类型系统：凭据句柄构造时绑定账号命名空间，拿不到别人的句柄） |
@@ -21,6 +21,9 @@
 | MCP 发现非法/重复/撞名条目 | 逐条隐藏并记有界脱敏发现错误，不覆盖既有工具、不中断后续合法条目 |
 | MCP HTTP 目标/重定向/DNS 变化 | 静态 HTTPS + 连接时对全部解析地址重校验，实际 dial 用通过校验的数值 IP；禁 userinfo/fragment/重定向/私网回环链路本地与保留范围 |
 | MCP 401/鉴权失败 | 刷新令牌一次（有界）再试；失败进入 degraded，不无鉴权重试，token/响应正文不进错误、日志、快照或调用记录 |
+
+> `mode: solo` 还会显式放开群聊显式绑定独占与 `weixin`/`qqbot` owner-only 无绑定丢弃；这是操作者选择的
+> 便利模式而非默认安全基线，影响面与收敛建议见 [§3.5](03-core-concepts.md)。非 solo 上表默认不变。
 
 ### 10.2 凭据保护
 

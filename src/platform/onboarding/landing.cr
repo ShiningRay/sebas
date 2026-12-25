@@ -154,7 +154,9 @@ module Sebas
             notes << "已覆盖原有账号 #{request.channel}/#{request.account_id} 的配置与凭据"
           end
           if request.creator.nil?
-            if request.channel == "dingtalk"
+            if landing_solo?(merge.yaml)
+              notes << "平台未返回创建者标识：未自动生成访问绑定；solo 模式默认路由仍放行入站到唯一 agent。"
+            elsif request.channel == "dingtalk"
               notes << "平台未返回创建者标识：未自动生成访问绑定，账号尚未配对；" \
                        "请完成钉钉 owner 配对后再使用（配对前不会放行任何发送者）。"
             else
@@ -166,6 +168,13 @@ module Sebas
             return failure
           end
           probe_and_receipt(request, notes)
+        end
+
+        # notes 文案判定与已通过的 build_merged 校验用同一 Loader（含 env 展开）；失败不会到这里，兜底 false。
+        private def landing_solo?(yaml : String) : Bool
+          Config::Loader.from_content(yaml, @config_path.parent).solo?
+        rescue Config::ConfigError
+          false
         end
 
         private def read_config : String

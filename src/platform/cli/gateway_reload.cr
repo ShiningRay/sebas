@@ -149,21 +149,25 @@ module Sebas
           # wire_compaction 含 idle_sealer 处理：复用运行中的封口作业，只换
           # runner/compactor（#554 核验 m2）——重建实例会既未 start 也漏 stop
           wire_hook_faces; wire_compaction; @engine.hook_bus = @hook_bus
-          @rules = rebuilt_rules
-          rebuilt_providers.each { |name, provider| @providers.replace(name, provider) }
           # M12-WP2 #1017：先 prepare 候选 MCP generation（合法配置连接失败只
-          # degraded，不阻断 apply）；再以单个 RuntimeSnapshot 原子提交
-          # config/目录/授权/Manager，随后 seal/drain/stop 旧代。prepare 或
-          # 提交失败时 ensure 回收候选，ReloadManager 回滚 CURRENT，旧快照继续。
+          # degraded，不阻断 apply）；再提交 MCP RuntimeSnapshot（目录/授权/Manager），
+          # 随后 seal/drain/stop 旧代。Gateway 的 @config/@rules 不在此提前换。
           candidate = prepare_mcp_candidate(new_config)
           begin
-            commit_mcp_candidate(candidate, new_config)
+            commit_mcp_candidate(candidate)
           rescue ex
             candidate.rollback!
             raise ex
           end
           update_email_inbound_raw(new_config.inbound_raw)
-          reapply_calendar_sync(new_config) # 只读镜像驱动：连接器签名变了才停旧起新；放末尾，失败路径不经过
+          reapply_calendar_sync(new_config) # 只读镜像驱动：连接器签名变了才停旧起新；提交前最后一步
+          # 先替换已构建好的 provider（池内纯内存写），再紧邻提交 @config 与 @rules——
+          # 两条引用赋值之间无 IO/让出 fiber；此后没有任何可失败步骤。MCP prepare、
+          # drain/stop、日历重应用或 inbound_raw 更新任一失败时，@config 与 @rules
+          # 都仍是旧快照，ReloadManager 回滚 CURRENT 后不会出现跨源分裂或残留被拒路由。
+          rebuilt_providers.each { |name, provider| @providers.replace(name, provider) }
+          @config = new_config
+          @rules = rebuilt_rules
           Config::ApplyOutcome.new(restart_required, degraded)
         end
 

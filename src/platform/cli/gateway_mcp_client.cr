@@ -40,13 +40,11 @@ module Sebas
             @mcp_generation + 1, new_config.mcp, build_mcp_options)
         end
 
-        private def commit_mcp_candidate(candidate : ::Sebas::Mcp::Client::RuntimeSnapshot,
-                                         new_config : Config::Config) : Nil
+        private def commit_mcp_candidate(candidate : ::Sebas::Mcp::Client::RuntimeSnapshot) : Nil
           old = @mcp_runtime
           candidate.commit!
           @mcp_runtime = candidate
           @mcp_generation = candidate.generation
-          @config = new_config
           return unless old
           old.seal!
           old.drain!(@mcp_drain_timeout)

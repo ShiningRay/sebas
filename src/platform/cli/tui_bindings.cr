@@ -53,8 +53,11 @@ module Sebas
           ::Sebas::Routing::Table.resolve(rules, CHANNEL, ACCOUNT, peer, "local")
         end
 
-        # 缺省 agent：显式 binding > main > 唯一 agent；否则 ResolveError。
+        # 缺省 agent：solo 唯一 agent > 显式 binding > main > 唯一 agent；否则 ResolveError。
         def resolve(config : ::Sebas::Platform::Config::Config, peer : String = DEFAULT_PEER) : String
+          if solo_id = config.solo_agent_id
+            return solo_id
+          end
           if agent = explicit_agent(config, peer)
             return agent
           end
@@ -65,18 +68,27 @@ module Sebas
         end
 
         # `tui.input` / `sessions.ensure` 的受理判定：agent 必须属于当前配置；
-        # 显式 binding 存在时仍须一致（binding 热换期间防误投，提案 §3.1）。
+        # solo 只受理唯一 agent；非 solo 显式 binding 存在时仍须一致（提案 §3.1）。
         def accepts?(config : ::Sebas::Platform::Config::Config, peer : String, agent : String) : Bool
+          if config.solo?
+            return agent == config.solo_agent_id
+          end
           return false unless config.agents.has_key?(agent)
           explicit = explicit_agent(config, peer)
           explicit.nil? || explicit == agent
         end
 
-        # `sebas tui` 预登记的会话键集合：`--agent` 给定时只登记该 agent，否则按
-        # 配置里全部 agent；`agents.list` 的可达集合由调用方再与本列表求交。
+        # `sebas tui` 预登记的会话键集合：`--agent` 给定时只登记该 agent，solo 只登记唯一
+        # agent，否则按配置里全部 agent；`agents.list` 的可达集合由调用方再求交。
         def session_keys(config : ::Sebas::Platform::Config::Config, peer : String,
                          only : String? = nil) : Array(String)
-          ids = only ? [only] : config.agents.keys.sort!
+          ids = if only
+                  [only]
+                elsif solo_id = config.solo_agent_id
+                  [solo_id]
+                else
+                  config.agents.keys.sort!
+                end
           ids.map { |id| ::Sebas::Agents.session_key(id, ACCOUNT, CHANNEL, peer) }
         end
       end

@@ -24,10 +24,10 @@ exact peer > parent peer > peer wildcard > guild+roles > guild > team > account 
 
 - 同层按配置声明顺序；多字段之间 AND（OpenClaw §9）。
 - `account: "*"` 匹配任意账号；省略 account 仅匹配该渠道默认账号（OpenClaw §3 语义细节：defaultAccount 显式配置 > 名为 default 的账号 > 排序第一个）。
-- **fail-closed**：无匹配 binding 的入站事件**丢弃**并记审计日志（Hermes：路由到未服务 profile 即丢弃）。
+- **fail-closed（非 solo）**：`mode: multi` 下无匹配 binding 的入站事件**丢弃**并记审计日志；`solo` 显式改为唯一 agent 兜底（见 [§3.5](#35-运行模式mode)）。
 - 出站：动作显式指定 `(channel, account, peer)`；未指定账号时走该渠道默认账号（OpenClaw 出站默认账号规则）。
-- **对话形态维度（M11，#923/#928）**：路由入参增加 `conversation_type`（`p2p` / `group` / `local` / `unknown`）；`peer: "*"` 通配只匹配 `p2p` / `local` / `unknown`，`group` 会话必须命中显式 `peer` Binding（`peer` = `conversation_id`），通配不截获群消息；`group` 无显式 Binding 时沿用无 Binding 路径（前台接待或丢弃 + 审计），不新增路径。
-- **群绑定独占**：同一 Agent 不能同时是「群会话显式 Binding」与「其他任一 Binding（任意渠道、账号、通配或私聊 peer）」的目标，也不能拥有两个群显式 Binding；`Config::Loader` 单一判据在装载、热更新与 `accounts` / `bindings` 写命令同路径校验，违反即 fail-loud（错误含双方下标与目标）。
+- **对话形态维度（M11，#923/#928）**：路由入参含 `conversation_type`（`p2p` / `group` / `local` / `unknown`）。非 solo 下 `peer: "*"` 只匹配 `p2p` / `local` / `unknown`，`group` 须命中显式 `peer` Binding，未命中走无 Binding 路径；solo 例外见 §3.5。
+- **群绑定独占（非 solo）**：非 solo 下同一 Agent 不能同时是群显式 Binding 与其他任一 Binding 的目标，也不能拥有两个群显式 Binding；Loader 在装载、热更新与写命令同路径拒绝。solo 豁免见 §3.5。
 - 群形态以 `ConversationTarget.classify(channel, peer)` 的 `group` 为准；`p2p` / `local` / `unknown` 不触发独占。需要同一人格兼服私聊与群聊时，用模板实例化独立 Agent。
 - 群聊规范化与接入检查表见 [§5.11](05-multi-account.md)；实现验收口径见 [external-conversation-session-model.md](../proposals/external-conversation-session-model.md) §6。
 - **入站消息调试日志**：`Bus#publish` 在入总线前（早于路由与 Binding 判断，无匹配 Binding 的消息也可见）于 debug 级为每条 `InboundMessage` 输出摘要，含 `channel` / `account` / `peer` / `conversation_type` / `sender_id` / `event_id` / `message_id`，存在时追加 `thread_id` / `team_id` / `ts` / `subject`。
@@ -47,7 +47,7 @@ session_key = "agent:<agent_id>:<account_id>:<channel_type>:<peer>"
 ### 3.4 配置树示例（YAML）
 
 ```yaml
-# config.yaml —— 顶层：channels / providers / agents / bindings / workflows / gateway
+# config.yaml —— 顶层：mode / channels / providers / agents / bindings / gateway
 channels:
   email:
     accounts:
@@ -271,6 +271,50 @@ degraded 并做有界指数退避+抖动重连，不阻塞其他 server 或 gate
   `agents.list` 以 `origin`（`config` / `agents.d`）标出条目来源，见 [§9.2](09-admin-protocol.md)。
 - **热更新**：目录增/改/删文件走先验后换，删除条目与主配置删除同语义，详见
   [§11.3](11-hot-reload.md)。
+
+### 3.5 运行模式（`mode`）
+
+顶层可选 `mode` 闭集为 `multi`（缺省，多 Agent 编排）与 `solo`；其他值由 Loader 在装载/热更新期拒绝。
+`Config#solo?` / `Config#solo_agent_id` / `Config#default_agent_id` 是模式与唯一 agent 的判定入口。
+
+| 维度 | `multi`（缺省） | `solo` |
+|---|---|---|
+| Agent 集合 | 可多个；`agents` 空时内存补 `main` | 严格 1 个：空补 `main`、1 个沿用；合并 `agents.d` 后 >1 个拒绝装载与热更新 |
+| 渠道路由 | Binding most-specific；未命中走原 fail-closed / reception / owner-only 闸 | 唯一 agent 接收全部入站（含群聊与 `weixin`/`qqbot` 未绑定消息），跳过无 Binding 丢弃/前台分支 |
+| 显式 Binding | 可指向不同已声明 agent；群绑定独占生效 | 只允许指向唯一 agent（可省略不配）；群聊已显式共享唯一 agent，豁免群绑定独占校验 |
+| TUI | 显式 binding > `main` > 唯一 agent | 免 binding 解析唯一 agent；`TuiBindings.accepts?` 只接受唯一 agent |
+| workflow 身份 | `workflow.agent` 去空白非空优先，否则 `main` | 新 run 恒取唯一 agent；`workflow.agent` 指向其他 id 在装载/写校验期拒绝（Validator agent 存在性校验） |
+| 扫码 onboarding | `--agent` / `agent_id` 缺省落 `main` | 缺省或 Web 表单留空省略 `agent_id` 时落配置合并后的唯一 agent；显式传其他 agent 由 Landing 校验拒绝 |
+
+- **单点派生**：`RunSession.agent_id` / `RunSession.for` / `RunSession.hook` 按配置快照给出 workflow owner、
+  engine 会话键与 hook 会话键；`Engine#ctx_session_for`、MCP 分支的 agent 查找、
+  `RunEndCompaction.agent_id` / `applicable?` 与 webhook admission 的会话键/lifecycle 归属共用同一口径。
+- **热更新与在途边界**：切到 solo 或更换 solo 唯一 agent 走先验后换，合法候选作用于新入站与新 run。
+  聊天侧已 admission 批次的会话键是调度保序单位，按既有冻结规则跑完不改投；workflow 侧
+  `RunSession.lock_owner` 在 solo 下把显式 `ctx_session`、payload 持久化 session（含重放与续跑）
+  中 `agent:` 键的 owner 段统一锁成唯一 agent，保留账号/渠道/peer 或 engine 后缀——历史重放/恢复
+  也不会以已移除的旧 agent 段执行（DSL fork 的 parent_agent_id 取自该键因此同为唯一 agent）。
+  非 solo 的显式会话与持久化 session 仍原样优先。
+- **管理与分身**：`agents.create` / `agents.import` 新增第二个 agent 时因 Loader 拒绝而回滚配置、
+  `agents.d` 文件与目录；`agents.update` 修改唯一 agent 自身仍允许，`agents.list` 只返回配置内这一个 agent。
+  fork 分身是并行子任务而非第二个配置 Agent，其 provider 与父身份解析在 solo 取唯一 agent
+  （`default_agent_id`），不再硬编码找 `main`；`message_agent` 也只能投递给 `config.agents` 内存在的目标。
+- **安全代价（显式知情选择）**：solo 同时放开「无 Binding 私聊丢弃」「群聊显式 peer 绑定且独占」与
+  「`weixin`/`qqbot` 未绑定 owner-only 丢弃」三道入站闸。任何能向已接入账号发消息的个人或群都可能
+  触发该唯一 agent，并接触其工具面与共享 Agent 记忆；非 solo 三道闸完全不变。建议只接可信账号，
+  并用 `agents.<id>.tools.allow` 收敛工具权限。
+
+最小配置（`agents` 与 `bindings` 都可省略；密钥用环境变量展开）：
+
+```yaml
+mode: solo
+providers:
+  deepseek:
+    api_key: ${DEEPSEEK_API_KEY}
+# agents 省略 -> 内存补 main；或只声明一个自定义 id：
+# agents:
+#   assistant: { provider: deepseek, model: deepseek-chat }
+```
 
 **公告广播核心（M12.6-WP1 #1065）**：`Orchestration::Notices` 提供一次广播的持久事实与聚合回执。
 `Broadcast` 保存 `broadcast_id`、`kind`、`severity`（info/warning/critical）、可选 `title`、`body`、

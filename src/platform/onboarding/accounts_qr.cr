@@ -16,6 +16,7 @@
 # 安全口径：回执、日志与终端输出不含 secret 与设备码；非 TTY / `--non-interactive`
 # 不渲染二维码，只给 URL 并说明需人工完成扫码；授权未完成时不落任何盘。
 require "path"
+require "../config/loader"
 require "../keys/keys"
 require "../setup/session"
 require "./feishu"
@@ -57,7 +58,7 @@ module Sebas
                      sleeper : Proc(Time::Span, Nil)? = nil,
                      stdin : IO = STDIN,
                      gateway_client_factory : Proc(Path, GatewayQr::Client)? = nil) : Int32
-          options = parse_options(args, stdout)
+          options = parse_options(args, stdout, default_agent_for(config_path))
           return 1 unless options
 
           if GatewayQr.handles?(options.channel)
@@ -91,7 +92,8 @@ module Sebas
           land(options, result, data_dir, config_path, stdout, prober, keyring, stdin)
         end
 
-        private def self.parse_options(args : Array(String), stdout : IO) : Options?
+        private def self.parse_options(args : Array(String), stdout : IO,
+                                       default_agent : String = DEFAULT_AGENT_ID) : Options?
           target, agent, non_interactive, auto_confirm = parse_flags(args, stdout)
           return unless target
           parts = target.split('/', 2)
@@ -104,7 +106,16 @@ module Sebas
             stdout.puts "渠道 #{channel} 不支持扫码创建（支持：#{SUPPORTED_CHANNELS.join(" / ")}）。"
             return
           end
-          Options.new(channel, parts[1], agent || DEFAULT_AGENT_ID, non_interactive, auto_confirm)
+          Options.new(channel, parts[1], agent || default_agent, non_interactive, auto_confirm)
+        end
+
+        # 省略 --agent 时：非 solo 保持 main；solo 取配置（含 agents.d 合并与默认补全后）的唯一 agent。
+        private def self.default_agent_for(config_path : Path?) : String
+          return DEFAULT_AGENT_ID unless config_path && File.exists?(config_path)
+          config = ::Sebas::Platform::Config::Loader.load(config_path, config_dir: config_path.parent)
+          config.solo_agent_id || DEFAULT_AGENT_ID
+        rescue ::Sebas::Platform::Config::ConfigError | ::File::Error
+          DEFAULT_AGENT_ID
         end
 
         # flag 扫描：返回 {target, agent, non_interactive, auto_confirm}；agent

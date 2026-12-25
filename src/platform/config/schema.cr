@@ -36,6 +36,11 @@ module Sebas
       # 身份块时间粒度闭集（M11.8-WP1 #1215，契约 agent-identity-prompt.md §5.1/§5.2）：
       # date（默认，保前缀缓存稳定）| timestamp（分钟粒度带偏移）| off（不输出时间行）。
       IDENTITY_TIME_MODES = %w[date timestamp off]
+      # 运行模式：multi = 多 Agent 编排（缺省）；solo = 严格单 Agent、渠道/workflow 默认全归唯一 agent。
+      MODE_MULTI       = "multi"
+      MODE_SOLO        = "solo"
+      MODES            = [MODE_MULTI, MODE_SOLO]
+      DEFAULT_AGENT_ID = "main"
 
       # 微信 iLink API 白名单（M10.2-WP3 #877，契约 §3「只接受固定 HTTPS 主机」）：
       # api_base_url 显式配置时主机必须在内；缺省官方主机。
@@ -52,6 +57,8 @@ module Sebas
 
       class Config
         include YAML::Serializable
+        # 运行模式：multi（缺省，多 Agent 编排）| solo（严格单 Agent、渠道/workflow 默认全归唯一 agent）
+        getter mode : String = MODE_MULTI
         getter channels : Channels = Channels.new
         # provider 层（#214）：厂商级配置（密钥/base_url/protocol），agent 按名引用、
         # 多 agent 共享一份密钥；热更新整根替换，密钥轮换下个 turn 生效
@@ -85,6 +92,22 @@ module Sebas
         # agents.d/<file>#<id>.<field>；主配置条目不登记。
         @[YAML::Field(ignore: true)]
         getter agent_sources : Hash(String, String) = {} of String => String
+
+        def solo? : Bool
+          mode == MODE_SOLO
+        end
+
+        # solo 且满足单 Agent 约束时返回唯一 agent id；非 solo 或数量非法时为 nil（fail-closed）。
+        def solo_agent_id : String?
+          return unless solo?
+          return unless agents.size == 1
+          agents.keys.first
+        end
+
+        # 未显式声明身份的默认执行归属：非 solo 恒为 main（存量行为），solo 为唯一 agent。
+        def default_agent_id : String
+          solo_agent_id || DEFAULT_AGENT_ID
+        end
 
         # 热更新整根替换需要可空构造（CURRENT 初始占位）
         def initialize

@@ -205,6 +205,49 @@ See [`examples/config.example.yaml`](examples/config.example.yaml) for the full 
 configs are in the [channel matrix](#channel-matrix); MCP server examples, client snippets and the
 security boundary are in [`examples/mcp/README.md`](examples/mcp/README.md).
 
+### Solo mode (single agent, no bindings)
+
+Set top-level `mode: solo` to run exactly one agent. Omit `agents` to synthesize
+`main`, or declare exactly one custom agent id:
+
+```yaml
+mode: solo
+providers:
+  deepseek:
+    api_key: ${DEEPSEEK_API_KEY}
+# agents omitted -> in-memory main; or declare only one custom agent:
+# agents:
+#   assistant: { provider: deepseek, model: deepseek-chat }
+```
+
+No `bindings` and no `workflow.agent` are needed:
+
+- Every inbound message on connected channels — private, group, and unbound
+  `weixin`/`qqbot` messages — goes to that agent instead of dropping fail-closed,
+  going to reception, or hitting the owner-only drop gate. Replies still use the
+  source `account_id`; TUI opens that agent without a `tui` binding.
+- Workflows omitting `agent` run under it (run session, webhook hook session, MCP
+  and compaction ownership); `accounts create --qr` and `onboarding.begin` default
+  to it when the agent argument is omitted (including a blank Web form field).
+- Strict single agent: after merging `agents.d`, more than one agent rejects startup
+  and hot reload, keeping the previous config. Bindings or `workflow.agent` targeting
+  another id also fail validation; `agents.create` / `import` roll back. Updating the
+  one agent itself still works.
+
+**Security trade-off:** solo intentionally relaxes unbound-sender drop, group
+explicit-binding isolation, and `weixin`/`qqbot` owner-only ingress. Anyone or any
+group able to message a connected account can invoke the agent and its shared memory
+and tools. Leave `mode` omitted (default `multi`) to keep those guards; narrow
+`agents.<id>.tools.allow` in solo. Hot reload commits routing mode, rules, and
+providers together after fallible apply steps, so a rejected apply keeps the old
+routing. New runs use the committed mode. In-flight chat batches keep their admitted
+session key; workflow replay/resume and explicit workflow `ctx_session` in solo keep their
+channel/peer suffixes but re-key the agent segment to the sole agent (`RunSession.lock_owner`).
+
+> 中文要点：`mode: solo` + provider 即可零 Binding 上手；空 `agents` 自动补 `main`，也可只写一个自定义 agent。
+> 所有渠道消息（含群聊和微信/QQ 未绑定消息）与 workflow 新 run 都归它；配出第二个 agent 或指向其他 agent
+> 的编排会被拒绝。代价是主动放开群聊隔离与 owner-only 闸，请只接可信账号并收紧 `tools.allow`。
+
 ```yaml
 channels:
   email:

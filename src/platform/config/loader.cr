@@ -35,7 +35,7 @@ module Sebas
         # 只在内存补全，不写回 YAML。provider 取已声明 providers 中的 deepseek 或
         # 名字序第一；模型取规格表默认模型 / extra_models 首项。无 providers 时
         # 用 legacy `<provider>/<model>` 形态，不虚构 provider 声明。
-        DEFAULT_AGENT_ID       = "main"
+        DEFAULT_AGENT_ID       = ::Sebas::Platform::Config::DEFAULT_AGENT_ID
         DEFAULT_AGENT_PROVIDER = "deepseek"
         DEFAULT_AGENT_MODEL    = "deepseek-chat"
 
@@ -398,6 +398,7 @@ module Sebas
           validate_weixin_bot_ids(config, errors)
           validate_qqbot_app_ids(config, errors)       # M10.2-WP5 #879：同 app_id 唯一
           validate_dingtalk_client_ids(config, errors) # M10.3-WP1 #887：同 client_id 唯一
+          validate_mode(config, errors)
           validate_bindings(config, errors)
           validate_gateway(config, errors)
           validate_plugins(config, errors)
@@ -1441,11 +1442,28 @@ module Sebas
           end
         end
 
+        private def validate_mode(config : Config, errors : Array(String)) : Nil
+          unless MODES.includes?(config.mode)
+            errors << "mode must be multi or solo (got '#{config.mode}')"
+            return
+          end
+          return unless config.solo?
+          return if config.agents.size == 1
+
+          ids = config.agents.keys.sort!
+          errors << "mode: solo requires exactly one agent (configured #{config.agents.size}: #{ids.join(", ")})"
+        end
+
         private def validate_bindings(config : Config, errors : Array(String)) : Nil
+          solo_agent = config.solo_agent_id
           config.bindings.each_with_index do |binding, i|
             tag = "bindings[#{i}]"
             errors << "#{tag}.channel '#{binding.channel}' is not a known channel (#{CHANNEL_TYPES.join("/")})" unless CHANNEL_TYPES.includes?(binding.channel)
-            errors << "#{tag}.agent '#{binding.agent}' references an undefined agent" unless config.agents.has_key?(binding.agent)
+            if config.solo? && solo_agent && binding.agent != solo_agent
+              errors << "#{tag}.agent '#{binding.agent}' must target solo agent '#{solo_agent}' in solo mode"
+            elsif !config.agents.has_key?(binding.agent)
+              errors << "#{tag}.agent '#{binding.agent}' references an undefined agent"
+            end
             next unless CHANNEL_TYPES.includes?(binding.channel)
             account = binding.account
             next if account.nil? || account == "*"
@@ -1453,7 +1471,8 @@ module Sebas
               errors << "#{tag}.account '#{account}' does not exist in channel '#{binding.channel}'"
             end
           end
-          validate_group_binding_exclusivity(config.bindings, errors)
+          # solo 已由用户显式选择把群聊与私聊统一交给同一 agent，不再适用群绑定独占限制。
+          validate_group_binding_exclusivity(config.bindings, errors) unless config.solo?
         end
 
         # 群聊显式 Binding 独占 Agent：同一 Agent 不能再被任何其他 Binding 指向，
