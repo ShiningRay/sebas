@@ -206,6 +206,14 @@
 > 现有卡与 M12 标题不动，v0.10.0 仍以 M12 清零为准发版。
 > 契约 [email-inbound-normalization.md](../proposals/email-inbound-normalization.md)。
 
+> **2026-12-25 M12.3-WP2 实现（#1039）**：顶层 `inbound_raw` 配置（默认关闭、1–64 MiB / 1–365 天、Strict
+> 校验与热更新保旧）与 v24 `inbound_raw` 索引迁移；email adapter 在游标前原子落盘 0700/0600 的
+> `sha256(event_id).eml`、失败不阻断正文且无提示；Gateway 仅 accepted（含前台）写索引，失败/拒绝/重复不写；
+> 基础工具面新增 `message.raw`（清单/结构/分页/附件解出、当前会话隔离、`[UNTRUSTED_MAIL_RAW]` 边界、
+> 仅附件解出自记账、前台档与只读子任务不可见）；文档回写 spec 03/13/14 与 WBS。WP3 #1040（体积预检/
+> sweep/入站 scrub/inbound_drops）、WP4 #1041 文档全量、WP5 #1042 独立验收仍待开工；未实测真实 IMAP、
+> 真实邮件语料、三平台真实 keyring/文件权限与清理后行为。
+
 > **2026-12-21 M12.4 入排**：#1034 accepted-design（Maintainer 指令「通过 #1034，排 M12」，研判 Q1–Q4 取 Maintainer 勾选项），
 > M12 追加子期 M12.4 五包 #1048–#1052 / 5–8 pd（期子卡 #1047），落目标校验单源、只读 `agents.list` 名册与
 > system prompt 紧凑名册；M12 扩为 18 包 / 30–49.5 pd，现有卡与 M12 标题不动，v0.10.0 仍以 M12 清零为准发版。

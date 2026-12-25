@@ -148,7 +148,7 @@ module Sebas
           @bus = Bus::Bus.new
           @channels = Channels::Registry.new
           @providers = Providers::Pool.new
-          @tools_registry = Tools.default_registry(@channels)
+          @tools_registry = Tools.default_registry(@channels, @config.inbound_raw)
           @executor = Tools::Executor.new(@tools_registry, @channels)
           wire_plugins(@config)            # 插件面装配（M3-WP4）：先于 pool/agent 工具面构建
           wire_hook_faces; wire_compaction # hook 门面+归档压缩接线（M3-WP5 #17）

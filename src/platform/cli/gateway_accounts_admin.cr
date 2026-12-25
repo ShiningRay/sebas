@@ -60,7 +60,8 @@ module Sebas
           when "email"
             account = config.channels.email.try(&.accounts.find(&.id.==(account_id)))
             raise ::Exception.new("account not found: email/#{account_id}") unless account
-            attach_channel_adapter(Channels::Email::EmailChannelAdapter.new(account, @bus))
+            attach_channel_adapter(Channels::Email::EmailChannelAdapter.new(account, @bus,
+              inbound_raw: config.inbound_raw, store: @store, data_dir: @data_dir))
           when "wecom"
             account = config.channels.wecom.try(&.accounts.find(&.id.==(account_id)))
             raise ::Exception.new("account not found: wecom/#{account_id}") unless account

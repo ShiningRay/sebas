@@ -51,6 +51,10 @@ src/platform/
                            # McpClientServerConfig / McpClientAuthConfig；loader.cr validate_mcp_client_raw
                            # （未知键/类型/必填/静态 URL/token_ref）与 validate_mcp_client（预算/stdio/HTTP/auth），
                            # cwd 相对配置目录解析并固定；mcp_client_validation.cr 静态 URL/IP 范围与 env 白名单常量
+                           # inbound_raw 原件留存（M12.3-WP2 #1039）：inbound_raw_config.cr
+                           # InboundRawConfig（enabled 默认 false / max_message_bytes 25 MiB 1–64 MiB /
+                           # retain_days 30 1–365）与 InboundRawConfigValidation（Strict 原始 YAML+
+                           # typed 范围校验）；loader.from_content 校验失败保旧配置
                            # paths.cr：~/.sebas / SEBAS_HOME 与配置内相对路径解析（#274，M5.0-WP3）
                            # duration.cr：配置时长串解析（30m/2h/90s；M4x-TopicSeg-WP2 #540）
   bus/                     # 事件总线：有界 Channel + 账号上下文路由
@@ -59,6 +63,10 @@ src/platform/
                            # spawn→running→finished 事件 + 最近 50 条已结束环，不持输出
                            # （M8.5-WP1 #587；契约 command-execution.md §7）
   store/                   # SQLite(WAL) 持久层：会话/任务/账本/审批/承诺提醒/持久调度/外部镜像 + FTS5
+                           # inbound_raw_store.cr：M12.3-WP2 #1039 inbound_raw 索引与文件生命周期——
+                           # INBOUND_RAW_SCHEMA_V24（inbound_raw 表 + (session_key,received_at) 索引）、
+                           # InboundRawFiles（<data_dir>/inbound_raw/<sha256(event_id)>.eml 0700/0600 原子写、
+                           # 限界路径校验、附件解出）、Store#record_inbound_raw/insert/inbound_raw_for_session
                            # store.cr：SCHEMA 幂等建表 DDL + COMMITMENTS_SCHEMA_V2/WAKE_SCHEMA_V3/
                            # TODAY_SCHEMA_V5/EXTERNAL_MIRROR_SCHEMA_V6；schema_migrations.cr：
                            # SchemaMigrator schema 版本化迁移（PRAGMA user_version 有序前推，每版本单事务回滚，
@@ -109,6 +117,9 @@ src/channels/
   common/                  # markdown 转换器【A8】、token_provider【§5.3】、限流桶
   email/                   # adapter.cr / imap_client.cr / smtp_client.cr / reconnect_backoff.cr / mime.cr
                            # （mime.cr：M12.3-WP1 #1038 纯 Crystal MIME 解析与正文渲染，契约 §5.2；
+                           # M12.3-WP2 #1039 增 Mime.inspect_document 原件视图（AttachmentData/PartSummary/
+                           # RawDocument、html/text 回退）；adapter 持 inbound_raw 快照并在推进游标前写 raw、
+                           # 留存成功才附 event_id/message.raw 提示；Gateway 启动/热更新/账号新建与轮换同快照
                            # 退避 §5.4；gmail_api.cr 为备选，未实现）
   wecom/                   # aibot_longconn.cr / app_callback.cr / crypto.cr（自实现 AES-CBC）
   lark/                    # ws_longconn.cr / webhook.cr
@@ -230,6 +241,9 @@ src/tools/
   executor.cr              # ReAct ToolExecutor + Observer【A6】
   view_projection.cr       # M12.9-WP1 #1164：工具面只读投影共享原语（allow 归一化/来源与副作用词/Face 差集序列化；
                            # ToolsView 与 SelfConfigView 共用，契约 agent-config-self-view.md §4.4）
+                           # message_raw_tool.cr：当前会话原件只读工具 message.raw（M12.3-WP2 #1039，契约 §5.4）——
+                           # 清单/结构/part 分页/单个附件解出，[UNTRUSTED_MAIL_RAW] 边界，当前会话隔离、
+                           # FileWrite 自记账仅附件解出；不进 Reception::READ_ONLY_TOOLS，前台档/只读子任务默认排除
                            # topic_tools.cr：话题段取回只读工具 session.topics / session.topic_read
                            # （越权口径同 session.read；M4x-TopicSeg-WP4 #542，契约 §6）
                            # session_search_tool.cr：当前会话只读全文检索工具 session.search（M11.5-WP3 #973，

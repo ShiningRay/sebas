@@ -285,6 +285,22 @@ degraded 并做有界指数退避+抖动重连，不阻塞其他 server 或 gate
 `notices.max_body_bytes` 超限在发射入口拒绝且不创建广播行（管理面 400 / 自动源记 WARN）。notice 会话
 投递、管理面命令与配置热更新、账号健康事件源分别由 M12.6-WP2–WP4 接线。
 
+**email 原件留存与 `message.raw`（M12.3-WP2 #1039，契约 §5.3/§5.4）**：顶层
+`inbound_raw` 配置（`enabled` 缺省 false，`max_message_bytes` 缺省 26_214_400、合法 1–64 MiB，
+`retain_days` 缺省 30、合法 1–365；Strict 装载校验，热更新失败保旧）控制 email 适配器在
+`event_id` 派生后、推进游标前将原件原子写入 `<data_dir>/inbound_raw/<sha256(event_id)>.eml`
+（目录 0700/文件 0600，同目录 temp + fsync + rename）；写盘失败只告警、不阻断解码正文投递与
+游标推进，且正文末尾提示只在留存成功时出现。持久层 v24 新建 `inbound_raw` 表（`event_id`
+主键、`session_key`/`channel_type`/`account_id`/`peer`/`bytes`/`sha256`/`path`/`received_at`，
+`(session_key, received_at)` 索引；`path` 为相对 data_dir 的受控路径）；Gateway 仅在 admission
+accepted（含前台路径）且原件文件存在时写索引，duplicate/rejected 不写、重复 accepted 幂等。
+只读工具 `message.raw` 注册进基础工具面，仅按 `ToolContext#session_key` 查询当前会话：无参清单
+（≤50 条）、`event_id` 结构、`part(raw|html|text)` 分页（offset/max_chars）、`attachment`
+单个解出到 `<hash>/attachments/<seq>-<净化名>`；输出恒包 `[UNTRUSTED_MAIL_RAW ...]` 边界，
+foreign/unknown 同为 `not_found`、`session_key` 越权 `scope_denied`、关闭/过期/缺失/损坏为
+`raw_unavailable`；不加入 `Reception::READ_ONLY_TOOLS`，不扩 Fork 默认只读档；声明
+`SideEffect::FileWrite` + 自记账，仅实际附件解出记一笔，只读动作不污染副作用台账。
+
 要点：
 
 - **应用根目录（#274，M5.0-WP3 已实现）**：完整契约见 [proposals/sebas-home.md](../proposals/sebas-home.md)。

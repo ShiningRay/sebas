@@ -18,7 +18,8 @@ module Sebas
       # 兼容包装：uid 是 IMAP 定位符，其余字段由 Mime::ParsedMail 投影；adapter
       # 只消费 parsed（新解析器），旧调用方可继续读 from/subject/body。
       record MailSummary, uid : String, from : String, subject : String, body : String,
-        parsed : Mime::ParsedMail? = nil
+        parsed : Mime::ParsedMail? = nil,
+        raw : String? = nil
 
       class ImapClient
         Log = Sebas::Log.for("channels.email.imap")
@@ -185,7 +186,7 @@ module Sebas
           raw = resp["body"].to_s
           return if raw.empty?
           parsed = parse_message(raw, uid)
-          MailSummary.new(uid, parsed.from, parsed.subject, Mime.render_body(parsed), parsed)
+          MailSummary.new(uid, parsed.from, parsed.subject, Mime.render_body(parsed), parsed, raw)
         end
 
         def noop : Nil

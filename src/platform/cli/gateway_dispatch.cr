@@ -13,6 +13,7 @@ require "./gateway_workflow_run" # workflows.run 装配面（体量纪律拆分�
 require "./gateway_turn"
 require "./gateway_web_face"               # web 工具面装配（M7.6-WP4 #484）
 require "../../tools/command/command_tool" # 命令工具面（M8.4-WP3 #498）
+require "./gateway_inbound_raw"
 
 module Sebas
   module Platform
@@ -23,6 +24,7 @@ module Sebas
         include GatewayFork
         include GatewayWorkflowRun # workflows.run 装配面（转递包含，gateway.cr 已顶在 400 行）
         include GatewayTurn
+        include GatewayInboundRaw
 
         # turn 任务获取：重放时上次 send 失败留下的 turn 行已在库（fail_task＋
         # intent 保持 dispatched 的重试设计），复用原行并置回 running；再 INSERT
@@ -103,6 +105,9 @@ module Sebas
             ::Time.utc.to_rfc3339, nil, event.to_json, snapshot
           )
           receipt = scheduling.admit(envelope)
+          if receipt.status == "accepted"
+            index_inbound_raw(event, session_key)
+          end
           begin
             @lifecycle_store.touch(session_key, agent_name, "user") if receipt.status == "accepted"
           rescue ex
@@ -172,6 +177,7 @@ module Sebas
           end
           case receipt.status
           when "accepted"
+            index_inbound_raw(event, session_key)
             Log.info { "admitted (session=#{session_key} event=#{event.event_id} batch=#{receipt.batch_id} position=#{receipt.queue_position})" }
           when "duplicate"
             Log.debug { "duplicate admission (session=#{session_key} event=#{event.event_id})" }
@@ -221,7 +227,8 @@ module Sebas
               # Q4（M8.8-WP1 #846）：显式缺凭据账号不装配（accounts.create 落盘
               # 即此形态）；凭据补齐并经 enable/rotate 重建后才注册。
               next unless account.credentials_complete?
-              adapter = Channels::Email::EmailChannelAdapter.new(account, @bus)
+              adapter = Channels::Email::EmailChannelAdapter.new(account, @bus,
+                inbound_raw: @config.inbound_raw, store: @store, data_dir: @data_dir)
               @channels.register(adapter)
               @supervisor.register(adapter)
             end

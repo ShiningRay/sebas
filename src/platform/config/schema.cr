@@ -1,6 +1,7 @@
 require "yaml"
 require "./avatar"
 require "./calendar_connectors"
+require "./inbound_raw_config"
 require "../../sessions/scheduling/policy"
 require "../../tools/web/config"
 
@@ -73,6 +74,9 @@ module Sebas
         getter calendar : CalendarConfig = CalendarConfig.new
         # MCP 服务端挂载（M8.3-WP5）：缺省关闭，不改变现有装配。
         getter mcp : McpConfig = McpConfig.new
+        # email 原件留存（M12.3-WP2 #1039）：默认关闭；配置快照在启动、
+        # 热更新与账号新建/轮换三条适配器装配路径上同源传递。
+        getter inbound_raw : InboundRawConfig = InboundRawConfig.new
         # agents.d 运行时来源（M11.2-WP2 #937）：agent id → "config" / "agents.d"，
         # 供 agents.list.origin 展示；不写进 YAML。
         @[YAML::Field(ignore: true)]
