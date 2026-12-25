@@ -121,7 +121,7 @@
   不返回 env、URL、token_ref、client_id 或命令；发现错误与 schema 摘要均有界脱敏；
   既有 `mcp.tools.*` Facade 语义与认证路径不变；Web 只经 admin HTTP 读取，无写入口。
 
-### 10.8 Webhook 入站安全（M12.2，#1026–#1029 进行中）
+### 10.8 Webhook 入站安全（M12.2，#1026–#1029；WP4 文档回写完成）
 
 - **凭据与隔离**：per-hook secret 只存 vault 命名空间 `hooks/<name>/secret`（<name> 为 `trigger.source`
   原文）；workflow 配置不出现 secret/token/hash；`sebas hooks secret set|delete|rotate` 只从 stdin 读值、
@@ -145,15 +145,20 @@
   的 hook 不建桶、不新增限流；`mode: none` 保留原 401→413 顺序后限流；桶按 hook 隔离、workflow
   重载重建（旧桶清零，计数器保留）。验签失败/越窗/缺 key/限流/超限体/容量满/secret 缺失等拒绝各记
   一条 `sebas.gateway` `audit:` `Log.warn`（只含 hook/reason/status，不落请求体、签名、时间戳原值、
-  secret 或 Authorization）；不新增表、不写 run ledger；无 security legacy 拒绝保持无新增审计。
+  secret 或 Authorization）；reason 码闭集为 `invalid_timestamp` / `invalid_signature` /
+  `timestamp_out_of_window` / `secret_unavailable` / `missing_idempotency_key` / `rate_limited` /
+  `payload_too_large` / `capacity_exceeded`（hmac 及 mode none 的限流/超限体/容量拒绝）；不新增表、
+  不写 run ledger；无 security legacy 拒绝保持无新增审计（兼容边界 §4.8）。
 - **暴露告警与 `metrics.hooks`（WP3 #1028，契约 §4.6）**：HTTP bind 非回环（`127.0.0.0/8`、`::1`、
   `localhost` 之外）且存在 effective mode=none 的已装载 webhook 时，启动后与每次 workflow 重载后
-  各记一条 `Log.warn`（含 bind、hook 数与名单），不阻断；回环或全 hmac 不告警。新增只读命令
+  各记一条 `Log.warn`（含 bind、hook 数与名单，形如 `webhook exposure warning: non-loopback
+  bind=<bind> hook_count=<n> hooks=<names> effective_mode=none`），不阻断；回环或全 hmac 不告警。新增只读命令
   `metrics.hooks`（IPC 与 `/api/v1/metrics.hooks` 同形，管理面 token 闸，registry/IPC caps/HTTP 路由
   同登记），按 hook 返回 mode、rate_limit 与八计数器（requests/accepted/duplicate/auth_rejected/
   missing_idempotency_key/rate_limited/payload_too_large/capacity_exceeded）；进程内、重启清零、
   查询无副作用、未知 hook 不建行、未装配 503 不伪报空态。
 - **兼容边界与未验证**：无 `security` 与 `mode: none` 的既有 401/413/404/202/429 顺序、缺省随机
   event_id 与容量/去重语义不变，`metrics.scheduling` 不变；HMAC/限流不替代公网传输加密（公网暴露
-  仍须 TLS 反代，见契约 §9）；WP4 文档/示例全量回写（#1029）与 WP5 独立验收/故障注入（#1030）
-  仍待；真实公网/TLS 与外部调用方签名联调、三平台外的真机未实测。
+  仍须 TLS 反代，见契约 §9）；WP4 文档/示例回写已完成（#1029；示例见
+  [examples/workflows/webhook-hmac.yaml](../../../examples/workflows/webhook-hmac.yaml)），WP5 独立验收/故障注入
+  （#1030）仍待；真实公网/TLS 与外部调用方签名联调、三平台外的真机未实测。

@@ -1,0 +1,28 @@
+# webhook HMAC 入站示例（M12.2-WP4 #1029；契约 docs/design/proposals/webhook-ingress-security.md §4.1/§4.4）。
+# 用法：
+#   1. 复制为 <data_dir>/workflows/github-hmac.yaml 装载；
+#   2. 先经 stdin 写入 per-hook 凭据（不写 argv、不回显）：
+#        sebas hooks secret set github
+#   3. 请求 POST /hooks/github，带：
+#        X-Sebas-Timestamp: <ASCII 十进制 Unix 秒>
+#        X-Sebas-Signature: sha256=<HMAC-SHA256("<timestamp>.<原始请求体字节>", vault 凭据) 小写 hex>
+#        Idempotency-Key: <非空幂等键>
+#      不需要 Authorization: Bearer；凭据只存 vault hooks/github/secret，不写入本文件。
+id: github-hmac
+description: "GitHub webhook HMAC 入站示例"
+enabled: true
+trigger:
+  type: webhook
+  source: github
+  security:
+    mode: hmac
+    timestamp_tolerance_seconds: 300
+    rate_limit:
+      rps: 5.0
+      burst: 10
+actions:
+  - id: record
+    tool: memory.save
+    args:
+      key: "github:${trigger.event_id}"
+      body: "webhook event ${trigger.event_id}"

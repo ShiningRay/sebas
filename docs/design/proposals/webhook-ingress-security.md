@@ -1,6 +1,6 @@
 # webhook 公网暴露安全加固：per-hook 凭据、HMAC 验签与限流（Proposal）
 
-> 状态：**accepted**（2026-12-21 定稿）；实现进度以期子卡 #1025 为准。
+> 状态：**accepted**（2026-12-21 定稿）；实现进度：WP1–WP3 已合入（#1026–#1028），WP4 文档/示例回写见 #1029，WP5 独立验收待做（#1030）。
 > Tracking：[Proposal #1003](https://github.com/ShiningRay/sebas/issues/1003)。
 > 裁决：[accepted-design 评论](https://github.com/ShiningRay/sebas/issues/1003#issuecomment-7897731537)｜
 > [研判](https://github.com/ShiningRay/sebas/issues/1003#issuecomment-7888990565)。
@@ -10,7 +10,7 @@
 > [M12.2 WBS](../plan/wbs/m12-webhook-ingress-security.md)。
 > 本文职责：规定 `/hooks/<name>` 的 per-hook 凭据、`trigger.security` 配置形状、HMAC 验签与防重放、
 > per-hook 限流、启动告警、审计/metrics 与管理面，以及缺省 none 的兼容边界。
-> 修订记录：2026-12-21 初稿并定稿入排 M12.2（研判 Q1–Q7 取 Maintainer 勾选项）。
+> 修订记录：2026-12-21 初稿并定稿入排 M12.2（研判 Q1–Q7 取 Maintainer 勾选项）；2026-12-25 WP4 文档/示例回写与 §5 清单销账（#1029，偏差记录见 §5.1，不改裁决）。
 
 ## 1. 背景
 
@@ -215,17 +215,36 @@ trigger:
 
 ## 5. 契约变更清单
 
-实现时由 Scribe 回写（同一 PR 或紧随的文档 PR）：
+实现后已由 WP4（#1029，2026-12-25）回写核对；清单逐项销账如下：
 
 | 位置 | 变更 |
 |---|---|
-| `spec/07-orchestration.md` §7.6 | trigger/security 字段表、缺省与装载校验、webhook 鉴权状态表、一则 hmac 示例 |
-| `spec/09-admin-protocol.md` §9 | `metrics.hooks` 命令与 HTTP 路由、认证要求、响应形状 |
-| `spec/10-security.md` §10 | webhook 入站安全：vault secret、HMAC/时间窗、per-hook 限流、审计载体、none 兼容边界、非回环告警 |
-| `spec/11-hot-reload.md` | `security` 随 workflow 重载生效（若涉及） |
-| `examples/` | hmac 示例 workflow（占位、不写 secret） |
-| `CHANGELOG.md` | `[Unreleased]` 条目 |
-| `docs/design/README.md` | 提案状态与索引同步 |
+| `spec/07-orchestration.md` §7.6 | 已回写：trigger/security 字段表、缺省与装载校验、webhook 鉴权/响应闭集表、hmac 示例与链接 |
+| `spec/09-admin-protocol.md` §9 | 已回写：§9.2 索引行、§9.3 `metrics.hooks` 命令/HTTP 路由、认证、响应形状与字段索引 |
+| `spec/10-security.md` §10 | 已回写：§10.8 vault 凭据、HMAC/时间窗、per-hook 限流、审计载体与 reason 闭集、none 兼容边界、非回环告警 |
+| `spec/11-hot-reload.md` | 已回写：§11.3 `security`（mode/容差/rate_limit）随 workflow 重载生效与限流桶重建/告警 |
+| `examples/` | 已新增 `examples/workflows/webhook-hmac.yaml`（hmac 示例 workflow，占位、不含 secret） |
+| `CHANGELOG.md` | 已添加 `[Unreleased]` 条目（本 PR） |
+| `docs/design/README.md` | 已同步提案进度索引（WP1–WP3 已合入、WP4 见 #1029、WP5 待做） |
+
+### 5.1 实现偏差与落地事实（2026-12-25，#1029 核对）
+
+对外契约与 §4/§6 一致；以下为回写时按代码对齐的细节，不改变已裁决行为：
+
+- 请求顺序：hmac 头形态检查先于 1 MiB 读体，随后时间窗/secret/签名、Idempotency-Key、限流、admission；
+  未装配 verifier/handler 的测试宿主回 503（不属于对外契约路径）。审计 reason 闭集为
+  `invalid_timestamp` / `invalid_signature` / `timestamp_out_of_window` / `secret_unavailable` /
+  `missing_idempotency_key` / `rate_limited` / `payload_too_large` / `capacity_exceeded`；
+  无 `security` 的 legacy hook 拒绝不新增审计（与 §4.8 兼容边界一致）。
+- 限流启用与 `metrics.hooks.rate_limit`：`security` 段存在（含 `mode: none`）即建桶并返回
+  `{rps, burst}`；无 `security` 的 legacy hook 不建桶、`rate_limit` 为 `null`（§4.1/§4.5/§4.6）。
+- `metrics.hooks` 未装配时 HTTP/IPC 回 503（与 `metrics.scheduling` 同口径、不伪报空态）；
+  成功响应形状、认证与只读语义见 [spec/09](../spec/09-admin-protocol.md) §9.3。
+- 非回环 mode=none 告警为 `sebas.gateway` 一条 `Log.warn`：
+  `webhook exposure warning: non-loopback bind=<bind> hook_count=<n> hooks=<names> effective_mode=none`
+  （启动与每次 workflow 重载，不阻断）。
+- 已回写文档/示例与证据：spec 07/09/10/11、[examples/workflows/webhook-hmac.yaml](../../../examples/workflows/webhook-hmac.yaml)、
+  [docs/design/README.md](../README.md)、CHANGELOG；E1–E16 独立实机复跑与故障注入仍归 WP5（#1030）。
 
 ## 6. 验收口径（M12.2）
 
