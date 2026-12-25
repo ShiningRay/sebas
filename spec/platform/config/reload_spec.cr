@@ -295,4 +295,75 @@ module Sebas
       FileUtils.rm_rf(dir)
     end
   end
+
+  describe "config hot reload: 并发互斥与 mtime 基线" do
+    it "serializes concurrent reloads so apply phases never overlap" do
+      dir = reload_tmp_dir("concurrent-reload")
+      path = dir / "config.yaml"
+      File.write(path, BASE_YAML)
+      active = 0
+      max_active = 0
+      mutex = Mutex.new
+      manager = ::Sebas::Platform::Config::ReloadManager.new(path.to_s) do |_|
+        mutex.synchronize do
+          active += 1
+          max_active = Math.max(max_active, active)
+        end
+        sleep 60.milliseconds
+        mutex.synchronize { active -= 1 }
+        ::Sebas::Platform::Config::ApplyOutcome.new([] of String, [] of String)
+      end
+      done = Channel(Nil).new
+      5.times do |index|
+        spawn do
+          manager.reload_from_content(BASE_YAML.gsub("model: fake/chat", "model: fake/c#{index}"))
+          done.send(nil)
+        end
+      end
+      5.times { done.receive }
+      max_active.should eq(1)
+      FileUtils.rm_rf(dir)
+    end
+
+    it "still reloads newer file content written while on_apply is in flight" do
+      dir = reload_tmp_dir("mtime-during-apply")
+      path = dir / "config.yaml"
+      v1 = BASE_YAML.gsub("model: fake/chat", "model: fake/v1-slow")
+      v2 = BASE_YAML.gsub("model: fake/chat", "model: fake/v2")
+      File.write(path, BASE_YAML)
+      started = Channel(Nil).new(1)
+      release = Channel(Nil).new(1)
+      manager = ::Sebas::Platform::Config::ReloadManager.new(path.to_s) do |config|
+        if config.agents["main"].model == "fake/v1-slow"
+          started.send(nil)
+          release.receive
+        end
+        ::Sebas::Platform::Config::ApplyOutcome.new([] of String, [] of String)
+      end
+      manager.reload_from_file.accepted.should be_true
+      File.write(path, v1)
+      done = Channel(Nil).new(1)
+      spawn do
+        manager.reload_from_file
+        done.send(nil)
+      end
+      started.receive
+      # apply 仍阻塞在途时，磁盘已被改成 v2（显式拨大 mtime 消除分辨率抖动）
+      File.write(path, v2)
+      stamp = Time.utc + 10.seconds
+      File.utime(stamp, stamp, path.to_s)
+      release.send(nil)
+      done.receive
+      ::Sebas::Platform::Config::CURRENT.get.agents["main"].model.should eq("fake/v1-slow")
+
+      # 后续 mtime 轮询必须把「apply 期间落盘的 v2」捞起来，不能被旧 reload 的收尾 mtime 掩盖
+      manager.start_watching(poll_interval: 50.milliseconds)
+      begin
+        wait_for(5.seconds) { ::Sebas::Platform::Config::CURRENT.get.agents["main"].model == "fake/v2" }.should be_true
+      ensure
+        manager.stop_watching
+      end
+      FileUtils.rm_rf(dir)
+    end
+  end
 end

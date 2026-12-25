@@ -234,10 +234,10 @@ module Sebas
             end
           end
           # Telegram（M3-WP8）：每账号一条 long-poll fiber；恢复扫描在 LongPoll.run 内
-          # Q4（M8.8-WP1 #846；M10.2-WP6 #880 凭据三形态）：缺 bot_token 的显式
-          # 账号不装配（allow_missing_credentials 落盘即此形态）。
+          # Q4（M8.8-WP1 #846；M10.2-WP6 #880 凭据三形态）：enabled=false 或缺
+          # bot_token 的显式账号不装配（allow_missing_credentials 落盘即后者）。
           if telegram = @config.channels.telegram
-            telegram.accounts.each { |account| register_telegram_adapter(account) if account.credentials_complete? }
+            telegram.accounts.each { |account| register_telegram_adapter(account) if account.enabled? && account.credentials_complete? }
           end
           # TUI（M6.5-WP4 #267；M7.3-WP0 #571 默认装配）：本地渠道，无收信 fiber，
           # 账号固定 local。默认装配不增加暴露面（无网络、无凭据），显式声明
@@ -252,6 +252,7 @@ module Sebas
         # 监督体登记。适配器持有 store（轮询状态持久化）；api_base_url 反代由
         # TelegramAccount 携带（缺省官方 api.telegram.org）。
         private def register_telegram_adapter(account : Config::TelegramAccount, start : Bool = false) : Nil
+          return unless account.enabled? && account.credentials_complete?
           adapter = Channels::Telegram::TelegramChannelAdapter.new(account, @bus, @store)
           @store.ensure_telegram_account(account.id)
           @channels.register(adapter)
