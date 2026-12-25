@@ -34,9 +34,10 @@ module Sebas
         # 继续；竞态中另一路已封口则按新状态取 history（不重复摘要）。
         private def token_trigger_messages(agent_name : String, agent : Config::AgentConfig,
                                            session_key : String, registry : Tools::Registry,
-                                           front_desk : Bool, history : Array(Providers::Message),
+                                           front_desk : Bool, config_snapshot : Config::Config,
+                                           history : Array(Providers::Message),
                                            window : Int32) : Array(Providers::Message)
-          system_prompt = turn_system_prompt(registry, agent_name, agent, front_desk, session_key)
+          system_prompt = turn_system_prompt(registry, agent_name, agent, front_desk, session_key, config_snapshot)
           messages = [Providers::Message.new("system", system_prompt)] + history
           config = Config::CURRENT.get
           settings = Sessions::Compaction::Settings.resolve(config, agent_name)

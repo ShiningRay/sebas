@@ -288,14 +288,15 @@ module Sebas
         # 工具面单点装配（M9.3-WP1 #714）：`Tools::Face#build` 管顺序与差集，
         # 依赖注入在本方法落地——web 缓存持有者 @web_face 跨 turn 复用、
         # fork 面的 provider 工厂/审批都在 Gateway 手里；front-desk 收窄在 Face 内最后一道。
-        private def build_tool_face(agent_name : String, agent : Config::AgentConfig) : Tools::Face
+        private def build_tool_face(agent_name : String, agent : Config::AgentConfig,
+                                    config_snapshot : Config::Config) : Tools::Face
           front_desk = agent_name == ::Sebas::Agents::Reception::FRONT_DESK_AGENT
           mcp_provider = ->(reserved : Set(String)) do
             runtime = @mcp_runtime
             runtime ? runtime.projected_tools(reserved) : [] of Tools::Tool
           end
           face = Tools::Face.build(@channels, @collaboration_messenger, agent, front_desk,
-            config: @config, skills_root: @skills_root, web_face: @web_face,
+            config: config_snapshot, skills_root: @skills_root, web_face: @web_face,
             fork_registrar: ->(registry : Tools::Registry) do
               register_dialog_fork_tool(registry, agent_name, agent)
               nil

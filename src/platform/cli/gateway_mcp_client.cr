@@ -54,7 +54,7 @@ module Sebas
         private def build_workflow_mcp_executor(agent_id : String) : Tools::Executor
           agent = @config.agents[agent_id]? ||
                   raise "MCP workflow executor: unknown agent '#{agent_id}'"
-          face = build_tool_face(agent_id, agent)
+          face = build_tool_face(agent_id, agent, @config)
           Tools::Executor.new(face.effective, @channels, @hook_bus)
         end
 

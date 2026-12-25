@@ -234,9 +234,11 @@
 > system prompt 紧凑名册；M12 扩为 18 包 / 30–49.5 pd，现有卡与 M12 标题不动，v0.10.0 仍以 M12 清零为准发版。
 > 契约 [agent-roster-discovery.md](../proposals/agent-roster-discovery.md)。
 
-> **2026-12-25 M12.4 进度**：WP1 #1048（Messenger 目标校验配置真值回调 + Gateway 接线）与 WP2 #1049
-> （`Agents::AgentRoster` 纯投影、`agents.list` 只读工具进默认基础面、allow/前台裁剪与 admin 回执复用）已实现；
-> WP3 #1050（system prompt 紧凑名册）、WP4 #1051（文档回写）与 WP5 #1052（独立验收）待开工。
+> **2026-12-25 M12.4 进度**：WP1 #1048（Messenger 目标校验配置真值回调 + Gateway 接线）、WP2 #1049
+> （`Agents::AgentRoster` 纯投影、`agents.list` 只读工具进默认基础面、allow/前台裁剪与 admin 回执复用）
+> 与 WP3 #1050（`turn_system_prompt` 紧凑名册段：turn 配置快照 + 生效工具面含 `agents.list` 时注入，
+> 32 条/4 KiB/64 标量/tags 8 截断净化、字节稳定与热更新）已实现；WP4 #1051（文档回写）与
+> WP5 #1052（独立验收）待开工。
 
 > **2026-12-21 M12.5 入排**：#419 accepted-design（2026-12-02 定稿，原排 M7 未拆卡），M12 追加子期 M12.5
 > 六实现包 #1055–#1060 / 10.5–15.5 pd（期子卡 #1053，设计前置 #1054 不计），落统一 IPC 的双模 CLI、
