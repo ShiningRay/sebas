@@ -18,6 +18,7 @@ require "../../channels/telegram/manager_listener"
 require "../../platform/setup/lock"
 require "../../platform/setup/staging"
 require "../../platform/config/reload"
+require "../../platform/config/loader"
 require "./result"
 
 # onboarding.begin / poll / cancel（Web 扫码接线，#867）：网关注入。
@@ -38,7 +39,7 @@ module Sebas
         SUPPORTED_CHANNELS = %w[lark wecom weixin qqbot telegram dingtalk]
 
         # 与 setup / `accounts create --qr` 同口径（#866）。
-        DEFAULT_AGENT_ID = "main"
+        DEFAULT_AGENT_ID = ::Sebas::Platform::Config::DEFAULT_AGENT_ID
 
         ACCOUNT_ID_RE = /\A[a-z0-9][a-z0-9_-]{0,63}\z/
 
@@ -141,6 +142,15 @@ module Sebas
           Result.failure("onboarding begin failed: #{ex.message || ex.class.name}", 502)
         end
 
+        # 省略 agent_id 时读取本服务目标配置文件（不读进程全局 CURRENT，避免多实例/测试串扰）：
+        # solo 取合并 agents.d 后的唯一 agent，非 solo 保持 main。
+        private def default_agent_for_target : String
+          config = ::Sebas::Platform::Config::Loader.load(@config_path, config_dir: @config_path.parent)
+          config.solo_agent_id || DEFAULT_AGENT_ID
+        rescue ::Sebas::Platform::Config::ConfigError | ::File::Error
+          DEFAULT_AGENT_ID
+        end
+
         # 验证 URL 的二维码 01 行矩阵（QR.encode 已有 spec 覆盖编码正确性）。
         private def begin_qr_matrix(url : String) : Array(JSON::Any)
           matrix = ::Sebas::Platform::Onboarding::QR.encode(url)
@@ -150,7 +160,7 @@ module Sebas
         private def begin_input(params : JSON::Any) : BeginInput | Result
           channel = string_param(params, "channel")
           account_id = string_param(params, "account_id")
-          agent_id = string_param(params, "agent_id") || DEFAULT_AGENT_ID
+          agent_id = string_param(params, "agent_id") || default_agent_for_target
           return Result.invalid("channel is required") unless channel
           return Result.invalid("account_id is required") unless account_id
           unless SUPPORTED_CHANNELS.includes?(channel)

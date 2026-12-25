@@ -1,3 +1,5 @@
+require "../platform/config/schema"
+
 # Binding 路由（M1-WP1）：most-specific 纯函数路由表（design.md §3.2）。
 # 层级：exact peer > account+peer wildcard > account > channel peer exact > channel > fallback。
 # 同层按配置声明顺序；fail-closed：无匹配 → nil（调用方丢弃并记审计日志）。
@@ -7,6 +9,16 @@ module Sebas
 
     module Table
       extend self
+
+      # 配置快照入口：solo 模式直接锁定唯一 agent（覆盖群聊与 owner-only 无绑定
+      # 消息，均经 Maintainer/用户显式选择）；非 solo 完全沿用 Binding 表解析。
+      def resolve(config : ::Sebas::Platform::Config::Config,
+                  bindings : Array(BindingRule), channel_type : String,
+                  account_id : String, peer : String,
+                  conversation_type : String = "unknown") : String?
+        return config.solo_agent_id if config.solo?
+        resolve(bindings, channel_type, account_id, peer, conversation_type)
+      end
 
       # 解析入站事件 → agent_id；无匹配 binding 返回 nil（fail-closed，§3.2）。
       # 群聊只能由显式 peer binding 命中；通配 peer 只覆盖私聊 / 本地 / 未知形态。

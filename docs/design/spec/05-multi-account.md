@@ -32,7 +32,7 @@
 - **热新增上线**：`Supervisor#register` 不自动 start 的既有口径保持，新增 `start_account`（单账号显式启动，重复 start 由适配器自守卫幂等）——email 热新增、telegram/messenger 热换新增分支在注册后显式启动；boot 路径仍由 `start_all` 统一启动。
 - **世代隔离热换**：凭据轮换走 `replace_account(old, new)`——stop 锚定旧实例对象（迟到的旧代 stop 通知不作用于新实例）→ 摘除按对象身份清账 → 注册新 → 启动新，顺序即契约「停止旧实例 → 注册新实例 → 启动新实例」。
 - **ReloadFailed 回执**：onboarding 落地回执新增 `reload`（`applied` / `failed` / `skipped`）与 `reload_errors`——配置已写盘但热更新未接受或适配器装配失败时错误摘要随回执透出，不被 `Receipt#ok?` 吞掉；`ok` 只代表落地（写盘），不宣称账号已上线。
-- **owner-only 渠道闸**：无 Binding 的 `weixin` / `qqbot` 外部消息只能审计丢弃，不进前台接待 fallback（扫码 allowlist 未配好时不借匿名会话绕过 owner-only）；既有渠道路径不变。
+- **owner-only 渠道闸**：非 solo 下无 Binding 的 `weixin` / `qqbot` 外部消息只能审计丢弃，不进前台接待 fallback；显式 `mode: solo` 由用户知情放开该闸（连同群聊路由与独占例外见 §3.5），未绑定消息也直达唯一 agent。
 - **入口与文档**（M10.2-WP8 #882，同提案 §4/§6.1/§10）：setup 加 telegram 渠道与 manager bot 一次性配置引导（answers.json 只带 owner_user_id，token 经事务写 vault telegram/__manager__/bot_token）；qqbot 手工路径前置 QQ 开放平台分步说明（无扫码新建表述）；accounts create --qr 三平台同 Landing；NetworkProber 补 qqbot（getAppAccessToken → /gateway 两步）；零构建面板接入 onboarding.begin/poll/verify/cancel 与 reload 三态回执（验证码不回显不保存）。
 - **Telegram Managed Bots：manager listener、扫码创建与 token 轮换**（M10.2-WP7 #881，同提案 §4/§6.5/§7）：独立 listener 不进 Registry/Supervisor（独立 token/offset 持久化，崩溃恢复）；attempt 按 manager+owner 单活跃 + managed_bot 去重 + 隔离审计（非 owner/无 attempt/畸形载荷不取 token 不建账号）；claim fail-closed（getManagedBotToken 失败或 child getMe 身份不一致不写半套凭据，成功回填 bot 身份经进程内单点交 vault）；Provider 深链 t.me/newbot/<manager>/<username>?name=（username 仅提示，按 owner 关联）；Landing telegram 登记（bot_token + bot_username）；探测只用 getMe；轮换走 rotate+reload 按 bot identity；CLI 按 Q12=A 提示走 gateway IPC，未运行保留手工路径；真机创建留 WP9。
 - **Telegram 账号纳入 accounts 管理面**（2026-12-23）：
@@ -300,7 +300,7 @@ YAML 必须自己过 `Loader.load`。
   - 飞书群聊按 `oc_<chat_id>` 建会话、私聊 `ou_<open_id>` 不变；Slack 带 `user` 与
     `thread_ts`，Telegram 带 `chat.type` / `from.id` / `message_thread_id`，企业微信
     AIBot 带 `from.userid`；无会话标识的 App 回调标 `unknown`。各渠道统一经
-    `ConversationTarget#to_inbound` 输出。群聊显式绑定的独占校验与路由约束已由 #928 落地，细则见提案 §4.4。
+    `ConversationTarget#to_inbound` 输出。群聊显式绑定独占与路由约束已由 #928 落地（非 solo 生效，solo 例外见 §3.5；提案 §4.4）。
 - **命名凭据集**：`SlackAccount < AccountBase` 只提供 `credentials` 与 `credential_refs`
   两个字典，键为 `app_token` / `bot_token`；**不提供单 token 字段**（单 token 假设会
   顶破双 token 形态）。keyring 按 `(channel_type, account_id, name)` 三参存取，装配前

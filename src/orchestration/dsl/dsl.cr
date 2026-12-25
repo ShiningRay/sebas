@@ -385,8 +385,8 @@ module Sebas
         # agent 只校验存在性（M9.6-WP1 #736）：运行期派生与 disabled/装配判定不在
         # 装载期（引擎/监督体各自负责）。
         private def validate_agent(workflow : Workflow, agents : Array(String), errors : Array(String)) : Nil
-          agent = workflow.agent
-          return unless agent
+          agent = workflow.agent.try(&.strip)
+          return if agent.nil? || agent.empty?
           errors << "workflow.#{workflow.id}.agent: unknown agent '#{agent}'" unless agents.includes?(agent)
         end
 

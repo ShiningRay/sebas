@@ -147,21 +147,22 @@ module Sebas
         private def dispatch_slash_fork(fork_id : String, session_key : String,
                                         input : Orchestration::Fork::SnapshotBuilder::Input,
                                         message : Bus::InboundMessage) : Nil
-          main_agent = @config.agents["main"]?
-          if main_agent.nil?
-            Log.error { "fork failed: #{fork_id} (main agent missing)" }
-            send_receipt(message, session_key, "fork failed: #{fork_id} (main agent missing)")
+          fork_agent_id = @config.default_agent_id
+          fork_agent = @config.agents[fork_agent_id]?
+          if fork_agent.nil?
+            Log.error { "fork failed: #{fork_id} (#{fork_agent_id} agent missing)" }
+            send_receipt(message, session_key, "fork failed: #{fork_id} (#{fork_agent_id} agent missing)")
             return
           end
           # provider 预构建在派发同步段：factory 注入异常进 rescue 链，
           # 失败回执可达（成员 fiber 内的异常由 Executor 吞为成员 failed）。
-          provider = @providers.for_agent("main") { @provider_factory.call(main_agent, nil) }
-          parent_allow = main_agent.tools.try(&.allow) || ["*"]
+          provider = @providers.for_agent(fork_agent_id) { @provider_factory.call(fork_agent, nil) }
+          parent_allow = fork_agent.tools.try(&.allow) || ["*"]
           executor = Orchestration::Fork::Executor.new(@store, Orchestration::Fork::Expectations.new(@store),
             -> { provider },
             approvals: @approvals, lifecycle: @lifecycle_store)
           executor.run(
-            "slash-fork", session_key, "main", "", fork_skills_text(main_agent, input.role), input,
+            "slash-fork", session_key, fork_agent_id, "", fork_skills_text(fork_agent, input.role), input,
             parent_allow, fork_id
           )
           Log.info { "fork slash dispatched (fork_id=#{fork_id})" }
@@ -173,14 +174,15 @@ module Sebas
         def handle_fork_command(payload : JSON::Any) : JSON::Any # payload = frame.data 包裹为 JSON::Any.new(hash)
           data = payload.as_h? || {} of String => JSON::Any
           input, parent_session = parse_fork_input(data)
-          main_agent = @config.agents["main"]?
-          raise ::Sebas::Platform::Store::StoreError.new("fork 命令缺 main agent 配置") if main_agent.nil?
-          parent_allow = main_agent.tools.try(&.allow) || ["*"]
+          fork_agent_id = @config.default_agent_id
+          fork_agent = @config.agents[fork_agent_id]?
+          raise ::Sebas::Platform::Store::StoreError.new("fork 命令缺 #{fork_agent_id} agent 配置") if fork_agent.nil?
+          parent_allow = fork_agent.tools.try(&.allow) || ["*"]
           executor = Orchestration::Fork::Executor.new(@store, Orchestration::Fork::Expectations.new(@store),
-            -> { @providers.for_agent("main") { @provider_factory.call(main_agent, nil) } },
+            -> { @providers.for_agent(fork_agent_id) { @provider_factory.call(fork_agent, nil) } },
             approvals: @approvals, lifecycle: @lifecycle_store)
           results = executor.run(
-            "cli-fork", parent_session, "main", "", fork_skills_text(main_agent, input.role), input,
+            "cli-fork", parent_session, fork_agent_id, "", fork_skills_text(fork_agent, input.role), input,
             parent_allow
           )
           grant = executor.last_grant
@@ -214,7 +216,7 @@ module Sebas
             "count #{count} 超过分身并发闸 #{max_concurrent}（超限整体拒绝，不排队）") if count > max_concurrent
           mode = data["mode"]?.try(&.as_s?) || "allSettled"
           deadline = data["deadline"]?.try(&.as_i?) || 3600
-          parent_session = data["parent_session"]?.try(&.as_s?) || "agent:main:internal:main:fork-cli"
+          parent_session = data["parent_session"]?.try(&.as_s?) || "agent:#{@config.default_agent_id}:internal:main:fork-cli"
           # 工具声明（M4.2-WP1 §5.2）：缺失 = 默认只读档；类型错（非字符串数组）
           # 整体拒绝，不被默认值吞掉。
           tools = parse_fork_string_list(data, "tools")

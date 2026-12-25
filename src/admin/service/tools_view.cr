@@ -20,9 +20,9 @@ module Sebas
   module Admin
     module Service
       class ToolsView
-        # 主 agent 约定（与 dopl 的 `config.agents["main"]` 一致）：省略 `agent`
-        # 时取它，并在回执里明写所选 agent。
-        MAIN_AGENT = "main"
+        # 缺省 agent 约定：非 solo 取 main，solo 取唯一 agent（Config#default_agent_id）；
+        # 省略 `agent` 时按本次 config 快照解析，并在回执里明写所选 agent。
+        MAIN_AGENT = ::Sebas::Platform::Config::DEFAULT_AGENT_ID
 
         def initialize(@channels : ::Sebas::Channels::Registry,
                        @collaboration : ::Sebas::Orchestration::Collaboration::Messenger?,
@@ -32,7 +32,7 @@ module Sebas
 
         def list(params : Hash(String, JSON::Any)) : Result
           config = @config_provider.call
-          agent_id = resolve_agent_id(params)
+          agent_id = resolve_agent_id(params, config)
           return agent_id if agent_id.is_a?(Result)
           agent = config.agents[agent_id]?
           return Result.failure("not_found: agent #{agent_id}", 404) if agent.nil?
@@ -56,10 +56,11 @@ module Sebas
           })
         end
 
-        # `agent` 省略取主 agent；给了必须是字符串。返回 `Result` 表示已失败。
-        private def resolve_agent_id(params : Hash(String, JSON::Any)) : String | Result
+        # `agent` 省略取 config.default_agent_id；给了必须是字符串。返回 `Result` 表示已失败。
+        private def resolve_agent_id(params : Hash(String, JSON::Any),
+                                     config : ::Sebas::Platform::Config::Config) : String | Result
           value = params["agent"]?
-          return MAIN_AGENT if value.nil? || value.raw.nil?
+          return config.default_agent_id if value.nil? || value.raw.nil?
           id = value.as_s?
           return Result.invalid("agent must be a string") if id.nil?
           return Result.invalid("agent must be a non-empty string") if id.strip.empty?

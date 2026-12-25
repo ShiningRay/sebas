@@ -406,6 +406,53 @@ describe QrNS::AccountsQr do
     stdout.to_s.should contain("lark/team")
   end
 
+  it "solo 模式缺 --agent 落到唯一自定义 agent，显式 --agent main 冲突被拒且零写入" do
+    env = qr_env("solo-agent-default")
+    File.write(env.config_path, <<-YAML)
+      mode: solo
+      agents:
+        assistant:
+          model: fake/chat
+      YAML
+    stdout = IO::Memory.new
+    code = qr_run(env, ["--qr", "lark/team"], stdout,
+      provider: qr_provider, prober: FakeQrProber.new(QrNS::ProbeResult.ok))
+    code.should eq(0)
+    doc = YAML.parse(File.read(env.config_path))
+    doc["mode"].as_s.should eq("solo")
+    doc["agents"].as_h.keys.map(&.as_s).should eq(["assistant"])
+    doc["bindings"].as_a.any? do |b|
+      b["channel"].as_s == "lark" && b["account"].as_s == "team" &&
+        b["peer"].as_s == "ou_scan" && b["agent"].as_s == "assistant"
+    end.should be_true
+
+    before = File.read(env.config_path)
+    stdout2 = IO::Memory.new
+    code2 = qr_run(env, ["--qr", "lark/other", "--agent", "main"], stdout2,
+      provider: qr_provider, prober: FakeQrProber.new(QrNS::ProbeResult.ok))
+    code2.should eq(1)
+    File.read(env.config_path).should eq(before)
+  end
+
+  it "solo creator 缺失未写绑定时回执提示如实说明默认路由仍放行，不谎报全拒" do
+    env = qr_env("solo-creator-nil")
+    File.write(env.config_path, <<-YAML)
+      mode: solo
+      agents:
+        assistant:
+          model: fake/chat
+      YAML
+    stdout = IO::Memory.new
+    code = qr_run(env, ["--qr", "lark/team"], stdout,
+      provider: qr_provider(creator: nil), prober: FakeQrProber.new(QrNS::ProbeResult.ok))
+    code.should eq(0)
+    stdout.to_s.should contain("solo 模式默认路由仍放行入站到唯一 agent")
+    stdout.to_s.should_not contain("当前不会放行任何发送者")
+    loaded = ::Sebas::Platform::Config::Loader.load(env.config_path, config_dir: env.config_path.parent)
+    loaded.bindings.should be_empty
+    loaded.solo_agent_id.should eq("assistant")
+  end
+
   it "参数与互斥：缺目标、未知渠道、setup 锁占用均 typed 拒绝且零写入" do
     env = qr_env("guards")
     before = File.read(env.config_path)

@@ -128,7 +128,8 @@ module Sebas
             return
           end
           conversation_type = Bus::ConversationTarget.from_message(event).conversation_type
-          agent_name = Routing::Table.resolve(@rules, event.channel_type, event.account_id, event.peer, conversation_type)
+          # solo 直接返回唯一 agent（显式覆盖群聊与 owner-only 无绑定闸）；非 solo 走原 Binding 表。
+          agent_name = Routing::Table.resolve(@config, @rules, event.channel_type, event.account_id, event.peer, conversation_type)
           Log.debug { "route (event=#{event.event_id} channel=#{event.channel_type} account=#{event.account_id} peer=#{event.peer} conversation_type=#{conversation_type}): agent=#{agent_name || "none"}" }
           unless agent_name
             # owner-only 渠道闸（M10.2-WP2 #876，契约 §5.4/§6.4）：无 Binding

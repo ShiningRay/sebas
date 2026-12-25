@@ -208,10 +208,14 @@ module Sebas
           # agent 间消息装配（#185 WP1）：registry/store 就绪后接线，工具面由
           # `Tools::Face#build` 按 agent.tools.allow 统一裁剪（#714）
           @collaboration_messenger = build_collaboration_messenger
-          fork_factory = -> do # workflow 触发子系统（M4.5-WP5/WP6，装载在 hooks）
- cfg = Config::CURRENT.get.agents["main"]?
-          raise Store::StoreError.new("engine fork factory: no main agent") unless cfg
-          @provider_factory.call(cfg, nil)           end
+          # workflow / DSL fork 子分身（solo 用唯一 agent，非 solo 保持 main）
+          fork_factory = -> do
+            snapshot = @config
+            agent_id = snapshot.default_agent_id
+            cfg = snapshot.agents[agent_id]?
+            raise Store::StoreError.new("engine fork factory: no #{agent_id} agent") unless cfg
+            @provider_factory.call(cfg, nil)
+          end
           # ledger 装配（M5.1-WP4：每次评估与动作同账本，§7.4 全记入口径）
           @engine = Orchestration::Engine.new(@store, @executor, "engine", Orchestration::Ledger.new(@store), fork_factory,
             lifecycle: @lifecycle_store) # M6.7-WP1b #505：DSL fork 也写 fork_child 会话行
@@ -301,7 +305,7 @@ module Sebas
           else
             # Binding 路由（M1-WP1）：most-specific 解析；无匹配 fail-closed 丢弃+审计
             conversation_type = Bus::ConversationTarget.from_message(message).conversation_type
-            resolved = Routing::Table.resolve(@rules, message.channel_type, message.account_id, message.peer, conversation_type)
+            resolved = Routing::Table.resolve(@config, @rules, message.channel_type, message.account_id, message.peer, conversation_type)
             unless resolved
               Log.warn { "audit: inbound dropped without matching binding (channel=#{message.channel_type} account=#{message.account_id} peer=#{message.peer} conversation_type=#{conversation_type} event=#{message.event_id})" }
               @store.finish_intent(message.event_id, "failed")
@@ -310,7 +314,9 @@ module Sebas
             agent_name = resolved
             session_key = Agents.session_key(agent_name, message.account_id, message.channel_type, message.peer)
           end
-          agent = Config::CURRENT.get.agents[agent_name]?
+          # 与 schedule_input 的 admission 同源取已提交的 @config（不读可能被候选提前
+          # 替换的 CURRENT），避免热更新窗口/失败回滚时 agent 定义与路由快照分裂。
+          agent = @config.agents[agent_name]?
           unless agent
             Log.error { "audit: binding targets unknown agent #{agent_name}" }
             @store.finish_intent(message.event_id, "failed")
