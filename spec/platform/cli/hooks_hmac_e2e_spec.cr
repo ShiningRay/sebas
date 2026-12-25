@@ -573,9 +573,12 @@ module Sebas
 
             2.times do |i|
               wp3_post(gateway, "strict", body, hook_signed_headers("wp3-secret", body, key: "s#{i}")).status_code.should eq(202)
+              STDERR.puts "[wp3-debug] E10 strict accept #{i} done"
             end
+            STDERR.puts "[wp3-debug] E10 strict before limited"
             strict_limited = wp3_post(gateway, "strict", body,
               hook_signed_headers("wp3-secret", body, key: "s2"))
+            STDERR.puts "[wp3-debug] E10 strict limited response"
             strict_limited.status_code.should eq(429)
             JSON.parse(strict_limited.body)["error"].as_s.should eq("rate limited")
             STDERR.puts "[wp3-debug] E10 strict done"
