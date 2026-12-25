@@ -37,7 +37,7 @@
 | 命令面（M8.6，#653） | `commands.list`（HTTP 要求 token——2026-12-16 收紧裁决后不在匿名白名单，IPC 沿用既有读命令口径）：返回注册表 `name/usage/summary/elevated/read_only/channels`，与聊天内 `/help` 同源，供 TUI 补全与渠道注册消费；只读元数据，不含会话内容 |
 | 能力面（M9.3，#697） | `tools.list {agent?}`、`skills.list`、`skills.view {name}`（三条 HTTP 均要求 token——2026-12-16 收紧后仅 `sessions.list` 匿名；形状见 [capability-admin-view.md](../proposals/capability-admin-view.md) §3.2–§3.4）：`tools.list`（省略 `agent` 时非 solo 取 `main`、solo 取唯一 agent）报 turn 期真值生效面与 allow 归一化、每工具 `source/side_effect/risk/included/excluded_by?`；`skills.list` 只读技能库（`usage{count,last_activity}`、`stale`、`usage_available`），`skills.view` 直读正文——两者都不写 usage、不过审批门、不受 `tools.allow` 裁剪 |
 | MCP Client 只读管理面（M12-WP3 #1018，契约 [mcp-client-wiring.md](../proposals/mcp-client-wiring.md) §8/§11） | `mcp.servers.list`、`mcp.servers.get {server_id}`、`mcp.bridge.tools.list {server_id?}`、`mcp.calls.get {request_id}`（四条 `GET /api/v1/<name>`，均须 token；IPC/HTTP 只做传输适配，同一 JSON）：读当前 generation `RuntimeSnapshot`/Manager；server 状态含 transport/enabled/state/protocol_version/latency_ms/last_error/目录计数/generation；`get` 附安全配置白名单摘要 `config`（transport/enabled/tool_policy/预算/auth 模式与 scopes）与有界脱敏 `discovery_errors`；bridge 工具含 `name/server_id/remote_name/kind/source/risk/replay/side_effect/approval_required/approval_policy/schema_summary/visible/excluded_reason`；calls 返回 `status/duration_ms/error_code/summary{category,bytes,digest,truncated}`；未知 `server_id`/`request_id` 为 404 `not_found`，缺/空/非字符串参数为 400；不直读 SQLite/vault、不为读取主动建立远端连接、无写命令、不含 token/env/URL/完整正文；既有 `mcp.tools.list`/`mcp.tools.call` 保留 Server Facade 语义与认证路径，不属本 registry |
-| 记忆（M11.3-WP5，#960） | `memory.list / read / write / status`（HTTP `/api/v1/memory.*`，IPC 与 HTTP 同形；读 `GET`、写 `POST`，四条均要求 token）：五层记忆文件管理面，形状与语义见下方「记忆管理面」 |
+| 记忆（M11.3-WP5，#960） | `memory.list / read / write / status`（五层记忆文件管理面）+ `memory.entries.list`（FTS 索引条目列表/检索）：HTTP `/api/v1/memory.*`，IPC 与 HTTP 同形；读 `GET`、写 `POST`，五条均要求 token，形状与语义见下方「记忆管理面」 |
 | 事件流 | `events.subscribe`（SSE / NDJSON 推送，按域过滤） |
 | LLM 指标（M7.5 §8） | `llm.metrics.snapshot {session_key}` 只读快照；`event.llm.request.*` 四类事件按 `llm.metrics` capability 过滤后推送 |
 | 会话 | `sessions.list / read`（只读查看，转录归档；过滤与回放契约见下方「会话查询」）；`sessions.search {query, session_key?, agent_id?, limit?, offset?}`（GET `/api/v1/sessions.search`，须 token；形状与摘录口径见 [§6.2](06-session-memory.md)）；`sessions.ensure {session_key, peer}`（TUI 写命令，预登记空历史会话，见 TUI 提案 §2） |
@@ -52,9 +52,9 @@
 
 **记忆管理面（M11.3-WP5 #960，契约 [agent-memory-layers.md](../proposals/agent-memory-layers.md) §4.8 / E17）**：
 
-- 服务层单点 `Admin::Service::MemoryService`（`src/admin/service/memory.cr` + `memory_support.cr`），IPC 与 HTTP
-  复用同一 `Commands` 执行体；`memory.list` / `memory.read` / `memory.status` 为 `GET`，`memory.write` 为
-  `POST`，四条均要求 token（2026-12-16 收紧后仅 `sessions.list` 匿名）。
+- 五层文件由 `Admin::Service::MemoryService`（`memory.cr` + `memory_support.cr`）实现，FTS 索引条目由
+  `Admin::Service::MemoryEntriesService`（`memory_entries.cr`）实现，IPC/HTTP 复用同一 `Commands` 执行体；
+  `memory.list / read / status / entries.list` 为 `GET`，`memory.write` 为 `POST`，五条均要求 token（仅 `sessions.list` 匿名）。
 - `memory.list {agent_id}` 回 `{agent_id, layers:{soul,memory,user,history,note}, notes:[...]}`：
   每层 `{exists, bytes, lines, mtime}`（缺失层 `exists=false`、`bytes/lines=0`、`mtime=null`，mtime 为 UTC RFC3339），
   `note` 层另带 `count` 与汇总，`notes` 按日期倒序（每项 `{date, exists, bytes, lines, mtime}`）。
@@ -75,15 +75,19 @@
   memo 键，`last_result` 取账本最近一条 `memory.consolidated` / `memory.consolidation_failed`
   （`{kind, outcome, at, reason, from_id, to_id, messages, duration_ms}`，无则 null），`inflight` 读 consolidator
   进程内在途状态。
+- `memory.entries.list {agent_id, query?, kind?, limit?, offset?}`：FTS 非会话条目（`memory.save` kind=memory /
+  每日笔记 kind=note）；无 query 按 rowid 倒序列最新，带 query 走 `Store#search_memory`；note 按 `<agent_id>:` 前缀过滤，
+  agent 须存在（未知 404，缺失/非法 400）；limit 1..100 默认 50、offset ≥0 默认 0，`kind=session` 400；只读无副作用，
+  回 `{agent_id,query,kind,limit,offset,total,truncated,entries:[{kind,key,body}]}`。
 - 参数错误 400、未知 agent 404；非法 `agent_id`（`[a-z0-9][a-z0-9_-]*`，≤64 字符）、未知层名与
   非法 `date` 均拒绝且不写文件。
-- **`memory.search`（内置只读工具，非 IPC/HTTP 管理命令，不计入 §9.3 的 77 条命令表）**：入参 `query`
-  （必填）与可选 `kind`（空白视为未传）；返回 `[kind] key: body 前 120 字符` 行，无结果回 `(no results)`。
-  `Store#search_memory` 按 `kind` 精确过滤并缺省排除 `kind=session`（显式传 `session` 亦为空）；模型侧
-  `kind=note` 条目按调用方 `agent_id`（`session_key` 第二段）
-  的 key 前缀 `<agent_id>:` 归属过滤，缺失 `agent_id` 时 note 行全部不命中（fail-closed），非 note 行不受
-  归属过滤；FTS5 语法错误按空结果返回并记 warn。`memory.save` 的全局条目不在本期归属收口范围；reception
-  默认档仍不含 `memory.search`。
+- **`memory.search`（内置只读工具，非管理命令，不计入 §9.3 的 80 条命令表）**：入参 `query` 可省略（省略/空白时
+  枚举最近条目并回 `N indexed memory entries` 总数；带 query 返回 `[kind] key: body 前 120 字符` 行，无结果
+  回 `(no results)`）与可选 `kind`（空白视为未传）；`Store#search_memory` 按 `kind` 精确过滤并缺省排除
+  `kind=session`（显式传 `session` 亦为空）；模型侧 `kind=note` 按调用方 `agent_id`（`session_key` 第二段）的
+  key 前缀 `<agent_id>:` 归属过滤，缺失 `agent_id` 时全部不命中（fail-closed），非 note 行不受过滤；FTS5
+  语法错误按空结果返回并记 warn。管理面 `memory.entries.list` 复用同一 FTS/归属口径；`memory.save` 的全局
+  条目不在本期归属收口范围；reception 默认档仍不含 `memory.search`。
 
 **Agent 导入（M11.2-WP3 #938，契约 [agent-manifest-format.md](../proposals/agent-manifest-format.md) §4.4）**：
 
@@ -288,7 +292,7 @@
 - HTTP：`Admin::HTTP::Server` 持有**同一个** `Commands` 实例（gateway 装配时注入），
   匿名判定（registry 各 handler 的 `anonymous?`，仅 `sessions.list`）在 token 闸之前分流，其余读写命令一律在闸后；
   `Commands.auth_required?` 是唯一认证口径（2026-12-16 收紧裁决，随 #853 落地）。
-- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 由 registry 派生，79 条表征基线）：`agents.list/create/update/import`、
+- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 由 registry 派生，80 条表征基线）：`agents.list/create/update/import`、
   `sessions.list/read/search`、`approvals.pending/approve/deny`、`tui.input`、`tui.submissions.get`、
   `sessions.ensure`、`fork`、`join`、`llm.metrics.snapshot`、`workflows.list`、
   `workflows.get`、`workflows.create/update/delete/enable`、`workflows.run`、`runs.cancel`、`runs.replay`、`tools.list`、
@@ -298,6 +302,7 @@
   `memory.list/read/write/status`（M11.3-WP5 #960 并入四条）、`sessions.search`（M11.5-WP4 #974 并入一条）、
   `mcp.servers.list/get`、`mcp.bridge.tools.list`、`mcp.calls.get`（M12-WP3 #1018 并入四条，基线 77 条）、
   `metrics.hooks`（M12.2-WP3 #1028 并入一条，基线 78 条）、`inbound.drops.list`（M12.3-WP3 #1040 并入一条，基线 79 条）、
+  `memory.entries.list`（记忆 FTS 索引条目，并入一条，基线 80 条）、
   `accounts.list/status/get/create/update/delete/enable/disable/rotate-credential`、`channels.probe`、
   `onboarding.begin/poll/cancel`（34 条；另有 `recoveries.resume/retry/skip/cancel`
   四条见下节）。**M10.1-WP1 #1020 补齐 `bindings.list/create/remove` 并锁定 67 条
@@ -354,7 +359,7 @@
 - 恢复通知（M10-WP4 #832）：仅在进入 `waiting_user`、无法自动对账、预算耗尽、deadline 风险四类迁移通知；同一目标同一原因去重（账本 `recovery.notify` 尾条 reason 比对），状态变化才更新；投递走来源会话出站三元组（engine/orchestration 内部会话无外部收件人则仅账本留痕），Delivery 失败只影响通知本身，不改变恢复记录与 Run 状态。
 - MCP 只读管理面（M12-WP3 #1018）：四命令 `GET`，IPC/HTTP 只做传输适配并返回同一 JSON；未注入 `McpView` 或当前 `RuntimeSnapshot` 不存在回 501 `unavailable`，空配置仍 200 `servers: []` 与 generation；字段缺失显式 `null`，degraded 不伪装 ready/0；CLI `sebas mcp servers list|get <server_id>` 经既有 IPC client 调共享服务并人读渲染，未连 gateway 报 `unavailable`，未知 id 报 `not_found`；`sebas-web` `/mcp` 仅经 admin HTTP 只读展示；既有 `mcp.tools.*` 保留 Facade 专有帧。证据见 `spec/admin/mcp_view_spec.cr`、`spec/admin/mcp_admin_transport_spec.cr`、`spec/platform/cli/mcp_servers_command_spec.cr` 与 [m12-gate.md](../review/m12-gate.md)。
 - `metrics.hooks` 只读命令（M12.2-WP3 #1028 实现、WP4 #1029 回写，契约 webhook-ingress-security.md §4.6）：
-  - 入口与索引：`GET /api/v1/metrics.hooks`（HTTP）与 IPC `metrics.hooks` 同源经 `Commands`，登记于 `Commands::REGISTRY`（现 79 条表征基线）、IPC `CAPABILITIES` 与 HTTP 路由表；无入参。
+  - 入口与索引：`GET /api/v1/metrics.hooks`（HTTP）与 IPC `metrics.hooks` 同源经 `Commands`，登记于 `Commands::REGISTRY`（现 80 条表征基线）、IPC `CAPABILITIES` 与 HTTP 路由表；无入参。
   - 认证：需管理面 token（非匿名；仅 `sessions.list` 匿名）；HTTP 无/错 Bearer 回 401，IPC 按既有管理面认证握手。HTTP 未装配回 503 `metrics.hooks not wired`（与 `metrics.scheduling` 同口径，不返回伪空态）。
   - 响应形状（按 hook 名升序列出当前已装载 webhook；进程内计数、重启清零、查询无副作用、未知 hook 不建行）：
 
@@ -367,7 +372,7 @@
   字段索引：`mode` ∈ `none|hmac`；`rate_limit` 为 `{"rps":...,"burst":...}`（`security` 存在即启用限流，缺省 5.0/10），无 `security` 的 legacy hook 为 `null`；八计数器为 `requests` / `accepted` / `duplicate` / `auth_rejected` / `missing_idempotency_key` / `rate_limited` / `payload_too_large` / `capacity_exceeded`。`metrics.scheduling` 形状不变；证据见 `spec/admin/hook_observability_spec.cr` 与 `spec/platform/cli/hooks_hmac_e2e_spec.cr`。
 - `inbound.drops.list` 只读命令（M12.3-WP3 #1040，契约 email-inbound-normalization.md §5.5）：
   - 入口与索引：`GET /api/v1/inbound.drops.list`（HTTP）与 IPC `inbound.drops.list` 同源经
-    `Admin::Service::InboundDrops.list`，登记于 `Commands::REGISTRY`（79 条基线）、IPC `CAPABILITIES`
+    `Admin::Service::InboundDrops.list`，登记于 `Commands::REGISTRY`（80 条基线）、IPC `CAPABILITIES`
     与 HTTP 路由表；无需入参。
   - 认证：需管理面 token（非匿名）；HTTP 无/错 Bearer 回 401，IPC 按管理面认证握手。未装配返回 501。
   - 参数：`limit` 整数 1..200，缺省 50（越界/非整数回 400 `limit must be an integer between 1 and 200`）；
@@ -387,7 +392,7 @@
   `agents.list`、`workflows.list`、`workflows.get`、`tools.list`、`skills.list`、`plugins.list`、`providers.list` 等数据面读命令）
   无 token 一律 fail-closed——HTTP 回 401，IPC socket 在 hello 无 token 时回 `ok:false` 认证错误；新增 handler 默认要 token，
   显式声明 `anonymous?` 才匿名。范围外的 IPC 专有非 REGISTRY 帧（如 `commands.list` 斜杠表、`templates.list` 等）
-  按各自分支既有认证口径，不在本条的 79 条 REGISTRY 闭集内。
+  按各自分支既有认证口径，不在本条的 80 条 REGISTRY 闭集内。
 - 形状约束：同一命令在两种传输上返回同一份 JSON（`{"sessions":[...],"entries":[...]}`、
   `{"agents":[...]}`、`{"pending":[...]}`、`{"entries":[...]}`、`{"result":...}`），
   由 `spec/admin/service_spec.cr` 在同一用例里同时起 IPC 与 HTTP 断言相等；

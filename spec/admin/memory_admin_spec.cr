@@ -465,4 +465,60 @@ describe "管理面 memory.* 命令（M11.3-WP5 #960，E17）" do
       File.read(dir / "agents" / "main" / "MEMORY.md").should eq("consolidated memory")
     end
   end
+
+  it "memory.entries.list：列 memory.save / note 索引条目、query 搜索与 agent 归属过滤，IPC/HTTP 同形" do
+    MemoryAdminSpecSupport.with_dual do |ipc, http, store, _dir|
+      store.index_memory("memory", "alpha-key", "alpha body")
+      store.index_memory("memory", "beta-key", "beta body")
+      store.index_memory("note", "main:2026-12-24", "main note")
+      store.index_memory("note", "writer:2026-12-24", "writer note")
+      store.index_memory("session", "agent:main:chat:1", "session body")
+
+      listed = MemoryAdminSpecSupport.ipc_request(ipc.port, "tok-mem", "memory.entries.list",
+        MemoryAdminSpecSupport.agent_params("main"))
+      listed["ok"].as_bool.should be_true
+      payload = listed["payload"]
+      payload["total"].as_i64.should eq(3)
+      payload["truncated"].as_bool.should be_false
+      keys = payload["entries"].as_a.map(&.["key"].as_s)
+      keys.should contain("alpha-key")
+      keys.should contain("beta-key")
+      keys.should contain("main:2026-12-24")
+      keys.should_not contain("writer:2026-12-24")
+      keys.should_not contain("agent:main:chat:1")
+
+      http_res = MemoryAdminSpecSupport.http_request(http, "GET", "/api/v1/memory.entries.list?agent_id=main")
+      http_res.status_code.should eq(200)
+      JSON.parse(http_res.body).should eq(payload)
+
+      searched = MemoryAdminSpecSupport.ipc_request(ipc.port, "tok-mem", "memory.entries.list",
+        {"agent_id" => JSON::Any.new("main"), "query" => JSON::Any.new("alpha")})
+      searched["payload"]["total"].as_i64.should eq(1)
+      searched["payload"]["entries"].as_a.map(&.["key"].as_s).should eq(["alpha-key"])
+
+      memories = MemoryAdminSpecSupport.ipc_request(ipc.port, "tok-mem", "memory.entries.list",
+        {"agent_id" => JSON::Any.new("main"), "kind" => JSON::Any.new("memory")})
+      memories["payload"]["total"].as_i64.should eq(2)
+
+      paged = MemoryAdminSpecSupport.ipc_request(ipc.port, "tok-mem", "memory.entries.list",
+        {"agent_id" => JSON::Any.new("main"), "limit" => JSON::Any.new(2)})
+      paged["payload"]["total"].as_i64.should eq(3)
+      paged["payload"]["truncated"].as_bool.should be_true
+      paged["payload"]["entries"].as_a.size.should eq(2)
+      next_page = MemoryAdminSpecSupport.ipc_request(ipc.port, "tok-mem", "memory.entries.list",
+        {"agent_id" => JSON::Any.new("main"), "limit" => JSON::Any.new(2), "offset" => JSON::Any.new(2)})
+      next_page["payload"]["entries"].as_a.size.should eq(1)
+      next_page["payload"]["truncated"].as_bool.should be_false
+
+      MemoryAdminSpecSupport.expect_dual_error(ipc, http, "memory.entries.list", "GET",
+        "/api/v1/memory.entries.list?agent_id=main&kind=session",
+        {"agent_id" => JSON::Any.new("main"), "kind" => JSON::Any.new("session")},
+        400, "kind=session")
+      MemoryAdminSpecSupport.expect_dual_error(ipc, http, "memory.entries.list", "GET",
+        "/api/v1/memory.entries.list?agent_id=ghost",
+        MemoryAdminSpecSupport.agent_params("ghost"), status: 404, fragment: "not_found")
+      MemoryAdminSpecSupport.expect_dual_error(ipc, http, "memory.entries.list", "GET",
+        "/api/v1/memory.entries.list", status: 400, fragment: "agent_id")
+    end
+  end
 end

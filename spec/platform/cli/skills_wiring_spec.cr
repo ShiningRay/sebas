@@ -136,6 +136,9 @@ module Sebas
       content.should contain("Only the tools listed above exist in this session")
       content.should contain("there is no shell/bash/terminal unless it is listed above")
       content.should contain("Never use native tool/function calling")
+      # 不得把未执行的工具调用说成成功（虚构 status/seq/score 回执事故）
+      content.should contain("Never claim that a tool ran")
+      content.should contain("If no tool result arrived, say the tool was not executed")
       FileUtils.rm_rf(home)
       SkillsRecordingProvider.reset
     end

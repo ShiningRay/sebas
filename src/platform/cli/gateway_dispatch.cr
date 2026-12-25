@@ -309,24 +309,6 @@ module Sebas
           face
         end
 
-        # 工具协议提示（M4.3-WP1）：可用工具清单 + fenced JSON 调用格式——
-        # 模型据此发起工具调用（新会话无工具知识则循环永不触发）。
-        private def tool_protocol_prompt(registry : Tools::Registry) : String
-          String.build do |io|
-            io << "You can call tools. Available tools:\n"
-            io << registry.describe << "\n\n"
-            io << "To call a tool, respond with exactly one fenced JSON block:\n"
-            io << "```json\n{\"tool\": \"<name>\", \"args\": {<parameters>}}\n```\n"
-            io << "The tool result will be provided in the next message. Respond without such a block to give your final answer. Note: string values must not contain ``` sequences.\n"
-            io << "Your final answer is delivered automatically to the current conversation (its channel/account/peer source is shown in the message). " \
-                  "Do not call message.send to reply to the current conversation; use message.send only for a different peer or account.\n\n"
-            io << "Only the tools listed above exist in this session. Do not claim, request, or attempt to call any tool that is not listed " \
-                  "(for example, there is no shell/bash/terminal unless it is listed above). When asked about your capabilities, answer strictly from this list. " \
-                  "Never use native tool/function calling; use only the fenced JSON protocol described here. " \
-                  "If you need a capability that is not listed, say so instead of attempting to call it."
-          end
-        end
-
         private def build_rules(config : Config::Config) : Array(Routing::BindingRule)
           config.bindings.map do |b|
             Routing::BindingRule.new(b.channel, b.account || "*", b.peer || "*", b.agent)

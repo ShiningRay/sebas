@@ -344,13 +344,20 @@ module Sebas
     # 内置工具：记忆检索（Safe，FTS5，§6.2）
     class MemorySearchTool < Tool
       def initialize
-        super("memory.search", "Full-text search over indexed memory (FTS5)", ReplaySemantics::Safe, Risk::Low, SideEffect::ReadOnly)
+        super("memory.search", "Full-text search over indexed memory (FTS5); omit query to list entries", ReplaySemantics::Safe, Risk::Low, SideEffect::ReadOnly)
       end
 
       def run(args : JSON::Any, ctx : ToolContext) : ToolResult
-        query = args["query"]?.try(&.as_s?)
-        return ToolResult.fail("query is required", "invalid_args", ErrorCategory::Permanent) unless query
-        kind = args["kind"]?.try(&.as_s?)
+        query_arg = args["query"]?
+        query = query_arg.try(&.as_s?)
+        if query_arg && query.nil?
+          return ToolResult.fail("query must be a string", "invalid_args", ErrorCategory::Permanent)
+        end
+        kind_arg = args["kind"]?
+        kind = kind_arg.try(&.as_s?)
+        if kind_arg && kind.nil?
+          return ToolResult.fail("kind must be a string", "invalid_args", ErrorCategory::Permanent)
+        end
         kind = nil if kind && kind.strip.empty?
         # M11.5-WP3 #973：kind=session 是会话索引保留空间，memory.search 显式拒收
         # （invalid_args，不查库）；memory.search 不暴露会话原文。
@@ -360,8 +367,29 @@ module Sebas
         end
         # 模型侧归属过滤（M11.3-WP3 #958，E10）：note 行只能命中调用方 Agent；
         # 非 note 行不受影响。session_key 第二段即 agent_id；缺失时 fail-closed。
+        owner = memory_owner(ctx)
+        # 无 query（或缺省/空白）＝枚举索引条目：返回总数与最近条目，解决
+        # 「没有 count/list all」导致模型把零命中误判为空库、进而凭空编造验证结果。
+        return list_memory(ctx, kind, owner) if query.nil? || query.strip.empty?
+        search_memory(ctx, query, kind, owner)
+      end
+
+      private def memory_owner(ctx : ToolContext) : String
         agent_id = ctx.session_key.split(':')[1]? || ""
-        owner = agent_id.empty? ? "__invalid_agent__" : agent_id
+        agent_id.empty? ? "__invalid_agent__" : agent_id
+      end
+
+      private def list_memory(ctx : ToolContext, kind : String?, owner : String) : ToolResult
+        total = ctx.store.memory_entries_count(kind: kind, owner_agent: owner)
+        return ToolResult.success("0 indexed memory entries") if total == 0
+        rows = ctx.store.memory_entries(kind: kind, owner_agent: owner)
+        lines = ["#{total} indexed memory entries (latest #{rows.size} shown)"]
+        lines.concat(rows.map { |row| "[#{row.kind}] #{row.key}: #{row.body[0, 120]}" })
+        ToolResult.success(lines.join("\n"))
+      end
+
+      private def search_memory(ctx : ToolContext, query : String, kind : String?,
+                                owner : String) : ToolResult
         rows = ctx.store.search_memory(query, kind: kind, owner_agent: owner)
         output = rows.map { |row| "[#{row.kind}] #{row.key}: #{row.body[0, 120]}" }.join("\n")
         ToolResult.success(output.empty? ? "(no results)" : output)
