@@ -172,6 +172,8 @@ src/agents/
   agent_roster.cr          # M12.4-WP2 #1049：AgentRoster::Entry（id/display_name/category/tags）与
                            # entries(agents) 配置投影纯函数（按 id 字典序、无 registry/磁盘/会话 IO）；
                            # 模型工具 agents.list 与管理面 agents.list 共用
+                           # M12.4-WP3 #1050：prompt/render_prompt 紧凑名册纯渲染（32 条/4 KiB/64 标量截断/
+                           # tags 8/净化/字节稳定，由 turn 配置快照驱动，仅生效面含 agents.list 时注入）
   provider_secret_status.cr # M12.9-WP1 #1164：provider 密钥 configured|missing 共享判定（ProvidersView/SelfConfigView 共用）
   runtime.cr               # AgentRuntime：turn 轮次循环、provider 调用分流与 usage 校准出口（M11.6-WP3 #982）——
                            # on_usage(session_key, round, model, usage) 仅成功且 usage 到达时回调、异常只 warn；

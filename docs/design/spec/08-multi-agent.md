@@ -18,6 +18,14 @@
   `invalid_args` / Permanent；普通 agent 由 `Tools::Face.build` 按 `agent.tools.allow` 裁剪
   （默认 `*` 可见），前台档收窄仍只留 `session.read`（`Reception::READ_ONLY_TOOLS` 与 Fork
   `DEFAULT_READ_ONLY` 不改），被裁时以 `tools.allow` / `front_desk_narrowed` 进入差集。
+- **system prompt 紧凑名册**（M12.4-WP3 #1050，契约 agent-roster-discovery.md §5.4）：每个普通 agent
+  turn 在技能索引 / 工具协议之后、前台转介之前注入由 turn 起始配置快照派生的名册（`AgentRoster.prompt`，
+  与 `agents.list` 同源 `entries`）；仅当生效工具面含 `agents.list`（allow 裁剪 + 前台收窄后的
+  `face.effective`）时注入，空名册不注入。按 id 升序最多 32 条（超出末行
+  `(+N more; call agents.list)`）、整段 ≤4 KiB UTF-8；`display_name` 缺省/空回退 id，`category`/`tags`
+  缺省省略；单字段截断到 64 Unicode 标量带 `…`，每行 tags ≤8（超出 `+N`）；CR/LF/控制字符替换空格并
+  trim，字段值不可伪造额外名册行；同配置快照/同生效面字节稳定，热更新下一 turn 生效、in-flight 不变；
+  不加配置开关/DSL，不改技能索引、工具协议与前台转介文案。
 - **目标校验单源**（M12.4-WP1 #1048）：`message_agent` 的目标存在性只认 `Config.agents`——`Messenger`
   注入 `target_exists : Proc(String, Bool)` 回调（Gateway 接线读当前 `@config`，reload 换引用后下一条发送
   生效），不再以内存 `AgentRegistry` 实例判存在；`admit_collaboration` 的 `@config` 校验保持最终权威，
