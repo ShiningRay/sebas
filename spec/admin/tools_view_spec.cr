@@ -48,6 +48,16 @@ describe "工具视图 ToolsView（M9.3-WP2 #715）" do
     Sebas::Tools::Face::REASONS.should contain(tool["excluded_by"].as_s) if tool["excluded_by"]?
   end
 
+  it "solo 模式省略 agent 取唯一 agent，显式指定其他 id 仍 404" do
+    config = tools_view_config("mode: solo\nagents:\n  assistant:\n    model: test\n")
+    result = tools_view(config).list({} of String => JSON::Any)
+    result.status.should eq(200)
+    tools_view_json(result)["agent"].as_s.should eq("assistant")
+
+    missing = tools_view(config).list(tools_view_params("main"))
+    missing.status.should eq(404)
+  end
+
   it "allow 白名单只留 session.read：其余工具 included=false 且 excluded_by=tools.allow" do
     config = tools_view_config(
       "agents:\n  main:\n    model: test\n    tools:\n      allow:\n        - session.read\n")

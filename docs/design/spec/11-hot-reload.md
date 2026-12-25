@@ -26,6 +26,12 @@
 | 组件 | 热换 | 说明 |
 |---|---|---|
 | 路由 binding、编排规则、工具 allowlist、提示词 | ✅ | 纯数据，换引用即生效，turn 边界切换 |
+| `mode` 与 `agents` 数量（solo 切换） | ✅（先验后换） | 候选配置须满足 `mode` 约束：切到 solo 时合并 `agents.d` 后必须恰好 1 个 agent，否则整份拒绝并保旧；合法切换后新入站与新 workflow run 按新快照归唯一 agent，已 admission / 持久化的会话仍按冻结 session 续跑（§3.5） |
+
+- **路由根与规则表同点提交**：Gateway `apply_config` 在所有可能失败或让出 fiber 的步骤（MCP prepare/drain、
+  日历重应用、inbound_raw 更新等）完成后才在收尾处紧邻替换 `@config` 与 `@rules`，`process_message`、
+  hook 提交、终态封口与 `Engine#config_provider` 同读已提交的 `@config`。候选 apply 失败时 `@config`/`@rules`
+  均保持旧值，由 `ReloadManager` 回滚 `CURRENT`，杜绝窗口期跨快照路由或失败后残留被拒 binding。
 | 限流桶参数 | ✅ | 新参数下个 tick 生效，无需迁移状态 |
 | provider key / LLM 凭据 | ✅ | 新 key 下次请求即用（Hermes `_CACHE_BUSTING_CONFIG_KEYS` 先例：key 级缓存失效已有先例） |
 | 渠道凭据（app_id+secret） | ⚠️ | token 本就是 ~2h TTL 生命周期对象；换 secret 后保守做法=等 TTL 自然过期（≤2h）或维护失效标记——「主动作废旧 token」的 API 行为未验证（§15.1） |

@@ -87,12 +87,17 @@ module Sebas
       # workflow 继续落主账号会话。
       DEFAULT_CTX_SESSION = RunSession::DEFAULT
 
-      # run 的归属会话唯一派生点（M9.6-WP2 #737，契约 §6）：配置了 agent
-      # 的 workflow 落 `<agent>:engine:orchestration`，否则走主账号；显式
-      # 传参（恢复/重放/批量）优先于配置——再看 start/run_sync 的参数处理。
+      # run 的归属会话唯一派生点（M9.6-WP2 #737，契约 §6）：非 solo 为 workflow.agent > main；
+      # solo 恒为唯一 agent。显式传参（恢复/重放/批量）优先于派生——见 start/run_sync。
       # M11.7-WP1 #993：派生抽到 RunSession，供封口适用判定共用。
       def ctx_session_for(workflow : DSL::Workflow) : String
-        RunSession.for(workflow)
+        RunSession.for(workflow, @config_provider.call)
+      end
+
+      # start / run_sync / replay 的统一入口：显式 ctx_session 仍决定后缀与优先级，
+      # solo 下由 lock_owner 把 agent 段锁到唯一 agent，杜绝重放/续跑旧身份。
+      private def workflow_session(workflow : DSL::Workflow, explicit : String?) : String
+        RunSession.lock_owner(explicit || ctx_session_for(workflow), @config_provider.call)
       end
 
       # 启动一次 workflow run：意图先落库（效应三明治第①步）→ 逐动作执行（第②步）→ 结果落库（第③步）
@@ -100,7 +105,7 @@ module Sebas
       def start(workflow : DSL::Workflow, trigger_event_id : String,
                 batch_id : String? = nil, batch_event_ids : Array(String)? = nil,
                 ctx_session : String? = nil) : String?
-        session = ctx_session || ctx_session_for(workflow)
+        session = workflow_session(workflow, ctx_session)
         run_id = "run:#{workflow.id}:#{trigger_event_id}"
         return unless @store.record_intent(run_id, "workflow_run", workflow.id)
         @store.finish_intent(run_id, "dispatched")
@@ -153,16 +158,17 @@ module Sebas
       # 即可追溯，不依赖 payload JSON。
       def replay(workflow : DSL::Workflow, run_id : String, replay_of : String, attempt : Int32,
                  trigger_event_id : String,
-                 ctx_session : String = "agent:main:engine:orchestration") : String?
+                 ctx_session : String? = nil) : String?
+        session = workflow_session(workflow, ctx_session)
         return unless @store.record_intent(run_id, "workflow_run", workflow.id)
         @store.finish_intent(run_id, "dispatched")
-        payload = {workflow: workflow.id, session: ctx_session, replay_of: replay_of, attempt: attempt}.to_json
+        payload = {workflow: workflow.id, session: session, replay_of: replay_of, attempt: attempt}.to_json
         @store.create_task(run_id, "run", parent_id: replay_of, payload: payload)
-        register_run_session(workflow, ctx_session)
+        register_run_session(workflow, session)
         hook_bus.observe("task.start", JSON.parse("{}"),
           JSON.parse(%({"run_id": #{run_id.to_json}, "workflow_id": #{workflow.id.to_json}})),
           idempotency_key: "task.start:#{run_id}")
-        spawn_run(run_id, workflow, trigger_event_id, ctx_session)
+        spawn_run(run_id, workflow, trigger_event_id, session)
         run_id
       end
 
@@ -180,7 +186,7 @@ module Sebas
       # 同步执行（spec/测试口径）：逐动作推进，phase 尾 checkpoint
       def run_sync(workflow : DSL::Workflow, trigger_event_id : String,
                    ctx_session : String? = nil) : Tools::ToolResult
-        session = ctx_session || ctx_session_for(workflow)
+        session = workflow_session(workflow, ctx_session)
         run_id = "run:#{workflow.id}:#{trigger_event_id}"
         unless @store.record_intent(run_id, "workflow_run", workflow.id)
           return Tools::ToolResult.success("already dispatched (intent exists)")
@@ -223,7 +229,7 @@ module Sebas
           begin
             @store.resume_task(task.id)
             @store.checkpoint(task.id, task.phase) # 保持 checkpoint（续跑起点）
-            resume_session = stored_run_session(task.id)
+            resume_session = RunSession.lock_owner(stored_run_session(task.id), @config_provider.call)
             register_run_session(workflow, resume_session)
             execute_phases(task.id, workflow, resume_session, from_phase: task.phase, lease_owner: owner,
               idempotency_scope: self.class.trigger_scope_for(task.id))
@@ -254,7 +260,8 @@ module Sebas
           marker = @store.ledger_append_once(
             run_id, "run.restart_limit_exhausted", %({"restart_count": #{restart_count}}))
           next unless marker
-          emit_run_terminal(workflow, run_id, stored_run_session(run_id), "failed", nil, "restart limit exceeded")
+          failed_session = RunSession.lock_owner(stored_run_session(run_id), @config_provider.call)
+          emit_run_terminal(workflow, run_id, failed_session, "failed", nil, "restart limit exceeded")
         end
       end
 
@@ -292,8 +299,9 @@ module Sebas
         lifecycle = @lifecycle
         return unless lifecycle
         begin
-          return unless RunEndCompaction.applicable?(workflow, ctx_session, ::Sebas::Platform::Config::CURRENT.get)
-          lifecycle.touch(ctx_session, RunEndCompaction.agent_id(workflow), "user")
+          config = @config_provider.call
+          return unless RunEndCompaction.applicable?(workflow, ctx_session, config)
+          lifecycle.touch(ctx_session, RunEndCompaction.agent_id(workflow, config), "user")
         rescue ex
           Log.warn(exception: ex) { "run start session touch skipped (session=#{ctx_session})" }
         end
@@ -558,8 +566,9 @@ module Sebas
             effects_ledger, @approvals, true, mode)
           return @executor.run(action.tool, args, ctx)
         end
-        agent_id = RunEndCompaction.agent_id(workflow)
-        agent = @config_provider.call.agents[agent_id]?
+        config = @config_provider.call
+        agent_id = RunSession.agent_id(workflow, config)
+        agent = config.agents[agent_id]?
         unless agent
           return Tools::ToolResult.fail("MCP tool '#{action.tool}' denied: unknown agent '#{agent_id}'",
             "permission_denied", Tools::ErrorCategory::Permanent)

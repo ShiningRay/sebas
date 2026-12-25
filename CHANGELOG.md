@@ -5,6 +5,26 @@
 
 ## [Unreleased]
 
+- **新增 `mode: solo` 单 Agent 免编排模式**（跟踪 #1251）：顶层 `mode` 支持 `multi`（缺省）与 `solo`。solo 下空 `agents`
+  仍内存补 `main`，恰 1 个（含 `agents.d` 合并）直接用其 id，>1 个拒绝启动与热更新；渠道入站（含群聊与 `weixin`/`qqbot`
+  未绑定消息）与 workflow 新 run 全归唯一 agent（`RunSession` 单点派生 engine/hook 会话键、MCP 与终态 compaction 归属），
+  显式 Binding / `workflow.agent` 指向其他 id 报错；历史/显式 workflow 会话经 `RunSession.lock_owner` 锁 `agent` 段到
+  唯一 agent、保留其余段（聊天已 admission 批次调度会话键冻结跑完）。`agents.create` / `import` 回滚，扫码 `--agent` /
+  `agent_id` 与 Web 表单留空（省略 `agent_id` 键，纯函数 `onboardingBeginBody`）默认取唯一 agent；TUI 免 binding 锁定
+  唯一 agent，fork 分身用 `default_agent_id` 不硬编码找 `main`，`tools.list` 缺省 agent 随模式解析，Landing creator
+  缺失提示按 solo 如实说明。热更新 `apply_config` 将 `@config` 与 `@rules` 收拢到所有可失败/让出步骤后的同一收尾点
+  提交，`process_message`、hook 与终态封口同源已提交 `@config`，失败回滚不留被拒路由/跨快照窗口。按用户明确裁决，
+  solo 主动放开群聊绑定独占与 owner-only 无绑定丢弃两道安全闸（`multi` 完全不变），spec 03/05/07/08/09/10/11 与
+  README 已写明边界与风险。新增 6 份 solo spec 并扩充扫码、Onboarding、`tools_view`、`web_console_static` 四份既有 spec。
+  实测：相关定向 104 例及 workflow/lock_owner 56 例 0 失败；format `--check`、全量 ameba（1013 文件 0 issues）、
+  `check_docs`（FAIL 0 / WARN 64 与基线同）、全量 `verify docs` / `verify anchors`、`tools/tests` docs 与 workflows
+  通过；全量 `crystal spec`（macOS 临时 Linux 链接守卫 + 独立缓存，守卫跑后零残留）3558 例、10 pending，3 failures /
+  9 errors 共 12 项与干净 `git archive HEAD` 单跑这 12 例的结果（`12 examples, 3 failures, 9 errors`）逐项一致（5 MCP
+  YAML 冒号、4 webhook 断管、3 端口 18791 占用），无 solo / 本次改动失败；生产二进制构建与 CLI 冒烟通过（多 agent solo
+  拒启 exit 1；极简 solo 无 binding 启动后 `agents.list` 仅 `assistant`）。三位独立 Verifier 复核均 PASS。
+  未实测：真实外部平台凭据下群聊与 owner-only 放开的真机收发、Web 表单浏览器点击截图。
+
+
 - **Telegram `enabled` 装配/热更与配置热重载并发修复**：修掉「`telegram` 账号已设 `enabled: false` 仍 long-poll」的三处缺口——① `spawn_adapters` 与 `register_telegram_adapter`（`gateway_dispatch.cr`）原先只查 `credentials_complete?`，重启后 `enabled: false` 账号照样注册并由 `start_all` 拉起轮询，现统一以 `account.enabled? && account.credentials_complete?` 为准入；② `reapply_telegram_accounts`（`gateway_telegram.cr`）原先只按 ID 增删 diff，热更 `enabled` 变化不摘不起（实测 `trigger_reload` `accepted: true` 后仍 `bound=true` 继续轮询），且热新增不查凭据齐备导致 `accounts.create` 缺 `bot_token` 的 Q4 Telegram 账号在 `BotApi.new("")` 抛错并整次拒载，现按删除/停用/缺凭据摘除、新增/变更停旧起新、未变更且在册经 `telegram_same?`（比较 `enabled?` / `effective_bot_token` / `api_base_url`）保留原实例不重启；③ `ReloadManager`（`reload.cr`）原先无互斥锁且成功后的 `@mtime`/`@env_mtime`/`@agents_d_fingerprint` 在 `apply_config` 跑完后才从磁盘读取——并发 fiber 重载可交错覆盖 `CURRENT`/`@config`，且慢 `apply_config` 期间落盘的新文件 mtime 会被收尾记到旧内容上，令 `reload_if_mtime_changed` 永久误判无变化；现全程由 `@reload_mutex` 串行化（`on_apply` 禁同 fiber 同步重入）并在读盘/进 reload 时先取基线。新增 `spec/platform/cli/telegram_accounts_wiring_spec.cr`（4 例，本机 `FakeBotApiServer` 计请求数）与 `spec/platform/config/reload_spec.cr` 并发/mtime 基线 2 例：改前 5 例按预期失败、改后全过；定向 121 例 0 失败。门禁：format `--check` 0、ameba 1007 inspected 0 failures、check_docs FAIL 0 WARN 64、verify docs/anchors 与 tools/tests `workflows`/`docs`/`e2e` 通过；隔离实例新二进制四阶段实测通过（`enabled:false` 启动 0 请求 → `accounts enable` 后 2s 19 请求 → 手改 `config.yaml` `enabled:false` 热更自动停 0 请求 → 重启仍 0 请求）。全量 spec 在本机受既有问题未能全绿：5 份 M11 验收夹具无平台条件的 `--no-export-dynamic` 令全量链接失败（与今早基线同）；排除 `spec/acceptance/` 后 3421 例中 3 failures 7 errors 均为既有基线/本机环境（5 例 `mcp_client_config_spec` 样例 YAML 未引号冒号抛 `ConfigError`、3 例固定端口 18791 被本机常驻 gateway 占用、2 例 `hook_hmac_http_spec` macOS 早关连接写 RST），相关文件单跑原样复现。边界：`email`/`wecom`/`lark`/`slack`/`qqbot`/`weixin` 的 boot `enabled?` 过滤与部分渠道热更 `enabled` 缺口未在本轮扩大修改，已在 `docs/design/spec/11-hot-reload.md` 如实列明；`bin/sebas` 已重编，运行中 gateway 需重启加载新二进制。
 - **主 turn 终答自动回投守卫：`message.send` 打回当前会话被拒，避免双条回复**：用户发消息后 Agent 既调用 `message.send` 回复当前会话又输出终答，或终答本身含发送报告，会收到两条消息。`Tools::ToolContext` 增 `auto_deliver_final_reply`（Runtime 主循环 round_ctx 置 true，gateway 自动投递 ctx 保持 false）；`MessageSendTool#run` 解析 adapter 后若 flag 为真且 `(adapter.channel_type, adapter.account_id, peer)` 与 `Platform::Bus::MessageSource.from_session_key(ctx.session_key)` 来源三元组相同，返回 `self_send_blocked`（Permanent，不落 memo、不发送、不触发 `message.sending`）；异 peer/账号与内部会话键（协作/分叉/工作流）不受限。工具协议提示与 `message.send` 工具描述同步声明终答自动发回当前会话、只对异 peer/账号使用 `message.send`；缺参错误改为 `channel/peer/content are required (account optional)`。新增 `spec/tools/executor_spec.cr` 守卫正反例、`spec/platform/cli/react_loop_spec.cr` gateway e2e（用户只收一条终答）；文档回写 spec 04/05。
 - **HTTP 管理 token 支持 config.yaml 与 .env 配置**：`gateway.http` 新增可选 `token`（字面量或 `"${SEBAS_HTTP_TOKEN}"`，空白/首尾空白/控制字符装载期拒启），`.env` 的 `SEBAS_HTTP_TOKEN` 经既有 `Env.load_path` 注入进程环境后同链生效；解析优先级为非空 `gateway.http.token` > 进程 `SEBAS_HTTP_TOKEN` > `.env` 的 `SEBAS_HTTP_TOKEN`，全部缺失时 `auth: token` 保持 fail-closed（API 401）。热更新在可失败装配步骤全部成功后经 `Admin::HTTP::Server#update_token` 原子替换管理 token（失败保旧 token），token 不写日志与响应、不进 `SelfConfigView`。文档回写 README、§3.4/§9.1/§11.4 与 `examples/config.example.yaml`；新增 `spec/platform/config/http_token_config_spec.cr` 与 `spec/platform/cli/gateway_http_token_spec.cr`，并扩展 `spec/admin/http_spec.cr`。

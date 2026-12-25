@@ -150,5 +150,17 @@ module Sebas
       js.should contain("ReconnectSkeleton")
       js.should contain("Authorization")
     end
+
+    it "solo onboarding 资产：agent_id 留空省略键而不硬编码 main，placeholder 说明双模式默认" do
+      js = ::Sebas::Admin::Web::Assets::FILES["/assets/app.js"].body
+      html = ::Sebas::Admin::Web::Assets::FILES["/"].body
+      js.should contain("export function onboardingBeginBody(channel, accountId, agentInput)")
+      js.should contain("if (agentInput) body.agent_id = agentInput;")
+      js.should contain("body: onboardingBeginBody(channel, accountId, agentInput),")
+      js.should_not contain(%(getElementById("onb-agent").value.trim() || "main"))
+      html.should contain(%(id="onb-agent"))
+      html.should_not contain(%(id="onb-agent" name="agent_id" type="text" placeholder="默认 main"))
+      html.should contain("留空：solo 取唯一 agent；multi 默认 main")
+    end
   end
 end

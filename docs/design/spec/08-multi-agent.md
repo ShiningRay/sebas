@@ -22,6 +22,7 @@
 ### 8.2 subagent（并行执行单元）
 
 - subagent = **被拥有的会话/任务**（Pi §3：工具在 commit 内创建 ownership 子会话，崩溃重跑经 ownerTaskId 找回同一个）。
+- **solo 模式**：配置内只允许一个 Agent（[§3.5](03-core-concepts.md)）；对话 fork、CLI/管理面 fork 与 DSL fork 的分身 provider 与身份均取该唯一 agent，不派生第二个已配置 Agent。
 - 受限工具集：剔除 message/spawn 等社交工具、不能递归、不看主会话历史（autobot §8 现成先例：`create_subagent_registry`）。
 - 结果以系统消息回注发起方的下一 turn（autobot `announce_result` 模式），但**不再依赖全局单 Loop**——直接投递到该 agent 的会话 worker（B3 修复）。
 - **生产接线状态**（M4x-Comm-WP3 #187，2026-11-26）：

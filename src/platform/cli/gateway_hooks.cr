@@ -5,6 +5,7 @@ require "../../admin/http/hook_observability"
 require "../keys/hook_hmac"
 require "../keys/hook_secret_store"
 require "../../orchestration/workflow_directory"
+require "../../orchestration/run_session"
 require "../../orchestration/reload/workflow_reloader"
 require "../../orchestration/recovery_dispatcher"
 require "../../orchestration/report_delivery"
@@ -216,10 +217,10 @@ module Sebas
             end
           end
           notifier = ::Sebas::Orchestration::RecoveryNotifier.new(@store, ledger, deliver)
-          # replan provider 复用池内 main agent 实例（只读查找，不触发工厂——
+          # replan provider 复用池内默认 agent（solo 唯一 agent，非 solo main）实例（只读查找，不触发工厂——
           # provider 装配次数不受影响）；池未命中 → 无重计划，恢复按确定性
           # 路径继续。池随热换 replace，建议始终用当前密钥。
-          replan_provider = @providers.provider_for("main")
+          replan_provider = @providers.provider_for(@config.default_agent_id)
           dispatcher = ::Sebas::Orchestration::RecoveryDispatcher.new(@store, engine, ledger,
             notifier: notifier, registry: @tools_registry, replan_provider: replan_provider)
           @recovery_dispatcher = dispatcher
@@ -239,8 +240,8 @@ module Sebas
 
         # run 终态封口装配（M11.7-WP2 #1213）：挂 Engine 终态单一出口的
         # 第二个回调，排在回执挂钩之后；nil 语义由 Engine 保持（不接 = 现状）。
-        # 回调内取 Config::CURRENT 快照做适用判定，runner/compactor 经
-        # @idle_sealer 取当前装配（wire_compaction 热更新复用同一实例）。
+        # 回调内取已提交的 @config 快照做适用判定（与 Engine config_provider 同源，
+        # 不读候选期提前替换的 CURRENT），runner/compactor 经 @idle_sealer 取当前装配。
         private def wire_run_end_compaction(engine : ::Sebas::Orchestration::Engine) : Nil
           engine.on_run_terminal_seal = ->(wf : ::Sebas::Orchestration::DSL::Workflow, run_id : String, ctx_session : String, status : String, _failed_action : String?, _error : String?) do
             evaluate_run_end_compaction(wf, run_id, ctx_session, status)
@@ -255,10 +256,10 @@ module Sebas
           result = "failed"
           segment_id : String? = nil
           begin
-            config = ::Sebas::Platform::Config::CURRENT.get
+            config = @config
             if ::Sebas::Orchestration::RunEndCompaction.applicable?(workflow, ctx_session, config)
               settings = ::Sebas::Sessions::Compaction::Settings.resolve(
-                config, ::Sebas::Orchestration::RunEndCompaction.agent_id(workflow))
+                config, ::Sebas::Orchestration::RunEndCompaction.agent_id(workflow, config))
               sealer = ::Sebas::Sessions::Compaction::RunTerminalSealer.new(@store, @lifecycle_store)
               outcome = sealer.seal(ctx_session, settings.min_tokens,
                 @idle_sealer.try(&.runner), @idle_sealer.try(&.compactor))
@@ -465,14 +466,15 @@ module Sebas
         end
 
         # hook 会话键（M9.6-WP3 #738，契约 §5–§6）：五段形状
-        # `agent:<owner>:hooks:webhook:<name>` 不变，agent 段按 workflow 配置
-        # 派生，缺省主账号。纯函数便于 spec 直接断言。
-        def self.hook_session_key(name : String, agent : String? = nil) : String
-          "agent:#{agent.presence || "main"}:hooks:webhook:#{name}"
+        # `agent:<owner>:hooks:webhook:<name>` 不变；派生规则单点在 RunSession.hook。
+        def self.hook_session_key(name : String, agent : String? = nil,
+                                  default_agent : String = "main", force_default : Bool = false) : String
+          ::Sebas::Orchestration::RunSession.hook(name, agent, default_agent, force_default)
         end
 
-        private def hook_session_key(name : String, agent : String? = nil) : String
-          GatewayHooks.hook_session_key(name, agent)
+        private def hook_session_key(name : String, agent : String? = nil,
+                                     default_agent : String = "main", force_default : Bool = false) : String
+          GatewayHooks.hook_session_key(name, agent, default_agent, force_default)
         end
 
         # /hooks/<name> 提交（任务书范围①③）：查 workflow（未知 fail-closed
@@ -485,7 +487,8 @@ module Sebas
           key = idempotency_key.try(&.strip).presence || "recv-#{::Random::Secure.hex(8)}"
           event_id = "webhook:#{name}:#{key}"
           workflow = hook_workflow(name)
-          session_key = hook_session_key(name, workflow.try(&.agent))
+          config = @config
+          session_key = hook_session_key(name, workflow.try(&.agent), config.default_agent_id, config.solo?)
           snapshot = Sessions::Scheduling::Policy.resolve_workflow(workflow.try(&.batch))
           envelope = Sessions::Scheduling::InputEnvelope.new(
             event_id, session_key, "webhook", "hooks", 0, ::Time.utc.to_rfc3339, nil,
@@ -497,7 +500,7 @@ module Sebas
           if receipt.status == "accepted"
             @hook_metrics.try(&.increment(name, "accepted"))
             begin
-              agent = workflow ? ::Sebas::Orchestration::RunEndCompaction.agent_id(workflow) : "main"
+              agent = workflow ? ::Sebas::Orchestration::RunSession.agent_id(workflow, config) : config.default_agent_id
               @lifecycle_store.touch(session_key, agent, "user")
             rescue ex
               Log.warn(exception: ex) { "hooks lifecycle touch failed (event=#{event_id})" }

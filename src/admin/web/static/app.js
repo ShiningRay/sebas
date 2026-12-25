@@ -289,6 +289,14 @@ export const TODAY_LABELS = {
 // 二级 fork 不出现在本视图（由会话列表承载）。
 // `sessions.list` 的条目不含父会话键（payload 无 fork_id），一级归属只能按
 // agent_id 归组——同一 agent 的 fork 子会话挂到该 agent 的根会话下。
+// onboarding.begin 请求体：agent_id 留空时省略该键（由后端按 multi→main / solo→唯一 agent 解析），
+// 不能把空输入改写成 "main"，否则自定义 id 的 solo 配置会在 Landing 校验失败。
+export function onboardingBeginBody(channel, accountId, agentInput) {
+  const body = { channel, account_id: accountId };
+  if (agentInput) body.agent_id = agentInput;
+  return body;
+}
+
 export function forkBranches(entries) {
   const list = entries ?? [];
   const roots = list.filter((entry) => String(entry.kind ?? "") !== "fork_child");
@@ -1463,7 +1471,7 @@ if (typeof document !== "undefined") {
     render(["begin 中…"]);
     const channel = document.getElementById("onb-channel").value;
     const accountId = document.getElementById("onb-account").value.trim();
-    const agentId = document.getElementById("onb-agent").value.trim() || "main";
+    const agentInput = document.getElementById("onb-agent").value.trim();
     if (!accountId) {
       render(["account_id 必填"]);
       return;
@@ -1472,7 +1480,7 @@ if (typeof document !== "undefined") {
     try {
       result = await api("/api/v1/onboarding.begin", {
         method: "POST",
-        body: { channel, account_id: accountId, agent_id: agentId },
+        body: onboardingBeginBody(channel, accountId, agentInput),
       });
     } catch (err) {
       render([`begin 失败：${err.message || err}`]);

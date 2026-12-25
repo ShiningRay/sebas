@@ -207,6 +207,37 @@ describe OSV do
     os_payload(service.poll(os_params({"attempt_id" => second["attempt_id"].as_s})))["status"].as_s.should eq("waiting")
   end
 
+  it "solo 模式 onboarding.begin 省略 agent_id 时默认绑定唯一 agent" do
+    env = os_env("solo-default-agent")
+    File.write(env.config_path, <<-YAML)
+      mode: solo
+      agents:
+        assistant:
+          model: fake/chat
+      YAML
+    previous = ::Sebas::Platform::Config::CURRENT.get
+    ::Sebas::Platform::Config::CURRENT.set(
+      ::Sebas::Platform::Config::Loader.load(env.config_path, config_dir: env.config_path.parent))
+    begin
+      provider = ScriptedOnboardProvider.new([ONB::PollOutcome.new(ONB::PollStatus::Authorized)])
+      service = os_service(env, provider)
+      attempt = begin_ok(service)["attempt_id"].as_s
+      payload = os_payload(service.poll(os_params({"attempt_id" => attempt})))
+      payload["status"].as_s.should eq("accepted")
+      payload["ok"].as_bool.should be_true
+
+      doc = YAML.parse(File.read(env.config_path))
+      doc["bindings"].as_a.any? do |b|
+        b["channel"].as_s == "lark" && b["account"].as_s == "team" &&
+          b["peer"].as_s == "ou_scan" && b["agent"].as_s == "assistant"
+      end.should be_true
+      loaded = ::Sebas::Platform::Config::Loader.load(env.config_path, config_dir: env.config_path.parent)
+      loaded.solo_agent_id.should eq("assistant")
+    ensure
+      ::Sebas::Platform::Config::CURRENT.set(previous)
+    end
+  end
+
   it "poll slow_down 返回加宽后的间隔" do
     env = os_env("slow")
     provider = ScriptedOnboardProvider.new([ONB::PollOutcome.new(ONB::PollStatus::SlowDown, interval_delta: 5)])
