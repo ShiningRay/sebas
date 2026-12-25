@@ -19,7 +19,16 @@ module Sebas
           vault 命名空间：hooks/<name>/secret（<name> 取 workflow trigger.source 原文）。
           TEXT
 
-        ACTIONS = ["set", "delete", "rotate"]
+        ACTIONS              = ["set", "delete", "rotate"]
+        UNKNOWN_ACTION_MSG   = "未知 hooks secret 子命令：%s"
+        OPERATION_FAILED_MSG = "hook secret 操作失败：%s"
+        ALREADY_EXISTS_MSG   = "hook secret already exists for '%s'; use rotate to replace"
+        NOT_FOUND_MSG        = "hook secret not found for '%s'; use set to create first"
+        EMPTY_SET_MSG        = "stdin secret is empty (refusing to store)"
+        EMPTY_ROTATE_MSG     = "stdin secret is empty (refusing to rotate)"
+        OK_SET_MSG           = "ok: hooks secret set %s"
+        OK_ROTATE_MSG        = "ok: hooks secret rotate %s"
+        OK_DELETE_MSG        = "ok: hooks secret delete %s"
 
         def self.run(args : Array(String), data_dir : Path,
                      vault : ::Sebas::Platform::Keys::Vault? = nil,
@@ -33,7 +42,7 @@ module Sebas
             return 0
           end
           unless ACTIONS.includes?(action)
-            stderr.puts "未知 hooks secret 子命令：#{action}"
+            stderr.puts UNKNOWN_ACTION_MSG % action
             stderr.puts USAGE
             return 1
           end
@@ -62,7 +71,7 @@ module Sebas
             else               run_rotate(store, name, stdin, stdout, stderr)
             end
           rescue ex : ::Sebas::Platform::Keys::VaultError
-            stderr.puts "hook secret 操作失败：#{ex.message}"
+            stderr.puts OPERATION_FAILED_MSG % ex.message
             1
           end
         end
@@ -78,16 +87,16 @@ module Sebas
             return 1
           end
           if store.exists?(name)
-            stderr.puts "hook secret already exists for '#{name}'; use rotate to replace"
+            stderr.puts ALREADY_EXISTS_MSG % name
             return 1
           end
           value = normalized_secret(secret)
           if value.nil?
-            stderr.puts "stdin secret is empty (refusing to store)"
+            stderr.puts EMPTY_SET_MSG
             return 1
           end
           store.set(name, value)
-          stdout.puts "ok: hooks secret set #{name}"
+          stdout.puts OK_SET_MSG % name
           0
         end
 
@@ -101,16 +110,16 @@ module Sebas
             return 1
           end
           unless store.exists?(name)
-            stderr.puts "hook secret not found for '#{name}'; use set to create first"
+            stderr.puts NOT_FOUND_MSG % name
             return 1
           end
           value = normalized_secret(secret)
           if value.nil?
-            stderr.puts "stdin secret is empty (refusing to rotate)"
+            stderr.puts EMPTY_ROTATE_MSG
             return 1
           end
           store.rotate(name, value)
-          stdout.puts "ok: hooks secret rotate #{name}"
+          stdout.puts OK_ROTATE_MSG % name
           0
         end
 
@@ -124,7 +133,7 @@ module Sebas
             return 1
           end
           store.delete(name)
-          stdout.puts "ok: hooks secret delete #{name}"
+          stdout.puts OK_DELETE_MSG % name
           0
         end
 
@@ -137,7 +146,7 @@ module Sebas
             return 1
           end
           if store.exists?(name)
-            stderr.puts "hook secret already exists for '#{name}'; use rotate to replace"
+            stderr.puts ALREADY_EXISTS_MSG % name
             return 1
           end
           store_secret(store, name, stdin.gets(chomp: true), stdout, stderr)
@@ -151,7 +160,7 @@ module Sebas
             return 1
           end
           unless store.exists?(name)
-            stderr.puts "hook secret not found for '#{name}'; use set to create first"
+            stderr.puts NOT_FOUND_MSG % name
             return 1
           end
           rotate_secret(store, name, stdin.gets(chomp: true), stdout, stderr)

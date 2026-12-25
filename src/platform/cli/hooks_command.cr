@@ -12,6 +12,7 @@ module Sebas
           `sebas hooks secret` 管理 webhook per-hook vault secret（不依赖 gateway）；
           详细帮助：sebas hooks secret --help。
           TEXT
+        CLI_HELP_LINE = "  sebas hooks secret <set|delete|rotate> <name>  Manage per-hook webhook secrets in vault"
 
         def self.run(args : Array(String), data_dir : Path,
                      vault : ::Sebas::Platform::Keys::Vault? = nil,

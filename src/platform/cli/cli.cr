@@ -458,7 +458,7 @@ module Sebas
         puts "  sebas agents import <path> [--dry-run]  Import AMF batch via the running gateway"
         mcp_subcommands = %w[serve token servers].join("|")
         puts "  sebas mcp <#{mcp_subcommands}>     MCP server and read-only client admin (help: sebas mcp)"
-        puts "  sebas hooks secret <set|delete|rotate> <name>  Manage per-hook webhook secrets in vault"
+        puts HooksCommand::CLI_HELP_LINE
         puts "  sebas plugin <subcommand>           Plugin lifecycle (help: sebas plugin)"
         puts "  sebas crashwrite <store-path>       Crash-drill writer (test aid)"
         puts
