@@ -21,17 +21,20 @@
 - **system prompt 紧凑名册**（M12.4-WP3 #1050，契约 agent-roster-discovery.md §5.4）：每个普通 agent
   turn 在技能索引 / 工具协议之后、前台转介之前注入由 turn 起始配置快照派生的名册（`AgentRoster.prompt`，
   与 `agents.list` 同源 `entries`）；仅当生效工具面含 `agents.list`（allow 裁剪 + 前台收窄后的
-  `face.effective`）时注入，空名册不注入。按 id 升序最多 32 条（超出末行
-  `(+N more; call agents.list)`）、整段 ≤4 KiB UTF-8；`display_name` 缺省/空回退 id，`category`/`tags`
-  缺省省略；单字段截断到 64 Unicode 标量带 `…`，每行 tags ≤8（超出 `+N`）；CR/LF/控制字符替换空格并
-  trim，字段值不可伪造额外名册行；同配置快照/同生效面字节稳定，热更新下一 turn 生效、in-flight 不变；
-  不加配置开关/DSL，不改技能索引、工具协议与前台转介文案。
+  `face.effective`；名册数据取该配置快照，不重读 `Config::CURRENT`）时注入，空名册不注入。固定格式：
+  header `## Agent roster`，每行 `- id=<id> display_name=<name> [category=<category>] [tags=<tag,…>]`
+  （仅四字段；`display_name` 缺省/空回退 id，`category`/`tags` 为空省略，tags 逗号分隔）。按 id 升序最多
+  32 条；超量或整段 UTF-8 超过 4 KiB 时丢尾行，并另起末行 `(+N more; call agents.list)`（N 为未显示
+  总数）。`display_name`/`category`/单 tag 超 64 Unicode 标量截断为 63+`…`，每行 tags 最多 8 个
+  （超出附 ` (+N)`）；`id` 仅净化不截断。字段先 `scrub` 非法 UTF-8，CR/LF/控制字符/U+2028/U+2029
+  替空格并 trim，字段值不可伪造额外名册行；同配置快照/同生效面字节稳定，热更新下一 turn 生效、
+  in-flight 不变；不加配置开关/DSL，不改技能索引、工具协议与前台转介文案。
 - **目标校验单源**（M12.4-WP1 #1048）：`message_agent` 的目标存在性只认 `Config.agents`——`Messenger`
   注入 `target_exists : Proc(String, Bool)` 回调（Gateway 接线读当前 `@config`，reload 换引用后下一条发送
   生效），不再以内存 `AgentRegistry` 实例判存在；`admit_collaboration` 的 `@config` 校验保持最终权威，
   失败 reload 保留旧快照；校验路径不创建 agent 目录或默认 `SOUL.md`，不调用 `sync_config_agents`。
   `MessageAgentTool` 描述与 `unknown_agent`（Permanent）回执提示先调 `agents.list`（不枚举候选 id、
-  错误码与 fail-closed 不变）。
+  错误码与 fail-closed 不变）；既有投递 / `expect_reply` / `max_hops` / 幂等恢复契约不变。
 - **投递落点与收方消费**（M4x-Comm-WP2 #186，方案 B 调度 admission）：
   - 内部消息组装成与渠道事件字段对齐的 `Delivery`，经独立 admission 分支入收方协作会话批次（`channel_type=collaboration`）。
   - 收方 turn 在 `agent:<to>:internal:collaboration:<from>` 键下执行，投递键与 turn 读取键同源一致。
