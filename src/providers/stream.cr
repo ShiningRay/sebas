@@ -21,6 +21,18 @@ module Sebas
       end
     end
 
+    # JSON::Any#[]? 在显式 null 上会抛 "Expected Hash for #[]?(key : String), not Nil"
+    # （不是返回 nil）。OpenAI-compatible 中转的每个流式分片可能带 `"usage": null`，
+    # 因此解析层统一用这里的取字段语义：缺失、null、非对象都视为「未报告」。
+    module JsonField
+      def self.get(value : ::JSON::Any?, key : String) : ::JSON::Any?
+        return unless hash = value.try(&.as_h?)
+        child = hash[key]?
+        return unless child
+        child.raw.nil? ? nil : child
+      end
+    end
+
     # 归一化 usage（§6.1）。total_input_tokens 按 §4.4 的 provider 口径在解析时算好：
     # OpenAI-compatible 的 prompt_tokens 已含缓存；Anthropic 需自加 cache read/creation。
     record Usage,
@@ -32,8 +44,8 @@ module Sebas
       total_input_tokens : Int64? = nil do
       # OpenAI-compatible：prompt_tokens / completion_tokens / prompt_tokens_details.cached_tokens
       def self.from_openai(payload : ::JSON::Any) : Usage
-        details = payload["prompt_tokens_details"]?
-        completion_details = payload["completion_tokens_details"]?
+        details = JsonField.get(payload, "prompt_tokens_details")
+        completion_details = JsonField.get(payload, "completion_tokens_details")
         input = int_field(payload, "prompt_tokens")
         new(
           input_tokens: input,
@@ -83,7 +95,9 @@ module Sebas
       end
 
       private def self.int_field(payload : ::JSON::Any, key : String) : Int64?
-        value = payload[key]?
+        hash = payload.as_h?
+        return unless hash
+        value = hash[key]?
         return unless value
         raw = value.raw
         number = case raw
