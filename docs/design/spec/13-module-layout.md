@@ -165,6 +165,9 @@ src/agents/
                            # Identity::Settings 配置继承与 fallback 候选身份改写（契约 agent-identity-prompt.md §4–§6）
   self_config_view.cr      # M12.9-WP1 #1164：SelfConfigView 自身生效配置纯投影器（schema_version/agent_id、
                            # model/limits/tools/skills 四分区闭集与来源层；不读文件/ENV；契约 agent-config-self-view.md §4）
+  agent_roster.cr          # M12.4-WP2 #1049：AgentRoster::Entry（id/display_name/category/tags）与
+                           # entries(agents) 配置投影纯函数（按 id 字典序、无 registry/磁盘/会话 IO）；
+                           # 模型工具 agents.list 与管理面 agents.list 共用
   provider_secret_status.cr # M12.9-WP1 #1164：provider 密钥 configured|missing 共享判定（ProvidersView/SelfConfigView 共用）
   runtime.cr               # AgentRuntime：turn 轮次循环、provider 调用分流与 usage 校准出口（M11.6-WP3 #982）——
                            # on_usage(session_key, round, model, usage) 仅成功且 usage 到达时回调、异常只 warn；
@@ -257,6 +260,9 @@ src/tools/
   executor.cr              # ReAct ToolExecutor + Observer【A6】
   view_projection.cr       # M12.9-WP1 #1164：工具面只读投影共享原语（allow 归一化/来源与副作用词/Face 差集序列化；
                            # ToolsView 与 SelfConfigView 共用，契约 agent-config-self-view.md §4.4）
+  agents_list_tool.cr      # M12.4-WP2 #1049：agents.list 只读名册工具（Safe/Low/ReadOnly；每次读
+                           # Config::CURRENT.get.agents，字段闭集 id/display_name/category/tags，按 id 升序；
+                           # 无参数，非空 args invalid_args/Permanent；不进前台/只读子任务默认档）
                            # message_raw_tool.cr：当前会话原件只读工具 message.raw（M12.3-WP2 #1039，契约 §5.4）——
                            # 清单/结构/part 分页/单个附件解出，[UNTRUSTED_MAIL_RAW] 边界，当前会话隔离、
                            # FileWrite 自记账仅附件解出；不进 Reception::READ_ONLY_TOOLS，前台档/只读子任务默认排除

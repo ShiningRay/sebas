@@ -218,6 +218,7 @@ module Sebas
         when .starts_with?("skills.")  then SOURCE_SKILLS
         when .starts_with?("web.")     then SOURCE_WEB
         when .starts_with?("message.") then SOURCE_BASE
+        when "agents.list"             then SOURCE_BASE
         when "message_agent"           then SOURCE_COLLABORATION
         when "command.exec"            then SOURCE_COMMAND
         when "fork"                    then SOURCE_FORK
