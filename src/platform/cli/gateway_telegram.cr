@@ -28,20 +28,33 @@ module Sebas
           Log.info { "telegram dispatch confirm scan settled #{confirmed} rows" } if confirmed.positive?
         end
 
-        # 账号热换（apply_config 调用）：增删=监督体启停；新增经
-        # register_telegram_adapter（GatewayDispatch，含 ensure_telegram_account）。
+        # 账号热换（apply_config 调用）：增删、启停（enabled）与凭据/反代变更
+        # 经监督体启停或摘除；未变更且已在册的实例不重启，避免无关热更打断轮询。
         private def reapply_telegram_accounts(new_config : Config::Config) : Nil
-          old_ids = @config.channels.telegram.try(&.accounts.map(&.id)) || [] of String
-          new_ids = new_config.channels.telegram.try(&.accounts.map(&.id)) || [] of String
-          (old_ids - new_ids).each do |removed|
-            @channels.remove("telegram", removed)
-            @supervisor.remove_account("telegram", removed)
+          old_accounts = @config.channels.telegram.try(&.accounts) || [] of Config::TelegramAccount
+          new_accounts = new_config.channels.telegram.try(&.accounts) || [] of Config::TelegramAccount
+          new_ids = new_accounts.map(&.id)
+          old_accounts.each do |old|
+            detach_channel_account("telegram", old.id) unless new_ids.includes?(old.id)
           end
-          (new_ids - old_ids).each do |added|
-            account = new_config.channels.telegram.try(&.accounts.find(&.id.==(added)))
-            next unless account
+          new_accounts.each do |account|
+            bound = @channels.find("telegram", account.id)
+            unless account.enabled? && account.credentials_complete?
+              detach_channel_account("telegram", account.id) if bound
+              next
+            end
+            previous = old_accounts.find(&.id.==(account.id))
+            next if previous && bound && telegram_same?(previous, account)
+            detach_channel_account("telegram", account.id)
             register_telegram_adapter(account, start: true)
           end
+        end
+
+        # 适配器运行只依赖启用开关、有效 bot_token 与 api_base_url（其余字段变化不影响收信）。
+        private def telegram_same?(old_account : Config::TelegramAccount, new_account : Config::TelegramAccount) : Bool
+          old_account.enabled? == new_account.enabled? &&
+            old_account.effective_bot_token == new_account.effective_bot_token &&
+            old_account.api_base_url == new_account.api_base_url
         end
       end
     end

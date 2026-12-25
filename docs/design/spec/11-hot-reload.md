@@ -39,6 +39,38 @@
 
 （依据热更新笔记 §6 组件矩阵；账号增删行与渠道笔记「每账号长连接配监督体」建议合流。）
 
+- **ReloadManager 串行化与 mtime 基线（Telegram 停用未生效复盘，2026-12-25）**：
+  - 并发触发串行化：`reload_from_content` / `reload_from_file` / mtime 轮询全程在同一把互斥锁内执行
+    （含 `apply_config` 组件重应用）。watcher 去抖、mtime 轮询、IPC `config.reload` 与写命令 `commit`
+    在不同 fiber 并发进入时按锁顺序逐个应用，不再交错覆盖 `CURRENT`、Gateway `@config` 与监督体实例；
+    `reload_if_mtime_changed` 的「比对 mtime → 重读落盘」也在锁内一次完成，避免重复应用。
+  - 锁重入红线：`on_apply`（Gateway `apply_config`）不得在当前 fiber 同步重入 `reload_from_content` /
+    `reload_from_file`（非可重入 `Mutex`，同步自调会死锁；外部进程或独立连接异步发来的 `config.reload`
+    只在锁后排队，不算重入）。
+  - mtime / env / agents.d 基线前置：成功落账的 `@mtime` / `@env_mtime` / `@agents_d_fingerprint` 取进入
+    reload（`reload_from_file` 读盘前）的基线，不再取 `apply_config` 跑完后的磁盘值。旧实现若在慢
+    `apply_config`（含 MCP prepare/drain 等 IO）期间磁盘被写入新配置，收尾会把新 mtime 记到旧内容上，
+    导致轮询永久误判「无变化」、`CURRENT` 滞留旧配置；基线前置后下一轮 mtime 轮询必检出差异并收敛。
+  - 写命令「先内存 `reload_from_content(candidate)`、后原子写盘」在落盘后由 mtime 差异触发一次从盘复查
+    收敛到同一内容；组件热换须对未变化配置幂等（见下条 Telegram `telegram_same?`），复查不重启运行实例。
+- **Telegram 账号启停与热更口径（§5.1 / §5 `enabled` 开关在 Telegram 的完整落地）**：
+  - 装配闸唯一：`spawn_adapters`（boot 注册，随后 `supervisor.start_all` 统一启动）与
+    `register_telegram_adapter` 均以 `account.enabled? && account.credentials_complete?` 为准入——
+    `enabled: false` 或 `allow_missing_credentials: true` 且未配 `bot_token` 的账号重启后也不会注册、
+    不会启动 long-poll fiber。
+  - 热更全量按账号态分派（`reapply_telegram_accounts`）：删除、`enabled: false` 或凭据不齐一律经
+    `detach_channel_account` 摘除并 stop 旧实例；新增或配置变更才注册并显式 `start: true`。
+    判等 `telegram_same?` 只比较适配器真实依赖的 `enabled?`、`effective_bot_token`、`api_base_url`，
+    未变且已在册的实例原样保留，无关热更与落盘后复查不会打断 long-poll。
+  - 与 `AccountsService` 关系：`accounts.disable` / `enable` 在 `commit` 热更阶段即完成摘除/启动，随后
+    服务层的 `@registry.remove` / `@supervisor.remove_account`（disable）或 `@rebuild`（enable）幂等叠加，
+    监督体内始终只保留一份实例；直接手改 `config.yaml` 的 `enabled` 也走同一热更结果。
+  - 边界（如实声明）：`email` 的 `spawn_adapters` 行与 `spawn_messenger_channels`（wecom/lark/slack/
+    qqbot/weixin）boot 装配、以及 `reapply_email_accounts` / `reapply_wecom_accounts` /
+    `reapply_lark_accounts` / `reapply_slack_accounts` 目前仍只过滤 `credentials_complete?`，
+    手改配置 `enabled` 或重启对 `enabled: false` 的完全生效在上述渠道尚待另卡对齐（`accounts.disable`
+    显式摘除与 qqbot/weixin 热更 `enabled?` 判断不在缺口内）。
+
 - **`agents.d/` 监听与删除语义（M11.2-WP2 #937）**：
   - 触发：`ReloadManager` 在主配置同目录 watch `agents.d/`（非递归；启动时目录存在则加入 watch 目标，
     目录创建/删除与文件 size+mtime 变化另由目录指纹轮询兜底）。只关注直接子文件 `.yml` / `.yaml`
