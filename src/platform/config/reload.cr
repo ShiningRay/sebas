@@ -35,6 +35,11 @@ module Sebas
         # 首要怀疑面（见 #630 研判）。
         @watching = Atomic(Bool).new(false)
         @debouncing = Atomic(Bool).new(false)
+        # reload 串行化（#846 复盘）：watcher 去抖、2s 轮询、IPC config.reload 与
+        # 各写命令 commit 在不同 fiber 并发进入，apply_config 含让出 fiber 的 IO
+        # （MCP prepare/drain 等），不加锁会让旧候选覆盖新 CURRENT/组件装配。
+        # 调用方（on_apply = apply_config）不得在本 fiber 同步重入 reload。
+        @reload_mutex = Mutex.new
         @env_path : Path?
         @env_mtime : Time?
         # agents.d 目录指纹（M11.2-WP2 #937）：目录不存在、文件增删改都能触发
@@ -62,7 +67,7 @@ module Sebas
         # 相对资源（persona_file）校验基准 = 同一配置文件目录（sebas-home.md §3）；
         # SEBAS_HOME/数据路径是启动资源，热更新不重读不改换。
         def reload_from_content(raw : String) : ReloadResult
-          reload(raw)
+          @reload_mutex.synchronize { reload(raw) }
         end
 
         # 候选 .env 层：解析失败（坏行）直接抛 ConfigError，与坏 YAML 同口径。
@@ -91,7 +96,12 @@ module Sebas
           ReloadResult.new(false, ["config reload failed: #{ex.message}"], [] of String, [] of String)
         end
 
-        private def reload(raw : String, env_entries : Hash(String, String)) : ReloadResult
+        # mtime / env_mtime / agents.d 指纹基线在进本方法时取定（早于 apply_config）：
+        # 若取在 apply_config 之后，apply 期间落盘的新文件 mtime 会被收尾覆盖进 @mtime，
+        # 导致后续 reload_if_mtime_changed 误判无变化、永久停在旧 CURRENT。
+        private def reload(raw : String, env_entries : Hash(String, String),
+                           mtime : Time? = current_file_mtime, env_mtime : Time? = env_file_mtime,
+                           fingerprint : String = agents_d_fingerprint) : ReloadResult
           previous = CURRENT.get
           overlay = @env_overlay
           # 校验期用「真实 ENV > 候选 .env」，不提前改进程环境——校验失败时
@@ -115,9 +125,9 @@ module Sebas
             end
             raise ex
           end
-          @mtime = File.exists?(@path) ? File.info(@path).modification_time : nil
-          @env_mtime = env_file_mtime
-          @agents_d_fingerprint = agents_d_fingerprint
+          @mtime = mtime
+          @env_mtime = env_mtime
+          @agents_d_fingerprint = fingerprint
           Log.info { "config reloaded (path=#{@path})" }
           ReloadResult.new(true, [] of String, applied.restart_required, applied.degraded)
         rescue ex : ConfigError | ValidationError
@@ -133,7 +143,24 @@ module Sebas
         end
 
         def reload_from_file : ReloadResult
-          reload_from_content(File.read(@path))
+          @reload_mutex.synchronize { reload_file }
+        end
+
+        # 调用方须已持 @reload_mutex（勿在锁内调公开的 reload_from_file / reload_from_content）。
+        # mtime 基线先于 File.read 取定：宁可是略旧的 mtime 触发一次幂等复查，也不能掩盖并发写。
+        private def reload_file : ReloadResult
+          mtime = current_file_mtime
+          env_mtime = env_file_mtime
+          fingerprint = agents_d_fingerprint
+          reload(File.read(@path), candidate_env_entries, mtime, env_mtime, fingerprint)
+        rescue ex : ConfigError | ValidationError
+          errors = ex.is_a?(ValidationError) ? ex.errors : [ex.message.to_s]
+          Log.warn { "config reload rejected, keeping old config: #{errors.join("; ")}" }
+          ReloadResult.new(false, errors, [] of String, [] of String)
+        end
+
+        private def current_file_mtime : Time?
+          File.exists?(@path) ? File.info(@path).modification_time : nil
         end
 
         # ① 触发主路：watch 配置文件与 .env 所在目录（EX-W1-03：单文件 watch
@@ -202,11 +229,13 @@ module Sebas
         end
 
         private def reload_if_mtime_changed : Nil
-          config_changed = File.exists?(@path) && File.info(@path).modification_time != @mtime
-          env_changed = env_file_mtime != @env_mtime
-          agents_d_changed = agents_d_fingerprint != @agents_d_fingerprint
-          return unless config_changed || env_changed || agents_d_changed
-          reload_from_file
+          @reload_mutex.synchronize do
+            config_changed = File.exists?(@path) && File.info(@path).modification_time != @mtime
+            env_changed = env_file_mtime != @env_mtime
+            agents_d_changed = agents_d_fingerprint != @agents_d_fingerprint
+            next unless config_changed || env_changed || agents_d_changed
+            reload_file
+          end
         rescue ex : ::Exception
           # 轮询兜底自身不得死亡（半写瞬态读文件等）；下轮重试
           Log.warn { "config poll error: #{ex.message}" }
