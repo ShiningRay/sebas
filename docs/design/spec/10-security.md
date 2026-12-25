@@ -106,3 +106,40 @@
   重复副作用的裁决权始终归确定性纯函数（§6）。
 - **真机边界（诚实口径）**：本地假服务与脚本化 provider 只证明协议与恢复逻辑，不替代外部
   服务真机声明——未实测的外部 reconcile 路径显式列入 m10-gate 未验证项与 release notes。
+
+### 10.7 MCP Client 凭据、进程与只读管理面（M12，#1016–#1018）
+
+- **凭据边界**：`mcp.servers` 配置不存明文 token；`auth.token_ref` 只接受 `mcp/<server>/<alias>`
+  稳定别名（非 digest），运行时经 vault 解析为带 issuer/resource 的 bound ref；stdio `env`
+  仅接受白名单键、不继承宿主秘密；401 只刷新一次并重试一次，失败进入 `degraded`，不改无鉴权请求。
+- **进程与网络边界**：stdio 子进程复用 `ProcessTree` / `ProcessRegistry`（Windows Job / POSIX 进程组）
+  有界回收，不宣称 stdio 是安全沙箱；HTTP 每次连接由 `DestinationGuard` 校验 userinfo、HTTPS、
+  全量解析 IP 与重定向，实际 dial 使用通过校验的地址。
+- **只读管理面（M12-WP3 #1018）**：IPC/HTTP 四命令 `mcp.servers.list/get`、`mcp.bridge.tools.list`、
+  `mcp.calls.get` 均为 `GET` 且要求 token；只读当前 generation `RuntimeSnapshot`/Manager，不直接打开
+  SQLite、不读取 vault、不为读取主动建立远端连接；`config` 仅返回预算/策略/auth 模式摘要，
+  不返回 env、URL、token_ref、client_id 或命令；发现错误与 schema 摘要均有界脱敏；
+  既有 `mcp.tools.*` Facade 语义与认证路径不变；Web 只经 admin HTTP 读取，无写入口。
+
+### 10.8 Webhook 入站安全（M12.2，#1026–#1029 进行中）
+
+- **凭据与隔离**：per-hook secret 只存 vault 命名空间 `hooks/<name>/secret`（<name> 为 `trigger.source`
+  原文）；workflow 配置不出现 secret/token/hash；`sebas hooks secret set|delete|rotate` 只从 stdin 读值、
+  不回显、不写 argv/日志；`rotate` 即时覆盖旧值，无宽限窗。（WP1 #1026）
+- **HMAC 验签（WP2 #1027）**：`trigger.security.mode: hmac` 的 `/hooks/<name>` 不依赖全局管理 Bearer，
+  改用 `X-Sebas-Timestamp`（ASCII 十进制 Unix 秒）+ `X-Sebas-Signature`（`sha256=<64 位小写 hex>`）
+  对 `<timestamp 原文>.<原始请求体字节>` 做 HMAC-SHA256；时间窗双向且边界相等通过（容差来自当前
+  policy 快照，缺省 300s、可配 1..3600）。头形态、时间窗、签名或 secret 不可用统一 401
+  `{"error":"unauthorized"}`，不在 body 区分原因；`mode: hmac` 强制非空 `Idempotency-Key`（缺/空白 400，
+  不进入 admission），带 key 重放沿用既有 202 duplicate 去重。请求顺序：头形态（401）→ 1 MiB 限读（413）
+  → 验签/时间窗/当前 secret（401）→ Idempotency-Key（400）→ 既有 admission/去重/202/429。
+  比较走 `Crypto::Subtle.constant_time_compare` 的等长补零路径，签名长度不符也先比较再判长度。
+- **当前 secret 与热更新**：每次验签 `reload!` + `get` 读取 vault 盘上当前值（锁内串行，避免并发半更新）；
+  `sebas hooks secret rotate` 成功后旧 secret 下一次请求即 401、新 secret 即生效，无需重启 gateway；
+  缺失/读取失败 fail-closed 401，审计 reason `secret_unavailable`。`trigger.security` 随 workflow
+  装载/写命令/热重载生效，每请求只取一次策略快照；非法 security 重载被拒且保留旧注册。
+- **审计载体与兼容边界**：hmac 拒绝各记一条 `audit:` `Log.warn`（只含 hook、reason、status，不含请求体、
+  签名、时间戳原值、secret 或 Authorization）；WP3 继续补限流/暴露告警、八计数器与 `metrics.hooks`。
+  无 `security` 与 `mode: none` 的现有 401/413/404/202/429 顺序、缺省随机 event_id 与容量语义不变；
+  HMAC 不替代公网传输加密（公网暴露仍须 TLS 反代，见契约 §9）；per-hook 限流/告警与
+  `metrics.hooks` 尚待 WP3–WP5（#1028–#1030），真实公网/TLS 与外部调用方签名联调未实测。

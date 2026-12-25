@@ -222,3 +222,55 @@ workflows:
 > 示例已改用既有原语表达；`label.apply` 为预留形态（同不在白名单）。
 
 外部 webhook 触发示例：`POST /hooks/wake`、`POST /hooks/<name>`（带鉴权；OpenClaw §8 inbound webhooks 同构）。
+
+**Webhook `trigger.security` 与 per-hook secret（M12.2-WP1 #1026，契约 §4.1/§4.2）**：
+`security` 是 webhook trigger 的可选子段，与 `type`/`source` 同层；省略时与既有全局 Bearer 行为逐项一致。
+
+```yaml
+trigger:
+  type: webhook
+  source: github
+  security:                      # 全段可省；非 webhook trigger 声明即装载失败
+    mode: hmac                   # none | hmac，缺省 none
+    timestamp_tolerance_seconds: 300  # 仅 hmac 合法，1..3600，缺省 300
+    rate_limit:                  # 可省；声明即启用，缺省 5 rps / 10 burst
+      rps: 5                     # 正有限数（> 0）
+      burst: 10                  # 整数 >= 1
+```
+
+- 闭集与校验：`security` 只允许 `mode` / `timestamp_tolerance_seconds` / `rate_limit`，`rate_limit` 只允许
+  `rps` / `burst`；未知键、错误类型、`timestamp_tolerance_seconds` 非整数/越界、`mode: none` 显式声明
+  容差、非正/非有限 `rps`、非整数/< 1 的 `burst` 均在解析/校验期拒绝，错误定位
+  `workflow.<id>.trigger.security.<field>`；`enabled: false` 的 workflow 不注册触发器且保持既有装载语义。
+- 解析与生效路径：`DSL::Parser.parse_trigger` 解析为 `TriggerSecurity`（`mode` / `timestamp_tolerance_seconds` /
+  `rate_limit`，`Trigger` 第四字段默认 nil 保持旧三参构造兼容）；`Validator.validate` 纯函数校验；
+  装载扫描、workflow 写命令与热重载共用同一路径。`security` 存在时启用 per-hook 限流（默认 5/10），
+  无 `security` 的 hook 不建桶。
+- per-hook secret 只存 vault 命名空间 `hooks/<name>/secret`（`<name>` 为 `trigger.source` 原文，允许 `/`；
+  vault 键为扁平字符串），不进入 workflow 配置、日志或回执；缺失 secret 不阻止装载，WP2 运行期按
+  fail-closed 处理。CLI：`sebas hooks secret set|delete|rotate <name>` 只从 stdin 读一行 secret
+  （空/纯空白拒绝），不接受 argv 传 secret、不回显、不依赖 gateway；`set` 新建且已存在失败提示 rotate，
+  `delete` 幂等，`rotate` 要求条目存在并即时覆盖（无宽限窗）。
+
+**Webhook HMAC 验签与防重放（M12.2-WP2 #1027，契约 §4.3/§4.4/§4.7）**：
+
+- 鉴权分流：`/hooks/<name>` 每请求从当前已注册 workflow 取一次 policy 快照（不读启动快照）。
+  `mode: hmac` 不查全局 `Authorization`，也不要求 gateway 配置全局管理 token；`mode: none`、
+  无 `security` 与未知 hook 仍走原全局 Bearer 闸。策略随 workflow 装载/写命令/热重载在下一请求生效；
+  非法 `security` 重载被拒且旧注册保留。
+- 签名头：`X-Sebas-Timestamp: <ASCII 十进制 Unix 秒>`（拒绝符号/空白/非数字/越界数字）与
+  `X-Sebas-Signature: sha256=<64 位小写 hex>`；签名串为
+  `<timestamp 原文> + "." + <原始请求体字节>` 的 HMAC-SHA256（不解析/重序列化 JSON）。
+- 顺序与闭集：头缺失/形态非法 → 401；1 MiB 限读超限 → 413；时间窗（过去/未来同窗，边界相等通过，
+  容差取本次 policy 的 `timestamp_tolerance_seconds`，缺省 300、范围 1..3600）或签名不等或 vault
+  secret 不可用 → 401 `{"error":"unauthorized"}`（不区分失败原因、不进入 admission）；验签通过后
+  hmac 缺或空白 `Idempotency-Key` → 400 `{"error":"idempotency key required"}`（不进入 admission）；
+  带 key 的正常/重放请求沿用既有 admission 与 event_id 去重（同 key → 202 duplicate）。
+- 常量时间比较：对期望 `sha256=<hex>` 用 `Crypto::Subtle.constant_time_compare`，签名长度不等也先走
+  同一比较路径再判长度；失败原因仅进审计日志，不进入 401 body。
+- 当前 secret：每次验签经 vault `reload!` + `get`（锁内串行，`Vault#current` / `HookSecretStore#current`）
+  读取盘上当前值，不用启动时内存快照；`rotate` 成功后旧 secret 下一次请求即 401、新 secret 下一次即生效，
+  无需重启 gateway；secret 缺失或读取失败 fail-closed 401，审计 reason 为 `secret_unavailable`。
+- 审计：hmac 拒绝记一条 `sebas.gateway` `Log.warn` 的 `audit: hook ingress rejected hook=<name>
+  reason=<code> status=<401|400|413>`，只含 hook 名、reason 码与状态码，不落请求体、签名、时间戳原值、
+  secret 或 `Authorization`；WP3 在此挂点之上补 counters/限流告警与 `metrics.hooks`。

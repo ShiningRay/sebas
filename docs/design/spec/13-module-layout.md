@@ -7,6 +7,10 @@
 ```
 src/platform/
   cli/                     # 命令行入口（setup 初始化 / gateway 起 / 账号管理 / 审批）
+                           # hooks_command.cr / hooks_secret_command.cr / hooks_cli_wiring.cr：
+                           # `sebas hooks secret set|delete|rotate <name>`（M12.2-WP1 #1026）——
+                           # stdin 读 secret、不回显、不依赖 gateway；vault 经 HookSecretStore 写
+                           # hooks/<name>/secret；CLI 接线按 mcp token 同口径解析 data_dir
                            # first_run_setup.cr：gateway / tui 解析出的配置不存在时直接进入
                            # setup 向导（无 TTY 仍拒绝）；gateway 提交成功后继续启动，tui 退出
                            # gateway_fork.cr：/fork 斜杠全链（M10.6-WP1/WP2 #987/#988）——
@@ -23,12 +27,15 @@ src/platform/
                            # gateway_hooks.cr：wire_run_end_compaction 把 run 终态封口挂到 Engine 第二回调，
                            # evaluate_run_end_compaction 取 Config::CURRENT 快照做适用判定并调 RunTerminalSealer
                            # （每次评估记一条日志、异常只 warn；M11.7-WP2 #1213）；handle_hook_submission 登记按
-                           # workflow.agent 取 agent（不再写死 main，#1213）
+                           # workflow.agent 取 agent（不再写死 main，#1213）；M12.2-WP2 #1027 的
+                           # wire_hook_handler 同时注入 HookPolicy/HookHmac 验签/audit 回调，并按当前注册表取策略
                            # identity_candidate_provider.cr：GatewaySecrets.default_provider 候选装饰器——
                            # fallback 命中时按该候选 Resolution 改写 system 首段身份块 Model/Provider（#1215）
                            # gateway_mcp_client.cr：M12-WP2 #1017 MCP generation 装配——init_mcp_runtime、
                            # prepare/commit 候选 RuntimeSnapshot、旧代 seal/drain/stop、workflow agent Executor
                            # 投影；Gateway.shutdown 先 seal 并 drain/stop，不读取 CURRENT 拼装 MCP 工具
+                           # gateway_mcp_admin.cr：M12-WP3 #1018 把当前 @mcp_runtime.getter 与保留工具名
+                           # provider 注入共享 Commands#mcp_view（IPC/HTTP 同一实例，无第二份目录）
                            # gateway_turn.cr：agent_turn ReAct 工具循环依赖装配（自 gateway.cr 拆出守住
                            # 400 行约定，经 GatewayDispatch 传递包含）
   config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）
@@ -68,10 +75,17 @@ src/platform/
                            # transcript_search_store.cr：会话全文索引原语（TranscriptSearchStoreMethods：
                            # index_transcripts / index_transcripts_batch 事务批量写、search_transcripts 范围过滤
                            # 与 transcripts 真值校验、transcript_search_cursor 游标与格式版本、reset 重建、GC 前缀删；
-                           # M11.5-WP1 #971 / WP2 #972，契约 §4.1/§4.3–§4.5）；store.cr 的 search_memory 缺省排除
+                           # M11.5-WP1 #971 / WP2 #972，契约 §4.1/§4.3–§4.5）；notice_store.cr：广播持久化仓储
+                           # （NOTICE_SCHEMA_V23：broadcasts / broadcast_deliveries，M12.6-WP1 #1065）；store.cr 的 search_memory 缺省排除
                            # kind='session'、index_memory 按 key 删除限定 kind（#971）
   keys/                    # 凭据 keyring / 静态加密（§10.2）；vault 落盘为同目录
                            # temp + fsync + rename（0600，M4x-Setup-WP1 #557 收口原子性）
+                           # hook_secret_store.cr：per-hook webhook secret 存取助手（M12.2-WP1 #1026）——
+                           # 固定命名空间 hooks/<name>/secret，允许 name 含 `/`，get/set/delete/rotate
+                           # 与空值/空名拒绝；rotate 要求条目存在并即时覆盖（无宽限窗）；M12.2-WP2 #1027
+                           # 增 current（经 Vault#current reload!+get 锁内串行读盘上当前值）
+                           # hook_hmac.cr：M12.2-WP2 #1027 HMAC-SHA256 签名/时间窗/头形态/等长补零常量时间比较
+                           # 原语；vault.cr 增 Vault#current 与 EncryptedFileVault 锁串行 reload/get 原子读
   setup/                   # 初始化事务核心（M4x-Setup-WP1 #557；契约
                            # proposals/interactive-setup.md §2/§4/§5）：非秘密答案 schema
                            # （answers.cr）、YAML AST 结构化合并且保留无关配置（document.cr）、
@@ -145,6 +159,10 @@ src/orchestration/
   dsl/                     # 触发→条件→动作 YAML 解析与校验；dsl.cr 的 CompactionPolicy / parse_compaction /
                            # Validator.validate_compaction 处理顶层 compaction.seal_on_run_end（缺省 true、
                            # 键闭集与布尔校验，disabled workflow 不校验；M11.7-WP1 #993，契约 §4.6）
+                           # trigger_security.cr：webhook trigger.security 值对象 TriggerSecurity /
+                           # TriggerRateLimit 与解析/纯校验（M12.2-WP1 #1026，契约 §4.1/§4.2）：mode
+                           # none|hmac、容差 300s(1..3600)、rate_limit 默认 5/10，错误定位
+                           # workflow.<id>.trigger.security.<field>
   engine.cr                # 持久 Task 状态机（效应三明治、phase checkpoint）；M11.7-WP2 #1213：run 起始登记
                            # register_run_session（Engine#start/#replay 在 run 行落库后、#resume_interrupted 续跑
                            # 段开头按适用判定 touch，失败只 warn）与终态单一出口 emit_run_terminal 的第二挂接
@@ -202,6 +220,10 @@ src/orchestration/
                            # gateway.cr `build_collaboration_messenger`（registry/store
                            # 就绪后接线），工具面由 GatewayDispatch#attenuated_registry
                            # 按 agent.tools.allow 裁剪（#185/#186，装配未接线即不可见）
+  notices/                 # 公告广播核心（M12.6-WP1 #1065；契约 agent-broadcast-notices.md §5.2）：
+                           # notices.cr/types.cr/errors.cr/admission.cr/broadcaster.cr——Broadcast /
+                           # BroadcastDelivery / BroadcastReceipt、指纹与幂等/重试/聚合、确定性
+                           # delivery_id、Targets 快照与上限校验；落库委托 notice_store.cr
 src/tools/
   registry.cr              # 注册表【A9 升级：replay/risk 类型级字段、allowlist、脱敏】
   executor.cr              # ReAct ToolExecutor + Observer【A6】
@@ -230,6 +252,12 @@ bench/                     # 运行基准 harness 与场景（M6.6，新增目�
   results/                 # 经验收的摘要 JSON；逐事件样本只在固定基准机产物目录，不进 Git
   schema/                  # 版本化结果 schema 与验证入口（具体形状由 WP1 交付）
 src/admin/
+  service/mcp_view.cr     # MCP Client 只读管理视图（M12-WP3 #1018）：mcp.servers.list/get、
+                          # mcp.bridge.tools.list、mcp.calls.get 单点实现；读当前 RuntimeSnapshot/
+                          # Manager 状态、桥接投影与有界调用记录，不直读 SQLite/vault、不主动建连；
+                          # 安全配置白名单摘要、有界脱敏 discovery_errors/错误、schema 摘要与可见性
+  service/command_handlers/mcp_read.cr  # 四条 GET 命令 handler（registry 编译期发现，默认 token 认证）；
+                          # 既有 mcp.tools.* Server Facade 帧不在 registry、语义不变
   service/transcript_search.cr  # 管理面 sessions.search 服务层单点（M11.5-WP4 #974，契约 §4.4）：全局 /
                                 # session_key / agent_id / 交集检索、参数校验、会话状态与摘录；IPC 与 HTTP 共用
   commitment_admin.cr      # 承诺与提醒管理面（M5.3-WP2 / M6.3-WP2）：命令闭集
@@ -244,7 +272,9 @@ src/admin/
                            # （集合通道 + 驱动状态 + provider 验证标注，游标值与订阅 id 不出管理面）与
                            # external.sync.trigger（异步唤醒，未装配 503 / 未运行 409）；闭包由 gateway 注入
   ipc/                     # NDJSON 协议（hello/caps/8MiB 帧，autobot 713ed632 模式）+ reload 命令【§11】
-  http/                    # HTTP API + 回调面 + SSE；commitment_http.cr 承诺命令路由（token 闸后）
+  http/                    # HTTP API + 回调面 + SSE；commitment_http.cr 承诺命令路由（token 闸后）；
+                           # hook_auth.cr：M12.2-WP2 #1027 HookPolicy/HookAuthOutcome 值对象；server.cr
+                           # 按策略分流 /hooks（hmac 验签/强制 Idempotency-Key/审计回调；none/legacy 保持原闸序）
   tui/                     # TUI：终端底座 termisu（MIT 零传递依赖，避开 AGPL 的 crysterm）+ 自写
                            # backdrop 适配层与 widget 层（M7.8 #579–#584）
 src/mcp/                   # MCP 协议支持（M8.3）：protocol/transport/client/server/bridge；

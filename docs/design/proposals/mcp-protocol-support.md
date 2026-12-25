@@ -317,9 +317,9 @@ MCP HTTP server 是 OAuth protected resource；授权服务器独立发现，Seb
 
 新增只读管理命令：
 
-- `mcp.servers.list`：server、transport、状态、协议版本、延迟、最近错误、目录数量。
-- `mcp.tools.list`：当前工具面中的 MCP 工具、来源 server、风险、审批策略与 schema 摘要。
-- `mcp.calls.get`：按 request id 查询状态、耗时、错误码与结果摘要；不返回凭据或完整正文。
+- `mcp.servers.list` / `get`：server、transport、状态、协议版本、延迟、最近错误、目录数量与安全配置摘要；未知 server `not_found`。
+- `mcp.bridge.tools.list`：当前桥接 MCP 工具全名、来源 server、风险、审批策略、schema 摘要、可见性/排除原因；既有 `mcp.tools.list` 保留 Server Facade 语义，不混用。
+- `mcp.calls.get`：按 request id 查询状态、耗时、错误码与受限摘要；未知 id 返回 `not_found`，不返回凭据或完整正文（M12-WP3 偏差/剩余范围见 `m12-gate.md`；真实外部服务未验）。
 
 指标至少包括连接成功率、重连次数、调用数、超时数、取消数、未知结果数、队列深度、响应字节与目录缓存命中。MCP 工具调用复用 `tool.call.before/after` hook；连接事件新增 observe hook，失败不阻断主流程。
 

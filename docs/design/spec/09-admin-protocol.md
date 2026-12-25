@@ -34,6 +34,7 @@
 | 对话层命令（M10.6 #946） | `/fork <task> [--count N] [--mode all|any|allSettled] [--deadline 秒] [--role R]`（**斜杠对话命令，非管理命令**——不经 IPC/HTTP 命令面）：elevated 白名单闸、fork_child/在途 turn/归档三态拒绝、直发豁免 L3 审批、异步派发 join 结论回写本会话；判定细则见 [console-fork-command.md](../proposals/console-fork-command.md) §2 |
 | 命令面（M8.6，#653） | `commands.list`（HTTP 要求 token——2026-12-16 收紧裁决后不在匿名白名单，IPC 沿用既有读命令口径）：返回注册表 `name/usage/summary/elevated/read_only/channels`，与聊天内 `/help` 同源，供 TUI 补全与渠道注册消费；只读元数据，不含会话内容 |
 | 能力面（M9.3，#697） | `tools.list {agent?}`、`skills.list`、`skills.view {name}`（三条 HTTP 均要求 token——2026-12-16 收紧后仅 `sessions.list` 匿名；形状见 [capability-admin-view.md](../proposals/capability-admin-view.md) §3.2–§3.4）：`tools.list` 报 turn 期真值生效面与 allow 归一化、每工具 `source/side_effect/risk/included/excluded_by?`；`skills.list` 只读技能库（`usage{count,last_activity}`、`stale`、`usage_available`），`skills.view` 直读正文——两者都不写 usage、不过审批门、不受 `tools.allow` 裁剪 |
+| MCP Client 只读管理面（M12-WP3 #1018，契约 [mcp-client-wiring.md](../proposals/mcp-client-wiring.md) §8/§11） | `mcp.servers.list`、`mcp.servers.get {server_id}`、`mcp.bridge.tools.list {server_id?}`、`mcp.calls.get {request_id}`（四条 `GET /api/v1/<name>`，均须 token；IPC/HTTP 只做传输适配，同一 JSON）：读当前 generation `RuntimeSnapshot`/Manager；server 状态含 transport/enabled/state/protocol_version/latency_ms/last_error/目录计数/generation；`get` 附安全配置白名单摘要 `config`（transport/enabled/tool_policy/预算/auth 模式与 scopes）与有界脱敏 `discovery_errors`；bridge 工具含 `name/server_id/remote_name/kind/source/risk/replay/side_effect/approval_required/approval_policy/schema_summary/visible/excluded_reason`；calls 返回 `status/duration_ms/error_code/summary{category,bytes,digest,truncated}`；未知 `server_id`/`request_id` 为 404 `not_found`，缺/空/非字符串参数为 400；不直读 SQLite/vault、不为读取主动建立远端连接、无写命令、不含 token/env/URL/完整正文；既有 `mcp.tools.list`/`mcp.tools.call` 保留 Server Facade 语义与认证路径，不属本 registry |
 | 记忆（M11.3-WP5，#960） | `memory.list / read / write / status`（HTTP `/api/v1/memory.*`，IPC 与 HTTP 同形；读 `GET`、写 `POST`，四条均要求 token）：五层记忆文件管理面，形状与语义见下方「记忆管理面」 |
 | 事件流 | `events.subscribe`（SSE / NDJSON 推送，按域过滤） |
 | LLM 指标（M7.5 §8） | `llm.metrics.snapshot {session_key}` 只读快照；`event.llm.request.*` 四类事件按 `llm.metrics` capability 过滤后推送 |
@@ -74,7 +75,7 @@
   进程内在途状态。
 - 参数错误 400、未知 agent 404；非法 `agent_id`（`[a-z0-9][a-z0-9_-]*`，≤64 字符）、未知层名与
   非法 `date` 均拒绝且不写文件。
-- **`memory.search`（内置只读工具，非 IPC/HTTP 管理命令，不计入 §9.3 的 73 条命令表）**：入参 `query`
+- **`memory.search`（内置只读工具，非 IPC/HTTP 管理命令，不计入 §9.3 的 77 条命令表）**：入参 `query`
   （必填）与可选 `kind`（空白视为未传）；返回 `[kind] key: body 前 120 字符` 行，无结果回 `(no results)`。
   `Store#search_memory` 按 `kind` 精确过滤并缺省排除 `kind=session`（显式传 `session` 亦为空）；模型侧
   `kind=note` 条目按调用方 `agent_id`（`session_key` 第二段）
@@ -285,14 +286,15 @@
 - HTTP：`Admin::HTTP::Server` 持有**同一个** `Commands` 实例（gateway 装配时注入），
   匿名判定（registry 各 handler 的 `anonymous?`，仅 `sessions.list`）在 token 闸之前分流，其余读写命令一律在闸后；
   `Commands.auth_required?` 是唯一认证口径（2026-12-16 收紧裁决，随 #853 落地）。
-- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 由 registry 派生，73 条表征基线）：`agents.list/create/update/import`、
+- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 由 registry 派生，77 条表征基线）：`agents.list/create/update/import`、
   `sessions.list/read/search`、`approvals.pending/approve/deny`、`tui.input`、`tui.submissions.get`、
   `sessions.ensure`、`fork`、`join`、`llm.metrics.snapshot`、`workflows.list`、
   `workflows.get`、`workflows.create/update/delete/enable`、`workflows.run`、`runs.cancel`、`runs.replay`、`tools.list`、
   `skills.list`、`skills.view`（以上 24 条为首批；`workflows.run` 为 2026-12-20
   手动立即运行补入），其后并入 `providers.list/get/create/update/delete/rotate-key`、
   `models.list/refresh/add/remove/enable`、`plugins.list/get/validate/install/enable/disable/activate/rollback/uninstall`、
-  `memory.list/read/write/status`（M11.3-WP5 #960 并入四条）、`sessions.search`（M11.5-WP4 #974 并入一条，基线 73 条）、
+  `memory.list/read/write/status`（M11.3-WP5 #960 并入四条）、`sessions.search`（M11.5-WP4 #974 并入一条）、
+  `mcp.servers.list/get`、`mcp.bridge.tools.list`、`mcp.calls.get`（M12-WP3 #1018 并入四条，基线 77 条）、
   `accounts.list/status/get/create/update/delete/enable/disable/rotate-credential`、`channels.probe`、
   `onboarding.begin/poll/cancel`（34 条；另有 `recoveries.resume/retry/skip/cancel`
   四条见下节）。**M10.1-WP1 #1020 补齐 `bindings.list/create/remove` 并锁定 67 条
@@ -341,58 +343,19 @@
   intent 幂等去重，重复调用不重跑（回执 `status=exists`）。未注册两态分流：
   目录无 `<id>.yaml` 404，文件在但未装载 409（原因与 `workflows.list` 的
   `directory.skipped` 同词表）。成功启动记账本 `run.manual_started`（operator 审计）。
-- 写命令单文件判定同源（M10.4-WP1 #904，workflow-write-consistency.md §4.1/§4.6）：
-  `workflows.create/update/enable` 的写前校验改调 `WorkflowDirectory.classify`
-  （与装载扫描 `scan` 同一单点，判定序 parse → enabled → 冒号 → validator 不变）：
-  含冒号的 webhook `trigger.source` 写盘前即 400（不再 2xx 落盘后进 `directory.skipped`）；
-  `enabled: false` 的禁用态仍须合法（Disabled 另跑 validator，有错即拒）；
-  `trigger.schedule/source` 给了值但非字符串时文案改为
-  `must be a string (quote YAML literals such as on/off/yes/no)`
-  （裸 `on`/`off`/`yes`/`no` 不再误报 "source is required"）。
-- 写命令写前查重与写后对账（M10.4-WP2 #905，workflow-write-consistency.md §4.2）：
-  `workflows.create` 写前现扫目录查重——目录里存在 `workflow.id == id` 的条目即 409，
-  载荷带 `file`（不论状态、不论文件名；异名手写文件不再被「`<id>.yaml` 存在」与
-  「已注册」两条旧判断漏过）；写后对账以落点为准（`Report` 新增 `entries` 全量条目，
-  目标按本次写入的 `<id>.yaml` 定位）：条目 `Loaded` 且已注册、或 `Disabled` 且未注册，
-  且 revision 等于本次写入内容的 sha256 才算成功；`DuplicateId` 回 409 带
-  `conflicts_with`；其余（含重载失败）回 500。失败处置：create 删除本次写入的新文件
-  （此前不存在、从未注册，删除即恢复原状）；update/enable 保留文件（不回滚的既定
-  取舍）。ledger 新增 `workflow.not_loaded`
-  （载荷 `{workflow_id, event, file, reason}`）；重载失败路径仍记 `workflow.reload_failed`。
-- 删除前置与按 id 定位（M10.4-WP3 #906，workflow-write-consistency.md §4.3/§4.4）：
-  `workflows.delete` 前置由「文件存在且已装载」改为「文件存在」（禁用与被跳过的文件
-  删得掉，修 F4）；不存在回 404；非终态 run 检查不变（按 `run:<id>:` 前缀查 `tasks`，
-  有在途回 409 附 `run_ids`）；删除后 reload 注销已注册者（含「保留旧注册」者），
-  未注册者无事。`WorkflowWriter` 增加 `file_for(id)`：现扫目录取 `workflow.id == id`
-  的首个条目 file（优先 `Loaded`/`Disabled`），无命中回退 `<id>.yaml`；
-  `update`/`delete`/`enable` 的「文件存在」判断与读写路径都走 `file_for`（手写异名
-  文件管得到，修 F8）；`create` 仍写 `<id>.yaml`；回执 `file` 字段照实返回实际文件名。
-  ledger `workflow.deleted` 载荷增加 `was_loaded : Bool` 供审计区分。
-- `workflows.list` directory 四段语义（M10.4-WP4 #907，workflow-write-consistency.md §4.5，
-  修 F6/F2 可见性）：`directory.loaded` 收敛为引擎已注册且目录条目 `Loaded`（与
-  `workflows[]` id 集合一致，不再「扫描即 loaded」）；新增 `directory.pending[]`
-  （条目 `Loaded` 但引擎未注册，元素 `{file, id, revision}`——「手写文件为什么没
-  生效」）与 `directory.retained[]`（引擎已注册但条目非 `Loaded` 或文件已不在目录，
-  元素 `{file, id, reason}`——「文件坏了 hook 为什么还在跑」）；`skipped[]` 与
-  `workflows[]` 形状不变；计算只用 `registered_ids` 与一次现扫。sebas-web 消费核对
-  （2026-12-22）：仅读 `directory.skipped`，新段不构成破坏。`registered_ids` 未注入时
-  （HTTP 只读、测试）按 `Loaded` 集合自洽：`loaded`=全部 `Loaded`、`pending`/`retained` 空。
-- 恢复写命令（M10-WP4 #832，unattended-recovery.md §10）：`recoveries.resume / retry / skip / cancel`
-  四条（写 POST、认证强制）。语义单点在 RecoveryWriteService（与自动派发共用 claim/审计/互斥，
-  展示层不直连 SQLite）：`resume` 仅 `waiting_user`（补凭据/信息后显式继续，派发 Attempt 不再弹回）；
-  `retry` 适用于 `needs_attention/retry_wait/reconciling`；`skip → skipped`、`cancel → superseded`
-  （终态不伪报原 Run 成功，后续不得再自动派发）。Attempt 在途（claimed 被他者持有）一律 409；
-  同一 guarded 状态机闭集（§5 TRANSITIONS）与原 Run 账本审计覆盖全部四命令。
-- 恢复通知（M10-WP4 #832）：仅在进入 `waiting_user`、无法自动对账、预算耗尽、deadline 风险四类迁移
-  通知；同一目标同一原因去重（账本 `recovery.notify` 尾条 reason 比对），状态变化才更新；投递走来源
-  会话出站三元组（engine/orchestration 内部会话无外部收件人则仅账本留痕），Delivery 失败只影响通知
-  本身，不改变恢复记录与 Run 状态。
+- 写命令单文件判定同源（M10.4-WP1 #904，workflow-write-consistency.md §4.1/§4.6）：`workflows.create/update/enable` 的写前校验改调 `WorkflowDirectory.classify`（与装载扫描 `scan` 同一单点，判定序 parse → enabled → 冒号 → validator 不变）：含冒号的 webhook `trigger.source` 写盘前即 400（不再 2xx 落盘后进 `directory.skipped`）；`enabled: false` 的禁用态仍须合法（Disabled 另跑 validator，有错即拒）；`trigger.schedule/source` 给了值但非字符串时文案改为 `must be a string (quote YAML literals such as on/off/yes/no)`（裸 `on`/`off`/`yes`/`no` 不再误报 "source is required"）。
+- 写命令写前查重与写后对账（M10.4-WP2 #905，workflow-write-consistency.md §4.2）：`workflows.create` 写前现扫目录查重——目录里存在 `workflow.id == id` 的条目即 409，载荷带 `file`（不论状态、不论文件名；异名手写文件不再被「`<id>.yaml` 存在」与「已注册」两条旧判断漏过）；写后对账以落点为准（`Report` 新增 `entries` 全量条目，目标按本次写入的 `<id>.yaml` 定位）：条目 `Loaded` 且已注册、或 `Disabled` 且未注册，且 revision 等于本次写入内容的 sha256 才算成功；`DuplicateId` 回 409 带 `conflicts_with`；其余（含重载失败）回 500。失败处置：create 删除本次写入的新文件（此前不存在、从未注册，删除即恢复原状）；update/enable 保留文件（不回滚的既定取舍）。ledger 新增 `workflow.not_loaded`（载荷 `{workflow_id, event, file, reason}`）；重载失败路径仍记 `workflow.reload_failed`。
+- 删除前置与按 id 定位（M10.4-WP3 #906，workflow-write-consistency.md §4.3/§4.4）：`workflows.delete` 前置由「文件存在且已装载」改为「文件存在」（禁用与被跳过的文件删得掉，修 F4）；不存在回 404；非终态 run 检查不变（按 `run:<id>:` 前缀查 `tasks`，有在途回 409 附 `run_ids`）；删除后 reload 注销已注册者（含「保留旧注册」者），未注册者无事。`WorkflowWriter` 增加 `file_for(id)`：现扫目录取 `workflow.id == id` 的首个条目 file（优先 `Loaded`/`Disabled`），无命中回退 `<id>.yaml`；`update`/`delete`/`enable` 的「文件存在」判断与读写路径都走 `file_for`（手写异名文件管得到，修 F8）；`create` 仍写 `<id>.yaml`；回执 `file` 字段照实返回实际文件名。ledger `workflow.deleted` 载荷增加 `was_loaded : Bool` 供审计区分。
+- `workflows.list` directory 四段语义（M10.4-WP4 #907，workflow-write-consistency.md §4.5，修 F6/F2 可见性）：`directory.loaded` 收敛为引擎已注册且目录条目 `Loaded`（与 `workflows[]` id 集合一致，不再「扫描即 loaded」）；新增 `directory.pending[]`（条目 `Loaded` 但引擎未注册，元素 `{file, id, revision}`——「手写文件为什么没生效」）与 `directory.retained[]`（引擎已注册但条目非 `Loaded` 或文件已不在目录，元素 `{file, id, reason}`——「文件坏了 hook 为什么还在跑」）；`skipped[]` 与 `workflows[]` 形状不变；计算只用 `registered_ids` 与一次现扫。sebas-web 消费核对（2026-12-22）：仅读 `directory.skipped`，新段不构成破坏。`registered_ids` 未注入时（HTTP 只读、测试）按 `Loaded` 集合自洽：`loaded`=全部 `Loaded`、`pending`/`retained` 空。
+- 恢复写命令（M10-WP4 #832，unattended-recovery.md §10）：`recoveries.resume / retry / skip / cancel` 四条（写 POST、认证强制）。语义单点在 RecoveryWriteService（与自动派发共用 claim/审计/互斥，展示层不直连 SQLite）：`resume` 仅 `waiting_user`（补凭据/信息后显式继续，派发 Attempt 不再弹回）；`retry` 适用于 `needs_attention/retry_wait/reconciling`；`skip → skipped`、`cancel → superseded`（终态不伪报原 Run 成功，后续不得再自动派发）。Attempt 在途（claimed 被他者持有）一律 409；同一 guarded 状态机闭集（§5 TRANSITIONS）与原 Run 账本审计覆盖全部四命令。
+- 恢复通知（M10-WP4 #832）：仅在进入 `waiting_user`、无法自动对账、预算耗尽、deadline 风险四类迁移通知；同一目标同一原因去重（账本 `recovery.notify` 尾条 reason 比对），状态变化才更新；投递走来源会话出站三元组（engine/orchestration 内部会话无外部收件人则仅账本留痕），Delivery 失败只影响通知本身，不改变恢复记录与 Run 状态。
+- MCP 只读管理面（M12-WP3 #1018）：四命令 `GET`，IPC/HTTP 只做传输适配并返回同一 JSON；未注入 `McpView` 或当前 `RuntimeSnapshot` 不存在回 501 `unavailable`，空配置仍 200 `servers: []` 与 generation；字段缺失显式 `null`，degraded 不伪装 ready/0；CLI `sebas mcp servers list|get <server_id>` 经既有 IPC client 调共享服务并人读渲染，未连 gateway 报 `unavailable`，未知 id 报 `not_found`；`sebas-web` `/mcp` 仅经 admin HTTP 只读展示；既有 `mcp.tools.*` 保留 Facade 专有帧。证据见 `spec/admin/mcp_view_spec.cr`、`spec/admin/mcp_admin_transport_spec.cr`、`spec/platform/cli/mcp_servers_command_spec.cr` 与 [m12-gate.md](../review/m12-gate.md)。
 - 认证口径（2026-12-16 Maintainer 收紧裁决，随 #853 落地；#1136 统一 IPC socket 认证）：匿名集合由 registry
   handler 的 `anonymous?` 决定，恰为 `sessions.list` 一条（供控制台连接探针）。其余 REGISTRY 读写命令（含
   `agents.list`、`workflows.list`、`workflows.get`、`tools.list`、`skills.list`、`plugins.list`、`providers.list` 等数据面读命令）
   无 token 一律 fail-closed——HTTP 回 401，IPC socket 在 hello 无 token 时回 `ok:false` 认证错误；新增 handler 默认要 token，
   显式声明 `anonymous?` 才匿名。范围外的 IPC 专有非 REGISTRY 帧（如 `commands.list` 斜杠表、`templates.list` 等）
-  按各自分支既有认证口径，不在本条的 73 条 REGISTRY 闭集内。
+  按各自分支既有认证口径，不在本条的 77 条 REGISTRY 闭集内。
 - 形状约束：同一命令在两种传输上返回同一份 JSON（`{"sessions":[...],"entries":[...]}`、
   `{"agents":[...]}`、`{"pending":[...]}`、`{"entries":[...]}`、`{"result":...}`），
   由 `spec/admin/service_spec.cr` 在同一用例里同时起 IPC 与 HTTP 断言相等；

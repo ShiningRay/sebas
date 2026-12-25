@@ -391,3 +391,9 @@ WP3 通过只代表 M12 主期收口；v0.10.0 还须 M12.2-WP5（#1030）与其
 - 调用记录只是有界运行态，不替代持久账本；request_id、Catalog 与 RuntimeSnapshot 不得携带秘密。
 - Web 在独立仓，主仓 CI 绿不等于浏览器视图已验收；两仓 PR 链接与未验证项必须齐全。
 - 本地 fake server 与环回 OAuth 不能证明真实服务兼容；SDK、真实服务与授权矩阵按实测记录说话。
+
+## 14. 实现回写（M12-WP3 #1018，2026-12-25）
+- 已交付：WP1/WP2 现状保持不变；WP3 新增共享服务 `mcp.servers.list/get`、`mcp.bridge.tools.list`、`mcp.calls.get`（GET/token，IPC 与 admin HTTP 同 JSON）、CLI `sebas mcp servers list|get <server_id>`、gateway 当前 `RuntimeSnapshot` 注入与 sebas-web 独立 PR 的 `/mcp` 只读视图/Coverage wired；无写命令、无新配置字段。
+- 实现偏差：`mcp.bridge.tools.list` 同时列远端工具（`kind=remote`）与通用 resource/prompt 工具（`kind=generic`，schema 摘要 type=generic）；`visible=false` + `excluded_reason` 表示桥接冲突/命名/重复隐藏，MCP 仍需 Agent 精确全名 allow（default-deny）；
+  `config` 仅白名单预算/策略/transport/auth 模式与 scopes（不含 env、URL、token_ref、client_id、命令/args）；`summary` 为 `{category,bytes,digest,truncated}` 对象。
+- 状态与未验证：WP3 为实现交付，M12 独立 Verifier 终验证据见 `docs/design/review/m12-gate.md`；真实外部 MCP/OAuth 服务、公网部署、真实 OAuth 授权与浏览器真机展示未实测，不得用 fake server 宣称兼容；M12.2-WP5 #1030 与其余 M12.2 清零前 v0.10.0 不发版。

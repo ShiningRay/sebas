@@ -73,6 +73,16 @@
   - 候选 prepare 或 apply 抛错时 ensure 停止候选并回收其 transport/进程，`ReloadManager` 将 CURRENT 回滚
     到旧配置，旧 RuntimeSnapshot/Manager 继续服务；gateway shutdown 顺序为停止接收新调用 → drain 在途 →
     关闭 transport/进程 → 停止 Manager（见 [§10.1](10-security.md) 与契约 §5.3/§7）。
+  - 只读管理面（M12-WP3 #1018）每次查询当前 `RuntimeSnapshot`，不维护第二份永久目录；reload 原子提交后
+    下一次读取即见新 generation，旧代调用记录不混入新 Manager；未装配或快照缺失回 501 `unavailable`。
+
+- **Webhook `trigger.security` 热更新（M12.2-WP2 #1027）**：
+  - `trigger.security`（`mode` / `timestamp_tolerance_seconds` / `rate_limit`）随 workflow 装载、写命令与
+    `WorkflowReloader` 同一路径生效；非法 security 被拒且旧注册保留（沿用既有单文件失败语义）。
+  - Gateway 每请求从当前已注册 workflow 取一次策略快照（`mode` / 容差 / 限流参数），请求内不再重读配置；
+    改 `hmac ↔ none` 或容差后下一次请求即生效，无需重启 gateway 或重开 HTTP 监听（bind/port 仍为启动资源）。
+  - per-hook secret 不随配置热更新缓存：每次 HMAC 验签经 vault `reload!` + `get`（锁内串行）读取盘上当前值；
+    `sebas hooks secret rotate` 成功后旧 secret 下一次请求即 401、新 secret 即生效（无宽限窗）。
 
 ### 11.4 Crystal 实现要点
 

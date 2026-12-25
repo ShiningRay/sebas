@@ -163,11 +163,31 @@
 > `RuntimeSnapshot` generation 热更新、旧代 seal/drain、删除/shutdown 回收与有界调用记录。WP3 #1018
 > 只读管理面仍待开工；真实外部 MCP/OAuth、公网与 Web 验收未实测，不在本包宣称。
 
+> **2026-12-25 M12-WP3 只读管理面与文档回写（#1018，PR #1234 + sebas-web PR #25）**：共享服务新增 `mcp.servers.list/get`、
+> `mcp.bridge.tools.list`、`mcp.calls.get`（GET + token，IPC/HTTP 同形）与 CLI `sebas mcp servers list/get`；
+> gateway 注入当前 `RuntimeSnapshot`，sebas-web 独立 PR 将 `/mcp` 占位改为只读视图并把 Coverage 转为 wired；
+> §10 文档/示例/CHANGELOG 与 `m12-gate.md` 证据已回写。WP3 实现交付待独立 Verifier 终验，不宣称 M12 已完成；
+> v0.10.0 仍须 M12.2-WP5 #1030 与其余 M12.2 清零；真实外部 MCP/OAuth、公网与浏览器真机未实测。
+
 > **2026-12-21 M12.2 入排**：#1003 accepted-design（研判 Q1–Q7 取 Maintainer 勾选项），
 > M12 追加子期 M12.2 五包 #1026–#1030 / 8–12.5 pd（期子卡 #1025），落 per-hook 凭据与 `trigger.security`、
 > HMAC 验签与防重放、per-hook 限流、暴露告警与 `metrics.hooks`；
 > M12 扩为 8 包 / 16–26.5 pd，现有卡与 M12 标题不动，v0.10.0 仍以 M12 清零为准发版。
 > 契约 [webhook-ingress-security.md](../proposals/webhook-ingress-security.md)。
+
+> **2026-12-25 M12.2-WP1 实现（#1026）**：`DSL::Trigger` 增可选 `security`（`mode` none/hmac、容差 300s/
+> 1..3600、`rate_limit` 默认 5/10），解析/纯校验与装载/写命令/热重载同路径并定位
+> `workflow.<id>.trigger.security.<field>`；新增 vault 助手 `HookSecretStore`（`hooks/<name>/secret`）与
+> CLI `sebas hooks secret set|delete|rotate <name>`（stdin、不回显、不依赖 gateway）。HMAC 验签/防重放、
+> 限流告警/metrics 与文档验收仍待 WP2–WP5（#1027–#1030）。
+
+> **2026-12-25 M12.2-WP2 HMAC 验签与防重放实现（#1027）**：`src/platform/keys/hook_hmac.cr` 落地
+> HMAC-SHA256（`timestamp.raw body`、时间窗双向边界、`sha256=<64 hex>` 头形态、等长补零常量时间比较）；
+> `HookSecretStore#current`/`Vault#current` 每次验签 `reload!`+`get` 锁内串行读盘上当前 secret；
+> `src/admin/http/server.cr` 按每请求策略快照分流 `/hooks/<name>`（hmac 不查 Bearer、头形态 401 → 1 MiB
+> 413 → 验签/时间窗/当前 secret 401 → Idempotency-Key 400 → 既有 admission/202/429；none/legacy/未知 hook
+> 保持原 Bearer/顺序）；Gateway 注入当前注册表策略、验签与 `audit:` 审计回调，rotate 后下一请求即时
+> 生效且无需重启。未验证：限流/暴露告警/`metrics.hooks` 与真实公网 TLS 反代联调（WP3–WP5，#1028–#1030）。
 
 > **2026-12-21 M12.3 入排**：#1011 accepted-design（Maintainer 指令「按推荐方案拆卡并排期」，Q1–Q9 取推荐口径），
 > M12 追加子期 M12.3 五包 #1038–#1042 / 9–15 pd（期子卡 #1037），落 email MIME 解码与正文渲染、
@@ -189,6 +209,11 @@
 > M12 追加子期 M12.6 六包 #1065–#1070 / 10–16 pd（期子卡 #1064），落广播核心与持久化、notice 会话与内部投递、
 > 管理面命令与配置、账号健康事件源与合并限流；M12 扩为 30 包 / 50.5–81 pd，现有卡与 M12 标题不动，
 > v0.10.0 仍以 M12 清零为准发版。契约 [agent-broadcast-notices.md](../proposals/agent-broadcast-notices.md)。
+
+> **2026-12-25 M12.6-WP1 实现（#1065）**：新增 `src/orchestration/notices/`（Broadcast /
+> BroadcastDelivery / BroadcastReceipt、内容指纹、幂等重试与逐目标聚合、上限校验）与
+> `src/platform/store/notice_store.cr`（v23 `broadcasts` / `broadcast_deliveries` 迁移及读写/计数/状态更新）；
+> notice admission 回调由 WP2 接线，管理命令/配置、健康事件源与独立验收仍待 WP2–WP6。
 
 > **2026-12-23 M13 入排**：#1112 accepted-design（Maintainer 指令「通过 #1112，排 M13」，研判 Q1–Q6 取 Maintainer 勾选项；
 > 版本目标 v0.11.0、order 13、track main 经确认），新建 M13 五包 #1141–#1145 / 16–27 pd（期子卡 #1140），
