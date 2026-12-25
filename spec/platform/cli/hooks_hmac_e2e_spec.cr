@@ -580,7 +580,9 @@ module Sebas
               hook_signed_headers("wp3-secret", body, key: "s2"))
             STDERR.puts "[wp3-debug] E10 strict limited response"
             strict_limited.status_code.should eq(429)
+            STDERR.puts "[wp3-debug] E10 strict status checked"
             JSON.parse(strict_limited.body)["error"].as_s.should eq("rate limited")
+            STDERR.puts "[wp3-debug] E10 strict json checked"
             STDERR.puts "[wp3-debug] E10 strict done"
 
             wp3_post(gateway, "keycheck", body, hook_signed_headers("wp3-secret", body, key: nil)).status_code.should eq(400)
