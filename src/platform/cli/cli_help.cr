@@ -141,7 +141,7 @@ module Sebas
             "--param key=value      Add/override a frame field (repeatable; conflicts with --input)",
             "--json | --pretty      Force JSON or human table output; --jq <filter> filters JSON",
             "--timeout <seconds>    Request timeout (default 30; supports ms/s suffix)",
-            "--verbose              Log IPC frames to stderr with secrets redacted",
+            "--verbose              Trace IPC frames to stderr with sensitive fields redacted",
             "--config, -c <path>    Config file path (global --config also accepted)",
             "Exit codes             0 ok, 1 IPC error, 2 usage/jq missing, 3 connection/handshake, 4 auth, 5 registered not-found, 6 timeout",
           ]

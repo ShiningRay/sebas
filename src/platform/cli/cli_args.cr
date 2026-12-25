@@ -68,7 +68,7 @@ module Sebas
           FlagSpec.new("--pretty", [] of String, false, false, "Force human-readable table output"),
           FlagSpec.new("--jq", [] of String, true, false, "Filter JSON output with system jq", "FILTER"),
           FlagSpec.new("--timeout", [] of String, true, false, "Request timeout in seconds (default 30)", "SECONDS"),
-          FlagSpec.new("--verbose", [] of String, false, false, "Log IPC frames to stderr with secrets redacted"),
+          FlagSpec.new("--verbose", [] of String, false, false, "Trace IPC frames to stderr with sensitive fields redacted"),
           FlagSpec.new("--config", ["-c"], true, false, "Config file path (alias -c)", "PATH"),
           FlagSpec.new("--input", [] of String, true, false, "Read JSON object body from file or - for stdin", "PATH|-"),
           FlagSpec.new("--help", ["-h"], false, false, "Show help"),
