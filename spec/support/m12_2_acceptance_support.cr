@@ -253,3 +253,25 @@ module M122Acc
 end
 
 M122Acc.clear_proxy_env
+
+# 临时 CI 诊断：打印 M12.2 验收之后每个 example 的开始/结果，定位 Windows CI 异常终止点。
+class M122TraceFormatter < Spec::Formatter
+  @@after = false
+
+  def before_example(description)
+    if @@after
+      STDOUT.puts "M122_NEXT #{description}"
+      STDOUT.flush
+    end
+  end
+
+  def report(result)
+    @@after = true if result.file.includes?("m12_2_webhook")
+    if @@after
+      STDOUT.puts "M122_DONE #{File.basename(result.file)}:#{result.line} #{result.kind} #{result.description}"
+      STDOUT.flush
+    end
+  end
+end
+
+Spec.add_formatter(M122TraceFormatter.new(Spec.cli))
