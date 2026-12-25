@@ -213,6 +213,9 @@ hmac 必须带 Idempotency-Key（缺 400）；rotate 后旧 secret 立即失效�
 任一「hmac 不带 Bearer 仍被 401」「验签失败进入 admission」「缺 Idempotency-Key 仍受理」「rotate 后旧 secret 仍可验签」
 「per-hook 限流串扰」「无 security 的 hook 行为变化」复现判 No-Go。
 M12.2-WP5 未过，不得打 v0.10.0 tag；证据并入 `m12-gate.md` 的 M12.2 段。
+2026-12-25 进度回写：WP1–WP4 已合入（PR #1236/#1237/#1238/#1241）；WP5 独立验收证据（E1–E16、故障注入、
+六条 No-Go 复核、未验证项与发布检查清单）已并入 `m12-gate.md` §7。上述硬约束与 No-Go 判据不变；独立 Verifier
+终验与 Maintainer Go/No-Go 待做，M12 其余子期清零前 v0.10.0 仍不得打 tag。
 
 **M13 开工闸与 v0.11.0 发版（2026-12-23 追加）**：#1141（WP1）→ #1142（WP2）→ #1143（WP3）→ #1144（WP4）→ #1145（WP5）。
 四条前置均为原生 blocked_by；M13 的 order 为 `[13, 0, n]`，排在 M12 之后，不提前开工。
