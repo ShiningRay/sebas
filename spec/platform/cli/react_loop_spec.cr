@@ -82,6 +82,60 @@ module Sebas
       phase.should eq(2)
     end
 
+    it "终答自动回投：主 turn 内 message.send 打回当前会话被拒，用户只收到一条终答" do
+      dir = gateway_tmp_dir("react-self-send-guard")
+      config = gw_test_config
+      smtp = FakeSmtpServer.new
+      smtp.serve
+      provider = ScriptedProvider.new("fake/scripted", [
+        "trying message.send\n```json\n{\"tool\": \"message.send\", \"args\": {\"channel\": \"email\", \"account\": \"test-acc\", \"peer\": \"alice@example.com\", \"content\": \"via tool\"}}\n```",
+        "final answer only",
+      ])
+      gateway = ::Sebas::Platform::CLI::Gateway.new(config, dir) do |_agent, _key|
+        provider
+      end
+      gateway.channels.register(::Sebas::Channels::Email::EmailChannelAdapter.new(
+        gw_smtp_account, gateway.bus, smtp_host: "127.0.0.1", smtp_port: smtp.port, smtp_tls: "none"
+      ))
+
+      gateway.bus.publish(::Sebas::Platform::Bus::InboundMessage.new(
+        "evt-guard-1", "email", "test-acc", "alice@example.com", "hello"
+      ))
+      gateway.run
+      ok = wait_for { gateway.store.intent_status("evt-guard-1") == "done" }
+      wait_for(2.seconds) { !smtp.mails.empty? }
+      sleep 200.milliseconds
+      gateway.shutdown
+      ok.should be_true
+
+      # 用户只收到网关自动投递的终答一条；打回当前会话的工具消息被守卫拦截
+      smtp.mails.size.should eq(1)
+      smtp.mails.first[:payload].should contain("final answer only")
+      smtp.mails.first[:payload].should_not contain("via tool")
+
+      # 供给模型的工具协议提示：终答自动回投、不要用 message.send 回复当前会话
+      provider.seen_messages.each do |round_messages|
+        round_messages.first.role.should eq("system")
+        round_messages.first.content.should contain("Your final answer is delivered automatically to the current conversation")
+        round_messages.first.content.should contain("Do not call message.send to reply to the current conversation")
+        round_messages.first.content.should contain("message.send only for a different peer or account")
+      end
+
+      # 工具拒绝结果回注：第二轮首条 user 消息带结构化拒绝文案，模型据此改走终答
+      second_round = provider.seen_messages[1]
+      last_user = second_round.reverse.find(&.role.==("user"))
+      last_user = last_user.should be_a(::Sebas::Providers::Message)
+      last_user.content.should contain("message.send")
+      last_user.content.should contain("already delivered automatically")
+      last_user.content.should contain("error:")
+
+      # transcript 落库工具结果也带拒绝信息
+      tool_rows = gateway.store.transcripts("agent:main:test-acc:email:alice@example.com").select(&.role.==("tool"))
+      tool_rows.last.content.should contain("already delivered automatically")
+      gateway.store.transcripts("agent:main:test-acc:email:alice@example.com").last.content
+        .should eq("final answer only")
+    end
+
     it "无工具调用时行为与现状一致（回归：单次调用即终答）" do
       dir = gateway_tmp_dir("react-plain")
       config = gw_test_config

@@ -28,7 +28,7 @@
 
 **回复来源账号与热新增上线**（M10.2-WP2 #876，[weixin-qqbot-telegram-channel-onboarding.md](../proposals/weixin-qqbot-telegram-channel-onboarding.md) §7）：
 
-- **回复不串号**：Gateway 三条回复发送路径（turn 终答、控制命令回执、未知命令回执）向 `message.send` 显式传来源 `account_id`——缺 `account` 时出站解析会取同渠道首个注册 adapter，同渠道双账号回复必串号；双账号回归钉死「各账号恰一次自己的回复」。
+- **回复不串号**：Gateway 三条回复发送路径（turn 终答、控制命令回执、未知命令回执）向 `message.send` 显式传来源 `account_id`——缺 `account` 时出站解析会取同渠道首个注册 adapter，同渠道双账号回复必串号；双账号回归钉死「各账号恰一次自己的回复」。主 turn 的 `message.send` 在解析账号后若与 `MessageSource.from_session_key` 来源 `(channel, account, peer)` 相同则返回 `self_send_blocked`（Permanent、不落 memo、不发送；Runtime 主循环 `ToolContext#auto_deliver_final_reply=true` 生效，gateway 自动投递 ctx 保持 false，异 peer/账号与内部会话键不受限），避免工具消息 + 自动投递终答双条。
 - **热新增上线**：`Supervisor#register` 不自动 start 的既有口径保持，新增 `start_account`（单账号显式启动，重复 start 由适配器自守卫幂等）——email 热新增、telegram/messenger 热换新增分支在注册后显式启动；boot 路径仍由 `start_all` 统一启动。
 - **世代隔离热换**：凭据轮换走 `replace_account(old, new)`——stop 锚定旧实例对象（迟到的旧代 stop 通知不作用于新实例）→ 摘除按对象身份清账 → 注册新 → 启动新，顺序即契约「停止旧实例 → 注册新实例 → 启动新实例」。
 - **ReloadFailed 回执**：onboarding 落地回执新增 `reload`（`applied` / `failed` / `skipped`）与 `reload_errors`——配置已写盘但热更新未接受或适配器装配失败时错误摘要随回执透出，不被 `Receipt#ok?` 吞掉；`ok` 只代表落地（写盘），不宣称账号已上线。
