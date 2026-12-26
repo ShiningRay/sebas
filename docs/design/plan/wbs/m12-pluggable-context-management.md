@@ -68,7 +68,8 @@ M12 子期 M12.7，Automation order `[12, 7, n]`，排在 M12.6 之后；五个�
   `bounded_retrieval.cr` + `memory_retrieval.cr` 调用次数/超时/缓存/结果上限、Q3 fail-closed 与显式 builtin 回退；
   `src/sessions/context_history.cr` 完整历史与话题段取数边界（不提前 `.last(window)`，`load_topic` 摘要+open 段）。
   测试见 `spec/agents/context_{builtin,budget,retrieval}_spec.cr`、`spec/sessions/context_history_spec.cr`；E4–E6 证据见
-  `docs/design/review/m12.7-wp2-acceptance.md`。WP3 接线、WP4 审计存储、WP5 插件派发仍未实现。
+  `docs/design/review/m12.7-wp2-acceptance.md`；顺带将 `spec/agents/sender_name_enrich_spec.cr` 的固定缓存时间戳改为
+  相对当前时间（消除 24h TTL 后的既有时间敏感基线失败）。WP3 接线、WP4 审计存储、WP5 插件派发仍未实现。
 
 ### M12.7-WP3 每轮重算接线与请求变换边界：turn 首轮/ReAct 迭代、不可删段与 llm.request.before（2–3.5 pd，#1156）
 
