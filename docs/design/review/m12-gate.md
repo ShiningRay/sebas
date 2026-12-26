@@ -244,7 +244,7 @@ M12.2 WP1–WP4 已合入，WP5 隔离实例独立验收 16 例、定向 110 例
   检索 marker、当前输入仅一次）；默认配置仍 `builtin`，不静默替换；示例不含生产凭据且无文件/网络访问。
 - E15 通过（本地证据）：E1–E15 与未实测项已入本节与 acceptance §4/§6；spec 06/12/13、WBS、CHANGELOG 回写；
   docs-check/verify docs/verify anchors、format、ameba 1136/0、release build 12,518,400 bytes、全量 spec 3813 例
-  （仅基线 5 项）与两平台 PR CI 结果见 acceptance §7（CI 在交付时回填）。
+  （仅基线 5 项）；两平台 PR #1304 CI run 52008773231 全绿（ubuntu 11m46/windows 13m24）见 acceptance §7。
 - No-Go 六条本地均未复现（静默替换 builtin、`llm.request.before` 双路径、失败静默跳过、重放重调插件/检索、删不可删段、
   越权凭据/任意文件网络）；证据见 acceptance §6。
 - 未实测：真实 mruby 解释器下的示例插件直跑（PR CI 缺省 CRuby shim；mruby workflow 仅路径触发）、真实 provider
