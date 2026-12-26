@@ -47,6 +47,7 @@
 | 37 | 上下文检查器未真机实测：preview 与真实 turn 在持续演进的 system prompt（如 `roster` / `inbound_drops` 与后续新段）下能否长期保持逐字节一致、`observed` ring buffer 在真实长会话与高并发 turn 下的内存峰值与 GC 影响、插件 `llm.request.before` 只读 trace 在真实多插件链上的增量开销、`TokenEstimate` 与实际 provider 上下文体量偏差，以及外部 OpenAI/Anthropic 端点真实报文均未实测；跨期并发新增管理命令致 manifest 基线漂移风险须靠原生 `blocked_by` 与 rebase 复核控制（2026-12-26 由 M13.1 引入；#1254 仅读码核验） | **M13.1-WP1 #1270 / WP2 #1271 / WP3 #1272** 实测段 | M13.1 各包开工前 |
 | 38 | workflow agent.turn 未真机实测：脚本化 Provider 之外的长期真实模型 ReAct 工具链在并发 cron 下的 token 成本、缓存命中率与段摘要语义漂移、长 provider 请求超时时单轮挂起对 run 级锁与停止标记的延迟、真实渠道（email/飞书/企微）下 `${run.reply}` 4000 字符截断与分片的实际送达效果、并发 webhook 批次与 `agent.turn` 长期交错下的恢复表现均未实测（2026-12-26 由 M13.2 引入；#1246 仅读码与本机 DB 核验） | **M13.2-WP3 #1276 / WP5 #1278** 实测段 | M13.2-WP5 #1278 开工前 |
 | 39 | LLM 思考开关与强度配置未真机实测：厂商 thinking 字段名 / 取值、`effort` 与 `budget_tokens` 的可组合性、真实流式快照并发、`thinking_tokens` 的跨供应商口径与成本 / 首响影响均未实测；WP2 / WP3 以当期官方文档与环回 HTTP 夹具为准（2026-12-26 由 M13.3 引入；#1244 仅读码核验） | **M13.3-WP2 #1282 / WP3 #1283** 实测段 | M13.3-WP3 开工前 |
+| 40 | 原生文件工具未真机实测：`file.search` 在真实大仓库的耗时与内存、跨平台 CRLF/无尾换行的行窗口语义、Windows junction/reparse 与真实工作区路径边界、protected paths 的误伤面、`file.edit` 的并发/权限位行为均未实测；`file.write` 收紧边界后的兼容性需回归（2026-12-26 由 M13.4 引入；#1288 仅读码核验） | **M13.4-WP2 #1292 / WP3 #1293 / WP4 #1294** 实测段 | M13.4-WP4 #1294 开工前 |
 
 ### E.2 §15.1 未验证项中影响 M0/M1 排期的前置冒烟（逐条挑出）
 

@@ -1,4 +1,4 @@
-# development-plan D. 提案 §→WP 映射分册：M13 系列（D.1.37、D.1.43–D.1.44）
+# development-plan D. 提案 §→WP 映射分册：M13 系列（D.1.37、D.1.43–D.1.46）
 
 > 导航：[设计总览](../design.md) ｜ [文档索引](../README.md) ｜ [计划总览](../development-plan.md)
 > ｜ 所属：[D 覆盖矩阵](coverage.md) ｜ 前一分册：[D.1.30–D.1.36](coverage-proposals-m12.md) ｜ 下一节：[E](risks.md)
@@ -55,3 +55,16 @@
 | §7 可观测性与用量 / §8 契约回写清单 | M13.3-WP2（#1282）与 WP3（#1283）共同承载；WP3 回写文档与用量验收 |
 | §9 验收口径（E1–E12） | WP1 覆盖 E1–E3；WP2 覆盖 E1、E5–E7、E11；WP3 覆盖 E4、E8–E12 并独立复核 E1–E12 |
 | §10 工作包切片 / §11 风险与未验证 | 期子卡 #1280 与 WP1–WP3（#1281–#1283）；WP3 回写 `m13-gate.md` M13.3 段与未实测项 |
+
+### D.1.46 原生文件工具提案 §→WP 映射（#1288，2026-12-26 accepted-design，入 M13.4）
+
+| [file-tools.md](../proposals/file-tools.md) 章节 | 实现承载 WP |
+|---|---|
+| §1 背景与事实边界 / §2 目标与非目标 / §3 裁决记录 | M13.4 全包；WP4 复核非目标与裁决口径 |
+| §4 配置与装配 | WP1（#1291）负责 FilesConfig 与 Loader；WP4（#1294）负责 Face 装配、`tools.allow` 与 excluded |
+| §5 共享路径策略 | WP1（#1291）负责 WorkspacePath、protected paths、末级 symlink/reparse 与 file.write 迁移 |
+| §6 只读工具 | WP2（#1292）负责 file.list / file.read / file.search |
+| §7 file.edit | WP3（#1293）负责精确替换、expected_digest、原子写与 FileWrite 台账 |
+| §8 工具声明、错误与观测 | WP1–WP3 各自落声明/错误；WP4（#1294）负责 tools.list、allow 与热更新接线 |
+| §9 验收口径（E1–E16） | WP1 覆盖 E3、E8–E10；WP2 覆盖 E4–E7；WP3 覆盖 E11–E14；WP4 覆盖 E1–E2、E15–E16 并复核 E1–E16 |
+| §10 工作包切片 / §11 风险与未验证 | 期子卡 #1290 与 WP1–WP4（#1291–#1294）；WP4 回写 `m13-gate.md` M13.4 段与未实测项 |
