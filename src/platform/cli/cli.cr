@@ -21,6 +21,7 @@ require "./cli_output"
 require "./cli_help"
 require "./cli_ipc"
 require "./cli_ipc_command"
+require "./cli_p0_catalog"
 
 module Sebas
   module Platform
@@ -85,7 +86,11 @@ module Sebas
         when "accounts"
           run_accounts(rest[1..], global_config)
         when "agents"
-          run_agents(rest[1..], global_config)
+          if rest[1]? == "import"
+            run_agents(rest[1..], global_config)
+          else
+            run_new_command(rest, global_config, stdin, stdout, stderr)
+          end
         else
           run_new_command(rest, global_config, stdin, stdout, stderr)
         end
@@ -148,13 +153,23 @@ module Sebas
             return 0
           end
         end
-        if CommandCatalog.legacy_command?(command)
+        if CommandCatalog.legacy_command?(command) &&
+           !(command == "agents" && after.first? != "import")
           return write_cli_error(stderr, Error.usage(
             "new CLI options cannot be combined with legacy command '#{command}'", command: command))
         end
         if command != "ipc" && CommandCatalog.handler(command) && (after.includes?("--help") || after.includes?("-h"))
-          sub = after.find { |arg| !arg.starts_with?("-") && arg != "-" }
-          text = CommandCatalog.help_text(sub ? [command, sub] : [command]) || CommandCatalog.help_text([command])
+          words = [] of String
+          after.each do |arg|
+            break if arg.starts_with?("-")
+            words << arg
+            break if words.size >= 2
+          end
+          text = if words.empty?
+                   CommandCatalog.help_text([command])
+                 else
+                   CommandCatalog.help_text([command] + words) || CommandCatalog.help_text([command, words.first])
+                 end
           if text
             stdout.puts text
             return 0

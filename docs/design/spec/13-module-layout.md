@@ -14,6 +14,8 @@ src/platform/
                            # cli_errors/redact/args/context/output/help/ipc/ipc_command.cr：
                            # M12.5-WP1 #1055 CLI 核心——PathContext/HomeResolver 同源发现、SEBAS_* 环境、
                            # 双模输出/--jq/--input 冲突、0–6 退出码与 stderr JSON、--verbose 帧脱敏与 `sebas ipc` 逃生门
+                           # cli_p0_{model,runner,catalog,events}.cr：M12.5-WP2 #1056 P0 命令树（§4.1 39 条/13 组
+                           # flag→payload、认证透传服务端单源、events.subscribe 有界收口/NDJSON/断连退 3）
                            # admin/tui/client.cr 增 token/discovery_reader/connect_timeout/request_outcome（旧调用兼容）
                            # first_run_setup.cr：gateway / tui 解析出的配置不存在时直接进入
                            # setup 向导（无 TTY 仍拒绝）；gateway 提交成功后继续启动，tui 退出
