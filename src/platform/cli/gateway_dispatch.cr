@@ -11,6 +11,7 @@ require "./gateway_skills"
 require "./gateway_fork"         # fork 命令面（#632 拆分）
 require "./gateway_workflow_run" # workflows.run 装配面（体量纪律拆分）
 require "./gateway_turn"
+require "./gateway_notices"                # notice 内部投递（M12.6-WP2 #1066）
 require "./gateway_web_face"               # web 工具面装配（M7.6-WP4 #484）
 require "../../tools/command/command_tool" # 命令工具面（M8.4-WP3 #498）
 require "./gateway_inbound_raw"
@@ -25,6 +26,7 @@ module Sebas
         include GatewayWorkflowRun # workflows.run 装配面（转递包含，gateway.cr 已顶在 400 行）
         include GatewayTurn
         include GatewayInboundRaw
+        include GatewayNotices
 
         # turn 任务获取：重放时上次 send 失败留下的 turn 行已在库（fail_task＋
         # intent 保持 dispatched 的重试设计），复用原行并置回 running；再 INSERT
@@ -65,6 +67,10 @@ module Sebas
             # 协作会话批次（#186 方案 B）：内部消息显式分支——收方 turn 在协作
             # 会话键下执行，不走 binding 路由与渠道发送
             failed = run_collaboration_batch(session_key, batch_id)
+          elsif session_key.split(":")[3]? == "notice" # channel_type 段（M12.6-WP2 #1066）
+            # notice 会话批次：内部通知显式分支——收方 turn 在 notice 会话键下执行，
+            # 不走 binding 路由，单向无回投（与 collaboration 同套 intent/恢复路径）
+            failed = run_notice_batch(session_key, batch_id)
           else
             @store.batch_inputs(batch_id).each do |input|
               process_message(message_from_payload(input.payload), admitted_session: session_key)
@@ -326,6 +332,14 @@ module Sebas
                 admitted = @store.session_input_session_key(intent.id) || delivery.session_key
                 Log.info { "replaying collaboration intent #{intent.id} (#{intent.status})" }
                 process_collaboration_input(delivery, admitted, replay: true)
+                next
+              elsif data["channel_type"]?.try(&.as_s?) == "notice"
+                # notice 投递重放（M12.6-WP2 #1066）：与 collaboration 同套恢复口径
+                delivery = ::Sebas::Orchestration::Notices::Delivery.from_payload(intent.payload)
+                admitted = @store.session_input_session_key(intent.id) ||
+                           ::Sebas::Orchestration::Notices::Validation.session_key(delivery.agent_id)
+                Log.info { "replaying notice intent #{intent.id} (#{intent.status})" }
+                process_notice_input(delivery, admitted, replay: true)
                 next
               end
               # 整记录反序列化（同 message_from_payload）：可选字段随重放保真
