@@ -65,6 +65,7 @@ module Sebas
           validate_identity_raw(root, raw_errors)
           validate_mcp_client_raw(root, raw_errors)
           InboundRawConfigValidation.validate_raw(root, raw_errors)
+          NoticesConfigValidation.validate_raw(root, raw_errors)
           raise ValidationError.new(raw_errors) unless raw_errors.empty?
           config = Config.from_yaml(expanded)
           errors = [] of String
@@ -412,6 +413,7 @@ module Sebas
           validate_mcp(config, errors)
           validate_mcp_client(config, config_dir, errors)
           InboundRawConfigValidation.validate(config.inbound_raw, errors)
+          NoticesConfigValidation.validate(config.notices, errors)
           # agents.d 条目的校验错误统一带来源 agents.d/<file>#<id>.<field>
           # （M11.2-WP2 #937）：解析器错误已带来源，这里改写下层校验器按
           # agents.<id> 生成的路径；主配置条目保持原路径不变。

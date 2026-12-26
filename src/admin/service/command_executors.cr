@@ -56,6 +56,20 @@ module Sebas
           ::Sebas::Admin::Service::InboundDrops.list(@store, params)
         end
 
+        # ---- notices（M12.6-WP3 #1067）----
+
+        def notices_broadcast(params : Hash(String, JSON::Any)) : Result
+          service = @notices_service
+          return Result.unavailable("notices.broadcast not wired") if service.nil?
+          service.broadcast(params)
+        end
+
+        def notices_list(params : Hash(String, JSON::Any)) : Result
+          service = @notices_service
+          return Result.unavailable("notices.list not wired") if service.nil?
+          service.list(params)
+        end
+
         def accounts_list(params : Hash(String, JSON::Any)) : Result
           service = @accounts_service
           return Result.unavailable("accounts commands not wired") if service.nil?

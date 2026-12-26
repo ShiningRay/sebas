@@ -74,7 +74,7 @@ module Sebas
       # （reminder/work）且与用户消息走同一 admission（commitments-calendar-
       # integration.md §5.4「通知与工作输入不得绕过统一 admission」）——保留值
       # 不得用于冒充渠道输入。
-      RESERVED_SOURCES = %w[reminder work webhook collaboration steer]
+      RESERVED_SOURCES = %w[reminder work webhook collaboration steer notice]
 
       # 注入类保留值：仅提醒投递与工作输入可携带，经 Registry.inject_* 统一入口
       # 进 admission（同一批次、同一字节预算、同一去重与容量守卫）。

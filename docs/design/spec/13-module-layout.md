@@ -52,6 +52,11 @@ src/platform/
                            # M12.3-WP2/WP3 #1039/#1040 —— admission accepted（含前台）且原件存在时写 inbound_raw
                            # 索引（失败只 warn）；启动同步 + 周期（默认 1h）sweep，shutdown 停止协程；仅 email
                            # no_binding/admission_rejected 写 inbound_drops 元数据，下一轮系统提示一次性展示
+                           # gateway_notices.cr：M12.6-WP2 #1066 notice 内部投递——admit_notice（只认
+                           # @config.agents/archived，统一 scheduling.admit，accepted 后 touch kind=notice）、
+                           # run_notice_batch（intent 三明治 + transcript 执行期写入/去重 + agent_turn
+                           # collab_hops=0 单向无回投）、replay 复用 process_notice_input
+                           # gateway_notices_admin.cr：M12.6-WP3 #1067 注入 NoticesService（目标/limits 读 @config 快照，admission 回调 admit_notice）
   config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）
                            # schema.cr：CompactionConfig#token（CompactionTokenConfig：enabled / ratio / context_window /
                            # threshold_tokens / models；模型块仅 context_window / threshold_tokens；M11.6-WP1 #980）；
@@ -70,6 +75,8 @@ src/platform/
                            # typed 范围校验）；loader.from_content 校验失败保旧配置
                            # paths.cr：~/.sebas / SEBAS_HOME 与配置内相对路径解析（#274，M5.0-WP3）
                            # duration.cr：配置时长串解析（30m/2h/90s；M4x-TopicSeg-WP2 #540）
+                           # notices_config.cr（M12.6-WP3 #1067）：NoticesConfig（enabled/health_window_ms/source_cooldown_ms/
+                           # max_targets/max_body_bytes）与 Strict 原始 YAML/typed 范围校验；热更新 invalid 保旧
   bus/                     # 事件总线：有界 Channel + 账号上下文路由
                            # inbound_sanitize.cr：M12.3-WP3 #1040 InboundSanitize.text/optional 与
                            # Bus::InboundSanitize.message（非法 UTF-8→U+FFFD，合法字节逐字节不变；Bus、
@@ -271,6 +278,10 @@ src/orchestration/
                            # notices.cr/types.cr/errors.cr/admission.cr/broadcaster.cr——Broadcast /
                            # BroadcastDelivery / BroadcastReceipt、指纹与幂等/重试/聚合、确定性
                            # delivery_id、Targets 快照与上限校验；落库委托 notice_store.cr
+                           # delivery.cr（M12.6-WP2 #1066）：notice 内部 Delivery 载荷——
+                           # channel_type=notice/peer=system、agent:<to>:internal:notice:system、
+                           # notice:<broadcast_id>:<agent_id>；content 首行与尾标记、payload 构造/
+                           # 解析、UTF-8/控制字符清理，无 from_agent/expect_reply=false
 src/tools/
   registry.cr              # 注册表【A9 升级：replay/risk 类型级字段、allowlist、脱敏】
   executor.cr              # ReAct ToolExecutor + Observer【A6】
@@ -313,10 +324,12 @@ src/admin/
   service/command_handlers/mcp_read.cr  # 四条 GET 命令 handler（registry 编译期发现，默认 token 认证）；
                           # 既有 mcp.tools.* Server Facade 帧不在 registry、语义不变
   service/inbound_drops.cr # M12.3-WP3 #1040：inbound.drops.list 只读服务（limit 1..200/session_key 过滤/
-                          # 元数据字段闭集，无正文）；command_handlers/inbound_drops.cr 默认需 token，
-                          # IPC/HTTP 同源（Commands 81 条基线）
+                           # 元数据字段闭集，无正文）；command_handlers/inbound_drops.cr 默认需 token，
+                           # IPC/HTTP 同源（Commands 83 条基线）
   service/result.cr       # M12.5-WP3 #1057：Result 可选 code 稳定类别；command_handlers/agents.cr 增
-                          # agents.get（GET，默认 token），IPC error 帧带 code、HTTP 响应形状不变（81 条基线）
+                           # agents.get（GET，默认 token），IPC error 帧带 code、HTTP 响应形状不变（83 条基线）
+  service/notices.cr      # M12.6-WP3 #1067：notices.broadcast/list 语义与 command_handlers/notices.cr（默认 token）；
+                           # Gateway 注入 NoticesService（未注入 501）；参数闭集/幂等/409/limit/摘要详情，日志不含正文
   service/transcript_search.cr  # 管理面 sessions.search 服务层单点（M11.5-WP4 #974，契约 §4.4）：全局 /
                                 # session_key / agent_id / 交集检索、参数校验、会话状态与摘录；IPC 与 HTTP 共用
   commitment_admin.cr      # 承诺与提醒管理面（M5.3-WP2 / M6.3-WP2）：命令闭集

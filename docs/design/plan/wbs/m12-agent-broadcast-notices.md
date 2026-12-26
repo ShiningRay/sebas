@@ -95,6 +95,14 @@ M12.4 五包（#1048–#1052）与 M12.5 六包（#1055–#1060，WP0 #1054 不�
   sessions.kind 与 KINDS、隔离 / 单向 / 崩溃恢复 spec。
 - 依赖：#1065（WP1）。
 - 验收：契约 §8 E5–E7；既有协作 / message_agent 不回归。
+- 实现记录（2026-12-26，#1066）：新增 `src/orchestration/notices/delivery.cr` 与
+  `src/platform/cli/gateway_notices.cr`；`gateway_dispatch.cr` 增 notice 批次分流与 replay 分支；
+  `SessionKey.kind_for`/`INTERNAL_CHANNELS`、admin `KINDS`、`RESERVED_SOURCES` 增 notice；
+  `admit_notice` 返回 `AdmissionOutcome`（duplicate 幂等受理），task done/已注入/已回复重放幂等，
+  单目标 provider 失败只收口该 intent；测试 `notices_delivery_spec.cr`、`notice_delivery_spec.cr`（E5–E7）、
+  `notice_session_key_spec.cr`、`session_filter_notice_spec.cr`、`notice_source_spec.cr` 与既有 notice/
+  协作/存储/管理回归定向 72 examples 绿。
+  未验证：WP3–WP6（管理命令/配置/健康事件源/文档独立验收）。
 
 ### M12.6-WP3 管理面命令与配置：notices.broadcast / notices.list 与 notices 配置热更新（1.5–2.5 pd，#1067）
 
@@ -110,6 +118,13 @@ M12.4 五包（#1048–#1052）与 M12.5 六包（#1055–#1060，WP0 #1054 不�
   （参数 / 权限 / 幂等 / list / 配置热更新）。
 - 依赖：#1066（WP2）。
 - 验收：契约 §8 E8–E10；双传输同形、token 必需。
+- 实现记录（2026-12-26，#1067）：新增 `src/admin/service/notices.cr` + `command_handlers/notices.cr`
+  （notices.broadcast/list，默认需 token；参数闭集、回执、摘要/详情/404、日志不含正文）、
+  `src/platform/config/notices_config.cr`（NoticesConfig Strict 校验与 loader 接线）、
+  `src/platform/cli/gateway_notices_admin.cr`（Gateway 注入，目标/limits 读 @config 热更新快照）；
+  manifest 基线 83 条。测试 `notices_config_spec.cr`、`notices_command_spec.cr`、
+  `notices_transport_spec.cr`、`gateway_notices_admin_spec.cr` 与相关回归定向 138 examples 绿。
+  未验证：WP4–WP6（健康事件源/文档独立验收）。
 
 ### M12.6-WP4 账号健康事件源、合并限流与安全边界（2–3 pd，#1068）
 

@@ -23,9 +23,9 @@ module Sebas
 
       module SessionFilterParser
         STATUSES = %w[active dormant archived]
-        # kind 词表（#429）：sessions.list 迁移后新增 subagent / collaboration
-        # 两类写路径（channel 段映射，见 Platform::Store::SessionKey）。
-        KINDS = %w[user fork_child subagent collaboration]
+        # kind 词表（#429）：sessions.list 迁移后新增 subagent / collaboration；
+        # notice 为 M12.6-WP2 #1066 内部通知会话（channel 段映射，见 SessionKey）。
+        KINDS = %w[user fork_child subagent collaboration notice]
 
         # 解析单名过滤参数。缺省（未传）返回 nil，由调用方套默认值；
         # 传了但非法一律抛 ArgumentError，由管理面转 error_response。
