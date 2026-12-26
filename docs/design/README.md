@@ -28,7 +28,7 @@
 - `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
 - 顶层八篇：首迭代、覆盖矩阵、提案映射四分册（2026-12-20 自覆盖矩阵拆出，2026-12-21 续拆 M12，2026-12-23 续拆 M13 与 M11.8）、外部依赖。
 
-## 提案 `proposals/`（60 篇）
+## 提案 `proposals/`（62 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
@@ -40,6 +40,8 @@
 | [pluggable-context-management.md](proposals/pluggable-context-management.md) | — | 上下文管理可插拔：ContextBuilder 与 SessionCompactor 显式扩展点、context 配置与 manifest provides 互斥、内置实现与宿主 token 预算、每轮重算与请求变换边界、规范化上下文审计/重放、插件派发与示例策略（#159 accepted，M12.7） |
 | [agent-identity-prompt.md](proposals/agent-identity-prompt.md) | — | Agent 身份与运行环境注入：IdentityFacts 单一投影、turn system prompt 前置结构化身份块与身份问答规则、`identity.inject` 独立开关与 fork 快照口径（#1134 accepted，M11.8；WP1 #1215 已合入，WP3 #1150 验收与探针矩阵见 m11-gate.md M11.8 段） |
 | [self-update.md](proposals/self-update.md) | — | 主程序自动更新：版本化受管安装、签名清单与安全暂存、退出码 75 监督器与 ready 提交、有界回滚与 schema 兼容边界、update 命令与自动策略（#1112 accepted，M13） |
+| [thinking-config.md](proposals/thinking-config.md) | — | LLM 思考开关与强度配置：Agent 级 `enabled` / `effort` / `budget_tokens`、请求级 ThinkingOptions 与 Provider 签名、逐候选 wire 映射与 400 安全降级、Anthropic max_tokens 联动、旁路隔离与 fork 继承、最小管理面（#1244 accepted，M13.3） |
+| [file-tools.md](proposals/file-tools.md) | — | 原生文件工具：工作区受限的 `file.list` / `file.read` / `file.search` / `file.edit`、`files` 配置与共享路径策略、protected paths、精确替换与 FileWrite 台账（#1288 accepted，M13.4） |
 | [agent-broadcast-notices.md](proposals/agent-broadcast-notices.md) | — | Agent 广播与系统状态通知：notice 会话、账号健康事件源、broadcast_id 幂等与逐目标聚合回执（#1035 accepted，M12.6） |
 | [agent-roster-discovery.md](proposals/agent-roster-discovery.md) | — | Agent 同僚发现与目标校验：配置真值目标校验、只读 `agents.list` 名册与 system prompt 紧凑名册（#1034 accepted，M12.4） |
 | [email-inbound-normalization.md](proposals/email-inbound-normalization.md) | — | email 入站正文规范化：MIME 解码、text/plain 优先与 HTML 提取文本、附件清单、原件 opt-in 留存、`message.raw` 当前会话只读取用（#1011 accepted，M12.3；WP1–WP3 已合入 #1229/#1242/#1250，WP4 文档回写与实现勘误见 §5.7） |
