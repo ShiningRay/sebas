@@ -9,7 +9,8 @@
 > 实现进度（2026-12-26）：WP1 #1160 已实现 Store 成功封口统一 info（可选 `source`/`event_id` 调用上下文）、
 > idle/new/archive 三路接线与 `/new` 旧独立成功行去重、`LLMCompactor` 摘要成功 info、`IdleSealer` 每轮 scan
 > debug `scanned=N sealed=M`、日志 spec 与最小文档回写；WP2 #1161 已实现 `sessions.list` 两字段聚合查询、
-> 查询行与 `entry_json`、正反例 spec 与最小文档回写；WP3 #1162 待开工。
+> 查询行与 `entry_json`、正反例 spec 与最小文档回写；WP3 #1162 已完成 Implementer 自动化验收（4 个验收
+> spec 10 例、大库观察、文档回写与 m12-gate M12.8 段；独立 Verifier/Go-No-Go 待做）。
 
 ## 1. 范围与裁决
 
@@ -75,6 +76,12 @@ M12 子期 M12.8，Automation order `[12, 8, n]`，排在 M12.7 之后；三个�
 - 依赖：M12.8-WP2（#1161）。
 - 验收：契约 §9 的 E7、E9 并复核 E1–E6、E8；WP3 未过不得打 v0.10.0 tag。
 - Automation scope：`spec/platform/`、`spec/sessions/`、`spec/admin/`、`docs/`。
+- 验收记录（2026-12-26，#1162）：新增 `spec/sessions/compaction/m12_8_compaction_observability_acceptance_spec.cr`、
+  `spec/platform/cli/m12_8_new_command_log_acceptance_spec.cr`、
+  `spec/platform/store/m12_8_session_query_acceptance_spec.cr`、
+  `spec/admin/m12_8_sessions_fields_acceptance_spec.cr`（4 文件 10 examples）覆盖 E1–E9；与 WP1/WP2 既有 8 文件
+  合并回归 86 examples 0 failures；大库观察、逐项证据、No-Go 复核与未验证项归 `docs/design/review/m12-gate.md`
+  §12；文档回写 spec 06/09/13 与本记录、CHANGELOG；未改产品实现；独立 Verifier 终验与 v0.10.0 发版待做。
 
 ## 4. DAG 与开工三闸
 

@@ -251,3 +251,63 @@ M12.2 WP1–WP4 已合入，WP5 隔离实例独立验收 16 例、定向 110 例
   tokenizer 差异、真实长会话检索延迟/召回、macOS 暂停腿、生产 CLI 归档/闲置压缩改接插件压缩器（`src/sessions`/CLI
   非本卡 scope，compactor 经 resolver seam 装配，未伪装 builtin）、真实外部敏感凭据场景。
 - 判定：Implementer 自动化验收通过；独立 Verifier 终验与 Maintainer Go/No-Go 待做，WP5 未过不得打 v0.10.0 tag。
+
+## 12. M12.8 compaction 可观测性验收段（#1162 / #1081，2026-12-26）
+- 性质：Implementer 自动化验收证据（WP3 #1162），不是独立 Verifier 终验或 Maintainer Go/No-Go；
+  未改 `src/`、提案、`examples/`。前置：#1081 accepted-design（Q1–Q3=A）；WP1 #1160（PR #1261）、
+  WP2 #1161（PR #1298）。
+- 新增验收 spec（4 文件 10 examples，全过；与既有 WP1/WP2 8 文件合并回归 `86 examples, 0 failures`）：
+  - `spec/sessions/compaction/m12_8_compaction_observability_acceptance_spec.cr`（6 例）：E1–E4/E7 三路径日志、
+    失败/解析/压缩失败/启动崩溃、compactor 成功/截断、Store 字段闭集与脱敏；全部使用临时目录/临时 SQLite
+    与 `Time.utc` 相对时间。
+  - `spec/platform/cli/m12_8_new_command_log_acceptance_spec.cr`（1 例）：真实本地 Gateway + FakeProvider +
+    FakeSmtpServer 走 `/new`，验证单条统一 info、旧独立行不存在、回执不变、摘要/正文不落日志。
+  - `spec/platform/store/m12_8_session_query_acceptance_spec.cr`（2 例）：E5/E6 聚合值、open 不计、隐式 active
+    行与旧构造路径默认值；E8 索引集合与 `EXPLAIN QUERY PLAN`。
+  - `spec/admin/m12_8_sessions_fields_acceptance_spec.cr`（1 例）：真实 IPC/HTTP 双传输 `sessions.list`
+    同形、字段正反例、`fork_id`/既有字段不回归、`status=dormant` 过滤同形。
+- E1 通过：`Store#seal_topic_segment` 成功提交后一条 info，字段闭集 `session_key/segment_id/seq/anchor/
+  summary_tokens（有值）/sealed_at/source/event_id（有值）`；缺省省略可选字段且 `source=unknown`；无 open 段、
+  锚点越界回滚均无成功日志；字段名用 `event_id`（与 spec 06 口径一致）。
+- E2 通过：idle / `/new` / archive 三路径各恰好一条统一 info（`source=idle/new/archive`）；`/new` 实测旧
+  `new command sealed segment ...` 独立行不存在、回执仍含 `sealed segment <segment_id>`；`Lifecycle#seal_segment`
+  透传 `source`/`event_id`，归档不带 `summary_tokens`/`event_id`。
+- E3 通过：`LLMCompactor` 摘要成功 info 含 `model/input_entries/input_chars/summary_tokens`；截断 info 保留，
+  成功日志 `input_chars` 记原输入总字符数；provider 失败、空摘要、空输入无成功日志，日志不含最终摘要正文。
+- E4 通过：`IdleSealer#scan_once` 每轮结束打 debug `scanned=N sealed=M`（连续两轮实测 `scanned=2 sealed=1`
+  后 `scanned=2 sealed=0`）；解析失败与单会话压缩失败保留既有 warn + debug、段保持 open、无成功封口日志；
+  `start` 启动 info 与扫描异常 error 保留（捕获显示 `idle sealing supervisor started` / `idle sealing scan
+  crashed; next tick retries`）。
+- E5 通过：有 sealed 段的会话计数与 `MAX(sealed_at)` 正确；open 段即使带更晚的 `sealed_at` 也不计入；
+  无 sealed 段为 `0`/`null` 且显式保留键；dormant/archived/fork 与隐式 active 行同口径。
+- E6 通过：`SessionQueryRow` 主列表、单行、隐式 active 与旧 8 参默认构造均补齐 `0`/`null`；`sessions.list`
+  IPC 与 HTTP 载荷精确相等（含 `status=dormant` 过滤）；`fork_id` 仅在 fork 行保留、其余 null；既有
+  `agent_id/kind/status/last_active_at/archived_path/source/last_message` 等字段不回归。
+- E7 通过：成功/汇总/告警日志消息不含正文、摘要全文、凭据/环境 marker；成功日志只含标识、计数、token 数、
+  时间、model 名；`M128_*_SECRET_MARKER` 与正文未出现在三路径成功日志、compactor 日志、scan warn/debug 中
+  （验收断言覆盖捕获的 `message`；异常对象附属信息仍沿用日志框架既有行为，见未验证项）。
+- E8 通过：`session_topic_segments` 仅保留既有 3 个显式索引（`session_seq`/`session_last`/`open`；另有无覆盖
+  语义的 PK 自动索引），无 `sealed_at` 覆盖索引；`EXPLAIN QUERY PLAN` 两个聚合子查询均
+  `SEARCH seg USING INDEX idx_session_topic_segments_session_seq (session_key=?)`。本地大库观察（Windows 本机、
+  临时 SQLite、单进程、非生产基准）：1000 会话 × 5 段（4000 sealed + 1000 open）：`session_query_rows` +
+  `latest_transcripts` 5 次 7.1–12.2ms（中位 8.9ms），`sessions.list` 命令 18.2–30.2ms（中位 24.8ms）；
+  5000 会话 × 5 段（20000 sealed + 5000 open）：聚合 44.1–79.8ms（中位 63.9ms），命令 86.9–110.2ms
+  （中位 101.4ms）；结论：首版无需新增 `MAX(sealed_at)` 覆盖索引，后续按真实大库/并发再评估。
+- E9 通过：`docs/design/spec/06-session-memory.md`、`09-admin-protocol.md`、`13-module-layout.md` 已回写，
+  本 WBS 与本节记录验收；`CHANGELOG.md` `[Unreleased]` 条目随 PR 携带；文档门禁与 CI 结果见本段末与 PR。
+- No-Go 红线（WBS §5）均未复现：成功封口无日志、三路径字段不一致、`/new` 两条成功日志、无 sealed 段未
+  返回 `0/null`、日志含正文/摘要全文/凭据——逐项有上述新增验收例证据。
+- 未验证项：未在常驻生产 gateway 进程/真实 provider/真实邮箱与 IMAP 链路验证日志输出；`/new` 用隔离本机
+  Gateway + FakeProvider + FakeSmtpServer，idle/archive 用 Store/Lifecycle/IdleSealer 直接接线；大库为本地
+  临时库/单机观察而非生产长期库并发压测；真实 provider 返回的异常文案是否含敏感内容未单独脱敏验证；
+  独立 Verifier 终验、Maintainer Go/No-Go、M12 其他子期与 v0.10.0 发版未做；macOS CI 腿仍暂停。
+- 本地门禁（2026-12-26）：定向新增 10 examples / 0 failures；与既有 WP1/WP2 8 文件合并 86 examples /
+  0 failures；全量 `crystal spec` 3810 examples / 0 failures / 0 errors / 11 pending（7:43）；format-check
+  通过；ameba 1134 inspected / 0 failures；`check_docs` 236 文件 FAIL 0 WARN 66（与基线同）；`verify docs`
+  与 `verify anchors`（158 条锚点/跳过 70 条外部引用）ok=true；`git diff --check` 与新增行凭据启发式 0 命中；
+  release build exit 0（342.8s，27,861,620 字节，`sebas 0.8.0 (6b5ef772b731)`）；PR CI run `52007065025`
+  （head `f20286b2`）attempt 2 全绿：`changes`/`docs`/`verify`/`ameba`/`e2e static`/`verify`/`verifier`/
+  `final-verdict` pass，`spec / ubuntu-latest` 12m1s、`spec / windows-latest` 12m16s pass；attempt 1 的
+  ubuntu 唯一失败为既有 M11.6 token 触发测量性能 spec `m11_6_compaction_token_measure_acceptance_spec.cr:66`
+  时序抖动（`delta_total=-14.68` vs `>=5`），`gh run rerun --failed` 后通过，与本卡改动无关。
+- 判定：Implementer 自动化验收通过；独立 Verifier 终验与 Go/No-Go 待做，WP3 未过不得打 v0.10.0 tag。

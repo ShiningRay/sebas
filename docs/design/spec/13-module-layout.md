@@ -109,7 +109,7 @@ src/platform/
                            # context_turn_audits / session_compaction_audits 与规范化上下文审计/压缩审计读写（幂等+hash 冲突拒绝）；
                            # session_query_store.cr：sessions.list 会话行/单行/隐式 active 行查询（SessionQueryRow），M12.8-WP2 #1161
                            # 增 sealed_segment_count/last_sealed_at（session_topic_segments 按 session_key 聚合 sealed COUNT/MAX，
-                           # 无段 0/null，复用既有索引前缀，不新增覆盖索引）
+                           # 无段 0/null，复用既有索引前缀，不新增覆盖索引；WP3 #1162 验收见 `docs/design/review/m12-gate.md` M12.8 段）
                            # search_text.cr：会话检索文本规范化纯函数（CJK 单字预切分入库、查询转带引号短语 AND、
                            # 不透传 FTS5 语法；M11.5-WP1 #971，契约 transcript-full-text-search.md §4.2）
                            # transcript_search_store.cr：会话全文索引原语（TranscriptSearchStoreMethods：
