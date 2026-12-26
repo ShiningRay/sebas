@@ -32,6 +32,8 @@ module Sebas
     ERROR_RETRIEVAL_FAILED          = "retrieval_failed"
     ERROR_RETRIEVAL_INVALID_QUERY   = "retrieval_invalid_query"
     ERROR_RETRIEVAL_UNAVAILABLE     = "retrieval_unavailable"
+    ERROR_COMPACTION_FAILED         = "compaction_failed"
+    ERROR_COMPACTION_TIMEOUT        = "compaction_timeout"
     ERROR_RETRIEVAL_FALLBACK_FAILED = "fallback_failed"
     ERROR_CODES                     = [
       ERROR_INVALID_SCOPE,

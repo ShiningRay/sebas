@@ -26,8 +26,8 @@ module Sebas
 
       store = Platform::Store::Store.new(path)
       begin
-        Platform::Store::MIGRATIONS.last.version.should eq(25)
-        Platform::Store::SchemaMigrator.current_version(store.db).should eq(25)
+        Platform::Store::MIGRATIONS.last.version.should eq(26)
+        Platform::Store::SchemaMigrator.current_version(store.db).should eq(26)
         Platform::Store::SchemaMigrator.migrate(store.db).should eq([] of Int32)
         store.db.scalar("SELECT value FROM memos WHERE key = ?", "legacy").should eq("v")
         cols = [] of String

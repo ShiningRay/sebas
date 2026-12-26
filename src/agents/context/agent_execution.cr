@@ -1,4 +1,5 @@
 require "./turn_runtime"
+require "./turn_audit"
 require "../../providers/providers"
 require "../../tools/executor"
 
@@ -27,6 +28,11 @@ module Sebas
                     ctx.build_round(react, logical_round)
                   end
           return context_failure_reply(built) unless built.ok?
+          begin
+            ::Sebas::Context::TurnAudit.record(@store, ctx, built, turn_id: turn.turn_id)
+          rescue ex : ::Sebas::Context::ContractError
+            return ::Sebas::Context::TurnRuntime.failure_reply(ex.code)
+          end
           completion = context_llm_request(ctx, session_key, turn, provider, built.messages,
             round, logical_round)
           return completion if completion.is_a?(String)

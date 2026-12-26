@@ -49,6 +49,7 @@ module Sebas
 
     class BuiltRound
       getter messages : Array(Providers::Message)
+      getter context_messages : Array(ContextMessage)
       getter output : ContextBuilderOutput?
       getter diagnostics : ContextDiagnostics?
       getter audit : Hash(String, JSON::Any)
@@ -72,7 +73,8 @@ module Sebas
                      @used_builder : String,
                      @used_version : String?,
                      @fallback_used : Bool,
-                     @ok : Bool)
+                     @ok : Bool,
+                     @context_messages : Array(ContextMessage) = [] of ContextMessage)
       end
 
       def failure? : Bool
@@ -83,14 +85,16 @@ module Sebas
                        output : ContextBuilderOutput, audit : Hash(String, JSON::Any),
                        snapshot : BuilderSnapshot) : BuiltRound
         new(messages, output, output.diagnostics, audit, round, nil,
-          snapshot.id, snapshot.version, snapshot.id, snapshot.version, false, true)
+          snapshot.id, snapshot.version, snapshot.id, snapshot.version, false, true,
+          output.messages)
       end
 
       def self.fallback(round : Int32, messages : Array(Providers::Message),
                         output : ContextBuilderOutput, audit : Hash(String, JSON::Any),
                         snapshot : BuilderSnapshot, original_code : String) : BuiltRound
         new(messages, output, output.diagnostics, audit, round, original_code,
-          snapshot.id, snapshot.version, BUILTIN, "builtin", true, true)
+          snapshot.id, snapshot.version, BUILTIN, "builtin", true, true,
+          output.messages)
       end
 
       def self.failure(round : Int32, code : String, audit : Hash(String, JSON::Any),

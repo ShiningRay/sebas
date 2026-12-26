@@ -75,8 +75,8 @@ module Sebas
 
             store = Store.new(path)
             begin
-              MIGRATIONS.last.version.should eq(25)
-              SchemaMigrator.current_version(store.db).should eq(25)
+              MIGRATIONS.last.version.should eq(26)
+              SchemaMigrator.current_version(store.db).should eq(26)
               store.db.scalar("SELECT value FROM memos WHERE key = ?", "legacy:memo").should eq("legacy-value")
               SchemaMigrator.migrate(store.db).should eq([] of Int32)
               NoticeStoreSpecHelper.columns(store, "broadcasts").should eq([
@@ -104,7 +104,7 @@ module Sebas
 
             reopened = Store.new(path)
             begin
-              SchemaMigrator.current_version(reopened.db).should eq(25)
+              SchemaMigrator.current_version(reopened.db).should eq(26)
               SchemaMigrator.migrate(reopened.db).should eq([] of Int32)
               reopened.db.scalar("SELECT value FROM memos WHERE key = ?", "legacy:memo").should eq("legacy-value")
               reopened.broadcast("bcast:migrate-1").targets_snapshot.should eq(["a"])

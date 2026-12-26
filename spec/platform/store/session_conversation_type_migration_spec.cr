@@ -21,8 +21,8 @@ module Sebas
             db.exec(
               "INSERT INTO sessions (session_key, agent_id, kind, status, last_active_at, created_at) " \
               "VALUES (?, 'main', 'user', 'active', '2026-12-19T00:00:00Z', '2026-12-19T00:00:00Z')", key)
-            SchemaMigrator.migrate(db).should eq([22, 23, 24, 25])
-            SchemaMigrator.current_version(db).should eq(25)
+            SchemaMigrator.migrate(db).should eq([22, 23, 24, 25, 26])
+            SchemaMigrator.current_version(db).should eq(26)
             db.scalar("SELECT conversation_type FROM sessions WHERE session_key = ?", key).should eq("unknown")
           ensure
             db.close

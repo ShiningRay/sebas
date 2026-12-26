@@ -2,6 +2,8 @@
 
 require "./compactor"
 require "./token_estimate"
+require "./context_compactor"
+require "./context_compactor_runner"
 require "../lifecycle/lifecycle"
 require "../../platform/store/topic_segment_store"
 
@@ -37,20 +39,72 @@ module Sebas
                       anchor : Int64,
                       transcript : Array(String),
                       min_tokens : Int32? = nil,
-                      source : String = "unknown", event_id : String? = nil) : ::Sebas::Platform::Store::TopicSegmentSeal?
+                      source : String = "unknown", event_id : String? = nil,
+                      runtime : ::Sebas::Context::CompactionRuntime? = nil,
+                      budget : ::Sebas::Context::TokenBudget? = nil) : ::Sebas::Platform::Store::TopicSegmentSeal?
           ensure_open_unchanged!(store, session_key, open)
-          if transcript.empty? || small_segment?(transcript, min_tokens) || runner.nil? || compactor.nil?
+          effective_runtime = runtime
+          if effective_runtime.nil? && compactor
+            effective_runtime = ::Sebas::Context::CompactionRuntime.builtin(compactor, store: store)
+          end
+          if transcript.empty? || small_segment?(transcript, min_tokens)
             return lifecycle.seal_segment(session_key, anchor, source: source, event_id: event_id)
           end
+          runner = runner || return lifecycle.seal_segment(session_key, anchor,
+            source: source, event_id: event_id)
+          selected_runtime = effective_runtime || return lifecycle.seal_segment(session_key, anchor,
+            source: source, event_id: event_id)
 
           sealed = nil.as(::Sebas::Platform::Store::TopicSegmentSeal?)
-          runner.run(compactor, session_key, transcript) do |result|
+          rows = source_rows(store, session_key, open, anchor, transcript)
+          input = compactor_input(session_key, rows, transcript, anchor, budget)
+          task = ::Sebas::Context::CompactionTask.new(session_key,
+            agent_id: ::Sebas::Context::CompactionSupport.agent_of(session_key),
+            segment_id: open.segment_id, anchor: anchor, source: source, event_id: event_id)
+          runner.run_compaction(selected_runtime, input, task) do |outcome|
             ensure_open_unchanged!(store, session_key, open)
             sealed = lifecycle.seal_segment(session_key, anchor,
-              ::Sebas::Platform::Store::TopicSegmentSummary.new(result.summary, result.summary_tokens),
-              source: source, event_id: event_id)
+              outcome.topic_segment_summary, source: source, event_id: event_id,
+              compaction_audit: outcome.audit_record)
           end
           sealed
+        end
+
+        private def self.source_rows(store : ::Sebas::Platform::Store::Store,
+                                     session_key : String,
+                                     open : ::Sebas::Platform::Store::TopicSegment,
+                                     anchor : Int64,
+                                     transcript : Array(String)) : Array(::Sebas::Platform::Store::TranscriptRow)
+          rows = store.transcripts(session_key, open.first_transcript_id - 1)
+            .select { |row| row.id <= anchor }
+          rows.size == transcript.size ? rows : ([] of ::Sebas::Platform::Store::TranscriptRow)
+        end
+
+        private def self.compactor_input(session_key : String,
+                                         rows : Array(::Sebas::Platform::Store::TranscriptRow),
+                                         transcript : Array(String),
+                                         anchor : Int64,
+                                         budget : ::Sebas::Context::TokenBudget?) : ::Sebas::Context::SessionCompactorInput
+          messages = [] of ::Sebas::Context::TranscriptMessage
+          transcript.each_with_index do |content, index|
+            row = rows[index]?
+            id = row ? row.id.to_s : (anchor - transcript.size + 1 + index).to_s
+            role = row ? transcript_role(row.role) : "user"
+            messages << ::Sebas::Context::TranscriptMessage.new(id, role, content)
+          end
+          scope = ::Sebas::Context::TrustedScope.new(session_key,
+            ::Sebas::Context::CompactionSupport.agent_of(session_key), turn_id: nil)
+          range = ::Sebas::Context::MessageRange.new(messages)
+          ::Sebas::Context::SessionCompactorInput.new(range,
+            budget || ::Sebas::Context::TokenBudget.new, scope)
+        end
+
+        private def self.transcript_role(role : String) : String
+          case role
+          when "agent"                               then "assistant"
+          when "system", "user", "assistant", "tool" then role
+          else                                            "user"
+          end
         end
 
         private def self.small_segment?(transcript : Array(String), min_tokens : Int32?) : Bool
