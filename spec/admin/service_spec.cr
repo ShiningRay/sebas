@@ -74,6 +74,65 @@ describe "sessions source / sender 双传输同形（M11-WP3 #929）" do
       client.close
     end
   end
+
+  it "sessions.list entries 暴露 sealed_segment_count/last_sealed_at，IPC 与 HTTP 同形且 fork_id 不变" do
+    with_dual_transports do |ipc, http, store, _dir|
+      sealed_key = "agent:main:acc-sealed:email:p1"
+      plain_key = "agent:main:acc-plain:email:p2"
+      fork_key = "agent:main:internal:fork:fork:abc123:1"
+      store.db.exec(
+        "INSERT INTO sessions (session_key, agent_id, kind, status, last_active_at, created_at) " \
+        "VALUES (?, 'main', 'user', 'active', '2026-12-26T01:00:00Z', '2026-12-26T01:00:00Z')",
+        sealed_key)
+      store.db.exec(
+        "INSERT INTO sessions (session_key, agent_id, kind, status, last_active_at, created_at) " \
+        "VALUES (?, 'main', 'user', 'active', '2026-12-26T01:00:00Z', '2026-12-26T01:00:00Z')",
+        plain_key)
+      store.db.exec(
+        "INSERT INTO sessions (session_key, agent_id, kind, fork_id, status, last_active_at, created_at) " \
+        "VALUES (?, 'main', 'fork_child', 'fork:abc123', 'active', '2026-12-26T01:00:00Z', '2026-12-26T01:00:00Z')",
+        fork_key)
+      [
+        {"seg:svc:1", sealed_key, 1, "sealed", 1_i64, 1_i64, "2026-12-26T01:01:00Z"},
+        {"seg:svc:2", sealed_key, 2, "sealed", 2_i64, 2_i64, "2026-12-26T01:02:00Z"},
+        {"seg:svc:3", sealed_key, 3, "open", 3_i64, 0_i64, nil},
+        {"seg:svc:4", fork_key, 1, "sealed", 1_i64, 1_i64, "2026-12-26T01:03:00Z"},
+      ].each do |(seg_id, session_key, seq, status, first_id, last_id, sealed_at)|
+        store.db.exec(
+          "INSERT INTO session_topic_segments " \
+          "(segment_id, session_key, seq, status, first_transcript_id, last_transcript_id, created_at, sealed_at) " \
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          seg_id, session_key, seq, status, first_id, last_id, "2026-12-26T01:00:00Z", sealed_at)
+      end
+      store.append_transcript("agent:main:acc-only:email:p3", "user", "only transcript")
+
+      client = ::Sebas::Admin::TUI::Client.new(ipc.discovery_path)
+      client.handshake.should_not be_nil
+      ipc_payload = (client.request("sessions.list") || raise "no sessions.list reply")["payload"]
+      http_response = http_json(http, "GET", "/api/v1/sessions.list")
+      http_response.status_code.should eq(200)
+      JSON.parse(http_response.body).should eq(ipc_payload)
+
+      entries = ipc_payload["entries"].as_a
+      sealed = entries.find { |entry| entry["session_key"].as_s == sealed_key } || raise "missing sealed entry"
+      sealed["sealed_segment_count"].as_i.should eq(2)
+      sealed["last_sealed_at"].as_s.should eq("2026-12-26T01:02:00Z")
+      plain = entries.find { |entry| entry["session_key"].as_s == plain_key } || raise "missing plain entry"
+      plain["sealed_segment_count"].as_i.should eq(0)
+      plain["last_sealed_at"].raw.should be_nil
+      plain.as_h.has_key?("last_sealed_at").should be_true
+      fork = entries.find { |entry| entry["session_key"].as_s == fork_key } || raise "missing fork entry"
+      fork["fork_id"].as_s.should eq("fork:abc123")
+      fork["sealed_segment_count"].as_i.should eq(1)
+      fork["last_sealed_at"].as_s.should eq("2026-12-26T01:03:00Z")
+      implicit = entries.find { |entry| entry["session_key"].as_s == "agent:main:acc-only:email:p3" } ||
+                 raise "missing implicit active entry"
+      implicit["sealed_segment_count"].as_i.should eq(0)
+      implicit["last_sealed_at"].raw.should be_nil
+      implicit["fork_id"].raw.should be_nil
+      client.close
+    end
+  end
 end
 
 def with_dual_transports(&block : ::Sebas::Admin::IPC::Server, ::Sebas::Admin::HTTP::Server, ::Sebas::Platform::Store::Store, Path -> Nil) : Nil

@@ -136,6 +136,110 @@ module Sebas
       end
     end
 
+    it "sealed_segment_count / last_sealed_at：无 sealed 段 0/null，有 sealed 段计数与 MAX" do
+      store = session_query_fixture
+      begin
+        # s-active-user：2 条 sealed + 1 条 open（open 即使带 sealed_at 也不得计入）
+        store.db.exec(
+          "INSERT INTO session_topic_segments " \
+          "(segment_id, session_key, seq, status, first_transcript_id, last_transcript_id, created_at, sealed_at) " \
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          "seg:sq:1", "s-active-user", 1, "sealed", 1_i64, 1_i64,
+          "2026-01-05T00:00:00Z", "2026-01-05T01:00:00Z")
+        store.db.exec(
+          "INSERT INTO session_topic_segments " \
+          "(segment_id, session_key, seq, status, first_transcript_id, last_transcript_id, created_at, sealed_at) " \
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          "seg:sq:2", "s-active-user", 2, "sealed", 2_i64, 2_i64,
+          "2026-01-05T01:00:00Z", "2026-01-06T02:00:00Z")
+        store.db.exec(
+          "INSERT INTO session_topic_segments " \
+          "(segment_id, session_key, seq, status, first_transcript_id, last_transcript_id, created_at, sealed_at) " \
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          "seg:sq:3", "s-active-user", 3, "open", 3_i64, 0_i64,
+          "2026-01-06T02:00:00Z", "2026-01-09T00:00:00Z")
+        # 另一会话只 1 条 sealed：聚合按 session_key 隔离
+        store.db.exec(
+          "INSERT INTO session_topic_segments " \
+          "(segment_id, session_key, seq, status, first_transcript_id, last_transcript_id, created_at, sealed_at) " \
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          "seg:sq:4", "s-dormant-user", 1, "sealed", 1_i64, 1_i64,
+          "2026-01-04T00:00:00Z", "2026-01-04T03:00:00Z")
+
+        rows = store.session_query_rows
+        active = rows.find! { |row| row.session_key == "s-active-user" }
+        active.sealed_segment_count.should eq(2_i64)
+        active.last_sealed_at.should eq("2026-01-06T02:00:00Z")
+
+        dormant = rows.find! { |row| row.session_key == "s-dormant-user" }
+        dormant.sealed_segment_count.should eq(1_i64)
+        dormant.last_sealed_at.should eq("2026-01-04T03:00:00Z")
+
+        # 无 sealed 段：显式 0/null；单行读取同口径
+        no_sealed = rows.find! { |row| row.session_key == "s-active-fork" }
+        no_sealed.sealed_segment_count.should eq(0_i64)
+        no_sealed.last_sealed_at.should be_nil
+        single = store.session_query_row("s-active-user").should_not be_nil
+        single.sealed_segment_count.should eq(2_i64)
+        single.last_sealed_at.should eq("2026-01-06T02:00:00Z")
+        store.session_query_row("s-active-fork").try(&.last_sealed_at).should be_nil
+      ensure
+        store.close
+      end
+    end
+
+    it "隐式 active 行与默认值补齐两列，fork_id 等既有字段不回归" do
+      store = session_query_fixture
+      begin
+        store.append_transcript("only-transcript", "user", "hi")
+        store.append_transcript("only-transcript-2", "user", "hi2")
+        implicit = store.session_query_rows.find! { |row| row.session_key == "only-transcript" }
+        implicit.sealed_segment_count.should eq(0_i64)
+        implicit.last_sealed_at.should be_nil
+        implicit.fork_id.should be_nil
+        implicit.conversation_type.should eq("unknown")
+        implicit.status.should eq("active")
+        implicit.kind.should eq("user")
+
+        # 所有 SessionQueryRow 构造路径默认值：旧 8 参调用得到 0/null，不丢列
+        legacy = ::Sebas::Platform::Store::SessionQueryRow.new("k", "main", "user", "active", "2026-01-01T00:00:00Z", nil,
+          nil, "unknown")
+        legacy.sealed_segment_count.should eq(0_i64)
+        legacy.last_sealed_at.should be_nil
+
+        # fork_row 带 fork_id 且封口聚合不影响既有 fork 字段
+        store.db.exec("UPDATE sessions SET fork_id = ? WHERE session_key = ?", "fork:abc123", "s-active-fork")
+        store.db.exec(
+          "INSERT INTO session_topic_segments " \
+          "(segment_id, session_key, seq, status, first_transcript_id, last_transcript_id, created_at, sealed_at) " \
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          "seg:sq:fork", "s-active-fork", 1, "sealed", 1_i64, 1_i64,
+          "2026-01-03T00:00:00Z", "2026-01-03T04:00:00Z")
+        fork_row = store.session_query_row("s-active-fork").should_not be_nil
+        fork_row.fork_id.should eq("fork:abc123")
+        fork_row.sealed_segment_count.should eq(1_i64)
+        fork_row.last_sealed_at.should eq("2026-01-03T04:00:00Z")
+      ensure
+        store.close
+      end
+    end
+
+    it "首版不新增 MAX(sealed_at) 覆盖索引，保留既有 topic 段索引" do
+      store = session_query_fixture
+      begin
+        names = [] of String
+        store.db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'session_topic_segments'") do |result_set|
+          result_set.each { names << result_set.read(String) }
+        end
+        names.should contain("idx_session_topic_segments_session_seq")
+        names.should contain("idx_session_topic_segments_session_last")
+        names.should contain("idx_session_topic_segments_open")
+        names.any?(&.includes?("sealed_at")).should be_false
+      ensure
+        store.close
+      end
+    end
+
     it "sessions 表索引随 v9 迁移建立（status / kind）" do
       store = session_query_fixture
       begin

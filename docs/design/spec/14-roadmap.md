@@ -313,13 +313,9 @@
 > 验收与文档回写；M12 扩为 38 包 / 63–103 pd，现有卡与 M12 标题不动，v0.10.0 仍以 M12 清零为准发版。
 > 契约 [compaction-observability.md](../proposals/compaction-observability.md)。
 
-> **2026-12-25 M12.8-WP1 实现（#1160）**：`Store#seal_topic_segment` 成功提交后打统一 info（`session_key`、
-> `segment_id`/`seq`、`anchor`、`summary_tokens` 有值才带、`sealed_at`、`source`、`event_id` 有则带；失败不记），
-> `Lifecycle#seal_segment`/`SegmentSealer.seal` 增可选 `source`/`event_id`；idle/new/archive 分别传
-> `idle`/`new`+`event_id`/`archive`，`/new` 旧独立成功行删除（回执不变）；`LLMCompactor` 摘要成功 info 含
-> `model`/`input_entries`/`input_chars`/`summary_tokens`（截断 info 保留、失败不打成功日志）；`IdleSealer`
-> 每轮 scan debug `scanned=N sealed=M`，既有启动/崩溃/解析失败/单会话失败日志保留。WP2 #1161、WP3 #1162 待开工；
-> 未起 gateway 实测日志输出与 `sessions.list` 新字段，真实 provider 耗时/封口频率未实测。
+> **2026-12-25/26 M12.8-WP1/WP2 实现（#1160/#1161）**：Store 封口成功统一 info（`source`/`event_id`；idle/new/archive 三路覆盖，`/new` 旧独立行删除回执不变）、`LLMCompactor` 摘要成功 info、`IdleSealer` debug `scanned=N sealed=M`；
+> `sessions.list` 每会话增 `sealed_segment_count`/`last_sealed_at`（`session_topic_segments` 按 `session_key` 聚合 `status='sealed'` 的 COUNT/MAX，无段 0/null，隐式 active 行同，IPC/HTTP 同形，不新增命令/覆盖索引）。
+> WP3 #1162 待开工；未起 gateway 实测日志输出与字段、真实 provider 耗时/封口频率及大库聚合耗时（本地 1000 会话/5000 段观察见 PR）。
 
 > **2026-12-23 M12.9 入排**：#1131 accepted-design（Maintainer 指令「通过 #1131，排 M12」；研判 Q1–Q6 经 Maintainer 逐项确认：Q1=A 仅自身生效视图、Q2=A 本期只读/写入另案、Q4=A 默认开启+记审计、Q6=A 旁路另案），
 > M12 追加子期 M12.9 三包 #1164–#1166 / 2.5–4 pd（期子卡 #1163），落脱敏自身生效配置视图投影器、config.view_self 工具与裁剪/审计、

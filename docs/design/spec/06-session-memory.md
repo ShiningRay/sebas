@@ -48,6 +48,10 @@
   （截断 info 保留；失败/空摘要/空输入不打成功日志）；`IdleSealer` 每轮扫描结束打 debug `scanned=N sealed=M`
   （`scanned` 为通过 archived/kind/enabled 过滤后的会话数，`sealed` 为本轮成功封口数），既有启动/崩溃/解析失败/
   单会话失败日志保留。提案 §4.1 示例写 `[event=<event_id>]`，实现按 issue/accepted-design 的字段名口径使用 `event_id`。
+- **`sessions.list` 封口投影**（M12.8-WP2 #1161，契约 [compaction-observability.md](../proposals/compaction-observability.md) §6）：
+  `SessionQueryRow` 增 `sealed_segment_count`/`last_sealed_at`，`session_query_store` 所有构造路径（含隐式
+  active 行）按 `session_key` 聚合 `session_topic_segments` 的 `status='sealed'` COUNT/MAX，无段显式 `0`/`null`；
+  `sessions.list.entries` 输出两字段、IPC/HTTP 同形，不新增命令/覆盖索引，`fork_id` 等既有字段不变。
 - **无人值守 run 登记与终态封口**（M11.7-WP2 #1213，契约 [compaction-run-terminal-seal.md](../proposals/compaction-run-terminal-seal.md) §4.1–§4.8）：
   - 适用判定：`Orchestration::RunEndCompaction.applicable?` 纯函数四条件同时满足——workflow 的
     `compaction.seal_on_run_end` 非 false；workflow agent（去空白为空取 `main`）的 `Settings.resolve(...).enabled`
