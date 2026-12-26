@@ -291,11 +291,8 @@
 > 落 DSL agent.turn 与回合会话派生、Engine runner/会话锁临界区、Gateway 串行回合执行器与 report `${run.reply}`；
 > 不改变 active 主线（仍为 M11），M13 标题与 order/track 不变，v0.11.0 以 M13 清零为准发版。契约 [workflow-agent-turn.md](../proposals/workflow-agent-turn.md)。
 >
-> **2026-12-26 M13.3 入排**：#1244 accepted-design（Maintainer 指令「通过 #1244，排 M13」；Q1–Q6 取研判建议项），
-> 作为 M13 子期 M13.3 三包 #1281–#1283 / 6–9 pd（期子卡 #1280），order `[13, 3, n]`；M13 扩为 16 包 / 35–55.5 pd，
-> 落 ThinkingConfig 与 Loader 校验、请求级 ThinkingOptions 与 Provider 签名、逐候选 wire 映射与安全降级、
-> Anthropic max_tokens 联动、主 turn / fork 接线与旁路隔离、管理面与独立验收。契约 [thinking-config.md](../proposals/thinking-config.md)。
-
+> **2026-12-26 M13.3 入排**：#1244 accepted-design，三包 6–9 pd，order `[13, 3, n]`，见 [thinking-config.md](../proposals/thinking-config.md)。
+>
 > **2026-12-23 M11.8 入排**：#1134 accepted-design（Maintainer 指令「通过 #1134，排 M11」，研判 Q1–Q9 按提案 / 研判建议口径），
 > M11 追加子期 M11.8 三包 / 2–3.5 pd（期子卡 #1147；2026-12-24 按 B 模式收拢为 #1215 任务包与 #1150 两卡，原 #1148/#1149 并入关闭），落身份事实与纯函数、配置链、turn 接线与 fork 快照、
 > 探针验收与文档回写；M11 现行为 41 包 / 56–92.5 pd，现有卡与 M11 标题不动，v0.9.0 仍以 M11 清零为准发版。
