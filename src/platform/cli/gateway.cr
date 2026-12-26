@@ -49,6 +49,7 @@ require "./gateway_scheduling_admin"
 require "./gateway_admin_faces"
 require "./gateway_collaboration"
 require "./gateway_notices_admin"
+require "./gateway_notice_health"
 require "./gateway_mcp_client"
 require "./gateway_mcp_admin"
 require "../../tools/executor"
@@ -97,6 +98,7 @@ module Sebas
         include GatewayMcpClient
         include GatewayMcpAdmin
         include GatewayNoticesAdmin
+        include GatewayNoticeHealth
         include GatewayReload
         include GatewayPlugins
         include GatewayTopic
@@ -235,6 +237,7 @@ module Sebas
           wire_workflows_list                                                                                                                          # M9.2-WP3 #710：runs.cancel 命令面在 hooks 内一并装配
           wire_mcp_admin                                                                                                                               # M12-WP3 #1018：只读 MCP 管理面注入当前 RuntimeSnapshot
           wire_notices_admin                                                                                                                           # M12.6-WP3 #1067：notices 管理面注入当前配置/内部投递
+          wire_notice_health                                                                                                                           # M12.6-WP4 #1068：账号健康合并器（自动源）
           @ipc.lifecycle_store = @lifecycle_store; @ipc.template_registry = @agent_registry                                                            # 管理面注入（M4.4-WP4）
           @ipc.template_library = @template_library; @ipc.tui_handler = ->(type : String, payload : ::JSON::Any) { handle_tui_command(type, payload) } # TUI 本地渠道（M6.5-WP4 #267）
           @http.lifecycle = @lifecycle_store; @http.templates = @agent_registry; @http.steer_center = @steer_center; @http.template_library = @template_library
@@ -260,6 +263,7 @@ module Sebas
 
         def run : Nil
           start_inbound_raw_sweep
+          start_notice_health
           @ipc.listen
           @http.listen
           warn_hook_exposure
@@ -288,6 +292,7 @@ module Sebas
         def shutdown : Nil
           fire_gateway_stop; @stopping_scan.set(true) # gateway.stop hook（M3-WP5 #17）+ 扫描协程先退（CodeRabbit）
           stop_inbound_raw_sweep
+          stop_notice_health
           @mcp_runtime.try(&.seal!)
           @reload_manager.try(&.stop_watching)
           @http.close

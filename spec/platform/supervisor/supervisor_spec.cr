@@ -80,6 +80,27 @@ module Sebas
       supervisor.stop_all
     end
 
+    it "health 转换事件携带 previous_kind（首次未知 nil，后续为前一状态）" do
+      bus = Platform::Bus::Bus.new(16)
+      supervisor = Platform::Supervisor::Supervisor.new(bus)
+      adapter = FakeSupervisedAdapter.new("acc-prev")
+      supervisor.register(adapter)
+      supervisor.start_all
+      begin
+        first = bus.receive?(5.seconds).should be_a(Platform::Bus::AccountEvent)
+        first.kind.should eq("health.online")
+        first.previous_kind.should be_nil
+
+        adapter.health_status = "backoff"
+        second = bus.receive?(5.seconds).should be_a(Platform::Bus::AccountEvent)
+        second.kind.should eq("health.backoff")
+        second.previous_kind.should eq("online")
+      ensure
+        supervisor.stop_all
+        bus.close
+      end
+    end
+
     it "parks duplicate credentials instead of crashing (§5.1/§10.1)" do
       supervisor = Platform::Supervisor::Supervisor.new
       a = FakeSupervisedAdapter.new("acc-a", "fp-secret-1")

@@ -139,6 +139,13 @@ M12.4 五包（#1048–#1052）与 M12.5 六包（#1055–#1060，WP0 #1054 不�
 - 交付物：`previous_kind` 事件字段、Supervisor 变更、Gateway 接线与健康合并器、结构化通知与 spec。
 - 依赖：#1067（WP3）。
 - 验收：契约 §8 E11–E12；旧 AccountEvent 与 account-trigger 行为不回归。
+- 实现记录（2026-12-26，#1068）：`Bus::AccountEvent` 增尾置 `previous_kind`（旧构造/旧 JSON 兼容）；
+  Supervisor 健康转换事件携带前一状态（首次 nil）；`src/orchestration/notices/health_merger.cr` 纯状态机
+  （过滤中间态、key 窗口合并、末状态 severity、key+窗口确定性 broadcast_id、冷却顺延、可注入时钟）；
+  `src/platform/cli/gateway_notice_health.cr` 接入 Gateway（后台 fiber ≤1s flush、`notices.enabled`、
+  结构化正文、`max_body_bytes`/`max_targets` 拒绝 WARN、异常隔离）并在 `consume_bus` AccountEvent 分支
+  tap publish 与 trigger dispatch 之后观察；新增 bus/supervisor/merger/Gateway 自动源 e2e spec。
+  定向回归 91 examples 绿；未验证：WP5–WP6（文档全量/独立验收）。
 
 ### M12.6-WP5 契约与文档回写：spec 08/09/10/11/13、示例与 CHANGELOG（0.5–1 pd，#1069）
 

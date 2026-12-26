@@ -51,6 +51,14 @@
   - `GatewayNotices#admit_notice` 只认 `@config.agents` 与 archived 会话（skipped `session_archived`/`unknown_agent`），其余经统一 `scheduling.admit`（source=notice、sender=system）入批，accepted 后 `Lifecycle#touch(kind=notice)`；duplicate 幂等受理。
   - `run_batch_job` 按 channel_type=notice 分流 `run_notice_batch`：逐 input 解码 Delivery，intent 三明治（record/finish）+ transcript 执行期写入（`[notice: id]` 去重）+ `agent_turn(... task_id=turn:<delivery_id>, event_id=<delivery_id>, collab_hops=0)`；无 expect_reply/无回投；单目标失败只收口该目标 intent，不阻断其他目标；`replay_unfinished` 复用 `process_notice_input` 续跑（已注入/已回复崩溃窗口幂等）。
 
+- **账号健康自动源与合并限流**（M12.6-WP4 #1068，契约同上 §5.5）：
+  - `Bus::AccountEvent` 增尾置可选 `previous_kind : String? = nil`（旧四参构造与无该键的旧 JSON 兼容）；Supervisor 健康转换事件携带前一状态（首次 nil）。
+  - `GatewayNoticeHealth` 只收 `health.*` 且状态 ∈ CONNECT_OK（online/registered/connected）/ CONNECT_FAILED（offline/degraded/stopped/kicked），中间态忽略；
+    `HealthMerger` 按 `(channel_type, account_id)` 在 `health_window_ms` 内合并为一条广播（首条 previous 缺失记 unknown、末条状态、transitions 计数、末条时间），
+    到期由 Gateway 后台 fiber ≤1s flush，距上次同 key 发射不足 `source_cooldown_ms` 则顺延；`broadcast_id` 由 key+窗口起始确定性派生（同窗口重放幂等），末状态决定 severity（info/warning）。
+  - 自动广播 `kind=account.health`、`source=account.health`，正文结构化 JSON 只带 channel、account_id、old/new health、transitions、time（无 token/凭据/正文）；
+    超 `max_body_bytes` 或目标超 `max_targets` 时拒绝并记 WARN、不静默截断；`notices.enabled=false` 只停自动源；`consume_bus` 在既有 `account.*` admin tap 与 account-trigger 派发之后观察（异常隔离），不改 account-trigger workflow 与 trigger 匹配行为。
+
 ### 8.2 subagent（并行执行单元）
 
 - subagent = **被拥有的会话/任务**（Pi §3：工具在 commit 内创建 ownership 子会话，崩溃重跑经 ownerTaskId 找回同一个）。

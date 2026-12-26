@@ -78,11 +78,14 @@ module Sebas
       end
 
       # 账号生命周期事件（连接断开/恢复、token 失效等，§7.1 触发源之一；M1 起填充）
+      # previous_kind（M12.6-WP4 #1068）：健康状态迁移的前一状态；尾置可选默认 nil，
+      # 旧四参构造与旧 JSON（无该键）保持兼容；首次迁移未知记 nil（通知侧按 unknown）。
       record AccountEvent,
         event_id : String,
         channel_type : String,
         account_id : String,
-        kind : String do
+        kind : String,
+        previous_kind : String? = nil do
         include ::JSON::Serializable
       end
 
