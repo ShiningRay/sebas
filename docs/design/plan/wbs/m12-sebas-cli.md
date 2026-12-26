@@ -82,6 +82,12 @@ recovery/onboarding/bindings/processes/projections/MCP 等管理命令**不默�
 - 依赖：WP1 #1055。范围：`src/platform/cli/`、`spec/platform/cli/`、`docs/`。
 - 验收：§6 E5–E6、E9；每个 §4.1 命令有可执行映射与真实回执，事件有界，既有入口不回归。
 
+  - 实现记录（2026-12-26，#1056）：新增 `src/platform/cli/cli_p0_{model,runner,catalog,events}.cr`（§4.1
+    39 条命令/13 组 flag→payload 映射、复用 WP1 解析/输出/Transport、`--input` 冲突/必填/类型校验、认证透传
+    服务端单源、`events.subscribe` 有界收口/NDJSON/断连退 3）；`cli.cr` 保留旧 `agents import` 并对
+    `agents list` 走新树；未改 `src/admin/` 命令语义、既有业务 spec 与提案。新增映射/真实隔离 Gateway e2e/事件
+    三份 spec；证据与未验证项见 `docs/design/review/m12.5-wp2-acceptance.md`。
+
 ### M12.5-WP3 P1 已定缺口：`agents.get`、`agents.create` CLI、`accounts` 双模与结构化错误码（1.5–2 pd，#1057）
 
 - 目标：补齐不依赖 `messages.send` 裁决的 P1 项与 P1 错误码前置。

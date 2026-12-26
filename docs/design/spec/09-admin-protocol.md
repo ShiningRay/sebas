@@ -393,8 +393,7 @@
   无 token 一律 fail-closed——HTTP 回 401，IPC socket 在 hello 无 token 时回 `ok:false` 认证错误；新增 handler 默认要 token，
   显式声明 `anonymous?` 才匿名。范围外的 IPC 专有非 REGISTRY 帧（如 `commands.list` 斜杠表、`templates.list` 等）
   按各自分支既有认证口径，不在本条的 79 条 REGISTRY 闭集内。
-- 形状约束：同一命令在两种传输上返回同一份 JSON（`{"sessions":[...],"entries":[...]}`、
-  `{"agents":[...]}`、`{"pending":[...]}`、`{"entries":[...]}`、`{"result":...}`），
-  由 `spec/admin/service_spec.cr` 在同一用例里同时起 IPC 与 HTTP 断言相等；
+- 形状约束：同一命令在两种传输上返回同一份 JSON（`{"sessions":[...],"entries":[...]}`、`{"agents":[...]}`、`{"pending":[...]}`、`{"entries":[...]}`、`{"result":...}`），由 `spec/admin/service_spec.cr` 在同一用例里同时起 IPC 与 HTTP 断言相等；
   归档会话拒绝 `after_cursor`、`client_submission_conflict` 等语义只此一份实现。
 - 组件未装配：`501` + 可读原因（与既有 HTTP 管理面一致），不静默返回空态；CLI 核心（M12.5-WP1 #1055，契约 sebas-cli-agent-facing.md §3）：发现同源（SEBAS_HOME/DISCOVERY/TOKEN/NO_COLOR，不读 SEBAS_CONFIG/HTTP env）、双模输出与事件 NDJSON、`--jq` 缺 jq/`--input` 冲突退 2、`--timeout` 30s、复用 TUI::Client 与 0–6 退出码/stderr JSON/显式 not-found/`--verbose` 脱敏/`sebas ipc` 逃生门。
+- CLI P0 命令树（M12.5-WP2 #1056，契约 §4.1/§5）：新增 `cli_p0_{model,runner,catalog,events}.cr`，将 agents/templates/sessions/runs/approvals/commitments/today/checkpoints/deliveries/health/config/metrics/events 共 39 条命令映射既有 IPC（认证透传服务端单源，写/REGISTRY 无 token 退 4）；`events.subscribe` 支持 `--limit`/`--duration`（默认 30s，先到先收口）、NDJSON 原样/`--pretty` 不合并、断连退 3 保留输出；P1/P2 与 fork/join 不升格（仍经 `sebas ipc`），旧 `accounts`/`mcp`/`agents import` 保留。

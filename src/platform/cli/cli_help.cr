@@ -96,9 +96,12 @@ module Sebas
           return unless first = path.first?
           entry = @@groups[first]?
           return unless entry
-          if sub_name = path[1]?
-            sub = entry.subcommands.find { |item| item.name == sub_name }
-            return sub.try(&.help_text)
+          if path.size > 1
+            tail = path[1..].join(" ")
+            sub = entry.subcommands.find { |item| item.name == tail } ||
+                  entry.subcommands.find { |item| item.name == path[1] } ||
+                  entry.subcommands.find(&.name.starts_with?("#{tail} "))
+            return (sub || entry).help_text
           end
           entry.help_text
         end
