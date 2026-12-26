@@ -2,6 +2,7 @@ require "yaml"
 require "./avatar"
 require "./calendar_connectors"
 require "./inbound_raw_config"
+require "./notices_config"
 require "../../sessions/scheduling/policy"
 require "../../tools/web/config"
 
@@ -84,6 +85,8 @@ module Sebas
         # email 原件留存（M12.3-WP2 #1039）：默认关闭；配置快照在启动、
         # 热更新与账号新建/轮换三条适配器装配路径上同源传递。
         getter inbound_raw : InboundRawConfig = InboundRawConfig.new
+        # 广播/系统通知（M12.6-WP3 #1067）：默认开启；仅控自动源与命令上限。
+        getter notices : NoticesConfig = NoticesConfig.new
         # agents.d 运行时来源（M11.2-WP2 #937）：agent id → "config" / "agents.d"，
         # 供 agents.list.origin 展示；不写进 YAML。
         @[YAML::Field(ignore: true)]
