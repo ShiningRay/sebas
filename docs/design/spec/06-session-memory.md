@@ -154,6 +154,25 @@
 - **请求变换边界**：`llm.request.before` 仅限 Provider 请求前通用变换/观察，不得与 `ContextBuilder` 同时改写同一
   messages；冲突配置在装载期拒绝。`session.compact.before/after` 保持 observe（不能 veto 或替换摘要），不冒充
   `SessionCompactor` 扩展点；可替换压缩器经显式契约而非 observe hook 派发（WP4/WP5 接线）。
+- **WP2 内置实现、预算与有界检索（M12.7-WP2 #1155）**：
+  - 内置 `BuiltinContextBuilder`（`src/agents/context/builtin_builder.cr`）默认保持 `memory.window` 尾部窗口（缺省 50），
+    输出顺序为宿主不可删段（system/identity/soul/memory/user/approval/security）→ 尾部历史 → 当前输入 → ReAct 中间消息；
+    当前输入未被尾部历史代表时补入且预算/窗口均不静默丢弃；`expand_window` 仅在显式开启且宿主给正预算时按预算扩窗。
+    与现状 `TopicPrefix`/`TranscriptMessages` 的尾部窗口对照组等价（无 sealed 段与 sealed 摘要+open 段两路均有 spec 对照）。
+  - 取数边界 `Sessions::ContextHistory`（`src/sessions/context_history.cr`）返回完整历史/话题段 open 段原文，不再在取数层
+    `.last(window)`；`WindowSlice` 显式记录丢弃数量/标识，`load_topic` 将 sealed 摘要作为宿主 system 段、open 段原文交
+    builder 按窗口/预算裁剪（分身/无 sealed 退回全量原文）。现状 Gateway 仍走 `TopicPrefix`，WP3 接线时切换到该边界。
+  - 宿主统一估算与预算 `Context::TokenEstimate`/`HostBudget`（`src/agents/context/token_budget.cr`）委托既有
+    `Sessions::Compaction::TokenEstimate`（CJK 1 token/字、其余约 4 字符 1 token）；插件 `estimated_tokens` 只记入
+    `advisory_tokens`，宿主重算并最终校验：超预算从旧到新截断可选消息（不可删段/ReAct/当前输入保留），仍超预算或
+    `allow_truncate=false` 抛 `budget_exceeded`；诊断只保留预算/估算/建议值/截断范围（dropped 数/tokens/ids/window_limit）/
+    记忆标识与白名单元数据，不复制正文或插件任意 metadata/warnings；不新增 provider schema 字段。
+  - 有界检索 `Context::BoundedRetrieval`/`MemoryRetrieval`（`src/agents/context/bounded_retrieval.cr`、`memory_retrieval.cr`）
+    由宿主限定调用次数、等待超时、结果条数、查询字节与缓存条目/字节上界；缓存键为 SHA-256(query)，失败/超时不缓存；
+    失败默认 fail-closed（稳定错误码），显式 `on_error: builtin` 经 `FailurePolicy` 有界回退且 `fallback_used`/原错误码可见；
+    日志/诊断只含错误码/计数/耗时，不含查询、异常 message 或正文。插件派发与 turn/ReAct 接线归 WP3/WP5。
+  - 测试：`spec/agents/context_builtin_spec.cr`、`context_budget_spec.cr`、`context_retrieval_spec.cr`、
+    `spec/sessions/context_history_spec.cr`；E4–E6 证据与未实测项见 `docs/design/review/m12.7-wp2-acceptance.md`。
 
 ### 6.2 记忆分层
 
