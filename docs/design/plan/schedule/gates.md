@@ -217,6 +217,22 @@ M12.2-WP5 未过，不得打 v0.10.0 tag；证据并入 `m12-gate.md` 的 M12.2 
 六条 No-Go 复核、未验证项与发布检查清单）已并入 `m12-gate.md` §7。上述硬约束与 No-Go 判据不变；独立 Verifier
 终验与 Maintainer Go/No-Go 待做，M12 其余子期清零前 v0.10.0 仍不得打 tag。
 
+**M13.1 开工闸与 v0.11.0 发版（2026-12-26 追加）**：#1270→#1271→#1272，另 #1144→#1271、#1168→#1271（同改命令注册与 manifest 基线）。
+全部前置为原生 blocked_by（期子卡 #1269 仅聚合）；order `[13, 1, n]` 排在 M13 主期后；active 主线仍为 M11，未过 active 闸不开工。
+门禁为标准四条 + docs-check + verify docs/anchors，证据归 `m13-gate.md` M13.1 段。
+硬约束：preview 零副作用且与真实首轮逐字节一致（含 `roster`/`inbound_drops`）；`sessions.context` 强制鉴权、不进 Agent 工具、日志无正文；
+`observed` 仅内存不落盘且计 `dropped_count`；未实现 mode 显式拒绝不降级；trace 不改 `gate` 语义。
+任一「preview 写状态/真封口」「匿名可读」「日志含正文」「静默降级」「trace 改 gate 结果」判 No-Go；#1272 未过不得打 v0.11.0 tag。
+
+
+**M13.2 开工闸与 v0.11.0 发版（2026-12-26 追加）**：#1274→#1275→{#1276, #1277}→#1278，另 #1066/#1156/#1270 共同 →#1276（文件冲突前置）。
+全部前置为原生 blocked_by（期子卡 #1273 仅聚合）；order `[13, 2, n]` 排在 M13.1 之后；active 主线仍为 M11，未过 active 闸不开工。
+门禁为标准四条 + docs-check + verify docs/anchors，证据归 `m13-gate.md` M13.2 段（文件未建时由 WP5 按体例建立）。
+硬约束：纯工具 workflow 零变化；缺省 `effectful` 不自动重放；同会话串行与终态封口同一临界区不串段；不占 Pool 不死锁；
+工具面按 `tools.allow` 衰减且未知 agent 不回退 main；`report` 未配 `on: [done]` 不外发且回执幂等。
+任一「缺省中断盲重放」「跨 run 串段」「Pool 满载死锁」「回退 main」「纯工具行为改变」「默认成功外发」判 No-Go；#1278 未过不得打 v0.11.0 tag。
+
+
 **M13 开工闸与 v0.11.0 发版（2026-12-23 追加）**：#1141（WP1）→ #1142（WP2）→ #1143（WP3）→ #1144（WP4）→ #1145（WP5）。
 四条前置均为原生 blocked_by；M13 的 order 为 `[13, 0, n]`，排在 M12 之后，不提前开工。
 期级门禁采用 B.3 五项 + 标准四条 + docs-check + verify docs/anchors，证据归 `docs/design/review/m13-gate.md`。
