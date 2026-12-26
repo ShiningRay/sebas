@@ -56,7 +56,7 @@ src/platform/
                            # @config.agents/archived，统一 scheduling.admit，accepted 后 touch kind=notice）、
                            # run_notice_batch（intent 三明治 + transcript 执行期写入/去重 + agent_turn
                            # collab_hops=0 单向无回投）、replay 复用 process_notice_input
-                           # gateway_notices_admin.cr（M12.6-WP3 #1067）：注入 NoticesService；gateway_notice_health.cr（M12.6-WP4 #1068）：HealthMerger 自动源+后台 flush
+                           # gateway_notices_admin.cr（#1067）：注入 NoticesService（目标/limits 读当前 @config）；gateway_notice_health.cr（#1068）：HealthMerger + 100ms flush + wake 停止
   config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）
                            # schema.cr：CompactionConfig#token（CompactionTokenConfig：enabled / ratio / context_window /
                            # threshold_tokens / models；模型块仅 context_window / threshold_tokens；M11.6-WP1 #980）；
@@ -328,7 +328,7 @@ src/admin/
                            # IPC/HTTP 同源（Commands 83 条基线）
   service/result.cr       # M12.5-WP3 #1057：Result 可选 code 稳定类别；command_handlers/agents.cr 增
                            # agents.get（GET，默认 token），IPC error 帧带 code、HTTP 响应形状不变（83 条基线）
-  service/notices.cr      # M12.6-WP3 #1067：notices.broadcast/list 语义与 command_handlers/notices.cr（默认 token）；
+  service/notices.cr      # M12.6-WP3 #1067：notices.broadcast/list 语义（Commands 83 条、IPC CAPABILITIES/HTTP 路由、默认 token）；command_handlers/notices.cr
                            # Gateway 注入 NoticesService（未注入 501）；参数闭集/幂等/409/limit/摘要详情，日志不含正文
   service/transcript_search.cr  # 管理面 sessions.search 服务层单点（M11.5-WP4 #974，契约 §4.4）：全局 /
                                 # session_key / agent_id / 交集检索、参数校验、会话状态与摘录；IPC 与 HTTP 共用

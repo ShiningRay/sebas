@@ -222,3 +222,31 @@
   模型工具仅四字段子集，二者不共用执行通道。
 - **未验证**：大规模 agent 数（>32 / 大字段）的真实 token 成本、prompt cache 命中与真实 provider 多轮
   工具行为未实测；未新增独立权限/加密机制，边界依赖 `agent.tools.allow`、前台收窄与配置权限。
+
+### 10.11 系统通知与公告广播安全边界（M12.6，#1065–#1068）
+
+- **触发面与权限**：v1 仅系统自动源（账号健康状态迁移）与管理员 token 命令 `notices.broadcast` /
+  `notices.list`；不提供 agent-facing 广播工具，不改 `tools.allow` 与 `message_agent` 工具面；
+  `notices.enabled=false` 只停自动源，管理员命令始终可用。
+- **管理面鉴权**：两命令均需管理面 token（IPC/HTTP 共用 `Commands#call`；handler 默认匿名=false；
+  `ANONYMOUS_READ` 不变，唯一匿名读仍是 `sessions.list`）；无/错 token 回 401（IPC 认证错误），
+  未注入 `NoticesService` 回 501 `not wired`；未知/非法参数 400，同 id 不同内容 409
+  `broadcast_id_conflict`，未知广播 404 `not_found`。
+- **限流与上限**：`notices` 配置严格校验（默认 `enabled=true`、健康窗口 30s、同来源冷却 60s、
+  目标上限 100、正文上限 4096 字节）；健康事件只收 CONNECT_OK / CONNECT_FAILED 状态，中间态忽略，
+  同 key 窗口合并并按冷却顺延；超 `max_targets` / `max_body_bytes` 时管理命令 400、自动源记 WARN，
+  均不落广播行、不扇出、不静默截断；部分失败如实入账、无自动重试；v1 无保留期清理，表增长风险见契约 §9。
+- **内容与日志**：健康自动源正文为固定结构化 JSON（channel、account_id、old/new health、transitions、
+  time 及 old_health/new_health 别名），只含状态与标识，不含 token/凭据/完整配置/消息正文；
+  管理员广播正文由 operator 提供并按上限落库，仅详情接口向已鉴权管理员返回；命令日志只记
+  broadcast_id / kind / 状态计数，不记正文或标题；自动源日志只记 broadcast_id / code / 计数，
+  不记正文、旧/新 health 或凭据；错误日志不记正文/标题/凭据，仅到异常类或脱敏错误。
+- **隔离与单向**：每 agent 独立 `agent:<to>:internal:notice:system`（channel_type=notice、kind=notice），
+  不混入主会话或 collaboration；`admit_notice` 从 `agent_id` 重算会话键、不信任载荷 `session_key`；
+  目标存在性只认当前 `Config.agents`，归档/未知目标 skipped；经统一 `scheduling.admit` 入批、
+  不走 binding 路由；无 `from_agent`、`expect_reply=false`、`collab_hops=0`，无回投/回声链，
+  不绕过或改变 `max_hops` 语义。
+- **净化与边界**：投递字段经 UTF-8 scrub 与 CR/LF/控制字符清理，固定首行与尾标记
+  `[notice: <delivery_id>] [broadcast: <broadcast_id>]` 追加；账号健康转换的 `account.*` admin tap 与
+  account-trigger workflow 行为不变，notice observe/flush 异常只 WARN 隔离；`previous_kind` 尾置可选
+  兼容旧构造与旧 JSON。

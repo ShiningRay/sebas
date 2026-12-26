@@ -26,6 +26,18 @@ inbound_raw:
   max_message_bytes: 26214400     # 缺省 25 MiB；合法 1..67108864 字节（1 B–64 MiB）
   retain_days: 30                 # 缺省 30 天；合法 1..365
 
+# 系统通知与公告广播（M12.6，#1065–#1068；契约 agent-broadcast-notices.md）：
+# 自动源仅收账号健康状态迁移（health.online/registered/connected 与
+# health.offline/degraded/stopped/kicked），按 (channel, account) 窗口合并并受冷却约束；
+# 管理员方式为 notices.broadcast / notices.list（需 token，始终可用）；本段只影响自动源与
+# 广播上限。配置严格校验，未知键/类型/越界拒绝并保留旧配置；热更新后下一次发射/窗口生效。
+notices:
+  enabled: true                   # 仅控自动源；管理员命令始终可用
+  health_window_ms: 30000         # 1000..300000；窗口自首条合格健康事件起算
+  source_cooldown_ms: 60000       # 0..3600000；同来源冷却，冷却中的窗口顺延
+  max_targets: 100                # 1..1000；目标取发射时 Config.agents 快照
+  max_body_bytes: 4096            # 256..16384 字节；超限拒绝不截断
+
 # provider 层（#214）：厂商级配置——密钥 / base_url / 协议格式。
 # 多个 agent 引用同一 provider 共享一份密钥，热更新轮换一次全体生效。
 providers:
