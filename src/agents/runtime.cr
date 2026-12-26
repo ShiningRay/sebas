@@ -8,6 +8,8 @@ require "./request_metrics"
 require "../providers/tool_call_parser"
 require "../tools/registry"
 require "../tools/executor"
+require "./context/turn_runtime"
+require "./context/agent_execution"
 
 module Sebas
   module Agents
@@ -40,6 +42,11 @@ module Sebas
 
       # hook 门面（M3-WP5，#17）：agent×2 + llm×4 注入；缺省 disabled 零开销
       property hook_bus : ::Sebas::Plugins::HookBus = ::Sebas::Plugins::HookBus.disabled
+      include AgentContextExecution
+
+      # WP3 每轮 ContextBuilder 运行时（gateway 装配；nil 保持直接调用/既有测试路径）。
+      property context_runtime : ::Sebas::Context::TurnRuntime? = nil
+      property initial_context : ::Sebas::Context::BuiltRound? = nil
 
       # LLM 请求指标发射器（M7.5-WP2 #452，契约 §7）：nil = 未装配。
       # 装配后每次 provider 调用走流式事件（拿得到 TTFT 与 usage）。
@@ -83,7 +90,20 @@ module Sebas
         end
         started = Time.instant
         Log.debug { "agent turn start (session=#{session_key} agent=#{agent_id_of(session_key)} turn=#{turn.turn_id})" }
-        text = run_rounds(session_key, turn, provider, executor, messages, task_id, event_id, collab_hops)
+        text = if ctx = @context_runtime
+                 run_rounds_context(session_key, turn, provider, executor, task_id, event_id, collab_hops, ctx)
+               else
+                 run_rounds(session_key, turn, provider, executor, messages, task_id, event_id, collab_hops)
+               end
+        if ctx = @context_runtime
+          if ctx.fallback_used?
+            notice = ctx.fallback_notice
+            if !notice.empty? && !text.starts_with?(::Sebas::Context::TurnRuntime.failure_prefix) &&
+               text != STOPPED_TEXT && !text.includes?(notice)
+              text = "#{text}\n\n#{notice}"
+            end
+          end
+        end
         elapsed_ms = (Time.instant - started).total_milliseconds.to_i64
         status = turn_status(text)
         Log.debug { "agent turn end (session=#{session_key} status=#{status} duration_ms=#{elapsed_ms})" }
@@ -164,7 +184,8 @@ module Sebas
       # 追加受控 context，model/provider 由宿主固定）、after（observe usage）、
       # error（observe 重试序号）。model/provider/凭据/endpoint 不暴露给插件。
       private def llm_request(session_key : String, turn : TurnContext, provider : Providers::Provider,
-                              messages : Array(Providers::Message), attempt : Int32) : Providers::Completion
+                              messages : Array(Providers::Message), attempt : Int32,
+                              context_mode : Bool = false) : Providers::Completion
         request_payload = JSON.parse(%({"provider": #{provider.class.name.split("::").last.to_json}, "model": #{provider.model.to_json}, "message_count": #{messages.size}, "system_append": ""}))
         verdict = hook_bus.gate("llm.request.before", hook_context(session_key), request_payload)
         if verdict.denied
@@ -173,6 +194,10 @@ module Sebas
         append_text = verdict.payload.try(&.as_h?).try(&.[]?("system_append")).try(&.as_s?)
         effective = messages
         if append_text && !append_text.empty?
+          if context_mode
+            raise ::Sebas::Context::ContractError.new(::Sebas::Context::ERROR_AUTHORITY_VIOLATION,
+              ::Sebas::Context::TurnRuntime::REQUEST_CONFLICT_MESSAGE)
+          end
           effective = [Providers::Message.new("system", append_text)] + messages
         end
         Log.debug { "llm request (session=#{session_key} round=#{attempt} provider=#{provider.class.name.split("::").last} model=#{provider.model} messages=#{effective.size})" }
@@ -341,7 +366,8 @@ module Sebas
       private def turn_status(text : String) : String
         return "stopped" if text == STOPPED_TEXT
         return "error" if Providers::ErrorText.provider_failure_reply?(text) ||
-                          text.starts_with?("(turn denied")
+                          text.starts_with?("(turn denied") ||
+                          text.starts_with?(::Sebas::Context::TurnRuntime.failure_prefix)
         "success"
       end
 

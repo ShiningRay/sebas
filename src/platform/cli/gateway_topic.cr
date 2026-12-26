@@ -14,42 +14,30 @@ module Sebas
       module GatewayTopic
         Log = Sebas::Log.for("gateway")
 
-        # N（prefix_segments，契约 §7.2）随 WP2 #540 接线：继承链 gateway.compaction →
-        # agents.<id>.compaction，默认 3。每 turn 取 CURRENT 快照（§11.2④）。
-        private def turn_history(session_key : String, window : Int32, agent_name : String) : Array(Providers::Message)
-          kind = @lifecycle_store.get(session_key).try(&.kind) || "user"
-          prefix_segments = Sessions::Compaction::Settings.resolve(Config::CURRENT.get, agent_name).prefix_segments
-          sealed = @store.sealed_topic_segments(session_key, prefix_segments)
-          open = @store.open_topic_segment(session_key)
-          rows = ::Sebas::Agents::TranscriptMessages.enrich(@store.transcripts(session_key), @store)
-          TopicPrefix.build(kind, sealed, rows,
-            open.try(&.first_transcript_id), window)
-        end
+        record TokenTriggerOutcome,
+          changed : Bool,
+          sealed_ok : Bool,
+          settings : Sessions::Compaction::Settings::Resolved,
+          calibration : Sessions::Compaction::TokenTrigger::Calibration?
 
         # turn 边界 token 触发（M11.6-WP2 #981，契约 §4.2/§4.3/§4.5）：
-        # system 消息 + history 组装完成后、AgentRuntime#run 前同步判定；命中则用
-        # 共用封口过程按 open 段倒数第二条锚点封口（末条触发消息进新段），成功后按
-        # 新状态重取 history。每个 turn 边界至多触发一次；封口后仍超阈值只记 warn。
-        # 失败（压缩器抛错、封口 StoreError/SealConflict）warn：段未变按未封口前缀
-        # 继续；竞态中另一路已封口则按新状态取 history（不重复摘要）。
-        private def token_trigger_messages(agent_name : String, agent : Config::AgentConfig,
-                                           session_key : String, registry : Tools::Registry,
-                                           front_desk : Bool, config_snapshot : Config::Config,
-                                           history : Array(Providers::Message),
-                                           window : Int32) : Array(Providers::Message)
-          system_prompt = turn_system_prompt(registry, agent_name, agent, front_desk, session_key, config_snapshot)
-          messages = [Providers::Message.new("system", system_prompt)] + history
-          config = Config::CURRENT.get
+        # WP3 起 messages 由首轮 ContextBuilder 产出；命中则用共用封口过程按 open 段
+        # 倒数第二条锚点封口（末条触发消息进新段），返回 changed 供调用方重建首轮上下文。
+        # 每个 turn 边界至多触发一次；封口后仍超阈值由调用方只记 warn。失败
+        # （压缩器抛错、封口 StoreError/SealConflict）warn：段未变按未封口前缀继续。
+        private def apply_turn_boundary_token_trigger(agent_name : String, agent : Config::AgentConfig,
+                                                      session_key : String, config : Config::Config,
+                                                      messages : Array(Providers::Message)) : TokenTriggerOutcome
           settings = Sessions::Compaction::Settings.resolve(config, agent_name)
           kind = @lifecycle_store.get(session_key).try(&.kind) || "user"
           open = @store.open_topic_segment(session_key)
-          return messages unless open
-          rows = @store.transcripts(session_key, open.first_transcript_id - 1)
-          # 校准样本（M11.6-WP3 #982）：本会话最近一次有效样本；模型不一致或无样本按 1。
           calibration = usage_samples.get(session_key, agent.model)
+          unchanged = TokenTriggerOutcome.new(false, false, settings, calibration)
+          return unchanged unless open
+          rows = @store.transcripts(session_key, open.first_transcript_id - 1)
           decision = Sessions::Compaction::TokenTrigger.evaluate(
             kind, messages, open, rows, settings, calibration, agent.model)
-          return messages unless decision
+          return unchanged unless decision
 
           Log.info do
             "token trigger: seal at turn boundary (session=#{session_key} reason=token_threshold " \
@@ -75,21 +63,8 @@ module Sebas
           end
 
           current_open = @store.open_topic_segment(session_key)
-          return messages if !sealed_ok && current_open.try(&.segment_id) == open.segment_id
-
-          # 封口成功，或竞态中另一路已封口：按新状态重取 history
-          # （摘要列表含新封段，open 段只剩触发消息）。
-          new_messages = [Providers::Message.new("system", system_prompt)] +
-                         turn_history(session_key, window, agent_name)
-          if sealed_ok && Sessions::Compaction::TokenTrigger.over_threshold?(
-               new_messages, settings, calibration, agent.model)
-            estimate = Sessions::Compaction::TokenEstimate.estimate_messages(new_messages)
-            Log.warn do
-              "token trigger: prefix still over threshold after seal (session=#{session_key} " \
-              "estimate=#{estimate} threshold=#{settings.token_threshold_tokens})"
-            end
-          end
-          new_messages
+          changed = sealed_ok || current_open.try(&.segment_id) != open.segment_id
+          TokenTriggerOutcome.new(changed, sealed_ok, settings, calibration)
         end
 
         # usage 校准样本表（M11.6-WP3 #982，不持久化；供观测/测试）。

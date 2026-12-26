@@ -81,6 +81,15 @@ M12 子期 M12.7，Automation order `[12, 7, n]`，排在 M12.6 之后；五个�
 - 依赖：M12.7-WP2（#1155）与 #1215（M11.8-WP1 任务包：身份事实与注入接线）。
 - 验收：契约 §11 的 E7–E9；捕获型 Provider 断言首轮与 ReAct 每轮均经 ContextBuilder。
 - Automation scope：`src/platform/cli/`、`src/agents/`、`spec/platform/`、`spec/agents/`、`docs/`。
+- 实现记录（#1156，2026-12-26）：`src/platform/cli/gateway_context.cr` 在 turn 起始取配置/插件版本快照并组装宿主强制段
+  （identity/soul/memory/user/tool/approval/security/roster/referral/drops + ContextHistory.load_topic 摘要段）；
+  `src/agents/context/turn_runtime.cr` 每轮调用 ContextBuilder、宿主强制段合并回既有单 system 形态、失败 fail-closed
+  与 `on_error: builtin` 有界回退（诊断/审计/回复尾注可见）、context 模式非空 `system_append` 按 `authority_violation`
+  拒绝并记 `context_request_conflict` 审计；`src/agents/context/agent_execution.cr` 在 AgentRuntime 实现首轮/ReAct/上限轮
+  逐轮重算，工具/steer/checkpoint/stop 语义保持；gateway_turn/gateway_topic 接线 token 触发重建保留快照；legacy 无
+  context 路径不变。测试见 `spec/agents/context_turn_runtime_spec.cr`、`spec/platform/cli/context_wiring_e2e_spec.cr`；
+  E7–E9 证据见 `docs/design/review/m12.7-wp3-acceptance.md`。WP4 审计落库/重放、WP5 插件派发仍未实现（resolver seam
+  缺省 fail-closed/回退）。
 
 ### M12.7-WP4 SessionCompactor 扩展点、规范化上下文审计快照与重放（3–5 pd，#1157）
 

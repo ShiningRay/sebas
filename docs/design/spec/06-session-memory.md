@@ -165,7 +165,7 @@
     与现状 `TopicPrefix`/`TranscriptMessages` 的尾部窗口对照组等价（无 sealed 段与 sealed 摘要+open 段两路均有 spec 对照）。
   - 取数边界 `Sessions::ContextHistory`（`src/sessions/context_history.cr`）返回完整历史/话题段 open 段原文，不再在取数层
     `.last(window)`；`WindowSlice` 显式记录丢弃数量/标识，`load_topic` 将 sealed 摘要作为宿主 system 段、open 段原文交
-    builder 按窗口/预算裁剪（分身/无 sealed 退回全量原文）。现状 Gateway 仍走 `TopicPrefix`，WP3 接线时切换到该边界。
+    builder 按窗口/预算裁剪（分身/无 sealed 退回全量原文）。WP3 起 Gateway 经该边界取数（`gateway_context.cr`），不再提前 `.last(window)`。
   - 宿主统一估算与预算 `Context::TokenEstimate`/`HostBudget`（`src/agents/context/token_budget.cr`）委托既有
     `Sessions::Compaction::TokenEstimate`（CJK 1 token/字、其余约 4 字符 1 token）；插件 `estimated_tokens` 只记入
     `advisory_tokens`，宿主重算并最终校验：超预算从旧到新截断可选消息（不可删段/ReAct/当前输入保留），仍超预算或
@@ -177,6 +177,18 @@
     日志/诊断只含错误码/计数/耗时，不含查询、异常 message 或正文。插件派发与 turn/ReAct 接线归 WP3/WP5。
   - 测试：`spec/agents/context_builtin_spec.cr`、`context_budget_spec.cr`、`context_retrieval_spec.cr`、
     `spec/sessions/context_history_spec.cr`；E4–E6 证据与未实测项见 `docs/design/review/m12.7-wp2-acceptance.md`。
+- **WP3 每轮接线、失败回退与请求边界（M12.7-WP3 #1156）**：`GatewayContext`（`src/platform/cli/gateway_context.cr`，经
+  `GatewayDispatch` 包含）在 turn 起始取配置/插件版本快照并组装宿主强制段（identity/soul/memory/user/tool/approval/security/
+  roster/referral/drops 与 `ContextHistory.load_topic` 摘要段）；`Context::TurnRuntime`（`src/agents/context/turn_runtime.cr`）
+  在首轮与每次 ReAct 迭代前调用 ContextBuilder，把宿主段合并回单条 system、摘要保持独立 system，并将 assistant 工具调用、
+  `tool result (...)` 与 steer 作为 mandatory ReAct 输入传入；`AgentContextExecution`（`src/agents/context/agent_execution.cr`）
+  逐轮重算并保留工具/副作用/checkpoint/stop/drain 语义，无 `context_runtime` 的 legacy 路径不变。失败默认 fail-closed：回复
+  `(context error: <code>)`、Provider 不调用、审计记录 round/builder/版本/错误码且不含正文；显式 `on_error: builtin` 只做一次
+  有界回退，回复尾注 `[context fallback: builtin after <code>]`、诊断 `fallback_used` 与审计 warn 可见；宿主同时拒绝删改强制段/
+  ReAct/当前用户输入。context 模式下 `llm.request.before` 仅允许 gate/observe，非空 `system_append` 按双路径冲突拒绝
+  （`authority_violation` + `context_request_conflict` 审计）且不调用 Provider；同 turn 固定配置/插件版本快照，热更新下一 turn
+  生效，token 触发重建只换话题段/历史。测试：`spec/agents/context_turn_runtime_spec.cr`、`spec/platform/cli/context_wiring_e2e_spec.cr`；
+  E7–E9 证据见 `docs/design/review/m12.7-wp3-acceptance.md`。
 
 ### 6.2 记忆分层
 
