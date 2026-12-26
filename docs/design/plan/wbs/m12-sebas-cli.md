@@ -100,6 +100,14 @@ recovery/onboarding/bindings/processes/projections/MCP 等管理命令**不默�
 - 验收：§6 E10 之 agents/accounts 与错误码部分；未知/失败不造成功，旧 IPC/HTTP 错误形状兼容新 code。
 - 非目标：不实现 `messages.send`（WP4）、不改 M10.5 模板语义、不新增一等命令范围。
 
+  - 实现记录（2026-12-26，#1057）：新增 `agents.get` 单源命令（`command_executors_flows`/`command_handlers/
+    agents.cr`，registry 80 条，返回 list 同形单条、无凭据、未知 404 `code=not_found`）；新增
+    `src/platform/cli/cli_p1_catalog.cr` 扩展 `sebas agents get/create`（映射 M10.5 实际字段，复用 P0Runner，
+    不复制事务/回滚）；`accounts_command.cr` 接 WP1 Output/Transport 实现 `accounts list` 双模（旧 TSV 保留）；
+    `Result`/IPC error 增可选 `code`（P1 必带，旧命令按确定类别迁移；CLI ExitMapper 读 code；HTTP 形状不变、
+    认证闸不改）；P0Catalog.commands 仍 39 条；新增 admin/CLI/e2e spec；证据与未验证项见
+    `docs/design/review/m12.5-wp3-acceptance.md`。
+
 ### M12.5-WP4 P1 `messages.send`：可追溯准入与可选幂等键（1–1.5 pd，#1058）
 
 - 目标：按 WP0 选定路径，交付 `sebas message send` 与其新 IPC，实现异步用户消息提交。

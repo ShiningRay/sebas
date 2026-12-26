@@ -258,6 +258,14 @@
 > 断连退 3 保留输出；P1/P2 与 fork/join 不升格（仍经 `sebas ipc`），旧 `accounts`/`mcp`/`agents import` 保留。
 > 证据 `spec/platform/cli/cli_p0_{mapping,commands_e2e,events_e2e}_spec.cr` 与 `m12.5-wp2-acceptance.md`；WP3–WP6 待做。
 
+> **2026-12-26 M12.5-WP3 实现（#1057）**：P1 已定缺口落地——新增 `agents.get` 管理命令（GET/IPC 单源，
+> 返回 `agents.list` 同形单条、无凭据，未知 id 404 `code=not_found`；registry 80 条）；`P1Catalog` 在 agents 组
+> 扩展 `sebas agents get/create`（CLI 映射实际 M10.5 字段，复用 P0Runner，不复制事务/回滚）；`accounts list`
+> 接 WP1 输出层（TTY/`--pretty` 保持旧 TSV，非 TTY/`--json` 输出 `accounts.list` payload JSON，无 gateway
+> 保留配置兜底）；IPC error 增可选稳定 `code`（认证帧只增 `code=unauthorized`，HTTP 形状不变），CLI ExitMapper
+> 按 code 判 4/5、旧帧保留显式登记；P0Catalog 仍 39 条，P1/P2 不升一级命令。证据 `spec/admin/agents_get_spec.cr`、
+> `spec/platform/cli/cli_p1{,_gateway_e2e}_spec.cr` 与 `m12.5-wp3-acceptance.md`；WP4–WP6 待做。
+
 > **2026-12-21 M12.6 入排**：#1035 accepted-design（Maintainer 指令「通过 #1035，排 M12」，研判 Q1–Q9 取提案 / 研判建议口径），
 > M12 追加子期 M12.6 六包 #1065–#1070 / 10–16 pd（期子卡 #1064），落广播核心与持久化、notice 会话与内部投递、
 > 管理面命令与配置、账号健康事件源与合并限流；M12 扩为 30 包 / 50.5–81 pd，现有卡与 M12 标题不动，

@@ -22,6 +22,7 @@ require "./cli_help"
 require "./cli_ipc"
 require "./cli_ipc_command"
 require "./cli_p0_catalog"
+require "./cli_p1_catalog"
 
 module Sebas
   module Platform
@@ -84,7 +85,7 @@ module Sebas
         when "hooks"
           run_hooks(rest[1..], global_config, stdin, stdout, stderr)
         when "accounts"
-          run_accounts(rest[1..], global_config)
+          run_accounts(rest[1..], global_config, stdin, stdout, stderr)
         when "agents"
           if rest[1]? == "import"
             run_agents(rest[1..], global_config)
@@ -152,6 +153,9 @@ module Sebas
             stdout.puts text
             return 0
           end
+        end
+        if command == "accounts" && AccountsCommand.list_command?(prefix + after)
+          return run_accounts(prefix + after, global_config, stdin, stdout, stderr)
         end
         if CommandCatalog.legacy_command?(command) &&
            !(command == "agents" && after.first? != "import")
@@ -514,7 +518,8 @@ module Sebas
         {selected, remaining}
       end
 
-      private def run_accounts(args : Array(String), global_config : String? = nil) : Int32
+      private def run_accounts(args : Array(String), global_config : String? = nil,
+                               stdin : IO = STDIN, stdout : IO = STDOUT, stderr : IO = STDERR) : Int32
         local_config, cleaned_args =
           begin
             strip_config_args(args)
@@ -523,6 +528,15 @@ module Sebas
             return 1
           end
         explicit_config = local_config || global_config
+
+        if AccountsCommand.list_command?(cleaned_args)
+          if cleaned_args.includes?("--help") || cleaned_args.includes?("-h")
+            return AccountsCommand.run_list(cleaned_args, explicit_config, stdin, stdout, stderr)
+          end
+          resolved = resolve_tui_context(explicit_config)
+          return 1 unless resolved
+          return AccountsCommand.run_list(cleaned_args, explicit_config, stdin, stdout, stderr)
+        end
 
         resolved = resolve_tui_context(explicit_config)
         return 1 unless resolved
@@ -594,6 +608,9 @@ module Sebas
         stdout.puts
         stdout.puts "New CLI commands:"
         CommandCatalog.top_help_lines.each { |line| stdout.puts line }
+        P1Catalog.agent_commands.each do |command|
+          stdout.puts "  sebas #{command.cli_path} [options]    #{command.summary} (IPC: #{command.ipc})"
+        end
         stdout.puts
         stdout.puts "Common options (new CLI commands): --json | --pretty | --jq <filter> | --input <path|-> | --timeout <seconds> | --verbose"
         stdout.puts "Exit codes: 0 ok, 1 IPC error, 2 usage/jq missing, 3 connection/handshake, 4 auth, 5 registered not-found, 6 timeout"

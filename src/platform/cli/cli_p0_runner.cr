@@ -145,6 +145,10 @@ module Sebas
             JSON::Any.new(true)
           when :strings
             JSON::Any.new(parsed.values_of(flag.name).map { |item| JSON::Any.new(item) })
+          when :csv_strings
+            items = parsed.values_of(flag.name).flat_map(&.split(','))
+            items = items.map(&.strip).reject(&.empty?)
+            JSON::Any.new(items.map { |item| JSON::Any.new(item) })
           else
             raise Error.usage("unsupported flag type for #{flag.name}", command: command)
           end
