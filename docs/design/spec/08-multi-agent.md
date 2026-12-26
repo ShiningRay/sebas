@@ -45,11 +45,16 @@
 - **防环上限**（配置项 `gateway.collaboration.max_hops`，默认 4）：一轮交换内 agent-to-agent 传递上限，超过拒发——防 agent 互发死循环。跳数来源优先级：工具调用显式 `hops` 参数 > 协作 turn 绑定的本条 delivery 跳数（ctx.collab_hops）> 收方会话 memo 兜底（同会话新链路会覆盖旧值）；回执形如 `queued <delivery_id> hops=<n>`；expect_reply 回投走同一防环口径。
 - **收件分片**（messenger 未接线时的直投口径）：inbox 按 `to_agent` 分片，收方只取本 agent 的消息（不串收他人投递）；接线后投递走持久 admission（见上），崩溃可恢复。
 - **expect_reply 语义**（#186）：默认 false——单向通知不产生回声链；true 时收方 turn 终答回投发送方（hops 继承、回投自身不可再回投），拒投/超跳审计不炸 turn。
+- **广播与系统通知模型**（M12.6-WP1/WP3 #1065/#1067，契约 [agent-broadcast-notices.md](../proposals/agent-broadcast-notices.md) §5.1–§5.4）：
+  - 一次广播 = 一条持久 `broadcasts` 行（`broadcast_id` 唯一，指纹覆盖 kind/severity/title/body/source，目标快照为发射时 `Config.agents.keys` 排序去重）+ 每目标一条 `broadcast_deliveries` 行；`delivery_id=notice:<broadcast_id>:<agent_id>` 确定性派生；库表状态闭集 `accepted/rejected/skipped`，原因闭集 `admission_rejected/unknown_agent/session_archived`。
+  - 回执 `{broadcast_id,total,accepted,duplicate,rejected:[{agent,reason}],skipped:[{agent,reason}]}`（数组按 agent 排序、`total=accepted+duplicate+rejected+skipped`）；只反映 admission 结果，不代表 LLM 完成；部分失败不回滚、无自动重试。同 id 同内容重发幂等（不新建广播、不改快照；已 accepted 计 duplicate 不再入队，rejected/skipped 重试）；同 id 不同内容冲突（管理面 409 `broadcast_id_conflict`）。
+  - 触发面 v1 仅管理员 token 命令 `notices.broadcast` / `notices.list`（§9.2）与账号健康自动源；无 agent-facing 广播工具、不改 `tools.allow`；`notices.enabled=false` 只停自动源，管理员命令仍可用；命令日志只记 broadcast_id/kind/状态计数，不记正文/标题。
 - **notice 内部投递**（M12.6-WP2 #1066，契约 [agent-broadcast-notices.md](../proposals/agent-broadcast-notices.md) §5.3）：
   - 每目标独立收件箱 `agent:<to>:internal:notice:system`（`channel_type=notice`、`kind=notice`），与主会话/collaboration 隔离；`SessionKey.kind_for`、`sessions.list` `KINDS` 与调度 `RESERVED_SOURCES` 均含 notice。
-  - `Notices::Delivery` 载荷 `channel_type=notice`、`account_id=internal`、`peer=system`、`delivery_id=notice:<broadcast_id>:<agent_id>`；content 首行 `System notice (<kind>/<severity>): <title>`（无标题省略标题），尾行 `[notice: <delivery_id>] [broadcast: <broadcast_id>]`，来源 `MessageSource("notice","internal","system")`；字段走既有 UTF-8/控制字符清理口径。
+  - `Notices::Delivery` 载荷 `channel_type=notice`、`account_id=internal`、`peer=system`、`delivery_id=notice:<broadcast_id>:<agent_id>`；content 首行 `System notice (<kind>/<severity>): <title>`（无标题仅留冒号），尾行 `[notice: <delivery_id>] [broadcast: <broadcast_id>]`，来源 `MessageSource("notice","internal","system")`；字段走既有 UTF-8/控制字符清理口径。
   - `GatewayNotices#admit_notice` 只认 `@config.agents` 与 archived 会话（skipped `session_archived`/`unknown_agent`），其余经统一 `scheduling.admit`（source=notice、sender=system）入批，accepted 后 `Lifecycle#touch(kind=notice)`；duplicate 幂等受理。
   - `run_batch_job` 按 channel_type=notice 分流 `run_notice_batch`：逐 input 解码 Delivery，intent 三明治（record/finish）+ transcript 执行期写入（`[notice: id]` 去重）+ `agent_turn(... task_id=turn:<delivery_id>, event_id=<delivery_id>, collab_hops=0)`；无 expect_reply/无回投；单目标失败只收口该目标 intent，不阻断其他目标；`replay_unfinished` 复用 `process_notice_input` 续跑（已注入/已回复崩溃窗口幂等）。
+- **与 message_agent / max_hops 边界**：notice 无 `from_agent`、`expect_reply=false`，不产生回投或回声链；通知 turn `collab_hops=0`，收方后续 `message_agent` 仍按既有 0→1 与 `gateway.collaboration.max_hops` 语义计跳；不改 `message_agent` 的投递、expect_reply、delivery_id、hop memo 或 `max_hops` 行为。
 
 - **账号健康自动源与合并限流**（M12.6-WP4 #1068，契约同上 §5.5）：
   - `Bus::AccountEvent` 增尾置可选 `previous_kind : String? = nil`（旧四参构造与无该键的旧 JSON 兼容）；Supervisor 健康转换事件携带前一状态（首次 nil）。

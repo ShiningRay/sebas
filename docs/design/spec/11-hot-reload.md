@@ -130,6 +130,17 @@
   - 非回环 bind 且存在 effective mode=none webhook 时，启动后与每次 workflow 重载后各 `Log.warn`
     一条（含 bind/hook 数/名单），不阻断；回环或全 hmac 不告警。HTTP bind/port 仍是启动资源。
 
+- **`notices.*` 配置（M12.6-WP3 #1067）**：顶层 `notices` 由 `NoticesConfig`（`YAML::Serializable::Strict`）
+  解析并经 `NoticesConfigValidation` 原始 YAML/typed 双重校验；字段为 `enabled`（缺省 true，仅控自动源）、
+  `health_window_ms`（30000；1000..300000）、`source_cooldown_ms`（60000；0..3600000）、`max_targets`
+  （100；1..1000）、`max_body_bytes`（4096；256..16384）。未知键、非 mapping、错误类型或越界值在装载期
+  拒绝并定位 `notices.<field>`；热更新沿用 §11.2 先验后换，成功后 `Config::CURRENT` 与 Gateway `@config`
+  同步换新，无需重启；非法候选整体拒绝并保留旧配置与运行态（含已打开自动源）。
+  - 生效时点：`notices.broadcast` 下一次发射读取当前 `max_targets`/`max_body_bytes`；健康自动源下一次
+    observe/flush 读取新 `health_window_ms`/`source_cooldown_ms`（已有 active 窗口保旧 deadline，新窗口
+    与下一次冷却判定用新值）；已持久化广播与在途投递不受影响。`enabled=false` 只停自动源并在
+    observe/flush 清空未发射窗口，管理员 `notices.broadcast/list` 始终可用。
+
 ### 11.4 Crystal 实现要点
 
 - 模式 A 代码骨架（热更新笔记 §3.3）：
