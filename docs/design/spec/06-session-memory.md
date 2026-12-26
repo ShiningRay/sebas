@@ -144,51 +144,51 @@
 
 ### 6.1.3 上下文管理扩展点与请求变换边界（M12.7-WP1 #1154）
 
-- **显式扩展点**：契约类型 `ContextBuilder` 与 `SessionCompactor` 落于 `src/agents/context/contract.cr`（`Agents::Context` 别名）；
-  `ContextBuilder` 输入为可信 scope、当前输入、只读历史/记忆视图、模型上下文与 token 预算、宿主不可删段与 ReAct
-  中间消息，输出结构化 messages、被引用记忆标识与预算/估算/截断诊断；`SessionCompactor` 输入为不可变消息范围与预算，
-  输出摘要、保留边界、来源消息标识与审计元数据。宿主权威字段（会话键、可信身份、不可删段、预算、记忆引用范围）
-  不在插件输出结构内，宿主校验拒绝删改宿主段、越界引用、预算篡改与来源伪造（稳定错误码 `authority_violation` /
-  `budget_exceeded` / `source_mismatch` / `invalid_output`）；内置实现、token 估算、每轮接线与压缩提交/审计存储归 WP2–WP4。
+- **显式扩展点**：契约类型 `ContextBuilder` / `SessionCompactor` 落于 `src/agents/context/contract.cr`（`Agents::Context` 别名）；
+  builder 输入可信 scope/当前输入/只读历史与记忆/模型/预算/宿主不可删段/ReAct，输出结构化 messages、记忆引用与诊断；
+  compactor 输入不可变消息范围与预算，输出摘要、保留边界、来源消息 ids 与审计元数据。宿主权威字段（会话键、身份、
+  不可删段、预算、记忆范围）不在插件输出内；校验拒绝越界/伪造/预算篡改（`authority_violation` / `budget_exceeded` /
+  `source_mismatch` / `invalid_output`）。
 - **配置选择**：`context.builder` / `context.compactor` 取 `builtin`（默认）或 `plugin:<id>`，`context.on_error` 取
-  `fail_closed`（默认）或 `builtin`，`context.budget_tokens` 默认 0（沿用现有窗口）；继承链为内置默认 → 顶层
-  `context` → `agents.<id>.context` 逐字段覆盖。未知插件、未启用（或 active 版本缺失）、manifest 未声明对应
-  `provides`、声明 capability 未全部批准，以及 `context.builder` 选中同时声明 `llm.request.before` 的插件，均在装载期
-  fail-closed 拒绝并保留旧配置快照；安装/启用插件不静默替换 `builtin`，卸载被配置引用的插件须先显式切回。
-- **请求变换边界**：`llm.request.before` 仅限 Provider 请求前通用变换/观察，不得与 `ContextBuilder` 同时改写同一
-  messages；冲突配置在装载期拒绝。`session.compact.before/after` 保持 observe（不能 veto 或替换摘要），不冒充
-  `SessionCompactor` 扩展点；可替换压缩器经显式契约而非 observe hook 派发（WP4/WP5 接线）。
-- **WP2 内置实现、预算与有界检索（M12.7-WP2 #1155）**：
-  - 内置 `BuiltinContextBuilder`（`src/agents/context/builtin_builder.cr`）默认保持 `memory.window` 尾部窗口（缺省 50），
-    输出顺序为宿主不可删段（system/identity/soul/memory/user/approval/security）→ 尾部历史 → 当前输入 → ReAct 中间消息；
-    当前输入未被尾部历史代表时补入且预算/窗口均不静默丢弃；`expand_window` 仅在显式开启且宿主给正预算时按预算扩窗。
-    与现状 `TopicPrefix`/`TranscriptMessages` 的尾部窗口对照组等价（无 sealed 段与 sealed 摘要+open 段两路均有 spec 对照）。
-  - 取数边界 `Sessions::ContextHistory`（`src/sessions/context_history.cr`）返回完整历史/话题段 open 段原文，不再在取数层
-    `.last(window)`；`WindowSlice` 显式记录丢弃数量/标识，`load_topic` 将 sealed 摘要作为宿主 system 段、open 段原文交
-    builder 按窗口/预算裁剪（分身/无 sealed 退回全量原文）。WP3 起 Gateway 经该边界取数（`gateway_context.cr`），不再提前 `.last(window)`。
-  - 宿主统一估算与预算 `Context::TokenEstimate`/`HostBudget`（`src/agents/context/token_budget.cr`）委托既有
-    `Sessions::Compaction::TokenEstimate`（CJK 1 token/字、其余约 4 字符 1 token）；插件 `estimated_tokens` 只记入
-    `advisory_tokens`，宿主重算并最终校验：超预算从旧到新截断可选消息（不可删段/ReAct/当前输入保留），仍超预算或
-    `allow_truncate=false` 抛 `budget_exceeded`；诊断只保留预算/估算/建议值/截断范围（dropped 数/tokens/ids/window_limit）/
-    记忆标识与白名单元数据，不复制正文或插件任意 metadata/warnings；不新增 provider schema 字段。
-  - 有界检索 `Context::BoundedRetrieval`/`MemoryRetrieval`（`src/agents/context/bounded_retrieval.cr`、`memory_retrieval.cr`）
-    由宿主限定调用次数、等待超时、结果条数、查询字节与缓存条目/字节上界；缓存键为 SHA-256(query)，失败/超时不缓存；
-    失败默认 fail-closed（稳定错误码），显式 `on_error: builtin` 经 `FailurePolicy` 有界回退且 `fallback_used`/原错误码可见；
-    日志/诊断只含错误码/计数/耗时，不含查询、异常 message 或正文。插件派发与 turn/ReAct 接线归 WP3/WP5。
-  - 测试：`spec/agents/context_builtin_spec.cr`、`context_budget_spec.cr`、`context_retrieval_spec.cr`、
-    `spec/sessions/context_history_spec.cr`；E4–E6 证据与未实测项见 `docs/design/review/m12.7-wp2-acceptance.md`。
-- **WP3 每轮接线、失败回退与请求边界（M12.7-WP3 #1156）**：`GatewayContext`（`src/platform/cli/gateway_context.cr`，经
-  `GatewayDispatch` 包含）在 turn 起始取配置/插件版本快照并组装宿主强制段（identity/soul/memory/user/tool/approval/security/
-  roster/referral/drops 与 `ContextHistory.load_topic` 摘要段）；`Context::TurnRuntime`（`src/agents/context/turn_runtime.cr`）
-  在首轮与每次 ReAct 迭代前调用 ContextBuilder，把宿主段合并回单条 system、摘要保持独立 system，并将 assistant 工具调用、
-  `tool result (...)` 与 steer 作为 mandatory ReAct 输入传入；`AgentContextExecution`（`src/agents/context/agent_execution.cr`）
-  逐轮重算并保留工具/副作用/checkpoint/stop/drain 语义，无 `context_runtime` 的 legacy 路径不变。失败默认 fail-closed：回复
-  `(context error: <code>)`、Provider 不调用、审计记录 round/builder/版本/错误码且不含正文；显式 `on_error: builtin` 只做一次
-  有界回退，回复尾注 `[context fallback: builtin after <code>]`、诊断 `fallback_used` 与审计 warn 可见；宿主同时拒绝删改强制段/
-  ReAct/当前用户输入。context 模式下 `llm.request.before` 仅允许 gate/observe，非空 `system_append` 按双路径冲突拒绝
-  （`authority_violation` + `context_request_conflict` 审计）且不调用 Provider；同 turn 固定配置/插件版本快照，热更新下一 turn
-  生效，token 触发重建只换话题段/历史。测试：`spec/agents/context_turn_runtime_spec.cr`、`spec/platform/cli/context_wiring_e2e_spec.cr`；
-  E7–E9 证据见 `docs/design/review/m12.7-wp3-acceptance.md`。
+  `fail_closed`（默认）或 `builtin`，`context.budget_tokens` 默认 0；继承链为内置默认 → 顶层 `context` →
+  `agents.<id>.context` 逐字段覆盖。未知插件/未启用/manifest 未声明 `provides`/capability 未全批准，以及选中同时声明
+  `llm.request.before` 的 builder 插件，均装载期 fail-closed 拒绝并保留旧快照；安装/启用/卸载插件不静默替换或悬空引用。
+- **请求变换边界**：`llm.request.before` 仅限 Provider 请求前通用变换/观察，不得与 `ContextBuilder` 同时改写同一 messages；
+  冲突配置装载期拒绝。`session.compact.before/after` 保持 observe（不能 veto 或替换摘要），不冒充 `SessionCompactor`
+  扩展点；可替换压缩器经显式契约派发（WP4 运行时/WP5 插件派发）。
+- **WP2 内置实现、预算与有界检索（#1155）**：`BuiltinContextBuilder`（`builtin_builder.cr`）默认保持 `memory.window` 尾部
+  窗口（缺省 50），输出宿主不可删段→尾部历史→当前输入→ReAct；`expand_window` 仅在显式开启且有正预算时扩窗，与旧
+  `TopicPrefix`/`TranscriptMessages` 尾部窗口对照组等价。`Sessions::ContextHistory`（`src/sessions/context_history.cr`）返回
+  完整历史/话题段 open 段原文，`WindowSlice` 显式记录丢弃范围，`load_topic` 将 sealed 摘要作为宿主 system 段、open 段
+  原文交 builder 按窗口/预算裁剪。`Context::TokenEstimate`/`HostBudget`（`token_budget.cr`）委托既有估算（CJK 1 token/字、
+  其余约 4 字符 1 token）；插件估算只记 `advisory_tokens`，宿主重算并截断可选消息，仍超预算或 `allow_truncate=false` 抛
+  `budget_exceeded`；诊断只保留预算/估算/截断范围/记忆标识等白名单字段，不复制正文或插件任意 metadata/warnings。
+  `Context::BoundedRetrieval`/`MemoryRetrieval`（`bounded_retrieval.cr`、`memory_retrieval.cr`）限定调用次数/超时/条数/字节与
+  缓存上界，失败 fail-closed，显式 `on_error: builtin` 有界回退且 `fallback_used`/原错误码可见；日志不含查询/异常正文。
+  测试：`spec/agents/context_builtin_spec.cr`、`context_budget_spec.cr`、`context_retrieval_spec.cr`、`spec/sessions/context_history_spec.cr`；
+  E4–E6 见 `docs/design/review/m12.7-wp2-acceptance.md`。
+- **WP3 每轮接线、失败回退与请求边界（#1156）**：`GatewayContext`（`src/platform/cli/gateway_context.cr`）在 turn 起始取
+  配置/插件版本快照并组装宿主强制段（identity/soul/memory/user/tool/approval/security/roster/referral/drops 与
+  `ContextHistory.load_topic` 摘要段）；`Context::TurnRuntime`（`turn_runtime.cr`）在首轮与每次 ReAct 迭代前调用
+  ContextBuilder，把宿主段合并回单条 system、摘要独立 system，并将工具调用、`tool result (...)` 与 steer 作为 mandatory
+  ReAct 输入传入；`AgentContextExecution`（`agent_execution.cr`）逐轮重算并保留工具/副作用/checkpoint/stop/drain 语义，
+  无 `context_runtime` 的 legacy 路径不变。失败默认 fail-closed：回复 `(context error: <code>)`、Provider 不调用、审计记录
+  round/builder/版本/错误码且不含正文；显式 `on_error: builtin` 只做一次有界回退，回复尾注
+  `[context fallback: builtin after <code>]`、诊断 `fallback_used` 与审计 warn 可见；拒绝删改强制段/ReAct/当前用户输入。
+  context 模式下 `llm.request.before` 仅允许 gate/observe，非空 `system_append` 按双路径冲突拒绝（`authority_violation` +
+  `context_request_conflict` 审计）且不调用 Provider；同 turn 固定配置/插件版本快照，热更新下一 turn 生效，token 触发重建只换
+  话题段/历史。测试：`spec/agents/context_turn_runtime_spec.cr`、`spec/platform/cli/context_wiring_e2e_spec.cr`；E7–E9 见
+  `docs/design/review/m12.7-wp3-acceptance.md`。
+- **WP4 压缩器运行时、规范化上下文审计与重放（#1157）**：`Context::CompactionRuntime`（`src/sessions/compaction/context_compactor*.cr`）
+  统一契约压缩器与 builtin 适配（`BuiltinCompactor` 延续旧 `LLMCompactor` 输入/提示词/对照，摘要版本 `llm_prompt_v1` 等）；插件经 resolver seam 提供
+  `CompactorSnapshot`，宿主校验输出 schema/长度/预算/来源 hash/保留边界/插件版本快照，失败默认 fail-closed 并写结构化审计（日志 +
+  `session_compaction_audits`，不含正文/摘要/异常文本）；显式 `on_error: builtin` 仅一次有界回退且 `fallback_used`/`primary_error_code` 可见，回退失败不触发 after。
+  `SegmentSealer`/`CompactionRunner#run_compaction` 透传 `CompactionOutcome`；`Store#seal_topic_segment` 在封口事务内校验 `summary_version`/`source_hash`/`source_message_ids`/前序 summary hash 链并原子写段元数据、memo 与审计行（拒绝无来源覆盖/错链/重复封口）；归档压缩走同一运行时，摘要转写行与审计同事务。
+  迁移 v26 只追加（`context_audit_store.cr`/`context_audit_methods.cr`：新建 `context_turn_audits`/`session_compaction_audits`，
+  `session_topic_segments` 增版本/hash/来源范围/ids/保留边界/前序 hash/审计列，存量保留）；`Context::TurnAudit`（`turn_audit.cr`）在 Provider 前
+  按 `(session_key,turn_id,round)` 落快照（消息引用/内容 hash、摘要 hash、插件版本快照、token 估算、provider 消息 hash），`audit_json` 不含正文/凭据、
+  `snapshot_json` 供重放，同键同 hash 幂等、异 hash 拒绝；`Context::Replay` 只读快照重建 `BuiltRound`，零 builder/检索/插件调用，校验不一致 `source_mismatch` fail-closed。
+  测试：`spec/sessions/compaction/context_compactor_{runtime,chain}_spec.cr`、`spec/platform/store/context_audit_store_spec.cr`、`spec/agents/context_turn_audit_spec.cr`、`spec/platform/cli/context_audit_e2e_spec.cr`；E10–E12 见 `docs/design/review/m12.7-wp4-acceptance.md`。
 
 ### 6.2 记忆分层
 

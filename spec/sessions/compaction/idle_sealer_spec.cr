@@ -32,17 +32,19 @@ class IsFixedCompactor < ::Sebas::Sessions::Compaction::SessionCompactor
   end
 end
 
-# 模拟「transcript 快照读出后、封口前」来了新消息：读出后追加一行
-class IdlLateAppendStore < ::Sebas::Platform::Store::Store
-  property? late_done = false
+# 模拟「transcript 快照读出后、封口前」来了新消息：压缩期间追加一行（不改 Store 子类，
+# 避免 Store 虚拟类型触发 Crystal 1.22 codegen 缺陷；语义与原竞态用例一致）
+class IsLateAppendCompactor < ::Sebas::Sessions::Compaction::SessionCompactor
+  def initialize(@store : ::Sebas::Platform::Store::Store)
+    @late_done = false
+  end
 
-  def transcripts(session_key : String, after_cursor : Int64? = nil) : Array(::Sebas::Platform::Store::TranscriptRow)
-    rows = super
+  def compact(session_key : String, transcript : Array(String)) : ::Sebas::Sessions::Compaction::CompactionResult
     unless @late_done
       @late_done = true
-      append_transcript(session_key, "user", "late message arriving during seal")
+      @store.append_transcript(session_key, "user", "late message arriving during seal")
     end
-    rows
+    ::Sebas::Sessions::Compaction::CompactionResult.new("占位摘要 #{transcript.size} 条", 42, 0)
   end
 end
 
@@ -247,7 +249,7 @@ module Sebas
     it "封口竞态（#554 m1）：快照后到达的消息不被划入未摘要的已封段，落入下一 open 段" do
       dir = Path[Dir.tempdir, "sebas-idle-sealer-spec", Random::Secure.hex(4)]
       FileUtils.mkdir_p(dir)
-      store = IdlLateAppendStore.new(dir / "sebas.db")
+      store = ::Sebas::Platform::Store::Store.new(dir / "sebas.db")
       lifecycle = Sessions::Lifecycle::Store.new(store, dir)
       begin
         config = idl_config(<<-YAML)
@@ -263,7 +265,7 @@ module Sebas
         idl_backdate(store, key, 40.minutes)
 
         sealer = Sessions::Compaction::IdleSealer.new(store, lifecycle,
-          Sessions::Compaction::CompactionRunner.new, IsFixedCompactor.new,
+          Sessions::Compaction::CompactionRunner.new, IsLateAppendCompactor.new(store),
           clock: -> { ::Time.utc }, config_provider: -> { config })
         sealer.scan_once.should eq(1)
         sealed = store.sealed_topic_segments(key, 5).first

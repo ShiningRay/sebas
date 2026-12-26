@@ -6,6 +6,7 @@ require "../../platform/bus/bus"
 require "../../platform/store/session_query_store"
 require "../compaction/compactor"
 require "file_utils"
+require "./archive_compaction"
 
 # 会话生命周期治理（M4.4-WP3，Q8 拆分第二块；提案 M4 门槛）：
 # sessions 元数据表（store 第 9 表）+ 状态机 active/dormant/archived +
@@ -38,6 +39,7 @@ module Sebas
       STATUSES = %w[active dormant archived]
 
       class Store
+        include ArchiveCompaction
         @base_dir : Path?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, base_dir : Path | String? = nil)
@@ -245,8 +247,9 @@ module Sebas
         # 封口摘要只落段行，不得再写 role=compaction 转写（#160 勘误 5）。
         def seal_segment(session_key : String, anchor : Int64,
                          summary : ::Sebas::Platform::Store::TopicSegmentSummary = ::Sebas::Platform::Store::TopicSegmentSummary.none,
-                         source : String = "unknown", event_id : String? = nil) : ::Sebas::Platform::Store::TopicSegmentSeal?
-          @store.seal_topic_segment(session_key, anchor, summary, source, event_id)
+                         source : String = "unknown", event_id : String? = nil,
+                         compaction_audit : ::Sebas::Platform::Store::CompactionAuditRecord? = nil) : ::Sebas::Platform::Store::TopicSegmentSeal?
+          @store.seal_topic_segment(session_key, anchor, summary, source, event_id, compaction_audit)
         end
 
         # 归档前的话题段处置（契约 §4.2；M4x-TopicSeg-WP1 调整「archive 必跑
@@ -284,31 +287,6 @@ module Sebas
         rescue ex : ::Exception
           Log.error(exception: ex) { "archive refused: topic segment seal failed (session=#{session_key}); session left unarchived" }
           false
-        end
-
-        # 归档前压缩：转写 → compactor → 摘要落 store（session_note）；
-        # hook_bus.observe("session.compact.before"/"after") 由 CompactionRunner
-        # 真实派发（生产路径证据）。compactor 未装配 = 跳过（无假 hook 声称
-        # 生产压缩——WBS 依赖节口径）；装配了 compactor 才算真实触发。
-        # 这是 role=compaction 转写的唯一写入口，只发生在归档（会话此后只读）；
-        # 话题段封口不得复用本路径（#160 勘误 5）。
-        private def run_compaction_on_archive(session_key : String) : Nil
-          runner = @compaction_runner
-          compactor = @session_compactor
-          return unless runner && compactor
-          begin
-            # 转写读取纳入隔离（M3-WP5 review）：读失败与压缩失败同路径，
-            # 归档不因压缩链路中断
-            transcript = @store.transcripts(session_key).map(&.content)
-            return if transcript.empty?
-            runner.run(compactor, session_key, transcript) do |result|
-              # 摘要落转写（唯一提交方=调用方，role=compaction；compact.after
-              # 于提交成功后由 runner 派发）
-              @store.append_transcript(session_key, "compaction", result.summary)
-            end
-          rescue ex
-            Log.warn(exception: ex) { "compaction on archive failed (session=#{session_key}); archiving continues" }
-          end
         end
 
         # 归档原因 memo 键（M6.7-WP3，#412）：archive 落、GC 读，二次事件

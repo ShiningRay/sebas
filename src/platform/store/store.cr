@@ -24,6 +24,9 @@ require "./notice_store"
 require "./inbound_raw_store"
 require "./inbound_drops_store"
 require "./inbound_raw_sweep"
+require "./context_audit_store"
+require "./context_audit_methods"
+require "./topic_segment_compaction"
 require "../bus/message_source"
 require "../bus/inbound_sanitize"
 require "digest/sha256"
@@ -910,6 +913,9 @@ module Sebas
         # v25（M12.3-WP3 #1040）：email 丢弃可观测 inbound_drops（只存元数据，
         # 不存正文/原件），见 inbound_drops_store.cr。
         Migration.new(25, INBOUND_DROPS_SCHEMA_V25 + INBOUND_RAW_TOMBSTONE_SCHEMA_V25),
+        # v26（M12.7-WP4 #1157）：规范化上下文审计/压缩审计表与话题段摘要元数据列
+        # （只追加，不改已发布语句），见 context_audit_store.cr。
+        Migration.new(26, CONTEXT_AUDIT_SCHEMA_V26 + TOPIC_SEGMENT_METADATA_MIGRATION_V26),
       ]
 
       class Store
@@ -927,12 +933,14 @@ module Sebas
         include ::Sebas::Platform::Store::TuiSubmissionStoreMethods
         include ::Sebas::Platform::Store::ProjectionStoreMethods
         include ::Sebas::Platform::Store::TopicSegmentStoreMethods
+        include ::Sebas::Platform::Store::TopicSegmentCompactionMethods
         include ::Sebas::Platform::Store::TranscriptSourceStoreMethods
         include ::Sebas::Platform::Store::TranscriptSearchStoreMethods
         include ::Sebas::Platform::Store::NoticeStoreMethods
         include ::Sebas::Platform::Store::InboundRawStoreMethods
         include ::Sebas::Platform::Store::InboundDropsStoreMethods
         include ::Sebas::Platform::Store::InboundRawSweepMethods
+        include ::Sebas::Platform::Store::ContextAuditStoreMethods
 
         getter db : ::DB::Database
         getter path : Path

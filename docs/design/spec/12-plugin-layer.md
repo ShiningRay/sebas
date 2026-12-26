@@ -271,6 +271,5 @@ end
   `code: reason`），gate 停链、transform fail-closed；
 - hook 优先级经 manifest 独立字段 `hook_priorities`（键为已声明 hook 名，
   缺省 0），保持 WP4 既有 manifest 形状向后兼容；
-- `session.compact.*` 由 `SessionCompactor` 接口 + `CompactionRunner` 协议承载
-  （无生产压缩器，WBS 依赖节口径）；`memory.remember.*` 由受控 memory.driver
-  （进程内过渡实现）承载，生产持久化随 memory.backend 选择机制接入。
+- `session.compact.before/after` 仅是 observe 通知，不派发压缩器（M12.7-WP4 #1157 可替换压缩器经
+  `CompactionRuntime` + `Context::SessionCompactor` 契约运行，非本 hook）；`memory.remember.*` 由受控 memory.driver（进程内过渡实现）承载，生产持久化随 memory.backend 选择机制接入。

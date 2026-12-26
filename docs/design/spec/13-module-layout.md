@@ -100,11 +100,16 @@ src/platform/
                            # run_recovery_store.cr：outcome_unknown 标记读写（终态保护，M5.1-WP4）；
                            # external_mirror_store.cr：外部日历/TODO 只读镜像与 ExternalLink 四表仓储
                            # （六类元数据分列存储、五元组复合主键禁 UID 归并、RawSnapshot 原文留存，M6.1-WP1）；
-                           # topic_segment_store.cr：话题段仓储——session_topic_segments 表（TOPIC_SEGMENT_SCHEMA_V12）
-                           # 与开段/锚点封口/取段；开段与封口各自同事务维护 sessions.status 的 dormant⇄active；
-                           # M12.8-WP1 #1160 seal_topic_segment 增可选 source/event_id，成功提交后统一 info
-                           # （session_key/segment_id/seq/anchor/summary_tokens 可选/sealed_at/source/event_id 可选），失败不记
-                           # （M4x-TopicSeg-WP1 #539；契约 topic-segment-compaction.md §3/§4/§10）；session_query_store.cr：sessions.list 会话行/单行/隐式 active 行查询（SessionQueryRow），M12.8-WP2 #1161 增 sealed_segment_count/last_sealed_at（session_topic_segments 按 session_key 聚合 sealed COUNT/MAX，无段 0/null，复用既有索引前缀，不新增覆盖索引）
+                           # topic_segment_store.cr：话题段仓储——session_topic_segments 表（TOPIC_SEGMENT_SCHEMA_V12）与
+                           # 开段/锚点封口/取段；开段与封口各自同事务维护 sessions.status 的 dormant⇄active；
+                           # M12.8-WP1 #1160 seal_topic_segment 增可选 source/event_id（成功统一 info，失败不记）；
+                           # M4x-TopicSeg-WP1 #539；契约 topic-segment-compaction.md §3/§4/§10；
+                           # topic_segment_compaction.cr（M12.7-WP4 #1157）：封口事务内摘要元数据校验/前序 summary hash 链/
+                           # compaction memo/成功审计行写入；context_audit_store.cr + context_audit_methods.cr：v26 只向前迁移
+                           # context_turn_audits / session_compaction_audits 与规范化上下文审计/压缩审计读写（幂等+hash 冲突拒绝）；
+                           # session_query_store.cr：sessions.list 会话行/单行/隐式 active 行查询（SessionQueryRow），M12.8-WP2 #1161
+                           # 增 sealed_segment_count/last_sealed_at（session_topic_segments 按 session_key 聚合 sealed COUNT/MAX，
+                           # 无段 0/null，复用既有索引前缀，不新增覆盖索引）
                            # search_text.cr：会话检索文本规范化纯函数（CJK 单字预切分入库、查询转带引号短语 AND、
                            # 不透传 FTS5 语法；M11.5-WP1 #971，契约 transcript-full-text-search.md §4.2）
                            # transcript_search_store.cr：会话全文索引原语（TranscriptSearchStoreMethods：
@@ -160,28 +165,20 @@ src/sessions/
                                 # 批间 20ms 让出、失败退避封顶 60s、格式版本不等重建、drain 同步追平）；gateway 在
                                 # wire_compaction 装配，run 启动 / shutdown 与 IdleSealer 同停 / reload 复用实例
   compaction/               # 话题段压缩（M4x-TopicSeg-WP1/WP2 起；M11.6 #980–#982 配置与触发；M11.7 #1213 终态封口）：
-                            # settings.cr：Settings.resolve（配置链与 token 阈值解析，默认 enabled=true / ratio=0.8 /
-                            # context_window=32000 / 阈值 25600；M11.6-WP1 #980，契约 compaction-token-trigger.md §4.6）；
-                            # token_estimate.cr：TokenEstimate 唯一估算实现（文本/文本列表/消息列表；旧的
-                            # IdleSealer / LLMCompactor / RequestMetrics estimate_tokens 保留签名并委托，#980）；
-                            # token_trigger.cr：TokenTrigger 纯函数判定（Calibration / Decision、evaluate、over_threshold?；
-                            # 四条件与锚点取 open 段倒数第二条；M11.6-WP2 #981，契约 §4.2）；
-                            # segment_sealer.cr：SegmentSealer 共用封口过程（闲置/token//new/run 终态四路，CompactionRunner
-                            # → compactor → commit seal_segment；封口前与提交前复核 open 段 id，冲突抛 SealConflict；
-                            # M11.7-WP2 #1213 增可选 min_tokens 入参，低于阈值无摘要直封；#981；M12.8-WP1 #1160 透传 source/event_id）；
-                            # run_terminal_sealer.cr：RunTerminalSealer 五步（无 open 段返回 / 空段跳过 / 小段无摘要直封 /
-                            # 共用封口出摘要 / 锚点取快照最后一条原文 id；M11.7-WP2 #1213，契约
-                            # compaction-run-terminal-seal.md §4.4）；Result{outcome, segment_id}；
-                            # idle_sealer.cr / llm_compactor.cr / compactor.cr：闲置扫描 supervisor（30s；M12.8-WP1 #1160
-                            # 每轮 scan debug scanned=N sealed=M，封口 source=idle）、LLM 摘要器（成功 info model/
-                            # input_entries/input_chars/summary_tokens，截断 info 保留）与 SessionCompactor / CompactionRunner 协议
+                            # settings.cr：Settings.resolve（配置链/token 阈值，默认 enabled=true / ratio=0.8 / context_window=32000 / 阈值 25600；#980）；
+                            # token_estimate.cr：TokenEstimate 唯一估算实现（文本/列表/消息；旧 IdleSealer/LLMCompactor/RequestMetrics 委托，#980）；token_trigger.cr：TokenTrigger 判定（四条件与锚点取 open 段倒数第二条；#981）；
+                            # segment_sealer.cr：SegmentSealer 共用封口过程（闲置/token//new/run 终态四路，CompactionRunner → compactor → commit seal_segment；前后复核 open 段 id，冲突抛 SealConflict；#1213 可选 min_tokens；#981；#1160 透传 source/event_id；#1157 透传 CompactionOutcome/元数据与审计）；
+                            # run_terminal_sealer.cr：RunTerminalSealer 五步（无 open 段返回/空段跳过/小段无摘要直封/共用封口出摘要/锚点取快照最后一条原文 id；#1213，契约 compaction-run-terminal-seal.md §4.4）；Result{outcome, segment_id}；
+                            # idle_sealer.cr / llm_compactor.cr / compactor.cr：闲置扫描 supervisor（30s；#1160 scan debug scanned=N sealed=M，封口 source=idle）、LLM 摘要器（成功 info model/input_entries/input_chars/summary_tokens，截断 info 保留）与 SessionCompactor / CompactionRunner 协议；
+                            # context_compactor{,_support,_runner}.cr（M12.7-WP4 #1157）：CompactionRuntime/BuiltinCompactor/CompactorSnapshot/CompactionOutcome 契约运行时、插件 seam、on_error 有界回退与失败审计、CompactionRunner#run_compaction（before→runtime→宿主 commit→after）；
+                            # lifecycle/archive_compaction.cr（#1157）：归档压缩同运行时，摘要转写行与成功审计同事务（不半写）
 src/agents/
   agent.cr                 # Agent 实例（大脑：人格+记忆+会话库+工具集+模型）
   identity_prompt.cr       # M11.8-WP1 #1215：IdentityFacts 单一投影、IdentityPrompt.build 身份块纯函数、
                            # Identity::Settings 配置继承与 fallback 候选身份改写（契约 agent-identity-prompt.md §4–§6）
   context/                 # M12.7-WP1 #1154：contract.cr ContextBuilder/SessionCompactor 契约类型/错误码/宿主校验；
                            # settings.cr 配置继承（默认→顶层 context→agents.<id>.context），context_contract.cr 入口
-                           # M12.7-WP2 #1155：builtin_builder.cr 内置尾部窗口/扩窗与不可删段；token_budget.cr 宿主估算/预算/审计；bounded_retrieval.cr 有界检索限额/超时/缓存与 Q3 策略；memory_retrieval.cr FTS5 适配；M12.7-WP3 #1156：turn_runtime.cr 每轮快照/失败回退/冲突审计、agent_execution.cr 逐轮执行
+                           # M12.7-WP2 #1155：builtin_builder.cr 内置尾部窗口/扩窗与不可删段；token_budget.cr 宿主估算/预算/审计；bounded_retrieval.cr 有界检索限额/超时/缓存与 Q3 策略；memory_retrieval.cr FTS5 适配；M12.7-WP3 #1156：turn_runtime.cr 每轮快照/失败回退/冲突审计、agent_execution.cr 逐轮执行；M12.7-WP4 #1157：turn_audit{,_verify}.cr 规范化上下文审计与重放
   self_config_view.cr      # M12.9-WP1 #1164：SelfConfigView 自身生效配置纯投影器（schema_version/agent_id、
                            # model/limits/tools/skills 四分区闭集与来源层；不读文件/ENV；契约 agent-config-self-view.md §4）
   agent_roster.cr          # M12.4-WP2 #1049：AgentRoster::Entry（id/display_name/category/tags）与

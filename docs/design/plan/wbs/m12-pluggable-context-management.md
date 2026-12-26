@@ -102,6 +102,18 @@ M12 子期 M12.7，Automation order `[12, 7, n]`，排在 M12.6 之后；五个�
 - 验收：契约 §11 的 E10–E12；builtin 压缩对照组不回归；重放零重新检索/插件调用。
 - Automation scope：`src/sessions/`、`src/platform/store/`、`src/agents/`、`spec/sessions/`、
   `spec/platform/`、`spec/agents/`、`docs/`。
+- 实现记录（#1157，2026-12-26）：`src/sessions/compaction/context_compactor{,_support,_runner}.cr` 落
+  `CompactionRuntime`/`BuiltinCompactor`/`CompactorSnapshot`/`CompactionOutcome` 与 `CompactionRunner#run_compaction`，
+  builtin 适配保持旧 `LLMCompactor` 输入/提示词/对照；输出校验（schema/长度/预算/来源 hash/保留边界/插件版本）失败默认
+  fail-closed 并写 `session_compaction_audits`（不含正文/摘要/异常文本），`on_error: builtin` 一次有界回退可见；
+  `src/sessions/compaction/segment_sealer.cr`、`src/sessions/lifecycle/{lifecycle,archive_compaction}.cr` 接入宿主提交，
+  `Store#seal_topic_segment` v26 事务写摘要版本/hash/来源范围/ids/保留边界/前序 hash/审计/memo（拒绝无来源覆盖/错链）；
+  `src/platform/store/{context_audit_store,context_audit_methods,topic_segment_compaction}.cr` 只向前迁移 v26；
+  `src/agents/context/{turn_audit,turn_audit_verify,turn_runtime,agent_execution}.cr` 按 turn/round 落规范化上下文审计并接 Replay（零
+  builder/检索/插件调用，篡改 fail-closed）。测试见 `spec/sessions/compaction/context_compactor_{runtime,chain}_spec.cr`、
+  `spec/platform/store/context_audit_store_spec.cr`、`spec/agents/context_turn_audit_spec.cr`、
+  `spec/platform/cli/context_audit_e2e_spec.cr`；E10–E12 证据见 `docs/design/review/m12.7-wp4-acceptance.md`。WP5 插件派发与
+  示例策略仍未实现。
 
 ### M12.7-WP5 插件派发接线、示例策略与独立验收：摘要+最近消息+FTS5 检索与 m12-gate 增补（2–4 pd，#1158）
 

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "../../log"
+require "./context_audit_store"
 
 # 话题段存储（M4x-TopicSeg-WP1 #539；契约 topic-segment-compaction.md §2/§3/§4）。
 #
@@ -79,15 +80,41 @@ module Sebas
         has_open_items : Bool,
         model : String?,
         created_at : String,
-        sealed_at : String?
+        sealed_at : String?,
+        summary_version : String? = nil,
+        summary_hash : String? = nil,
+        source_hash : String? = nil,
+        source_first_message_id : String? = nil,
+        source_last_message_id : String? = nil,
+        source_message_ids : Array(String) = [] of String,
+        first_retained_message_id : String? = nil,
+        retained_messages : Int32? = nil,
+        dropped_messages : Int32? = nil,
+        previous_summary_hash : String? = nil,
+        compaction_audit_json : String? = nil do
+        def compaction_audit : String?
+          @compaction_audit_json
+        end
+      end
 
       # 封口时由调用方注入的摘要（契约 §2.3）；本包不生成摘要内容——未注入即全空。
       # 只有摘要正文按位置必填：只带正文即可封口，其余元数据按需补。
       record TopicSegmentSummary,
         summary_text : String?, summary_tokens : Int32? = nil, topic_title : String? = nil,
-        has_open_items : Bool = false, model : String? = nil do
+        has_open_items : Bool = false, model : String? = nil,
+        summary_version : String? = nil, summary_hash : String? = nil, source_hash : String? = nil,
+        source_first_message_id : String? = nil, source_last_message_id : String? = nil,
+        source_message_ids : Array(String) = [] of String,
+        first_retained_message_id : String? = nil, retained_messages : Int32? = nil,
+        dropped_messages : Int32? = nil, previous_summary_hash : String? = nil,
+        compaction_audit : String? = nil do
         def self.none : self
           new(nil)
+        end
+
+        def compaction_metadata? : Bool
+          version = @summary_version
+          !version.nil? && !version.strip.empty?
         end
       end
 
@@ -98,13 +125,16 @@ module Sebas
       module TopicSegmentStoreMethods
         TOPIC_SEGMENT_COLUMNS =
           "segment_id, session_key, seq, status, first_transcript_id, last_transcript_id, " \
-          "summary_text, summary_tokens, topic_title, has_open_items, model, created_at, sealed_at"
+          "summary_text, summary_tokens, topic_title, has_open_items, model, created_at, sealed_at, " \
+          "summary_version, summary_hash, source_hash, source_first_message_id, " \
+          "source_last_message_id, source_message_ids, first_retained_message_id, " \
+          "retained_messages, dropped_messages, previous_summary_hash, compaction_audit"
 
         # 开段语句（自足、原子）：只对 sessions 行存在、非分身、未归档且当前无 open 段
         # 的会话插入下一段——取号（seq）、段首（上段尾 + 1）与守卫都在语句内，并发方
         # 在写锁上串行，后到者看到先到者的 open 段即不再插入；部分唯一索引兜底。
         # 绑定顺序：段 id 哈希、created_at、session_key（取号）、session_key（守卫）。
-        TOPIC_SEGMENT_OPEN_SQL = <<-SQL
+        TOPIC_SEGMENT_OPEN_SQL = <<-SQL # ameba:disable Style/MultilineStringLiteral
           INSERT INTO session_topic_segments
             (segment_id, session_key, seq, status, first_transcript_id, last_transcript_id, created_at)
           SELECT 'seg:' || ? || ':' || (t.seq + 1), s.session_key, t.seq + 1, 'open',
@@ -147,7 +177,8 @@ module Sebas
         # 只转 agent/tool，其余原样透传给 provider（#160 勘误 5）。
         def seal_topic_segment(session_key : String, anchor : Int64,
                                summary : TopicSegmentSummary = TopicSegmentSummary.none,
-                               source : String = "unknown", event_id : String? = nil) : TopicSegmentSeal?
+                               source : String = "unknown", event_id : String? = nil,
+                               compaction_audit : CompactionAuditRecord? = nil) : TopicSegmentSeal?
           outcome = nil
           @db.transaction do |tx|
             conn = tx.connection
@@ -155,9 +186,16 @@ module Sebas
             next if open.nil?
             tail = conn.query_one?("SELECT MAX(id) FROM transcripts WHERE session_key = ?", session_key, as: Int64?)
             validate_seal_anchor!(open, anchor, tail)
+            effective_summary = resolve_compaction_summary!(conn, session_key, summary)
 
             at = ::Time.utc.to_rfc3339(fraction_digits: 9)
-            seal_open_row(conn, open, anchor, summary, at)
+            seal_open_row(conn, open, anchor, effective_summary, at)
+            if effective_summary.compaction_metadata?
+              if audit = compaction_audit
+                insert_compaction_audit_row(conn, audit)
+              end
+              write_compaction_memo!(conn, open, anchor, effective_summary, at)
+            end
             sealed = topic_segment_by_id(conn, open.segment_id)
             next_open = nil
             if (tail_id = tail) && tail_id > anchor
@@ -305,19 +343,6 @@ module Sebas
           end
         end
 
-        # 把 open 段行置 sealed：写入锚点与调用方注入的摘要字段。只落段行，不写转写。
-        private def seal_open_row(conn : ::DB::Connection, open : TopicSegment, anchor : Int64,
-                                  summary : TopicSegmentSummary, at : String) : Nil
-          conn.exec(
-            "UPDATE session_topic_segments SET status = 'sealed', last_transcript_id = ?, sealed_at = ?, " \
-            "summary_text = ?, summary_tokens = ?, topic_title = ?, has_open_items = ?, model = ? " \
-            "WHERE segment_id = ?",
-            anchor, at, summary.summary_text, summary.summary_tokens, summary.topic_title,
-            summary.has_open_items ? 1 : 0, summary.model, open.segment_id
-          )
-        end
-
-        # 开下一段（TOPIC_SEGMENT_OPEN_SQL 自带守卫：无 open 段才插入）
         private def insert_next_topic_segment(conn : ::DB::Connection, session_key : String, at : String) : Nil
           conn.exec(TOPIC_SEGMENT_OPEN_SQL, topic_segment_hash(session_key), at, session_key, session_key)
         end
@@ -335,19 +360,30 @@ module Sebas
 
         private def topic_segment_from(result_set : ::DB::ResultSet) : TopicSegment
           TopicSegment.new(
-            result_set.read(String),               # segment_id
-            result_set.read(String),               # session_key
-            result_set.read(Int64).to_i32,         # seq
-            result_set.read(String),               # status
-            result_set.read(Int64),                # first_transcript_id
-            result_set.read(Int64),                # last_transcript_id
-            result_set.read(String?),              # summary_text
-            result_set.read(Int64?).try(&.to_i32), # summary_tokens
-            result_set.read(String?),              # topic_title
-            result_set.read(Int64) != 0,           # has_open_items
-            result_set.read(String?),              # model
-            result_set.read(String),               # created_at
-            result_set.read(String?)               # sealed_at
+            result_set.read(String),                            # segment_id
+            result_set.read(String),                            # session_key
+            result_set.read(Int64).to_i32,                      # seq
+            result_set.read(String),                            # status
+            result_set.read(Int64),                             # first_transcript_id
+            result_set.read(Int64),                             # last_transcript_id
+            result_set.read(String?),                           # summary_text
+            result_set.read(Int64?).try(&.to_i32),              # summary_tokens
+            result_set.read(String?),                           # topic_title
+            result_set.read(Int64) != 0,                        # has_open_items
+            result_set.read(String?),                           # model
+            result_set.read(String),                            # created_at
+            result_set.read(String?),                           # sealed_at
+            result_set.read(String?),                           # summary_version
+            result_set.read(String?),                           # summary_hash
+            result_set.read(String?),                           # source_hash
+            result_set.read(String?),                           # source_first_message_id
+            result_set.read(String?),                           # source_last_message_id
+            parse_source_message_ids(result_set.read(String?)), # source_message_ids
+            result_set.read(String?),                           # first_retained_message_id
+            result_set.read(Int64?).try(&.to_i32),              # retained_messages
+            result_set.read(Int64?).try(&.to_i32),              # dropped_messages
+            result_set.read(String?),                           # previous_summary_hash
+            result_set.read(String?)                            # compaction_audit_json
           )
         end
       end
