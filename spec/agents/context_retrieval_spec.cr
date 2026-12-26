@@ -152,13 +152,13 @@ describe "有界 capability/记忆检索（M12.7-WP2 #1155 E6）" do
     limits = Sebas::Context::RetrievalLimits.new(
       max_calls: 2, timeout: 25.milliseconds, max_cache_entries: 4,
       max_cache_bytes: 1024, max_result_entries: 5, max_query_bytes: 128)
-    secret = "TIMEOUT-SECRET-BODY"
-    query = "timeout secret query #{secret}"
+    leak_text = "TIMEOUT-SECRET-BODY"
+    query = "timeout secret query #{leak_text}"
     started = Time.instant
     ::Log.capture("sebas.agents.context.retrieval", :warn) do |logs|
       slow = Sebas::Context::BoundedRetrieval.new(limits) do |_q|
         sleep 250.milliseconds
-        [cret_entry("late", secret)]
+        [cret_entry("late", leak_text)]
       end
       outcome = slow.search(query)
       elapsed = (Time.instant - started).total_milliseconds
@@ -170,30 +170,30 @@ describe "有界 capability/记忆检索（M12.7-WP2 #1155 E6）" do
       outcome.diagnostics.error_code.should eq("retrieval_timeout")
       slow.cache_entries.should eq(0)
       elapsed.should be < 200.0
-      outcome.diagnostics.to_s.should_not contain(secret)
-      outcome.inspect.should_not contain(secret)
+      outcome.diagnostics.to_s.should_not contain(leak_text)
+      outcome.inspect.should_not contain(leak_text)
       outcome.inspect.should_not contain(query)
       logs.check(:warn, /code=retrieval_timeout/)
-      logs.entry.message.should_not contain(secret)
+      logs.entry.message.should_not contain(leak_text)
       logs.entry.message.should_not contain(query)
     end
 
     # 失败尝试计入调用次数，且不写入缓存
     limits2 = Sebas::Context::RetrievalLimits.new(max_calls: 1, timeout: 1.second)
-    secret2 = "RAISED-SECRET-MESSAGE"
+    leak_text2 = "RAISED-SECRET-MESSAGE"
     ::Log.capture("sebas.agents.context.retrieval", :warn) do |logs|
       failing = Sebas::Context::BoundedRetrieval.new(limits2) do |query_value|
-        raise Exception.new("backend exploded on #{query_value} #{secret2}")
+        raise Exception.new("backend exploded on #{query_value} #{leak_text2}")
       end
-      failed = failing.search("broken #{secret2}")
+      failed = failing.search("broken #{leak_text2}")
       failed.ok?.should be_false
       failed.error_code.should eq("retrieval_failed")
       failed.entries.should be_empty
       failed.calls_used.should eq(1)
-      failed.diagnostics.to_s.should_not contain(secret2)
+      failed.diagnostics.to_s.should_not contain(leak_text2)
       failing.search("again").error_code.should eq("retrieval_calls_exhausted")
       logs.check(:warn, /code=retrieval_failed/)
-      logs.entry.message.should_not contain(secret2)
+      logs.entry.message.should_not contain(leak_text2)
     end
 
     unconfigured = Sebas::Context::BoundedRetrieval.new(limits)
