@@ -35,6 +35,20 @@ module Sebas
           end
         end
 
+        class AgentsGetHandler < CommandHandler
+          def name : String
+            "agents.get"
+          end
+
+          def http_method : String
+            "GET"
+          end
+
+          def call(commands : Commands, params : Params) : Result?
+            commands.agents_get(params)
+          end
+        end
+
         class AgentsImportHandler < CommandHandler
           def name : String
             "agents.import"

@@ -246,7 +246,7 @@ module Sebas
           _, nested_help, _ = cli1056_run(["sessions", "steer", "get", "--help"])
           nested_help.should contain("sebas sessions steer get <session_key>")
 
-          code, output, error_text = cli1056_run(["agents", "get", "main"])
+          code, output, error_text = cli1056_run(["agents", "nope"])
           code.should eq(2)
           output.should eq("")
           JSON.parse(error_text)["error"].as_s.should contain("unknown agents subcommand")

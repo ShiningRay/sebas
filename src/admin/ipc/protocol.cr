@@ -74,8 +74,18 @@ module Sebas
         {type: "response", id: id, ok: true, payload: payload}.to_json
       end
 
-      def self.error(id : String?, message : String) : String
-        {type: "response", id: id, ok: false, error: message}.to_json
+      # 可选机器可读错误码（M12.5-WP3 #1057）：只在给出时附 `code`；
+      # 旧调用保持 `{type,id,ok:false,error}` 兼容。
+      def self.error(id : String?, message : String, code : String? = nil) : String
+        JSON.build do |json|
+          json.object do
+            json.field "type", "response"
+            json.field "id", id
+            json.field "ok", false
+            json.field "error", message
+            json.field "code", code if code
+          end
+        end
       end
     end
   end

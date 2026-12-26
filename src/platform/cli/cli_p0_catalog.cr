@@ -314,7 +314,7 @@ module Sebas
           entry
         end
 
-        private def self.flag_help_lines(command : P0Command) : Array(String)
+        def self.flag_help_lines(command : P0Command) : Array(String)
           lines = command.flags.map do |flag|
             value = flag.takes_value? ? " <#{flag.value_name}>" : ""
             repeat = flag.repeatable? ? " (repeatable)" : ""

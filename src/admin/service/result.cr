@@ -15,9 +15,12 @@ module Sebas
         getter status : Int32
         getter payload : Hash(String, JSON::Any)?
         getter error : String?
+        # 可选机器可读错误类别（M12.5-WP3 #1057）：IPC error 帧原样带出；
+        # `ok=false` 与 `error` 文案保持兼容，HTTP 响应形状不变。
+        getter code : String?
 
         def initialize(@status : Int32, @payload : Hash(String, JSON::Any)? = nil,
-                       @error : String? = nil)
+                       @error : String? = nil, @code : String? = nil)
         end
 
         def ok? : Bool
@@ -25,22 +28,22 @@ module Sebas
         end
 
         def self.ok(payload : Hash(String, JSON::Any) = {} of String => JSON::Any,
-                    status : Int32 = 200) : Result
-          new(status, payload, nil)
+                    status : Int32 = 200, code : String? = nil) : Result
+          new(status, payload, nil, code)
         end
 
         # 组件未装配：命令存在但语义实现没接线，既不是 404 也不是空结果。
-        def self.unavailable(message : String) : Result
-          new(501, nil, message)
+        def self.unavailable(message : String, code : String? = "unavailable") : Result
+          new(501, nil, message, code)
         end
 
         # 入参校验失败（类型错、缺字段、非法枚举）：400。
-        def self.invalid(message : String) : Result
-          new(400, nil, message)
+        def self.invalid(message : String, code : String? = "invalid_request") : Result
+          new(400, nil, message, code)
         end
 
-        def self.failure(message : String, status : Int32 = 400) : Result
-          new(status, nil, message)
+        def self.failure(message : String, status : Int32 = 400, code : String? = nil) : Result
+          new(status, nil, message, code)
         end
       end
     end

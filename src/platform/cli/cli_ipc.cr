@@ -27,6 +27,7 @@ module Sebas
           auth = code == "unauthorized" || status == 401 ||
                  error == "#{command} requires an authenticated hello handshake"
           return {ExitCodes::AUTH, error, ""} if auth
+          return {ExitCodes::NOT_FOUND, error, ""} if code == "not_found"
           if NotFoundRegistry.match?(command, error)
             return {ExitCodes::NOT_FOUND, error, ""}
           end
