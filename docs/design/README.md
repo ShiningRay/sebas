@@ -32,6 +32,7 @@
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
+| [workflow-agent-turn.md](proposals/workflow-agent-turn.md) | — | workflow agent.turn 回合原语：DSL 白名单与参数闭集、按 workflow 派生回合归属会话与 M11.7 适用判定、Engine runner/会话锁桥接、Gateway keyed 串行回合执行器复用 agent_turn、report 模板扩 `${run.reply}`（#1246 accepted，M13.2） |
 | [context-inspector.md](proposals/context-inspector.md) | — | 上下文检查器：按会话检视模型上下文内容与逐段来源（preview 零副作用重建与 token 预检、observed 内存快照与插件链只读 trace、sessions.context 强制鉴权、OpenAI/Anthropic wire 投影）（#1254 accepted，M13.1） |
 | [session-segment-view.md](proposals/session-segment-view.md) | — | web 会话历史段视图（主仓侧）：sessions.segments 命令与 sessions.read segment_seq 夹取、68 条 manifest 基线、SessionArchive v2 信封与 v1 兼容回放、sebas-web 跨仓回链（#1080 accepted，M12.10） |
 | [agent-config-self-view.md](proposals/agent-config-self-view.md) | — | Agent 配置自省：脱敏自身生效配置只读视图 config.view_self（四分区字段闭集与来源层、复用 ProvidersView/ToolsView 口径、tools.allow 与前台只读裁剪、读调用审计；写入另案）（#1131 accepted，M12.9） |
