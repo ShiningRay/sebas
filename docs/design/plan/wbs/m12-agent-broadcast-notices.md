@@ -173,6 +173,10 @@ M12.4 五包（#1048–#1052）与 M12.5 六包（#1055–#1060，WP0 #1054 不�
 - 依赖：#1069（WP5）。
 - 验收：契约 §8 E1–E16 每项有证据或明确「未验证」；任一 No-Go 项复现即阻断并交回实现方；
   WP6 未过不得打 v0.10.0 tag。
+- 验收记录（2026-12-26，#1070）：新增 `spec/support/m12_6_acceptance_support.cr` 与
+  `spec/acceptance/m12_6_notices_{e2e,fault}_acceptance_spec.cr`（9+5 例）隔离实例覆盖 E1–E16、
+  故障注入与对照组；详表/门禁/CI/未验证项/发版检查清单见
+  [m12.6-acceptance.md](../../review/m12.6-acceptance.md) 与 `m12-gate.md` §10；未改实现。
 
 ## 4. DAG 与开工三闸
 
