@@ -275,5 +275,9 @@ M12.2 WP1–WP4 已合入，WP5 隔离实例独立验收 16 例、定向 110 例
   0 failures；全量 `crystal spec` 3810 examples / 0 failures / 0 errors / 11 pending（7:43）；format-check
   通过；ameba 1134 inspected / 0 failures；`check_docs` 236 文件 FAIL 0 WARN 66（与基线同）；`verify docs`
   与 `verify anchors`（158 条锚点/跳过 70 条外部引用）ok=true；`git diff --check` 与新增行凭据启发式 0 命中；
-  release build exit 0（342.8s，27,861,620 字节，`sebas 0.8.0 (6b5ef772b731)`）；PR CI 结果见 PR。
+  release build exit 0（342.8s，27,861,620 字节，`sebas 0.8.0 (6b5ef772b731)`）；PR CI run `52007065025`
+  （head `f20286b2`）attempt 2 全绿：`changes`/`docs`/`verify`/`ameba`/`e2e static`/`verify`/`verifier`/
+  `final-verdict` pass，`spec / ubuntu-latest` 12m1s、`spec / windows-latest` 12m16s pass；attempt 1 的
+  ubuntu 唯一失败为既有 M11.6 token 触发测量性能 spec `m11_6_compaction_token_measure_acceptance_spec.cr:66`
+  时序抖动（`delta_total=-14.68` vs `>=5`），`gh run rerun --failed` 后通过，与本卡改动无关。
 - 判定：Implementer 自动化验收通过；独立 Verifier 终验与 Go/No-Go 待做，WP3 未过不得打 v0.10.0 tag。
