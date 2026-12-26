@@ -145,7 +145,8 @@ M12.4 五包（#1048–#1052）与 M12.5 六包（#1055–#1060，WP0 #1054 不�
   `src/platform/cli/gateway_notice_health.cr` 接入 Gateway（后台 fiber ≤1s flush、`notices.enabled`、
   结构化正文、`max_body_bytes`/`max_targets` 拒绝 WARN、异常隔离）并在 `consume_bus` AccountEvent 分支
   tap publish 与 trigger dispatch 之后观察；新增 bus/supervisor/merger/Gateway 自动源 e2e spec。
-  定向回归 91 examples 绿；未验证：WP5–WP6（文档全量/独立验收）。
+  后台 flush fiber 经 wake channel 可停（shutdown 不泄漏）；定向回归 91 examples 绿；
+  未验证：WP5–WP6（文档全量/独立验收）。
 
 ### M12.6-WP5 契约与文档回写：spec 08/09/10/11/13、示例与 CHANGELOG（0.5–1 pd，#1069）
 
