@@ -5,6 +5,31 @@
 
 ## [Unreleased]
 
+- **记忆验证修复、memory.entries.list 与 Web 记忆 tab 接线**：事故根因是上轮 TUI 对「验证一下」未发出任何
+  tool 调用——`agent:main:local:tui:operator` 转录 143→144 之间无 tool 行、144 无 fenced JSON 工具块，
+  回复里的 `status: ok` / `seq=1` / `score=0.999` 不是 Sebas 返回值（真实 `memory.save` 回
+  `saved <kind>/<key>`、`memory.search` 回 `[kind] key: body` 或 `(no results)`）；`AgentRuntime` 按
+  `ToolCallParser.parse` 的 nil 把这段文本当终答返回。另因 `memory.search` 只有按词搜索、没有
+  count/list all，模型把三次零命中误判为空库，而 `memory.save` 的验证 key 与正文从未进库。修：
+  `MemorySearchTool` 的 `query` 可省略（缺省/空白时按 rowid 倒序列最近非会话条目并回
+  `N indexed memory entries` 总数，带 query 的原搜索输出不变）；`tool_protocol_prompt` 增加禁止编造
+  工具结果的硬边界（移入 `gateway_skills.cr` 守住 `gateway_dispatch.cr` 400 行体量闸）；Store 增
+  `memory_entries` / `memory_entries_count` / `search_memory_count` 与 `offset` 分页。新增只读管理命令
+  `memory.entries.list`（`GET /api/v1/memory.entries.list`，需 token，`agent_id` 必填并在当前配置中存在；
+  `query?/kind?/limit?/offset?`；回 `{agent_id,query,kind,limit,offset,total,truncated,entries}`；note 按
+  `<agent_id>:` 前缀归属过滤，`kind=session` 与非法参数 400；IPC/HTTP 同形，`Commands` 基线 80 条）。
+  sebas-web：Agent 详情「记忆」tab 与 `/memory` 改接 `memory.list / read / status` +
+  `memory.entries.list`，删去错接的 `projections.list` 与 `data.projections`（后端回 `{batches,total}`，
+  旧页恒显零）假空页；五层文件可点看全文、每日笔记按日期切换、保存条目可搜索/清空/展开、状态摘要、
+  agent 选择器与 i18n 同步，Coverage 矩阵改记真实命令。测试：`spec/admin/memory_admin_spec.cr` 新增
+  IPC/HTTP/归属/分页/错误用例（10 例 0 失败）、`spec/tools/executor_spec.cr` 新增枚举/kind/空 query
+  用例、`spec/platform/cli/skills_wiring_spec.cr` 锁反编造提示、manifest 与四份 spec 文档同步。
+  验证：`make build` 成功并重启网关；live `memory.entries.list?agent_id=main` 回 total=2 与两条条目，
+  query=workflow 回 1；headless Chrome 实测 `/#/agents/main?tab=memory` 显示 HISTORY.md 2,964 字节/9 行
+  与两条索引、搜索 workflow 命中 1、`/#/memory` 显示 agent 选择器；`pnpm lint` 0 error、`pnpm build`
+  通过；全量 `crystal spec` 3600 examples 余 3 failures + 9 errors 均为 macOS 既有基线（mcp_client_config
+  5、webhook 4、identity 3），无新增失败；`check_docs` FAIL 0、`verify docs` 通过。未验证：真实模型对新增
+  anti-fabrication 提示的遵从率；不做中文子串检索的 CJK 分词缺口仍不在本轮。
 - **P0 CLI 命令树与有界事件订阅（M12.5-WP2 #1056）** (#1267)：新增 `src/platform/cli/cli_p0_{model,runner,catalog,events}.cr`，将契约 §4.1 的 39 条命令/13 组（agents/templates/sessions/runs/approvals/commitments/today/checkpoints/deliveries/health/config/metrics/events）映射既有 IPC，复用 WP1 解析/输出/Transport（flag/位置参数→payload、`--input` 冲突、必填/类型校验）；认证透传服务端单源（写/REGISTRY 无 token 退 4，保留服务端原文）；`events.subscribe` 支持 `--limit`/`--duration`（默认 30s、先到先收口）、NDJSON 原样/`--pretty` 不合并、断连退 3 保留已输出；不升格 P1/P2、fork/join 与新增管理命令，保留 `accounts`/`mcp`/`gateway` 与 `agents import`。新增 mapping/真实隔离 Gateway e2e/事件三份 spec（10 examples 0 failures，含默认 30s 实测），既有 CLI 回归 45 examples 通过；全量 `crystal spec` 3671 examples 2 failures/2 errors/11 pending（仅既有 Windows 基线）、format-check、ameba 1064 files 0 issues、release build 11,983,360 bytes（`sebas 0.8.0 (8d9304e5473e)`）、`check_docs` FAIL 0 WARN 65、`verify docs`/`verify anchors`（156/72）通过；文档回写 spec 09/13/14、WBS 与 `docs/design/review/m12.5-wp2-acceptance.md`。未改 `src/admin/` 命令语义、既有业务 spec、提案或 `examples/`；未验证：真实 TTY/外部 harness、macOS 腿（暂停）、系统无 jq 的 P0 路径（复用 WP1 单测）、P1/P2 命令与部分服务端既有认证差异（原样透传）。
 - **M12.4-WP5 独立验收：E1–E12、故障注入与 M12 门禁增补（#1052）** (#1266)：新增隔离实例验收夹具 `spec/support/m12_4_acceptance_support.cr`（临时目录、真实 Gateway/Store/调度、Fake SMTP、捕获型 Provider、脚本化 `message_agent`）与验收 spec `spec/acceptance/m12_4_roster_e2e_acceptance_spec.cr`（8 例：E1 新 Gateway 直投、E2 热增/热删/registry-only/config-only 与失败闭包、E3 `max_hops`/hop memo/delivery_id/`expect_reply` 回投与幂等、E4/E5 工具与 admin/`tools.list`/allow/前台字段与裁剪面、E6 prompt 可见性与顺序、E7 32 条/4 KiB/64 标量/tags 8/净化、E8 字节稳定/reload/失败保旧/in-flight）及 `spec/acceptance/m12_4_roster_fault_acceptance_spec.cr`（2 例：E9 文档回写一致性、E10 凭据/隐私闭集/恶意控制字符/非法 UTF-8/空名册与 unknown/invalid/max_hops 失败闭包）；交付 `docs/design/review/m12.4-acceptance.md`（E1–E12 逐项证据、No-Go 六条、未验证项与发版清单）、`docs/design/review/m12-gate.md` §9 M12.4 段（206 物理/397 屏幕行 ≤400）、WBS 实现记录与 `docs/design/plan/schedule/gates.md` M12.4 状态；未改 `src/`、既有业务 spec 逻辑、提案或 `examples/`。本地验证：新增验收 10 例 0 失败、定向回归 81 例 0 失败、全量 3661 examples 2 failures/2 errors/11 pending（仅既有 Windows 基线 `tui_cli:131`/`runner_wp5:37`/`plugin_lifecycle:216/:360`）、format-check OK、ameba 1057 inspected 0 failures、release build 11,916,288 bytes（`sebas 0.8.0 (551c87816154)`）、`check_docs` 221 文件 FAIL 0 WARN 65、`verify docs`/`verify anchors`（156/72）通过；两平台 CI 见 PR #1266 checks（macOS 暂停）。未验证：大规模 agent 配置 token 成本/prompt cache、真实 provider 多轮工具、真实交互终端/外部 harness、并发 reload 压测、独立 Verifier 终验与 Maintainer Go/No-Go、M12 其余子期清零与 v0.10.0 发版。
 - **CLI 核心骨架、双模输出、0–6 退出码与 sebas ipc 逃生门（M12.5-WP1 #1055）** (#1265)：新增 `src/platform/cli/` 核心模块：`CLI::Context`（`PathContext`/`HomeResolver` 同源定位 config/data_dir/discovery，支持 `SEBAS_HOME`/`SEBAS_DISCOVERY`/`SEBAS_TOKEN`/`NO_COLOR`，不读取 `SEBAS_CONFIG`/HTTP env）、`ArgParser`/`GlobalOptions`/`Input`（`--input` 优先且同字段冲突退出 2，`--timeout` 默认 30s）、`Output`（TTY 表格/非 TTY JSON/`--json`/`--pretty`/系统 `jq` 缺失退出 2 且不静默降级/事件 NDJSON 逐行不合并/颜色仅 TTY 且无 `NO_COLOR`）、`Redactor`（`--verbose` 帧往返递归打码）、`CommandCatalog`（帮助/未知命令候选/命令注册）、`Transport`/`ExitMapper`（复用 `Admin::TUI::Client`，退出码 0–6；4 仅精确认证文案或 401/code，5 仅显式 `NotFoundRegistry` 登记，其余 1；stderr 单行 JSON）与 `sebas ipc <command> [--input <path|->] [--param key=value ...]` 逃生门；扩展 `admin/tui/client.cr` 可选 `token`/`discovery_reader`/`connect_timeout` 与 `request_outcome`（timeout/closed/protocol），旧 TUI 调用兼容；顶层未知命令退出 2 并给候选，旧入口行为保持。新增 `spec/platform/cli/cli_core_spec.cr`（7 例）、`cli_core_e2e_spec.cr`（4 例，真实隔离 Gateway + loopback fake IPC 覆盖退出码 0–6/输出/认证/jq 缺失/redaction）与 `spec/admin/tui/client_options_spec.cr`（1 例）。最小文档回写 spec 09/13/14 与 WBS（未改提案/示例）。本地验证：新增 12 例 0 失败、CLI/TUI 定向回归 604 例仅既有 Windows 基线 `tui_cli:131` 1 失败（0 errors/1 pending）、`format --check` 通过、ameba 1054 inspected 0 failures、`check_docs` FAIL 0 WARN 65（与基线一致）、`verify docs`/`anchors`(156/72) 通过、release build 11,916,288 bytes（`sebas 0.8.0 (21c447a4598f)`，合并前）。未验证：真实交互终端/Pseudo-TTY 手按、macOS 腿、真实外部 agent harness、全量 spec（见 PR CI）、WP2–WP6 命令树/SKILL/doctor/独立验收。

@@ -357,7 +357,7 @@ foreign/unknown 同为 `not_found`、`session_key` 越权 `scope_denied`、关�
 `inbound_drops` 表（仅元数据，`(session_key, notified_at)` 索引）；仅 email 的 `no_binding` 与
 `admission_rejected`（含前台 rejected）写入，duplicate/accepted 与其它渠道不写。`Gateway#agent_turn`
 把当前会话未通知 drops 附在系统提示末段（event_id/reason/bytes/peer/created_at）并置 `notified_at`，
-每行只提示一次、其它会话不可见、不进 transcript。只读命令 `inbound.drops.list` 注册进 79 条
+每行只提示一次、其它会话不可见、不进 transcript。只读命令 `inbound.drops.list` 注册进 80 条
 `Commands::COMMANDS`、IPC `CAPABILITIES` 与 `GET /api/v1/inbound.drops.list`，需管理 token（非匿名），
 支持 `limit`（1..200，缺省 50）与可选 `session_key`，只返回元数据、不含正文/原件/凭据。
 

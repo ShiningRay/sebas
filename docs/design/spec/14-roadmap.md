@@ -219,7 +219,7 @@
 > `inbound_drops`（元数据）与清理墓碑，`Store#sweep` 负责到期行/文件/附件、孤儿、`.part` 与失败隔离计数，
 > Gateway 启动同步 + 周期（默认 1h）执行；入站 scrub 覆盖 bus/schedule/前台/process/transcript 与
 > `strip_email_quote_junk`，合法内容逐字节不变；email `no_binding`/`admission_rejected` 落 `inbound_drops`
-> 并在同会话下一轮系统提示展示一次；新增只读 `inbound.drops.list`（`Commands` 79 条基线、IPC
+> 并在同会话下一轮系统提示展示一次；新增只读 `inbound.drops.list`（`Commands` 80 条基线、IPC
 > `CAPABILITIES`/HTTP 同源、需 token、limit/session_key 过滤、仅元数据）。WP4 #1041 文档全量、
 > WP5 #1042 独立验收仍待开工；真实 IMAP/真实邮件语料与三平台权限/长期 sweep 未实测。
 

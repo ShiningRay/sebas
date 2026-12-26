@@ -194,7 +194,7 @@ src/agents/
   memory/                  # 五层记忆文件原语与配置（layer/store/sensitive/settings/injection/
                            # history/notes/notes_watcher/consolidator）：SOUL/MEMORY/USER/HISTORY
                            # 读写、启动注入、每日笔记 FTS5 索引与 LLM 巩固【A5】；管理面
-                           # memory.* 服务在 src/admin/service/memory.cr
+                           # memory.* 服务在 src/admin/service/memory.cr + memory_entries.cr
   skills/                  # SKILL.md 机制【A7，升格为主要扩展通道】
   subagent.cr              # SubagentManager：ownership 找回 + 命名信号量（M3-WP3；
                            # DSL 面已移除【§8.2 #187】，内部构件待求助原语设计复用）
@@ -312,7 +312,7 @@ src/admin/
                           # 既有 mcp.tools.* Server Facade 帧不在 registry、语义不变
   service/inbound_drops.cr # M12.3-WP3 #1040：inbound.drops.list 只读服务（limit 1..200/session_key 过滤/
                           # 元数据字段闭集，无正文）；command_handlers/inbound_drops.cr 默认需 token，
-                          # IPC/HTTP 同源（Commands 79 条基线）
+                          # IPC/HTTP 同源（Commands 80 条基线）
   service/transcript_search.cr  # 管理面 sessions.search 服务层单点（M11.5-WP4 #974，契约 §4.4）：全局 /
                                 # session_key / agent_id / 交集检索、参数校验、会话状态与摘录；IPC 与 HTTP 共用
   commitment_admin.cr      # 承诺与提醒管理面（M5.3-WP2 / M6.3-WP2）：命令闭集

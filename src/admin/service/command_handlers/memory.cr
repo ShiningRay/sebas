@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-# memory 域命令 handler（M11.3-WP5 #960）：四命令经同一 registry 暴露，
-# IPC 与 HTTP 同形（读 GET、写 POST）；memory.write 默认需要 token。
+# memory 域命令 handler（M11.3-WP5 #960；补 memory.entries.list）：五命令经同一
+# registry 暴露，IPC 与 HTTP 同形（读 GET、写 POST）；全部默认需要 token。
 require "../command_handler"
 
 module Sebas
@@ -61,6 +61,20 @@ module Sebas
 
           def call(commands : Commands, params : Params) : Result?
             commands.memory_status(params)
+          end
+        end
+
+        class MemoryEntriesListHandler < CommandHandler
+          def name : String
+            "memory.entries.list"
+          end
+
+          def http_method : String
+            "GET"
+          end
+
+          def call(commands : Commands, params : Params) : Result?
+            commands.memory_entries_list(params)
           end
         end
       end
