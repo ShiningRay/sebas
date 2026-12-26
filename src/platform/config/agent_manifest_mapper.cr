@@ -15,7 +15,7 @@ module Sebas
 
         FIELDS = %w[
           model provider fallbacks retry display_name avatar memory tools skills
-          session category tags compaction identity
+          session category tags compaction identity context
         ]
 
         SESSION_FIELDS      = %w[batch_mode debounce queue steer]
@@ -54,6 +54,7 @@ module Sebas
           check_string_array(fields, "tags", errors, allow_nil: false)
           check_compaction(fields, errors)
           check_identity(fields, errors)
+          check_context(fields, errors)
 
           model = fields["model"]?.try(&.as_s?)
           errors << "model: must not be empty" if model && model.strip.empty?
@@ -280,6 +281,59 @@ module Sebas
             else
               errors << "identity.inject.#{key}: unknown field"
             end
+          end
+        end
+
+        # 上下文管理扩展点（M12.7-WP1 #1154）：AMF per-agent context 覆盖字段闭集
+        # 与类型/枚举校验，与主配置 Loader raw 校验同口径。
+        private def check_context(fields : Hash(String, YAML::Any),
+                                  errors : Array(String)) : Nil
+          node = fields["context"]?
+          return unless node
+          return if node.raw.nil?
+          hash = mapping(node, "context", errors)
+          return unless hash
+          hash.each do |key, value|
+            case key
+            when "builder", "compactor" then check_context_selection(value, "context.#{key}", errors)
+            when "on_error"             then check_context_on_error(value, errors)
+            when "budget_tokens"        then check_context_budget(value, errors)
+            else
+              errors << "context.#{key}: unknown field"
+            end
+          end
+        end
+
+        private def check_context_selection(value : YAML::Any, path : String,
+                                            errors : Array(String)) : Nil
+          raw = value.raw
+          return if raw.nil?
+          unless raw.is_a?(String)
+            errors << "#{path}: must be a string"
+            return
+          end
+          text = raw
+          valid = text == "builtin" || (text.starts_with?("plugin:") && /\A[a-z][a-z0-9-]{0,63}\z/.matches?(text["plugin:".size..]))
+          errors << "#{path}: must be builtin or plugin:<id>" unless valid
+        end
+
+        private def check_context_on_error(value : YAML::Any,
+                                           errors : Array(String)) : Nil
+          raw = value.raw
+          return if raw.nil?
+          unless raw.is_a?(String)
+            errors << "context.on_error: must be a string"
+            return
+          end
+          errors << "context.on_error: must be fail_closed or builtin" unless ["fail_closed", "builtin"].includes?(raw)
+        end
+
+        private def check_context_budget(value : YAML::Any,
+                                         errors : Array(String)) : Nil
+          return if value.raw.nil?
+          check_int32_value(value, "context.budget_tokens", errors)
+          if number = value.as_i?
+            errors << "context.budget_tokens: must be non-negative" if number < 0
           end
         end
 

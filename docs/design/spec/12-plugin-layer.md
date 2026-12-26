@@ -30,6 +30,7 @@
 - **capability 宿主调用（host-call）帧**：handler 执行期间经宿主 driver 访问外部服务的协议按双向帧定义——插件向 stdout 输出 `{"type": "capability_call", "call_id", "capability", "params"}`；宿主校验该 capability 已在 manifest 声明且在授权快照内（**授权绑定到 capability 名称本身，即其代表的一类 driver 操作；帧内无独立 `op` 字段，capability 内不存在越权操作面**）、`params` 通过该 capability 的 schema 校验后执行 driver，并向 stdin 写回 `{"type": "capability_result", "call_id", "ok", "result" | "error"}`。执行期间 stdin 保持打开，宿主不发任何非应答帧。**`capability_call` 帧字段闭集**：仅接受 `type/call_id/capability/params` 顶层字段；capability 需要区分多种操作时必须声明为独立 capability 名称（如 `memory_driver.write/query/delete`），任何额外或未知的顶层字段（含帧内操作字段）一律**拒绝**——宿主返回 `ok: false` 的 `capability_result`（结构化错误）且不执行 driver，不做静默忽略。
 - **host-call 语义**：注入脚本的 `capability(capability, params)` 是上述协议的同步封装，按 `call_id` 关联请求与应答；`params` 为该 capability/driver 定义的结构化参数。`capability_call`/`capability_result` 属传输帧，**不计入「恰好一个结果」**——最终结果必须是最后一行 result 帧，其后再有任何输出（含新 host-call）即拒绝该次调用；单次调用的 host-call 次数、单帧大小与总时长上限取 manifest 声明与宿主全局上限的较小者，超限按结构化错误终止；driver 调用一律以宿主注入的 agent/session scope 执行，插件不能传任意 URL、路径或凭据；host-call 失败以结构化 error 交付插件，插件仍须产出唯一最终结果。
 - **能力声明**：`memory.backend` 等扩展点和 capability 由 manifest 静态声明，宿主按 active 版本及授权快照派发。外部服务由宿主 driver 执行，agent/session scope 由宿主注入。
+- **上下文扩展点（#1154）**：`provides` 识别 `context.builder` / `session.compactor`，见 §6.1.3。
 - **单入口、无原生依赖**：首版只有 `plugin.rb`，不支持包内 DLL/so、安装脚本、自动依赖下载或其他 `require` 文件。复杂插件的受控多文件、显式初始化和按插件常驻 worker 属于后续演进，见[插件复杂化演进规划](../review/plugin-evolution.md)，不改变当前包契约或 M3 验收。
 
 - **产品化线协议（M3-WP4 实装，#16）**：runner 每次调用合成「prelude（`on_action`/`on_hook`/`capability` DSL + 请求引导）+ `plugin.rb` + 派发尾段」程序文件经 argv 传入裁剪解释器；request 为 stdin 单行 JSON（字段闭集：`protocol_version/request_id/plugin_id/action/context/payload/config/idempotency_key`）。stdout 帧序 `registered → capability_call×n → result`（恰好一个 result，其后任何输出拒绝）；`result` 形如 `{type,request_id,ok:true,value}` 或 `{type,request_id,ok:false,error:{code,message}}`；host-call 应答帧 `{type:capability_result,call_id,ok,result|error}`。帧字段闭集、单帧 1 MiB、stdout 总量 8 MiB、单次调用 host-call ≤ 64、超时取 manifest `timeout_ms` 与宿主上限较小者。沙箱 gembox：`mruby-sebas-stdio`（`sebas_print`/`sebas_read` 双管道）+ `mruby-sebas-json`（帧编解码，自研 C gem）+ compiler/error/exit/bin-mruby——无 IO/socket/正则；解释器由 `mruby-sandbox` workflow 在干净 Windows CI 构建发布（pin mruby 4.0.0 @ 831da26），插件 spec 以 `SEBAS_PLUGIN_INTERPRETER` 注入解释器直跑验收。
@@ -147,7 +148,7 @@ sebas plugin enable remote-memory
 
 状态机为 `absent → staged → installed(disabled) → enabled(active)`；失败留在可清理的 staging。安装默认**不启用**，展示 ID、版本、扩展点、capability 和数据语义。同 ID 同版本同摘要重复安装幂等返回；同版本不同摘要拒绝覆盖，必须递增版本。
 
-`enable` 再校验配置、宿主 API、扩展点冲突和已批准 capability。记忆后端须显式配置 `memory.backend: plugin:remote-memory`，安装不能静默替换默认后端。互斥后端由配置唯一选择；普通工具/hook 按命名空间和稳定顺序注册。
+`enable` 再校验配置、宿主 API、扩展点冲突和已批准 capability。记忆后端须显式配置 `memory.backend: plugin:remote-memory`，安装不能静默替换默认后端。互斥后端由配置唯一选择；普通工具/hook 按命名空间和稳定顺序注册。扩展点默认 `builtin`、显式选 `plugin:<id>`，未启用/未声明 provides/未批准 fail-closed。
 
 ### 12.8 升级、回滚与数据迁移
 
@@ -213,7 +214,7 @@ sebas plugin uninstall remote-memory --purge
 | 消息 | `message.sent` | observe | 渠道返回投递结果后，含 `status/error/message_id/error_code`；不保证用户已读，不在此盲目重发 |
 | Agent | `agent.turn.before` | gate | Agent turn 开始、LLM 请求前，可允许或拒绝整个 turn；宿主保留原始 prompt 与 scope |
 | Agent | `agent.turn.after` | observe | turn 完成（含成功、失败、中断）后，带结果状态和耗时；不得再次启动隐式 turn |
-| LLM | `llm.request.before` | gate + transform | Provider 每次请求前，可拒绝、追加受控 context 或修改允许的 request 字段；model/provider/凭据/endpoint 由宿主固定 |
+| LLM | `llm.request.before` | gate + transform | Provider 每次请求前，仅通用变换/观察：可拒绝、追加受控 context 或修改允许的 request 字段；model/provider/凭据/endpoint 由宿主固定；不得与 `ContextBuilder` 同时改写同一 messages（选中声明本 hook 的 `context.builder` 插件视为冲突配置，装载期拒绝） |
 | LLM | `llm.request.after` | observe | Provider 规范化成功后，含 response、usage、耗时与 request_id；日志须脱敏 |
 | LLM | `llm.request.error` | observe | Provider 每次失败尝试后，含错误类型、状态码、重试序号；不改变既定重试策略 |
 | LLM | `llm.response.transform` | transform | `llm.request.after` 后、最终回复/工具调用解析前，可替换文本；宿主再次解析和校验 |
@@ -222,8 +223,8 @@ sebas plugin uninstall remote-memory --purge
 | 工具 | `tool.result.transform` | transform | `tool.call.after` 后、结果返回 Agent 前，可替换受限文本结果；不能改变 replay/risk、幂等账本或已发生副作用 |
 | 会话 | `session.start` | observe | 新会话上下文建立后；仅通知，不得在每次消息时误触发 |
 | 会话 | `session.end` | observe | 会话重置、删除、Gateway 终止等明确边界，带 reason；在预算内做只读收尾 |
-| 会话 | `session.compact.before` | observe | 压缩任务开始时，只读；首版不能 veto 或替换摘要 |
-| 会话 | `session.compact.after` | observe | 压缩任务成功提交后，带计数和摘要元数据；失败/取消不触发 after |
+| 会话 | `session.compact.before` | observe | 压缩任务开始时，只读；始终保持 observe，不能 veto 或替换摘要，不冒充可替换压缩器（显式扩展点为 §12.2 `SessionCompactor`） |
+| 会话 | `session.compact.after` | observe | 压缩任务成功提交后，带计数和摘要元数据；失败/取消不触发 after；观察不等同压缩提交或审计存储（归宿主/WP4） |
 | 记忆 | `memory.remember.before` | gate + transform | 后端写入前，返回 `allow/modify/deny` entry；宿主重新校验后才写入 |
 | 记忆 | `memory.remember.after` | observe | 后端提交成功后，含 memory_id/kind/tags；失败或 deny 不触发 |
 | 任务 | `task.start` | observe | 持久 workflow/task 创建并落库后，带 run_id/workflow_id；不是每次 phase 重放都创建新任务 |
