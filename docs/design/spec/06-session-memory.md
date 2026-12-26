@@ -180,7 +180,7 @@
   不改变本轮回复）。每日笔记 `memory/YYYY-MM-DD.md` 以 `kind=note`、`key=<agent_id>:<date>`、正文为文件全文
   入 FTS5；启动时对已注册 agent 做存量回填（memo 标记可重入，失败只告警不阻断），运行期对 `memory/`
   目录做非递归 watch 同步增、改、删（实现为轮询比对 sha256，见契约 §11 实现偏差）。`memory.search` 工具
-  入参 `query`（必填）与可选 `kind`（空白视为未传）；`Store#search_memory` 按 `kind` 精确过滤并缺省排除
+  入参 `query`（可省略；省略或空白时枚举最近条目并回 `N indexed memory entries` 总数）与可选 `kind`（空白视为未传）；`Store#search_memory` 按 `kind` 精确过滤并缺省排除
   `kind=session`（显式传 `session` 亦为空，见下方检索原语），模型侧
   `kind=note` 条目按调用方 `agent_id`（`session_key` 第二段）的 key 前缀 `<agent_id>:` 归属过滤，缺失
   `agent_id` 时 note 行全部不命中（fail-closed），非 note 行不受影响；FTS5 语法错误按空结果返回并记 warn。
@@ -202,6 +202,8 @@
 - **管理面 `memory.*`**（M11.3-WP5 #960，契约 §4.8）：`memory.list / read / write / status` 四命令，IPC 与
   HTTP `/api/v1/memory.*` 同形；`memory.write` 只接受 memory / user / note（SOUL / HISTORY 拒写 403），写
   USER 过敏感过滤、写 note 落盘即索引、`expected_sha256` 冲突回 409，账本 `memory.written` 不含正文。
+  另有一条只读 `memory.entries.list {agent_id, query?, kind?, limit?, offset?}` 列 / 搜 FTS 中的非会话记忆条目
+  （`memory.save` 的 `kind=memory` 与每日笔记 `kind=note`；note 按 agent 归属过滤），供 Web 记忆 tab 使用；
   形状、鉴权与错误码见 [spec 09 §9.2](09-admin-protocol.md)。
 - **配置链与阈值口径**（M11.3-WP1 #956，契约 §4.7）：`gateway.memory` 与 `agents.<id>.memory` 同构，字段可空、
   由 `Agents::Memory::Settings.resolve` 逐字段继承（内置默认 → `gateway.memory` → `agents.<id>.memory`）：

@@ -1461,7 +1461,7 @@ module Sebas
         # M11.5-WP1 #971：缺省排除 kind='session'（会话行只经 search_transcripts 按
         # 范围读取）；显式 kind='session' 同样收敛为空，与 memory.search 工具侧口径一致。
         def search_memory(query : String, limit : Int32 = 20, kind : String? = nil,
-                          owner_agent : String? = nil) : Array(SearchRow)
+                          owner_agent : String? = nil, offset : Int32 = 0) : Array(SearchRow)
           return [] of SearchRow if query.strip.empty?
           return [] of SearchRow if kind == "session"
           sql = "SELECT kind, key, body FROM search WHERE search MATCH ? AND kind != 'session'"
@@ -1477,8 +1477,9 @@ module Sebas
             args << prefix.size
             args << prefix
           end
-          sql += " ORDER BY rank LIMIT ?"
+          sql += " ORDER BY rank LIMIT ? OFFSET ?"
           args << limit
+          args << offset
           rows = [] of SearchRow
           @db.query(sql, args: args) do |result_set|
             result_set.each { rows << SearchRow.new(result_set.read(String), result_set.read(String), result_set.read(String)) }
@@ -1488,6 +1489,75 @@ module Sebas
           # FTS5 语法错误（如裸引号）不炸调用方（SQLite3::Exception 非 DB::Error 子类）
           Sebas::Log.warn { "fts query rejected: #{ex.message}" }
           [] of SearchRow
+        end
+
+        # 管理面/枚举用的非会话索引行（空 query 场景）：按最近写入（rowid 降序）
+        # 返回；owner_agent 非空时 note 仍按 key 前缀做归属过滤（与 search_memory 同口径）。
+        # 非 FTS 查询；调用方必须先在服务层校验 limit / offset。
+        def memory_entries(kind : String? = nil, owner_agent : String? = nil,
+                           limit : Int32 = 20, offset : Int32 = 0) : Array(SearchRow)
+          return [] of SearchRow if kind == "session"
+          sql = "SELECT kind, key, body FROM search WHERE kind != 'session'"
+          args = [] of ::DB::Any
+          if kind
+            sql += " AND kind = ?"
+            args << kind
+          end
+          if owner = owner_agent
+            prefix = "#{owner}:"
+            sql += " AND (kind != 'note' OR substr(key, 1, ?) = ?)"
+            args << prefix.size
+            args << prefix
+          end
+          sql += " ORDER BY rowid DESC LIMIT ? OFFSET ?"
+          args << limit
+          args << offset
+          rows = [] of SearchRow
+          @db.query(sql, args: args) do |result_set|
+            result_set.each { rows << SearchRow.new(result_set.read(String), result_set.read(String), result_set.read(String)) }
+          end
+          rows
+        end
+
+        # 与 memory_entries 同过滤口径的总数（管理面分页与枚举头）。
+        def memory_entries_count(kind : String? = nil, owner_agent : String? = nil) : Int64
+          return 0_i64 if kind == "session"
+          sql = "SELECT COUNT(*) FROM search WHERE kind != 'session'"
+          args = [] of ::DB::Any
+          if kind
+            sql += " AND kind = ?"
+            args << kind
+          end
+          if owner = owner_agent
+            prefix = "#{owner}:"
+            sql += " AND (kind != 'note' OR substr(key, 1, ?) = ?)"
+            args << prefix.size
+            args << prefix
+          end
+          @db.query_one(sql, args: args, as: Int64)
+        end
+
+        # 与 search_memory 同过滤口径的命中总数（管理面 query 模式分页头）。
+        def search_memory_count(query : String, kind : String? = nil,
+                                owner_agent : String? = nil) : Int64
+          return 0_i64 if query.strip.empty? || kind == "session"
+          sql = "SELECT COUNT(*) FROM search WHERE search MATCH ? AND kind != 'session'"
+          args = [] of ::DB::Any
+          args << query
+          if kind
+            sql += " AND kind = ?"
+            args << kind
+          end
+          if owner = owner_agent
+            prefix = "#{owner}:"
+            sql += " AND (kind != 'note' OR substr(key, 1, ?) = ?)"
+            args << prefix.size
+            args << prefix
+          end
+          @db.query_one(sql, args: args, as: Int64)
+        rescue ex : ::DB::Error | ::SQLite3::Exception
+          Sebas::Log.warn { "fts query rejected: #{ex.message}" }
+          0_i64
         end
 
         # ---- 会话输入调度持久化（session-input-scheduling.md §5；M3-WP1）----

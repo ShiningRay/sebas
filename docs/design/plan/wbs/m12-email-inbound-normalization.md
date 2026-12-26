@@ -137,7 +137,7 @@ Scribe 落地细化（非新增裁决）：配置段 `inbound_raw`（顶层 `ena
   `GatewaySkills#turn_system_prompt` 附当前会话未通知 drops 并置 `notified_at`（一次、其它会话不可见、
   不进 transcript）。`src/admin/service/inbound_drops.cr` + handler/executor 注册 `inbound.drops.list`
   （GET、需 token、非匿名、limit 1..200 缺省 50、可选 session_key、只返回元数据；IPC CAPABILITIES 与
-  HTTP 同源，基线 79 条）。spec：`email_precheck_spec.cr`（4 例 超限只头部/上限内与边界/缺 SIZE 保守/
+  HTTP 同源，基线 80 条）。spec：`email_precheck_spec.cr`（4 例 超限只头部/上限内与边界/缺 SIZE 保守/
   adapter 占位与不落盘）、`inbound_raw_sweep_spec.cr`（4 例 到期/孤儿/失败隔离/清理后 raw_unavailable）、
   `inbound_drops_store_spec.cr`（2 例 v25 迁移/读写通知）、`inbound_sanitize_spec.cr`（3 例 字段/bus/命令
   scrub 与合法不变）、`gateway_inbound_drops_spec.cr`（4 例 no_binding/accepted/duplicate/其它渠道与

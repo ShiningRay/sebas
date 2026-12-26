@@ -1,0 +1,945 @@
+In src\platform\process_tree_ffi_windows.cr:12:1
+
+ 12 | {% if flag?(:windows) %}
+      ^
+Warning: expanding macro
+
+
+There was a problem expanding macro 'macro_1860329352432'
+
+Called macro defined in src\platform\process_tree_ffi_windows.cr:12:1
+
+ 12 | {% if flag?(:windows) %}
+
+Which expanded to:
+
+     1 | 
+     2 |   module Sebas
+     3 |     module Platform
+     4 |       module ProcessTree
+     5 |         # Win32 常量（minwinbase / winbase；SDK 口径）
+     6 |         private JOB_OBJECT_LIMIT_PROCESS_MEMORY        = 0x00000100_u32 # 每进程上限（配 ProcessMemoryLimit；0x200 是 Job 总量）
+     7 |         private JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE     = 0x00002000_u32
+     8 |         private JobObjectExtendedLimitInformationClass =              9 # JobObjectExtendedLimitInformation
+     9 |         private PROCESS_SET_QUOTA                      = 0x00000100_u32
+    10 |         private PROCESS_TERMINATE                      = 0x00000001_u32
+ >  11 |         private INVALID_HANDLE_VALUE                   = Pointer(Void).new(-1_i64)
+    12 | 
+    13 |         lib ::LibC
+    14 |           # Crystal Windows LibC 缺 TerminateJobObject——补绑真名
+    15 |           # （Create/SetInformation/AssignProcess/CloseHandle 已在根级 LibC
+    16 |           # jobapi2.cr / handleapi.cr 声明，直接复用，不再重定义）。
+    17 |           # 必须写 ::LibC：嵌套 lib（ProcessTree::LibC）不重开根级，
+    18 |           # 其内无法解析 HANDLE/DWORD/BOOL 与 JobObject 的 LibC.* 引用。
+    19 |           fun TerminateJobObject(h_job : HANDLE, exit_code : DWORD) : BOOL
+    20 |         end
+    21 | 
+    22 |         lib LibJob
+    23 |           struct IO_COUNTERS
+    24 |             read_operation_count : UInt64
+    25 |             write_operation_count : UInt64
+    26 |             other_operation_count : UInt64
+    27 |             read_transfer_count : UInt64
+    28 |             write_transfer_count : UInt64
+    29 |             other_transfer_count : UInt64
+    30 |           end
+    31 | 
+    32 |           struct JOBOBJECT_BASIC_LIMIT_INFORMATION
+    33 |             per_process_user_time_limit : Int64
+    34 |             per_job_user_time_limit : Int64
+    35 |             limit_flags : UInt32
+    36 |             minimum_working_set_size : LibC::SizeT
+    37 |             maximum_working_set_size : LibC::SizeT
+    38 |             active_process_limit : UInt32
+    39 |             affinitized_processes : Pointer(Void)
+    40 |             process_priority_class : UInt32
+    41 |             scheduling_class : UInt32 # SDK：PriorityClass 后单个 DWORD（reserved[4] 会错位扩展结构偏移）
+    42 |           end
+    43 | 
+    44 |           struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    45 |             basic_limit_information : JOBOBJECT_BASIC_LIMIT_INFORMATION
+    46 |             io_info : IO_COUNTERS
+    47 |             process_memory_limit : LibC::SizeT
+    48 |             job_memory_limit : LibC::SizeT
+    49 |             peak_process_memory_used : LibC::SizeT
+    50 |             peak_job_memory_used : LibC::SizeT
+    51 |           end
+    52 | 
+    53 |           # （Win32 函数声明全部复用 LibC：CreateJobObjectW/SetInformationJobObject/
+    54 |           # AssignProcessToJobObject 在 jobapi2.cr，CloseHandle 在 handleapi.cr，
+    55 |           # TerminateJobObject 由上方 LibC 补绑——fun 绑定名是全局符号级检查，
+    56 |           # 任何 lib 内再定义同名 fun 即 redefinition 编译失败）
+    57 |         end
+    58 | 
+    59 |         module JobObject
+    60 |           Log = Sebas::Log.for("platform.job_object")
+    61 | 
+    62 |           # 调用级 Job 的共享同步所有者（M3-WP5 review）：watchdog fiber 与
+    63 |           # 主 fiber 都可能触发终止——Atomic(Bool) 保证 terminate_and_close
+    64 |           # 恰好执行一次；已关闭后的后续调用直接返回（句柄值可能已被系统
+    65 |           # 复用，双重 close 会误关他者）。
+    66 |           class JobHandle
+    67 |             @closed = Atomic(Bool).new(false)
+    68 | 
+    69 |             def initialize(@job : Void*)
+    70 |             end
+    71 | 
+    72 |             def job : Void*
+    73 |               @job
+    74 |             end
+    75 | 
+    76 |             # 终止并关闭；幂等——恰一次执行，其余调用返回 nil（未持有时）。
+    77 |             # 返回 Bool = 本次调用实际执行了终止。
+    78 |             def terminate_and_close_once? : Bool
+    79 |               return false if @closed.swap(true) # swap 直接返回旧 Bool 值（非 Atomic 包装）
+    80 |               JobObject.terminate_and_close(@job)
+    81 |             end
+    82 |           end
+    83 | 
+    84 |           # 创建调用级 Job：可带每进程内存上限（字节）。失败抛错——调用方
+    85 |           # （runner）回收刚 spawn 的进程并返回装配错误。
+    86 |           def self.create(memory_bytes : UInt64?) : Void*
+    87 |             h = LibC.CreateJobObjectW(nil, nil)
+    88 |             raise "CreateJobObjectW failed" if h.null? || h == INVALID_HANDLE_VALUE
+    89 |             info = LibJob::JOBOBJECT_EXTENDED_LIMIT_INFORMATION.new
+    90 |             flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    91 |             if memory_bytes
+    92 |               flags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY
+    93 |               info.process_memory_limit = LibC::SizeT.new(memory_bytes)
+    94 |             end
+    95 |             info.basic_limit_information.limit_flags = flags
+    96 |             ok = LibC.SetInformationJobObject(h, ::LibC::JOBOBJECTINFOCLASS::ExtendedLimitInformation,
+    97 |               pointerof(info), sizeof(LibJob::JOBOBJECT_EXTENDED_LIMIT_INFORMATION).to_u32)
+    98 |             unless ok != 0
+    99 |               LibC.CloseHandle(h)
+   100 |               raise "SetInformationJobObject failed"
+   101 |             end
+   102 |             h
+   103 |           end
+   104 | 
+   105 |           # Spawn 后指派：子进程句柄按 pid 打开（需要 PROCESS_SET_QUOTA | TERMINATE；
+   106 |           # Crystal Process 不暴露句柄）。失败由调用方终止回收。
+   107 |           def self.assign(job : Void*, pid : UInt32) : Bool
+   108 |             opened = open_process(pid)
+   109 |             return false if opened.nil?
+   110 |             LibC.AssignProcessToJobObject(job, opened) != 0
+   111 |           ensure
+   112 |             close(opened) if opened
+   113 |           end
+   114 | 
+   115 |           # 终止调用级 Job 内全部进程（本调用的进程树，含后代与收养态），
+   116 |           # 随后关闭句柄。经 JobHandle 调用——直接持裸句柄调用只限
+   117 |           # create/assign 失败的同步回收路径（句柄尚未共享）。
+   118 |           def self.terminate_and_close(job : Void*) : Bool
+   119 |             ok = LibC.TerminateJobObject(job, 1_u32) != 0
+   120 |             LibC.CloseHandle(job)
+   121 |             ok
+   122 |           end
+   123 | 
+   124 |           private def self.open_process(pid : UInt32) : Void*?
+   125 |             h = LibC.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid)
+   126 |             (h.null? || h == INVALID_HANDLE_VALUE) ? nil : h
+   127 |           end
+   128 | 
+   129 |           private def self.close(handle : Void*?) : Nil
+   130 |             LibC.CloseHandle(handle) if handle
+   131 |           end
+   132 |         end
+   133 |       end
+   134 |     end
+   135 |   end
+Warning: Deprecated Pointer(Void).new. Call `.new(UInt64)` directly instead
+
+In src\admin\http\server.cr:89:28
+
+ 89 | started = Time.monotonic
+                     ^--------
+Warning: Deprecated Time.monotonic. Use `Time.instant` instead.
+
+In src\admin\http\server.cr:126:27
+
+ 126 | elapsed = (Time.monotonic - started).total_milliseconds.round.to_i
+                       ^--------
+Warning: Deprecated Time.monotonic. Use `Time.instant` instead.
+
+A total of 3 warnings were found.
+2026-12-26T02:40:23.602402Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:23.602536Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:23.602564Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1057\get-6a2fd823\home\data\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:23.605918Z   INFO - sebas.cli: credential migrated to vault for provider fake (plaintext removed from config tree)
+2026-12-26T02:40:23.606035Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:23.607287Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:23.608646Z   INFO - sebas.platform.store.inbound_raw: inbound_raw sweep done: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:23.608664Z   INFO - sebas.gateway: inbound_raw sweep: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:23.609174Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52036 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1057\get-6a2fd823\home\data\ipc\discovery.json)
+2026-12-26T02:40:23.609276Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52039 (auth=token)
+2026-12-26T02:40:23.609473Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:23.609699Z   INFO - sebas.gateway: bus consumer started
+2026-12-26T02:40:23.609722Z   INFO - sebas.sessions.compaction.idle: idle sealing supervisor started (interval=00:00:30)
+2026-12-26T02:40:23.609739Z   INFO - sebas.agents.memory.consolidator: memory consolidation supervisor started (interval=00:00:30)
+2026-12-26T02:40:23.609753Z   INFO - sebas.sessions.search.transcript_indexer: transcript indexer started (interval=00:00:01)
+2026-12-26T02:40:23.610016Z   INFO - sebas.config.reload: config watch started on C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1057\get-6a2fd823\home (targets=config.yaml)
+2026-12-26T02:40:23.610030Z   INFO - sebas.gateway: gateway running (data_dir=C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1057\get-6a2fd823\home\data)
+2026-12-26T02:40:23.644110Z   INFO - sebas.sessions.search.transcript_indexer: transcript search format changed (v0 -> v1); index reset and rebuilding
+2026-12-26T02:40:23.889133Z   INFO - sebas.admin.http: GET /api/v1/agents.get → 200 (0ms)
+2026-12-26T02:40:23.889773Z   INFO - sebas.admin.http: GET /api/v1/agents.get → 404 (0ms)
+2026-12-26T02:40:23.890404Z   INFO - sebas.admin.http: GET /api/v1/agents.get → 401 (0ms)
+2026-12-26T02:40:23.990196Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:23.990315Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:23.990339Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1057\create-48f22ff7\home\data\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:23.992217Z   INFO - sebas.cli: credential migrated to vault for provider fake (plaintext removed from config tree)
+2026-12-26T02:40:23.992260Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:23.993236Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:23.994395Z   INFO - sebas.platform.store.inbound_raw: inbound_raw sweep done: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:23.994411Z   INFO - sebas.gateway: inbound_raw sweep: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:23.994788Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52053 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1057\create-48f22ff7\home\data\ipc\discovery.json)
+2026-12-26T02:40:23.994962Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52054 (auth=token)
+2026-12-26T02:40:23.995107Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:23.995279Z   INFO - sebas.gateway: bus consumer started
+2026-12-26T02:40:23.995295Z   INFO - sebas.sessions.compaction.idle: idle sealing supervisor started (interval=00:00:30)
+2026-12-26T02:40:23.995310Z   INFO - sebas.agents.memory.consolidator: memory consolidation supervisor started (interval=00:00:30)
+2026-12-26T02:40:23.995322Z   INFO - sebas.sessions.search.transcript_indexer: transcript indexer started (interval=00:00:01)
+2026-12-26T02:40:23.995509Z   INFO - sebas.config.reload: config watch started on C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1057\create-48f22ff7\home (targets=config.yaml)
+2026-12-26T02:40:23.995522Z   INFO - sebas.gateway: gateway running (data_dir=C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1057\create-48f22ff7\home\data)
+2026-12-26T02:40:24.029381Z   INFO - sebas.sessions.search.transcript_indexer: transcript search format changed (v0 -> v1); index reset and rebuilding
+2026-12-26T02:40:24.070098Z   INFO - sebas.cli: credential migrated to vault for provider fake (plaintext removed from config tree)
+2026-12-26T02:40:24.070171Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:24.070199Z   INFO - sebas.config.reload: config reloaded (path=C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1057\create-48f22ff7\home\config.yaml)
+2026-12-26T02:40:24.070527Z   INFO - sebas.agents.admin: agent created: fresh-one (template=none)
+2026-12-26T02:40:24.238749Z   INFO - sebas.cli: credential migrated to vault for provider fake (plaintext removed from config tree)
+2026-12-26T02:40:24.238808Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:24.238838Z   INFO - sebas.config.reload: config reloaded (path=C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1057\create-48f22ff7\home\config.yaml)
+2026-12-26T02:40:24.239143Z   INFO - sebas.agents.admin: agent created: clone-one (template=demo-tpl)
+2026-12-26T02:40:24.663514Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:24.663631Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:24.663654Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1057\accounts-a1afe239\home\data\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:24.665389Z   INFO - sebas.cli: credential migrated to vault for provider fake (plaintext removed from config tree)
+2026-12-26T02:40:24.665436Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:24.666490Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:24.667648Z   INFO - sebas.platform.store.inbound_raw: inbound_raw sweep done: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:24.667664Z   INFO - sebas.gateway: inbound_raw sweep: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:24.668047Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52067 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1057\accounts-a1afe239\home\data\ipc\discovery.json)
+2026-12-26T02:40:24.668147Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52068 (auth=token)
+2026-12-26T02:40:24.668283Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:24.668469Z   INFO - sebas.gateway: bus consumer started
+2026-12-26T02:40:24.668484Z   INFO - sebas.sessions.compaction.idle: idle sealing supervisor started (interval=00:00:30)
+2026-12-26T02:40:24.668503Z   INFO - sebas.agents.memory.consolidator: memory consolidation supervisor started (interval=00:00:30)
+2026-12-26T02:40:24.668518Z   INFO - sebas.sessions.search.transcript_indexer: transcript indexer started (interval=00:00:01)
+2026-12-26T02:40:24.668699Z   INFO - sebas.config.reload: config watch started on C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1057\accounts-a1afe239\home (targets=config.yaml)
+2026-12-26T02:40:24.668713Z   INFO - sebas.gateway: gateway running (data_dir=C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1057\accounts-a1afe239\home\data)
+2026-12-26T02:40:24.701073Z   INFO - sebas.sessions.search.transcript_indexer: transcript search format changed (v0 -> v1); index reset and rebuilding
+2026-12-26T02:40:25.284568Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:25.284683Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:25.284706Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cmds-manifest-fe894cf0\store.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:25.311996Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:25.312108Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:25.312131Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cmds-manifest-3ec8e2b9\store.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:25.340107Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:25.340213Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:25.340239Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cmds-readonly-08293d45\store.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:25.369630Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:25.369728Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:25.369752Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cmds-readonly-shape-eff1c594\store.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:25.397778Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:25.397890Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:25.397915Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cmds-wp4-9ab423cf\store.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:25.426916Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:25.427021Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:25.427050Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cmds-wp4-5b746aba\store.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:25.458482Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:25.458610Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:25.458640Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cmds-wp4-952f127e\store.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:25.486149Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:25.486307Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:25.486340Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-spy-rec-b6c5345e\store.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:25.515303Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:25.515456Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:25.515489Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cmds-wp4-1f7baa54\store.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:25.543904Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:25.544065Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:25.544096Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-spy-rec-325a14eb\store.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:25.606059Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:25.606181Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:25.606211Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cmds-split-7939966c\store.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:25.634189Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:25.634210Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.worker.provider: fake with a bare model name
+2026-12-26T02:40:25.661400Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:25.661523Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:25.661548Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-read-71d93b2d\home\data\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:25.661948Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:25.663106Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:25.664512Z   INFO - sebas.platform.store.inbound_raw: inbound_raw sweep done: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:25.664529Z   INFO - sebas.gateway: inbound_raw sweep: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:25.664988Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52076 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-read-71d93b2d\home\data\ipc\discovery.json)
+2026-12-26T02:40:25.665004Z   WARN - sebas.admin.http: http auth=token but no token configured; API routes disabled (callbacks still served)
+2026-12-26T02:40:25.665103Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52077 (auth=token)
+2026-12-26T02:40:25.665249Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:25.665454Z   INFO - sebas.gateway: bus consumer started
+2026-12-26T02:40:25.665470Z   INFO - sebas.sessions.compaction.idle: idle sealing supervisor started (interval=00:00:30)
+2026-12-26T02:40:25.665492Z   INFO - sebas.agents.memory.consolidator: memory consolidation supervisor started (interval=00:00:30)
+2026-12-26T02:40:25.665513Z   INFO - sebas.sessions.search.transcript_indexer: transcript indexer started (interval=00:00:01)
+2026-12-26T02:40:25.665740Z   INFO - sebas.config.reload: config watch started on C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-read-71d93b2d\home (targets=config.yaml)
+2026-12-26T02:40:25.665754Z   INFO - sebas.gateway: gateway running (data_dir=C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-read-71d93b2d\home\data)
+2026-12-26T02:40:25.678632Z   INFO - sebas.sessions.search.transcript_indexer: transcript search format changed (v0 -> v1); index reset and rebuilding
+2026-12-26T02:40:25.812862Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:25.812882Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.worker.provider: fake with a bare model name
+usage: sebas agents import <path> [--dry-run]
+2026-12-26T02:40:25.838998Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:25.839017Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.worker.provider: fake with a bare model name
+2026-12-26T02:40:25.839286Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:25.839316Z   WARN - sebas.admin.http: http auth=token but no token configured; API routes disabled (callbacks still served)
+2026-12-26T02:40:25.839329Z   INFO - sebas.config.reload: config reloaded (path=C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-read-71d93b2d\home\config.yaml)
+2026-12-26T02:40:25.853625Z   WARN - sebas.config.reload: config reload rejected, keeping old config: agents.main.model must not be empty
+2026-12-26T02:40:25.869317Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:25.869332Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.worker.provider: fake with a bare model name
+2026-12-26T02:40:25.869597Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:25.869626Z   WARN - sebas.admin.http: http auth=token but no token configured; API routes disabled (callbacks still served)
+2026-12-26T02:40:25.869633Z   INFO - sebas.config.reload: config reloaded (path=C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-read-71d93b2d\home\config.yaml)
+2026-12-26T02:40:25.997768Z   INFO - sebas.approvals: approval requested: command.exec (run=run:cli-approve deadline=2026-12-26 02:40:55 UTC)
+2026-12-26T02:40:26.038534Z   INFO - sebas.approvals: approval decided: approval:run:cli-approve:command.exec:fac1136341d89fde1b73f9f0f70fc87e880b88bf -> approved by alice
+2026-12-26T02:40:26.048322Z   INFO - sebas.approvals: approval requested: command.exec (run=run:cli-deny deadline=2026-12-26 02:40:56 UTC)
+2026-12-26T02:40:26.079074Z   INFO - sebas.approvals: approval decided: approval:run:cli-deny:command.exec:b6fce183e287451db3fed4e8082c6b7c313b2ef1 -> denied by bob
+2026-12-26T02:40:26.178629Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:26.178649Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.worker.provider: fake with a bare model name
+2026-12-26T02:40:26.205928Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:26.206044Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:26.206073Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-sessions-93038a0d\home\data\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:26.206455Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:26.207551Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:26.208890Z   INFO - sebas.platform.store.inbound_raw: inbound_raw sweep done: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:26.208906Z   INFO - sebas.gateway: inbound_raw sweep: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:26.209524Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52111 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-sessions-93038a0d\home\data\ipc\discovery.json)
+2026-12-26T02:40:26.209540Z   WARN - sebas.admin.http: http auth=token but no token configured; API routes disabled (callbacks still served)
+2026-12-26T02:40:26.209646Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52112 (auth=token)
+2026-12-26T02:40:26.209785Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:26.209973Z   INFO - sebas.gateway: bus consumer started
+2026-12-26T02:40:26.209988Z   INFO - sebas.sessions.compaction.idle: idle sealing supervisor started (interval=00:00:30)
+2026-12-26T02:40:26.210012Z   INFO - sebas.agents.memory.consolidator: memory consolidation supervisor started (interval=00:00:30)
+2026-12-26T02:40:26.210038Z   INFO - sebas.sessions.search.transcript_indexer: transcript indexer started (interval=00:00:01)
+2026-12-26T02:40:26.210254Z   INFO - sebas.config.reload: config watch started on C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-sessions-93038a0d\home (targets=config.yaml)
+2026-12-26T02:40:26.210267Z   INFO - sebas.gateway: gateway running (data_dir=C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-sessions-93038a0d\home\data)
+2026-12-26T02:40:26.224792Z   INFO - sebas.sessions.search.transcript_indexer: transcript search format changed (v0 -> v1); index reset and rebuilding
+2026-12-26T02:40:26.325484Z   INFO - sebas.gateway: queued steer group dispatched (session=agent:main:test-acc:email:peer@example.com count=1 admission=accepted)
+2026-12-26T02:40:26.328860Z   INFO - sebas.tools.executor: tool message.send args={"channel":"email","account":"test-acc","peer":"peer@example.com","content":""} ctx=agent:main:test-acc:email:peer@example.com
+2026-12-26T02:40:26.330794Z   INFO - sebas.platform.store.topic_segment: topic segment sealed: session_key=agent:main:test-acc:email:archive@example.com segment_id=seg:408f4be43efa473753d2c11cc15a947b:1 seq=1 anchor=3 sealed_at=2026-12-26T02:40:26.330644200Z source=archive
+2026-12-26T02:40:26.330851Z   INFO - sebas.sessions.compaction.llm: compaction summary complete: model=fake/chat input_entries=1 input_chars=10 summary_tokens=1
+2026-12-26T02:40:26.342699Z   INFO - sebas.sessions.lifecycle: archived session collected: agent:main:test-acc:email:archive@example.com -> C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-sessions-93038a0d\home\data\archived-cli\agent_main_test-acc_email_archive_example.com-d5f395d8.json
+2026-12-26T02:40:26.474210Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:26.474234Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.worker.provider: fake with a bare model name
+2026-12-26T02:40:26.502492Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:26.502627Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:26.502659Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-commitments-bc9f76cf\home\data\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:26.503011Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:26.504125Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:26.505464Z   INFO - sebas.platform.store.inbound_raw: inbound_raw sweep done: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:26.505480Z   INFO - sebas.gateway: inbound_raw sweep: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:26.505907Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52134 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-commitments-bc9f76cf\home\data\ipc\discovery.json)
+2026-12-26T02:40:26.505922Z   WARN - sebas.admin.http: http auth=token but no token configured; API routes disabled (callbacks still served)
+2026-12-26T02:40:26.506046Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52135 (auth=token)
+2026-12-26T02:40:26.506217Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:26.506432Z   INFO - sebas.gateway: bus consumer started
+2026-12-26T02:40:26.506448Z   INFO - sebas.sessions.compaction.idle: idle sealing supervisor started (interval=00:00:30)
+2026-12-26T02:40:26.506497Z   INFO - sebas.agents.memory.consolidator: memory consolidation supervisor started (interval=00:00:30)
+2026-12-26T02:40:26.506531Z   INFO - sebas.sessions.search.transcript_indexer: transcript indexer started (interval=00:00:01)
+2026-12-26T02:40:26.506766Z   INFO - sebas.config.reload: config watch started on C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-commitments-bc9f76cf\home (targets=config.yaml)
+2026-12-26T02:40:26.506780Z   INFO - sebas.gateway: gateway running (data_dir=C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-commitments-bc9f76cf\home\data)
+2026-12-26T02:40:26.517066Z   INFO - sebas.sessions.search.transcript_indexer: transcript search format changed (v0 -> v1); index reset and rebuilding
+2026-12-26T02:40:26.921316Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:26.921338Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.worker.provider: fake with a bare model name
+2026-12-26T02:40:26.950624Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:26.950727Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:26.950751Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-auth-af02e16d\home\data\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:26.951018Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:26.952452Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:26.953931Z   INFO - sebas.platform.store.inbound_raw: inbound_raw sweep done: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:26.953947Z   INFO - sebas.gateway: inbound_raw sweep: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:26.954417Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52170 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-auth-af02e16d\home\data\ipc\discovery.json)
+2026-12-26T02:40:26.954432Z   WARN - sebas.admin.http: http auth=token but no token configured; API routes disabled (callbacks still served)
+2026-12-26T02:40:26.954561Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52171 (auth=token)
+2026-12-26T02:40:26.954745Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:26.954995Z   INFO - sebas.gateway: bus consumer started
+2026-12-26T02:40:26.955010Z   INFO - sebas.sessions.compaction.idle: idle sealing supervisor started (interval=00:00:30)
+2026-12-26T02:40:26.955030Z   INFO - sebas.agents.memory.consolidator: memory consolidation supervisor started (interval=00:00:30)
+2026-12-26T02:40:26.955064Z   INFO - sebas.sessions.search.transcript_indexer: transcript indexer started (interval=00:00:01)
+2026-12-26T02:40:26.955300Z   INFO - sebas.config.reload: config watch started on C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-auth-af02e16d\home (targets=config.yaml)
+2026-12-26T02:40:26.955314Z   INFO - sebas.gateway: gateway running (data_dir=C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-auth-af02e16d\home\data)
+2026-12-26T02:40:26.968477Z   INFO - sebas.sessions.search.transcript_indexer: transcript search format changed (v0 -> v1); index reset and rebuilding
+2026-12-26T02:40:27.136195Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:27.136214Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.worker.provider: fake with a bare model name
+2026-12-26T02:40:27.136479Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:27.136515Z   WARN - sebas.admin.http: http auth=token but no token configured; API routes disabled (callbacks still served)
+2026-12-26T02:40:27.136530Z   INFO - sebas.config.reload: config reloaded (path=C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1056\p0-auth-af02e16d\home\config.yaml)
+2026-12-26T02:40:27.698598Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:27.743135Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:27.743303Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:27.743361Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1055-e2e\output-f89f8fd5\home\data\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:27.743768Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:27.745509Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:27.747506Z   INFO - sebas.platform.store.inbound_raw: inbound_raw sweep done: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:27.747524Z   INFO - sebas.gateway: inbound_raw sweep: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:27.747990Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52255 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1055-e2e\output-f89f8fd5\home\data\ipc\discovery.json)
+2026-12-26T02:40:27.748006Z   WARN - sebas.admin.http: http auth=token but no token configured; API routes disabled (callbacks still served)
+2026-12-26T02:40:27.748118Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52256 (auth=token)
+2026-12-26T02:40:27.748328Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:27.748657Z   INFO - sebas.gateway: bus consumer started
+2026-12-26T02:40:27.748677Z   INFO - sebas.sessions.compaction.idle: idle sealing supervisor started (interval=00:00:30)
+2026-12-26T02:40:27.748719Z   INFO - sebas.agents.memory.consolidator: memory consolidation supervisor started (interval=00:00:30)
+2026-12-26T02:40:27.748750Z   INFO - sebas.sessions.search.transcript_indexer: transcript indexer started (interval=00:00:01)
+2026-12-26T02:40:27.748999Z   INFO - sebas.config.reload: config watch started on C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1055-e2e\output-f89f8fd5\home (targets=config.yaml)
+2026-12-26T02:40:27.749013Z   INFO - sebas.gateway: gateway running (data_dir=C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1055-e2e\output-f89f8fd5\home\data)
+2026-12-26T02:40:27.752126Z   INFO - sebas.sessions.search.transcript_indexer: transcript search format changed (v0 -> v1); index reset and rebuilding
+2026-12-26T02:40:27.823718Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:27.851982Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:27.852087Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:27.852111Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1055-e2e\auth-3c264667\home\data\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:27.852396Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:27.853896Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:27.855215Z   INFO - sebas.platform.store.inbound_raw: inbound_raw sweep done: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:27.855231Z   INFO - sebas.gateway: inbound_raw sweep: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:27.855682Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52264 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1055-e2e\auth-3c264667\home\data\ipc\discovery.json)
+2026-12-26T02:40:27.855698Z   WARN - sebas.admin.http: http auth=token but no token configured; API routes disabled (callbacks still served)
+2026-12-26T02:40:27.855806Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52265 (auth=token)
+2026-12-26T02:40:27.855979Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:27.856205Z   INFO - sebas.gateway: bus consumer started
+2026-12-26T02:40:27.856221Z   INFO - sebas.sessions.compaction.idle: idle sealing supervisor started (interval=00:00:30)
+2026-12-26T02:40:27.856247Z   INFO - sebas.agents.memory.consolidator: memory consolidation supervisor started (interval=00:00:30)
+2026-12-26T02:40:27.856271Z   INFO - sebas.sessions.search.transcript_indexer: transcript indexer started (interval=00:00:01)
+2026-12-26T02:40:27.856500Z   INFO - sebas.config.reload: config watch started on C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1055-e2e\auth-3c264667\home (targets=config.yaml)
+2026-12-26T02:40:27.856514Z   INFO - sebas.gateway: gateway running (data_dir=C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1055-e2e\auth-3c264667\home\data)
+2026-12-26T02:40:27.859560Z   INFO - sebas.sessions.search.transcript_indexer: transcript search format changed (v0 -> v1); index reset and rebuilding
+2026-12-26T02:40:27.918219Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:27.948198Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:27.948334Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:27.948378Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1055-e2e\exit-codes-21f78858\home\data\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:27.948663Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:27.949815Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:27.951087Z   INFO - sebas.platform.store.inbound_raw: inbound_raw sweep done: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:27.951103Z   INFO - sebas.gateway: inbound_raw sweep: rows_deleted=0 files_deleted=0 dirs_deleted=0 orphan_files=0 orphan_dirs=0 temp_files=0 missing_files=0 failures=0
+2026-12-26T02:40:27.951544Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52271 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1055-e2e\exit-codes-21f78858\home\data\ipc\discovery.json)
+2026-12-26T02:40:27.951559Z   WARN - sebas.admin.http: http auth=token but no token configured; API routes disabled (callbacks still served)
+2026-12-26T02:40:27.951669Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52272 (auth=token)
+2026-12-26T02:40:27.951829Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:27.952040Z   INFO - sebas.gateway: bus consumer started
+2026-12-26T02:40:27.952056Z   INFO - sebas.sessions.compaction.idle: idle sealing supervisor started (interval=00:00:30)
+2026-12-26T02:40:27.952084Z   INFO - sebas.agents.memory.consolidator: memory consolidation supervisor started (interval=00:00:30)
+2026-12-26T02:40:27.952108Z   INFO - sebas.sessions.search.transcript_indexer: transcript indexer started (interval=00:00:01)
+2026-12-26T02:40:27.952317Z   INFO - sebas.config.reload: config watch started on C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1055-e2e\exit-codes-21f78858\home (targets=config.yaml)
+2026-12-26T02:40:27.952331Z   INFO - sebas.gateway: gateway running (data_dir=C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli1055-e2e\exit-codes-21f78858\home\data)
+2026-12-26T02:40:27.955606Z   INFO - sebas.sessions.search.transcript_indexer: transcript search format changed (v0 -> v1); index reset and rebuilding
+2026-12-26T02:40:30.421353Z   INFO - sebas.cli.first_run: config missing: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli-gateway-precedence-2acb42ef\missing-local.yaml; entering setup
+2026-12-26T02:40:30.421543Z   INFO - sebas.cli.first_run: config missing: C:\Users\ShiningRay\AppData\Local\Temp\sebas-cli-gateway-precedence-2acb42ef\missing-local.yaml; entering setup
+2026-12-26T02:40:30.437087Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:30.464362Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:30.464517Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:30.464551Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-gateway-spec\accounts-list-7dd8d461\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:30.464922Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:30.466009Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:30.467067Z   INFO - sebas.cli: channel account bound: wecom/corp-main
+2026-12-26T02:40:30.467121Z   INFO - sebas.cli: channel account bound: lark/feishu-main
+2026-12-26T02:40:30.467156Z   INFO - sebas.cli: channel account bound: slack/team-a
+2026-12-26T02:40:30.488068Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:30.515006Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:30.515149Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:30.515183Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-gateway-spec\accounts-create-q4-407f3615\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:30.515568Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:30.516691Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:30.517736Z   INFO - sebas.cli: channel account bound: wecom/corp-main
+2026-12-26T02:40:30.517767Z   INFO - sebas.cli: channel account bound: lark/feishu-main
+2026-12-26T02:40:30.517790Z   INFO - sebas.cli: channel account bound: slack/team-a
+2026-12-26T02:40:30.535051Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:30.535329Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:30.535374Z   WARN - sebas.admin.http: http auth=token but no token configured; API routes disabled (callbacks still served)
+2026-12-26T02:40:30.535384Z   INFO - sebas.config.reload: config reloaded (path=C:\Users\ShiningRay\AppData\Local\Temp\sebas-gateway-spec\accounts-create-q4-407f3615\config.yaml)
+2026-12-26T02:40:30.554195Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:30.581455Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:30.581584Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:30.581621Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-gateway-spec\accounts-rotate-q4-950f8cbb\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:30.581939Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:30.583082Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:30.584090Z   INFO - sebas.cli: channel account bound: wecom/corp-main
+2026-12-26T02:40:30.584122Z   INFO - sebas.cli: channel account bound: lark/feishu-main
+2026-12-26T02:40:30.584144Z   INFO - sebas.cli: channel account bound: slack/team-a
+2026-12-26T02:40:30.601029Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:30.601319Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:30.601355Z   WARN - sebas.admin.http: http auth=token but no token configured; API routes disabled (callbacks still served)
+2026-12-26T02:40:30.601371Z   INFO - sebas.config.reload: config reloaded (path=C:\Users\ShiningRay\AppData\Local\Temp\sebas-gateway-spec\accounts-rotate-q4-950f8cbb\config.yaml)
+2026-12-26T02:40:30.621120Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:30.621460Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:30.621483Z   WARN - sebas.admin.http: http auth=token but no token configured; API routes disabled (callbacks still served)
+2026-12-26T02:40:30.621490Z   INFO - sebas.config.reload: config reloaded (path=C:\Users\ShiningRay\AppData\Local\Temp\sebas-gateway-spec\accounts-rotate-q4-950f8cbb\config.yaml)
+2026-12-26T02:40:30.622933Z   INFO - sebas.cli: channel account bound: email/mail-late
+2026-12-26T02:40:30.641272Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:30.667730Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:30.667857Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:30.667895Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-gateway-spec\accounts-delete-conflict-d97fa767\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:30.668205Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:30.669282Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:30.670321Z   INFO - sebas.cli: channel account bound: wecom/corp-main
+2026-12-26T02:40:30.670353Z   INFO - sebas.cli: channel account bound: lark/feishu-main
+2026-12-26T02:40:30.670375Z   INFO - sebas.cli: channel account bound: slack/team-a
+2026-12-26T02:40:30.687742Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:30.713012Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:30.713153Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:30.713217Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-gateway-spec\accounts-disable-toggle-77eb215f\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:30.713563Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:30.714640Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:30.715675Z   INFO - sebas.cli: channel account bound: wecom/corp-main
+2026-12-26T02:40:30.715707Z   INFO - sebas.cli: channel account bound: lark/feishu-main
+2026-12-26T02:40:30.715731Z   INFO - sebas.cli: channel account bound: slack/team-a
+2026-12-26T02:40:30.730587Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:30.730839Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:30.730880Z   WARN - sebas.admin.http: http auth=token but no token configured; API routes disabled (callbacks still served)
+2026-12-26T02:40:30.730890Z   INFO - sebas.config.reload: config reloaded (path=C:\Users\ShiningRay\AppData\Local\Temp\sebas-gateway-spec\accounts-disable-toggle-77eb215f\config.yaml)
+2026-12-26T02:40:30.732078Z   INFO - sebas.admin.accounts: channel account disabled (channel=slack, account=team-a)
+2026-12-26T02:40:30.750901Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:30.776584Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:30.776720Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:30.776752Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-gateway-spec\accounts-status-live-d35a5437\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:30.777049Z   INFO - sebas.gateway: plugins face disabled (no plugins.dir)
+2026-12-26T02:40:30.778484Z   INFO - sebas: recover: 0 interrupted task(s) resumable
+2026-12-26T02:40:30.779574Z   INFO - sebas.cli: channel account bound: wecom/corp-main
+2026-12-26T02:40:30.779606Z   INFO - sebas.cli: channel account bound: lark/feishu-main
+2026-12-26T02:40:30.779628Z   INFO - sebas.cli: channel account bound: slack/team-a
+2026-12-26T02:40:30.814954Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:30.815142Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:30.815187Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\638b3fa5a4bf\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:30.817699Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:30.817714Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:30.823925Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:30.823941Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:30.823947Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.worker.provider: tpl with a bare model name
+2026-12-26T02:40:30.824303Z   INFO - sebas.agents.admin: agent created: worker (template=tpl)
+2026-12-26T02:40:30.827435Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:30.827449Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:30.827455Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.worker.provider: tpl with a bare model name
+2026-12-26T02:40:30.861479Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:30.861626Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:30.861659Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\797d3706443c\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:30.864517Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:30.864535Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:30.869051Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:30.869072Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:30.869080Z   WARN - sebas.config.loader: migration hint: agents.no-model.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.no-model.provider: tpl with a bare model name
+2026-12-26T02:40:30.869366Z   INFO - sebas.agents.admin: agent created: no-model (template=tpl)
+2026-12-26T02:40:30.871006Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:30.871020Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:30.871026Z   WARN - sebas.config.loader: migration hint: agents.no-model.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.no-model.provider: tpl with a bare model name
+2026-12-26T02:40:30.904178Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:30.904306Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:30.904342Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\6e786334647f\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:30.906897Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:30.906913Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:30.911812Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:30.911827Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:30.911833Z   WARN - sebas.config.loader: migration hint: agents.scratch.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.scratch.provider: test with a bare model name
+2026-12-26T02:40:30.912138Z   INFO - sebas.agents.admin: agent created: scratch (template=none)
+2026-12-26T02:40:30.915399Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:30.915413Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:30.915419Z   WARN - sebas.config.loader: migration hint: agents.scratch.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.scratch.provider: test with a bare model name
+2026-12-26T02:40:30.951319Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:30.951488Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:30.951524Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\f80d49b3372b\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:30.954294Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:30.954310Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:30.988777Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:30.988914Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:30.988956Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\daa86e1c8d67\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:30.991425Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:30.991440Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:30.995961Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:30.995976Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:30.995982Z   WARN - sebas.config.loader: migration hint: agents.with-emoji.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.with-emoji.provider: tpl with a bare model name
+2026-12-26T02:40:30.996288Z   INFO - sebas.agents.admin: agent created: with-emoji (template=tpl)
+2026-12-26T02:40:31.001329Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.001345Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.001351Z   WARN - sebas.config.loader: migration hint: agents.with-emoji.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.with-emoji.provider: tpl with a bare model name
+2026-12-26T02:40:31.001357Z   WARN - sebas.config.loader: migration hint: agents.with-url.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.with-url.provider: test with a bare model name
+2026-12-26T02:40:31.005478Z   INFO - sebas.agents.admin: agent created: with-url (template=none)
+2026-12-26T02:40:31.008769Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.008786Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.008793Z   WARN - sebas.config.loader: migration hint: agents.with-emoji.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.with-emoji.provider: tpl with a bare model name
+2026-12-26T02:40:31.008804Z   WARN - sebas.config.loader: migration hint: agents.with-url.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.with-url.provider: test with a bare model name
+2026-12-26T02:40:31.012225Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.012241Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.012247Z   WARN - sebas.config.loader: migration hint: agents.with-emoji.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.with-emoji.provider: tpl with a bare model name
+2026-12-26T02:40:31.012263Z   WARN - sebas.config.loader: migration hint: agents.with-url.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.with-url.provider: test with a bare model name
+2026-12-26T02:40:31.047544Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.047692Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.047732Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\ffa60d1fb73e\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.051491Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.051517Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.098041Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.098168Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.098211Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\40824f57e31d\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.101659Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.101683Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.108274Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.108293Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.108302Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.worker.provider: tpl with a bare model name
+2026-12-26T02:40:31.108670Z   INFO - sebas.agents.admin: agent created: worker (template=tpl)
+2026-12-26T02:40:31.114442Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.114465Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.114474Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.worker.provider: tpl with a bare model name
+2026-12-26T02:40:31.114657Z   INFO - sebas.agents.admin: agent updated: worker (fields=avatar)
+2026-12-26T02:40:31.119285Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.119303Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.119313Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.worker.provider: tpl with a bare model name
+2026-12-26T02:40:31.122759Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.122779Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.122790Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.worker.provider: tpl with a bare model name
+2026-12-26T02:40:31.123016Z   INFO - sebas.agents.admin: agent updated: worker (fields=avatar)
+2026-12-26T02:40:31.125476Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.125510Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.125521Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.worker.provider: tpl with a bare model name
+2026-12-26T02:40:31.192583Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.192720Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.192753Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\6e6be74c67ca\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.195734Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.195751Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.200329Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.200345Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.200354Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.worker.provider: tpl with a bare model name
+2026-12-26T02:40:31.200648Z   INFO - sebas.agents.admin: agent created: worker (template=tpl)
+2026-12-26T02:40:31.203291Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.203305Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.203312Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.worker.provider: tpl with a bare model name
+2026-12-26T02:40:31.234044Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.234179Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.234211Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\d5789a8ea5b7\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.236677Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.236694Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.242674Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.242689Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.242695Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.worker.provider: tpl with a bare model name
+2026-12-26T02:40:31.242968Z   INFO - sebas.agents.admin: agent created: worker (template=tpl)
+2026-12-26T02:40:31.247040Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.247055Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.247060Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.worker.provider: tpl with a bare model name
+2026-12-26T02:40:31.278924Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.279063Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.279105Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\ad438bc7a448\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.281776Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.281791Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.314952Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.315088Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.315125Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\a78c21116ec0\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.317555Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.317571Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.351226Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.351355Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.351393Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\dc0ca28c569f\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.353892Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.353908Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.391611Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.391708Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.391732Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\2e0257d8a2f1\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.398455Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.398474Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.433733Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.433867Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.433906Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\14700c37c892\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.436397Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.436413Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.468285Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.468419Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.468457Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\2f5275621094\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.470978Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.470993Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.473334Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.473348Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'next/model' encodes the vendor as a prefix (legacy): define providers.next { api_key, base_url, protocol } and set agents.tpl.provider: next with a bare model name
+2026-12-26T02:40:31.473452Z   INFO - sebas.agents.admin: agent updated: tpl (fields=model)
+2026-12-26T02:40:31.475089Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.475107Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'next/model' encodes the vendor as a prefix (legacy): define providers.next { api_key, base_url, protocol } and set agents.tpl.provider: next with a bare model name
+2026-12-26T02:40:31.504983Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.505103Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.505136Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\bac10fff96d3\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.507554Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.507569Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.509919Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.509933Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'm/1' encodes the vendor as a prefix (legacy): define providers.m { api_key, base_url, protocol } and set agents.tpl.provider: m with a bare model name
+2026-12-26T02:40:31.510035Z   INFO - sebas.agents.admin: agent updated: tpl (fields=display_name,tags,model)
+2026-12-26T02:40:31.511705Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.511719Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'm/1' encodes the vendor as a prefix (legacy): define providers.m { api_key, base_url, protocol } and set agents.tpl.provider: m with a bare model name
+2026-12-26T02:40:31.542903Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.543003Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.543025Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\254364259881\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.545976Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.545992Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.579028Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.579165Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.579197Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\41993027d07b\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.581967Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.581984Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.613291Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.613469Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.613511Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\d8668a5e9d8f\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.616221Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.616237Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.656059Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.656190Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.656225Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\e08bb605101e\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.658752Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.658767Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.663047Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.663062Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.663200Z   INFO - sebas.agents.admin: agent updated: tpl (fields=persona_file)
+2026-12-26T02:40:31.666375Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.666389Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.697352Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.697490Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.697523Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-agent-admin-spec\d25b805e810f\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.700530Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.700546Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.734094Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.734223Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.734259Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-wp3-spec\5b7b1370c5e6\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.737343Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.750855Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.751136Z   INFO - sebas.agents.admin: agent created: ovr-wf (template=main)
+2026-12-26T02:40:31.760631Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.797670Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.797830Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.797868Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-wp3-audit\53bd93541333\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.798175Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.800961Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.800977Z   WARN - sebas.config.loader: migration hint: agents.lib-clone.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.lib-clone.provider: test with a bare model name
+2026-12-26T02:40:31.801244Z   INFO - sebas.agents.admin: agent created: lib-clone (template=card-a)
+2026-12-26T02:40:31.804495Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.804510Z   WARN - sebas.config.loader: migration hint: agents.lib-clone.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.lib-clone.provider: test with a bare model name
+2026-12-26T02:40:31.804517Z   WARN - sebas.config.loader: migration hint: agents.dir-clone.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.dir-clone.provider: test with a bare model name
+2026-12-26T02:40:31.804791Z   INFO - sebas.agents.admin: agent created: dir-clone (template=lib-clone)
+2026-12-26T02:40:31.839059Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.839213Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.839250Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-web-write-spec\e978dcd0f4cb\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.841672Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.841688Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.842012Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52296 (auth=token)
+2026-12-26T02:40:31.843336Z   INFO - sebas.admin.http: POST /api/v1/agents.update → 400 (1ms)
+2026-12-26T02:40:31.880695Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.880901Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.880932Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-web-write-spec\d3750b0af60e\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.883379Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.883396Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.883722Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52298 (auth=token)
+2026-12-26T02:40:31.885046Z   INFO - sebas.admin.http: POST /api/v1/agents.update → 400 (1ms)
+2026-12-26T02:40:31.886367Z   INFO - sebas.admin.http: POST /api/v1/agents.update → 400 (1ms)
+2026-12-26T02:40:31.887624Z   INFO - sebas.admin.http: POST /api/v1/agents.update → 400 (1ms)
+2026-12-26T02:40:31.919668Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.919811Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.919849Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-web-write-spec\f0f60e259b4e\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.922208Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.922223Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.922545Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52302 (auth=token)
+2026-12-26T02:40:31.932560Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.932587Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.932594Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.worker.provider: tpl with a bare model name
+2026-12-26T02:40:31.932910Z   INFO - sebas.agents.admin: agent created: worker (template=tpl)
+2026-12-26T02:40:31.937083Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.937098Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.937105Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.worker.provider: tpl with a bare model name
+2026-12-26T02:40:31.937243Z   INFO - sebas.agents.admin: agent updated: worker (fields=display_name)
+2026-12-26T02:40:31.937271Z   INFO - sebas.admin.http: POST /api/v1/agents.update → 200 (4ms)
+2026-12-26T02:40:31.937943Z   INFO - sebas.admin.http: GET /api/v1/agents.list → 200 (0ms)
+2026-12-26T02:40:31.968549Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:31.968718Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:31.968750Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-web-write-spec\36e6c4549453\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:31.971030Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.971045Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.971372Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52305 (auth=token)
+2026-12-26T02:40:31.975265Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.975281Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.975287Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.worker.provider: test with a bare model name
+2026-12-26T02:40:31.975599Z   INFO - sebas.agents.admin: agent created: worker (template=none)
+2026-12-26T02:40:31.975625Z   INFO - sebas.admin.http: POST /api/v1/agents.create → 200 (4ms)
+2026-12-26T02:40:31.976261Z   INFO - sebas.admin.http: GET /api/v1/agents.list → 200 (0ms)
+2026-12-26T02:40:31.980271Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:31.980286Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:31.980293Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.worker.provider: test with a bare model name
+2026-12-26T02:40:31.980387Z   INFO - sebas.agents.admin: agent updated: worker (fields=avatar)
+2026-12-26T02:40:31.980414Z   INFO - sebas.admin.http: POST /api/v1/agents.update → 200 (4ms)
+2026-12-26T02:40:31.981016Z   INFO - sebas.admin.http: GET /api/v1/agents.list → 200 (0ms)
+2026-12-26T02:40:32.012409Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.012508Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.012531Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-web-write-spec\6e46cf240f10\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.015130Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:32.015148Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:32.015501Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52311 (auth=token)
+2026-12-26T02:40:32.019119Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:32.019141Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:32.019151Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.worker.provider: test with a bare model name
+2026-12-26T02:40:32.019539Z   INFO - sebas.agents.admin: agent created: worker (template=none)
+2026-12-26T02:40:32.019569Z   INFO - sebas.admin.http: POST /api/v1/agents.create → 200 (4ms)
+2026-12-26T02:40:32.020249Z   INFO - sebas.admin.http: GET /api/v1/agents.list → 200 (0ms)
+2026-12-26T02:40:32.051983Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.052110Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.052153Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-web-write-spec\fbb7edc5da3f\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.054670Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:32.054686Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:32.055001Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52314 (auth=token)
+2026-12-26T02:40:32.055519Z   INFO - sebas.admin.http: POST /api/v1/approvals.approve → 401 (0ms)
+2026-12-26T02:40:32.056109Z   INFO - sebas.admin.http: POST /api/v1/approvals.approve → 404 (0ms)
+2026-12-26T02:40:32.086338Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.086470Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.086503Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-web-write-spec\a1e97f9103eb\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.088836Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:32.088853Z   WARN - sebas.config.loader: migration hint: agents.tpl.model 'tpl/model' encodes the vendor as a prefix (legacy): define providers.tpl { api_key, base_url, protocol } and set agents.tpl.provider: tpl with a bare model name
+2026-12-26T02:40:32.089163Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52318 (auth=token)
+2026-12-26T02:40:32.089984Z   INFO - sebas.admin.http: POST /api/v1/today.dayend → 400 (0ms)
+2026-12-26T02:40:32.090738Z   INFO - sebas.admin.http: POST /api/v1/today.dayend → 404 (0ms)
+2026-12-26T02:40:32.100785Z   WARN - sebas.config.loader: migration hint: agents.main.model 'openai/gpt-4o-mini' encodes the vendor as a prefix (legacy): define providers.openai { api_key, base_url, protocol } and set agents.main.provider: openai with a bare model name
+2026-12-26T02:40:32.129388Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.129533Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.129577Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-views-spec\51c1cef9\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.134586Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:32.134603Z   WARN - sebas.config.loader: migration hint: agents.writer.model 'fake/writer' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.writer.provider: fake with a bare model name
+2026-12-26T02:40:32.169883Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.170024Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.170062Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-views-spec\787ff4ab\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.217547Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.217711Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.217769Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-views-spec\034f88ca\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.262010Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.262173Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.262221Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-views-spec\e238617c\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.295965Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.296064Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.296087Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-views-spec\58c5e470\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.327701Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.327798Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.327820Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-views-spec\bd0da8ce\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.366798Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.366929Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.366965Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-admin-roster-spec\agent-b219d96a\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.372410Z   WARN - sebas.config.loader: migration hint: agents.worker.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.worker.provider: fake with a bare model name
+2026-12-26T02:40:32.372425Z   WARN - sebas.config.loader: migration hint: agents.main.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.main.provider: fake with a bare model name
+2026-12-26T02:40:32.372433Z   WARN - sebas.config.loader: migration hint: agents.alpha.model 'fake/chat' encodes the vendor as a prefix (legacy): define providers.fake { api_key, base_url, protocol } and set agents.alpha.provider: fake with a bare model name
+2026-12-26T02:40:32.401344Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.401469Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.401512Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-ipc-reg-64abc3e4.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.402774Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52322 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-ipc-reg-dir-59729c93\ipc\discovery.json)
+2026-12-26T02:40:32.443485Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.443614Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.443651Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-ipc-reg2-9029d23d.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.445105Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52324 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-ipc-reg2-dir-a235bcdf\ipc\discovery.json)
+2026-12-26T02:40:32.476564Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.476692Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.476725Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-ipc-reg3-8cd972b4.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.478067Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52327 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-ipc-reg3-dir-1c3a4c56\ipc\discovery.json)
+2026-12-26T02:40:32.518338Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.518471Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.518509Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-ipc-reg4-c5c3b5fc.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.519972Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52329 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-ipc-reg4-dir-16d37352\ipc\discovery.json)
+2026-12-26T02:40:32.555538Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.555681Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.555706Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\15d2b2d1\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.556941Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52331 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\15d2b2d1\ipc\discovery.json)
+2026-12-26T02:40:32.557072Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52332 (auth=token)
+2026-12-26T02:40:32.560405Z   INFO - sebas.admin.http: GET /api/v1/sessions.list → 200 (0ms)
+2026-12-26T02:40:32.561474Z   INFO - sebas.admin.http: GET /api/v1/sessions.read → 200 (0ms)
+2026-12-26T02:40:32.597422Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.597587Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.597646Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\80101d92\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.599128Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52336 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\80101d92\ipc\discovery.json)
+2026-12-26T02:40:32.599247Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52338 (auth=token)
+2026-12-26T02:40:32.600611Z   INFO - sebas.admin.http: GET /api/v1/agents.list → 200 (0ms)
+2026-12-26T02:40:32.632394Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.632535Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.632569Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\b52f6602\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.633980Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52341 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\b52f6602\ipc\discovery.json)
+2026-12-26T02:40:32.634105Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52342 (auth=token)
+2026-12-26T02:40:32.636981Z   INFO - sebas.admin.http: GET /api/v1/sessions.list → 200 (0ms)
+2026-12-26T02:40:32.667812Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.667917Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.667945Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\af66cfa3\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.669254Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52345 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\af66cfa3\ipc\discovery.json)
+2026-12-26T02:40:32.669420Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52346 (auth=token)
+2026-12-26T02:40:32.670334Z   WARN - sebas.config.loader: migration hint: agents.main.model 'test/model' encodes the vendor as a prefix (legacy): define providers.test { api_key, base_url, protocol } and set agents.main.provider: test with a bare model name
+2026-12-26T02:40:32.672190Z   INFO - sebas.admin.http: GET /api/v1/workflows.list → 200 (0ms)
+2026-12-26T02:40:32.704370Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.704500Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.704538Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\4434ab2f\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.705664Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52349 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\4434ab2f\ipc\discovery.json)
+2026-12-26T02:40:32.705781Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52351 (auth=token)
+2026-12-26T02:40:32.706281Z   INFO - sebas.admin.http: GET /api/v1/agents.list → 401 (0ms)
+2026-12-26T02:40:32.706898Z   INFO - sebas.admin.http: GET /api/v1/sessions.list → 200 (0ms)
+2026-12-26T02:40:32.738069Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.738206Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.738251Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\abe45bf5\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.739409Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52354 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\abe45bf5\ipc\discovery.json)
+2026-12-26T02:40:32.739538Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52355 (auth=token)
+2026-12-26T02:40:32.740094Z   INFO - sebas.admin.http: POST /api/v1/approvals.approve → 401 (0ms)
+2026-12-26T02:40:32.774983Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.775115Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.775154Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\68474d4f\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.776422Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52359 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\68474d4f\ipc\discovery.json)
+2026-12-26T02:40:32.776546Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52360 (auth=token)
+2026-12-26T02:40:32.777114Z   INFO - sebas.admin.http: GET /api/v1/accounts.list → 401 (0ms)
+2026-12-26T02:40:32.778286Z   INFO - sebas.admin.http: GET /api/v1/accounts.list → 501 (0ms)
+2026-12-26T02:40:32.779389Z   INFO - sebas.admin.http: GET /api/v1/accounts.status → 501 (0ms)
+2026-12-26T02:40:32.780481Z   INFO - sebas.admin.http: POST /api/v1/accounts.create → 401 (0ms)
+2026-12-26T02:40:32.811080Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.811202Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.811237Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\82d706e5\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.812483Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52370 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\82d706e5\ipc\discovery.json)
+2026-12-26T02:40:32.812599Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52372 (auth=token)
+2026-12-26T02:40:32.814844Z   INFO - sebas.admin.http: GET /api/v1/sessions.read → 400 (0ms)
+2026-12-26T02:40:32.845270Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.845381Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.845404Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\29b538ba\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.846620Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52375 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\29b538ba\ipc\discovery.json)
+2026-12-26T02:40:32.846768Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52376 (auth=token)
+2026-12-26T02:40:32.853100Z   INFO - sebas.admin.http: GET /api/v1/sessions.read → 200 (0ms)
+2026-12-26T02:40:32.853925Z   INFO - sebas.admin.http: GET /api/v1/sessions.read → 400 (0ms)
+2026-12-26T02:40:32.884187Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.884327Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.884361Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\00c3931b\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.885586Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52380 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\00c3931b\ipc\discovery.json)
+2026-12-26T02:40:32.885703Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52381 (auth=token)
+2026-12-26T02:40:32.888389Z   INFO - sebas.admin.http: POST /api/v1/tui.input → 400 (1ms)
+2026-12-26T02:40:32.918661Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.918798Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.918830Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\3364d313\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:32.919989Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52385 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-service-spec\3364d313\ipc\discovery.json)
+2026-12-26T02:40:32.920111Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52386 (auth=token)
+2026-12-26T02:40:32.921489Z   INFO - sebas.admin.http: POST /api/v1/accounts.create → 400 (1ms)
+2026-12-26T02:40:32.922906Z   INFO - sebas.admin.http: POST /api/v1/accounts.create → 400 (1ms)
+2026-12-26T02:40:32.923417Z   INFO - sebas.admin.http: POST /api/v1/accounts.create → 400 (0ms)
+2026-12-26T02:40:32.923904Z   INFO - sebas.admin.http: POST /api/v1/accounts.create → 400 (0ms)
+2026-12-26T02:40:32.924390Z   INFO - sebas.admin.http: POST /api/v1/accounts.create → 501 (0ms)
+2026-12-26T02:40:32.955053Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:32.955154Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:32.955179Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-mcp-admin-transport\dual-97baba29\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:34.543923Z   INFO - sebas.admin.ipc: ipc server listening tcp://127.0.0.1:52394 (discovery: C:\Users\ShiningRay\AppData\Local\Temp\sebas-mcp-admin-transport\dual-97baba29\ipc\discovery.json)
+2026-12-26T02:40:34.544204Z   INFO - sebas.admin.http: http admin listening http://127.0.0.1:52395 (auth=token)
+2026-12-26T02:40:34.570555Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:34.570690Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:34.570723Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-mcp-admin-transport\dual-97baba29\call\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+2026-12-26T02:40:34.576154Z   INFO - sebas.admin.http: GET /api/v1/mcp.servers.list → 200 (0ms)
+2026-12-26T02:40:34.576923Z   INFO - sebas.admin.http: GET /api/v1/mcp.servers.get → 200 (0ms)
+2026-12-26T02:40:34.578000Z   INFO - sebas.admin.http: GET /api/v1/mcp.bridge.tools.list → 200 (0ms)
+2026-12-26T02:40:34.578897Z   INFO - sebas.admin.http: GET /api/v1/mcp.calls.get → 200 (0ms)
+2026-12-26T02:40:34.579754Z   INFO - sebas.admin.http: GET /api/v1/mcp.servers.get → 404 (0ms)
+2026-12-26T02:40:34.580548Z   INFO - sebas.admin.http: GET /api/v1/mcp.calls.get → 400 (0ms)
+2026-12-26T02:40:34.581185Z   INFO - sebas.admin.http: GET /api/v1/mcp.servers.list → 401 (0ms)
+2026-12-26T02:40:34.587178Z   INFO - sebas.admin.http: GET /api/v1/mcp.tools.list → 404 (0ms)
+2026-12-26T02:40:34.641322Z   WARN - sebas.mcp.client.stdio: MCP server C:\Users\ShiningRay\AppData\Local\Temp\wp2_mcp_fake_17412 降级: 连接断开: server 关闭 stdout
+2026-12-26T02:40:34.650410Z   WARN - sebas.mcp.client.stdio: MCP server C:\Users\ShiningRay\AppData\Local\Temp\wp2_mcp_fake_17412 首次连接失败
+握手失败: JSON-RPC 错误 -32603: handshake rejected (Sebas::Mcp::Client::ConnectionError)
+  from src\mcp\client\stdio_client.cr:335 in 'initialize_handshake'
+  from src\mcp\client\stdio_client.cr:323 in 'handshake'
+  from src\mcp\client\stdio_client.cr:293 in 'connect_once'
+  from src\mcp\client\stdio_client.cr:123 in 'start'
+  from src\mcp\client\manager.cr:379 in 'connect_stdio'
+  from src\mcp\client\manager.cr:346 in 'connect_once'
+  from src\mcp\client\manager.cr:312 in 'supervise'
+  from src\mcp\client\manager.cr:98 in '->'
+  from C:\Users\ShiningRay\AppData\Local\mise\installs\crystal\1.22.3\src\fiber.cr:165 in 'run'
+  from C:\Users\ShiningRay\AppData\Local\mise\installs\crystal\1.22.3\src\fiber.cr:100 in '->'
+
+2026-12-26T02:40:34.691030Z   INFO - sebas: sessions backfill (migration v14): inserted=0 unparsable_keys=0
+2026-12-26T02:40:34.691155Z   INFO - sebas: transcript source backfill (migration v20): rows=0
+2026-12-26T02:40:34.691190Z   INFO - sebas: store opened: C:\Users\ShiningRay\AppData\Local\Temp\sebas-mcp-admin-transport\degraded-8387d067\sebas.db (journal_mode=wal, schema v25, applied 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)
+....................................................................................................................
+
+Finished in 11.3 seconds
+116 examples, 0 failures, 0 errors, 0 pending

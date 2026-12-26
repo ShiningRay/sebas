@@ -155,6 +155,28 @@ module Sebas
             Log.warn { "agents.#{agent_name}.skills references unknown skill '#{name}'" }
           end
         end
+
+        # 工具协议提示（M4.3-WP1）：可用工具清单 + fenced JSON 调用格式——
+        # 模型据此发起工具调用（新会话无工具知识则循环永不触发）。从 gateway_dispatch.cr
+        # 移入本模块：该文件 400 行体量纪律无余量，turn_system_prompt 亦在本模块。
+        private def tool_protocol_prompt(registry : Tools::Registry) : String
+          String.build do |io|
+            io << "You can call tools. Available tools:\n"
+            io << registry.describe << "\n\n"
+            io << "To call a tool, respond with exactly one fenced JSON block:\n"
+            io << "```json\n{\"tool\": \"<name>\", \"args\": {<parameters>}}\n```\n"
+            io << "The tool result will be provided in the next message. Respond without such a block to give your final answer. Note: string values must not contain ``` sequences.\n"
+            io << "Your final answer is delivered automatically to the current conversation (its channel/account/peer source is shown in the message). " \
+                  "Do not call message.send to reply to the current conversation; use message.send only for a different peer or account.\n\n"
+            io << "Only the tools listed above exist in this session. Do not claim, request, or attempt to call any tool that is not listed " \
+                  "(for example, there is no shell/bash/terminal unless it is listed above). When asked about your capabilities, answer strictly from this list. " \
+                  "Never use native tool/function calling; use only the fenced JSON protocol described here. " \
+                  "If you need a capability that is not listed, say so instead of attempting to call it. " \
+                  "Never claim that a tool ran, quote a tool result, or report success, counts, IDs or scores unless the result actually appears " \
+                  "in a tool result message; to verify or execute something now, emit the fenced JSON block and wait for its result. " \
+                  "If no tool result arrived, say the tool was not executed instead of fabricating a result."
+          end
+        end
       end
     end
   end

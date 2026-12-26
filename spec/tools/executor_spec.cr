@@ -308,6 +308,30 @@ module Sebas
       store.close
     end
 
+    it "memory.search 省略 query 可枚举条目总数；kind 过滤与空窗口可分辨" do
+      store = fresh_store
+      channels = Channels::Registry.new
+      executor = Tools::Executor.new(Tools.default_registry(channels), channels)
+      executor.run("memory.save", JSON.parse(%({"key": "pref", "body": "user likes concise replies"})), ctx_for(store)).ok?.should be_true
+      executor.run("memory.save", JSON.parse(%({"key": "lang", "body": "回答用中文"})), ctx_for(store)).ok?.should be_true
+
+      listed = executor.run("memory.search", JSON.parse(%({})), ctx_for(store))
+      listed.ok?.should be_true
+      listed.output.should contain("2 indexed memory entries")
+      listed.output.should contain("pref")
+      listed.output.should contain("lang")
+
+      filtered = executor.run("memory.search", JSON.parse(%({"kind": "note"})), ctx_for(store))
+      filtered.output.should eq("0 indexed memory entries")
+
+      query_miss = executor.run("memory.search", JSON.parse(%({"query": "not-a-token"})), ctx_for(store))
+      query_miss.output.should eq("(no results)")
+
+      bad = executor.run("memory.search", JSON.parse(%({"query": 123})), ctx_for(store))
+      bad.ok?.should be_false
+      store.close
+    end
+
     it "session.read 行首带来源标记（来源元数据）：带来源的 user 行附 [source …]，正文仍是原文" do
       store = fresh_store
       key = "agent:main:acc1:email:peer"
@@ -350,7 +374,7 @@ module Sebas
       channels = Channels::Registry.new
       executor = Tools::Executor.new(Tools.default_registry(channels), channels)
       executor.run("nope.tool", JSON.parse(%({})), ctx_for(store)).error.to_s.should contain("unknown tool")
-      result = executor.run("memory.search", JSON.parse(%({})), ctx_for(store))
+      result = executor.run("memory.search", JSON.parse(%({"query": 123})), ctx_for(store))
       result.ok?.should be_false
       store.close
     end
