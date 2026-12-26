@@ -32,7 +32,7 @@ module Sebas
         UNKNOWN_AGENT_ID = "unknown"
         # 非外部会话的账号段 / 渠道段（M11-WP3 #929）：管理面 source 投影为 null。
         INTERNAL_ACCOUNTS = {"internal", "hooks"}
-        INTERNAL_CHANNELS = {"subagent", "fork", "collaboration"}
+        INTERNAL_CHANNELS = {"subagent", "fork", "collaboration", "notice"}
 
         def self.agent_id(key : String) : String?
           parts = split(key)
@@ -40,7 +40,7 @@ module Sebas
           parts[1].empty? ? nil : parts[1]
         end
 
-        # channel 段 → sessions.kind：subagent / collaboration 同名；fork → fork_child
+        # channel 段 → sessions.kind：subagent / collaboration / notice 同名；fork → fork_child
         # （与 migration 10、Fork::Executor 既有口径一致，TUI 也按 fork_child 查）；
         # 其余渠道一律 user。
         def self.kind_for(key : String) : String
@@ -49,6 +49,7 @@ module Sebas
           case parts[3]
           when "subagent"      then "subagent"
           when "collaboration" then "collaboration"
+          when "notice"        then "notice"
           when "fork"          then "fork_child"
           else                      "user"
           end
@@ -56,7 +57,7 @@ module Sebas
 
         # 来源三元组（外部会话才返回）：channel_type / account_id / conversation_id。
         # 与 MessageSource.from_session_key 同口径：非五段键、内部账号（internal /
-        # hooks）、内部渠道（subagent / fork / collaboration）或空段返回 nil。
+        # hooks）、内部渠道（subagent / fork / collaboration / notice）或空段返回 nil。
         # 管理面 sessions.list 的 source 投影与它共用这一处解析。
         def self.source_parts(key : String) : NamedTuple(channel_type: String, account_id: String, conversation_id: String)?
           parts = split(key)

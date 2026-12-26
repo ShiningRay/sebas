@@ -52,6 +52,10 @@ src/platform/
                            # M12.3-WP2/WP3 #1039/#1040 —— admission accepted（含前台）且原件存在时写 inbound_raw
                            # 索引（失败只 warn）；启动同步 + 周期（默认 1h）sweep，shutdown 停止协程；仅 email
                            # no_binding/admission_rejected 写 inbound_drops 元数据，下一轮系统提示一次性展示
+                           # gateway_notices.cr：M12.6-WP2 #1066 notice 内部投递——admit_notice（只认
+                           # @config.agents/archived，统一 scheduling.admit，accepted 后 touch kind=notice）、
+                           # run_notice_batch（intent 三明治 + transcript 执行期写入/去重 + agent_turn
+                           # collab_hops=0 单向无回投）、replay 复用 process_notice_input
   config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）
                            # schema.cr：CompactionConfig#token（CompactionTokenConfig：enabled / ratio / context_window /
                            # threshold_tokens / models；模型块仅 context_window / threshold_tokens；M11.6-WP1 #980）；
@@ -271,6 +275,10 @@ src/orchestration/
                            # notices.cr/types.cr/errors.cr/admission.cr/broadcaster.cr——Broadcast /
                            # BroadcastDelivery / BroadcastReceipt、指纹与幂等/重试/聚合、确定性
                            # delivery_id、Targets 快照与上限校验；落库委托 notice_store.cr
+                           # delivery.cr（M12.6-WP2 #1066）：notice 内部 Delivery 载荷——
+                           # channel_type=notice/peer=system、agent:<to>:internal:notice:system、
+                           # notice:<broadcast_id>:<agent_id>；content 首行与尾标记、payload 构造/
+                           # 解析、UTF-8/控制字符清理，无 from_agent/expect_reply=false
 src/tools/
   registry.cr              # 注册表【A9 升级：replay/risk 类型级字段、allowlist、脱敏】
   executor.cr              # ReAct ToolExecutor + Observer【A6】

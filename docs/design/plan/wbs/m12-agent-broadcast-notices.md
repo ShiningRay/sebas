@@ -95,6 +95,14 @@ M12.4 五包（#1048–#1052）与 M12.5 六包（#1055–#1060，WP0 #1054 不�
   sessions.kind 与 KINDS、隔离 / 单向 / 崩溃恢复 spec。
 - 依赖：#1065（WP1）。
 - 验收：契约 §8 E5–E7；既有协作 / message_agent 不回归。
+- 实现记录（2026-12-26，#1066）：新增 `src/orchestration/notices/delivery.cr` 与
+  `src/platform/cli/gateway_notices.cr`；`gateway_dispatch.cr` 增 notice 批次分流与 replay 分支；
+  `SessionKey.kind_for`/`INTERNAL_CHANNELS`、admin `KINDS`、`RESERVED_SOURCES` 增 notice；
+  `admit_notice` 返回 `AdmissionOutcome`（duplicate 幂等受理），task done/已注入/已回复重放幂等，
+  单目标 provider 失败只收口该 intent；测试 `notices_delivery_spec.cr`、`notice_delivery_spec.cr`（E5–E7）、
+  `notice_session_key_spec.cr`、`session_filter_notice_spec.cr`、`notice_source_spec.cr` 与既有 notice/
+  协作/存储/管理回归定向 72 examples 绿。
+  未验证：WP3–WP6（管理命令/配置/健康事件源/文档独立验收）。
 
 ### M12.6-WP3 管理面命令与配置：notices.broadcast / notices.list 与 notices 配置热更新（1.5–2.5 pd，#1067）
 
