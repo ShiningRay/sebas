@@ -7,7 +7,8 @@
 > 关联：[spec/08](../spec/08-multi-agent.md)（§8.1 协作）、[spec/09](../spec/09-admin-protocol.md)（管理面）、
 > [spec/10](../spec/10-security.md)、[spec/11](../spec/11-hot-reload.md)、[spec/13](../spec/13-module-layout.md)。
 > WBS：[m12-agent-broadcast-notices.md](../plan/wbs/m12-agent-broadcast-notices.md)。
-> 修订记录：2026-12-21 初稿并定稿入排 M12.6；按 Maintainer 指令「通过 #1035，排 M12」及提案 / 研判建议口径。
+> 修订记录：2026-12-21 初稿并定稿入排 M12.6；按 Maintainer 指令「通过 #1035，排 M12」及提案 / 研判建议口径；
+> 2026-12-26 WP5 实现回写（§5.7，不改变裁决口径）。
 
 ## 1. 背景
 
@@ -239,6 +240,45 @@ notices:
   （默认不过滤 kind，notice 会话随之可见）。
 - `Bus::AccountEvent` 新字段尾置可选，旧构造 / 旧 JSON 兼容；`notices` 配置热更新不需要重启。
 - 无 `notice` 渠道账号配置；不新增匿名命令；v1 不做保留期清理（表增长风险见 §9）。
+
+### 5.7 实现回写（M12.6-WP5 #1069，不改变裁决口径）
+
+按 proposal-lifecycle §3.3 对齐已合入实现（WP1–WP4）与本文 §5.1–§5.6；以下差异以本节为准，
+裁决 Q1–Q9、E1–E16 与安全边界不变：
+
+- **管理面返回形状（§5.4）**：`notices.list` 无 id 返回
+  `{broadcasts:[摘要],notices:[同摘要]}`（两键互为同内容别名）；摘要含
+  `broadcast_id/kind/severity/title/source/created_at/total/accepted/rejected/skipped/counts`，
+  `counts` 同 `total/accepted/rejected/skipped`，摘要不含正文；带 id 返回顶层广播字段（含 `body`）+
+  嵌套 `broadcast` 同对象 + `deliveries`（`agent_id/delivery_id/session_key/status/reason/batch_id/updated_at`）
+  + 顶层 `total/accepted/rejected/skipped/counts`；排序固定 `created_at DESC, broadcast_id DESC`。
+  持久化投递状态只有 `accepted/rejected/skipped`，故列表计数无 `duplicate`；`duplicate` 只出现在
+  `notices.broadcast` 回执（由同 id 重发时已 accepted 目标产生）。
+- **管理面校验与错误（§5.4）**：`notices.broadcast` 的 `source` 固定 `operator`，`title` ≤256 字节、
+  `body` 非空白且合法 UTF-8 且 ≤ `notices.max_body_bytes` 字节；`kind` 缺省 `operator`、
+  匹配 `[a-z][a-z0-9._-]{0,63}`；`broadcast_id` 缺省 `bcast:<24 hex>`、匹配
+  `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}`；未知键（信封键 `type`/`id` 豁免）400 且不落广播；
+  `notices.list` 的 `broadcast_id` 非空白、`limit` 1..200 缺省 50；未注入 `NoticesService` 时两命令
+  回 501 `unavailable`（`not wired`），`Commands` 表征基线 83 条（IPC `CAPABILITIES` 与 HTTP 路由同登记）。
+- **通知载荷与持久化（§5.2/§5.3）**：`Delivery` 首行无标题为 `System notice (<kind>/<severity>):`，
+  有标题追加 ` <title>`；尾行固定 `[notice: <delivery_id>] [broadcast: <broadcast_id>]`；payload 含
+  `expect_reply=false`、不含 `from_agent`；单行字段经 UTF-8 scrub 与 CR/LF/控制字符折为空格并 trim，
+  正文经 `InboundSanitize`，固定首尾行在清理后拼装。迁移版本实际合入为
+  `NOTICE_SCHEMA_V23`（`broadcasts` / `broadcast_deliveries` 均带 CHECK）；首次建广播在同一事务写入
+  广播行与每目标 `rejected/admission_rejected` 占位行，随后逐目标 admission 更新状态；指纹只覆盖
+  `kind/severity/title/body/source`（不含 `created_at` 与目标快照）；重发只遍历已存目标快照，
+  不追加之后新增的配置 agent。
+- **健康自动源细节（§5.5）**：`previous_kind` 归一化：去 `health.` 前缀，空/缺失→
+  `unknown`；窗口 `transitions` 计窗内合格事件数（含首条），`old/new` 取窗首 `previous_kind`
+  （缺失归一为 unknown）与末条状态，`created_at`/`time` 取末条事件时间；正文 JSON 同时输出
+  `old/new` 与 `old_health/new_health` 等价键；`broadcast_id` 为 `bcast:health:<sha256 前 32 hex>`；
+  后台 flush 默认 100ms（属性可配，≤1s），wake channel 停止；`enabled=false` 在 observe/flush
+  清空未发射窗口；热更新 `health_window_ms` 只对新窗口生效、已有 active 窗口保旧 deadline，
+  `source_cooldown_ms` 在下一次冷却判定生效；自动广播目标在 flush/发射时读当前 `Config.agents.keys`
+  排序去重快照；超 `max_body_bytes`/`max_targets` 只记 WARN 拒绝，不落广播、不截断。
+- **文档回写范围**：同步 `docs/design/spec/08-multi-agent.md`、`09-admin-protocol.md`、
+  `10-security.md`、`11-hot-reload.md`、`13-module-layout.md`、`examples/config.example.yaml` 与
+  `CHANGELOG.md`；不修改裁决、不改产品源码。
 
 ## 6. 契约变更清单（M12.6-WP5， #1069）
 
