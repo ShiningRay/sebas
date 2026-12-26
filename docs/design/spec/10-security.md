@@ -250,3 +250,17 @@
   `[notice: <delivery_id>] [broadcast: <broadcast_id>]` 追加；账号健康转换的 `account.*` admin tap 与
   account-trigger workflow 行为不变，notice observe/flush 异常只 WARN 隔离；`previous_kind` 尾置可选
   兼容旧构造与旧 JSON。
+
+### 10.12 Agent 自身生效配置只读视图工具边界（M12.9-WP2 #1165）
+
+- **只读与身份**：`config.view_self` 为 `ReadOnly`/`Safe`/`Low` 工具；输入闭集仅可选 `section`
+  （`model`/`limits`/`tools`/`skills`），无 `agent_id`/路径/raw 入参；目标 agent 由当前 turn 已认证身份派生，
+  `ToolContext#session_key` agent 段不一致即 `scope_denied`，未绑定 turn 上下文 `context_unavailable`；
+  默认摘要返回 `SelfConfigView` 投影，指定分区只返回该分区。
+- **脱敏与输出边界**：复用 WP1 `SelfConfigView` 脱敏字段闭集（不返回 raw YAML/整份配置、环境值、
+  API key/token/密码/私钥/vault 明文、`base_url`/连接串、其他 agent 或运维面字段；密钥只报
+  `configured|missing`）；不新增 system prompt 注入或管理面命令。
+- **工具面与前台**：默认随工具面开启、受 `tools.allow` 裁剪（排除原因 `tools.allow`，来源 `config`）；
+  前台 `READ_ONLY_TOOLS` 保留 `session.read` 与 `config.view_self`，不授予写能力；管理面契约来源仍归 `builtin`。
+- **审计**：读调用写 `tools.config_view_self` 审计日志，仅记 `agent/session/turn/tool/section/status`，
+  不含视图内容、秘密值或异常文案。

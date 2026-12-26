@@ -65,6 +65,7 @@ module Sebas
         when ::Sebas::Tools::Face::SOURCE_COLLABORATION then "assembly"
         when ::Sebas::Tools::Face::SOURCE_COMMAND       then "assembly"
         when ::Sebas::Tools::Face::SOURCE_MCP           then "mcp"
+        when ::Sebas::Tools::Face::SOURCE_CONFIG        then "builtin"
         else                                                 "builtin"
         end
       end

@@ -60,6 +60,7 @@ module Sebas
       SOURCE_FORK          = "fork"
       SOURCE_PLUGIN        = "plugin"
       SOURCE_MCP           = "mcp"
+      SOURCE_CONFIG        = "config"
 
       # 原因（`reason` 字段取值，词表固定）
       REASON_ALLOW               = "tools.allow"
@@ -75,6 +76,7 @@ module Sebas
       SKILLS_TOOLS        = %w[skills.list skills.view skills.manage]
       COLLABORATION_TOOLS = %w[message_agent]
       FORK_TOOLS          = %w[fork]
+      CONFIG_TOOLS        = %w[config.view_self]
 
       getter effective : Registry
       getter excluded : Array(ExcludedEntry)
@@ -219,6 +221,7 @@ module Sebas
         when .starts_with?("web.")     then SOURCE_WEB
         when .starts_with?("message.") then SOURCE_BASE
         when "agents.list"             then SOURCE_BASE
+        when "config.view_self"        then SOURCE_CONFIG
         when "message_agent"           then SOURCE_COLLABORATION
         when "command.exec"            then SOURCE_COMMAND
         when "fork"                    then SOURCE_FORK

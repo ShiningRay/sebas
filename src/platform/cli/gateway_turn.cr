@@ -3,6 +3,7 @@ require "../../providers/tool_call_parser"
 require "../../sessions/scheduling/steer"
 require "../../plugins/hook_bus"
 require "../../tools/executor"
+require "../../agents/self_config_view"
 
 module Sebas
   module Platform
@@ -42,6 +43,7 @@ module Sebas
           provider = @providers.for_agent(agent_name) { @provider_factory.call(agent, nil) }
 
           turn_id = "turn:#{event_id}"
+          bind_self_config_tool(face, agent_name, agent, config_snapshot, turn_id)
           bundle = build_host_prompt_bundle(agent_name, agent, session_key, registry,
             face.front_desk?, context_config)
           setup = build_context_turn(agent_name, agent, session_key, registry,
@@ -93,6 +95,30 @@ module Sebas
           end
           after_turn_skill_review(session_key, agent_name, agent); after_turn_history(session_key, agent_name, reply) # #446 / #958：异步、失败不改变本轮
           reply
+        end
+
+        # M12.9-WP2 #1165：每 turn 把 config.view_self 绑定到当前已认证 agent
+        # 身份与 turn 起始配置快照；被 tools.allow/前台裁剪时工具不在生效面，
+        # 无需绑定。目标 agent 不从工具入参推导。
+        private def bind_self_config_tool(face : Tools::Face, agent_name : String,
+                                          agent : Config::AgentConfig,
+                                          config_snapshot : Config::Config,
+                                          turn_id : String) : Nil
+          tool = face.effective.find(Tools::ConfigViewSelfTool::NAME).as?(Tools::ConfigViewSelfTool)
+          return unless tool
+
+          resolution = ::Sebas::Agents::IdentityPrompt.resolution_for(config_snapshot, agent)
+          visible_skills = @skills_root.nil? ? nil : skills_library.visible(agent.skills)
+          secret_status = ::Sebas::Agents::ProviderSecretStatus.status(@vault, resolution.name)
+          builder = -> do
+            ::Sebas::Agents::SelfConfigView.project(
+              config_snapshot, agent_name,
+              resolution: resolution,
+              face: face,
+              skills_visible: visible_skills,
+              provider_secret_status: secret_status)
+          end
+          tool.bind_turn(agent_name, turn_id, builder)
         end
       end
     end

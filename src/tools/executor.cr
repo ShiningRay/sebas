@@ -5,6 +5,7 @@ require "./topic_tools"
 require "./session_search_tool"
 require "./message_raw_tool"
 require "./agents_list_tool"
+require "./config_view_self_tool"
 require "./skills_tools"
 require "../channels/registry"
 require "../agents/transcript_messages"
@@ -451,6 +452,9 @@ module Sebas
       registry.register(SessionReadTool.new)
       registry.register(SessionSearchTool.new)
       registry.register(AgentsListTool.new)
+      # M12.9-WP2 #1165：自身生效配置只读视图；默认随工具面开启，仍受
+      # tools.allow 与前台只读收窄约束。
+      registry.register(ConfigViewSelfTool.new)
       registry.register(SessionTopicsTool.new)
       registry.register(SessionTopicReadTool.new)
       registry.register(FileWriteTool.new)

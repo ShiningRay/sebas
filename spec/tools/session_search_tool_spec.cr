@@ -388,8 +388,8 @@ module Sebas
       end
     end
 
-    it "E9 工具面不变项：reception 仅 session.read、fork 默认档不变、workflow 不含 session.search" do
-      Agents::Reception::READ_ONLY_TOOLS.should eq(["session.read"])
+    it "E9 工具面不变项：reception 仅只读工具（session.read/config.view_self）、fork 默认档不变、workflow 不含 session.search" do
+      Agents::Reception::READ_ONLY_TOOLS.should eq(["session.read", "config.view_self"])
       Agents::Reception::READ_ONLY_TOOLS.includes?("session.search").should be_false
 
       Orchestration::Fork::Capability::DEFAULT_READ_ONLY.should eq(["memory.search", "session.read"])
@@ -418,7 +418,7 @@ module Sebas
       agent = Platform::Config::AgentConfig.from_yaml("model: test")
       face = Tools::Face.build(
         Channels::Registry.new, nil, agent, true, config: Platform::Config::Config.new)
-      face.names.should eq(["session.read"])
+      face.names.should eq(["session.read", "config.view_self"])
       face.names.includes?("session.search").should be_false
     end
   end
