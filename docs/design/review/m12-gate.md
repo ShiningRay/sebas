@@ -204,3 +204,20 @@ M12.2 WP1–WP4 已合入，WP5 隔离实例独立验收 16 例、定向 110 例
 - E10 通过：名册不含凭据/会话/模型密钥；配置外/已删 fail-closed；allow/前台不可见；有界。
 - E11 通过（本地/CI）：验收 10 例 + 定向 81 例；全量仅既有 Windows 基线 4 项；两平台 CI 全绿。
 - E12 证据已汇编：E1–E11 逐项见本节与 m12.4-acceptance.md §2–§7；独立 Verifier 终验/Go-No-Go 待做。
+
+## 10. M12.6-WP6 独立验收段（#1070 / #1035，2026-12-26）
+- 性质：Implementer 自动化证据汇编（非独立 Verifier 终验/Go-No-Go）；详表见
+  [m12.6-acceptance.md](m12.6-acceptance.md) §1–§7。
+- E1–E16：通过（14 个新增验收例 + 既有通知/对照回归合并 72 examples 0 failures；逐项证据见
+  acceptance §3）。
+- 故障/负例：管理面参数闭集/409/404/501、unknown/archived skipped、容量 rejected、单目标失败隔离、
+  崩溃重放两窗口、畸形 payload 容错、配置严格/热更新保旧、自动源超限 WARN/日志脱敏均通过
+  （acceptance §4）。
+- 对照组：message_agent/collaboration expect_reply/幂等、admin account event、account-trigger
+  workflow、sessions.list 过滤、tools.allow/前台不回归（acceptance §3 E15）。
+- No-Go 八条本地均未复现（acceptance §5）；未验证项：真实 provider/health 抖动、大团队 token
+  成本、真实强杀崩溃时序、intent 落库后 payload 损坏 replay、macOS 暂停等（acceptance §6）。
+- 门禁与 CI：format/ameba（1109 inspected 0 failures）/check_docs/verify docs/anchors 结果及 PR CI
+  run 见 acceptance §2。
+- 判定：Implementer 自动化验收通过；独立 Verifier 终验与 Maintainer Go/No-Go 待做，WP6 未过不得
+  打 v0.10.0 tag。
