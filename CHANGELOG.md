@@ -5,6 +5,7 @@
 
 ## [Unreleased]
 
+- **M13.1 上下文检查器定稿入排（Proposal #1254）**：契约 [context-inspector.md](docs/design/proposals/context-inspector.md) 与 WBS [m13-context-inspector.md](docs/design/plan/wbs/m13-context-inspector.md) 入库并回写计划/路线图/索引。Maintainer 裁决 `accepted-design`（Q1=A preview+observed、Q2=A 进程内有界内存 ring buffer 默认开启不落盘、Q3=A 仅运维者管理面 `sessions.context` 强制 token 鉴权不进 Agent 工具、Q4=B observed 下 `llm.request.before` 链只读逐插件 trace），采纳研判两处纠正（来源闭集补齐 `roster` 与 `inbound_drops` 且 `inbound_drops_prompt` 纳入纯函数拆分、命令 manifest 基线按合并时 main 最新值 +1）。先裁排 M12 后由 Maintainer 改裁「改到m13」：归宿 M13.1、order `[13,1,n]`（排在 M13 主期后），期子卡 #1269、工作包 #1270–#1272（合计 5–7.5 pd；WP1→WP2→WP3 串行，WP2 另原生 `blocked_by` #1144 与 #1168），M13 扩为 8 实现包 / 21–34.5 pd，active 主线仍为 M11，前端在 `sebas-web` 独立仓另案。纯文档与排期变更，未改 `src/`。
 - **记忆验证修复、memory.entries.list 与 Web 记忆 tab 接线**：事故根因是上轮 TUI 对「验证一下」未发出任何
   tool 调用——`agent:main:local:tui:operator` 转录 143→144 之间无 tool 行、144 无 fenced JSON 工具块，
   回复里的 `status: ok` / `seq=1` / `score=0.999` 不是 Sebas 返回值（真实 `memory.save` 回
