@@ -14,6 +14,7 @@ require "./memory_entries"
 require "./sessions"
 require "./transcript_search"
 require "./inbound_drops"
+require "./notices"
 require "./workflows"
 require "./workflow_writer"
 require "./run_cancel_writer"
@@ -55,12 +56,12 @@ module Sebas
         # 旧清单——sessions.list 匿名由 SessionsListHandler#anonymous? 承载，
         # registry 的 anonymous 字段为唯一认证权威，全仓无第二份清单）。
 
-        # 80 条命令注册表（M10.1-WP2 #1021；M11.5-WP4 #974 补 sessions.search；M12-WP3 #1018 补四条 MCP 只读；M12.2-WP3 #1028 补 metrics.hooks；M12.3-WP3 #1040 补 inbound.drops.list；补 memory.entries.list）：known/auth/call/IPC/HTTP 只读
+        # 83 条命令注册表（M10.1-WP2 #1021；M11.5-WP4 #974 补 sessions.search；M12-WP3 #1018 补四条 MCP 只读；M12.2-WP3 #1028 补 metrics.hooks；M12.3-WP3 #1040 补 inbound.drops.list；补 memory.entries.list；M12.6-WP3 #1067 补 notices.broadcast/list）：known/auth/call/IPC/HTTP 只读
         # 本表——由 command_handlers/** 的全部 CommandHandler 子类构造（宏在
         # 运行时枚举 all_subclasses），name 与 {method, path} 双索引构造期校验。
         REGISTRY = build_registry
 
-        # 80 条命令名（registry 派生；manifest spec 以此为基线快照）。
+        # 83 条命令名（registry 派生；manifest spec 以此为基线快照）。
         COMMANDS = REGISTRY.names
 
         getter store : ::Sebas::Platform::Store::Store
@@ -134,6 +135,10 @@ module Sebas
         # metrics.hooks 只读快照（M12.2-WP3 #1028）：Gateway 注入同一
         # HookMetrics 实例；未注入时回 503（不伪报空 hooks）。
         setter hook_metrics : ::Sebas::Admin::HTTP::HookMetrics?
+        # notices.broadcast / notices.list 管理面（M12.6-WP3 #1067）：网关注入
+        # NoticesService（目标/limits 读当前配置快照，admission 回调走 admit_notice）；
+        # 未注入时两命令统一 501 unavailable。
+        property notices_service : ::Sebas::Admin::Service::NoticesService?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
                        @metrics : ::Sebas::Admin::IPC::MetricsRegistry = ::Sebas::Admin::IPC::MetricsRegistry.new)
