@@ -16,8 +16,7 @@ module Sebas
         property notice_health_poll_interval : Time::Span = 100.milliseconds
 
         @notice_health : ::Sebas::Orchestration::Notices::HealthMerger? = nil
-        @notice_health_started : Atomic(Bool)? = nil
-        @notice_health_stopping : Atomic(Bool)? = nil
+        @notice_health_started : Bool = false
         @notice_health_wake : Channel(Nil)? = nil
 
         private def wire_notice_health : Nil
@@ -45,13 +44,11 @@ module Sebas
         end
 
         def start_notice_health : Nil
-          started = (@notice_health_started ||= Atomic(Bool).new(false))
-          return if started.swap(true)
-          stopping = (@notice_health_stopping ||= Atomic(Bool).new(false))
-          stopping.set(false)
-          wake = (@notice_health_wake ||= Channel(Nil).new(1))
+          return if @notice_health_started
+          @notice_health_started = true
+          wake = (@notice_health_wake = Channel(Nil).new(1))
           spawn(name: "sebas-notice-health-flush") do
-            until stopping.get
+            loop do
               begin
                 flush_notice_health
               rescue ex : ::Exception
@@ -59,7 +56,7 @@ module Sebas
               end
               select
               when wake.receive
-                break if stopping.get
+                break
               when timeout(@notice_health_poll_interval)
               end
             end
@@ -67,9 +64,8 @@ module Sebas
         end
 
         def stop_notice_health : Nil
-          started = @notice_health_started
-          return unless started && started.swap(false)
-          (@notice_health_stopping ||= Atomic(Bool).new(false)).set(true)
+          return unless @notice_health_started
+          @notice_health_started = false
           if wake = @notice_health_wake
             select
             when wake.send(nil)
