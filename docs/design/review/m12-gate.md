@@ -221,3 +221,33 @@ M12.2 WP1–WP4 已合入，WP5 隔离实例独立验收 16 例、定向 110 例
   run 见 acceptance §2。
 - 判定：Implementer 自动化验收通过；独立 Verifier 终验与 Maintainer Go/No-Go 待做，WP6 未过不得
   打 v0.10.0 tag。
+
+## 11. M12.7 独立验收段（#1158 / #1153，2026-12-27）
+- 性质：Implementer 自动化证据汇编（非独立 Verifier 终验/Go-No-Go）；详表与故障注入矩阵见
+  [m12.7-wp5-acceptance.md](m12.7-wp5-acceptance.md)；前置 WP1–WP4 证据见 m12.7-wp1..wp4-acceptance.md。
+- 交付：`src/plugins/context_{protocol,plugin_adapters,bridge,gateway_wiring}.cr`（显式 action
+  `context.build`/`context.compact`、严格输出校验、active 版本/批准 capability 快照、§12 runner 超时/watchdog/
+  ≤64 capability、有界 FTS5 `context.retrieval`、Q3 失败映射）、示例 `examples/plugins/context-strategy`、
+  spec 06/12/13 与 WBS/CHANGELOG 回写；未改 `src/platform/cli/`、`src/platform/store/`、`src/sessions/` 与提案。
+- E1–E3 通过：契约/权威字段、配置继承与非法/未知/未启用/未声明 provides/未批准/冲突拒绝、manifest 互斥与不静默替换
+  仍由 WP1 测试覆盖；本卡选择快照附 `source_dir` 不改变选择错误码。
+- E4–E6 通过：内置 builder/预算/有界检索对照不回归；插件检索经 `context.retrieval` 使用每次调用独立
+  `BoundedRetrieval`/`MemoryRetrieval`（调用次数/超时/缓存/结果/query 上界、owner scope、脱敏日志与 Q3）。
+- E7–E9 通过：turn 首轮/ReAct 每轮、不可删段/ReAct/当前输入、fail-closed + 显式 builtin 回退、`llm.request.before`
+  双路径冲突与同 turn 快照；定向回归 52 examples 0 failures，自动装配与显式 resolver 两条路径均通过。
+- E10–E12 通过：compactor 输出校验/来源 hash/版本/保留边界/提交归宿主/审计与重放零调用不回归；示例 compactor 经
+  `CompactionRuntime.resolve(..., resolver: bridge.compactor_resolver)` 端到端成功且 builtin 对照组输出不变。
+- E13 通过：§12 runner 派发（未声明 action 不 spawn、manifest/global 超时与 watchdog、capability ≤64、批准快照双重
+  授权、active 版本目录快照）；异常/超时/非法输出/删不可删段/伪造记忆引用/未授权能力/调用超限/检索限额均按稳定码
+  拒绝并 fail-closed（矩阵见 acceptance §2）。
+- E14 通过：示例「摘要+最近消息+FTS5 检索」在 Gateway 自动装配下端到端命中（Provider 收到宿主段、较早历史摘要、
+  检索 marker、当前输入仅一次）；默认配置仍 `builtin`，不静默替换；示例不含生产凭据且无文件/网络访问。
+- E15 通过（本地证据）：E1–E15 与未实测项已入本节与 acceptance §4/§6；spec 06/12/13、WBS、CHANGELOG 回写；
+  docs-check/verify docs/verify anchors、format、ameba 1136/0、release build 12,518,400 bytes、全量 spec 3813 例
+  （仅基线 5 项）；两平台 PR #1304 CI run 52008773231 全绿（ubuntu 11m46/windows 13m24）见 acceptance §7。
+- No-Go 六条本地均未复现（静默替换 builtin、`llm.request.before` 双路径、失败静默跳过、重放重调插件/检索、删不可删段、
+  越权凭据/任意文件网络）；证据见 acceptance §6。
+- 未实测：真实 mruby 解释器下的示例插件直跑（PR CI 缺省 CRuby shim；mruby workflow 仅路径触发）、真实 provider
+  tokenizer 差异、真实长会话检索延迟/召回、macOS 暂停腿、生产 CLI 归档/闲置压缩改接插件压缩器（`src/sessions`/CLI
+  非本卡 scope，compactor 经 resolver seam 装配，未伪装 builtin）、真实外部敏感凭据场景。
+- 判定：Implementer 自动化验收通过；独立 Verifier 终验与 Maintainer Go/No-Go 待做，WP5 未过不得打 v0.10.0 tag。

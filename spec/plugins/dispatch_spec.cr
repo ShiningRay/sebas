@@ -77,11 +77,11 @@ module Sebas
       outcome.value.as(JSON::Any)["ran"].as_s.should eq("install")
     end
 
-    it "示例插件可装载：examples 目录两插件 manifest 全部合法" do
+    it "示例插件可装载：examples 目录插件 manifest 全部合法" do
       registry = ::Sebas::Plugins::Registry.new
       report = registry.load_dir(PluginSpecSupport::EXAMPLES_DIR)
       report.errors.should eq([] of String)
-      report.loaded.should eq(["memory-guard", "remote-memory"])
+      report.loaded.should eq(["context-strategy", "memory-guard", "remote-memory"])
     end
 
     it "registry 容错：缺 manifest / 坏 manifest / 重 id 逐份可读报错" do

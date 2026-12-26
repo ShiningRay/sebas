@@ -126,6 +126,15 @@ M12 子期 M12.7，Automation order `[12, 7, n]`，排在 M12.6 之后；五个�
 - 依赖：M12.7-WP4（#1157）。
 - 验收：契约 §11 的 E13–E15 并复核 E1–E12；WP5 未过不得打 v0.10.0 tag。
 - Automation scope：`src/plugins/`、`src/agents/`、`spec/plugins/`、`spec/agents/`、`examples/`、`docs/`。
+- 实现记录（#1158，2026-12-27）：`src/plugins/context_{protocol,plugin_adapters,bridge,gateway_wiring}.cr` 落动作协议
+  `context.build`/`context.compact`（严格 JSON 类型/尺寸校验）、`PluginContextBuilder`/`PluginSessionCompactor`、`ContextBridge`
+  （active 版本目录快照 + approved capability 快照、runner 超时/watchdog/≤64 capability、每次调用独立 `BoundedRetrieval`/FTS5
+  `context.retrieval`、失败映射契约稳定码与 Q3）；`Dispatch#call_plugin_action` 支持已解析快照派发；新增示例
+  `examples/plugins/context-strategy`（摘要+最近消息+FTS5 检索 + 确定性压缩摘要）；Gateway `context_builder_resolver`
+  seam 缺省自动装配（显式注入优先；compactor 经 `CompactionRuntime.resolve` seam）。测试 `spec/plugins/context_bridge_spec.cr`
+  （10 例）与 `spec/agents/context_plugin_e2e_spec.cr`（3 例）；E1–E15 复核与未实测项见
+  `docs/design/review/m12.7-wp5-acceptance.md` 与 m12-gate M12.7 段。生产 CLI 归档压缩仍走旧压缩器装配（`src/sessions`/
+  `src/platform/cli` 非本卡 scope），插件压缩器经 resolver seam 装配，未伪装成 builtin。
 
 ## 4. DAG 与开工三闸
 
