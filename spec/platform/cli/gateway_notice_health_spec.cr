@@ -363,6 +363,9 @@ module Sebas
         gateway.store.broadcast_count.should eq(1_i64)
 
         # notice observe 抛异常时只 WARN 隔离，既有 admin tap 与 account trigger 仍照常运行。
+        # 先停后台 flush fiber，避免注入时钟异常后周期告警刷屏。
+        gateway.stop_notice_health
+        sleep 20.milliseconds
         gateway.notice_health_clock = -> { raise "injected observe failure" }
         gateway.bus.publish(notices_health_event("health.online", account: "acc-3", id: "evt-bus-3"))
         tap_line3 = notices_health_read_sse(socket, "event.account.health.online")
