@@ -197,3 +197,28 @@
   契约见 [email-inbound-normalization.md](../proposals/email-inbound-normalization.md) §5/§5.7。删除只保证索引与
   文件移除，不承诺介质级擦除；30 天是建议策略而非具体合规承诺。真实 OS 文件权限（Windows/macOS 与 POSIX 差异）、
   真实 IMAP/真实邮件语料、25 MiB 级性能阻塞、长期 sweep 与平台密钥环故障未实测。
+
+### 10.10 Agent 名册与 system prompt 注入边界（M12.4，#1048–#1051）
+
+- **字段闭集与低敏**：模型工具 `agents.list` 与 prompt 名册共用 `Agents::AgentRoster.entries`，仅输出
+  `id` / `display_name` / `category` / `tags` 四字段（缺省 `display_name`/`category` 为 null、tags 为
+  []），按 id 升序；不含 persona、凭据、会话、模型密钥、`model`、`avatar`、`skills` 或磁盘内容。字段
+  来自配置投影，不读 `AgentRegistry`、不读会话，工具结果与 prompt 名册同源。
+- **净化与防伪造**：字段值只作数据；非法 UTF-8 经 `scrub` 替换为 U+FFFD；CR/LF/控制字符与
+  U+2028/U+2029 替换为空格并 trim；`display_name` 为空回退 id；`category`/tags 为空省略；字段值无法
+  伪造额外名册行或 Markdown 标题。
+- **有界预算**：prompt 名册最多 32 条、整段 ≤ 4096 UTF-8 字节、`display_name`/`category`/单 tag 超
+  64 Unicode 标量截断（63+`…`）、每行 tags 最多 8 个（超出 ` (+N)`）；超量或超预算丢尾行并另起末行
+  `(+N more; call agents.list)`；空名册不注入；无配置开关/DSL，输出不随会话/时间变化（同快照同生效面
+  字节稳定）。
+- **裁剪与前台边界**：`agents.list` 属默认基础面 `source=base`，受 `agent.tools.allow` 裁剪；生效面
+  不含 `agents.list`（allow 排除或前台收窄）时工具不可见、prompt 名册段也不注入；前台
+  `READ_ONLY_TOOLS` 仍只 `session.read`，Fork 默认只读档不变；可见性取 turn 起始配置快照与
+  `face.effective`，热更新下一 turn 生效，in-flight 不变。
+- **目标校验 fail-closed**：目标存在性只认 `Config.agents`：`Messenger` 注入 `target_exists` 回调，
+  Gateway 读当前 `@config.agents.has_key?(id)`；`admit_collaboration` 的 `@config.agents[to]?` 复核为最终
+  权威；未知/已删目标回 `unknown_agent`（Permanent），不写 intent、不入队、不建目录/SOUL；校验路径不调
+  `sync_config_agents`；热增/热删后下一次发送立即生效。管理面 `agents.list` 需 token 且回执形状不变；
+  模型工具仅四字段子集，二者不共用执行通道。
+- **未验证**：大规模 agent 数（>32 / 大字段）的真实 token 成本、prompt cache 命中与真实 provider 多轮
+  工具行为未实测；未新增独立权限/加密机制，边界依赖 `agent.tools.allow`、前台收窄与配置权限。

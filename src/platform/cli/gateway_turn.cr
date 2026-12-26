@@ -21,9 +21,11 @@ module Sebas
                                session_key : String, task_id : String? = nil,
                                event_id : String = "", collab_hops : Int64? = nil) : String
           # 每 turn 取配置快照纪律（§11.2④）：M0 单配置整根即快照；M1 起 Atomic(Config).get
+          # 名册与生效工具面共用本 turn 起始的 Gateway @config 快照（M12.4-WP3 #1050）。
+          config_snapshot = @config
           history = turn_history(session_key, agent.memory.try(&.window) || 50, agent_name)
           # 工具面单点装配（M9.3-WP1 #714）：依赖注入在 GatewayDispatch#build_tool_face。
-          face = build_tool_face(agent_name, agent)
+          face = build_tool_face(agent_name, agent, config_snapshot)
           registry = face.effective
           # 每 turn 共享 Budget（M3-WP5 review，§12.11 预算按 turn 划界）：
           # agent/llm、tool、message 三域 hook 派发绑定同一预算实例，turn 级
@@ -39,7 +41,7 @@ module Sebas
 
           # 工具协议 + 技能索引（M4.3-WP1 / M7.4-WP3 #446）：组装见 turn_system_prompt。
           messages = token_trigger_messages(agent_name, agent, session_key, registry, face.front_desk?,
-            history, agent.memory.try(&.window) || 50)
+            config_snapshot, history, agent.memory.try(&.window) || 50)
 
           # steer drain 回调（M4.5-WP4）：固定顺序「工具结果落库 → drain →
           # 下一次模型调用」的轮边界唯一注入点

@@ -5,6 +5,10 @@
 > 契约：[compaction-observability.md](../../proposals/compaction-observability.md)；
 > Proposal [#1081](https://github.com/ShiningRay/sebas/issues/1081) 已 accepted-design 并排入 M12.8。
 > 期子卡：[#1159](https://github.com/ShiningRay/sebas/issues/1159)；工作包 #1160–#1162。
+>
+> 实现进度（2026-12-25）：WP1 #1160 已实现 Store 成功封口统一 info（可选 `source`/`event_id` 调用上下文）、
+> idle/new/archive 三路接线与 `/new` 旧独立成功行去重、`LLMCompactor` 摘要成功 info、`IdleSealer` 每轮 scan
+> debug `scanned=N sealed=M`、日志 spec 与最小文档回写；WP2 #1161、WP3 #1162 待开工。
 
 ## 1. 范围与裁决
 

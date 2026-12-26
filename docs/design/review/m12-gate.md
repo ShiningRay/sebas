@@ -167,3 +167,40 @@ M12.2 WP1–WP4 已合入，WP5 隔离实例独立验收 16 例、定向 110 例
 - [x] M12.2 WP1–WP4 已合入；WP5 #1030 验收夹具/spec、E1–E16、故障注入、六条 No-Go 与未验证项已并入 §7（未改产品源码）。
 - [ ] M12.2 §7 通过独立 Verifier 终验、M12 其余子期清零；v0.10.0 发版前补两平台 CI 与 release 产物验证。
 - [ ] 发版说明披露未验证项；v0.10.0 资产、sha256 与裸 ubuntu:24.04 容器冒烟按 release 流程执行。
+
+## 8. M12.3-WP5 email 入站正文规范化验收段（#1042 / #1011，2026-12-25）
+
+> Implementer 隔离实例证据（非独立 Verifier 终验/Go-No-Go）；逐项矩阵、故障注入、
+> 未验证清单与发版检查清单见 [m12.3-acceptance.md](m12.3-acceptance.md)。
+> 范围：已合入 WP1–WP4 #1038–#1041；WP5 #1042 本 PR 仅新增验收 spec/夹具与文档，未改 `src/`。
+
+| 项 | 结论 | 证据摘要 |
+|---|---|---|
+| E1–E4 | 通过 | MIME 结构/CTE/charset/RFC2047；十类样本+负样本；m12.3-acceptance §2 |
+| E5–E6 | 通过 | 16KiB/24KiB/64 附件；Gateway→Provider 十类样本不丢失；§2 |
+| E7–E8 | 通过 | 默认关闭/热更新快照；落盘/索引/失败隔离/路径穿越；§2 §4 |
+| E9–E10 | 通过 | message.raw 动作/隔离/前台排除/allow/台账；真实 store；§2 |
+| E11 | 通过 | RFC822.SIZE 超限/缺失/恰好上限；不落原件/不建索引；§2 §4 |
+| E12–E13 | 通过 | scrub 纵深；drops 普通/前台容量；提示一次/隔离；IPC/HTTP 鉴权；§2 |
+| E14 | 通过 | 默认不落；受控路径/权限；跨会话/穿越/清理后拒绝；vault 隔离；§2 §4 |
+| E15–E16 | 通过 | 标准四条/docs/anchors/CI 两平台见 §3；终验/Go-No-Go 待做 |
+
+- 本地：验收+相关定向 63 examples 0 failures；全量 3628 examples 2 failures/2 errors（仅既有 Windows 基线 4 项）。
+- 门禁：format/ameba 1041/check_docs/verify docs/anchors/release 见 acceptance §3；PR CI run 51839447594/
+  51839447591 全绿（ubuntu 3633/windows 3628 全过）；独立 Verifier 终验与 v0.10.0 未做（acceptance §6–§8）。
+- No-Go 七条本地均未复现；逐条证据见 m12.3-acceptance §7；未验证：真实 IMAP/真实语料/
+  Windows 发行包 charset 链/OS ACL/磁盘满/高并发/macOS 暂停；细节见 acceptance §6。
+
+## 9. M12.4-WP5 独立验收段（#1052 / #1034，2026-12-25）
+- E1 通过：新 Gateway.new(config) 直投 queued/admission；无手动 get_or_create/目录/SOUL。
+- E2 通过：热增可投/热删拒投；registry-only/config-only unknown；admit 权威；无 sync 调用。
+- E3 通过：max_hops/expect_reply/幂等/delivery_id/hop memo 不变；未知目标提示 agents.list。
+- E4 通过：agents.list 顶层仅 agents，每项四字段/升序/空数组；无 model/persona/凭据/skills。
+- E5 通过：Safe/Low/ReadOnly、tools.list、allow 裁剪/front desk 仅 session.read、admin 兼容。
+- E6 通过：默认 allow prompt 含升序名册；allow 排除/front desk/空名册不注入；顺序不变。
+- E7 通过：32 条/4 KiB/64 标量/tags 8 截断与净化；控制字符不伪造行；超限提示 agents.list。
+- E8 通过：跨 turn 字节稳定；热更新下一 turn 生效、失败保旧；in-flight prompt 不变。
+- E9 通过：spec 08/09/10/13 与 CHANGELOG 回写一致；check_docs/verify docs/anchors 通过。
+- E10 通过：名册不含凭据/会话/模型密钥；配置外/已删 fail-closed；allow/前台不可见；有界。
+- E11 通过（本地/CI）：验收 10 例 + 定向 81 例；全量仅既有 Windows 基线 4 项；两平台 CI 全绿。
+- E12 证据已汇编：E1–E11 逐项见本节与 m12.4-acceptance.md §2–§7；独立 Verifier 终验/Go-No-Go 待做。

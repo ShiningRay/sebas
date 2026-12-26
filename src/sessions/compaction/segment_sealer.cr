@@ -36,17 +36,19 @@ module Sebas
                       open : ::Sebas::Platform::Store::TopicSegment,
                       anchor : Int64,
                       transcript : Array(String),
-                      min_tokens : Int32? = nil) : ::Sebas::Platform::Store::TopicSegmentSeal?
+                      min_tokens : Int32? = nil,
+                      source : String = "unknown", event_id : String? = nil) : ::Sebas::Platform::Store::TopicSegmentSeal?
           ensure_open_unchanged!(store, session_key, open)
           if transcript.empty? || small_segment?(transcript, min_tokens) || runner.nil? || compactor.nil?
-            return lifecycle.seal_segment(session_key, anchor)
+            return lifecycle.seal_segment(session_key, anchor, source: source, event_id: event_id)
           end
 
           sealed = nil.as(::Sebas::Platform::Store::TopicSegmentSeal?)
           runner.run(compactor, session_key, transcript) do |result|
             ensure_open_unchanged!(store, session_key, open)
             sealed = lifecycle.seal_segment(session_key, anchor,
-              ::Sebas::Platform::Store::TopicSegmentSummary.new(result.summary, result.summary_tokens))
+              ::Sebas::Platform::Store::TopicSegmentSummary.new(result.summary, result.summary_tokens),
+              source: source, event_id: event_id)
           end
           sealed
         end

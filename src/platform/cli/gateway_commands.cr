@@ -193,10 +193,9 @@ module Sebas
                                          record_intent : Bool) : Nil
           anchor = @store.last_transcript_id(session_key) || (open.first_transcript_id - 1)
           transcript = @store.transcripts(session_key, open.first_transcript_id - 1).map(&.content)
-          result = seal_new_segment(session_key, open, anchor, transcript)
+          result = seal_new_segment(session_key, open, anchor, transcript, message.event_id)
           if result
             reply_control_receipt(message, session_key, "sealed segment #{result.sealed.segment_id}")
-            Log.info { "new command sealed segment #{result.sealed.segment_id} (event=#{message.event_id} session=#{session_key})" }
             @store.finish_intent(message.event_id, "done") if record_intent
           else
             reply_control_receipt(message, session_key, "new: no open topic segment")
@@ -214,10 +213,12 @@ module Sebas
         private def seal_new_segment(session_key : String,
                                      open : ::Sebas::Platform::Store::TopicSegment,
                                      anchor : Int64,
-                                     transcript : Array(String)) : ::Sebas::Platform::Store::TopicSegmentSeal?
+                                     transcript : Array(String),
+                                     event_id : String? = nil) : ::Sebas::Platform::Store::TopicSegmentSeal?
           sealer = @idle_sealer
           Sessions::Compaction::SegmentSealer.seal(@store, @lifecycle_store,
-            sealer.try(&.runner), sealer.try(&.compactor), session_key, open, anchor, transcript, nil)
+            sealer.try(&.runner), sealer.try(&.compactor), session_key, open, anchor, transcript, nil,
+            source: "new", event_id: event_id)
         end
 
         # A3 未知命令回执：单行、纯文本；不写 transcript。记录 intent 仅为

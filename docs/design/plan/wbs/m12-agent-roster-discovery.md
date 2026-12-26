@@ -8,7 +8,11 @@
 > 期子卡 #1047。
 > 实现进度（2026-12-25）：WP1 #1048 完成目标校验单源（Messenger target_exists 回调 + Gateway 读取当前
 > `@config` 接线、`MessageAgentTool` 文案指向 `agents.list`、单测/热重载/registry-only 负例与无目录写入证据）；
-> WP2–WP5 待开工。
+> WP2 #1049 完成 `agents.list` 只读名册工具（`AgentRoster` 纯投影、默认基础面注册与 Safe/Low/ReadOnly
+> 元数据、字段闭集/排序/空结果/非法参数/allow 裁剪/前台排除 spec、admin `agents.list` 复用且回执不变）；
+> WP3 #1050 完成 system prompt 紧凑名册（`AgentRoster.prompt`/`render_prompt` 纯渲染、`turn_system_prompt`
+> 在技能索引/工具协议后与前台转介前接线、turn 配置快照与 `face.effective` 可见性、32 条/4 KiB/64 标量/
+> tags 8 截断与净化、字节稳定/热更新/in-flight 不变）；WP4–WP5 待开工。
 
 ## 1. 范围与裁决
 
@@ -95,6 +99,20 @@ M12 标题与 active 主线不改；不改 `message_agent` 投递 / expect_reply
   非法参数 / allow 裁剪 / 前台排除 spec。
 - 依赖：#1048（WP1）。
 - 验收：契约 §8 E4–E5；字段恰四、无 model / avatar / persona / 凭据 / 会话 / skills。
+- 实现记录（2026-12-25，#1049）：新增 `src/agents/agent_roster.cr`（`AgentRoster::Entry` 四字段与
+  `entries(agents)`，按 id 字典序，tags 防御拷贝，仅读配置哈希、无 IO）与 `src/tools/agents_list_tool.cr`
+  （`agents.list`：`Safe`/`Low`/`ReadOnly`，无参数，任何非空/非对象 args 回 `invalid_args`/Permanent；
+  每次读 `Config::CURRENT.get.agents`；输出固定 `{"agents":[{"id","display_name","category","tags"}]}`，
+  空配置 `{"agents":[]}`）；`executor.cr` 注册进 `Tools.default_registry` 基础面；`face.cr#source_of`
+  显式 `agents.list → base`（沿用既有来源词表，`tools.list` 映射 `builtin` / `read_only` / `low`）；
+  `Reception::READ_ONLY_TOOLS` 与 `Fork::Capability::DEFAULT_READ_ONLY` 未改；`command_executors_flows.cr`
+  `agents_list` 改为消费 `AgentRoster.entries` 生成 id/display_name/category/tags，保留 origin/model/
+  avatar/avatar_kind/persona/skills 字段与顺序、需 token 鉴权不变。spec：`spec/agents/agent_roster_spec.cr`
+  （3 例：排序/缺省/防御拷贝/空配置/无 registry 依赖）、`spec/tools/agents_list_tool_spec.cr`（6 例：字段闭集与
+  无 model/avatar/persona、空配置精确 `{"agents":[]}`、invalid_args/Permanent、元数据与 tools.list 标注、
+  allow/前台/READ_ONLY/DEFAULT_READ_ONLY、无 ledger）、`spec/admin/agents_list_roster_spec.cr`（1 例：admin
+  回执字段/顺序/形状不变且四字段与 AgentRoster 同值）。docs：spec 08 §8.1、spec 09、spec 13、spec 14、
+  本 WBS；未改提案/示例。未验证：真实大规模 agent 配置下的输出规模与调用频率、WP3–WP5 内容。
 
 ### M12.4-WP3 system prompt 紧凑名册：有界、稳定、净化与可见性（1–1.5 pd，#1050）
 
@@ -110,6 +128,30 @@ M12 标题与 active 主线不改；不改 `message_agent` 投递 / expect_reply
   稳定 / 热更新 spec。
 - 依赖：#1049（WP2）。
 - 验收：契约 §8 E6–E8；既有提示词段落与工具面装配不回归。
+- 实现记录（2026-12-25，#1050）：`src/agents/agent_roster.cr` 增 `prompt(agents)`（经 `entries(agents)`
+  投影后渲染）与 `render_prompt(entries)` 纯函数及 `format_prompt_line`/`sanitize_field`/`truncate_field`：
+  固定 header `## Agent roster`、按 id 升序一行一个 `- id=… display_name=… [category=…] [tags=…]`（仅四字段；
+  `display_name` 缺省/净化后空回退 id；`category`/`tags` 空省略；tags 超 8 附 ` (+N)`）；最多 32 条且整段
+  ≤4096 字节 UTF-8（超量/超预算丢尾行，末行 `(+N more; call agents.list)`，N 为未显示总数）；单字段按
+  Unicode 标量截断到 64（63 + `…`）；`scrub` + CR/LF/控制字符/U+2028/U+2029 替空格 + trim，字段值不能
+  伪造额外名册行；空名册返回空串；同输入字节稳定。接线：`gateway_turn.cr#agent_turn` 起始捕获
+  `config_snapshot = @config`，传给 `gateway_dispatch.cr#build_tool_face(agent_name, agent, config_snapshot)`
+  （`Face.build(config: config_snapshot)`，`gateway_mcp_client.cr#build_workflow_mcp_executor` 同传 `@config`）
+  与 `gateway_topic.cr#token_trigger_messages(..., config_snapshot, ...)`，再到 `gateway_skills.cr#turn_system_prompt`
+  在 `tool_protocol_prompt` 后、前台转介前按 `registry.find("agents.list")` 注入 `AgentRoster.prompt(config.agents)`
+  （不读 `Config::CURRENT`）；不改技能索引/工具协议/前台转介文案，不加配置开关/DSL。spec 新增
+  `spec/agents/agent_roster_prompt_spec.cr`（6 例：排序/四字段/回退省略/空名册/字节稳定、净化/控制字符/
+  非法字节/不可伪造行、64 Unicode 标量与 emoji 边界、tags 8 +N、32 条 + 提示、4 KiB 预算与合法 UTF-8）与
+  `spec/platform/cli/roster_prompt_e2e_spec.cr`（5 例：默认 allow 全量含自身+技能/工具/名册顺序、allow 排除与
+  仅 allow agents.list 与 front desk 不注入、33 agent 上限提示、同快照字节稳定+reload 下一 turn 新快照、
+  provider 阻塞 in-flight reload 仍用旧快照）；docs：spec 08 §8.1、spec 13、spec 14、本 WBS；未改提案/示例。
+  本地验证：新增 11 例全过；相关定向 318 例 0 失败（1 pending）；全量 3639 examples 2 failures/2 errors/
+  11 pending（仅既有 Windows 基线 tui_cli:131/runner_wp5:37/plugin_lifecycle:216/:360）；format-check OK、
+  ameba 1043 inspected 0 failures、check_docs 220 FAIL0 WARN65、verify docs 与 anchors(156/72) 通过、
+  release build 11,834,368 字节（`sebas 0.8.0 (5f323faa435e)`）；`dispatch_size_spec` 通过
+  （`gateway_dispatch.cr` 365 物理/400 屏幕行 ≤400）。PR CI 结果见 PR 正文。
+  未验证：真实大规模 agent 配置的 token 成本与 prompt cache 命中、真实 provider 多轮工具调用下的长期表现、
+  WP4 #1051 文档全量回写与 WP5 #1052 独立验收。
 
 ### M12.4-WP4 契约与文档回写：spec 08/09/10/13 与 CHANGELOG（0.5–1 pd，#1051）
 
@@ -138,6 +180,10 @@ M12 标题与 active 主线不改；不改 `message_agent` 投递 / expect_reply
 - 依赖：#1051（WP4）。
 - 验收：契约 §8 E1–E12 每项有证据或明确「未验证」；任一 No-Go 项复现即阻断并交回实现方；
   WP5 未过不得打 v0.10.0 tag。
+- 实现记录（2026-12-25，#1052）：新增验收夹具 `spec/support/m12_4_acceptance_support.cr` 与验收 spec
+  `spec/acceptance/m12_4_roster_e2e_acceptance_spec.cr`（8 例）、`spec/acceptance/m12_4_roster_fault_acceptance_spec.cr`
+  （2 例）；隔离真实 Gateway + Store/调度 + Fake SMTP + 捕获型 Provider 复跑 E1–E12，详细证据/未验证项见
+  `docs/design/review/m12.4-acceptance.md` 与 `m12-gate.md` §9；未改 `src/`、既有业务 spec、提案或 `examples/`。
 
 ## 4. DAG 与开工三闸
 

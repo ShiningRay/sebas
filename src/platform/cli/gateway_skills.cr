@@ -1,6 +1,7 @@
 require "../../agents/skills/library"
 require "../../agents/memory/injection"
 require "../../agents/identity_prompt"
+require "../../agents/agent_roster"
 require "../config/paths"        # HomeResolver：技能库根与应用根同源解析（契约 §4.1）
 require "../config/reload"       # Config::CURRENT：每 turn 配置快照（§11.2④）
 require "./gateway_skill_review" # 后台沉淀 review（M7.4-WP3 #446）
@@ -88,7 +89,7 @@ module Sebas
         # 与本期之前逐字节一致（E7）。
         private def turn_system_prompt(registry : Tools::Registry, agent_name : String,
                                        agent : Config::AgentConfig, front_desk : Bool,
-                                       session_key : String) : String
+                                       session_key : String, config : Config::Config) : String
           parts = [] of String
           identity_text = identity_injection_text(agent_name, agent, session_key)
           parts << identity_text unless identity_text.empty?
@@ -97,6 +98,12 @@ module Sebas
           skills_text = agent_skills_text(agent_name, agent, session_key)
           parts << skills_text unless skills_text.empty?
           parts << tool_protocol_prompt(registry)
+          # 名册段（M12.4-WP3 #1050）：仅当生效工具面含 agents.list 时注入；
+          # 数据源是 turn 起始的配置快照（不重新读 Config::CURRENT）。
+          if registry.find("agents.list")
+            roster_text = ::Sebas::Agents::AgentRoster.prompt(config.agents)
+            parts << roster_text unless roster_text.empty?
+          end
           parts << ::Sebas::Agents::Reception.referral_prompt if front_desk
           drops_text = inbound_drops_prompt(session_key)
           parts << drops_text unless drops_text.empty?

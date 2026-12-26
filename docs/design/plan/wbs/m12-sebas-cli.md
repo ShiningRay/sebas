@@ -65,6 +65,11 @@ recovery/onboarding/bindings/processes/projections/MCP 等管理命令**不默�
 - 依赖：无本期前置。范围：`src/platform/cli/`、`src/admin/tui/client.cr`、`spec/platform/cli/`、`spec/admin/tui/`。
 - 验收：WBS §6 E1–E4、E7–E8；不伪造成功、不泄漏 token/secret、不因缺 TERM/非 TTY 崩、`--input` 冲突显式拒绝。
 
+  - 实现记录（2026-12-25，#1055）：新增 `src/platform/cli/cli_{errors,redactor,context,args,output,help,ipc,ipc_command}.cr`
+    与 `src/admin/tui/client.cr` 可选 token/discovery_reader/connect_timeout/request_outcome；核心单测
+    `spec/platform/cli/cli_core_spec.cr`、真实隔离 gateway + loopback fake IPC e2e `spec/platform/cli/cli_core_e2e_spec.cr`
+    与 TUI Client 兼容 `spec/admin/tui/client_options_spec.cr`；`--jq` 依赖系统 jq（缺失 exit 2 不降级）。
+
 ### M12.5-WP2 P0 命令树：既有命令映射、写命令认证与有界事件订阅（3–4.5 pd，#1056）
 
 - 目标：§4.1 的 `agents`/`templates`/`sessions`/`runs`/`approvals`/`commitments`/`today`/`checkpoints`/
@@ -76,6 +81,12 @@ recovery/onboarding/bindings/processes/projections/MCP 等管理命令**不默�
 - 交付物：P0 命令模块、flag→payload 对照、读写与事件端到端 spec、无 token/缺参/服务端错误/未知对象用例。
 - 依赖：WP1 #1055。范围：`src/platform/cli/`、`spec/platform/cli/`、`docs/`。
 - 验收：§6 E5–E6、E9；每个 §4.1 命令有可执行映射与真实回执，事件有界，既有入口不回归。
+
+  - 实现记录（2026-12-26，#1056）：新增 `src/platform/cli/cli_p0_{model,runner,catalog,events}.cr`（§4.1
+    39 条命令/13 组 flag→payload 映射、复用 WP1 解析/输出/Transport、`--input` 冲突/必填/类型校验、认证透传
+    服务端单源、`events.subscribe` 有界收口/NDJSON/断连退 3）；`cli.cr` 保留旧 `agents import` 并对
+    `agents list` 走新树；未改 `src/admin/` 命令语义、既有业务 spec 与提案。新增映射/真实隔离 Gateway e2e/事件
+    三份 spec；证据与未验证项见 `docs/design/review/m12.5-wp2-acceptance.md`。
 
 ### M12.5-WP3 P1 已定缺口：`agents.get`、`agents.create` CLI、`accounts` 双模与结构化错误码（1.5–2 pd，#1057）
 

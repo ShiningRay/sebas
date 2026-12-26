@@ -11,6 +11,12 @@ src/platform/
                            # `sebas hooks secret set|delete|rotate <name>`（M12.2-WP1 #1026）——
                            # stdin 读 secret、不回显、不依赖 gateway；vault 经 HookSecretStore 写
                            # hooks/<name>/secret；CLI 接线按 mcp token 同口径解析 data_dir
+                           # cli_errors/redact/args/context/output/help/ipc/ipc_command.cr：
+                           # M12.5-WP1 #1055 CLI 核心——PathContext/HomeResolver 同源发现、SEBAS_* 环境、
+                           # 双模输出/--jq/--input 冲突、0–6 退出码与 stderr JSON、--verbose 帧脱敏与 `sebas ipc` 逃生门
+                           # cli_p0_{model,runner,catalog,events}.cr：M12.5-WP2 #1056 P0 命令树（§4.1 39 条/13 组
+                           # flag→payload、认证透传服务端单源、events.subscribe 有界收口/NDJSON/断连退 3）
+                           # admin/tui/client.cr 增 token/discovery_reader/connect_timeout/request_outcome（旧调用兼容）
                            # first_run_setup.cr：gateway / tui 解析出的配置不存在时直接进入
                            # setup 向导（无 TTY 仍拒绝）；gateway 提交成功后继续启动，tui 退出
                            # gateway_fork.cr：/fork 斜杠全链（M10.6-WP1/WP2 #987/#988）——
@@ -23,7 +29,8 @@ src/platform/
                            # warn 或竞态后按新状态重取 history）与 attach_usage_calibration / usage_samples 接线（#982）；
                            # usage_calibration.cr：UsageCalibration::Samples 进程内按会话键样本表
                            # （TokenTrigger::Calibration{model, ratio}、ratio 夹取 [0.5, 4.0]；M11.6-WP3 #982）；
-                           # gateway_commands.cr：/new 的 seal_new_segment 经共用 SegmentSealer 封口（#981）
+                           # gateway_commands.cr：/new 的 seal_new_segment 经共用 SegmentSealer 封口并传
+                           # source=new/event_id（#981）；M12.8-WP1 #1160 删除旧独立成功行，只留 Store 统一 info
                            # gateway_hooks.cr：wire_run_end_compaction 把 run 终态封口挂到 Engine 第二回调，
                            # evaluate_run_end_compaction 取 Config::CURRENT 快照做适用判定并调 RunTerminalSealer
                            # （每次评估记一条日志、异常只 warn；M11.7-WP2 #1213）；handle_hook_submission 登记按
@@ -89,7 +96,9 @@ src/platform/
                            # external_mirror_store.cr：外部日历/TODO 只读镜像与 ExternalLink 四表仓储
                            # （六类元数据分列存储、五元组复合主键禁 UID 归并、RawSnapshot 原文留存，M6.1-WP1）；
                            # topic_segment_store.cr：话题段仓储——session_topic_segments 表（TOPIC_SEGMENT_SCHEMA_V12）
-                           # 与开段/锚点封口/取段；开段与封口各自同事务维护 sessions.status 的 dormant⇄active
+                           # 与开段/锚点封口/取段；开段与封口各自同事务维护 sessions.status 的 dormant⇄active；
+                           # M12.8-WP1 #1160 seal_topic_segment 增可选 source/event_id，成功提交后统一 info
+                           # （session_key/segment_id/seq/anchor/summary_tokens 可选/sealed_at/source/event_id 可选），失败不记
                            # （M4x-TopicSeg-WP1 #539；契约 topic-segment-compaction.md §3/§4/§10）
                            # search_text.cr：会话检索文本规范化纯函数（CJK 单字预切分入库、查询转带引号短语 AND、
                            # 不透传 FTS5 语法；M11.5-WP1 #971，契约 transcript-full-text-search.md §4.2）
@@ -153,18 +162,26 @@ src/sessions/
                             # 四条件与锚点取 open 段倒数第二条；M11.6-WP2 #981，契约 §4.2）；
                             # segment_sealer.cr：SegmentSealer 共用封口过程（闲置/token//new/run 终态四路，CompactionRunner
                             # → compactor → commit seal_segment；封口前与提交前复核 open 段 id，冲突抛 SealConflict；
-                            # M11.7-WP2 #1213 增可选 min_tokens 入参，低于阈值无摘要直封；#981）；
+                            # M11.7-WP2 #1213 增可选 min_tokens 入参，低于阈值无摘要直封；#981；M12.8-WP1 #1160 透传 source/event_id）；
                             # run_terminal_sealer.cr：RunTerminalSealer 五步（无 open 段返回 / 空段跳过 / 小段无摘要直封 /
                             # 共用封口出摘要 / 锚点取快照最后一条原文 id；M11.7-WP2 #1213，契约
                             # compaction-run-terminal-seal.md §4.4）；Result{outcome, segment_id}；
-                            # idle_sealer.cr / llm_compactor.cr / compactor.cr：闲置扫描 supervisor（30s）、LLM 摘要器
-                            # 与 SessionCompactor / CompactionRunner 协议（估算委托 TokenEstimate）
+                            # idle_sealer.cr / llm_compactor.cr / compactor.cr：闲置扫描 supervisor（30s；M12.8-WP1 #1160
+                            # 每轮 scan debug scanned=N sealed=M，封口 source=idle）、LLM 摘要器（成功 info model/
+                            # input_entries/input_chars/summary_tokens，截断 info 保留）与 SessionCompactor / CompactionRunner 协议
 src/agents/
   agent.cr                 # Agent 实例（大脑：人格+记忆+会话库+工具集+模型）
   identity_prompt.cr       # M11.8-WP1 #1215：IdentityFacts 单一投影、IdentityPrompt.build 身份块纯函数、
                            # Identity::Settings 配置继承与 fallback 候选身份改写（契约 agent-identity-prompt.md §4–§6）
   self_config_view.cr      # M12.9-WP1 #1164：SelfConfigView 自身生效配置纯投影器（schema_version/agent_id、
                            # model/limits/tools/skills 四分区闭集与来源层；不读文件/ENV；契约 agent-config-self-view.md §4）
+  agent_roster.cr          # M12.4-WP2 #1049：AgentRoster::Entry（id/display_name/category/tags）与
+                           # entries(agents) 配置投影纯函数（按 id 字典序、无 registry/磁盘/会话 IO）；
+                           # 模型工具 agents.list 与管理面 agents.list 共用四字段投影
+                           # M12.4-WP3 #1050：prompt/render_prompt 紧凑名册纯渲染（32 条/4 KiB/64 标量截断/
+                           # tags 8/净化/字节稳定；header `## Agent roster`、行
+                           # `- id=… display_name=… [category=…] [tags=…]`；由 turn 配置快照驱动，仅生效面含
+                           # agents.list 时注入；M12.4-WP4 #1051 文档回写）
   provider_secret_status.cr # M12.9-WP1 #1164：provider 密钥 configured|missing 共享判定（ProvidersView/SelfConfigView 共用）
   runtime.cr               # AgentRuntime：turn 轮次循环、provider 调用分流与 usage 校准出口（M11.6-WP3 #982）——
                            # on_usage(session_key, round, model, usage) 仅成功且 usage 到达时回调、异常只 warn；
@@ -257,6 +274,9 @@ src/tools/
   executor.cr              # ReAct ToolExecutor + Observer【A6】
   view_projection.cr       # M12.9-WP1 #1164：工具面只读投影共享原语（allow 归一化/来源与副作用词/Face 差集序列化；
                            # ToolsView 与 SelfConfigView 共用，契约 agent-config-self-view.md §4.4）
+  agents_list_tool.cr      # M12.4-WP2 #1049 / WP4 #1051：agents.list 只读名册工具（Safe/Low/ReadOnly；每次读
+                           # Config::CURRENT.get.agents，字段闭集 id/display_name/category/tags，按 id 升序；
+                           # 无参数，非空 args invalid_args/Permanent；不进前台/只读子任务默认档）
                            # message_raw_tool.cr：当前会话原件只读工具 message.raw（M12.3-WP2 #1039，契约 §5.4）——
                            # 清单/结构/part 分页/单个附件解出，[UNTRUSTED_MAIL_RAW] 边界，当前会话隔离、
                            # FileWrite 自记账仅附件解出；不进 Reception::READ_ONLY_TOOLS，前台档/只读子任务默认排除

@@ -1,6 +1,8 @@
 # 流程类写域执行体（M10.1-WP5 #1024）：workflows/runs/agents/approvals/tui/
 # fork/metrics 写方法（与 providers/models/plugins 写域分文件，单文件 400 行
 # 约束）；Commands 同时 include 三 module。
+require "../../agents/agent_roster"
+
 module Sebas
   module Admin
     module Service
@@ -126,18 +128,18 @@ module Sebas
         # 缓存——热更新后立即可见），按 id 字典序；未分类 category 输出 JSON null。
         def agents_list : Result
           config = ::Sebas::Platform::Config::CURRENT.get
-          ids = config.agents.keys
-          ids.sort!
-          entries = ids.map do |id|
+          roster = ::Sebas::Agents::AgentRoster.entries(config.agents)
+          entries = roster.map do |entry|
+            id = entry.id
             agent = config.agents[id]
             JSON::Any.new({
-              "id" => JSON::Any.new(id),
+              "id" => JSON::Any.new(entry.id),
               # agents.d 装载来源（M11.2-WP2 #937）：config / agents.d。
               "origin"       => JSON::Any.new(config.agent_origins[id]? || "config"),
-              "display_name" => JSON::Any.new(agent.display_name),
+              "display_name" => JSON::Any.new(entry.display_name),
               "model"        => JSON::Any.new(agent.model),
-              "category"     => JSON::Any.new(agent.category),
-              "tags"         => JSON::Any.new(agent.tags.map { |tag| JSON::Any.new(tag) }),
+              "category"     => JSON::Any.new(entry.category),
+              "tags"         => JSON::Any.new(entry.tags.map { |tag| JSON::Any.new(tag) }),
               # avatar（M9.1-WP3 #679）：原文 + 现算 kind；未设置时两者都是 null。
               # kind 不进实例：实例只在首建固化，热更新不刷新，放进去必然
               # 出现「配置已改、实例未变」的双份状态（提案 §6.3）。

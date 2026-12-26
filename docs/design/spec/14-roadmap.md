@@ -234,10 +234,29 @@
 > system prompt 紧凑名册；M12 扩为 18 包 / 30–49.5 pd，现有卡与 M12 标题不动，v0.10.0 仍以 M12 清零为准发版。
 > 契约 [agent-roster-discovery.md](../proposals/agent-roster-discovery.md)。
 
+> **2026-12-25 M12.4 进度**：WP1 #1048（Messenger 目标校验配置真值回调 + Gateway 接线）、WP2 #1049
+> （`Agents::AgentRoster` 纯投影、`agents.list` 只读工具进默认基础面、allow/前台裁剪与 admin 回执复用）
+> 与 WP3 #1050（`turn_system_prompt` 紧凑名册段：turn 配置快照 + 生效工具面含 `agents.list` 时注入，
+> 32 条/4 KiB/64 标量/tags 8 截断净化、字节稳定与热更新）已实现；WP4 #1051（文档回写）与
+> WP5 #1052（独立验收）待开工。
+
 > **2026-12-21 M12.5 入排**：#419 accepted-design（2026-12-02 定稿，原排 M7 未拆卡），M12 追加子期 M12.5
 > 六实现包 #1055–#1060 / 10.5–15.5 pd（期子卡 #1053，设计前置 #1054 不计），落统一 IPC 的双模 CLI、
 > P0 命令树、P1 缺口、SKILL.md/doctor 与独立验收；M12 扩为 24 个实现包 / 40.5–65.0 pd，现有卡与 M12 标题不动，
 > v0.10.0 仍以 M12 清零为准发版。契约 [sebas-cli-agent-facing.md](../proposals/sebas-cli-agent-facing.md)。
+
+> **2026-12-25 M12.5-WP1 实现（#1055）**：CLI 核心骨架落地——`PathContext`/`HomeResolver` 同源路径与
+> `SEBAS_HOME`/`SEBAS_DISCOVERY`/`SEBAS_TOKEN`/`NO_COLOR`、复用 `Admin::TUI::Client` 的 IPC 传输与 0–6 退出码
+> （stderr 单行 JSON、显式 not-found 登记）、双模输出/`--jq`/`--input` 冲突/`--timeout`/`--verbose` 脱敏、
+> 帮助候选与 `sebas ipc` 逃生门；旧入口回归。证据 `spec/platform/cli/cli_core_spec.cr`、
+> `cli_core_e2e_spec.cr`、`spec/admin/tui/client_options_spec.cr`；WP2–WP6 待做。
+
+> **2026-12-26 M12.5-WP2 实现（#1056）**：P0 命令树落地——`cli_p0_{model,runner,catalog,events}.cr` 将 §4.1
+> 的 39 条命令/13 组（agents/templates/sessions/runs/approvals/commitments/today/checkpoints/deliveries/
+> health/config/metrics/events）映射既有 IPC，复用 WP1 解析/输出/Transport 与 `--input` 冲突校验；认证一律透传
+> 服务端单源，`events.subscribe` 支持 --limit/--duration（默认 30s，先到先收口）、NDJSON 原样/--pretty 不合并、
+> 断连退 3 保留输出；P1/P2 与 fork/join 不升格（仍经 `sebas ipc`），旧 `accounts`/`mcp`/`agents import` 保留。
+> 证据 `spec/platform/cli/cli_p0_{mapping,commands_e2e,events_e2e}_spec.cr` 与 `m12.5-wp2-acceptance.md`；WP3–WP6 待做。
 
 > **2026-12-21 M12.6 入排**：#1035 accepted-design（Maintainer 指令「通过 #1035，排 M12」，研判 Q1–Q9 取提案 / 研判建议口径），
 > M12 追加子期 M12.6 六包 #1065–#1070 / 10–16 pd（期子卡 #1064），落广播核心与持久化、notice 会话与内部投递、
@@ -271,6 +290,14 @@
 > M12 追加子期 M12.8 三包 #1160–#1162 / 1.5–3 pd（期子卡 #1159），落统一封口日志与 compactor/扫描日志、sessions.list 两字段、
 > 验收与文档回写；M12 扩为 38 包 / 63–103 pd，现有卡与 M12 标题不动，v0.10.0 仍以 M12 清零为准发版。
 > 契约 [compaction-observability.md](../proposals/compaction-observability.md)。
+
+> **2026-12-25 M12.8-WP1 实现（#1160）**：`Store#seal_topic_segment` 成功提交后打统一 info（`session_key`、
+> `segment_id`/`seq`、`anchor`、`summary_tokens` 有值才带、`sealed_at`、`source`、`event_id` 有则带；失败不记），
+> `Lifecycle#seal_segment`/`SegmentSealer.seal` 增可选 `source`/`event_id`；idle/new/archive 分别传
+> `idle`/`new`+`event_id`/`archive`，`/new` 旧独立成功行删除（回执不变）；`LLMCompactor` 摘要成功 info 含
+> `model`/`input_entries`/`input_chars`/`summary_tokens`（截断 info 保留、失败不打成功日志）；`IdleSealer`
+> 每轮 scan debug `scanned=N sealed=M`，既有启动/崩溃/解析失败/单会话失败日志保留。WP2 #1161、WP3 #1162 待开工；
+> 未起 gateway 实测日志输出与 `sessions.list` 新字段，真实 provider 耗时/封口频率未实测。
 
 > **2026-12-23 M12.9 入排**：#1131 accepted-design（Maintainer 指令「通过 #1131，排 M12」；研判 Q1–Q6 经 Maintainer 逐项确认：Q1=A 仅自身生效视图、Q2=A 本期只读/写入另案、Q4=A 默认开启+记审计、Q6=A 旁路另案），
 > M12 追加子期 M12.9 三包 #1164–#1166 / 2.5–4 pd（期子卡 #1163），落脱敏自身生效配置视图投影器、config.view_self 工具与裁剪/审计、

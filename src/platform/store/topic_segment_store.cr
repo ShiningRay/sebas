@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "../../log"
+
 # 话题段存储（M4x-TopicSeg-WP1 #539；契约 topic-segment-compaction.md §2/§3/§4）。
 #
 # 会话 = 按时间排列的话题段序列；段是 transcripts 上的**逻辑分区**，原文永不
@@ -26,6 +28,7 @@ module Sebas
     module Store
       # 话题段跳过标记（契约 §4.3）：sessions.kind 取值
       TOPIC_SEGMENT_SKIP_KIND = "fork_child"
+      TopicSegmentLog         = Sebas::Log.for("platform.store.topic_segment")
 
       # ---- 话题段表（契约 §3.1；DDL 唯一定义处同 SCHEMA 约定，MIGRATIONS v12）----
       #
@@ -143,7 +146,8 @@ module Sebas
         # 封口摘要只落段行，**不得**再写 role=compaction 转写——gateway 的 role 映射
         # 只转 agent/tool，其余原样透传给 provider（#160 勘误 5）。
         def seal_topic_segment(session_key : String, anchor : Int64,
-                               summary : TopicSegmentSummary = TopicSegmentSummary.none) : TopicSegmentSeal?
+                               summary : TopicSegmentSummary = TopicSegmentSummary.none,
+                               source : String = "unknown", event_id : String? = nil) : TopicSegmentSeal?
           outcome = nil
           @db.transaction do |tx|
             conn = tx.connection
@@ -171,7 +175,29 @@ module Sebas
             end
             outcome = TopicSegmentSeal.new(sealed, next_open)
           end
+          if sealed = outcome
+            log_topic_segment_sealed(sealed.sealed, source, event_id)
+          end
           outcome
+        end
+
+        private def log_topic_segment_sealed(sealed : TopicSegment, source : String,
+                                             event_id : String?) : Nil
+          fields = String.build do |io|
+            io << "session_key=" << sealed.session_key
+            io << " segment_id=" << sealed.segment_id
+            io << " seq=" << sealed.seq
+            io << " anchor=" << sealed.last_transcript_id
+            if tokens = sealed.summary_tokens
+              io << " summary_tokens=" << tokens
+            end
+            io << " sealed_at=" << (sealed.sealed_at || "")
+            io << " source=" << (source.empty? ? "unknown" : source)
+            if eid = event_id
+              io << " event_id=" << eid unless eid.empty?
+            end
+          end
+          TopicSegmentLog.info { "topic segment sealed: #{fields}" }
         end
 
         # 归档封口（契约 §4.2「归档时若存在 open 段，先封口再归档」）：同一事务内把

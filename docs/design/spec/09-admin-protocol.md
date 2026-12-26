@@ -75,10 +75,7 @@
   memo 键，`last_result` 取账本最近一条 `memory.consolidated` / `memory.consolidation_failed`
   （`{kind, outcome, at, reason, from_id, to_id, messages, duration_ms}`，无则 null），`inflight` 读 consolidator
   进程内在途状态。
-- `memory.entries.list {agent_id, query?, kind?, limit?, offset?}`：FTS 非会话条目（`memory.save` kind=memory /
-  每日笔记 kind=note）；无 query 按 rowid 倒序列最新，带 query 走 `Store#search_memory`；note 按 `<agent_id>:` 前缀过滤，
-  agent 须存在（未知 404，缺失/非法 400）；limit 1..100 默认 50、offset ≥0 默认 0，`kind=session` 400；只读无副作用，
-  回 `{agent_id,query,kind,limit,offset,total,truncated,entries:[{kind,key,body}]}`。
+- `memory.entries.list {agent_id, query?, kind?, limit?, offset?}`：FTS 非会话条目（`memory.save` kind=memory / 每日笔记 kind=note）；无 query 按 rowid 倒序列最新，带 query 走 `Store#search_memory`；note 按 `<agent_id>:` 前缀过滤，agent 须存在（未知 404，缺失/非法 400）；limit 1..100 默认 50、offset ≥0 默认 0，`kind=session` 400；只读无副作用，回 `{agent_id,query,kind,limit,offset,total,truncated,entries:[{kind,key,body}]}`。
 - 参数错误 400、未知 agent 404；非法 `agent_id`（`[a-z0-9][a-z0-9_-]*`，≤64 字符）、未知层名与
   非法 `date` 均拒绝且不写文件。
 - **`memory.search`（内置只读工具，非管理命令，不计入 §9.3 的 80 条命令表）**：入参 `query` 可省略（省略/空白时
@@ -301,8 +298,7 @@
   `models.list/refresh/add/remove/enable`、`plugins.list/get/validate/install/enable/disable/activate/rollback/uninstall`、
   `memory.list/read/write/status`（M11.3-WP5 #960 并入四条）、`sessions.search`（M11.5-WP4 #974 并入一条）、
   `mcp.servers.list/get`、`mcp.bridge.tools.list`、`mcp.calls.get`（M12-WP3 #1018 并入四条，基线 77 条）、
-  `metrics.hooks`（M12.2-WP3 #1028 并入一条，基线 78 条）、`inbound.drops.list`（M12.3-WP3 #1040 并入一条，基线 79 条）、
-  `memory.entries.list`（记忆 FTS 索引条目，并入一条，基线 80 条）、
+  `metrics.hooks`（M12.2-WP3 #1028 并入一条，基线 78 条）、`inbound.drops.list`（M12.3-WP3 #1040 并入一条，基线 79 条）、`memory.entries.list`（记忆 FTS 索引条目，并入一条，基线 80 条）、
   `accounts.list/status/get/create/update/delete/enable/disable/rotate-credential`、`channels.probe`、
   `onboarding.begin/poll/cancel`（34 条；另有 `recoveries.resume/retry/skip/cancel`
   四条见下节）。**M10.1-WP1 #1020 补齐 `bindings.list/create/remove` 并锁定 67 条
@@ -387,14 +383,18 @@
   查询只按 `ToolContext.session_key`：跨会话/未知 `event_id` 为 `not_found`，模型传不同 `session_key` 为
   `scope_denied`，过期/清理后/文件缺失/校验不符为 `raw_unavailable`；仅实际附件解出记一笔 `FileWrite`
   台账（清单/结构/分页读无副作用）。
+- **模型工具 `agents.list`**（M12.4-WP2 #1049，契约 agent-roster-discovery.md §5.3）：与管理面同名同义但非
+  同一执行通道；共享 `AgentRoster.entries` 四字段投影（`id`/`display_name`/`category`/`tags`，id 升序，
+  `{"agents":[…]}`），模型工具仅四字段子集，受 allow 裁剪、前台档不开放（仍仅 `session.read`），无参数，
+  非空/非对象 args 回 `invalid_args`/Permanent；管理面回执字段/顺序不变（含 `origin`/`model`/`avatar`/
+  `avatar_kind`/`persona`/`skills`）且需 token 鉴权。
 - 认证口径（2026-12-16 Maintainer 收紧裁决，随 #853 落地；#1136 统一 IPC socket 认证）：匿名集合由 registry
   handler 的 `anonymous?` 决定，恰为 `sessions.list` 一条（供控制台连接探针）。其余 REGISTRY 读写命令（含
   `agents.list`、`workflows.list`、`workflows.get`、`tools.list`、`skills.list`、`plugins.list`、`providers.list` 等数据面读命令）
   无 token 一律 fail-closed——HTTP 回 401，IPC socket 在 hello 无 token 时回 `ok:false` 认证错误；新增 handler 默认要 token，
   显式声明 `anonymous?` 才匿名。范围外的 IPC 专有非 REGISTRY 帧（如 `commands.list` 斜杠表、`templates.list` 等）
   按各自分支既有认证口径，不在本条的 80 条 REGISTRY 闭集内。
-- 形状约束：同一命令在两种传输上返回同一份 JSON（`{"sessions":[...],"entries":[...]}`、
-  `{"agents":[...]}`、`{"pending":[...]}`、`{"entries":[...]}`、`{"result":...}`），
-  由 `spec/admin/service_spec.cr` 在同一用例里同时起 IPC 与 HTTP 断言相等；
+- 形状约束：同一命令在两种传输上返回同一份 JSON（`{"sessions":[...],"entries":[...]}`、`{"agents":[...]}`、`{"pending":[...]}`、`{"entries":[...]}`、`{"result":...}`），由 `spec/admin/service_spec.cr` 在同一用例里同时起 IPC 与 HTTP 断言相等；
   归档会话拒绝 `after_cursor`、`client_submission_conflict` 等语义只此一份实现。
-- 组件未装配：`501` + 可读原因（与既有 HTTP 管理面一致），不静默返回空态。
+- 组件未装配：`501` + 可读原因（与既有 HTTP 管理面一致），不静默返回空态；CLI 核心（M12.5-WP1 #1055，契约 sebas-cli-agent-facing.md §3）：发现同源（SEBAS_HOME/DISCOVERY/TOKEN/NO_COLOR，不读 SEBAS_CONFIG/HTTP env）、双模输出与事件 NDJSON、`--jq` 缺 jq/`--input` 冲突退 2、`--timeout` 30s、复用 TUI::Client 与 0–6 退出码/stderr JSON/显式 not-found/`--verbose` 脱敏/`sebas ipc` 逃生门。
+- CLI P0 命令树（M12.5-WP2 #1056，契约 §4.1/§5）：新增 `cli_p0_{model,runner,catalog,events}.cr`，将 agents/templates/sessions/runs/approvals/commitments/today/checkpoints/deliveries/health/config/metrics/events 共 39 条命令映射既有 IPC（认证透传服务端单源，写/REGISTRY 无 token 退 4）；`events.subscribe` 支持 `--limit`/`--duration`（默认 30s，先到先收口）、NDJSON 原样/`--pretty` 不合并、断连退 3 保留输出；P1/P2 与 fork/join 不升格（仍经 `sebas ipc`），旧 `accounts`/`mcp`/`agents import` 保留。

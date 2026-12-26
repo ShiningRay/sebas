@@ -13,6 +13,15 @@ require "./accounts_command"
 require "./agents_command"
 require "./mcp"
 require "./hooks_cli_wiring"
+require "./cli_errors"
+require "./cli_redactor"
+require "./cli_context"
+require "./cli_args"
+require "./cli_output"
+require "./cli_help"
+require "./cli_ipc"
+require "./cli_ipc_command"
+require "./cli_p0_catalog"
 
 module Sebas
   module Platform
@@ -40,11 +49,25 @@ module Sebas
           end
 
         case rest.first?
-        when nil, "help", "--help", "-h"
-          print_help
+        when nil
+          print_help(stdout)
+          0
+        when "help"
+          if sub = rest[1]?
+            if text = CommandCatalog.help_text([sub] + rest[2..])
+              stdout.puts text
+            else
+              print_help(stdout)
+            end
+          else
+            print_help(stdout)
+          end
+          0
+        when "--help", "-h"
+          print_help(stdout)
           0
         when "version", "--version", "-v"
-          puts "sebas #{::Sebas.version_string}"
+          stdout.puts "sebas #{::Sebas.version_string}"
           0
         when "gateway"
           run_gateway(rest[1..], stdin, stdout, global_config)
@@ -63,12 +86,119 @@ module Sebas
         when "accounts"
           run_accounts(rest[1..], global_config)
         when "agents"
-          run_agents(rest[1..], global_config)
+          if rest[1]? == "import"
+            run_agents(rest[1..], global_config)
+          else
+            run_new_command(rest, global_config, stdin, stdout, stderr)
+          end
         else
-          Log.error { "unknown command: #{rest.first}" }
-          print_help
-          1
+          run_new_command(rest, global_config, stdin, stdout, stderr)
         end
+      end
+
+      # 新 CLI 命令树分派（M12.5-WP1 #1055）：接受全局 flag 位于命令前/后由
+      # 各命令 parser 统一解析；未知命令退出 2 + 候选建议（stderr 单行 JSON）。
+      # ameba:disable Metrics/CyclomaticComplexity — 顶层新命令分派/帮助解析
+      private def run_new_command(tokens : Array(String), global_config : String?,
+                                  stdin : IO, stdout : IO, stderr : IO) : Int32
+        prefix = [] of String
+        command : String? = nil
+        help_before = false
+        index = 0
+        while index < tokens.size
+          token = tokens[index]
+          if token == "--"
+            index += 1
+            command = tokens[index]?
+            index += 1 if command
+            break
+          elsif token == "--help" || token == "-h"
+            prefix << token
+            help_before = true
+            index += 1
+          elsif Args.leading_option?(token)
+            prefix << token
+            name = token.split('=', 2)[0]
+            spec = Args.find_spec(name, Args::COMMON_FLAGS)
+            if spec && spec.takes_value? && !token.includes?('=')
+              value = tokens[index + 1]?
+              if value.nil? || (value.starts_with?("-") && value != "-")
+                return write_cli_error(stderr, Error.usage("option #{name} requires a value", command: "sebas"))
+              end
+              prefix << value
+              index += 2
+            else
+              index += 1
+            end
+          elsif token.starts_with?("-") && token != "-"
+            name = token.split('=', 2)[0]
+            return write_cli_error(stderr, Error.usage("unknown option: #{name}", command: "sebas"))
+          else
+            command = token
+            index += 1
+            break
+          end
+        end
+        after = index < tokens.size ? tokens[index..] : [] of String
+        unless command
+          if help_before
+            print_help(stdout)
+            return 0
+          end
+          return write_cli_error(stderr, Error.usage("missing command", command: "sebas"))
+        end
+        if help_before && command != "ipc"
+          if text = CommandCatalog.help_text([command])
+            stdout.puts text
+            return 0
+          end
+        end
+        if CommandCatalog.legacy_command?(command) &&
+           !(command == "agents" && after.first? != "import")
+          return write_cli_error(stderr, Error.usage(
+            "new CLI options cannot be combined with legacy command '#{command}'", command: command))
+        end
+        if command != "ipc" && CommandCatalog.handler(command) && (after.includes?("--help") || after.includes?("-h"))
+          words = [] of String
+          after.each do |arg|
+            break if arg.starts_with?("-")
+            words << arg
+            break if words.size >= 2
+          end
+          text = if words.empty?
+                   CommandCatalog.help_text([command])
+                 else
+                   CommandCatalog.help_text([command] + words) || CommandCatalog.help_text([command, words.first])
+                 end
+          if text
+            stdout.puts text
+            return 0
+          end
+        end
+        begin
+          if command == "ipc"
+            IpcCommand.run(prefix + after, stdin, stdout, stderr, global_config)
+          elsif handler = CommandCatalog.handler(command)
+            handler.call(prefix + after, global_config, stdin, stdout, stderr)
+          else
+            candidates = CommandCatalog.suggestions(command)
+            detail = candidates.empty? ? "no candidates" : "did you mean: #{candidates.join(", ")}?"
+            raise Error.usage("unknown command: #{command}", command: command, detail: detail)
+          end
+        rescue ex : Error
+          ex.command = command if ex.command.empty?
+          ex.write(stderr)
+          ex.exit_code
+        rescue ex : ::Exception
+          err = Error.ipc("command failed", command: command, detail: ex.message.to_s)
+          err.write(stderr)
+          err.exit_code
+        end
+      end
+
+      private def write_cli_error(stderr : IO, error : Error) : Int32
+        error.write(stderr)
+        error.exit_code
       end
 
       # 日志统一写 STDERR：正常输出（help/version）与诊断流分离，拒启原因不会被误当正文。
@@ -443,33 +573,39 @@ module Sebas
         McpCommand.run(cleaned_args, data_dir)
       end
 
-      private def print_help : Nil
-        puts "sebas #{::Sebas.version_string} - Crystal multi-account orchestratable personal agent platform"
-        puts
-        puts "Usage:"
-        puts "  sebas [--config config.yaml] <command> ...  Global config path (-c is an alias)"
-        puts "  sebas help                          Show this help"
-        puts "  sebas version                       Show version"
-        puts "  sebas gateway [--config config.yaml] [--env-file PATH | --no-env-file]"
-        puts "                                      Run the resident gateway (-c is an alias)"
-        puts "  sebas tui [--config config.yaml] [--peer <peer>] [--agent <id>]  Open the conversational TUI"
-        puts "  sebas setup [--config config.yaml]  Interactive first-run wizard (needs a TTY)"
-        puts "  sebas accounts <list|probe|disable|enable|rotate-credential>  Channel accounts via the running gateway"
-        puts "  sebas agents import <path> [--dry-run]  Import AMF batch via the running gateway"
+      private def print_help(stdout : IO = STDOUT) : Nil
+        stdout.puts "sebas #{::Sebas.version_string} - Crystal multi-account orchestratable personal agent platform"
+        stdout.puts
+        stdout.puts "Usage:"
+        stdout.puts "  sebas [--config config.yaml] <command> ...  Global config path (-c is an alias)"
+        stdout.puts "  sebas help                          Show this help"
+        stdout.puts "  sebas version                       Show version"
+        stdout.puts "  sebas gateway [--config config.yaml] [--env-file PATH | --no-env-file]"
+        stdout.puts "                                      Run the resident gateway (-c is an alias)"
+        stdout.puts "  sebas tui [--config config.yaml] [--peer <peer>] [--agent <id>]  Open the conversational TUI"
+        stdout.puts "  sebas setup [--config config.yaml]  Interactive first-run wizard (needs a TTY)"
+        stdout.puts "  sebas accounts <list|probe|disable|enable|rotate-credential>  Channel accounts via the running gateway"
+        stdout.puts "  sebas agents import <path> [--dry-run]  Import AMF batch via the running gateway"
         mcp_subcommands = %w[serve token servers].join("|")
-        puts "  sebas mcp <#{mcp_subcommands}>     MCP server and read-only client admin (help: sebas mcp)"
-        puts HooksCommand::CLI_HELP_LINE
-        puts "  sebas plugin <subcommand>           Plugin lifecycle (help: sebas plugin)"
-        puts "  sebas crashwrite <store-path>       Crash-drill writer (test aid)"
-        puts
-        puts "Home root: default ~/.sebas, overridden by SEBAS_HOME; default config <home>/config.yaml."
-        puts "With no --config and no <home>/config.yaml, a legacy ./config.yaml in the startup"
-        puts "directory is read with a migration warning (one-version fallback)."
-        puts
-        puts "Environment file: ${VAR} references in the config are expanded from the process"
-        puts "environment first, then from <home>/.env (override with --env-file PATH or"
-        puts "SEBAS_ENV_FILE; disable with --no-env-file). Unresolved references refuse startup."
-        puts "Editing .env hot-reloads the same way as config.yaml."
+        stdout.puts "  sebas mcp <#{mcp_subcommands}>     MCP server and read-only client admin (help: sebas mcp)"
+        stdout.puts HooksCommand::CLI_HELP_LINE
+        stdout.puts "  sebas plugin <subcommand>           Plugin lifecycle (help: sebas plugin)"
+        stdout.puts "  sebas crashwrite <store-path>       Crash-drill writer (test aid)"
+        stdout.puts
+        stdout.puts "New CLI commands:"
+        CommandCatalog.top_help_lines.each { |line| stdout.puts line }
+        stdout.puts
+        stdout.puts "Common options (new CLI commands): --json | --pretty | --jq <filter> | --input <path|-> | --timeout <seconds> | --verbose"
+        stdout.puts "Exit codes: 0 ok, 1 IPC error, 2 usage/jq missing, 3 connection/handshake, 4 auth, 5 registered not-found, 6 timeout"
+        stdout.puts
+        stdout.puts "Home root: default ~/.sebas, overridden by SEBAS_HOME; default config <home>/config.yaml."
+        stdout.puts "With no --config and no <home>/config.yaml, a legacy ./config.yaml in the startup"
+        stdout.puts "directory is read with a migration warning (one-version fallback)."
+        stdout.puts
+        stdout.puts "Environment file: ${VAR} references in the config are expanded from the process"
+        stdout.puts "environment first, then from <home>/.env (override with --env-file PATH or"
+        stdout.puts "SEBAS_ENV_FILE; disable with --no-env-file). Unresolved references refuse startup."
+        stdout.puts "Editing .env hot-reloads the same way as config.yaml."
       end
     end
   end
