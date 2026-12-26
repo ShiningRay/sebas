@@ -21,7 +21,7 @@ module Sebas
           if caller_authenticated?(io)
             block.call(frame)
           else
-            error_response(frame.id, "#{frame.type} requires an authenticated hello handshake")
+            error_response(frame.id, "#{frame.type} requires an authenticated hello handshake", code: "unauthorized")
           end
         end
 
@@ -137,7 +137,7 @@ module Sebas
           needs_auth = frame_type != "approvals.pending" &&
                        frame.type != "sessions.lifecycle" && frame.type != "templates.list"
           if needs_auth && !caller_authenticated?(io)
-            return error_response(frame.id, "#{frame.type} requires an authenticated hello handshake")
+            return error_response(frame.id, "#{frame.type} requires an authenticated hello handshake", code: "unauthorized")
           end
           return error_response(frame.id, "missing frame type") if frame_type.nil?
           case frame_type
@@ -224,7 +224,7 @@ module Sebas
         private def projection_dispatch(io : TCPSocket, frame : Frame) : String
           if ::Sebas::Admin::ProjectionAdmin::WRITE_COMMANDS.includes?(frame.type.to_s) &&
              !caller_authenticated?(io)
-            return error_response(frame.id, "#{frame.type} requires an authenticated hello handshake")
+            return error_response(frame.id, "#{frame.type} requires an authenticated hello handshake", code: "unauthorized")
           end
           handler = @projection_admin_handler
           return error_response(frame.id, "#{frame.type} not available: projection admin 未装配") unless handler
@@ -235,7 +235,7 @@ module Sebas
         private def commitment_dispatch(io : TCPSocket, frame : Frame) : String
           if ::Sebas::Admin::CommitmentAdmin::WRITE_COMMANDS.includes?(frame.type.to_s) &&
              !caller_authenticated?(io)
-            return error_response(frame.id, "#{frame.type} requires an authenticated hello handshake")
+            return error_response(frame.id, "#{frame.type} requires an authenticated hello handshake", code: "unauthorized")
           end
           handler = @commitment_admin_handler
           return error_response(frame.id, "#{frame.type} not available: commitment admin 未装配") unless handler
@@ -247,8 +247,8 @@ module Sebas
           IPC.ok(id, payload)
         end
 
-        private def error_response(id : String?, message : String) : String
-          IPC.error(id, message)
+        private def error_response(id : String?, message : String, code : String? = nil) : String
+          IPC.error(id, message, code)
         end
       end
     end

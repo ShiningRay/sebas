@@ -129,29 +129,46 @@ module Sebas
         def agents_list : Result
           config = ::Sebas::Platform::Config::CURRENT.get
           roster = ::Sebas::Agents::AgentRoster.entries(config.agents)
-          entries = roster.map do |entry|
-            id = entry.id
-            agent = config.agents[id]
-            JSON::Any.new({
-              "id" => JSON::Any.new(entry.id),
-              # agents.d 装载来源（M11.2-WP2 #937）：config / agents.d。
-              "origin"       => JSON::Any.new(config.agent_origins[id]? || "config"),
-              "display_name" => JSON::Any.new(entry.display_name),
-              "model"        => JSON::Any.new(agent.model),
-              "category"     => JSON::Any.new(entry.category),
-              "tags"         => JSON::Any.new(entry.tags.map { |tag| JSON::Any.new(tag) }),
-              # avatar（M9.1-WP3 #679）：原文 + 现算 kind；未设置时两者都是 null。
-              # kind 不进实例：实例只在首建固化，热更新不刷新，放进去必然
-              # 出现「配置已改、实例未变」的双份状态（提案 §6.3）。
-              "avatar"      => JSON::Any.new(agent.avatar),
-              "avatar_kind" => JSON::Any.new(::Sebas::Platform::Config::Avatar.kind?(agent.avatar || "").try(&.to_wire)),
-              # 未暴露字段显式 null，不留空键（提案 §4.3）：Web 端据此区分
-              # 「没有」与「未暴露」，M9.1-WP4 的只读视图按 null 渲染「未暴露」。
-              "persona" => JSON::Any.new(nil),
-              "skills"  => JSON::Any.new(nil),
-            } of String => JSON::Any)
-          end
+          entries = roster.map { |entry| agent_entry(entry.id, config) }
           Result.ok({"agents" => JSON::Any.new(entries)})
+        end
+
+        # agents.get（M12.5-WP3 #1057）：返回与 agents.list 条目同形的单条，
+        # 含当前可得来源/persona 摘要；未知 id 明确 404 not_found。
+        def agents_get(params : Hash(String, JSON::Any)) : Result
+          allowed = ["agent_id", "type", "id"]
+          unknown = params.keys.reject { |key| allowed.includes?(key) }
+          return Result.invalid("unknown field(s): #{unknown.join(", ")}") unless unknown.empty?
+          raw = params["agent_id"]?
+          return Result.invalid("agent_id is required") if raw.nil?
+          agent_id = raw.as_s?
+          return Result.invalid("agent_id must be a non-empty string") if agent_id.nil? || agent_id.strip.empty?
+
+          config = ::Sebas::Platform::Config::CURRENT.get
+          return Result.failure("not_found: agent '#{agent_id}'", 404, code: "not_found") unless config.agents.has_key?(agent_id)
+          Result.ok(agent_entry(agent_id, config).as_h)
+        end
+
+        private def agent_entry(id : String, config : ::Sebas::Platform::Config::Config) : JSON::Any
+          agent = config.agents[id]
+          JSON::Any.new({
+            "id" => JSON::Any.new(id),
+            # agents.d 装载来源（M11.2-WP2 #937）：config / agents.d。
+            "origin"       => JSON::Any.new(config.agent_origins[id]? || "config"),
+            "display_name" => JSON::Any.new(agent.display_name),
+            "model"        => JSON::Any.new(agent.model),
+            "category"     => JSON::Any.new(agent.category),
+            "tags"         => JSON::Any.new(agent.tags.map { |tag| JSON::Any.new(tag) }),
+            # avatar（M9.1-WP3 #679）：原文 + 现算 kind；未设置时两者都是 null。
+            # kind 不进实例：实例只在首建固化，热更新不刷新，放进去必然
+            # 出现「配置已改、实例未变」的双份状态（提案 §6.3）。
+            "avatar"      => JSON::Any.new(agent.avatar),
+            "avatar_kind" => JSON::Any.new(::Sebas::Platform::Config::Avatar.kind?(agent.avatar || "").try(&.to_wire)),
+            # 未暴露字段显式 null，不留空键（提案 §4.3）：Web 端据此区分
+            # 「没有」与「未暴露」，M9.1-WP4 的只读视图按 null 渲染「未暴露」。
+            "persona" => JSON::Any.new(nil),
+            "skills"  => JSON::Any.new(nil),
+          } of String => JSON::Any)
         end
 
         def agents_create(params : Hash(String, JSON::Any)) : Result

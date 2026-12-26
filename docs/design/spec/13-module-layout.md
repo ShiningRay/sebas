@@ -16,6 +16,8 @@ src/platform/
                            # 双模输出/--jq/--input 冲突、0–6 退出码与 stderr JSON、--verbose 帧脱敏与 `sebas ipc` 逃生门
                            # cli_p0_{model,runner,catalog,events}.cr：M12.5-WP2 #1056 P0 命令树（§4.1 39 条/13 组
                            # flag→payload、认证透传服务端单源、events.subscribe 有界收口/NDJSON/断连退 3）
+                           # cli_p1_catalog.cr：M12.5-WP3 #1057 P1 agents.get/agents.create CLI 扩展（复用 P0Runner）；
+                           # accounts_command.cr：accounts list 双模统一输出（TTY TSV / 非 TTY JSON / 无 gateway 兜底）
                            # admin/tui/client.cr 增 token/discovery_reader/connect_timeout/request_outcome（旧调用兼容）
                            # first_run_setup.cr：gateway / tui 解析出的配置不存在时直接进入
                            # setup 向导（无 TTY 仍拒绝）；gateway 提交成功后继续启动，tui 退出
@@ -312,7 +314,9 @@ src/admin/
                           # 既有 mcp.tools.* Server Facade 帧不在 registry、语义不变
   service/inbound_drops.cr # M12.3-WP3 #1040：inbound.drops.list 只读服务（limit 1..200/session_key 过滤/
                           # 元数据字段闭集，无正文）；command_handlers/inbound_drops.cr 默认需 token，
-                          # IPC/HTTP 同源（Commands 80 条基线）
+                          # IPC/HTTP 同源（Commands 81 条基线）
+  service/result.cr       # M12.5-WP3 #1057：Result 可选 code 稳定类别；command_handlers/agents.cr 增
+                          # agents.get（GET，默认 token），IPC error 帧带 code、HTTP 响应形状不变（81 条基线）
   service/transcript_search.cr  # 管理面 sessions.search 服务层单点（M11.5-WP4 #974，契约 §4.4）：全局 /
                                 # session_key / agent_id / 交集检索、参数校验、会话状态与摘录；IPC 与 HTTP 共用
   commitment_admin.cr      # 承诺与提醒管理面（M5.3-WP2 / M6.3-WP2）：命令闭集

@@ -14,7 +14,8 @@ module Sebas
         getter description : String
 
         # kind: :string / :int / :bool_value（取值）、:flag（存在即 true）、
-        # :strings（可重复值，聚合为字符串数组）。
+        # :strings（可重复值，聚合为字符串数组）、:csv_strings（可重复且逗号分隔，
+        # 聚合为字符串数组；P1 agents.create tags/tools_allow 复用）。
         def initialize(@name : String, key : String? = nil, @kind : Symbol = :string,
                        @repeatable : Bool = false, @value_name : String = "VALUE",
                        @description : String = "")
@@ -22,7 +23,7 @@ module Sebas
         end
 
         def takes_value? : Bool
-          @kind == :string || @kind == :int || @kind == :bool_value || @kind == :strings
+          @kind == :string || @kind == :int || @kind == :bool_value || @kind == :strings || @kind == :csv_strings
         end
       end
 

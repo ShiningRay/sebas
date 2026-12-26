@@ -300,7 +300,7 @@ module Sebas
         Admin::Service::Commands.known?("tools.list").should be_true
         Admin::Service::Commands.known?("sessions.list").should be_true
         Admin::IPC::CAPABILITIES.should contain("inbound.drops.list")
-        ::Sebas::Admin::Service::Commands::REGISTRY.names.size.should eq(80)
+        ::Sebas::Admin::Service::Commands::REGISTRY.names.size.should eq(81)
       ensure
         gateway.shutdown rescue nil
         smtp.close rescue nil

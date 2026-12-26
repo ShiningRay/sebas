@@ -2,6 +2,11 @@ require "json"
 require "../config/loader"
 require "../../admin/tui/client"
 require "../onboarding/accounts_qr"
+require "./cli_args"
+require "./cli_context"
+require "./cli_errors"
+require "./cli_ipc"
+require "./cli_output"
 
 # `sebas accounts`（M8.2-WP1 #143）：账号管理面的 CLI 入口。
 #
@@ -17,7 +22,102 @@ module Sebas
   module Platform
     module CLI
       module AccountsCommand
-        Log = Sebas::Log.for("cli.accounts")
+        Log        = Sebas::Log.for("cli.accounts")
+        LIST_USAGE = <<-TEXT
+          usage: sebas accounts list [options]
+
+          List channel accounts via the running gateway (accounts.list); when no
+          gateway discovery exists, falls back to configured accounts with
+          health=gateway-offline. Human output keeps the established TSV rows.
+          TEXT
+
+        # M12.5-WP3 #1057：accounts list 双模判定（兼容默认子命令=list 与
+        # 全局 flag 位于 list 前后）；其他 accounts 子命令仍走原入口。
+        def self.list_command?(args : Array(String)) : Bool
+          return true if args.empty?
+          index = 0
+          while index < args.size
+            token = args[index]
+            return true if token == "list"
+            if token.starts_with?("-") && token != "-"
+              spec = Args.find_spec(token.split('=', 2)[0], Args::COMMON_FLAGS)
+              return false unless spec
+              if spec.takes_value? && !token.includes?('=')
+                return false if index + 1 >= args.size
+                index += 2
+              else
+                index += 1
+              end
+            else
+              return false
+            end
+          end
+          false
+        end
+
+        # accounts.list 统一输出（WP1 Output/Transport/0–6 退出码）：保留既有
+        # 人类 TSV 行（TTY/--pretty），非 TTY/--json 输出与 IPC payload 同形 JSON；
+        # 无 discovery 时保留配置兜底（gateway-offline）且不输出凭据真值。
+        def self.run_list(args : Array(String), explicit_config : String?,
+                          _stdin : IO, stdout : IO, stderr : IO) : Int32
+          parsed = ArgParser.new(Args.flags, "accounts.list").parse(args)
+          options = Args.global_options(parsed, "accounts.list")
+          return print_list_help(stdout) if options.help?
+          validate_list_options(parsed, options)
+          Jq.ensure_available!("accounts.list") if options.jq
+          context = Context.resolve(explicit_config: options.config || explicit_config)
+          output_options = OutputOptions.from(options, stdout.tty?, context.no_color?)
+          unless File.exists?(context.discovery_path)
+            return emit_fallback_list(context, output_options, stdout)
+          end
+          transport = Transport.new(context, options.timeout, options.verbose?, stderr, command: "accounts.list")
+          begin
+            response = transport.request("accounts.list", {} of String => ::JSON::Any)
+            Output.write_single(response, output_options, stdout, list_renderer, command: "accounts.list")
+            ExitCodes::OK
+          ensure
+            transport.close
+          end
+        rescue ex : Error
+          ex.command = "accounts.list" if ex.command.empty?
+          ex.write(stderr)
+          ex.exit_code
+        end
+
+        private def self.print_list_help(stdout : IO) : Int32
+          stdout.puts LIST_USAGE
+          ExitCodes::OK
+        end
+
+        private def self.validate_list_options(parsed : ParsedArgs, options : GlobalOptions) : Nil
+          unless parsed.positionals.empty? || parsed.positionals == ["list"]
+            extra = parsed.positionals.reject(&.==("list")).first? || parsed.positionals.first?
+            raise Error.usage("unexpected argument: #{extra}", command: "accounts.list",
+              detail: "usage: sebas accounts list [options]")
+          end
+          if options.input
+            raise Error.usage("--input is not supported by accounts list", command: "accounts.list")
+          end
+        end
+
+        private def self.list_renderer : Output::TableRenderer
+          ->(value : ::JSON::Any, _color : Bool) do
+            entries = value["accounts"]?.try(&.as_a?) || [] of ::JSON::Any
+            render_entries(entries, false)
+          end
+        end
+
+        private def self.emit_fallback_list(context : Context, output_options : OutputOptions,
+                                            stdout : IO) : Int32
+          entries = if config = context.config
+                      fallback_entries(config)
+                    else
+                      [] of ::JSON::Any
+                    end
+          payload = ::JSON::Any.new({"accounts" => ::JSON::Any.new(entries)})
+          Output.write_single(payload, output_options, stdout, list_renderer, command: "accounts.list")
+          entries.empty? ? 1 : 0
+        end
 
         def self.run(args : Array(String), data_dir : Path, config_path : Path?,
                      config_dir : Path?) : Int32
@@ -115,6 +215,15 @@ module Sebas
         # 无 gateway：按配置列出（四渠道），状态标 gateway-offline。
         private def self.fallback_list(config_path : Path?, config_dir : Path?) : Int32
           config = ::Sebas::Platform::Config::Loader.load(config_path || Path[""], config_dir: config_dir)
+          entries = fallback_entries(config)
+          puts render_entries(entries, false)
+          entries.empty? ? 1 : 0
+        rescue ex : ::Sebas::Platform::Config::ConfigError
+          STDERR.puts "config rejected: #{ex.message}"
+          1
+        end
+
+        private def self.fallback_entries(config : ::Sebas::Platform::Config::Config) : Array(::JSON::Any)
           entries = [] of ::JSON::Any
           {
             "email" => config.channels.email,
@@ -133,11 +242,7 @@ module Sebas
               })
             end)
           end
-          puts render_entries(entries, false)
-          entries.empty? ? 1 : 0
-        rescue ex : ::Sebas::Platform::Config::ConfigError
-          STDERR.puts "config rejected: #{ex.message}"
-          1
+          entries
         end
 
         private def self.run_toggle(data_dir : Path, sub : String, target : String?) : Int32

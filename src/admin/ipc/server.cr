@@ -263,9 +263,12 @@ module Sebas
               json.field "ok", false
               json.field "status", result.status
               json.field "error", result.error.to_s
+              if code = result.code
+                json.field "code", code
+              end
               if payload = result.payload
                 payload.each do |key, value|
-                  next if key == "ok" || key == "status" || key == "error"
+                  next if key == "ok" || key == "status" || key == "error" || (key == "code" && result.code)
                   json.field(key) { value.to_json(json) }
                 end
               end
