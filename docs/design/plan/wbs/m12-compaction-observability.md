@@ -81,7 +81,7 @@ M12 子期 M12.8，Automation order `[12, 8, n]`，排在 M12.7 之后；三个�
   `spec/platform/store/m12_8_session_query_acceptance_spec.cr`、
   `spec/admin/m12_8_sessions_fields_acceptance_spec.cr`（4 文件 10 examples）覆盖 E1–E9；与 WP1/WP2 既有 8 文件
   合并回归 86 examples 0 failures；大库观察、逐项证据、No-Go 复核与未验证项归 `docs/design/review/m12-gate.md`
-  §11；文档回写 spec 06/09/13 与本记录、CHANGELOG；未改产品实现；独立 Verifier 终验与 v0.10.0 发版待做。
+  §12；文档回写 spec 06/09/13 与本记录、CHANGELOG；未改产品实现；独立 Verifier 终验与 v0.10.0 发版待做。
 
 ## 4. DAG 与开工三闸
 

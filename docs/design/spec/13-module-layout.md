@@ -364,6 +364,7 @@ src/plugins/               # 可选脚本层（§12）：manifest/包校验/regi
                            # installer（状态机/原子指针/registry.json）、migration（排空/检查点不变量）、
                            # service（CLI+管理面统一命令面）、dev_watch（开发目录 watch）
                            # context_extensions.cr（M12.7-WP1 #1154）：provides/capability/llm hook 冲突选择校验
+                           # context_{protocol,plugin_adapters,bridge,gateway_wiring}.cr（M12.7-WP5 #1158）：动作协议/宿主校验、builder/compactor 适配、有界 FTS5 capability、Gateway resolver 自动装配
 ```
 
 **autobot 可复用件承接表**（A1-A10，autobot 笔记 §10）：
