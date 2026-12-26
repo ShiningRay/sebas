@@ -225,6 +225,15 @@ ready 前不接收入站；仅清单 `db.rollback_ok_to` 含旧版本才自动�
 任一「schema 不兼容仍自动回退」「验签失败仍落 pending」「ready 前接收入站」「六类崩溃注入任一无限重启」复现判 No-Go。
 M13-WP5 未过，不得打 v0.11.0 tag。
 
+**M13.3 开工闸与 v0.11.0 发版（2026-12-26 追加）**：#1281（WP1）→ #1282（WP2）→ #1283（WP3）；
+WP3 另有跨期文件冲突前置 #1057（M12.5-WP3，同改 src/agents/、src/admin/、src/platform/cli/）。
+前置均为原生 blocked_by；M13.3 的 order 为 `[13, 3, n]`，排在 M13 主期、M13.1、M13.2 之后，不提前开工。
+期级门禁采用 B.3 五项 + 标准四条 + docs-check + verify docs/anchors，证据归 `docs/design/review/m13-gate.md` 的 M13.3 段。
+硬约束：无 `thinking` 配置时请求体逐字节不变；旁路不发 thinking 参数；跨厂商 fallback 不因 thinking 字段触发 400；
+热更新按 turn 开始快照生效；Anthropic budget 型 thinking 联动 `max_tokens = max(4096, budget_tokens + 4096)`。
+任一「缺省配置请求体变化」「旁路发出 thinking 字段」「跨厂商映射触发 400 并打断 fallback」「热更新影响进行中的 turn」「非法配置被接受」复现即 No-Go。
+M13.3-WP3 未过，不得打 v0.11.0 tag。
+
 **M12.7 开工闸与 v0.10.0 发版（2026-12-23 追加）**：#1154（WP1）→ #1155（WP2）→ #1156（WP3）→ #1157（WP4）→ #1158（WP5）。
 跨子期边：#1215（M11.8-WP1 任务包）→ #1156（同改 turn 上下文组装面，先 M11.8 后 M12.7）。所有前置均为原生 blocked_by；
 M12.7 的 order 为 `[12, 7, n]`，排在 M12.6 `[12, 6, n]` 之后，不提前开工。期级门禁采用 B.3 五项 + 标准四条 +
