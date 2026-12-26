@@ -41,6 +41,7 @@
 - [wbs/m13-self-update.md](wbs/m13-self-update.md) · M13 主程序自动更新与受控重启：受管安装与更新协议模型、签名清单与安全暂存、退出码 75 监督器、ready 提交与有界回滚、update 命令与自动策略、Release 签名清单与验收（#1112，5 包 16–27 pd）
 - [wbs/m13-context-inspector.md](wbs/m13-context-inspector.md) · M13.1 上下文检查器：preview 零副作用重建与 token 预检、observed 内存快照与插件链只读 trace、sessions.context 强制鉴权与 wire 投影（#1254，3 包 5–7.5 pd）
 - [wbs/m13-workflow-agent-turn.md](wbs/m13-workflow-agent-turn.md) · M13.2 workflow agent.turn 回合原语：DSL 白名单与参数闭集、回合归属会话派生、Engine runner/会话锁桥接、Gateway keyed 串行回合执行器与 report `${run.reply}`（#1246，5 包 8–12 pd）
+- [wbs/m13-thinking-config.md](wbs/m13-thinking-config.md) · M13.3 LLM 思考开关与强度配置：ThinkingConfig 与 Loader 校验、请求级 ThinkingOptions 与 Provider 签名、逐候选 wire 映射与安全降级、Anthropic max_tokens 联动、主 turn / fork 接线与旁路隔离、管理面与独立验收（#1244，3 包 6–9 pd）
 - [wbs/m11-agent-identity-prompt.md](wbs/m11-agent-identity-prompt.md) · M11.8 Agent 身份与运行环境注入：IdentityFacts 单一投影与 IdentityPrompt 纯函数、identity.inject 独立开关、turn system prompt 前置身份块、fork 快照共用与身份探针验收（#1134，2 卡 2–3.5 pd：WP1 任务包 #1215 + WP3 #1150）
 - [wbs/m12-pluggable-context-management.md](wbs/m12-pluggable-context-management.md) · M12.7 上下文管理可插拔：ContextBuilder 与 SessionCompactor 显式扩展点、context 配置与 manifest provides 互斥、内置实现与宿主 token 预算、每轮重算与请求变换边界、规范化上下文审计/重放、插件派发与示例策略（#159，5 包 11–19 pd）
 - [wbs/m12-compaction-observability.md](wbs/m12-compaction-observability.md) · M12.8 compaction 可观测性：Store 成功分支统一封口 info、/new 合并、LLMCompactor 成功日志、IdleSealer scan debug 与 sessions.list 的 sealed_segment_count/last_sealed_at（#1081，3 包 1.5–3 pd）
@@ -64,8 +65,8 @@
 | 节 | 文件 | 内容 |
 |---|---|---|
 | C | [first-iteration.md](first-iteration.md) | 首迭代执行计划（W1–W2）逐块任务与验证 |
-| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) + [coverage-proposals-m12.md](coverage-proposals-m12.md) + [coverage-proposals-m13.md](coverage-proposals-m13.md) + [coverage-proposals-m11-8.md](coverage-proposals-m11-8.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；提案 §→WP 映射分四册（主册 D.1.2–D.1.29，M12 册 D.1.30–D.1.36 + D.1.39–D.1.42，M13 册 D.1.37、D.1.43–D.1.44，M11.8 册 D.1.38） |
-| E | [risks.md](risks.md) | 外部依赖与实测风险 1–38 与前置冒烟 |
+| D | [coverage.md](coverage.md) + [coverage-proposals.md](coverage-proposals.md) + [coverage-proposals-m12.md](coverage-proposals-m12.md) + [coverage-proposals-m13.md](coverage-proposals-m13.md) + [coverage-proposals-m11-8.md](coverage-proposals-m11-8.md) | 覆盖矩阵（16 章→WP）与开放问题 1–10；提案 §→WP 映射分四册（主册 D.1.2–D.1.29，M12 册 D.1.30–D.1.36 + D.1.39–D.1.42，M13 册 D.1.37、D.1.43–D.1.45，M11.8 册 D.1.38） |
+| E | [risks.md](risks.md) | 外部依赖与实测风险 1–39 与前置冒烟 |
 
 ## 维护约定
 

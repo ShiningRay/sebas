@@ -24,8 +24,8 @@
 | M10 无人值守任务自动恢复、Admin 命令自动注册、渠道接入、写命令闭环、Agent 模板语义与 /fork 斜杠指令 | v0.8.0 | 74.5–115 pd | 42 | [plan/wbs/m10-unattended-recovery.md](plan/wbs/m10-unattended-recovery.md) + [M10.1](plan/wbs/m10-admin-command-registry.md) + [M10.2](plan/wbs/m10-channel-onboarding.md) + [M10.3](plan/wbs/m10-dingtalk.md) + [M10.4](plan/wbs/m10-workflow-write-consistency.md) + [M10.5](plan/wbs/m10-agent-template-semantics.md) + [M10.6](plan/wbs/m10-console-fork-command.md) |
 | M11 全渠道外部对话会话模型与 Agent 会话视图、AMF 与批量导入、Agent 记忆分层（M11.3）、workflow 运行回执通道、transcript 全文检索、接近上下文上限的动态压缩与无人值守 run 终态封口、Agent 身份与运行环境注入（M11.8） | v0.9.0 | 56–92.5 pd | 41 | [plan/wbs/m11-external-conversations.md](plan/wbs/m11-external-conversations.md) + [M11.2](plan/wbs/m11-agent-manifest-import.md) + [M11.3](plan/wbs/m11-agent-memory-layers.md) + [M11.4](plan/wbs/m11-workflow-report-channel.md) + [M11.5](plan/wbs/m11-transcript-full-text-search.md) + [M11.6](plan/wbs/m11-compaction-token-trigger.md) + [M11.7](plan/wbs/m11-compaction-run-terminal-seal.md) + [M11.8](plan/wbs/m11-agent-identity-prompt.md) |
 | M12 MCP 能力面接入收尾、webhook 公网暴露安全加固、email 入站正文规范化、Agent 同僚发现与目标校验、Sebas CLI 双模命令行工具、Agent 广播与系统状态通知、上下文管理可插拔（M12.7）、compaction 可观测性（M12.8）、Agent 配置自省（M12.9）、web 会话历史段视图（M12.10） | v0.10.0 | 69.5–113.5 pd | 44 | [plan/wbs/m12-mcp-client-wiring.md](plan/wbs/m12-mcp-client-wiring.md) + [M12.2 webhook 安全](plan/wbs/m12-webhook-ingress-security.md) + [M12.3 email 入站规范化](plan/wbs/m12-email-inbound-normalization.md) + [M12.4 Agent 同僚发现与目标校验](plan/wbs/m12-agent-roster-discovery.md) + [M12.5 Sebas CLI](plan/wbs/m12-sebas-cli.md) + [M12.6 Agent 广播与系统状态通知](plan/wbs/m12-agent-broadcast-notices.md) + [M12.7](plan/wbs/m12-pluggable-context-management.md) + [M12.8](plan/wbs/m12-compaction-observability.md) + [M12.9](plan/wbs/m12-agent-config-self-view.md) + [M12.10](plan/wbs/m12-session-segment-view.md) |
-| M13 主程序自动更新与受控重启（版本化受管安装、签名清单、退出码 75 监督器、ready 提交与有界回滚）+ M13.1 上下文检查器 + M13.2 workflow agent.turn 回合原语 | v0.11.0 | 29–46.5 pd | 13 | [plan/wbs/m13-self-update.md](plan/wbs/m13-self-update.md) + [M13.1](plan/wbs/m13-context-inspector.md) + [M13.2](plan/wbs/m13-workflow-agent-turn.md) |
-| **合计 M0–M13** | — | **569–908.5 pd** | **340** | 113.8–181.7 周（569/5=113.8、908.5/5=181.7），M5.5/M6.5/M6.6/M6.7/M7.3–M7.6/M8.3–M8.8、M9、M10（含 M10.1–M10.6）、M11（含 M11.8）、M12（含 M12.2、M12.3、M12.4、M12.5、M12.6、M12.7、M12.8、M12.9、M12.10）与 M13（含 M13.1、M13.2）已纳入单人串行口径，见 B.2 |
+| M13 主程序自动更新与受控重启（版本化受管安装、签名清单、退出码 75 监督器、ready 提交与有界回滚）+ M13.1 上下文检查器 + M13.2 workflow agent.turn 回合原语 + M13.3 LLM 思考开关与强度配置 | v0.11.0 | 35–55.5 pd | 16 | [plan/wbs/m13-self-update.md](plan/wbs/m13-self-update.md) + [M13.1](plan/wbs/m13-context-inspector.md) + [M13.2](plan/wbs/m13-workflow-agent-turn.md) + [M13.3](plan/wbs/m13-thinking-config.md) |
+| **合计 M0–M13** | — | **575–917.5 pd** | **343** | 115–183.5 周（575/5=115、917.5/5=183.5），M5.5/M6.5/M6.6/M6.7/M7.3–M7.6/M8.3–M8.8、M9、M10（含 M10.1–M10.6）、M11（含 M11.8）、M12（含 M12.2、M12.3、M12.4、M12.5、M12.6、M12.7、M12.8、M12.9、M12.10）与 M13（含 M13.1、M13.2、M13.3）已纳入单人串行口径，见 B.2 |
 
 > **2026-11-26 范围调整**（Maintainer 裁决）：Telegram 相关任务由 M8 迁入 M3（M3-WP7/WP8 追加包 **3.5–5 pd**，未开工；提案 §4.2 的「调度器 failed 批次重试扩展」无估时无 issue，不计入）；企业微信、飞书相关功能与任务由 M1 欠账迁入 M8（M8.1-WP2–WP4，10–16 pd），M8 另含 WP1 扩展点定稿与 Slack WP5。
 >
@@ -222,8 +222,8 @@
 | B.8 | [M4 期排期与执行分块](plan/schedule/m4.md) | 提案原号映射、期级排期、周块表、算术自查 |
 | B.9 | [M5–M7 期排期与版本计划](plan/schedule/m5-m7.md) | 期级排期、周块表、算术自查、版本计划与 milestone 口径 |
 | C | [首迭代执行计划 W1–W2](plan/first-iteration.md) | 逐块任务、交付物、验证方式 |
-| D | [覆盖矩阵与开放问题](plan/coverage.md) + [提案映射分册](plan/coverage-proposals.md) + [M12 映射分册](plan/coverage-proposals-m12.md) + [M13 映射分册](plan/coverage-proposals-m13.md) + [M11.8 映射分册](plan/coverage-proposals-m11-8.md) | 16 章→WP、提案 §→WP（D.1.2–D.1.44，四册）、开放问题 1–10 |
-| E | [外部依赖与前置风险](plan/risks.md) | 外部依赖与实测风险 1–38、§15.1 前置冒烟 |
+| D | [覆盖矩阵与开放问题](plan/coverage.md) + [提案映射分册](plan/coverage-proposals.md) + [M12 映射分册](plan/coverage-proposals-m12.md) + [M13 映射分册](plan/coverage-proposals-m13.md) + [M11.8 映射分册](plan/coverage-proposals-m11-8.md) | 16 章→WP、提案 §→WP（D.1.2–D.1.45，四册）、开放问题 1–10 |
+| E | [外部依赖与前置风险](plan/risks.md) | 外部依赖与实测风险 1–39、§15.1 前置冒烟 |
 
 ## 状态
 
