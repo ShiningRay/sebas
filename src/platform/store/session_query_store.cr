@@ -17,9 +17,14 @@ module Sebas
       # 列表项（不含 created_at：管理面列表只需排序键与身份维度）
       # fork_id：kind='fork_child' 的会话所属 fork（其余 kind 恒 nil）——管理面
       # 由 sessions.list 的 entries 暴露，供运行/分叉视图对齐 fork 谱系。
+      # sealed_segment_count / last_sealed_at（M12.8-WP2 #1161）：从
+      # session_topic_segments 按 session_key 聚合 status='sealed' 的段数与最近
+      # sealed_at；无 sealed 段为 0 / nil（区分「没有」与「未暴露」）。所有构造
+      # 路径（含隐式 active 行）均保留默认值，不丢列。
       record SessionQueryRow, session_key : String, agent_id : String, kind : String,
         status : String, last_active_at : String, archived_path : String?,
-        fork_id : String? = nil, conversation_type : String? = nil
+        fork_id : String? = nil, conversation_type : String? = nil,
+        sealed_segment_count : Int64 = 0, last_sealed_at : String? = nil
 
       # 回填结果（#429 sessions.list 迁移）：插入行数与无法解析会话键的条数。
       record SessionBackfill, inserted : Int64, unparsable : Int64
@@ -78,7 +83,22 @@ module Sebas
 
       # Store include 本 module 获得会话列表查询（include 行在 store.cr class Store 内）。
       module SessionQueryStoreMethods
-        SESSION_QUERY_COLUMNS = "session_key, agent_id, kind, status, last_active_at, archived_path, fork_id, conversation_type"
+        # 聚合子查询按 session_key 取 sealed 段数与最近 sealed_at：复用既有
+        # idx_session_topic_segments_session_seq 的 session_key 前缀（INDEXED BY 钉住
+        # 该既有索引，避免 SQLite 在多个同前缀索引间漂移）；无 sealed 段时 COUNT=0、
+        # MAX=NULL。首版不加 MAX(sealed_at) 覆盖索引（契约 §7 先观察）。
+        private def sealed_segment_projection(outer : String) : String
+          "(SELECT COUNT(*) FROM session_topic_segments seg INDEXED BY idx_session_topic_segments_session_seq " \
+          "WHERE seg.session_key = #{outer}.session_key AND seg.status = 'sealed') AS sealed_segment_count, " \
+          "(SELECT MAX(seg.sealed_at) FROM session_topic_segments seg INDEXED BY idx_session_topic_segments_session_seq " \
+          "WHERE seg.session_key = #{outer}.session_key AND seg.status = 'sealed') AS last_sealed_at"
+        end
+
+        private def session_query_projection(outer : String) : String
+          "#{outer}.session_key, #{outer}.agent_id, #{outer}.kind, #{outer}.status, " \
+          "#{outer}.last_active_at, #{outer}.archived_path, #{outer}.fork_id, " \
+          "#{outer}.conversation_type, #{sealed_segment_projection(outer)}"
+        end
 
         # statuses / kinds / agent_ids 为 nil 表示不限；excluded_* 为排除集（`!value` 语义）。
         # 返回按 last_active_at 倒序的合并结果（sessions 表行优先于隐式补入行）。
@@ -135,7 +155,7 @@ module Sebas
         # 单会话元数据读取（sessions.read 判定归档路径用；无 sessions 行返回 nil）
         def session_query_row(session_key : String) : SessionQueryRow?
           @db.query_one?(
-            "SELECT #{SESSION_QUERY_COLUMNS} FROM sessions WHERE session_key = ?",
+            "SELECT #{session_query_projection("sessions")} FROM sessions WHERE session_key = ?",
             session_key) do |result_set|
             read_session_query_row(result_set)
           end
@@ -155,7 +175,7 @@ module Sebas
           append_not_in_filter(clauses, params, "kind", excluded_kinds)
           append_in_filter(clauses, params, "agent_id", agent_ids)
           append_not_in_filter(clauses, params, "agent_id", excluded_agent_ids)
-          sql = "SELECT #{SESSION_QUERY_COLUMNS} FROM sessions"
+          sql = "SELECT #{session_query_projection("sessions")} FROM sessions"
           sql += " WHERE #{clauses.join(" AND ")}" unless clauses.empty?
           rows = [] of SessionQueryRow
           @db.query(sql, args: params) do |result_set|
@@ -175,20 +195,23 @@ module Sebas
           return [] of SessionQueryRow unless implicit_included?(statuses, excluded_statuses, "active")
           rows = [] of SessionQueryRow
           @db.query(
-            "SELECT session_key, MAX(created_at) AS last_active_at FROM transcripts " \
-            "WHERE session_key NOT IN (SELECT session_key FROM sessions) " \
-            "GROUP BY session_key") do |result_set|
+            "SELECT t.session_key, MAX(t.created_at) AS last_active_at, " \
+            "#{sealed_segment_projection("t")} FROM transcripts t " \
+            "WHERE t.session_key NOT IN (SELECT session_key FROM sessions) " \
+            "GROUP BY t.session_key") do |result_set|
             result_set.each do
               key = result_set.read(String)
               last_active_at = result_set.read(String)
+              sealed_segment_count = result_set.read(Int64)
+              last_sealed_at = result_set.read(String?)
               agent_id = SessionKey.agent_id(key) || SessionKey::UNKNOWN_AGENT_ID
               kind = SessionKey.kind_for(key)
               next unless implicit_included?(kinds, excluded_kinds, kind)
               next unless implicit_included?(agent_ids, excluded_agent_ids, agent_id)
               # 只有转录、没有 sessions 行的历史会话：无对话目标事实，投影 unknown
-              # （Q2=A：不推断、不回填）。
+              # （Q2=A：不推断、不回填）；封口字段按 session_key 聚合（无段为 0/null）。
               rows << SessionQueryRow.new(key, agent_id, kind, "active", last_active_at, nil,
-                nil, "unknown")
+                nil, "unknown", sealed_segment_count, last_sealed_at)
             end
           end
           rows
@@ -222,7 +245,9 @@ module Sebas
           SessionQueryRow.new(
             result_set.read(String), result_set.read(String), result_set.read(String),
             result_set.read(String), result_set.read(String), result_set.read(String?),
-            result_set.read(String?), result_set.read(String?)
+            result_set.read(String?), result_set.read(String?),
+            sealed_segment_count: result_set.read(Int64),
+            last_sealed_at: result_set.read(String?)
           )
         end
 

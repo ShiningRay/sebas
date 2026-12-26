@@ -6,9 +6,10 @@
 > Proposal [#1081](https://github.com/ShiningRay/sebas/issues/1081) 已 accepted-design 并排入 M12.8。
 > 期子卡：[#1159](https://github.com/ShiningRay/sebas/issues/1159)；工作包 #1160–#1162。
 >
-> 实现进度（2026-12-25）：WP1 #1160 已实现 Store 成功封口统一 info（可选 `source`/`event_id` 调用上下文）、
+> 实现进度（2026-12-26）：WP1 #1160 已实现 Store 成功封口统一 info（可选 `source`/`event_id` 调用上下文）、
 > idle/new/archive 三路接线与 `/new` 旧独立成功行去重、`LLMCompactor` 摘要成功 info、`IdleSealer` 每轮 scan
-> debug `scanned=N sealed=M`、日志 spec 与最小文档回写；WP2 #1161、WP3 #1162 待开工。
+> debug `scanned=N sealed=M`、日志 spec 与最小文档回写；WP2 #1161 已实现 `sessions.list` 两字段聚合查询、
+> 查询行与 `entry_json`、正反例 spec 与最小文档回写；WP3 #1162 待开工。
 
 ## 1. 范围与裁决
 
@@ -58,6 +59,12 @@ M12 子期 M12.8，Automation order `[12, 8, n]`，排在 M12.7 之后；三个�
 - 依赖：M12.8-WP1（#1160）。
 - 验收：契约 §9 的 E5、E6、E8；隐式 active 行与既有 `fork_id` 不回归；大库耗时观察记录。
 - Automation scope：`src/platform/store/`、`src/admin/`、`spec/platform/`、`spec/admin/`、`docs/`。
+- 实现记录（2026-12-26，#1161）：`SessionQueryRow` 增 `sealed_segment_count : Int64 = 0`、`last_sealed_at : String? = nil`；
+  `session_query_store.cr` 主查询/单行/隐式 active 行经相关子查询按 `session_key` 聚合 `session_topic_segments`
+  的 `status='sealed'` COUNT/MAX（`INDEXED BY idx_session_topic_segments_session_seq` 复用既有前缀；无 sealed 段
+  0/null；未新增覆盖索引）；`Sessions.entry_json` 输出两字段（IPC/HTTP 同形、不新增命令，`fork_id`/`source`/
+  `last_message` 不变）；补齐 store 与 admin 正反例 spec；文档最小回写 spec 06/09/13/14；大库聚合耗时未在
+  真实大库/生产实测，本地 1000 会话 × 4 sealed + 1 open 观察见 PR。
 
 ### M12.8-WP3 日志与字段验收、文档回写与 m12-gate 增补（0.5–1 pd，#1162）
 

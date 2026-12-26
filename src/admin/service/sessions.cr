@@ -157,6 +157,7 @@ module Sebas
                                     latest : ::Sebas::Platform::Store::TranscriptRow?) : Hash(String, JSON::Any)
           archived = row.archived_path
           fork_id = row.fork_id
+          last_sealed_at = row.last_sealed_at
           {
             "session_key"    => JSON::Any.new(row.session_key),
             "agent_id"       => JSON::Any.new(row.agent_id),
@@ -166,9 +167,12 @@ module Sebas
             "archived_path"  => archived ? JSON::Any.new(archived) : JSON::Any.new(nil),
             # fork_child 会话带 fork_id；其余 kind 与「只有转录的隐式行」显式 null
             # （契约 §4.3：区分「没有」与「未暴露」）。
-            "fork_id"      => fork_id ? JSON::Any.new(fork_id) : JSON::Any.new(nil),
-            "source"       => source_json(store, row, latest),
-            "last_message" => last_message_json(latest),
+            "fork_id" => fork_id ? JSON::Any.new(fork_id) : JSON::Any.new(nil),
+            # M12.8-WP2 #1161：封口计数与最近 sealed_at；无 sealed 段显式 0 / null。
+            "sealed_segment_count" => JSON::Any.new(row.sealed_segment_count),
+            "last_sealed_at"       => last_sealed_at ? JSON::Any.new(last_sealed_at) : JSON::Any.new(nil),
+            "source"               => source_json(store, row, latest),
+            "last_message"         => last_message_json(latest),
           }
         end
 

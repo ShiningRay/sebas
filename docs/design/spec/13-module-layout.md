@@ -104,7 +104,7 @@ src/platform/
                            # 与开段/锚点封口/取段；开段与封口各自同事务维护 sessions.status 的 dormant⇄active；
                            # M12.8-WP1 #1160 seal_topic_segment 增可选 source/event_id，成功提交后统一 info
                            # （session_key/segment_id/seq/anchor/summary_tokens 可选/sealed_at/source/event_id 可选），失败不记
-                           # （M4x-TopicSeg-WP1 #539；契约 topic-segment-compaction.md §3/§4/§10）
+                           # （M4x-TopicSeg-WP1 #539；契约 topic-segment-compaction.md §3/§4/§10）；session_query_store.cr：sessions.list 会话行/单行/隐式 active 行查询（SessionQueryRow），M12.8-WP2 #1161 增 sealed_segment_count/last_sealed_at（session_topic_segments 按 session_key 聚合 sealed COUNT/MAX，无段 0/null，复用既有索引前缀，不新增覆盖索引）
                            # search_text.cr：会话检索文本规范化纯函数（CJK 单字预切分入库、查询转带引号短语 AND、
                            # 不透传 FTS5 语法；M11.5-WP1 #971，契约 transcript-full-text-search.md §4.2）
                            # transcript_search_store.cr：会话全文索引原语（TranscriptSearchStoreMethods：
