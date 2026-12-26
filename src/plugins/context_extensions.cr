@@ -51,11 +51,12 @@ module Sebas
       end
 
       record Selection, id : String, version : String, manifest : Manifest,
-        source : String, approved_capabilities : Array(String)
+        source : String, approved_capabilities : Array(String),
+        source_dir : String? = nil
 
       record PluginState, id : String, enabled : Bool, active_version : String?,
         manifest : Manifest?, approved_capabilities : Array(String),
-        source : String, error : String? = nil
+        source : String, error : String? = nil, source_dir : String? = nil
 
       # 解析配置值：builtin → nil；plugin:<id> → id；其它非法语法 → SelectionError。
       def self.plugin_id_for(slot : String, value : String) : String?
@@ -119,7 +120,7 @@ module Sebas
             end
             states[manifest.id] = PluginState.new(
               manifest.id, true, manifest.version, manifest,
-              manifest.capabilities_list.dup, "plugins.dir")
+              manifest.capabilities_list.dup, "plugins.dir", nil, plugin_dir.to_s)
           end
         end
 
@@ -157,7 +158,8 @@ module Sebas
             enabled = rec.enabled? && !active.nil? && manifest != nil && state_error.nil?
             states[id] = PluginState.new(
               id, enabled, active, manifest, rec.approved_capabilities.dup,
-              "registry", state_error)
+              "registry", state_error,
+              active ? (root / "installed" / id / "versions" / active).to_s : nil)
           end
         end
       end
@@ -168,7 +170,8 @@ module Sebas
         return unless id
         state = fetch_state!(catalog, id)
         manifest = ensure_selectable!(state, slot, id)
-        Selection.new(id, manifest.version, manifest, state.source, state.approved_capabilities)
+        Selection.new(id, manifest.version, manifest, state.source,
+          state.approved_capabilities, state.source_dir)
       end
 
       def self.fetch_state!(catalog : Catalog, id : String) : PluginState

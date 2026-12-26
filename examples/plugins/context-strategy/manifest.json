@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "id": "context-strategy",
+  "version": "0.1.0",
+  "api_version": "1",
+  "entrypoint": "plugin.rb",
+  "provides": [
+    "context.builder",
+    "session.compactor"
+  ],
+  "actions": [
+    "context.build",
+    "context.compact"
+  ],
+  "capabilities": [
+    "context.retrieval"
+  ],
+  "timeout_ms": 2000,
+  "config_schema": {
+    "recent_messages": {
+      "type": "integer",
+      "required": false
+    },
+    "max_retrieval_items": {
+      "type": "integer",
+      "required": false
+    },
+    "retrieval_enabled": {
+      "type": "boolean",
+      "required": false
+    }
+  }
+}

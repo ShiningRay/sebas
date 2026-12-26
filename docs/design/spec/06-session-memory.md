@@ -147,15 +147,13 @@
 - **显式扩展点**：契约类型 `ContextBuilder` / `SessionCompactor` 落于 `src/agents/context/contract.cr`（`Agents::Context` 别名）；
   builder 输入可信 scope/当前输入/只读历史与记忆/模型/预算/宿主不可删段/ReAct，输出结构化 messages、记忆引用与诊断；
   compactor 输入不可变消息范围与预算，输出摘要、保留边界、来源消息 ids 与审计元数据。宿主权威字段（会话键、身份、
-  不可删段、预算、记忆范围）不在插件输出内；校验拒绝越界/伪造/预算篡改（`authority_violation` / `budget_exceeded` /
-  `source_mismatch` / `invalid_output`）。
+  不可删段、预算、记忆范围）不在插件输出内；校验拒绝越界/伪造/预算篡改（`authority_violation` / `budget_exceeded` / `source_mismatch` / `invalid_output`）。
 - **配置选择**：`context.builder` / `context.compactor` 取 `builtin`（默认）或 `plugin:<id>`，`context.on_error` 取
   `fail_closed`（默认）或 `builtin`，`context.budget_tokens` 默认 0；继承链为内置默认 → 顶层 `context` →
   `agents.<id>.context` 逐字段覆盖。未知插件/未启用/manifest 未声明 `provides`/capability 未全批准，以及选中同时声明
   `llm.request.before` 的 builder 插件，均装载期 fail-closed 拒绝并保留旧快照；安装/启用/卸载插件不静默替换或悬空引用。
 - **请求变换边界**：`llm.request.before` 仅限 Provider 请求前通用变换/观察，不得与 `ContextBuilder` 同时改写同一 messages；
-  冲突配置装载期拒绝。`session.compact.before/after` 保持 observe（不能 veto 或替换摘要），不冒充 `SessionCompactor`
-  扩展点；可替换压缩器经显式契约派发（WP4 运行时/WP5 插件派发）。
+  冲突配置装载期拒绝。`session.compact.before/after` 保持 observe（不能 veto 或替换摘要），不冒充 `SessionCompactor` 扩展点；可替换压缩器经显式契约派发（WP4 运行时/WP5 插件派发）。
 - **WP2 内置实现、预算与有界检索（#1155）**：`BuiltinContextBuilder`（`builtin_builder.cr`）默认保持 `memory.window` 尾部
   窗口（缺省 50），输出宿主不可删段→尾部历史→当前输入→ReAct；`expand_window` 仅在显式开启且有正预算时扩窗，与旧
   `TopicPrefix`/`TranscriptMessages` 尾部窗口对照组等价。`Sessions::ContextHistory`（`src/sessions/context_history.cr`）返回
@@ -165,8 +163,7 @@
   `budget_exceeded`；诊断只保留预算/估算/截断范围/记忆标识等白名单字段，不复制正文或插件任意 metadata/warnings。
   `Context::BoundedRetrieval`/`MemoryRetrieval`（`bounded_retrieval.cr`、`memory_retrieval.cr`）限定调用次数/超时/条数/字节与
   缓存上界，失败 fail-closed，显式 `on_error: builtin` 有界回退且 `fallback_used`/原错误码可见；日志不含查询/异常正文。
-  测试：`spec/agents/context_builtin_spec.cr`、`context_budget_spec.cr`、`context_retrieval_spec.cr`、`spec/sessions/context_history_spec.cr`；
-  E4–E6 见 `docs/design/review/m12.7-wp2-acceptance.md`。
+  测试：`spec/agents/context_builtin_spec.cr`、`context_budget_spec.cr`、`context_retrieval_spec.cr`、`spec/sessions/context_history_spec.cr`；E4–E6 见 `docs/design/review/m12.7-wp2-acceptance.md`。
 - **WP3 每轮接线、失败回退与请求边界（#1156）**：`GatewayContext`（`src/platform/cli/gateway_context.cr`）在 turn 起始取
   配置/插件版本快照并组装宿主强制段（identity/soul/memory/user/tool/approval/security/roster/referral/drops 与
   `ContextHistory.load_topic` 摘要段）；`Context::TurnRuntime`（`turn_runtime.cr`）在首轮与每次 ReAct 迭代前调用
@@ -177,8 +174,7 @@
   `[context fallback: builtin after <code>]`、诊断 `fallback_used` 与审计 warn 可见；拒绝删改强制段/ReAct/当前用户输入。
   context 模式下 `llm.request.before` 仅允许 gate/observe，非空 `system_append` 按双路径冲突拒绝（`authority_violation` +
   `context_request_conflict` 审计）且不调用 Provider；同 turn 固定配置/插件版本快照，热更新下一 turn 生效，token 触发重建只换
-  话题段/历史。测试：`spec/agents/context_turn_runtime_spec.cr`、`spec/platform/cli/context_wiring_e2e_spec.cr`；E7–E9 见
-  `docs/design/review/m12.7-wp3-acceptance.md`。
+  话题段/历史。测试：`spec/agents/context_turn_runtime_spec.cr`、`spec/platform/cli/context_wiring_e2e_spec.cr`；E7–E9 见 `docs/design/review/m12.7-wp3-acceptance.md`。
 - **WP4 压缩器运行时、规范化上下文审计与重放（#1157）**：`Context::CompactionRuntime`（`src/sessions/compaction/context_compactor*.cr`）
   统一契约压缩器与 builtin 适配（`BuiltinCompactor` 延续旧 `LLMCompactor` 输入/提示词/对照，摘要版本 `llm_prompt_v1` 等）；插件经 resolver seam 提供
   `CompactorSnapshot`，宿主校验输出 schema/长度/预算/来源 hash/保留边界/插件版本快照，失败默认 fail-closed 并写结构化审计（日志 +
@@ -189,6 +185,11 @@
   按 `(session_key,turn_id,round)` 落快照（消息引用/内容 hash、摘要 hash、插件版本快照、token 估算、provider 消息 hash），`audit_json` 不含正文/凭据、
   `snapshot_json` 供重放，同键同 hash 幂等、异 hash 拒绝；`Context::Replay` 只读快照重建 `BuiltRound`，零 builder/检索/插件调用，校验不一致 `source_mismatch` fail-closed。
   测试：`spec/sessions/compaction/context_compactor_{runtime,chain}_spec.cr`、`spec/platform/store/context_audit_store_spec.cr`、`spec/agents/context_turn_audit_spec.cr`、`spec/platform/cli/context_audit_e2e_spec.cr`；E10–E12 见 `docs/design/review/m12.7-wp4-acceptance.md`。
+- **WP5 插件派发、示例策略与验收（#1158）**：`src/plugins/context_{protocol,plugin_adapters,bridge,gateway_wiring}.cr` 经显式 action
+  `context.build`/`context.compact` 走 §12 runner（manifest/global 超时、watchdog、capability ≤64、批准 capability 快照、active 版本目录快照）；
+  检索只经 capability `context.retrieval`（每次调用独立有界 FTS5，失败按 Q3）；`examples/plugins/context-strategy` 演示摘要+最近消息+FTS5
+  检索与确定性压缩摘要；Gateway resolver seam 缺省自动装配 builder，compactor 经 `CompactionRuntime.resolve` seam；E13–E15 见
+  `docs/design/review/m12.7-wp5-acceptance.md` 与 m12-gate M12.7 段。
 
 ### 6.2 记忆分层
 
