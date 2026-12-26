@@ -53,7 +53,8 @@ module Sebas
         source = Platform::Bus::MessageSource.new("lark", "lark-a", "oc_group",
           conversation_type: "group", sender_id: "ou_alice")
         row = store.append_transcript(key, "user", "大家好", source: source)
-        now = Time.utc(2026, 12, 25, 12, 0, 0)
+        # 缓存新鲜度按当前时间构造，避免固定时间戳在 TTL 24h 后过期导致基线漂移。
+        now = Time.utc
         store.memo_replace("name:v1:lark:lark-a:user:ou_alice",
           {name: "爱丽丝", fetched_at: now.to_rfc3339}.to_json)
 

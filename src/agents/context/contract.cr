@@ -20,14 +20,20 @@ module Sebas
     MESSAGE_ROLES           = %w[system user assistant tool]
     MANDATORY_SEGMENT_KINDS = %w[system identity soul memory user approval security]
 
-    ERROR_INVALID_SCOPE        = "invalid_scope"
-    ERROR_INVALID_INPUT        = "invalid_input"
-    ERROR_INVALID_OUTPUT       = "invalid_output"
-    ERROR_AUTHORITY_VIOLATION  = "authority_violation"
-    ERROR_BUDGET_EXCEEDED      = "budget_exceeded"
-    ERROR_SOURCE_MISMATCH      = "source_mismatch"
-    ERROR_CONTRACT_UNAVAILABLE = "contract_unavailable"
-    ERROR_CODES                = [
+    ERROR_INVALID_SCOPE             = "invalid_scope"
+    ERROR_INVALID_INPUT             = "invalid_input"
+    ERROR_INVALID_OUTPUT            = "invalid_output"
+    ERROR_AUTHORITY_VIOLATION       = "authority_violation"
+    ERROR_BUDGET_EXCEEDED           = "budget_exceeded"
+    ERROR_SOURCE_MISMATCH           = "source_mismatch"
+    ERROR_CONTRACT_UNAVAILABLE      = "contract_unavailable"
+    ERROR_RETRIEVAL_TIMEOUT         = "retrieval_timeout"
+    ERROR_RETRIEVAL_CALL_LIMIT      = "retrieval_calls_exhausted"
+    ERROR_RETRIEVAL_FAILED          = "retrieval_failed"
+    ERROR_RETRIEVAL_INVALID_QUERY   = "retrieval_invalid_query"
+    ERROR_RETRIEVAL_UNAVAILABLE     = "retrieval_unavailable"
+    ERROR_RETRIEVAL_FALLBACK_FAILED = "fallback_failed"
+    ERROR_CODES                     = [
       ERROR_INVALID_SCOPE,
       ERROR_INVALID_INPUT,
       ERROR_INVALID_OUTPUT,
@@ -35,6 +41,12 @@ module Sebas
       ERROR_BUDGET_EXCEEDED,
       ERROR_SOURCE_MISMATCH,
       ERROR_CONTRACT_UNAVAILABLE,
+      ERROR_RETRIEVAL_TIMEOUT,
+      ERROR_RETRIEVAL_CALL_LIMIT,
+      ERROR_RETRIEVAL_FAILED,
+      ERROR_RETRIEVAL_INVALID_QUERY,
+      ERROR_RETRIEVAL_UNAVAILABLE,
+      ERROR_RETRIEVAL_FALLBACK_FAILED,
     ]
 
     class ContractError < Exception
@@ -286,6 +298,7 @@ module Sebas
       getter model : ModelContext
       getter budget : TokenBudget
       getter round : Int32
+      getter history_window : Int32?
 
       def initialize(@scope : TrustedScope, @current_input : String,
                      history : TranscriptView | Array(TranscriptMessage) = [] of TranscriptMessage,
@@ -294,7 +307,8 @@ module Sebas
                      @budget : TokenBudget = TokenBudget.new,
                      mandatory_segments : Array(MandatorySegment) = [] of MandatorySegment,
                      react_messages : Array(ContextMessage) = [] of ContextMessage,
-                     @round : Int32 = 1)
+                     @round : Int32 = 1,
+                     @history_window : Int32? = nil)
         @history = history.is_a?(TranscriptView) ? TranscriptView.new(history.messages) : TranscriptView.new(history)
         @memory = memory.is_a?(MemoryView) ? MemoryView.new(memory.entries) : MemoryView.new(memory)
         @mandatory_segments = mandatory_segments.dup
@@ -329,6 +343,9 @@ module Sebas
       def validate! : Nil
         @scope.validate!
         @round < 1 && raise ContractError.new(ERROR_INVALID_INPUT, "round must be >= 1")
+        if history_window = @history_window
+          raise ContractError.new(ERROR_INVALID_INPUT, "history_window must not be negative") if history_window < 0
+        end
         @model.validate!
         @budget.validate!
         @mandatory_segments.each(&.validate!)
@@ -343,9 +360,17 @@ module Sebas
       getter dropped_messages : Int32
       getter dropped_tokens : Int32?
       getter reason : String?
+      getter window_limit : Int32?
 
       def initialize(@dropped_messages : Int32 = 0, @dropped_tokens : Int32? = nil,
-                     @reason : String? = nil)
+                     @reason : String? = nil,
+                     dropped_message_ids : Array(String) = [] of String,
+                     @window_limit : Int32? = nil)
+        @dropped_message_ids = dropped_message_ids.dup
+      end
+
+      def dropped_message_ids : Array(String)
+        @dropped_message_ids.dup
       end
 
       def validate! : Nil
@@ -355,6 +380,12 @@ module Sebas
         if tokens = @dropped_tokens
           raise ContractError.new(ERROR_INVALID_OUTPUT, "truncation dropped_tokens must not be negative") if tokens < 0
         end
+        if window = @window_limit
+          raise ContractError.new(ERROR_INVALID_OUTPUT, "truncation window_limit must not be negative") if window < 0
+        end
+        @dropped_message_ids.each do |id|
+          raise ContractError.new(ERROR_INVALID_OUTPUT, "truncation dropped_message_ids must not be empty") if id.strip.empty?
+        end
       end
     end
 
@@ -362,6 +393,7 @@ module Sebas
     struct ContextDiagnostics
       getter budget_tokens : Int32
       getter estimated_tokens : Int32?
+      getter advisory_tokens : Int32?
       getter? truncated : Bool
       getter truncation : TruncationRange?
       getter? fallback_used : Bool
@@ -370,7 +402,8 @@ module Sebas
                      @truncated : Bool = false, @truncation : TruncationRange? = nil,
                      warnings : Array(String) = [] of String,
                      @fallback_used : Bool = false,
-                     metadata : Hash(String, String) = {} of String => String)
+                     metadata : Hash(String, String) = {} of String => String,
+                     @advisory_tokens : Int32? = nil)
         @warnings = warnings.dup
         @metadata = metadata.dup
       end
@@ -389,6 +422,9 @@ module Sebas
         end
         if estimated = @estimated_tokens
           raise ContractError.new(ERROR_INVALID_OUTPUT, "diagnostics estimated_tokens must not be negative") if estimated < 0
+        end
+        if advisory = @advisory_tokens
+          raise ContractError.new(ERROR_INVALID_OUTPUT, "diagnostics advisory_tokens must not be negative") if advisory < 0
         end
         if range = @truncation
           range.validate!

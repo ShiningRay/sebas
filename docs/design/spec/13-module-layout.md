@@ -156,6 +156,7 @@ src/channels/
 src/routing/
   binding.cr               # 路由表（most-specific，纯函数 + 快照原子替换）
 src/sessions/
+  context_history.cr       # M12.7-WP2 #1155：完整历史/话题段取数边界（不提前 .last(window)，WindowSlice 显式丢弃范围；load_topic 摘要+open 段原文）
   search/transcript_indexer.cr  # 会话全文检索后台索引器（M11.5-WP2 #972，契约 transcript-full-text-search.md
                                 # §4.3/§4.6）：独立 supervisor 子树（start/stop；周期 1s、单批 500 行/50ms 预算、
                                 # 批间 20ms 让出、失败退避封顶 60s、格式版本不等重建、drain 同步追平）；gateway 在
@@ -182,6 +183,7 @@ src/agents/
                            # Identity::Settings 配置继承与 fallback 候选身份改写（契约 agent-identity-prompt.md §4–§6）
   context/                 # M12.7-WP1 #1154：contract.cr ContextBuilder/SessionCompactor 契约类型/错误码/宿主校验；
                            # settings.cr 配置继承（默认→顶层 context→agents.<id>.context），context_contract.cr 入口
+                           # M12.7-WP2 #1155：builtin_builder.cr 内置尾部窗口/扩窗与不可删段；token_budget.cr 宿主估算/预算/审计；bounded_retrieval.cr 有界检索限额/超时/缓存与 Q3 策略；memory_retrieval.cr FTS5 适配
   self_config_view.cr      # M12.9-WP1 #1164：SelfConfigView 自身生效配置纯投影器（schema_version/agent_id、
                            # model/limits/tools/skills 四分区闭集与来源层；不读文件/ENV；契约 agent-config-self-view.md §4）
   agent_roster.cr          # M12.4-WP2 #1049：AgentRoster::Entry（id/display_name/category/tags）与
