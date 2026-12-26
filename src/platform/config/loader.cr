@@ -9,6 +9,7 @@ require "../bus/conversation_target"
 require "./agent_manifest_parser"
 require "./mcp_client_validation"
 require "../../mcp/auth/client_token_ref"
+require "../../plugins/context_extensions"
 
 # 配置加载链（M0-WP2）：读盘 → expand_env → YAML → validate! 失败即拒启
 # （复用 autobot loader.cr:152-166 现链思想，design.md §11.2②；校验器为独立纯函数便于 M1-WP8 热更新先验后换复用）
@@ -66,6 +67,7 @@ module Sebas
           validate_mcp_client_raw(root, raw_errors)
           InboundRawConfigValidation.validate_raw(root, raw_errors)
           NoticesConfigValidation.validate_raw(root, raw_errors)
+          validate_context_raw(root, raw_errors) # M12.7-WP1 #1154：context 块未知键/类型/语法
           raise ValidationError.new(raw_errors) unless raw_errors.empty?
           config = Config.from_yaml(expanded)
           errors = [] of String
@@ -391,6 +393,80 @@ module Sebas
           errors << "#{path} must be date, timestamp, or off"
         end
 
+        # 上下文管理配置原始 YAML 校验（M12.7-WP1 #1154，契约 §5.1）：
+        # YAML::Serializable 忽略未知键，故在 typed 解析前校验未知键、类型与
+        # builtin|plugin:<id> / fail_closed|builtin 枚举；失败即拒载并保留旧配置。
+        private def validate_context_raw(root : YAML::Any, errors : Array(String)) : Nil
+          hash = root.as_h?
+          return unless hash
+          if node = hash["context"]?
+            validate_context_raw_block(node, "context", errors)
+          end
+          if agents_node = hash["agents"]?
+            if agents = agents_node.as_h?
+              agents.each do |key, value|
+                name = key.as_s? || key.to_s
+                next unless agent_hash = value.as_h?
+                if node = agent_hash["context"]?
+                  validate_context_raw_block(node, "agents.#{name}.context", errors)
+                end
+              end
+            end
+          end
+        end
+
+        private def validate_context_raw_block(node : YAML::Any, path : String,
+                                               errors : Array(String)) : Nil
+          return if node.raw.nil?
+          hash = node.as_h?
+          unless hash
+            errors << "#{path} must be a mapping"
+            return
+          end
+          hash.each do |key, value|
+            name = key.as_s? || key.to_s
+            case name
+            when "builder", "compactor"
+              validate_context_raw_selection(value, "#{path}.#{name}", errors)
+            when "on_error"
+              raw = value.raw
+              unless raw.is_a?(String) && ["fail_closed", "builtin"].includes?(raw)
+                errors << "#{path}.on_error must be fail_closed or builtin"
+              end
+            when "budget_tokens"
+              raw = value.raw
+              if raw.is_a?(Int64)
+                if raw < 0 || raw > Int32::MAX
+                  errors << "#{path}.budget_tokens must be a non-negative 32-bit integer (got #{raw})"
+                end
+              else
+                errors << "#{path}.budget_tokens must be a non-negative 32-bit integer"
+              end
+            else
+              errors << "#{path}.#{name} unknown key"
+            end
+          end
+        end
+
+        private def validate_context_raw_selection(value : YAML::Any, path : String,
+                                                   errors : Array(String)) : Nil
+          raw = value.raw
+          unless raw.is_a?(String)
+            errors << "#{path} must be a string (builtin or plugin:<id>)"
+            return
+          end
+          value_str = raw
+          return if value_str == "builtin"
+          if value_str.starts_with?("plugin:")
+            id = value_str["plugin:".size..]
+            unless /\A[a-z][a-z0-9-]{0,63}\z/.matches?(id)
+              errors << "#{path} must be builtin or plugin:<id> with a valid plugin id (got '#{value_str}')"
+            end
+          else
+            errors << "#{path} must be builtin or plugin:<id> (got '#{value_str}')"
+          end
+        end
+
         def validate(config : Config, config_dir : Path? = nil) : Array(String)
           errors = [] of String
           validate_providers(config, errors)
@@ -403,7 +479,8 @@ module Sebas
           validate_bindings(config, errors)
           validate_gateway(config, errors)
           validate_plugins(config, errors)
-          errors.concat(config.web.validate) # M7.6-WP1 #481：值对象自带校验，默认关闭不豁免
+          validate_context(config, config_dir, errors) # M12.7-WP1 #1154：插件选择/能力/provides fail-closed
+          errors.concat(config.web.validate)           # M7.6-WP1 #481：值对象自带校验，默认关闭不豁免
           validate_session_policies(config, errors)
           validate_compaction(config, errors)
           validate_memory(config, errors)
@@ -419,6 +496,84 @@ module Sebas
           # agents.<id> 生成的路径；主配置条目保持原路径不变。
           rewrite_agents_d_errors(config, errors)
           errors
+        end
+
+        # 上下文管理 typed 校验（M12.7-WP1 #1154）：枚举/预算与已安装/开发插件选择。
+        # 未配置任何 plugin:<id> 时不触盘插件状态，旧配置（无 context 块）零行为变化。
+        private def validate_context(config : Config, config_dir : Path?,
+                                     errors : Array(String)) : Nil
+          need_catalog = context_needs_catalog?(config.context) ||
+                         config.agents.any? { |_name, agent| context_needs_catalog?(agent.context) }
+          catalog = need_catalog ? context_plugin_catalog(config, config_dir) : nil
+          if ctx = config.context
+            validate_context_entry("context", ctx, catalog, errors)
+          end
+          config.agents.each do |name, agent|
+            if ctx = agent.context
+              validate_context_entry("agents.#{name}.context", ctx, catalog, errors)
+            end
+          end
+        end
+
+        private def context_needs_catalog?(ctx : ContextConfig?) : Bool
+          return false unless ctx
+          [ctx.builder, ctx.compactor].any? do |value|
+            value && value.starts_with?("plugin:")
+          end
+        end
+
+        private def context_plugin_catalog(config : Config, config_dir : Path?) : Plugins::ContextExtensions::Catalog
+          base = config_dir || Path[Dir.current]
+          data_dir : Path? = nil
+          if raw = config.gateway.data_dir
+            data_dir = Path[raw].expand(base: base)
+          elsif config_dir
+            data_dir = config_dir / "data"
+          end
+          plugins_dir : Path? = nil
+          if raw = config.plugins.dir
+            plugins_dir = Path[raw].expand(base: base)
+          end
+          Plugins::ContextExtensions::Catalog.load(data_dir, plugins_dir)
+        end
+
+        private def validate_context_entry(path : String, ctx : ContextConfig,
+                                           catalog : Plugins::ContextExtensions::Catalog?,
+                                           errors : Array(String)) : Nil
+          if builder = ctx.builder
+            validate_context_selection(path, "builder", builder, catalog, errors)
+          end
+          if compactor = ctx.compactor
+            validate_context_selection(path, "compactor", compactor, catalog, errors)
+          end
+          if on_error = ctx.on_error
+            unless ["fail_closed", "builtin"].includes?(on_error)
+              errors << "#{path}.on_error must be fail_closed or builtin (got '#{on_error}')"
+            end
+          end
+          if budget = ctx.budget_tokens
+            if budget < 0
+              errors << "#{path}.budget_tokens must be a non-negative 32-bit integer (got #{budget})"
+            end
+          end
+        end
+
+        private def validate_context_selection(path : String, slot : String, value : String,
+                                               catalog : Plugins::ContextExtensions::Catalog?,
+                                               errors : Array(String)) : Nil
+          unless catalog
+            begin
+              Plugins::ContextExtensions.plugin_id_for(slot, value)
+            rescue ex : Plugins::ContextExtensions::SelectionError
+              errors << "#{path}.#{slot}: #{ex.code}: #{ex.message}"
+            end
+            return
+          end
+          begin
+            Plugins::ContextExtensions.resolve_selection(catalog, slot, value)
+          rescue ex : Plugins::ContextExtensions::SelectionError
+            errors << "#{path}.#{slot}: #{ex.code}: #{ex.message}"
+          end
         end
 
         # agents.d/ 合并（M11.2-WP2 #937，契约 agent-manifest-format.md §4.3）：

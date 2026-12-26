@@ -68,6 +68,10 @@ module Sebas
         # 身份块配置（M11.8-WP1 #1215，契约 agent-identity-prompt.md §5.1）：
         # 顶层 identity.inject 为全局默认，agents.<id>.identity.inject 定向覆盖。
         getter identity : IdentityConfig?
+        # 上下文管理扩展点配置（M12.7-WP1 #1154，契约 pluggable-context-management.md §5.1）：
+        # 顶层 context 为全局默认，agents.<id>.context 逐字段覆盖；默认 builtin/builtin/
+        # fail_closed/0。字段可空以区分未写与显式值，继承由 Agents::Context::Settings 单点解析。
+        getter context : ContextConfig?
         getter bindings : Array(BindingConfig) = [] of BindingConfig
         getter gateway : GatewayConfig = GatewayConfig.new
         getter plugins : PluginsConfig = PluginsConfig.new
@@ -622,6 +626,8 @@ module Sebas
         getter memory : MemoryConfig?
         # 身份块定向覆盖（M11.8-WP1 #1215）：nil = 全继承顶层 identity.inject。
         getter identity : IdentityConfig?
+        # 上下文管理扩展点定向覆盖（M12.7-WP1 #1154）：nil/未写字段沿继承链回退。
+        getter context : ContextConfig?
         getter tools : ToolsConfig?
         # skills 引用（M4.4-WP1 双轨统一前置）：SKILL.md 名称列表（skills/
         # 目录发现机制消费；nil = 不限定，继承全局 skills 目录全量注入）
@@ -725,6 +731,23 @@ module Sebas
           raw = @raw_time
           return "off" if raw == false
           raw if raw.is_a?(String)
+        end
+      end
+
+      # 上下文管理扩展点配置（M12.7-WP1 #1154，契约 §5.1）：
+      # builder/compactor = builtin | plugin:<id>；on_error = fail_closed | builtin；
+      # budget_tokens = 0（沿用现有窗口，不设显式上限）或正数宿主 token 上限。
+      # 逐字段继承：内置默认 → 顶层 context → agents.<id>.context；非法值、未知/
+      # 未启用/未声明 provides/能力未批准/冲突选择由 Loader 装载期拒绝并保留旧配置。
+      class ContextConfig
+        include YAML::Serializable
+        getter builder : String?
+        getter compactor : String?
+        getter on_error : String?
+        getter budget_tokens : Int32?
+
+        def initialize(@builder : String? = nil, @compactor : String? = nil,
+                       @on_error : String? = nil, @budget_tokens : Int32? = nil)
         end
       end
 

@@ -39,6 +39,13 @@ module Sebas
     # 显式调用，绝不作为工具注册给 agent，也绝不被 hook 派发路径隐式触发。
     LIFECYCLE_ACTIONS = %w[install enable disable upgrade]
 
+    # M12.7-WP1 #1154：上下文管理显式扩展点（契约 §4–§5）。
+    # 仅声明 provides 的插件可被 context.builder/session.compactor 选中；
+    # 其它扩展点（如 memory.backend）保持现有 provides 词法校验不收紧。
+    CONTEXT_BUILDER_PROVIDE   = "context.builder"
+    SESSION_COMPACTOR_PROVIDE = "session.compactor"
+    RECOGNIZED_PROVIDES       = %w[memory.backend context.builder session.compactor]
+
     class Manifest
       include JSON::Serializable
 
@@ -105,6 +112,18 @@ module Sebas
 
       def declares_capability?(name : String) : Bool
         capabilities_list.includes?(name)
+      end
+
+      def declares_provide?(name : String) : Bool
+        provides_list.includes?(name)
+      end
+
+      def provides_context_builder? : Bool
+        declares_provide?(CONTEXT_BUILDER_PROVIDE)
+      end
+
+      def provides_session_compactor? : Bool
+        declares_provide?(SESSION_COMPACTOR_PROVIDE)
       end
 
       # 生命周期动作不进 agent 工具面（§12.3：宿主显式调用，无隐式 init）

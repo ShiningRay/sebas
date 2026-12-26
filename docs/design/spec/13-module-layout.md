@@ -44,27 +44,23 @@ src/platform/
                            # gateway_mcp_client.cr：M12-WP2 #1017 MCP generation 装配——init_mcp_runtime、
                            # prepare/commit 候选 RuntimeSnapshot、旧代 seal/drain/stop、workflow agent Executor
                            # 投影；Gateway.shutdown 先 seal 并 drain/stop，不读取 CURRENT 拼装 MCP 工具
-                           # gateway_mcp_admin.cr：M12-WP3 #1018 把当前 @mcp_runtime.getter 与保留工具名
-                           # provider 注入共享 Commands#mcp_view（IPC/HTTP 同一实例，无第二份目录）
-                           # gateway_turn.cr：agent_turn ReAct 工具循环依赖装配（自 gateway.cr 拆出守住
-                           # 400 行约定，经 GatewayDispatch 传递包含）
-                           # gateway_inbound_raw.cr / gateway_inbound_sweep.cr / gateway_inbound_drops.cr：
-                           # M12.3-WP2/WP3 #1039/#1040 —— admission accepted（含前台）且原件存在时写 inbound_raw
-                           # 索引（失败只 warn）；启动同步 + 周期（默认 1h）sweep，shutdown 停止协程；仅 email
-                           # no_binding/admission_rejected 写 inbound_drops 元数据，下一轮系统提示一次性展示
-                           # gateway_notices.cr：M12.6-WP2 #1066 notice 内部投递——admit_notice（只认
-                           # @config.agents/archived，统一 scheduling.admit，accepted 后 touch kind=notice）、
-                           # run_notice_batch（intent 三明治 + transcript 执行期写入/去重 + agent_turn
-                           # collab_hops=0 单向无回投）、replay 复用 process_notice_input
-                           # gateway_notices_admin.cr（M12.6-WP3 #1067）：注入 NoticesService；gateway_notice_health.cr（M12.6-WP4 #1068）：HealthMerger 自动源+后台 flush
+                           # gateway_mcp_admin.cr：M12-WP3 #1018 共享 Commands#mcp_view（IPC/HTTP 同一实例，无第二份目录）；
+                           # gateway_turn.cr：agent_turn ReAct 装配（自 gateway.cr 拆出守住 400 行，经 GatewayDispatch 包含）
+                           # gateway_inbound_raw/sweep/drops.cr：M12.3-WP2/WP3 #1039/#1040 admission accepted 且原件存在
+                           # 写 inbound_raw 索引（失败只 warn）；同步+周期（默认 1h）sweep；仅 email no_binding/admission_rejected
+                           # 写 inbound_drops 元数据（下一轮系统提示一次性展示）
+                           # gateway_notices.cr：M12.6-WP2 #1066 notice 内部投递（admit_notice 只认 @config.agents/archived，
+                           # 统一 scheduling.admit+kind=notice；run_notice_batch intent 三明治/去重/collab_hops=0 无回投）；
+                           # gateway_notices_admin/notice_health.cr（#1067/#1068）：NoticesService 注入与 HealthMerger 自动源
   config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）
                            # schema.cr：CompactionConfig#token（CompactionTokenConfig：enabled / ratio / context_window /
                            # threshold_tokens / models；模型块仅 context_window / threshold_tokens；M11.6-WP1 #980）；
                            # loader.cr validate_compaction 校验 ratio∈(0,1)、窗口/阈值正整数、models 键非空；
                            # agent_manifest_mapper.cr 同步闭集校验 AMF compaction.token（#980）
-                           # identity 块（M11.8-WP1 #1215）：schema.cr IdentityConfig / IdentityInjectConfig；
-                           # loader.cr 原始 YAML 校验 identity / agents.<id>.identity 的未知键、类型与 time 枚举；
-                           # agent_manifest_mapper.cr 同步闭集映射 AMF identity.inject（enabled / time）
+                           # identity 块（M11.8-WP1 #1215）：schema.cr IdentityConfig/IdentityInjectConfig；loader.cr 原始 YAML
+                           # 校验未知键/类型/time 枚举；agent_manifest_mapper.cr 同步闭集映射 AMF identity.inject
+                           # context 扩展点（M12.7-WP1 #1154）：schema.cr ContextConfig（builder/compactor/on_error/budget_tokens）；
+                           # loader.cr raw/typed 校验 + 插件 registry/plugins.dir provides/capability 选择；mapper AMF context
                            # MCP Client 配置（M12-WP1 #1016）：schema.cr McpConfig#servers /
                            # McpClientServerConfig / McpClientAuthConfig；loader.cr validate_mcp_client_raw
                            # （未知键/类型/必填/静态 URL/token_ref）与 validate_mcp_client（预算/stdio/HTTP/auth），
@@ -182,6 +178,8 @@ src/agents/
   agent.cr                 # Agent 实例（大脑：人格+记忆+会话库+工具集+模型）
   identity_prompt.cr       # M11.8-WP1 #1215：IdentityFacts 单一投影、IdentityPrompt.build 身份块纯函数、
                            # Identity::Settings 配置继承与 fallback 候选身份改写（契约 agent-identity-prompt.md §4–§6）
+  context/                 # M12.7-WP1 #1154：contract.cr ContextBuilder/SessionCompactor 契约类型/错误码/宿主校验；
+                           # settings.cr 配置继承（默认→顶层 context→agents.<id>.context），context_contract.cr 入口
   self_config_view.cr      # M12.9-WP1 #1164：SelfConfigView 自身生效配置纯投影器（schema_version/agent_id、
                            # model/limits/tools/skills 四分区闭集与来源层；不读文件/ENV；契约 agent-config-self-view.md §4）
   agent_roster.cr          # M12.4-WP2 #1049：AgentRoster::Entry（id/display_name/category/tags）与
@@ -366,6 +364,7 @@ src/plugins/               # 可选脚本层（§12）：manifest/包校验/regi
                            # M3-WP6（#18）：zip（流式限额读写）、package（白名单/穿越拒绝）、
                            # installer（状态机/原子指针/registry.json）、migration（排空/检查点不变量）、
                            # service（CLI+管理面统一命令面）、dev_watch（开发目录 watch）
+                           # context_extensions.cr（M12.7-WP1 #1154）：provides/capability/llm hook 冲突选择校验
 ```
 
 **autobot 可复用件承接表**（A1-A10，autobot 笔记 §10）：
@@ -394,7 +393,6 @@ src/plugins/               # 可选脚本层（§12）：manifest/包校验/regi
 | `file_watcher` | `naqvis/file_watcher` | `branch: main`（上游无 tag） | 配置热更新的文件监听（§11） |
 | `crystal_llm` | `ShiningRay/crystal-llm`（fork） | 不锁版本（上游无稳定 release） | Provider 适配层（`src/providers/crystal_llm_provider.cr`） |
 
-`crystal_llm` 是 ruby_llm 的 Crystal 移植：改动先落 fork，再定期向上游 `stevegeek/crystal-llm` 提 PR；
-上游出稳定 release 后改为锁定版本号并更新本表。适配层当前支持 `openai` / `anthropic` / `deepseek` /
-`openrouter` 四家，`base_url` 可覆盖。内部 `apply_provider_config` 对未列入的 provider 名抛出异常，
-公开 `complete` 捕获该异常并返回 `Completion.error`，不向调用方抛出，也不静默回落。
+`crystal_llm` 是 ruby_llm 的 Crystal 移植：改动先落 fork，再定期向上游 `stevegeek/crystal-llm` 提 PR；上游出稳定
+release 后锁定版本号并更新本表。适配层支持 `openai`/`anthropic`/`deepseek`/`openrouter`，`base_url` 可覆盖；未列入
+provider 名由 `apply_provider_config` 抛异常，公开 `complete` 捕获返回 `Completion.error`，不静默回落。

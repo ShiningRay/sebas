@@ -138,6 +138,23 @@
   列表（含 event_id/reason/bytes/peer/created_at），生成后即置 `notified_at`，不再出现、其它会话不可见、不写入 transcript；
   管理面查询见 [§9](09-admin-protocol.md) §9.2。
 
+### 6.1.3 上下文管理扩展点与请求变换边界（M12.7-WP1 #1154）
+
+- **显式扩展点**：契约类型 `ContextBuilder` 与 `SessionCompactor` 落于 `src/agents/context/contract.cr`（`Agents::Context` 别名）；
+  `ContextBuilder` 输入为可信 scope、当前输入、只读历史/记忆视图、模型上下文与 token 预算、宿主不可删段与 ReAct
+  中间消息，输出结构化 messages、被引用记忆标识与预算/估算/截断诊断；`SessionCompactor` 输入为不可变消息范围与预算，
+  输出摘要、保留边界、来源消息标识与审计元数据。宿主权威字段（会话键、可信身份、不可删段、预算、记忆引用范围）
+  不在插件输出结构内，宿主校验拒绝删改宿主段、越界引用、预算篡改与来源伪造（稳定错误码 `authority_violation` /
+  `budget_exceeded` / `source_mismatch` / `invalid_output`）；内置实现、token 估算、每轮接线与压缩提交/审计存储归 WP2–WP4。
+- **配置选择**：`context.builder` / `context.compactor` 取 `builtin`（默认）或 `plugin:<id>`，`context.on_error` 取
+  `fail_closed`（默认）或 `builtin`，`context.budget_tokens` 默认 0（沿用现有窗口）；继承链为内置默认 → 顶层
+  `context` → `agents.<id>.context` 逐字段覆盖。未知插件、未启用（或 active 版本缺失）、manifest 未声明对应
+  `provides`、声明 capability 未全部批准，以及 `context.builder` 选中同时声明 `llm.request.before` 的插件，均在装载期
+  fail-closed 拒绝并保留旧配置快照；安装/启用插件不静默替换 `builtin`，卸载被配置引用的插件须先显式切回。
+- **请求变换边界**：`llm.request.before` 仅限 Provider 请求前通用变换/观察，不得与 `ContextBuilder` 同时改写同一
+  messages；冲突配置在装载期拒绝。`session.compact.before/after` 保持 observe（不能 veto 或替换摘要），不冒充
+  `SessionCompactor` 扩展点；可替换压缩器经显式契约而非 observe hook 派发（WP4/WP5 接线）。
+
 ### 6.2 记忆分层
 
 | 层 | 内容 | 存储 | 写者 / 写口径 |

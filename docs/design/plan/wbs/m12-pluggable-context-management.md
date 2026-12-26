@@ -47,6 +47,11 @@ M12 子期 M12.7，Automation order `[12, 7, n]`，排在 M12.6 之后；五个�
 - 验收：契约 §11 的 E1–E3；旧配置无 `context` 块保持现状。
 - Automation scope：`src/platform/config/`、`src/plugins/`、`src/agents/`、`spec/platform/`、
   `spec/plugins/`、`spec/agents/`、`docs/`。
+- 实现记录（#1154，2026-12-26）：`src/agents/context/{contract,settings}.cr` 契约类型/错误码与配置继承；
+  `src/plugins/context_extensions.cr` + `manifest.cr` provides/capability/冲突选择校验；`src/platform/config/`
+  context schema、raw/typed loader 校验与 AMF 映射。测试见 `spec/agents/context_contract_spec.cr`、
+  `spec/platform/config/context_config_spec.cr`、`spec/plugins/context_manifest_spec.cr`；配置样例与 E1–E3
+  证据见 `docs/design/review/m12.7-wp1-acceptance.md`。WP2–WP5 内置实现/接线/审计/派发仍未实现。
 
 ### M12.7-WP2 内置 ContextBuilder、宿主 token 预算与有界 capability 检索（2–3.5 pd，#1155）
 
