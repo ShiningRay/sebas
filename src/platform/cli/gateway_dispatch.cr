@@ -225,6 +225,7 @@ module Sebas
                 rescue ex
                   Log.error(exception: ex) { "account trigger dispatch failed, continue (event=#{event.event_id})" }
                 end
+                observe_account_health_event(event) # M12.6-WP4 #1068：账号健康自动源（异常隔离在 helper 内）
               end
             end
           end

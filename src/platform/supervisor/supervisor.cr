@@ -136,10 +136,11 @@ module Sebas
           while @running.get
             adapters.each do |adapter|
               status = adapter.health
-              next unless status_changed?(adapter, status)
+              changed, previous = change_health_status(adapter, status)
+              next unless changed
               @mutex.synchronize { @health[account_key(adapter)] = status }
               record_health_transition(adapter, status)
-              publish_transition(adapter, status)
+              publish_transition(adapter, status, previous)
             end
             sleep 2.seconds
           end
@@ -160,12 +161,15 @@ module Sebas
           Channels::Common::ACCOUNT_EVENTS.record(adapter.channel_type, adapter.account_id, operation, ok, message)
         end
 
-        private def status_changed?(adapter : Channels::ChannelAdapter, status : String) : Bool
+        # 返回 {是否变化, 前一个 health 状态}；首次观测无前值（nil）→ 通知侧按 unknown。
+        private def change_health_status(adapter : Channels::ChannelAdapter,
+                                         status : String) : Tuple(Bool, String?)
           @mutex.synchronize do
             key = account_key(adapter)
-            changed = @last_health[key]? != status
+            previous = @last_health[key]?
+            changed = previous != status
             @last_health[key] = status
-            changed
+            {changed, changed ? previous : nil}
           end
         end
 
@@ -173,13 +177,15 @@ module Sebas
           {adapter.channel_type, adapter.account_id}
         end
 
-        private def publish_transition(adapter : Channels::ChannelAdapter, status : String) : Nil
+        private def publish_transition(adapter : Channels::ChannelAdapter, status : String,
+                                       previous : String? = nil) : Nil
           Log.info { "account #{adapter.account_id} health: #{status}" }
           bus = @bus
           return unless bus
           bus.publish(Bus::AccountEvent.new(
             "supervisor:#{adapter.account_id}:#{Time.utc.to_unix_ms}",
-            adapter.channel_type, adapter.account_id, "health.#{status}"
+            adapter.channel_type, adapter.account_id, "health.#{status}",
+            previous_kind: previous
           ))
         rescue ::Exception
           nil # 总线满不阻塞监督循环

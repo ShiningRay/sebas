@@ -56,7 +56,7 @@ src/platform/
                            # @config.agents/archived，统一 scheduling.admit，accepted 后 touch kind=notice）、
                            # run_notice_batch（intent 三明治 + transcript 执行期写入/去重 + agent_turn
                            # collab_hops=0 单向无回投）、replay 复用 process_notice_input
-                           # gateway_notices_admin.cr：M12.6-WP3 #1067 注入 NoticesService（目标/limits 读 @config 快照，admission 回调 admit_notice）
+                           # gateway_notices_admin.cr（M12.6-WP3 #1067）：注入 NoticesService；gateway_notice_health.cr（M12.6-WP4 #1068）：HealthMerger 自动源+后台 flush
   config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）
                            # schema.cr：CompactionConfig#token（CompactionTokenConfig：enabled / ratio / context_window /
                            # threshold_tokens / models；模型块仅 context_window / threshold_tokens；M11.6-WP1 #980）；
@@ -77,11 +77,11 @@ src/platform/
                            # duration.cr：配置时长串解析（30m/2h/90s；M4x-TopicSeg-WP2 #540）
                            # notices_config.cr（M12.6-WP3 #1067）：NoticesConfig（enabled/health_window_ms/source_cooldown_ms/
                            # max_targets/max_body_bytes）与 Strict 原始 YAML/typed 范围校验；热更新 invalid 保旧
-  bus/                     # 事件总线：有界 Channel + 账号上下文路由
+  bus/                     # 事件总线：有界 Channel + 账号上下文路由（AccountEvent.previous_kind 尾置可选，M12.6-WP4 #1068）
                            # inbound_sanitize.cr：M12.3-WP3 #1040 InboundSanitize.text/optional 与
                            # Bus::InboundSanitize.message（非法 UTF-8→U+FFFD，合法字节逐字节不变；Bus、
                            # schedule/前台 admission、Gateway#process_message、Transcript 落库与命令解析共用）
-  supervisor/              # 账号监督器：fiber-per-account、退避重连、健康上报
+  supervisor/              # 账号监督器：fiber-per-account、退避重连、健康上报（health 转换事件带 previous_kind，M12.6-WP4 #1068）
   process_registry.cr      # 进程登记表：平台级进程元数据（id/source/state/pid/owner/时间戳），
                            # spawn→running→finished 事件 + 最近 50 条已结束环，不持输出
                            # （M8.5-WP1 #587；契约 command-execution.md §7）
@@ -281,7 +281,7 @@ src/orchestration/
                            # delivery.cr（M12.6-WP2 #1066）：notice 内部 Delivery 载荷——
                            # channel_type=notice/peer=system、agent:<to>:internal:notice:system、
                            # notice:<broadcast_id>:<agent_id>；content 首行与尾标记、payload 构造/
-                           # 解析、UTF-8/控制字符清理，无 from_agent/expect_reply=false
+                           # 解析、UTF-8/控制字符清理，无 from_agent/expect_reply=false；health_merger.cr（M12.6-WP4 #1068）：健康过滤/窗口合并/冷却/注入时钟
 src/tools/
   registry.cr              # 注册表【A9 升级：replay/risk 类型级字段、allowlist、脱敏】
   executor.cr              # ReAct ToolExecutor + Observer【A6】

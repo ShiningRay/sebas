@@ -271,10 +271,10 @@
 > 管理面命令与配置、账号健康事件源与合并限流；M12 扩为 30 包 / 50.5–81 pd，现有卡与 M12 标题不动，
 > v0.10.0 仍以 M12 清零为准发版。契约 [agent-broadcast-notices.md](../proposals/agent-broadcast-notices.md)。
 
-> **2026-12-25 M12.6-WP1–WP3 实现（#1065/#1066/#1067）**：WP1/2 落广播记录/投递与 notice 内部链路
-> （`notices/`、`notice_store.cr`、`gateway_notices.cr`、admission/批次/replay）；WP3 落 `notices.broadcast`/`notices.list`
-> 管理命令（token、IPC/HTTP 同源、闭集/幂等/409/list）与 `NoticesConfig` 热更新、Gateway 注入；
-> 健康事件源与独立验收仍待 WP4–WP6。
+> **2026-12-25 M12.6-WP1–WP4 实现（#1065/#1066/#1067/#1068）**：WP1/2 落广播/投递与 notice 链路
+> （`notices/`、`notice_store.cr`、`gateway_notices.cr`、admission/批次/replay）；WP3 落 notices.broadcast/list
+> 与 `NoticesConfig` 热更新；WP4 落 `AccountEvent.previous_kind`、`HealthMerger` 窗口合并/冷却与 Gateway 自动源接线
+> （`notices.enabled=false` 停自动源）；独立验收仍待 WP5–WP6。
 
 > **2026-12-23 M13 入排**：#1112 accepted-design（Maintainer 指令「通过 #1112，排 M13」，研判 Q1–Q6 取 Maintainer 勾选项；
 > 版本目标 v0.11.0、order 13、track main 经确认），新建 M13 五包 #1141–#1145 / 16–27 pd（期子卡 #1140），
