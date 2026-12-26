@@ -10,6 +10,7 @@ module Sebas
       # ReAct 工具循环装配（自 gateway.cr 拆出以守住 400 行约定）：
       # 经由 GatewayDispatch 传递包含进 Gateway；依赖注入在 GatewayDispatch#build_tool_face。
       module GatewayTurn
+        Log             = Sebas::Log.for("gateway")
         MAX_TOOL_ROUNDS = 8
 
         # 闲置封口后台作业（M4x-TopicSeg-WP2 #540）：run 启动 / shutdown 停止
@@ -23,7 +24,8 @@ module Sebas
           # 每 turn 取配置快照纪律（§11.2④）：M0 单配置整根即快照；M1 起 Atomic(Config).get
           # 名册与生效工具面共用本 turn 起始的 Gateway @config 快照（M12.4-WP3 #1050）。
           config_snapshot = @config
-          history = turn_history(session_key, agent.memory.try(&.window) || 50, agent_name)
+          context_config = Config::CURRENT.get
+          window = agent.memory.try(&.window) || 50
           # 工具面单点装配（M9.3-WP1 #714）：依赖注入在 GatewayDispatch#build_tool_face。
           face = build_tool_face(agent_name, agent, config_snapshot)
           registry = face.effective
@@ -39,24 +41,44 @@ module Sebas
           executor = Tools::Executor.new(registry, @channels, hook_bus) # 工具域注入（M3-WP5 #17）
           provider = @providers.for_agent(agent_name) { @provider_factory.call(agent, nil) }
 
-          # 工具协议 + 技能索引（M4.3-WP1 / M7.4-WP3 #446）：组装见 turn_system_prompt。
-          messages = token_trigger_messages(agent_name, agent, session_key, registry, face.front_desk?,
-            config_snapshot, history, agent.memory.try(&.window) || 50)
+          turn_id = "turn:#{event_id}"
+          bundle = build_host_prompt_bundle(agent_name, agent, session_key, registry,
+            face.front_desk?, context_config)
+          setup = build_context_turn(agent_name, agent, session_key, registry,
+            face.front_desk?, context_config, window, turn_id, provider.model, bundle)
+          if setup.initial.ok?
+            trigger = apply_turn_boundary_token_trigger(agent_name, agent, session_key,
+              context_config, setup.initial.messages)
+            if trigger.changed
+              setup = rebuild_context_turn(setup, agent_name, session_key, context_config, bundle)
+              if trigger.sealed_ok && setup.initial.ok? &&
+                 Sessions::Compaction::TokenTrigger.over_threshold?(
+                   setup.initial.messages, trigger.settings, trigger.calibration, agent.model)
+                estimate = Sessions::Compaction::TokenEstimate.estimate_messages(setup.initial.messages)
+                Log.warn do
+                  "token trigger: prefix still over threshold after seal (session=#{session_key} " \
+                  "estimate=#{estimate} threshold=#{trigger.settings.token_threshold_tokens})"
+                end
+              end
+            end
+          end
+          messages = setup.initial.ok? ? setup.initial.messages : [] of Providers::Message
 
           # steer drain 回调（M4.5-WP4）：固定顺序「工具结果落库 → drain →
           # 下一次模型调用」的轮边界唯一注入点
-          drain = ->(session : String, turn_id : String, generation : Int64) do
-            @steer_center.drain(session, turn_id, generation)
+          drain = ->(session : String, tid : String, generation : Int64) do
+            @steer_center.drain(session, tid, generation)
           end
           # /stop 标记查询（M6.5-WP3 #266）：轮边界读取，标记由 handle_stop_command
           # 经 TurnRegistry.request_stop 写入（协作式中断，不取消在途工具）
-          stop_check = ->(session : String, turn_id : String) do
-            @steer_registry.stop_requested?(session, turn_id)
+          stop_check = ->(session : String, tid : String) do
+            @steer_registry.stop_requested?(session, tid)
           end
           runtime = Agents::AgentRuntime.new(@store, @approvals, drain, stop_check)
+          runtime.context_runtime = setup.runtime
+          runtime.initial_context = setup.initial
           attach_usage_calibration(runtime, messages, agent.model)
           inject_runtime_hooks(runtime, hook_bus) # agent/llm 域 hook（M3-WP5 #17，turn 级 Budget）
-          turn_id = "turn:#{event_id}"
           lease = @steer_registry.register(session_key, turn_id)
           turn_ctx = Agents::TurnContext.new(session_key, lease.turn_id, lease.generation)
           reply = begin

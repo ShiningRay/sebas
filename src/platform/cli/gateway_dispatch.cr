@@ -11,6 +11,7 @@ require "./gateway_skills"
 require "./gateway_fork"         # fork 命令面（#632 拆分）
 require "./gateway_workflow_run" # workflows.run 装配面（体量纪律拆分）
 require "./gateway_turn"
+require "./gateway_context"
 require "./gateway_notices"                # notice 内部投递（M12.6-WP2 #1066）
 require "./gateway_web_face"               # web 工具面装配（M7.6-WP4 #484）
 require "../../tools/command/command_tool" # 命令工具面（M8.4-WP3 #498）
@@ -25,6 +26,7 @@ module Sebas
         include GatewayFork
         include GatewayWorkflowRun # workflows.run 装配面（转递包含，gateway.cr 已顶在 400 行）
         include GatewayTurn
+        include GatewayContext
         include GatewayInboundRaw
         include GatewayNotices
 

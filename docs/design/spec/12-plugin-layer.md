@@ -214,7 +214,7 @@ sebas plugin uninstall remote-memory --purge
 | 消息 | `message.sent` | observe | 渠道返回投递结果后，含 `status/error/message_id/error_code`；不保证用户已读，不在此盲目重发 |
 | Agent | `agent.turn.before` | gate | Agent turn 开始、LLM 请求前，可允许或拒绝整个 turn；宿主保留原始 prompt 与 scope |
 | Agent | `agent.turn.after` | observe | turn 完成（含成功、失败、中断）后，带结果状态和耗时；不得再次启动隐式 turn |
-| LLM | `llm.request.before` | gate + transform | Provider 每次请求前，仅通用变换/观察：可拒绝、追加受控 context 或修改允许的 request 字段；model/provider/凭据/endpoint 由宿主固定；不得与 `ContextBuilder` 同时改写同一 messages（选中声明本 hook 的 `context.builder` 插件视为冲突配置，装载期拒绝） |
+| LLM | `llm.request.before` | gate + transform | Provider 每次请求前，仅通用变换/观察：可拒绝、追加受控 context 或修改允许的 request 字段；model/provider/凭据/endpoint 由宿主固定；不得与 `ContextBuilder` 同时改写同一 messages（选中声明本 hook 的 `context.builder` 插件视为冲突配置，装载期拒绝；运行期 context 模式下非空 `system_append` 按 `authority_violation` 拒绝并记 `context_request_conflict` 审计，不调用 Provider） |
 | LLM | `llm.request.after` | observe | Provider 规范化成功后，含 response、usage、耗时与 request_id；日志须脱敏 |
 | LLM | `llm.request.error` | observe | Provider 每次失败尝试后，含错误类型、状态码、重试序号；不改变既定重试策略 |
 | LLM | `llm.response.transform` | transform | `llm.request.after` 后、最终回复/工具调用解析前，可替换文本；宿主再次解析和校验 |

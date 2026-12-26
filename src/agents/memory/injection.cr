@@ -26,17 +26,27 @@ module Sebas
         Log = Sebas::Log.for("agents.memory.injection")
 
         record Layers, soul : String, memory : String, user : String
+        record LayerSection, kind : String, content : String
 
         # 纯函数组装：三层文本与生效预算 → 注入段。
         # 预算 <= 0 视为不设限（契约 §4.2：预算 0 不设限）。
         def self.assemble(soul : String, memory : String, user : String,
                           soul_budget : Int32, memory_budget : Int32,
                           user_budget : Int32) : String
-          sections = [] of String
-          append_section(sections, SOUL_HEADING, soul, soul_budget)
-          append_section(sections, MEMORY_HEADING, memory, memory_budget)
-          append_section(sections, USER_HEADING, user, user_budget)
-          sections.join("\n\n")
+          sections(soul, memory, user, soul_budget, memory_budget, user_budget)
+            .map(&.content).join("\n\n")
+        end
+
+        # 与 assemble 同源的分段视图：供 WP3 宿主强制段（SOUL/MEMORY/USER）
+        # 与记忆只读视图使用；各段内容带固定小标题，拼接仍与 assemble 逐字节一致。
+        def self.sections(soul : String, memory : String, user : String,
+                          soul_budget : Int32, memory_budget : Int32,
+                          user_budget : Int32) : Array(LayerSection)
+          result = [] of LayerSection
+          append_section(result, "soul", SOUL_HEADING, soul, soul_budget)
+          append_section(result, "memory", MEMORY_HEADING, memory, memory_budget)
+          append_section(result, "user", USER_HEADING, user, user_budget)
+          result
         end
 
         # 读一次三层文件（缺失层返回空，不报错、不建文件）。
@@ -53,8 +63,16 @@ module Sebas
         # 否则读一次三层并组装。调用方保证每 turn 只调用一次。
         def self.for_agent(agent_dir : Path | String, inject : Settings::InjectSettings) : String
           return "" unless inject.enabled
+          sections_for_agent(agent_dir, inject).map(&.content).join("\n\n")
+        end
+
+        # 读一次三层并返回分段（不重复读盘）；gateway 每 turn 用同一份结果同时
+        # 生成宿主 SOUL/MEMORY/USER 强制段与记忆只读视图。
+        def self.sections_for_agent(agent_dir : Path | String,
+                                    inject : Settings::InjectSettings) : Array(LayerSection)
+          return [] of LayerSection unless inject.enabled
           layers = read_layers(agent_dir)
-          assemble(layers.soul, layers.memory, layers.user,
+          sections(layers.soul, layers.memory, layers.user,
             inject.soul, inject.memory, inject.user)
         end
 
@@ -71,11 +89,11 @@ module Sebas
           ""
         end
 
-        private def self.append_section(sections : Array(String), heading : String,
+        private def self.append_section(sections : Array(LayerSection), kind : String, heading : String,
                                         text : String, budget : Int32) : Nil
           rendered = render_content(text, budget)
           return if rendered.nil?
-          sections << "#{heading}\n\n#{rendered}"
+          sections << LayerSection.new(kind, "#{heading}\n\n#{rendered}")
         end
 
         # 空白层视为缺失；超预算保留头部并追加一行截断标注。

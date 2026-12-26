@@ -187,7 +187,8 @@ module Sebas
 
         private def notice_failed_reply?(reply : String) : Bool
           ::Sebas::Providers::ErrorText.provider_failure_reply?(reply) ||
-            reply.starts_with?("(turn denied")
+            reply.starts_with?("(turn denied") ||
+            reply.starts_with?(::Sebas::Context::TurnRuntime.failure_prefix)
         end
 
         private def fail_notice_task(task_id : String, delivery_id : String, message : String?) : Nil

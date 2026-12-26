@@ -91,9 +91,9 @@ module Sebas
                                        agent : Config::AgentConfig, front_desk : Bool,
                                        session_key : String, config : Config::Config) : String
           parts = [] of String
-          identity_text = identity_injection_text(agent_name, agent, session_key)
+          identity_text = identity_injection_text(agent_name, agent, session_key, config)
           parts << identity_text unless identity_text.empty?
-          memory_text = memory_injection_text(agent_name)
+          memory_text = memory_injection_text(agent_name, config)
           parts << memory_text unless memory_text.empty?
           skills_text = agent_skills_text(agent_name, agent, session_key)
           parts << skills_text unless skills_text.empty?
@@ -114,8 +114,8 @@ module Sebas
         # 开关关闭直接返回空串（不解析 provider、不读时钟）；开启时按本次配置
         # 快照与生效 Resolution 组装，渠道取会话键来源渠道类型（有值才出现）。
         private def identity_injection_text(agent_name : String, agent : Config::AgentConfig,
-                                            session_key : String) : String
-          config = Config::CURRENT.get
+                                            session_key : String,
+                                            config : Config::Config = Config::CURRENT.get) : String
           settings = ::Sebas::Agents::Identity::Settings.resolve(config, agent_name)
           return "" unless settings.inject.enabled
           resolution = ::Sebas::Agents::IdentityPrompt.resolution_for(config, agent)
@@ -134,9 +134,9 @@ module Sebas
         # 三层记忆启动注入（M11.3-WP2 #957，契约 agent-memory-layers.md §4.2）：
         # 每 turn 读一次父 agent 的 SOUL / MEMORY / USER 并组装；注入文本不写
         # transcript、不进日志。配置与文件均按当前 turn 重新读取（手改下一 turn 生效）。
-        private def memory_injection_text(agent_name : String) : String
-          inject = ::Sebas::Agents::Memory::Settings.resolve(
-            Config::CURRENT.get, agent_name).inject
+        private def memory_injection_text(agent_name : String,
+                                          config : Config::Config = Config::CURRENT.get) : String
+          inject = ::Sebas::Agents::Memory::Settings.resolve(config, agent_name).inject
           return "" unless inject.enabled
           agent_dir = @agent_registry.root / agent_name
           ::Sebas::Agents::Memory::Injection.for_agent(agent_dir, inject)
@@ -160,22 +160,33 @@ module Sebas
         # 模型据此发起工具调用（新会话无工具知识则循环永不触发）。从 gateway_dispatch.cr
         # 移入本模块：该文件 400 行体量纪律无余量，turn_system_prompt 亦在本模块。
         private def tool_protocol_prompt(registry : Tools::Registry) : String
-          String.build do |io|
+          parts = tool_protocol_parts(registry)
+          [parts[:system], parts[:approval], parts[:security]].join("\n\n")
+        end
+
+        # WP3：按空行边界拆为三段，宿主强制段 system/approval/security 可分别表达，
+        # "\n\n".join 后与既有 tool_protocol_prompt 逐字节一致。
+        private def tool_protocol_parts(registry : Tools::Registry) : NamedTuple(system: String, approval: String, security: String)
+          system_text = String.build do |io|
             io << "You can call tools. Available tools:\n"
-            io << registry.describe << "\n\n"
+            io << registry.describe
+          end
+          approval_text = String.build do |io|
             io << "To call a tool, respond with exactly one fenced JSON block:\n"
             io << "```json\n{\"tool\": \"<name>\", \"args\": {<parameters>}}\n```\n"
             io << "The tool result will be provided in the next message. Respond without such a block to give your final answer. Note: string values must not contain ``` sequences.\n"
             io << "Your final answer is delivered automatically to the current conversation (its channel/account/peer source is shown in the message). " \
-                  "Do not call message.send to reply to the current conversation; use message.send only for a different peer or account.\n\n"
-            io << "Only the tools listed above exist in this session. Do not claim, request, or attempt to call any tool that is not listed " \
-                  "(for example, there is no shell/bash/terminal unless it is listed above). When asked about your capabilities, answer strictly from this list. " \
-                  "Never use native tool/function calling; use only the fenced JSON protocol described here. " \
-                  "If you need a capability that is not listed, say so instead of attempting to call it. " \
-                  "Never claim that a tool ran, quote a tool result, or report success, counts, IDs or scores unless the result actually appears " \
-                  "in a tool result message; to verify or execute something now, emit the fenced JSON block and wait for its result. " \
-                  "If no tool result arrived, say the tool was not executed instead of fabricating a result."
+                  "Do not call message.send to reply to the current conversation; use message.send only for a different peer or account."
           end
+          security_text =
+            "Only the tools listed above exist in this session. Do not claim, request, or attempt to call any tool that is not listed " \
+            "(for example, there is no shell/bash/terminal unless it is listed above). When asked about your capabilities, answer strictly from this list. " \
+            "Never use native tool/function calling; use only the fenced JSON protocol described here. " \
+            "If you need a capability that is not listed, say so instead of attempting to call it. " \
+            "Never claim that a tool ran, quote a tool result, or report success, counts, IDs or scores unless the result actually appears " \
+            "in a tool result message; to verify or execute something now, emit the fenced JSON block and wait for its result. " \
+            "If no tool result arrived, say the tool was not executed instead of fabricating a result."
+          {system: system_text, approval: approval_text, security: security_text}
         end
       end
     end

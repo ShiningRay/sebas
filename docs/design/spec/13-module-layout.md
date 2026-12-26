@@ -26,9 +26,9 @@ src/platform/
                            （归档→授权→参数→会话态→受理）与 spawn 异步派发；fork_id 取号函数单点——Orchestration::Fork::Executor.fork_id_generate（受理回执与执行器同形状，run 可选注入）
                            # topic_prefix.cr：turn 前缀组装——最近 N 段摘要列表 + open 段原文，
                            # 无 sealed 段 / 分身退回现状（M4x-TopicSeg-WP3 #541；契约 §5/§7.2）
-                           # gateway_topic.cr：turn 边界 token 触发薄封装 token_trigger_messages（M11.6-WP2 #981：
-                           # 每 turn 取 Config::CURRENT 快照、调 TokenTrigger.evaluate、经 SegmentSealer 封口、失败
-                           # warn 或竞态后按新状态重取 history）与 attach_usage_calibration / usage_samples 接线（#982）；
+                           # gateway_topic.cr：turn 边界 token 触发 apply_turn_boundary_token_trigger（M11.6-WP2 #981：
+                           # 每 turn 取快照、调 TokenTrigger.evaluate、经 SegmentSealer 封口并返回 changed 供 WP3 重建首轮；
+                           # 失败 warn 或竞态后按新状态）与 attach_usage_calibration / usage_samples 接线（#982）；
                            # usage_calibration.cr：UsageCalibration::Samples 进程内按会话键样本表
                            # （TokenTrigger::Calibration{model, ratio}、ratio 夹取 [0.5, 4.0]；M11.6-WP3 #982）；
                            # gateway_commands.cr：/new 的 seal_new_segment 经共用 SegmentSealer 封口并传
@@ -45,7 +45,7 @@ src/platform/
                            # prepare/commit 候选 RuntimeSnapshot、旧代 seal/drain/stop、workflow agent Executor
                            # 投影；Gateway.shutdown 先 seal 并 drain/stop，不读取 CURRENT 拼装 MCP 工具
                            # gateway_mcp_admin.cr：M12-WP3 #1018 共享 Commands#mcp_view（IPC/HTTP 同一实例，无第二份目录）；
-                           # gateway_turn.cr：agent_turn ReAct 装配（自 gateway.cr 拆出守住 400 行，经 GatewayDispatch 包含）
+                           # gateway_turn.cr：agent_turn ReAct 装配；gateway_context.cr：M12.7-WP3 #1156 ContextHistory+TurnRuntime 每轮接线与宿主转换
                            # gateway_inbound_raw/sweep/drops.cr：M12.3-WP2/WP3 #1039/#1040 admission accepted 且原件存在
                            # 写 inbound_raw 索引（失败只 warn）；同步+周期（默认 1h）sweep；仅 email no_binding/admission_rejected
                            # 写 inbound_drops 元数据（下一轮系统提示一次性展示）
@@ -181,7 +181,7 @@ src/agents/
                            # Identity::Settings 配置继承与 fallback 候选身份改写（契约 agent-identity-prompt.md §4–§6）
   context/                 # M12.7-WP1 #1154：contract.cr ContextBuilder/SessionCompactor 契约类型/错误码/宿主校验；
                            # settings.cr 配置继承（默认→顶层 context→agents.<id>.context），context_contract.cr 入口
-                           # M12.7-WP2 #1155：builtin_builder.cr 内置尾部窗口/扩窗与不可删段；token_budget.cr 宿主估算/预算/审计；bounded_retrieval.cr 有界检索限额/超时/缓存与 Q3 策略；memory_retrieval.cr FTS5 适配
+                           # M12.7-WP2 #1155：builtin_builder.cr 内置尾部窗口/扩窗与不可删段；token_budget.cr 宿主估算/预算/审计；bounded_retrieval.cr 有界检索限额/超时/缓存与 Q3 策略；memory_retrieval.cr FTS5 适配；M12.7-WP3 #1156：turn_runtime.cr 每轮快照/失败回退/冲突审计、agent_execution.cr 逐轮执行
   self_config_view.cr      # M12.9-WP1 #1164：SelfConfigView 自身生效配置纯投影器（schema_version/agent_id、
                            # model/limits/tools/skills 四分区闭集与来源层；不读文件/ENV；契约 agent-config-self-view.md §4）
   agent_roster.cr          # M12.4-WP2 #1049：AgentRoster::Entry（id/display_name/category/tags）与
