@@ -311,3 +311,86 @@ M12.2 WP1–WP4 已合入，WP5 隔离实例独立验收 16 例、定向 110 例
   ubuntu 唯一失败为既有 M11.6 token 触发测量性能 spec `m11_6_compaction_token_measure_acceptance_spec.cr:66`
   时序抖动（`delta_total=-14.68` vs `>=5`），`gh run rerun --failed` 后通过，与本卡改动无关。
 - 判定：Implementer 自动化验收通过；独立 Verifier 终验与 Go/No-Go 待做，WP3 未过不得打 v0.10.0 tag。
+
+## 13. M12.9 Agent 配置自省验收段（#1163 / WP3 #1166，2026-12-27）
+
+> 契约：[agent-config-self-view.md](../proposals/agent-config-self-view.md) §7–§8；前序 WP1 #1164（投影器）、
+> WP2 #1165/PR #1305（`config.view_self` 工具/工具面/审计）。本段为 WP3 独立验收证据汇编；不把阶段 B
+> 写入或旁路收紧写成已交付；WP3 未过不得打 v0.10.0 tag。
+
+### 13.1 实现落点（复核当前 main）
+
+- WP1：`src/agents/self_config_view.cr` `SelfConfigView` 纯投影器（四分区闭集、`schema_version=1`、来源层、
+  未知/未装配 `null`/`unavailable`、脱敏字段）；`src/agents/provider_secret_status.cr` 与
+  `src/tools/view_projection.cr` 分别为密钥状态、工具面差集共享原语。
+- WP2：`src/tools/config_view_self_tool.cr` 只读工具；`src/tools/executor.cr` 默认注册；
+  `src/tools/face.cr` `SOURCE_CONFIG`；`src/agents/reception/reception.cr`
+  `READ_ONLY_TOOLS=["session.read","config.view_self"]`；`src/platform/cli/gateway_turn.cr` per-turn 身份/快照绑定；
+  未改 `gateway_dispatch.cr`（≤400 行）。
+
+### 13.2 E1–E9 逐项证据
+
+- E1 通过：`spec/agents/m12_9_self_config_view_acceptance_spec.cr` 断言 `schema_version=1`、顶层/四分区键闭集、
+  固定顺序、数组稳定排序、同输入同输出；`spec/agents/self_config_view_spec.cr` 补版本化结构样例。
+- E2 通过：来源层 `default/global/agent/unavailable` 与逐字段 `sources`；未知 agent 四分区全
+  `null/unavailable`；`resolution=nil`/`face=nil`/`skills_visible=nil` 时对应字段显式 `null`，不静默省略
+  （`m12_9_self_config_view_acceptance_spec.cr` E2 与 `self_config_view_spec.cr`）。
+- E3 通过：脱敏负例矩阵断言投影/工具输出/审计不含环境替换值、字面 API key、vault 明文、私钥标记、HTTP token、
+  渠道密码、`base_url`/`https://`/连接串、原始 YAML（`providers:`/`gateway:`/`credentials:`）、其他 agent
+  display/category/skill、自身非视图字段与运维字段；密钥只报 `configured|missing`
+  （`m12_9_self_config_view_acceptance_spec.cr` E3、`m12_9_config_view_self_acceptance_spec.cr` E5/E3）。
+- E4 通过：复用 `ProvidersView`/`ToolsView`/`Face` 口径——`tools.effective` 与 `Face#names` 排序一致，
+  `tools.excluded` 与 `Tools::ViewProjection.excluded_payload` 逐项一致，`api_key.status` 与
+  `ProviderSecretStatus.status` 同源；既有 `view_projection_spec`/`tools_view_spec` 与全量回归不回归。
+- E5 通过：`config.view_self` 为 `ReadOnly`/`Safe`/`Low`；输入闭集仅可选 `section`（四分区），默认摘要与
+  指定分区返回形状稳定；`agent_id`/路径/raw/未知分区/非字符串/非对象均 `invalid_args`（Permanent）且不调用
+  投影器；未绑定 turn `context_unavailable`；`session_key` agent 段不一致 `scope_denied`；
+  目标由 Gateway turn 已认证身份派生（`m12_9_config_view_self_acceptance_spec.cr`、
+  `m12_9_config_view_self_snapshot_acceptance_spec.cr` 与既有 `config_view_self_*_spec.cr`）。
+- E6 通过：默认注册且默认可发现；`tools.allow` 排除 `config.view_self` 时 `source=config`、`reason=tools.allow`；
+  allow 仅 `config.view_self` 时仍只读；前台 `READ_ONLY_TOOLS` 保留 `session.read`+`config.view_self`、
+  其余工具 `front_desk_narrowed`，有效面无 `file.write`/`message.send`/`command.exec`；真实前台 turn
+  agent=reception 成功调用且无写能力；`Fork::DEFAULT_READ_ONLY` 不变；`dispatch_size_spec` 通过。
+- E7 通过：成功/分区/非法/跨身份调用均写 `tools.config_view_self` 审计，字段为
+  `agent/session/turn/tool/section/status`（样例：
+  `config.view_self audit agent=main session=agent:main:test-acc:email:known@example.com turn=turn:evt-m129-e5 tool=config.view_self section=model status=ok`）；
+  审计与错误不含视图内容、秘密、`base_url` 或异常文案（工具与 Gateway turn 验收均断言）。
+- E8 通过：投影器对同一快照同输入同输出且不读 `Config::CURRENT`（纯函数验收）；真实隔离 Gateway 用阻塞
+  Provider 验证：turn A 在 provider 调用阻塞期间热更新到 v2，A 保持 turn 起始 v1 快照、并发 turn B 取 v2；
+  A 仍含 `"model":"v1"`、B 含 `"model":"v2"`，同 turn 不混用，审计两 turn 各自记录
+  （`m12_9_config_view_self_snapshot_acceptance_spec.cr` E8）。
+- E9 通过：文档回写 `08-multi-agent.md` §8.8、`09-admin-protocol.md` 工具面/旧只读声明修正、
+  `10-security.md` §10.13、`13-module-layout.md`、WBS §8 与本段；`CHANGELOG.md` `[Unreleased]` 含本卡条目；
+  docs-check/verify docs/anchors 见 §13.5。
+
+### 13.3 No-Go 红线负例矩阵（逐项未复现）
+
+| 红线 | 负例证据 | 结论 |
+|---|---|---|
+| 返回原始 YAML/整份配置 | E3/E5 断言 `providers:`/`gateway:`/`credentials:`/`base_url` 与原始配置标记不出现；仅四分区投影 | 未复现 |
+| 响应含 API key/token/密码/私钥/环境值/连接串 | E3/E5 断言环境值、字面 key、私钥、HTTP token、渠道密码、vault 明文、host/`https://` 全缺席；密钥仅 configured/missing | 未复现 |
+| 返回其他 agent 或运维字段 | 仅自身 `agent_id`；other display/category/skill、main 非视图字段、运维/通道凭据标记均缺席；跨身份 `scope_denied` | 未复现 |
+| 未开写开关却可写 | registry 无 `config.update_self`；工具 `ReadOnly`/`Safe`、Executor 台账空；无写工具或写入分支 | 未复现 |
+| 工具绕过 `tools.allow`/前台只读 | allow 裁剪实际 turn 报 unknown tool 且无审计；前台只保留只读集合并排除写工具；allow 正交测 | 未复现 |
+
+### 13.4 未验证/未实测清单
+
+- 未在真实 LLM provider/真实模型上验证按视图回答自身配置的遵循度；未在常驻生产 gateway/真实邮箱与 IMAP、
+  真实渠道链路验证；验收使用隔离临时目录、本地 Gateway + FakeProvider/Fake SMTP、假 vault/注入配置。
+- 未验证真实 keyring/vault 加密实现与生产密钥轮换下的视图输出（仅共享 `ProviderSecretStatus` 判定与假 vault
+  脱敏负例）；未验证其他生产运维面字段全量枚举，仅以本卡字段闭集与负例 marker 覆盖。
+- 阶段 B `config.update_self` 写入/审批/并发 CAS、`file.write`/`command.exec` 收紧、其他 agent/全局配置查询、
+  system prompt 注入、管理面命令均未实现（非目标）；不宣称已交付。
+- macOS CI 腿按仓库政策暂停；独立 Verifier 终验、Maintainer Go/No-Go、M12 其他子期清零与 v0.10.0 发版未做。
+
+### 13.5 本地门禁与 CI 记录
+
+- 定向新增验收：`spec/agents/m12_9_self_config_view_acceptance_spec.cr`（5 例）、
+  `spec/tools/m12_9_config_view_self_acceptance_spec.cr`（6 例）、
+  `spec/platform/cli/m12_9_config_view_self_snapshot_acceptance_spec.cr`（4 例）→ `15 examples / 0 failures`。
+- 全量 `crystal spec`：`3855 examples / 0 failures / 0 errors / 11 pending`（7:44）；format-check 通过；ameba
+  `1147 inspected / 0 failures`；`check_docs` 237 文件 `FAIL 0 WARN 66`（基线同）；`verify docs`（08/09/10/13/WBS/m12-gate）
+  与 `verify anchors`（157 条锚点/跳过 70 条）ok=true；`git diff --check` 与新增行凭据启发式 0 命中；release build/PR CI 后续补记。
+
+- 判定：Implementer 自动化验收通过（E1–E9 复核、No-Go 五条未复现）；独立 Verifier 终验与 Maintainer
+  Go/No-Go 待做；WP3 未过不得打 v0.10.0 tag。

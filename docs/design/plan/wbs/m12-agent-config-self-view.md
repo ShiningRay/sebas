@@ -109,3 +109,15 @@ M12 子期 M12.9，Automation order `[12, 9, n]`，排在 M12.8 之后；三个�
   `spec/platform/cli/config_view_self_turn_spec.cr` 覆盖 E5–E7；同步既有工具面/前台断言到新只读集。
   未实现 `config.update_self`/审批、system prompt 注入、管理面命令；证据与未验证项待 WP3 入
   `docs/design/review/m12-gate.md` M12.9 段。
+
+## 8. WP3 验收记录（#1166）
+
+- 验收 spec：`spec/agents/m12_9_self_config_view_acceptance_spec.cr`（5 例：E1 版本化/闭集/稳定排序、
+  E2 来源层与 null/unavailable、E3 脱敏负例矩阵、E4 复用 Face/ViewProjection/ProviderSecretStatus、
+  E8 纯投影快照）、`spec/tools/m12_9_config_view_self_acceptance_spec.cr`（6 例：只读/注册、输入闭集、
+  身份隔离、脱敏 No-Go、allow/前台裁剪、审计）、`spec/platform/cli/m12_9_config_view_self_snapshot_acceptance_spec.cr`
+  （4 例：Gateway 分区/审计、越权/裁剪、前台 turn、热更新并发快照）。
+- E1–E9 证据、No-Go 五条逐项结论、未实测项与本地门禁记录入 `docs/design/review/m12-gate.md` M12.9 段；
+  spec 08 §8.8、spec 09 工具面、spec 10 §10.13、spec 13 已回写；CHANGELOG `[Unreleased]` 含本卡条目。
+- 未改 `src/`/`examples/`/proposals；未交付 `config.update_self`/审批、system prompt 注入、管理面命令与
+  旁路收紧；WP3 未过不得打 v0.10.0 tag。

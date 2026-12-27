@@ -204,3 +204,15 @@ fail-closed `context_unavailable`。
 与 `config.view_self`，不授予写能力。读调用写审计日志 `tools.config_view_self`：`agent/session/turn/tool/
 section/status`；审计与错误不含视图内容、秘密值或异常文案。不注入 system prompt、不改管理面命令、不提供
 `config.update_self` 或其他写入能力。
+
+### 8.8 配置快照、验收与 No-Go 证据（M12.9-WP3 #1166）
+
+- 快照语义：`config.view_self` 的投影闭包在 turn 起始捕获配置快照、`Face`、`Resolution`、可见技能与密钥状态；
+  同 turn 内不随热更新变化，热更新下一 turn 生效；并发 turn 各自保持自己的快照，不混用。
+- 验收：`spec/agents/m12_9_self_config_view_acceptance_spec.cr`（E1–E4 复核与脱敏负例矩阵）、
+  `spec/tools/m12_9_config_view_self_acceptance_spec.cr`（E5–E7 工具/allow/前台/审计）、
+  `spec/platform/cli/m12_9_config_view_self_snapshot_acceptance_spec.cr`（真实 Gateway turn、热更新/并发快照与审计）；
+  E1–E9 逐项证据与未验证项见 `docs/design/review/m12-gate.md` M12.9 段。
+- No-Go 五条（原始 YAML/整份配置、秘密/环境值/连接串、其他 agent/运维字段、未开写开关可写、绕过 allow/前台）
+  负例未复现；未实测真实 provider/模型遵循度、常驻生产 gateway/真实渠道、macOS 腿；`config.update_self`/审批、
+  system prompt 注入、管理面命令与 `file.write`/`command.exec` 收紧均未交付（WP3 未过不得打 v0.10.0 tag）。
