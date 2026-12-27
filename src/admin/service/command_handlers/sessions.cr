@@ -69,6 +69,22 @@ module Sebas
           end
         end
 
+        # M12.10-WP1 #1168：段取数（sealed 段数组 + open 段标记）；默认要 token，
+        # 不加入匿名白名单（仅 sessions.list 匿名）。
+        class SessionsSegmentsHandler < CommandHandler
+          def name : String
+            "sessions.segments"
+          end
+
+          def http_method : String
+            "GET"
+          end
+
+          def call(commands : Commands, params : Params) : Result?
+            commands.sessions_segments(params)
+          end
+        end
+
         class TuiInputHandler < CommandHandler
           def name : String
             "tui.input"

@@ -1,4 +1,4 @@
-# spec-external-ok: Admin 命令 83 条表征基线，全部零网络（M10.1-WP1 #1020；
+# spec-external-ok: Admin 命令 84 条表征基线，全部零网络（M10.1-WP1 #1020；
 # admin-command-auto-registry.md §Acceptance）。
 #
 # 门面口径：一律经 Commands#call / known? / auth_required? 断言，不直调
@@ -89,6 +89,7 @@ MANIFEST = [
   {"sessions.list", "GET", "sessions.list"},
   {"sessions.read", "GET", "sessions.read"},
   {"sessions.search", "GET", "sessions.search"},
+  {"sessions.segments", "GET", "sessions.segments"},
   {"skills.list", "GET", "skills.list"},
   {"skills.view", "GET", "skills.view"},
   {"tools.list", "GET", "tools.list"},
@@ -104,13 +105,13 @@ MANIFEST = [
 ]
 
 describe Sebas::Admin::Service::Commands do
-  it "REGISTRY 恰 83 条且与 name/{method,path} 双索引双向完备（M10.1-WP2 #1021；M12.2-WP3 #1028 并入 metrics.hooks；M12.3-WP3 #1040 并入 inbound.drops.list；#1057 并入 agents.get；#1259 并入 memory.entries.list；M12.6-WP3 #1067 并入 notices.broadcast/notices.list）" do
+  it "REGISTRY 恰 84 条且与 name/{method,path} 双索引双向完备（M10.1-WP2 #1021；M12.2-WP3 #1028 并入 metrics.hooks；M12.3-WP3 #1040 并入 inbound.drops.list；#1057 并入 agents.get；#1259 并入 memory.entries.list；M12.6-WP3 #1067 并入 notices.broadcast/notices.list；M12.10-WP1 #1168 并入 sessions.segments）" do
     registry = Sebas::Admin::Service::Commands::REGISTRY
-    registry.size.should eq(83)
-    registry.names.uniq.size.should eq(83)
+    registry.size.should eq(84)
+    registry.names.uniq.size.should eq(84)
     # 双向完备：name 索引与 {method, path} 路由索引一一对应（HTTP 单源）。
     route_table = registry.route_table
-    route_table.size.should eq(83)
+    route_table.size.should eq(84)
     registry.names.each { |cmd| route_table.keys.should contain(cmd) }
     route_table.each_key { |cmd| registry.names.should contain(cmd) }
   end
@@ -125,7 +126,7 @@ describe Sebas::Admin::Service::Commands do
     Sebas::Admin::Service::Commands.auth_required?("nonexistent.command").should be_true
   end
 
-  it "method+path 基线：83 条逐一与快照一致（POST 例外三条在列）" do
+  it "method+path 基线：84 条逐一与快照一致（POST 例外三条在列）" do
     table = Sebas::Admin::Service::Commands::REGISTRY.route_table
     MANIFEST.each do |cmd, method, _command|
       entry = table[cmd]?

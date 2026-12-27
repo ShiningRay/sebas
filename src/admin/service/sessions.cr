@@ -19,6 +19,10 @@ module Sebas
         # 缺省 status 为 active+dormant（Q4=A）：archived 必须显式列出，
         # 不传时不用隐式全量兜底。
         DEFAULT_STATUSES = %w[active dormant]
+        # M12.10-WP1 #1168：sessions.segments 分页口径与 sessions.read 的 limit 同源
+        # （正整数 1..1000），缺省沿用 session.topics 的 20。
+        SEGMENTS_DEFAULT_LIMIT =   20
+        SEGMENTS_MAX_LIMIT     = 1000
 
         # 列表项是两路兼容的返回（#429 契约 §4.2 option B）：`sessions` 仍是
         # 旧客户端认识的字符串键数组（未改语义），另加 `entries` 对象数组承载
@@ -56,6 +60,26 @@ module Sebas
           })
         end
 
+        # 管理面段取数（M12.10-WP1 #1168，契约 session-segment-view.md §4.1）：
+        # sealed 段按 seq 倒序 + open 段标记另取；会话不存在/无段返回空数组而非错误。
+        def self.segments(store : ::Sebas::Platform::Store::Store,
+                          params : Hash(String, JSON::Any)) : Result
+          raw_key = params["session_key"]?
+          return Result.invalid("session_key is required") if raw_key.nil?
+          key = raw_key.as_s?
+          return Result.invalid("session_key must be a string") unless key
+          return Result.invalid("session_key must not be blank") if key.strip.empty?
+          if reason = segments_limit_error(params)
+            return Result.invalid(reason)
+          end
+          limit = segments_limit_of(params)
+          listing = ::Sebas::Platform::Store::TopicSegmentView.list(store, key, limit)
+          Result.ok({
+            "sealed" => JSON::Any.new(listing.sealed.map { |segment| JSON::Any.new(segment_json(segment)) }),
+            "open"   => open_segment_json(listing.open),
+          })
+        end
+
         # 归档会话（archived_path 非空）从 GC 导出的 JSON 全量回放：
         # 按数组原序、不带 cursor、不写 SQLite；缺失/损坏/越界显式报错。
         def self.read(store : ::Sebas::Platform::Store::Store, data_dir : Path,
@@ -63,35 +87,34 @@ module Sebas
           key = params["session_key"]?.try(&.as_s?) || ""
           row = store.session_query_row(key)
           if archived_path = row.try(&.archived_path)
-            return read_archive(store, archived_path, data_dir, params, key)
+            return read_archive_session(store, archived_path, data_dir, params, key)
           end
-          # SQLite 路径：entries 带持久 cursor（transcripts.id），after_cursor
-          # 只取更新行（M6.5-WP2 #265，契约 09 §会话查询）。
-          after_cursor = params["after_cursor"]?
-          cursor : Int64? = nil
-          if after_cursor
-            # JSON 整数在 Crystal 一律解析为 Int64（`JSON::Any::Type` 无 Int32），
-            # 故只认 Int64；其它类型/负数一律拒绝，不静默退化成全量。
-            parsed = after_cursor.raw.as?(Int64)
-            return Result.invalid("after_cursor must be a non-negative integer") unless parsed && parsed >= 0
-            cursor = parsed
-          end
+          segment_rejection, segment = resolve_read_segment(store, key, params)
+          return segment_rejection if segment_rejection
+          cursor_error, cursor = parse_after_cursor(params)
+          return Result.invalid(cursor_error) if cursor_error
+          read_entries(store, key, segment, params, cursor)
+        end
+
+        # SQLite 路径：entries 带持久 cursor（transcripts.id），after_cursor
+        # 只取更新行（M6.5-WP2 #265，契约 09 §会话查询）；segment_seq 先夹取段范围。
+        private def self.read_entries(store : ::Sebas::Platform::Store::Store, key : String,
+                                      segment : ::Sebas::Platform::Store::TopicSegment?,
+                                      params : Hash(String, JSON::Any), cursor : Int64?) : Result
           if reason = limit_error(params)
             return Result.invalid(reason)
           end
-          rows = store.transcripts(key, cursor)
+          rows = if segment
+                   ::Sebas::Platform::Store::TopicSegmentView.transcripts_after(store, key, segment, cursor)
+                 else
+                   store.transcripts(key, cursor)
+                 end
           # 分页（M9.1-WP4 #680）：`limit` 只约束一次返回的条数与载荷，不改变
           # cursor 语义；`has_more` 为真时给 `next_cursor`，前端拿它续页。
           limit = limit_of(params)
           has_more = limit > 0 && rows.size > limit
           visible = limit > 0 ? rows.first(limit) : rows
-          entries = visible.map do |entry|
-            row = {cursor: entry.id, created_at: entry.created_at, role: entry.role, content: entry.content}
-            if source = entry.source
-              row = row.merge({source: JSON.parse(source.to_json), sender: sender_json(store, source)})
-            end
-            JSON::Any.new(row.to_json)
-          end
+          entries = visible.map { |entry| read_entry_json(store, entry) }
           payload = {"entries" => JSON::Any.new(entries), "has_more" => JSON::Any.new(has_more)}
           if has_more && (last = visible.last?)
             payload["next_cursor"] = JSON::Any.new(last.id)
@@ -99,7 +122,45 @@ module Sebas
           Result.ok(payload)
         end
 
+        private def self.read_entry_json(store : ::Sebas::Platform::Store::Store,
+                                         entry : ::Sebas::Platform::Store::TranscriptRow) : JSON::Any
+          row = {cursor: entry.id, created_at: entry.created_at, role: entry.role, content: entry.content}
+          if source = entry.source
+            row = row.merge({source: JSON.parse(source.to_json), sender: sender_json(store, source)})
+          end
+          JSON::Any.new(row.to_json)
+        end
+
+        private def self.parse_after_cursor(params : Hash(String, JSON::Any)) : {String?, Int64?}
+          after_cursor = params["after_cursor"]?
+          return {nil, nil} unless after_cursor
+          # JSON 整数在 Crystal 一律解析为 Int64（`JSON::Any::Type` 无 Int32），
+          # 故只认 Int64；其它类型/负数一律拒绝，不静默退化成全量。
+          parsed = after_cursor.raw.as?(Int64)
+          return {"after_cursor must be a non-negative integer", nil} unless parsed && parsed >= 0
+          {nil, parsed}
+        end
+
+        private def self.resolve_read_segment(store : ::Sebas::Platform::Store::Store, key : String,
+                                              params : Hash(String, JSON::Any)) : {Result?, ::Sebas::Platform::Store::TopicSegment?}
+          present, seq, error = segment_seq_param(params)
+          return {Result.invalid(error), nil} if error
+          return {nil, nil} unless present && seq
+          segment = ::Sebas::Platform::Store::TopicSegmentView.find(store, key, seq.to_i32)
+          return {Result.invalid("segment_seq not found: #{seq}"), nil} if segment.nil?
+          {nil, segment}
+        end
+
         # 归档回放：整份返回，不接受 after_cursor、不受 limit 影响。
+        private def self.read_archive_session(store : ::Sebas::Platform::Store::Store,
+                                              archived_path : String, data_dir : Path,
+                                              params : Hash(String, JSON::Any), key : String) : Result
+          if params["segment_seq"]?
+            return Result.invalid("segment_seq is not accepted for archived session #{key} (archive replay is full-only)")
+          end
+          read_archive(store, archived_path, data_dir, params, key)
+        end
+
         private def self.read_archive(store : ::Sebas::Platform::Store::Store, archived_path : String, data_dir : Path,
                                       params : Hash(String, JSON::Any), key : String) : Result
           if params["after_cursor"]?
@@ -151,6 +212,64 @@ module Sebas
           raw = params["limit"]?
           parsed = raw ? raw.raw.as?(Int64) : nil
           parsed ? parsed.to_i : 0
+        end
+
+        # segment_seq 可选：JSON 整数（IPC）或十进制字符串（HTTP query 未在传输层
+        # 转整数的字段，服务层收敛同语义）；非正整数/越界/不存在均结构化拒绝。
+        private def self.segment_seq_param(params : Hash(String, JSON::Any)) : {Bool, Int64?, String?}
+          raw = params["segment_seq"]?
+          return {false, nil, nil} unless raw
+          parsed = raw.raw.as?(Int64)
+          if parsed.nil?
+            text = raw.raw.as?(String)
+            parsed = text ? text.to_i64? : nil
+          end
+          if parsed.nil? || parsed < 1 || parsed > Int32::MAX
+            return {true, nil, "segment_seq must be a positive integer"}
+          end
+          {true, parsed, nil}
+        end
+
+        private def self.segments_limit_error(params : Hash(String, JSON::Any)) : String?
+          raw = params["limit"]?
+          return unless raw
+          parsed = raw.raw.as?(Int64)
+          return if parsed && parsed >= 1 && parsed <= SEGMENTS_MAX_LIMIT
+          "limit must be an integer between 1 and #{SEGMENTS_MAX_LIMIT}"
+        end
+
+        private def self.segments_limit_of(params : Hash(String, JSON::Any)) : Int32
+          raw = params["limit"]?
+          parsed = raw ? raw.raw.as?(Int64) : nil
+          parsed ? parsed.to_i : SEGMENTS_DEFAULT_LIMIT
+        end
+
+        private def self.segment_json(segment : ::Sebas::Platform::Store::TopicSegment) : Hash(String, JSON::Any)
+          title = segment.topic_title
+          summary = segment.summary_text
+          tokens = segment.summary_tokens
+          sealed_at = segment.sealed_at
+          {
+            "segment_id"          => JSON::Any.new(segment.segment_id),
+            "seq"                 => JSON::Any.new(segment.seq.to_i64),
+            "topic_title"         => title ? JSON::Any.new(title) : JSON::Any.new(nil),
+            "summary_text"        => summary ? JSON::Any.new(summary) : JSON::Any.new(nil),
+            "summary_tokens"      => tokens ? JSON::Any.new(tokens.to_i64) : JSON::Any.new(nil),
+            "has_open_items"      => JSON::Any.new(segment.has_open_items),
+            "created_at"          => JSON::Any.new(segment.created_at),
+            "sealed_at"           => sealed_at ? JSON::Any.new(sealed_at) : JSON::Any.new(nil),
+            "first_transcript_id" => JSON::Any.new(segment.first_transcript_id),
+            "last_transcript_id"  => JSON::Any.new(segment.last_transcript_id),
+            "transcript_count"    => JSON::Any.new(::Sebas::Platform::Store::TopicSegmentView.transcript_count(segment)),
+          }
+        end
+
+        private def self.open_segment_json(segment : ::Sebas::Platform::Store::TopicSegment?) : JSON::Any
+          return JSON::Any.new(nil) unless segment
+          JSON::Any.new({
+            "seq"                 => JSON::Any.new(segment.seq.to_i64),
+            "first_transcript_id" => JSON::Any.new(segment.first_transcript_id),
+          })
         end
 
         private def self.entry_json(store : ::Sebas::Platform::Store::Store, row : ::Sebas::Platform::Store::SessionQueryRow,
