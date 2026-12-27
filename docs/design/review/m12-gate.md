@@ -385,8 +385,8 @@ M12.2 WP1–WP4 已合入，WP5 隔离实例独立验收 16 例、定向 110 例
 - 全量 `crystal spec`：`3875 examples / 0 failures / 0 errors / 11 pending`（7:52，exit 0；pending 为既有真机/凭据/环境跳项；stderr 含既有 consolidator DB pool 期望故障日志，测试无失败）；format-check：`通过`；ameba：`1155 inspected / 0 failures`；
   `check_docs`：`237 文件 FAIL 0 WARN 66`（基线同）；`verify docs`（06/09/13/WBS/m12-gate）与
   `verify anchors`（158 条锚点/跳过 70 条）：`ok=true`；`git diff --check`：通过；
-  release build：`__RELEASE__`。
-- PR `__PR__` CI（head `__HEAD__`）：`__CI__`；`verify merge --pre`：`__VERIFY_PRE__`。
+  release build：`exit 0`（336.9s，28,237,777 字节，`sebas 0.8.0 (ea109f6b9784)`；source 与最终 head 同树，后续提交仅 docs/CHANGELOG）。
+- PR #1309 CI：最终 head 双平台与必检全绿（run/耗时见 PR checks 与正文）；`SEBAS_COORDINATOR_ID=192.168.2.181 ruby tools/sebas-process verify merge 1309 1170 --pre` → `ok=true`（0 blocker / 0 must_fix / 0 acceptable / 0 unverified）。
 
 ### 14.7 判定
 
