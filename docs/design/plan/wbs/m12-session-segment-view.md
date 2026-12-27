@@ -131,3 +131,22 @@ M12 子期 M12.10，Automation order `[12, 10, n]`，排在 M12.9 之后；三�
   「沿用现有条目字段」保留旧字段不变）；`src/admin/service/sessions.cr` 不在 scope，归档 `sessions.read`
   `segment_seq` 仍沿 WP1 拒绝口径，段视图由 `SessionArchive.read_archive`/`replay_segments` 提供；
   WP3 验收/门禁与 m12-gate 段后续补齐。
+
+## 9. WP3 实施与验收记录（#1170）
+
+- 范围：仅 `spec/admin/`、`spec/sessions/`、`docs/` 与 `CHANGELOG.md`；未改 `src/`、`spec/tools/`、
+  `spec/platform/`、`spec/acceptance/` 或 proposals；产品实现由 WP1 #1168 / WP2 #1169 承担。
+- 新增验收 spec：`spec/admin/m12_10_wp3_acceptance_spec.cr`（E1 权限/双传输/84 条基线与路由快照、E2 段字段/
+  排序/open/退化、E3 夹取/游标/段内续页/raw 不回归/错误矩阵、E4 模型工具 scope_denied/topic_not_found、
+  E6/E7 归档 raw 回放与 segment_seq 拒绝、E8 数据面两字段与 E9 证据完整性；含四条 No-Go 负例对照）与
+  `spec/sessions/lifecycle/m12_10_archive_acceptance_spec.cr`（E5–E7 真实 GC v2 导出/段视图回放、v1 裸数组
+  兼容、sealed-only 无 open、间隔 id 段视图不丢段、空 segments 无段信息标记、非法/缺必填/未知版本矩阵）。
+- 文档：`06`/`09`/`13` 复核当前实现与 84 条实际基线并回写；`docs/design/review/m12-gate.md` §14 M12.10
+  证据/No-Go 矩阵/未实测清单；`CHANGELOG.md` `[Unreleased]` 含 PR 条目（正文 parenthetical）。
+- 跨仓：`ShiningRay/sebas-web` 的 `SessionsPage` 段卡片/展开按段拉取/收到新 transcript 推送刷新段列表
+  **未实测/未留证**（核查当前无对应 PR/issue；需独立仓开卡留证并回链 `#1080`/`#1170`）；主仓无 `web/` 目录。
+- 偏差/待确认：issue 文本 manifest「68 条基线」为旧口径，当前实际 84 条（`commands_manifest_spec` 与
+  `m12_3_email_fault_acceptance_spec` 同步）；E8 主仓数据面已验、跨仓前端展示未验；独立 Verifier 终验、
+  Maintainer Go/No-Go 与 v0.10.0 tag 待做。
+- 门禁与 CI：见 `docs/design/review/m12-gate.md` §14.6 与 PR 正文（定向/全量/format/ameba/check_docs/
+  verify docs/anchors/release/CI/verify merge --pre 实测记录）。

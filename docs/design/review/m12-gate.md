@@ -123,8 +123,7 @@
 - 验收夹具收尾（Windows CI 稳定性修复）：验收 Gateway 配置去除无关 email 通道，日志捕获收窄到 `sebas.gateway`；cap/legacy-cap 的 debounce 批次改为 1s 短窗并在 `gateway.shutdown` 前等待批处理完成（drain），避免遗留后台 worker/定时器在后续 spec 中触发异常终止；`M122Acc.cleanup` 做临时目录删除 + `Fiber.yield` + `GC.collect`。本机纤维探针确认收尾后无遗留命名 `sebas-*` worker/supervisor fiber，全量 `crystal spec` 最终 3525 examples 0 failures 0 errors。
 - 可留观察（既有行为，不阻断、未改源码）：1 MiB 是 HTTP 限读上限；默认调度 `max_pending_bytes=262144`，因此合法 ≤1 MiB 但 >256 KiB 的 body 在 admission 处回 429 `capacity exceeded` 而非 413/202（>1 MiB 仍 413）；本卡如实记录，未改实现；如产品要求 ≤1 MiB 全受理需另开卡调整 workflow batch/调度策略或澄清契约。
 - 文档与门禁：`ruby tools/check_docs.rb` → **检查 219 个 Markdown 文件：FAIL 0，WARN 64**（与基线一致，无新增；m12-gate/WBS 均在限额内）；改动文档 `verify docs`（`m12-gate.md`、WBS、`gates.md`）→ **ok=true**（0 blocker / 0 must_fix / 0 acceptable / 0 unverified；CHANGELOG 为固定件，按 PR marker/verify merge 口径）；`anchors_extract` + `verify anchors` → **156 条锚点、跳过 71 条外部引用，ok=true**；`crystal tool format --check` → exit 0；ameba → **1006 inspected, 0 failures**；release build `crystal build --release -o bin/sebas_m122.exe src/main.cr` → exit 0（234.3s、26,217,669 bytes、3 条既有弃用告警），`bin/sebas_m122.exe version` → `sebas 0.8.0 (b8551d73e541)`；release 二进制 CLI smoke（独立 `SEBAS_HOME` 临时目录）：`hooks secret set|rotate|delete github` 均 exit 0，stdout 分别为 `ok: hooks secret set/rotate/delete github`、无明文 secret 回显、临时 `data/secrets.vault` 已创建。
-- PR CI：**全绿**（run `51774626462` / verdict `51774626337`，head `f18f74e2`：`changes/docs/verify/e2e static/ameba/spec ubuntu/spec windows/verifier/final-verdict` 全 pass；Ubuntu spec 8m58s、Windows spec 10m53s；`publish verdict` 与 `release build` 按既有策略 skipping；最终文档头 CI 见 PR checks）；
-  按仓库政策 macOS 腿暂停（2026-12-22 起），release build 在 PR CI skipped 由本机实测补证。
+- PR CI：**全绿**（run `51774626462` / verdict `51774626337`，head `f18f74e2`：`changes/docs/verify/e2e static/ameba/spec ubuntu/spec windows/verifier/final-verdict` 全 pass；Ubuntu spec 8m58s、Windows spec 10m53s；`publish verdict` 与 `release build` 按既有策略 skipping；最终文档头 CI 见 PR checks）； 按仓库政策 macOS 腿暂停（2026-12-22 起），release build 在 PR CI skipped 由本机实测补证。
 
 ### 7.4 No-Go 红线复核（六条）
 
@@ -186,10 +185,8 @@ M12.2 WP1–WP4 已合入，WP5 隔离实例独立验收 16 例、定向 110 例
 | E15–E16 | 通过 | 标准四条/docs/anchors/CI 两平台见 §3；终验/Go-No-Go 待做 |
 
 - 本地：验收+相关定向 63 examples 0 failures；全量 3628 examples 2 failures/2 errors（仅既有 Windows 基线 4 项）。
-- 门禁：format/ameba 1041/check_docs/verify docs/anchors/release 见 acceptance §3；PR CI run 51839447594/
-  51839447591 全绿（ubuntu 3633/windows 3628 全过）；独立 Verifier 终验与 v0.10.0 未做（acceptance §6–§8）。
-- No-Go 七条本地均未复现；逐条证据见 m12.3-acceptance §7；未验证：真实 IMAP/真实语料/
-  Windows 发行包 charset 链/OS ACL/磁盘满/高并发/macOS 暂停；细节见 acceptance §6。
+- 门禁：format/ameba 1041/check_docs/verify docs/anchors/release 见 acceptance §3；PR CI run 51839447594/ 51839447591 全绿（ubuntu 3633/windows 3628 全过）；独立 Verifier 终验与 v0.10.0 未做（acceptance §6–§8）。
+- No-Go 七条本地均未复现；逐条证据见 m12.3-acceptance §7；未验证：真实 IMAP/真实语料/ Windows 发行包 charset 链/OS ACL/磁盘满/高并发/macOS 暂停；细节见 acceptance §6。
 
 ## 9. M12.4-WP5 独立验收段（#1052 / #1034，2026-12-25）
 - E1 通过：新 Gateway.new(config) 直投 queued/admission；无手动 get_or_create/目录/SOUL。
@@ -206,110 +203,47 @@ M12.2 WP1–WP4 已合入，WP5 隔离实例独立验收 16 例、定向 110 例
 - E12 证据已汇编：E1–E11 逐项见本节与 m12.4-acceptance.md §2–§7；独立 Verifier 终验/Go-No-Go 待做。
 
 ## 10. M12.6-WP6 独立验收段（#1070 / #1035，2026-12-26）
-- 性质：Implementer 自动化证据汇编（非独立 Verifier 终验/Go-No-Go）；详表见
-  [m12.6-acceptance.md](m12.6-acceptance.md) §1–§7。
-- E1–E16：通过（14 个新增验收例 + 既有通知/对照回归合并 72 examples 0 failures；逐项证据见
-  acceptance §3）。
-- 故障/负例：管理面参数闭集/409/404/501、unknown/archived skipped、容量 rejected、单目标失败隔离、
-  崩溃重放两窗口、畸形 payload 容错、配置严格/热更新保旧、自动源超限 WARN/日志脱敏均通过
-  （acceptance §4）。
-- 对照组：message_agent/collaboration expect_reply/幂等、admin account event、account-trigger
-  workflow、sessions.list 过滤、tools.allow/前台不回归（acceptance §3 E15）。
-- No-Go 八条本地均未复现（acceptance §5）；未验证项：真实 provider/health 抖动、大团队 token
-  成本、真实强杀崩溃时序、intent 落库后 payload 损坏 replay、macOS 暂停等（acceptance §6）。
-- 门禁与 CI：format/ameba（1109 inspected 0 failures）/check_docs/verify docs/anchors 结果及 PR CI
-  run 见 acceptance §2。
-- 判定：Implementer 自动化验收通过；独立 Verifier 终验与 Maintainer Go/No-Go 待做，WP6 未过不得
-  打 v0.10.0 tag。
+- 性质：Implementer 自动化证据汇编（非独立 Verifier 终验/Go-No-Go）；详表见 [m12.6-acceptance.md](m12.6-acceptance.md) §1–§7。
+- E1–E16：通过（14 个新增验收例 + 既有通知/对照回归合并 72 examples 0 failures；逐项证据见 acceptance §3）。
+- 故障/负例：管理面参数闭集/409/404/501、unknown/archived skipped、容量 rejected、单目标失败隔离、 崩溃重放两窗口、畸形 payload 容错、配置严格/热更新保旧、自动源超限 WARN/日志脱敏均通过 （acceptance §4）。
+- 对照组：message_agent/collaboration expect_reply/幂等、admin account event、account-trigger workflow、sessions.list 过滤、tools.allow/前台不回归（acceptance §3 E15）。
+- No-Go 八条本地均未复现（acceptance §5）；未验证项：真实 provider/health 抖动、大团队 token 成本、真实强杀崩溃时序、intent 落库后 payload 损坏 replay、macOS 暂停等（acceptance §6）。
+- 门禁与 CI：format/ameba（1109 inspected 0 failures）/check_docs/verify docs/anchors 结果及 PR CI run 见 acceptance §2。
+- 判定：Implementer 自动化验收通过；独立 Verifier 终验与 Maintainer Go/No-Go 待做，WP6 未过不得 打 v0.10.0 tag。
 
 ## 11. M12.7 独立验收段（#1158 / #1153，2026-12-27）
-- 性质：Implementer 自动化证据汇编（非独立 Verifier 终验/Go-No-Go）；详表与故障注入矩阵见
-  [m12.7-wp5-acceptance.md](m12.7-wp5-acceptance.md)；前置 WP1–WP4 证据见 m12.7-wp1..wp4-acceptance.md。
-- 交付：`src/plugins/context_{protocol,plugin_adapters,bridge,gateway_wiring}.cr`（显式 action
-  `context.build`/`context.compact`、严格输出校验、active 版本/批准 capability 快照、§12 runner 超时/watchdog/
-  ≤64 capability、有界 FTS5 `context.retrieval`、Q3 失败映射）、示例 `examples/plugins/context-strategy`、
-  spec 06/12/13 与 WBS/CHANGELOG 回写；未改 `src/platform/cli/`、`src/platform/store/`、`src/sessions/` 与提案。
-- E1–E3 通过：契约/权威字段、配置继承与非法/未知/未启用/未声明 provides/未批准/冲突拒绝、manifest 互斥与不静默替换
-  仍由 WP1 测试覆盖；本卡选择快照附 `source_dir` 不改变选择错误码。
-- E4–E6 通过：内置 builder/预算/有界检索对照不回归；插件检索经 `context.retrieval` 使用每次调用独立
-  `BoundedRetrieval`/`MemoryRetrieval`（调用次数/超时/缓存/结果/query 上界、owner scope、脱敏日志与 Q3）。
-- E7–E9 通过：turn 首轮/ReAct 每轮、不可删段/ReAct/当前输入、fail-closed + 显式 builtin 回退、`llm.request.before`
-  双路径冲突与同 turn 快照；定向回归 52 examples 0 failures，自动装配与显式 resolver 两条路径均通过。
-- E10–E12 通过：compactor 输出校验/来源 hash/版本/保留边界/提交归宿主/审计与重放零调用不回归；示例 compactor 经
-  `CompactionRuntime.resolve(..., resolver: bridge.compactor_resolver)` 端到端成功且 builtin 对照组输出不变。
-- E13 通过：§12 runner 派发（未声明 action 不 spawn、manifest/global 超时与 watchdog、capability ≤64、批准快照双重
-  授权、active 版本目录快照）；异常/超时/非法输出/删不可删段/伪造记忆引用/未授权能力/调用超限/检索限额均按稳定码
-  拒绝并 fail-closed（矩阵见 acceptance §2）。
-- E14 通过：示例「摘要+最近消息+FTS5 检索」在 Gateway 自动装配下端到端命中（Provider 收到宿主段、较早历史摘要、
-  检索 marker、当前输入仅一次）；默认配置仍 `builtin`，不静默替换；示例不含生产凭据且无文件/网络访问。
-- E15 通过（本地证据）：E1–E15 与未实测项已入本节与 acceptance §4/§6；spec 06/12/13、WBS、CHANGELOG 回写；
-  docs-check/verify docs/verify anchors、format、ameba 1136/0、release build 12,518,400 bytes、全量 spec 3813 例
-  （仅基线 5 项）；两平台 PR #1304 CI run 52008773231 全绿（ubuntu 11m46/windows 13m24）见 acceptance §7。
-- No-Go 六条本地均未复现（静默替换 builtin、`llm.request.before` 双路径、失败静默跳过、重放重调插件/检索、删不可删段、
-  越权凭据/任意文件网络）；证据见 acceptance §6。
-- 未实测：真实 mruby 解释器下的示例插件直跑（PR CI 缺省 CRuby shim；mruby workflow 仅路径触发）、真实 provider
-  tokenizer 差异、真实长会话检索延迟/召回、macOS 暂停腿、生产 CLI 归档/闲置压缩改接插件压缩器（`src/sessions`/CLI
-  非本卡 scope，compactor 经 resolver seam 装配，未伪装 builtin）、真实外部敏感凭据场景。
+- 性质：Implementer 自动化证据汇编（非独立 Verifier 终验/Go-No-Go）；详表与故障注入矩阵见 [m12.7-wp5-acceptance.md](m12.7-wp5-acceptance.md)；前置 WP1–WP4 证据见 m12.7-wp1..wp4-acceptance.md。
+- 交付：`src/plugins/context_{protocol,plugin_adapters,bridge,gateway_wiring}.cr`（显式 action `context.build`/`context.compact`、严格输出校验、active 版本/批准 capability 快照、§12 runner 超时/watchdog/ ≤64 capability、有界 FTS5 `context.retrieval`、Q3 失败映射）、示例 `examples/plugins/context-strategy`、 spec 06/12/13 与 WBS/CHANGELOG 回写；未改 `src/platform/cli/`、`src/platform/store/`、`src/sessions/` 与提案。
+- E1–E3 通过：契约/权威字段、配置继承与非法/未知/未启用/未声明 provides/未批准/冲突拒绝、manifest 互斥与不静默替换 仍由 WP1 测试覆盖；本卡选择快照附 `source_dir` 不改变选择错误码。
+- E4–E6 通过：内置 builder/预算/有界检索对照不回归；插件检索经 `context.retrieval` 使用每次调用独立 `BoundedRetrieval`/`MemoryRetrieval`（调用次数/超时/缓存/结果/query 上界、owner scope、脱敏日志与 Q3）。
+- E7–E9 通过：turn 首轮/ReAct 每轮、不可删段/ReAct/当前输入、fail-closed + 显式 builtin 回退、`llm.request.before` 双路径冲突与同 turn 快照；定向回归 52 examples 0 failures，自动装配与显式 resolver 两条路径均通过。
+- E10–E12 通过：compactor 输出校验/来源 hash/版本/保留边界/提交归宿主/审计与重放零调用不回归；示例 compactor 经 `CompactionRuntime.resolve(..., resolver: bridge.compactor_resolver)` 端到端成功且 builtin 对照组输出不变。
+- E13 通过：§12 runner 派发（未声明 action 不 spawn、manifest/global 超时与 watchdog、capability ≤64、批准快照双重 授权、active 版本目录快照）；异常/超时/非法输出/删不可删段/伪造记忆引用/未授权能力/调用超限/检索限额均按稳定码 拒绝并 fail-closed（矩阵见 acceptance §2）。
+- E14 通过：示例「摘要+最近消息+FTS5 检索」在 Gateway 自动装配下端到端命中（Provider 收到宿主段、较早历史摘要、 检索 marker、当前输入仅一次）；默认配置仍 `builtin`，不静默替换；示例不含生产凭据且无文件/网络访问。
+- E15 通过（本地证据）：E1–E15 与未实测项已入本节与 acceptance §4/§6；spec 06/12/13、WBS、CHANGELOG 回写； docs-check/verify docs/verify anchors、format、ameba 1136/0、release build 12,518,400 bytes、全量 spec 3813 例 （仅基线 5 项）；两平台 PR #1304 CI run 52008773231 全绿（ubuntu 11m46/windows 13m24）见 acceptance §7。
+- No-Go 六条本地均未复现（静默替换 builtin、`llm.request.before` 双路径、失败静默跳过、重放重调插件/检索、删不可删段、 越权凭据/任意文件网络）；证据见 acceptance §6。
+- 未实测：真实 mruby 解释器下的示例插件直跑（PR CI 缺省 CRuby shim；mruby workflow 仅路径触发）、真实 provider tokenizer 差异、真实长会话检索延迟/召回、macOS 暂停腿、生产 CLI 归档/闲置压缩改接插件压缩器（`src/sessions`/CLI 非本卡 scope，compactor 经 resolver seam 装配，未伪装 builtin）、真实外部敏感凭据场景。
 - 判定：Implementer 自动化验收通过；独立 Verifier 终验与 Maintainer Go/No-Go 待做，WP5 未过不得打 v0.10.0 tag。
 
 ## 12. M12.8 compaction 可观测性验收段（#1162 / #1081，2026-12-26）
-- 性质：Implementer 自动化验收证据（WP3 #1162），不是独立 Verifier 终验或 Maintainer Go/No-Go；
-  未改 `src/`、提案、`examples/`。前置：#1081 accepted-design（Q1–Q3=A）；WP1 #1160（PR #1261）、
-  WP2 #1161（PR #1298）。
+- 性质：Implementer 自动化验收证据（WP3 #1162），不是独立 Verifier 终验或 Maintainer Go/No-Go； 未改 `src/`、提案、`examples/`。前置：#1081 accepted-design（Q1–Q3=A）；WP1 #1160（PR #1261）、 WP2 #1161（PR #1298）。
 - 新增验收 spec（4 文件 10 examples，全过；与既有 WP1/WP2 8 文件合并回归 `86 examples, 0 failures`）：
-  - `spec/sessions/compaction/m12_8_compaction_observability_acceptance_spec.cr`（6 例）：E1–E4/E7 三路径日志、
-    失败/解析/压缩失败/启动崩溃、compactor 成功/截断、Store 字段闭集与脱敏；全部使用临时目录/临时 SQLite
-    与 `Time.utc` 相对时间。
-  - `spec/platform/cli/m12_8_new_command_log_acceptance_spec.cr`（1 例）：真实本地 Gateway + FakeProvider +
-    FakeSmtpServer 走 `/new`，验证单条统一 info、旧独立行不存在、回执不变、摘要/正文不落日志。
-  - `spec/platform/store/m12_8_session_query_acceptance_spec.cr`（2 例）：E5/E6 聚合值、open 不计、隐式 active
-    行与旧构造路径默认值；E8 索引集合与 `EXPLAIN QUERY PLAN`。
-  - `spec/admin/m12_8_sessions_fields_acceptance_spec.cr`（1 例）：真实 IPC/HTTP 双传输 `sessions.list`
-    同形、字段正反例、`fork_id`/既有字段不回归、`status=dormant` 过滤同形。
-- E1 通过：`Store#seal_topic_segment` 成功提交后一条 info，字段闭集 `session_key/segment_id/seq/anchor/
-  summary_tokens（有值）/sealed_at/source/event_id（有值）`；缺省省略可选字段且 `source=unknown`；无 open 段、
-  锚点越界回滚均无成功日志；字段名用 `event_id`（与 spec 06 口径一致）。
-- E2 通过：idle / `/new` / archive 三路径各恰好一条统一 info（`source=idle/new/archive`）；`/new` 实测旧
-  `new command sealed segment ...` 独立行不存在、回执仍含 `sealed segment <segment_id>`；`Lifecycle#seal_segment`
-  透传 `source`/`event_id`，归档不带 `summary_tokens`/`event_id`。
-- E3 通过：`LLMCompactor` 摘要成功 info 含 `model/input_entries/input_chars/summary_tokens`；截断 info 保留，
-  成功日志 `input_chars` 记原输入总字符数；provider 失败、空摘要、空输入无成功日志，日志不含最终摘要正文。
-- E4 通过：`IdleSealer#scan_once` 每轮结束打 debug `scanned=N sealed=M`（连续两轮实测 `scanned=2 sealed=1`
-  后 `scanned=2 sealed=0`）；解析失败与单会话压缩失败保留既有 warn + debug、段保持 open、无成功封口日志；
-  `start` 启动 info 与扫描异常 error 保留（捕获显示 `idle sealing supervisor started` / `idle sealing scan
-  crashed; next tick retries`）。
-- E5 通过：有 sealed 段的会话计数与 `MAX(sealed_at)` 正确；open 段即使带更晚的 `sealed_at` 也不计入；
-  无 sealed 段为 `0`/`null` 且显式保留键；dormant/archived/fork 与隐式 active 行同口径。
-- E6 通过：`SessionQueryRow` 主列表、单行、隐式 active 与旧 8 参默认构造均补齐 `0`/`null`；`sessions.list`
-  IPC 与 HTTP 载荷精确相等（含 `status=dormant` 过滤）；`fork_id` 仅在 fork 行保留、其余 null；既有
-  `agent_id/kind/status/last_active_at/archived_path/source/last_message` 等字段不回归。
-- E7 通过：成功/汇总/告警日志消息不含正文、摘要全文、凭据/环境 marker；成功日志只含标识、计数、token 数、
-  时间、model 名；`M128_*_SECRET_MARKER` 与正文未出现在三路径成功日志、compactor 日志、scan warn/debug 中
-  （验收断言覆盖捕获的 `message`；异常对象附属信息仍沿用日志框架既有行为，见未验证项）。
-- E8 通过：`session_topic_segments` 仅保留既有 3 个显式索引（`session_seq`/`session_last`/`open`；另有无覆盖
-  语义的 PK 自动索引），无 `sealed_at` 覆盖索引；`EXPLAIN QUERY PLAN` 两个聚合子查询均
-  `SEARCH seg USING INDEX idx_session_topic_segments_session_seq (session_key=?)`。本地大库观察（Windows 本机、
-  临时 SQLite、单进程、非生产基准）：1000 会话 × 5 段（4000 sealed + 1000 open）：`session_query_rows` +
-  `latest_transcripts` 5 次 7.1–12.2ms（中位 8.9ms），`sessions.list` 命令 18.2–30.2ms（中位 24.8ms）；
-  5000 会话 × 5 段（20000 sealed + 5000 open）：聚合 44.1–79.8ms（中位 63.9ms），命令 86.9–110.2ms
-  （中位 101.4ms）；结论：首版无需新增 `MAX(sealed_at)` 覆盖索引，后续按真实大库/并发再评估。
-- E9 通过：`docs/design/spec/06-session-memory.md`、`09-admin-protocol.md`、`13-module-layout.md` 已回写，
-  本 WBS 与本节记录验收；`CHANGELOG.md` `[Unreleased]` 条目随 PR 携带；文档门禁与 CI 结果见本段末与 PR。
-- No-Go 红线（WBS §5）均未复现：成功封口无日志、三路径字段不一致、`/new` 两条成功日志、无 sealed 段未
-  返回 `0/null`、日志含正文/摘要全文/凭据——逐项有上述新增验收例证据。
-- 未验证项：未在常驻生产 gateway 进程/真实 provider/真实邮箱与 IMAP 链路验证日志输出；`/new` 用隔离本机
-  Gateway + FakeProvider + FakeSmtpServer，idle/archive 用 Store/Lifecycle/IdleSealer 直接接线；大库为本地
-  临时库/单机观察而非生产长期库并发压测；真实 provider 返回的异常文案是否含敏感内容未单独脱敏验证；
-  独立 Verifier 终验、Maintainer Go/No-Go、M12 其他子期与 v0.10.0 发版未做；macOS CI 腿仍暂停。
-- 本地门禁（2026-12-26）：定向新增 10 examples / 0 failures；与既有 WP1/WP2 8 文件合并 86 examples /
-  0 failures；全量 `crystal spec` 3810 examples / 0 failures / 0 errors / 11 pending（7:43）；format-check
-  通过；ameba 1134 inspected / 0 failures；`check_docs` 236 文件 FAIL 0 WARN 66（与基线同）；`verify docs`
-  与 `verify anchors`（158 条锚点/跳过 70 条外部引用）ok=true；`git diff --check` 与新增行凭据启发式 0 命中；
-  release build exit 0（342.8s，27,861,620 字节，`sebas 0.8.0 (6b5ef772b731)`）；PR CI run `52007065025`
-  （head `f20286b2`）attempt 2 全绿：`changes`/`docs`/`verify`/`ameba`/`e2e static`/`verify`/`verifier`/
-  `final-verdict` pass，`spec / ubuntu-latest` 12m1s、`spec / windows-latest` 12m16s pass；attempt 1 的
-  ubuntu 唯一失败为既有 M11.6 token 触发测量性能 spec `m11_6_compaction_token_measure_acceptance_spec.cr:66`
-  时序抖动（`delta_total=-14.68` vs `>=5`），`gh run rerun --failed` 后通过，与本卡改动无关。
+  - `spec/sessions/compaction/m12_8_compaction_observability_acceptance_spec.cr`（6 例）：E1–E4/E7 三路径日志、 失败/解析/压缩失败/启动崩溃、compactor 成功/截断、Store 字段闭集与脱敏；全部使用临时目录/临时 SQLite 与 `Time.utc` 相对时间。
+  - `spec/platform/cli/m12_8_new_command_log_acceptance_spec.cr`（1 例）：真实本地 Gateway + FakeProvider + FakeSmtpServer 走 `/new`，验证单条统一 info、旧独立行不存在、回执不变、摘要/正文不落日志。
+  - `spec/platform/store/m12_8_session_query_acceptance_spec.cr`（2 例）：E5/E6 聚合值、open 不计、隐式 active 行与旧构造路径默认值；E8 索引集合与 `EXPLAIN QUERY PLAN`。
+  - `spec/admin/m12_8_sessions_fields_acceptance_spec.cr`（1 例）：真实 IPC/HTTP 双传输 `sessions.list` 同形、字段正反例、`fork_id`/既有字段不回归、`status=dormant` 过滤同形。
+- E1 通过：`Store#seal_topic_segment` 成功提交后一条 info，字段闭集 `session_key/segment_id/seq/anchor/ summary_tokens（有值）/sealed_at/source/event_id（有值）`；缺省省略可选字段且 `source=unknown`；无 open 段、 锚点越界回滚均无成功日志；字段名用 `event_id`（与 spec 06 口径一致）。
+- E2 通过：idle / `/new` / archive 三路径各恰好一条统一 info（`source=idle/new/archive`）；`/new` 实测旧 `new command sealed segment ...` 独立行不存在、回执仍含 `sealed segment <segment_id>`；`Lifecycle#seal_segment` 透传 `source`/`event_id`，归档不带 `summary_tokens`/`event_id`。
+- E3 通过：`LLMCompactor` 摘要成功 info 含 `model/input_entries/input_chars/summary_tokens`；截断 info 保留， 成功日志 `input_chars` 记原输入总字符数；provider 失败、空摘要、空输入无成功日志，日志不含最终摘要正文。
+- E4 通过：`IdleSealer#scan_once` 每轮结束打 debug `scanned=N sealed=M`（连续两轮实测 `scanned=2 sealed=1` 后 `scanned=2 sealed=0`）；解析失败与单会话压缩失败保留既有 warn + debug、段保持 open、无成功封口日志； `start` 启动 info 与扫描异常 error 保留（捕获显示 `idle sealing supervisor started` / `idle sealing scan crashed; next tick retries`）。
+- E5 通过：有 sealed 段的会话计数与 `MAX(sealed_at)` 正确；open 段即使带更晚的 `sealed_at` 也不计入； 无 sealed 段为 `0`/`null` 且显式保留键；dormant/archived/fork 与隐式 active 行同口径。
+- E6 通过：`SessionQueryRow` 主列表、单行、隐式 active 与旧 8 参默认构造均补齐 `0`/`null`；`sessions.list` IPC 与 HTTP 载荷精确相等（含 `status=dormant` 过滤）；`fork_id` 仅在 fork 行保留、其余 null；既有 `agent_id/kind/status/last_active_at/archived_path/source/last_message` 等字段不回归。
+- E7 通过：成功/汇总/告警日志消息不含正文、摘要全文、凭据/环境 marker；成功日志只含标识、计数、token 数、 时间、model 名；`M128_*_SECRET_MARKER` 与正文未出现在三路径成功日志、compactor 日志、scan warn/debug 中 （验收断言覆盖捕获的 `message`；异常对象附属信息仍沿用日志框架既有行为，见未验证项）。
+- E8 通过：`session_topic_segments` 仅保留既有 3 个显式索引（`session_seq`/`session_last`/`open`；另有无覆盖 语义的 PK 自动索引），无 `sealed_at` 覆盖索引；`EXPLAIN QUERY PLAN` 两个聚合子查询均 `SEARCH seg USING INDEX idx_session_topic_segments_session_seq (session_key=?)`。本地大库观察（Windows 本机、 临时 SQLite、单进程、非生产基准）：1000 会话 × 5 段（4000 sealed + 1000 open）：`session_query_rows` + `latest_transcripts` 5 次 7.1–12.2ms（中位 8.9ms），`sessions.list` 命令 18.2–30.2ms（中位 24.8ms）； 5000 会话 × 5 段（20000 sealed + 5000 open）：聚合 44.1–79.8ms（中位 63.9ms），命令 86.9–110.2ms （中位 101.4ms）；结论：首版无需新增 `MAX(sealed_at)` 覆盖索引，后续按真实大库/并发再评估。
+- E9 通过：`docs/design/spec/06-session-memory.md`、`09-admin-protocol.md`、`13-module-layout.md` 已回写， 本 WBS 与本节记录验收；`CHANGELOG.md` `[Unreleased]` 条目随 PR 携带；文档门禁与 CI 结果见本段末与 PR。
+- No-Go 红线（WBS §5）均未复现：成功封口无日志、三路径字段不一致、`/new` 两条成功日志、无 sealed 段未 返回 `0/null`、日志含正文/摘要全文/凭据——逐项有上述新增验收例证据。
+- 未验证项：未在常驻生产 gateway 进程/真实 provider/真实邮箱与 IMAP 链路验证日志输出；`/new` 用隔离本机 Gateway + FakeProvider + FakeSmtpServer，idle/archive 用 Store/Lifecycle/IdleSealer 直接接线；大库为本地 临时库/单机观察而非生产长期库并发压测；真实 provider 返回的异常文案是否含敏感内容未单独脱敏验证； 独立 Verifier 终验、Maintainer Go/No-Go、M12 其他子期与 v0.10.0 发版未做；macOS CI 腿仍暂停。
+- 本地门禁（2026-12-26）：定向新增 10 examples / 0 failures；与既有 WP1/WP2 8 文件合并 86 examples / 0 failures；全量 `crystal spec` 3810 examples / 0 failures / 0 errors / 11 pending（7:43）；format-check 通过；ameba 1134 inspected / 0 failures；`check_docs` 236 文件 FAIL 0 WARN 66（与基线同）；`verify docs` 与 `verify anchors`（158 条锚点/跳过 70 条外部引用）ok=true；`git diff --check` 与新增行凭据启发式 0 命中； release build exit 0（342.8s，27,861,620 字节，`sebas 0.8.0 (6b5ef772b731)`）；PR CI run `52007065025` （head `f20286b2`）attempt 2 全绿：`changes`/`docs`/`verify`/`ameba`/`e2e static`/`verify`/`verifier`/ `final-verdict` pass，`spec / ubuntu-latest` 12m1s、`spec / windows-latest` 12m16s pass；attempt 1 的 ubuntu 唯一失败为既有 M11.6 token 触发测量性能 spec `m11_6_compaction_token_measure_acceptance_spec.cr:66` 时序抖动（`delta_total=-14.68` vs `>=5`），`gh run rerun --failed` 后通过，与本卡改动无关。
 - 判定：Implementer 自动化验收通过；独立 Verifier 终验与 Go/No-Go 待做，WP3 未过不得打 v0.10.0 tag。
 
 ## 13. M12.9 Agent 配置自省验收段（#1163 / WP3 #1166，2026-12-27）
@@ -320,48 +254,20 @@ M12.2 WP1–WP4 已合入，WP5 隔离实例独立验收 16 例、定向 110 例
 
 ### 13.1 实现落点（复核当前 main）
 
-- WP1：`src/agents/self_config_view.cr` `SelfConfigView` 纯投影器（四分区闭集、`schema_version=1`、来源层、
-  未知/未装配 `null`/`unavailable`、脱敏字段）；`src/agents/provider_secret_status.cr` 与
-  `src/tools/view_projection.cr` 分别为密钥状态、工具面差集共享原语。
-- WP2：`src/tools/config_view_self_tool.cr` 只读工具；`src/tools/executor.cr` 默认注册；
-  `src/tools/face.cr` `SOURCE_CONFIG`；`src/agents/reception/reception.cr`
-  `READ_ONLY_TOOLS=["session.read","config.view_self"]`；`src/platform/cli/gateway_turn.cr` per-turn 身份/快照绑定；
-  未改 `gateway_dispatch.cr`（≤400 行）。
+- WP1：`src/agents/self_config_view.cr` `SelfConfigView` 纯投影器（四分区闭集、`schema_version=1`、来源层、 未知/未装配 `null`/`unavailable`、脱敏字段）；`src/agents/provider_secret_status.cr` 与 `src/tools/view_projection.cr` 分别为密钥状态、工具面差集共享原语。
+- WP2：`src/tools/config_view_self_tool.cr` 只读工具；`src/tools/executor.cr` 默认注册； `src/tools/face.cr` `SOURCE_CONFIG`；`src/agents/reception/reception.cr` `READ_ONLY_TOOLS=["session.read","config.view_self"]`；`src/platform/cli/gateway_turn.cr` per-turn 身份/快照绑定； 未改 `gateway_dispatch.cr`（≤400 行）。
 
 ### 13.2 E1–E9 逐项证据
 
-- E1 通过：`spec/agents/m12_9_self_config_view_acceptance_spec.cr` 断言 `schema_version=1`、顶层/四分区键闭集、
-  固定顺序、数组稳定排序、同输入同输出；`spec/agents/self_config_view_spec.cr` 补版本化结构样例。
-- E2 通过：来源层 `default/global/agent/unavailable` 与逐字段 `sources`；未知 agent 四分区全
-  `null/unavailable`；`resolution=nil`/`face=nil`/`skills_visible=nil` 时对应字段显式 `null`，不静默省略
-  （`m12_9_self_config_view_acceptance_spec.cr` E2 与 `self_config_view_spec.cr`）。
-- E3 通过：脱敏负例矩阵断言投影/工具输出/审计不含环境替换值、字面 API key、vault 明文、私钥标记、HTTP token、
-  渠道密码、`base_url`/`https://`/连接串、原始 YAML（`providers:`/`gateway:`/`credentials:`）、其他 agent
-  display/category/skill、自身非视图字段与运维字段；密钥只报 `configured|missing`
-  （`m12_9_self_config_view_acceptance_spec.cr` E3、`m12_9_config_view_self_acceptance_spec.cr` E5/E3）。
-- E4 通过：复用 `ProvidersView`/`ToolsView`/`Face` 口径——`tools.effective` 与 `Face#names` 排序一致，
-  `tools.excluded` 与 `Tools::ViewProjection.excluded_payload` 逐项一致，`api_key.status` 与
-  `ProviderSecretStatus.status` 同源；既有 `view_projection_spec`/`tools_view_spec` 与全量回归不回归。
-- E5 通过：`config.view_self` 为 `ReadOnly`/`Safe`/`Low`；输入闭集仅可选 `section`（四分区），默认摘要与
-  指定分区返回形状稳定；`agent_id`/路径/raw/未知分区/非字符串/非对象均 `invalid_args`（Permanent）且不调用
-  投影器；未绑定 turn `context_unavailable`；`session_key` agent 段不一致 `scope_denied`；
-  目标由 Gateway turn 已认证身份派生（`m12_9_config_view_self_acceptance_spec.cr`、
-  `m12_9_config_view_self_snapshot_acceptance_spec.cr` 与既有 `config_view_self_*_spec.cr`）。
-- E6 通过：默认注册且默认可发现；`tools.allow` 排除 `config.view_self` 时 `source=config`、`reason=tools.allow`；
-  allow 仅 `config.view_self` 时仍只读；前台 `READ_ONLY_TOOLS` 保留 `session.read`+`config.view_self`、
-  其余工具 `front_desk_narrowed`，有效面无 `file.write`/`message.send`/`command.exec`；真实前台 turn
-  agent=reception 成功调用且无写能力；`Fork::DEFAULT_READ_ONLY` 不变；`dispatch_size_spec` 通过。
-- E7 通过：成功/分区/非法/跨身份调用均写 `tools.config_view_self` 审计，字段为
-  `agent/session/turn/tool/section/status`（样例：
-  `config.view_self audit agent=main session=agent:main:test-acc:email:known@example.com turn=turn:evt-m129-e5 tool=config.view_self section=model status=ok`）；
-  审计与错误不含视图内容、秘密、`base_url` 或异常文案（工具与 Gateway turn 验收均断言）。
-- E8 通过：投影器对同一快照同输入同输出且不读 `Config::CURRENT`（纯函数验收）；真实隔离 Gateway 用阻塞
-  Provider 验证：turn A 在 provider 调用阻塞期间热更新到 v2，A 保持 turn 起始 v1 快照、并发 turn B 取 v2；
-  A 仍含 `"model":"v1"`、B 含 `"model":"v2"`，同 turn 不混用，审计两 turn 各自记录
-  （`m12_9_config_view_self_snapshot_acceptance_spec.cr` E8）。
-- E9 通过：文档回写 `08-multi-agent.md` §8.8、`09-admin-protocol.md` 工具面/旧只读声明修正、
-  `10-security.md` §10.13、`13-module-layout.md`、WBS §8 与本段；`CHANGELOG.md` `[Unreleased]` 含本卡条目；
-  docs-check/verify docs/anchors 见 §13.5。
+- E1 通过：`spec/agents/m12_9_self_config_view_acceptance_spec.cr` 断言 `schema_version=1`、顶层/四分区键闭集、 固定顺序、数组稳定排序、同输入同输出；`spec/agents/self_config_view_spec.cr` 补版本化结构样例。
+- E2 通过：来源层 `default/global/agent/unavailable` 与逐字段 `sources`；未知 agent 四分区全 `null/unavailable`；`resolution=nil`/`face=nil`/`skills_visible=nil` 时对应字段显式 `null`，不静默省略 （`m12_9_self_config_view_acceptance_spec.cr` E2 与 `self_config_view_spec.cr`）。
+- E3 通过：脱敏负例矩阵断言投影/工具输出/审计不含环境替换值、字面 API key、vault 明文、私钥标记、HTTP token、 渠道密码、`base_url`/`https://`/连接串、原始 YAML（`providers:`/`gateway:`/`credentials:`）、其他 agent display/category/skill、自身非视图字段与运维字段；密钥只报 `configured|missing` （`m12_9_self_config_view_acceptance_spec.cr` E3、`m12_9_config_view_self_acceptance_spec.cr` E5/E3）。
+- E4 通过：复用 `ProvidersView`/`ToolsView`/`Face` 口径——`tools.effective` 与 `Face#names` 排序一致， `tools.excluded` 与 `Tools::ViewProjection.excluded_payload` 逐项一致，`api_key.status` 与 `ProviderSecretStatus.status` 同源；既有 `view_projection_spec`/`tools_view_spec` 与全量回归不回归。
+- E5 通过：`config.view_self` 为 `ReadOnly`/`Safe`/`Low`；输入闭集仅可选 `section`（四分区），默认摘要与 指定分区返回形状稳定；`agent_id`/路径/raw/未知分区/非字符串/非对象均 `invalid_args`（Permanent）且不调用 投影器；未绑定 turn `context_unavailable`；`session_key` agent 段不一致 `scope_denied`； 目标由 Gateway turn 已认证身份派生（`m12_9_config_view_self_acceptance_spec.cr`、 `m12_9_config_view_self_snapshot_acceptance_spec.cr` 与既有 `config_view_self_*_spec.cr`）。
+- E6 通过：默认注册且默认可发现；`tools.allow` 排除 `config.view_self` 时 `source=config`、`reason=tools.allow`； allow 仅 `config.view_self` 时仍只读；前台 `READ_ONLY_TOOLS` 保留 `session.read`+`config.view_self`、 其余工具 `front_desk_narrowed`，有效面无 `file.write`/`message.send`/`command.exec`；真实前台 turn agent=reception 成功调用且无写能力；`Fork::DEFAULT_READ_ONLY` 不变；`dispatch_size_spec` 通过。
+- E7 通过：成功/分区/非法/跨身份调用均写 `tools.config_view_self` 审计，字段为 `agent/session/turn/tool/section/status`（样例： `config.view_self audit agent=main session=agent:main:test-acc:email:known@example.com turn=turn:evt-m129-e5 tool=config.view_self section=model status=ok`）； 审计与错误不含视图内容、秘密、`base_url` 或异常文案（工具与 Gateway turn 验收均断言）。
+- E8 通过：投影器对同一快照同输入同输出且不读 `Config::CURRENT`（纯函数验收）；真实隔离 Gateway 用阻塞 Provider 验证：turn A 在 provider 调用阻塞期间热更新到 v2，A 保持 turn 起始 v1 快照、并发 turn B 取 v2； A 仍含 `"model":"v1"`、B 含 `"model":"v2"`，同 turn 不混用，审计两 turn 各自记录 （`m12_9_config_view_self_snapshot_acceptance_spec.cr` E8）。
+- E9 通过：文档回写 `08-multi-agent.md` §8.8、`09-admin-protocol.md` 工具面/旧只读声明修正、 `10-security.md` §10.13、`13-module-layout.md`、WBS §8 与本段；`CHANGELOG.md` `[Unreleased]` 含本卡条目； docs-check/verify docs/anchors 见 §13.5。
 
 ### 13.3 No-Go 红线负例矩阵（逐项未复现）
 
@@ -375,25 +281,114 @@ M12.2 WP1–WP4 已合入，WP5 隔离实例独立验收 16 例、定向 110 例
 
 ### 13.4 未验证/未实测清单
 
-- 未在真实 LLM provider/真实模型上验证按视图回答自身配置的遵循度；未在常驻生产 gateway/真实邮箱与 IMAP、
-  真实渠道链路验证；验收使用隔离临时目录、本地 Gateway + FakeProvider/Fake SMTP、假 vault/注入配置。
-- 未验证真实 keyring/vault 加密实现与生产密钥轮换下的视图输出（仅共享 `ProviderSecretStatus` 判定与假 vault
-  脱敏负例）；未验证其他生产运维面字段全量枚举，仅以本卡字段闭集与负例 marker 覆盖。
-- 阶段 B `config.update_self` 写入/审批/并发 CAS、`file.write`/`command.exec` 收紧、其他 agent/全局配置查询、
-  system prompt 注入、管理面命令均未实现（非目标）；不宣称已交付。
+- 未在真实 LLM provider/真实模型上验证按视图回答自身配置的遵循度；未在常驻生产 gateway/真实邮箱与 IMAP、 真实渠道链路验证；验收使用隔离临时目录、本地 Gateway + FakeProvider/Fake SMTP、假 vault/注入配置。
+- 未验证真实 keyring/vault 加密实现与生产密钥轮换下的视图输出（仅共享 `ProviderSecretStatus` 判定与假 vault 脱敏负例）；未验证其他生产运维面字段全量枚举，仅以本卡字段闭集与负例 marker 覆盖。
+- 阶段 B `config.update_self` 写入/审批/并发 CAS、`file.write`/`command.exec` 收紧、其他 agent/全局配置查询、 system prompt 注入、管理面命令均未实现（非目标）；不宣称已交付。
 - macOS CI 腿按仓库政策暂停；独立 Verifier 终验、Maintainer Go/No-Go、M12 其他子期清零与 v0.10.0 发版未做。
 
 ### 13.5 本地门禁与 CI 记录
 
-- 定向新增验收：`spec/agents/m12_9_self_config_view_acceptance_spec.cr`（5 例）、
-  `spec/tools/m12_9_config_view_self_acceptance_spec.cr`（6 例）、
-  `spec/platform/cli/m12_9_config_view_self_snapshot_acceptance_spec.cr`（4 例）→ `15 examples / 0 failures`。
-- 全量 `crystal spec`：`3855 examples / 0 failures / 0 errors / 11 pending`（7:44）；format-check 通过；ameba
-  `1147 inspected / 0 failures`；`check_docs` 237 文件 `FAIL 0 WARN 66`（基线同）；`verify docs`（08/09/10/13/WBS/m12-gate）
-  与 `verify anchors`（157 条锚点/跳过 70 条）ok=true；`git diff --check` 与新增行凭据启发式 0 命中。
-- release build exit 0（330.1s，28,138,570 字节，`sebas 0.8.0 (a6e6da2ced0b)`；source 与最终 head 同树）；
-  PR #1306 CI run `52050817442`（head `051b3326`，attempt 1）全绿：`changes`/`docs`/`verify`/`ameba`/`e2e static`/
-  `verifier`/`final-verdict` pass，`spec / ubuntu-latest` 12m16s、`spec / windows-latest` 14m0s pass。
+- 定向新增验收：`spec/agents/m12_9_self_config_view_acceptance_spec.cr`（5 例）、 `spec/tools/m12_9_config_view_self_acceptance_spec.cr`（6 例）、 `spec/platform/cli/m12_9_config_view_self_snapshot_acceptance_spec.cr`（4 例）→ `15 examples / 0 failures`。
+- 全量 `crystal spec`：`3855 examples / 0 failures / 0 errors / 11 pending`（7:44）；format-check 通过；ameba `1147 inspected / 0 failures`；`check_docs` 237 文件 `FAIL 0 WARN 66`（基线同）；`verify docs`（08/09/10/13/WBS/m12-gate） 与 `verify anchors`（157 条锚点/跳过 70 条）ok=true；`git diff --check` 与新增行凭据启发式 0 命中。
+- release build exit 0（330.1s，28,138,570 字节，`sebas 0.8.0 (a6e6da2ced0b)`；source 与最终 head 同树）； PR #1306 CI run `52050817442`（head `051b3326`，attempt 1）全绿：`changes`/`docs`/`verify`/`ameba`/`e2e static`/ `verifier`/`final-verdict` pass，`spec / ubuntu-latest` 12m16s、`spec / windows-latest` 14m0s pass。
 
-- 判定：Implementer 自动化验收通过（E1–E9 复核、No-Go 五条未复现）；独立 Verifier 终验与 Maintainer
-  Go/No-Go 待做；WP3 未过不得打 v0.10.0 tag。
+- 判定：Implementer 自动化验收通过（E1–E9 复核、No-Go 五条未复现）；独立 Verifier 终验与 Maintainer Go/No-Go 待做；WP3 未过不得打 v0.10.0 tag。
+
+## 14. M12.10 会话历史段视图验收段（#1080 / WP3 #1170，2026-12-27）
+
+> 契约：[session-segment-view.md](../proposals/session-segment-view.md) §7–§8（E1–E9）；前序
+> WP1 #1168/PR #1307（`sessions.segments`、`sessions.read` `segment_seq`、`TopicSegmentView` 共用原语）与
+> WP2 #1169/PR #1308（`SessionArchive` v2 信封、GC 归档导出 v2、`ArchiveCodec`/`ArchiveSegmentView`/`replay_segments`、
+> v1 裸数组兼容、sealed-only 退化）。本段为 WP3 独立验收证据汇编；不改产品实现、前端在独立仓
+> `ShiningRay/sebas-web`；WP3 未过不得打 v0.10.0 tag。
+
+### 14.1 实现落点（复核当前 main 35fe1229）
+
+- WP1：`src/admin/service/sessions.cr` 的 `sessions.segments`（GET，须 token）与 `sessions.read` 可选
+  `segment_seq` 段范围夹取/段内游标；`src/platform/store/topic_segment_view.cr` 共用取数原语；
+  `src/admin/service/commands.cr` 注册 84 条基线（issue 文本「68 条基线」为旧口径；当前
+  `spec/admin/commands_manifest_spec.cr` 与 `spec/acceptance/m12_3_email_fault_acceptance_spec.cr` 实际基线均 84 条）。
+- WP2：`src/sessions/lifecycle/lifecycle.cr` GC 导出 v2 信封（`schema_version=2`/`session_key`/
+  `transcripts` 旧字段 + 归档内 `id` 映射/`segments` 12 字段闭集，open 已封口）；
+  `src/admin/ipc/session_archive.cr` 解析与段视图、`session_query.cr` 的 `SessionArchive.replay` v1/v2 兼容。
+- WP3（本卡）：仅 `spec/admin/`、`spec/sessions/`、`docs/` 与 `CHANGELOG.md`；新增
+  `spec/admin/m12_10_wp3_acceptance_spec.cr` 与 `spec/sessions/lifecycle/m12_10_archive_acceptance_spec.cr`，
+  未改 `src/`、`spec/tools/`、`spec/platform/`、`spec/acceptance/` 或 proposals。
+
+### 14.2 E1–E9 逐项证据
+
+- E1 通过：`spec/admin/m12_10_wp3_acceptance_spec.cr` 断言 registry/route_table 84 条基线（含
+  `sessions.segments GET /api/v1/sessions.segments`、`sessions.list` 匿名不变）、`auth_required?` 为真；
+  双传输（IPC+HTTP）匿名请求被拒（HTTP 401、IPC 错误），带 token 同形同载荷；`commands_manifest_spec`
+  与路由快照回归通过。
+- E2 通过：段视图字段闭集（11 字段含 `transcript_count`）、sealed 按 seq 倒序、open 标记
+  `{seq, first_transcript_id}` 或 null、limit(2) 截断但 open 仍返回；不合法 limit/缺失/空白/非字符串
+  session_key 结构化 400 `invalid_request`；`fork_child` 空 sealed/null open；已归档只剩 sealed 段无 open；
+  无段/不存在会话 `sealed=[]`/`open=null`；空段（first=1,last=0）`transcript_count=0`。
+- E3 通过：`sessions.read` `segment_seq` 按 `[first,last]` 夹取、open 段取 `>=first`；段内 `limit` 续页
+  `next_cursor` 落段内、`after_cursor` 优先夹取且低于段首夹到段首、超出段尾返回空且 `has_more=false`；
+  非法值（0/-1/"abc"/true）400 `invalid_request`，不存在 seq 400 结构化错误；raw 路径调用前后载荷逐字段一致、
+  cursor/无 segment 参数形状不回归；双传输 HTTP 查询串与 IPC 载荷一致。
+- E4 通过：`spec/admin/m12_10_wp3_acceptance_spec.cr` 模型工具分支断言 `SessionTopicsTool`/
+  `SessionTopicReadTool` 当前会话正常、跨会话 `scope_denied`、未知 seq `topic_not_found`；既有
+  `spec/tools/m12_10_topic_segment_view_spec.cr` 与 `topic_tools_spec.cr` 不回归（共用
+  `TopicSegmentView` 取数原语，未改工具实现）。
+- E5 通过：`spec/sessions/lifecycle/m12_10_archive_acceptance_spec.cr` 用真实 `lifecycle.archive` +
+  `gc_archived` 验证 v2 信封顶层闭集、`transcripts` 旧字段 + id 映射、`segments` 12 字段闭集来自
+  `session_topic_segments`、GC 后 open 段已封口无 open；既有 `archive_v2_spec.cr` 对照不回归。
+- E6 通过：v2 段视图回放 `read_archive`/`replay_segments`/`replay_segment` 提供段摘要 + 按 id 精确定位
+  段范围原文（含全局 id 间隔夹具）；只剩 sealed 段 `open_segment=nil`/`has_open_segment=false` 不报错；
+  v1 旧裸数组整份回放且 `no_segment_info=true`；v2 空 segments 显式无段信息标记；非法/缺必填/未知版本/
+  闭集或类型/段范围/重复 seq 或 id 全部 `ArchiveUnavailable`（含缺失文件与坏 v1 数组）。
+- E7 通过：GC 后 SQLite `session_topic_segments` 段行保留（sealed 两段仍可读）、transcripts 删除、搜索索引
+  清理、`archived_path` 写回、二次 GC 0、agent 归档会话 raw 回放内容与旧 schema 不回归；v1 旧归档回放
+  正常；`sessions.read` 在归档路径拒绝 `segment_seq`/`after_cursor` 并可读 v2 段视图。
+- E8 通过（主仓数据面；跨仓见 §14.4）：`sessions.list` entries 带 `sealed_segment_count` 与
+  `last_sealed_at`（#1081 前端两字段），`sessions.segments`/`sessions.read`/`segment_seq` 双传输同形可供
+  `SessionsPage` 段卡片/展开按段拉取/收到新 transcript 推送刷新消费；主仓无 `web/` 目录（验收断言）。
+- E9 文档门禁：`docs-check`、`verify docs`、`verify anchors` 见 §14.6；本段已写入 m12-gate M12.10 证据与
+  未实测清单；`09`/`06`/`13`/WBS/CHANGELOG 已回写（含 84 条实际基线说明与归档 v2 格式）。
+
+### 14.3 No-Go 红线负例矩阵（逐项未复现）
+
+| 红线 | 负例证据 | 结论 |
+|---|---|---|
+| `sessions.segments` 匿名可读 | E1：HTTP 无 token 401、IPC 未认证握手错误；`anonymous=false`/`auth_required?=true`；仅 `sessions.list` 匿名 | 未复现 |
+| `segment_seq` 破坏 raw `sessions.read` | E3：raw 调用前后载荷逐字段相等、无 cursor/段夹取污染；非法/不存在 seq 仅错误不退化；归档 raw 回放不回归 | 未复现 |
+| v1 旧归档不可回放 | E6/E7：v1 裸数组夹具整份回放、sender 投影与无段信息标记正常；坏 v1 数组仍 `ArchiveUnavailable`；既有 v1 对照 spec 全过 | 未复现 |
+| v2 段视图丢段 | E5/E6：GC 导出 2 段完整闭集；sealed-only/间隔 id 夹具段数、段摘要、段范围原文与条目总数守恒（4=4），空段显式标记 | 未复现 |
+
+### 14.4 跨仓 sebas-web 回链状态（未实测/未留证）
+
+- 核查（2026-12-27，`gh pr list --repo ShiningRay/sebas-web --state all --limit 100 --search "segment OR sessions OR M12.10 OR 段视图 OR 段卡片"`、
+  `gh api repos/ShiningRay/sebas-web/branches` 与 issue 搜索）：`ShiningRay/sebas-web` 当前无 M12.10/SessionsPage
+  段卡片相关 PR、issue 或分支（现有分支仅 dependabot/main/既有 feature）；最新相关 PR 为已合并的 PR #27
+  （记忆 tab 接真实 memory.* 数据）及既有 sessions PR #17（Markdown 渲染），均非段视图；未发现段视图前端改动。
+- 结论：跨仓前端（`SessionsPage` 段卡片、展开按段拉取、收到新 transcript 推送刷新段列表）**未实测/未留证**；
+  本卡未向 `sebas-web` 写入、未编造链接。
+- 需要的 Maintainer/后续动作：在独立仓开前端卡/PR 实现并留证，回链 `#1080`/`#1170`；主仓只提供 E8 数据面
+  契约；浏览器/E2E/真实推送刷新与前后端联调未测。主仓 scope 未写该仓路径。
+
+### 14.5 未验证/未实测清单
+
+- 跨仓 `sebas-web` 前端 PR、浏览器渲染、段卡片展开/按段请求、新 transcript 推送刷新与前后端联调未实测/未留证。
+- 真实生产库/大数据量段性能与超大历史会话翻页未压测；仅隔离临时 SQLite 与本地 Gateway/HTTP 验收。
+- 独立 Verifier 终验、Maintainer Go/No-Go、M12 其他子期清零、v0.10.0 发版与 tag 未做；WP3 未过不得打 tag。
+- macOS CI 腿按仓库政策暂停；Windows 既有基线失败（`gateway_spec` M0 共享 bin junction、`tui_cli`/`runner_wp5`/
+  `plugin_lifecycle` 符号链权限）与偶发性能抖动按本轮本地/CI 结果如实记录（见 §14.6）；非本卡改动不宣称已修。
+
+### 14.6 本地门禁与 CI 记录
+
+- 新增验收：`spec/admin/m12_10_wp3_acceptance_spec.cr`（6 例）+
+  `spec/sessions/lifecycle/m12_10_archive_acceptance_spec.cr`（3 例）→ `9 examples / 0 failures`；
+  M12.10 相关定向（含 WP1/WP2 既有验收、模型工具与 manifest）→ `32 examples / 0 failures`。
+- 全量 `crystal spec`：`3875 examples / 0 failures / 0 errors / 11 pending`（7:52，exit 0；pending 为既有真机/凭据/环境跳项；stderr 含既有 consolidator DB pool 期望故障日志，测试无失败）；format-check：`通过`；ameba：`1155 inspected / 0 failures`；
+  `check_docs`：`237 文件 FAIL 0 WARN 66`（基线同）；`verify docs`（06/09/13/WBS/m12-gate）与
+  `verify anchors`（158 条锚点/跳过 70 条）：`ok=true`；`git diff --check`：通过；
+  release build：`__RELEASE__`。
+- PR `__PR__` CI（head `__HEAD__`）：`__CI__`；`verify merge --pre`：`__VERIFY_PRE__`。
+
+### 14.7 判定
+
+- Implementer 自动化验收通过（E1–E9 复核、No-Go 四条未复现；E8 跨仓前端未实测/未留证已单列）；
+  独立 Verifier 终验与 Maintainer Go/No-Go 待做；WP3 未过不得打 v0.10.0 tag。
