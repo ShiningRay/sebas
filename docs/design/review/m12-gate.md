@@ -390,7 +390,10 @@ M12.2 WP1–WP4 已合入，WP5 隔离实例独立验收 16 例、定向 110 例
   `spec/platform/cli/m12_9_config_view_self_snapshot_acceptance_spec.cr`（4 例）→ `15 examples / 0 failures`。
 - 全量 `crystal spec`：`3855 examples / 0 failures / 0 errors / 11 pending`（7:44）；format-check 通过；ameba
   `1147 inspected / 0 failures`；`check_docs` 237 文件 `FAIL 0 WARN 66`（基线同）；`verify docs`（08/09/10/13/WBS/m12-gate）
-  与 `verify anchors`（157 条锚点/跳过 70 条）ok=true；`git diff --check` 与新增行凭据启发式 0 命中；release build/PR CI 后续补记。
+  与 `verify anchors`（157 条锚点/跳过 70 条）ok=true；`git diff --check` 与新增行凭据启发式 0 命中。
+- release build exit 0（330.1s，28,138,570 字节，`sebas 0.8.0 (a6e6da2ced0b)`；source 与最终 head 同树）；
+  PR #1306 CI run `52050817442`（head `051b3326`，attempt 1）全绿：`changes`/`docs`/`verify`/`ameba`/`e2e static`/
+  `verifier`/`final-verdict` pass，`spec / ubuntu-latest` 12m16s、`spec / windows-latest` 14m0s pass。
 
 - 判定：Implementer 自动化验收通过（E1–E9 复核、No-Go 五条未复现）；独立 Verifier 终验与 Maintainer
   Go/No-Go 待做；WP3 未过不得打 v0.10.0 tag。
