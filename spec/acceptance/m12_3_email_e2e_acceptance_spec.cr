@@ -539,7 +539,7 @@ module Sebas
         tool.side_effect.should eq(Tools::SideEffect::FileWrite)
         tool.self_records_effects?.should be_true
         Tools::Face.source_of("message.raw").should eq("base")
-        Agents::Reception::READ_ONLY_TOOLS.should eq(["session.read"])
+        Agents::Reception::READ_ONLY_TOOLS.should eq(["session.read", "config.view_self"])
         Agents::Reception::READ_ONLY_TOOLS.includes?("message.raw").should be_false
         Orchestration::Fork::Capability::DEFAULT_READ_ONLY.should eq(["memory.search", "session.read"])
         Orchestration::Fork::Capability::DEFAULT_READ_ONLY.includes?("message.raw").should be_false
@@ -549,7 +549,7 @@ module Sebas
         restricted.names.should eq(["session.read"])
         restricted.excluded.map { |e| {e.name, e.source, e.reason} }.should contain({"message.raw", "base", "tools.allow"})
         front = Tools::Face.build_with_allow(channels, nil, ["*"], true, config: gateway.config)
-        front.names.should eq(["session.read"])
+        front.names.should eq(["session.read", "config.view_self"])
         front.excluded.map { |e| {e.name, e.source, e.reason} }.should contain({"message.raw", "base", "front_desk_narrowed"})
         view = Admin::Service::ToolsView.new(channels, nil, config_provider: -> { gateway.config })
         view_payload = JSON.parse((view.list({} of String => JSON::Any).payload || raise "missing tools.list").to_json)

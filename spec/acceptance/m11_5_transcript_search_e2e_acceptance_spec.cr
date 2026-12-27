@@ -256,7 +256,7 @@ module Sebas
     end
 
     it "E9 工具面不变项：reception/fork 默认档、workflow 白名单不含 session.search；默认工具面注册只读工具" do
-      Agents::Reception::READ_ONLY_TOOLS.should eq(["session.read"])
+      Agents::Reception::READ_ONLY_TOOLS.should eq(["session.read", "config.view_self"])
       Agents::Reception::READ_ONLY_TOOLS.includes?("session.search").should be_false
       Orchestration::Fork::Capability::DEFAULT_READ_ONLY.should eq(["memory.search", "session.read"])
       Orchestration::Fork::Capability::DEFAULT_READ_ONLY.includes?("session.search").should be_false
@@ -282,7 +282,7 @@ module Sebas
       agent = Platform::Config::AgentConfig.from_yaml("model: test")
       face = Tools::Face.build(
         Channels::Registry.new, nil, agent, true, config: Platform::Config::Config.new)
-      face.names.should eq(["session.read"])
+      face.names.should eq(["session.read", "config.view_self"])
       face.names.includes?("session.search").should be_false
 
       registry = Tools.default_registry(Channels::Registry.new)

@@ -383,9 +383,9 @@ describe "M12.4-WP5 独立验收：E1–E8 隔离 Gateway / 工具面 / prompt �
       roster_only = ::Sebas::Tools::Face.build(channels, nil, roster_only_agent, false, config: config)
       roster_only.names.should eq(["agents.list"])
       front = ::Sebas::Tools::Face.build(channels, nil, config.agents["main"], true, config: config)
-      front.names.should eq(["session.read"])
+      front.names.should eq(["session.read", "config.view_self"])
       front.excluded.map { |item| {item.name, item.source, item.reason} }.should contain({"agents.list", "base", "front_desk_narrowed"})
-      ::Sebas::Agents::Reception::READ_ONLY_TOOLS.should eq(["session.read"])
+      ::Sebas::Agents::Reception::READ_ONLY_TOOLS.should eq(["session.read", "config.view_self"])
       ::Sebas::Orchestration::Fork::Capability::DEFAULT_READ_ONLY.should eq(["memory.search", "session.read"])
 
       ledger = ::Sebas::Tools::EffectsLedger.new
