@@ -103,7 +103,7 @@ src/platform/
                            # topic_segment_store.cr：话题段仓储——session_topic_segments 表（TOPIC_SEGMENT_SCHEMA_V12）与
                            # 开段/锚点封口/取段；开段与封口各自同事务维护 sessions.status 的 dormant⇄active；
                            # M12.8-WP1 #1160 seal_topic_segment 增可选 source/event_id（成功统一 info，失败不记）；
-                           # M4x-TopicSeg-WP1 #539；契约 topic-segment-compaction.md §3/§4/§10；
+                           # M4x-TopicSeg-WP1 #539；契约 topic-segment-compaction.md §3/§4/§10；topic_segment_view.cr（M12.10-WP1 #1168）：模型工具与管理面共用段列表/定位/范围夹取/计数原语；
                            # topic_segment_compaction.cr（M12.7-WP4 #1157）：封口事务内摘要元数据校验/前序 summary hash 链/
                            # compaction memo/成功审计行写入；context_audit_store.cr + context_audit_methods.cr：v26 只向前迁移
                            # context_turn_audits / session_compaction_audits 与规范化上下文审计/压缩审计读写（幂等+hash 冲突拒绝）；
@@ -323,13 +323,13 @@ src/admin/
                           # 既有 mcp.tools.* Server Facade 帧不在 registry、语义不变
   service/inbound_drops.cr # M12.3-WP3 #1040：inbound.drops.list 只读服务（limit 1..200/session_key 过滤/
                            # 元数据字段闭集，无正文）；command_handlers/inbound_drops.cr 默认需 token，
-                           # IPC/HTTP 同源（Commands 83 条基线）
+                           # IPC/HTTP 同源（Commands 84 条基线）
   service/result.cr       # M12.5-WP3 #1057：Result 可选 code 稳定类别；command_handlers/agents.cr 增
-                           # agents.get（GET，默认 token），IPC error 帧带 code、HTTP 响应形状不变（83 条基线）
-  service/notices.cr      # M12.6-WP3 #1067：notices.broadcast/list 语义（Commands 83 条、IPC CAPABILITIES/HTTP 路由、默认 token）；command_handlers/notices.cr
+                           # agents.get（GET，默认 token），IPC error 帧带 code、HTTP 响应形状不变（84 条基线）
+  service/notices.cr      # M12.6-WP3 #1067：notices.broadcast/list 语义（Commands 84 条、IPC CAPABILITIES/HTTP 路由、默认 token）；command_handlers/notices.cr
                            # Gateway 注入 NoticesService（未注入 501）；参数闭集/幂等/409/limit/摘要详情，日志不含正文
   service/transcript_search.cr  # 管理面 sessions.search 服务层单点（M11.5-WP4 #974，契约 §4.4）：全局 /
-                                # session_key / agent_id / 交集检索、参数校验、会话状态与摘录；IPC 与 HTTP 共用
+                                # session_key / agent_id / 交集检索、参数校验、会话状态与摘录；IPC 与 HTTP 共用；service/sessions.cr 的 sessions.segments / sessions.read segment_seq 同源（M12.10-WP1 #1168）
   commitment_admin.cr      # 承诺与提醒管理面（M5.3-WP2 / M6.3-WP2）：命令闭集
                            # commitments.list/get/create/update/pause/snooze/
                            # complete/cancel、checkpoints/deliveries/reminders.list、

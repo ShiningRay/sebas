@@ -40,7 +40,7 @@ module Sebas
           limit = value
         end
 
-        segments = ctx.store.sealed_topic_segments(key, limit)
+        segments = ::Sebas::Platform::Store::TopicSegmentView.list(ctx.store, key, limit).sealed
         return ToolResult.success("(no topic segments)") if segments.empty?
         lines = segments.map do |segment|
           title = segment.topic_title || "（无主题）"
@@ -69,7 +69,7 @@ module Sebas
         max_entries = parse_max_entries(args)
         return ToolResult.fail("session.topic_read max_entries 必须为正整数", "invalid_args", ErrorCategory::Permanent) if max_entries.nil?
 
-        segment = ctx.store.topic_segment(key, seq.to_i32)
+        segment = ::Sebas::Platform::Store::TopicSegmentView.find(ctx.store, key, seq.to_i32)
         return ToolResult.fail("会话无此话题段：seq=#{seq}", "topic_not_found", ErrorCategory::Permanent) if segment.nil?
         page_result(ctx.store, key, segment, args, max_entries)
       end
@@ -90,8 +90,7 @@ module Sebas
                               segment : ::Sebas::Platform::Store::TopicSegment,
                               args : JSON::Any, max_entries : Int32) : ToolResult
         floor = segment.first_transcript_id - 1
-        segment_rows = store.transcripts(key, floor)
-        segment_rows = segment_rows.select { |row| row.id <= segment.last_transcript_id } if segment.status == "sealed"
+        segment_rows = ::Sebas::Platform::Store::TopicSegmentView.transcripts_in_segment(store, key, segment)
         total = segment_rows.size
         after_id = args["after_id"]?.try(&.as_i64?) || floor
         after_id = floor if after_id < floor

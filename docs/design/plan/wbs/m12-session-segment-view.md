@@ -95,3 +95,24 @@ M12 子期 M12.10，Automation order `[12, 10, n]`，排在 M12.9 之后；三�
 - **段与游标语义**：`segment_seq` 与 `after_cursor` 组合的段内续页边界需正反例。
 - **#1161 协同**：M12.8-WP2 未落地时 WP1 不得开工。
 - **性能**：#951/#985 落地后段数量放大，列表/夹取性能未实测。
+
+## 7. WP1 实施与验收记录（#1168）
+
+- 实现：`src/platform/store/topic_segment_view.cr` 抽出段列表/定位/段范围夹取/条目数共用原语，
+  模型工具 `src/tools/topic_tools.cr` 改调共用原语并保持 `scope_denied`；`src/admin/service/sessions.cr`
+  新增 `sessions.segments`（sealed 段 seq 倒序 + open 标记，GET、默认 token、limit 1..1000 缺省 20）
+  与 `sessions.read` 可选 `segment_seq`（先段夹取再 `after_cursor`，非法/不存在 400 `invalid_request`，
+  raw 路径与归档回放行为不变）；`command_handlers/sessions.cr` GET handler + `command_executors.cr` 接线。
+- 基线：`spec/admin/commands_manifest_spec.cr` 83→84 条（新增 `sessions.segments` GET
+  `/api/v1/sessions.segments`，route_table 双向完备；issue 旧口径 67→68 以 main 实际 83→84 为准）。
+- 验收：`spec/admin/m12_10_segments_admin_spec.cr`（4 例：E1 注册/认证/双传输与参数校验、E2 字段闭集/
+  排序/open 标记与 fork_child/归档/空段/无段退化、E3 夹取/游标优先级/raw 不变/错误、E3 双传输与归档）
+  与 `spec/tools/m12_10_topic_segment_view_spec.cr`（2 例：共用原语边界、模型工具 scope_denied）覆盖 E1–E4；
+  文档回写 spec 09/13 与本 WBS。
+- 门禁：新增/相关定向 24 examples 0 failures；既有回归 92 examples 0 failures；format-check 通过；
+  ameba 1150 inspected 0 failures；check_docs 237 文件 FAIL 0 WARN 66；verify docs/anchors ok=true；
+  release build exit 0（338.1s，28,152,727 字节，`sebas 0.8.0 (ca3e4a91b54b)`）；全量 `crystal spec`
+  3861 examples / 0 failures / 0 errors / 10 pending（7:53）；CI 见 PR checks。
+- 协同：Maintainer 批准 `spec/acceptance/` 补入 scope 后仅同步
+  `spec/acceptance/m12_3_email_fault_acceptance_spec.cr:303` 的 83→84；`IPC::CAPABILITIES` 按 Coordinator 决定不改。
+- 未验证/非目标：归档段格式与回放（WP2 #1169）、sebas-web 前端（独立仓/WP3）、生产库大规模段性能未实测。

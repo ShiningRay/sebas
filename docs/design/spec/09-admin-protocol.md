@@ -40,7 +40,7 @@
 | 记忆（M11.3-WP5，#960） | `memory.list / read / write / status`（五层记忆文件管理面）+ `memory.entries.list`（FTS 索引条目列表/检索）：HTTP `/api/v1/memory.*`，IPC 与 HTTP 同形；读 `GET`、写 `POST`，五条均要求 token，形状与语义见下方「记忆管理面」 |
 | 事件流 | `events.subscribe`（SSE / NDJSON 推送，按域过滤） |
 | LLM 指标（M7.5 §8） | `llm.metrics.snapshot {session_key}` 只读快照；`event.llm.request.*` 四类事件按 `llm.metrics` capability 过滤后推送 |
-| 会话 | `sessions.list / read`（只读查看，转录归档；过滤与回放契约见下方「会话查询」）；`sessions.search {query, session_key?, agent_id?, limit?, offset?}`（GET `/api/v1/sessions.search`，须 token；形状与摘录口径见 [§6.2](06-session-memory.md)）；`sessions.ensure {session_key, peer}`（TUI 写命令，预登记空历史会话，见 TUI 提案 §2） |
+| 会话 | `sessions.list / read / segments`（只读查看，转录归档与段视图；过滤与回放契约见下方「会话查询」）；`sessions.search {query, session_key?, agent_id?, limit?, offset?}`（GET `/api/v1/sessions.search`，须 token；形状与摘录口径见 [§6.2](06-session-memory.md)）；`sessions.ensure {session_key, peer}`（TUI 写命令，预登记空历史会话，见 TUI 提案 §2） |
 | 插件 | `plugins.list / get / validate / install / enable / disable / activate / rollback / uninstall`；写命令 token 认证（鉴权口径随 §9.1 与 #675）；install/validate 只接受服务器本地路径；新增 capability 由服务端差集比对确认（`capability_confirmation_mismatch`）；卸载前引用检查 fail-closed（§12.7~§12.10） |
 | 系统 | `system.health`（进程、SQLite、fiber 概况） |
 | 进程（M8.5，#511） | `processes.list {state?, limit?}`（运行中登记 + 最近 50 条已结束）；`processes.terminate {process_id, unattended?}`（受控终止，L3 审批）。两条都**必须带 token**——本域是写/代理域的首个读也认证例外，理由见下方「进程域」 |
@@ -78,7 +78,7 @@
 - `memory.entries.list {agent_id, query?, kind?, limit?, offset?}`：FTS 非会话条目（`memory.save` kind=memory / 每日笔记 kind=note）；无 query 按 rowid 倒序列最新，带 query 走 `Store#search_memory`；note 按 `<agent_id>:` 前缀过滤，agent 须存在（未知 404，缺失/非法 400）；limit 1..100 默认 50、offset ≥0 默认 0，`kind=session` 400；只读无副作用，回 `{agent_id,query,kind,limit,offset,total,truncated,entries:[{kind,key,body}]}`。
 - 参数错误 400、未知 agent 404；非法 `agent_id`（`[a-z0-9][a-z0-9_-]*`，≤64 字符）、未知层名与
   非法 `date` 均拒绝且不写文件。
-- **`memory.search`（内置只读工具，非管理命令，不计入 §9.3 的 83 条命令表）**：入参 `query` 可省略（省略/空白时
+- **`memory.search`（内置只读工具，非管理命令，不计入 §9.3 的 84 条命令表）**：入参 `query` 可省略（省略/空白时
   枚举最近条目并回 `N indexed memory entries` 总数；带 query 返回 `[kind] key: body 前 120 字符` 行，无结果
   回 `(no results)`）与可选 `kind`（空白视为未传）；`Store#search_memory` 按 `kind` 精确过滤并缺省排除
   `kind=session`（显式传 `session` 亦为空）；模型侧 `kind=note` 按调用方 `agent_id`（`session_key` 第二段）的
@@ -130,7 +130,9 @@
 - `sessions.list` 的 `entries` 增量带 `source` 与 `last_message`（M11-WP3，#929）：`source` 仅外部 user 会话非空，字段 `channel_type` / `account_id` / `account_name` / `conversation_type` / `conversation_id` / `thread_id` / `title`，非外部会话（internal / hooks / subagent / fork / collaboration / notice）为 `null`；`conversation_type` 取会话行持久化值（首次 `Lifecycle#touch` 取入站 `ConversationTarget`）→ peer 形态分类器 → `unknown`，升级前无事实的存量行投影 `unknown`、不推断不回填。`last_message` 取最近一条转录行的 ≤120 字符预览 / `sender_id` / `at`，无转录为 `null`。`title` 与 `sender.display_name` 读平台名称缓存（M11-WP4，#930：memo 键含渠道 / 账号 / 对话或用户 ID，TTL 24 小时；未命中或过期先回退 `null` 并后台刷新，同键合并，查询失败 10 分钟退避，期间回退 ID）；`account_name` 取账号配置 `display_name`，未配置回退 `account_id`。
 - `sessions.read` 的条目在行带 `source` 时另投影 `sender: {id, display_name}`（M11-WP4：`display_name` 读名称缓存，未命中 / 过期 / 失败退避时回退 `null`，调用方展示回退 `sender_id`）；无来源的条目保持旧形状。归档回放同口径。
 - **零构建 Web 面板（M11-WP5，#931）**：Sessions 面在既有三分区之外提供 Agent → 账号 → 渠道 → 私聊 / 群聊 分组视图，消费上述 `source` / `last_message` / `sender`；标题缺失回退 `conversation_id`，群聊转录前缀发送者显示名（回退 `sender_id`），外部会话只读提示且 composer 禁用，`source: null` 不进入分组视图。React 面板在 sebas-web 仓单独跟进（只读核对结论见 [review/m11-wp5-sebas-web-consumption.md](../review/m11-wp5-sebas-web-consumption.md)）。
-- **已 GC 的归档会话从 `archived_path` 按数组原序全量回放、不带 cursor**，此时传 `after_cursor` 一律 `error_response`。
+- **已 GC 的归档会话从 `archived_path` 按数组原序全量回放、不带 cursor**，此时传 `after_cursor` 或 `segment_seq` 一律 `error_response`。
+- **段视图（M12.10-WP1 #1168，契约 [session-segment-view.md](../proposals/session-segment-view.md) §4）**：`sessions.segments`（GET `/api/v1/sessions.segments`，须 token、不进匿名白名单，IPC/HTTP 同形）入参 `session_key` + `limit?`（1..1000，缺省 20）；回 `sealed[]`（字段闭集 `segment_id`/`seq`/`topic_title`/`summary_text`/`summary_tokens`/`has_open_items`/`created_at`/`sealed_at`/`first_transcript_id`/`last_transcript_id`/`transcript_count`，按 seq 倒序）与 `open` 标记 `{seq, first_transcript_id}` 或 `null`（另取、不受 limit 影响）；`fork_child`、无段/不存在会话、已归档只剩 sealed 段均按退化路径返回空数组/无 open，不报错。
+  `sessions.read` 可选 `segment_seq`（正整数；不存在/非法 400 `invalid_request`，不静默退化 raw）：先按段范围夹取 transcripts 再应用 `after_cursor`（段内续页、`next_cursor` 落段内；游标低于段首夹到段首前一位），不传 `segment_seq` 时 raw 路径行为不变；归档回放不接受 `segment_seq`（同 `after_cursor` 口径）；取数原语与模型工具共用，模型工具仍限当前会话 `scope_denied`。
 - **`sessions.search`（M11.5-WP4 #974，契约 [transcript-full-text-search.md](../proposals/transcript-full-text-search.md) §4.4）**：`GET /api/v1/sessions.search`，须 token、不进匿名白名单；IPC 与 HTTP 同形；只读（不落账本、不触发 hook、不写 transcript / `transcript.appended`）。
   入参 `query`（必填、非空白、≤200 字符）、`session_key`（可选精确）、`agent_id`（可选，会话键第二段）、`limit`（1–100，默认 20）、`offset`（≥0，默认 0）；两范围同时给出取交集；非法参数（缺失/空白/超长/类型错/越界）统一 400 `error_response`，不静默回退默认。
   出参 `query` / `scope`（`{session_key, agent_id}`，未限定字段为 `null`）/ `indexed_through`（memo 游标 id，`id ≤ indexed_through` 已处理）/ `truncated`（以 `limit+1` 探测当前页之后仍有命中）。
@@ -275,8 +277,7 @@
 ### 9.3 共享命令服务与 HTTP 对齐（M9.1-WP1 #677）
 
 §9.2 的语义原先只存在于 IPC handler；HTTP 要提供同名路由就必须再写一份，形状必然漂移。
-本版把六域（agents / sessions / approvals / tui / fork-join / llm.metrics）的校验、缺省值、
-错误文案与载荷形状收敛到 `src/admin/service/`（`Result` + `Sessions` + `Commands`），两个传输只做编解码：
+本版把六域（agents / sessions / approvals / tui / fork-join / llm.metrics）的校验、缺省值、错误文案与载荷形状收敛到 `src/admin/service/`（`Result` + `Sessions` + `Commands`），两个传输只做编解码：
 
 - IPC：`src/admin/ipc/server.cr` 的 `dispatch` 入口先按 `Commands.known?` 分流到 `registry_response`：
   所有 `REGISTRY` 命令经 `service_response` 调 `Commands#call`，认证由 `Commands.auth_required?` 单源决定
@@ -291,8 +292,7 @@
 - HTTP：`Admin::HTTP::Server` 持有**同一个** `Commands` 实例（gateway 装配时注入），
   匿名判定（registry 各 handler 的 `anonymous?`，仅 `sessions.list`）在 token 闸之前分流，其余读写命令一律在闸后；
   `Commands.auth_required?` 是唯一认证口径（2026-12-16 收紧裁决，随 #853 落地）。
-- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 由 registry 派生，83 条表征基线）：`agents.list/get/create/update/import`、
-  `sessions.list/read/search`、`approvals.pending/approve/deny`、`tui.input`、`tui.submissions.get`、
+- 命令表（点号命名，不做 RESTful 资源化；`Commands::COMMANDS` 由 registry 派生，84 条表征基线）：`agents.list/get/create/update/import`、`sessions.list/read/search/segments`、`approvals.pending/approve/deny`、`tui.input`、`tui.submissions.get`、
   `sessions.ensure`、`fork`、`join`、`llm.metrics.snapshot`、`workflows.list`、
   `workflows.get`、`workflows.create/update/delete/enable`、`workflows.run`、`runs.cancel`、`runs.replay`、`tools.list`、
   `skills.list`、`skills.view`（以上 24 条为首批；`workflows.run` 为 2026-12-20
@@ -300,7 +300,7 @@
   `models.list/refresh/add/remove/enable`、`plugins.list/get/validate/install/enable/disable/activate/rollback/uninstall`、
   `memory.list/read/write/status`（M11.3-WP5 #960 并入四条）、`sessions.search`（M11.5-WP4 #974 并入一条）、
   `mcp.servers.list/get`、`mcp.bridge.tools.list`、`mcp.calls.get`（M12-WP3 #1018 并入四条，基线 77 条）、
-`metrics.hooks`（M12.2-WP3 #1028 并入一条，基线 78 条）、`inbound.drops.list`（M12.3-WP3 #1040 并入一条，基线 79 条）、`agents.get`（M12.5-WP3 #1057 并入一条）、`memory.entries.list`（#1259 记忆 FTS 索引条目并入一条，基线 81 条）、`notices.broadcast` / `notices.list`（M12.6-WP3 #1067 并入两条，基线 83 条）、
+`metrics.hooks`（M12.2-WP3 #1028 并入一条，基线 78 条）、`inbound.drops.list`（M12.3-WP3 #1040 并入一条，基线 79 条）、`agents.get`（M12.5-WP3 #1057 并入一条）、`memory.entries.list`（#1259 记忆 FTS 索引条目并入一条，基线 81 条）、`notices.broadcast` / `notices.list`（M12.6-WP3 #1067 并入两条，基线 83 条）、`sessions.segments`（M12.10-WP1 #1168 并入一条，基线 84 条）、
   `accounts.list/status/get/create/update/delete/enable/disable/rotate-credential`、`channels.probe`、
   `onboarding.begin/poll/cancel`（34 条；另有 `recoveries.resume/retry/skip/cancel` 四条见下节）。**M10.1-WP1 #1020 补齐 `bindings.list/create/remove` 并锁定 67 条表征基线**；**M10.1-WP2 #1021 起 known/auth/call/IPC/HTTP 只读同一 `CommandRegistry`**（编译期发现：`command_handlers/**` 的全部 `CommandHandler` 子类构造 name 与 `{method, path}` 双索引，构造期校验重名/路由冲突/非法方法；原手工 `COMMAND_ROUTES` 表删除，`Commands::COMMANDS` 为 registry 派生口径）。
   表征基线改读 REGISTRY（`spec/admin/commands_manifest_spec.cr`：known/auth/method+path/门面 501 可复跑快照——67 条）。**M10.1-WP3 #1022 只读域直调**：18 条只读命令（sessions/agents/workflows 读/approvals.pending/tools/skills/providers 与 models 读/plugins 读/accounts 读/bindings.list）的 handler 改直调域执行体（不经 call_legacy 字符串二次分派），legacy 读分支删除——只读命令的 call 路径不再经过任何字符串分派；查询语义、载荷形状与 HTTP 方法不漂移。
@@ -347,7 +347,7 @@
 - 恢复通知（M10-WP4 #832）：仅在进入 `waiting_user`、无法自动对账、预算耗尽、deadline 风险四类迁移通知；同一目标同一原因去重（账本 `recovery.notify` 尾条 reason 比对），状态变化才更新；投递走来源会话出站三元组（engine/orchestration 内部会话无外部收件人则仅账本留痕），Delivery 失败只影响通知本身，不改变恢复记录与 Run 状态。
 - MCP 只读管理面（M12-WP3 #1018）：四命令 `GET`，IPC/HTTP 只做传输适配并返回同一 JSON；未注入 `McpView` 或当前 `RuntimeSnapshot` 不存在回 501 `unavailable`，空配置仍 200 `servers: []` 与 generation；字段缺失显式 `null`，degraded 不伪装 ready/0；CLI `sebas mcp servers list|get <server_id>` 经既有 IPC client 调共享服务并人读渲染，未连 gateway 报 `unavailable`，未知 id 报 `not_found`；`sebas-web` `/mcp` 仅经 admin HTTP 只读展示；既有 `mcp.tools.*` 保留 Facade 专有帧。证据见 `spec/admin/mcp_view_spec.cr`、`spec/admin/mcp_admin_transport_spec.cr`、`spec/platform/cli/mcp_servers_command_spec.cr` 与 [m12-gate.md](../review/m12-gate.md)。
 - `metrics.hooks` 只读命令（M12.2-WP3 #1028 实现、WP4 #1029 回写，契约 webhook-ingress-security.md §4.6）：
-- 入口与索引：`GET /api/v1/metrics.hooks`（HTTP）与 IPC `metrics.hooks` 同源经 `Commands`，登记于 `Commands::REGISTRY`（现 83 条表征基线）、IPC `CAPABILITIES` 与 HTTP 路由表；无入参。
+- 入口与索引：`GET /api/v1/metrics.hooks`（HTTP）与 IPC `metrics.hooks` 同源经 `Commands`，登记于 `Commands::REGISTRY`（现 84 条表征基线）、IPC `CAPABILITIES` 与 HTTP 路由表；无入参。
   - 认证：需管理面 token（非匿名；仅 `sessions.list` 匿名）；HTTP 无/错 Bearer 回 401，IPC 按既有管理面认证握手。HTTP 未装配回 503 `metrics.hooks not wired`（与 `metrics.scheduling` 同口径，不返回伪空态）。
   - 响应形状（按 hook 名升序列出当前已装载 webhook；进程内计数、重启清零、查询无副作用、未知 hook 不建行）：
 
@@ -360,7 +360,7 @@
   字段索引：`mode` ∈ `none|hmac`；`rate_limit` 为 `{"rps":...,"burst":...}`（`security` 存在即启用限流，缺省 5.0/10），无 `security` 的 legacy hook 为 `null`；八计数器为 `requests` / `accepted` / `duplicate` / `auth_rejected` / `missing_idempotency_key` / `rate_limited` / `payload_too_large` / `capacity_exceeded`。`metrics.scheduling` 形状不变；证据见 `spec/admin/hook_observability_spec.cr` 与 `spec/platform/cli/hooks_hmac_e2e_spec.cr`。
 - `inbound.drops.list` 只读命令（M12.3-WP3 #1040，契约 email-inbound-normalization.md §5.5）：
   - 入口与索引：`GET /api/v1/inbound.drops.list`（HTTP）与 IPC `inbound.drops.list` 同源经 `Admin::Service::InboundDrops.list`，
-    登记于 `Commands::REGISTRY`（83 条基线）、IPC `CAPABILITIES` 与 HTTP 路由表；无需入参。
+    登记于 `Commands::REGISTRY`（84 条基线）、IPC `CAPABILITIES` 与 HTTP 路由表；无需入参。
   - 认证：需管理面 token（非匿名）；HTTP 无/错 Bearer 回 401，IPC 按管理面认证握手。未装配返回 501。
   - 参数：`limit` 整数 1..200，缺省 50（越界/非整数回 400 `limit must be an integer between 1 and 200`）；
     可选 `session_key` 字符串过滤（非字符串/空串回 400）。按 `created_at` 倒序返回 `{"drops":[...]}`；
@@ -385,14 +385,14 @@
   handler 的 `anonymous?` 决定，恰为 `sessions.list` 一条（供控制台连接探针）。其余 REGISTRY 读写命令（含
   `agents.list`、`workflows.list`、`workflows.get`、`tools.list`、`skills.list`、`plugins.list`、`providers.list` 等数据面读命令）
   无 token 一律 fail-closed——HTTP 回 401，IPC socket 在 hello 无 token 时回 `ok:false` 认证错误；新增 handler 默认要 token，
-  显式声明 `anonymous?` 才匿名。范围外的 IPC 专有非 REGISTRY 帧（如 `commands.list` 斜杠表、`templates.list` 等）按各自分支既有认证口径，不在本条的 83 条 REGISTRY 闭集内。
+  显式声明 `anonymous?` 才匿名。范围外的 IPC 专有非 REGISTRY 帧（如 `commands.list` 斜杠表、`templates.list` 等）按各自分支既有认证口径，不在本条的 84 条 REGISTRY 闭集内。
 - 形状约束：同一命令在两种传输上返回同一份 JSON（`{"sessions":[...],"entries":[...]}`、`{"agents":[...]}`、`{"pending":[...]}`、`{"entries":[...]}`、`{"result":...}`），由 `spec/admin/service_spec.cr` 在同一用例里同时起 IPC 与 HTTP 断言相等；
   归档会话拒绝 `after_cursor`、`client_submission_conflict` 等语义只此一份实现。
 - 组件未装配：`501` + 可读原因（与既有 HTTP 管理面一致），不静默返回空态；CLI 核心（M12.5-WP1 #1055，契约 sebas-cli-agent-facing.md §3）：发现同源（SEBAS_HOME/DISCOVERY/TOKEN/NO_COLOR，不读 SEBAS_CONFIG/HTTP env）、双模输出与事件 NDJSON、`--jq` 缺 jq/`--input` 冲突退 2、`--timeout` 30s、复用 TUI::Client 与 0–6 退出码/stderr JSON/显式 not-found/`--verbose` 脱敏/`sebas ipc` 逃生门。
 - CLI P0 命令树（M12.5-WP2 #1056，契约 §4.1/§5）：新增 `cli_p0_{model,runner,catalog,events}.cr`，将 agents/templates/sessions/runs/approvals/commitments/today/checkpoints/deliveries/health/config/metrics/events 共 39 条命令映射既有 IPC（认证透传服务端单源，写/REGISTRY 无 token 退 4）；`events.subscribe` 支持 `--limit`/`--duration`（默认 30s，先到先收口）、NDJSON 原样/`--pretty` 不合并、断连退 3 保留输出；P1/P2 与 fork/join 不升格（仍经 `sebas ipc`），旧 `accounts`/`mcp`/`agents import` 保留。
 - CLI P1（M12.5-WP3 #1057）：`P1Catalog` 在 agents 组扩展 `agents.get`/`agents.create`（`P0Catalog.commands` 仍 39 条），复用 P0Runner/Output/Transport 与 `--input` 冲突/认证透传；`sebas agents get <id>` 读单条（未知按 `code=not_found` 退 5）；`sebas agents create <id>` 直接包装 M10.5 IPC（模板/从零、失败不假成功且不复制写事务/回滚）；`accounts list` 双模见账号域；P1/P2 仍不升一级命令。
 - **notices 管理面与配置**（M12.6-WP3 #1067，契约 [agent-broadcast-notices.md](../proposals/agent-broadcast-notices.md) §5.4）：
-  - 入口与鉴权：`notices.broadcast`（POST `/api/v1/notices.broadcast`）与 `notices.list`（GET `/api/v1/notices.list`）经共享 `Commands#call` 调 Gateway 注入的 `NoticesService`，登记 Commands 基线 83 条、IPC `CAPABILITIES` 与 HTTP 路由；两命令均需管理面 token（handler 默认匿名=false，`ANONYMOUS_READ` 不变，仅 `sessions.list` 匿名）；未注入回 501 `not wired`。
+  - 入口与鉴权：`notices.broadcast`（POST `/api/v1/notices.broadcast`）与 `notices.list`（GET `/api/v1/notices.list`）经共享 `Commands#call` 调 Gateway 注入的 `NoticesService`，登记 Commands 基线 84 条、IPC `CAPABILITIES` 与 HTTP 路由；两命令均需管理面 token（handler 默认匿名=false，`ANONYMOUS_READ` 不变，仅 `sessions.list` 匿名）；未注入回 501 `not wired`。
   - `notices.broadcast` 参数闭集：`body` 必填（非空白、UTF-8、≤ `notices.max_body_bytes` 字节）、`severity?`（info|warning|critical，缺省 info）、`title?`（≤256 字节、UTF-8）、`kind?`（缺省 operator，≤64 字节短标识）、`broadcast_id?`（缺省生成，≤128 字节合法词法）；`source` 固定 `operator`，目标取当前 `Config.agents.keys` 排序去重快照；信封键 `type`/`id` 豁免；未知键/非法参数 400 不落广播。
   - 回执 `{broadcast_id,total,accepted,duplicate,rejected:[{agent,reason}],skipped:[{agent,reason}]}`（按 agent 排序、`total=accepted+duplicate+rejected+skipped`；仅 admission）；同 id 同内容幂等（不建广播、不改快照；已 accepted 计 duplicate 不入队，rejected/skipped 重试）；同 id 不同内容 409 `broadcast_id_conflict`；部分失败不回滚、无自动重试；日志只记 broadcast_id/kind/状态计数，不记正文/标题。
   - `notices.list`：参数闭集 `limit`（1..200，缺省 50）、`broadcast_id?`（非空白字符串）；按 `created_at DESC, broadcast_id DESC`；无 id 返回 `{broadcasts:[摘要],notices:[同摘要]}`（摘要含 broadcast_id/kind/severity/title/source/created_at/total/accepted/rejected/skipped/counts{total,accepted,rejected,skipped}，不含正文）。

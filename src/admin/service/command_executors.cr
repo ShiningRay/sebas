@@ -48,6 +48,10 @@ module Sebas
           Sessions.read(@store, @data_dir, params)
         end
 
+        def sessions_segments(params : Hash(String, JSON::Any)) : Result
+          Sessions.segments(@store, params)
+        end
+
         def sessions_search(params : Hash(String, JSON::Any)) : Result
           ::Sebas::Admin::Service::TranscriptSearchService.new(@store).search(params)
         end
