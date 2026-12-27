@@ -264,3 +264,15 @@
   前台 `READ_ONLY_TOOLS` 保留 `session.read` 与 `config.view_self`，不授予写能力；管理面契约来源仍归 `builtin`。
 - **审计**：读调用写 `tools.config_view_self` 审计日志，仅记 `agent/session/turn/tool/section/status`，
   不含视图内容、秘密值或异常文案。
+
+### 10.13 配置自省验收与脱敏负例矩阵（M12.9-WP3 #1166）
+
+- **负例矩阵**：`spec/agents/m12_9_self_config_view_acceptance_spec.cr` 与
+  `spec/tools/m12_9_config_view_self_acceptance_spec.cr` 断言原始 YAML/整份配置、API key/环境值/vault 明文/
+  私钥/HTTP token/渠道密码、`base_url`/连接串、其他 agent 与运维字段不出现在投影、工具输出或审计日志；
+  密钥仅报 `configured|missing`。
+- **快照与审计**：`spec/platform/cli/m12_9_config_view_self_snapshot_acceptance_spec.cr` 在隔离 Gateway 用
+  阻塞 Provider 验证热更新前 turn 保持旧快照、下一 turn 取新配置、并发 turn 不混用；审计仅记
+  `agent/session/turn/tool/section/status`，不含视图内容、秘密或异常文案。
+- **No-Go/未实测**：五条红线负例均未复现；真实模型遵循度、常驻生产 gateway/真实渠道、macOS 腿与独立 Verifier
+  未验证；证据与未实测项归 `docs/design/review/m12-gate.md` M12.9 段。

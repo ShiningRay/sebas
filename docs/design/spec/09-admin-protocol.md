@@ -359,33 +359,33 @@
 
   字段索引：`mode` ∈ `none|hmac`；`rate_limit` 为 `{"rps":...,"burst":...}`（`security` 存在即启用限流，缺省 5.0/10），无 `security` 的 legacy hook 为 `null`；八计数器为 `requests` / `accepted` / `duplicate` / `auth_rejected` / `missing_idempotency_key` / `rate_limited` / `payload_too_large` / `capacity_exceeded`。`metrics.scheduling` 形状不变；证据见 `spec/admin/hook_observability_spec.cr` 与 `spec/platform/cli/hooks_hmac_e2e_spec.cr`。
 - `inbound.drops.list` 只读命令（M12.3-WP3 #1040，契约 email-inbound-normalization.md §5.5）：
-  - 入口与索引：`GET /api/v1/inbound.drops.list`（HTTP）与 IPC `inbound.drops.list` 同源经
-`Admin::Service::InboundDrops.list`，登记于 `Commands::REGISTRY`（83 条基线）、IPC `CAPABILITIES`
-    与 HTTP 路由表；无需入参。
+  - 入口与索引：`GET /api/v1/inbound.drops.list`（HTTP）与 IPC `inbound.drops.list` 同源经 `Admin::Service::InboundDrops.list`，
+    登记于 `Commands::REGISTRY`（83 条基线）、IPC `CAPABILITIES` 与 HTTP 路由表；无需入参。
   - 认证：需管理面 token（非匿名）；HTTP 无/错 Bearer 回 401，IPC 按管理面认证握手。未装配返回 501。
   - 参数：`limit` 整数 1..200，缺省 50（越界/非整数回 400 `limit must be an integer between 1 and 200`）；
     可选 `session_key` 字符串过滤（非字符串/空串回 400）。按 `created_at` 倒序返回 `{"drops":[...]}`；
-    每项含 `id`/`event_id`/`session_key`/`channel_type`/`account_id`/`peer`/`reason`/`bytes`/
-    `created_at`/`notified_at`（未通知为 `null`）；绝不返回正文、原邮件内容或凭据。
+  每项含 `id`/`event_id`/`session_key`/`channel_type`/`account_id`/`peer`/`reason`/`bytes`/`created_at`/`notified_at`（未通知为 `null`）；绝不返回正文、原邮件内容或凭据。
 - `message.raw` 工具面可见性（M12.3-WP2 #1039，契约 email-inbound-normalization.md §5.4）：注册于
   `Tools.default_registry` 基础面，`tools.list` 可见（`side_effect=FileWrite`、`self_records_effects?=true`）；
   普通 agent 由 `tools.allow` 按名裁剪（`*` 保留非 MCP 工具），默认**不加入**前台档
-  `Reception::READ_ONLY_TOOLS`（仍仅 `session.read`）与 Fork `DEFAULT_READ_ONLY`（`memory.search`/`session.read`），
+  `Reception::READ_ONLY_TOOLS`（M12.9-WP2 后为 `session.read`/`config.view_self`；M12.3 时仍仅 `session.read`）与 Fork `DEFAULT_READ_ONLY`（`memory.search`/`session.read`），
   前台档收窄后以 `front_desk_narrowed` 排除。`inbound_raw.enabled=false` 时仍注册但调用回 `raw_unavailable`；
   查询只按 `ToolContext.session_key`：跨会话/未知 `event_id` 为 `not_found`，模型传不同 `session_key` 为
   `scope_denied`，过期/清理后/文件缺失/校验不符为 `raw_unavailable`；仅实际附件解出记一笔 `FileWrite`
   台账（清单/结构/分页读无副作用）。
 - **模型工具 `agents.list`**（M12.4-WP2 #1049，契约 agent-roster-discovery.md §5.3）：与管理面同名同义但非
   同一执行通道；共享 `AgentRoster.entries` 四字段投影（`id`/`display_name`/`category`/`tags`，id 升序，
-  `{"agents":[…]}`），模型工具仅四字段子集，受 allow 裁剪、前台档不开放（仍仅 `session.read`），无参数，
+  `{"agents":[…]}`），模型工具仅四字段子集，受 allow 裁剪、前台档不开放（M12.9 后前台只读为 `session.read`/`config.view_self`，不含 agents.list），无参数，
   非空/非对象 args 回 `invalid_args`/Permanent；管理面回执字段/顺序不变（含 `origin`/`model`/`avatar`/
   `avatar_kind`/`persona`/`skills`）且需 token 鉴权。
+- **模型工具 `config.view_self`**（M12.9-WP2 #1165 / WP3 #1166 验收；契约 [agent-config-self-view.md](../proposals/agent-config-self-view.md) §5/§8）：基础面只读工具（`ReadOnly`/Safe/Low；`source=config`、`tools.list` 契约来源 `builtin`、`side_effect=read_only`），
+  输入仅可选 `section`（`model`/`limits`/`tools`/`skills`），默认返回 `SelfConfigView` 完整摘要，无 `agent_id`/路径/raw；默认开启且受 `tools.allow` 裁剪（原因 `tools.allow`），前台只读集
+  `Reception::READ_ONLY_TOOLS` 保留 `session.read` 与 `config.view_self` 且不授予写能力；无新增管理命令/配置开关；读审计与快照语义、E1–E9 证据见 spec 10 §10.12 与 `m12-gate.md` M12.9 段。
 - 认证口径（2026-12-16 Maintainer 收紧裁决，随 #853 落地；#1136 统一 IPC socket 认证）：匿名集合由 registry
   handler 的 `anonymous?` 决定，恰为 `sessions.list` 一条（供控制台连接探针）。其余 REGISTRY 读写命令（含
   `agents.list`、`workflows.list`、`workflows.get`、`tools.list`、`skills.list`、`plugins.list`、`providers.list` 等数据面读命令）
   无 token 一律 fail-closed——HTTP 回 401，IPC socket 在 hello 无 token 时回 `ok:false` 认证错误；新增 handler 默认要 token，
-  显式声明 `anonymous?` 才匿名。范围外的 IPC 专有非 REGISTRY 帧（如 `commands.list` 斜杠表、`templates.list` 等）
-  按各自分支既有认证口径，不在本条的 83 条 REGISTRY 闭集内。
+  显式声明 `anonymous?` 才匿名。范围外的 IPC 专有非 REGISTRY 帧（如 `commands.list` 斜杠表、`templates.list` 等）按各自分支既有认证口径，不在本条的 83 条 REGISTRY 闭集内。
 - 形状约束：同一命令在两种传输上返回同一份 JSON（`{"sessions":[...],"entries":[...]}`、`{"agents":[...]}`、`{"pending":[...]}`、`{"entries":[...]}`、`{"result":...}`），由 `spec/admin/service_spec.cr` 在同一用例里同时起 IPC 与 HTTP 断言相等；
   归档会话拒绝 `after_cursor`、`client_submission_conflict` 等语义只此一份实现。
 - 组件未装配：`501` + 可读原因（与既有 HTTP 管理面一致），不静默返回空态；CLI 核心（M12.5-WP1 #1055，契约 sebas-cli-agent-facing.md §3）：发现同源（SEBAS_HOME/DISCOVERY/TOKEN/NO_COLOR，不读 SEBAS_CONFIG/HTTP env）、双模输出与事件 NDJSON、`--jq` 缺 jq/`--input` 冲突退 2、`--timeout` 30s、复用 TUI::Client 与 0–6 退出码/stderr JSON/显式 not-found/`--verbose` 脱敏/`sebas ipc` 逃生门。
