@@ -64,7 +64,7 @@ module Sebas
       front_face = Tools::Face.build(
         Channels::Registry.new, nil, wp2_face_agent(["*", "mcp.srv.echo"]), true,
         config: wp2_face_config, mcp_tools_provider: provider)
-      front_face.names.should eq(["session.read"])
+      front_face.names.should eq(["session.read", "config.view_self"])
       front_face.excluded.map { |entry| {entry.name, entry.source, entry.reason} }.should contain(
         {"mcp.srv.echo", "mcp", "front_desk_narrowed"})
     end

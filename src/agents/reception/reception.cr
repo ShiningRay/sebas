@@ -14,11 +14,13 @@ module Sebas
     module Reception
       FRONT_DESK_AGENT = "reception"
 
-      # 前台默认档 = 当前会话只读 + 转介建议（无任何写副作用工具）。
+      # 前台默认档 = 当前会话只读 + 自身生效配置只读视图 + 转介建议（无任何写副作用工具）。
       # 不含 memory.search（CWE-862，CodeRabbit）：全局记忆检索无 agent/
       # account/session 范围过滤——匿名会话可借此读取非公开记忆。带明确
       # 公开数据范围的接待检索工具留后续卡。
-      READ_ONLY_TOOLS = %w[session.read]
+      # M12.9-WP2 #1165：config.view_self 为只读工具（SideEffect::ReadOnly），
+      # 前台只读收窄保留它；不授予任何写能力。
+      READ_ONLY_TOOLS = %w[session.read config.view_self]
 
       # owner-only 渠道（M10.2-WP2 #876，契约 §5.4/§6.4）：无 Binding 的
       # weixin / qqbot 外部消息只能审计丢弃——扫码返回的 allowlist 未配好时

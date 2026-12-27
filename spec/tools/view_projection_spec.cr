@@ -34,6 +34,7 @@ module Sebas
       Tools::ViewProjection.contract_source(Tools::Face::SOURCE_WEB).should eq("web")
       Tools::ViewProjection.contract_source(Tools::Face::SOURCE_FORK).should eq("dialog_fork")
       Tools::ViewProjection.contract_source(Tools::Face::SOURCE_PLUGIN).should eq("plugin")
+      Tools::ViewProjection.contract_source(Tools::Face::SOURCE_CONFIG).should eq("builtin")
 
       Tools::ViewProjection.wire_side_effect(Tools::SideEffect::ReadOnly).should eq("read_only")
       Tools::ViewProjection.wire_side_effect(Tools::SideEffect::FileWrite).should eq("file_write")

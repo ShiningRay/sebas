@@ -64,12 +64,12 @@ describe "工具面单点装配 Tools::Face（M9.3-WP1 #714）" do
     excluded.should contain({"fork", "fork", "tools.allow"})
   end
 
-  it "前端档只留 session.read，其余归 front_desk_narrowed" do
+  it "前端档只留 READ_ONLY_TOOLS（session.read + config.view_self），其余归 front_desk_narrowed" do
     face = Sebas::Tools::Face.build(
       Sebas::Channels::Registry.new, nil, face_agent, true,
       config: face_config, fork_registrar: face_fork_registrar)
 
-    face.names.should eq(["session.read"])
+    face.names.should eq(["session.read", "config.view_self"])
 
     excluded = face.excluded.map { |entry| {entry.name, entry.reason} }
     excluded.should contain({"fork", "front_desk_narrowed"})

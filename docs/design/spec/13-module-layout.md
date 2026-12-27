@@ -284,6 +284,7 @@ src/tools/
   executor.cr              # ReAct ToolExecutor + Observer【A6】
   view_projection.cr       # M12.9-WP1 #1164：工具面只读投影共享原语（allow 归一化/来源与副作用词/Face 差集序列化；
                            # ToolsView 与 SelfConfigView 共用，契约 agent-config-self-view.md §4.4）
+  config_view_self_tool.cr # M12.9-WP2 #1165：config.view_self 只读工具（四分区/默认摘要、无 agent_id，turn 身份派生与审计）
   agents_list_tool.cr      # M12.4-WP2 #1049 / WP4 #1051：agents.list 只读名册工具（Safe/Low/ReadOnly；每次读
                            # Config::CURRENT.get.agents，字段闭集 id/display_name/category/tags，按 id 升序；
                            # 无参数，非空 args invalid_args/Permanent；不进前台/只读子任务默认档）

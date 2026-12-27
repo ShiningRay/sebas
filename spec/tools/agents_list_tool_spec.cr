@@ -152,7 +152,7 @@ describe "agents.list 只读名册工具（M12.4-WP2 #1049 E4–E5）" do
     entry["excluded_by"]?.should be_nil
   end
 
-  it "E5 allow 裁剪与前台收窄：default 可见、allow 不含时裁掉、front desk 仅 session.read" do
+  it "E5 allow 裁剪与前台收窄：default 可见、allow 不含时裁掉、front desk 仅保留只读工具" do
     channels = ::Sebas::Channels::Registry.new
     config = AgentsListSpecSupport.config("agents:\n  main:\n    model: test\n  reception:\n    model: test\n")
     default_face = ::Sebas::Tools::Face.build(channels, nil, config.agents["main"], false, config: config)
@@ -171,10 +171,10 @@ describe "agents.list 只读名册工具（M12.4-WP2 #1049 E4–E5）" do
     roster_face.names.should eq(["agents.list"])
 
     front = ::Sebas::Tools::Face.build(channels, nil, config.agents["main"], true, config: config)
-    front.names.should eq(["session.read"])
+    front.names.should eq(["session.read", "config.view_self"])
     front.excluded.map { |e| {e.name, e.source, e.reason} }.should contain({"agents.list", "base", "front_desk_narrowed"})
 
-    ::Sebas::Agents::Reception::READ_ONLY_TOOLS.should eq(["session.read"])
+    ::Sebas::Agents::Reception::READ_ONLY_TOOLS.should eq(["session.read", "config.view_self"])
     ::Sebas::Agents::Reception::READ_ONLY_TOOLS.includes?("agents.list").should be_false
     ::Sebas::Orchestration::Fork::Capability::DEFAULT_READ_ONLY.should eq(["memory.search", "session.read"])
     ::Sebas::Orchestration::Fork::Capability::DEFAULT_READ_ONLY.includes?("agents.list").should be_false

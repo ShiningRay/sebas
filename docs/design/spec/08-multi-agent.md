@@ -187,3 +187,20 @@ provider/model `Resolution`、生效 `Tools::Face` 与当前可见技能列表�
   }
 }
 ```
+
+### 8.7 config.view_self 只读工具与工具面接线（M12.9-WP2 #1165）
+
+契约 [agent-config-self-view.md](../proposals/agent-config-self-view.md) §5。`Tools::ConfigViewSelfTool`
+（`src/tools/config_view_self_tool.cr`）为默认注册的 `ReadOnly`/`Safe`/`Low` 工具 `config.view_self`：输入闭集
+仅可选 `section`（`model`/`limits`/`tools`/`skills`）；非法/未知/非字符串 `section` 或 `agent_id`/路径/raw 等参数
+返回结构化 `invalid_args`。默认返回完整 `SelfConfigView` 投影，指定 `section` 只返回 `schema_version`、
+`agent_id` 与该分区。无 `agent_id` 入参；目标由当前 turn 的已认证 agent 身份派生：`GatewayTurn#agent_turn`
+在 turn 起始绑定 `agent_id`/`turn_id` 与捕获同 turn 配置快照、`Face`、`Resolution`、可见技能与密钥状态的
+投影闭包；工具校验 `ToolContext#session_key` 的 agent 段一致（不一致 `scope_denied`），未绑定 turn 上下文
+fail-closed `context_unavailable`。
+
+工具面：来源为 `config`（`Face::SOURCE_CONFIG`），纳入 `Face` 关闭/排除原因差集；默认随基础面开启，受
+`tools.allow` 裁剪（排除原因 `tools.allow`）；前台只读收窄 `Reception::READ_ONLY_TOOLS` 保留 `session.read`
+与 `config.view_self`，不授予写能力。读调用写审计日志 `tools.config_view_self`：`agent/session/turn/tool/
+section/status`；审计与错误不含视图内容、秘密值或异常文案。不注入 system prompt、不改管理面命令、不提供
+`config.update_self` 或其他写入能力。

@@ -279,9 +279,9 @@ module Sebas
         restricted.names.should eq(["session.read"])
         restricted.excluded.map { |e| {e.name, e.source, e.reason} }.should contain({"message.raw", "base", "tools.allow"})
         front = Tools::Face.build_with_allow(gateway.channels, nil, ["*"], true, config: gateway.config)
-        front.names.should eq(["session.read"])
+        front.names.should eq(["session.read", "config.view_self"])
         front.excluded.map { |e| {e.name, e.source, e.reason} }.should contain({"message.raw", "base", "front_desk_narrowed"})
-        Agents::Reception::READ_ONLY_TOOLS.should eq(["session.read"])
+        Agents::Reception::READ_ONLY_TOOLS.should eq(["session.read", "config.view_self"])
         Orchestration::Fork::Capability::DEFAULT_READ_ONLY.should eq(["memory.search", "session.read"])
 
         session = Agents.session_key("main", "test-acc", "email", "known@example.com")

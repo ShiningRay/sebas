@@ -95,3 +95,17 @@ M12 子期 M12.9，Automation order `[12, 9, n]`，排在 M12.8 之后；三个�
 - **真实模型使用**：Agent 按视图回答自身配置的稳定性未实测，WP3 单列。
 - **写入另案**：阶段 B 未实现，Q3/Q5 仅记录，不得宣称已支持写入。
 - **旁路仍在**：Q6=A 本期不改 `file.write`/`command.exec`，收紧另案。
+
+## 7. 实施记录
+
+- M12.9-WP2 #1165（Implementer 自动化验收，2026-12-26）：新增 `src/tools/config_view_self_tool.cr`
+  （`config.view_self` ReadOnly/Safe/Low，可选 `section` 四分区/默认摘要，无 `agent_id`/路径/raw 入参，
+  结构化错误，`tools.config_view_self` 读审计不含视图/秘密）；`src/tools/executor.cr` 默认注册；
+  `src/tools/face.cr` 新增 `SOURCE_CONFIG = "config"` 与来源差集；`src/tools/view_projection.cr` 契约来源
+  仍映射 `builtin`；`src/agents/reception/reception.cr` 将 `config.view_self` 加入 `READ_ONLY_TOOLS`；
+  `src/platform/cli/gateway_turn.cr` 每 turn 绑定已认证 agent 身份与 turn 起始快照投影闭包（不读用户入参，
+  未改 `gateway_dispatch.cr`）。
+- spec：`spec/tools/config_view_self_tool_spec.cr`、`spec/tools/config_view_self_face_spec.cr`、
+  `spec/platform/cli/config_view_self_turn_spec.cr` 覆盖 E5–E7；同步既有工具面/前台断言到新只读集。
+  未实现 `config.update_self`/审批、system prompt 注入、管理面命令；证据与未验证项待 WP3 入
+  `docs/design/review/m12-gate.md` M12.9 段。

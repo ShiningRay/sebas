@@ -399,7 +399,7 @@ module Sebas
       tool.risk.should eq(Tools::Risk::Low)
       tool.side_effect.should eq(Tools::SideEffect::FileWrite)
       tool.self_records_effects?.should be_true
-      Agents::Reception::READ_ONLY_TOOLS.should eq(["session.read"])
+      Agents::Reception::READ_ONLY_TOOLS.should eq(["session.read", "config.view_self"])
       Agents::Reception::READ_ONLY_TOOLS.includes?("message.raw").should be_false
       Orchestration::Fork::Capability::DEFAULT_READ_ONLY.includes?("message.raw").should be_false
       fork_default = Orchestration::Fork::Capability.resolve(nil, ["*"])
@@ -416,7 +416,7 @@ module Sebas
       restricted_tuple.should contain({"message.raw", "base", "tools.allow"})
 
       front = Tools::Face.build_with_allow(Channels::Registry.new, nil, ["*"], true, config: config)
-      front.names.should eq(["session.read"])
+      front.names.should eq(["session.read", "config.view_self"])
       front_tuple = front.excluded.map { |entry| {entry.name, entry.source, entry.reason} }
       front_tuple.should contain({"message.raw", "base", "front_desk_narrowed"})
 

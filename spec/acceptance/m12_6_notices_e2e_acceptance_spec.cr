@@ -901,8 +901,8 @@ describe "M12.6-WP6 独立验收：广播/通知全链 E1–E16（隔离 Gateway
       restricted.excluded.map { |item| {item.name, item.source, item.reason} }
         .should contain({"agents.list", "base", "tools.allow"})
       front = ::Sebas::Tools::Face.build(channels, nil, config.agents["main"], true, config: config)
-      front.names.should eq(["session.read"])
-      ::Sebas::Agents::Reception::READ_ONLY_TOOLS.should eq(["session.read"])
+      front.names.should eq(["session.read", "config.view_self"])
+      ::Sebas::Agents::Reception::READ_ONLY_TOOLS.should eq(["session.read", "config.view_self"])
       ::Sebas::Tools::Face.source_of("agents.list").should eq("base")
       ::Sebas::Admin::Service::Commands.auth_required?("notices.broadcast").should be_true
       ::Sebas::Admin::Service::Commands.auth_required?("notices.list").should be_true
