@@ -171,7 +171,7 @@ src/sessions/
                             # run_terminal_sealer.cr：RunTerminalSealer 五步（无 open 段返回/空段跳过/小段无摘要直封/共用封口出摘要/锚点取快照最后一条原文 id；#1213，契约 compaction-run-terminal-seal.md §4.4）；Result{outcome, segment_id}；
                             # idle_sealer.cr / llm_compactor.cr / compactor.cr：闲置扫描 supervisor（30s；#1160 scan debug scanned=N sealed=M，封口 source=idle）、LLM 摘要器（成功 info model/input_entries/input_chars/summary_tokens，截断 info 保留）与 SessionCompactor / CompactionRunner 协议；
                             # context_compactor{,_support,_runner}.cr（M12.7-WP4 #1157）：CompactionRuntime/BuiltinCompactor/CompactorSnapshot/CompactionOutcome 契约运行时、插件 seam、on_error 有界回退与失败审计、CompactionRunner#run_compaction（before→runtime→宿主 commit→after）；
-                            # lifecycle/archive_compaction.cr（#1157）：归档压缩同运行时，摘要转写行与成功审计同事务（不半写）
+                            # lifecycle/archive_compaction.cr（#1157）：归档压缩同运行时，摘要转写行与成功审计同事务（不半写）；lifecycle/lifecycle.cr 的 GC 归档导出 M12.10-WP2 #1169 改 v2 信封（schema_version=2/transcripts+id 映射/segments 12 字段闭集，open 已封口）
 src/agents/
   agent.cr                 # Agent 实例（大脑：人格+记忆+会话库+工具集+模型）
   identity_prompt.cr       # M11.8-WP1 #1215：IdentityFacts 单一投影、IdentityPrompt.build 身份块纯函数、
@@ -341,7 +341,7 @@ src/admin/
   external_mirror_admin.cr  # 并入 CommitmentAdmin 的外部镜像可观测面（契约 §9.13）：external.collections.list
                            # （集合通道 + 驱动状态 + provider 验证标注，游标值与订阅 id 不出管理面）与
                            # external.sync.trigger（异步唤醒，未装配 503 / 未运行 409）；闭包由 gateway 注入
-  ipc/                     # NDJSON 协议（hello/caps/8MiB 帧，autobot 713ed632 模式）+ reload 命令【§11】
+  ipc/                     # NDJSON 协议（hello/caps/8MiB 帧，autobot 713ed632 模式）+ reload 命令【§11】；session_archive.cr（M12.10-WP2 #1169）：SessionArchive v1/v2 解析、ArchiveDocument 段视图（段摘要+段范围原文定位）与 replay 兼容
   http/                    # HTTP API + 回调面 + SSE；commitment_http.cr 承诺命令路由（token 闸后）；
                            # hook_auth.cr：M12.2-WP2 #1027 HookPolicy/HookAuthOutcome 值对象；server.cr
                            # 按策略分流 /hooks（hmac 验签/强制 Idempotency-Key/审计回调；none/legacy 保持原闸序）
