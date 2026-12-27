@@ -371,20 +371,7 @@ module Sebas
             tmp_path = Path[dir, ".tmp-#{::Random::Secure.hex(6)}.json"]
             begin
               # 导出先行（JSON.build 产生合法 JSON；temp 名唯一防并发互踩）
-              File.open(tmp_path, "w") do |file|
-                JSON.build(file) do |json|
-                  json.array do
-                    @store.transcripts(row.session_key).each do |entry|
-                      json.object do
-                        json.field("created_at", entry.created_at)
-                        json.field("role", entry.role)
-                        json.field("content", entry.content)
-                        json.field("source", entry.source) if entry.source # 库行随后删除，来源随档保留
-                      end
-                    end
-                  end
-                end
-              end
+              write_archive_export(tmp_path, row.session_key)
               # 单事务三步（CodeRabbit Lat3/Latx）：①事务内重读 status 守卫
               # （重叠调用已把它归档/回收时跳过，防覆盖他人 archived_path）；
               # ②rename 原子发布导出文件（发布失败抛错→事务回滚，transcripts
@@ -420,6 +407,66 @@ module Sebas
             end
           end
           cleaned
+        end
+
+        # M12.10-WP2 #1169：归档导出 v2 信封（schema_version=2 / session_key /
+        # transcripts / segments）。transcripts 保留既有条目字段并附 id 作为
+        # 归档内 id 映射（供段范围原文定位）；segments 输出该会话全部段行
+        # （归档时刻 open 段已封口，不留 open 段），字段闭集同契约 §5.1。
+        private def write_archive_export(path : Path, session_key : String) : Nil
+          transcripts = @store.transcripts(session_key)
+          File.open(path, "w") do |file|
+            JSON.build(file) do |json|
+              json.object do
+                json.field("schema_version", 2)
+                json.field("session_key", session_key)
+                json.field("transcripts") do
+                  json.array do
+                    transcripts.each do |entry|
+                      json.object do
+                        json.field("id", entry.id)
+                        json.field("created_at", entry.created_at)
+                        json.field("role", entry.role)
+                        json.field("content", entry.content)
+                        json.field("source", entry.source) if entry.source # 库行随后删除，来源随档保留
+                      end
+                    end
+                  end
+                end
+                json.field("segments") do
+                  json.array do
+                    write_archive_segments(json, session_key)
+                  end
+                end
+              end
+            end
+          end
+        end
+
+        private def write_archive_segments(json : JSON::Builder, session_key : String) : Nil
+          @store.db.query(
+            "SELECT segment_id, seq, status, first_transcript_id, last_transcript_id, " \
+            "summary_text, summary_tokens, topic_title, has_open_items, model, created_at, sealed_at " \
+            "FROM session_topic_segments WHERE session_key = ? ORDER BY seq ASC",
+            session_key
+          ) do |result_set|
+            result_set.each do
+              json.object do
+                json.field("segment_id", result_set.read(String))
+                json.field("seq", result_set.read(Int64))
+                json.field("status", result_set.read(String))
+                json.field("first_transcript_id", result_set.read(Int64))
+                json.field("last_transcript_id", result_set.read(Int64))
+                json.field("summary_text", result_set.read(String?))
+                json.field("summary_tokens", result_set.read(Int64?).try(&.to_i32))
+                json.field("topic_title", result_set.read(String?))
+                json.field("has_open_items", result_set.read(Int64) != 0)
+                json.field("model", result_set.read(String?))
+                json.field("created_at", result_set.read(String))
+                json.field("sealed_at", result_set.read(String?))
+              end
+            end
+          end
         end
       end
     end

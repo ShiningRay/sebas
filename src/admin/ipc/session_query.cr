@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require "./session_archive"
 
 # 会话查询（M6.7-WP2，契约 fork-join-lifecycle.md §4.2 / §4.3）：
 # ① sessions.list 的 status / kind 过滤表达式解析（逗号分隔或数组，`*` 不限，
@@ -13,11 +14,6 @@ require "json"
 module Sebas
   module Admin
     module IPC
-      # 归档文件不可用（缺失 / 解析失败 / 路径越界）：一律映射为
-      # `archive file missing or corrupted: <path>`，不静默返回空列表。
-      class ArchiveUnavailable < ::Exception
-      end
-
       # 过滤表达式：includes 为 nil 表示不限（`*` 或不传）；excludes 为排除集。
       record SessionFilter, includes : Array(String)?, excludes : Array(String)
 
@@ -99,55 +95,37 @@ module Sebas
         # 与 SQLite 路径的差别：归档回放按契约不带 cursor（无游标/全量），
         # SQLite 路径自 M6.5-WP2（#265）起每项多一个 `cursor` 字段。
         def self.replay(archived_path : String, base_dir : Path) : Array(::JSON::Any)
-          entries = [] of ::JSON::Any
-          begin
-            # resolve 也纳入本 rescue：realpath/expand 的权限或解析失败同样
-            # 归入「缺失或损坏」，避免裸 File::Error 逃逸管理面的
-            # ArchiveUnavailable 映射（#502 review 发现）。
-            resolved = resolve(archived_path, base_dir)
-            raise ArchiveUnavailable.new(missing_message(archived_path)) if resolved.nil?
-            content = File.read(resolved)
-            parsed = ::JSON.parse(content)
-            array = parsed.as_a? || raise ArchiveUnavailable.new(missing_message(archived_path))
-            array.each do |item|
-              object = item.as_h? || raise ArchiveUnavailable.new(missing_message(archived_path))
-              # 严格契约：三项字段缺一或非字符串即判损坏，不静默补空串
-              # （#502 review 发现：`[{"role":1,"content":null}]` 不得 fabricate）
-              created_at = object["created_at"]?.try(&.as_s?)
-              role = object["role"]?.try(&.as_s?)
-              body = object["content"]?.try(&.as_s?)
-              unless created_at && role && body
-                raise ArchiveUnavailable.new(missing_message(archived_path))
-              end
-              # 与 SQLite 路径同 schema：三项固定字段的 JSON 文本；来源（迁移 v20
-              # 后归档的会话才有）原样透传，并在带来源时投影 sender（M11-WP3 #929）。
-              entry = {created_at: created_at, role: role, content: body}
-              if source = object["source"]?
-                entry = entry.merge({source: source, sender: sender_projection(source)})
-              end
-              entries << ::JSON::Any.new(entry.to_json)
-            end
-          rescue ex : ArchiveUnavailable
-            raise ex
-          rescue
-            # 文件缺失、权限、路径解析失败、非法 JSON 一并归入「缺失或损坏」
-            raise ArchiveUnavailable.new(missing_message(archived_path))
-          end
-          entries
+          read_archive(archived_path, base_dir).replay_entries
+        end
+
+        # v1/v2 统一解析；v2 返回段视图文档（segments + 段范围原文），
+        # v1 / 空 segments 的 no_segment_info? 为 true（显式标记无段信息）。
+        def self.read_archive(archived_path : String, base_dir : Path) : ArchiveDocument
+          content = read_content(archived_path, base_dir)
+          ArchiveCodec.parse(content, archived_path)
+        rescue ex : ArchiveUnavailable
+          raise ex
+        rescue
+          raise ArchiveUnavailable.new(missing_message(archived_path))
+        end
+
+        def self.replay_segments(archived_path : String, base_dir : Path) : Array(ArchiveSegmentView)
+          read_archive(archived_path, base_dir).segment_views
+        end
+
+        def self.replay_segment(archived_path : String, base_dir : Path,
+                                seq : Int32) : ArchiveSegmentView?
+          read_archive(archived_path, base_dir).segment_view_for(seq)
         end
 
         def self.missing_message(archived_path : String) : String
-          "archive file missing or corrupted: #{archived_path}"
+          ArchiveCodec.missing_message(archived_path)
         end
 
-        # 归档条目的 sender 投影：兼容 #924 旧键名 sender；display_name 待 WP4
-        # 名称缓存，当前 null。无 sender 事实时 id 显式 null。
-        private def self.sender_projection(source : ::JSON::Any) : ::JSON::Any
-          sender_id = source["sender_id"]?.try(&.as_s?) || source["sender"]?.try(&.as_s?)
-          ::JSON::Any.new({
-            "id"           => ::JSON::Any.new(sender_id),
-            "display_name" => ::JSON::Any.new(nil),
-          })
+        private def self.read_content(archived_path : String, base_dir : Path) : String
+          resolved = resolve(archived_path, base_dir)
+          raise ArchiveUnavailable.new(missing_message(archived_path)) if resolved.nil?
+          File.read(resolved)
         end
 
         # 两层校验（与 resolve_archive_dir 同口径）：词法 expand 拦 `..`/绝对

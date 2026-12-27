@@ -116,3 +116,18 @@ M12 子期 M12.10，Automation order `[12, 10, n]`，排在 M12.9 之后；三�
 - 协同：Maintainer 批准 `spec/acceptance/` 补入 scope 后仅同步
   `spec/acceptance/m12_3_email_fault_acceptance_spec.cr:303` 的 83→84；`IPC::CAPABILITIES` 按 Coordinator 决定不改。
 - 未验证/非目标：归档段格式与回放（WP2 #1169）、sebas-web 前端（独立仓/WP3）、生产库大规模段性能未实测。
+
+## 8. WP2 实施与验收记录（#1169）
+
+- 实现：`src/sessions/lifecycle/lifecycle.cr` GC 归档导出改为 v2 信封（`schema_version=2`、`session_key`、
+  `transcripts` 保留旧字段并附 `id` 归档内映射、`segments` 按 seq 升序的 12 字段闭集；归档时刻 open 已封口不留 open）；
+  `src/admin/ipc/session_archive.cr` 新增 v1/v2 解析、`ArchiveDocument`/`ArchiveSegmentView` 与
+  `read_archive`/`replay_segments`/`replay_segment`；`session_query.cr` 的 `SessionArchive.replay` 兼容 v1/v2
+  并保持 entries 形状；非法/缺必填 `ArchiveUnavailable`；v1/空 segments 显式 `no_segment_info` 标记；归档段行保留 SQLite 不删除。
+- 验收：新增 `spec/sessions/lifecycle/archive_v2_spec.cr`（E5–E7：v2 信封/段字段闭集/open 封口、段摘要与原文范围定位、
+  SQLite 段行保留、replay 兼容）与 `spec/admin/session_archive_v2_spec.cr`（4 例：v2 优先段视图与 id 定位、
+  缺 id 退化、v1/空段无段信息标记、非法信封全部 `ArchiveUnavailable`）；既有 archive/sessions/admin 回归通过。
+- 偏差/未验证：v2 `transcripts` 在旧字段外附 `id` 作为归档内 id 映射（契约 §1 指明旧格式缺 id 映射；§5.1
+  「沿用现有条目字段」保留旧字段不变）；`src/admin/service/sessions.cr` 不在 scope，归档 `sessions.read`
+  `segment_seq` 仍沿 WP1 拒绝口径，段视图由 `SessionArchive.read_archive`/`replay_segments` 提供；
+  WP3 验收/门禁与 m12-gate 段后续补齐。
