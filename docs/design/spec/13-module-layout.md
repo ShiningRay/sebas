@@ -341,7 +341,7 @@ src/admin/
   external_mirror_admin.cr  # 并入 CommitmentAdmin 的外部镜像可观测面（契约 §9.13）：external.collections.list
                            # （集合通道 + 驱动状态 + provider 验证标注，游标值与订阅 id 不出管理面）与
                            # external.sync.trigger（异步唤醒，未装配 503 / 未运行 409）；闭包由 gateway 注入
-  ipc/                     # NDJSON 协议（hello/caps/8MiB 帧，autobot 713ed632 模式）+ reload 命令【§11】；session_archive.cr（M12.10-WP2 #1169）：SessionArchive v1/v2 解析、ArchiveDocument 段视图（段摘要+段范围原文定位）与 replay 兼容
+  ipc/                     # NDJSON 协议（hello/caps/8MiB 帧，autobot 713ed632 模式）+ reload 命令【§11】；session_archive.cr（M12.10-WP2 #1169）：SessionArchive v1/v2 解析、ArchiveDocument 段视图（段摘要+段范围原文定位）与 replay 兼容；M12.10-WP3 #1170 验收 spec 见 spec/admin/m12_10_wp3_acceptance_spec.cr 与 spec/sessions/lifecycle/m12_10_archive_acceptance_spec.cr
   http/                    # HTTP API + 回调面 + SSE；commitment_http.cr 承诺命令路由（token 闸后）；
                            # hook_auth.cr：M12.2-WP2 #1027 HookPolicy/HookAuthOutcome 值对象；server.cr
                            # 按策略分流 /hooks（hmac 验签/强制 Idempotency-Key/审计回调；none/legacy 保持原闸序）
