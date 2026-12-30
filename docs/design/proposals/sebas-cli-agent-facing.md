@@ -251,7 +251,7 @@ P2 只登记方向，**不构成承诺**：日志、用量统计、凭据清单�
 独立数据源，逐项按 P1 流程先设计协议。`doctor` 可完全在客户端实现，优先做。
 
 > 落地基线注（2026-12-27）：仓库内 `docs/skills/sebas-cli/SKILL.md` 与 `doctor` 仍未实现（待 WP5 #1059），
-> 当前 main 无 `docs/skills/` 目录；logs / usage / secrets list / cron / memory 仍只是方向，不排实现、不得写成已支持。
+> 当前 main 无 `docs/skills/` 目录；日志 / 用量 / 凭据清单 / cron / memory 仍只是方向，不排实现、不得写成已支持。
 
 ## 5. 事件订阅的有界消费（Q5=A）
 
