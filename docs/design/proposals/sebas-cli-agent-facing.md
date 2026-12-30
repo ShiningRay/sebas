@@ -2,7 +2,9 @@
 
 > 状态：**accepted**（2026-12-02 定稿）；2026-12-21 按 Maintainer 指令由 M7 改排 **M12.5 · v0.10.0**；实现进度以 [#419](https://github.com/ShiningRay/sebas/issues/419) 与期子卡 [#1053](https://github.com/ShiningRay/sebas/issues/1053) 的工作包为准。
 > 裁决：[Maintainer 2026-12-02 accepted-design 与 M7 排期](https://github.com/ShiningRay/sebas/issues/419#issuecomment-7330287249)；原始指令见[「通过，排M7」](https://github.com/ShiningRay/sebas/issues/419#issuecomment-7330221545)。
-> 修订记录：2026-12-02 初稿（draft）；同日按 Triager 研判修正传输层、P0 命令面与环境变量命名，并落地 Q1–Q5 裁决；2026-12-21 排期修订：按 Maintainer 指令改排 M12.5，补落地基线与认证/M10.5 事实注（不改行为裁决，工作包见 WBS [#1053](https://github.com/ShiningRay/sebas/issues/1053)）。
+> 修订记录：2026-12-02 初稿（draft）；同日按 Triager 研判修正传输层、P0 命令面与环境变量命名，并落地 Q1–Q5 裁决；
+> 2026-12-21 排期修订：按 Maintainer 指令改排 M12.5，补落地基线与认证/M10.5 事实注（不改行为裁决，工作包见 WBS [#1053](https://github.com/ShiningRay/sebas/issues/1053)）；
+> 2026-12-27 WP0 [#1054](https://github.com/ShiningRay/sebas/issues/1054) 按 Maintainer 裁决 A 定案 `messages.send` admission（新增保留 source `cli`，统一 `Registry#inject`），并回写 WP1–WP3 已交付基线与 WP4/WP5 未实现事实（协议细节以 spec 09 为准）。
 > 关联：
 >
 > - [src/platform/cli/cli.cr](../../../src/platform/cli/cli.cr)（现行 CLI 骨架）
@@ -143,11 +145,14 @@ sebas ipc <command> [--input <path|->] [--param key=value ...]
 只包装 `dispatch` 已存在的命令。**不存在的命令不得出现在 P0**：`agents.get` / `agents.clone` 当前没有 IPC 实现，
 归入 P1；`templates.clone` 才是现有克隆入口。
 
-> 落地基线注（2026-12-21 排期复查）：本表的「匿名/写」认证列是 2026-12-02 的现状记录。其后
-> 2026-12-16 已收紧为除 `sessions.list` 外需 token（[commands.cr](../../../src/admin/service/commands.cr)），
-> M10.1 #1010 在途统一命令/认证/IPC/HTTP 单源；实现以合并时的命令注册单源为准，不恢复本表的历史匿名口径。
-> `config.reload` 的既有 IPC 认证缺口仍按 §8 第 8 项另项，不在本期顺手改。命令范围仅承诺本表；
-> 2026-12-02 后新增的管理命令默认仍可经 `sebas ipc`，是否纳入一级命令由 M12.5-WP0 交回 Maintainer。
+> 落地基线注（2026-12-27 WP0 #1054 复核 `origin/main@965380cd`）：本表的「匿名/写」认证列保留为
+> 2026-12-02 历史现状，不作实现依据。2026-12-16 起除 `sessions.list` 外需 token；M10.1 #1010 已交付
+> 命令/认证/IPC/HTTP 单源（`Service::Commands::REGISTRY` 与 `Commands.auth_required?`），当前表征基线 84 条；
+> CLI 认证按服务端单源透传，不恢复本表历史匿名口径。`config.reload` 的既有 IPC 认证缺口仍按 §8 第 8 项另项，
+> 不在本期顺手改。WP1 #1055/PR #1265（CLI 核心：发现/输出/退出码 0–6/`--input`/`--jq`/`--timeout`/`--verbose`/`sebas ipc`）、
+> WP2 #1056/PR #1267（§4.1 的 39 条 P0 命令/13 组映射与有界 `events.subscribe`，旧 `accounts`/`mcp`/`agents import` 保留）、
+> WP3 #1057/PR #1268（`agents.get` IPC、`agents.create` CLI、`accounts list` 双模、IPC error 可选 `code`）均已交付；
+> 2026-12-02 后新增管理命令默认仍经 `sebas ipc`，未纳入本表；`fork`/`join` 仍只经逃生门。
 
 | CLI | IPC 帧 | 认证 |
 |---|---|---|
@@ -190,26 +195,46 @@ sebas ipc <command> [--input <path|->] [--param key=value ...]
 
 P1 的每一项都必须先落 `spec/09-admin-protocol.md`，再实现 IPC，最后接 CLI；顺序不可颠倒。
 
-> 落地基线注（2026-12-21）：`accounts.list` / `sebas accounts list` 已由 M8.2 交付，`agents.create` IPC 已由
-> M10.5 交付（模板/从零与失败回滚，CLI 参数以其实际契约为准，不照抄 12-02 的 `--persona-file` 草案）；
-> `messages.send`、`agents.get` 仍无实现。`messages.send` 的 admission 路径仍未决，须先由 M12.5-WP0
-> 在「新增保留 source」与「复用既有用户消息入口」之间由 Maintainer 裁决，再实现 WP4。
+> 落地基线注（2026-12-27 WP0 #1054 复核 `origin/main@965380cd`）：`accounts.list`（M8.8 起已有 IPC）与
+> `sebas accounts list` 的 TTY/非 TTY 双模（WP3 #1057）已交付，保留旧 TSV 与 gateway-offline 兜底；
+> `agents.create` IPC 由 M10.5 交付（模板/从零与失败回滚），WP3 已补 CLI 入口（实际字段见
+> [cli_p1_catalog.cr](../../../src/platform/cli/cli_p1_catalog.cr)，`--persona-patch` 而非 12-02 草案 `--persona-file`）；
+> `agents.get` 已由 WP3 #1057 交付（返回 `agents.list` 同形单条、无凭据）；IPC error 可选稳定 `code` 已由 WP3 落地
+> （`unauthorized`/`invalid_request`/`not_found`/`conflict` 等，旧 `error` 文案兼容、HTTP 形状不变）。
+> `messages.send` 仍未实现（待 WP4 #1058，按下方 A 裁决实施）；`docs/skills/` 与 `doctor` 仍未实现（待 WP5 #1059）。
 
 | CLI | 新增 IPC | 语义要点 |
 |---|---|---|
 | `sebas message send <agent_id> --text <text> [--session-key <key>] [--idempotency-key <key>]` | `messages.send` | 异步 ACK，返回 `intent_id` / `status`；不等待 turn 完成 |
 | `sebas agents get <id>` | `agents.get` | 返回 `agents.list` 同结构的单条，含 persona 摘要（不含凭据） |
-| `sebas agents create <id> --persona-file <path>` | `agents.create` | 写配置 + 触发热更新；失败不留半配置 |
+| `sebas agents create <id> [--template|--display-name|--model|--tags|--persona-patch|--avatar|--provider|--memory-window|--tools-allow|--category]` | `agents.create` | 写配置 + 触发热更新；失败不留半配置（M10.5 事务/回滚；WP3 CLI 实际参数） |
 | `sebas accounts list` | `accounts.list` | 对齐 HTTP `/api/v1/accounts.list` 的只读视图 |
 
-`messages.send` 的两个硬约束：
+**`messages.send` 裁决（2026-12-27，Maintainer 选 A，[裁决评论](https://github.com/ShiningRay/sebas/issues/1054#issuecomment-8207218143)）**：
 
-- **admission 不得冒充注入源。** `Sessions::Scheduling::Registry#inject` 只接受保留注入值
-  （`reminder` / `work` / `webhook` / `collaboration` / `steer`），CLI 发出的用户消息走哪条 admission 路径
-  必须在实现前定案：要么新增保留 source，要么复用既有用户消息入口。直接调 `inject` 传任意 source 会被
-  fail-closed 拒绝并留审计，这是既有安全边界，不得为 CLI 放宽。
-- **幂等（Q4=A）**：`Idempotency-Key` 可选；给了就必须在服务端短窗去重，重复键返回同一 `intent_id`。
-  未给不补键、不静默生成，调用方自己承担重试后果。
+- **admission 路径 A**：公开理由——统一 `Registry#inject` 入口保留 fail-closed source 校验与 admission 审计，
+  不冒充任何渠道来源、不绕过调度/批次/容量守卫；新增保留 source `cli`，加入 `Sessions::Scheduling::RESERVED_SOURCES` 与
+  `INJECTABLE_SOURCES`（可注入保留值变为 `reminder` / `work` / `cli`；`webhook`/`collaboration`/`steer`/`notice`
+  仍只保留不可注入）。`messages.send` 只能经统一 `Registry#inject`（或固定 source/sender 的 `inject_cli` 包装）
+  进入 admission；不冒充任何渠道 source、不直调 `scheduling.admit`，不放宽 fail-closed——非保留/非注入 source
+  仍拒绝并留 `admission.inject_rejected` 审计。`sender` 固定 `cli`（管理面 token 无 per-user 身份，不虚构用户）；
+  admission 时按目标 agent 取 `Policy.resolve_session(gateway.session, agent.session)` 写入 `InputEnvelope`，
+  走同一批次/字节预算/容量守卫。
+- **协议与错误（spec 09 唯一详表）**：`messages.send`（POST `/api/v1/messages.send`，IPC 同源，默认要 token）；
+  参数闭集 `agent_id`（必填）、`text`（必填非空 UTF-8，≤32768 字节）、可选 `session_key`（缺省
+  `agent:<agent_id>:internal:cli:local`，与现有 `SessionKey` 五段/内部账号口径一致）、可选 `idempotency_key`；
+  成功 HTTP 200/IPC `ok=true` 异步 ACK `{intent_id,status,session_key}`（`accepted|duplicate`，不等待 turn）；
+  401 `unauthorized`、400 `invalid_request`、404 `not_found`（未知 agent/会话或不属于目标 agent）、
+  409 `conflict`（幂等键异 payload/归档会话/admission 拒绝）。审计沿用 `admission.inject`/`admission.inject_rejected`
+  与命令层 `messages.send`（agent_id/生效 session_key/source/sender/intent_id/status），无正文/凭据/秘密。
+- **幂等（Q4=A）**：`Idempotency-Key` 可选；作用域 `(agent_id, 生效 session_key, idempotency_key)`；短窗去重为
+  进程内有界内存缓存（固定 TTL 300s、容量上限 1024、LRU 淘汰），不新增持久表/迁移；同键同 payload 返回同一
+  `intent_id` 且不重复 admission/投递，同键异 payload 409 `conflict` 不投递；缺键不补键、不自动生成、不静默；
+  失败/拒绝不缓存成功；重启清空内存窗口（同键重启后按新请求受理，不承诺跨重启去重）。
+- **WP4 #1058 可执行边界**：消费侧按输入 `source=cli` 走专用批次分支（参照 notice/collaboration 的 intent
+  三明治与恢复路径），追加 cli 来源用户行并跑目标 agent turn、仅落 session 转录，不调用外部渠道 `message.send`
+  发送；显式指定既有会话时同样不冒充渠道来源/不向渠道出站。WP4 负责命令/HTTP/IPC 注册与 manifest 基线
+  84→85 同步；WP0 不改 `src/`，`messages.send` 在 WP4 合入前保持未实现。
 
 ### 4.3 P2：SKILL.md 与可选高级命令
 
@@ -225,8 +250,8 @@ sebas memory ...
 P2 只登记方向，**不构成承诺**：日志、用量统计、凭据清单、调度与记忆这五类都需要新的 IPC 命令或
 独立数据源，逐项按 P1 流程先设计协议。`doctor` 可完全在客户端实现，优先做。
 
-> 落地基线注（2026-12-21）：仓库内 `docs/skills/sebas-cli/SKILL.md` 与 `doctor` 尚未实现，纳入 M12.5；
-> logs / usage / secrets list / cron / memory 仍只是方向，不排实现、不得写成已支持。
+> 落地基线注（2026-12-27）：仓库内 `docs/skills/sebas-cli/SKILL.md` 与 `doctor` 仍未实现（待 WP5 #1059），
+> 当前 main 无 `docs/skills/` 目录；logs / usage / secrets list / cron / memory 仍只是方向，不排实现、不得写成已支持。
 
 ## 5. 事件订阅的有界消费（Q5=A）
 
@@ -273,10 +298,10 @@ SKILL.md **不得**声称 P2 未实现的能力；命令清单以实际 `sebas h
 
 | # | 问题 | 现状与处理 |
 |---|---|---|
-| 1 | `messages.send` 的 admission 路径 | 未定案。`inject` 只收保留 source；P1 实现前必须二选一：新增保留 source，或复用用户消息入口。见 §4.2 |
-| 2 | `agents.create` 的配置写入 | 当前无配置写路径与事务约定。需先明确「写临时文件 → 校验 → 原子替换 → 触发热更新」的失败语义，否则可能写出半配置 |
+| 1 | `messages.send` 的 admission 路径 | **已裁决（2026-12-27，A）**：新增保留 source `cli`，加入 `RESERVED_SOURCES`/`INJECTABLE_SOURCES`，经统一 `Registry#inject` admission；sender=`cli`、策略快照 `Policy.resolve_session`、幂等短窗内存缓存。裁决：<https://github.com/ShiningRay/sebas/issues/1054#issuecomment-8207218143>；协议见 §4.2/spec 09，实现待 WP4 #1058 |
+| 2 | `agents.create` 的配置写入 | 已由 M10.5 交付（模板/从零、原子写与热更新失败回滚）；WP3 已接 CLI；见 §4.2 基线注 |
 | 3 | `--jq` 依赖系统 `jq`（Q3=A） | 缺失时退出 2 并提示安装；不内嵌过滤器，不静默降级为原文输出 |
-| 4 | 退出码 5 与 6 的可判定性 | IPC 无结构化错误码；P0 只对可确定类别承诺，其余归 1。结构化错误码列为 P1 前置 |
+| 4 | 退出码 5 与 6 的可判定性 | WP3 #1057 已为 IPC error 增可选 `code`（`not_found`→5 等）；P0 仍只对可确定类别承诺、不做文案启发式，其余归 1；6 由客户端超时计时 |
 | 5 | `fork` / `join` 一级化 | 参数契约未冻结，P0 只走逃生门 |
 | 6 | SKILL.md 本机发布 | 手动复制还是安装时写入 `~/.agents/skills/` 未定；写入用户目录需运维口径，不在 P0 承诺 |
 | 7 | `logs` / `usage` 数据源 | 当前无对应 IPC 命令与聚合视图，P2 只登记方向 |
