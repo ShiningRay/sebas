@@ -21,7 +21,7 @@ M12.5 把 accepted #419 从「零工作包停在 M7」补回实现序列，交�
 | 底层 P0 IPC | `Service::Commands::REGISTRY` 当前 84 条表征基线（WP3 当时 80 条、合并 #1259 后 81；后续 M12.6 notices +2、M12.10 sessions.segments +1 至今 84）；P0 所需入口齐备；`accounts.list`/`agents.create`/`agents.get` 已存在；`config.reload` IPC 仍走既有直分派缺口（§8 #8） | 可包装基座已就绪；WP4 合入 `messages.send` 后预期基线 85（需同步 manifest/计数） |
 | P1 | `agents.get`（WP3：单条与 list 同形、无凭据、未知 404 `not_found`）、`agents.create` CLI（WP3：映射 M10.5 实际字段，复用事务/回滚）、`accounts list` 双模（WP3：TTY TSV/非 TTY JSON、无 gateway 保留 offline 兜底）、IPC error 可选 `code`（WP3）已交付；`messages.send` 仍无实现，WP0 已定 A 方案待 WP4 #1058 | 仅 `messages.send` 待 WP4；12-02 后新增管理命令未升格一级（仍经 `sebas ipc`） |
 | P2 | `docs/skills/` 与 `docs/skills/sebas-cli/SKILL.md`、`sebas doctor` 均不存在（待 WP5 #1059）；日志/用量/凭据清单/cron/memory 仍只是方向，不承诺 | 未做（待 WP5） |
-| 前置裁决 | 2026-12-27 Maintainer 裁决 A：保留/可注入 source 加 cli，统一 Registry#inject；链接 <https://github.com/ShiningRay/sebas/issues/1054#issuecomment-8207218143>；§4.2/spec 09 已回写，WP4 前置解除；§4.1 认证列为 12-02 历史，当前单源 Commands.auth_required?（仅 sessions.list 匿名）；#1010 已交付；config.reload 缺口留 §8 #8 | WP0 关账；WP4 按依赖推进 |
+| 前置裁决 | 2026-12-27 Maintainer 裁决 A：保留/可注入 source 加 cli，统一 Registry#inject；链接 <https://github.com/ShiningRay/sebas/issues/1054#issuecomment-8207218143>；§4.2/spec 09 已回写，WP4 前置解除；§4.1 认证列为 12-02 历史，当前单源 Commands.auth_required?（仅 sessions.list 匿名）；#1010 提案由 #1020–#1024 落地；config.reload 缺口留 §8 #8 | WP0 关账；WP4 按依赖推进 |
 
 基线约束：契约 §4.1 所列命令名与 CLI 语义是承诺；12-02 后新增的工具/技能/Provider/Models/插件/workflow/
 recovery/onboarding/bindings/processes/projections/MCP 等管理命令**不默认升格为一等子命令**，仍可经

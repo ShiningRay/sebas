@@ -146,8 +146,8 @@ sebas ipc <command> [--input <path|->] [--param key=value ...]
 归入 P1；`templates.clone` 才是现有克隆入口。
 
 > 落地基线注（2026-12-27 WP0 #1054 复核 `origin/main@965380cd`）：本表的「匿名/写」认证列保留为
-> 2026-12-02 历史现状，不作实现依据。2026-12-16 起除 `sessions.list` 外需 token；M10.1 #1010 已交付
-> 命令/认证/IPC/HTTP 单源（`Service::Commands::REGISTRY` 与 `Commands.auth_required?`），当前表征基线 84 条；
+> 2026-12-02 历史现状，不作实现依据。2026-12-16 起除 `sessions.list` 外需 token；M10.1（#1010 提案，实现
+> #1020–#1024）命令/认证/IPC/HTTP 单源已落地（`Service::Commands::REGISTRY` 与 `Commands.auth_required?`），当前表征基线 84 条；
 > CLI 认证按服务端单源透传，不恢复本表历史匿名口径。`config.reload` 的既有 IPC 认证缺口仍按 §8 第 8 项另项，
 > 不在本期顺手改。WP1 #1055/PR #1265（CLI 核心：发现/输出/退出码 0–6/`--input`/`--jq`/`--timeout`/`--verbose`/`sebas ipc`）、
 > WP2 #1056/PR #1267（§4.1 的 39 条 P0 命令/13 组映射与有界 `events.subscribe`，旧 `accounts`/`mcp`/`agents import` 保留）、
