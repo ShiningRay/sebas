@@ -30,7 +30,7 @@ module Sebas
       work = dir / "work"
       Dir.mkdir_p(work)
       begin
-        yaml = mcp_client_yaml(<<-SERVERS, "    remote_http: { transport: streamable-http, url: https://mcp.example.com/mcp }")
+        yaml = mcp_client_yaml(<<-SERVERS, "    remote_http: { transport: streamable-http, url: \"https://mcp.example.com/mcp\" }")
             local_fs:
               transport: stdio
               command: mcp-server-filesystem
@@ -83,11 +83,11 @@ module Sebas
           remote:
             enabled: true
             transport: streamable-http
-            url: https://mcp.example.com/mcp
+            url: "https://mcp.example.com/mcp"
             auth:
               mode: oauth
               client_id: sebas
-              scopes: [tools:read, tools:call]
+              scopes: ["tools:read", "tools:call"]
               token_ref: mcp/remote/token
             timeout_ms: 30000
             max_concurrent_calls: 4
@@ -95,7 +95,7 @@ module Sebas
             tool_policy: default-deny
           digest_alias:
             transport: streamable-http
-            url: https://mcp.invalid/mcp?tenant=a
+            url: "https://mcp.invalid/mcp?tenant=a"
             auth:
               client_id: sebas
               token_ref: mcp/digest_alias/0123456789abcdef
@@ -120,7 +120,7 @@ module Sebas
 
       # 未声明 auth 的公开 HTTPS endpoint 合法；未知域名不做 DNS 解析
       public_servers = mcp_client_servers(mcp_client_yaml(
-        "    public_http: { transport: streamable-http, url: https://mcp.unresolvable.invalid/mcp }"))
+        "    public_http: { transport: streamable-http, url: \"https://mcp.unresolvable.invalid/mcp\" }"))
       public_servers["public_http"].auth.should be_nil
       public_servers["public_http"].url.should eq("https://mcp.unresolvable.invalid/mcp")
     end
@@ -156,28 +156,28 @@ module Sebas
 
     it "拒绝未知字段、非法 server_id、错误 transport 与非正预算" do
       cases = {
-        mcp_client_yaml("    local: { transport: stdio, command: x, bogus: true }")                                           => "mcp.servers.local.bogus unknown key",
-        mcp_client_yaml("    local: { transport: stdio, command: x, allow_private: true }")                                   => "mcp.servers.local.allow_private unknown key",
-        mcp_client_yaml("    local: { transport: sse, command: x }")                                                          => "mcp.servers.local.transport",
-        mcp_client_yaml("    local: { command: x }")                                                                          => "mcp.servers.local.transport is required",
-        mcp_client_yaml("    local: { transport: stdio }")                                                                    => "mcp.servers.local.command is required",
-        mcp_client_yaml("    local: { transport: stdio, command: \"\" }")                                                     => "mcp.servers.local.command 不能为空",
-        mcp_client_yaml("    local: { transport: stdio, command: x, timeout_ms: 0 }")                                         => "mcp.servers.local.timeout_ms",
-        mcp_client_yaml("    local: { transport: stdio, command: x, idle_timeout_ms: -1 }")                                   => "mcp.servers.local.idle_timeout_ms",
-        mcp_client_yaml("    local: { transport: stdio, command: x, max_concurrent_calls: 0 }")                               => "mcp.servers.local.max_concurrent_calls",
-        mcp_client_yaml("    local: { transport: stdio, command: x, max_response_bytes: -5 }")                                => "mcp.servers.local.max_response_bytes",
-        mcp_client_yaml("    local: { transport: stdio, command: x, timeout_ms: 1.5 }")                                       => "mcp.servers.local.timeout_ms must be a positive integer",
-        mcp_client_yaml("    local: { transport: stdio, command: x, tool_policy: allow-all }")                                => "mcp.servers.local.tool_policy",
-        mcp_client_yaml("    local: { transport: stdio, command: x, args: [1] }")                                             => "mcp.servers.local.args[0] must be a string",
-        mcp_client_yaml("    local: { transport: stdio, command: x, env: { OPENAI_API_KEY: sk-1 } }")                         => "mcp.servers.local.env.OPENAI_API_KEY",
-        mcp_client_yaml("    local: { transport: stdio, command: x, env: { LANG: 123 } }")                                    => "mcp.servers.local.env.LANG must be a string",
-        mcp_client_yaml("    local: { transport: stdio, command: x, url: https://mcp.example.com/mcp }")                      => "mcp.servers.local.url unknown key for transport",
-        mcp_client_yaml("    local: { transport: stdio, command: x, auth: { client_id: a, token_ref: mcp/local/token } }")    => "mcp.servers.local.auth unknown key for transport",
-        mcp_client_yaml("    local: { transport: streamable-http, url: https://mcp.example.com/mcp, idle_timeout_ms: 1000 }") => "mcp.servers.local.idle_timeout_ms unknown key for transport",
-        mcp_client_yaml("    local: { transport: streamable-http, url: https://mcp.example.com/mcp, command: x }")            => "mcp.servers.local.command unknown key for transport",
-        mcp_client_yaml("    local: { transport: streamable-http, url: https://mcp.example.com/mcp, env: { LANG: C } }")      => "mcp.servers.local.env unknown key for transport",
-        mcp_client_yaml("    local: { transport: streamable-http, url: https://mcp.example.com/mcp, allow_private: true }")   => "mcp.servers.local.allow_private unknown key",
-        "agents:\n  main: { model: fake/chat }\nmcp:\n  bogus: true\n"                                                        => "mcp.bogus unknown key",
+        mcp_client_yaml("    local: { transport: stdio, command: x, bogus: true }")                                               => "mcp.servers.local.bogus unknown key",
+        mcp_client_yaml("    local: { transport: stdio, command: x, allow_private: true }")                                       => "mcp.servers.local.allow_private unknown key",
+        mcp_client_yaml("    local: { transport: sse, command: x }")                                                              => "mcp.servers.local.transport",
+        mcp_client_yaml("    local: { command: x }")                                                                              => "mcp.servers.local.transport is required",
+        mcp_client_yaml("    local: { transport: stdio }")                                                                        => "mcp.servers.local.command is required",
+        mcp_client_yaml("    local: { transport: stdio, command: \"\" }")                                                         => "mcp.servers.local.command 不能为空",
+        mcp_client_yaml("    local: { transport: stdio, command: x, timeout_ms: 0 }")                                             => "mcp.servers.local.timeout_ms",
+        mcp_client_yaml("    local: { transport: stdio, command: x, idle_timeout_ms: -1 }")                                       => "mcp.servers.local.idle_timeout_ms",
+        mcp_client_yaml("    local: { transport: stdio, command: x, max_concurrent_calls: 0 }")                                   => "mcp.servers.local.max_concurrent_calls",
+        mcp_client_yaml("    local: { transport: stdio, command: x, max_response_bytes: -5 }")                                    => "mcp.servers.local.max_response_bytes",
+        mcp_client_yaml("    local: { transport: stdio, command: x, timeout_ms: 1.5 }")                                           => "mcp.servers.local.timeout_ms must be a positive integer",
+        mcp_client_yaml("    local: { transport: stdio, command: x, tool_policy: allow-all }")                                    => "mcp.servers.local.tool_policy",
+        mcp_client_yaml("    local: { transport: stdio, command: x, args: [1] }")                                                 => "mcp.servers.local.args[0] must be a string",
+        mcp_client_yaml("    local: { transport: stdio, command: x, env: { OPENAI_API_KEY: sk-1 } }")                             => "mcp.servers.local.env.OPENAI_API_KEY",
+        mcp_client_yaml("    local: { transport: stdio, command: x, env: { LANG: 123 } }")                                        => "mcp.servers.local.env.LANG must be a string",
+        mcp_client_yaml("    local: { transport: stdio, command: x, url: \"https://mcp.example.com/mcp\" }")                      => "mcp.servers.local.url unknown key for transport",
+        mcp_client_yaml("    local: { transport: stdio, command: x, auth: { client_id: a, token_ref: mcp/local/token } }")        => "mcp.servers.local.auth unknown key for transport",
+        mcp_client_yaml("    local: { transport: streamable-http, url: \"https://mcp.example.com/mcp\", idle_timeout_ms: 1000 }") => "mcp.servers.local.idle_timeout_ms unknown key for transport",
+        mcp_client_yaml("    local: { transport: streamable-http, url: \"https://mcp.example.com/mcp\", command: x }")            => "mcp.servers.local.command unknown key for transport",
+        mcp_client_yaml("    local: { transport: streamable-http, url: \"https://mcp.example.com/mcp\", env: { LANG: C } }")      => "mcp.servers.local.env unknown key for transport",
+        mcp_client_yaml("    local: { transport: streamable-http, url: \"https://mcp.example.com/mcp\", allow_private: true }")   => "mcp.servers.local.allow_private unknown key",
+        "agents:\n  main: { model: fake/chat }\nmcp:\n  bogus: true\n"                                                            => "mcp.bogus unknown key",
       }
       cases.each do |yaml, fragment|
         err = expect_raises(Platform::Config::ValidationError) { Platform::Config::Loader.from_content(yaml) }
@@ -292,19 +292,19 @@ module Sebas
         mcp_client_yaml("    remote:\n      transport: streamable-http\n      url: https://mcp.example.com/mcp\n      auth:\n#{auth_yaml}")
       end
       bad = {
-        base.call("        mode: token\n        client_id: sebas\n        token_ref: mcp/remote/token\n")                                  => "mcp.servers.remote.auth.mode",
-        base.call("        mode: oauth\n        token_ref: mcp/remote/token\n")                                                            => "mcp.servers.remote.auth.client_id is required",
-        base.call("        mode: oauth\n        client_id: \"\"\n        token_ref: mcp/remote/token\n")                                   => "mcp.servers.remote.auth.client_id 不能为空",
-        base.call("        mode: oauth\n        client_id: sebas\n")                                                                       => "mcp.servers.remote.auth.token_ref is required",
-        base.call("        mode: oauth\n        client_id: sebas\n        token_ref: mcp:remote:0123456789abcdef\n")                       => "mcp.servers.remote.auth.token_ref 格式应为 mcp/<server>/<alias>",
-        base.call("        mode: oauth\n        client_id: sebas\n        token_ref: mcp/other/token\n")                                   => "mcp.servers.remote.auth.token_ref",
-        base.call("        mode: oauth\n        client_id: sebas\n        token_ref: mcp/remote/bad alias\n")                              => "mcp.servers.remote.auth.token_ref",
-        base.call("        mode: oauth\n        client_id: sebas\n        token_ref: mcp/remote/-token\n")                                 => "mcp.servers.remote.auth.token_ref",
-        base.call("        mode: oauth\n        client_id: sebas\n        token_ref: mcp/remote/token/extra\n")                            => "mcp.servers.remote.auth.token_ref",
-        base.call("        mode: oauth\n        client_id: sebas\n        scopes: [tools:read, 1]\n        token_ref: mcp/remote/token\n") => "mcp.servers.remote.auth.scopes[1] must be a string",
-        base.call("        mode: oauth\n        client_id: sebas\n        scopes: [\"\"]\n        token_ref: mcp/remote/token\n")          => "mcp.servers.remote.auth.scopes[0] 不能为空",
-        base.call("        mode: oauth\n        client_id: sebas\n        token_ref: mcp/remote/token\n        token: secret-value\n")     => "mcp.servers.remote.auth.token unknown key",
-        base.call("        mode: oauth\n        client_id: sebas\n        token_ref: \"\"\n")                                              => "mcp.servers.remote.auth.token_ref 不能为空",
+        base.call("        mode: token\n        client_id: sebas\n        token_ref: mcp/remote/token\n")                                      => "mcp.servers.remote.auth.mode",
+        base.call("        mode: oauth\n        token_ref: mcp/remote/token\n")                                                                => "mcp.servers.remote.auth.client_id is required",
+        base.call("        mode: oauth\n        client_id: \"\"\n        token_ref: mcp/remote/token\n")                                       => "mcp.servers.remote.auth.client_id 不能为空",
+        base.call("        mode: oauth\n        client_id: sebas\n")                                                                           => "mcp.servers.remote.auth.token_ref is required",
+        base.call("        mode: oauth\n        client_id: sebas\n        token_ref: \"mcp:remote:0123456789abcdef\"\n")                       => "mcp.servers.remote.auth.token_ref 格式应为 mcp/<server>/<alias>",
+        base.call("        mode: oauth\n        client_id: sebas\n        token_ref: mcp/other/token\n")                                       => "mcp.servers.remote.auth.token_ref",
+        base.call("        mode: oauth\n        client_id: sebas\n        token_ref: mcp/remote/bad alias\n")                                  => "mcp.servers.remote.auth.token_ref",
+        base.call("        mode: oauth\n        client_id: sebas\n        token_ref: mcp/remote/-token\n")                                     => "mcp.servers.remote.auth.token_ref",
+        base.call("        mode: oauth\n        client_id: sebas\n        token_ref: mcp/remote/token/extra\n")                                => "mcp.servers.remote.auth.token_ref",
+        base.call("        mode: oauth\n        client_id: sebas\n        scopes: [\"tools:read\", 1]\n        token_ref: mcp/remote/token\n") => "mcp.servers.remote.auth.scopes[1] must be a string",
+        base.call("        mode: oauth\n        client_id: sebas\n        scopes: [\"\"]\n        token_ref: mcp/remote/token\n")              => "mcp.servers.remote.auth.scopes[0] 不能为空",
+        base.call("        mode: oauth\n        client_id: sebas\n        token_ref: mcp/remote/token\n        token: secret-value\n")         => "mcp.servers.remote.auth.token unknown key",
+        base.call("        mode: oauth\n        client_id: sebas\n        token_ref: \"\"\n")                                                  => "mcp.servers.remote.auth.token_ref 不能为空",
       }
       bad.each do |yaml, fragment|
         err = expect_raises(Platform::Config::ValidationError) { Platform::Config::Loader.from_content(yaml) }
@@ -317,7 +317,7 @@ module Sebas
       secret_err.message.to_s.should_not contain("super-secret")
 
       ok = Platform::Config::Loader.from_content(base.call(
-        "        mode: oauth\n        client_id: sebas\n        scopes: [tools:read]\n        token_ref: mcp/remote/0123456789abcdef\n"))
+        "        mode: oauth\n        client_id: sebas\n        scopes: [\"tools:read\"]\n        token_ref: mcp/remote/0123456789abcdef\n"))
       ok.mcp.servers["remote"].auth.try(&.token_ref).should eq("mcp/remote/0123456789abcdef")
     end
 
@@ -333,7 +333,7 @@ module Sebas
         "  auth:",
         "    mode: oauth",
         "    client_id: sebas",
-        "    scopes: [tools:read]",
+        "    scopes: [\"tools:read\"]",
         "    token_ref: mcp/remote/token",
       ].join("\n"))
       File.write(path, valid_yaml)

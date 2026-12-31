@@ -80,9 +80,12 @@ def m118_config(identity_yaml : String = "", memory_yaml : String = "",
     "  http: { port: 0 }",
     "  ipc: { port: 0 }",
   ]
+  # memory_yaml 是 gateway 子键（随基础块绑定 ipc port 0），必须紧随 gateway 块、
+  # 先于 extra_top；放到顶层会重复 gateway: 键整块覆盖（ipc 回落默认 18791，
+  # 撞开发机常驻 gateway），缩进错位则会被归入其他顶层块。
+  lines << memory_yaml unless memory_yaml.empty?
   lines.concat(extra_top)
   lines << identity_yaml unless identity_yaml.empty?
-  lines << memory_yaml unless memory_yaml.empty?
   lines += [
     "channels:",
     "  email:",
@@ -222,7 +225,7 @@ module Sebas
 
         # 解耦：identity 开 + memory 关 → 身份块仍在，记忆段整段不出现。
         dec_config = m118_config(
-          memory_yaml: "gateway:\n  memory:\n    inject: { enabled: false }",
+          memory_yaml: "  memory:\n    inject: { enabled: false }",
           agent_lines: agent_lines, extra_top: extra)
         dec_content = m118_capture_system(dec_config, dir, home, "m118-e7-dec")
         dec_content.should start_with("## Identity and environment\n\n")
@@ -300,7 +303,7 @@ module Sebas
       home = m118_home("probes-home")
       provider = M118CaptureProvider.new("deterministic probe reply (not a real model)")
       config = m118_config(
-        memory_yaml: "gateway:\n  memory:\n    inject: { enabled: false }",
+        memory_yaml: "  memory:\n    inject: { enabled: false }",
         agent_lines: ["display_name: Probe Agent"])
       gateway, smtp = m118_gateway(config, dir, provider, home)
       begin

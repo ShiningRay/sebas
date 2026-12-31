@@ -357,6 +357,7 @@ Implementer 侧自动化证据齐备：M11.6 WP1–WP4 已合入，WP5 隔离实
 ## 判定
 Implementer 侧自动化证据齐备：M11.7 WP1/WP2 已合入，WP4 验收 23 例、定向 120 例、全量 3268 例通过，E1–E18 逐项映射，五条 No-Go 红线未复现，标准四条本机等价通过，未验证项如实列出；**本记录不替代独立 Verifier 终验，也不构成 Maintainer Go 裁决**；PR #1221 CI 与 M11 其余子期清零待收口。
 
+---
 # M11.8 Agent 身份与运行环境注入验收段（M11.8-WP3 #1150 自动化证据汇编与探针矩阵，2026-12-25）
 > 期：M11 · v0.9.0；子期：M11.8；契约：[agent-identity-prompt.md](../proposals/agent-identity-prompt.md) §4–§10、§13–§14。**执行与验收分离**：本段是 Implementer 侧自动化证据汇编 + 探针矩阵记录（捕获型 Provider/既有 spec/CI），不是独立 Verifier 终验结论；终验由独立 Verifier 进程复核，v0.9.0 发版裁决归 Maintainer。行版口径：2026-12-25，`feat/1150` 分支（base `4529c7ee`，已含 #1215）；范围 M11.8 两卡（#1215/#1150）、E1–E10、探针矩阵、未验证清单与三条 No-Go 红线。；包：WP1 任务包 #1215（PR #1225，已合入）；WP3 #1150 本 PR（#1226）。
 ## 环境与结果（2026-12-25，本机 Windows lane）
@@ -392,9 +393,8 @@ Implementer 侧自动化证据齐备：M11.7 WP1/WP2 已合入，WP4 验收 23 �
 
 ---
 # M11 期级 M-gate 总结与判定（收口增补 2027-01-01；Go/No-Go 待 Maintainer 裁决）
-- 核验对象：M11 全部实现/验收包合入后的 main（`965380cd`，milestone #10，41 现行 WP 全 closed）。首轮独立 Verifier（2026-12-25，基线 `8a4e90fd`）结论「有条件通过：0 阻断、6 应修」；本节为六应修落位与冻结口径记录，**不替代阶段二独立终验与 Maintainer Go 裁决**。
-- 六应修落位（本收口 PR）：① 9 个验收夹具 `-Wl,--no-export-dynamic` 注解全部加 `{% if flag?(:linux) %}` 包裹，macOS 全量 spec 由「链接必败」变为可执行；②③ gate 头部范围行与 7 处子期勾选框订正；⑤ 本期级总结判定节新增；⑥ M11.8 段 run id 回填（CI run `51665047083`、Verify PR run `51665047307`，head `9cd511af`）。
-- macOS 全量 spec（修复后首次可执行，Crystal 1.22.3）：3878 例 6 failures/9 errors/9 pending；15 例红逐例定性为本机环境基线、非 M11 回归（CI ubuntu/windows 全绿）。
-  根因分类：5 例固定端口/发现文件撞本机常驻 gateway（2026-12-30 起的 `config.yaml` 实例，占 IPC 18791：M11.8 验收 3 例 BindError 即首轮可留项预告的固定端口问题、M12.5 events/cli_core 2 例「无 discovery 退 3」撞真实 discovery 得 0）；5 例 mcp_client_config YAML 字面量在本机 libyaml 解析为 invalid YAML（CI 解析为 ValidationError）；1 例 m12_10 证据断言撞本机 gitignored `web/`（sebas-web checkout，CI 无此目录）；4 例本地回环 socket 断连（hook_hmac_http 2 + m12_2 webhook 验收 2，Broken pipe/connection reset 未定性单一根因）。main 上 macOS 链接不可达、无基线可比；15 例均不涉及链接注解与冻结文档改动。
+- 核验对象：M11 全部实现/验收包合入后的 main（`965380cd`，milestone #10，41 现行 WP 全 closed）；首轮独立 Verifier（2026-12-25，基线 `8a4e90fd`）结论「有条件通过：0 阻断、6 应修」。六应修落位（本收口 PR）：① 9 个验收夹具 `-Wl,--no-export-dynamic` 注解全部加 `{% if flag?(:linux) %}` 包裹，macOS 全量 spec 由「链接必败」变为可执行；②③ gate 头部范围行与 7 处子期勾选框订正；⑤ 本期级总结判定节新增；⑥ M11.8 段 run id 回填（CI run `51665047083`、Verify PR run `51665047307`，head `9cd511af`）。
+- macOS 全量 spec（修复后首次可执行）：3878 例 6 failures/9 errors/9 pending，15 例红逐例定性为本机环境基线、非 M11 回归（CI ubuntu/windows 全绿）：5 例固定端口/发现文件撞本机常驻 gateway（2026-12-30 起的 `config.yaml` 实例占 IPC 18791）、5 例 mcp_client_config YAML flow 上下文含冒号裸值本机 libyaml 解析为 invalid YAML、1 例 m12_10 断言撞本机 gitignored `web/`（sebas-web checkout）、4 例回环 socket 断连（hook_hmac_http 2＋m12_2 webhook 2，未定性单一根因）；main 上 macOS 链接不可达、无基线可比，15 例均不涉及链接注解与冻结文档改动。
+- 收口复修清红 8 例（单文件复跑全绿）：M11.8 验收 3 例＝memory_yaml 重复顶层 `gateway:` 键整块覆盖致 ipc 回落默认 18791（改为随基础 gateway 块插入，即首轮可留④固定端口之真因）；mcp 5 例＝flow 冒号裸值加引号（断言语义不变）；并补 M11.7/M11.8 段间分隔线（可留①）、订正 workflow-report-channel 提案状态行（可留③）。余 7 例维持环境基线，全量复跑随阶段二终验执行。
 - 冻结未并入（Maintainer 2027-01-01 裁决，照 M10 先例；三条件齐：本节＋README 英文限制段＋15-risks §15.1 第 25 条）：① **M11.4 #952 运行中 gateway cron→回执端到端**真机未验——不宣称无人值守 cron 回执可用；② **M11.8 真实模型身份问答**未验（探针仅证注入内容，未调用真实 LLM）——不宣称身份问答按硬规则生效。
 - 期级结论：八段自动化证据齐备、各子期 No-Go 红线未复现、首轮 0 阻断、6 应修落位；**[ ] Go　[ ] No-Go**（待 Maintainer 附日期与理由签字；Go 后照 M10 先例走显式 release PR＋附注 tag v0.9.0，Auto Release minor 权限预检必败不走）。

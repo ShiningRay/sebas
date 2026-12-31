@@ -1,6 +1,6 @@
 # workflow 运行回执通道：cron/webhook run 终态的可配置回报出口（Proposal）
 
-> 状态：**accepted**（2026-12-20 定稿）；实现进度以期子卡 #963 为准（WP1–WP4 已合入，WP5 独立验收待做）。
+> 状态：**accepted**（2026-12-20 定稿）；五包全部合入（WP5 独立验收随 PR #1222 并入 m11-gate.md，2026-12-24；验收后状态行订正 2027-01-01）。
 > Tracking：[Proposal #948](https://github.com/ShiningRay/sebas/issues/948)。
 > 裁决：[accepted-design 评论](https://github.com/ShiningRay/sebas/issues/948#issuecomment-7880627787)｜
 > [研判 1](https://github.com/ShiningRay/sebas/issues/948#issuecomment-7879330728)。

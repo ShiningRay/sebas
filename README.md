@@ -18,18 +18,9 @@ hot-reloading configuration without restarting the gateway.
 
 ## Contents
 
-- [Why Sebas](#why-sebas)
-- [Features](#features)
-- [Requirements](#requirements)
-- [Install](#install)
-- [Quick start](#quick-start)
-- [Configuration](#configuration)
-- [Architecture](#architecture)
-- [Project status](#project-status)
-- [Development](#development)
-- [Contributing](#contributing)
-- [Security](#security)
-- [License](#license)
+[Why Sebas](#why-sebas) · [Features](#features) · [Requirements](#requirements) ·
+[Install](#install) · [Quick start](#quick-start) · [Configuration](#configuration) ·
+[Architecture](#architecture) · [Project status](#project-status) · [Development](#development) · [Contributing](#contributing) · [Security](#security) · [License](#license)
 
 ## Why Sebas
 
