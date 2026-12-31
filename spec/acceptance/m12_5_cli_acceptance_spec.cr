@@ -367,7 +367,7 @@ module Sebas
         %w[message send doctor events subscribe].each do |word|
           skill.should contain(word)
         end
-        # P2 方向（logs/usage/secrets/cron/memory）不得写成 sebas 命令
+        # P2 方向五类高级命令不得写成 sebas 命令（清单见下；详见验收记录 §4）
         ["logs", "usage", "cron", "memory"].each do |word|
           skill.should_not contain("sebas #{word}")
         end
