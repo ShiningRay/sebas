@@ -149,7 +149,7 @@ module Sebas
   describe "M12.5-WP6 E1–E12 验收复跑（#1060）" do
     it "E1/E5 帮助全集与未知命令候选；P0 命令 IPC 映射全部存在于 REGISTRY（不伪造成功）" do
       wp6acc_with_gateway("e1") do
-        code, output, error_text = wp6acc_run(["help"])
+        code, output, _ = wp6acc_run(["help"])
         code.should eq(0)
         %w[agents sessions runs approvals events message doctor accounts ipc].each do |group|
           output.should contain(group)
@@ -218,7 +218,7 @@ module Sebas
 
         body = File.tempname("wp6acc", ".json")
         File.write(body, %({"agent_id":"from-input","text":"x"}))
-        code, output, error_text = wp6acc_run(["message", "send", "main", "--text", "hi", "--input", body])
+        code, _, error_text = wp6acc_run(["message", "send", "main", "--text", "hi", "--input", body])
         code.should eq(2)
         JSON.parse(error_text)["exit"].as_i.should eq(2)
         File.delete(body)
@@ -251,7 +251,7 @@ module Sebas
         # 6 timeout：ack-then-stall 服务器（握手成功、命令永不响应）→ 客户端超时
         stall = TCPServer.new("127.0.0.1", 0)
         stall_port = stall.local_address.port
-        stall_fiber = spawn do
+        spawn do
           loop do
             begin
               io = stall.accept
@@ -275,7 +275,7 @@ module Sebas
         File.write(stall_discovery, meta.to_json)
         previous_discovery = ENV["SEBAS_DISCOVERY"]?
         ENV["SEBAS_DISCOVERY"] = stall_discovery.to_s
-        code, output, error_text = wp6acc_run(["health", "--timeout", "1s"])
+        code, _, error_text = wp6acc_run(["health", "--timeout", "1s"])
         ENV["SEBAS_DISCOVERY"] = previous_discovery
         stall.close
         code.should eq(6)
@@ -285,7 +285,7 @@ module Sebas
 
     it "E8 --verbose 帧打码与 sebas ipc 逃生门（system.health 与 health 等价）" do
       wp6acc_with_gateway("e8") do
-        code, output, error_text = wp6acc_run(["--verbose", "health"])
+        code, _, error_text = wp6acc_run(["--verbose", "health"])
         code.should eq(0)
         error_text.should_not eq("")
         wp6acc_no_leak(error_text)
@@ -299,7 +299,7 @@ module Sebas
     it "E9 事件有界：--duration 到时退 0；--limit/--duration 同用先到先收口" do
       wp6acc_with_gateway("e9") do
         started = Time.instant
-        code, output, _ = wp6acc_run(["events", "subscribe", "--duration", "1"])
+        code, _, _ = wp6acc_run(["events", "subscribe", "--duration", "1"])
         elapsed = (Time.instant - started).total_seconds
         code.should eq(0)
         elapsed.should be < 10
@@ -358,9 +358,9 @@ module Sebas
         code.should eq(0)
         payload = JSON.parse(output).as_h
         payload["ok"].as_bool.should be_true
-        payload["checks"].as_a.all? { |item| item.as_h["ok"].as_bool }.should be_true
+        payload["checks"].as_a.all?(&.as_h.["ok"].as_bool).should be_true
 
-        code, output, _ = wp6acc_run(["help"])
+        code, _, _ = wp6acc_run(["help"])
         code.should eq(0)
         File.exists?(Path[__DIR__, "../../docs/skills/sebas-cli/SKILL.md"]).should be_true
         skill = File.read(Path[__DIR__, "../../docs/skills/sebas-cli/SKILL.md"])
