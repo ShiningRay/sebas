@@ -85,6 +85,10 @@ under [`examples/`](examples/):
 review — do not treat them as available/verified in this release. Use Telegram with manual `bot_token`; DingTalk
 remains unverified and unsupported until a later release passes real-device onboarding and round-trip checks.
 
+**Session-model verification status (v0.9.0, freeze disclosure per Maintainer ruling 2027-01-01):** the M11 features ship with
+automated-test evidence only; cron-triggered receipts on a running gateway (#952) and real-model identity Q&A are **frozen / unverified** —
+do not claim them as verified until real-device / real-model checks pass. See `docs/design/review/m11-gate.md`.
+
 Long-connection forms need no public IP, domain or tunnel; callback forms require the gateway's
 HTTP listener to be reachable from the vendor platform. Credentials are always read from the
 environment (or `<home>/.env`) and stored in the encrypted vault — never write secrets into
