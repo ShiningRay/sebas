@@ -4,7 +4,8 @@
 > 裁决：[Maintainer 2026-12-02 accepted-design 与 M7 排期](https://github.com/ShiningRay/sebas/issues/419#issuecomment-7330287249)；原始指令见[「通过，排M7」](https://github.com/ShiningRay/sebas/issues/419#issuecomment-7330221545)。
 > 修订记录：2026-12-02 初稿（draft）；同日按 Triager 研判修正传输层、P0 命令面与环境变量命名，并落地 Q1–Q5 裁决；
 > 2026-12-21 排期修订：按 Maintainer 指令改排 M12.5，补落地基线与认证/M10.5 事实注（不改行为裁决，工作包见 WBS [#1053](https://github.com/ShiningRay/sebas/issues/1053)）；
-> 2026-12-27 WP0 [#1054](https://github.com/ShiningRay/sebas/issues/1054) 按 Maintainer 裁决 A 定案 `messages.send` admission（新增保留 source `cli`，统一 `Registry#inject`），并回写 WP1–WP3 已交付基线与 WP4/WP5 未实现事实（协议细节以 spec 09 为准）。
+> 2026-12-27 WP0 [#1054](https://github.com/ShiningRay/sebas/issues/1054) 按 Maintainer 裁决 A 定案 `messages.send` admission（新增保留 source `cli`，统一 `Registry#inject`），并回写 WP1–WP3 已交付基线与 WP4/WP5 未实现事实（协议细节以 spec 09 为准）；
+> 2027-01-01 WP4 [#1058](https://github.com/ShiningRay/sebas/issues/1058) 交付 `messages.send`（A 路径）：`Registry#inject_cli`、命令层幂等短窗、CLI `sebas message send`，REGISTRY 基线 84→85（manifest/计数同步），`docs/skills/` 与 `doctor` 仍待 WP5 #1059。
 > 关联：
 >
 > - [src/platform/cli/cli.cr](../../../src/platform/cli/cli.cr)（现行 CLI 骨架）
@@ -147,7 +148,7 @@ sebas ipc <command> [--input <path|->] [--param key=value ...]
 
 > 落地基线注（2026-12-27 WP0 #1054 复核 `origin/main@965380cd`）：本表的「匿名/写」认证列保留为
 > 2026-12-02 历史现状，不作实现依据。2026-12-16 起除 `sessions.list` 外需 token；M10.1（#1010 提案，实现
-> #1020–#1024）命令/认证/IPC/HTTP 单源已落地（`Service::Commands::REGISTRY` 与 `Commands.auth_required?`），当前表征基线 84 条；
+> #1020–#1024）命令/认证/IPC/HTTP 单源已落地（`Service::Commands::REGISTRY` 与 `Commands.auth_required?`），当前表征基线 85 条（WP4 #1058 合入 `messages.send` 后）；
 > CLI 认证按服务端单源透传，不恢复本表历史匿名口径。`config.reload` 的既有 IPC 认证缺口仍按 §8 第 8 项另项，
 > 不在本期顺手改。WP1 #1055/PR #1265（CLI 核心：发现/输出/退出码 0–6/`--input`/`--jq`/`--timeout`/`--verbose`/`sebas ipc`）、
 > WP2 #1056/PR #1267（§4.1 的 39 条 P0 命令/13 组映射与有界 `events.subscribe`，旧 `accounts`/`mcp`/`agents import` 保留）、
@@ -201,7 +202,7 @@ P1 的每一项都必须先落 `spec/09-admin-protocol.md`，再实现 IPC，最
 > [cli_p1_catalog.cr](../../../src/platform/cli/cli_p1_catalog.cr)，`--persona-patch` 而非 12-02 草案 `--persona-file`）；
 > `agents.get` 已由 WP3 #1057 交付（返回 `agents.list` 同形单条、无凭据）；IPC error 可选稳定 `code` 已由 WP3 落地
 > （`unauthorized`/`invalid_request`/`not_found`/`conflict` 等，旧 `error` 文案兼容、HTTP 形状不变）。
-> `messages.send` 仍未实现（待 WP4 #1058，按下方 A 裁决实施）；`docs/skills/` 与 `doctor` 仍未实现（待 WP5 #1059）。
+> `messages.send` 已实现（M12.5-WP4 #1058，按 A 裁决实施；REGISTRY 基线 85）；`docs/skills/` 与 `doctor` 仍未实现（待 WP5 #1059）。
 
 | CLI | 新增 IPC | 语义要点 |
 |---|---|---|
@@ -298,7 +299,7 @@ SKILL.md **不得**声称 P2 未实现的能力；命令清单以实际 `sebas h
 
 | # | 问题 | 现状与处理 |
 |---|---|---|
-| 1 | `messages.send` 的 admission 路径 | **已裁决（2026-12-27，A）**：新增保留 source `cli`，加入 `RESERVED_SOURCES`/`INJECTABLE_SOURCES`，经统一 `Registry#inject` admission；sender=`cli`、策略快照 `Policy.resolve_session`、幂等短窗内存缓存。裁决：<https://github.com/ShiningRay/sebas/issues/1054#issuecomment-8207218143>；协议见 §4.2/spec 09，实现待 WP4 #1058 |
+| 1 | `messages.send` 的 admission 路径 | **已裁决（2026-12-27，A）**：新增保留 source `cli`，加入 `RESERVED_SOURCES`/`INJECTABLE_SOURCES`，经统一 `Registry#inject` admission；sender=`cli`、策略快照 `Policy.resolve_session`、幂等短窗内存缓存。裁决：<https://github.com/ShiningRay/sebas/issues/1054#issuecomment-8207218143>；协议见 §4.2/spec 09，已由 WP4 #1058 实现（2027-01-01） |
 | 2 | `agents.create` 的配置写入 | 已由 M10.5 交付（模板/从零、原子写与热更新失败回滚）；WP3 已接 CLI；见 §4.2 基线注 |
 | 3 | `--jq` 依赖系统 `jq`（Q3=A） | 缺失时退出 2 并提示安装；不内嵌过滤器，不静默降级为原文输出 |
 | 4 | 退出码 5 与 6 的可判定性 | WP3 #1057 已为 IPC error 增可选 `code`（`not_found`→5 等）；P0 仍只对可确定类别承诺、不做文案启发式，其余归 1；6 由客户端超时计时 |

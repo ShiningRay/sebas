@@ -100,7 +100,7 @@ def m1210_read_entries(payload : JSON::Any) : Array(JSON::Any)
 end
 
 describe "M12.10-WP1 sessions.segments / sessions.read segment_seq 管理面（#1168）" do
-  it "E1 注册与认证：84 条基线、GET 路由、须 token、双传输同形与参数校验" do
+  it "E1 注册与认证：85 条基线、GET 路由、须 token、双传输同形与参数校验" do
     definition = ::Sebas::Admin::Service::Commands::REGISTRY.find("sessions.segments")
     definition.should_not be_nil
     definition.try(&.http_method).should eq("GET")
