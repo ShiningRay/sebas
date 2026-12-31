@@ -367,9 +367,11 @@ module Sebas
         %w[message send doctor events subscribe].each do |word|
           skill.should contain(word)
         end
-        %w[logs usage secrets cron memory].each do |word|
-          skill.should_not contain("sebas \#{word}")
+        # P2 方向（logs/usage/secrets/cron/memory）不得写成 sebas 命令
+        ["logs", "usage", "cron", "memory"].each do |word|
+          skill.should_not contain("sebas #{word}")
         end
+        skill.should_not contain("sebas secrets")
       end
     end
 
