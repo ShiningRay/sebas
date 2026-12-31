@@ -132,6 +132,31 @@ recovery/onboarding/bindings/processes/projections/MCP 等管理命令**不默�
   `src/platform/cli/`、`src/platform/bus/`、对应 specs、`docs/`。
 - 验收：§6 E10 之 messages 部分；契约 §4.2 与 spec 09 裁决（A 路径、异步 ACK、幂等/冲突、审计/脱敏、消费口径）逐项通过；不扩大 source 注入面。
 
+  - 实施记录（2027-01-01，#1058）：`MessagesService`（`src/admin/service/messages.cr`）承载唯一语义——参数闭集
+    （`agent_id`/`text`/`session_key`/`idempotency_key`，`type`/`id` 豁免）、错误矩阵（400 `invalid_request`/404
+    `not_found`/409 `conflict`/501 `unavailable`）、幂等 Q4=A（进程内 `MessagesIdempotency`：作用域
+    `(agent_id, 生效 session_key, idempotency_key)`、TTL 300s、容量 1024、LRU、比较 text 原文、仅成功 accepted
+    入缓存、命中只写命令层审计 status=duplicate）与命令层账本（`run_id=message:<intent_id>`，payload 闭集
+    agent_id/session_key/source/sender/intent_id/status，无正文）。`MessagesSendHandler`（POST
+    `/api/v1/messages.send`，匿名=false）入 registry，基线 84→85（`commands_manifest_spec` 与
+    `m12_3_email_fault`/M12.10 两 spec 计数同步）。调度面：`RESERVED_SOURCES`/`INJECTABLE_SOURCES` 增 `cli`
+    （`webhook`/`collaboration`/`steer`/`notice` 仍不可注入），`Registry#inject_cli` 固定 source/sender=cli 经统一
+    `inject`（`admission.inject` 审计沿用）。Gateway：`GatewayCliMessages#admit_cli_message`（归档/显式会话存在性
+    与归属校验、缺省键 accepted 时 touch kind=user、失败不改结果）+ `process_cli_message`（intent 三明治、cli 来源
+    用户转录、目标 agent turn、仅落会话转录、不调用外部渠道 `message.send`；task done 短路收口防重放重复）+
+    `run_dispatch_batch`（默认批次按输入 `channel_type=cli` 分流，显式既有渠道会话同样不出站）+ `replay_unfinished`
+    cli 分支（会话归属回查 envelope 行，无行回落 event_id agent 段派生缺省键）。CLI：`P1Catalog` 增 message 组
+    `sebas message send <agent_id> --text <text> [--session-key <key>] [--idempotency-key <key>]`（`--agent-id`/
+    `--input`/双模输出/退出码复用 WP1；P0Catalog 仍 39 条）。新增 specs：`spec/admin/messages_send_spec.cr`（注册/
+    错误矩阵/admission 映射/payload 形状/幂等/审计闭集）、`spec/platform/cli/cli_message_send_spec.cr`（flag→payload
+    映射/`--input`/冲突退 2/404→5）、`spec/platform/cli/gateway_cli_messages_spec.cr`（turn 链路/来源与隔离/显式会话
+    与归档守卫/admission 审计/崩溃恢复）。gateway_dispatch.cr 为守 400 等效屏幕行将逐输入分流收进
+    `run_dispatch_batch`（体量 366 物理/399 屏幕）。
+    偏差：显式 `session_key` 指向内部系统会话（channel 段 notice/collaboration/hooks/subagent/fork 或 account 段
+    hooks）按 400 `invalid_request` 拒绝——卡面文字只约束「合法五段且第二段等于 agent_id」，为落实「不改变原 kind/
+    不冒充其渠道来源」并保证消费分支可达而收紧，已在此明示。缺省键此前已归档同样 409（spec 只列显式键场景，
+    按归档会话不可写原则统一）。gateway_dispatch/gateway CLI 为守体量未加注释性长行。
+
 ### M12.5-WP5 P2 与回写：SKILL.md、`doctor`、契约与 CHANGELOG 同步（1–1.5 pd，#1059）
 
 - 目标：交付 P2 的仓库内 SKILL.md 与客户端 `doctor`，并把实现状态/协议/计划/变更日志对齐。

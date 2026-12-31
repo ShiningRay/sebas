@@ -139,6 +139,9 @@ module Sebas
         # NoticesService（目标/limits 读当前配置快照，admission 回调走 admit_notice）；
         # 未注入时两命令统一 501 unavailable。
         property notices_service : ::Sebas::Admin::Service::NoticesService?
+        # messages.send（M12.5-WP4 #1058）：网关注入 MessagesService（admission
+        # 回调走 Gateway inject_cli 统一入口，WP0 #1054 裁决 A）；未注入时 501。
+        property messages_service : ::Sebas::Admin::Service::MessagesService?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
                        @metrics : ::Sebas::Admin::IPC::MetricsRegistry = ::Sebas::Admin::IPC::MetricsRegistry.new)

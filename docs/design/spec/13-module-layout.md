@@ -51,7 +51,8 @@ src/platform/
                            # 写 inbound_drops 元数据（下一轮系统提示一次性展示）
                            # gateway_notices.cr：M12.6-WP2 #1066 notice 内部投递（admit_notice 只认 @config.agents/archived，
                            # 统一 scheduling.admit+kind=notice；run_notice_batch intent 三明治/去重/collab_hops=0 无回投）；
-                           # gateway_notices_admin/notice_health.cr（#1067/#1068）：NoticesService 读当前 @config、HealthMerger+100ms flush+wake 停止
+                           # gateway_notices_admin/notice_health.cr（#1067/#1068）：NoticesService 读当前 @config、HealthMerger+100ms flush+wake 停止；
+                           # gateway_cli_messages/messages_admin.cr（#1058）：messages.send admission 走 inject_cli（缺省键 touch），仅落会话转录不出站
   config/                  # 配置加载、schema（宏生成账号样板与校验，§4.2）；reload 管线（先验后换+Atomic 换引用，§11）
                            # schema.cr：CompactionConfig#token（CompactionTokenConfig：enabled / ratio / context_window /
                            # threshold_tokens / models；模型块仅 context_window / threshold_tokens；M11.6-WP1 #980）；
@@ -321,13 +322,13 @@ src/admin/
                           # 安全配置白名单摘要、有界脱敏 discovery_errors/错误、schema 摘要与可见性
   service/command_handlers/mcp_read.cr  # 四条 GET 命令 handler（registry 编译期发现，默认 token 认证）；
                           # 既有 mcp.tools.* Server Facade 帧不在 registry、语义不变
-  service/inbound_drops.cr # M12.3-WP3 #1040：inbound.drops.list 只读服务（limit 1..200/session_key 过滤/
-                           # 元数据字段闭集，无正文）；command_handlers/inbound_drops.cr 默认需 token，
-                           # IPC/HTTP 同源（Commands 84 条基线）
+  service/inbound_drops.cr # M12.3-WP3 #1040：inbound.drops.list 只读服务（limit 1..200/session_key 过滤/元数据闭集，无正文）；
+                           # command_handlers/inbound_drops.cr 默认需 token；IPC/HTTP 同源（M12.10 后基线 84 条，#1058 后 85 条）
   service/result.cr       # M12.5-WP3 #1057：Result 可选 code 稳定类别；command_handlers/agents.cr 增
                            # agents.get（GET，默认 token），IPC error 帧带 code、HTTP 响应形状不变（84 条基线）
   service/notices.cr      # M12.6-WP3 #1067：notices.broadcast/list 语义（Commands 84 条、IPC CAPABILITIES/HTTP 路由、默认 token）；command_handlers/notices.cr
                            # Gateway 注入 NoticesService（未注入 501）；参数闭集/幂等/409/limit/摘要详情，日志不含正文
+  service/messages.cr     # M12.5-WP4 #1058：messages.send 语义（85 条基线、POST 默认 token、幂等 TTL300s/1024 LRU、审计无正文）；scheduling 增注入 source cli；CLI message send
   service/transcript_search.cr  # 管理面 sessions.search 服务层单点（M11.5-WP4 #974，契约 §4.4）：全局 /
                                 # session_key / agent_id / 交集检索、参数校验、会话状态与摘录；IPC 与 HTTP 共用；service/sessions.cr 的 sessions.segments / sessions.read segment_seq 同源（M12.10-WP1 #1168）
   commitment_admin.cr      # 承诺与提醒管理面（M5.3-WP2 / M6.3-WP2）：命令闭集

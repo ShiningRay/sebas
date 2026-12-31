@@ -13,6 +13,7 @@ require "./gateway_workflow_run" # workflows.run 装配面（体量纪律拆分�
 require "./gateway_turn"
 require "./gateway_context"
 require "./gateway_notices"                # notice 内部投递（M12.6-WP2 #1066）
+require "./gateway_cli_messages"           # cli 用户消息（M12.5-WP4 #1058）
 require "./gateway_web_face"               # web 工具面装配（M7.6-WP4 #484）
 require "../../tools/command/command_tool" # 命令工具面（M8.4-WP3 #498）
 require "./gateway_inbound_raw"
@@ -29,6 +30,7 @@ module Sebas
         include GatewayContext
         include GatewayInboundRaw
         include GatewayNotices
+        include GatewayCliMessages
 
         # turn 任务获取：重放时上次 send 失败留下的 turn 行已在库（fail_task＋
         # intent 保持 dispatched 的重试设计），复用原行并置回 running；再 INSERT
@@ -74,10 +76,7 @@ module Sebas
             # 不走 binding 路由，单向无回投（与 collaboration 同套 intent/恢复路径）
             failed = run_notice_batch(session_key, batch_id)
           else
-            @store.batch_inputs(batch_id).each do |input|
-              process_message(message_from_payload(input.payload), admitted_session: session_key)
-              failed << input.event_id if @store.intent_status(input.event_id) != "done"
-            end
+            failed = run_dispatch_batch(batch_id, session_key)
           end
           scheduling.batch_done(session_key, batch_id, failed)
         rescue ex : JSON::ParseException
@@ -343,6 +342,9 @@ module Sebas
                            ::Sebas::Orchestration::Notices::Validation.session_key(delivery.agent_id)
                 Log.info { "replaying notice intent #{intent.id} (#{intent.status})" }
                 process_notice_input(delivery, admitted, replay: true)
+                next
+              elsif data["channel_type"]?.try(&.as_s?) == GatewayCliMessages::CLI_CHANNEL_TYPE
+                replay_cli_intent(intent.id, intent.payload, intent.status) # cli 重放（#1058）
                 next
               end
               # 整记录反序列化（同 message_from_payload）：可选字段随重放保真
