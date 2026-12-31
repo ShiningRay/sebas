@@ -18,7 +18,11 @@ require "./fake_smtp_server"
 # 用例后 `.dynsym`/`.gnu.version` 规模越界，ld.so 会以乱序版本号报
 # `undefined symbol: xmlFree, version GLIBC_2.34`（Crystal 1.22.3 已知限制）。
 # 该注解只作用于包含本夹具的 spec 二进制，不影响产品构建与运行。
-@[Link(ldflags: "-Wl,--no-export-dynamic")]
+# 仅 Linux 生效：Apple ld64 不认 `--no-export-dynamic`，注解无平台宏时
+# macOS 全量 spec 链接必败（M11 首轮独立终验应修①，2026-12 实证）。
+{% if flag?(:linux) %}
+  @[Link(ldflags: "-Wl,--no-export-dynamic")]
+{% end %}
 lib M113NoExportDynamic
   fun getenv(name : UInt8*) : UInt8*
 end
