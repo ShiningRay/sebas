@@ -266,6 +266,10 @@
 > 按 code 判 4/5、旧帧保留显式登记；P0Catalog 仍 39 条，P1/P2 不升一级命令。证据 `spec/admin/agents_get_spec.cr`、
 > `spec/platform/cli/cli_p1{,_gateway_e2e}_spec.cr` 与 `m12.5-wp3-acceptance.md`；WP4–WP6 待做。
 
+> **2027-01-01 M12.5-WP4 实现（#1058，PR #1315）**：`messages.send` 裁决 A 落地——保留注入 source `cli` 与 `Registry#inject_cli`（统一批次/字节预算/容量守卫与 `admission.inject` 审计）；`MessagesService` 参数闭集/错误矩阵/幂等 Q4=A（进程内 TTL 300s/1024/LRU、比较原文、失败不缓存）/命令层账本无正文；POST `/api/v1/messages.send` 默认 token，registry 84→85；消费仅落会话转录、不向渠道出站，intent 三明治与 replay 续跑；CLI `sebas message send`（异步 ACK/可选幂等键）。证据 `spec/admin/messages_send_spec.cr` 与 `spec/platform/cli/{cli_message_send,gateway_cli_messages}_spec.cr`。
+>
+> **2027-01-01 M12.5-WP5 实现（#1059）**：P2 交付——`docs/skills/sebas-cli/SKILL.md`（frontmatter 触发词、开工检查/输出约定/退出码 0–6/环境变量/`--input -`/审批 `--by`/事件有界，只写已实现命令）与 `sebas doctor` 纯客户端自检（config 同源解析、discovery 协议版本、token 只报存在不回显、gateway TCP 可达、IPC 握手；失败不报 0、首个失败后 skipped）；P0 仍 39 条。证据 `spec/platform/cli/{doctor_command,skill_md}_spec.cr`；WP6 独立验收待做。
+
 > **2026-12-21 M12.6 入排**：#1035 accepted-design（Maintainer 指令「通过 #1035，排 M12」，研判 Q1–Q9 取提案 / 研判建议口径），
 > M12 追加子期 M12.6 六包 #1065–#1070 / 10–16 pd（期子卡 #1064），落广播核心与持久化、notice 会话与内部投递、
 > 管理面命令与配置、账号健康事件源与合并限流；M12 扩为 30 包 / 50.5–81 pd，现有卡与 M12 标题不动，

@@ -171,6 +171,23 @@ recovery/onboarding/bindings/processes/projections/MCP 等管理命令**不默�
   或自动发布到 `~/.agents/skills/` 宣称已做。
 - 非目标：不做 SKILL 自动安装、不新增 P2 协议命令、不改业务实现（发现缺口回退开卡）。
 
+  - 实施记录（2027-01-01，#1059）：`DoctorCommand`（`src/platform/cli/doctor_command.cr`，cli.cr 顶层
+    `when "doctor"` 分派 + CommandCatalog 帮助/handler 注册）——纯客户端五检查依序执行：config（复用
+    `Context.resolve` 同源路径/.env/discovery 覆盖，失败退 3）、discovery（JSON 对象 + protocol/version
+    与 `IPC::PROTOCOL/VERSION` 一致，退 3）、token（`SEBAS_TOKEN` 覆盖优先与 Transport 同语义，缺失退 4；
+    只报存在与来源，不回显值）、gateway（discovery host/port TCP 可达，非 tcp 记 skipped，退 3）、
+    handshake（`TUI::Client` hello/hello_ack，退 3）；首个失败后其余检查记 `skipped`，结果走 WP1 输出层
+    （isatty 表格/`--json`/`--jq`），报告 `{ok, checks:[{name,ok,skipped,detail}]}`，检查失败不报 0。
+    `docs/skills/sebas-cli/SKILL.md`（frontmatter `name: sebas-cli` + 触发词 description；开工检查/
+    输出约定/必记约束（0–6 退出码、SEBAS_HOME/DISCOVERY/TOKEN/NO_COLOR、`--input -`、审批 `--by`、
+    事件有界）/常用操作全部显式 `--json`；不写 logs/usage/secrets/cron/memory，不做自动安装）。新增
+    specs：`spec/platform/cli/doctor_command_spec.cr`（4 例：help/未知选项 2、无 discovery 3+skipped 序、
+    坏 JSON/协议不符 3/无 token 4/不可达 3、回显握手全过 0 且 token 值不落输出）、
+    `spec/platform/cli/skill_md_spec.cr`（4 例：路径与 frontmatter、文中命令全部已注册（跳过 flag/
+    占位符解析首词）、P2 方向不写成命令、必记约束条目齐备）。文档回写：契约修订记录/§4.2 基线注/
+    §4.3 落地基线注、spec 09 P1 行补 `message` 组与 doctor 口径、roadmap 增 WP4/WP5 实现记录、
+    CHANGELOG 同期条目。
+
 ### M12.5-WP6 独立验收：E1–E12、三平台与 v0.10.0 门禁（1–1.5 pd，#1060）
 
 - 目标：独立上下文核验 M12.5 全链，将结果与未实测项写入 `docs/design/review/m12-gate.md` 的 M12.5 段。

@@ -9,6 +9,7 @@ require "../../routing/binding"
 require "./tui_bindings"
 require "./setup_command"
 require "./first_run_setup"
+require "./doctor_command" # sebas doctor 客户端自检（M12.5-WP5 #1059）
 require "./accounts_command"
 require "./agents_command"
 require "./mcp"
@@ -76,6 +77,8 @@ module Sebas
           run_tui(rest[1..], stdin, stdout, global_config)
         when "setup"
           SetupCommand.run_setup(with_global_config(rest[1..], global_config), stdin, stdout)
+        when "doctor"
+          DoctorCommand.run(rest[1..], global_config, stdin, stdout, stderr)
         when "plugin"
           run_plugin(rest[1..], global_config)
         when "crashwrite"

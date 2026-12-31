@@ -5,7 +5,8 @@
 > 修订记录：2026-12-02 初稿（draft）；同日按 Triager 研判修正传输层、P0 命令面与环境变量命名，并落地 Q1–Q5 裁决；
 > 2026-12-21 排期修订：按 Maintainer 指令改排 M12.5，补落地基线与认证/M10.5 事实注（不改行为裁决，工作包见 WBS [#1053](https://github.com/ShiningRay/sebas/issues/1053)）；
 > 2026-12-27 WP0 [#1054](https://github.com/ShiningRay/sebas/issues/1054) 按 Maintainer 裁决 A 定案 `messages.send` admission（新增保留 source `cli`，统一 `Registry#inject`），并回写 WP1–WP3 已交付基线与 WP4/WP5 未实现事实（协议细节以 spec 09 为准）；
-> 2027-01-01 WP4 [#1058](https://github.com/ShiningRay/sebas/issues/1058) 交付 `messages.send`（A 路径）：`Registry#inject_cli`、命令层幂等短窗、CLI `sebas message send`，REGISTRY 基线 84→85（manifest/计数同步），`docs/skills/` 与 `doctor` 仍待 WP5 #1059。
+> 2027-01-01 WP4 [#1058](https://github.com/ShiningRay/sebas/issues/1058) 交付 `messages.send`（A 路径）：`Registry#inject_cli`、命令层幂等短窗、CLI `sebas message send`，REGISTRY 基线 84→85（manifest/计数同步）；
+> 同日 WP5 [#1059](https://github.com/ShiningRay/sebas/issues/1059) 交付 P2：仓库内 `docs/skills/sebas-cli/SKILL.md`（frontmatter 触发词，只写已实现命令）与 `sebas doctor` 客户端自检；logs/usage/secrets/cron/memory 仍只是方向。
 > 关联：
 >
 > - [src/platform/cli/cli.cr](../../../src/platform/cli/cli.cr)（现行 CLI 骨架）
@@ -202,7 +203,7 @@ P1 的每一项都必须先落 `spec/09-admin-protocol.md`，再实现 IPC，最
 > [cli_p1_catalog.cr](../../../src/platform/cli/cli_p1_catalog.cr)，`--persona-patch` 而非 12-02 草案 `--persona-file`）；
 > `agents.get` 已由 WP3 #1057 交付（返回 `agents.list` 同形单条、无凭据）；IPC error 可选稳定 `code` 已由 WP3 落地
 > （`unauthorized`/`invalid_request`/`not_found`/`conflict` 等，旧 `error` 文案兼容、HTTP 形状不变）。
-> `messages.send` 已实现（M12.5-WP4 #1058，按 A 裁决实施；REGISTRY 基线 85）；`docs/skills/` 与 `doctor` 仍未实现（待 WP5 #1059）。
+> `messages.send` 已实现（M12.5-WP4 #1058，按 A 裁决实施；REGISTRY 基线 85）；`docs/skills/` 与 `doctor` 已由 WP5 #1059 交付（2027-01-01）。
 
 | CLI | 新增 IPC | 语义要点 |
 |---|---|---|
@@ -251,8 +252,10 @@ sebas memory ...
 P2 只登记方向，**不构成承诺**：日志、用量统计、凭据清单、调度与记忆这五类都需要新的 IPC 命令或
 独立数据源，逐项按 P1 流程先设计协议。`doctor` 可完全在客户端实现，优先做。
 
-> 落地基线注（2026-12-27）：仓库内 `docs/skills/sebas-cli/SKILL.md` 与 `doctor` 仍未实现（待 WP5 #1059），
-> 当前 main 无 `docs/skills/` 目录；日志 / 用量 / 凭据清单 / cron / memory 仍只是方向，不排实现、不得写成已支持。
+> 落地基线注（2027-01-01 WP5 #1059 复核）：仓库内 `docs/skills/sebas-cli/SKILL.md` 与 `doctor` 已交付——
+> `sebas doctor` 纯客户端自检（配置与路径发现同源、discovery 协议版本、token 只报存在不回显、gateway TCP
+> 可达、IPC 握手；失败不报 0，首个失败后其余检查 skipped）。日志 / 用量 / 凭据清单 / cron / memory 仍只是
+> 方向，不排实现、不得写成已支持。
 
 ## 5. 事件订阅的有界消费（Q5=A）
 
