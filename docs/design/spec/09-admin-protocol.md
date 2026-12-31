@@ -52,39 +52,14 @@
 
 **记忆管理面（M11.3-WP5 #960，契约 [agent-memory-layers.md](../proposals/agent-memory-layers.md) §4.8 / E17）**：
 
-- 五层文件由 `Admin::Service::MemoryService`（`memory.cr` + `memory_support.cr`）实现，FTS 索引条目由
-  `Admin::Service::MemoryEntriesService`（`memory_entries.cr`）实现，IPC/HTTP 复用同一 `Commands` 执行体；
-  `memory.list / read / status / entries.list` 为 `GET`，`memory.write` 为 `POST`，五条均要求 token（仅 `sessions.list` 匿名）。
-- `memory.list {agent_id}` 回 `{agent_id, layers:{soul,memory,user,history,note}, notes:[...]}`：
-  每层 `{exists, bytes, lines, mtime}`（缺失层 `exists=false`、`bytes/lines=0`、`mtime=null`，mtime 为 UTC RFC3339），
-  `note` 层另带 `count` 与汇总，`notes` 按日期倒序（每项 `{date, exists, bytes, lines, mtime}`）。
-- `memory.read {agent_id, layer, date?}` 回 `{agent_id, layer, date, exists, bytes, sha256, content}`：
-  缺失层 `content=""`、`sha256` 为空串摘要、不建文件；`note` 必填合法 `date`（`YYYY-MM-DD` 真实日期），
-  非 note 层带 `date` 回 400。
-- `memory.write {agent_id, layer, content, date?, expected_sha256?}` 只接受 `memory / user / note`；
-  `soul`（归 `agents.*` 发布原语）与 `history`（只由宿主追加）回 403 且不触碰文件。回执
-  `{agent_id, layer, date, bytes, sha256, filtered, filtered_categories, indexed}`：写 `user` 过
-  `Agents::Memory::Sensitive` 过滤（credential / identity / contact 三类）只报条数与类别、不回显内容；
-  写 `note` 落盘即索引（`kind=note`、`key=<agent_id>:<date>`，`indexed=true`）；`expected_sha256` 与磁盘当前
-  内容不符回 409（匹配才写）；每次成功写记账本 `memory.written`（`run_id=memory:<agent_id>`，载荷
-  `agent_id / layer / bytes`，note 另带 `date`，不含正文；审计失败只告警不回滚）。
-- `memory.status {agent_id}` 回 `inject{enabled,soul,memory,user}`（`Settings.resolve` 生效值）、
-  `consolidate{enabled,window,idle_after_seconds}`、`history{max_lines,entry_chars}`、
-  `consolidation{cursor,last_at,blocked_after,inflight,last_result}` 与 `indexed_notes`
-  （`Store#memory_keys("note", "<agent_id>:")` 口径）；`cursor` / `last_at` / `blocked_after` 读 consolidator
-  memo 键，`last_result` 取账本最近一条 `memory.consolidated` / `memory.consolidation_failed`
-  （`{kind, outcome, at, reason, from_id, to_id, messages, duration_ms}`，无则 null），`inflight` 读 consolidator
-  进程内在途状态。
+- 五层文件由 `Admin::Service::MemoryService`（`memory.cr` + `memory_support.cr`）实现，FTS 索引条目由 `Admin::Service::MemoryEntriesService`（`memory_entries.cr`）实现，IPC/HTTP 复用同一 `Commands` 执行体； `memory.list / read / status / entries.list` 为 `GET`，`memory.write` 为 `POST`，五条均要求 token（仅 `sessions.list` 匿名）。
+- `memory.list {agent_id}` 回 `{agent_id, layers:{soul,memory,user,history,note}, notes:[...]}`： 每层 `{exists, bytes, lines, mtime}`（缺失层 `exists=false`、`bytes/lines=0`、`mtime=null`，mtime 为 UTC RFC3339）， `note` 层另带 `count` 与汇总，`notes` 按日期倒序（每项 `{date, exists, bytes, lines, mtime}`）。
+- `memory.read {agent_id, layer, date?}` 回 `{agent_id, layer, date, exists, bytes, sha256, content}`： 缺失层 `content=""`、`sha256` 为空串摘要、不建文件；`note` 必填合法 `date`（`YYYY-MM-DD` 真实日期）， 非 note 层带 `date` 回 400。
+- `memory.write {agent_id, layer, content, date?, expected_sha256?}` 只接受 `memory / user / note`； `soul`（归 `agents.*` 发布原语）与 `history`（只由宿主追加）回 403 且不触碰文件。回执 `{agent_id, layer, date, bytes, sha256, filtered, filtered_categories, indexed}`：写 `user` 过 `Agents::Memory::Sensitive` 过滤（credential / identity / contact 三类）只报条数与类别、不回显内容； 写 `note` 落盘即索引（`kind=note`、`key=<agent_id>:<date>`，`indexed=true`）；`expected_sha256` 与磁盘当前 内容不符回 409（匹配才写）；每次成功写记账本 `memory.written`（`run_id=memory:<agent_id>`，载荷 `agent_id / layer / bytes`，note 另带 `date`，不含正文；审计失败只告警不回滚）。
+- `memory.status {agent_id}` 回 `inject{enabled,soul,memory,user}`（`Settings.resolve` 生效值）、 `consolidate{enabled,window,idle_after_seconds}`、`history{max_lines,entry_chars}`、 `consolidation{cursor,last_at,blocked_after,inflight,last_result}` 与 `indexed_notes` （`Store#memory_keys("note", "<agent_id>:")` 口径）；`cursor` / `last_at` / `blocked_after` 读 consolidator memo 键，`last_result` 取账本最近一条 `memory.consolidated` / `memory.consolidation_failed` （`{kind, outcome, at, reason, from_id, to_id, messages, duration_ms}`，无则 null），`inflight` 读 consolidator 进程内在途状态。
 - `memory.entries.list {agent_id, query?, kind?, limit?, offset?}`：FTS 非会话条目（`memory.save` kind=memory / 每日笔记 kind=note）；无 query 按 rowid 倒序列最新，带 query 走 `Store#search_memory`；note 按 `<agent_id>:` 前缀过滤，agent 须存在（未知 404，缺失/非法 400）；limit 1..100 默认 50、offset ≥0 默认 0，`kind=session` 400；只读无副作用，回 `{agent_id,query,kind,limit,offset,total,truncated,entries:[{kind,key,body}]}`。
-- 参数错误 400、未知 agent 404；非法 `agent_id`（`[a-z0-9][a-z0-9_-]*`，≤64 字符）、未知层名与
-  非法 `date` 均拒绝且不写文件。
-- **`memory.search`（内置只读工具，非管理命令，不计入 §9.3 的 84 条命令表）**：入参 `query` 可省略（省略/空白时
-  枚举最近条目并回 `N indexed memory entries` 总数；带 query 返回 `[kind] key: body 前 120 字符` 行，无结果
-  回 `(no results)`）与可选 `kind`（空白视为未传）；`Store#search_memory` 按 `kind` 精确过滤并缺省排除
-  `kind=session`（显式传 `session` 亦为空）；模型侧 `kind=note` 按调用方 `agent_id`（`session_key` 第二段）的
-  key 前缀 `<agent_id>:` 归属过滤，缺失 `agent_id` 时全部不命中（fail-closed），非 note 行不受过滤；FTS5
-  语法错误按空结果返回并记 warn。管理面 `memory.entries.list` 复用同一 FTS/归属口径；`memory.save` 的全局
-  条目不在本期归属收口范围；reception 默认档仍不含 `memory.search`。
+- 参数错误 400、未知 agent 404；非法 `agent_id`（`[a-z0-9][a-z0-9_-]*`，≤64 字符）、未知层名与 非法 `date` 均拒绝且不写文件。
+- **`memory.search`（内置只读工具，非管理命令，不计入 §9.3 的 84 条命令表）**：入参 `query` 可省略（省略/空白时 枚举最近条目并回 `N indexed memory entries` 总数；带 query 返回 `[kind] key: body 前 120 字符` 行，无结果 回 `(no results)`）与可选 `kind`（空白视为未传）；`Store#search_memory` 按 `kind` 精确过滤并缺省排除 `kind=session`（显式传 `session` 亦为空）；模型侧 `kind=note` 按调用方 `agent_id`（`session_key` 第二段）的 key 前缀 `<agent_id>:` 归属过滤，缺失 `agent_id` 时全部不命中（fail-closed），非 note 行不受过滤；FTS5 语法错误按空结果返回并记 warn。管理面 `memory.entries.list` 复用同一 FTS/归属口径；`memory.save` 的全局 条目不在本期归属收口范围；reception 默认档仍不含 `memory.search`。
 
 **Agent 导入（M11.2-WP3 #938，契约 [agent-manifest-format.md](../proposals/agent-manifest-format.md) §4.4）**：
 
@@ -391,6 +366,15 @@
 - 组件未装配：`501` + 可读原因（与既有 HTTP 管理面一致），不静默返回空态；CLI 核心（M12.5-WP1 #1055，契约 sebas-cli-agent-facing.md §3）：发现同源（SEBAS_HOME/DISCOVERY/TOKEN/NO_COLOR，不读 SEBAS_CONFIG/HTTP env）、双模输出与事件 NDJSON、`--jq` 缺 jq/`--input` 冲突退 2、`--timeout` 30s、复用 TUI::Client 与 0–6 退出码/stderr JSON/显式 not-found/`--verbose` 脱敏/`sebas ipc` 逃生门。
 - CLI P0 命令树（M12.5-WP2 #1056，契约 §4.1/§5）：新增 `cli_p0_{model,runner,catalog,events}.cr`，将 agents/templates/sessions/runs/approvals/commitments/today/checkpoints/deliveries/health/config/metrics/events 共 39 条命令映射既有 IPC（认证透传服务端单源，写/REGISTRY 无 token 退 4）；`events.subscribe` 支持 `--limit`/`--duration`（默认 30s，先到先收口）、NDJSON 原样/`--pretty` 不合并、断连退 3 保留输出；P1/P2 与 fork/join 不升格（仍经 `sebas ipc`），旧 `accounts`/`mcp`/`agents import` 保留。
 - CLI P1（M12.5-WP3 #1057）：`P1Catalog` 在 agents 组扩展 `agents.get`/`agents.create`（`P0Catalog.commands` 仍 39 条），复用 P0Runner/Output/Transport 与 `--input` 冲突/认证透传；`sebas agents get <id>` 读单条（未知按 `code=not_found` 退 5）；`sebas agents create <id>` 直接包装 M10.5 IPC（模板/从零、失败不假成功且不复制写事务/回滚）；`accounts list` 双模见账号域；P1/P2 仍不升一级命令。
+- **`messages.send` 协议与裁决（M12.5-WP0 #1054，Maintainer 裁决 A；WP4 #1058 实现，当前未注册/未实现）**：
+  - 入口与鉴权：IPC `messages.send` 与 HTTP `POST /api/v1/messages.send` 同经 `Commands` 单源；WP4 合入后 registry 表征基线 84→85（同步 manifest 与计数）；REGISTRY 默认需管理面 token（仅 `sessions.list` 匿名），无/错 token HTTP 401 `unauthorized`、IPC 认证错误 `code=unauthorized`；信封键 `type`/`id` 豁免，其余未知字段 400。
+  - 参数闭集：`agent_id` 必填非空字符串且匹配现有 agent id 规则 `[a-z0-9][a-z0-9_-]*`（≤64；格式错 400 `invalid_request`，未配置/未知 404 `not_found`）；`text` 必填非空且非纯空白 UTF-8 字符串（UTF-8 字节 ≤32768；原样保留不 trim，超限/类型错 400 `invalid_request`）；`session_key` 可选——缺省按内部通道口径派生 `agent:<agent_id>:internal:cli:local`（五段 `agent:<agent_id>:<account>:<channel>:<peer>`：account=`internal`、channel=`cli`、peer=`local`，kind=`user`、不生成外部 source 投影；缺省键在 accepted 时经 `Lifecycle#touch` 登记，touch 失败不改 admission 结果），显式给出须为合法五段且第二段等于 `agent_id`（格式错 400 `invalid_request`；不存在或不属于目标 agent 404 `not_found`；已归档 409 `conflict`；显式既有会话不改变原 kind、不冒充其渠道来源）；`idempotency_key` 可选非空非空白 UTF-8 字符串（≤128 字节；`null`/缺省=未提供，不补键/不自动生成/不静默；空白/类型错/超长 400 `invalid_request`）。
+  - admission（A 方案）：保留 source 新增 `cli`，加入 `Sessions::Scheduling::RESERVED_SOURCES` 与 `INJECTABLE_SOURCES`（可注入保留值变为 `reminder`/`work`/`cli`；`webhook`/`collaboration`/`steer`/`notice` 仍保留不可注入）；`messages.send` 只能经统一 `Registry#inject`（或固定 source/sender 的 `inject_cli` 包装）进入 admission，禁止直调 `scheduling.admit`、禁止冒充渠道 source、禁止传任意 source；非保留/非注入 source 仍 fail-closed 拒绝并写 `admission.inject_rejected`。`sender` 固定 `cli`（token 无 per-user 身份，不虚构用户）；`InputEnvelope` 保留 `source=cli`/`sender=cli`，策略快照在 admission 时取 `Policy.resolve_session(gateway.session, agent.session)`，走同一批次/字节预算/容量守卫；`admission.inject` 沿用现有字段（source/event_id/batch_id/status）；admission 返回 `rejected`（超预算/容量）→ 409 `conflict`，不缓存成功、不假 ACK。
+  - 身份、事件与消费（WP4 可执行口径）：`intent_id = event_id`，格式 `cli:<agent_id>:<随机十六进制>`（不编码/泄漏 `idempotency_key` 或正文）；payload 为 canonical `Bus::InboundMessage`（`channel_type=cli`、`account_id=internal`、`peer=local`、`source.sender_id=cli`），会话归属取生效 `session_key`；消费侧按输入 `source=cli` 走专用批次分支（沿用 intent 三明治 `record_intent`/`finish_intent` 与 `replay_unfinished` 恢复：追加 cli 来源用户转录、在生效会话运行目标 agent turn、仅落会话转录，不调用外部渠道 `message.send`、不向渠道出站）；`turn:<intent_id>` 等任务命名同现有消费路径；不新增事件类型/命令。
+  - 响应：成功 HTTP 200、IPC `ok=true` 异步 ACK `{intent_id, status, session_key}`，`status ∈ accepted|duplicate`（首次受理/幂等命中），不等待 turn 完成；不返回或记录正文；turn 结果经 `sessions.read` 读取转录。
+  - 错误矩阵：401 `unauthorized`；400 `invalid_request`（参数缺失/类型错/空白/超长/格式错/未知字段）；404 `not_found`（未知 agent、显式会话不存在或不属于目标 agent）；409 `conflict`（同键异 payload、已归档会话、admission 因字节预算/容量 rejected）；501 `unavailable`（调度/依赖未装配）；500 `internal_error` 仅未预期失败；IPC error 帧带 `code`，HTTP 保持 `status + {"error":...}`（不附 `code`），CLI 退出映射沿用 WP3（401→4、404→5、400→2 等）。
+  - 幂等（Q4=A）：作用域 `(agent_id, 生效 session_key, idempotency_key)`；同键同 payload（比较 agent_id、生效 session_key、text 原文）返回同一 `intent_id` 与 `status=duplicate`，不重复 admission/投递；同键异 payload 409 `conflict` 不投递；缺键每次调用生成新 `intent_id`，不生成/不存储键、无跨调用去重。去重为进程内有界内存缓存：固定 TTL 300s（自首次成功 accepted 起算）、容量上限 1024 条、LRU 淘汰，无需后台清理；不新增持久表/迁移；重启清空窗口（重启后同键按新请求受理，不承诺跨重启去重）；仅成功 accepted 的 admission 入缓存，rejected/异常/失败不缓存；超时后客户端重试命中缓存返回同一 `intent_id`；缓存命中只写命令层审计（`status=duplicate`），不再写 `admission.inject`。
+  - 审计与脱敏：账本沿用 `admission.<session_key>` 的 `admission.inject`/`admission.inject_rejected`；命令层账本 `messages.send`（run_id=`message:<intent_id>`，payload 闭集 `agent_id`/`session_key`/`source:"cli"`/`sender:"cli"`/`intent_id`/`status`）；日志与指标只记这些字段与计数，任何层均不含 `text` 正文、凭据或秘密；拒绝/冲突错误文案不回显正文。
 - **notices 管理面与配置**（M12.6-WP3 #1067，契约 [agent-broadcast-notices.md](../proposals/agent-broadcast-notices.md) §5.4）：
   - 入口与鉴权：`notices.broadcast`（POST `/api/v1/notices.broadcast`）与 `notices.list`（GET `/api/v1/notices.list`）经共享 `Commands#call` 调 Gateway 注入的 `NoticesService`，登记 Commands 基线 84 条、IPC `CAPABILITIES` 与 HTTP 路由；两命令均需管理面 token（handler 默认匿名=false，`ANONYMOUS_READ` 不变，仅 `sessions.list` 匿名）；未注入回 501 `not wired`。
   - `notices.broadcast` 参数闭集：`body` 必填（非空白、UTF-8、≤ `notices.max_body_bytes` 字节）、`severity?`（info|warning|critical，缺省 info）、`title?`（≤256 字节、UTF-8）、`kind?`（缺省 operator，≤64 字节短标识）、`broadcast_id?`（缺省生成，≤128 字节合法词法）；`source` 固定 `operator`，目标取当前 `Config.agents.keys` 排序去重快照；信封键 `type`/`id` 豁免；未知键/非法参数 400 不落广播。

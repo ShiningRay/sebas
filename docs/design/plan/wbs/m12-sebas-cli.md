@@ -12,16 +12,16 @@ M12.5 把 accepted #419 从「零工作包停在 M7」补回实现序列，交�
 同一套命令服务人类（TTY 表格）与 Agent（JSON/稳定退出码/`--jq`/`--input`/有界事件/`sebas ipc`），
 并补 P1 缺口与 P2 的 SKILL.md/doctor。不重定义已裁决设计；本子期不改 M12 标题与 active 主线。并发已入排的 M12.4 是 #1034 Agent 同僚发现与目标校验（五包 #1047–#1052），本子期按顺序排在其后，不重开也不修改其 `agents.list` 工具语义；CLI 只消费管理面命令。
 
-**2026-12-21 在 `origin/main@b2818354` 实核的缺口：**
+**2026-12-27 WP0 #1054 在 `origin/main@965380cd` 复核的当前基线（取代 2026-12-21 旧表；旧表仅作历史）：**
 
-| 范围 | 当前事实 | 判定 |
+| 范围 | 当前事实（2026-12-27） | 判定 |
 |---|---|---|
-| CLI 现入口 | `cli.cr` 只分发 help/version/gateway/tui/setup/plugin/crashwrite/mcp/accounts；无 §4.1 的 14 个一级命令组 | P0 命令树全未建 |
-| 通用契约 | 无 `--json`/`--pretty`/`--jq`/`--input`/`--timeout`/`--verbose` 通用层；退出码仅 0/1 与入口特例，无 0–6 契约 | P0 核心全未建 |
-| 底层 P0 IPC | sessions/templates/runs/approvals/commitments/today/config/metrics/events/health 等大部分已在前序期交付；`Service::Commands::COMMANDS` 现有 64 条 | 可包装基座已就绪，不是空想接口 |
-| P1 | `accounts.list` 与 `sebas accounts list` 已交付；`agents.create` IPC 已由 M10.5 交付（模板/从零、失败回滚）；`messages.send`、`agents.get` 在 src/spec 无实现；`agents.create` 无 CLI 入口；IPC error 响应仍无机器码 | 2 项 IPC 待新建、2 项已交付功能待 CLI 接入/对齐 |
-| P2 | `docs/skills/sebas-cli/SKILL.md`、`docs/skills/`、`doctor` 不存在 | 仓库 SKILL.md 与 doctor 未做；logs/usage/secrets/cron/memory 只是方向，不承诺 |
-| 前置裁决 | §4.2 `messages.send` 的 admission 路径仍是 §8 第 1 项未决问题；§4.1 认证列是 12-02 现状，12-16 已收紧为仅 `sessions.list` 匿名，M10.1 (#1010) 命令单源在途 | WP0 设计卡先收敛，不把旧表当实现依据 |
+| CLI 现入口 | WP1 #1055/PR #1265 核心、WP2 #1056/PR #1267 的 §4.1 39 条 P0 命令/13 组映射与有界事件、WP3 #1057/PR #1268 的 agents.get/agents.create CLI、accounts list 双模与 IPC error 可选 code 均已交付；旧命令入口保留 | P0/P1 已定项已交付；仅 messages.send（WP4）与 P2（WP5）未做 |
+| 通用契约 | WP1 已交付 `--json`/`--pretty`/`--jq`（系统 jq 缺失退 2）/`--input <path\|->`/`--timeout`（默认 30s）/`--verbose` 脱敏、退出码 0–6、stderr 单行 JSON、`sebas ipc` 逃生门、发现/环境变量同源 | 已交付（WP1 #1055） |
+| 底层 P0 IPC | `Service::Commands::REGISTRY` 当前 84 条表征基线（WP3 当时 80 条、合并 #1259 后 81；后续 M12.6 notices +2、M12.10 sessions.segments +1 至今 84）；P0 所需入口齐备；`accounts.list`/`agents.create`/`agents.get` 已存在；`config.reload` IPC 仍走既有直分派缺口（§8 #8） | 可包装基座已就绪；WP4 合入 `messages.send` 后预期基线 85（需同步 manifest/计数） |
+| P1 | `agents.get`（WP3：单条与 list 同形、无凭据、未知 404 `not_found`）、`agents.create` CLI（WP3：映射 M10.5 实际字段，复用事务/回滚）、`accounts list` 双模（WP3：TTY TSV/非 TTY JSON、无 gateway 保留 offline 兜底）、IPC error 可选 `code`（WP3）已交付；`messages.send` 仍无实现，WP0 已定 A 方案待 WP4 #1058 | 仅 `messages.send` 待 WP4；12-02 后新增管理命令未升格一级（仍经 `sebas ipc`） |
+| P2 | `docs/skills/` 与 `docs/skills/sebas-cli/SKILL.md`、`sebas doctor` 均不存在（待 WP5 #1059）；日志/用量/凭据清单/cron/memory 仍只是方向，不承诺 | 未做（待 WP5） |
+| 前置裁决 | 2026-12-27 Maintainer 裁决 A：保留/可注入 source 加 cli，统一 Registry#inject；链接 <https://github.com/ShiningRay/sebas/issues/1054#issuecomment-8207218143>；§4.2/spec 09 已回写，WP4 前置解除；§4.1 认证列为 12-02 历史，当前单源 Commands.auth_required?（仅 sessions.list 匿名）；#1010 提案由 #1020–#1024 落地；config.reload 缺口留 §8 #8 | WP0 关账；WP4 按依赖推进 |
 
 基线约束：契约 §4.1 所列命令名与 CLI 语义是承诺；12-02 后新增的工具/技能/Provider/Models/插件/workflow/
 recovery/onboarding/bindings/processes/projections/MCP 等管理命令**不默认升格为一等子命令**，仍可经
@@ -35,7 +35,7 @@ recovery/onboarding/bindings/processes/projections/MCP 等管理命令**不默�
 | 既有 CLI 入口 | 已交付 | `help`/`version`/`gateway`/`tui`/`setup`/`plugin`/`crashwrite`/`mcp`/`accounts` 语义不得回归 |
 | 管理命令基座 | 已交付（前序 M8–M11） | `Service::Commands`、IPC server、HTTP routes、TUI client 可复用；不建跨期代码边 |
 | 系统 `jq`（Q3=A） | 运行时 | `--jq` 依赖 PATH 中 `jq`；缺失退出 2 并提示安装，不内嵌过滤器、不静默降级；开发与验收可用本机 jq 与缺失路径夹具 |
-| #1054（WP0，kind:design） | WP4 前 | `messages.send` admission 选择与协议回写；未完成前 WP4 不得认领；不阻塞 WP1–WP3、WP5 |
+| #1054（WP0，kind:design） | 已完成（2026-12-27） | Maintainer 裁决 A（新增保留 source `cli` 入 `RESERVED_SOURCES`/`INJECTABLE_SOURCES`，统一 `Registry#inject`）；契约 §4.1/§4.2/§8、spec 09 `messages.send` 与 WBS 已回写；WP4 #1058 前置解除；不改 `src/`、不阻塞 WP1–WP3、WP5 |
 | 真实 Agent harness / 原生跨平台终端 | 未作为外部前提 | 三平台 CI 与隔离 gateway e2e 可验；未在真实外部 harness/终端手按的项 WP6 如实标「未验证」，不得冒充 |
 
 无外部服务前置。M12 在 M11 清零后才成为 active 主线；M12.4（#1034）先于 M12.5，全部子卡挂 M12，
@@ -52,6 +52,16 @@ recovery/onboarding/bindings/processes/projections/MCP 等管理命令**不默�
 - 交付物：契约基线注、Maintainer 裁决链接与 protocol 行；无代码。非目标：不改认证缺口、不重开设计。
 - 验收：§8 第 1 项有明确结论或保持未决不认领；基线表与代码一致；不改其它命令语义。
 - 设计卡不计实现估时、不进入 Implementer 选卡；WP4 原生 `blocked_by` 本卡。
+
+  - 实施记录（2026-12-27，#1054）：Maintainer 裁决 **A**（[裁决评论](https://github.com/ShiningRay/sebas/issues/1054#issuecomment-8207218143)）：新增保留 source `cli`
+    入 `RESERVED_SOURCES` 与 `INJECTABLE_SOURCES`（可注入保留值变为 `reminder`/`work`/`cli`），统一经 `Registry#inject`；
+    `sender` 固定 `cli`，策略快照 `Policy.resolve_session(gateway.session, agent.session)`，幂等短窗内存缓存（TTL 300s/容量 1024/LRU，
+    不新增持久表，重启清空）。回写 `docs/design/proposals/sebas-cli-agent-facing.md` §4.1/§4.2/§8 与头部修订记录、
+    `docs/design/spec/09-admin-protocol.md` `messages.send` 协议行与行为口径（参数闭集/默认会话键/错误矩阵/幂等/审计/消费口径）、本 WBS；
+    未改 `src/`、其它 proposal 或已定行为。基线按 `origin/main@965380cd` 实核：WP1 #1055/PR #1265、WP2 #1056/PR #1267、
+    WP3 #1057/PR #1268 已交付；当前 `Commands::REGISTRY` 84 条（WP4 加 `messages.send` 后预期 85，需同步 manifest/计数）；
+    `messages.send`（WP4 #1058）、`docs/skills/` 与 `doctor`（WP5 #1059）未实现；任务卡文字「68 条基线」等旧口径按当前实际 84 条记录；
+    `config.reload` IPC 认证缺口保持 §8 #8 另项，未在本卡修改。
 
 ### M12.5-WP1 CLI 核心：配置发现、IPC 复用、双模输出与退出码（3–4.5 pd，#1055）
 
@@ -101,7 +111,7 @@ recovery/onboarding/bindings/processes/projections/MCP 等管理命令**不默�
 - 非目标：不实现 `messages.send`（WP4）、不改 M10.5 模板语义、不新增一等命令范围。
 
   - 实现记录（2026-12-26，#1057）：新增 `agents.get` 单源命令（`command_executors_flows`/`command_handlers/
-    agents.cr`，registry 80 条，返回 list 同形单条、无凭据、未知 404 `code=not_found`）；新增
+    agents.cr`，registry 80 条（合并 #1259 后 81；当前 main `965380cd` 实核 84 条），返回 list 同形单条、无凭据、未知 404 `code=not_found`）；新增
     `src/platform/cli/cli_p1_catalog.cr` 扩展 `sebas agents get/create`（映射 M10.5 实际字段，复用 P0Runner，
     不复制事务/回滚）；`accounts_command.cr` 接 WP1 Output/Transport 实现 `accounts list` 双模（旧 TSV 保留）；
     `Result`/IPC error 增可选 `code`（P1 必带，旧命令按确定类别迁移；CLI ExitMapper 读 code；HTTP 形状不变、
@@ -112,14 +122,15 @@ recovery/onboarding/bindings/processes/projections/MCP 等管理命令**不默�
 
 - 目标：按 WP0 选定路径，交付 `sebas message send` 与其新 IPC，实现异步用户消息提交。
 - 范围：新增 `messages.send` 单源命令/HTTP 路由与协议行（agent_id/text/可选 session_key/idempotency_key）；
-  按 WP0 裁决走新增保留 source 或既有用户入口，**不得**把任意 source 直接传 `Registry#inject` 过门；
+  按 WP0 裁决 A 走新增保留 source `cli`（入 `RESERVED_SOURCES`/`INJECTABLE_SOURCES`，统一 `Registry#inject` 或固定 `inject_cli` 包装），
+  **不得**把任意 source 直接传 `Registry#inject` 过门、不得直调 `scheduling.admit`/冒充渠道 source；
   保留来源/审计、权限和审批口径；提供 Idempotency-Key 时服务端短窗去重，重复同 payload 返回同一 intent、
   异 payload 冲突；缺键不自动生成；立即返回 intent/status，不等待 turn 完成、无副作用假成功。
 - 交付物：handler/协议/迁移（如需）与 e2e；异步回执、幂等/冲突、来源校验失败、未知 agent、未认证、
   不重复投递与不泄正文的证据。
-- 依赖：WP3 #1057 + WP0 #1054（未完成不得认领）。范围：`src/admin/`、`src/sessions/scheduling/`、
+- 依赖：WP3 #1057 + WP0 #1054（已完成 2026-12-27，前置解除）。范围：`src/admin/`、`src/sessions/scheduling/`、
   `src/platform/cli/`、`src/platform/bus/`、对应 specs、`docs/`。
-- 验收：§6 E10 之 messages 部分；契约 §4.2 两硬约束逐项通过；不扩大 source 注入面。
+- 验收：§6 E10 之 messages 部分；契约 §4.2 与 spec 09 裁决（A 路径、异步 ACK、幂等/冲突、审计/脱敏、消费口径）逐项通过；不扩大 source 注入面。
 
 ### M12.5-WP5 P2 与回写：SKILL.md、`doctor`、契约与 CHANGELOG 同步（1–1.5 pd，#1059）
 
@@ -156,7 +167,7 @@ recovery/onboarding/bindings/processes/projections/MCP 等管理命令**不默�
 
 - WP1 无前置；WP2←WP1；WP3←WP2；WP4←WP3 + WP0；WP5←WP4；WP6←WP5，全部 GitHub 原生 `blocked_by` 并回读。
 - 期子卡 #1053 挂 Proposal #419；WP0–WP6 挂 #1053；#1054 仅 kind:design，不参与实现选卡、不计 pd。
-- WP1 可在 WP0 未决期间先行；WP4 在 WP0 未给出结论前不得认领。五/六包串行避免共享 `cli.cr`、输出层、
+- WP1 可先行；WP0 已于 2026-12-27 裁决 A 并完成回写，WP4 前置解除（仍按正常依赖/WP3 完成与流程认领）。五/六包串行避免共享 `cli.cr`、输出层、
   `Admin::Service` 命令面与协议 specs 的并发冲突。
 - 外部依赖：系统 `jq` 缺失是预期参数错误路径（exit 2）；无外部服务前置。三平台 CI 可开发验证，真实外部
   Agent harness/原生终端未实测如实标未验证。不改变 M10/M11 主线，不提前占 active milestone。
@@ -192,6 +203,6 @@ recovery/onboarding/bindings/processes/projections/MCP 等管理命令**不默�
 - **契约年代**：12-02 后的认证收紧、M10.5 模板语义、命令数量增长会导致旧表误导；WP0/基线注与当时单源为准。
 - **路径/终端差异**：TTY 检测、`~/.sebas`、Windows 文件/终端行为与 Linux/macOS 不同，三平台 CI 与隔离实例证据必需；真实终端手按/harness 未测须标明，不以单测冒充。
 - **jq 外部依赖**：系统无 jq 是明确失败路径而非安装器；不得内嵌/静默降级。
-- **P1 安全面**：`messages.send` 不得成为任意 source 注入；对 `Registry#inject` 的保留集合、幂等去重存储、审计范围必须按 WP0 明文实现，不自行扩大。
+- **P1 安全面**：`messages.send` 不得成为任意 source 注入；对 `Registry#inject` 的保留集合（`cli` 入 `RESERVED_SOURCES`/`INJECTABLE_SOURCES`）、幂等去重存储（进程内有界内存缓存，不新增持久表）、审计范围必须按 WP0 明文实现，不自行扩大。
 - **文档漂移**：SKILL.md、帮助与命令实现同 PR/同期回写；不把 P2 未承诺项和 12-02 后新增命令写成已交付。
 - **并发冲突**：WP1–WP5 共享 `src/platform/cli/` 与 specs，按 WP 串行；不要因并行抢跑合并同一输出/协议文件。
