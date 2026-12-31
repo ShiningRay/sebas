@@ -103,3 +103,5 @@ module Sebas
     "#{VERSION} (#{GIT_REV})"
   end
 end
+
+# probe comment: base CI determinism check (temporary; revert after diagnosis)
