@@ -189,6 +189,21 @@ recovery/onboarding/bindings/processes/projections/MCP 等管理命令**不默�
     CHANGELOG 同期条目。
 
 ### M12.5-WP6 独立验收：E1–E12、三平台与 v0.10.0 门禁（1–1.5 pd，#1060）
+  - 实施记录（2027-01-01，#1060）：新增 `spec/acceptance/m12_5_cli_acceptance_spec.cr`
+    （8 例，隔离真实 gateway + FakeProvider + 真实 `CLI.run`，无 Link 注解依赖）：E1 帮助全集
+    与未知命令退 2 带候选；E5 P0 全部 39 条 ipc ∈ REGISTRY（85）∪ `legacy_dispatch` 帧表
+    （验收期发现 `templates.*`/`sessions` 生命周期/`commitments`/`config.reload`/`system.health`
+    等走 legacy 帧，断言据实修为双源路由快照）；E4 TTY 表格 vs 管道 JSON（TTY 无 `--json` 表格、
+    显式 `--json` 强制 JSON）、`--jq`、`--input -` 冲突退 2；E7 退出码 0–6 逐项复现
+    （6 用 ack-then-stall 服务器使命令读超时，黑洞 TCP 只到握手段=3 不适用）；E6 tokenless
+    discovery 写命令退 4；E8 `--verbose` 打码 + `ipc system.health` ≡ `health`；E9 `--duration`
+    有界；E10 CLI `message send` ACK/幂等/冲突 + `sessions read` 回读转录 + `agents get`
+    无凭据；E11 doctor 网关在线全过 + SKILL.md 抽查。No-Go 七条负例未复现；
+    `config.reload` 认证缺口按契约 §8 #8 单独记录不混同。验收记录
+    `docs/design/review/m12.5-acceptance.md`（E1–E12 矩阵/未验证清单/判定）与
+    m12-gate.md §15 索引；agents_d ubuntu 抖动配对实验定判与本卡无关，登记 #1321。
+    未实测：真实外部 harness、真实终端原生行为、真实在线模型端到端、macOS 腿（暂停）。
+
 
 - 目标：独立上下文核验 M12.5 全链，将结果与未实测项写入 `docs/design/review/m12-gate.md` 的 M12.5 段。
 - 范围：真实隔离 gateway 上按 §6 E1–E12 复跑；独立检查退出码 0–6、TTY/管道/JSON/jq 缺失、`--input -`、
