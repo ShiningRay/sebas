@@ -1,4 +1,4 @@
-# development-plan D. 提案 §→WP 映射分册：M13 系列（D.1.37、D.1.43–D.1.46）
+# development-plan D. 提案 §→WP 映射分册：M13 系列（D.1.37、D.1.43–D.1.47）
 
 > 导航：[设计总览](../design.md) ｜ [文档索引](../README.md) ｜ [计划总览](../development-plan.md)
 > ｜ 所属：[D 覆盖矩阵](coverage.md) ｜ 前一分册：[D.1.30–D.1.36](coverage-proposals-m12.md) ｜ 下一节：[E](risks.md)
@@ -68,3 +68,16 @@
 | §8 工具声明、错误与观测 | WP1–WP3 各自落声明/错误；WP4（#1294）负责 tools.list、allow 与热更新接线 |
 | §9 验收口径（E1–E16） | WP1 覆盖 E3、E8–E10；WP2 覆盖 E4–E7；WP3 覆盖 E11–E14；WP4 覆盖 E1–E2、E15–E16 并复核 E1–E16 |
 | §10 工作包切片 / §11 风险与未验证 | 期子卡 #1290 与 WP1–WP4（#1291–#1294）；WP4 回写 `m13-gate.md` M13.4 段与未实测项 |
+### D.1.47 SSE 订阅触发器提案 §→WP 映射（#1314，2027-01-01 accepted-design，入 M13.5）
+
+| [sse-subscribe-trigger.md](../proposals/sse-subscribe-trigger.md) 章节 | 实现承载 WP |
+|---|---|
+| §1 背景与事实边界 / §2 目标与非目标 / §3 裁决记录 | M13.5 全包；WP5 复核非目标与裁决口径，并在 #1313 留共用件口径回链 |
+| §4 DSL 与装载期校验 | WP1（#1324）负责 `trigger.type: sse`、`TriggerSse` 键闭集、网段 / scheme 护栏、指纹与 `workflows.list` 脱敏 |
+| §5 SseParser 与 SseSubscriber | WP2（#1325）负责解析器、长连接建连、退避重连、空闲判死、停止与代次、注入接口 |
+| §6 投递接线、游标表、凭据与对账重载 | WP3（#1326）负责 `trigger_cursors`、会话键与三处闭集、triggers 分支与 memo 旁路、vault 凭据 CLI、对账重载与背压 |
+| §7 `agent.turn` `input` 键与 memo 读取 | WP4（#1327）负责键校验、memo 读取、不可信包裹、截断与 fail-closed，并回写 workflow-agent-turn.md |
+| §8 契约回写与文档 | WP5（#1328）负责 spec / skill / roadmap / CHANGELOG 回写与 m13-gate M13.5 段 |
+| §9 验收口径（E1–E16） | WP1 覆盖 E1–E4；WP2 覆盖 E5–E9；WP3 覆盖 E10–E13；WP4 覆盖 E14–E15；WP5 覆盖 E16 并复核 E1–E15 |
+| §10 工作包切片 / §11 风险与未验证 | 期子卡 #1323 与 WP1–WP5（#1324–#1328）；WP5 回写 `m13-gate.md` M13.5 段与未实测项 |
+
