@@ -18,21 +18,40 @@ module Sebas
     module CLI
       module LogSuppress
         # 只静默配置加载期的迁移提示/告警（CLI 新命令 stderr 只允许契约输出，
-        # 不让 loader hint 污染单行 JSON）；恢复原日志级别，不破坏其他模块。
+        # 不让 loader hint 污染单行 JSON）。
+        #
+        # 只临时改 logger 的 initial_level，不写 `log.level =`：#1321 实测
+        # crystal spec 默认 initial_level=:none，写回 effective level 会把
+        # `@level` 永久钉成 :none，后续 Log.capture/Log.setup 都改不回来。
+        # 嵌套/并发调用用深度计数，最后一层退出才恢复，避免跨 fiber 把级别
+        # 恢复成中间态的 :none。
+        SOURCES = ["sebas.config.loader", "sebas.env", "sebas.config.reload"]
+        @@mutex = Mutex.new
+        @@depth = 0
+        @@previous = {} of String => ::Log::Severity
+
         def self.with_silenced(&)
-          sources = ["sebas.config.loader", "sebas.env", "sebas.config.reload"]
-          previous = {} of String => ::Log::Severity
-          sources.each do |source|
-            log = ::Log.for(source)
-            previous[source] = log.level
-            log.level = :none
+          @@mutex.synchronize do
+            if @@depth == 0
+              SOURCES.each do |source|
+                log = ::Log.for(source)
+                @@previous[source] = log.initial_level
+                log.initial_level = :none
+              end
+            end
+            @@depth += 1
           end
           begin
             yield
           ensure
-            sources.each do |source|
-              if level = previous[source]?
-                ::Log.for(source).level = level
+            @@mutex.synchronize do
+              @@depth -= 1
+              if @@depth == 0
+                SOURCES.each do |source|
+                  if level = @@previous.delete(source)
+                    ::Log.for(source).initial_level = level
+                  end
+                end
               end
             end
           end
