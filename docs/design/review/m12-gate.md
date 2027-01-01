@@ -396,4 +396,4 @@ M12.2 WP1–WP4 已合入，WP5 隔离实例独立验收 16 例、定向 110 例
 ## 15. M12.5 CLI 双模验收段（#419 / WP6 #1060，2027-01-01）
 
 - E1–E12 证据矩阵、No-Go 七条负例核对、`config.reload` 缺口单记、未验证清单与判定：详见 [m12.5-acceptance.md](m12.5-acceptance.md)；验收 spec `spec/acceptance/m12_5_cli_acceptance_spec.cr`（隔离真实 gateway + CLI 复跑，8 例）。
-- No-Go 七条（验收命令失败/退出码错误/写命令假成功/token 泄露/未知命令不报错/events 无界/messages.send 重复投递或绕过 source 校验）逐项未复现；E12 随本段 PR 闭合。判定：WP6 通过，M12.5 实现链 WP0–WP6 闭合，v0.10.0 的 M12.5 前置满足；独立 Verifier 终验与 Maintainer Go/No-Go 待做；agents_d ubuntu 抖动已登记 #1321（不在本段范围）。
+- No-Go 七条（验收命令失败/退出码错误/写命令假成功/token 泄露/未知命令不报错/events 无界/messages.send 重复投递或绕过 source 校验）逐项未复现；E12 随本段 PR 闭合。判定：WP6 通过，M12.5 实现链 WP0–WP6 闭合，v0.10.0 的 M12.5 前置满足；独立 Verifier 终验与 Maintainer Go/No-Go 待做；agents_d ubuntu 抖动已登记 #1321（不在本段范围）。**期级收口**：M-gate 总结与判定见 [m12-gate-summary.md](m12-gate-summary.md)（2027-01-01 增补；本文件 400 行顶格，总结节照 gates-m13 分册先例另立）。
