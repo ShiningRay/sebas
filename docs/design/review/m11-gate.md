@@ -2,9 +2,8 @@
 > 期：M11 · v0.9.0（milestone order 11 / track main）。本文件由 M11-WP7（#933）按卡面交付物起草，
 > 承载 M11 主线七包（#927–#933）证据勾稽与 §6 E1–E17 对照。**执行与验收分离**：本记录是自动化
 > 证据汇编草稿，不是独立验收结论；终验由独立 Verifier 进程复核，v0.9.0 发版裁决归 Maintainer。
-> 行版口径：写于 2026-12-24，`feat/933` 分支（base 7b165af）。
-> 范围：M11 主线七包段（#927–#933）、M11.2 段（#936–#941）、M11.3 段（#956–#962）与 M11.7 段（#993/#1213/#1214）；M11.4–M11.6、M11.8 仍在进行，其验收段完成后并入
-> 本文件，本文件不宣称这些未并入子期或 v0.9.0 已通过。
+> 行版口径：写于 2026-12-24，`feat/933` 分支（base 7b165af）；收口增补 2027-01-01，`fix/m11-gate-closure` 分支（base `965380cd`）。
+> 范围：M11 主线七包段与 M11.2–M11.8 八个子期验收段（全部并入）；收口增补落首轮独立核验六应修与冻结口径三条件（见文末期级总结与判定节）；本文件不宣称 v0.9.0 已通过。
 ## 门禁执行记录（2026-12-24，本机 Windows lane）
 | 门禁 | 结果 |
 |---|---|
@@ -60,7 +59,7 @@
 ## 未验证（诚实记录）
 - **平台名称查询**：仅 Lark（群信息 / 通讯录用户）、Slack（conversations.info / users.info）、Telegram（getChat）实现，未真机联调；其余渠道与查询失败回退 ID。不得在 release notes 中宣称平台名称可取。；**Lark 群聊真机往返**：E8 仅以假平台事件与 `receive_id_type` 前缀断言证明；真机未验，未跑通前不得宣称 Lark 群聊可用。；**WeCom App 回调群消息形态**：仅覆盖无会话标识时 `unknown` 与字段归一；真实群消息形态未实测。；**Telegram 论坛话题事件**：`thread_id` 来源字段有自动化测试；真实话题事件未实测。；**Lark 线程**：`thread_id` 当前 `null`（未携带；线程另案），不宣称线程回复可用。；- **sebas-web**：React 面板未消费 `source` / `last_message` / `sender` 与分组视图；只读核对见 [m11-wp5-sebas-web-consumption.md](m11-wp5-sebas-web-consumption.md)，待该仓跟进；主仓零构建面板已验。；**独立验收与子期**：本记录为 WP7 自动化证据汇编草稿，独立 Verifier 终验与 Maintainer Go/No-Go 未做；M11.2–M11.8 仍在进行，未并入本段。；**发布产物**：v0.9.0 tag、sha256、裸容器 `sebas version` 等随发版流程执行，本 gate 不预支。；本机 Windows 3 项 `spec/plugins/` 失败为既有环境限制（进程树清理 / symlink 权限）；CI ubuntu/windows 全绿，不计入本卡回归。
 ## 发版口径与检查清单
-- [x] M11 主线七包 #927–#932 全部 `CLOSED + COMPLETED`；#933 本 PR 提交验收证据。；[x] 标准四条（本机等价命令）+ main CI 绿；`check_docs` FAIL 0；本卡文档 `verify docs`/anchors 通过。；[x] 4 条 No-Go 红线自动化未复现；E1–E17 逐项有证据或未验证标注。；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go。；[ ] M11.2–M11.8 各自验收段并入 `m11-gate.md` 且完成；v0.9.0 仍以 M11 清零为准。；[ ] 未验证项在 release notes 披露；真机未跑通不得宣称 Lark 群聊可用或平台名称可取。；[ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
+- [x] M11 主线七包 #927–#932 全部 `CLOSED + COMPLETED`；#933 本 PR 提交验收证据。；[x] 标准四条（本机等价命令）+ main CI 绿；`check_docs` FAIL 0；本卡文档 `verify docs`/anchors 通过。；[x] 4 条 No-Go 红线自动化未复现；E1–E17 逐项有证据或未验证标注。；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go。；[x] M11.2–M11.8 各自验收段已并入 `m11-gate.md`（2027-01-01 收口增补）；v0.9.0 仍以 M11 清零为准。；[ ] 未验证项在 release notes 披露；真机未跑通不得宣称 Lark 群聊可用或平台名称可取。；[ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
 ## 判定
 Implementer 侧自动化证据齐备：WP1–WP6 已合入，WP7 本 PR 汇总 E1–E17、对照组、No-Go 红线与未验证清单； 四条 No-Go 红线自动化未复现，E1–E17 逐项有证据或明确标注未验证。**本记录不替代独立 Verifier 终验， 也不构成 Maintainer 的 Go 裁决**；建议进入独立 Verifier 核验，M11.2–M11.8 与 v0.9.0 发版仍待其清零。
 
@@ -117,7 +116,7 @@ Implementer 侧自动化证据齐备：WP1–WP6 已合入，WP7 本 PR 汇总 E
 ## 可留观察（不阻断，非 M11.2 引入）
 - `agents.create` 省略 `provider` 且模型为裸名时，reload apply 报 `unknown provider '<model>' for model '<model>'`（provider 解析回退 legacy `<provider>/<model>` 推断）； 对照组已显式传 `provider` 验证通过。这是既有 M10.5/M7.3 配置/模板继承口径，非 M11.2 回归； 后续统一模板/主配置继承链时再评估。；TUI 显式 Binding 的 `account: local` 须在 `channels.tui.accounts` 声明（`TuiBindings` 的报错示例未提该 声明）；既有 M6.5/M7.3 口径，非 M11.2 范围。
 ## 发版口径与检查清单（M11.2）
-- [x] M11.2 实现与文档 #936–#940 全部 `CLOSED + COMPLETED`；#941 本 PR 提交验收证据。；[x] 契约 §6 E1–E15 逐项有证据或明确标注未验证；四条 No-Go 红线未复现。；[x] 标准四条（本机等价命令）+ main CI（run `51509654188`，ubuntu/windows）绿；`check_docs` FAIL=0； 本卡文档 `verify docs` / `anchors` 通过。；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go。；[ ] M11.2–M11.8 各自验收段全部并入 `m11-gate.md`；v0.9.0 仍以 M11 清零为准。；[ ] 未验证项在 release notes 披露（三平台 watch 粒度、百级导入耗时、并发/强杀窗口、fork/subagent 独立 e2e 等）；不得宣称未实测项已验。；[ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
+- [x] M11.2 实现与文档 #936–#940 全部 `CLOSED + COMPLETED`；#941 本 PR 提交验收证据。；[x] 契约 §6 E1–E15 逐项有证据或明确标注未验证；四条 No-Go 红线未复现。；[x] 标准四条（本机等价命令）+ main CI（run `51509654188`，ubuntu/windows）绿；`check_docs` FAIL=0； 本卡文档 `verify docs` / `anchors` 通过。；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go。；[x] M11.2–M11.8 各自验收段全部并入（2027-01-01 收口）；v0.9.0 仍以 M11 清零为准。；[ ] 未验证项在 release notes 披露（三平台 watch 粒度、百级导入耗时、并发/强杀窗口、fork/subagent 独立 e2e 等）；不得宣称未实测项已验。；[ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
 ## 判定
 Implementer 侧自动化证据齐备：M11.2 六包实现与文档已合入，WP6 隔离实例 106 项检查全过（E1–E15 + 对照组），四条 No-Go 红线未复现，标准四条与 main CI 绿。未验证项已如实列出；**本记录不替代独立 Verifier 终验，也不构成 Maintainer 的 Go 裁决**；M11.3–M11.8 与 v0.9.0 发版仍待其清零。
 
@@ -172,14 +171,14 @@ Implementer 侧自动化证据齐备：M11.2 六包实现与文档已合入，WP
 ## 对照组回归
 - 关闭注入：验收 spec E5 system 逐字节一致；E18 存量配置装载默认值与 `memory.window` 截尾行为不变。；未配置 `memory.*` 存量配置与热更新：`spec/platform/config/memory_config_spec.cr`（继承链、非法值拒绝保旧、reload 生效、 AMF memory 映射）与 `spec/platform/config/loader_spec.cr`、`spec/agents/agent_admin_spec.cr` 通过（定向 70 + 邻接 95）。；邻接路径：`spec/sessions/compaction/segment_sealer_spec.cr` 锚点竞态 E6（压缩在途另一路先封口 → `SealConflict`，不落第二条摘要、无 `compact.after`）通过；`spec/admin/commands_manifest_spec.cr` 命令表（含 memory.* 与 sessions.search 并入后的 73 条口径）通过。；- 验收新增夹具 `spec/acceptance/` 与 `spec/support/m11_3_acceptance_support.cr` 不改产品源码（三份验收夹具文件）。
 ## 可留观察（不阻断，非 M11.3 引入）
-- Crystal 1.22.3 的 Linux spec 二进制默认带 `-rdynamic`，把全部 Crystal 符号导出到 `.dynsym`/`.gnu.version`； 本卡新增验收 spec 后符号表规模越过 ld.so 可读范围，CI 两次出现加载期 `undefined symbol: xmlFree, version GLIBC_2.34`（实为版本索引越界读到 `.dynstr` 的乱码版本；上游同款问题；见 owasp-noir/noir PR #2710 的说明）。验收夹具在 `spec/support/m11_3_acceptance_support.cr` 附 `@[Link(ldflags: "-Wl,--no-export-dynamic")]` 取消导出（仅作用于 spec 二进制，不改产品源码与 CI 配置）； 后续 spec 继续增长时建议 CI 侧统一加 `--link-flags="-Wl,--no-export-dynamic"` 并监控 `.dynsym` 数量。
+- Crystal 1.22.3 的 Linux spec 二进制默认带 `-rdynamic`，把全部 Crystal 符号导出到 `.dynsym`/`.gnu.version`； 本卡新增验收 spec 后符号表规模越过 ld.so 可读范围，CI 两次出现加载期 `undefined symbol: xmlFree, version GLIBC_2.34`（实为版本索引越界读到 `.dynstr` 的乱码版本；上游同款问题；见 owasp-noir/noir PR #2710 的说明）。验收夹具在 `spec/support/m11_3_acceptance_support.cr` 附 `@[Link(ldflags: "-Wl,--no-export-dynamic")]` 取消导出（仅作用于 spec 二进制，不改产品源码与 CI 配置）； 后续 spec 继续增长时建议 CI 侧统一加 `--link-flags="-Wl,--no-export-dynamic"` 并监控 `.dynsym` 数量。2027-01-01 收口增补：该注解已扩散至 9 个验收夹具且原无平台宏，Apple ld64 不认 `--no-export-dynamic` 致 macOS 全量 spec 链接必败（首轮终验应修①）；已全部加 `{% if flag?(:linux) %}` 包裹，macOS 全量 spec 恢复可执行（红例定性见文末期级总结节）。
 ## 标准四条与 CI
 - `crystal tool format --check`：exit 0。；`crystal spec`（本机 Windows lane）：**3217 examples, 2 failures, 2 errors, 10 pending**（4:04）；4 项均为 `spec/platform/cli/tui_cli_spec.cr`（残留 discovery 端口 65534）、`spec/plugins/runner_wp5_spec.cr`（watchdog 基线）、 `spec/plugins/plugin_lifecycle_spec.cr` 两例（symlink 权限）本机既有失败，与 base `865454d2` 一致。；- ameba（`./bin/ameba.exe`）：**902 inspected, 0 failures**（3.21s）。；release build（`crystal build --release -o bin/sebas.exe src/main.cr`）：exit 0，158.6s，产物 11,010,560 字节； `bin/sebas.exe version` → `sebas 0.8.0 (865454d2db4a)`；编译告警 3 条（既有 `process_tree_ffi_windows` 宏展开与 `Time.monotonic` 弃用告警，非本卡引入）。；标准四条在本机以等价直接命令执行（Windows lane 无 GNU make 依赖）：format-check / spec / ameba / release 如上。；`ruby tools/check_docs.rb`：`检查 218 个 Markdown 文件：FAIL 0，WARN 64`（WARN 均为既有存档行号锚/体量/长行告警）。；- `ruby tools/sebas-process verify docs`（本卡改动四份文档 `m11-gate.md`、`gates.md`、`m11-agent-memory-layers.md`、 `14-roadmap.md`）：`conclusion=通过`、0 blocker / 0 must_fix；`CHANGELOG.md` 为流程固定件不纳入 400 行文档上限检查。；`ruby tools/anchors_extract.rb` + `ruby tools/sebas-process verify anchors`（全部 docs）：159 条锚点，跳过 67 条外部引用， `conclusion=通过`、0 blocker / 0 must_fix。；- 三平台 CI 口径：macOS 自托管腿自 2026-12-22 起暂停，`ci.yml` 矩阵仅 ubuntu/windows；PR #1212 必检为 `spec / ubuntu-latest`、`spec / windows-latest`、`ameba`、`verify`（含 docs/anchors、e2e static、verifier/final-verdict）； `release build` 在 PR CI skipped 属既有口径，本地 release 另行实测；macOS 未实测在下方披露。；PR #1212 CI（head `3bd3c88` / 本轮 CI run `51596793885`；Verify PR run `51596790940`）：changes、docs、verify、e2e static、 ameba、`spec / ubuntu-latest`（**3222 examples, 0 failures, 0 errors, 10 pending**，5:47）、`spec / windows-latest` 全部 success，verifier / final-verdict success；release build 在 PR CI skipped 属既有口径，本机 release 已实测。
 ## 未验证（诚实记录）
 1. **真实模型巩固质量与敏感过滤命中率**：验收与既有 spec 全部使用脚本化 provider/确定性输出，未调用真实 LLM； 真实模型对中文/英文提示词的摘要质量、JSON/分节解析成功率与 USER 过滤命中率未实测。 2. **多会话 Agent 的巩固输入规模**：验收覆盖 1–2 个会话、小批量消息与 `input_char_limit` 小阈值截尾；未做 48k 字符上限、数百会话/长转录压测与耗时/内存测量。 3. **macOS 与 Linux 本机运行时 watch 粒度**：Windows 本机实测固定路径 gateway 的 note watch（既有 `memory_injection_e2e_spec.cr` 通过）+ 验收 spec 的确定性 `poll_once`；Linux 由 ubuntu CI 运行全部 spec 覆盖 （含验收 16 例，3222 examples 0 failures），但本机未直接跑 Linux/macOS；macOS 腿暂停，三平台事件粒度未单独实测。；4. **并发与强杀/掉电窗口**：未做并发手改与巩固写回的 OS 级竞争、进程强杀/断电下临时文件+rename 原子性实测； 进程内单线程 fiber 的事件循环与文件指纹保护已验。 5. **Unix 写回失败分支**：验收 E14 `write_failed` 的 Windows read-only USER.md 分支本机实测通过；Unix 目录只读分支本机未跑，由 ubuntu CI 全量 spec（3222 examples 0 failures，含验收 E14）执行通过。 6. **真实磁盘满/IO 错误与 `HISTORY.md` 写失败后的轮转恢复**：验收仅用目录占位注入追加失败；未模拟磁盘满/权限 恢复后的 HISTORY 继续追加行为。 7. **锚点竞态**：作为邻接回归执行 `segment_sealer_spec.cr` E6 通过（M11.6 共用封口过程），M11.3 本身不新增 段封口逻辑；未将其宣称为 M11.3 新实现。；8. **Web/TUI 与插件扩展面**：`memory.backend`/ContextBuilder/向量库、Web 面板与 TUI 记忆视图不在本期范围，未验。
 ## 发版口径与检查清单（M11.3）
 - [x] M11.3 实现与文档 WP1–WP6（#956–#961）已合入（PR #1191 / #1193 / #1197 / #1199 / #1203 / #1206）； WP7 #962 本 PR #1212 提交验收证据。；[x] 契约 §6 E1–E18 逐项有证据或明确标注未验证；四条 No-Go 红线未复现。；[x] 标准四条本机等价命令通过；`ruby tools/check_docs.rb` FAIL=0；改动文档 `verify docs` 与 anchors 通过。；[x] PR #1212 CI 必检（ubuntu/windows spec、ameba、verify、docs、e2e static）全绿（run `51596793885`； Verify PR run `51596790940`）。；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go。
-- [ ] M11.3–M11.8 各自验收段全部并入 `m11-gate.md`；v0.9.0 仍以 M11 清零为准。；[ ] 未验证项在 release notes 披露（真实模型巩固质量、大数据量巩固、macOS/三平台 watch 粒度、并发强杀窗口等）； 不得宣称未实测项已验。
+- [x] M11.3–M11.8 各自验收段全部并入（2027-01-01 收口）；v0.9.0 仍以 M11 清零为准。；[ ] 未验证项在 release notes 披露（真实模型巩固质量、大数据量巩固、macOS/三平台 watch 粒度、并发强杀窗口等）； 不得宣称未实测项已验。
 - [ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
 ## 判定
 Implementer 侧自动化证据齐备：M11.3 七包实现与文档已合入，WP7 隔离实例验收 16 例全过（E1–E18 逐项映射 + 对照组 + 四条 No-Go 红线未复现），定向 70 例与邻接 95 例全过，标准四条（format/spec/ameba/release 本机等价）
@@ -187,10 +186,8 @@ Implementer 侧自动化证据齐备：M11.3 七包实现与文档已合入，WP
 ---
 # M11.4 workflow 运行回执通道验收段（WP5 #968 自动化证据汇编，2026-12-24）
 > 期：M11 · v0.9.0；子期：M11.4；契约：[workflow-report-channel.md](../proposals/workflow-report-channel.md) §4–§6、§9。**执行与验收分离**：本段是 Implementer 侧隔离实例验收证据汇编（新增验收 spec + 既有 spec + CI），不是独立 Verifier 终验结论；终验由独立 Verifier 进程复核，v0.9.0 发版裁决归 Maintainer。行版口径：2026-12-24，`feat/968` 分支（base `ae452747`，已含 #1214）；范围 M11.4 五包（#964–#968）、E1–E13、故障注入、对照组与四条 No-Go 红线。；- 包：WP1 #964 PR #1184 squash `c4590b1`；WP2 #965 PR #1188 squash `1fa43a7`；WP3 #966 PR #1194 squash `30695c8`；WP4 #967 PR #1196 squash `e7bf230`；WP5 #968 本 PR（#1222）。
-
 ## 环境与结果（2026-12-24，本机 Windows lane）
 - 夹具：`spec/support/m11_4_acceptance_support.cr`（隔离临时目录、临时 SQLite、假渠道适配器、脚本化工具、恢复派发器时钟盒与 Gateway 装载实例；沿用 #962/#1214 `-Wl,--no-export-dynamic` Linux 链接注解）；验收 spec：`spec/acceptance/m11_4_report_e2e_acceptance_spec.cr`（18 例）与 `spec/acceptance/m11_4_report_fault_acceptance_spec.cr`（5 例）。；验收命令 `crystal spec spec/acceptance/m11_4_report_e2e_acceptance_spec.cr spec/acceptance/m11_4_report_fault_acceptance_spec.cr` → **23 examples, 0 failures, 0 errors, 0 pending**；定向 M11.4 既有 + 验收 + 对照组（11 文件）→ **111 examples, 0 failures, 0 errors, 0 pending**。；- 全量 `crystal spec` → **3291 examples, 2 failures, 2 errors, 11 pending**（4:11）；4 项均为既有 Windows 环境基线：`tui_cli_spec.cr:131` 残留 discovery 端口、`runner_wp5_spec.cr:37` watchdog、`plugin_lifecycle_spec.cr:216/360` symlink 权限；与 base 一致，CI 两平台另行核对。
-
 ## 契约 §6 E1–E13 验收口径对照
 | # | 条目 | 状态 | 证据（隔离实例 / spec / 输出摘要） |
 |---|---|---|---|
@@ -222,16 +219,14 @@ Implementer 侧自动化证据齐备：M11.3 七包实现与文档已合入，WP
 ## 未验证（诚实记录）
 - 真实渠道适配器出站（email/wecom/lark 真机）未实测；本机全部用假渠道适配器；真实渠道 `report.sent` 由既有 M11.4 单元/集成 spec 覆盖（`report_delivery_spec.cr` 等），不宣称真机可用。；cron 触发器在运行中 gateway 不 fire（#952 未修复）：E2 仅在 spec 内驱动 Engine，不宣称 cron 自动回执可用。；- macOS 自托管腿暂停（CI 矩阵 ubuntu/windows）；Linux 本机未直接运行，由 CI spec 覆盖。；真实高并发、多进程强杀窗口与网络超时未压测；故障注入用 SQLite trigger/关闭重开 store 模拟确定性崩溃窗口，未做 OS 级 kill -9 压测。；- E13 以文档断言 + `check_docs`/`verify docs`/anchors 为证据，未人读逐句；`docs/design/proposals/` 未改（非目标）。
 ## 发版口径与检查清单（M11.4）
-- [x] M11.4 WP1–WP4 #964–#967 已合入（PR #1184/#1188/#1194/#1196）；WP5 #968 本 PR（#1222）提交验收证据；契约 §6 E1–E13 逐项有证据或标注未验证；四条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0；改动文档 `verify docs` 与 anchors 通过。；[x] PR #1222 CI 必检全绿（run `51630748262`，被验 head `bcacc0a`）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.5/M11.6/M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露；[ ] v0.9.0 发版产物校验随 release 流程执行。
+- [x] M11.4 WP1–WP4 #964–#967 已合入（PR #1184/#1188/#1194/#1196）；WP5 #968 本 PR（#1222）提交验收证据；契约 §6 E1–E13 逐项有证据或标注未验证；四条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0；改动文档 `verify docs` 与 anchors 通过。；[x] PR #1222 CI 必检全绿（run `51630748262`，被验 head `bcacc0a`）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[x] M11.5/M11.6/M11.8 验收段已并入（2027-01-01 收口）；v0.9.0 仍以 M11 清零为准；[ ] 未验证项在 release notes 披露；[ ] v0.9.0 发版产物校验随 release 流程执行。
 ## 判定
 Implementer 侧自动化证据齐备：M11.4 WP1–WP4 已合入，WP5 隔离实例验收 23 例、定向 111 例全过，E1–E13 逐项映射，四条 No-Go 红线未复现，标准四条本机等价通过，未验证项如实列出；**本记录不替代独立 Verifier 终验，也不构成 Maintainer Go 裁决**；PR CI 与 M11 其余子期清零待收口。
 ---
 # M11.5 transcript 全文检索验收段（WP6 #976 自动化证据汇编，2026-12-24）
 > 期：M11 · v0.9.0；子期：M11.5；契约：[transcript-full-text-search.md](../proposals/transcript-full-text-search.md) §4–§6、§9。**执行与验收分离**：本段是 Implementer 侧隔离实例验收证据汇编（新增验收 spec + 既有 spec + CI），不是独立 Verifier 终验结论；终验由独立 Verifier 进程复核，v0.9.0 发版裁决归 Maintainer。行版口径：2026-12-24，`feat/976` 分支（base `dfad1b3e`，已含 #968）；范围 M11.5 六包（#971–#976）、E1–E16、故障注入、性能基线、对照组与五条 No-Go 红线。；- 包：WP1 #971 PR #1202 squash `fcc8b54`；WP2 #972 PR #1207 squash `8579b07`；WP3 #973 PR #1208 squash `c98373a`；WP4 #974 PR #1209 squash `b4c2432`；WP5 #975 PR #1211 squash `4a9a828`；WP6 #976 本 PR（#1223）。
-
 ## 环境与结果（2026-12-24，本机 Windows lane）
 - 夹具：`spec/support/m11_5_acceptance_support.cr`（隔离临时目录、临时 SQLite、管理面 IPC/HTTP 双端、Gateway 装载实例、可推进单调时钟；沿用 `-Wl,--no-export-dynamic` Linux 链接注解）；验收 spec：`m11_5_transcript_search_e2e_acceptance_spec.cr`（13 例）、`..._fault_acceptance_spec.cr`（4 例）、`..._perf_acceptance_spec.cr`（1 例）。；验收命令（3 文件）→ **18 examples, 0 failures, 0 errors, 0 pending**（31.6s，含性能基线）；定向 M11.5 既有 + 验收 + 对照组（17 文件）→ **142 examples, 0 failures, 0 errors, 1 pending**（pending 为既有 Windows symlink 权限用例）。；- 全量 `crystal spec` → **3309 examples, 2 failures, 2 errors, 11 pending**（4:42）；4 项均为既有 Windows 环境基线：`tui_cli_spec.cr:131` 残留 discovery 端口、`runner_wp5_spec.cr:37` watchdog、`plugin_lifecycle_spec.cr:216/360` symlink 权限；与 base 一致，CI 两平台另行核对。；性能基线（E15，本机 Windows，100,000 行 transcripts、90,000 行入索引、500 行/批、事务预算 50ms、批间让出 20ms，p95 100 次采样）：存量回填 200 批 / 1.65s，单批持连接 p95 13.82ms / max 28.6ms；后台追平（Gateway/Indexer 默认周期）6.137s；常见词 `commonword` 全局检索 p95 202.56ms、目标会话范围检索 p95 123.50ms；DB 文件 34.4MB。；- **达标口径**：本机基线单批 max 28.6ms 满足契约 ≤50ms 目标、查询 p95 202.56/123.50ms；跨平台 CI runner 冷启动抖动实测单批 max ubuntu 70.2ms / windows 225.2ms（未达 50ms 硬目标，如实记录），自动化验收 spec 以 60 次采样断言单批 p95≤100ms / max≤500ms、查询 p95≤1000ms；未测：十万行以上、macOS/真实高并发、turn 与回填竞争分布。
-
 ## 契约 §6 E1–E16 验收口径对照
 | # | 条目 | 状态 | 证据（隔离实例 / spec / 输出摘要） |
 |---|---|---|---|
@@ -267,16 +262,14 @@ Implementer 侧自动化证据齐备：M11.4 WP1–WP4 已合入，WP5 隔离实
 ## 未验证（诚实记录）
 - 十万行以上规模、真实高并发 turn 与回填连接竞争分布、真实 OS 级 kill -9 压测（E4 用关闭重开 store 模拟确定性崩溃窗口）、三平台 libsqlite3 unicode61 折叠差异、macOS 自托管腿暂停（CI 矩阵 ubuntu/windows）、sebas-web 界面均未验证。；性能数字仅本机 Windows lane 样本；CI 两平台仅以验收 spec 阈值（50ms/500ms/500ms）复核，不代表所有硬件；E15 真实后台回填与检索并发未压测。；- E16 以文档断言 + `check_docs`/`verify docs`/anchors 为证据，未人读逐句；`docs/design/proposals/` 未改（非目标）。
 ## 发版口径与检查清单（M11.5）
-- [x] M11.5 WP1–WP5 #971–#975 已合入（PR #1202/#1207/#1208/#1209/#1211）；WP6 #976 本 PR（#1223）提交验收证据；契约 §6 E1–E16 逐项有证据或标注未验证；五条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0；改动文档 `verify docs` 与 anchors 通过。；[x] PR #1223 CI 必检全绿（run `51640761095`，被验 head `12dda78`）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.6/M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露；[ ] v0.9.0 发版产物校验随 release 流程执行。
+- [x] M11.5 WP1–WP5 #971–#975 已合入（PR #1202/#1207/#1208/#1209/#1211）；WP6 #976 本 PR（#1223）提交验收证据；契约 §6 E1–E16 逐项有证据或标注未验证；五条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0；改动文档 `verify docs` 与 anchors 通过。；[x] PR #1223 CI 必检全绿（run `51640761095`，被验 head `12dda78`）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[x] M11.6/M11.8 验收段已并入（2027-01-01 收口）；v0.9.0 仍以 M11 清零为准；[ ] 未验证项在 release notes 披露；[ ] v0.9.0 发版产物校验随 release 流程执行。
 ## 判定
 Implementer 侧自动化证据齐备：M11.5 WP1–WP5 已合入，WP6 隔离实例验收 18 例、定向 142 例全过，E1–E16 逐项映射，五条 No-Go 红线未复现，标准四条本机等价通过，未验证项如实列出；**本记录不替代独立 Verifier 终验，也不构成 Maintainer Go 裁决**；PR CI 与 M11 其余子期清零待收口。
 ---
 # M11.6 compaction token 触发验收段（WP5 #984 自动化证据汇编，2026-12-24）
 > 期：M11 · v0.9.0；子期：M11.6；契约：[compaction-token-trigger.md](../proposals/compaction-token-trigger.md) §4–§6、§9。**执行与验收分离**：本段是 Implementer 侧隔离实例验收证据汇编（新增验收 spec + 既有 spec + CI），不是独立 Verifier 终验结论；终验由独立 Verifier 进程复核，v0.9.0 发版裁决归 Maintainer。行版口径：2026-12-24，`feat/984` 分支（base `65e3fb46`，已含 #976）；范围 M11.6 五包（#980–#984）、E1–E15、故障注入、延迟/频率观测、对照组与四条 No-Go 红线。；- 包：WP1 #980 PR #1185 squash `f374e82`；WP2 #981 PR #1195 squash `1fc4e04`；WP3 #982 PR #1210 squash `865454d`；WP4 #983 PR #1217 squash `5fd86f5`；WP5 #984 本 PR（#1224）。
-
 ## 环境与结果（2026-12-24，本机 Windows lane）
 - 夹具：`spec/support/m11_6_acceptance_support.cr`（隔离临时目录/SQLite、确定性 `M116Provider`、固定/阻塞/失败压缩器桩、Gateway 实例、本地回环假 SMTP 与 IPC；沿用 `-Wl,--no-export-dynamic` Linux 链接注解）；验收 spec：`m11_6_compaction_token_e2e_acceptance_spec.cr`（12 例）、`..._fault_acceptance_spec.cr`（4 例）、`..._measure_acceptance_spec.cr`（1 例）。；验收命令（3 文件）→ **17 examples, 0 failures, 0 errors, 0 pending**（2.15s）；定向 M11.6 既有 + 验收 + 对照组（24 文件）→ **156 examples, 0 failures, 0 errors, 1 pending**（pending 为既有 Windows symlink 权限用例）。；- 全量 `crystal spec` → **3326 examples, 2 failures, 2 errors, 11 pending**（4:43）；4 项均为既有 Windows 环境基线：`tui_cli_spec.cr:131` 残留 discovery 端口、`runner_wp5_spec.cr:37` watchdog、`plugin_lifecycle_spec.cr:216/360` symlink 权限；与 base 一致，CI 两平台另行核对。；延迟与封口频率观测（确定性桩，本机 Windows，10 轮连续对话，`threshold_tokens=20` / `min_tokens=1` / 压缩器延迟 20ms，样本为确定性 provider 非真实网络）：触发压缩组首响平均 **22.20ms**（max 22.79ms），无触发对照组平均 **0.99ms**，差 **+21.20ms**（turn 总时长差 +21.31ms，接近注入的 20ms 压缩延迟 + 固定开销）；封口频率 **9/10 轮**（首轮 open 仅一条不触发，之后每轮一次；compaction=9、sealed=9），关闭组 0 次。默认阈值 25600 下真实长对话封口频率与真实 provider 压缩耗时**未测**（见未验证）。
-
 ## 契约 §6 E1–E15 验收口径对照
 | # | 条目 | 状态 | 证据（隔离实例 / spec / 输出摘要） |
 |---|---|---|---|
@@ -310,16 +303,14 @@ Implementer 侧自动化证据齐备：M11.5 WP1–WP5 已合入，WP6 隔离实
 ## 未验证（诚实记录）
 - 真实 provider tokenizer 与启发式比值分布、真实网络首响延迟与压缩耗时、默认阈值 25600 下真实长对话封口频率、大窗口模型默认窗口行为、并发 turn 与压缩竞争分布均未实测；E15 延迟/频率仅确定性桩本机样本（非真实网络/真实模型）。；真实 OS 级并发/多进程压测、macOS 自托管腿暂停（CI 矩阵 ubuntu/windows）、sebas-web 界面未验证；`memory.window` 计数截尾先于 token 判定为既有行为，未改。；- E15 文档同步以断言 + `check_docs`/`verify docs`/anchors 为证据，未人读逐句；`docs/design/proposals/` 未改（非目标）。
 ## 发版口径与检查清单（M11.6）
-- [x] M11.6 WP1–WP4 #980–#983 已合入（PR #1185/#1195/#1210/#1217）；WP5 #984 本 PR（#1224）提交验收证据；契约 §6 E1–E15 逐项有证据或标注未验证；四条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0；改动文档 `verify docs` 与 anchors 通过。；[x] PR #1224 CI 必检全绿（run `51646646533`，被验 head `de32ea1`）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露；[ ] v0.9.0 发版产物校验随 release 流程执行。
+- [x] M11.6 WP1–WP4 #980–#983 已合入（PR #1185/#1195/#1210/#1217）；WP5 #984 本 PR（#1224）提交验收证据；契约 §6 E1–E15 逐项有证据或标注未验证；四条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0；改动文档 `verify docs` 与 anchors 通过。；[x] PR #1224 CI 必检全绿（run `51646646533`，被验 head `de32ea1`）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[x] M11.8 验收段已并入（2027-01-01 收口）；v0.9.0 仍以 M11 清零为准；[ ] 未验证项在 release notes 披露；[ ] v0.9.0 发版产物校验随 release 流程执行。
 ## 判定
 Implementer 侧自动化证据齐备：M11.6 WP1–WP4 已合入，WP5 隔离实例验收 17 例、定向 156 例全过，E1–E15 逐项映射，四条 No-Go 红线未复现，标准四条本机等价通过，未验证项如实列出；**本记录不替代独立 Verifier 终验，也不构成 Maintainer Go 裁决**；PR CI 与 M11 其余子期清零待收口。
 ---
 # M11.7 无人值守 run 终态封口验收段（WP4 任务包 #1214 子项 B 自动化证据汇编，2026-12-24）
 > 期：M11 · v0.9.0；子期：M11.7；契约：[compaction-run-terminal-seal.md](../proposals/compaction-run-terminal-seal.md) §6、§7、§9、§11。**执行与验收分离**：本段是 Implementer 侧隔离实例验收证据汇编（新增验收 spec + 既有 spec + CI），不是独立 Verifier 终验结论；终验由独立 Verifier 进程复核，v0.9.0 发版裁决归 Maintainer。行版口径：2026-12-24，`feat/1214` 分支（base `3a41cced`，已含 #1213）；范围 M11.7 三卡（#993/#1213/#1214）、E1–E18、故障注入、对照组与五条 No-Go 红线。；- 包：WP1 #993 PR #1175 squash `c9d81fbf`；WP2 任务包 #1213 PR #1218 squash `3a41cced`；WP4 任务包 #1214 本 PR（#1221，squash 本 PR）。
-
 ## 环境与结果（2026-12-24，本机 Windows lane）
 - 夹具：`spec/support/m11_7_acceptance_support.cr`（隔离临时目录、临时 SQLite、本地回环 HTTP 端口 0、脚本化 provider/确定性压缩器桩、直接 Engine harness、观察型 hook dispatch；沿用 #962 `-Wl,--no-export-dynamic` Linux 链接注解）；验收 spec `spec/acceptance/m11_7_terminal_seal_e2e_acceptance_spec.cr`（15 例）与 `spec/acceptance/m11_7_terminal_seal_fault_acceptance_spec.cr`（8 例）。；- 验收命令 `crystal spec spec/acceptance/m11_7_terminal_seal_e2e_acceptance_spec.cr spec/acceptance/m11_7_terminal_seal_fault_acceptance_spec.cr` → **23 examples, 0 failures, 0 errors, 0 pending**（5.67s）；定向「M11.7 既有 + 验收 + 对照组」命令（两个验收 spec、`spec/orchestration/compaction_run_end_spec.cr`、`run_end_registration_spec.cr`、`run_end_terminal_paths_spec.cr`、`spec/platform/cli/run_end_compaction_gateway_spec.cr`、`spec/sessions/compaction/run_terminal_sealer_spec.cr`、`segment_sealer_spec.cr`、`idle_sealer_spec.cr`、`spec/sessions/compaction_archive_spec.cr`、`spec/platform/cli/new_command_spec.cr`、`spec/orchestration/run_replay_spec.cr`、`spec/tools/topic_tools_spec.cr`、`spec/admin/sessions_source_projection_spec.cr`、`session_query_spec.cr`）→ **120 examples, 0 failures, 0 errors, 0 pending**（9.98s）。；全量 `crystal spec` → **3268 examples, 0 failures, 0 errors, 10 pending**（3:57 minutes；10 pending 为既有真机/日历等待项；本机无失败/错误）；确定性桩实测（非真实 LLM）：连续 3 run 每段 1 行共 3 段，总 33.1ms（11.3 / 10.9 / 10.9ms）；并发 2 run 先终态封 1 段含 2 行、后终态 `no_open_segment`，12.8ms；终态后晚到回写由下一次登记段覆盖，最终 2 段 4 行。
-
 ## 契约 §6 E1–E18 验收口径对照
 | # | 条目 | 状态 | 证据（隔离实例 / spec / 输出摘要） |
 |---|---|---|---|
@@ -361,11 +352,12 @@ Implementer 侧自动化证据齐备：M11.6 WP1–WP4 已合入，WP5 隔离实
 - 真实 provider 终态摘要耗时、高并发 cron 段碎片化、TUI/Web 会话列表展示、运行中 gateway cron 真机链路、Linux/macOS 本机运行、回执成功路径 `report.sent`、多进程强竞争窗口均未实测或未在本 lane 验证；确定性桩耗时（连续 3 run 总 33.1ms，并发 2 run 12.8ms）不代表真实 LLM 延迟与首响影响。；回执一致性以未注册 email 适配器 `report.failed` 对照；真实渠道 `report.sent` 由 M11.4 既有 spec 覆盖；E18 以断言 + `check_docs`/`verify docs`/anchors 为证据，未人读逐句；macOS 自托管腿暂停、Linux 由 CI spec 覆盖（见 CI）；空/小段并发未做 OS 级竞态注入。
 
 ## 发版口径与检查清单（M11.7）
-- [x] M11.7 WP1 #993（PR #1175）、WP2 任务包 #1213（PR #1218）已合入；WP4 #1214 本 PR（#1221）提交契约回写与验收证据；契约 §6 E1–E18 逐项有证据或标注未验证；五条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0 WARN 64（无新增）；改动文档 `verify docs` 与 anchors 通过。；[x] PR #1221 CI 必检全绿（run `51622004704`，被验 head `a6edc9b9`）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] M11.4–M11.6、M11.8 验收段并入与 v0.9.0 以 M11 清零为准；[ ] 未验证项在 release notes 披露（不得宣称未实测项已验）；[ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
+- [x] M11.7 WP1 #993（PR #1175）、WP2 任务包 #1213（PR #1218）已合入；WP4 #1214 本 PR（#1221）提交契约回写与验收证据；契约 §6 E1–E18 逐项有证据或标注未验证；五条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0 WARN 64（无新增）；改动文档 `verify docs` 与 anchors 通过。；[x] PR #1221 CI 必检全绿（run `51622004704`，被验 head `a6edc9b9`）；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[x] M11.4–M11.6、M11.8 验收段已并入（2027-01-01 收口）；v0.9.0 仍以 M11 清零为准；[ ] 未验证项在 release notes 披露（不得宣称未实测项已验）；[ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
 
 ## 判定
 Implementer 侧自动化证据齐备：M11.7 WP1/WP2 已合入，WP4 验收 23 例、定向 120 例、全量 3268 例通过，E1–E18 逐项映射，五条 No-Go 红线未复现，标准四条本机等价通过，未验证项如实列出；**本记录不替代独立 Verifier 终验，也不构成 Maintainer Go 裁决**；PR #1221 CI 与 M11 其余子期清零待收口。
 
+---
 # M11.8 Agent 身份与运行环境注入验收段（M11.8-WP3 #1150 自动化证据汇编与探针矩阵，2026-12-25）
 > 期：M11 · v0.9.0；子期：M11.8；契约：[agent-identity-prompt.md](../proposals/agent-identity-prompt.md) §4–§10、§13–§14。**执行与验收分离**：本段是 Implementer 侧自动化证据汇编 + 探针矩阵记录（捕获型 Provider/既有 spec/CI），不是独立 Verifier 终验结论；终验由独立 Verifier 进程复核，v0.9.0 发版裁决归 Maintainer。行版口径：2026-12-25，`feat/1150` 分支（base `4529c7ee`，已含 #1215）；范围 M11.8 两卡（#1215/#1150）、E1–E10、探针矩阵、未验证清单与三条 No-Go 红线。；包：WP1 任务包 #1215（PR #1225，已合入）；WP3 #1150 本 PR（#1226）。
 ## 环境与结果（2026-12-25，本机 Windows lane）
@@ -391,10 +383,18 @@ Implementer 侧自动化证据齐备：M11.7 WP1/WP2 已合入，WP4 验收 23 �
 ## 单一投影与 #1131 字段口径边界
 - 身份字段仅由 `Agents::IdentityFacts.from_config`（`src/agents/identity_prompt.cr`）投影；主 turn（`gateway_skills.cr`）与 fork 快照（`executor.cr`）均调用该单点；#1131（`agent-config-self-view.md` §4.2/§4.4）当前字段闭集为 model/limits/tools/skills、尚未实现；后续若纳入身份/运行环境字段须复用 `IdentityFacts.from_config`，不另建第二套身份字段口径（`agent-identity-prompt.md` Q8/§4.3）。
 ## 标准四条与 CI
-- `crystal tool format --check` exit 0；ameba `bin/ameba.exe` **928 inspected, 0 failures**；release build `crystal build --release -o bin/sebas.exe src/main.cr` exit 0，产物 24,858,419 字节，`sebas 0.8.0 (4529c7eed777)`；全量 spec 见上；文档：`ruby tools/check_docs.rb` **FAIL 0，WARN 64**；`verify docs` 通过（0 blocker / 0 must_fix）；`anchors_extract` + `verify anchors` 通过；`check_proposal_paths` ShiningRay 通过；CI：PR #1226 必检（changes/docs/verify/e2e static/ameba/spec ubuntu+windows/verifier/final-verdict）全绿（run/head 见 PR；release build 在 PR CI skipped 属既有口径，本机已实测）。
+- `crystal tool format --check` exit 0；ameba `bin/ameba.exe` **928 inspected, 0 failures**；release build `crystal build --release -o bin/sebas.exe src/main.cr` exit 0，产物 24,858,419 字节，`sebas 0.8.0 (4529c7eed777)`；全量 spec 见上；文档：`ruby tools/check_docs.rb` **FAIL 0，WARN 64**；`verify docs` 通过（0 blocker / 0 must_fix）；`anchors_extract` + `verify anchors` 通过；`check_proposal_paths` ShiningRay 通过；CI：PR #1226 必检（changes/docs/verify/e2e static/ameba/spec ubuntu+windows/verifier/final-verdict）全绿（CI run `51665047083`、Verify PR run `51665047307`，head `9cd511af`；release build 在 PR CI skipped 属既有口径，本机已实测）。
 ## 未验证（诚实记录）
 - 真实模型对中英 7 问的身份问答遵循度未验证（本机无真实模型/凭据，未调用真实 LLM；确定性 provider 只证明注入内容）；`timestamp` 模式真实 provider 前缀缓存抖动未实测；真实渠道/三平台 OS 映射（本机 Windows + CI ubuntu 自动化）未实测；探针矩阵需在有真实模型/凭据环境人工补跑并记录实际回复；E10 文档同步以断言+docs 门禁为证据，未逐句人读。
 ## 发版口径与检查清单（M11.8）
 - [x] M11.8 WP1 任务包 #1215（PR #1225）已合入；WP3 #1150 本 PR（#1226）提交验收证据与探针矩阵；E1–E10 逐项有证据或明确未验证；三条 No-Go 红线未复现；标准四条本机等价通过；`check_docs` FAIL=0；改动文档 `verify docs` 与 anchors 通过。；[ ] 独立 Verifier 终验 / Maintainer Go-No-Go；[ ] 未验证项在 release notes 披露（真实模型遵循度、缓存抖动、真实渠道/三平台映射等），不得宣称未实测项已验；[ ] v0.9.0 发版产物校验（sha256、裸容器 `sebas version`）随 release 流程执行。
 ## 判定
 - Implementer 侧自动化证据齐备：M11.8 WP1 #1215 已合入，WP3 验收 spec 与既有 spec 覆盖 E1–E10，三条 No-Go 红线未复现，中英探针矩阵注入内容已验证、模型实际回复因无真实模型/凭据明确标注未验证，文档回写与门禁通过；**本记录不替代独立 Verifier 终验，也不构成 Maintainer Go 裁决**；v0.9.0 仍以 M11 清零为准。
+
+---
+# M11 期级 M-gate 总结与判定（收口增补 2027-01-01；Go/No-Go 待 Maintainer 裁决）
+- 核验对象：M11 全部实现/验收包合入后的 main（`965380cd`，milestone #10，41 现行 WP 全 closed）；首轮独立 Verifier（2026-12-25，基线 `8a4e90fd`）结论「有条件通过：0 阻断、6 应修」。六应修落位（本收口 PR）：① 9 个验收夹具 `-Wl,--no-export-dynamic` 注解全部加 `{% if flag?(:linux) %}` 包裹，macOS 全量 spec 由「链接必败」变为可执行；②③ gate 头部范围行与 7 处子期勾选框订正；⑤ 本期级总结判定节新增；⑥ M11.8 段 run id 回填（CI run `51665047083`、Verify PR run `51665047307`，head `9cd511af`）。
+- macOS 全量 spec（修复后首次可执行）：3878 例 6 failures/9 errors/9 pending，15 例红逐例定性为本机环境基线、非 M11 回归（CI ubuntu/windows 全绿）：5 例固定端口/发现文件撞本机常驻 gateway（2026-12-30 起的 `config.yaml` 实例占 IPC 18791）、5 例 mcp_client_config YAML flow 上下文含冒号裸值本机 libyaml 解析为 invalid YAML、1 例 m12_10 断言撞本机 gitignored `web/`（sebas-web checkout）、4 例回环 socket 断连（hook_hmac_http 2＋m12_2 webhook 2，未定性单一根因）；main 上 macOS 链接不可达、无基线可比，15 例均不涉及链接注解与冻结文档改动。
+- 收口复修清红 8 例（单文件复跑全绿）：M11.8 验收 3 例＝memory_yaml 重复顶层 `gateway:` 键整块覆盖致 ipc 回落默认 18791（改为随基础 gateway 块插入，即首轮可留④固定端口之真因）；mcp 5 例＝flow 冒号裸值加引号（断言语义不变）；并补 M11.7/M11.8 段间分隔线（可留①）、订正 workflow-report-channel 提案状态行（可留③）。余 7 例维持环境基线，全量复跑随阶段二终验执行。
+- 冻结未并入（Maintainer 2027-01-01 裁决，照 M10 先例；三条件齐：本节＋README 英文限制段＋15-risks §15.1 第 25 条）：① **M11.4 #952 运行中 gateway cron→回执端到端**真机未验——不宣称无人值守 cron 回执可用；② **M11.8 真实模型身份问答**未验（探针仅证注入内容，未调用真实 LLM）——不宣称身份问答按硬规则生效。
+- 期级结论：八段自动化证据齐备、各子期 No-Go 红线未复现、首轮 0 阻断、6 应修落位；**[ ] Go　[ ] No-Go**（待 Maintainer 附日期与理由签字；Go 后照 M10 先例走显式 release PR＋附注 tag v0.9.0，Auto Release minor 权限预检必败不走）。

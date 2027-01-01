@@ -19,7 +19,10 @@ require "./gateway_spec_helper"
 
 # Linux spec 二进制链接属性：同 M11.3/M11.4/M11.7 验收夹具，取消默认 -rdynamic
 # 导出，避免验收 spec 增长后 ld.so 版本表越界报 xmlFree 假性链接错误。
-@[Link(ldflags: "-Wl,--no-export-dynamic")]
+# 仅 Linux 生效（Apple ld64 不认 --no-export-dynamic，见 M11.3 夹具说明）。
+{% if flag?(:linux) %}
+  @[Link(ldflags: "-Wl,--no-export-dynamic")]
+{% end %}
 lib M115NoExportDynamic
   fun getenv(name : UInt8*) : UInt8*
 end

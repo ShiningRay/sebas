@@ -37,8 +37,11 @@ def idp_config(identity_yaml : String = "", memory_yaml : String = "",
     "  http: { port: 0 }",
     "  ipc: { port: 0 }",
   ]
-  lines << identity_yaml unless identity_yaml.empty?
+  # memory_yaml 是 gateway 子键（随基础块绑定 ipc port 0），必须紧随 gateway 块、
+  # 先于 identity_yaml；放到顶层会重复 gateway: 键整块覆盖（ipc 回落默认 18791，
+  # 撞开发机常驻 gateway）。
   lines << memory_yaml unless memory_yaml.empty?
+  lines << identity_yaml unless identity_yaml.empty?
   lines += [
     "channels:",
     "  email:",
@@ -244,7 +247,9 @@ module Sebas
       home2 = idp_home("decouple-home")
       idp_write_memory(dir2, "main", "soul-dec", "memory-dec", "user-dec")
       provider2 = IdentityRecordingProvider.new
-      config2 = idp_config(memory_yaml: "gateway:\n  memory:\n    inject: { enabled: false }")
+      # memory_yaml 续写基础 gateway 块（不得重复顶层 gateway: 键——重复键整块覆盖
+      # 会使 ipc 回落默认 18791，撞开发机常驻 gateway；见 m11_8 夹具同款修法）。
+      config2 = idp_config(memory_yaml: "  memory:\n    inject: { enabled: false }")
       gateway2, smtp2 = idp_gateway(config2, dir2, provider2, home2)
       begin
         idp_send(gateway2, "idp-e7-dec")
