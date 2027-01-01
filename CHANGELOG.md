@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- **M13-WP1 受管安装与更新协议模型（#1141）**：`src/platform/update/` 新增受管根与 `install.json` 闭集判定（拒绝码 `unmanaged_install` / `unsupported_install` / `insecure_permissions` / `state_corrupt`）、`updates/` 状态唯一读写模型（current/pending/launch 闭集 + 同目录临时文件原子替换 + `updates/lock` 单实例互斥）、最小 SemVer、Ed25519 EVP 验签原语（消费侧可行性已验证落 spec，OpenSSL 1.1.1+ API）与更新清单闭集验签（两阶段 verify_and_parse：对原始字节验签先于解析；内嵌信任公钥环，空环 fail-closed；渠道/降级/prerelease/major 判定）。配置新增 `update` 块（channel/auto_check/auto_apply/check_interval_minutes/drain_timeout_seconds/allow_major/allow_prerelease/maintenance_window，self-update.md §5.6 口径）——整块省略即保持既有行为；未知键/类型/区间/HH:MM 窗口装载期拒绝。文档回写 spec/10-security.md §10.14、spec/13-module-layout.md、examples/config.example.yaml。下载/解包/监督器/CLI 命令不在本包（WP2–WP4）。
+
 ## [0.10.0] - 2027-01-02
 
 > **发布须知（本期冻结、顺延、行为变更与未验证项，如实披露）**

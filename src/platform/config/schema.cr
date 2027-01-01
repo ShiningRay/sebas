@@ -91,6 +91,9 @@ module Sebas
         getter inbound_raw : InboundRawConfig = InboundRawConfig.new
         # 广播/系统通知（M12.6-WP3 #1067）：默认开启；仅控自动源与命令上限。
         getter notices : NoticesConfig = NoticesConfig.new
+        # 自更新策略（M13-WP1 #1141，self-update.md §5.6）：nil = 未写 `update`
+        # 块，保持既有行为（不创建默认实例、不触发任何更新语义）。
+        getter update : UpdateConfig?
         # agents.d 运行时来源（M11.2-WP2 #937）：agent id → "config" / "agents.d"，
         # 供 agents.list.origin 展示；不写进 YAML。
         @[YAML::Field(ignore: true)]
