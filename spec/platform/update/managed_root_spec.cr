@@ -25,14 +25,13 @@ def write_current(root : Path, install_id : String = "11111111-1111-4111-8111-11
 end
 
 def exe_in(root : Path, version_dir : String = "0.10.0") : String
-  exe = root / "versions" / version_dir / "sebas"
+  # 写入与返回必须同一文件名：Windows 平台可执行文件带 .exe（实测教训：
+  # 写 sebas 返回 sebas.exe 会让 File.file? 落空）。
+  exe_name = {% if flag?(:windows) %} "sebas.exe" {% else %} "sebas" {% end %}
+  exe = root / "versions" / version_dir / exe_name
   FileUtils.mkdir_p(File.dirname(exe))
   File.write(exe, "binary")
-  {% if flag?(:windows) %}
-    "#{exe.to_s}.exe"
-  {% else %}
-    exe.to_s
-  {% end %}
+  exe.to_s
 end
 
 module Sebas
