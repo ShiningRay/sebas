@@ -1,5 +1,6 @@
 require "spec"
 require "file_utils"
+require "log/spec"
 require "random/secure"
 require "../../../src/sebas"
 
@@ -137,6 +138,39 @@ module Sebas
             missing.error.should contain("config not found")
           ensure
             FileUtils.rm_rf(dir)
+          end
+        end
+
+        it "LogSuppress 只静默 initial_level、不写回 Log#level，异常与嵌套后捕获仍可见（#1321）" do
+          log = ::Log.for("sebas.config.loader")
+          previous_initial = log.initial_level
+          previous_changed = log.changed_level
+          begin
+            # crystal spec runner 默认 initial_level=:none；Log.capture 只改 binding，
+            # 若 with_silenced 把 effective level 写回 @level，capture 将永远看不到条目。
+            log.initial_level = :none
+            LogSuppress.with_silenced do
+              log.level.should eq(::Log::Severity::None)
+            end
+            log.changed_level.should eq(previous_changed)
+            ::Log.capture("*", :info) do |logs|
+              log.info { "logsuppress-capture-after-silence" }
+              logs.check(:info, /logsuppress-capture-after-silence/)
+            end
+
+            # 生产默认 info：嵌套退出后恢复，异常退出也恢复。
+            log.initial_level = :info
+            LogSuppress.with_silenced do
+              LogSuppress.with_silenced { log.level.should eq(::Log::Severity::None) }
+              log.level.should eq(::Log::Severity::None)
+            end
+            log.level.should eq(::Log::Severity::Info)
+            expect_raises(Exception, "boom") do
+              LogSuppress.with_silenced { raise "boom" }
+            end
+            log.level.should eq(::Log::Severity::Info)
+          ensure
+            log.initial_level = previous_initial
           end
         end
       end

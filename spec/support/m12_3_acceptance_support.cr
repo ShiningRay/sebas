@@ -19,7 +19,10 @@ require "./fake_imap_server"
 require "./fake_smtp_server"
 
 # Linux spec 二进制链接属性（同既有验收夹具）：避免大 spec 默认 -rdynamic 导出触发链接问题。
-@[Link(ldflags: "-Wl,--no-export-dynamic")]
+# 仅 Linux 生效（Apple ld64 不认 --no-export-dynamic，见 M11.3 夹具说明）。
+{% if flag?(:linux) %}
+  @[Link(ldflags: "-Wl,--no-export-dynamic")]
+{% end %}
 lib M123NoExportDynamic
   fun getenv(name : UInt8*) : UInt8*
 end
