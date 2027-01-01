@@ -28,10 +28,11 @@
 - `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
 - 顶层八篇：首迭代、覆盖矩阵、提案映射四分册（2026-12-20 自覆盖矩阵拆出，2026-12-21 续拆 M12，2026-12-23 续拆 M13 与 M11.8）、外部依赖。
 
-## 提案 `proposals/`（62 篇）
+## 提案 `proposals/`（63 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
+| [sse-subscribe-trigger.md](proposals/sse-subscribe-trigger.md) | — | SSE 订阅触发器：`trigger.type: sse` + `sse` 子段与网段 / scheme 护栏、SseParser / SseSubscriber 长连接与 `Last-Event-ID` 续传去重、`trigger_cursors` 与 admission 接线、vault 凭据 CLI、`agent.turn` `input` 键与不可信包裹（#1314 accepted，M13.5） |
 | [workflow-agent-turn.md](proposals/workflow-agent-turn.md) | — | workflow agent.turn 回合原语：DSL 白名单与参数闭集、按 workflow 派生回合归属会话与 M11.7 适用判定、Engine runner/会话锁桥接、Gateway keyed 串行回合执行器复用 agent_turn、report 模板扩 `${run.reply}`（#1246 accepted，M13.2） |
 | [context-inspector.md](proposals/context-inspector.md) | — | 上下文检查器：按会话检视模型上下文内容与逐段来源（preview 零副作用重建与 token 预检、observed 内存快照与插件链只读 trace、sessions.context 强制鉴权、OpenAI/Anthropic wire 投影）（#1254 accepted，M13.1） |
 | [session-segment-view.md](proposals/session-segment-view.md) | — | web 会话历史段视图（主仓侧）：sessions.segments 命令与 sessions.read segment_seq 夹取、68 条 manifest 基线、SessionArchive v2 信封与 v1 兼容回放、sebas-web 跨仓回链（#1080 accepted，M12.10） |
