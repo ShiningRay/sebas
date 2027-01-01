@@ -1,4 +1,4 @@
-# development-plan D. 提案 §→WP 映射分册：M13 系列（D.1.37、D.1.43–D.1.47）
+# development-plan D. 提案 §→WP 映射分册：M13 系列（D.1.37、D.1.43–D.1.48）
 
 > 导航：[设计总览](../design.md) ｜ [文档索引](../README.md) ｜ [计划总览](../development-plan.md)
 > ｜ 所属：[D 覆盖矩阵](coverage.md) ｜ 前一分册：[D.1.30–D.1.36](coverage-proposals-m12.md) ｜ 下一节：[E](risks.md)
@@ -80,4 +80,17 @@
 | §8 契约回写与文档 | WP5（#1328）负责 spec / skill / roadmap / CHANGELOG 回写与 m13-gate M13.5 段 |
 | §9 验收口径（E1–E16） | WP1 覆盖 E1–E4；WP2 覆盖 E5–E9；WP3 覆盖 E10–E13；WP4 覆盖 E14–E15；WP5 覆盖 E16 并复核 E1–E15 |
 | §10 工作包切片 / §11 风险与未验证 | 期子卡 #1323 与 WP1–WP5（#1324–#1328）；WP5 回写 `m13-gate.md` M13.5 段与未实测项 |
+
+### D.1.48 文件 tail 触发器提案 §→WP 映射（#1313，2027-01-01 accepted-design，入 M13.6）
+
+| [file-tail-trigger.md](../proposals/file-tail-trigger.md) 章节 | 实现承载 WP |
+|---|---|
+| §1 背景与事实边界 / §2 目标与非目标 / §3 裁决记录 | M13.6 全包；WP4 复核非目标与裁决口径，并在 #1314 留共用件对齐回链 |
+| §4 DSL、配置与路径策略 | WP1（#1331）负责 `trigger.type: file`、`TriggerTail` 键闭集、`triggers.file_roots` 配置、`TailPathPolicy` 与指纹 |
+| §5 TailFollower 纯增量读取器 | WP2（#1332）负责完整行 / 攒批 / 截断标注、截断与轮转检测、`from` 三态、积压跳 EOF、编码兜底；`tail_loop` 由 WP3 接 |
+| §6 投递接线、对账重载与背压 | WP3（#1333）负责 `tail_loop` 与 watcher 提示、file 分派与 memo 旁路、游标读写、对账重载与 `file_roots` 热更新、并发上限与暂停背压 |
+| §7 正文进 Agent（复用 M13.5-WP4） | 不重排；WP4（#1334）端到端验证 `agent.turn` `input` 键读到 file 分支写入的 memo |
+| §8 契约回写与文档 | WP4（#1334）负责 spec / roadmap / CHANGELOG 回写与 m13-gate M13.6 段 |
+| §9 验收口径（E1–E14） | WP1 覆盖 E1–E4；WP2 覆盖 E5–E8；WP3 覆盖 E9–E13；WP4 覆盖 E14 并复核 E1–E13 |
+| §10 工作包切片 / §11 风险与未验证 | 期子卡 #1330 与 WP1–WP4（#1331–#1334）；WP4 回写 `m13-gate.md` M13.6 段与未实测项 |
 
