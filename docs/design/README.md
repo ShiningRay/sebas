@@ -19,19 +19,20 @@
 
 [spec/README.md](spec/README.md) 是章节索引。章号与 `§锚` 保持不变——`design.md §12.11` 指向 [spec/12-plugin-layer.md](spec/12-plugin-layer.md) 的对应小节；**行号锚已全部废弃**。
 
-## 开发计划 `plan/`（20 篇，按节拆自 development-plan.md）
+## 开发计划 `plan/`（21 篇，按节拆自 development-plan.md）
 
 [plan/README.md](plan/README.md) 是总入口，四组：
 
 - `plan/00-baseline.md`：输入与证据基线。
 - `plan/wbs/`：M0–M13 工作包分解，一期一文件；M6.6 运行基线与 M6.7 分身归档各单列扩展分册。
-- `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
+- `plan/schedule/`：B.1 DAG、B.2 逐周排期、B.3 门禁（M13 系列开工闸见分册 `gates-m13.md`）、B.4–B.7 门禁结论、B.8 M4 排期、B.9 M5–M7 排期与版本计划。
 - 顶层八篇：首迭代、覆盖矩阵、提案映射四分册（2026-12-20 自覆盖矩阵拆出，2026-12-21 续拆 M12，2026-12-23 续拆 M13 与 M11.8）、外部依赖。
 
-## 提案 `proposals/`（63 篇）
+## 提案 `proposals/`（64 篇）
 
 | 文件 | 行数 | 主题 |
 |---|---|---|
+| [file-tail-trigger.md](proposals/file-tail-trigger.md) | — | 文件 tail 触发器：`trigger.type: file` + `tail` 子段、`triggers.file_roots` fail-closed 路径策略、TailFollower 完整行攒批与截断/轮转检测、`tail_loop` 与 admission 接线、游标与对账重载（#1313 accepted，M13.6；共用件对齐 M13.5） |
 | [sse-subscribe-trigger.md](proposals/sse-subscribe-trigger.md) | — | SSE 订阅触发器：`trigger.type: sse` + `sse` 子段与网段 / scheme 护栏、SseParser / SseSubscriber 长连接与 `Last-Event-ID` 续传去重、`trigger_cursors` 与 admission 接线、vault 凭据 CLI、`agent.turn` `input` 键与不可信包裹（#1314 accepted，M13.5） |
 | [workflow-agent-turn.md](proposals/workflow-agent-turn.md) | — | workflow agent.turn 回合原语：DSL 白名单与参数闭集、按 workflow 派生回合归属会话与 M11.7 适用判定、Engine runner/会话锁桥接、Gateway keyed 串行回合执行器复用 agent_turn、report 模板扩 `${run.reply}`（#1246 accepted，M13.2） |
 | [context-inspector.md](proposals/context-inspector.md) | — | 上下文检查器：按会话检视模型上下文内容与逐段来源（preview 零副作用重建与 token 预检、observed 内存快照与插件链只读 trace、sessions.context 强制鉴权、OpenAI/Anthropic wire 投影）（#1254 accepted，M13.1） |
