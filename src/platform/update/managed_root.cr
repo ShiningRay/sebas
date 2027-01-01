@@ -93,23 +93,19 @@ module Sebas
           {% end %}
           # 运行可执行文件必须规范化后位于 <managed-root>/versions/<semver>/：
           # 源码 checkout、未登记目录、手工放置的二进制一律 unsupported_install。
-          # 双侧 realpath（macOS /var→/private/var 这类符号链接会让未规范化的
-          # 根与规范化的可执行文件错配）。
+          # 双侧规范化（macOS /var→/private/var 符号链接会让未规范化的根与
+          # 可执行文件错配）。Windows 上 Crystal realpath 可能对已存在文件抛
+          # NotFoundError（CI 实测）：先做存在性判定，规范化失败统一退回
+          # expand——两侧同一策略，前缀可比。
           exe = exec_path || Process.executable_path ||
                 raise(UpdateError.new(RejectionCode::UNSUPPORTED_INSTALL,
                   "cannot resolve running executable path"))
-          begin
-            exe = File.realpath(exe)
-          rescue File::NotFoundError
-            raise UpdateError.new(RejectionCode::UNSUPPORTED_INSTALL,
-              "running executable does not resolve on disk: #{exe}")
-          end
-          root_real = begin
-            File.realpath(root)
-          rescue File::NotFoundError
-            raise UpdateError.new(RejectionCode::UNMANAGED_INSTALL,
-              "managed root does not exist: #{root}")
-          end
+          raise UpdateError.new(RejectionCode::UNSUPPORTED_INSTALL,
+            "running executable does not exist: #{exe}") unless File.file?(exe)
+          exe = resolve_real(Path[exe])
+          raise UpdateError.new(RejectionCode::UNMANAGED_INSTALL,
+            "managed root does not exist: #{root}") unless Dir.exists?(root)
+          root_real = resolve_real(Path[root])
           versions_dir = Path[root_real, "versions"].to_s
           raise UpdateError.new(RejectionCode::UNSUPPORTED_INSTALL,
             "running executable #{exe} is not under #{versions_dir}/<semver>/") unless exe.starts_with?(versions_dir + File::SEPARATOR)
@@ -134,6 +130,14 @@ module Sebas
               "updates/current.json install_id does not match install.json")
           end
           marker
+        end
+
+        # 规范化单侧：realpath 优先（消符号链接）；失败退回 expand（保留绝对
+        # 化语义）。调用前已做存在性判定。
+        private def self.resolve_real(path : Path) : String
+          File.realpath(path)
+        rescue File::Error
+          Path[path].expand.to_s
         end
       end
     end
