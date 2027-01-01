@@ -56,6 +56,26 @@ module Sebas
           P0Catalog.commands_for("agents") + agent_commands
         end
 
+        # M12.5-WP4 #1058：messages.send CLI（异步 ACK，不等待 turn 完成）。
+        def self.message_commands : Array(P0Command)
+          [
+            P0Catalog.cmd("message", %w[send], "messages.send", "Send an async user message to an agent",
+              positionals: [P0Catalog.pos("agent_id", "<id>", required: false)],
+              flags: [
+                P0Catalog.flag("--agent-id", "agent_id", value_name: "<id>",
+                  description: "Agent id (alternative to positional)"),
+                P0Catalog.flag("--text", "text", value_name: "<text>",
+                  description: "Message text (UTF-8, max 32768 bytes, sent as-is)"),
+                P0Catalog.flag("--session-key", "session_key", value_name: "<key>",
+                  description: "Explicit five-segment session key (second segment must equal agent_id)"),
+                P0Catalog.flag("--idempotency-key", "idempotency_key", value_name: "<key>",
+                  description: "Optional idempotency key (max 128 bytes, short-window dedup)"),
+              ],
+              required: ["agent_id", "text"],
+              usage: "sebas message send <agent_id> --text <text> [--session-key <key>] [--idempotency-key <key>] [options]"),
+          ]
+        end
+
         def self.register! : Nil
           return if @@registered
           @@registered = true
@@ -80,6 +100,33 @@ module Sebas
             "agents",
             ->(args : Array(String), global_config : String?, stdin : IO, stdout : IO, stderr : IO) : Int32 do
               P0Runner.run_group("agents", commands, args, global_config, stdin, stdout, stderr)
+            end,
+          )
+          register_message_group
+        end
+
+        # message 组（M12.5-WP4 #1058）：P1 新组，复用 P0Runner 参数/输出/退出码。
+        private def self.register_message_group : Nil
+          commands = message_commands
+          subcommands = commands.map do |command|
+            HelpEntry.new(
+              command.words.join(" "),
+              "#{command.summary} — usage: #{command.usage} (IPC: #{command.ipc})",
+              command.usage,
+              options: P0Catalog.flag_help_lines(command),
+            )
+          end
+          CommandCatalog.register(HelpEntry.new(
+            "message",
+            "Send async user messages to agents (IPC: messages.send)",
+            "sebas message send <agent_id> --text <text> [options]",
+            subcommands: subcommands,
+            options: P0Catalog::COMMON_OPTION_LINES,
+          ))
+          CommandCatalog.register_handler(
+            "message",
+            ->(args : Array(String), global_config : String?, stdin : IO, stdout : IO, stderr : IO) : Int32 do
+              P0Runner.run_group("message", commands, args, global_config, stdin, stdout, stderr)
             end,
           )
         end

@@ -74,6 +74,16 @@ module Sebas
           service.list(params)
         end
 
+        # ---- messages（M12.5-WP4 #1058）----
+
+        # messages.send（WP0 #1054 裁决 A）：语义在 MessagesService；未注入统一
+        # 501（无 gateway 装配的嵌入式场景），不返回空对象。
+        def messages_send(params : Hash(String, JSON::Any)) : Result
+          service = @messages_service
+          return Result.unavailable("messages.send not wired") if service.nil?
+          service.send(params)
+        end
+
         def accounts_list(params : Hash(String, JSON::Any)) : Result
           service = @accounts_service
           return Result.unavailable("accounts commands not wired") if service.nil?

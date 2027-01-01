@@ -102,9 +102,9 @@ def m1170_read_entries(payload : JSON::Any) : Array(JSON::Any)
 end
 
 describe "M12.10-WP3 权限/游标/兼容独立验收（#1170，复核 E1–E7 + E8 数据面 + E9 证据）" do
-  it "E1 权限与基线：sessions.segments 84 条基线路由、默认要 token、未认证拒绝、双传输同形" do
+  it "E1 权限与基线：sessions.segments 85 条基线路由、默认要 token、未认证拒绝、双传输同形" do
     registry = ::Sebas::Admin::Service::Commands::REGISTRY
-    registry.size.should eq(84)
+    registry.size.should eq(85)
     definition = registry.find("sessions.segments")
     definition.should_not be_nil
     definition.try(&.http_method).should eq("GET")
@@ -114,7 +114,7 @@ describe "M12.10-WP3 权限/游标/兼容独立验收（#1170，复核 E1–E7 +
     ::Sebas::Admin::Service::Commands.auth_required?("sessions.read").should be_true
     ::Sebas::Admin::Service::Commands.auth_required?("sessions.list").should be_false
     table = registry.route_table
-    table.size.should eq(84)
+    table.size.should eq(85)
     table["sessions.segments"].should eq(["GET", "/api/v1/sessions.segments"])
     table["sessions.list"].should eq(["GET", "/api/v1/sessions.list"])
 

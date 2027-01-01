@@ -67,6 +67,14 @@ module Sebas
           inject("work", session_key, event_id, payload, policy_snapshot, sender, source_occurred_at)
         end
 
+        # CLI 用户消息注入（M12.5-WP0 #1054 裁决 A）：固定 source/sender=cli 的
+        # 包装，经统一 inject 进 admission（同一批次/字节预算/去重与容量守卫，
+        # admission.inject 审计沿用）。管理面 messages.send 是唯一调用方。
+        def inject_cli(session_key : String, event_id : String, payload : String,
+                       policy_snapshot : PolicySnapshot) : AdmissionReceipt
+          inject("cli", session_key, event_id, payload, policy_snapshot, "cli")
+        end
+
         # 通用注入入口（公开）：source 须为保留注入值——后续注入面（M5.3 管理
         # 面等）一律经此进入，渠道 source 冒充注入在入口即拒（fail-closed）。
         def inject(source : String, session_key : String, event_id : String,

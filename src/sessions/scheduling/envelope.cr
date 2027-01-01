@@ -71,14 +71,16 @@ module Sebas
 
       # 调度面保留 source 字面：渠道输入为动态 channel_type（email/wecom/lark/
       # telegram…），以下为非渠道保留值。提醒注入与工作输入必须携带保留注入值
-      # （reminder/work）且与用户消息走同一 admission（commitments-calendar-
+      # （reminder/work/cli）且与用户消息走同一 admission（commitments-calendar-
       # integration.md §5.4「通知与工作输入不得绕过统一 admission」）——保留值
-      # 不得用于冒充渠道输入。
-      RESERVED_SOURCES = %w[reminder work webhook collaboration steer notice]
+      # 不得用于冒充渠道输入。cli 为管理面 messages.send 的用户消息来源
+      # （M12.5-WP0 #1054 裁决 A；spec 09 messages.send 行）。
+      RESERVED_SOURCES = %w[reminder work cli webhook collaboration steer notice]
 
-      # 注入类保留值：仅提醒投递与工作输入可携带，经 Registry.inject_* 统一入口
-      # 进 admission（同一批次、同一字节预算、同一去重与容量守卫）。
-      INJECTABLE_SOURCES = %w[reminder work]
+      # 注入类保留值：提醒投递、工作输入与 CLI 用户消息可携带，经 Registry
+      # inject_* 统一入口进 admission（同一批次、同一字节预算、同一去重与容量
+      # 守卫）；webhook/collaboration/steer/notice 仍只保留不可注入。
+      INJECTABLE_SOURCES = %w[reminder work cli]
 
       def reserved_source?(source : String) : Bool
         RESERVED_SOURCES.includes?(source)
