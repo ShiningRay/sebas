@@ -210,6 +210,10 @@ M11.8-WP3 未过，不得打 v0.9.0 tag。
 配置失败保留旧 generation，连接失败只降级本 server；撞名逐条隔离；秘密不回显；IPC/CLI/sebas-web 只读且不绕过共享服务。
 任一「MCP 默认可见」「未授权 workflow 发出远端请求」「首条撞名中断后续合法条目」「删除后新调用进入旧代」复现判 No-Go。
 M12-WP3 未过，不得打 v0.10.0 tag。
+2027-01-02 修订（Maintainer 裁决，照 M10/M11 先例）：M12 十五段自动化证据与期级分册 `m12-gate-summary.md` 已并入（#1337），
+阶段二独立终验通过（0 阻断 / 0 应修 / 3 可留，报告 `m12-phase2-verification-report.md`）；六个未实测类冻结披露、不作 v0.10.0 阻断
+（三条件齐：m12-gate-summary.md、README 英文限制段、15-risks §15.1 第 26 条）；期级 Go 已签（2027-01-02，summary 末行），
+照 M11 先例走显式 release PR＋附注 tag v0.10.0（Auto Release minor 权限预检必败不走）。
 
 **M12.2 开工闸与 v0.10.0 发版（2026-12-21 追加）**：#1026（WP1）→ #1027（WP2）→ #1028（WP3）→ #1029（WP4）→ #1030（WP5）。
 全部为原生 blocked_by；M12.2 的 order 为 `[12, 2, n]`，排在主期 `[12, 0, n]` 之后，不提前开工。
