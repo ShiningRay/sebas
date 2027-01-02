@@ -331,10 +331,29 @@ module Sebas
             return
           end
           return if command_route(ctx, authenticated: true)
-          return if scheduling_routes(ctx) # 调度管理面（/api/v1 闸后——token 统一，CWE-862）
-          return if commitment_routes(ctx) # 承诺与提醒管理面（同闸后，401 统一）
-          return if projection_routes(ctx) # 受控投影管理面（同闸后，401 统一）
+          return if update_status_route(ctx) # update.status 只读共享服务（WP4，认证后）
+          return if scheduling_routes(ctx)   # 调度管理面（/api/v1 闸后——token 统一，CWE-862）
+          return if commitment_routes(ctx)   # 承诺与提醒管理面（同闸后，401 统一）
+          return if projection_routes(ctx)   # 受控投影管理面（同闸后，401 统一）
           route_api(ctx, path)
+        end
+
+        # update.status 只读共享服务（self-update.md §9，M13-WP4 #1144）：非 REGISTRY
+        # 命令，仅 GET /api/v1/update.status；认证在 route 的 authorized? 闸之后，
+        # 语义走 Commands#update_status（与 IPC 专有帧同一实现，无 Web 写入口）。
+        private def update_status_route(ctx : ::HTTP::Server::Context) : Bool
+          return false unless ctx.request.method == "GET" && ctx.request.path == "/api/v1/update.status"
+          commands = @commands
+          ctx.response.content_type = "application/json"
+          unless commands
+            ctx.response.status_code = 501
+            ctx.response.print(%({"error": "update.status not available: command service 未装配"}))
+            return true
+          end
+          result = commands.update_status({} of String => JSON::Any)
+          ctx.response.status_code = result.status
+          ctx.response.print((result.payload || {"error" => JSON::Any.new(result.error.to_s)}).to_json)
+          true
         end
 
         # 命令路由表（M9.1-WP1 #677）：与 IPC 同名同参数，唯一区别是编解码。

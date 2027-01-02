@@ -15,6 +15,7 @@ require "./sessions"
 require "./transcript_search"
 require "./inbound_drops"
 require "./notices"
+require "./update_view"
 require "./workflows"
 require "./workflow_writer"
 require "./run_cancel_writer"
@@ -142,9 +143,20 @@ module Sebas
         # messages.send（M12.5-WP4 #1058）：网关注入 MessagesService（admission
         # 回调走 Gateway inject_cli 统一入口，WP0 #1054 裁决 A）；未注入时 501。
         property messages_service : ::Sebas::Admin::Service::MessagesService?
+        # update.status 只读视图（self-update.md §9，M13-WP4 #1144）：网关注入受管根
+        # 提供者；未注入时 update_status 回 501（不伪报空状态）。
+        property update_view : ::Sebas::Admin::Service::UpdateView?
 
         def initialize(@store : ::Sebas::Platform::Store::Store, @data_dir : Path,
                        @metrics : ::Sebas::Admin::IPC::MetricsRegistry = ::Sebas::Admin::IPC::MetricsRegistry.new)
+        end
+
+        # update.status 只读投影（非 REGISTRY 命令：不进命令 manifest 基线，仅 IPC 专有
+        # 帧与 HTTP 专用路由共用本方法；IPC/HTTP 均要求认证，无 Web 写入口）。
+        def update_status(params : Hash(String, JSON::Any)) : Result
+          view = @update_view
+          return Result.unavailable("update.status unavailable: update view 未装配") unless view
+          view.status
         end
 
         def self.known?(command : String) : Bool

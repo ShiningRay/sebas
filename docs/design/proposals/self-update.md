@@ -269,6 +269,22 @@ ready 闸在 Gateway：目标版本启动时关准入闸并置 `verifying`，监
   IPC 认证通道可用，不挂 HTTP。更新能力不注册为 Agent 工具、不注册聊天斜杠命令、无 Web 写侧。
 - 日志、状态与错误摘要不得包含环境变量值、token 或凭据。
 
+### 9.1 落地注记（WP4 #1144）
+
+- **CLI**：`sebas update status [--json]` 只读本地投影（`updates/current.json` / `pending.json` /
+  `last_check.json`，不联网不写盘，损坏状态 `state_corrupt` 退出 3）；`check [--json]` 拉取签名清单
+  验签后比较版本（不下载资产、不写任何状态文件）；`apply [--json]` 复用 WP2 `Stager` 暂存，受监督
+  gateway 可及时经认证 IPC `update.drain_for_update` 请求排空，不可达/未受监督报告 `staged`
+  （下次监督器启动生效），pending 为 `blocked_schema_incompatible` 时退出 3。
+  退出码：0 成功/已最新、1 拒绝或不可用、2 用法错误、3 需人工处理。
+- **自动策略**：`AutoPolicy.evaluate` 纯函数逐闸判定——auto_apply 默认关、stable 渠道、非 major/prerelease
+  （除非显式 allow_major/allow_prerelease）、空闲（无在途 turn/run 且无 collecting/sealed/queued 批）、
+  维护窗口 HH:MM（含跨午夜）；gateway 自动检查 fiber 按 `check_interval_minutes` 运行（`update` 块存在
+  且 `auto_check` 开；检查结果写 `updates/last_check.json` 投影），仅各闸全过才复用同一暂存与排空路径。
+- **管理面**：`update.status` 只读共享服务（`Admin::Service::UpdateView` + `platform/update/StatusProjection`）
+  经认证 IPC 专有帧 `update.status` 与认证 HTTP `GET /api/v1/update.status` 双传输同形暴露；
+  不进命令 manifest 基线（不新增 Agent 工具、不注册聊天斜杠命令、无 Web 写入口）；排空控制仍仅认证 IPC。
+
 ## 10. 发布清单与签名产物（WP5）
 
 - `.github/workflows/release.yml` 在打包后生成并签名更新清单：版本从 tag 与 `src/version.cr`

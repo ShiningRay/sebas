@@ -5,8 +5,12 @@ require "../../version"
 require "../../platform/update/supervisor_contract"
 require "../../platform/update/supervisor_state"
 require "../../platform/update/state_store"
+require "../../platform/update/auto_updater"
+require "../../platform/update/checker"
+require "../../platform/update/stager"
 require "../../admin/tui/client"
 require "../../admin/ipc/protocol"
+require "../../admin/service/update_view"
 
 module Sebas
   module Platform
@@ -28,15 +32,26 @@ module Sebas
         @update_ready_active = false
         @update_inflight = Atomic(Int32).new(0)
         property update_exit_handler : Proc(Int32, Nil)? = nil
+        property update_updater : ::Sebas::Platform::Update::AutoUpdater? = nil
 
         # 受管根（CLI 在 Gateway 构造后注入；nil = 非受管安装）。
         def managed_root=(root : Path?) : Nil
           @managed_root = root
         end
 
-        # 装配：认证 IPC 排空命令处理器 + 启动期 ready 前置（受管根注入后调用；须早于 run）。
+        # 装配：认证 IPC 排空命令处理器 + update.status 只读视图 + 自动检查执行器 +
+        # 启动期 ready 前置（受管根注入后调用；须早于 run）。
         def wire_update_gate! : Nil
           @ipc.update_drain_handler = ->(frame : ::Sebas::Admin::IPC::Frame) { handle_update_drain(frame) }
+          @ipc.commands.update_view = ::Sebas::Admin::Service::UpdateView.new(-> { @managed_root })
+          if root = @managed_root
+            if cfg = @config.update
+              @update_updater = ::Sebas::Platform::Update::AutoUpdater.new(
+                root, cfg, ::Sebas::Platform::Update::Checker.new,
+                -> { update_idle? },
+                ->(major : Bool, pre : Bool) { auto_apply_update(major, pre); nil })
+            end
+          end
           update_ready_prepare!
         end
 
@@ -59,9 +74,14 @@ module Sebas
           Update::SupervisorState.mark_verifying(root, update_state_host)
         end
 
-        # 监听后 ready 校验与提交（Gateway#run 在 ipc/http listen 之后调用）。
+        # 监听后 ready 校验与提交（Gateway#run 在 ipc/http listen 之后调用）；随后启动
+        # 自动检查 fiber（受管 + update 配置存在 + auto_check 开）。
         def update_ready_complete! : Nil
-          return unless @update_ready_active
+          complete_ready_gate! if @update_ready_active
+          start_update_auto_checker
+        end
+
+        private def complete_ready_gate! : Nil
           root = @managed_root || raise Update::UpdateError.new(Update::RejectionCode::STATE_CORRUPT,
             "managed root unavailable during ready check")
           pending = Update::StateStore.read_pending(root) ||
@@ -100,18 +120,70 @@ module Sebas
               "no_staged_update: no staged pending update to drain for",
               code: Update::SupervisorCode::NO_STAGED_UPDATE)
           end
-          @admission_open.set(false)
-          @triggers.stop
-          @scheduling.shutdown
-          drained = wait_for_update_drain(update_drain_timeout)
-          Log.info { "update drain finished (drained=#{drained})" }
-          schedule_update_exit
+          drained = perform_update_drain
           payload = Hash(String, JSON::Any){
             "status"         => JSON::Any.new("draining"),
             "drained"        => JSON::Any.new(drained),
             "target_version" => JSON::Any.new(pending.target_version),
           }
           ::Sebas::Admin::IPC.ok(id, payload)
+        end
+
+        # 排空公共路径（IPC 排空命令与自动应用共用）：关准入闸、停触发扫描与调度派发、
+        # 有界等待在途 turn/run，随后交回退出接线（退出码 75）。
+        private def perform_update_drain : Bool
+          @admission_open.set(false)
+          @triggers.stop
+          @scheduling.shutdown
+          drained = wait_for_update_drain(update_drain_timeout)
+          Log.info { "update drain finished (drained=#{drained})" }
+          schedule_update_exit
+          drained
+        end
+
+        # 自动检查 fiber（§9）：按 check_interval_minutes 定时跑；auto_check 默认开。
+        private def start_update_auto_checker : Nil
+          updater = @update_updater
+          cfg = @config.update
+          return unless updater && cfg
+          return unless cfg.auto_check?
+          interval = cfg.check_interval_minutes.minutes
+          spawn(name: "sebas-update-auto-check") do
+            loop do
+              sleep interval
+              break if @stopping_scan.get
+              updater.check_once
+            end
+          end
+        end
+
+        # 自动应用（§9）：复用 WP2 Stager 暂存 + WP3 排空路径；非受监督实例只暂存不排空
+        # （下次监督器启动生效）。
+        private def auto_apply_update(allow_major : Bool, allow_prerelease : Bool) : Nil
+          root = @managed_root || return
+          cfg = @config.update || return
+          stager = ::Sebas::Platform::Update::Stager.new(root: root, channel: cfg.channel)
+          outcome = stager.apply(allow_major: allow_major, allow_prerelease: allow_prerelease)
+          return unless outcome.kind == :applied
+          return unless ::Sebas::Platform::Update::SupervisorContract.supervised?
+          return unless ::Sebas::Platform::Update::SupervisorState.mark_draining(root, update_state_host)
+          perform_update_drain
+        rescue ex : ::Sebas::Platform::Update::UpdateError
+          Log.warn { "auto update apply failed: #{ex.message}" }
+        rescue ex
+          Log.warn(exception: ex) { "auto update apply failed" }
+        end
+
+        # 空闲判定（§9 自动应用闸）：无在途 turn/run，且无 collecting/sealed/queued 批；
+        # 探针异常保守视为忙。
+        def update_idle? : Bool
+          return false if update_inflight_count > 0
+          return false unless @store.collecting_batches.empty?
+          return false unless @store.recoverable_batches.empty?
+          true
+        rescue ex
+          Log.warn(exception: ex) { "idle probe failed; treating as busy" }
+          false
         end
 
         # 在途 turn/run 数：agent_turn 计数（@update_inflight）+ 非终态 run。
