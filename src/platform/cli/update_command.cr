@@ -87,12 +87,10 @@ module Sebas
           root
         end
 
+        # 配置非法不静默回退默认：ConfigError 上抛到各子命令的 config_error 分支（退出 1）。
         private def load_config(ctx : Config::PathContext) : Config::Config?
           return unless File.exists?(ctx.config_path)
           Config::Loader.load(ctx.config_path, config_dir: ctx.config_dir)
-        rescue ex : Config::ConfigError
-          Log.warn { "update config load failed: #{ex.message}" }
-          nil
         end
 
         private def exit_for_code(code : String) : Int32

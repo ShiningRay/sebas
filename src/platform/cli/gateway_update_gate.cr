@@ -166,6 +166,12 @@ module Sebas
           outcome = stager.apply(allow_major: allow_major, allow_prerelease: allow_prerelease)
           return unless outcome.kind == :applied
           return unless ::Sebas::Platform::Update::SupervisorContract.supervised?
+          # 暂存耗时窗口内可能已来新工作：排空前重新核空闲，忙则保持 staged 不排空
+          # （下次监督器启动或手动 apply 生效；不打断在途工作）。
+          unless update_idle?
+            Log.info { "auto update staged but gateway became busy; leaving pending staged" }
+            return
+          end
           return unless ::Sebas::Platform::Update::SupervisorState.mark_draining(root, update_state_host)
           perform_update_drain
         rescue ex : ::Sebas::Platform::Update::UpdateError

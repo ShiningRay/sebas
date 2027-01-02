@@ -97,6 +97,15 @@ module Sebas
           WP4_POLICY.evaluate(all_day, "0.10.0", "0.11.0", "stable", true, Time.utc(2027, 1, 2, 12, 0, 0)).allowed.should be_true
         end
 
+        it "maintenance window uses local wall-clock time (fixed-offset zone)" do
+          zone = Time::Location.fixed(8 * 3600)
+          inside = Time.local(2027, 1, 2, 3, 0, 0, location: zone)
+          outside = Time.local(2027, 1, 2, 5, 0, 0, location: zone)
+          cfg = wp4_cfg(window: WP4_WIN.new("02:00", "04:00"))
+          WP4_POLICY.evaluate(cfg, "0.10.0", "0.11.0", "stable", true, inside).allowed.should be_true
+          WP4_POLICY.evaluate(cfg, "0.10.0", "0.11.0", "stable", true, outside).allowed.should be_false
+        end
+
         it "AutoUpdater writes last_check and applies only when all gates pass" do
           root = wp4_root("0.10.0")
           begin

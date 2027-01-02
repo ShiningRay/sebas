@@ -27,7 +27,7 @@ module Sebas
                        @checker : Checker = Checker.new,
                        @idle_probe : Proc(Bool) = -> { true },
                        @apply_proc : Proc(Bool, Bool, Nil) = ->(_major : Bool, _pre : Bool) { nil },
-                       @now : Proc(Time) = -> { Time.utc })
+                       @now : Proc(Time) = -> { Time.local })
         end
 
         def check_once : Result

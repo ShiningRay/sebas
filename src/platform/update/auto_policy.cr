@@ -52,7 +52,8 @@ module Sebas
           nil
         end
 
-        # HH:MM 本地时间；start > end 表示跨午夜；start == end 视为全天开放。
+        # HH:MM 本地墙钟时间（调用方传本地时间；AutoUpdater 默认时钟 Time.local）：
+        # start > end 表示跨午夜；start == end 视为全天开放。
         def window_open?(window : ::Sebas::Platform::Config::UpdateMaintenanceWindow, now : Time) : Bool
           start_min = minutes(window.start)
           end_min = minutes(window.ends_at)
