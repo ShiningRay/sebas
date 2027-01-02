@@ -315,3 +315,12 @@
 - **检查与应用**：`update check` 验签先于解析（复用 WP1 `Manifest.verify_and_parse`），不下载资产不写 current/pending；`update apply` 复用 WP2 Stager 暂存，排空仅经受监督 gateway 的认证 IPC `update.drain_for_update`，不可达报告 `staged`；`blocked_schema_incompatible` 退出 3 需人工处理。
 - **自动策略**：`auto_apply` 默认关；仅显式开启且 stable 渠道、非 major/prerelease（除非显式开关）、空闲（无在途 turn/run 与 collecting 批）、维护窗口（若配置）全部满足才触发；拒绝原因可读入日志；自动应用复用同一暂存与排空路径。
 - **管理面权限**：`update.status` 在 IPC 走认证专有帧、在 HTTP 走 `authorized?` 闸后的 `GET /api/v1/update.status`（未认证 401/unauthorized），双传输同一服务同一载荷；不进 Service 命令 manifest、不注册为 Agent 工具、不注册聊天斜杠命令、无 Web 写入口；排空控制仅认证 IPC（不挂 HTTP）。
+
+#### 10.14.4 Release 签名清单、信任公钥与轮换（M13-WP5 #1145）
+
+契约 §10；实现 `.github/workflows/release.yml`（publish job 清单生成与签名）、`scripts/release_manifest.rb`、`spec/platform/update/release_manifest_spec.cr`。
+
+- **清单生成**：tag 与 `src/version.cr` 交叉核对（不一致 fail-closed）；`channel` 由 tag 是否 prerelease 决定（首期客户端拒绝非 stable）；`db.target_schema` 从构建产物读取（解出 Linux 发布包运行 `crashwrite` 建库读 `PRAGMA user_version`，单一事实源）；`db.rollback_ok_to` 为显式发布输入、默认空；资产 `url/size/sha256` 由流水线实测；字段闭集与 WP1 `Manifest` 对齐。
+- **签名与私钥边界**：签名私钥仅经 CI secret `UPDATE_SIGNING_KEY`（PEM Ed25519）注入，临时文件 `umask 077` 且用后即删；仓库不含任何私钥；`release.yml` 用 `openssl pkeyutl -sign -rawin` 产出 detached `.sig`（base64 单行）并先 `-verify` 自验再上传；spec 只用夹具密钥。
+- **内嵌公钥与轮换**：客户端信任环为 `src/platform/update/manifest.cr` 的 `UpdateKeyring::PRODUCTION`（`key_id → base64 公钥`）。轮换流程：①先在内嵌环加入新公钥（新 `key_id`）并随版本发布，使客户端同时信任新旧钥；②**切换门禁**：必须等含新公钥的版本成为最低受支持版本（或确认所有受支持/已部署版本都已具备新公钥）之后，才允许把 CI 签名密钥切到新 `key_id`——否则旧客户端会以 `unknown_key_id` 拒绝新清单；门禁未满足前继续用旧 `key_id` 签名；③切换发布签名密钥与 CI secret；④旧公钥保留到无受支持版本使用后再移除。清单 `key_id` 必须命中内嵌环，否则客户端 `unknown_key_id` 拒绝；`release.yml` 生成清单时以 `--trust-ring-file` 预检 `key_id` 已内嵌（未内嵌即 fail-closed，不产出无人可信的签名清单）。
+- **篡改检测**：验签先于解析（WP1 两阶段）；发布前 `-verify` 自验 + 消费侧夹具密钥回归（`release_manifest_spec.cr`）保证清单字节与 `.sig` 一致；篡改清单/换钥即拒。
