@@ -142,15 +142,21 @@ module Sebas
           Path[path].expand.to_s
         end
 
-        # 跨平台可比形态：统一正斜杠并折叠重复分隔符；Windows 文件系统不区分
-        # 大小写，另做大小写折叠。只用于前缀/分段比较，不用于展示或落盘。
-        private def self.comparable(path : String) : String
-          norm = path.tr("\\", "/").gsub("//", "/")
+        # 跨平台可比形态（内部助手，公开供 spec 与后续包复用；只用于前缀/分段
+        # 比较，不用于展示或落盘）：
+        # - 仅 Windows 把 '\' 归为 '/'——POSIX 上 '\' 是合法文件名字符，不得改写；
+        # - 折叠所有连续 '/'（正则单次扫描，3+ 连续也折净；两平台均视连续分隔符
+        #   等价于单个），但保留前导 '//'（Windows UNC 与 POSIX 实现定义前缀）；
+        # - Windows 文件系统不区分大小写，另折叠大小写。
+        def comparable(path : String) : String
+          # 注意：宏分支内声明的局部变量块外不可见，故用内联表达式赋值。
+          norm = {% if flag?(:windows) %} path.tr("\\", "/") {% else %} path {% end %}
+          lead = norm.starts_with?("//") ? "//" : ""
+          result = lead + norm[lead.size..].gsub(%r{/+}, "/")
           {% if flag?(:windows) %}
-            norm.downcase
-          {% else %}
-            norm
+            result = result.downcase
           {% end %}
+          result
         end
       end
     end

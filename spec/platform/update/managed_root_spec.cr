@@ -146,6 +146,27 @@ module Sebas
           Update.supported_platform?("linux_aarch64").should be_false
         end
       end
+
+      # 可比形态归一化（pr-audit-service 对 #1341 的 Minor 建议按证据落地）：
+      # POSIX 保留合法文件名字符 '\'；任意长度连续斜杠折净；前导 '//' 保留。
+      describe "ManagedRoot.comparable" do
+        it "collapses runs of three or more separators in one pass" do
+          ManagedRoot.comparable("a///b////c").should eq("a/b/c")
+        end
+
+        it "preserves a leading double slash (UNC / implementation-defined prefix)" do
+          ManagedRoot.comparable("//srv///share//x").should eq("//srv/share/x")
+        end
+
+        it "handles separators per platform semantics" do
+          {% if flag?(:windows) %}
+            ManagedRoot.comparable("C:\\Root\\versions\\0.10.0\\SEBAS.EXE").should eq("c:/root/versions/0.10.0/sebas.exe")
+          {% else %}
+            # POSIX：'\' 是合法文件名字符，不得被改写
+            ManagedRoot.comparable("/home/we\\ird/versions/0.10.0").should eq("/home/we\\ird/versions/0.10.0")
+          {% end %}
+        end
+      end
     end
   end
 end
