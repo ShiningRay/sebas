@@ -169,27 +169,42 @@ jobs:
           rm -rf "$tmp"; mkdir -p "$tmp"
           tar -xzf dist/sebas-linux-x86_64.tar.gz -C "$tmp"
           probe="$tmp/schema-probe.db"
-          (timeout 5 "$tmp/sebas-linux-x86_64/sebas" crashwrite "$probe" >/dev/null 2>&1 || true)
+          # crashwrite 打开 store 即执行迁移并打印 READY 后挂起：仅接受「超时被杀(124)
+          # 或正常退出(0) 且输出 READY」，迁移失败/崩溃的非零退出直接失败。
+          set +e
+          timeout 5 "$tmp/sebas-linux-x86_64/sebas" crashwrite "$probe" > "$tmp/probe.log" 2>&1
+          rc=$?
+          set -e
+          if [ "$rc" -ne 124 ] && [ "$rc" -ne 0 ]; then
+            echo "schema probe failed (exit $rc)" >&2; cat "$tmp/probe.log" >&2; exit 1
+          fi
+          grep -q '^READY$' "$tmp/probe.log" || { echo "schema probe did not reach READY" >&2; cat "$tmp/probe.log" >&2; exit 1; }
           test -f "$probe" || { echo "schema probe DB not created" >&2; exit 1; }
           schema="$(sqlite3 "$probe" 'PRAGMA user_version;')"
-          test -n "$schema" || { echo "schema probe returned empty user_version" >&2; exit 1; }
+          case "$schema" in
+            ''|*[!0-9]*|0) echo "invalid target_schema from built artifact: '$schema'" >&2; exit 1 ;;
+          esac
           echo "target_schema=$schema" >> "$GITHUB_OUTPUT"
           echo "built artifact schema version: $schema"
 
       - name: Generate update manifest
         env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          ROLLBACK_OK_TO: ${{ inputs.rollback_ok_to || '' }}
+          TARGET_SCHEMA: ${{ steps.schema.outputs.target_schema }}
           UPDATE_SIGNING_KEY_ID: ${{ vars.UPDATE_SIGNING_KEY_ID || 'ed25519:release' }}
         shell: bash
         run: |
           set -euo pipefail
           ruby scripts/release_manifest.rb \
-            --tag "${{ inputs.tag || github.ref_name }}" \
+            --tag "$RELEASE_TAG" \
             --version-file src/version.cr \
             --assets-dir dist \
             --repo "$GITHUB_REPOSITORY" \
             --key-id "$UPDATE_SIGNING_KEY_ID" \
-            --target-schema "${{ steps.schema.outputs.target_schema }}" \
-            --rollback-ok-to "${{ inputs.rollback_ok_to || '' }}" \
+            --target-schema "$TARGET_SCHEMA" \
+            --rollback-ok-to "$ROLLBACK_OK_TO" \
+            --trust-ring-file src/platform/update/manifest.cr \
             --out dist/sebas-update-manifest.json
 
       # 签名私钥仅经 CI secret 注入（PEM Ed25519）；仓库无任何私钥，spec 只用夹具密钥。

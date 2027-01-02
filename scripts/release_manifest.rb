@@ -27,6 +27,7 @@ opts = {
   key_id: "ed25519:release",
   target_schema: nil,
   rollback_ok_to: "",
+  trust_ring_file: nil,
   out: nil,
 }
 OptionParser.new do |o|
@@ -37,6 +38,7 @@ OptionParser.new do |o|
   o.on("--key-id ID") { |v| opts[:key_id] = v }
   o.on("--target-schema N", Integer) { |v| opts[:target_schema] = v }
   o.on("--rollback-ok-to LIST") { |v| opts[:rollback_ok_to] = v }
+  o.on("--trust-ring-file PATH") { |v| opts[:trust_ring_file] = v }
   o.on("--out PATH") { |v| opts[:out] = v }
 end.parse!(ARGV)
 
@@ -50,6 +52,18 @@ fail!("version mismatch: tag #{version} != #{opts[:version_file]} #{src_version}
 fail!("--target-schema is required (read from built artifact)") if opts[:target_schema].nil?
 fail!("--repo OWNER/NAME is required") if opts[:repo].nil? || opts[:repo].empty?
 fail!("--out PATH is required") if opts[:out].nil?
+
+# 客户端信任环预检（fail-closed）：清单 key_id 必须已内嵌在 UpdateKeyring::PRODUCTION，
+# 否则签出的清单不会被任何已发布客户端接受（unknown_key_id），拒绝继续。
+if (ring_file = opts[:trust_ring_file])
+  source = File.read(ring_file)
+  block = source[/PRODUCTION\s*=\s*\{(.*?)\}/m, 1]
+  fail!("cannot locate UpdateKeyring::PRODUCTION in #{ring_file}") if block.nil?
+  entry = block[/["']#{Regexp.escape(opts[:key_id])}["']\s*=>\s*["']([^"']+)["']/, 1]
+  if entry.nil? || entry.strip.empty?
+    fail!("key_id #{opts[:key_id].inspect} is not embedded in UpdateKeyring::PRODUCTION (#{ring_file}); embed the public key before signing")
+  end
+end
 
 channel = version.include?("-") ? "prerelease" : "stable"
 rollback = opts[:rollback_ok_to].split(/[,\s]+/).reject(&:empty?).map do |entry|

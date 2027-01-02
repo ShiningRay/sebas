@@ -322,5 +322,5 @@
 
 - **清单生成**：tag 与 `src/version.cr` 交叉核对（不一致 fail-closed）；`channel` 由 tag 是否 prerelease 决定（首期客户端拒绝非 stable）；`db.target_schema` 从构建产物读取（解出 Linux 发布包运行 `crashwrite` 建库读 `PRAGMA user_version`，单一事实源）；`db.rollback_ok_to` 为显式发布输入、默认空；资产 `url/size/sha256` 由流水线实测；字段闭集与 WP1 `Manifest` 对齐。
 - **签名与私钥边界**：签名私钥仅经 CI secret `UPDATE_SIGNING_KEY`（PEM Ed25519）注入，临时文件 `umask 077` 且用后即删；仓库不含任何私钥；`release.yml` 用 `openssl pkeyutl -sign -rawin` 产出 detached `.sig`（base64 单行）并先 `-verify` 自验再上传；spec 只用夹具密钥。
-- **内嵌公钥与轮换**：客户端信任环为 `src/platform/update/manifest.cr` 的 `UpdateKeyring::PRODUCTION`（`key_id → base64 公钥`）。轮换流程：①先在内嵌环加入新公钥（新 `key_id`）并随版本发布，使已发布客户端同时信任新旧钥；②再切换发布签名密钥（新 `key_id`）与 CI secret；③旧公钥保留到无受支持版本使用后再移除。清单 `key_id` 必须命中内嵌环，否则客户端 `unknown_key_id` 拒绝。
+- **内嵌公钥与轮换**：客户端信任环为 `src/platform/update/manifest.cr` 的 `UpdateKeyring::PRODUCTION`（`key_id → base64 公钥`）。轮换流程：①先在内嵌环加入新公钥（新 `key_id`）并随版本发布，使客户端同时信任新旧钥；②**切换门禁**：必须等含新公钥的版本成为最低受支持版本（或确认所有受支持/已部署版本都已具备新公钥）之后，才允许把 CI 签名密钥切到新 `key_id`——否则旧客户端会以 `unknown_key_id` 拒绝新清单；门禁未满足前继续用旧 `key_id` 签名；③切换发布签名密钥与 CI secret；④旧公钥保留到无受支持版本使用后再移除。清单 `key_id` 必须命中内嵌环，否则客户端 `unknown_key_id` 拒绝；`release.yml` 生成清单时以 `--trust-ring-file` 预检 `key_id` 已内嵌（未内嵌即 fail-closed，不产出无人可信的签名清单）。
 - **篡改检测**：验签先于解析（WP1 两阶段）；发布前 `-verify` 自验 + 消费侧夹具密钥回归（`release_manifest_spec.cr`）保证清单字节与 `.sig` 一致；篡改清单/换钥即拒。

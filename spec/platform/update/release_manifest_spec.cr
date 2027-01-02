@@ -96,8 +96,18 @@ module Sebas
             parsed["channel"].as_s.should eq("prerelease")
             parsed["db"]["rollback_ok_to"].as_a.map(&.as_i).should eq([25, 26])
 
+            # 信任环预检：key_id 未内嵌 PRODUCTION → fail-closed；已内嵌 → 通过
+            wp5_fixture(tmp.to_s, "0.11.0")
+            ring_file = File.join(tmp, "manifest.cr")
+            File.write(ring_file, "PRODUCTION = {} of String => String\n")
+            code, _, err = wp5_run_manifest(tmp.to_s, wp5_args("v0.11.0") + ["--trust-ring-file", ring_file])
+            code.should_not eq(0)
+            err.should contain("not embedded")
+            File.write(ring_file, %(PRODUCTION = {"ed25519:wp5" => "AAAA"} of String => String\n))
+            code, _, _ = wp5_run_manifest(tmp.to_s, wp5_args("v0.11.0") + ["--trust-ring-file", ring_file])
+            code.should eq(0)
+
             # 无任何已识别资产 fail-closed
-            File.write(File.join(tmp, "version.cr"), "module Sebas\n  VERSION = \"0.11.0\"\nend\n")
             FileUtils.rm_rf(File.join(tmp, "dist"))
             FileUtils.mkdir_p(File.join(tmp, "dist"))
             code, _, err = wp5_run_manifest(tmp.to_s, wp5_args("v0.11.0"))
