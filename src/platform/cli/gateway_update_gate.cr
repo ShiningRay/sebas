@@ -62,7 +62,8 @@ module Sebas
         # 监听后 ready 校验与提交（Gateway#run 在 ipc/http listen 之后调用）。
         def update_ready_complete! : Nil
           return unless @update_ready_active
-          root = @managed_root || return
+          root = @managed_root || raise Update::UpdateError.new(Update::RejectionCode::STATE_CORRUPT,
+            "managed root unavailable during ready check")
           pending = Update::StateStore.read_pending(root) ||
                     raise Update::UpdateError.new(Update::RejectionCode::STATE_CORRUPT,
                       "pending.json missing during ready check")
@@ -143,11 +144,12 @@ module Sebas
           end
         end
 
+        # 探针失败不判「无在途」：保守返回 1 让排空等到超时再收口，绝不在读不到状态时报 drained=true。
         private def update_active_runs : Int32
           @store.runs_with_payload(nil).count { |row| !TERMINAL_RUN_STATUSES.includes?(row.status) }.to_i32
         rescue ex
-          Log.warn(exception: ex) { "drain active-run probe failed" }
-          0
+          Log.warn(exception: ex) { "drain active-run probe failed; treating as in-flight" }
+          1
         end
 
         # 退出接线：响应帧先返回，再由注入的 update_exit_handler 走 shutdown → 退出 75。

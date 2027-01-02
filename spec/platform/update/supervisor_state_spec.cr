@@ -47,9 +47,10 @@ module Sebas
         it "writes launch.json with absolute cwd and whitelisted args; rejects relative cwd" do
           root = wp3s_root
           begin
-            SupervisorContract.write_launch(root, "/srv/sebas", ["--config", "/etc/sebas.yaml"])
+            abs_cwd = Path[Dir.tempdir].expand.to_s
+            SupervisorContract.write_launch(root, abs_cwd, ["--config", "/etc/sebas.yaml"])
             launch = WP3S_STORE.read_launch(root).should_not be_nil
-            launch.cwd.should eq("/srv/sebas")
+            launch.cwd.should eq(abs_cwd)
             launch.args.should eq(["--config", "/etc/sebas.yaml"])
             expect_raises(UpdateError, "unsupported_arguments") do
               SupervisorContract.write_launch(root, "relative/dir", [] of String)
