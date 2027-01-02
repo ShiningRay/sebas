@@ -94,9 +94,9 @@ module Sebas
           # 运行可执行文件必须规范化后位于 <managed-root>/versions/<semver>/：
           # 源码 checkout、未登记目录、手工放置的二进制一律 unsupported_install。
           # 双侧规范化（macOS /var→/private/var 符号链接会让未规范化的根与
-          # 可执行文件错配）。Windows 上 Crystal realpath 可能对已存在文件抛
-          # NotFoundError（CI 实测）：先做存在性判定，规范化失败统一退回
-          # expand——两侧同一策略，前缀可比。
+          # 可执行文件错配）。比较前把两侧归一为可比形态：Crystal 1.22 的
+          # File::SEPARATOR 在 Windows 上也是 '/'，而 Path#to_s / realpath 输出
+          # '\'——直接拼前缀会得到混合分隔符永远不匹配（CI windows 实测）。
           exe = exec_path || Process.executable_path ||
                 raise(UpdateError.new(RejectionCode::UNSUPPORTED_INSTALL,
                   "cannot resolve running executable path"))
@@ -106,11 +106,12 @@ module Sebas
           raise UpdateError.new(RejectionCode::UNMANAGED_INSTALL,
             "managed root does not exist: #{root}") unless Dir.exists?(root)
           root_real = resolve_real(Path[root])
-          versions_dir = Path[root_real, "versions"].to_s
+          versions_dir = comparable(Path[root_real, "versions"].to_s) + "/"
+          exe_cmp = comparable(exe)
           raise UpdateError.new(RejectionCode::UNSUPPORTED_INSTALL,
-            "running executable #{exe} is not under #{versions_dir}/<semver>/") unless exe.starts_with?(versions_dir + File::SEPARATOR)
-          rel = exe[versions_dir.size + 1..]
-          segments = rel.split(File::SEPARATOR)
+            "running executable #{exe} is not under #{versions_dir}<semver>/") unless exe_cmp.starts_with?(versions_dir)
+          rel = exe_cmp[versions_dir.size..]
+          segments = rel.split('/')
           raise UpdateError.new(RejectionCode::UNSUPPORTED_INSTALL,
             "running executable #{exe} must live in versions/<semver>/ (got #{rel.inspect})") unless segments.size >= 2
           begin
@@ -132,12 +133,24 @@ module Sebas
           marker
         end
 
-        # 规范化单侧：realpath 优先（消符号链接）；失败退回 expand（保留绝对
-        # 化语义）。调用前已做存在性判定。
+        # 规范化单侧：realpath 优先（POSIX 消符号链接；Windows 走
+        # GetFullPathNameW，不展开短名、不改大小写）；失败退回 expand（保留
+        # 绝对化语义）。调用前已做存在性判定。
         private def self.resolve_real(path : Path) : String
           File.realpath(path)
         rescue File::Error
           Path[path].expand.to_s
+        end
+
+        # 跨平台可比形态：统一正斜杠并折叠重复分隔符；Windows 文件系统不区分
+        # 大小写，另做大小写折叠。只用于前缀/分段比较，不用于展示或落盘。
+        private def self.comparable(path : String) : String
+          norm = path.tr("\\", "/").gsub("//", "/")
+          {% if flag?(:windows) %}
+            norm.downcase
+          {% else %}
+            norm
+          {% end %}
         end
       end
     end
