@@ -3,6 +3,7 @@ require "./avatar"
 require "./calendar_connectors"
 require "./inbound_raw_config"
 require "./notices_config"
+require "./update_config"
 require "../../sessions/scheduling/policy"
 require "../../tools/web/config"
 
