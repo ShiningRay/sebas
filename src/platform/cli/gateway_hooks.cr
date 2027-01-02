@@ -483,6 +483,7 @@ module Sebas
         # 返回（事务与容量检查在回调时间预算内）；容量满 429 可重试明确错误。
         private def handle_hook_submission(name : String, payload : String,
                                            idempotency_key : String?) : HookReceipt
+          return HookReceipt.new(503, %({"error": "not_ready"})) unless @admission_open.get
           return HookReceipt.new(404, %({"error": "unknown hook"})) unless @triggers.webhook?(name)
           key = idempotency_key.try(&.strip).presence || "recv-#{::Random::Secure.hex(8)}"
           event_id = "webhook:#{name}:#{key}"

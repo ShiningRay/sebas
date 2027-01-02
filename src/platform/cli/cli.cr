@@ -24,6 +24,10 @@ require "./cli_ipc"
 require "./cli_ipc_command"
 require "./cli_p0_catalog"
 require "./cli_p1_catalog"
+require "../update/supervisor_contract"
+require "../update/supervisor_state"
+require "../update/supervisor_runtime"
+require "../update/managed_root"
 
 module Sebas
   module Platform
@@ -73,6 +77,8 @@ module Sebas
           0
         when "gateway"
           run_gateway(rest[1..], stdin, stdout, global_config)
+        when "supervisor"
+          run_supervisor(rest[1..], global_config, stdout, stderr)
         when "tui"
           run_tui(rest[1..], stdin, stdout, global_config)
         when "setup"
@@ -356,6 +362,78 @@ module Sebas
         nil
       end
 
+      # 常驻监督器（self-update.md §7–§8，M13-WP3 #1143）：白名单参数与绝对 cwd 写入
+      # launch.json；校验受管根登记与 current 后按 pending 决策启动版本目录内的 gateway；
+      # 仅子进程退出 75 且 pending staged/draining 时切目标版本；信号转发给当前子进程。
+      private def run_supervisor(args : Array(String), global_config : String? = nil,
+                                 stdout : IO = STDOUT, stderr : IO = STDERR) : Int32
+        if args == ["--help"] || args == ["-h"]
+          stdout.puts "usage: sebas supervisor [--config PATH | -c PATH] [--env-file PATH | --no-env-file]"
+          return 0
+        end
+        effective = args
+        unless args.includes?("--config") || args.includes?("-c")
+          effective = ["--config", global_config] + args if global_config
+        end
+        parsed = begin
+          Update::SupervisorContract.parse_args(effective)
+        rescue ex : Update::UpdateError
+          Log.error { ex.message.to_s }
+          return 2
+        end
+        explicit_config : String? = nil
+        env_file : String? = nil
+        index = 0
+        while index < parsed.size
+          case parsed[index]
+          when "--config", "-c"
+            explicit_config = parsed[index + 1]
+            index += 2
+          when "--env-file"
+            env_file = parsed[index + 1]
+            index += 2
+          when "--no-env-file"
+            index += 1
+          else
+            index += 1
+          end
+        end
+        ctx = begin
+          Config::PathContext.resolve(explicit_config, cwd: Path[Dir.current], env_file: env_file)
+        rescue ex : Config::ConfigError
+          Log.error { ex.message.to_s }
+          return 1
+        end
+        root = begin
+          Update::ManagedRoot.resolve(nil, ctx.home)
+        rescue ex : Update::UpdateError
+          Log.error { ex.message.to_s }
+          return 1
+        end
+        cwd = Path[Dir.current].expand.to_s
+        begin
+          Update::SupervisorContract.write_launch(root, cwd, parsed)
+          Update::ManagedRoot.load_marker(root)
+          unless Update::StateStore.read_current(root)
+            raise Update::UpdateError.new(Update::RejectionCode::STATE_CORRUPT,
+              "updates/current.json missing; supervisor refuses to start")
+          end
+        rescue ex : Update::UpdateError
+          Log.error { ex.message.to_s }
+          return 1
+        end
+        exe_name = {% if flag?(:windows) %} "sebas.exe" {% else %} "sebas" {% end %}
+        runtime = Update::SupervisorRuntime.new(
+          root, System.hostname, cwd, parsed,
+          ->(version : String) { (root / "versions" / version / exe_name).to_s },
+          Update::SupervisorRuntime.default_spawn)
+        runtime.alert = ->(message : String) { Log.error { message }; nil }
+        Process.on_terminate do |_reason|
+          runtime.forward_signal(::Signal::TERM)
+        end
+        runtime.run
+      end
+
       # 常驻网关（M0-WP8 装配；M5.0-WP3 路径上下文）：先构造路径上下文（home/
       # 配置文件/数据目录，sebas-home.md §2），再 fail-fast 缺配置 → 加载（配置
       # 目录作相对资源校验基准）→ 数据目录补全与告警 → Gateway 装配。
@@ -405,16 +483,25 @@ module Sebas
         ctx = ctx.with_data_dir(config.gateway.data_dir)
         ctx.warnings.each { |warning| Log.warn { warning } } # 旧布局回退 / POSIX 权限过宽
         effective_env_file = no_env_file ? nil : ctx.env_file.try(&.to_s)
+        managed_root = Update::SupervisorContract.detect_root(nil, ctx.home)
         gateway = Gateway.new(config, ctx.data_dir, ctx.config_path.to_s, resilient_providers: true,
           env_file: effective_env_file, env_overlay: env_overlay) do |agent, api_key|
           GatewaySecrets.default_provider(agent, api_key)
         end
+        gateway.managed_root = managed_root
+        gateway.wire_update_gate!
         # #607：技能库根与 PathContext.home 同源。Gateway 构造期经 HomeResolver 读
         # **进程 ENV**，此时 `.env` 已由上面的 `Env.load_path` 注入；用户只在
         # `.env` 里写 `SEBAS_HOME` 时，技能根会走 `.env` 而 data_dir/vault 走
         # `ctx.home`，同一份应用根解析成两个值。用启动期结论覆盖，消除时序二义性。
         gateway.use_default_skills_root(ctx.home)
         GatewayPidFile.write(ctx.data_dir) # pid 文件：运维定位用（见 gateway_pid_file.cr）
+        # 受控重启退出接线（M13-WP3 #1143）：排空完成后走既有 shutdown 并退出 75。
+        gateway.update_exit_handler = ->(code : Int32) do
+          gateway.shutdown
+          GatewayPidFile.remove(ctx.data_dir)
+          exit(code)
+        end
         gateway.run
         # 优雅停机（INT/TERM → Gateway#shutdown，含 pid 清理）；run 返回后接管，
         # 启动窗口内 Ctrl-C 仍立即终止。重复信号不再重复清理。
@@ -599,6 +686,8 @@ module Sebas
         stdout.puts "  sebas version                       Show version"
         stdout.puts "  sebas gateway [--config config.yaml] [--env-file PATH | --no-env-file]"
         stdout.puts "                                      Run the resident gateway (-c is an alias)"
+        stdout.puts "  sebas supervisor [--config config.yaml] [--env-file PATH | --no-env-file]"
+        stdout.puts "                                      Run the managed-install supervisor (supervises gateway versions)"
         stdout.puts "  sebas tui [--config config.yaml] [--peer <peer>] [--agent <id>]  Open the conversational TUI"
         stdout.puts "  sebas setup [--config config.yaml]  Interactive first-run wizard (needs a TTY)"
         stdout.puts "  sebas accounts <list|probe|disable|enable|rotate-credential>  Channel accounts via the running gateway"

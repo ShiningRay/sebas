@@ -26,6 +26,10 @@ module Sebas
         # 其余经 inject_cli admit，scheduler rejected → Rejected。
         def admit_cli_message(session_key : String, agent_id : String, event_id : String,
                               payload_json : String, default_key : Bool) : AdmitOutcome
+          unless @admission_open.get
+            Log.warn { "audit: cli message rejected, gateway not ready (session=#{session_key} event=#{event_id})" }
+            return AdmitOutcome::Rejected
+          end
           if @lifecycle_store.archived?(session_key)
             Log.warn { "audit: cli message rejected, session archived (session=#{session_key} event=#{event_id})" }
             return AdmitOutcome::Archived

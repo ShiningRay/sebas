@@ -81,12 +81,14 @@ module Sebas
           runtime.initial_context = setup.initial
           attach_usage_calibration(runtime, messages, agent.model)
           inject_runtime_hooks(runtime, hook_bus) # agent/llm 域 hook（M3-WP5 #17，turn 级 Budget）
+          update_turn_started
           lease = @steer_registry.register(session_key, turn_id)
           turn_ctx = Agents::TurnContext.new(session_key, lease.turn_id, lease.generation)
           reply = begin
             runtime.run(session_key, turn_ctx, provider, executor, messages, task_id, event_id, collab_hops)
           ensure
             @steer_registry.unregister(session_key, turn_id)
+            update_turn_finished
             begin
               @steer_center.flush_to_queue(session_key, turn_id) # queued outbox，扫描器接管派发
             rescue ex

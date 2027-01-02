@@ -40,6 +40,7 @@ require "./gateway_inbound_sweep"
 require "./gateway_memory"
 require "./gateway_steer"
 require "./gateway_control"
+require "./gateway_update_gate"
 require "./gateway_commands"
 require "./gateway_tui"
 require "./gateway_hooks"
@@ -89,6 +90,7 @@ module Sebas
         include GatewayMessengers # 企微/飞书装配（M4x-Setup-前置B #561）
         include GatewaySteer
         include GatewayControl
+        include GatewayUpdateGate
         include GatewayCommands
         include GatewayTui
         include GatewayHooks
@@ -269,6 +271,7 @@ module Sebas
           start_notice_health
           @ipc.listen
           @http.listen
+          update_ready_complete!
           warn_hook_exposure
           @supervisor.start_all
           replay_unfinished               # 崩溃恢复重放先于调度启动（同会话不出现双 turn）
