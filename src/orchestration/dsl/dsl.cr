@@ -307,7 +307,11 @@ module Sebas
         # subagent.ask 不在白名单（M4x-Comm-WP3 #187）：白名单有、执行无的缺口以
         # 「校验期即报 unknown tool」关死——运行期它落通用执行器查无此工具，run 中途
         # 才失败，前序动作副作用已发生。求助并取结果类编排原语待后续 WP 设计。
-        KNOWN_TOOLS = %w[message.send memory.search memory.save session.read fork join]
+        # agent.turn（M13.2-WP1 #1274，契约 workflow-agent-turn.md §4.1）是白名单里唯一
+        # 的 LLM 回合动作：参数闭集由 validate_agent_turn 严格校验；执行体是 WP2 (#1275)
+        # 的 Engine 注入分支，不经通用执行器——WP2 落地前运行期查无此工具即 run failed。
+        KNOWN_TOOLS                 = %w[message.send memory.search memory.save session.read fork join agent.turn]
+        AGENT_TURN_PROMPT_MAX_BYTES = 16384
 
         # 纯函数校验（热更新复用口径）：返回错误列表，空=合法。
         # account_ids 为账号解析器（渠道类型 → 已配置账号 id），必传且无「放行」
@@ -420,7 +424,42 @@ module Sebas
             if action.tool == "message.send" && action.idempotency_key.empty?
               errors << "#{tag}: message.send requires idempotency_key"
             end
+            validate_agent_turn(action, tag, errors) if action.tool == "agent.turn"
           end
+        end
+
+        # agent.turn 参数闭集（M13.2-WP1 #1274，契约 workflow-agent-turn.md §4.1）：args 须为
+        # JSON object 且键闭集仅 prompt（非空字符串、UTF-8 ≤ AGENT_TURN_PROMPT_MAX_BYTES 字节）；
+        # 回合内工具审批由 AgentRuntime 与目标 agent 配置承担，不支持动作级 approval；
+        # 幂等由 run/action 派生，不支持自定义 idempotency_key。
+        private def validate_agent_turn(action : Action, tag : String, errors : Array(String)) : Nil
+          args = begin
+            ::JSON.parse(action.args)
+          rescue ::JSON::ParseException
+            errors << "#{tag}.args: must be a JSON object"
+            return
+          end
+          unless object = args.as_h?
+            errors << "#{tag}.args: must be a JSON object (got #{args.raw.class.name})"
+            return
+          end
+          object.each_key do |key|
+            errors << "#{tag}.args.#{key}: unknown key" unless key == "prompt"
+          end
+          if prompt = object["prompt"]?
+            if text = prompt.as_s?
+              errors << "#{tag}.args.prompt: must not be empty" if text.strip.empty?
+              if text.bytesize > AGENT_TURN_PROMPT_MAX_BYTES
+                errors << "#{tag}.args.prompt: must be at most #{AGENT_TURN_PROMPT_MAX_BYTES} bytes (got #{text.bytesize})"
+              end
+            else
+              errors << "#{tag}.args.prompt: must be a string"
+            end
+          else
+            errors << "#{tag}.args.prompt: is required"
+          end
+          errors << "#{tag}: agent.turn 不支持动作级 approval 配置" unless action.approval_mode.empty?
+          errors << "#{tag}: agent.turn 使用 run/action 派生幂等，不支持自定义 idempotency_key" unless action.idempotency_key.empty?
         end
 
         # M12-WP2 #1017：DSL 语法层只放行合法 `mcp.<server>.<tool>`（含四个

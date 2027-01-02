@@ -69,6 +69,15 @@ def rer_workflow(id : String = "rer-wf", agent : String? = nil,
   ::Sebas::Orchestration::DSL::Workflow.new(id, "test", true, trigger, actions, nil, agent, nil, compaction)
 end
 
+def rer_turn_workflow(id : String = "rer-turn", agent : String? = nil,
+                      compaction : ::Sebas::Orchestration::DSL::CompactionPolicy? = nil) : ::Sebas::Orchestration::DSL::Workflow
+  actions = [
+    ::Sebas::Orchestration::DSL::Action.new("a0", "agent.turn", %({"prompt":"hi"}), "", "", "", 300),
+  ]
+  ::Sebas::Orchestration::DSL::Workflow.new(id, "test", true,
+    ::Sebas::Orchestration::DSL::Trigger.new("cron", "0 9 * * *", ""), actions, nil, agent, nil, compaction)
+end
+
 def rer_engine(store, lifecycle, registry : ::Sebas::Tools::Registry,
                with_lifecycle : Bool = true) : ::Sebas::Orchestration::Engine
   executor = ::Sebas::Tools::Executor.new(registry, ::Sebas::Channels::Registry.new)
@@ -423,6 +432,48 @@ module Sebas
             store2.close
             FileUtils.rm_rf(dir2)
           end
+        end
+      ensure
+        store.close
+        FileUtils.rm_rf(dir)
+      end
+    end
+
+    it "E4 agent.turn workflow 以新键登记并封口；seal_on_run_end=false 不登记不封口" do
+      store, lifecycle, dir = rer_env
+      begin
+        rer_with_config do
+          engine = rer_engine(store, lifecycle, ::Sebas::Tools::Registry.new)
+          wf = rer_turn_workflow("rer-e4-turn")
+          engine.register(wf)
+          seen = [] of {String, String}
+          engine.on_run_terminal_seal = ->(_wf : ::Sebas::Orchestration::DSL::Workflow, _run_id : String, ctx : String, status : String, _fa : String?, _e : String?) do
+            seen << {ctx, status}
+            nil
+          end
+          run_id = engine.start(wf, "evt-e4-turn")
+          run_id.should_not be_nil
+          # WP1 尚未接执行体：agent.turn 在通用执行器查无此工具、run 以 failed 收口属预期；
+          # 起始登记与终态封口回调均已按新派生键发生。
+          rer_wait { store.task_status?(run_id.to_s) == "failed" }.should be_true
+          new_key = "agent:main:engine:workflow:rer-e4-turn"
+          row = lifecycle.get(new_key)
+          row.should_not be_nil
+          row.try(&.agent_id).should eq("main")
+          row.try(&.kind).should eq("user")
+          store.open_topic_segment(new_key).should_not be_nil
+          lifecycle.get("agent:main:engine:orchestration").should be_nil
+          rer_wait { seen.size == 1 }.should be_true
+          seen.first.should eq({new_key, "failed"})
+
+          off = rer_turn_workflow("rer-e4-off",
+            compaction: ::Sebas::Orchestration::DSL::CompactionPolicy.new(false))
+          engine.register(off)
+          off_run = engine.start(off, "evt-e4-off")
+          off_run.should_not be_nil
+          rer_wait { store.task_status?(off_run.to_s) == "failed" }.should be_true
+          lifecycle.get("agent:main:engine:workflow:rer-e4-off").should be_nil
+          store.open_topic_segment("agent:main:engine:workflow:rer-e4-off").should be_nil
         end
       ensure
         store.close
