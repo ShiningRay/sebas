@@ -41,11 +41,37 @@ module Sebas
         NO_OP                  = "no_op"
       end
 
+      # 获取与暂存拒绝码（self-update.md §6，M13-WP2，E4/E5 断言用）。
+      module StageCode
+        INVALID_URL           = "invalid_url"
+        INSECURE_SCHEME       = "insecure_scheme"
+        TOO_MANY_REDIRECTS    = "too_many_redirects"
+        REDIRECT_DOWNGRADE    = "redirect_downgrade"
+        RESPONSE_TOO_LARGE    = "response_too_large"
+        TRUNCATED_DOWNLOAD    = "truncated_download"
+        HTTP_STATUS           = "http_status"
+        TIMEOUT               = "timeout"
+        TRANSPORT_ERROR       = "transport_error"
+        SIZE_MISMATCH         = "size_mismatch"
+        SHA256_MISMATCH       = "sha256_mismatch"
+        UNSUPPORTED_ARCHIVE   = "unsupported_archive"
+        UNSAFE_ARCHIVE_PATH   = "unsafe_archive_path"
+        ARCHIVE_LINK_REJECTED = "archive_link_rejected"
+        ARCHIVE_DUPLICATE     = "archive_duplicate"
+        ARCHIVE_LIMIT         = "archive_limit"
+        ARCHIVE_ROOT_MISSING  = "archive_root_missing"
+        SMOKE_MISMATCH        = "smoke_mismatch"
+        SMOKE_FAILED          = "smoke_failed"
+        VERSION_CONFLICT      = "version_conflict"
+        UPDATE_IN_PROGRESS    = "update_in_progress"
+      end
+
       # 平台矩阵（§4.2）：首期仅 linux_x86_64 与 windows_x86_64；macOS 与未知
       # 架构一律 unsupported_platform，不寻找替代资产、不做近似回退。
+      # macOS 也是 unix，必须先于 linux 判定，否则 Intel Mac 会误报 linux_x86_64。
       def self.platform_id(target : String? = nil) : String
         t = target ||
-            ({% if flag?(:windows) %} "windows" {% elsif flag?(:unix) %} "linux" {% else %} "unknown" {% end %}) + "_" +
+            ({% if flag?(:windows) %} "windows" {% elsif flag?(:darwin) %} "macos" {% elsif flag?(:unix) %} "linux" {% else %} "unknown" {% end %}) + "_" +
             ({% if flag?(:x86_64) %} "x86_64" {% elsif flag?(:aarch64) %} "aarch64" {% else %} "unknown" {% end %})
         t
       end

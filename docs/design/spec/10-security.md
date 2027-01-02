@@ -286,3 +286,14 @@
 - **信任公钥环**：内嵌于客户端构建（`src/platform/update/` 常量表，key_id 精确命中才验签）；生产公钥由 WP5 注入，空环 = 一切验签拒绝（fail-closed）。私钥只在 CI secret，仓库与 spec 均无私钥（spec 用运行时生成的夹具密钥）。轮换流程（先加新钥发布→切签名密钥→旧钥保留）见契约 §10。
 - **降级与闸**（E3）：渠道闭集（首期仅 `stable`）；平台矩阵仅 `linux_x86_64` / `windows_x86_64`，macOS 与未知架构 `unsupported_platform` 零下载；目标低于当前为隐式降级拒绝（`downgrade_not_allowed`），同版本 no-op；prerelease 与 major 升级默认拒绝（`auto_apply` opt-in 后仍受 `allow_prerelease` / `allow_major` 显式开关约束）。
 - **日志脱敏**：更新域错误码与文案不含环境变量值、token 或凭据；`updates/` 状态文件只存版本、摘要与错误摘要（self-update.md §5.2 闭集），无秘密字段。
+
+#### 10.14.1 更新获取与暂存边界（M13-WP2 #1142）
+
+契约 §6；实现 `src/platform/update/{fetcher,release_source,archive,stager}.cr`。
+
+- **发布源与传输**（E4）：仅 HTTPS；重定向 ≤ 5 次且逐跳重校验，降级到 HTTP 一律 `redirect_downgrade`；清单 ≤ 64 KiB、资产 ≤ 256 MiB，超限是硬失败（`response_too_large`）不是截断；`Content-Length` 与实际读到的不符即 `truncated_download`，截断下载不落半成品。连接 10s / 读 30s / 总时长 10 分钟三层有界——总时长由逐次 read/write 前的单调时钟核对兜底（覆盖慢滴响应头、重定向各跳与非套接字 IO），套接字单次读超时不超过剩余总时长；未识别的传输/解析异常一律包成带拒绝码的 `UpdateError`，不裸抛。默认源为 GitHub Release `releases/latest`（API 自身排除 prerelease 与 draft）；测试经注入 opener 连环回桩。不做 SSRF 判定——发布源是固定 GitHub 或显式注入 URL，不是用户输入面。
+- **顺序固定不可重排**：验签清单原始字节（先于解析，复用 WP1 `Manifest.verify_and_parse`）→ 判定 → 下载 → 核 `size` 与 `sha256` → 流式解包 → 包根检查 → `version` 冒烟 → 幂等落 `versions/<semver>` → 原子写 `pending.json`（`phase=staged`）。任一失败清理本次 staging、不触碰 `current.json`、不写 pending；锁在 ensure 释放。
+- **流式解包**（E4）：条目 ≤ 512、展开字节 ≤ 384 MiB 且边解压边累计超限即中止（gzip bomb 形态实测）；拒绝绝对路径、冒号（盘符 / Windows 备用数据流）、反斜杠、`..`/`.`/空段、控制字符、Windows 归一化面（尾随点/空格会被 Win32 剥掉而绕过重名检测、保留设备名）、大小写重名；包根＝全部条目共享的首段目录，不要求显式目录项，单根之外散落顶层文件或多根一律不当单根（在包根检查处拒绝）；只创建普通文件与目录，永不创建链接。**tar** 按 typeflag 显式拒绝 symlink / hardlink / 设备 / 扩展头。**zip 的边界如实交代**：Crystal `Compress::Zip::Reader` 的流式 local header 不暴露 unix 属性位，symlink 条目无法在解包期判定——此类条目被落成「内容为目标路径文本」的普通文件，不产生链接、无逃逸面，但也不是「拒绝」；Windows 资产（zip）由发布流水线（WP5）保证不含链接条目，Release 侧核验归 WP5 验收。
+- **冒烟**（E5）：在 staging 以最小 env（不带 `SEBAS_*`/`HOME`，`version` 不读配置）运行目标二进制，15s 超时后 terminate→kill；输出须匹配 `sebas <target_version> (`，不符 `smoke_mismatch`、失败/超时 `smoke_failed`，均清理 staging 且不写 pending。
+- **幂等与冲突**：`versions/<semver>` 已存在且 sidecar（`.sebas-update-asset.json`）摘要相同则复用，不同 `version_conflict` 绝不覆盖；`pending.json` 处于非终态（非 failed / rolled_back / blocked_schema_incompatible）时拒绝新 apply（`update_in_progress`）。
+- **日志脱敏**：错误里只保留 `scheme://host`，不带路径与查询；状态文件只存版本、摘要与错误摘要。

@@ -145,6 +145,15 @@ module Sebas
           Update.supported_platform?("macos_arm64").should be_false
           Update.supported_platform?("linux_aarch64").should be_false
         end
+
+        it "never reports macOS as linux (darwin is unix too; M13-WP2 fix)" do
+          {% if flag?(:darwin) %}
+            Update.platform_id.should start_with("macos_")
+            Update.supported_platform?(Update.platform_id).should be_false
+          {% else %}
+            Update.platform_id.should_not start_with("macos_")
+          {% end %}
+        end
       end
 
       # 可比形态归一化（pr-audit-service 对 #1341 的 Minor 建议按证据落地）：
