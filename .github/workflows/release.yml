@@ -9,6 +9,10 @@ on:
       tag:
         description: "Existing tag to build assets for (e.g. v0.1.0)"
         required: true
+      rollback_ok_to:
+        description: "Explicit db.rollback_ok_to schema versions (comma separated; default empty)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -139,6 +143,12 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
       - name: Download artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -147,6 +157,62 @@ jobs:
 
       - name: List assets
         run: ls -l dist
+
+      # 更新清单的 db.target_schema 从构建产物读取（单一事实源，不手工维护）：
+      # 解出 Linux 发布包跑 crashwrite 建库（构造期执行迁移）→ 读 PRAGMA user_version。
+      - name: Read target schema from built Linux artifact
+        id: schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/schema-probe"
+          rm -rf "$tmp"; mkdir -p "$tmp"
+          tar -xzf dist/sebas-linux-x86_64.tar.gz -C "$tmp"
+          probe="$tmp/schema-probe.db"
+          (timeout 5 "$tmp/sebas-linux-x86_64/sebas" crashwrite "$probe" >/dev/null 2>&1 || true)
+          test -f "$probe" || { echo "schema probe DB not created" >&2; exit 1; }
+          schema="$(sqlite3 "$probe" 'PRAGMA user_version;')"
+          test -n "$schema" || { echo "schema probe returned empty user_version" >&2; exit 1; }
+          echo "target_schema=$schema" >> "$GITHUB_OUTPUT"
+          echo "built artifact schema version: $schema"
+
+      - name: Generate update manifest
+        env:
+          UPDATE_SIGNING_KEY_ID: ${{ vars.UPDATE_SIGNING_KEY_ID || 'ed25519:release' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ruby scripts/release_manifest.rb \
+            --tag "${{ inputs.tag || github.ref_name }}" \
+            --version-file src/version.cr \
+            --assets-dir dist \
+            --repo "$GITHUB_REPOSITORY" \
+            --key-id "$UPDATE_SIGNING_KEY_ID" \
+            --target-schema "${{ steps.schema.outputs.target_schema }}" \
+            --rollback-ok-to "${{ inputs.rollback_ok_to || '' }}" \
+            --out dist/sebas-update-manifest.json
+
+      # 签名私钥仅经 CI secret 注入（PEM Ed25519）；仓库无任何私钥，spec 只用夹具密钥。
+      - name: Sign update manifest
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_SIGNING_KEY_ID: ${{ vars.UPDATE_SIGNING_KEY_ID || 'ed25519:release' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${UPDATE_SIGNING_KEY:-}" ]; then
+            echo "UPDATE_SIGNING_KEY secret is not configured (PEM Ed25519 private key)" >&2
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/update-signing-key.pem"
+          printf '%s' "$UPDATE_SIGNING_KEY" > "$key"
+          openssl pkey -in "$key" -pubout -out "$RUNNER_TEMP/update-signing-pub.pem"
+          openssl pkeyutl -sign -rawin -inkey "$key" -in dist/sebas-update-manifest.json -out "$RUNNER_TEMP/manifest.sig.bin"
+          openssl pkeyutl -verify -rawin -pubin -inkey "$RUNNER_TEMP/update-signing-pub.pem" -in dist/sebas-update-manifest.json -sigfile "$RUNNER_TEMP/manifest.sig.bin"
+          openssl base64 -A -in "$RUNNER_TEMP/manifest.sig.bin" -out dist/sebas-update-manifest.json.sig
+          rm -f "$key" "$RUNNER_TEMP/manifest.sig.bin" "$RUNNER_TEMP/update-signing-pub.pem"
+          echo "signed dist/sebas-update-manifest.json (key_id=$UPDATE_SIGNING_KEY_ID)"
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3

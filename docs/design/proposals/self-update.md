@@ -298,6 +298,18 @@ ready 闸在 Gateway：目标版本启动时关准入闸并置 `verifying`，监
   切换与运行中文件锁），并以夹具/故障注入补齐边界；证据与未实测清单写入
   `docs/design/review/m13-gate.md`。
 
+### 10.1 落地注记（WP5 #1145）
+
+- `release.yml` publish job：checkout tag → 从 Linux 构建产物 `crashwrite` 建库读
+  `PRAGMA user_version` 得 `db.target_schema` → `scripts/release_manifest.rb` 生成闭集清单
+  （tag/`src/version.cr` 交叉核对、`channel` 由 tag prerelease 决定、资产 `url/size/sha256` 实测、
+  `rollback_ok_to` 默认空）→ `openssl pkeyutl -sign -rawin`（CI secret `UPDATE_SIGNING_KEY`）签名
+  并自验 → `dist/sebas-update-manifest.json{,.sig}` 随 Release 上传。
+- 信任公钥内嵌与轮换流程见 `docs/design/spec/10-security.md` §10.14.4；夹具密钥验签回归见
+  `spec/platform/update/release_manifest_spec.cr`。
+- E1–E16 证据映射与未实测清单（真实 Release 包全链、六类进程级崩溃注入、Windows 实机文件锁等）
+  见 `docs/design/review/m13-gate.md`。
+
 ## 11. 契约回写清单
 
 实现期随包回写：`docs/design/spec/09-admin-protocol.md`（`update.status` 与排空控制命令）、

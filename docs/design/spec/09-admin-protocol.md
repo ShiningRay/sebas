@@ -384,3 +384,15 @@
   - `notices.list`：参数闭集 `limit`（1..200，缺省 50）、`broadcast_id?`（非空白字符串）；按 `created_at DESC, broadcast_id DESC`；无 id 返回 `{broadcasts:[摘要],notices:[同摘要]}`（摘要含 broadcast_id/kind/severity/title/source/created_at/total/accepted/rejected/skipped/counts{total,accepted,rejected,skipped}，不含正文）。
   - `notices.list` 详情：带 id 返回顶层广播字段 + `broadcast` 嵌套同对象 + `deliveries`（agent_id/delivery_id/session_key/status/reason/batch_id/updated_at）+ total/accepted/rejected/skipped/counts；未知 id 404 `not_found`；只读、不改状态、不返回凭据/密钥。
   - `notices` 配置（`NoticesConfig`，`YAML::Serializable::Strict`）：`enabled` 缺省 true（仅控自动源，管理命令始终可用）、`health_window_ms` 30000（1000..300000）、`source_cooldown_ms` 60000（0..3600000）、`max_targets` 100（1..1000）、`max_body_bytes` 4096（256..16384）；未知键/非 mapping/错误类型/越界装载期拒绝并保留旧配置，热更新后下一发射/窗口使用新值。
+
+- **`update.status` 与排空控制（M13-WP3/WP4 #1143/#1144，契约 self-update.md §7.2/§9）**：
+  - `update.status` 只读投影（current/pending/last_check）经共享 `Commands#update_status`
+    （`Admin::Service::UpdateView` + `platform/update/StatusProjection`）；IPC 为认证专有帧 `update.status`
+    （`encode_result` 与 registry 同形），HTTP 为认证 `GET /api/v1/update.status`；双传输同形载荷
+    `{managed_root,current,pending,last_check}`；未认证 HTTP 401 / IPC `unauthorized`；未装配 501、
+    非受管根 503 `unmanaged_install`、损坏 503 `state_corrupt`；**不进 REGISTRY 85 条 manifest 基线**，
+    不注册为 Agent 工具 / 聊天斜杠命令 / Web 写入口。
+  - `update.drain_for_update` 排空控制仅认证 IPC 专有帧（不挂 HTTP）：仅受监督 gateway
+    （`SEBAS_SUPERVISED=1`）且存在合法 staged pending 时受理（置 `draining`、关准入闸、停触发扫描与
+    调度派发、`update.drain_timeout_seconds` 有界等待在途 turn/run、退出 75）；未受监督 `not_supervised`、
+    无 staged `no_staged_update`。
