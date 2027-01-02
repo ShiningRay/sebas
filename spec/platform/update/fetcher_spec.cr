@@ -40,6 +40,29 @@ def update_fetcher(stub : UpdateHttpStub) : Sebas::Platform::Update::Fetcher
   Sebas::Platform::Update::Fetcher.new(opener: stub.opener)
 end
 
+# 只进不出的桩：写请求记入内存（不回放）、读返回预置垃圾字节（走 HTTP 解析失败的
+# 兜底翻译路径）。
+class UpdateJunkIO < IO
+  getter request : IO::Memory = IO::Memory.new
+
+  def initialize(@junk : Bytes)
+    @pos = 0
+    super()
+  end
+
+  def read(slice : Bytes) : Int32
+    return 0 if @pos >= @junk.size
+    n = Math.min(slice.size, @junk.size - @pos)
+    slice[0, n].copy_from(@junk[@pos, n])
+    @pos += n
+    n
+  end
+
+  def write(slice : Bytes) : Nil
+    @request.write(slice)
+  end
+end
+
 module Sebas
   module Platform
     module Update
@@ -133,6 +156,47 @@ module Sebas
           ensure
             stub.stop
           end
+        end
+
+        it "enforces the total deadline while the response header trickles in" do
+          # 慢滴响应头：每 20ms 一个字节、永不结束——单次读超时永不触发，只有逐读
+          # 核对 deadline 才能在总时长内以 timeout 收口。
+          server = TCPServer.new("127.0.0.1", 0)
+          port = server.local_address.port
+          spawn do
+            client = server.accept
+            begin
+              client << "HTTP/1.1 200 OK\r\n"
+              loop do
+                client << "X"
+                client.flush
+                sleep 20.milliseconds
+              end
+            rescue IO::Error
+              # 对端超时断开属预期（写端收到 EPIPE），桩在 ensure 收尾
+            ensure
+              client.close
+            end
+          end
+          fetcher = Fetcher.new(opener: ->(_uri : URI) : IO { TCPSocket.new("127.0.0.1", port) })
+          started = Time.instant
+          begin
+            expect_raises(UpdateError, "timeout") do
+              fetcher.get("https://asset.example.test/slow", 1024, deadline: 150.milliseconds)
+            end
+            (Time.instant - started).should be < 5.seconds
+          ensure
+            server.close
+          end
+        end
+
+        it "wraps an unparsable response as transport_error instead of leaking a raw exception" do
+          io = UpdateJunkIO.new("not http\r\n\r\n".to_slice)
+          junk = Fetcher.new(opener: ->(_uri : URI) : IO { io })
+          expect_raises(UpdateError, "transport_error") do
+            junk.get("https://asset.example.test/junk", 1024)
+          end
+          io.request.to_s.should start_with("GET /junk HTTP/1.1")
         end
 
         it "surfaces non-200 statuses as http_status" do

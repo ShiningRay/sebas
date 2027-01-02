@@ -110,6 +110,36 @@ module Sebas
           end
         end
 
+        it "infers the package root without an explicit directory entry" do
+          into = wp2_extract_dir
+          begin
+            # 部分打包工具不写目录项：只有 pkg/ 之下的文件，首段仍应判为包根。
+            gz = wp2_tar_gz([wp2_tar_entry("pkg/sebas", "binary".to_slice), wp2_tar_entry("pkg/LICENSE", "MIT".to_slice)])
+            result = WP2_ARCHIVE.extract(IO::Memory.new(gz), ::Sebas::Platform::Update::Archive::Format::TarGz, into)
+            result.root.should eq("pkg")
+            zip = wp2_zip([{"bundle/sebas.exe", "exe"}, {"bundle/sqlite3.dll", "dll"}])
+            WP2_ARCHIVE.extract(IO::Memory.new(zip), ::Sebas::Platform::Update::Archive::Format::Zip, into / "z")
+              .root.should eq("bundle")
+          ensure
+            FileUtils.rm_rf(into)
+          end
+        end
+
+        it "treats a single root with a stray top-level file as flat, not single-root" do
+          into = wp2_extract_dir
+          begin
+            gz = wp2_tar_gz([
+              wp2_tar_entry("pkg/", typeflag: '5'),
+              wp2_tar_entry("pkg/sebas", "b".to_slice),
+              wp2_tar_entry("README", "r".to_slice),
+            ])
+            WP2_ARCHIVE.extract(IO::Memory.new(gz), ::Sebas::Platform::Update::Archive::Format::TarGz, into)
+              .root.should be_nil
+          ensure
+            FileUtils.rm_rf(into)
+          end
+        end
+
         it "rejects parent-directory traversal" do
           into = wp2_extract_dir
           begin
@@ -142,6 +172,22 @@ module Sebas
             expect_raises(UpdateError, "unsafe_archive_path") do
               WP2_ARCHIVE.extract(IO::Memory.new(gz), ::Sebas::Platform::Update::Archive::Format::TarGz, into)
             end
+          ensure
+            FileUtils.rm_rf(into)
+          end
+        end
+
+        it "rejects drive prefixes, alternate data streams, trailing dots and reserved device names" do
+          into = wp2_extract_dir
+          begin
+            ["C:/sebas", "pkg/sebas:stream", "pkg/sebas.", "pkg/sebas ", "pkg/NUL.txt", "pkg/COM1"].each do |name|
+              gz = wp2_tar_gz([wp2_tar_entry(name, "x".to_slice)])
+              expect_raises(UpdateError, "unsafe_archive_path") do
+                WP2_ARCHIVE.extract(IO::Memory.new(gz), ::Sebas::Platform::Update::Archive::Format::TarGz, into)
+              end
+            end
+            Dir.exists?(into).should be_true
+            Dir.children(into).should be_empty
           ensure
             FileUtils.rm_rf(into)
           end

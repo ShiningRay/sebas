@@ -8,8 +8,10 @@ module Sebas
     module Update
       # 流式安全解包（self-update.md §6，M13-WP2，E4）：
       # - 条目 ≤ MAX_ENTRIES、展开字节 ≤ MAX_EXPANDED_BYTES（边解压边累计，超限即中止）；
-      # - 条目名拒绝：绝对路径、盘符、反斜杠、任何 `..`/`.`/空段、控制字符；
+      # - 条目名拒绝：绝对路径、冒号（盘符 / Windows 备用数据流）、反斜杠、任何
+      #   `..`/`.`/空段、控制字符、Windows 归一化面（尾随点/空格、保留设备名）；
       # - 大小写重名拒绝（case-folded 唯一）；
+      # - 包根＝全部条目共享的首段目录，不要求显式目录项（部分打包工具不写）；
       # - 只创建普通文件与目录，永不创建链接：tar 按 typeflag 显式拒绝
       #   symlink/hardlink/设备/pax 扩展头；zip 的流式 local header 不带 unix
       #   属性位（Crystal `FileInfo` 不暴露 external attrs），无法判定 symlink
@@ -21,6 +23,8 @@ module Sebas
         MAX_ENTRIES        = 512
         MAX_EXPANDED_BYTES = 384_i64 * 1024 * 1024
         TAR_BLOCK          = 512
+        WINDOWS_RESERVED   = %w[con prn aux nul com1 com2 com3 com4 com5 com6 com7 com8 com9
+          lpt1 lpt2 lpt3 lpt4 lpt5 lpt6 lpt7 lpt8 lpt9]
 
         enum Format
           TarGz
@@ -71,22 +75,37 @@ module Sebas
         end
 
         # 规范化条目名为相对路径段数组；任何不安全形态直接拒绝。
+        # 冒号一并拒绝：既挡盘符（`C:`），也挡 Windows 备用数据流（`file:stream`）。
+        # 尾随点/空格会被 Win32 剥掉（`sebas.` 与 `sebas` 落同一文件，绕过重名检测）；
+        # 保留设备名（CON/NUL/COM1…）落到设备而非文件。两类在所有平台一律拒绝：
+        # 发布包内容受控，合法文件名不该含这些形态，不为平台分叉放宽。
         private def safe_segments(raw : String) : Array(String)
           raise UpdateError.new(StageCode::UNSAFE_ARCHIVE_PATH, "empty entry name") if raw.empty?
-          if raw.includes?('\\') || raw.includes?('\0') || raw.chars.any?(&.control?)
-            raise UpdateError.new(StageCode::UNSAFE_ARCHIVE_PATH, "entry name has backslash/control characters: #{raw.inspect}")
+          if forbidden_chars?(raw)
+            raise UpdateError.new(StageCode::UNSAFE_ARCHIVE_PATH,
+              "entry name has backslash, colon or control characters: #{raw.inspect}")
           end
           raise UpdateError.new(StageCode::UNSAFE_ARCHIVE_PATH, "absolute entry path: #{raw.inspect}") if raw.starts_with?('/')
-          if raw.size >= 2 && raw[1] == ':'
-            raise UpdateError.new(StageCode::UNSAFE_ARCHIVE_PATH, "drive-qualified entry path: #{raw.inspect}")
-          end
           segments = raw.split('/')
           segments.each do |segment|
-            if segment.empty? || segment == "." || segment == ".."
+            if structural_unsafe?(segment) || windows_unsafe?(segment)
               raise UpdateError.new(StageCode::UNSAFE_ARCHIVE_PATH, "unsafe path segment in #{raw.inspect}")
             end
           end
           segments
+        end
+
+        private def forbidden_chars?(raw : String) : Bool
+          raw.includes?('\\') || raw.includes?(':') || raw.includes?('\0') || raw.chars.any?(&.control?)
+        end
+
+        private def structural_unsafe?(segment : String) : Bool
+          segment.empty? || segment == "." || segment == ".."
+        end
+
+        private def windows_unsafe?(segment : String) : Bool
+          segment.ends_with?('.') || segment.ends_with?(' ') ||
+            WINDOWS_RESERVED.includes?(segment.split('.').first.downcase)
         end
 
         private def register(sink : Sink, raw : String) : Array(String)
@@ -135,13 +154,13 @@ module Sebas
         end
 
         private def finish(sink : Sink) : Extracted
-          # 包根：所有条目共享同一首段且该首段是目录 → root；否则条目直接在顶层。
-          roots = sink.files.compact_map do |file|
-            segs = file.split('/')
-            segs.size >= 2 ? segs.first : nil
-          end.uniq!
-          root = roots.size == 1 && sink.files.any? { |file| file == roots.first + "/" } ? roots.first : nil
-          Extracted.new(sink.files, sink.total, root)
+          # 包根：非空且所有条目都落在同一首段目录之下（深度 ≥ 2）→ root；不要求
+          # 显式目录条目。否则视为条目直接在顶层——包括「单根目录之外还散落顶层
+          # 文件」的混合布局与多根布局，一律不当单根处理（stager 在包根检查处拒绝）。
+          parts = sink.files.map(&.split('/'))
+          roots = parts.map(&.first).to_set
+          single_root = !parts.empty? && parts.all? { |segs| segs.size >= 2 } && roots.size == 1
+          Extracted.new(sink.files, sink.total, single_root ? parts.first.first : nil)
         end
 
         # ---- tar（ustar / GNU 基础字段；自解析，stdlib 无 tar）----
