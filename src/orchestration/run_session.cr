@@ -14,13 +14,25 @@ module Sebas
 
       # 无配置快照的纯派生：显式 workflow.agent（去空白非空）优先，否则 default_agent（缺省 main）。
       def for(workflow : DSL::Workflow, default_agent : String = DEFAULT_AGENT) : String
-        "agent:#{agent_id(workflow, default_agent)}:engine:orchestration"
+        session_key_for(workflow, agent_id(workflow, default_agent))
       end
 
       # 带配置快照的派生：solo 强制归唯一 agent（即使热切换前注册的旧 workflow 对象仍带别的 agent）；
       # 非 solo 沿用 workflow.agent > main。
       def for(workflow : DSL::Workflow, config : ::Sebas::Platform::Config::Config) : String
-        "agent:#{agent_id(workflow, config)}:engine:orchestration"
+        session_key_for(workflow, agent_id(workflow, config))
+      end
+
+      # 归属会话键单点（M13.2-WP1 #1274，契约 workflow-agent-turn.md §4.2）：含 agent.turn
+      # 的 workflow 按 workflow 派生专属会话 `agent:<owner>:engine:workflow:<wf_id>`——回合
+      # 写入、串行锁键与 M11.7 终态封口共用这一会话；纯工具 workflow 保持
+      # `agent:<owner>:engine:orchestration` 逐字不变。
+      private def session_key_for(workflow : DSL::Workflow, owner : String) : String
+        if workflow.actions.any? { |action| action.tool == "agent.turn" }
+          "agent:#{owner}:engine:workflow:#{workflow.id}"
+        else
+          "agent:#{owner}:engine:orchestration"
+        end
       end
 
       def agent_id(workflow : DSL::Workflow, default_agent : String = DEFAULT_AGENT) : String

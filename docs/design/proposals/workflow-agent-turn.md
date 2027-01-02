@@ -122,6 +122,13 @@ Maintainer 2026-12-26 先指令「通过1246排M12」落 `accepted-design`，随
 WP1 在 `compaction_run_end_spec.cr` 与 `run_end_registration_spec.cr` 加回归断言：新派生键 `applicable?` 为 true、`register_run_session` 以 `RunEndCompaction.agent_id(workflow, config)` touch `kind="user"`、终态封口针对本次 `session`；
 `compaction.seal_on_run_end: false` 或 agent compaction `enabled: false` 时仍按 M11.7 原规则不登记/不封口（`agent.turn` 本身照常执行写 transcript）。
 
+### 4.4 落地注记（WP1 #1274）
+
+WP1 已按 §4.1–§4.3 落地：`src/orchestration/dsl/dsl.cr` 的 `Validator::KNOWN_TOOLS` 增 `agent.turn`，`validate_actions` 经 `validate_agent_turn` 校验 `args` 闭集（仅 `prompt`，非空字符串且 UTF-8 字节 ≤ 16384）并拒绝动作级 `approval` 与自定义 `idempotency_key`；
+`src/orchestration/run_session.cr` 两个 `RunSession.for` 重载共用私有 `session_key_for(workflow, owner)`，含 `agent.turn` 的 workflow 派生 `agent:<owner>:engine:workflow:<wf_id>`，纯工具 workflow 保持 `agent:<owner>:engine:orchestration` 不变；`src/orchestration/run_end_compaction.cr` 零改动，`applicable?` 经 `RunSession.for` 自动覆盖新键。
+正反例与回归落在 `spec/orchestration/{dsl_spec,engine_ctx_session_spec,compaction_run_end_spec,run_end_registration_spec}.cr`（契约 §9 E1–E4）。
+本包落地前运行期执行体尚未接入：`agent.turn` 在 Engine 通用执行器查无此工具时 run 以失败收口（执行分支归 WP2 #1275）。
+
 ## 5. Engine 编排执行、临界区与重放（WP2）
 
 ### 5.1 注入接口与纯值对象

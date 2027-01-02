@@ -15,6 +15,15 @@ def compaction_test_workflow(id : String = "wf", trigger_type : String = "cron",
     nil, agent, nil, compaction)
 end
 
+def compaction_turn_workflow(id : String = "cmp-turn", agent : String? = nil,
+                             compaction : ::Sebas::Orchestration::DSL::CompactionPolicy? = nil) : ::Sebas::Orchestration::DSL::Workflow
+  actions = [
+    ::Sebas::Orchestration::DSL::Action.new("a0", "agent.turn", %({"prompt":"hi"}), "", "", "", 300),
+  ]
+  trigger = ::Sebas::Orchestration::DSL::Trigger.new("cron", "0 9 * * *", "")
+  ::Sebas::Orchestration::DSL::Workflow.new(id, "test", true, trigger, actions, nil, agent, nil, compaction)
+end
+
 def compaction_test_config(yaml : String? = nil) : ::Sebas::Platform::Config::Config
   ::Sebas::Platform::Config::Loader.from_content(yaml || <<-YAML)
     agents:
@@ -120,6 +129,50 @@ module Sebas
       ::Sebas::Orchestration::RunSession.for(blank).should eq("agent:main:engine:orchestration")
       ::Sebas::Orchestration::RunEndCompaction.applicable?(
         blank, "agent:main:engine:orchestration", compaction_test_config).should be_true
+    end
+
+    it "E4 agent.turn 新键形 applicable? 为 true；旧 orchestration 键不适用；hook 键仍适用" do
+      config = compaction_test_config
+      wf = compaction_turn_workflow("cmp-turn", "scribe")
+      ::Sebas::Orchestration::RunSession.for(wf, config).should eq("agent:scribe:engine:workflow:cmp-turn")
+      ::Sebas::Orchestration::RunEndCompaction.applicable?(
+        wf, "agent:scribe:engine:workflow:cmp-turn", config).should be_true
+      ::Sebas::Orchestration::RunEndCompaction.applicable?(
+        wf, "agent:scribe:engine:orchestration", config).should be_false
+      ::Sebas::Orchestration::RunEndCompaction.applicable?(
+        wf, "agent:scribe:hooks:webhook:deploy", config).should be_true
+      # internal_session? 与 applicable? 同口径
+      ::Sebas::Orchestration::RunEndCompaction.internal_session?(
+        wf, "agent:scribe:engine:workflow:cmp-turn", config).should be_true
+      ::Sebas::Orchestration::RunEndCompaction.internal_session?(
+        wf, "agent:scribe:engine:orchestration", config).should be_false
+    end
+
+    it "E4 agent.turn 下 seal_on_run_end=false 与 agent compaction enabled=false 仍不适用" do
+      config = compaction_test_config
+      off = compaction_turn_workflow("cmp-turn-off", "main",
+        compaction: ::Sebas::Orchestration::DSL::CompactionPolicy.new(false))
+      ::Sebas::Orchestration::RunEndCompaction.applicable?(
+        off, "agent:main:engine:workflow:cmp-turn-off", config).should be_false
+
+      disabled_config = compaction_test_config(<<-YAML)
+        gateway:
+          compaction:
+            idle: {enabled: true}
+        agents:
+          main:
+            model: fake/chat
+          scribe:
+            model: fake/chat
+            compaction:
+              idle: {enabled: false}
+        YAML
+      scribe_wf = compaction_turn_workflow("cmp-turn-scribe", "scribe")
+      ::Sebas::Orchestration::RunEndCompaction.applicable?(
+        scribe_wf, "agent:scribe:engine:workflow:cmp-turn-scribe", disabled_config).should be_false
+      main_wf = compaction_turn_workflow("cmp-turn-main", "main")
+      ::Sebas::Orchestration::RunEndCompaction.applicable?(
+        main_wf, "agent:main:engine:workflow:cmp-turn-main", disabled_config).should be_true
     end
   end
 

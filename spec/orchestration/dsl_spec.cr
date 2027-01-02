@@ -20,6 +20,21 @@ def valid_workflow_yaml : String
     YAML
 end
 
+# agent.turn 单动作 workflow（M13.2-WP1 #1274）：args 以 YAML 流式标量/映射原样写入。
+def agent_turn_workflow_yaml(args : String, extra : String = "") : String
+  <<-YAML
+    id: turn-wf
+    trigger:
+      type: cron
+      schedule: "0 9 * * *"
+    actions:
+      - id: turn
+        tool: agent.turn
+        args: #{args}
+        #{extra}
+    YAML
+end
+
 module Sebas
   describe "orchestration DSL (M2-WP1)" do
     it "parses the design.md §7.6 example shape into typed workflow" do
@@ -237,6 +252,53 @@ module Sebas
         ::Sebas::Orchestration::DSL::Parser.parse_workflow(
           "id: w\ntrigger: {type: webhook, source: s}\nrecovery: {deadline_seconds: \"soon\"}\nactions: []\n")
       end
+    end
+  end
+  describe "agent.turn DSL 白名单与参数闭集（M13.2-WP1 #1274，契约 workflow-agent-turn.md §4.1 / E1–E2）" do
+    it "E1 合法 agent.turn（仅 prompt、非空、≤16384 字节）在白名单内并通过校验" do
+      ::Sebas::Orchestration::DSL::Validator::KNOWN_TOOLS.should contain("agent.turn")
+      ["x" * 16384, "字" * 5461].each do |prompt| # 5461 个三字节字符 = 16383 字节
+        wf = ::Sebas::Orchestration::DSL::Parser.parse_workflow(agent_turn_workflow_yaml(
+          args: %({ prompt: "#{prompt}" }), extra: "replay: safe"))
+        wf.actions.first.tool.should eq("agent.turn")
+        ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main"], ->(_c : String) { [] of String }).should be_empty
+      end
+      empty_replay = ::Sebas::Orchestration::DSL::Parser.parse_workflow(agent_turn_workflow_yaml(args: %({ prompt: "hi" })))
+      ::Sebas::Orchestration::DSL::Validator.validate(empty_replay, ["main"], ->(_c : String) { [] of String }).should be_empty
+    end
+
+    it "E2 参数反例逐项拒绝且定位到 workflow.<id>.actions[<action_id>]" do
+      tag = "workflow.turn-wf.actions[turn]"
+      too_long = "x" * 16385
+      too_long_mb = "字" * 5462 # 16386 字节：按字节而非字符计
+      cases = [
+        {args: %("just a string"), extra: "", error: "#{tag}.args: must be a JSON object"},
+        {args: %({ prompt: "" }), extra: "", error: "#{tag}.args.prompt: must not be empty"},
+        {args: %({ prompt: "   " }), extra: "", error: "#{tag}.args.prompt: must not be empty"},
+        {args: %({}), extra: "", error: "#{tag}.args.prompt: is required"},
+        {args: %({ prompt: 42 }), extra: "", error: "#{tag}.args.prompt: must be a string"},
+        {args: %({ prompt: "#{too_long}" }), extra: "", error: "#{tag}.args.prompt: must be at most 16384 bytes (got 16385)"},
+        {args: %({ prompt: "#{too_long_mb}" }), extra: "", error: "#{tag}.args.prompt: must be at most 16384 bytes (got 16386)"},
+        {args: %({ prompt: "hi", session_mode: "fork" }), extra: "", error: "#{tag}.args.session_mode: unknown key"},
+        {args: %({ prompt: "hi", task: "t" }), extra: "", error: "#{tag}.args.task: unknown key"},
+        {args: %({ prompt: "hi" }), extra: "idempotency_key: \"turn:${trigger.event_id}\"", error: "#{tag}: agent.turn 使用 run/action 派生幂等，不支持自定义 idempotency_key"},
+        {args: %({ prompt: "hi" }), extra: "approval: { mode: manual }", error: "#{tag}: agent.turn 不支持动作级 approval 配置"},
+        {args: %({ prompt: "hi" }), extra: "replay: maybe", error: "#{tag}: replay must be safe or effectful (got 'maybe')"},
+      ]
+      cases.each do |spec_case|
+        wf = ::Sebas::Orchestration::DSL::Parser.parse_workflow(
+          agent_turn_workflow_yaml(args: spec_case[:args], extra: spec_case[:extra]))
+        errors = ::Sebas::Orchestration::DSL::Validator.validate(wf, ["main"], ->(_c : String) { [] of String })
+        errors.join("\n").should(contain(spec_case[:error]), "args=#{spec_case[:args][0, 40]} extra=#{spec_case[:extra]}")
+      end
+    end
+
+    it "E2 直接构造的非法 JSON args 也拒绝，不抛裸异常" do
+      wf = ::Sebas::Orchestration::DSL::Parser.parse_workflow(agent_turn_workflow_yaml(args: %({ prompt: "hi" })))
+      broken = ::Sebas::Orchestration::DSL::Workflow.new(wf.id, wf.description, wf.enabled, wf.trigger,
+        [::Sebas::Orchestration::DSL::Action.new("turn", "agent.turn", "{not json", "", "", "", 300)], nil, nil)
+      errors = ::Sebas::Orchestration::DSL::Validator.validate(broken, ["main"], ->(_c : String) { [] of String })
+      errors.should eq(["workflow.turn-wf.actions[turn].args: must be a JSON object"])
     end
   end
 end
