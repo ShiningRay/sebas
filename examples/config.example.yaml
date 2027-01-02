@@ -196,3 +196,19 @@ approval:
 #       enabled: true
 #       max_attempts: 3
 #       deadline_seconds: 7200
+
+# 自更新（M13-WP1 #1141，契约 self-update.md §5.6）：整块可省略——省略即保持
+# 既有行为。自动检查默认开、自动应用默认关（opt-in）；首期仅 stable 渠道；
+# major / prerelease 即便 opt-in 后仍需 allow_major / allow_prerelease 显式开。
+# 受管安装判定见 self-update.md §4（SEBAS_MANAGED_ROOT 或 <home>/managed）。
+# update:
+#   channel: stable               # 首期仅 stable
+#   auto_check: true              # 自动检查默认开
+#   auto_apply: false             # 自动应用默认关，需显式 opt-in
+#   check_interval_minutes: 1440  # 15–10080
+#   drain_timeout_seconds: 120    # 5–900
+#   allow_major: false
+#   allow_prerelease: false
+#   maintenance_window:           # 可省略；省略表示不限定时间窗
+#     start: "03:00"
+#     end: "05:00"                # 本地时间 HH:MM；start > end 表示跨午夜

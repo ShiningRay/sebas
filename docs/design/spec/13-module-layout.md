@@ -123,10 +123,10 @@ src/platform/
                            # temp + fsync + rename（0600，M4x-Setup-WP1 #557 收口原子性）
                            # hook_secret_store.cr：per-hook webhook secret 存取助手（M12.2-WP1 #1026）——
                            # 固定命名空间 hooks/<name>/secret，允许 name 含 `/`，get/set/delete/rotate
-                           # 与空值/空名拒绝；rotate 要求条目存在并即时覆盖（无宽限窗）；M12.2-WP2 #1027
-                           # 增 current（经 Vault#current reload!+get 锁内串行读盘上当前值）
+                           # 与空值/空名拒绝；rotate 要求条目存在并即时覆盖（无宽限窗）；M12.2-WP2 #1027 增 current（经 Vault#current reload!+get 锁内串行读盘上当前值）
                            # hook_hmac.cr：M12.2-WP2 #1027 HMAC-SHA256 签名/时间窗/头形态/等长补零常量时间比较
                            # 原语；vault.cr 增 Vault#current 与 EncryptedFileVault 锁串行 reload/get 原子读
+  update/                  # 自更新协议模型（M13-WP1 #1141；契约 self-update.md §4–§5）：managed_root.cr 受管根闭集判定、state_store.cr updates/ 状态唯一读写（原子替换＋目录锁互斥）、version.cr SemVer、ed25519.cr EVP 验签（可行性落 spec/10-security.md §10.14）、manifest.cr 清单验签先于解析与 UpdateDecision；余归 WP2–WP5
   setup/                   # 初始化事务核心（M4x-Setup-WP1 #557；契约
                            # proposals/interactive-setup.md §2/§4/§5）：非秘密答案 schema
                            # （answers.cr）、YAML AST 结构化合并且保留无关配置（document.cr）、

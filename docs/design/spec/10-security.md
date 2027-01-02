@@ -276,3 +276,13 @@
   `agent/session/turn/tool/section/status`，不含视图内容、秘密或异常文案。
 - **No-Go/未实测**：五条红线负例均未复现；真实模型遵循度、常驻生产 gateway/真实渠道、macOS 腿与独立 Verifier
   未验证；证据与未实测项归 `docs/design/review/m12-gate.md` M12.9 段。
+
+### 10.14 自更新清单签名与信任公钥（M13-WP1 #1141）
+
+契约：[self-update.md](../proposals/self-update.md) §5.4–§5.5、§10。WP1 交付消费侧原语（验签、闭集解析、更新判定），获取/暂存归 WP2、发布侧归 WP5。
+
+- **验签先于解析与使用**（E2）：`Manifest.verify_and_parse` 对清单**原始字节**验签后才进入闭集结构解析；无签名/错签/未知 key_id/篡改清单/未知字段/缺字段一律拒绝，拒绝码 `unsigned` / `bad_signature` / `unknown_key_id` / `tampered` / `unknown_field` / `missing_field` / `unknown_protocol`。key_id/alg 的提取用**不可信预解析**，仅供选钥，不构成信任。
+- **算法与可行性**：首选 Ed25519/OpenSSL EVP 已验证可行并落 spec（`Ed25519` 原语，one-shot DigestSign/DigestVerify，md=NULL 为协议规定用法；API 自 OpenSSL 1.1.1 稳定，本机 openssl@4 与 CI OpenSSL 3.x 实测）；未退化为无签名或自实现密码学。`alg` 随清单声明，非 `ed25519` 拒绝。
+- **信任公钥环**：内嵌于客户端构建（`src/platform/update/` 常量表，key_id 精确命中才验签）；生产公钥由 WP5 注入，空环 = 一切验签拒绝（fail-closed）。私钥只在 CI secret，仓库与 spec 均无私钥（spec 用运行时生成的夹具密钥）。轮换流程（先加新钥发布→切签名密钥→旧钥保留）见契约 §10。
+- **降级与闸**（E3）：渠道闭集（首期仅 `stable`）；平台矩阵仅 `linux_x86_64` / `windows_x86_64`，macOS 与未知架构 `unsupported_platform` 零下载；目标低于当前为隐式降级拒绝（`downgrade_not_allowed`），同版本 no-op；prerelease 与 major 升级默认拒绝（`auto_apply` opt-in 后仍受 `allow_prerelease` / `allow_major` 显式开关约束）。
+- **日志脱敏**：更新域错误码与文案不含环境变量值、token 或凭据；`updates/` 状态文件只存版本、摘要与错误摘要（self-update.md §5.2 闭集），无秘密字段。
