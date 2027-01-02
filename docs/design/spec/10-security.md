@@ -297,3 +297,12 @@
 - **冒烟**（E5）：在 staging 以最小 env（不带 `SEBAS_*`/`HOME`，`version` 不读配置）运行目标二进制，15s 超时后 terminate→kill；输出须匹配 `sebas <target_version> (`，不符 `smoke_mismatch`、失败/超时 `smoke_failed`，均清理 staging 且不写 pending。
 - **幂等与冲突**：`versions/<semver>` 已存在且 sidecar（`.sebas-update-asset.json`）摘要相同则复用，不同 `version_conflict` 绝不覆盖；`pending.json` 处于非终态（非 failed / rolled_back / blocked_schema_incompatible）时拒绝新 apply（`update_in_progress`）。
 - **日志脱敏**：错误里只保留 `scheme://host`，不带路径与查询；状态文件只存版本、摘要与错误摘要。
+
+#### 10.14.2 监督器与受控重启边界（M13-WP3 #1143）
+
+契约 §7–§8；实现 `src/platform/update/{supervisor_contract,supervisor_state,supervisor_runtime}.cr`、`src/platform/cli/gateway_update_gate.cr`、`src/admin/ipc/server.cr`（认证专有帧 `update.drain_for_update`，不进 Service registry/HTTP 清单）。
+
+- **受控启动参数**（E7）：`sebas supervisor` 仅接受白名单参数与绝对 cwd 写 `launch.json`，不记录环境变量值、token 或凭据；未知/缺值/冲突参数退出 2 且不启动子进程；子进程仅追加 `SEBAS_SUPERVISED=1`。
+- **退出码 75 与排空**（E8/E9）：仅受监督（`SEBAS_SUPERVISED=1`）且存在合法 staged pending 的 gateway 受理认证 IPC 排空命令；其他一律拒（`not_supervised` / `no_staged_update`，未认证连接在 IPC 层拒）；排空置 `draining`、关闭准入闸（HTTP hook 503、TUI `gateway_not_ready`、`process_message` 直接返回）、停触发扫描与调度派发，有界等待在途 turn/run（`update.drain_timeout_seconds`）后走既有 shutdown 并退出 75；普通 INT/TERM 仍退出 0。
+- **监督器状态机**（E6/E11–E14）：阶段转换全部在 `updates/lock` 下原子读-改-写；仅退出 75 且 pending 为 staged/draining 才切版本；重启恢复 `restarting`/`verifying` 未超限重试（`attempts` 跨重启生效）；未触碰数据耗尽置 `failed` 回旧版；已进入 `verifying` 仅当 `db_rollback_ok_to` 含旧 `db_target_schema` 才 `rolled_back` 自动回退，否则 `blocked_schema_incompatible` 停机告警直到人工处理；`current.version == target_version` 的提交后崩溃窗口幂等补完清理。
+- **ready 闸**（E10）：目标版本 gateway 启动先关准入闸并置 `verifying`（DB 打开与迁移在构造期完成），监听 IPC/HTTP 后校验 `PRAGMA user_version` 与 `db_target_schema` 一致、IPC `system.health` 报告版本等于目标版本、HTTP 监听可达；全过才原子写 `current.json` 并清 `pending.json`、开准入闸；任一失败非零退出、不写 current、不接收入站。

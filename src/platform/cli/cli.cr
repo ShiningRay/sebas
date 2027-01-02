@@ -24,6 +24,7 @@ require "./cli_ipc"
 require "./cli_ipc_command"
 require "./cli_p0_catalog"
 require "./cli_p1_catalog"
+require "./supervisor_command"
 
 module Sebas
   module Platform
@@ -73,6 +74,8 @@ module Sebas
           0
         when "gateway"
           run_gateway(rest[1..], stdin, stdout, global_config)
+        when "supervisor"
+          SupervisorCommand.run(rest[1..], global_config, stdout, stderr)
         when "tui"
           run_tui(rest[1..], stdin, stdout, global_config)
         when "setup"
@@ -405,16 +408,25 @@ module Sebas
         ctx = ctx.with_data_dir(config.gateway.data_dir)
         ctx.warnings.each { |warning| Log.warn { warning } } # 旧布局回退 / POSIX 权限过宽
         effective_env_file = no_env_file ? nil : ctx.env_file.try(&.to_s)
+        managed_root = Update::SupervisorContract.detect_root(nil, ctx.home)
         gateway = Gateway.new(config, ctx.data_dir, ctx.config_path.to_s, resilient_providers: true,
           env_file: effective_env_file, env_overlay: env_overlay) do |agent, api_key|
           GatewaySecrets.default_provider(agent, api_key)
         end
+        gateway.managed_root = managed_root
+        gateway.wire_update_gate!
         # #607：技能库根与 PathContext.home 同源。Gateway 构造期经 HomeResolver 读
         # **进程 ENV**，此时 `.env` 已由上面的 `Env.load_path` 注入；用户只在
         # `.env` 里写 `SEBAS_HOME` 时，技能根会走 `.env` 而 data_dir/vault 走
         # `ctx.home`，同一份应用根解析成两个值。用启动期结论覆盖，消除时序二义性。
         gateway.use_default_skills_root(ctx.home)
         GatewayPidFile.write(ctx.data_dir) # pid 文件：运维定位用（见 gateway_pid_file.cr）
+        # 受控重启退出接线（M13-WP3 #1143）：排空完成后走既有 shutdown 并退出 75。
+        gateway.update_exit_handler = ->(code : Int32) do
+          gateway.shutdown
+          GatewayPidFile.remove(ctx.data_dir)
+          exit(code)
+        end
         gateway.run
         # 优雅停机（INT/TERM → Gateway#shutdown，含 pid 清理）；run 返回后接管，
         # 启动窗口内 Ctrl-C 仍立即终止。重复信号不再重复清理。
@@ -599,6 +611,8 @@ module Sebas
         stdout.puts "  sebas version                       Show version"
         stdout.puts "  sebas gateway [--config config.yaml] [--env-file PATH | --no-env-file]"
         stdout.puts "                                      Run the resident gateway (-c is an alias)"
+        stdout.puts "  sebas supervisor [--config config.yaml] [--env-file PATH | --no-env-file]"
+        stdout.puts "                                      Run the managed-install supervisor (supervises gateway versions)"
         stdout.puts "  sebas tui [--config config.yaml] [--peer <peer>] [--agent <id>]  Open the conversational TUI"
         stdout.puts "  sebas setup [--config config.yaml]  Interactive first-run wizard (needs a TTY)"
         stdout.puts "  sebas accounts <list|probe|disable|enable|rotate-credential>  Channel accounts via the running gateway"

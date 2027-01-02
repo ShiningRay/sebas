@@ -66,6 +66,13 @@ module Sebas
         UPDATE_IN_PROGRESS    = "update_in_progress"
       end
 
+      # 监督器与受控重启拒绝码（self-update.md §7–§8，M13-WP3 #1143）。
+      module SupervisorCode
+        UNSUPPORTED_ARGUMENTS = "unsupported_arguments"
+        NOT_SUPERVISED        = "not_supervised"
+        NO_STAGED_UPDATE      = "no_staged_update"
+      end
+
       # 平台矩阵（§4.2）：首期仅 linux_x86_64 与 windows_x86_64；macOS 与未知
       # 架构一律 unsupported_platform，不寻找替代资产、不做近似回退。
       # macOS 也是 unix，必须先于 linux 判定，否则 Intel Mac 会误报 linux_x86_64。

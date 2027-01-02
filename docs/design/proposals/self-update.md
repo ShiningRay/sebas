@@ -248,6 +248,13 @@ update:
 - 崩溃注入点：下载中、写 pending、旧进程退出、新进程启动、ready、提交 current 六点分别注入，
   均须有界收敛不循环。告警以日志 + 持久状态（`update status` 可读）表达。
 
+### 8.1 落地注记（WP3 #1143）
+
+WP3 已按 §7–§8 落地：`sebas supervisor` 参数白名单（`--config`/`-c`、`--env-file`、`--no-env-file`，未知/缺值/冲突退出 2 `unsupported_arguments`）与绝对 cwd 原子写 `launch.json`，子进程以 `SEBAS_SUPERVISED=1` 启动 `<managed-root>/versions/<version>/sebas gateway <args>`；
+退出码 75 仅由受监督且存在 staged pending 的 gateway 在认证 IPC `update.drain_for_update` 排空后发出（普通 INT/TERM 仍 0）；监督器只在子进程退出 75 且 pending 为 staged/draining 时置 `restarting`、`attempts+1` 并启动目标版本，非 75 的非零退出原样上报；
+ready 闸在 Gateway：目标版本启动时关准入闸并置 `verifying`，监听 IPC/HTTP 后校验 DB 打开与迁移（`PRAGMA user_version` 与 `db_target_schema` 对账）、IPC `system.health` 报告版本一致、HTTP 监听可达，全过才原子写 `current.json` 并清 `pending.json`，任一失败抛 `state_corrupt` 非零退出、不写 current；
+失败分类：未触碰数据（`restarting`）耗尽置 `failed` 回旧版，已进入 `verifying` 仅当 `db_rollback_ok_to` 含旧 `db_target_schema` 才置 `rolled_back` 回退旧二进制，否则 `blocked_schema_incompatible` 停机告警；尝试计数跨重启生效，重启恢复含 `current.version == target_version` 的提交后崩溃窗口清理。
+
 ## 9. 管理入口与自动更新策略（WP4）
 
 - CLI：`sebas update status [--json]` 只读本地状态投影（不联网）；`sebas update check`

@@ -1,6 +1,7 @@
 require "json"
 require "socket"
 require "random"
+require "../../version"
 require "../../platform/store/store"
 require "../../platform/config/reload" # agents.list 读 Config::CURRENT（显式声明依赖）
 require "./protocol"
@@ -328,10 +329,13 @@ module Sebas
             io.puts(authenticated_response(io, frame) { process_dispatch(frame) })
           when "projections.list", "projections.revoke"
             io.puts(projection_dispatch(io, frame)) # 读写分流在 projection_dispatch 内（读匿名/写认证）
+          when "update.drain_for_update"
+            io.puts(authenticated_response(io, frame) { update_drain_dispatch(frame) })
           when "ping"
             io.puts(ok_response(frame.id, {"pong" => JSON::Any.new(Time.utc.to_rfc3339)}))
           when "system.health"
             io.puts(ok_response(frame.id, {"status"   => JSON::Any.new("ok"),
+                                           "version"  => JSON::Any.new(::Sebas.version_string),
                                            "sessions" => JSON::Any.new(@store.session_keys.size.to_i64)}))
           when "commands.list"
             # IPC 专有斜杠命令元数据（Platform::CLI::CommandRegistry），不属于 67 条 Service registry
@@ -350,6 +354,12 @@ module Sebas
           else
             io.puts(error_response(frame.id, "unknown command: #{frame.type}"))
           end
+        end
+
+        private def update_drain_dispatch(frame : Frame) : String
+          handler = @update_drain_handler
+          return error_response(frame.id, "update.drain_for_update not wired", code: "unavailable") unless handler
+          handler.call(frame)
         end
 
         # commands.list（M8.6-WP1 #653）：匿名读命令，只返回注册表元数据——
@@ -456,6 +466,9 @@ module Sebas
 
         getter template_registry : ::Sebas::Agents::AgentRegistry?
         getter template_library : ::Sebas::Agents::TemplateLibrary?
+
+        # 更新排空控制命令（M13-WP3 #1143）：认证 IPC 专有帧，不走 Service registry（不进 HTTP 清单）。
+        setter update_drain_handler : Proc(Frame, String)?
 
         # token 匹配则本连接视为已认证（写命令 fork/join 的前置条件）。
         # 认证绑定 socket 引用本身（非 object_id——内存地址可复用）。

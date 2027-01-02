@@ -56,6 +56,7 @@ module Sebas
         # tui.input（提案 §3.1）：先校验目标会话与实时 binding，再幂等落库并入 bus。
         # 校验失败不创建 intent、不入 bus。
         private def tui_input(payload : ::JSON::Any) : ::JSON::Any
+          raise ::Sebas::Platform::Store::StoreError.new("gateway_not_ready") unless @admission_open.get
           client_submission_id = required_field(payload, "client_submission_id")
           content = required_field(payload, "content")
           session_key = required_field(payload, "session_key")
