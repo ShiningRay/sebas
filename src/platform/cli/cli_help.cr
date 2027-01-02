@@ -37,7 +37,7 @@ module Sebas
       end
 
       module CommandCatalog
-        LEGACY_COMMANDS     = %w[help version gateway supervisor tui setup plugin crashwrite mcp hooks accounts agents]
+        LEGACY_COMMANDS     = %w[help version gateway supervisor update tui setup plugin crashwrite mcp hooks accounts agents]
         PREDEFINED_COMMANDS = %w[ipc]
 
         @@groups = Hash(String, HelpEntry).new

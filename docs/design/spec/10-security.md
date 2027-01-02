@@ -306,3 +306,12 @@
 - **退出码 75 与排空**（E8/E9）：仅受监督（`SEBAS_SUPERVISED=1`）且存在合法 staged pending 的 gateway 受理认证 IPC 排空命令；其他一律拒（`not_supervised` / `no_staged_update`，未认证连接在 IPC 层拒）；排空置 `draining`、关闭准入闸（HTTP hook 503、TUI `gateway_not_ready`、`process_message` 直接返回）、停触发扫描与调度派发，有界等待在途 turn/run（`update.drain_timeout_seconds`）后走既有 shutdown 并退出 75；普通 INT/TERM 仍退出 0。
 - **监督器状态机**（E6/E11–E14）：阶段转换全部在 `updates/lock` 下原子读-改-写；仅退出 75 且 pending 为 staged/draining 才切版本；重启恢复 `restarting`/`verifying` 未超限重试（`attempts` 跨重启生效）；未触碰数据耗尽置 `failed` 回旧版；已进入 `verifying` 仅当 `db_rollback_ok_to` 含旧 `db_target_schema` 才 `rolled_back` 自动回退，否则 `blocked_schema_incompatible` 停机告警直到人工处理；`current.version == target_version` 的提交后崩溃窗口幂等补完清理。
 - **ready 闸**（E10）：目标版本 gateway 启动先关准入闸并置 `verifying`（DB 打开与迁移在构造期完成），监听 IPC/HTTP 后校验 `PRAGMA user_version` 与 `db_target_schema` 一致、IPC `system.health` 报告版本等于目标版本、HTTP 监听可达；全过才原子写 `current.json` 并清 `pending.json`、开准入闸；任一失败非零退出、不写 current、不接收入站。
+
+#### 10.14.3 管理入口与自动更新策略边界（M13-WP4 #1144）
+
+契约 §9；实现 `src/platform/update/{status_projection,checker,auto_policy,auto_updater,applier}.cr`、`src/platform/cli/update_command.cr`、`src/admin/service/update_view.cr`、`src/admin/ipc/server.cr` / `src/admin/http/server.cr`（`update.status` 只读适配）。
+
+- **只读投影**（E15）：`sebas update status` 与 `update.status` 只读 `updates/` 状态（current/pending/last_check），不联网不写盘；损坏状态 `state_corrupt` fail-closed；投影与日志不含环境变量值、token 或凭据（仅版本/阶段/时间/摘要）。
+- **检查与应用**：`update check` 验签先于解析（复用 WP1 `Manifest.verify_and_parse`），不下载资产不写 current/pending；`update apply` 复用 WP2 Stager 暂存，排空仅经受监督 gateway 的认证 IPC `update.drain_for_update`，不可达报告 `staged`；`blocked_schema_incompatible` 退出 3 需人工处理。
+- **自动策略**：`auto_apply` 默认关；仅显式开启且 stable 渠道、非 major/prerelease（除非显式开关）、空闲（无在途 turn/run 与 collecting 批）、维护窗口（若配置）全部满足才触发；拒绝原因可读入日志；自动应用复用同一暂存与排空路径。
+- **管理面权限**：`update.status` 在 IPC 走认证专有帧、在 HTTP 走 `authorized?` 闸后的 `GET /api/v1/update.status`（未认证 401/unauthorized），双传输同一服务同一载荷；不进 Service 命令 manifest、不注册为 Agent 工具、不注册聊天斜杠命令、无 Web 写入口；排空控制仅认证 IPC（不挂 HTTP）。

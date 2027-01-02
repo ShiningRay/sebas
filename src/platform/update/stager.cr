@@ -199,7 +199,7 @@ module Sebas
           if process.exists?
             process.terminate rescue nil
             sleep 300.milliseconds
-            process.kill rescue nil if process.exists?
+            process.terminate(graceful: false) rescue nil if process.exists?
             process.wait rescue nil
             return {"", false}
           end

@@ -255,6 +255,11 @@ module Sebas
           command = frame.type.to_s
           result = @commands.call(command, frame.data)
           return error_response(frame.id, "unknown command: #{frame.type}") unless result
+          encode_result(frame, result)
+        end
+
+        # Result → 帧的统一编码（service_response 与 update.status 专有帧共用）。
+        private def encode_result(frame : Frame, result : ::Sebas::Admin::Service::Result) : String
           return ok_response(frame.id, result.payload || {} of String => JSON::Any) if result.ok?
 
           JSON.build do |json|
@@ -331,6 +336,10 @@ module Sebas
             io.puts(projection_dispatch(io, frame)) # 读写分流在 projection_dispatch 内（读匿名/写认证）
           when "update.drain_for_update"
             io.puts(authenticated_response(io, frame) { update_drain_dispatch(frame) })
+          when "update.status"
+            # update.status 只读共享服务（self-update.md §9，M13-WP4 #1144）：认证 IPC 专有帧，
+            # 不进 Service registry 清单（无 HTTP 注册命令，HTTP 走同名专用只读路由）。
+            io.puts(authenticated_response(io, frame) { encode_result(frame, @commands.update_status(frame.data)) })
           when "ping"
             io.puts(ok_response(frame.id, {"pong" => JSON::Any.new(Time.utc.to_rfc3339)}))
           when "system.health"

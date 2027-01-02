@@ -25,6 +25,7 @@ require "./cli_ipc_command"
 require "./cli_p0_catalog"
 require "./cli_p1_catalog"
 require "./supervisor_command"
+require "./update_command"
 
 module Sebas
   module Platform
@@ -76,6 +77,8 @@ module Sebas
           run_gateway(rest[1..], stdin, stdout, global_config)
         when "supervisor"
           SupervisorCommand.run(rest[1..], global_config, stdout, stderr)
+        when "update"
+          UpdateCommand.run(rest[1..], global_config, stdout, stderr)
         when "tui"
           run_tui(rest[1..], stdin, stdout, global_config)
         when "setup"
@@ -613,6 +616,8 @@ module Sebas
         stdout.puts "                                      Run the resident gateway (-c is an alias)"
         stdout.puts "  sebas supervisor [--config config.yaml] [--env-file PATH | --no-env-file]"
         stdout.puts "                                      Run the managed-install supervisor (supervises gateway versions)"
+        stdout.puts "  sebas update <status|check|apply> [--json] [--config config.yaml]"
+        stdout.puts "                                      Managed-install update status, check and apply"
         stdout.puts "  sebas tui [--config config.yaml] [--peer <peer>] [--agent <id>]  Open the conversational TUI"
         stdout.puts "  sebas setup [--config config.yaml]  Interactive first-run wizard (needs a TTY)"
         stdout.puts "  sebas accounts <list|probe|disable|enable|rotate-credential>  Channel accounts via the running gateway"

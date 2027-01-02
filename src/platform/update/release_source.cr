@@ -23,7 +23,7 @@ module Sebas
           api = "https://api.github.com/repos/#{owner}/#{repo}/releases/latest"
           body = fetcher.get(api, API_LIMIT).body
           tag = begin
-            JSON.parse(body)["tag_name"]?.try(&.as_s?)
+            JSON.parse(String.new(body))["tag_name"]?.try(&.as_s?)
           rescue JSON::ParseException
             nil
           end

@@ -72,6 +72,24 @@ module Sebas
           end
         end
 
+        # 上次检查结果投影（self-update.md §9，M13-WP4 #1144）：仅自动检查 fiber 写入，
+        # 供 `update status` / `update.status` 只读展示；CLI check 不落盘。
+        class LastCheck
+          include JSON::Serializable
+          include JSON::Serializable::Strict
+
+          getter schema_version : Int32
+          getter checked_at : String
+          getter current_version : String
+          getter latest_version : String
+          getter channel : String
+          getter? available : Bool
+
+          def initialize(@schema_version, @checked_at, @current_version, @latest_version,
+                         @channel, @available)
+          end
+        end
+
         class LockRecord
           include JSON::Serializable
           include JSON::Serializable::Strict
@@ -112,6 +130,12 @@ module Sebas
           parse_strict(LaunchState, path, File.read(path))
         end
 
+        def read_last_check(root : Path) : LastCheck?
+          path = root / "updates" / "last_check.json"
+          return unless File.file?(path)
+          parse_strict(LastCheck, path, File.read(path))
+        end
+
         # ---- 原子写（§5.3）----
 
         # 同目录临时文件 → 写入 → flush → fsync → 原子 rename。读者要么看到
@@ -143,6 +167,10 @@ module Sebas
 
         def write_launch(root : Path, state : LaunchState) : Nil
           write_atomic(root / "updates" / "launch.json", state.to_json)
+        end
+
+        def write_last_check(root : Path, state : LastCheck) : Nil
+          write_atomic(root / "updates" / "last_check.json", state.to_json)
         end
 
         # 清 pending = `active`（§5.1）；清空目标文件（不存在视为已清）。
