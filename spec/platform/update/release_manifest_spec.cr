@@ -1,3 +1,4 @@
+# spec-external-ok: 仅断言 release_manifest.rb 生成的 GitHub Release 资产 URL 字符串格式，不发起任何网络请求
 require "spec"
 require "base64"
 require "digest/sha256"
